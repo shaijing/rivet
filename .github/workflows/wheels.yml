@@ -332,11 +332,18 @@ jobs:
       - name: Build macOS ARM64 wheel
         run: >-
           maturin build --release --locked --target aarch64-apple-darwin
-          --features blas --interpreter python --out dist/macos-raw
+          --features blas --auditwheel skip --interpreter python --out dist/macos-raw
 
       - name: Repair and inspect macOS wheel
         run: |
-          delocate-wheel --require-archs arm64 --wheel-dir dist/macos dist/macos-raw/*.whl
+          gcc_runtime="$(brew --prefix gcc)/lib/gcc/current"
+          openblas_lib="$(brew --prefix openblas)/lib"
+          libomp_lib="$(brew --prefix libomp)/lib"
+          test -f "$gcc_runtime/libgcc_s.1.1.dylib"
+
+          # Homebrew OpenBLAS can refer to GCC runtimes through @rpath.
+          DYLD_FALLBACK_LIBRARY_PATH="$gcc_runtime:$openblas_lib:$libomp_lib" \
+            delocate-wheel --require-archs arm64 --wheel-dir dist/macos dist/macos-raw/*.whl
           delocate-listdeps dist/macos/*.whl
           python - <<'PY'
           import os
@@ -355,6 +362,7 @@ jobs:
           with ZipFile(wheel) as archive:
               libraries = [Path(name).name for name in archive.namelist() if name.endswith(".dylib")]
               assert any("openblas" in name for name in libraries), libraries
+              assert any(name.startswith("libgcc_s.") for name in libraries), libraries
           PY
 
       - name: Check installed macOS wheel
@@ -381,14 +389,15 @@ jobs:
           image_name.restype = ctypes.c_char_p
 
           package = Path(rivet._rivet.__file__).resolve().parent
-          libraries = []
+          libraries = set()
           for index in range(image_count()):
               name = image_name(index)
               if name:
                   path = Path(os.fsdecode(name)).resolve()
-                  if "openblas" in path.name and path.is_relative_to(package):
-                      libraries.append(path)
-          assert libraries, "Rivet did not load OpenBLAS from the installed wheel"
+                  if path.is_relative_to(package):
+                      libraries.add(path.name)
+          assert any("openblas" in name for name in libraries), libraries
+          assert any(name.startswith("libgcc_s.") for name in libraries), libraries
 
           with TemporaryDirectory() as directory:
               path = Path(directory) / "train.arrow"
