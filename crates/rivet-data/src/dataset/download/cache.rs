@@ -186,6 +186,14 @@ pub(super) fn inventory(
     Ok(())
 }
 
+pub(super) fn validate_prepared_inventory(root: &Path) -> DataResult<bool> {
+    let Some(files) = read_metadata::<Vec<(String, u64)>>(root, PREPARED_FILES)? else {
+        return Ok(false);
+    };
+    validate_inventory(root, &files)?;
+    Ok(true)
+}
+
 pub(super) fn write_prepared_inventory(root: &Path) -> DataResult<()> {
     let mut files = Vec::new();
     inventory(root, root, &mut files)?;
@@ -225,6 +233,18 @@ impl RawEntry {
         }))
     }
 
+    pub(super) fn http_original(&self) -> Option<PathBuf> {
+        if self.metadata.provider != "http" {
+            return None;
+        }
+        if self.path.is_file() {
+            return Some(self.path.clone());
+        }
+        let (relative, _) = self.metadata.files.first()?;
+        let original = self.root.join(relative_path(relative).ok()?);
+        (original.starts_with(self.root.join("original")) && original.is_file()).then_some(original)
+    }
+
     pub(super) fn verify_http(&self, expected: Option<&str>, verify: bool) -> DataResult<()> {
         if expected.is_none() && !verify {
             return Ok(());
@@ -235,17 +255,11 @@ impl RawEntry {
                 "this cached download has no SHA-256; supply sha256 or refresh it online",
             )
         })?;
-        let original = if self.path.is_dir() {
-            if recorded.is_none() {
-                return Err(crate::errors::invalid_argument(
-                    "the cached snapshot is missing its original HTTP response; refresh it to verify",
-                ));
-            }
-            let (relative, _) = &self.metadata.files[0];
-            self.root.join(relative_path(relative)?)
-        } else {
-            self.path.clone()
-        };
+        let original = self.http_original().ok_or_else(|| {
+            crate::errors::invalid_argument(
+                "the cached snapshot is missing its original HTTP response; refresh it to verify",
+            )
+        })?;
         let original = contained_path(&self.root, &original)?;
         let mut reader = BufReader::new(File::open(original)?);
         let mut digest = Sha256::new();
@@ -306,9 +320,7 @@ pub(in crate::dataset) fn prepared_manifest(entry: &Path) -> DataResult<Option<D
             return Err(corrupt(entry, "unsupported prepared split type"));
         }
     }
-    if let Some(files) = read_metadata::<Vec<(String, u64)>>(&root, PREPARED_FILES)? {
-        validate_inventory(&root, &files)?;
-    }
+    validate_prepared_inventory(&root)?;
     Ok(Some(manifest))
 }
 
@@ -343,4 +355,19 @@ pub(in crate::dataset) fn detach_entry(entry: &Path) -> io::Result<bool> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(err) => Err(err),
     }
+}
+
+/// Clone cached bytes when the filesystem supports copy-on-write.
+pub(super) fn clone_or_copy(source: &Path, target: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let input = File::open(source)?;
+        let output = File::create_new(target)?;
+        if rustix::fs::ioctl_ficlone(&output, &input).is_ok() {
+            return Ok(());
+        }
+        drop(output);
+    }
+    fs::copy(source, target)?;
+    Ok(())
 }

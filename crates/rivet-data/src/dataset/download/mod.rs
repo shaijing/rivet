@@ -280,19 +280,49 @@ fn download_with_preparation(
         .next()
         .unwrap_or_default();
     let name = name.strip_suffix(".git").unwrap_or(name);
-    let use_archive = if extract
-        && options.format.prepared().is_some()
-        && !options.refresh
-        && !has_reference_target(&parent, &key)?
-    {
-        let archive_key = cache_key(&json!([location, revision, false]));
-        has_reference_target(&parent, &archive_key)?.then_some(archive_key)
+    let raw = if provider == "http" {
+        fetch_http(
+            &parent,
+            location,
+            name,
+            extract || options.format.prepared().is_some(),
+            options,
+        )?
     } else {
-        None
+        let selection = (provider == "hf")
+            .then_some(options.data_files.as_ref())
+            .flatten();
+        let source_key = cache_key(&json!([location, false]));
+        if let Some(selection) = selection {
+            let partial = remote_key(location, revision, false, Some(selection));
+            let cached = if options.refresh {
+                None
+            } else {
+                match cached_remote(&parent, &partial, &source_key, options)? {
+                    Some(raw) => Some(raw),
+                    None => cached_remote(&parent, &key, &source_key, options)?,
+                }
+            };
+            match cached {
+                Some(raw) => raw,
+                None => fetch_remote(
+                    &parent,
+                    &partial,
+                    provider,
+                    location,
+                    name,
+                    false,
+                    options,
+                    None,
+                    Some(selection),
+                )?,
+            }
+        } else {
+            fetch_remote(
+                &parent, &key, provider, location, name, false, options, None, None,
+            )?
+        }
     };
-    let extract = extract && use_archive.is_none();
-    let key = use_archive.as_deref().unwrap_or(&key);
-    let raw = fetch_remote(&parent, key, provider, location, name, extract, options)?;
     let Some(format) = options.format.prepared() else {
         return Ok(raw.path);
     };
@@ -347,7 +377,7 @@ pub fn prepare_downloaded_path(
         let Some(raw) = RawEntry::read(entry)? else {
             continue;
         };
-        if raw.path != path {
+        if raw.path != path && raw.http_original().as_ref() != Some(&path) {
             continue;
         }
         let mut options = options.clone();
@@ -380,7 +410,7 @@ pub fn prepare_downloaded_path(
             &options,
             format,
             PreparationSource::RemoteLoad,
-            &path,
+            &raw.path,
         )
         .map(Some);
     }
@@ -395,9 +425,13 @@ pub fn prepare_local_dataset(path: &Path, options: &DownloadOptions) -> DataResu
         .ok_or_else(|| invalid_argument("a prepared format is required to load a dataset"))?;
     format.ensure_available()?;
     let path = path.canonicalize()?;
-    let manifest = manifest_path(&path)
-        .map(DatasetManifest::load)
-        .transpose()?;
+    let manifest = if options.data_files.is_none() {
+        manifest_path(&path)
+            .map(DatasetManifest::load)
+            .transpose()?
+    } else {
+        None
+    };
     let split_paths = manifest
         .as_ref()
         .map(|manifest| {
@@ -433,27 +467,50 @@ pub fn prepare_local_dataset(path: &Path, options: &DownloadOptions) -> DataResu
     // Keep derived output outside the source walk, including when cache_dir
     // is the source directory itself.
     let output_cache = cache.join(".local-prepared");
+    let groups = options
+        .data_files
+        .as_ref()
+        .map(|selection| {
+            let base = if path.is_dir() {
+                &path
+            } else {
+                path.parent().unwrap()
+            };
+            tabular::select_files(&path, base, Some(selection), Some(&output_cache))
+        })
+        .transpose()?;
     let mut entries = Vec::new();
-    let inputs = if options.data_files.is_none() {
-        split_paths.unwrap_or_else(|| vec![path.clone()])
-    } else {
-        vec![path.clone()]
-    };
-    if let Some(manifest) = manifest_path(&path) {
+    if groups.is_none()
+        && let Some(manifest) = manifest_path(&path)
+    {
         entries.push(json!([manifest, fs::read_to_string(&manifest)?]));
     }
-    for input in inputs {
-        for entry in walkdir::WalkDir::new(input.canonicalize()?)
-            .sort_by_file_name()
-            .into_iter()
-            .filter_entry(|entry| entry.path() != output_cache)
+    let mut record = |file: &Path| -> DataResult<()> {
+        let metadata = fs::metadata(file)?;
+        entries.push(json!([file, metadata.len(), metadata.modified()?]));
+        Ok(())
+    };
+    if let Some(groups) = &groups {
+        for file in groups
+            .values()
+            .flatten()
+            .collect::<std::collections::BTreeSet<_>>()
         {
-            let entry = entry.map_err(io::Error::from)?;
-            if entry.file_type().is_dir() {
-                continue;
+            record(file)?;
+        }
+    } else {
+        let inputs = split_paths.unwrap_or_else(|| vec![path.clone()]);
+        for input in inputs {
+            for entry in walkdir::WalkDir::new(input.canonicalize()?)
+                .sort_by_file_name()
+                .into_iter()
+                .filter_entry(|entry| entry.path() != output_cache)
+            {
+                let entry = entry.map_err(io::Error::from)?;
+                if !entry.file_type().is_dir() {
+                    record(entry.path())?;
+                }
             }
-            let metadata = fs::metadata(entry.path())?;
-            entries.push(json!([entry.path(), metadata.len(), metadata.modified()?]));
         }
     }
     let key = cache_key(&json!([path, entries]));
@@ -467,7 +524,7 @@ pub fn prepare_local_dataset(path: &Path, options: &DownloadOptions) -> DataResu
         &key,
         options,
         format,
-        PreparationSource::Local,
+        PreparationSource::Local(groups),
         &path,
     )
 }
@@ -604,11 +661,21 @@ fn referenced_entry(parent: &Path, key: &str) -> DataResult<PathBuf> {
     }
 }
 
-fn has_reference_target(parent: &Path, key: &str) -> DataResult<bool> {
-    match referenced_entry(parent, key) {
-        Ok(entry) => Ok(cache::entry_exists(&entry)?),
-        Err(err) if is_corrupt(&err) => Ok(true),
-        Err(err) => Err(err),
+fn remote_key(
+    location: &str,
+    revision: Option<&str>,
+    extract: bool,
+    selection: Option<&DataFiles>,
+) -> String {
+    if let Some(selection) = selection {
+        cache_key(&json!([
+            location,
+            revision,
+            "selection",
+            tabular::selection_key(Some(selection))
+        ]))
+    } else {
+        cache_key(&json!([location, revision, extract]))
     }
 }
 
@@ -661,6 +728,141 @@ fn cached_remote(
     }
 }
 
+fn fetch_http(
+    parent: &Path,
+    location: &str,
+    name: &str,
+    extract: bool,
+    options: &DownloadOptions,
+) -> DataResult<RawEntry> {
+    let active_key = cache_key(&json!(["http-active", location]));
+    let requested = remote_key(location, None, extract, None);
+    let extracted_source = cache_key(&json!([location, true]));
+    let original_source = cache_key(&json!([location, false]));
+    let active = || -> DataResult<Option<RawEntry>> {
+        let raw = referenced_entry(parent, &active_key)
+            .and_then(|entry| RawEntry::read(&entry))
+            .and_then(|raw| {
+                let Some(raw) = raw else { return Ok(None) };
+                if raw.metadata.provider != "http"
+                    || raw
+                        .metadata
+                        .source_key
+                        .as_deref()
+                        .is_some_and(|key| key != extracted_source && key != original_source)
+                {
+                    return Err(cache::corrupt(
+                        &raw.root,
+                        "HTTP view points at a different source",
+                    ));
+                }
+                if !extract && raw.http_original().is_none() {
+                    return Ok(None);
+                }
+                raw.verify_http(options.sha256.as_deref(), options.verify)?;
+                Ok(Some(raw))
+            });
+        match raw {
+            Err(err) if !options.offline && is_corrupt(&err) => Ok(None),
+            raw => raw,
+        }
+    };
+    let view = |mut raw: RawEntry| {
+        if !extract {
+            raw.path = raw.http_original().ok_or_else(missing_download)?;
+        }
+        Ok(raw)
+    };
+    let ready = |raw: &RawEntry| {
+        !extract
+            || raw.path.is_dir()
+            || raw.metadata.source_key.as_deref() == Some(&extracted_source)
+    };
+
+    if !options.refresh
+        && let Some(raw) = active()?
+        && ready(&raw)
+    {
+        return view(raw);
+    }
+
+    // Serialize both views on miss so simultaneous archive and extraction
+    // requests share one network fetch.
+    let _lock = if options.offline {
+        None
+    } else {
+        Some(lock_entry(&parent.join(&active_key))?)
+    };
+    let lookup = |extract| {
+        cached_remote(
+            parent,
+            &remote_key(location, None, extract, None),
+            &cache_key(&json!([location, extract])),
+            options,
+        )
+    };
+    let mut raw = if options.refresh {
+        None
+    } else {
+        match active()? {
+            Some(raw) => Some(raw),
+            None => match lookup(extract)? {
+                Some(raw) => Some(raw),
+                None => lookup(!extract)?,
+            },
+        }
+    };
+    if raw.is_none() {
+        raw = Some(fetch_remote(
+            parent, &requested, "http", location, name, extract, options, None, None,
+        )?);
+    }
+    let mut raw = raw.unwrap();
+    if !extract && raw.http_original().is_none() {
+        raw = match lookup(false)? {
+            Some(original) => original,
+            None => fetch_remote(
+                parent, &requested, "http", location, name, false, options, None, None,
+            )?,
+        };
+    }
+    if !ready(&raw) {
+        if let Some(cached) =
+            lookup(true)?.filter(|cached| cached.metadata.identity() == raw.metadata.identity())
+        {
+            raw = cached;
+        } else {
+            let materialize = DownloadOptions {
+                offline: false,
+                refresh: true,
+                ..options.clone()
+            };
+            raw = fetch_remote(
+                parent,
+                &requested,
+                "http",
+                location,
+                name,
+                true,
+                &materialize,
+                Some(&raw),
+                None,
+            )?;
+        }
+    }
+    if !options.offline
+        && referenced_entry(parent, &active_key)
+            .ok()
+            .and_then(|path| path.file_name().map(|name| name.to_owned()))
+            .as_deref()
+            != raw.root.file_name()
+    {
+        update_reference(parent, &active_key, &raw.root)?;
+    }
+    view(raw)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn fetch_remote(
     parent: &Path,
     key: &str,
@@ -669,6 +871,8 @@ fn fetch_remote(
     name: &str,
     extract: bool,
     options: &DownloadOptions,
+    http_original: Option<&RawEntry>,
+    selection: Option<&DataFiles>,
 ) -> DataResult<RawEntry> {
     let source_key = cache_key(&json!([location, extract]));
     if !options.refresh {
@@ -721,7 +925,14 @@ fn fetch_remote(
     let artifact = match provider {
         "hf" | "git" => {
             metadata.revision = Some(if provider == "hf" {
-                remote::hugging_face(location, revision, &payload)?
+                remote::hugging_face(
+                    location,
+                    revision,
+                    &payload,
+                    parent,
+                    metadata.source_key.as_deref().unwrap(),
+                    selection,
+                )?
             } else {
                 remote::git(location, &payload, revision)?
             });
@@ -729,7 +940,13 @@ fn fetch_remote(
             payload
         }
         _ => {
-            let response = remote::http(location, &payload, extract, options.sha256.as_deref())?;
+            let response = remote::http(
+                location,
+                &payload,
+                extract,
+                options.sha256.as_deref(),
+                http_original,
+            )?;
             metadata
                 .files
                 .push((relative_file(&staging, &response.original)?, response.size));
@@ -799,7 +1016,7 @@ fn fetch_remote(
     }
     // Keep exact commits addressable after the branch or tag moves.
     if let Some(commit) = &metadata.revision {
-        let pinned = cache_key(&json!([location, commit, extract]));
+        let pinned = remote_key(location, Some(commit), extract, selection);
         if pinned != key
             && cached_remote(
                 parent,

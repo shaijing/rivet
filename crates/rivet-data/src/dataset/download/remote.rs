@@ -1,9 +1,10 @@
-use std::collections::HashSet;
-use std::fs::{self, File};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
 
 use percent_encoding::percent_decode_str;
 use reqwest::blocking::{Client, RequestBuilder, Response};
@@ -12,7 +13,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 use walkdir::WalkDir;
 
-use super::{archive, parse_url};
+use super::{DataFiles, archive, cache::clone_or_copy, parse_url, tabular};
 use crate::errors::{DataResult, invalid_argument};
 
 pub(super) fn git_url(location: &str) -> DataResult<String> {
@@ -101,29 +102,121 @@ pub(super) fn git(url: &str, destination: &Path, revision: Option<&str>) -> Data
 
 fn client() -> DataResult<Client> {
     Client::builder()
+        // The blocking client applies timeout separately to each body read.
         .timeout(Duration::from_secs(60))
-        .connect_timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(10))
         .user_agent(concat!("rivet/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|err| io::Error::other(err.without_url()).into())
 }
 
-fn send(request: RequestBuilder) -> DataResult<Response> {
-    request
-        .send()
-        .and_then(Response::error_for_status)
-        .map_err(|err| io::Error::other(err.without_url()).into())
+const ATTEMPTS: u32 = 4;
+
+fn retry_after(response: &Response) -> Option<Duration> {
+    let value = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?;
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date = httpdate::parse_http_date(value).ok()?;
+    Some(date.duration_since(SystemTime::now()).unwrap_or_default())
 }
 
-fn save(mut response: Response, path: &Path, digest: Option<&mut Sha256>) -> DataResult<u64> {
+fn request<T>(
+    build: impl Fn() -> RequestBuilder,
+    context: &str,
+    mut receive: impl FnMut(Response) -> io::Result<T>,
+) -> DataResult<T> {
+    for attempt in 0..ATTEMPTS {
+        let (error, retry, delay) = match build().send() {
+            Ok(response) if response.status().is_success() => match receive(response) {
+                Ok(value) => return Ok(value),
+                Err(err) => {
+                    let retry = matches!(
+                        err.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::UnexpectedEof
+                    ) || err
+                        .get_ref()
+                        .and_then(|source| source.downcast_ref::<reqwest::Error>())
+                        .is_some_and(|err| err.is_body() || err.is_timeout() || err.is_decode());
+                    (err, retry, None)
+                }
+            },
+            Ok(response) => {
+                let status = response.status();
+                let retry = matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504);
+                (
+                    io::Error::other(format!("HTTP {status}")),
+                    retry,
+                    retry_after(&response),
+                )
+            }
+            Err(err) => {
+                let retry = err.is_connect()
+                    || err.is_timeout()
+                    || err.is_request() && !err.is_builder() && !err.is_redirect();
+                (io::Error::other(err.without_url()), retry, None)
+            }
+        };
+        if !retry || attempt + 1 == ATTEMPTS {
+            // Streaming errors can carry redirected URLs in their source.
+            let error = if error
+                .get_ref()
+                .is_some_and(|inner| inner.is::<reqwest::Error>())
+            {
+                error
+                    .into_inner()
+                    .unwrap()
+                    .downcast::<reqwest::Error>()
+                    .unwrap()
+                    .without_url()
+                    .to_string()
+            } else {
+                error.to_string()
+            };
+            return Err(io::Error::other(format!("{context}: {error}")).into());
+        }
+        let delay = delay.unwrap_or_else(|| Duration::from_millis(200 << attempt));
+        // A server can ask for a longer delay than this blocking call permits.
+        if delay > Duration::from_secs(60) {
+            return Err(io::Error::other(format!(
+                "{context}: {error}; Retry-After exceeds 60 seconds"
+            ))
+            .into());
+        }
+        std::thread::sleep(delay);
+    }
+    unreachable!()
+}
+
+fn json_body<T: serde::de::DeserializeOwned>(mut response: Response) -> io::Result<T> {
+    use std::io::Read;
+    let mut body = Vec::new();
+    response.read_to_end(&mut body)?;
+    serde_json::from_slice(&body).map_err(io::Error::from)
+}
+
+fn save(
+    mut response: Response,
+    path: &Path,
+    hash: bool,
+) -> io::Result<(u64, Option<String>, Option<String>)> {
     use std::io::{Read, Write};
 
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    let parent = path.parent().unwrap();
+    fs::create_dir_all(parent)?;
     let expected = response.content_length();
-    let mut file = File::create_new(path)?;
-    let size = if let Some(digest) = digest {
+    let etag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    let mut digest = hash.then(Sha256::new);
+    let size = if let Some(digest) = &mut digest {
         let mut buffer = [0; 64 * 1024];
         let mut size = 0;
         loop {
@@ -141,11 +234,17 @@ fn save(mut response: Response, path: &Path, digest: Option<&mut Sha256>) -> Dat
         io::copy(&mut response, &mut file)?
     };
     if expected.is_some_and(|expected| expected != size) {
-        return Err(
-            io::Error::new(io::ErrorKind::InvalidData, "HTTP response length mismatch").into(),
-        );
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "HTTP response length mismatch",
+        ));
     }
-    Ok(size)
+    file.persist_noclobber(path).map_err(|err| err.error)?;
+    Ok((
+        size,
+        etag,
+        digest.map(|digest| hex::encode(digest.finalize())),
+    ))
 }
 
 pub(super) struct HttpDownload {
@@ -161,6 +260,7 @@ pub(super) fn http(
     destination: &Path,
     extract: bool,
     expected: Option<&str>,
+    cached: Option<&super::cache::RawEntry>,
 ) -> DataResult<HttpDownload> {
     let url = parse_url(source)?;
     let segment = url.path().rsplit('/').next().unwrap_or_default();
@@ -175,15 +275,28 @@ pub(super) fn http(
         "download"
     };
     let original = destination.join(name);
-    let response = send(client()?.get(url.clone()))?;
-    let etag = response
-        .headers()
-        .get(reqwest::header::ETAG)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
-    let mut digest = Sha256::new();
-    let size = save(response, &original, Some(&mut digest))?;
-    let sha256 = hex::encode(digest.finalize());
+    let (size, etag, sha256) = if let Some(cached) = cached {
+        let path = cached.http_original().ok_or_else(super::missing_download)?;
+        fs::create_dir_all(destination)?;
+        // Both views refer to the same immutable cached response. A hard
+        // link keeps bytes shared on filesystems without reflink support.
+        if fs::hard_link(&path, &original).is_err() {
+            clone_or_copy(&path, &original)?;
+        }
+        (
+            fs::metadata(&original)?.len(),
+            cached.metadata.etag.clone(),
+            cached.metadata.identity().to_owned(),
+        )
+    } else {
+        let client = client()?;
+        let (size, etag, sha256) = request(
+            || client.get(url.clone()),
+            &format!("download HTTP file {name:?}"),
+            |response| save(response, &original, true),
+        )?;
+        (size, etag, sha256.expect("requested digest"))
+    };
     if expected.is_some_and(|expected| !sha256.eq_ignore_ascii_case(expected)) {
         return Err(
             io::Error::new(io::ErrorKind::InvalidData, "HTTP download SHA-256 mismatch").into(),
@@ -267,6 +380,9 @@ pub(super) fn hugging_face(
     repo: &str,
     revision: Option<&str>,
     destination: &Path,
+    cache: &Path,
+    source_key: &str,
+    selection: Option<&DataFiles>,
 ) -> DataResult<String> {
     let repo: Vec<_> = repo.split('/').collect();
     if repo.len() > 2
@@ -313,9 +429,11 @@ pub(super) fn hugging_face(
     let revision = revision.unwrap_or("main");
     let mut info = api.clone();
     info.extend(["revision", revision]);
-    let info: RepoInfo = send(get(at(&endpoint, &info)))?
-        .json()
-        .map_err(io::Error::other)?;
+    let info: RepoInfo = request(
+        || get(at(&endpoint, &info)),
+        "resolve Hugging Face revision",
+        json_body,
+    )?;
     if info.sha.len() != 40 || !info.sha.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(io::Error::other("Hugging Face returned an invalid commit hash").into());
     }
@@ -330,44 +448,44 @@ pub(super) fn hugging_face(
         .append_pair("expand", "false");
     fs::create_dir(destination)?;
     let mut visited = HashSet::new();
+    let mut paths = BTreeSet::new();
     loop {
         if !visited.insert(page.clone()) {
             return Err(io::Error::other("Hugging Face returned a repeated tree page").into());
         }
-        let response = send(get(page))?;
-        let next = response
-            .headers()
-            .get_all(reqwest::header::LINK)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .flat_map(|value| value.split(','))
-            .find_map(|value| {
-                let (target, params) = value.trim().split_once('>')?;
-                params
-                    .split(';')
-                    .any(|part| matches!(part.trim(), "rel=\"next\"" | "rel=next"))
-                    .then(|| target.strip_prefix('<'))
-                    .flatten()
-            })
-            .map(|target| response.url().join(target))
-            .transpose()
-            .map_err(invalid_argument)?;
-        let entries: Vec<TreeEntry> = response.json().map_err(io::Error::other)?;
+        let (next, entries) = request(
+            || get(page.clone()),
+            "read Hugging Face repository tree",
+            |response| {
+                let next = response
+                    .headers()
+                    .get_all(reqwest::header::LINK)
+                    .iter()
+                    .filter_map(|value| value.to_str().ok())
+                    .flat_map(|value| value.split(','))
+                    .find_map(|value| {
+                        let (target, params) = value.trim().split_once('>')?;
+                        params
+                            .split(';')
+                            .any(|part| matches!(part.trim(), "rel=\"next\"" | "rel=next"))
+                            .then(|| target.strip_prefix('<'))
+                            .flatten()
+                    })
+                    .map(|target| response.url().join(target))
+                    .transpose()
+                    .map_err(io::Error::other)?;
+                let entries: Vec<TreeEntry> = json_body(response)?;
+                Ok((next, entries))
+            },
+        )?;
         for entry in entries.into_iter().filter(|entry| entry.kind == "file") {
-            let parts: Vec<_> = entry.path.split('/').collect();
-            if !parts.iter().all(|part| archive::safe_component(part)) {
+            if !entry.path.split('/').all(archive::safe_component) {
                 return Err(invalid_argument(format!(
                     "unsafe Hugging Face file path: {:?}",
                     entry.path
                 )));
             }
-            let mut file = resolve.clone();
-            file.extend(parts);
-            save(
-                send(get(at(&endpoint, &file)))?,
-                &destination.join(entry.path),
-                None,
-            )?;
+            paths.insert(PathBuf::from(entry.path));
         }
         let Some(next) = next else { break };
         if endpoint.origin() != next.origin() {
@@ -375,5 +493,139 @@ pub(super) fn hugging_face(
         }
         page = next;
     }
+    let candidates: Vec<_> = paths.into_iter().collect();
+    let files: Vec<_> = if let Some(selection) = selection {
+        let groups = tabular::match_selection(&candidates, Path::new(""), selection)?;
+        groups
+            .into_values()
+            .flatten()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    } else {
+        candidates
+    };
+
+    // Partial snapshots publish under separate keys. Reuse only files from the
+    // same repository and resolved commit, even when the caller uses another ref.
+    let mut existing = BTreeMap::new();
+    for entry in fs::read_dir(cache)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || !entry.file_name().to_str().is_some_and(super::valid_key)
+        {
+            continue;
+        }
+        let path = entry.path();
+        if !super::cache::RawMetadata::read(&path).is_ok_and(|metadata| {
+            metadata.is_some_and(|metadata| {
+                metadata.source_key.as_deref() == Some(source_key)
+                    && metadata.revision.as_deref() == Some(&info.sha)
+            })
+        }) {
+            continue;
+        }
+        if let Ok(Some(raw)) = super::cache::RawEntry::read(&path) {
+            for (file, _) in &raw.metadata.files {
+                if let Ok(relative) = Path::new(file).strip_prefix("data") {
+                    existing.insert(relative.to_owned(), raw.root.join(file));
+                }
+            }
+        }
+    }
+
+    let next = AtomicUsize::new(0);
+    let failed = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..files.len().min(4))
+            .map(|_| {
+                scope.spawn(|| -> DataResult<()> {
+                    while !failed.load(Ordering::Relaxed) {
+                        let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                            break;
+                        };
+                        let target = destination.join(file);
+                        if let Some(cached) = existing.get(file) {
+                            fs::create_dir_all(target.parent().unwrap())?;
+                            match clone_or_copy(cached, &target) {
+                                Ok(()) => continue,
+                                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                                    if target.exists() {
+                                        fs::remove_file(&target)?;
+                                    }
+                                }
+                                Err(err) => return Err(err.into()),
+                            }
+                        }
+                        let mut parts = resolve.clone();
+                        parts.extend(
+                            file.iter()
+                                .map(|part| part.to_str().expect("tree paths are UTF-8")),
+                        );
+                        if let Err(error) = request(
+                            || get(at(&endpoint, &parts)),
+                            &format!("download Hugging Face file {file:?}"),
+                            |response| save(response, &target, false),
+                        ) {
+                            failed.store(true, Ordering::Relaxed);
+                            return Err(error);
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker
+                .join()
+                .map_err(|_| io::Error::other("Hugging Face download worker panicked"))??;
+        }
+        Ok::<_, crate::errors::DataError>(())
+    })?;
     Ok(info.sha)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn slow_progressing_body_can_exceed_the_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&socket);
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                    break;
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n1")
+                .unwrap();
+            for byte in b"23456" {
+                std::thread::sleep(Duration::from_millis(80));
+                socket.write_all(&[*byte]).unwrap();
+            }
+        });
+        let client = Client::builder()
+            .timeout(Duration::from_millis(300))
+            .build()
+            .unwrap();
+        let bytes = request(
+            || client.get(&url),
+            "test response",
+            |mut response| {
+                let mut bytes = Vec::new();
+                response.read_to_end(&mut bytes)?;
+                Ok(bytes)
+            },
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(bytes, b"123456");
+    }
 }

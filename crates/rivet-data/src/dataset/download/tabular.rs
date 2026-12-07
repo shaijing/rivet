@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -18,9 +18,8 @@ use crate::errors::{DataResult, invalid_argument};
 
 const SPLITS: [&str; 5] = ["train", "test", "dev", "val", "validation"];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PreparationSource {
-    Local,
+    Local(Option<BTreeMap<String, Vec<PathBuf>>>),
     Download,
     RemoteLoad,
 }
@@ -56,6 +55,14 @@ pub(super) fn validate_options(options: &DownloadOptions) -> DataResult<()> {
     Ok(())
 }
 
+pub(super) fn selection_key(selection: Option<&DataFiles>) -> serde_json::Value {
+    match selection {
+        Some(DataFiles::File(path)) => json!(path),
+        Some(DataFiles::Splits(splits)) => json!(splits),
+        None => json!(null),
+    }
+}
+
 pub(super) fn derive(
     cache: &Path,
     name: &str,
@@ -66,11 +73,7 @@ pub(super) fn derive(
     raw: &Path,
 ) -> DataResult<PathBuf> {
     validate_options(options)?;
-    let files = match &options.data_files {
-        Some(DataFiles::File(path)) => json!(path),
-        Some(DataFiles::Splits(splits)) => json!(splits),
-        None => json!(null),
-    };
+    let files = selection_key(options.data_files.as_ref());
     let name: String = name
         .chars()
         .map(|c| {
@@ -95,51 +98,51 @@ pub(super) fn derive(
         return Ok(output);
     };
 
-    let extraction = (raw.is_file() && !is_tabular_file(raw))
-        .then(tempfile::tempdir)
-        .transpose()?;
+    let local = matches!(source, PreparationSource::Local(_));
+    let compressed = raw.is_file() && !is_tabular_file(raw);
+    let extraction = (compressed && local).then(tempfile::tempdir).transpose()?;
     let payload = if let Some(temp) = &extraction {
-        let target = temp.path().join("data");
-        if super::archive::unpack(raw, &target)? {
-            target
-        } else {
-            super::archive::decompress_file(raw, &target)?.unwrap_or_else(|| raw.to_owned())
-        }
+        extract(raw, &temp.path().join("data"))?.unwrap_or_else(|| raw.to_owned())
+    } else if compressed {
+        cached_extraction(source_key, raw)?.unwrap_or_else(|| raw.to_owned())
     } else {
         raw.to_owned()
     };
     let finish = |staging: &Path| {
-        if source != PreparationSource::Local {
+        if !matches!(source, PreparationSource::Local(_)) {
             write_raw_link(staging, cache, raw)?;
         }
         Ok(())
     };
-    if options.data_files.is_none() {
-        if let Some(root) = find_bundle_root(&payload)? {
-            if source == PreparationSource::RemoteLoad
-                && extraction.is_none()
-                && bundle_matches_format(&root, format)?
-            {
-                return Ok(root);
-            }
-            return publish_derived(output, |staging| {
-                convert_bundle(
-                    &root,
-                    staging,
-                    name,
-                    format,
-                    source != PreparationSource::Local,
-                )?;
-                finish(staging)
-            });
+    if options.data_files.is_none()
+        && let Some(root) = find_bundle_root(&payload)?
+    {
+        if matches!(source, PreparationSource::RemoteLoad)
+            && payload == raw
+            && bundle_matches_format(&root, format)?
+        {
+            return Ok(root);
         }
+        return publish_derived(output, |staging| {
+            convert_bundle(
+                &root,
+                staging,
+                name,
+                format,
+                !matches!(source, PreparationSource::Local(_)),
+            )?;
+            finish(staging)
+        });
     }
     let base = if payload.is_dir() {
         &payload
     } else {
         payload.parent().unwrap()
     };
-    let groups = select_files(&payload, base, options.data_files.as_ref())?;
+    let groups = match source {
+        PreparationSource::Local(Some(ref groups)) => groups.clone(),
+        _ => select_files(&payload, base, options.data_files.as_ref(), None)?,
+    };
     let root = base.canonicalize()?;
     for path in groups.values().flatten() {
         if !path.canonicalize()?.starts_with(&root) {
@@ -149,19 +152,19 @@ pub(super) fn derive(
             )));
         }
     }
-    if source == PreparationSource::RemoteLoad
+    if !local
         && groups.len() == 1
         && let Some((split, paths)) = groups.first_key_value()
         && let [path] = paths.as_slice()
         && path.is_file()
+        && options.json_columns.is_none()
         && matches_format(path, format)?
     {
         return publish_derived(output, |staging| {
             fs::create_dir_all(staging)?;
             let file = format!("{split}.arrow");
-            let rows = crate::dataset::prepare::open_file(path, None)?
-                .try_fold(0, |rows, batch| batch.map(|batch| rows + batch.num_rows()))?;
-            fs::copy(path, staging.join(&file))?;
+            let rows = arrow_rows(path, format)?;
+            super::cache::clone_or_copy(path, &staging.join(&file))?;
             let manifest = json!({
                 "format_version": 2,
                 "dataset": {"name": name},
@@ -188,6 +191,136 @@ pub(super) fn derive(
     })
 }
 
+fn extract(raw: &Path, target: &Path) -> DataResult<Option<PathBuf>> {
+    if super::archive::unpack(raw, target)? {
+        Ok(Some(target.to_owned()))
+    } else {
+        super::archive::decompress_file(raw, target)
+    }
+}
+
+fn cached_extraction(source_key: &str, raw: &Path) -> DataResult<Option<PathBuf>> {
+    let entry = raw
+        .ancestors()
+        .find(|path| path.join("download.json").is_file())
+        .ok_or_else(|| invalid_argument("remote raw file has no cache entry"))?;
+    let output = entry
+        .join(".expanded")
+        .join(cache_key(&json!([1, source_key])));
+    let check = || -> DataResult<Option<Option<PathBuf>>> {
+        let marker = match fs::read_to_string(output.join("artifact")) {
+            Ok(marker) => marker,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        match super::cache::validate_prepared_inventory(&output) {
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
+            Err(err) if super::is_corrupt(&err) => return Ok(None),
+            Err(err) => return Err(err),
+        }
+        if marker.is_empty() {
+            return Ok(Some(None));
+        }
+        let Ok(relative) = relative_path(&marker) else {
+            return Ok(None);
+        };
+        let path = output.join(relative);
+        if !path.exists() || !path.canonicalize()?.starts_with(output.canonicalize()?) {
+            return Ok(None);
+        }
+        Ok(Some(Some(path)))
+    };
+    if let Some(payload) = check()? {
+        return Ok(payload);
+    }
+    let _lock = super::lock_entry(entry)?;
+    if let Some(payload) = check()? {
+        return Ok(payload);
+    }
+    if !entry.join("download.json").is_file() {
+        return Err(super::missing_download());
+    }
+    fs::create_dir_all(output.parent().unwrap())?;
+    let staging = tempfile::tempdir_in(output.parent().unwrap())?;
+    let entry = staging.path().join("entry");
+    fs::create_dir(&entry)?;
+    let path = extract(raw, &entry.join("data"))?;
+    let relative = path
+        .as_ref()
+        .map(|path| super::cache::relative_file(&entry, path))
+        .transpose()?;
+    fs::write(
+        entry.join("artifact"),
+        relative.as_deref().unwrap_or_default(),
+    )?;
+    super::cache::write_prepared_inventory(&entry)?;
+    if super::cache::entry_exists(&output)? {
+        super::detach_entry(&output)?;
+    }
+    fs::rename(entry, &output)?;
+    Ok(relative.map(|path| output.join(path)))
+}
+
+fn arrow_rows(path: &Path, format: PreparedFormat) -> DataResult<usize> {
+    if format != PreparedFormat::ArrowIpcFile {
+        return crate::dataset::prepare::open_file(path, None)?
+            .try_fold(0, |rows, batch| batch.map(|batch| rows + batch.num_rows()))
+            .map_err(Into::into);
+    }
+    // IPC file footers index record batch messages. Only their metadata is
+    // needed for row counts, regardless of compression or dictionary encoding.
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid Arrow IPC file metadata",
+        )
+    };
+    let mut input = fs::File::open(path)?;
+    let tail_offset = input.seek(SeekFrom::End(-10))?;
+    let mut tail = [0; 10];
+    input.read_exact(&mut tail)?;
+    let footer_size = arrow::ipc::reader::read_footer_length(tail)?;
+    let footer_offset = tail_offset
+        .checked_sub(footer_size as u64)
+        .ok_or_else(invalid)?;
+    input.seek(SeekFrom::Start(footer_offset))?;
+    let mut footer = vec![0; footer_size];
+    input.read_exact(&mut footer)?;
+    let footer = arrow::ipc::root_as_footer(&footer).map_err(|_| invalid())?;
+    let blocks = footer.recordBatches().ok_or_else(invalid)?;
+    let mut message = Vec::new();
+    let mut rows = 0usize;
+    for block in blocks {
+        let offset = u64::try_from(block.offset()).map_err(|_| invalid())?;
+        let size = usize::try_from(block.metaDataLength()).map_err(|_| invalid())?;
+        let body = u64::try_from(block.bodyLength()).map_err(|_| invalid())?;
+        if offset
+            .checked_add(size as u64)
+            .and_then(|end| end.checked_add(body))
+            .is_none_or(|end| end > footer_offset)
+        {
+            return Err(invalid().into());
+        }
+        input.seek(SeekFrom::Start(offset))?;
+        message.resize(size, 0);
+        input.read_exact(&mut message)?;
+        let prefix = if message.starts_with(&[0xff; 4]) {
+            8
+        } else {
+            4
+        };
+        let header = message.get(prefix..).ok_or_else(invalid)?;
+        let batch = arrow::ipc::root_as_message(header)
+            .map_err(|_| invalid())?
+            .header_as_record_batch()
+            .ok_or_else(invalid)?;
+        let batch_rows = usize::try_from(batch.length()).map_err(|_| invalid())?;
+        rows = rows.checked_add(batch_rows).ok_or_else(invalid)?;
+    }
+    Ok(rows)
+}
+
 pub(in crate::dataset) fn is_tabular_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -207,70 +340,100 @@ pub(in crate::dataset) fn is_tabular_file(path: &Path) -> bool {
         })
 }
 
-fn select_files(
-    payload: &Path,
+pub(super) fn match_selection(
+    candidates: &[PathBuf],
     base: &Path,
-    selection: Option<&DataFiles>,
+    selection: &DataFiles,
 ) -> DataResult<BTreeMap<String, Vec<PathBuf>>> {
-    if let Some(DataFiles::File(file)) = selection {
+    if let DataFiles::File(file) = selection {
         let path = base.join(relative_path(file)?);
-        if !path.is_file() || (payload.is_file() && path != payload) {
+        if !candidates.contains(&path) {
             return Err(invalid_argument(format!(
                 "downloaded file not found: {file:?}"
             )));
         }
         return Ok(BTreeMap::from([("train".into(), vec![path])]));
     }
+    let mut groups = BTreeMap::new();
+    let DataFiles::Splits(splits) = selection else {
+        unreachable!()
+    };
+    let flags = MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    };
+    for (split, patterns) in splits {
+        let mut selected = Vec::new();
+        let mut seen = HashSet::new();
+        for pattern in patterns {
+            let normalized = relative_path(pattern)?
+                .components()
+                .filter_map(|part| match part {
+                    std::path::Component::Normal(value) => value.to_str(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("/");
+            let pattern = Pattern::new(&normalized).map_err(invalid_argument)?;
+            for path in candidates {
+                let relative = path.strip_prefix(base).map_err(invalid_argument)?;
+                if pattern.matches_path_with(relative, flags) && seen.insert(path) {
+                    selected.push(path.clone());
+                }
+            }
+        }
+        if selected.is_empty() {
+            return Err(invalid_argument(format!(
+                "no downloaded files matched split {split:?}"
+            )));
+        }
+        groups.insert(split.clone(), selected);
+    }
+    Ok(groups)
+}
+
+pub(super) fn select_files(
+    payload: &Path,
+    base: &Path,
+    selection: Option<&DataFiles>,
+    excluded: Option<&Path>,
+) -> DataResult<BTreeMap<String, Vec<PathBuf>>> {
+    if let Some(selection @ DataFiles::File(file)) = selection {
+        let path = base.join(relative_path(file)?);
+        let candidates = if path.is_file()
+            && (!payload.is_file() || path == payload)
+            && match excluded {
+                Some(excluded) => !path.canonicalize()?.starts_with(excluded),
+                None => true,
+            } {
+            vec![path]
+        } else {
+            Vec::new()
+        };
+        return match_selection(&candidates, base, selection);
+    }
     let candidates = if payload.is_file() {
         vec![payload.to_owned()]
     } else {
         let mut paths = Vec::new();
-        for entry in WalkDir::new(payload) {
+        for entry in WalkDir::new(payload)
+            .into_iter()
+            .filter_entry(|entry| excluded.is_none_or(|excluded| entry.path() != excluded))
+        {
             let entry = entry.map_err(io::Error::from)?;
-            if entry.path().is_file() {
+            let kind = entry.file_type();
+            if kind.is_file() || (kind.is_symlink() && entry.path().is_file()) {
                 paths.push(entry.into_path());
             }
         }
         paths.sort();
         paths
     };
-    let mut groups = BTreeMap::<String, Vec<PathBuf>>::new();
-    if let Some(DataFiles::Splits(splits)) = selection {
-        let flags = MatchOptions {
-            case_sensitive: true,
-            require_literal_separator: true,
-            require_literal_leading_dot: false,
-        };
-        for (split, patterns) in splits {
-            let mut selected = Vec::new();
-            let mut seen = HashSet::new();
-            for pattern in patterns {
-                let normalized = relative_path(pattern)?
-                    .components()
-                    .filter_map(|part| match part {
-                        std::path::Component::Normal(value) => value.to_str(),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("/");
-                let pattern = Pattern::new(&normalized).map_err(invalid_argument)?;
-                for path in &candidates {
-                    let relative = path.strip_prefix(base).unwrap();
-                    if pattern.matches_path_with(relative, flags) && seen.insert(path) {
-                        selected.push(path.clone());
-                    }
-                }
-            }
-            if selected.is_empty() {
-                return Err(invalid_argument(format!(
-                    "no downloaded files matched split {split:?}"
-                )));
-            }
-            groups.insert(split.clone(), selected);
-        }
-        return Ok(groups);
+    if let Some(selection) = selection {
+        return match_selection(&candidates, base, selection);
     }
-
+    let mut groups = BTreeMap::<String, Vec<PathBuf>>::new();
     let mut extensions = HashSet::new();
     for path in candidates {
         let relative = path.strip_prefix(base).unwrap();

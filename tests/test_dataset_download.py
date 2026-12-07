@@ -29,7 +29,8 @@ def server():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             requests.append(self.path)
-            status, headers, content = routes.get(self.path, (404, {}, b"missing"))
+            route = routes.get(self.path, (404, {}, b"missing"))
+            status, headers, content = route.pop(0) if isinstance(route, list) else route
             self.send_response(status)
             for name, value in headers.items():
                 self.send_header(name, value)
@@ -167,6 +168,61 @@ def test_http_short_body_leaves_no_completed_cache_entry(tmp_path: Path, server)
     assert not list((tmp_path / "downloads" / "http").iterdir())
 
 
+def test_http_retries_transient_status_and_incomplete_body(tmp_path, server) -> None:
+    endpoint, routes, requests = server
+    route = "/retry.jsonl?credential=hidden"
+    content = b'{"id":1}\n'
+    routes[route] = [
+        (429, {"Retry-After": "0"}, b"busy"),
+        (503, {"Retry-After": "Thu, 01 Jan 1970 00:00:00 GMT"}, b"retry"),
+        (200, {"Content-Length": str(len(content) + 20)}, content),
+        (200, {"Content-Length": str(len(content))}, content),
+    ]
+    raw = download_dataset(endpoint + route, cache_dir=tmp_path)
+    assert raw.read_bytes() == content
+    assert requests == [route] * 4
+    routes[route] = (403, {}, b"denied")
+    with pytest.raises(OSError, match="download HTTP file.*403") as error:
+        download_dataset(endpoint + route, cache_dir=tmp_path, refresh=True)
+    assert "credential" not in str(error.value)
+    assert len(requests) == 5
+
+
+@pytest.mark.parametrize("archive_first", [False, True])
+def test_http_archive_views_share_download_and_refresh(tmp_path, server, archive_first) -> None:
+    endpoint, routes, requests = server
+    source = endpoint + "/shared.zip"
+
+    def zip_data(number):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("train.jsonl", f'{{"id":{number}}}\n')
+        return output.getvalue()
+
+    initial = zip_data(1)
+    routes["/shared.zip"] = (200, {}, initial)
+    options = {"cache_dir": tmp_path}
+    if archive_first:
+        original = download_dataset(source, extract=False, **options)
+        expanded = download_dataset(source, offline=True, **options)
+    else:
+        expanded = download_dataset(source, **options)
+        original = download_dataset(source, extract=False, offline=True, **options)
+    assert original.read_bytes() == initial
+    assert (expanded / "train.jsonl").read_text() == '{"id":1}\n'
+    assert download_dataset(source, **options) == expanded
+    assert requests == ["/shared.zip"]
+
+    updated = zip_data(2)
+    routes["/shared.zip"] = (200, {}, updated)
+    newer = download_dataset(source, extract=False, refresh=True, **options)
+    assert newer.read_bytes() == updated
+    newer_expanded = download_dataset(source, offline=True, **options)
+    assert (newer_expanded / "train.jsonl").read_text() == '{"id":2}\n'
+    assert original.read_bytes() == initial
+    assert requests == ["/shared.zip"] * 2
+
+
 def test_two_processes_share_download_and_preparation(tmp_path: Path, server) -> None:
     endpoint, routes, requests = server
     routes["/rows.jsonl"] = (200, {}, b'{"id":1}\n' * 8192)
@@ -246,13 +302,57 @@ def test_huggingface_snapshot(monkeypatch, tmp_path: Path, server) -> None:
     prepared = download_dataset("hf:owner/data", format="arrow", offline=True, **options)
     with pa.ipc.open_file(str(prepared / "train.arrow")) as reader:
         assert reader.read_all().to_pylist() == [{"label": 1}]
-    assert requests == [
+    assert requests[:3] == [
         f"{api}/revision/refs%2Fv1",
         f"{tree}?recursive=true&expand=false",
-        f"{resolve}/README.md",
         f"{tree}?cursor=next",
-        f"{resolve}/data/test%20rows.jsonl",
     ]
+    assert sorted(requests[3:]) == sorted([
+        f"{resolve}/README.md",
+        f"{resolve}/data/test%20rows.jsonl",
+    ])
+
+
+def test_huggingface_selection_and_full_snapshot_reuse(monkeypatch, tmp_path, server) -> None:
+    import pyarrow as pa
+
+    endpoint, routes, requests = server
+    monkeypatch.setenv("HF_ENDPOINT", endpoint)
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    commit = "c" * 40
+    api = "/api/datasets/owner/data"
+    tree = f"{api}/tree/{commit}"
+    resolve = f"/datasets/owner/data/resolve/{commit}"
+    paths = ["data/train-000.jsonl", "data/train-001.jsonl", "data/test-000.jsonl", "README.md"]
+    routes[f"{api}/revision/main"] = (200, {}, json.dumps({"sha": commit}).encode())
+    routes[f"{tree}?recursive=true&expand=false"] = (
+        200, {"Link": f'<{tree}?cursor=2>; rel="next"'},
+        json.dumps([{"type": "file", "path": path} for path in paths[:2]]).encode(),
+    )
+    routes[f"{tree}?cursor=2"] = (
+        200, {}, json.dumps([{"type": "file", "path": path} for path in paths[2:]]).encode(),
+    )
+    for value, path in enumerate(paths):
+        routes[f"{resolve}/{path}"] = (200, {}, f'{{"id":{value}}}\n'.encode())
+    source = "hf:owner/data"
+    options = {"cache_dir": tmp_path}
+    prepared_options = {"format": "arrow", "data_files": {"train": "data/train-*.jsonl"}, **options}
+    prepared = download_dataset(source, **prepared_options)
+    with pa.ipc.open_file(str(prepared / "train.arrow")) as reader:
+        assert reader.read_all().to_pylist() == [{"id": 0}, {"id": 1}]
+    assert sorted(path for path in requests if path.startswith(resolve)) == [
+        f"{resolve}/{path}" for path in paths[:2]
+    ]
+    assert download_dataset(source, offline=True, **prepared_options) == prepared
+    with pytest.raises(FileNotFoundError):
+        download_dataset(source, offline=True, **options)
+    full = download_dataset(source, **options)
+    assert all((full / path).is_file() for path in paths)
+    assert sorted(path for path in requests if path.startswith(resolve)) == sorted(
+        f"{resolve}/{path}" for path in paths
+    )
+    assert download_dataset(source, offline=True, **options) == full
+    assert download_dataset(source, offline=True, **prepared_options) == prepared
 
 
 def test_huggingface_refresh_keeps_old_commit(monkeypatch, tmp_path: Path, server) -> None:
@@ -703,6 +803,11 @@ def test_prepare_compressed_jsonl_for_text(tmp_path, server) -> None:
     data = rivet.text.TextDataset.from_arrow(prepared / "train.arrow", label_column="label")
     assert data[0] == ("review", None, 1)
     assert raw.read_bytes() == raw_bytes
+    [expanded] = raw.parent.parent.glob(".expanded/*/data/train.jsonl")
+    previous = expanded.stat()
+    download_dataset(source, cache_dir=tmp_path, offline=True, format="arrow-ipc-stream")
+    assert expanded.stat().st_ino == previous.st_ino
+    assert expanded.stat().st_mtime_ns == previous.st_mtime_ns
     assert requests == ["/train.jsonl.gz"]
 
 
@@ -916,3 +1021,56 @@ def test_load_dataset_converts_arrow_file_to_lance(tmp_path: Path) -> None:
     (converted,) = cache.rglob("train.arrow")
     with pa.ipc.open_file(str(converted)) as reader:
         assert reader.read_all().equals(table)
+
+def test_same_format_ipc_file_preserves_bytes_and_counts_batches(tmp_path, server):
+    import pyarrow as pa
+
+    data = pa.table({"label": [1, 2, 3]})
+    buffer = io.BytesIO()
+    with pa.ipc.new_file(buffer, data.schema, options=pa.ipc.IpcWriteOptions(compression="lz4")) as writer:
+        writer.write_table(data, max_chunksize=2)
+    endpoint, routes, _ = server
+    original = buffer.getvalue()
+    routes["/train.arrow"] = (200, {}, original)
+    prepared = download_dataset(endpoint + "/train.arrow", cache_dir=tmp_path, format="arrow")
+    assert (prepared / "train.arrow").read_bytes() == original
+    manifest = json.loads((prepared / "dataset.json").read_text())
+    assert manifest["splits"]["train"]["num_rows"] == 3
+
+
+def test_local_prepare_only_fingerprints_selected_files(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    source = tmp_path / "source"
+    source.mkdir()
+
+    def write_shard(name, label):
+        pq.write_table(pa.table({"image": [b"encoded"], "label": [label]}), source / name)
+
+    write_shard("train-0.parquet", 1)
+    options = {"cache_dir": source, "data_files": {"train": "train-*.parquet"}}
+    output = source / ".local-prepared"
+
+    def prepare():
+        return rivet.load_dataset(source, split="train", **options)
+
+    def variants():
+        return set(output.glob("*/*/dataset.json"))
+
+    assert len(prepare()) == 1
+    initial = variants()
+    assert len(initial) == 1
+    (source / "ignored.jsonl").write_text('{"label":9}\n')
+    (source / "dataset.json").write_text("unused manifest")
+    assert len(prepare()) == 1
+    assert variants() == initial
+    write_shard("train-1.parquet", 2)
+    assert len(prepare()) == 2
+    assert len(variants()) == 2
+    (source / "train-1.parquet").unlink()
+    assert len(prepare()) == 1
+    assert len(variants()) == 2
+    write_shard("train-0.parquet", 10)
+    assert len(prepare()) == 1
+    assert len(variants()) == 3

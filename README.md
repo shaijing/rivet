@@ -48,12 +48,17 @@ publishes a changed source as a new version and keeps previously downloaded
 commits available offline. Prepared bundles are keyed by the saved input
 version and conversion options.
 
-Rivet retains the original HTTP archive and extracts a separate copy by
-default. Pass `extract=False` to skip extraction. Pass `sha256="..."` to verify
+Rivet retains the original HTTP archive and extracts it by default. Pass
+`extract=False` to get the original archive. Both options reuse the cached
+response, and conversions reuse extracted data. Pass `sha256="..."` to verify
 an expected SHA-256 against the original HTTP response, or `verify=True` to
 recompute the digest of a cached HTTP download and compare it to its recorded
 digest. Managed download entries require `download.json`. Dataset bundles use
 `dataset.json` with `format_version: 2` and `uri` for split locations.
+
+For a Hugging Face dataset, pass `data_files` with a prepared format to
+download only the matching files. A raw request still returns a complete
+snapshot and can reuse selected files already cached for the same commit.
 
 By default `download_dataset()` only populates the original cache.
 `rivet.load_dataset("hf:uoft-cs/cifar10", split="train")` prepares the downloaded
