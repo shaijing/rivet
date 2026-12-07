@@ -11,10 +11,19 @@ permissions:
 
 jobs:
   linux:
-    name: CPython 3.13 / manylinux_2_35 x86_64
+    name: CPython ${{ matrix.python }} / manylinux_2_35 x86_64
     runs-on: ubuntu-22.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.13"
+            abi: cp313
+          - python: "3.14"
+            abi: cp314
     env:
+      WHEEL_ABI: ${{ matrix.abi }}
       CARGO_BUILD_JOBS: "2"
       PROTOC: /usr/bin/protoc
       PROTOC_INCLUDE: /usr/include
@@ -24,7 +33,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@v7.6.0
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
           activate-environment: true
 
       - uses: dtolnay/rust-toolchain@stable
@@ -61,17 +70,23 @@ jobs:
           args: >-
             --release --locked --zig --manylinux 2_35 --auditwheel repair
             --features blas
-            --interpreter python3.13 --out dist
+            --interpreter python --out dist
 
       - name: Inspect repaired wheel
         run: |
           auditwheel show dist/*.whl
           python - <<'PY'
+          import os
+          import sys
           from pathlib import Path
           from zipfile import ZipFile
 
           wheel, = Path("dist").glob("*.whl")
-          assert "manylinux_2_35_x86_64" in wheel.name, wheel.name
+          abi = os.environ["WHEEL_ABI"]
+          assert abi == f"cp{sys.version_info.major}{sys.version_info.minor}"
+          _, python_tag, abi_tag, platform_tag = wheel.stem.rsplit("-", 3)
+          assert python_tag == abi_tag == abi, wheel.name
+          assert "manylinux_2_35_x86_64" in platform_tag.split("."), wheel.name
           with ZipFile(wheel) as archive:
               libraries = [Path(name).name for name in archive.namelist() if ".so" in name]
               for dependency in ("libopenblas", "libgfortran", "libquadmath"):
@@ -80,8 +95,7 @@ jobs:
 
       - name: Check installed wheel
         run: |
-          uv pip install numpy
-          uv pip install --no-deps dist/*.whl
+          uv pip install --only-binary=:all: dist/*.whl
           cd "$RUNNER_TEMP"
           python -c 'import rivet; from rivet._rivet import _LanceDataset; assert rivet.vision.Pipeline is rivet.Pipeline'
           python - <<'PY'
@@ -101,17 +115,26 @@ jobs:
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
-          name: wheels-cp313-manylinux_2_35-x86_64
+          name: wheels-${{ matrix.abi }}-manylinux_2_35-x86_64
           path: dist/*.whl
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
 
   windows:
-    name: CPython 3.13 / Windows x86-64
+    name: CPython ${{ matrix.python }} / Windows x86-64
     runs-on: windows-2025
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.13"
+            abi: cp313
+          - python: "3.14"
+            abi: cp314
     env:
+      WHEEL_ABI: ${{ matrix.abi }}
       CARGO_BUILD_JOBS: "2"
 
     steps:
@@ -119,7 +142,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
           architecture: x64
 
       - uses: dtolnay/rust-toolchain@stable
@@ -148,8 +171,9 @@ jobs:
       - name: Inspect and repair Windows wheel
         run: |
           $wheels = @(Get-ChildItem dist/windows-raw -Filter "*.whl")
-          if ($wheels.Count -ne 1 -or $wheels[0].Name -notlike "*-cp313-cp313-win_amd64.whl") {
-            throw "Expected exactly one CPython 3.13 win_amd64 wheel"
+          $suffix = "-${env:WHEEL_ABI}-${env:WHEEL_ABI}-win_amd64.whl"
+          if ($wheels.Count -ne 1 -or $wheels[0].Name -notlike "*$suffix") {
+            throw "Expected exactly one $env:WHEEL_ABI win_amd64 wheel"
           }
           $wheel = $wheels[0].FullName
           $dllDir = Join-Path $env:VCPKG_ROOT "installed/x64-windows/bin"
@@ -160,8 +184,9 @@ jobs:
       - name: Check installed Windows wheel
         run: |
           $wheels = @(Get-ChildItem dist/windows -Filter "*.whl")
-          if ($wheels.Count -ne 1 -or $wheels[0].Name -notlike "*-cp313-cp313-win_amd64.whl") {
-            throw "Expected exactly one repaired CPython 3.13 win_amd64 wheel"
+          $suffix = "-${env:WHEEL_ABI}-${env:WHEEL_ABI}-win_amd64.whl"
+          if ($wheels.Count -ne 1 -or $wheels[0].Name -notlike "*$suffix") {
+            throw "Expected exactly one repaired $env:WHEEL_ABI win_amd64 wheel"
           }
 
           $smoke = Join-Path $env:RUNNER_TEMP "rivet-wheel-smoke"
@@ -178,6 +203,8 @@ jobs:
           from tempfile import TemporaryDirectory
 
           import ctypes
+          import os
+          import sys
           from ctypes import wintypes
 
           import pyarrow as pa
@@ -185,6 +212,7 @@ jobs:
           import rivet
           import rivet._rivet
 
+          assert os.environ["WHEEL_ABI"] == f"cp{sys.version_info.major}{sys.version_info.minor}"
           site_packages = Path(rivet._rivet.__file__).resolve().parent.parent
           library, = (site_packages / "rivet.libs").glob("*openblas*.dll")
           get_module = ctypes.WinDLL("kernel32", use_last_error=True).GetModuleHandleW
@@ -213,7 +241,7 @@ jobs:
       - name: Upload Windows wheel
         uses: actions/upload-artifact@v4
         with:
-          name: wheels-cp313-win_amd64
+          name: wheels-${{ matrix.abi }}-win_amd64
           path: dist/windows/*.whl
           if-no-files-found: error
           compression-level: 0
