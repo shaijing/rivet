@@ -61,13 +61,20 @@ cargo bench -j 12 -p rivet-vision --bench pipeline_workers
 ```
 
 This Criterion bench uses in-memory synthetic RGB inputs and compares 0, 1,
-2, 4, 8, and 16 workers with batch size 128 and prefetch 2. The pipelines
-cover crop and flip with both normalization orders, resized crop and color
-jitter, affine and Gaussian blur, both RandomSnow methods (Bleach and
-Texture) with normalization, five-crop normalization, and PNG decode with
-resize and normalization. Each iteration compiles and primes the
-loader before timing the remaining batches. Throughput counts source
-images, including for five-crop, which produces five views per image.
+2, 4, 8, and 16 workers with batch size 128 and prefetch 2. The workloads
+cover these pipeline families:
+
+- Dense normalization, crop and flip with both normalization orders, and
+  center crop with one-channel grayscale.
+- Resized crop with color jitter, affine with Gaussian blur, perspective
+  with Gaussian noise, and both RandomSnow methods.
+- RandAugment with random erasing, nested RandomChoice and RandomApply,
+  and five-crop normalization.
+- PNG decode with resize, JPEG decode with random crop, and sample
+  augmentation followed by batch-level MixUp or CutMix.
+
+Each iteration compiles and primes the loader before timing the remaining
+batches. Throughput counts source images, including for five-crop.
 
 To run one worker and transform combination:
 
