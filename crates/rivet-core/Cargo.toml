@@ -19,7 +19,7 @@ criterion.workspace = true
 default = []
 
 # Use native CBLAS for CPU F32/F64 linear algebra. The binding defaults to
-# dynamic LP64 FlexiBLAS and requires its development libraries at build time.
+# dynamic LP64 OpenBLAS and requires its development libraries at build time.
 blas = ["dep:rivet-blas-sys"]
 
 # Makes narrowly scoped internal measurement helpers available to Criterion

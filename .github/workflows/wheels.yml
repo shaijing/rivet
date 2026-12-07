@@ -129,10 +129,21 @@ jobs:
       - name: Install wheel tools
         run: python -m pip install "maturin==1.15.0" "delvewheel==1.13.4"
 
-      - name: Build Windows wheel
+      - name: Install x64 OpenBLAS
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $root -or -not (Test-Path (Join-Path $root "vcpkg.exe"))) {
+            throw "vcpkg is required on the Windows runner"
+          }
+          & (Join-Path $root "vcpkg.exe") install openblas:x64-windows --classic
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+          "VCPKGRS_TRIPLET=x64-windows" >> $env:GITHUB_ENV
+
+      - name: Build Windows wheel with OpenBLAS
         run: >-
           maturin build --release --locked --target x86_64-pc-windows-msvc
-          --interpreter python --out dist/windows-raw
+          --features blas --interpreter python --out dist/windows-raw
 
       - name: Inspect and repair Windows wheel
         run: |
@@ -141,9 +152,10 @@ jobs:
             throw "Expected exactly one CPython 3.13 win_amd64 wheel"
           }
           $wheel = $wheels[0].FullName
-          python -m delvewheel show $wheel
+          $dllDir = Join-Path $env:VCPKG_ROOT "installed/x64-windows/bin"
+          python -m delvewheel show --add-path $dllDir $wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m delvewheel repair --wheel-dir dist/windows $wheel
+          python -m delvewheel repair --add-path $dllDir --wheel-dir dist/windows $wheel
 
       - name: Check installed Windows wheel
         run: |
@@ -165,9 +177,28 @@ jobs:
           from pathlib import Path
           from tempfile import TemporaryDirectory
 
+          import ctypes
+          from ctypes import wintypes
+
           import pyarrow as pa
           import pyarrow.ipc as ipc
           import rivet
+          import rivet._rivet
+
+          site_packages = Path(rivet._rivet.__file__).resolve().parent.parent
+          library, = (site_packages / "rivet.libs").glob("*openblas*.dll")
+          get_module = ctypes.WinDLL("kernel32", use_last_error=True).GetModuleHandleW
+          get_module.argtypes = [wintypes.LPCWSTR]
+          get_module.restype = wintypes.HMODULE
+          handle = get_module(str(library))
+          assert handle, f"{library} was not loaded by the installed wheel"
+
+          sdot = ctypes.CDLL(str(library), handle=handle).cblas_sdot
+          floats = ctypes.POINTER(ctypes.c_float)
+          sdot.argtypes = [ctypes.c_int, floats, ctypes.c_int, floats, ctypes.c_int]
+          sdot.restype = ctypes.c_float
+          vector = ctypes.c_float * 2
+          assert sdot(2, vector(1, 2), 1, vector(3, 4), 1) == 11.0
 
           with TemporaryDirectory() as directory:
               path = Path(directory) / "train.arrow"

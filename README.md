@@ -299,10 +299,15 @@ the `rivet-core` feature `blas` to use native CBLAS instead:
 rivet-core = { version = "0.1.0", features = ["blas"] }
 ```
 
-The optional `rivet-blas-sys` binding defaults to dynamic LP64 FlexiBLAS.
-Install the FlexiBLAS development package so `pkg-config --libs flexiblas`
-works (for example, `flexiblas-devel` on Fedora). The resulting binary also
-requires the FlexiBLAS runtime. Both paths support CPU F32/F64 matrices,
+The optional `rivet-blas-sys` binding defaults to dynamic LP64 OpenBLAS.
+On Linux, install the OpenBLAS development package so `pkg-config --libs openblas`
+works. On Windows x64 with MSVC, set `VCPKG_ROOT` to your vcpkg installation and
+run `vcpkg install openblas:x64-windows`. For a local build, register the
+vcpkg `installed/x64-windows/bin` directory with `os.add_dll_directory()`
+before importing Rivet and keep the returned handle open.
+The Windows wheel workflow bundles the required DLLs with `delvewheel`.
+
+The Rust and BLAS paths both support CPU F32/F64 matrices,
 including offset, transposed, and padded views. Regular layouts use native
 kernels directly; other layouts use typed fallback loops without input copies.
 With `blas`, a single output column (including `mv`) uses `sgemv`/`dgemv`. F32/F64
