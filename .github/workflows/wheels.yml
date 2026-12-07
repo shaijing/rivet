@@ -266,9 +266,125 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  macos:
+    name: CPython ${{ matrix.python }} / macOS ARM64
+    runs-on: macos-15
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.13"
+            abi: cp313
+          - python: "3.14"
+            abi: cp314
+    env:
+      WHEEL_ABI: ${{ matrix.abi }}
+      CARGO_BUILD_JOBS: "2"
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: arm64
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Install OpenBLAS and wheel tools
+        run: |
+          brew install openblas pkgconf
+          openblas_pkgconfig="$(brew --prefix openblas)/lib/pkgconfig"
+          PKG_CONFIG_PATH="$openblas_pkgconfig" pkg-config --modversion openblas
+          echo "PKG_CONFIG_PATH=$openblas_pkgconfig" >> "$GITHUB_ENV"
+          python -m pip install "maturin==1.15.0" "delocate==0.13.0"
+
+      - name: Build macOS ARM64 wheel
+        run: >-
+          maturin build --release --locked --target aarch64-apple-darwin
+          --features blas --interpreter python --out dist/macos-raw
+
+      - name: Repair and inspect macOS wheel
+        run: |
+          delocate-wheel --require-archs arm64 --wheel-dir dist/macos dist/macos-raw/*.whl
+          delocate-listdeps dist/macos/*.whl
+          python - <<'PY'
+          import os
+          import platform
+          import sys
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          wheel, = Path("dist/macos").glob("*.whl")
+          abi = os.environ["WHEEL_ABI"]
+          assert platform.machine() == "arm64"
+          assert abi == f"cp{sys.version_info.major}{sys.version_info.minor}"
+          _, python_tag, abi_tag, platform_tag = wheel.stem.rsplit("-", 3)
+          assert python_tag == abi_tag == abi, wheel.name
+          assert platform_tag.startswith("macosx_") and platform_tag.endswith("_arm64"), wheel.name
+          with ZipFile(wheel) as archive:
+              libraries = [Path(name).name for name in archive.namelist() if name.endswith(".dylib")]
+              assert any("openblas" in name for name in libraries), libraries
+          PY
+
+      - name: Check installed macOS wheel
+        run: |
+          smoke="$RUNNER_TEMP/rivet-wheel-smoke"
+          python -m venv "$smoke"
+          "$smoke/bin/python" -m pip install --only-binary=:all: dist/macos/*.whl
+          cd "$RUNNER_TEMP"
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$smoke/bin/python" -I - <<'PY'
+          import ctypes
+          import os
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+
+          import pyarrow as pa
+          import pyarrow.ipc as ipc
+          import rivet._rivet
+
+          dyld = ctypes.CDLL(None)
+          image_count = dyld._dyld_image_count
+          image_count.restype = ctypes.c_uint32
+          image_name = dyld._dyld_get_image_name
+          image_name.argtypes = [ctypes.c_uint32]
+          image_name.restype = ctypes.c_char_p
+
+          package = Path(rivet._rivet.__file__).resolve().parent
+          libraries = []
+          for index in range(image_count()):
+              name = image_name(index)
+              if name:
+                  path = Path(os.fsdecode(name)).resolve()
+                  if "openblas" in path.name and path.is_relative_to(package):
+                      libraries.append(path)
+          assert libraries, "Rivet did not load OpenBLAS from the installed wheel"
+
+          with TemporaryDirectory() as directory:
+              path = Path(directory) / "train.arrow"
+              table = pa.table({"image": [b"encoded"], "label": [7]})
+              with path.open("wb") as sink, ipc.new_file(sink, table.schema) as writer:
+                  writer.write_table(table)
+              assert rivet.load_dataset(path).get_encoded(0)["label"] == 7
+          PY
+
+      - name: Upload macOS wheels
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.abi }}-macos-arm64
+          path: dist/macos/*.whl
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   release:
     name: Publish GitHub Release
-    needs: [linux, windows]
+    needs: [linux, windows, macos]
     if: ${{ !cancelled() && needs.linux.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-22.04
     permissions:
