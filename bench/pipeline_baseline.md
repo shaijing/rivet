@@ -53,3 +53,25 @@ The default sweep runs with 0, 1, 2, 4, 8, and 16 workers. Pass counts after
 throughput excludes the first epoch. Each pipeline's speedup is relative to
 the first worker count passed to `--worker-sweep`. Omit `--worker-sweep` for
 the usual torchvision comparison at one selected worker count.
+
+## Rust transform pipeline worker sweep
+
+```bash
+cargo bench -j 12 -p rivet-vision --bench pipeline_workers
+```
+
+This Criterion bench uses in-memory synthetic RGB inputs and compares 0, 1,
+2, 4, 8, and 16 workers with batch size 128 and prefetch 2. The pipelines
+cover crop and flip with both normalization orders, resized crop and color
+jitter, affine and Gaussian blur, both RandomSnow methods (Bleach and
+Texture) with normalization, five-crop normalization, and PNG decode with
+resize and normalization. Each iteration compiles and primes the
+loader before timing the remaining batches. Throughput counts source
+images, including for five-crop, which produces five views per image.
+
+To run one worker and transform combination:
+
+```bash
+cargo bench -j 12 -p rivet-vision --bench pipeline_workers -- \
+  'pipeline_workers/crop_flip_to_tensor_normalize/workers=16'
+```

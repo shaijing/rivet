@@ -46,6 +46,10 @@ harness = false
 name = "transforms"
 harness = false
 
+[[bench]]
+name = "pipeline_workers"
+harness = false
+
 [[example]]
 name = "convert_hf_lance"
 required-features = ["lance"]
