@@ -317,9 +317,28 @@ jobs:
           python-version: ${{ matrix.python }}
           architecture: arm64
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
+      - name: Install isolated Rust toolchain
+        run: |
+          # Avoid reusing the runner's Rust installation metadata.
+          export RUSTUP_HOME="$RUNNER_TEMP/rivet-rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+
+          python - <<'PY'
+          import subprocess
+          import tomllib
+          from pathlib import Path
+
+          toolchain = tomllib.loads(Path("rust-toolchain.toml").read_text())["toolchain"]
+          args = [
+              "rustup", "toolchain", "install", toolchain["channel"],
+              "--profile", toolchain["profile"], "--target", "aarch64-apple-darwin",
+          ]
+          args.extend(f"--component={name}" for name in toolchain["components"])
+          subprocess.run(args, check=True)
+          PY
+
+          rustc --version
+          cargo metadata --locked --no-deps --format-version 1 >/dev/null
 
       - name: Install OpenBLAS and wheel tools
         run: |
