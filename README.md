@@ -41,11 +41,19 @@ Original downloads go to `$XDG_CACHE_HOME/rivet/downloads`, and prepared
 datasets go to `$XDG_CACHE_HOME/rivet/datasets`. The default XDG cache root is
 `~/.cache`. With `cache_dir`, originals go to `<cache_dir>/downloads` and
 prepared bundles to `<cache_dir>/<dataset>/<cache-key>`. Use `offline=True` to
-use only cached files. The first
-successful download is reused for the same source and revision. Pin a commit
-for reproducibility or remove the corresponding cache entry to update a
-moving branch. Rivet retains the original HTTP archive and extracts a separate
-copy by default. Pass `extract=False` to skip extraction.
+use only cached files. A cache hit checks the cached paths and recorded file
+sizes. Rivet can rebuild damaged entries online. Use `refresh=True` to resolve
+a Git or Hugging Face revision again or to redownload an HTTP source. Rivet
+publishes a changed source as a new version and keeps previously downloaded
+commits available offline. Prepared bundles are keyed by the saved input
+version and conversion options.
+
+Rivet retains the original HTTP archive and extracts a separate copy by
+default. Pass `extract=False` to skip extraction. Pass `sha256="..."` to verify
+an expected SHA-256 against the original HTTP response, or `verify=True` to
+recompute the digest of a cached HTTP download and compare it to its recorded
+digest. Managed download entries require `download.json`. Dataset bundles use
+`dataset.json` with `format_version: 2` and `uri` for split locations.
 
 By default `download_dataset()` only populates the original cache.
 `rivet.load_dataset("hf:uoft-cs/cifar10", split="train")` prepares the downloaded
@@ -123,8 +131,9 @@ for item in rivet.list_datasets():
     print(item["name"], item["kind"], item["path"], item["splits"])
 ```
 
-Each cached variant has its own entry. A download's source and revision
-are included when an import manifest records them.
+Each cached variant has its own entry. New downloads include their source and
+the resolved commit when available. Older entries can also get source and
+revision information from an import manifest.
 
 ### Use the command line
 
@@ -147,7 +156,7 @@ Use `--all` to show separate original download variants. With `--json`,
 `prepared_variants` lists all preparations in a row and `prepared` gives the
 preferred preparation.
 Both commands accept `--cache-dir`. Run `rivet download --help` for
-revision, archive extraction, and split selection options.
+revision, refresh, HTTP checksum verification, archive extraction, and split selection options.
 
 Delete a dataset using the exact name shown by `rivet list`. By default this
 removes all matching original downloads and preparations. To remove one

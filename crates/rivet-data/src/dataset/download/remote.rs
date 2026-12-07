@@ -8,6 +8,7 @@ use std::time::Duration;
 use percent_encoding::percent_decode_str;
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use url::Url;
 use walkdir::WalkDir;
 
@@ -38,7 +39,7 @@ pub(super) fn git_url(location: &str) -> DataResult<String> {
     }
 }
 
-pub(super) fn git(url: &str, destination: &Path, revision: Option<&str>) -> DataResult<()> {
+pub(super) fn git(url: &str, destination: &Path, revision: Option<&str>) -> DataResult<String> {
     let run = |command: &mut Command| -> DataResult<()> {
         let status = command
             .env(
@@ -72,6 +73,13 @@ pub(super) fn git(url: &str, destination: &Path, revision: Option<&str>) -> Data
         "HEAD"
     };
     run(checkout().args(["checkout", "--detach", head]))?;
+    let commit = checkout()
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()?;
+    if !commit.status.success() {
+        return Err(io::Error::other("git could not resolve the checked-out commit").into());
+    }
+    let commit = String::from_utf8_lossy(&commit.stdout).trim().to_owned();
     fs::remove_dir_all(destination.join(".git"))?;
     let root = destination.canonicalize()?;
     for entry in WalkDir::new(destination) {
@@ -88,7 +96,7 @@ pub(super) fn git(url: &str, destination: &Path, revision: Option<&str>) -> Data
             )));
         }
     }
-    Ok(())
+    Ok(commit)
 }
 
 fn client() -> DataResult<Client> {
@@ -107,15 +115,53 @@ fn send(request: RequestBuilder) -> DataResult<Response> {
         .map_err(|err| io::Error::other(err.without_url()).into())
 }
 
-fn save(mut response: Response, path: &Path) -> DataResult<()> {
+fn save(mut response: Response, path: &Path, digest: Option<&mut Sha256>) -> DataResult<u64> {
+    use std::io::{Read, Write};
+
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    io::copy(&mut response, &mut File::create_new(path)?)?;
-    Ok(())
+    let expected = response.content_length();
+    let mut file = File::create_new(path)?;
+    let size = if let Some(digest) = digest {
+        let mut buffer = [0; 64 * 1024];
+        let mut size = 0;
+        loop {
+            let count = response.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            let bytes = &buffer[..count];
+            file.write_all(bytes)?;
+            digest.update(bytes);
+            size += count as u64;
+        }
+        size
+    } else {
+        io::copy(&mut response, &mut file)?
+    };
+    if expected.is_some_and(|expected| expected != size) {
+        return Err(
+            io::Error::new(io::ErrorKind::InvalidData, "HTTP response length mismatch").into(),
+        );
+    }
+    Ok(size)
 }
 
-pub(super) fn http(source: &str, destination: &Path, extract: bool) -> DataResult<PathBuf> {
+pub(super) struct HttpDownload {
+    pub artifact: PathBuf,
+    pub original: PathBuf,
+    pub size: u64,
+    pub etag: Option<String>,
+    pub sha256: String,
+}
+
+pub(super) fn http(
+    source: &str,
+    destination: &Path,
+    extract: bool,
+    expected: Option<&str>,
+) -> DataResult<HttpDownload> {
     let url = parse_url(source)?;
     let segment = url.path().rsplit('/').next().unwrap_or_default();
     let decoded = percent_decode_str(segment).decode_utf8_lossy();
@@ -128,18 +174,40 @@ pub(super) fn http(source: &str, destination: &Path, extract: bool) -> DataResul
     } else {
         "download"
     };
-    let artifact = destination.join(name);
-    save(send(client()?.get(url))?, &artifact)?;
+    let original = destination.join(name);
+    let response = send(client()?.get(url.clone()))?;
+    let etag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let mut digest = Sha256::new();
+    let size = save(response, &original, Some(&mut digest))?;
+    let sha256 = hex::encode(digest.finalize());
+    if expected.is_some_and(|expected| !sha256.eq_ignore_ascii_case(expected)) {
+        return Err(
+            io::Error::new(io::ErrorKind::InvalidData, "HTTP download SHA-256 mismatch").into(),
+        );
+    }
 
+    let mut result = HttpDownload {
+        artifact: original.clone(),
+        original,
+        size,
+        etag,
+        sha256,
+    };
     if extract {
         let unpacked = destination.with_file_name("unpacked");
-        if archive::unpack(&artifact, &unpacked)? {
-            fs::rename(destination, destination.with_file_name("original"))?;
+        if archive::unpack(&result.original, &unpacked)? {
+            let originals = destination.with_file_name("original");
+            fs::rename(destination, &originals)?;
             fs::rename(unpacked, destination)?;
-            return Ok(destination.to_owned());
+            result.original = originals.join(name);
+            result.artifact = destination.to_owned();
         }
     }
-    Ok(artifact)
+    Ok(result)
 }
 
 #[derive(Deserialize)]
@@ -199,7 +267,7 @@ pub(super) fn hugging_face(
     repo: &str,
     revision: Option<&str>,
     destination: &Path,
-) -> DataResult<()> {
+) -> DataResult<String> {
     let repo: Vec<_> = repo.split('/').collect();
     if repo.len() > 2
         || !repo.iter().all(|part| {
@@ -298,6 +366,7 @@ pub(super) fn hugging_face(
             save(
                 send(get(at(&endpoint, &file)))?,
                 &destination.join(entry.path),
+                None,
             )?;
         }
         let Some(next) = next else { break };
@@ -306,5 +375,5 @@ pub(super) fn hugging_face(
         }
         page = next;
     }
-    Ok(())
+    Ok(info.sha)
 }

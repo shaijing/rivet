@@ -79,7 +79,7 @@ impl TorchDatasetProvider for Torchvision {
 /// Set offline=True to reuse only completed cache entries and extract=False
 /// to keep HTTP archives. Use data_files and json_columns with a prepared format.
 #[pyfunction]
-#[pyo3(signature = (source, *, revision=None, cache_dir=None, offline=false, extract=true, format="raw", data_files=None, json_columns=None))]
+#[pyo3(signature = (source, *, revision=None, cache_dir=None, offline=false, extract=true, format="raw", data_files=None, json_columns=None, refresh=false, sha256=None, verify=false))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn download_dataset(
     py: Python<'_>,
@@ -91,6 +91,9 @@ pub(crate) fn download_dataset(
     format: &str,
     data_files: Option<Bound<'_, PyAny>>,
     json_columns: Option<Bound<'_, PyAny>>,
+    refresh: bool,
+    sha256: Option<String>,
+    verify: bool,
 ) -> PyResult<PathBuf> {
     let format = format.parse::<DownloadFormat>().map_err(to_py_err)?;
     if format == DownloadFormat::Raw && (data_files.is_some() || json_columns.is_some()) {
@@ -117,6 +120,9 @@ pub(crate) fn download_dataset(
         revision,
         cache_dir,
         offline,
+        refresh,
+        sha256,
+        verify,
         keep_archive: !extract,
         format,
         data_files,

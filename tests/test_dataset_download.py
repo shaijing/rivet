@@ -13,9 +13,9 @@ from pathlib import Path
 from threading import Thread
 
 import pytest
+from rivet._rivet import _HAS_LANCE
 
 import rivet
-from rivet._rivet import _HAS_LANCE
 from rivet.vision import download_dataset
 
 requires_lance = pytest.mark.skipif(not _HAS_LANCE, reason="Rivet built without Lance")
@@ -73,6 +73,123 @@ def test_http_cache_and_offline(monkeypatch, tmp_path: Path, server) -> None:
         download_dataset(source, offline=True)
     assert rivet.list_datasets() == []
     assert requests == ["/train.parquet?download=1"]
+
+
+def test_http_verification_and_version_refresh(tmp_path: Path, server) -> None:
+    endpoint, routes, requests = server
+    source = endpoint + "/version.jsonl?secret=hidden"
+    route = "/version.jsonl?secret=hidden"
+    options = {"cache_dir": tmp_path}
+    content = b'{"id":1}\n'
+    digest = hashlib.sha256(content).hexdigest()
+    routes[route] = (200, {"ETag": '"first"', "Content-Length": str(len(content))}, content)
+
+    with pytest.raises(OSError, match="SHA-256 mismatch"):
+        download_dataset(source, sha256="0" * 64, **options)
+    assert rivet.list_datasets(tmp_path) == []
+
+    first = download_dataset(source, sha256=digest, **options)
+    first_prepared = download_dataset(source, format="arrow", **options)
+    [entry] = [entry for entry in rivet.list_datasets(tmp_path) if entry["kind"] == "download"]
+    assert entry["source"] == endpoint + "/version.jsonl"
+    metadata = json.loads((first.parent.parent / "download.json").read_text())
+    assert metadata["etag"] == '"first"'
+    assert metadata["sha256"] == digest
+    first.write_bytes(b'{"id":0}\n')
+    with pytest.raises(OSError, match="SHA-256 mismatch"):
+        download_dataset(source, offline=True, verify=True, **options)
+    assert download_dataset(source, verify=True, **options) == first
+    assert first.read_bytes() == content
+
+    updated = b'{"id":2}\n'
+    routes[route] = (200, {"ETag": '"second"'}, updated)
+    with pytest.raises(OSError, match="SHA-256 mismatch"):
+        download_dataset(source, refresh=True, sha256=digest, **options)
+    assert download_dataset(source, offline=True, **options) == first
+    second = download_dataset(source, refresh=True, **options)
+    assert second != first and second.read_bytes() == updated
+    assert first.read_bytes() == content
+    assert download_dataset(source, offline=True, verify=True, **options) == second
+    second_prepared = download_dataset(source, format="arrow", offline=True, **options)
+    assert second_prepared != first_prepared
+
+    routes[route] = (200, {"ETag": '"first"'}, content)
+    assert download_dataset(source, refresh=True, **options) == first
+    assert download_dataset(source, format="arrow", offline=True, **options) == first_prepared
+    assert requests == [route] * 6
+
+
+def test_damaged_raw_and_prepared_cache(tmp_path: Path, server) -> None:
+    endpoint, routes, requests = server
+    routes["/rows.jsonl"] = (200, {}, b'{"id":1}\n')
+    source = endpoint + "/rows.jsonl"
+    options = {"cache_dir": tmp_path}
+    raw = download_dataset(source, **options)
+    prepared = download_dataset(source, format="arrow", **options)
+    raw.unlink()
+    with pytest.raises(OSError, match="corrupt dataset cache entry"):
+        download_dataset(source, offline=True, **options)
+    assert all(entry["path"] != raw for entry in rivet.list_datasets(tmp_path))
+    assert download_dataset(source, **options) == raw
+
+    for name in ("train.arrow", "dataset.json"):
+        (prepared / name).unlink()
+        with pytest.raises(OSError, match="corrupt dataset cache entry"):
+            download_dataset(source, format="arrow", offline=True, **options)
+        assert all(entry["path"] != prepared for entry in rivet.list_datasets(tmp_path))
+        assert download_dataset(source, format="arrow", **options) == prepared
+
+    (prepared / "train.arrow").write_bytes(b"truncated")
+    with pytest.raises(OSError, match="recorded size"):
+        download_dataset(source, format="arrow", offline=True, **options)
+    assert download_dataset(source, format="arrow", **options) == prepared
+
+    marker = raw.parent.parent / "artifact"
+    marker.write_text("../outside")
+    with pytest.raises(OSError, match="corrupt dataset cache entry"):
+        download_dataset(source, offline=True, **options)
+    assert download_dataset(source, **options) == raw
+
+    metadata = raw.parent.parent / "download.json"
+    metadata.unlink()
+    with pytest.raises(OSError, match="missing download.json"):
+        download_dataset(source, offline=True, **options)
+    assert download_dataset(source, **options) == raw
+    assert requests == ["/rows.jsonl"] * 4
+
+
+def test_http_short_body_leaves_no_completed_cache_entry(tmp_path: Path, server) -> None:
+    endpoint, routes, _ = server
+    routes["/short.txt"] = (200, {"Content-Length": "128"}, b"short")
+    with pytest.raises(OSError):
+        download_dataset(endpoint + "/short.txt", cache_dir=tmp_path)
+    assert rivet.list_datasets(tmp_path) == []
+    assert not list((tmp_path / "downloads" / "http").iterdir())
+
+
+def test_two_processes_share_download_and_preparation(tmp_path: Path, server) -> None:
+    endpoint, routes, requests = server
+    routes["/rows.jsonl"] = (200, {}, b'{"id":1}\n' * 8192)
+    command = [
+        sys.executable,
+        "-c",
+        (
+            "import rivet, sys; print(rivet.download_dataset(sys.argv[1],"
+            " cache_dir=sys.argv[2], format='arrow'))"
+        ),
+        endpoint + "/rows.jsonl",
+        str(tmp_path),
+    ]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as first, subprocess.Popen(
+        command, stdout=subprocess.PIPE, text=True
+    ) as second:
+        first_path, _ = first.communicate(timeout=30)
+        second_path, _ = second.communicate(timeout=30)
+    assert first.returncode == second.returncode == 0
+    assert first_path == second_path
+    assert Path(first_path.strip(), "train.arrow").is_file()
+    assert requests == ["/rows.jsonl"]
+    assert len([entry for entry in rivet.list_datasets(tmp_path) if entry["kind"] == "derived"]) == 1
 
 
 def test_http_failure_and_unsafe_archive_are_not_cached(tmp_path: Path, server) -> None:
@@ -138,6 +255,40 @@ def test_huggingface_snapshot(monkeypatch, tmp_path: Path, server) -> None:
     ]
 
 
+def test_huggingface_refresh_keeps_old_commit(monkeypatch, tmp_path: Path, server) -> None:
+    import pyarrow as pa
+
+    endpoint, routes, requests = server
+    monkeypatch.setenv("HF_ENDPOINT", endpoint)
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    api = "/api/datasets/owner/data"
+    source = "hf:owner/data"
+    options = {"cache_dir": tmp_path, "format": "arrow"}
+    old, new = ("a" * 40, "b" * 40)
+    for value, commit in enumerate((old, new)):
+        routes[f"{api}/tree/{commit}?recursive=true&expand=false"] = (
+            200, {}, b'[{"type":"file","path":"train.jsonl"}]',
+        )
+        routes[f"/datasets/owner/data/resolve/{commit}/train.jsonl"] = (
+            200, {}, f'{{"id":{value}}}\n'.encode(),
+        )
+    routes[f"{api}/revision/main"] = (200, {}, json.dumps({"sha": old}).encode())
+    first = download_dataset(source, **options)
+    routes[f"{api}/revision/main"] = (200, {}, json.dumps({"sha": new}).encode())
+    assert download_dataset(source, **options) == first
+    second = download_dataset(source, refresh=True, **options)
+    assert second != first
+    assert download_dataset(source, offline=True, **options) == second
+    assert download_dataset(source, revision=old, offline=True, **options) == first
+    assert download_dataset(source, revision=new, offline=True, **options) == second
+    with pa.ipc.open_file(str(second / "train.arrow")) as reader:
+        assert reader.read_all().to_pylist() == [{"id": 1}]
+    assert {
+        entry["revision"] for entry in rivet.list_datasets(tmp_path) if entry["kind"] == "download"
+    } == {old, new}
+    assert len(requests) == 6
+
+
 @pytest.mark.skipif(shutil.which("git") is None, reason="Git is unavailable")
 def test_git_download_at_revision(tmp_path: Path) -> None:
     import pyarrow as pa
@@ -174,7 +325,7 @@ def test_git_download_at_revision(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("extension", ["zip", "tar", "tar.gz", "tar.bz2", "tar.xz"])
 @requires_lance
-def test_remote_lance_archive_keeps_legacy_manifest(
+def test_remote_lance_archive_reads_canonical_manifest(
     tmp_path: Path, extension: str, server
 ) -> None:
     import pyarrow as pa
@@ -186,8 +337,8 @@ def test_remote_lance_archive_keeps_legacy_manifest(
         pa.table({"image": [b"encoded"], "label": pa.array([7], type=pa.int32())}),
         str(train),
     )
-    (bundle / "dataset.rivet.json").write_text(
-        json.dumps({"format_version": 1, "splits": {"train": {"path": "train.lance"}}})
+    (bundle / "dataset.json").write_text(
+        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.lance"}}})
     )
     data = io.BytesIO()
     if extension == "zip":
@@ -219,11 +370,12 @@ def test_remote_lance_manifest_cannot_open_split_outside_cache(tmp_path: Path, s
     content = io.BytesIO()
     with zipfile.ZipFile(content, "w") as archive:
         archive.writestr(
-            "dataset.rivet.json",
+            "dataset.json",
             json.dumps(
                 {
-                    "format_version": 1,
-                    "splits": {"train": {"path": str(external_split)}},
+                    "format_version": 2,
+                    "dataset": {"name": "fixture"},
+                    "splits": {"train": {"uri": str(external_split)}},
                 }
             ),
         )
@@ -253,8 +405,10 @@ def test_download_parquet_as_lance_and_reuse(
         no_pylance.setitem(sys.modules, "lance", None)
         derived = download_dataset(source, format="lance")
     raw_key = hashlib.sha256(json.dumps([source, None, True]).encode()).hexdigest()
+    source_key = hashlib.sha256(json.dumps([source, True]).encode()).hexdigest()
+    digest = hashlib.sha256(buffer.getvalue()).hexdigest()
     derived_key = hashlib.sha256(
-        json.dumps([2, f"http/{raw_key}", None, None, "lance"]).encode()
+        json.dumps([2, f"http/{source_key}/{digest}", None, None, "lance"]).encode()
     ).hexdigest()
     assert derived == (
         tmp_path
@@ -426,7 +580,7 @@ def test_list_datasets_includes_completed_downloads_and_lance(
     derived = cache / "converted" / ("a" * 64)
     (derived / "train.lance").mkdir(parents=True)
     (derived / "dataset.json").write_text(
-        json.dumps({"format_version": 1, "splits": {"train": {"path": "train.lance"}}})
+        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.lance"}}})
     )
     local = cache / "single" / "lance"
     (local / "train.lance").mkdir(parents=True)
@@ -608,11 +762,17 @@ def test_cli_list_merges_variants_by_dataset_name(tmp_path: Path, capsys) -> Non
         (entry / "dataset-name").write_text("reviews")
         (entry / "artifact").write_text("reviews.jsonl")
         (entry / "reviews.jsonl").write_text("{}\n")
+        (entry / "download.json").write_text(json.dumps({
+            "version": 1,
+            "provider": "http",
+            "sha256": hashlib.sha256(b"{}\n").hexdigest(),
+            "files": [["reviews.jsonl", 3]],
+        }))
 
     prepared = tmp_path / "reviews" / ("a" * 64)
     (prepared / "train.lance").mkdir(parents=True)
     (prepared / "dataset.json").write_text(
-        json.dumps({"format_version": 1, "splits": {"train": {"path": "train.lance"}}})
+        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.lance"}}})
     )
     args = ["list", "--json", "--cache-dir", str(tmp_path)]
     assert main(args) == 0
@@ -682,11 +842,13 @@ def test_delete_cached_dataset_by_name_and_format(tmp_path: Path, server, capsys
     (unrelated / "keep").write_text("outside the bundle")
     (native / "train.lance").symlink_to(unrelated, target_is_directory=True)
     (native / "dataset.json").write_text(
-        json.dumps({"format_version": 1, "splits": {"train": {"path": "train.lance"}}})
+        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.lance"}}})
     )
     (native / "download-artifact").write_text(str(raw.relative_to(tmp_path / "downloads")))
-    assert rivet.delete_dataset("reviews-jsonl", cache_dir=tmp_path, format="lance") == 1
-    assert not native.exists() and raw.is_file()
+    assert all(entry["path"] != native for entry in rivet.list_datasets(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        rivet.delete_dataset("reviews-jsonl", cache_dir=tmp_path, format="lance")
+    assert native.exists() and raw.is_file()
     assert (unrelated / "keep").read_text() == "outside the bundle"
 
     assert rivet.delete_dataset("reviews-jsonl", cache_dir=tmp_path) == 2

@@ -34,6 +34,9 @@ def _parser() -> argparse.ArgumentParser:
         "--cache-dir", type=Path, help="override the XDG dataset cache"
     )
     download.add_argument("--revision", help="Git or Hugging Face revision")
+    download.add_argument("--refresh", action="store_true", help="resolve the remote version again")
+    download.add_argument("--sha256", help="expected SHA-256 of the HTTP response")
+    download.add_argument("--verify", action="store_true", help="verify a cached HTTP response")
     download.add_argument(
         "--offline", action="store_true", help="use cached files only"
     )
@@ -221,6 +224,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 revision=args.revision,
                 cache_dir=args.cache_dir,
                 offline=args.offline,
+                refresh=args.refresh,
+                sha256=args.sha256,
+                verify=args.verify,
                 extract=not args.no_extract,
                 format=args.format,
                 data_files=data_files,

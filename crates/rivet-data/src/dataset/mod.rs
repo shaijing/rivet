@@ -21,8 +21,7 @@ pub use download::{
 };
 pub use manifest::{
     ClassLabelFeature, DATASET_ORIGIN_KEY, DatasetManifest, Feature, ImageFeature,
-    ImageRepresentation, LEGACY_MANIFEST_FILE_NAME, MANIFEST_FILE_NAME, SplitManifest,
-    manifest_path,
+    ImageRepresentation, MANIFEST_FILE_NAME, SplitManifest, manifest_path,
 };
 pub use memory::MemoryDataset;
 pub use source::{AccessPattern, Dataset, Source, SourceCapabilities};

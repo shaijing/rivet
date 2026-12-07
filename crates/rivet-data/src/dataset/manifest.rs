@@ -10,16 +10,17 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 pub const MANIFEST_FILE_NAME: &str = "dataset.json";
-pub const LEGACY_MANIFEST_FILE_NAME: &str = "dataset.rivet.json";
-const CURRENT_FORMAT_VERSION: u32 = 2;
+pub(crate) const CURRENT_FORMAT_VERSION: u32 = 2;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatasetManifest {
     pub format_version: u32,
     pub dataset: DatasetMetadata,
+    #[serde(default)]
     pub features: BTreeMap<String, Feature>,
     pub splits: BTreeMap<String, SplitManifest>,
     pub created_by: Option<CreatedBy>,
+    #[serde(default)]
     pub extensions: BTreeMap<String, serde_json::Value>,
 }
 
@@ -121,33 +122,6 @@ pub struct CreatedBy {
     pub source_format: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct ManifestV2 {
-    format_version: u32,
-    dataset: DatasetMetadata,
-    features: BTreeMap<String, Feature>,
-    splits: BTreeMap<String, SplitManifest>,
-    #[serde(default)]
-    created_by: Option<CreatedBy>,
-    #[serde(default)]
-    extensions: BTreeMap<String, serde_json::Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestV1 {
-    format_version: u32,
-    #[serde(default)]
-    name: Option<String>,
-    splits: BTreeMap<String, SplitManifestV1>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SplitManifestV1 {
-    path: PathBuf,
-    #[serde(default)]
-    num_rows: Option<usize>,
-}
-
 /// Manifest extension used to identify datasets prepared from local inputs.
 pub const DATASET_ORIGIN_KEY: &str = "rivet.origin";
 
@@ -159,14 +133,12 @@ impl DatasetManifest {
             == Some("local")
     }
 
-    /// Read the canonical `dataset.json`, falling back to the v1 filename.
+    /// Read `dataset.json`.
     pub fn read(root: &Path) -> DataResult<Self> {
         let path = manifest_path(root).ok_or_else(|| {
             invalid_argument(format!(
-                "dataset root '{}' does not contain {} or {}",
-                root.display(),
-                MANIFEST_FILE_NAME,
-                LEGACY_MANIFEST_FILE_NAME
+                "dataset root '{}' does not contain {MANIFEST_FILE_NAME}",
+                root.display()
             ))
         })?;
         Self::load(path)
@@ -176,86 +148,18 @@ impl DatasetManifest {
     pub fn load(path: impl AsRef<Path>) -> DataResult<Self> {
         let path = path.as_ref();
         let contents = std::fs::read_to_string(path)?;
-        let value: serde_json::Value = serde_json::from_str(&contents).map_err(|error| {
+        let manifest: Self = serde_json::from_str(&contents).map_err(|error| {
             invalid_argument(format!(
                 "invalid dataset manifest {}: {error}",
                 path.display()
             ))
         })?;
-        let version = value
-            .get("format_version")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| {
-                invalid_argument(format!(
-                    "dataset manifest {} is missing an integer format_version",
-                    path.display()
-                ))
-            })?;
-        let version = u32::try_from(version).map_err(|_| {
-            invalid_argument(format!(
-                "dataset manifest {} has an out-of-range format_version",
-                path.display()
-            ))
-        })?;
-
-        let manifest = match version {
-            1 => {
-                let legacy: ManifestV1 = serde_json::from_value(value).map_err(|error| {
-                    invalid_argument(format!(
-                        "invalid v1 dataset manifest {}: {error}",
-                        path.display()
-                    ))
-                })?;
-                DatasetManifest {
-                    format_version: legacy.format_version,
-                    dataset: DatasetMetadata {
-                        name: legacy.name.unwrap_or_else(|| "legacy-dataset".to_owned()),
-                        version: None,
-                        modality: None,
-                        task: None,
-                    },
-                    features: BTreeMap::new(),
-                    splits: legacy
-                        .splits
-                        .into_iter()
-                        .map(|(name, split)| {
-                            (
-                                name,
-                                SplitManifest {
-                                    uri: split.path.to_string_lossy().into_owned(),
-                                    num_rows: split.num_rows,
-                                    size_bytes: None,
-                                    checksum: None,
-                                },
-                            )
-                        })
-                        .collect(),
-                    created_by: None,
-                    extensions: BTreeMap::new(),
-                }
-            }
-            CURRENT_FORMAT_VERSION => {
-                let current: ManifestV2 = serde_json::from_value(value).map_err(|error| {
-                    invalid_argument(format!(
-                        "invalid v2 dataset manifest {}: {error}",
-                        path.display()
-                    ))
-                })?;
-                DatasetManifest {
-                    format_version: current.format_version,
-                    dataset: current.dataset,
-                    features: current.features,
-                    splits: current.splits,
-                    created_by: current.created_by,
-                    extensions: current.extensions,
-                }
-            }
-            other => {
-                return Err(invalid_argument(format!(
-                    "unsupported dataset manifest format_version {other}; supported versions are 1 and {CURRENT_FORMAT_VERSION}"
-                )));
-            }
-        };
+        if manifest.format_version != CURRENT_FORMAT_VERSION {
+            return Err(invalid_argument(format!(
+                "unsupported dataset manifest format_version {}; expected {CURRENT_FORMAT_VERSION}",
+                manifest.format_version
+            )));
+        }
         manifest.validate_structure(path)?;
         Ok(manifest)
     }
@@ -300,38 +204,23 @@ impl DatasetManifest {
                 path.display()
             )));
         }
-        if self.format_version == CURRENT_FORMAT_VERSION {
-            if self.dataset.name.trim().is_empty() {
-                return Err(invalid_argument("v2 dataset.name must not be empty"));
-            }
-            if self.features.is_empty() {
-                return Err(invalid_argument(
-                    "v2 dataset manifest features must not be empty",
-                ));
-            }
-            for (name, split) in &self.splits {
-                if split.uri.trim().is_empty() {
-                    return Err(invalid_argument(format!(
-                        "v2 dataset manifest split '{name}' uri must not be empty"
-                    )));
-                }
-                if split.num_rows.is_none() {
-                    return Err(invalid_argument(format!(
-                        "v2 dataset manifest split '{name}' must define num_rows"
-                    )));
-                }
+        if self.dataset.name.trim().is_empty() {
+            return Err(invalid_argument("dataset.name must not be empty"));
+        }
+        for (name, split) in &self.splits {
+            if split.uri.trim().is_empty() {
+                return Err(invalid_argument(format!(
+                    "dataset manifest split '{name}' uri must not be empty"
+                )));
             }
         }
         Ok(())
     }
 }
 
-/// Prefer the v2 canonical filename but continue to recognize v1 manifests.
 pub fn manifest_path(root: &Path) -> Option<PathBuf> {
-    [MANIFEST_FILE_NAME, LEGACY_MANIFEST_FILE_NAME]
-        .into_iter()
-        .map(|name| root.join(name))
-        .find(|path| path.is_file())
+    let path = root.join(MANIFEST_FILE_NAME);
+    path.is_file().then_some(path)
 }
 
 fn resolve_local_uri(root: &Path, uri: &str) -> Result<PathBuf, &'static str> {
@@ -364,30 +253,6 @@ fn resolve_local_uri(root: &Path, uri: &str) -> Result<PathBuf, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_v1_and_normalizes_its_split_path() {
-        let root = std::env::temp_dir().join(format!("rivet-manifest-v1-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(
-            root.join(LEGACY_MANIFEST_FILE_NAME),
-            r#"{"format_version":1,"name":"fixture","splits":{"train":{"path":"train.lance","num_rows":2}}}"#,
-        )
-        .unwrap();
-        std::fs::create_dir(root.join("train.lance")).unwrap();
-
-        let manifest = DatasetManifest::read(&root).unwrap();
-        assert_eq!(manifest.dataset.name, "fixture");
-        assert!(manifest.features.is_empty());
-        assert_eq!(manifest.split("train").unwrap().uri, "train.lance");
-        assert_eq!(
-            manifest
-                .split_path(&root, "train", manifest.split("train").unwrap())
-                .unwrap(),
-            root.join("train.lance")
-        );
-        std::fs::remove_dir_all(root).ok();
-    }
 
     #[test]
     fn reads_v2_with_semantic_features() {

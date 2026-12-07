@@ -1,6 +1,7 @@
 //! Download remote datasets into the Rivet cache.
 
 mod archive;
+pub(super) mod cache;
 mod remote;
 pub(super) mod tabular;
 
@@ -13,6 +14,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use cache::{
+    RawEntry, RawMetadata, detach_entry, inventory, is_corrupt, lock_entry, prepared_manifest,
+    relative_file, write_prepared_inventory,
+};
 use tabular::PreparationSource;
 
 use super::{DatasetManifest, PreparedFormat, manifest_path};
@@ -23,6 +28,12 @@ pub struct DownloadOptions {
     pub revision: Option<String>,
     pub cache_dir: Option<PathBuf>,
     pub offline: bool,
+    /// Resolve the remote source again and publish a new cached version if it changed.
+    pub refresh: bool,
+    /// Expected SHA-256 of the HTTP response before archive extraction.
+    pub sha256: Option<String>,
+    /// Recompute the SHA-256 of a cached HTTP response.
+    pub verify: bool,
     /// Keep the original HTTP response even when it is an archive.
     pub keep_archive: bool,
     pub format: DownloadFormat,
@@ -204,6 +215,7 @@ fn download_with_preparation(
     }
     if let Some(format) = options.format.prepared() {
         format.ensure_available()?;
+        tabular::validate_options(options)?;
     }
     if !is_remote_dataset(source) {
         return Err(invalid_argument(
@@ -212,6 +224,26 @@ fn download_with_preparation(
     }
     let (provider, location) = source.split_once(':').unwrap();
     let revision = options.revision.as_deref();
+    if options.offline && options.refresh {
+        return Err(invalid_argument("refresh requires online access"));
+    }
+    if options.refresh && provider == "torch" {
+        return Err(invalid_argument(
+            "refresh requires an HTTP, Git, or Hugging Face source",
+        ));
+    }
+    if (options.sha256.is_some() || options.verify) && !matches!(provider, "http" | "https") {
+        return Err(invalid_argument("sha256 and verify require an HTTP source"));
+    }
+    if options
+        .sha256
+        .as_deref()
+        .is_some_and(|value| !valid_key(value))
+    {
+        return Err(invalid_argument(
+            "sha256 must contain 64 hexadecimal digits",
+        ));
+    }
     if revision == Some("")
         || (revision.is_some() && matches!(provider, "http" | "https" | "torch"))
     {
@@ -237,16 +269,8 @@ fn download_with_preparation(
         _ => (provider, location),
     };
     let extract = provider == "http" && !options.keep_archive;
-    let mut key = cache_key(&json!([location, revision, extract]));
-    let mut entry = download_cache_for(&cache).join(provider).join(&key);
-    if extract && options.format.prepared().is_some() && !entry.is_dir() {
-        let archive_key = cache_key(&json!([location, revision, false]));
-        let archive_entry = download_cache_for(&cache).join(provider).join(&archive_key);
-        if archive_entry.join("artifact").is_file() {
-            key = archive_key;
-            entry = archive_entry;
-        }
-    }
+    let key = cache_key(&json!([location, revision, extract]));
+    let parent = download_cache_for(&cache).join(provider);
     let name = location
         .split(['?', '#'])
         .next()
@@ -256,33 +280,31 @@ fn download_with_preparation(
         .next()
         .unwrap_or_default();
     let name = name.strip_suffix(".git").unwrap_or(name);
-    let raw = || {
-        download_raw(
-            &entry,
-            options.offline,
-            if provider == "hf" { location } else { name },
-            |payload| {
-                match provider {
-                    "hf" => remote::hugging_face(location, revision, payload)?,
-                    "git" => remote::git(location, payload, revision)?,
-                    _ => return remote::http(location, payload, extract),
-                }
-                Ok(payload.to_owned())
-            },
-        )
+    let use_archive = if extract
+        && options.format.prepared().is_some()
+        && !options.refresh
+        && !has_reference_target(&parent, &key)?
+    {
+        let archive_key = cache_key(&json!([location, revision, false]));
+        has_reference_target(&parent, &archive_key)?.then_some(archive_key)
+    } else {
+        None
     };
-
+    let extract = extract && use_archive.is_none();
+    let key = use_archive.as_deref().unwrap_or(&key);
+    let raw = fetch_remote(&parent, key, provider, location, name, extract, options)?;
     let Some(format) = options.format.prepared() else {
-        return raw();
+        return Ok(raw.path);
     };
+    let source_key = raw_source_key(provider, &raw);
     tabular::derive(
         &cache,
         name,
-        &format!("{provider}/{key}"),
+        &source_key,
         options,
         format,
         preparation,
-        raw,
+        &raw.path,
     )
 }
 
@@ -322,10 +344,10 @@ pub fn prepare_downloaded_path(
         if !is_torch && !matches!(provider, "hf" | "git" | "http") {
             continue;
         }
-        let Ok(artifact) = fs::read_to_string(entry.join("artifact")) else {
+        let Some(raw) = RawEntry::read(entry)? else {
             continue;
         };
-        if entry.join(relative_path(&artifact)?) != path {
+        if raw.path != path {
             continue;
         }
         let mut options = options.clone();
@@ -354,11 +376,11 @@ pub fn prepare_downloaded_path(
         return tabular::derive(
             &cache,
             name.rsplit('/').next().unwrap_or(&name),
-            &format!("{provider}/{key}"),
+            &raw_source_key(provider, &raw),
             &options,
             format,
             PreparationSource::RemoteLoad,
-            || Ok(path.clone()),
+            &path,
         )
         .map(Some);
     }
@@ -446,7 +468,7 @@ pub fn prepare_local_dataset(path: &Path, options: &DownloadOptions) -> DataResu
         options,
         format,
         PreparationSource::Local,
-        || Ok(path.clone()),
+        &path,
     )
 }
 
@@ -502,7 +524,23 @@ fn download_torch(
             let provider = require_torch()?;
             fs::create_dir(payload)?;
             provider.download(location, payload)?;
-            fs::write(payload.parent().unwrap().join("torch-location"), location)?;
+            let staging = payload.parent().unwrap();
+            let mut files = Vec::new();
+            inventory(staging, payload, &mut files)?;
+            RawMetadata {
+                version: 1,
+                provider: "torch".into(),
+                source: Some(format!("torch:{location}")),
+                source_key: Some(key.clone()),
+                requested_revision: None,
+                revision: None,
+                etag: None,
+                sha256: None,
+                snapshot_sha256: Some(cache_key(&json!(files))),
+                files,
+            }
+            .write(staging)?;
+            fs::write(staging.join("torch-location"), location)?;
             Ok(payload.to_owned())
         })
     };
@@ -533,14 +571,263 @@ fn download_torch(
     }
     let prepared_key = cache_key(&json!([1, "torch", key, format.as_str()]));
     let output = cache.join(&name).join(prepared_key);
-    if output.join("dataset.json").is_file() {
-        return Ok(output);
-    }
     let raw = raw()?;
+    let Some(_lock) = lock_preparation(&output, options.offline)? else {
+        return Ok(output);
+    };
     publish_derived(output, |staging| {
         require_torch()?.convert_prepared(location, &raw, staging, format)?;
         write_raw_link(staging, cache, &raw)
     })
+}
+
+fn valid_key(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn raw_source_key(provider: &str, raw: &RawEntry) -> String {
+    let key = raw
+        .metadata
+        .source_key
+        .as_deref()
+        .unwrap_or_else(|| raw.root.file_name().unwrap().to_str().unwrap());
+    format!("{provider}/{key}/{}", raw.metadata.identity())
+}
+
+fn referenced_entry(parent: &Path, key: &str) -> DataResult<PathBuf> {
+    let reference = parent.join(".refs").join(key);
+    match fs::read_to_string(&reference) {
+        Ok(target) if valid_key(&target) => Ok(parent.join(target)),
+        Ok(_) => Err(cache::corrupt(&reference, "invalid version reference")),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(parent.join(key)),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn has_reference_target(parent: &Path, key: &str) -> DataResult<bool> {
+    match referenced_entry(parent, key) {
+        Ok(entry) => Ok(cache::entry_exists(&entry)?),
+        Err(err) if is_corrupt(&err) => Ok(true),
+        Err(err) => Err(err),
+    }
+}
+
+fn update_reference(parent: &Path, key: &str, target: &Path) -> DataResult<()> {
+    let refs = parent.join(".refs");
+    fs::create_dir_all(&refs)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&refs)?;
+    use io::Write;
+    temp.write_all(target.file_name().unwrap().as_encoded_bytes())?;
+    temp.persist(refs.join(key)).map_err(|err| err.error)?;
+    Ok(())
+}
+
+fn missing_download() -> crate::errors::DataError {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        "dataset source is absent from the Rivet cache",
+    )
+    .into()
+}
+
+fn cached_remote(
+    parent: &Path,
+    key: &str,
+    source_key: &str,
+    options: &DownloadOptions,
+) -> DataResult<Option<RawEntry>> {
+    let result = referenced_entry(parent, key)
+        .and_then(|entry| RawEntry::read(&entry))
+        .and_then(|raw| {
+            if let Some(raw) = &raw {
+                if raw
+                    .metadata
+                    .source_key
+                    .as_deref()
+                    .is_some_and(|key| key != source_key)
+                {
+                    return Err(cache::corrupt(
+                        &raw.root,
+                        "download version reference points at a different source",
+                    ));
+                }
+                raw.verify_http(options.sha256.as_deref(), options.verify)?;
+            }
+            Ok(raw)
+        });
+    match result {
+        Err(err) if !options.offline && is_corrupt(&err) => Ok(None),
+        result => result,
+    }
+}
+
+fn fetch_remote(
+    parent: &Path,
+    key: &str,
+    provider: &str,
+    location: &str,
+    name: &str,
+    extract: bool,
+    options: &DownloadOptions,
+) -> DataResult<RawEntry> {
+    let source_key = cache_key(&json!([location, extract]));
+    if !options.refresh {
+        if let Some(raw) = cached_remote(parent, key, &source_key, options)? {
+            return Ok(raw);
+        }
+        if options.offline {
+            return Err(missing_download());
+        }
+    }
+    let request = parent.join(key);
+    let _request_lock = lock_entry(&request)?;
+    if !options.refresh
+        && let Some(raw) = cached_remote(parent, key, &source_key, options)?
+    {
+        return Ok(raw);
+    }
+    let current = match referenced_entry(parent, key) {
+        Err(err) if is_corrupt(&err) => request.clone(),
+        result => result?,
+    };
+    let temp = tempfile::Builder::new()
+        .prefix(".download-")
+        .tempdir_in(parent)?;
+    let staging = temp.path().join("entry");
+    fs::create_dir(&staging)?;
+    let payload = staging.join("data");
+    let revision = options.revision.as_deref();
+    let mut metadata = RawMetadata {
+        version: 1,
+        provider: provider.to_owned(),
+        source: Some(if provider == "hf" {
+            format!("hf:{location}")
+        } else {
+            let mut url = parse_url(location)?;
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_query(None);
+            url.set_fragment(None);
+            url.into()
+        }),
+        source_key: Some(source_key),
+        requested_revision: options.revision.clone(),
+        revision: None,
+        etag: None,
+        sha256: None,
+        snapshot_sha256: None,
+        files: Vec::new(),
+    };
+    let artifact = match provider {
+        "hf" | "git" => {
+            metadata.revision = Some(if provider == "hf" {
+                remote::hugging_face(location, revision, &payload)?
+            } else {
+                remote::git(location, &payload, revision)?
+            });
+            inventory(&staging, &payload, &mut metadata.files)?;
+            payload
+        }
+        _ => {
+            let response = remote::http(location, &payload, extract, options.sha256.as_deref())?;
+            metadata
+                .files
+                .push((relative_file(&staging, &response.original)?, response.size));
+            if response.artifact.is_dir() {
+                inventory(&staging, &response.artifact, &mut metadata.files)?;
+            }
+            metadata.etag = response.etag;
+            metadata.sha256 = Some(response.sha256);
+            response.artifact
+        }
+    };
+    metadata.write(&staging)?;
+    write_artifact(
+        &staging,
+        &artifact,
+        if provider == "hf" { location } else { name },
+    )?;
+    RawEntry::read(&staging)?.expect("staged download exists");
+
+    let current_metadata = RawMetadata::read(&current);
+    let repair_or_reuse = match current_metadata {
+        Ok(Some(old)) => {
+            old.source_key == metadata.source_key && old.identity() == metadata.identity()
+        }
+        Ok(None) => match RawEntry::read(&current) {
+            Err(err) if is_corrupt(&err) => true,
+            result => result?.is_none(),
+        },
+        Err(err) if is_corrupt(&err) => true,
+        Err(err) => return Err(err),
+    };
+    let target = if repair_or_reuse {
+        current
+    } else if current != request
+        && RawMetadata::read(&request)
+            .is_ok_and(|raw| raw.is_some_and(|old| old.identity() == metadata.identity()))
+    {
+        // A mutable ref can return to the version first published at its legacy key.
+        request.clone()
+    } else {
+        parent.join(cache_key(&json!(["snapshot", key, metadata.identity()])))
+    };
+    let _target_lock = (target != request)
+        .then(|| lock_entry(&target))
+        .transpose()?;
+    let reuse = RawEntry::read(&target).and_then(|raw| {
+        let Some(raw) = raw else { return Ok(false) };
+        if raw.metadata.identity() != metadata.identity() {
+            return Ok(false);
+        }
+        raw.verify_http(options.sha256.as_deref(), options.verify)?;
+        Ok(true)
+    });
+    match reuse {
+        Ok(true) => {}
+        result => {
+            if let Err(err) = result
+                && !is_corrupt(&err)
+            {
+                return Err(err);
+            }
+            if cache::entry_exists(&target)? {
+                detach_entry(&target)?;
+            }
+            fs::rename(&staging, &target)?;
+        }
+    }
+    // Keep exact commits addressable after the branch or tag moves.
+    if let Some(commit) = &metadata.revision {
+        let pinned = cache_key(&json!([location, commit, extract]));
+        if pinned != key
+            && cached_remote(
+                parent,
+                &pinned,
+                metadata.source_key.as_deref().unwrap(),
+                options,
+            )?
+            .is_none()
+        {
+            update_reference(parent, &pinned, &target)?;
+        }
+    }
+    if target != request || cache::entry_exists(&parent.join(".refs").join(key))? {
+        update_reference(parent, key, &target)?;
+    }
+    RawEntry::read(&target)?.ok_or_else(missing_download)
+}
+
+fn write_artifact(staging: &Path, path: &Path, name: &str) -> DataResult<()> {
+    if !name.is_empty() {
+        fs::write(staging.join("dataset-name"), name)?;
+    }
+    let relative = path.strip_prefix(staging).map_err(invalid_argument)?;
+    fs::write(
+        staging.join("artifact"),
+        relative.to_string_lossy().as_bytes(),
+    )?;
+    Ok(())
 }
 
 fn download_raw(
@@ -549,40 +836,34 @@ fn download_raw(
     name: &str,
     fetch: impl FnOnce(&Path) -> DataResult<PathBuf>,
 ) -> DataResult<PathBuf> {
-    let artifact = || -> DataResult<PathBuf> {
-        let relative = fs::read_to_string(entry.join("artifact"))?;
-        Ok(entry.join(relative_path(&relative)?))
-    };
-    if entry.is_dir() {
-        return artifact();
+    match RawEntry::read(entry) {
+        Ok(Some(raw)) => return Ok(raw.path),
+        Ok(None) if offline => return Err(missing_download()),
+        Ok(None) => {}
+        Err(err) if !offline && is_corrupt(&err) => {}
+        Err(err) => return Err(err),
     }
-    if offline {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "dataset source is absent from the Rivet cache",
-        )
-        .into());
+    let _lock = lock_entry(entry)?;
+    match RawEntry::read(entry) {
+        Ok(Some(raw)) => return Ok(raw.path),
+        Ok(None) => {}
+        Err(err) if is_corrupt(&err) => {
+            detach_entry(entry)?;
+        }
+        Err(err) => return Err(err),
     }
-    let parent = entry.parent().unwrap();
-    fs::create_dir_all(parent)?;
     let temp = tempfile::Builder::new()
         .prefix(".download-")
-        .tempdir_in(parent)?;
+        .tempdir_in(entry.parent().unwrap())?;
     let staging = temp.path().join("entry");
     fs::create_dir(&staging)?;
     let path = fetch(&staging.join("data"))?;
-    if !name.is_empty() {
-        fs::write(staging.join("dataset-name"), name)?;
-    }
-    fs::write(
-        staging.join("artifact"),
-        path.strip_prefix(&staging)
-            .unwrap()
-            .to_string_lossy()
-            .as_bytes(),
-    )?;
-    publish(&staging, entry, || entry.join("artifact").is_file())?;
-    artifact()
+    write_artifact(&staging, &path, name)?;
+    RawEntry::read(&staging)?.expect("staged download exists");
+    fs::rename(&staging, entry)?;
+    RawEntry::read(entry)?
+        .map(|raw| raw.path)
+        .ok_or_else(missing_download)
 }
 
 fn write_raw_link(staging: &Path, cache: &Path, raw: &Path) -> DataResult<()> {
@@ -602,29 +883,49 @@ fn write_raw_link(staging: &Path, cache: &Path, raw: &Path) -> DataResult<()> {
     Ok(())
 }
 
+// The caller keeps the lock through publication, including archive extraction.
+fn lock_preparation(output: &Path, offline: bool) -> DataResult<Option<fs::File>> {
+    let complete = || match prepared_manifest(output) {
+        Ok(Some(_)) if !output.join(cache::PREPARED_FILES).is_file() => {
+            if offline {
+                Err(cache::corrupt(output, "missing prepared inventory"))
+            } else {
+                Ok(false)
+            }
+        }
+        Ok(manifest) => Ok(manifest.is_some()),
+        Err(err) if !offline && is_corrupt(&err) => Ok(false),
+        Err(err) => Err(err),
+    };
+    if complete()? {
+        return Ok(None);
+    }
+    let lock = lock_entry(output)?;
+    if complete()? {
+        return Ok(None);
+    }
+    Ok(Some(lock))
+}
+
 fn publish_derived(
     output: PathBuf,
     convert: impl FnOnce(&Path) -> DataResult<()>,
 ) -> DataResult<PathBuf> {
     let parent = output.parent().unwrap();
-    fs::create_dir_all(parent)?;
     let temp = tempfile::Builder::new()
         .prefix(".convert-")
         .tempdir_in(parent)?;
     let staging = temp.path().join("dataset");
     convert(&staging)?;
-    if !staging.join("dataset.json").is_file() {
+    write_prepared_inventory(&staging)?;
+    if prepared_manifest(&staging)?.is_none() {
         return Err(io::Error::other("conversion did not produce a dataset manifest").into());
     }
-    publish(&staging, &output, || output.join("dataset.json").is_file())?;
-    Ok(output)
-}
-
-fn publish(staging: &Path, output: &Path, completed: impl FnOnce() -> bool) -> io::Result<()> {
-    match fs::rename(staging, output) {
-        Err(_) if completed() => Ok(()),
-        result => result,
+    if cache::entry_exists(&output)? {
+        detach_entry(&output)?;
     }
+    fs::rename(staging, &output)?;
+    Ok(output)
 }
 
 fn relative_path(value: &str) -> DataResult<&Path> {
@@ -693,4 +994,43 @@ fn cache_key(value: &Value) -> String {
 
 fn parse_url(value: &str) -> DataResult<Url> {
     Url::parse(value).map_err(invalid_argument)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn prepares_once_when_two_writers_miss_the_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().join("dataset").join("key");
+        let ready = Barrier::new(2);
+        let conversions = AtomicUsize::new(0);
+
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    ready.wait();
+                    if let Some(_lock) = lock_preparation(&output, false).unwrap() {
+                        publish_derived(output.clone(), |staging| {
+                            conversions.fetch_add(1, Ordering::Relaxed);
+                            fs::create_dir(staging)?;
+                            fs::write(staging.join("train.arrow"), b"split")?;
+                            fs::write(
+                                staging.join("dataset.json"),
+                                br#"{"format_version":2,"dataset":{"name":"test"},"splits":{"train":{"uri":"train.arrow"}}}"#,
+                            )?;
+                            Ok(())
+                        })
+                        .unwrap();
+                    }
+                });
+            }
+        });
+
+        assert_eq!(conversions.load(Ordering::Relaxed), 1);
+        assert!(prepared_manifest(&output).unwrap().is_some());
+    }
 }

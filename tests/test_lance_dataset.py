@@ -7,9 +7,9 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 from PIL import Image
+from rivet._rivet import _HAS_LANCE
 
 import rivet
-from rivet._rivet import _HAS_LANCE
 
 if not _HAS_LANCE:
     pytest.skip("Rivet built without Lance", allow_module_level=True)
@@ -88,13 +88,13 @@ def test_manifest_is_authoritative_and_physical_paths_stay_single(
 ) -> None:
     _write_split(tmp_path / "payload.lance", [0, 1])
     _write_split(tmp_path / "ignored.lance", [2, 3])
-    (tmp_path / "dataset.rivet.json").write_text(
+    (tmp_path / "dataset.json").write_text(
         json.dumps(
             {
-                "format_version": 1,
-                "name": "fixture",
+                "format_version": 2,
+                "dataset": {"name": "fixture"},
                 "splits": {
-                    "train": {"path": "payload.lance", "num_rows": 2},
+                    "train": {"uri": "payload.lance", "num_rows": 2},
                 },
             }
         )

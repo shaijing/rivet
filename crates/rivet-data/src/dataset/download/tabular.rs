@@ -8,7 +8,8 @@ use serde_json::json;
 use walkdir::WalkDir;
 
 use super::{
-    DataFiles, DownloadOptions, cache_key, publish_derived, relative_path, write_raw_link,
+    DataFiles, DownloadOptions, cache_key, lock_preparation, publish_derived, relative_path,
+    write_raw_link,
 };
 #[cfg(feature = "lance")]
 use crate::dataset::prepare::convert_lance_split;
@@ -24,36 +25,23 @@ pub(super) enum PreparationSource {
     RemoteLoad,
 }
 
-pub(super) fn derive(
-    cache: &Path,
-    name: &str,
-    source_key: &str,
-    options: &DownloadOptions,
-    format: PreparedFormat,
-    source: PreparationSource,
-    download: impl FnOnce() -> DataResult<PathBuf>,
-) -> DataResult<PathBuf> {
-    let files = match &options.data_files {
-        Some(DataFiles::File(path)) => json!(path),
-        Some(DataFiles::Splits(splits)) => {
-            if splits.is_empty() {
-                return Err(invalid_argument(
-                    "data_files must declare at least one split",
-                ));
-            }
-            for split in splits.keys() {
-                if split.is_empty()
-                    || !split
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
-                {
-                    return Err(invalid_argument(format!("invalid split name: {split:?}")));
-                }
-            }
-            json!(splits)
+pub(super) fn validate_options(options: &DownloadOptions) -> DataResult<()> {
+    if let Some(DataFiles::Splits(splits)) = &options.data_files {
+        if splits.is_empty() {
+            return Err(invalid_argument(
+                "data_files must declare at least one split",
+            ));
         }
-        None => json!(null),
-    };
+        for split in splits.keys() {
+            if split.is_empty()
+                || !split
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+            {
+                return Err(invalid_argument(format!("invalid split name: {split:?}")));
+            }
+        }
+    }
     if let Some(columns) = &options.json_columns {
         let names: HashSet<_> = columns.iter().collect();
         if columns.is_empty()
@@ -65,6 +53,24 @@ pub(super) fn derive(
             ));
         }
     }
+    Ok(())
+}
+
+pub(super) fn derive(
+    cache: &Path,
+    name: &str,
+    source_key: &str,
+    options: &DownloadOptions,
+    format: PreparedFormat,
+    source: PreparationSource,
+    raw: &Path,
+) -> DataResult<PathBuf> {
+    validate_options(options)?;
+    let files = match &options.data_files {
+        Some(DataFiles::File(path)) => json!(path),
+        Some(DataFiles::Splits(splits)) => json!(splits),
+        None => json!(null),
+    };
     let name: String = name
         .chars()
         .map(|c| {
@@ -85,27 +91,26 @@ pub(super) fn derive(
         format.as_str()
     ]));
     let output = cache.join(name).join(key);
-    if output.join("dataset.json").is_file() {
+    let Some(_lock) = lock_preparation(&output, options.offline)? else {
         return Ok(output);
-    }
+    };
 
-    let raw = download()?;
-    let extraction = (raw.is_file() && !is_tabular_file(&raw))
+    let extraction = (raw.is_file() && !is_tabular_file(raw))
         .then(tempfile::tempdir)
         .transpose()?;
     let payload = if let Some(temp) = &extraction {
         let target = temp.path().join("data");
-        if super::archive::unpack(&raw, &target)? {
+        if super::archive::unpack(raw, &target)? {
             target
         } else {
-            super::archive::decompress_file(&raw, &target)?.unwrap_or_else(|| raw.clone())
+            super::archive::decompress_file(raw, &target)?.unwrap_or_else(|| raw.to_owned())
         }
     } else {
-        raw.clone()
+        raw.to_owned()
     };
     let finish = |staging: &Path| {
         if source != PreparationSource::Local {
-            write_raw_link(staging, cache, &raw)?;
+            write_raw_link(staging, cache, raw)?;
         }
         Ok(())
     };
@@ -158,9 +163,9 @@ pub(super) fn derive(
                 .try_fold(0, |rows, batch| batch.map(|batch| rows + batch.num_rows()))?;
             fs::copy(path, staging.join(&file))?;
             let manifest = json!({
-                "format_version": 1,
-                "name": name,
-                "splits": {split: {"path": file, "num_rows": rows}},
+                "format_version": 2,
+                "dataset": {"name": name},
+                "splits": {split: {"uri": file, "num_rows": rows}},
             });
             serde_json::to_writer_pretty(
                 fs::File::create(staging.join("dataset.json"))?,
@@ -282,10 +287,7 @@ fn select_files(
             || (payload.is_dir()
                 && matches!(
                     &*name,
-                    "dataset.json"
-                        | "dataset.rivet.json"
-                        | "dataset_infos.json"
-                        | "dataset_info.json"
+                    "dataset.json" | "dataset_infos.json" | "dataset_info.json"
                 ))
             || name.ends_with(".metadata.json")
         {
@@ -354,12 +356,8 @@ fn find_bundle_root(payload: &Path) -> DataResult<Option<PathBuf>> {
             dirs.skip_current_dir();
             continue;
         }
-        let has_manifest = manifest_path(path).is_some_and(|manifest| {
-            manifest
-                .file_name()
-                .is_some_and(|name| name == "dataset.rivet.json")
-                || DatasetManifest::load(manifest).is_ok()
-        });
+        let has_manifest =
+            manifest_path(path).is_some_and(|manifest| DatasetManifest::load(manifest).is_ok());
         if path.extension().is_some_and(|ext| ext == "lance")
             || is_lance_split_root(path)?
             || has_manifest
@@ -450,14 +448,14 @@ pub(super) fn convert_bundle(
                 "manifest row count for split {split:?} does not match the source"
             )));
         }
-        splits.insert(split, json!({"uri": file, "path": file, "num_rows": rows}));
+        splits.insert(split, json!({"uri": file, "num_rows": rows}));
     }
-    let value = if let Some(manifest) = manifest.filter(|m| m.format_version == 2) {
+    let value = if let Some(manifest) = manifest {
         let mut value = serde_json::to_value(manifest).map_err(io::Error::other)?;
         value["splits"] = json!(splits);
         value
     } else {
-        json!({"format_version": 1, "name": name, "splits": splits})
+        json!({"format_version": 2, "dataset": {"name": name}, "splits": splits})
     };
     serde_json::to_writer_pretty(fs::File::create(output.join("dataset.json"))?, &value)
         .map_err(io::Error::other)?;

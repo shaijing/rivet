@@ -212,7 +212,7 @@ fn open_arrow_bundle(
             vec![path],
             image_column.clone(),
             label_column.clone(),
-            manifest.format_version == 1,
+            manifest.features.is_empty(),
         )?);
         validate_label_dtype(dataset.schema(), &label_column, label_dtype.as_deref())?;
         if split.num_rows.is_some_and(|rows| rows != dataset.len()) {
@@ -383,7 +383,7 @@ fn manifest_split_paths(
                 image_column: image_column.clone(),
                 label_column: label_column.clone(),
                 label_dtype: label_dtype.clone(),
-                allow_img: manifest.format_version == 1,
+                allow_img: manifest.features.is_empty(),
             })
         })
         .collect()
@@ -394,7 +394,7 @@ fn manifest_columns(
     fallback_image_column: &str,
     fallback_label_column: &str,
 ) -> RivetResult<(String, String, Option<String>)> {
-    if manifest.format_version == 1 {
+    if manifest.features.is_empty() {
         return Ok((
             fallback_image_column.to_owned(),
             fallback_label_column.to_owned(),

@@ -183,9 +183,9 @@ pub fn convert_files(
             .flatten()
             .map(move |batch| align_batch(batch?, &target_schema));
         let rows = writer.write_split(&path, schema, batches)?;
-        splits.insert(split, json!({"path": file_name, "num_rows": rows}));
+        splits.insert(split, json!({"uri": file_name, "num_rows": rows}));
     }
-    let manifest = json!({"format_version": 1, "name": name, "splits": splits});
+    let manifest = json!({"format_version": 2, "dataset": {"name": name}, "splits": splits});
     let manifest_file = File::create(output.join(MANIFEST_FILE_NAME))?;
     serde_json::to_writer_pretty(manifest_file, &manifest).map_err(std::io::Error::other)?;
     Ok(())

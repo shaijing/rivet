@@ -1,6 +1,7 @@
 //! Discover completed downloads and prepared bundles in a Rivet cache.
 
-use super::{DatasetManifest, PreparedFormat};
+use super::PreparedFormat;
+use super::download::cache::{RawEntry, detach_entry, is_corrupt, lock_entry, prepared_manifest};
 use crate::errors::{DataResult, invalid_argument};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -161,26 +162,9 @@ pub fn delete_dataset(
 
     let mut removed = 0;
     for target in targets {
-        let Some(parent) = target.parent() else {
-            continue;
-        };
-        // Detach the completed entry before removing its contents so readers
-        // and retries never discover a partially removed cache entry.
-        let trash = match tempfile::Builder::new()
-            .prefix(".delete-")
-            .tempdir_in(parent)
-        {
-            Ok(trash) => trash,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err.into()),
-        };
-        match fs::rename(&target, trash.path().join("entry")) {
-            Ok(()) => {
-                trash.close()?;
-                removed += 1;
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err.into()),
+        let _lock = lock_entry(&target)?;
+        if detach_entry(&target)? {
+            removed += 1;
         }
     }
     Ok(removed)
@@ -212,8 +196,11 @@ fn prepared_entry(
     name_root: &Path,
     downloads: &Path,
 ) -> DataResult<Option<DatasetEntry>> {
-    let Ok(manifest) = DatasetManifest::read(path) else {
-        return Ok(None);
+    let manifest = match prepared_manifest(path) {
+        Ok(Some(manifest)) => manifest,
+        Ok(None) => return Ok(None),
+        Err(err) if is_corrupt(&err) => return Ok(None),
+        Err(err) => return Err(err),
     };
     let raw_path = read_raw_link(downloads, path);
     let is_local = raw_path.is_none() && manifest.is_local();
@@ -279,39 +266,13 @@ fn download_entry(
     name_root: Option<&Path>,
     imports: &BTreeMap<PathBuf, (String, ImportRecord)>,
 ) -> DataResult<Option<DatasetEntry>> {
-    let marker = entry.join("artifact");
-    if !marker.is_file() {
-        return Ok(None);
-    }
-    let artifact = match fs::read_to_string(marker) {
-        Ok(value) => value,
-        Err(err)
-            if matches!(
-                err.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-            ) =>
-        {
-            return Ok(None);
-        }
-        Err(err) => return Err(err.into()),
+    let raw = match RawEntry::read(entry) {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return Ok(None),
+        Err(err) if is_corrupt(&err) => return Ok(None),
+        Err(err) => return Err(err),
     };
-    let relative = Path::new(&artifact);
-    if relative.as_os_str().is_empty()
-        || !relative
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
-    {
-        return Ok(None);
-    }
-    let path = entry.join(relative);
-    let resolved = match path.canonicalize() {
-        Ok(path) => path,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
-    if !resolved.starts_with(entry) || !(resolved.is_file() || resolved.is_dir()) {
-        return Ok(None);
-    }
+    let path = raw.path;
     let imported = imports.get(&path);
     let name = imported.map(|(name, _)| name.clone()).unwrap_or_else(|| {
         fs::read_to_string(entry.join("dataset-name"))
@@ -337,8 +298,14 @@ fn download_entry(
         original_path: original.into_iter().next(),
         kind: "download",
         provider: Some(provider),
-        source: imported.and_then(|(_, item)| item.source.clone()),
-        revision: imported.and_then(|(_, item)| item.revision.clone()),
+        source: imported
+            .and_then(|(_, item)| item.source.clone())
+            .or(raw.metadata.source),
+        revision: raw
+            .metadata
+            .revision
+            .or(raw.metadata.requested_revision)
+            .or_else(|| imported.and_then(|(_, item)| item.revision.clone())),
         splits: Vec::new(),
     }))
 }
@@ -428,7 +395,7 @@ fn raw_formats(path: &Path) -> io::Result<Vec<String>> {
                     }))
             && !matches!(
                 entry.file_name().to_str(),
-                Some("dataset.json" | "dataset.rivet.json" | "dataset_infos.json")
+                Some("dataset.json" | "dataset_infos.json")
             )
         {
             formats.insert(file_format(candidate));
