@@ -60,6 +60,16 @@ For a Hugging Face dataset, pass `data_files` with a prepared format to
 download only the matching files. A raw request still returns a complete
 snapshot and can reuse selected files already cached for the same commit.
 
+Interrupted HTTP and Hugging Face transfers can resume across processes when
+the response is at least 1 MiB and the server supplies a strong ETag and a
+matching byte-range response. Inactive partials expire after 24 hours and are
+removed during later downloads.
+
+Hugging Face snapshots also reuse verified LFS objects across commits within
+one repository, including renamed files. On filesystems that support
+reflinks, snapshots share the underlying data blocks while keeping independent
+paths.
+
 By default `download_dataset()` only populates the original cache.
 `rivet.load_dataset("hf:uoft-cs/cifar10", split="train")` prepares the downloaded
 data as Arrow IPC File, then opens the prepared image split with mmap. A local

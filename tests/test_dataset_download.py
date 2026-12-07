@@ -30,6 +30,8 @@ def server():
         def do_GET(self):
             requests.append(self.path)
             route = routes.get(self.path, (404, {}, b"missing"))
+            if callable(route):
+                route = route(self.headers)
             status, headers, content = route.pop(0) if isinstance(route, list) else route
             self.send_response(status)
             for name, value in headers.items():
@@ -223,6 +225,84 @@ def test_http_archive_views_share_download_and_refresh(tmp_path, server, archive
     assert requests == ["/shared.zip"] * 2
 
 
+def test_http_resumes_across_processes(tmp_path, server) -> None:
+    endpoint, routes, requests = server
+    payload = bytes(range(256)) * 8192
+    cut = 256 * 1024
+    version = '"stable-v1"'
+    sent = []
+    offsets = []
+
+    def respond(headers):
+        requested = headers.get("Range")
+        offset = int(requested.removeprefix("bytes=").removesuffix("-")) if requested else 0
+        offsets.append(offset)
+        response = {"ETag": version, "Content-Length": str(len(payload) - offset)}
+        if requested:
+            assert headers["If-Range"] == version
+            assert headers["Accept-Encoding"] == "identity"
+            response["Content-Range"] = f"bytes {offset}-{len(payload) - 1}/{len(payload)}"
+        remaining = payload[offset:] if len(offsets) > 4 else payload[offset:offset + cut]
+        sent.append(len(remaining))
+        return (206 if requested else 200, response, remaining)
+
+    routes["/large.bin"] = respond
+    source = endpoint + "/large.bin"
+    command = [
+        sys.executable, "-c",
+        (
+            "import rivet, sys; print(rivet.download_dataset(sys.argv[1],"
+            " cache_dir=sys.argv[2], sha256=sys.argv[3]))"
+        ),
+        source, str(tmp_path), hashlib.sha256(payload).hexdigest(),
+    ]
+    first = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30)
+    assert first.returncode != 0
+    assert offsets == [0, cut, 2 * cut, 3 * cut], first.stderr
+    [partial] = list((tmp_path / "downloads" / ".partials").glob("*/body"))
+    assert partial.stat().st_size == 4 * cut
+    with pytest.raises(FileNotFoundError):
+        download_dataset(source, cache_dir=tmp_path, offline=True)
+
+    second = subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
+    original = Path(second.stdout.strip())
+    assert original.read_bytes() == payload
+    assert sum(sent) == len(payload)
+    assert offsets[-1] == 4 * cut
+    assert requests == ["/large.bin"] * 5
+    assert not partial.exists()
+
+
+@pytest.mark.parametrize("response_mode", ["ignored", "wrong-range", "wrong-version", "unsatisfiable"])
+def test_http_resumption_restarts_on_invalid_range(tmp_path, server, response_mode) -> None:
+    endpoint, routes, _ = server
+    previous = b"a" * (2 * 1024 * 1024)
+    updated = b"b" * len(previous)
+    cut = 128 * 1024
+    received = []
+
+    def respond(headers):
+        received.append((headers.get("Range"), headers.get("If-Range")))
+        if len(received) == 1:
+            return 200, {"ETag": '"old"', "Content-Length": str(len(previous))}, previous[:cut]
+        if len(received) == 2 and response_mode != "ignored":
+            if response_mode == "unsatisfiable":
+                return 416, {"Content-Range": f"bytes */{len(updated)}"}, b""
+            start = cut + (1 if response_mode == "wrong-range" else 0)
+            etag = '"new"' if response_mode == "wrong-version" else '"old"'
+            return 206, {
+                "ETag": etag, "Content-Length": str(len(updated) - start),
+                "Content-Range": f"bytes {start}-{len(updated) - 1}/{len(updated)}",
+            }, b""
+        return 200, {"ETag": '"new"', "Content-Length": str(len(updated))}, updated
+
+    routes["/large.bin"] = respond
+    raw = download_dataset(endpoint + "/large.bin", cache_dir=tmp_path)
+    assert raw.read_bytes() == updated
+    assert received[:2] == [(None, None), (f"bytes={cut}-", '"old"')]
+    assert received[2:] == ([] if response_mode == "ignored" else [(None, None)])
+
+
 def test_two_processes_share_download_and_preparation(tmp_path: Path, server) -> None:
     endpoint, routes, requests = server
     routes["/rows.jsonl"] = (200, {}, b'{"id":1}\n' * 8192)
@@ -387,6 +467,61 @@ def test_huggingface_refresh_keeps_old_commit(monkeypatch, tmp_path: Path, serve
         entry["revision"] for entry in rivet.list_datasets(tmp_path) if entry["kind"] == "download"
     } == {old, new}
     assert len(requests) == 6
+
+
+def test_huggingface_reuses_verified_lfs_blob_after_rename(monkeypatch, tmp_path, server) -> None:
+    endpoint, routes, requests = server
+    monkeypatch.setenv("HF_ENDPOINT", endpoint)
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    api = "/api/datasets/owner/versions"
+    old, new = "a" * 40, "b" * 40
+    content = b"same large shard" * 1024
+    sha256 = hashlib.sha256(content).hexdigest()
+    for commit, filename in ((old, "before.parquet"), (new, "after.parquet")):
+        entries = [
+            {"type": "file", "path": filename, "lfs": {"oid": sha256, "size": len(content)}},
+            {"type": "file", "path": "README.md"},
+        ]
+        routes[f"{api}/tree/{commit}?recursive=true&expand=false"] = (
+            200, {}, json.dumps(entries).encode(),
+        )
+        routes[f"/datasets/owner/versions/resolve/{commit}/README.md"] = (
+            200, {}, commit.encode(),
+        )
+    shard_route = f"/datasets/owner/versions/resolve/{old}/before.parquet"
+    routes[shard_route] = (200, {}, content)
+    source = "hf:owner/versions"
+    options = {"cache_dir": tmp_path}
+    routes[f"{api}/revision/main"] = (200, {}, json.dumps({"sha": old}).encode())
+    first = download_dataset(source, **options)
+    routes[f"{api}/revision/main"] = (200, {}, json.dumps({"sha": new}).encode())
+    second = download_dataset(source, refresh=True, **options)
+    assert (second / "after.parquet").read_bytes() == content
+    assert requests.count(shard_route) == 1
+    assert f"/datasets/owner/versions/resolve/{new}/after.parquet" not in requests
+    assert download_dataset(source, revision=old, offline=True, **options) == first
+    (first / "before.parquet").write_bytes(b"x" * len(content))
+    assert (second / "after.parquet").read_bytes() == content
+    shutil.rmtree(first.parent)
+    assert download_dataset(source, revision=new, offline=True, **options) == second
+
+
+def test_huggingface_rejects_lfs_body_with_wrong_digest(monkeypatch, tmp_path, server) -> None:
+    endpoint, routes, _ = server
+    monkeypatch.setenv("HF_ENDPOINT", endpoint)
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    api = "/api/datasets/owner/digest"
+    commit = "d" * 40
+    routes[f"{api}/revision/main"] = (200, {}, json.dumps({"sha": commit}).encode())
+    routes[f"{api}/tree/{commit}?recursive=true&expand=false"] = (
+        200, {}, json.dumps([
+            {"type": "file", "path": "train.parquet", "lfs": {"oid": "0" * 64, "size": 4}}
+        ]).encode(),
+    )
+    routes[f"/datasets/owner/digest/resolve/{commit}/train.parquet"] = (200, {}, b"data")
+    with pytest.raises(OSError, match="SHA-256 mismatch"):
+        download_dataset("hf:owner/digest", cache_dir=tmp_path)
+    assert rivet.list_datasets(tmp_path) == []
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="Git is unavailable")

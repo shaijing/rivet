@@ -4,6 +4,7 @@ mod archive;
 pub(super) mod cache;
 mod remote;
 pub(super) mod tabular;
+mod transfer;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -595,6 +596,7 @@ fn download_torch(
                 sha256: None,
                 snapshot_sha256: Some(cache_key(&json!(files))),
                 files,
+                content_sha256: BTreeMap::new(),
             }
             .write(staging)?;
             fs::write(staging.join("torch-location"), location)?;
@@ -921,21 +923,28 @@ fn fetch_remote(
         sha256: None,
         snapshot_sha256: None,
         files: Vec::new(),
+        content_sha256: BTreeMap::new(),
     };
+    let partials = parent.parent().unwrap().join(".partials");
+    if provider != "git" && http_original.is_none() {
+        transfer::prune_partials(&partials)?;
+    }
     let artifact = match provider {
         "hf" | "git" => {
-            metadata.revision = Some(if provider == "hf" {
-                remote::hugging_face(
+            if provider == "hf" {
+                let snapshot = remote::hugging_face(
                     location,
                     revision,
                     &payload,
                     parent,
                     metadata.source_key.as_deref().unwrap(),
                     selection,
-                )?
+                )?;
+                metadata.revision = Some(snapshot.commit);
+                metadata.content_sha256 = snapshot.content_sha256;
             } else {
-                remote::git(location, &payload, revision)?
-            });
+                metadata.revision = Some(remote::git(location, &payload, revision)?);
+            }
             inventory(&staging, &payload, &mut metadata.files)?;
             payload
         }
@@ -946,6 +955,7 @@ fn fetch_remote(
                 extract,
                 options.sha256.as_deref(),
                 http_original,
+                &partials,
             )?;
             metadata
                 .files
@@ -994,7 +1004,9 @@ fn fetch_remote(
         .transpose()?;
     let reuse = RawEntry::read(&target).and_then(|raw| {
         let Some(raw) = raw else { return Ok(false) };
-        if raw.metadata.identity() != metadata.identity() {
+        if raw.metadata.identity() != metadata.identity()
+            || raw.metadata.content_sha256 != metadata.content_sha256
+        {
             return Ok(false);
         }
         raw.verify_http(options.sha256.as_deref(), options.verify)?;

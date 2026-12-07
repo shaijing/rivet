@@ -4,17 +4,17 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use percent_encoding::percent_decode_str;
-use reqwest::blocking::{Client, RequestBuilder, Response};
+use reqwest::blocking::Client;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use url::Url;
 use walkdir::WalkDir;
 
-use super::{DataFiles, archive, cache::clone_or_copy, parse_url, tabular};
+use super::{DataFiles, archive, cache::clone_or_copy, parse_url, tabular, transfer};
 use crate::errors::{DataResult, invalid_argument};
+use transfer::{json_body, request};
 
 pub(super) fn git_url(location: &str) -> DataResult<String> {
     let location = if location.contains("://") {
@@ -110,143 +110,6 @@ fn client() -> DataResult<Client> {
         .map_err(|err| io::Error::other(err.without_url()).into())
 }
 
-const ATTEMPTS: u32 = 4;
-
-fn retry_after(response: &Response) -> Option<Duration> {
-    let value = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?;
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(Duration::from_secs(seconds));
-    }
-    let date = httpdate::parse_http_date(value).ok()?;
-    Some(date.duration_since(SystemTime::now()).unwrap_or_default())
-}
-
-fn request<T>(
-    build: impl Fn() -> RequestBuilder,
-    context: &str,
-    mut receive: impl FnMut(Response) -> io::Result<T>,
-) -> DataResult<T> {
-    for attempt in 0..ATTEMPTS {
-        let (error, retry, delay) = match build().send() {
-            Ok(response) if response.status().is_success() => match receive(response) {
-                Ok(value) => return Ok(value),
-                Err(err) => {
-                    let retry = matches!(
-                        err.kind(),
-                        io::ErrorKind::TimedOut | io::ErrorKind::UnexpectedEof
-                    ) || err
-                        .get_ref()
-                        .and_then(|source| source.downcast_ref::<reqwest::Error>())
-                        .is_some_and(|err| err.is_body() || err.is_timeout() || err.is_decode());
-                    (err, retry, None)
-                }
-            },
-            Ok(response) => {
-                let status = response.status();
-                let retry = matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504);
-                (
-                    io::Error::other(format!("HTTP {status}")),
-                    retry,
-                    retry_after(&response),
-                )
-            }
-            Err(err) => {
-                let retry = err.is_connect()
-                    || err.is_timeout()
-                    || err.is_request() && !err.is_builder() && !err.is_redirect();
-                (io::Error::other(err.without_url()), retry, None)
-            }
-        };
-        if !retry || attempt + 1 == ATTEMPTS {
-            // Streaming errors can carry redirected URLs in their source.
-            let error = if error
-                .get_ref()
-                .is_some_and(|inner| inner.is::<reqwest::Error>())
-            {
-                error
-                    .into_inner()
-                    .unwrap()
-                    .downcast::<reqwest::Error>()
-                    .unwrap()
-                    .without_url()
-                    .to_string()
-            } else {
-                error.to_string()
-            };
-            return Err(io::Error::other(format!("{context}: {error}")).into());
-        }
-        let delay = delay.unwrap_or_else(|| Duration::from_millis(200 << attempt));
-        // A server can ask for a longer delay than this blocking call permits.
-        if delay > Duration::from_secs(60) {
-            return Err(io::Error::other(format!(
-                "{context}: {error}; Retry-After exceeds 60 seconds"
-            ))
-            .into());
-        }
-        std::thread::sleep(delay);
-    }
-    unreachable!()
-}
-
-fn json_body<T: serde::de::DeserializeOwned>(mut response: Response) -> io::Result<T> {
-    use std::io::Read;
-    let mut body = Vec::new();
-    response.read_to_end(&mut body)?;
-    serde_json::from_slice(&body).map_err(io::Error::from)
-}
-
-fn save(
-    mut response: Response,
-    path: &Path,
-    hash: bool,
-) -> io::Result<(u64, Option<String>, Option<String>)> {
-    use std::io::{Read, Write};
-
-    let parent = path.parent().unwrap();
-    fs::create_dir_all(parent)?;
-    let expected = response.content_length();
-    let etag = response
-        .headers()
-        .get(reqwest::header::ETAG)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    let mut digest = hash.then(Sha256::new);
-    let size = if let Some(digest) = &mut digest {
-        let mut buffer = [0; 64 * 1024];
-        let mut size = 0;
-        loop {
-            let count = response.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            let bytes = &buffer[..count];
-            file.write_all(bytes)?;
-            digest.update(bytes);
-            size += count as u64;
-        }
-        size
-    } else {
-        io::copy(&mut response, &mut file)?
-    };
-    if expected.is_some_and(|expected| expected != size) {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "HTTP response length mismatch",
-        ));
-    }
-    file.persist_noclobber(path).map_err(|err| err.error)?;
-    Ok((
-        size,
-        etag,
-        digest.map(|digest| hex::encode(digest.finalize())),
-    ))
-}
-
 pub(super) struct HttpDownload {
     pub artifact: PathBuf,
     pub original: PathBuf,
@@ -261,6 +124,7 @@ pub(super) fn http(
     extract: bool,
     expected: Option<&str>,
     cached: Option<&super::cache::RawEntry>,
+    partials: &Path,
 ) -> DataResult<HttpDownload> {
     let url = parse_url(source)?;
     let segment = url.path().rsplit('/').next().unwrap_or_default();
@@ -290,12 +154,19 @@ pub(super) fn http(
         )
     } else {
         let client = client()?;
-        let (size, etag, sha256) = request(
+        let result = transfer::download(
             || client.get(url.clone()),
             &format!("download HTTP file {name:?}"),
-            |response| save(response, &original, true),
+            &original,
+            &partials.join(super::cache_key(&serde_json::json!(["http", source]))),
+            true,
+            expected,
         )?;
-        (size, etag, sha256.expect("requested digest"))
+        (
+            result.size,
+            result.etag,
+            result.sha256.expect("requested digest"),
+        )
     };
     if expected.is_some_and(|expected| !sha256.eq_ignore_ascii_case(expected)) {
         return Err(
@@ -333,6 +204,18 @@ struct TreeEntry {
     #[serde(rename = "type")]
     kind: String,
     path: String,
+    lfs: Option<LfsObject>,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+struct LfsObject {
+    oid: String,
+    size: u64,
+}
+
+pub(super) struct HfSnapshot {
+    pub commit: String,
+    pub content_sha256: BTreeMap<String, String>,
 }
 
 fn hf_token() -> Option<String> {
@@ -383,7 +266,7 @@ pub(super) fn hugging_face(
     cache: &Path,
     source_key: &str,
     selection: Option<&DataFiles>,
-) -> DataResult<String> {
+) -> DataResult<HfSnapshot> {
     let repo: Vec<_> = repo.split('/').collect();
     if repo.len() > 2
         || !repo.iter().all(|part| {
@@ -448,7 +331,7 @@ pub(super) fn hugging_face(
         .append_pair("expand", "false");
     fs::create_dir(destination)?;
     let mut visited = HashSet::new();
-    let mut paths = BTreeSet::new();
+    let mut paths = BTreeMap::new();
     loop {
         if !visited.insert(page.clone()) {
             return Err(io::Error::other("Hugging Face returned a repeated tree page").into());
@@ -478,14 +361,32 @@ pub(super) fn hugging_face(
                 Ok((next, entries))
             },
         )?;
-        for entry in entries.into_iter().filter(|entry| entry.kind == "file") {
+        for mut entry in entries.into_iter().filter(|entry| entry.kind == "file") {
             if !entry.path.split('/').all(archive::safe_component) {
                 return Err(invalid_argument(format!(
                     "unsafe Hugging Face file path: {:?}",
                     entry.path
                 )));
             }
-            paths.insert(PathBuf::from(entry.path));
+            if entry
+                .lfs
+                .as_ref()
+                .is_some_and(|object| !super::valid_key(&object.oid))
+            {
+                return Err(invalid_argument("invalid Hugging Face LFS object ID"));
+            }
+            if let Some(object) = &mut entry.lfs {
+                object.oid.make_ascii_lowercase();
+            }
+            match paths.entry(PathBuf::from(entry.path)) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(entry.lfs);
+                }
+                std::collections::btree_map::Entry::Occupied(slot) if slot.get() == &entry.lfs => {}
+                std::collections::btree_map::Entry::Occupied(_) => {
+                    return Err(invalid_argument("conflicting Hugging Face tree entries"));
+                }
+            }
         }
         let Some(next) = next else { break };
         if endpoint.origin() != next.origin() {
@@ -493,7 +394,7 @@ pub(super) fn hugging_face(
         }
         page = next;
     }
-    let candidates: Vec<_> = paths.into_iter().collect();
+    let candidates: Vec<_> = paths.keys().cloned().collect();
     let files: Vec<_> = if let Some(selection) = selection {
         let groups = tabular::match_selection(&candidates, Path::new(""), selection)?;
         groups
@@ -506,9 +407,15 @@ pub(super) fn hugging_face(
         candidates
     };
 
-    // Partial snapshots publish under separate keys. Reuse only files from the
-    // same repository and resolved commit, even when the caller uses another ref.
+    let requested_objects: BTreeSet<_> = files
+        .iter()
+        .filter_map(|path| paths[path].as_ref().map(|object| object.oid.as_str()))
+        .collect();
+
+    // Match by relative path within a commit. Across commits only reuse
+    // verified LFS content, including files renamed in the new tree.
     let mut existing = BTreeMap::new();
+    let mut blobs = BTreeMap::new();
     for entry in fs::read_dir(cache)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() || !entry.file_name().to_str().is_some_and(super::valid_key)
@@ -519,7 +426,11 @@ pub(super) fn hugging_face(
         if !super::cache::RawMetadata::read(&path).is_ok_and(|metadata| {
             metadata.is_some_and(|metadata| {
                 metadata.source_key.as_deref() == Some(source_key)
-                    && metadata.revision.as_deref() == Some(&info.sha)
+                    && (metadata.revision.as_deref() == Some(&info.sha)
+                        || metadata
+                            .content_sha256
+                            .values()
+                            .any(|hash| requested_objects.contains(hash.as_str())))
             })
         }) {
             continue;
@@ -527,7 +438,14 @@ pub(super) fn hugging_face(
         if let Ok(Some(raw)) = super::cache::RawEntry::read(&path) {
             for (file, _) in &raw.metadata.files {
                 if let Ok(relative) = Path::new(file).strip_prefix("data") {
-                    existing.insert(relative.to_owned(), raw.root.join(file));
+                    if raw.metadata.revision.as_deref() == Some(&info.sha) {
+                        existing.insert(relative.to_owned(), raw.root.join(file));
+                    }
+                    if let Some(hash) = raw.metadata.content_sha256.get(file)
+                        && requested_objects.contains(hash.as_str())
+                    {
+                        blobs.insert(hash.clone(), raw.root.join(file));
+                    }
                 }
             }
         }
@@ -544,30 +462,48 @@ pub(super) fn hugging_face(
                             break;
                         };
                         let target = destination.join(file);
-                        if let Some(cached) = existing.get(file) {
-                            fs::create_dir_all(target.parent().unwrap())?;
-                            match clone_or_copy(cached, &target) {
-                                Ok(()) => continue,
-                                Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                                    if target.exists() {
-                                        fs::remove_file(&target)?;
-                                    }
-                                }
-                                Err(err) => return Err(err.into()),
-                            }
+                        let object = paths[file].as_ref();
+                        let candidate = existing
+                            .get(file)
+                            .or_else(|| object.and_then(|object| blobs.get(&object.oid)));
+                        if let Some(cached) = candidate
+                            && reuse_hf_file(cached, &target, object)?
+                        {
+                            continue;
                         }
                         let mut parts = resolve.clone();
                         parts.extend(
                             file.iter()
                                 .map(|part| part.to_str().expect("tree paths are UTF-8")),
                         );
-                        if let Err(error) = request(
-                            || get(at(&endpoint, &parts)),
+                        let url = at(&endpoint, &parts);
+                        let partial = cache
+                            .parent()
+                            .unwrap()
+                            .join(".partials")
+                            .join(super::cache_key(&serde_json::json!(["hf", url.as_str()])));
+                        let result = transfer::download(
+                            || get(url.clone()),
                             &format!("download Hugging Face file {file:?}"),
-                            |response| save(response, &target, false),
-                        ) {
-                            failed.store(true, Ordering::Relaxed);
-                            return Err(error);
+                            &target,
+                            &partial,
+                            object.is_some(),
+                            object.map(|object| object.oid.as_str()),
+                        );
+                        match result {
+                            Ok(body) if object.is_some_and(|object| object.size != body.size) => {
+                                failed.store(true, Ordering::Relaxed);
+                                return Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    format!("Hugging Face file {file:?} differs from its LFS size"),
+                                )
+                                .into());
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                failed.store(true, Ordering::Relaxed);
+                                return Err(error);
+                            }
                         }
                     }
                     Ok(())
@@ -581,7 +517,43 @@ pub(super) fn hugging_face(
         }
         Ok::<_, crate::errors::DataError>(())
     })?;
-    Ok(info.sha)
+    let content_sha256 = files
+        .into_iter()
+        .filter_map(|file| {
+            paths[&file].as_ref().map(|object| {
+                (
+                    Path::new("data").join(file).to_string_lossy().into_owned(),
+                    object.oid.clone(),
+                )
+            })
+        })
+        .collect();
+    Ok(HfSnapshot {
+        commit: info.sha,
+        content_sha256,
+    })
+}
+
+fn reuse_hf_file(source: &Path, target: &Path, object: Option<&LfsObject>) -> DataResult<bool> {
+    fs::create_dir_all(target.parent().unwrap())?;
+    match clone_or_copy(source, target) {
+        Ok(()) => {
+            let Some(object) = object else {
+                return Ok(true);
+            };
+            if transfer::digest_file(target, object.size)?
+                .is_some_and(|digest| digest == object.oid)
+            {
+                return Ok(true);
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
+    if target.exists() {
+        fs::remove_file(target)?;
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

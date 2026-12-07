@@ -179,3 +179,37 @@ impl MmapArrowTable {
             .saturating_sub(1)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow::array::Int64Array;
+    use arrow::ipc::writer::FileWriter;
+    use std::fs::File;
+    use std::sync::Arc;
+
+    #[test]
+    fn multiple_files_preserve_shard_order_and_row_count() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("second-by-name.arrow");
+        let second = root.path().join("first-by-name.arrow");
+        for (path, values) in [(&first, vec![10, 11]), (&second, vec![20])] {
+            let batch =
+                RecordBatch::try_from_iter([("id", Arc::new(Int64Array::from(values)) as _)])
+                    .unwrap();
+            let mut writer =
+                FileWriter::try_new(File::create(path).unwrap(), &batch.schema()).unwrap();
+            writer.write(&batch).unwrap();
+            writer.finish().unwrap();
+        }
+        let split = MmapArrowTable::from_files([first, second]).unwrap();
+        assert_eq!(split.len(), 3);
+        let rows: Vec<_> = split
+            .rows(&[2, 0, 1])
+            .unwrap()
+            .iter()
+            .map(|row| row.i64("id").unwrap())
+            .collect();
+        assert_eq!(rows, [20, 10, 11]);
+    }
+}

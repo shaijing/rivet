@@ -1,5 +1,6 @@
 //! Validation and publication primitives shared by download and catalog.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ pub(in crate::dataset) struct RawMetadata {
     pub sha256: Option<String>,
     pub snapshot_sha256: Option<String>,
     pub files: Vec<(String, u64)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub content_sha256: BTreeMap<String, String>,
 }
 
 impl RawMetadata {
@@ -324,7 +327,7 @@ pub(in crate::dataset) fn prepared_manifest(entry: &Path) -> DataResult<Option<D
     Ok(Some(manifest))
 }
 
-pub(in crate::dataset) fn lock_entry(entry: &Path) -> DataResult<File> {
+pub(super) fn open_entry_lock(entry: &Path) -> DataResult<File> {
     let parent = entry.parent().unwrap();
     fs::create_dir_all(parent)?;
     let parent = parent.canonicalize()?;
@@ -334,11 +337,15 @@ pub(in crate::dataset) fn lock_entry(entry: &Path) -> DataResult<File> {
         parent,
         entry.file_name().and_then(|name| name.to_str())
     ]));
-    let lock = OpenOptions::new()
+    Ok(OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
-        .open(locks.join(name))?;
+        .open(locks.join(name))?)
+}
+
+pub(in crate::dataset) fn lock_entry(entry: &Path) -> DataResult<File> {
+    let lock = open_entry_lock(entry)?;
     lock.lock()?;
     Ok(lock)
 }
