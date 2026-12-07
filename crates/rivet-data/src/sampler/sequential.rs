@@ -41,6 +41,10 @@ impl SamplerPlan {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     fn slice(&self, start: usize, end: usize) -> Vec<usize> {
         match self {
             Self::Sequential {

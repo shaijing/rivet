@@ -126,6 +126,10 @@ impl<T: Send> Source<T> {
         self.inner.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
     pub fn capabilities(&self) -> SourceCapabilities {
         self.inner.capabilities()
     }

@@ -1,0 +1,6 @@
+# Keep lint suggestions compatible with the public API.
+avoid-breaking-exported-api = true
+
+# Use Clippy's standard thresholds for argument count and control-flow complexity.
+too-many-arguments-threshold = 7
+cognitive-complexity-threshold = 25

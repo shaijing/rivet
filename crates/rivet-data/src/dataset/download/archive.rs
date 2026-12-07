@@ -77,10 +77,8 @@ pub(super) fn unpack(artifact: &Path, root: &Path) -> DataResult<bool> {
     let count = input.read(&mut magic)?;
     input.rewind()?;
     let mut input: Box<dyn Read> = match &magic[..count] {
-        magic if magic.starts_with(&[0x1f, 0x8b]) => {
-            Box::new(flate2::read::MultiGzDecoder::new(input))
-        }
-        magic if magic.starts_with(b"BZh") => Box::new(bzip2::read::MultiBzDecoder::new(input)),
+        [0x1f, 0x8b, ..] => Box::new(flate2::read::MultiGzDecoder::new(input)),
+        [b'B', b'Z', b'h', ..] => Box::new(bzip2::read::MultiBzDecoder::new(input)),
         [0xfd, b'7', b'z', b'X', b'Z', 0] => Box::new(lzma_rust2::XzReader::new(input, true)),
         _ => Box::new(input),
     };

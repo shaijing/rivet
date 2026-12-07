@@ -13,20 +13,12 @@ use std::path::Path;
 /// Options for opening an Arrow IPC file. Extensible (alignment policy,
 /// schema validation, mmap behavior, future IPC knobs) instead of a growing
 /// list of bool parameters.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ArrowOpenOptions {
     /// `true`: fail on misaligned IPC buffers instead of silently copying
     /// them to an aligned heap buffer. Tests use this to prove the mmap
     /// path stays zero-copy.
     pub require_alignment: bool,
-}
-
-impl Default for ArrowOpenOptions {
-    fn default() -> Self {
-        Self {
-            require_alignment: false,
-        }
-    }
 }
 
 /// One mmap-decoded IPC file or stream: the stream schema plus its record batches.
