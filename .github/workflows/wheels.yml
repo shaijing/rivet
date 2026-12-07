@@ -107,10 +107,91 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  windows:
+    name: CPython 3.13 / Windows x86-64
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: "2"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install wheel tools
+        run: python -m pip install "maturin==1.15.0" "delvewheel==1.13.4"
+
+      - name: Build Windows wheel
+        run: >-
+          maturin build --release --locked --target x86_64-pc-windows-msvc
+          --interpreter python --out dist/windows-raw
+
+      - name: Inspect and repair Windows wheel
+        run: |
+          $wheels = @(Get-ChildItem dist/windows-raw -Filter "*.whl")
+          if ($wheels.Count -ne 1 -or $wheels[0].Name -notlike "*-cp313-cp313-win_amd64.whl") {
+            throw "Expected exactly one CPython 3.13 win_amd64 wheel"
+          }
+          $wheel = $wheels[0].FullName
+          python -m delvewheel show $wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m delvewheel repair --wheel-dir dist/windows $wheel
+
+      - name: Check installed Windows wheel
+        run: |
+          $wheels = @(Get-ChildItem dist/windows -Filter "*.whl")
+          if ($wheels.Count -ne 1 -or $wheels[0].Name -notlike "*-cp313-cp313-win_amd64.whl") {
+            throw "Expected exactly one repaired CPython 3.13 win_amd64 wheel"
+          }
+
+          $smoke = Join-Path $env:RUNNER_TEMP "rivet-wheel-smoke"
+          python -m venv $smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $smoke "Scripts/python.exe"
+          & $python -m pip install --only-binary=:all: $wheels[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Set-Location $env:RUNNER_TEMP
+          $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+          @'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+
+          import pyarrow as pa
+          import pyarrow.ipc as ipc
+          import rivet
+
+          with TemporaryDirectory() as directory:
+              path = Path(directory) / "train.arrow"
+              table = pa.table({"image": [b"encoded"], "label": [7]})
+              with ipc.new_file(path, table.schema) as writer:
+                  writer.write_table(table)
+              dataset = rivet.load_dataset(path)
+              assert dataset.get_encoded(0)["label"] == 7
+              del dataset
+          '@ | & $python -I -
+
+      - name: Upload Windows wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-cp313-win_amd64
+          path: dist/windows/*.whl
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   release:
     name: Publish GitHub Release
-    needs: linux
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    if: ${{ !cancelled() && needs.linux.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
