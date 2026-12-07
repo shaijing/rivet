@@ -3,7 +3,7 @@ requires = ["maturin>=1.12,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "rivet"
+name = "rivetml"
 description = "Rust and Python image data pipelines for loading, transforming, and batching datasets"
 readme = "README.md"
 license = "MIT OR Apache-2.0"

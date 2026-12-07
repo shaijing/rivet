@@ -97,6 +97,7 @@ jobs:
         run: |
           uv pip install --only-binary=:all: dist/*.whl
           cd "$RUNNER_TEMP"
+          rivet --version
           python -c 'import rivet; from rivet._rivet import _LanceDataset; assert rivet.vision.Pipeline is rivet.Pipeline'
           python - <<'PY'
           from pathlib import Path
@@ -231,13 +232,17 @@ jobs:
           import os
           import sys
           from ctypes import wintypes
-          from pathlib import Path
+          from importlib.metadata import distribution
 
           import rivet._rivet
 
           assert os.environ["WHEEL_ABI"] == f"cp{sys.version_info.major}{sys.version_info.minor}"
-          site_packages = Path(rivet._rivet.__file__).resolve().parent.parent
-          library, = (site_packages / "rivet.libs").glob("*openblas*.dll")
+          installed = distribution("rivetml")
+          library, = (
+              installed.locate_file(file).resolve()
+              for file in installed.files
+              if "openblas" in file.name.lower() and file.suffix.lower() == ".dll"
+          )
           get_module = ctypes.WinDLL("kernel32", use_last_error=True).GetModuleHandleW
           get_module.argtypes = [wintypes.LPCWSTR]
           get_module.restype = wintypes.HMODULE

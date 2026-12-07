@@ -17,6 +17,11 @@ multi-worker loading, deterministic sampling, and optional Lance-backed dataset 
 The Rust [pipeline IR](docs/pipeline-ir.md) supports executable DAGs with shared
 inputs and image branch joins, while retaining the CPU linear fast path.
 
+## Python package
+
+The Python distribution is named `rivetml`. It provides the
+`rivet` import and the `rivet` command.
+
 ## Downloading datasets
 
 `rivet.download_dataset()` returns a local `Path` for a Hugging Face dataset

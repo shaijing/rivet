@@ -17,7 +17,7 @@ from ._download import _dataset_cache, delete_dataset, download_dataset, list_da
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rivet", description="Manage Rivet datasets.")
     parser.add_argument(
-        "--version", action="version", version=f"%(prog)s {version('rivet')}"
+        "--version", action="version", version=f"%(prog)s {version('rivetml')}"
     )
     commands = parser.add_subparsers(dest="command", required=True)
 

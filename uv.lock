@@ -1766,7 +1766,7 @@ wheels = [
 ]
 
 [[package]]
-name = "rivet"
+name = "rivetml"
 source = { editable = "." }
 dependencies = [
     { name = "datasets" },
