@@ -120,6 +120,107 @@ impl Binding {
     }
 }
 
+pub(in crate::pipeline) fn fuse_terminal_tensor_conversion(
+    plan: &mut LogicalPlan,
+    annotations: &rivet_plan::PropertyAnnotations,
+    workers: usize,
+) -> RivetResult<bool> {
+    if workers <= 1 {
+        return Ok(false);
+    }
+    let order = plan
+        .topological_order()
+        .map_err(|error| invalid_pipeline(error.to_string()))?;
+    let [prefix @ .., convert, layout, normalize, batch, sink] = order.as_slice() else {
+        return Ok(false);
+    };
+    let node = |&id| {
+        plan.node(id)
+            .map_err(|error| invalid_pipeline(error.to_string()))
+    };
+    let (convert_node, layout_node, normalize_node) =
+        (node(convert)?, node(layout)?, node(normalize)?);
+    let (batch_node, sink_node) = (node(batch)?, node(sink)?);
+    if sink_node.kind() != NodeKind::Sink
+        || batch_node.kind() != NodeKind::Batch
+        || sink_node.inputs().iter().ne([*batch])
+        || batch_node.inputs().iter().ne([*normalize])
+        || normalize_node.inputs().iter().ne([*layout])
+        || layout_node.inputs().iter().ne([*convert])
+    {
+        return Ok(false);
+    }
+    let (
+        Some(convert_op @ ImageOp::ConvertImageDtype(conversion)),
+        Some(layout_op @ ImageOp::Layout(axes)),
+        Some(normalize_op @ ImageOp::Normalize(config)),
+    ) = (
+        convert_node.payload_as::<ImageOp>(),
+        layout_node.payload_as::<ImageOp>(),
+        normalize_node.payload_as::<ImageOp>(),
+    )
+    else {
+        return Ok(false);
+    };
+    if conversion.dtype != rivet_core::DType::F32
+        || axes.axis_order != ImageAxisOrder::Chw
+        || !matches!(config.mean.len(), 1 | 3)
+        || !config
+            .mean
+            .iter()
+            .chain(&config.std)
+            .all(|value| value.is_finite())
+    {
+        return Ok(false);
+    }
+    let Some(input) = convert_node.inputs().get(0) else {
+        return Ok(false);
+    };
+    if !annotations.get(input).is_some_and(|props| {
+        props.dtype == Some(rivet_plan::DataType::U8)
+            && props.axis_order == Some(rivet_plan::AxisOrder::Hwc)
+            && props.granularity == Some(ValueGranularity::Sample)
+    }) {
+        return Ok(false);
+    }
+    // Preserve batch-native reads on small graphs without existing worker
+    // stages, as well as any earlier hard batch boundary.
+    let bindings = execution_bindings(plan, &order, annotations, workers)?;
+    let mut sample_work = false;
+    for id in prefix {
+        match bindings[id] {
+            Binding::Decode
+            | Binding::Sample
+            | Binding::SampleNormalize
+            | Binding::SampleNormalizeRgb
+            | Binding::SampleFused => sample_work = true,
+            Binding::Batch
+            | Binding::BatchConcat
+            | Binding::BatchNormalize
+            | Binding::BatchFused
+            | Binding::Stack => return Ok(false),
+            _ => {}
+        }
+    }
+    if !sample_work {
+        return Ok(false);
+    }
+    let ops = vec![convert_op.clone(), layout_op.clone(), normalize_op.clone()];
+    plan.replace_node(
+        *normalize,
+        LogicalNode::new(
+            NodeKind::Op,
+            [input],
+            Some(Arc::new(FusionGroupPayload {
+                name: "ToTensorNormalize",
+                ops,
+            })),
+        ),
+    )
+    .map_err(|error| invalid_pipeline(error.to_string()))?;
+    Ok(true)
+}
+
 fn execution_bindings(
     plan: &LogicalPlan,
     order: &[NodeId],
@@ -796,22 +897,36 @@ fn compile_graph(
                         ImageKernel::Concat { axis: concat.axis },
                     )
                 } else if let Some(group) = node.payload_as::<FusionGroupPayload>() {
-                    if group.name != "NormalizeToChw" {
-                        return Err(invalid_pipeline(format!(
-                            "unsupported fusion {}",
-                            group.name
-                        )));
-                    }
-                    let Some(ImageOp::Normalize(config)) = group.ops.first() else {
-                        return Err(invalid_pipeline("invalid NormalizeToChw fusion"));
+                    let (config, layout) = match (group.name, group.ops.as_slice()) {
+                        ("NormalizeToChw", [ImageOp::Normalize(config), ImageOp::Layout(_)]) => {
+                            (config, ImageAxisOrder::Hwc)
+                        }
+                        (
+                            "ToTensorNormalize",
+                            [
+                                ImageOp::ConvertImageDtype(_),
+                                ImageOp::Layout(_),
+                                ImageOp::Normalize(config),
+                            ],
+                        ) if binding == Binding::SampleFused => (config, ImageAxisOrder::Hwc),
+                        _ => {
+                            return Err(invalid_pipeline(format!(
+                                "invalid or unsupported fusion {}",
+                                group.name
+                            )));
+                        }
                     };
                     let normalize = CompiledNormalize {
                         config: config.clone(),
-                        input_layout: ImageAxisOrder::Hwc,
+                        input_layout: layout,
                     };
                     if binding == Binding::SampleFused {
                         let compiled = CompiledSampleOp {
-                            kernel: SampleKernel::SampleNormalizeToChw(normalize),
+                            kernel: if group.name == "ToTensorNormalize" {
+                                normalize.into_to_tensor_normalize()
+                            } else {
+                                SampleKernel::SampleNormalizeToChw(normalize)
+                            },
                             random_key: None,
                             input_state,
                         };

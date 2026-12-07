@@ -40,7 +40,10 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
             && self.graph.sample_nodes.iter().all(|node| {
                 matches!(
                     node.op.name(),
-                    "RandomCrop" | "RandomHorizontalFlip" | "NormalizeSample"
+                    "RandomCrop"
+                        | "RandomHorizontalFlip"
+                        | "NormalizeSample"
+                        | "ToTensorNormalizeSample"
                 )
             });
         lightweight_dense_path.then_some(16)

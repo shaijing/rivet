@@ -133,6 +133,15 @@ impl<T> ExactOutput<T> {
         self.builder.extend_exact(values)
     }
 
+    /// Append RGB pixels as three consecutive planes in the final allocation.
+    #[inline]
+    pub fn extend_planar_rgb(&mut self, pixels: impl ExactSizeIterator<Item = [T; 3]>) -> Result<()>
+    where
+        T: Copy,
+    {
+        self.builder.extend_planar_rgb(pixels)
+    }
+
     fn finish(self) -> Result<AlignedBuffer<T>> {
         self.builder.finish()
     }

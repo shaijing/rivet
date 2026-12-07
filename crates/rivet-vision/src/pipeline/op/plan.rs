@@ -50,6 +50,101 @@ impl CompiledNormalize {
         SampleKernel::SampleNormalizeRgb(self, std::sync::Arc::new(table))
     }
 
+    pub(crate) fn into_to_tensor_normalize(self) -> SampleKernel {
+        // Preserve the three separately rounded operations of the declared
+        // F32 pipeline. The U8 affine Normalize kernel rounds differently.
+        let table = std::array::from_fn(|channel| {
+            let index = if self.config.mean.len() == 1 {
+                0
+            } else {
+                channel
+            };
+            let mean = self.config.mean[index];
+            let std = self.config.std[index];
+            std::array::from_fn(|value| (value as f32 / 255.0 - mean) / std)
+        });
+        SampleKernel::ToTensorNormalize(self, std::sync::Arc::new(table))
+    }
+
+    #[inline(never)]
+    fn apply_to_tensor_normalize(
+        &self,
+        sample: ImageSample,
+        table: &[[f32; 256]; 3],
+    ) -> RivetResult<ImageSample> {
+        use rivet_core::{CpuStorageRef, Error, Tensor};
+
+        let decoded = sample.into_decoded()?;
+        let input = &decoded.image;
+        if let [height, width, 3] = *input.dims()
+            && let [row_stride, 3, 1] = *input.stride()
+            && input.dtype() == DType::U8
+        {
+            let row_len = width.checked_mul(3).ok_or(Error::StorageOutOfBounds)?;
+            let image = input.with_cpu_storage(|storage, layout| {
+                let CpuStorageRef::U8(values) = storage else {
+                    return Err(Error::UnexpectedDType {
+                        expected: DType::U8,
+                        actual: input.dtype(),
+                    });
+                };
+                Tensor::from_exact_writer::<f32, _, _>(
+                    [3, height, width],
+                    input.device(),
+                    |output| {
+                        if let Some((start, end)) = layout.contiguous_offsets() {
+                            let pixels = values
+                                .get(start..end)
+                                .ok_or(Error::StorageOutOfBounds)?
+                                .chunks_exact(3);
+                            let [red, green, blue] = table;
+                            return output.extend_planar_rgb(pixels.map(|pixel| {
+                                [
+                                    red[pixel[0] as usize],
+                                    green[pixel[1] as usize],
+                                    blue[pixel[2] as usize],
+                                ]
+                            }));
+                        }
+                        if row_len == 0 {
+                            return Ok(());
+                        }
+                        for (channel, lut) in table.iter().enumerate() {
+                            let mut start = layout.start_offset();
+                            for row in 0..height {
+                                let end = start
+                                    .checked_add(row_len)
+                                    .ok_or(Error::StorageOutOfBounds)?;
+                                let pixels =
+                                    values.get(start..end).ok_or(Error::StorageOutOfBounds)?;
+                                output.extend_exact(
+                                    pixels
+                                        .chunks_exact(3)
+                                        .map(|pixel| lut[pixel[channel] as usize]),
+                                )?;
+                                if row + 1 < height {
+                                    start = start
+                                        .checked_add(row_stride)
+                                        .ok_or(Error::StorageOutOfBounds)?;
+                                }
+                            }
+                        }
+                        Ok(())
+                    },
+                )
+            })?;
+            return Ok(ImageSample::Decoded(crate::sample::image::DecodedSample {
+                image,
+                label: decoded.label,
+            }));
+        }
+
+        let sample = ConvertImageDtypeConfig::new(DType::F32)
+            .apply(ImageSample::Decoded(decoded), ImageAxisOrder::Hwc)?;
+        let sample = LayoutConfig::new(ImageAxisOrder::Chw).apply(sample, ImageAxisOrder::Hwc)?;
+        self.config.apply_trusted(sample, ImageAxisOrder::Chw)
+    }
+
     fn apply_rgb_table(
         &self,
         sample: ImageSample,
@@ -119,6 +214,7 @@ pub(crate) enum SampleKernel {
     SampleNormalize(CompiledNormalize),
     SampleNormalizeRgb(CompiledNormalize, std::sync::Arc<[[f32; 256]; 3]>),
     SampleNormalizeToChw(CompiledNormalize),
+    ToTensorNormalize(CompiledNormalize, std::sync::Arc<[[f32; 256]; 3]>),
     RandomApply {
         probability: f64,
         key: OpKey,
@@ -220,6 +316,9 @@ impl CompiledSampleOp {
                 kernel.apply_rgb_table(sample, table)
             }
             SampleKernel::SampleNormalizeToChw(kernel) => kernel.apply_to_chw_sample(sample),
+            SampleKernel::ToTensorNormalize(kernel, table) => {
+                kernel.apply_to_tensor_normalize(sample, table)
+            }
             SampleKernel::RandomApply {
                 probability,
                 key,
@@ -276,6 +375,7 @@ impl CompiledSampleOp {
                 "NormalizeSample"
             }
             SampleKernel::SampleNormalizeToChw(_) => "NormalizeToChwSample",
+            SampleKernel::ToTensorNormalize(..) => "ToTensorNormalizeSample",
             SampleKernel::RandomApply { .. } => "RandomApply",
             SampleKernel::RandomChoice { .. } => "RandomChoice",
             SampleKernel::RandomOrder { .. } => "RandomOrder",
@@ -350,6 +450,74 @@ impl BatchKernel {
                 config,
                 input_layout,
             } => config.apply_batch_trusted(batch, *input_layout),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sample::image::DecodedSample;
+    use rivet_core::{Device, Tensor};
+
+    #[test]
+    fn to_tensor_normalize_preserves_rounding_on_strided_images() {
+        for channels in [1, 3] {
+            let pixels = Tensor::from_exact_iter(
+                (0..3 * 258 * channels).map(|value| (value % 256) as u8),
+                [3, 258, channels],
+                &Device::Cpu,
+            )
+            .unwrap();
+            let crop = pixels.narrow(0, 1, 2).unwrap().narrow(1, 1, 256).unwrap();
+            let normalize = NormalizeConfig::new(vec![0.4914], vec![0.247]);
+            for image in [crop.clone(), crop.permute(&[1, 0, 2]).unwrap()] {
+                let sample = ImageSample::Decoded(DecodedSample { image, label: 7 });
+                let converted = ConvertImageDtypeConfig::new(DType::F32)
+                    .apply(sample.clone(), ImageAxisOrder::Hwc)
+                    .unwrap();
+                let planar = LayoutConfig::new(ImageAxisOrder::Chw)
+                    .apply(converted, ImageAxisOrder::Hwc)
+                    .unwrap();
+                let expected = normalize
+                    .apply_trusted(planar, ImageAxisOrder::Chw)
+                    .unwrap()
+                    .into_decoded()
+                    .unwrap();
+                let compiled = CompiledNormalize {
+                    config: normalize.clone(),
+                    input_layout: ImageAxisOrder::Hwc,
+                };
+                let SampleKernel::ToTensorNormalize(kernel, table) =
+                    compiled.into_to_tensor_normalize()
+                else {
+                    unreachable!()
+                };
+                let actual = kernel
+                    .apply_to_tensor_normalize(sample, &table)
+                    .unwrap()
+                    .into_decoded()
+                    .unwrap();
+                assert!(actual.image.is_contiguous());
+                assert_eq!(actual.image.dims(), expected.image.dims());
+                assert_eq!(actual.label, expected.label);
+                assert_eq!(
+                    actual
+                        .image
+                        .to_vec::<f32>()
+                        .unwrap()
+                        .into_iter()
+                        .map(f32::to_bits)
+                        .collect::<Vec<_>>(),
+                    expected
+                        .image
+                        .to_vec::<f32>()
+                        .unwrap()
+                        .into_iter()
+                        .map(f32::to_bits)
+                        .collect::<Vec<_>>(),
+                );
+            }
         }
     }
 }

@@ -1006,6 +1006,19 @@ impl OptimizerPass for PrepareExecution {
         plan: &mut LogicalPlan,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
+        if crate::pipeline::execution::fuse_terminal_tensor_conversion(
+            plan,
+            context.annotations(),
+            self.workers,
+        )
+        .map_err(|error| error.to_string())?
+        {
+            context.clear_annotations();
+            return Ok(PassResult::changed().diagnostic(
+                "fusion.execution-selected",
+                "fuse terminal ToTensor and Normalize on sample workers",
+            ));
+        }
         if let Some(reason) = crate::pipeline::execution::select_terminal_normalize_layout(
             plan,
             context.annotations(),

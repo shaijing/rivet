@@ -211,6 +211,45 @@ impl<T> AlignedBufferBuilder<T> {
         Ok(())
     }
 
+    #[inline]
+    pub(crate) fn extend_planar_rgb(
+        &mut self,
+        mut pixels: impl ExactSizeIterator<Item = [T; 3]>,
+    ) -> Result<()>
+    where
+        T: Copy,
+    {
+        let count = pixels.len();
+        let end = count
+            .checked_mul(3)
+            .and_then(|values| self.initialized.checked_add(values))
+            .filter(|end| *end <= self.len)
+            .ok_or(Error::StorageOutOfBounds)?;
+
+        // SAFETY: the checked range covers only the uninitialized tail and
+        // split_at_mut makes all three planes disjoint. Copy values need no
+        // drop even if an iterator returns an incorrect number of pixels.
+        let slots = unsafe {
+            std::slice::from_raw_parts_mut(
+                self.ptr.as_ptr().add(self.initialized),
+                end - self.initialized,
+            )
+        };
+        let (red, rest) = slots.split_at_mut(count);
+        let (green, blue) = rest.split_at_mut(count);
+        for ((red, green), blue) in red.iter_mut().zip(green).zip(blue) {
+            let [r, g, b] = pixels.next().ok_or(Error::StorageOutOfBounds)?;
+            red.write(r);
+            green.write(g);
+            blue.write(b);
+        }
+        if pixels.next().is_some() {
+            return Err(Error::StorageOutOfBounds);
+        }
+        self.initialized = end;
+        Ok(())
+    }
+
     pub(crate) fn extend_from_slice(&mut self, values: &[T]) -> Result<()>
     where
         T: Copy,
@@ -363,6 +402,22 @@ mod tests {
         builder.extend_from_slice(&[2, 3, 4]).unwrap();
         assert_eq!(builder.remaining(), 0);
         assert_eq!(builder.finish().unwrap().as_slice(), &[1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn planar_rgb_writer_appends_three_planes() {
+        let mut builder = AlignedBufferBuilder::new(7).unwrap();
+        builder.write_next(0u8).unwrap();
+        assert!(
+            builder
+                .extend_planar_rgb([[1, 2, 3]; 3].into_iter())
+                .is_err()
+        );
+        assert_eq!(builder.remaining(), 6);
+        builder
+            .extend_planar_rgb([[1, 3, 5], [2, 4, 6]].into_iter())
+            .unwrap();
+        assert_eq!(builder.finish().unwrap().as_slice(), &[0, 1, 2, 3, 4, 5, 6]);
     }
 
     #[test]

@@ -652,6 +652,51 @@ fn workers_keep_normalization_on_sample_stage() {
 }
 
 #[test]
+fn terminal_to_tensor_normalize_fusion_preserves_values_and_worker_placement() {
+    let pipeline = ImagePipeline::from_source(dense_source(true))
+        .shuffle(42)
+        .random_crop(2, 2, 1)
+        .random_horizontal_flip(0.5)
+        .to_tensor()
+        .normalize(vec![0.4914, 0.4822, 0.4465], vec![0.2023, 0.2015, 0.2010])
+        .batch(2, false);
+    let mut reference = pipeline.clone().workers(0).compile().unwrap();
+    let mut parallel = pipeline.workers(4).compile().unwrap();
+    assert_eq!(
+        parallel
+            .info
+            .sample_ops
+            .iter()
+            .map(|op| op.name())
+            .collect::<Vec<_>>(),
+        [
+            "RandomCrop",
+            "RandomHorizontalFlip",
+            "ToTensorNormalizeSample"
+        ]
+    );
+    assert!(parallel.info.batch_ops.is_empty());
+    assert_eq!(reference.info.batch_ops.len(), 3);
+
+    for size in [2, 1] {
+        let expected = reference.next_batch().unwrap().unwrap();
+        let actual = parallel.next_batch().unwrap().unwrap();
+        assert_eq!(actual.images.dims(), [size, 3, 2, 2]);
+        assert!(actual.images.is_contiguous());
+        assert_eq!(
+            actual.images.to_vec::<f32>().unwrap(),
+            expected.images.to_vec::<f32>().unwrap()
+        );
+        assert_eq!(
+            actual.labels.to_vec::<i64>().unwrap(),
+            expected.labels.to_vec::<i64>().unwrap()
+        );
+    }
+    assert!(reference.next_batch().unwrap().is_none());
+    assert!(parallel.next_batch().unwrap().is_none());
+}
+
+#[test]
 fn dtype_conversion_runs_after_sample_stack() {
     let mut loader = decoded_stub()
         .convert_image_dtype(DType::F32)
