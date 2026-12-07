@@ -181,7 +181,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m delvewheel repair --add-path $dllDir --wheel-dir dist/windows $wheel
 
-      - name: Check installed Windows wheel
+      - name: Install repaired Windows wheel
         run: |
           $wheels = @(Get-ChildItem dist/windows -Filter "*.whl")
           $suffix = "-${env:WHEEL_ABI}-${env:WHEEL_ABI}-win_amd64.whl"
@@ -195,21 +195,19 @@ jobs:
           $python = Join-Path $smoke "Scripts/python.exe"
           & $python -m pip install --only-binary=:all: $wheels[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RIVET_SMOKE_PYTHON=$python" >> $env:GITHUB_ENV
 
+      - name: Check installed Windows OpenBLAS
+        run: |
           Set-Location $env:RUNNER_TEMP
           $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
           @'
-          from pathlib import Path
-          from tempfile import TemporaryDirectory
-
           import ctypes
           import os
           import sys
           from ctypes import wintypes
+          from pathlib import Path
 
-          import pyarrow as pa
-          import pyarrow.ipc as ipc
-          import rivet
           import rivet._rivet
 
           assert os.environ["WHEEL_ABI"] == f"cp{sys.version_info.major}{sys.version_info.minor}"
@@ -227,16 +225,37 @@ jobs:
           sdot.restype = ctypes.c_float
           vector = ctypes.c_float * 2
           assert sdot(2, vector(1, 2), 1, vector(3, 4), 1) == 11.0
+          '@ | & $env:RIVET_SMOKE_PYTHON -I -
 
-          with TemporaryDirectory() as directory:
-              path = Path(directory) / "train.arrow"
-              table = pa.table({"image": [b"encoded"], "label": [7]})
-              with ipc.new_file(path, table.schema) as writer:
-                  writer.write_table(table)
-              dataset = rivet.load_dataset(path)
-              assert dataset.get_encoded(0)["label"] == 7
-              del dataset
-          '@ | & $python -I -
+      - name: Check installed Windows Arrow dataset
+        run: |
+          Set-Location $env:RUNNER_TEMP
+          $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+          $arrowPath = Join-Path $env:RUNNER_TEMP "rivet-smoke-$([guid]::NewGuid()).arrow"
+          try {
+          @'
+          import sys
+          from pathlib import Path
+
+          import pyarrow as pa
+          import pyarrow.ipc as ipc
+          import rivet
+
+          path = Path(sys.argv[1])
+          table = pa.table({"image": [b"encoded"], "label": [7]})
+          with path.open("wb") as sink, ipc.new_file(sink, table.schema) as writer:
+              writer.write_table(table)
+          dataset = rivet.load_dataset(path)
+          assert dataset.get_encoded(0)["label"] == 7
+          '@ | & $env:RIVET_SMOKE_PYTHON -I - $arrowPath
+            $smokeExit = $LASTEXITCODE
+          } finally {
+            # Wait for Python to release all file handles and mappings before unlinking.
+            if (Test-Path -LiteralPath $arrowPath) {
+              Remove-Item -LiteralPath $arrowPath -Force
+            }
+          }
+          exit $smokeExit
 
       - name: Upload Windows wheel
         uses: actions/upload-artifact@v4
