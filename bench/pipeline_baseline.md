@@ -35,3 +35,21 @@ Representative steady-state results from that run:
 
 The executable output, rather than these representative rows, is the
 authoritative baseline for future Phase comparisons.
+
+
+## Decoded CIFAR-10 worker sweep
+
+Build the release Python extension with `maturin develop --release -j 12`,
+then run:
+
+```bash
+.venv/bin/python bench/compare_cifar10_torchvision_rivet_decoded.py \
+  --offline --batch 128 --worker-sweep --epochs 3
+```
+
+The default sweep runs with 0, 1, 2, 4, 8, and 16 workers. Pass counts after
+`--worker-sweep` to override the list. It reuses one decoded CIFAR-10 cache to measure
+`Normalize().hwc_to_chw()` and `ToTensor().Normalize()` separately. Steady
+throughput excludes the first epoch. Each pipeline's speedup is relative to
+the first worker count passed to `--worker-sweep`. Omit `--worker-sweep` for
+the usual torchvision comparison at one selected worker count.

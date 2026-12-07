@@ -8,8 +8,10 @@ The two backends use the same standard CIFAR-10 training transform:
     Normalize(mean, std)
 
 Torch uses ``torchvision.datasets.CIFAR10`` and its regular ``DataLoader``.
-Rivet materializes the Lance split with ``cache("decoded")`` once, then runs
-the random transforms and normalization without a decode operation.
+Rivet materializes the training split with ``cache("decoded")`` once, then
+runs the random transforms and normalization without a decode operation.
+Use ``--worker-sweep`` to compare both Rivet normalization orders across
+worker counts using the same decoded cache.
 
 Example:
 
@@ -22,6 +24,7 @@ from __future__ import annotations
 import argparse
 import os
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +47,7 @@ else:
 
 CIFAR10_MEAN = (0.4914, 0.4822, 0.4465)
 CIFAR10_STD = (0.2470, 0.2435, 0.2616)
+DEFAULT_WORKER_SWEEP = (0, 1, 2, 4, 8, 16)
 
 
 def _build_torch_transform(crop_size: int, padding: int) -> Any:
@@ -163,6 +167,66 @@ def bench_torchvision(
     return result
 
 
+def _load_decoded_cache(
+    source: str | Path,
+    cache_chunk: int,
+    max_bytes: int | None,
+    *,
+    offline: bool,
+) -> tuple[rivet.LanceDataset, dict[str, Any]]:
+    start = time.perf_counter()
+    dataset = load_train_dataset(source, offline=offline)
+    encoding = detect_encoding(dataset)
+    load_seconds = time.perf_counter() - start
+    start = time.perf_counter()
+    cached = dataset.cache("decoded", chunk_size=cache_chunk, max_bytes=max_bytes)
+    return cached, {
+        "load_seconds": load_seconds,
+        "cache_seconds": time.perf_counter() - start,
+        "encoding": encoding,
+    }
+
+
+def _bench_cached_rivet(
+    cached: rivet.LanceDataset,
+    batch_size: int,
+    workers: int,
+    epochs: int,
+    crop_size: int,
+    padding: int,
+    batches: int,
+    *,
+    to_tensor_first: bool = False,
+) -> dict[str, float]:
+    epoch_seconds: list[float] = []
+    epoch_rows: list[int] = []
+    mean, std = list(CIFAR10_MEAN), list(CIFAR10_STD)
+    for _ in range(epochs):
+        pipeline = (
+            cached.pipeline()
+            .random_crop(crop_size, crop_size, padding)
+            .random_horizontal_flip(0.5)
+        )
+        if to_tensor_first:
+            pipeline = pipeline.to_tensor().normalize(mean, std)
+        else:
+            pipeline = pipeline.normalize(mean, std).hwc_to_chw()
+        pipeline = pipeline.workers(workers).prefetch_batches(2).batch(batch_size)
+
+        rows = 0
+        start = time.perf_counter()
+        for index, output in enumerate(pipeline.execute()):
+            if batches and index >= batches:
+                break
+            rows += _check_rivet_batch(output, crop_size)
+        epoch_seconds.append(time.perf_counter() - start)
+        epoch_rows.append(rows)
+
+    result = _summarize(epoch_seconds, epoch_rows)
+    result["rows"] = float(epoch_rows[0])
+    return result
+
+
 def bench_rivet_decoded(
     source: str | Path,
     batch_size: int,
@@ -176,47 +240,62 @@ def bench_rivet_decoded(
     *,
     offline: bool = False,
 ) -> dict[str, Any]:
-    load_start = time.perf_counter()
-    dataset = load_train_dataset(source, offline=offline)
-    encoding = detect_encoding(dataset)
-    load_seconds = time.perf_counter() - load_start
-    cache_start = time.perf_counter()
-    cached = dataset.cache(
-        "decoded",
-        chunk_size=cache_chunk,
-        max_bytes=max_bytes,
+    cached, preparation = _load_decoded_cache(
+        source,
+        cache_chunk,
+        max_bytes,
+        offline=offline,
     )
-    cache_seconds = time.perf_counter() - cache_start
+    return {
+        **preparation,
+        **_bench_cached_rivet(
+            cached, batch_size, workers, epochs, crop_size, padding, batches
+        ),
+    }
 
-    epoch_seconds: list[float] = []
-    epoch_rows: list[int] = []
-    for _ in range(epochs):
-        pipeline = (
-            cached.pipeline()
-            .random_crop(crop_size, crop_size, padding)
-            .random_horizontal_flip(0.5)
-            .normalize(list(CIFAR10_MEAN), list(CIFAR10_STD))
-            .hwc_to_chw()
-            .workers(workers)
-            .prefetch_batches(2)
-            .batch(batch_size)
-        )
 
-        rows = 0
-        start = time.perf_counter()
-        for index, output in enumerate(pipeline.execute()):
-            if batches and index >= batches:
-                break
-            rows += _check_rivet_batch(output, crop_size)
-        epoch_seconds.append(time.perf_counter() - start)
-        epoch_rows.append(rows)
-
-    result = _summarize(epoch_seconds, epoch_rows)
-    result["load_seconds"] = load_seconds
-    result["cache_seconds"] = cache_seconds
-    result["rows"] = float(epoch_rows[0] if epoch_rows else 0)
-    result["encoding"] = encoding
-    return result
+def _run_worker_sweep(args: argparse.Namespace, workers_to_test: Sequence[int]) -> None:
+    cached, preparation = _load_decoded_cache(
+        args.dataset,
+        args.cache_chunk,
+        args.max_bytes,
+        offline=args.offline,
+    )
+    print(f"rivet dataset: {args.dataset} ({preparation['encoding']})")
+    print(
+        f"load={preparation['load_seconds']:.3f}s cache={preparation['cache_seconds']:.3f}s "
+        f"batch={args.batch} epochs={args.epochs} crop={args.crop_size} "
+        f"padding={args.padding} batches={args.batches or 'all'} prefetch=2"
+    )
+    print(
+        f"Steady throughput uses epochs 2–{args.epochs}; speedup uses {workers_to_test[0]} worker(s) as baseline."
+    )
+    print(
+        f"{'pipeline':<24} {'workers':>7} {'first s':>10} {'steady img/s':>14} {'speedup':>8}"
+    )
+    for name, to_tensor_first in (
+        ("Normalize → CHW", False),
+        ("ToTensor → Normalize", True),
+    ):
+        baseline = None
+        for workers in workers_to_test:
+            result = _bench_cached_rivet(
+                cached,
+                args.batch,
+                workers,
+                args.epochs,
+                args.crop_size,
+                args.padding,
+                args.batches,
+                to_tensor_first=to_tensor_first,
+            )
+            steady = result["steady_images_per_second"]
+            if baseline is None:
+                baseline = steady
+            print(
+                f"{name:<24} {workers:>7} {result['first_epoch_seconds']:>10.3f} "
+                f"{steady:>14.0f} {steady / baseline:>7.2f}x"
+            )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -232,6 +311,13 @@ def _build_parser() -> argparse.ArgumentParser:
     add_dataset_args(parser, "--rivet-root")
     parser.add_argument("--batch", type=int, default=128)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument(
+        "--worker-sweep",
+        type=int,
+        nargs="*",
+        metavar="N",
+        help="run both Rivet pipelines for these worker counts (default: 0 1 2 4 8 16)",
+    )
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--batches", type=int, default=0, help="0 = drain all")
     parser.add_argument("--crop-size", type=int, default=32)
@@ -263,6 +349,15 @@ def main() -> None:
 
     if args.offline and args.download:
         raise SystemExit("--offline cannot be combined with --download")
+    if args.worker_sweep is not None:
+        workers_to_test = args.worker_sweep or DEFAULT_WORKER_SWEEP
+        if min(workers_to_test) < 0 or args.epochs < 2:
+            raise SystemExit(
+                "--worker-sweep requires non-negative worker counts and at least two epochs"
+            )
+        _run_worker_sweep(args, workers_to_test)
+        return
+
     torch_root = args.torch_root
     if torch_root is None:
         torch_root = rivet.download_dataset(CIFAR10_SOURCE, offline=args.offline)
