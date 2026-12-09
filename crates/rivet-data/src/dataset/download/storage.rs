@@ -15,7 +15,7 @@ use tokio::runtime::Runtime;
 use super::{cache_key, parse_url, relative_path};
 use crate::errors::{DataResult, invalid_argument};
 
-pub(super) enum Source {
+pub(super) enum DirectorySource {
     Local(PathBuf),
     S3 {
         bucket: String,
@@ -25,7 +25,7 @@ pub(super) enum Source {
     },
 }
 
-impl Source {
+impl DirectorySource {
     pub(super) fn parse(source: &str) -> DataResult<Self> {
         let url = parse_url(source)?;
         if !url.username().is_empty()
@@ -90,6 +90,13 @@ impl Source {
             endpoint,
             region,
         })
+    }
+
+    pub(super) fn provider(&self) -> &'static str {
+        match self {
+            Self::Local(_) => "file",
+            Self::S3 { .. } => "s3",
+        }
     }
 
     pub(super) fn name(&self) -> &str {
@@ -261,7 +268,7 @@ pub(super) fn copy_object(
     ))
 }
 
-fn runtime() -> io::Result<&'static Runtime> {
+pub(super) fn runtime() -> io::Result<&'static Runtime> {
     static RUNTIME: OnceLock<io::Result<Runtime>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {

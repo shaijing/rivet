@@ -1,10 +1,15 @@
 //! HTTP retries and validator-bound partial transfers.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+use bytes::Buf;
+use http::{HeaderMap, StatusCode, header};
+use opendal::raw::oio::ReadStream;
+use opendal::{Buffer, HttpBody, HttpTransporter};
+use opendal_http_transport_reqwest::ReqwestTransport;
 use reqwest::blocking::{RequestBuilder, Response};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -13,12 +18,8 @@ use crate::errors::DataResult;
 
 const ATTEMPTS: u32 = 4;
 
-fn retry_after(response: &Response) -> Option<Duration> {
-    let value = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?;
+fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let value = headers.get(header::RETRY_AFTER)?.to_str().ok()?;
     if let Ok(seconds) = value.parse::<u64>() {
         return Some(Duration::from_secs(seconds));
     }
@@ -34,48 +35,46 @@ struct AttemptError {
 
 fn try_request<T>(
     request: RequestBuilder,
-    allow_range_rejection: bool,
     receive: impl FnOnce(Response) -> io::Result<T>,
 ) -> Result<T, AttemptError> {
     match request.send() {
-        Ok(response)
-            if response.status().is_success()
-                || (allow_range_rejection
-                    && response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE) =>
-        {
-            receive(response).map_err(|error| {
-                let retry = matches!(
-                    error.kind(),
-                    io::ErrorKind::TimedOut | io::ErrorKind::UnexpectedEof
-                ) || error
-                    .get_ref()
-                    .and_then(|error| error.downcast_ref::<reqwest::Error>())
-                    .is_some_and(|err| err.is_body() || err.is_timeout() || err.is_decode());
-                AttemptError {
-                    error,
-                    retry,
-                    delay: None,
-                }
-            })
-        }
-        Ok(response) => {
-            let status = response.status();
-            Err(AttemptError {
-                error: io::Error::other(format!("HTTP {status}")),
-                retry: matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504),
-                delay: retry_after(&response),
-            })
-        }
-        Err(error) => {
-            let retry = error.is_connect()
-                || error.is_timeout()
-                || error.is_request() && !error.is_builder() && !error.is_redirect();
-            Err(AttemptError {
-                error: io::Error::other(error.without_url()),
-                retry,
-                delay: None,
-            })
-        }
+        Ok(response) if response.status().is_success() => receive(response).map_err(body_attempt),
+        Ok(response) => Err(status_attempt(response.status(), response.headers())),
+        Err(error) => Err(request_attempt(error)),
+    }
+}
+
+fn request_attempt(error: reqwest::Error) -> AttemptError {
+    let retry = error.is_connect()
+        || error.is_timeout()
+        || error.is_request() && !error.is_builder() && !error.is_redirect();
+    AttemptError {
+        error: io::Error::other(error.without_url()),
+        retry,
+        delay: None,
+    }
+}
+
+fn status_attempt(status: StatusCode, headers: &HeaderMap) -> AttemptError {
+    AttemptError {
+        error: io::Error::other(format!("HTTP {status}")),
+        retry: matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504),
+        delay: retry_after(headers),
+    }
+}
+
+fn body_attempt(error: io::Error) -> AttemptError {
+    let retry = matches!(
+        error.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::UnexpectedEof
+    ) || error
+        .get_ref()
+        .and_then(|error| error.downcast_ref::<reqwest::Error>())
+        .is_some_and(|err| err.is_body() || err.is_timeout() || err.is_decode());
+    AttemptError {
+        error,
+        retry,
+        delay: None,
     }
 }
 
@@ -128,7 +127,7 @@ pub(super) fn request<T>(
     context: &str,
     mut receive: impl FnMut(Response) -> io::Result<T>,
 ) -> DataResult<T> {
-    retry(context, || try_request(build(), false, &mut receive))
+    retry(context, || try_request(build(), &mut receive))
 }
 
 pub(super) fn json_body<T: serde::de::DeserializeOwned>(mut response: Response) -> io::Result<T> {
@@ -156,8 +155,23 @@ fn strong_etag(value: &str) -> bool {
             .all(|byte| byte == b'!' || (b'#'..=b'~').contains(&byte))
 }
 
-fn response_etag(response: &Response) -> Option<&str> {
-    response.headers().get(reqwest::header::ETAG)?.to_str().ok()
+struct FileResponse<R> {
+    status: StatusCode,
+    headers: HeaderMap,
+    length: Option<u64>,
+    body: R,
+}
+
+impl<R> FileResponse<R> {
+    fn etag(&self) -> Option<&str> {
+        self.headers.get(header::ETAG)?.to_str().ok()
+    }
+
+    fn identity_encoding(&self) -> bool {
+        self.headers
+            .get(header::CONTENT_ENCODING)
+            .is_none_or(|value| value.as_bytes().eq_ignore_ascii_case(b"identity"))
+    }
 }
 
 fn partial_state(root: &Path) -> Option<(PartialDownload, u64)> {
@@ -219,10 +233,14 @@ pub(super) fn prune_partials(cache: &Path) -> DataResult<()> {
     Ok(())
 }
 
-fn matching_range(response: &Response, state: &PartialDownload, offset: u64) -> bool {
+fn matching_range(
+    response: &FileResponse<impl Read>,
+    state: &PartialDownload,
+    offset: u64,
+) -> bool {
     let Some(range) = response
-        .headers()
-        .get(reqwest::header::CONTENT_RANGE)
+        .headers
+        .get(header::CONTENT_RANGE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("bytes "))
     else {
@@ -237,16 +255,9 @@ fn matching_range(response: &Response, state: &PartialDownload, offset: u64) -> 
     start.parse::<u64>() == Ok(offset)
         && end.parse::<u64>() == Ok(state.size - 1)
         && total.parse::<u64>() == Ok(state.size)
-        && response.content_length() == Some(state.size - offset)
-        && response_etag(response) == Some(state.etag.as_str())
-        && identity_encoding(response)
-}
-
-fn identity_encoding(response: &Response) -> bool {
-    response
-        .headers()
-        .get(reqwest::header::CONTENT_ENCODING)
-        .is_none_or(|value| value.as_bytes().eq_ignore_ascii_case(b"identity"))
+        && response.length == Some(state.size - offset)
+        && response.etag() == Some(state.etag.as_str())
+        && response.identity_encoding()
 }
 
 pub(super) struct SavedBody {
@@ -256,12 +267,12 @@ pub(super) struct SavedBody {
 }
 
 fn copy_body(
-    response: &mut Response,
+    response: &mut impl Read,
     file: &mut fs::File,
     digest: &mut Option<Sha256>,
     expected: Option<u64>,
 ) -> io::Result<u64> {
-    use std::io::{Read, Write};
+    use std::io::Write;
 
     let mut buffer = [0; 64 * 1024];
     let mut size = 0;
@@ -293,15 +304,15 @@ fn copy_body(
 }
 
 fn save(
-    mut response: Response,
+    mut response: FileResponse<impl Read>,
     target: &Path,
     partial: &Path,
     previous: Option<(PartialDownload, u64)>,
     hash: bool,
     expected_digest: Option<&str>,
 ) -> io::Result<SavedBody> {
-    let status = response.status();
-    let etag = response_etag(&response).map(str::to_owned);
+    let status = response.status;
+    let etag = response.etag().map(str::to_owned);
     let body = partial.join("body");
     let mut digest = hash.then(Sha256::new);
     let resumed = if status == reqwest::StatusCode::PARTIAL_CONTENT {
@@ -338,9 +349,9 @@ fn save(
         None
     };
 
-    let expected = response.content_length();
+    let expected = response.length;
     let persist = resumed.is_some()
-        || identity_encoding(&response)
+        || response.identity_encoding()
             && expected.is_some_and(|length| length >= MIN_PARTIAL_SIZE)
             && etag.as_deref().is_some_and(strong_etag);
     let size = if persist {
@@ -359,7 +370,7 @@ fn save(
             serde_json::to_writer(fs::File::create(partial.join("version.json"))?, &state)?;
             file
         };
-        let result = copy_body(&mut response, &mut file, &mut digest, expected);
+        let result = copy_body(&mut response.body, &mut file, &mut digest, expected);
         drop(file);
         if result
             .as_ref()
@@ -370,7 +381,12 @@ fn save(
         result? + resumed.map_or(0, |(_, offset)| offset)
     } else {
         let mut file = tempfile::NamedTempFile::new_in(target.parent().unwrap())?;
-        let size = copy_body(&mut response, file.as_file_mut(), &mut digest, expected)?;
+        let size = copy_body(
+            &mut response.body,
+            file.as_file_mut(),
+            &mut digest,
+            expected,
+        )?;
         let sha256 = verify_digest(digest, expected_digest)?;
         file.persist_noclobber(target)
             .map_err(|error| error.error)?;
@@ -432,20 +448,137 @@ pub(super) fn download(
     hash: bool,
     expected: Option<&str>,
 ) -> DataResult<SavedBody> {
+    download_file(context, target, partial, hash, expected, |headers| {
+        let response = build().headers(headers).send().map_err(request_attempt)?;
+        Ok(FileResponse {
+            status: response.status(),
+            headers: response.headers().clone(),
+            length: response.content_length(),
+            body: response,
+        })
+    })
+}
+
+// Use the same HTTP transport as OpenDAL services, with the raw response
+// status and headers needed for Rivet's validator-bound resume protocol.
+pub(super) fn download_http(
+    url: &url::Url,
+    context: &str,
+    target: &Path,
+    partial: &Path,
+    expected: Option<&str>,
+) -> DataResult<SavedBody> {
+    let runtime = super::storage::runtime()?;
+    let client = reqwest_async::Client::builder()
+        .read_timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(10))
+        .user_agent(concat!("rivet/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|error| io::Error::other(error.without_url()))?;
+    let transport = HttpTransporter::new(ReqwestTransport::new(client));
+
+    download_file(context, target, partial, true, expected, |headers| {
+        let mut request = http::Request::get(url.as_str());
+        if let Some(request_headers) = request.headers_mut() {
+            *request_headers = headers;
+        }
+        let request = request.body(Buffer::new()).map_err(|_| AttemptError {
+            error: io::Error::new(io::ErrorKind::InvalidInput, "invalid HTTP download request"),
+            retry: false,
+            delay: None,
+        })?;
+        let (parts, body) = runtime
+            .block_on(transport.fetch(request))
+            .map_err(opendal_attempt)?
+            .into_parts();
+        let length = parts
+            .headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse().ok());
+        Ok(FileResponse {
+            status: parts.status,
+            headers: parts.headers,
+            length,
+            body: TransportBody {
+                runtime,
+                body,
+                pending: Buffer::new(),
+            },
+        })
+    })
+}
+
+fn download_file<R: Read>(
+    context: &str,
+    target: &Path,
+    partial: &Path,
+    hash: bool,
+    expected: Option<&str>,
+    fetch: impl Fn(HeaderMap) -> Result<FileResponse<R>, AttemptError>,
+) -> DataResult<SavedBody> {
     let _lock = super::cache::lock_entry(partial)?;
     fs::create_dir_all(target.parent().unwrap())?;
     retry(context, || {
         let previous = partial_state(partial);
-        let mut request = build().header(reqwest::header::ACCEPT_ENCODING, "identity");
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::ACCEPT_ENCODING,
+            header::HeaderValue::from_static("identity"),
+        );
         if let Some((state, offset)) = &previous {
-            request = request
-                .header(reqwest::header::RANGE, format!("bytes={offset}-"))
-                .header(reqwest::header::IF_RANGE, &state.etag);
+            headers.insert(
+                header::RANGE,
+                header::HeaderValue::from_str(&format!("bytes={offset}-")).unwrap(),
+            );
+            headers.insert(
+                header::IF_RANGE,
+                header::HeaderValue::from_str(&state.etag).unwrap(),
+            );
         }
-        try_request(request, previous.is_some(), |response| {
-            save(response, target, partial, previous, hash, expected)
-        })
+        let response = fetch(headers)?;
+        if !response.status.is_success()
+            && !(previous.is_some() && response.status == StatusCode::RANGE_NOT_SATISFIABLE)
+        {
+            return Err(status_attempt(response.status, &response.headers));
+        }
+        save(response, target, partial, previous, hash, expected).map_err(body_attempt)
     })
+}
+
+struct TransportBody {
+    runtime: &'static tokio::runtime::Runtime,
+    body: HttpBody,
+    pending: Buffer,
+}
+
+impl Read for TransportBody {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        if output.is_empty() {
+            return Ok(0);
+        }
+        if !self.pending.has_remaining() {
+            self.pending = self.runtime.block_on(self.body.read()).map_err(|error| {
+                let kind = if error.is_temporary() {
+                    io::ErrorKind::UnexpectedEof
+                } else {
+                    io::ErrorKind::Other
+                };
+                io::Error::new(kind, error)
+            })?;
+        }
+        let count = output.len().min(self.pending.remaining());
+        self.pending.copy_to_slice(&mut output[..count]);
+        Ok(count)
+    }
+}
+
+fn opendal_attempt(error: opendal::Error) -> AttemptError {
+    AttemptError {
+        retry: error.is_temporary(),
+        error: io::Error::other(error),
+        delay: None,
+    }
 }
 
 pub(super) fn digest_file(path: &Path, expected_size: u64) -> io::Result<Option<String>> {

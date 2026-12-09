@@ -78,6 +78,29 @@ def test_http_cache_and_offline(monkeypatch, tmp_path: Path, server) -> None:
     assert requests == ["/train.parquet?download=1"]
 
 
+def test_http_redirect_preserves_query_and_decodes_body(tmp_path, server) -> None:
+    import gzip
+
+    endpoint, routes, requests = server
+    source = "/signed?auth=a%2Bb&auth=c%2Fd"
+    redirected = "/files/train.jsonl?token=x%2By&signature=%2F%3D"
+    content = b'{"id":1}\n'
+    compressed = gzip.compress(content)
+    routes[source] = (302, {"Location": redirected}, b"")
+    routes[redirected] = (
+        200,
+        {"Content-Encoding": "gzip", "Content-Length": str(len(compressed))},
+        compressed,
+    )
+    cached = download_dataset(
+        endpoint + source,
+        sha256=hashlib.sha256(content).hexdigest(),
+        cache_dir=tmp_path,
+    )
+    assert cached.read_bytes() == content
+    assert requests == [source, redirected]
+
+
 def test_http_verification_and_version_refresh(tmp_path: Path, server) -> None:
     endpoint, routes, requests = server
     source = endpoint + "/version.jsonl?secret=hidden"
@@ -346,10 +369,14 @@ def test_http_failure_and_unsafe_archive_are_not_cached(tmp_path: Path, server) 
     assert raw.read_bytes() == data.getvalue()
 
 
-@pytest.mark.parametrize("backend", ["http", "opendal"])
+@pytest.mark.parametrize("backend", [None, "http"], ids=["default", "http"])
 def test_huggingface_snapshot(backend, monkeypatch, tmp_path: Path, server) -> None:
-    monkeypatch.setenv("RIVET_HF_BACKEND", backend)
     import pyarrow as pa
+
+    if backend is None:
+        monkeypatch.delenv("RIVET_HF_BACKEND", raising=False)
+    else:
+        monkeypatch.setenv("RIVET_HF_BACKEND", backend)
 
     endpoint, routes, requests = server
     monkeypatch.setenv("HF_ENDPOINT", endpoint)
@@ -379,8 +406,10 @@ def test_huggingface_snapshot(backend, monkeypatch, tmp_path: Path, server) -> N
 
     def readme(headers):
         assert headers["Authorization"] == "Bearer mock-hub-token"
-        if backend == "opendal":
+        if backend is None:
             assert headers["Accept"] == "application/vnd.xet-fileinfo+json"
+        else:
+            assert headers["Accept"] != "application/vnd.xet-fileinfo+json"
         return 200, {"Content-Length": "7"}, b"dataset"
 
     routes[f"{resolve}/README.md"] = readme
@@ -466,8 +495,9 @@ def test_huggingface_refresh_keeps_old_commit(monkeypatch, tmp_path: Path, serve
         routes[f"{api}/tree/{commit}?recursive=true&expand=false"] = (
             200, {}, b'[{"type":"file","path":"train.jsonl"}]',
         )
+        body = f'{{"id":{value}}}\n'.encode()
         routes[f"/datasets/owner/data/resolve/{commit}/train.jsonl"] = (
-            200, {}, f'{{"id":{value}}}\n'.encode(),
+            200, {"Content-Length": str(len(body))}, body,
         )
     routes[f"{api}/revision/main"] = (200, {}, json.dumps({"sha": old}).encode())
     first = download_dataset(source, **options)
@@ -503,10 +533,10 @@ def test_huggingface_reuses_verified_lfs_blob_after_rename(monkeypatch, tmp_path
             200, {}, json.dumps(entries).encode(),
         )
         routes[f"/datasets/owner/versions/resolve/{commit}/README.md"] = (
-            200, {}, commit.encode(),
+            200, {"Content-Length": str(len(commit))}, commit.encode(),
         )
     shard_route = f"/datasets/owner/versions/resolve/{old}/before.parquet"
-    routes[shard_route] = (200, {}, content)
+    routes[shard_route] = (200, {"Content-Length": str(len(content))}, content)
     source = "hf:owner/versions"
     options = {"cache_dir": tmp_path}
     routes[f"{api}/revision/main"] = (200, {}, json.dumps({"sha": old}).encode())

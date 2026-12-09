@@ -153,13 +153,11 @@ pub(super) fn http(
             cached.metadata.identity().to_owned(),
         )
     } else {
-        let client = client()?;
-        let result = transfer::download(
-            || client.get(url.clone()),
+        let result = transfer::download_http(
+            &url,
             &format!("download HTTP file {name:?}"),
             &original,
             &partials.join(super::cache_key(&serde_json::json!(["http", source]))),
-            true,
             expected,
         )?;
         (
@@ -322,8 +320,8 @@ pub(super) fn hugging_face(
     }
 
     let operator = match std::env::var("RIVET_HF_BACKEND").as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("http") => None,
-        Ok("opendal") => {
+        Ok("http") => None,
+        Err(std::env::VarError::NotPresent) | Ok("opendal") => {
             let mut builder = opendal::services::Hf::default()
                 .repo_type("dataset")
                 .repo_id(&repo.join("/"))

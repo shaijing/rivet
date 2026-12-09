@@ -43,11 +43,11 @@ other hosts. Git downloads require the `git` executable. Hugging Face uses
 the Hub token from `HF_TOKEN` or the saved Hugging Face token file.
 Pass `revision` for a Git or Hugging Face branch, tag, or commit.
 
-Set `RIVET_HF_BACKEND=opendal` to fetch Hugging Face file contents through
-OpenDAL. This supports Xet and respects `HF_HUB_DISABLE_XET` for HTTP-only
-downloads. Rivet still resolves the commit, selects files, verifies LFS
-content, and manages the same snapshot cache. The default `RIVET_HF_BACKEND=http`
-retains Rivet's resumable HTTP transfers across processes.
+Hugging Face file downloads use OpenDAL by default. OpenDAL supports Xet and
+respects `HF_HUB_DISABLE_XET` for HTTP-only downloads. Set
+`RIVET_HF_BACKEND=http` to use Rivet's HTTP downloader with cross-process
+resume. Both backends use the same commit-pinned snapshot cache and LFS
+integrity checks.
 
 Use a `file://` URL to cache a snapshot of a local directory or an
 `s3://bucket/prefix/` URL to cache the files under an S3 prefix.
@@ -82,6 +82,10 @@ copy a storage directory. Rivet
 publishes a changed source as a new version and keeps previously downloaded
 commits available offline. Prepared bundles are keyed by the saved input
 version and conversion options.
+
+Direct HTTP(S) downloads use OpenDAL’s streaming HTTP transport. Rivet tracks
+partial files, validates byte ranges, and publishes completed downloads to the
+cache.
 
 Rivet retains the original HTTP archive and extracts it by default. Pass
 `extract=False` to get the original archive. Both options reuse the cached
