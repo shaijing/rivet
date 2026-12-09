@@ -72,7 +72,7 @@ fn list_entries(root: &Path, downloads: &Path) -> DataResult<Vec<DatasetEntry>> 
     }
 
     let mut results = Vec::new();
-    for provider in ["hf", "git", "http", "torch", "file", "s3"] {
+    for provider in ["hf", "git", "http", "torch", "file", "s3", "memory"] {
         for path in children(&downloads.join(provider), true)? {
             if provider == "torch" {
                 for entry in children(&path, true)? {

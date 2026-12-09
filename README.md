@@ -71,6 +71,12 @@ local source directory when using `file://`. A plain path passed to
 `load_dataset()` reads from the local source directly or prepares it locally
 as needed.
 
+Rust callers can pass a populated OpenDAL `Memory` operator to
+`rivet_data::dataset::download_memory_dataset(name, &operator, &options)`.
+Rivet snapshots its files into the same disk cache and can prepare the snapshot
+as Arrow or Lance. Use a distinct name for each dataset within a cache and set
+`refresh` to capture changes under an existing name.
+
 Original downloads go to `$XDG_CACHE_HOME/rivet/downloads`, and prepared
 datasets go to `$XDG_CACHE_HOME/rivet/datasets`. The default XDG cache root is
 `~/.cache`. With `cache_dir`, originals go to `<cache_dir>/downloads` and

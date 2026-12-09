@@ -273,6 +273,38 @@ pub fn download_dataset_with_torch(
     download_with_preparation(source, options, torch, PreparationSource::Download)
 }
 
+/// Cache a named snapshot of an existing OpenDAL Memory operator.
+///
+/// A name identifies one source within a cache directory. Use a different name
+/// for unrelated data and set `refresh` to capture changes to the same source.
+/// Async callers should run this blocking API on a blocking thread.
+pub fn download_memory_dataset(
+    name: &str,
+    operator: &opendal::Operator,
+    options: &DownloadOptions,
+) -> DataResult<PathBuf> {
+    if !archive::safe_component(name) || name.trim().is_empty() {
+        return Err(invalid_argument("expected a nonempty memory dataset name"));
+    }
+    if operator.info().scheme() != opendal::services::MEMORY_SCHEME {
+        return Err(invalid_argument("expected an OpenDAL Memory operator"));
+    }
+    let mut uri = parse_url("memory:///")?;
+    uri.path_segments_mut().unwrap().pop_if_empty().push(name);
+    download_source_with_preparation(
+        DownloadSource::Directory {
+            uri: uri.as_str(),
+            directory: storage::DirectorySource::Memory {
+                name: name.to_owned(),
+                operator: operator.clone(),
+            },
+        },
+        options,
+        None,
+        PreparationSource::Download,
+    )
+}
+
 /// Prepare a remote dataset for loading, reusing an existing compatible bundle.
 pub fn prepare_remote_dataset(
     source: &str,
@@ -288,6 +320,15 @@ fn download_with_preparation(
     torch: Option<&dyn TorchDatasetProvider>,
     preparation: PreparationSource,
 ) -> DataResult<PathBuf> {
+    download_source_with_preparation(DownloadSource::parse(source)?, options, torch, preparation)
+}
+
+fn download_source_with_preparation(
+    source: DownloadSource<'_>,
+    options: &DownloadOptions,
+    torch: Option<&dyn TorchDatasetProvider>,
+    preparation: PreparationSource,
+) -> DataResult<PathBuf> {
     if options.format == DownloadFormat::Raw
         && (options.data_files.is_some() || options.json_columns.is_some())
     {
@@ -299,7 +340,6 @@ fn download_with_preparation(
         format.ensure_available()?;
         tabular::validate_options(options)?;
     }
-    let source = DownloadSource::parse(source)?;
     let revision = options.revision.as_deref();
     if options.offline && options.refresh {
         return Err(invalid_argument("refresh requires online access"));
@@ -423,7 +463,7 @@ pub fn prepare_downloaded_path(
             .parent()
             .and_then(Path::file_name)
             .is_some_and(|part| part == "torch");
-        if !is_torch && !matches!(provider, "hf" | "git" | "http" | "file" | "s3") {
+        if !is_torch && !matches!(provider, "hf" | "git" | "http" | "file" | "s3" | "memory") {
             continue;
         }
         let Some(raw) = RawEntry::read(entry)? else {
@@ -1290,6 +1330,63 @@ mod tests {
     use super::*;
     use std::sync::Barrier;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn memory_dataset_uses_the_directory_snapshot_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let operator = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        let runtime = storage::runtime().unwrap();
+        runtime
+            .block_on(operator.write("nested/train.jsonl", "{\"id\":1}\n"))
+            .unwrap();
+        let options = DownloadOptions {
+            cache_dir: Some(temp.path().to_owned()),
+            ..Default::default()
+        };
+        let first = download_memory_dataset("test", &operator, &options).unwrap();
+        assert_eq!(
+            fs::read_to_string(first.join("nested/train.jsonl")).unwrap(),
+            "{\"id\":1}\n"
+        );
+
+        runtime
+            .block_on(operator.write("nested/train.jsonl", "{\"id\":2}\n"))
+            .unwrap();
+        let refreshed = DownloadOptions {
+            refresh: true,
+            ..options.clone()
+        };
+        let second = download_memory_dataset("test", &operator, &refreshed).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(
+            fs::read_to_string(second.join("nested/train.jsonl")).unwrap(),
+            "{\"id\":2}\n"
+        );
+        assert_eq!(
+            fs::read_to_string(first.join("nested/train.jsonl")).unwrap(),
+            "{\"id\":1}\n"
+        );
+
+        let empty = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        let offline = DownloadOptions {
+            offline: true,
+            ..options
+        };
+        assert_eq!(
+            download_memory_dataset("test", &empty, &offline).unwrap(),
+            second
+        );
+        let prepared = prepare_downloaded_path(&second, &offline, None)
+            .unwrap()
+            .unwrap();
+        assert!(prepared.join("train.arrow").is_file());
+        assert!(
+            super::super::list_datasets(temp.path())
+                .unwrap()
+                .iter()
+                .any(|entry| { entry.provider == Some("memory") && entry.path == second })
+        );
+    }
 
     #[test]
     fn prepares_once_when_two_writers_miss_the_cache() {

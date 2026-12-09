@@ -57,7 +57,7 @@ impl RawMetadata {
                             && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
                     })
             }
-            "torch" | "file" | "s3" => snapshot,
+            "torch" | "file" | "s3" | "memory" => snapshot,
             _ => false,
         };
         if !valid

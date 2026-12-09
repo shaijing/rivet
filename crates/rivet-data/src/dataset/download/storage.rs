@@ -17,6 +17,10 @@ use crate::errors::{DataResult, invalid_argument};
 
 pub(super) enum DirectorySource {
     Local(PathBuf),
+    Memory {
+        name: String,
+        operator: Operator,
+    },
     S3 {
         bucket: String,
         prefix: String,
@@ -95,6 +99,7 @@ impl DirectorySource {
     pub(super) fn provider(&self) -> &'static str {
         match self {
             Self::Local(_) => "file",
+            Self::Memory { .. } => "memory",
             Self::S3 { .. } => "s3",
         }
     }
@@ -105,6 +110,7 @@ impl DirectorySource {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("local"),
+            Self::Memory { name, .. } => name,
             Self::S3 { bucket, prefix, .. } => prefix
                 .rsplit('/')
                 .next()
@@ -116,6 +122,7 @@ impl DirectorySource {
     pub(super) fn cache_key(&self) -> String {
         match self {
             Self::Local(path) => cache_key(&json!(["file", path.as_os_str().as_encoded_bytes()])),
+            Self::Memory { name, .. } => cache_key(&json!(["memory", name])),
             Self::S3 {
                 bucket,
                 prefix,
@@ -144,7 +151,7 @@ impl DirectorySource {
                 }
                 Some(root)
             }
-            Self::S3 { .. } => None,
+            Self::S3 { .. } | Self::Memory { .. } => None,
         };
 
         let operator = match self {
@@ -156,6 +163,10 @@ impl DirectorySource {
                         invalid_argument("file dataset directory must be valid UTF-8")
                     })?;
                 blocking_operator(services::Fs::default().root(root))?
+            }
+            Self::Memory { operator, .. } => {
+                let _guard = runtime()?.enter();
+                blocking::Operator::new(operator.clone()).map_err(io::Error::other)?
             }
             Self::S3 {
                 bucket,
@@ -209,7 +220,8 @@ impl DirectorySource {
             )?;
             if local_root.is_none() && size != entry.metadata().content_length() {
                 return Err(io::Error::other(format!(
-                    "S3 object length changed while copying {name:?}"
+                    "{} object length changed while copying {name:?}",
+                    self.provider()
                 ))
                 .into());
             }
