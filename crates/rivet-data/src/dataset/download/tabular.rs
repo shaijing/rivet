@@ -433,6 +433,14 @@ pub(super) fn select_files(
     if let Some(selection) = selection {
         return match_selection(&candidates, base, selection);
     }
+    infer_splits(candidates, base, payload.is_dir())
+}
+
+pub(super) fn infer_splits(
+    candidates: Vec<PathBuf>,
+    base: &Path,
+    directory: bool,
+) -> DataResult<BTreeMap<String, Vec<PathBuf>>> {
     let mut groups = BTreeMap::<String, Vec<PathBuf>>::new();
     let mut extensions = HashSet::new();
     for path in candidates {
@@ -447,7 +455,7 @@ pub(super) fn select_files(
             || relative
                 .iter()
                 .any(|part| part.to_string_lossy().starts_with('.') || part == "__MACOSX")
-            || (payload.is_dir()
+            || (directory
                 && matches!(
                     &*name,
                     "dataset.json" | "dataset_infos.json" | "dataset_info.json"

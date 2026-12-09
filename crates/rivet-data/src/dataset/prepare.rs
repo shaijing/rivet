@@ -436,7 +436,7 @@ fn json_rows(mut rows: Vec<Value>, columns: Option<&[String]>) -> DataResult<Bat
     Ok(Box::new(RecordBatchIterator::new(batches, schema)))
 }
 
-fn merged_schema(schemas: impl IntoIterator<Item = SchemaRef>) -> DataResult<SchemaRef> {
+pub(crate) fn merged_schema(schemas: impl IntoIterator<Item = SchemaRef>) -> DataResult<SchemaRef> {
     let schemas: Vec<_> = schemas.into_iter().collect();
     let mut types = BTreeMap::<_, DataType>::new();
     for field in schemas.iter().flat_map(|schema| schema.fields()) {
@@ -529,7 +529,10 @@ fn promote_type(left: &DataType, right: &DataType) -> Option<DataType> {
     }
 }
 
-fn align_batch(batch: RecordBatch, schema: &SchemaRef) -> Result<RecordBatch, ArrowError> {
+pub(crate) fn align_batch(
+    batch: RecordBatch,
+    schema: &SchemaRef,
+) -> Result<RecordBatch, ArrowError> {
     if batch.schema() == *schema {
         return Ok(batch);
     }

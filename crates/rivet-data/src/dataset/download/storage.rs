@@ -132,6 +132,27 @@ impl DirectorySource {
         }
     }
 
+    pub(super) fn s3_operator(&self) -> DataResult<blocking::Operator> {
+        let Self::S3 {
+            bucket,
+            prefix,
+            endpoint,
+            region,
+        } = self
+        else {
+            return Err(invalid_argument("expected an S3 dataset URI"));
+        };
+        let mut builder = services::S3::default()
+            .bucket(bucket)
+            .root(prefix)
+            .region(region)
+            .default_region("us-east-1");
+        if let Some(endpoint) = endpoint {
+            builder = builder.endpoint(endpoint);
+        }
+        blocking_operator(builder)
+    }
+
     pub(super) fn snapshot(&self, destination: &Path) -> DataResult<BTreeMap<String, String>> {
         let local_root = match self {
             Self::Local(path) => {
@@ -168,22 +189,7 @@ impl DirectorySource {
                 let _guard = runtime()?.enter();
                 blocking::Operator::new(operator.clone()).map_err(io::Error::other)?
             }
-            Self::S3 {
-                bucket,
-                prefix,
-                endpoint,
-                region,
-            } => {
-                let mut builder = services::S3::default()
-                    .bucket(bucket)
-                    .root(prefix)
-                    .region(region)
-                    .default_region("us-east-1");
-                if let Some(endpoint) = endpoint {
-                    builder = builder.endpoint(endpoint);
-                }
-                blocking_operator(builder)?
-            }
+            Self::S3 { .. } => self.s3_operator()?,
         };
         fs::create_dir(destination)?;
         let entries = operator
@@ -293,7 +299,7 @@ pub(super) fn runtime() -> io::Result<&'static Runtime> {
         .map_err(|error| io::Error::new(error.kind(), error.to_string()))
 }
 
-fn object_path(name: &str) -> DataResult<&Path> {
+pub(super) fn object_path(name: &str) -> DataResult<&Path> {
     if name.contains('\\')
         || (cfg!(windows) && name.contains(':'))
         || name.split('/').any(|part| matches!(part, "" | "." | ".."))

@@ -49,6 +49,24 @@ respects `HF_HUB_DISABLE_XET` for HTTP-only downloads. Set
 resume. Both backends use the same commit-pinned snapshot cache and LFS
 integrity checks.
 
+For a small image dataset, use memory storage to load Arrow IPC or Parquet
+directly from HTTP(S), Hugging Face, or S3. The loader reads only the selected
+split and creates neither download nor prepared cache files.
+
+```python
+train = rivet.load_dataset(
+    "s3://datasets/vision/",
+    split="train",
+    storage="memory",
+    memory_limit_bytes=128 * 1024 * 1024,
+)
+```
+
+The default byte budget is 256 MiB. It accounts for input bytes and retained
+Arrow batches. Decoders can temporarily allocate memory before batch sizes
+are checked. Hugging Face uses HTTP in this mode to avoid Xet's disk cache.
+Omit `storage` to use the disk cache and offline loading.
+
 Use a `file://` URL to cache a snapshot of a local directory or an
 `s3://bucket/prefix/` URL to cache the files under an S3 prefix.
 

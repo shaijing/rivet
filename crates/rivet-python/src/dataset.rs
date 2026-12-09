@@ -212,7 +212,7 @@ impl PyLanceDatasetDict {
 
 /// Open an image dataset, preparing the requested format when needed.
 #[pyfunction]
-#[pyo3(signature = (path, *, split=None, revision=None, cache_dir=None, offline=false, image_column="image", label_column="label", data_files=None, json_columns=None, format="arrow-ipc-file"))]
+#[pyo3(signature = (path, *, split=None, revision=None, cache_dir=None, offline=false, image_column="image", label_column="label", data_files=None, json_columns=None, format="arrow-ipc-file", storage="disk", memory_limit_bytes=None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn load_dataset<'py>(
     py: Python<'py>,
@@ -226,6 +226,8 @@ pub(crate) fn load_dataset<'py>(
     data_files: Option<Bound<'py, PyAny>>,
     json_columns: Option<Vec<String>>,
     format: &str,
+    storage: &str,
+    memory_limit_bytes: Option<usize>,
 ) -> PyResult<Bound<'py, PyAny>> {
     use crate::download::{expand_cache_dir, extract_data_files, with_torchvision};
     use pyo3::types::{PyString, PyStringMethods};
@@ -246,6 +248,20 @@ pub(crate) fn load_dataset<'py>(
     } else {
         None
     };
+    let memory_limit_bytes = match (storage, memory_limit_bytes) {
+        ("memory", limit) => Some(limit.unwrap_or(256 * 1024 * 1024)),
+        ("disk", None) => None,
+        ("disk", Some(_)) => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "memory_limit_bytes requires storage='memory'",
+            ));
+        }
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "storage must be 'disk' or 'memory'",
+            ));
+        }
+    };
     let options = LoadDatasetOptions {
         format: format.parse().map_err(to_py_err)?,
         split,
@@ -256,6 +272,7 @@ pub(crate) fn load_dataset<'py>(
         label_column: label_column.to_owned(),
         data_files: data_files.as_ref().map(extract_data_files).transpose()?,
         json_columns,
+        memory_limit_bytes,
     };
     let loaded = with_torchvision(py, move |provider| {
         let location = match &remote {

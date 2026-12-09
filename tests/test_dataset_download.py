@@ -1338,3 +1338,92 @@ def test_storage_directory_load_and_refresh(backend, monkeypatch, tmp_path, serv
         for row in rivet.list_datasets(options["cache_dir"])
         if row["kind"] == "download"
     } == {backend}
+
+
+@pytest.mark.parametrize("backend", ["http", "hf", "s3"])
+@pytest.mark.parametrize("file_format", ["parquet", "ipc-file", "ipc-stream"])
+def test_remote_memory_load_only_reads_requested_split(
+    backend, file_format, monkeypatch, tmp_path, server
+):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    table = pa.table({"img": [{"bytes": b"one"}, {"bytes": b"two"}], "label": [3, 7]})
+    output = io.BytesIO()
+    if file_format == "parquet":
+        pq.write_table(table, output)
+        ext = "parquet"
+    else:
+        new_writer = pa.ipc.new_file if file_format == "ipc-file" else pa.ipc.new_stream
+        with new_writer(output, table.schema) as writer:
+            writer.write_table(table)
+        ext = "arrow"
+    content = output.getvalue()
+    endpoint, routes, requests = server
+    selected = f"nested/train-000.{ext}"
+    other = f"nested/test-000.{ext}"
+    etag = '"shard-1"'
+    commit = "a" * 40
+    if backend == "http":
+        source = f"{endpoint}/{selected}?token=a%2Bb"
+        route = f"/{selected}?token=a%2Bb"
+    elif backend == "hf":
+        monkeypatch.setenv("HF_ENDPOINT", endpoint)
+        monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+        monkeypatch.setenv("RIVET_HF_BACKEND", "opendal")
+        source = "hf:owner/data"
+        api = "/api/datasets/owner/data"
+        routes[f"{api}/revision/main"] = (200, {}, json.dumps({"sha": commit}).encode())
+        routes[f"{api}/tree/{commit}?recursive=true&expand=false"] = (
+            200,
+            {},
+            json.dumps([
+                {"type": "file", "path": selected, "lfs": {
+                    "size": len(content), "oid": hashlib.sha256(content).hexdigest(),
+                }},
+                {"type": "file", "path": other},
+            ]).encode(),
+        )
+        route = f"/datasets/owner/data/resolve/{commit}/{selected}"
+    else:
+        monkeypatch.setenv("AWS_ENDPOINT_URL_S3", endpoint)
+        monkeypatch.setenv("AWS_REGION", "us-east-1")
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "rivet-test")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "rivet-test-secret")
+        source = "s3://datasets/source/"
+        listing = "".join(
+            f"<Contents><Key>source/{name}</Key><Size>{len(content)}</Size>"
+            f"<ETag>{etag}</ETag><LastModified>2026-01-01T00:00:00Z</LastModified>"
+            "</Contents>"
+            for name in [selected, other]
+        )
+        routes["/datasets?list-type=2&prefix=source/"] = (
+            200,
+            {"Content-Type": "application/xml"},
+            f"<ListBucketResult><IsTruncated>false</IsTruncated>{listing}</ListBucketResult>".encode(),
+        )
+        route = f"/datasets/source/{selected}"
+
+    def read(headers):
+        if backend == "hf":
+            assert headers.get("Accept") != "application/vnd.xet-fileinfo+json"
+        if backend == "s3":
+            assert headers["If-Match"] == etag
+        return 200, {"Content-Length": str(len(content)), "ETag": etag}, content
+
+    routes[route] = read
+    cache_dir = tmp_path / "cache"
+    dataset = rivet.load_dataset(source, split="train", storage="memory", cache_dir=cache_dir)
+    assert [(dataset.get_encoded(i)["image"], dataset.get_encoded(i)["label"]) for i in range(2)] == [
+        (b"one", 3), (b"two", 7),
+    ]
+    assert not cache_dir.exists()
+    assert not any(other in request for request in requests)
+    assert requests.count(route) == 1
+
+    with pytest.raises(OSError, match="memory_limit_bytes"):
+        rivet.load_dataset(
+            source, split="train", storage="memory", memory_limit_bytes=len(content),
+            cache_dir=cache_dir,
+        )
+    assert not cache_dir.exists()

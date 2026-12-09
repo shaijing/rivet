@@ -469,13 +469,7 @@ pub(super) fn download_http(
     expected: Option<&str>,
 ) -> DataResult<SavedBody> {
     let runtime = super::storage::runtime()?;
-    let client = reqwest_async::Client::builder()
-        .read_timeout(Duration::from_secs(60))
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent(concat!("rivet/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| io::Error::other(error.without_url()))?;
-    let transport = HttpTransporter::new(ReqwestTransport::new(client));
+    let transport = http_transport()?;
 
     download_file(context, target, partial, true, expected, |headers| {
         let mut request = http::Request::get(url.as_str());
@@ -506,6 +500,47 @@ pub(super) fn download_http(
                 pending: Buffer::new(),
             },
         })
+    })
+}
+
+fn http_transport() -> DataResult<HttpTransporter> {
+    let client = reqwest_async::Client::builder()
+        .read_timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(10))
+        .user_agent(concat!("rivet/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|error| io::Error::other(error.without_url()))?;
+    Ok(HttpTransporter::new(ReqwestTransport::new(client)))
+}
+
+pub(super) fn read_http(url: &url::Url, limit: usize) -> DataResult<Vec<u8>> {
+    let runtime = super::storage::runtime()?;
+    let transport = http_transport()?;
+    retry("read HTTP file into memory", || {
+        let request = http::Request::get(url.as_str())
+            .header(header::ACCEPT_ENCODING, "identity")
+            .body(Buffer::new())
+            .map_err(|_| AttemptError {
+                error: io::Error::new(io::ErrorKind::InvalidInput, "invalid HTTP download request"),
+                retry: false,
+                delay: None,
+            })?;
+        let (parts, body) = runtime
+            .block_on(transport.fetch(request))
+            .map_err(opendal_attempt)?
+            .into_parts();
+        if parts.status != StatusCode::OK {
+            return Err(status_attempt(parts.status, &parts.headers));
+        }
+        super::memory::read_limited(
+            TransportBody {
+                runtime,
+                body,
+                pending: Buffer::new(),
+            },
+            limit,
+        )
+        .map_err(body_attempt)
     })
 }
 

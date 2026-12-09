@@ -2,6 +2,7 @@
 
 mod archive;
 pub(super) mod cache;
+mod memory;
 mod remote;
 mod storage;
 pub(super) mod tabular;
@@ -15,6 +16,8 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
+
+pub use memory::load_remote_arrow_into_memory;
 
 use cache::{
     RawEntry, RawMetadata, detach_entry, inventory, is_corrupt, lock_entry, prepared_manifest,

@@ -27,11 +27,24 @@ impl ArrowImageDataset {
 
     pub(crate) fn new_with_image_alias(
         arrow_files: Vec<PathBuf>,
+        image_column: String,
+        label_column: String,
+        allow_img: bool,
+    ) -> DataResult<Self> {
+        Self::from_table(
+            MmapArrowTable::from_files(&arrow_files)?,
+            image_column,
+            label_column,
+            allow_img,
+        )
+    }
+
+    pub(crate) fn from_table(
+        table: MmapArrowTable,
         mut image_column: String,
         label_column: String,
         allow_img: bool,
     ) -> DataResult<Self> {
-        let table = Arc::new(MmapArrowTable::from_files(&arrow_files)?);
         if allow_img
             && image_column == "image"
             && table.schema().index_of("image").is_err()
@@ -41,7 +54,7 @@ impl ArrowImageDataset {
         }
         validate_image_schema(table.schema(), &image_column, &label_column)?;
         Ok(Self {
-            table,
+            table: Arc::new(table),
             image_column,
             label_column,
         })

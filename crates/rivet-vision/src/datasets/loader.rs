@@ -10,7 +10,8 @@ use rivet_data::dataset::source::Dataset;
 use rivet_data::dataset::{
     DataFiles, DatasetBundle, DatasetLoadResult, DatasetManifest, DownloadFormat, DownloadOptions,
     Feature, ImageRepresentation, PreparedFormat, TorchDatasetProvider, is_remote_dataset,
-    manifest_path, prepare_downloaded_path, prepare_local_dataset, prepare_remote_dataset,
+    load_remote_arrow_into_memory, manifest_path, prepare_downloaded_path, prepare_local_dataset,
+    prepare_remote_dataset,
 };
 #[cfg(feature = "lance")]
 use rivet_data::errors::DataResult;
@@ -54,6 +55,8 @@ pub struct LoadDatasetOptions {
     pub label_column: String,
     pub data_files: Option<DataFiles>,
     pub json_columns: Option<Vec<String>>,
+    /// A byte budget enables remote Arrow or Parquet loading without disk storage.
+    pub memory_limit_bytes: Option<usize>,
 }
 
 impl Default for LoadDatasetOptions {
@@ -68,6 +71,7 @@ impl Default for LoadDatasetOptions {
             label_column: "label".into(),
             data_files: None,
             json_columns: None,
+            memory_limit_bytes: None,
         }
     }
 }
@@ -87,6 +91,44 @@ pub fn load_dataset_with_torch<'a>(
     options: &LoadDatasetOptions,
     torch: Option<&dyn TorchDatasetProvider>,
 ) -> RivetResult<DatasetLoadResult<ImageSource>> {
+    let location = location.into();
+    if let Some(byte_limit) = options.memory_limit_bytes {
+        let DatasetLocation::Remote(source) = location else {
+            return Err(vision_invalid_argument(
+                "memory storage requires a remote source",
+            ));
+        };
+        if options.offline
+            || options.json_columns.is_some()
+            || options.format == PreparedFormat::Lance
+        {
+            return Err(vision_invalid_argument(
+                "memory storage requires online Arrow or Parquet loading",
+            ));
+        }
+        let mut splits = BTreeMap::new();
+        for (split, table) in load_remote_arrow_into_memory(
+            source,
+            options.revision.as_deref(),
+            options.split.as_deref(),
+            options.data_files.as_ref(),
+            byte_limit,
+        )? {
+            let dataset = ArrowImageDataset::from_table(
+                table,
+                options.image_column.clone(),
+                options.label_column.clone(),
+                true,
+            )?;
+            splits.insert(split, ImageSource::from_encoded(Arc::new(dataset)));
+        }
+        return Ok(match options.split.as_deref() {
+            Some(split) => {
+                DatasetLoadResult::Single(splits.remove(split).expect("requested split was loaded"))
+            }
+            None => DatasetLoadResult::Bundle(DatasetBundle::from_splits(splits)),
+        });
+    }
     options.format.ensure_available()?;
     let download_options = DownloadOptions {
         revision: options.revision.clone(),
@@ -116,7 +158,7 @@ pub fn load_dataset_with_torch<'a>(
                 .as_deref(),
         ),
     };
-    let loaded = match location.into() {
+    let loaded = match location {
         DatasetLocation::Local(path) => {
             if options.revision.is_some() {
                 return Err(vision_invalid_argument(

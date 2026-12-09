@@ -77,6 +77,25 @@ impl MmapArrowTable {
         })
     }
 
+    /// Build a table over already decoded record batches.
+    pub fn from_batches(schema: SchemaRef, batches: Vec<RecordBatch>) -> DataResult<Self> {
+        let mut offsets = vec![0];
+        let mut len = 0usize;
+        for batch in &batches {
+            if batch.schema() != schema {
+                return Err(invalid_argument("Arrow batch schema mismatch"));
+            }
+            len += batch.num_rows();
+            offsets.push(len);
+        }
+        Ok(Self {
+            schema,
+            batches,
+            offsets,
+            len,
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }

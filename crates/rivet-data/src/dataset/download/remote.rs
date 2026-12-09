@@ -100,7 +100,7 @@ pub(super) fn git(url: &str, destination: &Path, revision: Option<&str>) -> Data
     Ok(commit)
 }
 
-fn client() -> DataResult<Client> {
+pub(super) fn client() -> DataResult<Client> {
     Client::builder()
         // The blocking client applies timeout separately to each body read.
         .timeout(Duration::from_secs(60))
@@ -206,9 +206,9 @@ struct TreeEntry {
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
-struct LfsObject {
-    oid: String,
-    size: u64,
+pub(super) struct LfsObject {
+    pub(super) oid: String,
+    pub(super) size: u64,
 }
 
 pub(super) struct HfSnapshot {
@@ -257,14 +257,64 @@ fn at(endpoint: &Url, parts: &[&str]) -> Url {
     url
 }
 
-pub(super) fn hugging_face(
-    repo: &str,
-    revision: Option<&str>,
-    destination: &Path,
-    cache: &Path,
-    source_key: &str,
-    selection: Option<&DataFiles>,
-) -> DataResult<HfSnapshot> {
+pub(super) struct HfRepository {
+    pub(super) commit: String,
+    pub(super) paths: BTreeMap<PathBuf, Option<LfsObject>>,
+    endpoint: Url,
+    client: Client,
+    token: Option<String>,
+}
+
+impl HfRepository {
+    pub(super) fn get(&self, url: Url) -> reqwest::blocking::RequestBuilder {
+        let request = self.client.get(url);
+        match &self.token {
+            Some(token) => request.bearer_auth(token),
+            None => request,
+        }
+    }
+
+    pub(super) fn file_url(&self, repo: &str, file: &Path) -> Url {
+        let mut parts = vec!["datasets"];
+        parts.extend(repo.split('/'));
+        parts.extend(["resolve", &self.commit]);
+        parts.extend(
+            file.iter()
+                .map(|part| part.to_str().expect("tree paths are UTF-8")),
+        );
+        at(&self.endpoint, &parts)
+    }
+
+    pub(super) fn operator(
+        &self,
+        repo: &str,
+        http_only: bool,
+    ) -> DataResult<Option<opendal::blocking::Operator>> {
+        Ok(match std::env::var("RIVET_HF_BACKEND").as_deref() {
+            Ok("http") => None,
+            Err(std::env::VarError::NotPresent) | Ok("opendal") => {
+                let mut builder = opendal::services::Hf::default()
+                    .repo_type("dataset")
+                    .repo_id(repo)
+                    .revision(&self.commit)
+                    .endpoint(self.endpoint.as_str())
+                    .disable_config_load();
+                if let Some(token) = &self.token {
+                    builder = builder.token(token);
+                }
+                if http_only
+                    || std::env::var_os("HF_HUB_DISABLE_XET").is_some_and(|value| !value.is_empty())
+                {
+                    builder = builder.download_mode("http");
+                }
+                Some(storage::blocking_operator(builder)?)
+            }
+            _ => return Err(invalid_argument("RIVET_HF_BACKEND must be http or opendal")),
+        })
+    }
+}
+
+pub(super) fn inspect_hf(repo: &str, revision: Option<&str>) -> DataResult<HfRepository> {
     let repo: Vec<_> = repo.split('/').collect();
     if repo.len() > 2
         || !repo.iter().all(|part| {
@@ -319,35 +369,11 @@ pub(super) fn hugging_face(
         return Err(io::Error::other("Hugging Face returned an invalid commit hash").into());
     }
 
-    let operator = match std::env::var("RIVET_HF_BACKEND").as_deref() {
-        Ok("http") => None,
-        Err(std::env::VarError::NotPresent) | Ok("opendal") => {
-            let mut builder = opendal::services::Hf::default()
-                .repo_type("dataset")
-                .repo_id(&repo.join("/"))
-                .revision(&info.sha)
-                .endpoint(endpoint.as_str())
-                .disable_config_load();
-            if let Some(token) = &token {
-                builder = builder.token(token);
-            }
-            if std::env::var_os("HF_HUB_DISABLE_XET").is_some_and(|value| !value.is_empty()) {
-                builder = builder.download_mode("http");
-            }
-            Some(storage::blocking_operator(builder)?)
-        }
-        _ => return Err(invalid_argument("RIVET_HF_BACKEND must be http or opendal")),
-    };
-
-    let mut resolve = vec!["datasets"];
-    resolve.extend(&repo);
-    resolve.extend(["resolve", &info.sha]);
     api.extend(["tree", &info.sha]);
     let mut page = at(&endpoint, &api);
     page.query_pairs_mut()
         .append_pair("recursive", "true")
         .append_pair("expand", "false");
-    fs::create_dir(destination)?;
     let mut visited = HashSet::new();
     let mut paths = BTreeMap::new();
     loop {
@@ -412,6 +438,27 @@ pub(super) fn hugging_face(
         }
         page = next;
     }
+    Ok(HfRepository {
+        commit: info.sha,
+        paths,
+        endpoint,
+        client,
+        token,
+    })
+}
+
+pub(super) fn hugging_face(
+    repo: &str,
+    revision: Option<&str>,
+    destination: &Path,
+    cache: &Path,
+    source_key: &str,
+    selection: Option<&DataFiles>,
+) -> DataResult<HfSnapshot> {
+    let repository = inspect_hf(repo, revision)?;
+    let operator = repository.operator(repo, false)?;
+    let paths = &repository.paths;
+    fs::create_dir(destination)?;
     let candidates: Vec<_> = paths.keys().cloned().collect();
     let files: Vec<_> = if let Some(selection) = selection {
         let groups = tabular::match_selection(&candidates, Path::new(""), selection)?;
@@ -444,7 +491,7 @@ pub(super) fn hugging_face(
         if !super::cache::RawMetadata::read(&path).is_ok_and(|metadata| {
             metadata.is_some_and(|metadata| {
                 metadata.source_key.as_deref() == Some(source_key)
-                    && (metadata.revision.as_deref() == Some(&info.sha)
+                    && (metadata.revision.as_deref() == Some(&repository.commit)
                         || metadata
                             .content_sha256
                             .values()
@@ -456,7 +503,7 @@ pub(super) fn hugging_face(
         if let Ok(Some(raw)) = super::cache::RawEntry::read(&path) {
             for (file, _) in &raw.metadata.files {
                 if let Ok(relative) = Path::new(file).strip_prefix("data") {
-                    if raw.metadata.revision.as_deref() == Some(&info.sha) {
+                    if raw.metadata.revision.as_deref() == Some(&repository.commit) {
                         existing.insert(relative.to_owned(), raw.root.join(file));
                     }
                     if let Some(hash) = raw.metadata.content_sha256.get(file)
@@ -505,19 +552,14 @@ pub(super) fn hugging_face(
                                     Ok(size)
                                 })
                         } else {
-                            let mut parts = resolve.clone();
-                            parts.extend(
-                                file.iter()
-                                    .map(|part| part.to_str().expect("tree paths are UTF-8")),
-                            );
-                            let url = at(&endpoint, &parts);
+                            let url = repository.file_url(repo, file);
                             let partial = cache
                                 .parent()
                                 .unwrap()
                                 .join(".partials")
                                 .join(super::cache_key(&serde_json::json!(["hf", url.as_str()])));
                             transfer::download(
-                                || get(url.clone()),
+                                || repository.get(url.clone()),
                                 &format!("download Hugging Face file {file:?}"),
                                 &target,
                                 &partial,
@@ -565,7 +607,7 @@ pub(super) fn hugging_face(
         })
         .collect();
     Ok(HfSnapshot {
-        commit: info.sha,
+        commit: repository.commit,
         content_sha256,
     })
 }
