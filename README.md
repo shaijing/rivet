@@ -25,7 +25,8 @@ The Python distribution is named `rivetml`. It provides the
 ## Downloading datasets
 
 `rivet.download_dataset()` returns a local `Path` for a Hugging Face dataset
-repository, Git checkout, HTTP(S) file or archive, or a torchvision dataset root.
+repository, Git checkout, HTTP(S) file or archive, torchvision dataset root,
+local directory URL, or S3 prefix.
 
 ```python
 import rivet
@@ -42,13 +43,42 @@ other hosts. Git downloads require the `git` executable. Hugging Face uses
 the Hub token from `HF_TOKEN` or the saved Hugging Face token file.
 Pass `revision` for a Git or Hugging Face branch, tag, or commit.
 
+Set `RIVET_HF_BACKEND=opendal` to fetch Hugging Face file contents through
+OpenDAL. This supports Xet and respects `HF_HUB_DISABLE_XET` for HTTP-only
+downloads. Rivet still resolves the commit, selects files, verifies LFS
+content, and manages the same snapshot cache. The default `RIVET_HF_BACKEND=http`
+retains Rivet's resumable HTTP transfers across processes.
+
+Use a `file://` URL to cache a snapshot of a local directory or an
+`s3://bucket/prefix/` URL to cache the files under an S3 prefix.
+
+```python
+from pathlib import Path
+
+local = rivet.download_dataset(Path("/data/vision/train").as_uri())
+train = rivet.load_dataset("s3://datasets/vision/", split="train")
+```
+
+For an S3-compatible server such as MinIO, set `AWS_ENDPOINT_URL_S3` to the
+server URL, for example `http://localhost:9000`. OpenDAL uses path-style requests
+and the AWS credential chain, including `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` when applicable. Set
+`AWS_REGION` or `AWS_DEFAULT_REGION` if the bucket uses a region other than
+`us-east-1`. Keep the endpoint and region settings for offline cache lookups.
+Both URL types cache the whole directory or prefix before preparation.
+`data_files` selects which cached files to prepare. Keep the cache outside a
+local source directory when using `file://`. A plain path passed to
+`load_dataset()` reads from the local source directly or prepares it locally
+as needed.
+
 Original downloads go to `$XDG_CACHE_HOME/rivet/downloads`, and prepared
 datasets go to `$XDG_CACHE_HOME/rivet/datasets`. The default XDG cache root is
 `~/.cache`. With `cache_dir`, originals go to `<cache_dir>/downloads` and
 prepared bundles to `<cache_dir>/<dataset>/<cache-key>`. Use `offline=True` to
 use only cached files. A cache hit checks the cached paths and recorded file
 sizes. Rivet can rebuild damaged entries online. Use `refresh=True` to resolve
-a Git or Hugging Face revision again or to redownload an HTTP source. Rivet
+a Git or Hugging Face revision again, redownload an HTTP source, or rescan and
+copy a storage directory. Rivet
 publishes a changed source as a new version and keeps previously downloaded
 commits available offline. Prepared bundles are keyed by the saved input
 version and conversion options.

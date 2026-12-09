@@ -3,6 +3,7 @@
 mod archive;
 pub(super) mod cache;
 mod remote;
+mod storage;
 pub(super) mod tabular;
 mod transfer;
 
@@ -171,12 +172,14 @@ fn dataset_cache_for_download(raw_root: &Path, override_root: Option<&Path>) -> 
 }
 
 pub fn is_remote_dataset(source: &str) -> bool {
-    ["hf:", "git:", "github:", "torch:", "http://", "https://"]
-        .iter()
-        .any(|prefix| source.starts_with(prefix))
+    [
+        "hf:", "git:", "github:", "torch:", "http://", "https://", "file://", "s3://",
+    ]
+    .iter()
+    .any(|prefix| source.starts_with(prefix))
 }
 
-/// Download an HF snapshot, Git checkout, or HTTP artifact.
+/// Download an HF snapshot, Git checkout, HTTP artifact, or storage directory.
 ///
 /// Async callers should run this blocking API on a blocking thread.
 pub fn download_dataset(source: &str, options: &DownloadOptions) -> DataResult<PathBuf> {
@@ -220,7 +223,7 @@ fn download_with_preparation(
     }
     if !is_remote_dataset(source) {
         return Err(invalid_argument(
-            "dataset source must use hf:, git:, github:, torch:, http://, or https://",
+            "dataset source must use hf:, git:, github:, torch:, http://, https://, file://, or s3://",
         ));
     }
     let (provider, location) = source.split_once(':').unwrap();
@@ -230,7 +233,7 @@ fn download_with_preparation(
     }
     if options.refresh && provider == "torch" {
         return Err(invalid_argument(
-            "refresh requires an HTTP, Git, or Hugging Face source",
+            "refresh is unavailable for torchvision sources",
         ));
     }
     if (options.sha256.is_some() || options.verify) && !matches!(provider, "http" | "https") {
@@ -246,7 +249,7 @@ fn download_with_preparation(
         ));
     }
     if revision == Some("")
-        || (revision.is_some() && matches!(provider, "http" | "https" | "torch"))
+        || (revision.is_some() && matches!(provider, "http" | "https" | "torch" | "file" | "s3"))
     {
         return Err(invalid_argument(
             "revision must be a nonempty Git or Hugging Face reference",
@@ -260,6 +263,10 @@ fn download_with_preparation(
     if provider == "torch" {
         return download_torch(location, options, &cache, torch);
     }
+    let storage = match provider {
+        "file" | "s3" => Some(storage::Source::parse(source)?),
+        _ => None,
+    };
     let git_url;
     let (provider, location) = match provider {
         "git" | "github" => {
@@ -267,10 +274,14 @@ fn download_with_preparation(
             ("git", git_url.as_str())
         }
         "http" | "https" => ("http", source),
+        "file" | "s3" => (provider, source),
         _ => (provider, location),
     };
     let extract = provider == "http" && !options.keep_archive;
-    let key = cache_key(&json!([location, revision, extract]));
+    let key = match &storage {
+        Some(storage) => storage.cache_key(),
+        None => cache_key(&json!([location, revision, extract])),
+    };
     let parent = download_cache_for(&cache).join(provider);
     let name = location
         .split(['?', '#'])
@@ -280,7 +291,10 @@ fn download_with_preparation(
         .rsplit('/')
         .next()
         .unwrap_or_default();
-    let name = name.strip_suffix(".git").unwrap_or(name);
+    let name = match &storage {
+        Some(storage) => storage.name(),
+        None => name.strip_suffix(".git").unwrap_or(name),
+    };
     let raw = if provider == "http" {
         fetch_http(
             &parent,
@@ -316,11 +330,21 @@ fn download_with_preparation(
                     options,
                     None,
                     Some(selection),
+                    None,
                 )?,
             }
         } else {
             fetch_remote(
-                &parent, &key, provider, location, name, false, options, None, None,
+                &parent,
+                &key,
+                provider,
+                location,
+                name,
+                false,
+                options,
+                None,
+                None,
+                storage.as_ref(),
             )?
         }
     };
@@ -372,7 +396,7 @@ pub fn prepare_downloaded_path(
             .parent()
             .and_then(Path::file_name)
             .is_some_and(|part| part == "torch");
-        if !is_torch && !matches!(provider, "hf" | "git" | "http") {
+        if !is_torch && !matches!(provider, "hf" | "git" | "http" | "file" | "s3") {
             continue;
         }
         let Some(raw) = RawEntry::read(entry)? else {
@@ -816,7 +840,7 @@ fn fetch_http(
     };
     if raw.is_none() {
         raw = Some(fetch_remote(
-            parent, &requested, "http", location, name, extract, options, None, None,
+            parent, &requested, "http", location, name, extract, options, None, None, None,
         )?);
     }
     let mut raw = raw.unwrap();
@@ -824,7 +848,7 @@ fn fetch_http(
         raw = match lookup(false)? {
             Some(original) => original,
             None => fetch_remote(
-                parent, &requested, "http", location, name, false, options, None, None,
+                parent, &requested, "http", location, name, false, options, None, None, None,
             )?,
         };
     }
@@ -848,6 +872,7 @@ fn fetch_http(
                 true,
                 &materialize,
                 Some(&raw),
+                None,
                 None,
             )?;
         }
@@ -875,8 +900,12 @@ fn fetch_remote(
     options: &DownloadOptions,
     http_original: Option<&RawEntry>,
     selection: Option<&DataFiles>,
+    storage: Option<&storage::Source>,
 ) -> DataResult<RawEntry> {
-    let source_key = cache_key(&json!([location, extract]));
+    let source_key = match storage {
+        Some(_) => key.to_owned(),
+        None => cache_key(&json!([location, extract])),
+    };
     if !options.refresh {
         if let Some(raw) = cached_remote(parent, key, &source_key, options)? {
             return Ok(raw);
@@ -926,10 +955,16 @@ fn fetch_remote(
         content_sha256: BTreeMap::new(),
     };
     let partials = parent.parent().unwrap().join(".partials");
-    if provider != "git" && http_original.is_none() {
+    if matches!(provider, "hf" | "http") && http_original.is_none() {
         transfer::prune_partials(&partials)?;
     }
     let artifact = match provider {
+        "file" | "s3" => {
+            metadata.content_sha256 = storage.expect("storage source parsed").snapshot(&payload)?;
+            metadata.snapshot_sha256 = Some(cache_key(&json!(metadata.content_sha256)));
+            inventory(&staging, &payload, &mut metadata.files)?;
+            payload
+        }
         "hf" | "git" => {
             if provider == "hf" {
                 let snapshot = remote::hugging_face(

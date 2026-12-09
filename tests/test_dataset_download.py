@@ -346,7 +346,9 @@ def test_http_failure_and_unsafe_archive_are_not_cached(tmp_path: Path, server) 
     assert raw.read_bytes() == data.getvalue()
 
 
-def test_huggingface_snapshot(monkeypatch, tmp_path: Path, server) -> None:
+@pytest.mark.parametrize("backend", ["http", "opendal"])
+def test_huggingface_snapshot(backend, monkeypatch, tmp_path: Path, server) -> None:
+    monkeypatch.setenv("RIVET_HF_BACKEND", backend)
     import pyarrow as pa
 
     endpoint, routes, requests = server
@@ -371,8 +373,20 @@ def test_huggingface_snapshot(monkeypatch, tmp_path: Path, server) -> None:
         {},
         b'[{"type":"file","path":"data/test rows.jsonl"}]',
     )
-    routes[f"{resolve}/README.md"] = (200, {}, b"dataset")
-    routes[f"{resolve}/data/test%20rows.jsonl"] = (200, {}, b'{"label":1}\n')
+    monkeypatch.setenv("HF_TOKEN", "mock-hub-token")
+    monkeypatch.delenv("HF_HUB_DISABLE_IMPLICIT_TOKEN", raising=False)
+    monkeypatch.delenv("HF_HUB_DISABLE_XET", raising=False)
+
+    def readme(headers):
+        assert headers["Authorization"] == "Bearer mock-hub-token"
+        if backend == "opendal":
+            assert headers["Accept"] == "application/vnd.xet-fileinfo+json"
+        return 200, {"Content-Length": "7"}, b"dataset"
+
+    routes[f"{resolve}/README.md"] = readme
+    routes[f"{resolve}/data/test%20rows.jsonl"] = (
+        200, {"Content-Length": "12"}, b'{"label":1}\n',
+    )
 
     options = {"revision": "refs/v1", "cache_dir": tmp_path}
     path = download_dataset("hf:owner/data", **options)
@@ -393,7 +407,9 @@ def test_huggingface_snapshot(monkeypatch, tmp_path: Path, server) -> None:
     ])
 
 
-def test_huggingface_selection_and_full_snapshot_reuse(monkeypatch, tmp_path, server) -> None:
+@pytest.mark.parametrize("backend", ["http", "opendal"])
+def test_huggingface_selection_and_full_snapshot_reuse(backend, monkeypatch, tmp_path, server) -> None:
+    monkeypatch.setenv("RIVET_HF_BACKEND", backend)
     import pyarrow as pa
 
     endpoint, routes, requests = server
@@ -413,7 +429,8 @@ def test_huggingface_selection_and_full_snapshot_reuse(monkeypatch, tmp_path, se
         200, {}, json.dumps([{"type": "file", "path": path} for path in paths[2:]]).encode(),
     )
     for value, path in enumerate(paths):
-        routes[f"{resolve}/{path}"] = (200, {}, f'{{"id":{value}}}\n'.encode())
+        body = f'{{"id":{value}}}\n'.encode()
+        routes[f"{resolve}/{path}"] = (200, {"Content-Length": str(len(body))}, body)
     source = "hf:owner/data"
     options = {"cache_dir": tmp_path}
     prepared_options = {"format": "arrow", "data_files": {"train": "data/train-*.jsonl"}, **options}
@@ -506,7 +523,9 @@ def test_huggingface_reuses_verified_lfs_blob_after_rename(monkeypatch, tmp_path
     assert download_dataset(source, revision=new, offline=True, **options) == second
 
 
-def test_huggingface_rejects_lfs_body_with_wrong_digest(monkeypatch, tmp_path, server) -> None:
+@pytest.mark.parametrize("backend", ["http", "opendal"])
+def test_huggingface_rejects_lfs_body_with_wrong_digest(backend, monkeypatch, tmp_path, server) -> None:
+    monkeypatch.setenv("RIVET_HF_BACKEND", backend)
     endpoint, routes, _ = server
     monkeypatch.setenv("HF_ENDPOINT", endpoint)
     monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
@@ -518,7 +537,9 @@ def test_huggingface_rejects_lfs_body_with_wrong_digest(monkeypatch, tmp_path, s
             {"type": "file", "path": "train.parquet", "lfs": {"oid": "0" * 64, "size": 4}}
         ]).encode(),
     )
-    routes[f"/datasets/owner/digest/resolve/{commit}/train.parquet"] = (200, {}, b"data")
+    routes[f"/datasets/owner/digest/resolve/{commit}/train.parquet"] = (
+        200, {"Content-Length": "4"}, b"data",
+    )
     with pytest.raises(OSError, match="SHA-256 mismatch"):
         download_dataset("hf:owner/digest", cache_dir=tmp_path)
     assert rivet.list_datasets(tmp_path) == []
@@ -1209,3 +1230,81 @@ def test_local_prepare_only_fingerprints_selected_files(tmp_path):
     write_shard("train-0.parquet", 10)
     assert len(prepare()) == 1
     assert len(variants()) == 3
+
+@pytest.mark.parametrize("backend", ["file", "s3"])
+def test_storage_directory_load_and_refresh(backend, monkeypatch, tmp_path, server):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    endpoint, routes, requests = server
+    directory = tmp_path / "source"
+    name = "nested/train.parquet"
+    if backend == "file":
+        (directory / "nested").mkdir(parents=True)
+        source = directory.as_uri()
+    else:
+        monkeypatch.setenv("AWS_ENDPOINT_URL_S3", endpoint)
+        monkeypatch.setenv("AWS_REGION", "us-east-1")
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "rivet-test")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "rivet-test-secret")
+        source = "s3://datasets/source/"
+    options = {"cache_dir": tmp_path / "cache"}
+    selection = {"split": "train", "data_files": {"train": name}}
+
+    def write_version(label):
+        output = io.BytesIO()
+        pq.write_table(pa.table({"image": [b"encoded"], "label": [label]}), output)
+        content = output.getvalue()
+        if backend == "file":
+            (directory / name).write_bytes(content)
+            return
+
+        etag = f'"version-{label}"'
+        listing = (
+            "<ListBucketResult><IsTruncated>false</IsTruncated><Contents>"
+            f"<Key>source/{name}</Key><Size>{len(content)}</Size><ETag>{etag}</ETag>"
+            "<LastModified>2026-01-01T00:00:00Z</LastModified>"
+            "</Contents></ListBucketResult>"
+        ).encode()
+
+        retry_once = label == 1
+
+        def list_objects(headers):
+            nonlocal retry_once
+            assert headers["Authorization"].startswith("AWS4-HMAC-SHA256 ")
+            if retry_once:
+                retry_once = False
+                return 503, {}, b"<Error><Code>SlowDown</Code></Error>"
+            return 200, {"Content-Type": "application/xml"}, listing
+
+        def read_object(headers):
+            assert headers["If-Match"] == etag
+            return 200, {"Content-Length": str(len(content)), "ETag": etag}, content
+
+        routes["/datasets?list-type=2&prefix=source/"] = list_objects
+        routes[f"/datasets/source/{name}"] = read_object
+
+    with pytest.raises(FileNotFoundError):
+        download_dataset(source, offline=True, **options)
+    write_version(1)
+    first = download_dataset(source, **options)
+    loaded = rivet.load_dataset(source, **selection, **options)
+    assert loaded.get_encoded(0)["label"] == 1
+    write_version(2)
+    request_count = len(requests)
+    assert download_dataset(source, offline=True, **options) == first
+    assert len(requests) == request_count
+
+    second = download_dataset(source, refresh=True, **options)
+    assert second != first
+    assert download_dataset(source, refresh=True, **options) == second
+    request_count = len(requests)
+    loaded = rivet.load_dataset(second, offline=True, **selection, **options)
+    assert loaded.get_encoded(0)["label"] == 2
+    assert len(requests) == request_count
+    assert pq.read_table(first / name)["label"].to_pylist() == [1]
+    assert {
+        row["provider"]
+        for row in rivet.list_datasets(options["cache_dir"])
+        if row["kind"] == "download"
+    } == {backend}

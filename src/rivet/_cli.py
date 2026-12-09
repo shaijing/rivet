@@ -29,7 +29,9 @@ def _parser() -> argparse.ArgumentParser:
     listing.add_argument("--all", action="store_true", help="show every original download variant")
 
     download = commands.add_parser("download", help="download or convert a dataset")
-    download.add_argument("source", help="hf:, git:, github:, torch:, or HTTP(S) source")
+    download.add_argument(
+        "source", help="hf:, git:, github:, torch:, http(s)://, file://, or s3:// source"
+    )
     download.add_argument(
         "--cache-dir", type=Path, help="override the XDG dataset cache"
     )

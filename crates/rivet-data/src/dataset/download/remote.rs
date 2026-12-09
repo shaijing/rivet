@@ -12,7 +12,7 @@ use serde::Deserialize;
 use url::Url;
 use walkdir::WalkDir;
 
-use super::{DataFiles, archive, cache::clone_or_copy, parse_url, tabular, transfer};
+use super::{DataFiles, archive, cache::clone_or_copy, parse_url, storage, tabular, transfer};
 use crate::errors::{DataResult, invalid_argument};
 use transfer::{json_body, request};
 
@@ -321,6 +321,26 @@ pub(super) fn hugging_face(
         return Err(io::Error::other("Hugging Face returned an invalid commit hash").into());
     }
 
+    let operator = match std::env::var("RIVET_HF_BACKEND").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("http") => None,
+        Ok("opendal") => {
+            let mut builder = opendal::services::Hf::default()
+                .repo_type("dataset")
+                .repo_id(&repo.join("/"))
+                .revision(&info.sha)
+                .endpoint(endpoint.as_str())
+                .disable_config_load();
+            if let Some(token) = &token {
+                builder = builder.token(token);
+            }
+            if std::env::var_os("HF_HUB_DISABLE_XET").is_some_and(|value| !value.is_empty()) {
+                builder = builder.download_mode("http");
+            }
+            Some(storage::blocking_operator(builder)?)
+        }
+        _ => return Err(invalid_argument("RIVET_HF_BACKEND must be http or opendal")),
+    };
+
     let mut resolve = vec!["datasets"];
     resolve.extend(&repo);
     resolve.extend(["resolve", &info.sha]);
@@ -471,27 +491,45 @@ pub(super) fn hugging_face(
                         {
                             continue;
                         }
-                        let mut parts = resolve.clone();
-                        parts.extend(
-                            file.iter()
-                                .map(|part| part.to_str().expect("tree paths are UTF-8")),
-                        );
-                        let url = at(&endpoint, &parts);
-                        let partial = cache
-                            .parent()
-                            .unwrap()
-                            .join(".partials")
-                            .join(super::cache_key(&serde_json::json!(["hf", url.as_str()])));
-                        let result = transfer::download(
-                            || get(url.clone()),
-                            &format!("download Hugging Face file {file:?}"),
-                            &target,
-                            &partial,
-                            object.is_some(),
-                            object.map(|object| object.oid.as_str()),
-                        );
+                        let result = if let Some(operator) = &operator {
+                            let name = file.to_str().expect("tree paths are UTF-8");
+                            storage::copy_object(operator, name, &target, None, object.is_some())
+                                .and_then(|(size, digest)| {
+                                    if object.is_some_and(|object| {
+                                        digest.as_deref() != Some(object.oid.as_str())
+                                    }) {
+                                        return Err(io::Error::new(
+                                            io::ErrorKind::InvalidData,
+                                            format!("Hugging Face file {file:?} SHA-256 mismatch"),
+                                        )
+                                        .into());
+                                    }
+                                    Ok(size)
+                                })
+                        } else {
+                            let mut parts = resolve.clone();
+                            parts.extend(
+                                file.iter()
+                                    .map(|part| part.to_str().expect("tree paths are UTF-8")),
+                            );
+                            let url = at(&endpoint, &parts);
+                            let partial = cache
+                                .parent()
+                                .unwrap()
+                                .join(".partials")
+                                .join(super::cache_key(&serde_json::json!(["hf", url.as_str()])));
+                            transfer::download(
+                                || get(url.clone()),
+                                &format!("download Hugging Face file {file:?}"),
+                                &target,
+                                &partial,
+                                object.is_some(),
+                                object.map(|object| object.oid.as_str()),
+                            )
+                            .map(|body| body.size)
+                        };
                         match result {
-                            Ok(body) if object.is_some_and(|object| object.size != body.size) => {
+                            Ok(size) if object.is_some_and(|object| object.size != size) => {
                                 failed.store(true, Ordering::Relaxed);
                                 return Err(io::Error::new(
                                     io::ErrorKind::InvalidData,

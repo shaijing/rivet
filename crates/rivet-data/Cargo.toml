@@ -7,7 +7,7 @@ repository.workspace = true
 description = "Dataset abstractions, storage backends, sampling, caching, and runtime primitives"
 
 [features]
-lance = ["dep:lance", "dep:tokio"]
+lance = ["dep:lance"]
 
 [dependencies]
 arrow-array.workspace = true
@@ -24,6 +24,7 @@ httpdate = "1"
 lance = { workspace = true, optional = true }
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
 memmap2.workspace = true
+opendal = { version = "0.60", default-features = false, features = ["blocking", "executors-tokio", "http-transport-reqwest", "layers-retry", "reqsign-rustcrypto", "services-fs", "services-hf", "services-s3"] }
 parquet = "58.4.1"
 percent-encoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "socks", "gzip", "brotli", "deflate"] }
@@ -33,7 +34,7 @@ sha2 = "0.11"
 tar.workspace = true
 tempfile = "3"
 thiserror.workspace = true
-tokio = { workspace = true, optional = true }
+tokio.workspace = true
 url = "2"
 walkdir = "2"
 zip = { version = "9.8", default-features = false, features = ["deflate", "bzip2", "lzma"] }
