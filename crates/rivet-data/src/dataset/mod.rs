@@ -18,7 +18,7 @@ pub use download::{
     DataFiles, DownloadFormat, DownloadOptions, TorchDatasetProvider, dataset_cache_dir,
     download_dataset, download_dataset_with_torch, download_memory_dataset, is_remote_dataset,
     load_remote_arrow_into_memory, prepare_downloaded_path, prepare_local_dataset,
-    prepare_remote_dataset,
+    prepare_remote_dataset, upload_dataset,
 };
 pub use manifest::{
     ClassLabelFeature, DATASET_ORIGIN_KEY, DatasetManifest, Feature, ImageFeature,

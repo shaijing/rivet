@@ -137,6 +137,19 @@ pub(crate) fn download_dataset(
     })
 }
 
+/// Upload a local file or directory to an S3 prefix and return the relative object keys.
+#[pyfunction]
+#[pyo3(signature = (source, destination, *, overwrite=false))]
+pub(crate) fn upload_dataset(
+    py: Python<'_>,
+    source: PathBuf,
+    destination: String,
+    overwrite: bool,
+) -> PyResult<Vec<String>> {
+    py.detach(move || dataset::upload_dataset(source, &destination, overwrite))
+        .map_err(to_py_err)
+}
+
 pub(crate) fn expand_cache_dir(
     py: Python<'_>,
     cache_dir: Option<PathBuf>,

@@ -7,6 +7,7 @@ mod remote;
 mod storage;
 pub(super) mod tabular;
 mod transfer;
+mod upload;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -18,6 +19,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 pub use memory::load_remote_arrow_into_memory;
+pub use upload::upload_dataset;
 
 use cache::{
     RawEntry, RawMetadata, detach_entry, inventory, is_corrupt, lock_entry, prepared_manifest,

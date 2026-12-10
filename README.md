@@ -87,11 +87,25 @@ current working directory or its parents. Exported settings take precedence,
 and Rivet uses a credential pair from `.env` only when no S3 credential
 variables are exported. Keep the endpoint and region settings for offline
 cache lookups.
+
 Both URL types cache the whole directory or prefix before preparation.
 `data_files` selects which cached files to prepare. Keep the cache outside a
 local source directory when using `file://`. A plain path passed to
 `load_dataset()` reads from the local source directly or prepares it locally
 as needed.
+
+Upload a local file or directory to an S3 prefix with `rivet.upload_dataset`.
+The destination bucket must already exist.
+
+```python
+keys = rivet.upload_dataset("data/cifar10", "s3://datasets/cifar10/")
+```
+
+The upload preserves relative paths and returns the keys relative to the
+prefix. Existing keys are protected by default. Pass `overwrite=True` to
+replace them. If an upload fails partway through a directory, files already
+uploaded remain at the destination. Rust callers can use
+`rivet_data::dataset::upload_dataset(source, destination, overwrite)`.
 
 Rust callers can pass a populated OpenDAL `Memory` operator to
 `rivet_data::dataset::download_memory_dataset(name, &operator, &options)`.
