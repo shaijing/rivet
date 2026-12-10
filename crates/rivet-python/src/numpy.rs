@@ -5,7 +5,7 @@ use numpy::{
     ndarray::{ArrayViewD, IxDyn, ShapeBuilder},
 };
 use pyo3::prelude::*;
-use rivet_core::{CpuStorageRef, DType, Tensor};
+use rivet_core::{DType, Tensor};
 use rivet_vision::api::invalid_argument;
 
 #[pyclass]
@@ -20,22 +20,33 @@ struct TensorArrayOwner {
 /// instead of silently allocating a copy; this is the current zero-copy
 /// boundary for the Python API.
 pub(crate) fn tensor_to_numpy(py: Python<'_>, tensor: Tensor) -> PyResult<Py<PyAny>> {
+    let view = tensor.cpu_view().map_err(to_py_err)?;
+    let shape = view.dims.to_vec();
+    let strides = view.strides.to_vec();
+    if strides.iter().any(|&stride| {
+        stride
+            .checked_mul(view.dtype.size_in_bytes())
+            .is_none_or(|bytes| bytes > isize::MAX as usize)
+    }) || view.elements > isize::MAX as usize
+    {
+        return Err(to_py_err(invalid_argument(
+            "tensor layout cannot be represented by NumPy",
+        )));
+    }
+    // The validated view bounds cover the byte offset for nonempty tensors.
+    let pointer = unsafe { view.base.add(view.byte_offset) };
     macro_rules! export {
-        ($variant:ident, $ty:ty) => {{
-            let pointer = tensor_data_pointer(&tensor, |storage| match storage {
-                CpuStorageRef::$variant(values) => Some((values.as_ptr(), values.len())),
-                _ => None,
-            })?;
-            tensor_array_view_from_pointer::<$ty>(py, tensor, pointer)
-        }};
+        ($ty:ty) => {
+            tensor_array_view_from_pointer::<$ty>(py, tensor, pointer.cast(), &shape, &strides)
+        };
     }
 
-    match tensor.dtype() {
-        DType::U8 => export!(U8, u8),
-        DType::U32 => export!(U32, u32),
-        DType::I16 => export!(I16, i16),
-        DType::I32 => export!(I32, i32),
-        DType::I64 => export!(I64, i64),
+    match view.dtype {
+        DType::U8 => export!(u8),
+        DType::U32 => export!(u32),
+        DType::I16 => export!(i16),
+        DType::I32 => export!(i32),
+        DType::I64 => export!(i64),
         DType::BF16 => {
             // NumPy does not ship bfloat16 on every supported version. The
             // numpy crate can use an external provider such as ml_dtypes,
@@ -46,55 +57,25 @@ pub(crate) fn tensor_to_numpy(py: Python<'_>, tensor: Tensor) -> PyResult<Py<PyA
                     "NumPy bfloat16 support is required for a zero-copy BF16 view",
                 )
             })?;
-            export!(BF16, bf16)
+            export!(bf16)
         }
-        DType::F16 => export!(F16, f16),
-        DType::F32 => export!(F32, f32),
-        DType::F64 => export!(F64, f64),
+        DType::F16 => export!(f16),
+        DType::F32 => export!(f32),
+        DType::F64 => export!(f64),
     }
-}
-
-fn tensor_data_pointer<T>(
-    tensor: &Tensor,
-    f: impl FnOnce(CpuStorageRef<'_>) -> Option<(*const T, usize)>,
-) -> PyResult<*const T> {
-    tensor
-        .with_cpu_storage(|storage, layout| {
-            let Some((pointer, storage_len)) = f(storage) else {
-                return Err(rivet_core::Error::StorageOutOfBounds);
-            };
-            let Some((_, max_offset)) = layout.storage_bounds() else {
-                // Empty views do not dereference their data pointer. Avoid
-                // pointer arithmetic because an empty view may start at the
-                // end of an allocation.
-                return Ok(pointer);
-            };
-            if max_offset >= storage_len {
-                return Err(rivet_core::Error::StorageOutOfBounds);
-            }
-            Ok(unsafe { pointer.add(layout.start_offset()) })
-        })
-        .map_err(|err| to_py_err(invalid_argument(err)))
 }
 
 fn tensor_array_view_from_pointer<T: numpy::Element>(
     py: Python<'_>,
     tensor: Tensor,
     pointer: *const T,
+    shape: &[usize],
+    strides: &[usize],
 ) -> PyResult<Py<PyAny>> {
-    let shape = tensor.dims().to_vec();
-    let strides = tensor.stride().to_vec();
-    if strides.iter().any(|&stride| stride > isize::MAX as usize)
-        || tensor.elem_count() > isize::MAX as usize
-    {
-        return Err(to_py_err(invalid_argument(
-            "tensor layout cannot be represented by NumPy",
-        )));
-    }
     let view = unsafe {
         // ndarray takes element strides; NumPy receives byte strides through
         // borrow_from_array below.
-        ArrayViewD::from_shape_ptr(IxDyn(&shape).strides(IxDyn(&strides)), pointer)
+        ArrayViewD::from_shape_ptr(IxDyn(shape).strides(IxDyn(strides)), pointer)
     };
     let owner = Py::new(py, TensorArrayOwner { _tensor: tensor })?;
     let array = unsafe { PyArrayDyn::borrow_from_array(&view, owner.into_bound(py).into_any()) };

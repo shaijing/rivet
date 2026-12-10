@@ -35,6 +35,9 @@ pub enum Error {
     #[error("unexpected dtype: expected {expected:?}, got {actual:?}")]
     UnexpectedDType { expected: DType, actual: DType },
 
+    #[error("integer value {value} does not fit in {dtype:?}")]
+    IntegerOutOfRange { value: i64, dtype: DType },
+
     #[error("unsupported dtype {dtype:?} for {op}")]
     UnsupportedDType { dtype: DType, op: &'static str },
 

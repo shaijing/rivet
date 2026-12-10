@@ -1,6 +1,7 @@
 use crate::TextEncoding;
 use crate::errors::{TextResult, invalid};
-use rivet_core::{Device, Tensor};
+use crate::{PaddingDirection, PaddingParams, PaddingStrategy};
+use rivet_core::{DType, Device, Error, ExactOutput, Tensor, WithDType};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LabelMode {
@@ -24,30 +25,109 @@ pub struct TextBatch {
     pub lengths: Vec<usize>,
     pub source_indices: Vec<usize>,
 }
+/// Dtypes of the model fields. Existing batches default to i64 for every field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextBatchDTypes {
+    pub input_ids: DType,
+    pub attention_mask: DType,
+    pub token_type_ids: DType,
+    pub position_ids: DType,
+    pub labels: DType,
+}
+
+impl Default for TextBatchDTypes {
+    fn default() -> Self {
+        Self {
+            input_ids: DType::I64,
+            attention_mask: DType::I64,
+            token_type_ids: DType::I64,
+            position_ids: DType::I64,
+            labels: DType::I64,
+        }
+    }
+}
+
+impl TextBatchDTypes {
+    pub(crate) fn validate(self) -> TextResult<()> {
+        for (name, dtype) in [
+            ("input_ids", self.input_ids),
+            ("token_type_ids", self.token_type_ids),
+            ("position_ids", self.position_ids),
+            ("labels", self.labels),
+        ] {
+            if !matches!(dtype, DType::I32 | DType::I64) {
+                return Err(invalid(format!("{name} dtype must be int32 or int64")));
+            }
+        }
+        if !matches!(self.attention_mask, DType::U8 | DType::I32 | DType::I64) {
+            return Err(invalid(
+                "attention_mask dtype must be uint8, int32 or int64",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl TextBatch {
-    /// Collate rectangular encodings into CPU i64 tensors. Ragged input is an
-    /// error: callers must choose a padding policy rather than infer a pad id.
+    /// Collate rectangular encodings into CPU i64 tensors.
     pub fn collate(
         encodings: &[TextEncoding],
         labels: &[Option<i64>],
         source_indices: Vec<usize>,
         mode: LabelMode,
     ) -> TextResult<Self> {
+        Self::collate_with_options(
+            encodings,
+            labels,
+            source_indices,
+            mode,
+            None,
+            TextBatchDTypes::default(),
+        )
+    }
+
+    /// Write padding and model fields directly to their final aligned storage.
+    pub fn collate_with_options(
+        encodings: &[TextEncoding],
+        labels: &[Option<i64>],
+        source_indices: Vec<usize>,
+        mode: LabelMode,
+        padding: Option<&PaddingParams>,
+        dtypes: TextBatchDTypes,
+    ) -> TextResult<Self> {
+        dtypes.validate()?;
         let rows = encodings.len();
-        let width = encodings.first().map_or(0, TextEncoding::len);
         if labels.len() != rows || source_indices.len() != rows {
             return Err(invalid(
                 "encodings, labels and source indices must have equal row counts",
             ));
         }
-        rows.checked_mul(width)
-            .ok_or_else(|| invalid("text batch shape overflow"))?;
+        let width = match padding {
+            Some(padding) => {
+                let len = match padding.strategy {
+                    PaddingStrategy::BatchLongest => {
+                        encodings.iter().map(TextEncoding::len).max().unwrap_or(0)
+                    }
+                    PaddingStrategy::Fixed(len) => len,
+                };
+                crate::tokenizer::padded_length(len, padding.pad_to_multiple_of)?
+            }
+            None => encodings.first().map_or(0, TextEncoding::len),
+        };
         for encoding in encodings {
             encoding.validate()?;
-            if encoding.len() != width {
-                return Err(invalid(
-                    "ragged text batch; configure dynamic or fixed padding",
-                ));
+            match padding {
+                None if encoding.len() != width => {
+                    return Err(invalid(
+                        "ragged text batch; configure dynamic or fixed padding",
+                    ));
+                }
+                Some(_) if encoding.len() > width => {
+                    return Err(invalid(
+                        "fixed padding length is shorter than an encoding; configure truncation explicitly",
+                    ));
+                }
+                _ => {}
             }
         }
         let labeled_rows = labels.iter().filter(|label| label.is_some()).count();
@@ -61,73 +141,57 @@ impl TextBatch {
                 "causal LM collation requires unlabeled source samples",
             ));
         }
-        let shape = [rows, width];
-        let device = &Device::Cpu;
-        // Typed writers fill final aligned storage without flattened staging Vecs.
-        let input_ids = Tensor::from_exact_writer(shape, device, |out| {
-            for encoding in encodings {
-                for &id in &encoding.input_ids {
-                    out.write_next(i64::from(id))?;
-                }
-            }
-            Ok(())
+
+        let fields = PaddedRows {
+            encodings,
+            width,
+            left: padding.is_some_and(|padding| padding.direction == PaddingDirection::Left),
+        };
+        let pad_id = padding.map_or(0, |padding| i64::from(padding.pad_id));
+        let pad_type = padding.map_or(0, |padding| i64::from(padding.pad_type_id));
+        let input_ids = fields.write(dtypes.input_ids, pad_id, |e, i, _| {
+            i64::from(e.input_ids[i])
         })?;
-        let attention_mask = Tensor::from_exact_writer(shape, device, |out| {
-            for encoding in encodings {
-                for &mask in &encoding.attention_mask {
-                    out.write_next(i64::from(mask))?;
-                }
-            }
-            Ok(())
+        let attention_mask = fields.write(dtypes.attention_mask, 0, |e, i, _| {
+            i64::from(e.attention_mask[i])
         })?;
-        let token_type_ids = Tensor::from_exact_writer(shape, device, |out| {
-            for encoding in encodings {
-                for &id in &encoding.token_type_ids {
-                    out.write_next(i64::from(id))?;
-                }
-            }
-            Ok(())
+        let token_type_ids = fields.write(dtypes.token_type_ids, pad_type, |e, i, _| {
+            i64::from(e.token_type_ids[i])
         })?;
-        let position_ids = Tensor::from_exact_writer(shape, device, |out| {
-            for encoding in encodings {
-                let mut position = 0i64;
-                for &mask in &encoding.attention_mask {
-                    if mask == 0 {
-                        out.write_next(0i64)?;
-                    } else {
-                        out.write_next(position)?;
-                        position += 1;
-                    }
-                }
+        let position_ids = fields.write(dtypes.position_ids, 0, |e, i, position| {
+            if e.attention_mask[i] == 0 {
+                0
+            } else {
+                let value = *position;
+                *position += 1;
+                value
             }
-            Ok(())
         })?;
         let labels = match mode {
             LabelMode::None => None,
-            LabelMode::Sample => {
-                if labeled_rows == 0 {
-                    None
-                } else {
-                    Some(Tensor::from_exact_iter(
-                        labels.iter().map(|label| label.expect("validated labels")),
-                        [rows],
-                        device,
-                    )?)
-                }
-            }
+            LabelMode::Sample if labeled_rows == 0 => None,
+            LabelMode::Sample => Some(if dtypes.labels == DType::I64 {
+                Tensor::from_exact_iter(
+                    labels.iter().map(|label| label.expect("validated labels")),
+                    [rows],
+                    &Device::Cpu,
+                )?
+            } else {
+                Tensor::from_exact_try_iter(
+                    labels
+                        .iter()
+                        .map(|label| cast::<i32>(label.expect("validated labels"))),
+                    [rows],
+                    &Device::Cpu,
+                )?
+            }),
             LabelMode::CausalLm { ignore_index } => {
-                Some(Tensor::from_exact_writer(shape, device, |out| {
-                    for encoding in encodings {
-                        for (&id, &mask) in encoding.input_ids.iter().zip(&encoding.attention_mask)
-                        {
-                            out.write_next(if mask == 0 {
-                                ignore_index
-                            } else {
-                                i64::from(id)
-                            })?;
-                        }
+                Some(fields.write(dtypes.labels, ignore_index, |e, i, _| {
+                    if e.attention_mask[i] == 0 {
+                        ignore_index
+                    } else {
+                        i64::from(e.input_ids[i])
                     }
-                    Ok(())
                 })?)
             }
         };
@@ -144,4 +208,65 @@ impl TextBatch {
             source_indices,
         })
     }
+}
+
+struct PaddedRows<'a> {
+    encodings: &'a [TextEncoding],
+    width: usize,
+    left: bool,
+}
+
+impl PaddedRows<'_> {
+    fn write(
+        &self,
+        dtype: DType,
+        pad: i64,
+        value: impl Fn(&TextEncoding, usize, &mut i64) -> i64,
+    ) -> rivet_core::Result<Tensor> {
+        let shape = [self.encodings.len(), self.width];
+        match dtype {
+            DType::I64 => Tensor::from_exact_writer(shape, &Device::Cpu, |out| {
+                self.fill::<i64>(out, pad, &value)
+            }),
+            DType::I32 => Tensor::from_exact_writer(shape, &Device::Cpu, |out| {
+                self.fill::<i32>(out, pad, &value)
+            }),
+            DType::U8 => Tensor::from_exact_writer(shape, &Device::Cpu, |out| {
+                self.fill::<u8>(out, pad, &value)
+            }),
+            _ => Err(Error::UnsupportedDType {
+                dtype,
+                op: "text collation",
+            }),
+        }
+    }
+
+    fn fill<T: WithDType + TryFrom<i64>>(
+        &self,
+        out: &mut ExactOutput<T>,
+        pad: i64,
+        value: &impl Fn(&TextEncoding, usize, &mut i64) -> i64,
+    ) -> rivet_core::Result<()> {
+        for encoding in self.encodings {
+            let padding = self.width - encoding.len();
+            if self.left && padding != 0 {
+                out.extend_repeated(cast::<T>(pad)?, padding)?;
+            }
+            let mut position = 0;
+            for index in 0..encoding.len() {
+                out.write_next(cast::<T>(value(encoding, index, &mut position))?)?;
+            }
+            if !self.left && padding != 0 {
+                out.extend_repeated(cast::<T>(pad)?, padding)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn cast<T: WithDType + TryFrom<i64>>(value: i64) -> rivet_core::Result<T> {
+    T::try_from(value).map_err(|_| Error::IntegerOutOfRange {
+        value,
+        dtype: T::DTYPE,
+    })
 }

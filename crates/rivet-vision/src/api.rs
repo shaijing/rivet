@@ -3,7 +3,7 @@
 //! Collects data sources, configuration types, and pipeline and sample entry
 //! points used by bindings.
 
-pub use crate::batch::{BatchMixConfig, ImageBatchBuilder};
+pub use crate::batch::{BatchMixConfig, ImageBatchBuilder, PaddedImageBatch, pad_image_batch};
 pub use crate::cache::{
     CacheConfig, CacheLevel, CachePolicy, DEFAULT_DECODED_CHUNK_SIZE, DEFAULT_DECODED_SLAB_BYTES,
     DEFAULT_ENCODED_CHUNK_SIZE,

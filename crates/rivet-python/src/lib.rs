@@ -33,6 +33,7 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<volume::PyVolumeSample>()?;
     m.add_class::<spectrogram::PySpectrogramSample>()?;
     m.add_function(wrap_pyfunction!(structured::mix_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(structured::pad_image_batch, m)?)?;
     m.add_function(wrap_pyfunction!(structured::temporal_subsample, m)?)?;
     m.add_function(wrap_pyfunction!(loader::read_image_batch, m)?)?;
     m.add_function(wrap_pyfunction!(dataset::load_dataset, m)?)?;

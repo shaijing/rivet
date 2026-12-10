@@ -53,6 +53,54 @@ def test_local_text_pipeline(tmp_path):
     )
 
 
+def test_text_batch_dtypes_left_padding_and_dlpack(tmp_path):
+    source = tmp_path / "text.txt"
+    source.write_text("good\nhello world\n", encoding="utf-8")
+    dataset = rivet.text.TextDataset.from_files(source)
+    tokenizer = rivet.text.TextTokenizer.from_file(TOKENIZER)
+    pipeline = (
+        rivet.text.TextPipeline(dataset, tokenizer)
+        .padding(tokenizer.token_to_id("[PAD]"), side="left", pad_to_multiple_of=4)
+        .labels("causal_lm", ignore_index=-123)
+        .dtypes(input_ids="int32", attention_mask="uint8", labels="int32")
+        .batch(2)
+    )
+    batch = next(iter(pipeline))
+    assert batch["input_ids"].dtype == np.int32
+    assert batch["attention_mask"].dtype == np.uint8
+    assert batch["labels"].dtype == np.int32
+    assert batch["position_ids"].dtype == np.int64
+    assert batch["lengths"] == [3, 4]
+    np.testing.assert_array_equal(batch["attention_mask"], [[0, 1, 1, 1], [1, 1, 1, 1]])
+    np.testing.assert_array_equal(batch["position_ids"], [[0, 0, 1, 2], [0, 1, 2, 3]])
+    assert batch["labels"][0, 0] == -123
+    loader = pipeline.compile()
+    dlpack = loader.next_dlpack()
+    a = np.from_dlpack(dlpack["input_ids"])
+    b = np.from_dlpack(dlpack["input_ids"])
+    assert a.ctypes.data == b.ctypes.data
+    np.testing.assert_array_equal(a, batch["input_ids"])
+    assert dlpack["source_indices"] == [0, 1]
+    with pytest.raises(StopIteration):
+        loader.next_dlpack()
+
+    torch = pytest.importorskip("torch")
+    torch_batch = pipeline.compile().next_torch()
+    assert torch_batch["input_ids"].dtype == torch.int32
+    assert torch_batch["attention_mask"].dtype == torch.uint8
+    assert torch_batch["labels"].tolist() == batch["labels"].tolist()
+
+
+def test_text_labels_int32_reject_overflow(tmp_path):
+    source = tmp_path / "text.jsonl"
+    source.write_text('{"text":"hello","label":2147483648}\n', encoding="utf-8")
+    dataset = rivet.text.TextDataset.from_records(source, label_column="label")
+    tokenizer = rivet.text.TextTokenizer.from_file(TOKENIZER)
+    pipeline = rivet.text.TextPipeline(dataset, tokenizer).dtypes(labels="int32")
+    with pytest.raises(ValueError, match="does not fit"):
+        next(iter(pipeline))
+
+
 @pytest.mark.parametrize("ipc_writer", [pa.ipc.new_file, pa.ipc.new_stream])
 def test_structured_and_arrow_sources(tmp_path, ipc_writer):
     text = rivet.text

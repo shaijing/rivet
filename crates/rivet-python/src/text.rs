@@ -1,12 +1,15 @@
+use crate::dlpack::PyDLPackTensor;
 use crate::numpy::tensor_to_numpy;
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use rivet_core::{DType, Tensor};
 use rivet_data::dataset::Dataset;
 use rivet_text::{
     ArrowTextDataset, EncodeOptions, LabelMode, PaddingDirection, PaddingParams, PaddingStrategy,
-    TextColumns, TextDataLoader, TextEncodingErrors, TextError, TextFileDataset, TextFileOptions,
-    TextPipeline, TextRecordsDataset, TextRecordsOptions, TextSample, TextSampleBy, TextTokenizer,
+    TextBatch, TextBatchDTypes, TextColumns, TextDataLoader, TextEncodingErrors, TextError,
+    TextFileDataset, TextFileOptions, TextPipeline, TextRecordsDataset, TextRecordsOptions,
+    TextSample, TextSampleBy, TextTokenizer,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -361,6 +364,27 @@ impl PyTextPipeline {
         })
     }
 
+    /// Choose the integer dtype of each model field.
+    #[pyo3(signature = (*, input_ids="int64", attention_mask="int64", token_type_ids="int64", position_ids="int64", labels="int64"))]
+    fn dtypes(
+        &self,
+        input_ids: &str,
+        attention_mask: &str,
+        token_type_ids: &str,
+        position_ids: &str,
+        labels: &str,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            inner: self.inner.clone().dtypes(TextBatchDTypes {
+                input_ids: parse_text_dtype(input_ids, false)?,
+                attention_mask: parse_text_dtype(attention_mask, true)?,
+                token_type_ids: parse_text_dtype(token_type_ids, false)?,
+                position_ids: parse_text_dtype(position_ids, false)?,
+                labels: parse_text_dtype(labels, false)?,
+            }),
+        })
+    }
+
     fn compile(&self, py: Python<'_>) -> PyResult<PyTextDataLoader> {
         let inner = py
             .detach(|| self.inner.clone().compile())
@@ -385,23 +409,62 @@ impl PyTextDataLoader {
     }
 
     fn __next__<'py>(&mut self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
-        let Some(batch) = py.detach(|| self.inner.next_batch()).map_err(to_py_err)? else {
-            return Ok(None);
-        };
-        let fields = PyDict::new(py);
-        fields.set_item("input_ids", tensor_to_numpy(py, batch.input_ids)?)?;
-        fields.set_item("attention_mask", tensor_to_numpy(py, batch.attention_mask)?)?;
-        fields.set_item("token_type_ids", tensor_to_numpy(py, batch.token_type_ids)?)?;
-        fields.set_item("position_ids", tensor_to_numpy(py, batch.position_ids)?)?;
-        fields.set_item(
-            "labels",
-            batch
-                .labels
-                .map(|labels| tensor_to_numpy(py, labels))
-                .transpose()?,
-        )?;
-        fields.set_item("lengths", batch.lengths)?;
-        fields.set_item("source_indices", batch.source_indices)?;
-        Ok(Some(fields))
+        py.detach(|| self.inner.next_batch())
+            .map_err(to_py_err)?
+            .map(|batch| export_text_batch(py, batch, |field| tensor_to_numpy(py, field)))
+            .transpose()
     }
+
+    /// Return a batch of shared DLPack producers.
+    fn next_dlpack<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        export_text_batch(py, self.next_required(py)?, |field| {
+            Ok(Py::new(py, PyDLPackTensor::new(field))?.into_any())
+        })
+    }
+
+    /// Return CPU Torch tensors backed by the batch's Rust storage.
+    fn next_torch<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let from_dlpack = py.import("torch.utils.dlpack")?.getattr("from_dlpack")?;
+        export_text_batch(py, self.next_required(py)?, |field| {
+            let producer = Py::new(py, PyDLPackTensor::new(field))?;
+            Ok(from_dlpack.call1((producer,))?.unbind())
+        })
+    }
+}
+
+impl PyTextDataLoader {
+    fn next_required(&mut self, py: Python<'_>) -> PyResult<TextBatch> {
+        py.detach(|| self.inner.next_batch())
+            .map_err(to_py_err)?
+            .ok_or_else(|| pyo3::exceptions::PyStopIteration::new_err(()))
+    }
+}
+
+fn parse_text_dtype(name: &str, mask: bool) -> PyResult<DType> {
+    match name {
+        "int64" => Ok(DType::I64),
+        "int32" => Ok(DType::I32),
+        "uint8" if mask => Ok(DType::U8),
+        _ => Err(PyValueError::new_err(if mask {
+            "attention_mask dtype must be uint8, int32 or int64"
+        } else {
+            "text field dtype must be int32 or int64"
+        })),
+    }
+}
+
+fn export_text_batch<'py>(
+    py: Python<'py>,
+    batch: TextBatch,
+    export: impl Fn(Tensor) -> PyResult<Py<PyAny>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let fields = PyDict::new(py);
+    fields.set_item("input_ids", export(batch.input_ids)?)?;
+    fields.set_item("attention_mask", export(batch.attention_mask)?)?;
+    fields.set_item("token_type_ids", export(batch.token_type_ids)?)?;
+    fields.set_item("position_ids", export(batch.position_ids)?)?;
+    fields.set_item("labels", batch.labels.map(export).transpose()?)?;
+    fields.set_item("lengths", batch.lengths)?;
+    fields.set_item("source_indices", batch.source_indices)?;
+    Ok(fields)
 }

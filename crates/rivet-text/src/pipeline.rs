@@ -1,7 +1,7 @@
 use crate::errors::invalid;
 use crate::{
-    EncodeOptions, LabelMode, Override, PaddingParams, TextBatch, TextError, TextNoise,
-    TextPropertyInference, TextResult, TextSample, TextTokenizer, TruncationParams,
+    EncodeOptions, LabelMode, Override, PaddingParams, TextBatch, TextBatchDTypes, TextError,
+    TextNoise, TextPropertyInference, TextResult, TextSample, TextTokenizer, TruncationParams,
 };
 use rivet_data::dataset::Dataset;
 use rivet_data::dataset::memory::MemoryDataset;
@@ -25,6 +25,7 @@ pub struct TextPipeline {
     pub(crate) shuffle_seed: Option<u64>,
     pub(crate) epoch: u64,
     pub(crate) label_mode: LabelMode,
+    pub(crate) dtypes: TextBatchDTypes,
     pub(crate) noise: Option<(TextNoise, u64)>,
 }
 impl TextPipeline {
@@ -40,6 +41,7 @@ impl TextPipeline {
             shuffle_seed: None,
             epoch: 0,
             label_mode: LabelMode::Sample,
+            dtypes: TextBatchDTypes::default(),
             noise: None,
         }
     }
@@ -99,6 +101,10 @@ impl TextPipeline {
         self.label_mode = mode;
         self
     }
+    pub fn dtypes(mut self, dtypes: TextBatchDTypes) -> Self {
+        self.dtypes = dtypes;
+        self
+    }
     /// Set a raw-text perturbation, applied to the primary text before tokenization.
     /// The seed, epoch, source index and operation identify each sample's stream.
     pub fn noise(mut self, noise: TextNoise, seed: u64) -> Self {
@@ -110,6 +116,7 @@ impl TextPipeline {
             return Err(invalid("batch size must be positive"));
         }
         self.tokenizer.validate_options(&self.options)?;
+        self.dtypes.validate()?;
         let plan = self.to_logical_plan()?;
         plan.infer_properties(&TextPropertyInference)
             .map_err(|e| TextError::Plan(e.to_string()))?;
@@ -148,6 +155,7 @@ impl TextPipeline {
             batch_size: self.batch_size,
             drop_last: self.drop_last,
             label_mode: self.label_mode,
+            dtypes: self.dtypes,
             noise: self.noise.map(|(noise, seed)| {
                 (
                     noise,
@@ -168,6 +176,7 @@ pub struct TextDataLoader {
     batch_size: usize,
     drop_last: bool,
     label_mode: LabelMode,
+    dtypes: TextBatchDTypes,
     noise: Option<(TextNoise, RandomContext, OpKey)>,
     finished: bool,
 }
@@ -201,12 +210,22 @@ impl TextDataLoader {
                     sample.text = noise.apply(&sample.text, &mut rng)?;
                 }
             }
-            let encodings = self.tokenizer.encode_batch(&samples, &self.options)?;
+            let padding = self.tokenizer.padding(&self.options);
+            let encodings = self
+                .tokenizer
+                .encode_batch_unpadded(&samples, &self.options)?;
             let labels = samples
                 .iter()
                 .map(|sample| sample.label)
                 .collect::<Vec<_>>();
-            TextBatch::collate(&encodings, &labels, indices.clone(), self.label_mode)
+            TextBatch::collate_with_options(
+                &encodings,
+                &labels,
+                indices.clone(),
+                self.label_mode,
+                padding,
+                self.dtypes,
+            )
         })();
         match result {
             Ok(batch) => Ok(Some(batch)),

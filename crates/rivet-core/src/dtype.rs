@@ -133,6 +133,15 @@ impl<T> ExactOutput<T> {
         self.builder.extend_exact(values)
     }
 
+    /// Fill the next `count` slots with the same value.
+    #[inline]
+    pub fn extend_repeated(&mut self, value: T, count: usize) -> Result<()>
+    where
+        T: Copy,
+    {
+        self.builder.extend_repeated(value, count)
+    }
+
     /// Append RGB pixels as three consecutive planes in the final allocation.
     #[inline]
     pub fn extend_planar_rgb(&mut self, pixels: impl ExactSizeIterator<Item = [T; 3]>) -> Result<()>

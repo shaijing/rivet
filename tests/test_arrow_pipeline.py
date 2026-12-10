@@ -30,6 +30,28 @@ def test_decode_batch(arrow_file: Path) -> None:
     assert batch["layout"] == "NHWC"
 
 
+@pytest.mark.parametrize("layout", ["HWC", "CHW"])
+def test_pad_image_batch_returns_valid_pixels(layout) -> None:
+    a = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)[:, ::-1, :]
+    b = np.full((3, 1, 3), 4, dtype=np.uint8)
+    inputs = [a, b] if layout == "HWC" else [x.transpose(2, 0, 1) for x in (a, b)]
+    batch = rivet.vision.pad_image_batch(
+        inputs, [7, 9], layout=layout, pad_to_multiple_of=4, fill=99
+    )
+    expected = np.full((2, 4, 4, 3), 99, dtype=np.uint8)
+    expected[0, :2, :3] = a
+    expected[1, :3, :1] = b
+    mask = np.zeros((2, 4, 4), dtype=np.uint8)
+    mask[0, :2, :3] = 1
+    mask[1, :3, :1] = 1
+    if layout == "CHW":
+        expected = expected.transpose(0, 3, 1, 2)
+    np.testing.assert_array_equal(batch["images"], expected)
+    np.testing.assert_array_equal(batch["valid_mask"], mask)
+    assert batch["labels"].tolist() == [7, 9]
+    assert batch["layout"] == {"HWC": "NHWC", "CHW": "NCHW"}[layout]
+
+
 def test_resize(arrow_file: Path) -> None:
     batch = next(scan(arrow_file).decode_image().resize(24, 20).batch(2).execute())
 

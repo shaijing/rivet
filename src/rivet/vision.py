@@ -27,7 +27,7 @@ from ._io import (
 )
 from ._loader import DataLoader
 from ._pipeline import Pipeline
-from ._rivet import load_dataset
+from ._rivet import load_dataset, pad_image_batch
 from ._structured import (
     AnnotatedSample,
     CutMix,
@@ -65,6 +65,7 @@ __all__ = [
     "hf_arrow_files",
     "list_datasets",
     "load_dataset",
+    "pad_image_batch",
     "load_hf_arrow_files",
     "load_hf_image_batch",
     "read_hf_image_batch",

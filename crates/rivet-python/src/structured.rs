@@ -4,7 +4,7 @@ use crate::numpy::tensor_to_numpy;
 use crate::pipeline::PyTransform;
 use numpy::{PyArrayDyn, PyArrayMethods};
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
-use rivet_core::{Device, Tensor};
+use rivet_core::{DType, Device, Tensor};
 use rivet_vision::api::{
     AtLeastOneBBoxRandomCropConfig, BBoxSafeRandomCropConfig, BBoxSubsetSafeRandomCropConfig,
     BatchMixConfig, BoxFormat, ImageAxisOrder, ImageBatch, RandomIoUCropConfig, StructuredBatch,
@@ -38,6 +38,69 @@ fn axis(layout: &str) -> PyResult<ImageAxisOrder> {
         _ => Err(PyValueError::new_err("layout must be HWC or CHW")),
     }
 }
+
+/// Collate decoded images of different sizes and return an NHW validity mask.
+#[pyfunction]
+#[pyo3(signature = (images, labels, *, layout="HWC", pad_to_multiple_of=1, fill=None))]
+pub(crate) fn pad_image_batch(
+    py: Python<'_>,
+    images: Vec<Bound<'_, PyAny>>,
+    labels: Vec<i64>,
+    layout: &str,
+    pad_to_multiple_of: usize,
+    fill: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Py<PyDict>> {
+    if images.len() != labels.len() {
+        return Err(PyValueError::new_err(
+            "images and labels must have equal lengths",
+        ));
+    }
+    let layout = axis(layout)?;
+    let samples = images
+        .iter()
+        .zip(labels)
+        .map(|(image, label)| {
+            Ok(rivet_vision::DecodedSample {
+                image: tensor_from_numpy(image)?,
+                label,
+            })
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let dtype = samples
+        .first()
+        .ok_or_else(|| PyValueError::new_err("expected at least one image"))?
+        .image
+        .dtype();
+    macro_rules! pad {
+        ($ty:ty) => {{
+            let value = fill
+                .map(|fill| fill.extract::<$ty>())
+                .transpose()?
+                .unwrap_or_default();
+            py.detach(move || {
+                rivet_vision::pad_image_batch(&samples, layout, pad_to_multiple_of, value)
+            })
+            .map_err(to_py_err)?
+        }};
+    }
+    let padded = match dtype {
+        DType::U8 => pad!(u8),
+        DType::F32 => pad!(f32),
+        DType::F64 => pad!(f64),
+        DType::I64 => pad!(i64),
+        _ => {
+            return Err(PyValueError::new_err(
+                "unsupported image dtype for padded batching",
+            ));
+        }
+    };
+    let result = crate::loader::image_batch_to_py(py, padded.batch)?;
+    result
+        .bind(py)
+        .set_item("valid_mask", tensor_to_numpy(py, padded.valid_mask)?)?;
+    Ok(result)
+}
+
 fn export(py: Python<'_>, tensor: Tensor, dlpack: bool) -> PyResult<Py<PyAny>> {
     if dlpack {
         Ok(Py::new(py, PyDLPackTensor::new(tensor))?.into_any())

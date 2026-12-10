@@ -181,6 +181,25 @@ impl<T> AlignedBufferBuilder<T> {
     }
 
     #[inline]
+    pub(crate) fn extend_repeated(&mut self, value: T, count: usize) -> Result<()>
+    where
+        T: Copy,
+    {
+        let end = self
+            .initialized
+            .checked_add(count)
+            .filter(|end| *end <= self.len)
+            .ok_or(Error::StorageOutOfBounds)?;
+        // SAFETY: this range is the checked, uninitialized tail of the buffer.
+        let slots = unsafe {
+            std::slice::from_raw_parts_mut(self.ptr.as_ptr().add(self.initialized), count)
+        };
+        slots.fill(MaybeUninit::new(value));
+        self.initialized = end;
+        Ok(())
+    }
+
+    #[inline]
     pub(crate) fn extend_exact(
         &mut self,
         mut values: impl ExactSizeIterator<Item = T>,

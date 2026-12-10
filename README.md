@@ -859,6 +859,16 @@ with `BufferError` instead of silently copying. Rivet currently exports CPU
 tensors only; unsupported dtype/device conversions fail explicitly instead of
 silently copying.
 
+Use `rivet.vision.pad_image_batch(images, labels, pad_to_multiple_of=8)` to
+collate decoded images of different sizes. It pads the bottom and right
+and returns an NHW `valid_mask` with 1 for original pixels. Pass
+`layout="CHW"` for channel-first inputs.
+
+Text loaders expose the same `next_dlpack()` and `next_torch()` methods.
+Use `pipeline.dtypes(input_ids="int32", attention_mask="uint8")` to choose
+compact model inputs. Model fields default to int64, and integer values
+that do not fit the requested dtype raise an error.
+
 `rivet` keeps the same names as a compatibility root during the migration;
 new image code should use `rivet.vision`. No placeholder namespace is added
 for modalities that do not yet have a public implementation.

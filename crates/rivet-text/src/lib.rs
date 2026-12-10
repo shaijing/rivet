@@ -11,7 +11,7 @@ mod sample;
 mod text_file;
 mod tokenizer;
 
-pub use batch::{LabelMode, TextBatch};
+pub use batch::{LabelMode, TextBatch, TextBatchDTypes};
 pub use errors::{TextError, TextResult};
 pub use noise::{TextNoise, TextNoiseKind};
 pub use records::{TextRecordsDataset, TextRecordsOptions};

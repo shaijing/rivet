@@ -4,11 +4,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod access;
+pub use access::CpuTensorView;
 mod construction;
 mod convert;
 mod index;
 mod linalg;
 mod ops;
+mod padding;
 mod view;
 
 pub use construction::RangeElement;

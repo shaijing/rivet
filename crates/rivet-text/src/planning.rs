@@ -2,7 +2,8 @@
 //! or dataset buffers. The initial compiler validates this fixed CPU chain.
 use crate::errors::{TextError, TextResult};
 use crate::{
-    EncodeOptions, LabelMode, Override, PaddingParams, PaddingStrategy, TextNoise, TextPipeline,
+    EncodeOptions, LabelMode, Override, PaddingParams, PaddingStrategy, TextBatchDTypes, TextNoise,
+    TextPipeline,
 };
 use rivet_plan::{
     Contiguity, DataType, DomainId, LogicalNode, LogicalPlan, Mutability, NodeKind,
@@ -34,6 +35,7 @@ pub enum TextPlanOp {
         drop_last: bool,
         padding: Option<PaddingParams>,
         labels: LabelMode,
+        dtypes: TextBatchDTypes,
     },
     Sink,
 }
@@ -123,6 +125,7 @@ impl PropertyInference for TextPropertyInference {
                 batch_size,
                 drop_last,
                 padding,
+                dtypes,
                 ..
             } => {
                 if input.granularity != Some(ValueGranularity::Sample)
@@ -134,7 +137,12 @@ impl PropertyInference for TextPropertyInference {
                     return Err("Collate requires token encodings and a positive batch size".into());
                 }
                 output.representation = Some(Representation::Tensor);
-                output.dtype = Some(DataType::I64);
+                dtypes.validate().map_err(|error| error.to_string())?;
+                output.dtype = Some(if dtypes.input_ids == rivet_core::DType::I32 {
+                    DataType::I32
+                } else {
+                    DataType::I64
+                });
                 let padded_length = match padding
                     .as_ref()
                     .map(|p| (&p.strategy, p.pad_to_multiple_of))
@@ -220,6 +228,7 @@ impl TextPipeline {
                 drop_last: self.drop_last,
                 padding,
                 labels: self.label_mode,
+                dtypes: self.dtypes,
             })),
         ));
         let sink = plan.add_node(LogicalNode::new(

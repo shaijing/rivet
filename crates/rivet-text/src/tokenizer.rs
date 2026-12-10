@@ -110,6 +110,32 @@ impl TextTokenizer {
         samples: &[TextSample],
         options: &EncodeOptions,
     ) -> TextResult<Vec<TextEncoding>> {
+        let mut result = self.encode_batch_unpadded(samples, options)?;
+        if let Some(padding) = self.padding(options) {
+            let length = match padding.strategy {
+                PaddingStrategy::Fixed(length) => length,
+                PaddingStrategy::BatchLongest => {
+                    result.iter().map(TextEncoding::len).max().unwrap_or(0)
+                }
+            };
+            let target = padded_length(length, padding.pad_to_multiple_of)?;
+            for encoding in &mut result {
+                encoding.pad(
+                    target,
+                    padding.pad_id,
+                    padding.pad_type_id as u8,
+                    padding.direction == PaddingDirection::Left,
+                )?;
+            }
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn encode_batch_unpadded(
+        &self,
+        samples: &[TextSample],
+        options: &EncodeOptions,
+    ) -> TextResult<Vec<TextEncoding>> {
         self.validate_options(options)?;
         for sample in samples {
             if let Some(truncation) = self.truncation(options) {
@@ -146,7 +172,7 @@ impl TextTokenizer {
             .encode(Inputs::Batch(inputs), &unpadded)
             .wait()
             .map_err(|e| tokenizer_error("encode", e))?;
-        let mut result = encodings
+        let result = encodings
             .into_iter()
             .map(|encoding| {
                 let len = encoding.len();
@@ -161,23 +187,6 @@ impl TextTokenizer {
                 }
             })
             .collect::<Vec<_>>();
-        if let Some(padding) = self.padding(options) {
-            let length = match padding.strategy {
-                PaddingStrategy::Fixed(length) => length,
-                PaddingStrategy::BatchLongest => {
-                    result.iter().map(TextEncoding::len).max().unwrap_or(0)
-                }
-            };
-            let target = padded_length(length, padding.pad_to_multiple_of)?;
-            for encoding in &mut result {
-                encoding.pad(
-                    target,
-                    padding.pad_id,
-                    padding.pad_type_id as u8,
-                    padding.direction == PaddingDirection::Left,
-                )?;
-            }
-        }
         Ok(result)
     }
 }

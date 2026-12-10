@@ -79,11 +79,6 @@ enum DlpackAbi {
     Versioned,
 }
 
-struct DlpackStorageView {
-    base_ptr: *const u8,
-    byte_offset: u64,
-}
-
 struct DlpackLayout {
     ndim: i32,
     shape: Vec<i64>,
@@ -123,68 +118,30 @@ unsafe extern "C" fn capsule_destructor(capsule: *mut ffi::PyObject) {
     }
 }
 
-fn cpu_storage_view(tensor: &Tensor) -> rivet_core::Result<DlpackStorageView> {
-    let itemsize = tensor.dtype().size_in_bytes();
-    let base_ptr = tensor.storage_base_ptr();
-    let storage_len = tensor.storage_len();
-    tensor.with_cpu_storage(|_, layout| {
-        if layout.checked_elem_count()? == 0 {
-            // Empty views do not dereference their data pointer. In
-            // particular, their start offset may legally be one-past-end.
-            return Ok(DlpackStorageView {
-                base_ptr,
-                byte_offset: 0,
-            });
-        }
-
-        let Some((start_offset, max_offset)) = layout.storage_bounds() else {
-            return Err(rivet_core::Error::StorageOutOfBounds);
-        };
-        if max_offset >= storage_len {
-            return Err(rivet_core::Error::StorageOutOfBounds);
-        }
-        let storage_bytes = storage_len
-            .checked_mul(itemsize)
-            .ok_or(rivet_core::Error::StorageOutOfBounds)?;
-        let byte_offset = start_offset
-            .checked_mul(itemsize)
-            .ok_or(rivet_core::Error::StorageOutOfBounds)?;
-        let end_offset = max_offset
-            .checked_add(1)
-            .and_then(|offset| offset.checked_mul(itemsize))
-            .ok_or(rivet_core::Error::StorageOutOfBounds)?;
-        if end_offset > storage_bytes || byte_offset >= storage_bytes {
-            return Err(rivet_core::Error::StorageOutOfBounds);
-        }
-        Ok(DlpackStorageView {
-            base_ptr,
-            byte_offset: u64::try_from(byte_offset)
-                .map_err(|_| rivet_core::Error::StorageOutOfBounds)?,
-        })
-    })
-}
-
 fn dlpack_layout(tensor: &Tensor) -> PyResult<DlpackLayout> {
-    let shape: Vec<i64> = tensor
-        .dims()
+    let view = tensor
+        .cpu_view()
+        .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
+    let shape: Vec<i64> = view
+        .dims
         .iter()
-        .map(|value| i64::try_from(*value))
+        .map(|&value| i64::try_from(value))
         .collect::<Result<_, _>>()
         .map_err(|_| pyo3::exceptions::PyValueError::new_err("shape exceeds DLPack range"))?;
-    let strides: Vec<i64> = tensor
-        .stride()
+    let strides: Vec<i64> = view
+        .strides
         .iter()
-        .map(|value| i64::try_from(*value))
+        .map(|&value| i64::try_from(value))
         .collect::<Result<_, _>>()
         .map_err(|_| pyo3::exceptions::PyValueError::new_err("stride exceeds DLPack range"))?;
     let ndim = i32::try_from(shape.len())
         .map_err(|_| pyo3::exceptions::PyValueError::new_err("rank exceeds DLPack range"))?;
-    let storage = cpu_storage_view(tensor)
-        .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
-    let (data, byte_offset) = if tensor.elem_count() == 0 {
+    let (data, byte_offset) = if view.elements == 0 {
         (std::ptr::null_mut(), 0)
     } else {
-        (storage.base_ptr.cast_mut().cast(), storage.byte_offset)
+        let offset = u64::try_from(view.byte_offset)
+            .map_err(|_| pyo3::exceptions::PyValueError::new_err("offset exceeds DLPack range"))?;
+        (view.base.cast_mut().cast(), offset)
     };
     Ok(DlpackLayout {
         ndim,

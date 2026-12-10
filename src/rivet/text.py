@@ -21,9 +21,12 @@ Example::
         input_ids = batch["input_ids"]
         labels = batch["labels"]
 
-Batch dictionaries contain read-only NumPy int64 arrays for model inputs
-and labels, plus lists for lengths and source indices. Unlabeled batches
-have a None value for labels.
+Batch dictionaries contain read-only NumPy arrays for model inputs and
+labels, plus lists for lengths and source indices. The default dtype is
+int64. Use ``pipeline.dtypes(input_ids="int32", attention_mask="uint8")``
+to choose more compact fields. Unlabeled batches have a None value for
+labels. Call ``pipeline.compile().next_dlpack()`` or ``next_torch()`` on
+the loader for a shared CPU tensor handoff.
 """
 
 from ._rivet import TextDataLoader, TextDataset, TextPipeline, TextTokenizer

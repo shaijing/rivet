@@ -4,7 +4,50 @@ use crate::storage::Storage;
 use crate::{DType, Error, Layout, Result, WithDType};
 use std::sync::Arc;
 
+/// Validated, read-only CPU tensor metadata. The pointer is valid only while
+/// the source tensor's storage stays alive.
+#[derive(Debug, Clone, Copy)]
+pub struct CpuTensorView<'a> {
+    pub base: *const u8,
+    pub byte_offset: usize,
+    pub dims: &'a [usize],
+    /// Strides in elements.
+    pub strides: &'a [usize],
+    pub dtype: DType,
+    pub elements: usize,
+}
+
 impl Tensor {
+    pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
+        let layout = self.layout();
+        let elements = layout.checked_elem_count()?;
+        let byte_offset = if elements == 0 {
+            0
+        } else {
+            let (first, last) = layout.storage_bounds().ok_or(Error::StorageOutOfBounds)?;
+            let item_size = self.dtype().size_in_bytes();
+            if last >= self.storage_len()
+                || last
+                    .checked_add(1)
+                    .and_then(|end| end.checked_mul(item_size))
+                    .is_none()
+            {
+                return Err(Error::StorageOutOfBounds);
+            }
+            first
+                .checked_mul(item_size)
+                .ok_or(Error::StorageOutOfBounds)?
+        };
+        Ok(CpuTensorView {
+            base: self.storage_base_ptr(),
+            byte_offset,
+            dims: layout.dims(),
+            strides: layout.stride(),
+            dtype: self.dtype(),
+            elements,
+        })
+    }
+
     /// Returns whether no other `Tensor` handle points at this logical tensor
     /// node.
     pub fn is_handle_unique(&self) -> bool {

@@ -24,7 +24,7 @@ pub mod sampler {
     pub use rivet_data::sampler::{IndexSampler, SamplerPlan};
 }
 
-pub use batch::ImageBatchBuilder;
+pub use batch::{ImageBatchBuilder, PaddedImageBatch, pad_image_batch};
 pub use cache::{
     DecodedImageMemoryDataset, DenseImageMemoryDataset, PackedImageMemoryDataset,
     VariableImageMemoryDataset,
