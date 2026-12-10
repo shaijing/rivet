@@ -3,7 +3,7 @@ use pyo3::{
     prelude::*,
     types::{PyDict, PyTuple},
 };
-use rivet_core::{DType, Device, Tensor};
+use rivet_core::{DType, Device, Tensor, TensorAllocator};
 
 use crate::{
     dlpack::PyDLPackTensor,
@@ -14,6 +14,12 @@ use crate::{
 #[pyclass(name = "Tensor", module = "rivet", frozen)]
 pub(crate) struct PyTensor {
     pub(crate) inner: Tensor,
+}
+
+/// Return the allocator selected for Rivet-owned tensor storage.
+#[pyfunction]
+pub(crate) fn tensor_allocator() -> &'static str {
+    TensorAllocator.name()
 }
 
 impl From<Tensor> for PyTensor {
