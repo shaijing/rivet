@@ -244,7 +244,7 @@ pub(crate) fn load_dataset<'py>(
         None
     };
     let memory_limit_bytes = match (storage, memory_limit_bytes) {
-        ("memory", limit) => Some(limit.unwrap_or(256 * 1024 * 1024)),
+        ("memory", limit) => Some(limit.unwrap_or(LoadDatasetOptions::DEFAULT_MEMORY_LIMIT_BYTES)),
         ("disk", None) => None,
         ("disk", Some(_)) => {
             return Err(pyo3::exceptions::PyValueError::new_err(

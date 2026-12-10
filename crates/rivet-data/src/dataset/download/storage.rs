@@ -26,7 +26,33 @@ pub(super) enum DirectorySource {
         prefix: String,
         endpoint: Option<String>,
         region: String,
+        dotenv: BTreeMap<String, String>,
     },
+}
+
+fn s3_dotenv() -> DataResult<BTreeMap<String, String>> {
+    // Parse without modifying the process environment, which Rust and Python
+    // callers may already be reading from other threads.
+    let entries = match dotenvy::dotenv_iter() {
+        Ok(entries) => entries,
+        Err(error) if error.not_found() => return Ok(BTreeMap::new()),
+        Err(_) => return Err(invalid_argument("could not open .env for S3 configuration")),
+    };
+    let mut values = BTreeMap::new();
+    for entry in entries {
+        let (key, value) =
+            entry.map_err(|_| invalid_argument("could not parse .env for S3 configuration"))?;
+        if key.starts_with("AWS_") {
+            values.entry(key).or_insert(value);
+        }
+    }
+    Ok(values)
+}
+
+fn s3_setting(keys: &[&str], dotenv: &BTreeMap<String, String>) -> Option<String> {
+    keys.iter()
+        .find_map(|key| std::env::var(key).ok())
+        .or_else(|| keys.iter().find_map(|key| dotenv.get(*key).cloned()))
 }
 
 impl DirectorySource {
@@ -63,14 +89,16 @@ impl DirectorySource {
         if !prefix.is_empty() {
             object_path(&prefix)?;
         }
-        let endpoint = [
-            "AWS_ENDPOINT_URL_S3",
-            "AWS_ENDPOINT_URL",
-            "AWS_ENDPOINT",
-            "AWS_S3_ENDPOINT",
-        ]
-        .into_iter()
-        .find_map(|key| std::env::var(key).ok())
+        let dotenv = s3_dotenv()?;
+        let endpoint = s3_setting(
+            &[
+                "AWS_ENDPOINT_URL_S3",
+                "AWS_ENDPOINT_URL",
+                "AWS_ENDPOINT",
+                "AWS_S3_ENDPOINT",
+            ],
+            &dotenv,
+        )
         .map(|value| value.trim_end_matches('/').to_owned());
         if let Some(endpoint) = &endpoint {
             let url =
@@ -85,14 +113,14 @@ impl DirectorySource {
                 return Err(invalid_argument("invalid S3 endpoint URL"));
             }
         }
-        let region = std::env::var("AWS_REGION")
-            .or_else(|_| std::env::var("AWS_DEFAULT_REGION"))
-            .unwrap_or_else(|_| "us-east-1".to_owned());
+        let region = s3_setting(&["AWS_REGION", "AWS_DEFAULT_REGION"], &dotenv)
+            .unwrap_or_else(|| "us-east-1".to_owned());
         Ok(Self::S3 {
             bucket: bucket.to_owned(),
             prefix: prefix.into_owned(),
             endpoint,
             region,
+            dotenv,
         })
     }
 
@@ -128,6 +156,7 @@ impl DirectorySource {
                 prefix,
                 endpoint,
                 region,
+                ..
             } => cache_key(&json!(["s3", endpoint, region, bucket, prefix])),
         }
     }
@@ -138,6 +167,7 @@ impl DirectorySource {
             prefix,
             endpoint,
             region,
+            dotenv,
         } = self
         else {
             return Err(invalid_argument("expected an S3 dataset URI"));
@@ -149,6 +179,26 @@ impl DirectorySource {
             .default_region("us-east-1");
         if let Some(endpoint) = endpoint {
             builder = builder.endpoint(endpoint);
+        }
+        let credential_keys = [
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+        ];
+        if credential_keys
+            .iter()
+            .all(|key| std::env::var_os(key).is_none())
+            && let (Some(access_key), Some(secret_key)) = (
+                dotenv.get(credential_keys[0]),
+                dotenv.get(credential_keys[1]),
+            )
+        {
+            builder = builder
+                .access_key_id(access_key)
+                .secret_access_key(secret_key);
+            if let Some(token) = dotenv.get(credential_keys[2]) {
+                builder = builder.session_token(token);
+            }
         }
         blocking_operator(builder)
     }

@@ -62,7 +62,7 @@ train = rivet.load_dataset(
 )
 ```
 
-The default byte budget is 256 MiB. It accounts for input bytes and retained
+The default byte budget is 1 GiB. It accounts for input bytes and retained
 Arrow batches. Decoders can temporarily allocate memory before batch sizes
 are checked. Hugging Face uses HTTP in this mode to avoid Xet's disk cache.
 Omit `storage` to use the disk cache and offline loading.
@@ -82,7 +82,11 @@ server URL, for example `http://localhost:9000`. OpenDAL uses path-style request
 and the AWS credential chain, including `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` when applicable. Set
 `AWS_REGION` or `AWS_DEFAULT_REGION` if the bucket uses a region other than
-`us-east-1`. Keep the endpoint and region settings for offline cache lookups.
+`us-east-1`. Rivet also reads these S3 settings from the nearest `.env` in the
+current working directory or its parents. Exported settings take precedence,
+and Rivet uses a credential pair from `.env` only when no S3 credential
+variables are exported. Keep the endpoint and region settings for offline
+cache lookups.
 Both URL types cache the whole directory or prefix before preparation.
 `data_files` selects which cached files to prepare. Keep the cache outside a
 local source directory when using `file://`. A plain path passed to

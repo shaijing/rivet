@@ -59,6 +59,11 @@ pub struct LoadDatasetOptions {
     pub memory_limit_bytes: Option<usize>,
 }
 
+impl LoadDatasetOptions {
+    /// Default byte budget when memory storage is requested.
+    pub const DEFAULT_MEMORY_LIMIT_BYTES: usize = 1024 * 1024 * 1024;
+}
+
 impl Default for LoadDatasetOptions {
     fn default() -> Self {
         Self {
