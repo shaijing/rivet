@@ -388,7 +388,7 @@ CPU F32/F64 matrix multiplication uses the Rust `gemm` crate by default. Enable
 the `rivet-core` feature `blas` to use native CBLAS instead:
 
 ```toml
-rivet-core = { version = "0.1.0", features = ["blas"] }
+rivet-core = { version = "0.1.1", features = ["blas"] }
 ```
 
 The optional `rivet-blas-sys` binding defaults to dynamic LP64 OpenBLAS.

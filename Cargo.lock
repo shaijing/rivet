@@ -6637,7 +6637,7 @@ dependencies = [
 
 [[package]]
 name = "rivet-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anstyle",
  "clap",
@@ -6652,7 +6652,7 @@ dependencies = [
 
 [[package]]
 name = "rivet-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "criterion 0.8.2",
  "gemm",
@@ -6663,7 +6663,7 @@ dependencies = [
 
 [[package]]
 name = "rivet-data"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arrow",
  "arrow-array",
@@ -6702,7 +6702,7 @@ dependencies = [
 
 [[package]]
 name = "rivet-exec"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossbeam-channel",
  "rivet-core",
@@ -6713,14 +6713,14 @@ dependencies = [
 
 [[package]]
 name = "rivet-plan"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "rivet-python"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arrow-buffer",
  "half",
@@ -6735,7 +6735,7 @@ dependencies = [
 
 [[package]]
 name = "rivet-text"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arrow",
  "arrow-array",
@@ -6754,7 +6754,7 @@ dependencies = [
 
 [[package]]
 name = "rivet-vision"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arrow",
  "arrow-array",
