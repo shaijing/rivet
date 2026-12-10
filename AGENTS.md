@@ -1,3 +1,11 @@
+## Feature design
+
+- Implement every new feature in full in the Rust layer and expose it through
+  the public Rust API.
+- In the same change, expose the full feature through PyO3 bindings in the
+  public Python API. The bindings must delegate to the Rust implementation
+  so both APIs provide the same capabilities and behavior.
+
 ## Build scope
 
 Do not run unscoped Cargo commands from the workspace root for a full build.
