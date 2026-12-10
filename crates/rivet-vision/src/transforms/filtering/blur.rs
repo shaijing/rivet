@@ -369,14 +369,270 @@ pub(in crate::transforms) fn box_blur(
     input: &rivet_core::Tensor,
     size: usize,
 ) -> RivetResult<rivet_core::Tensor> {
-    let weights = vec![1.0 / (size * size) as f64; size * size];
+    use rivet_core::CpuStorageRef;
+    let shape = convolution_shape(input, "Blur")?;
+    if !(1..=127).contains(&size) || size.is_multiple_of(2) {
+        return Err(invalid_argument(
+            "Blur requires an odd kernel size up to 127",
+        ));
+    }
+    let input = input.contiguous()?;
+    let area = size * size;
+    let output = input.with_cpu_storage(|storage, layout| match storage {
+        CpuStorageRef::U8(values) => {
+            let pixels = crate::transforms::contiguous_values(values, layout)?;
+            let area = area as u32;
+            // An odd window area cannot produce a half-integer tie.
+            sliding_box(&input, pixels, shape, size, |sum: u32| {
+                ((sum + area / 2) / area) as u8
+            })
+            .map(Some)
+        }
+        CpuStorageRef::F32(values) => {
+            let pixels = crate::transforms::contiguous_values(values, layout)?;
+            if !box_sums_are_exact(pixels, area) {
+                return Ok(None);
+            }
+            sliding_box(&input, pixels, shape, size, |sum: f64| {
+                (sum / area as f64) as f32
+            })
+            .map(Some)
+        }
+        _ => unreachable!(),
+    })?;
+    if let Some(output) = output {
+        return Ok(output);
+    }
+    // Preserve window-local NaN/Inf behavior and avoid cancellation drift
+    // when finite input spans too many binary exponents for exact f64 sums.
+    let weights = vec![1.0 / area as f64; area];
     convolve_square(
-        input,
+        &input,
         "Blur",
         size,
         &weights,
         crate::transforms::PaddingMode::Reflect,
     )
+}
+
+fn box_sums_are_exact(pixels: &[f32], area: usize) -> bool {
+    let mut min_exponent = 255u32;
+    let mut max_exponent = 0u32;
+    for &value in pixels {
+        let bits = value.to_bits() & 0x7fff_ffff;
+        if bits == 0 {
+            continue;
+        }
+        let exponent = bits >> 23;
+        if exponent == 255 {
+            return false;
+        }
+        // A subnormal has the same least-significant unit as exponent 1.
+        let exponent = exponent.max(1);
+        min_exponent = min_exponent.min(exponent);
+        max_exponent = max_exponent.max(exponent);
+    }
+    // In a common binary unit, a sum needs the f32 significand, the
+    // exponent spread, and enough extra bits for all window terms.
+    let growth = usize::BITS - (area - 1).leading_zeros();
+    max_exponent.saturating_sub(min_exponent) + 24 + growth <= 53
+}
+
+struct ReflectWindow {
+    initial: Vec<(usize, u32)>,
+    steps: Vec<(usize, usize)>,
+}
+
+impl ReflectWindow {
+    fn new(length: usize, stride: usize, size: usize) -> Self {
+        let radius = (size / 2) as i64;
+        let offset = |index| reflect101(index, length) * stride;
+        // The window at zero is symmetric. Count full reflect-101 periods
+        // instead of scanning a kernel larger than the image dimension.
+        let initial = if length == 1 {
+            vec![(0, size as u32)]
+        } else if (radius as usize) < length {
+            std::iter::once((0, 1))
+                .chain((1..=radius as usize).map(|index| (index * stride, 2)))
+                .collect()
+        } else {
+            let last = length - 1;
+            let period = 2 * last;
+            let (cycles, tail) = (radius as usize / period, radius as usize % period);
+            (0..length)
+                .filter_map(|index| {
+                    let interior = index > 0 && index < last;
+                    let positive = cycles * (1 + usize::from(interior))
+                        + usize::from(index > 0 && index <= tail)
+                        + usize::from(interior && period - index <= tail);
+                    let count = 2 * positive + usize::from(index == 0);
+                    (count != 0).then_some((index * stride, count as u32))
+                })
+                .collect()
+        };
+        let steps = (0..length as i64 - 1)
+            .map(|center| (offset(center - radius), offset(center + radius + 1)))
+            .collect();
+        Self { initial, steps }
+    }
+}
+
+fn sliding_box<T, Sum>(
+    input: &rivet_core::Tensor,
+    pixels: &[T],
+    [height, width, channels]: [usize; 3],
+    size: usize,
+    finish: impl Fn(Sum) -> T,
+) -> rivet_core::Result<rivet_core::Tensor>
+where
+    T: rivet_core::WithDType,
+    Sum: rivet_core::WithDType
+        + Default
+        + From<T>
+        + From<u32>
+        + std::ops::AddAssign
+        + std::ops::SubAssign
+        + std::ops::Mul<Output = Sum>,
+{
+    use rivet_core::Tensor;
+    let row_len = width * channels;
+    let horizontal_window = ReflectWindow::new(width, channels, size);
+    let vertical_window = ReflectWindow::new(height, row_len, size);
+    // Persist only the unrounded horizontal sums. Each pass uses a reusable
+    // window accumulator and writes directly to aligned Tensor storage.
+    let horizontal = Tensor::from_exact_writer(input.shape(), input.device(), |out| {
+        let mut sums = vec![Sum::default(); channels];
+        for row in pixels.chunks_exact(row_len) {
+            sums.fill(Sum::default());
+            for &(offset, count) in &horizontal_window.initial {
+                let count = Sum::from(count);
+                for (sum, &value) in sums.iter_mut().zip(&row[offset..offset + channels]) {
+                    *sum += Sum::from(value) * count;
+                }
+            }
+            out.extend_from_slice(&sums)?;
+            for &(leave, enter) in &horizontal_window.steps {
+                if leave != enter {
+                    for ((sum, &old), &new) in sums
+                        .iter_mut()
+                        .zip(&row[leave..leave + channels])
+                        .zip(&row[enter..enter + channels])
+                    {
+                        *sum -= Sum::from(old);
+                        *sum += Sum::from(new);
+                    }
+                }
+                out.extend_from_slice(&sums)?;
+            }
+        }
+        Ok(())
+    })?;
+    horizontal.with_cpu_storage(|storage, layout| {
+        let values = Sum::cpu_storage_ref_as_slice(storage)?;
+        let values = crate::transforms::contiguous_values(values, layout)?;
+        let mut sums = vec![Sum::default(); row_len];
+        for &(offset, count) in &vertical_window.initial {
+            let count = Sum::from(count);
+            for (sum, &value) in sums.iter_mut().zip(&values[offset..offset + row_len]) {
+                *sum += value * count;
+            }
+        }
+        Tensor::from_exact_writer(input.shape(), input.device(), |out| {
+            out.extend_exact(sums.iter().copied().map(&finish))?;
+            for &(leave, enter) in &vertical_window.steps {
+                if leave != enter {
+                    for ((sum, &old), &new) in sums
+                        .iter_mut()
+                        .zip(&values[leave..leave + row_len])
+                        .zip(&values[enter..enter + row_len])
+                    {
+                        *sum -= old;
+                        *sum += new;
+                    }
+                }
+                out.extend_exact(sums.iter().copied().map(&finish))?;
+            }
+            Ok(())
+        })
+    })
+}
+
+#[cfg(test)]
+mod box_tests {
+    use super::*;
+    use rivet_core::{Device, Tensor};
+
+    fn direct(input: &Tensor, size: usize) -> Tensor {
+        let area = size * size;
+        convolve_square(
+            input,
+            "Blur",
+            size,
+            &vec![1.0 / area as f64; area],
+            crate::transforms::PaddingMode::Reflect,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn box_blur_matches_direct_integer_rounding_and_reflected_edges() {
+        for shape in [[1, 1, 1], [1, 9, 3], [7, 1, 4], [7, 9, 3]] {
+            let base = Tensor::from_exact_iter(
+                (0..shape.into_iter().product::<usize>()).map(|i| ((i * 37) ^ (i / 13)) as u8),
+                shape,
+                &Device::Cpu,
+            )
+            .unwrap();
+            let view = base.transpose(0, 1).unwrap();
+            for input in [&base, &view] {
+                for size in [3, 5, 31, 127] {
+                    let actual = box_blur(input, size).unwrap().to_vec::<u8>().unwrap();
+                    let expected = direct(input, size).to_vec::<u8>().unwrap();
+                    assert_eq!(actual, expected, "shape {:?}, kernel {size}", input.dims());
+                }
+            }
+        }
+
+        for (sum, rounded) in [(4u8, 0), (5, 1)] {
+            let input = Tensor::from_slice(&[0, 0, 0, 0, sum, 0, 0, 0, 0], [3, 3, 1], &Device::Cpu)
+                .unwrap();
+            assert_eq!(
+                box_blur(&input, 3).unwrap().to_vec::<u8>().unwrap()[4],
+                rounded
+            );
+        }
+    }
+
+    #[test]
+    fn box_blur_matches_direct_float_and_preserves_extreme_windows() {
+        let values: Vec<_> = (0..7 * 9 * 3)
+            .map(|i| ((i as f32 * 17.0) % 253.0 - 100.0) / 255.0)
+            .collect();
+        let input = Tensor::from_slice(&values, [7, 9, 3], &Device::Cpu)
+            .unwrap()
+            .transpose(0, 1)
+            .unwrap();
+        assert!(box_sums_are_exact(&values, 31 * 31));
+        for size in [3, 9, 31] {
+            let actual = box_blur(&input, size).unwrap().to_vec::<f32>().unwrap();
+            let expected = direct(&input, size).to_vec::<f32>().unwrap();
+            for (a, b) in actual.into_iter().zip(expected) {
+                assert!((a - b).abs() < 1e-7, "kernel {size}: {a} != {b}");
+            }
+        }
+
+        for special in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30] {
+            let mut values = vec![1f32; 15];
+            values[0] = special;
+            assert!(!box_sums_are_exact(&values, 9));
+            let input = Tensor::from_slice(&values, [3, 5, 1], &Device::Cpu).unwrap();
+            let actual = box_blur(&input, 3).unwrap().to_vec::<f32>().unwrap();
+            let expected = direct(&input, 3).to_vec::<f32>().unwrap();
+            for (a, b) in actual.into_iter().zip(expected) {
+                assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()));
+            }
+        }
+    }
 }
 
 fn convolution_shape(input: &rivet_core::Tensor, name: &str) -> RivetResult<[usize; 3]> {

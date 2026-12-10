@@ -35,6 +35,43 @@ fn resize_vertical(criterion: &mut Criterion) {
     group.finish();
 }
 
+fn box_blur(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("box_blur");
+    for (size, kernel) in [
+        (32usize, 3),
+        (32, 31),
+        (224, 3),
+        (224, 9),
+        (224, 31),
+        (512, 9),
+    ] {
+        let u8_input = Tensor::from_exact_iter(
+            (0..size * size * 3).map(|i| (i.wrapping_mul(17) ^ (i / 31)) as u8),
+            [size, size, 3],
+            &Device::Cpu,
+        )
+        .unwrap();
+        let config = V2Config::Blur {
+            kernel_range: (kernel, kernel),
+        };
+        let mut rng = RandomStream::from_seed(42);
+        group.throughput(Throughput::Elements((size * size) as u64));
+        for input in [u8_input.clone(), u8_input.to_dtype(DType::F32).unwrap()] {
+            let name = format!("{}/{size}x{size}/k{kernel}", input.dtype().name());
+            group.bench_function(BenchmarkId::from_parameter(name), |bench| {
+                bench.iter(|| {
+                    black_box(
+                        config
+                            .apply(black_box(sample(&input)), ImageAxisOrder::Hwc, &mut rng)
+                            .unwrap(),
+                    )
+                });
+            });
+        }
+    }
+    group.finish();
+}
+
 fn transforms(criterion: &mut Criterion) {
     for size in [32usize, 224, 512] {
         // Benchmark the nonzero offsets used by the decoded slab cache.
@@ -131,6 +168,6 @@ fn transforms(criterion: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(20).warm_up_time(Duration::from_millis(300)).measurement_time(Duration::from_secs(1));
-    targets = transforms, resize_vertical
+    targets = transforms, resize_vertical, box_blur
 }
 criterion_main!(benches);
