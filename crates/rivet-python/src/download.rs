@@ -230,25 +230,33 @@ pub(crate) fn delete_dataset(
 pub(crate) fn _run_cli(
     py: Python<'_>,
     args: Vec<String>,
-    is_terminal: bool,
+    stdout_terminal: bool,
+    stderr_terminal: bool,
 ) -> PyResult<(i32, String, String)> {
-    let cli = match rivet_cli::Cli::from_args(args) {
+    let cli = match rivet_cli::Cli::from_args(
+        args.into_iter().map(Into::into),
+        stdout_terminal,
+        stderr_terminal,
+    ) {
         Ok(cli) => cli,
         Err((0, output)) => return Ok((0, output, String::new())),
         Err((status, error)) => return Ok((status, String::new(), error)),
     };
-    let (result, python_error) = py.detach(move || {
+    let (result, python_error) = py.detach(|| {
         let provider = Torchvision {
             error: RefCell::new(None),
         };
-        let result = cli.run(Some(&provider), rivet_cli::use_color(is_terminal));
+        let result = cli.run(Some(&provider), stdout_terminal);
         (result, provider.error.into_inner())
     });
     if let Some(error) = python_error {
-        return Err(error);
+        if error.is_instance_of::<pyo3::exceptions::PyKeyboardInterrupt>(py) {
+            return Err(error);
+        }
+        return Ok((1, String::new(), cli.diagnostic(error, stderr_terminal)));
     }
     Ok(match result {
         Ok(output) => (0, output, String::new()),
-        Err(error) => (1, String::new(), format!("rivet: {error}\n")),
+        Err(error) => (1, String::new(), cli.diagnostic(error, stderr_terminal)),
     })
 }

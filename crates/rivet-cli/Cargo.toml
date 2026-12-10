@@ -15,7 +15,7 @@ lance = ["rivet-data/lance"]
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
-comfy-table = "7.2.2"
+comfy-table = { version = "7.2.2", features = ["custom_styling"] }
 dirs = "6"
 hex = "0.4"
 rivet-data.workspace = true

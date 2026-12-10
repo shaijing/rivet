@@ -997,7 +997,7 @@ def test_prepare_compressed_jsonl_for_text(tmp_path, server) -> None:
     assert requests == ["/train.jsonl.gz"]
 
 
-def test_prepared_formats_share_dataset_directory(tmp_path: Path, server, capsys) -> None:
+def test_prepared_formats_share_dataset_directory(tmp_path: Path, server, capsys, monkeypatch) -> None:
     import pyarrow as pa
 
     from rivet._cli import main
@@ -1042,6 +1042,31 @@ def test_prepared_formats_share_dataset_directory(tmp_path: Path, server, capsys
         assert ", ".join(formats) in dataset_row
     assert raw.read_bytes() == content
     assert requests == [route]
+
+    query = ["path", row["name"], "--cache-dir", str(tmp_path), "--split", "train"]
+    assert main([*query, "--format", "arrow", "--unique"]) == 0
+    assert capsys.readouterr().out.splitlines() == [str(outputs["arrow-ipc-file"] / "train.arrow")]
+    assert main(query) == 0
+    assert capsys.readouterr().out.splitlines() == [str(outputs["arrow-ipc-file"] / "train.arrow")]
+    assert main([*query, "--unique"]) == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert f"found {len(formats)}" in captured.err
+    assert main([*query[:-1], "missing"]) == 1
+    assert "with split" in capsys.readouterr().err
+
+    assert main(["info", row["name"], "--cache-dir", str(tmp_path)]) == 0
+    info = capsys.readouterr().out
+    assert f"Source: {source}" in info
+    assert f"Original (jsonl): {raw}" in info
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert main([*args, "--color", "always"]) == 0
+    assert "\x1b[33m" in capsys.readouterr().out
+    assert main([*args, "--color", "never"]) == 0
+    assert "\x1b[" not in capsys.readouterr().out
+    for format, path in outputs.items():
+        assert f"Prepared ({format}): {path}" in info
+        assert f"  train: {path / ('train.lance' if format == 'lance' else 'train.arrow')}" in info
 
 
 def test_cli_list_merges_variants_by_dataset_name(tmp_path: Path, capsys) -> None:
@@ -1090,10 +1115,35 @@ def test_cli_list_merges_variants_by_dataset_name(tmp_path: Path, capsys) -> Non
         str(tmp_path / "downloads" / "http" / key / "reviews.jsonl")
         for key in ("first", "second")
     ]
+    assert main([*query, "--format", "raw", "--unique"]) == 1
+    ambiguous = capsys.readouterr()
+    assert ambiguous.out == ""
+    assert "found 2" in ambiguous.err
     assert main([*query, "--format", "arrow"]) == 1
     missing = capsys.readouterr()
     assert missing.out == ""
     assert "no matching cached dataset" in missing.err
+
+
+def test_cli_color_modes(tmp_path: Path, capsys, monkeypatch) -> None:
+    from rivet._cli import main
+
+    cache = ["--cache-dir", str(tmp_path)]
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert main(["--color=always", "--help"]) == 0
+    assert "\x1b[" in capsys.readouterr().out
+    assert main(["path", "--color", "never", "--help"]) == 0
+    assert "\x1b[" not in capsys.readouterr().out
+
+    assert main(["path", "missing", *cache, "--color", "always"]) == 1
+    assert "\x1b[" in capsys.readouterr().err
+    assert main(["--color", "never", "path", "missing", *cache]) == 1
+    assert "\x1b[" not in capsys.readouterr().err
+    assert main(["--color", "always", "path"]) == 2
+    assert "\x1b[" in capsys.readouterr().err
+
+    assert main(["list", "--json", *cache, "--color", "always"]) == 0
+    assert capsys.readouterr().out == "[]\n"
 
 
 @pytest.mark.skipif(_HAS_LANCE, reason="Rivet built with Lance")
@@ -1129,13 +1179,20 @@ def test_delete_cached_dataset_by_name_and_format(tmp_path: Path, server, capsys
     index.mkdir()
     (index / "imports.json").write_text(json.dumps({"datasets": {
         "other-source": {"path": str(other_raw)},
-        "reviews-jsonl": {"path": str(raw)},
+        "reviews-jsonl": {"path": str(raw), "revision": "fixture-revision"},
     }}))
     arrow = download_dataset(first, cache_dir=tmp_path, format="arrow")
     stream = download_dataset(first, cache_dir=tmp_path, format="arrow-ipc-stream")
     other_arrow = download_dataset(second, cache_dir=tmp_path, format="arrow")
 
     args = ["delete", "reviews-jsonl", "--cache-dir", str(tmp_path)]
+    assert main(["info", *args[1:]]) == 0
+    assert "Revision: fixture-revision" in capsys.readouterr().out
+    assert main([*args, "--format", "arrow-ipc-stream", "--dry-run"]) == 0
+    assert capsys.readouterr().out.splitlines() == [str(stream)]
+    assert main([*args, "--dry-run"]) == 0
+    assert set(capsys.readouterr().out.splitlines()) == {str(raw.parents[1]), str(arrow), str(stream)}
+    assert stream.is_dir() and arrow.is_dir() and raw.is_file()
     assert main([*args, "--format", "arrow-ipc-stream"]) == 0
     assert "Deleted 1 cache entry" in capsys.readouterr().out
     assert not stream.exists()

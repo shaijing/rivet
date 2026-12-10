@@ -1,9 +1,11 @@
 mod catalog;
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fmt::Write;
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum, builder::styling::AnsiColor};
 use rivet_data::dataset::{
     self, DataFiles, DownloadFormat, DownloadOptions, PreparedFormat, TorchDatasetProvider,
 };
@@ -11,6 +13,9 @@ use rivet_data::dataset::{
 #[derive(Parser)]
 #[command(name = "rivet", version, about = "Manage Rivet datasets.")]
 pub struct Cli {
+    /// Control color in tables, help and diagnostics.
+    #[arg(long, global = true, value_enum, default_value = "auto")]
+    color: ColorMode,
     #[command(subcommand)]
     command: Command,
 }
@@ -35,6 +40,19 @@ enum Command {
         /// Select a format. By default, prefer the prepared dataset shown by rivet list.
         #[arg(long)]
         format: Option<DownloadFormat>,
+        /// Return the local path for this prepared split.
+        #[arg(long)]
+        split: Option<String>,
+        /// Require exactly one matching path across cache variants.
+        #[arg(long)]
+        unique: bool,
+    },
+    /// Show source metadata and local paths for a cached dataset.
+    Info {
+        /// Exact dataset name shown by rivet list.
+        name: String,
+        #[arg(long)]
+        cache_dir: Option<PathBuf>,
     },
     /// Download or convert a dataset.
     Download {
@@ -81,6 +99,9 @@ enum Command {
         /// Delete preparations in this format only.
         #[arg(long)]
         format: Option<PreparedFormat>,
+        /// Print the cache entries that would be removed.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -110,44 +131,88 @@ fn cache_root(path: Option<PathBuf>) -> Result<PathBuf, rivet_data::DataError> {
 
 impl Cli {
     /// Parse command arguments, including the program name.
-    pub fn from_args(args: Vec<String>) -> Result<Self, (i32, String)> {
-        Self::try_parse_from(args).map_err(|error| (error.exit_code(), error.to_string()))
+    pub fn from_args(
+        args: impl IntoIterator<Item = OsString>,
+        stdout_terminal: bool,
+        stderr_terminal: bool,
+    ) -> Result<Self, (i32, String)> {
+        let args: Vec<_> = args.into_iter().collect();
+        Self::try_parse_from(&args).map_err(|error| {
+            // Clap exits early for help and parse errors, before returning global arguments.
+            let color = color_in_args(&args);
+            let terminal = if error.use_stderr() {
+                stderr_terminal
+            } else {
+                stdout_terminal
+            };
+            let rendered = error.render();
+            let output = if color.enabled(terminal) {
+                rendered.ansi().to_string()
+            } else {
+                rendered.to_string()
+            };
+            (error.exit_code(), output)
+        })
+    }
+
+    pub fn diagnostic(&self, error: impl std::fmt::Display, stderr_terminal: bool) -> String {
+        if self.color.enabled(stderr_terminal) {
+            let style = AnsiColor::Red.on_default();
+            format!("{style}rivet:{style:#} {error}\n")
+        } else {
+            format!("rivet: {error}\n")
+        }
     }
 
     /// Run the parsed command. Embedders may supply their torchvision integration.
     pub fn run(
-        self,
+        &self,
         torch: Option<&dyn TorchDatasetProvider>,
-        color: bool,
+        stdout_terminal: bool,
     ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-        match self.command {
+        match &self.command {
             Command::List {
                 cache_dir,
                 json,
                 all,
             } => {
-                let entries = dataset::list_datasets(cache_root(cache_dir)?)?;
-                let rows = catalog::rows(&entries, all);
-                if json {
+                let entries = dataset::list_datasets(cache_root(cache_dir.clone())?)?;
+                let rows = catalog::rows(&entries, *all);
+                if *json {
                     Ok(format!("{}\n", serde_json::to_string(&rows)?))
                 } else {
-                    Ok(catalog::table(&rows, color))
+                    Ok(catalog::table(&rows, self.color.enabled(stdout_terminal)))
                 }
             }
             Command::Path {
                 name,
                 cache_dir,
                 format,
+                split,
+                unique,
             } => {
-                let entries = dataset::list_datasets(cache_root(cache_dir)?)?;
-                catalog::paths(&entries, &name, format)
+                let entries = dataset::list_datasets(cache_root(cache_dir.clone())?)?;
+                catalog::paths(&entries, name, *format, split.as_deref(), *unique)
+            }
+            Command::Info { name, cache_dir } => {
+                let entries = dataset::list_datasets(cache_root(cache_dir.clone())?)?;
+                catalog::info(&entries, name)
             }
             Command::Delete {
                 name,
                 cache_dir,
                 format,
+                dry_run,
             } => {
-                let count = dataset::delete_dataset(cache_root(cache_dir)?, &name, format)?;
+                let root = cache_root(cache_dir.clone())?;
+                if *dry_run {
+                    let mut output = String::new();
+                    for path in dataset::dataset_deletion_paths(root, name, *format)? {
+                        writeln!(output, "{}", path.display())?;
+                    }
+                    return Ok(output);
+                }
+                let count = dataset::delete_dataset(root, name, *format)?;
                 let noun = if count == 1 { "entry" } else { "entries" };
                 Ok(format!("Deleted {count} cache {noun} for {name}.\n"))
             }
@@ -166,35 +231,70 @@ impl Cli {
                 json_column,
             } => {
                 let data_files = if split_file.is_empty() {
-                    data_file.map(DataFiles::File)
+                    data_file.clone().map(DataFiles::File)
                 } else {
                     let mut splits = BTreeMap::<_, Vec<_>>::new();
                     for (split, pattern) in split_file {
-                        splits.entry(split).or_default().push(pattern);
+                        splits
+                            .entry(split.clone())
+                            .or_default()
+                            .push(pattern.clone());
                     }
                     Some(DataFiles::Splits(splits))
                 };
                 let options = DownloadOptions {
-                    cache_dir: cache_dir.map(expand_cache_dir).transpose()?,
-                    revision,
-                    offline,
-                    refresh,
-                    sha256,
-                    verify,
-                    keep_archive: no_extract,
-                    format,
+                    cache_dir: cache_dir.clone().map(expand_cache_dir).transpose()?,
+                    revision: revision.clone(),
+                    offline: *offline,
+                    refresh: *refresh,
+                    sha256: sha256.clone(),
+                    verify: *verify,
+                    keep_archive: *no_extract,
+                    format: *format,
                     data_files,
-                    json_columns: (!json_column.is_empty()).then_some(json_column),
+                    json_columns: (!json_column.is_empty()).then(|| json_column.clone()),
                 };
-                let path = dataset::download_dataset_with_torch(&source, &options, torch)?;
+                let path = dataset::download_dataset_with_torch(source, &options, torch)?;
                 Ok(format!("{}\n", path.display()))
             }
         }
     }
 }
 
-pub fn use_color(is_terminal: bool) -> bool {
-    is_terminal
-        && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
-        && std::env::var_os("TERM").as_deref() != Some(std::ffi::OsStr::new("dumb"))
+#[derive(Clone, Copy, Default, ValueEnum)]
+enum ColorMode {
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+impl ColorMode {
+    fn enabled(self, is_terminal: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Never => false,
+            Self::Auto => {
+                is_terminal
+                    && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+                    && std::env::var_os("TERM").as_deref() != Some(OsStr::new("dumb"))
+            }
+        }
+    }
+}
+
+fn color_in_args(args: &[OsString]) -> ColorMode {
+    let mut color = ColorMode::Auto;
+    let mut args = args.iter().skip(1).take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        let value = if arg == "--color" {
+            args.next().and_then(|value| value.to_str())
+        } else {
+            arg.to_str().and_then(|arg| arg.strip_prefix("--color="))
+        };
+        if let Some(value) = value.and_then(|value| ColorMode::from_str(value, false).ok()) {
+            color = value;
+        }
+    }
+    color
 }

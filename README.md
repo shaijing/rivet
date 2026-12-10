@@ -233,6 +233,10 @@ rivet download hf:SetFit/sst5 --format arrow
 rivet download torch:CIFAR10 --format arrow --offline
 ```
 
+Use the global `--color auto|always|never` option to control color in tables,
+help, and diagnostics. The default `auto` uses color for terminal output and
+respects `NO_COLOR`. Path and JSON output are plain text in every mode.
+
 `rivet list` shows the original format, all prepared formats for the selected
 original download, and the union of their splits in one row per dataset name.
 Use `--all` to show separate original download variants. With `--json`,
@@ -250,15 +254,24 @@ prepared path, or the original path if no preparation exists. With
 rivet path cifar10
 rivet path cifar10 --format raw
 rivet path cifar10 --format arrow-ipc-file
+rivet path cifar10 --format arrow --split train --unique
+rivet info cifar10
 ```
+
+`--split` resolves the local file or directory for a prepared split. With
+`--unique`, Rivet checks all matching variants and succeeds only when there is
+one distinct path. Use `rivet info` to see available source and revision metadata
+and the local paths of each cached variant and split.
 
 Delete a dataset using the exact name shown by `rivet list`. By default this
 removes all matching original downloads and preparations. To remove one
-prepared format, pass `--format`. The Python API is
+prepared format, pass `--format`. Use `--dry-run` to print each cache entry
+that would be removed. The Python API is
 `rivet.delete_dataset(name, cache_dir=None, format=None)` and returns the
 number of cache entries removed.
 
 ```bash
+rivet delete cifar10 --format lance --dry-run
 rivet delete cifar10 --format lance
 rivet delete uoft-cs/cifar10
 ```

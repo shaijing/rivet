@@ -11,7 +11,7 @@ from ._rivet import _run_cli
 def main(argv: Sequence[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     try:
-        status, output, error = _run_cli(["rivet", *args], sys.stdout.isatty())
+        status, output, error = _run_cli(["rivet", *args], sys.stdout.isatty(), sys.stderr.isatty())
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, TypeError, RuntimeError, ImportError) as exc:

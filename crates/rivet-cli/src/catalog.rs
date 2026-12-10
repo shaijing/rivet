@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use comfy_table::{Attribute, Cell, Color, Table, TableComponent, presets::NOTHING};
+use clap::builder::styling::{AnsiColor, Style};
+use comfy_table::{Cell, Table, TableComponent, presets::NOTHING};
 use rivet_data::dataset::{DatasetEntry, DownloadFormat};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -108,34 +109,120 @@ pub(crate) fn paths(
     entries: &[DatasetEntry],
     name: &str,
     format: Option<DownloadFormat>,
+    split: Option<&str>,
+    unique: bool,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let paths: BTreeSet<_> = match format {
-        None => rows(entries, false)
+    if split.is_some() && format == Some(DownloadFormat::Raw) {
+        return Err("--split requires a prepared dataset".into());
+    }
+    let candidates = rows(entries, true).into_iter().flat_map(|row| {
+        let display_name = row.name;
+        row.prepared_variants
             .into_iter()
-            .find(|row| row.name == name)
-            .and_then(|row| row.prepared.or(row.original))
-            .map(|entry| &entry.path)
-            .into_iter()
-            .collect(),
-        Some(format) => entries
-            .iter()
-            .filter(|entry| entry.name == name)
-            .filter(|entry| match format.prepared() {
-                None => entry.kind == "download",
-                Some(format) => {
+            .chain(row.original)
+            .filter(move |entry| display_name == name || entry.name == name)
+    });
+    let mut paths = BTreeSet::new();
+    if split.is_none() && format.is_none() && !unique {
+        // Keep the default selection in sync with the compact list.
+        paths.extend(
+            rows(entries, false)
+                .into_iter()
+                .find(|row| row.name == name)
+                .and_then(|row| row.prepared.or(row.original))
+                .map(|entry| entry.path.clone()),
+        );
+    } else {
+        for entry in candidates {
+            let matches_format = match format {
+                None => true,
+                Some(DownloadFormat::Raw) => entry.kind == "download",
+                Some(format) => format.prepared().is_some_and(|format| {
                     entry.kind != "download"
                         && entry.formats.iter().any(|value| value == format.as_str())
+                }),
+            };
+            if !matches_format {
+                continue;
+            }
+            let path = match split {
+                Some(split) if entry.splits.iter().any(|name| name == split) => entry
+                    .split_paths(format.and_then(DownloadFormat::prepared))?
+                    .remove(split),
+                Some(_) => None,
+                None => Some(entry.path.clone()),
+            };
+            if let Some(path) = path {
+                paths.insert(path);
+                if !unique && format.is_none() {
+                    break;
                 }
-            })
-            .map(|entry| &entry.path)
-            .collect(),
-    };
+            }
+        }
+    }
     if paths.is_empty() {
-        return Err(format!("no matching cached dataset for {name:?}").into());
+        let split = split.map_or_else(String::new, |split| format!(" with split {split:?}"));
+        return Err(format!("no matching cached dataset for {name:?}{split}").into());
+    }
+    if unique && paths.len() != 1 {
+        return Err(format!(
+            "expected one cached path for {name:?}, found {}",
+            paths.len()
+        )
+        .into());
     }
     let mut output = String::new();
     for path in paths {
         writeln!(output, "{}", path.display())?;
+    }
+    Ok(output)
+}
+
+pub(crate) fn info(
+    entries: &[DatasetEntry],
+    name: &str,
+) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let rows = rows(entries, true);
+    let mut output = String::new();
+    for row in rows.into_iter().filter(|row| row.name == name) {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        writeln!(output, "Dataset: {}", row.name)?;
+        if let Some(original) = row.original {
+            if let Some(provider) = original.provider {
+                writeln!(output, "Provider: {provider}")?;
+            }
+            if let Some(source) = &original.source {
+                writeln!(output, "Source: {source}")?;
+            }
+            if let Some(revision) = &original.revision {
+                writeln!(output, "Revision: {revision}")?;
+            }
+            writeln!(
+                output,
+                "Original ({}): {}",
+                original.formats.join(", "),
+                original.path.display()
+            )?;
+            if let Some(archive) = &original.original_path {
+                writeln!(output, "Archive: {}", archive.display())?;
+            }
+        }
+        for entry in row.prepared_variants {
+            writeln!(
+                output,
+                "Prepared ({}): {}",
+                entry.formats.join(", "),
+                entry.path.display()
+            )?;
+            for (split, path) in entry.split_paths(None)? {
+                writeln!(output, "  {split}: {}", path.display())?;
+            }
+        }
+    }
+    if output.is_empty() {
+        return Err(format!("no matching cached dataset for {name:?}").into());
     }
     Ok(output)
 }
@@ -164,37 +251,28 @@ pub(crate) fn table(rows: &[Row<'_>], color: bool) -> String {
             values.into_iter().collect::<Vec<_>>().join(", ")
         }
     };
+    let styled = |value: &str, style: Style| {
+        if color {
+            Cell::new(format!("{style}{value}{style:#}"))
+        } else {
+            Cell::new(value)
+        }
+    };
     let mut table = Table::new();
     table
         .load_preset(NOTHING)
         .set_style(TableComponent::HeaderLines, '-')
-        .set_header(HEADERS.map(|heading| {
-            let cell = Cell::new(heading);
-            if color {
-                cell.add_attribute(Attribute::Bold)
-            } else {
-                cell
-            }
-        }));
-    if color {
-        table.enforce_styling();
-    }
+        .set_header(HEADERS.map(|heading| styled(heading, Style::new().bold())));
     for row in rows {
-        let original = Cell::new(
-            row.original
-                .map_or_else(|| "-".into(), |entry| entry.formats.join(", ")),
-        );
-        let prepared = Cell::new(prepared_values(row, |entry| &entry.formats));
-        let (original, prepared) = if color {
-            (original.fg(Color::Yellow), prepared.fg(Color::Green))
-        } else {
-            (original, prepared)
-        };
+        let original = row
+            .original
+            .map_or_else(|| "-".into(), |entry| entry.formats.join(", "));
+        let prepared = prepared_values(row, |entry| &entry.formats);
         table.add_row([
             Cell::new(row.name),
             Cell::new(row.provider.unwrap_or("-")),
-            original,
-            prepared,
+            styled(&original, AnsiColor::Yellow.on_default()),
+            styled(&prepared, AnsiColor::Green.on_default()),
             Cell::new(prepared_values(row, |entry| &entry.splits)),
         ]);
     }

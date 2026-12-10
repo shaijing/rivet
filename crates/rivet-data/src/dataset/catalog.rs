@@ -23,6 +23,33 @@ pub struct DatasetEntry {
     pub original_path: Option<PathBuf>,
 }
 
+impl DatasetEntry {
+    /// Resolve the local paths of a prepared dataset's splits without opening the data.
+    /// A format restricts the result to splits stored in that format.
+    pub fn split_paths(
+        &self,
+        format: Option<PreparedFormat>,
+    ) -> DataResult<BTreeMap<String, PathBuf>> {
+        if self.kind == "download" {
+            return Ok(BTreeMap::new());
+        }
+        let manifest = prepared_manifest(&self.path)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("cached dataset disappeared: {}", self.path.display()),
+            )
+        })?;
+        let mut paths = BTreeMap::new();
+        for (name, split) in &manifest.splits {
+            let path = manifest.split_path(&self.path, name, split)?;
+            if format.is_none_or(|format| file_format(&path) == format.as_str()) {
+                paths.insert(name.clone(), path);
+            }
+        }
+        Ok(paths)
+    }
+}
+
 #[derive(Deserialize)]
 struct ImportIndex {
     datasets: BTreeMap<String, ImportRecord>,
@@ -107,6 +134,22 @@ pub fn delete_dataset(
     name: &str,
     format: Option<PreparedFormat>,
 ) -> DataResult<usize> {
+    let mut removed = 0;
+    for target in dataset_deletion_paths(root, name, format)? {
+        let _lock = lock_entry(&target)?;
+        if detach_entry(&target)? {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Preview the cache entry paths that deleting this dataset would remove.
+pub fn dataset_deletion_paths(
+    root: impl AsRef<Path>,
+    name: &str,
+    format: Option<PreparedFormat>,
+) -> DataResult<BTreeSet<PathBuf>> {
     if name.trim().is_empty() {
         return Err(invalid_argument("dataset name must not be empty"));
     }
@@ -160,14 +203,7 @@ pub fn delete_dataset(
         .into());
     }
 
-    let mut removed = 0;
-    for target in targets {
-        let _lock = lock_entry(&target)?;
-        if detach_entry(&target)? {
-            removed += 1;
-        }
-    }
-    Ok(removed)
+    Ok(targets)
 }
 
 fn download_entry_root(downloads: &Path, entry: &DatasetEntry) -> DataResult<PathBuf> {

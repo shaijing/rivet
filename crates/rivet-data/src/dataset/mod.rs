@@ -13,7 +13,7 @@ pub mod lance;
 pub use prepare::{PreparedFormat, PreparedWriter, convert_files};
 
 pub use bundle::{DatasetBundle, DatasetLoadResult};
-pub use catalog::{DatasetEntry, delete_dataset, list_datasets};
+pub use catalog::{DatasetEntry, dataset_deletion_paths, delete_dataset, list_datasets};
 pub use download::{
     DataFiles, DownloadFormat, DownloadOptions, TorchDatasetProvider, dataset_cache_dir,
     download_dataset, download_dataset_with_torch, download_memory_dataset, is_remote_dataset,
