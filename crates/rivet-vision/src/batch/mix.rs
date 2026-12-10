@@ -1,7 +1,7 @@
 //! Terminal batch augmentation. Randomness is keyed by output batch ordinal.
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageBatch};
-use rivet_core::{CpuStorageRef, DType, Device, Tensor};
+use rivet_core::{CpuStorageRef, DType, Device, Layout, Tensor, WithDType};
 use rivet_data::random::RandomStream;
 
 #[derive(Clone, Debug)]
@@ -91,123 +91,32 @@ impl BatchMixConfig {
                 return Err(invalid_argument("CutMix rectangle is outside image"));
             }
             lam = (1.0 - ((x2 - x1) * (y2 - y1)) as f64 / (w * h) as f64) as f32;
-            [x1, y1, x2, y2]
+            Some([x1, y1, x2, y2])
         } else {
-            [0; 4]
+            None
         };
-        let labels = soft_labels(&batch.labels, n, self.num_classes)?;
-        let classes = labels.dims()[1];
-        let lv = labels.to_vec::<f32>()?;
-        let mixed_labels =
-            Tensor::from_exact_writer::<f32, _, _>([n, classes], &Device::Cpu, |out| {
-                for i in 0..n {
-                    let prev = if i == 0 { n - 1 } else { i - 1 };
-                    for k in 0..classes {
-                        out.write_next(
-                            lv[prev * classes + k] * (1.0 - lam) + lv[i * classes + k] * lam,
-                        )?;
-                    }
-                }
-                Ok(())
-            })?;
+        let mixed_labels = mix_labels(&batch.labels, n, self.num_classes, lam)?;
         if !self.cutmix && batch.images.dtype() != DType::F32 {
             return Err(invalid_argument(
                 "MixUp requires float32 images; call to_dtype(scale=True) first",
             ));
         }
-        let images = batch.images.with_cpu_storage(|storage, layout| {
-            let stride = layout.stride();
-            let start = layout.start_offset();
-            macro_rules! mix {
-                ($values:expr,$ty:ty,$blend:expr) => {{
-                    let values = $values;
-                    Tensor::from_exact_writer::<$ty, _, _>(dims, &Device::Cpu, |out| {
-                        for i in 0..n {
-                            let prev = if i == 0 { n - 1 } else { i - 1 };
-                            match batch.axis_order {
-                                ImageAxisOrder::Hwc => {
-                                    for y in 0..h {
-                                        for x in 0..w {
-                                            let replace = self.cutmix
-                                                && x >= rectangle[0]
-                                                && x < rectangle[2]
-                                                && y >= rectangle[1]
-                                                && y < rectangle[3];
-                                            let base = start
-                                                + i * stride[0]
-                                                + y * stride[1]
-                                                + x * stride[2];
-                                            let other = start
-                                                + prev * stride[0]
-                                                + y * stride[1]
-                                                + x * stride[2];
-                                            for ch in 0..c {
-                                                let a = *values
-                                                    .get(base + ch * stride[3])
-                                                    .ok_or(rivet_core::Error::StorageOutOfBounds)?;
-                                                let b = *values
-                                                    .get(other + ch * stride[3])
-                                                    .ok_or(rivet_core::Error::StorageOutOfBounds)?;
-                                                out.write_next(if self.cutmix {
-                                                    if replace { b } else { a }
-                                                } else {
-                                                    ($blend)(a, b, lam)
-                                                })?;
-                                            }
-                                        }
-                                    }
-                                }
-                                ImageAxisOrder::Chw => {
-                                    for ch in 0..c {
-                                        for y in 0..h {
-                                            let base = start
-                                                + i * stride[0]
-                                                + ch * stride[1]
-                                                + y * stride[2];
-                                            let other = start
-                                                + prev * stride[0]
-                                                + ch * stride[1]
-                                                + y * stride[2];
-                                            for x in 0..w {
-                                                let replace = self.cutmix
-                                                    && x >= rectangle[0]
-                                                    && x < rectangle[2]
-                                                    && y >= rectangle[1]
-                                                    && y < rectangle[3];
-                                                let a = *values
-                                                    .get(base + x * stride[3])
-                                                    .ok_or(rivet_core::Error::StorageOutOfBounds)?;
-                                                let b = *values
-                                                    .get(other + x * stride[3])
-                                                    .ok_or(rivet_core::Error::StorageOutOfBounds)?;
-                                                out.write_next(if self.cutmix {
-                                                    if replace { b } else { a }
-                                                } else {
-                                                    ($blend)(a, b, lam)
-                                                })?;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Ok(())
-                    })
-                }};
-            }
-            match storage {
-                CpuStorageRef::F32(values) => {
-                    mix!(values, f32, |a: f32, b: f32, l: f32| b * (1.0 - l) + a * l)
-                }
-                CpuStorageRef::U8(values) if self.cutmix => {
-                    mix!(values, u8, |a: u8, _b: u8, _l: f32| a)
-                }
-                _ => Err(rivet_core::Error::UnsupportedDType {
-                    dtype: batch.images.dtype(),
-                    op: "batch mixing",
-                }),
-            }
-        })?;
+        let images =
+            batch
+                .images
+                .with_cpu_storage(|storage, layout| match (storage, rectangle) {
+                    (CpuStorageRef::F32(values), None) => mix_images(values, layout, lam),
+                    (CpuStorageRef::F32(values), Some(rect)) => {
+                        cut_images(values, layout, batch.axis_order, rect, &batch.images)
+                    }
+                    (CpuStorageRef::U8(values), Some(rect)) => {
+                        cut_images(values, layout, batch.axis_order, rect, &batch.images)
+                    }
+                    _ => Err(rivet_core::Error::UnsupportedDType {
+                        dtype: batch.images.dtype(),
+                        op: "batch mixing",
+                    }),
+                })?;
         Ok(ImageBatch {
             images,
             labels: mixed_labels,
@@ -215,35 +124,195 @@ impl BatchMixConfig {
         })
     }
 }
-fn soft_labels(labels: &Tensor, n: usize, num_classes: Option<usize>) -> RivetResult<Tensor> {
+fn previous(index: usize, len: usize) -> usize {
+    if index == 0 { len - 1 } else { index - 1 }
+}
+
+fn mix_images(values: &[f32], layout: &Layout, lambda: f32) -> rivet_core::Result<Tensor> {
+    let [n, d1, d2, d3] = *layout.dims() else {
+        unreachable!("validated rank-4 batch")
+    };
+    let weight = 1.0 - lambda;
+    let start = layout.start_offset();
+    let stride = layout.stride();
+    Tensor::from_exact_writer::<f32, _, _>(layout.dims(), &Device::Cpu, |out| {
+        for i in 0..n {
+            let a = start + i * stride[0];
+            let b = start + previous(i, n) * stride[0];
+            if layout.is_contiguous() {
+                let count = d1 * d2 * d3;
+                out.extend_exact(
+                    values[a..a + count]
+                        .iter()
+                        .zip(&values[b..b + count])
+                        .map(|(&a, &b)| b * weight + a * lambda),
+                )?;
+            } else {
+                for j in 0..d1 {
+                    for k in 0..d2 {
+                        let row = j * stride[1] + k * stride[2];
+                        out.extend_exact((0..d3).map(|x| {
+                            let offset = row + x * stride[3];
+                            values[b + offset] * weight + values[a + offset] * lambda
+                        }))?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+fn cut_images<T: WithDType>(
+    values: &[T],
+    layout: &Layout,
+    axis_order: ImageAxisOrder,
+    [x1, y1, x2, y2]: [usize; 4],
+    images: &Tensor,
+) -> rivet_core::Result<Tensor> {
+    let dims = layout.dims();
+    let n = dims[0];
+    let stride = layout.stride();
+    let start = layout.start_offset();
+    let empty = x1 == x2 || y1 == y2;
+    let dense = layout.is_contiguous();
+    if dense && (empty || n == 1) {
+        return Ok(images.clone());
+    }
+    let (planes, height, width, channels, plane_stride, row_stride, pixel_stride, channel_stride) =
+        match axis_order {
+            ImageAxisOrder::Hwc => (
+                1, dims[1], dims[2], dims[3], 0, stride[1], stride[2], stride[3],
+            ),
+            ImageAxisOrder::Chw => (
+                dims[1], dims[2], dims[3], 1, stride[1], stride[2], stride[3], 0,
+            ),
+        };
+    Tensor::from_exact_writer::<T, _, _>(dims, &Device::Cpu, |out| {
+        for i in 0..n {
+            for plane in 0..planes {
+                let base = start + i * stride[0] + plane * plane_stride;
+                let other = start + previous(i, n) * stride[0] + plane * plane_stride;
+                if dense {
+                    let row_len = width * channels;
+                    let a = &values[base..base + height * row_len];
+                    let b = &values[other..other + height * row_len];
+                    out.extend_from_slice(&a[..y1 * row_len])?;
+                    if x1 == 0 && x2 == width {
+                        out.extend_from_slice(&b[y1 * row_len..y2 * row_len])?;
+                    } else {
+                        let left = x1 * channels;
+                        let right = x2 * channels;
+                        for row in y1..y2 {
+                            let offset = row * row_len;
+                            out.extend_from_slice(&a[offset..offset + left])?;
+                            out.extend_from_slice(&b[offset + left..offset + right])?;
+                            out.extend_from_slice(&a[offset + right..offset + row_len])?;
+                        }
+                    }
+                    out.extend_from_slice(&a[y2 * row_len..])?;
+                } else {
+                    for y in 0..height {
+                        let row = y * row_stride;
+                        let mut copy = |source, from, to| {
+                            if channels == 1 {
+                                out.extend_exact(
+                                    (from..to).map(|x| values[source + row + x * pixel_stride]),
+                                )
+                            } else {
+                                for x in from..to {
+                                    let pixel = source + row + x * pixel_stride;
+                                    out.extend_exact(
+                                        (0..channels).map(|ch| values[pixel + ch * channel_stride]),
+                                    )?;
+                                }
+                                Ok(())
+                            }
+                        };
+                        if (y1..y2).contains(&y) {
+                            copy(base, 0, x1)?;
+                            copy(other, x1, x2)?;
+                            copy(base, x2, width)?;
+                        } else {
+                            copy(base, 0, width)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+fn mix_labels(
+    labels: &Tensor,
+    n: usize,
+    num_classes: Option<usize>,
+    lam: f32,
+) -> RivetResult<Tensor> {
+    let weight = 1.0 - lam;
     match labels.dims() {
         [size] if *size == n && labels.dtype() == DType::I64 => {
             let classes = num_classes
                 .ok_or_else(|| invalid_argument("num_classes is required for index labels"))?;
-            let values = labels.to_vec::<i64>()?;
-            if values.iter().any(|&v| v < 0 || v as usize >= classes) {
-                return Err(invalid_argument("class label outside num_classes"));
-            }
-            Ok(Tensor::from_exact_writer::<f32, _, _>(
-                [n, classes],
-                &Device::Cpu,
-                |out| {
-                    for value in values {
-                        for k in 0..classes {
-                            out.write_next(if value as usize == k { 1.0 } else { 0.0 })?;
+            labels.with_cpu_storage(|storage, layout| {
+                let CpuStorageRef::I64(values) = storage else {
+                    unreachable!("validated dtype")
+                };
+                let class = |i| values[layout.start_offset() + i * layout.stride()[0]];
+                if (0..n).any(|i| {
+                    let value = class(i);
+                    value < 0 || value as usize >= classes
+                }) {
+                    return Ok(Err(invalid_argument("class label outside num_classes")));
+                }
+                Ok(Ok(Tensor::from_exact_writer::<f32, _, _>(
+                    [n, classes],
+                    &Device::Cpu,
+                    |out| {
+                        for i in 0..n {
+                            let a = class(i) as usize;
+                            let b = class(previous(i, n)) as usize;
+                            out.extend_exact(
+                                (0..classes)
+                                    .map(|k| f32::from(k == b) * weight + f32::from(k == a) * lam),
+                            )?;
                         }
-                    }
-                    Ok(())
-                },
-            )?)
+                        Ok(())
+                    },
+                )?))
+            })?
         }
         [size, classes] if *size == n && *classes > 0 && labels.dtype() == DType::F32 => {
-            if num_classes.is_some_and(|c| c != *classes)
-                || labels.to_vec::<f32>()?.iter().any(|x| !x.is_finite())
-            {
-                return Err(invalid_argument("invalid soft labels or class count"));
-            }
-            Ok(labels.clone())
+            let classes = *classes;
+            labels.with_cpu_storage(|storage, layout| {
+                let CpuStorageRef::F32(values) = storage else {
+                    unreachable!("validated dtype")
+                };
+                if num_classes.is_some_and(|c| c != classes)
+                    || layout
+                        .strided_index()
+                        .any(|index| !values[index].is_finite())
+                {
+                    return Ok(Err(invalid_argument("invalid soft labels or class count")));
+                }
+                let stride = layout.stride();
+                Ok(Ok(Tensor::from_exact_writer::<f32, _, _>(
+                    [n, classes],
+                    &Device::Cpu,
+                    |out| {
+                        for i in 0..n {
+                            let a = layout.start_offset() + i * stride[0];
+                            let b = layout.start_offset() + previous(i, n) * stride[0];
+                            out.extend_exact((0..classes).map(|k| {
+                                let offset = k * stride[1];
+                                values[b + offset] * weight + values[a + offset] * lam
+                            }))?;
+                        }
+                        Ok(())
+                    },
+                )?))
+            })?
         }
         _ => Err(invalid_shape(
             "labels must be int64 [B] or float32 [B,num_classes]",
@@ -324,6 +393,76 @@ mod tests {
                 .is_err()
         );
     }
+    #[test]
+    fn cutmix_matches_pixel_reference_for_dense_and_strided_layouts() {
+        let config = BatchMixConfig {
+            cutmix: true,
+            alpha: 1.0,
+            num_classes: Some(2),
+        };
+        let source = Tensor::from_vec((0..120u8).collect(), [3, 4, 5, 2], &Device::Cpu)
+            .unwrap()
+            .narrow(0, 1, 2)
+            .unwrap();
+        let labels = Tensor::from_vec(vec![0.25f32, 0.5, 0.75, 0.5], [2, 2], &Device::Cpu)
+            .unwrap()
+            .permute(&[1, 0])
+            .unwrap();
+
+        for (layout, view) in [
+            (ImageAxisOrder::Hwc, source.clone()),
+            (ImageAxisOrder::Chw, source.permute(&[0, 3, 1, 2]).unwrap()),
+        ] {
+            for image in [view.clone(), view.contiguous().unwrap()] {
+                for rect @ [x1, y1, x2, y2] in
+                    [[1, 1, 4, 3], [0, 1, 5, 3], [0, 0, 5, 4], [2, 0, 2, 4]]
+                {
+                    let result = config
+                        .apply_resolved(
+                            ImageBatch {
+                                images: image.clone(),
+                                labels: labels.clone(),
+                                axis_order: layout,
+                            },
+                            0.99,
+                            Some(rect),
+                        )
+                        .unwrap();
+                    assert_eq!(result.images.dtype(), DType::U8);
+                    assert!(result.images.is_contiguous());
+                    assert_eq!(
+                        result.images.same_storage(&image),
+                        x1 == x2 && image.is_contiguous()
+                    );
+                    let actual = match layout {
+                        ImageAxisOrder::Hwc => result.images,
+                        ImageAxisOrder::Chw => result.images.permute(&[0, 2, 3, 1]).unwrap(),
+                    };
+                    let expected: Vec<u8> = (0..80)
+                        .map(|index| {
+                            let row = index / 10 % 4;
+                            let col = index / 2 % 5;
+                            let sample = index / 40;
+                            let donor = if (y1..y2).contains(&row) && (x1..x2).contains(&col) {
+                                1 - sample
+                            } else {
+                                sample
+                            };
+                            (40 + donor * 40 + index % 40) as u8
+                        })
+                        .collect();
+                    assert_eq!(actual.to_vec::<u8>().unwrap(), expected);
+                    let lam = (1.0 - ((x2 - x1) * (y2 - y1)) as f64 / 20.0) as f32;
+                    let input_labels = labels.to_vec::<f32>().unwrap();
+                    let expected: Vec<_> = (0..4)
+                        .map(|i| input_labels[(i + 2) % 4] * (1.0 - lam) + input_labels[i] * lam)
+                        .collect();
+                    assert_eq!(result.labels.to_vec::<f32>().unwrap(), expected);
+                }
+            }
+        }
+    }
+
     #[test]
     fn beta_distribution_moments_and_extreme_shapes() {
         let mut rng = RandomStream::from_seed(7);
