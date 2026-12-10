@@ -9,6 +9,7 @@ use percent_encoding::percent_decode_str;
 use tokio::runtime::Runtime;
 use url::Url;
 
+use super::network::opendal_transport;
 use super::remote::parse_url;
 use super::selection::relative_path;
 use crate::errors::{DataResult, invalid_argument};
@@ -155,10 +156,8 @@ fn s3_setting(keys: &[&str], dotenv: &BTreeMap<String, String>) -> Option<String
 
 pub(super) fn blocking_operator(builder: impl opendal::Builder) -> DataResult<blocking::Operator> {
     let _guard = runtime()?.enter();
-    opendal::install_default();
-    let operator = Operator::new(builder)
-        .map_err(io::Error::other)?
-        .layer(RetryLayer::new());
+    let operator = Operator::new(builder).map_err(io::Error::other)?;
+    let operator = opendal_transport(operator)?.layer(RetryLayer::new());
     blocking::Operator::new(operator).map_err(|error| io::Error::other(error).into())
 }
 
@@ -166,6 +165,8 @@ pub(super) fn runtime() -> io::Result<&'static Runtime> {
     static RUNTIME: OnceLock<io::Result<Runtime>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
+            // Install the Tokio executor used by OpenDAL retry timers.
+            opendal::install_default();
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()

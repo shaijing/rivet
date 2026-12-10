@@ -8,12 +8,12 @@ use std::time::{Duration, SystemTime};
 use bytes::Buf;
 use http::{HeaderMap, StatusCode, header};
 use opendal::raw::oio::ReadStream;
-use opendal::{Buffer, HttpBody, HttpTransporter};
-use opendal_http_transport_reqwest::ReqwestTransport;
+use opendal::{Buffer, HttpBody};
 use reqwest::blocking::{RequestBuilder, Response};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::dataset::network::http_transport;
 use crate::errors::DataResult;
 
 const ATTEMPTS: u32 = 4;
@@ -501,16 +501,6 @@ pub(super) fn download_http(
             },
         })
     })
-}
-
-fn http_transport() -> DataResult<HttpTransporter> {
-    let client = reqwest_async::Client::builder()
-        .read_timeout(Duration::from_secs(60))
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent(concat!("rivet/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| io::Error::other(error.without_url()))?;
-    Ok(HttpTransporter::new(ReqwestTransport::new(client)))
 }
 
 pub(super) fn read_http(url: &url::Url, limit: usize) -> DataResult<Vec<u8>> {

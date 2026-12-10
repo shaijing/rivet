@@ -78,6 +78,19 @@ def test_http_cache_and_offline(monkeypatch, tmp_path: Path, server) -> None:
     assert requests == ["/train.parquet?download=1"]
 
 
+def test_http_download_respects_no_proxy(monkeypatch, tmp_path: Path, server) -> None:
+    endpoint, routes, requests = server
+    monkeypatch.delenv("REQUEST_METHOD", raising=False)
+    monkeypatch.setenv("HTTP_PROXY", endpoint)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    routes["/direct.txt"] = (200, {}, b"direct")
+
+    path = rivet.download_dataset(f"{endpoint}/direct.txt", cache_dir=tmp_path)
+
+    assert path.read_bytes() == b"direct"
+    assert requests == ["/direct.txt"]
+
+
 def test_http_redirect_preserves_query_and_decodes_body(tmp_path, server) -> None:
     import gzip
 
@@ -1550,9 +1563,12 @@ def test_storage_directory_load_and_refresh(backend, monkeypatch, tmp_path, serv
 
 
 @pytest.mark.parametrize("backend", ["http", "hf", "s3"])
-@pytest.mark.parametrize("file_format", ["parquet", "ipc-file", "ipc-stream"])
+@pytest.mark.parametrize(
+    ("file_format", "use_proxy"),
+    [("parquet", False), ("ipc-file", False), ("ipc-stream", False), ("parquet", True)],
+)
 def test_remote_memory_load_only_reads_requested_split(
-    backend, file_format, monkeypatch, tmp_path, server
+    backend, file_format, use_proxy, monkeypatch, tmp_path, server
 ):
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -1569,6 +1585,11 @@ def test_remote_memory_load_only_reads_requested_split(
         ext = "arrow"
     content = output.getvalue()
     endpoint, routes, requests = server
+    if use_proxy:
+        monkeypatch.delenv("REQUEST_METHOD", raising=False)
+        monkeypatch.setenv("HTTP_PROXY", endpoint)
+        monkeypatch.setenv("NO_PROXY", "")
+        endpoint = "http://rivet-proxy-test.invalid"
     selected = f"nested/train-000.{ext}"
     other = f"nested/test-000.{ext}"
     etag = '"shard-1"'
@@ -1578,6 +1599,7 @@ def test_remote_memory_load_only_reads_requested_split(
         route = f"/{selected}?token=a%2Bb"
     elif backend == "hf":
         monkeypatch.setenv("HF_ENDPOINT", endpoint)
+        monkeypatch.setenv("HF_TOKEN", "rivet-test")
         monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
         monkeypatch.setenv("RIVET_HF_BACKEND", "opendal")
         source = "hf:owner/data"
@@ -1621,6 +1643,11 @@ def test_remote_memory_load_only_reads_requested_split(
         return 200, {"Content-Length": str(len(content)), "ETag": etag}, content
 
     routes[route] = read
+    if use_proxy:
+        proxy_routes = {endpoint + path: response for path, response in routes.items()}
+        routes.clear()
+        routes.update(proxy_routes)
+        route = endpoint + route
     cache_dir = tmp_path / "cache"
     dataset = rivet.load_dataset(source, split="train", storage="memory", cache_dir=cache_dir)
     assert [(dataset.get_encoded(i)["image"], dataset.get_encoded(i)["label"]) for i in range(2)] == [

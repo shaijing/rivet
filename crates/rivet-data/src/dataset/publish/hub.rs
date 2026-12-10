@@ -11,6 +11,7 @@ use xet::xet_session::{Sha256Policy, XetSessionBuilder};
 
 use super::parquet::{HubSharding, prepare_splits, shard_split};
 use crate::dataset::DataFiles;
+use crate::dataset::network::blocking_client;
 use crate::dataset::remote::{self, parse_url};
 use crate::errors::{DataResult, invalid_argument};
 
@@ -98,7 +99,7 @@ pub fn push_to_hub(
         options.data_files.as_ref(),
         options.sharding,
     )?;
-    let client = remote::client()?;
+    let client = blocking_client()?;
     let repo_url = remote::at(
         &endpoint,
         &["api", "datasets", namespace, name, "revision", "main"],

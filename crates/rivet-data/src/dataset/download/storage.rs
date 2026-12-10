@@ -3,6 +3,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use opendal::layers::RetryLayer;
 use opendal::options::{ListOptions, ReaderOptions};
 use opendal::{Operator, blocking, services};
 use serde_json::json;
@@ -106,7 +107,11 @@ impl DirectorySource {
                     .ok_or_else(|| {
                         invalid_argument("file dataset directory must be valid UTF-8")
                     })?;
-                blocking_operator(services::Fs::default().root(root))?
+                let _guard = runtime()?.enter();
+                let operator = Operator::new(services::Fs::default().root(root))
+                    .map_err(io::Error::other)?
+                    .layer(RetryLayer::new());
+                blocking::Operator::new(operator).map_err(io::Error::other)?
             }
             Self::Memory { operator, .. } => {
                 let _guard = runtime()?.enter();

@@ -12,7 +12,8 @@ use url::Url;
 use walkdir::WalkDir;
 
 use super::{DataFiles, archive, cache::clone_or_copy, parse_url, storage, transfer};
-use crate::dataset::remote::{at, client, hf_token};
+use crate::dataset::network::{blocking_client, git_command};
+use crate::dataset::remote::{at, hf_token};
 use crate::dataset::selection::match_selection;
 use crate::errors::{DataResult, invalid_argument};
 use transfer::{json_body, request};
@@ -59,17 +60,17 @@ pub(super) fn git(url: &str, destination: &Path, revision: Option<&str>) -> Data
         Ok(())
     };
     let checkout = || {
-        let mut command = Command::new("git");
+        let mut command = git_command();
         command.arg("-C").arg(destination);
         command
     };
     let head = if let Some(revision) = revision {
-        run(Command::new("git").arg("init").arg(destination))?;
+        run(git_command().arg("init").arg(destination))?;
         run(checkout().args(["remote", "add", "origin", url]))?;
         run(checkout().args(["fetch", "--depth=1", "--", "origin", revision]))?;
         "FETCH_HEAD"
     } else {
-        run(Command::new("git")
+        run(git_command()
             .args(["clone", "--depth=1", "--no-checkout", "--", url])
             .arg(destination))?;
         "HEAD"
@@ -296,7 +297,7 @@ pub(super) fn inspect_hf(repo: &str, revision: Option<&str>) -> DataResult<HfRep
     if !matches!(endpoint.scheme(), "http" | "https") || endpoint.host().is_none() {
         return Err(invalid_argument("invalid Hugging Face endpoint"));
     }
-    let client = client()?;
+    let client = blocking_client()?;
     let token = hf_token();
     let get = |url: Url| {
         let request = client.get(url);

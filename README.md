@@ -43,6 +43,16 @@ other hosts. Git downloads require the `git` executable. Hugging Face uses
 the Hub token from `HF_TOKEN` or the saved Hugging Face token file.
 Pass `revision` for a Git or Hugging Face branch, tag, or commit.
 
+Set `HTTP_PROXY`, `HTTPS_PROXY`, or `ALL_PROXY` in the process environment
+to route dataset transfers through a proxy. Use `NO_PROXY` for hosts that
+should connect directly. These settings apply to HTTP(S), Hugging Face/Xet,
+S3, and Git over HTTP(S), from Rust, Python, or the CLI.
+
+~~~bash
+export HTTPS_PROXY=http://127.0.0.1:7890
+export NO_PROXY=localhost,127.0.0.1
+~~~
+
 Hugging Face file downloads use OpenDAL by default. OpenDAL supports Xet and
 respects `HF_HUB_DISABLE_XET` for HTTP-only downloads. Set
 `RIVET_HF_BACKEND=http` to use Rivet's HTTP downloader with cross-process

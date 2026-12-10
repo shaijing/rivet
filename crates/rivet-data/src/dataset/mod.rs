@@ -5,6 +5,7 @@ pub mod download;
 pub mod image_folder;
 pub mod manifest;
 pub mod memory;
+mod network;
 mod prepare;
 pub mod publish;
 mod remote;

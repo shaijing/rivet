@@ -1,25 +1,12 @@
 use std::fs;
-use std::io;
 use std::path::PathBuf;
-use std::time::Duration;
 
-use reqwest::blocking::Client;
 use url::Url;
 
 use crate::errors::{DataResult, invalid_argument};
 
 pub(super) fn parse_url(value: &str) -> DataResult<Url> {
     Url::parse(value).map_err(invalid_argument)
-}
-
-pub(super) fn client() -> DataResult<Client> {
-    Client::builder()
-        // The blocking client applies timeout separately to each body read.
-        .timeout(Duration::from_secs(60))
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent(concat!("rivet/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|err| io::Error::other(err.without_url()).into())
 }
 
 pub(super) fn hf_token() -> Option<String> {
