@@ -1,6 +1,8 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageSample;
 use crate::transforms::with_rgb_pixels;
+use rivet_core::ExactOutput;
+use std::ops::{AddAssign, Mul, Shr};
 use std::str::FromStr;
 
 /// Interpolation policy owned by Rivet rather than the image backend.
@@ -173,6 +175,11 @@ impl ResizeConfig {
 // Pillow Resample.c: separable RGB/u8 resampling with signed 22-bit
 // coefficients. Each pass clips and rounds to u8 before the next pass.
 const PRECISION: i64 = 1 << 22;
+const VERTICAL_BLOCK: usize = 256;
+
+fn clip_fixed(value: i64) -> u8 {
+    ((value + (PRECISION >> 1)) >> 22).clamp(0, 255) as u8
+}
 
 fn filter(mode: InterpolationMode, x: f64) -> f64 {
     if mode == InterpolationMode::Box {
@@ -242,6 +249,82 @@ fn coefficients(input: usize, output: usize, mode: InterpolationMode) -> Vec<Coe
         .collect()
 }
 
+fn vertical_fits_i32(weights: &[i32]) -> bool {
+    // Bound every partial sum, including the rounding bias and negative
+    // lobes. Unusually wide filters keep the original i64 arithmetic.
+    let limit = (i64::from(i32::MAX) - (PRECISION >> 1)) / 255;
+    weights
+        .iter()
+        .try_fold(0_i64, |sum, &weight| {
+            let sum = sum + i64::from(weight).abs();
+            (sum <= limit).then_some(sum)
+        })
+        .is_some()
+}
+
+#[inline]
+fn accumulate_vertical<T>(sums: &mut [T], values: &[u8], weight: T)
+where
+    T: Copy + From<u8> + AddAssign + Mul<Output = T>,
+{
+    for (sum, &value) in sums.iter_mut().zip(values) {
+        *sum += T::from(value) * weight;
+    }
+}
+
+fn write_vertical_row<T>(
+    pixels: &[u8],
+    row_bytes: usize,
+    coeff: &Coefficients,
+    out: &mut ExactOutput<u8>,
+    accumulate: impl Fn(&mut [T], &[u8], T),
+) -> rivet_core::Result<()>
+where
+    T: Copy + From<u8> + From<i32> + Into<i64> + AddAssign + Mul<Output = T> + Shr<u32, Output = T>,
+{
+    let bias = T::from((PRECISION >> 1) as i32);
+    let mut sums = [bias; VERTICAL_BLOCK];
+    for start in (0..row_bytes).step_by(VERTICAL_BLOCK) {
+        let len = VERTICAL_BLOCK.min(row_bytes - start);
+        let block = &mut sums[..len];
+        block.fill(bias);
+        for (row, &weight) in coeff.weights.iter().enumerate() {
+            let offset = (coeff.start + row) * row_bytes + start;
+            accumulate(block, &pixels[offset..offset + len], T::from(weight));
+        }
+        out.extend_exact(
+            block
+                .iter()
+                .map(|&sum| (sum >> 22).into().clamp(0, 255) as u8),
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn accumulate_vertical_avx2(sums: &mut [i32], values: &[u8], weight: i32) {
+    use std::arch::x86_64::*;
+    let len = sums.len().min(values.len());
+    let vector_len = len / 8 * 8;
+    let weights = _mm256_set1_epi32(weight);
+    for index in (0..vector_len).step_by(8) {
+        // SAFETY: each iteration covers eight bytes and eight i32 values.
+        // The load and store intrinsics allow unaligned pointers.
+        unsafe {
+            let source = values.as_ptr().add(index).cast::<__m128i>();
+            let target = sums.as_mut_ptr().add(index).cast::<__m256i>();
+            let samples = _mm256_cvtepu8_epi32(_mm_loadl_epi64(source));
+            let products = _mm256_mullo_epi32(samples, weights);
+            _mm256_storeu_si256(
+                target,
+                _mm256_add_epi32(_mm256_loadu_si256(target), products),
+            );
+        }
+    }
+    accumulate_vertical(&mut sums[vector_len..], &values[vector_len..], weight);
+}
+
 pub(crate) fn resize_rgb(
     source: &[u8],
     iw: usize,
@@ -292,7 +375,6 @@ pub(crate) fn resize_rgb(
             },
         )?);
     }
-    let clip = |value: i64| ((value + (PRECISION >> 1)) >> 22).clamp(0, 255) as u8;
     let horizontal = if iw != ow {
         let coeffs = coefficients(iw, ow, mode);
         Some(Tensor::from_exact_writer::<u8, _, _>(
@@ -311,9 +393,9 @@ pub(crate) fn resize_rgb(
                             sums[1] += i64::from(pixel[1]) * i64::from(weight);
                             sums[2] += i64::from(pixel[2]) * i64::from(weight);
                         }
-                        out.write_next(clip(sums[0]))?;
-                        out.write_next(clip(sums[1]))?;
-                        out.write_next(clip(sums[2]))?;
+                        out.write_next(clip_fixed(sums[0]))?;
+                        out.write_next(clip_fixed(sums[1]))?;
+                        out.write_next(clip_fixed(sums[2]))?;
                     }
                 }
                 Ok(())
@@ -335,20 +417,52 @@ pub(crate) fn resize_rgb(
     let coeffs = coefficients(ih, oh, mode);
     // The horizontal result is the required u8 pass boundary, not a staging
     // Vec. Vertical output goes straight into the final aligned tensor.
+    let row_bytes = ow
+        .checked_mul(3)
+        .ok_or(rivet_core::Error::ShapeElementCountOverflow)?;
+    #[cfg(target_arch = "x86_64")]
+    let avx2 = row_bytes >= 64 && std::arch::is_x86_feature_detected!("avx2");
     let vertical = |pixels: &[u8]| {
         Tensor::from_exact_writer::<u8, _, _>([oh, ow, 3], &Device::Cpu, |out| {
             for coeff in &coeffs {
-                for x in 0..ow {
-                    let mut sums = [0i64; 3];
-                    for (row, &weight) in coeff.weights.iter().enumerate() {
-                        let offset = ((coeff.start + row) * ow + x) * 3;
-                        sums[0] += i64::from(pixels[offset]) * i64::from(weight);
-                        sums[1] += i64::from(pixels[offset + 1]) * i64::from(weight);
-                        sums[2] += i64::from(pixels[offset + 2]) * i64::from(weight);
+                let offset = coeff.start * row_bytes;
+                if coeff.weights.as_slice() == [PRECISION as i32] {
+                    out.extend_from_slice(&pixels[offset..offset + row_bytes])?;
+                    continue;
+                }
+                if row_bytes < 128
+                    && let [first, second] = coeff.weights.as_slice()
+                {
+                    let (a, b) = (i64::from(*first), i64::from(*second));
+                    let rows = &pixels[offset..offset + 2 * row_bytes];
+                    let (first, second) = rows.split_at(row_bytes);
+                    out.extend_exact(
+                        first
+                            .iter()
+                            .zip(second)
+                            .map(|(&x, &y)| clip_fixed(i64::from(x) * a + i64::from(y) * b)),
+                    )?;
+                    continue;
+                }
+                if vertical_fits_i32(&coeff.weights) {
+                    #[cfg(target_arch = "x86_64")]
+                    if avx2 {
+                        write_vertical_row::<i32>(
+                            pixels,
+                            row_bytes,
+                            coeff,
+                            out,
+                            |sums, values, weight| {
+                                // SAFETY: runtime feature detection above; both input slices
+                                // cover every vector read and write.
+                                unsafe { accumulate_vertical_avx2(sums, values, weight) }
+                            },
+                        )?;
+                        continue;
                     }
-                    out.write_next(clip(sums[0]))?;
-                    out.write_next(clip(sums[1]))?;
-                    out.write_next(clip(sums[2]))?;
+                    write_vertical_row::<i32>(pixels, row_bytes, coeff, out, accumulate_vertical)?;
+                } else {
+                    write_vertical_row::<i64>(pixels, row_bytes, coeff, out, accumulate_vertical)?;
                 }
             }
             Ok(())
@@ -367,9 +481,93 @@ pub(crate) fn resize_rgb(
 
 #[cfg(test)]
 mod tests {
-    use super::{InterpolationMode, ResizeConfig};
+    use super::{
+        Coefficients, InterpolationMode, PRECISION, ResizeConfig, coefficients, resize_rgb,
+    };
     use crate::sample::image::{DecodedSample, ImageSample};
     use rivet_core::{DType, Device, Tensor};
+
+    fn scalar_vertical(pixels: &[u8], row_bytes: usize, rows: &[Coefficients]) -> Vec<u8> {
+        rows.iter()
+            .flat_map(|coeff| {
+                (0..row_bytes).map(move |byte| {
+                    let sum: i64 = coeff
+                        .weights
+                        .iter()
+                        .enumerate()
+                        .map(|(row, &weight)| {
+                            i64::from(pixels[(coeff.start + row) * row_bytes + byte])
+                                * i64::from(weight)
+                        })
+                        .sum();
+                    ((sum + (1 << 21)) >> 22).clamp(0, 255) as u8
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn vertical_resize_matches_scalar_for_strided_inputs_and_odd_sizes() {
+        for mode in [
+            InterpolationMode::Bilinear,
+            InterpolationMode::Bicubic,
+            InterpolationMode::Lanczos3,
+            InterpolationMode::Box,
+            InterpolationMode::Hamming,
+        ] {
+            for (iw, ih, ow, oh) in [
+                (1, 1, 1, 17),
+                (31, 17, 31, 35),
+                (173, 33, 147, 17),
+                (87, 321, 87, 5),
+            ] {
+                let base = Tensor::from_exact_iter(
+                    (0..iw * ih * 3).map(|i| ((i * 61 ^ (i / 9)) % 256) as u8),
+                    [iw, ih, 3],
+                    &Device::Cpu,
+                )
+                .unwrap();
+                let view = base.permute(&[1, 0, 2]).unwrap();
+                let input = view.to_vec::<u8>().unwrap();
+                let horizontal = resize_rgb(&input, iw, ih, ow as u32, ih as u32, mode)
+                    .unwrap()
+                    .to_vec::<u8>()
+                    .unwrap();
+                let expected = scalar_vertical(&horizontal, ow * 3, &coefficients(ih, oh, mode));
+                let actual = ResizeConfig::with_interpolation(ow as u32, oh as u32, mode)
+                    .apply(ImageSample::Decoded(DecodedSample {
+                        image: view,
+                        label: 42,
+                    }))
+                    .unwrap()
+                    .into_decoded()
+                    .unwrap();
+                assert_eq!(actual.image.dims(), [oh, ow, 3]);
+                assert_eq!(actual.label, 42);
+                assert_eq!(
+                    actual.image.to_vec::<u8>().unwrap(),
+                    expected,
+                    "{mode:?} {iw}x{ih} -> {ow}x{oh}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vertical_weight_bound_preserves_wide_signed_accumulation() {
+        let coeff = Coefficients {
+            start: 0,
+            weights: vec![(3 * PRECISION) as i32, (-2 * PRECISION) as i32],
+        };
+        let pixels = [255, 200, 0, 255, 255, 200];
+        assert!(!super::vertical_fits_i32(&coeff.weights));
+        let expected = scalar_vertical(&pixels, 3, std::slice::from_ref(&coeff));
+        let actual = Tensor::from_exact_writer([3], &Device::Cpu, |out| {
+            super::write_vertical_row::<i64>(&pixels, 3, &coeff, out, super::accumulate_vertical)
+        })
+        .unwrap();
+        assert_eq!(actual.to_vec::<u8>().unwrap(), expected);
+    }
 
     #[test]
     fn resize_config_defaults_to_bilinear() {

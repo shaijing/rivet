@@ -10,6 +10,31 @@ fn sample(input: &Tensor) -> ImageSample {
     })
 }
 
+fn resize_vertical(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("resize_vertical");
+    for (width, height, output_height) in [(31usize, 33, 57), (223, 447, 225), (641, 481, 239)] {
+        let input = Tensor::from_exact_iter(
+            (0..width * height * 3).map(|i| (i.wrapping_mul(17) ^ (i / 31)) as u8),
+            [height, width, 3],
+            &Device::Cpu,
+        )
+        .unwrap();
+        group.throughput(Throughput::Elements((width * output_height) as u64));
+        for mode in [
+            InterpolationMode::Bilinear,
+            InterpolationMode::Bicubic,
+            InterpolationMode::Lanczos3,
+        ] {
+            let resize = ResizeConfig::with_interpolation(width as u32, output_height as u32, mode);
+            let name = format!("{mode:?}/{width}x{height}-to-{output_height}");
+            group.bench_function(BenchmarkId::from_parameter(name), |bench| {
+                bench.iter(|| black_box(resize.apply(black_box(sample(&input))).unwrap()));
+            });
+        }
+    }
+    group.finish();
+}
+
 fn transforms(criterion: &mut Criterion) {
     for size in [32usize, 224, 512] {
         // Benchmark the nonzero offsets used by the decoded slab cache.
@@ -106,6 +131,6 @@ fn transforms(criterion: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(20).warm_up_time(Duration::from_millis(300)).measurement_time(Duration::from_secs(1));
-    targets = transforms
+    targets = transforms, resize_vertical
 }
 criterion_main!(benches);
