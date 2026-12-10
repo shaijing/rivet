@@ -1,0 +1,50 @@
+import numpy as np
+import pytest
+
+from rivet import Tensor, linalg
+
+
+@pytest.mark.parametrize("dtype", ["uint8", "uint32", "int16", "int32", "int64", "float16", "float32", "float64"])
+def test_tensor_owns_imported_numpy_data(dtype):
+    original = np.arange(12, dtype=dtype).reshape(3, 4)[:, ::-1]
+    expected = original.copy()
+    tensor = Tensor.from_numpy(original)
+    original[...] = 0
+    assert tensor.shape == (3, 4)
+    assert tensor.strides == (4, 1)
+    assert tensor.dtype == dtype
+    assert tensor.device == "cpu"
+    np.testing.assert_array_equal(tensor.numpy(), expected)
+
+
+def test_tensor_view_export_preserves_aliases_and_lifetime():
+    source = Tensor([[0, 1, 2], [3, 4, 5]], dtype="int32")
+    root = source.numpy()
+    view = source.transpose(0, 1).narrow(0, 1, 2)
+    array = np.asarray(view)
+    dlpack = np.from_dlpack(view)
+    assert isinstance(view, Tensor) and not view.is_contiguous()
+    assert array.ctypes.data == dlpack.ctypes.data
+    assert np.shares_memory(root, array)
+    assert not array.flags.writeable
+    assert view.strides == (1, 3)
+    del source, view
+    np.testing.assert_array_equal(array, [[1, 4], [2, 5]])
+    np.testing.assert_array_equal(dlpack, array)
+
+
+def test_tensor_operations_and_linalg_keep_native_results():
+    a = Tensor([[1, 2], [3, 4]], dtype="float32")
+    ones = Tensor.ones((2, 2))
+    product = a @ ones
+    assert isinstance(product, Tensor)
+    np.testing.assert_array_equal(product.numpy(), [[3, 3], [7, 7]])
+    assert isinstance(linalg.matmul(a, ones.numpy()), Tensor)
+    assert isinstance(linalg.matmul(a.numpy(), ones.numpy()), np.ndarray)
+    assert isinstance(linalg.addmm(ones, a, a), Tensor)
+    np.testing.assert_array_equal((a + ones).sum(1, keepdim=True).numpy(), [[5], [9]])
+    assert Tensor.stack([a[0], a[-1]]).shape == a.shape
+    assert Tensor.cat([a, a]).shape == (4, 2)
+    assert a.reshape((4,)).astype("int32").dtype == "int32"
+    with pytest.raises(IndexError):
+        _ = a[-3]

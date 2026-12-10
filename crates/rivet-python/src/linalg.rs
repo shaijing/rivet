@@ -1,7 +1,10 @@
 use pyo3::{exceptions::PyValueError, prelude::*};
 use rivet_core::{MatrixSide, TriangularOptions};
 
-use crate::{error::to_py_err, numpy::tensor_to_numpy, structured::tensor_from_numpy};
+use crate::{
+    error::to_py_err,
+    tensor::{is_tensor, tensor_input, tensor_matmul, tensor_output},
+};
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(matmul, module)?)?;
@@ -19,17 +22,12 @@ fn matmul(
     rhs: &Bound<'_, PyAny>,
     broadcast: bool,
 ) -> PyResult<Py<PyAny>> {
-    let (lhs, rhs) = (tensor_from_numpy(lhs)?, tensor_from_numpy(rhs)?);
+    let native = is_tensor(lhs) || is_tensor(rhs);
+    let (lhs, rhs) = (tensor_input(lhs)?, tensor_input(rhs)?);
     let out = py
-        .detach(move || {
-            if broadcast && (lhs.rank() > 2 || rhs.rank() > 2) {
-                lhs.broadcast_matmul(&rhs)
-            } else {
-                lhs.matmul(&rhs)
-            }
-        })
+        .detach(move || tensor_matmul(&lhs, &rhs, broadcast))
         .map_err(to_py_err)?;
-    tensor_to_numpy(py, out)
+    tensor_output(py, out, native)
 }
 
 /// Compute beta*add + alpha*(lhs @ rhs) for rank-two inputs.
@@ -43,15 +41,12 @@ fn addmm(
     alpha: f64,
     beta: f64,
 ) -> PyResult<Py<PyAny>> {
-    let (add, lhs, rhs) = (
-        tensor_from_numpy(add)?,
-        tensor_from_numpy(lhs)?,
-        tensor_from_numpy(rhs)?,
-    );
+    let native = is_tensor(add) || is_tensor(lhs) || is_tensor(rhs);
+    let (add, lhs, rhs) = (tensor_input(add)?, tensor_input(lhs)?, tensor_input(rhs)?);
     let out = py
         .detach(move || add.addmm(&lhs, &rhs, alpha, beta))
         .map_err(to_py_err)?;
-    tensor_to_numpy(py, out)
+    tensor_output(py, out, native)
 }
 
 /// Fused batched matrix multiplication. Use reduce=True to sum batch products.
@@ -66,11 +61,8 @@ fn batched_addmm(
     beta: f64,
     reduce: bool,
 ) -> PyResult<Py<PyAny>> {
-    let (add, lhs, rhs) = (
-        tensor_from_numpy(add)?,
-        tensor_from_numpy(lhs)?,
-        tensor_from_numpy(rhs)?,
-    );
+    let native = is_tensor(add) || is_tensor(lhs) || is_tensor(rhs);
+    let (add, lhs, rhs) = (tensor_input(add)?, tensor_input(lhs)?, tensor_input(rhs)?);
     let out = py
         .detach(move || {
             if reduce {
@@ -80,7 +72,7 @@ fn batched_addmm(
             }
         })
         .map_err(to_py_err)?;
-    tensor_to_numpy(py, out)
+    tensor_output(py, out, native)
 }
 
 /// Solve a triangular system for matrix or explicit vector right-hand sides.
@@ -102,7 +94,8 @@ fn triangular_solve(
         "right" => MatrixSide::Right,
         _ => return Err(PyValueError::new_err("side must be left or right")),
     };
-    let (matrix, rhs) = (tensor_from_numpy(matrix)?, tensor_from_numpy(rhs)?);
+    let native = is_tensor(matrix) || is_tensor(rhs);
+    let (matrix, rhs) = (tensor_input(matrix)?, tensor_input(rhs)?);
     let options = TriangularOptions {
         upper,
         unit_diagonal,
@@ -120,5 +113,5 @@ fn triangular_solve(
             }
         })
         .map_err(to_py_err)?;
-    tensor_to_numpy(py, out)
+    tensor_output(py, out, native)
 }

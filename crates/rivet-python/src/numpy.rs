@@ -4,9 +4,41 @@ use numpy::{
     PyArrayDyn, PyArrayMethods,
     ndarray::{ArrayViewD, IxDyn, ShapeBuilder},
 };
-use pyo3::prelude::*;
-use rivet_core::{DType, Tensor};
+use pyo3::{exceptions::PyValueError, prelude::*};
+use rivet_core::{DType, Device, Tensor};
 use rivet_vision::api::invalid_argument;
+
+pub(crate) fn tensor_from_numpy(value: &Bound<'_, PyAny>) -> PyResult<Tensor> {
+    macro_rules! read {
+        ($ty:ty) => {
+            if let Ok(array) = value.cast::<PyArrayDyn<$ty>>() {
+                let read = array.readonly();
+                let view = read.as_array();
+                return Tensor::from_exact_iter(view.iter().copied(), view.shape(), &Device::Cpu)
+                    .map_err(to_py_err);
+            }
+        };
+    }
+    read!(u8);
+    read!(u32);
+    read!(i16);
+    read!(i32);
+    read!(f32);
+    read!(i64);
+    read!(f64);
+    read!(half::f16);
+    if value
+        .getattr("dtype")
+        .and_then(|dtype| dtype.getattr("name"))
+        .and_then(|name| name.extract::<String>())
+        .is_ok_and(|name| name == "bfloat16")
+    {
+        read!(half::bf16);
+    }
+    Err(PyValueError::new_err(
+        "expected a NumPy array with a Rivet-supported numeric dtype",
+    ))
+}
 
 #[pyclass]
 struct TensorArrayOwner {

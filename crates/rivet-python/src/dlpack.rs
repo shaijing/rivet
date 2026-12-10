@@ -5,7 +5,7 @@ use std::ffi::{c_char, c_void};
 
 const DLTENSOR: &[u8] = b"dltensor\0";
 const DLTENSOR_VERSIONED: &[u8] = b"dltensor_versioned\0";
-const DL_DEVICE_CPU: i32 = 1;
+pub(crate) const DL_DEVICE_CPU: i32 = 1;
 const DLPACK_MAJOR_VERSION: u32 = 1;
 const DLPACK_MINOR_VERSION: u32 = 0;
 const DLPACK_FLAG_BITMASK_READ_ONLY: u64 = 1 << 0;
@@ -350,7 +350,7 @@ impl PyDLPackTensor {
         }
     }
 
-    fn export_shared(
+    pub(crate) fn export_shared(
         &self,
         py: Python<'_>,
         stream: Option<i64>,

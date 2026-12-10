@@ -39,7 +39,7 @@ from ._io import (
 )
 from ._loader import DataLoader
 from ._pipeline import Pipeline
-from ._rivet import load_dataset
+from ._rivet import Tensor, load_dataset
 from ._spectrogram import SpectrogramSample
 from ._structured import (
     AnnotatedSample,
@@ -69,6 +69,7 @@ __all__ = [
     "StructuredDataLoader",
     "StructuredPipeline",
     "Transform",
+    "Tensor",
     "UniformTemporalSubsample",
     "VideoSample",
     "VolumeSample",

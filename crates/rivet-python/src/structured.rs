@@ -1,10 +1,10 @@
 use crate::dlpack::PyDLPackTensor;
 use crate::error::to_py_err;
+pub(crate) use crate::numpy::tensor_from_numpy;
 use crate::numpy::tensor_to_numpy;
 use crate::pipeline::PyTransform;
-use numpy::{PyArrayDyn, PyArrayMethods};
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
-use rivet_core::{DType, Device, Tensor};
+use rivet_core::{DType, Tensor};
 use rivet_vision::api::{
     AtLeastOneBBoxRandomCropConfig, BBoxSafeRandomCropConfig, BBoxSubsetSafeRandomCropConfig,
     BatchMixConfig, BoxFormat, ImageAxisOrder, ImageBatch, RandomIoUCropConfig, StructuredBatch,
@@ -12,34 +12,6 @@ use rivet_vision::api::{
 };
 use rivet_vision::structured::CropNonEmptyMaskConfig;
 
-pub(crate) fn tensor_from_numpy(value: &Bound<'_, PyAny>) -> PyResult<Tensor> {
-    macro_rules! read {
-        ($ty:ty) => {
-            if let Ok(array) = value.cast::<PyArrayDyn<$ty>>() {
-                let read = array.readonly();
-                let view = read.as_array();
-                return Tensor::from_exact_iter(view.iter().copied(), view.shape(), &Device::Cpu)
-                    .map_err(to_py_err);
-            }
-        };
-    }
-    read!(u8);
-    read!(f32);
-    read!(i64);
-    read!(f64);
-    read!(half::f16);
-    if value
-        .getattr("dtype")
-        .and_then(|dtype| dtype.getattr("name"))
-        .and_then(|name| name.extract::<String>())
-        .is_ok_and(|name| name == "bfloat16")
-    {
-        read!(half::bf16);
-    }
-    Err(PyValueError::new_err(
-        "expected a NumPy array of dtype uint8, int64, float16, bfloat16, float32, or float64",
-    ))
-}
 fn axis(layout: &str) -> PyResult<ImageAxisOrder> {
     match layout {
         "HWC" => Ok(ImageAxisOrder::Hwc),

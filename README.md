@@ -556,6 +556,21 @@ updated = linalg.addmm(c, a, b, alpha=2.0, beta=0.5)
 solution = linalg.triangular_solve(lower, rhs)
 ```
 
+Use `rivet.Tensor` to keep intermediate results in Rust-owned CPU storage:
+
+```python
+from rivet import Tensor
+
+a = Tensor([[1, 2], [3, 4]], dtype="float32")
+b = Tensor.ones((2, 2))
+c = a.transpose(0, 1) @ b
+array = c.numpy()
+```
+
+NumPy inputs are copied into aligned storage. `tensor.numpy()` returns a
+read-only zero-copy view, and the tensor itself implements the NumPy and
+DLPack protocols. `rivet.linalg` returns a Tensor when any input is a Tensor.
+
 Shapes are strict; `addmm`, `addmv`, and
 `addr` do not broadcast their addend. Coefficients are converted to the tensor
 dtype, and zero coefficients ignore the corresponding operand values.

@@ -12,6 +12,7 @@ mod pipeline;
 mod publish;
 mod spectrogram;
 mod structured;
+mod tensor;
 mod text;
 mod volume;
 
@@ -20,6 +21,7 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     text::register(m)?;
     linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;
+    m.add_class::<tensor::PyTensor>()?;
     m.add_class::<dataset::PyArrowDataset>()?;
     m.add("_HAS_LANCE", cfg!(feature = "lance"))?;
     m.add_class::<dataset::PyLanceDataset>()?;
