@@ -6,13 +6,19 @@ use std::fmt::Write;
 use std::path::PathBuf;
 
 use anstyle::AnsiColor;
+use clap::builder::Styles;
 use clap::{Parser, Subcommand, ValueEnum};
 use rivet_data::dataset::{
     self, DataFiles, DownloadFormat, DownloadOptions, PreparedFormat, TorchDatasetProvider,
 };
 
 #[derive(Parser)]
-#[command(name = "rivet", version, about = "Manage Rivet datasets.")]
+#[command(
+    name = "rivet",
+    version,
+    about = "Manage Rivet datasets.",
+    styles = Styles::styled().literal(AnsiColor::Cyan.on_default().bold()),
+)]
 pub struct Cli {
     /// Control color in tables, help and diagnostics.
     #[arg(long, global = true, value_enum, default_value = "auto")]

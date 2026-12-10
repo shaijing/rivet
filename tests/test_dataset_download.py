@@ -1139,7 +1139,9 @@ def test_cli_color_modes(tmp_path: Path, capsys, monkeypatch) -> None:
     cache = ["--cache-dir", str(tmp_path)]
     monkeypatch.setenv("NO_COLOR", "1")
     assert main(["--color=always", "--help"]) == 0
-    assert "\x1b[" in capsys.readouterr().out
+    help_output = capsys.readouterr().out
+    for command in ("list", "path", "info", "download", "delete", "help"):
+        assert f"\x1b[1m\x1b[36m{command}\x1b[0m" in help_output
     assert main(["path", "--color", "never", "--help"]) == 0
     assert "\x1b[" not in capsys.readouterr().out
 
