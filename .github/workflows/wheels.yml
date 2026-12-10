@@ -69,7 +69,7 @@ jobs:
           command: build
           args: >-
             --release --locked --zig --manylinux 2_35 --auditwheel repair
-            --features blas
+            --features blas,mimalloc
             --interpreter python --out dist
 
       - name: Inspect repaired wheel
@@ -192,7 +192,7 @@ jobs:
       - name: Build Windows wheel with OpenBLAS
         run: >-
           maturin build --release --locked --target x86_64-pc-windows-msvc
-          --features blas --interpreter python --out dist/windows-raw
+          --features blas,mimalloc --interpreter python --out dist/windows-raw
 
       - name: Inspect and repair Windows wheel
         run: |
@@ -356,7 +356,7 @@ jobs:
       - name: Build macOS ARM64 wheel
         run: >-
           maturin build --release --locked --target aarch64-apple-darwin
-          --features blas --auditwheel skip --interpreter python --out dist/macos-raw
+          --features blas,mimalloc --auditwheel skip --interpreter python --out dist/macos-raw
 
       - name: Repair and inspect macOS wheel
         run: |
