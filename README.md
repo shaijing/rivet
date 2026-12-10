@@ -236,6 +236,17 @@ preferred preparation.
 Both commands accept `--cache-dir`. Run `rivet download --help` for
 revision, refresh, HTTP checksum verification, archive extraction, and split selection options.
 
+Use `rivet path` with the exact name shown by `rivet list` to look up a
+dataset already in the local cache. By default it prints the preferred
+prepared path, or the original path if no preparation exists. With
+`--format`, it prints each matching path on its own line.
+
+```bash
+rivet path cifar10
+rivet path cifar10 --format raw
+rivet path cifar10 --format arrow-ipc-file
+```
+
 Delete a dataset using the exact name shown by `rivet list`. By default this
 removes all matching original downloads and preparations. To remove one
 prepared format, pass `--format`. The Python API is

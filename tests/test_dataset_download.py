@@ -1080,6 +1080,21 @@ def test_cli_list_merges_variants_by_dataset_name(tmp_path: Path, capsys) -> Non
     assert main([*args, "--all"]) == 0
     assert len(json.loads(capsys.readouterr().out)) == 3
 
+    query = ["path", "reviews", "--cache-dir", str(tmp_path)]
+    assert main(query) == 0
+    assert capsys.readouterr().out.splitlines() == [str(prepared)]
+    assert main([*query, "--format", "lance"]) == 0
+    assert capsys.readouterr().out.splitlines() == [str(prepared)]
+    assert main([*query, "--format", "raw"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        str(tmp_path / "downloads" / "http" / key / "reviews.jsonl")
+        for key in ("first", "second")
+    ]
+    assert main([*query, "--format", "arrow"]) == 1
+    missing = capsys.readouterr()
+    assert missing.out == ""
+    assert "no matching cached dataset" in missing.err
+
 
 @pytest.mark.skipif(_HAS_LANCE, reason="Rivet built with Lance")
 def test_lance_requires_explicit_build_feature(tmp_path, server) -> None:

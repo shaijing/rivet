@@ -28,6 +28,15 @@ def _parser() -> argparse.ArgumentParser:
     listing.add_argument("--json", action="store_true", help="emit JSON")
     listing.add_argument("--all", action="store_true", help="show every original download variant")
 
+    path = commands.add_parser("path", help="print local paths for a cached dataset")
+    path.add_argument("name", help="exact dataset name shown by rivet list")
+    path.add_argument("--cache-dir", type=Path, help="override the XDG dataset cache")
+    path.add_argument(
+        "--format",
+        choices=("raw", "arrow", "arrow-ipc-file", "arrow-ipc-stream", "lance"),
+        help="select a format (default: prefer the prepared dataset shown by rivet list)",
+    )
+
     download = commands.add_parser("download", help="download or convert a dataset")
     download.add_argument(
         "source", help="hf:, git:, github:, torch:, http(s)://, file://, or s3:// source"
@@ -143,6 +152,23 @@ def _dataset_rows(entries: list[dict], show_all: bool) -> list[dict]:
     ]
 
 
+def _dataset_paths(entries: list[dict], name: str, format: str | None) -> list[Path]:
+    matches = [entry for entry in entries if entry["name"] == name]
+    if format is None:
+        rows = _dataset_rows(matches, show_all=False)
+        return [(rows[0]["prepared"] or rows[0]["original"])["path"]] if rows else []
+
+    if format == "raw":
+        return sorted({entry["path"] for entry in matches if entry["kind"] == "download"})
+
+    format = "arrow-ipc-file" if format == "arrow" else format
+    return sorted({
+        entry["path"]
+        for entry in matches
+        if entry["kind"] != "download" and format in entry["formats"]
+    })
+
+
 def _print_datasets(entries: list[dict]) -> None:
     if not entries:
         print("No cached datasets found.")
@@ -209,6 +235,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(json.dumps(entries, default=str, ensure_ascii=False))
             else:
                 _print_datasets(entries)
+        elif args.command == "path":
+            paths = _dataset_paths(list_datasets(args.cache_dir), args.name, args.format)
+            if not paths:
+                raise ValueError(f"no matching cached dataset for {args.name!r}")
+            for path in paths:
+                print(path)
         elif args.command == "delete":
             count = delete_dataset(args.name, cache_dir=args.cache_dir, format=args.format)
             print(f"Deleted {count} cache {'entry' if count == 1 else 'entries'} for {args.name}.")
