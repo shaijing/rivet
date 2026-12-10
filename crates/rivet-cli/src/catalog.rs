@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use clap::builder::styling::{AnsiColor, Style};
+use anstyle::{AnsiColor, Style};
 use comfy_table::{Cell, Table, TableComponent, presets::NOTHING};
 use rivet_data::dataset::{DatasetEntry, DownloadFormat};
 use serde::Serialize;
@@ -181,43 +181,54 @@ pub(crate) fn paths(
 pub(crate) fn info(
     entries: &[DatasetEntry],
     name: &str,
+    color: bool,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let [heading, label, original_label, prepared_label] = if color {
+        [
+            AnsiColor::Cyan.on_default().bold(),
+            Style::new().bold(),
+            AnsiColor::Yellow.on_default(),
+            AnsiColor::Green.on_default(),
+        ]
+    } else {
+        [Style::new(); 4]
+    };
     let rows = rows(entries, true);
     let mut output = String::new();
     for row in rows.into_iter().filter(|row| row.name == name) {
         if !output.is_empty() {
             output.push('\n');
         }
-        writeln!(output, "Dataset: {}", row.name)?;
+        writeln!(output, "{heading}Dataset: {}{heading:#}", row.name)?;
         if let Some(original) = row.original {
             if let Some(provider) = original.provider {
-                writeln!(output, "Provider: {provider}")?;
+                writeln!(output, "{label}Provider:{label:#} {provider}")?;
             }
             if let Some(source) = &original.source {
-                writeln!(output, "Source: {source}")?;
+                writeln!(output, "{label}Source:{label:#} {source}")?;
             }
             if let Some(revision) = &original.revision {
-                writeln!(output, "Revision: {revision}")?;
+                writeln!(output, "{label}Revision:{label:#} {revision}")?;
             }
             writeln!(
                 output,
-                "Original ({}): {}",
+                "{original_label}Original ({}):{original_label:#} {}",
                 original.formats.join(", "),
                 original.path.display()
             )?;
             if let Some(archive) = &original.original_path {
-                writeln!(output, "Archive: {}", archive.display())?;
+                writeln!(output, "{label}Archive:{label:#} {}", archive.display())?;
             }
         }
         for entry in row.prepared_variants {
             writeln!(
                 output,
-                "Prepared ({}): {}",
+                "{prepared_label}Prepared ({}):{prepared_label:#} {}",
                 entry.formats.join(", "),
                 entry.path.display()
             )?;
             for (split, path) in entry.split_paths(None)? {
-                writeln!(output, "  {split}: {}", path.display())?;
+                writeln!(output, "  {label}{split}:{label:#} {}", path.display())?;
             }
         }
     }

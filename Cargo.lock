@@ -6639,6 +6639,7 @@ dependencies = [
 name = "rivet-cli"
 version = "0.1.0"
 dependencies = [
+ "anstyle",
  "clap",
  "comfy-table",
  "dirs",

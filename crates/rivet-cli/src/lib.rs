@@ -5,7 +5,8 @@ use std::ffi::{OsStr, OsString};
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand, ValueEnum, builder::styling::AnsiColor};
+use anstyle::AnsiColor;
+use clap::{Parser, Subcommand, ValueEnum};
 use rivet_data::dataset::{
     self, DataFiles, DownloadFormat, DownloadOptions, PreparedFormat, TorchDatasetProvider,
 };
@@ -196,7 +197,7 @@ impl Cli {
             }
             Command::Info { name, cache_dir } => {
                 let entries = dataset::list_datasets(cache_root(cache_dir.clone())?)?;
-                catalog::info(&entries, name)
+                catalog::info(&entries, name, self.color.enabled(stdout_terminal))
             }
             Command::Delete {
                 name,

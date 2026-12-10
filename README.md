@@ -234,7 +234,7 @@ rivet download torch:CIFAR10 --format arrow --offline
 ```
 
 Use the global `--color auto|always|never` option to control color in tables,
-help, and diagnostics. The default `auto` uses color for terminal output and
+dataset details, help, and diagnostics. The default `auto` uses color for terminal output and
 respects `NO_COLOR`. Path and JSON output are plain text in every mode.
 
 `rivet list` shows the original format, all prepared formats for the selected

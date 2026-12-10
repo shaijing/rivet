@@ -1060,6 +1060,14 @@ def test_prepared_formats_share_dataset_directory(tmp_path: Path, server, capsys
     assert f"Source: {source}" in info
     assert f"Original (jsonl): {raw}" in info
     monkeypatch.setenv("NO_COLOR", "1")
+    info_args = ["info", row["name"], "--cache-dir", str(tmp_path)]
+    assert main([*info_args, "--color", "always"]) == 0
+    colored_info = capsys.readouterr().out
+    assert "\x1b[36m" in colored_info
+    assert "\x1b[32m" in colored_info
+    assert "\x1b[33m" in colored_info
+    assert main([*info_args, "--color", "never"]) == 0
+    assert capsys.readouterr().out == info
     assert main([*args, "--color", "always"]) == 0
     assert "\x1b[33m" in capsys.readouterr().out
     assert main([*args, "--color", "never"]) == 0
