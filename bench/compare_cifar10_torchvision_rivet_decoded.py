@@ -17,6 +17,11 @@ Example:
 
     .venv/bin/python bench/compare_cifar10_torchvision_rivet_decoded.py \
         --batch 128 --workers 4 --epochs 3
+
+Use ``--s3`` for the R2 CIFAR-10 fixture or pass a custom ``s3://bucket/prefix/``
+to ``--dataset``. Rivet reads S3 settings from the environment or the nearest
+``.env``. Torchvision continues to use its native CIFAR-10 files.
+Use ``--s3 --storage memory`` to read the training split directly into memory.
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ else:
 CIFAR10_MEAN = (0.4914, 0.4822, 0.4465)
 CIFAR10_STD = (0.2470, 0.2435, 0.2616)
 DEFAULT_WORKER_SWEEP = (0, 1, 2, 4, 8, 16)
+CIFAR10_S3_SOURCE = "s3://datasets/cifar10/"
 
 
 def _build_torch_transform(crop_size: int, padding: int) -> Any:
@@ -173,9 +179,13 @@ def _load_decoded_cache(
     max_bytes: int | None,
     *,
     offline: bool,
+    storage: str = "disk",
 ) -> tuple[rivet.LanceDataset, dict[str, Any]]:
     start = time.perf_counter()
-    dataset = load_train_dataset(source, offline=offline)
+    if storage == "memory":
+        dataset = rivet.load_dataset(source, split="train", storage="memory")
+    else:
+        dataset = load_train_dataset(source, offline=offline)
     encoding = detect_encoding(dataset)
     load_seconds = time.perf_counter() - start
     start = time.perf_counter()
@@ -239,12 +249,14 @@ def bench_rivet_decoded(
     max_bytes: int | None,
     *,
     offline: bool = False,
+    storage: str = "disk",
 ) -> dict[str, Any]:
     cached, preparation = _load_decoded_cache(
         source,
         cache_chunk,
         max_bytes,
         offline=offline,
+        storage=storage,
     )
     return {
         **preparation,
@@ -260,8 +272,12 @@ def _run_worker_sweep(args: argparse.Namespace, workers_to_test: Sequence[int]) 
         args.cache_chunk,
         args.max_bytes,
         offline=args.offline,
+        storage=args.storage,
     )
-    print(f"rivet dataset: {args.dataset} ({preparation['encoding']})")
+    print(
+        f"rivet dataset: {args.dataset} "
+        f"({preparation['encoding']}, storage={args.storage})"
+    )
     print(
         f"load={preparation['load_seconds']:.3f}s cache={preparation['cache_seconds']:.3f}s "
         f"batch={args.batch} epochs={args.epochs} crop={args.crop_size} "
@@ -309,6 +325,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="torchvision dataset root (default: the Rivet-managed raw CIFAR-10 cache)",
     )
     add_dataset_args(parser, "--rivet-root")
+    parser.add_argument(
+        "--s3",
+        dest="dataset",
+        action="store_const",
+        const=CIFAR10_S3_SOURCE,
+        help=f"use the R2 CIFAR-10 fixture ({CIFAR10_S3_SOURCE})",
+    )
+    parser.add_argument(
+        "--storage",
+        choices=("disk", "memory"),
+        default="disk",
+        help="Rivet storage for the source dataset (default: %(default)s)",
+    )
     parser.add_argument("--batch", type=int, default=128)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument(
@@ -349,6 +378,8 @@ def main() -> None:
 
     if args.offline and args.download:
         raise SystemExit("--offline cannot be combined with --download")
+    if args.offline and args.storage == "memory":
+        raise SystemExit("--offline cannot be combined with --storage memory")
     if args.worker_sweep is not None:
         workers_to_test = args.worker_sweep or DEFAULT_WORKER_SWEEP
         if min(workers_to_test) < 0 or args.epochs < 2:
@@ -382,11 +413,13 @@ def main() -> None:
         args.cache_chunk,
         args.max_bytes,
         offline=args.offline,
+        storage=args.storage,
     )
 
     print(f"torchvision root        : {torch_root}")
     print(f"rivet dataset           : {args.dataset}")
     print(f"rivet encoding          : {rivet_result['encoding']}")
+    print(f"rivet storage           : {args.storage}")
     print(
         f"batch={args.batch} workers={args.workers} epochs={args.epochs} "
         f"crop={args.crop_size} padding={args.padding} "
