@@ -6683,6 +6683,7 @@ dependencies = [
  "flate2",
  "glob",
  "hex",
+ "hf-xet",
  "http",
  "httpdate",
  "lance",

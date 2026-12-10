@@ -41,6 +41,7 @@ thiserror.workspace = true
 tokio.workspace = true
 url = "2"
 walkdir = "2"
+xet = { package = "hf-xet", version = "1.7" }
 zip = { version = "9.8", default-features = false, features = ["deflate", "bzip2", "lzma"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

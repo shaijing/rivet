@@ -1133,6 +1133,91 @@ def test_cli_list_merges_variants_by_dataset_name(tmp_path: Path, capsys) -> Non
     assert "no matching cached dataset" in missing.err
 
 
+def test_prepare_hub_dataset_preserves_parquet_features(tmp_path: Path) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    source = tmp_path / "source"
+    source.mkdir()
+    features = b'{"info":{"features":{"label":{"_type":"ClassLabel","names":["a","b"]}}}}'
+    train = pa.table({"label": [0, 1]}).replace_schema_metadata(
+        {b"huggingface": features}
+    )
+    with pq.ParquetWriter(
+        source / "train.parquet", train.schema, store_schema=False
+    ) as writer:
+        writer.add_key_value_metadata({b"huggingface": features})
+        writer.write_table(train)
+    (source / "evaluation.csv").write_text("label\n1\n", encoding="utf-8")
+
+    output = tmp_path / "prepared"
+    paths = rivet.prepare_hub_dataset(
+        source,
+        output,
+        data_files={"train": "train.parquet", "validation": "evaluation.csv"},
+    )
+
+    assert paths == [
+        output / "data/train-00000-of-00001.parquet",
+        output / "data/validation-00000-of-00001.parquet",
+    ]
+    assert pq.read_table(paths[0]).equals(train, check_metadata=True)
+    assert pq.read_table(paths[1]).to_pydict() == {"label": [1]}
+
+
+def test_prepare_hub_dataset_shards_preserve_row_order(tmp_path: Path) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    source = tmp_path / "source"
+    source.mkdir()
+    pq.write_table(pa.table({"id": range(4001)}), source / "train-0.parquet")
+    pq.write_table(pa.table({"id": range(4001, 8195)}), source / "train-1.parquet")
+    pq.write_table(pa.table({"id": range(12)}), source / "test.parquet")
+
+    paths = rivet.prepare_hub_dataset(source, tmp_path / "exact", num_shards=3)
+    for split, rows, sizes in [
+        ("train", 8195, [2732, 2732, 2731]),
+        ("test", 12, [4, 4, 4]),
+    ]:
+        shards = [path for path in paths if path.name.startswith(split + "-")]
+        assert [path.name for path in shards] == [
+            f"{split}-{i:05}-of-00003.parquet" for i in range(3)
+        ]
+        tables = [pq.read_table(path) for path in shards]
+        assert [len(table) for table in tables] == sizes
+        assert pa.concat_tables(tables)["id"].to_pylist() == list(range(rows))
+
+    paths = rivet.prepare_hub_dataset(
+        source / "train-0.parquet", tmp_path / "estimated", max_shard_size=16_000
+    )
+    assert len(paths) > 1
+    assert pa.concat_tables([pq.read_table(path) for path in paths])[
+        "id"
+    ].to_pylist() == list(range(4001))
+
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        rivet.prepare_hub_dataset(
+            source, tmp_path / "conflict", num_shards=2, max_shard_size=16_000
+        )
+    with pytest.raises(ValueError, match="cannot exceed"):
+        rivet.prepare_hub_dataset(source, tmp_path / "too_many", num_shards=13)
+    assert not (tmp_path / "too_many").exists()
+
+
+def test_prepare_hub_dataset_shards_at_exact_byte_target(tmp_path: Path) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    source = tmp_path / "train.parquet"
+    pq.write_table(pa.table({"id": pa.array(range(4), type=pa.int64())}), source)
+
+    exact = rivet.prepare_hub_dataset(source, tmp_path / "exact", max_shard_size=32)
+    assert [pq.read_table(path)["id"].to_pylist() for path in exact] == [[0, 1], [2, 3]]
+    above = rivet.prepare_hub_dataset(source, tmp_path / "above", max_shard_size=33)
+    assert len(above) == 1
+
+
 def test_cli_color_modes(tmp_path: Path, capsys, monkeypatch) -> None:
     from rivet._cli import main
 

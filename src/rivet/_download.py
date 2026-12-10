@@ -2,9 +2,24 @@
 
 from pathlib import Path
 
-from ._rivet import _dataset_cache, _list_datasets, delete_dataset, download_dataset, upload_dataset
+from ._rivet import (
+    _dataset_cache,
+    _list_datasets,
+    delete_dataset,
+    download_dataset,
+    prepare_hub_dataset,
+    push_to_hub,
+    upload_dataset,
+)
 
-__all__ = ["delete_dataset", "download_dataset", "list_datasets", "upload_dataset"]
+__all__ = [
+    "delete_dataset",
+    "download_dataset",
+    "list_datasets",
+    "prepare_hub_dataset",
+    "push_to_hub",
+    "upload_dataset",
+]
 
 
 def list_datasets(cache_dir: str | Path | None = None) -> list[dict]:

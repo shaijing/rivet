@@ -107,6 +107,37 @@ replace them. If an upload fails partway through a directory, files already
 uploaded remain at the destination. Rust callers can use
 `rivet_data::dataset::upload_dataset(source, destination, overwrite)`.
 
+To prepare a local tabular dataset for Hugging Face, call
+`rivet.prepare_hub_dataset(source, output)`. It writes Zstandard-compressed
+Parquet shards under `output/data/`, targeting 500 MB of estimated
+uncompressed Arrow data per shard by default, matching Hugging Face
+`datasets`. Automatic shard counts use `floor(estimated_bytes / target) + 1`
+and are capped at the number of rows for nonempty splits. Both preparation and upload
+accept `num_shards` for an exact file count per split or `max_shard_size`
+to change the byte target. Use `num_shards=1` for a single file per split.
+Shards preserve row order and have balanced row counts. Compressed file sizes
+can vary. Use `data_files` to select files or name the splits explicitly.
+For image or audio columns, embed
+the media bytes in the source table before preparation.
+
+```python
+commit_url = rivet.push_to_hub(
+    "data/cifar10",
+    "your-org/cifar10",
+    private=True,
+    data_files={"train": "train*.parquet", "test": "test*.parquet"},
+    num_shards=4,
+)
+```
+
+`push_to_hub` requires a Hugging Face write token, such as an exported
+`HF_TOKEN`. It creates a missing repository with the requested visibility,
+uploads the Parquet files through Xet, and registers them together in a
+single commit on `main`. Re-publishing a split replaces its shards and
+removes obsolete shard names in the same commit. Other splits and repository
+files are preserved. Rust exposes sharding through `HubSharding`,
+`prepare_hub_dataset_with_sharding`, and `HubPublishOptions`.
+
 Rust callers can pass a populated OpenDAL `Memory` operator to
 `rivet_data::dataset::download_memory_dataset(name, &operator, &options)`.
 Rivet snapshots its files into the same disk cache and can prepare the snapshot

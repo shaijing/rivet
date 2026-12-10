@@ -216,7 +216,7 @@ pub(super) struct HfSnapshot {
     pub content_sha256: BTreeMap<String, String>,
 }
 
-fn hf_token() -> Option<String> {
+pub(super) fn hf_token() -> Option<String> {
     if std::env::var("HF_HUB_DISABLE_IMPLICIT_TOKEN").is_ok_and(|value| {
         matches!(
             value.to_ascii_uppercase().as_str(),
@@ -248,7 +248,7 @@ fn hf_token() -> Option<String> {
         })
 }
 
-fn at(endpoint: &Url, parts: &[&str]) -> Url {
+pub(super) fn at(endpoint: &Url, parts: &[&str]) -> Url {
     let mut url = endpoint.clone();
     url.path_segments_mut()
         .unwrap()

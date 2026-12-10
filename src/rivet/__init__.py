@@ -21,7 +21,14 @@ from ._datasets import (
     scan_image_folder,
     scan_lance,
 )
-from ._download import delete_dataset, download_dataset, list_datasets, upload_dataset
+from ._download import (
+    delete_dataset,
+    download_dataset,
+    list_datasets,
+    prepare_hub_dataset,
+    push_to_hub,
+    upload_dataset,
+)
 from ._io import (
     hf_arrow_files,
     load_hf_arrow_files,
@@ -68,6 +75,8 @@ __all__ = [
     "dataset",
     "delete_dataset",
     "download_dataset",
+    "prepare_hub_dataset",
+    "push_to_hub",
     "upload_dataset",
     "hf_arrow_files",
     "list_datasets",

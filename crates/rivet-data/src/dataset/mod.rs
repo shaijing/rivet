@@ -15,10 +15,11 @@ pub use prepare::{PreparedFormat, PreparedWriter, convert_files};
 pub use bundle::{DatasetBundle, DatasetLoadResult};
 pub use catalog::{DatasetEntry, dataset_deletion_paths, delete_dataset, list_datasets};
 pub use download::{
-    DataFiles, DownloadFormat, DownloadOptions, TorchDatasetProvider, dataset_cache_dir,
-    download_dataset, download_dataset_with_torch, download_memory_dataset, is_remote_dataset,
-    load_remote_arrow_into_memory, prepare_downloaded_path, prepare_local_dataset,
-    prepare_remote_dataset, upload_dataset,
+    DataFiles, DownloadFormat, DownloadOptions, HubPublishOptions, HubSharding,
+    TorchDatasetProvider, dataset_cache_dir, download_dataset, download_dataset_with_torch,
+    download_memory_dataset, is_remote_dataset, load_remote_arrow_into_memory,
+    prepare_downloaded_path, prepare_hub_dataset, prepare_hub_dataset_with_sharding,
+    prepare_local_dataset, prepare_remote_dataset, push_to_hub, upload_dataset,
 };
 pub use manifest::{
     ClassLabelFeature, DATASET_ORIGIN_KEY, DatasetManifest, Feature, ImageFeature,

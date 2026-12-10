@@ -3,6 +3,7 @@
 mod archive;
 pub(super) mod cache;
 mod memory;
+mod publish;
 mod remote;
 mod storage;
 pub(super) mod tabular;
@@ -19,6 +20,10 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 pub use memory::load_remote_arrow_into_memory;
+pub use publish::{
+    HubPublishOptions, HubSharding, prepare_hub_dataset, prepare_hub_dataset_with_sharding,
+    push_to_hub,
+};
 pub use upload::upload_dataset;
 
 use cache::{
