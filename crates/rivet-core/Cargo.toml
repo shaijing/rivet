@@ -9,6 +9,7 @@ description = "Core tensor types, storage, layouts, and operations for Rivet"
 [dependencies]
 gemm = { version = "0.19.0", default-features = false, features = ["std", "rayon", "f16"] }
 half.workspace = true
+mimalloc = { version = "0.1", optional = true }
 rayon = "1"
 rivet-blas-sys = { version = "0.1.2", optional = true }
 thiserror.workspace = true
@@ -18,6 +19,7 @@ criterion.workspace = true
 
 [features]
 default = []
+mimalloc = ["dep:mimalloc"]
 
 # Use native CBLAS for CPU F32/F64 linear algebra. The binding defaults to
 # dynamic LP64 OpenBLAS and requires its development libraries at build time.

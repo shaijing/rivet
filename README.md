@@ -502,6 +502,11 @@ with `maturin develop --release -j 12 --features lance` or
 `lance` feature on `rivet-data` or `rivet-vision` as appropriate.
 BLAS is selected at compile time.
 
+The optional `rivet-core/mimalloc` feature selects mimalloc for Rivet-owned
+aligned CPU tensor buffers. Rust applications retain control of their global
+allocator. To enable the same tensor allocator in Python, build with
+`maturin develop --release -j 12 --features mimalloc`.
+
 The native runtime on `main` supports CPU execution. CUDA development lives on
 the `cuda/cuda13.3` branch. The tensor device and storage boundaries remain in
 place so accelerator backends can be integrated without changing tensor layouts.

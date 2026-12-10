@@ -1,11 +1,35 @@
 use crate::{Error, Result};
-use std::alloc::{self, Layout};
+#[cfg(feature = "mimalloc")]
+use std::alloc::GlobalAlloc;
+use std::alloc::Layout;
 use std::mem::{self, ManuallyDrop, MaybeUninit};
 use std::ops::Deref;
 use std::ptr::{self, NonNull};
 
 /// Alignment guaranteed for every non-empty Rivet-owned CPU allocation.
 pub const CPU_STORAGE_ALIGNMENT: usize = 256;
+
+// Keep allocation and release together, including buffers held by exported
+// Tensor views and builders that fail partway through initialization.
+unsafe fn allocate(layout: Layout) -> *mut u8 {
+    #[cfg(feature = "mimalloc")]
+    return unsafe { mimalloc::MiMalloc.alloc(layout) };
+    #[cfg(not(feature = "mimalloc"))]
+    unsafe {
+        std::alloc::alloc(layout)
+    }
+}
+
+unsafe fn deallocate(ptr: *mut u8, layout: Layout) {
+    #[cfg(feature = "mimalloc")]
+    unsafe {
+        mimalloc::MiMalloc.dealloc(ptr, layout)
+    };
+    #[cfg(not(feature = "mimalloc"))]
+    unsafe {
+        std::alloc::dealloc(ptr, layout)
+    };
+}
 
 /// A fixed-length, fully initialized, immutable-after-publication allocation.
 ///
@@ -116,7 +140,7 @@ impl<T> Drop for AlignedBuffer<T> {
         // pair used to allocate it.
         unsafe {
             ptr::drop_in_place(ptr::slice_from_raw_parts_mut(self.ptr.as_ptr(), self.len));
-            alloc::dealloc(
+            deallocate(
                 self.ptr.as_ptr().cast::<u8>(),
                 allocation_layout_unchecked::<T>(self.len),
             );
@@ -143,7 +167,7 @@ impl<T> AlignedBufferBuilder<T> {
             });
         }
 
-        let ptr = NonNull::new(unsafe { alloc::alloc(layout) })
+        let ptr = NonNull::new(unsafe { allocate(layout) })
             .ok_or(Error::AllocationFailed {
                 bytes: layout.size(),
                 alignment: layout.align(),
@@ -345,7 +369,7 @@ impl<T> Drop for AlignedBufferBuilder<T> {
                 self.ptr.as_ptr().cast::<T>(),
                 self.initialized,
             ));
-            alloc::dealloc(
+            deallocate(
                 self.ptr.as_ptr().cast::<u8>(),
                 allocation_layout_unchecked::<T>(self.len),
             );
