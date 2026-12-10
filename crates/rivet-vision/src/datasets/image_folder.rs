@@ -1,12 +1,10 @@
 use crate::sample::image::EncodedImageSample;
 use arrow_buffer::Buffer;
+use rivet_data::dataset::image_folder::{class_directories, image_paths_under};
 use rivet_data::dataset::source::{Dataset, validate_indices};
 use rivet_data::errors::{DataError, DataResult, invalid_argument};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use walkdir::WalkDir;
-
-const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "bmp", "webp"];
 
 #[derive(Clone)]
 pub struct ImageFolderSample {
@@ -30,8 +28,7 @@ impl ImageFolderDatasetCore {
             )));
         }
 
-        let mut classes = direct_child_dirs(&root)?;
-        classes.sort();
+        let classes = class_directories(&root)?;
 
         let class_to_idx = classes
             .iter()
@@ -43,8 +40,7 @@ impl ImageFolderDatasetCore {
         for class in &classes {
             let label = class_to_idx[class];
             let class_dir = root.join(class);
-            let mut paths = image_paths_under(&class_dir)?;
-            paths.sort();
+            let paths = image_paths_under(&class_dir)?;
             samples.extend(
                 paths
                     .into_iter()
@@ -120,44 +116,6 @@ impl ImageFolderDatasetCore {
             label: sample.label,
         })
     }
-}
-
-fn direct_child_dirs(root: &Path) -> DataResult<Vec<String>> {
-    let mut classes = Vec::new();
-    for entry in std::fs::read_dir(root)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            let name = entry.file_name().into_string().map_err(|name| {
-                invalid_argument(format!(
-                    "class directory name is not valid UTF-8: {:?}",
-                    name
-                ))
-            })?;
-            classes.push(name);
-        }
-    }
-    Ok(classes)
-}
-
-fn image_paths_under(root: &Path) -> DataResult<Vec<PathBuf>> {
-    let mut paths = Vec::new();
-    for entry in WalkDir::new(root) {
-        let entry = entry.map_err(invalid_argument)?;
-        if entry.file_type().is_file() && is_image_path(entry.path()) {
-            paths.push(entry.path().to_path_buf());
-        }
-    }
-    Ok(paths)
-}
-
-fn is_image_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .map(|extension| {
-            let extension = extension.to_ascii_lowercase();
-            IMAGE_EXTENSIONS.contains(&extension.as_str())
-        })
-        .unwrap_or(false)
 }
 
 #[cfg(test)]

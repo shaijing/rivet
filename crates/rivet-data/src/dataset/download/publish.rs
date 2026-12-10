@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::json;
 use xet::xet_session::{Sha256Policy, XetSessionBuilder};
 
+use super::publish_image_folder::ImageFolder;
 use super::{DataFiles, parse_url, remote, tabular};
 use crate::dataset::prepare::{align_batch, merged_schema, open_file};
 use crate::errors::{DataResult, invalid_argument};
@@ -86,7 +87,7 @@ impl Default for HubPublishOptions {
     }
 }
 
-/// Prepare a local tabular dataset as Hub-compatible Parquet splits.
+/// Prepare local tabular files or an image folder as Hub-compatible Parquet splits.
 /// The output directory must not already exist.
 pub fn prepare_hub_dataset(
     source: impl AsRef<Path>,
@@ -96,7 +97,7 @@ pub fn prepare_hub_dataset(
     prepare_hub_dataset_with_sharding(source, output, data_files, HubSharding::default())
 }
 
-/// Prepare a local tabular dataset using the requested Parquet sharding.
+/// Prepare a local dataset using the requested Parquet sharding.
 pub fn prepare_hub_dataset_with_sharding(
     source: impl AsRef<Path>,
     output: impl AsRef<Path>,
@@ -130,11 +131,34 @@ fn prepare_splits(
     } else {
         source.parent().expect("canonical file path has a parent")
     };
-    let groups = tabular::select_files(&source, base, data_files, Some(output))?;
+    let groups = tabular::select_files_if_present(&source, base, data_files, Some(output))?;
+    fs::create_dir(output.join("data"))?;
+    let Some(groups) = groups else {
+        let images = ImageFolder::discover(&source)?;
+        let mut keys = Vec::new();
+        for (split, images_split) in images.splits {
+            let bytes = if matches!(sharding, HubSharding::MaxShardSize(_)) {
+                images_split.estimated_bytes()?
+            } else {
+                0
+            };
+            let plan = (
+                plan_shards(images_split.len(), bytes, sharding)?,
+                Some(images_split.len()),
+            );
+            keys.extend(write_parquet_shards(
+                output,
+                &split,
+                &images.schema,
+                images_split.batches(images.schema.clone()),
+                plan,
+            )?);
+        }
+        return Ok(keys);
+    };
     if groups.is_empty() {
         return Err(invalid_argument("at least one split is required"));
     }
-    fs::create_dir(output.join("data"))?;
     let mut keys = Vec::with_capacity(groups.len());
     for (split, paths) in groups {
         if split.is_empty()
@@ -146,60 +170,78 @@ fn prepare_splits(
                 "invalid Hub split name: {split:?}"
             )));
         }
-        let (shards, rows) = shard_plan(&paths, sharding)?;
+        let plan = shard_plan(&paths, sharding)?;
         let readers = paths
             .iter()
             .map(|path| open_hub_input(path))
             .collect::<DataResult<Vec<_>>>()?;
         let schema = merged_schema(readers.iter().map(|reader| reader.schema()))?;
-        let metadata = schema
-            .metadata()
-            .get("huggingface")
-            .map(|value| vec![KeyValue::new("huggingface".into(), value.clone())]);
-        let properties = WriterProperties::builder()
-            .set_compression(Compression::ZSTD(Default::default()))
-            .set_max_row_group_row_count(Some(4096))
-            .set_key_value_metadata(metadata)
-            .build();
-        let mut batches = readers.into_iter().flatten();
-        let mut pending: Option<RecordBatch> = None;
-        for index in 0..shards {
-            let key = format!("data/{split}-{index:05}-of-{shards:05}.parquet");
-            let file = BufWriter::new(File::create(output.join(&key))?);
-            let mut writer = ArrowWriter::try_new(file, schema.clone(), Some(properties.clone()))
-                .map_err(io::Error::other)?;
-            let mut remaining = rows.map(|rows| rows / shards + usize::from(index < rows % shards));
-            while remaining != Some(0) {
-                let batch = match pending.take() {
-                    Some(batch) => batch,
-                    None => match batches.next() {
-                        Some(batch) => align_batch(batch?, &schema)?,
-                        None if remaining.is_none() => break,
-                        None => return Err(shard_row_count_changed()),
-                    },
-                };
-                let count = remaining.unwrap_or(batch.num_rows()).min(batch.num_rows());
-                if count < batch.num_rows() {
-                    pending = Some(batch.slice(count, batch.num_rows() - count));
-                    writer
-                        .write(&batch.slice(0, count))
-                        .map_err(io::Error::other)?;
-                } else {
-                    writer.write(&batch).map_err(io::Error::other)?;
-                }
-                remaining = remaining.map(|rows| rows - count);
+        let batches = readers
+            .into_iter()
+            .flatten()
+            .map(|batch| align_batch(batch?, &schema));
+        keys.extend(write_parquet_shards(
+            output, &split, &schema, batches, plan,
+        )?);
+    }
+    Ok(keys)
+}
+
+fn write_parquet_shards(
+    output: &Path,
+    split: &str,
+    schema: &arrow::datatypes::SchemaRef,
+    mut batches: impl Iterator<Item = Result<RecordBatch, ArrowError>>,
+    (shards, rows): (usize, Option<usize>),
+) -> DataResult<Vec<String>> {
+    let metadata = schema
+        .metadata()
+        .get("huggingface")
+        .map(|value| vec![KeyValue::new("huggingface".into(), value.clone())]);
+    let properties = WriterProperties::builder()
+        .set_compression(Compression::ZSTD(Default::default()))
+        .set_max_row_group_row_count(Some(4096))
+        .set_max_row_group_bytes(Some(100_000_000))
+        .set_key_value_metadata(metadata)
+        .build();
+    let mut keys = Vec::with_capacity(shards);
+    let mut pending: Option<RecordBatch> = None;
+    for index in 0..shards {
+        let key = format!("data/{split}-{index:05}-of-{shards:05}.parquet");
+        let file = BufWriter::new(File::create(output.join(&key))?);
+        let mut writer = ArrowWriter::try_new(file, schema.clone(), Some(properties.clone()))
+            .map_err(io::Error::other)?;
+        let mut remaining = rows.map(|rows| rows / shards + usize::from(index < rows % shards));
+        while remaining != Some(0) {
+            let batch = match pending.take() {
+                Some(batch) => batch,
+                None => match batches.next() {
+                    Some(batch) => batch?,
+                    None if remaining.is_none() => break,
+                    None => return Err(shard_row_count_changed()),
+                },
+            };
+            let count = remaining.unwrap_or(batch.num_rows()).min(batch.num_rows());
+            if count < batch.num_rows() {
+                pending = Some(batch.slice(count, batch.num_rows() - count));
+                writer
+                    .write(&batch.slice(0, count))
+                    .map_err(io::Error::other)?;
+            } else {
+                writer.write(&batch).map_err(io::Error::other)?;
             }
-            writer.close().map_err(io::Error::other)?;
-            keys.push(key);
+            remaining = remaining.map(|rows| rows - count);
         }
-        if rows.is_some() {
-            if pending.is_some() {
+        writer.close().map_err(io::Error::other)?;
+        keys.push(key);
+    }
+    if rows.is_some() {
+        if pending.is_some() {
+            return Err(shard_row_count_changed());
+        }
+        for batch in batches {
+            if batch?.num_rows() != 0 {
                 return Err(shard_row_count_changed());
-            }
-            for batch in batches {
-                if batch?.num_rows() != 0 {
-                    return Err(shard_row_count_changed());
-                }
             }
         }
     }
@@ -230,11 +272,15 @@ fn shard_plan(paths: &[PathBuf], sharding: HubSharding) -> DataResult<(usize, Op
             }
         }
     }
+    Ok((plan_shards(rows, bytes, sharding)?, Some(rows)))
+}
+
+fn plan_shards(rows: usize, bytes: usize, sharding: HubSharding) -> DataResult<usize> {
     let shards = match sharding {
         HubSharding::NumShards(count) => count,
         // Match datasets' floor(bytes / target) + 1, including exact multiples.
         HubSharding::MaxShardSize(size) => (bytes / size).saturating_add(1).min(rows.max(1)),
-        HubSharding::Single => unreachable!(),
+        HubSharding::Single => 1,
     };
     if shards > rows.max(1) {
         return Err(invalid_argument(
@@ -242,7 +288,7 @@ fn shard_plan(paths: &[PathBuf], sharding: HubSharding) -> DataResult<(usize, Op
         ));
     }
     HubSharding::NumShards(shards).validate()?;
-    Ok((shards, Some(rows)))
+    Ok(shards)
 }
 
 fn shard_row_count_changed() -> crate::errors::DataError {

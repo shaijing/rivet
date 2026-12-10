@@ -151,7 +151,7 @@ pub(crate) fn upload_dataset(
         .map_err(to_py_err)
 }
 
-/// Prepare a local tabular dataset as Hugging Face-compatible Parquet splits.
+/// Prepare local tabular files or an image folder as Hugging Face-compatible Parquet splits.
 #[pyfunction]
 #[pyo3(signature = (source, output, *, data_files=None, num_shards=None, max_shard_size=None))]
 pub(crate) fn prepare_hub_dataset(

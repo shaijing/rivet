@@ -4,6 +4,7 @@ mod archive;
 pub(super) mod cache;
 mod memory;
 mod publish;
+mod publish_image_folder;
 mod remote;
 mod storage;
 pub(super) mod tabular;

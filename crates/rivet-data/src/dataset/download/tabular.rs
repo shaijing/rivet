@@ -399,6 +399,15 @@ pub(super) fn select_files(
     selection: Option<&DataFiles>,
     excluded: Option<&Path>,
 ) -> DataResult<BTreeMap<String, Vec<PathBuf>>> {
+    select_files_if_present(payload, base, selection, excluded)?.ok_or_else(no_tabular_files)
+}
+
+pub(super) fn select_files_if_present(
+    payload: &Path,
+    base: &Path,
+    selection: Option<&DataFiles>,
+    excluded: Option<&Path>,
+) -> DataResult<Option<BTreeMap<String, Vec<PathBuf>>>> {
     if let Some(selection @ DataFiles::File(file)) = selection {
         let path = base.join(relative_path(file)?);
         let candidates = if path.is_file()
@@ -411,7 +420,7 @@ pub(super) fn select_files(
         } else {
             Vec::new()
         };
-        return match_selection(&candidates, base, selection);
+        return match_selection(&candidates, base, selection).map(Some);
     }
     let candidates = if payload.is_file() {
         vec![payload.to_owned()]
@@ -423,7 +432,9 @@ pub(super) fn select_files(
         {
             let entry = entry.map_err(io::Error::from)?;
             let kind = entry.file_type();
-            if kind.is_file() || (kind.is_symlink() && entry.path().is_file()) {
+            if (selection.is_some() || is_tabular_file(entry.path()))
+                && (kind.is_file() || (kind.is_symlink() && entry.path().is_file()))
+            {
                 paths.push(entry.into_path());
             }
         }
@@ -431,9 +442,9 @@ pub(super) fn select_files(
         paths
     };
     if let Some(selection) = selection {
-        return match_selection(&candidates, base, selection);
+        return match_selection(&candidates, base, selection).map(Some);
     }
-    infer_splits(candidates, base, payload.is_dir())
+    infer_splits_if_present(candidates, base, payload.is_dir())
 }
 
 pub(super) fn infer_splits(
@@ -441,6 +452,18 @@ pub(super) fn infer_splits(
     base: &Path,
     directory: bool,
 ) -> DataResult<BTreeMap<String, Vec<PathBuf>>> {
+    infer_splits_if_present(candidates, base, directory)?.ok_or_else(no_tabular_files)
+}
+
+fn no_tabular_files() -> crate::errors::DataError {
+    invalid_argument("no supported data files found in the download")
+}
+
+fn infer_splits_if_present(
+    candidates: Vec<PathBuf>,
+    base: &Path,
+    directory: bool,
+) -> DataResult<Option<BTreeMap<String, Vec<PathBuf>>>> {
     let mut groups = BTreeMap::<String, Vec<PathBuf>>::new();
     let mut extensions = HashSet::new();
     for path in candidates {
@@ -485,17 +508,12 @@ pub(super) fn infer_splits(
             .unwrap_or("train");
         groups.entry(split.into()).or_default().push(path);
     }
-    if groups.is_empty() {
-        return Err(invalid_argument(
-            "no supported data files found in the download",
-        ));
-    }
     if extensions.len() > 1 {
         return Err(invalid_argument(
             "multiple input formats found; select splits with data_files",
         ));
     }
-    Ok(groups)
+    Ok((!groups.is_empty()).then_some(groups))
 }
 
 pub(super) fn is_lance_split_root(path: &Path) -> DataResult<bool> {

@@ -2,6 +2,7 @@ pub mod arrow;
 pub mod bundle;
 pub mod catalog;
 pub mod download;
+pub mod image_folder;
 pub mod manifest;
 pub mod memory;
 mod prepare;

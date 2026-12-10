@@ -1165,6 +1165,46 @@ def test_prepare_hub_dataset_preserves_parquet_features(tmp_path: Path) -> None:
     assert pq.read_table(paths[1]).to_pydict() == {"label": [1]}
 
 
+def test_prepare_hub_dataset_from_image_folders(tmp_path: Path) -> None:
+    import pyarrow.parquet as pq
+
+    source = tmp_path / "source"
+    samples = {
+        "train/zebra/z.jpg": b"zebra",
+        "train/ant/nested/a.PNG": b"ant",
+        "val/zebra/v.webp": b"validation zebra",
+        "train/ant/.hidden.jpg": b"ignored",
+    }
+    for relative, payload in samples.items():
+        image = source / relative
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(payload)
+
+    train_file, validation_file = rivet.prepare_hub_dataset(source, tmp_path / "hub")
+    assert train_file.name == "train-00000-of-00001.parquet"
+    assert validation_file.name == "validation-00000-of-00001.parquet"
+    train, validation = [pq.read_table(path) for path in (train_file, validation_file)]
+    assert train["image"].to_pylist() == [
+        {"bytes": b"ant", "path": None},
+        {"bytes": b"zebra", "path": None},
+    ]
+    assert train["label"].to_pylist() == [0, 1]
+    assert validation["label"].to_pylist() == [1]
+    assert validation["image"].to_pylist() == [{"bytes": b"validation zebra", "path": None}]
+    for table in train, validation:
+        features = json.loads(table.schema.metadata[b"huggingface"])["info"]["features"]
+        assert features == {
+            "image": {"_type": "Image"},
+            "label": {"_type": "ClassLabel", "names": ["ant", "zebra"]},
+        }
+
+    flat = tmp_path / "flat"
+    flat.mkdir()
+    (flat / "a.jpg").write_bytes(b"image")
+    (path,) = rivet.prepare_hub_dataset(flat, tmp_path / "flat_hub")
+    assert pq.read_table(path).to_pydict() == {"image": [{"bytes": b"image", "path": None}]}
+
+
 def test_prepare_hub_dataset_shards_preserve_row_order(tmp_path: Path) -> None:
     import pyarrow as pa
     import pyarrow.parquet as pq

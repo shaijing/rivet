@@ -107,18 +107,23 @@ replace them. If an upload fails partway through a directory, files already
 uploaded remain at the destination. Rust callers can use
 `rivet_data::dataset::upload_dataset(source, destination, overwrite)`.
 
-To prepare a local tabular dataset for Hugging Face, call
+To prepare local tabular files or an image directory for Hugging Face, call
 `rivet.prepare_hub_dataset(source, output)`. It writes Zstandard-compressed
 Parquet shards under `output/data/`, targeting 500 MB of estimated
 uncompressed Arrow data per shard by default, matching Hugging Face
 `datasets`. Automatic shard counts use `floor(estimated_bytes / target) + 1`
-and are capped at the number of rows for nonempty splits. Both preparation and upload
-accept `num_shards` for an exact file count per split or `max_shard_size`
+and are capped at the number of rows for nonempty splits. Both preparation
+and upload accept `num_shards` for an exact file count per split or `max_shard_size`
 to change the byte target. Use `num_shards=1` for a single file per split.
 Shards preserve row order and have balanced row counts. Compressed file sizes
 can vary. Use `data_files` to select files or name the splits explicitly.
-For image or audio columns, embed
-the media bytes in the source table before preparation.
+Tabular inputs with image or audio columns should already contain the media bytes.
+
+For an image directory, use `root/class/image.jpg` for one training split or
+`root/train/class/image.jpg` and `root/val/class/image.jpg` for separate splits.
+Rivet publishes `val` as `validation`, embeds the original image bytes, and
+assigns labels from the sorted union of class names across splits. Directories
+of images without class subdirectories produce an unlabeled `image` column.
 
 ```python
 commit_url = rivet.push_to_hub(
