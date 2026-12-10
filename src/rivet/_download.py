@@ -8,6 +8,7 @@ from ._rivet import (
     delete_dataset,
     download_dataset,
     prepare_hub_dataset,
+    publish_to_s3,
     push_to_hub,
     upload_dataset,
 )
@@ -17,6 +18,7 @@ __all__ = [
     "download_dataset",
     "list_datasets",
     "prepare_hub_dataset",
+    "publish_to_s3",
     "push_to_hub",
     "upload_dataset",
 ]

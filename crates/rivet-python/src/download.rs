@@ -1,18 +1,17 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use pyo3::exceptions::{PyFileNotFoundError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyFileNotFoundError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyMapping, PyString};
+use pyo3::types::PyString;
 use rivet_data::dataset::{
-    self, DataFiles, DownloadFormat, DownloadOptions, HubPublishOptions, HubSharding,
-    PreparedFormat, TorchDatasetProvider,
+    self, DownloadFormat, DownloadOptions, PreparedFormat, TorchDatasetProvider,
 };
 use rivet_data::{DataError, DataResult};
 use rivet_vision::VisionError;
 
+use crate::dataset::extract_data_files;
 use crate::error::to_py_err;
 
 struct Torchvision {
@@ -138,65 +137,6 @@ pub(crate) fn download_dataset(
     })
 }
 
-/// Upload a local file or directory to an S3 prefix and return the relative object keys.
-#[pyfunction]
-#[pyo3(signature = (source, destination, *, overwrite=false))]
-pub(crate) fn upload_dataset(
-    py: Python<'_>,
-    source: PathBuf,
-    destination: String,
-    overwrite: bool,
-) -> PyResult<Vec<String>> {
-    py.detach(move || dataset::upload_dataset(source, &destination, overwrite))
-        .map_err(to_py_err)
-}
-
-/// Prepare local tabular files or an image folder as Hugging Face-compatible Parquet splits.
-#[pyfunction]
-#[pyo3(signature = (source, output, *, data_files=None, num_shards=None, max_shard_size=None))]
-pub(crate) fn prepare_hub_dataset(
-    py: Python<'_>,
-    source: PathBuf,
-    output: PathBuf,
-    data_files: Option<Bound<'_, PyAny>>,
-    num_shards: Option<usize>,
-    max_shard_size: Option<usize>,
-) -> PyResult<Vec<PathBuf>> {
-    let data_files = data_files.as_ref().map(extract_data_files).transpose()?;
-    let sharding = HubSharding::from_limits(num_shards, max_shard_size).map_err(to_py_err)?;
-    py.detach(move || {
-        dataset::prepare_hub_dataset_with_sharding(source, output, data_files.as_ref(), sharding)
-    })
-    .map_err(to_py_err)
-}
-
-/// Prepare and publish a local dataset to the Hugging Face Hub in one commit.
-#[pyfunction]
-#[pyo3(signature = (source, repo_id, *, private=true, data_files=None, commit_message=None, num_shards=None, max_shard_size=None))]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn push_to_hub(
-    py: Python<'_>,
-    source: PathBuf,
-    repo_id: String,
-    private: bool,
-    data_files: Option<Bound<'_, PyAny>>,
-    commit_message: Option<String>,
-    num_shards: Option<usize>,
-    max_shard_size: Option<usize>,
-) -> PyResult<String> {
-    let mut options = HubPublishOptions {
-        private,
-        data_files: data_files.as_ref().map(extract_data_files).transpose()?,
-        sharding: HubSharding::from_limits(num_shards, max_shard_size).map_err(to_py_err)?,
-        ..Default::default()
-    };
-    if let Some(message) = commit_message {
-        options.commit_message = message;
-    }
-    py.detach(move || dataset::push_to_hub(source, &repo_id, &options))
-        .map_err(to_py_err)
-}
-
 pub(crate) fn expand_cache_dir(
     py: Python<'_>,
     cache_dir: Option<PathBuf>,
@@ -233,26 +173,6 @@ pub(crate) fn with_torchvision<T: Send>(
             })
         })
     })
-}
-
-pub(crate) fn extract_data_files(value: &Bound<'_, PyAny>) -> PyResult<DataFiles> {
-    if value.is_instance_of::<PyString>() {
-        return Ok(DataFiles::File(value.extract()?));
-    }
-    let mapping = value
-        .cast::<PyMapping>()
-        .map_err(|_| PyTypeError::new_err("data_files must be a string or a mapping of splits"))?;
-    let mut splits = BTreeMap::new();
-    for item in mapping.items()?.try_iter()? {
-        let (split, patterns): (String, Bound<'_, PyAny>) = item?.extract()?;
-        let patterns = if patterns.is_instance_of::<PyString>() {
-            vec![patterns.extract()?]
-        } else {
-            patterns.extract()?
-        };
-        splits.insert(split, patterns);
-    }
-    Ok(DataFiles::Splits(splits))
 }
 
 #[pyfunction]

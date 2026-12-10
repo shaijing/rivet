@@ -4,7 +4,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use percent_encoding::percent_decode_str;
 use reqwest::blocking::Client;
@@ -12,7 +11,9 @@ use serde::Deserialize;
 use url::Url;
 use walkdir::WalkDir;
 
-use super::{DataFiles, archive, cache::clone_or_copy, parse_url, storage, tabular, transfer};
+use super::{DataFiles, archive, cache::clone_or_copy, parse_url, storage, transfer};
+use crate::dataset::remote::{at, client, hf_token};
+use crate::dataset::selection::match_selection;
 use crate::errors::{DataResult, invalid_argument};
 use transfer::{json_body, request};
 
@@ -98,16 +99,6 @@ pub(super) fn git(url: &str, destination: &Path, revision: Option<&str>) -> Data
         }
     }
     Ok(commit)
-}
-
-pub(super) fn client() -> DataResult<Client> {
-    Client::builder()
-        // The blocking client applies timeout separately to each body read.
-        .timeout(Duration::from_secs(60))
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent(concat!("rivet/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|err| io::Error::other(err.without_url()).into())
 }
 
 pub(super) struct HttpDownload {
@@ -214,47 +205,6 @@ pub(super) struct LfsObject {
 pub(super) struct HfSnapshot {
     pub commit: String,
     pub content_sha256: BTreeMap<String, String>,
-}
-
-pub(super) fn hf_token() -> Option<String> {
-    if std::env::var("HF_HUB_DISABLE_IMPLICIT_TOKEN").is_ok_and(|value| {
-        matches!(
-            value.to_ascii_uppercase().as_str(),
-            "1" | "ON" | "YES" | "TRUE"
-        )
-    }) {
-        return None;
-    }
-    let clean = |value: String| {
-        let value = value.replace(['\r', '\n'], "").trim().to_owned();
-        (!value.is_empty()).then_some(value)
-    };
-    ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"]
-        .into_iter()
-        .find_map(|key| std::env::var(key).ok().and_then(clean))
-        .or_else(|| {
-            let token = std::env::var_os("HF_TOKEN_PATH")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    let home = std::env::var_os("HF_HOME").map(PathBuf::from).or_else(|| {
-                        std::env::var_os("XDG_CACHE_HOME")
-                            .map(PathBuf::from)
-                            .or_else(|| dirs::home_dir().map(|path| path.join(".cache")))
-                            .map(|path| path.join("huggingface"))
-                    })?;
-                    Some(home.join("token"))
-                })?;
-            fs::read_to_string(token).ok().and_then(clean)
-        })
-}
-
-pub(super) fn at(endpoint: &Url, parts: &[&str]) -> Url {
-    let mut url = endpoint.clone();
-    url.path_segments_mut()
-        .unwrap()
-        .pop_if_empty()
-        .extend(parts.iter().copied());
-    url
 }
 
 pub(super) struct HfRepository {
@@ -461,7 +411,7 @@ pub(super) fn hugging_face(
     fs::create_dir(destination)?;
     let candidates: Vec<_> = paths.keys().cloned().collect();
     let files: Vec<_> = if let Some(selection) = selection {
-        let groups = tabular::match_selection(&candidates, Path::new(""), selection)?;
+        let groups = match_selection(&candidates, Path::new(""), selection)?;
         groups
             .into_values()
             .flatten()
@@ -639,6 +589,7 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
+    use std::time::Duration;
 
     #[test]
     fn slow_progressing_body_can_exceed_the_timeout() {

@@ -26,6 +26,7 @@ from ._download import (
     download_dataset,
     list_datasets,
     prepare_hub_dataset,
+    publish_to_s3,
     push_to_hub,
     upload_dataset,
 )
@@ -76,6 +77,7 @@ __all__ = [
     "delete_dataset",
     "download_dataset",
     "prepare_hub_dataset",
+    "publish_to_s3",
     "push_to_hub",
     "upload_dataset",
     "hf_arrow_files",

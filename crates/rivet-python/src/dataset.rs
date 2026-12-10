@@ -2,11 +2,11 @@ use crate::error::to_py_err;
 use crate::loader::image_batch_to_py;
 use crate::pipeline::PyImagePipeline;
 use arrow_buffer::Buffer;
-use pyo3::exceptions::PyKeyError;
+use pyo3::exceptions::{PyKeyError, PyTypeError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList};
+use pyo3::types::{PyBytes, PyDict, PyList, PyMapping, PyString};
 use rivet_data::dataset::Dataset;
-use rivet_data::dataset::{DatasetBundle, DatasetLoadResult};
+use rivet_data::dataset::{DataFiles, DatasetBundle, DatasetLoadResult};
 use rivet_vision::api::{
     ArrowImageDataset, ImageFolderDatasetCore, ImagePipeline, decode_image_batch,
 };
@@ -14,8 +14,29 @@ use rivet_vision::api::{
     CacheConfig, CacheLevel, DEFAULT_ENCODED_CHUNK_SIZE, DatasetLocation, ImageSource,
     LoadDatasetOptions, load_dataset_with_torch, load_lance_image_dataset,
 };
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+pub(crate) fn extract_data_files(value: &Bound<'_, PyAny>) -> PyResult<DataFiles> {
+    if value.is_instance_of::<PyString>() {
+        return Ok(DataFiles::File(value.extract()?));
+    }
+    let mapping = value
+        .cast::<PyMapping>()
+        .map_err(|_| PyTypeError::new_err("data_files must be a string or a mapping of splits"))?;
+    let mut splits = BTreeMap::new();
+    for item in mapping.items()?.try_iter()? {
+        let (split, patterns): (String, Bound<'_, PyAny>) = item?.extract()?;
+        let patterns = if patterns.is_instance_of::<PyString>() {
+            vec![patterns.extract()?]
+        } else {
+            patterns.extract()?
+        };
+        splits.insert(split, patterns);
+    }
+    Ok(DataFiles::Splits(splits))
+}
 
 #[pyclass(name = "_ArrowDataset")]
 pub(crate) struct PyArrowDataset {
@@ -224,7 +245,7 @@ pub(crate) fn load_dataset<'py>(
     storage: &str,
     memory_limit_bytes: Option<usize>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    use crate::download::{expand_cache_dir, extract_data_files, with_torchvision};
+    use crate::download::{expand_cache_dir, with_torchvision};
     use pyo3::types::{PyString, PyStringMethods};
     use rivet_data::dataset::is_remote_dataset;
 

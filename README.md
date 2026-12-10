@@ -140,8 +140,17 @@ commit_url = rivet.push_to_hub(
 uploads the Parquet files through Xet, and registers them together in a
 single commit on `main`. Re-publishing a split replaces its shards and
 removes obsolete shard names in the same commit. Other splits and repository
-files are preserved. Rust exposes sharding through `HubSharding`,
+files are preserved. The Rust publishing API lives in
+`rivet_data::dataset::publish`, including `HubSharding`,
 `prepare_hub_dataset_with_sharding`, and `HubPublishOptions`.
+
+Use `rivet.publish_to_s3("data/cifar10", "s3://datasets/cifar10-parquet/")`
+to prepare the same Parquet layout and upload it to S3. It shares the image
+folder support, split selection, and sharding options of `push_to_hub`.
+It returns object keys relative to the S3 prefix. Use a new prefix when
+re-sharding would leave older files alongside the new shards. S3 writes each
+object independently. Rust callers can use `publish_to_s3` with
+`S3PublishOptions`.
 
 Rust callers can pass a populated OpenDAL `Memory` operator to
 `rivet_data::dataset::download_memory_dataset(name, &operator, &options)`.

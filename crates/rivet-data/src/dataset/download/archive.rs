@@ -131,7 +131,7 @@ pub(super) fn decompress_file(source: &Path, root: &Path) -> DataResult<Option<P
         return Ok(None);
     };
     let destination = root.join(source.file_stem().unwrap_or_default());
-    if !super::tabular::is_tabular_file(&destination) {
+    if !crate::dataset::selection::is_tabular_file(&destination) {
         return Ok(None);
     }
     let mut reader: Box<dyn Read> = match extension.to_ascii_lowercase().as_str() {

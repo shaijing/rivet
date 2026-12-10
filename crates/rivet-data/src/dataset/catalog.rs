@@ -368,8 +368,7 @@ fn file_format(path: &Path) -> String {
     if matches!(ext.as_str(), "gz" | "bz2" | "xz")
         && let Some(inner) = path.file_stem().map(Path::new)
         && let Some(inner_ext) = inner.extension().and_then(|ext| ext.to_str())
-        && (super::download::tabular::is_tabular_file(inner)
-            || inner_ext.eq_ignore_ascii_case("tar"))
+        && (super::selection::is_tabular_file(inner) || inner_ext.eq_ignore_ascii_case("tar"))
     {
         return format!("{}.{}", inner_ext.to_ascii_lowercase(), ext);
     }
@@ -408,7 +407,7 @@ fn raw_formats(path: &Path) -> io::Result<Vec<String>> {
             formats.insert("lance".to_owned());
             entries.skip_current_dir();
         } else if entry.file_type().is_file()
-            && (super::download::tabular::is_tabular_file(candidate)
+            && (super::selection::is_tabular_file(candidate)
                 || candidate
                     .extension()
                     .and_then(|ext| ext.to_str())

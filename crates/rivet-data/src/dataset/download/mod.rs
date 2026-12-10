@@ -3,29 +3,26 @@
 mod archive;
 pub(super) mod cache;
 mod memory;
-mod publish;
-mod publish_image_folder;
 mod remote;
 mod storage;
-pub(super) mod tabular;
+mod tabular;
 mod transfer;
-mod upload;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use url::Url;
 
 pub use memory::load_remote_arrow_into_memory;
-pub use publish::{
+// Keep the existing download namespace as a compatibility path.
+pub use super::DataFiles;
+pub use super::publish::{
     HubPublishOptions, HubSharding, prepare_hub_dataset, prepare_hub_dataset_with_sharding,
-    push_to_hub,
+    push_to_hub, upload_dataset,
 };
-pub use upload::upload_dataset;
 
 use cache::{
     RawEntry, RawMetadata, detach_entry, inventory, is_corrupt, lock_entry, prepared_manifest,
@@ -33,6 +30,8 @@ use cache::{
 };
 use tabular::PreparationSource;
 
+use super::remote::parse_url;
+use super::selection::{relative_path, select_files};
 use super::{DatasetManifest, PreparedFormat, manifest_path};
 use crate::errors::{DataResult, invalid_argument};
 
@@ -87,12 +86,6 @@ impl std::str::FromStr for DownloadFormat {
             PreparedFormat::Lance => Self::Lance,
         })
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DataFiles {
-    File(String),
-    Splits(BTreeMap<String, Vec<String>>),
 }
 
 /// Optional integration for datasets whose native layout is produced by torchvision.
@@ -579,7 +572,7 @@ pub fn prepare_local_dataset(path: &Path, options: &DownloadOptions) -> DataResu
             } else {
                 path.parent().unwrap()
             };
-            tabular::select_files(&path, base, Some(selection), Some(&output_cache))
+            select_files(&path, base, Some(selection), Some(&output_cache))
         })
         .transpose()?;
     let mut entries = Vec::new();
@@ -1268,23 +1261,6 @@ fn publish_derived(
     Ok(output)
 }
 
-fn relative_path(value: &str) -> DataResult<&Path> {
-    let path = Path::new(value);
-    if path.components().next().is_none()
-        || !path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-        || !path
-            .components()
-            .any(|part| matches!(part, Component::Normal(_)))
-    {
-        return Err(invalid_argument(format!(
-            "expected a relative dataset path: {value:?}"
-        )));
-    }
-    Ok(path)
-}
-
 // Match Python's json.dumps representation so existing raw and derived entries stay reusable.
 fn cache_key(value: &Value) -> String {
     fn encode(value: &Value, out: &mut String) {
@@ -1330,10 +1306,6 @@ fn cache_key(value: &Value) -> String {
     let mut encoded = String::new();
     encode(value, &mut encoded);
     hex::encode(Sha256::digest(encoded.as_bytes()))
-}
-
-fn parse_url(value: &str) -> DataResult<Url> {
-    Url::parse(value).map_err(invalid_argument)
 }
 
 #[cfg(test)]
