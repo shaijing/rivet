@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+use comfy_table::{Attribute, Cell, Color, Table, TableComponent, presets::NOTHING};
 use rivet_data::dataset::{DatasetEntry, DownloadFormat};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -163,50 +164,60 @@ pub(crate) fn table(rows: &[Row<'_>], color: bool) -> String {
             values.into_iter().collect::<Vec<_>>().join(", ")
         }
     };
-    let cells: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            [
-                row.name.into(),
-                row.provider.unwrap_or("-").into(),
-                row.original
-                    .map_or_else(|| "-".into(), |entry| entry.formats.join(", ")),
-                prepared_values(row, |entry| &entry.formats),
-                prepared_values(row, |entry| &entry.splits),
-            ]
-        })
-        .collect();
-    let mut widths = HEADERS.map(str::len);
-    for row in &cells {
-        for (width, value) in widths.iter_mut().zip(row) {
-            *width = (*width).max(value.chars().count());
-        }
-    }
-    let mut output = String::new();
-    let mut line = |row: [&str; 5], styles: [&str; 5]| {
-        for (index, value) in row.into_iter().enumerate() {
-            if index > 0 {
-                output.push_str("  ");
-            }
-            let style = styles[index];
-            let width = if index == widths.len() - 1 {
-                0
+    let mut table = Table::new();
+    table
+        .load_preset(NOTHING)
+        .set_style(TableComponent::HeaderLines, '-')
+        .set_header(HEADERS.map(|heading| {
+            let cell = Cell::new(heading);
+            if color {
+                cell.add_attribute(Attribute::Bold)
             } else {
-                widths[index]
-            };
-            if color && !style.is_empty() {
-                write!(output, "\x1b[{style}m{value:<width$}\x1b[0m").unwrap();
-            } else {
-                write!(output, "{value:<width$}").unwrap();
+                cell
             }
-        }
-        output.push('\n');
-    };
-    line(HEADERS, ["1"; 5]);
-    let separator = widths.map(|width| "-".repeat(width));
-    line(separator.each_ref().map(String::as_str), ["2"; 5]);
-    for row in &cells {
-        line(row.each_ref().map(String::as_str), ["", "", "33", "32", ""]);
+        }));
+    if color {
+        table.enforce_styling();
     }
-    output
+    for row in rows {
+        let original = Cell::new(
+            row.original
+                .map_or_else(|| "-".into(), |entry| entry.formats.join(", ")),
+        );
+        let prepared = Cell::new(prepared_values(row, |entry| &entry.formats));
+        let (original, prepared) = if color {
+            (original.fg(Color::Yellow), prepared.fg(Color::Green))
+        } else {
+            (original, prepared)
+        };
+        table.add_row([
+            Cell::new(row.name),
+            Cell::new(row.provider.unwrap_or("-")),
+            original,
+            prepared,
+            Cell::new(prepared_values(row, |entry| &entry.splits)),
+        ]);
+    }
+    format!("{}\n", table.trim_fmt())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_aligns_wide_dataset_names() {
+        let rows = ["data", "数据"].map(|name| Row {
+            name,
+            provider: Some("http"),
+            original: None,
+            prepared: None,
+            prepared_variants: Vec::new(),
+        });
+        let output = table(&rows, false);
+        let lines: Vec<_> = output.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[2], lines[3].replace("数据", "data"));
+        assert!(!output.contains('\x1b'));
+    }
 }
