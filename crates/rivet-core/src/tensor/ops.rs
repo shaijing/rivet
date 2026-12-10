@@ -247,6 +247,15 @@ impl Tensor {
             });
         }
 
+        if self.matmul_requires_f32(self.dims()[1]) {
+            if self.dims()[0] == 0 || rhs.dims()[1] == 0 || self.dims()[1] == 0 {
+                return Self::zeros([self.dims()[0], rhs.dims()[1]], self.dtype(), self.device());
+            }
+            return self
+                .to_dtype(DType::F32)?
+                .matmul(&rhs.to_dtype(DType::F32)?)?
+                .to_dtype(self.dtype());
+        }
         let output_shape = Shape::from([self.dims()[0], rhs.dims()[1]]);
         let storage = Self::with_two_storage(self, rhs, |lhs_storage, rhs_storage| {
             Storage::matmul(lhs_storage, self.layout(), rhs_storage, rhs.layout())
@@ -295,10 +304,20 @@ impl Tensor {
                 rhs: rhs.dims().to_vec(),
             });
         }
-
         let lhs_batch = Shape::from(lhs_dims[..lhs_dims.len() - 2].to_vec());
         let rhs_batch = Shape::from(rhs_dims[..rhs_dims.len() - 2].to_vec());
         let batch = lhs_batch.broadcast_shape_binary_op(&rhs_batch)?;
+        if self.matmul_requires_f32(lhs_matrix[1]) {
+            if batch.dims().contains(&0) || lhs_matrix.contains(&0) || rhs_matrix[1] == 0 {
+                let mut dims = batch.dims().to_vec();
+                dims.extend_from_slice(&[lhs_matrix[0], rhs_matrix[1]]);
+                return Self::zeros(dims, self.dtype(), self.device());
+            }
+            return self
+                .to_dtype(DType::F32)?
+                .broadcast_matmul(&rhs.to_dtype(DType::F32)?)?
+                .to_dtype(self.dtype());
+        }
         let mut lhs_broadcast_dims = batch.dims().to_vec();
         lhs_broadcast_dims.extend_from_slice(&lhs_matrix);
         let mut rhs_broadcast_dims = batch.dims().to_vec();
@@ -328,6 +347,12 @@ impl Tensor {
         let product_refs = products.iter().collect::<Vec<_>>();
         let result = Self::stack(&product_refs, 0)?;
         result.reshape(output_dims)
+    }
+
+    fn matmul_requires_f32(&self, depth: usize) -> bool {
+        self.dtype() == DType::BF16
+            || (self.dtype() == DType::F16
+                && depth > crate::cpu_backend::matmul::F16_FULL_ACCUMULATION_DEPTH)
     }
 
     fn reduce_dim(&self, dim: usize, keepdim: bool, op: ReduceOp) -> Result<Self> {

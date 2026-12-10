@@ -27,8 +27,17 @@ pub(crate) fn tensor_from_numpy(value: &Bound<'_, PyAny>) -> PyResult<Tensor> {
     read!(f32);
     read!(i64);
     read!(f64);
+    read!(half::f16);
+    if value
+        .getattr("dtype")
+        .and_then(|dtype| dtype.getattr("name"))
+        .and_then(|name| name.extract::<String>())
+        .is_ok_and(|name| name == "bfloat16")
+    {
+        read!(half::bf16);
+    }
     Err(PyValueError::new_err(
-        "expected a NumPy array of dtype uint8, float32, int64, or float64",
+        "expected a NumPy array of dtype uint8, int64, float16, bfloat16, float32, or float64",
     ))
 }
 fn axis(layout: &str) -> PyResult<ImageAxisOrder> {

@@ -535,8 +535,28 @@ elements/s here represents FLOP/s using the conventional `2*m*k*n` count.
 
 ### CPU linear algebra
 
-These methods support F32/F64 with matching dtypes and devices. New fused and
-structured operations are CPU-only. Shapes are strict; `addmm`, `addmv`, and
+Fused and structured operations support matching CPU F32/F64 inputs.
+`matmul` and `broadcast_matmul` also support F16 and BF16. F16 uses the
+half GEMM kernel for inner depths up to 512, where the sums fit one FP32
+accumulation panel. Deeper F16 and all BF16 products accumulate through FP32
+GEMM and round to the input dtype after the product.
+
+BLAS builds try CBLAS for representable layouts, then use the strided GEMM
+kernel before the scalar fallback. Regular batches of small independent GEMM
+products can parallelize across batch entries. Wide RHS triangular solves use
+GEMM updates between diagonal panels when native triangular solve is unavailable.
+
+Python exposes these operations through `rivet.linalg` for NumPy arrays:
+
+```python
+from rivet import linalg
+
+product = linalg.matmul(a, b)
+updated = linalg.addmm(c, a, b, alpha=2.0, beta=0.5)
+solution = linalg.triangular_solve(lower, rhs)
+```
+
+Shapes are strict; `addmm`, `addmv`, and
 `addr` do not broadcast their addend. Coefficients are converted to the tensor
 dtype, and zero coefficients ignore the corresponding operand values.
 

@@ -804,10 +804,14 @@ fn phase_gemm_reports_phase1_shape_dtype_layout_and_empty_contracts() {
 
     let f16_lhs = Tensor::ones((2, 2), DType::F16, &Device::Cpu).unwrap();
     let f16_rhs = Tensor::ones((2, 2), DType::F16, &Device::Cpu).unwrap();
-    assert!(matches!(
-        f16_lhs.matmul(&f16_rhs),
-        Err(Error::UnsupportedMatmulDType { dtype: DType::F16 })
-    ));
+    assert_eq!(
+        f16_lhs
+            .matmul(&f16_rhs)
+            .unwrap()
+            .to_vec::<half::f16>()
+            .unwrap(),
+        [half::f16::from_f32(2.0); 4]
+    );
 
     let transposed = lhs.transpose(0, 1).unwrap();
     let compatible_rhs = Tensor::ones((2, 2), DType::F32, &Device::Cpu).unwrap();
@@ -825,6 +829,58 @@ fn phase_gemm_reports_phase1_shape_dtype_layout_and_empty_contracts() {
     let empty_result = empty_lhs.matmul(&empty_rhs).unwrap();
     assert_eq!(empty_result.dims(), &[0, 2]);
     assert!(empty_result.to_vec::<f32>().unwrap().is_empty());
+}
+
+#[test]
+fn half_matmul_preserves_dtype_with_f32_accumulation() {
+    for dtype in [DType::F16, DType::BF16] {
+        for k in [512, 513] {
+            let mut values = vec![1.0f32; k];
+            values[0] = 2048.0;
+            values[k - 1] = -2048.0;
+            let reference = Tensor::from_slice(&values, [1, k], &Device::Cpu).unwrap();
+            let rhs = Tensor::ones([k, 1], dtype, &Device::Cpu).unwrap();
+            let result = reference.to_dtype(dtype).unwrap().matmul(&rhs).unwrap();
+            let expected = reference
+                .matmul(&rhs.to_dtype(DType::F32).unwrap())
+                .unwrap()
+                .to_dtype(dtype)
+                .unwrap();
+            assert_eq!(result.dtype(), dtype);
+            assert_eq!(
+                result
+                    .to_dtype(DType::F32)
+                    .unwrap()
+                    .to_vec::<f32>()
+                    .unwrap(),
+                expected
+                    .to_dtype(DType::F32)
+                    .unwrap()
+                    .to_vec::<f32>()
+                    .unwrap(),
+            );
+        }
+        let lhs = Tensor::from_slice(&[1f32, 2., 3., 4., 5., 6.], [1, 3, 2], &Device::Cpu)
+            .unwrap()
+            .to_dtype(dtype)
+            .unwrap()
+            .transpose(1, 2)
+            .unwrap();
+        let rhs = Tensor::from_slice(&[1f32, 0., 1., 0., 2., 0.], [2, 3, 1], &Device::Cpu)
+            .unwrap()
+            .to_dtype(dtype)
+            .unwrap();
+        let product = lhs.broadcast_matmul(&rhs).unwrap();
+        assert_eq!(product.dims(), [2, 2, 1]);
+        assert_eq!(
+            product
+                .to_dtype(DType::F32)
+                .unwrap()
+                .to_vec::<f32>()
+                .unwrap(),
+            [6.0, 8.0, 6.0, 8.0]
+        );
+    }
 }
 
 #[test]

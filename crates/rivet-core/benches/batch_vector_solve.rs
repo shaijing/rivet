@@ -107,7 +107,7 @@ fn solves(c: &mut Criterion) {
     for (b, n) in [(512, 8), (8, 128)] {
         for shared in [false, true] {
             for side in [MatrixSide::Left, MatrixSide::Right] {
-                for nrhs in [1, 4] {
+                for nrhs in [1, 4, 32] {
                     let stored = if shared { 1 } else { b };
                     let mut data = vec![f32::NAN; stored * n * n];
                     for batch in 0..stored {

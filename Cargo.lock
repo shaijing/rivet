@@ -6661,6 +6661,7 @@ dependencies = [
  "criterion 0.8.2",
  "gemm",
  "half",
+ "rayon",
  "rivet-blas-sys",
  "thiserror 2.0.21",
 ]

@@ -94,11 +94,12 @@ __all__ = [
     "text",
     "uniform_temporal_subsample",
     "vision",
+    "linalg",
 ]
 
 
 def __getattr__(name: str) -> Any:
-    if name in {"text", "vision"}:
+    if name in {"linalg", "text", "vision"}:
         import importlib
 
         module = importlib.import_module(f".{name}", __name__)

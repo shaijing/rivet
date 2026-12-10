@@ -192,47 +192,95 @@ fn solve<T: ExtendedFloat>(
             values: &a.values[offset..],
             layout: fallback_layout,
         };
-        fallback(matrix, input, s, fallback_options);
+        solve_triangular_blocks(
+            matrix,
+            input,
+            s.rows,
+            s.cols,
+            fallback_options.side,
+            fallback_options.upper,
+            fallback_options.unit_diagonal,
+        );
     }
     Ok(())
 }
 
-fn fallback<T: ExtendedFloat>(
+/// Solve the diagonal panels in dependency order, updating the untouched
+/// rectangle with GEMM when there are enough right-hand sides to amortize it.
+/// The matrix has already been oriented and its diagonal validated.
+pub(super) fn solve_triangular_blocks<T: LinearFloat>(
     out: &mut [T],
     a: Input<'_, T>,
-    s: &SolveShape,
-    o: TriangularOptions,
+    rows: usize,
+    cols: usize,
+    side: MatrixSide,
+    upper: bool,
+    unit_diagonal: bool,
 ) {
-    let upper = o.upper ^ o.transpose;
-    if o.side == MatrixSide::Left {
-        for step in 0..s.n {
-            let row = if upper { s.n - 1 - step } else { step };
-            let range = if upper { row + 1..s.n } else { 0..row };
-            for col in 0..s.cols {
-                let mut value = out[row * s.cols + col];
+    let [a_rs, a_cs] = *a.layout.stride() else {
+        unreachable!("validated rank-two input");
+    };
+    // A right-side solve becomes a left-side solve on transposed views.
+    let (n, nrhs, rs, cs, a_rs, a_cs, upper) = match side {
+        MatrixSide::Left => (rows, cols, cols, 1, a_rs, a_cs, upper),
+        MatrixSide::Right => (cols, rows, 1, cols, a_cs, a_rs, !upper),
+    };
+    let load_a =
+        |row: usize, col: usize| a.values[a.layout.start_offset() + row * a_rs + col * a_cs];
+    let block = if n >= 128 && nrhs >= 8 { 32 } else { n.max(1) };
+    let mut solved = 0;
+    while solved < n {
+        let width = block.min(n - solved);
+        let start = if upper { n - solved - width } else { solved };
+        let end = start + width;
+        for step in 0..width {
+            let row = if upper { end - 1 - step } else { start + step };
+            let range = if upper { row + 1..end } else { start..row };
+            for col in 0..nrhs {
+                let offset = row * rs + col * cs;
+                let mut value = out[offset];
                 for inner in range.clone() {
-                    value = value - a.read(row, inner) * out[inner * s.cols + col];
+                    value = value - load_a(row, inner) * out[inner * rs + col * cs];
                 }
-                if !o.unit_diagonal {
-                    value = value / a.read(row, row);
+                if !unit_diagonal {
+                    value = value / load_a(row, row);
                 }
-                out[row * s.cols + col] = value;
+                out[offset] = value;
             }
         }
-    } else {
-        for step in 0..s.n {
-            let col = if upper { step } else { s.n - 1 - step };
-            let range = if upper { 0..col } else { col + 1..s.n };
-            for row in 0..s.rows {
-                let mut value = out[row * s.cols + col];
-                for inner in range.clone() {
-                    value = value - out[row * s.cols + inner] * a.read(inner, col);
-                }
-                if !o.unit_diagonal {
-                    value = value / a.read(col, col);
-                }
-                out[row * s.cols + col] = value;
-            }
+        solved += width;
+        if solved == n {
+            break;
+        }
+        let rest = if upper { 0 } else { end };
+        let output = out.as_mut_ptr();
+        // SAFETY: matrices and strides are validated. The solved and unsolved
+        // panels contain disjoint logical rows, including the transposed
+        // (right-side solve) case. No Rust reference into either panel is live.
+        unsafe {
+            gemm::gemm(
+                n - solved,
+                nrhs,
+                width,
+                output.add(rest * rs),
+                cs as isize,
+                rs as isize,
+                true,
+                a.values
+                    .as_ptr()
+                    .add(a.layout.start_offset() + rest * a_rs + start * a_cs),
+                a_cs as isize,
+                a_rs as isize,
+                output.add(start * rs),
+                cs as isize,
+                rs as isize,
+                T::from_f64(1.0),
+                T::from_f64(-1.0),
+                false,
+                false,
+                false,
+                gemm::Parallelism::Rayon(0),
+            );
         }
     }
 }

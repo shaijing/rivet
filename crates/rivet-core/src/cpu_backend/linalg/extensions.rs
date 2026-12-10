@@ -358,21 +358,20 @@ pub(crate) fn structured<T: ExtendedFloat>(
         }
     };
     if solve {
-        // right-side solve X*op(A)=B
-        for step in 0..n {
-            let col = if upper { step } else { n - 1 - step };
-            let range = if upper { 0..col } else { col + 1..n };
-            for row in 0..rows {
-                let mut value = out.as_slice()[row * cols + col];
-                for i in range.clone() {
-                    value = value - out.as_slice()[row * cols + i] * read(i, col);
-                }
-                if !options.unit_diagonal {
-                    value = value / read(col, col);
-                }
-                out.as_mut_slice()[row * cols + col] = value;
-            }
-        }
+        let layout = if options.transpose {
+            a.layout.transpose(0, 1)?
+        } else {
+            a.layout.clone()
+        };
+        super::batch_solve::solve_triangular_blocks(
+            out.as_mut_slice(),
+            Input::new(a.values, &layout)?,
+            rows,
+            cols,
+            MatrixSide::Right,
+            upper,
+            options.unit_diagonal,
+        );
         return Ok(out);
     }
     for row in 0..rows {

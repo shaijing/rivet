@@ -2,6 +2,7 @@
 //! provider's ordinary GEMM/GEMV entry points, so it also works through
 //! FlexiBLAS and does not require vendor-specific batch symbols.
 use super::*;
+use rayon::prelude::*;
 
 pub(crate) struct StridedBatch<'a, T> {
     pub(super) lhs: Input<'a, T>,
@@ -87,20 +88,18 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
         index * self.output_step
     }
 
-    #[cfg(not(feature = "blas"))]
-    pub(super) fn gemm(&self, output: &mut [T], alpha: T) -> bool {
-        let rank = self.lhs.layout.dims().len();
-        let a = self.lhs.values.as_ptr().wrapping_add(self.lhs_offset(0));
-        let b = self.rhs.values.as_ptr().wrapping_add(self.rhs_offset(0));
-        let c = output.as_mut_ptr();
-        // Match gemm_product's alignment requirement for every batch, including
-        // odd matrix sizes and reductions sharing one output matrix.
-        let element_size = std::mem::size_of::<T>();
-        let pointer_bits = (a as usize) | (b as usize) | (c as usize);
-        let steps = self.lhs_step | self.rhs_step | self.output_step;
-        if pointer_bits & 15 != 0 || (self.count > 1 && steps & (16 / element_size - 1) != 0) {
-            return false;
+    pub(super) fn beta(&self, index: usize, beta: T) -> T {
+        if self.output_step == 0 && index != 0 {
+            T::from_f64(1.0)
+        } else {
+            beta
         }
+    }
+
+    /// The destination may be uninitialized if beta is zero. For all other
+    /// cases the whole output must be initialized and uniquely writable.
+    pub(super) unsafe fn gemm(&self, output: *mut T, alpha: T, beta: T) -> bool {
+        let rank = self.lhs.layout.dims().len();
         let (Ok(a_rs), Ok(a_cs), Ok(b_rs), Ok(b_cs), Ok(c_rs)) = (
             isize::try_from(self.lhs.layout.stride()[rank - 2]),
             isize::try_from(self.lhs.layout.stride()[rank - 1]),
@@ -110,30 +109,63 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
         ) else {
             return false;
         };
-        for index in 0..self.count {
+        let compute = |index, dst, parallelism| {
+            let beta = self.beta(index, beta);
             // SAFETY: complete input spans were validated before constructing
-            // this descriptor. The checked constant strides reproduce logical
-            // batch order. Output is exclusive and has the exact checked length.
+            // this descriptor. Offsets preserve logical batch order and each
+            // caller holds the exclusive destination for that product.
             unsafe {
                 gemm::gemm(
                     self.m,
                     self.n,
                     self.k,
-                    c.add(self.output_offset(index)),
+                    dst,
                     1,
                     c_rs,
-                    true,
+                    beta != T::from_f64(0.0),
                     self.lhs.values.as_ptr().add(self.lhs_offset(index)),
                     a_cs,
                     a_rs,
                     self.rhs.values.as_ptr().add(self.rhs_offset(index)),
                     b_cs,
                     b_rs,
-                    T::from_f64(1.0),
+                    beta,
                     alpha,
                     false,
                     false,
                     false,
+                    parallelism,
+                );
+            }
+        };
+        let work = self.m.saturating_mul(self.n).saturating_mul(self.k);
+        if self.output_step != 0
+            && self.count >= 32
+            && (1_024..=262_144).contains(&work)
+            && self.count.saturating_mul(work) >= 262_144
+            && rayon::current_num_threads() > 1
+        {
+            // Small independent products parallelize across disjoint outputs.
+            // The individual GEMMs stay serial to avoid nested worker pools.
+            // SAFETY: these are disjoint outputs with the prevalidated size.
+            // MaybeUninit permits distributing fresh output among workers.
+            let slots = unsafe {
+                std::slice::from_raw_parts_mut(
+                    output.cast::<std::mem::MaybeUninit<T>>(),
+                    self.count * self.output_step,
+                )
+            };
+            slots
+                .par_chunks_mut(self.output_step)
+                .enumerate()
+                .for_each(|(index, chunk)| {
+                    compute(index, chunk.as_mut_ptr().cast(), gemm::Parallelism::None);
+                });
+        } else {
+            for index in 0..self.count {
+                compute(
+                    index,
+                    output.wrapping_add(self.output_offset(index)),
                     gemm::Parallelism::Rayon(0),
                 );
             }
@@ -229,6 +261,46 @@ mod tests {
         assert_eq!(batch_step(&[2, 3], &[24, 0]), None);
         assert_eq!(batch_step(&[3, 2], &[8, 24]), None);
         assert_eq!(batch_step(&[2], &[usize::MAX]), None);
+    }
+
+    #[test]
+    fn offset_and_two_axis_strides_preserve_values() {
+        let left = Layout::new((3, 4).into(), vec![11, 2], 1).unwrap();
+        let right = Layout::new((4, 5).into(), vec![13, 2], 1).unwrap();
+        let a: Vec<f32> = (0..32).map(|i| i as f32 - 8.0).collect();
+        let b: Vec<f32> = (0..52).map(|i| 0.25 * (i as f32 - 8.0)).collect();
+        let lhs = Input::new(&a, &left).unwrap();
+        let rhs = Input::new(&b, &right).unwrap();
+        let out = addmm(lhs, rhs, None, 1.0, 0.0).unwrap();
+        for i in 0..3 {
+            for j in 0..5 {
+                let expected: f32 = (0..4).map(|p| lhs.read(i, p) * rhs.read(p, j)).sum();
+                assert_eq!(out[i * 5 + j], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn parallel_gemm_batched_beta_is_applied_to_each_output() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
+        let (count, m, k, n) = (64, 16, 16, 19);
+        // The RHS has two stepped axes, which makes both builds use GEMM.
+        let left = Layout::contiguous((count, m, k));
+        let right = Layout::new((count, k, n).into(), vec![k * n * 2, n * 2, 2], 0).unwrap();
+        let a = vec![2.0f32; count * m * k];
+        let b = vec![3.0f32; count * k * n * 2];
+        let lhs = Input::new(&a, &left).unwrap();
+        let rhs = Input::new(&b, &right).unwrap();
+        let fresh = pool.install(|| batched_fused(lhs, rhs, None, 0.5, 0.0, false).unwrap());
+        assert!(fresh.iter().all(|v| *v == 48.0));
+        let mut out = vec![2.0; count * m * n];
+        pool.install(|| {
+            batched_into(&mut out, &[count, m, n], lhs, rhs, 0.5, -3.0, false).unwrap()
+        });
+        assert!(out.iter().all(|v| *v == 42.0));
     }
 
     #[cfg(feature = "blas")]

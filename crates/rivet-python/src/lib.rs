@@ -5,6 +5,7 @@ mod dlpack;
 mod download;
 mod dtype;
 mod error;
+mod linalg;
 mod loader;
 mod numpy;
 mod pipeline;
@@ -17,6 +18,7 @@ mod volume;
 #[pymodule]
 fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     text::register(m)?;
+    linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;
     m.add_class::<dataset::PyArrowDataset>()?;
     m.add("_HAS_LANCE", cfg!(feature = "lance"))?;

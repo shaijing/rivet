@@ -505,3 +505,64 @@ fn permuted_batch_axes_keep_logical_order_and_scalar_systems_work() {
         check(&a, &[2., 0., 1., 3.]);
     }
 }
+
+#[test]
+fn blocked_triangular_solves_match_known_solutions_with_partial_panels() {
+    let (n, width) = (137, 13);
+    for upper in [false, true] {
+        for transpose in [false, true] {
+            for side in [MatrixSide::Left, MatrixSide::Right] {
+                let shape = if side == MatrixSide::Left {
+                    [n, width]
+                } else {
+                    [width, n]
+                };
+                let expected: Vec<f64> = (0..n * width)
+                    .map(|i| (i % 11) as f64 * 0.125 - 0.5)
+                    .collect();
+                let expected = Tensor::from_vec(expected, shape, &Device::Cpu).unwrap();
+                let mut stored = vec![f64::NAN; n * n];
+                let mut triangle = vec![0.0; n * n];
+                for r in 0..n {
+                    triangle[r * n + r] = 1.0;
+                    for c in 0..n {
+                        if r != c && ((upper && r < c) || (!upper && r > c)) {
+                            let value = ((r + c) % 5) as f64 / 512.0;
+                            triangle[r * n + c] = value;
+                            stored[r * n + c] = value;
+                        }
+                    }
+                }
+                let a = Tensor::from_vec(stored, [n, n], &Device::Cpu).unwrap();
+                let b = Tensor::from_vec(triangle, [n, n], &Device::Cpu).unwrap();
+                let b = if transpose {
+                    b.transpose(0, 1).unwrap()
+                } else {
+                    b
+                };
+                let rhs = if side == MatrixSide::Left {
+                    b.matmul(&expected).unwrap()
+                } else {
+                    expected.matmul(&b).unwrap()
+                };
+                let options = TriangularOptions {
+                    upper,
+                    transpose,
+                    side,
+                    unit_diagonal: true,
+                };
+                check(
+                    &a.triangular_solve_with_options(&rhs, options).unwrap(),
+                    &values(&expected),
+                );
+                check(
+                    &a.unsqueeze(0)
+                        .unwrap()
+                        .batch_triangular_solve(&rhs.unsqueeze(0).unwrap(), options)
+                        .unwrap(),
+                    &values(&expected),
+                );
+            }
+        }
+    }
+}

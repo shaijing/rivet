@@ -28,7 +28,12 @@ pub(crate) trait LinearFloat:
 {
     fn from_f64(value: f64) -> Self;
     fn to_f64(self) -> f64;
-    fn strided_product(batch: &StridedBatch<'_, Self>, output: &mut [Self], alpha: Self) -> bool;
+    unsafe fn strided_product(
+        batch: &StridedBatch<'_, Self>,
+        output: *mut Self,
+        alpha: Self,
+        beta: Self,
+    ) -> bool;
     #[cfg(feature = "blas")]
     fn native_asum(input: Input<'_, Self>) -> Option<Self>;
     #[cfg(feature = "blas")]
@@ -49,9 +54,9 @@ pub(crate) trait LinearFloat:
         unit: bool,
     ) -> bool;
     #[cfg(feature = "blas")]
-    fn native_product(
+    unsafe fn native_product(
         product: &Product<'_, Self>,
-        output: &mut [Self],
+        output: *mut Self,
         alpha: Self,
         beta: Self,
     ) -> bool;
@@ -127,9 +132,7 @@ fn seed<T: LinearFloat>(
             }
         }
     } else {
-        for _ in 0..len {
-            builder.write_next(T::from_f64(0.0))?;
-        }
+        builder.extend_repeated(T::from_f64(0.0), len)?;
     }
     builder.finish()
 }
@@ -140,6 +143,25 @@ pub(crate) fn addmm<T: LinearFloat>(
     add: Option<Input<'_, T>>,
     alpha: f64,
     beta: f64,
+) -> Result<AlignedBuffer<T>> {
+    addmm_impl(lhs, rhs, add, alpha, beta, true)
+}
+
+#[cfg(feature = "bench-internals")]
+pub(crate) fn matmul_gemm<T: LinearFloat>(
+    lhs: Input<'_, T>,
+    rhs: Input<'_, T>,
+) -> Result<AlignedBuffer<T>> {
+    addmm_impl(lhs, rhs, None, 1.0, 0.0, false)
+}
+
+fn addmm_impl<T: LinearFloat>(
+    lhs: Input<'_, T>,
+    rhs: Input<'_, T>,
+    add: Option<Input<'_, T>>,
+    alpha: f64,
+    beta: f64,
+    prefer_blas: bool,
 ) -> Result<AlignedBuffer<T>> {
     let [m, k] = *lhs.layout.dims() else {
         return Err(Error::InvalidRank {
@@ -159,16 +181,39 @@ pub(crate) fn addmm<T: LinearFloat>(
             rhs: rhs.layout.dims().to_vec(),
         });
     }
-    let mut output = seed(
-        add,
-        m.checked_mul(n).ok_or(Error::StorageOutOfBounds)?,
-        beta,
-    )?;
-    if m == 0 || n == 0 || k == 0 || alpha == 0.0 {
-        return Ok(output);
+    let len = m.checked_mul(n).ok_or(Error::StorageOutOfBounds)?;
+    let alpha = T::from_f64(alpha);
+    let zero = T::from_f64(0.0);
+    if len == 0 || k == 0 || alpha == zero {
+        return seed(add, len, beta);
     }
     let product = Product { lhs, rhs, m, n, k };
-    multiply(&product, output.as_mut_slice(), T::from_f64(alpha))?;
+    let beta = T::from_f64(beta);
+    if add.is_none() || beta == zero {
+        let mut output = AlignedBufferBuilder::new(len)?;
+        // SAFETY: nonempty shapes and complete inputs are validated above.
+        // GEMM/CBLAS with beta zero writes every output without reading it.
+        if !unsafe {
+            output.try_initialize(|ptr| {
+                try_product(
+                    &product,
+                    ptr,
+                    alpha,
+                    zero,
+                    prefer_blas,
+                    gemm::Parallelism::Rayon(0),
+                )
+            })
+        } {
+            output.extend_repeated(zero, len)?;
+            let mut output = output.finish()?;
+            scalar_product(&product, output.as_mut_slice(), alpha, zero);
+            return Ok(output);
+        }
+        return output.finish();
+    }
+    let mut output = seed(add, len, 1.0)?;
+    multiply_scaled(&product, output.as_mut_slice(), alpha, beta)?;
     Ok(output)
 }
 
@@ -220,19 +265,29 @@ fn multiply_scaled<T: LinearFloat>(
     alpha: T,
     beta: T,
 ) -> Result<()> {
-    let Product { lhs, rhs, m, n, k } = *product;
+    let Product { m, n, k, .. } = *product;
     if m == 0 || n == 0 || k == 0 || alpha == T::from_f64(0.0) {
         scale(output, beta.to_f64());
         return Ok(());
     }
-    #[cfg(feature = "blas")]
-    if T::native_product(product, output, alpha, beta) {
-        return Ok(());
+    // SAFETY: the caller validated the inputs and exclusive output span.
+    if !unsafe {
+        try_product(
+            product,
+            output.as_mut_ptr(),
+            alpha,
+            beta,
+            true,
+            gemm::Parallelism::Rayon(0),
+        )
+    } {
+        scalar_product(product, output, alpha, beta);
     }
-    #[cfg(not(feature = "blas"))]
-    if gemm_product(product, output, alpha, beta)? {
-        return Ok(());
-    }
+    Ok(())
+}
+
+fn scalar_product<T: LinearFloat>(product: &Product<'_, T>, output: &mut [T], alpha: T, beta: T) {
+    let Product { lhs, rhs, m, n, k } = *product;
     for row in 0..m {
         for col in 0..n {
             let mut sum = T::from_f64(0.0);
@@ -247,23 +302,23 @@ fn multiply_scaled<T: LinearFloat>(
             };
         }
     }
-    Ok(())
 }
 
-#[cfg(not(feature = "blas"))]
-fn gemm_product<T: LinearFloat>(
+/// Nonempty inputs and the output span must be validated by the caller.
+/// The output may be uninitialized only when beta is zero.
+unsafe fn try_product<T: LinearFloat>(
     product: &Product<'_, T>,
-    output: &mut [T],
+    output: *mut T,
     alpha: T,
     beta: T,
-) -> Result<bool> {
-    let Product { lhs, rhs, m, n, k } = *product;
-    let lhs_ptr = unsafe { lhs.values.as_ptr().add(lhs.layout.start_offset()) };
-    let rhs_ptr = unsafe { rhs.values.as_ptr().add(rhs.layout.start_offset()) };
-    let pointer_bits = (lhs_ptr as usize) | (rhs_ptr as usize) | (output.as_ptr() as usize);
-    if pointer_bits & 15 != 0 {
-        return Ok(false);
+    _prefer_blas: bool,
+    parallelism: gemm::Parallelism,
+) -> bool {
+    #[cfg(feature = "blas")]
+    if _prefer_blas && unsafe { T::native_product(product, output, alpha, beta) } {
+        return true;
     }
+    let Product { lhs, rhs, m, n, k } = *product;
     let (Ok(lhs_cs), Ok(lhs_rs), Ok(rhs_cs), Ok(rhs_rs), Ok(output_rs)) = (
         isize::try_from(lhs.layout.stride()[1]),
         isize::try_from(lhs.layout.stride()[0]),
@@ -271,24 +326,24 @@ fn gemm_product<T: LinearFloat>(
         isize::try_from(rhs.layout.stride()[0]),
         isize::try_from(n),
     ) else {
-        return Ok(false);
+        return false;
     };
     // SAFETY: Input::new validated every addressed element; the caller checked
-    // shapes, non-empty dimensions, and exact output size. Pointers meet the
-    // same alignment requirement as Rivet's original GEMM path.
+    // shapes, non-empty dimensions, and exact output size. Typed slices are
+    // element-aligned, and gemm's packing and vector kernels accept these offsets.
     unsafe {
         gemm::gemm(
             m,
             n,
             k,
-            output.as_mut_ptr(),
+            output,
             1,
             output_rs,
             beta != T::from_f64(0.0),
-            lhs_ptr,
+            lhs.values.as_ptr().add(lhs.layout.start_offset()),
             lhs_cs,
             lhs_rs,
-            rhs_ptr,
+            rhs.values.as_ptr().add(rhs.layout.start_offset()),
             rhs_cs,
             rhs_rs,
             beta,
@@ -296,10 +351,10 @@ fn gemm_product<T: LinearFloat>(
             false,
             false,
             false,
-            gemm::Parallelism::Rayon(0),
+            parallelism,
         );
     }
-    Ok(true)
+    true
 }
 
 pub(crate) fn outer<T: LinearFloat>(
@@ -585,20 +640,15 @@ pub(crate) fn triangular<T: LinearFloat>(
     if T::native_triangular(matrix, output.as_mut_slice(), cols, upper, unit) {
         return Ok(output);
     }
-    for step in 0..n {
-        let row = if upper { n - 1 - step } else { step };
-        let range = if upper { row + 1..n } else { 0..row };
-        for col in 0..cols {
-            let mut value = output.as_slice()[row * cols + col];
-            for inner in range.clone() {
-                value = value - matrix.read(row, inner) * output.as_slice()[inner * cols + col];
-            }
-            if !unit {
-                value = value / matrix.read(row, row)
-            }
-            output.as_mut_slice()[row * cols + col] = value;
-        }
-    }
+    batch_solve::solve_triangular_blocks(
+        output.as_mut_slice(),
+        matrix,
+        n,
+        cols,
+        crate::MatrixSide::Left,
+        upper,
+        unit,
+    );
     Ok(output)
 }
 
@@ -690,8 +740,36 @@ pub(crate) fn batched_fused<T: LinearFloat>(
     reduce: bool,
 ) -> Result<AlignedBuffer<T>> {
     let parameters = batch_parameters(lhs, rhs, add.map(|input| input.layout.dims()), reduce)?;
-    let mut output = seed(add, parameters.len, beta)?;
-    batched_accumulate(output.as_mut_slice(), lhs, rhs, alpha, reduce, parameters)?;
+    let beta = if add.is_some() {
+        T::from_f64(beta)
+    } else {
+        T::from_f64(0.0)
+    };
+    let has_add = beta != T::from_f64(0.0);
+    let alpha = T::from_f64(alpha);
+    if !has_add
+        && parameters.count != 0
+        && parameters.len != 0
+        && parameters.k != 0
+        && alpha != T::from_f64(0.0)
+        && let Some(batch) = StridedBatch::new(lhs, rhs, parameters.count, reduce)
+    {
+        let mut output = AlignedBufferBuilder::new(parameters.len)?;
+        // SAFETY: beta is zero, all matrix spans are validated, and the
+        // first product for every output overwrites the destination.
+        if unsafe { output.try_initialize(|ptr| T::strided_product(&batch, ptr, alpha, beta)) } {
+            return output.finish();
+        }
+    }
+    let mut output = seed(add, parameters.len, if has_add { 1.0 } else { 0.0 })?;
+    batched_accumulate(
+        output.as_mut_slice(),
+        lhs,
+        rhs,
+        (alpha, beta),
+        reduce,
+        parameters,
+    )?;
     Ok(output)
 }
 
@@ -710,15 +788,21 @@ pub(crate) fn batched_into<T: LinearFloat>(
     if output.len() != parameters.len {
         return Err(Error::StorageOutOfBounds);
     }
-    scale(output, beta);
-    batched_accumulate(output, lhs, rhs, alpha, reduce, parameters)
+    batched_accumulate(
+        output,
+        lhs,
+        rhs,
+        (T::from_f64(alpha), T::from_f64(beta)),
+        reduce,
+        parameters,
+    )
 }
 
 fn batched_accumulate<T: LinearFloat>(
     output: &mut [T],
     lhs: Input<'_, T>,
     rhs: Input<'_, T>,
-    alpha: f64,
+    (alpha, beta): (T, T),
     reduce: bool,
     parameters: BatchParameters,
 ) -> Result<()> {
@@ -732,48 +816,93 @@ fn batched_accumulate<T: LinearFloat>(
     } = parameters;
     let rank = lhs.layout.dims().len();
     let batch_dims = &lhs.layout.dims()[..rank - 2];
-    let alpha = T::from_f64(alpha);
     if count == 0 || m == 0 || n == 0 || k == 0 || alpha == T::from_f64(0.0) {
+        scale(output, beta.to_f64());
         return Ok(());
     }
-    if let Some(batch) = StridedBatch::new(lhs, rhs, count, reduce)
-        && T::strided_product(&batch, output, alpha)
-    {
-        return Ok(());
+    if let Some(batch) = StridedBatch::new(lhs, rhs, count, reduce) {
+        // SAFETY: the destination is initialized, exclusive and has the
+        // validated length of all output matrices.
+        if unsafe { T::strided_product(&batch, output.as_mut_ptr(), alpha, beta) } {
+            return Ok(());
+        }
     }
-    let lhs_batch = Layout::new(
-        batch_dims.to_vec().into(),
-        lhs.layout.stride()[..rank - 2].to_vec(),
+    let lhs_offsets = crate::StridedIndex::new(
+        batch_dims,
+        &lhs.layout.stride()[..rank - 2],
         lhs.layout.start_offset(),
-    )?;
-    let rhs_batch = Layout::new(
-        batch_dims.to_vec().into(),
-        rhs.layout.stride()[..rank - 2].to_vec(),
+    );
+    let rhs_offsets = crate::StridedIndex::new(
+        batch_dims,
+        &rhs.layout.stride()[..rank - 2],
         rhs.layout.start_offset(),
-    )?;
-    for (batch, (lhs_offset, rhs_offset)) in lhs_batch
-        .strided_index()
-        .zip(rhs_batch.strided_index())
-        .enumerate()
-    {
-        let lhs_layout = Layout::new(
-            (m, k).into(),
-            lhs.layout.stride()[rank - 2..].to_vec(),
-            lhs_offset,
-        )?;
-        let rhs_layout = Layout::new(
-            (k, n).into(),
-            rhs.layout.stride()[rank - 2..].to_vec(),
-            rhs_offset,
-        )?;
-        let lhs = Input::new(lhs.values, &lhs_layout)?;
-        let rhs = Input::new(rhs.values, &rhs_layout)?;
+    );
+    let lhs_layout = Layout::new((m, k).into(), lhs.layout.stride()[rank - 2..].to_vec(), 0)?;
+    let rhs_layout = Layout::new((k, n).into(), rhs.layout.stride()[rank - 2..].to_vec(), 0)?;
+    let row_step = m.checked_mul(lhs_layout.stride()[0]);
+    let mut offsets = lhs_offsets.zip(rhs_offsets).peekable();
+    let mut expanded_lhs_layout = None;
+    let mut batch = 0;
+    while let Some((lhs_offset, rhs_offset)) = offsets.next() {
+        let mut group = 1;
+        // Partial broadcasts can still share the RHS across adjacent,
+        // consecutive LHS matrices. A reduction cannot combine them here.
+        if !reduce && let Some(step) = row_step {
+            let mut previous = lhs_offset;
+            while let Some(&(next_lhs, next_rhs)) = offsets.peek() {
+                if next_rhs != rhs_offset || previous.checked_add(step) != Some(next_lhs) {
+                    break;
+                }
+                offsets.next();
+                previous = next_lhs;
+                group += 1;
+            }
+        }
+        let rows = m * group;
+        let layout = if group == 1 {
+            &lhs_layout
+        } else {
+            if expanded_lhs_layout
+                .as_ref()
+                .is_none_or(|layout: &Layout| layout.dims()[0] != rows)
+            {
+                expanded_lhs_layout = Some(Layout::new(
+                    (rows, k).into(),
+                    lhs_layout.stride().to_vec(),
+                    0,
+                )?);
+            }
+            expanded_lhs_layout.as_ref().expect("group layout")
+        };
+        // Input validated the full backing span. The zero-offset matrix
+        // descriptors are reused against each logical group's subslice.
+        let lhs = Input {
+            values: &lhs.values[lhs_offset..],
+            layout,
+        };
+        let rhs = Input {
+            values: &rhs.values[rhs_offset..],
+            layout: &rhs_layout,
+        };
         let start = if reduce { 0 } else { batch * matrix_len };
-        multiply(
-            &Product { lhs, rhs, m, n, k },
-            &mut output[start..start + matrix_len],
+        let beta = if reduce && batch != 0 {
+            T::from_f64(1.0)
+        } else {
+            beta
+        };
+        multiply_scaled(
+            &Product {
+                lhs,
+                rhs,
+                m: rows,
+                n,
+                k,
+            },
+            &mut output[start..start + matrix_len * group],
             alpha,
+            beta,
         )?;
+        batch += group;
     }
     Ok(())
 }
@@ -821,21 +950,22 @@ macro_rules! impl_float {
                 self as f64
             }
 
-            fn strided_product(
+            unsafe fn strided_product(
                 batch: &StridedBatch<'_, Self>,
-                output: &mut [Self],
+                output: *mut Self,
                 alpha: Self,
+                beta: Self,
             ) -> bool {
                 #[cfg(not(feature = "blas"))]
-                return batch.gemm(output, alpha);
+                return unsafe { batch.gemm(output, alpha, beta) };
                 #[cfg(feature = "blas")]
                 {
                     let Some(p) = batch.native_parameters() else {
-                        return false;
+                        return unsafe { batch.gemm(output, alpha, beta) };
                     };
                     let a = batch.lhs.values.as_ptr();
                     let b = batch.rhs.values.as_ptr();
-                    let c = output.as_mut_ptr();
+                    let c = output;
                     // SAFETY: Input::new checked the complete input spans.
                     // StridedBatch checked constant batch offsets; the caller
                     // validated the exact, non-empty output. All native matrix
@@ -855,7 +985,7 @@ macro_rules! impl_float {
                                     p.lda,
                                     b.add(batch.rhs_offset(index)),
                                     p.vector_step,
-                                    1.0,
+                                    batch.beta(index, beta),
                                     c.add(batch.output_offset(index)),
                                     1,
                                 );
@@ -874,7 +1004,7 @@ macro_rules! impl_float {
                                     p.lda,
                                     b.add(batch.rhs_offset(index)),
                                     p.ldb,
-                                    1.0,
+                                    batch.beta(index, beta),
                                     c.add(batch.output_offset(index)),
                                     p.n,
                                 );
@@ -1090,9 +1220,9 @@ macro_rules! impl_float {
             }
 
             #[cfg(feature = "blas")]
-            fn native_product(
+            unsafe fn native_product(
                 product: &Product<'_, Self>,
-                output: &mut [Self],
+                output: *mut Self,
                 alpha: Self,
                 beta: Self,
             ) -> bool {
@@ -1133,7 +1263,7 @@ macro_rules! impl_float {
                             rhs.ptr(),
                             step,
                             beta,
-                            output.as_mut_ptr(),
+                            output,
                             1,
                         )
                     }
@@ -1155,7 +1285,7 @@ macro_rules! impl_float {
                         rhs.ptr(),
                         ldb,
                         beta,
-                        output.as_mut_ptr(),
+                        output,
                         n,
                     );
                 }

@@ -103,6 +103,12 @@ fn batched_products_match_scalar_reference_for_regular_and_fallback_views() {
                         .unwrap(),
                 ),
                 (
+                    values((2, 3, m, k), dtype),
+                    values((2, 1, k, n), dtype)
+                        .broadcast_as((2, 3, k, n))
+                        .unwrap(),
+                ),
+                (
                     values((2, 1, m, k), dtype)
                         .broadcast_as((2, 3, m, k))
                         .unwrap(),

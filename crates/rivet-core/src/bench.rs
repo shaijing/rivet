@@ -4,7 +4,7 @@
 //! become part of Rivet's supported public API.
 
 use crate::cpu_backend::buffer::{AlignedBuffer, AlignedBufferBuilder};
-use crate::cpu_backend::matmul;
+use crate::cpu_backend::linalg::{self, Input};
 use crate::cpu_backend::utils::ValidatedValues;
 use crate::storage::validate_layout_for_storage;
 use crate::{Error, Layout, Result};
@@ -69,8 +69,21 @@ pub struct MatmulCase {
 
 impl MatmulCase {
     pub fn new(m: usize, k: usize, n: usize) -> Result<Self> {
-        let lhs_len = m.checked_mul(k).ok_or(Error::StorageOutOfBounds)?;
-        let rhs_len = k.checked_mul(n).ok_or(Error::StorageOutOfBounds)?;
+        Self::with_layouts(Layout::contiguous((m, k)), Layout::contiguous((k, n)))
+    }
+
+    pub fn with_layouts(lhs_layout: Layout, rhs_layout: Layout) -> Result<Self> {
+        let storage_len = |layout: &Layout| {
+            if layout.checked_elem_count()? == 0 {
+                return Ok(0);
+            }
+            layout
+                .storage_bounds()
+                .and_then(|(_, last)| last.checked_add(1))
+                .ok_or(Error::StorageOutOfBounds)
+        };
+        let lhs_len = storage_len(&lhs_layout)?;
+        let rhs_len = storage_len(&rhs_layout)?;
         let mut lhs = AlignedBufferBuilder::new(lhs_len)?;
         let mut rhs = AlignedBufferBuilder::new(rhs_len)?;
         for index in 0..lhs_len {
@@ -82,19 +95,43 @@ impl MatmulCase {
         Ok(Self {
             lhs: lhs.finish()?,
             rhs: rhs.finish()?,
-            lhs_layout: Layout::contiguous((m, k)),
-            rhs_layout: Layout::contiguous((k, n)),
+            lhs_layout,
+            rhs_layout,
         })
     }
 
     /// Original Rivet GEMM path, including its Rayon parallelism policy.
     pub fn gemm(&self) -> Result<impl AsRef<[f32]>> {
-        matmul::f32_gemm(&self.lhs, &self.lhs_layout, &self.rhs, &self.rhs_layout)
+        linalg::matmul_gemm(
+            Input::new(&self.lhs, &self.lhs_layout)?,
+            Input::new(&self.rhs, &self.rhs_layout)?,
+        )
+    }
+
+    /// Compare the strided path with packing both operands on each call.
+    pub fn packed_gemm(&self) -> Result<impl AsRef<[f32]>> {
+        fn pack(buffer: &[f32], layout: &Layout) -> Result<AlignedBuffer<f32>> {
+            let mut out = AlignedBufferBuilder::new(layout.checked_elem_count()?)?;
+            out.extend_exact(layout.strided_index().map(|index| buffer[index]))?;
+            out.finish()
+        }
+        let lhs = pack(&self.lhs, &self.lhs_layout)?;
+        let rhs = pack(&self.rhs, &self.rhs_layout)?;
+        linalg::matmul_gemm(
+            Input::new(&lhs, &Layout::contiguous(self.lhs_layout.shape()))?,
+            Input::new(&rhs, &Layout::contiguous(self.rhs_layout.shape()))?,
+        )
     }
 
     /// Production BLAS path, including GEMV for a single output column.
     #[cfg(feature = "blas")]
     pub fn blas(&self) -> Result<impl AsRef<[f32]>> {
-        matmul::f32(&self.lhs, &self.lhs_layout, &self.rhs, &self.rhs_layout)
+        linalg::addmm(
+            Input::new(&self.lhs, &self.lhs_layout)?,
+            Input::new(&self.rhs, &self.rhs_layout)?,
+            None,
+            1.0,
+            0.0,
+        )
     }
 }

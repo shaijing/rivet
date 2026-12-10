@@ -35,7 +35,14 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 fn batches(c: &mut Criterion) {
     let mut group = c.benchmark_group("batch_matmul");
     for (count, size) in [(512, 8), (128, 32), (4, 256)] {
-        for layout in ["dense", "broadcast", "transpose", "strided", "irregular"] {
+        for layout in [
+            "dense",
+            "broadcast",
+            "transpose",
+            "strided",
+            "irregular",
+            "partial-broadcast",
+        ] {
             let a = Tensor::ones((count, size, size), DType::F32, &Device::Cpu).unwrap();
             let b = match layout {
                 "broadcast" => Tensor::ones((1, size, size), DType::F32, &Device::Cpu).unwrap(),
@@ -49,12 +56,15 @@ fn batches(c: &mut Criterion) {
                     .unwrap()
                     .transpose(0, 1)
                     .unwrap(),
+                "partial-broadcast" => {
+                    Tensor::ones((count / 2, 1, size, size), DType::F32, &Device::Cpu).unwrap()
+                }
                 _ => a.clone(),
             };
-            let a = if layout == "irregular" {
-                a.reshape((2, count / 2, size, size)).unwrap()
-            } else {
-                a
+            let a = match layout {
+                "irregular" => a.reshape((2, count / 2, size, size)).unwrap(),
+                "partial-broadcast" => a.reshape((count / 2, 2, size, size)).unwrap(),
+                _ => a,
             };
             let add = Tensor::ones(a.dims().to_vec(), DType::F32, &Device::Cpu).unwrap();
             let reduce = Tensor::ones((size, size), DType::F32, &Device::Cpu).unwrap();

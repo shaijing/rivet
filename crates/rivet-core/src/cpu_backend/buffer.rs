@@ -312,6 +312,24 @@ impl<T> AlignedBufferBuilder<T> {
             len: this.len,
         })
     }
+
+    /// Let a kernel initialize the entire scratch allocation in place.
+    ///
+    /// # Safety
+    /// The callback may write at most `self.len` elements and must initialize
+    /// every element if it returns true. It must never read uninitialized
+    /// elements or retain the pointer. Failed writes are discarded.
+    pub(crate) unsafe fn try_initialize(&mut self, write: impl FnOnce(*mut T) -> bool) -> bool
+    where
+        T: Copy,
+    {
+        debug_assert_eq!(self.initialized, 0);
+        if !write(self.ptr.as_ptr().cast::<T>()) {
+            return false;
+        }
+        self.initialized = self.len;
+        true
+    }
 }
 
 impl<T> Drop for AlignedBufferBuilder<T> {
