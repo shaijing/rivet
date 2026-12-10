@@ -1,4 +1,5 @@
 use crate::errors::{DataError, DataResult, invalid_argument};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Storage access guarantees used by a planner to choose a read strategy.
@@ -94,12 +95,14 @@ pub trait Dataset: Send + Sync {
 /// ```
 pub struct Source<T> {
     inner: Arc<dyn Dataset<Item = T>>,
+    origin: Option<Arc<Path>>,
 }
 
 impl<T> Clone for Source<T> {
     fn clone(&self) -> Self {
         Self {
             inner: Arc::clone(&self.inner),
+            origin: self.origin.clone(),
         }
     }
 }
@@ -109,12 +112,28 @@ impl<T: Send> Source<T> {
     where
         D: Dataset<Item = T> + 'static,
     {
-        Self { inner: dataset }
+        Self::from_arc(dataset)
     }
 
     /// Build a source from an already type-erased dataset handle.
     pub fn from_arc(dataset: Arc<dyn Dataset<Item = T>>) -> Self {
-        Self { inner: dataset }
+        Self {
+            inner: dataset,
+            origin: None,
+        }
+    }
+
+    /// Return the local source path, including the origin of a materialized source.
+    pub fn source_path(&self) -> Option<&Path> {
+        self.origin.as_deref().or_else(|| self.inner.source_path())
+    }
+
+    /// Keep the local path of the source from which this handle was materialized.
+    pub fn inherit_source_path<U: Send>(&mut self, source: &Source<U>) {
+        self.origin = source
+            .origin
+            .clone()
+            .or_else(|| source.inner.source_path().map(Arc::from));
     }
 
     /// Borrow the erased dataset (metadata, future reader factory, ...).

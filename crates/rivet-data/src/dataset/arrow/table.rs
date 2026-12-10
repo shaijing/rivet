@@ -26,6 +26,7 @@ pub struct ArrowRowGroup<'a> {
 /// mmap-backed Arrow IPC table. This type only knows schemas, record batches,
 /// row locations, and typed row access; modality adapters live above it.
 pub struct MmapArrowTable {
+    source_path: Option<PathBuf>,
     schema: SchemaRef,
     batches: Vec<RecordBatch>,
     offsets: Vec<usize>,
@@ -70,6 +71,10 @@ impl MmapArrowTable {
         }
 
         Ok(Self {
+            source_path: match files.as_slice() {
+                [path] => Some(path.clone()),
+                _ => None,
+            },
             schema: schema.ok_or_else(|| invalid_argument("no Arrow schema found"))?,
             batches,
             offsets,
@@ -89,11 +94,17 @@ impl MmapArrowTable {
             offsets.push(len);
         }
         Ok(Self {
+            source_path: None,
             schema,
             batches,
             offsets,
             len,
         })
+    }
+
+    /// Path of the backing file when the table was opened from a single file.
+    pub fn source_path(&self) -> Option<&Path> {
+        self.source_path.as_deref()
     }
 
     pub fn len(&self) -> usize {

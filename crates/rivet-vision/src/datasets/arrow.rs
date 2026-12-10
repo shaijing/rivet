@@ -6,7 +6,7 @@ use rivet_data::dataset::Dataset;
 use rivet_data::dataset::arrow::MmapArrowTable;
 use rivet_data::dataset::source::{AccessPattern, SourceCapabilities, validate_indices};
 use rivet_data::errors::{DataResult, invalid_argument};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Image adapter over the modality-neutral Arrow table.
@@ -130,6 +130,10 @@ impl Dataset for ArrowImageDataset {
 
     fn len(&self) -> usize {
         self.table.len()
+    }
+
+    fn source_path(&self) -> Option<&Path> {
+        self.table.source_path()
     }
 
     fn capabilities(&self) -> SourceCapabilities {

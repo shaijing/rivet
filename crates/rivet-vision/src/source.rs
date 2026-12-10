@@ -11,6 +11,7 @@ use crate::sample::image::{DecodedSample, EncodedImageSample, ImageBatch, ImageS
 use rivet_core::DType;
 use rivet_data::dataset::{Dataset, Source, SourceCapabilities};
 use rivet_exec::cache::materialize_to_memory;
+use std::path::Path;
 use std::sync::Arc;
 
 /// A typed image source that keeps the pipeline's initial representation
@@ -57,6 +58,16 @@ impl ImageSource {
 
     pub fn from_packed_decoded(dataset: Arc<PackedImageMemoryDataset>) -> Self {
         Self::PackedDecoded(Source::new(Arc::clone(&dataset)), dataset)
+    }
+
+    /// Local source path, retained after encoded or decoded caching.
+    pub fn source_path(&self) -> Option<&Path> {
+        match self {
+            Self::Encoded(source) => source.source_path(),
+            Self::Decoded(source)
+            | Self::DenseDecoded(source, _)
+            | Self::PackedDecoded(source, _) => source.source_path(),
+        }
     }
 
     pub fn state(&self) -> PipelineImageState {
@@ -181,9 +192,14 @@ impl ImageSource {
         match policy {
             CachePolicy::None => Ok(self.clone()),
             CachePolicy::Encoded { chunk_size } => match self {
-                Self::Encoded(source) => Ok(Self::Encoded(Source::new(Arc::new(
-                    materialize_to_memory(source.as_dataset(), chunk_size)?,
-                )))),
+                Self::Encoded(source) => {
+                    let mut cached = Source::new(Arc::new(materialize_to_memory(
+                        source.as_dataset(),
+                        chunk_size,
+                    )?));
+                    cached.inherit_source_path(source);
+                    Ok(Self::Encoded(cached))
+                }
                 Self::Decoded(_) | Self::DenseDecoded(..) | Self::PackedDecoded(..) => Err(
                     invalid_argument("encoded cache requires an encoded image source"),
                 ),
@@ -195,17 +211,24 @@ impl ImageSource {
                 Self::Encoded(source) => {
                     let materialized =
                         materialize_decoded_to_memory(source.as_dataset(), chunk_size, max_bytes)?;
-                    match materialized {
+                    let mut cached = match materialized {
                         DecodedImageMemoryDataset::Dense(dataset) => {
-                            Ok(Self::from_dense_decoded(Arc::new(dataset)))
+                            Self::from_dense_decoded(Arc::new(dataset))
                         }
                         DecodedImageMemoryDataset::Packed(dataset) => {
-                            Ok(Self::from_packed_decoded(Arc::new(dataset)))
+                            Self::from_packed_decoded(Arc::new(dataset))
                         }
-                        DecodedImageMemoryDataset::Variable(dataset) => Ok(Self::Decoded(
-                            Source::new(Arc::new(DecodedImageMemoryDataset::Variable(dataset))),
-                        )),
+                        DecodedImageMemoryDataset::Variable(dataset) => Self::from_decoded(
+                            Arc::new(DecodedImageMemoryDataset::Variable(dataset)),
+                        ),
+                    };
+                    match &mut cached {
+                        Self::Decoded(cached)
+                        | Self::DenseDecoded(cached, _)
+                        | Self::PackedDecoded(cached, _) => cached.inherit_source_path(source),
+                        Self::Encoded(_) => unreachable!("decoded cache produces a decoded source"),
                     }
+                    Ok(cached)
                 }
                 Self::Decoded(_) | Self::DenseDecoded(..) | Self::PackedDecoded(..) => {
                     Ok(self.clone())
@@ -246,6 +269,10 @@ mod tests {
     impl Dataset for EncodedStub {
         type Item = EncodedImageSample;
 
+        fn source_path(&self) -> Option<&Path> {
+            Some(Path::new("train.arrow"))
+        }
+
         fn len(&self) -> usize {
             1
         }
@@ -269,7 +296,10 @@ mod tests {
     #[test]
     fn decoded_cache_exposes_decoded_state_and_shared_pixels() {
         let source = ImageSource::from_encoded(Arc::new(EncodedStub));
-        let cached = source.cache_decoded(1, None).unwrap();
+        let encoded = source.cache_encoded(1).unwrap();
+        assert_eq!(encoded.source_path(), Some(Path::new("train.arrow")));
+        let cached = encoded.cache_decoded(1, None).unwrap();
+        assert_eq!(cached.source_path(), encoded.source_path());
         assert!(cached.supports_batch_read());
 
         assert_eq!(

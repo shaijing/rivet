@@ -104,12 +104,7 @@ impl PyLanceDataset {
 
     #[getter]
     fn path(&self) -> Option<PathBuf> {
-        match &self.inner {
-            ImageSource::Encoded(source) => {
-                source.as_dataset().source_path().map(ToOwned::to_owned)
-            }
-            _ => None,
-        }
+        self.inner.source_path().map(ToOwned::to_owned)
     }
 
     fn get_encoded(&self, py: Python<'_>, index: usize) -> PyResult<Py<PyDict>> {

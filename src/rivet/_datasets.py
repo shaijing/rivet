@@ -164,7 +164,7 @@ class LanceDataset:
 
     @property
     def path(self) -> Path | None:
-        """Physical Lance path resolved by the loader, or None for in-memory data."""
+        """Local source path, retained after caching, if the dataset has one."""
         return self._inner.path
 
     def get_encoded(self, index: int) -> dict[str, Any]:

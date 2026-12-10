@@ -1170,6 +1170,8 @@ def test_load_dataset_selects_and_converts_ipc_formats(tmp_path: Path, server) -
     stream = download_dataset(
         source, format="arrow-ipc-stream", cache_dir=cache, offline=True
     )
+    assert loaded.path == stream / "train.arrow"
+    assert loaded.cache("encoded").path == loaded.path
     assert (stream / "train.arrow").read_bytes() == data.getvalue()
     with pa.ipc.open_stream(str(stream / "train.arrow")) as reader:
         assert reader.read_all().equals(table)
@@ -1418,6 +1420,8 @@ def test_remote_memory_load_only_reads_requested_split(
         (b"one", 3), (b"two", 7),
     ]
     assert not cache_dir.exists()
+    assert dataset.path is None
+    assert dataset.cache("encoded").path is None
     assert not any(other in request for request in requests)
     assert requests.count(route) == 1
 
