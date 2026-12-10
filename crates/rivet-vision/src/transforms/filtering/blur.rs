@@ -721,6 +721,118 @@ fn convolve_square(
     })?)
 }
 
+const CONVOLUTION_BLOCK: usize = 128;
+
+struct SquareKernel<'a> {
+    size: usize,
+    channels: usize,
+    channel_stride: usize,
+    weights: &'a [f64],
+}
+
+impl SquareKernel<'_> {
+    fn write_edge<T: rivet_core::WithDType + Into<f64>>(
+        &self,
+        out: &mut rivet_core::ExactOutput<T>,
+        pixels: &[T],
+        ys: &[Option<usize>],
+        cols: &[Option<usize>],
+        finish: &impl Fn(f64) -> T,
+    ) -> rivet_core::Result<()> {
+        let area = self.size * self.size;
+        for xs in cols.chunks_exact(self.size) {
+            for channel in 0..self.channels {
+                let mut sum = 0.0;
+                let start = channel * self.channel_stride;
+                for (&y, weights) in ys
+                    .iter()
+                    .zip(self.weights[start..start + area].chunks_exact(self.size))
+                {
+                    if let Some(y) = y {
+                        for (&x, &weight) in xs.iter().zip(weights) {
+                            if let Some(x) = x {
+                                sum += pixels[y + x + channel].into() * weight;
+                            }
+                        }
+                    }
+                }
+                out.write_next(finish(sum))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write_interior<T: rivet_core::WithDType + Into<f64>>(
+        &self,
+        out: &mut rivet_core::ExactOutput<T>,
+        pixels: &[T],
+        row_stride: usize,
+        count: usize,
+        finish: &impl Fn(f64) -> T,
+    ) -> rivet_core::Result<()> {
+        let block_len = CONVOLUTION_BLOCK / self.channels * self.channels;
+        let area = self.size * self.size;
+        let mut sums = [0.0; CONVOLUTION_BLOCK];
+        for start in (0..count).step_by(block_len) {
+            let sums = &mut sums[..block_len.min(count - start)];
+            sums.fill(0.0);
+            // Visit taps in the same order as the edge kernel. Each tap
+            // loads a contiguous span of input pixels for the output block.
+            for (ky, weights) in self.weights[..area].chunks_exact(self.size).enumerate() {
+                let row = ky * row_stride + start;
+                for (kx, &weight) in weights.iter().enumerate() {
+                    let offset = row + kx * self.channels;
+                    let values = &pixels[offset..offset + sums.len()];
+                    if self.channel_stride == 0 {
+                        for (sum, &value) in sums.iter_mut().zip(values) {
+                            *sum += value.into() * weight;
+                        }
+                    } else {
+                        self.accumulate_channels(sums, values, ky * self.size + kx);
+                    }
+                }
+            }
+            out.extend_exact(sums.iter().copied().map(finish))?;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn accumulate_channels<T: Copy + Into<f64>>(&self, sums: &mut [f64], values: &[T], tap: usize) {
+        let weights = &self.weights[tap..];
+        if self.channels == 3 {
+            let (red, green, blue) = (
+                weights[0],
+                weights[self.channel_stride],
+                weights[2 * self.channel_stride],
+            );
+            for (sum, &[r, g, b]) in sums
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(values.as_chunks::<3>().0)
+            {
+                sum[0] += r.into() * red;
+                sum[1] += g.into() * green;
+                sum[2] += b.into() * blue;
+            }
+        } else {
+            for (sums, values) in sums
+                .chunks_exact_mut(self.channels)
+                .zip(values.chunks_exact(self.channels))
+            {
+                for ((sum, &value), &weight) in sums
+                    .iter_mut()
+                    .zip(values)
+                    .zip(weights.iter().step_by(self.channel_stride))
+                {
+                    *sum += value.into() * weight;
+                }
+            }
+        }
+    }
+}
+
 fn write_square<T: rivet_core::WithDType + Into<f64>>(
     input: &rivet_core::Tensor,
     pixels: &[T],
@@ -732,31 +844,166 @@ fn write_square<T: rivet_core::WithDType + Into<f64>>(
     finish: impl Fn(f64) -> T,
 ) -> rivet_core::Result<rivet_core::Tensor> {
     let area = size * size;
-    let channel_stride = if weights.len() == area { 0 } else { area };
+    let kernel = SquareKernel {
+        size,
+        channels,
+        channel_stride: if weights.len() == area { 0 } else { area },
+        weights,
+    };
+    let height = input.dims()[0];
+    let width = input.dims()[1];
+    let row_stride = width * channels;
+    let radius = size / 2;
+    let has_interior = height >= size && width >= size && channels <= CONVOLUTION_BLOCK;
     rivet_core::Tensor::from_exact_writer(input.dims(), input.device(), |out| {
-        for ys in rows.chunks_exact(size) {
-            for xs in cols.chunks_exact(size) {
-                for c in 0..channels {
-                    let mut sum = 0.0;
-                    let start = c * channel_stride;
-                    for (&y, weights) in ys
-                        .iter()
-                        .zip(weights[start..start + area].chunks_exact(size))
-                    {
-                        if let Some(y) = y {
-                            for (&x, &weight) in xs.iter().zip(weights) {
-                                if let Some(x) = x {
-                                    sum += pixels[y + x + c].into() * weight;
-                                }
-                            }
-                        }
-                    }
-                    out.write_next(finish(sum))?;
-                }
+        for (y, ys) in rows.chunks_exact(size).enumerate() {
+            if has_interior && (radius..height - radius).contains(&y) {
+                let interior_end = width - radius;
+                kernel.write_edge(out, pixels, ys, &cols[..radius * size], &finish)?;
+                kernel.write_interior(
+                    out,
+                    &pixels[(y - radius) * row_stride..],
+                    row_stride,
+                    (interior_end - radius) * channels,
+                    &finish,
+                )?;
+                kernel.write_edge(out, pixels, ys, &cols[interior_end * size..], &finish)?;
+            } else {
+                kernel.write_edge(out, pixels, ys, cols, &finish)?;
             }
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod convolution_tests {
+    use super::*;
+    use crate::transforms::PaddingMode;
+    use rivet_core::{Device, Tensor};
+
+    fn direct(
+        pixels: &[f64],
+        [height, width, channels]: [usize; 3],
+        size: usize,
+        weights: &[f64],
+        padding: PaddingMode,
+    ) -> Vec<f64> {
+        let coord = |index: i64, len: usize| match padding {
+            PaddingMode::Constant => usize::try_from(index).ok().filter(|&i| i < len),
+            PaddingMode::Edge => Some(index.clamp(0, len as i64 - 1) as usize),
+            PaddingMode::Reflect => Some(reflect101(index, len)),
+            PaddingMode::Symmetric => {
+                let period = 2 * len as i64;
+                let index = index.rem_euclid(period);
+                Some(index.min(period - index - 1) as usize)
+            }
+        };
+        let radius = (size / 2) as i64;
+        let area = size * size;
+        let mut expected = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                for channel in 0..channels {
+                    let kernel = if weights.len() == area {
+                        0
+                    } else {
+                        channel * area
+                    };
+                    let mut sum = 0.0;
+                    for ky in 0..size {
+                        for kx in 0..size {
+                            if let (Some(y), Some(x)) = (
+                                coord(y as i64 + ky as i64 - radius, height),
+                                coord(x as i64 + kx as i64 - radius, width),
+                            ) {
+                                sum += pixels[(y * width + x) * channels + channel]
+                                    * weights[kernel + ky * size + kx];
+                            }
+                        }
+                    }
+                    expected.push(sum);
+                }
+            }
+        }
+        expected
+    }
+
+    #[test]
+    fn square_convolution_matches_direct_for_edges_and_channel_weights() {
+        for shape in [[1, 2, 1], [9, 51, 3], [11, 29, 5]] {
+            let image = Tensor::from_exact_iter(
+                (0..shape.into_iter().product::<usize>()).map(|index| (index * 73) as u8),
+                shape,
+                &Device::Cpu,
+            )
+            .unwrap();
+            let strided = image.transpose(0, 1).unwrap();
+            let float = Tensor::from_exact_iter(
+                image
+                    .to_vec::<u8>()
+                    .unwrap()
+                    .into_iter()
+                    .map(|value| f32::from(value) / 255.0 - 0.5),
+                shape,
+                &Device::Cpu,
+            )
+            .unwrap();
+            let strided_float = float.transpose(0, 1).unwrap();
+            for (input, float) in [(&image, &float), (&strided, &strided_float)] {
+                let dims: [usize; 3] = input.dims().try_into().unwrap();
+                let values = input.to_vec::<u8>().unwrap();
+                let u8_pixels: Vec<_> = values.iter().map(|&value| f64::from(value)).collect();
+                let f64_pixels: Vec<_> = float
+                    .to_vec::<f32>()
+                    .unwrap()
+                    .into_iter()
+                    .map(f64::from)
+                    .collect();
+                for size in [3, 7] {
+                    for per_channel in [false, true] {
+                        let count = size * size * if per_channel { dims[2] } else { 1 };
+                        let weights: Vec<_> = (0..count)
+                            .map(|index| ((index * 13 % 17) as f64 - 7.0) / 29.0)
+                            .collect();
+                        for padding in [
+                            PaddingMode::Constant,
+                            PaddingMode::Edge,
+                            PaddingMode::Reflect,
+                            PaddingMode::Symmetric,
+                        ] {
+                            let actual = convolve_square(input, "Blur", size, &weights, padding)
+                                .unwrap()
+                                .to_vec::<u8>()
+                                .unwrap();
+                            let expected: Vec<_> =
+                                direct(&u8_pixels, dims, size, &weights, padding)
+                                    .into_iter()
+                                    .map(|value| value.round().clamp(0.0, 255.0) as u8)
+                                    .collect();
+                            assert_eq!(actual, expected, "{dims:?} k{size} {padding:?}");
+                            let actual = convolve_square(
+                                float,
+                                "StochasticConvolution",
+                                size,
+                                &weights,
+                                padding,
+                            )
+                            .unwrap()
+                            .to_vec::<f32>()
+                            .unwrap();
+                            let expected: Vec<_> =
+                                direct(&f64_pixels, dims, size, &weights, padding)
+                                    .into_iter()
+                                    .map(|value| value.clamp(0.0, 1.0) as f32)
+                                    .collect();
+                            assert_eq!(actual, expected, "{dims:?} k{size} {padding:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub(in crate::transforms) fn advanced_blur(

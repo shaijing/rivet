@@ -72,6 +72,52 @@ fn box_blur(criterion: &mut Criterion) {
     group.finish();
 }
 
+fn square_convolution(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("square_convolution");
+    for (height, width, kernel) in [
+        (32usize, 33, 3),
+        (224, 225, 7),
+        (224, 225, 19),
+        (512, 513, 7),
+    ] {
+        let pixels = Tensor::from_exact_iter(
+            (0..height * width * 3).map(|i| (i.wrapping_mul(17) ^ (i / 31)) as u8),
+            [height, width, 3],
+            &Device::Cpu,
+        )
+        .unwrap();
+        group.throughput(Throughput::Elements((height * width) as u64));
+        for (per_channel, padding_mode) in
+            [(false, PaddingMode::Reflect), (true, PaddingMode::Constant)]
+        {
+            let config = V2Config::StochasticConvolution {
+                kernel_range: (kernel, kernel),
+                strength_range: (0.3, 0.3),
+                per_channel,
+                padding_mode,
+            };
+            let label = if per_channel { "channel" } else { "shared" };
+            for input in [pixels.clone(), pixels.to_dtype(DType::F32).unwrap()] {
+                let name = format!(
+                    "{label}/{}/{height}x{width}/k{kernel}",
+                    input.dtype().name()
+                );
+                let mut rng = RandomStream::from_seed(42);
+                group.bench_function(BenchmarkId::from_parameter(name), |bench| {
+                    bench.iter(|| {
+                        black_box(
+                            config
+                                .apply(black_box(sample(&input)), ImageAxisOrder::Hwc, &mut rng)
+                                .unwrap(),
+                        )
+                    });
+                });
+            }
+        }
+    }
+    group.finish();
+}
+
 fn transforms(criterion: &mut Criterion) {
     for size in [32usize, 224, 512] {
         // Benchmark the nonzero offsets used by the decoded slab cache.
@@ -168,6 +214,6 @@ fn transforms(criterion: &mut Criterion) {
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(20).warm_up_time(Duration::from_millis(300)).measurement_time(Duration::from_secs(1));
-    targets = transforms, resize_vertical, box_blur
+    targets = transforms, resize_vertical, box_blur, square_convolution
 }
 criterion_main!(benches);
