@@ -215,13 +215,18 @@ revision information from an import manifest.
 
 ### Use the command line
 
-The wheel installs a `rivet` command. Build and install it in the target
-Python environment.
+Install the standalone Rust CLI from the repository root.
 
 ```bash
-maturin build --release -j 12
-python -m pip install /path/to/rivet.whl
+cargo install --path crates/rivet-cli --locked -j 12
+```
 
+Add `--features lance` to enable Lance preparation. The Python wheel also
+installs a `rivet` entry point that uses the same Rust commands and provides
+the torchvision bridge for downloading or converting uncached `torch:`
+datasets. The standalone binary can reuse completed `torch:` cache entries.
+
+```bash
 rivet list
 rivet list --json
 rivet download hf:SetFit/sst5 --format arrow

@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/rivet-cli",
     "crates/rivet-core",
     "crates/rivet-data",
     "crates/rivet-plan",

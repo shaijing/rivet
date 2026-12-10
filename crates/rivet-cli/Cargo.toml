@@ -1,0 +1,23 @@
+[package]
+name = "rivet-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Command-line access to Rivet datasets"
+
+[[bin]]
+name = "rivet"
+path = "src/main.rs"
+
+[features]
+lance = ["rivet-data/lance"]
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+dirs = "6"
+hex = "0.4"
+rivet-data.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+sha2 = "0.11"

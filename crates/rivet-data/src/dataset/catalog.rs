@@ -3,13 +3,13 @@
 use super::PreparedFormat;
 use super::download::cache::{RawEntry, detach_entry, is_corrupt, lock_entry, prepared_manifest};
 use crate::errors::{DataResult, invalid_argument};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DatasetEntry {
     pub name: String,
     pub path: PathBuf,

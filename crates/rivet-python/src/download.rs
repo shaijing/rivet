@@ -225,3 +225,30 @@ pub(crate) fn delete_dataset(
             err => to_py_err(err),
         })
 }
+
+#[pyfunction]
+pub(crate) fn _run_cli(
+    py: Python<'_>,
+    args: Vec<String>,
+    is_terminal: bool,
+) -> PyResult<(i32, String, String)> {
+    let cli = match rivet_cli::Cli::from_args(args) {
+        Ok(cli) => cli,
+        Err((0, output)) => return Ok((0, output, String::new())),
+        Err((status, error)) => return Ok((status, String::new(), error)),
+    };
+    let (result, python_error) = py.detach(move || {
+        let provider = Torchvision {
+            error: RefCell::new(None),
+        };
+        let result = cli.run(Some(&provider), rivet_cli::use_color(is_terminal));
+        (result, provider.error.into_inner())
+    });
+    if let Some(error) = python_error {
+        return Err(error);
+    }
+    Ok(match result {
+        Ok(output) => (0, output, String::new()),
+        Err(error) => (1, String::new(), format!("rivet: {error}\n")),
+    })
+}
