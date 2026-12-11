@@ -122,8 +122,7 @@ pub fn convert_files(
             .next()
             .is_some_and(|paths| paths.len() == 1 && extension(&paths[0]) == "json");
 
-    if single_json {
-        let (split, paths) = files.pop_first().unwrap();
+    if single_json && let Some((split, paths)) = files.pop_first() {
         let value = read_json(&paths[0])?;
         match value {
             Value::Object(parts) if !parts.is_empty() && parts.values().all(Value::is_array) => {

@@ -83,7 +83,7 @@ impl RawMetadata {
             .as_deref()
             .or(self.sha256.as_deref())
             .or(self.snapshot_sha256.as_deref())
-            .unwrap()
+            .expect("validated download metadata has an identity")
     }
 }
 

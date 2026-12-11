@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used)]
+
 mod catalog;
 
 use std::collections::BTreeMap;

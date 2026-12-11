@@ -1,3 +1,6 @@
+# Test assertions can unwrap results and options.
+allow-unwrap-in-tests = true
+
 # Keep lint suggestions compatible with the public API.
 avoid-breaking-exported-api = true
 

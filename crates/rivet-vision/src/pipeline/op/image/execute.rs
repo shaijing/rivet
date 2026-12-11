@@ -129,16 +129,17 @@ impl ImageOp {
                 input_layout,
             ),
             Self::RandomApply { probability, ops } => {
-                let mut rng = required_rng(ctx, random_key, self.name())?;
+                let key = required_key(random_key, self.name())?;
+                let mut rng = ctx.stream(key);
                 if !rng.gen_bool(*probability)? {
                     Ok(sample)
                 } else {
-                    apply_sequence(sample, ops, ctx, input_state, random_key.unwrap())
-                        .map(|(sample, _)| sample)
+                    apply_sequence(sample, ops, ctx, input_state, key).map(|(sample, _)| sample)
                 }
             }
             Self::RandomChoice { choices, weights } => {
-                let mut rng = required_rng(ctx, random_key, self.name())?;
+                let key = required_key(random_key, self.name())?;
+                let mut rng = ctx.stream(key);
                 let index = if choices.is_empty() {
                     return Err(invalid_argument(
                         "random_choice requires at least one choice",
@@ -152,20 +153,19 @@ impl ImageOp {
                     &choices[index],
                     ctx,
                     input_state,
-                    random_key
-                        .unwrap()
-                        .derive(OpKey::from_parts("RandomChoiceBranch", index as u32)),
+                    key.derive(OpKey::from_parts("RandomChoiceBranch", index as u32)),
                 )
                 .map(|(sample, _)| sample)
             }
             Self::RandomOrder { ops } => {
+                let key = required_key(random_key, self.name())?;
                 let mut order: Vec<usize> = (0..ops.len()).collect();
-                let mut rng = required_rng(ctx, random_key, self.name())?;
+                let mut rng = ctx.stream(key);
                 for index in (1..order.len()).rev() {
                     let swap = rng.gen_range_usize(0..index + 1)?;
                     order.swap(index, swap);
                 }
-                apply_ordered_sequence(sample, ops, &order, ctx, input_state, random_key.unwrap())
+                apply_ordered_sequence(sample, ops, &order, ctx, input_state, key)
                     .map(|(sample, _)| sample)
             }
             Self::GaussianBlur(op) => op.apply(sample),
@@ -296,7 +296,9 @@ fn required_rng(
     random_key: Option<OpKey>,
     op_name: &str,
 ) -> RivetResult<RandomStream> {
-    random_key
-        .map(|key| ctx.stream(key))
-        .ok_or_else(|| invalid_pipeline(format!("{op_name} is missing its random key")))
+    Ok(ctx.stream(required_key(random_key, op_name)?))
+}
+
+fn required_key(random_key: Option<OpKey>, op_name: &str) -> RivetResult<OpKey> {
+    random_key.ok_or_else(|| invalid_pipeline(format!("{op_name} is missing its random key")))
 }

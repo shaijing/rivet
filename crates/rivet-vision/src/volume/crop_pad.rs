@@ -338,7 +338,8 @@ fn resized_crop_shape(
     let round = |sides: [f64; 3]| {
         let mut size = std::array::from_fn(|i| (sides[i].round() as usize).clamp(1, source[i]));
         if let Some(ratio) = config.ratio {
-            let shortest = size.into_iter().min().unwrap();
+            let [depth, height, width] = size;
+            let shortest = depth.min(height).min(width);
             let largest = (shortest as f64 * ratio) as usize;
             size = size.map(|v| v.min(largest));
         }

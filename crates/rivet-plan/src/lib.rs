@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used)]
+
 //! Backend-independent logical planning for Rivet pipelines.
 //!
 //! This crate owns graph topology and planning decisions. Domain crates attach

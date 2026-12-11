@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used)]
+
 pub mod allocator;
 pub mod backend;
 #[cfg(feature = "bench-internals")]

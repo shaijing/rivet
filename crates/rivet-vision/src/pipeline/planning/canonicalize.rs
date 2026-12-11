@@ -110,14 +110,17 @@ fn simplify_selections(
             .map_err(|error| error.to_string())?
             .inputs()
             .get(0)
-            .unwrap();
+            .ok_or_else(|| format!("selection {tail:?} has no input"))?;
         while uses.get(&input).copied() == Some(1) {
             let node = plan.node(input).map_err(|error| error.to_string())?;
             if selection(node).is_none() {
                 break;
             }
             chain.push(input);
-            input = node.inputs().get(0).unwrap();
+            input = node
+                .inputs()
+                .get(0)
+                .ok_or_else(|| format!("selection {input:?} has no input"))?;
         }
         visited.extend(chain.iter().copied());
         if chain.len() < 2 {
@@ -129,7 +132,7 @@ fn simplify_selections(
         let (mut start, mut end) = (0usize, usize::MAX);
         for id in &chain {
             selection(plan.node(*id).map_err(|error| error.to_string())?)
-                .unwrap()
+                .ok_or_else(|| format!("missing selection {id:?}"))?
                 .apply_range(&mut start, &mut end);
         }
         let mut canonical = Vec::new();
@@ -140,10 +143,12 @@ fn simplify_selections(
             canonical.push(IndexOp::Take { count: end - start });
         }
         if canonical.len() == chain.len()
-            && chain
-                .iter()
-                .zip(&canonical)
-                .all(|(id, op)| equivalent_slice(selection(plan.node(*id).unwrap()).unwrap(), op))
+            && chain.iter().zip(&canonical).all(|(id, op)| {
+                plan.node(*id)
+                    .ok()
+                    .and_then(selection)
+                    .is_some_and(|current| equivalent_slice(current, op))
+            })
         {
             continue;
         }
@@ -206,7 +211,9 @@ fn simplify_layouts(
         if outer.kind() != NodeKind::Op || outer.inputs().len() != 1 {
             continue;
         }
-        let middle = outer.inputs().get(0).unwrap();
+        let Some(middle) = outer.inputs().get(0) else {
+            continue;
+        };
         if uses.get(&middle).copied() != Some(1) {
             continue;
         }
@@ -220,7 +227,9 @@ fn simplify_layouts(
         {
             continue;
         }
-        let input = inner.inputs().get(0).unwrap();
+        let Some(input) = inner.inputs().get(0) else {
+            continue;
+        };
         let Some(properties) = context.annotations().get(input) else {
             continue;
         };

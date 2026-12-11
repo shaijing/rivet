@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used)]
+
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 

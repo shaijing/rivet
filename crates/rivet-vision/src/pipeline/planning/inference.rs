@@ -1116,11 +1116,10 @@ pub(crate) fn infer_image_op(
                     "Layout requires a decoded image, current state is encoded",
                 ));
             }
-            Decoded { .. } => {
-                let input_axis = image_axis(input.axis_order.as_ref()).unwrap();
+            Decoded { axis_order, .. } => {
                 output.axis_order = Some(axis_property(config.axis_order));
-                if input_axis != config.axis_order {
-                    reorder_image_shape(&mut output, input_axis, config.axis_order);
+                if axis_order != config.axis_order {
+                    reorder_image_shape(&mut output, axis_order, config.axis_order);
                     output.contiguity = Some(Contiguity::Strided);
                 }
             }

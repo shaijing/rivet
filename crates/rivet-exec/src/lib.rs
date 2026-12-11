@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used)]
+
 //! Physical lowering and execution infrastructure for Rivet.
 //!
 //! Backend runtime resources belong here or in `rivet-core`; they must never

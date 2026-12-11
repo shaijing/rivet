@@ -1,3 +1,4 @@
+#![deny(clippy::unwrap_used)]
 #![doc = include_str!("../docs/text-pipeline.md")]
 
 //! Text preprocessing backed by tokenizers 1.0: immutable tokenizer loading,

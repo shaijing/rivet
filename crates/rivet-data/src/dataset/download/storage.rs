@@ -84,9 +84,7 @@ impl DirectorySource {
                 if !root.is_dir() {
                     return Err(invalid_argument("file dataset source must be a directory"));
                 }
-                if destination
-                    .parent()
-                    .unwrap()
+                if super::parent_dir(destination)?
                     .canonicalize()?
                     .starts_with(&root)
                 {

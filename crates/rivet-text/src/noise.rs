@@ -89,7 +89,11 @@ impl TextNoise {
     }
 
     pub(crate) fn name(self) -> &'static str {
-        KINDS.iter().find(|(kind, _)| *kind == self.kind).unwrap().1
+        KINDS
+            .iter()
+            .find(|(kind, _)| *kind == self.kind)
+            .expect("every text noise kind has a name")
+            .1
     }
 
     pub fn apply(self, text: &str, rng: &mut RandomStream) -> TextResult<String> {
@@ -213,8 +217,12 @@ fn delete<T>(values: &mut Vec<T>, count: usize, rng: &mut RandomStream) -> TextR
     for &index in &indices[..count] {
         removed[index] = true;
     }
-    let mut keep = removed.into_iter();
-    values.retain(|_| !keep.next().unwrap());
+    let mut index = 0;
+    values.retain(|_| {
+        let keep = !removed[index];
+        index += 1;
+        keep
+    });
     Ok(())
 }
 

@@ -379,7 +379,9 @@ impl StructuredSample {
                 }
                 let mut out =
                     super::geometry::crop(self, x as u32, y as u32, cw as u32, ch as u32)?;
-                let xy = out.xyxy()?.unwrap();
+                let xy = out
+                    .xyxy()?
+                    .ok_or_else(|| invalid_argument("cropped sample is missing its boxes"))?;
                 let mut bv = xy.to_vec::<f32>()?;
                 for (b, valid) in bv.chunks_exact_mut(4).zip(keep) {
                     if !valid {

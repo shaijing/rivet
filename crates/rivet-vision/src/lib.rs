@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used)]
+
 //! Vision data sources, transform operators, and pipeline execution.
 //!
 //! Use [`api`] for common integration entry points. Implementation modules

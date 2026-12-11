@@ -1,0 +1,31 @@
+name: Clippy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  production:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake mold pkg-config protobuf-compiler
+
+      - name: Lint libraries and CLI
+        run: |
+          cargo clippy --locked -j 2 --lib --bin rivet \
+            -p rivet-cli -p rivet-core -p rivet-data -p rivet-exec \
+            -p rivet-plan -p rivet-python -p rivet-text -p rivet-vision

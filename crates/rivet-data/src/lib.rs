@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used)]
+
 pub mod dataset;
 pub mod errors;
 pub mod random;

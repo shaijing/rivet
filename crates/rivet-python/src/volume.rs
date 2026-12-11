@@ -171,7 +171,11 @@ impl PyVolumeSample {
         let mut rng = rivet_vision::RandomStream::from_seed(seed);
         let pair = match axis_pair {
             Some(pair) => pair,
-            None => axis_pairs[rng.gen_range_usize(0..axis_pairs.len()).unwrap()],
+            None => {
+                axis_pairs[rng
+                    .gen_range_usize(0..axis_pairs.len())
+                    .map_err(to_py_err)?]
+            }
         };
         let turns = match group_element {
             None => (rng.next_u64() & 3) as u8,
@@ -195,11 +199,12 @@ impl PyVolumeSample {
 
     #[pyo3(signature=(element, seed))]
     fn cubic_symmetry(&self, element: Option<usize>, seed: u64) -> PyResult<Self> {
-        let element = element.unwrap_or_else(|| {
-            rivet_vision::RandomStream::from_seed(seed)
+        let element = match element {
+            Some(element) => element,
+            None => rivet_vision::RandomStream::from_seed(seed)
                 .gen_range_usize(0..48)
-                .unwrap()
-        });
+                .map_err(to_py_err)?,
+        };
         let inner = self
             .inner
             .clone()

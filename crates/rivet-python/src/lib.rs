@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used)]
+
 use pyo3::prelude::*;
 
 mod dataset;

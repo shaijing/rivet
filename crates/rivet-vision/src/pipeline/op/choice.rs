@@ -44,7 +44,10 @@ pub(crate) fn choice_cumulative_weights(
         .collect();
     // Avoid rounding leaving a draw outside the distribution. Preserve trailing
     // zero-weight branches by saturating at the final positive weight.
-    let last_positive = weights.iter().rposition(|weight| *weight > 0.0).unwrap();
+    let last_positive = weights
+        .iter()
+        .rposition(|weight| *weight > 0.0)
+        .ok_or_else(|| invalid_argument("random_choice weights must have a positive sum"))?;
     cumulative[last_positive..].fill(1.0);
     Ok(Some(cumulative))
 }

@@ -1294,11 +1294,15 @@ fn cache_key(value: &Value) -> String {
                 out.push('}');
             }
             Value::String(value) => {
-                for ch in serde_json::to_string(value).unwrap().chars() {
+                for ch in serde_json::to_string(value)
+                    .expect("a JSON value serializes to a string")
+                    .chars()
+                {
                     match ch {
                         '\u{7f}'..=char::MAX => {
                             for unit in ch.encode_utf16(&mut [0; 2]) {
-                                write!(out, "\\u{unit:04x}").unwrap();
+                                write!(out, "\\u{unit:04x}")
+                                    .expect("writing to a String cannot fail");
                             }
                         }
                         _ => out.push(ch),

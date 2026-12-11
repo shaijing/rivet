@@ -44,7 +44,7 @@ pub(super) fn hf_token() -> Option<String> {
 pub(super) fn at(endpoint: &Url, parts: &[&str]) -> Url {
     let mut url = endpoint.clone();
     url.path_segments_mut()
-        .unwrap()
+        .expect("validated Hugging Face endpoint supports path segments")
         .pop_if_empty()
         .extend(parts.iter().copied());
     url

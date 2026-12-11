@@ -546,11 +546,13 @@ fn download_file<R: Read>(
         if let Some((state, offset)) = &previous {
             headers.insert(
                 header::RANGE,
-                header::HeaderValue::from_str(&format!("bytes={offset}-")).unwrap(),
+                header::HeaderValue::from_str(&format!("bytes={offset}-"))
+                    .expect("a decimal offset produces a valid HTTP Range header"),
             );
             headers.insert(
                 header::IF_RANGE,
-                header::HeaderValue::from_str(&state.etag).unwrap(),
+                header::HeaderValue::from_str(&state.etag)
+                    .expect("partial state contains a validated strong ETag"),
             );
         }
         let response = fetch(headers)?;
