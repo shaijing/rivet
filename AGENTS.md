@@ -97,8 +97,9 @@ scaling trend, using the same hot kernels as the five-run benchmark.
 
 
 # References
-candle tensor: /home/lingyu/ws/rustWS/candle/candle-core/src/tensor.rs
-polars ir: /home/lingyu/ws/rustWS/polars/crates/polars-plan/src/plans/ir/mod.rs
+candle: /home/lingyu/ws/rustWS/candle
+burn: /home/lingyu/ws/rustWS/burn
+polars: /home/lingyu/ws/rustWS/polars
 tokenizers: /home/lingyu/ws/rustWS/tokenizers
 huggingface_hub: /home/lingyu/ws/pyWS/huggingface_hub
 datasets: /home/lingyu/ws/pyWS/datasets
