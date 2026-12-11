@@ -215,9 +215,7 @@ fn decode_utf8(bytes: Vec<u8>, errors: TextEncodingErrors) -> io::Result<String>
                 io::ErrorKind::InvalidData,
                 error.utf8_error(),
             )),
-            TextEncodingErrors::Replace => {
-                Ok(String::from_utf8_lossy(error.as_bytes()).into_owned())
-            }
+            TextEncodingErrors::Replace => Ok(error.into_utf8_lossy()),
             TextEncodingErrors::Ignore => Ok(error
                 .as_bytes()
                 .utf8_chunks()

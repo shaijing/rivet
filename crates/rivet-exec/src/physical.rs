@@ -7,6 +7,7 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
+use std::mem::DropGuard;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -1572,18 +1573,7 @@ impl GraphScratch {
         Self {
             remaining_uses: vec![0; slots],
             outputs: vec![None; slots],
-            workspaces: (0..workspace_count).map(|_| None).collect(),
-        }
-    }
-}
-
-/// Clear retained outputs on both a returned error and an unwind.
-struct InvocationSlots<'a>(&'a mut [Option<Morsel>]);
-
-impl Drop for InvocationSlots<'_> {
-    fn drop(&mut self) {
-        for slot in &mut *self.0 {
-            *slot = None;
+            workspaces: Vec::from_fn(workspace_count, |_| None),
         }
     }
 }
@@ -1618,7 +1608,8 @@ fn execute_graph(
         workspaces,
     } = scratch;
     remaining_uses.copy_from_slice(&schedule.initial_uses);
-    let slots = InvocationSlots(outputs);
+    // Release retained outputs on success, error, and unwind.
+    let mut slots = DropGuard::new(outputs, |outputs| outputs.fill_with(|| None));
     let observe = profiler.is_enabled() || limits.max_observed_live_backing_bytes.is_some();
     let mut managed_backings = crate::memory::ManagedBackings::default();
     let mut tracked_managed_output = false;
@@ -1632,7 +1623,7 @@ fn execute_graph(
         let node = &graph.nodes[id.index()];
         let mut take_input = |slot_index| {
             remaining_uses[slot_index] -= 1;
-            let slot: &mut Option<Morsel> = &mut slots.0[slot_index];
+            let slot: &mut Option<Morsel> = &mut slots[slot_index];
             let value = if remaining_uses[slot_index] == 0 {
                 slot.take()
             } else {
@@ -1671,7 +1662,6 @@ fn execute_graph(
         if observe {
             observe_graph_memory(
                 slots
-                    .0
                     .iter()
                     .filter_map(Option::as_ref)
                     .chain(inputs.as_slice())
@@ -1750,7 +1740,6 @@ fn execute_graph(
         if observe {
             observe_graph_memory(
                 slots
-                    .0
                     .iter()
                     .filter_map(Option::as_ref)
                     .chain(std::iter::once(&value))
@@ -1760,9 +1749,9 @@ fn execute_graph(
                 id,
             )?;
         }
-        slots.0[id.index()] = Some(value);
+        slots[id.index()] = Some(value);
     }
-    let output = slots.0[schedule.root]
+    let output = slots[schedule.root]
         .take()
         .ok_or(PhysicalGraphError::MissingRoot)?;
     drop(slots);

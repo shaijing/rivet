@@ -643,7 +643,7 @@ fn download_torch(
     cache: &Path,
     torch: Option<&dyn TorchDatasetProvider>,
 ) -> DataResult<PathBuf> {
-    let location_without_prefix = location.strip_prefix("//").unwrap_or(location);
+    let location_without_prefix = location.trim_prefix("//");
     let (name, query) = location_without_prefix
         .split_once('?')
         .unwrap_or((location_without_prefix, ""));
