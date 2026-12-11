@@ -315,6 +315,13 @@ impl PyTensor {
         .map_err(to_py_err)
     }
 
+    /// Compute cumulative sums along a dimension, preserving the dtype.
+    fn cumsum(&self, py: Python<'_>, dim: usize) -> PyResult<Self> {
+        py.detach(|| self.inner.cumsum(dim))
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
     /// Borrow the tensor's CPU allocation as a read-only NumPy view.
     fn numpy(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         tensor_to_numpy(py, self.inner.clone())

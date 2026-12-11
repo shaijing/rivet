@@ -946,6 +946,43 @@ fn phase4_math_ops_are_layout_aware_and_float_scoped() {
 }
 
 #[test]
+fn cumsum_writes_contiguous_lanes_and_preserves_accumulation() -> rivet_core::Result<()> {
+    let cpu = &Device::Cpu;
+    let tensor = Tensor::from_vec((1..=12i32).collect(), (2, 3, 2), cpu)?;
+    let middle = tensor.cumsum(1)?;
+    assert!(middle.is_contiguous());
+    assert_eq!(middle.dims(), &[2, 3, 2]);
+    assert_eq!(
+        middle.to_vec::<i32>()?,
+        [1, 2, 4, 6, 9, 12, 7, 8, 16, 18, 27, 30]
+    );
+
+    let row = Tensor::from_vec(vec![250u8, 3], (1, 2), cpu)?;
+    let broadcast = row.broadcast_as((3, 2))?;
+    assert_eq!(
+        broadcast.cumsum(0)?.to_vec::<u8>()?,
+        [250, 3, 244, 6, 238, 9]
+    );
+    assert_eq!(
+        broadcast.cumsum(1)?.to_vec::<u8>()?,
+        [250, 253, 250, 253, 250, 253]
+    );
+
+    let empty = Tensor::zeros((2, 0, 3), DType::F32, cpu)?;
+    for axis in 0..3 {
+        let result = empty.cumsum(axis)?;
+        assert_eq!(result.dims(), empty.dims());
+        assert!(result.to_vec::<f32>()?.is_empty());
+    }
+
+    let float = Tensor::from_vec(vec![-0.0f32, 1e20, 1.0, -1e20], 4, cpu)?;
+    let result = float.cumsum(0)?.to_vec::<f32>()?;
+    assert_eq!(result[0].to_bits(), 0.0f32.to_bits());
+    assert_eq!(result, [0.0, 1e20, 1e20, 0.0]);
+    Ok(())
+}
+
+#[test]
 fn phase4_broadcast_matmul_mv_cumsum_and_log_sum_exp_work() {
     let matrix =
         Tensor::from_vec(vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0], (2, 3), &Device::Cpu).unwrap();

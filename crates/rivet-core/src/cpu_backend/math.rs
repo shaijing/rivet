@@ -1,6 +1,6 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::utils::{ReduceElement, ValidatedValues};
-use crate::{Error, Layout, Result, Shape};
+use crate::{Error, Layout, Result, Shape, StridedIndex};
 
 use super::storage::{CpuStorage, aligned};
 use half::{bf16, f16};
@@ -469,16 +469,34 @@ pub(crate) fn cumsum_map<T: ReduceElement>(
     let values = ValidatedValues::new(values, layout)?;
     let output_len = layout.checked_elem_count()?;
     let mut builder = AlignedBufferBuilder::new(output_len)?;
-    for output_index in 0..output_len {
-        let coordinates = output_coordinates(layout.dims(), output_index);
-        let mut sum = T::zero();
-        for end in 0..=coordinates[dim] {
-            let mut input_coordinates = coordinates.clone();
-            input_coordinates[dim] = end;
-            let index = logical_index(layout, &input_coordinates)?;
-            sum = sum.add(values.read(index));
-        }
-        builder.write_next(sum)?;
+    if output_len == 0 {
+        return builder.finish();
+    }
+
+    let axis_len = layout.dims()[dim];
+    let axis_stride = layout.stride()[dim];
+    let inner = layout.dims()[dim + 1..].iter().product::<usize>();
+    let block_len = axis_len * inner;
+    let lane_dims = output_dims_for_dim(layout.dims(), dim);
+    let mut lane_strides = layout.stride().to_vec();
+    lane_strides.remove(dim);
+    let lanes = StridedIndex::new(&lane_dims, &lane_strides, layout.start_offset());
+
+    // SAFETY: Each lane owns one column of an axis_len-by-inner output block. The
+    // lanes partition the entire checked output shape, so every slot is
+    // written exactly once. Source offsets are covered by the validated layout.
+    unsafe {
+        builder.try_initialize(|output| {
+            for (lane, source_base) in lanes.enumerate() {
+                let output_base = (lane / inner) * block_len + lane % inner;
+                let mut sum = T::zero();
+                for offset in 0..axis_len {
+                    sum = sum.add(values.read(source_base + offset * axis_stride));
+                    output.add(output_base + offset * inner).write(sum);
+                }
+            }
+            true
+        });
     }
     builder.finish()
 }

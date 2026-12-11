@@ -48,3 +48,15 @@ def test_tensor_operations_and_linalg_keep_native_results():
     assert a.reshape((4,)).astype("int32").dtype == "int32"
     with pytest.raises(IndexError):
         _ = a[-3]
+
+
+def test_tensor_cumsum_on_offset_transposed_view():
+    array = np.arange(24, dtype=np.int32).reshape(4, 6)
+    view = Tensor.from_numpy(array).narrow(0, 1, 3).transpose(0, 1)
+    for dim in (0, 1):
+        result = view.cumsum(dim)
+        assert result.dtype == view.dtype
+        assert result.is_contiguous()
+        np.testing.assert_array_equal(
+            result.numpy(), np.cumsum(array[1:].T, axis=dim, dtype=array.dtype)
+        )
