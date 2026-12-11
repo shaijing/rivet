@@ -65,7 +65,7 @@ pub(super) fn unpack(artifact: &Path, root: &Path) -> DataResult<bool> {
             if member.is_dir() {
                 fs::create_dir_all(path)?;
             } else {
-                fs::create_dir_all(path.parent().unwrap())?;
+                fs::create_dir_all(super::parent_dir(&path)?)?;
                 io::copy(&mut member, &mut File::create_new(path)?)?;
             }
         }
@@ -114,7 +114,7 @@ pub(super) fn unpack(artifact: &Path, root: &Path) -> DataResult<bool> {
         if kind.is_dir() {
             fs::create_dir_all(path)?;
         } else if kind.is_file() {
-            fs::create_dir_all(path.parent().unwrap())?;
+            fs::create_dir_all(super::parent_dir(&path)?)?;
             io::copy(&mut member, &mut File::create(path)?)?;
         } else {
             return Err(invalid_argument(format!(

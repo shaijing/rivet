@@ -734,10 +734,12 @@ impl PhysicalGraph {
             for input in &node.inputs {
                 let producer = self.node(*input)?;
                 if let PhysicalNodeKind::Transfer(_) = producer.kind {
-                    let target = producer
-                        .transfer_target
-                        .as_ref()
-                        .expect("validated transfer target");
+                    let target = producer.transfer_target.as_ref().ok_or_else(|| {
+                        PhysicalGraphError::UnsupportedExecutionShape(format!(
+                            "p{} transfer requires an explicit target",
+                            producer.id.index()
+                        ))
+                    })?;
                     if !lanes_match(target, &node.lane) {
                         return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
                             "transfer p{} targets {target:?}, but consumer p{} runs on {:?}",
@@ -2303,6 +2305,35 @@ mod tests {
                 .to_string()
                 .contains("has no bound operator")
         );
+    }
+
+    #[test]
+    fn forward_reference_to_transfer_without_target_is_rejected() {
+        let mut graph = PhysicalGraph::new();
+        let source = graph.add_node(
+            None,
+            PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu),
+            [],
+        );
+        let sink = graph.add_node(
+            None,
+            PhysicalNodeSpec::new(PhysicalNodeKind::Sink, ExecutionLane::Cpu),
+            [PhysNodeId(2)],
+        );
+        let transfer = graph.add_node(
+            None,
+            PhysicalNodeSpec::new(
+                PhysicalNodeKind::Transfer(TransferKind::DeviceToHost),
+                ExecutionLane::Transfer,
+            ),
+            [source],
+        );
+        graph.set_root(sink).unwrap();
+        assert!(matches!(
+            graph.validate(),
+            Err(PhysicalGraphError::UnsupportedExecutionShape(message))
+                if message == format!("p{} transfer requires an explicit target", transfer.index())
+        ));
     }
 
     #[test]

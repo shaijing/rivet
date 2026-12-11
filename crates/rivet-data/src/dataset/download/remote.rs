@@ -155,7 +155,9 @@ pub(super) fn http(
         (
             result.size,
             result.etag,
-            result.sha256.expect("requested digest"),
+            result
+                .sha256
+                .ok_or_else(|| io::Error::other("HTTP download did not return a SHA-256 digest"))?,
         )
     };
     if expected.is_some_and(|expected| !sha256.eq_ignore_ascii_case(expected)) {
@@ -504,9 +506,7 @@ pub(super) fn hugging_face(
                                 })
                         } else {
                             let url = repository.file_url(repo, file);
-                            let partial = cache
-                                .parent()
-                                .unwrap()
+                            let partial = super::parent_dir(cache)?
                                 .join(".partials")
                                 .join(super::cache_key(&serde_json::json!(["hf", url.as_str()])));
                             transfer::download(
@@ -564,7 +564,7 @@ pub(super) fn hugging_face(
 }
 
 fn reuse_hf_file(source: &Path, target: &Path, object: Option<&LfsObject>) -> DataResult<bool> {
-    fs::create_dir_all(target.parent().unwrap())?;
+    fs::create_dir_all(super::parent_dir(target)?)?;
     match clone_or_copy(source, target) {
         Ok(()) => {
             let Some(object) = object else {

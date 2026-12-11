@@ -126,11 +126,18 @@ pub trait TorchDatasetProvider {
         format: PreparedFormat,
     ) -> DataResult<()> {
         PreparedFormat::Lance.ensure_available()?;
-        let native = tempfile::tempdir_in(destination.parent().unwrap())?;
+        let native = tempfile::tempdir_in(parent_dir(destination)?)?;
         let bundle = native.path().join("bundle");
         self.convert(location, raw, &bundle)?;
         tabular::convert_bundle(&bundle, destination, "torchvision", format, true)
     }
+}
+
+fn parent_dir(path: &Path) -> std::io::Result<&Path> {
+    use anyhow::Context;
+    path.parent()
+        .with_context(|| format!("expected a parent directory for {}", path.display()))
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))
 }
 
 pub fn dataset_cache_dir() -> DataResult<PathBuf> {
@@ -294,7 +301,10 @@ pub fn download_memory_dataset(
         return Err(invalid_argument("expected an OpenDAL Memory operator"));
     }
     let mut uri = parse_url("memory:///")?;
-    uri.path_segments_mut().unwrap().pop_if_empty().push(name);
+    uri.path_segments_mut()
+        .map_err(|()| invalid_argument("memory dataset URI cannot contain path segments"))?
+        .pop_if_empty()
+        .push(name);
     download_source_with_preparation(
         DownloadSource::Directory {
             uri: uri.as_str(),
@@ -422,7 +432,7 @@ fn download_source_with_preparation(
     let Some(format) = options.format.prepared() else {
         return Ok(raw.path);
     };
-    let source_key = raw_source_key(provider, &raw);
+    let source_key = raw_source_key(provider, &raw)?;
     tabular::derive(
         &cache,
         source.name(),
@@ -480,11 +490,13 @@ pub fn prepare_downloaded_path(
         if options.format == DownloadFormat::Raw {
             options.format = DownloadFormat::Arrow;
         }
+        let raw_root = parent.parent();
         let raw_root = if is_torch {
-            parent.parent().and_then(Path::parent).unwrap()
+            raw_root.and_then(Path::parent)
         } else {
-            parent.parent().unwrap()
+            raw_root
         };
+        let Some(raw_root) = raw_root else { continue };
         let Some(cache) = dataset_cache_for_download(raw_root, options.cache_dir.as_deref()) else {
             return Ok(None);
         };
@@ -502,7 +514,7 @@ pub fn prepare_downloaded_path(
         return tabular::derive(
             &cache,
             name.rsplit('/').next().unwrap_or(&name),
-            &raw_source_key(provider, &raw),
+            &raw_source_key(provider, &raw)?,
             &options,
             format,
             PreparationSource::RemoteLoad,
@@ -570,7 +582,7 @@ pub fn prepare_local_dataset(path: &Path, options: &DownloadOptions) -> DataResu
             let base = if path.is_dir() {
                 &path
             } else {
-                path.parent().unwrap()
+                parent_dir(&path)?
             };
             select_files(&path, base, Some(selection), Some(&output_cache))
         })
@@ -677,7 +689,7 @@ fn download_torch(
             let provider = require_torch()?;
             fs::create_dir(payload)?;
             provider.download(location, payload)?;
-            let staging = payload.parent().unwrap();
+            let staging = parent_dir(payload)?;
             let mut files = Vec::new();
             inventory(staging, payload, &mut files)?;
             RawMetadata {
@@ -739,13 +751,14 @@ fn valid_key(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn raw_source_key(provider: &str, raw: &RawEntry) -> String {
+fn raw_source_key(provider: &str, raw: &RawEntry) -> DataResult<String> {
     let key = raw
         .metadata
         .source_key
         .as_deref()
-        .unwrap_or_else(|| raw.root.file_name().unwrap().to_str().unwrap());
-    format!("{provider}/{key}/{}", raw.metadata.identity())
+        .or_else(|| raw.root.file_name().and_then(|name| name.to_str()))
+        .ok_or_else(|| cache::corrupt(&raw.root, "missing UTF-8 source key"))?;
+    Ok(format!("{provider}/{key}/{}", raw.metadata.identity()))
 }
 
 fn referenced_entry(parent: &Path, key: &str) -> DataResult<PathBuf> {
@@ -781,7 +794,13 @@ fn update_reference(parent: &Path, key: &str, target: &Path) -> DataResult<()> {
     fs::create_dir_all(&refs)?;
     let mut temp = tempfile::NamedTempFile::new_in(&refs)?;
     use io::Write;
-    temp.write_all(target.file_name().unwrap().as_encoded_bytes())?;
+    let name = target.file_name().ok_or_else(|| {
+        invalid_argument(format!(
+            "cache reference target has no filename: {}",
+            target.display()
+        ))
+    })?;
+    temp.write_all(name.as_encoded_bytes())?;
     temp.persist(refs.join(key)).map_err(|err| err.error)?;
     Ok(())
 }
@@ -898,7 +917,7 @@ fn fetch_http(
             options,
         )
     };
-    let mut raw = if options.refresh {
+    let raw = if options.refresh {
         None
     } else {
         match active()? {
@@ -909,12 +928,10 @@ fn fetch_http(
             },
         }
     };
-    if raw.is_none() {
-        raw = Some(fetch_remote(
-            parent, &requested, &source, extract, options, None, None,
-        )?);
-    }
-    let mut raw = raw.unwrap();
+    let mut raw = match raw {
+        Some(raw) => raw,
+        None => fetch_remote(parent, &requested, &source, extract, options, None, None)?,
+    };
     if !extract && raw.http_original().is_none() {
         raw = match lookup(false)? {
             Some(original) => original,
@@ -1005,7 +1022,7 @@ fn fetch_remote(
             url.set_fragment(None);
             url.into()
         }),
-        source_key: Some(source_key),
+        source_key: Some(source_key.clone()),
         requested_revision: options.revision.clone(),
         revision: None,
         etag: None,
@@ -1014,7 +1031,7 @@ fn fetch_remote(
         files: Vec::new(),
         content_sha256: BTreeMap::new(),
     };
-    let partials = parent.parent().unwrap().join(".partials");
+    let partials = parent_dir(parent)?.join(".partials");
     if matches!(
         source,
         DownloadSource::HuggingFace(_) | DownloadSource::Http(_)
@@ -1030,14 +1047,8 @@ fn fetch_remote(
             payload
         }
         DownloadSource::HuggingFace(repo) => {
-            let snapshot = remote::hugging_face(
-                repo,
-                revision,
-                &payload,
-                parent,
-                metadata.source_key.as_deref().unwrap(),
-                selection,
-            )?;
+            let snapshot =
+                remote::hugging_face(repo, revision, &payload, parent, &source_key, selection)?;
             metadata.revision = Some(snapshot.commit);
             metadata.content_sha256 = snapshot.content_sha256;
             inventory(&staging, &payload, &mut metadata.files)?;
@@ -1078,7 +1089,8 @@ fn fetch_remote(
             _ => source.name(),
         },
     )?;
-    RawEntry::read(&staging)?.expect("staged download exists");
+    RawEntry::read(&staging)?
+        .ok_or_else(|| cache::corrupt(&staging, "staged download is missing"))?;
 
     let current_metadata = RawMetadata::read(&current);
     let repair_or_reuse = match current_metadata {
@@ -1133,15 +1145,7 @@ fn fetch_remote(
     // Keep exact commits addressable after the branch or tag moves.
     if let Some(commit) = &metadata.revision {
         let pinned = remote_key(location, Some(commit), extract, selection);
-        if pinned != key
-            && cached_remote(
-                parent,
-                &pinned,
-                metadata.source_key.as_deref().unwrap(),
-                options,
-            )?
-            .is_none()
-        {
+        if pinned != key && cached_remote(parent, &pinned, &source_key, options)?.is_none() {
             update_reference(parent, &pinned, &target)?;
         }
     }
@@ -1187,12 +1191,13 @@ fn download_raw(
     }
     let temp = tempfile::Builder::new()
         .prefix(".download-")
-        .tempdir_in(entry.parent().unwrap())?;
+        .tempdir_in(parent_dir(entry)?)?;
     let staging = temp.path().join("entry");
     fs::create_dir(&staging)?;
     let path = fetch(&staging.join("data"))?;
     write_artifact(&staging, &path, name)?;
-    RawEntry::read(&staging)?.expect("staged download exists");
+    RawEntry::read(&staging)?
+        .ok_or_else(|| cache::corrupt(&staging, "staged download is missing"))?;
     fs::rename(&staging, entry)?;
     RawEntry::read(entry)?
         .map(|raw| raw.path)
@@ -1244,7 +1249,7 @@ fn publish_derived(
     output: PathBuf,
     convert: impl FnOnce(&Path) -> DataResult<()>,
 ) -> DataResult<PathBuf> {
-    let parent = output.parent().unwrap();
+    let parent = parent_dir(&output)?;
     let temp = tempfile::Builder::new()
         .prefix(".convert-")
         .tempdir_in(parent)?;

@@ -159,7 +159,12 @@ impl DirectorySource {
                 ))
                 .into());
             }
-            files.insert(format!("data/{name}"), digest.expect("requested SHA-256"));
+            files.insert(
+                format!("data/{name}"),
+                digest.ok_or_else(|| {
+                    io::Error::other("dataset snapshot did not return a SHA-256 digest")
+                })?,
+            );
         }
         if files.is_empty() {
             return Err(io::Error::new(
@@ -179,7 +184,7 @@ pub(super) fn copy_object(
     etag: Option<&str>,
     hash: bool,
 ) -> DataResult<(u64, Option<String>)> {
-    fs::create_dir_all(target.parent().unwrap())?;
+    fs::create_dir_all(super::parent_dir(target)?)?;
     let mut output = fs::File::create_new(target)?;
     let input = operator
         .reader_options(

@@ -178,8 +178,17 @@ fn infer_splits_if_present(
     let mut groups = BTreeMap::<String, Vec<PathBuf>>::new();
     let mut extensions = HashSet::new();
     for path in candidates {
-        let relative = path.strip_prefix(base).unwrap();
-        let name = path.file_name().unwrap().to_string_lossy();
+        let relative = path.strip_prefix(base).map_err(|error| {
+            invalid_argument(format!(
+                "cannot resolve {} relative to {}: {error}",
+                path.display(),
+                base.display()
+            ))
+        })?;
+        let name = match path.file_name() {
+            Some(name) => name.to_string_lossy(),
+            None => continue,
+        };
         let extension = path
             .extension()
             .unwrap_or_default()
@@ -199,22 +208,21 @@ fn infer_splits_if_present(
             continue;
         }
         extensions.insert(extension);
-        let stem = path
-            .file_stem()
-            .unwrap()
-            .to_string_lossy()
-            .to_ascii_lowercase();
+        let Some(stem) = path.file_stem() else {
+            continue;
+        };
+        let stem = stem.to_string_lossy().to_ascii_lowercase();
         let split = stem
             .split(['-', '_', '.'])
             .find(|part| SPLITS.contains(part))
             .or_else(|| {
-                relative
-                    .parent()
-                    .unwrap()
-                    .iter()
-                    .rev()
-                    .filter_map(|part| part.to_str())
-                    .find(|part| SPLITS.contains(part))
+                relative.parent().and_then(|parent| {
+                    parent
+                        .iter()
+                        .rev()
+                        .filter_map(|part| part.to_str())
+                        .find(|part| SPLITS.contains(part))
+                })
             })
             .unwrap_or("train");
         groups.entry(split.into()).or_default().push(path);

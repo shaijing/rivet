@@ -184,7 +184,8 @@ impl Cli {
                 all,
             } => {
                 let entries = dataset::list_datasets(cache_root(cache_dir.clone())?)?;
-                let rows = catalog::rows(&entries, *all);
+                let rows =
+                    catalog::rows(&entries, *all).map_err(anyhow::Error::into_boxed_dyn_error)?;
                 if *json {
                     Ok(format!("{}\n", serde_json::to_string(&rows)?))
                 } else {
@@ -200,10 +201,12 @@ impl Cli {
             } => {
                 let entries = dataset::list_datasets(cache_root(cache_dir.clone())?)?;
                 catalog::paths(&entries, name, *format, split.as_deref(), *unique)
+                    .map_err(anyhow::Error::into_boxed_dyn_error)
             }
             Command::Info { name, cache_dir } => {
                 let entries = dataset::list_datasets(cache_root(cache_dir.clone())?)?;
                 catalog::info(&entries, name, self.color.enabled(stdout_terminal))
+                    .map_err(anyhow::Error::into_boxed_dyn_error)
             }
             Command::Delete {
                 name,

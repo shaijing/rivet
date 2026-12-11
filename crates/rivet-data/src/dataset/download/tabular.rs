@@ -135,7 +135,7 @@ pub(super) fn derive(
     let base = if payload.is_dir() {
         &payload
     } else {
-        payload.parent().unwrap()
+        super::parent_dir(&payload)?
     };
     let groups = match source {
         PreparationSource::Local(Some(ref groups)) => groups.clone(),
@@ -239,8 +239,9 @@ fn cached_extraction(source_key: &str, raw: &Path) -> DataResult<Option<PathBuf>
     if !entry.join("download.json").is_file() {
         return Err(super::missing_download());
     }
-    fs::create_dir_all(output.parent().unwrap())?;
-    let staging = tempfile::tempdir_in(output.parent().unwrap())?;
+    let parent = super::parent_dir(&output)?;
+    fs::create_dir_all(parent)?;
+    let staging = tempfile::tempdir_in(parent)?;
     let entry = staging.path().join("entry");
     fs::create_dir(&entry)?;
     let path = extract(raw, &entry.join("data"))?;
@@ -398,7 +399,15 @@ pub(super) fn convert_bundle(
             let path = entry?.path();
             if path.is_dir() && path.extension().is_some_and(|ext| ext == "lance") {
                 paths.push((
-                    path.file_stem().unwrap().to_string_lossy().into_owned(),
+                    path.file_stem()
+                        .ok_or_else(|| {
+                            invalid_argument(format!(
+                                "Lance split path has no filename: {}",
+                                path.display()
+                            ))
+                        })?
+                        .to_string_lossy()
+                        .into_owned(),
                     path,
                     None,
                 ));

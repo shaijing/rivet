@@ -18,6 +18,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/shaijing/rivet"
 
 [workspace.dependencies]
+anyhow = "1"
 # Keep Arrow aligned with Lance's Arrow types (Lance 14 uses Arrow 58).
 arrow = "58.4.1"
 arrow-array = "58.4.1"

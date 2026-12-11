@@ -728,7 +728,7 @@ fn compile_graph(
                 .node(**id)
                 .is_ok_and(|node| node.kind() == NodeKind::Source)
         })
-        .expect("one source checked");
+        .ok_or_else(|| invalid_pipeline("execution order is missing its source"))?;
     let mut index_ops = Vec::new();
     let mut prefix_nodes = std::collections::HashSet::new();
     let mut prefix = source_id;
@@ -988,7 +988,9 @@ fn compile_graph(
                         };
                         let output_layout = state_axis_order(
                             crate::pipeline::planning::inference::state_from_properties(
-                                annotations.get(id).expect("inferred output"),
+                                annotations.get(id).ok_or_else(|| {
+                                    invalid_pipeline(format!("missing inferred output for {id:?}"))
+                                })?,
                             )?,
                         );
                         batch_ops.push(kernel.clone());
@@ -1277,7 +1279,9 @@ fn compile_graph(
         .root()
         .map_err(|error| invalid_pipeline(error.to_string()))?;
     let output_state = crate::pipeline::planning::inference::state_from_properties(
-        annotations.get(root).expect("inferred root"),
+        annotations
+            .get(root)
+            .ok_or_else(|| invalid_pipeline(format!("missing inferred root {root:?}")))?,
     )?;
     if logical
         .node(root)
@@ -1304,7 +1308,9 @@ fn compile_graph(
     let physical_output = edge_values[physical_root.index()]
         .as_ref()
         .ok_or_else(|| invalid_pipeline("physical sink has no image properties"))?;
-    let logical_output = annotations.get(root).expect("inferred root");
+    let logical_output = annotations
+        .get(root)
+        .ok_or_else(|| invalid_pipeline(format!("missing inferred root {root:?}")))?;
     if physical_output.granularity != logical_output.granularity
         || physical_output.residency != logical_output.residency
         || physical_output.axis_order != logical_output.axis_order
@@ -1317,11 +1323,14 @@ fn compile_graph(
             "physical sink output violates the logical image contract",
         ));
     }
-    let pre_batch_state = pre_batch_state.expect("batch barrier compiled");
+    let pre_batch_state =
+        pre_batch_state.ok_or_else(|| invalid_pipeline("missing state at the batch barrier"))?;
     let info = ImageGraphInfo {
         input_state: source.state(),
         views_per_sample: crate::pipeline::planning::inference::views_per_source(
-            annotations.get(root).expect("inferred root"),
+            annotations
+                .get(root)
+                .ok_or_else(|| invalid_pipeline(format!("missing inferred root {root:?}")))?,
         ),
         pre_batch_state,
         output_state,
@@ -1394,7 +1403,8 @@ fn compile_sample_op(
     let random_key = stable_key.or_else(|| assign_random_key(&op, occurrences, parent_key));
     let (kernel, output_state, stored_random_key) = match op {
         ImageOp::RandomApply { probability, ops } => {
-            let key = random_key.expect("RandomApply must have a random key");
+            let key = random_key
+                .ok_or_else(|| invalid_pipeline("RandomApply is missing its random key"))?;
             let (body, output_state) = compile_sample_program(ops, input_state, key)?;
             if output_state != input_state {
                 return Err(invalid_pipeline(
@@ -1414,7 +1424,8 @@ fn compile_sample_op(
         ImageOp::RandomChoice { choices, weights } => {
             let cumulative_weights =
                 crate::pipeline::op::choice_cumulative_weights(choices.len(), weights.as_deref())?;
-            let key = random_key.expect("RandomChoice must have a random key");
+            let key = random_key
+                .ok_or_else(|| invalid_pipeline("RandomChoice is missing its random key"))?;
             if choices.is_empty() {
                 return Err(invalid_pipeline(
                     "RandomChoice requires at least one choice",
@@ -1445,12 +1456,14 @@ fn compile_sample_op(
                     branches,
                     cumulative_weights,
                 },
-                output_state.expect("RandomChoice choices cannot be empty"),
+                output_state
+                    .ok_or_else(|| invalid_pipeline("RandomChoice choices cannot be empty"))?,
                 None,
             )
         }
         ImageOp::RandomOrder { ops } => {
-            let key = random_key.expect("RandomOrder must have a random key");
+            let key = random_key
+                .ok_or_else(|| invalid_pipeline("RandomOrder is missing its random key"))?;
             let mut child_occurrences = HashMap::<&'static str, u32>::new();
             let mut compiled_ops = Vec::with_capacity(ops.len());
             for op in ops {

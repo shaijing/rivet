@@ -14,6 +14,7 @@ path = "src/main.rs"
 lance = ["rivet-data/lance"]
 
 [dependencies]
+anyhow.workspace = true
 anstyle = "1"
 clap = { version = "4.6", features = ["derive"] }
 comfy-table = { version = "7.2.2", features = ["custom_styling"] }

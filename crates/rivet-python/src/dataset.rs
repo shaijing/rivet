@@ -259,10 +259,13 @@ pub(crate) fn load_dataset<'py>(
         None
     };
     let cache_dir = expand_cache_dir(py, cache_dir)?;
-    let local = if remote.is_none() {
-        Some(path.extract::<PathBuf>()?)
-    } else {
-        None
+    let local;
+    let location = match remote.as_deref() {
+        Some(source) => DatasetLocation::Remote(source),
+        None => {
+            local = path.extract::<PathBuf>()?;
+            DatasetLocation::Local(&local)
+        }
     };
     let memory_limit_bytes = match (storage, memory_limit_bytes) {
         ("memory", limit) => Some(limit.unwrap_or(LoadDatasetOptions::DEFAULT_MEMORY_LIMIT_BYTES)),
@@ -291,10 +294,6 @@ pub(crate) fn load_dataset<'py>(
         memory_limit_bytes,
     };
     let loaded = with_torchvision(py, move |provider| {
-        let location = match &remote {
-            Some(source) => DatasetLocation::Remote(source),
-            None => DatasetLocation::Local(local.as_deref().unwrap()),
-        };
         load_dataset_with_torch(location, &options, Some(provider))
     })?;
     let wrappers = py.import("rivet._datasets")?;

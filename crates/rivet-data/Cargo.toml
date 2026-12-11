@@ -10,6 +10,7 @@ description = "Dataset abstractions, storage backends, sampling, caching, and ru
 lance = ["dep:lance"]
 
 [dependencies]
+anyhow.workspace = true
 arrow-array.workspace = true
 arrow-buffer.workspace = true
 arrow-ipc.workspace = true

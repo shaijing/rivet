@@ -6662,6 +6662,7 @@ name = "rivet-cli"
 version = "0.1.1"
 dependencies = [
  "anstyle",
+ "anyhow",
  "clap",
  "comfy-table",
  "dirs",
@@ -6689,6 +6690,7 @@ dependencies = [
 name = "rivet-data"
 version = "0.1.1"
 dependencies = [
+ "anyhow",
  "arrow",
  "arrow-array",
  "arrow-buffer",

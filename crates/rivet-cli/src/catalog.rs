@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use anstyle::{AnsiColor, Style};
+use anyhow::{Context, Result, bail};
 use comfy_table::{Cell, Table, TableComponent, presets::NOTHING};
 use rivet_data::dataset::{DatasetEntry, DownloadFormat};
 use serde::Serialize;
@@ -25,19 +26,22 @@ fn entry_order(entry: &DatasetEntry) -> (bool, std::cmp::Reverse<usize>, &std::p
 }
 
 impl<'a> Row<'a> {
-    fn new(original: Option<&'a DatasetEntry>, mut variants: Vec<&'a DatasetEntry>) -> Self {
+    fn new(
+        original: Option<&'a DatasetEntry>,
+        mut variants: Vec<&'a DatasetEntry>,
+    ) -> Result<Self> {
         variants.sort_by(|a, b| entry_order(a).cmp(&entry_order(b)));
         let prepared = variants.first().copied();
         let entry = original
             .or(prepared)
-            .expect("cache row has at least one entry");
-        Self {
+            .context("cache row has no dataset entries")?;
+        Ok(Self {
             name: &entry.name,
             provider: entry.provider,
             original,
             prepared,
             prepared_variants: variants,
-        }
+        })
     }
 
     fn order(&self) -> impl Ord + '_ {
@@ -46,12 +50,12 @@ impl<'a> Row<'a> {
             !(self.original.is_some() && self.prepared.is_some()),
             self.prepared.is_none(),
             self.prepared.map(entry_order),
-            &self.original.or(self.prepared).unwrap().path,
+            self.original.or(self.prepared).map(|entry| &entry.path),
         )
     }
 }
 
-pub(crate) fn rows(entries: &[DatasetEntry], all: bool) -> Vec<Row<'_>> {
+pub(crate) fn rows(entries: &[DatasetEntry], all: bool) -> Result<Vec<Row<'_>>> {
     let originals: BTreeMap<_, _> = entries
         .iter()
         .filter(|entry| entry.kind == "download")
@@ -67,14 +71,16 @@ pub(crate) fn rows(entries: &[DatasetEntry], all: bool) -> Vec<Row<'_>> {
         {
             linked.push(prepared);
         } else {
-            rows.push(Row::new(None, vec![prepared]));
+            rows.push(Row::new(None, vec![prepared])?);
         }
     }
-    rows.extend(
-        variants
-            .into_iter()
-            .map(|(path, linked)| Row::new(Some(originals[path]), linked)),
-    );
+    for (path, linked) in variants {
+        let original = originals
+            .get(path)
+            .copied()
+            .context("missing original cache entry")?;
+        rows.push(Row::new(Some(original), linked)?);
+    }
     rows.sort_by(|a, b| a.order().cmp(&b.order()));
 
     if !all {
@@ -102,7 +108,7 @@ pub(crate) fn rows(entries: &[DatasetEntry], all: bool) -> Vec<Row<'_>> {
             }
         }
     }
-    rows
+    Ok(rows)
 }
 
 pub(crate) fn paths(
@@ -111,11 +117,11 @@ pub(crate) fn paths(
     format: Option<DownloadFormat>,
     split: Option<&str>,
     unique: bool,
-) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<String> {
     if split.is_some() && format == Some(DownloadFormat::Raw) {
-        return Err("--split requires a prepared dataset".into());
+        bail!("--split requires a prepared dataset");
     }
-    let candidates = rows(entries, true).into_iter().flat_map(|row| {
+    let candidates = rows(entries, true)?.into_iter().flat_map(|row| {
         let display_name = row.name;
         row.prepared_variants
             .into_iter()
@@ -126,7 +132,7 @@ pub(crate) fn paths(
     if split.is_none() && format.is_none() && !unique {
         // Keep the default selection in sync with the compact list.
         paths.extend(
-            rows(entries, false)
+            rows(entries, false)?
                 .into_iter()
                 .find(|row| row.name == name)
                 .and_then(|row| row.prepared.or(row.original))
@@ -162,14 +168,13 @@ pub(crate) fn paths(
     }
     if paths.is_empty() {
         let split = split.map_or_else(String::new, |split| format!(" with split {split:?}"));
-        return Err(format!("no matching cached dataset for {name:?}{split}").into());
+        bail!("no matching cached dataset for {name:?}{split}");
     }
     if unique && paths.len() != 1 {
-        return Err(format!(
+        bail!(
             "expected one cached path for {name:?}, found {}",
             paths.len()
-        )
-        .into());
+        );
     }
     let mut output = String::new();
     for path in paths {
@@ -178,11 +183,7 @@ pub(crate) fn paths(
     Ok(output)
 }
 
-pub(crate) fn info(
-    entries: &[DatasetEntry],
-    name: &str,
-    color: bool,
-) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+pub(crate) fn info(entries: &[DatasetEntry], name: &str, color: bool) -> Result<String> {
     let [heading, label, original_label, prepared_label] = if color {
         [
             AnsiColor::Cyan.on_default().bold(),
@@ -193,7 +194,7 @@ pub(crate) fn info(
     } else {
         [Style::new(); 4]
     };
-    let rows = rows(entries, true);
+    let rows = rows(entries, true)?;
     let mut output = String::new();
     for row in rows.into_iter().filter(|row| row.name == name) {
         if !output.is_empty() {
@@ -233,7 +234,7 @@ pub(crate) fn info(
         }
     }
     if output.is_empty() {
-        return Err(format!("no matching cached dataset for {name:?}").into());
+        bail!("no matching cached dataset for {name:?}");
     }
     Ok(output)
 }

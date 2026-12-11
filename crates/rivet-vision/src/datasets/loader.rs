@@ -128,9 +128,16 @@ pub fn load_dataset_with_torch<'a>(
             splits.insert(split, ImageSource::from_encoded(Arc::new(dataset)));
         }
         return Ok(match options.split.as_deref() {
-            Some(split) => {
-                DatasetLoadResult::Single(splits.remove(split).expect("requested split was loaded"))
-            }
+            Some(split) => DatasetLoadResult::Single(splits.remove(split).ok_or_else(|| {
+                crate::VisionError::UnknownDatasetSplit {
+                    name: split.to_owned(),
+                    available: splits
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                }
+            })?),
             None => DatasetLoadResult::Bundle(DatasetBundle::from_splits(splits)),
         });
     }

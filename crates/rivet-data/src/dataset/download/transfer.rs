@@ -94,19 +94,9 @@ fn retry<T>(
         if !retry || attempt + 1 == ATTEMPTS {
             // Streaming errors can carry redirected URLs in their source.
             let kind = error.kind();
-            let error = if error
-                .get_ref()
-                .is_some_and(|inner| inner.is::<reqwest::Error>())
-            {
-                error
-                    .into_inner()
-                    .unwrap()
-                    .downcast::<reqwest::Error>()
-                    .unwrap()
-                    .without_url()
-                    .to_string()
-            } else {
-                error.to_string()
+            let error = match error.downcast::<reqwest::Error>() {
+                Ok(error) => error.without_url().to_string(),
+                Err(error) => error.to_string(),
             };
             return Err(io::Error::new(kind, format!("{context}: {error}")).into());
         }
@@ -350,26 +340,28 @@ fn save(
     };
 
     let expected = response.length;
-    let persist = resumed.is_some()
-        || response.identity_encoding()
-            && expected.is_some_and(|length| length >= MIN_PARTIAL_SIZE)
-            && etag.as_deref().is_some_and(strong_etag);
-    let size = if persist {
-        let mut file = if let Some((_, offset)) = resumed {
+    let partial_file = match (&resumed, etag.as_deref(), expected) {
+        (Some((_, offset)), _, _) => {
             if let Some(digest) = &mut digest {
-                hash_prefix(&body, digest, offset)?;
+                hash_prefix(&body, digest, *offset)?;
             }
-            fs::OpenOptions::new().append(true).open(&body)?
-        } else {
+            Some(fs::OpenOptions::new().append(true).open(&body)?)
+        }
+        (None, Some(etag), Some(size))
+            if response.identity_encoding() && size >= MIN_PARTIAL_SIZE && strong_etag(etag) =>
+        {
             fs::create_dir_all(partial)?;
             let file = fs::File::create_new(&body)?;
             let state = PartialDownload {
-                etag: etag.clone().unwrap(),
-                size: expected.unwrap(),
+                etag: etag.to_owned(),
+                size,
             };
             serde_json::to_writer(fs::File::create(partial.join("version.json"))?, &state)?;
-            file
-        };
+            Some(file)
+        }
+        _ => None,
+    };
+    let size = if let Some(mut file) = partial_file {
         let result = copy_body(&mut response.body, &mut file, &mut digest, expected);
         drop(file);
         if result
@@ -380,7 +372,7 @@ fn save(
         }
         result? + resumed.map_or(0, |(_, offset)| offset)
     } else {
-        let mut file = tempfile::NamedTempFile::new_in(target.parent().unwrap())?;
+        let mut file = tempfile::NamedTempFile::new_in(super::parent_dir(target)?)?;
         let size = copy_body(
             &mut response.body,
             file.as_file_mut(),
@@ -543,7 +535,7 @@ fn download_file<R: Read>(
     fetch: impl Fn(HeaderMap) -> Result<FileResponse<R>, AttemptError>,
 ) -> DataResult<SavedBody> {
     let _lock = super::cache::lock_entry(partial)?;
-    fs::create_dir_all(target.parent().unwrap())?;
+    fs::create_dir_all(super::parent_dir(target)?)?;
     retry(context, || {
         let previous = partial_state(partial);
         let mut headers = HeaderMap::new();

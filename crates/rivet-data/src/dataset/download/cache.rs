@@ -328,7 +328,7 @@ pub(in crate::dataset) fn prepared_manifest(entry: &Path) -> DataResult<Option<D
 }
 
 pub(super) fn open_entry_lock(entry: &Path) -> DataResult<File> {
-    let parent = entry.parent().unwrap();
+    let parent = super::parent_dir(entry)?;
     fs::create_dir_all(parent)?;
     let parent = parent.canonicalize()?;
     let locks = parent.parent().unwrap_or(&parent).join(".locks");
@@ -353,7 +353,7 @@ pub(in crate::dataset) fn lock_entry(entry: &Path) -> DataResult<File> {
 pub(in crate::dataset) fn detach_entry(entry: &Path) -> io::Result<bool> {
     let temp = tempfile::Builder::new()
         .prefix(".discard-")
-        .tempdir_in(entry.parent().unwrap())?;
+        .tempdir_in(super::parent_dir(entry)?)?;
     match fs::rename(entry, temp.path().join("entry")) {
         Ok(()) => {
             temp.close()?;

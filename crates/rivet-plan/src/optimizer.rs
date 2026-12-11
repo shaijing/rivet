@@ -683,7 +683,7 @@ fn validate_fusion_edit(
     }
     let reachable = after.topological_order().map_err(|e| e.to_string())?;
     let original_order = before.topological_order().map_err(|e| e.to_string())?;
-    for (id, _) in before.nodes() {
+    for (id, original) in before.nodes() {
         if candidate.nodes.contains(&id) {
             // A shared intermediate may be read across a match boundary, but
             // must remain available with its original definition and identity.
@@ -697,10 +697,7 @@ fn validate_fusion_edit(
                     })
             {
                 if !reachable.contains(&id)
-                    || !before
-                        .node(id)
-                        .unwrap()
-                        .same_definition(after.node(id).map_err(|e| e.to_string())?)
+                    || !original.same_definition(after.node(id).map_err(|e| e.to_string())?)
                 {
                     return Err(format!(
                         "fusion changed shared intermediate %{}",
@@ -733,8 +730,9 @@ fn validate_fusion_edit(
             ));
         }
     }
-    if before.root().map_err(|e| e.to_string())? != after.root().map_err(|e| e.to_string())?
-        && !candidate.outputs.contains(&before.root().unwrap())
+    let original_root = before.root().map_err(|e| e.to_string())?;
+    if original_root != after.root().map_err(|e| e.to_string())?
+        && !candidate.outputs.contains(&original_root)
     {
         return Err("fusion changed an undeclared root output".into());
     }

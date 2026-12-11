@@ -102,10 +102,10 @@ pub(crate) fn read_image_batch(
         .batch(batch_size, false)
         .compile_from(start)
         .map_err(to_py_err)?;
-    let batch = loader
-        .next_batch()
-        .map_err(to_py_err)?
-        .unwrap_or_else(|| empty_image_batch().expect("empty batch"));
+    let batch = match loader.next_batch().map_err(to_py_err)? {
+        Some(batch) => batch,
+        None => empty_image_batch().map_err(to_py_err)?,
+    };
 
     image_batch_to_py(py, batch)
 }

@@ -110,13 +110,15 @@ fn text_at(batch: &RecordBatch, name: &str, row: usize, source_index: usize) -> 
         DataType::Utf8 => Ok(column
             .as_any()
             .downcast_ref::<StringArray>()
-            .expect("validated utf8")
+            .ok_or_else(|| invalid_argument(format!("column {name:?} has invalid Utf8 storage")))?
             .value(row)
             .to_owned()),
         DataType::LargeUtf8 => Ok(column
             .as_any()
             .downcast_ref::<LargeStringArray>()
-            .expect("validated large utf8")
+            .ok_or_else(|| {
+                invalid_argument(format!("column {name:?} has invalid LargeUtf8 storage"))
+            })?
             .value(row)
             .to_owned()),
         _ => Err(invalid_argument("invalid text column type")),
@@ -159,7 +161,9 @@ impl Dataset for ArrowTextDataset {
                     .label
                     .as_ref()
                     .map(|name| {
-                        let column = batch.column_by_name(name).expect("validated label column");
+                        let column = batch.column_by_name(name).ok_or_else(|| {
+                            invalid_argument(format!("missing label column {name:?}"))
+                        })?;
                         if column.is_null(row) {
                             return Err(invalid_argument(format!(
                                 "null in label column {name:?} at source row {index}"
@@ -168,7 +172,11 @@ impl Dataset for ArrowTextDataset {
                         Ok(column
                             .as_any()
                             .downcast_ref::<Int64Array>()
-                            .expect("validated int64")
+                            .ok_or_else(|| {
+                                invalid_argument(format!(
+                                    "column {name:?} has invalid Int64 storage"
+                                ))
+                            })?
                             .value(row))
                     })
                     .transpose()?;
