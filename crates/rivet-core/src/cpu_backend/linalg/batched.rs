@@ -139,11 +139,16 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
             }
         };
         let work = self.m.saturating_mul(self.n).saturating_mul(self.k);
+        let threads = rayon::current_num_threads();
+        let batch_threads = self.count.min(threads);
+        // Give each active worker enough aggregate work, even for very
+        // small matrices. Above the per-product threading threshold, use
+        // batch parallelism only when the batch can occupy the whole pool.
         if self.output_step != 0
-            && self.count >= 32
-            && (1_024..=262_144).contains(&work)
-            && self.count.saturating_mul(work) >= 262_144
-            && rayon::current_num_threads() > 1
+            && batch_threads > 1
+            && work <= 128 * 128 * 128
+            && self.count.saturating_mul(work) >= batch_threads.saturating_mul(16 * 1024)
+            && (work < gemm::get_threading_threshold() || self.count >= threads)
         {
             // Small independent products parallelize across disjoint outputs.
             // The individual GEMMs stay serial to avoid nested worker pools.
@@ -158,15 +163,21 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
             slots
                 .par_chunks_mut(self.output_step)
                 .enumerate()
+                .with_min_len((2_048 / work.max(1)).max(1))
                 .for_each(|(index, chunk)| {
                     compute(index, chunk.as_mut_ptr().cast(), gemm::Parallelism::None);
                 });
         } else {
+            let parallelism = if threads == 1 {
+                gemm::Parallelism::None
+            } else {
+                gemm::Parallelism::Rayon(0)
+            };
             for index in 0..self.count {
                 compute(
                     index,
                     output.wrapping_add(self.output_offset(index)),
-                    gemm::Parallelism::Rayon(0),
+                    parallelism,
                 );
             }
         }
@@ -286,21 +297,23 @@ mod tests {
             .num_threads(2)
             .build()
             .unwrap();
-        let (count, m, k, n) = (64, 16, 16, 19);
-        // The RHS has two stepped axes, which makes both builds use GEMM.
-        let left = Layout::contiguous((count, m, k));
-        let right = Layout::new((count, k, n).into(), vec![k * n * 2, n * 2, 2], 0).unwrap();
-        let a = vec![2.0f32; count * m * k];
-        let b = vec![3.0f32; count * k * n * 2];
-        let lhs = Input::new(&a, &left).unwrap();
-        let rhs = Input::new(&b, &right).unwrap();
-        let fresh = pool.install(|| batched_fused(lhs, rhs, None, 0.5, 0.0, false).unwrap());
-        assert!(fresh.iter().all(|v| *v == 48.0));
-        let mut out = vec![2.0; count * m * n];
-        pool.install(|| {
-            batched_into(&mut out, &[count, m, n], lhs, rhs, 0.5, -3.0, false).unwrap()
-        });
-        assert!(out.iter().all(|v| *v == 42.0));
+        for (count, m, k, n) in [(64, 16, 16, 19), (512, 8, 8, 8), (8, 64, 64, 64)] {
+            // The RHS has two stepped axes, which makes both builds use GEMM.
+            let left = Layout::contiguous((count, m, k));
+            let right = Layout::new((count, k, n).into(), vec![k * n * 2, n * 2, 2], 0).unwrap();
+            let a = vec![2.0f32; count * m * k];
+            let b = vec![3.0f32; count * k * n * 2];
+            let lhs = Input::new(&a, &left).unwrap();
+            let rhs = Input::new(&b, &right).unwrap();
+            let product = 3.0 * k as f32;
+            let fresh = pool.install(|| batched_fused(lhs, rhs, None, 0.5, 0.0, false).unwrap());
+            assert!(fresh.iter().all(|v| *v == product));
+            let mut out = vec![2.0; count * m * n];
+            pool.install(|| {
+                batched_into(&mut out, &[count, m, n], lhs, rhs, 0.5, -3.0, false).unwrap()
+            });
+            assert!(out.iter().all(|v| *v == product - 6.0));
+        }
     }
 
     #[cfg(feature = "blas")]
