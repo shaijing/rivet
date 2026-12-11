@@ -74,6 +74,11 @@ pub trait ReduceElement: Copy + Send + Sync + 'static {
     fn is_nan(self) -> bool {
         false
     }
+
+    #[doc(hidden)]
+    fn contiguous_extreme(first: Self, rest: &[Self], use_min: bool) -> Self {
+        extreme_slice(first, rest, use_min)
+    }
 }
 
 pub trait UnaryElement: Copy + Send + Sync + 'static {
@@ -228,7 +233,7 @@ macro_rules! impl_reduce_int {
 }
 
 macro_rules! impl_reduce_float {
-    ($ty:ty) => {
+    ($ty:ty $(, $kernel:path)?) => {
         impl ReduceElement for $ty {
             fn zero() -> Self {
                 0.0
@@ -257,6 +262,13 @@ macro_rules! impl_reduce_float {
             fn is_nan(self) -> bool {
                 self.is_nan()
             }
+
+            $(
+                #[cfg(target_arch = "x86_64")]
+                fn contiguous_extreme(first: Self, rest: &[Self], use_min: bool) -> Self {
+                    $kernel(first, rest, use_min)
+                }
+            )?
         }
     };
 }
@@ -273,7 +285,7 @@ impl_reduce_int!(u32);
 impl_reduce_int!(i16);
 impl_reduce_int!(i32);
 impl_reduce_int!(i64);
-impl_reduce_float!(f32);
+impl_reduce_float!(f32, super::reduce_simd::f32_extreme);
 impl_reduce_float!(f64);
 
 impl BinaryElement for half::f16 {
@@ -644,6 +656,58 @@ fn select_extreme<T: ReduceElement>(current: T, candidate: T, use_min: bool) -> 
     better.then_some(candidate).unwrap_or(current)
 }
 
+fn reduce_contiguous_axis<T: Copy, U>(
+    values: &ValidatedValues<'_, T>,
+    layout: &Layout,
+    dim: usize,
+    output_len: usize,
+    mut reduce: impl FnMut(&[T]) -> U,
+) -> Result<Option<AlignedBuffer<U>>> {
+    let len = layout.dims()[dim];
+    if dim + 1 != layout.dims().len() || len == 0 || (len > 1 && layout.stride()[dim] != 1) {
+        return Ok(None);
+    }
+
+    let mut output = AlignedBufferBuilder::new(output_len)?;
+    if output_len == 0 {
+        return output.finish().map(Some);
+    }
+    if let Some((start, end)) = layout.contiguous_offsets() {
+        for row in checked_slice(values.as_slice(), start, end)?.chunks_exact(len) {
+            output.write_next(reduce(row))?;
+        }
+    } else {
+        let rows = StridedIndex::new(
+            &layout.dims()[..dim],
+            &layout.stride()[..dim],
+            layout.start_offset(),
+        );
+        for start in rows {
+            output.write_next(reduce(values.block(start, len)?))?;
+        }
+    }
+    output.finish().map(Some)
+}
+
+#[inline]
+pub(super) fn extreme_slice<T: ReduceElement>(first: T, rest: &[T], use_min: bool) -> T {
+    rest.iter()
+        .fold(first, |best, &item| select_extreme(best, item, use_min))
+}
+
+#[inline]
+fn better_index_candidate<T: ReduceElement>(best: T, candidate: T, use_min: bool) -> bool {
+    if best.is_nan() {
+        false
+    } else if candidate.is_nan() {
+        true
+    } else if use_min {
+        candidate.less(best)
+    } else {
+        candidate.greater(best)
+    }
+}
+
 pub(crate) fn reduce_map<T: ReduceElement>(
     values: &[T],
     layout: &Layout,
@@ -667,6 +731,20 @@ pub(crate) fn reduce_map<T: ReduceElement>(
         });
     }
     let values = ValidatedValues::new(values, layout)?;
+    if let Some(output) = match op {
+        ReduceOp::Sum => reduce_contiguous_axis(&values, layout, dim, output_len, |row| {
+            row.iter().copied().fold(T::zero(), T::add)
+        })?,
+        ReduceOp::Min | ReduceOp::Max => {
+            let use_min = op == ReduceOp::Min;
+            reduce_contiguous_axis(&values, layout, dim, output_len, |row| {
+                T::contiguous_extreme(row[0], &row[1..], use_min)
+            })?
+        }
+        ReduceOp::ArgMin | ReduceOp::ArgMax => unreachable!("arg reductions use arg_reduce_map"),
+    } {
+        return Ok(output);
+    }
     let mut builder = AlignedBufferBuilder::new(output_len)?;
     for output_index in 0..output_len {
         let coordinates = output_coordinates(&output_dims, output_index);
@@ -737,11 +815,24 @@ pub(crate) fn arg_reduce_map<T: ReduceElement>(
         });
     }
     let values = ValidatedValues::new(values, layout)?;
+    let use_min = op == ReduceOp::ArgMin;
+    if let Some(output) = reduce_contiguous_axis(&values, layout, dim, output_len, |row| {
+        let mut best_index = 0;
+        let mut best = row[0];
+        for (offset, &candidate) in row[1..].iter().enumerate() {
+            if better_index_candidate(best, candidate, use_min) {
+                best = candidate;
+                best_index = offset + 1;
+            }
+        }
+        best_index as i64
+    })? {
+        return Ok(output);
+    }
     let mut builder = AlignedBufferBuilder::new(output_len)?;
     for output_index in 0..output_len {
         let coordinates = output_coordinates(&output_dims, output_index);
         let base = input_base_index(layout, dim, &coordinates, keepdim)?;
-        let use_min = op == ReduceOp::ArgMin;
         let mut best_index = 0usize;
         let mut best = values.read(base);
         for offset in 1..reduce_len {
@@ -753,18 +844,8 @@ pub(crate) fn arg_reduce_map<T: ReduceElement>(
                 )
                 .ok_or(Error::StorageOutOfBounds)?;
             let candidate = values.read(index);
-            let candidate_is_better = if best.is_nan() {
-                false
-            } else if candidate.is_nan() {
-                true
-            } else if use_min {
-                candidate.less(best)
-            } else {
-                candidate.greater(best)
-            };
-            if candidate_is_better {
-                let selected = select_extreme(best, candidate, use_min);
-                best = selected;
+            if better_index_candidate(best, candidate, use_min) {
+                best = candidate;
                 best_index = offset;
             }
         }
@@ -859,6 +940,22 @@ fn reduce_f64_map<T: ReduceElement>(
         });
     }
     let values = ValidatedValues::new(values, layout)?;
+    if let Some(output) = reduce_contiguous_axis(&values, layout, dim, output_len, |row| {
+        let sum = row.iter().fold(0.0, |sum, &value| sum + value.to_f64());
+        let mean = sum / reduce_len as f64;
+        let value = if variance {
+            let squared_error = row.iter().fold(0.0, |sum, &value| {
+                let delta = value.to_f64() - mean;
+                sum + delta * delta
+            });
+            squared_error / (reduce_len - 1) as f64
+        } else {
+            mean
+        };
+        T::from_f64(value)
+    })? {
+        return Ok(output);
+    }
     let mut builder = AlignedBufferBuilder::new(output_len)?;
     for output_index in 0..output_len {
         let coordinates = output_coordinates(&output_dims, output_index);

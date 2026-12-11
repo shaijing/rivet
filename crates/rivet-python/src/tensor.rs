@@ -322,6 +322,84 @@ impl PyTensor {
         .map_err(to_py_err)
     }
 
+    #[pyo3(signature = (dim, *, keepdim=false))]
+    fn min(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
+        py.detach(|| {
+            if keepdim {
+                self.inner.min_keepdim(dim)
+            } else {
+                self.inner.min(dim)
+            }
+        })
+        .map(Self::from)
+        .map_err(to_py_err)
+    }
+
+    #[pyo3(signature = (dim, *, keepdim=false))]
+    fn max(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
+        py.detach(|| {
+            if keepdim {
+                self.inner.max_keepdim(dim)
+            } else {
+                self.inner.max(dim)
+            }
+        })
+        .map(Self::from)
+        .map_err(to_py_err)
+    }
+
+    #[pyo3(signature = (dim, *, keepdim=false))]
+    fn argmin(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
+        py.detach(|| {
+            if keepdim {
+                self.inner.argmin_keepdim(dim)
+            } else {
+                self.inner.argmin(dim)
+            }
+        })
+        .map(Self::from)
+        .map_err(to_py_err)
+    }
+
+    #[pyo3(signature = (dim, *, keepdim=false))]
+    fn argmax(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
+        py.detach(|| {
+            if keepdim {
+                self.inner.argmax_keepdim(dim)
+            } else {
+                self.inner.argmax(dim)
+            }
+        })
+        .map(Self::from)
+        .map_err(to_py_err)
+    }
+
+    #[pyo3(signature = (dim, *, keepdim=false))]
+    fn mean(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
+        py.detach(|| {
+            if keepdim {
+                self.inner.mean_keepdim(dim)
+            } else {
+                self.inner.mean(dim)
+            }
+        })
+        .map(Self::from)
+        .map_err(to_py_err)
+    }
+
+    #[pyo3(signature = (dim, *, keepdim=false))]
+    fn var(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
+        py.detach(|| {
+            if keepdim {
+                self.inner.var_keepdim(dim)
+            } else {
+                self.inner.var(dim)
+            }
+        })
+        .map(Self::from)
+        .map_err(to_py_err)
+    }
+
     /// Compute cumulative sums along a dimension, preserving the dtype.
     fn cumsum(&self, py: Python<'_>, dim: usize) -> PyResult<Self> {
         py.detach(|| self.inner.cumsum(dim))

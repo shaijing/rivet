@@ -596,6 +596,76 @@ fn phase1_view_composition_preserves_logical_order_and_storage_contracts() {
 }
 
 #[test]
+fn contiguous_axis_reductions_preserve_nan_bits_zero_sign_and_first_index() -> rivet_core::Result<()>
+{
+    let cpu = &Device::Cpu;
+    let width = 132;
+    let pitch = width + 2;
+    let first_nan = f32::from_bits(0x7fc0_0011);
+    let second_nan = f32::from_bits(0x7fc0_0022);
+    let mut data = vec![1.0f32; 5 * pitch];
+    data[pitch..2 * pitch].fill(-1.0);
+    data[1 + 18] = -0.0;
+    data[1 + 25] = 0.0;
+    data[pitch + 1 + 18] = 0.0;
+    data[pitch + 1 + 25] = -0.0;
+    data[2 * pitch + 1 + 18] = first_nan;
+    data[2 * pitch + 1 + 20] = second_nan;
+    data[3 * pitch + width] = first_nan;
+    data[4 * pitch + 1] = second_nan;
+    let source = Tensor::from_vec(data, (5, pitch), cpu)?;
+    let view = source.narrow(1, 1, width)?;
+    let strided = view.transpose(0, 1)?.force_contiguous()?.transpose(0, 1)?;
+
+    let minima = view.min_keepdim(1)?;
+    let maxima = view.max(1)?;
+    assert_eq!(minima.dims(), &[5, 1]);
+    let min_bits: Vec<_> = minima
+        .to_vec::<f32>()?
+        .into_iter()
+        .map(f32::to_bits)
+        .collect();
+    let max_bits: Vec<_> = maxima
+        .to_vec::<f32>()?
+        .into_iter()
+        .map(f32::to_bits)
+        .collect();
+    let nan_bits = [
+        first_nan.to_bits(),
+        first_nan.to_bits(),
+        second_nan.to_bits(),
+    ];
+    assert_eq!(min_bits[..2], [(-0.0f32).to_bits(), (-1.0f32).to_bits()]);
+    assert_eq!(max_bits[..2], [1.0f32.to_bits(), 0.0f32.to_bits()]);
+    assert_eq!(min_bits[2..], nan_bits);
+    assert_eq!(max_bits[2..], nan_bits);
+    assert_eq!(
+        min_bits,
+        strided
+            .min(1)?
+            .to_vec::<f32>()?
+            .into_iter()
+            .map(f32::to_bits)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        max_bits,
+        strided
+            .max(1)?
+            .to_vec::<f32>()?
+            .into_iter()
+            .map(f32::to_bits)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(view.argmin(1)?.to_vec::<i64>()?, [18, 0, 18, 131, 0]);
+    assert_eq!(view.argmax(1)?.to_vec::<i64>()?, [0, 18, 18, 131, 0]);
+
+    let sums = Tensor::from_vec(vec![1e20f32, 1.0, -1e20, 1.0], (1, 4), cpu)?;
+    assert_eq!(sums.sum(1)?.to_vec::<f32>()?, [1.0]);
+    Ok(())
+}
+
+#[test]
 fn phase2_reductions_are_layout_aware_and_keep_the_contract_explicit() {
     let tensor =
         Tensor::from_vec(vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0], (2, 3), &Device::Cpu).unwrap();

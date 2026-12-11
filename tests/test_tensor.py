@@ -72,3 +72,12 @@ def test_tensor_index_select_on_gapped_and_transposed_views():
     np.testing.assert_array_equal(
         view.transpose(0, 1).index_select(indexes, 0).numpy(), sliced.T[[2, 0, 2]]
     )
+
+
+def test_tensor_contiguous_axis_reductions():
+    array = np.arange(12, dtype=np.float32).reshape(3, 4)
+    view = Tensor.from_numpy(array).narrow(1, 1, 3)
+    for name in ("sum", "min", "max", "argmin", "argmax", "mean", "var"):
+        options = {"ddof": 1} if name == "var" else {}
+        expected = getattr(np, name)(array[:, 1:], axis=1, keepdims=True, **options)
+        np.testing.assert_array_equal(getattr(view, name)(1, keepdim=True).numpy(), expected)
