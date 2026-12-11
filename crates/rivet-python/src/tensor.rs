@@ -225,6 +225,13 @@ impl PyTensor {
             .map_err(to_py_err)
     }
 
+    /// Select slices along a dimension using a one-dimensional integer tensor.
+    fn index_select(&self, py: Python<'_>, indexes: &Self, dim: usize) -> PyResult<Self> {
+        py.detach(|| self.inner.index_select(&indexes.inner, dim))
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
     fn contiguous(&self, py: Python<'_>) -> PyResult<Self> {
         py.detach(|| self.inner.contiguous())
             .map(Self::from)

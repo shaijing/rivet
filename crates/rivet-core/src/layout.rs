@@ -78,6 +78,25 @@ impl Layout {
         ))
     }
 
+    /// Locate the contiguous suffix at or after `first_axis` in a nonempty,
+    /// size-validated layout. Singleton axes do not constrain its strides.
+    pub(crate) fn contiguous_suffix(&self, first_axis: usize) -> (usize, usize) {
+        let mut split = self.dims().len();
+        let mut len = 1;
+        for (&dim, &stride) in self.dims()[first_axis..]
+            .iter()
+            .zip(&self.stride[first_axis..])
+            .rev()
+        {
+            if dim > 1 && stride != len {
+                break;
+            }
+            len *= dim;
+            split -= 1;
+        }
+        (split, len)
+    }
+
     /// Returns the inclusive range of storage elements touched by this view.
     ///
     /// Layout strides are non-negative, so the first element is always at

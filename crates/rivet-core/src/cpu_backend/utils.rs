@@ -1,7 +1,7 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use crate::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 use crate::storage::validate_layout_for_storage;
-use crate::{DType, Error, Layout, Result, Shape};
+use crate::{DType, Error, Layout, Result, Shape, StridedIndex};
 
 fn aligned_try_iter<T, I>(iter: I) -> Result<AlignedBuffer<T>>
 where
@@ -38,6 +38,12 @@ impl<'a, T: Copy> ValidatedValues<'a, T> {
     #[inline]
     pub(crate) fn as_slice(&self) -> &[T] {
         self.values
+    }
+
+    #[inline]
+    pub(crate) fn block(&self, start: usize, len: usize) -> Result<&[T]> {
+        let end = start.checked_add(len).ok_or(Error::StorageOutOfBounds)?;
+        checked_slice(self.values, start, end)
     }
 
     #[inline]
@@ -915,6 +921,23 @@ pub(crate) fn copy_logical<T: Copy>(values: &[T], layout: &Layout) -> Result<Ali
     let values = ValidatedValues::new(values, layout)?;
     if let Some((start, end)) = layout.contiguous_offsets() {
         return checked_slice(values.as_slice(), start, end).and_then(AlignedBuffer::from_slice);
+    }
+
+    let output_len = layout.elem_count();
+    if output_len != 0 {
+        let (split, block_len) = layout.contiguous_suffix(0);
+        if block_len > 1 {
+            let blocks = StridedIndex::new(
+                &layout.dims()[..split],
+                &layout.stride()[..split],
+                layout.start_offset(),
+            );
+            let mut output = AlignedBufferBuilder::new(output_len)?;
+            for start in blocks {
+                output.extend_from_slice(values.block(start, block_len)?)?;
+            }
+            return output.finish();
+        }
     }
 
     aligned_try_iter(layout.strided_index().map(|index| Ok(values.read(index))))

@@ -60,3 +60,15 @@ def test_tensor_cumsum_on_offset_transposed_view():
         np.testing.assert_array_equal(
             result.numpy(), np.cumsum(array[1:].T, axis=dim, dtype=array.dtype)
         )
+
+
+def test_tensor_index_select_on_gapped_and_transposed_views():
+    array = np.arange(24, dtype=np.int32).reshape(4, 6)
+    view = Tensor.from_numpy(array).narrow(1, 1, 3)
+    indexes = Tensor([[99, 2], [99, 0], [99, 2]], dtype="int32").transpose(0, 1)[1]
+    sliced = array[:, 1:4]
+    np.testing.assert_array_equal(view.contiguous().numpy(), sliced)
+    np.testing.assert_array_equal(view.index_select(indexes, 0).numpy(), sliced[[2, 0, 2]])
+    np.testing.assert_array_equal(
+        view.transpose(0, 1).index_select(indexes, 0).numpy(), sliced.T[[2, 0, 2]]
+    )

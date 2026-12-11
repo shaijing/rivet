@@ -1247,6 +1247,47 @@ fn phase3_unfold_flip_and_padding_preserve_index_contracts() {
 }
 
 #[test]
+fn contiguous_blocks_handle_offset_gaps_and_strided_indices() -> rivet_core::Result<()> {
+    let cpu = &Device::Cpu;
+    let tensor = Tensor::from_vec((0..24i32).collect(), (2, 3, 4), cpu)?;
+    let view = tensor.narrow(2, 1, 2)?;
+    let copied = view.contiguous()?;
+    assert!(copied.is_contiguous());
+    assert_eq!(
+        copied.to_vec::<i32>()?,
+        [1, 2, 5, 6, 9, 10, 13, 14, 17, 18, 21, 22]
+    );
+
+    let indexes = Tensor::from_vec(vec![99i32, 2, 99, 0, 99, 2], (3, 2), cpu)?
+        .transpose(0, 1)?
+        .get(1)?;
+    let selected = view.index_select(&indexes, 1)?;
+    assert!(selected.is_contiguous());
+    assert_eq!(
+        selected.to_vec::<i32>()?,
+        [9, 10, 1, 2, 9, 10, 21, 22, 13, 14, 21, 22]
+    );
+
+    let broadcast = view.narrow(0, 0, 1)?.broadcast_as((2, 3, 2))?;
+    assert_eq!(
+        broadcast.contiguous()?.to_vec::<i32>()?,
+        [1, 2, 5, 6, 9, 10, 1, 2, 5, 6, 9, 10]
+    );
+
+    let empty_rows = Tensor::zeros((0, 2), DType::I32, cpu)?;
+    assert!(matches!(
+        empty_rows.index_select(&indexes, 0),
+        Err(Error::InvalidIndex {
+            op: "index_select",
+            index: 2,
+            size: 0
+        })
+    ));
+    assert_eq!(empty_rows.index_select(&indexes, 1)?.dims(), &[0, 3]);
+    Ok(())
+}
+
+#[test]
 fn phase3_gather_index_select_and_embedding_are_layout_aware() {
     let values = Tensor::from_vec((0i32..6).collect(), (2, 3), &Device::Cpu).unwrap();
     let indexes = Tensor::from_vec(vec![2i64, 0, 1, 2], (2, 2), &Device::Cpu).unwrap();

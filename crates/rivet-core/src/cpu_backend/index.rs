@@ -1,8 +1,8 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
-use super::storage::{aligned, CpuStorage};
-use super::utils::{copy_logical, BinaryElement, ValidatedValues};
+use super::storage::{CpuStorage, aligned};
+use super::utils::{BinaryElement, ValidatedValues, copy_logical};
 use crate::ops::BinaryOp;
-use crate::{Error, Layout, Result, Shape};
+use crate::{Error, Layout, Result, Shape, StridedIndex};
 
 fn aligned_from_iter<T, I>(iter: I) -> Result<AlignedBuffer<T>>
 where
@@ -200,13 +200,41 @@ pub fn index_select_map<T: Copy, I: IndexElement>(
     let values = ValidatedValues::new(values, values_layout)?;
     let indexes = ValidatedValues::new(indexes, indexes_layout)?;
     let output_len = Shape::from(output_dims.clone()).checked_elem_count()?;
+    let axis_size = values_layout.dims()[dim];
+    if output_len != 0 && axis_size != 0 {
+        let (split, block_len) = values_layout.contiguous_suffix(dim + 1);
+        if split == dim + 1 {
+            let mut output = AlignedBufferBuilder::new(output_len)?;
+            let outer_offsets = StridedIndex::new(
+                &values_layout.dims()[..dim],
+                &values_layout.stride()[..dim],
+                values_layout.start_offset(),
+            );
+            let axis_stride = values_layout.stride()[dim];
+            for outer in outer_offsets {
+                for position in 0..indexes_layout.dims()[0] {
+                    let index = read_index(
+                        &indexes,
+                        indexes_layout,
+                        &[position],
+                        axis_size,
+                        "index_select",
+                    )?;
+                    output
+                        .extend_from_slice(values.block(outer + index * axis_stride, block_len)?)?;
+                }
+            }
+            return output.finish();
+        }
+    }
+
     aligned_from_iter((0..output_len).map(|linear| {
         let coordinates = coordinates(&output_dims, linear);
         let index = read_index(
             &indexes,
             indexes_layout,
             &[coordinates[dim]],
-            values_layout.dims()[dim],
+            axis_size,
             "index_select",
         )?;
         let mut source_coordinates = coordinates;
