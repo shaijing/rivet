@@ -19,6 +19,7 @@ pub use check::{
 mod inspection;
 mod ir;
 pub use inspection::{Graph, GraphNode, graph};
+pub use ir::linear::{LinearMap, VerifiedLinearProgram, transpose};
 pub use ir::{
     CompiledProgram, Expr, Instruction, Jit, Primitive, Program, StaticJit, TensorSpec, eval_shape,
     jit, jit_with_static, make_ir, tracing_ir, try_make_ir,
@@ -100,6 +101,9 @@ pub enum AutogradErrorKind {
     /// A previous panic poisoned a leaf's gradient lock.
     LockPoisoned,
     Anomaly,
+    InvalidProgram,
+    ResidualMismatch,
+    Consumed,
 }
 
 impl AutogradErrorKind {
@@ -113,6 +117,9 @@ impl AutogradErrorKind {
             Self::HigherOrderUnsupported => "HigherOrderUnsupported",
             Self::LockPoisoned => "LockPoisoned",
             Self::Anomaly => "Anomaly",
+            Self::InvalidProgram => "InvalidProgram",
+            Self::ResidualMismatch => "ResidualMismatch",
+            Self::Consumed => "Consumed",
         }
     }
 }

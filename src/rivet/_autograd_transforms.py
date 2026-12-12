@@ -4,6 +4,7 @@ from inspect import Parameter, signature
 
 from ._rivet import (
     Linearization,
+    LinearMap,
     SymbolicLinearization,
     Tangent,
     Tensor,
@@ -361,4 +362,8 @@ def linear_transpose(f, *primals):
     The result accepts a single output cotangent tree and returns a tuple
     with one cotangent tree for each positional input.
     """
+    if isinstance(f, LinearMap):
+        if primals:
+            raise TypeError("a verified map already has a bound environment")
+        return f.transpose()
     return linearize(f, *primals)[1].transpose

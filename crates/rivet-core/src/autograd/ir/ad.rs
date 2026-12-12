@@ -348,8 +348,8 @@ fn reverse(
     let mut depends = vec![false; values.len()];
     let mut requested = vec![false; values.len()];
     for target in targets {
-        requested[target.id] = true;
-        depends[target.id] = true;
+        requested[target.id()] = true;
+        depends[target.id()] = true;
     }
     for (i, step) in steps.iter().enumerate() {
         if !matches!(step.op, Primitive::StopGradient | Primitive::Powf(0.))
@@ -382,7 +382,7 @@ fn reverse(
     }
     targets
         .iter()
-        .map(|x| finish(cotangents[x.id].clone(), x))
+        .map(|x| finish(cotangents[x.id()].clone(), x))
         .collect()
 }
 
@@ -415,10 +415,10 @@ impl Expr {
             .map(|(id, spec)| Self {
                 trace: self.trace.clone(),
                 inputs: self.inputs.clone(),
-                id,
+                id: super::ValueId(self.id.0, id),
                 spec: spec.clone(),
             })
             .collect::<Vec<_>>();
-        reverse(&steps, &values, &[self.id], &[self.scalar(1.)?], targets)
+        reverse(&steps, &values, &[self.id()], &[self.scalar(1.)?], targets)
     }
 }

@@ -1,6 +1,7 @@
 //! PyTree adapters for the Rust abstract interpreter.
 mod expr;
 mod jit;
+pub(crate) mod linear;
 mod mapping;
 use super::tree::Tree;
 use crate::tensor::PyTensor;
@@ -21,6 +22,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
     jit::register(m)?;
     mapping::register(m)?;
+    linear::register(m)?;
     m.add_function(wrap_pyfunction!(_tracing_ir, m)?)?;
     m.add_function(wrap_pyfunction!(_expr_value_and_grad, m)?)?;
     m.add_class::<PyProgram>()?;

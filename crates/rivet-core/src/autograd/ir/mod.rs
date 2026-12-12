@@ -1,5 +1,7 @@
 //! Functional single-assignment programs over typed array primitives.
 mod ad;
+pub(super) mod linear;
+use linear::{ArenaId, ValueId};
 mod cache;
 mod codegen;
 mod compiled;
@@ -91,7 +93,7 @@ pub struct Program {
 #[derive(Clone, Debug)]
 pub struct Expr {
     trace: Weak<Mutex<Option<Vec<Instruction>>>>,
-    id: usize,
+    id: ValueId,
     inputs: Arc<[TensorSpec]>,
     spec: TensorSpec,
 }
@@ -112,14 +114,17 @@ impl Expr {
         &self.spec
     }
     pub fn id(&self) -> usize {
-        self.id
+        self.id.1
     }
     pub fn bind(&self, op: Primitive, args: &[&Self]) -> Result<Self> {
         let owner = self
             .trace
             .upgrade()
             .ok_or_else(|| invalid("expression escaped its trace"))?;
-        if args.iter().any(|x| !x.trace.ptr_eq(&self.trace)) {
+        if args
+            .iter()
+            .any(|x| x.id.0 != self.id.0 || !x.trace.ptr_eq(&self.trace))
+        {
             return Err(invalid("expression belongs to a different trace"));
         }
         let spec = op.infer(&args.iter().map(|x| x.spec()).collect::<Vec<_>>())?;
@@ -130,12 +135,12 @@ impl Expr {
         let id = self.inputs.len() + steps.len();
         steps.push(Instruction {
             op,
-            args: args.iter().map(|x| x.id).collect(),
+            args: args.iter().map(|x| x.id()).collect(),
             spec: spec.clone(),
         });
         Ok(Self {
             trace: self.trace.clone(),
-            id,
+            id: ValueId(self.id.0, id),
             inputs: self.inputs.clone(),
             spec,
         })
@@ -214,6 +219,7 @@ where
             .into());
         }
     }
+    let arena = ArenaId::fresh();
     let signature: Arc<[TensorSpec]> = inputs.into();
     let owner = Arc::new(Mutex::new(Some(Vec::new())));
     let trace = Arc::downgrade(&owner);
@@ -222,7 +228,7 @@ where
         .enumerate()
         .map(|(id, spec)| Expr {
             trace: trace.clone(),
-            id,
+            id: ValueId(arena, id),
             inputs: signature.clone(),
             spec: spec.clone(),
         })
@@ -239,11 +245,9 @@ where
         .map_err(|_| invalid("trace lock poisoned"))?
         .take()
         .expect("owner closes once");
-    Ok(Program::new(
-        inputs.to_vec(),
-        steps,
-        ys.iter().map(|y| y.id).collect(),
-    ))
+    let program = Program::new(inputs.to_vec(), steps, ys.iter().map(Expr::id).collect());
+    program.validate()?;
+    Ok(program)
 }
 
 pub fn make_ir(

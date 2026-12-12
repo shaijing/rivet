@@ -48,3 +48,33 @@ fn transpose(p: &VerifiedLinearProgram) -> Result<VerifiedLinearProgram, Error>;
 | gather，索引固定 | scatter-add，重复索引累加 |
 
 可在构造时记录原形状和规范化轴，避免反向猜测。双转置要求数值等价，允许 SSA 编号和加法顺序变化。验收覆盖空维、重复输出、共享中间值和非方形映射，并对照[内积恒等式](design.md)。
+
+## 受检映射的调用
+
+`Program.validate()` 校验一般程序的拓扑、规格和使用次数。`verify_linear()` 再逐个操作区分系数与方向。检查成功后得到已绑定的 LinearMap。Rust 的 `transpose` 只接受 `&VerifiedLinearProgram`，可由 `map.program()` 借用。验证器和可变草稿不对外开放。程序的 `residual_specs` 给出槽位规格，`residual_uses` 以零为起点列出每个槽的使用位置。`bind` 在规格相符时产生独立句柄。
+
+```python
+from rivet import Tensor
+from rivet.autograd import make_ir, linear_transpose
+
+d = Tensor([1., 2.], dtype="float64")
+mapping = make_ir(lambda v: (2 * v).sum(), d).verify_linear()
+assert mapping.apply(d).item() == 6
+(cx,) = linear_transpose(mapping).apply(Tensor(3., dtype="float64"))
+assert cx.numpy().tolist() == [6., 6.]
+```
+
+```rust
+use rivet_core::{Device, Result, Tensor, autograd::{make_ir, TensorSpec, transpose}};
+fn main() -> Result<()> {
+    let x = Tensor::from_slice(&[1f64, 2.], 2, &Device::Cpu)?;
+    let p = make_ir(|xs| Ok(vec![xs[0].sum_all()?]), &[TensorSpec::of(&x)])?;
+    let map = p.verify_linear()?;
+    let adjoint = transpose(map.program())?.bind(map.residuals())?;
+    let g = adjoint.apply_once(&[Tensor::full(3f64, (), &Device::Cpu)?])?;
+    assert_eq!(g[0].to_vec::<f64>()?, [3., 3.]);
+    Ok(())
+}
+```
+
+对一般非线性计算，应在求值点做直接线性化。当前受限语言支持方向相加、系数缩放、取负、广播、求和、重排和轴置换。对未纳入的指令明确拒绝认证。

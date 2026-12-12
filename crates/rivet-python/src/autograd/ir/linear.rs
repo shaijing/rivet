@@ -1,0 +1,155 @@
+//! Opaque checked maps, with one shared consumption state per Python object.
+use super::{PyProgram, PyTensor, PyTensorSpec, Tree, failure};
+use pyo3::{
+    class::{PyTraverseError, PyVisit},
+    exceptions::PyTypeError,
+    prelude::*,
+    types::PyTuple,
+};
+use rivet_core::{
+    DType, Tensor,
+    autograd::{AutogradError, AutogradErrorKind, LinearMap},
+};
+use std::sync::Mutex;
+
+pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyLinearMap>()
+}
+
+#[pyclass(name = "LinearMap", module = "rivet.autograd", frozen)]
+pub(in crate::autograd) struct PyLinearMap {
+    handle: Mutex<Option<LinearMap>>,
+    inputs: Tree,
+    outputs: Tree,
+    positional: bool,
+}
+impl PyLinearMap {
+    pub(in crate::autograd) fn new(map: LinearMap, inputs: Tree, outputs: Tree) -> Self {
+        Self {
+            handle: Mutex::new(Some(map)),
+            inputs,
+            outputs,
+            positional: true,
+        }
+    }
+    fn get(&self, consume: bool) -> PyResult<LinearMap> {
+        let value = {
+            let mut slot = self.handle.lock().unwrap_or_else(|e| e.into_inner());
+            if consume { slot.take() } else { slot.clone() }
+        };
+        value.ok_or_else(|| {
+            crate::autograd::to_py_err(AutogradError {
+                kind: AutogradErrorKind::Consumed,
+                op: "linear_apply",
+                dtype: DType::F64,
+                reason: "linear mapping has already been consumed".into(),
+            })
+        })
+    }
+    fn run(&self, py: Python<'_>, args: &Bound<'_, PyTuple>, once: bool) -> PyResult<Py<PyAny>> {
+        let map = self.get(once)?;
+        let mut leaves = Vec::new();
+        if self.positional {
+            self.inputs.seeds(args.as_any(), &mut leaves)?;
+        } else {
+            if args.len() != 1 {
+                return Err(PyTypeError::new_err("expected one output cotangent tree"));
+            }
+            self.inputs.seeds(&args.get_item(0)?, &mut leaves)?;
+        }
+        let values = py
+            .detach(move || map.apply_once(&leaves))
+            .map_err(failure)?;
+        self.outputs.derivatives(py, values)
+    }
+}
+
+#[pymethods]
+impl PyLinearMap {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.inputs.traverse(&visit)?;
+        self.outputs.traverse(&visit)
+    }
+    #[getter]
+    fn residual_uses(&self) -> PyResult<Vec<Vec<usize>>> {
+        Ok(self.get(false)?.program().residual_uses())
+    }
+    #[getter]
+    fn instructions(&self) -> PyResult<Vec<&'static str>> {
+        Ok(self.get(false)?.program().instructions())
+    }
+    #[getter]
+    fn residual_specs(&self) -> PyResult<Vec<PyTensorSpec>> {
+        Ok(self
+            .get(false)?
+            .program()
+            .residual_specs()
+            .iter()
+            .cloned()
+            .map(|inner| PyTensorSpec { inner })
+            .collect())
+    }
+    #[getter]
+    fn residuals(&self) -> PyResult<Vec<PyTensor>> {
+        Ok(self
+            .get(false)?
+            .residuals()
+            .iter()
+            .cloned()
+            .map(PyTensor::from)
+            .collect())
+    }
+    fn bind(&self, py: Python<'_>, residuals: Vec<Py<PyTensor>>) -> PyResult<Self> {
+        let values = residuals
+            .iter()
+            .map(|t| t.get().inner.clone())
+            .collect::<Vec<Tensor>>();
+        let map = self.get(false)?.program().bind(&values).map_err(failure)?;
+        Ok(Self {
+            positional: self.positional,
+            ..Self::new(
+                map,
+                self.inputs.copy(py, false),
+                self.outputs.copy(py, false),
+            )
+        })
+    }
+    #[pyo3(signature=(*args))]
+    fn apply(&self, py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        self.run(py, args, false)
+    }
+    #[pyo3(signature=(*args))]
+    fn __call__(&self, py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        self.run(py, args, false)
+    }
+    #[pyo3(signature=(*args))]
+    fn apply_once(&self, py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        self.run(py, args, true)
+    }
+    fn transpose(&self, py: Python<'_>) -> PyResult<Self> {
+        let map = self.get(false)?.transpose().map_err(failure)?;
+        Ok(Self {
+            positional: !self.positional,
+            ..Self::new(
+                map,
+                self.outputs.copy(py, false),
+                self.inputs.copy(py, false),
+            )
+        })
+    }
+}
+
+#[pymethods]
+impl PyProgram {
+    fn validate(&self) -> PyResult<()> {
+        self.inner.validate().map_err(failure)
+    }
+    fn verify_linear(&self, py: Python<'_>) -> PyResult<PyLinearMap> {
+        let map = py.detach(|| self.inner.verify_linear()).map_err(failure)?;
+        Ok(PyLinearMap::new(
+            map,
+            self.input.copy(py, false),
+            self.output.copy(py, false),
+        ))
+    }
+}
