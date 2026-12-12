@@ -23,10 +23,13 @@ impl Tensor {
 
     /// Reverses values along the selected dimensions into a fresh contiguous tensor.
     pub fn flip(&self, dims: &[usize]) -> Result<Self> {
-        check_untracked!("flip", self);
         let storage = self.storage();
         let storage = Storage::flip(storage, self.layout(), dims)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output =
+            output.record_shape(self, || crate::autograd::ShapeRule::Flip(dims.to_vec()))?;
+        Ok(output)
     }
 
     fn validate_index_select(&self, indexes: &Self, dim: usize) -> Result<()> {
@@ -111,7 +114,7 @@ impl Tensor {
     }
 
     pub fn embedding(&self, indexes: &Self) -> Result<Self> {
-        check_untracked!("embedding", self, indexes);
+        check_untracked!("embedding", indexes);
         if self.rank() != 2 || indexes.rank() != 1 {
             return Err(Error::ShapeMismatchBinary {
                 lhs: self.dims().to_vec(),

@@ -41,7 +41,6 @@ impl Tensor {
     /// Contract ordered pairs of equally sized axes. The left free axes precede
     /// the right free axes, in their respective original orders.
     pub fn tensordot(&self, rhs: &Self, left: &[isize], right: &[isize]) -> Result<Self> {
-        check_untracked!("tensordot", self, rhs);
         check_float(self, "tensordot")?;
         check_peer(self, rhs)?;
         if left.len() != right.len() {
@@ -72,7 +71,6 @@ impl Tensor {
 
     /// Contract the final `count` axes of self with the first `count` axes of rhs.
     pub fn tensordot_axes(&self, rhs: &Self, count: usize) -> Result<Self> {
-        check_untracked!("tensordot_axes", self, rhs);
         if count > self.rank().min(rhs.rank()) {
             return Err(invalid("tensordot", "axis count exceeds operand rank"));
         }
@@ -86,7 +84,6 @@ impl Tensor {
     /// Einstein summation with ASCII labels, optional ellipses and explicit
     /// or implicit output. Repeated labels on one operand select its diagonal.
     pub fn einsum(equation: &str, operands: &[&Self]) -> Result<Self> {
-        check_untracked!("einsum", operands);
         let first = *operands.first().ok_or(Error::EmptyTensorList)?;
         check_float(first, "einsum")?;
         let (terms, output) = parse(equation, operands)?;
@@ -311,10 +308,18 @@ impl Term {
             b[rank + i] = size;
         }
         if out.contains(&0) || a[row_end..].contains(&0) {
-            return Ok(Self {
-                tensor: Tensor::zeros(out, left.dtype(), left.device())?,
-                labels,
-            });
+            let tensor = Tensor::zeros(out, left.dtype(), left.device())?;
+            // An empty contracted axis can still yield a nonempty output.
+            // Preserve both edges without creating enormous broadcast views.
+            #[cfg(feature = "autograd")]
+            let tensor = tensor.record([&left, &right], || {
+                use crate::autograd::{ShapeRule, VjpRule};
+                Ok(VjpRule::Shape(ShapeRule::EmptyProduct(Box::new([
+                    left.shape().clone(),
+                    right.shape().clone(),
+                ]))))
+            })?;
+            return Ok(Self { tensor, labels });
         }
         let m = checked_element_count(&a[rank..row_end])?;
         let k = checked_element_count(&a[row_end..])?;

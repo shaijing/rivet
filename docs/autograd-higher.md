@@ -63,7 +63,7 @@ fn main() -> Result<()> {
 | 路径 | 支持程度 |
 | --- | --- |
 | 浮点四则、平方、点积、矩阵乘法、广播、求和、均值、重排与复制 | 支持两层函数变换，包括多参数位置和闭包捕获 |
-| exp、log、softmax | 使用带外层历史的输入或输出计算二阶导数 |
+| exp、log、softmax、[初等函数和激活](autograd-math.md) | 使用带外层历史的输入或输出计算二阶导数 |
 | ReLU、where_cond | 选择条件固定，ReLU 在零点的一阶导数按 0 处理。边界处的结果遵循实现约定 |
 | 索引、归一化、卷积、池化和傅里叶变换 | 当前只提供一阶规则。在内层反向路径上遇到这些规则时报告 HigherOrderUnsupported |
 | 三层变换、递归 backward、跨层复用逸出临时输入 | 报告 HigherOrderUnsupported。跨调用复用数值时可显式 detach |

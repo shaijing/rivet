@@ -56,15 +56,27 @@ impl BackendDevice for CpuDevice {
     fn supports(&self, op: BackendOp, dtype: DType) -> bool {
         use BackendOp::*;
         match op {
-            Narrow | Get | GetOnDim | Slice | Unfold | Flip => true,
+            Abs
+            | Affine
+            | Cat
+            | Stack
+            | PowiScalar
+            | Chunk
+            | Repeat
+            | RepeatInterleaveCounts
+            | Narrow
+            | Get
+            | GetOnDim
+            | Slice
+            | Unfold
+            | Flip => true,
             Diagonal | Diag | Trace | Tril | Triu | TrilMask | TriuMask | Cross | MaxPool2d
             | AdaptiveMaxPool2d | Interpolate1d | Interpolate2d | UpsampleNearest1d
             | UpsampleNearest2d | Fold | Fold2d | ToMask | CopyManyTo => true,
-            VectorNorm | Normalize | CosineSimilarity | Cov | Tensordot | Einsum | LayerNorm
-            | RmsNorm | AvgPool2d | AdaptiveAvgPool2d | UpsampleBilinear2d | GridSample2d
-            | Conv1d | Conv2d | ConvTranspose1d | ConvTranspose2d | Quantize | QuantizeDynamic => {
-                dtype.is_float()
-            }
+            VectorNorm | Normalize | CosineSimilarity | Cov | Tensordot | TensordotAxes
+            | Einsum | LayerNorm | RmsNorm | AvgPool2d | AdaptiveAvgPool2d | UpsampleBilinear2d
+            | GridSample2d | Conv1d | Conv2d | ConvTranspose1d | ConvTranspose2d | Quantize
+            | QuantizeDynamic => dtype.is_float(),
             Fft | FftComplex | Ifft | Rfft | Irfft | Stft => {
                 matches!(dtype, DType::F32 | DType::F64)
             }
@@ -84,8 +96,9 @@ impl BackendDevice for CpuDevice {
             | Linspace | Meshgrid | CartesianGrid | RandPerm | PadSequence | MaskedSum
             | MaskedMean | Histogram | UniqueWithCounts | Categorical | Multinomial | Relu
             | Remainder | Fmod | FloorDivide | Powi => true,
-            BroadcastMatmul | Matmul | LogSumExp | Exp | Log | Log1p | Expm1 | Sqrt | Recip
-            | Rsqrt | Norm | Dot | Mv | Pow | Powf | Elu => dtype.is_float(),
+            BroadcastPow | LogSumExpDims | LogSumExpKeepdim | BroadcastMatmul | Matmul
+            | LogSumExp | Exp | Log | Log1p | Expm1 | Sqrt | Recip | Rsqrt | Norm | Dot | Mv
+            | Pow | Powf | Elu => dtype.is_float(),
             NormL1 | Outer => matches!(dtype, DType::F32 | DType::F64),
             LogicalNot | LogicalAnd | LogicalOr | LogicalXor | Any | All => dtype == DType::U8,
             OneHot | OneHotFill => dtype.is_int(),

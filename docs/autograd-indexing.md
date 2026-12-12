@@ -42,4 +42,4 @@ fn main() -> Result<()> {
 }
 ```
 
-基础切片与数组高级索引有单独的入口。使用 Tensor 作为 `x[ids]` 的键时，高级索引仍会拒绝追踪。对单轴整数选择，请使用 `index_select` 或 `gather`。独立的 `flip`、`diag`、`trace` 以及 `fold` 的前向求导尚未接入。
+基础切片与数组高级索引有单独的入口。使用 Tensor 作为 `x[ids]` 的键时，高级索引仍会拒绝追踪。对单轴整数选择，请使用 `index_select` 或 `gather`。另支持 [flip、diag、trace、take 和 embedding](autograd-math.md)。独立的 fold 仍未接入。

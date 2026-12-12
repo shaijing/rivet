@@ -41,6 +41,19 @@ both primitive adaptive_avg_pool2d adaptive_max_pool2d avg_pool2d max_pool2d con
 both composite conv1d conv_transpose1d
 both primitive fft fft_complex ifft irfft rfft stft
 
+# Elementary math, activations and data composition.
+both primitive abs affine elu powf pow powi log1p expm1
+both primitive sqrt recip rsqrt sigmoid sin cos tan asin
+both primitive acos atan sinh cosh tanh asinh acosh atanh
+both primitive erf deg2rad rad2deg silu gelu gelu_erf leaky_relu softplus
+both primitive log_softmax masked_softmax cumsum flip cat stack diag tril
+both primitive triu
+rust composite tensordot_axes
+both composite einsum tensordot
+both composite broadcast_pow powi_scalar log_sum_exp chunk split split_with_sizes repeat repeat_dim repeat_interleave iter_dim roll roll_dims embedding take mask_fill trace
+rust composite repeat_interleave_counts log_sum_exp_dims log_sum_exp_keepdim
+python composite __abs__ __pow__
+
 # Discrete outputs and metadata.
 both discrete device dtype shape logical_bytes storage_bytes same_storage is_contiguous is_uniquely_owned
 both discrete normalize_axis normalize_axes normalize_insert_axis synchronize
@@ -66,29 +79,28 @@ rust stop cpu_view for_each read_scalar_at storage_base_ptr weak_storage with_cp
 rust stop to_bool to_scalar to_vec to_vec0 to_vec1 to_vec2 to_vec3
 
 # Tracked inputs must be rejected until the operation has an audited rule.
-both unsupported abs acos acosh affine asin asinh atan atan2 atan2_scalar atanh
-both unsupported broadcast_maximum broadcast_minimum broadcast_pow ceil clamp clamp_max clamp_min
-both unsupported cos cosh deg2rad elu erf expm1 floor floor_divide floor_divide_scalar fmod fmod_scalar
-both unsupported gelu gelu_erf hypot hypot_scalar leaky_relu log1p log_softmax masked_softmax
-both unsupported maximum maximum_scalar minimum minimum_scalar nan_to_num pow powf powi powi_scalar
-both unsupported rad2deg recip remainder remainder_scalar round round_to rsqrt sigmoid sign silu
-both unsupported sin sinh softplus sqrt tan tanh trunc
-both unsupported chunk flip iter_dim repeat repeat_dim repeat_interleave roll roll_dims split split_with_sizes
-both unsupported gather_nd embedding index_add mask_fill mask_select scatter scatter_add scatter_nd
-both unsupported select_assign slice_assign slice_fill slice_scatter take
-rust unsupported advanced_index repeat_interleave_counts slice_scatter0 to_dtype
-both unsupported cartesian_grid cat meshgrid pad pad_constant pad_sequence pad_with_same pad_with_zeros stack stack_padded
-both unsupported bincount cummax cummin cumprod cumsum histogram log_sum_exp masked_mean masked_sum
+both unsupported atan2 atan2_scalar
+both unsupported broadcast_maximum broadcast_minimum ceil clamp clamp_max clamp_min
+both unsupported floor floor_divide floor_divide_scalar fmod fmod_scalar
+both unsupported hypot hypot_scalar
+both unsupported maximum maximum_scalar minimum minimum_scalar nan_to_num
+both unsupported remainder remainder_scalar round round_to sign
+both unsupported trunc
+both unsupported gather_nd index_add mask_select scatter scatter_add scatter_nd
+both unsupported select_assign slice_assign slice_fill slice_scatter
+rust unsupported advanced_index slice_scatter0 to_dtype
+both unsupported cartesian_grid meshgrid pad pad_constant pad_sequence pad_with_same pad_with_zeros stack_padded
+both unsupported bincount cummax cummin cumprod histogram masked_mean masked_sum
 both unsupported max max_with_indices median median_with_indices min min_with_indices nan_max nan_mean nan_min nan_sum
 both unsupported percentile prod quantile sort sort_with_indices std std_mean topk topk_with_indices unique_with_counts var var_mean
-rust unsupported log_sum_exp_dims log_sum_exp_keepdim max_all max_dims max_keepdim min_all min_dims min_keepdim
+rust unsupported max_all max_dims max_keepdim min_all min_dims min_keepdim
 rust unsupported prod_all prod_dims prod_keepdim std_dims std_keepdim std_mean_dims std_with_correction
 rust unsupported var_dims var_keepdim var_mean_dims var_with_correction
 both unsupported dequantize quantize quantize_dynamic
-both unsupported cosine_similarity cov cross diag einsum norm norm_l1 normalize outer tensordot trace tril triu vector_norm
+both unsupported cosine_similarity cov cross norm norm_l1 normalize outer vector_norm
 rust unsupported addbmm addmm addmv addr baddbmm batch_addmv batch_mv batch_triangular_solve batch_triangular_solve_vector
 rust unsupported gram gram_update matrix_copy symmetric_matmul symmetric_matmul_with_side symmetric_mv
-rust unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update tensordot_axes
+rust unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
 rust unsupported triangular_matmul triangular_matmul_with_options triangular_mv triangular_solve triangular_solve_with_options
 both unsupported fold fold2d grid_sample_2d interpolate1d interpolate2d upsample_bilinear2d upsample_nearest1d upsample_nearest2d
 
@@ -102,7 +114,7 @@ python composite __add__ __matmul__ __mul__ __neg__ __radd__ __rmul__ __rsub__ _
 python discrete __and__ __dlpack_device__ __eq__ __ge__ __gt__ __invert__ __le__ __len__ __lshift__ __lt__ __ne__
 python discrete __or__ __rand__ __rlshift__ __ror__ __rrshift__ __rshift__ __rxor__ __xor__ ndim size strides supports
 python stop __array__ __bool__ __dlpack__ __new__ from_numpy item numpy
-python unsupported __abs__ __floordiv__ __mod__ __pow__ __rfloordiv__ __rmatmul__ __rmod__ __round__ __rpow__ astype
+python unsupported __floordiv__ __mod__ __rfloordiv__ __rmatmul__ __rmod__ __round__ __rpow__ astype
 python discrete __repr__
 python composite __getitem__
 

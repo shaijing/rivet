@@ -27,6 +27,18 @@ macro_rules! backend_ops {
 }
 
 backend_ops! {
+    Abs => "abs",
+    Affine => "affine",
+    Cat => "cat",
+    Stack => "stack",
+    TensordotAxes => "tensordot_axes",
+    BroadcastPow => "broadcast_pow",
+    PowiScalar => "powi_scalar",
+    Chunk => "chunk",
+    Repeat => "repeat",
+    RepeatInterleaveCounts => "repeat_interleave_counts",
+    LogSumExpDims => "log_sum_exp_dims",
+    LogSumExpKeepdim => "log_sum_exp_keepdim",
     Narrow => "narrow",
     Get => "get",
     GetOnDim => "get_on_dim",

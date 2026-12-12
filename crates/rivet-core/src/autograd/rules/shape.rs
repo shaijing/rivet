@@ -9,6 +9,13 @@ pub(crate) enum ShapeRule {
     Transpose(usize, usize),
     Permute(Vec<usize>),
     Copy(Device),
+    Cumsum(usize),
+    Flip(Vec<usize>),
+    Stack(usize),
+    EmptyProduct(Box<[Shape; 2]>),
+    Cat(usize, Box<[(usize, usize)]>),
+    Diag(isize),
+    Triangle(isize, bool),
     // Isolate reduction metadata so it does not enlarge every graph node.
     Reduce(Box<Reduction>),
 }
@@ -22,11 +29,24 @@ pub(crate) struct Reduction {
 }
 
 impl ShapeRule {
-    pub(crate) fn apply(&self, _position: usize, grad: &Tensor) -> Result<Tensor> {
+    pub(crate) fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
         match self {
             Self::Reshape(input) => grad.reshape(input),
             Self::Transpose(a, b) => grad.transpose(*a, *b),
             Self::Permute(inverse) => grad.permute(inverse),
+            Self::Cumsum(dim) => grad.flip(&[*dim])?.cumsum(*dim)?.flip(&[*dim]),
+            Self::Flip(dims) => grad.flip(dims),
+            Self::EmptyProduct(inputs) => {
+                Tensor::zeros(&inputs[position], grad.dtype(), grad.device())
+            }
+            Self::Stack(dim) => grad.get_on_dim(*dim, position),
+            Self::Cat(dim, ranges) => {
+                let (start, len) = ranges[position];
+                grad.narrow(*dim, start, len)
+            }
+            Self::Diag(offset) => grad.diagonal(*offset, 0, 1),
+            Self::Triangle(offset, true) => grad.triu(*offset),
+            Self::Triangle(offset, false) => grad.tril(*offset),
             Self::Copy(source) => grad.to_device(source),
             Self::Reduce(reduction) => {
                 // Scale the compact seed before broadcasting instead of

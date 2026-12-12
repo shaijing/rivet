@@ -9,6 +9,19 @@ pub(crate) enum ActivationRule {
     Exp(Arc<SavedTensor>),
     Log(Arc<SavedTensor>),
     Relu(Arc<SavedTensor>),
+    LogSumExp {
+        input: Arc<SavedTensor>,
+        dim: usize,
+    },
+    LogSoftmax {
+        output: Arc<SavedTensor>,
+        dim: usize,
+    },
+    MaskedSoftmax {
+        output: Arc<SavedTensor>,
+        mask: Arc<SavedTensor>,
+        dim: usize,
+    },
     Softmax {
         output: Arc<SavedTensor>,
         dim: usize,
@@ -34,7 +47,12 @@ impl ActivationRule {
         ctx: &super::Context<'_>,
     ) -> Result<Tensor> {
         if grad.elem_count() == 0 {
-            return Ok(grad.clone());
+            // Only log-sum-exp removes an axis. Empty lanes still need the
+            // original input rank when accumulating with another branch.
+            return match self {
+                Self::LogSumExp { input, .. } => grad.reshape(input.layout.shape()),
+                _ => Ok(grad.clone()),
+            };
         }
         match self {
             // The two branch inputs already have broadcast nodes which
@@ -55,6 +73,21 @@ impl ActivationRule {
                     }
                 };
                 select(&inactive, grad, false)
+            }
+            Self::LogSumExp { input, dim } => {
+                let p = ctx.input(input, 0)?.softmax(*dim)?;
+                p.broadcast_mul(&grad.unsqueeze(*dim)?)
+            }
+            Self::LogSoftmax { output, dim } => {
+                let p = ctx.output(output)?.exp()?;
+                grad.sub(&p.broadcast_mul(&grad.sum_keepdim(*dim)?)?)
+            }
+            Self::MaskedSoftmax { output, mask, dim } => {
+                let p = ctx.output(output)?;
+                let mask = Tensor::from_saved(mask)?;
+                let g = select(&mask, grad, true)?;
+                let dot = g.mul(&p)?.sum_keepdim(*dim)?;
+                select(&mask, &p.mul(&g.broadcast_sub(&dot)?)?, true)
             }
             Self::Softmax { output, dim } => {
                 let y = ctx.output(output)?;

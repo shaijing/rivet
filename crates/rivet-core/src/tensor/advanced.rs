@@ -43,7 +43,6 @@ fn cpu(tensor: &Tensor) -> &CpuStorage {
 impl Tensor {
     /// Split into views of at most `size` elements along `dim`.
     pub fn split(&self, size: usize, dim: usize) -> Result<Vec<Self>> {
-        check_untracked!("split", self);
         let n = self.dim(dim)?;
         if size == 0 {
             return Err(invalid("split size must be positive"));
@@ -60,7 +59,6 @@ impl Tensor {
 
     /// Split using exact lengths. Zero-length sections remain present.
     pub fn split_with_sizes(&self, sizes: &[usize], dim: usize) -> Result<Vec<Self>> {
-        check_untracked!("split_with_sizes", self);
         let n = self.dim(dim)?;
         let sum = sizes
             .iter()
@@ -146,7 +144,6 @@ impl Tensor {
     }
 
     pub fn iter_dim(&self, dim: usize) -> Result<TensorDimIter> {
-        check_untracked!("iter_dim", self);
         Ok(TensorDimIter {
             input: self.untracked_alias(),
             dim,
@@ -156,13 +153,11 @@ impl Tensor {
 
     /// Tile complete slices along one axis.
     pub fn repeat_dim(&self, dim: usize, times: usize) -> Result<Self> {
-        check_untracked!("repeat_dim", self);
         self.repeat_axis(times, dim, dim)
     }
 
     /// Repeat each element consecutively along one axis.
     pub fn repeat_interleave(&self, repeats: usize, dim: usize) -> Result<Self> {
-        check_untracked!("repeat_interleave", self);
         self.dim(dim)?;
         self.repeat_axis(repeats, dim, dim + 1)
     }
@@ -188,7 +183,7 @@ impl Tensor {
 
     /// A separate nonnegative repetition count for each slice of `dim`.
     pub fn repeat_interleave_counts(&self, counts: &Self, dim: usize) -> Result<Self> {
-        check_untracked!("repeat_interleave_counts", self, counts);
+        check_untracked!("repeat_interleave_counts", counts);
         let n = self.dim(dim)?;
         self.check_indices(counts, "repeat_interleave")?;
         if counts.dims() != [n] {
@@ -211,6 +206,10 @@ impl Tensor {
         let mut dims = self.dims().to_vec();
         dims[dim] = length;
         if crate::shape::checked_element_count(&dims)? == 0 {
+            #[cfg(feature = "autograd")]
+            if self.requires_grad() && crate::autograd::is_grad_enabled() {
+                return self.narrow(dim, 0, 0)?.reshape(dims);
+            }
             return Self::zeros(dims, self.dtype(), self.device());
         }
         let ids = Self::from_exact_writer::<i64, _, _>(length, self.device(), |out| {
@@ -227,7 +226,6 @@ impl Tensor {
 
     /// Circular shifts on distinct signed axes, applied in input order.
     pub fn roll_dims(&self, shifts: &[i32], dims: &[isize]) -> Result<Self> {
-        check_untracked!("roll_dims", self);
         if shifts.len() != dims.len() {
             return Err(invalid("roll requires matching shift and axis counts"));
         }
@@ -237,6 +235,13 @@ impl Tensor {
         }
         if axes.len() == 1 {
             return self.roll(shifts[0], axes[0]);
+        }
+        #[cfg(feature = "autograd")]
+        if self.requires_grad() && crate::autograd::is_grad_enabled() {
+            return shifts
+                .iter()
+                .zip(axes)
+                .try_fold(self.clone(), |t, (&shift, axis)| t.roll(shift, axis));
         }
         // Each axis wraps exactly once per cycle. Advance the next outer
         // axis only after returning to the starting coordinate.
@@ -354,7 +359,7 @@ impl Tensor {
 
     /// Replace one axis with all dimensions of a nonnegative integer index tensor.
     pub fn take(&self, indexes: &Self, dim: usize) -> Result<Self> {
-        check_untracked!("take", self, indexes);
+        check_untracked!("take", indexes);
         self.dim(dim)?;
         self.check_indices(indexes, "take")?;
         let mut shape = self.dims()[..dim].to_vec();

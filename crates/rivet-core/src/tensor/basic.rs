@@ -60,9 +60,11 @@ impl Tensor {
     /// Nonnegative integer powers by squaring. Multiplication uses the
     /// tensor dtype, including its integer wrapping and half rounding.
     pub fn powi_scalar(&self, exponent: u32) -> Result<Self> {
-        check_untracked!("powi_scalar", self);
         if exponent == 0 {
-            return self.ones_like();
+            let output = self.ones_like()?;
+            #[cfg(feature = "autograd")]
+            let output = output.record([self], || Ok(crate::autograd::VjpRule::Scale(0.)))?;
+            return Ok(output);
         }
         let mut result = self.untracked_alias();
         // The leading bit already contributes the initial factor.

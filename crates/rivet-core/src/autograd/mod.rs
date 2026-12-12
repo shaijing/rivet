@@ -11,8 +11,8 @@ pub use aux::DetachAux;
 pub(crate) use graph::VjpRule;
 pub use mode::{GradModeGuard, enable_grad, is_grad_enabled, no_grad};
 pub(crate) use rules::{
-    ActivationRule, ArithmeticRule, IndexRule, NormRule, ShapeRule, SpatialRule, SpectralRule,
-    sum_to_shape,
+    ActivationRule, ArithmeticRule, IndexRule, LocalOp, NormRule, ShapeRule, SpatialRule,
+    SpectralRule, UnaryRule, sum_to_shape,
 };
 pub use transform::{
     Argnums, Pullback, TransformError, grad, grad_with_aux, grad_wrt, grad_wrt_with_aux, try_vjp,

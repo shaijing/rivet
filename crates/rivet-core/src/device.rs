@@ -65,7 +65,69 @@ impl Device {
                 matches!(dtype, DType::F32 | DType::F64)
                     && matches!(
                         op,
-                        Conv1d
+                        Abs | Affine
+                            | Elu
+                            | Powf
+                            | Pow
+                            | Powi
+                            | Log1p
+                            | Expm1
+                            | Sqrt
+                            | Recip
+                            | Rsqrt
+                            | Sigmoid
+                            | Sin
+                            | Cos
+                            | Tan
+                            | Asin
+                            | Acos
+                            | Atan
+                            | Sinh
+                            | Cosh
+                            | Tanh
+                            | Asinh
+                            | Acosh
+                            | Atanh
+                            | Erf
+                            | Deg2Rad
+                            | Rad2Deg
+                            | Silu
+                            | Gelu
+                            | GeluErf
+                            | LeakyRelu
+                            | Softplus
+                            | LogSoftmax
+                            | MaskedSoftmax
+                            | Cumsum
+                            | Flip
+                            | Cat
+                            | Stack
+                            | Diag
+                            | Tril
+                            | Triu
+                            | BroadcastPow
+                            | PowiScalar
+                            | LogSumExp
+                            | Chunk
+                            | Split
+                            | SplitWithSizes
+                            | Repeat
+                            | RepeatDim
+                            | RepeatInterleave
+                            | IterDim
+                            | Roll
+                            | RollDims
+                            | Embedding
+                            | Take
+                            | MaskFill
+                            | Trace
+                            | RepeatInterleaveCounts
+                            | LogSumExpDims
+                            | LogSumExpKeepdim
+                            | Einsum
+                            | Tensordot
+                            | TensordotAxes
+                            | Conv1d
                             | Conv2d
                             | ConvTranspose1d
                             | ConvTranspose2d

@@ -236,7 +236,6 @@ impl Tensor {
 
     /// Splits a dimension into at most `chunks` views with balanced sizes.
     pub fn chunk(&self, chunks: usize, dim: usize) -> Result<Vec<Self>> {
-        check_untracked!("chunk", self);
         if chunks == 0 {
             return Err(Error::InvalidChunkCount { chunks });
         }
@@ -261,7 +260,6 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
-        check_untracked!("repeat", self);
         let repeats = repeats.into().into_dims();
         let mut input = if self.rank() < repeats.len() {
             let mut shape = vec![1; repeats.len() - self.rank()];
@@ -313,7 +311,6 @@ impl Tensor {
 
     /// Rolls values along one dimension, wrapping values that cross an edge.
     pub fn roll(&self, shift: i32, dim: usize) -> Result<Self> {
-        check_untracked!("roll", self);
         let size = self.dim(dim)?;
         if self.elem_count() == 0 {
             return Ok(self.untracked_alias());

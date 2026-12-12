@@ -183,7 +183,7 @@ def test_unsupported_input_positions_and_capabilities():
         assert x.supports_backward(op, "float64")
         assert not x.supports_backward(op, "float16")
         assert not x.supports_backward(op, "uint8")
-    assert not x.supports_backward("sin", "float64")
+    assert not x.supports_backward("floor", "float64")
     assert (x + 1).requires_grad
     assert (plain @ x).requires_grad
     assert linalg.matmul(np.ones((2, 2), dtype="float32"), x).requires_grad
@@ -192,10 +192,10 @@ def test_unsupported_input_positions_and_capabilities():
     with pytest.raises(ValueError):
         x.supports_backward("matmul", "invalid")
     for call in [
-        lambda: x.sin(),
-        lambda: x.log_softmax(0),
-        lambda: Tensor.stack([plain, x]),
-        lambda: Tensor.einsum("ij,ji->", [plain, x]),
+        lambda: x.floor(),
+        lambda: x.sign(),
+        lambda: x.max(),
+        lambda: x.sqrt().max(),
     ]:
         with pytest.raises(AutogradError) as caught:
             call()

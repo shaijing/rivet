@@ -8,6 +8,10 @@ use std::sync::Arc;
 pub(crate) enum ArithmeticRule {
     Broadcast(Shape),
     Neg,
+    Power {
+        base: Arc<SavedTensor>,
+        exponent: Arc<SavedTensor>,
+    },
     Sub,
     Div {
         numerator: Option<Arc<SavedTensor>>,
@@ -26,6 +30,37 @@ impl ArithmeticRule {
             Self::Broadcast(shape) => sum_to_shape(grad, shape),
             Self::Sub if position == 0 => Ok(grad.clone()),
             Self::Sub | Self::Neg => grad.neg(),
+            Self::Power { base, exponent } => {
+                let x = ctx.input(base, 0)?;
+                if exponent.storage.dtype().is_int() {
+                    // Preserve integer parity, including beyond the F32 exact range.
+                    let n = Tensor::from_saved(exponent)?.to_dtype(crate::DType::I64)?;
+                    let min = n.eq_scalar(i64::from(i32::MIN))?;
+                    // Do not evaluate x^(-1) at n=0 or divide by x on
+                    // inactive lanes. A later VJP would see 0 * infinity.
+                    let zero = n.eq_scalar(0i64)?;
+                    let keep = min.logical_or(&zero)?;
+                    let lower = keep.where_cond(&n, &n.sub_scalar(1i64)?)?;
+                    let power = x.powi(&lower)?;
+                    let denominator = min.where_cond(&x, &x.ones_like()?)?;
+                    let factor = power.div(&denominator)?;
+                    let dx = grad.mul(&n.to_dtype(x.dtype())?)?.mul(&factor)?;
+                    return zero.where_cond(&dx.zeros_like()?, &dx);
+                }
+                let n = ctx.input(exponent, 1)?;
+                let zero = n.zeros_like()?;
+                if position == 0 {
+                    let singular = n.eq(&zero)?.logical_and(&x.eq(&zero)?)?;
+                    let lower = singular.where_cond(&zero, &n.affine(1., -1.)?)?;
+                    let dx = grad.mul(&n)?.mul(&x.pow(&lower)?)?;
+                    singular.where_cond(&zero, &dx)
+                } else {
+                    let at_zero = x.eq(&zero)?.logical_and(&n.gt(&zero)?)?;
+                    let positive = at_zero.where_cond(&x.ones_like()?, &x)?;
+                    let dn = grad.mul(&positive.pow(&n)?)?.mul(&positive.log()?)?;
+                    at_zero.where_cond(&zero, &dn)
+                }
+            }
             Self::Div {
                 numerator,
                 denominator,

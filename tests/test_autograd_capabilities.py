@@ -63,11 +63,11 @@ def test_p1_recording_matrix(op, dtype, contiguous):
 
 
 @pytest.mark.parametrize(
-    "op", ["sin", "log_softmax", "max", "cumsum", "flip", "diag", "trace"]
+    "op", ["floor", "ceil", "max", "cumprod", "sign", "std", "var"]
 )
 def test_guarded_neighbors(op):
     x = Tensor.ones((2, 2)).require_grad()
-    args = {"flip": ([0],), "cumsum": (0,)}.get(op, ())
+    args = (0,) if op == "cumprod" else ()
     with pytest.raises(AutogradError) as caught:
         getattr(x, op)(*args)
     assert caught.value.kind == "BackwardUnsupported"

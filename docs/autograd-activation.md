@@ -49,4 +49,4 @@ fn main() -> Result<()> {
 }
 ```
 
-`log_softmax`、`masked_softmax` 和 `leaky_relu` 尚未提供反向规则。对带历史的输入使用这些入口时，记录模式返回 `BackwardUnsupported`。
+`log_softmax`、`masked_softmax` 和 `leaky_relu` 的梯度规则及示例见[数学与概率算子](autograd-math.md)。

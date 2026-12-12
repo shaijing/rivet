@@ -125,6 +125,7 @@ fn main() -> Result<()> {
 | 入口 | 当前行为 |
 | --- | --- |
 | [四则运算与负号](autograd-arithmetic.md) | 支持两侧标量和按尾轴广播，每个输入的梯度恢复到自己的形状。 |
+| [初等函数与组合算子](autograd-math.md) | 包括幂函数、三角函数、log_softmax、cat、stack 和张量收缩。 |
 | `square` | 委托同一输入相乘，保留两条位置边并共享一份快照。 |
 | [归约与视图](autograd-shape.md) | sum 和 mean 可按单轴、多轴或全量归约。支持 reshape、transpose、permute、连续化和复制。 |
 | [矩阵与向量乘法](autograd-training.md) | 支持 dot、mv、matmul 和前置批维广播。 |
@@ -135,7 +136,7 @@ fn main() -> Result<()> {
 | [卷积与池化](autograd-spatial.md) | 普通和转置卷积支持输入、权重和偏置梯度。平均和最大池化支持固定和自适应窗口。 |
 | [频域变换](autograd-spectral.md) | FFT 系列按末轴实虚对计算伴随，STFT 支持可选窗口梯度。 |
 | [半精度输入](autograd-precision.md) | F16/BF16 可用 require_grad_f32() 创建独立 F32 叶子。 |
-| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。例如高级索引、masked_softmax 和网格采样。可显式使用 `no_grad`。 |
+| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。例如高级索引、排序和网格采样。可显式使用 `no_grad`。 |
 | 标量与数组提取、NumPy、DLPack、文件写入 | 即使位于 `no_grad` 中，也需先 `detach()`。NPZ 与 SafeTensors 在写入之前检查整个输入集合。 |
 | 独占转换 | 带历史时保留原句柄并拒绝转换。detach 后仍需结束所有共享别名和快照的生命周期。 |
 

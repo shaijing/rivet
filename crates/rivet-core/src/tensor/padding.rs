@@ -118,7 +118,7 @@ impl Tensor {
     /// Replace nonzero U8 mask positions. Both operands broadcast to the
     /// common shape. Only a scalar fill tensor is needed.
     pub fn mask_fill<T: WithDType>(&self, mask: &Self, value: T) -> Result<Self> {
-        check_untracked!("mask_fill", self, mask);
+        check_untracked!("mask_fill", mask);
         if self.dtype() != T::DTYPE {
             return Err(Error::UnexpectedDType {
                 expected: self.dtype(),

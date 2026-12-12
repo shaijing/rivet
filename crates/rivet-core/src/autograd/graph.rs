@@ -45,6 +45,8 @@ impl ProductOp {
 
 #[derive(Clone)]
 pub(crate) enum VjpRule {
+    Unary(super::UnaryRule),
+    Scale(f64),
     Spectral(super::SpectralRule),
     Spatial(super::SpatialRule),
     Activation(super::ActivationRule),
@@ -88,6 +90,8 @@ impl fmt::Debug for Node {
             NodeKind::Op { rule, .. } => match rule {
                 VjpRule::Spectral(rule) => summary.field("spectral", rule),
                 VjpRule::Spatial(rule) => summary.field("spatial", rule),
+                VjpRule::Unary(rule) => summary.field("unary", rule),
+                VjpRule::Scale(mul) => summary.field("scale", mul),
                 VjpRule::Activation(rule) => summary.field("activation", rule),
                 VjpRule::Index(rule) => summary.field("indexing", rule),
                 VjpRule::Norm(rule) => summary.field("normalization", rule),

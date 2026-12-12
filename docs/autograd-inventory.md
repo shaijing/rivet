@@ -1,6 +1,6 @@
 # Tensor 自动微分入口清单
 
-[分类数据](../crates/rivet-core/tests/fixtures/autograd_inventory.txt) 是[设计第 4 节](tensor-autograd.md)的接入计划。当前的[一阶求导与边界保护](autograd-recording.md)覆盖 P0a、P0b 以及 [P1 和 P2 的一阶算子](autograd-support.md)。表中标为原语的操作也要等反向规则、运行时保护和测试交付后才能声明支持。前向 `Tensor.supports` 保留原有语义。
+[分类数据](../crates/rivet-core/tests/fixtures/autograd_inventory.txt) 是[设计第 4 节](tensor-autograd.md)的接入计划。当前的[一阶求导与边界保护](autograd-recording.md)覆盖 P0a、P0b、[P1 和 P2 的一阶算子](autograd-support.md)及[数学与组合运算](autograd-math.md)。表中标为原语的操作也要等反向规则、运行时保护和测试交付后才能声明支持。前向 `Tensor.supports` 保留原有语义。
 
 ## 读法
 

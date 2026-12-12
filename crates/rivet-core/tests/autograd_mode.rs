@@ -166,7 +166,7 @@ fn backward_support_is_limited_to_implemented_rules_and_dtypes() -> Result<()> {
             assert!(!x.supports_backward(op, dtype));
         }
     }
-    for op in [BackendOp::LogSoftmax, BackendOp::Sin, BackendOp::Max] {
+    for op in [BackendOp::Floor, BackendOp::Sign, BackendOp::Max] {
         assert!(x.device().supports(op, x.dtype()));
         assert!(!x.supports_backward(op, x.dtype()));
     }
@@ -179,11 +179,11 @@ fn backward_support_is_limited_to_implemented_rules_and_dtypes() -> Result<()> {
     let b = Tensor::full(1f32, (), &Device::Cpu)?;
     assert!(b.broadcast_mul(&x)?.requires_grad());
     assert!(x.broadcast_add(&b)?.requires_grad());
-    assert_rejected(x.sin(), "sin");
-    assert_rejected(Tensor::cat(&[&x.detach(), &x], 0), "cat");
+    assert_rejected(x.floor(), "floor");
+    assert!(Tensor::cat(&[&x.detach(), &x], 0)?.requires_grad());
     assert!(x.detach().sub(&x)?.requires_grad());
     assert!(x.detach().matmul(&x)?.requires_grad());
-    assert_rejected(x.log_sum_exp(&[]), "log_sum_exp");
+    assert!(x.log_sum_exp(&[])?.requires_grad());
     assert!(!x.gt(&b)?.requires_grad());
     assert!(!no_grad(|| x.log_sum_exp(&[]))?.requires_grad());
     Ok(())

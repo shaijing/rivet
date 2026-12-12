@@ -191,7 +191,7 @@ impl Tensor {
         inputs: [&Self; N],
         rule: impl FnOnce(&Self) -> Result<VjpRule>,
     ) -> Result<Self> {
-        self.record_inputs(inputs.map(Some), rule)
+        self.record_inputs(inputs.into_iter().map(Some), rule)
     }
 
     #[inline]
@@ -200,22 +200,22 @@ impl Tensor {
         inputs: [Option<&Self>; N],
         rule: impl FnOnce() -> Result<VjpRule>,
     ) -> Result<Self> {
-        self.record_inputs(inputs, |_| rule())
+        self.record_inputs(inputs.into_iter(), |_| rule())
     }
 
     #[inline]
-    fn record_inputs<const N: usize>(
+    pub(super) fn record_inputs<'a>(
         mut self,
-        inputs: [Option<&Self>; N],
+        inputs: impl ExactSizeIterator<Item = Option<&'a Self>> + Clone,
         rule: impl FnOnce(&Self) -> Result<VjpRule>,
     ) -> Result<Self> {
-        if !inputs.iter().flatten().any(|t| t.requires_grad()) || !is_grad_enabled() {
+        if !inputs.clone().flatten().any(|t| t.requires_grad()) || !is_grad_enabled() {
             return Ok(self);
         }
         // Independent temporary graphs cannot be combined as if one were
         // the parent of the other. Persistent values may be captured freely.
         let mut active: Option<Layer> = None;
-        for node in inputs.iter().flatten().filter_map(|t| t.history()) {
+        for node in inputs.clone().flatten().filter_map(|t| t.history()) {
             let layer = node.layer;
             if layer.id == 0 {
                 continue;
@@ -234,7 +234,9 @@ impl Tensor {
             active = Some(layer);
         }
         let kind = NodeKind::Op {
-            inputs: Box::new(inputs.map(|t| t.and_then(|x| x.0.history.clone()))),
+            inputs: inputs
+                .map(|t| t.and_then(|x| x.0.history.clone()))
+                .collect(),
             rule: rule(&self)?,
         };
         // Fresh backend outputs already have a unique id and handle. A future

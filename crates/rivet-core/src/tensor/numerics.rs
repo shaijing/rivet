@@ -9,8 +9,10 @@ macro_rules! unary {
     ($($name:ident => $op:ident),* $(,)?) => {$(
         #[doc = concat!("Apply `", stringify!($name), "` elementwise, preserving the input dtype.")]
         pub fn $name(&self) -> Result<Self> {
-            check_untracked!(stringify!($name), self);
-            self.numeric_unary(Unary::$op, stringify!($name))
+            let output = self.numeric_unary(Unary::$op, stringify!($name))?;
+            #[cfg(feature="autograd")]
+            let output = output.record_unary(self,crate::autograd::LocalOp::Numeric(Unary::$op),stringify!($name))?;
+            Ok(output)
         }
     )*};
 }
@@ -64,7 +66,18 @@ impl Tensor {
                 Storage::Cpu(x.numeric_pair(lhs.layout(), y, rhs.layout(), op, name)?)
             }
         };
-        Self::from_exact_owned_storage(storage, shape)
+        let output = Self::from_exact_owned_storage(storage, shape)?;
+        #[cfg(feature = "autograd")]
+        if matches!(op, Pair::Powi) {
+            use crate::autograd::ArithmeticRule;
+            return output.record([&lhs], || {
+                Ok(VjpRule::Arithmetic(ArithmeticRule::Power {
+                    base: lhs.save_value("powi")?,
+                    exponent: rhs.save_value("powi")?,
+                }))
+            });
+        }
+        Ok(output)
     }
 
     fn normalize_probabilities(&self, dim: usize, mask: Option<&Self>, log: bool) -> Result<Self> {
@@ -112,15 +125,31 @@ impl Tensor {
     /// Compute log probabilities directly from centered values, including
     /// logits for which the ordinary softmax would underflow.
     pub fn log_softmax(&self, dim: usize) -> Result<Self> {
-        check_untracked!("log_softmax", self);
-        self.normalize_probabilities(dim, None, true)
+        let output = self.normalize_probabilities(dim, None, true)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_with_output([self], |y| {
+            Ok(VjpRule::Activation(ActivationRule::LogSoftmax {
+                output: y.save_value("log_softmax")?,
+                dim,
+            }))
+        })?;
+        Ok(output)
     }
 
     /// U8 nonzero entries participate. Masked positions are always zero,
     /// including in lanes with no enabled positions or with an active NaN.
     pub fn masked_softmax(&self, mask: &Self, dim: usize) -> Result<Self> {
-        check_untracked!("masked_softmax", self, mask);
-        self.normalize_probabilities(dim, Some(mask), false)
+        check_untracked!("masked_softmax", mask);
+        let output = self.normalize_probabilities(dim, Some(mask), false)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_with_output([self], |y| {
+            Ok(VjpRule::Activation(ActivationRule::MaskedSoftmax {
+                output: y.save_value("masked_softmax")?,
+                mask: mask.save_value("masked_softmax")?,
+                dim,
+            }))
+        })?;
+        Ok(output)
     }
 
     /// Rectify negative values. The derivative at zero is zero.
@@ -137,14 +166,18 @@ impl Tensor {
 
     /// Scale negative values by `negative_slope`.
     pub fn leaky_relu(&self, negative_slope: f64) -> Result<Self> {
-        check_untracked!("leaky_relu", self);
-        self.numeric_unary(Unary::LeakyRelu(negative_slope), "leaky_relu")
+        let op = Unary::LeakyRelu(negative_slope);
+        let output = self.numeric_unary(op, "leaky_relu")?;
+        #[cfg(feature = "autograd")]
+        let output =
+            output.record_unary(self, crate::autograd::LocalOp::Numeric(op), "leaky_relu")?;
+        Ok(output)
     }
 
     /// Raise bases to broadcastable integer exponents. Floating bases accept
     /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
     pub fn powi(&self, exponents: &Self) -> Result<Self> {
-        check_untracked!("powi", self, exponents);
+        check_untracked!("powi", exponents);
         self.numeric_pair(exponents, Pair::Powi, "powi")
     }
 

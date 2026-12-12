@@ -2,7 +2,7 @@ use super::Tensor;
 #[cfg(feature = "autograd")]
 use crate::autograd::graph::ProductOp;
 #[cfg(feature = "autograd")]
-use crate::autograd::{ActivationRule, ArithmeticRule, VjpRule};
+use crate::autograd::{ActivationRule, ArithmeticRule, LocalOp, VjpRule};
 use crate::ops::{BinaryOp, CmpOp, ElementwiseOp, ReduceOp, UnaryOp};
 use crate::storage::Storage;
 use crate::{DType, Error, Result, Shape, WithDType};
@@ -194,46 +194,53 @@ impl Tensor {
     }
 
     pub fn abs(&self) -> Result<Self> {
-        check_untracked!("abs", self);
-        self.unary(UnaryOp::Abs)
+        let output = self.unary(UnaryOp::Abs)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_unary(self, LocalOp::Abs, "abs")?;
+        Ok(output)
     }
 
     /// Applies `value * mul + add` element-wise in the tensor's dtype.
     pub fn affine(&self, mul: f64, add: f64) -> Result<Self> {
-        check_untracked!("affine", self);
         if self.elem_count() == 0 {
             return Ok(self.untracked_alias());
         }
         let storage = self.storage();
         let storage = Storage::affine(storage, self.layout(), mul, add)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || Ok(VjpRule::Scale(mul)))?;
+        Ok(output)
     }
 
     /// Applies the Exponential Linear Unit function element-wise.
     pub fn elu(&self, alpha: f64) -> Result<Self> {
-        check_untracked!("elu", self);
         if self.elem_count() == 0 {
             return Ok(self.untracked_alias());
         }
         let storage = self.storage();
         let storage = Storage::elu(storage, self.layout(), alpha)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_unary(self, LocalOp::Elu(alpha), "elu")?;
+        Ok(output)
     }
 
     /// Raises every element to a scalar floating-point exponent.
     pub fn powf(&self, exponent: f64) -> Result<Self> {
-        check_untracked!("powf", self);
         if self.elem_count() == 0 {
             return Ok(self.untracked_alias());
         }
         let storage = self.storage();
         let storage = Storage::powf(storage, self.layout(), exponent)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_unary(self, LocalOp::Power(exponent), "powf")?;
+        Ok(output)
     }
 
     /// Raises each element of `self` to the matching element of `rhs`.
     pub fn pow(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("pow", self, rhs);
         if self.shape() != rhs.shape() {
             return Err(Error::ShapeMismatchBinary {
                 lhs: self.dims().to_vec(),
@@ -252,12 +259,19 @@ impl Tensor {
         let storage = Self::with_two_storage(self, rhs, |lhs_storage, rhs_storage| {
             Storage::pow(lhs_storage, self.layout(), rhs_storage, rhs.layout())
         })?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self, rhs], || {
+            Ok(VjpRule::Arithmetic(ArithmeticRule::Power {
+                base: self.save_value("pow")?,
+                exponent: rhs.save_value("pow")?,
+            }))
+        })?;
+        Ok(output)
     }
 
     /// Broadcasting version of [`Tensor::pow`].
     pub fn broadcast_pow(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("broadcast_pow", self, rhs);
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -542,14 +556,16 @@ impl Tensor {
 
     /// Computes cumulative sums along one dimension.
     pub fn cumsum(&self, dim: usize) -> Result<Self> {
-        check_untracked!("cumsum", self);
         if self.rank() == 0 {
             return Ok(self.untracked_alias());
         }
         self.dim(dim)?;
         let storage = self.storage();
         let storage = Storage::cumsum(storage, self.layout(), dim)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_shape(self, || crate::autograd::ShapeRule::Cumsum(dim))?;
+        Ok(output)
     }
 
     fn log_sum_exp_dim(&self, dim: usize) -> Result<Self> {
@@ -558,13 +574,20 @@ impl Tensor {
         let storage = Storage::log_sum_exp(storage, self.layout(), dim)?;
         let mut dims = self.dims().to_vec();
         dims.remove(dim);
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        let output = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || {
+            Ok(VjpRule::Activation(ActivationRule::LogSumExp {
+                input: self.save_value("log_sum_exp")?,
+                dim,
+            }))
+        })?;
+        Ok(output)
     }
 
     /// Computes a numerically stable log-sum-exp over the listed dimensions.
     /// Dimensions are reduced in descending order and the result removes them.
     pub fn log_sum_exp(&self, dims: &[usize]) -> Result<Self> {
-        check_untracked!("log_sum_exp", self);
         if dims.is_empty() {
             return Ok(self.untracked_alias());
         }
@@ -789,23 +812,38 @@ impl Tensor {
     }
 
     pub fn log1p(&self) -> Result<Self> {
-        self.elementwise(ElementwiseOp::Log1p)
+        let output = self.elementwise_value(ElementwiseOp::Log1p)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_unary(self, LocalOp::Log1p, "log1p")?;
+        Ok(output)
     }
 
     pub fn expm1(&self) -> Result<Self> {
-        self.elementwise(ElementwiseOp::Expm1)
+        let output = self.elementwise_value(ElementwiseOp::Expm1)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_unary(self, LocalOp::Expm1, "expm1")?;
+        Ok(output)
     }
 
     pub fn sqrt(&self) -> Result<Self> {
-        self.elementwise(ElementwiseOp::Sqrt)
+        let output = self.elementwise_value(ElementwiseOp::Sqrt)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_unary(self, LocalOp::Sqrt, "sqrt")?;
+        Ok(output)
     }
 
     pub fn recip(&self) -> Result<Self> {
-        self.elementwise(ElementwiseOp::Recip)
+        let output = self.elementwise_value(ElementwiseOp::Recip)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_unary(self, LocalOp::Reciprocal, "recip")?;
+        Ok(output)
     }
 
     pub fn rsqrt(&self) -> Result<Self> {
-        self.elementwise(ElementwiseOp::Rsqrt)
+        let output = self.elementwise_value(ElementwiseOp::Rsqrt)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_unary(self, LocalOp::Rsqrt, "rsqrt")?;
+        Ok(output)
     }
 
     pub fn floor(&self) -> Result<Self> {
@@ -938,7 +976,6 @@ impl Tensor {
     }
 
     pub fn cat(tensors: &[&Self], dim: usize) -> Result<Self> {
-        check_untracked!("cat", tensors);
         let first = tensors.first().ok_or(Error::EmptyTensorList)?;
         let rank = first.rank();
         if dim >= rank {
@@ -989,11 +1026,29 @@ impl Tensor {
         } else {
             Storage::cat(&inputs, &output_shape, dim)?
         };
-        Self::from_exact_owned_storage(storage, output_shape)
+        let output = Self::from_exact_owned_storage(storage, output_shape)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_inputs(tensors.iter().copied().map(Some), |out| {
+            use crate::autograd::ShapeRule;
+            if out.rank() != tensors[0].rank() {
+                return Ok(VjpRule::Shape(ShapeRule::Stack(dim)));
+            }
+            let mut start = 0;
+            let ranges = tensors
+                .iter()
+                .map(|t| {
+                    let n = t.dims()[dim];
+                    let range = (start, n);
+                    start += n;
+                    range
+                })
+                .collect();
+            Ok(VjpRule::Shape(ShapeRule::Cat(dim, ranges)))
+        })?;
+        Ok(output)
     }
 
     pub fn stack(tensors: &[&Self], dim: usize) -> Result<Self> {
-        check_untracked!("stack", tensors);
         let first = tensors.first().ok_or(Error::EmptyTensorList)?;
         if dim > first.rank() {
             return Err(Error::InvalidConcatDim {

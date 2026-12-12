@@ -5,7 +5,7 @@ use super::math::FloatElement;
 use super::utils::{ValidatedValues, map_pair, map_single};
 use crate::{DType, Error, Layout, Result, StridedIndex};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Unary {
     Sigmoid,
     Sin,
@@ -32,7 +32,7 @@ pub(crate) enum Unary {
     BitwiseNot,
 }
 
-fn sigmoid(x: f64) -> f64 {
+pub(crate) fn sigmoid(x: f64) -> f64 {
     if x >= 0.0 {
         1.0 / (1.0 + (-x).exp())
     } else {

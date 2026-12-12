@@ -21,14 +21,14 @@ fn rejected<T>(operation: &str, result: Result<T>) {
 fn all_tensor_positions_are_guarded_before_kernel_dispatch() -> Result<()> {
     let x = Tensor::ones([2, 2], DType::F32, &Device::Cpu)?;
     let y = x.require_grad()?;
-    rejected("sin", y.sin());
+    rejected("floor", y.floor());
     rejected("hypot", x.hypot(&y));
     rejected("atan2_scalar", y.atan2_scalar(1f32));
     rejected("min_dims", y.min_dims(&[], false));
     rejected("topk_with_indices", y.topk_with_indices(1, 0, true, true));
     rejected("var_mean", y.var_mean(0));
     assert!(x.layer_norm(&[2, 2], None, Some(&y), 1e-5)?.requires_grad());
-    rejected("einsum", Tensor::einsum("ij,ij->ij", &[&x, &y]));
+    assert!(Tensor::einsum("ij,ij->ij", &[&x, &y])?.requires_grad());
     rejected(
         "pad_sequence",
         Tensor::pad_sequence(&[&x, &y], 0f32, PaddingSide::Right),
@@ -67,9 +67,9 @@ fn no_grad_views_and_shortcuts_do_not_escape_with_history() -> Result<()> {
     assert!(x.narrow(0, 0, 2)?.requires_grad());
     assert!(x.reshape([2, 2])?.requires_grad());
     assert!(x.to_device(&Device::Cpu)?.requires_grad());
-    rejected("powi_scalar", x.powi_scalar(0));
-    rejected("roll_dims", x.roll_dims(&[], &[]));
-    rejected("iter_dim", x.iter_dim(0));
+    assert!(x.powi_scalar(0)?.requires_grad());
+    assert!(x.roll_dims(&[], &[])?.requires_grad());
+    assert!(x.iter_dim(0)?.next().unwrap()?.requires_grad());
     let mut iter = no_grad(|| x.iter_dim(0))?;
     let first = iter.next().unwrap()?;
     assert!(!first.requires_grad());

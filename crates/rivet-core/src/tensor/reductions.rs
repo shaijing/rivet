@@ -53,7 +53,6 @@ impl Tensor {
 
     /// Like [`Tensor::log_sum_exp`] but retain the reduced axes at length one.
     pub fn log_sum_exp_keepdim(&self, dims: &[usize]) -> Result<Self> {
-        check_untracked!("log_sum_exp_keepdim", self);
         let result = self.log_sum_exp(dims)?;
         if dims.is_empty() {
             return Ok(result);
@@ -67,7 +66,6 @@ impl Tensor {
 
     /// Signed axes for log-sum-exp. Repeated axes are coalesced.
     pub fn log_sum_exp_dims(&self, dims: &[isize], keepdim: bool) -> Result<Self> {
-        check_untracked!("log_sum_exp_dims", self);
         let axes = dims
             .iter()
             .map(|&dim| self.normalize_axis(dim))

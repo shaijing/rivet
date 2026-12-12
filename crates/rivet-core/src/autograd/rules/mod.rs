@@ -7,6 +7,7 @@ mod normalization;
 mod shape;
 mod spatial;
 mod spectral;
+mod unary;
 
 pub(crate) use activation::ActivationRule;
 pub(crate) use arithmetic::{ArithmeticRule, sum_to_shape};
@@ -15,6 +16,7 @@ pub(crate) use normalization::NormRule;
 pub(crate) use shape::ShapeRule;
 pub(crate) use spatial::SpatialRule;
 pub(crate) use spectral::SpectralRule;
+pub(crate) use unary::{LocalOp, UnaryRule};
 
 use super::graph::{Node, NodeKind, ProductOp, SavedTensor, VjpRule};
 use crate::{Error, Result, Tensor};
@@ -60,6 +62,9 @@ pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor)
         }));
     }
     match rule {
+        VjpRule::Unary(rule) => rule.apply(grad, &ctx),
+        VjpRule::Scale(0.) => grad.zeros_like(),
+        VjpRule::Scale(scale) => grad.affine(*scale, 0.),
         VjpRule::Activation(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Index(rule) => rule.apply(position, grad),
         VjpRule::Norm(rule) => rule.apply(position, grad),

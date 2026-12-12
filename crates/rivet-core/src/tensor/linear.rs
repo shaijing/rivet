@@ -51,7 +51,6 @@ impl Tensor {
     /// Extract a diagonal view of a matrix or place a vector into a fresh
     /// zero-filled square matrix.
     pub fn diag(&self, offset: isize) -> Result<Self> {
-        check_untracked!("diag", self);
         match self.rank() {
             2 => self.diagonal(offset, 0, 1),
             1 => {
@@ -61,7 +60,7 @@ impl Tensor {
                 let size = side
                     .checked_mul(side)
                     .ok_or(Error::ShapeElementCountOverflow)?;
-                self.with_cpu_storage_inner(|storage, layout| {
+                let output = self.with_cpu_storage_inner(|storage, layout| {
                     numeric_type!(self.dtype(), |T| {
                         let values = T::cpu_storage_ref_as_slice(storage)?;
                         Self::from_exact_writer([side, side], self.device(), |out| {
@@ -79,7 +78,11 @@ impl Tensor {
                             out.extend_repeated(T::default(), size - cursor)
                         })
                     })
-                })
+                })?;
+                #[cfg(feature = "autograd")]
+                let output =
+                    output.record_shape(self, || crate::autograd::ShapeRule::Diag(offset))?;
+                Ok(output)
             }
             _ => Err(Error::InvalidArgument {
                 op: "diag",
@@ -90,37 +93,49 @@ impl Tensor {
 
     /// Sum one diagonal per matrix, removing the two selected axes.
     pub fn trace(&self, offset: isize, dim1: usize, dim2: usize) -> Result<Self> {
-        check_untracked!("trace", self);
         let view = self.diagonal(offset, dim1, dim2)?;
         let axis = view.rank() - 1;
         if view.dims()[axis] == 0 {
-            return Self::zeros(&view.dims()[..axis], self.dtype(), self.device());
+            let output = Self::zeros(&view.dims()[..axis], self.dtype(), self.device())?;
+            #[cfg(feature = "autograd")]
+            let output = output.record_index(self, || {
+                Ok(crate::autograd::IndexRule::Empty(self.shape().clone()))
+            })?;
+            return Ok(output);
         }
         view.sum(axis)
     }
 
     /// Keep entries on or below the given diagonal of the last two axes.
     pub fn tril(&self, diagonal: isize) -> Result<Self> {
-        check_untracked!("tril", self);
-        triangle(
+        let output = triangle(
             self.shape().clone(),
             diagonal,
             false,
             self.device(),
             Some(self),
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_shape(self, || {
+            crate::autograd::ShapeRule::Triangle(diagonal, false)
+        })?;
+        Ok(output)
     }
 
     /// Keep entries on or above the given diagonal of the last two axes.
     pub fn triu(&self, diagonal: isize) -> Result<Self> {
-        check_untracked!("triu", self);
-        triangle(
+        let output = triangle(
             self.shape().clone(),
             diagonal,
             true,
             self.device(),
             Some(self),
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_shape(self, || {
+            crate::autograd::ShapeRule::Triangle(diagonal, true)
+        })?;
+        Ok(output)
     }
 
     /// U8 exclusion mask for tril. Nonzero entries are outside the triangle.
