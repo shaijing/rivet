@@ -1,4 +1,6 @@
 mod aux;
+pub(crate) mod gradients;
+mod multi;
 use aux::Aux;
 use pyo3::{
     exceptions::{PyRuntimeError, PyTypeError, PyValueError},
@@ -6,7 +8,7 @@ use pyo3::{
     types::{PyDict, PyTuple},
 };
 use rivet_core::autograd::{
-    Argnums, AutogradError as CoreAutogradError, GradModeGuard, Pullback, TransformError, try_vjp,
+    Argnums, AutogradError as CoreAutogradError, GradModeGuard, TransformError,
 };
 
 use crate::{error::to_py_err as core_error, tensor::PyTensor};
@@ -33,53 +35,13 @@ pub(crate) fn to_py_err(err: CoreAutogradError) -> PyErr {
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("AutogradError", m.py().get_type::<AutogradError>())?;
-    m.add_class::<PyPullback>()?;
+    gradients::register(m)?;
+    multi::register(m)?;
     m.add_class::<PyArgnums>()?;
-    m.add_function(wrap_pyfunction!(vjp, m)?)?;
     m.add_function(wrap_pyfunction!(is_grad_enabled, m)?)?;
     m.add_function(wrap_pyfunction!(no_grad, m)?)?;
     m.add_function(wrap_pyfunction!(enable_grad, m)?)?;
     Ok(())
-}
-
-/// A reusable vector-Jacobian product that holds only the Rust graph.
-#[pyclass(name = "Pullback", module = "rivet.autograd", frozen)]
-struct PyPullback {
-    inner: Pullback,
-}
-
-#[pymethods]
-impl PyPullback {
-    /// Apply the transpose of the Jacobian to an output-shaped seed.
-    fn __call__(&self, py: Python<'_>, seed: &PyTensor) -> PyResult<PyTensor> {
-        py.detach(|| self.inner.apply(&seed.inner))
-            .map(PyTensor::from)
-            .map_err(core_error)
-    }
-
-    /// Apply the scalar seed one. Requires a rank-zero output.
-    fn apply_scalar(&self, py: Python<'_>) -> PyResult<PyTensor> {
-        py.detach(|| self.inner.apply_scalar())
-            .map(PyTensor::from)
-            .map_err(core_error)
-    }
-}
-
-/// Run f(x) once and return its detached value and a reusable pullback.
-#[pyfunction]
-fn vjp(f: &Bound<'_, PyAny>, x: &PyTensor) -> PyResult<(PyTensor, PyPullback)> {
-    let (value, inner) = try_vjp(
-        |input| -> PyResult<_> {
-            let output = f.call1((PyTensor::from(input.clone()),))?;
-            Ok(output.cast::<PyTensor>()?.get().inner.clone())
-        },
-        &x.inner,
-    )
-    .map_err(|err| match err {
-        TransformError::Core(err) => core_error(err),
-        TransformError::Callback(err) => err,
-    })?;
-    Ok((value.into(), PyPullback { inner }))
 }
 
 fn selection_error(error: rivet_core::Error) -> PyErr {

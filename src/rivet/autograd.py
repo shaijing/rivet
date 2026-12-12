@@ -1,10 +1,13 @@
-"""First-order differentiation and thread-local recording controls."""
+"""Reverse-mode differentiation and thread-local recording controls."""
 
 from ._rivet import (
     AutogradError,
+    Gradients,
     Pullback,
     _Argnums,
+    backward_many,
     enable_grad,
+    gradients,
     is_grad_enabled,
     no_grad,
     vjp,
@@ -12,9 +15,12 @@ from ._rivet import (
 
 __all__ = [
     "AutogradError",
+    "Gradients",
     "Pullback",
+    "backward_many",
     "enable_grad",
     "grad",
+    "gradients",
     "is_grad_enabled",
     "no_grad",
     "value_and_grad",

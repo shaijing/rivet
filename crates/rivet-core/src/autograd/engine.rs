@@ -40,37 +40,32 @@ fn seed_for(output: &Output, seed: Option<&Tensor>, op: &'static str) -> Result<
     }
     // Ordinary leaf seeds are constants. A temporary from an unrelated
     // transform would silently lose its history if treated the same way.
-    if op == "vjp"
-        && seed
-            .history()
-            .is_some_and(|node| node.layer.id != 0 && node.layer.id != output.parent)
+    if seed
+        .history()
+        .is_some_and(|node| node.layer.id != 0 && node.layer.id != output.parent)
     {
         return Err(super::higher_order(op, seed.dtype()));
     }
     // Identity and add may pass this exact handle through to a leaf slot.
-    Ok(
-        if seed.requires_grad()
-            && (output.parent == 0 || seed.history().is_none_or(|n| n.layer.id != output.parent))
-        {
-            seed.detach()
-        } else {
-            seed.clone()
-        },
-    )
+    Ok(if seed.history().is_some_and(|n| n.layer.id == 0) {
+        seed.detach()
+    } else {
+        seed.clone()
+    })
 }
 
-/// Functional targets are temporary leaves allocated in request order, so
-/// their ids are sorted even if the original argument indices are not.
+/// A single postorder over all roots visits shared nodes once. Sorted target
+/// ids may designate intermediate operations as well as leaves.
 /// Postorder ensures every parent has a final reachability flag when its
 /// child is visited. The DFS stack can hold multiple edges to the same parent.
 fn plan<'a>(
-    root: &'a Node,
+    roots: impl Iterator<Item = &'a Node>,
     targets: Option<&[TensorId]>,
 ) -> (Vec<&'a Node>, HashMap<TensorId, bool>) {
     debug_assert!(targets.is_none_or(|ids| ids.is_sorted()));
     let mut order = Vec::new();
     let mut needed = HashMap::new();
-    let mut stack = vec![(root, false)];
+    let mut stack: Vec<_> = roots.map(|root| (root, false)).collect();
     while let Some((node, expanded)) = stack.pop() {
         if !expanded {
             let Entry::Vacant(entry) = needed.entry(node.id) else {
@@ -86,8 +81,7 @@ fn plan<'a>(
             }
         }
         if targets.is_none()
-            || matches!(node.kind, NodeKind::Leaf { .. })
-                && targets.is_some_and(|ids| ids.binary_search(&node.id).is_ok())
+            || targets.is_some_and(|ids| ids.binary_search(&node.id).is_ok())
             || matches!(&node.kind, NodeKind::Op { inputs, .. }
                 if inputs.iter().flatten().any(|parent| needed[&parent.id]))
         {
@@ -125,73 +119,100 @@ fn commit(mut updates: Vec<Update<'_>>) -> Result<()> {
     Ok(())
 }
 
-/// With targets, leave their cotangents in the pending table (missing if unused).
-/// Without a target, accumulate into the graph's persistent leaf slots.
-/// The caller installs the reverse-mode guard and disables recording.
+#[derive(Clone, Copy)]
+pub(super) enum Destination<'a> {
+    Slots,
+    Leaves,
+    Targets(&'a [TensorId]),
+    Transform(&'a [TensorId]),
+}
+
+fn add(pending: &mut HashMap<TensorId, Tensor>, id: TensorId, contribution: Tensor) -> Result<()> {
+    match pending.entry(id) {
+        Entry::Vacant(entry) => {
+            entry.insert(contribution);
+        }
+        Entry::Occupied(mut entry) => {
+            let total = entry.get().add(&contribution)?;
+            entry.insert(total);
+        }
+    }
+    Ok(())
+}
+
+/// Validate all roots before traversing edges. The only externally visible
+/// writes occur in commit, after all contributions have succeeded.
 pub(super) fn run(
-    output: &Output,
-    seed: Option<&Tensor>,
-    targets: Option<&[TensorId]>,
+    outputs: &[Output],
+    seeds: &[Option<&Tensor>],
+    destination: Destination<'_>,
     op: &'static str,
 ) -> Result<HashMap<TensorId, Tensor>> {
-    if output.root.is_none() && targets.is_none() {
-        return Err(Error::Autograd(AutogradError {
-            kind: AutogradErrorKind::NoGraph,
-            op: "backward",
-            dtype: output.dtype,
-            reason: "output has no gradient history".into(),
-        }));
+    if !seeds.is_empty() && seeds.len() != outputs.len() {
+        return Err(Error::InvalidArgument {
+            op,
+            reason: "expected one seed per output",
+        });
     }
-    let initial = seed_for(output, seed, op)?;
-    let Some(root) = output.root.as_deref() else {
-        return Ok(HashMap::new());
+    let targets = match destination {
+        Destination::Targets(ids) | Destination::Transform(ids) => Some(ids),
+        _ => None,
     };
-    let (order, needed) = plan(root, targets);
-    if order.is_empty() {
-        return Ok(HashMap::new());
+    let mut pending = HashMap::with_capacity(outputs.len());
+    for (i, output) in outputs.iter().enumerate() {
+        if output.root.is_none() && !matches!(destination, Destination::Transform(_)) {
+            return Err(Error::Autograd(AutogradError {
+                kind: AutogradErrorKind::NoGraph,
+                op,
+                dtype: output.dtype,
+                reason: format!(
+                    "output {i} with shape {:?} has no gradient history",
+                    output.shape.dims()
+                )
+                .into(),
+            }));
+        }
+        let initial = seed_for(output, seeds.get(i).copied().flatten(), op)?;
+        if let Some(root) = &output.root {
+            add(&mut pending, root.id, initial)?;
+        }
     }
-    let mut pending = HashMap::from([(root.id, initial)]);
+    let roots = outputs.iter().rev().filter_map(|o| o.root.as_deref());
+    let (order, needed) = plan(roots, targets);
+    pending.retain(|id, _| needed[id]);
     let mut updates = Vec::new();
     for node in order.into_iter().rev() {
-        // Only selected leaves are part of a functional plan. Keep their
-        // cotangents in the same table until all requested gradients are ready.
-        if targets.is_some() && matches!(node.kind, NodeKind::Leaf { .. }) {
+        if !matches!(destination, Destination::Slots) && matches!(node.kind, NodeKind::Leaf { .. })
+        {
             continue;
         }
         let grad = pending
             .remove(&node.id)
-            .expect("every planned node has an incoming gradient");
+            .expect("planned node has an incoming gradient");
         match &node.kind {
             NodeKind::Leaf { slot: Some(slot) } => updates.push((node.id, slot, grad)),
-            NodeKind::Leaf { slot: None } => {
-                return Err(Error::Autograd(AutogradError {
-                    kind: AutogradErrorKind::HigherOrderUnsupported,
-                    op,
-                    dtype: grad.dtype(),
-                    reason: "cannot accumulate gradients into a function transform input".into(),
-                }));
-            }
+            NodeKind::Leaf { slot: None } => return Err(super::higher_order(op, grad.dtype())),
             NodeKind::Op { inputs, rule } => {
                 for (position, parent) in inputs.iter().enumerate() {
                     let Some(parent) = parent else { continue };
-                    if !needed[&parent.id] {
-                        continue;
+                    if needed[&parent.id] {
+                        let contribution = rules::apply(node, rule, position, &grad)?;
+                        add(&mut pending, parent.id, contribution)?;
                     }
-                    let contribution = rules::apply(node, rule, position, &grad)?;
-                    match pending.entry(parent.id) {
-                        Entry::Vacant(entry) => {
-                            entry.insert(contribution);
-                        }
-                        Entry::Occupied(mut entry) => {
-                            let total = entry.get().add(&contribution)?;
-                            entry.insert(total);
-                        }
-                    }
+                }
+                // All downstream paths have now contributed. Retain the
+                // finalized value after propagating through the operation.
+                if let Destination::Targets(ids) = destination
+                    && ids.binary_search(&node.id).is_ok()
+                {
+                    pending.insert(node.id, grad);
                 }
             }
         }
     }
-    commit(updates)?;
+    if !updates.is_empty() {
+        commit(updates)?;
+    }
     Ok(pending)
 }
 
@@ -249,11 +270,28 @@ mod tests {
         let out = left.mul(&right)?.add(&left)?;
         let output = Output::new(&out);
         let root = output.root.as_deref().expect("tracked output");
-        let (order, needed) = plan(root, Some(&[x.id()]));
+        let (order, needed) = plan(std::iter::once(root), Some(&[x.id()]));
         assert_eq!(order.len(), 4); // x, x², x²*y², x²*y²+x²
         assert!(!needed[&right.id()] && !needed[&y.id()]);
         assert_eq!(order.first().expect("x").id, x.id());
         assert_eq!(order.last().expect("root").id, out.id());
+        Ok(())
+    }
+    #[test]
+    fn repeated_roots_visit_their_shared_ancestor_once() -> Result<()> {
+        let x = Tensor::full(2f64, (), &Device::Cpu)?.require_grad()?;
+        let z = x.square()?;
+        let a = z.sin()?;
+        let b = z.exp()?;
+        let roots = [&z, &a, &b, &z, &a].map(Output::new);
+        let (order, _) = plan(
+            roots.iter().filter_map(|o| o.root.as_deref()),
+            Some(&[x.id(), z.id()]),
+        );
+        assert_eq!(order.len(), 4);
+        assert_eq!(order[0].id, x.id());
+        assert_eq!(order[1].id, z.id());
+        assert_eq!(order.iter().filter(|n| n.id == z.id()).count(), 1);
         Ok(())
     }
 }

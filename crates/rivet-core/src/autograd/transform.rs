@@ -4,6 +4,9 @@ use super::{AutogradError, AutogradErrorKind, DetachAux, Output, enable_grad, hi
 use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};
 use std::collections::HashSet;
 
+mod tree;
+pub use tree::{StructuredPullback, TensorTree, try_vjp_structured, vjp_structured};
+
 /// Separate a foreign callback failure from a Rivet validation error.
 /// Bindings can propagate the original exception with its traceback.
 #[derive(Debug, thiserror::Error)]
@@ -101,21 +104,27 @@ fn forward<E, A: DetachAux>(
 ) -> std::result::Result<((Tensor, A), Output), TransformError<E>> {
     let _scope = mode::enter(layer);
     let (y, aux) = enable_grad(f).map_err(TransformError::Callback)?;
+    let (value, output) = project_output(y, layer)?;
+    Ok(((value, aux.detach_aux()), output))
+}
+
+// Lift only the enclosing transform's history. The single- and multi-output
+// paths deliberately share validation, including escaped temporaries.
+fn project_output(y: Tensor, layer: mode::Layer) -> Result<(Tensor, Output)> {
     if !matches!(y.dtype(), DType::F32 | DType::F64) {
         return Err(Error::Autograd(AutogradError {
             kind: AutogradErrorKind::BackwardUnsupported,
             op: "vjp",
             dtype: y.dtype(),
             reason: "function output must be float32 or float64".into(),
-        })
-        .into());
+        }));
     }
     // A callback may return a temporary saved by a previous invocation.
     // Its numeric value may be reused only after an explicit detach.
     if y.history()
         .is_some_and(|n| n.layer.id != 0 && n.layer.id != layer.id && n.layer.id != layer.parent)
     {
-        return Err(higher_order("vjp", y.dtype()).into());
+        return Err(higher_order("vjp", y.dtype()));
     }
     let mut output = Output::new(&y);
     // A function returning only a captured value has a zero derivative.
@@ -128,7 +137,141 @@ fn forward<E, A: DetachAux>(
     } else {
         y
     };
-    Ok(((value, aux.detach_aux()), output))
+    Ok((value, output))
+}
+
+/// Reusable multi-output reverse pass. Each application takes one seed per
+/// output, returning one cotangent per input position, including unused ones.
+pub struct MultiPullback {
+    outputs: Vec<Output>,
+    targets: Vec<Target>,
+    ids: Vec<TensorId>,
+}
+
+impl MultiPullback {
+    /// Compute the sum of the output VJPs in one traversal.
+    pub fn apply(&self, seeds: &[Tensor]) -> Result<Vec<Tensor>> {
+        match seeds {
+            [a] => self.run(&[Some(a)]),
+            [a, b] => self.run(&[Some(a), Some(b)]),
+            [a, b, c] => self.run(&[Some(a), Some(b), Some(c)]),
+            _ => self.run(&seeds.iter().map(Some).collect::<Vec<_>>()),
+        }
+    }
+
+    /// Implicit unit cotangent for exactly one scalar output.
+    pub fn apply_scalar(&self) -> Result<Vec<Tensor>> {
+        self.run(&[None])
+    }
+
+    /// Transfer a one-input, one-output trace to the original scalar-or-vector
+    /// pullback API without evaluating the callback a second time.
+    pub fn into_single(mut self) -> Result<Pullback> {
+        if self.outputs.len() != 1 || self.targets.len() != 1 {
+            return Err(Error::InvalidArgument {
+                op: "vjp",
+                reason: "a single pullback requires one input and one output",
+            });
+        }
+        Ok(Pullback {
+            output: self.outputs.pop().expect("one output"),
+            target: self.targets.pop().expect("one input"),
+        })
+    }
+
+    fn seed_error(&self, reason: String) -> Error {
+        Error::Autograd(AutogradError {
+            kind: AutogradErrorKind::SeedMismatch,
+            op: "vjp",
+            dtype: self.outputs[0].dtype,
+            reason: reason.into(),
+        })
+    }
+
+    fn run(&self, seeds: &[Option<&Tensor>]) -> Result<Vec<Tensor>> {
+        if seeds.len() != self.outputs.len() {
+            return Err(self.seed_error(format!(
+                "expected {} output seeds, got {}",
+                self.outputs.len(),
+                seeds.len()
+            )));
+        }
+        let mut table = super::reverse_many(&self.outputs, seeds, &self.ids, "vjp")?;
+        self.targets
+            .iter()
+            .map(|target| target.gradient(table.remove(&target.id)))
+            .collect()
+    }
+}
+
+/// Evaluate a multi-input callback once, retaining its original error type.
+/// Aliased inputs are distinct variables. Aliased outputs remain shared roots.
+pub fn try_vjp_many<F, E>(
+    f: F,
+    inputs: &[Tensor],
+) -> std::result::Result<(Vec<Tensor>, MultiPullback), TransformError<E>>
+where
+    F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
+{
+    let first = inputs.first().ok_or(Error::InvalidArgument {
+        op: "vjp",
+        reason: "expected at least one input tensor",
+    })?;
+    let layer = mode::next(first.dtype())?;
+    let args = inputs
+        .iter()
+        .map(|x| temporary(x, layer))
+        .collect::<Result<Vec<_>>>()?;
+    let _scope = mode::enter(layer);
+    let results = enable_grad(|| f(&args)).map_err(TransformError::Callback)?;
+    if results.is_empty() {
+        return Err(Error::InvalidArgument {
+            op: "vjp",
+            reason: "expected at least one output tensor",
+        }
+        .into());
+    }
+    let mut outputs = Vec::with_capacity(results.len());
+    let values = results
+        .into_iter()
+        .map(|value| {
+            let (value, output) = project_output(value, layer)?;
+            outputs.push(output);
+            Ok(value)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let targets = args.iter().map(Target::new).collect();
+    let ids = args.iter().map(Tensor::id).collect();
+    Ok((
+        values,
+        MultiPullback {
+            outputs,
+            targets,
+            ids,
+        },
+    ))
+}
+
+/// Evaluate several tensor outputs and build a reusable pullback. Pass the
+/// cotangents in the same order as the outputs. See [`vjp_structured`] for
+/// nested cotangents.
+///
+/// ```
+/// use rivet_core::{Device, Tensor, autograd::vjp_many};
+/// let x = Tensor::full(2f64, (), &Device::Cpu)?;
+/// let y = Tensor::full(3f64, (), &Device::Cpu)?;
+/// let (_, pb) = vjp_many(|p| Ok(vec![p[0].mul(&p[1])?, p[0].add(&p[1])?]),
+///                        &[x.clone(), y.clone()])?;
+/// let grads = pb.apply(&[x, y])?;
+/// assert_eq!(grads[0].to_scalar::<f64>()?, 9.);
+/// assert_eq!(grads[1].to_scalar::<f64>()?, 7.);
+/// # Ok::<(), rivet_core::Error>(())
+/// ```
+pub fn vjp_many<F>(f: F, inputs: &[Tensor]) -> Result<(Vec<Tensor>, MultiPullback)>
+where
+    F: FnOnce(&[Tensor]) -> Result<Vec<Tensor>>,
+{
+    try_vjp_many(f, inputs).map_err(core_error)
 }
 
 /// Evaluate f once and return its detached value and a reusable pullback.

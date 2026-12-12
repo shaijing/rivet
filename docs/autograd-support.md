@@ -1,6 +1,6 @@
 # 反向求导支持矩阵
 
-Rust 需启用 `rivet-core/autograd`，Python 扩展已启用。以下各行支持 CPU F32 和 F64，适用于持久叶子的 `backward`、单输入 `vjp` 及选择位置参数的 `grad` 和 `value_and_grad`。矩阵中的名称可直接传给 `Tensor.supports_backward`。对掩码和索引操作，请查询浮点数据分支的 dtype。
+Rust 需启用 `rivet-core/autograd`，Python 扩展已启用。以下各行支持 CPU F32 和 F64，适用于持久叶子的 `backward`、[已有图查询](autograd-gradients.md)、[多输入输出 VJP](autograd-vjp.md) 及选择位置参数的 `grad` 和 `value_and_grad`。矩阵中的名称可直接传给 `Tensor.supports_backward`。对掩码和索引操作，请查询浮点数据分支的 dtype。
 
 | 能力查询名 | 形状及布局 | 反向行为和限制 |
 | --- | --- | --- |

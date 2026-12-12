@@ -3,6 +3,11 @@
 
 mod aux;
 mod engine;
+mod gradients;
+mod query;
+use engine::Destination;
+pub use gradients::Gradients;
+pub use query::{GradOptions, UnusedGrad, backward_many, gradients};
 pub(crate) mod graph;
 pub(crate) mod mode;
 mod rules;
@@ -16,8 +21,10 @@ pub(crate) use rules::{
     UnaryRule, VectorRule, sum_to_shape,
 };
 pub use transform::{
-    Argnums, Pullback, TransformError, grad, grad_with_aux, grad_wrt, grad_wrt_with_aux, try_vjp,
+    Argnums, MultiPullback, Pullback, StructuredPullback, TensorTree, TransformError, grad,
+    grad_with_aux, grad_wrt, grad_wrt_with_aux, try_vjp, try_vjp_many, try_vjp_structured,
     value_and_grad, value_and_grad_with_aux, value_and_grad_wrt, value_and_grad_wrt_with_aux, vjp,
+    vjp_many, vjp_structured,
 };
 
 use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};
@@ -104,9 +111,10 @@ impl Output {
         } else {
             "grad"
         };
-        let _scope = mode::reverse(op, self.dtype, self.parent)?;
-        let _recording = GradModeGuard::new(self.parent != 0);
-        engine::run(self, seed, targets, op)
+        match targets {
+            Some(ids) => reverse_many(std::slice::from_ref(self), &[seed], ids, op),
+            None => execute(std::slice::from_ref(self), &[seed], Destination::Slots, op),
+        }
     }
 }
 
@@ -132,4 +140,31 @@ pub(crate) fn backward(value: &Tensor, seed: Option<&Tensor>) -> Result<()> {
     reject_temporary(value, "backward")?;
     Output::new(value).reverse(seed, None)?;
     Ok(())
+}
+
+fn reverse_many(
+    outputs: &[Output],
+    seeds: &[Option<&Tensor>],
+    targets: &[TensorId],
+    op: &'static str,
+) -> Result<HashMap<TensorId, Tensor>> {
+    execute(outputs, seeds, Destination::Transform(targets), op)
+}
+
+fn execute(
+    outputs: &[Output],
+    seeds: &[Option<&Tensor>],
+    destination: Destination<'_>,
+    op: &'static str,
+) -> Result<HashMap<TensorId, Tensor>> {
+    let first = outputs.first().ok_or(Error::InvalidArgument {
+        op,
+        reason: "expected at least one output",
+    })?;
+    if outputs.iter().any(|o| o.parent != first.parent) {
+        return Err(higher_order(op, first.dtype));
+    }
+    let _scope = mode::reverse(op, first.dtype, first.parent)?;
+    let _recording = GradModeGuard::new(first.parent != 0);
+    engine::run(outputs, seeds, destination, op)
 }

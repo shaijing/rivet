@@ -1,4 +1,5 @@
 use super::*;
+use crate::autograd::gradients::PyGradients;
 
 #[pymethods]
 impl PyTensor {
@@ -36,6 +37,17 @@ impl PyTensor {
             Some(seed) => self.inner.backward_with(&seed.inner),
             None => self.inner.backward(),
         })
+        .map_err(to_py_err)
+    }
+
+    /// Return gradients for reachable leaves without updating their slots.
+    #[pyo3(signature = (seed=None))]
+    fn gradients(&self, py: Python<'_>, seed: Option<&Self>) -> PyResult<PyGradients> {
+        py.detach(|| match seed {
+            Some(seed) => self.inner.gradients_with(&seed.inner),
+            None => self.inner.gradients(),
+        })
+        .map(PyGradients::from)
         .map_err(to_py_err)
     }
 
