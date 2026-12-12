@@ -133,15 +133,36 @@ impl Program {
     }
 
     pub(super) fn linearize_one(&self, active: Option<usize>) -> Result<LinearizedProgram> {
+        let ids = active.map_or_else(|| (0..self.inputs.len()).collect::<Vec<_>>(), |id| vec![id]);
+        self.linearize_selected(&ids, true)
+    }
+
+    // While a trace is live, an intermediate result can be a formal
+    // parameter. Keep its original SSA identity through coefficient emission.
+    pub(super) fn linearize_selected(
+        &self,
+        targets: &[usize],
+        prune: bool,
+    ) -> Result<LinearizedProgram> {
         self.validate()?;
-        let mut draft = Draft::new(active.map_or(self.inputs.as_slice(), |i| {
-            std::slice::from_ref(&self.inputs[i])
-        }));
-        let mut directions = (0..self.inputs.len())
-            .map(|i| match active {
-                None => Some(draft.input(i)),
-                Some(pos) => (pos == i).then(|| draft.input(0)),
-            })
+        let mut selected = vec![None; self.uses.len()];
+        for (i, &id) in targets.iter().enumerate() {
+            let slot = selected
+                .get_mut(id)
+                .ok_or_else(|| invalid("linearize", i, "unknown target"))?;
+            if slot.replace(i).is_some() {
+                return Err(invalid("linearize", i, "repeated target identity"));
+            }
+        }
+        let mut draft = Draft::new(
+            &targets
+                .iter()
+                .map(|&id| self.spec(id).clone())
+                .collect::<Vec<_>>(),
+        );
+        let mut directions = selected[..self.inputs.len()]
+            .iter()
+            .map(|v| v.map(|i| draft.input(i)))
             .collect::<Vec<_>>();
         let mut saved = HashMap::new();
         let mut outputs = self.outputs.clone();
@@ -153,7 +174,8 @@ impl Program {
             live[id] = true;
         }
         for (i, step) in self.steps.iter().enumerate().rev() {
-            if live[self.inputs.len() + i]
+            if selected[self.inputs.len() + i].is_none()
+                && live[self.inputs.len() + i]
                 && !matches!(
                     step.op,
                     Primitive::Less
@@ -168,6 +190,10 @@ impl Program {
             }
         }
         for (i, step) in self.steps.iter().enumerate() {
+            if let Some(pos) = selected[self.inputs.len() + i] {
+                directions.push(Some(draft.input(pos)));
+                continue;
+            }
             if !live[self.inputs.len() + i] {
                 directions.push(None);
                 continue;
@@ -196,6 +222,14 @@ impl Program {
                     b.residual(spec.clone())
                 })
             };
+            if let Primitive::Remat(p) = &step.op {
+                let input = step.args[0];
+                let r = save(&mut draft, input, self.spec(input));
+                let pair = Arc::new(p.linearize()?);
+                let d = ds[0].expect("live unary tangent");
+                directions.push(Some(draft.push(LinearOp::Replay(pair, r, d, false))?));
+                continue;
+            }
             if let Primitive::Custom(c) = &step.op {
                 let result = draft.custom(c, step, &mut primal, &ds, save)?;
                 directions.push(result);
@@ -263,7 +297,8 @@ impl Program {
             .map(|&id| draft.result(directions[id], self.spec(id)))
             .collect::<Result<Vec<_>>>()?;
         let linear = draft.finish(roots)?;
-        let primal = Program::new(self.inputs.clone(), primal.steps, outputs).pruned();
+        let primal = Program::new(self.inputs.clone(), primal.steps, outputs);
+        let primal = if prune { primal.pruned() } else { primal };
         primal.validate()?;
         Ok(LinearizedProgram {
             primal,

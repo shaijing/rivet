@@ -3,6 +3,8 @@ mod branch;
 mod cuda;
 mod custom;
 mod expr;
+mod expression;
+mod jet;
 mod jit;
 pub(crate) mod linear;
 mod mapping;
@@ -26,11 +28,13 @@ use rivet_core::{
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
+    expression::register(m)?;
     branch::register(m)?;
     cuda::register(m)?;
     custom::register(m)?;
     registry::register(m)?;
     jit::register(m)?;
+    jet::register(m)?;
     mapping::register(m)?;
     linear::register(m)?;
     m.add_function(wrap_pyfunction!(_tracing_ir, m)?)?;
@@ -376,9 +380,8 @@ fn _expr_value_and_grad(
             return x.reshape(&x.spec().shape).map(Some).map_err(failure);
         }
         if x.is_instance_of::<PyTensor>() {
-            return Err(PyTypeError::new_err(
-                "pass the selected parameter as an expression",
-            ));
+            let t = x.cast::<PyTensor>()?;
+            return Expr::capture(&t.get().inner).map(Some).map_err(failure);
         }
         Ok(None)
     })?;

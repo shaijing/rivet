@@ -191,3 +191,13 @@ impl PyExpr {
         Ok(Self { inner })
     }
 }
+
+#[pymethods]
+impl PyExpr {
+    fn _checkpoint(&self, f: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let p = trace(f, std::slice::from_ref(self.inner.spec()))?;
+        Ok(Self {
+            inner: self.inner.checkpoint(&p).map_err(failure)?,
+        })
+    }
+}

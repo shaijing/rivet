@@ -14,6 +14,8 @@ pub use cache::{Jit, StaticJit, jit, jit_with_static};
 pub use compiled::CompiledProgram;
 pub(crate) use compiled::CompiledRule;
 mod batch;
+mod jet;
+pub use jet::{jet, jet2};
 mod effects;
 pub use effects::ProgramEffect;
 mod branch;
@@ -25,6 +27,7 @@ mod optimize;
 mod primitive;
 mod random;
 mod registry;
+mod remat;
 pub use linear::index::IndexAction;
 pub use primitive::Primitive;
 pub use random::RandomDraw;
@@ -170,6 +173,14 @@ impl Expr {
             spec,
         })
     }
+    /// Capture an untracked constant in the innermost active SSA trace.
+    pub fn capture(value: &Tensor) -> Result<Self> {
+        TRACING.with_borrow(|t| {
+            t.as_ref()
+                .ok_or_else(|| invalid("capture requires a live trace"))?
+                .constant(value)
+        })
+    }
     pub fn constant(&self, value: &Tensor) -> Result<Self> {
         self.bind(Primitive::Constant(value.clone()), &[])
     }
@@ -244,12 +255,12 @@ impl Expr {
 }
 
 thread_local! {
-    static TRACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TRACING: std::cell::RefCell<Option<Expr>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Whether Rust is evaluating a callback on abstract arrays in this thread.
 pub fn tracing_ir() -> bool {
-    TRACING.get()
+    TRACING.with_borrow(Option::is_some)
 }
 
 /// Trace a fallible foreign callback without erasing its exception type.
@@ -288,7 +299,9 @@ where
         })
         .collect::<Vec<_>>();
     let ys = {
-        let _restore = std::mem::DropGuard::new(TRACING.replace(true), |old| TRACING.set(old));
+        let _restore = std::mem::DropGuard::new(TRACING.replace(Some(args[0].clone())), |old| {
+            TRACING.set(old)
+        });
         super::vmap::randomness::pure_trace(|| f(&args))?
     };
     if ys.iter().any(|x| !trace.ptr_eq(&x.trace)) {

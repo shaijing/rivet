@@ -8,6 +8,7 @@ use std::collections::HashMap;
 enum Attribute<'a> {
     None,
     Bits(u64),
+    Remat(usize),
     Custom(usize),
     Cast(DType),
     Special(crate::Special),
@@ -22,6 +23,7 @@ impl Primitive {
     fn attribute(&self) -> Attribute<'_> {
         use Primitive::*;
         match self {
+            Remat(p) => Attribute::Remat(std::sync::Arc::as_ptr(p).addr()),
             Custom(c) => Attribute::Custom(c.key()),
             Branch(b) => Attribute::Branch(b.key()),
             Constant(t) => Attribute::Bits(t.id().as_u64()),
@@ -150,7 +152,10 @@ impl Program {
                 .filter(|_| {
                     !matches!(
                         step.op,
-                        Primitive::Random(_) | Primitive::Branch(_) | Primitive::Custom(_)
+                        Primitive::Random(_)
+                            | Primitive::Remat(_)
+                            | Primitive::Branch(_)
+                            | Primitive::Custom(_)
                     )
                 })
                 .map(|xs| step.op.execute(&xs))

@@ -351,7 +351,7 @@ impl Emitter<'_> {
                 Less | LoopIndex | LoopGuard => unreachable!("interpreted control flow"),
                 Custom(_) | Cast(_) | Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
                 Index(_) | IndexedAdd(_) => unreachable!("index stage boundary"),
-                Constant(_) | Random(_) | Branch(_) | Matmul | Sum(..) | Mean(..) => {
+                Constant(_) | Random(_) | Remat(_) | Branch(_) | Matmul | Sum(..) | Mean(..) => {
                     unreachable!("stage boundary")
                 }
             };

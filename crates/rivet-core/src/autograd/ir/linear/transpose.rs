@@ -67,6 +67,11 @@ pub fn transpose(program: &VerifiedLinearProgram) -> Result<VerifiedLinearProgra
             continue;
         };
         match op {
+            LinearOp::Replay(pair, r, x, reverse) => {
+                let rebound = ResidualId(b.arena, r.1);
+                let term = b.push(LinearOp::Replay(pair.clone(), rebound, g, !reverse))?;
+                b.add(&mut slots[x.1], term)?;
+            }
             LinearOp::Branch(branch, x) => {
                 let term = b.push(LinearOp::Branch(Box::new(branch.adjoint(&b)?), g))?;
                 b.add(&mut slots[x.1], term)?;

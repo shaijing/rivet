@@ -2,6 +2,7 @@ mod aux;
 mod check;
 mod checkpoint;
 mod complex;
+mod curvature;
 mod custom;
 mod debug;
 pub(crate) mod gradients;
@@ -56,6 +57,7 @@ pub(crate) fn to_py_err(err: CoreAutogradError) -> PyErr {
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("AutogradError", m.py().get_type::<AutogradError>())?;
     custom::register(m)?;
+    curvature::register(m)?;
     complex::register(m)?;
     debug::register(m)?;
     checkpoint::register(m)?;

@@ -29,6 +29,17 @@ impl Program {
                         key: None,
                         batch_rank: 0,
                     }),
+                    Primitive::Remat(body) => {
+                        out.push(ProgramEffect {
+                            path: path.clone(),
+                            op: "checkpoint",
+                            key: None,
+                            batch_rank: 0,
+                        });
+                        path.push(0);
+                        walk(body, path, out);
+                        path.pop();
+                    }
                     Primitive::Branch(branch) => {
                         for (index, arm) in branch.branches().iter().enumerate() {
                             path.push(index);

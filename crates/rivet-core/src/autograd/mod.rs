@@ -2,6 +2,12 @@
 //! Explicit backward accumulates into leaves. Function transforms return gradients directly.
 
 mod accumulation;
+mod curvature;
+pub use curvature::{
+    CurvatureOperator, FisherMetric, SparseDerivative, SparsityPattern, fisher_operator,
+    fisher_vector_product, gauss_newton_operator, gauss_newton_product, sparse_hessian,
+    sparse_jacobian,
+};
 mod complex;
 pub use complex::{
     ComplexLinearization, ComplexPullback, complex_grad, complex_jvp, complex_linearize,
@@ -35,6 +41,9 @@ pub use ir::ProgramEffect;
 pub use ir::linear::CustomDerivative;
 pub(crate) use ir::linear::TapeFragment;
 pub use ir::linear::{
+    ExprLinearMap, hessian_expr, hvp_expr, linear_transpose_expr, linearize_expr,
+};
+pub use ir::linear::{
     LinearBatchStats, LinearMap, LinearizedProgram, VerifiedLinearProgram, transpose,
 };
 pub use ir::{
@@ -45,6 +54,7 @@ pub use ir::{
 };
 #[cfg(feature = "cuda")]
 pub use ir::{CudaLinearMap, CudaLinearizedProgram, CudaMesh, CudaMeshProgram, CudaProgram};
+pub use ir::{jet, jet2};
 mod jacobian;
 pub(crate) mod vmap;
 pub use jacobian::jacrev as jacobian;

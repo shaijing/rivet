@@ -58,6 +58,10 @@ fn local(
             d.bind(LoopGuard, &[input(0), d]).map(Some)
         };
     }
+    if let Remat(p) = &step.op {
+        let differentiated = if transpose { p.vjp()? } else { p.jvp()? };
+        return Ok(differentiated.replay(&[x.clone(), d.clone()])?.pop());
+    }
     if let Custom(c) = &step.op {
         return c.local(values, step, position, d, transpose);
     }

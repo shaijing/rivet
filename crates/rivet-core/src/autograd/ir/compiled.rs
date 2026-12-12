@@ -52,7 +52,7 @@ pub(super) fn dependencies(p: &Program, root: usize) -> Vec<bool> {
 impl Program {
     /// Compile to native CPU loops. Requires clang on the host.
     pub fn compile(&self) -> Result<CompiledProgram> {
-        let program = self.optimized()?;
+        let program = self.inline_remat()?.optimized()?;
         program.validate()?;
         // A draw is effect-free for a fixed stream, but enclosing maps or
         // checkpoints choose that stream per invocation. Pass samples as
@@ -207,7 +207,7 @@ impl CompiledProgram {
         let differentiated = if let Some(mask) = &active {
             let mut tangent = local.jvp_active(mask)?;
             tangent.outputs.remove(0);
-            tangent
+            tangent.pruned()
         } else {
             local.vjp()?
         };

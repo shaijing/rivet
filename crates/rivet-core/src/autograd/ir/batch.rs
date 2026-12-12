@@ -249,6 +249,12 @@ impl Program {
                                     &args.iter().collect::<Vec<_>>(),
                                 )?
                             }
+                            Remat(p) => x.expr.checkpoint(&p.vmap_with_randomness(
+                                size,
+                                &[Some(0)],
+                                &[Some(0)],
+                                randomness,
+                            )?)?,
                             Branch(b) => {
                                 let args = step
                                     .args

@@ -3,6 +3,7 @@
 from inspect import Parameter, signature
 
 from ._rivet import (
+    ExprLinearMap,
     Linearization,
     LinearMap,
     SymbolicLinearization,
@@ -12,6 +13,7 @@ from ._rivet import (
     _Argnums,
     _directional_derivative,
     _empty_value_and_grad,
+    _expr_linearize,
     _expr_value_and_grad,
     _hessian,
     _hessian_operator,
@@ -219,6 +221,15 @@ def _matrix_transform(f, argnums, transform, chunk_size, has_aux, *options):
         if kwargs and last >= len(args):
             fn, args, kwargs = _keyword_arguments(f, args, kwargs, positions)
         bound, params = _bind(fn, args, kwargs, positions, multiple)
+        if _tracing_ir():
+            _, push, aux = _expr_linearize(bound, params, False, has_aux)
+            if transform is _hessian:
+                blocks = push._hessian(chunk_size, *options)
+            else:
+                blocks = push.jacobian(
+                    reverse=transform is _jacrev, chunk_size=chunk_size
+                )
+            return (blocks, aux) if has_aux else blocks
         if has_aux:
             primary = _Auxiliary(bound)
             blocks = transform(primary, params, chunk_size, *options)
@@ -249,6 +260,12 @@ def hessian(f, argnums=0, *, chunk_size=16, max_bytes=1 << 30, has_aux=False):
 def vjp(f, x, *args, has_aux=False):
     """Return (value, pullback), appending detached aux when has_aux=True."""
     _check_aux(has_aux)
+    if _tracing_ir():
+        value, push, aux = _expr_linearize(
+            f, (x, *args) if args else x, bool(args), has_aux
+        )
+        result = (value, push.transpose())
+        return (*result, aux) if has_aux else result
     if not has_aux:
         return _vjp(f, x, *args)
     primary = _Auxiliary(f)
@@ -272,6 +289,14 @@ def hvp(f, primals, tangents, *, has_aux=False):
     """
     _check_aux(has_aux)
     primary = _Auxiliary(f) if has_aux else f
+    if _tracing_ir():
+        _, mapping, aux = _expr_linearize(
+            f, primals, isinstance(primals, tuple), has_aux
+        )
+        result = mapping._hvp(tangents)
+        if isinstance(primals, tuple) and len(primals) == 1:
+            result = result[0]
+        return (result, aux) if has_aux else result
     result = _directional(_hvp, primary, primals, tangents)
     if isinstance(primals, tuple) and len(primals) == 1:
         result = result[0]
@@ -281,6 +306,13 @@ def hvp(f, primals, tangents, *, has_aux=False):
 def jvp(f, primals, tangents, *, has_aux=False):
     """Return (value, tangent), appending detached aux when has_aux=True."""
     _check_aux(has_aux)
+    if _tracing_ir():
+        multiple = isinstance(primals, tuple)
+        if multiple and not isinstance(tangents, tuple):
+            raise TypeError("tuple primals require tuple tangents")
+        value, push, aux = _expr_linearize(f, primals, multiple, has_aux)
+        tangent = push(*tangents) if multiple else push(tangents)
+        return (value, tangent, aux) if has_aux else (value, tangent)
     if not has_aux:
         return _directional(_jvp, f, primals, tangents)
     primary = _Auxiliary(f)
@@ -308,6 +340,9 @@ def _linear_map(transform, f, primals):
 def linearize(f, *primals, has_aux=False):
     """Return (value, pushforward), appending detached aux when has_aux=True."""
     _check_aux(has_aux)
+    if _tracing_ir():
+        value, push, aux = _expr_linearize(f, primals, True, has_aux)
+        return (value, push, aux) if has_aux else (value, push)
     if not has_aux:
         return _linear_map(_linearize, f, primals)
     primary = _Auxiliary(f)
@@ -364,7 +399,7 @@ def linear_transpose(f, *primals):
     """
     if isinstance(f, Linearization) and not primals:
         return f.verified().transpose()
-    if isinstance(f, LinearMap):
+    if isinstance(f, (LinearMap, ExprLinearMap)):
         if primals:
             raise TypeError("a verified map already has a bound environment")
         return f.transpose()
@@ -373,5 +408,7 @@ def linear_transpose(f, *primals):
             "expected a verified map or a linear callable with input examples"
         )
     _, linear = linearize(f, *primals)
+    if isinstance(linear, ExprLinearMap):
+        return linear._checked_transpose()
     linear._check_linear()
     return linear.transpose

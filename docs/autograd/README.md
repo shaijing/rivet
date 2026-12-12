@@ -23,3 +23,5 @@
 [复数和混合精度](complex_precision.md)给出实内积、共轭、全纯性检查和主参数精度约定。
 
 [CUDA 运行时](cuda_runtime.md)与[设备端程序](cuda_program.md)介绍异步生命周期、编译、转置、重算和网格。
+
+[自定义规则复验](custom_acceptance.md) · [Taylor 模式](taylor.md) · [矩阵自由曲率和稀疏导数](curvature.md)

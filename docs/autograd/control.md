@@ -48,3 +48,11 @@ Rust 的 jit_with_static 可使用 (PrimitiveId, RandomKey) 作为特化键。Py
 Rust 的 `compiled.run_donated(inputs, donor_index)` 取得输入向量的所有权。Python 使用 `compiled.run_donated(*args)`，在一处输入叶子传入 `DonationBuffer(tensor)`。两个接口都返回结果与实际复用标记。Python 可通过 consumed 查看状态，所有别名共享同一次消费，签名检查或执行失败也不能重复使用已消费的移交对象。
 
 仅同步 CPU、单输出、逐元素单循环、无临时存储、规格匹配且完整连续的独占输入可复用。视图、其他引用、残差、外层微分和不满足条件的程序走正常分配路径。仍持有原 Tensor 的 Python 变量会阻止复用。未授权的普通调用不会移交输入。
+
+## 嵌套表达式与受检重计算
+
+Rust 在追踪内部调用 linearize_expr(outputs, targets)，返回 ExprLinearMap。其 apply 接收当前轨迹的方向，transpose 返回经逆序验证的映射。hessian_expr 给出按输出、第一参数、第二参数排列的块，hvp_expr 直接计算单方向曲率积。linear_transpose_expr 对原表达式检查相对于形式参数的齐次性。使用相同值作为多个参数时，可用独立 reshape 恒等表达式区分形式位置。Expr::capture 仅允许在活跃轨迹中引入未追踪常量。
+
+Python 中的 make_ir 和 jit 自动分派 jvp、vjp、linearize、linear_transpose、jacfwd、jacrev、jacobian、hessian 和 hvp。也可直接调用 linearize_expr、hessian_expr 和 Expr.capture。表达式与系数绑定到当前 arena，不能把句柄带出追踪作用域。闭包中的常量参数可提升为独立的形式位置，外层活跃表达式作为系数继续求导。空参数树保留输出结构。Jacobian 逐块生成基向量，Hessian 在构造基之前检查总结果预算。
+
+checkpoint 在 SSA 中接受一个参数和一个结果。Rust 用 x.checkpoint(&body)，Python 用 checkpoint(f, x)。Program.effects 标记区域及其内部的随机键和运行时检查。直接线性化保存区域输入，正向与转置在应用时重算所需系数。生成原生代码前展开重计算区域并重新验证签名。只将纯计算放入该区域，外部写入无法被追踪或回滚。

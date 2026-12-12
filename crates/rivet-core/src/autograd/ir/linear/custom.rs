@@ -54,7 +54,7 @@ enum Role {
     Linear,
 }
 
-fn homogeneous(p: &Program, n: usize) -> Result<()> {
+pub(super) fn homogeneous(p: &Program, n: usize) -> Result<()> {
     use Primitive::*;
     use Role::*;
     let mut roles = vec![Coefficient; n];
@@ -79,7 +79,7 @@ fn homogeneous(p: &Program, n: usize) -> Result<()> {
             }
             (Mul | Matmul, [Linear, Coefficient | Zero] | [Coefficient | Zero, Linear]) => Linear,
             (Div, [Linear, Coefficient]) => Linear,
-            (Random(_) | LoopIndex | LoopGuard | Branch(_) | Custom(_), _) => {
+            (Remat(_) | Random(_) | LoopIndex | LoopGuard | Branch(_) | Custom(_), _) => {
                 return Err(invalid(
                     s.op.name(),
                     i,
@@ -385,7 +385,7 @@ impl Draft {
                         self.push(LinearOp::Matrix(m, id))
                     })
                     .transpose()?,
-                LinearOp::Branch(..) => {
+                LinearOp::Replay(..) | LinearOp::Branch(..) => {
                     return Err(invalid("custom", 0, "branch in custom derivative"));
                 }
             };

@@ -15,6 +15,7 @@ pub enum Primitive {
     Scalar(f64, DType),
     /// An explicit key and shape. No draw occurs during tracing.
     Random(RandomDraw),
+    Remat(std::sync::Arc<super::Program>),
     Branch(super::Branch),
     Custom(super::linear::CustomDerivative),
     Add,
@@ -62,6 +63,7 @@ impl Primitive {
             Self::Constant(_) => "constant",
             Self::Scalar(..) => "scalar",
             Self::Custom(c) => c.name(),
+            Self::Remat(_) => "checkpoint",
             Self::Branch(b) => b.name(),
             Self::Random(draw) => draw.name(),
             Self::Add => "add",
@@ -177,6 +179,7 @@ impl Primitive {
                 .shape
                 .broadcast_shape_binary_op(&inputs[1].shape)?,
             Self::Custom(c) => return c.infer(inputs),
+            Self::Remat(p) => return p.remat_output(inputs[0]),
             Self::Branch(b) => return b.infer(inputs),
             Self::Cast(dtype) => {
                 self.check_type(*dtype, &inputs[0].device)?;
@@ -256,6 +259,14 @@ impl Primitive {
         }
         match self {
             Self::Custom(c) => c.execute(inputs),
+            Self::Remat(p) => {
+                p.remat_output(&TensorSpec::of(inputs[0]))?;
+                let body = p.clone();
+                crate::autograd::checkpoint(
+                    move |x| Ok(body.run(std::slice::from_ref(x))?.remove(0)),
+                    inputs[0],
+                )
+            }
             Self::Branch(b) => b.execute(inputs),
             Self::Constant(t) => {
                 self.check_constant(t)?;

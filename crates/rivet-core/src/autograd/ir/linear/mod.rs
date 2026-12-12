@@ -4,6 +4,10 @@ pub(in crate::autograd) mod batched;
 pub use batched::LinearBatchStats;
 mod branch;
 mod build;
+mod expression;
+pub use expression::{
+    ExprLinearMap, hessian_expr, hvp_expr, linear_transpose_expr, linearize_expr,
+};
 mod custom;
 mod nested;
 mod special;
@@ -107,6 +111,7 @@ enum LinearOp {
     Zero(TensorSpec),
     Add(TangentId, TangentId),
     Matrix(matrix::Matrix, TangentId),
+    Replay(Arc<LinearizedProgram>, ResidualId, TangentId, bool),
     Branch(Box<branch::Selection>, TangentId),
     Apply(Action<ResidualId>, TangentId),
 }
@@ -181,6 +186,20 @@ impl Draft {
         let infer =
             |p: Primitive, xs: &[&TensorSpec]| p.infer(xs).map_err(|e| invalid(p.name(), limit, e));
         match op {
+            LinearOp::Replay(pair, r, x, reverse) => {
+                if r.0 != self.arena || self.residuals.get(r.1) != pair.primal().inputs().first() {
+                    return Err(invalid("checkpoint", limit, "wrong region residual"));
+                }
+                let body = if *reverse {
+                    transpose(pair.linear())?
+                } else {
+                    pair.linear().clone()
+                };
+                if body.inputs() != std::slice::from_ref(get(*x)?) {
+                    return Err(invalid("checkpoint", limit, "wrong direction signature"));
+                }
+                Ok(body.output_specs().remove(0))
+            }
             LinearOp::Branch(branch, x) => branch.infer(self, get(*x)?),
             LinearOp::Matrix(m, x) => m.infer(self, get(*x)?),
             LinearOp::Zero(s) => Ok(s.clone()),
@@ -286,6 +305,22 @@ impl Draft {
         for (i, op) in self.ops.iter().enumerate() {
             let spec = self.specs[self.inputs + i].clone();
             let (op, args) = match op {
+                LinearOp::Replay(pair, r, x, reverse) => {
+                    let mut coefficients = pair.primal().clone();
+                    coefficients.outputs.remove(0);
+                    let mut args =
+                        coefficients
+                            .pruned()
+                            .append_region(inputs.len(), &mut steps, vec![r.1]);
+                    args.push(ids[x.1]);
+                    let body = if *reverse {
+                        transpose(pair.linear())?
+                    } else {
+                        pair.linear().clone()
+                    };
+                    ids.push(body.0.lowered.append_region(inputs.len(), &mut steps, args)[0]);
+                    continue;
+                }
                 LinearOp::Branch(branch, x) => branch.lower(self, *x, ids[x.1])?,
                 LinearOp::Matrix(m, x) => {
                     let mut id = m.factor.1;
@@ -351,7 +386,8 @@ impl VerifiedLinearProgram {
                     uses[r.1].push(i);
                 }
             }
-            if let LinearOp::Apply(Action::Scale(r), _)
+            if let LinearOp::Replay(_, r, _, _)
+            | LinearOp::Apply(Action::Scale(r), _)
             | LinearOp::Matrix(matrix::Matrix { factor: r, .. }, _) = op
             {
                 uses[r.1].push(i);
@@ -365,6 +401,7 @@ impl VerifiedLinearProgram {
             .ops
             .iter()
             .map(|op| match op {
+                LinearOp::Replay(..) => "checkpoint",
                 LinearOp::Branch(_, _) => "branch",
                 LinearOp::Matrix(m, _) => {
                     if m.left {

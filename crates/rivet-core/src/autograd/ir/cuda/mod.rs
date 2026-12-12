@@ -46,7 +46,7 @@ pub struct CudaProgram(Arc<Execution>);
 impl Program {
     pub fn compile_cuda(&self, device: &CudaDevice) -> Result<CudaProgram> {
         self.validate()?;
-        let program = self.pruned();
+        let program = self.inline_remat()?.pruned();
         program.validate()?;
         let mut code = String::from(emit::HEADER);
         let mut tables = Vec::with_capacity(program.steps.len());
