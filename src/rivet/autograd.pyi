@@ -411,3 +411,23 @@ class LossScaler:
 def parallel_backward(
     workers: int = 4, *, deterministic: bool = True
 ) -> AbstractContextManager[None]: ...
+@overload
+def sgd_step(
+    params: Tensor,
+    gradients: Tensor,
+    learning_rate: Tensor,
+    *,
+    velocity: Tensor | None = None,
+    momentum: Tensor | None = None,
+    weight_decay: Tensor | None = None,
+) -> tuple[Tensor, Tensor]: ...
+@overload
+def sgd_step(
+    params: _ParameterTree,
+    gradients: _ParameterTree,
+    learning_rate: Tensor,
+    *,
+    velocity: _ParameterTree = None,
+    momentum: Tensor | None = None,
+    weight_decay: Tensor | None = None,
+) -> tuple[_ParameterTree, _ParameterTree]: ...

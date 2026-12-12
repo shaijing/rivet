@@ -61,3 +61,15 @@ Release 下 Rivet Python 通过同一脚本 35/35，最大绝对误差为 0。Ru
 Rust 和 Python 分别执行 grad、value_and_grad、jvp、vjp、linearize、jacfwd、jacrev、hessian、hvp 的 81 个有序二元组合和 729 个有序三元组合。输入 1.25，基函数 x⁷。用单项式系数和指数推导期望值，方向和种子本身依赖 x，逐例检查回调只执行一次。另测广播、矩形矩阵、非连续方向与混合种子。
 
 [独立对照](../../bench/autograd_reference_compositions.py) 选取 16 个 F64 数值结果，JAX 0.11.2 与 PyTorch 2.14.0+cu130 在 CPU 上的最大绝对误差均为 0。PyTorch 在 jacfwd 内调用 linearize 的探测报嵌套前向 AD 不受支持，混合块对照显式使用单方向 torch.func.jvp，标量案例仍测试 linearize。JAX 混合块直接使用 linearize。
+
+## 应用级对照
+
+[共享脚本](../../bench/autograd_applications.py)使用固定 F64 输入，比较每个损失以及所有参数和方向的梯度。运行命令为 `OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1 JAX_PLATFORMS=cpu .venv/bin/python bench/autograd_applications.py --cpu 6 --runs 7 --calls 5`，使用含 JAX 和 PyTorch 的测试环境。计时列为首次调用 / 稳态中位耗时，单位 µs。首次调用包含框架初始化及适用的编译。每次 JAX 计算后同步。
+
+| 用例 | 损失 | 相对 Rivet 最大绝对差 | Rivet Release | torch.func | JAX eager | jax.jit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 正弦网络的 Poisson 残差与边界损失 | 66.4505377980 | 1.42e-14 | 976.34 / 31.39 | 569350.57 / 416.69 | 532297.07 / 8604.21 | 61439.74 / 9.36 |
+| 四次回归的 Hessian 与 HVP 正则化 | 44.3763715191 | 5.68e-14 | 386.71 / 56.35 | 29420.47 / 2942.95 | 761217.31 / 25961.19 | 141830.72 / 7.15 |
+| 五步带动量 SGD 的验证损失 | 1.4811060144 | 2.22e-16 | 85.31 / 59.73 | 1000.27 / 840.46 | 163818.08 / 17956.31 | 199012.22 / 11.15 |
+
+Rivet 在这些小型 CPU 用例的稳态仍慢于编译后的 JAX。元学习案例得到初值梯度 [−0.12692297, 0.05581727]、学习率梯度 7.26289869、动量梯度 0.80261064、衰减梯度 −0.32775451。当前按步展开，尚未对照 scan。Rust 与 Python 另有解析回归用例。

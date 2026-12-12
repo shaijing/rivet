@@ -488,3 +488,21 @@ pub fn directional_tree(
     )?;
     output.expect("successful callback").derivatives(values)
 }
+
+/// Apply a differentiable update to the parameter leaves. The updated
+/// parameters keep configuration fields, while velocity uses None slots.
+pub fn sgd_step_tree(
+    params: Tree,
+    gradients: &Tree,
+    learning_rate: &Tensor,
+    velocity: Option<&Tree>,
+    momentum: Option<&Tensor>,
+    weight_decay: Option<&Tensor>,
+) -> Result<(Tree, Tree)> {
+    let (xs, spec) = tree_flatten(params);
+    let g = spec.directions(gradients)?;
+    let v = velocity.map(|t| spec.directions(t)).transpose()?;
+    let (updated, buffers) =
+        super::sgd_step_many(&xs, &g, learning_rate, v.as_deref(), momentum, weight_decay)?;
+    Ok((spec.unflatten(&updated)?, spec.derivatives(buffers)?))
+}

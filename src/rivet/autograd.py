@@ -46,6 +46,7 @@ from ._rivet import (
     is_grad_enabled,
     no_grad,
     parallel_backward,
+    sgd_step,
     vjp,
 )
 from ._vmap import vmap
@@ -96,6 +97,7 @@ __all__ = [
     "linearize_symbolic",
     "no_grad",
     "parallel_backward",
+    "sgd_step",
     "tree_flatten",
     "value_and_grad",
     "vjp",

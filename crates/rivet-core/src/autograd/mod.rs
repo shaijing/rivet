@@ -32,6 +32,7 @@ mod parameters;
 pub(crate) mod precision;
 mod query;
 mod scaler;
+mod update;
 use engine::Destination;
 pub use engine::parallel::{ParallelGuard, ParallelOptions, parallel_backward};
 pub use gradients::Gradients;
@@ -39,11 +40,13 @@ pub use parameters::{
     Config, Tree, TreeLinearization, TreePullback, TreeSpec, TreeSymbolicLinearization,
     directional_tree, grad_tree, hessian_operator_tree, hessian_tree, hvp_tree, jacfwd_tree,
     jacobian_operator_tree, jacrev_tree, jvp_symbolic_tree, jvp_tree, linear_transpose_tree,
-    linearize_symbolic_tree, linearize_tree, tree_flatten, value_and_grad_tree, vjp_tree,
+    linearize_symbolic_tree, linearize_tree, sgd_step_tree, tree_flatten, value_and_grad_tree,
+    vjp_tree,
 };
 pub use precision::{AutocastGuard, MixedPrecision, autocast, current_autocast};
 pub use query::{GradOptions, UnusedGrad, backward_many, gradients};
 pub use scaler::{LossScaleState, LossScaler};
+pub use update::{sgd_step, sgd_step_many};
 pub(crate) mod graph;
 pub(crate) mod mode;
 mod rules;

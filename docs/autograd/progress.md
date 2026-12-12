@@ -55,3 +55,7 @@ Rust 314 项通过，Clippy -D warnings 和关闭 feature 检查通过。Release
 向量和树 Hessian 提交为 `04eda57 feat(core): support tensor and tree Hessian outputs`。新增可复用 Jacobian 和 Hessian 算子、多方向收缩、缓存 pullback 的显式种子求导和组合矩阵。Rust 322 项、Release Python 2217 项通过，零跳过。Clippy、Ruff 与关闭 feature 检查通过。对照见[混合变换](parity.md)。
 
 `RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_operators.py --cpu 6`，Release F64，7 轮中位数。长度为 16/4096/131072 时，复用 J 耗时 0.44/2.61/705.56 µs，复用 H 耗时 0.52/2.29/693.88 µs，逐次 HVP 为 3.45/9.36/1270.47 µs。最大尺寸对应 128 GiB 稠密矩阵，整个基准进程峰值 RSS 54044 KiB。exp 一、二、四、八、十阶方向收缩分别为 1.15/1.88/4.57/13.52/20.39 µs。下一步为可微参数更新。
+
+### 03.5 · 函数式参数更新
+
+03.1 与 03.4 提交为 `5de5cab feat(core): add matrix-free derivative operators`。新增 Rust 和 PyO3 的 sgd_step、速度和静态配置处理及[可执行示例](../../examples/differentiable_sgd.py)。Rust 330 项、Release Python 2224 项通过，零跳过，Clippy、Ruff、格式检查通过。示例验证损失为 0.004002444458256972。PINN、曲率正则与五步元学习的独立结果和性能见[应用对照](parity.md)。10.5 其余工作仍在进行，尤其是 scan、编译和隐式微分。

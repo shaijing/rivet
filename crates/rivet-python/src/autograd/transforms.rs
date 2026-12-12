@@ -15,6 +15,7 @@ use rivet_core::{
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTreeSpec>()?;
+    m.add_function(wrap_pyfunction!(sgd_step, m)?)?;
     m.add_class::<PyLinearization>()?;
     m.add_class::<PySymbolicLinearization>()?;
     m.add_class::<PyTangent>()?;
@@ -433,5 +434,38 @@ fn _linearize_symbolic(
             input: f.input,
             output,
         },
+    ))
+}
+
+/// Pure SGD with coupled weight decay. Return (parameters, velocity).
+#[pyfunction]
+#[pyo3(signature=(params,gradients,learning_rate,*,velocity=None,momentum=None,weight_decay=None))]
+fn sgd_step(
+    py: Python<'_>,
+    params: &Bound<'_, PyAny>,
+    gradients: &Bound<'_, PyAny>,
+    learning_rate: &PyTensor,
+    velocity: Option<&Bound<'_, PyAny>>,
+    momentum: Option<&PyTensor>,
+    weight_decay: Option<&PyTensor>,
+) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+    let mut xs = Vec::new();
+    let tree = Tree::primal(params, &mut xs)?;
+    let mut gs = Vec::with_capacity(xs.len());
+    tree.seeds(gradients, &mut gs)?;
+    let mut vs = Vec::new();
+    if let Some(v) = velocity {
+        tree.seeds(v, &mut vs)?;
+    }
+    let buffers = velocity.map(|_| vs.as_slice());
+    let lr = &learning_rate.inner;
+    let mu = momentum.map(|t| &t.inner);
+    let decay = weight_decay.map(|t| &t.inner);
+    let (next, velocity) = py
+        .detach(|| rivet_core::autograd::sgd_step_many(&xs, &gs, lr, buffers, mu, decay))
+        .map_err(|e| error(TransformError::Core(e)))?;
+    Ok((
+        tree.rebuild(py, &mut next.into_iter())?,
+        tree.derivatives(py, velocity)?,
     ))
 }

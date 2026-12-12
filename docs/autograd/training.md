@@ -96,3 +96,48 @@ fn main() -> Result<()> {
 - 对矩阵乘积 `A @ B`，上游为 G 时，两侧贡献为 `G @ Bᵀ`、`Aᵀ @ G`。反向只交换最后两个维度。只求一侧时只保存另一侧的数值。
 - 两个向量直接点积并返回标量。单个左向量临时增加行轴，右向量增加列轴。形状算子负责逆变换，批广播的反向规则将扩展轴求和一次。输入可以是预先构造的非连续视图，种子可以是不连续张量。
 - 求导支持 CPU F32、F64。相关说明见[多输入求导](multi.md)、[广播与四则运算](arithmetic.md)和[归约与视图](shape.md)。
+
+## 对优化过程求导
+
+[五步更新示例](../../examples/differentiable_sgd.py)同时优化初值、学习率、动量和权重衰减的外层目标。内层每次调用 `sgd_step` 返回新参数和新速度，不写原参数的梯度槽。对参数 p、梯度 g、速度 v、学习率 η、动量 μ 和衰减 λ，计算
+
+```text
+v_next = g + λ p + μ v
+p_next = p − η v_next
+```
+
+初始速度可省略，等价于零。省略动量或衰减时相应项为零。传入值为零的标量 Tensor 仍参与求导。超参数是 F32 或 F64 的零维 Tensor，按每个叶子的 dtype 计算。梯度和速度必须逐叶匹配参数的形状、类型和设备。Python 支持参数树，更新后保留静态配置，速度树的静态字段为 None。
+
+```python
+from rivet import Tensor
+from rivet.autograd import grad, sgd_step
+
+def objective(initial, rate):
+    param = initial
+    for _ in range(3):
+        slope = grad(lambda t: (t - 3.).square())(param)
+        param, _ = sgd_step(param, slope, rate)
+    return (param - 2.).square()
+
+dw, dr = grad(objective, (0, 1))(Tensor(1.), Tensor(0.125))
+```
+
+```rust
+use rivet_core::{Device, Result, Tensor, autograd::{grad, grad_wrt, sgd_step}};
+fn main() -> Result<()> {
+    let outer = grad_wrt(|p| {
+        let mut w = p[0].clone();
+        let slope = grad(|x| x.sub_scalar(3f64)?.square());
+        for _ in 0..3 {
+            w = sgd_step(&w, &slope(&w)?, &p[1], None, None, None)?.0;
+        }
+        w.sub_scalar(2f64)?.square()
+    }, [0, 1])?;
+    let args = [Tensor::full(1f64, (), &Device::Cpu)?, Tensor::full(0.125f64, (), &Device::Cpu)?];
+    let gradients = outer(&args)?;
+    assert_eq!(gradients.len(), 2);
+    Ok(())
+}
+```
+
+Rust 的 `sgd_step_many` 按参数位置更新，`sgd_step_tree` 复用参数树的结构校验。共享同一张量的不同位置独立更新，外层求导按真实依赖累加。
