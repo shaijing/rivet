@@ -3,6 +3,7 @@
 from ._rivet import (
     AutogradError,
     Pullback,
+    _Argnums,
     enable_grad,
     is_grad_enabled,
     no_grad,
@@ -21,25 +22,34 @@ __all__ = [
 ]
 
 
-def grad(f):
-    """Return a function computing the gradient of a scalar Tensor function."""
+def _transform(f, argnums, with_value):
     if not callable(f):
-        raise TypeError("grad expects a callable")
+        raise TypeError("expected a callable")
+    multiple = isinstance(argnums, tuple)
+    positions = argnums if multiple else (argnums,)
+    if any(type(i) is not int for i in positions):
+        raise TypeError("argnums must be an integer or a tuple of integers")
+    if any(i < 0 for i in positions):
+        raise ValueError("argnums must contain nonnegative positions")
+    selection = _Argnums(positions)
 
-    def derivative(x):
-        _, pullback = vjp(f, x)
-        return pullback.apply_scalar()
-
-    return derivative
-
-
-def value_and_grad(f):
-    """Return a function computing (value, gradient) from a single forward pass."""
-    if not callable(f):
-        raise TypeError("value_and_grad expects a callable")
-
-    def evaluate(x):
-        value, pullback = vjp(f, x)
-        return value, pullback.apply_scalar()
+    def evaluate(*args, **kwargs):
+        value, grads = selection.evaluate(f, args, kwargs)
+        result = tuple(grads) if multiple else grads[0]
+        return (value, result) if with_value else result
 
     return evaluate
+
+
+def grad(f, argnums=0):
+    """Differentiate a scalar Tensor function with respect to positional inputs.
+
+    An integer selects one Tensor. A tuple selects a tuple of gradients in
+    the requested order. Positions are nonnegative and must be distinct.
+    """
+    return _transform(f, argnums, False)
+
+
+def value_and_grad(f, argnums=0):
+    """Compute (value, gradients) in one forward and one reverse traversal."""
+    return _transform(f, argnums, True)

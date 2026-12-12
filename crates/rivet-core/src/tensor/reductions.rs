@@ -9,7 +9,9 @@ macro_rules! reduce_dims {
     ($name:ident, $single:ident, $keep:ident, $all:ident, $op:ident) => {
         #[doc = concat!("Reduce ", stringify!($single), " over signed axes. An empty list preserves the input.")]
         pub fn $name(&self, dims: &[isize], keepdim: bool) -> Result<Self> {
-            check_untracked!(stringify!($name), self);
+            if !matches!(Aggregate::$op, Aggregate::Sum) {
+                check_untracked!(stringify!($name), self);
+            }
             if dims.is_empty() {
                 return Ok(self.untracked_alias());
             }
@@ -34,7 +36,6 @@ impl Tensor {
 
     /// Compute a mean over the complete group, rounding only once.
     pub fn mean_dims(&self, dims: &[isize], keepdim: bool) -> Result<Self> {
-        check_untracked!("mean_dims", self);
         if dims.is_empty() {
             return Ok(self.untracked_alias());
         }
@@ -258,10 +259,14 @@ impl Tensor {
         let means = means
             .map(|m| Self::from_exact_owned_storage(Storage::Cpu(m), shape.clone()))
             .transpose()?;
-        Ok((
-            Self::from_exact_owned_storage(Storage::Cpu(values), shape)?,
-            means,
-        ))
+        let values = Self::from_exact_owned_storage(Storage::Cpu(values), shape)?;
+        #[cfg(feature = "autograd")]
+        let values = match op {
+            Aggregate::Sum => values.record_reduction(self, &axes, None)?,
+            Aggregate::Mean => values.record_reduction(self, &axes, Some(width))?,
+            _ => values,
+        };
+        Ok((values, means))
     }
 
     /// Cumulative product along a single axis in the input dtype.

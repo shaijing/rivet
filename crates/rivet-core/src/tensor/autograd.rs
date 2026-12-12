@@ -1,6 +1,6 @@
 //! Attach history at the logical tensor boundary, leaving storage immutable.
 use super::{Tensor, Tensor_, TensorId};
-use crate::autograd::graph::{Node, NodeKind, SavedTensor, VjpRule};
+use crate::autograd::graph::{Node, NodeKind, ProductOp, SavedTensor, VjpRule};
 use crate::autograd::{AutogradError, AutogradErrorKind, is_grad_enabled};
 use crate::{DType, Error, Result};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -141,7 +141,7 @@ impl Tensor {
         Ok(())
     }
 
-    fn save_value(&self, op: &'static str) -> Result<Arc<SavedTensor>> {
+    pub(crate) fn save_value(&self, op: &'static str) -> Result<Arc<SavedTensor>> {
         if !self.0.storage.can_transfer_exclusively() {
             return Err(self.grad_error(
                 AutogradErrorKind::BackwardUnsupported,
@@ -156,7 +156,7 @@ impl Tensor {
     }
 
     #[inline]
-    fn record<const N: usize>(
+    pub(crate) fn record<const N: usize>(
         mut self,
         inputs: [&Self; N],
         rule: impl FnOnce() -> Result<VjpRule>,
@@ -182,26 +182,24 @@ impl Tensor {
         self.record([lhs, rhs], || Ok(VjpRule::Add))
     }
 
-    pub(crate) fn record_mul(self, lhs: &Self, rhs: &Self) -> Result<Self> {
+    pub(super) fn record_product(self, lhs: &Self, rhs: &Self, op: ProductOp) -> Result<Self> {
         self.record([lhs, rhs], || {
-            // A square still has two edges, but both refer to the same value.
-            // Distinct views can share storage while having different layouts.
-            if Arc::ptr_eq(&lhs.0, &rhs.0) {
-                let saved = lhs.save_value("mul")?;
-                return Ok(VjpRule::Mul {
-                    lhs: Some(saved.clone()),
-                    rhs: Some(saved),
-                });
-            }
-            Ok(VjpRule::Mul {
-                lhs: rhs
-                    .requires_grad()
-                    .then(|| lhs.save_value("mul"))
-                    .transpose()?,
-                rhs: lhs
-                    .requires_grad()
-                    .then(|| rhs.save_value("mul"))
-                    .transpose()?,
+            // A repeated operand has two edges but only needs one snapshot.
+            let saved_lhs = rhs
+                .requires_grad()
+                .then(|| lhs.save_value(op.name()))
+                .transpose()?;
+            let saved_rhs = if Arc::ptr_eq(&lhs.0, &rhs.0) {
+                saved_lhs.clone()
+            } else {
+                lhs.requires_grad()
+                    .then(|| rhs.save_value(op.name()))
+                    .transpose()?
+            };
+            Ok(VjpRule::Product {
+                lhs: saved_lhs,
+                rhs: saved_rhs,
+                op,
             })
         })
     }
@@ -357,7 +355,8 @@ mod tests {
             NodeKind::Op {
                 inputs,
                 rule:
-                    VjpRule::Mul {
+                    VjpRule::Product {
+                        op: ProductOp::Mul,
                         lhs: None,
                         rhs: Some(saved),
                     },
@@ -372,7 +371,8 @@ mod tests {
         assert!(matches!(
             node(&reverse).kind,
             NodeKind::Op {
-                rule: VjpRule::Mul {
+                rule: VjpRule::Product {
+                    op: ProductOp::Mul,
                     lhs: Some(_),
                     rhs: None
                 },
@@ -402,7 +402,8 @@ mod tests {
             let NodeKind::Op {
                 inputs,
                 rule:
-                    VjpRule::Mul {
+                    VjpRule::Product {
+                        op: ProductOp::Mul,
                         lhs: Some(a),
                         rhs: Some(b),
                     },

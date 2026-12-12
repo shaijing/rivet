@@ -83,19 +83,23 @@ impl BackendDevice for CpuDevice {
             | Linspace | Meshgrid | CartesianGrid | RandPerm | PadSequence | MaskedSum
             | MaskedMean | Histogram | UniqueWithCounts | Categorical | Multinomial | Relu
             | Remainder | Fmod | FloorDivide | Powi => true,
-            Matmul | LogSumExp | Exp | Log | Log1p | Expm1 | Sqrt | Recip | Rsqrt | Norm | Dot
-            | Mv | Pow | Powf | Elu => dtype.is_float(),
+            BroadcastMatmul | Matmul | LogSumExp | Exp | Log | Log1p | Expm1 | Sqrt | Recip
+            | Rsqrt | Norm | Dot | Mv | Pow | Powf | Elu => dtype.is_float(),
             NormL1 | Outer => matches!(dtype, DType::F32 | DType::F64),
             LogicalNot | LogicalAnd | LogicalOr | LogicalXor | Any | All => dtype == DType::U8,
             OneHot | OneHotFill => dtype.is_int(),
-            Add | Mul | SumAll | Copy | Cast | IndexSelect | Sum | MaskFill | Pad | Full
-            | Arange | Gather | Scatter | ScatterAdd | IndexAdd | SliceScatter | Embedding
-            | WhereCond | Minimum | Maximum | Clamp | ClampMin | ClampMax | Square | Floor
-            | Ceil | Round | RoundTo | Trunc | Sign | IsNan | IsInf | IsFinite | ContainsNan
-            | MaskSelect | Argwhere | Nonzero | NanToNum | IsClose | AllClose | Mean | Min
-            | Max | Var | Std | VarMean | StdMean | Prod | Cumsum | Cumprod | Cummin | Cummax => {
-                true
-            }
+            Sub | Div | Neg | AddScalar | SubScalar | MulScalar | DivScalar | RsubScalar
+            | RdivScalar | BroadcastAdd | BroadcastSub | BroadcastMul | BroadcastDiv
+            | BroadcastAs | BroadcastLeft | Expand | SumDims | SumKeepdim | MeanDims | MeanAll
+            | MeanKeepdim | Reshape | ReshapeInfer | View | ViewInfer | Transpose | Permute | T
+            | Flatten | FlattenAll | FlattenFrom | FlattenTo | Squeeze | SqueezeAll | Unsqueeze
+            | Contiguous | ForceContiguous | CopyTo | ToDevice | Add | Mul | SumAll | Copy
+            | Cast | IndexSelect | Sum | MaskFill | Pad | Full | Arange | Gather | Scatter
+            | ScatterAdd | IndexAdd | SliceScatter | Embedding | WhereCond | Minimum | Maximum
+            | Clamp | ClampMin | ClampMax | Square | Floor | Ceil | Round | RoundTo | Trunc
+            | Sign | IsNan | IsInf | IsFinite | ContainsNan | MaskSelect | Argwhere | Nonzero
+            | NanToNum | IsClose | AllClose | Mean | Min | Max | Var | Std | VarMean | StdMean
+            | Prod | Cumsum | Cumprod | Cummin | Cummax => true,
         }
     }
 

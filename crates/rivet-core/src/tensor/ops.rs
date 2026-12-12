@@ -1,4 +1,8 @@
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::graph::ProductOp;
+#[cfg(feature = "autograd")]
+use crate::autograd::{ArithmeticRule, VjpRule};
 use crate::ops::{BinaryOp, CmpOp, ElementwiseOp, ReduceOp, UnaryOp};
 use crate::storage::Storage;
 use crate::{DType, Error, Result, Shape, WithDType};
@@ -46,9 +50,23 @@ impl Tensor {
             return Err(Error::DeviceMismatch);
         }
         let shape = self.shape().broadcast_shape_binary_op(rhs.shape())?;
-        let lhs = self.broadcast_as(shape.clone())?;
-        let rhs = rhs.broadcast_as(shape)?;
-        lhs.binary(&rhs, op)
+        // Expand only the operands that need it. Each expansion records its
+        // own inverse reduction before the same-shape primitive is applied.
+        let left = (self.shape() != &shape)
+            .then(|| self.broadcast_as(&shape))
+            .transpose()?;
+        let right = (rhs.shape() != &shape)
+            .then(|| rhs.broadcast_as(shape))
+            .transpose()?;
+        let lhs = left.as_ref().unwrap_or(self);
+        let rhs = right.as_ref().unwrap_or(rhs);
+        match op {
+            BinaryOp::Add => lhs.add(rhs),
+            BinaryOp::Sub => lhs.sub(rhs),
+            BinaryOp::Mul => lhs.mul(rhs),
+            BinaryOp::Div => lhs.div(rhs),
+            BinaryOp::Minimum | BinaryOp::Maximum => lhs.binary(rhs, op),
+        }
     }
 
     fn unary(&self, op: UnaryOp) -> Result<Self> {
@@ -77,32 +95,50 @@ impl Tensor {
     }
 
     pub fn sub(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("sub", self, rhs);
-        self.binary(rhs, BinaryOp::Sub)
+        let output = self.binary(rhs, BinaryOp::Sub)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self, rhs], || Ok(VjpRule::Arithmetic(ArithmeticRule::Sub)))?;
+        Ok(output)
     }
 
     pub fn mul(&self, rhs: &Self) -> Result<Self> {
         let output = self.binary(rhs, BinaryOp::Mul)?;
         #[cfg(feature = "autograd")]
-        let output = output.record_mul(self, rhs)?;
+        let output = output.record_product(self, rhs, ProductOp::Mul)?;
         Ok(output)
     }
 
     pub fn div(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("div", self, rhs);
-        self.binary(rhs, BinaryOp::Div)
+        let output = self.binary(rhs, BinaryOp::Div)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self, rhs], || {
+            let denominator = rhs.save_value("div")?;
+            let numerator = if !rhs.requires_grad() {
+                None
+            } else if self.id() == rhs.id() {
+                Some(denominator.clone())
+            } else {
+                Some(self.save_value("div")?)
+            };
+            Ok(VjpRule::Arithmetic(ArithmeticRule::Div {
+                numerator,
+                denominator,
+            }))
+        })?;
+        Ok(output)
     }
 
     pub fn broadcast_add(&self, rhs: &Self) -> Result<Self> {
         if self.shape() == rhs.shape() {
             return self.add(rhs);
         }
-        check_untracked!("broadcast_add", self, rhs);
         self.broadcast_binary(rhs, BinaryOp::Add)
     }
 
     pub fn broadcast_sub(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("broadcast_sub", self, rhs);
+        if self.shape() == rhs.shape() {
+            return self.sub(rhs);
+        }
         self.broadcast_binary(rhs, BinaryOp::Sub)
     }
 
@@ -110,38 +146,51 @@ impl Tensor {
         if self.shape() == rhs.shape() {
             return self.mul(rhs);
         }
-        check_untracked!("broadcast_mul", self, rhs);
         self.broadcast_binary(rhs, BinaryOp::Mul)
     }
 
     pub fn broadcast_div(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("broadcast_div", self, rhs);
+        if self.shape() == rhs.shape() {
+            return self.div(rhs);
+        }
         self.broadcast_binary(rhs, BinaryOp::Div)
     }
 
     pub fn add_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
-        check_untracked!("add_scalar", self);
-        self.binary_scalar(rhs, BinaryOp::Add)
+        let output = self.binary_scalar(rhs, BinaryOp::Add)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || Ok(VjpRule::Add))?;
+        Ok(output)
     }
 
     pub fn sub_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
-        check_untracked!("sub_scalar", self);
-        self.binary_scalar(rhs, BinaryOp::Sub)
+        let output = self.binary_scalar(rhs, BinaryOp::Sub)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || Ok(VjpRule::Arithmetic(ArithmeticRule::Sub)))?;
+        Ok(output)
     }
 
     pub fn mul_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
-        check_untracked!("mul_scalar", self);
+        #[cfg(feature = "autograd")]
+        if self.requires_grad() && crate::autograd::is_grad_enabled() {
+            return self.broadcast_mul(&Self::full(rhs, (), self.device())?);
+        }
         self.binary_scalar(rhs, BinaryOp::Mul)
     }
 
     pub fn div_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
-        check_untracked!("div_scalar", self);
+        #[cfg(feature = "autograd")]
+        if self.requires_grad() && crate::autograd::is_grad_enabled() {
+            return self.broadcast_div(&Self::full(rhs, (), self.device())?);
+        }
         self.binary_scalar(rhs, BinaryOp::Div)
     }
 
     pub fn neg(&self) -> Result<Self> {
-        check_untracked!("neg", self);
-        self.unary(UnaryOp::Neg)
+        let output = self.unary(UnaryOp::Neg)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || Ok(VjpRule::Arithmetic(ArithmeticRule::Neg)))?;
+        Ok(output)
     }
 
     pub fn abs(&self) -> Result<Self> {
@@ -226,7 +275,6 @@ impl Tensor {
 
     /// Computes the dot product of two same-shaped floating-point vectors.
     pub fn dot(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("dot", self, rhs);
         if self.rank() != 1 || rhs.rank() != 1 || self.shape() != rhs.shape() {
             return Err(Error::ShapeMismatchBinary {
                 lhs: self.dims().to_vec(),
@@ -245,7 +293,10 @@ impl Tensor {
         let storage = Self::with_two_storage(self, rhs, |lhs_storage, rhs_storage| {
             Storage::dot(lhs_storage, self.layout(), rhs_storage, rhs.layout())
         })?;
-        Self::from_exact_owned_storage(storage, Shape::from(()))
+        let output = Self::from_exact_owned_storage(storage, Shape::from(()))?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_product(self, rhs, ProductOp::Dot)?;
+        Ok(output)
     }
 
     /// Computes the Frobenius/L2 norm of all elements.
@@ -256,13 +307,20 @@ impl Tensor {
         Self::from_exact_owned_storage(storage, Shape::from(()))
     }
 
-    /// Computes a rank-2 matrix product using the CPU GEMM backend.
+    /// Multiply matrices or vectors without batch dimensions. A left vector
+    /// contributes a row, a right vector a column. Remove those axes afterward.
+    /// Use broadcast_matmul for inputs with leading batch dimensions.
     ///
     /// Supports F32/F64 inputs including transposed and strided views, with
     /// native kernels for supported layouts. The output is always a fresh
     /// row-major contiguous tensor.
     pub fn matmul(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("matmul", self, rhs);
+        match (self.rank(), rhs.rank()) {
+            (1, 1) => return self.dot(rhs),
+            (2, 1) => return self.mv(rhs),
+            (1, 2) => return self.unsqueeze(0)?.matmul(rhs)?.squeeze(0),
+            _ => {}
+        }
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -292,12 +350,14 @@ impl Tensor {
         let storage = Self::with_two_storage(self, rhs, |lhs_storage, rhs_storage| {
             Storage::matmul(lhs_storage, self.layout(), rhs_storage, rhs.layout())
         })?;
-        Self::from_exact_owned_storage(storage, output_shape)
+        let output = Self::from_exact_owned_storage(storage, output_shape)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_product(self, rhs, ProductOp::Matmul)?;
+        Ok(output)
     }
 
     /// Performs strict matrix-vector multiplication: `[m, n] * [n] = [m]`.
     pub fn mv(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("mv", self, rhs);
         if self.rank() != 2 || rhs.rank() != 1 || self.dims()[1] != rhs.dims()[0] {
             return Err(Error::MatmulShapeMismatch {
                 lhs: self.dims().to_vec(),
@@ -311,7 +371,17 @@ impl Tensor {
     /// dimensions. Matrix dimensions remain strict: `[... , m, k]` times
     /// `[... , k, n]` produces `[broadcast(...), m, n]`.
     pub fn broadcast_matmul(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("broadcast_matmul", self, rhs);
+        if self.rank() <= 2 && rhs.rank() <= 2 {
+            return self.matmul(rhs);
+        }
+        if self.rank() == 1 {
+            let y = self.unsqueeze(0)?.broadcast_matmul(rhs)?;
+            return y.squeeze(y.rank() - 2);
+        }
+        if rhs.rank() == 1 {
+            let y = self.broadcast_matmul(&rhs.unsqueeze(1)?)?;
+            return y.squeeze(y.rank() - 1);
+        }
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -368,10 +438,14 @@ impl Tensor {
         let empty = batch.dims().contains(&0);
         let mut output_dims = batch.into_dims();
         output_dims.extend_from_slice(&[lhs_matrix[0], rhs_matrix[1]]);
-        if empty {
-            return Self::zeros(output_dims, self.dtype(), self.device());
-        }
-        lhs.cpu_broadcast_matmul(&rhs, Shape::from(output_dims))
+        let output = if empty {
+            Self::zeros(output_dims, self.dtype(), self.device())?
+        } else {
+            lhs.cpu_broadcast_matmul(&rhs, Shape::from(output_dims))?
+        };
+        #[cfg(feature = "autograd")]
+        let output = output.record_product(&lhs, &rhs, ProductOp::Matmul)?;
+        Ok(output)
     }
 
     fn matmul_requires_f32(&self, depth: usize) -> bool {
@@ -399,14 +473,19 @@ impl Tensor {
         Self::from_exact_owned_storage(storage, Shape::from(()))
     }
 
+    fn sum_axis(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        let output = self.reduce_dim(dim, keepdim, ReduceOp::Sum)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_reduction(self, &[dim], None)?;
+        Ok(output)
+    }
+
     pub fn sum_keepdim(&self, dim: usize) -> Result<Self> {
-        check_untracked!("sum_keepdim", self);
-        self.reduce_dim(dim, true, ReduceOp::Sum)
+        self.sum_axis(dim, true)
     }
 
     pub fn sum(&self, dim: usize) -> Result<Self> {
-        check_untracked!("sum", self);
-        self.reduce_dim(dim, false, ReduceOp::Sum)
+        self.sum_axis(dim, false)
     }
 
     pub fn sum_all(&self) -> Result<Self> {
@@ -424,40 +503,41 @@ impl Tensor {
         self.reduce_all(ReduceOp::Sum)
     }
 
-    pub fn mean_keepdim(&self, dim: usize) -> Result<Self> {
-        check_untracked!("mean_keepdim", self);
+    fn mean_axis(&self, dim: usize, keepdim: bool) -> Result<Self> {
         self.dim(dim)?;
         if self.dtype() == DType::I64 {
-            return self.mean_dims(&[dim as isize], true);
+            return self.mean_dims(&[dim as isize], keepdim);
         }
-        let storage = self.storage();
-        let storage = Storage::mean_dim(storage, self.layout(), dim, true)?;
+        let storage = Storage::mean_dim(self.storage(), self.layout(), dim, keepdim)?;
         let mut dims = self.dims().to_vec();
-        dims[dim] = 1;
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        if keepdim {
+            dims[dim] = 1;
+        } else {
+            dims.remove(dim);
+        }
+        let output = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_reduction(self, &[dim], Some(self.dims()[dim]))?;
+        Ok(output)
+    }
+
+    pub fn mean_keepdim(&self, dim: usize) -> Result<Self> {
+        self.mean_axis(dim, true)
     }
 
     pub fn mean(&self, dim: usize) -> Result<Self> {
-        check_untracked!("mean", self);
-        self.dim(dim)?;
-        if self.dtype() == DType::I64 {
-            return self.mean_dims(&[dim as isize], false);
-        }
-        let storage = self.storage();
-        let storage = Storage::mean_dim(storage, self.layout(), dim, false)?;
-        let mut dims = self.dims().to_vec();
-        dims.remove(dim);
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        self.mean_axis(dim, false)
     }
 
     pub fn mean_all(&self) -> Result<Self> {
-        check_untracked!("mean_all", self);
         if self.dtype() == DType::I64 {
             return self.mean_dims(&(0..self.rank() as isize).collect::<Vec<_>>(), false);
         }
-        let storage = self.storage();
-        let storage = Storage::mean_all(storage, self.layout())?;
-        Self::from_exact_owned_storage(storage, Shape::from(()))
+        let storage = Storage::mean_all(self.storage(), self.layout())?;
+        let output = Self::from_exact_owned_storage(storage, Shape::from(()))?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_reduction(self, &[], Some(self.elem_count()))?;
+        Ok(output)
     }
 
     /// Computes cumulative sums along one dimension.

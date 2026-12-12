@@ -2,8 +2,8 @@
 
 对应 [设计第 3、5 节](tensor-autograd.md) 的契约检查。Rust 和 Python 共用
 [autograd_contract.json](../crates/rivet-core/tests/fixtures/autograd_contract.json)。
-两端已用同一份数据验证 [Rivet 一阶反传和单输入变换](autograd-recording.md)。
-多输入 argnums 仍为参考样例。安装 PyTorch 和 JAX 后可额外执行参考对照。
+两端已用同一份数据验证 [Rivet 一阶反传与函数变换](autograd-recording.md)。
+多输入位置选择由 [argnums 契约](autograd-multi.md) 覆盖。安装 PyTorch 和 JAX 后可额外执行参考对照。
 
 | 数据组 | 调用及验收 |
 | --- | --- |
@@ -20,6 +20,6 @@ Rivet 的目标行为允许直接重复反传。PyTorch 对照首次调用显式
 返回顺序为梯度、值，Rivet 的 `value_and_grad` 约定为值、梯度。
 
 ```bash
-cargo test -j 12 -p rivet-core --features autograd --test autograd_contract --test autograd_backward --test autograd_transforms --test autograd_rules
+cargo test -j 12 -p rivet-core --features autograd --test autograd_contract --test autograd_backward --test autograd_transforms --test autograd_rules --test autograd_multi --test autograd_training
 .venv/bin/python -m pytest -q tests/test_autograd*.py
 ```

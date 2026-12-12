@@ -1,4 +1,6 @@
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::ShapeRule;
 use crate::{DType, Device, Result};
 use std::sync::Arc;
 
@@ -13,7 +15,6 @@ impl Tensor {
     /// Calling this with the same logical device keeps the existing shared
     /// storage, matching the cheap-view behavior of the tensor API.
     pub fn to_device(&self, device: &Device) -> Result<Self> {
-        check_untracked!("to_device", self);
         if self.device().same_device(device) {
             return Ok(self.untracked_alias());
         }
@@ -24,14 +25,15 @@ impl Tensor {
     /// Copy the logical elements to independent contiguous storage, including
     /// when the target is the current device.
     pub fn copy_to(&self, device: &Device) -> Result<Self> {
-        check_untracked!("copy_to", self);
         let storage = self.storage().to_device(self.layout(), device)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_shape(self, || ShapeRule::Copy(self.device().clone()))?;
+        Ok(output)
     }
 
     /// Copy a batch synchronously in input order. Each output owns its storage.
     pub fn copy_many_to(tensors: &[Self], device: &Device) -> Result<Vec<Self>> {
-        check_untracked!("copy_many_to", tensors);
         tensors
             .iter()
             .map(|tensor| tensor.copy_to(device))
@@ -40,20 +42,21 @@ impl Tensor {
 
     /// Copies the complete backing allocation and preserves this view's layout.
     pub fn copy(&self) -> Result<Self> {
-        check_untracked!("copy", self);
         let storage = self.storage().try_clone(self.layout())?;
-        Self::from_parts_checked(
+        let output = Self::from_parts_checked(
             Arc::new(storage),
             self.layout().clone(),
             self.dtype(),
             self.device().clone(),
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_shape(self, || ShapeRule::Copy(self.device().clone()))?;
+        Ok(output)
     }
 
     /// Returns this handle for contiguous tensors, otherwise materializes the
     /// logical row-major order into exactly-sized storage.
     pub fn contiguous(&self) -> Result<Self> {
-        check_untracked!("contiguous", self);
         if self.is_contiguous() {
             return Ok(self.untracked_alias());
         }
@@ -63,7 +66,6 @@ impl Tensor {
     /// Materializes the logical tensor into a new contiguous allocation even
     /// when the input is already contiguous.
     pub fn force_contiguous(&self) -> Result<Self> {
-        check_untracked!("force_contiguous", self);
         self.copy_to(self.device())
     }
 

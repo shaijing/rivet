@@ -162,23 +162,38 @@ def test_export_requires_explicit_detach_even_inside_no_grad(tmp_path):
 def test_unsupported_input_positions_and_capabilities():
     x = Tensor.ones((2, 2)).require_grad()
     plain = x.detach()
-    for op in ("add", "mul", "square", "sum_all"):
+    for op in (
+        "add",
+        "mul",
+        "square",
+        "sum_all",
+        "sum",
+        "mean",
+        "matmul",
+        "dot",
+        "mv",
+        "transpose",
+        "reshape",
+        "copy_to",
+        "broadcast_div",
+        "neg",
+    ):
         assert x.supports(op)
         assert x.supports_backward(op)
         assert x.supports_backward(op, "float64")
         assert not x.supports_backward(op, "float16")
         assert not x.supports_backward(op, "uint8")
-    assert not x.supports_backward("matmul", "float64")
+    assert not x.supports_backward("exp", "float64")
+    assert (x + 1).requires_grad
+    assert (plain @ x).requires_grad
+    assert linalg.matmul(np.ones((2, 2), dtype="float32"), x).requires_grad
     with pytest.raises(ValueError):
         x.supports_backward("unregistered")
     with pytest.raises(ValueError):
         x.supports_backward("matmul", "invalid")
     for call in [
-        lambda: x + 1,
         lambda: x.exp(),
         lambda: x[0],
-        lambda: plain @ x,
-        lambda: linalg.matmul(np.ones((2, 2), dtype="float32"), x),
         lambda: Tensor.stack([plain, x]),
         lambda: Tensor.einsum("ij,ji->", [plain, x]),
     ]:

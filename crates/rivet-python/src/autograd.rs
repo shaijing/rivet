@@ -1,6 +1,10 @@
-use pyo3::{exceptions::PyRuntimeError, prelude::*};
+use pyo3::{
+    exceptions::{PyRuntimeError, PyValueError},
+    prelude::*,
+    types::{PyDict, PyTuple},
+};
 use rivet_core::autograd::{
-    AutogradError as CoreAutogradError, GradModeGuard, Pullback, TransformError, try_vjp,
+    Argnums, AutogradError as CoreAutogradError, GradModeGuard, Pullback, TransformError, try_vjp,
 };
 
 use crate::{error::to_py_err as core_error, tensor::PyTensor};
@@ -28,6 +32,7 @@ pub(crate) fn to_py_err(err: CoreAutogradError) -> PyErr {
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("AutogradError", m.py().get_type::<AutogradError>())?;
     m.add_class::<PyPullback>()?;
+    m.add_class::<PyArgnums>()?;
     m.add_function(wrap_pyfunction!(vjp, m)?)?;
     m.add_function(wrap_pyfunction!(is_grad_enabled, m)?)?;
     m.add_function(wrap_pyfunction!(no_grad, m)?)?;
@@ -73,6 +78,72 @@ fn vjp(f: &Bound<'_, PyAny>, x: &PyTensor) -> PyResult<(PyTensor, PyPullback)> {
         TransformError::Callback(err) => err,
     })?;
     Ok((value.into(), PyPullback { inner }))
+}
+
+fn selection_error(error: rivet_core::Error) -> PyErr {
+    match error {
+        rivet_core::Error::InvalidArgument { op: "argnums", .. } => {
+            PyValueError::new_err(error.to_string())
+        }
+        other => core_error(other),
+    }
+}
+
+// Keep selection validation and the entire reverse pass in core. Opaque
+// positional arguments and keyword options pass through to the callback.
+#[pyclass(name = "_Argnums", module = "rivet._rivet", frozen)]
+struct PyArgnums(Argnums);
+
+#[pymethods]
+impl PyArgnums {
+    #[new]
+    fn new(indices: Vec<usize>) -> PyResult<Self> {
+        Argnums::new(indices).map(Self).map_err(selection_error)
+    }
+
+    fn evaluate(
+        &self,
+        py: Python<'_>,
+        f: Py<PyAny>,
+        args: Py<PyTuple>,
+        kwargs: Py<PyDict>,
+    ) -> PyResult<(PyTensor, Vec<PyTensor>)> {
+        let inputs = args
+            .bind(py)
+            .iter()
+            .map(|item| item.cast::<PyTensor>().ok().map(|t| t.get().inner.clone()))
+            .collect();
+        let (value, gradients) = py
+            .detach(|| {
+                self.0.try_value_and_grad(inputs, |temporary| {
+                    Python::attach(|py| -> PyResult<_> {
+                        let args = args.bind(py);
+                        let values = temporary
+                            .iter()
+                            .enumerate()
+                            .map(|(i, value)| match value {
+                                Some(tensor) => {
+                                    Ok(Py::new(py, PyTensor::from(tensor.clone()))?.into_any())
+                                }
+                                None => Ok(args.get_item(i)?.unbind()),
+                            })
+                            .collect::<PyResult<Vec<_>>>()?;
+                        let output = f
+                            .bind(py)
+                            .call(PyTuple::new(py, values)?, Some(kwargs.bind(py)))?;
+                        Ok(output.cast::<PyTensor>()?.get().inner.clone())
+                    })
+                })
+            })
+            .map_err(|err| match err {
+                TransformError::Core(e) => selection_error(e),
+                TransformError::Callback(e) => e,
+            })?;
+        Ok((
+            value.into(),
+            gradients.into_iter().map(PyTensor::from).collect(),
+        ))
+    }
 }
 
 /// Return the recording mode of this thread.

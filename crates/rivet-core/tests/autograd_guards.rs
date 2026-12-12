@@ -33,10 +33,8 @@ fn all_tensor_positions_are_guarded_before_kernel_dispatch() -> Result<()> {
         "pad_sequence",
         Tensor::pad_sequence(&[&x, &y], 0f32, PaddingSide::Right),
     );
-    rejected(
-        "copy_many_to",
-        Tensor::copy_many_to(&[x.clone(), y.clone()], &Device::Cpu),
-    );
+    let copied = Tensor::copy_many_to(&[x.clone(), y.clone()], &Device::Cpu)?;
+    assert!(!copied[0].requires_grad() && copied[1].requires_grad());
     // An invalid float index must be caught before any index validation or data access.
     rejected(
         "advanced_index",
@@ -66,8 +64,8 @@ fn exclusive_mutations_check_sources_before_writing() -> Result<()> {
 fn no_grad_views_and_shortcuts_do_not_escape_with_history() -> Result<()> {
     let x = Tensor::ones([2, 2], DType::F32, &Device::Cpu)?.require_grad()?;
     rejected("narrow", x.narrow(0, 0, 2));
-    rejected("reshape", x.reshape([2, 2]));
-    rejected("to_device", x.to_device(&Device::Cpu));
+    assert!(x.reshape([2, 2])?.requires_grad());
+    assert!(x.to_device(&Device::Cpu)?.requires_grad());
     rejected("powi_scalar", x.powi_scalar(0));
     rejected("roll_dims", x.roll_dims(&[], &[]));
     rejected("iter_dim", x.iter_dim(0));

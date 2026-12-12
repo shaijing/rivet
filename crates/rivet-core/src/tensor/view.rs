@@ -1,4 +1,6 @@
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::ShapeRule;
 use crate::{Error, Layout, Result, Shape};
 
 /// Match output dimensions against runs of input axes whose logical elements
@@ -86,18 +88,27 @@ impl Tensor {
     }
 
     pub fn transpose(&self, dim1: usize, dim2: usize) -> Result<Self> {
-        check_untracked!("transpose", self);
-        Ok(self.share_layout(self.layout().transpose(dim1, dim2)?))
+        let output = self.share_layout(self.layout().transpose(dim1, dim2)?);
+        #[cfg(feature = "autograd")]
+        let output = output.record_shape(self, || ShapeRule::Transpose(dim1, dim2))?;
+        Ok(output)
     }
 
     pub fn permute(&self, dims: &[usize]) -> Result<Self> {
-        check_untracked!("permute", self);
-        self.with_shared_storage(self.layout().permute(dims)?)
+        let output = self.with_shared_storage(self.layout().permute(dims)?)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_shape(self, || {
+            let mut inverse = vec![0; dims.len()];
+            for (i, &axis) in dims.iter().enumerate() {
+                inverse[axis] = i;
+            }
+            ShapeRule::Permute(inverse)
+        })?;
+        Ok(output)
     }
 
     /// Swaps the last two dimensions.
     pub fn t(&self) -> Result<Self> {
-        check_untracked!("t", self);
         if self.rank() < 2 {
             return Err(Error::InvalidRank {
                 expected: 2,
@@ -111,8 +122,15 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
-        check_untracked!("broadcast_as", self);
-        self.with_shared_storage(self.layout().broadcast_as(shape.into())?)
+        let output = self.with_shared_storage(self.layout().broadcast_as(shape.into())?)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || {
+            use crate::autograd::{ArithmeticRule, VjpRule};
+            Ok(VjpRule::Arithmetic(ArithmeticRule::Broadcast(
+                self.shape().clone(),
+            )))
+        })?;
+        Ok(output)
     }
 
     /// Internal value-only view for discrete predicates such as is_close.
@@ -126,7 +144,6 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
-        check_untracked!("broadcast_left", self);
         let mut dims = left_shape.into().into_dims();
         dims.extend_from_slice(self.dims());
         self.broadcast_as(dims)
@@ -137,49 +154,50 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
-        check_untracked!("expand", self);
         self.broadcast_as(shape)
     }
 
     pub fn squeeze(&self, dim: usize) -> Result<Self> {
-        check_untracked!("squeeze", self);
         let layout = self.layout().squeeze(dim)?;
         if layout == *self.layout() {
             Ok(self.untracked_alias())
         } else {
-            self.with_shared_storage(layout)
+            self.reshape_layout(layout)
         }
     }
 
     pub fn unsqueeze(&self, dim: usize) -> Result<Self> {
-        check_untracked!("unsqueeze", self);
-        self.with_shared_storage(self.layout().unsqueeze(dim)?)
+        self.reshape_layout(self.layout().unsqueeze(dim)?)
+    }
+
+    /// Reinterpret the same sequence of logical elements in another shape.
+    pub(super) fn reshape_layout(&self, layout: Layout) -> Result<Self> {
+        let output = self.with_shared_storage(layout)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_shape(self, || ShapeRule::Reshape(self.shape().clone()))?;
+        Ok(output)
     }
 
     /// Reshape in logical row-major order, sharing storage whenever the
     /// current strides permit it. Otherwise copy into contiguous storage.
     pub fn reshape<S: Into<Shape>>(&self, shape: S) -> Result<Self> {
-        check_untracked!("reshape", self);
         self.reshape_impl(shape.into(), true)
     }
 
     /// Like [`Self::reshape`], with at most one `-1` inferred from the
     /// element count. A literal zero and `-1` together are ambiguous.
     pub fn reshape_infer(&self, shape: &[i128]) -> Result<Self> {
-        check_untracked!("reshape_infer", self);
         self.reshape(Shape::infer(shape, self.elem_count())?)
     }
 
     /// Reshape without copying. Returns [`Error::IncompatibleView`] if the
     /// requested dimensions cannot represent the current logical order.
     pub fn view<S: Into<Shape>>(&self, shape: S) -> Result<Self> {
-        check_untracked!("view", self);
         self.reshape_impl(shape.into(), false)
     }
 
     /// Like [`Self::view`], with the inference rules of [`Self::reshape_infer`].
     pub fn view_infer(&self, shape: &[i128]) -> Result<Self> {
-        check_untracked!("view_infer", self);
         self.view(Shape::infer(shape, self.elem_count())?)
     }
 
@@ -195,17 +213,13 @@ impl Tensor {
             });
         }
         if elements == 0 || self.is_contiguous() {
-            return self.with_shared_storage(Layout::contiguous_with_offset(
+            return self.reshape_layout(Layout::contiguous_with_offset(
                 shape,
                 self.layout().start_offset(),
             ));
         }
         if let Some(strides) = reshape_strides(self.layout(), &shape) {
-            return self.with_shared_storage(Layout::new(
-                shape,
-                strides,
-                self.layout().start_offset(),
-            )?);
+            return self.reshape_layout(Layout::new(shape, strides, self.layout().start_offset())?);
         }
         if !allow_copy {
             return Err(Error::IncompatibleView);
@@ -328,19 +342,16 @@ impl Tensor {
 
     /// Flattens dimensions from `start_dim` through `end_dim`.
     pub fn flatten(&self, start_dim: usize, end_dim: usize) -> Result<Self> {
-        check_untracked!("flatten", self);
         self.flatten_range(Some(start_dim), Some(end_dim))
     }
 
     /// Flattens dimensions from the first dimension through `end_dim`.
     pub fn flatten_to(&self, end_dim: usize) -> Result<Self> {
-        check_untracked!("flatten_to", self);
         self.flatten_range(None, Some(end_dim))
     }
 
     /// Flattens dimensions from `start_dim` through the last dimension.
     pub fn flatten_from(&self, start_dim: usize) -> Result<Self> {
-        check_untracked!("flatten_from", self);
         self.flatten_range(Some(start_dim), None)
     }
 }

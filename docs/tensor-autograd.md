@@ -1,6 +1,6 @@
 # Rivet Tensor 自动微分设计
 
-**状态**　已交付[单输入一阶求导](autograd-recording.md)、[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)和[推理基线](autograd-baseline.md)。第 3.1、3.2 节的接口已可用，支持 CPU F32/F64 同形加乘、平方与全量求和。第 3.3 节及后续算子扩展仍为设计目标。
+**状态**　已交付 [CPU F32/F64 一阶求导](autograd-recording.md)、[按参数位置求导](autograd-multi.md)与[线性回归训练闭环](autograd-training.md)。两端均支持四则运算、广播、形状变换、求和与均值及矩阵乘法。辅助输出、更多算子和高阶求导仍为后续目标。另见[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)与[推理基线](autograd-baseline.md)。
 
 ### 已提供的诊断
 
@@ -145,9 +145,14 @@ where F: FnOnce(&Tensor) -> Result<Tensor>;
 
 ### 3.3 多输入、共享参数与辅助输出
 
-Rust 先提供 `grad_wrt(f, argnums)` 和 `value_and_grad_wrt(f, argnums)`。f 接收 `&[Tensor]`，变换拥有校验后的参数下标列表，返回的闭包按请求顺序输出 `Vec<Tensor>`。单输入接口复用这个内核。Python 将 `argnums=int` 映射为单个 Tensor，将元组映射为对应顺序的元组。首版只选择位置参数，拒绝空列表、越界和重复下标。
+Rust 提供 `grad_wrt(f, argnums)?` 和 `value_and_grad_wrt(f, argnums)?`。f 接收 `&[Tensor]`，变换拥有校验后的参数下标列表，返回的闭包按请求顺序输出 `Vec<Tensor>`。两种接口复用同一个反向引擎。Python 将 `argnums=int` 映射为单个 Tensor，将元组映射为对应顺序的元组。首版只选择位置参数，拒绝空列表、越界和重复下标。
 
 ```python
+from rivet import Tensor
+from rivet.autograd import grad
+
+x = Tensor([2., -3.], dtype="float64")
+
 def cost(a, b):
     return (a * b).sum()
 
@@ -311,7 +316,7 @@ for _ in range(3):
 | `crates/rivet-python/src/autograd.rs`、`src/rivet/autograd.py` | Python 可调用对象、参数绑定、上下文管理和公开导出 |
 | `src/rivet/_tensor.pyi`、`src/rivet/autograd.pyi` | Tensor 属性、函数变换重载与返回类型 |
 
-**回调错误处理**　Rust 公开的单输入函数接受返回 `rivet_core::Result` 的闭包。绑定调用 `try_vjp<F, E>`，接收返回 `Result<Tensor, E>` 的闭包，以 `TransformError<E>` 区分用户回调错误和引擎错误。Python 绑定选择 `E = PyErr`，完整传回异常类型和 traceback。core 不依赖 PyO3。
+**回调错误处理**　Rust 公开的单输入函数接受返回 `rivet_core::Result` 的闭包。绑定调用 `try_vjp<F, E>` 或 `Argnums::try_value_and_grad`，接收返回 `Result<Tensor, E>` 的闭包，以 `TransformError<E>` 区分用户回调错误和引擎错误。Python 绑定选择 `E = PyErr`，完整传回异常类型和 traceback。core 不依赖 PyO3。
 
 **GIL 与对象生命周期**　Python 梯度函数对象持有用户 callable。各次调用在持有 GIL 时包装临时输入并执行 Python 前向，普通算子继续使用现有绑定。取得 Rust 输出后，纯 Rust 反向阶段通过 `py.detach` 释放 GIL。图节点不保存 Python 对象。Python 的 `py.detach` 表示释放解释器锁，Tensor 的 `detach()` 表示切断梯度路径，二者职责独立。Python 只负责参数映射和调用，不实现任何梯度公式。
 

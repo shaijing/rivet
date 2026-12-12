@@ -1,6 +1,6 @@
 # Tensor 一阶自动微分与记录模式
 
-Rust 启用 `rivet-core` 的 `autograd` feature 后可以记录前向历史。Python 扩展默认启用。当前支持 CPU F32 和 F64 的同形加法、同形乘法、平方与全量求和。用 `backward` 将梯度累加到可达叶子，或用 `grad`、`value_and_grad` 和 `vjp` 对单输入函数求导。
+Rust 启用 `rivet-core` 的 `autograd` feature 后可以记录前向历史。Python 扩展默认启用。CPU F32 和 F64 支持广播四则运算、平方、求和与均值、形状变换和矩阵乘法。用 `backward` 将梯度累加到可达叶子，或用函数变换返回梯度。完整训练示例见[线性回归](autograd-training.md)。
 
 ## 选择求导入口
 
@@ -10,6 +10,7 @@ Rust 启用 `rivet-core` 的 `autograd` feature 后可以记录前向历史。Py
 | 对输出指定上游梯度 | `y.backward_with(&seed)?` | `y.backward(seed)` |
 | 返回标量函数的梯度函数 | `grad(f)(&x)?` | `grad(f)(x)` |
 | 在同一次前向中得到值和梯度 | `value_and_grad(f)(&x)?` | `value_and_grad(f)(x)` |
+| 同时返回多个输入的偏导 | `value_and_grad_wrt(f, [0, 1])?(&args)?` | `value_and_grad(f, argnums=(0, 1))(w, b)` |
 | 重复计算不同的向量雅可比积 | `let (y, pb) = vjp(f, &x)?;`，再调用 `pb.apply(&seed)?` | `y, pb = vjp(f, x)`，再调用 `pb(seed)` |
 
 默认种子 1 仅适用于形状为 `()` 的标量。形状 `(1,)` 也要传入种子。种子必须与输出的形状、dtype 和设备相同，种子本身不会接收梯度。对已记录的结果可以反复调用 backward，无需额外的保留图参数。每次调用先在独立的梯度表中完成计算，再按叶子 id 排序加锁、准备并提交所有梯度。发生校验或累加错误时保留原有梯度。
@@ -113,21 +114,24 @@ fn main() -> Result<()> {
 
 每次变换调用为输入创建独立的临时叶子，调用者无需先执行 `require_grad()`。闭包捕获的其他张量即使与输入共享存储，也视作常量。若函数返回与输入无关的浮点张量或显式 detach 的结果，返回与输入同形、同类型的零梯度。值与梯度均无历史，原有叶子的梯度不变。函数需要返回单个 F32 或 F64 Tensor。
 
-`vjp` 只执行一次前向，返回的 pullback 不保留回调。调用时每个种子独立求导，可以跨线程复用。标量输出也可以调用 `apply_scalar()`。外层 `no_grad` 不会关闭变换内部的前向追踪，函数内部的 `no_grad` 仍然生效。嵌套求导、在回调里反传或再次对逸出的临时值求导会得到 `HigherOrderUnsupported`。多参数 `argnums` 和高阶求导尚未开放。
+`vjp` 只执行一次前向，返回的 pullback 不保留回调。调用时每个种子独立求导，可以跨线程复用。标量输出也可以调用 `apply_scalar()`。外层 `no_grad` 不会关闭变换内部的前向追踪，函数内部的 `no_grad` 仍然生效。嵌套求导、在回调里反传或再次对逸出的临时值求导会得到 `HigherOrderUnsupported`。高阶求导尚未开放。
+
+[多输入求导](autograd-multi.md)支持按位置选择参数。Rust 使用 `grad_wrt` 或 `value_and_grad_wrt`，Python 使用 `argnums`。即使两个位置传入同一个句柄，也分别返回偏导数。
 
 ## 算子与边界
 
 | 入口 | 当前行为 |
 | --- | --- |
-| 同形 Tensor 加法、乘法 | 任一输入带历史时记录一次。两个输入位置都保留，常量没有父节点。 |
+| [四则运算与负号](autograd-arithmetic.md) | 支持两侧标量和按尾轴广播，每个输入的梯度恢复到自己的形状。 |
 | `square` | 委托同一输入相乘，保留两条位置边并共享一份快照。 |
-| Rust `sum_all()`、Python `sum()` | 记录全量求和与原输入形状。按轴或保留维度的求和仍待接入。 |
+| [归约与视图](autograd-shape.md) | sum 和 mean 可按单轴、多轴或全量归约。支持 reshape、transpose、permute、连续化和复制。 |
+| [矩阵与向量乘法](autograd-training.md) | 支持 dot、mv、matmul 和前置批维广播。 |
 | 比较、离散输出、只依赖形状的构造 | 输出不传播历史，例如 `x > 0`、`x.ones_like()`。 |
-| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。包括标量加乘、需要扩展形状的广播、矩阵乘法和视图变换。可显式使用 `no_grad`。 |
+| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。例如切片、gather、softmax 和卷积。可显式使用 `no_grad`。 |
 | 标量与数组提取、NumPy、DLPack、文件写入 | 即使位于 `no_grad` 中，也需先 `detach()`。NPZ 与 SafeTensors 在写入之前检查整个输入集合。 |
 | 独占转换 | 带历史时保留原句柄并拒绝转换。detach 后仍需结束所有共享别名和快照的生命周期。 |
 
-Rust `Device::supports_backward(op, dtype)`、`Tensor::supports_backward(op, dtype)` 和 Python `x.supports_backward("mul")` 查询可执行的反向规则。当前 CPU 的 float32 和 float64 在 `add`、`mul`、`square`、`sum_all` 上返回 true。按维度求和 `sum` 尚未接入。已有 `supports` 查询前向计算。完整的计划分类见[入口清单](autograd-inventory.md)。
+Rust `Device::supports_backward(op, dtype)`、`Tensor::supports_backward(op, dtype)` 和 Python `x.supports_backward("mul")` 查询可执行的反向规则。例如 CPU 的 float32 和 float64 在 `broadcast_add`、`mean`、`reshape` 和 `matmul` 上返回 true。具体形状和选项仍在调用时校验。已有 `supports` 查询前向计算。完整的计划分类见[入口清单](autograd-inventory.md)。
 
 ## 生命周期
 

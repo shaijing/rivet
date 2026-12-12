@@ -84,19 +84,16 @@ impl Tensor {
     }
 
     pub fn swap_dims(&self, a: usize, b: usize) -> Result<Self> {
-        check_untracked!("swap_dims", self);
         self.transpose(a, b)
     }
 
     pub fn movedim(&self, source: isize, destination: isize) -> Result<Self> {
-        check_untracked!("movedim", self);
         self.movedims(&[source], &[destination])
     }
 
     /// Place selected axes at their final positions while preserving the
     /// relative order of every unselected axis.
     pub fn movedims(&self, source: &[isize], destination: &[isize]) -> Result<Self> {
-        check_untracked!("movedims", self);
         if source.len() != destination.len() {
             return Err(invalid("movedim requires matching axis counts"));
         }
@@ -121,7 +118,6 @@ impl Tensor {
 
     /// Remove selected singleton axes, ignoring nonsingleton axes.
     pub fn squeeze_dims(&self, dims: &[isize]) -> Result<Self> {
-        check_untracked!("squeeze_dims", self);
         let mut axes = self.normalize_axes(dims)?;
         axes.sort_unstable();
         axes.into_iter()
@@ -131,7 +127,6 @@ impl Tensor {
 
     /// Insert singleton axes at positions relative to the final output rank.
     pub fn unsqueeze_dims(&self, dims: &[isize]) -> Result<Self> {
-        check_untracked!("unsqueeze_dims", self);
         let rank = self
             .rank()
             .checked_add(dims.len())

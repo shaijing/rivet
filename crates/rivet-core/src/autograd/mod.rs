@@ -6,11 +6,17 @@ pub(crate) mod graph;
 mod mode;
 mod rules;
 mod transform;
+pub(crate) use graph::VjpRule;
 pub use mode::{GradModeGuard, enable_grad, is_grad_enabled, no_grad};
-pub use transform::{Pullback, TransformError, grad, try_vjp, value_and_grad, vjp};
+pub(crate) use rules::{ArithmeticRule, ShapeRule};
+pub use transform::{
+    Argnums, Pullback, TransformError, grad, grad_wrt, try_vjp, value_and_grad, value_and_grad_wrt,
+    vjp,
+};
 
 use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Machine-readable category shared with the Python bindings.
@@ -78,8 +84,12 @@ impl Output {
         }
     }
 
-    fn reverse(&self, seed: Option<&Tensor>, target: Option<TensorId>) -> Result<Option<Tensor>> {
-        let op = if target.is_none() {
+    fn reverse(
+        &self,
+        seed: Option<&Tensor>,
+        targets: Option<&[TensorId]>,
+    ) -> Result<HashMap<TensorId, Tensor>> {
+        let op = if targets.is_none() {
             "backward"
         } else if seed.is_some() {
             "vjp"
@@ -87,7 +97,7 @@ impl Output {
             "grad"
         };
         let _scope = mode::enter_derivative(op, self.dtype)?;
-        no_grad(|| engine::run(self, seed, target, op))
+        no_grad(|| engine::run(self, seed, targets, op))
     }
 }
 

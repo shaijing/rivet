@@ -1,13 +1,20 @@
 //! First-order pullbacks evaluated once per requested input position.
 //! The engine supplies an untracked upstream gradient and disables recording.
-use super::graph::VjpRule;
+mod arithmetic;
+mod shape;
+pub(crate) use arithmetic::ArithmeticRule;
+pub(crate) use shape::ShapeRule;
+
+use super::graph::{ProductOp, VjpRule};
 use crate::{Error, Result, Tensor};
 
 pub(super) fn apply(rule: &VjpRule, position: usize, grad: &Tensor) -> Result<Tensor> {
     debug_assert!(!grad.requires_grad());
     match rule {
         VjpRule::Add => Ok(grad.clone()),
-        VjpRule::Mul { lhs, rhs } => {
+        VjpRule::Arithmetic(rule) => rule.apply(position, grad),
+        VjpRule::Shape(rule) => rule.apply(position, grad),
+        VjpRule::Product { lhs, rhs, op } => {
             // Each side needs only the opposite operand. Square records two
             // edges to the same node, so the engine adds both contributions.
             let other = if position == 0 { rhs } else { lhs };
@@ -15,7 +22,26 @@ pub(super) fn apply(rule: &VjpRule, position: usize, grad: &Tensor) -> Result<Te
                 op: "backward",
                 reason: "missing saved operand for multiplication",
             })?;
-            grad.mul(&Tensor::from_saved(saved)?)
+            let other = Tensor::from_saved(saved)?;
+            match op {
+                ProductOp::Dot => grad.broadcast_mul(&other),
+                ProductOp::Matmul => {
+                    // Batch expansion, vector promotion and squeezing are
+                    // separate view nodes. Their VJPs restore the input shapes.
+                    let t = other.t()?;
+                    let (a, b) = if position == 0 {
+                        (grad, &t)
+                    } else {
+                        (&t, grad)
+                    };
+                    if a.rank() == 2 {
+                        a.matmul(b)
+                    } else {
+                        a.broadcast_matmul(b)
+                    }
+                }
+                ProductOp::Mul => grad.mul(&other),
+            }
         }
         VjpRule::SumAll { input } => grad.broadcast_as(input),
     }

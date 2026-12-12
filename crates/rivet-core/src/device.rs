@@ -59,12 +59,67 @@ impl Device {
     /// Query executable derivative support separately from forward operations.
     #[cfg(feature = "autograd")]
     pub fn supports_backward(&self, op: BackendOp, dtype: DType) -> bool {
+        use BackendOp::*;
         match self {
             Self::Cpu => {
                 matches!(dtype, DType::F32 | DType::F64)
                     && matches!(
                         op,
-                        BackendOp::Add | BackendOp::Mul | BackendOp::Square | BackendOp::SumAll
+                        Sub | Div
+                            | Neg
+                            | AddScalar
+                            | SubScalar
+                            | MulScalar
+                            | DivScalar
+                            | RsubScalar
+                            | RdivScalar
+                            | BroadcastAdd
+                            | BroadcastSub
+                            | BroadcastMul
+                            | BroadcastDiv
+                            | BroadcastAs
+                            | BroadcastLeft
+                            | Expand
+                            | SumDims
+                            | SumKeepdim
+                            | MeanDims
+                            | MeanAll
+                            | MeanKeepdim
+                            | Reshape
+                            | ReshapeInfer
+                            | View
+                            | ViewInfer
+                            | Transpose
+                            | Permute
+                            | T
+                            | Flatten
+                            | FlattenAll
+                            | FlattenFrom
+                            | FlattenTo
+                            | Squeeze
+                            | SqueezeAll
+                            | Unsqueeze
+                            | Contiguous
+                            | ForceContiguous
+                            | CopyTo
+                            | ToDevice
+                            | BroadcastMatmul
+                            | Add
+                            | Mul
+                            | Square
+                            | SumAll
+                            | Sum
+                            | Mean
+                            | Matmul
+                            | Mv
+                            | Dot
+                            | Copy
+                            | CopyManyTo
+                            | MoveDim
+                            | MoveDims
+                            | SwapDims
+                            | SqueezeDims
+                            | UnsqueezeDims
                     )
             }
         }

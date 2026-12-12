@@ -16,6 +16,8 @@ both composite square
 # P0b. Check scalar, broadcast and same-shape paths separately.
 rust primitive div sub broadcast_as broadcast_matmul
 rust composite broadcast_add broadcast_div broadcast_mul broadcast_sub broadcast_left expand
+both primitive dot
+both composite mv
 both primitive add_scalar div_scalar mul_scalar sub_scalar neg matmul mean sum
 both composite rdiv_scalar rsub_scalar
 rust primitive mean_all mean_dims mean_keepdim sum_dims sum_keepdim
@@ -77,7 +79,7 @@ rust unsupported log_sum_exp_dims log_sum_exp_keepdim max_all max_dims max_keepd
 rust unsupported prod_all prod_dims prod_keepdim std_dims std_keepdim std_mean_dims std_with_correction
 rust unsupported var_dims var_keepdim var_mean_dims var_with_correction
 both unsupported dequantize quantize quantize_dynamic
-both unsupported cosine_similarity cov cross diag dot einsum mv norm norm_l1 normalize outer tensordot trace tril triu vector_norm
+both unsupported cosine_similarity cov cross diag einsum norm norm_l1 normalize outer tensordot trace tril triu vector_norm
 rust unsupported addbmm addmm addmv addr baddbmm batch_addmv batch_mv batch_triangular_solve batch_triangular_solve_vector
 rust unsupported gram gram_update matrix_copy symmetric_matmul symmetric_matmul_with_side symmetric_mv
 rust unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update tensordot_axes
@@ -101,9 +103,9 @@ python discrete __repr__
 python composite __getitem__
 
 # rivet.linalg exports have their own conversion and dispatch paths.
-linalg composite matmul
+linalg composite matmul dot mv
 linalg stop givens_rotation
 linalg discrete argmax_abs
 linalg unsupported addmm addmv addr batch_addmv batch_mv batch_triangular_solve batch_triangular_solve_vector
-linalg unsupported batched_addmm dot gram gram_update matrix_copy mv norm norm_l1 outer symmetric_matmul symmetric_mv
+linalg unsupported batched_addmm gram gram_update matrix_copy norm norm_l1 outer symmetric_matmul symmetric_mv
 linalg unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update triangular_matmul triangular_mv triangular_solve

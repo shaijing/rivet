@@ -22,12 +22,32 @@ pub(crate) enum NodeKind {
     },
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ProductOp {
+    Mul,
+    Dot,
+    Matmul,
+}
+
+impl ProductOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Mul => "mul",
+            Self::Dot => "dot",
+            Self::Matmul => "matmul",
+        }
+    }
+}
+
 pub(crate) enum VjpRule {
-    Add,
-    Mul {
+    Arithmetic(super::ArithmeticRule),
+    Shape(super::ShapeRule),
+    Product {
         lhs: Option<Arc<SavedTensor>>,
         rhs: Option<Arc<SavedTensor>>,
+        op: ProductOp,
     },
+    Add,
     SumAll {
         input: Shape,
     },
@@ -56,9 +76,11 @@ impl fmt::Debug for Node {
         match &self.kind {
             NodeKind::Leaf { .. } => summary.field("op", &"leaf"),
             NodeKind::Op { rule, .. } => match rule {
+                VjpRule::Arithmetic(rule) => summary.field("arithmetic", rule),
+                VjpRule::Shape(rule) => summary.field("shape", rule),
                 VjpRule::Add => summary.field("op", &"add"),
-                VjpRule::Mul { lhs, rhs } => summary
-                    .field("op", &"mul")
+                VjpRule::Product { op, lhs, rhs } => summary
+                    .field("op", &op.name())
                     .field("lhs", lhs)
                     .field("rhs", rhs),
                 VjpRule::SumAll { input } => summary.field("op", &"sum_all").field("input", input),

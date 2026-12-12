@@ -46,9 +46,15 @@ fn seed_for(output: &Output, seed: Option<&Tensor>, op: &'static str) -> Result<
     })
 }
 
+/// Functional targets are temporary leaves allocated in request order, so
+/// their ids are sorted even if the original argument indices are not.
 /// Postorder ensures every parent has a final reachability flag when its
 /// child is visited. The DFS stack can hold multiple edges to the same parent.
-fn plan(root: &Node, target: Option<TensorId>) -> (Vec<&Node>, HashMap<TensorId, bool>) {
+fn plan<'a>(
+    root: &'a Node,
+    targets: Option<&[TensorId]>,
+) -> (Vec<&'a Node>, HashMap<TensorId, bool>) {
+    debug_assert!(targets.is_none_or(|ids| ids.is_sorted()));
     let mut order = Vec::new();
     let mut needed = HashMap::new();
     let mut stack = vec![(root, false)];
@@ -66,8 +72,9 @@ fn plan(root: &Node, target: Option<TensorId>) -> (Vec<&Node>, HashMap<TensorId,
                 continue;
             }
         }
-        if target.is_none()
-            || target == Some(node.id)
+        if targets.is_none()
+            || matches!(node.kind, NodeKind::Leaf { .. })
+                && targets.is_some_and(|ids| ids.binary_search(&node.id).is_ok())
             || matches!(&node.kind, NodeKind::Op { inputs, .. }
                 if inputs.iter().flatten().any(|parent| needed[&parent.id]))
         {
@@ -105,16 +112,16 @@ fn commit(mut updates: Vec<Update<'_>>) -> Result<()> {
     Ok(())
 }
 
-/// With a target, return only that input's cotangent (None if unused).
+/// With targets, leave their cotangents in the pending table (missing if unused).
 /// Without a target, accumulate into the graph's persistent leaf slots.
 /// The caller installs the reverse-mode guard and disables recording.
 pub(super) fn run(
     output: &Output,
     seed: Option<&Tensor>,
-    target: Option<TensorId>,
+    targets: Option<&[TensorId]>,
     op: &'static str,
-) -> Result<Option<Tensor>> {
-    if output.root.is_none() && target.is_none() {
+) -> Result<HashMap<TensorId, Tensor>> {
+    if output.root.is_none() && targets.is_none() {
         return Err(Error::Autograd(AutogradError {
             kind: AutogradErrorKind::NoGraph,
             op: "backward",
@@ -124,21 +131,23 @@ pub(super) fn run(
     }
     let initial = seed_for(output, seed, op)?;
     let Some(root) = output.root.as_deref() else {
-        return Ok(None);
+        return Ok(HashMap::new());
     };
-    let (order, needed) = plan(root, target);
+    let (order, needed) = plan(root, targets);
     if order.is_empty() {
-        return Ok(None);
+        return Ok(HashMap::new());
     }
     let mut pending = HashMap::from([(root.id, initial)]);
     let mut updates = Vec::new();
     for node in order.into_iter().rev() {
+        // Only selected leaves are part of a functional plan. Keep their
+        // cotangents in the same table until all requested gradients are ready.
+        if targets.is_some() && matches!(node.kind, NodeKind::Leaf { .. }) {
+            continue;
+        }
         let grad = pending
             .remove(&node.id)
             .expect("every planned node has an incoming gradient");
-        if target == Some(node.id) {
-            return Ok(Some(grad));
-        }
         match &node.kind {
             NodeKind::Leaf { slot: Some(slot) } => updates.push((node.id, slot, grad)),
             NodeKind::Leaf { slot: None } => {
@@ -170,7 +179,7 @@ pub(super) fn run(
         }
     }
     commit(updates)?;
-    Ok(None)
+    Ok(pending)
 }
 
 #[cfg(test)]
@@ -227,7 +236,7 @@ mod tests {
         let out = left.mul(&right)?.add(&left)?;
         let output = Output::new(&out);
         let root = output.root.as_deref().expect("tracked output");
-        let (order, needed) = plan(root, Some(x.id()));
+        let (order, needed) = plan(root, Some(&[x.id()]));
         assert_eq!(order.len(), 4); // x, x², x²*y², x²*y²+x²
         assert!(!needed[&right.id()] && !needed[&y.id()]);
         assert_eq!(order.first().expect("x").id, x.id());
