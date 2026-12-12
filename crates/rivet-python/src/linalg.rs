@@ -1,3 +1,5 @@
+mod decomposition;
+mod dense;
 use pyo3::{exceptions::PyValueError, prelude::*};
 use rivet_core::{MatrixSide, TriangularOptions};
 
@@ -7,6 +9,7 @@ use crate::{
 };
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    dense::register(module)?;
     module.add_function(wrap_pyfunction!(addbmm, module)?)?;
     module.add_function(wrap_pyfunction!(baddbmm, module)?)?;
     module.add_function(wrap_pyfunction!(addmm, module)?)?;
@@ -22,6 +25,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(gram, module)?)?;
     module.add_function(wrap_pyfunction!(gram_update, module)?)?;
     module.add_function(wrap_pyfunction!(matmul, module)?)?;
+    module.add_function(wrap_pyfunction!(cholesky, module)?)?;
+    module.add_function(wrap_pyfunction!(cholesky_solve, module)?)?;
     module.add_function(wrap_pyfunction!(matrix_copy, module)?)?;
     module.add_function(wrap_pyfunction!(symmetric_matmul, module)?)?;
     module.add_function(wrap_pyfunction!(symmetric_mv, module)?)?;
@@ -34,6 +39,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(dot, module)?)?;
     module.add_function(wrap_pyfunction!(mv, module)?)?;
     module.add_function(wrap_pyfunction!(norm, module)?)?;
+    decomposition::register(module)?;
     module.add_function(wrap_pyfunction!(norm_l1, module)?)?;
     module.add_function(wrap_pyfunction!(outer, module)?)?;
     Ok(())
@@ -286,4 +292,25 @@ fn argmax_abs(py: Python<'_>, x: &Bound<'_, PyAny>) -> PyResult<usize> {
 #[pyfunction]
 fn givens_rotation(a: f64, b: f64) -> Option<(f64, f64, f64)> {
     rivet_core::givens_rotation(a, b)
+}
+
+linear_op!(
+    /// Factor a positive definite matrix, using only the indicated triangle.
+    cholesky(matrix; upper:bool=false) => matrix.cholesky(upper));
+
+#[pyfunction(signature=(factor,rhs,*,upper=false,vector=None))]
+fn cholesky_solve(
+    py: Python<'_>,
+    factor: &Bound<'_, PyAny>,
+    rhs: &Bound<'_, PyAny>,
+    upper: bool,
+    vector: Option<bool>,
+) -> PyResult<Py<PyAny>> {
+    let native = is_tensor(factor) || is_tensor(rhs);
+    let (factor, rhs) = (tensor_input(factor)?, tensor_input(rhs)?);
+    let vector = vector.unwrap_or(rhs.rank() == 1);
+    let result = py
+        .detach(move || factor.cholesky_solve(&rhs, upper, vector))
+        .map_err(to_py_err)?;
+    tensor_output(py, result, native)
 }

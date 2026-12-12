@@ -87,6 +87,19 @@ impl Device {
                             | BatchTriangularSolveVector
                             | Gram
                             | GramUpdate
+                            | MatrixExp
+                            | MatrixPower
+                            | Qr
+                            | Lu
+                            | Lstsq
+                            | Pinv
+                            | Eigh
+                            | Eig
+                            | Eigvalsh
+                            | Svd
+                            | Svdvals
+                            | Cholesky
+                            | CholeskySolve
                             | MatrixCopy
                             | SymmetricRank1Update
                             | SymmetricRank2Update
@@ -97,6 +110,12 @@ impl Device {
                             | TriangularMatmul
                             | TriangularMatmulWithOptions
                             | TriangularMv
+                            | SparseSolve
+                            | Solve
+                            | SolveWithOptions
+                            | Inverse
+                            | Det
+                            | Slogdet
                             | TriangularSolve
                             | TriangularSolveWithOptions
                             | Outer
@@ -192,6 +211,18 @@ impl Device {
                             | Acosh
                             | Atanh
                             | Erf
+                            | Erfc
+                            | Erfinv
+                            | Gamma
+                            | Lgamma
+                            | Digamma
+                            | Polygamma
+                            | LogNdtr
+                            | Beta
+                            | Betainc
+                            | BesselJn
+                            | BesselYn
+                            | Zeta
                             | Deg2Rad
                             | Rad2Deg
                             | Silu

@@ -9,6 +9,7 @@ enum Attribute<'a> {
     None,
     Bits(u64),
     Cast(DType),
+    Special(crate::Special),
     Branch((usize, usize)),
     Index((u64, usize, &'a [usize], bool)),
     Scalar(u64, DType),
@@ -25,13 +26,14 @@ impl Primitive {
             Scalar(x, d) => Attribute::Scalar(x.to_bits(), *d),
             Random(draw) => Attribute::Random(draw),
             Index(action) | IndexedAdd(action) => Attribute::Index(action.key()),
+            Special(op) => Attribute::Special(*op),
             Cast(dtype) => Attribute::Cast(*dtype),
             Powf(x) => Attribute::Bits(x.to_bits()),
             Sum(a, k) | Mean(a, k) => Attribute::Axes(a, *k),
             Permute(a) => Attribute::Axes(a, false),
             Broadcast(s) | Reshape(s) => Attribute::Axes(s.dims(), false),
-            Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Matmul | Neg | Sin | Cos | Exp | Log
-            | Tanh | Sqrt | Sigmoid | StopGradient => Attribute::None,
+            Less | LoopIndex | LoopGuard | Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Matmul
+            | Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | StopGradient => Attribute::None,
         }
     }
 }
@@ -45,6 +47,10 @@ impl Program {
             keep[id] = true;
         }
         for (i, step) in self.steps.iter().enumerate().rev() {
+            // A bound violation is observable even if the carry is unused.
+            if matches!(step.op, Primitive::LoopIndex | Primitive::LoopGuard) {
+                keep[n + i] = true;
+            }
             if keep[n + i] {
                 for &id in &step.args {
                     keep[id] = true;
@@ -159,12 +165,14 @@ impl Program {
             });
             constants.push(output);
         }
-        Ok(Self::new(
+        let result = Self::new(
             inputs,
             steps,
             source.outputs.iter().map(|&i| slots[i]).collect(),
         )
-        .pruned())
+        .pruned();
+        result.validate()?;
+        Ok(result)
     }
 
     /// Fold closed subexpressions, share identical instructions, and prune.

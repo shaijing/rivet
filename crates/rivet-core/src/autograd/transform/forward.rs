@@ -625,6 +625,7 @@ fn push(
         Spatial(r) => r.push(node, i, d, shape),
         Spectral(r) => r.push(node, i, d, shape),
         Interpolation(r) => r.push(node, i, d, shape),
+        Dense(r) => r.push(node, i, d),
         Structured(r) => r.push(node, i, d, shape),
         Affine(r) => r.push(node, i, d, shape),
         Grid(r) => r.push(node, i, d, shape),

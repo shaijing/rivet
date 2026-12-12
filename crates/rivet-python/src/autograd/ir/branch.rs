@@ -138,3 +138,56 @@ fn switch<'py>(
 ) -> PyResult<Py<PyAny>> {
     choose(index, &branches, operands, false)
 }
+
+fn bound(anchor: &Expr, x: &Bound<'_, PyAny>) -> PyResult<Expr> {
+    if let Ok(expr) = x.cast::<PyExpr>() {
+        return Ok(expr.get().inner.clone());
+    }
+    if let Ok(t) = x.cast::<PyTensor>() {
+        let t = &t.get().inner;
+        if t.rank() != 0 || !t.dtype().is_int() {
+            return Err(PyValueError::new_err("expected a scalar integer bound"));
+        }
+        return anchor
+            .constant(&t.to_dtype(anchor.spec().dtype).map_err(failure)?)
+            .map_err(failure);
+    }
+    anchor
+        .scalar(x.cast_exact::<PyInt>()?.extract::<i64>()? as f64)
+        .map_err(failure)
+}
+
+#[pymethods]
+impl PyExpr {
+    fn _while_loop(
+        &self,
+        cond_fun: &Bound<'_, PyAny>,
+        body_fun: &Bound<'_, PyAny>,
+        max_steps: usize,
+    ) -> PyResult<Self> {
+        let sig = std::slice::from_ref(self.inner.spec());
+        let cond = trace(cond_fun, sig)?;
+        let body = trace(body_fun, sig)?;
+        let inner = self
+            .inner
+            .while_loop(&cond, &body, max_steps)
+            .map_err(failure)?;
+        Ok(Self { inner })
+    }
+    fn _fori_loop(
+        &self,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+        body_fun: &Bound<'_, PyAny>,
+        max_steps: usize,
+    ) -> PyResult<Self> {
+        let lower = bound(&self.inner, lower)?;
+        let upper = bound(&self.inner, upper)?;
+        let body = trace(body_fun, &[lower.spec().clone(), self.inner.spec().clone()])?;
+        let inner = self
+            .inner
+            .dynamic_fori_loop(&lower, &upper, &body, max_steps)
+            .map_err(failure)?;
+        Ok(Self { inner })
+    }
+}

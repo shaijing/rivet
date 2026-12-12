@@ -16,6 +16,7 @@ pub(in crate::autograd) fn unary_op(rule: &UnaryRule) -> Option<Primitive> {
         LocalOp::Power(p) => Primitive::Powf(p),
         LocalOp::Exp => Primitive::Exp,
         LocalOp::Sqrt => Primitive::Sqrt,
+        LocalOp::Numeric(Unary::Special(op)) => Primitive::Special(op),
         LocalOp::Numeric(Unary::Sin) => Primitive::Sin,
         LocalOp::Numeric(Unary::Cos) => Primitive::Cos,
         LocalOp::Numeric(Unary::Sigmoid) => Primitive::Sigmoid,
@@ -36,7 +37,9 @@ pub(in crate::autograd) fn supports(op: &Primitive) -> bool {
     use Primitive::*;
     matches!(
         op,
-        Sin | Cos
+        Special(_)
+            | Sin
+            | Cos
             | Exp
             | Log
             | Tanh
@@ -68,6 +71,7 @@ pub(in crate::autograd) fn coefficient<V>(
     }
     let scalar = |n| Scalar(n, input.dtype);
     match op {
+        Special(function) => super::special::slope(*function, input.dtype, read, bind),
         Atan2 | Hypot => {
             // Let a = y/s and b = x/s. Any fixed positive scale cancels
             // analytically, including in higher derivatives. Halving first

@@ -82,6 +82,22 @@ impl UnaryRule {
         grad: &Tensor,
         ctx: &Context<'_>,
     ) -> Result<Tensor> {
+        if let LocalOp::Numeric(Unary::Special(op)) = self.op {
+            use crate::autograd::ir::linear::nonlinear::{Source, coefficient};
+            use crate::autograd::{Primitive, TensorSpec};
+            let x = cast(&ctx.input(&self.input, 0)?, DType::F64)?;
+            let slope = coefficient(
+                &Primitive::Special(op),
+                0,
+                &TensorSpec::of(&x),
+                |source| match source {
+                    Source::Input(_) => Ok(x.clone()),
+                    Source::Output => x.special(op),
+                },
+                |p, args| p.execute(args),
+            )?;
+            return cast(&slope.mul(&cast(grad, DType::F64)?)?, grad.dtype());
+        }
         if let LocalOp::Power(n) = self.op {
             return super::arithmetic::scalar_power_backward(&self.input, n, grad, ctx);
         }
@@ -313,9 +329,7 @@ fn numeric_curvature(op: Unary, x: &Tensor) -> Result<Tensor> {
         Atanh => x
             .affine(2., 0.)?
             .mul(&x.square()?.affine(-1., 1.)?.powf(-2.)?),
-        Erf => x
-            .affine(-2. * consts::FRAC_2_SQRT_PI, 0.)?
-            .mul(&x.square()?.neg()?.exp()?),
+        Special(_) => unreachable!("special functions use differentiable coefficients"),
         Deg2Rad | Rad2Deg | LeakyRelu(_) => x.zeros_like(),
         Softplus | Sigmoid | Silu => {
             let s = x.sigmoid()?;
@@ -388,10 +402,7 @@ fn numeric(op: Unary, x: f64) -> (f64, f64) {
             let d = (1. - x * x).recip();
             (d, 2. * x * d * d)
         }
-        Erf => {
-            let d = consts::FRAC_2_SQRT_PI * (-x * x).exp();
-            (d, -2. * x * d)
-        }
+        Special(_) => unreachable!("special functions use differentiable coefficients"),
         Deg2Rad => (consts::PI / 180., 0.),
         Rad2Deg => (180. / consts::PI, 0.),
         LeakyRelu(slope) => (if x > 0. { 1. } else { slope }, 0.),
@@ -458,7 +469,7 @@ impl UnaryRule {
                 Unary::Asinh => "asinh",
                 Unary::Acosh => "acosh",
                 Unary::Atanh => "atanh",
-                Unary::Erf => "erf",
+                Unary::Special(function) => function.name(),
                 Unary::Deg2Rad => "deg2rad",
                 Unary::Rad2Deg => "rad2deg",
                 Unary::Relu => "relu",

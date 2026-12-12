@@ -51,7 +51,10 @@ both primitive sqrt recip rsqrt sigmoid sin cos tan asin
 both primitive atan2 hypot
 both composite atan2_scalar hypot_scalar
 both primitive acos atan sinh cosh tanh asinh acosh atanh
-both primitive erf deg2rad rad2deg silu gelu gelu_erf leaky_relu softplus
+both composite beta
+both primitive betainc bessel_jn bessel_yn zeta
+both primitive erf erfc erfinv gamma lgamma digamma polygamma log_ndtr
+both primitive deg2rad rad2deg silu gelu gelu_erf leaky_relu softplus
 both primitive log_softmax masked_softmax cumsum flip cat stack diag tril
 both primitive triu
 rust composite tensordot_axes
@@ -127,6 +130,11 @@ both primitive masked_mean masked_sum
 both primitive nan_max nan_mean nan_min nan_sum
 both unsupported unique_with_counts
 both unsupported dequantize quantize quantize_dynamic
+rust composite matrix_exp matrix_power qr lu lstsq pinv
+rust primitive cholesky
+rust composite cholesky_solve
+rust composite eigh eigvalsh svd svdvals
+rust primitive eig
 rust primitive matrix_copy
 rust primitive symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
 
@@ -148,6 +156,11 @@ python composite __getitem__
 linalg composite matmul dot mv
 linalg stop givens_rotation
 linalg discrete argmax_abs
+linalg composite matrix_exp matrix_power qr lu lstsq pinv
+linalg primitive cholesky
+linalg composite cholesky_solve
+linalg composite eigh eigvalsh svd svdvals
+linalg primitive eig
 linalg primitive matrix_copy
 linalg primitive symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
 
@@ -155,3 +168,6 @@ linalg primitive symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_
 rust discrete Ops::signature Ops::check_peer
 rust stop Ops::empty Ops::direct_stack
 rust composite Ops::element Ops::singleton Ops::append
+rust primitive solve solve_with_options det slogdet sparse_solve
+rust composite inverse
+linalg composite solve inverse det slogdet sparse_solve

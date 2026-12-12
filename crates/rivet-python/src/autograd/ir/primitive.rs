@@ -14,7 +14,7 @@ pub(crate) struct PyPrimitive {
 #[pymethods]
 impl PyPrimitive {
     #[new]
-    #[pyo3(signature=(name, *, value=None, dtype=None, exponent=None, axes=None, keepdim=None, shape=None, indexes=None, dim=None, zero_base=None,key=None))]
+    #[pyo3(signature=(name, *, value=None, dtype=None, exponent=None, axes=None, keepdim=None, shape=None, indexes=None, dim=None, zero_base=None,key=None,order=None,a=None,b=None,s=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         name: &str,
@@ -28,6 +28,10 @@ impl PyPrimitive {
         dim: Option<usize>,
         zero_base: Option<bool>,
         key: Option<&PyRandomKey>,
+        order: Option<u32>,
+        a: Option<f64>,
+        b: Option<f64>,
+        s: Option<f64>,
     ) -> PyResult<Self> {
         use Primitive::*;
         let missing = |field: &str| PyValueError::new_err(format!("{name} requires {field}"));
@@ -36,6 +40,9 @@ impl PyPrimitive {
         let indexed = indexed_add || matches!(name, "index_select" | "gather");
         if value.is_some() && !matches!(name, "constant" | "scalar")
             || dtype.is_some() && !matches!(name, "scalar" | "cast") && !random
+            || order.is_some() && !matches!(name, "polygamma" | "bessel_jn" | "bessel_yn")
+            || (a.is_some() || b.is_some()) && !matches!(name, "betainc" | "beta_density")
+            || s.is_some() && name != "zeta"
             || key.is_some() && !random
             || exponent.is_some() && name != "powf"
             || axes.is_some() && !matches!(name, "sum" | "mean" | "permute")
@@ -76,6 +83,7 @@ impl PyPrimitive {
                 value.ok_or_else(|| missing("value"))?.extract()?,
                 dtype_from_name(dtype.unwrap_or("float64"))?,
             ),
+            "lt" => Less,
             "add" => Add,
             "sub" => Sub,
             "mul" => Mul,
@@ -108,6 +116,45 @@ impl PyPrimitive {
             "tanh" => Tanh,
             "sqrt" => Sqrt,
             "sigmoid" => Sigmoid,
+            "positive_lgamma" => Special(rivet_core::Special::PositiveLgamma),
+            "betainc" | "beta_density" => {
+                let op = rivet_core::Special::betainc(
+                    a.ok_or_else(|| missing("a"))?,
+                    b.ok_or_else(|| missing("b"))?,
+                )
+                .map_err(invalid)?;
+                if name == "beta_density"
+                    && let rivet_core::Special::Betainc(shape) = op
+                {
+                    Special(rivet_core::Special::BetaDensity(shape))
+                } else {
+                    Special(op)
+                }
+            }
+            "zeta" => {
+                Special(rivet_core::Special::zeta(s.ok_or_else(|| missing("s"))?).map_err(invalid)?)
+            }
+            "bessel_jn" | "bessel_yn" => {
+                let order = u16::try_from(order.ok_or_else(|| missing("order"))?)
+                    .map_err(|_| PyValueError::new_err("Bessel order must fit u16"))?;
+                Special(if name == "bessel_jn" {
+                    rivet_core::Special::BesselJn(order)
+                } else {
+                    rivet_core::Special::BesselYn(order)
+                })
+            }
+            "erf" => Special(rivet_core::Special::Erf),
+            "erfc" => Special(rivet_core::Special::Erfc),
+            "erfinv" => Special(rivet_core::Special::Erfinv),
+            "gamma" => Special(rivet_core::Special::Gamma),
+            "lgamma" => Special(rivet_core::Special::Lgamma),
+            "digamma" => Special(rivet_core::Special::Digamma),
+            "polygamma" => Special(rivet_core::Special::Polygamma(
+                order.ok_or_else(|| missing("order"))?,
+            )),
+            "log_ndtr" => Special(rivet_core::Special::LogNdtr),
+            "log_ndtr_slope" => Special(rivet_core::Special::LogNdtrSlope),
+            "log_ndtr_remainder" => Special(rivet_core::Special::LogNdtrRemainder),
             "powf" => Powf(exponent.ok_or_else(|| missing("exponent"))?),
             "sum" => Sum(
                 axes.ok_or_else(|| missing("axes"))?,
@@ -148,6 +195,34 @@ impl PyPrimitive {
             _ => vec![],
         }
     }
+    #[getter]
+    fn order(&self) -> Option<u32> {
+        match self.inner {
+            Primitive::Special(rivet_core::Special::Polygamma(n)) => Some(n),
+            Primitive::Special(
+                rivet_core::Special::BesselJn(n) | rivet_core::Special::BesselYn(n),
+            ) => Some(u32::from(n)),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn beta_shape(&self) -> Option<(f64, f64)> {
+        match self.inner {
+            Primitive::Special(
+                rivet_core::Special::Betainc(shape) | rivet_core::Special::BetaDensity(shape),
+            ) => Some(shape.parameters()),
+            _ => None,
+        }
+    }
+    #[getter]
+    fn zeta_exponent(&self) -> Option<f64> {
+        match self.inner {
+            Primitive::Special(rivet_core::Special::Zeta(s)) => Some(s.value()),
+            _ => None,
+        }
+    }
+
     #[getter]
     fn random_key(&self) -> Option<PyRandomKey> {
         if let Primitive::Random(draw) = &self.inner {

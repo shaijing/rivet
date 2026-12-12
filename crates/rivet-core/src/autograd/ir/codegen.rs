@@ -18,6 +18,11 @@ const HEADER: &str = r#"#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+extern double jn(int, double);
+extern double yn(int, double);
+static inline double rv_positive_lgamma(double x) {
+    return x > 0.0 && isfinite(x) ? lgamma(x) : NAN;
+}
 _Static_assert(sizeof(float)==4 && sizeof(double)==8, "unsupported float width");
 static inline double rv_literal(uint64_t bits) {
     double v;
@@ -329,6 +334,16 @@ impl Emitter<'_> {
                 Sqrt => format!("sqrt({a})"),
                 Tanh => format!("tanh({a})"),
                 Sigmoid => format!("rv_sigmoid({a})"),
+                Special(op) => {
+                    let name = native_special(*op).expect("checked during lowering");
+                    match op {
+                        crate::Special::BesselJn(n) | crate::Special::BesselYn(n) => {
+                            format!("{name}({n}, {a})")
+                        }
+                        _ => format!("{name}({a})"),
+                    }
+                }
+                Less | LoopIndex | LoopGuard => unreachable!("interpreted control flow"),
                 Cast(_) | Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
                 Index(_) | IndexedAdd(_) => unreachable!("index stage boundary"),
                 Constant(_) | Random(_) | Branch(_) | Matmul | Sum(..) | Mean(..) => {
@@ -618,12 +633,26 @@ impl Emitter<'_> {
     }
 }
 
+fn native_special(op: crate::Special) -> Option<&'static str> {
+    match op {
+        crate::Special::Erf => Some("erf"),
+        crate::Special::Erfc => Some("erfc"),
+        crate::Special::Gamma => Some("tgamma"),
+        crate::Special::Lgamma => Some("lgamma"),
+        crate::Special::PositiveLgamma => Some("rv_positive_lgamma"),
+        crate::Special::BesselJn(_) => Some("jn"),
+        crate::Special::BesselYn(_) => Some("yn"),
+        _ => None,
+    }
+}
+
 pub(super) fn emit(p: &Program) -> Result<KernelSource> {
-    if let Some(s) = p
-        .steps
-        .iter()
-        .find(|s| matches!(s.op, Primitive::Branch(_)))
-    {
+    if let Some(s) = p.steps.iter().find(|s| {
+        matches!(
+            s.op,
+            Primitive::Branch(_) | Primitive::Less | Primitive::LoopGuard | Primitive::LoopIndex
+        ) || matches!(s.op, Primitive::Special(op) if native_special(op).is_none())
+    }) {
         return Err(Error::UnsupportedBackendOperation { op: s.op.name() });
     }
     let bytes = (0..p.uses.len())

@@ -45,6 +45,7 @@ from ._rivet import (
     PrimitiveId,
     PrimitiveRegistry,
     Program,
+    ProgramEffect,
     Pullback,
     Tensor,
     TensorSpec,
@@ -73,7 +74,9 @@ from ._rivet import (
     sgd_step,
     switch,
     unregister_pytree_node,
-    while_loop,
+)
+from ._rivet import (
+    while_loop as _eager_while_loop,
 )
 from ._vmap import custom_vmap, vmap
 
@@ -102,6 +105,7 @@ __all__ = [
     "PrimitiveId",
     "PrimitiveRegistry",
     "Program",
+    "ProgramEffect",
     "Pullback",
     "SymbolicLinearization",
     "Tangent",
@@ -184,6 +188,15 @@ def fori_loop(lower, upper, body_fun, init_val, *, max_steps=None):
         return _static_fori_loop(lower, upper, body_fun, init_val)
     if max_steps is None:
         raise TypeError("tensor loop bounds require max_steps")
+    if isinstance(init_val, Expr):
+        return init_val._fori_loop(lower, upper, body_fun, max_steps)
     from ._rivet import _dynamic_fori_loop
 
     return _dynamic_fori_loop(lower, upper, body_fun, init_val, max_steps=max_steps)
+
+
+def while_loop(cond_fun, body_fun, init_val, *, max_steps):
+    """Evaluate at most max_steps updates, preserving the carry signature."""
+    if isinstance(init_val, Expr):
+        return init_val._while_loop(cond_fun, body_fun, max_steps)
+    return _eager_while_loop(cond_fun, body_fun, init_val, max_steps=max_steps)

@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
 enum Operation {
+    Eig,
+    Cholesky,
     Triangular(TriangularOptions),
     Solve(TriangularOptions),
     Symmetric { upper: bool, side: MatrixSide },
@@ -16,6 +18,8 @@ enum Operation {
 impl Operation {
     fn name(self) -> &'static str {
         match self {
+            Self::Eig => "eig",
+            Self::Cholesky => "cholesky",
             Self::Triangular(_) => "triangular_matmul",
             Self::Solve(_) => "triangular_solve",
             Self::Symmetric { .. } => "symmetric_matmul",
@@ -33,6 +37,26 @@ pub(crate) struct StructuredRule {
 }
 
 impl Tensor {
+    pub(crate) fn record_eig(self, input: &Self) -> Result<Self> {
+        self.record_with_output([input], |output| {
+            Ok(VjpRule::Structured(StructuredRule {
+                op: Operation::Eig,
+                left: None,
+                factor: Some(output.save_value("eig")?),
+            }))
+        })
+    }
+
+    pub(crate) fn record_cholesky(self, input: &Self) -> Result<Self> {
+        self.record_with_output([input], |output| {
+            Ok(VjpRule::Structured(StructuredRule {
+                op: Operation::Cholesky,
+                left: None,
+                factor: Some(output.save_value("cholesky")?),
+            }))
+        })
+    }
+
     pub(crate) fn record_triangular(
         self,
         a: &Self,
@@ -139,6 +163,58 @@ fn solve(matrix: &Tensor, rhs: &Tensor, o: TriangularOptions) -> Result<Tensor> 
     }
 }
 
+// Projection onto the lower triangle with half the diagonal. It is
+// self-adjoint under the Frobenius product.
+fn phi(x: &Tensor) -> Result<Tensor> {
+    x.tril(-1)?.add(&x.tril(0)?.triu(0)?.affine(0.5, 0.)?)
+}
+fn chol_action(l: &Tensor, x: &Tensor, reverse: bool) -> Result<Tensor> {
+    let left = TriangularOptions {
+        transpose: reverse,
+        ..Default::default()
+    };
+    let right = TriangularOptions {
+        transpose: !reverse,
+        side: MatrixSide::Right,
+        ..Default::default()
+    };
+    if reverse {
+        let g = phi(&l.t()?.broadcast_matmul(&x.tril(0)?)?)?;
+        let a = solve(l, &solve(l, &g, left)?, right)?;
+        symmetric_projection(&a, false)
+    } else {
+        let h = x.tril(0)?.add(&x.tril(-1)?.t()?)?;
+        let a = solve(l, &solve(l, &h, left)?, right)?;
+        l.broadcast_matmul(&phi(&a)?)?.tril(0)
+    }
+}
+
+// B = V⁻¹ dA V. The diagonal gives dλ, and each off-diagonal
+// B[i,j]/(λ[j]-λ[i]) mixes right eigenvectors. Projecting off each
+// column's radial component preserves unit length and is self-adjoint.
+fn eig_action(packed: &Tensor, x: &Tensor, reverse: bool) -> Result<Tensor> {
+    let n = packed.dims()[1];
+    let w = packed.get(0)?;
+    let v = packed.narrow(0, 1, n)?;
+    let gaps = w
+        .unsqueeze(0)?
+        .broadcast_sub(&w.unsqueeze(1)?)?
+        .add(&Tensor::eye(n, n, 0, w.dtype(), w.device())?)?;
+    let divide = |m: &Tensor| m.tril(-1)?.add(&m.triu(1)?)?.div(&gaps);
+    let project = |m: &Tensor| m.sub(&v.broadcast_mul(&v.mul(m)?.sum_keepdim(0)?)?);
+    if reverse {
+        let weights = x.get(0)?.diag(0)?;
+        let cotangent = project(&x.narrow(0, 1, n)?)?;
+        let vt = v.t()?;
+        let local = divide(&vt.matmul(&cotangent)?)?.add(&weights)?;
+        vt.solve(&local.matmul(&vt)?)
+    } else {
+        let local = v.solve(&x.matmul(&v)?)?;
+        let dv = project(&v.matmul(&divide(&local)?)?)?;
+        Tensor::cat(&[&local.diag(0)?.unsqueeze(0)?, &dv], 0)
+    }
+}
+
 impl StructuredRule {
     pub(in crate::autograd) fn push(
         &self,
@@ -152,6 +228,14 @@ impl StructuredRule {
             op: self.op.name(),
             reason: "missing saved structured operand",
         };
+        if let Operation::Eig = self.op {
+            let factors = ctx.output(self.factor.as_deref().ok_or_else(missing)?)?;
+            return eig_action(&factors, d, false);
+        }
+        if let Operation::Cholesky = self.op {
+            let l = ctx.output(self.factor.as_deref().ok_or_else(missing)?)?;
+            return chol_action(&l, d, false);
+        }
         if let Operation::Solve(o) = self.op {
             // M dX = dB - dM X, or dX M = dB - X dM. The outer
             // trace needs both the original matrix and the solution.
@@ -182,7 +266,9 @@ impl StructuredRule {
             Operation::Symmetric { upper, side } => a.symmetric_matmul_with_side(b, upper, side),
             Operation::Triangular(o) if position == 0 => triangular_action(a, b, o),
             Operation::Triangular(o) => a.triangular_matmul_with_options(b, o),
-            Operation::Solve(_) => unreachable!("solves use the saved output"),
+            Operation::Solve(_) | Operation::Cholesky | Operation::Eig => {
+                unreachable!("solves use the saved output")
+            }
         }
     }
 
@@ -196,6 +282,14 @@ impl StructuredRule {
             op: self.op.name(),
             reason: "missing saved structured operand",
         };
+        if let Operation::Eig = self.op {
+            let factors = ctx.output(self.factor.as_deref().ok_or_else(missing)?)?;
+            return eig_action(&factors, grad, true);
+        }
+        if let Operation::Cholesky = self.op {
+            let l = ctx.output(self.factor.as_deref().ok_or_else(missing)?)?;
+            return chol_action(&l, grad, true);
+        }
         if let Operation::Solve(o) = self.op {
             let matrix = ctx.input(self.left.as_deref().ok_or_else(missing)?, 0)?;
             let adjoint = TriangularOptions {
@@ -236,7 +330,9 @@ impl StructuredRule {
             ),
             (Operation::Cross(dim), 0) => other.cross(grad, dim),
             (Operation::Cross(dim), _) => grad.cross(&other, dim),
-            (Operation::Solve(_), _) => unreachable!("solves use the saved output"),
+            (Operation::Solve(_) | Operation::Cholesky | Operation::Eig, _) => {
+                unreachable!("solves use the saved output")
+            }
         }
     }
 }

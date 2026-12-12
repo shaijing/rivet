@@ -38,6 +38,7 @@ pub enum Primitive {
     Tanh,
     Sqrt,
     Sigmoid,
+    Special(crate::Special),
     Powf(f64),
     /// Sum over the indicated axes, optionally retaining singleton axes.
     Sum(Vec<usize>, bool),
@@ -48,6 +49,9 @@ pub enum Primitive {
     Broadcast(Shape),
     /// Cast between differentiable floating-point formats.
     Cast(DType),
+    Less,
+    LoopGuard,
+    LoopIndex,
     StopGradient,
 }
 
@@ -75,6 +79,7 @@ impl Primitive {
             Self::Tanh => "tanh",
             Self::Sqrt => "sqrt",
             Self::Sigmoid => "sigmoid",
+            Self::Special(op) => op.name(),
             Self::Powf(_) => "powf",
             Self::Sum(..) => "sum",
             Self::Mean(..) => "mean",
@@ -82,6 +87,9 @@ impl Primitive {
             Self::Permute(_) => "permute",
             Self::Broadcast(_) => "broadcast",
             Self::Cast(_) => "cast",
+            Self::Less => "lt",
+            Self::LoopGuard => "loop_guard",
+            Self::LoopIndex => "loop_index",
             Self::StopGradient => "stop_gradient",
         }
     }
@@ -90,7 +98,9 @@ impl Primitive {
         match self {
             Self::Branch(b) => b.arity(),
             Self::Constant(_) | Self::Scalar(..) | Self::Random(_) => 0,
-            Self::Add
+            Self::LoopGuard
+            | Self::Less
+            | Self::Add
             | Self::Sub
             | Self::Mul
             | Self::Div
@@ -157,6 +167,11 @@ impl Primitive {
             }
         }
         let shape = match self {
+            Self::LoopGuard => return Ok(inputs[1].clone()),
+            Self::LoopIndex => return Ok(inputs[0].clone()),
+            Self::Less => inputs[0]
+                .shape
+                .broadcast_shape_binary_op(&inputs[1].shape)?,
             Self::Branch(b) => return b.infer(inputs),
             Self::Cast(dtype) => {
                 self.check_type(*dtype, &inputs[0].device)?;
@@ -220,6 +235,7 @@ impl Primitive {
             | Self::Tanh
             | Self::Sqrt
             | Self::Sigmoid
+            | Self::Special(_)
             | Self::Powf(_)
             | Self::StopGradient => inputs[0].shape.clone(),
         };
@@ -251,6 +267,18 @@ impl Primitive {
                     Tensor::full(*value, (), &Device::Cpu)
                 }
             }
+            Self::LoopGuard => super::loops::guard(inputs[0], inputs[1]),
+            Self::LoopIndex => super::loops::check_index(inputs[0]),
+            Self::Less => {
+                let shape = inputs[0]
+                    .shape()
+                    .broadcast_shape_binary_op(inputs[1].shape())?;
+                inputs[0]
+                    .detach()
+                    .broadcast_as(&shape)?
+                    .lt(&inputs[1].detach().broadcast_as(&shape)?)?
+                    .to_dtype(inputs[0].dtype())
+            }
             Self::Add => inputs[0].broadcast_add(inputs[1]),
             Self::Sub => inputs[0].broadcast_sub(inputs[1]),
             Self::Mul => inputs[0].broadcast_mul(inputs[1]),
@@ -269,6 +297,7 @@ impl Primitive {
             Self::Tanh => inputs[0].tanh(),
             Self::Sqrt => inputs[0].sqrt(),
             Self::Sigmoid => inputs[0].sigmoid(),
+            Self::Special(op) => inputs[0].special(*op),
             Self::Powf(exponent) => inputs[0].powf(*exponent),
             Self::Sum(axes, keep) | Self::Mean(axes, keep) => {
                 let x = inputs[0];

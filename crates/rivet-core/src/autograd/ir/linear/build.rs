@@ -152,7 +152,13 @@ impl Program {
         }
         for (i, step) in self.steps.iter().enumerate().rev() {
             if live[self.inputs.len() + i]
-                && !matches!(step.op, Primitive::StopGradient | Primitive::Powf(0.))
+                && !matches!(
+                    step.op,
+                    Primitive::Less
+                        | Primitive::LoopIndex
+                        | Primitive::StopGradient
+                        | Primitive::Powf(0.)
+                )
             {
                 for &arg in &step.args {
                     live[arg] = true;
@@ -169,8 +175,17 @@ impl Program {
                 .iter()
                 .map(|&arg| directions[arg])
                 .collect::<Vec<_>>();
-            if ds.iter().all(Option::is_none) || matches!(step.op, Primitive::StopGradient) {
+            if ds.iter().all(Option::is_none)
+                || matches!(
+                    step.op,
+                    Primitive::LoopIndex | Primitive::Less | Primitive::StopGradient
+                )
+            {
                 directions.push(None);
+                continue;
+            }
+            if matches!(step.op, Primitive::LoopGuard) {
+                directions.push(ds[1]);
                 continue;
             }
             let mut save = |b: &mut Draft, id: usize, spec: &TensorSpec| {

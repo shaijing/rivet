@@ -60,6 +60,7 @@ fn describe(rule: &VjpRule) -> (&'static str, usize) {
         Grid(r) => r.inspection(),
         Advanced(r) => r.inspection(),
         Statistics(r) => r.inspection(),
+        Dense(r) => r.inspection(),
         Structured(r) => r.inspection(),
         Spatial(r) => r.inspection(),
         Spectral(r) => r.inspection(),

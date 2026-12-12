@@ -24,6 +24,22 @@ fn apply(op: BackendOp, x: &Tensor) -> Result<Tensor> {
         }
         BatchMv => x.unsqueeze(0)?.batch_mv(&ones(&[1, 3])?, false),
         BatchAddmv => ones(&[1, 2])?.batch_addmv(&x.unsqueeze(0)?, &ones(&[1, 3])?, 1., 1., false),
+        MatrixExp => x.narrow(1, 0, 2)?.matrix_exp(),
+        MatrixPower => x.narrow(1, 0, 2)?.matrix_power(3),
+        Qr => x.qr().map(|(_, r)| r),
+        Lu => x.lu().map(|(_, _, u)| u),
+        Lstsq => x.lstsq(&ones(&[2])?),
+        Pinv => x.pinv(),
+        Eig => x.narrow(1, 0, 2)?.eig().map(|(w, _)| w),
+        Eigh => x.narrow(1, 0, 2)?.eigh(false).map(|(w, _)| w),
+        Eigvalsh => x.narrow(1, 0, 2)?.eigvalsh(true),
+        Svd => x.svd().map(|(_, s, _)| s),
+        Svdvals => x.svdvals(),
+        Cholesky => x
+            .gram(false)?
+            .add(&Tensor::eye(2, 2, 0, x.dtype(), &CPU)?)?
+            .cholesky(false),
+        CholeskySolve => x.narrow(1, 0, 2)?.cholesky_solve(&ones(&[2])?, false, true),
         MatrixCopy => x.matrix_copy(true, -2.),
         SymmetricRank1Update => ones(&[3, 3])?.symmetric_rank1_update(&x.get(0)?, 1., 1., false),
         SymmetricRank2Update => {
@@ -58,6 +74,28 @@ fn apply(op: BackendOp, x: &Tensor) -> Result<Tensor> {
             .narrow(1, 0, 2)?
             .unsqueeze(0)?
             .batch_triangular_solve_vector(&ones(&[1, 2])?, Default::default()),
+        SparseSolve => {
+            let columns = Tensor::from_slice(&[0i64, 1, 0, 1], 4, &CPU)?;
+            let pointers = Tensor::from_slice(&[0i64, 2, 4], 3, &CPU)?;
+            let a = x
+                .narrow(1, 0, 2)?
+                .add(&Tensor::eye(2, 2, 0, x.dtype(), &CPU)?)?
+                .reshape(4)?;
+            a.sparse_solve(&columns, &pointers, x, false)
+        }
+        Solve | SolveWithOptions | Inverse | Det | Slogdet => {
+            let a = x
+                .narrow(1, 0, 2)?
+                .add(&Tensor::eye(2, 2, 0, x.dtype(), &CPU)?)?;
+            match op {
+                Solve => a.solve(&x.get(0)?.narrow(0, 0, 2)?),
+                SolveWithOptions => a.solve_with_options(x, true, false),
+                Inverse => a.inverse(),
+                Det => a.det(),
+                Slogdet => a.slogdet().map(|v| v.1),
+                _ => unreachable!(),
+            }
+        }
         Add => x.add(x),
         Mul => x.mul(x),
         SumAll => x.sum_all(),

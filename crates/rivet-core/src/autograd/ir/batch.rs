@@ -231,6 +231,13 @@ impl Program {
                         let shape = &step.spec.shape;
                         use Primitive::*;
                         match &step.op {
+                            LoopGuard => anchor.bind(
+                                LoopGuard,
+                                &[
+                                    &x.output(size, Some(0))?,
+                                    &values[step.args[1]].output(size, Some(0))?,
+                                ],
+                            )?,
                             Branch(b) => {
                                 let args = step
                                     .args
@@ -242,7 +249,7 @@ impl Program {
                                     &args.iter().collect::<Vec<_>>(),
                                 )?
                             }
-                            Add | Sub | Mul | Div | Pow | Atan2 | Hypot => {
+                            Less | Add | Sub | Mul | Div | Pow | Atan2 | Hypot => {
                                 let lhs = x.align(shape.rank())?;
                                 let rhs = values[step.args[1]].align(shape.rank())?;
                                 anchor.bind(step.op.clone(), &[&lhs, &rhs])?
@@ -274,8 +281,10 @@ impl Program {
                                     .collect::<Vec<_>>();
                                 x.expr.permute(&order)?
                             }
-                            Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Powf(_)
-                            | Cast(_) | StopGradient => anchor.bind(step.op.clone(), &[&x.expr])?,
+                            Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Special(_)
+                            | Powf(_) | Cast(_) | LoopIndex | StopGradient => {
+                                anchor.bind(step.op.clone(), &[&x.expr])?
+                            }
                             Constant(_) | Scalar(..) | Random(_) => {
                                 unreachable!("constant has no mapped operands")
                             }

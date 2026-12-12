@@ -20,7 +20,7 @@ pub(crate) enum Unary {
     Asinh,
     Acosh,
     Atanh,
-    Erf,
+    Special(crate::Special),
     Deg2Rad,
     Rad2Deg,
     Relu,
@@ -58,7 +58,7 @@ impl Unary {
             Asinh => x.asinh(),
             Acosh => x.acosh(),
             Atanh => x.atanh(),
-            Erf => libm::erf(x),
+            Special(op) => op.evaluate(x),
             Deg2Rad => x.to_radians(),
             Rad2Deg => x.to_degrees(),
             Relu => {

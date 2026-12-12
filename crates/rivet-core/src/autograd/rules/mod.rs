@@ -4,6 +4,7 @@ mod activation;
 mod advanced;
 mod affine;
 mod arithmetic;
+mod dense;
 mod extreme;
 mod grid;
 mod indexing;
@@ -24,6 +25,7 @@ pub(crate) use activation::ActivationRule;
 pub(crate) use advanced::AdvancedRule;
 pub(crate) use affine::AffineRule;
 pub(crate) use arithmetic::{ArithmeticRule, sum_to_shape};
+pub(crate) use dense::DenseRule;
 pub(crate) use extreme::ExtremeRule;
 pub(crate) use grid::GridRule;
 pub(crate) use indexing::IndexRule;
@@ -99,6 +101,7 @@ pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor)
         VjpRule::Padding(rule) => rule.apply(position, grad),
         VjpRule::Advanced(rule) => rule.apply(position, grad),
         VjpRule::Affine(rule) => rule.apply(position, grad, &ctx),
+        VjpRule::Dense(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Structured(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Grid(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Interpolation(rule) => rule.apply(grad),

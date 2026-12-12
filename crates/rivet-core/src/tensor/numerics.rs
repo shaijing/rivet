@@ -207,13 +207,22 @@ impl Tensor {
         self.numeric_pair(exponents, Pair::Powi, "powi")
     }
 
+    pub(crate) fn special(&self, function: crate::Special) -> Result<Self> {
+        let op = Unary::Special(function);
+        let output = self.numeric_unary(op, function.name())?;
+        #[cfg(feature = "autograd")]
+        let output =
+            output.record_unary(self, crate::autograd::LocalOp::Numeric(op), function.name())?;
+        Ok(output)
+    }
+
     unary! {
         sigmoid => Sigmoid,
         sin => Sin, cos => Cos, tan => Tan,
         asin => Asin, acos => Acos, atan => Atan,
         sinh => Sinh, cosh => Cosh, tanh => Tanh,
         asinh => Asinh, acosh => Acosh, atanh => Atanh,
-        erf => Erf, deg2rad => Deg2Rad, rad2deg => Rad2Deg,
+        deg2rad => Deg2Rad, rad2deg => Rad2Deg,
         silu => Silu, gelu => Gelu, gelu_erf => GeluErf,
         softplus => Softplus, bitwise_not => BitwiseNot,
     }

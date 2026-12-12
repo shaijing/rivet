@@ -6,6 +6,8 @@ use crate::{Error, Layout, Result};
 use std::ops::{Add, Div, Mul, Sub};
 
 mod batch_solve;
+pub(crate) mod dense;
+pub(crate) mod sparse;
 mod batched;
 pub(crate) use batch_solve::{triangular_batch, triangular_batch_into};
 pub(crate) mod extensions;

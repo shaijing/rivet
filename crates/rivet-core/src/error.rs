@@ -186,16 +186,19 @@ pub enum Error {
     #[error("unsupported matmul dtype {dtype:?}")]
     UnsupportedMatmulDType { dtype: DType },
 
+    #[error("cholesky: matrix in flattened batch {batch} is not positive definite at pivot {index}")]
+    NotPositiveDefinite { batch: usize, index: usize },
+
     #[error("unsupported matmul layout")]
     UnsupportedMatmulLayout,
 
     #[error("unsupported layout for {op}: expected contiguous storage")]
     UnsupportedLayoutForOp { op: &'static str },
 
-    #[error("triangular matrix has a zero diagonal at index {index}")]
+    #[error("matrix has a zero pivot at index {index}")]
     SingularMatrix { index: usize },
 
-    #[error("triangular matrix in flattened batch {batch} has a zero diagonal at index {index}")]
+    #[error("matrix in flattened batch {batch} has a zero pivot at index {index}")]
     BatchedSingularMatrix { batch: usize, index: usize },
 
     #[error("{op} received negative index {value}")]

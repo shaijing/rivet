@@ -3,6 +3,7 @@
 pub(in crate::autograd) mod batched;
 pub use batched::LinearBatchStats;
 mod branch;
+mod special;
 mod build;
 pub(super) mod index;
 pub(super) mod matrix;

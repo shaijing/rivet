@@ -57,8 +57,12 @@ macro_rules! dispatch_exclusive {
     }
 }
 
+mod cholesky;
 mod batch;
+mod dense;
+mod sparse;
 mod extensions;
+mod decomposition;
 
 fn values<'a, T: WithDType>(tensor: &'a Tensor, _op: &'static str) -> Result<&'a [T]> {
     match tensor.storage() {

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import jax
 import jax.numpy as jnp
+import jax.scipy.special as sp
 import numpy as np
 
 from rivet import Tensor
@@ -21,6 +22,16 @@ def cases(dtype):
     other = "float64" if dtype == "float32" else "float32"
     for name in ["sin", "cos", "log", "exp", "tanh", "sqrt"]:
         yield name, lambda x, n=name: getattr(x, n)(), getattr(jnp, name)
+    for name in ["erf", "erfc", "erfinv", "gamma", "lgamma", "digamma", "log_ndtr"]:
+        yield (
+            name,
+            lambda x, n=name: getattr(x, n)(),
+            getattr(sp, "gammaln" if name == "lgamma" else name),
+        )
+    yield "polygamma", lambda x: x.polygamma(2), lambda x: sp.polygamma(2, x)
+    yield "beta", lambda x: x.beta(x), lambda x: sp.beta(x, x)
+    yield "betainc", lambda x: x.betainc(2.5, 3.0), lambda x: sp.betainc(2.5, 3.0, x)
+    yield "zeta", lambda x: x.zeta(2.5), lambda x: sp.zeta(2.5, x)
     yield "sigmoid", lambda x: x.sigmoid(), jax.nn.sigmoid
     yield "neg", lambda x: -x, jnp.negative
     yield "cast", lambda x: x.astype(other), lambda x: x.astype(other)
@@ -83,6 +94,8 @@ def cases(dtype):
 
 def probe(registry, dtype, name, fn, ref):
     base = np.array([[0.6, 0.9], [1.2, 1.5]], dtype=dtype)
+    if name in ("betainc", "erfinv"):
+        base *= 0.5
     delta = np.array([[0.8, -0.1], [0.7, 0.2]], dtype=dtype)
     x, d = map(Tensor.from_numpy, (base, delta))
     a, b = map(jnp.asarray, (base, delta))

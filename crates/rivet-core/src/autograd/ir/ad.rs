@@ -51,6 +51,13 @@ fn local(
     let x = input(0);
     let target = &input(position).spec().shape;
     let output = &y.spec().shape;
+    if matches!(step.op, LoopGuard) {
+        return if position == 0 {
+            Ok(None)
+        } else {
+            d.bind(LoopGuard, &[input(0), d]).map(Some)
+        };
+    }
     if let Branch(b) = &step.op {
         if position == 0 {
             return Ok(None);
@@ -76,7 +83,7 @@ fn local(
             .map(Some);
     }
     match &step.op {
-        Constant(_) | Scalar(..) | StopGradient | Powf(0.) => return Ok(None),
+        Constant(_) | Scalar(..) | Less | LoopIndex | StopGradient | Powf(0.) => return Ok(None),
         Powf(1.) => return Ok(Some(d.clone())),
         Matmul => {
             return super::linear::matrix::expression(
@@ -174,7 +181,9 @@ impl Program {
                 }
                 outputs.push(steps.len() - 1);
             }
-            return Ok(Self::new(Vec::new(), steps, outputs));
+            let result = Self::new(Vec::new(), steps, outputs);
+            result.validate()?;
+            return Ok(result);
         }
         let mut specs = self.inputs.clone();
         specs.extend(
@@ -215,7 +224,11 @@ impl Program {
             },
             &specs,
         )
-        .map(|program| program.pruned())
+        .and_then(|program| {
+            let result = program.pruned();
+            result.validate()?;
+            Ok(result)
+        })
     }
 
     /// Return a program taking all primals followed by one cotangent per
@@ -256,7 +269,11 @@ impl Program {
             },
             &specs,
         )
-        .map(|program| program.pruned())
+        .and_then(|program| {
+            let result = program.pruned();
+            result.validate()?;
+            Ok(result)
+        })
     }
 }
 
@@ -277,8 +294,10 @@ fn reverse(
         depends[target.id()] = true;
     }
     for (i, step) in steps.iter().enumerate() {
-        if !matches!(step.op, Primitive::StopGradient | Primitive::Powf(0.))
-            && step.args.iter().any(|&id| depends[id])
+        if !matches!(
+            step.op,
+            Primitive::Less | Primitive::LoopIndex | Primitive::StopGradient | Primitive::Powf(0.)
+        ) && step.args.iter().any(|&id| depends[id])
         {
             depends[n + i] = true;
         }

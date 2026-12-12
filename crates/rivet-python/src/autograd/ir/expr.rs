@@ -190,6 +190,13 @@ unary!(
     sqrt,
     tanh,
     sigmoid,
+    erf,
+    erfc,
+    erfinv,
+    gamma,
+    lgamma,
+    digamma,
+    log_ndtr,
     square,
     stop_gradient,
     sum_all,
@@ -321,6 +328,26 @@ impl PyExpr {
 
     fn astype(&self, dtype: &str) -> PyResult<Self> {
         Self::wrap(self.inner.to_dtype(dtype_from_name(dtype)?))
+    }
+
+    fn beta(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.beta(&self.operand(other)?))
+    }
+    fn betainc(&self, a: f64, b: f64) -> PyResult<Self> {
+        Self::wrap(self.inner.betainc(a, b))
+    }
+    fn bessel_jn(&self, order: u16) -> PyResult<Self> {
+        Self::wrap(self.inner.bessel_jn(order))
+    }
+    fn bessel_yn(&self, order: u16) -> PyResult<Self> {
+        Self::wrap(self.inner.bessel_yn(order))
+    }
+    fn zeta(&self, s: f64) -> PyResult<Self> {
+        Self::wrap(self.inner.zeta(s))
+    }
+
+    fn polygamma(&self, order: u32) -> PyResult<Self> {
+        Self::wrap(self.inner.polygamma(order))
     }
 
     fn powf(&self, exponent: f64) -> PyResult<Self> {
@@ -489,6 +516,12 @@ impl PyExpr {
         )
     }
 
+    fn lt(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.lt(&self.operand(rhs)?))
+    }
+    fn lt_scalar(&self, rhs: f64) -> PyResult<Self> {
+        Self::wrap(self.inner.lt_scalar(rhs))
+    }
     fn __bool__(&self) -> PyResult<bool> {
         Err(dynamic())
     }

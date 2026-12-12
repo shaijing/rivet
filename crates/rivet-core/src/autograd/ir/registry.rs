@@ -148,9 +148,16 @@ impl PrimitiveTangent {
             if path == Unused {
                 continue;
             }
-            let stopped = matches!(step.op, Primitive::StopGradient | Primitive::Powf(0.));
+            let stopped = matches!(
+                step.op,
+                Primitive::Less
+                    | Primitive::LoopIndex
+                    | Primitive::StopGradient
+                    | Primitive::Powf(0.)
+            );
             for (pos, &arg) in step.args.iter().enumerate() {
-                let stopped = stopped || pos == 0 && matches!(step.op, Primitive::Branch(_));
+                let stopped = stopped
+                    || pos == 0 && matches!(step.op, Primitive::Branch(_) | Primitive::LoopGuard);
                 if activity[arg] != Active {
                     activity[arg] = if stopped { Zero } else { path };
                 }

@@ -27,7 +27,42 @@ macro_rules! unary {
 
 unary! {
     sigmoid, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, asinh, acosh, atanh,
-    erf, deg2rad, rad2deg, relu, silu, gelu, gelu_erf, softplus, bitwise_not,
+    erf, erfc, erfinv, gamma, lgamma, digamma, log_ndtr, deg2rad, rad2deg, relu, silu, gelu, gelu_erf, softplus, bitwise_not,
+}
+
+#[pymethods]
+impl PyTensor {
+    fn beta(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
+        py.detach(|| self.inner.beta(&other.inner))
+            .map(Self::from)
+            .map_err(numeric_error)
+    }
+    fn betainc(&self, py: Python<'_>, a: f64, b: f64) -> PyResult<Self> {
+        py.detach(|| self.inner.betainc(a, b))
+            .map(Self::from)
+            .map_err(numeric_error)
+    }
+    fn bessel_jn(&self, py: Python<'_>, order: u16) -> PyResult<Self> {
+        py.detach(|| self.inner.bessel_jn(order))
+            .map(Self::from)
+            .map_err(numeric_error)
+    }
+    fn bessel_yn(&self, py: Python<'_>, order: u16) -> PyResult<Self> {
+        py.detach(|| self.inner.bessel_yn(order))
+            .map(Self::from)
+            .map_err(numeric_error)
+    }
+    fn zeta(&self, py: Python<'_>, s: f64) -> PyResult<Self> {
+        py.detach(|| self.inner.zeta(s))
+            .map(Self::from)
+            .map_err(numeric_error)
+    }
+
+    fn polygamma(&self, py: Python<'_>, order: u32) -> PyResult<Self> {
+        py.detach(|| self.inner.polygamma(order))
+            .map(Self::from)
+            .map_err(numeric_error)
+    }
 }
 
 macro_rules! pair {

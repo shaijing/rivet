@@ -31,6 +31,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     linear::register(m)?;
     m.add_function(wrap_pyfunction!(_tracing_ir, m)?)?;
     m.add_function(wrap_pyfunction!(_expr_value_and_grad, m)?)?;
+    m.add_class::<PyProgramEffect>()?;
     m.add_class::<PyProgram>()?;
     m.add_function(wrap_pyfunction!(make_ir, m)?)?;
     m.add_function(wrap_pyfunction!(eval_shape, m)?)
@@ -110,6 +111,14 @@ impl PyProgram {
         self.inner
             .residuals()
             .map(|(i, t)| (i, PyTensor::from(t.clone())))
+            .collect()
+    }
+    #[getter]
+    fn effects(&self) -> Vec<PyProgramEffect> {
+        self.inner
+            .effects()
+            .into_iter()
+            .map(PyProgramEffect)
             .collect()
     }
     #[getter]
@@ -434,4 +443,27 @@ fn _expr_value_and_grad(
         .into_any())
     })?;
     Ok((PyExpr { inner: loss }, g, aux))
+}
+
+#[pyclass(name = "ProgramEffect", module = "rivet.autograd", frozen)]
+struct PyProgramEffect(rivet_core::autograd::ProgramEffect);
+
+#[pymethods]
+impl PyProgramEffect {
+    #[getter]
+    fn path(&self) -> Vec<usize> {
+        self.0.path.clone()
+    }
+    #[getter]
+    fn op(&self) -> &'static str {
+        self.0.op
+    }
+    #[getter]
+    fn key(&self) -> Option<crate::random::PyRandomKey> {
+        self.0.key.map(crate::random::PyRandomKey)
+    }
+    #[getter]
+    fn batch_rank(&self) -> usize {
+        self.0.batch_rank
+    }
 }

@@ -83,8 +83,12 @@ impl BackendDevice for CpuDevice {
             Dequantize => dtype == DType::U8,
             Rand | Randn | RandLike | RandnLike | Logspace | Softmax | LogSoftmax
             | MaskedSoftmax | Sigmoid | Sin | Cos | Tan | Asin | Acos | Atan | Atan2 | Sinh
-            | Cosh | Tanh | Asinh | Acosh | Atanh | Hypot | Erf | Deg2Rad | Rad2Deg | Silu
-            | Gelu | GeluErf | LeakyRelu | Softplus => dtype.is_float(),
+            | Cosh | Tanh | Asinh | Acosh | Atanh | Hypot | Erf | Erfc | Erfinv | Gamma
+            | Lgamma | Digamma | Polygamma | LogNdtr | Deg2Rad | Rad2Deg | Silu | Gelu
+            | GeluErf | LeakyRelu | Softplus | Betainc | BesselJn | BesselYn | Zeta => {
+                dtype.is_float()
+            }
+            Beta => matches!(dtype, DType::F32 | DType::F64),
             RandInt | LengthsToMask | BinCount | BitwiseAnd | BitwiseOr | BitwiseXor
             | BitwiseNot | BitwiseLeftShift | BitwiseRightShift => dtype.is_int(),
             Argsort | Sort | SortWithIndices | TopK | TopKWithIndices | ArgTopK
@@ -113,6 +117,19 @@ impl BackendDevice for CpuDevice {
             | BatchTriangularSolveVector
             | Gram
             | GramUpdate
+            | MatrixExp
+            | MatrixPower
+            | Qr
+            | Lu
+            | Lstsq
+            | Pinv
+            | Eigh
+            | Eig
+            | Eigvalsh
+            | Svd
+            | Svdvals
+            | Cholesky
+            | CholeskySolve
             | MatrixCopy
             | SymmetricRank1Update
             | SymmetricRank2Update
@@ -123,6 +140,12 @@ impl BackendDevice for CpuDevice {
             | TriangularMatmul
             | TriangularMatmulWithOptions
             | TriangularMv
+            | SparseSolve
+            | Solve
+            | SolveWithOptions
+            | Inverse
+            | Det
+            | Slogdet
             | TriangularSolve
             | TriangularSolveWithOptions => matches!(dtype, DType::F32 | DType::F64),
             LogicalNot | LogicalAnd | LogicalOr | LogicalXor | Any | All => dtype == DType::U8,

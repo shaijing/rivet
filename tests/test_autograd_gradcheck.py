@@ -52,6 +52,12 @@ SMOOTH = {
         "asinh",
         "atanh",
         "erf",
+        "erfc",
+        "erfinv",
+        "gamma",
+        "lgamma",
+        "digamma",
+        "log_ndtr",
         "deg2rad",
         "rad2deg",
         "silu",
@@ -62,6 +68,12 @@ SMOOTH = {
 }
 SMOOTH.update(
     {
+        "beta": lambda t: t.beta(t[0]),
+        "betainc": lambda t: t.betainc(2.5, 3.0),
+        "bessel_jn": lambda t: t.bessel_jn(1),
+        "bessel_yn": lambda t: t.bessel_yn(1),
+        "zeta": lambda t: t.zeta(2.5),
+        "polygamma": lambda t: t.polygamma(2),
         "affine": lambda t: t.affine(1.25, -2.0),
         "acosh": lambda t: (t + 1.2).acosh(),
         "atan2": lambda t: t.atan2(t + 1.0),

@@ -14,6 +14,8 @@ pub mod layout;
 pub mod ops;
 pub mod random;
 pub mod shape;
+mod special;
+pub use special::Special;
 pub mod storage;
 pub mod strided_index;
 pub mod tensor;

@@ -26,6 +26,7 @@ pub use check::{
 mod inspection;
 mod ir;
 pub use inspection::{Graph, GraphNode, graph};
+pub use ir::ProgramEffect;
 pub(crate) use ir::linear::TapeFragment;
 pub use ir::linear::{
     LinearBatchStats, LinearMap, LinearizedProgram, VerifiedLinearProgram, transpose,
