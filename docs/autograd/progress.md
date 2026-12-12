@@ -22,3 +22,10 @@
 - Rust 运行 cargo check -j 12 -p rivet-core --lib 及 rivet-core 启用 autograd 的 --lib 和所有 tests/autograd*.rs 单独目标，287 项通过，Clippy -D warnings 通过。覆盖跨线程记录、回调 panic、并行反向、重放、失效 pullback、缓存复用、万节点投影链与弱引用回收。
 - maturin develop -j 12 和 maturin develop --release -j 12 成功。Release 运行 JAX_PLATFORMS=cpu 下的 tests/test_autograd_*.py，1939 项通过，零跳过。仓库 .venv 缺少 JAX，测试进程在 sys.path 尾部追加 /home/lingyu/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages，未更改运行依赖。PyTorch 发出一条 torch.jit.script 弃用警告。两个独立对照脚本通过。
 - 后续推进 02 原语契约、零切向、线性转置和算子能力核验。M1 尚未完成。GPU 可见一张 RTX 4070 Ti，Rivet GPU、分布式与编译组合均未验证。
+
+## M1 · 02 原语和转置
+
+01 的提交为 `e992ce9 feat(core): preserve nested autograd histories`。当前在同一个线性化计划上实现双向应用，增加 Rust 单张量、多参数、树入口及对应的 PyO3 绑定、Python 导出和类型。用具体验证脚本和专项测试对照，尚待抽象输入与零切空间能力，保留 02.3 未勾选。
+
+- 同一组 Rust 目标 290 项通过，Clippy -D warnings 和关闭 feature 的库检查通过。Release Python 1942 项通过，零跳过，沿用上述 CPU JAX 环境。
+- RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_linearize.py --runs 7 --cpu 6 使用 F64、种子 324、每轮 100 次。长度 16/512/4096 的中位耗时（µs）分别为构建 12.60/15.16/28.67，逐次 JVP 17.32/24.27/67.63，复用正向 4.29/7.86/37.72，复用转置 4.00/6.30/29.79。逐项验证伴随内积。

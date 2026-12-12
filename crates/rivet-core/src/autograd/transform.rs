@@ -9,7 +9,8 @@ pub(super) use batched::Batch;
 mod forward;
 mod tree;
 pub use forward::{
-    Linearization, jvp, jvp_many, linearize, linearize_many, try_jvp_many, try_linearize_many,
+    Linearization, jvp, jvp_many, linear_transpose, linear_transpose_many, linearize,
+    linearize_many, try_jvp_many, try_linearize_many,
 };
 pub use tree::{StructuredPullback, TensorTree, try_vjp_structured, vjp_structured};
 

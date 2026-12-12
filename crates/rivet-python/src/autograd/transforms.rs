@@ -190,6 +190,16 @@ struct PyLinearization {
 
 #[pymethods]
 impl PyLinearization {
+    /// Apply the transpose to an output cotangent tree.
+    fn transpose(&self, py: Python<'_>, cotangent: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let mut seeds = Vec::new();
+        self.output.seeds(cotangent, &mut seeds)?;
+        let result = py
+            .detach(|| self.inner.transpose(&seeds))
+            .map_err(core_error)?;
+        self.input.derivatives(py, result)
+    }
+
     #[pyo3(signature=(*tangents))]
     fn __call__(&self, py: Python<'_>, tangents: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
         let mut vs = Vec::new();

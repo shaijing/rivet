@@ -11,9 +11,8 @@ use std::sync::Arc;
 pub struct Linearization {
     plan: BackwardPlan<Arc<Node>>,
     inputs: Vec<Target>,
-    outputs: Vec<Target>,
+    outputs: Vec<autograd::Output>,
     uses: Vec<usize>,
-    parent: u64,
 }
 
 pub fn try_linearize_many<F, E>(
@@ -23,7 +22,7 @@ pub fn try_linearize_many<F, E>(
 where
     F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
 {
-    let (values, trace) = trace_many(f, inputs, true)?;
+    let (values, mut trace) = trace_many(f, inputs, true)?;
     let plan = plan::build(
         &trace.outputs,
         autograd::Destination::Transform(&trace.ids),
@@ -35,12 +34,16 @@ where
             uses[slot] += 1;
         }
     }
+    // The plan owns precisely the reachable steps. Keep output metadata
+    // for validation without retaining unrelated or constant graphs.
+    for output in &mut trace.outputs {
+        output.root = None;
+    }
     let linear = Linearization {
         plan,
         inputs: trace.targets,
-        outputs: values.iter().map(Target::new).collect(),
+        outputs: trace.outputs,
         uses,
-        parent: trace.outputs[0].parent,
     };
     Ok((values, linear))
 }
@@ -94,7 +97,66 @@ where
     Ok((value, linear.apply_one(direction)?))
 }
 
+/// Transpose a promised linear function using one concrete trace.
+/// The returned map accepts an output cotangent and returns an input cotangent.
+pub fn linear_transpose<F>(f: F, x: &Tensor) -> Result<impl Fn(&Tensor) -> Result<Tensor> + use<F>>
+where
+    F: FnOnce(&Tensor) -> Result<Tensor>,
+{
+    let (_, linear) = linearize(f, x)?;
+    Ok(move |seed: &Tensor| linear.transpose_one(seed))
+}
+
+/// Transpose a multi-input linear function. Seed and result slots follow
+/// the original output and input order, including repeated positions.
+pub fn linear_transpose_many<F>(
+    f: F,
+    xs: &[Tensor],
+) -> Result<impl Fn(&[Tensor]) -> Result<Vec<Tensor>> + use<F>>
+where
+    F: FnOnce(&[Tensor]) -> Result<Vec<Tensor>>,
+{
+    let (_, linear) = linearize_many(f, xs)?;
+    Ok(move |seeds: &[Tensor]| linear.transpose(seeds))
+}
+
 impl Linearization {
+    /// Traverse this exact linearization in reverse, sharing its primal
+    /// residuals and topology with every forward sweep.
+    pub fn transpose(&self, seeds: &[Tensor]) -> Result<Vec<Tensor>> {
+        const OP: &str = "linear_transpose";
+        let active = mode::active();
+        if !active.contains_id(self.outputs[0].parent) {
+            return Err(autograd::higher_order(OP, self.inputs[0].dtype));
+        }
+        if seeds.len() != self.outputs.len() {
+            return Err(Error::InvalidArgument {
+                op: OP,
+                reason: "expected one cotangent per output",
+            });
+        }
+        let _precision = autograd::AutocastGuard::new(None);
+        let _reverse = mode::reverse(OP, self.inputs[0].dtype, active.id)?;
+        let _recording = mode::GradModeGuard::new(active.id != 0);
+        let mut table =
+            autograd::engine::traverse(&self.plan, &self.outputs, |i| Some(&seeds[i]), OP, false)?;
+        self.inputs
+            .iter()
+            .map(|t| t.gradient(table.remove(&t.id)))
+            .collect()
+    }
+
+    /// Single-input, single-output version of [Self::transpose].
+    pub fn transpose_one(&self, seed: &Tensor) -> Result<Tensor> {
+        if self.inputs.len() != 1 || self.outputs.len() != 1 {
+            return Err(Error::InvalidArgument {
+                op: "linear_transpose",
+                reason: "expected one input and one output",
+            });
+        }
+        Ok(self.transpose(std::slice::from_ref(seed))?.remove(0))
+    }
+
     pub fn apply_one(&self, direction: &Tensor) -> Result<Tensor> {
         if self.outputs.len() != 1 {
             return Err(Error::InvalidArgument {
@@ -109,7 +171,7 @@ impl Linearization {
     pub fn apply(&self, directions: &[Tensor]) -> Result<Vec<Tensor>> {
         let _precision = autograd::AutocastGuard::new(None);
         let active = mode::active();
-        if self.parent != 0 && self.parent != active.id {
+        if !active.contains_id(self.outputs[0].parent) {
             return Err(autograd::higher_order("linearize", self.inputs[0].dtype));
         }
         if self.inputs.len() != directions.len() {
@@ -229,7 +291,7 @@ impl Linearization {
             .zip(&self.outputs)
             .map(|(&slot, t)| {
                 if slot == SKIP {
-                    t.gradient(None)
+                    Tensor::zeros(&t.shape, t.dtype, &t.device)
                 } else {
                     Ok(slots[slot].as_ref().expect("live output").clone())
                 }

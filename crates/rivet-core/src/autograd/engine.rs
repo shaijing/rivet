@@ -161,31 +161,32 @@ pub(super) fn run(
         }
         return Ok(result.into_iter().map(|value| (*target, value)).collect());
     }
+    let seed_at = |i: usize| seeds.get(i).copied().flatten();
     if let Some(cache) = cache {
-        traverse(cache.get(outputs, destination), outputs, seeds, op, false)
+        traverse(cache.get(outputs, destination), outputs, seed_at, op, false)
     } else {
         let plan = plan::build(outputs, destination, |node| node.as_ref());
         traverse(
             &plan,
             outputs,
-            seeds,
+            seed_at,
             op,
             matches!(destination, Destination::Slots),
         )
     }
 }
 
-fn traverse<N: Deref<Target = Node> + Sync>(
+pub(super) fn traverse<'a, N: Deref<Target = Node> + Sync>(
     plan: &BackwardPlan<N>,
     outputs: &[Output],
-    seeds: &[Option<&Tensor>],
+    seed_at: impl Fn(usize) -> Option<&'a Tensor>,
     op: &'static str,
     persistent: bool,
 ) -> Result<HashMap<TensorId, Tensor>> {
     workspace::with_slots(plan.steps.len(), |slots| {
         // Validate even disconnected outputs, then merge repeated roots.
         for (i, (&slot, output)) in plan.roots.iter().zip(outputs).enumerate() {
-            let initial = seed_for(output, seeds.get(i).copied().flatten(), op)?;
+            let initial = seed_for(output, seed_at(i), op)?;
             if slot != SKIP {
                 add(&mut slots[slot], initial)?;
                 plan.steps[slot]

@@ -40,9 +40,37 @@ def backend(name):
     )
 
 
+def check_linear_transpose(name):
+    import numpy as np
+
+    a = np.arange(6, dtype="float64").reshape(2, 3)
+    x = np.arange(3, dtype="float64")
+    y = np.array([1.0, -2.0])
+    if name == "jax":
+        import jax
+        import jax.numpy as jnp
+
+        transpose = jax.linear_transpose(lambda t: jnp.asarray(a) @ t, jnp.asarray(x))
+        actual = np.asarray(transpose(jnp.asarray(y))[0])
+    elif name == "torch":
+        import torch
+
+        _, transpose = torch.func.vjp(torch.from_numpy(a).matmul, torch.from_numpy(x))
+        actual = transpose(torch.from_numpy(y))[0].numpy()
+    else:
+        from rivet import Tensor
+        from rivet.autograd import linear_transpose
+
+        matrix, primal, seed = map(Tensor.from_numpy, (a, x, y))
+        actual = linear_transpose(matrix.matmul, primal)(seed)[0].numpy()
+    np.testing.assert_array_equal(actual, a.T @ y, strict=True)
+    print("linear transpose", actual)
+
+
 def check(name):
     print("backend", name, "Python", platform.python_version())
     scalar, exp, sin, grad, jvp = backend(name)
+    check_linear_transpose(name)
     errors = {}
     failures = []
 

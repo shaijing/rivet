@@ -50,3 +50,35 @@ fn main() -> Result<()> {
 | 16 | 12.62 | 17.31 | 4.18 |
 | 512 | 14.71 | 23.50 | 7.50 |
 | 4096 | 28.32 | 67.93 | 37.15 |
+
+## 复用转置
+
+`linearize(f, *xs)` 返回的线性化对象可以同时计算 Ju 和 Jᵀv。正向和转置共用一份计算图、执行计划与保存值。在 Python 中，`push.transpose(v)` 的 v 与函数输出树同结构，结果为按输入参数排列的元组。单参数也保留元组。Rust 提供 `transpose_one`、`transpose` 及 `TreeLinearization::transpose`。
+
+```python
+from rivet import Tensor
+from rivet.autograd import linear_transpose, linearize
+
+a = Tensor([[0., 1., 2.], [3., 4., 5.]], dtype="float64")
+x = Tensor([0., 1., 2.], dtype="float64")
+v = Tensor([1., -2.], dtype="float64")
+_, push = linearize(a.matmul, x)
+(dx,) = push.transpose(v)
+assert dx.numpy().tolist() == [-6., -7., -8.]
+assert linear_transpose(a.matmul, x)(v)[0].numpy().tolist() == dx.numpy().tolist()
+```
+
+```rust
+use rivet_core::{Device, Result, Tensor, autograd::{linear_transpose, linearize}};
+fn main() -> Result<()> {
+    let x = Tensor::full(2f64, (), &Device::Cpu)?;
+    let (_, push) = linearize(Tensor::sin, &x)?;
+    let g = push.transpose_one(&x)?;
+    assert!((g.to_scalar::<f64>()? - 2. * 2f64.cos()).abs() < 1e-12);
+    let adjoint = linear_transpose(|t| t.mul_scalar(3f64), &x)?;
+    assert_eq!(adjoint(&x)?.to_scalar::<f64>()?, 6.);
+    Ok(())
+}
+```
+
+独立入口 `linear_transpose` 要求调用者保证函数线性。Rust 另有 `linear_transpose_many` 和 `linear_transpose_tree`。当前使用具体 F32/F64 张量执行一次前向追踪，不能只提供形状和 dtype。对非线性函数应显式调用 `linearize` 选择线性化点。嵌套创建的线性化仅在所属父变换或其后代中有效。顶层线性化可跨线程重用，转置可对新种子求导。

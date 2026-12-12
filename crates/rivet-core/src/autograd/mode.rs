@@ -110,6 +110,14 @@ impl Layer {
             .is_some_and(|frame| frame.closed.load(Ordering::Acquire))
     }
 
+    pub(super) fn contains_id(&self, id: u64) -> bool {
+        let mut cursor = self;
+        while cursor.id != id && cursor.id != 0 {
+            cursor = &cursor.outer;
+        }
+        cursor.id == id
+    }
+
     // Depth orders related frames, but cannot identify siblings.
     pub(crate) fn contains(&self, other: &Layer) -> bool {
         if other.id == 0 {

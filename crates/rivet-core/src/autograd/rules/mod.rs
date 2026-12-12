@@ -74,7 +74,9 @@ impl Context<'_> {
 }
 
 pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor) -> Result<Tensor> {
-    apply_with(node, rule, position, grad, false)
+    // A linearization made outside this scope can still receive an
+    // active direction or cotangent from the caller.
+    apply_with(node, rule, position, grad, grad.requires_grad())
 }
 
 pub(super) fn apply_with(

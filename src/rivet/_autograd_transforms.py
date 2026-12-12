@@ -22,6 +22,7 @@ __all__ = [
     "jacfwd",
     "jacrev",
     "jvp",
+    "linear_transpose",
     "linearize",
     "tree_flatten",
     "value_and_grad",
@@ -172,3 +173,12 @@ def linearize(f, *primals):
     if not primals:
         raise ValueError("linearize requires at least one primal")
     return _linearize(lambda xs: f(*xs), primals)
+
+
+def linear_transpose(f, *primals):
+    """Transpose a linear function after one trace on concrete primals.
+
+    The result accepts a single output cotangent tree and returns a tuple
+    with one cotangent tree for each positional input.
+    """
+    return linearize(f, *primals)[1].transpose

@@ -224,7 +224,22 @@ pub struct TreeLinearization {
     output: TreeSpec,
     linear: Linearization,
 }
+/// Build a reusable transpose on structured parameters and outputs.
+pub fn linear_transpose_tree<F: FnOnce(&Tree) -> Result<Tree>>(
+    f: F,
+    tree: Tree,
+) -> Result<impl Fn(&Tree) -> Result<Tree>> {
+    let (_, linear) = linearize_tree(f, tree)?;
+    Ok(move |seeds: &Tree| linear.transpose(seeds))
+}
+
 impl TreeLinearization {
+    /// Apply the adjoint, preserving parameter structure and static slots.
+    pub fn transpose(&self, seeds: &Tree) -> Result<Tree> {
+        self.input
+            .derivatives(self.linear.transpose(&self.output.directions(seeds)?)?)
+    }
+
     pub fn apply(&self, directions: &Tree) -> Result<Tree> {
         self.output
             .derivatives(self.linear.apply(&self.input.directions(directions)?)?)

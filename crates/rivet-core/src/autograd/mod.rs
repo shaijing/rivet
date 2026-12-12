@@ -33,8 +33,8 @@ pub use engine::parallel::{ParallelGuard, ParallelOptions, parallel_backward};
 pub use gradients::Gradients;
 pub use parameters::{
     Config, Tree, TreeLinearization, TreePullback, TreeSpec, grad_tree, hessian_tree, hvp_tree,
-    jacfwd_tree, jacrev_tree, jvp_tree, linearize_tree, tree_flatten, value_and_grad_tree,
-    vjp_tree,
+    jacfwd_tree, jacrev_tree, jvp_tree, linear_transpose_tree, linearize_tree, tree_flatten,
+    value_and_grad_tree, vjp_tree,
 };
 pub use precision::{AutocastGuard, MixedPrecision, autocast, current_autocast};
 pub use query::{GradOptions, UnusedGrad, backward_many, gradients};
@@ -53,10 +53,11 @@ pub(crate) use rules::{
 };
 pub use transform::{
     Argnums, Linearization, MultiPullback, Pullback, StructuredPullback, TensorTree,
-    TransformError, grad, grad_with_aux, grad_wrt, grad_wrt_with_aux, jvp, jvp_many, linearize,
-    linearize_many, try_jvp_many, try_linearize_many, try_vjp, try_vjp_many, try_vjp_structured,
-    value_and_grad, value_and_grad_with_aux, value_and_grad_wrt, value_and_grad_wrt_with_aux, vjp,
-    vjp_many, vjp_structured,
+    TransformError, grad, grad_with_aux, grad_wrt, grad_wrt_with_aux, jvp, jvp_many,
+    linear_transpose, linear_transpose_many, linearize, linearize_many, try_jvp_many,
+    try_linearize_many, try_vjp, try_vjp_many, try_vjp_structured, value_and_grad,
+    value_and_grad_with_aux, value_and_grad_wrt, value_and_grad_wrt_with_aux, vjp, vjp_many,
+    vjp_structured,
 };
 
 use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};
