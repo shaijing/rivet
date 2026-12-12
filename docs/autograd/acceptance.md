@@ -35,3 +35,24 @@ maturin develop -j 12
 ### 1.4 · 转置和复用
 
 `899bb1f` 对可调用的线性函数补充结构检查和消费式接口。Rust 用 `cargo test -j 12 -p rivet-core --features autograd --test autograd_direct --test autograd_linear_ir --test autograd_linear_transpose`，Python 用 `.venv/bin/python -m pytest -q tests/test_autograd_direct.py tests/test_autograd_linear_ir.py tests/test_autograd_linear_transpose.py`。验证双转置、重复返回、同一系数两次贡献、未用位置、错误后的重试、一次性调用失败后的全部别名失效。重复调用未再次执行用户函数。库和全部 autograd 集成目标 389 项、Debug Python 2362 项通过。三次函数在 x=2、种子 5 的求值点导数为 60，种子导数为 12。
+
+### 1.5 · 叶子提交和 M1 退出检查
+
+`f07c36b` 按显式输出身份预留，全部梯度准备成功后才消费。新的 [Rust 测试](../../crates/rivet-core/tests/autograd_consumption.rs) 和 [Python 测试](../../tests/test_autograd_consumption.py) 检查共享前缀、已消费别名、重复多根、错误后重试和并发冲突。此前依赖多次提交的用例显式保留记录，原梯度、异常和并发次数断言继续执行。保留只影响复用，叶子槽默认去图。
+
+```bash
+cargo check -j 12 -p rivet-core --lib
+cargo test -j 12 -p rivet-core --features autograd --test autograd_direct --test autograd_linear_ir --test autograd_consumption
+maturin develop --release -j 12
+export PYTHONPATH="$PWD/src:$HOME/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages"
+JAX_PLATFORMS=cpu .venv/bin/python bench/check_direct_ad.py
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q tests/test_autograd_*.py
+RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_transforms.py --cpu 6 --runs 7
+.venv/bin/python bench/check_autograd.py --runs 3
+```
+
+同机 Rust 1.100.1、CPython 3.13.15、JAX 和 jaxlib 0.11.2、PyTorch 2.14.0+cu130，使用 CPU。上面的参考路径为本机安装位置，实际 pytest 通过 sys.path 末尾追加该目录。Rust 库及 autograd 全部集成目标共 392 项通过，Clippy -D warnings 通过。Release Python 2365 项通过，无跳过。PyTorch 给出一条 torch.jit.script 弃用警告。
+
+[独立脚本](../../bench/check_direct_ad.py) 在 JAX x64、torch.func、Rivet eager 和 SSA 均得到 30、22、44。中心差分步长 1e−5 和 1e−6 的绝对误差为 1.22e−10 和 4.78e−10。PyTorch 两次独立前向与 Rivet 的叶子累加一致。两个 Rivet 入口使用相同线性片段及同一逆序转置表，双转置、种子 2/0/−1、不同求值点交替执行和两轮训练通过。
+
+64×128 F32 七轮中位数为 46.408、46.224、109.413、186.204、198.697 µs。4×4 add、mul、transpose、narrow 在关闭 feature 与未追踪时分配次数均为 5/5/3/3，追踪后为 6/10/4/10。五万节点链起始 RSS 6544 KiB，反向峰值 23836 KiB，释放后 RSS 21680 KiB，RSS 包含分配器保留空间。该结论仅覆盖 M1 的实数纯操作单基本块。其他原语仍在迁移。
