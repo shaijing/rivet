@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ._rivet import (
+from .._rivet import (
     _dataset_cache,
     _list_datasets,
     delete_dataset,

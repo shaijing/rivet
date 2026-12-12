@@ -3,7 +3,7 @@
 from functools import update_wrapper
 from types import FunctionType, MethodDescriptorType
 
-from ._rivet import Expr, Program, Tensor, _ProgramVmap, _Vmap
+from .._rivet import Expr, Program, Tensor, _ProgramVmap, _Vmap
 
 
 class custom_vmap:
@@ -33,7 +33,7 @@ class custom_vmap:
         return rule
 
     def _mapped(self, in_axes, out_axes):
-        from ._rivet import _CustomVmap
+        from .._rivet import _CustomVmap
 
         mapping = _CustomVmap(in_axes, out_axes)
 

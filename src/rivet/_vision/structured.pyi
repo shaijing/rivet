@@ -3,7 +3,7 @@ from typing import Any
 
 import numpy as np
 
-from ._transforms import Transform
+from .transforms import Transform
 
 class MixUp:
     alpha: float

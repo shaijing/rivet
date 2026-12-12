@@ -6,15 +6,15 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from ._io import hf_arrow_files
-from ._pipeline import Pipeline
-from ._rivet import (
+from .._rivet import (
     _ArrowDataset,
     _convert_imagefolder_lance,
     _ImageFolderDataset,
     _LanceDataset,
 )
-from ._utils import _maybe_numpy_batch, _normalize_arrow_files, _validate_hf_dataset
+from .._vision.pipeline import Pipeline
+from .io import hf_arrow_files
+from .utils import _maybe_numpy_batch, _normalize_arrow_files, _validate_hf_dataset
 
 
 class ArrowDataset:

@@ -27,7 +27,7 @@ impl Torchvision {
         output: Option<(&Path, PreparedFormat)>,
     ) -> DataResult<()> {
         Python::attach(|py| {
-            let module = py.import("rivet._torch_dataset")?;
+            let module = py.import("rivet._data.torch_dataset")?;
             match output {
                 Some((output, format)) => {
                     module.call_method1(function, (location, root, output, format.as_str()))?

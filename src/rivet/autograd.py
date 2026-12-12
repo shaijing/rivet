@@ -1,7 +1,8 @@
 """Function transforms, differentiation and thread-local recording controls."""
 
 from . import _rivet as _native
-from ._autograd_transforms import (
+from ._autograd.custom import custom_jvp, custom_vjp
+from ._autograd.transforms import (
     Linearization,
     SymbolicLinearization,
     Tangent,
@@ -23,7 +24,7 @@ from ._autograd_transforms import (
     value_and_grad,
     vjp,
 )
-from ._custom_autograd import custom_jvp, custom_vjp
+from ._autograd.vmap import custom_vmap, vmap
 from ._rivet import (
     AutogradError,
     CompiledProgram,
@@ -105,7 +106,6 @@ from ._rivet import (
 from ._rivet import (
     while_loop as _eager_while_loop,
 )
-from ._vmap import custom_vmap, vmap
 
 jacobian = jacrev
 

@@ -2,7 +2,7 @@
 
 from inspect import Parameter, signature
 
-from ._rivet import (
+from .._rivet import (
     ExprLinearMap,
     Linearization,
     LinearMap,
@@ -29,7 +29,7 @@ from ._rivet import (
     _tracing_ir,
     tree_flatten,
 )
-from ._rivet import vjp as _vjp
+from .._rivet import vjp as _vjp
 
 __all__ = [
     "Linearization",

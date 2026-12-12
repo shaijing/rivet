@@ -8,18 +8,18 @@ from typing import Any
 
 import numpy as np
 
-from ._rivet import (
+from .._rivet import (
     _AnnotatedSample,
     _StructuredPipeline,
     _VideoSample,
 )
-from ._rivet import (
+from .._rivet import (
     mix_batch as _mix_batch,
 )
-from ._rivet import (
+from .._rivet import (
     temporal_subsample as _temporal_subsample,
 )
-from ._transforms import Transform
+from .transforms import Transform
 
 
 def _positive_integer(value: int, name: str) -> int:

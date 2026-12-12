@@ -2,7 +2,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from ._pipeline import Pipeline
+from .._vision.pipeline import Pipeline
 
 class ArrowDataset:
     def __init__(

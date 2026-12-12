@@ -6,8 +6,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from ._rivet import read_image_batch as _read_image_batch
-from ._utils import _maybe_numpy_batch, _normalize_arrow_files, _validate_hf_dataset
+from .._rivet import read_image_batch as _read_image_batch
+from .utils import _maybe_numpy_batch, _normalize_arrow_files, _validate_hf_dataset
 
 
 def hf_arrow_files(dataset: Any) -> list[str]:

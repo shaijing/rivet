@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import math
-
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
-from ._rivet import _Transform
-from ._utils import _crop_pad_side_ranges, _normalize_fill, _normalize_compression_quality
-
+from .._rivet import _Transform
+from .utils import (
+    _crop_pad_side_ranges,
+    _normalize_compression_quality,
+    _normalize_fill,
+)
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

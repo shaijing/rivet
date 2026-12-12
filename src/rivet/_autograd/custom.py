@@ -4,7 +4,7 @@ from contextvars import ContextVar
 from functools import partial, update_wrapper
 from types import MethodDescriptorType
 
-from ._rivet import (
+from .._rivet import (
     Expr,
     Tensor,
     _custom_jvp,

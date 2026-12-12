@@ -102,7 +102,7 @@ def _convert_torch(location: str, root: Path, destination: Path, format: str) ->
 
     import numpy as np
 
-    from ._rivet import _convert_torch_images
+    from .._rivet import _convert_torch_images
 
     name, _ = _torch_source(location)
     dataset_class, calls = _torch_calls(location)

@@ -4,8 +4,8 @@ from typing import Any
 
 from numpy.typing import ArrayLike, NDArray
 
-from ._loader import DataLoader
-from ._transforms import Transform
+from .._data.loader import DataLoader
+from .transforms import Transform
 
 class Pipeline:
     as_numpy: bool

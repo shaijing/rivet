@@ -1,7 +1,7 @@
 from typing import Any
 
-from ._datasets import ArrowDataset, ImageFolder, LanceDataset
-from ._pipeline import Pipeline
+from .._vision.pipeline import Pipeline
+from .datasets import ArrowDataset, ImageFolder, LanceDataset
 
 class DataLoader:
     as_numpy: bool

@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from ._rivet import _SpectrogramSample
+from .._rivet import _SpectrogramSample
 
 
 class SpectrogramSample:

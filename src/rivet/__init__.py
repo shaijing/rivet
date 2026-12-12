@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from . import _rivet as _native
-from ._datasets import (
+from ._data.datasets import (
     ArrowDataset,
     DatasetDict,
     ImageFolder,
@@ -22,7 +22,7 @@ from ._datasets import (
     scan_image_folder,
     scan_lance,
 )
-from ._download import (
+from ._data.download import (
     delete_dataset,
     download_dataset,
     list_datasets,
@@ -31,18 +31,18 @@ from ._download import (
     push_to_hub,
     upload_dataset,
 )
-from ._io import (
+from ._data.io import (
     hf_arrow_files,
     load_hf_arrow_files,
     load_hf_image_batch,
     read_hf_image_batch,
     read_image_batch,
 )
-from ._loader import DataLoader
-from ._pipeline import Pipeline
+from ._data.loader import DataLoader
 from ._rivet import load_dataset, tensor_allocator
-from ._spectrogram import SpectrogramSample
-from ._structured import (
+from ._vision.pipeline import Pipeline
+from ._vision.spectrogram import SpectrogramSample
+from ._vision.structured import (
     AnnotatedSample,
     CutMix,
     MixUp,
@@ -52,8 +52,8 @@ from ._structured import (
     VideoSample,
     uniform_temporal_subsample,
 )
-from ._transforms import Compose, Transform
-from ._volume import VolumeSample
+from ._vision.transforms import Compose, Transform
+from ._vision.volume import VolumeSample
 
 if TYPE_CHECKING:
     from . import autograd as autograd

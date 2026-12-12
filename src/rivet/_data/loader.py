@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ._datasets import ArrowDataset, ImageFolder, LanceDataset
-from ._pipeline import Pipeline
-from ._utils import _maybe_numpy_batch
+from .._vision.pipeline import Pipeline
+from .datasets import ArrowDataset, ImageFolder, LanceDataset
+from .utils import _maybe_numpy_batch
 
 
 class DataLoader:

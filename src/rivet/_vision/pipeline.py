@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import math
-
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
-from ._rivet import _ImagePipeline
-from ._transforms import Transform
-from ._utils import _crop_pad_side_ranges, _normalize_fill, _normalize_compression_quality
+from .._rivet import _ImagePipeline
+from .transforms import Transform
+from .utils import (
+    _crop_pad_side_ranges,
+    _normalize_compression_quality,
+    _normalize_fill,
+)
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-    from ._loader import DataLoader
+    from .._data.loader import DataLoader
 
 
 class Pipeline:
@@ -2111,7 +2114,7 @@ class Pipeline:
         return Pipeline(self._inner, as_numpy=enabled)
 
     def execute(self, *, as_numpy: bool | None = None) -> DataLoader:
-        from ._loader import DataLoader
+        from .._data.loader import DataLoader
 
         return DataLoader(
             self,

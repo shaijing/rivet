@@ -296,7 +296,7 @@ pub(crate) fn load_dataset<'py>(
     let loaded = with_torchvision(py, move |provider| {
         load_dataset_with_torch(location, &options, Some(provider))
     })?;
-    let wrappers = py.import("rivet._datasets")?;
+    let wrappers = py.import("rivet._data.datasets")?;
     match loaded {
         DatasetLoadResult::Single(dataset) => wrappers.getattr("LanceDataset")?.call_method1(
             "_from_inner",

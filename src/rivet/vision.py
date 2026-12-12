@@ -5,7 +5,7 @@ decoded video temporal sampling. Pixel processing runs in the native runtime;
 Python owns configuration and framework handoff.
 """
 
-from ._datasets import (
+from ._data.datasets import (
     ArrowDataset,
     DatasetDict,
     ImageFolder,
@@ -17,18 +17,18 @@ from ._datasets import (
     scan_image_folder,
     scan_lance,
 )
-from ._download import delete_dataset, download_dataset, list_datasets
-from ._io import (
+from ._data.download import delete_dataset, download_dataset, list_datasets
+from ._data.io import (
     hf_arrow_files,
     load_hf_arrow_files,
     load_hf_image_batch,
     read_hf_image_batch,
     read_image_batch,
 )
-from ._loader import DataLoader
-from ._pipeline import Pipeline
+from ._data.loader import DataLoader
 from ._rivet import load_dataset, pad_image_batch
-from ._structured import (
+from ._vision.pipeline import Pipeline
+from ._vision.structured import (
     AnnotatedSample,
     CutMix,
     MixUp,
@@ -38,8 +38,8 @@ from ._structured import (
     VideoSample,
     uniform_temporal_subsample,
 )
-from ._transforms import Compose, Transform
-from ._volume import VolumeSample
+from ._vision.transforms import Compose, Transform
+from ._vision.volume import VolumeSample
 
 __all__ = [
     "AnnotatedSample",

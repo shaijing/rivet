@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from ._rivet import _VolumeSample
+from .._rivet import _VolumeSample
 
 
 class VolumeSample:
