@@ -6,7 +6,7 @@ use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
 use rivet_core::{
     Tensor,
     autograd::{
-        Linearization, SymbolicLinearization, Tangent, TransformError, try_hessian_many,
+        Linearization, SymbolicLinearization, Tangent, TransformError, try_hessian_outputs,
         try_hvp_many, try_jacfwd_many, try_jacrev_many, try_jvp_many, try_linearize_many,
         try_linearize_symbolic_many,
     },
@@ -117,10 +117,16 @@ fn _hessian(
     max_bytes: usize,
 ) -> PyResult<Py<PyAny>> {
     let (f, xs) = Function::new(f, params)?;
+    let mut output = None;
     let blocks = py
-        .detach(|| try_hessian_many(|p| f.scalar(p), &xs, chunk_size, max_bytes))
+        .detach(|| try_hessian_outputs(|p| f.vector(p, &mut output), &xs, chunk_size, max_bytes))
         .map_err(error)?;
-    f.matrix(py, &f.input, blocks)
+    let mut blocks = blocks.into_iter();
+    output
+        .expect("successful callback")
+        .map(py, false, &mut || {
+            f.matrix(py, &f.input, blocks.next().expect("one matrix per output"))
+        })
 }
 
 fn jacobian(

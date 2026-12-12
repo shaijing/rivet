@@ -143,7 +143,7 @@ def jacfwd(f, argnums=0, *, chunk_size=16):
 
 
 def hessian(f, argnums=0, *, chunk_size=16, max_bytes=1 << 30):
-    """Build the dense Hessian of a scalar function within the output byte limit."""
+    """Build output-major Hessian blocks for a Tensor or tree of outputs."""
     if type(max_bytes) is not int or max_bytes < 0:
         raise ValueError("max_bytes must be a nonnegative integer")
     return _matrix_transform(f, argnums, _hessian, chunk_size, max_bytes)

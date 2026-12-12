@@ -43,3 +43,9 @@
 02.5 提交为 `7763b51 perf(core): propagate JVPs without basis sweeps`。新增[符号线性化](symbolic.md)和结构化 JVP。符号零、离散槽与断开连接分别表示。验证了 2³⁴ 元素广播视图的零方向、重复输出、混合整数索引、跳过未激活的重算以及对方向继续求导。JAX x64 的 float0 对照通过。
 
 同一 Rust 范围 309 项、Release Python 2175 项通过，零跳过。Clippy、Ruff、格式检查通过。相同 linearize 微基准长度 16/512/4096 的普通 JVP 为 17.42/23.83/66.88 µs，复用正向为 4.36/8.01/37.74 µs，复用转置为 3.93/6.34/29.76 µs。符号计划的部分根反传仍须重建局部槽调度。尚未验证跨设备种子。
+
+### 03.2 · 向量和树输出的 Hessian
+
+符号方向阶段为 `f332f02 feat(core): propagate symbolic tangent slots`。复用多输出 VJP 和切向计划，扩展 [Hessian](jacobian.md) 和树接口。保留标量目标的 grad 与 HVP，新增 jacobian 等价入口。先验证形状和完整字节预算，再分块生成基向量。全空输出不创建基向量。单输出 Rust hessian_many 保留原有预算预检，零预算空输出用 hessian_outputs。
+
+Rust 314 项通过，Clippy -D warnings 和关闭 feature 检查通过。Release Python 2188 项通过，零跳过，JAX x64 对照覆盖 55 个叶子。对照 f332f02，运行 `RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_jacobian.py --cpu 6`，F64、块 16、7 轮各 50 次。映射尺寸 8→64、8→8、64→8 的标量损失 Hessian 中位数由 16.04/14.26/64.01 变为 15.94/14.32/63.80 µs，HVP 从 6.68/6.43/6.48 变为 6.51/6.61/6.48 µs。下一步为矩阵自由算子和高阶方向收缩。

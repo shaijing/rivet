@@ -165,7 +165,9 @@ fn invalid_requests_fail_before_callback_or_publication() -> Result<()> {
     assert!(hvp_many(never, args, &[]).is_err());
     assert!(hvp_many(never, args, &[scalar(2.)?]).is_err());
     assert!(hvp_many(never, args, &[Tensor::ones(2, DType::F32, &CPU)?]).is_err());
-    assert!(hessian(Tensor::square)(&x).is_err());
+    let vector = hessian(Tensor::square)(&x)?;
+    assert_eq!(vector.dims(), &[2, 2, 2]);
+    assert_eq!(vector.to_vec::<f64>()?, [2., 0., 0., 0., 0., 0., 0., 2.]);
     assert!(hvp(Tensor::square, &x, &x).is_err());
     let third = hvp(grad(|t| t.powf(3.)), &scalar(1.)?, &scalar(1.)?)?;
     assert_eq!(third.to_scalar::<f64>()?, 6.);
@@ -191,5 +193,16 @@ fn callback_errors_preserve_type_and_restore_both_modes() -> Result<()> {
     });
     assert!(is_grad_enabled());
     assert_eq!(grad(Tensor::square)(&inputs[0])?.to_scalar::<f64>()?, 2.);
+    Ok(())
+}
+
+#[test]
+fn jacobian_alias_and_empty_hessian_do_not_expand_the_input_basis() -> Result<()> {
+    let x = Tensor::from_slice(&[1f64, 2.], 2, &CPU)?;
+    let j = rivet_core::autograd::jacobian(Tensor::square)(&x)?;
+    assert_eq!(j.to_vec::<f64>()?, [2., 0., 0., 4.]);
+    let huge = scalar(1.)?.broadcast_as([1usize << 27])?;
+    let h = hessian(|t| t.narrow(0, 0, 0))(&huge)?;
+    assert_eq!(h.dims(), &[0, 1usize << 27, 1usize << 27]);
     Ok(())
 }

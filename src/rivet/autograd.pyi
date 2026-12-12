@@ -225,8 +225,11 @@ def jacfwd[**P](
     *,
     chunk_size: int = 16,
 ) -> Callable[P, _ParameterTree]: ...
+
+jacobian = jacrev
+
 def hessian[**P](
-    f: Callable[P, Tensor],
+    f: Callable[P, _ParameterTree],
     argnums: int | tuple[int, ...] = 0,
     *,
     chunk_size: int = 16,

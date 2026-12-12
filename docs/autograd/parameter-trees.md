@@ -58,7 +58,7 @@ assert [z.item() for z in pb(Tensor(2.))["weights"]] == [16., 8.]
 
 `jacrev(f, argnums=0, *, chunk_size=16)` 和 `jacfwd` 返回可调用对象。前者按输出方向构造行，后者按输入方向构造列。给定输出树和选中参数树，结果先保留输出结构，再将每个输出张量替换为选中参数的块结构。块形状为输出轴后接输入轴。静态字段对应 None。
 
-`hessian(f, argnums=0, *, chunk_size=16, max_bytes=1<<30)` 要求标量输出，先按梯度位置，再按输入位置组织矩阵块。默认 1 GiB 限额只计算稠密输出所需字节。图和临时工作区另占内存。超出限额会在调用前向函数之前报错。只需要乘以一个方向时可使用 `hvp`。
+`hessian(f, argnums=0, *, chunk_size=16, max_bytes=1<<30)` 为每个张量输出叶子构造两层参数树，块轴按输出、第一输入、第二输入排列。默认 1 GiB 限额只计算稠密输出所需字节。图和临时工作区另占内存。前向确定输出大小后检查限额。只需要乘以一个方向时可使用 `hvp`。
 
 ```python
 from rivet import Tensor

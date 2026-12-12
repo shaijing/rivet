@@ -47,6 +47,8 @@ from ._rivet import (
 )
 from ._vmap import vmap
 
+jacobian = jacrev
+
 __all__ = [
     "AutogradError",
     "Gradients",
@@ -79,6 +81,7 @@ __all__ = [
     "hvp",
     "is_grad_enabled",
     "jacfwd",
+    "jacobian",
     "jacrev",
     "jvp",
     "jvp_symbolic",

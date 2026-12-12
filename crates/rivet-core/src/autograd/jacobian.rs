@@ -53,6 +53,19 @@ fn sweep(
         .iter()
         .map(|_| Vec::with_capacity(inputs.len()))
         .collect();
+    // Empty targets need shapes only. In particular an empty output
+    // must never trigger an enormous input basis allocation.
+    if targets.iter().all(|t| t.elem_count() == 0) {
+        for (row, output) in blocks.iter_mut().zip(outputs) {
+            for input in inputs {
+                let mut shape = output.dims().to_vec();
+                shape.extend_from_slice(input.dims());
+                let t = if forward { output } else { input };
+                row.push(Tensor::zeros(shape, t.dtype(), t.device())?);
+            }
+        }
+        return Ok(blocks);
+    }
     let mut directions = sources
         .iter()
         .map(|t| Tensor::zeros((), t.dtype(), t.device())?.broadcast_as(t.shape()))
@@ -223,11 +236,24 @@ where
     try_hvp_many(f, inputs, directions).map_err(core)
 }
 
-fn check_hessian_size(inputs: &[Tensor], max_bytes: usize) -> Result<()> {
+fn check_hessian_size(
+    inputs: &[Tensor],
+    outputs: Option<&[Tensor]>,
+    max_bytes: usize,
+) -> Result<()> {
     let overflow = || Error::InvalidArgument {
         op: "hessian",
         reason: "dense Hessian exceeds max_bytes or addressable storage",
     };
+    let elements = match outputs {
+        Some(ys) => ys.iter().try_fold(0usize, |n, y| {
+            n.checked_add(y.elem_count()).ok_or_else(overflow)
+        })?,
+        None => 1,
+    };
+    if elements == 0 {
+        return Ok(());
+    }
     let mut rows = 0usize;
     let mut bytes = 0usize;
     for input in inputs {
@@ -240,14 +266,69 @@ fn check_hessian_size(inputs: &[Tensor], max_bytes: usize) -> Result<()> {
             )
             .ok_or_else(overflow)?;
     }
-    if rows.checked_mul(bytes).is_none_or(|n| n > max_bytes) {
+    if rows
+        .checked_mul(bytes)
+        .and_then(|b| b.checked_mul(elements))
+        .is_none_or(|n| n > max_bytes || n > isize::MAX as usize)
+    {
         return Err(overflow());
     }
     Ok(())
 }
 
-/// Forward-over-reverse Hessian. Check the dense result byte budget before
-/// invoking the callback. Intermediate graph and basis memory are separate.
+/// Forward-over-reverse for multiple tensor outputs. Each output has a
+/// matrix of input blocks with axes [output, first input, second input].
+/// The callback runs once. The complete result budget is validated after
+/// output shapes are known, before allocating either basis.
+pub fn try_hessian_outputs<F, E>(
+    f: F,
+    inputs: &[Tensor],
+    chunk_size: usize,
+    max_bytes: usize,
+) -> Fallible<Vec<Blocks>, E>
+where
+    F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
+{
+    check_chunk("hessian", chunk_size)?;
+    let rows = try_jacfwd_many(
+        |args| {
+            let (values, pullback) = try_vjp_many(f, args)?;
+            check_hessian_size(args, Some(&values), max_bytes)?;
+            if values.len() == 1 && values[0].rank() == 0 {
+                return Ok(pullback.apply_scalar()?);
+            }
+            let jacobian = sweep(args, &values, chunk_size, false, |seed| {
+                pullback.apply(seed)
+            })?;
+            Ok(jacobian.into_iter().flatten().collect())
+        },
+        inputs,
+        chunk_size,
+    )
+    .map_err(nested)?;
+    let count = rows.len() / inputs.len();
+    let mut rows = rows.into_iter();
+    Ok((0..count)
+        .map(|_| rows.by_ref().take(inputs.len()).collect())
+        .collect())
+}
+
+/// Return blocks indexed by output, first input and second input.
+pub fn hessian_outputs<F>(
+    f: F,
+    inputs: &[Tensor],
+    chunk_size: usize,
+    max_bytes: usize,
+) -> Result<Vec<Blocks>>
+where
+    F: FnOnce(&[Tensor]) -> Result<Vec<Tensor>>,
+{
+    try_hessian_outputs(f, inputs, chunk_size, max_bytes).map_err(core)
+}
+
+/// Single-output compatibility entry point. Preflight the size of one
+/// output element before invoking the callback, then check all output axes.
+/// Use [try_hessian_outputs] for a zero-byte empty-output budget.
 pub fn try_hessian_many<F, E>(
     f: F,
     inputs: &[Tensor],
@@ -258,8 +339,10 @@ where
     F: FnOnce(&[Tensor]) -> std::result::Result<Tensor, E>,
 {
     check_chunk("hessian", chunk_size)?;
-    check_hessian_size(inputs, max_bytes)?;
-    try_jacfwd_many(|args| gradient(f, args, "hessian"), inputs, chunk_size).map_err(nested)
+    check_hessian_size(inputs, None, max_bytes)?;
+    let mut result =
+        try_hessian_outputs(|xs| f(xs).map(|y| vec![y]), inputs, chunk_size, max_bytes)?;
+    Ok(result.remove(0))
 }
 
 /// Block `[i][j]` is the Jacobian of gradient i with respect to input j.
@@ -330,19 +413,19 @@ where
     }
 }
 
-/// Transform a scalar objective into its dense Hessian. The default result
+/// Transform a tensor function into its output-major dense Hessian. The default result
 /// budget is 1 GiB. Use [`hessian_many`] to choose a different budget.
 pub fn hessian<F>(f: F) -> impl Fn(&Tensor) -> Result<Tensor>
 where
     F: Fn(&Tensor) -> Result<Tensor>,
 {
     move |x| {
-        hessian_many(
-            |p| f(&p[0]),
+        hessian_outputs(
+            |p| Ok(vec![f(&p[0])?]),
             std::slice::from_ref(x),
             DEFAULT_CHUNK,
             DEFAULT_HESSIAN_BYTES,
         )
-        .map(single)
+        .map(|mut outputs| single(outputs.remove(0)))
     }
 }

@@ -51,3 +51,7 @@ Release 下 Rivet Python 通过同一脚本 35/35，最大绝对误差为 0。Ru
 ## 02.2 · 离散输入与符号零
 
 [对照脚本](../../bench/autograd_reference_symbolic.py)在 JAX 0.11.2 x64 与 Rivet 上执行相同的索引、布尔选择与停梯度函数。JVP 为 [0.5, 0, 0.5]，VJP 为 [0, 0, −0.25]，F64 值逐项相同。索引和布尔输出在 JAX 使用 float0，Rivet 使用 NoTangent 并将形状保留在所属槽。断开连接的浮点参数在 JAX 返回全零数组，Rivet 的符号接口返回 Unused。普通函数梯度仍返回同形零张量。
+
+## 03.2 · 树输出 Hessian
+
+[共享测试](../../bench/autograd_reference_hessian.py) 使用 JAX 与 jaxlib 0.11.2 CPU x64、随机种子 1470。对非连续输入、嵌套列表与字典、逆序参数、空轴和混合块正则项的梯度逐叶比较结构、轴序、dtype 和数值。chunk_size 取 1、4、32。共 55 个叶子，最大绝对误差 2.22e-16，位于混合块惩罚项的 bias 梯度。另用解析结果检查 F32 和 F64 混合参数的总预算与重复输出。

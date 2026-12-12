@@ -18,9 +18,11 @@ mod inspection;
 pub use inspection::{Graph, GraphNode, graph};
 mod jacobian;
 pub(crate) mod vmap;
+pub use jacobian::jacrev as jacobian;
 pub use jacobian::{
-    hessian, hessian_many, hvp, hvp_many, jacfwd, jacfwd_many, jacrev, jacrev_many,
-    try_hessian_many, try_hvp_many, try_jacfwd_many, try_jacrev_many,
+    hessian, hessian_many, hessian_outputs, hvp, hvp_many, jacfwd, jacfwd_many, jacrev,
+    jacrev_many, try_hessian_many, try_hessian_outputs, try_hvp_many, try_jacfwd_many,
+    try_jacrev_many,
 };
 pub use vmap::{VmapOptions, VmapRandomness, try_vmap, vmap, vmap_with};
 mod gradients;

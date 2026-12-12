@@ -3,7 +3,7 @@
 //! positional variables, even when more than one occurrence shares an id.
 use super::{
     DetachAux, Linearization, MultiPullback, SymbolicLinearization, Tangent, TensorTree,
-    hessian_many, hvp_many, jacfwd_many, jacrev_many, linearize_many, linearize_symbolic_many,
+    hessian_outputs, hvp_many, jacfwd_many, jacrev_many, linearize_many, linearize_symbolic_many,
     vjp_many,
 };
 use crate::{Error, Result, Tensor};
@@ -416,18 +416,28 @@ pub fn jacfwd_tree(
     let (input, output, rows) = trace(f, tree, |xs, cb| jacfwd_many(cb, xs, chunk_size))?;
     blocks(&input, &output, rows)
 }
-pub fn hessian_tree(
-    f: impl FnOnce(&Tree) -> Result<Tensor>,
+impl From<Tensor> for Tree {
+    fn from(value: Tensor) -> Self {
+        Self::Leaf(value)
+    }
+}
+
+/// Replace each output tensor with the input tree twice. Scalar callbacks
+/// returning a Tensor keep the same result structure as before.
+pub fn hessian_tree<O: Into<Tree>>(
+    f: impl FnOnce(&Tree) -> Result<O>,
     tree: Tree,
     chunk_size: usize,
     max_bytes: usize,
 ) -> Result<Tree> {
-    let (xs, input) = tree_flatten(tree);
-    let rows = hessian_many(
-        |args| f(&input.unflatten(args)?),
-        &xs,
-        chunk_size,
-        max_bytes,
+    let (input, output, all) = trace(
+        |args| f(args).map(Into::into),
+        tree,
+        |xs, cb| hessian_outputs(cb, xs, chunk_size, max_bytes),
     )?;
-    blocks(&input, &input, rows)
+    output.replace(
+        all.into_iter()
+            .map(|rows| blocks(&input, &input, rows))
+            .collect::<Result<_>>()?,
+    )
 }

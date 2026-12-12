@@ -8,7 +8,7 @@ Rust 开启 `rivet-core/autograd`，Python 从 `rivet.autograd` 导入。支持 
 | --- | --- | --- | --- |
 | 按输出基向量逐行求雅可比矩阵 | `jacrev(f)(&x)` | `jacrev_many(f, &inputs, chunk_size)` | `jacrev(f, argnums=0, chunk_size=16)(x)` |
 | 按输入基向量逐列求雅可比矩阵 | `jacfwd(f)(&x)` | `jacfwd_many(f, &inputs, chunk_size)` | `jacfwd(f, argnums=0, chunk_size=16)(x)` |
-| 标量目标的完整 Hessian | `hessian(f)(&x)` | `hessian_many(f, &inputs, chunk_size, max_bytes)` | `hessian(f, argnums=0, chunk_size=16, max_bytes=1 << 30)(x)` |
+| 张量或树输出的完整 Hessian | `hessian(f)(&x)` | `hessian_outputs(f, &inputs, chunk_size, max_bytes)` | `hessian(f, argnums=0, chunk_size=16, max_bytes=1 << 30)(x)` |
 | 标量目标的 Hessian 向量积 | `hvp(f, &x, &v)` | `hvp_many(f, &inputs, &directions)` | `hvp(f, x, v)` |
 
 设所有输入共有 n 个元素，所有输出共有 m 个元素。`jacrev` 对[多输出反向函数](vjp.md)应用 m 个种子，`jacfwd` 对固定点处的线性映射应用 n 个方向。单次反向和单次前向的成本因算子而异。计算稠密结果至少需要 mn 个元素。只需一个方向时可直接调用 `jvp`、`vjp` 或 `hvp`。
@@ -40,7 +40,20 @@ for transform in (jacrev, jacfwd):
 
 ## 二阶导数与内存
 
-Hessian 接口要求标量输出，等价于 `jacfwd(grad(f))`。对于多输入，块 `[i][j]` 的前半部分轴来自第 i 个输入的梯度，后半部分轴来自第 j 个输入。可对标量目标的 Hessian 继续求导。在非光滑点，二阶导数沿用底层算子的分段约定，不能据此推断经典 Hessian 存在。
+`jacobian` 与 `jacrev` 等价。Hessian 计算前向套反向，标量输出继续用隐式单位种子，向量和树输出按叶子构造分块 Jacobian，再线性化这个 Jacobian。结果树的最外层采用输出结构，每个浮点叶子替换为两层输入结构。静态输出位置填 None。每个块依次排列输出轴、第一输入轴、第二输入轴，dtype 跟随第一输入。非光滑点沿用各算子的分段约定。
+
+```python
+from rivet import Tensor
+from rivet.autograd import hessian
+
+x = Tensor([1., 2.], dtype="float64")
+h = hessian(lambda t: {"vector": t**3, "total": t.square().sum()})(x)
+assert h["vector"].shape == (2, 2, 2)
+assert h["vector"][1, 1, 1].item() == 12.
+assert h["total"].shape == (2, 2)
+```
+
+Rust 的 `hessian` 和 `hessian_many` 接收单个 Tensor 输出。`hessian_outputs` 按 `[output][input_i][input_j]` 返回多个输出，`hessian_tree` 也接受返回 Tree 的函数。
 
 `hvp` 通过外层 VJP 计算 `grad(Σᵢ ⟨gradᵢ(f), vᵢ⟩)`。方向在本次乘积中固定，对外层变换保留依赖，形状、dtype 和设备按输入逐项校验。它计算 Hessian 的转置与方向的乘积，对二阶连续可微的标量函数等于 Hv。该路径无需分配完整 Hessian。
 
@@ -62,7 +75,7 @@ fn main() -> Result<()> {
 }
 ```
 
-`chunk_size` 必须为正，默认 16。每块只构造当前输入或输出的矩形单位基片段，其他位置使用零步长视图。块大小控制基向量的临时存储，完整 Jacobian 或 Hessian 仍需常驻结果空间。Hessian 的 `max_bytes` 只限制稠密结果的数据字节，默认 1 GiB，不计追踪图、张量元数据和临时基向量。对于各有 nᵢ 个元素、每个元素占 bᵢ 字节的各输入，预算按 `(Σ nᵢ) × (Σ nᵢ bᵢ)` 计算。超过预算或整数溢出会在调用用户函数前报错。
+`chunk_size` 必须为正，默认 16。每块只构造当前输入或输出的矩形单位基片段，其他位置使用零步长视图。块大小控制基向量的临时存储，完整 Jacobian 或 Hessian 仍需常驻结果空间。Hessian 的 `max_bytes` 只限制稠密结果的数据字节，默认 1 GiB，不计追踪图、张量元数据和临时基向量。对于各有 nᵢ 个元素、每个元素占 bᵢ 字节的各输入，输出共有 m 个元素时预算为 `m × (Σ nᵢ) × (Σ nᵢ bᵢ)`。重复输出各计一次。一次前向确定形状后，在分配基向量前检查预算。所有目标为空时直接构造空块。Rust 的单输出 `hessian_many` 还会在调用前预检一个输出元素所需的空间，零字节预算的空输出请使用 `hessian_outputs`。
 
 [Rust 回归](../../crates/rivet-core/tests/autograd_jacobian.rs)覆盖方向检查、空轴、轴序、回调及预算边界。[Python 数值回归](../../tests/test_autograd_jacobian_reference.py)核对 PyTorch、JAX F64、双步长中心差分、Hessian 对称性与嵌套组合。
 
