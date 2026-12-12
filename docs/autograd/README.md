@@ -28,6 +28,8 @@ Rust 启用 `rivet-core/autograd`，Python 从 `rivet.autograd` 导入。CPU F32
 
 ## 引擎与验证
 
+[数组程序、抽象求值与算子级批量化](ir.md)
+
 [实施进度](progress.md) · [多层架构](architecture.md) · [框架对照](parity.md) · [基线审计](trace-audit.md)
 
 - [共享契约](contract.md) · [接口分类](inventory.md) · [扩展评估](extensions.md)

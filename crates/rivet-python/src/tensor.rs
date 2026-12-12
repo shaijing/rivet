@@ -30,7 +30,7 @@ impl From<Tensor> for PyTensor {
     }
 }
 
-fn device_from_name(name: &str) -> PyResult<Device> {
+pub(crate) fn device_from_name(name: &str) -> PyResult<Device> {
     match name {
         "cpu" => Ok(Device::Cpu),
         _ => Err(PyValueError::new_err(format!(
@@ -39,7 +39,7 @@ fn device_from_name(name: &str) -> PyResult<Device> {
     }
 }
 
-fn dtype_from_name(name: &str) -> PyResult<DType> {
+pub(crate) fn dtype_from_name(name: &str) -> PyResult<DType> {
     [
         DType::U8,
         DType::U32,

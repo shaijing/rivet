@@ -1,0 +1,315 @@
+//! Primitive contracts for the tensor IR. Abstract evaluation never reads
+//! tensor storage or allocates a result buffer. Concrete execution uses the
+//! same differentiable Tensor operations as ordinary eager programs.
+use super::TensorSpec;
+use crate::{DType, Device, Error, Layout, Result, Shape, Tensor};
+
+/// CPU floating-point primitives. Binary arithmetic broadcasts from the
+/// right. Reduction axes are zero-based, distinct and unsigned. An empty
+/// axis list retains the input, including for a scalar.
+#[derive(Clone, Debug)]
+pub enum Primitive {
+    /// A captured value without history. Pass tracked values as inputs.
+    Constant(Tensor),
+    /// A rank-zero literal with explicit storage precision.
+    Scalar(f64, DType),
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+    Matmul,
+    Neg,
+    Sin,
+    Cos,
+    Exp,
+    Log,
+    Tanh,
+    Sqrt,
+    Sigmoid,
+    Powf(f64),
+    /// Sum over the indicated axes, optionally retaining singleton axes.
+    Sum(Vec<usize>, bool),
+    /// Mean over nonempty groups, optionally retaining singleton axes.
+    Mean(Vec<usize>, bool),
+    Reshape(Shape),
+    Permute(Vec<usize>),
+    Broadcast(Shape),
+    StopGradient,
+}
+
+impl Primitive {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Constant(_) => "constant",
+            Self::Scalar(..) => "scalar",
+            Self::Add => "add",
+            Self::Sub => "sub",
+            Self::Mul => "mul",
+            Self::Div => "div",
+            Self::Pow => "pow",
+            Self::Matmul => "matmul",
+            Self::Neg => "neg",
+            Self::Sin => "sin",
+            Self::Cos => "cos",
+            Self::Exp => "exp",
+            Self::Log => "log",
+            Self::Tanh => "tanh",
+            Self::Sqrt => "sqrt",
+            Self::Sigmoid => "sigmoid",
+            Self::Powf(_) => "powf",
+            Self::Sum(..) => "sum",
+            Self::Mean(..) => "mean",
+            Self::Reshape(_) => "reshape",
+            Self::Permute(_) => "permute",
+            Self::Broadcast(_) => "broadcast",
+            Self::StopGradient => "stop_gradient",
+        }
+    }
+
+    pub fn arity(&self) -> usize {
+        match self {
+            Self::Constant(_) | Self::Scalar(..) => 0,
+            Self::Add | Self::Sub | Self::Mul | Self::Div | Self::Pow | Self::Matmul => 2,
+            _ => 1,
+        }
+    }
+
+    fn check_arity(&self, count: usize) -> Result<()> {
+        let expected = self.arity();
+        if count != expected {
+            return Err(Error::InvalidArgument {
+                op: self.name(),
+                reason: match expected {
+                    0 => "expected no input tensors",
+                    1 => "expected one input tensor",
+                    _ => "expected two input tensors",
+                },
+            });
+        }
+        Ok(())
+    }
+
+    fn check_type(&self, dtype: DType, device: &Device) -> Result<()> {
+        if !device.is_cpu() {
+            return Err(Error::UnsupportedBackendOperation { op: self.name() });
+        }
+        if !matches!(dtype, DType::F32 | DType::F64) {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: self.name(),
+                dtype,
+            });
+        }
+        Ok(())
+    }
+
+    fn check_constant(&self, t: &Tensor) -> Result<()> {
+        self.check_type(t.dtype(), t.device())?;
+        check_extent(t.shape(), t.dtype())?;
+        if t.requires_grad() {
+            return Err(Error::InvalidArgument {
+                op: self.name(),
+                reason: "tracked constants require an explicit input or detach()",
+            });
+        }
+        Ok(())
+    }
+
+    /// Validate the input signatures and infer the result using only metadata.
+    pub fn infer(&self, inputs: &[&TensorSpec]) -> Result<TensorSpec> {
+        self.check_arity(inputs.len())?;
+        for input in inputs {
+            self.check_type(input.dtype, &input.device)?;
+            check_extent(&input.shape, input.dtype)?;
+            if input.dtype != inputs[0].dtype {
+                return Err(Error::DTypeMismatch {
+                    lhs: inputs[0].dtype,
+                    rhs: input.dtype,
+                });
+            }
+        }
+        let shape = match self {
+            Self::Constant(t) => {
+                self.check_constant(t)?;
+                return Ok(TensorSpec::of(t));
+            }
+            Self::Scalar(_, dtype) => {
+                self.check_type(*dtype, &Device::Cpu)?;
+                return TensorSpec::new((), *dtype, Device::Cpu);
+            }
+            Self::Add | Self::Sub | Self::Mul | Self::Div | Self::Pow => inputs[0]
+                .shape
+                .broadcast_shape_binary_op(&inputs[1].shape)?,
+            Self::Matmul => matmul_shape(&inputs[0].shape, &inputs[1].shape)?,
+            Self::Sum(axes, keep) | Self::Mean(axes, keep) => reduction_shape(
+                &inputs[0].shape,
+                axes,
+                *keep,
+                matches!(self, Self::Mean(..)),
+            )?,
+            Self::Reshape(target) => {
+                let from = &inputs[0].shape;
+                if from.elem_count() != target.checked_elem_count()? {
+                    return Err(Error::InvalidReshape {
+                        from: from.dims().to_vec(),
+                        to: target.dims().to_vec(),
+                    });
+                }
+                target.clone()
+            }
+            Self::Permute(order) => Layout::contiguous(&inputs[0].shape)
+                .permute(order)?
+                .shape()
+                .clone(),
+            Self::Broadcast(target) => {
+                Layout::contiguous(&inputs[0].shape).broadcast_as(target)?;
+                target.clone()
+            }
+            Self::Neg
+            | Self::Sin
+            | Self::Cos
+            | Self::Exp
+            | Self::Log
+            | Self::Tanh
+            | Self::Sqrt
+            | Self::Sigmoid
+            | Self::Powf(_)
+            | Self::StopGradient => inputs[0].shape.clone(),
+        };
+        TensorSpec::new(shape, inputs[0].dtype, inputs[0].device.clone())
+    }
+
+    /// Execute one primitive, preserving outer transform dependencies except
+    /// at an explicit [Self::StopGradient] boundary.
+    pub fn execute(&self, inputs: &[&Tensor]) -> Result<Tensor> {
+        self.check_arity(inputs.len())?;
+        for input in inputs {
+            self.check_type(input.dtype(), input.device())?;
+        }
+        match self {
+            Self::Constant(t) => {
+                self.check_constant(t)?;
+                Ok(t.clone())
+            }
+            Self::Scalar(value, dtype) => {
+                self.check_type(*dtype, &Device::Cpu)?;
+                if *dtype == DType::F32 {
+                    Tensor::full(*value as f32, (), &Device::Cpu)
+                } else {
+                    Tensor::full(*value, (), &Device::Cpu)
+                }
+            }
+            Self::Add => inputs[0].broadcast_add(inputs[1]),
+            Self::Sub => inputs[0].broadcast_sub(inputs[1]),
+            Self::Mul => inputs[0].broadcast_mul(inputs[1]),
+            Self::Div => inputs[0].broadcast_div(inputs[1]),
+            Self::Pow => inputs[0].broadcast_pow(inputs[1]),
+            Self::Matmul => inputs[0].broadcast_matmul(inputs[1]),
+            Self::Neg => inputs[0].neg(),
+            Self::Sin => inputs[0].sin(),
+            Self::Cos => inputs[0].cos(),
+            Self::Exp => inputs[0].exp(),
+            Self::Log => inputs[0].log(),
+            Self::Tanh => inputs[0].tanh(),
+            Self::Sqrt => inputs[0].sqrt(),
+            Self::Sigmoid => inputs[0].sigmoid(),
+            Self::Powf(exponent) => inputs[0].powf(*exponent),
+            Self::Sum(axes, keep) | Self::Mean(axes, keep) => {
+                let x = inputs[0];
+                // Single-axis kernels accept the original unsigned axis.
+                if let [axis] = axes.as_slice() {
+                    return match (self, *keep) {
+                        (Self::Mean(..), true) => x.mean_keepdim(*axis),
+                        (Self::Mean(..), false) => x.mean(*axis),
+                        (_, true) => x.sum_keepdim(*axis),
+                        (_, false) => x.sum(*axis),
+                    };
+                }
+                // Avoid reinterpreting an oversized unsigned axis as a
+                // negative, right-relative axis in the signed Tensor API.
+                let axes = axes
+                    .iter()
+                    .map(|&dim| {
+                        isize::try_from(dim).map_err(|_| Error::InvalidDim {
+                            dim,
+                            rank: x.rank(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                if matches!(self, Self::Mean(..)) {
+                    x.mean_dims(&axes, *keep)
+                } else {
+                    x.sum_dims(&axes, *keep)
+                }
+            }
+            Self::Reshape(shape) => inputs[0].reshape(shape),
+            Self::Permute(order) => inputs[0].permute(order),
+            Self::Broadcast(shape) => {
+                check_extent(shape, inputs[0].dtype())?;
+                inputs[0].broadcast_as(shape)
+            }
+            Self::StopGradient => Ok(inputs[0].detach()),
+        }
+    }
+}
+
+// A broadcast can occupy a single storage element yet exceed the byte
+// range of an abstract value. Validate it before any data-dependent work.
+fn check_extent(shape: &Shape, dtype: DType) -> Result<()> {
+    shape
+        .checked_elem_count()?
+        .checked_mul(dtype.size_in_bytes())
+        .ok_or(Error::ShapeElementCountOverflow)?;
+    Ok(())
+}
+
+fn reduction_shape(input: &Shape, axes: &[usize], keep: bool, mean: bool) -> Result<Shape> {
+    let rank = input.rank();
+    let mut selected = vec![false; rank];
+    for &dim in axes {
+        let flag = selected
+            .get_mut(dim)
+            .ok_or(Error::InvalidDim { dim, rank })?;
+        if *flag {
+            return Err(Error::DuplicateAxis { dim });
+        }
+        *flag = true;
+    }
+    let mut shape = Vec::with_capacity(rank);
+    for (dim, &size) in input.dims().iter().enumerate() {
+        if selected[dim] {
+            if mean && size == 0 {
+                return Err(Error::EmptyReduction { op: "mean", dim });
+            }
+            if keep {
+                shape.push(1);
+            }
+        } else {
+            shape.push(size);
+        }
+    }
+    Ok(shape.into())
+}
+
+fn matmul_shape(lhs: &Shape, rhs: &Shape) -> Result<Shape> {
+    // A vector contributes only the contraction dimension. Broadcast
+    // the batch prefixes independently of the remaining matrix axes.
+    let (left, a) = lhs.dims().split_at(lhs.rank().saturating_sub(2));
+    let (right, b) = rhs.dims().split_at(rhs.rank().saturating_sub(2));
+    if a.is_empty() || b.is_empty() || a.last() != b.first() {
+        return Err(Error::MatmulShapeMismatch {
+            lhs: lhs.dims().to_vec(),
+            rhs: rhs.dims().to_vec(),
+        });
+    }
+    let mut result = Shape::from(left)
+        .broadcast_shape_binary_op(&Shape::from(right))?
+        .into_dims();
+    if let [m, _] = a {
+        result.push(*m);
+    }
+    if let [_, n] = b {
+        result.push(*n);
+    }
+    Ok(result.into())
+}

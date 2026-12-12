@@ -139,6 +139,14 @@ pub(crate) struct Registration {
 }
 
 impl Registration {
+    pub(super) fn copy(&self, py: Python<'_>) -> Self {
+        Self {
+            cls: self.cls.clone_ref(py),
+            flatten: self.flatten.clone_ref(py),
+            unflatten: self.unflatten.clone_ref(py),
+        }
+    }
+
     pub(super) fn lookup(value: &Bound<'_, PyAny>) -> PyResult<Option<Self>> {
         let Some(entry) = registry(value.py())?.get_item(key(&value.get_type()))? else {
             return Ok(None);

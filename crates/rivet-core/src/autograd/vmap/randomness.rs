@@ -141,3 +141,16 @@ pub(crate) fn word(rng: &mut Generator) -> u64 {
         })
     })
 }
+
+/// Pure abstract traces must never freeze a stateful generator draw.
+pub(in crate::autograd) fn pure_trace<T, E>(
+    f: impl FnOnce() -> std::result::Result<T, E>,
+) -> std::result::Result<T, crate::autograd::TransformError<E>> {
+    let _scope = enter(VmapRandomness::Error, false);
+    let result = f().map_err(crate::autograd::TransformError::Callback)?;
+    finish().map_err(|_| crate::Error::InvalidArgument {
+        op: "make_ir",
+        reason: "stateful random draw inside a pure trace",
+    })?;
+    Ok(result)
+}

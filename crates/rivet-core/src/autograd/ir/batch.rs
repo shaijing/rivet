@@ -1,0 +1,225 @@
+//! Rewrite one logical batch dimension into ordinary tensor primitives.
+//! A previous vmap's dimensions are part of the lane shape on the next pass.
+use super::{Expr, Primitive, Program, TensorSpec, make_ir};
+use crate::{Error, Result, Shape};
+
+fn invalid(reason: &'static str) -> Error {
+    Error::InvalidArgument { op: "vmap", reason }
+}
+
+fn insertion(axis: isize, lane_rank: usize) -> Result<usize> {
+    let rank = lane_rank + 1;
+    if axis < 0 {
+        rank.checked_sub(axis.unsigned_abs())
+    } else {
+        let index = axis as usize;
+        (index < rank).then_some(index)
+    }
+    .ok_or(Error::InvalidAxis { axis, rank })
+}
+
+fn axes(axes: &[Option<isize>], count: usize) -> Result<impl Iterator<Item = Option<isize>> + '_> {
+    if axes.len() != 1 && axes.len() != count {
+        return Err(invalid(
+            "expected one axis per value or a single shared axis",
+        ));
+    }
+    Ok(axes.iter().copied().cycle().take(count))
+}
+
+fn leading(size: usize, shape: &Shape) -> Vec<usize> {
+    let mut dims = Vec::with_capacity(shape.rank() + 1);
+    dims.push(size);
+    dims.extend_from_slice(shape.dims());
+    dims
+}
+
+// Only mapped values have a leading physical batch axis. In particular,
+// shared parameters remain shared for a whole chain of unmapped operators.
+struct Value {
+    expr: Expr,
+    mapped: bool,
+}
+
+impl Value {
+    fn input(expr: &Expr, axis: Option<usize>) -> Result<Self> {
+        let expr = match axis {
+            None | Some(0) => expr.clone(),
+            Some(dim) => {
+                let mut order = (0..expr.spec().shape.rank()).collect::<Vec<_>>();
+                order[..=dim].rotate_right(1);
+                expr.permute(&order)?
+            }
+        };
+        Ok(Self {
+            expr,
+            mapped: axis.is_some(),
+        })
+    }
+
+    fn output(&self, size: usize, axis: Option<isize>) -> Result<Expr> {
+        let Some(axis) = axis else {
+            if self.mapped {
+                return Err(invalid("out_axes=None requires an unmapped result"));
+            }
+            return Ok(self.expr.clone());
+        };
+        let shape = &self.expr.spec().shape;
+        let dim = insertion(axis, shape.rank() - usize::from(self.mapped))?;
+        let result = if self.mapped {
+            self.expr.clone()
+        } else {
+            self.expr.broadcast_as(leading(size, shape))?
+        };
+        if dim == 0 {
+            return Ok(result);
+        }
+        let mut order = (0..result.spec().shape.rank()).collect::<Vec<_>>();
+        order[..=dim].rotate_left(1);
+        result.permute(&order)
+    }
+
+    fn lane(&self) -> &[usize] {
+        &self.expr.spec().shape.dims()[usize::from(self.mapped)..]
+    }
+
+    // Right-aligned broadcasting must never align a mapped scalar (B,)
+    // with the last feature of a vector (B, D), even when B happens to be D.
+    fn align(&self, rank: usize) -> Result<Expr> {
+        let lane = self.lane();
+        if !self.mapped || lane.len() == rank {
+            return Ok(self.expr.clone());
+        }
+        let mut dims = vec![1; rank + 1];
+        dims[0] = self.expr.spec().shape.dims()[0];
+        dims[rank + 1 - lane.len()..].copy_from_slice(lane);
+        self.expr.reshape(dims)
+    }
+
+    fn matrix(&self, rank: usize, left: bool) -> Result<Expr> {
+        let [k] = self.lane() else {
+            return self.align(rank);
+        };
+        // Promote a lane vector before broadcasting the matrix prefixes.
+        // Otherwise the new batch dimension becomes a contraction axis.
+        let mut dims = if self.mapped {
+            let mut dims = vec![1; rank + 1];
+            dims[0] = self.expr.spec().shape.dims()[0];
+            dims
+        } else {
+            vec![1; 2]
+        };
+        let axis = dims.len() - if left { 1 } else { 2 };
+        dims[axis] = *k;
+        self.expr.reshape(dims)
+    }
+
+    fn matmul(&self, rhs: &Self, size: usize, output: &Shape) -> Result<Expr> {
+        let l = self.lane().len();
+        let r = rhs.lane().len();
+        // A batch of row vectors times a shared matrix is a single GEMM.
+        if self.mapped && l == 1 && !rhs.mapped && r <= 2 {
+            return self.expr.matmul(&rhs.expr);
+        }
+        let rank = l.max(r).max(2);
+        let value = self.matrix(rank, true)?.matmul(&rhs.matrix(rank, false)?)?;
+        if l == 1 || r == 1 {
+            value.reshape(leading(size, output))
+        } else {
+            Ok(value)
+        }
+    }
+}
+
+impl Program {
+    /// Insert a mapped axis into each selected input and rewrite the program
+    /// to operate on the whole batch. Axis indices refer to physical tensors
+    /// after insertion. A single axis specification applies to all leaves.
+    ///
+    /// An unmapped input is shared. An unmapped result may stay shared with
+    /// `None` or broadcast along a requested output axis. A mapped result
+    /// must retain its batch axis. A size of zero requires no prototype data.
+    pub fn vmap(
+        &self,
+        size: usize,
+        in_axes: &[Option<isize>],
+        out_axes: &[Option<isize>],
+    ) -> Result<Self> {
+        let mut specs = Vec::with_capacity(self.inputs.len());
+        let mut positions = Vec::with_capacity(self.inputs.len());
+        for (spec, axis) in self.inputs.iter().zip(axes(in_axes, self.inputs.len())?) {
+            let dim = axis.map(|a| insertion(a, spec.shape.rank())).transpose()?;
+            let mut shape = spec.shape.dims().to_vec();
+            if let Some(index) = dim {
+                shape.insert(index, size);
+            }
+            specs.push(TensorSpec::new(shape, spec.dtype, spec.device.clone())?);
+            positions.push(dim);
+        }
+        let outputs = axes(out_axes, self.outputs.len())?;
+        make_ir(
+            |inputs| {
+                let anchor = inputs
+                    .first()
+                    .ok_or_else(|| invalid("expected at least one input"))?;
+                let mut values = Vec::with_capacity(inputs.len() + self.steps.len());
+                for (input, dim) in inputs.iter().zip(positions) {
+                    values.push(Value::input(input, dim)?);
+                }
+                for step in &self.steps {
+                    let mapped = step.args.iter().any(|&id| values[id].mapped);
+                    let expr = if mapped {
+                        let x = &values[step.args[0]];
+                        let shape = &step.spec.shape;
+                        use Primitive::*;
+                        match &step.op {
+                            Add | Sub | Mul | Div | Pow => {
+                                let lhs = x.align(shape.rank())?;
+                                let rhs = values[step.args[1]].align(shape.rank())?;
+                                anchor.bind(step.op.clone(), &[&lhs, &rhs])?
+                            }
+                            Matmul => x.matmul(&values[step.args[1]], size, shape)?,
+                            Sum(axes, keep) | Mean(axes, keep) => {
+                                let shifted = axes.iter().map(|&a| a + 1).collect::<Vec<_>>();
+                                if matches!(step.op, Sum(..)) {
+                                    x.expr.sum(&shifted, *keep)?
+                                } else {
+                                    x.expr.mean(&shifted, *keep)?
+                                }
+                            }
+                            Reshape(_) => x.expr.reshape(leading(size, shape))?,
+                            Broadcast(_) => {
+                                x.align(shape.rank())?.broadcast_as(leading(size, shape))?
+                            }
+                            Permute(axes) => {
+                                let order = std::iter::once(0)
+                                    .chain(axes.iter().map(|&a| a + 1))
+                                    .collect::<Vec<_>>();
+                                x.expr.permute(&order)?
+                            }
+                            Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Powf(_)
+                            | StopGradient => anchor.bind(step.op.clone(), &[&x.expr])?,
+                            Constant(_) | Scalar(..) => {
+                                unreachable!("constant has no mapped operands")
+                            }
+                        }
+                    } else {
+                        let args = step
+                            .args
+                            .iter()
+                            .map(|&id| &values[id].expr)
+                            .collect::<Vec<_>>();
+                        anchor.bind(step.op.clone(), &args)?
+                    };
+                    values.push(Value { expr, mapped });
+                }
+                self.outputs
+                    .iter()
+                    .zip(outputs)
+                    .map(|(&id, axis)| values[id].output(size, axis))
+                    .collect()
+            },
+            &specs,
+        )
+    }
+}

@@ -17,7 +17,9 @@ pub use check::{
     GradCheckOptions, NonSmooth, gradcheck, gradgradcheck, try_gradcheck, try_gradgradcheck,
 };
 mod inspection;
+mod ir;
 pub use inspection::{Graph, GraphNode, graph};
+pub use ir::{Expr, Instruction, Primitive, Program, TensorSpec, eval_shape, make_ir, try_make_ir};
 mod jacobian;
 pub(crate) mod vmap;
 pub use jacobian::jacrev as jacobian;

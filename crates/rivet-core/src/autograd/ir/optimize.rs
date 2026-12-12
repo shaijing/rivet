@@ -1,0 +1,151 @@
+//! Pure program rewrites. No operand reordering or algebraic identities
+//! that would change IEEE signed zeros, infinities or NaN propagation.
+use super::{Instruction, Primitive, Program, invalid};
+use crate::{DType, Result, Tensor};
+use std::collections::HashMap;
+
+#[derive(Eq, PartialEq, Hash)]
+enum Attribute<'a> {
+    None,
+    Bits(u64),
+    Scalar(u64, DType),
+    Axes(&'a [usize], bool),
+}
+
+impl Primitive {
+    fn attribute(&self) -> Attribute<'_> {
+        use Primitive::*;
+        match self {
+            Constant(t) => Attribute::Bits(t.id().as_u64()),
+            Scalar(x, d) => Attribute::Scalar(x.to_bits(), *d),
+            Powf(x) => Attribute::Bits(x.to_bits()),
+            Sum(a, k) | Mean(a, k) => Attribute::Axes(a, *k),
+            Permute(a) => Attribute::Axes(a, false),
+            Broadcast(s) | Reshape(s) => Attribute::Axes(s.dims(), false),
+            Add | Sub | Mul | Div | Pow | Matmul | Neg | Sin | Cos | Exp | Log | Tanh | Sqrt
+            | Sigmoid | StopGradient => Attribute::None,
+        }
+    }
+}
+
+impl Program {
+    /// Remove unreachable instructions while preserving all input positions.
+    pub fn pruned(&self) -> Self {
+        let n = self.inputs.len();
+        let mut keep = vec![false; self.uses.len()];
+        for &id in &self.outputs {
+            keep[id] = true;
+        }
+        for (i, step) in self.steps.iter().enumerate().rev() {
+            if keep[n + i] {
+                for &id in &step.args {
+                    keep[id] = true;
+                }
+            }
+        }
+        let mut slots = (0..n).collect::<Vec<_>>();
+        let mut steps = Vec::new();
+        for (i, step) in self.steps.iter().enumerate() {
+            slots.push(n + steps.len());
+            if keep[n + i] {
+                steps.push(Instruction {
+                    args: step.args.iter().map(|&j| slots[j]).collect(),
+                    op: step.op.clone(),
+                    spec: step.spec.clone(),
+                });
+            }
+        }
+        Self::new(
+            self.inputs.clone(),
+            steps,
+            self.outputs.iter().map(|&i| slots[i]).collect(),
+        )
+    }
+
+    /// Fix selected inputs and evaluate their entirely known descendants
+    /// once. Only constants needed by the remaining graph survive.
+    pub fn specialize(&self, known: &[Option<Tensor>]) -> Result<Self> {
+        if known.len() != self.inputs.len() {
+            return Err(invalid("expected one specialization slot per input"));
+        }
+        for (x, spec) in known.iter().zip(&self.inputs) {
+            if let Some(x) = x {
+                spec.check(x)?;
+                if x.requires_grad() {
+                    return Err(invalid("specialization cannot freeze a tracked input"));
+                }
+            }
+        }
+        let source = self.pruned();
+        let inputs = self
+            .inputs
+            .iter()
+            .zip(known)
+            .filter(|(_, x)| x.is_none())
+            .map(|(s, _)| s.clone())
+            .collect::<Vec<_>>();
+        let n = inputs.len();
+        let mut next = 0;
+        let mut steps = Vec::new();
+        let mut constants = known.to_vec();
+        let mut slots = Vec::with_capacity(self.uses.len());
+        for (x, spec) in known.iter().zip(&self.inputs) {
+            if let Some(t) = x {
+                slots.push(n + steps.len());
+                steps.push(Instruction {
+                    op: Primitive::Constant(t.clone()),
+                    args: vec![],
+                    spec: spec.clone(),
+                });
+            } else {
+                slots.push(next);
+                next += 1;
+            }
+        }
+        let mut seen: HashMap<_, (usize, usize)> = HashMap::new();
+        let _precision = crate::autograd::AutocastGuard::new(None);
+        for step in &source.steps {
+            let args = step.args.iter().map(|&id| slots[id]).collect::<Vec<_>>();
+            let key = (step.op.name(), step.op.attribute(), args.clone());
+            if let Some(&(slot, original)) = seen.get(&key) {
+                slots.push(slot);
+                let reused: Option<Tensor> = constants[original].clone();
+                constants.push(reused);
+                continue;
+            }
+            let values = step
+                .args
+                .iter()
+                .map(|&id| constants[id].as_ref())
+                .collect::<Option<Vec<_>>>();
+            let output = values.map(|xs| step.op.execute(&xs)).transpose()?;
+            let slot = n + steps.len();
+            seen.insert(key, (slot, slots.len()));
+            slots.push(slot);
+            steps.push(match &output {
+                Some(value) => Instruction {
+                    op: Primitive::Constant(value.clone()),
+                    args: vec![],
+                    spec: step.spec.clone(),
+                },
+                None => Instruction {
+                    op: step.op.clone(),
+                    args,
+                    spec: step.spec.clone(),
+                },
+            });
+            constants.push(output);
+        }
+        Ok(Self::new(
+            inputs,
+            steps,
+            source.outputs.iter().map(|&i| slots[i]).collect(),
+        )
+        .pruned())
+    }
+
+    /// Fold closed subexpressions, share identical instructions, and prune.
+    pub fn optimized(&self) -> Result<Self> {
+        self.specialize(&vec![None; self.inputs.len()])
+    }
+}

@@ -5,6 +5,7 @@ mod custom;
 mod debug;
 pub(crate) mod gradients;
 mod inspection;
+pub(crate) mod ir;
 mod multi;
 mod parallel;
 mod precision;
@@ -60,6 +61,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     gradients::register(m)?;
     multi::register(m)?;
     inspection::register(m)?;
+    ir::register(m)?;
     tree::register_nodes(m)?;
     m.add_function(wrap_pyfunction!(_split_aux, m)?)?;
     m.add_function(wrap_pyfunction!(_empty_value_and_grad, m)?)?;

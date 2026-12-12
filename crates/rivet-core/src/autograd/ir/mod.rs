@@ -1,0 +1,338 @@
+//! Functional single-assignment programs over typed array primitives.
+mod ad;
+mod batch;
+mod optimize;
+mod primitive;
+pub use primitive::Primitive;
+
+use super::TransformError;
+use crate::{DType, Device, Error, Result, Shape, Tensor};
+use std::sync::{Arc, Mutex, Weak};
+
+fn invalid(reason: &'static str) -> Error {
+    Error::InvalidArgument {
+        op: "make_ir",
+        reason,
+    }
+}
+
+/// An array's abstract value, with no allocated storage.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TensorSpec {
+    pub shape: Shape,
+    pub dtype: DType,
+    pub device: Device,
+}
+impl TensorSpec {
+    pub fn new(shape: impl Into<Shape>, dtype: DType, device: Device) -> Result<Self> {
+        let shape = shape.into();
+        shape
+            .checked_elem_count()?
+            .checked_mul(dtype.size_in_bytes())
+            .ok_or(Error::ShapeElementCountOverflow)?;
+        Ok(Self {
+            shape,
+            dtype,
+            device,
+        })
+    }
+    pub fn of(t: &Tensor) -> Self {
+        Self {
+            shape: t.shape().clone(),
+            dtype: t.dtype(),
+            device: t.device().clone(),
+        }
+    }
+    fn check(&self, t: &Tensor) -> Result<()> {
+        if t.dtype() != self.dtype {
+            return Err(Error::DTypeMismatch {
+                lhs: self.dtype,
+                rhs: t.dtype(),
+            });
+        }
+        if !self.device.same_device(t.device()) {
+            return Err(Error::DeviceMismatch);
+        }
+        if t.shape() != &self.shape {
+            return Err(Error::ShapeMismatchBinary {
+                lhs: self.shape.dims().to_vec(),
+                rhs: t.dims().to_vec(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// One array-producing instruction. Operands name inputs or earlier results.
+#[derive(Clone, Debug)]
+pub struct Instruction {
+    pub op: Primitive,
+    pub args: Vec<usize>,
+    pub spec: TensorSpec,
+}
+
+/// An immutable program independent of its originating closure.
+#[derive(Clone, Debug)]
+pub struct Program {
+    inputs: Vec<TensorSpec>,
+    steps: Vec<Instruction>,
+    outputs: Vec<usize>,
+    uses: Vec<usize>,
+}
+
+/// A value that can be used only in the invocation that created it.
+#[derive(Clone, Debug)]
+pub struct Expr {
+    trace: Weak<Mutex<Option<Vec<Instruction>>>>,
+    id: usize,
+    input_count: usize,
+    spec: TensorSpec,
+}
+
+macro_rules! unary {
+    ($($name:ident=>$op:ident),*) => {$(
+        pub fn $name(&self)->Result<Self>{self.bind(Primitive::$op,&[self])}
+    )*};
+}
+macro_rules! binary {
+    ($($name:ident=>$op:ident),*) => {$(
+        pub fn $name(&self,rhs:&Self)->Result<Self>{self.bind(Primitive::$op,&[self,rhs])}
+    )*};
+}
+
+impl Expr {
+    pub fn spec(&self) -> &TensorSpec {
+        &self.spec
+    }
+    pub fn id(&self) -> usize {
+        self.id
+    }
+    pub fn bind(&self, op: Primitive, args: &[&Self]) -> Result<Self> {
+        let owner = self
+            .trace
+            .upgrade()
+            .ok_or_else(|| invalid("expression escaped its trace"))?;
+        if args.iter().any(|x| !x.trace.ptr_eq(&self.trace)) {
+            return Err(invalid("expression belongs to a different trace"));
+        }
+        let spec = op.infer(&args.iter().map(|x| x.spec()).collect::<Vec<_>>())?;
+        let mut guard = owner.lock().map_err(|_| invalid("trace lock poisoned"))?;
+        let steps = guard
+            .as_mut()
+            .ok_or_else(|| invalid("trace already closed"))?;
+        let id = self.input_count + steps.len();
+        steps.push(Instruction {
+            op,
+            args: args.iter().map(|x| x.id).collect(),
+            spec: spec.clone(),
+        });
+        Ok(Self {
+            trace: self.trace.clone(),
+            id,
+            input_count: self.input_count,
+            spec,
+        })
+    }
+    pub fn constant(&self, value: &Tensor) -> Result<Self> {
+        self.bind(Primitive::Constant(value.clone()), &[])
+    }
+    pub fn scalar(&self, value: f64) -> Result<Self> {
+        self.bind(Primitive::Scalar(value, self.spec.dtype), &[])
+    }
+    unary!(neg=>Neg,sin=>Sin,cos=>Cos,exp=>Exp,log=>Log,sqrt=>Sqrt,tanh=>Tanh,sigmoid=>Sigmoid,stop_gradient=>StopGradient);
+    binary!(add=>Add,sub=>Sub,mul=>Mul,div=>Div,pow=>Pow,matmul=>Matmul);
+    pub fn square(&self) -> Result<Self> {
+        self.mul(self)
+    }
+    pub fn powf(&self, n: f64) -> Result<Self> {
+        self.bind(Primitive::Powf(n), &[self])
+    }
+    pub fn sum(&self, axes: &[usize], keep: bool) -> Result<Self> {
+        self.bind(Primitive::Sum(axes.to_vec(), keep), &[self])
+    }
+    pub fn mean(&self, axes: &[usize], keep: bool) -> Result<Self> {
+        self.bind(Primitive::Mean(axes.to_vec(), keep), &[self])
+    }
+    pub fn sum_all(&self) -> Result<Self> {
+        self.sum(&(0..self.spec.shape.rank()).collect::<Vec<_>>(), false)
+    }
+    pub fn mean_all(&self) -> Result<Self> {
+        self.mean(&(0..self.spec.shape.rank()).collect::<Vec<_>>(), false)
+    }
+    pub fn reshape(&self, shape: impl Into<Shape>) -> Result<Self> {
+        self.bind(Primitive::Reshape(shape.into()), &[self])
+    }
+    pub fn reshape_infer(&self, dims: &[i128]) -> Result<Self> {
+        self.reshape(Shape::infer(dims, self.spec.shape.elem_count())?)
+    }
+    pub fn broadcast_as(&self, shape: impl Into<Shape>) -> Result<Self> {
+        self.bind(Primitive::Broadcast(shape.into()), &[self])
+    }
+    pub fn permute(&self, dims: &[usize]) -> Result<Self> {
+        self.bind(Primitive::Permute(dims.to_vec()), &[self])
+    }
+    /// Decompose a broadcast, weighted squared difference and reduction.
+    pub fn weighted_squared_error(&self, target: &Self, weight: &Self) -> Result<Self> {
+        self.sub(target)?.square()?.mul(weight)?.sum_all()
+    }
+}
+
+/// Trace a fallible foreign callback without erasing its exception type.
+pub fn try_make_ir<F, E>(
+    f: F,
+    inputs: &[TensorSpec],
+) -> std::result::Result<Program, TransformError<E>>
+where
+    F: FnOnce(&[Expr]) -> std::result::Result<Vec<Expr>, E>,
+{
+    if inputs.is_empty() {
+        return Err(invalid("expected at least one abstract input").into());
+    }
+    for input in inputs {
+        TensorSpec::new(&input.shape, input.dtype, input.device.clone())?;
+        if !matches!(input.dtype, DType::F32 | DType::F64) {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: "make_ir",
+                dtype: input.dtype,
+            }
+            .into());
+        }
+    }
+    let owner = Arc::new(Mutex::new(Some(Vec::new())));
+    let trace = Arc::downgrade(&owner);
+    let args = inputs
+        .iter()
+        .enumerate()
+        .map(|(id, spec)| Expr {
+            trace: trace.clone(),
+            id,
+            input_count: inputs.len(),
+            spec: spec.clone(),
+        })
+        .collect::<Vec<_>>();
+    let ys = super::vmap::randomness::pure_trace(|| f(&args))?;
+    if ys.iter().any(|x| !trace.ptr_eq(&x.trace)) {
+        return Err(invalid("output belongs to another trace").into());
+    }
+    let steps = owner
+        .lock()
+        .map_err(|_| invalid("trace lock poisoned"))?
+        .take()
+        .expect("owner closes once");
+    Ok(Program::new(
+        inputs.to_vec(),
+        steps,
+        ys.iter().map(|y| y.id).collect(),
+    ))
+}
+
+pub fn make_ir(
+    f: impl FnOnce(&[Expr]) -> Result<Vec<Expr>>,
+    inputs: &[TensorSpec],
+) -> Result<Program> {
+    try_make_ir(f, inputs).map_err(|e| match e {
+        TransformError::Core(e) | TransformError::Callback(e) => e,
+    })
+}
+pub fn eval_shape(
+    f: impl FnOnce(&[Expr]) -> Result<Vec<Expr>>,
+    inputs: &[TensorSpec],
+) -> Result<Vec<TensorSpec>> {
+    Ok(make_ir(f, inputs)?.output_specs())
+}
+
+impl Program {
+    fn new(inputs: Vec<TensorSpec>, steps: Vec<Instruction>, outputs: Vec<usize>) -> Self {
+        let mut uses = vec![0; inputs.len() + steps.len()];
+        for &id in steps.iter().flat_map(|s| s.args.iter()).chain(&outputs) {
+            uses[id] += 1;
+        }
+        Self {
+            inputs,
+            steps,
+            outputs,
+            uses,
+        }
+    }
+    /// Constants crossing into this program, indexed by their SSA value.
+    pub fn residuals(&self) -> impl Iterator<Item = (usize, &Tensor)> {
+        self.steps
+            .iter()
+            .enumerate()
+            .filter_map(|(i, step)| match &step.op {
+                Primitive::Constant(t) => Some((self.inputs.len() + i, t)),
+                _ => None,
+            })
+    }
+    pub fn inputs(&self) -> &[TensorSpec] {
+        &self.inputs
+    }
+    pub fn instructions(&self) -> &[Instruction] {
+        &self.steps
+    }
+    pub fn outputs(&self) -> &[usize] {
+        &self.outputs
+    }
+    pub fn output_specs(&self) -> Vec<TensorSpec> {
+        self.outputs.iter().map(|&i| self.spec(i).clone()).collect()
+    }
+    fn spec(&self, id: usize) -> &TensorSpec {
+        if id < self.inputs.len() {
+            &self.inputs[id]
+        } else {
+            &self.steps[id - self.inputs.len()].spec
+        }
+    }
+    /// Execute each operation once on whole tensors. Caller inputs, captured
+    /// constants and repeated outputs are shared by handle.
+    pub fn run(&self, xs: &[Tensor]) -> Result<Vec<Tensor>> {
+        if xs.len() != self.inputs.len() {
+            return Err(Error::InvalidArgument {
+                op: "program",
+                reason: "wrong number of inputs",
+            });
+        }
+        let _precision = super::AutocastGuard::new(None);
+        let mut uses = self.uses.clone();
+        let mut slots = Vec::<Option<Tensor>>::with_capacity(uses.len());
+        for (x, spec) in xs.iter().zip(&self.inputs) {
+            spec.check(x)?;
+            slots.push(Some(x.clone()));
+        }
+        for step in &self.steps {
+            let read = |i: usize| slots[i].as_ref().expect("live SSA operand");
+            let value = match step.args.as_slice() {
+                [] => step.op.execute(&[])?,
+                [a] => step.op.execute(&[read(*a)])?,
+                [a, b] => step.op.execute(&[read(*a), read(*b)])?,
+                ids => step
+                    .op
+                    .execute(&ids.iter().map(|&i| read(i)).collect::<Vec<_>>())?,
+            };
+            step.spec.check(&value)?;
+            for &i in &step.args {
+                uses[i] -= 1;
+                if uses[i] == 0 {
+                    slots[i] = None;
+                }
+            }
+            slots.push((uses[slots.len()] != 0).then_some(value));
+        }
+        Ok(self
+            .outputs
+            .iter()
+            .map(|&i| slots[i].as_ref().expect("live output").clone())
+            .collect())
+    }
+    /// Inline this program in another trace.
+    pub fn replay(&self, xs: &[Expr]) -> Result<Vec<Expr>> {
+        if xs.is_empty() {
+            return Err(invalid("missing input expression"));
+        }
+        if !xs.iter().map(Expr::spec).eq(&self.inputs) {
+            return Err(invalid("input specs differ"));
+        }
+        let values = self.replay_values(xs)?;
+        Ok(self.outputs.iter().map(|&i| values[i].clone()).collect())
+    }
+}

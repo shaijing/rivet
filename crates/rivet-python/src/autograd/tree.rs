@@ -53,6 +53,16 @@ fn configuration(value: &Bound<'_, PyAny>) -> bool {
 }
 
 impl Tree {
+    pub(super) fn leaf_count(&self) -> usize {
+        match self {
+            Self::Tensor => 1,
+            Self::Static(_) => 0,
+            Self::Tuple(items) | Self::List(items) => items.iter().map(Self::leaf_count).sum(),
+            Self::Dict { items, .. } => items.iter().map(|(_, t)| t.leaf_count()).sum(),
+            Self::Custom(node) => node.children.iter().map(Self::leaf_count).sum(),
+        }
+    }
+
     pub(super) fn empty_container(&self) -> bool {
         match self {
             Self::Tensor | Self::Static(_) => false,
@@ -82,8 +92,22 @@ impl Tree {
         parents: &mut Vec<*mut pyo3::ffi::PyObject>,
         allow_static: bool,
     ) -> PyResult<Self> {
-        if let Ok(t) = value.cast::<PyTensor>() {
-            leaves.push(t.get().inner.clone());
+        Self::parse_with(value, leaves, parents, allow_static, &mut |item| {
+            Ok(item.cast::<PyTensor>().ok().map(|t| t.get().inner.clone()))
+        })
+    }
+
+    // The leaf converter recognizes ordinary tensors, abstract signatures
+    // or traced expressions. All three use the same container traversal.
+    pub(super) fn parse_with<T>(
+        value: &Bound<'_, PyAny>,
+        leaves: &mut Vec<T>,
+        parents: &mut Vec<*mut pyo3::ffi::PyObject>,
+        allow_static: bool,
+        convert: &mut impl FnMut(&Bound<'_, PyAny>) -> PyResult<Option<T>>,
+    ) -> PyResult<Self> {
+        if let Some(leaf) = convert(value)? {
+            leaves.push(leaf);
             return Ok(Self::Tensor);
         }
         // A structured gradient uses None for static fields. Preserve
@@ -97,7 +121,8 @@ impl Tree {
             ));
         }
         parents.push(value.as_ptr());
-        let mut child = |v: Bound<'_, PyAny>| Self::parse(&v, leaves, parents, allow_static);
+        let mut child =
+            |v: Bound<'_, PyAny>| Self::parse_with(&v, leaves, parents, allow_static, convert);
         let tree = if let Ok(items) = value.cast_exact::<PyTuple>() {
             Self::Tuple(items.iter().map(child).collect::<PyResult<_>>()?)
         } else if let Ok(items) = value.cast_exact::<PyList>() {
@@ -130,6 +155,32 @@ impl Tree {
         };
         parents.pop();
         Ok(tree)
+    }
+
+    // Copy a traced signature without calling user code or consulting
+    // the current registry. Derivative slots clear only static children,
+    // preserving the metadata needed to reconstruct a registered node.
+    pub(super) fn copy(&self, py: Python<'_>, keep_config: bool) -> Self {
+        let child = |item: &Self| item.copy(py, keep_config);
+        match self {
+            Self::Tensor => Self::Tensor,
+            Self::Static(value) => Self::Static(if keep_config {
+                value.clone_ref(py)
+            } else {
+                py.None()
+            }),
+            Self::Tuple(items) => Self::Tuple(items.iter().map(child).collect()),
+            Self::List(items) => Self::List(items.iter().map(child).collect()),
+            Self::Dict { ordered, items } => Self::Dict {
+                ordered: *ordered,
+                items: items.iter().map(|(k, v)| (k.clone(), child(v))).collect(),
+            },
+            Self::Custom(node) => Self::Custom(PyTreeNode::new(
+                node.key.copy(py),
+                node.metadata.clone_ref(py),
+                node.children.iter().map(child).collect(),
+            )),
+        }
     }
 
     pub(super) fn map(
@@ -205,62 +256,110 @@ impl Tree {
         leaves: &mut Vec<T>,
         convert: fn(&Bound<'_, PyAny>) -> PyResult<T>,
     ) -> PyResult<()> {
+        self.collect_leaves::<T, false>(seed, leaves, convert)
+    }
+
+    pub(super) fn arguments<T>(
+        &self,
+        value: &Bound<'_, PyAny>,
+        leaves: &mut Vec<T>,
+        convert: fn(&Bound<'_, PyAny>) -> PyResult<T>,
+    ) -> PyResult<()> {
+        self.collect_leaves::<T, true>(value, leaves, convert)
+    }
+
+    fn collect_leaves<T, const PRIMAL: bool>(
+        &self,
+        value: &Bound<'_, PyAny>,
+        leaves: &mut Vec<T>,
+        convert: fn(&Bound<'_, PyAny>) -> PyResult<T>,
+    ) -> PyResult<()> {
+        let kind = if PRIMAL { "argument" } else { "seed" };
         match self {
-            Self::Tensor => leaves.push(convert(seed)?),
-            Self::Static(_) if seed.is_none() => (),
+            Self::Tensor => leaves.push(convert(value)?),
+            Self::Static(expected) if PRIMAL => {
+                let expected = expected.bind(value.py());
+                // Python numeric equality conflates bool, int, float and
+                // signed zeros. These can choose distinct traced branches.
+                let matches = if !expected.get_type().is(value.get_type()) {
+                    false
+                } else if let Ok(x) = expected.cast_exact::<PyFloat>() {
+                    x.value().to_bits() == value.cast_exact::<PyFloat>()?.value().to_bits()
+                } else {
+                    expected.eq(value)?
+                };
+                if !matches {
+                    return Err(PyValueError::new_err(
+                        "static argument must match traced type and value",
+                    ));
+                }
+            }
+            Self::Static(_) if value.is_none() => (),
             Self::Static(_) => {
                 return Err(PyTypeError::new_err(
                     "a static parameter requires a None tangent",
                 ));
             }
-            Self::Tuple(items) => {
-                Self::sequence_seeds(items, seed.cast_exact::<PyTuple>()?.iter(), leaves, convert)?
-            }
-            Self::List(items) => {
-                Self::sequence_seeds(items, seed.cast_exact::<PyList>()?.iter(), leaves, convert)?
-            }
+            Self::Tuple(items) => Self::sequence_leaves::<T, PRIMAL>(
+                items,
+                value.cast_exact::<PyTuple>()?.iter(),
+                leaves,
+                convert,
+            )?,
+            Self::List(items) => Self::sequence_leaves::<T, PRIMAL>(
+                items,
+                value.cast_exact::<PyList>()?.iter(),
+                leaves,
+                convert,
+            )?,
             Self::Custom(node) => {
-                let (children, _) = node.key.flatten(seed, Some(&node.metadata))?;
-                Self::sequence_seeds(&node.children, children.iter(), leaves, convert)?
+                let (children, _) = node.key.flatten(value, Some(&node.metadata))?;
+                Self::sequence_leaves::<T, PRIMAL>(
+                    &node.children,
+                    children.iter(),
+                    leaves,
+                    convert,
+                )?
             }
             Self::Dict { ordered, items } => {
-                if *ordered != ordered_dict(seed)? {
-                    return Err(PyTypeError::new_err(
-                        "seed mapping type must match the tensor tree",
-                    ));
+                if *ordered != ordered_dict(value)? {
+                    return Err(PyTypeError::new_err(format!(
+                        "{kind} mapping type must match the tensor tree"
+                    )));
                 }
-                let dict = seed.cast::<PyDict>()?;
+                let dict = value.cast::<PyDict>()?;
                 if dict.len() != items.len() {
-                    return Err(PyValueError::new_err(
-                        "seed keys must match the tensor tree",
-                    ));
+                    return Err(PyValueError::new_err(format!(
+                        "{kind} keys must match the tensor tree"
+                    )));
                 }
                 for (key, item) in items {
                     let v = dict.get_item(key)?.ok_or_else(|| {
-                        PyValueError::new_err(format!("seed missing key {key:?}"))
+                        PyValueError::new_err(format!("{kind} missing key {key:?}"))
                     })?;
-                    item.seeds_with(&v, leaves, convert)?;
+                    item.collect_leaves::<T, PRIMAL>(&v, leaves, convert)?;
                 }
             }
         }
         Ok(())
     }
 
-    fn sequence_seeds<'py, T>(
+    fn sequence_leaves<'py, T, const PRIMAL: bool>(
         items: &[Self],
         values: impl ExactSizeIterator<Item = Bound<'py, PyAny>>,
         leaves: &mut Vec<T>,
         convert: fn(&Bound<'_, PyAny>) -> PyResult<T>,
     ) -> PyResult<()> {
         if items.len() != values.len() {
+            let kind = if PRIMAL { "argument" } else { "seed" };
             return Err(PyValueError::new_err(format!(
-                "seed expected {} entries, got {}",
+                "{kind} expected {} entries, got {}",
                 items.len(),
                 values.len()
             )));
         }
         for (item, value) in items.iter().zip(values) {
-            item.seeds_with(&value, leaves, convert)?;
+            item.collect_leaves::<T, PRIMAL>(&value, leaves, convert)?;
         }
         Ok(())
     }

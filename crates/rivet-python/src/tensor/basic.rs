@@ -72,6 +72,8 @@ macro_rules! binary_op {
                 .detach(|| $lhs.$tensor(other))
                 .map(Self::from)
                 .map_err(basic_error)
+        } else if $rhs.is_instance_of::<crate::autograd::ir::PyExpr>() {
+            return Ok($rhs.py().NotImplemented());
         } else {
             scalar_op!($lhs, $rhs, $scalar)
         }
@@ -241,17 +243,17 @@ impl PyTensor {
         self.abs(py)
     }
 
-    fn __add__(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        binary_op!(self.inner, rhs, broadcast_add, add_scalar)
+    fn __add__(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        binary_op!(self.inner, rhs, broadcast_add, add_scalar)?.into_py_any(rhs.py())
     }
-    fn __sub__(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        binary_op!(self.inner, rhs, broadcast_sub, sub_scalar)
+    fn __sub__(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        binary_op!(self.inner, rhs, broadcast_sub, sub_scalar)?.into_py_any(rhs.py())
     }
-    fn __mul__(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        binary_op!(self.inner, rhs, broadcast_mul, mul_scalar)
+    fn __mul__(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        binary_op!(self.inner, rhs, broadcast_mul, mul_scalar)?.into_py_any(rhs.py())
     }
-    fn __truediv__(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        binary_op!(self.inner, rhs, broadcast_div, div_scalar)
+    fn __truediv__(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        binary_op!(self.inner, rhs, broadcast_div, div_scalar)?.into_py_any(rhs.py())
     }
     fn __radd__(&self, lhs: &Bound<'_, PyAny>) -> PyResult<Self> {
         self.add_scalar(lhs)
@@ -314,7 +316,11 @@ impl PyTensor {
             .map(Self::from)
             .map_err(basic_error)
     }
-    fn __pow__(&self, rhs: &Bound<'_, PyAny>, modulo: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+    fn __pow__(
+        &self,
+        rhs: &Bound<'_, PyAny>,
+        modulo: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
         if modulo.is_some() {
             return Err(PyTypeError::new_err(
                 "modular tensor powers are unsupported",
@@ -322,11 +328,14 @@ impl PyTensor {
         }
         if let Ok(tensor) = rhs.cast::<Self>() {
             self.broadcast_pow(rhs.py(), tensor.get())
+        } else if rhs.is_instance_of::<crate::autograd::ir::PyExpr>() {
+            return Ok(rhs.py().NotImplemented());
         } else if self.inner.dtype().is_int() {
             self.powi_scalar(rhs.py(), rhs.extract()?)
         } else {
             self.powf(rhs.py(), rhs.extract()?)
-        }
+        }?
+        .into_py_any(rhs.py())
     }
     #[pyo3(signature=(min=None, max=None))]
     fn clamp(

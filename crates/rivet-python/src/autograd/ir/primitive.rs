@@ -1,0 +1,126 @@
+//! Direct access to the same primitives used by Expr.bind and Program.run.
+use super::{PyTensor, PyTensorSpec, dtype_from_name, invalid, operands};
+use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
+use rivet_core::autograd::Primitive;
+
+/// A typed IR operation. Supply axes explicitly for reductions and permutations.
+/// Primitive axes and shapes are concrete, unlike Expr's signed indexing syntax.
+#[pyclass(name = "Primitive", module = "rivet.autograd", frozen)]
+pub(crate) struct PyPrimitive {
+    pub(crate) inner: Primitive,
+}
+
+#[pymethods]
+impl PyPrimitive {
+    #[new]
+    #[pyo3(signature=(name, *, value=None, dtype=None, exponent=None, axes=None, keepdim=None, shape=None))]
+    fn new(
+        name: &str,
+        value: Option<&Bound<'_, PyAny>>,
+        dtype: Option<&str>,
+        exponent: Option<f64>,
+        axes: Option<Vec<usize>>,
+        keepdim: Option<bool>,
+        shape: Option<Vec<usize>>,
+    ) -> PyResult<Self> {
+        use Primitive::*;
+        let missing = |field: &str| PyValueError::new_err(format!("{name} requires {field}"));
+        if value.is_some() && !matches!(name, "constant" | "scalar")
+            || dtype.is_some() && name != "scalar"
+            || exponent.is_some() && name != "powf"
+            || axes.is_some() && !matches!(name, "sum" | "mean" | "permute")
+            || keepdim.is_some() && !matches!(name, "sum" | "mean")
+            || shape.is_some() && !matches!(name, "reshape" | "broadcast")
+        {
+            return Err(PyValueError::new_err(format!(
+                "unexpected options for primitive {name:?}"
+            )));
+        }
+        let inner = match name {
+            "constant" => Constant(
+                value
+                    .ok_or_else(|| missing("value"))?
+                    .cast::<PyTensor>()?
+                    .get()
+                    .inner
+                    .clone(),
+            ),
+            "scalar" => Scalar(
+                value.ok_or_else(|| missing("value"))?.extract()?,
+                dtype_from_name(dtype.unwrap_or("float64"))?,
+            ),
+            "add" => Add,
+            "sub" => Sub,
+            "mul" => Mul,
+            "div" => Div,
+            "pow" => Pow,
+            "matmul" => Matmul,
+            "neg" => Neg,
+            "sin" => Sin,
+            "cos" => Cos,
+            "exp" => Exp,
+            "log" => Log,
+            "tanh" => Tanh,
+            "sqrt" => Sqrt,
+            "sigmoid" => Sigmoid,
+            "powf" => Powf(exponent.ok_or_else(|| missing("exponent"))?),
+            "sum" => Sum(
+                axes.ok_or_else(|| missing("axes"))?,
+                keepdim.unwrap_or(false),
+            ),
+            "mean" => Mean(
+                axes.ok_or_else(|| missing("axes"))?,
+                keepdim.unwrap_or(false),
+            ),
+            "reshape" => Reshape(shape.ok_or_else(|| missing("shape"))?.into()),
+            "permute" => Permute(axes.ok_or_else(|| missing("axes"))?),
+            "broadcast" => Broadcast(shape.ok_or_else(|| missing("shape"))?.into()),
+            "stop_gradient" => StopGradient,
+            _ => return Err(PyValueError::new_err(format!("unknown primitive {name:?}"))),
+        };
+        // Validate captures and literals before the Python handle can retain
+        // an invalid or graph-bearing constant beyond its trace.
+        if inner.arity() == 0 {
+            inner.infer(&[]).map_err(invalid)?;
+        }
+        Ok(Self { inner })
+    }
+
+    #[getter]
+    fn name(&self) -> &'static str {
+        self.inner.name()
+    }
+
+    #[getter]
+    fn arity(&self) -> usize {
+        self.inner.arity()
+    }
+
+    #[pyo3(signature=(*inputs))]
+    fn infer(&self, inputs: &Bound<'_, PyTuple>) -> PyResult<PyTensorSpec> {
+        let args = operands(inputs)?;
+        let specs = args
+            .iter()
+            .map(|x| Ok(&x.cast::<PyTensorSpec>()?.get().inner))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(PyTensorSpec {
+            inner: self.inner.infer(&specs).map_err(invalid)?,
+        })
+    }
+
+    #[pyo3(signature=(*inputs))]
+    fn execute(&self, py: Python<'_>, inputs: &Bound<'_, PyTuple>) -> PyResult<PyTensor> {
+        let args = operands(inputs)?;
+        let tensors = args
+            .iter()
+            .map(|x| Ok(&x.cast::<PyTensor>()?.get().inner))
+            .collect::<PyResult<Vec<_>>>()?;
+        py.detach(|| self.inner.execute(&tensors))
+            .map(PyTensor::from)
+            .map_err(invalid)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Primitive(name='{}', arity={})", self.name(), self.arity())
+    }
+}
