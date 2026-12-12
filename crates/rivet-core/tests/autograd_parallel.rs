@@ -30,7 +30,9 @@ fn stable_order_with_shared_leaves_ancestors_and_cancellation() -> Result<()> {
         .map(|i| scalar(i as f64).map(Some))
         .collect::<Result<Vec<_>>>()?;
     for workers in [1, 2, 4] {
-        parallel_backward(options(workers), || backward_many(&roots, &seeds))?;
+        parallel_backward(options(workers), || {
+            rivet_core::autograd::backward_many_retain(&roots, &seeds)
+        })?;
     }
     let saved = x.grad()?.unwrap();
     assert_eq!(saved.to_scalar::<f64>()?, 420.);

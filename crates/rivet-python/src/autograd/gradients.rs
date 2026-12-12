@@ -154,14 +154,21 @@ fn gradients<'py>(
 
 /// Accumulate the sum of the output pullbacks in one reverse traversal.
 #[pyfunction]
-#[pyo3(signature = (outputs, seeds=None))]
+#[pyo3(signature = (outputs, seeds=None,*,retain_graph=false))]
 fn backward_many(
     py: Python<'_>,
     outputs: &Bound<'_, PyAny>,
     seeds: Option<&Bound<'_, PyAny>>,
+    retain_graph: bool,
 ) -> PyResult<()> {
     let outputs = one_or_many(outputs, tensor)?;
     let seeds = parse_seeds(seeds)?;
-    py.detach(|| autograd::backward_many(&outputs, &seeds))
-        .map_err(query_error)
+    py.detach(|| {
+        if retain_graph {
+            autograd::backward_many_retain(&outputs, &seeds)
+        } else {
+            autograd::backward_many(&outputs, &seeds)
+        }
+    })
+    .map_err(query_error)
 }

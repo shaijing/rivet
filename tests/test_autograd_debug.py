@@ -29,7 +29,7 @@ def test_finalized_hooks_order_removal_and_retained_snapshots():
     after = z.register_hook(lambda g: log.append(g.item()))
     loss = z * z
     roots = (loss, z, loss)
-    backward_many(roots)
+    backward_many(roots, retain_graph=True)
     assert log == [17, 51]
     old = z.grad
     assert old.item() == 51 and x.grad.item() == 204
@@ -49,7 +49,7 @@ def test_failed_hooks_and_reentrancy_preserve_all_slots():
     a, b = Tensor(2.0).require_grad(), Tensor(3.0).require_grad()
     z = a * b
     z.retain_grad()
-    z.backward()
+    z.backward(retain_graph=True)
 
     def fail(_):
         raise LookupError("hook exception")
@@ -84,7 +84,7 @@ def test_removal_during_hook_and_concurrent_queries():
     assert y.gradients().get(x).item() == 6
     observer = y.register_hook(lambda g: g * 3.0)
     with ThreadPoolExecutor(max_workers=6) as pool:
-        list(pool.map(lambda _: y.backward(), range(48)))
+        list(pool.map(lambda _: y.backward(retain_graph=True), range(48)))
     assert x.grad.item() == 48 * 18 and y.grad.item() == 48 * 3
     assert observer.remove()
 
@@ -169,7 +169,7 @@ def test_anomaly_nan_from_hook_and_nonfinite_seed_are_atomic():
 def test_anomaly_in_persistent_add_rolls_back_every_leaf():
     a, b = Tensor(1.0).require_grad(), Tensor(2.0).require_grad()
     max_seed = Tensor(float(np.finfo(np.float64).max))
-    b.backward(max_seed)
+    b.backward(max_seed, retain_graph=True)
     with (
         pytest.raises(AutogradError, match="persistent accumulation"),
         detect_anomaly(),

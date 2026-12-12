@@ -37,9 +37,9 @@ def benchmark(side, dtype, runs):
 
     leaf = x.require_grad()
     root = leaf.square()
-    root.backward(seed)
+    root.backward(seed, retain_graph=True)
     old = leaf.grad
-    measure("commit", lambda: root.backward(seed))
+    measure("commit", lambda: root.backward(seed, retain_graph=True))
     assert old.numpy()[0, 0] == 4
     assert leaf.grad.numpy()[0, 0] == 4 * (6 + iterations * runs)
     assert seed.numpy()[0, 0] == 1

@@ -31,3 +31,7 @@ maturin develop -j 12
 ### 1.3 · 即时记录和一般程序
 
 `986c5d9` 将 add、broadcast、mul、sum 接入直接线性片段。运行 1.1 命令，两端各 6 项通过。即时冻结和一般程序线性化都得到 broadcast、add、scale、scale、add、sum，一份 F64 [2,2] 残差 z 供位置 2 和 3 共同读取。另验证无活跃用途的中间值不会进入残差签名。相同命令运行 Rust 全部 autograd 与库用例以及 Release Python 自动微分集，分别通过 386 和 2351 项，另补测新增 Rust 失活分支用例。64×128 对照的中位耗时为 47.281、47.136、109.143、186.320、198.701 µs。
+
+### 1.4 · 转置和复用
+
+`899bb1f` 对可调用的线性函数补充结构检查和消费式接口。Rust 用 `cargo test -j 12 -p rivet-core --features autograd --test autograd_direct --test autograd_linear_ir --test autograd_linear_transpose`，Python 用 `.venv/bin/python -m pytest -q tests/test_autograd_direct.py tests/test_autograd_linear_ir.py tests/test_autograd_linear_transpose.py`。验证双转置、重复返回、同一系数两次贡献、未用位置、错误后的重试、一次性调用失败后的全部别名失效。重复调用未再次执行用户函数。库和全部 autograd 集成目标 389 项、Debug Python 2362 项通过。三次函数在 x=2、种子 5 的求值点导数为 60，种子导数为 12。

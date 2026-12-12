@@ -118,13 +118,15 @@ impl Tensor {
     }
 
     /// Accumulate this scalar's derivatives into reachable leaf slots.
-    /// The graph can be used again while this handle is alive.
+    /// Success consumes the output record. For explicit reuse, see
+    /// [crate::autograd::backward_retain]. Failure leaves it available.
     pub fn backward(&self) -> Result<()> {
         crate::autograd::backward(self, None)
     }
 
     /// Accumulate a vector-Jacobian product. The seed must have the same
     /// shape, dtype and device as this output. Its history is ignored.
+    /// Only a successful commit consumes this output record.
     pub fn backward_with(&self, seed: &Self) -> Result<()> {
         crate::autograd::backward(self, Some(seed))
     }

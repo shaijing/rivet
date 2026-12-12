@@ -79,7 +79,7 @@ def test_rounded_matmul_and_full_precision_gradients(dtype):
     y = b.require_grad()
     with autocast(dtype):
         result = x @ y
-        result.backward(g)
+        result.backward(g, retain_graph=True)
     np.testing.assert_array_equal(result.detach().numpy(), expected.numpy())
     assert x.grad.dtype == y.grad.dtype == "float32"
     np.testing.assert_array_equal(x.grad.numpy(), (g @ qb.t()).numpy())

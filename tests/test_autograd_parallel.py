@@ -107,17 +107,17 @@ def test_parallel_worker_threads_and_thread_local_restoration():
 
     handles = [r.register_hook(observe) for r in roots]
     with parallel_backward(4):
-        backward_many(roots)
+        backward_many(roots, retain_graph=True)
         assert 2 <= len(visited) <= 4
         visited.clear()
         for handle in handles:
             assert handle.remove()
         record = roots[0].register_hook(lambda g: visited.add(get_ident()))
         with parallel_backward(1):
-            backward_many(roots)
+            backward_many(roots, retain_graph=True)
             assert visited == {get_ident()}
         visited.clear()
-        backward_many(roots)
+        backward_many(roots, retain_graph=True)
         assert len(visited) == 1 and get_ident() not in visited
         visited.clear()
     backward_many(roots)
@@ -134,7 +134,7 @@ def test_cancellation_prevents_partial_publication_and_recovers():
     shared = x * y
     shared.retain_grad()
     left, right = shared + x, shared - y
-    backward_many((left, right))
+    backward_many((left, right), retain_graph=True)
     old = [t.grad for t in (x, y, shared)]
 
     def fail(_):
@@ -191,7 +191,7 @@ def test_opposite_root_orders_concurrent_publication():
     def run(i):
         roots = (left, right) if i % 2 else (right, left)
         with parallel_backward(2):
-            backward_many(roots)
+            backward_many(roots, retain_graph=True)
             return tuple(g.item() for g in gradients(roots, (x, y)))
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -315,7 +315,7 @@ def test_disjoint_roots_visit_only_requested_branches_and_keep_old_slots():
         assert sorted(seen) == [3, 10]
         assert all(t.grad is None for t in xs)
         seen.clear()
-        backward_many(roots)
+        backward_many(roots, retain_graph=True)
         assert sorted(seen) == list(range(12))
         old = [x.grad for x in xs]
         backward_many(roots[::-1])

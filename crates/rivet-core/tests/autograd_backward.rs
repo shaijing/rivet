@@ -34,7 +34,7 @@ fn repeated_backward_matches_shared_contract_and_preserves_snapshots() -> Result
             .require_grad()?;
         let loss = x.square()?.sum_all()?;
         assert!(x.grad()?.is_none());
-        loss.backward()?;
+        rivet_core::autograd::backward_retain(&loss, None)?;
         let first = grad(&x)?;
         assert_eq!(first.dtype(), dtype);
         assert_eq!(
@@ -71,7 +71,7 @@ fn validate_seed_before_any_leaf_commit() -> Result<()> {
     let z = x.mul(&y)?;
     check_error(z.detach().backward(), AutogradErrorKind::NoGraph);
     check_error(z.backward(), AutogradErrorKind::SeedMismatch);
-    z.backward_with(&Tensor::full(2f32, 1, &CPU)?)?;
+    rivet_core::autograd::backward_retain(&z, Some(&Tensor::full(2f32, 1, &CPU)?))?;
     for bad in [
         Tensor::full(1f32, (), &CPU)?,
         Tensor::full(1f32, [1, 1], &CPU)?,
@@ -95,7 +95,7 @@ fn leaf_seed_is_detached_and_strided() -> Result<()> {
         .reshape([3, 2])?
         .transpose(0, 1)?
         .require_grad()?;
-    x.backward_with(&seed)?;
+    rivet_core::autograd::backward_retain(&x, Some(&seed))?;
     assert!(seed.grad()?.is_none());
     assert_eq!(grad(&x)?.to_vec::<f64>()?, [0., 2., 4., 1., 3., 5.]);
     x.backward_with(&x)?;
@@ -116,7 +116,7 @@ fn reversed_leaf_orders_and_shared_roots_accumulate_concurrently() -> Result<()>
             scope.spawn(move || -> Result<()> {
                 barrier.wait();
                 for _ in 0..100 {
-                    root.backward()?;
+                    rivet_core::autograd::backward_retain(root, None)?;
                 }
                 Ok(())
             })

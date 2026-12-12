@@ -157,7 +157,7 @@ def test_ancestral_and_duplicate_roots_in_both_orders():
     for g, reference in zip(gradients(roots, inputs, seeds), expected, strict=True):
         np.testing.assert_array_equal(g.numpy(), reference)
     assert all(t.grad is None for t in inputs)
-    backward_many(roots, seeds)
+    backward_many(roots, seeds, retain_graph=True)
     _, a, v, b, u = inputs
     np.testing.assert_array_equal(a.grad.numpy(), expected[1])
     np.testing.assert_array_equal(b.grad.numpy(), expected[3])
@@ -173,7 +173,7 @@ def test_implicit_scalar_seeds_and_invalid_last_seed_are_atomic():
     y = Tensor([1.0, 2.0], dtype=x.dtype).require_grad()
     outputs = [x.square(), y.square()]
     g = y.ones_like()
-    backward_many(outputs, (None, g))
+    backward_many(outputs, (None, g), retain_graph=True)
     assert x.grad.item() == 6
     np.testing.assert_array_equal(y.grad.numpy(), [2, 4])
     for bad in (None, Tensor(1.0), Tensor.ones((2,), dtype="float32")):
@@ -186,7 +186,7 @@ def test_implicit_scalar_seeds_and_invalid_last_seed_are_atomic():
         backward_many([outputs[0], y.detach()], (None, g))
     assert exc.value.kind == "NoGraph"
     assert x.grad.item() == 6
-    backward_many(x)
+    backward_many(x, retain_graph=True)
     backward_many([x, x], [])
     assert x.grad.item() == 9
 
@@ -238,7 +238,9 @@ def test_concurrent_queries_share_the_graph_without_accumulating():
     with ThreadPoolExecutor(max_workers=4) as pool:
         for values in pool.map(lambda _: gradients(roots, inputs, seeds), range(32)):
             np.testing.assert_array_equal(values[1].numpy(), [36.75, 132.0])
-        list(pool.map(lambda _: backward_many(roots, seeds), range(8)))
+        list(
+            pool.map(lambda _: backward_many(roots, seeds, retain_graph=True), range(8))
+        )
     np.testing.assert_array_equal(inputs[1].grad.numpy(), [294, 1056])
     np.testing.assert_array_equal(inputs[3].grad.numpy(), [98, -528])
 

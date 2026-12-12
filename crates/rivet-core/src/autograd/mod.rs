@@ -6,6 +6,7 @@ mod aux;
 mod with_aux;
 pub use with_aux::*;
 pub(crate) mod checkpoint;
+mod consume;
 mod custom;
 pub(crate) mod debug;
 pub use checkpoint::{CheckpointPolicy, CheckpointStage, checkpoint, checkpoint_sequential};
@@ -55,7 +56,7 @@ pub use parameters::{
     vjp_tree,
 };
 pub use precision::{AutocastGuard, MixedPrecision, autocast, current_autocast};
-pub use query::{GradOptions, UnusedGrad, backward_many, gradients};
+pub use query::{GradOptions, UnusedGrad, backward_many, backward_many_retain, gradients};
 pub use scaler::{LossScaleState, LossScaler};
 pub use update::{sgd_step, sgd_step_many};
 pub(crate) mod graph;
@@ -105,6 +106,7 @@ pub enum AutogradErrorKind {
     InvalidProgram,
     ResidualMismatch,
     Consumed,
+    BackwardInProgress,
 }
 
 impl AutogradErrorKind {
@@ -121,6 +123,7 @@ impl AutogradErrorKind {
             Self::InvalidProgram => "InvalidProgram",
             Self::ResidualMismatch => "ResidualMismatch",
             Self::Consumed => "Consumed",
+            Self::BackwardInProgress => "BackwardInProgress",
         }
     }
 }
@@ -174,7 +177,12 @@ impl Output {
         };
         match targets {
             Some(ids) => reverse_many(std::slice::from_ref(self), &[seed], ids, op),
-            None => execute(std::slice::from_ref(self), &[seed], Destination::Slots, op),
+            None => execute(
+                std::slice::from_ref(self),
+                &[seed],
+                Destination::Slots { retain: false },
+                op,
+            ),
         }
     }
 }
@@ -198,6 +206,19 @@ pub(crate) fn higher_order(op: &'static str, dtype: DType) -> Error {
 pub(crate) fn backward(value: &Tensor, seed: Option<&Tensor>) -> Result<()> {
     reject_temporary(value, "backward")?;
     Output::new(value).reverse(seed, None)?;
+    Ok(())
+}
+
+/// Accumulate gradients without consuming the root's backward record.
+/// This never makes the published leaf gradients differentiable.
+pub fn backward_retain(value: &Tensor, seed: Option<&Tensor>) -> Result<()> {
+    reject_temporary(value, "backward")?;
+    execute(
+        &[Output::new(value)],
+        &[seed],
+        Destination::Slots { retain: true },
+        "backward",
+    )?;
     Ok(())
 }
 
@@ -241,7 +262,13 @@ fn execute_with_plan(
     };
     let _scope = mode::reverse(op, first.dtype, parent)?;
     let _recording = GradModeGuard::new(parent != 0);
-    engine::run(outputs, seeds, destination, op, cache)
+    if let Destination::Slots { retain } = destination {
+        consume::transaction(outputs, op, retain, || {
+            engine::run(outputs, seeds, destination, op, cache)
+        })
+    } else {
+        engine::run(outputs, seeds, destination, op, cache)
+    }
 }
 
 // A cached pullback is a linear function of its explicit cotangents.

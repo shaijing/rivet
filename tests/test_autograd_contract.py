@@ -76,7 +76,7 @@ def test_leaf_snapshots_and_shared_paths(dtype):
     slots = CASES["energy"]["backward"]
     assert x.grad is slots["initial"] is None
     loss = x.square().sum()
-    assert loss.backward() is None
+    assert loss.backward(retain_graph=True) is None
     first = x.grad
     assert first.dtype == dtype and not first.requires_grad
     assert first.numpy().tolist() == slots["first"]

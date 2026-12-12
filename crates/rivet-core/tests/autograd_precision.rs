@@ -26,7 +26,7 @@ fn promotion_materializes_logical_values_and_keeps_leaf_identity_separate() -> R
         assert_eq!(q.logical_bytes(), 2 * 6);
         assert_eq!(p.storage_bytes(), 4 * 6);
         let loss = p.square()?.sum_all()?;
-        loss.backward()?;
+        rivet_core::autograd::backward_retain(&loss, None)?;
         let first = p.grad()?.expect("first gradient");
         assert_eq!(first.dtype(), DType::F32);
         assert_eq!(first.storage_bytes(), 4 * 6);

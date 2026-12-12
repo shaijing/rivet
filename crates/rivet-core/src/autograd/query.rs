@@ -83,7 +83,23 @@ pub fn gradients(
 /// Atomically add the seeded gradients of all roots to persistent leaves.
 /// Repeated outputs add their seeds. Every omitted seed requires a scalar.
 pub fn backward_many(outputs: &[Tensor], seeds: &[Option<Tensor>]) -> Result<()> {
-    direct(outputs, seeds, Destination::Slots, "backward_many")?;
+    direct(
+        outputs,
+        seeds,
+        Destination::Slots { retain: false },
+        "backward_many",
+    )?;
+    Ok(())
+}
+
+/// Like [backward_many], but keep all roots available for a later call.
+pub fn backward_many_retain(outputs: &[Tensor], seeds: &[Option<Tensor>]) -> Result<()> {
+    direct(
+        outputs,
+        seeds,
+        Destination::Slots { retain: true },
+        "backward_many",
+    )?;
     Ok(())
 }
 

@@ -64,7 +64,7 @@ pub(in crate::autograd) fn build<'a, N>(
             let start = parents.len();
             let leaf = matches!(node.kind, NodeKind::Leaf { .. });
             let requested = match destination {
-                Destination::Slots => false,
+                Destination::Slots { .. } => false,
                 Destination::Leaves => leaf,
                 Destination::Transform(_) if !leaf => false,
                 Destination::Targets(t) | Destination::Transform(t) => {

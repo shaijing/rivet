@@ -43,3 +43,9 @@
 `linearize` 返回的即时映射可以通过 Rust `verified()` 和 Python `verified()` 冻结为 LinearMap。Rust 的 `transposed()` 和 Python 的 `linear_transpose(mapping)` 对这一映射执行受检转置。保留接收函数及输入示例的调用形式，检查记录到的操作是否满足齐次线性条件。当前检查拒绝方向的自乘、仿射偏移、非线性原语，以及将方向作为比较条件或经 detach 藏入系数的路径。验证器只能检查 Rivet 可见的操作。
 
 Python 的 pullback 和 pushforward 都可用 `apply` 或直接调用。调用 `apply_once` 时所有别名立即失效，种子树校验失败也不会恢复。已经开始的并发 apply 持有独立引用，可以完成执行。Rust 的同名方法按值消费句柄。可复用调用和一次性调用均不会修改参数的持久梯度槽。
+
+## 命令式记录的生命周期
+
+默认调用成功后，同一输出及其别名再次执行 backward 会收到 `Consumed`。多根调用只保留一份消费状态，同一输出出现多次时仍合并全部种子。种子校验、回调、数值检查或提交准备失败均释放预留，允许重试。并发调用中若记录正被独占，另一调用会收到 `BackwardInProgress`。只有显式根受消费限制，其他输出仍可通过共享边使用前缀。叶子清零不会重置消费状态。
+
+有意多次累积时，Rust 使用 `backward_retain(&loss, None)` 或 `backward_many_retain(&outputs, &seeds)`。Python 使用 `loss.backward(retain_graph=True)` 或 `backward_many(outputs, seeds, retain_graph=True)`。最后一次可以用默认调用消费。保留操作不能复活已消费的记录，也不会让叶子槽保存可微历史。只读梯度查询与写槽的消费状态分开管理，图节点会在最后一个输出或计划句柄释放后回收。

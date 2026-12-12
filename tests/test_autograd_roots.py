@@ -18,7 +18,7 @@ def test_ancestor_after_descendant_and_repeated_intermediate():
     dx, dz, again, dc = gradients(roots, (x, z, z, child), seeds)
     assert [v.item() for v in (dx, dz, again, dc)] == [140, 34, 34, 4]
     assert x.grad is None
-    backward_many(roots, seeds)
+    backward_many(roots, seeds, retain_graph=True)
     old = x.grad
     assert old.item() == 140
     with pytest.raises(AutogradError) as err:
@@ -38,9 +38,11 @@ def test_concurrent_opposite_root_order_and_failed_last_seed():
         roots = (left, right) if i % 2 else (right, left)
         if i % 3 == 0:
             with pytest.raises(AutogradError):
-                backward_many(roots, (None, Tensor.ones((), dtype="float32")))
+                backward_many(
+                    roots, (None, Tensor.ones((), dtype="float32")), retain_graph=True
+                )
         else:
-            backward_many(roots)
+            backward_many(roots, retain_graph=True)
         return tuple(g.item() for g in gradients(roots, (a, b, z)))
 
     with ThreadPoolExecutor(max_workers=4) as pool:

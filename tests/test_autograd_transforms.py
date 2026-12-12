@@ -128,7 +128,7 @@ def test_concurrent_backwards_and_empty_gradients():
     x = Tensor([2.0, -3.0]).require_grad()
     y = energy(x)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(lambda _: y.backward(), range(16)))
+        list(pool.map(lambda _: y.backward(retain_graph=True), range(16)))
     np.testing.assert_array_equal(x.grad.numpy(), [64.0, -96.0])
     empty = Tensor.zeros((2, 0), dtype="float64")
     dx = grad(energy)(empty)

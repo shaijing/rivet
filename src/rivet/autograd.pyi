@@ -15,6 +15,7 @@ class AutogradError(RuntimeError):
         "Anomaly",
         "InvalidProgram",
         "Consumed",
+        "BackwardInProgress",
         "ResidualMismatch",
     ]
     op: str
@@ -47,7 +48,9 @@ def gradients(
     *,
     unused: Literal["error", "none", "zero"] = "error",
 ) -> tuple[Tensor | None, ...]: ...
-def backward_many(outputs: _Tensors, seeds: _Seeds = None) -> None: ...
+def backward_many(
+    outputs: _Tensors, seeds: _Seeds = None, *, retain_graph: bool = False
+) -> None: ...
 
 class Pullback[S = Tensor, R = Tensor]:
     def apply(self, seed: S) -> R: ...

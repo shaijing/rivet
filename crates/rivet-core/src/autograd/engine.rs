@@ -93,7 +93,7 @@ fn commit(mut updates: Vec<Update<'_>>) -> Result<()> {
 
 #[derive(Clone, Copy)]
 pub(super) enum Destination<'a> {
-    Slots,
+    Slots { retain: bool },
     Leaves,
     Targets(&'a [TensorId]),
     Transform(&'a [TensorId]),
@@ -172,7 +172,7 @@ pub(super) fn run(
             outputs,
             seed_at,
             op,
-            matches!(destination, Destination::Slots),
+            matches!(destination, Destination::Slots { .. }),
         )
     }
 }

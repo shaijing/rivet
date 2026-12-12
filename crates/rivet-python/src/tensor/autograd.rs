@@ -31,8 +31,15 @@ impl PyTensor {
     }
 
     /// Accumulate into reachable leaves, using a scalar one when seed is omitted.
-    #[pyo3(signature = (seed=None))]
-    fn backward(&self, py: Python<'_>, seed: Option<&Self>) -> PyResult<()> {
+    #[pyo3(signature = (seed=None,*,retain_graph=false))]
+    fn backward(&self, py: Python<'_>, seed: Option<&Self>, retain_graph: bool) -> PyResult<()> {
+        if retain_graph {
+            return py
+                .detach(|| {
+                    rivet_core::autograd::backward_retain(&self.inner, seed.map(|s| &s.inner))
+                })
+                .map_err(to_py_err);
+        }
         py.detach(|| match seed {
             Some(seed) => self.inner.backward_with(&seed.inner),
             None => self.inner.backward(),

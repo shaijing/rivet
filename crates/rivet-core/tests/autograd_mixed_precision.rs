@@ -54,7 +54,9 @@ fn matrix_snapshots_and_gradients_match_rounded_operands_and_unrounded_seeds() -
         let nodes = out.graph()?;
         let bytes: usize = nodes.nodes().iter().map(|n| n.snapshot_bytes).sum();
         assert_eq!(bytes, 2 * (a.elem_count() + b.elem_count()));
-        autocast(policy, || out.backward_with(&g))?;
+        autocast(policy, || {
+            rivet_core::autograd::backward_retain(&out, Some(&g))
+        })?;
         let da = g.matmul(&qb.to_dtype(DType::F32)?.t()?)?;
         let db = qa.to_dtype(DType::F32)?.t()?.matmul(&g)?;
         assert_eq!(x.grad()?.unwrap().to_vec::<f32>()?, da.to_vec::<f32>()?);

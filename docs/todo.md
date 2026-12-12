@@ -22,7 +22,7 @@
 - [x] 1.1 建立双端 fixture，覆盖广播平方和、重复操作数、未使用输入、错误种子和旧梯度槽。独立写出解析结果。
 - [x] 1.2 定义值规格、独立 ID、一般 SSA、残差签名及[受限线性指令](autograd/ir.md)。实现受检构造、验证态和解释器。用 Rust 编译失败用例验证普通程序不能转置，运行时拒绝跨 arena 引用、非法广播、方向乘方向和仿射偏移。
 - [x] 1.3 为 add、broadcast、mul、sum 实现主值、抽象求值与直接线性化。Eager Tape 增量发出指令，一般 SSA 用同一规则生成主值与残差程序及线性程序。检查平方只保存一份系数。
-- [ ] 1.4 实现逆序转置、符号零、贡献相加及转置后复验。公开 linearize、linear_transpose、jvp、vjp、grad 和 value_and_grad，验证重复应用无需重跑前向。
+- [x] 1.4 实现逆序转置、符号零、贡献相加及转置后复验。公开 linearize、linear_transpose、jvp、vjp、grad 和 value_and_grad，验证重复应用无需重跑前向。
 - [ ] 1.5 公开可记录叶子、backward、梯度读取和清空。验证函数式调用不写槽，命令式只在全部成功后提交。按叶子身份合并贡献。
 
 1.1 证据见 [共享样例](../crates/rivet-core/tests/fixtures/direct_ad.json) 和 [复现记录](autograd/acceptance.md)。

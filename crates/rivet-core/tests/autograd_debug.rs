@@ -29,13 +29,13 @@ fn retain_once_per_backward_and_hook_order() -> Result<()> {
         Ok(None)
     })?;
     let roots = [t.square()?, t.clone()];
-    backward_many(&roots, &[])?;
+    rivet_core::autograd::backward_many_retain(&roots, &[])?;
     assert_eq!(&*log.lock().unwrap(), &[9., 27.]);
     let old = t.grad()?.unwrap();
     assert_eq!(old.to_scalar::<f64>()?, 27.);
     assert_eq!(x.grad()?.unwrap().to_scalar::<f64>()?, 108.);
     assert!(first.remove()? && !first.remove()? && second.remove()?);
-    backward_many(&roots, &[])?;
+    rivet_core::autograd::backward_many_retain(&roots, &[])?;
     assert_eq!(old.to_scalar::<f64>()?, 27.);
     assert_eq!(t.grad()?.unwrap().to_scalar::<f64>()?, 36.);
     t.zero_grad()?;
@@ -80,7 +80,7 @@ fn repeated_concurrent_retain_and_recovery_from_callback_panic() -> Result<()> {
     let _observe = y.register_hook(|g| Ok(Some(g.mul_scalar(2f64)?)))?;
     std::thread::scope(|s| {
         for _ in 0..10 {
-            s.spawn(|| y.backward().unwrap());
+            s.spawn(|| rivet_core::autograd::backward_retain(&y, None).unwrap());
         }
     });
     assert_eq!(x.grad()?.unwrap().to_scalar::<f64>()?, 80.);

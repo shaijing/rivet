@@ -49,10 +49,10 @@ def test_concurrent_leaf_updates_cannot_modify_previous_snapshots():
     x = Tensor.ones((16, 16), dtype="float64").require_grad()
     y = x.square()
     g = x.ones_like()
-    y.backward(g)
+    y.backward(g, retain_graph=True)
     snapshot = x.grad
     with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(y.backward, [g] * 24))
+        list(pool.map(lambda seed: y.backward(seed, retain_graph=True), [g] * 24))
     np.testing.assert_array_equal(snapshot.numpy(), np.full(x.shape, 2.0))
     np.testing.assert_array_equal(x.grad.numpy(), np.full(x.shape, 50.0))
     np.testing.assert_array_equal(g.numpy(), np.ones(x.shape))

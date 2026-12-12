@@ -104,6 +104,7 @@ type Hook = Arc<dyn Fn(&Tensor) -> Result<Option<Tensor>> + Send + Sync>;
 
 #[derive(Default)]
 pub(crate) struct Extras {
+    pub(super) backward: std::sync::atomic::AtomicUsize,
     trace: Option<Arc<Trace>>,
     hooks: Mutex<Vec<(u64, Hook)>>,
     retained: OnceLock<Mutex<Option<Tensor>>>,
@@ -204,7 +205,7 @@ impl Tensor {
 }
 
 impl Node {
-    fn extras(&self) -> &Extras {
+    pub(super) fn extras(&self) -> &Extras {
         self.extras.get_or_init(Default::default)
     }
 

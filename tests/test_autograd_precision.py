@@ -24,7 +24,7 @@ def test_promote_half_views_and_preserve_gradient_snapshots(dtype):
     values = q.astype("float32").numpy()
     np.testing.assert_array_equal(p.detach().numpy(), values)
     loss = p.square().sum()
-    loss.backward()
+    loss.backward(retain_graph=True)
     first = p.grad
     loss.backward()
     assert p.grad.dtype == "float32" and p.grad.storage_bytes == 24
