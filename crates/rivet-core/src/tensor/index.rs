@@ -5,11 +5,13 @@ use crate::{Error, Result, Shape};
 impl Tensor {
     /// Returns an overlapping sliding-window view along `dim`.
     pub fn unfold(&self, dim: usize, size: usize, step: usize) -> Result<Self> {
+        check_untracked!("unfold", self);
         self.with_shared_storage(self.layout().unfold(dim, size, step)?)
     }
 
     /// Reverses values along the selected dimensions into a fresh contiguous tensor.
     pub fn flip(&self, dims: &[usize]) -> Result<Self> {
+        check_untracked!("flip", self);
         let storage = self.storage();
         let storage = Storage::flip(storage, self.layout(), dims)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
@@ -30,6 +32,7 @@ impl Tensor {
     }
 
     pub fn index_select(&self, indexes: &Self, dim: usize) -> Result<Self> {
+        check_untracked!("index_select", self, indexes);
         self.validate_index_select(indexes, dim)?;
         let storage = self.storage();
         let indexes_storage = indexes.storage();
@@ -46,6 +49,7 @@ impl Tensor {
     }
 
     pub fn gather(&self, indexes: &Self, dim: usize) -> Result<Self> {
+        check_untracked!("gather", self, indexes);
         self.dim(dim)?;
         if self.rank() != indexes.rank() {
             return Err(Error::ShapeMismatchBinary {
@@ -77,6 +81,7 @@ impl Tensor {
     }
 
     pub fn embedding(&self, indexes: &Self) -> Result<Self> {
+        check_untracked!("embedding", self, indexes);
         if self.rank() != 2 || indexes.rank() != 1 {
             return Err(Error::ShapeMismatchBinary {
                 lhs: self.dims().to_vec(),
@@ -129,10 +134,12 @@ impl Tensor {
     }
 
     pub fn scatter(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
+        check_untracked!("scatter", self, indexes, source);
         self.scatter_impl(indexes, source, dim, false)
     }
 
     pub fn scatter_add(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
+        check_untracked!("scatter_add", self, indexes, source);
         self.scatter_impl(indexes, source, dim, true)
     }
 
@@ -170,6 +177,7 @@ impl Tensor {
     }
 
     pub fn index_add(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
+        check_untracked!("index_add", self, indexes, source);
         self.validate_index_add(indexes, source, dim)?;
         let storage = self.storage();
         let indexes_storage = indexes.storage();
@@ -187,6 +195,7 @@ impl Tensor {
     }
 
     pub fn slice_scatter(&self, source: &Self, dim: usize, start: usize) -> Result<Self> {
+        check_untracked!("slice_scatter", self, source);
         self.dim(dim)?;
         if self.dtype() != source.dtype() {
             return Err(Error::DTypeMismatch {
@@ -230,6 +239,7 @@ impl Tensor {
     }
 
     pub fn slice_scatter0(&self, source: &Self, start: usize) -> Result<Self> {
+        check_untracked!("slice_scatter0", self, source);
         self.slice_scatter(source, 0, start)
     }
 }

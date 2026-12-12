@@ -161,6 +161,7 @@ impl Tensor {
 
     /// Broadcast rank-one inputs as shared coordinate views.
     pub fn meshgrid(inputs: &[&Self], indexing: GridIndexing) -> Result<Vec<Self>> {
+        check_untracked!("meshgrid", inputs);
         let first = inputs.first().ok_or(Error::EmptyTensorList)?;
         let mut dims = Vec::with_capacity(inputs.len());
         for x in inputs {
@@ -197,6 +198,7 @@ impl Tensor {
 
     /// Stack meshgrid components along a new final axis in input order.
     pub fn cartesian_grid(inputs: &[&Self], indexing: GridIndexing) -> Result<Self> {
+        check_untracked!("cartesian_grid", inputs);
         let views = Self::meshgrid(inputs, indexing)?;
         Self::stack(&views.iter().collect::<Vec<_>>(), inputs.len())
     }

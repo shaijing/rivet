@@ -1,0 +1,74 @@
+# Tensor 前向历史与记录模式
+
+Rust 启用 `rivet-core` 的 `autograd` feature 后可以记录前向历史。Python 扩展默认启用。当前支持 CPU F32 和 F64，尚未执行反向求导。`Tensor.grad()`（Python 的 `.grad`）在没有累积值时返回 `None`。设计中的 `backward()`、`grad(f)`、`value_and_grad(f)` 和 `vjp(f, x)` 将在后续阶段实现。
+
+## 创建叶子与读取结果
+
+```python
+from rivet import Tensor
+from rivet.autograd import enable_grad, is_grad_enabled, no_grad
+
+source = Tensor([2., -3.], dtype="float32")
+x = source.require_grad()
+assert x.is_leaf and x.requires_grad and x.same_storage(source)
+assert not source.requires_grad
+loss = x.square().sum()
+assert loss.requires_grad and not loss.is_leaf
+assert loss.detach().item() == 13.
+assert x.grad is None
+x.zero_grad()
+
+with no_grad():
+    assert not x.square().requires_grad
+    with enable_grad():
+        assert (x * x).requires_grad
+    assert not is_grad_enabled()
+assert is_grad_enabled() and x.requires_grad
+```
+
+```rust
+use rivet_core::{Device, Result, Tensor, autograd::{enable_grad, no_grad}};
+
+fn main() -> Result<()> {
+    let source = Tensor::from_slice(&[2f32, -3.], 2, &Device::Cpu)?;
+    let x = source.require_grad()?;
+    assert!(x.same_storage(&source) && x.is_leaf());
+    assert_ne!(x.id(), source.id());
+    let loss = x.square()?.sum_all()?;
+    assert!(loss.requires_grad() && !loss.is_leaf());
+    assert_eq!(loss.detach().to_scalar::<f32>()?, 13.);
+    no_grad(|| -> Result<()> {
+        assert!(!x.square()?.requires_grad());
+        assert!(enable_grad(|| x.mul(&x))?.requires_grad());
+        Ok(())
+    })?;
+    x.zero_grad()?;
+    assert!(x.grad()?.is_none());
+    Ok(())
+}
+```
+
+- `require_grad()` 返回新句柄。克隆叶子或再次对叶子调用该方法保留节点和梯度槽。对同一个普通值分别调用两次会得到两个独立的叶子。对算子结果重新起图需要 `result.detach().require_grad()`。
+- `detach()` 共享存储和布局，创建不带历史的新身份。可以先在普通输入上创建切片，再对切片调用 `require_grad()`。此时梯度身份属于该切片。
+- `no_grad` 使作用域内的运算返回无历史值，保留输入身份。已有叶子的显式克隆仍是同一个叶子。直接返回已有句柄的算子快捷路径会剥离历史。模式按线程独立，异常与提前返回恢复外层状态。
+- 在 Rust 工作线程执行 Tensor 运算时，先在调用线程捕获 `let enabled = is_grad_enabled();`，再在工作线程创建 `let _guard = GradModeGuard::new(enabled);`。嵌套 guard 按相反顺序释放。Python 在工作线程内重新创建对应上下文。线程局部状态不会随异步任务切换，避免跨越挂起点。
+
+## 算子与边界
+
+| 入口 | 当前行为 |
+| --- | --- |
+| 同形 Tensor 加法、乘法 | 任一输入带历史时记录一次。两个输入位置都保留，常量没有父节点。 |
+| `square` | 委托同一输入相乘，保留两条位置边并共享一份快照。 |
+| Rust `sum_all()`、Python `sum()` | 记录全量求和与原输入形状。按轴或保留维度的求和仍待接入。 |
+| 比较、离散输出、只依赖形状的构造 | 输出不传播历史，例如 `x > 0`、`x.ones_like()`。 |
+| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。包括标量加乘、需要扩展形状的广播、矩阵乘法和视图变换。可显式使用 `no_grad`。 |
+| 标量与数组提取、NumPy、DLPack、文件写入 | 即使位于 `no_grad` 中，也需先 `detach()`。NPZ 与 SafeTensors 在写入之前检查整个输入集合。 |
+| 独占转换 | 带历史时保留原句柄并拒绝转换。detach 后仍需结束所有共享别名和快照的生命周期。 |
+
+Rust `Device::supports_backward(op, dtype)`、`Tensor::supports_backward(op, dtype)` 和 Python `x.supports_backward("mul")` 查询可执行的反向规则。此阶段对已注册操作均返回 false。已有 `supports` 查询前向计算。完整的计划分类见[入口清单](autograd-inventory.md)。
+
+## 生命周期
+
+[节点](../crates/rivet-core/src/autograd/graph.rs) 只指向父节点。加法只需位置边，全量求和额外保存输入形状。乘法按需求保存另一侧的存储与布局。共享底层存储的不同视图仍按独立布局解释。不能保证所有权的存储会被拒绝用于叶子或快照。当前 Rivet CPU 存储由 Rivet 持有。
+
+最后一个结果被释放时迭代拆除不再共享的边，其他分支持有的快照仍然有效。叶子不会因保留梯度槽而反向持有运算结果。长期保存日志值时可用 `loss.detach().item()` 释放对前向图的依赖。

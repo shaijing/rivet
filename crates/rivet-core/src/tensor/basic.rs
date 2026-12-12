@@ -6,19 +6,22 @@ impl Tensor {
     /// Subtract each value from a scalar, with the same wrapping and
     /// broadcast semantics as tensor subtraction.
     pub fn rsub_scalar<T: WithDType>(&self, lhs: T) -> Result<Self> {
+        check_untracked!("rsub_scalar", self);
         Self::full(lhs, (), self.device())?.broadcast_sub(self)
     }
 
     /// Divide a scalar by each tensor element. Integer division rounds
     /// toward zero and rejects a zero denominator.
     pub fn rdiv_scalar<T: WithDType>(&self, lhs: T) -> Result<Self> {
+        check_untracked!("rdiv_scalar", self);
         Self::full(lhs, (), self.device())?.broadcast_div(self)
     }
 
     /// Remove every singleton dimension, retaining the original allocation.
     pub fn squeeze_all(&self) -> Result<Self> {
+        check_untracked!("squeeze_all", self);
         if !self.dims().contains(&1) {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let (dims, strides): (Vec<_>, Vec<_>) = self
             .dims()
@@ -36,6 +39,8 @@ impl Tensor {
     /// Truth of a rank-zero numeric tensor. Higher ranks require an explicit
     /// reduction, even when they happen to contain exactly one element.
     pub fn to_bool(&self) -> Result<bool> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("to_bool")?;
         if self.rank() != 0 {
             return Err(Error::InvalidRank {
                 expected: 0,
@@ -58,10 +63,11 @@ impl Tensor {
     /// Nonnegative integer powers by squaring. Multiplication uses the
     /// tensor dtype, including its integer wrapping and half rounding.
     pub fn powi_scalar(&self, exponent: u32) -> Result<Self> {
+        check_untracked!("powi_scalar", self);
         if exponent == 0 {
             return self.ones_like();
         }
-        let mut result = self.clone();
+        let mut result = self.untracked_alias();
         // The leading bit already contributes the initial factor.
         for bit in (0..exponent.ilog2()).rev() {
             result = result.square()?;

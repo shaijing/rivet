@@ -22,10 +22,7 @@ mod volume;
 
 #[pymodule]
 fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add(
-        "AutogradError",
-        m.py().get_type::<autograd::AutogradError>(),
-    )?;
+    autograd::register(m)?;
     text::register(m)?;
     linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;

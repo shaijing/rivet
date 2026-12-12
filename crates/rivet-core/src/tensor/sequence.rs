@@ -18,6 +18,7 @@ impl Tensor {
         fill: T,
         side: PaddingSide,
     ) -> Result<(Self, Self)> {
+        check_untracked!("pad_sequence", tensors);
         let first = tensors.first().ok_or(Error::EmptyTensorList)?;
         first.dim(0)?;
         let mut shape = first.dims().to_vec();
@@ -55,7 +56,7 @@ impl Tensor {
                 dtype: self.dtype(),
             });
         }
-        self.with_cpu_storage(|values, layout| {
+        self.with_cpu_storage_inner(|values, layout| {
             let length = |offset| {
                 usize::try_from(coordinate(values, offset)?).map_err(|_| Error::InvalidArgument {
                     op: "lengths_to_mask",
@@ -100,12 +101,14 @@ impl Tensor {
 
     /// Sum selected values after broadcasting. None reduces every axis.
     pub fn masked_sum(&self, mask: &Self, dims: Option<&[isize]>, keepdim: bool) -> Result<Self> {
+        check_untracked!("masked_sum", self, mask);
         self.masked_reduce(mask, dims, keepdim, false)
     }
 
     /// Mean of selected values. Fully masked groups yield zero. Integers
     /// accumulate in I128 and divide once, truncating toward zero.
     pub fn masked_mean(&self, mask: &Self, dims: Option<&[isize]>, keepdim: bool) -> Result<Self> {
+        check_untracked!("masked_mean", self, mask);
         self.masked_reduce(mask, dims, keepdim, true)
     }
 
@@ -152,8 +155,8 @@ impl Tensor {
         let width = input.elem_count() / count;
         let a = input.layout().permute(&order)?;
         let b = mask.layout().permute(&order)?;
-        input.with_cpu_storage(|data, _| {
-            mask.with_cpu_storage(|flags, _| {
+        input.with_cpu_storage_inner(|data, _| {
+            mask.with_cpu_storage_inner(|flags, _| {
                 let mask = u8::cpu_storage_ref_as_slice(flags)?;
                 numeric_type!(self.dtype(), |T| {
                     let data = T::cpu_storage_ref_as_slice(data)?;

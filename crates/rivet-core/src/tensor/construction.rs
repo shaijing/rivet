@@ -116,6 +116,8 @@ impl Tensor {
     ) -> Self {
         Self(Arc::new(Tensor_ {
             id: super::TensorId::new(),
+            #[cfg(feature = "autograd")]
+            history: None,
             storage,
             layout,
             dtype,
@@ -155,12 +157,25 @@ impl Tensor {
             .checked_elem_count()?
             .checked_mul(self.dtype().size_in_bytes())
             .ok_or(Error::StorageOutOfBounds)?;
-        Ok(Self::from_validated_parts(
+        Ok(self.share_layout(layout))
+    }
+
+    /// The caller must prove that both the storage bounds and the logical
+    /// byte count remain valid. A checked narrow or transpose cannot increase
+    /// either. Expanding views go through with_shared_storage instead.
+    #[inline]
+    pub(super) fn share_layout(&self, layout: Layout) -> Self {
+        debug_assert!(
+            layout
+                .checked_elem_count()
+                .is_ok_and(|n| n.checked_mul(self.dtype().size_in_bytes()).is_some())
+        );
+        Self::from_validated_parts(
             Arc::clone(&self.0.storage),
             layout,
             self.0.dtype,
             self.0.device.clone(),
-        ))
+        )
     }
 
     /// Wraps storage produced by an exact-size backend output.

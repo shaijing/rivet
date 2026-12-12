@@ -70,65 +70,90 @@ impl Tensor {
     }
 
     pub fn add(&self, rhs: &Self) -> Result<Self> {
-        self.binary(rhs, BinaryOp::Add)
+        let output = self.binary(rhs, BinaryOp::Add)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_add(self, rhs)?;
+        Ok(output)
     }
 
     pub fn sub(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("sub", self, rhs);
         self.binary(rhs, BinaryOp::Sub)
     }
 
     pub fn mul(&self, rhs: &Self) -> Result<Self> {
-        self.binary(rhs, BinaryOp::Mul)
+        let output = self.binary(rhs, BinaryOp::Mul)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_mul(self, rhs)?;
+        Ok(output)
     }
 
     pub fn div(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("div", self, rhs);
         self.binary(rhs, BinaryOp::Div)
     }
 
     pub fn broadcast_add(&self, rhs: &Self) -> Result<Self> {
+        if self.shape() == rhs.shape() {
+            return self.add(rhs);
+        }
+        check_untracked!("broadcast_add", self, rhs);
         self.broadcast_binary(rhs, BinaryOp::Add)
     }
 
     pub fn broadcast_sub(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("broadcast_sub", self, rhs);
         self.broadcast_binary(rhs, BinaryOp::Sub)
     }
 
     pub fn broadcast_mul(&self, rhs: &Self) -> Result<Self> {
+        if self.shape() == rhs.shape() {
+            return self.mul(rhs);
+        }
+        check_untracked!("broadcast_mul", self, rhs);
         self.broadcast_binary(rhs, BinaryOp::Mul)
     }
 
     pub fn broadcast_div(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("broadcast_div", self, rhs);
         self.broadcast_binary(rhs, BinaryOp::Div)
     }
 
     pub fn add_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
+        check_untracked!("add_scalar", self);
         self.binary_scalar(rhs, BinaryOp::Add)
     }
 
     pub fn sub_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
+        check_untracked!("sub_scalar", self);
         self.binary_scalar(rhs, BinaryOp::Sub)
     }
 
     pub fn mul_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
+        check_untracked!("mul_scalar", self);
         self.binary_scalar(rhs, BinaryOp::Mul)
     }
 
     pub fn div_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
+        check_untracked!("div_scalar", self);
         self.binary_scalar(rhs, BinaryOp::Div)
     }
 
     pub fn neg(&self) -> Result<Self> {
+        check_untracked!("neg", self);
         self.unary(UnaryOp::Neg)
     }
 
     pub fn abs(&self) -> Result<Self> {
+        check_untracked!("abs", self);
         self.unary(UnaryOp::Abs)
     }
 
     /// Applies `value * mul + add` element-wise in the tensor's dtype.
     pub fn affine(&self, mul: f64, add: f64) -> Result<Self> {
+        check_untracked!("affine", self);
         if self.elem_count() == 0 {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let storage = self.storage();
         let storage = Storage::affine(storage, self.layout(), mul, add)?;
@@ -137,8 +162,9 @@ impl Tensor {
 
     /// Applies the Exponential Linear Unit function element-wise.
     pub fn elu(&self, alpha: f64) -> Result<Self> {
+        check_untracked!("elu", self);
         if self.elem_count() == 0 {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let storage = self.storage();
         let storage = Storage::elu(storage, self.layout(), alpha)?;
@@ -147,8 +173,9 @@ impl Tensor {
 
     /// Raises every element to a scalar floating-point exponent.
     pub fn powf(&self, exponent: f64) -> Result<Self> {
+        check_untracked!("powf", self);
         if self.elem_count() == 0 {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let storage = self.storage();
         let storage = Storage::powf(storage, self.layout(), exponent)?;
@@ -157,6 +184,7 @@ impl Tensor {
 
     /// Raises each element of `self` to the matching element of `rhs`.
     pub fn pow(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("pow", self, rhs);
         if self.shape() != rhs.shape() {
             return Err(Error::ShapeMismatchBinary {
                 lhs: self.dims().to_vec(),
@@ -180,6 +208,7 @@ impl Tensor {
 
     /// Broadcasting version of [`Tensor::pow`].
     pub fn broadcast_pow(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("broadcast_pow", self, rhs);
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -197,6 +226,7 @@ impl Tensor {
 
     /// Computes the dot product of two same-shaped floating-point vectors.
     pub fn dot(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("dot", self, rhs);
         if self.rank() != 1 || rhs.rank() != 1 || self.shape() != rhs.shape() {
             return Err(Error::ShapeMismatchBinary {
                 lhs: self.dims().to_vec(),
@@ -220,6 +250,7 @@ impl Tensor {
 
     /// Computes the Frobenius/L2 norm of all elements.
     pub fn norm(&self) -> Result<Self> {
+        check_untracked!("norm", self);
         let storage = self.storage();
         let storage = Storage::norm(storage, self.layout())?;
         Self::from_exact_owned_storage(storage, Shape::from(()))
@@ -231,6 +262,7 @@ impl Tensor {
     /// native kernels for supported layouts. The output is always a fresh
     /// row-major contiguous tensor.
     pub fn matmul(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("matmul", self, rhs);
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -265,6 +297,7 @@ impl Tensor {
 
     /// Performs strict matrix-vector multiplication: `[m, n] * [n] = [m]`.
     pub fn mv(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("mv", self, rhs);
         if self.rank() != 2 || rhs.rank() != 1 || self.dims()[1] != rhs.dims()[0] {
             return Err(Error::MatmulShapeMismatch {
                 lhs: self.dims().to_vec(),
@@ -278,6 +311,7 @@ impl Tensor {
     /// dimensions. Matrix dimensions remain strict: `[... , m, k]` times
     /// `[... , k, n]` produces `[broadcast(...), m, n]`.
     pub fn broadcast_matmul(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("broadcast_matmul", self, rhs);
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -366,18 +400,32 @@ impl Tensor {
     }
 
     pub fn sum_keepdim(&self, dim: usize) -> Result<Self> {
+        check_untracked!("sum_keepdim", self);
         self.reduce_dim(dim, true, ReduceOp::Sum)
     }
 
     pub fn sum(&self, dim: usize) -> Result<Self> {
+        check_untracked!("sum", self);
         self.reduce_dim(dim, false, ReduceOp::Sum)
     }
 
     pub fn sum_all(&self) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if self.requires_grad() {
+            // Match Python's sum over all axes, including the identity on a
+            // scalar (preserve -0.0) and the single-axis vector fast path.
+            let output = match self.rank() {
+                0 => self.untracked_alias(),
+                1 => self.reduce_dim(0, false, ReduceOp::Sum)?,
+                _ => self.reduce_all(ReduceOp::Sum)?,
+            };
+            return output.record_sum_all(self);
+        }
         self.reduce_all(ReduceOp::Sum)
     }
 
     pub fn mean_keepdim(&self, dim: usize) -> Result<Self> {
+        check_untracked!("mean_keepdim", self);
         self.dim(dim)?;
         if self.dtype() == DType::I64 {
             return self.mean_dims(&[dim as isize], true);
@@ -390,6 +438,7 @@ impl Tensor {
     }
 
     pub fn mean(&self, dim: usize) -> Result<Self> {
+        check_untracked!("mean", self);
         self.dim(dim)?;
         if self.dtype() == DType::I64 {
             return self.mean_dims(&[dim as isize], false);
@@ -402,6 +451,7 @@ impl Tensor {
     }
 
     pub fn mean_all(&self) -> Result<Self> {
+        check_untracked!("mean_all", self);
         if self.dtype() == DType::I64 {
             return self.mean_dims(&(0..self.rank() as isize).collect::<Vec<_>>(), false);
         }
@@ -412,8 +462,9 @@ impl Tensor {
 
     /// Computes cumulative sums along one dimension.
     pub fn cumsum(&self, dim: usize) -> Result<Self> {
+        check_untracked!("cumsum", self);
         if self.rank() == 0 {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         self.dim(dim)?;
         let storage = self.storage();
@@ -433,8 +484,9 @@ impl Tensor {
     /// Computes a numerically stable log-sum-exp over the listed dimensions.
     /// Dimensions are reduced in descending order and the result removes them.
     pub fn log_sum_exp(&self, dims: &[usize]) -> Result<Self> {
+        check_untracked!("log_sum_exp", self);
         if dims.is_empty() {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let mut dims = dims.to_vec();
         dims.sort_unstable();
@@ -442,7 +494,7 @@ impl Tensor {
         for &dim in &dims {
             self.dim(dim)?;
         }
-        let mut result = self.clone();
+        let mut result = self.untracked_alias();
         for dim in dims.into_iter().rev() {
             result = result.log_sum_exp_dim(dim)?;
         }
@@ -450,26 +502,32 @@ impl Tensor {
     }
 
     pub fn min_keepdim(&self, dim: usize) -> Result<Self> {
+        check_untracked!("min_keepdim", self);
         self.reduce_dim(dim, true, ReduceOp::Min)
     }
 
     pub fn min(&self, dim: usize) -> Result<Self> {
+        check_untracked!("min", self);
         self.reduce_dim(dim, false, ReduceOp::Min)
     }
 
     pub fn min_all(&self) -> Result<Self> {
+        check_untracked!("min_all", self);
         self.reduce_all(ReduceOp::Min)
     }
 
     pub fn max_keepdim(&self, dim: usize) -> Result<Self> {
+        check_untracked!("max_keepdim", self);
         self.reduce_dim(dim, true, ReduceOp::Max)
     }
 
     pub fn max(&self, dim: usize) -> Result<Self> {
+        check_untracked!("max", self);
         self.reduce_dim(dim, false, ReduceOp::Max)
     }
 
     pub fn max_all(&self) -> Result<Self> {
+        check_untracked!("max_all", self);
         self.reduce_all(ReduceOp::Max)
     }
 
@@ -506,6 +564,7 @@ impl Tensor {
     }
 
     pub fn var_keepdim(&self, dim: usize) -> Result<Self> {
+        check_untracked!("var_keepdim", self);
         self.dim(dim)?;
         if self.dtype() == DType::I64 {
             return self.var_dims(&[dim as isize], true, 1);
@@ -518,6 +577,7 @@ impl Tensor {
     }
 
     pub fn var(&self, dim: usize) -> Result<Self> {
+        check_untracked!("var", self);
         self.dim(dim)?;
         if self.dtype() == DType::I64 {
             return self.var_dims(&[dim as isize], false, 1);
@@ -540,8 +600,8 @@ impl Tensor {
             return Err(Error::DeviceMismatch);
         }
         let shape = self.shape().broadcast_shape_binary_op(rhs.shape())?;
-        let lhs = self.broadcast_as(shape.clone())?;
-        let rhs = rhs.broadcast_as(shape.clone())?;
+        let lhs = self.broadcast_for_discrete(shape.clone())?;
+        let rhs = rhs.broadcast_for_discrete(shape.clone())?;
         let lhs_storage = lhs.storage();
         let rhs_storage = rhs.storage();
         let storage = Storage::cmp(lhs_storage, lhs.layout(), rhs_storage, rhs.layout(), op)?;
@@ -617,6 +677,7 @@ impl Tensor {
     }
 
     fn elementwise(&self, op: ElementwiseOp) -> Result<Self> {
+        check_untracked!(op.name(), self);
         let storage = self.storage().elementwise(self.layout(), op)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
@@ -681,42 +742,52 @@ impl Tensor {
     }
 
     pub fn minimum(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("minimum", self, rhs);
         self.binary(rhs, BinaryOp::Minimum)
     }
 
     pub fn broadcast_minimum(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("broadcast_minimum", self, rhs);
         self.broadcast_binary(rhs, BinaryOp::Minimum)
     }
 
     pub fn minimum_scalar<T: WithDType>(&self, value: T) -> Result<Self> {
+        check_untracked!("minimum_scalar", self);
         self.binary_scalar(value, BinaryOp::Minimum)
     }
 
     pub fn clamp_max<T: WithDType>(&self, value: T) -> Result<Self> {
+        check_untracked!("clamp_max", self);
         self.minimum_scalar(value)
     }
 
     pub fn maximum(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("maximum", self, rhs);
         self.binary(rhs, BinaryOp::Maximum)
     }
 
     pub fn broadcast_maximum(&self, rhs: &Self) -> Result<Self> {
+        check_untracked!("broadcast_maximum", self, rhs);
         self.broadcast_binary(rhs, BinaryOp::Maximum)
     }
 
     pub fn maximum_scalar<T: WithDType>(&self, value: T) -> Result<Self> {
+        check_untracked!("maximum_scalar", self);
         self.binary_scalar(value, BinaryOp::Maximum)
     }
 
     pub fn clamp_min<T: WithDType>(&self, value: T) -> Result<Self> {
+        check_untracked!("clamp_min", self);
         self.maximum_scalar(value)
     }
 
     pub fn clamp<T: WithDType>(&self, min: T, max: T) -> Result<Self> {
+        check_untracked!("clamp", self);
         self.clamp_min(min)?.clamp_max(max)
     }
 
     pub fn where_cond(&self, on_true: &Self, on_false: &Self) -> Result<Self> {
+        check_untracked!("where_cond", self, on_true, on_false);
         if self.dtype() != DType::U8 {
             return Err(Error::UnexpectedDType {
                 expected: DType::U8,
@@ -756,6 +827,7 @@ impl Tensor {
     }
 
     pub fn cat(tensors: &[&Self], dim: usize) -> Result<Self> {
+        check_untracked!("cat", tensors);
         let first = tensors.first().ok_or(Error::EmptyTensorList)?;
         let rank = first.rank();
         if dim >= rank {
@@ -810,6 +882,7 @@ impl Tensor {
     }
 
     pub fn stack(tensors: &[&Self], dim: usize) -> Result<Self> {
+        check_untracked!("stack", tensors);
         let first = tensors.first().ok_or(Error::EmptyTensorList)?;
         if dim > first.rank() {
             return Err(Error::InvalidConcatDim {

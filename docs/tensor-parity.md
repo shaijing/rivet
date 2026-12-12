@@ -4,6 +4,7 @@ The Python methods on `rivet.Tensor` call the corresponding `rivet_core::Tensor`
 
 ## Tensor guides
 
+- [Forward history and recording modes (中文)](autograd-recording.md)
 - [Construction, arithmetic and indexed updates](tensor-basic.md)
 - [Signed axes, extrema and elementary functions](tensor-elementwise.md)
 - [Numeric checks, mask selection and label encoding](tensor-masks.md)

@@ -1,0 +1,91 @@
+//! Immutable reverse edges. Only a persistent leaf has a writable gradient slot.
+use crate::{Layout, Shape, Storage, Tensor, TensorId};
+use std::fmt;
+use std::sync::{Arc, Mutex};
+
+pub(crate) struct Node {
+    pub(crate) id: TensorId,
+    pub(crate) kind: NodeKind,
+}
+
+pub(crate) enum NodeKind {
+    Leaf {
+        // Function transforms can use a temporary leaf with no persistent slot.
+        slot: Option<Mutex<Option<Tensor>>>,
+    },
+    Op {
+        // Preserve input positions including constant operands and repeated parents.
+        inputs: Box<[Option<Arc<Node>>]>,
+        rule: VjpRule,
+    },
+}
+
+pub(crate) enum VjpRule {
+    Add,
+    Mul {
+        lhs: Option<Arc<SavedTensor>>,
+        rhs: Option<Arc<SavedTensor>>,
+    },
+    SumAll {
+        input: Shape,
+    },
+}
+
+/// A value saved for backward cannot hold its own history, even when the value
+/// is an operation's output. Keep the layout to interpret non-contiguous views.
+pub(crate) struct SavedTensor {
+    pub(crate) storage: Arc<Storage>,
+    pub(crate) layout: Layout,
+}
+
+impl fmt::Debug for SavedTensor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SavedTensor")
+            .field("dtype", &self.storage.dtype())
+            .field("shape", &self.layout.shape())
+            .finish()
+    }
+}
+
+impl fmt::Debug for Node {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut summary = f.debug_struct("Node");
+        summary.field("id", &self.id);
+        match &self.kind {
+            NodeKind::Leaf { .. } => summary.field("op", &"leaf"),
+            NodeKind::Op { rule, .. } => match rule {
+                VjpRule::Add => summary.field("op", &"add"),
+                VjpRule::Mul { lhs, rhs } => summary
+                    .field("op", &"mul")
+                    .field("lhs", lhs)
+                    .field("rhs", rhs),
+                VjpRule::SumAll { input } => summary.field("op", &"sum_all").field("input", input),
+            },
+        };
+        summary.finish()
+    }
+}
+
+impl Node {
+    fn take_parents(&mut self, pending: &mut Vec<Arc<Node>>) {
+        if let NodeKind::Op { inputs, .. } = &mut self.kind {
+            for edge in inputs.iter_mut().filter_map(Option::take) {
+                pending.push(edge);
+            }
+        }
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        // Never recurse through strong edges. Arc::into_inner consumes one
+        // edge and gives the last owner the node, including concurrent drops.
+        let mut pending = Vec::new();
+        self.take_parents(&mut pending);
+        while let Some(edge) = pending.pop() {
+            if let Some(mut node) = Arc::into_inner(edge) {
+                node.take_parents(&mut pending);
+            }
+        }
+    }
+}

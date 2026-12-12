@@ -144,6 +144,7 @@ impl Layout {
         )
     }
 
+    #[inline]
     pub fn narrow(&self, dim: usize, start: usize, len: usize) -> Result<Self> {
         let dim_size = *self.dims().get(dim).ok_or(Error::InvalidDim {
             dim,
@@ -170,6 +171,7 @@ impl Layout {
         Self::new(Shape::from(dims), self.stride.clone(), offset)
     }
 
+    #[inline]
     pub fn transpose(&self, dim1: usize, dim2: usize) -> Result<Self> {
         if dim1 >= self.shape.rank() {
             return Err(Error::InvalidDim {

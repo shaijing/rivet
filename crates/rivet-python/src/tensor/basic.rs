@@ -136,6 +136,7 @@ impl PyTensor {
 
     /// Return a Python number from a rank-zero tensor.
     fn item(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.inner.check_detached("item").map_err(to_py_err)?;
         macro_rules! scalar {
             ($ty:ty) => {
                 self.inner.to_scalar::<$ty>().map_err(basic_error)?
@@ -339,6 +340,7 @@ impl PyTensor {
     const __hash__: Option<Py<PyAny>> = None;
 
     fn __bool__(&self) -> PyResult<bool> {
+        self.inner.check_detached("__bool__").map_err(to_py_err)?;
         self.inner.to_bool().map_err(|_| {
             PyValueError::new_err("tensor truth requires a rank-zero scalar; use any() or all()")
         })

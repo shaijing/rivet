@@ -27,7 +27,7 @@ impl<T: Number + PartialOrd> PartialEq for Key<T> {
 impl<T: Number + PartialOrd> Eq for Key<T> {}
 
 fn unique<T: Number + PartialOrd>(input: &Tensor) -> Result<(Tensor, Tensor)> {
-    input.with_cpu_storage(|storage, layout| {
+    input.with_cpu_storage_inner(|storage, layout| {
         let data = T::cpu_storage_ref_as_slice(storage)?;
         let mut counts = BTreeMap::<Key<T>, i64>::new();
         let (split, len, step) = layout.strided_suffix(0);
@@ -58,6 +58,7 @@ impl Tensor {
     /// Sorted distinct values and I64 frequencies over all logical elements.
     /// All NaNs are grouped in the final bin. Both signs of zero compare equal.
     pub fn unique_with_counts(&self) -> Result<(Self, Self)> {
+        check_untracked!("unique_with_counts", self);
         numeric_type!(self.dtype(), |T| unique::<T>(self))
     }
 
@@ -69,6 +70,7 @@ impl Tensor {
         weights: Option<&Self>,
         max_bins: usize,
     ) -> Result<Self> {
+        check_untracked!("bincount", self, weights);
         if self.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -81,7 +83,7 @@ impl Tensor {
                 dtype: self.dtype(),
             });
         }
-        self.with_cpu_storage(|data, layout| {
+        self.with_cpu_storage_inner(|data, layout| {
             let label = |i| {
                 usize::try_from(coordinate(data, i)?)
                     .map_err(|_| invalid("bincount", "labels must be nonnegative and fit usize"))
@@ -117,6 +119,7 @@ impl Tensor {
         range: Option<(f64, f64)>,
         weights: Option<&Self>,
     ) -> Result<(Self, Self)> {
+        check_untracked!("histogram", self, weights);
         if bins == 0 {
             return Err(invalid("histogram", "bins must be positive"));
         }
@@ -124,7 +127,7 @@ impl Tensor {
             .checked_add(1)
             .ok_or(Error::ShapeElementCountOverflow)?;
         let input = self.to_dtype(DType::F64)?;
-        input.with_cpu_storage(|data, layout| {
+        input.with_cpu_storage_inner(|data, layout| {
             let data = f64::cpu_storage_ref_as_slice(data)?;
             let (lo, hi) = range.unwrap_or_else(|| {
                 let mut lo = f64::INFINITY;
@@ -148,7 +151,7 @@ impl Tensor {
                 return Err(invalid("histogram", "expected a finite increasing range"));
             }
             let edges = Self::linspace(lo, hi, edge_count, true, self.device())?;
-            let counts = edges.with_cpu_storage(|edges, _| {
+            let counts = edges.with_cpu_storage_inner(|edges, _| {
                 let edges = f64::cpu_storage_ref_as_slice(edges)?;
                 if edges.windows(2).any(|w| w[0] >= w[1]) {
                     return Err(invalid(
@@ -199,7 +202,7 @@ impl Tensor {
             let dst = f64::cpu_storage_as_mut_slice(storage)?;
             weights
                 .to_dtype(DType::F64)?
-                .with_cpu_storage(|w, layout| {
+                .with_cpu_storage_inner(|w, layout| {
                     let vals = f64::cpu_storage_ref_as_slice(w)?;
                     for (i, j) in self.strided_index().zip(layout.strided_index()) {
                         if let Some(bin) = index(i)? {

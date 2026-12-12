@@ -8,6 +8,7 @@ impl Tensor {
     /// Keep all other axes in order and append a shared diagonal axis.
     /// Positive offsets advance on dim2. Negative offsets advance on dim1.
     pub fn diagonal(&self, offset: isize, dim1: usize, dim2: usize) -> Result<Self> {
+        check_untracked!("diagonal", self);
         let rows = self.dim(dim1)?;
         let cols = self.dim(dim2)?;
         if dim1 == dim2 {
@@ -45,6 +46,7 @@ impl Tensor {
     /// Extract a diagonal view of a matrix or place a vector into a fresh
     /// zero-filled square matrix.
     pub fn diag(&self, offset: isize) -> Result<Self> {
+        check_untracked!("diag", self);
         match self.rank() {
             2 => self.diagonal(offset, 0, 1),
             1 => {
@@ -54,7 +56,7 @@ impl Tensor {
                 let size = side
                     .checked_mul(side)
                     .ok_or(Error::ShapeElementCountOverflow)?;
-                self.with_cpu_storage(|storage, layout| {
+                self.with_cpu_storage_inner(|storage, layout| {
                     numeric_type!(self.dtype(), |T| {
                         let values = T::cpu_storage_ref_as_slice(storage)?;
                         Self::from_exact_writer([side, side], self.device(), |out| {
@@ -83,6 +85,7 @@ impl Tensor {
 
     /// Sum one diagonal per matrix, removing the two selected axes.
     pub fn trace(&self, offset: isize, dim1: usize, dim2: usize) -> Result<Self> {
+        check_untracked!("trace", self);
         let view = self.diagonal(offset, dim1, dim2)?;
         let axis = view.rank() - 1;
         if view.dims()[axis] == 0 {
@@ -93,6 +96,7 @@ impl Tensor {
 
     /// Keep entries on or below the given diagonal of the last two axes.
     pub fn tril(&self, diagonal: isize) -> Result<Self> {
+        check_untracked!("tril", self);
         triangle(
             self.shape().clone(),
             diagonal,
@@ -104,6 +108,7 @@ impl Tensor {
 
     /// Keep entries on or above the given diagonal of the last two axes.
     pub fn triu(&self, diagonal: isize) -> Result<Self> {
+        check_untracked!("triu", self);
         triangle(
             self.shape().clone(),
             diagonal,
@@ -153,7 +158,7 @@ fn triangle(
     let cols = shape.dims()[axis];
     let count = shape.checked_elem_count()?;
     if let Some(x) = input {
-        x.with_cpu_storage(|storage, layout| {
+        x.with_cpu_storage_inner(|storage, layout| {
             numeric_type!(x.dtype(), |T| {
                 let values = ValidatedValues::new(T::cpu_storage_ref_as_slice(storage)?, layout)?;
                 Tensor::from_exact_writer(shape, device, |out| {
@@ -316,6 +321,7 @@ impl Tensor {
     /// Lp norm along one axis. p=0 counts nonzero entries and +inf uses
     /// the largest absolute value. Empty lanes reduce to zero.
     pub fn vector_norm(&self, dim: usize, p: f64, keepdim: bool) -> Result<Self> {
+        check_untracked!("vector_norm", self);
         let width = self.dim(dim)?;
         float_input(self, "vector_norm")?;
         if p.is_nan() || p < 0. {
@@ -335,7 +341,7 @@ impl Tensor {
         }
         let layout = lanes(self, dim)?;
         let step = self.stride()[dim];
-        self.with_cpu_storage(|storage, _| {
+        self.with_cpu_storage_inner(|storage, _| {
             numeric_type!(self.dtype(), |T| {
                 let data = T::cpu_storage_ref_as_slice(storage)?;
                 Self::from_exact_iter(
@@ -353,6 +359,7 @@ impl Tensor {
     /// Divide each vector by max(norm, eps). A zero vector remains zero,
     /// including when eps is zero.
     pub fn normalize(&self, dim: usize, p: f64, eps: f64) -> Result<Self> {
+        check_untracked!("normalize", self);
         let width = self.dim(dim)?;
         float_input(self, "normalize")?;
         if p.is_nan() || p <= 0. {
@@ -367,7 +374,7 @@ impl Tensor {
         let layout = lanes(self, dim)?;
         let step = self.stride()[dim];
         let inner = self.dims()[dim + 1..].iter().product::<usize>();
-        self.with_cpu_storage(|storage, _| {
+        self.with_cpu_storage_inner(|storage, _| {
             numeric_type!(self.dtype(), |T| {
                 let data = T::cpu_storage_ref_as_slice(storage)?;
                 let count = self.elem_count();
@@ -391,6 +398,7 @@ impl Tensor {
     /// Broadcast inputs, normalize each L2 norm separately with eps, and
     /// compute their dot product in F64. The vector axis is removed.
     pub fn cosine_similarity(&self, rhs: &Self, dim: usize, eps: f64) -> Result<Self> {
+        check_untracked!("cosine_similarity", self, rhs);
         float_input(self, "cosine_similarity")?;
         if eps < 0. || !eps.is_finite() {
             return Err(invalid(
@@ -409,8 +417,8 @@ impl Tensor {
         let starts = la
             .block_offsets(a.rank() - 1)
             .zip(lb.block_offsets(b.rank() - 1));
-        a.with_cpu_storage(|left, _| {
-            b.with_cpu_storage(|right, _| {
+        a.with_cpu_storage_inner(|left, _| {
+            b.with_cpu_storage_inner(|right, _| {
                 numeric_type!(a.dtype(), |T| {
                     let x = T::cpu_storage_ref_as_slice(left)?;
                     let y = T::cpu_storage_ref_as_slice(right)?;
@@ -439,6 +447,7 @@ impl Tensor {
 
     /// Cross product of length-three vectors along the broadcast output axis.
     pub fn cross(&self, rhs: &Self, dim: usize) -> Result<Self> {
+        check_untracked!("cross", self, rhs);
         let (a, b) = broadcast_pair(self, rhs)?;
         if a.dim(dim)? != 3 {
             return Err(invalid("cross", "the vector axis must have length three"));
@@ -451,8 +460,8 @@ impl Tensor {
         // Each component reads the other two coordinates of the same lane.
         // Walking logical output order lets us write directly into the result.
         let starts = a.layout().strided_index().zip(b.layout().strided_index());
-        a.with_cpu_storage(|left, _| {
-            b.with_cpu_storage(|right, _| {
+        a.with_cpu_storage_inner(|left, _| {
+            b.with_cpu_storage_inner(|right, _| {
                 numeric_type!(a.dtype(), |T| {
                     let x = T::cpu_storage_ref_as_slice(left)?;
                     let y = T::cpu_storage_ref_as_slice(right)?;
@@ -476,6 +485,7 @@ impl Tensor {
     /// identifies variables and earlier axes identify independent batches.
     /// A rank-one input yields its scalar variance.
     pub fn cov(&self, dim: usize, correction: usize) -> Result<Self> {
+        check_untracked!("cov", self);
         let n = self.dim(dim)?;
         float_input(self, "cov")?;
         if n <= correction {

@@ -56,6 +56,13 @@ impl Device {
         }
     }
 
+    /// Query executable derivative support separately from forward operations.
+    #[cfg(feature = "autograd")]
+    pub fn supports_backward(&self, _op: BackendOp, _dtype: DType) -> bool {
+        // The recording layer precedes the reverse executor.
+        false
+    }
+
     /// Waits for work submitted to this device. CPU is already synchronous.
     pub fn synchronize(&self) -> Result<()> {
         match self {

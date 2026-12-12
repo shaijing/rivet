@@ -3,7 +3,7 @@
 对应 [设计第 3、5 节](tensor-autograd.md) 的接入前检查。Rust 和 Python 共用
 [autograd_contract.json](../crates/rivet-core/tests/fixtures/autograd_contract.json)。
 当前验证 Rivet 前向、解析结果与预期错误分类。Python 安装 PyTorch 后额外验证参考框架的反向结果。
-**Rivet 的计算图与反向执行器尚未接入**。实现后应以同一份数据直接检查两个公开 API。
+Rivet 已支持部分[前向记录](autograd-recording.md)，反向执行器尚未接入。实现后应以同一份数据直接检查两个公开 API。
 
 | 数据组 | 调用及验收 |
 | --- | --- |

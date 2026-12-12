@@ -34,6 +34,7 @@ impl Tensor {
     /// # Ok::<_, rivet_core::Error>(())
     /// ```
     pub fn slice(&self, indices: &[TensorIndex]) -> Result<Self> {
+        check_untracked!("slice", self);
         if let [TensorIndex::Index(index)] = indices
             && let Some(&size) = self.dims().first()
         {

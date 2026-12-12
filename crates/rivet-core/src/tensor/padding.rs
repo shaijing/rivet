@@ -16,6 +16,7 @@ impl Tensor {
     /// Pad trailing dimensions in axis order. Each pair is (before, after).
     /// Reflect widths must be strictly smaller than the padded dimension.
     pub fn pad(&self, padding: &[(usize, usize)], mode: PadMode) -> Result<Self> {
+        check_untracked!("pad", self);
         self.pad_impl(padding, mode, |shape, widths| {
             self.storage().pad(self.layout(), shape, widths, mode)
         })
@@ -23,6 +24,7 @@ impl Tensor {
 
     /// Pad trailing dimensions with a scalar of the same dtype as the input.
     pub fn pad_constant<T: WithDType>(&self, padding: &[(usize, usize)], value: T) -> Result<Self> {
+        check_untracked!("pad_constant", self);
         if T::DTYPE != self.dtype() {
             return Err(Error::UnexpectedDType {
                 expected: self.dtype(),
@@ -49,7 +51,7 @@ impl Tensor {
                 rank: self.rank(),
             })?;
         if padding.iter().all(|&p| p == (0, 0)) {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let mut dims = self.dims().to_vec();
         for (axis, &(left, right)) in padding.iter().enumerate() {
@@ -91,7 +93,7 @@ impl Tensor {
     fn pad_axis(&self, dim: usize, left: usize, right: usize, mode: PadMode) -> Result<Self> {
         self.dim(dim)?;
         if left == 0 && right == 0 {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         if mode == PadMode::Edge && self.elem_count() == 0 {
             return Err(Error::EmptyTensorForOp {
@@ -104,16 +106,19 @@ impl Tensor {
     }
 
     pub fn pad_with_zeros(&self, dim: usize, left: usize, right: usize) -> Result<Self> {
+        check_untracked!("pad_with_zeros", self);
         self.pad_axis(dim, left, right, PadMode::Zero)
     }
 
     pub fn pad_with_same(&self, dim: usize, left: usize, right: usize) -> Result<Self> {
+        check_untracked!("pad_with_same", self);
         self.pad_axis(dim, left, right, PadMode::Edge)
     }
 
     /// Replace nonzero U8 mask positions. Both operands broadcast to the
     /// common shape. Only a scalar fill tensor is needed.
     pub fn mask_fill<T: WithDType>(&self, mask: &Self, value: T) -> Result<Self> {
+        check_untracked!("mask_fill", self, mask);
         if self.dtype() != T::DTYPE {
             return Err(Error::UnexpectedDType {
                 expected: self.dtype(),
@@ -130,6 +135,7 @@ impl Tensor {
         sample_shape: &[usize],
         fill: T,
     ) -> Result<Self> {
+        check_untracked!("stack_padded", tensors);
         Self::stack_padded_impl(tensors, sample_shape, fill, false)
     }
 
@@ -178,7 +184,7 @@ impl Tensor {
                     out.extend_repeated(fill, sample_elements)?;
                     continue;
                 }
-                tensor.with_cpu_storage(|storage, layout| {
+                tensor.with_cpu_storage_inner(|storage, layout| {
                     let values = T::cpu_storage_ref_as_slice(storage)?;
                     // Sequence padding moves the whole sample as one logical
                     // view. Reuse the strided block writer for cropped inputs.

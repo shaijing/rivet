@@ -26,8 +26,21 @@ macro_rules! numeric_type {
     }};
 }
 
+// Elide argument evaluation entirely in feature-off builds.
+macro_rules! check_untracked {
+    ($op:expr, $($input:expr),+ $(,)?) => {{
+        #[cfg(feature = "autograd")]
+        {
+            use crate::tensor::tracking::inputs::CheckInput as _;
+            $(($input).check_input($op)?;)+
+        }
+    }};
+}
+
 mod access;
 mod advanced;
+#[cfg(feature = "autograd")]
+mod autograd;
 mod axis;
 mod basic;
 mod construction;
@@ -52,6 +65,7 @@ mod sequence;
 mod slice;
 mod spatial;
 mod spectral;
+mod tracking;
 mod view;
 
 pub use access::CpuTensorView;
@@ -82,6 +96,8 @@ impl TensorId {
 #[derive(Debug)]
 struct Tensor_ {
     id: TensorId,
+    #[cfg(feature = "autograd")]
+    history: Option<Arc<crate::autograd::graph::Node>>,
     /// Immutable backing allocation shared by view tensors.
     storage: Arc<Storage>,
     layout: Layout,

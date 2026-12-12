@@ -15,6 +15,7 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
+        check_untracked!("symmetric_rank1_update", self, x);
         self.check_linear_peer(x)?;
         dispatch!(
             self,
@@ -41,6 +42,7 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
+        check_untracked!("symmetric_rank2_update", self, x, y);
         self.check_linear_peer(x)?;
         self.check_linear_peer(y)?;
         dispatch!(
@@ -68,6 +70,7 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
+        check_untracked!("gram_update", self, a);
         self.check_linear_peer(a)?;
         dispatch!(
             self,
@@ -96,6 +99,7 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
+        check_untracked!("symmetric_rank2k_update", self, a, b);
         self.check_linear_peer(a)?;
         self.check_linear_peer(b)?;
         dispatch!(
@@ -117,6 +121,7 @@ impl Tensor {
     /// Adds a matrix product per broadcast batch. The addend must exactly
     /// match the resulting batch shape; no addend broadcasting occurs.
     pub fn baddbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        check_untracked!("baddbmm", self, a, b);
         self.check_linear_peer(a)?;
         self.check_linear_peer(b)?;
         let (a, b, shape) = broadcast_inputs(a, b, false)?;
@@ -127,6 +132,7 @@ impl Tensor {
     /// Adds the sum of all products across the broadcast batch dimensions.
     /// Writes every product directly into one matrix allocation.
     pub fn addbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        check_untracked!("addbmm", self, a, b);
         self.check_linear_peer(a)?;
         self.check_linear_peer(b)?;
         let (a, b, shape) = broadcast_inputs(a, b, true)?;
@@ -141,6 +147,7 @@ impl Tensor {
         upper: bool,
         side: MatrixSide,
     ) -> Result<Self> {
+        check_untracked!("symmetric_matmul_with_side", self, rhs);
         self.check_linear_peer(rhs)?;
         let options = TriangularOptions {
             upper,
@@ -160,6 +167,7 @@ impl Tensor {
     }
     /// Left-side triangular multiplication; unused triangle is ignored.
     pub fn triangular_matmul(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
+        check_untracked!("triangular_matmul", self, rhs);
         self.triangular_matmul_with_options(
             rhs,
             TriangularOptions {
@@ -174,6 +182,7 @@ impl Tensor {
         rhs: &Self,
         options: TriangularOptions,
     ) -> Result<Self> {
+        check_untracked!("triangular_matmul_with_options", self, rhs);
         self.check_linear_peer(rhs)?;
         dispatch!(
             self,
@@ -188,6 +197,7 @@ impl Tensor {
     }
     /// Left-side triangular matrix-vector product, using TRMV when possible.
     pub fn triangular_mv(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
+        check_untracked!("triangular_mv", self, rhs);
         if rhs.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -204,6 +214,7 @@ impl Tensor {
         rhs: &Self,
         options: TriangularOptions,
     ) -> Result<Self> {
+        check_untracked!("triangular_solve_with_options", self, rhs);
         self.check_linear_peer(rhs)?;
         if rhs.rank() == 1 && options.side == MatrixSide::Left {
             return self
@@ -224,6 +235,7 @@ impl Tensor {
     /// Makes an independent contiguous copy, optionally transposing and
     /// scaling. A zero coefficient clears the output without reading values.
     pub fn matrix_copy(&self, transpose: bool, alpha: f64) -> Result<Self> {
+        check_untracked!("matrix_copy", self);
         dispatch!(self, "matrix_copy", matrix_copy, self, transpose, alpha)
     }
     /// Returns a flattened logical index. Ties choose the first index;
@@ -361,6 +373,7 @@ impl ExclusiveTensor {
     /// contiguous CPU F32/F64 view. Its shape must exactly match the result.
     /// Zero coefficients ignore operand values, including NaNs.
     pub fn baddbmm(&mut self, a: &Tensor, b: &Tensor, alpha: f64, beta: f64) -> Result<()> {
+        check_untracked!("baddbmm", a, b);
         self.check_peer(a)?;
         self.check_peer(b)?;
         dispatch_exclusive!(
@@ -379,6 +392,7 @@ impl ExclusiveTensor {
     /// Adds the ordered sum of broadcast batch products into this contiguous
     /// matrix. beta scales the destination once, before any products are added.
     pub fn addbmm(&mut self, a: &Tensor, b: &Tensor, alpha: f64, beta: f64) -> Result<()> {
+        check_untracked!("addbmm", a, b);
         self.check_peer(a)?;
         self.check_peer(b)?;
         dispatch_exclusive!(self, "addbmm", update_batch, self, a, b, alpha, beta, true)
@@ -387,6 +401,7 @@ impl ExclusiveTensor {
     /// Overwrites this contiguous matrix with A*A^T, or A^T*A when transpose
     /// is true. Existing destination values are ignored, including NaNs.
     pub fn gram(&mut self, a: &Tensor, transpose: bool) -> Result<()> {
+        check_untracked!("gram", a);
         self.check_peer(a)?;
         dispatch_exclusive!(self, "gram", update_gram, self, a, transpose)
     }
@@ -401,6 +416,7 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
+        check_untracked!("gram_update", a);
         self.check_peer(a)?;
         dispatch_exclusive!(
             self,
@@ -428,6 +444,7 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
+        check_untracked!("symmetric_rank1_update", x);
         self.check_peer(x)?;
         dispatch_exclusive!(
             self,
@@ -456,6 +473,7 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
+        check_untracked!("symmetric_rank2_update", x, y);
         self.check_peer(x)?;
         self.check_peer(y)?;
         dispatch_exclusive!(
@@ -486,6 +504,7 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
+        check_untracked!("symmetric_rank2k_update", a, b);
         self.check_peer(a)?;
         self.check_peer(b)?;
         dispatch_exclusive!(
@@ -507,18 +526,21 @@ impl ExclusiveTensor {
 
     /// Updates an exclusive contiguous matrix without allocating an output.
     pub fn addmm(&mut self, a: &Tensor, b: &Tensor, alpha: f64, beta: f64) -> Result<()> {
+        check_untracked!("addmm", a, b);
         self.check_peer(a)?;
         self.check_peer(b)?;
         dispatch_exclusive!(self, "addmm", update_mm, self, a, b, alpha, beta)
     }
     /// Updates an exclusive contiguous vector without allocating an output.
     pub fn addmv(&mut self, a: &Tensor, x: &Tensor, alpha: f64, beta: f64) -> Result<()> {
+        check_untracked!("addmv", a, x);
         self.check_peer(a)?;
         self.check_peer(x)?;
         dispatch_exclusive!(self, "addmv", update_mv, self, a, x, alpha, beta)
     }
     /// Computes beta*self + alpha*x*y^T in the existing allocation.
     pub fn addr(&mut self, x: &Tensor, y: &Tensor, alpha: f64, beta: f64) -> Result<()> {
+        check_untracked!("addr", x, y);
         self.check_peer(x)?;
         self.check_peer(y)?;
         dispatch_exclusive!(self, "addr", update_outer, self, x, y, alpha, beta)
@@ -526,11 +548,13 @@ impl ExclusiveTensor {
     /// Fused self <- alpha*x + beta*self. Zero coefficients ignore their
     /// operand values, including NaNs. Exact peer shapes are required.
     pub fn axpby(&mut self, alpha: f64, x: &Tensor, beta: f64) -> Result<()> {
+        check_untracked!("axpby", x);
         self.check_shape_peer(x)?;
         dispatch_exclusive!(self, "axpby", update_axpby, self, alpha, x, beta)
     }
     /// Copies a matching tensor's logical values into the existing view.
     pub fn copy_from(&mut self, x: &Tensor) -> Result<()> {
+        check_untracked!("copy_from", x);
         self.check_shape_peer(x)?;
         dispatch_exclusive!(self, "copy_from", update_copy, self, x)
     }

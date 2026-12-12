@@ -178,6 +178,7 @@ impl Tensor {
 
     /// Mean of each pooling window, optionally counting zero padding.
     pub fn avg_pool2d(&self, options: Pool2dOptions, count_include_pad: bool) -> Result<Self> {
+        check_untracked!("avg_pool2d", self);
         self.image_op("avg_pool2d", options.layout, true, |x| {
             cpu::pool(x, options, Some(count_include_pad))
         })
@@ -185,29 +186,34 @@ impl Tensor {
 
     /// Maximum of the in-bounds elements in each pooling window.
     pub fn max_pool2d(&self, options: Pool2dOptions) -> Result<Self> {
+        check_untracked!("max_pool2d", self);
         self.image_op("max_pool2d", options.layout, false, |x| {
             cpu::pool(x, options, None)
         })
     }
 
     pub fn adaptive_avg_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
+        check_untracked!("adaptive_avg_pool2d", self);
         self.image_op("adaptive_avg_pool2d", layout, true, |x| {
             cpu::adaptive(x, size, layout, true)
         })
     }
 
     pub fn adaptive_max_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
+        check_untracked!("adaptive_max_pool2d", self);
         self.image_op("adaptive_max_pool2d", layout, false, |x| {
             cpu::adaptive(x, size, layout, false)
         })
     }
 
     pub fn interpolate1d(&self, size: usize, options: ResizeOptions) -> Result<Self> {
+        check_untracked!("interpolate1d", self);
         let (x, axis) = self.signal_as_image(options.layout)?;
         x.interpolate2d([1, size], options)?.squeeze(axis)
     }
 
     pub fn interpolate2d(&self, size: [usize; 2], options: ResizeOptions) -> Result<Self> {
+        check_untracked!("interpolate2d", self);
         self.image_op(
             "interpolate2d",
             options.layout,
@@ -217,6 +223,7 @@ impl Tensor {
     }
 
     pub fn upsample_nearest1d(&self, size: usize, layout: SpatialLayout) -> Result<Self> {
+        check_untracked!("upsample_nearest1d", self);
         self.interpolate1d(
             size,
             ResizeOptions {
@@ -227,6 +234,7 @@ impl Tensor {
     }
 
     pub fn upsample_nearest2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
+        check_untracked!("upsample_nearest2d", self);
         self.interpolate2d(
             size,
             ResizeOptions {
@@ -242,6 +250,7 @@ impl Tensor {
         align_corners: bool,
         layout: SpatialLayout,
     ) -> Result<Self> {
+        check_untracked!("upsample_bilinear2d", self);
         self.interpolate2d(
             size,
             ResizeOptions {
@@ -256,6 +265,7 @@ impl Tensor {
     /// Sample normalized (x,y) locations. The grid shape is [N,H,W,2] or
     /// [H,W,2] for unbatched images, regardless of the image layout.
     pub fn grid_sample_2d(&self, grid: &Self, options: GridSampleOptions) -> Result<Self> {
+        check_untracked!("grid_sample_2d", self, grid);
         self.spatial_peer(grid)?;
         if grid.rank() != self.rank() {
             return Err(invalid(
@@ -329,6 +339,7 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<1>,
     ) -> Result<Self> {
+        check_untracked!("conv1d", self, weight, bias);
         self.convolve_signal(weight, bias, options, false)
     }
 
@@ -339,6 +350,7 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<2>,
     ) -> Result<Self> {
+        check_untracked!("conv2d", self, weight, bias);
         self.convolve(weight, bias, options, false)
     }
 
@@ -349,6 +361,7 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<1>,
     ) -> Result<Self> {
+        check_untracked!("conv_transpose1d", self, weight, bias);
         self.convolve_signal(weight, bias, options, true)
     }
 
@@ -359,11 +372,13 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<2>,
     ) -> Result<Self> {
+        check_untracked!("conv_transpose2d", self, weight, bias);
         self.convolve(weight, bias, options, true)
     }
 
     /// Sum windows produced by unfold, leaving uncovered elements zero.
     pub fn fold(&self, dim: usize, output_size: usize, step: usize) -> Result<Self> {
+        check_untracked!("fold", self);
         let (size, dims) = self.dims().split_last().ok_or(Error::InvalidRank {
             expected: 2,
             actual: self.rank(),
@@ -394,6 +409,7 @@ impl Tensor {
         kernel_size: [usize; 2],
         options: ConvOptions<2>,
     ) -> Result<Self> {
+        check_untracked!("fold2d", self);
         let x = match self.rank() {
             2 => self.unsqueeze(0)?,
             3 => self.clone(),

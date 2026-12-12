@@ -27,6 +27,9 @@ macro_rules! backend_ops {
 }
 
 backend_ops! {
+    Add => "add",
+    Mul => "mul",
+    SumAll => "sum_all",
     Matmul => "matmul",
     LogSumExp => "log_sum_exp",
     Exp => "exp",

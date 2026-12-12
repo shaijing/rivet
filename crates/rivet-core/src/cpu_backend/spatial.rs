@@ -87,7 +87,7 @@ impl<T: Copy> Image<'_, T> {
 }
 
 fn image<T: WithDType, R>(x: &Tensor, f: impl FnOnce(Image<'_, T>) -> Result<R>) -> Result<R> {
-    x.with_cpu_storage(|storage, layout| {
+    x.with_cpu_storage_inner(|storage, layout| {
         let strides = layout.stride().try_into().map_err(|_| Error::InvalidRank {
             expected: 4,
             actual: x.rank(),

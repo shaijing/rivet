@@ -19,6 +19,8 @@ pub struct CpuTensorView<'a> {
 
 impl Tensor {
     pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("cpu_view")?;
         let layout = self.layout();
         let elements = layout.checked_elem_count()?;
         let byte_offset = if elements == 0 {
@@ -77,6 +79,10 @@ impl Tensor {
     /// so a concurrent clone or a view alias cannot pass a check-then-transfer
     /// race. Read-only or otherwise non-transferable storage is also rejected.
     pub fn try_into_exclusive(self) -> std::result::Result<ExclusiveTensor, Self> {
+        #[cfg(feature = "autograd")]
+        if self.requires_grad() {
+            return Err(self);
+        }
         if !self.0.storage.can_transfer_exclusively() {
             return Err(self);
         }
@@ -86,6 +92,8 @@ impl Tensor {
             Err(inner) => return Err(Self(inner)),
         };
         let Tensor_ {
+            #[cfg(feature = "autograd")]
+            history,
             id,
             storage,
             layout,
@@ -101,6 +109,8 @@ impl Tensor {
                 device,
             }),
             Err(storage) => Err(Self(Arc::new(Tensor_ {
+                #[cfg(feature = "autograd")]
+                history,
                 id,
                 storage,
                 layout,
@@ -226,6 +236,8 @@ impl Tensor {
     /// Extracts values in logical row-major order, independent of the view's
     /// physical storage order.
     pub fn to_vec<T: WithDType>(&self) -> Result<Vec<T>> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("to_vec")?;
         let storage = self.storage();
         match storage {
             Storage::Cpu(storage) => {
@@ -243,6 +255,8 @@ impl Tensor {
         T: WithDType,
         F: FnMut(T),
     {
+        #[cfg(feature = "autograd")]
+        self.check_detached("for_each")?;
         match self.storage() {
             Storage::Cpu(storage) => {
                 let values = T::cpu_storage_ref_as_slice(storage.as_ref())?;
@@ -259,6 +273,15 @@ impl Tensor {
         &self,
         f: impl FnOnce(CpuStorageRef<'_>, &Layout) -> Result<R>,
     ) -> Result<R> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("with_cpu_storage")?;
+        self.with_cpu_storage_inner(f)
+    }
+
+    pub(crate) fn with_cpu_storage_inner<R>(
+        &self,
+        f: impl FnOnce(CpuStorageRef<'_>, &Layout) -> Result<R>,
+    ) -> Result<R> {
         let storage = self.storage();
         match storage {
             Storage::Cpu(storage) => f(storage.as_ref(), self.layout()),
@@ -268,6 +291,8 @@ impl Tensor {
     /// Reads one element from a rank-1 tensor without constructing a scalar
     /// view or allocating a temporary vector.
     pub fn read_scalar_at<T: WithDType>(&self, index: usize) -> Result<T> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("read_scalar_at")?;
         if self.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -286,7 +311,7 @@ impl Tensor {
                     .ok_or(Error::StorageOutOfBounds)?,
             )
             .ok_or(Error::StorageOutOfBounds)?;
-        self.with_cpu_storage(|storage, _| {
+        self.with_cpu_storage_inner(|storage, _| {
             T::cpu_storage_ref_as_slice(storage)?
                 .get(physical_index)
                 .copied()
@@ -295,11 +320,15 @@ impl Tensor {
     }
 
     pub fn to_vec0<T: WithDType>(&self) -> Result<T> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("to_vec0")?;
         self.to_scalar()
     }
 
     /// Extracts the only value from a rank-0 tensor.
     pub fn to_scalar<T: WithDType>(&self) -> Result<T> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("to_scalar")?;
         if self.rank() != 0 {
             return Err(Error::InvalidRank {
                 expected: 0,
@@ -313,6 +342,8 @@ impl Tensor {
     }
 
     pub fn to_vec1<T: WithDType>(&self) -> Result<Vec<T>> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("to_vec1")?;
         if self.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -323,6 +354,8 @@ impl Tensor {
     }
 
     pub fn to_vec2<T: WithDType>(&self) -> Result<Vec<Vec<T>>> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("to_vec2")?;
         if self.rank() != 2 {
             return Err(Error::InvalidRank {
                 expected: 2,
@@ -341,6 +374,8 @@ impl Tensor {
     }
 
     pub fn to_vec3<T: WithDType>(&self) -> Result<Vec<Vec<Vec<T>>>> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("to_vec3")?;
         if self.rank() != 3 {
             return Err(Error::InvalidRank {
                 expected: 3,

@@ -146,7 +146,7 @@ impl Tensor {
             weights
                 .try_reserve_exact(width)
                 .map_err(|_| Error::ShapeElementCountOverflow)?;
-            self.with_cpu_storage(|storage, layout| {
+            self.with_cpu_storage_inner(|storage, layout| {
                 numeric_type!(self.dtype(), |T| {
                     let data = T::cpu_storage_ref_as_slice(storage)?;
                     for base in layout.block_offsets(batch.len()) {

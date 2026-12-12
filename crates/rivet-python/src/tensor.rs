@@ -215,6 +215,7 @@ fn axis(tensor: &Tensor, dim: isize) -> PyResult<usize> {
 }
 
 mod advanced;
+mod autograd;
 mod basic;
 mod contractions;
 mod counts;
@@ -246,6 +247,9 @@ impl PyTensor {
                     py.detach(move || tensor.to_dtype(dtype))
                         .map(Self::from)
                         .map_err(to_py_err)
+                }
+                None if tensor.requires_grad() && !rivet_core::autograd::is_grad_enabled() => {
+                    Ok(tensor.detach().into())
                 }
                 None => Ok(tensor.into()),
             };
@@ -785,6 +789,7 @@ impl PyTensor {
         dl_device: Option<(i32, i32)>,
         copy: Option<bool>,
     ) -> PyResult<Py<PyAny>> {
+        self.inner.check_detached("__dlpack__").map_err(to_py_err)?;
         PyDLPackTensor::new(self.inner.clone()).export_shared(
             py,
             stream,

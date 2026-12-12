@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager
 from typing import Literal
 
 class AutogradError(RuntimeError):
@@ -12,3 +13,7 @@ class AutogradError(RuntimeError):
     op: str
     dtype: str
     reason: str
+
+def is_grad_enabled() -> bool: ...
+def no_grad() -> AbstractContextManager[None]: ...
+def enable_grad() -> AbstractContextManager[None]: ...

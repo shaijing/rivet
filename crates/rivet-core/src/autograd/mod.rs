@@ -1,7 +1,9 @@
-//! Error contracts for reverse-mode differentiation.
-//!
-//! The `autograd` feature currently provides diagnostics only. It does not
-//! change tensor storage, record operations or enable gradient computation.
+//! Gradient recording, leaf state and diagnostics for reverse-mode differentiation.
+//! This stage records forward history only. Backward execution is pending.
+
+pub(crate) mod graph;
+mod mode;
+pub use mode::{GradModeGuard, enable_grad, is_grad_enabled, no_grad};
 
 use crate::DType;
 use std::borrow::Cow;

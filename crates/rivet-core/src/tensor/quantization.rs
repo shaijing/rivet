@@ -64,7 +64,7 @@ impl Groups {
         if !scales.iter().all(|s| s.is_finite() && *s > 0.0) {
             return Err(invalid("scales must be finite and positive"));
         }
-        let zeros = zero.with_cpu_storage(|values, layout| {
+        let zeros = zero.with_cpu_storage_inner(|values, layout| {
             let mut zeros = Vec::new();
             zeros
                 .try_reserve_exact(layout.elem_count())
@@ -104,6 +104,7 @@ impl Tensor {
     /// Round the scaled input to nearest even, add the zero point and saturate
     /// to [0, 255]. An axis selects per-channel parameters.
     pub fn quantize(&self, scale: &Self, zero_point: &Self, axis: Option<isize>) -> Result<Self> {
+        check_untracked!("quantize", self, scale, zero_point);
         if !self.dtype().is_float() {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "quantize",
@@ -113,7 +114,7 @@ impl Tensor {
         let groups = Groups::new(self, axis)?;
         let (scales, zeros) = groups.parameters(self, scale, zero_point)?;
         let zero_step = usize::from(zeros.len() > 1);
-        self.with_cpu_storage(|data, _| {
+        self.with_cpu_storage_inner(|data, _| {
             numeric_type!(self.dtype(), |T| {
                 let src = T::cpu_storage_ref_as_slice(data)?;
                 Self::from_exact_writer(self.shape(), self.device(), |out| {
@@ -133,6 +134,7 @@ impl Tensor {
     /// Return (codes, F64 scales, U8 zero points), including zero in each
     /// calibration range. Empty and all-zero channels use scale 1 and zero 0.
     pub fn quantize_dynamic(&self, axis: Option<isize>) -> Result<(Self, Self, Self)> {
+        check_untracked!("quantize_dynamic", self);
         if !self.dtype().is_float() {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "quantize_dynamic",
@@ -145,7 +147,7 @@ impl Tensor {
             .try_reserve_exact(groups.channels)
             .map_err(|_| Error::ShapeElementCountOverflow)?;
         ranges.resize(groups.channels, (0f64, 0f64));
-        self.with_cpu_storage(|data, _| {
+        self.with_cpu_storage_inner(|data, _| {
             numeric_type!(self.dtype(), |T| {
                 let src = T::cpu_storage_ref_as_slice(data)?;
                 groups.visit(self, |c, i| {
@@ -189,6 +191,7 @@ impl Tensor {
         axis: Option<isize>,
         dtype: DType,
     ) -> Result<Self> {
+        check_untracked!("dequantize", self, scale, zero_point);
         if self.dtype() != DType::U8 || !dtype.is_float() {
             return Err(invalid(
                 "dequantization requires uint8 codes and a floating output dtype",
@@ -197,7 +200,7 @@ impl Tensor {
         let groups = Groups::new(self, axis)?;
         let (scales, zeros) = groups.parameters(self, scale, zero_point)?;
         let zero_step = usize::from(zeros.len() > 1);
-        self.with_cpu_storage(|data, _| {
+        self.with_cpu_storage_inner(|data, _| {
             let src = u8::cpu_storage_ref_as_slice(data)?;
             numeric_type!(dtype, |T| Self::from_exact_writer(
                 self.shape(),

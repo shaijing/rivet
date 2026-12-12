@@ -1,6 +1,6 @@
 # Rivet Tensor 自动微分设计
 
-**状态**　已完成接入前的[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)、[推理基线](autograd-baseline.md)与错误类型。后文的求导示例描述目标接口。当前尚未记录计算图，也未提供 `backward` 或 `grad`。第一阶段计划支持 CPU F32 和 F64 的 eager 反向自动微分。
+**状态**　已完成接入前的[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)、[推理基线](autograd-baseline.md)与错误类型。后文的求导示例描述目标接口。目前可对 CPU F32/F64 的同形加乘、平方和全量求和[记录前向历史](autograd-recording.md)。反向引擎尚未接入，`backward()` 和函数变换 `grad(f)` 仍为目标接口。
 
 ### 已提供的诊断
 

@@ -2,6 +2,12 @@
 # surface   route   method names
 # Tensor methods shared by Rust and Python appear once under both.
 
+# Feature-gated identity, diagnostics and explicit boundaries.
+both discrete requires_grad is_leaf supports_backward zero_grad
+both stop require_grad grad detach
+# Include the internal guard trait scanned alongside public trait methods.
+rust discrete check_detached CheckInput::check_input
+
 # P0a. square calls mul(self); the two operand positions must survive.
 rust primitive add mul sum_all
 both composite square

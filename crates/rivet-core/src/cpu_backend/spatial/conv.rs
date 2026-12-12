@@ -166,7 +166,7 @@ pub(crate) fn conv(
                 })
             };
             match bias {
-                Some(b) => b.with_cpu_storage(|storage, l| {
+                Some(b) => b.with_cpu_storage_inner(|storage, l| {
                     run(Some((T::cpu_storage_ref_as_slice(storage)?, l)))
                 }),
                 None => run(None),
@@ -180,7 +180,7 @@ pub(crate) fn fold(x: &Tensor, windows: &Layout, shape: &[usize]) -> Result<Tens
         .try_into_exclusive()
         .map_err(|_| Error::StorageAliasConflict { op: "fold" })?;
     let crate::Storage::Cpu(storage) = &mut output.storage;
-    x.with_cpu_storage(|input, layout| {
+    x.with_cpu_storage_inner(|input, layout| {
         dispatch!(x, |T| {
             let values = T::cpu_storage_ref_as_slice(input)?;
             let dst = T::cpu_storage_as_mut_slice(storage)?;
@@ -223,7 +223,7 @@ pub(crate) fn fold_image(
     let c = depth / area;
     let rows = Axis::new(oh, kh, options, 0);
     let cols = Axis::new(ow, kw, options, 1);
-    x.with_cpu_storage(|storage, l| {
+    x.with_cpu_storage_inner(|storage, l| {
         let [sn, sc, sl] = *l.stride() else {
             unreachable!("canonical columns")
         };

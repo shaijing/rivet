@@ -1,0 +1,48 @@
+use super::*;
+
+#[pymethods]
+impl PyTensor {
+    /// Return a differentiable leaf sharing this tensor's immutable storage.
+    fn require_grad(&self) -> PyResult<Self> {
+        self.inner.require_grad().map(Self::from).map_err(to_py_err)
+    }
+
+    #[getter]
+    fn requires_grad(&self) -> bool {
+        self.inner.requires_grad()
+    }
+
+    #[getter]
+    fn is_leaf(&self) -> bool {
+        self.inner.is_leaf()
+    }
+
+    /// Return an untracked tensor sharing this tensor's storage.
+    fn detach(&self) -> Self {
+        self.inner.detach().into()
+    }
+
+    /// Read the current gradient snapshot, if this leaf has one.
+    #[getter]
+    fn grad(&self, py: Python<'_>) -> PyResult<Option<Self>> {
+        py.detach(|| self.inner.grad())
+            .map(|value| value.map(Self::from))
+            .map_err(to_py_err)
+    }
+
+    /// Release this leaf's gradient without changing existing snapshots.
+    fn zero_grad(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| self.inner.zero_grad()).map_err(to_py_err)
+    }
+
+    /// Check availability of a backward rule on this device for the given dtype.
+    #[pyo3(signature = (op, dtype=None))]
+    fn supports_backward(&self, op: &str, dtype: Option<&str>) -> PyResult<bool> {
+        let op = op.parse::<BackendOp>().map_err(input_error)?;
+        let dtype = dtype
+            .map(dtype_from_name)
+            .transpose()?
+            .unwrap_or_else(|| self.inner.dtype());
+        Ok(self.inner.supports_backward(op, dtype))
+    }
+}

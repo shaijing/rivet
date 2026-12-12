@@ -55,6 +55,7 @@ from ._transforms import Compose, Transform
 from ._volume import VolumeSample
 
 if TYPE_CHECKING:
+    from . import autograd as autograd
     from ._tensor import Generator, RandomContext, Tensor
 else:
     from ._rivet import Generator, RandomContext, Tensor

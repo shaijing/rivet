@@ -7,6 +7,7 @@ macro_rules! unary {
     ($($name:ident => $op:ident),* $(,)?) => {$(
         #[doc = concat!("Apply `", stringify!($name), "` elementwise, preserving the input dtype.")]
         pub fn $name(&self) -> Result<Self> {
+            check_untracked!(stringify!($name), self);
             self.numeric_unary(Unary::$op, stringify!($name))
         }
     )*};
@@ -16,11 +17,13 @@ macro_rules! pair {
     ($($name:ident, $scalar:ident => $op:ident),* $(,)?) => {$(
         #[doc = concat!("Elementwise `", stringify!($name), "` with a broadcastable tensor of the same dtype.")]
         pub fn $name(&self, other: &Self) -> Result<Self> {
+            check_untracked!(stringify!($name), self, other);
             self.numeric_pair(other, Pair::$op, stringify!($name))
         }
 
         #[doc = concat!("Apply [`Self::", stringify!($name), "`] with a scalar in the input dtype.")]
         pub fn $scalar<T: WithDType>(&self, value: T) -> Result<Self> {
+            check_untracked!(stringify!($scalar), self);
             self.$name(&Self::full(value, (), self.device())?)
         }
     )*};
@@ -93,29 +96,34 @@ impl Tensor {
     /// Normalize each lane along `dim`. Infinite maxima share the probability
     /// equally. Any NaN makes the full lane NaN.
     pub fn softmax(&self, dim: usize) -> Result<Self> {
+        check_untracked!("softmax", self);
         self.normalize_probabilities(dim, None, false)
     }
 
     /// Compute log probabilities directly from centered values, including
     /// logits for which the ordinary softmax would underflow.
     pub fn log_softmax(&self, dim: usize) -> Result<Self> {
+        check_untracked!("log_softmax", self);
         self.normalize_probabilities(dim, None, true)
     }
 
     /// U8 nonzero entries participate. Masked positions are always zero,
     /// including in lanes with no enabled positions or with an active NaN.
     pub fn masked_softmax(&self, mask: &Self, dim: usize) -> Result<Self> {
+        check_untracked!("masked_softmax", self, mask);
         self.normalize_probabilities(dim, Some(mask), false)
     }
 
     /// Scale negative values by `negative_slope`.
     pub fn leaky_relu(&self, negative_slope: f64) -> Result<Self> {
+        check_untracked!("leaky_relu", self);
         self.numeric_unary(Unary::LeakyRelu(negative_slope), "leaky_relu")
     }
 
     /// Raise bases to broadcastable integer exponents. Floating bases accept
     /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
     pub fn powi(&self, exponents: &Self) -> Result<Self> {
+        check_untracked!("powi", self, exponents);
         self.numeric_pair(exponents, Pair::Powi, "powi")
     }
 

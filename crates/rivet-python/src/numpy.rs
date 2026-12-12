@@ -63,6 +63,7 @@ struct TensorArrayOwner {
 /// instead of silently allocating a copy; this is the current zero-copy
 /// boundary for the Python API.
 pub(crate) fn tensor_to_numpy(py: Python<'_>, tensor: Tensor) -> PyResult<Py<PyAny>> {
+    tensor.check_detached("numpy").map_err(to_py_err)?;
     let view = tensor.cpu_view().map_err(to_py_err)?;
     let invalid_layout = || PyValueError::new_err("tensor layout cannot be represented by NumPy");
     let rank = i32::try_from(view.dims.len()).map_err(|_| invalid_layout())?;

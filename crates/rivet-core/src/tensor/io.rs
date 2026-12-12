@@ -231,10 +231,16 @@ impl Tensor {
     }
 
     pub fn write_npy(&self, path: impl AsRef<Path>) -> Result<()> {
+        #[cfg(feature = "autograd")]
+        self.check_detached("write_npy")?;
         atomic_write(path.as_ref(), |file| write_npy(self, file))
     }
 
     pub fn write_npz(path: impl AsRef<Path>, tensors: &Archive, compressed: bool) -> Result<()> {
+        #[cfg(feature = "autograd")]
+        for t in tensors.values() {
+            t.check_detached("write_npz")?;
+        }
         atomic_write(path.as_ref(), |file| {
             let mut zip = ZipWriter::new(file);
             let method = if compressed {
@@ -287,6 +293,10 @@ impl Tensor {
     }
 
     pub fn write_safetensors(path: impl AsRef<Path>, tensors: &Archive) -> Result<()> {
+        #[cfg(feature = "autograd")]
+        for t in tensors.values() {
+            t.check_detached("write_safetensors")?;
+        }
         // Keep materialized views alive until the serializer has finished.
         let dense = tensors
             .iter()

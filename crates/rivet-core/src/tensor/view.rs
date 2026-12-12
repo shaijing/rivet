@@ -39,17 +39,19 @@ fn reshape_strides(layout: &Layout, shape: &Shape) -> Option<Vec<usize>> {
 
 impl Tensor {
     pub fn narrow(&self, dim: usize, start: usize, len: usize) -> Result<Self> {
+        check_untracked!("narrow", self);
         if self.dims().get(dim).copied() == Some(len) && start == 0 {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
-        self.with_shared_storage(self.layout().narrow(dim, start, len)?)
+        Ok(self.share_layout(self.layout().narrow(dim, start, len)?))
     }
 
     /// Returns a view of the row at `index`, preserving all remaining strides.
     /// For a scalar, returns a clone of the handle regardless of the index.
     pub fn get(&self, index: usize) -> Result<Self> {
+        check_untracked!("get", self);
         let Some(&dim_size) = self.dims().first() else {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         };
         if index >= dim_size {
             return Err(Error::InvalidNarrow {
@@ -79,19 +81,23 @@ impl Tensor {
 
     /// Returns the slice at `index` on `dim`, removing that dimension.
     pub fn get_on_dim(&self, dim: usize, index: usize) -> Result<Self> {
+        check_untracked!("get_on_dim", self);
         self.narrow(dim, index, 1)?.squeeze(dim)
     }
 
     pub fn transpose(&self, dim1: usize, dim2: usize) -> Result<Self> {
-        self.with_shared_storage(self.layout().transpose(dim1, dim2)?)
+        check_untracked!("transpose", self);
+        Ok(self.share_layout(self.layout().transpose(dim1, dim2)?))
     }
 
     pub fn permute(&self, dims: &[usize]) -> Result<Self> {
+        check_untracked!("permute", self);
         self.with_shared_storage(self.layout().permute(dims)?)
     }
 
     /// Swaps the last two dimensions.
     pub fn t(&self) -> Result<Self> {
+        check_untracked!("t", self);
         if self.rank() < 2 {
             return Err(Error::InvalidRank {
                 expected: 2,
@@ -105,6 +111,13 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
+        check_untracked!("broadcast_as", self);
+        self.with_shared_storage(self.layout().broadcast_as(shape.into())?)
+    }
+
+    /// Internal value-only view for discrete predicates such as is_close.
+    /// The temporary must never escape as a differentiable output.
+    pub(super) fn broadcast_for_discrete(&self, shape: impl Into<Shape>) -> Result<Self> {
         self.with_shared_storage(self.layout().broadcast_as(shape.into())?)
     }
 
@@ -113,6 +126,7 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
+        check_untracked!("broadcast_left", self);
         let mut dims = left_shape.into().into_dims();
         dims.extend_from_slice(self.dims());
         self.broadcast_as(dims)
@@ -123,48 +137,55 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
+        check_untracked!("expand", self);
         self.broadcast_as(shape)
     }
 
     pub fn squeeze(&self, dim: usize) -> Result<Self> {
+        check_untracked!("squeeze", self);
         let layout = self.layout().squeeze(dim)?;
         if layout == *self.layout() {
-            Ok(self.clone())
+            Ok(self.untracked_alias())
         } else {
             self.with_shared_storage(layout)
         }
     }
 
     pub fn unsqueeze(&self, dim: usize) -> Result<Self> {
+        check_untracked!("unsqueeze", self);
         self.with_shared_storage(self.layout().unsqueeze(dim)?)
     }
 
     /// Reshape in logical row-major order, sharing storage whenever the
     /// current strides permit it. Otherwise copy into contiguous storage.
     pub fn reshape<S: Into<Shape>>(&self, shape: S) -> Result<Self> {
+        check_untracked!("reshape", self);
         self.reshape_impl(shape.into(), true)
     }
 
     /// Like [`Self::reshape`], with at most one `-1` inferred from the
     /// element count. A literal zero and `-1` together are ambiguous.
     pub fn reshape_infer(&self, shape: &[i128]) -> Result<Self> {
+        check_untracked!("reshape_infer", self);
         self.reshape(Shape::infer(shape, self.elem_count())?)
     }
 
     /// Reshape without copying. Returns [`Error::IncompatibleView`] if the
     /// requested dimensions cannot represent the current logical order.
     pub fn view<S: Into<Shape>>(&self, shape: S) -> Result<Self> {
+        check_untracked!("view", self);
         self.reshape_impl(shape.into(), false)
     }
 
     /// Like [`Self::view`], with the inference rules of [`Self::reshape_infer`].
     pub fn view_infer(&self, shape: &[i128]) -> Result<Self> {
+        check_untracked!("view_infer", self);
         self.view(Shape::infer(shape, self.elem_count())?)
     }
 
     fn reshape_impl(&self, shape: Shape, allow_copy: bool) -> Result<Self> {
         if &shape == self.shape() {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let elements = shape.checked_elem_count()?;
         if elements != self.elem_count() {
@@ -194,6 +215,7 @@ impl Tensor {
 
     /// Splits a dimension into at most `chunks` views with balanced sizes.
     pub fn chunk(&self, chunks: usize, dim: usize) -> Result<Vec<Self>> {
+        check_untracked!("chunk", self);
         if chunks == 0 {
             return Err(Error::InvalidChunkCount { chunks });
         }
@@ -218,13 +240,14 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
+        check_untracked!("repeat", self);
         let repeats = repeats.into().into_dims();
         let mut input = if self.rank() < repeats.len() {
             let mut shape = vec![1; repeats.len() - self.rank()];
             shape.extend_from_slice(self.dims());
             self.reshape(shape)?
         } else {
-            self.clone()
+            self.untracked_alias()
         };
 
         // Check the final dimensions before allocating the list of repeated
@@ -269,13 +292,14 @@ impl Tensor {
 
     /// Rolls values along one dimension, wrapping values that cross an edge.
     pub fn roll(&self, shift: i32, dim: usize) -> Result<Self> {
+        check_untracked!("roll", self);
         let size = self.dim(dim)?;
         if self.elem_count() == 0 {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let amount = shift.unsigned_abs() as usize % size;
         if amount == 0 {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let split = if shift < 0 { amount } else { size - amount };
         let first = self.narrow(dim, 0, split)?;
@@ -292,7 +316,7 @@ impl Tensor {
         self.dim(start)?;
         self.dim(end)?;
         if start >= end {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
 
         let mut dims = self.dims()[..start].to_vec();
@@ -304,16 +328,19 @@ impl Tensor {
 
     /// Flattens dimensions from `start_dim` through `end_dim`.
     pub fn flatten(&self, start_dim: usize, end_dim: usize) -> Result<Self> {
+        check_untracked!("flatten", self);
         self.flatten_range(Some(start_dim), Some(end_dim))
     }
 
     /// Flattens dimensions from the first dimension through `end_dim`.
     pub fn flatten_to(&self, end_dim: usize) -> Result<Self> {
+        check_untracked!("flatten_to", self);
         self.flatten_range(None, Some(end_dim))
     }
 
     /// Flattens dimensions from `start_dim` through the last dimension.
     pub fn flatten_from(&self, start_dim: usize) -> Result<Self> {
+        check_untracked!("flatten_from", self);
         self.flatten_range(Some(start_dim), None)
     }
 }

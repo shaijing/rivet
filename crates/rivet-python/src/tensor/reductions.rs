@@ -22,6 +22,14 @@ fn pair((values, other): (Tensor, Tensor)) -> (PyTensor, PyTensor) {
 impl PyTensor {
     #[pyo3(signature = (dim=None, *, keepdim=false))]
     fn sum(&self, py: Python<'_>, dim: Option<&Bound<'_, PyAny>>, keepdim: bool) -> PyResult<Self> {
+        // For tracked inputs use the global reduction even at rank zero or one.
+        // The general multi-axis path treats a scalar as an identity.
+        if dim.is_none() && !keepdim && self.inner.requires_grad() {
+            return py
+                .detach(|| self.inner.sum_all())
+                .map(Self::from)
+                .map_err(input_error);
+        }
         let axes = reduction_axes(&self.inner, dim)?;
         py.detach(|| self.inner.sum_dims(&axes, keepdim))
             .map(Self::from)

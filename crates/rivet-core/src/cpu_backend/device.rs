@@ -88,12 +88,14 @@ impl BackendDevice for CpuDevice {
             NormL1 | Outer => matches!(dtype, DType::F32 | DType::F64),
             LogicalNot | LogicalAnd | LogicalOr | LogicalXor | Any | All => dtype == DType::U8,
             OneHot | OneHotFill => dtype.is_int(),
-            Copy | Cast | IndexSelect | Sum | MaskFill | Pad | Full | Arange | Gather | Scatter
-            | ScatterAdd | IndexAdd | SliceScatter | Embedding | WhereCond | Minimum | Maximum
-            | Clamp | ClampMin | ClampMax | Square | Floor | Ceil | Round | RoundTo | Trunc
-            | Sign | IsNan | IsInf | IsFinite | ContainsNan | MaskSelect | Argwhere | Nonzero
-            | NanToNum | IsClose | AllClose | Mean | Min | Max | Var | Std | VarMean | StdMean
-            | Prod | Cumsum | Cumprod | Cummin | Cummax => true,
+            Add | Mul | SumAll | Copy | Cast | IndexSelect | Sum | MaskFill | Pad | Full
+            | Arange | Gather | Scatter | ScatterAdd | IndexAdd | SliceScatter | Embedding
+            | WhereCond | Minimum | Maximum | Clamp | ClampMin | ClampMax | Square | Floor
+            | Ceil | Round | RoundTo | Trunc | Sign | IsNan | IsInf | IsFinite | ContainsNan
+            | MaskSelect | Argwhere | Nonzero | NanToNum | IsClose | AllClose | Mean | Min
+            | Max | Var | Std | VarMean | StdMean | Prod | Cumsum | Cumprod | Cummin | Cummax => {
+                true
+            }
         }
     }
 

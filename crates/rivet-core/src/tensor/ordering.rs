@@ -34,11 +34,13 @@ impl Tensor {
 
     /// Stable sorted values along one dimension.
     pub fn sort(&self, dim: usize, descending: bool) -> Result<Self> {
+        check_untracked!("sort", self);
         self.topk(self.dim(dim)?, dim, descending, true)
     }
 
     /// Stable sorted values and their original I64 positions.
     pub fn sort_with_indices(&self, dim: usize, descending: bool) -> Result<(Self, Self)> {
+        check_untracked!("sort_with_indices", self);
         self.topk_with_indices(self.dim(dim)?, dim, descending, true)
     }
 
@@ -71,6 +73,7 @@ impl Tensor {
     /// Select k values. Ties favor earlier indices. When sorted is false,
     /// emit the chosen values in input order.
     pub fn topk(&self, k: usize, dim: usize, largest: bool, sorted: bool) -> Result<Self> {
+        check_untracked!("topk", self);
         self.select_ranked(k, dim, largest, sorted, Outputs::Values)
             .map(|v| v.0)
     }
@@ -83,6 +86,7 @@ impl Tensor {
         largest: bool,
         sorted: bool,
     ) -> Result<(Self, Self)> {
+        check_untracked!("topk_with_indices", self);
         let (values, indices) = self.select_ranked(k, dim, largest, sorted, Outputs::Both)?;
         Ok((values, indices.expect("joint topk requested indices")))
     }
@@ -132,27 +136,32 @@ impl Tensor {
 
     /// Return the minimum and first I64 index, propagating the first NaN.
     pub fn min_with_indices(&self, dim: usize, keepdim: bool) -> Result<(Self, Self)> {
+        check_untracked!("min_with_indices", self);
         self.order_pair(dim, keepdim, Order::Extreme { min: true })
     }
 
     /// Return the maximum and first I64 index, propagating the first NaN.
     pub fn max_with_indices(&self, dim: usize, keepdim: bool) -> Result<(Self, Self)> {
+        check_untracked!("max_with_indices", self);
         self.order_pair(dim, keepdim, Order::Extreme { min: false })
     }
 
     /// Lower middle value in stable ascending order. The first NaN propagates.
     pub fn median(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        check_untracked!("median", self);
         self.order_reduce(dim, keepdim, Order::Median, Outputs::Values)
             .map(|v| v.0)
     }
 
     /// Lower median and its original I64 position.
     pub fn median_with_indices(&self, dim: usize, keepdim: bool) -> Result<(Self, Self)> {
+        check_untracked!("median_with_indices", self);
         self.order_pair(dim, keepdim, Order::Median)
     }
 
     /// Linearly interpolate at rank q * (n - 1) in F64. Any NaN propagates.
     pub fn quantile(&self, q: f64, dim: usize, keepdim: bool) -> Result<Self> {
+        check_untracked!("quantile", self);
         if !(0.0..=1.0).contains(&q) {
             return Err(Error::InvalidQuantile {
                 op: "quantile",
@@ -166,6 +175,7 @@ impl Tensor {
 
     /// Linearly interpolated F64 percentile for p in [0, 100].
     pub fn percentile(&self, p: f64, dim: usize, keepdim: bool) -> Result<Self> {
+        check_untracked!("percentile", self);
         if !(0.0..=100.0).contains(&p) {
             return Err(Error::InvalidQuantile {
                 op: "percentile",
@@ -178,6 +188,7 @@ impl Tensor {
 
     /// Minimum ignoring NaNs. An all-NaN lane returns NaN. Empty lanes are invalid.
     pub fn nan_min(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        check_untracked!("nan_min", self);
         self.order_reduce(
             dim,
             keepdim,
@@ -189,6 +200,7 @@ impl Tensor {
 
     /// Maximum ignoring NaNs. An all-NaN lane returns NaN. Empty lanes are invalid.
     pub fn nan_max(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        check_untracked!("nan_max", self);
         self.order_reduce(
             dim,
             keepdim,
@@ -200,6 +212,7 @@ impl Tensor {
 
     /// Sum ignoring NaNs. Empty and all-NaN lanes contribute zero.
     pub fn nan_sum(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        check_untracked!("nan_sum", self);
         if self.dtype().is_int() {
             return if keepdim {
                 self.sum_keepdim(dim)
@@ -214,6 +227,7 @@ impl Tensor {
     /// Mean ignoring NaNs. No valid samples yields NaN for floating input.
     /// Integer inputs retain the normal mean semantics.
     pub fn nan_mean(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        check_untracked!("nan_mean", self);
         if self.dtype().is_int() {
             return if keepdim {
                 self.mean_keepdim(dim)

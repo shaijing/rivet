@@ -100,7 +100,7 @@ fn output<T: WithDType>(
         .map_err(|_| Error::StorageAliasConflict { op: "fft" })?;
     let Storage::Cpu(storage) = &mut result.storage;
     let out = T::cpu_storage_as_mut_slice(storage)?;
-    x.with_cpu_storage(|data, _| f(T::cpu_storage_ref_as_slice(data)?, out))?;
+    x.with_cpu_storage_inner(|data, _| f(T::cpu_storage_ref_as_slice(data)?, out))?;
     Ok(result.into_tensor())
 }
 

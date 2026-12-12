@@ -8,6 +8,7 @@ impl Tensor {
     /// dimensions. transpose swaps A's last two axes before multiplication.
     /// CPU F32/F64 only; the result has shape [...,M].
     pub fn batch_mv(&self, x: &Self, transpose: bool) -> Result<Self> {
+        check_untracked!("batch_mv", self, x);
         self.check_linear_peer(x)?;
         dispatch!(self, "batch_mv", mv, self, x, None, transpose, 1.0, 0.0)
     }
@@ -22,6 +23,7 @@ impl Tensor {
         beta: f64,
         transpose: bool,
     ) -> Result<Self> {
+        check_untracked!("batch_addmv", self, a, x);
         self.check_linear_peer(a)?;
         self.check_linear_peer(x)?;
         dispatch!(
@@ -42,6 +44,7 @@ impl Tensor {
     /// Triangle selection precedes transpose; unit diagonal values are ignored.
     /// A zero diagonal reports BatchedSingularMatrix with a flattened batch index.
     pub fn batch_triangular_solve(&self, rhs: &Self, options: TriangularOptions) -> Result<Self> {
+        check_untracked!("batch_triangular_solve", self, rhs);
         self.check_linear_peer(rhs)?;
         dispatch!(
             self,
@@ -62,6 +65,7 @@ impl Tensor {
         rhs: &Self,
         options: TriangularOptions,
     ) -> Result<Self> {
+        check_untracked!("batch_triangular_solve_vector", self, rhs);
         self.check_linear_peer(rhs)?;
         dispatch!(
             self,
@@ -86,6 +90,7 @@ impl ExclusiveTensor {
         beta: f64,
         transpose: bool,
     ) -> Result<()> {
+        check_untracked!("batch_addmv", a, x);
         self.check_peer(a)?;
         self.check_peer(x)?;
         dispatch_exclusive!(
@@ -105,6 +110,7 @@ impl ExclusiveTensor {
     /// the existing batch shape; the destination cannot expand. All diagonals
     /// are checked before writing, including those in later logical batches.
     pub fn batch_triangular_solve(&mut self, a: &Tensor, options: TriangularOptions) -> Result<()> {
+        check_untracked!("batch_triangular_solve", a);
         self.check_peer(a)?;
         dispatch_exclusive!(
             self,
@@ -124,6 +130,7 @@ impl ExclusiveTensor {
         a: &Tensor,
         options: TriangularOptions,
     ) -> Result<()> {
+        check_untracked!("batch_triangular_solve_vector", a);
         self.check_peer(a)?;
         dispatch_exclusive!(
             self,

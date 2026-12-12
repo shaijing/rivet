@@ -43,6 +43,7 @@ fn cpu(tensor: &Tensor) -> &CpuStorage {
 impl Tensor {
     /// Split into views of at most `size` elements along `dim`.
     pub fn split(&self, size: usize, dim: usize) -> Result<Vec<Self>> {
+        check_untracked!("split", self);
         let n = self.dim(dim)?;
         if size == 0 {
             return Err(invalid("split size must be positive"));
@@ -59,6 +60,7 @@ impl Tensor {
 
     /// Split using exact lengths. Zero-length sections remain present.
     pub fn split_with_sizes(&self, sizes: &[usize], dim: usize) -> Result<Vec<Self>> {
+        check_untracked!("split_with_sizes", self);
         let n = self.dim(dim)?;
         let sum = sizes
             .iter()
@@ -82,16 +84,19 @@ impl Tensor {
     }
 
     pub fn swap_dims(&self, a: usize, b: usize) -> Result<Self> {
+        check_untracked!("swap_dims", self);
         self.transpose(a, b)
     }
 
     pub fn movedim(&self, source: isize, destination: isize) -> Result<Self> {
+        check_untracked!("movedim", self);
         self.movedims(&[source], &[destination])
     }
 
     /// Place selected axes at their final positions while preserving the
     /// relative order of every unselected axis.
     pub fn movedims(&self, source: &[isize], destination: &[isize]) -> Result<Self> {
+        check_untracked!("movedims", self);
         if source.len() != destination.len() {
             return Err(invalid("movedim requires matching axis counts"));
         }
@@ -116,15 +121,17 @@ impl Tensor {
 
     /// Remove selected singleton axes, ignoring nonsingleton axes.
     pub fn squeeze_dims(&self, dims: &[isize]) -> Result<Self> {
+        check_untracked!("squeeze_dims", self);
         let mut axes = self.normalize_axes(dims)?;
         axes.sort_unstable();
         axes.into_iter()
             .rev()
-            .try_fold(self.clone(), |tensor, axis| tensor.squeeze(axis))
+            .try_fold(self.untracked_alias(), |tensor, axis| tensor.squeeze(axis))
     }
 
     /// Insert singleton axes at positions relative to the final output rank.
     pub fn unsqueeze_dims(&self, dims: &[isize]) -> Result<Self> {
+        check_untracked!("unsqueeze_dims", self);
         let rank = self
             .rank()
             .checked_add(dims.len())
@@ -138,12 +145,15 @@ impl Tensor {
             return Err(Error::DuplicateAxis { dim: pair[0] });
         }
         axes.into_iter()
-            .try_fold(self.clone(), |tensor, axis| tensor.unsqueeze(axis))
+            .try_fold(self.untracked_alias(), |tensor, axis| {
+                tensor.unsqueeze(axis)
+            })
     }
 
     pub fn iter_dim(&self, dim: usize) -> Result<TensorDimIter> {
+        check_untracked!("iter_dim", self);
         Ok(TensorDimIter {
-            input: self.clone(),
+            input: self.untracked_alias(),
             dim,
             range: 0..self.dim(dim)?,
         })
@@ -151,11 +161,13 @@ impl Tensor {
 
     /// Tile complete slices along one axis.
     pub fn repeat_dim(&self, dim: usize, times: usize) -> Result<Self> {
+        check_untracked!("repeat_dim", self);
         self.repeat_axis(times, dim, dim)
     }
 
     /// Repeat each element consecutively along one axis.
     pub fn repeat_interleave(&self, repeats: usize, dim: usize) -> Result<Self> {
+        check_untracked!("repeat_interleave", self);
         self.dim(dim)?;
         self.repeat_axis(repeats, dim, dim + 1)
     }
@@ -165,7 +177,7 @@ impl Tensor {
     fn repeat_axis(&self, repeats: usize, dim: usize, insert: usize) -> Result<Self> {
         let n = self.dim(dim)?;
         if repeats == 1 {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let mut shape = self.dims().to_vec();
         shape[dim] = n
@@ -181,6 +193,7 @@ impl Tensor {
 
     /// A separate nonnegative repetition count for each slice of `dim`.
     pub fn repeat_interleave_counts(&self, counts: &Self, dim: usize) -> Result<Self> {
+        check_untracked!("repeat_interleave_counts", self, counts);
         let n = self.dim(dim)?;
         self.check_indices(counts, "repeat_interleave")?;
         if counts.dims() != [n] {
@@ -219,12 +232,13 @@ impl Tensor {
 
     /// Circular shifts on distinct signed axes, applied in input order.
     pub fn roll_dims(&self, shifts: &[i32], dims: &[isize]) -> Result<Self> {
+        check_untracked!("roll_dims", self);
         if shifts.len() != dims.len() {
             return Err(invalid("roll requires matching shift and axis counts"));
         }
         let axes = self.normalize_axes(dims)?;
         if self.elem_count() == 0 || axes.is_empty() {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         if axes.len() == 1 {
             return self.roll(shifts[0], axes[0]);
@@ -242,7 +256,7 @@ impl Tensor {
             };
         }
         if origin.iter().all(|&v| v == 0) {
-            return Ok(self.clone());
+            return Ok(self.untracked_alias());
         }
         let mut position = origin.clone();
         let mut base = self.layout().start_offset()
@@ -301,6 +315,7 @@ impl Tensor {
     /// Assign a broadcast source to the selected region of an independent,
     /// row-major copy. Destination offsets refer to the copy's layout.
     pub fn slice_assign(&self, indices: &[TensorIndex], source: &Self) -> Result<Self> {
+        check_untracked!("slice_assign", self, source);
         self.check_update(source)?;
         let (target, reverse) = Layout::contiguous(self.shape()).slice_plan(indices)?;
         let source = source.broadcast_as(target.shape())?;
@@ -321,6 +336,7 @@ impl Tensor {
 
     /// Fill a basic slice without modifying the original allocation.
     pub fn slice_fill<T: WithDType>(&self, indices: &[TensorIndex], value: T) -> Result<Self> {
+        check_untracked!("slice_fill", self);
         self.slice_assign(indices, &Self::full(value, (), self.device())?)
     }
 
@@ -343,6 +359,7 @@ impl Tensor {
 
     /// Replace one axis with all dimensions of a nonnegative integer index tensor.
     pub fn take(&self, indexes: &Self, dim: usize) -> Result<Self> {
+        check_untracked!("take", self, indexes);
         self.dim(dim)?;
         self.check_indices(indexes, "take")?;
         let mut shape = self.dims()[..dim].to_vec();
@@ -353,6 +370,7 @@ impl Tensor {
 
     /// Assign whole slices selected by a vector. The last duplicate wins.
     pub fn select_assign(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
+        check_untracked!("select_assign", self, indexes, source);
         self.dim(dim)?;
         self.check_update(source)?;
         self.check_indices(indexes, "select_assign")?;
@@ -486,6 +504,7 @@ impl Tensor {
     /// Select tuples of nonnegative leading-axis coordinates. For indexes
     /// shaped `[..., K]`, return `[..., input.dims()[K..]]`.
     pub fn gather_nd(&self, indexes: &Self) -> Result<Self> {
+        check_untracked!("gather_nd", self, indexes);
         let (batch, columns) = self.nd_columns(indexes, "gather_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
         let plan = Selection::new(self.layout(), &arrays, &batch, 0)?;
@@ -496,6 +515,7 @@ impl Tensor {
     /// Update the regions read by `gather_nd`, broadcasting the source to
     /// that shape. Duplicate coordinates are processed in logical order.
     pub fn scatter_nd(&self, indexes: &Self, source: &Self, add: bool) -> Result<Self> {
+        check_untracked!("scatter_nd", self, indexes, source);
         self.check_update(source)?;
         let (batch, columns) = self.nd_columns(indexes, "scatter_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
@@ -508,6 +528,7 @@ impl Tensor {
     /// together. Consecutive advanced components insert the broadcast shape
     /// at their position. Separated components move it to the front.
     pub fn advanced_index(&self, indices: &[AdvancedIndex<'_>]) -> Result<Self> {
+        check_untracked!("advanced_index", self, indices);
         use AdvancedIndex::{Basic, Tensor as Array};
         use TensorIndex::{Ellipsis, Index, NewAxis, Slice};
         if let [Array(mask)] = indices

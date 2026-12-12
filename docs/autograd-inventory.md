@@ -1,6 +1,6 @@
 # Tensor 自动微分入口清单
 
-[分类数据](../crates/rivet-core/tests/fixtures/autograd_inventory.txt) 是[设计第 4 节](tensor-autograd.md)的接入计划。当前阶段仅审计入口。表中标为原语的操作也要等反向规则、运行时保护和测试交付后才能声明支持。前向 `Tensor.supports` 保留原有语义。
+[分类数据](../crates/rivet-core/tests/fixtures/autograd_inventory.txt) 是[设计第 4 节](tensor-autograd.md)的接入计划。当前的[前向记录与边界保护](autograd-recording.md)只覆盖第一阶段约定。表中标为原语的操作也要等反向规则、运行时保护和测试交付后才能声明支持。前向 `Tensor.supports` 保留原有语义。
 
 ## 读法
 
@@ -12,13 +12,13 @@
 | `composite` | 由已追踪的内部原语构成。不要在包装层重复记录，逐分支检查内部原语是否支持。 |
 | `discrete` | 返回离散值、元数据或无张量结果。此路径不传播切向量或生成梯度边。 |
 | `stop` | 独立数据源、只依赖形状的构造，或显式停梯度边界。对导出、标量提取、所有权转移等先要求调用者 detach，禁止静默丢失历史。 |
-| `unsupported` | 暂无接入计划或需另定规则。B06 接入后，记录开启且任一输入已追踪时应在读写存储前报错。 |
+| `unsupported` | 暂无接入计划或需另定规则。记录开启且任一输入已追踪时应在读写存储前报错。 |
 
 分类粒度是公开名称。实际支持还依赖参数、dtype、布局和阶段。即使入口归为组合，某条分支调用未支持的原语时也必须拒绝。例如 `__getitem__` 区分基础切片和高级索引，后者需单独处理重复索引。Python `sum()` 首先可接全轴归约，带轴参数调用的归约需等待多轴规则。PyO3 生成的反向二元运算槽也列入清单。槽存在不保证接受某种操作数。
 
 ## 审计重点
 
-以下源文件相对于 [core 的 tensor 目录](../crates/rivet-core/src/tensor) 和 [PyO3 目录](../crates/rivet-python/src)。B04、B06 接入时应在相应入口添加行为测试。
+以下源文件相对于 [core 的 tensor 目录](../crates/rivet-core/src/tensor) 和 [PyO3 目录](../crates/rivet-python/src)。扩展现有规则时需补充相应入口的行为测试。
 
 | 路径 | 必查分支 |
 | --- | --- |

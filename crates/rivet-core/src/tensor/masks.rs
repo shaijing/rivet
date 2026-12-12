@@ -18,8 +18,8 @@ impl Tensor {
         }
         let shape = self.shape().broadcast_shape_binary_op(other.shape())?;
         Ok((
-            self.broadcast_as(shape.clone())?,
-            other.broadcast_as(shape)?,
+            self.broadcast_for_discrete(shape.clone())?,
+            other.broadcast_for_discrete(shape)?,
         ))
     }
 
@@ -50,6 +50,7 @@ impl Tensor {
     /// Replace nonfinite values. Missing infinity replacements default to
     /// the largest positive and negative finite values of the input dtype.
     pub fn nan_to_num(&self, nan: f64, posinf: Option<f64>, neginf: Option<f64>) -> Result<Self> {
+        check_untracked!("nan_to_num", self);
         if self.dtype().is_int() {
             return Ok(self.clone());
         }
@@ -118,6 +119,7 @@ impl Tensor {
 
     /// Flatten selected values in logical row-major order after broadcasting.
     pub fn mask_select(&self, mask: &Self) -> Result<Self> {
+        check_untracked!("mask_select", self, mask);
         let (x, mask) = self.mask_pair(mask)?;
         let values = masks::mask_select(x.mask_input(), mask.mask_input())?;
         let shape = Shape::from(values.len());
