@@ -102,3 +102,5 @@ y = samples(Tensor.ones((32, 3), dtype="float64"))
 ```
 
 Rust 的 custom_vmap 规则接收批长、每个输入的映射标记和已移到首轴的输入，返回结果树和逐叶布尔标记。Python 使用 @custom_vmap 和 @f.def_vmap 装饰器，规则签名为 `rule(size, in_batched, *args, **kwargs)`，返回 `(outputs, out_batched)`。映射标记按输入树和输出树排列。共享输出可保留为共享值或广播到指定轴。该接口支持在具体输入上直接调用 vmap(f)，暂不支持 program 策略或非默认随机策略。
+
+Pullback 和 MultiPullback 也提供 batch_restriction，Python 可读取 pull.batch_restriction。批长和分块大小均大于 1 时，支持整块执行的 pullback 直接运行已验证的转置程序。依赖逐种子 hook、异常检测或专用数值内核时保留逐种子执行，并可查询原因。种子、输出和每块的临时量由本次调用持有。

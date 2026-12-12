@@ -100,7 +100,19 @@ pub fn try_vjp<F, E>(f: F, x: &Tensor) -> std::result::Result<(Tensor, Pullback)
 where
     F: FnOnce(&Tensor) -> std::result::Result<Tensor, E>,
 {
+    trace_single(f, x, true)
+}
+
+fn trace_single<F, E>(
+    f: F,
+    x: &Tensor,
+    reusable: bool,
+) -> std::result::Result<(Tensor, Pullback), TransformError<E>>
+where
+    F: FnOnce(&Tensor) -> std::result::Result<Tensor, E>,
+{
     let layer = mode::next(x.dtype())?;
+    let layer = if reusable { layer.forward() } else { layer };
     let input = temporary(x, &layer)?;
     let ((value, ()), output) = forward(|| f(&input).map(|t| (t, ())), layer)?;
     Ok((
@@ -295,7 +307,7 @@ pub fn try_vjp_leaves<F, E>(
 where
     F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
 {
-    trace_many::<false, _, _>(f, inputs, false)
+    trace_many::<false, _, _>(f, inputs, true)
 }
 
 fn trace_many<const SYMBOLIC: bool, F, E>(
@@ -388,7 +400,7 @@ where
     F: Fn(&Tensor) -> Result<Tensor>,
 {
     move |x| {
-        let (value, pullback) = vjp(&f, x)?;
+        let (value, pullback) = trace_single(&f, x, false).map_err(core_error)?;
         Ok((value, pullback.once()?))
     }
 }

@@ -49,3 +49,28 @@ fn chunk_stitching_retains_residual_dependencies() -> Result<()> {
     assert_eq!(derivative(&x)?.to_scalar::<f64>()?, 30.);
     Ok(())
 }
+
+#[test]
+fn pullback_reports_when_a_kernel_requires_separate_lanes() -> Result<()> {
+    use rivet_core::autograd::{vjp, vjp_many};
+    let x = Tensor::full(3f64, (), &Device::Cpu)?;
+    let (_, pb) = vjp(Tensor::square, &x)?;
+    assert!(pb.batch_restriction().is_none());
+    let seed = Tensor::ones(33, DType::F64, &Device::Cpu)?;
+    assert_eq!(pb.apply_batched(&seed, 16)?.to_vec::<f64>()?, [6.; 33]);
+    let (_, pair) = vjp_many(
+        |p| Ok(vec![p[0].square()?, p[0].clone()]),
+        std::slice::from_ref(&x),
+    )?;
+    assert!(pair.batch_restriction().is_none());
+    let out = pair.apply_batched(&[seed.clone(), seed.clone()], 16)?;
+    assert_eq!(out[0].to_vec::<f64>()?, [7.; 33]);
+    let (_, relu) = vjp(Tensor::relu, &x)?;
+    assert!(
+        relu.batch_restriction()
+            .expect("masked fallback")
+            .contains("relu")
+    );
+    assert_eq!(relu.apply_batched(&seed, 16)?.to_vec::<f64>()?, [1.; 33]);
+    Ok(())
+}

@@ -6,7 +6,61 @@ use super::{
 use crate::cpu_backend::buffer::AlignedBufferBuilder;
 use crate::{DType, Device, Error, Result, Shape, Tensor, WithDType};
 
+use crate::autograd::{
+    self,
+    graph::{NodeKind, VjpRule},
+    ir::linear,
+};
+use autograd::engine::PlanCache;
+type Plan = autograd::engine::plan::BackwardPlan<std::sync::Arc<autograd::graph::Node>>;
+
+fn restriction(plan: &Plan) -> Option<String> {
+    if autograd::debug::enabled() {
+        return Some("active gradient instrumentation".into());
+    }
+    if let reason @ Some(_) = linear::batch_restriction(plan) {
+        return reason;
+    }
+    for s in &plan.steps {
+        let node = &s.node;
+        if node.extras.get().is_some() {
+            return Some(format!("{} has per-seed hooks", node.op_name()));
+        }
+        if let NodeKind::Op {
+            rule: VjpRule::Linearized(trace),
+            ..
+        } = &node.kind
+        {
+            // Keep dedicated scaled kernels when a rounded coefficient times
+            // a seed could lose accuracy relative to the scalar pullback.
+            if matches!(
+                trace.0,
+                VjpRule::Unary(_)
+                    | VjpRule::Activation(_)
+                    | VjpRule::Shape(autograd::ShapeRule::Reduce(_))
+                    | VjpRule::Arithmetic(
+                        autograd::ArithmeticRule::Div { .. }
+                            | autograd::ArithmeticRule::Power { .. }
+                    )
+            ) {
+                return Some(format!(
+                    "{} retains its per-seed numerical kernel",
+                    node.op_name()
+                ));
+            }
+        }
+    }
+    None
+}
+
 impl Pullback {
+    pub fn batch_restriction(&self) -> Option<String> {
+        restriction(self.plan.get(
+            std::slice::from_ref(&self.output),
+            autograd::Destination::Transform(&[self.target.id]),
+        ))
+    }
+
     /// Apply a batch of cotangents, with a new leading axis on both the
     /// output seed and the input gradient. `chunk_size` must be positive.
     ///
@@ -20,6 +74,7 @@ impl Pullback {
     /// ```
     pub fn apply_batched(&self, seeds: &Tensor, chunk_size: usize) -> Result<Tensor> {
         let mut gradients = evaluate(
+            &self.plan,
             std::slice::from_ref(&self.output),
             std::slice::from_ref(&self.target),
             std::iter::once(seeds),
@@ -31,6 +86,13 @@ impl Pullback {
 }
 
 impl MultiPullback {
+    pub fn batch_restriction(&self) -> Option<String> {
+        restriction(
+            self.plan
+                .get(&self.outputs, autograd::Destination::Transform(&self.ids)),
+        )
+    }
+
     /// Apply one seed batch per output. All leading batch lengths must
     /// agree. Results follow the original input positions.
     pub fn apply_batched(&self, seeds: &[Tensor], chunk_size: usize) -> Result<Vec<Tensor>> {
@@ -42,9 +104,14 @@ impl MultiPullback {
         seeds: impl ExactSizeIterator<Item = &'a Tensor> + Clone,
         chunk_size: usize,
     ) -> Result<Vec<Tensor>> {
-        evaluate(&self.outputs, &self.targets, seeds, chunk_size, |row| {
-            self.apply(row)
-        })
+        evaluate(
+            &self.plan,
+            &self.outputs,
+            &self.targets,
+            seeds,
+            chunk_size,
+            |row| self.apply(row),
+        )
     }
 }
 
@@ -111,6 +178,7 @@ fn validate<'a>(
 }
 
 fn evaluate<'a, R: IntoIterator<Item = Tensor>>(
+    cache: &PlanCache,
     outputs: &[Output],
     targets: &[Target],
     seeds: impl ExactSizeIterator<Item = &'a Tensor> + Clone,
@@ -134,6 +202,21 @@ fn evaluate<'a, R: IntoIterator<Item = Tensor>>(
     // Even a batch with no lanes cannot reuse an escaped pullback.
     drop(mode::reverse("vjp_batched", outputs[0].dtype, parent)?);
     let _recording = mode::GradModeGuard::new(!parent.is_eager());
+    if batch > 1 && chunk_size > 1 {
+        let ids = targets.iter().map(|t| t.id).collect::<Vec<_>>();
+        let plan = cache.get(outputs, autograd::Destination::Transform(&ids));
+        if restriction(plan).is_none() {
+            let inputs = targets.iter().map(|t| (t.id, t.spec())).collect::<Vec<_>>();
+            let results = outputs.iter().map(Output::spec).collect::<Vec<_>>();
+            let map = linear::freeze_tape(plan, &inputs, &results)?.transpose()?;
+            let args = seeds.cloned().collect::<Vec<_>>();
+            return map
+                .apply_batched(&args, chunk_size)?
+                .into_iter()
+                .map(|v| v.contiguous())
+                .collect();
+        }
+    }
     let mut buffers = targets
         .iter()
         .map(|target| Batch::new(&target.shape, target.dtype, batch, !parent.is_eager()))

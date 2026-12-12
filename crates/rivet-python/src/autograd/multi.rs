@@ -39,6 +39,13 @@ struct PyPullback(super::Handle<Inner>);
 #[pymethods]
 impl PyPullback {
     #[getter]
+    fn batch_restriction(&self) -> PyResult<Option<String>> {
+        Ok(match &*self.0.get(false)? {
+            Inner::Single(pb) => pb.batch_restriction(),
+            Inner::Many { pullback, .. } => pullback.batch_restriction(),
+        })
+    }
+    #[getter]
     fn seed_specs(&self) -> PyResult<Vec<super::ir::PyTensorSpec>> {
         let specs = match &*self.0.get(false)? {
             Inner::Single(pb) => pb.seed_specs(),

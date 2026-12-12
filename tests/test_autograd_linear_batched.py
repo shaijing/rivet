@@ -48,3 +48,17 @@ def test_outer_grad_through_batched_residual_and_seed():
     assert dx.item() == 30
     np.testing.assert_array_equal(ds.numpy(), np.full(5, 6))
     assert "relu" in linearize(Tensor.relu, v)[1].batch_restriction
+
+
+def test_pullback_reports_sweep_selection_and_preserves_order():
+    from rivet.autograd import vjp
+
+    x = Tensor(3.0)
+    _, pb = vjp(lambda z: (z.square(), z), x)
+    seed = Tensor.ones((33,), dtype=x.dtype)
+    assert pb.batch_restriction is None
+    result = pb.batched((seed, seed), chunk_size=16)
+    np.testing.assert_array_equal(result.numpy(), np.full(33, 7))
+    _, fallback = vjp(Tensor.relu, x)
+    assert "relu" in fallback.batch_restriction
+    np.testing.assert_array_equal(fallback.batched(seed).numpy(), seed.numpy())
