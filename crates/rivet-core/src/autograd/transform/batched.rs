@@ -100,10 +100,9 @@ fn validate<'a>(
                 format!("output {index} expected {n} seeds, got {}", shape[0]),
             ));
         }
-        if seed
-            .history()
-            .is_some_and(|node| node.layer.id != 0 && node.layer.id != output.parent)
-        {
+        if seed.history().is_some_and(|node| {
+            node.layer.id != 0 && !crate::autograd::mode::active().contains(&node.layer)
+        }) {
             return Err(higher_order("vjp_batched", seed.dtype()));
         }
         batch = Some(shape[0]);

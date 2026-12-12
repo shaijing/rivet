@@ -91,7 +91,7 @@ where
     F: FnOnce(&Tensor) -> std::result::Result<Tensor, E>,
 {
     let layer = mode::next(x.dtype())?;
-    let input = temporary(x, layer)?;
+    let input = temporary(x, &layer)?;
     let ((value, ()), output) = forward(|| f(&input).map(|t| (t, ())), layer)?;
     Ok((
         value,
@@ -103,33 +103,31 @@ where
     ))
 }
 
-fn check_input(x: &Tensor, layer: mode::Layer) -> Result<()> {
-    if x.history()
-        .is_some_and(|n| n.layer.id != 0 && n.layer.id != layer.parent)
-    {
+fn check_input(x: &Tensor, layer: &mode::Layer) -> Result<()> {
+    if x.history().is_some_and(|n| !layer.outer.contains(&n.layer)) {
         return Err(higher_order("vjp", x.dtype()));
     }
     Ok(())
 }
 
-fn temporary(x: &Tensor, layer: mode::Layer) -> Result<Tensor> {
+fn temporary(x: &Tensor, layer: &mode::Layer) -> Result<Tensor> {
     check_input(x, layer)?;
-    x.temporary_leaf("vjp", layer)
+    x.temporary_leaf("vjp", layer.clone())
 }
 
 fn forward<E, A: DetachAux>(
     f: impl FnOnce() -> std::result::Result<(Tensor, A), E>,
     layer: mode::Layer,
 ) -> std::result::Result<((Tensor, A), Output), TransformError<E>> {
-    let _scope = mode::enter(layer);
+    let _scope = mode::trace(&layer);
     let (y, aux) = enable_grad(f).map_err(TransformError::Callback)?;
-    let (value, output) = project_output(y, layer)?;
+    let (value, output) = project_output(y, &layer)?;
     Ok(((value, aux.detach_aux()), output))
 }
 
 // Lift only the enclosing transform's history. The single- and multi-output
 // paths deliberately share validation, including escaped temporaries.
-fn project_output(y: Tensor, layer: mode::Layer) -> Result<(Tensor, Output)> {
+fn project_output(y: Tensor, layer: &mode::Layer) -> Result<(Tensor, Output)> {
     if !matches!(y.dtype(), DType::F32 | DType::F64) {
         return Err(Error::Autograd(AutogradError {
             kind: AutogradErrorKind::BackwardUnsupported,
@@ -140,16 +138,14 @@ fn project_output(y: Tensor, layer: mode::Layer) -> Result<(Tensor, Output)> {
     }
     // A callback may return a temporary saved by a previous invocation.
     // Its numeric value may be reused only after an explicit detach.
-    if y.history()
-        .is_some_and(|n| n.layer.id != 0 && n.layer.id != layer.id && n.layer.id != layer.parent)
-    {
+    if y.history().is_some_and(|n| !layer.contains(&n.layer)) {
         return Err(higher_order("vjp", y.dtype()));
     }
     let mut output = Output::new(&y);
     // A function returning only a captured value has a zero derivative.
     // Avoid retaining its unrelated graph for the pullback's lifetime.
     output.parent = layer.parent;
-    let outer = super::graph::Node::project(&output.root, layer.parent);
+    let outer = super::graph::Node::project(&output.root, &layer.outer);
     output.root = output.root.filter(|root| root.layer.id == layer.id);
     let value = if y.requires_grad() {
         y.with_history(outer)
@@ -259,9 +255,9 @@ where
     let layer = if forward_mode { layer.forward() } else { layer };
     let args = inputs
         .iter()
-        .map(|x| temporary(x, layer))
+        .map(|x| temporary(x, &layer))
         .collect::<Result<Vec<_>>>()?;
-    let _scope = mode::enter(layer);
+    let _scope = mode::trace(&layer);
     let results = enable_grad(|| f(&args)).map_err(TransformError::Callback)?;
     if results.is_empty() {
         return Err(Error::InvalidArgument {
@@ -274,7 +270,7 @@ where
     let values = results
         .into_iter()
         .map(|value| {
-            let (value, output) = project_output(value, layer)?;
+            let (value, output) = project_output(value, &layer)?;
             outputs.push(output);
             Ok(value)
         })
@@ -426,9 +422,9 @@ impl Argnums {
                 op: "argnums",
                 reason: "selected argument must be a Tensor",
             })?;
-            let selected = match layer {
+            let selected = match &layer {
                 Some(l) => l,
-                None => *layer.insert(mode::next(x.dtype())?),
+                None => layer.insert(mode::next(x.dtype())?),
             };
             *x = temporary(x, selected)?;
             targets.push(Target::new(x));
@@ -442,8 +438,8 @@ impl Argnums {
                 && x.requires_grad()
                 && ids.binary_search(&x.id()).is_err()
             {
-                check_input(x, layer)?;
-                if layer.parent == 0 || x.history().is_none_or(|n| n.layer.id != layer.parent) {
+                check_input(x, &layer)?;
+                if x.history().is_some_and(|n| n.layer.id == 0) {
                     *x = x.detach();
                 }
             }
@@ -523,7 +519,7 @@ where
 {
     move |x| {
         let layer = mode::next(x.dtype())?;
-        let input = temporary(x, layer)?;
+        let input = temporary(x, &layer)?;
         let (value, output) = forward(|| f(&input), layer).map_err(core_error)?;
         let pullback = Pullback {
             plan: Default::default(),

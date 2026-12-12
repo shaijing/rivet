@@ -23,7 +23,7 @@
 | 框架 | 对照内容 | Rivet 的选择 |
 | --- | --- | --- |
 | PyTorch `baee9fdf` | `torch/autograd/__init__.py` 的多目标梯度、`tools/autograd/derivatives.yaml` 的归约与选择规则 | 同一遍历支持多个根和中间目标。无索引极值均分，返回索引时按前向位置回传。重复覆盖只给最后一个写入者梯度。 |
-| JAX `907b63dcc5` | `jax/_src/api.py` 的函数变换、`lax/slicing.py` 的 gather 与 scatter 转置 | 复用固定点线性化，支持树形种子和参数。单输入 VJP 仍直接返回 Tensor，函数变换最多两层。 |
+| JAX `907b63dcc5` | `jax/_src/api.py` 的函数变换、`lax/slicing.py` 的 gather 与 scatter 转置 | 复用固定点线性化，支持树形种子和参数。单输入 VJP 仍直接返回 Tensor，该历史版本的函数变换最多两层，当前数据见[进度](progress.md)。 |
 | Candle `27c7147` | `candle-core/src/backprop.rs` 中 GradStore 和并列值掩码 | 梯度容器使用逻辑身份，提供借用读取和所有权移除。持久梯度另行原子提交。 |
 | Burn `b774326` | `burn-autodiff` 的检查点策略和乘积零值处理 | 以固定分段或用户成本控制重算。前后缀递推同时处理单零和多零处的高阶项。 |
 

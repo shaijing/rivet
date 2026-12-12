@@ -1,6 +1,7 @@
 //! Elementwise reverse rules. Broadcasting is a separate view operation,
 //! so the binary rules always receive inputs of the same logical shape.
 mod scaled;
+use super::{Context, cast};
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::math::FloatElement;
 use crate::{DType, Error, Result, Shape, Storage, Tensor, WithDType};
@@ -29,7 +30,7 @@ impl ArithmeticRule {
         &self,
         position: usize,
         grad: &Tensor,
-        ctx: &super::Context<'_>,
+        ctx: &Context<'_>,
     ) -> Result<Tensor> {
         match self {
             Self::Broadcast(shape) => sum_to_shape(grad, shape),
@@ -46,7 +47,7 @@ impl ArithmeticRule {
                 grad,
                 ctx,
             ),
-            Self::Weighted(rule) => rule.apply(position, grad),
+            Self::Weighted(rule) => rule.apply(position, grad, ctx),
             Self::Div {
                 numerator,
                 denominator,
@@ -87,13 +88,74 @@ pub(crate) struct Weighted {
 }
 
 impl Weighted {
-    fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
+    fn apply(&self, position: usize, grad: &Tensor, ctx: &Context<'_>) -> Result<Tensor> {
         let y = match &self.y {
             Operand::Tensor(y) => Operand::Tensor(y),
             Operand::Scalar(n) => Operand::Scalar(*n),
         };
-        let inner = (position != 2).then_some(self.inner_seed.as_ref());
-        evaluate(self.partial.derivative(position), &self.x, &y, inner, grad)
+        let partial = self.partial.derivative(position);
+        if !ctx.recording() {
+            let inner = (position != 2).then_some(self.inner_seed.as_ref());
+            return evaluate(partial, &self.x, &y, inner, grad);
+        }
+        if position == 2 {
+            // The derivative with respect to the seed is the same partial
+            // applied to a new cotangent, including both operand histories.
+            return weighted(self.partial, &self.x, y, grad, ctx);
+        }
+        let x = cast(&ctx.input(&self.x, 0)?, DType::F64)?;
+        let g = cast(&ctx.input(&self.inner_seed, 2)?, DType::F64)?;
+        let h = cast(grad, DType::F64)?;
+        let curvature = match y {
+            Operand::Scalar(0. | 1.) => return grad.zeros_like(),
+            Operand::Scalar(n) => x.powf(n - 2.)?.affine(n * (n - 1.), 0.)?,
+            Operand::Tensor(t) => {
+                // Integer exponents are static, and all allowed i32
+                // exponents convert exactly even for F32 bases.
+                let exponent = if t.storage.dtype().is_int() {
+                    Tensor::from_saved(t)?.to_dtype(DType::F64)?
+                } else {
+                    cast(&ctx.input(t, 1)?, DType::F64)?
+                };
+                curvature(partial, &x, &exponent)?
+            }
+        };
+        cast(&curvature.mul(&g.mul(&h)?)?, grad.dtype())
+    }
+}
+
+// A nonterminal second partial must itself support both JVP and VJP.
+// Sanitize singular inactive lanes before taking a logarithm or power,
+// so their reverse passes cannot multiply an invalid value by zero.
+fn curvature(partial: Partial, x: &Tensor, y: &Tensor) -> Result<Tensor> {
+    use Partial::*;
+    match partial {
+        NumeratorDenominator => y.powf(-2.)?.neg(),
+        DenominatorDenominator => x.affine(2., 0.)?.mul(&y.powf(-3.)?),
+        BaseBase => {
+            let at_zero = x.eq_scalar(0f64)?;
+            let constant = y.eq_scalar(0f64)?.add(&y.eq_scalar(1f64)?)?;
+            let base = at_zero.mul(&constant)?.where_cond(&x.ones_like()?, x)?;
+            let coefficient = y.mul(&y.affine(1., -1.)?)?;
+            coefficient.mul(&base.pow(&y.affine(1., -2.)?)?)
+        }
+        BaseExponent | ExponentExponent => {
+            let inactive = if matches!(partial, BaseExponent) {
+                y.eq_scalar(0f64)?.add(&y.gt_scalar(1f64)?)?
+            } else {
+                y.gt_scalar(0f64)?
+            };
+            let mask = x.eq_scalar(0f64)?.mul(&inactive)?;
+            let base = mask.where_cond(&x.ones_like()?, x)?;
+            let value = if matches!(partial, BaseExponent) {
+                let coefficient = y.mul(&base.log()?)?.affine(1., 1.)?;
+                coefficient.mul(&base.pow(&y.affine(1., -1.)?)?)?
+            } else {
+                base.pow(y)?.mul(&base.log()?.square()?)?
+            };
+            mask.where_cond(&x.zeros_like()?, &value)
+        }
+        Base | Exponent | Denominator => unreachable!("seed partials use the original rule"),
     }
 }
 
@@ -101,7 +163,7 @@ pub(super) fn scalar_power_backward(
     x: &Arc<SavedTensor>,
     n: f64,
     grad: &Tensor,
-    ctx: &super::Context<'_>,
+    ctx: &Context<'_>,
 ) -> Result<Tensor> {
     weighted(Partial::Base, x, Operand::Scalar(n), grad, ctx)
 }
@@ -111,7 +173,7 @@ fn weighted(
     x: &Arc<SavedTensor>,
     y: Operand<&Arc<SavedTensor>>,
     grad: &Tensor,
-    ctx: &super::Context<'_>,
+    ctx: &Context<'_>,
 ) -> Result<Tensor> {
     let value = evaluate(partial, x, &y, None, grad)?;
     if !ctx.recording() {

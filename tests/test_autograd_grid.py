@@ -126,3 +126,29 @@ def test_zero_padding_uses_right_derivative_at_integer_center():
     q = Tensor([[[-1.0, -1.0], [1.0, 1.0]]])
     dq = grad(lambda t: x.grid_sample_2d(t, align_corners=True).sum())(q)
     np.testing.assert_array_equal(dq.numpy(), [[[1.0, 3.0], [-4.5, -4.5]]])
+
+
+def test_repeated_grid_transpose_on_bilinear_cell():
+    from itertools import permutations
+
+    image = Tensor([[[1.0, 2.0], [3.0, 8.0]]], dtype="float64")
+    right = Tensor([[[1.0, 0.0]]], dtype="float64")
+    down = Tensor([[[0.0, 1.0]]], dtype="float64")
+
+    def sample(a, x, y):
+        return (a * image).grid_sample_2d(x * right + y * down).sum()
+
+    t = Tensor(0.125, dtype="float64")
+    for order in permutations(range(3)):
+        f = sample
+        for position in order:
+            f = grad(f, position)
+        assert f(t, t, t).item() == 4
+
+    def loss(v):
+        return sample(v, v, v).square()
+
+    f = loss
+    for _ in range(6):
+        f = grad(f)
+    assert f(t).item() == 720 * 16

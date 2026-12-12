@@ -43,3 +43,23 @@ fn nearest_grid_derivative_is_zero_and_empty_batches_are_safe() -> Result<()> {
     assert_eq!(g.shape(), empty.shape());
     Ok(())
 }
+
+#[test]
+fn image_and_grid_cubic_through_repeated_transposes() -> Result<()> {
+    let image = Tensor::from_slice(&[1f64, 2., 3., 8.], [1, 2, 2], &CPU)?;
+    let direction = Tensor::from_slice(&[1f64, 1.], [1, 1, 2], &CPU)?;
+    let t = Tensor::full(0.125f64, (), &CPU)?;
+    // On this cell the interpolated value is t (3.5 + 7t + 4t²).
+    let f = |v: &Tensor| {
+        image
+            .broadcast_mul(v)?
+            .grid_sample_2d(&direction.broadcast_mul(v)?, Default::default())?
+            .sum_all()
+    };
+    assert_eq!(grad(grad(grad(f)))(&t)?.to_scalar::<f64>()?, 24.);
+    let loss = |v: &Tensor| f(v)?.square();
+    let third = grad(grad(grad(loss)));
+    let fourth = grad(third);
+    assert_eq!(grad(grad(fourth))(&t)?.to_scalar::<f64>()?, 720. * 16.);
+    Ok(())
+}

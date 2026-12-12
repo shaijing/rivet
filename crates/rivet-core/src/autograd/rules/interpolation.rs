@@ -56,15 +56,14 @@ impl InterpolationRule {
                     }))
                 })
             }
-            Self::ResizeAdjoint { output, options } => cpu::resize(grad, *output, *options),
+            Self::ResizeAdjoint { output, options } => grad.interpolate2d(*output, *options),
             Self::Fold(plan) => {
                 let g = canonical(grad, plan.options.layout)?;
                 cpu::unfold_image(&g, plan.kernel, plan.options)?.record([&g], || {
                     Ok(VjpRule::Interpolation(Self::Columns(plan.clone())))
                 })
             }
-            Self::Columns(plan) => cpu::fold_image(
-                grad,
+            Self::Columns(plan) => grad.fold2d(
                 plan.output,
                 plan.kernel,
                 ConvOptions {

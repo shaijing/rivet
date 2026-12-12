@@ -150,7 +150,7 @@ def _directional(transform, f, primals, tangents):
 
 
 def hvp(f, primals, tangents):
-    """Apply the scalar Hessian to a constant direction without building it.
+    """Apply the scalar Hessian without building it. Outer transforms can differentiate the direction.
 
     Use a tuple of primals and matching tuple of directions for multiple inputs.
     """

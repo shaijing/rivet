@@ -40,9 +40,9 @@ for transform in (jacrev, jacfwd):
 
 ## 二阶导数与内存
 
-Hessian 接口要求标量输出，等价于 `jacfwd(grad(f))`。对于多输入，块 `[i][j]` 的前半部分轴来自第 i 个输入的梯度，后半部分轴来自第 j 个输入。两层以上的求导会报告 `HigherOrderUnsupported`。在非光滑点，二阶导数沿用底层算子的分段约定，不能据此推断经典 Hessian 存在。
+Hessian 接口要求标量输出，等价于 `jacfwd(grad(f))`。对于多输入，块 `[i][j]` 的前半部分轴来自第 i 个输入的梯度，后半部分轴来自第 j 个输入。可对标量目标的 Hessian 继续求导。在非光滑点，二阶导数沿用底层算子的分段约定，不能据此推断经典 Hessian 存在。
 
-`hvp` 通过外层 VJP 计算 `grad(Σᵢ ⟨gradᵢ(f), vᵢ⟩)`。所有方向均作为常量处理，形状、dtype 和设备按输入逐项校验。它计算 Hessian 的转置与方向的乘积，对二阶连续可微的标量函数等于 Hv。该路径无需分配完整 Hessian。
+`hvp` 通过外层 VJP 计算 `grad(Σᵢ ⟨gradᵢ(f), vᵢ⟩)`。方向在本次乘积中固定，对外层变换保留依赖，形状、dtype 和设备按输入逐项校验。它计算 Hessian 的转置与方向的乘积，对二阶连续可微的标量函数等于 Hv。该路径无需分配完整 Hessian。
 
 ```rust
 use rivet_core::{Device, Result, Tensor, autograd::{hessian, hvp}};

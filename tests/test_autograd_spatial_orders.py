@@ -42,7 +42,7 @@ def test_actual_orders(op, dtype):
     assert x.supports_backward(op)
     assert x.supports_backward(op, dtype, order=1)
     assert x.supports_backward(op, order=2)
-    assert not x.supports_backward(op, order=3)
+    assert x.supports_backward(op, order=3)
 
     def energy(t):
         return transform(t).square().sum()
@@ -60,9 +60,13 @@ def test_actual_orders(op, dtype):
     assert expected > 0
     np.testing.assert_allclose((first * x).sum().item(), expected, rtol=tol, atol=tol)
     np.testing.assert_allclose(second.numpy(), first.numpy(), rtol=tol, atol=tol)
-    with pytest.raises(AutogradError) as exc:
-        grad(lambda t: hv(t).sum())(x)
-    assert exc.value.kind == "HigherOrderUnsupported"
+    third = grad(lambda t: hv(t).sum())(x)
+    np.testing.assert_array_equal(third.numpy(), np.zeros(x.shape))
+    # A cubic objective also requires the operator to propagate live seeds.
+    cubic = grad(lambda t: (transform(t) ** 3).sum())
+    curvature = grad(lambda t: (cubic(t) * x).sum())
+    action = grad(lambda t: (curvature(t) * x).sum())(x)
+    np.testing.assert_allclose(action.numpy(), 2 * cubic(x).numpy(), rtol=tol, atol=tol)
 
 
 @pytest.mark.parametrize("op", sorted(CASES))
@@ -70,7 +74,7 @@ def test_actual_orders(op, dtype):
 def test_invalid_leaf_cannot_enter_a_transform(op, dtype):
     shape, transform = CASES[op]
     x = Tensor.ones(shape, dtype=dtype)
-    for order in (1, 2):
+    for order in (1, 2, 3, 10):
         assert not x.supports_backward(op, order=order)
     with pytest.raises(AutogradError) as exc:
         grad(lambda t: transform(t).sum())(x)

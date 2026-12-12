@@ -111,14 +111,14 @@ fn primals(inputs: &[Tensor], higher: bool) -> Vec<Tensor> {
     let parent = inputs
         .iter()
         .filter_map(Tensor::history)
-        .max_by_key(|n| n.layer.id)
-        .map_or(0, |n| n.layer.parent);
+        .max_by_key(|n| n.layer.depth)
+        .map(|n| &n.layer.outer);
     inputs
         .iter()
         .map(|x| {
             if !x.requires_grad() {
                 x.clone()
-            } else if higher && parent != 0 {
+            } else if higher && let Some(parent) = parent {
                 x.with_history(Node::project(&x.history().cloned(), parent))
             } else {
                 x.detach()
@@ -132,7 +132,7 @@ fn clean(t: Tensor) -> Result<Tensor> {
         if node.layer.id == 0 {
             return Ok(t.detach());
         }
-        if node.layer.id != mode::active().id {
+        if !mode::active().contains(&node.layer) {
             return Err(super::higher_order("custom derivative", t.dtype()));
         }
     }

@@ -57,7 +57,7 @@ impl Context<'_> {
             unreachable!()
         };
         Ok(
-            match Node::project(&inputs[position], self.0.layer.parent) {
+            match Node::project(&inputs[position], &self.0.layer.outer) {
                 Some(edge) => value.with_history(Some(edge)),
                 None => value,
             },

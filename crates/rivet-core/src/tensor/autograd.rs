@@ -63,7 +63,7 @@ impl Tensor {
 
     pub(crate) fn temporary_leaf(&self, op: &'static str, layer: Layer) -> Result<Self> {
         self.validate_leaf(op)?;
-        let outer = Node::project(&self.0.history, layer.parent);
+        let outer = Node::project(&self.0.history, &layer.outer);
         let node = Arc::new(Node {
             id: TensorId::new(),
             extras: Default::default(),
@@ -100,7 +100,9 @@ impl Tensor {
             positions.stride().to_vec(),
             dense.layout().start_offset() + positions.start_offset(),
         )?;
-        dense.with_shared_storage(layout)
+        dense
+            .with_shared_storage(layout)?
+            .record_selection(&dense, |_| Ok((positions.clone(), Vec::new())))
     }
 
     pub(crate) fn from_saved(saved: &SavedTensor) -> Result<Self> {
@@ -270,27 +272,22 @@ impl Tensor {
         };
         // Independent temporary graphs cannot be combined as if one were
         // the parent of the other. Persistent values may be captured freely.
-        let mut active: Option<Layer> = None;
+        let mut active = Layer::default();
         for node in inputs.clone().flatten().filter_map(|t| t.history()) {
-            let layer = node.layer;
-            if layer.id == 0 {
+            let layer = &node.layer;
+            if active.contains(layer) {
                 continue;
             }
-            if let Some(previous) = active {
-                if layer.id != previous.id
-                    && layer.parent != previous.id
-                    && previous.parent != layer.id
-                {
-                    return Err(crate::autograd::higher_order("record", self.dtype()));
-                }
-                if previous.parent == layer.id {
-                    continue;
-                }
+            if !layer.contains(&active) {
+                return Err(crate::autograd::higher_order("record", self.dtype()));
             }
-            active = Some(layer);
+            active = layer.clone();
+        }
+        if active.closed() {
+            return Err(crate::autograd::higher_order("record", self.dtype()));
         }
         let mut rule = rule(&self)?;
-        if active.is_some_and(Layer::tracing_tangents) {
+        if active.tracing_tangents() {
             rule = VjpRule::Linearized(Arc::new((rule, self.shape().clone(), self.dtype())));
         }
         let kind = NodeKind::Op {
@@ -300,11 +297,7 @@ impl Tensor {
         // Fresh backend outputs already have a unique id and handle. A future
         // identity shortcut may return an alias and must leave the source alone.
         if let Some(result) = Arc::get_mut(&mut self.0) {
-            result.history = Some(Arc::new(Node::in_layer(
-                result.id,
-                kind,
-                active.unwrap_or_default(),
-            )));
+            result.history = Some(Arc::new(Node::in_layer(result.id, kind, active)));
         } else {
             self = self.alias_with_history(Some(kind));
         }

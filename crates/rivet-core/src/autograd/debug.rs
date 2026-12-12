@@ -269,7 +269,7 @@ impl Node {
                 }
                 if next
                     .history()
-                    .is_some_and(|n| n.layer.id != 0 && n.layer.id != self.layer.parent)
+                    .is_some_and(|n| !self.layer.outer.contains(&n.layer))
                 {
                     return Err(super::higher_order("register_hook", grad.dtype()));
                 }

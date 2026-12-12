@@ -1,6 +1,6 @@
 //! Grouped statistics and prefix products. All derivatives follow the same
 //! logical grouping as the forward reduction, even for strided inputs.
-use super::{Context, arithmetic::product};
+use super::{Context, arithmetic::product, cast};
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::{math::FloatElement, reductions::Aggregate};
 use crate::{DType, Error, Result, Shape, Storage, Tensor, WithDType};
@@ -129,6 +129,13 @@ impl StatisticsRule {
         } else {
             Pass::Reverse
         };
+        // A pullback of the reverse node can still depend on the primal,
+        // its original seed and the new direction. A single saved seed
+        // cannot represent those dependencies for the next transform.
+        if pass != Pass::Reverse && ctx.recording() {
+            let seed = self.seed.as_deref().filter(|_| pass == Pass::Curvature);
+            return self.groups.compose(ctx, grad, seed);
+        }
         let value = match grad.dtype() {
             DType::F32 => self.groups.run::<f32>(pass, grad, self.seed.as_deref())?,
             DType::F64 => self.groups.run::<f64>(pass, grad, self.seed.as_deref())?,
@@ -168,6 +175,58 @@ fn saved<T: WithDType>(value: &SavedTensor) -> Result<&[T]> {
 }
 
 impl Groups {
+    // Differentiate J(x)^T g in its two arguments. For x we need
+    // H(g·f)(x) h, and for g we need J(x) h. Keep the grouped layout
+    // internal so the same expressions serve every axis and keepdim.
+    fn compose(
+        &self,
+        ctx: &Context<'_>,
+        grad: &Tensor,
+        seed: Option<&SavedTensor>,
+    ) -> Result<Tensor> {
+        let scan = self.kind == Kind::Cumprod;
+        let reduced = seed.is_none() && !scan;
+        if grad.elem_count() == 0 {
+            let shape = if reduced {
+                &self.output
+            } else {
+                self.input.layout.shape()
+            };
+            return Tensor::zeros(shape, grad.dtype(), grad.device());
+        }
+        let rows = grad.elem_count() / self.width;
+        let group = |v: &Tensor| {
+            cast(
+                &v.permute(&self.order)?.reshape([rows, self.width])?,
+                DType::F64,
+            )
+        };
+        let x = group(&ctx.input(&self.input, 0)?)?;
+        let h = group(grad)?;
+        let g = seed
+            .map(|saved| {
+                let v = ctx.input(saved, 1)?;
+                if scan {
+                    group(&v)
+                } else {
+                    cast(&v.reshape([rows, 1])?, DType::F64)
+                }
+            })
+            .transpose()?;
+        let value = match self.kind {
+            Kind::Product | Kind::Cumprod => product_action(&x, &h, g.as_ref(), scan)?,
+            Kind::Variance | Kind::Std => {
+                moment_action(&x, &h, g.as_ref(), self.divisor, self.kind == Kind::Std)?
+            }
+        };
+        let value = cast(&value, grad.dtype())?;
+        if reduced {
+            return value.reshape(&self.output);
+        }
+        let layout = self.input.layout.permute(&self.order)?;
+        self.restore_order(value.reshape(layout.shape())?)
+    }
+
     fn run<T: WithDType + FloatElement>(
         &self,
         pass: Pass,
@@ -264,7 +323,14 @@ impl Groups {
                 Ok(())
             })
         })?;
-        if reduced || self.order.iter().copied().eq(0..self.order.len()) {
+        if reduced {
+            return Ok(output);
+        }
+        self.restore_order(output)
+    }
+
+    fn restore_order(&self, output: Tensor) -> Result<Tensor> {
+        if self.order.iter().copied().eq(0..self.order.len()) {
             return Ok(output);
         }
         let mut inverse = vec![0; self.order.len()];
@@ -273,6 +339,114 @@ impl Groups {
         }
         output.permute(&inverse)
     }
+}
+
+// Run the same division-free polynomial recurrences as products(), with
+// all groups in a single column operation. Zero factors retain every mixed
+// partial. Only the Hessian action needs to keep earlier prefix states.
+fn product_action(x: &Tensor, h: &Tensor, g: Option<&Tensor>, scan: bool) -> Result<Tensor> {
+    let width = x.dims()[1];
+    let mut prefix = Tensor::ones([x.dims()[0], 1], x.dtype(), x.device())?;
+    let mut tangent = prefix.zeros_like()?;
+    let mut states = Vec::new();
+    let mut columns = Vec::with_capacity(width);
+    for i in 0..width {
+        if g.is_some() {
+            states.push((prefix.clone(), tangent.clone()));
+            if i + 1 == width {
+                break;
+            }
+        }
+        let factor = x.narrow(1, i, 1)?;
+        tangent = tangent
+            .mul(&factor)?
+            .add(&prefix.mul(&h.narrow(1, i, 1)?)?)?;
+        if g.is_none() && scan {
+            columns.push(tangent.clone());
+        }
+        if i + 1 != width {
+            prefix = prefix.mul(&factor)?;
+        }
+    }
+    if let Some(g) = g {
+        let mut q = if scan {
+            g.narrow(1, width - 1, 1)?
+        } else {
+            g.clone()
+        };
+        let mut dq = q.zeros_like()?;
+        for (i, (p, dp)) in states.into_iter().enumerate().rev() {
+            columns.push(dp.mul(&q)?.add(&p.mul(&dq)?)?);
+            if i != 0 {
+                let factor = x.narrow(1, i, 1)?;
+                dq = dq.mul(&factor)?.add(&q.mul(&h.narrow(1, i, 1)?)?)?;
+                q = q.mul(&factor)?;
+                if scan {
+                    q = q.add(&g.narrow(1, i - 1, 1)?)?;
+                }
+            }
+        }
+        columns.reverse();
+    } else if !scan {
+        return Ok(tangent);
+    }
+    Tensor::cat(&columns.iter().collect::<Vec<_>>(), 1)
+}
+
+// A common scale cancels algebraically for every positive choice, so
+// freeze it as numerical metadata and keep the data path differentiable.
+fn centered(v: &Tensor) -> Result<(Tensor, Tensor)> {
+    let scale = crate::autograd::no_grad(|| {
+        let max = v.abs()?.max_keepdim(1)?;
+        // Like moments(), scale by powers of two so a large common
+        // offset does not introduce rounding before the subtraction.
+        max.with_cpu_storage_inner(|storage, layout| {
+            let data = f64::cpu_storage_ref_as_slice(storage)?;
+            let scales = layout.strided_index().map(|i| {
+                if data[i] == 0. {
+                    1.
+                } else {
+                    power_of_two(data[i])
+                }
+            });
+            Tensor::from_exact_iter(scales, max.shape(), max.device())
+        })
+    })?;
+    let scaled = v.broadcast_div(&scale)?;
+    let shifted = scaled.broadcast_sub(&scaled.narrow(1, 0, 1)?)?;
+    Ok((shifted.broadcast_sub(&shifted.mean_keepdim(1)?)?, scale))
+}
+
+fn moment_action(
+    x: &Tensor,
+    h: &Tensor,
+    g: Option<&Tensor>,
+    divisor: f64,
+    std: bool,
+) -> Result<Tensor> {
+    let (d, hscale) = centered(h)?;
+    if !std && let Some(g) = g {
+        return d.broadcast_mul(&g.mul(&hscale)?.affine(2. / divisor, 0.)?);
+    }
+    let (c, scale) = centered(x)?;
+    let dot = c.mul(&d)?.sum_keepdim(1)?;
+    if !std {
+        return dot.mul(&scale)?.mul(&hscale)?.affine(2. / divisor, 0.);
+    }
+    let squares = c.square()?.sum_keepdim(1)?;
+    // Use the constant zero map at zero variance. Mask the denominator
+    // before division to avoid a singular derivative on inactive lanes.
+    let zero = squares.eq_scalar(0f64)?;
+    let safe = zero.where_cond(&squares.ones_like()?, &squares)?;
+    let sigma = safe.div_scalar(divisor)?.sqrt()?;
+    let factor = hscale.div(&sigma)?.div_scalar(divisor)?;
+    let result = if let Some(g) = g {
+        let orthogonal = d.sub(&c.broadcast_mul(&dot.div(&safe)?)?)?;
+        orthogonal.broadcast_mul(&factor.mul(g)?.div(&scale)?)?
+    } else {
+        dot.mul(&factor)?
+    };
+    zero.where_cond(&result.zeros_like()?, &result)
 }
 
 // Prefix and suffix products can exceed f64 even when their combination

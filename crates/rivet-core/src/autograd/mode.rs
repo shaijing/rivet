@@ -1,6 +1,14 @@
 //! Grad mode belongs to the calling thread. A worker doing Tensor operations
 //! can capture the caller's bool and install it with a fresh guard.
-use std::{cell::Cell, marker::PhantomData, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    marker::PhantomData,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 thread_local! {
     static RECORDING: Cell<bool> = const { Cell::new(true) };
@@ -54,51 +62,109 @@ pub fn enable_grad<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-// A layer identifies one invocation, not the thread or its current depth.
-// Zero is reserved for ordinary eager execution outside a transform.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Layer {
+// The empty handle represents eager execution and needs no allocation.
+
+#[derive(Clone, Default)]
+pub(crate) struct Layer(Option<Arc<Frame>>);
+
+pub(crate) struct Frame {
+    closed: AtomicBool,
     pub(crate) id: u64,
     pub(crate) parent: u64,
+    pub(crate) outer: Layer,
+    pub(crate) depth: usize,
+    forward: bool,
+    tracing_tangents: bool,
+}
+
+impl std::ops::Deref for Layer {
+    type Target = Frame;
+    fn deref(&self) -> &Frame {
+        static EAGER: Frame = Frame {
+            closed: AtomicBool::new(false),
+            id: 0,
+            parent: 0,
+            outer: Layer(None),
+            depth: 0,
+            forward: false,
+            tracing_tangents: false,
+        };
+        self.0.as_deref().unwrap_or(&EAGER)
+    }
 }
 
 impl Layer {
-    // Reserve the low bit for linearization. Unlike a thread-local flag,
-    // the layer follows a temporary tensor into another worker.
     pub(super) fn forward(mut self) -> Self {
-        self.id |= 1;
+        let frame =
+            Arc::get_mut(self.0.as_mut().expect("fresh transform")).expect("unshared frame");
+        frame.forward = true;
         self
     }
-    pub(crate) fn tracing_tangents(self) -> bool {
-        (self.id | self.parent) & 1 != 0
+    pub(crate) fn tracing_tangents(&self) -> bool {
+        self.forward || self.tracing_tangents
+    }
+
+    pub(crate) fn closed(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|frame| frame.closed.load(Ordering::Acquire))
+    }
+
+    // Depth orders related frames, but cannot identify siblings.
+    pub(crate) fn contains(&self, other: &Layer) -> bool {
+        if other.id == 0 {
+            return true;
+        }
+        let mut cursor = self;
+        while cursor.depth > other.depth {
+            cursor = &cursor.outer;
+        }
+        cursor.id == other.id
     }
 }
 
 thread_local! {
-    static ACTIVE: Cell<Layer> = const { Cell::new(Layer {id:0, parent:0}) };
+    static ACTIVE: RefCell<Layer> = const { RefCell::new(Layer(None)) };
     static REVERSING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(super) fn active() -> Layer {
-    ACTIVE.get()
+    ACTIVE.with_borrow(Clone::clone)
 }
 
 pub(super) fn next(dtype: crate::DType) -> crate::Result<Layer> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(2);
-    let parent = active();
-    if parent.parent != 0 || REVERSING.get() {
+    use std::sync::atomic::AtomicU64;
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    if REVERSING.get() {
         return Err(super::higher_order("grad", dtype));
     }
-    Ok(Layer {
-        id: NEXT.fetch_add(2, Ordering::Relaxed),
-        parent: parent.id,
+    let outer = active();
+    Ok(Layer(Some(Arc::new(Frame {
+        closed: AtomicBool::new(false),
+        id: NEXT.fetch_add(1, Ordering::Relaxed),
+        parent: outer.id,
+        depth: outer.depth + 1,
+        forward: false,
+        tracing_tangents: outer.tracing_tangents(),
+        outer,
+    }))))
+}
+
+// Only the owner closes a trace. Installing its context on a worker
+// or restoring a parent after nested execution must not invalidate it.
+pub(super) fn trace(layer: &Layer) -> impl Drop + use<> {
+    let scope = enter(layer.clone());
+    let layer = layer.clone();
+    std::mem::DropGuard::new(scope, move |_| {
+        layer.closed.store(true, Ordering::Release);
     })
 }
 
 pub(super) fn enter(layer: Layer) -> impl Drop {
     let previous = ACTIVE.replace(layer);
-    std::mem::DropGuard::new(PhantomData::<Rc<()>>, move |_| ACTIVE.set(previous))
+    std::mem::DropGuard::new(PhantomData::<Rc<()>>, move |_| {
+        ACTIVE.replace(previous);
+    })
 }
 
 pub(super) fn reverse(

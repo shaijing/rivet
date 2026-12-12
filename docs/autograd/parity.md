@@ -1,0 +1,41 @@
+# 自动微分对照记录
+
+## 01 · CPU 标量高阶求导
+
+在 Intel Core Ultra 7 270K Plus、Linux x86_64、Python 3.13.15 上，用 [共享脚本](../../bench/autograd_reference_orders.py) 分进程执行。JAX 和 jaxlib 均为 0.11.2，显式开启 x64。PyTorch 2.14.0+cu130 使用 `torch.func` 和 CPU 张量。参考环境可与 Rivet 环境分开安装，运行 Rivet 用例无需导入其他框架。
+
+```bash
+# REF_PYTHON 指向安装上述参考版本的解释器
+"$REF_PYTHON" bench/autograd_reference_orders.py jax
+"$REF_PYTHON" bench/autograd_reference_orders.py torch
+.venv/bin/python bench/autograd_reference_orders.py rivet
+```
+
+使用固定输入，检查标量形状和 F64 类型。解析对照取 `rtol=1e-13`、`atol=1e-14`。F 表示方向为 1 的 JVP，R 表示 grad，按内层到外层排列。脚本对运行错误、形状或类型不符、数值超差均返回非零退出码。
+
+| 用例 | JAX 与 PyTorch 的实测结果 | Rivet 基线 `29a38b4` |
+| --- | --- | --- |
+| `x**4`，x=2，一至六阶 | 32、48、48、24、0、0 | 32、48，三至六阶拒绝 |
+| exp，x=0.5，一至九阶 | 均为 1.6487212707001282 | 前两阶一致，三至九阶拒绝 |
+| sin，x=0.5，一至九阶 | cos、−sin、−cos、sin 循环，九阶为 0.8775825618903728 | 前两阶一致，三至九阶拒绝 |
+| `exp(a*b)`，a=0.5、b=0.25，aab、aba、baa | 均为 `(2*b+a*b**2)*exp(a*b)`，即 0.6019851156917515 | 三种均拒绝 |
+| sin，x=0.5，FFF、FFR、FRF、FRR、RFF、RFR、RRF、RRR | 均为 −0.8775825618903728 | 八种均拒绝 |
+
+两套参考实现分别通过 35/35，最大绝对误差均为 0。基线通过 6/35，最大绝对误差为 0 的统计只含这六个数值，其余 29 项均为 `HigherOrderUnsupported`。此表仅覆盖上述标量样例，尚需独立核验 Rust 执行结果、其他原语、树、批处理、编译及设备组合。
+
+## 追踪和生命周期的源码依据
+
+以下为本地源码提交，与上面的运行时包版本分开记录。
+
+- JAX `907b63dcc5` 的 `jax/_src/interpreters/ad.py` 中，`JVPTrace` 按 tag 身份拆出当前层，未命中时保留原值并给出符号零切向。规则在父追踪中执行，因此外层依赖仍然有效。`LinearizeTrace` 区分父追踪与记录切向程序的追踪，`linearize_subtrace_2` 复用来自输入或输出的残差。`jax/_src/core.py` 的 `Trace.invalidate` 与 `ensure_no_leaks` 把有效期和泄漏诊断分开。Rivet 需要按调用身份判断归属，退出时仅剥离当前变换，保留祖先历史。
+- PyTorch `baee9fdf` 的 `torch/csrc/autograd/engine.cpp` 在 `GraphTask` 内维护依赖计数和待执行输入，按 `keep_graph_` 决定是否释放保存值。工作线程阻塞等待同队列的嵌套反传会造成死锁。Rivet 应分别检查函数变换嵌套、执行器重入和原图保留，工作线程要能恢复调用上下文。
+- Candle `27c7147` 的 `candle-core/src/backprop.rs` 按 TensorId 存储梯度，处理节点时移走临时梯度。默认 detach 会切断更高阶依赖。Rivet 可复用临时槽的所有权，在外层仍需跟踪时须保留梯度的历史。
+- Burn `b774326` 的 `crates/burn-autodiff/src/tensor.rs` 通过 `NodeGuard` 保护子节点注册过程。`grads.rs` 的 `consume_if_registered` 对临时梯度执行移除，持久梯度则保留。Rivet 应区分注册期间引用、可复用残差、单次执行的临时量和持久槽，分别检查释放时机。
+
+## M1 追踪层改造后
+
+Release 下 Rivet Python 通过同一脚本 35/35，最大绝对误差为 0。Rust 的 autograd_higher 覆盖 x=2 的四次幂一至六阶、exp 与 sin 一至十阶、x=0.5 的八种三层组合、跳层捕获以及 HVP 方向依赖。Python 另测 x=2 的四次幂至十阶。两个测试入口均复用 Rust 的求导实现。
+
+[一元函数对照](../../bench/autograd_reference_unary.py) 使用 mpmath 1.3.0、60 位精度，按 `|误差|/(1+|参考|)` 统计。F64、F32 各 180 个一至五阶导数和 288 个三层正反向组合，另有 252 个 F64 幂和除法混合偏导至六阶。F64 三组最坏误差依次为 1.65e-13、1.17e-14、9.76e-16。F32 两组为 6.63e-4、5.45e-6。最差样例是 x≈0.4 时 sin(x)/x 的五阶导数，F32 运算发生相消，结果 −0.05526543，参考 −0.05596541。该脚本同时报告按项幅度调整的误差。高阶中间值超过 F64 可表示范围时仍需专项验证。
+
+注册表测试检查 CPU 浮点规则对正阶开放，逐项执行一至三阶及活跃种子。三阶用例覆盖一个选定输入和方向。更高阶覆盖代表性规则，网格采样对照六阶多项式，卷积与 STFT 对照四阶交叉项。未穷举每个算子的所有布局、极值、方向、混合精度与组合。

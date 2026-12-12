@@ -195,13 +195,22 @@ fn check(op: BackendOp, method: impl Fn(&Tensor) -> Result<Tensor>) -> Result<()
                 order + 1
             );
         }
-        for order in [0, 3, usize::MAX] {
-            assert!(!x.supports_backward_order(op, dtype, order));
+        assert!(!x.supports_backward_order(op, dtype, 0));
+        for order in [3, 10, usize::MAX] {
+            assert!(x.supports_backward_order(op, dtype, order));
         }
         let third = grad(|t| second(t)?.sum_all());
-        assert!(
-            matches!(third(&x),Err(Error::Autograd(e)) if e.kind==AutogradErrorKind::HigherOrderUnsupported)
-        );
+        let actual = third(&x)?.to_dtype(DType::F64)?.to_vec::<f64>()?;
+        let shift = input.ones_like()?.mul_scalar(step)?;
+        let reference = second(&input.add(&shift)?)?
+            .sub(&second(&input.sub(&shift)?)?)?
+            .div_scalar(2. * step)?;
+        for (a, b) in actual.into_iter().zip(reference.to_vec::<f64>()?) {
+            assert!(
+                (a - b).abs() < 1e-5 * (1. + b.abs()),
+                "{op:?} {dtype:?} third derivative {a} vs {b}"
+            );
+        }
     }
     for dtype in [DType::I64, DType::BF16, DType::F16] {
         assert!(!input.supports_backward_order(op, dtype, 1));

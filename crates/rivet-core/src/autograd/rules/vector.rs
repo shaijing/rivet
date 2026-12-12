@@ -1,6 +1,6 @@
 //! Lp norms and vector normalization. In backward, place the vector axis
 //! last so a group is read in logical order regardless of its stride.
-use super::{Context, arithmetic::product};
+use super::{Context, arithmetic::product, cast};
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::utils::ReduceElement;
 use crate::tensor::ScaledNorm;
@@ -143,10 +143,131 @@ impl VectorRule {
                             .expect("input gradient needs the inner seed"),
                     )
                 };
-                evaluate(&Tensor::from_saved(input)?, grad, *p, *kind, action)
+                if !ctx.recording() {
+                    return evaluate(&Tensor::from_saved(input)?, grad, *p, *kind, action);
+                }
+                let x = cast(&ctx.input(input, 0)?, DType::F64)?;
+                let u = cast(grad, DType::F64)?;
+                let g = match action {
+                    Action::Second(seed) => Some(cast(&ctx.input(seed, 1)?, DType::F64)?),
+                    Action::Push => None,
+                    Action::Pull => unreachable!(),
+                };
+                cast(&contraction(&x, &u, g.as_ref(), *p, *kind)?, grad.dtype())
             }
         }
     }
+}
+
+// Differentiate J(x)^T g in the seed (J u) or in the input (H_g u).
+// Keep x, g and u separate so another transform can select any of them.
+// All vectors have their feature axis last, including for noncontiguous views.
+fn contraction(
+    x: &Tensor,
+    u: &Tensor,
+    g: Option<&Tensor>,
+    p: f64,
+    kind: Function,
+) -> Result<Tensor> {
+    let axis = x.rank() - 1;
+    let eps = match kind {
+        Function::Norm if p == 0. => {
+            return if g.is_some() {
+                x.zeros_like()
+            } else {
+                Tensor::zeros(&x.dims()[..axis], x.dtype(), x.device())
+            };
+        }
+        Function::Norm => 0.,
+        Function::QuadraticNorm(eps) => {
+            // The gradient of the continued L2 norm is normalize(x). Its
+            // Jacobian is symmetric, including inside the epsilon ball.
+            return match g {
+                Some(g) => pullback(x, axis, p, Function::Normalize(eps), u)?
+                    .broadcast_mul(&g.unsqueeze(axis)?),
+                None => x.normalize(axis, p, eps)?.mul(u)?.sum(axis),
+            };
+        }
+        Function::Normalize(eps) => eps,
+    };
+    // A fixed change of units cancels in d = scale * ||x/scale||. Keep
+    // the factors separate so d can exceed the largest finite value.
+    let scale = x.detach().abs()?.max_keepdim(axis)?.clamp_min(1f64)?;
+    let norm = x.broadcast_div(&scale)?.vector_norm(axis, p, true)?;
+    let inactive = if eps == 0. {
+        norm.eq_scalar(0f64)?
+    } else {
+        norm.mul(&scale)?.lt_scalar(eps)?
+    };
+    let fallback = if eps == 0. {
+        norm.ones_like()?
+    } else {
+        scale.rdiv_scalar(eps)?
+    };
+    let factor = inactive.where_cond(&fallback, &norm)?;
+    let divide = |v: &Tensor| v.broadcast_div(&scale)?.broadcast_div(&factor);
+    let zero = x.zeros_like()?;
+    let z = x.normalize(axis, p, eps)?;
+    let slope = if p == 2. {
+        z.clone()
+    } else {
+        // Reuse the scaled slope kernel, including the selected weights
+        // at infinity-norm ties and zero coordinates of fractional norms.
+        pullback(
+            x,
+            axis,
+            p,
+            Function::Norm,
+            &norm.squeeze(axis)?.ones_like()?,
+        )?
+    };
+    let a = inactive.where_cond(&zero, &slope)?;
+    let au = a.mul(u)?.sum_keepdim(axis)?;
+    let Some(g) = g else {
+        if kind.reduced() {
+            return au.squeeze(axis);
+        }
+        let push = divide(&u.sub(&z.broadcast_mul(&au)?)?)?;
+        return if eps == 0. {
+            inactive.where_cond(&zero, &push)
+        } else {
+            Ok(push)
+        };
+    };
+
+    // d H_d u = (p-1) (|z|^(p-2) u - a (a.u)). Even powers
+    // retain higher derivatives at a zero coordinate of a nonzero row.
+    let curvature = if p == 1. || p.is_infinite() {
+        zero.clone()
+    } else {
+        let diagonal_u = if p == 2. {
+            u.clone()
+        } else {
+            // a/z preserves tie weights even when |z| rounds to one at
+            // large p. Only the polynomial branch extends through zero.
+            let singular = z.eq_scalar(0f64)?;
+            let safe = singular.where_cond(&z.ones_like()?, &z)?;
+            let at_zero = if p % 2. == 0. {
+                z.powf(p - 2.)?
+            } else {
+                zero.clone()
+            };
+            singular.where_cond(&at_zero, &a.div(&safe)?)?.mul(u)?
+        };
+        let h = diagonal_u.sub(&a.broadcast_mul(&au)?)?.affine(p - 1., 0.)?;
+        inactive.where_cond(&zero, &h)?
+    };
+    if kind.reduced() {
+        return divide(&curvature.broadcast_mul(&g.unsqueeze(axis)?)?);
+    }
+    let gz = g.mul(&z)?.sum_keepdim(axis)?;
+    let gu = g.mul(u)?.sum_keepdim(axis)?;
+    let weight = gz.mul(&au)?.affine(2., 0.)?.sub(&gu)?;
+    let term = a
+        .broadcast_mul(&weight)?
+        .sub(&g.broadcast_mul(&au)?)?
+        .sub(&curvature.broadcast_mul(&gz)?)?;
+    divide(&divide(&term)?)
 }
 
 // Move the axis with ordinary differentiable views, so the nested rule

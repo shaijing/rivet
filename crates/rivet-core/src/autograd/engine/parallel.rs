@@ -182,7 +182,7 @@ impl Pool {
                 self.workers.install(|| {
                     jobs.into_par_iter()
                         .map(|(i, g)| {
-                            let _layer = mode::enter(layer);
+                            let _layer = mode::enter(layer.clone());
                             let _reverse = mode::reverse(op, g.dtype(), layer.id)?;
                             let _record = mode::GradModeGuard::new(layer.id != 0);
                             let _monitor = monitor.map(debug::AnomalyGuard::new);

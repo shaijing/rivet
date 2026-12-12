@@ -155,9 +155,11 @@ fn describe(rule: &VjpRule) -> (&'static str, usize) {
             NormRule::Inverse {
                 normalized,
                 inverse,
+                rows,
+                ..
             } => (
                 "inverse_std",
-                saved_bytes([Some(normalized), Some(inverse)]),
+                saved_bytes([Some(normalized), Some(inverse), rows.as_deref()]),
             ),
         },
         Vector(r) => match r {

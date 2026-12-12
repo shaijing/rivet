@@ -2,7 +2,7 @@
 
 [文档首页](../README.md) · [Tensor 指南](../tensor/README.md) · [设计说明](design.md) · [开发路线图](../todo.md)
 
-Rust 启用 `rivet-core/autograd`，Python 从 `rivet.autograd` 导入。当前 CPU F32/F64 支持两层函数求导。先读[建图与记录模式](recording.md)，再用[线性回归](training.md)运行一次训练。
+Rust 启用 `rivet-core/autograd`，Python 从 `rivet.autograd` 导入。CPU F32/F64 支持[多层函数求导](higher.md)。先读[建图与记录模式](recording.md)，再用[线性回归](training.md)运行一次训练。
 
 ## 选择接口
 
@@ -27,6 +27,8 @@ Rust 启用 `rivet-core/autograd`，Python 从 `rivet.autograd` 导入。当前 
 - 空间与信号处理包括[卷积和池化](spatial.md)、[插值与折叠](interpolation.md)、[网格采样](grid.md)、[FFT 与 STFT](spectral.md)。
 
 ## 引擎与验证
+
+[实施进度](progress.md) · [多层架构](architecture.md) · [框架对照](parity.md) · [基线审计](trace-audit.md)
 
 - [共享契约](contract.md) · [接口分类](inventory.md) · [扩展评估](extensions.md)
 - [图存储与快照](graph-storage.md) · [执行计划与工作区](execution.md)

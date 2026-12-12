@@ -84,6 +84,25 @@ fn taps<T: ReduceElement>(
     })
 }
 
+impl Tap {
+    fn directional<T: ReduceElement>(
+        &self,
+        u: Image<'_, T>,
+        v: Option<Image<'_, T>>,
+        b: usize,
+        i: usize,
+        j: usize,
+    ) -> f64 {
+        let (dx, dy) = v.map_or((self.dx, self.dy), |v| {
+            (
+                weighted(self.dxy, v.at(b, i, j, 1)),
+                weighted(self.dxy, v.at(b, i, j, 0)),
+            )
+        });
+        weighted(dx, u.at(b, i, j, 0)) + weighted(dy, u.at(b, i, j, 1))
+    }
+}
+
 fn optional<T: WithDType, R>(
     x: Option<&Tensor>,
     f: impl FnOnce(Option<Image<'_, T>>) -> Result<R>,
@@ -102,6 +121,7 @@ pub(crate) fn input(
     shape: [usize; 4],
     opts: GridSampleOptions,
     direction: Option<&Tensor>,
+    second: Option<&Tensor>,
 ) -> Result<Tensor> {
     let [n, c, h, w] = shape;
     let result = Tensor::zeros(shape, seed.dtype(), seed.device())?;
@@ -116,15 +136,13 @@ pub(crate) fn input(
     let crate::Storage::Cpu(storage) = &mut result.storage;
     floats!(grid, |T| image::<T, _>(grid, |q| image::<T, _>(
         seed,
-        |g| optional::<T, _>(direction, |v| {
+        |g| optional::<T, _>(direction, |v| optional::<T, _>(second, |other| {
             let dst = T::cpu_storage_as_mut_slice(storage)?;
             for b in 0..n {
                 for i in 0..grid.dims()[1] {
                     for j in 0..grid.dims()[2] {
                         for t in taps(q, [b, i, j], [h, w], opts) {
-                            let weight = v.map_or(t.w, |u| {
-                                weighted(t.dx, u.at(b, i, j, 0)) + weighted(t.dy, u.at(b, i, j, 1))
-                            });
+                            let weight = v.map_or(t.w, |u| t.directional(u, other, b, i, j));
                             if weight == 0. {
                                 continue;
                             }
@@ -139,7 +157,7 @@ pub(crate) fn input(
                 }
             }
             Ok(())
-        })
+        }))
     )))?;
     Ok(result.into_tensor())
 }
@@ -212,6 +230,7 @@ pub(crate) fn tangent(
     x: &Tensor,
     grid: &Tensor,
     direction: &Tensor,
+    second: Option<&Tensor>,
     opts: GridSampleOptions,
 ) -> Result<Tensor> {
     let [n, c, h, w] = *x.dims() else {
@@ -220,13 +239,15 @@ pub(crate) fn tangent(
     let shape = [n, c, grid.dims()[1], grid.dims()[2]];
     floats!(x, |T| image::<T, _>(x, |src| image::<T, _>(grid, |q| {
         image::<T, _>(direction, |v| {
-            write(x, shape, SpatialLayout::ChannelsFirst, |b, k, i, j| {
-                let mut sum = 0.;
-                for t in taps(q, [b, i, j], [h, w], opts) {
-                    let d = weighted(t.dx, v.at(b, i, j, 0)) + weighted(t.dy, v.at(b, i, j, 1));
-                    sum += weighted(d, src.at(b, k, t.row, t.col));
-                }
-                <T as ReduceElement>::from_f64(sum)
+            optional::<T, _>(second, |other| {
+                write(x, shape, SpatialLayout::ChannelsFirst, |b, k, i, j| {
+                    let mut sum = 0.;
+                    for t in taps(q, [b, i, j], [h, w], opts) {
+                        let d = t.directional(v, other, b, i, j);
+                        sum += weighted(d, src.at(b, k, t.row, t.col));
+                    }
+                    <T as ReduceElement>::from_f64(sum)
+                })
             })
         })
     })))

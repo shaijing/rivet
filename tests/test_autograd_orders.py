@@ -9,7 +9,7 @@ from test_autograd_gradcheck import SMOOTH
 from test_autograd_spatial_orders import CASES as SPATIAL
 
 from rivet import Tensor
-from rivet.autograd import AutogradError, grad, vjp
+from rivet.autograd import grad, vjp
 
 IDX = Tensor([1, 0, 1], dtype="int64")
 MASK = Tensor([1, 0, 1], dtype="uint8")
@@ -173,7 +173,7 @@ def test_exhaustive_order_matrix():
     }
     spatial = set(SPATIAL)
     x = Tensor(1.0)
-    for order in (1, 2):
+    for order in (1, 2, 3, 10):
         assert {op for op in registered if x.supports_backward(op, order=order)} == set(
             OPS
         ) | rust | spatial
@@ -189,7 +189,7 @@ def test_orders(op, dtype):
     u = Tensor.from_numpy(rng.normal(size=x.shape).astype(dtype))
     f = OPS[op]
     assert x.supports_backward(op) and x.supports_backward(op, order=2)
-    for order in (0, -1, 3):
+    for order in (0, -1):
         assert not x.supports_backward(op, order=order)
     for unsupported in ("float16", "bfloat16", "int32"):
         assert not x.supports_backward(op, unsupported, order=2)
@@ -222,6 +222,25 @@ def test_orders(op, dtype):
             rtol=1e-5,
             atol=1e-7,
         )
-    with pytest.raises(AutogradError) as exc:
-        grad(lambda t: grad(lambda z: project(z, seed))(t).sum())(x)
-    assert exc.value.kind == "HigherOrderUnsupported"
+
+    # Force live cotangents through both sides of the local transpose.
+    def scaled(a):
+        return (f(x * a.square()).square()).sum()
+
+    a = Tensor(1.0, dtype=dtype)
+    d2 = grad(grad(scaled))
+    d3 = grad(d2)(a)
+    assert np.isfinite(d3.item())
+    if dtype == "float64":
+        approx = (d2(a + h) - d2(a - h)) / (2 * h)
+        np.testing.assert_allclose(d3.item(), approx.item(), rtol=1e-5, atol=1e-6)
+    second = grad(lambda z: project(z, seed))
+    third = grad(lambda t: second(t).sum())(x)
+    assert third.shape == x.shape and third.dtype == x.dtype
+    assert np.isfinite(third.numpy()).all()
+    if dtype == "float64":
+        delta = x.ones_like() * h
+        reference = (second(x + delta) - second(x - delta)) / (2 * h)
+        np.testing.assert_allclose(
+            third.numpy(), reference.numpy(), rtol=1e-5, atol=1e-7
+        )

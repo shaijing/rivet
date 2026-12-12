@@ -139,9 +139,7 @@ impl Linearization {
                     .into(),
                 }));
             }
-            if d.history()
-                .is_some_and(|n| n.layer.id != 0 && n.layer.id != active.id)
-            {
+            if d.history().is_some_and(|n| !active.contains(&n.layer)) {
                 return Err(autograd::higher_order("jvp", d.dtype()));
             }
         }
@@ -252,6 +250,7 @@ fn push(
     match rule {
         Mixed(rule) => rule.push(node, i, d),
         Add => Ok(d.clone()),
+        Norm(autograd::NormRule::Cast(_)) => rules::cast(d, dtype),
         Statistics(stat) if mode::active().id == 0 => stat.push(i, d),
         SumAll { .. } => d.sum_all(),
         Arithmetic(ArithmeticRule::Broadcast(_)) => d.broadcast_as(shape),

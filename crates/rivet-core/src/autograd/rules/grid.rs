@@ -1,10 +1,17 @@
-//! Piecewise bilinear resampling. Record the seed and the appropriate
-//! primal arguments of each pullback to differentiate it a second time.
+//! On a fixed interpolation cell, <seed, sample(image, grid)> is linear
+//! in the image and seed and bilinear in the two coordinate components.
+//! Each transpose fills the previous free slot and frees another one.
 use super::Context;
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::spatial::{self, grid_grad};
 use crate::{GridSampleOptions, ResizeMode, Result, SpatialLayout, Tensor};
 use std::sync::Arc;
+
+const IMAGE: usize = 0;
+const GRID: usize = 1;
+const SEED: usize = 2;
+const FIRST: usize = 3;
+const SECOND: usize = 4;
 
 #[derive(Clone, Debug)]
 pub(crate) struct GridRule(Box<Sampling>);
@@ -12,29 +19,27 @@ pub(crate) struct GridRule(Box<Sampling>);
 #[derive(Clone, Debug)]
 struct Sampling {
     shape: [usize; 4],
-    input: Option<Arc<SavedTensor>>,
-    grid: Arc<SavedTensor>,
     options: GridSampleOptions,
-    derivative: Derivative,
-}
-
-#[derive(Clone, Debug)]
-enum Derivative {
-    Forward,
-    Input(Option<Arc<SavedTensor>>),
-    Coordinates(Option<Arc<SavedTensor>>),
+    output: usize,
+    operands: [Option<Arc<SavedTensor>>; 5],
 }
 
 impl GridRule {
     pub(crate) fn new(x: &Tensor, grid: &Tensor, options: GridSampleOptions) -> Result<Self> {
+        let image = (grid.requires_grad() && options.mode != ResizeMode::Nearest)
+            .then(|| x.save_value("grid_sample_2d"))
+            .transpose()?;
         Ok(Self(Box::new(Sampling {
             shape: x.dims().try_into().expect("canonical image"),
-            input: (grid.requires_grad() && options.mode != ResizeMode::Nearest)
-                .then(|| x.save_value("grid_sample_2d"))
-                .transpose()?,
-            grid: grid.save_value("grid_sample_2d")?,
             options,
-            derivative: Derivative::Forward,
+            output: SEED,
+            operands: [
+                image,
+                Some(grid.save_value("grid_sample_2d")?),
+                None,
+                None,
+                None,
+            ],
         })))
     }
 
@@ -44,98 +49,91 @@ impl GridRule {
         grad: &Tensor,
         ctx: &Context<'_>,
     ) -> Result<Tensor> {
-        let s = &*self.0;
+        let plan = &self.0;
         let opts = GridSampleOptions {
             layout: SpatialLayout::ChannelsFirst,
-            ..s.options
+            ..plan.options
         };
-        let input = || {
-            s.input
-                .as_deref()
-                .expect("coordinate derivative needs image")
-        };
-        let seed = |saved: &Option<Arc<SavedTensor>>| {
-            Tensor::from_saved(saved.as_deref().expect("mixed derivative needs seed"))
-        };
-        match &s.derivative {
-            Derivative::Input(g) => {
-                let grid = Tensor::from_saved(&s.grid)?;
-                if position == 0 {
-                    spatial::grid(grad, &grid, opts)
-                } else {
-                    grid_grad::coordinates(&seed(g)?, grad, &grid, opts, None)
-                }
-            }
-            Derivative::Coordinates(g) => {
-                let grid = Tensor::from_saved(&s.grid)?;
-                match position {
-                    0 => grid_grad::tangent(&Tensor::from_saved(input())?, &grid, grad, opts),
-                    1 => grid_grad::input(&seed(g)?, &grid, s.shape, opts, Some(grad)),
-                    _ => grid_grad::coordinates(
-                        &seed(g)?,
-                        &Tensor::from_saved(input())?,
-                        &grid,
-                        opts,
-                        Some(grad),
-                    ),
-                }
-            }
-            Derivative::Forward => {
-                // Nearest-neighbor picks are locally fixed, so neither
-                // the image nor the seed is needed for a grid derivative.
-                if position == 1 && opts.mode == ResizeMode::Nearest {
-                    return Tensor::zeros(s.grid.layout.shape(), grad.dtype(), grad.device());
-                }
-                let canonical;
-                let g = if s.options.layout == SpatialLayout::ChannelsLast {
-                    canonical = grad.permute(&[0, 3, 1, 2])?;
-                    &canonical
-                } else {
-                    grad
-                };
-                let grid = ctx.input(&s.grid, 1)?;
-                if position == 0 {
-                    let value = grid_grad::input(g, &grid, s.shape, opts, None)?;
-                    value.record([g, &grid], || {
-                        let saved = grid
-                            .requires_grad()
-                            .then(|| g.save_value("grid_sample_input_backward"))
-                            .transpose()?;
-                        Ok(VjpRule::Grid(Self(Box::new(Sampling {
-                            input: None,
-                            derivative: Derivative::Input(saved),
-                            ..s.clone()
-                        }))))
-                    })
-                } else {
-                    let x = ctx.input(input(), 0)?;
-                    let value = grid_grad::coordinates(g, &x, &grid, opts, None)?;
-                    value.record([g, &x, &grid], || {
-                        let saved = (grid.requires_grad() || x.requires_grad())
-                            .then(|| g.save_value("grid_sample_coordinates_backward"))
-                            .transpose()?;
-                        Ok(VjpRule::Grid(Self(Box::new(Sampling {
-                            derivative: Derivative::Coordinates(saved),
-                            ..s.clone()
-                        }))))
-                    })
-                }
+        let mut args: [Option<Tensor>; 5] = Default::default();
+        for (i, saved) in plan.operands.iter().enumerate() {
+            if let Some(value) = saved
+                && (i != position || i == GRID)
+            {
+                args[i] = Some(ctx.input(value, i)?);
             }
         }
-    }
-}
-
-impl GridRule {
-    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
-        use crate::autograd::inspection::saved_bytes;
-
-        let seed = match &self.0.derivative {
-            Derivative::Forward => None,
-            Derivative::Input(seed) | Derivative::Coordinates(seed) => seed.as_deref(),
+        args[plan.output] = Some(if plan.options.layout == SpatialLayout::ChannelsLast {
+            grad.permute(&[0, 3, 1, 2])?
+        } else {
+            grad.clone()
+        });
+        let [image, grid, seed, u, v] = args.each_ref().map(Option::as_ref);
+        let grid = grid.expect("sampling grid");
+        let output = if position == GRID {
+            // No third coordinate partial exists inside a bilinear cell.
+            if opts.mode == ResizeMode::Nearest || v.is_some() && u.is_some() {
+                return grid.zeros_like();
+            }
+            if u.is_none() { FIRST } else { SECOND }
+        } else {
+            position
         };
+        let value = match output {
+            IMAGE => grid_grad::input(
+                seed.expect("image or coordinate adjoint requires seed"),
+                grid,
+                plan.shape,
+                opts,
+                u,
+                v,
+            ),
+            SEED => match u {
+                Some(d) => grid_grad::tangent(
+                    image.expect("seed or coordinate adjoint requires image"),
+                    grid,
+                    d,
+                    v,
+                    opts,
+                ),
+                None => spatial::grid(
+                    image.expect("seed or coordinate adjoint requires image"),
+                    grid,
+                    opts,
+                ),
+            },
+            FIRST | SECOND => grid_grad::coordinates(
+                seed.expect("image or coordinate adjoint requires seed"),
+                image.expect("seed or coordinate adjoint requires image"),
+                grid,
+                opts,
+                u.or(v),
+            ),
+            _ => unreachable!(),
+        }?;
+        value.record_optional(args.each_ref().map(Option::as_ref), || {
+            let mut operands = plan.operands.clone();
+            operands[output] = None;
+            operands[plan.output] = Some(
+                args[plan.output]
+                    .as_ref()
+                    .expect("incoming cotangent")
+                    .save_value("grid_sample_backward")?,
+            );
+            Ok(VjpRule::Grid(Self(Box::new(Sampling {
+                shape: plan.shape,
+                options: opts,
+                output,
+                operands,
+            }))))
+        })
+    }
+
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
         (
             "grid_sample_2d",
-            saved_bytes([self.0.input.as_deref(), Some(&self.0.grid), seed]),
+            crate::autograd::inspection::saved_bytes(
+                self.0.operands.each_ref().map(Option::as_deref),
+            ),
         )
     }
 }

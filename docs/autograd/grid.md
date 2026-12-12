@@ -1,6 +1,6 @@
 # 二维网格采样
 
-`Tensor::grid_sample_2d` 和 Python `Tensor.grid_sample_2d` 支持 CPU F32、F64 的图像和坐标梯度，支持两层求导。输入可以是通道前置或后置，批次可省略。网格末轴始终是 (x, y)。配置参数没有梯度。
+`Tensor::grid_sample_2d` 和 Python `Tensor.grid_sample_2d` 支持 CPU F32、F64 的图像和坐标梯度，支持多层求导，固定网格单元内的三阶纯坐标偏导为零，图像与两个坐标的混合项仍可非零。输入可以是通道前置或后置，批次可省略。网格末轴始终是 (x, y)。配置参数没有梯度。
 
 ## 坐标和边界
 

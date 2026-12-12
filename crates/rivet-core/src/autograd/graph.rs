@@ -222,8 +222,8 @@ impl Node {
             NodeKind::Op { inputs, .. } => inputs
                 .iter()
                 .flatten()
-                .map(|p| p.layer)
-                .max_by_key(|l| l.id)
+                .max_by_key(|p| p.layer.depth)
+                .map(|p| p.layer.clone())
                 .unwrap_or_default(),
         };
         Self::in_layer(id, kind, layer)
@@ -236,7 +236,7 @@ impl Node {
         let outer = if layer.parent == 0 {
             None
         } else {
-            Self::projection(&kind, layer)
+            Self::projection(&kind, &layer.outer)
         };
         Self {
             id,
@@ -247,42 +247,35 @@ impl Node {
         }
     }
 
-    fn projection(kind: &NodeKind, layer: Layer) -> Option<Arc<Self>> {
+    fn projection(kind: &NodeKind, outer: &Layer) -> Option<Arc<Self>> {
         let NodeKind::Op { inputs, rule } = kind else {
             return None;
         };
         // All inner edges terminate at temporary leaves. For the outer
         // graph, substitute their original histories and preserve captures.
-        let parents = Inputs::new(inputs.iter().map(|p| Self::project(p, layer.parent)));
-        parents.iter().any(Option::is_some).then(|| {
-            Arc::new(Self {
-                id: TensorId::new(),
-                extras: Default::default(),
-                kind: NodeKind::Op {
+        let parents = Inputs::new(inputs.iter().map(|p| Self::project(p, outer)));
+        // A capture can skip levels. Never synthesize dependencies on
+        // intervening transforms that do not own any of these operands.
+        parents.iter().flatten().any(|p| p.layer.id != 0).then(|| {
+            Arc::new(Self::new(
+                TensorId::new(),
+                NodeKind::Op {
                     inputs: parents,
                     rule: rule.clone(),
                 },
-                layer: Layer {
-                    id: layer.parent,
-                    parent: 0,
-                },
-                outer: None,
-            })
+            ))
         })
     }
 
-    pub(crate) fn project(edge: &Option<Arc<Self>>, parent: u64) -> Option<Arc<Self>> {
-        let node = edge.as_ref()?;
-        if parent == 0 {
+    pub(crate) fn project(edge: &Edge, target: &Layer) -> Edge {
+        if target.id == 0 {
             return None;
         }
-        if node.layer.id == parent {
-            Some(node.clone())
-        } else if node.layer.parent == parent {
-            node.outer.clone()
-        } else {
-            None
+        let mut node = edge.as_ref()?;
+        while node.layer.depth > target.depth {
+            node = node.outer.as_ref()?;
         }
+        (node.layer.id != 0 && target.contains(&node.layer)).then(|| node.clone())
     }
 
     fn take_parents(&mut self, pending: &mut Vec<Arc<Node>>) {

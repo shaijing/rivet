@@ -77,8 +77,10 @@ def test_callback_contract_and_recovery_after_nested_differentiation():
         energy(t).backward()
         return energy(t)
 
+    with pytest.raises(AutogradError) as caught:
+        grad(grad(derivative))(x)
+    assert caught.value.kind == "SeedMismatch"
     for transform in (
-        grad(grad(derivative)),
         grad(recursive_backward),
         grad(lambda t: pullback.apply_scalar().sum()),
     ):

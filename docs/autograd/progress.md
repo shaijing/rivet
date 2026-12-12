@@ -1,0 +1,24 @@
+# 自动微分实施记录
+
+## M1 · 01 追踪与生命周期
+
+起点为 29a38b4，Rust 1.100.1，Python 3.13，Linux x86_64。新增 autograd_higher 两个 Rust 测试与三个 Python 用例在原实现均复现 HigherOrderUnsupported。跟踪[设计](architecture.md)、[源码审计](trace-audit.md)和[对照](parity.md)。
+
+同机 maturin develop --release -j 12 后，运行 RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_transforms.py --runs 7 --cpu 6。64×128 F32，种子 795，中位耗时如下。
+
+| 版本 | 未追踪 µs | VJP 建图 µs | 一阶 µs | 二阶 µs | 混合 µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 29a38b4 | 46.864 | 46.424 | 111.818 | 189.113 | 201.122 |
+| 多层追踪 | 48.016 | 47.335 | 110.870 | 188.732 | 200.650 |
+
+.venv/bin/python bench/check_autograd.py --runs 3 的 4×4 基线按 add、mul、transpose、narrow 顺序。关闭 feature 和未追踪分配均为 5/5/3/3，追踪为 6/10/4/10。三组耗时分别为 67.231/67.595/36.635/38.929、68.667/69.886/38.614/41.497、118.000/188.830/79.607/114.940 ns。5 万乘法链反传峰值 21920 KiB，释放后 RSS 19756 KiB。
+
+同机复测分配计数三组均未变。关闭 feature 为 68.603/67.846/36.693/38.908 ns，未追踪为 68.870/70.171/36.827/41.124 ns，追踪为 114.210/188.920/80.258/109.020 ns。深链反传峰值 21868 KiB，释放后 RSS 19640 KiB。64×128 未追踪波动 +2.5%，一阶、二阶均在 1% 以内。未改 Tensor 通用构造、视觉热内核、数据批处理和 worker 调度。
+
+### 01.1–01.5 验收
+
+- 原有两层限制由共享调用帧和逐层投影替代。更新已有 Rust 与 PyO3 共用的 grad、VJP、JVP、HVP 和阶数查询路径。失败样例与验证范围见[对照](parity.md)。变换签名保持不变。
+- 高阶测试暴露并修复幂的三阶假零、prod_dims 越界、向量范数与归一化的缺失依赖。补齐网格、空间和谱变换对活跃种子的再求导，保留一阶与二阶终端内核。原三阶拒绝用例改用解析值、差分或精确错误类别复核，仍拒绝过期操作数和非法反向重入。
+- Rust 运行 cargo check -j 12 -p rivet-core --lib 及 rivet-core 启用 autograd 的 --lib 和所有 tests/autograd*.rs 单独目标，287 项通过，Clippy -D warnings 通过。覆盖跨线程记录、回调 panic、并行反向、重放、失效 pullback、缓存复用、万节点投影链与弱引用回收。
+- maturin develop -j 12 和 maturin develop --release -j 12 成功。Release 运行 JAX_PLATFORMS=cpu 下的 tests/test_autograd_*.py，1939 项通过，零跳过。仓库 .venv 缺少 JAX，测试进程在 sys.path 尾部追加 /home/lingyu/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages，未更改运行依赖。PyTorch 发出一条 torch.jit.script 弃用警告。两个独立对照脚本通过。
+- 后续推进 02 原语契约、零切向、线性转置和算子能力核验。M1 尚未完成。GPU 可见一张 RTX 4070 Ti，Rivet GPU、分布式与编译组合均未验证。

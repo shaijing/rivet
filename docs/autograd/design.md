@@ -2,7 +2,7 @@
 
 [自动微分目录](README.md) · [开发路线图](../todo.md)
 
-**状态**　CPU F32/F64 支持[按阶数查询能力](support.md)、[直接查询梯度](gradients.md)、[多输入输出 VJP](vjp.md)与[嵌套二阶求导](higher.md)。训练可选[混合精度](mixed-precision.md)、[损失缩放](scaler.md)、[检查点](checkpoint.md)和[并行反传](parallel.md)。
+**状态**　CPU F32/F64 支持[按阶数查询能力](support.md)、[直接查询梯度](gradients.md)、[多输入输出 VJP](vjp.md)与[嵌套高阶求导](higher.md)。训练可选[混合精度](mixed-precision.md)、[损失缩放](scaler.md)、[检查点](checkpoint.md)和[并行反传](parallel.md)。
 
 | 目标 | 文档 |
 | --- | --- |
@@ -199,7 +199,7 @@ Rust 已提供 `value_and_grad_with_aux` 等变换，Python 支持 `has_aux=True
 - 节点只强引用父节点和所需数值。保存输出时只能持有去图的数值快照，禁止节点持有带自身历史的输出 Tensor。叶子槽中的梯度也必须去图。这样不会形成 `Arc` 强引用环。
 - 梯度规则按需求保存值。加法无需保存输入数据。乘法仅左侧需要梯度时只保存右值，反之亦然。指数函数按数值范围和嵌套状态保存输入或输出。求和和均值仅保存形状与轴信息，统计量按需要保存输入。视图快照可能保留很大的底层分配，先测量再决定是否复制小切片。
 - 通过 `Arc` 保存值可复用当前不可变存储。扩展 [try_into_exclusive](../../crates/rivet-core/src/tensor/access.rs) 时显式拒绝带历史的句柄，失败返回原值。即使调用者已 detach，只要快照仍共享存储，现有唯一所有权检查也必须失败。对外部可写别名无法保证内容稳定时，在保存前复制或拒绝追踪。
-- 反向变换最多嵌套两层，回调要求线程安全，保持 `Tensor: Send + Sync`。用自定义 Debug 摘要展示 id 和算子名，避免递归打印整张图。长链释放采用迭代拆边，只展开成功取得唯一所有权的节点。
+- 反向变换通过共享祖先帧嵌套，回调要求线程安全，保持 `Tensor: Send + Sync`。用自定义 Debug 摘要展示 id 和算子名，避免递归打印整张图。长链释放采用迭代拆边，只展开成功取得唯一所有权的节点。
 
 ### 4.2 在哪个层次记录运算
 
@@ -311,9 +311,9 @@ for _ in range(3):
 
 ## 8. 分层求导与扩展边界
 
-[追踪层](higher.md)支持两层纯函数变换，包括多参数混合偏导与 Hessian 向量积。内层的前向数值和可微反向表达式保留外层依赖，显式 detach 和辅助结果会去除全部历史。最外层反向及持久梯度槽继续使用无历史值。
+[追踪层](higher.md)支持多层纯函数变换，包括多参数混合偏导与 Hessian 向量积。内层的前向数值和可微反向表达式保留外层依赖，显式 detach 和辅助结果会去除全部历史。最外层反向及持久梯度槽继续使用无历史值。
 
-三阶变换、递归 backward 和越过父层使用内层 pullback 返回 `HigherOrderUnsupported`。通过 `supports_backward_order` 或 Python 的 `order=2` 查询二阶能力。另见[前向切向传播](forward.md)、[Jacobian 与 Hessian](jacobian.md)、[批轴映射](vmap.md)。
+递归 backward 和越过父层使用内层 pullback 返回 `HigherOrderUnsupported`。通过 `supports_backward_order` 或 Python 的 `order=2` 查询二阶能力。另见[前向切向传播](forward.md)、[Jacobian 与 Hessian](jacobian.md)、[批轴映射](vmap.md)。
 
 ## 9. 实施顺序与验收
 

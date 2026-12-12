@@ -114,7 +114,7 @@ fn main() -> Result<()> {
 
 每次变换调用为输入创建独立的临时叶子，调用者无需先执行 `require_grad()`。闭包捕获的其他张量即使与输入共享存储，也视作常量。若函数返回与输入无关的浮点张量或显式 detach 的结果，返回与输入同形、同类型的零梯度。值与梯度均无历史，原有叶子的梯度不变。函数需要返回单个 F32 或 F64 Tensor。
 
-`vjp` 只执行一次前向，返回的 pullback 不保留回调。调用时每个种子独立求导，可以跨线程复用。标量输出也可以调用 `apply_scalar()`。外层 `no_grad` 不会关闭变换内部的前向追踪，函数内部的 `no_grad` 仍然生效。可微原语支持[两层嵌套求导](higher.md)。三阶变换、回调里显式反传或再次对逸出的临时值求导会得到 `HigherOrderUnsupported`。
+`vjp` 只执行一次前向，返回的 pullback 不保留回调。调用时每个种子独立求导，可以跨线程复用。标量输出也可以调用 `apply_scalar()`。外层 `no_grad` 不会关闭变换内部的前向追踪，函数内部的 `no_grad` 仍然生效。可微原语支持[多层嵌套求导](higher.md)。回调里显式反传或再次对逸出的临时值求导会得到 `HigherOrderUnsupported`。
 
 [多输入求导](multi.md)支持按位置选择参数。Rust 使用 `grad_wrt` 或 `value_and_grad_wrt`，Python 使用 `argnums`。即使两个位置传入同一个句柄，也分别返回偏导数。
 

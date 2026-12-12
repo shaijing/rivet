@@ -1,4 +1,4 @@
-"""Nested transforms preserve outer dependencies and reject unsupported orders."""
+"""Nested transforms preserve outer dependencies and reject unrelated histories."""
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -96,9 +96,7 @@ def test_scope_recovery_and_thread_isolation():
         return t.square() * t
 
     d2 = grad(grad(cube))
-    with pytest.raises(AutogradError) as exc:
-        grad(d2)(x)
-    assert exc.value.kind == "HigherOrderUnsupported"
+    assert grad(d2)(x).item() == 6
 
     def bad(t):
         raise LookupError("inner")
@@ -119,13 +117,12 @@ def test_scope_recovery_and_thread_isolation():
         lambda t: t.conv1d(Tensor.ones((1, 1, 2), dtype=t.dtype)).sum(),
     ],
 )
-def test_linear_and_centered_sums_have_zero_curvature_and_reject_third_order(fn):
+def test_linear_and_centered_sums_have_zero_curvature_and_zero_third_order(fn):
     x = Tensor.ones((1, 3))
     second = grad(lambda t: grad(fn)(t).sum())
     np.testing.assert_array_equal(second(x).numpy(), np.zeros(x.shape))
-    with pytest.raises(AutogradError) as exc:
-        grad(lambda t: second(t).sum())(x)
-    assert exc.value.kind == "HigherOrderUnsupported"
+    third = grad(lambda t: second(t).sum())(x)
+    np.testing.assert_array_equal(third.numpy(), np.zeros(x.shape))
     assert grad(fn)(x).shape == x.shape
 
 
@@ -190,3 +187,61 @@ def test_vjp_seed_cannot_escape_an_unrelated_transform():
             f(x)
         assert exc.value.kind == "HigherOrderUnsupported"
     assert grad(lambda t: apply(t, escaped[0].detach()))(x).item() == 4.0
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_nonzero_high_orders_and_differentiable_zeros(dtype):
+    x = Tensor(2.0, dtype=dtype)
+    power, exponential, sine = (lambda t: t**4), Tensor.exp, Tensor.sin
+    for n in range(1, 11):
+        power, exponential, sine = grad(power), grad(exponential), grad(sine)
+        assert power(x).item() == [32, 48, 48, 24, 0, 0, 0, 0, 0, 0][n - 1]
+        tol = 1e-6 if dtype == "float32" else 1e-12
+        assert exponential(x).item() == pytest.approx(np.exp(2), rel=tol)
+        assert sine(x).item() == pytest.approx(np.sin(2 + n * np.pi / 2), rel=tol)
+
+
+def test_skipped_ancestors_and_hvp_directions():
+    from rivet.autograd import hvp
+
+    x = Tensor(2.0, dtype="float64")
+    mixed = grad(lambda a: grad(lambda b: grad(lambda c: c * a * b)(a))(a))
+    assert mixed(x).item() == 1
+    assert grad(lambda t: hvp(lambda z: z**3, t, t))(x).item() == 24
+
+
+def test_cross_thread_trace_expires_after_forward():
+    x = Tensor(2.0)
+    escaped = []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def cube(t):
+            escaped.append(t)
+            return pool.submit(lambda: t * t * t).result()
+
+        assert grad(grad(grad(cube)))(x).item() == 6
+        with pytest.raises(AutogradError) as error:
+            pool.submit(escaped[0].square).result()
+        assert error.value.kind == "HigherOrderUnsupported"
+        assert grad(cube)(x).item() == 12
+
+
+def test_parallel_checkpoint_and_nested_exception_recovery():
+    from rivet.autograd import checkpoint, hessian, parallel_backward
+
+    x = Tensor(2.0, dtype="float64").require_grad()
+    x.backward()
+
+    def fail(t):
+        raise LookupError("nested callback")
+
+    def energy(t):
+        return checkpoint(lambda z: z**4, t) + t.exp()
+
+    fourth = grad(grad(hessian(energy)))
+    with parallel_backward(3):
+        with pytest.raises(LookupError, match="nested callback"):
+            grad(grad(grad(fail)))(x)
+        for _ in range(3):
+            assert fourth(x).item() == pytest.approx(24 + np.exp(2), rel=1e-12)
+    assert x.grad.item() == 1

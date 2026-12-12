@@ -22,7 +22,7 @@ from rivet import Tensor
 x = Tensor.ones((2, 3), dtype="float32")
 assert x.supports_backward("layer_norm")
 assert x.supports_backward("layer_norm", order=2)
-assert not x.supports_backward("layer_norm", order=3)
+assert x.supports_backward("layer_norm", order=3)
 assert not x.supports_backward("softmax", "float16")
 assert x.supports_backward("log_softmax")
 assert not x.supports_backward("floor")
@@ -48,7 +48,7 @@ assert x.supports("log_softmax")
 
 ## 按阶数查询
 
-Python 的 `order` 是仅限关键字的整数，省略时为 1。Rust 保留双参数查询，并在 Tensor 与 Device 上提供 `supports_backward_order(op, dtype, order)`。阶数 2 表示嵌套函数变换，持久叶子槽只累积去图结果。未知名称在解析时出错，0 和超过 2 的阶数返回 false。这里查询数据类型和设备上的规则，实际调用仍检查形状、布局、轴、指数类型和选项。离散索引、掩码及配置不参与求导。
+Python 的 `order` 是仅限关键字的整数，省略时为 1。Rust 保留双参数查询，并在 Tensor 与 Device 上提供 `supports_backward_order(op, dtype, order)`。阶数 2 表示嵌套函数变换，持久叶子槽只累积去图结果。未知名称在解析时出错，非正阶数返回 false。已有可微规则允许按任意正阶组合。查询不保证特定输入的光滑性、可表示性或可用内存。各阶实测范围见[对照](parity.md)。这里查询数据类型和设备上的规则，实际调用仍检查形状、布局、轴、指数类型和选项。离散索引、掩码及配置不参与求导。
 
 ```rust
 use rivet_core::{BackendOp, DType, Device};

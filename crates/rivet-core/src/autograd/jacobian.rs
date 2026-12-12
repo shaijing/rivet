@@ -172,7 +172,7 @@ where
 }
 
 /// Compute the Hessian-vector product of a scalar function with a fallible
-/// callback. Directions are constants and never accumulate gradients.
+/// callback. Directions retain enclosing transform dependencies without accumulating gradients.
 pub fn try_hvp_many<F, E>(
     f: F,
     inputs: &[Tensor],
@@ -211,12 +211,7 @@ where
     // The outer VJP computes grad(sum_i <grad_i f, v_i>) directly, including
     // differently typed inputs, without constructing the Hessian or scalar sum.
     let (_, pullback) = try_vjp_many(|args| gradient(f, args, "hvp"), inputs).map_err(nested)?;
-    if directions.iter().any(Tensor::requires_grad) {
-        let constants = directions.iter().map(Tensor::detach).collect::<Vec<_>>();
-        Ok(pullback.apply(&constants)?)
-    } else {
-        Ok(pullback.apply(directions)?)
-    }
+    Ok(pullback.apply(directions)?)
 }
 
 /// Hessian-vector product for multiple positional inputs. The result follows

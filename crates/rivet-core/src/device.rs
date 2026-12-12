@@ -62,11 +62,11 @@ impl Device {
         self.supports_backward_order(op, dtype, 1)
     }
 
-    /// Test reverse derivatives of a positive order. Order two refers to
+    /// Test reverse derivatives of a positive order. Higher orders refer to
     /// nested function transforms. Shapes and options are checked at use.
     #[cfg(feature = "autograd")]
     pub fn supports_backward_order(&self, op: BackendOp, dtype: DType, order: usize) -> bool {
-        if !matches!(order, 1 | 2) {
+        if order == 0 {
             return false;
         }
         use BackendOp::*;

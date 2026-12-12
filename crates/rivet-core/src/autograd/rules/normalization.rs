@@ -12,6 +12,8 @@ pub(crate) enum NormRule {
     Inverse {
         normalized: Arc<SavedTensor>,
         inverse: Arc<SavedTensor>,
+        rows: Option<Arc<SavedTensor>>,
+        center: bool,
     },
 }
 
@@ -71,7 +73,30 @@ impl NormRule {
             Self::Inverse {
                 normalized,
                 inverse,
+                rows,
+                center,
             } => {
+                if ctx.recording()
+                    && let Some(rows) = rows
+                {
+                    let x = ctx.input(rows, 0)?;
+                    let r = ctx.output(inverse)?;
+                    let width = x.dims()[1];
+                    let centered = if *center {
+                        let shifted = x.broadcast_sub(&x.narrow(1, 0, 1)?)?;
+                        shifted.broadcast_sub(&shifted.mean_keepdim(1)?)?
+                    } else {
+                        x
+                    };
+                    // dr/dx = -centered(x) r^3 / width. Keep both
+                    // dependencies live for all subsequent transforms.
+                    let z = centered.broadcast_mul(&r)?;
+                    return z
+                        .broadcast_mul(grad)?
+                        .broadcast_mul(&r)?
+                        .broadcast_mul(&r)?
+                        .affine(-1. / width as f64, 0.);
+                }
                 // r = (mean(c²)+eps)^(-1/2), z = c*r. Centering
                 // contributes no extra term because centered z sums to zero.
                 return inverse_grad(normalized, inverse, grad);
@@ -173,6 +198,12 @@ impl Features {
                     Ok(crate::autograd::VjpRule::Norm(NormRule::Inverse {
                         normalized: z.save_value("normalization_backward")?,
                         inverse: r.save_value("normalization_backward")?,
+                        rows: rows
+                            .history()
+                            .filter(|n| n.layer.parent != 0)
+                            .map(|_| rows.save_value("normalization_backward"))
+                            .transpose()?,
+                        center: self.center,
                     }))
                 })?;
                 let g = match weight {

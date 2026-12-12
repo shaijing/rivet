@@ -3,9 +3,9 @@
 use rivet_core::{
     DType, Device, Error, Result, Tensor,
     autograd::{
-        AutogradErrorKind, TransformError, grad, hessian, hessian_many, hvp, hvp_many,
-        is_grad_enabled, jacfwd, jacfwd_many, jacrev, jacrev_many, no_grad, try_hessian_many,
-        try_hvp_many, try_jacfwd_many, try_jacrev_many,
+        TransformError, grad, hessian, hessian_many, hvp, hvp_many, is_grad_enabled, jacfwd,
+        jacfwd_many, jacrev, jacrev_many, no_grad, try_hessian_many, try_hvp_many, try_jacfwd_many,
+        try_jacrev_many,
     },
 };
 use std::cell::Cell;
@@ -167,10 +167,8 @@ fn invalid_requests_fail_before_callback_or_publication() -> Result<()> {
     assert!(hvp_many(never, args, &[Tensor::ones(2, DType::F32, &CPU)?]).is_err());
     assert!(hessian(Tensor::square)(&x).is_err());
     assert!(hvp(Tensor::square, &x, &x).is_err());
-    let too_deep = hvp(grad(|t| t.powf(3.)), &scalar(1.)?, &scalar(1.)?);
-    assert!(
-        matches!(too_deep,Err(Error::Autograd(e)) if e.kind==AutogradErrorKind::HigherOrderUnsupported)
-    );
+    let third = hvp(grad(|t| t.powf(3.)), &scalar(1.)?, &scalar(1.)?)?;
+    assert_eq!(third.to_scalar::<f64>()?, 6.);
     Ok(())
 }
 

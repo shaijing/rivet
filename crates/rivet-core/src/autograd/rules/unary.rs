@@ -1,7 +1,7 @@
-//! Local first and second derivatives. First-order reverse multiplies the
+//! Local derivatives. First-order reverse multiplies the
 //! seed directly into the result. Nested reverse records the same product
 //! with edges for both the projected input and the upstream cotangent.
-use super::{Context, arithmetic::product};
+use super::{Context, arithmetic::product, cast};
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::{math::FloatElement, numerics::Unary};
 use crate::{CpuStorageRef, DType, Error, Result, Storage, Tensor, WithDType};
@@ -86,6 +86,7 @@ impl UnaryRule {
         // the outer pass instead of evaluating the same function twice.
         // F32 must round once after weighting, as in the joint VJP.
         if grad.dtype() == DType::F64
+            && (position == 1 || self.seed.is_none())
             && let Some(x) = &outer
             && !x.requires_grad()
             && grad.requires_grad()
@@ -102,6 +103,17 @@ impl UnaryRule {
         } else {
             None
         };
+        // A second partial that is itself being differentiated has three
+        // operands. Replacing the saved seed here would silently lose the
+        // earlier cotangent. Express the curvature in ordinary primitives
+        // so every further pass uses the same rules, including for seeds.
+        if let (Some(x), Some(inner)) = (&outer, seed) {
+            let x = cast(x, DType::F64)?;
+            let g = cast(&ctx.input(inner, 1)?, DType::F64)?;
+            let h = cast(grad, DType::F64)?;
+            let result = self.op.curvature(&x)?.mul(&g.mul(&h)?)?;
+            return cast(&result, grad.dtype());
+        }
         let product = match grad.dtype() {
             DType::F32 => self.typed::<f32>(grad, seed)?,
             DType::F64 => self.typed::<f64>(grad, seed)?,
@@ -199,6 +211,28 @@ pub(super) fn scaled_exp(x: f64, g: f64, h: f64) -> f64 {
 }
 
 impl LocalOp {
+    // The terminal pass uses product() below to avoid materializing
+    // potentially unrepresentable slopes. Here the expression must keep
+    // its graph. Use the same F64 intermediate precision for F32 inputs.
+    fn curvature(self, x: &Tensor) -> Result<Tensor> {
+        match self {
+            Self::Exp | Self::Expm1 => x.exp(),
+            Self::Reciprocal => x.powf(-3.)?.affine(2., 0.),
+            Self::Rsqrt => x.powf(-2.5)?.affine(0.75, 0.),
+            Self::Sqrt => x.powf(-1.5)?.affine(-0.25, 0.),
+            Self::Log1p => x.affine(1., 1.)?.powf(-2.)?.neg(),
+            Self::Power(_) => unreachable!("power uses the shared arithmetic rule"),
+            Self::Abs => x.zeros_like(),
+            Self::Elu(alpha) => {
+                let active = x.gt_scalar(0f64)?;
+                let zero = x.zeros_like()?;
+                let negative = active.where_cond(&zero, x)?;
+                active.where_cond(&zero, &negative.exp()?.affine(alpha, 0.)?)
+            }
+            Self::Numeric(op) => numeric_curvature(op, x),
+        }
+    }
+
     fn product<T: WithDType>(self, x: f64, g: f64, seed: Option<f64>) -> f64 {
         let h = seed.unwrap_or(1.);
         match (self, seed.is_some()) {
@@ -232,6 +266,80 @@ impl LocalOp {
                 }
             }
         }
+    }
+}
+
+fn numeric_curvature(op: Unary, x: &Tensor) -> Result<Tensor> {
+    use Unary::*;
+    match op {
+        Sin => x.sin()?.neg(),
+        Cos => x.cos()?.neg(),
+        Tan => {
+            let t = x.tan()?;
+            t.affine(2., 0.)?.mul(&t.square()?.affine(1., 1.)?)
+        }
+        Asin | Acos => {
+            let d = x.square()?.affine(-1., 1.)?.powf(-1.5)?;
+            if matches!(op, Asin) {
+                x.mul(&d)
+            } else {
+                x.neg()?.mul(&d)
+            }
+        }
+        Atan => x
+            .affine(-2., 0.)?
+            .mul(&x.square()?.affine(1., 1.)?.powf(-2.)?),
+        Sinh => x.sinh(),
+        Cosh => x.cosh(),
+        Tanh => {
+            let t = x.tanh()?;
+            t.affine(-2., 0.)?.mul(&t.square()?.affine(-1., 1.)?)
+        }
+        Asinh | Acosh => {
+            let denominator = if matches!(op, Asinh) {
+                x.square()?.affine(1., 1.)?
+            } else {
+                x.affine(1., -1.)?.mul(&x.affine(1., 1.)?)?
+            };
+            x.neg()?.mul(&denominator.powf(-1.5)?)
+        }
+        Atanh => x
+            .affine(2., 0.)?
+            .mul(&x.square()?.affine(-1., 1.)?.powf(-2.)?),
+        Erf => x
+            .affine(-2. * consts::FRAC_2_SQRT_PI, 0.)?
+            .mul(&x.square()?.neg()?.exp()?),
+        Deg2Rad | Rad2Deg | LeakyRelu(_) => x.zeros_like(),
+        Softplus | Sigmoid | Silu => {
+            let s = x.sigmoid()?;
+            let d = s.mul(&s.affine(-1., 1.)?)?;
+            match op {
+                Softplus => Ok(d),
+                Sigmoid => d.mul(&s.affine(-2., 1.)?),
+                _ => d.mul(&x.mul(&s.affine(-2., 1.)?)?.affine(1., 2.)?),
+            }
+        }
+        GeluErf => {
+            let xx = x.square()?;
+            let pdf = xx
+                .affine(-0.5, 0.)?
+                .exp()?
+                .affine((2. * consts::PI).sqrt().recip(), 0.)?;
+            xx.affine(-1., 2.)?.mul(&pdf)
+        }
+        Gelu => {
+            let c = consts::FRAC_2_PI.sqrt();
+            let a = 0.044715;
+            let xx = x.square()?;
+            let t = x.mul(&xx.affine(c * a, c)?)?.tanh()?;
+            let u = xx.affine(3. * a * c, c)?;
+            let slope = t.square()?.affine(-1., 1.)?;
+            let acceleration = x
+                .affine(6. * a * c, 0.)?
+                .sub(&t.affine(2., 0.)?.mul(&u.square()?)?)?;
+            slope.mul(&u.add(&x.affine(0.5, 0.)?.mul(&acceleration)?)?)
+        }
+        Relu | BitwiseNot => unreachable!("ReLU uses a mask and bitwise operations are discrete"),
     }
 }
 

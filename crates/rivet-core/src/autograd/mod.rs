@@ -164,9 +164,7 @@ pub(crate) fn higher_order(op: &'static str, dtype: DType) -> Error {
         kind: AutogradErrorKind::HigherOrderUnsupported,
         op,
         dtype,
-        reason:
-            "expected at most two active transform layers and no reentrant or escaped reverse pass"
-                .into(),
+        reason: "unrelated or escaped transform, or reentrant reverse pass".into(),
     })
 }
 

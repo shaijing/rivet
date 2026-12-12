@@ -154,6 +154,18 @@ impl ActivationRule {
             }
             Self::ScaledSoftmax { input, dim, seed } => {
                 let inner = if position == 0 { seed.as_deref() } else { None };
+                if ctx.recording()
+                    && let Some(inner) = inner
+                {
+                    // The Hessian contraction is the centered product of
+                    // the two centered seeds, weighted by probabilities.
+                    let p = super::cast(&ctx.input(input, 0)?, DType::F64)?.softmax(*dim)?;
+                    let g = super::cast(&ctx.input(inner, 1)?, DType::F64)?;
+                    let h = super::cast(grad, DType::F64)?;
+                    let center = |v: &Tensor| v.broadcast_sub(&p.mul(v)?.sum_keepdim(*dim)?);
+                    let product = center(&g)?.mul(&center(&h)?)?;
+                    return super::cast(&p.mul(&center(&product)?)?, grad.dtype());
+                }
                 let result = softmax::pullback(input, *dim, grad, inner)?;
                 if !ctx.recording() {
                     return Ok(result);

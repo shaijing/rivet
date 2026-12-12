@@ -312,7 +312,7 @@ impl MixedRule {
         };
         // Reattach the outer F32 input only after widening its snapshot.
         Ok(
-            match Node::project(&inputs[1 - position], node.layer.parent) {
+            match Node::project(&inputs[1 - position], &node.layer.outer) {
                 Some(edge) => value.with_history(Some(edge)),
                 None => value,
             },
