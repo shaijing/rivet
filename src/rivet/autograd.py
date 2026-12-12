@@ -1,5 +1,6 @@
 """Function transforms, differentiation and thread-local recording controls."""
 
+from . import _rivet as _native
 from ._autograd_transforms import (
     Linearization,
     SymbolicLinearization,
@@ -28,12 +29,6 @@ from ._rivet import (
     CompiledProgram,
     ComplexLinearization,
     ComplexPullback,
-    CudaDonationBuffer,
-    CudaLinearizedProgram,
-    CudaLinearMap,
-    CudaMesh,
-    CudaMeshProgram,
-    CudaProgram,
     CurvatureOperator,
     DonationBuffer,
     Expr,
@@ -119,12 +114,6 @@ __all__ = [
     "CompiledProgram",
     "ComplexLinearization",
     "ComplexPullback",
-    "CudaDonationBuffer",
-    "CudaLinearMap",
-    "CudaLinearizedProgram",
-    "CudaMesh",
-    "CudaMeshProgram",
-    "CudaProgram",
     "CurvatureOperator",
     "DonationBuffer",
     "Expr",
@@ -223,6 +212,24 @@ __all__ = [
     "vmap",
     "while_loop",
 ]
+
+if hasattr(_native, "CudaDevice"):
+    CudaDonationBuffer = _native.CudaDonationBuffer
+    CudaLinearMap = _native.CudaLinearMap
+    CudaLinearizedProgram = _native.CudaLinearizedProgram
+    CudaMesh = _native.CudaMesh
+    CudaMeshProgram = _native.CudaMeshProgram
+    CudaProgram = _native.CudaProgram
+    __all__.extend(
+        [
+            "CudaDonationBuffer",
+            "CudaLinearMap",
+            "CudaLinearizedProgram",
+            "CudaMesh",
+            "CudaMeshProgram",
+            "CudaProgram",
+        ]
+    )
 
 
 def jit(f=None, *, static_argnums=()):

@@ -198,7 +198,7 @@ impl Tensor {
     pub fn storage_base_ptr(&self) -> *const u8 {
         match self.storage() {
             Storage::Cpu(storage) => storage.base_ptr(),
-            #[cfg(feature = "cuda")]
+            #[cfg(feature = "nvidia-cuda")]
             Storage::Cuda(_) => std::ptr::null(),
         }
     }
@@ -207,7 +207,7 @@ impl Tensor {
     pub fn storage_alignment(&self) -> usize {
         match self.storage() {
             Storage::Cpu(storage) => storage.base_alignment(),
-            #[cfg(feature = "cuda")]
+            #[cfg(feature = "nvidia-cuda")]
             Storage::Cuda(_) => 1,
         }
     }
@@ -218,7 +218,7 @@ impl Tensor {
     pub fn effective_alignment(&self) -> Result<usize> {
         match self.storage() {
             Storage::Cpu(storage) => storage.effective_alignment(self.layout()),
-            #[cfg(feature = "cuda")]
+            #[cfg(feature = "nvidia-cuda")]
             Storage::Cuda(_) => Err(crate::Error::UnsupportedBackendOperation {
                 op: "CPU alignment",
             }),

@@ -1,5 +1,6 @@
 //! PyTree adapters for the Rust abstract interpreter.
 mod branch;
+#[cfg(feature = "nvidia-cuda")]
 mod cuda;
 mod custom;
 mod expr;
@@ -30,6 +31,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
     expression::register(m)?;
     branch::register(m)?;
+    #[cfg(feature = "nvidia-cuda")]
     cuda::register(m)?;
     custom::register(m)?;
     registry::register(m)?;

@@ -10,13 +10,23 @@ impl Tensor {
         self.to_device(&Device::Cpu)
     }
 
-    #[cfg(feature = "cuda")]
     /// Move to a visible CUDA ordinal, retaining an existing same-device view.
     pub fn cuda(&self, ordinal: usize) -> Result<Self> {
+        #[cfg(feature = "nvidia-cuda")]
         if self.device().location() == (crate::DeviceLocation::Cuda { ordinal }) {
             return Ok(self.untracked_alias());
         }
-        self.to_device(&Device::cuda(ordinal)?)
+        #[cfg(feature = "nvidia-cuda")]
+        {
+            self.to_device(&Device::cuda(ordinal)?)
+        }
+        #[cfg(not(feature = "nvidia-cuda"))]
+        {
+            let _ = ordinal;
+            Err(crate::Error::UnsupportedBackendOperation {
+                op: "cuda (enable nvidia-cuda)",
+            })
+        }
     }
 
     /// Waits for all asynchronous work associated with this tensor's device.

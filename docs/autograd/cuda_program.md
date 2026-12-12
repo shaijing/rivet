@@ -37,8 +37,8 @@ replicate 遵循调用时的梯度记录状态。源所在的 rank 可以共享�
 ## 复现
 
 ```bash
-cargo test -j 8 -p rivet-core --features autograd,cuda --lib --test autograd_cuda --test cuda_runtime -- --test-threads=1
-maturin develop --release -j 12
+cargo test -j 8 -p rivet-core --features autograd,nvidia-cuda --lib --test autograd_cuda --test cuda_runtime -- --test-threads=1
+maturin develop --release -j 12 --features nvidia-cuda
 .venv/bin/python -m pytest -q tests/cuda/test_cuda_program.py tests/cuda/test_cuda_runtime.py tests/cuda/test_cuda_mesh.py
 .venv/bin/python bench/validation/check_cuda_ad.py
 ```
@@ -50,7 +50,7 @@ maturin develop --release -j 12
 常规 mesh 测试在可见卡数不足时使用同卡双流。正式验证跨卡通信时，用下面的开关要求至少两张可见的 CUDA 卡。Rust 和 Python 都会核对两个 rank 的设备序号。单卡环境已验证两端均会在此模式下报错。
 
 ```bash
-RIVET_REQUIRE_MULTI_GPU=1 cargo test -j 6 -p rivet-core --features autograd,cuda --test autograd_cuda shard_reassemble
+RIVET_REQUIRE_MULTI_GPU=1 cargo test -j 6 -p rivet-core --features autograd,nvidia-cuda --test autograd_cuda shard_reassemble
 RIVET_REQUIRE_MULTI_GPU=1 .venv/bin/python -m pytest -q tests/cuda/test_cuda_mesh.py
 ```
 

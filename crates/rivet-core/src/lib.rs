@@ -9,9 +9,9 @@ pub use complex::{ComplexDType, ComplexTensor};
 #[cfg(feature = "bench-internals")]
 pub mod bench;
 pub mod cpu_backend;
-#[cfg(feature = "cuda")]
+#[cfg(feature = "nvidia-cuda")]
 pub mod cuda_backend;
-#[cfg(feature = "cuda")]
+#[cfg(feature = "nvidia-cuda")]
 pub use cuda_backend::{
     CudaComplexTensor, CudaDevice, CudaEvent, CudaStats, CudaStorage, CudaTensor,
 };

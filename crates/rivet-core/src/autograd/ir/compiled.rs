@@ -302,42 +302,42 @@ fn lift_draws(p: &Program) -> Result<Option<(Program, Vec<super::RandomDraw>)>> 
 #[derive(Clone)]
 pub(crate) enum CompiledRule {
     Host(HostRule),
-    #[cfg(feature = "cuda")]
+    #[cfg(feature = "nvidia-cuda")]
     Cuda(super::cuda::CudaRule),
-    #[cfg(feature = "cuda")]
+    #[cfg(feature = "nvidia-cuda")]
     CudaFft(crate::cuda_backend::CudaFftRule),
 }
 impl CompiledRule {
     pub(in crate::autograd) fn apply(&self, node: &Node, seed: &Tensor) -> Result<Vec<Tensor>> {
         match self {
             Self::Host(r) => r.apply(node, seed),
-            #[cfg(feature = "cuda")]
+            #[cfg(feature = "nvidia-cuda")]
             Self::Cuda(r) => r.apply(node, seed),
-            #[cfg(feature = "cuda")]
+            #[cfg(feature = "nvidia-cuda")]
             Self::CudaFft(r) => r.apply(seed),
         }
     }
     pub(in crate::autograd) fn push(&self, node: &Node, ds: &[Option<&Tensor>]) -> Result<Tensor> {
         match self {
             Self::Host(r) => r.push(node, ds),
-            #[cfg(feature = "cuda")]
+            #[cfg(feature = "nvidia-cuda")]
             Self::Cuda(r) => r.push(node, ds),
-            #[cfg(feature = "cuda")]
+            #[cfg(feature = "nvidia-cuda")]
             Self::CudaFft(r) => r.push(ds),
         }
     }
     pub(in crate::autograd) fn bytes(&self) -> usize {
         match self {
             Self::Host(r) => r.bytes(),
-            #[cfg(feature = "cuda")]
+            #[cfg(feature = "nvidia-cuda")]
             Self::Cuda(r) => r.bytes(),
-            #[cfg(feature = "cuda")]
+            #[cfg(feature = "nvidia-cuda")]
             Self::CudaFft(r) => r.bytes(),
         }
     }
 }
 
-#[cfg(feature = "cuda")]
+#[cfg(feature = "nvidia-cuda")]
 impl VjpRule {
     pub(crate) fn cuda_fft(rule: crate::cuda_backend::CudaFftRule) -> Self {
         Self::Compiled(CompiledRule::CudaFft(rule))

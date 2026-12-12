@@ -1,4 +1,4 @@
-#![cfg(all(feature = "autograd", feature = "cuda"))]
+#![cfg(all(feature = "autograd", feature = "nvidia-cuda"))]
 use rivet_core::{
     CudaDevice, DType, Device, Result, Tensor,
     autograd::{TensorSpec, grad, make_ir},

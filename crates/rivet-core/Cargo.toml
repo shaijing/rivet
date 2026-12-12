@@ -40,8 +40,7 @@ tempfile = "3"
 # Dynamically loaded extensions cannot assume spare initial-exec TLS.
 extension-tls = ["mimalloc/local_dynamic_tls"]
 default = []
-cuda = ["dep:cudarc"]
-nvidia-cuda = ["cuda", "dep:cuda-core"]
+nvidia-cuda = ["dep:cuda-core", "dep:cudarc"]
 autograd = ["dep:serde_json", "dep:libloading", "dep:tempfile"]
 tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
 

@@ -2,9 +2,9 @@
 
 ## CUDA tensors
 
-Build `rivet-core` with `cuda` or `nvidia-cuda`. The Python extension enables
-`cuda` by default. See [host runtime selection](../autograd/cuda_runtime.md)
-for the optional NVIDIA runtime. The ordinary `Tensor` API works with either.
+Enable `nvidia-cuda` for Rust or build the Python extension with
+`maturin develop -j 12 --features nvidia-cuda`. See the
+[CUDA build requirements](../autograd/cuda_runtime.md).
 The examples require a CUDA device, NVRTC and cuBLAS.
 
 ```rust

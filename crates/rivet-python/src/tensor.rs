@@ -809,6 +809,7 @@ impl PyTensor {
     fn __dlpack_device__(&self) -> (i32, i32) {
         match self.inner.device() {
             Device::Cpu => (crate::dlpack::DL_DEVICE_CPU, 0),
+            #[cfg(feature = "nvidia-cuda")]
             Device::Cuda(d) => (2, d.ordinal() as i32),
         }
     }

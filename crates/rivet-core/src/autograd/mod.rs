@@ -54,7 +54,7 @@ pub use ir::{
     RandomDraw, StaticJit, TensorSpec, branch_index, cond, eval_shape, jit, jit_with_static,
     make_ir, switch, tracing_ir, try_make_ir,
 };
-#[cfg(feature = "cuda")]
+#[cfg(feature = "nvidia-cuda")]
 pub use ir::{CudaLinearMap, CudaLinearizedProgram, CudaMesh, CudaMeshProgram, CudaProgram};
 pub use ir::{jet, jet2};
 mod jacobian;

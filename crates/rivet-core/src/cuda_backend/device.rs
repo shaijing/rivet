@@ -1,7 +1,5 @@
 //! CUDA device handles, capabilities, allocation and synchronization.
 use super::CudaComplexTensor;
-#[cfg(not(feature = "nvidia-cuda"))]
-use super::unavailable;
 use super::{Allocation, Buffer, CudaStorage, CudaTensor, checked_len, cuda_error};
 use crate::{
     BackendOp, ComplexTensor, DType, Error, Layout, Result, Shape, Tensor, WithDType,
@@ -16,10 +14,6 @@ use std::{
     },
 };
 
-#[cfg(not(feature = "nvidia-cuda"))]
-#[path = "cudarc_runtime.rs"]
-mod runtime;
-#[cfg(feature = "nvidia-cuda")]
 #[path = "nvidia_runtime.rs"]
 mod runtime;
 
@@ -53,7 +47,6 @@ pub struct CudaStats {
 #[derive(Clone, Debug)]
 pub struct CudaDevice {
     pub(super) stream: Arc<CudaStream>,
-    #[cfg(feature = "nvidia-cuda")]
     runtime: Arc<cuda_core::Stream>,
     pub(super) counters: Arc<Counters>,
 }

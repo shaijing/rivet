@@ -5,6 +5,11 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
+import rivet
+
+if not hasattr(rivet, "CudaDevice"):
+    pytest.skip("build Rivet with --features nvidia-cuda", allow_module_level=True)
+
 from rivet import (
     ComplexTensor,
     CudaComplexTensor,

@@ -364,7 +364,7 @@ impl Draft {
 }
 
 impl VerifiedLinearProgram {
-    #[cfg(feature = "cuda")]
+    #[cfg(feature = "nvidia-cuda")]
     pub(super) fn lowered(&self) -> &Program {
         &self.0.lowered
     }

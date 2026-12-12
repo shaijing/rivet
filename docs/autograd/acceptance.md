@@ -173,10 +173,10 @@ for path in crates/rivet-core/tests/autograd/*/*.rs; do
 done
 cargo test -j 6 -p rivet-core --features autograd --lib "${targets[@]}" --no-fail-fast
 cargo clippy -j 6 -p rivet-core --features autograd --lib "${targets[@]}" -- -D warnings
-cargo test -j 6 -p rivet-core --features autograd,cuda --test autograd_cuda --test cuda_runtime --test tensor_complex -- --test-threads=1
-cargo test -j 6 -p rivet-core --features cuda --test cuda_runtime
+cargo test -j 6 -p rivet-core --features autograd,nvidia-cuda --test autograd_cuda --test cuda_runtime --test tensor_complex -- --test-threads=1
+cargo test -j 6 -p rivet-core --features nvidia-cuda --test cuda_runtime
 cargo test -j 6 -p rivet-core --features autograd --doc VerifiedLinearProgram
-maturin develop --release -j 12
+maturin develop --release -j 12 --features nvidia-cuda
 export JAX_PLATFORMS=cpu OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1
 python -m pytest -q -rs tests/autograd/ tests/tensor/test_tensor_complex.py tests/api/test_random_key.py
 python -m pytest -q -rs tests/cuda/test_cuda_mesh.py tests/cuda/test_cuda_runtime.py tests/cuda/test_cuda_program.py

@@ -1,4 +1,4 @@
-#![cfg(feature = "cuda")]
+#![cfg(feature = "nvidia-cuda")]
 
 use rivet_core::{ComplexTensor, CudaDevice, DType, Device, FftNorm, Result, Tensor};
 

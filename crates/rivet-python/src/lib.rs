@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 
 mod autograd;
 mod complex;
+#[cfg(feature = "nvidia-cuda")]
 mod cuda;
 mod dataset;
 mod dlpack;
@@ -26,6 +27,7 @@ mod volume;
 fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     autograd::register(m)?;
     complex::register(m)?;
+    #[cfg(feature = "nvidia-cuda")]
     cuda::register(m)?;
     text::register(m)?;
     linalg::register(m)?;

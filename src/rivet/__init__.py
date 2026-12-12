@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from . import _rivet as _native
 from ._datasets import (
     ArrowDataset,
     DatasetDict,
@@ -62,11 +63,6 @@ if TYPE_CHECKING:
 else:
     from ._rivet import (
         ComplexTensor,
-        CudaComplexTensor,
-        CudaDevice,
-        CudaEvent,
-        CudaStats,
-        CudaTensor,
         Generator,
         RandomContext,
         RandomKey,
@@ -78,11 +74,6 @@ __all__ = [
     "ArrowDataset",
     "ComplexTensor",
     "Compose",
-    "CudaComplexTensor",
-    "CudaDevice",
-    "CudaEvent",
-    "CudaStats",
-    "CudaTensor",
     "CutMix",
     "DataLoader",
     "DatasetDict",
@@ -127,6 +118,22 @@ __all__ = [
     "upload_dataset",
     "vision",
 ]
+
+if not TYPE_CHECKING and hasattr(_native, "CudaDevice"):
+    CudaComplexTensor = _native.CudaComplexTensor
+    CudaDevice = _native.CudaDevice
+    CudaEvent = _native.CudaEvent
+    CudaStats = _native.CudaStats
+    CudaTensor = _native.CudaTensor
+    __all__.extend(
+        [
+            "CudaComplexTensor",
+            "CudaDevice",
+            "CudaEvent",
+            "CudaStats",
+            "CudaTensor",
+        ]
+    )
 
 
 def __getattr__(name: str) -> Any:

@@ -447,7 +447,7 @@ impl Tensor {
     }
 
     pub(crate) fn fold_layout(&self, positions: &crate::Layout, dims: &[usize]) -> Result<Self> {
-        #[cfg(feature = "cuda")]
+        #[cfg(feature = "nvidia-cuda")]
         if let crate::Storage::Cuda(data) = self.storage() {
             let shape = crate::Shape::from(dims);
             let values = data.fold(self.layout(), positions, shape.checked_elem_count()?)?;
