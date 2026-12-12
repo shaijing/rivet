@@ -57,6 +57,11 @@ impl CudaProgram {
                 // pointer. The guard orders the write after pending reads
                 // and records a completion event before ownership returns.
                 let (ptr, guard) = match buffer {
+                    Buffer::U8(_) | Buffer::I64(_) => {
+                        return Err(Error::UnsupportedBackendOperation {
+                            op: "CUDA program dtype",
+                        });
+                    }
                     Buffer::F32(t) => t.device_ptr_mut(stream),
                     Buffer::F64(t) => t.device_ptr_mut(stream),
                 };
@@ -73,6 +78,11 @@ impl CudaProgram {
                         &after[slot - donor - 1]
                     };
                     match x.buffer() {
+                        Buffer::U8(_) | Buffer::I64(_) => {
+                            return Err(Error::UnsupportedBackendOperation {
+                                op: "CUDA program dtype",
+                            });
+                        }
                         Buffer::F32(t) => launch.arg(t),
                         Buffer::F64(t) => launch.arg(t),
                     };

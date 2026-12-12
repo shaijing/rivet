@@ -278,7 +278,7 @@ impl Storage {
     ) -> Result<Self> {
         match self {
             #[cfg(feature = "nvidia-cuda")]
-            Self::Cuda(_) => Err(Error::UnsupportedBackendOperation { op: "elementwise" }),
+            Self::Cuda(x) => x.elementwise(layout, op).map(Self::Cuda),
             Self::Cpu(storage) => Ok(Self::Cpu(storage.elementwise(layout, op)?)),
         }
     }
@@ -303,7 +303,9 @@ impl Storage {
                 Ok(Self::Cpu(lhs.cmp(lhs_layout, rhs, rhs_layout, op)?))
             }
             #[cfg(feature = "nvidia-cuda")]
-            _ => Err(Error::UnsupportedBackendOperation { op: "cmp" }),
+            (Self::Cuda(x), Self::Cuda(y)) => x.cmp(lhs_layout, y, rhs_layout, op).map(Self::Cuda),
+            #[cfg(feature = "nvidia-cuda")]
+            _ => Err(Error::DeviceMismatch),
         }
     }
 
@@ -315,7 +317,7 @@ impl Storage {
     ) -> Result<Self> {
         match storage {
             #[cfg(feature = "nvidia-cuda")]
-            Self::Cuda(_) => Err(Error::UnsupportedBackendOperation { op: "cmp_scalar" }),
+            Self::Cuda(x) => x.cmp_scalar(layout, scalar, op).map(Self::Cuda),
             Self::Cpu(storage) => Ok(Self::Cpu(storage.cmp_scalar(layout, scalar, op)?)),
         }
     }
@@ -376,7 +378,11 @@ impl Storage {
                 )?))
             }
             #[cfg(feature = "nvidia-cuda")]
-            _ => Err(Error::UnsupportedBackendOperation { op: "where_cond" }),
+            (Self::Cuda(mask), Self::Cuda(a), Self::Cuda(b)) => a
+                .select(true_layout, b, false_layout, mask, condition_layout)
+                .map(Self::Cuda),
+            #[cfg(feature = "nvidia-cuda")]
+            _ => Err(Error::DeviceMismatch),
         }
     }
 

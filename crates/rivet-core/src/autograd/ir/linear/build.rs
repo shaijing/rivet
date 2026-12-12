@@ -10,8 +10,24 @@ use crate::autograd::{
     ir::CompiledRule,
     mode, rules,
 };
-use crate::{Result, Shape, Tensor, TensorId};
+use crate::{DType, Result, Shape, Tensor, TensorId};
 use std::{collections::HashMap, sync::Arc};
+
+// Scalar primitives default to CPU. A derivative coefficient follows the
+// operand device, including constants introduced while staging a linear map.
+fn coefficient_op(op: Primitive, input: &TensorSpec) -> Result<Primitive> {
+    if input.device.is_cuda()
+        && let Primitive::Scalar(value, dtype) = op
+    {
+        let constant = match dtype {
+            DType::F32 => Tensor::full(value as f32, (), &input.device)?,
+            DType::F64 => Tensor::full(value, (), &input.device)?,
+            _ => return Err(invalid("scalar", 0, "unsupported derivative dtype")),
+        };
+        return Ok(Primitive::Constant(constant));
+    }
+    Ok(op)
+}
 
 /// A point-independent pair P(x) -> (y,r) and L(r,v) -> dy.
 #[derive(Clone, Debug)]
@@ -266,6 +282,7 @@ impl Program {
                             })
                         },
                         |op, args| {
+                            let op = coefficient_op(op, input)?;
                             let spec = op.infer(
                                 &args.iter().map(|&&a| primal.spec(a)).collect::<Vec<_>>(),
                             )?;
@@ -455,6 +472,15 @@ pub(in crate::autograd) fn freeze_tape(
                 } else if let VjpRule::Compiled(CompiledRule::Host(host)) = &trace.0 {
                     let (program, values) = host.frozen_inputs(node)?;
                     draft.compiled(&program, &values, &ds, &mut residuals)?
+                } else if let VjpRule::Unary(rule) = &trace.0
+                    && let Some((local, saved)) = rule.forward()
+                    && saved.storage.device().is_cuda()
+                {
+                    let x = rules::project_input(node, saved, 0)?;
+                    let unit = Tensor::ones(x.shape(), DType::F64, x.device())?;
+                    let coefficient = local.cuda_product(&x, &unit)?;
+                    let d = ds[0].expect("active unary tangent");
+                    Some(draft.wide_scale(d, coefficient, &mut residuals)?)
                 } else if let Some(op) = eager_op(&trace.0, &trace.1) {
                     if nonlinear::supports(&op) {
                         draft.diagonal(&op, &ds, &trace.1, |b, pos, input| {
@@ -463,7 +489,7 @@ pub(in crate::autograd) fn freeze_tape(
                                 pos,
                                 input,
                                 |src| read(node, &trace.0, &op, src),
-                                |p, args| p.execute(args),
+                                |p, args| coefficient_op(p, input)?.execute(args),
                             )?;
                             bind(b, value, &mut residuals)
                         })?
@@ -494,7 +520,7 @@ pub(in crate::autograd) fn freeze_tape(
                     draft.diagonal(&Primitive::Mul, &ds, &trace.1, |b, _, s| {
                         bind(
                             b,
-                            Primitive::Scalar(scale, s.dtype).execute(&[])?,
+                            coefficient_op(Primitive::Scalar(scale, s.dtype), s)?.execute(&[])?,
                             &mut residuals,
                         )
                     })?

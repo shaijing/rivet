@@ -55,7 +55,8 @@ impl UnaryRule {
         let nested = x
             .history()
             .is_some_and(|node| !node.layer.parent.is_eager());
-        let normal = !nested
+        let normal = output.device().is_cpu()
+            && !nested
             && output.with_cpu_storage_inner(|storage, _| {
                 Ok(match storage {
                     CpuStorageRef::F32(v) => v.iter().fold(true, |ok, x| ok & x.is_normal()),
@@ -82,6 +83,10 @@ impl UnaryRule {
         grad: &Tensor,
         ctx: &Context<'_>,
     ) -> Result<Tensor> {
+        if grad.device().is_cuda() {
+            let x = ctx.input(&self.input, 0)?;
+            return self.op.cuda_product(&x, grad);
+        }
         if let LocalOp::Numeric(Unary::Special(op)) = self.op {
             use crate::autograd::ir::linear::nonlinear::{Source, coefficient};
             use crate::autograd::{Primitive, TensorSpec};
@@ -234,6 +239,32 @@ pub(super) fn scaled_exp(x: f64, g: f64, h: f64) -> f64 {
 }
 
 impl LocalOp {
+    // The product stays in ordinary tensor operations so an outer transform
+    // can trace both the primal and the seed on the originating stream.
+    pub(in crate::autograd) fn cuda_product(self, input: &Tensor, seed: &Tensor) -> Result<Tensor> {
+        let x = cast(input, DType::F64)?;
+        let g = cast(seed, DType::F64)?;
+        let result = match self {
+            Self::Abs => g.mul(&x.detach().sign()?)?,
+            Self::Log1p => g.div(&x.add_scalar(1f64)?)?,
+            Self::Exp | Self::Expm1 => {
+                // Keep a representable weighted exponential even when exp(x)
+                // alone overflows f64, or underflows before weighting.
+                let factor = x.mul_scalar(0.25f64)?.exp()?;
+                g.mul(&factor)?.mul(&factor)?.mul(&factor)?.mul(&factor)?
+            }
+            Self::Sqrt => g.div(&x.sqrt()?)?.mul_scalar(0.5f64)?,
+            Self::Reciprocal => g.neg()?.div(&x)?.div(&x)?,
+            Self::Rsqrt => g.div(&x.sqrt()?)?.div(&x)?.mul_scalar(-0.5f64)?,
+            Self::Elu(_) | Self::Power(_) | Self::Numeric(_) => {
+                return Err(Error::UnsupportedBackendOperation {
+                    op: "cuda_unary_backward",
+                });
+            }
+        };
+        cast(&result, seed.dtype())
+    }
+
     // The terminal pass uses product() below to avoid materializing
     // potentially unrepresentable slopes. Here the expression must keep
     // its graph. Use the same F64 intermediate precision for F32 inputs.

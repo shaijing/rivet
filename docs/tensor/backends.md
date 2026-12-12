@@ -36,10 +36,22 @@ storage and layout. Use `copy_to` for independent contiguous storage. CPU
 and CUDA operands in a binary operation must be moved to a common device
 explicitly. A differentiable transfer copies the gradient back to its source.
 
-CUDA storage currently accepts F32 and F64. Supported eager paths include
-views, contiguous copies, casts between those two types, broadcast arithmetic,
-square, sum, mean, dot and matrix products. Strided kernels accept up to 32
-axes. Unsupported operations return errors. Use `cpu()` before accessing
+CUDA eager kernels accept F32 and F64 inputs. The Rust and Python APIs
+share the same operator registry. Use `x.supports("exp")` and
+`x.supports_backward("exp")` to query the current device.
+
+- Arithmetic supports tensor and scalar operands, broadcasting, absolute
+  value, negation, pairwise minimum and maximum, dot and matrix products.
+- Elementwise operations include exp, expm1, log, log1p, sqrt, reciprocal,
+  reciprocal square root, floor, ceil, truncation, sign and ties-to-even rounding.
+- Comparisons return U8 device masks. Use them with `where_cond` or cast
+  them to floating point. Argmin and argmax produce I64 device indices.
+  Both output types support strided views and explicit copies to CPU.
+- Sum, mean, min and max accept multiple axes. Extreme reductions propagate
+  NaNs. Index reductions return the first selected position. The gradient
+  splits evenly across tied extrema, including tied NaNs.
+
+Strided kernels accept up to 32 axes. Unsupported operations return errors. Use `cpu()` before accessing
 host data via NumPy, DLPack or Rust slices. For a tracked value use
 `detach().cpu()` before exporting it. The low-level Rust `storage_base_ptr()`
 returns null for CUDA allocations.

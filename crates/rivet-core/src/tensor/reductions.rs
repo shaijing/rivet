@@ -255,14 +255,30 @@ impl Tensor {
             correction,
             include_mean,
         };
-        let (values, means) = {
-            let storage = self.storage().cpu()?;
-            storage.aggregate(&layout, &plan)?
+        let (values, means) = match self.storage() {
+            Storage::Cpu(storage) => {
+                let (values, means) = storage.aggregate(&layout, &plan)?;
+                (Storage::Cpu(values), means.map(Storage::Cpu))
+            }
+            #[cfg(feature = "nvidia-cuda")]
+            Storage::Cuda(storage) => {
+                let operation = match op {
+                    Aggregate::Sum => crate::BackendOp::Sum,
+                    Aggregate::Mean => crate::BackendOp::Mean,
+                    Aggregate::Min => crate::BackendOp::Min,
+                    Aggregate::Max => crate::BackendOp::Max,
+                    _ => return Err(Error::UnsupportedBackendOperation { op: name }),
+                };
+                // The trailing axes form one row, so ties share a single
+                // reduction over all selected axes, including strided views.
+                let result = storage.reduce_groups(&layout, operation, count, width)?;
+                (Storage::Cuda(result), None)
+            }
         };
         let means = means
-            .map(|m| Self::from_exact_owned_storage(Storage::Cpu(m), shape.clone()))
+            .map(|m| Self::from_exact_owned_storage(m, shape.clone()))
             .transpose()?;
-        let values = Self::from_exact_owned_storage(Storage::Cpu(values), shape)?;
+        let values = Self::from_exact_owned_storage(values, shape)?;
         #[cfg(feature = "autograd")]
         let values = match op {
             Aggregate::Sum => values.record_reduction(self, &axes, None)?,

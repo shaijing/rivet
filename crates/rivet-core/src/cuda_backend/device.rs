@@ -243,42 +243,24 @@ impl CudaDevice {
     #[cfg(feature = "autograd")]
     pub(crate) fn supports_derivative(&self, op: BackendOp, dtype: DType, _order: usize) -> bool {
         use BackendOp::*;
-        self.supports(op, dtype)
-            && matches!(
+        matches!(dtype, DType::F32 | DType::F64)
+            && self.supports(op, dtype)
+            && !matches!(
                 op,
-                Add | Sub
-                    | Mul
-                    | Div
-                    | AddScalar
-                    | SubScalar
-                    | MulScalar
-                    | DivScalar
-                    | Affine
-                    | Mean
-                    | MeanAll
-                    | MeanKeepdim
-                    | BroadcastDiv
-                    | BroadcastSub
-                    | BroadcastMatmul
-                    | Neg
-                    | Square
-                    | Sum
-                    | SumAll
-                    | SumKeepdim
-                    | Narrow
-                    | Fold
-                    | Unfold
-                    | Dot
-                    | Matmul
-                    | Transpose
-                    | Reshape
-                    | Copy
-                    | CopyTo
-                    | ToDevice
-                    | BroadcastAs
-                    | BroadcastAdd
-                    | BroadcastMul
-                    | Cast
+                Floor
+                    | Ceil
+                    | Sign
+                    | Trunc
+                    | Round
+                    | RoundTo
+                    | ArgMin
+                    | ArgMax
+                    | Eq
+                    | Ne
+                    | Lt
+                    | Le
+                    | Gt
+                    | Ge
             )
     }
 }
@@ -287,14 +269,60 @@ impl BackendDevice for CudaDevice {
     type Storage = CudaStorage;
     fn supports(&self, op: BackendOp, dtype: DType) -> bool {
         use BackendOp::*;
+        if matches!(dtype, DType::U8 | DType::I64) {
+            return matches!(
+                op,
+                Copy | CopyTo
+                    | CopyManyTo
+                    | ToDevice
+                    | Contiguous
+                    | ForceContiguous
+                    | Narrow
+                    | Reshape
+                    | View
+                    | BroadcastAs
+                    | Permute
+                    | Transpose
+                    | Squeeze
+                    | Unsqueeze
+            ) || (dtype == DType::U8 && op == Cast);
+        }
         matches!(dtype, DType::F32 | DType::F64)
             && matches!(
                 op,
-                Add | Sub
+                Exp | Log
+                    | Log1p
+                    | Expm1
+                    | Sqrt
+                    | Recip
+                    | Rsqrt
+                    | Minimum
+                    | Maximum
+                    | Min
+                    | Max
+                    | WhereCond
+                    | SumDims
+                    | MeanDims
+                    | Add
+                    | Sub
                     | Mul
                     | Div
                     | Neg
                     | Abs
+                    | Floor
+                    | Ceil
+                    | Sign
+                    | Trunc
+                    | Round
+                    | RoundTo
+                    | ArgMin
+                    | ArgMax
+                    | Eq
+                    | Ne
+                    | Lt
+                    | Le
+                    | Gt
+                    | Ge
                     | Square
                     | Affine
                     | AddScalar

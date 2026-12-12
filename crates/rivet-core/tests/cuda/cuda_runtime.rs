@@ -339,3 +339,91 @@ fn unified_storage_retains_producer_stream() -> Result<()> {
     assert_eq!(other.stats().synchronizations, 0);
     Ok(())
 }
+
+#[test]
+fn eager_strided_masks_and_index_reductions_stay_on_device() -> Result<()> {
+    use rivet_core::{BackendOp, CmpOp};
+    let device = CudaDevice::new(0)?;
+    let gpu = Device::Cuda(device.clone());
+    let cpu = Tensor::from_slice(
+        &[0.0f64, 2., f64::NAN, 3., -0., 5., 1., 5.],
+        [4, 2],
+        &Device::Cpu,
+    )?;
+    let a = cpu.to_device(&gpu)?.t()?;
+    let b = Tensor::from_slice(&[0.0f64, 3., 3., 5.], 4, &gpu)?;
+    let left = cpu.t()?;
+    let right = b.cpu()?;
+    for op in [
+        CmpOp::Eq,
+        CmpOp::Ne,
+        CmpOp::Lt,
+        CmpOp::Le,
+        CmpOp::Gt,
+        CmpOp::Ge,
+    ] {
+        assert!(gpu.supports(BackendOp::from(op), DType::F64));
+        let before = device.stats();
+        let mask = a.cmp(&b, op)?;
+        let scalar_mask = a.cmp_scalar(0f64, op)?;
+        assert_eq!(device.stats().download_bytes, before.download_bytes);
+        assert_eq!(device.stats().upload_bytes, before.upload_bytes);
+        assert_eq!(mask.dtype(), DType::U8);
+        assert_eq!(mask.device(), &gpu);
+        assert_eq!(
+            mask.cpu()?.to_vec::<u8>()?,
+            left.cmp(&right, op)?.to_vec::<u8>()?
+        );
+        assert_eq!(
+            scalar_mask.cpu()?.to_vec::<u8>()?,
+            left.cmp_scalar(0f64, op)?.to_vec::<u8>()?
+        );
+    }
+    let before = device.stats();
+    let max = a.argmax_keepdim(1)?;
+    let min = a.argmin(1)?;
+    assert_eq!(max.dtype(), DType::I64);
+    assert_eq!(max.dims(), &[2, 1]);
+    assert_eq!(min.device(), &gpu);
+    assert_eq!(device.stats().download_bytes, before.download_bytes);
+    assert_eq!(max.cpu()?.to_vec::<i64>()?, [1, 2]);
+    assert_eq!(min.cpu()?.to_vec::<i64>()?, [1, 0]);
+    Ok(())
+}
+
+#[test]
+fn eager_extrema_and_unary_dispatch() -> Result<()> {
+    let gpu = Device::cuda(0)?;
+    let x = Tensor::from_slice(&[-0.0f32, 1., 2.5, 3.5, f32::NAN, 8.], [2, 3], &gpu)?;
+    let clipped = x.maximum_scalar(0f32)?.minimum_scalar(4f32)?;
+    assert_eq!(clipped.cpu()?.to_vec::<f32>()?, [0., 1., 2.5, 3.5, 0., 4.]);
+    assert_eq!(
+        clipped.t()?.round()?.cpu()?.to_vec::<f32>()?,
+        [0., 4., 1., 0., 2., 4.]
+    );
+    assert_eq!(clipped.max(0)?.cpu()?.to_vec::<f32>()?, [3.5, 1., 4.]);
+    assert_eq!(clipped.min_all()?.cpu()?.to_scalar::<f32>()?, 0.);
+    assert!(x.max_all()?.cpu()?.to_scalar::<f32>()?.is_nan());
+    assert_eq!(
+        clipped.square()?.sqrt()?.cpu()?.to_vec::<f32>()?,
+        clipped.cpu()?.to_vec::<f32>()?
+    );
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "autograd")]
+fn eager_extrema_split_tied_gradients_without_host_transfers() -> Result<()> {
+    let device = CudaDevice::new(0)?;
+    let gpu = Device::Cuda(device.clone());
+    let x = Tensor::from_slice(&[1f64, 3., 3., f64::NAN, 0., f64::NAN], [2, 3], &gpu)?
+        .require_grad()?;
+    let seed = Tensor::from_slice(&[2f64, 6.], 2, &gpu)?;
+    let before = device.stats();
+    x.max(1)?.backward_with(&seed)?;
+    let gradient = x.grad()?.expect("CUDA leaf gradient");
+    assert_eq!(gradient.device(), &gpu);
+    assert_eq!(device.stats().download_bytes, before.download_bytes);
+    assert_eq!(gradient.cpu()?.to_vec::<f64>()?, [0., 1., 1., 3., 0., 3.]);
+    Ok(())
+}

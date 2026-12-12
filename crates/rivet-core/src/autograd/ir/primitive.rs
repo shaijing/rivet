@@ -144,6 +144,9 @@ impl Primitive {
                     | Self::Div
                     | Self::Matmul
                     | Self::Neg
+                    | Self::Exp
+                    | Self::Log
+                    | Self::Sqrt
                     | Self::Sum(..)
                     | Self::Mean(..)
                     | Self::Reshape(_)

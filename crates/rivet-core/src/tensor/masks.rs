@@ -266,6 +266,15 @@ impl Tensor {
     /// Compare with a relative tolerance scaled by the right-hand magnitude.
     pub fn is_close(&self, other: &Self, rtol: f64, atol: f64, equal_nan: bool) -> Result<Self> {
         let (a, b, tol) = self.close_inputs(other, rtol, atol, equal_nan)?;
+        #[cfg(feature = "nvidia-cuda")]
+        if let (Storage::Cuda(x), Storage::Cuda(y)) = (a.storage(), b.storage())
+            && rtol == 0.
+            && atol == 0.
+            && equal_nan
+        {
+            let mask = x.equal_nan(a.layout(), y, b.layout())?;
+            return Self::from_exact_owned_storage(Storage::Cuda(mask), a.shape().clone());
+        }
         Self::from_exact_writer(a.shape().clone(), a.device(), |out| {
             masks::compare_close(a.mask_input()?, b.mask_input()?, tol, Some(out))?;
             Ok(())
