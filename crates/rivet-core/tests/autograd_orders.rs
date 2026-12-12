@@ -55,10 +55,46 @@ fn apply(op: BackendOp, x: &Tensor) -> Result<Tensor> {
 
 // Squaring gives even a linear operation a nonconstant cotangent. A severed
 // reverse edge then fails the second directional difference.
-fn verify(op: BackendOp) -> Result<()> {
+fn verify(name: &str) -> Result<()> {
+    use BackendOp::*;
+    type Operation = fn(&Tensor) -> Result<Tensor>;
+    let (op, method): (BackendOp, Operation) = match name {
+        "max_all" => (Max, Tensor::max_all),
+        "min_all" => (Min, Tensor::min_all),
+        "max_dims" => (Max, |x| x.max_dims(&[0, 1], true)),
+        "min_dims" => (Min, |x| x.min_dims(&[0, 1], true)),
+        "max_keepdim" => (Max, |x| x.max_keepdim(0)),
+        "min_keepdim" => (Min, |x| x.min_keepdim(1)),
+        "clamp_tensor" => (Clamp, |x| x.clamp_tensor(Some(&x.ones_like()?), None)),
+        "prod_all" => (Prod, Tensor::prod_all),
+        "prod_dims" => (Prod, |x| x.prod_dims(&[-1], true)),
+        "prod_keepdim" => (Prod, |x| x.prod_keepdim(1)),
+        "var_dims" => (Var, |x| x.var_dims(&[0, 1], true, 1)),
+        "var_keepdim" => (Var, |x| x.var_keepdim(1)),
+        "var_with_correction" => (Var, |x| x.var_with_correction(1, 0)),
+        "var_mean_dims" => (VarMean, |x| x.var_mean_dims(&[0, 1], false, 0).map(|v| v.0)),
+        "std_dims" => (Std, |x| x.std_dims(&[0, 1], true, 1)),
+        "std_keepdim" => (Std, |x| x.std_keepdim(1)),
+        "std_with_correction" => (Std, |x| x.std_with_correction(1, 0)),
+        "std_mean_dims" => (StdMean, |x| x.std_mean_dims(&[0, 1], false, 0).map(|v| v.0)),
+        "median_dims" => (Median, |x| x.median_dims(&[0, 1], true)),
+        "median_with_indices_dims" => (MedianWithIndices, |x| {
+            x.median_with_indices_dims(&[1, 0], true).map(|v| v.0)
+        }),
+        "quantile_dims" => (Quantile, |x| x.quantile_dims(0.3, &[0, 1], true)),
+        "percentile_dims" => (Percentile, |x| x.percentile_dims(30., &[0, 1], true)),
+        _ => {
+            let op = name.parse()?;
+            return check(op, |x| apply(op, x));
+        }
+    };
+    check(op, method)
+}
+
+fn check(op: BackendOp, method: impl Fn(&Tensor) -> Result<Tensor>) -> Result<()> {
     let input = Tensor::from_slice(&[0.6f64, 1.2, 1.5, 2., 2.25, 1.75], [2, 3], &CPU)?;
     let direction = Tensor::from_slice(&[0.7f64, 0.3, 0.4, 0.9, 0.8, 0.1], [2, 3], &CPU)?;
-    let loss = |t: &Tensor| apply(op, t)?.square()?.sum_all();
+    let loss = |t: &Tensor| method(t)?.square()?.sum_all();
     let first = grad(loss);
     let projected = |t: &Tensor| first(t)?.mul(&direction.to_dtype(t.dtype())?)?.sum_all();
     let second = grad(projected);
@@ -75,10 +111,10 @@ fn verify(op: BackendOp) -> Result<()> {
         assert!(x.supports_backward_order(op, dtype, 1));
         assert!(x.supports_backward_order(op, dtype, 2));
         let project = |t: &Tensor, seed: &Tensor| {
-            let (_, pb) = vjp(|v| apply(op, v), t)?;
+            let (_, pb) = vjp(|v| method(v), t)?;
             pb.apply(seed)?.mul(&direction.to_dtype(dtype)?)?.sum_all()
         };
-        let seed = apply(op, &x)?.ones_like()?;
+        let seed = method(&x)?.ones_like()?;
         let x_only = grad(|t| project(t, &seed))(&x)?;
         let seed_only = grad(|g| project(&x, g))(&seed)?;
         let both = grad_wrt(|p| project(&p[0], &p[1]), [0, 1])?(&[x.clone(), seed])?;
@@ -88,8 +124,8 @@ fn verify(op: BackendOp) -> Result<()> {
                 reference.to_dtype(DType::F64)?.to_vec::<f64>()?
             );
         }
-        let tangent = apply(op, &plus)?
-            .sub(&apply(op, &minus)?)?
+        let tangent = method(&plus)?
+            .sub(&method(&minus)?)?
             .div_scalar(2. * step)?;
         assert_eq!(seed_only.shape(), tangent.shape());
         for (actual, reference) in seed_only
@@ -142,7 +178,7 @@ fn rust_only_derivatives_follow_the_inventory() -> Result<()> {
         let mut row = line.split_whitespace();
         if row.next() == Some("rust") && matches!(row.next(), Some("primitive" | "composite")) {
             for name in row {
-                verify(name.parse()?).unwrap_or_else(|e| panic!("{name}: {e}"));
+                verify(name).unwrap_or_else(|e| panic!("{name}: {e}"));
             }
         }
     }

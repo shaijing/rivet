@@ -15,6 +15,36 @@ IDX = Tensor([1, 0, 1], dtype="int64")
 MASK = Tensor([1, 0, 1], dtype="uint8")
 OPS = {
     **SMOOTH,
+    "min": lambda x: x.min(0),
+    "max": lambda x: x.max(1),
+    "min_with_indices": lambda x: x.min_with_indices(0)[0],
+    "max_with_indices": lambda x: x.max_with_indices(1)[0],
+    "minimum": lambda x: x.minimum(0.4),
+    "maximum": lambda x: x.maximum(0.4),
+    "clamp": lambda x: x.clamp(0.3, 0.6),
+    "clamp_max": lambda x: x.clamp_max(0.6),
+    "clamp_min": lambda x: x.clamp_min(0.3),
+    "prod": lambda x: x.prod(1),
+    "var": lambda x: x.var(1),
+    "std": lambda x: x.std(1),
+    "var_mean": lambda x: sum(x.var_mean(1), x[0, 0] * 0),
+    "std_mean": lambda x: sum(x.std_mean(1), x[0, 0] * 0),
+    "norm": Tensor.norm,
+    "norm_l1": Tensor.norm_l1,
+    "vector_norm": lambda x: x.vector_norm(1, p=2.5),
+    "normalize": lambda x: x.normalize(1, p=2.5),
+    "cosine_similarity": lambda x: x.cosine_similarity(x.ones_like(), 1),
+    "cumprod": lambda x: x.cumprod(1),
+    "cummax": lambda x: x.cummax(1)[0],
+    "cummin": lambda x: x.cummin(1)[0],
+    "sort": lambda x: x.sort(0),
+    "sort_with_indices": lambda x: x.sort_with_indices(0)[0],
+    "topk": lambda x: x.topk(2),
+    "topk_with_indices": lambda x: x.topk_with_indices(2)[0],
+    "median": lambda x: x.median(1),
+    "median_with_indices": lambda x: x.median_with_indices(1)[0],
+    "quantile": lambda x: x.quantile(0.36),
+    "percentile": lambda x: x.percentile(36),
     **{
         name: lambda x, name=name: getattr(x, name)()
         for name in [
@@ -105,6 +135,7 @@ def test_exhaustive_order_matrix():
         for line in inventory.read_text().splitlines()
         if line.startswith(("rust primitive ", "rust composite "))
         for name in line.split()[2:]
+        if name in registered
     }
     spatial = set(SPATIAL)
     x = Tensor(1.0)
@@ -129,7 +160,7 @@ def test_orders(op, dtype):
     for unsupported in ("float16", "bfloat16", "int32"):
         assert not x.supports_backward(op, unsupported, order=2)
     y, pb = vjp(f, x)
-    seed = Tensor.from_numpy(np.asarray(rng.normal(size=y.shape), dtype=dtype))
+    seed = Tensor.from_numpy(np.asarray(rng.normal(size=y.shape), dtype=y.dtype))
     first = pb(seed)
     assert first.shape == x.shape and np.isfinite(first.numpy()).all()
 

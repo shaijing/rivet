@@ -1,4 +1,6 @@
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::{IndexRule, OrderingRule, VjpRule, is_grad_enabled};
 use crate::cpu_backend::ordering::{Order, Outputs};
 use crate::{Error, Result, Shape, Storage};
 
@@ -11,16 +13,64 @@ impl Tensor {
         shape: Shape,
     ) -> Result<(Self, Option<Self>)> {
         let count = shape.checked_elem_count()?;
+        #[cfg(feature = "autograd")]
+        let track =
+            self.requires_grad() && is_grad_enabled() && !matches!(outputs, Outputs::Indices);
+        #[cfg(feature = "autograd")]
+        let outputs = if track { Outputs::Both } else { outputs };
         let (primary, indices) = match self.storage() {
             Storage::Cpu(data) => data.order(self.layout(), dim, op, outputs, count)?,
         };
+        let primary = Self::from_exact_owned_storage(Storage::Cpu(primary), shape)?;
+        #[cfg(feature = "autograd")]
+        if track && let Order::Quantile(q) = op {
+            let mut dims = primary.dims().to_vec();
+            dims.push(2);
+            let ranks = Self::from_exact_owned_storage(
+                Storage::Cpu(indices.expect("tracked quantile requested ranks")),
+                dims.into(),
+            )?;
+            let value = primary.record([self], || {
+                Ok(VjpRule::Ordering(OrderingRule::quantile(
+                    self, &ranks, dim, q,
+                )?))
+            })?;
+            return Ok((value, None));
+        }
         let indices = indices
-            .map(|i| Self::from_exact_owned_storage(Storage::Cpu(i), shape.clone()))
+            .map(|i| Self::from_exact_owned_storage(Storage::Cpu(i), primary.shape().clone()))
             .transpose()?;
-        Ok((
-            Self::from_exact_owned_storage(Storage::Cpu(primary), shape)?,
-            indices,
-        ))
+        #[cfg(feature = "autograd")]
+        if track {
+            // A value-selecting reduction is a gather of width one followed
+            // by an optional squeeze. Its index output is always discrete.
+            let squeeze = primary.rank() < self.rank();
+            let value = if squeeze {
+                primary.unsqueeze(dim)?
+            } else {
+                primary
+            };
+            let value = value.record_index(self, || {
+                let ids = indices
+                    .as_ref()
+                    .expect("tracked values requested positions");
+                let expanded;
+                let ids = if squeeze {
+                    expanded = ids.unsqueeze(dim)?;
+                    &expanded
+                } else {
+                    ids
+                };
+                Ok(IndexRule::Gather {
+                    input: self.shape().clone(),
+                    indexes: ids.save_value("ordering")?,
+                    dim,
+                })
+            })?;
+            let value = if squeeze { value.squeeze(dim)? } else { value };
+            return Ok((value, indices));
+        }
+        Ok((primary, indices))
     }
 
     /// Stable I64 sort indices along one dimension. NaNs always come last.
@@ -34,13 +84,11 @@ impl Tensor {
 
     /// Stable sorted values along one dimension.
     pub fn sort(&self, dim: usize, descending: bool) -> Result<Self> {
-        check_untracked!("sort", self);
         self.topk(self.dim(dim)?, dim, descending, true)
     }
 
     /// Stable sorted values and their original I64 positions.
     pub fn sort_with_indices(&self, dim: usize, descending: bool) -> Result<(Self, Self)> {
-        check_untracked!("sort_with_indices", self);
         self.topk_with_indices(self.dim(dim)?, dim, descending, true)
     }
 
@@ -73,7 +121,6 @@ impl Tensor {
     /// Select k values. Ties favor earlier indices. When sorted is false,
     /// emit the chosen values in input order.
     pub fn topk(&self, k: usize, dim: usize, largest: bool, sorted: bool) -> Result<Self> {
-        check_untracked!("topk", self);
         self.select_ranked(k, dim, largest, sorted, Outputs::Values)
             .map(|v| v.0)
     }
@@ -86,7 +133,6 @@ impl Tensor {
         largest: bool,
         sorted: bool,
     ) -> Result<(Self, Self)> {
-        check_untracked!("topk_with_indices", self);
         let (values, indices) = self.select_ranked(k, dim, largest, sorted, Outputs::Both)?;
         Ok((values, indices.expect("joint topk requested indices")))
     }
@@ -136,54 +182,103 @@ impl Tensor {
 
     /// Return the minimum and first I64 index, propagating the first NaN.
     pub fn min_with_indices(&self, dim: usize, keepdim: bool) -> Result<(Self, Self)> {
-        check_untracked!("min_with_indices", self);
         self.order_pair(dim, keepdim, Order::Extreme { min: true })
     }
 
     /// Return the maximum and first I64 index, propagating the first NaN.
     pub fn max_with_indices(&self, dim: usize, keepdim: bool) -> Result<(Self, Self)> {
-        check_untracked!("max_with_indices", self);
         self.order_pair(dim, keepdim, Order::Extreme { min: false })
     }
 
     /// Lower middle value in stable ascending order. The first NaN propagates.
     pub fn median(&self, dim: usize, keepdim: bool) -> Result<Self> {
-        check_untracked!("median", self);
         self.order_reduce(dim, keepdim, Order::Median, Outputs::Values)
             .map(|v| v.0)
     }
 
     /// Lower median and its original I64 position.
     pub fn median_with_indices(&self, dim: usize, keepdim: bool) -> Result<(Self, Self)> {
-        check_untracked!("median_with_indices", self);
         self.order_pair(dim, keepdim, Order::Median)
     }
 
     /// Linearly interpolate at rank q * (n - 1) in F64. Any NaN propagates.
     pub fn quantile(&self, q: f64, dim: usize, keepdim: bool) -> Result<Self> {
-        check_untracked!("quantile", self);
-        if !(0.0..=1.0).contains(&q) {
-            return Err(Error::InvalidQuantile {
-                op: "quantile",
-                upper: 1,
-                value: q,
-            });
-        }
+        let q = probability(q, "quantile", 1)?;
         self.order_reduce(dim, keepdim, Order::Quantile(q), Outputs::Values)
             .map(|v| v.0)
     }
 
     /// Linearly interpolated F64 percentile for p in [0, 100].
     pub fn percentile(&self, p: f64, dim: usize, keepdim: bool) -> Result<Self> {
-        check_untracked!("percentile", self);
-        if !(0.0..=100.0).contains(&p) {
-            return Err(Error::InvalidQuantile {
-                op: "percentile",
-                upper: 100,
-                value: p,
-            });
+        let q = probability(p, "percentile", 100)?;
+        self.order_reduce(dim, keepdim, Order::Quantile(q), Outputs::Values)
+            .map(|v| v.0)
+    }
+
+    // Combine selected axes into a single trailing lane. Unselected axes
+    // stay in input order. Each empty axis list selects one value per lane.
+    fn order_dims(
+        &self,
+        dims: &[isize],
+        keepdim: bool,
+        op: Order,
+        outputs: Outputs,
+    ) -> Result<(Self, Option<Self>)> {
+        if let [dim] = dims {
+            return self.order_reduce(self.normalize_axis(*dim)?, keepdim, op, outputs);
         }
-        self.quantile(p / 100.0, dim, keepdim)
+        let axes = self.normalize_axes(dims)?;
+        let dim = self.rank() - axes.len();
+        let lanes = if axes.is_empty() {
+            self.unsqueeze(dim)?
+        } else {
+            let mut perm = (0..self.rank())
+                .filter(|i| !axes.contains(i))
+                .collect::<Vec<_>>();
+            perm.extend_from_slice(&axes);
+            if perm.is_sorted() {
+                self.flatten_from(dim)?
+            } else {
+                self.permute(&perm)?.flatten_from(dim)?
+            }
+        };
+        let (values, indices) = lanes.order_reduce(dim, false, op, outputs)?;
+        if !keepdim || axes.is_empty() {
+            return Ok((values, indices));
+        }
+        let mut shape = self.dims().to_vec();
+        for axis in axes {
+            shape[axis] = 1;
+        }
+        let indices = indices.map(|i| i.view(shape.as_slice())).transpose()?;
+        Ok((values.view(shape)?, indices))
+    }
+
+    /// Lower median over signed axes, flattened in the order given.
+    pub fn median_dims(&self, dims: &[isize], keepdim: bool) -> Result<Self> {
+        self.order_dims(dims, keepdim, Order::Median, Outputs::Values)
+            .map(|r| r.0)
+    }
+
+    /// Lower median and position in each flattened lane. The last axis in
+    /// `dims` varies fastest, including when resolving ties.
+    pub fn median_with_indices_dims(&self, dims: &[isize], keepdim: bool) -> Result<(Self, Self)> {
+        let (values, indices) = self.order_dims(dims, keepdim, Order::Median, Outputs::Both)?;
+        Ok((values, indices.expect("joint median requested indices")))
+    }
+
+    /// Linearly interpolated F64 quantile over signed axes in the order given.
+    pub fn quantile_dims(&self, q: f64, dims: &[isize], keepdim: bool) -> Result<Self> {
+        let q = probability(q, "quantile", 1)?;
+        self.order_dims(dims, keepdim, Order::Quantile(q), Outputs::Values)
+            .map(|r| r.0)
+    }
+
+    /// Linearly interpolated F64 percentile over signed axes in the order given.
+    pub fn percentile_dims(&self, p: f64, dims: &[isize], keepdim: bool) -> Result<Self> {
+        let q = probability(p, "percentile", 100)?;
+        self.order_dims(dims, keepdim, Order::Quantile(q), Outputs::Values)
+            .map(|r| r.0)
     }
 
     /// Minimum ignoring NaNs. An all-NaN lane returns NaN. Empty lanes are invalid.
@@ -238,4 +333,11 @@ impl Tensor {
         self.order_reduce(dim, keepdim, Order::NanMean, Outputs::Values)
             .map(|v| v.0)
     }
+}
+
+fn probability(value: f64, op: &'static str, upper: u8) -> Result<f64> {
+    if !(0.0..=upper as f64).contains(&value) {
+        return Err(Error::InvalidQuantile { op, upper, value });
+    }
+    Ok(value / upper as f64)
 }

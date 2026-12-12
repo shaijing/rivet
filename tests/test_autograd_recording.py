@@ -194,12 +194,12 @@ def test_unsupported_input_positions_and_capabilities():
     for call in [
         lambda: x.floor(),
         lambda: x.sign(),
-        lambda: x.max(),
-        lambda: x.sqrt().max(),
+        lambda: x.sqrt().floor(),
     ]:
         with pytest.raises(AutogradError) as caught:
             call()
         assert caught.value.kind == "BackwardUnsupported"
         assert caught.value.dtype == "float32"
+    assert x.max().requires_grad and x.sqrt().max().requires_grad
     assert not (x > 0).requires_grad
     assert not x.ones_like().requires_grad

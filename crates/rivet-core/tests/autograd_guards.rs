@@ -24,9 +24,11 @@ fn all_tensor_positions_are_guarded_before_kernel_dispatch() -> Result<()> {
     rejected("floor", y.floor());
     rejected("hypot", x.hypot(&y));
     rejected("atan2_scalar", y.atan2_scalar(1f32));
-    rejected("min_dims", y.min_dims(&[], false));
-    rejected("topk_with_indices", y.topk_with_indices(1, 0, true, true));
-    rejected("var_mean", y.var_mean(0));
+    assert!(y.min_dims(&[], false)?.requires_grad());
+    let (v, i) = y.topk_with_indices(1, 0, true, true)?;
+    assert!(v.requires_grad() && !i.requires_grad());
+    let (v, m) = y.var_mean(0)?;
+    assert!(v.requires_grad() && m.requires_grad());
     assert!(x.layer_norm(&[2, 2], None, Some(&y), 1e-5)?.requires_grad());
     assert!(Tensor::einsum("ij,ij->ij", &[&x, &y])?.requires_grad());
     rejected(

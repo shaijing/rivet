@@ -57,3 +57,17 @@ assert!(!Device::Cpu.supports_backward_order(BackendOp::Gather, DType::F16, 2));
 ```
 
 [注册表测试](../tests/test_autograd_orders.py)对照实际可查询的名称集合。它与 [Rust 专属入口](../crates/rivet-core/tests/autograd_orders.rs) 和 [空间与频域测试](../tests/test_autograd_spatial_orders.py) 一起执行各阶规则。复合入口中，切分和迭代依赖窄视图，重复与滚动依赖广播、拼接或索引，收缩依赖轴置换、重排和矩阵乘法，卷积一维入口依赖升维与二维内核。对不可微点，二阶结果沿前向选定的分支计算。
+
+## 归约、统计、排序与向量
+
+下列查询名同时支持一阶与二阶，设备和数据类型同上。带索引结果只对值求导。
+
+| 查询名 | 范围与约定 |
+| --- | --- |
+| `min`、`max`、`min_with_indices`、`max_with_indices` | [归约并列均分与实际索引选择](autograd-extrema.md) |
+| `minimum`、`maximum`、`clamp`、`clamp_min`、`clamp_max` | 标量、同形、广播与可导 Tensor 边界。裁剪在相等时传给输入。 |
+| `prod`、`var`、`std`、`var_mean`、`std_mean` | [分组乘积和统计量](autograd-statistics.md)，联合输出分别接受种子 |
+| `cumprod`、`cummin`、`cummax` | 按指定轴扫描。前缀极值的重复选择累加。 |
+| `norm`、`norm_l1`、`vector_norm`、`normalize`、`cosine_similarity` | [范数、向量归一化与相似度](autograd-vector.md) |
+| `median`、`median_with_indices`、`quantile`、`percentile` | [稳定秩与插值](autograd-ordering.md)。分位数输出及种子为 F64，梯度还原到输入精度。 |
+| `sort`、`sort_with_indices`、`topk`、`topk_with_indices` | 使用前向位置逆散射。纯索引输出不追踪。 |

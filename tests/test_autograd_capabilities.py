@@ -62,13 +62,10 @@ def test_p1_recording_matrix(op, dtype, contiguous):
     assert np.isfinite(x.grad.numpy()).all()
 
 
-@pytest.mark.parametrize(
-    "op", ["floor", "ceil", "max", "cumprod", "sign", "std", "var"]
-)
+@pytest.mark.parametrize("op", ["floor", "ceil", "sign", "round", "trunc"])
 def test_guarded_neighbors(op):
     x = Tensor.ones((2, 2)).require_grad()
-    args = (0,) if op == "cumprod" else ()
     with pytest.raises(AutogradError) as caught:
-        getattr(x, op)(*args)
+        getattr(x, op)()
     assert caught.value.kind == "BackwardUnsupported"
     assert not x.supports_backward(op)

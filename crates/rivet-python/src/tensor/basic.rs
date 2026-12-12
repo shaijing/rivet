@@ -328,12 +328,38 @@ impl PyTensor {
             self.powf(rhs.py(), rhs.extract()?)
         }
     }
-    fn clamp(&self, min: &Bound<'_, PyAny>, max: &Bound<'_, PyAny>) -> PyResult<Self> {
-        with_scalar!(self.inner.dtype(), min, max, |lo, hi| min
-            .py()
-            .detach(|| self.inner.clamp(lo, hi)))
-        .map(Self::from)
-        .map_err(basic_error)
+    #[pyo3(signature=(min=None, max=None))]
+    fn clamp(
+        &self,
+        py: Python<'_>,
+        min: Option<&Bound<'_, PyAny>>,
+        max: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        if let (Some(lo), Some(hi)) = (min, max)
+            && !lo.is_instance_of::<Self>()
+            && !hi.is_instance_of::<Self>()
+        {
+            return with_scalar!(self.inner.dtype(), lo, hi, |a, b| py
+                .detach(|| self.inner.clamp(a, b)))
+            .map(Self::from)
+            .map_err(basic_error);
+        }
+        let bound = |v: &Bound<'_, PyAny>| -> PyResult<Tensor> {
+            if let Ok(t) = v.cast::<Self>() {
+                return Ok(t.get().inner.clone());
+            }
+            with_scalar!(self.inner.dtype(), v, |k| Tensor::full(
+                k,
+                (),
+                self.inner.device()
+            ))
+            .map_err(basic_error)
+        };
+        let lo = min.map(bound).transpose()?;
+        let hi = max.map(bound).transpose()?;
+        py.detach(|| self.inner.clamp_tensor(lo.as_ref(), hi.as_ref()))
+            .map(Self::from)
+            .map_err(basic_error)
     }
 
     #[classattr]

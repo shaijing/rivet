@@ -147,6 +147,9 @@ fn backward_support_is_limited_to_implemented_rules_and_dtypes() -> Result<()> {
         BackendOp::Square,
         BackendOp::SumAll,
         BackendOp::Mean,
+        BackendOp::Max,
+        BackendOp::Min,
+        BackendOp::Prod,
         BackendOp::Sum,
         BackendOp::Matmul,
         BackendOp::Dot,
@@ -166,7 +169,7 @@ fn backward_support_is_limited_to_implemented_rules_and_dtypes() -> Result<()> {
             assert!(!x.supports_backward(op, dtype));
         }
     }
-    for op in [BackendOp::Floor, BackendOp::Sign, BackendOp::Max] {
+    for op in [BackendOp::Floor, BackendOp::Sign, BackendOp::Ceil] {
         assert!(x.device().supports(op, x.dtype()));
         assert!(!x.supports_backward(op, x.dtype()));
     }

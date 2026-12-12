@@ -1,0 +1,436 @@
+//! Grouped statistics and prefix products. All derivatives follow the same
+//! logical grouping as the forward reduction, even for strided inputs.
+use super::{Context, arithmetic::product};
+use crate::autograd::{VjpRule, graph::SavedTensor};
+use crate::cpu_backend::{math::FloatElement, reductions::Aggregate};
+use crate::{DType, Error, Result, Shape, Storage, Tensor, WithDType};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Product,
+    Cumprod,
+    Variance,
+    Std,
+}
+
+#[derive(Debug)]
+struct Groups {
+    kind: Kind,
+    input: Arc<SavedTensor>,
+    order: Box<[usize]>,
+    output: Shape,
+    width: usize,
+    divisor: f64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StatisticsRule {
+    groups: Arc<Groups>,
+    seed: Option<Arc<SavedTensor>>,
+}
+
+impl Tensor {
+    pub(crate) fn record_statistic(
+        self,
+        input: &Self,
+        axes: &[usize],
+        op: Aggregate,
+        width: usize,
+        correction: usize,
+    ) -> Result<Self> {
+        let kind = match op {
+            Aggregate::Product => Kind::Product,
+            Aggregate::Variance => Kind::Variance,
+            Aggregate::Std => Kind::Std,
+            _ => unreachable!("only product and moments use this rule"),
+        };
+        self.record_groups(input, axes, kind, width, correction)
+    }
+
+    pub(crate) fn record_cumprod(self, input: &Self, axis: usize) -> Result<Self> {
+        self.record_groups(input, &[axis], Kind::Cumprod, input.dims()[axis], 0)
+    }
+
+    fn record_groups(
+        self,
+        input: &Self,
+        axes: &[usize],
+        kind: Kind,
+        width: usize,
+        correction: usize,
+    ) -> Result<Self> {
+        self.record_with_output([input], |output| {
+            let order = (0..input.rank())
+                .filter(|axis| !axes.contains(axis))
+                .chain(axes.iter().copied())
+                .collect();
+            let op = match kind {
+                Kind::Product => "prod",
+                Kind::Cumprod => "cumprod",
+                Kind::Variance => "var",
+                Kind::Std => "std",
+            };
+            Ok(VjpRule::Statistics(StatisticsRule {
+                groups: Arc::new(Groups {
+                    kind,
+                    input: input.save_value(op)?,
+                    order,
+                    output: output.shape().clone(),
+                    width,
+                    divisor: (width - correction) as f64,
+                }),
+                seed: None,
+            }))
+        })
+    }
+}
+
+impl StatisticsRule {
+    pub(super) fn apply(
+        &self,
+        position: usize,
+        grad: &Tensor,
+        ctx: &Context<'_>,
+    ) -> Result<Tensor> {
+        // Differentiating J(x)^T g in g gives J(x) h, independent of g.
+        let pass = if position == 1 {
+            Pass::Tangent
+        } else if self.seed.is_some() {
+            Pass::Curvature
+        } else {
+            Pass::Reverse
+        };
+        let value = match grad.dtype() {
+            DType::F32 => self.groups.run::<f32>(pass, grad, self.seed.as_deref())?,
+            DType::F64 => self.groups.run::<f64>(pass, grad, self.seed.as_deref())?,
+            dtype => {
+                return Err(Error::UnsupportedDTypeForOp {
+                    op: "statistics_backward",
+                    dtype,
+                });
+            }
+        };
+        if ctx.0.layer.parent == 0 {
+            return Ok(value);
+        }
+        let x = ctx.input(&self.groups.input, 0)?;
+        value.record([&x, grad], || {
+            Ok(VjpRule::Statistics(Self {
+                groups: self.groups.clone(),
+                seed: x
+                    .requires_grad()
+                    .then(|| grad.save_value("statistics_backward"))
+                    .transpose()?,
+            }))
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    Reverse,
+    Curvature,
+    Tangent,
+}
+
+fn saved<T: WithDType>(value: &SavedTensor) -> Result<&[T]> {
+    let Storage::Cpu(data) = value.storage.as_ref();
+    T::cpu_storage_as_slice(data)
+}
+
+impl Groups {
+    fn run<T: WithDType + FloatElement>(
+        &self,
+        pass: Pass,
+        grad: &Tensor,
+        inner: Option<&SavedTensor>,
+    ) -> Result<Tensor> {
+        let scan = self.kind == Kind::Cumprod;
+        let reduced = pass == Pass::Tangent && !scan;
+        if self.input.layout.elem_count() == 0 {
+            let shape = if reduced {
+                &self.output
+            } else {
+                self.input.layout.shape()
+            };
+            return Tensor::zeros(shape, grad.dtype(), grad.device());
+        }
+        let values = saved::<T>(&self.input)?;
+        let layout = self.input.layout.permute(&self.order)?;
+        let mut x = layout.strided_index().map(|i| values[i].to_f64());
+        let shape = if reduced {
+            &self.output
+        } else {
+            layout.shape()
+        };
+        let output = grad.with_cpu_storage_inner(|storage, incoming| {
+            let data = T::cpu_storage_ref_as_slice(storage)?;
+            let incoming_ordered = if scan || pass != Pass::Reverse {
+                Some(incoming.permute(&self.order)?)
+            } else {
+                None
+            };
+            let mut outer = incoming_ordered
+                .as_ref()
+                .unwrap_or(incoming)
+                .strided_index()
+                .map(|i| data[i].to_f64());
+            let inner_ordered = inner
+                .filter(|_| scan)
+                .map(|g| g.layout.permute(&self.order))
+                .transpose()?;
+            let mut weights = inner
+                .map(|g| -> Result<_> {
+                    let data = saved::<T>(g)?;
+                    Ok(inner_ordered
+                        .as_ref()
+                        .unwrap_or(&g.layout)
+                        .strided_index()
+                        .map(move |i| data[i].to_f64()))
+                })
+                .transpose()?;
+            let mut row = Vec::new();
+            row.try_reserve_exact(self.width)
+                .map_err(|_| Error::AllocationFailed {
+                    bytes: self.width.saturating_mul(size_of::<Entry>()),
+                    alignment: align_of::<Entry>(),
+                })?;
+            row.resize(self.width, Entry::default());
+            Tensor::from_exact_writer(shape, grad.device(), |out| {
+                for _ in 0..layout.elem_count() / self.width {
+                    for (i, e) in row.iter_mut().enumerate() {
+                        e.x = x.next().ok_or(Error::StorageOutOfBounds)?;
+                        e.direction = if pass == Pass::Reverse {
+                            0.
+                        } else {
+                            outer.next().ok_or(Error::StorageOutOfBounds)?
+                        };
+                        // A reduction is a scan with only its last seed set.
+                        e.seed = if !scan && i + 1 != self.width {
+                            0.
+                        } else {
+                            match pass {
+                                Pass::Reverse => outer.next().ok_or(Error::StorageOutOfBounds)?,
+                                Pass::Curvature => weights
+                                    .as_mut()
+                                    .and_then(Iterator::next)
+                                    .ok_or(Error::StorageOutOfBounds)?,
+                                Pass::Tangent => 0.,
+                            }
+                        };
+                    }
+                    match self.kind {
+                        Kind::Product | Kind::Cumprod => products(&mut row, pass),
+                        Kind::Variance | Kind::Std => {
+                            moments(&mut row, pass, self.divisor, self.kind == Kind::Std)
+                        }
+                    }
+                    let selected = if reduced {
+                        &row[self.width - 1..]
+                    } else {
+                        &row
+                    };
+                    out.extend_exact(selected.iter().map(|e| T::from_f64(e.result.at(0))))?;
+                }
+                Ok(())
+            })
+        })?;
+        if reduced || self.order.iter().copied().eq(0..self.order.len()) {
+            return Ok(output);
+        }
+        let mut inverse = vec![0; self.order.len()];
+        for (i, &axis) in self.order.iter().enumerate() {
+            inverse[axis] = i;
+        }
+        output.permute(&inverse)
+    }
+}
+
+// Prefix and suffix products can exceed f64 even when their combination
+// is small. Keep a separate binary exponent only outside a safe range for
+// pairwise multiplication. A true zero must stay zero across such a prefix.
+#[derive(Clone, Copy, Default)]
+struct Wide {
+    coefficient: f64,
+    exponent: i64,
+}
+
+impl Wide {
+    fn new(value: f64, exponent: i64) -> Self {
+        if value == 0. || !value.is_finite() {
+            return Self {
+                coefficient: value,
+                exponent: 0,
+            };
+        }
+        if (1e-120..=1e120).contains(&value.abs()) {
+            return Self {
+                coefficient: value,
+                exponent,
+            };
+        }
+        let (coefficient, delta) = libm::frexp(value);
+        Self {
+            coefficient,
+            exponent: exponent + i64::from(delta),
+        }
+    }
+
+    fn at(self, exponent: i64) -> f64 {
+        if self.exponent == exponent {
+            return self.coefficient;
+        }
+        libm::scalbn(
+            self.coefficient,
+            (self.exponent - exponent).clamp(-2048, 2048) as i32,
+        )
+    }
+}
+
+impl std::ops::Mul for Wide {
+    type Output = Self;
+    fn mul(self, rhs: Self) -> Self {
+        Self::new(
+            self.coefficient * rhs.coefficient,
+            self.exponent + rhs.exponent,
+        )
+    }
+}
+
+impl std::ops::Add for Wide {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
+        if self.coefficient == 0. {
+            return rhs;
+        }
+        if rhs.coefficient == 0. {
+            return self;
+        }
+        let exponent = self.exponent.max(rhs.exponent);
+        Self::new(self.at(exponent) + rhs.at(exponent), exponent)
+    }
+}
+
+// Reuse one row across groups. The prefix slots hold the accumulated
+// polynomial and its directional derivative until the reverse sweep.
+#[derive(Clone, Copy, Default)]
+struct Entry {
+    x: f64,
+    direction: f64,
+    seed: f64,
+    result: Wide,
+    tangent: Wide,
+}
+
+fn products(row: &mut [Entry], pass: Pass) {
+    let (mut prefix, mut tangent) = (Wide::new(1., 0), Wide::default());
+    for e in row.iter_mut() {
+        e.result = prefix;
+        e.tangent = tangent;
+        let x = Wide::new(e.x, 0);
+        if pass != Pass::Reverse {
+            tangent = tangent * x + prefix * Wide::new(e.direction, 0);
+        }
+        prefix = prefix * x;
+        if pass == Pass::Tangent {
+            e.result = tangent;
+        }
+    }
+    if pass == Pass::Tangent {
+        return;
+    }
+    // q_i = g_i + x_(i+1) q_(i+1); dx_i = prefix_i q_i.
+    // Differentiating both recurrences gives the Hessian action without
+    // dividing by any input, including groups with two or more zeros.
+    let (mut q, mut dq) = (Wide::default(), Wide::default());
+    for e in row.iter_mut().rev() {
+        q = q + Wide::new(e.seed, 0);
+        let x = Wide::new(e.x, 0);
+        if pass == Pass::Curvature {
+            e.result = e.tangent * q + e.result * dq;
+            dq = dq * x + q * Wide::new(e.direction, 0);
+        } else {
+            e.result = e.result * q;
+        }
+        q = q * x;
+    }
+}
+
+fn power_of_two(max: f64) -> f64 {
+    f64::from_bits(max.to_bits() & 0x7ff0_0000_0000_0000).max(f64::MIN_POSITIVE)
+}
+
+fn moments(row: &mut [Entry], pass: Pass, divisor: f64, std: bool) {
+    // Center after power-of-two scaling and subtract a common origin before
+    // averaging. The mean itself need not be representable in the input dtype.
+    let seed = row.last().expect("nonempty group").seed;
+    let scale = power_of_two(row.iter().fold(0f64, |m, e| m.max(e.x.abs())));
+    let hscale = if pass == Pass::Reverse {
+        1.
+    } else {
+        power_of_two(row.iter().fold(0f64, |m, e| m.max(e.direction.abs())))
+    };
+    let origin = row[0].x / scale;
+    let h0 = row[0].direction / hscale;
+    let (mut center, mut hcenter) = (0., 0.);
+    for (i, e) in row.iter_mut().enumerate() {
+        e.x = e.x / scale - origin;
+        e.direction = e.direction / hscale - h0;
+        center += (e.x - center) / (i + 1) as f64;
+        hcenter += (e.direction - hcenter) / (i + 1) as f64;
+    }
+    let mut projection = 0.;
+    let mut squares = 0.;
+    for e in row.iter_mut() {
+        e.x -= center;
+        e.direction -= hcenter;
+        squares += e.x * e.x;
+        projection += e.x * e.direction;
+    }
+    if std && squares == 0. {
+        for e in row {
+            e.result = Wide::default();
+        }
+        return;
+    }
+    let sigma = (squares / divisor).sqrt();
+    if pass == Pass::Tangent {
+        let value = if std {
+            product([projection, hscale], [divisor, sigma])
+        } else {
+            product([2., projection, scale, hscale], [divisor])
+        };
+        row[row.len() - 1].result = Wide::new(value, 0);
+        return;
+    }
+    for e in row {
+        let value = match (std, pass) {
+            (false, Pass::Reverse) => product([2., seed, e.x, scale], [divisor]),
+            (false, Pass::Curvature) => product([2., seed, e.direction, hscale], [divisor]),
+            (true, Pass::Reverse) => product([seed, e.x], [divisor, sigma]),
+            (true, Pass::Curvature) => product(
+                [seed, hscale, e.direction - e.x * projection / squares],
+                [divisor, scale, sigma],
+            ),
+            (_, Pass::Tangent) => unreachable!("one tangent per group"),
+        };
+        e.result = Wide::new(value, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Wide;
+
+    #[test]
+    fn recover_after_out_of_range_intermediates() {
+        let big = Wide::new(1e300, 0);
+        let tiny = Wide::new(1e-300, 0);
+        let zero = Wide::default();
+        assert_eq!((big * big * zero).at(0), 0.);
+        assert!(((big * big * tiny).at(0) / 1e300 - 1.).abs() < 1e-15);
+        assert!(((tiny * tiny * big).at(0) / 1e-300 - 1.).abs() < 1e-15);
+        assert_eq!((tiny + big).at(0), 1e300);
+    }
+}

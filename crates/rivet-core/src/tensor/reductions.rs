@@ -9,9 +9,6 @@ macro_rules! reduce_dims {
     ($name:ident, $single:ident, $keep:ident, $all:ident, $op:ident) => {
         #[doc = concat!("Reduce ", stringify!($single), " over signed axes. An empty list preserves the input.")]
         pub fn $name(&self, dims: &[isize], keepdim: bool) -> Result<Self> {
-            if !matches!(Aggregate::$op, Aggregate::Sum) {
-                check_untracked!(stringify!($name), self);
-            }
             if dims.is_empty() {
                 return Ok(self.untracked_alias());
             }
@@ -79,24 +76,20 @@ impl Tensor {
 
     /// Product in the input dtype. Integer arithmetic wraps. Empty products equal one.
     pub fn prod(&self, dim: usize) -> Result<Self> {
-        check_untracked!("prod", self);
         self.dim(dim)?;
         self.prod_dims(&[dim as isize], false)
     }
 
     pub fn prod_keepdim(&self, dim: usize) -> Result<Self> {
-        check_untracked!("prod_keepdim", self);
         self.dim(dim)?;
         self.prod_dims(&[dim as isize], true)
     }
 
     pub fn prod_all(&self) -> Result<Self> {
-        check_untracked!("prod_all", self);
         self.prod_dims(&(0..self.rank() as isize).collect::<Vec<_>>(), false)
     }
 
     pub fn prod_dims(&self, dims: &[isize], keepdim: bool) -> Result<Self> {
-        check_untracked!("prod_dims", self);
         if dims.is_empty() {
             return Ok(self.untracked_alias());
         }
@@ -106,44 +99,37 @@ impl Tensor {
 
     /// Variance with denominator `group_size - correction`.
     pub fn var_with_correction(&self, dim: usize, correction: usize) -> Result<Self> {
-        check_untracked!("var_with_correction", self);
         self.dim(dim)?;
         self.var_dims(&[dim as isize], false, correction)
     }
 
     pub fn var_dims(&self, dims: &[isize], keepdim: bool, correction: usize) -> Result<Self> {
-        check_untracked!("var_dims", self);
         self.aggregate_dims(dims, keepdim, Aggregate::Variance, correction, false)
             .map(|p| p.0)
     }
 
     /// Sample standard deviation (correction = 1).
     pub fn std(&self, dim: usize) -> Result<Self> {
-        check_untracked!("std", self);
         self.std_with_correction(dim, 1)
     }
 
     pub fn std_keepdim(&self, dim: usize) -> Result<Self> {
-        check_untracked!("std_keepdim", self);
         self.dim(dim)?;
         self.std_dims(&[dim as isize], true, 1)
     }
 
     pub fn std_with_correction(&self, dim: usize, correction: usize) -> Result<Self> {
-        check_untracked!("std_with_correction", self);
         self.dim(dim)?;
         self.std_dims(&[dim as isize], false, correction)
     }
 
     pub fn std_dims(&self, dims: &[isize], keepdim: bool, correction: usize) -> Result<Self> {
-        check_untracked!("std_dims", self);
         self.aggregate_dims(dims, keepdim, Aggregate::Std, correction, false)
             .map(|p| p.0)
     }
 
     /// Return (sample variance, mean) using one pass over each group.
     pub fn var_mean(&self, dim: usize) -> Result<(Self, Self)> {
-        check_untracked!("var_mean", self);
         self.dim(dim)?;
         self.var_mean_dims(&[dim as isize], false, 1)
     }
@@ -154,7 +140,6 @@ impl Tensor {
         keepdim: bool,
         correction: usize,
     ) -> Result<(Self, Self)> {
-        check_untracked!("var_mean_dims", self);
         let (var, mean) =
             self.aggregate_dims(dims, keepdim, Aggregate::Variance, correction, true)?;
         Ok((var, mean.expect("joint variance requested a mean")))
@@ -162,7 +147,6 @@ impl Tensor {
 
     /// Return (sample standard deviation, mean) using one pass over each group.
     pub fn std_mean(&self, dim: usize) -> Result<(Self, Self)> {
-        check_untracked!("std_mean", self);
         self.dim(dim)?;
         self.std_mean_dims(&[dim as isize], false, 1)
     }
@@ -173,7 +157,6 @@ impl Tensor {
         keepdim: bool,
         correction: usize,
     ) -> Result<(Self, Self)> {
-        check_untracked!("std_mean_dims", self);
         let (std, mean) = self.aggregate_dims(dims, keepdim, Aggregate::Std, correction, true)?;
         Ok((
             std,
@@ -262,27 +245,31 @@ impl Tensor {
         let values = match op {
             Aggregate::Sum => values.record_reduction(self, &axes, None)?,
             Aggregate::Mean => values.record_reduction(self, &axes, Some(width))?,
-            _ => values,
+            Aggregate::Min | Aggregate::Max => values.record_extreme(self, &axes)?,
+            Aggregate::Product | Aggregate::Variance | Aggregate::Std => {
+                values.record_statistic(self, &axes, op, width, correction)?
+            }
         };
+        #[cfg(feature = "autograd")]
+        let means = means
+            .map(|mean| mean.record_reduction(self, &axes, Some(width)))
+            .transpose()?;
         Ok((values, means))
     }
 
     /// Cumulative product along a single axis in the input dtype.
     pub fn cumprod(&self, dim: usize) -> Result<Self> {
-        check_untracked!("cumprod", self);
         self.scan_dim(dim, Scan::Product).map(|p| p.0)
     }
 
     /// Return prefix minima and first matching I64 indices. The first NaN wins.
     pub fn cummin(&self, dim: usize) -> Result<(Self, Self)> {
-        check_untracked!("cummin", self);
         let (values, indices) = self.scan_dim(dim, Scan::Min)?;
         Ok((values, indices.expect("cummin returns indices")))
     }
 
     /// Return prefix maxima and first matching I64 indices. The first NaN wins.
     pub fn cummax(&self, dim: usize) -> Result<(Self, Self)> {
-        check_untracked!("cummax", self);
         let (values, indices) = self.scan_dim(dim, Scan::Max)?;
         Ok((values, indices.expect("cummax returns indices")))
     }
@@ -294,6 +281,25 @@ impl Tensor {
         };
         let wrap =
             |storage| Self::from_exact_owned_storage(Storage::Cpu(storage), self.shape().clone());
-        Ok((wrap(values)?, indices.map(wrap).transpose()?))
+        let values = wrap(values)?;
+        let indices = indices.map(wrap).transpose()?;
+        #[cfg(feature = "autograd")]
+        let values = match op {
+            Scan::Product => values.record_cumprod(self, dim)?,
+            Scan::Min | Scan::Max => values.record_index(self, || {
+                let positions = indices.as_ref().expect("prefix extrema return indices");
+                Ok(crate::autograd::IndexRule::Gather {
+                    input: self.shape().clone(),
+                    indexes: positions.save_value(if matches!(op, Scan::Min) {
+                        "cummin"
+                    } else {
+                        "cummax"
+                    })?,
+                    dim,
+                })
+            })?,
+            Scan::Sum => unreachable!("cumsum has a dedicated wrapper"),
+        };
+        Ok((values, indices))
     }
 }

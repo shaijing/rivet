@@ -75,7 +75,37 @@ impl Device {
                 matches!(dtype, DType::F32 | DType::F64)
                     && matches!(
                         op,
-                        Abs | Affine
+                        Min | Max
+                            | MinWithIndices
+                            | MaxWithIndices
+                            | Minimum
+                            | Maximum
+                            | Clamp
+                            | ClampMin
+                            | ClampMax
+                            | Prod
+                            | Var
+                            | Std
+                            | VarMean
+                            | StdMean
+                            | Norm
+                            | NormL1
+                            | VectorNorm
+                            | Normalize
+                            | CosineSimilarity
+                            | Cumprod
+                            | Cummin
+                            | Cummax
+                            | Median
+                            | MedianWithIndices
+                            | Quantile
+                            | Percentile
+                            | Sort
+                            | SortWithIndices
+                            | TopK
+                            | TopKWithIndices
+                            | Abs
+                            | Affine
                             | Elu
                             | Powf
                             | Pow

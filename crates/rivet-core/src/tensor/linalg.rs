@@ -130,8 +130,10 @@ impl Tensor {
 
     /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
     pub fn norm_l1(&self) -> Result<Self> {
-        check_untracked!("norm_l1", self);
-        dispatch!(self, "norm_l1", norm_l1, self)
+        let output = dispatch!(self, "norm_l1", norm_l1, self)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_vector_norm(self, None, 1., "norm_l1")?;
+        Ok(output)
     }
 
     /// Computes `A^T A` when `transpose=true`, otherwise `A A^T`.

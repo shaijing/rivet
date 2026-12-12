@@ -17,6 +17,10 @@ impl Tensor {
     }
 
     fn binary(&self, rhs: &Self, op: BinaryOp) -> Result<Self> {
+        self.binary_with_ties(rhs, op, true)
+    }
+
+    fn binary_with_ties(&self, rhs: &Self, op: BinaryOp, _split: bool) -> Result<Self> {
         if self.shape() != rhs.shape() {
             return Err(Error::ShapeMismatchBinary {
                 lhs: self.dims().to_vec(),
@@ -36,7 +40,12 @@ impl Tensor {
         let lhs_storage = self.storage();
         let rhs_storage = rhs.storage();
         let storage = Storage::binary(lhs_storage, self.layout(), rhs_storage, rhs.layout(), op)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        if matches!(op, BinaryOp::Minimum | BinaryOp::Maximum) {
+            return output.record_pair(self, rhs, _split);
+        }
+        Ok(output)
     }
 
     fn broadcast_binary(&self, rhs: &Self, op: BinaryOp) -> Result<Self> {
@@ -315,10 +324,12 @@ impl Tensor {
 
     /// Computes the Frobenius/L2 norm of all elements.
     pub fn norm(&self) -> Result<Self> {
-        check_untracked!("norm", self);
         let storage = self.storage();
         let storage = Storage::norm(storage, self.layout())?;
-        Self::from_exact_owned_storage(storage, Shape::from(()))
+        let output = Self::from_exact_owned_storage(storage, Shape::from(()))?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_vector_norm(self, None, 2., "norm")?;
+        Ok(output)
     }
 
     /// Multiply matrices or vectors without batch dimensions. A left vector
@@ -478,13 +489,26 @@ impl Tensor {
         } else {
             dims.remove(dim);
         }
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        let output = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
+        #[cfg(feature = "autograd")]
+        if matches!(op, ReduceOp::Min | ReduceOp::Max) {
+            return output.record_extreme(self, &[dim]);
+        }
+        Ok(output)
     }
 
     fn reduce_all(&self, op: ReduceOp) -> Result<Self> {
         let storage = self.storage();
         let storage = Storage::reduce_all(storage, self.layout(), op)?;
-        Self::from_exact_owned_storage(storage, Shape::from(()))
+        let output = Self::from_exact_owned_storage(storage, Shape::from(()))?;
+        #[cfg(feature = "autograd")]
+        if self.requires_grad()
+            && crate::autograd::is_grad_enabled()
+            && matches!(op, ReduceOp::Min | ReduceOp::Max)
+        {
+            return output.record_extreme(self, &(0..self.rank()).collect::<Vec<_>>());
+        }
+        Ok(output)
     }
 
     fn sum_axis(&self, dim: usize, keepdim: bool) -> Result<Self> {
@@ -605,32 +629,26 @@ impl Tensor {
     }
 
     pub fn min_keepdim(&self, dim: usize) -> Result<Self> {
-        check_untracked!("min_keepdim", self);
         self.reduce_dim(dim, true, ReduceOp::Min)
     }
 
     pub fn min(&self, dim: usize) -> Result<Self> {
-        check_untracked!("min", self);
         self.reduce_dim(dim, false, ReduceOp::Min)
     }
 
     pub fn min_all(&self) -> Result<Self> {
-        check_untracked!("min_all", self);
         self.reduce_all(ReduceOp::Min)
     }
 
     pub fn max_keepdim(&self, dim: usize) -> Result<Self> {
-        check_untracked!("max_keepdim", self);
         self.reduce_dim(dim, true, ReduceOp::Max)
     }
 
     pub fn max(&self, dim: usize) -> Result<Self> {
-        check_untracked!("max", self);
         self.reduce_dim(dim, false, ReduceOp::Max)
     }
 
     pub fn max_all(&self) -> Result<Self> {
-        check_untracked!("max_all", self);
         self.reduce_all(ReduceOp::Max)
     }
 
@@ -666,30 +684,36 @@ impl Tensor {
         self.arg_sort_last_dim(descending)
     }
 
-    pub fn var_keepdim(&self, dim: usize) -> Result<Self> {
-        check_untracked!("var_keepdim", self);
+    fn variance_axis(&self, dim: usize, keepdim: bool) -> Result<Self> {
         self.dim(dim)?;
         if self.dtype() == DType::I64 {
-            return self.var_dims(&[dim as isize], true, 1);
+            return self.var_dims(&[dim as isize], keepdim, 1);
         }
-        let storage = self.storage();
-        let storage = Storage::var_dim(storage, self.layout(), dim, true)?;
+        let storage = Storage::var_dim(self.storage(), self.layout(), dim, keepdim)?;
         let mut dims = self.dims().to_vec();
-        dims[dim] = 1;
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        if keepdim {
+            dims[dim] = 1;
+        } else {
+            dims.remove(dim);
+        }
+        let value = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
+        #[cfg(feature = "autograd")]
+        let value = value.record_statistic(
+            self,
+            &[dim],
+            crate::cpu_backend::reductions::Aggregate::Variance,
+            self.dims()[dim],
+            1,
+        )?;
+        Ok(value)
+    }
+
+    pub fn var_keepdim(&self, dim: usize) -> Result<Self> {
+        self.variance_axis(dim, true)
     }
 
     pub fn var(&self, dim: usize) -> Result<Self> {
-        check_untracked!("var", self);
-        self.dim(dim)?;
-        if self.dtype() == DType::I64 {
-            return self.var_dims(&[dim as isize], false, 1);
-        }
-        let storage = self.storage();
-        let storage = Storage::var_dim(storage, self.layout(), dim, false)?;
-        let mut dims = self.dims().to_vec();
-        dims.remove(dim);
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        self.variance_axis(dim, false)
     }
 
     fn cmp_tensor(&self, rhs: &Self, op: CmpOp) -> Result<Self> {
@@ -874,48 +898,70 @@ impl Tensor {
         self.elementwise(ElementwiseOp::RoundTo(decimals))
     }
 
+    fn extreme_scalar<T: WithDType>(&self, value: T, op: BinaryOp, _split: bool) -> Result<Self> {
+        let output = self.binary_scalar(value, op)?;
+        #[cfg(feature = "autograd")]
+        if self.requires_grad() && crate::autograd::is_grad_enabled() {
+            let bound = Self::full(value, (), self.device())?;
+            return output.record_pair(self, &bound, _split);
+        }
+        Ok(output)
+    }
+
+    /// Clip to broadcastable tensor bounds. Equalities pass through to
+    /// the input. Apply the lower bound first, then the upper bound.
+    pub fn clamp_tensor(&self, min: Option<&Self>, max: Option<&Self>) -> Result<Self> {
+        if min.is_none() && max.is_none() {
+            return Err(Error::InvalidArgument {
+                op: "clamp",
+                reason: "expected at least one bound",
+            });
+        }
+        let mut x = self.clone();
+        for (bound, op) in [(min, BinaryOp::Maximum), (max, BinaryOp::Minimum)] {
+            if let Some(bound) = bound {
+                let shape = x.shape().broadcast_shape_binary_op(bound.shape())?;
+                let lhs = x.broadcast_as(&shape)?;
+                let rhs = bound.broadcast_as(&shape)?;
+                x = lhs.binary_with_ties(&rhs, op, false)?;
+            }
+        }
+        Ok(x)
+    }
+
     pub fn minimum(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("minimum", self, rhs);
         self.binary(rhs, BinaryOp::Minimum)
     }
 
     pub fn broadcast_minimum(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("broadcast_minimum", self, rhs);
         self.broadcast_binary(rhs, BinaryOp::Minimum)
     }
 
     pub fn minimum_scalar<T: WithDType>(&self, value: T) -> Result<Self> {
-        check_untracked!("minimum_scalar", self);
-        self.binary_scalar(value, BinaryOp::Minimum)
+        self.extreme_scalar(value, BinaryOp::Minimum, true)
     }
 
     pub fn clamp_max<T: WithDType>(&self, value: T) -> Result<Self> {
-        check_untracked!("clamp_max", self);
-        self.minimum_scalar(value)
+        self.extreme_scalar(value, BinaryOp::Minimum, false)
     }
 
     pub fn maximum(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("maximum", self, rhs);
         self.binary(rhs, BinaryOp::Maximum)
     }
 
     pub fn broadcast_maximum(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("broadcast_maximum", self, rhs);
         self.broadcast_binary(rhs, BinaryOp::Maximum)
     }
 
     pub fn maximum_scalar<T: WithDType>(&self, value: T) -> Result<Self> {
-        check_untracked!("maximum_scalar", self);
-        self.binary_scalar(value, BinaryOp::Maximum)
+        self.extreme_scalar(value, BinaryOp::Maximum, true)
     }
 
     pub fn clamp_min<T: WithDType>(&self, value: T) -> Result<Self> {
-        check_untracked!("clamp_min", self);
-        self.maximum_scalar(value)
+        self.extreme_scalar(value, BinaryOp::Maximum, false)
     }
 
     pub fn clamp<T: WithDType>(&self, min: T, max: T) -> Result<Self> {
-        check_untracked!("clamp", self);
         self.clamp_min(min)?.clamp_max(max)
     }
 

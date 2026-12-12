@@ -153,6 +153,57 @@ fn better<T: ReduceElement>(current: T, candidate: T, min: bool) -> bool {
             })
 }
 
+// Keep a scale of one for ordinary F64 groups. When the first nonzero
+// value is extreme, a power of two protects squares without rounding the
+// shift from the first observation. A later larger value can rescale both
+// accumulators before its contribution is included.
+fn moment_scale(value: f64) -> f64 {
+    if !value.is_finite() || (1e-120..=1e120).contains(&value.abs()) {
+        1.
+    } else {
+        f64::from_bits(value.to_bits() & 0x7ff0_0000_0000_0000).max(f64::MIN_POSITIVE)
+    }
+}
+
+pub(super) fn scaled_moments(
+    mut group: impl Iterator<Item = f64>,
+    width: usize,
+    correction: usize,
+    std: bool,
+) -> (f64, f64) {
+    let origin = group.next().expect("validated nonempty moment group");
+    let mut scale = moment_scale(origin);
+    let mut sum = origin;
+    let mut average = 0.;
+    let mut m2 = if origin.is_finite() { 0. } else { f64::NAN };
+    for (i, x) in group.enumerate() {
+        sum += x;
+        if x.abs() > scale * 1e120 && x.is_finite() {
+            let next = moment_scale(x);
+            let ratio = scale / next;
+            average *= ratio;
+            m2 = m2 * ratio * ratio;
+            scale = next;
+        }
+        let centered = x / scale - origin / scale;
+        let delta = centered - average;
+        average += delta / (i + 2) as f64;
+        m2 += delta * (centered - average);
+    }
+    let mean = if average.is_finite() {
+        (origin / scale + average) * scale
+    } else {
+        sum / width as f64
+    };
+    let variance = m2 / (width - correction) as f64;
+    let value = if std {
+        variance.sqrt() * scale
+    } else {
+        variance * scale * scale
+    };
+    (value, mean)
+}
+
 fn emit<T: Number>(
     mut group: impl Iterator<Item = T>,
     plan: &Reduction,
@@ -184,6 +235,19 @@ fn emit<T: Number>(
             T::from_f64(group.map(ReduceElement::to_f64).sum::<f64>() / plan.width as f64)
         };
         return out.write_next(mean);
+    }
+
+    if T::DTYPE == crate::DType::F64 {
+        let (value, mean) = scaled_moments(
+            group.map(ReduceElement::to_f64),
+            plan.width,
+            plan.correction,
+            matches!(plan.op, Aggregate::Std),
+        );
+        if let Some(means) = means {
+            means.write_next(T::from_f64(mean))?;
+        }
+        return out.write_next(T::from_f64(value));
     }
 
     // Welford on differences from the first observation avoids rounding

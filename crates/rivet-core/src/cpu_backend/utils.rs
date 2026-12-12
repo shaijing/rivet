@@ -945,7 +945,7 @@ pub(crate) fn reduce_all_map<T: ReduceElement>(
     }
 }
 
-pub(crate) fn mean_map<T: ReduceElement>(
+pub(crate) fn mean_map<T: ReduceElement + crate::WithDType>(
     values: &[T],
     layout: &Layout,
     dim: usize,
@@ -954,7 +954,7 @@ pub(crate) fn mean_map<T: ReduceElement>(
     reduce_f64_map(values, layout, dim, keepdim, false)
 }
 
-pub(crate) fn var_map<T: ReduceElement>(
+pub(crate) fn var_map<T: ReduceElement + crate::WithDType>(
     values: &[T],
     layout: &Layout,
     dim: usize,
@@ -963,7 +963,25 @@ pub(crate) fn var_map<T: ReduceElement>(
     reduce_f64_map(values, layout, dim, keepdim, true)
 }
 
-fn reduce_f64_map<T: ReduceElement>(
+// Recover a finite F64 variance if the unscaled sum or its squared
+// residuals overflowed, or a common origin obscures a small spread.
+fn sample_variance<T: ReduceElement + crate::WithDType>(
+    row: impl Iterator<Item = T>,
+    width: usize,
+    mean: f64,
+    squared_error: f64,
+) -> f64 {
+    if T::DTYPE == DType::F64
+        && (!squared_error.is_normal()
+            || squared_error < mean.abs() * mean.abs() * f64::EPSILON * width as f64)
+    {
+        return super::reductions::scaled_moments(row.map(ReduceElement::to_f64), width, 1, false)
+            .0;
+    }
+    squared_error / (width - 1) as f64
+}
+
+fn reduce_f64_map<T: ReduceElement + crate::WithDType>(
     values: &[T],
     layout: &Layout,
     dim: usize,
@@ -1002,7 +1020,7 @@ fn reduce_f64_map<T: ReduceElement>(
                 let delta = value.to_f64() - mean;
                 sum + delta * delta
             });
-            squared_error / (reduce_len - 1) as f64
+            sample_variance(row.iter().copied(), reduce_len, mean, squared_error)
         } else {
             mean
         };
@@ -1039,7 +1057,12 @@ fn reduce_f64_map<T: ReduceElement>(
                 let delta = values.read(index).to_f64() - mean;
                 squared_error += delta * delta;
             }
-            squared_error / (reduce_len - 1) as f64
+            sample_variance(
+                (0..reduce_len).map(|offset| values.read(base + offset * layout.stride()[dim])),
+                reduce_len,
+                mean,
+                squared_error,
+            )
         } else {
             mean
         };

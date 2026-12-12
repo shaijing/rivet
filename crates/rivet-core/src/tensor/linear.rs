@@ -264,13 +264,16 @@ fn reduced_shape(x: &Tensor, dim: usize, keepdim: bool) -> Shape {
 
 // Store a norm as scale * factor so that normalization still works when
 // a finite vector's norm overflows the output dtype.
-struct ScaledNorm {
-    scale: f64,
-    factor: f64,
+pub(crate) struct ScaledNorm {
+    pub(crate) scale: f64,
+    pub(crate) factor: f64,
+    // The p-th root may round to exactly one for large finite p.
+    #[cfg(feature = "autograd")]
+    pub(crate) mass: f64,
 }
 
 impl ScaledNorm {
-    fn compute<T: ReduceElement>(
+    pub(crate) fn compute<T: ReduceElement>(
         data: &[T],
         base: usize,
         width: usize,
@@ -288,6 +291,8 @@ impl ScaledNorm {
                     hits as f64
                 },
                 factor: 1.,
+                #[cfg(feature = "autograd")]
+                mass: 1.,
             };
         }
         let mut scale = 0.0f64;
@@ -297,15 +302,22 @@ impl ScaledNorm {
                 return Self {
                     scale: v,
                     factor: 1.,
+                    #[cfg(feature = "autograd")]
+                    mass: 1.,
                 };
             }
             scale = scale.max(v);
         }
         if scale == 0. || scale.is_infinite() || p.is_infinite() {
-            return Self { scale, factor: 1. };
+            return Self {
+                scale,
+                factor: 1.,
+                #[cfg(feature = "autograd")]
+                mass: 1.,
+            };
         }
-        let factor = if step == 0 {
-            (width as f64).powf(p.recip())
+        let mass = if step == 0 {
+            width as f64
         } else if p == 2. {
             (0..width)
                 .map(|i| {
@@ -313,19 +325,27 @@ impl ScaledNorm {
                     z * z
                 })
                 .sum::<f64>()
-                .sqrt()
         } else if p == 1. {
             (0..width).map(|i| value(i) / scale).sum()
         } else {
-            (0..width)
-                .map(|i| (value(i) / scale).powf(p))
-                .sum::<f64>()
-                .powf(p.recip())
+            (0..width).map(|i| (value(i) / scale).powf(p)).sum::<f64>()
         };
-        Self { scale, factor }
+        let factor = if p == 1. {
+            mass
+        } else if p == 2. && step != 0 {
+            mass.sqrt()
+        } else {
+            mass.powf(p.recip())
+        };
+        Self {
+            scale,
+            factor,
+            #[cfg(feature = "autograd")]
+            mass,
+        }
     }
 
-    fn divide(&self, x: f64, eps: f64) -> f64 {
+    pub(crate) fn divide(&self, x: f64, eps: f64) -> f64 {
         if self.scale == 0. {
             return 0.;
         }
@@ -341,7 +361,6 @@ impl Tensor {
     /// Lp norm along one axis. p=0 counts nonzero entries and +inf uses
     /// the largest absolute value. Empty lanes reduce to zero.
     pub fn vector_norm(&self, dim: usize, p: f64, keepdim: bool) -> Result<Self> {
-        check_untracked!("vector_norm", self);
         let width = self.dim(dim)?;
         float_input(self, "vector_norm")?;
         if p.is_nan() || p < 0. {
@@ -349,7 +368,10 @@ impl Tensor {
         }
         let shape = reduced_shape(self, dim, keepdim);
         if self.elem_count() == 0 {
-            return Self::zeros(shape, self.dtype(), self.device());
+            let output = Self::zeros(shape, self.dtype(), self.device())?;
+            #[cfg(feature = "autograd")]
+            let output = output.record_vector_norm(self, Some(dim), p, "vector_norm")?;
+            return Ok(output);
         }
         if self.rank() == 1 && self.stride()[0] != 0 {
             if p == 2. {
@@ -361,7 +383,7 @@ impl Tensor {
         }
         let layout = lanes(self, dim)?;
         let step = self.stride()[dim];
-        self.with_cpu_storage_inner(|storage, _| {
+        let output = self.with_cpu_storage_inner(|storage, _| {
             numeric_type!(self.dtype(), |T| {
                 let data = T::cpu_storage_ref_as_slice(storage)?;
                 Self::from_exact_iter(
@@ -373,13 +395,15 @@ impl Tensor {
                     self.device(),
                 )
             })
-        })
+        })?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_vector_norm(self, Some(dim), p, "vector_norm")?;
+        Ok(output)
     }
 
     /// Divide each vector by max(norm, eps). A zero vector remains zero,
     /// including when eps is zero.
     pub fn normalize(&self, dim: usize, p: f64, eps: f64) -> Result<Self> {
-        check_untracked!("normalize", self);
         let width = self.dim(dim)?;
         float_input(self, "normalize")?;
         if p.is_nan() || p <= 0. {
@@ -394,7 +418,7 @@ impl Tensor {
         let layout = lanes(self, dim)?;
         let step = self.stride()[dim];
         let inner = self.dims()[dim + 1..].iter().product::<usize>();
-        self.with_cpu_storage_inner(|storage, _| {
+        let output = self.with_cpu_storage_inner(|storage, _| {
             numeric_type!(self.dtype(), |T| {
                 let data = T::cpu_storage_ref_as_slice(storage)?;
                 let count = self.elem_count();
@@ -412,13 +436,15 @@ impl Tensor {
                 }
                 Self::from_exact_owned_storage(crate::Storage::Cpu(output), self.shape().clone())
             })
-        })
+        })?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_normalize(self, dim, p, eps)?;
+        Ok(output)
     }
 
     /// Broadcast inputs, normalize each L2 norm separately with eps, and
     /// compute their dot product in F64. The vector axis is removed.
     pub fn cosine_similarity(&self, rhs: &Self, dim: usize, eps: f64) -> Result<Self> {
-        check_untracked!("cosine_similarity", self, rhs);
         float_input(self, "cosine_similarity")?;
         if eps < 0. || !eps.is_finite() {
             return Err(invalid(
@@ -430,14 +456,17 @@ impl Tensor {
         let width = a.dim(dim)?;
         let shape = reduced_shape(&a, dim, false);
         if a.elem_count() == 0 {
-            return Self::zeros(shape, a.dtype(), a.device());
+            let output = Self::zeros(shape, a.dtype(), a.device())?;
+            #[cfg(feature = "autograd")]
+            let output = output.record_cosine(&a, &b, dim, eps)?;
+            return Ok(output);
         }
         let (la, lb) = (lanes(&a, dim)?, lanes(&b, dim)?);
         let (sa, sb) = (a.stride()[dim], b.stride()[dim]);
         let starts = la
             .block_offsets(a.rank() - 1)
             .zip(lb.block_offsets(b.rank() - 1));
-        a.with_cpu_storage_inner(|left, _| {
+        let output = a.with_cpu_storage_inner(|left, _| {
             b.with_cpu_storage_inner(|right, _| {
                 numeric_type!(a.dtype(), |T| {
                     let x = T::cpu_storage_ref_as_slice(left)?;
@@ -462,7 +491,10 @@ impl Tensor {
                     )
                 })
             })
-        })
+        })?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_cosine(&a, &b, dim, eps)?;
+        Ok(output)
     }
 
     /// Cross product of length-three vectors along the broadcast output axis.

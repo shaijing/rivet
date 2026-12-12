@@ -54,6 +54,20 @@ both composite broadcast_pow log_sum_exp chunk split split_with_sizes repeat rep
 rust composite repeat_interleave_counts log_sum_exp_dims log_sum_exp_keepdim
 python composite __abs__ __pow__
 
+# Reductions, scans and order statistics.
+both primitive min max min_with_indices max_with_indices minimum maximum maximum_scalar minimum_scalar clamp_max clamp_min
+both composite broadcast_maximum broadcast_minimum clamp
+rust primitive min_all min_dims min_keepdim max_all max_dims max_keepdim
+rust composite clamp_tensor
+both primitive prod var std var_mean std_mean cumprod cummax cummin
+rust primitive prod_dims var_dims std_dims var_mean_dims std_mean_dims
+rust composite prod_all prod_keepdim std_keepdim std_with_correction var_keepdim var_with_correction
+both primitive norm norm_l1 vector_norm normalize cosine_similarity
+linalg composite norm norm_l1
+both primitive median median_with_indices quantile topk topk_with_indices
+both composite percentile sort sort_with_indices
+rust composite median_dims median_with_indices_dims quantile_dims percentile_dims
+
 # Discrete outputs and metadata.
 both discrete device dtype shape logical_bytes storage_bytes same_storage is_contiguous is_uniquely_owned
 both discrete normalize_axis normalize_axes normalize_insert_axis synchronize
@@ -80,24 +94,21 @@ rust stop to_bool to_scalar to_vec to_vec0 to_vec1 to_vec2 to_vec3
 
 # Tracked inputs must be rejected until the operation has an audited rule.
 both unsupported atan2 atan2_scalar
-both unsupported broadcast_maximum broadcast_minimum ceil clamp clamp_max clamp_min
+both unsupported ceil
 both unsupported floor floor_divide floor_divide_scalar fmod fmod_scalar
 both unsupported hypot hypot_scalar
-both unsupported maximum maximum_scalar minimum minimum_scalar nan_to_num
+both unsupported nan_to_num
 both unsupported remainder remainder_scalar round round_to sign
 both unsupported trunc
 both unsupported gather_nd index_add mask_select scatter scatter_add scatter_nd
 both unsupported select_assign slice_assign slice_fill slice_scatter
 rust unsupported advanced_index slice_scatter0 to_dtype
 both unsupported cartesian_grid meshgrid pad pad_constant pad_sequence pad_with_same pad_with_zeros stack_padded
-both unsupported bincount cummax cummin cumprod histogram masked_mean masked_sum
-both unsupported max max_with_indices median median_with_indices min min_with_indices nan_max nan_mean nan_min nan_sum
-both unsupported percentile prod quantile sort sort_with_indices std std_mean topk topk_with_indices unique_with_counts var var_mean
-rust unsupported max_all max_dims max_keepdim min_all min_dims min_keepdim
-rust unsupported prod_all prod_dims prod_keepdim std_dims std_keepdim std_mean_dims std_with_correction
-rust unsupported var_dims var_keepdim var_mean_dims var_with_correction
+both unsupported bincount histogram masked_mean masked_sum
+both unsupported nan_max nan_mean nan_min nan_sum
+both unsupported unique_with_counts
 both unsupported dequantize quantize quantize_dynamic
-both unsupported cosine_similarity cov cross norm norm_l1 normalize outer vector_norm
+both unsupported cov cross outer
 rust unsupported addbmm addmm addmv addr baddbmm batch_addmv batch_mv batch_triangular_solve batch_triangular_solve_vector
 rust unsupported gram gram_update matrix_copy symmetric_matmul symmetric_matmul_with_side symmetric_mv
 rust unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
@@ -123,5 +134,5 @@ linalg composite matmul dot mv
 linalg stop givens_rotation
 linalg discrete argmax_abs
 linalg unsupported addmm addmv addr batch_addmv batch_mv batch_triangular_solve batch_triangular_solve_vector
-linalg unsupported batched_addmm gram gram_update matrix_copy norm norm_l1 outer symmetric_matmul symmetric_mv
+linalg unsupported batched_addmm gram gram_update matrix_copy outer symmetric_matmul symmetric_mv
 linalg unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update triangular_matmul triangular_mv triangular_solve

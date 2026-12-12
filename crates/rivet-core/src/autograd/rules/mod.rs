@@ -2,21 +2,29 @@
 //! reattaches only the enclosing transform's edges to saved numeric values.
 mod activation;
 mod arithmetic;
+mod extreme;
 mod indexing;
 mod normalization;
+mod ordering;
 mod shape;
 mod spatial;
 mod spectral;
+mod statistics;
 mod unary;
+mod vector;
 
 pub(crate) use activation::ActivationRule;
 pub(crate) use arithmetic::{ArithmeticRule, sum_to_shape};
+pub(crate) use extreme::ExtremeRule;
 pub(crate) use indexing::IndexRule;
 pub(crate) use normalization::NormRule;
+pub(crate) use ordering::OrderingRule;
 pub(crate) use shape::ShapeRule;
 pub(crate) use spatial::SpatialRule;
 pub(crate) use spectral::SpectralRule;
+pub(crate) use statistics::StatisticsRule;
 pub(crate) use unary::{LocalOp, UnaryRule};
+pub(crate) use vector::VectorRule;
 
 use super::graph::{Node, NodeKind, ProductOp, SavedTensor, VjpRule};
 use crate::{Error, Result, Tensor};
@@ -49,6 +57,10 @@ impl Context<'_> {
 pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor) -> Result<Tensor> {
     let ctx = Context(node);
     match rule {
+        VjpRule::Extreme(rule) => rule.apply(position, grad),
+        VjpRule::Ordering(rule) => rule.apply(grad),
+        VjpRule::Vector(rule) => rule.apply(position, grad, &ctx),
+        VjpRule::Statistics(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Unary(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Scale(0.) => grad.zeros_like(),
         VjpRule::Scale(scale) => grad.affine(*scale, 0.),

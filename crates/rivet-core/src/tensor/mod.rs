@@ -53,6 +53,8 @@ mod index;
 mod io;
 mod linalg;
 mod linear;
+#[cfg(feature = "autograd")]
+pub(crate) use linear::ScaledNorm;
 mod masks;
 mod numerics;
 mod ops;

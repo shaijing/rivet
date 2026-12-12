@@ -18,7 +18,7 @@ unary_methods!(
 );
 
 macro_rules! extremum {
-    ($name:ident, $broadcast:ident, $scalar:ident, $clamp:ident) => {
+    ($name:ident, $broadcast:ident, $scalar:ident, $clamp:ident, $lower:literal) => {
         #[pymethods]
         impl PyTensor {
             #[pyo3(signature = (other, *, broadcast=true))]
@@ -58,14 +58,30 @@ macro_rules! extremum {
             }
 
             fn $clamp(&self, py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<Self> {
-                self.$scalar(py, value)
+                if let Ok(t) = value.cast::<Self>() {
+                    let other = &t.get().inner;
+                    return py
+                        .detach(|| {
+                            if $lower {
+                                self.inner.clamp_tensor(Some(other), None)
+                            } else {
+                                self.inner.clamp_tensor(None, Some(other))
+                            }
+                        })
+                        .map(Self::from)
+                        .map_err(input_error);
+                }
+                with_scalar!(self.inner.dtype(), value, |v| py
+                    .detach(|| self.inner.$clamp(v)))
+                .map(Self::from)
+                .map_err(input_error)
             }
         }
     };
 }
 
-extremum!(minimum, broadcast_minimum, minimum_scalar, clamp_max);
-extremum!(maximum, broadcast_maximum, maximum_scalar, clamp_min);
+extremum!(minimum, broadcast_minimum, minimum_scalar, clamp_max, false);
+extremum!(maximum, broadcast_maximum, maximum_scalar, clamp_min, true);
 
 #[pymethods]
 impl PyTensor {

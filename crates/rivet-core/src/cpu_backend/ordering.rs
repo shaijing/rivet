@@ -137,35 +137,43 @@ fn filled<T: Copy>(count: usize, value: T) -> Result<AlignedBuffer<T>> {
     buffer.finish()
 }
 
-// A quantile interpolates between values, so it has no source index.
-// Partition once and find the least value on the high side when needed.
-fn quantile<T: ReduceElement + PartialOrd>(
+// Partition once and retain both selected positions for reverse mode.
+// Break ties by logical position even when a prior lane permuted the scratch.
+fn quantile<const STABLE: bool, T: ReduceElement + PartialOrd>(
     positions: &mut [usize],
     value: impl Fn(usize) -> T,
     q: f64,
-) -> f64 {
-    let width = positions.len();
-    if width == 0 {
-        return value(0).to_f64();
-    } // Broadcast lane.
-    if (0..width).any(|i| value(i).is_nan()) {
-        return f64::NAN;
-    }
+    width: usize,
+) -> (f64, [usize; 2]) {
     let rank = q * (width - 1) as f64;
     let lower = (rank as usize).min(width - 1);
-    let cmp = |&i: &usize, &j: &usize| compare(value(i), value(j), false);
+    let weight = rank.fract();
+    if positions.is_empty() {
+        // A zero-stride lane still has distinct logical positions.
+        let x = value(0);
+        let upper = (lower + usize::from(weight != 0.)).min(width - 1);
+        return (x.to_f64(), if x.is_nan() { [0, 0] } else { [lower, upper] });
+    }
+    if let Some(i) = (0..width).find(|&i| value(i).is_nan()) {
+        return (f64::NAN, [i, i]);
+    }
+    let cmp = |&i: &usize, &j: &usize| {
+        let order = compare(value(i), value(j), false);
+        if STABLE { order.then(i.cmp(&j)) } else { order }
+    };
     let (_, mid, upper) = positions.select_nth_unstable_by(lower, cmp);
     let a = value(*mid).to_f64();
-    let weight = rank.fract();
     if weight == 0.0 || upper.is_empty() {
-        return a;
+        return (a, [*mid, *mid]);
     }
-    let b = value(*upper.iter().min_by(|a, b| cmp(a, b)).expect("nonempty")).to_f64();
-    if a == b {
+    let hi = *upper.iter().min_by(|a, b| cmp(a, b)).expect("nonempty");
+    let b = value(hi).to_f64();
+    let result = if a == b {
         a
     } else {
         (1.0 - weight) * a + weight * b
-    }
+    };
+    (result, [*mid, hi])
 }
 
 fn extreme<T: ReduceElement>(
@@ -267,11 +275,41 @@ fn order<T: ReduceElement + IntoCpuStorageBuffer + PartialOrd>(
     };
     if let Quantile(q) = op {
         let mut output = AlignedBufferBuilder::new(count)?;
+        let mut indices = matches!(outputs, Outputs::Both)
+            .then(|| {
+                let size = count
+                    .checked_mul(2)
+                    .ok_or(Error::ShapeElementCountOverflow)?;
+                AlignedBufferBuilder::new(size)
+            })
+            .transpose()?;
         for base in bases {
             let value = |i: usize| values.read(base + i * step);
-            output.write_next(quantile(&mut positions, value, q))?;
+            if let Some(indices) = &mut indices {
+                let (result, pair) = quantile::<true, _>(&mut positions, value, q, width);
+                output.write_next(result)?;
+                for i in pair {
+                    indices.write_next(
+                        i64::try_from(i).map_err(|_| Error::ShapeElementCountOverflow)?,
+                    )?;
+                }
+            } else {
+                // Value-only queries can skip index comparisons. The only
+                // equal values with distinguishable results are signed zeros.
+                let (result, _) = quantile::<false, _>(&mut positions, value, q, width);
+                output.write_next(if result == 0. {
+                    quantile::<true, _>(&mut positions, value, q, width).0
+                } else {
+                    result
+                })?;
+            }
         }
-        return Ok((CpuStorage::F64(output.finish()?), None));
+        return Ok((
+            CpuStorage::F64(output.finish()?),
+            indices
+                .map(|i| i.finish().map(CpuStorage::I64))
+                .transpose()?,
+        ));
     }
     let mut result = AlignedBufferBuilder::new(count)?;
     let mut indices = matches!(outputs, Outputs::Both)

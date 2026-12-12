@@ -4,6 +4,25 @@ fn pair((values, indices): (Tensor, Tensor)) -> (PyTensor, PyTensor) {
     (values.into(), indices.into())
 }
 
+#[derive(FromPyObject)]
+enum Axes {
+    Axis(isize),
+    List(Vec<isize>),
+}
+
+impl Axes {
+    fn all(rank: usize) -> Self {
+        Self::List((0..rank as isize).collect())
+    }
+
+    fn dims(&self) -> &[isize] {
+        match self {
+            Self::Axis(axis) => std::slice::from_ref(axis),
+            Self::List(axes) => axes,
+        }
+    }
+}
+
 #[pymethods]
 impl PyTensor {
     #[pyo3(signature=(dim=-1, descending=false))]
@@ -106,39 +125,45 @@ impl PyTensor {
             .map_err(input_error)
     }
 
-    #[pyo3(signature=(dim=-1, keepdim=false))]
-    fn median(&self, py: Python<'_>, dim: isize, keepdim: bool) -> PyResult<Self> {
-        let dim = axis(&self.inner, dim)?;
-        py.detach(|| self.inner.median(dim, keepdim))
+    #[pyo3(signature=(dim=Some(Axes::Axis(-1)), keepdim=false), text_signature="($self, dim=-1, keepdim=False)")]
+    fn median(&self, py: Python<'_>, dim: Option<Axes>, keepdim: bool) -> PyResult<Self> {
+        let axes = dim.unwrap_or_else(|| Axes::all(self.inner.rank()));
+        py.detach(|| self.inner.median_dims(axes.dims(), keepdim))
             .map(Self::from)
             .map_err(input_error)
     }
 
-    #[pyo3(signature=(dim=-1, keepdim=false))]
+    #[pyo3(signature=(dim=Some(Axes::Axis(-1)), keepdim=false), text_signature="($self, dim=-1, keepdim=False)")]
     fn median_with_indices(
         &self,
         py: Python<'_>,
-        dim: isize,
+        dim: Option<Axes>,
         keepdim: bool,
     ) -> PyResult<(Self, Self)> {
-        let dim = axis(&self.inner, dim)?;
-        py.detach(|| self.inner.median_with_indices(dim, keepdim))
+        let axes = dim.unwrap_or_else(|| Axes::all(self.inner.rank()));
+        py.detach(|| self.inner.median_with_indices_dims(axes.dims(), keepdim))
             .map(pair)
             .map_err(input_error)
     }
 
-    #[pyo3(signature=(q, dim=-1, keepdim=false))]
-    fn quantile(&self, py: Python<'_>, q: f64, dim: isize, keepdim: bool) -> PyResult<Self> {
-        let dim = axis(&self.inner, dim)?;
-        py.detach(|| self.inner.quantile(q, dim, keepdim))
+    #[pyo3(signature=(q, dim=Some(Axes::Axis(-1)), keepdim=false), text_signature="($self, q, dim=-1, keepdim=False)")]
+    fn quantile(&self, py: Python<'_>, q: f64, dim: Option<Axes>, keepdim: bool) -> PyResult<Self> {
+        let axes = dim.unwrap_or_else(|| Axes::all(self.inner.rank()));
+        py.detach(|| self.inner.quantile_dims(q, axes.dims(), keepdim))
             .map(Self::from)
             .map_err(input_error)
     }
 
-    #[pyo3(signature=(p, dim=-1, keepdim=false))]
-    fn percentile(&self, py: Python<'_>, p: f64, dim: isize, keepdim: bool) -> PyResult<Self> {
-        let dim = axis(&self.inner, dim)?;
-        py.detach(|| self.inner.percentile(p, dim, keepdim))
+    #[pyo3(signature=(p, dim=Some(Axes::Axis(-1)), keepdim=false), text_signature="($self, p, dim=-1, keepdim=False)")]
+    fn percentile(
+        &self,
+        py: Python<'_>,
+        p: f64,
+        dim: Option<Axes>,
+        keepdim: bool,
+    ) -> PyResult<Self> {
+        let axes = dim.unwrap_or_else(|| Axes::all(self.inner.rank()));
+        py.detach(|| self.inner.percentile_dims(p, axes.dims(), keepdim))
             .map(Self::from)
             .map_err(input_error)
     }
