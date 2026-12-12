@@ -19,7 +19,10 @@ pub use check::{
 mod inspection;
 mod ir;
 pub use inspection::{Graph, GraphNode, graph};
-pub use ir::{Expr, Instruction, Primitive, Program, TensorSpec, eval_shape, make_ir, try_make_ir};
+pub use ir::{
+    CompiledProgram, Expr, Instruction, Jit, Primitive, Program, StaticJit, TensorSpec, eval_shape,
+    jit, jit_with_static, make_ir, tracing_ir, try_make_ir,
+};
 mod jacobian;
 pub(crate) mod vmap;
 pub use jacobian::jacrev as jacobian;

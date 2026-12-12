@@ -4,6 +4,10 @@ use crate::dtype::DType;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[cfg(feature = "autograd")]
+    #[error("native compilation failed: {0}")]
+    Compilation(String),
+
+    #[cfg(feature = "autograd")]
     #[error(transparent)]
     Autograd(crate::autograd::AutogradError),
 

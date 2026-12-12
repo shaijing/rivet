@@ -301,6 +301,7 @@ impl Linearization {
                     };
                     let (rule, shape, dtype) = &**trace;
                     if rule.custom().is_some()
+                        || rule.compiled().is_some()
                         || matches!(
                             rule,
                             VjpRule::Shape(ShapeRule::Stack(_) | ShapeRule::Cat(..))
@@ -333,6 +334,8 @@ impl Linearization {
                             .collect::<Vec<_>>();
                         let output = if let Some(custom) = rule.custom() {
                             custom.push(&directions)?
+                        } else if let VjpRule::Compiled(r) = rule {
+                            r.push(node, &directions)?
                         } else if let VjpRule::Padding(r) = rule {
                             r.push_batch(&directions, shape)?
                         } else {
@@ -525,7 +528,10 @@ fn push(
         Affine(r) => r.push(node, i, d, shape),
         Grid(r) => r.push(node, i, d, shape),
         Checkpoint(r) => r.push(node, d),
-        Custom(_) | Linearized(_) | Shape(ShapeRule::Cat(..) | ShapeRule::Stack(_)) => {
+        Compiled(_)
+        | Custom(_)
+        | Linearized(_)
+        | Shape(ShapeRule::Cat(..) | ShapeRule::Stack(_)) => {
             unreachable!("joint rules and linearization metadata are handled before input dispatch")
         }
     }

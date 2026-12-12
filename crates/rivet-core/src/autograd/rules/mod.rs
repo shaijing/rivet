@@ -79,6 +79,7 @@ pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor)
     let ctx = Context(node, grad.requires_grad());
     match rule {
         VjpRule::Linearized(trace) => apply(node, &trace.0, position, grad),
+        VjpRule::Compiled(_) => unreachable!("compiled adjoints are evaluated jointly"),
         VjpRule::Mixed(rule) => rule.apply(node, position, grad),
         VjpRule::Checkpoint(rule) => rule.apply(node, grad),
         VjpRule::Custom(rule) => {

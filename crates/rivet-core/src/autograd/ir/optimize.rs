@@ -105,6 +105,16 @@ impl Program {
         let mut seen: HashMap<_, (usize, usize)> = HashMap::new();
         let _precision = crate::autograd::AutocastGuard::new(None);
         for step in &source.steps {
+            // An identity used to isolate argument occurrences during
+            // tracing can disappear after adjoints have been assembled.
+            if let Primitive::Reshape(shape) = &step.op
+                && shape == &source.spec(step.args[0]).shape
+            {
+                let id = step.args[0];
+                slots.push(slots[id]);
+                constants.push(constants[id].clone());
+                continue;
+            }
             let args = step.args.iter().map(|&id| slots[id]).collect::<Vec<_>>();
             let key = (step.op.name(), step.op.attribute(), args.clone());
             if let Some(&(slot, original)) = seen.get(&key) {

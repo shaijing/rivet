@@ -98,6 +98,7 @@ impl ProductOp {
 
 #[derive(Clone)]
 pub(crate) enum VjpRule {
+    Compiled(super::ir::CompiledRule),
     Mixed(super::precision::MixedRule),
     Checkpoint(super::checkpoint::CheckpointRule),
     Custom(super::custom::CustomRule),
@@ -180,6 +181,7 @@ impl fmt::Debug for Node {
             NodeKind::Leaf { .. } => summary.field("op", &"leaf"),
             NodeKind::Op { rule, .. } => match rule {
                 VjpRule::Linearized(trace) => summary.field("linearized", &trace.1),
+                VjpRule::Compiled(_) => summary.field("op", &"jit"),
                 VjpRule::Mixed(rule) => summary.field("mixed", rule),
                 VjpRule::Checkpoint(_) => summary.field("op", &"checkpoint"),
                 VjpRule::Custom(rule) => summary.field("op", &rule.op_name()),
@@ -305,6 +307,14 @@ impl Drop for Node {
 }
 
 impl VjpRule {
+    pub(super) fn compiled(&self) -> Option<&super::ir::CompiledRule> {
+        match self {
+            Self::Compiled(r) => Some(r),
+            Self::Linearized(t) => t.0.compiled(),
+            _ => None,
+        }
+    }
+
     pub(super) fn custom(&self) -> Option<&super::custom::CustomRule> {
         match self {
             Self::Custom(rule) => Some(rule),

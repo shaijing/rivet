@@ -222,6 +222,10 @@ impl Program {
     /// Return a program mapping (primals..., directions...) to
     /// (outputs..., output tangents...). Each primal operation runs once.
     pub fn jvp(&self) -> Result<Self> {
+        self.jvp_active(&vec![true; self.inputs.len()])
+    }
+
+    pub(super) fn jvp_active(&self, active: &[bool]) -> Result<Self> {
         let n = self.inputs.len();
         if n == 0 {
             // Fully specialized programs have no input to anchor a new trace.
@@ -248,13 +252,22 @@ impl Program {
             return Ok(Self::new(Vec::new(), steps, outputs));
         }
         let mut specs = self.inputs.clone();
-        specs.extend_from_slice(&self.inputs);
+        specs.extend(
+            self.inputs
+                .iter()
+                .zip(active)
+                .filter(|(_, a)| **a)
+                .map(|(s, _)| s.clone()),
+        );
         make_ir(
             |xs| {
                 let values = self.replay_values(&xs[..n])?;
                 let mut tangents = vec![None; values.len()];
-                for (slot, d) in tangents.iter_mut().zip(&xs[n..]) {
-                    *slot = Some(d.clone());
+                let mut directions = xs[n..].iter();
+                for (slot, &live) in tangents.iter_mut().zip(active) {
+                    if live {
+                        *slot = Some(directions.next().expect("live tangent").clone());
+                    }
                 }
                 for (i, step) in self.steps.iter().enumerate() {
                     let mut slot = None;
@@ -309,44 +322,103 @@ impl Program {
         make_ir(
             |xs| {
                 let values = self.replay_values(&xs[..n])?;
-                let mut depends = vec![true; n];
-                for step in &self.steps {
-                    let live = !matches!(step.op, Primitive::StopGradient | Primitive::Powf(0.))
-                        && step.args.iter().any(|&id| depends[id]);
-                    depends.push(live);
-                }
-                let mut cotangents = vec![None; values.len()];
-                for (i, &id) in self.outputs.iter().enumerate() {
-                    if depends[id] {
-                        let seed = if scalar {
-                            values[id].scalar(1.)?
-                        } else {
-                            xs[n + i].clone()
-                        };
-                        accumulate(&mut cotangents[id], seed)?;
-                    }
-                }
-                for (i, step) in self.steps.iter().enumerate().rev() {
-                    let Some(g) = cotangents[n + i].take() else {
-                        continue;
-                    };
-                    for (position, &id) in step.args.iter().enumerate() {
-                        if depends[id]
-                            && let Some(term) =
-                                local(step, &values, &values[n + i], position, &g, true)?
-                        {
-                            accumulate(&mut cotangents[id], term)?;
-                        }
-                    }
-                }
-                cotangents
-                    .into_iter()
-                    .zip(&values[..n])
-                    .map(|(slot, x)| finish(slot, x))
-                    .collect()
+                let seeds = if scalar {
+                    vec![values[self.outputs[0]].scalar(1.)?]
+                } else {
+                    xs[n..].to_vec()
+                };
+                reverse(&self.steps, &values, &self.outputs, &seeds, &values[..n])
             },
             &specs,
         )
         .map(|program| program.pruned())
+    }
+}
+
+// Walk backwards until all requested operands have been reached. Keep
+// adjoints at targets so repeated requests share the accumulated value.
+fn reverse(
+    steps: &[Instruction],
+    values: &[Expr],
+    roots: &[usize],
+    seeds: &[Expr],
+    targets: &[Expr],
+) -> Result<Vec<Expr>> {
+    let n = values.len() - steps.len();
+    let mut depends = vec![false; values.len()];
+    let mut requested = vec![false; values.len()];
+    for target in targets {
+        requested[target.id] = true;
+        depends[target.id] = true;
+    }
+    for (i, step) in steps.iter().enumerate() {
+        if !matches!(step.op, Primitive::StopGradient | Primitive::Powf(0.))
+            && step.args.iter().any(|&id| depends[id])
+        {
+            depends[n + i] = true;
+        }
+    }
+    let mut cotangents = vec![None; values.len()];
+    for (&id, seed) in roots.iter().zip(seeds) {
+        if depends[id] {
+            accumulate(&mut cotangents[id], seed.clone())?;
+        }
+    }
+    for (i, step) in steps.iter().enumerate().rev() {
+        let id = n + i;
+        let Some(g) = cotangents[id].take() else {
+            continue;
+        };
+        for (pos, &arg) in step.args.iter().enumerate() {
+            if depends[arg]
+                && let Some(term) = local(step, values, &values[id], pos, &g, true)?
+            {
+                accumulate(&mut cotangents[arg], term)?;
+            }
+        }
+        if requested[id] {
+            cotangents[id] = Some(g);
+        }
+    }
+    targets
+        .iter()
+        .map(|x| finish(cotangents[x.id].clone(), x))
+        .collect()
+}
+
+impl Expr {
+    /// Differentiate this scalar expression inside its current trace.
+    pub fn grad_wrt(&self, targets: &[Expr]) -> Result<Vec<Expr>> {
+        if self.spec.shape.rank() != 0 {
+            return Err(super::invalid("grad requires a scalar expression"));
+        }
+        if targets.iter().any(|t| !self.trace.ptr_eq(&t.trace)) {
+            return Err(super::invalid(
+                "gradient target belongs to a different trace",
+            ));
+        }
+        let owner = self
+            .trace
+            .upgrade()
+            .ok_or_else(|| super::invalid("gradient expression escaped its trace"))?;
+        let steps = owner
+            .lock()
+            .map_err(|_| super::invalid("trace lock poisoned"))?
+            .as_ref()
+            .ok_or_else(|| super::invalid("trace closed"))?
+            .clone();
+        let values = self
+            .inputs
+            .iter()
+            .chain(steps.iter().map(|s| &s.spec))
+            .enumerate()
+            .map(|(id, spec)| Self {
+                trace: self.trace.clone(),
+                inputs: self.inputs.clone(),
+                id,
+                spec: spec.clone(),
+            })
+            .collect::<Vec<_>>();
+        reverse(&steps, &values, &[self.id], &[self.scalar(1.)?], targets)
     }
 }

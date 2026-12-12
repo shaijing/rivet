@@ -129,6 +129,9 @@ fn same_metadata(a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<bool> {
         }
         return Ok(true);
     }
+    if a.is_exact_instance_of::<PyFloat>() {
+        return Ok(a.extract::<f64>()?.to_bits() == b.extract::<f64>()?.to_bits());
+    }
     a.eq(b)
 }
 
@@ -139,6 +142,13 @@ pub(crate) struct Registration {
 }
 
 impl Registration {
+    pub(crate) fn identity(&self) -> [usize; 3] {
+        [
+            self.cls.as_ptr().addr(),
+            self.flatten.as_ptr().addr(),
+            self.unflatten.as_ptr().addr(),
+        ]
+    }
     pub(super) fn copy(&self, py: Python<'_>) -> Self {
         Self {
             cls: self.cls.clone_ref(py),

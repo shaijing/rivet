@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
+libloading = { version = "0.9", optional = true }
 bytemuck = { version = "1", optional = true }
 py_literal = { version = "0.4", optional = true }
 safetensors = { version = "0.8", optional = true }
@@ -32,7 +33,7 @@ tempfile = "3"
 
 [features]
 default = []
-autograd = ["dep:serde_json"]
+autograd = ["dep:serde_json", "dep:libloading", "dep:tempfile"]
 tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
 mimalloc = ["dep:mimalloc"]
 

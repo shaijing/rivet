@@ -1,5 +1,7 @@
 //! PyTree adapters for the Rust abstract interpreter.
 mod expr;
+mod jit;
+mod mapping;
 use super::tree::Tree;
 use crate::tensor::PyTensor;
 pub(crate) use expr::PyExpr;
@@ -17,6 +19,10 @@ use rivet_core::{
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
+    jit::register(m)?;
+    mapping::register(m)?;
+    m.add_function(wrap_pyfunction!(_tracing_ir, m)?)?;
+    m.add_function(wrap_pyfunction!(_expr_value_and_grad, m)?)?;
     m.add_class::<PyProgram>()?;
     m.add_function(wrap_pyfunction!(make_ir, m)?)?;
     m.add_function(wrap_pyfunction!(eval_shape, m)?)
@@ -285,6 +291,14 @@ fn make_ir(
                 .map(|t| TensorSpec::of(&t.get().inner)))
         },
     )?;
+    trace_program(py, f, input, &specs)
+}
+fn trace_program(
+    py: Python<'_>,
+    f: &Bound<'_, PyAny>,
+    input: Tree,
+    specs: &[TensorSpec],
+) -> PyResult<PyProgram> {
     let mut output = None;
     let inner = try_make_ir(
         |xs| -> PyResult<_> {
@@ -322,7 +336,7 @@ fn make_ir(
             )?);
             Ok(values)
         },
-        &specs,
+        specs,
     )
     .map_err(|e| match e {
         TransformError::Callback(e) => e,
@@ -342,4 +356,98 @@ fn eval_shape(
     inputs: &Bound<'_, PyTuple>,
 ) -> PyResult<Py<PyAny>> {
     make_ir(py, f, inputs)?.output_specs(py)
+}
+
+#[pyfunction]
+fn _tracing_ir() -> bool {
+    rivet_core::autograd::tracing_ir()
+}
+
+#[pyfunction]
+fn _expr_value_and_grad(
+    py: Python<'_>,
+    f: &Bound<'_, PyAny>,
+    params: &Bound<'_, PyAny>,
+    has_aux: bool,
+) -> PyResult<(PyExpr, Py<PyAny>, Py<PyAny>)> {
+    let mut xs = Vec::new();
+    let tree = Tree::parse_with(params, &mut xs, &mut Vec::new(), true, &mut |x| {
+        if let Ok(x) = x.cast::<PyExpr>() {
+            let x = &x.get().inner;
+            // An identity instruction isolates aliased formal arguments
+            // while retaining the dependency for any enclosing transforms.
+            return x.reshape(&x.spec().shape).map(Some).map_err(failure);
+        }
+        if x.is_instance_of::<PyTensor>() {
+            return Err(PyTypeError::new_err(
+                "pass the selected parameter as an expression",
+            ));
+        }
+        Ok(None)
+    })?;
+    let mut iter = xs.iter();
+    let args = tree.map(py, true, &mut || {
+        Ok(Py::new(
+            py,
+            PyExpr {
+                inner: iter.next().expect("selected expression").clone(),
+            },
+        )?
+        .into_any())
+    })?;
+    let primary = f.call1((args,))?;
+    let mut aux = py.None();
+    let primary = if has_aux {
+        let pair = primary.cast_exact::<PyTuple>()?;
+        if pair.len() != 2 {
+            return Err(PyTypeError::new_err("expected a (loss, aux) pair"));
+        }
+        let mut diagnostics = Vec::new();
+        let info = Tree::parse_with(
+            &pair.get_item(1)?,
+            &mut diagnostics,
+            &mut Vec::new(),
+            true,
+            &mut |v| {
+                if let Ok(t) = v.cast::<PyExpr>() {
+                    let expr = t.get().inner.stop_gradient().map_err(failure)?;
+                    return Ok(Some(Py::new(py, PyExpr { inner: expr })?.into_any()));
+                }
+                if let Ok(t) = v.cast::<PyTensor>() {
+                    return Ok(Some(
+                        Py::new(py, PyTensor::from(t.get().inner.detach()))?.into_any(),
+                    ));
+                }
+                Ok(None)
+            },
+        )?;
+        let mut diagnostics = diagnostics.into_iter();
+        aux = info.map(py, true, &mut || {
+            Ok(diagnostics.next().expect("auxiliary leaf"))
+        })?;
+        pair.get_item(0)?
+    } else {
+        primary
+    };
+    let loss = if let Ok(t) = primary.cast::<PyExpr>() {
+        t.get().inner.clone()
+    } else {
+        let anchor = xs
+            .first()
+            .ok_or_else(|| PyValueError::new_err("constant expression needs an input trace"))?;
+        anchor
+            .constant(&primary.cast::<PyTensor>()?.get().inner)
+            .map_err(failure)?
+    };
+    let mut gradients = loss.grad_wrt(&xs).map_err(failure)?.into_iter();
+    let g = tree.map(py, false, &mut || {
+        Ok(Py::new(
+            py,
+            PyExpr {
+                inner: gradients.next().expect("gradient per expression"),
+            },
+        )?
+        .into_any())
+    })?;
+    Ok((PyExpr { inner: loss }, g, aux))
 }

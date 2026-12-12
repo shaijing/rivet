@@ -1,5 +1,12 @@
 //! Functional single-assignment programs over typed array primitives.
 mod ad;
+mod cache;
+mod codegen;
+mod compiled;
+mod native;
+pub use cache::{Jit, StaticJit, jit, jit_with_static};
+pub use compiled::CompiledProgram;
+pub(crate) use compiled::CompiledRule;
 mod batch;
 mod optimize;
 mod primitive;
@@ -85,7 +92,7 @@ pub struct Program {
 pub struct Expr {
     trace: Weak<Mutex<Option<Vec<Instruction>>>>,
     id: usize,
-    input_count: usize,
+    inputs: Arc<[TensorSpec]>,
     spec: TensorSpec,
 }
 
@@ -120,7 +127,7 @@ impl Expr {
         let steps = guard
             .as_mut()
             .ok_or_else(|| invalid("trace already closed"))?;
-        let id = self.input_count + steps.len();
+        let id = self.inputs.len() + steps.len();
         steps.push(Instruction {
             op,
             args: args.iter().map(|x| x.id).collect(),
@@ -129,7 +136,7 @@ impl Expr {
         Ok(Self {
             trace: self.trace.clone(),
             id,
-            input_count: self.input_count,
+            inputs: self.inputs.clone(),
             spec,
         })
     }
@@ -177,6 +184,15 @@ impl Expr {
     }
 }
 
+thread_local! {
+    static TRACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether Rust is evaluating a callback on abstract arrays in this thread.
+pub fn tracing_ir() -> bool {
+    TRACING.get()
+}
+
 /// Trace a fallible foreign callback without erasing its exception type.
 pub fn try_make_ir<F, E>(
     f: F,
@@ -198,6 +214,7 @@ where
             .into());
         }
     }
+    let signature: Arc<[TensorSpec]> = inputs.into();
     let owner = Arc::new(Mutex::new(Some(Vec::new())));
     let trace = Arc::downgrade(&owner);
     let args = inputs
@@ -206,11 +223,14 @@ where
         .map(|(id, spec)| Expr {
             trace: trace.clone(),
             id,
-            input_count: inputs.len(),
+            inputs: signature.clone(),
             spec: spec.clone(),
         })
         .collect::<Vec<_>>();
-    let ys = super::vmap::randomness::pure_trace(|| f(&args))?;
+    let ys = {
+        let _restore = std::mem::DropGuard::new(TRACING.replace(true), |old| TRACING.set(old));
+        super::vmap::randomness::pure_trace(|| f(&args))?
+    };
     if ys.iter().any(|x| !trace.ptr_eq(&x.trace)) {
         return Err(invalid("output belongs to another trace").into());
     }

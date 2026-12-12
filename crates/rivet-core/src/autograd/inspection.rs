@@ -49,6 +49,7 @@ fn describe(rule: &VjpRule) -> (&'static str, usize) {
     use VjpRule::*;
     match rule {
         Linearized(trace) => describe(&trace.0),
+        Compiled(rule) => ("jit", rule.bytes()),
         Mixed(rule) => rule.inspection(),
         Checkpoint(rule) => ("checkpoint", rule.snapshot_bytes()),
         Custom(rule) => (rule.op_name(), rule.snapshot_bytes()),

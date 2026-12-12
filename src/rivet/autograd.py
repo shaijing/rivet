@@ -25,17 +25,20 @@ from ._autograd_transforms import (
 from ._custom_autograd import custom_jvp, custom_vjp
 from ._rivet import (
     AutogradError,
+    CompiledProgram,
     Expr,
     Gradients,
     Graph,
     GraphNode,
     HookHandle,
+    Jit,
     JvpStats,
     LossScaler,
     MixedPrecision,
     Primitive,
     Program,
     Pullback,
+    Tensor,
     TensorSpec,
     autocast,
     backward_many,
@@ -63,11 +66,13 @@ jacobian = jacrev
 
 __all__ = [
     "AutogradError",
+    "CompiledProgram",
     "Expr",
     "Gradients",
     "Graph",
     "GraphNode",
     "HookHandle",
+    "Jit",
     "JvpStats",
     "Linearization",
     "LossScaler",
@@ -103,6 +108,7 @@ __all__ = [
     "jacobian",
     "jacobian_operator",
     "jacrev",
+    "jit",
     "jvp",
     "jvp_symbolic",
     "linear_transpose",
@@ -119,3 +125,23 @@ __all__ = [
     "vjp",
     "vmap",
 ]
+
+
+def jit(f=None, *, static_argnums=()):
+    """Compile pure array programs for the host CPU using clang.
+
+    Calls with the same input shapes, dtypes, devices and static configuration
+    reuse the same code. Tensor values are dynamic. Immutable scalar parameters
+    are specialized by value. Use lower(*specs) to compile before execution.
+    """
+    if type(static_argnums) is int:
+        static_argnums = (static_argnums,)
+    if not isinstance(static_argnums, tuple) or any(
+        type(i) is not int for i in static_argnums
+    ):
+        raise TypeError("static_argnums must be an integer or tuple of integers")
+    if f is None:
+        return lambda fn: jit(fn, static_argnums=static_argnums)
+    if getattr(f, "__objclass__", None) is Tensor:
+        f = getattr(Expr, f.__name__, f)
+    return Jit(f, static_argnums)

@@ -146,6 +146,7 @@ pub(super) fn run(
         && !super::debug::enabled()
         && root.extras.get().is_none()
         && rule.custom().is_none()
+        && rule.compiled().is_none()
         && inputs.len() <= 3
         && inputs
             .iter()
@@ -254,14 +255,18 @@ fn propagate(
     grad: &Tensor,
     mut emit: impl FnMut(usize, Tensor) -> Result<()>,
 ) -> Result<()> {
-    let mut custom = rule
-        .custom()
-        .filter(|_| edges.iter().any(|&p| p != SKIP))
-        .map(|r| r.apply(grad))
-        .transpose()?
-        .map(Vec::into_iter);
+    let mut joint = if !edges.iter().any(|&p| p != SKIP) {
+        None
+    } else if let Some(r) = rule.compiled() {
+        Some(r.apply(node, grad)?.into_iter())
+    } else {
+        rule.custom()
+            .map(|r| r.apply(grad))
+            .transpose()?
+            .map(Vec::into_iter)
+    };
     for (position, &parent) in edges.iter().enumerate() {
-        let supplied = custom.as_mut().and_then(Iterator::next);
+        let supplied = joint.as_mut().and_then(Iterator::next);
         if parent != SKIP {
             let delta = match supplied {
                 Some(value) => value,

@@ -11,6 +11,7 @@ from ._rivet import (
     _Argnums,
     _directional_derivative,
     _empty_value_and_grad,
+    _expr_value_and_grad,
     _hessian,
     _hessian_operator,
     _hvp,
@@ -22,6 +23,7 @@ from ._rivet import (
     _linearize,
     _linearize_symbolic,
     _split_aux,
+    _tracing_ir,
     tree_flatten,
 )
 from ._rivet import vjp as _vjp
@@ -149,6 +151,13 @@ def _transform(f, argnums, with_value, has_aux):
         fn = f
         if kwargs and last >= len(args):
             fn, args, kwargs = _keyword_arguments(f, args, kwargs, positions)
+        if _tracing_ir():
+            bound, params = _bind(fn, args, kwargs, positions, multiple)
+            value, grads, aux = _expr_value_and_grad(bound, params, has_aux)
+            result = (value, grads) if with_value else grads
+            if has_aux:
+                return ((value, aux), grads) if with_value else (grads, aux)
+            return result
         structured = (
             args and _structured(args[0])
             if first
