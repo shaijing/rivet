@@ -1,0 +1,11 @@
+{
+  "x": 2.0,
+  "direction": 3.0,
+  "gradient": 4.0,
+  "hessian": 2.0,
+  "series": [12.0, 18.0],
+  "coefficients": [12.0, 9.0],
+  "metric_product": 48.0,
+  "ode": 4.0,
+  "ridge": 1.0
+}
