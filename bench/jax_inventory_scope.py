@@ -84,6 +84,16 @@ PAIRED = (
     "vmap",
     "jit",
     "checkpoint",
+    "remat",
+    "lax.cond",
+    "lax.switch",
+    "lax.scan",
+    "lax.fori_loop",
+    "lax.map",
+    "numpy.vectorize",
+    "custom_jvp",
+    "custom_vjp",
+    "custom_gradient",
 )
 
 # Keys are public API paths relative to jax. Each note names the difference or

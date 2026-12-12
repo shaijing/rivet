@@ -1,10 +1,13 @@
 """Generate device declarations and execute signature-specific SSA probes.
 
 The catalogue comes from the same Rust macro as BackendOp. Missing probe
-entries stay explicit. Each staged probe must pass independently against JAX.
+entries or unexpected fallback fail verification. Each staged probe must pass independently against JAX.
 """
 
 import argparse
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import jax
@@ -102,6 +105,7 @@ def probe(registry, dtype, name, fn, ref):
     tol = 3e-5 if dtype == "float32" or name == "cast" else 1e-11
 
     def check(actual, expected):
+        assert np.isfinite(actual.numpy()).all() and np.isfinite(expected).all()
         np.testing.assert_allclose(
             actual.numpy(),
             np.asarray(expected),
@@ -120,14 +124,18 @@ def probe(registry, dtype, name, fn, ref):
     p.validate()
     y, dy = jax.jvp(ref, (a,), (b,))
     primal, push = p.linearize()(x)
+    check(p(x), y)
     check(primal, y)
     check(push(d), dy)
     check(push.transpose().transpose()(d), dy)
     check(p.jvp()(x, d)[1], dy)
-    cot = jnp.ones_like(y)
+    cot = jnp.asarray(np.random.default_rng(831).normal(size=y.shape), dtype=y.dtype)
+    seed = Tensor.from_numpy(np.asarray(cot).copy())
     grad = jax.vjp(ref, a)[1](cot)[0]
-    check(p.vjp()(x, primal.ones_like())[0], grad)
-    check(push.transpose()(primal.ones_like())[0], grad)
+    check(p.vjp()(x, seed)[0], grad)
+    check(push.transpose()(seed)[0], grad)
+    with np.testing.assert_raises_regex(ValueError, "shape mismatch"):
+        p.vjp()(x, Tensor.ones((19,), dtype=primal.dtype))
     stacked = np.stack([base, base + delta / 10])
     check(p.vmap(2)(Tensor.from_numpy(stacked)), jax.vmap(ref)(jnp.asarray(stacked)))
     # Repeated directional derivatives avoid materializing a dense Jacobian.
@@ -145,6 +153,14 @@ def directional(fn, direction):
 def report():
     jax.config.update("jax_enable_x64", True)
     jax.config.update("jax_platforms", "cpu")
+    if not __debug__:
+        raise RuntimeError("Run the matrix without -O")
+    # Run test fixtures in isolation, including their normal pytest imports.
+    runner = REPORT.parents[2] / "tests/autograd_backend_matrix.py"
+    measured = json.loads(subprocess.check_output([sys.executable, str(runner)]))
+    assert measured["float32"] == measured["float64"]
+    eager = measured["float64"]
+    reverse = sum(eager.values())
     rows = {}
     for dtype in ["float32", "float64"]:
         registry = PrimitiveRegistry()
@@ -157,7 +173,11 @@ def report():
                     flags.append(forward)
                 flags.append(derivative)
         for name, fn, ref in cases(dtype):
-            probe(registry, dtype, name, fn, ref)
+            try:
+                probe(registry, dtype, name, fn, ref)
+            except Exception as exc:
+                exc.add_note(f"{dtype}/{name}")
+                raise
         for key in registry.extensions:
             rows.setdefault(key.name, {}).setdefault(dtype, []).append("tested")
     lines = [
@@ -165,10 +185,28 @@ def report():
         "",
         "由 bench/check_autograd_matrix.py 从 Rust 注册表生成。设备列依次为前向和一、二、三阶反向的能力声明。✓ 表示已声明，× 表示未声明，— 表示该名称没有设备条目。",
         "",
-        "SSA 列的 ✓ 表示两种精度下，选定签名的主值、直接线性化、双转置、JVP、VJP、vmap 及一至三阶方向导数均通过 JAX CPU 对照。空白表示没有该脚本的执行证据。缺失反向声明的行也包括离散操作、随机抽样和构造函数。",
+        (
+            f"[CPU 实测](../../tests/autograd_backend_matrix.py)覆盖 {len(eager)} 个设备条目。"
+            f"其中 {reverse} 个 D 签名在 F32 和 F64 下执行主值、JVP、VJP、两样本 eager vmap、二三阶和错误种子拒绝。"
+            "使用种子 428、831，核对跨精度主值、JVP 和 VJP 全部分量，并以 F64 逐分量中心差分核对两个方向的导数。"
+            "另检查正反向内积、显式堆叠和立方和损失沿直线的一至三阶导数。要求正反向结果一致且非零，F64 另与上一阶的中心差分比较。"
+            "直接线性化要求局部转置列表为空、基向量行数为零。eager vmap 使用公开的逐样本回调语义。"
+        ),
         "",
-        "| 操作 | F32 | F64 | SSA |",
-        "| --- | --- | --- | --- |",
+        (
+            f"另有 {len(eager) - reverse} 个 F 条目只验证主值，包括以整数或掩码作为输入的操作和固定种子随机重放。"
+            "取整、符号和余数等九项另验证 JVP 明确拒绝。"
+            "各行按公开调用签名记分。内部别名和形状变体通过相应公开表达式验证，未追踪设备内部分派。"
+            "分解和多输出操作只选受测分量，分位数按约定输出 F64。"
+        ),
+        "",
+        (
+            "SSA 列的 ✓ 表示两种精度下，选定签名的主值、直接线性化、双转置、JVP、非均匀种子 VJP、vmap 及一至三阶方向导数均通过 JAX CPU 对照，并拒绝错误种子。空白表示没有该脚本的 SSA 执行证据。"
+            "核对命令为 `python bench/check_autograd_matrix.py --check`，依赖 pytest、NumPy 和 [JAX 参考环境](jax_inventory.md)。"
+        ),
+        "",
+        "| 操作 | F32 | F64 | CPU 实测 | SSA |",
+        "| --- | --- | --- | --- | --- |",
     ]
     for name, by_type in sorted(rows.items()):
         flags = []
@@ -179,8 +217,9 @@ def report():
                 "".join("✓" if v else "×" for v in values if isinstance(v, bool)) or "—"
             )
         assert len(flags) == 2
+        evidence = ("D" if eager[name] else "F") if name in eager else "—"
         lines.append(
-            f"| `{name}` | {flags[0]} | {flags[1]} | {'✓' if tested else ''} |"
+            f"| `{name}` | {flags[0]} | {flags[1]} | {evidence} | {'✓' if tested else ''} |"
         )
     return "\n".join(lines) + "\n"
 

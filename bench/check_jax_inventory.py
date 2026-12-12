@@ -344,8 +344,50 @@ def probe_primitives(primitives):
     return results
 
 
-def wrap(lib, op, fn):
+def wrap(lib, op, fn, inner):
     """Keep each adapter scalar-valued without detaching directions or seeds."""
+
+    def slope(x):
+        return sum(c * n * x ** (n - 1) for c, n in polynomial_terms(inner) if n)
+
+    if op == "custom_jvp":
+        rule = lib.custom_jvp(fn)
+
+        def tangent(primals, directions):
+            x = primals[0]
+            return fn(x), slope(x) * directions[0]
+
+        rule.defjvp(tangent)
+        return rule
+    if op in ("custom_vjp", "custom_gradient"):
+        if op == "custom_gradient" and lib is jax:
+            return jax.custom_gradient(lambda z: (fn(z), lambda g: (slope(z) * g,)))
+        rule = lib.custom_vjp(fn)
+
+        def pull(x, g):
+            return (slope(x) * g,)
+
+        rule.defvjp(
+            lambda x: (fn(x), x),
+            pull,
+            **({"supports_higher_order": True} if lib is ad else {}),
+        )
+        return rule
+    region = lib if lib is ad else jax.lax
+    if op == "lax.cond":
+        return lambda x: region.cond(x if lib is ad else x > 0, fn, lambda a: -a, x)
+    if op == "lax.switch":
+        return lambda x: region.switch(1, [lambda a: -a, fn], x)
+    if op == "lax.fori_loop":
+        return lambda x: region.fori_loop(0, 1, lambda i, y: fn(y), x)
+    if op == "lax.scan":
+        return lambda x: region.scan(lambda c, y: (fn(c), y), x, x.reshape((1,)))[0]
+    if op in ("lax.map", "numpy.vectorize"):
+        if lib is ad:
+            return lambda x: ad.vmap(fn)(x.reshape((1,))).sum()
+        if op == "lax.map":
+            return lambda x: jax.lax.map(fn, x.reshape((1,))).sum()
+        return lambda x: jnp.vectorize(fn)(x.reshape((1,))).sum()
     transform = getattr(lib, "checkpoint" if lib is ad and op == "remat" else op)
     if op == "value_and_grad":
         return lambda x: sum(transform(fn)(x))
@@ -378,8 +420,8 @@ def scalar(lib, ops):
         return x**7
 
     fn = base
-    for op in ops:
-        fn = wrap(lib, op, fn)
+    for i, op in enumerate(ops):
+        fn = wrap(lib, op, fn, ops[:i])
     x = (
         Tensor(1.25, dtype="float64")
         if lib is ad
@@ -393,7 +435,7 @@ def scalar(lib, ops):
     return float(value.item())
 
 
-def polynomial(ops):
+def polynomial_terms(ops):
     terms = [(1, 7)]
     for op in ops:
         next_terms = []
@@ -410,12 +452,16 @@ def polynomial(ops):
                 next_terms.append(
                     (c * n * {"linearize": -1, "jvp": 2, "linear_transpose": 1}[op], n)
                 )
-            elif op in ("vmap", "jit", "checkpoint", "remat"):
+            elif op in scope.PAIRED:
                 next_terms.append((c, n))
             else:
                 raise ValueError(op)
         terms = next_terms
-    return sum(c * 1.25**n for c, n in terms)
+    return terms
+
+
+def polynomial(ops):
+    return sum(c * 1.25**n for c, n in polynomial_terms(ops))
 
 
 TRIPLES = [
@@ -428,30 +474,55 @@ TRIPLES = [
     ("checkpoint", "grad", "grad"),
     ("jacfwd", "jacrev", "hessian"),
     ("linear_transpose", "jvp", "grad"),
+    ("custom_jvp", "grad", "vmap"),
+    ("custom_vjp", "grad", "grad"),
+    ("lax.scan", "grad", "vmap"),
+    ("lax.cond", "vmap", "grad"),
+    ("grad", "custom_jvp", "grad"),
+    ("lax.fori_loop", "checkpoint", "grad"),
 ]
 
 
 def compositions():
     cells = {}
     for ops in itertools.chain(
-        ((op,) for op in scope.TRANSFORMS),
+        ((op,) for op in scope.PAIRED),
         itertools.product(scope.PAIRED, repeat=2),
         TRIPLES,
     ):
         expected = polynomial(ops)
-        ref = scalar(jax, ops)
-        np.testing.assert_allclose(
-            ref, expected, rtol=2e-12, atol=1e-12, err_msg=str(ops)
+        # Require a precise diagnostic for every known gap. Neither an
+        # unexpected success nor a different failure can keep the cell green.
+        reference_rejects = (
+            len(ops) == 2
+            and ops[0] in ("custom_vjp", "custom_gradient")
+            and ops[1] in ("jacfwd", "jvp", "linearize")
         )
+        rivet_rejects = ops == ("lax.cond", "jit")
         try:
-            value = scalar(ad, ops)
+            for lib, refusal in ((jax, reference_rejects), (ad, rivet_rejects)):
+                if refusal:
+                    if lib is jax:
+                        rejects(
+                            lambda ops=ops: scalar(jax, ops),
+                            TypeError,
+                            "forward-mode autodiff",
+                        )
+                    else:
+                        rejects(
+                            lambda ops=ops: scalar(ad, ops),
+                            ValueError,
+                            "backend does not support cond",
+                        )
+                else:
+                    value = scalar(lib, ops)
+                    np.testing.assert_allclose(
+                        value, expected, rtol=2e-12, atol=1e-12, err_msg=str(ops)
+                    )
         except Exception as exc:
             exc.add_note(f"inner to outer: {ops}")
             raise
-        np.testing.assert_allclose(
-            value, expected, rtol=2e-12, atol=1e-12, err_msg=str(ops)
-        )
-        cells[ops] = "✓"
+        cells[ops] = "J" if reference_rejects else ("R" if rivet_rejects else "✓")
     return cells
 
 
@@ -651,8 +722,6 @@ def render(primitives, rows, functions, cells, limits):
     for name, (status, target, note) in sorted(functions.items()):
         if name in scope.PAIRED:
             evidence = "组合"
-        elif name == "remat":
-            evidence = "单次"
         elif name in (
             "lax.fori_loop",
             "lax.while_loop",
@@ -684,10 +753,18 @@ def render(primitives, rows, functions, cells, limits):
             "## 有序组合",
             "",
             (
-                "标量 F64，x=1.25，f(x)=x⁷。每个组合先核对 JAX 与独立多项式，再要求 Rivet 逐项一致。"
-                f"{n * n} 个有序二元组合中 {pairs['✓']} 通过。"
+                "标量 F64，x=1.25，f(x)=x⁷。对每个组合分别核对两端与独立多项式。"
+                f"{n * n} 个有序二元组合中 {pairs['✓']} 个两端均通过，{pairs['J']} 个 JAX 拒绝（J），{pairs['R']} 个 Rivet 拒绝（R）。"
                 "行先变换，列后变换，表中的编号与下行一致。"
                 "另有[非方形组合测试](../../tests/test_autograd_jit_structured.py)，检查嵌套编译、结构化参数、辅助输出、捕获的常量和空树。"
+            ),
+            "",
+            (
+                "组合范围为可按本脚本适配成标量函数的 23 个入口，含 remat 别名。"
+                "cond 使用运行时谓词，switch 固定选择第二条分支。循环、映射和向量化各执行一个元素。"
+                "自定义规则按内层多项式导数构造，Rivet 显式开启 custom_vjp 的高阶支持。"
+                "JAX 对 custom_vjp 和 custom_gradient 的前向变换有明确限制。Rivet 的原生 JIT 拒绝动态 cond。"
+                "CI 同时核对拒绝类型和诊断。其余入口单独列出边界或专项，不能由此推断任意嵌套均支持。"
             ),
             "",
             "、".join(f"{i} {name}" for i, name in enumerate(scope.PAIRED, 1)),

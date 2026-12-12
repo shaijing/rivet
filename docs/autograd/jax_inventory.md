@@ -32,12 +32,12 @@
 | `jax.custom_batching.custom_vmap` | 部分支持 | custom_vmap.def_vmap | 专项 | 具体张量的批规则，静态编译和随机策略有限制 |
 | `jax.custom_batching.custom_vmap.def_vmap` | 部分支持 | custom_vmap.def_vmap | 专项 | 具体张量的批规则，静态编译和随机策略有限制 |
 | `jax.custom_batching.sequential_vmap` | 部分支持 | vmap | 专项 | 具体输入逐样本执行，空批使用原型 |
-| `jax.custom_gradient` | 部分支持 | custom_vjp | 专项 | 可组合正反向规则，非内联返回反向闭包的接口 |
-| `jax.custom_jvp` | 部分支持 | custom_jvp.defjvp | 专项 | 显式方向和结构检查，参数接口不同 |
+| `jax.custom_gradient` | 部分支持 | custom_vjp | 组合 | 可组合正反向规则，非内联返回反向闭包的接口 |
+| `jax.custom_jvp` | 部分支持 | custom_jvp.defjvp | 组合 | 显式方向和结构检查，参数接口不同 |
 | `jax.custom_jvp.defjvp` | 部分支持 | custom_jvp.defjvp | 专项 | 显式方向和结构检查，参数接口不同 |
 | `jax.custom_jvp.defjvps` | 缺失 | — | 未验证 | 逐参数独立注册 JVP 的入口 |
 | `jax.custom_remat` | 缺失 | — | 未验证 | 合并自定义重算与自定义反向的四回调协议 |
-| `jax.custom_vjp` | 部分支持 | custom_vjp.defvjp | 边界 | 支持残差树，自动转置需单独声明 |
+| `jax.custom_vjp` | 部分支持 | custom_vjp.defvjp | 组合 | 支持残差树，自动转置需单独声明 |
 | `jax.custom_vjp.defvjp` | 部分支持 | custom_vjp.defvjp | 边界 | 支持残差树，自动转置需单独声明 |
 | `jax.custom_vjp.defvjp_with_logs` | 缺失 | — | 未验证 | 反向日志的独立通道 |
 | `jax.disable_jit` | 缺失 | — | 未验证 | 控制嵌套编译或强制编译时求值的作用域 |
@@ -54,23 +54,23 @@
 | `jax.jit` | 部分支持 | jit | 组合 | CPU 原生专用程序，依赖系统 clang，未宣称 XLA 选项兼容 |
 | `jax.jvp` | 部分支持 | jvp | 组合 | 方向 2x，Rivet 单输入直接传 Tensor |
 | `jax.lax.associative_scan` | 缺失 | — | 未验证 | 关联操作的并行前缀扫描 |
-| `jax.lax.cond` | 部分支持 | cond / switch | E | 受检单结果分支，映射后按样本选择 |
+| `jax.lax.cond` | 部分支持 | cond / switch | 组合 | 受检单结果分支，映射后按样本选择 |
 | `jax.lax.custom_linear_solve` | 部分支持 | custom_linear_solve / custom_root | 专项 | 参数显式传入，求解器需满足残差标准，限一阶 |
 | `jax.lax.custom_root` | 部分支持 | custom_linear_solve / custom_root | 专项 | 参数显式传入，求解器需满足残差标准，限一阶 |
-| `jax.lax.fori_loop` | 部分支持 | fori_loop / while_loop | 边界 | 动态循环需显式预算，见动态反向对照 |
-| `jax.lax.map` | 部分支持 | vmap | 专项 | 首轴逐样本回调，不保证 map 的分块和跟踪语义 |
-| `jax.lax.scan` | 部分支持 | scan | 专项 | 单张量状态和单步输出，静态展开 |
-| `jax.lax.switch` | 部分支持 | cond / switch | 专项 | 受检单结果分支，映射后按样本选择 |
+| `jax.lax.fori_loop` | 部分支持 | fori_loop / while_loop | 组合 | 动态循环需显式预算，见动态反向对照 |
+| `jax.lax.map` | 部分支持 | vmap | 组合 | 首轴逐样本回调，不保证 map 的分块和跟踪语义 |
+| `jax.lax.scan` | 部分支持 | scan | 组合 | 单张量状态和单步输出，静态展开 |
+| `jax.lax.switch` | 部分支持 | cond / switch | 组合 | 受检单结果分支，映射后按样本选择 |
 | `jax.lax.while_loop` | 部分支持 | fori_loop / while_loop | 边界 | 动态循环需显式预算，见动态反向对照 |
 | `jax.linear_transpose` | 部分支持 | linear_transpose | 组合 | 先在求值点构造线性映射，再转置并代入 x |
 | `jax.linearize` | 部分支持 | linearize | 组合 | 一次线性化后代入方向 −x |
 | `jax.make_jaxpr` | 部分支持 | make_ir | 专项 | 可观察 SSA 和效果，载体与 Jaxpr 不同 |
 | `jax.named_call` | 缺失 | — | 未验证 | 在生成的程序中保留用户命名区间 |
 | `jax.named_scope` | 缺失 | — | 未验证 | 在生成的程序中保留用户命名区间 |
-| `jax.numpy.vectorize` | 部分支持 | vmap | 专项 | 可提升批轴，未提供广义 ufunc 签名协议 |
+| `jax.numpy.vectorize` | 部分支持 | vmap | 组合 | 可提升批轴，未提供广义 ufunc 签名协议 |
 | `jax.pmap` | 部分支持 | CudaMesh.compile / shard | 未验证 | 显式设备网格，未验证 JAX 轴名和设备分片约束 |
 | `jax.pure_callback` | 缺失 | — | 未验证 | 编译程序调用任意纯宿主函数 |
-| `jax.remat` | 部分支持 | checkpoint | 单次 | 映射到 Rivet 的 checkpoint，未覆盖 JAX 的策略参数 |
+| `jax.remat` | 部分支持 | checkpoint | 组合 | 映射到 Rivet 的 checkpoint，未覆盖 JAX 的策略参数 |
 | `jax.shard_map` | 部分支持 | CudaMesh.compile / shard | 未验证 | 显式设备网格，未验证 JAX 轴名和设备分片约束 |
 | `jax.smap` | 部分支持 | CudaMesh.shard | 未验证 | 支持显式分片，未验证 JAX 变换的静态分片规则 |
 | `jax.tree_util.register_pytree_node` | 部分支持 | register_pytree_node / tree_flatten | 专项 | 叶子顺序和静态元数据范围需遵循 Rivet 树契约 |
@@ -93,25 +93,37 @@
 
 ## 有序组合
 
-标量 F64，x=1.25，f(x)=x⁷。每个组合先核对 JAX 与独立多项式，再要求 Rivet 逐项一致。169 个有序二元组合中 169 通过。行先变换，列后变换，表中的编号与下行一致。另有[非方形组合测试](../../tests/test_autograd_jit_structured.py)，检查嵌套编译、结构化参数、辅助输出、捕获的常量和空树。
+标量 F64，x=1.25，f(x)=x⁷。对每个组合分别核对两端与独立多项式。529 个有序二元组合中 522 个两端均通过，6 个 JAX 拒绝（J），1 个 Rivet 拒绝（R）。行先变换，列后变换，表中的编号与下行一致。另有[非方形组合测试](../../tests/test_autograd_jit_structured.py)，检查嵌套编译、结构化参数、辅助输出、捕获的常量和空树。
 
-1 grad、2 value_and_grad、3 jacfwd、4 jacrev、5 jacobian、6 jvp、7 vjp、8 linearize、9 linear_transpose、10 hessian、11 vmap、12 jit、13 checkpoint
+组合范围为可按本脚本适配成标量函数的 23 个入口，含 remat 别名。cond 使用运行时谓词，switch 固定选择第二条分支。循环、映射和向量化各执行一个元素。自定义规则按内层多项式导数构造，Rivet 显式开启 custom_vjp 的高阶支持。JAX 对 custom_vjp 和 custom_gradient 的前向变换有明确限制。Rivet 的原生 JIT 拒绝动态 cond。CI 同时核对拒绝类型和诊断。其余入口单独列出边界或专项，不能由此推断任意嵌套均支持。
 
-| 内层 / 外层 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 grad | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 2 value_and_grad | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 3 jacfwd | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 4 jacrev | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 5 jacobian | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 6 jvp | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 7 vjp | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 8 linearize | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 9 linear_transpose | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 10 hessian | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 11 vmap | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 12 jit | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 13 checkpoint | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+1 grad、2 value_and_grad、3 jacfwd、4 jacrev、5 jacobian、6 jvp、7 vjp、8 linearize、9 linear_transpose、10 hessian、11 vmap、12 jit、13 checkpoint、14 remat、15 lax.cond、16 lax.switch、17 lax.scan、18 lax.fori_loop、19 lax.map、20 numpy.vectorize、21 custom_jvp、22 custom_vjp、23 custom_gradient
+
+| 内层 / 外层 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 grad | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 2 value_and_grad | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 3 jacfwd | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 4 jacrev | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 5 jacobian | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6 jvp | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 7 vjp | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 8 linearize | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 9 linear_transpose | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 10 hessian | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 11 vmap | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 12 jit | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 13 checkpoint | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 14 remat | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 15 lax.cond | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 16 lax.switch | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 17 lax.scan | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 18 lax.fori_loop | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 19 lax.map | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 20 numpy.vectorize | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 21 custom_jvp | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 22 custom_vjp | ✓ | ✓ | J | ✓ | ✓ | J | ✓ | J | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 23 custom_gradient | ✓ | ✓ | J | ✓ | ✓ | J | ✓ | J | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 另核对以下三层组合，箭头由内向外。每个组合都要求数值通过。
 
@@ -124,6 +136,12 @@
 - checkpoint → grad → grad，结果 128.173828125
 - jacfwd → jacrev → hessian，结果 1640.625
 - linear_transpose → jvp → grad，结果 2616.88232422
+- custom_jvp → grad → vmap，结果 26.7028808594
+- custom_vjp → grad → grad，结果 128.173828125
+- lax.scan → grad → vmap，结果 26.7028808594
+- lax.cond → vmap → grad，结果 26.7028808594
+- grad → custom_jvp → grad，结果 128.173828125
+- lax.fori_loop → checkpoint → grad，结果 26.7028808594
 
 ## 公开原语
 

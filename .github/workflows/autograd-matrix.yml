@@ -12,23 +12,37 @@ jobs:
     env:
       JAX_PLATFORMS: cpu
       RAYON_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential clang cmake mold pkg-config protobuf-compiler libopenblas-pthread-dev liblapacke-dev
+          sudo apt-get install -y --no-install-recommends build-essential clang cmake mold pkg-config protobuf-compiler libprotobuf-dev libopenblas-pthread-dev liblapacke-dev
           python -m venv .venv
           .venv/bin/python -m pip install 'maturin>=1.12,<2' 'jax[cpu]==0.11.2' 'jaxlib==0.11.2' pytest
       - name: Check device declarations and staged execution
         run: |
-          cargo test --locked -j 2 -p rivet-core --features autograd --test autograd_operator_catalog --test autograd_inventory
+          cargo test --locked -j 2 -p rivet-core --features autograd --test autograd_operator_catalog --test autograd_inventory --test autograd_public_api --test autograd_boundaries
           source .venv/bin/activate
           maturin develop --locked -j 2
-          python -m pytest -q tests/test_autograd_operator_catalog.py
+          python -m pytest -q --junitxml=matrix-tests.xml \
+            tests/test_autograd_operator_catalog.py tests/test_autograd_public_api.py tests/test_autograd_boundaries.py \
+            tests/test_autograd_orders.py tests/test_autograd_forward.py \
+            tests/test_autograd_spatial_orders.py tests/test_jax_inventory.py \
+            tests/test_autograd_jit_structured.py
+          python -c 'import xml.etree.ElementTree as ET; assert not ET.parse("matrix-tests.xml").findall(".//skipped")'
           python bench/check_autograd_matrix.py --check
-          python -m pytest -q tests/test_jax_inventory.py tests/test_autograd_jit_structured.py
           python bench/check_jax_inventory.py --check
+          python bench/check_derivative_error.py --check
+      - name: Verify all seven end-to-end workloads
+        run: |
+          source .venv/bin/activate
+          cpu="$(python -c 'import os; print(min(os.sched_getaffinity(0)))')"
+          python bench/check_ad_workloads.py --cpu "$cpu" --runs 1 --calls 1

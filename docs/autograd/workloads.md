@@ -4,7 +4,7 @@
 
 ## 复现
 
-在仓库根目录激活带有上述依赖的虚拟环境，使用默认 Python 扩展配置，不启用 Lance。本机另通过 `PYTHONPATH` 提供 JAX 依赖。请使用普通 Python 解释器以保留断言。
+在仓库根目录激活带有上述依赖的虚拟环境，使用默认 Python 扩展配置，rivet-core 启用 autograd、tensor-io、cuda 和 extension-tls，链接 BLAS，不启用 Lance。本机另通过 `PYTHONPATH` 提供 JAX 依赖。请使用普通 Python 解释器以保留断言。
 
 ```bash
 maturin develop --release -j 12
