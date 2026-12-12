@@ -87,3 +87,12 @@ RAYON_NUM_THREADS=1 python bench/autograd_transforms.py --cpu 6 --runs 7
 ```
 
 Rust 412 项通过，关闭功能检查和 Clippy 通过。Release Python 2442 项通过，其中 12 项为已加入工作区的 M3.1 嵌套测试，零跳过，PyTorch 有一条弃用警告。
+
+## M3
+
+`aaab79b` 增加两端的种子规格、树路径诊断与下列双端测试。复用 M2 的限定命令，Rust 库和集成测试 423 项通过，关闭功能检查与 Clippy 通过。Release Python 使用 JAX CPU 环境，2457 项全部通过，零跳过，PyTorch 发出一条弃用警告。测试名加 `autograd_` 前缀，Python 再加 `test_`。
+
+- 3.1 的 direct_nested 用即时冻结和一般程序两种入口，各穷举 1 至 6 阶共 126 种前反组合。x⁴ 在 2 处每阶分别得到 32、48、48、24、0、0。exp 在 0.5 处的纯前、纯反、混合九阶均与解析解相符。三次函数在输入 2、方向或种子 5 处对两者求梯度得到 (60,12)，单独及联合扰动得到 84、180、264。
+- 3.2 的 argument_contract 和 seed_paths 验证乱序参数 (3,0,4)、关键字与默认配置、重复位置、辅助输出、空树、注册树、整数索引和符号切向。形状错误定位到 weights 的第二项。相同句柄更正种子后执行成功。
+- 3.3 的 derivative_blocks 对 (Ab)² 验证非方形 Jacobian 和全部 Hessian 块，分块 1、4、32，预算少 1 B 时拒绝。65,537×2 输入的矩阵自由乘积不展开稠密基，basis_rows 为 0。
+- 3.4 的 differentiable_update 逐叶核对一次可微更新后的初始权重、共享偏置、学习率和闭包目标。2×6 Jacobian、梯度和 16 个 Hessian 块与独立解析值、JAX x64 一致。

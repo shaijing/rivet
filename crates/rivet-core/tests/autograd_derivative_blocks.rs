@@ -34,7 +34,7 @@ fn squared_matrix_vector_blocks_keep_output_then_each_parameter_axis() -> Result
     let mut db = Vec::new();
     let mut ab = Vec::new();
     let mut ba = Vec::new();
-    for (row, coeff) in A.chunks_exact(3).enumerate() {
+    for (row, coeff) in A.as_chunks::<3>().0.iter().enumerate() {
         let u = coeff.iter().zip(B).map(|(a, b)| a * b).sum::<f64>();
         let mixed = |i: usize, j: usize| {
             if i / 3 != row {
