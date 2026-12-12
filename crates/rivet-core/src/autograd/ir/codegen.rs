@@ -282,6 +282,7 @@ impl Emitter<'_> {
                             | Primitive::Mul
                             | Primitive::Div
                             | Primitive::Pow
+                            | Primitive::Less
                             | Primitive::Atan2
                             | Primitive::Hypot => broadcast(index, input.dims(), shape.dims()),
                             _ => index.clone(),
@@ -322,6 +323,7 @@ impl Emitter<'_> {
                 Sub => format!("{a} - {b}"),
                 Mul => format!("{a} * {b}"),
                 Div => format!("{a} / {b}"),
+                Less => format!("{a} < {b}"),
                 Pow => format!("pow({a}, {b})"),
                 Atan2 => format!("atan2({a}, {b})"),
                 Hypot => format!("hypot({a}, {b})"),
@@ -348,7 +350,7 @@ impl Emitter<'_> {
                         _ => format!("{name}({a})"),
                     }
                 }
-                Less | LoopIndex | LoopGuard => unreachable!("interpreted control flow"),
+                LoopIndex | LoopGuard => unreachable!("interpreted control flow"),
                 Custom(_) | Cast(_) | Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
                 Index(_) | IndexedAdd(_) => unreachable!("index stage boundary"),
                 Constant(_) | Random(_) | Remat(_) | Branch(_) | Matmul | Sum(..) | Mean(..) => {
@@ -655,7 +657,7 @@ pub(super) fn emit(p: &Program) -> Result<KernelSource> {
     if let Some(s) = p.steps.iter().find(|s| {
         matches!(
             s.op,
-            Primitive::Branch(_) | Primitive::Less | Primitive::LoopGuard | Primitive::LoopIndex
+            Primitive::Branch(_) | Primitive::LoopGuard | Primitive::LoopIndex
         ) || matches!(s.op, Primitive::Special(op) if native_special(op).is_none())
     }) {
         return Err(Error::UnsupportedBackendOperation { op: s.op.name() });

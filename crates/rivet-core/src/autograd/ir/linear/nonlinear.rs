@@ -145,16 +145,39 @@ pub(in crate::autograd) fn coefficient<V>(
             let power = bind(Powf(*p - 1.), &[&read(Input(0))?])?;
             bind(Mul, &[&scale, &power])
         }
-        Pow if position == 0 => {
-            let exponent = read(Input(1))?;
-            let one = bind(scalar(1.), &[])?;
-            let previous = bind(Sub, &[&exponent, &one])?;
-            let power = bind(Pow, &[&read(Input(0))?, &previous])?;
-            bind(Mul, &[&exponent, &power])
-        }
         Pow => {
-            let log = bind(Log, &[&read(Input(0))?])?;
-            bind(Mul, &[&read(Output)?, &log])
+            let x = read(Input(0))?;
+            let y = read(Input(1))?;
+            let zero = bind(scalar(0.), &[])?;
+            let one = bind(scalar(1.), &[])?;
+            // Less is a stopped, elementwise 0/1 predicate. Testing both
+            // signs handles signed zeros without rounding tiny bases away.
+            // NaN inputs still propagate through the arithmetic below.
+            let mut is_zero = |v: &V| {
+                let neg = bind(Less, &[v, &zero])?;
+                let pos = bind(Less, &[&zero, v])?;
+                let nonzero = bind(Add, &[&neg, &pos])?;
+                bind(Sub, &[&one, &nonzero])
+            };
+            let base_zero = is_zero(&x)?;
+            if position == 0 {
+                // x^0 is constant, including at zero. Keep the original
+                // exponent elsewhere for higher derivatives.
+                let exponent_zero = is_zero(&y)?;
+                let shift = bind(Mul, &[&base_zero, &exponent_zero])?;
+                let previous = bind(Sub, &[&y, &one])?;
+                let safe = bind(Add, &[&previous, &shift])?;
+                let power = bind(Pow, &[&x, &safe])?;
+                bind(Mul, &[&y, &power])
+            } else {
+                // 0^y is constant for y>0. Mask before log, since
+                // multiplying an evaluated log(0) by zero yields NaN.
+                let positive = bind(Less, &[&zero, &y])?;
+                let shift = bind(Mul, &[&base_zero, &positive])?;
+                let safe = bind(Add, &[&x, &shift])?;
+                let log = bind(Log, &[&safe])?;
+                bind(Mul, &[&read(Output)?, &log])
+            }
         }
         Mean(axes, _) => {
             let count = axes.iter().try_fold(1usize, |n, &axis| {

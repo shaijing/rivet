@@ -315,8 +315,9 @@ fn numeric_curvature(op: Unary, x: &Tensor) -> Result<Tensor> {
         Sinh => x.sinh(),
         Cosh => x.cosh(),
         Tanh => {
-            let t = x.tanh()?;
-            t.affine(-2., 0.)?.mul(&t.square()?.affine(-1., 1.)?)
+            let z = x.affine(2., 0.)?;
+            let slope = z.sigmoid()?.mul(&z.neg()?.sigmoid()?)?;
+            x.tanh()?.affine(-8., 0.)?.mul(&slope)
         }
         Asinh | Acosh => {
             let denominator = if matches!(op, Asinh) {
@@ -333,7 +334,7 @@ fn numeric_curvature(op: Unary, x: &Tensor) -> Result<Tensor> {
         Deg2Rad | Rad2Deg | LeakyRelu(_) => x.zeros_like(),
         Softplus | Sigmoid | Silu => {
             let s = x.sigmoid()?;
-            let d = s.mul(&s.affine(-1., 1.)?)?;
+            let d = s.mul(&x.neg()?.sigmoid()?)?;
             match op {
                 Softplus => Ok(d),
                 Sigmoid => d.mul(&s.affine(-2., 1.)?),
@@ -364,6 +365,17 @@ fn numeric_curvature(op: Unary, x: &Tensor) -> Result<Tensor> {
     }
 }
 
+// The primal can round to 1 while the tail of its slope is still
+// representable. Use the same symmetric product as the staged rule,
+// sharing the exponential between the two sigmoid factors.
+fn sigmoid_pair(x: f64) -> (f64, f64) {
+    let tail = (-x.abs()).exp();
+    let denominator = 1. + tail;
+    let large = denominator.recip();
+    let small = tail / denominator;
+    (if x >= 0. { large } else { small }, large * small)
+}
+
 fn numeric(op: Unary, x: f64) -> (f64, f64) {
     use Unary::*;
     match op {
@@ -387,7 +399,7 @@ fn numeric(op: Unary, x: f64) -> (f64, f64) {
         Cosh => (x.sinh(), x.cosh()),
         Tanh => {
             let t = x.tanh();
-            let d = 1. - t * t;
+            let d = 4. * sigmoid_pair(2. * x).1;
             (d, -2. * t * d)
         }
         Asinh | Acosh => {
@@ -407,8 +419,7 @@ fn numeric(op: Unary, x: f64) -> (f64, f64) {
         Rad2Deg => (180. / consts::PI, 0.),
         LeakyRelu(slope) => (if x > 0. { 1. } else { slope }, 0.),
         Softplus | Sigmoid | Silu => {
-            let s = crate::cpu_backend::numerics::sigmoid(x);
-            let d = s * (1. - s);
+            let (s, d) = sigmoid_pair(x);
             match op {
                 Softplus => (s, d),
                 Sigmoid => (d, d * (1. - 2. * s)),
