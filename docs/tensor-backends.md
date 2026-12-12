@@ -96,6 +96,15 @@ assert y.is_contiguous() and not y.same_storage(x)
 | `MaskFill`, `Pad` | `mask_fill`, `pad` | All nine scalar types |
 | `Matmul`, `LogSumExp` | `matmul`, `log_sum_exp` | F16, BF16, F32, F64 |
 
+The [operation registry](../crates/rivet-core/src/backend.rs) and
+[CPU dispatch](../crates/rivet-core/src/cpu_backend/device.rs) also cover
+the [tensor processing operations](tensor-parity.md). Use the lower-case
+Python method names in `supports`. The logical operators and `any/all`
+require U8 inputs. One-hot queries check the integer label dtype. Floating
+math such as `sqrt` accepts all four floating dtypes, while `outer` and
+`norm_l1` support F32 and F64. Queries for `mask_select` and `where_cond`
+refer to the data dtype. Their masks must still be U8.
+
 A known operation with an unsupported dtype returns `false` from the query.
 Unknown names return `Error::UnknownBackendOp` in Rust parsing and
 `ValueError` in Python. Python also rejects unavailable device names.

@@ -1,5 +1,5 @@
 use super::Tensor;
-use crate::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
+use crate::ops::{BinaryOp, CmpOp, ElementwiseOp, ReduceOp, UnaryOp};
 use crate::storage::Storage;
 use crate::{DType, Error, Result, Shape, WithDType};
 
@@ -379,6 +379,9 @@ impl Tensor {
 
     pub fn mean_keepdim(&self, dim: usize) -> Result<Self> {
         self.dim(dim)?;
+        if self.dtype() == DType::I64 {
+            return self.mean_dims(&[dim as isize], true);
+        }
         let storage = self.storage();
         let storage = Storage::mean_dim(storage, self.layout(), dim, true)?;
         let mut dims = self.dims().to_vec();
@@ -388,6 +391,9 @@ impl Tensor {
 
     pub fn mean(&self, dim: usize) -> Result<Self> {
         self.dim(dim)?;
+        if self.dtype() == DType::I64 {
+            return self.mean_dims(&[dim as isize], false);
+        }
         let storage = self.storage();
         let storage = Storage::mean_dim(storage, self.layout(), dim, false)?;
         let mut dims = self.dims().to_vec();
@@ -396,6 +402,9 @@ impl Tensor {
     }
 
     pub fn mean_all(&self) -> Result<Self> {
+        if self.dtype() == DType::I64 {
+            return self.mean_dims(&(0..self.rank() as isize).collect::<Vec<_>>(), false);
+        }
         let storage = self.storage();
         let storage = Storage::mean_all(storage, self.layout())?;
         Self::from_exact_owned_storage(storage, Shape::from(()))
@@ -498,6 +507,9 @@ impl Tensor {
 
     pub fn var_keepdim(&self, dim: usize) -> Result<Self> {
         self.dim(dim)?;
+        if self.dtype() == DType::I64 {
+            return self.var_dims(&[dim as isize], true, 1);
+        }
         let storage = self.storage();
         let storage = Storage::var_dim(storage, self.layout(), dim, true)?;
         let mut dims = self.dims().to_vec();
@@ -507,6 +519,9 @@ impl Tensor {
 
     pub fn var(&self, dim: usize) -> Result<Self> {
         self.dim(dim)?;
+        if self.dtype() == DType::I64 {
+            return self.var_dims(&[dim as isize], false, 1);
+        }
         let storage = self.storage();
         let storage = Storage::var_dim(storage, self.layout(), dim, false)?;
         let mut dims = self.dims().to_vec();
@@ -601,9 +616,104 @@ impl Tensor {
         self.cmp_scalar_tensor(scalar, CmpOp::Ge)
     }
 
+    fn elementwise(&self, op: ElementwiseOp) -> Result<Self> {
+        let storage = self.storage().elementwise(self.layout(), op)?;
+        Self::from_exact_owned_storage(storage, self.shape().clone())
+    }
+
+    pub fn exp(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Exp)
+    }
+
+    pub fn log(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Log)
+    }
+
+    pub fn log1p(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Log1p)
+    }
+
+    pub fn expm1(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Expm1)
+    }
+
+    pub fn sqrt(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Sqrt)
+    }
+
+    pub fn recip(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Recip)
+    }
+
+    pub fn rsqrt(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Rsqrt)
+    }
+
+    pub fn floor(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Floor)
+    }
+
+    pub fn ceil(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Ceil)
+    }
+
+    pub fn trunc(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Trunc)
+    }
+
+    pub fn sign(&self) -> Result<Self> {
+        self.elementwise(ElementwiseOp::Sign)
+    }
+
+    /// Elementwise square with the same wrapping semantics as multiplication.
+    pub fn square(&self) -> Result<Self> {
+        self.mul(self)
+    }
+
+    /// Round halfway values to the nearest even integer.
+    pub fn round(&self) -> Result<Self> {
+        self.round_to(0)
+    }
+
+    /// Round to a signed number of decimal places using ties-to-even.
+    pub fn round_to(&self, decimals: i32) -> Result<Self> {
+        self.elementwise(ElementwiseOp::RoundTo(decimals))
+    }
+
+    pub fn minimum(&self, rhs: &Self) -> Result<Self> {
+        self.binary(rhs, BinaryOp::Minimum)
+    }
+
+    pub fn broadcast_minimum(&self, rhs: &Self) -> Result<Self> {
+        self.broadcast_binary(rhs, BinaryOp::Minimum)
+    }
+
+    pub fn minimum_scalar<T: WithDType>(&self, value: T) -> Result<Self> {
+        self.binary_scalar(value, BinaryOp::Minimum)
+    }
+
+    pub fn clamp_max<T: WithDType>(&self, value: T) -> Result<Self> {
+        self.minimum_scalar(value)
+    }
+
+    pub fn maximum(&self, rhs: &Self) -> Result<Self> {
+        self.binary(rhs, BinaryOp::Maximum)
+    }
+
+    pub fn broadcast_maximum(&self, rhs: &Self) -> Result<Self> {
+        self.broadcast_binary(rhs, BinaryOp::Maximum)
+    }
+
+    pub fn maximum_scalar<T: WithDType>(&self, value: T) -> Result<Self> {
+        self.binary_scalar(value, BinaryOp::Maximum)
+    }
+
+    pub fn clamp_min<T: WithDType>(&self, value: T) -> Result<Self> {
+        self.maximum_scalar(value)
+    }
+
     pub fn clamp<T: WithDType>(&self, min: T, max: T) -> Result<Self> {
-        self.binary_scalar(min, BinaryOp::Maximum)?
-            .binary_scalar(max, BinaryOp::Minimum)
+        self.clamp_min(min)?.clamp_max(max)
     }
 
     pub fn where_cond(&self, on_true: &Self, on_false: &Self) -> Result<Self> {

@@ -2,7 +2,14 @@
 
 The Python methods on `rivet.Tensor` call the corresponding `rivet_core::Tensor` methods. The [PyO3 bindings](../crates/rivet-python/src/tensor.rs) handle argument conversion. Type checkers see [the Tensor declarations](../src/rivet/_tensor.pyi) through the `TYPE_CHECKING` import in [rivet](../src/rivet/__init__.py).
 
-See [padding, masking and backend capabilities](tensor-backends.md) for typed fills, reflection and device transfers.
+## Tensor guides
+
+- [Construction, arithmetic and indexed updates](tensor-basic.md)
+- [Signed axes, extrema and elementary functions](tensor-elementwise.md)
+- [Numeric checks, mask selection and label encoding](tensor-masks.md)
+- [Multi-axis reductions, statistics and cumulative operations](tensor-reductions.md)
+- [Slicing and storage ownership](tensor-views.md)
+- [Padding and backend capabilities](tensor-backends.md)
 
 ## Operation examples
 
@@ -14,6 +21,9 @@ let x = Tensor::from_slice(&[3i32, 1, 1, 4, 2, 0], [2, 3], &Device::Cpu)?;
 let column = x.get_on_dim(1, 1)?;
 let row = x.get(0)?;
 let scores = x.to_dtype(rivet_core::DType::F32)?;
+assert_eq!(column.to_vec::<i32>()?, [1, 2]);
+assert_eq!(row.to_vec::<i32>()?, [3, 1, 1]);
+assert_eq!(scores.log_sum_exp(&[1])?.dims(), &[2]);
 ```
 
 ```python

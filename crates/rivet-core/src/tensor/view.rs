@@ -198,15 +198,14 @@ impl Tensor {
             return Err(Error::InvalidChunkCount { chunks });
         }
         let size = self.dim(dim)?;
-        if size < chunks {
-            return (0..size).map(|index| self.narrow(dim, index, 1)).collect();
-        }
-
+        let mut output = Vec::new();
+        output
+            .try_reserve_exact(chunks.min(size))
+            .map_err(|_| Error::ShapeElementCountOverflow)?;
         let chunk_size = size / chunks;
         let additional = size % chunks;
-        let mut output = Vec::with_capacity(chunks);
         let mut offset = 0usize;
-        for index in 0..chunks {
+        for index in 0..chunks.min(size) {
             let len = chunk_size + usize::from(index < additional);
             output.push(self.narrow(dim, offset, len)?);
             offset += len;
@@ -228,12 +227,39 @@ impl Tensor {
             self.clone()
         };
 
+        // Check the final dimensions before allocating the list of repeated
+        // references. In particular, a zero repeat can make the result empty
+        // even when a preceding axis has a huge repeat count.
+        let mut dims = input.dims().to_vec();
+        for (length, &repeat) in dims.iter_mut().zip(&repeats) {
+            *length = length
+                .checked_mul(repeat)
+                .ok_or(Error::ShapeElementCountOverflow)?;
+        }
+        let count = crate::shape::checked_element_count(&dims)?;
+        if count == 0 {
+            let empty = match repeats.iter().position(|&n| n == 0) {
+                Some(dim) => input.narrow(dim, 0, 0)?,
+                None => input,
+            };
+            return empty.reshape(dims);
+        }
+        if count
+            .checked_mul(input.dtype().size_in_bytes())
+            .is_none_or(|bytes| bytes > isize::MAX as usize)
+            && repeats.iter().any(|&n| n > 1)
+        {
+            return Err(Error::ShapeElementCountOverflow);
+        }
         for (dim, repeat) in repeats.into_iter().enumerate() {
             input = match repeat {
-                0 => input.narrow(dim, 0, 0)?,
                 1 => input,
                 repeat => {
-                    let copies = vec![&input; repeat];
+                    let mut copies = Vec::new();
+                    copies
+                        .try_reserve_exact(repeat)
+                        .map_err(|_| Error::ShapeElementCountOverflow)?;
+                    copies.resize(repeat, &input);
                     Self::cat(&copies, dim)?
                 }
             };

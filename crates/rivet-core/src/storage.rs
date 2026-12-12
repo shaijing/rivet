@@ -201,6 +201,16 @@ impl Storage {
         }
     }
 
+    pub(crate) fn elementwise(
+        &self,
+        layout: &Layout,
+        op: crate::ops::ElementwiseOp,
+    ) -> Result<Self> {
+        match self {
+            Self::Cpu(storage) => Ok(Self::Cpu(storage.elementwise(layout, op)?)),
+        }
+    }
+
     pub(crate) fn unary(storage: &Self, layout: &Layout, op: UnaryOp) -> Result<Self> {
         match storage {
             Self::Cpu(storage) => Ok(Self::Cpu(storage.unary(layout, op)?)),

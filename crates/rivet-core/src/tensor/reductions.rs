@@ -1,0 +1,275 @@
+//! Multi-axis reductions, joint statistics and scans.
+use super::Tensor;
+use crate::cpu_backend::reductions::{Aggregate, Reduction, Scan};
+use crate::{Error, Result, Shape, Storage};
+
+// Preserve the contiguous single-axis and global fast paths. A general
+// selection streams the complete group directly to its final destination.
+macro_rules! reduce_dims {
+    ($name:ident, $single:ident, $keep:ident, $all:ident, $op:ident) => {
+        #[doc = concat!("Reduce ", stringify!($single), " over signed axes. An empty list preserves the input.")]
+        pub fn $name(&self, dims: &[isize], keepdim: bool) -> Result<Self> {
+            if dims.is_empty() {
+                return Ok(self.clone());
+            }
+            if dims.len() == 1 {
+                let dim = self.normalize_axis(dims[0])?;
+                return if keepdim { self.$keep(dim) } else { self.$single(dim) };
+            }
+            if dims.len() == self.rank() {
+                self.normalize_axes(dims)?;
+                let output = self.$all()?;
+                return if keepdim { output.view(vec![1; self.rank()]) } else { Ok(output) };
+            }
+            self.aggregate_dims(dims, keepdim, Aggregate::$op, 0, false).map(|p| p.0)
+        }
+    };
+}
+
+impl Tensor {
+    reduce_dims!(sum_dims, sum, sum_keepdim, sum_all, Sum);
+    reduce_dims!(min_dims, min, min_keepdim, min_all, Min);
+    reduce_dims!(max_dims, max, max_keepdim, max_all, Max);
+
+    /// Compute a mean over the complete group, rounding only once.
+    pub fn mean_dims(&self, dims: &[isize], keepdim: bool) -> Result<Self> {
+        if dims.is_empty() {
+            return Ok(self.clone());
+        }
+        if self.dtype().is_float() && dims.len() == 1 {
+            let dim = self.normalize_axis(dims[0])?;
+            return if keepdim {
+                self.mean_keepdim(dim)
+            } else {
+                self.mean(dim)
+            };
+        }
+        self.aggregate_dims(dims, keepdim, Aggregate::Mean, 0, false)
+            .map(|p| p.0)
+    }
+
+    /// Like [`Tensor::log_sum_exp`] but retain the reduced axes at length one.
+    pub fn log_sum_exp_keepdim(&self, dims: &[usize]) -> Result<Self> {
+        let result = self.log_sum_exp(dims)?;
+        if dims.is_empty() {
+            return Ok(result);
+        }
+        let mut shape = self.dims().to_vec();
+        for &axis in dims {
+            shape[axis] = 1;
+        }
+        result.view(shape)
+    }
+
+    /// Signed axes for log-sum-exp. Repeated axes are coalesced.
+    pub fn log_sum_exp_dims(&self, dims: &[isize], keepdim: bool) -> Result<Self> {
+        let axes = dims
+            .iter()
+            .map(|&dim| self.normalize_axis(dim))
+            .collect::<Result<Vec<_>>>()?;
+        if keepdim {
+            self.log_sum_exp_keepdim(&axes)
+        } else {
+            self.log_sum_exp(&axes)
+        }
+    }
+
+    /// Product in the input dtype. Integer arithmetic wraps. Empty products equal one.
+    pub fn prod(&self, dim: usize) -> Result<Self> {
+        self.dim(dim)?;
+        self.prod_dims(&[dim as isize], false)
+    }
+
+    pub fn prod_keepdim(&self, dim: usize) -> Result<Self> {
+        self.dim(dim)?;
+        self.prod_dims(&[dim as isize], true)
+    }
+
+    pub fn prod_all(&self) -> Result<Self> {
+        self.prod_dims(&(0..self.rank() as isize).collect::<Vec<_>>(), false)
+    }
+
+    pub fn prod_dims(&self, dims: &[isize], keepdim: bool) -> Result<Self> {
+        if dims.is_empty() {
+            return Ok(self.clone());
+        }
+        self.aggregate_dims(dims, keepdim, Aggregate::Product, 0, false)
+            .map(|p| p.0)
+    }
+
+    /// Variance with denominator `group_size - correction`.
+    pub fn var_with_correction(&self, dim: usize, correction: usize) -> Result<Self> {
+        self.dim(dim)?;
+        self.var_dims(&[dim as isize], false, correction)
+    }
+
+    pub fn var_dims(&self, dims: &[isize], keepdim: bool, correction: usize) -> Result<Self> {
+        self.aggregate_dims(dims, keepdim, Aggregate::Variance, correction, false)
+            .map(|p| p.0)
+    }
+
+    /// Sample standard deviation (correction = 1).
+    pub fn std(&self, dim: usize) -> Result<Self> {
+        self.std_with_correction(dim, 1)
+    }
+
+    pub fn std_keepdim(&self, dim: usize) -> Result<Self> {
+        self.dim(dim)?;
+        self.std_dims(&[dim as isize], true, 1)
+    }
+
+    pub fn std_with_correction(&self, dim: usize, correction: usize) -> Result<Self> {
+        self.dim(dim)?;
+        self.std_dims(&[dim as isize], false, correction)
+    }
+
+    pub fn std_dims(&self, dims: &[isize], keepdim: bool, correction: usize) -> Result<Self> {
+        self.aggregate_dims(dims, keepdim, Aggregate::Std, correction, false)
+            .map(|p| p.0)
+    }
+
+    /// Return (sample variance, mean) using one pass over each group.
+    pub fn var_mean(&self, dim: usize) -> Result<(Self, Self)> {
+        self.dim(dim)?;
+        self.var_mean_dims(&[dim as isize], false, 1)
+    }
+
+    pub fn var_mean_dims(
+        &self,
+        dims: &[isize],
+        keepdim: bool,
+        correction: usize,
+    ) -> Result<(Self, Self)> {
+        let (var, mean) =
+            self.aggregate_dims(dims, keepdim, Aggregate::Variance, correction, true)?;
+        Ok((var, mean.expect("joint variance requested a mean")))
+    }
+
+    /// Return (sample standard deviation, mean) using one pass over each group.
+    pub fn std_mean(&self, dim: usize) -> Result<(Self, Self)> {
+        self.dim(dim)?;
+        self.std_mean_dims(&[dim as isize], false, 1)
+    }
+
+    pub fn std_mean_dims(
+        &self,
+        dims: &[isize],
+        keepdim: bool,
+        correction: usize,
+    ) -> Result<(Self, Self)> {
+        let (std, mean) = self.aggregate_dims(dims, keepdim, Aggregate::Std, correction, true)?;
+        Ok((
+            std,
+            mean.expect("joint standard deviation requested a mean"),
+        ))
+    }
+
+    fn aggregate_dims(
+        &self,
+        dims: &[isize],
+        keepdim: bool,
+        op: Aggregate,
+        correction: usize,
+        include_mean: bool,
+    ) -> Result<(Self, Option<Self>)> {
+        let mut axes = self.normalize_axes(dims)?;
+        axes.sort_unstable();
+        let mut selected = vec![false; self.rank()];
+        let mut reduced = Vec::with_capacity(axes.len());
+        for &axis in &axes {
+            selected[axis] = true;
+            reduced.push(self.dims()[axis]);
+        }
+        let mut order = Vec::with_capacity(self.rank());
+        let mut shape = Vec::with_capacity(self.rank());
+        for (axis, &size) in self.dims().iter().enumerate() {
+            if !selected[axis] {
+                order.push(axis);
+                shape.push(size);
+            } else if keepdim {
+                shape.push(1);
+            }
+        }
+        let shape = Shape::from(shape);
+        let count = shape.checked_elem_count()?;
+        // An overflowing product on inactive axes of an empty view is
+        // never traversed. Keep empty-group validation for zero axes.
+        let width = match crate::shape::checked_element_count(&reduced) {
+            Err(Error::ShapeElementCountOverflow) if count == 0 => usize::MAX,
+            result => result?,
+        };
+        let name = match op {
+            Aggregate::Sum => "sum",
+            Aggregate::Min => "min",
+            Aggregate::Max => "max",
+            Aggregate::Product => "prod",
+            Aggregate::Mean => "mean",
+            Aggregate::Variance => "var",
+            Aggregate::Std => "std",
+        };
+        if width == 0 && !matches!(op, Aggregate::Product | Aggregate::Sum) {
+            let dim = axes
+                .iter()
+                .copied()
+                .find(|&dim| self.dims()[dim] == 0)
+                .expect("zero-length group");
+            return Err(Error::EmptyReduction { op: name, dim });
+        }
+        if matches!(op, Aggregate::Variance | Aggregate::Std) && width <= correction {
+            return Err(Error::InvalidReduction {
+                op: name,
+                dim: axes.first().copied().unwrap_or(0),
+                minimum: correction.saturating_add(1),
+                actual: width,
+            });
+        }
+        // Reorder the layout only. Reading this view in logical order visits
+        // the complete group for each output element before advancing.
+        order.extend_from_slice(&axes);
+        let layout = self.layout().permute(&order)?;
+        let plan = Reduction {
+            op,
+            width,
+            count,
+            correction,
+            include_mean,
+        };
+        let (values, means) = match self.storage() {
+            Storage::Cpu(storage) => storage.aggregate(&layout, &plan)?,
+        };
+        let means = means
+            .map(|m| Self::from_exact_owned_storage(Storage::Cpu(m), shape.clone()))
+            .transpose()?;
+        Ok((
+            Self::from_exact_owned_storage(Storage::Cpu(values), shape)?,
+            means,
+        ))
+    }
+
+    /// Cumulative product along a single axis in the input dtype.
+    pub fn cumprod(&self, dim: usize) -> Result<Self> {
+        self.scan_dim(dim, Scan::Product).map(|p| p.0)
+    }
+
+    /// Return prefix minima and first matching I64 indices. The first NaN wins.
+    pub fn cummin(&self, dim: usize) -> Result<(Self, Self)> {
+        let (values, indices) = self.scan_dim(dim, Scan::Min)?;
+        Ok((values, indices.expect("cummin returns indices")))
+    }
+
+    /// Return prefix maxima and first matching I64 indices. The first NaN wins.
+    pub fn cummax(&self, dim: usize) -> Result<(Self, Self)> {
+        let (values, indices) = self.scan_dim(dim, Scan::Max)?;
+        Ok((values, indices.expect("cummax returns indices")))
+    }
+
+    fn scan_dim(&self, dim: usize, op: Scan) -> Result<(Self, Option<Self>)> {
+        self.dim(dim)?;
+        let (values, indices) = match self.storage() {
+            Storage::Cpu(storage) => storage.scan(self.layout(), dim, op)?,
+        };
+        let wrap =
+            |storage| Self::from_exact_owned_storage(Storage::Cpu(storage), self.shape().clone());
+        Ok((wrap(values)?, indices.map(wrap).transpose()?))
+    }
+}

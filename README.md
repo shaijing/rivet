@@ -583,6 +583,19 @@ when the strides allow it. See [slicing and ownership](docs/tensor-views.md),
 [padding, masks and backend capabilities](docs/tensor-backends.md) and
 [Rust and Python tensor examples](docs/tensor-parity.md).
 
+For data preparation, use [mask selection and one-hot labels](docs/tensor-masks.md)
+with [multi-axis statistics](docs/tensor-reductions.md).
+
+```python
+from rivet import Tensor
+
+x = Tensor([[1., 2., 3.], [4., 5., 6.]], dtype="float32")
+selected = x.mask_select(x > 3)
+std, mean = x.std_mean(-1, keepdim=True)
+assert selected.numpy().tolist() == [4., 5., 6.]
+assert mean.numpy().tolist() == [[2.], [5.]]
+```
+
 Shapes are strict; `addmm`, `addmv`, and
 `addr` do not broadcast their addend. Coefficients are converted to the tensor
 dtype, and zero coefficients ignore the corresponding operand values.

@@ -151,6 +151,23 @@ macro_rules! impl_signed_element {
     };
 }
 
+// Prefer the numeric operand over a single NaN. Use a deterministic
+// signed-zero tie break on every floating storage type.
+macro_rules! float_extreme {
+    ($lhs:expr, $rhs:expr, $min:expr) => {{
+        if $lhs.is_nan() {
+            $rhs
+        } else if $rhs.is_nan()
+            || (if $min { $lhs < $rhs } else { $lhs > $rhs })
+            || ($lhs == $rhs && $lhs.is_sign_negative() == $min)
+        {
+            $lhs
+        } else {
+            $rhs
+        }
+    }};
+}
+
 macro_rules! impl_float_element {
     ($ty:ty, $dtype:ident) => {
         impl BinaryElement for $ty {
@@ -160,8 +177,8 @@ macro_rules! impl_float_element {
                     BinaryOp::Sub => lhs - rhs,
                     BinaryOp::Mul => lhs * rhs,
                     BinaryOp::Div => lhs / rhs,
-                    BinaryOp::Minimum => lhs.min(rhs),
-                    BinaryOp::Maximum => lhs.max(rhs),
+                    BinaryOp::Minimum => float_extreme!(lhs, rhs, true),
+                    BinaryOp::Maximum => float_extreme!(lhs, rhs, false),
                 })
             }
         }
@@ -295,8 +312,8 @@ impl BinaryElement for half::f16 {
             BinaryOp::Sub => lhs - rhs,
             BinaryOp::Mul => lhs * rhs,
             BinaryOp::Div => lhs / rhs,
-            BinaryOp::Minimum => lhs.min(rhs),
-            BinaryOp::Maximum => lhs.max(rhs),
+            BinaryOp::Minimum => float_extreme!(lhs, rhs, true),
+            BinaryOp::Maximum => float_extreme!(lhs, rhs, false),
         })
     }
 }
@@ -360,8 +377,8 @@ impl BinaryElement for half::bf16 {
             BinaryOp::Sub => lhs - rhs,
             BinaryOp::Mul => lhs * rhs,
             BinaryOp::Div => lhs / rhs,
-            BinaryOp::Minimum => lhs.min(rhs),
-            BinaryOp::Maximum => lhs.max(rhs),
+            BinaryOp::Minimum => float_extreme!(lhs, rhs, true),
+            BinaryOp::Maximum => float_extreme!(lhs, rhs, false),
         })
     }
 }
@@ -518,7 +535,7 @@ pub(crate) fn binary_map<T: BinaryElement>(
     }
 }
 
-fn map_single<T: Copy, U: Copy>(
+pub(super) fn map_single<T: Copy, U: Copy>(
     values: &[T],
     layout: &Layout,
     apply: impl Fn(T) -> Result<U>,

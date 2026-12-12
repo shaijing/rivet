@@ -36,3 +36,38 @@ pub enum UnaryOp {
     Neg,
     Abs,
 }
+
+#[derive(Clone, Copy)]
+pub(crate) enum ElementwiseOp {
+    Exp,
+    Log,
+    Log1p,
+    Expm1,
+    Sqrt,
+    Recip,
+    Rsqrt,
+    Floor,
+    Ceil,
+    Trunc,
+    Sign,
+    RoundTo(i32),
+}
+
+impl ElementwiseOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Exp => "exp",
+            Self::Log => "log",
+            Self::Log1p => "log1p",
+            Self::Expm1 => "expm1",
+            Self::Sqrt => "sqrt",
+            Self::Recip => "recip",
+            Self::Rsqrt => "rsqrt",
+            Self::Floor => "floor",
+            Self::Ceil => "ceil",
+            Self::Trunc => "trunc",
+            Self::Sign => "sign",
+            Self::RoundTo(_) => "round_to",
+        }
+    }
+}

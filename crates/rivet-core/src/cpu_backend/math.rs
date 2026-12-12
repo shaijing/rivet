@@ -1,5 +1,5 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
-use super::utils::{ReduceElement, ValidatedValues};
+use super::utils::ValidatedValues;
 use crate::{Error, Layout, Result, Shape, StridedIndex};
 
 use super::storage::{CpuStorage, aligned};
@@ -507,59 +507,42 @@ pub fn dot_map<T: FloatElement>(
 
 pub(crate) fn norm_map<T: FloatElement>(values: &[T], layout: &Layout) -> Result<AlignedBuffer<T>> {
     let values = ValidatedValues::new(values, layout)?;
-    let mut sum = 0.0;
-    for index in layout.strided_index() {
-        let value = values.read(index).to_f64();
-        sum += value * value;
+    // Squared F16/BF16/F32 values fit in the F64 accumulator. Only F64
+    // needs a running scale to avoid overflow or underflow before sqrt.
+    if size_of::<T>() < size_of::<f64>() {
+        let mut sum = 0.0;
+        for index in layout.strided_index() {
+            let value = values.read(index).to_f64();
+            sum += value * value;
+        }
+        return aligned_one(T::from_f64(sum.sqrt()));
     }
-    aligned_one(T::from_f64(sum.sqrt()))
+    let mut scale = 0.0;
+    let mut sum = 1.0;
+    for index in layout.strided_index() {
+        let x = values.read(index).to_f64().abs();
+        if x.is_nan() {
+            return aligned_one(T::from_f64(x));
+        }
+        if x > scale {
+            let ratio = scale / x;
+            sum = 1.0 + sum * ratio * ratio;
+            scale = x;
+        } else if x != 0.0 && x.is_finite() {
+            let ratio = x / scale;
+            sum += ratio * ratio;
+        }
+    }
+    aligned_one(T::from_f64(scale * sum.sqrt()))
 }
 
-pub(crate) fn cumsum_map<T: ReduceElement>(
+pub(crate) fn cumsum_map<T: super::reductions::Number>(
     values: &[T],
     layout: &Layout,
     dim: usize,
 ) -> Result<AlignedBuffer<T>> {
-    if dim >= layout.dims().len() {
-        return Err(Error::InvalidDim {
-            dim,
-            rank: layout.dims().len(),
-        });
-    }
-
-    let values = ValidatedValues::new(values, layout)?;
-    let output_len = layout.checked_elem_count()?;
-    let mut builder = AlignedBufferBuilder::new(output_len)?;
-    if output_len == 0 {
-        return builder.finish();
-    }
-
-    let axis_len = layout.dims()[dim];
-    let axis_stride = layout.stride()[dim];
-    let inner = layout.dims()[dim + 1..].iter().product::<usize>();
-    let block_len = axis_len * inner;
-    let lane_dims = output_dims_for_dim(layout.dims(), dim);
-    let mut lane_strides = layout.stride().to_vec();
-    lane_strides.remove(dim);
-    let lanes = StridedIndex::new(&lane_dims, &lane_strides, layout.start_offset());
-
-    // SAFETY: Each lane owns one column of an axis_len-by-inner output block. The
-    // lanes partition the entire checked output shape, so every slot is
-    // written exactly once. Source offsets are covered by the validated layout.
-    unsafe {
-        builder.try_initialize(|output| {
-            for (lane, source_base) in lanes.enumerate() {
-                let output_base = (lane / inner) * block_len + lane % inner;
-                let mut sum = T::zero();
-                for offset in 0..axis_len {
-                    sum = sum.add(values.read(source_base + offset * axis_stride));
-                    output.add(output_base + offset * inner).write(sum);
-                }
-            }
-            true
-        });
-    }
-    builder.finish()
+    super::reductions::scan_map(values, layout, dim, super::reductions::Scan::Sum)
+        .map(|(values, _)| values)
 }
 
 pub fn log_sum_exp_map<T: FloatElement>(

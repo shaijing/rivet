@@ -135,6 +135,39 @@ fn special_reductions(device: &Device) -> Result<()> {
     Ok(())
 }
 
+fn preprocessing(device: &Device) -> Result<()> {
+    for dtype in DTYPES {
+        let x = Tensor::arange(0u8, 6, device)?
+            .reshape([2, 3])?
+            .to_dtype(dtype)?
+            .t()?;
+        assert_eq!(device.supports(BackendOp::Log1p, dtype), x.log1p().is_ok());
+        assert_eq!(
+            device.supports(BackendOp::OneHot, dtype),
+            x.one_hot(6).is_ok()
+        );
+        assert_eq!(device.supports(BackendOp::Any, dtype), x.any().is_ok());
+        let mask = x.gt(&x.zeros_like()?)?;
+        assert_eq!(mask.dtype(), DType::U8);
+        assert!(mask.any()?.to_bool()?);
+        assert!(!mask.all()?.to_bool()?);
+        close(&x.mask_select(&mask)?, &[3., 1., 4., 2., 5.])?;
+        close(&x.square()?, &[0., 9., 1., 16., 4., 25.])?;
+        close(&x.prod_dims(&[-1], false)?, &[0., 4., 10.])?;
+        let (values, positions) = x.cummax(1)?;
+        close(&values, &[0., 3., 1., 4., 2., 5.])?;
+        assert_eq!(positions.to_vec::<i64>()?, [0, 1, 0, 1, 0, 1]);
+        let (var, mean) = x.var_mean_dims(&[0, -1], true, 0)?;
+        assert_eq!(var.dims(), &[1, 1]);
+        close(&var, &[if dtype.is_float() { 35. / 12. } else { 2. }])?;
+        close(&mean, &[if dtype.is_float() { 2.5 } else { 2. }])?;
+        if dtype.is_float() {
+            close(&x.log1p()?.expm1()?, &[0., 3., 1., 4., 2., 5.])?;
+        }
+    }
+    Ok(())
+}
+
 macro_rules! tensor_contract {
     ($module:ident, $device:expr) => {
         mod $module {
@@ -146,6 +179,10 @@ macro_rules! tensor_contract {
             #[test]
             fn products_and_capabilities() -> Result<()> {
                 super::products_and_capabilities(&$device)
+            }
+            #[test]
+            fn preprocessing() -> Result<()> {
+                super::preprocessing(&$device)
             }
             #[test]
             fn special_reductions() -> Result<()> {

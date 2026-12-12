@@ -3,7 +3,9 @@ use pyo3::{
     prelude::*,
     types::{PyBool, PyDict, PyEllipsis, PySlice, PyTuple},
 };
-use rivet_core::{BackendOp, DType, Device, Error, PadMode, Tensor, TensorAllocator, TensorIndex};
+use rivet_core::{
+    BackendOp, DType, Device, Error, PadMode, RangeElement, Tensor, TensorAllocator, TensorIndex,
+};
 
 use crate::{
     dlpack::PyDLPackTensor,
@@ -132,33 +134,68 @@ fn shape_error(error: Error) -> PyErr {
     }
 }
 
-// Convert once at the Python boundary. In particular, i64 fills must never
-// pass through f64, even for noncontiguous or broadcast inputs.
+// Keep the Python conversion identical for ranges, fills and arithmetic.
+trait ScalarArgument: RangeElement {
+    fn read(obj: &Bound<'_, PyAny>) -> PyResult<Self>;
+}
+
+macro_rules! scalar_arguments {
+    ($($ty:ty),*) => {$(
+        impl ScalarArgument for $ty {
+            fn read(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
+                obj.extract::<Self>()
+            }
+        }
+    )*};
+}
+scalar_arguments!(u8, u32, i16, i32, i64, f32, f64);
+
+impl ScalarArgument for half::f16 {
+    fn read(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self::from_f64(obj.extract()?))
+    }
+}
+impl ScalarArgument for half::bf16 {
+    fn read(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self::from_f64(obj.extract()?))
+    }
+}
+
+// Keep large integer arguments in the integer domain. A second scalar
+// (e.g. a clamp bound) uses the same type without another dispatch.
 macro_rules! with_scalar {
-    ($dtype:expr, $object:expr, |$value:ident| $body:expr) => {{
+    ($dtype:expr, $object:expr, $( $second:ident, )? |$value:ident $(, $other:ident)?| $body:expr) => {{
         macro_rules! typed {
-            ($scalar:expr) => {{
-                let $value = $scalar;
+            ($ty:ty) => {{
+                let $value = <$ty as ScalarArgument>::read($object)?;
+                $(let $other = <$ty as ScalarArgument>::read($second)?;)?
                 $body
             }};
         }
         match $dtype {
-            DType::U8 => typed!($object.extract::<u8>()?),
-            DType::U32 => typed!($object.extract::<u32>()?),
-            DType::I16 => typed!($object.extract::<i16>()?),
-            DType::I32 => typed!($object.extract::<i32>()?),
-            DType::I64 => typed!($object.extract::<i64>()?),
-            DType::BF16 => typed!(half::bf16::from_f64($object.extract::<f64>()?)),
-            DType::F16 => typed!(half::f16::from_f64($object.extract::<f64>()?)),
-            DType::F32 => typed!($object.extract::<f32>()?),
-            DType::F64 => typed!($object.extract::<f64>()?),
+            DType::U8 => typed!(u8),
+            DType::U32 => typed!(u32),
+            DType::I16 => typed!(i16),
+            DType::I32 => typed!(i32),
+            DType::I64 => typed!(i64),
+            DType::BF16 => typed!(half::bf16),
+            DType::F16 => typed!(half::f16),
+            DType::F32 => typed!(f32),
+            DType::F64 => typed!(f64),
         }
     }};
 }
 
 fn input_error(error: Error) -> PyErr {
     match error {
-        Error::InvalidPaddingRank { .. }
+        Error::RoundingOverflow { .. } => PyOverflowError::new_err(error.to_string()),
+        Error::InvalidTolerance
+        | Error::InvalidClassCount { .. }
+        | Error::InvalidClassIndex { .. }
+        | Error::InvalidDecimals { .. }
+        | Error::InvalidAxis { .. }
+        | Error::DuplicateAxis { .. }
+        | Error::InvalidPaddingRank { .. }
         | Error::InvalidPadding { .. }
         | Error::InvalidBroadcast { .. }
         | Error::UnexpectedDType { .. }
@@ -168,6 +205,15 @@ fn input_error(error: Error) -> PyErr {
         _ => shape_error(error),
     }
 }
+
+fn axis(tensor: &Tensor, dim: isize) -> PyResult<usize> {
+    tensor.normalize_axis(dim).map_err(input_error)
+}
+
+mod basic;
+mod elementwise;
+mod masks;
+mod reductions;
 
 #[pymethods]
 impl PyTensor {
@@ -188,14 +234,24 @@ impl PyTensor {
             };
         }
         let kwargs = PyDict::new(py);
+        let dtype = dtype.map(dtype_from_name).transpose()?;
+        // NumPy may lack a BF16 provider. In that case import through F32
+        // and let the Rust cast perform the final rounding.
+        let cast_bf16 =
+            dtype == Some(DType::BF16) && numpy::PyArrayDescr::new(py, "bfloat16").is_err();
         if let Some(dtype) = dtype {
-            kwargs.set_item("dtype", dtype_from_name(dtype)?.name())?;
+            kwargs.set_item("dtype", if cast_bf16 { "float32" } else { dtype.name() })?;
         }
         let array = py
             .import("numpy")?
             .getattr("asarray")?
             .call((data,), Some(&kwargs))?;
-        Self::from_numpy(&array)
+        let tensor = Self::from_numpy(&array)?;
+        if cast_bf16 {
+            tensor.astype(py, "bfloat16")
+        } else {
+            Ok(tensor)
+        }
     }
 
     /// Copy a NumPy array into aligned, Rust-owned CPU storage.
@@ -288,18 +344,34 @@ impl PyTensor {
             .map_err(shape_error)
     }
 
-    fn transpose(&self, dim0: usize, dim1: usize) -> PyResult<Self> {
+    fn normalize_axis(&self, dim: isize) -> PyResult<usize> {
+        axis(&self.inner, dim)
+    }
+
+    fn normalize_insert_axis(&self, dim: isize) -> PyResult<usize> {
+        self.inner.normalize_insert_axis(dim).map_err(input_error)
+    }
+
+    fn normalize_axes(&self, dims: Vec<isize>) -> PyResult<Vec<usize>> {
+        self.inner.normalize_axes(&dims).map_err(input_error)
+    }
+
+    fn transpose(&self, dim0: isize, dim1: isize) -> PyResult<Self> {
+        let dim0 = axis(&self.inner, dim0)?;
+        let dim1 = axis(&self.inner, dim1)?;
         self.inner
             .transpose(dim0, dim1)
             .map(Self::from)
             .map_err(to_py_err)
     }
 
-    fn permute(&self, axes: Vec<usize>) -> PyResult<Self> {
+    fn permute(&self, axes: Vec<isize>) -> PyResult<Self> {
+        let axes = self.inner.normalize_axes(&axes).map_err(input_error)?;
         self.inner.permute(&axes).map(Self::from).map_err(to_py_err)
     }
 
-    fn narrow(&self, dim: usize, start: usize, length: usize) -> PyResult<Self> {
+    fn narrow(&self, dim: isize, start: usize, length: usize) -> PyResult<Self> {
+        let dim = axis(&self.inner, dim)?;
         self.inner
             .narrow(dim, start, length)
             .map(Self::from)
@@ -343,14 +415,16 @@ impl PyTensor {
     }
 
     /// Select slices along a dimension using a one-dimensional integer tensor.
-    fn index_select(&self, py: Python<'_>, indexes: &Self, dim: usize) -> PyResult<Self> {
+    fn index_select(&self, py: Python<'_>, indexes: &Self, dim: isize) -> PyResult<Self> {
+        let dim = axis(&self.inner, dim)?;
         py.detach(|| self.inner.index_select(&indexes.inner, dim))
             .map(Self::from)
             .map_err(to_py_err)
     }
 
     /// Select an index on one dimension, returning a view without that dimension.
-    fn get_on_dim(&self, dim: usize, index: usize) -> PyResult<Self> {
+    fn get_on_dim(&self, dim: isize, index: usize) -> PyResult<Self> {
+        let dim = axis(&self.inner, dim)?;
         self.inner
             .get_on_dim(dim, index)
             .map(Self::from)
@@ -358,7 +432,8 @@ impl PyTensor {
     }
 
     /// Return a sliding-window view with the window size as the last dimension.
-    fn unfold(&self, dim: usize, size: usize, step: usize) -> PyResult<Self> {
+    fn unfold(&self, dim: isize, size: usize, step: usize) -> PyResult<Self> {
+        let dim = axis(&self.inner, dim)?;
         self.inner
             .unfold(dim, size, step)
             .map(Self::from)
@@ -419,10 +494,11 @@ impl PyTensor {
     fn pad_with_zeros(
         &self,
         py: Python<'_>,
-        dim: usize,
+        dim: isize,
         left: usize,
         right: usize,
     ) -> PyResult<Self> {
+        let dim = axis(&self.inner, dim)?;
         py.detach(|| self.inner.pad_with_zeros(dim, left, right))
             .map(Self::from)
             .map_err(input_error)
@@ -431,10 +507,11 @@ impl PyTensor {
     fn pad_with_same(
         &self,
         py: Python<'_>,
-        dim: usize,
+        dim: isize,
         left: usize,
         right: usize,
     ) -> PyResult<Self> {
+        let dim = axis(&self.inner, dim)?;
         py.detach(|| self.inner.pad_with_same(dim, left, right))
             .map(Self::from)
             .map_err(input_error)
@@ -476,15 +553,9 @@ impl PyTensor {
     }
 
     /// Shift along one dimension with wraparound.
-    fn roll(&self, py: Python<'_>, shift: i32, dim: usize) -> PyResult<Self> {
+    fn roll(&self, py: Python<'_>, shift: i32, dim: isize) -> PyResult<Self> {
+        let dim = self.inner.normalize_axis(dim).map_err(to_py_err)?;
         py.detach(|| self.inner.roll(shift, dim))
-            .map(Self::from)
-            .map_err(to_py_err)
-    }
-
-    /// Compute the stable log-sum-exp over the distinct dimensions in dims.
-    fn log_sum_exp(&self, py: Python<'_>, dims: Vec<usize>) -> PyResult<Self> {
-        py.detach(|| self.inner.log_sum_exp(&dims))
             .map(Self::from)
             .map_err(to_py_err)
     }
@@ -561,7 +632,13 @@ impl PyTensor {
 
     #[staticmethod]
     #[pyo3(signature = (tensors, dim=0))]
-    fn stack(py: Python<'_>, tensors: Vec<PyRef<'_, Self>>, dim: usize) -> PyResult<Self> {
+    fn stack(py: Python<'_>, tensors: Vec<PyRef<'_, Self>>, dim: isize) -> PyResult<Self> {
+        let dim = tensors
+            .first()
+            .ok_or_else(|| to_py_err(Error::EmptyTensorList))?
+            .inner
+            .normalize_insert_axis(dim)
+            .map_err(to_py_err)?;
         let values: Vec<_> = tensors
             .into_iter()
             .map(|tensor| tensor.inner.clone())
@@ -573,36 +650,18 @@ impl PyTensor {
 
     #[staticmethod]
     #[pyo3(signature = (tensors, dim=0))]
-    fn cat(py: Python<'_>, tensors: Vec<PyRef<'_, Self>>, dim: usize) -> PyResult<Self> {
+    fn cat(py: Python<'_>, tensors: Vec<PyRef<'_, Self>>, dim: isize) -> PyResult<Self> {
+        let dim = tensors
+            .first()
+            .ok_or_else(|| to_py_err(Error::EmptyTensorList))?
+            .inner
+            .normalize_axis(dim)
+            .map_err(to_py_err)?;
         let values: Vec<_> = tensors
             .into_iter()
             .map(|tensor| tensor.inner.clone())
             .collect();
         py.detach(move || Tensor::cat(&values.iter().collect::<Vec<_>>(), dim))
-            .map(Self::from)
-            .map_err(to_py_err)
-    }
-
-    fn __add__(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
-        py.detach(|| self.inner.broadcast_add(&rhs.inner))
-            .map(Self::from)
-            .map_err(to_py_err)
-    }
-
-    fn __sub__(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
-        py.detach(|| self.inner.broadcast_sub(&rhs.inner))
-            .map(Self::from)
-            .map_err(to_py_err)
-    }
-
-    fn __mul__(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
-        py.detach(|| self.inner.broadcast_mul(&rhs.inner))
-            .map(Self::from)
-            .map_err(to_py_err)
-    }
-
-    fn __truediv__(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
-        py.detach(|| self.inner.broadcast_div(&rhs.inner))
             .map(Self::from)
             .map_err(to_py_err)
     }
@@ -618,52 +677,9 @@ impl PyTensor {
         self.matmul(py, rhs, true)
     }
 
-    #[pyo3(signature = (dim=None, *, keepdim=false))]
-    fn sum(&self, py: Python<'_>, dim: Option<usize>, keepdim: bool) -> PyResult<Self> {
-        py.detach(|| match dim {
-            Some(dim) if keepdim => self.inner.sum_keepdim(dim),
-            Some(dim) => self.inner.sum(dim),
-            None => {
-                let scalar = self.inner.sum_all()?;
-                if keepdim {
-                    scalar.reshape(vec![1; self.inner.rank()])
-                } else {
-                    Ok(scalar)
-                }
-            }
-        })
-        .map(Self::from)
-        .map_err(to_py_err)
-    }
-
     #[pyo3(signature = (dim, *, keepdim=false))]
-    fn min(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
-        py.detach(|| {
-            if keepdim {
-                self.inner.min_keepdim(dim)
-            } else {
-                self.inner.min(dim)
-            }
-        })
-        .map(Self::from)
-        .map_err(to_py_err)
-    }
-
-    #[pyo3(signature = (dim, *, keepdim=false))]
-    fn max(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
-        py.detach(|| {
-            if keepdim {
-                self.inner.max_keepdim(dim)
-            } else {
-                self.inner.max(dim)
-            }
-        })
-        .map(Self::from)
-        .map_err(to_py_err)
-    }
-
-    #[pyo3(signature = (dim, *, keepdim=false))]
-    fn argmin(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
+    fn argmin(&self, py: Python<'_>, dim: isize, keepdim: bool) -> PyResult<Self> {
+        let dim = axis(&self.inner, dim)?;
         py.detach(|| {
             if keepdim {
                 self.inner.argmin_keepdim(dim)
@@ -676,7 +692,8 @@ impl PyTensor {
     }
 
     #[pyo3(signature = (dim, *, keepdim=false))]
-    fn argmax(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
+    fn argmax(&self, py: Python<'_>, dim: isize, keepdim: bool) -> PyResult<Self> {
+        let dim = axis(&self.inner, dim)?;
         py.detach(|| {
             if keepdim {
                 self.inner.argmax_keepdim(dim)
@@ -686,39 +703,6 @@ impl PyTensor {
         })
         .map(Self::from)
         .map_err(to_py_err)
-    }
-
-    #[pyo3(signature = (dim, *, keepdim=false))]
-    fn mean(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
-        py.detach(|| {
-            if keepdim {
-                self.inner.mean_keepdim(dim)
-            } else {
-                self.inner.mean(dim)
-            }
-        })
-        .map(Self::from)
-        .map_err(to_py_err)
-    }
-
-    #[pyo3(signature = (dim, *, keepdim=false))]
-    fn var(&self, py: Python<'_>, dim: usize, keepdim: bool) -> PyResult<Self> {
-        py.detach(|| {
-            if keepdim {
-                self.inner.var_keepdim(dim)
-            } else {
-                self.inner.var(dim)
-            }
-        })
-        .map(Self::from)
-        .map_err(to_py_err)
-    }
-
-    /// Compute cumulative sums along a dimension, preserving the dtype.
-    fn cumsum(&self, py: Python<'_>, dim: usize) -> PyResult<Self> {
-        py.detach(|| self.inner.cumsum(dim))
-            .map(Self::from)
-            .map_err(to_py_err)
     }
 
     /// Borrow the tensor's CPU allocation as a read-only NumPy view.

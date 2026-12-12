@@ -194,8 +194,14 @@ impl Tensor {
                 rhs: source.dtype(),
             });
         }
-        if !self.device().same_device(source.device()) || self.rank() != source.rank() {
+        if !self.device().same_device(source.device()) {
             return Err(Error::DeviceMismatch);
+        }
+        if self.rank() != source.rank() {
+            return Err(Error::ShapeMismatchBinary {
+                lhs: self.dims().to_vec(),
+                rhs: source.dims().to_vec(),
+            });
         }
         for axis in 0..self.rank() {
             if axis != dim && self.dims()[axis] != source.dims()[axis] {

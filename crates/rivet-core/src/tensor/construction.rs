@@ -15,6 +15,14 @@ pub trait RangeElement: WithDType + PartialEq + PartialOrd + Add<Output = Self> 
     fn zero() -> Self;
     fn one() -> Self;
     fn checked_add(self, rhs: Self) -> Option<Self>;
+
+    /// Validate the nonzero-step range and report its exact length if known.
+    /// Floating-point ranges use repeated addition, so rounding determines
+    /// how many elements are emitted.
+    #[doc(hidden)]
+    fn range_len(_start: Self, _end: Self, _step: Self) -> Result<Option<usize>> {
+        Ok(None)
+    }
 }
 
 macro_rules! impl_range_element_int {
@@ -31,6 +39,21 @@ macro_rules! impl_range_element_int {
             fn checked_add(self, rhs: Self) -> Option<Self> {
                 self.checked_add(rhs)
             }
+
+            fn range_len(start: Self, end: Self, step: Self) -> Result<Option<usize>> {
+                let distance = i128::from(end) - i128::from(start);
+                let step = i128::from(step);
+                if step == 0 {
+                    return Err(Error::InvalidRangeStep);
+                }
+                if distance.signum() != step.signum() {
+                    return Ok(Some(0));
+                }
+                let len = distance.unsigned_abs().div_ceil(step.unsigned_abs());
+                usize::try_from(len)
+                    .map(Some)
+                    .map_err(|_| Error::RangeOverflow)
+            }
         }
     };
 }
@@ -39,16 +62,35 @@ macro_rules! impl_range_element_float {
     ($ty:ty) => {
         impl RangeElement for $ty {
             fn zero() -> Self {
-                0.0
+                Self::default()
             }
 
             fn one() -> Self {
-                1.0
+                Self::from(1u8)
             }
 
             fn checked_add(self, rhs: Self) -> Option<Self> {
                 let next = self + rhs;
                 next.is_finite().then_some(next)
+            }
+
+            fn range_len(start: Self, end: Self, step: Self) -> Result<Option<usize>> {
+                if !start.is_finite() || !end.is_finite() || !step.is_finite() {
+                    return Err(Error::RangeOverflow);
+                }
+                // Reject ranges larger than an addressable allocation before
+                // the repeated-addition loop. Scale first if subtraction overflows.
+                let (a, b, step) = (f64::from(start), f64::from(end), f64::from(step));
+                let distance = b - a;
+                let estimate = if distance.is_finite() {
+                    distance / step
+                } else {
+                    b / step - a / step
+                };
+                if estimate > (isize::MAX as usize / size_of::<Self>()) as f64 {
+                    return Err(Error::RangeOverflow);
+                }
+                Ok(None)
             }
         }
     };
@@ -62,35 +104,8 @@ impl_range_element_int!(i64);
 impl_range_element_float!(f32);
 impl_range_element_float!(f64);
 
-impl RangeElement for half::bf16 {
-    fn zero() -> Self {
-        Self::from_f32(0.0)
-    }
-
-    fn one() -> Self {
-        Self::from_f32(1.0)
-    }
-
-    fn checked_add(self, rhs: Self) -> Option<Self> {
-        let next = self + rhs;
-        next.is_finite().then_some(next)
-    }
-}
-
-impl RangeElement for half::f16 {
-    fn zero() -> Self {
-        Self::from_f32(0.0)
-    }
-
-    fn one() -> Self {
-        Self::from_f32(1.0)
-    }
-
-    fn checked_add(self, rhs: Self) -> Option<Self> {
-        let next = self + rhs;
-        next.is_finite().then_some(next)
-    }
-}
+impl_range_element_float!(half::bf16);
+impl_range_element_float!(half::f16);
 
 impl Tensor {
     fn from_validated_parts(
@@ -361,6 +376,16 @@ impl Tensor {
             return Err(Error::InvalidRangeStep);
         }
 
+        if let Some(len) = D::range_len(start, end, step)? {
+            let mut current = start;
+            return Self::from_exact_writer(len, device, |output| {
+                for _ in 0..len {
+                    output.write_next(current)?;
+                    current = current.checked_add(step).ok_or(Error::RangeOverflow)?;
+                }
+                Ok(())
+            });
+        }
         let increasing = step > D::zero();
         let mut current = start;
         let mut values = Vec::new();

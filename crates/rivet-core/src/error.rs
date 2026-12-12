@@ -3,6 +3,18 @@ use crate::dtype::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid dimension {axis} for rank {rank}")]
+    InvalidAxis { axis: isize, rank: usize },
+
+    #[error("duplicate axis {dim}")]
+    DuplicateAxis { dim: usize },
+
+    #[error("decimal scale {decimals} cannot be represented for {dtype:?}")]
+    InvalidDecimals { decimals: i32, dtype: DType },
+
+    #[error("rounded value does not fit in {dtype:?}")]
+    RoundingOverflow { dtype: DType },
+
     #[error("unknown backend operation {0:?}")]
     UnknownBackendOp(String),
 
@@ -170,6 +182,14 @@ pub enum Error {
         step: usize,
         dim_size: usize,
     },
+    #[error("rtol and atol must be finite and nonnegative")]
+    InvalidTolerance,
+
+    #[error("num_classes must be positive, got {num_classes}")]
+    InvalidClassCount { num_classes: usize },
+
+    #[error("one_hot label {label} is outside [0, {num_classes})")]
+    InvalidClassIndex { label: i64, num_classes: usize },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

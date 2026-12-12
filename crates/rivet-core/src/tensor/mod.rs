@@ -5,12 +5,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod access;
 pub use access::CpuTensorView;
+mod axis;
+mod basic;
 mod construction;
 mod convert;
 mod index;
 mod linalg;
+mod masks;
 mod ops;
 mod padding;
+mod reductions;
 mod slice;
 mod view;
 

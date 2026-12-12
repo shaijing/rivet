@@ -63,3 +63,7 @@ harness = false
 [[bench]]
 name = "tensor_layouts"
 harness = false
+
+[[bench]]
+name = "mask_select"
+harness = false
