@@ -15,7 +15,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
 #[pyclass(name = "PrimitiveId", module = "rivet.autograd", frozen, eq, hash)]
 #[derive(Eq, PartialEq, Hash)]
-struct PyPrimitiveId(PrimitiveId);
+pub(in crate::autograd) struct PyPrimitiveId(pub(in crate::autograd) PrimitiveId);
 
 #[pymethods]
 impl PyPrimitiveId {

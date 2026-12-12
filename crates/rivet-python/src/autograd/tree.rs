@@ -46,6 +46,8 @@ fn mapping(py: Python<'_>, ordered: bool) -> PyResult<Bound<'_, PyAny>> {
 
 fn configuration(value: &Bound<'_, PyAny>) -> bool {
     value.is_none()
+        || value.is_exact_instance_of::<super::ir::PyPrimitiveId>()
+        || value.is_exact_instance_of::<crate::random::PyRandomKey>()
         || value.is_exact_instance_of::<PyBool>()
         || value.is_exact_instance_of::<PyInt>()
         || value.is_exact_instance_of::<PyFloat>()

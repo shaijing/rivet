@@ -26,6 +26,7 @@ from ._custom_autograd import custom_jvp, custom_vjp
 from ._rivet import (
     AutogradError,
     CompiledProgram,
+    DonationBuffer,
     Expr,
     Gradients,
     Graph,
@@ -81,6 +82,7 @@ jacobian = jacrev
 __all__ = [
     "AutogradError",
     "CompiledProgram",
+    "DonationBuffer",
     "Expr",
     "Gradients",
     "Graph",

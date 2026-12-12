@@ -1,7 +1,7 @@
 //! User-provided linear maps at a primal point. A multi-output invocation
 //! shares one reverse node, so even repeated outputs call backward only once.
 use super::{
-    AutogradError, AutogradErrorKind, GradModeGuard, LinearMap, VjpRule, graph::Node,
+    AutogradError, AutogradErrorKind, GradModeGuard, LinearMap, VjpRule, checkpoint, graph::Node,
     is_grad_enabled, linearize_many, mode,
 };
 use crate::{DType, Device, Error, Result, Shape, Tensor};
@@ -225,7 +225,7 @@ fn verified_rule(
     let _local = mode::local_reverse();
     let (values, trace) = linearize_many(
         |slots| {
-            let values = evaluate(slots)?;
+            let values = checkpoint::with_operands(slots, || evaluate(slots))?;
             // A fully detached result has no reachable steps for the plan to
             // inspect. Check the owner while even such a trace is still live.
             if mode::active().has_opaque_use() {
@@ -446,6 +446,7 @@ fn record(
 /// including zeros for disconnected results, once per reverse traversal.
 pub fn custom_vjp<R: CustomVjp>(rule: R, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
     validate("custom_vjp", inputs, true)?;
+    checkpoint::check_capture(inputs.iter())?;
     let tracked = is_grad_enabled() && inputs.iter().any(Tensor::requires_grad);
     let higher = rule.supports_higher_order();
     let args = primals(inputs, tracked && higher);
@@ -457,7 +458,11 @@ pub fn custom_vjp<R: CustomVjp>(rule: R, inputs: &[Tensor]) -> Result<Vec<Tensor
             .filter_map(Tensor::history)
             .any(|n| !n.layer.parent.is_eager());
         let _record = GradModeGuard::new(tracked && higher && nested);
-        rule.forward(&args)?
+        checkpoint::with_operands(&args, || {
+            let (outputs, saved) = rule.forward(&args)?;
+            checkpoint::check_capture(outputs.iter())?;
+            Ok::<_, Error>((outputs, saved))
+        })?
     };
     validate("custom_vjp", &outputs, false)?;
     if !tracked {
@@ -597,8 +602,13 @@ fn check_linear<R: CustomJvp>(rule: &R, args: &[Tensor], outputs: &[Signature]) 
 /// be pure. A zero and linearity probe runs on each tracked invocation.
 pub fn custom_jvp<R: CustomJvp>(rule: R, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
     validate("custom_jvp", inputs, true)?;
+    checkpoint::check_capture(inputs.iter())?;
     let args = primals(inputs, true);
-    let outputs = super::no_grad(|| rule.forward(&args))?;
+    let outputs = checkpoint::with_operands(&args, || {
+        let outputs = super::no_grad(|| rule.forward(&args))?;
+        checkpoint::check_capture(outputs.iter())?;
+        Ok::<_, Error>(outputs)
+    })?;
     validate("custom_jvp", &outputs, false)?;
     if !is_grad_enabled() || !inputs.iter().any(Tensor::requires_grad) {
         return Ok(outputs

@@ -36,3 +36,13 @@ assert carry.item() == 6 and ys.numpy().tolist() == [1., 3., 6.]
 custom_linear_solve 解 A(p)x = b，custom_root 解 F(x,p) = 0。Python 通过 params 传入张量参数，回调分别接收 (x, *params)。Rust 回调接收 x 和参数切片，容差由 SolveOptions 指定。求解器接收一个 ImplicitOperator 和右端或初始猜测，可使用矩阵自由方法。Rust 调用算子的 apply，Python 直接调用对象。调用者需要提供转置求解器，求根另需线性化系统的求解器。
 
 局部雅可比必须可逆。对解方程求一阶导数，求解迭代和初值不参与求导。线性系统的方向方程为 A dx = db − dA x。求根的方向方程为 Fₓ dx = −Fₚ dp。反向求解相应的转置系统。残差无穷范数须不超过 atol + rtol × 参考值，参考值分别取右端和初始残差的无穷范数。非有限值和未收敛会报错。当前不支持二阶隐式微分。
+
+## 重计算、特化与存储移交
+
+checkpoint 在重放时只允许显式输入、由当前回调产生的中间量及自定义微分规则所需的局部方向。外层已追踪的值必须显式传入。同源闭包在回调前计算出的值不会因与参数共享祖先而取得许可。
+
+Rust 的 jit_with_static 可使用 (PrimitiveId, RandomKey) 作为特化键。Python jit 的 static_argnums 可以选择相同的不可变对象。传入新版本身份或新流会分别特化。已经编译的程序保留旧分解。修改闭包中未显式传入的字段不会触发缓存失效。当前按完整形状、类型、设备和静态值分别编译。
+
+Rust 的 `compiled.run_donated(inputs, donor_index)` 取得输入向量的所有权。Python 使用 `compiled.run_donated(*args)`，在一处输入叶子传入 `DonationBuffer(tensor)`。两个接口都返回结果与实际复用标记。Python 可通过 consumed 查看状态，所有别名共享同一次消费，签名检查或执行失败也不能重复使用已消费的移交对象。
+
+仅同步 CPU、单输出、逐元素单循环、无临时存储、规格匹配且完整连续的独占输入可复用。视图、其他引用、残差、外层微分和不满足条件的程序走正常分配路径。仍持有原 Tensor 的 Python 变量会阻止复用。未授权的普通调用不会移交输入。

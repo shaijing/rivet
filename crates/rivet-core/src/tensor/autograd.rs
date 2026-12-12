@@ -263,7 +263,7 @@ impl Tensor {
         if !inputs.clone().flatten().any(|t| t.requires_grad()) {
             return Ok(self);
         }
-        crate::autograd::checkpoint::check_capture(inputs.clone().flatten())?;
+        let projected = crate::autograd::checkpoint::check_capture(inputs.clone().flatten())?;
         if !is_grad_enabled() {
             for node in inputs.flatten().filter_map(|t| t.history()) {
                 node.layer.mark_opaque();
@@ -311,6 +311,9 @@ impl Tensor {
         }
         if let Some(trace) = trace {
             self.history().expect("recorded result").attach_trace(trace);
+        }
+        if projected {
+            crate::autograd::checkpoint::record_projection(self.id());
         }
         Ok(self)
     }

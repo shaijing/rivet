@@ -7,8 +7,14 @@ use super::{
     graph::{Node, SavedTensor},
     is_grad_enabled, mode, no_grad, rules, vjp,
 };
-use crate::{DType, Error, Result, Tensor};
-use std::{cell::Cell, fmt, mem::DropGuard, sync::Arc};
+use crate::{DType, Error, Result, Tensor, TensorId};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    fmt,
+    mem::DropGuard,
+    sync::Arc,
+};
 
 type Function = dyn Fn(&Tensor) -> Result<Tensor> + Send + Sync;
 
@@ -16,6 +22,8 @@ thread_local! {
     // Some(EAGER) is the detached forward. During replay only the local
     // function's temporary graph can contribute differentiable operands.
     static ALLOWED: Cell<Option<mode::TraceId>> = const { Cell::new(None) };
+    // Only active while a nested custom rule sees its projected operands.
+    static OPERANDS: RefCell<Option<HashSet<TensorId>>> = const { RefCell::new(None) };
 }
 
 fn unsupported(x: &Tensor, reason: &str) -> Error {
@@ -27,25 +35,61 @@ fn unsupported(x: &Tensor, reason: &str) -> Error {
     })
 }
 
+// Custom rules expose primal operands projected onto a parent trace and
+// create a child trace for their linearity check. Authorize those exact
+// values, never arbitrary captures from either trace. The caller validates
+// the original inputs before projection or supplies fresh test directions.
+pub(super) fn with_operands<R>(args: &[Tensor], f: impl FnOnce() -> R) -> R {
+    if ALLOWED.get().is_none() {
+        return f();
+    }
+    let ids = args
+        .iter()
+        .filter_map(|x| x.history().map(|n| n.id))
+        .collect();
+    let _restore = DropGuard::new(OPERANDS.replace(Some(ids)), |old| OPERANDS.set(old));
+    f()
+}
+
+/// Return true only when a custom operation used an explicitly permitted
+/// projection. Its result may then be used to compute further residuals.
 #[inline]
-pub(crate) fn check_capture<'a>(inputs: impl Iterator<Item = &'a Tensor>) -> Result<()> {
+pub(crate) fn check_capture<'a>(inputs: impl Iterator<Item = &'a Tensor>) -> Result<bool> {
+    let mut projected = false;
     if let Some(expected) = ALLOWED.get() {
         for x in inputs {
-            if x.history()
-                .is_some_and(|n| expected.is_eager() || n.layer.id != expected)
-            {
-                return Err(unsupported(
-                    x,
-                    "captured tracked tensors must be explicit inputs or detached constants",
-                ));
+            let Some(n) = x.history() else { continue };
+            if !expected.is_eager() {
+                if n.layer.id == expected {
+                    continue;
+                }
+                if OPERANDS.with_borrow(|set| set.as_ref().is_some_and(|ids| ids.contains(&n.id))) {
+                    projected = true;
+                    continue;
+                }
             }
+            return Err(unsupported(
+                x,
+                "captured tracked tensors must be explicit inputs or detached constants",
+            ));
         }
     }
-    Ok(())
+    Ok(projected)
+}
+
+// Record only outputs actually built during this callback. A tensor
+// captured earlier may share the same ancestors and still be unrelated.
+pub(crate) fn record_projection(id: TensorId) {
+    OPERANDS.with_borrow_mut(|set| {
+        set.as_mut()
+            .expect("active custom operand scope")
+            .insert(id);
+    });
 }
 
 fn invoke(f: &Function, x: &Tensor, layer: mode::TraceId) -> Result<Tensor> {
     let _restore = DropGuard::new(ALLOWED.replace(Some(layer)), |old| ALLOWED.set(old));
+    let _operands = DropGuard::new(OPERANDS.take(), |old| OPERANDS.set(old));
     let result = f(x)?;
     // A closure can return a captured tensor without running an operation.
     check_capture(std::iter::once(&result))?;

@@ -1,4 +1,5 @@
 //! Host code and the exact validated program used to produce it are inseparable.
+mod donation;
 use super::{
     Primitive, Program, TensorSpec,
     codegen::{self, KernelSource},
@@ -12,6 +13,7 @@ use crate::{
         rules,
     },
 };
+pub(super) use donation::Donation;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
@@ -20,6 +22,7 @@ struct Executable {
     program: Program,
     lifted: Option<(Program, Vec<super::RandomDraw>)>,
     kernel: Kernel,
+    pointwise: bool,
     code: KernelSource,
     outputs: Vec<TensorSpec>,
     paths: Vec<Vec<bool>>,
@@ -67,7 +70,9 @@ impl Program {
             .collect();
         let outputs = program.output_specs();
         let derivatives = outputs.iter().map(|_| Derivatives::default()).collect();
+        let pointwise = lifted.is_none() && donation::pointwise(&program, &code);
         Ok(CompiledProgram(Arc::new(Executable {
+            pointwise,
             program,
             lifted,
             kernel,
@@ -104,6 +109,11 @@ impl CompiledProgram {
     }
 
     pub fn run(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+        self.check_inputs(inputs)?;
+        self.run_checked(inputs)
+    }
+
+    fn check_inputs(&self, inputs: &[Tensor]) -> Result<()> {
         let p = self.program();
         if inputs.len() != p.inputs.len() {
             return Err(Error::InvalidArgument {
@@ -114,6 +124,11 @@ impl CompiledProgram {
         for (s, t) in p.inputs.iter().zip(inputs) {
             s.check(t)?;
         }
+        Ok(())
+    }
+
+    fn run_checked(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+        let p = self.program();
         if let Some((native, draws)) = &self.0.lifted {
             let mut expanded = inputs.to_vec();
             for draw in draws {
@@ -124,18 +139,30 @@ impl CompiledProgram {
         self.run_native(p, inputs)
     }
 
-    fn run_native(&self, p: &Program, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+    fn execute_kernel(
+        &self,
+        p: &Program,
+        inputs: &[Tensor],
+        donor: Option<Donation>,
+    ) -> Result<Vec<Tensor>> {
         let mut all = inputs.to_vec();
         all.extend(p.residuals().map(|(_, t)| t.clone()));
         // SAFETY: the executable owns its immutable argument and output
         // metadata and scratch layout. Every dynamic argument has just
         // been checked. Residuals are those of this exact compiled program.
         // The emitter writes every nonempty output before returning.
-        let values = unsafe {
+        // Donation can only be constructed after the single-loop access
+        // proof and exclusive transfer. Its slot is absent from all and
+        // reinserted at the original ABI position by the native runtime.
+        unsafe {
             self.0
                 .kernel
-                .run(&all, &self.0.outputs, self.scratch_bytes())?
-        };
+                .run(&all, &self.0.outputs, self.scratch_bytes(), donor)
+        }
+    }
+
+    fn run_native(&self, p: &Program, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+        let values = self.execute_kernel(p, inputs, None)?;
         autograd::checkpoint::check_capture(inputs.iter())?;
         if !autograd::is_grad_enabled() || !inputs.iter().any(Tensor::requires_grad) {
             return Ok(values);

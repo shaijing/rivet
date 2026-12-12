@@ -1,9 +1,9 @@
 //! Private ABI between Rivet's C emitter and its CPU runtime. Only compiler
 //! output from the same validated program may enter this module. No public
 //! path accepts a source string, library path or entry point from a caller.
-use super::TensorSpec;
+use super::{TensorSpec, compiled::Donation};
 use crate::{
-    DType, Error, Result, Tensor,
+    CpuStorage, DType, Error, Result, Storage, Tensor,
     autograd::no_grad,
     cpu_backend::buffer::{AlignedBufferBuilder, CPU_STORAGE_ALIGNMENT},
 };
@@ -179,13 +179,17 @@ impl Kernel {
     /// All input and output counts, shapes and dtypes must match the compiled
     /// signature exactly. The kernel must stay within the supplied buffers,
     /// read only initialized data, write each output in full, leave the
-    /// inputs untouched, and retain no pointers. Every scratch access must
-    /// satisfy its type's alignment and fit within scratch_bytes.
+    /// non-donated inputs untouched, and retain no pointers. For donation,
+    /// inputs omits one slot. The kernel must allow exact aliasing between
+    /// this slot and its sole output, reading each element only before that
+    /// element is overwritten. Every scratch access must satisfy its type's
+    /// alignment and fit within scratch_bytes.
     pub(super) unsafe fn run(
         &self,
         inputs: &[Tensor],
         outputs: &[TensorSpec],
         scratch_bytes: usize,
+        donor: Option<Donation>,
     ) -> Result<Vec<Tensor>> {
         let mut owners = Vec::new();
         let mut read = Vec::with_capacity(inputs.len());
@@ -212,11 +216,34 @@ impl Kernel {
             read.push(view.base.wrapping_add(view.byte_offset).cast::<c_void>());
         }
 
-        let mut buffers = outputs
-            .iter()
-            .map(Output::allocate)
-            .collect::<Result<Vec<_>>>()?;
-        let write = buffers.iter_mut().map(Output::ptr).collect::<Vec<_>>();
+        let mut owned = donor.map(Donation::into_parts);
+        let mut buffers = Vec::new();
+        let write = if let Some((slot, tensor)) = &mut owned {
+            // Derive BOTH pointers from one exclusive mutable borrow.
+            // No shared Rust reference to this storage crosses the FFI call.
+            let ptr = match &mut tensor.storage {
+                Storage::Cpu(CpuStorage::F32(data)) => {
+                    data.as_mut_slice().as_mut_ptr().cast::<c_void>()
+                }
+                Storage::Cpu(CpuStorage::F64(data)) => {
+                    data.as_mut_slice().as_mut_ptr().cast::<c_void>()
+                }
+                _ => {
+                    return Err(Error::UnsupportedDTypeForOp {
+                        op: "run_donated",
+                        dtype: tensor.dtype,
+                    });
+                }
+            };
+            read.insert(*slot, ptr.cast_const());
+            vec![ptr]
+        } else {
+            buffers = outputs
+                .iter()
+                .map(Output::allocate)
+                .collect::<Result<Vec<_>>>()?;
+            buffers.iter_mut().map(Output::ptr).collect::<Vec<_>>()
+        };
         let mut scratch = AlignedBufferBuilder::<u8>::new(scratch_bytes)?;
         let mut empty = EmptyScratch(0);
         let workspace = if scratch_bytes == 0 {
@@ -226,12 +253,16 @@ impl Kernel {
         };
 
         // SAFETY: the caller uses the validated program's exact input and
-        // output specs and scratch plan. All input pointers are read-only,
-        // held by inputs or owners. Outputs and workspace have distinct
-        // per-call backing allocations. Generated loops stay in bounds,
+        // output specs and scratch plan. Ordinary input pointers are read-only
+        // and held by inputs or owners. The only allowed overlap is a checked
+        // exact donation held in owned. The CPU call completes synchronously,
+        // before conversion back to an immutable tensor. Loops stay in bounds,
         // initialize scratch before reading it and write every result element.
         // No zero-sized buffer is accessed and no pointer escapes the call.
         unsafe { (self.entry)(read.as_ptr(), write.as_ptr(), workspace) };
+        if let Some((_, tensor)) = owned {
+            return Ok(vec![tensor.into_tensor()]);
+        }
         buffers
             .into_iter()
             .zip(outputs)
@@ -284,7 +315,7 @@ mod tests {
             // SAFETY: PROBE reads four F32 and four F64 values, initializes
             // both four-element outputs, ignores the empty result, and uses
             // only byte 64 of a fresh 65-byte workspace.
-            unsafe { kernel.run(&inputs, &outputs, 65) }
+            unsafe { kernel.run(&inputs, &outputs, 65, None) }
         };
         let (first, second) = std::thread::scope(|scope| {
             let job = scope.spawn(evaluate);

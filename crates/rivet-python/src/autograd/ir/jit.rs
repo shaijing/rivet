@@ -9,7 +9,10 @@ use pyo3::{
     prelude::*,
     types::{PyBool, PyBytes, PyFloat, PyInt, PyString, PyTuple},
 };
-use rivet_core::autograd::{CompiledProgram, TensorSpec};
+use rivet_core::{
+    Tensor,
+    autograd::{CompiledProgram, TensorSpec},
+};
 use std::{
     collections::HashMap,
     mem::DropGuard,
@@ -18,6 +21,7 @@ use std::{
 };
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyDonationBuffer>()?;
     m.add_class::<PyCompiledProgram>()?;
     m.add_class::<PyJit>()
 }
@@ -31,6 +35,39 @@ impl PyProgram {
             input: self.input.copy(py, true),
             output: self.output.copy(py, true),
         })
+    }
+}
+
+/// A single-use offer of a Tensor to CompiledProgram.run_donated.
+/// Keep no other references to the original Tensor for zero-copy reuse.
+/// Existing aliases remain valid and force a fresh output allocation.
+#[pyclass(name = "DonationBuffer", module = "rivet.autograd", frozen)]
+struct PyDonationBuffer(Mutex<Option<Tensor>>);
+
+#[pymethods]
+impl PyDonationBuffer {
+    #[new]
+    fn new(tensor: &PyTensor) -> Self {
+        Self(Mutex::new(Some(tensor.inner.clone())))
+    }
+    #[getter]
+    fn consumed(&self) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+    }
+}
+
+enum DonationArgument {
+    Input(Tensor),
+    Donor(Py<PyDonationBuffer>),
+}
+
+fn donation_argument(value: &Bound<'_, PyAny>) -> PyResult<DonationArgument> {
+    if let Ok(donor) = value.cast::<PyDonationBuffer>() {
+        Ok(DonationArgument::Donor(donor.clone().unbind()))
+    } else {
+        Ok(DonationArgument::Input(
+            value.cast::<PyTensor>()?.get().inner.clone(),
+        ))
     }
 }
 
@@ -100,6 +137,47 @@ impl PyCompiledProgram {
         self.evaluate(py, leaves)
     }
 
+    /// Supply one DonationBuffer leaf in the usual input tree. Returns
+    /// (outputs, reused). A valid single offer is consumed before execution,
+    /// including when input signature checks or execution fail.
+    #[pyo3(signature=(*args))]
+    fn run_donated(
+        &self,
+        py: Python<'_>,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<(Py<PyAny>, bool)> {
+        let mut leaves = Vec::with_capacity(self.inner.program().inputs().len());
+        self.input
+            .arguments(args.as_any(), &mut leaves, donation_argument)?;
+        let mut donor = None;
+        let mut inputs = Vec::with_capacity(leaves.len());
+        for leaf in leaves {
+            match leaf {
+                DonationArgument::Input(t) => inputs.push(t),
+                DonationArgument::Donor(buffer) if donor.is_none() => {
+                    donor = Some((inputs.len(), buffer))
+                }
+                DonationArgument::Donor(_) => {
+                    return Err(PyValueError::new_err("expected exactly one DonationBuffer"));
+                }
+            }
+        }
+        let (slot, buffer) =
+            donor.ok_or_else(|| PyValueError::new_err("expected exactly one DonationBuffer"))?;
+        let value = buffer
+            .get()
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .ok_or_else(|| PyRuntimeError::new_err("DonationBuffer already consumed"))?;
+        inputs.insert(slot, value);
+        let (values, reused) = py
+            .detach(move || self.inner.run_donated(inputs, slot))
+            .map_err(failure)?;
+        Ok((self.output.rebuild(py, &mut values.into_iter())?, reused))
+    }
+
     #[getter]
     fn program(&self, py: Python<'_>) -> PyProgram {
         PyProgram {
@@ -140,6 +218,8 @@ enum Key {
     None,
     Bool(bool),
     Integer(String),
+    Primitive(rivet_core::autograd::PrimitiveId),
+    Random(rivet_core::RandomKey),
     Float(u64),
     Text(String),
     Bytes(Vec<u8>),
@@ -151,6 +231,12 @@ enum Key {
 
 impl Key {
     fn metadata(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(id) = value.cast_exact::<super::PyPrimitiveId>() {
+            return Ok(Self::Primitive(id.get().0.clone()));
+        }
+        if let Ok(key) = value.cast_exact::<crate::random::PyRandomKey>() {
+            return Ok(Self::Random(key.get().0));
+        }
         if value.is_none() {
             return Ok(Self::None);
         }

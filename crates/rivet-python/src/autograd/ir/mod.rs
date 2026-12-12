@@ -16,6 +16,7 @@ use pyo3::{
     prelude::*,
     types::PyTuple,
 };
+pub(super) use registry::PyPrimitiveId;
 use rivet_core::{
     Tensor,
     autograd::{Expr, Program, TensorSpec, TransformError, try_make_ir},
