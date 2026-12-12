@@ -1,5 +1,5 @@
 use super::Tensor;
-use crate::cpu_backend::advanced::coordinate;
+use crate::cpu_backend::index::coordinate;
 use crate::cpu_backend::reductions::Number;
 use crate::{DType, Error, Result, Shape, WithDType};
 

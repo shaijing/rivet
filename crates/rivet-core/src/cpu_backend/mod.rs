@@ -1,10 +1,8 @@
-pub(crate) mod advanced;
 mod blas;
 pub(crate) mod buffer;
 pub(crate) mod contractions;
 pub(crate) mod device;
 pub(crate) mod dispatch;
-mod elementwise;
 pub(crate) mod index;
 pub(crate) mod linalg;
 pub(crate) mod masks;
@@ -13,8 +11,6 @@ pub(crate) mod matmul;
 pub(crate) mod numerics;
 pub(crate) mod ordering;
 pub(crate) mod padding;
-#[cfg(target_arch = "x86_64")]
-mod reduce_simd;
 pub(crate) mod reductions;
 pub(crate) mod spatial;
 pub(crate) mod spectral;

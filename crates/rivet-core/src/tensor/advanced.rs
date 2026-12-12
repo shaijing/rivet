@@ -1,5 +1,5 @@
 use super::{Tensor, TensorIndex, axis::resolve};
-use crate::cpu_backend::advanced::{coordinate, select, update};
+use crate::cpu_backend::index::{coordinate, select, update};
 use crate::{DType, Error, Layout, Result, Shape, Storage, WithDType};
 use std::ops::Range;
 

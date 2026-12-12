@@ -1,7 +1,7 @@
 //! Dense counts have an explicit bin limit. Sparse category counts scale
 //! with the number of distinct labels rather than the largest label.
 use super::Tensor;
-use crate::cpu_backend::{advanced::coordinate, reductions::Number};
+use crate::cpu_backend::{index::coordinate, reductions::Number};
 use crate::{DType, Error, Result, WithDType};
 use std::{cmp::Ordering, collections::BTreeMap};
 
