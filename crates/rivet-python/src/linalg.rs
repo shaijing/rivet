@@ -224,16 +224,19 @@ linear_op!(
 
 linear_op!(
     /// Add alpha*outer(x, x) to beta*add using one triangle of add.
+    /// Only the selected addend triangle receives gradients. Off-diagonal entries collect both sides.
     symmetric_rank1_update(add, x; alpha: f64 = 1.0, beta: f64 = 1.0, upper: bool = false)
     => add.symmetric_rank1_update(&x, alpha, beta, upper));
 
 linear_op!(
     /// Add alpha*(outer(x, y) + outer(y, x)) to the symmetric beta*add.
+    /// Only the selected addend triangle receives gradients. Off-diagonal entries collect both sides.
     symmetric_rank2_update(add, x, y; alpha: f64 = 1.0, beta: f64 = 1.0, upper: bool = false)
     => add.symmetric_rank2_update(&x, &y, alpha, beta, upper));
 
 linear_op!(
     /// Add alpha*(a @ b.T + b @ a.T) to the symmetric beta*add, optionally transposing both inputs.
+    /// Only the selected addend triangle receives gradients. Off-diagonal entries collect both sides.
     symmetric_rank2k_update(add, a, b; transpose: bool = false, alpha: f64 = 1.0, beta: f64 = 1.0, upper: bool = false)
     => add.symmetric_rank2k_update(&a, &b, transpose, alpha, beta, upper));
 
@@ -248,7 +251,7 @@ linear_op!(
     => matrix.triangular_mv(&rhs, upper, unit_diagonal));
 
 linear_op!(
-    /// Return a scaled, optionally transposed copy of a matrix.
+    /// Return a scaled, optionally transposed copy. Zero scale ignores even nonfinite entries.
     matrix_copy(matrix; transpose: bool = false, alpha: f64 = 1.0)
     => matrix.matrix_copy(transpose, alpha));
 

@@ -13,6 +13,7 @@ impl<R: Clone> Action<R> {
         match self {
             Self::Scale(_) | Self::Neg => emit(self.clone()),
             Self::Reshape(_) => emit(Self::Reshape(input.clone())),
+            Self::Cast(from, to) => emit(Self::Cast(*to, *from)),
             Self::Index(action) => emit(Self::Index(action.transpose())),
             Self::Permute(axes) => {
                 let mut inverse = vec![0; axes.len()];

@@ -81,8 +81,7 @@ impl Tensor {
         })
     }
 
-    // Only the internal accumulation cast participates in reverse mode.
-    // Explicit public to_dtype calls retain their existing guard.
+    // Covariance and normalization share the accumulation precision policy.
     pub(crate) fn covariance_cast(&self, dtype: DType) -> Result<Self> {
         super::normalization::cast(self, dtype)
     }

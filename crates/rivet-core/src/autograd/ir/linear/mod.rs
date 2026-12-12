@@ -62,6 +62,7 @@ fn invalid(op: &'static str, idx: usize, reason: impl std::fmt::Display) -> Erro
 #[derive(Clone, Debug)]
 pub(in crate::autograd) enum Action<R> {
     Scale(R),
+    Cast(DType, DType),
     Neg,
     Broadcast(Shape),
     Sum(Vec<usize>, bool),
@@ -74,6 +75,7 @@ impl<R> Action<R> {
     pub(in crate::autograd) fn primitive(&self) -> Primitive {
         match self {
             Self::Scale(_) => Primitive::Mul,
+            Self::Cast(_, to) => Primitive::Cast(*to),
             Self::Neg => Primitive::Neg,
             Self::Broadcast(s) => Primitive::Broadcast(s.clone()),
             Self::Sum(a, k) => Primitive::Sum(a.clone(), *k),
@@ -85,6 +87,7 @@ impl<R> Action<R> {
     pub(in crate::autograd) fn map<S>(&self, mut f: impl FnMut(&R) -> S) -> Action<S> {
         match self {
             Self::Scale(r) => Action::Scale(f(r)),
+            Self::Cast(from, to) => Action::Cast(*from, *to),
             Self::Neg => Action::Neg,
             Self::Broadcast(s) => Action::Broadcast(s.clone()),
             Self::Sum(a, k) => Action::Sum(a.clone(), *k),
@@ -185,6 +188,15 @@ impl Draft {
             }
             LinearOp::Apply(action, x) => {
                 let s = get(*x)?;
+                if let Action::Cast(from, _) = action
+                    && *from != s.dtype
+                {
+                    return Err(invalid(
+                        "cast",
+                        limit,
+                        "cast source type differs from tangent",
+                    ));
+                }
                 if let Action::Scale(r) = action {
                     let coef = self
                         .residuals

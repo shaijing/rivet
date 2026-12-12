@@ -17,11 +17,39 @@ impl Tensor {
         let track =
             self.requires_grad() && is_grad_enabled() && !matches!(outputs, Outputs::Indices);
         #[cfg(feature = "autograd")]
-        let outputs = if track { Outputs::Both } else { outputs };
+        let masked = matches!(
+            op,
+            Order::NanExtreme { .. } | Order::NanSum | Order::NanMean
+        );
+        #[cfg(feature = "autograd")]
+        let outputs = if track && !masked {
+            Outputs::Both
+        } else {
+            outputs
+        };
         let (primary, indices) = match self.storage() {
             Storage::Cpu(data) => data.order(self.layout(), dim, op, outputs, count)?,
         };
         let primary = Self::from_exact_owned_storage(Storage::Cpu(primary), shape)?;
+        #[cfg(feature = "autograd")]
+        if track && masked {
+            // Keep the native primal (including NaN for an empty mean).
+            // The derivative is a fixed masked reduction. Exact equality
+            // selects both signs of zero and matching infinities, never NaN.
+            let selected = if matches!(op, Order::NanExtreme { .. }) {
+                let kept = if primary.rank() == self.rank() {
+                    primary.clone()
+                } else {
+                    primary.unsqueeze(dim)?
+                };
+                self.is_close(&kept, 0., 0., false)?
+            } else {
+                self.classify(|v| !v.is_nan())?
+            };
+            let average = !matches!(op, Order::NanSum);
+            let value = primary.record_masked(self, &selected, &[dim], average)?;
+            return Ok((value, None));
+        }
         #[cfg(feature = "autograd")]
         if track && let Order::Quantile(q) = op {
             let mut dims = primary.dims().to_vec();
@@ -282,8 +310,8 @@ impl Tensor {
     }
 
     /// Minimum ignoring NaNs. An all-NaN lane returns NaN. Empty lanes are invalid.
+    /// Ties split the derivative equally. All-NaN lanes have zero derivative.
     pub fn nan_min(&self, dim: usize, keepdim: bool) -> Result<Self> {
-        check_untracked!("nan_min", self);
         self.order_reduce(
             dim,
             keepdim,
@@ -294,8 +322,8 @@ impl Tensor {
     }
 
     /// Maximum ignoring NaNs. An all-NaN lane returns NaN. Empty lanes are invalid.
+    /// Ties split the derivative equally. All-NaN lanes have zero derivative.
     pub fn nan_max(&self, dim: usize, keepdim: bool) -> Result<Self> {
-        check_untracked!("nan_max", self);
         self.order_reduce(
             dim,
             keepdim,
@@ -306,8 +334,8 @@ impl Tensor {
     }
 
     /// Sum ignoring NaNs. Empty and all-NaN lanes contribute zero.
+    /// NaN input positions have zero derivative.
     pub fn nan_sum(&self, dim: usize, keepdim: bool) -> Result<Self> {
-        check_untracked!("nan_sum", self);
         if self.dtype().is_int() {
             return if keepdim {
                 self.sum_keepdim(dim)
@@ -320,9 +348,9 @@ impl Tensor {
     }
 
     /// Mean ignoring NaNs. No valid samples yields NaN for floating input.
+    /// Empty and all-NaN lanes have zero derivative.
     /// Integer inputs retain the normal mean semantics.
     pub fn nan_mean(&self, dim: usize, keepdim: bool) -> Result<Self> {
-        check_untracked!("nan_mean", self);
         if self.dtype().is_int() {
             return if keepdim {
                 self.mean_keepdim(dim)

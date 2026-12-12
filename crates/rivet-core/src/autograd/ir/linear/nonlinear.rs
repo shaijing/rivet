@@ -24,11 +24,30 @@ pub(in crate::autograd) fn unary_op(rule: &UnaryRule) -> Option<Primitive> {
     })
 }
 
+pub(in crate::autograd) fn polar(angle: bool) -> Primitive {
+    if angle {
+        Primitive::Atan2
+    } else {
+        Primitive::Hypot
+    }
+}
+
 pub(in crate::autograd) fn supports(op: &Primitive) -> bool {
     use Primitive::*;
     matches!(
         op,
-        Sin | Cos | Exp | Log | Tanh | Sigmoid | Sqrt | Powf(_) | Div | Pow | Mean(..)
+        Sin | Cos
+            | Exp
+            | Log
+            | Tanh
+            | Sigmoid
+            | Sqrt
+            | Powf(_)
+            | Div
+            | Pow
+            | Atan2
+            | Hypot
+            | Mean(..)
     )
 }
 
@@ -49,6 +68,36 @@ pub(in crate::autograd) fn coefficient<V>(
     }
     let scalar = |n| Scalar(n, input.dtype);
     match op {
+        Atan2 | Hypot => {
+            // Let a = y/s and b = x/s. Any fixed positive scale cancels
+            // analytically, including in higher derivatives. Halving first
+            // avoids overflow even at MAX, and the normal floor keeps the
+            // smallest subnormal input visible after rescaling.
+            let y = read(Input(0))?;
+            let x = read(Input(1))?;
+            let half = bind(scalar(0.5), &[])?;
+            let hy = bind(Mul, &[&y, &half])?;
+            let hx = bind(Mul, &[&x, &half])?;
+            let radius = bind(Hypot, &[&hy, &hx])?;
+            let floor = match input.dtype {
+                crate::DType::F32 => f32::MIN_POSITIVE as f64,
+                _ => f64::MIN_POSITIVE,
+            };
+            let tiny = bind(scalar(floor), &[])?;
+            let safe = bind(Hypot, &[&radius, &tiny])?;
+            let scale = bind(StopGradient, &[&safe])?;
+            let a = bind(Div, &[&y, &scale])?;
+            let b = bind(Div, &[&x, &scale])?;
+            let r = bind(Hypot, &[&a, &b])?;
+            // Both partials are undefined at (0, 0). Preserve IEEE NaN.
+            if matches!(op, Hypot) {
+                return bind(Div, &[if position == 0 { &a } else { &b }, &r]);
+            }
+            let numerator = if position == 0 { b } else { bind(Neg, &[&a])? };
+            let unit = bind(Div, &[&numerator, &r])?;
+            let partial = bind(Div, &[&unit, &r])?;
+            bind(Div, &[&partial, &scale])
+        }
         Sin => bind(Cos, &[&read(Input(0))?]),
         Cos => {
             let sin = bind(Sin, &[&read(Input(0))?])?;

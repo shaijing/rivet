@@ -23,7 +23,7 @@ impl Tensor {
         ))
     }
 
-    fn classify(&self, predicate: impl Fn(f64) -> bool) -> Result<Self> {
+    pub(super) fn classify(&self, predicate: impl Fn(f64) -> bool) -> Result<Self> {
         let (data, layout) = self.mask_input();
         let mask = masks::classify(data, layout, predicate)?;
         Self::from_exact_owned_storage(Storage::Cpu(mask), self.shape().clone())
@@ -49,14 +49,23 @@ impl Tensor {
 
     /// Replace nonfinite values. Missing infinity replacements default to
     /// the largest positive and negative finite values of the input dtype.
+    /// Only finite inputs pass directions and cotangents through unchanged.
     pub fn nan_to_num(&self, nan: f64, posinf: Option<f64>, neginf: Option<f64>) -> Result<Self> {
-        check_untracked!("nan_to_num", self);
         if self.dtype().is_int() {
             return Ok(self.clone());
         }
         let (data, layout) = self.mask_input();
         let values = masks::nan_to_num(data, layout, nan, posinf, neginf)?;
-        Self::from_exact_owned_storage(Storage::Cpu(values), self.shape().clone())
+        let output = Self::from_exact_owned_storage(Storage::Cpu(values), self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || {
+            use crate::autograd::{ActivationRule, VjpRule};
+            // Selection discards NaN/Inf seeds at replaced positions, unlike
+            // multiplication by a zero coefficient.
+            let mask = self.is_finite()?.save_value("nan_to_num")?;
+            Ok(VjpRule::Activation(ActivationRule::Where(mask)))
+        })?;
+        Ok(output)
     }
 
     /// Invert a U8 mask, treating every nonzero byte as true.

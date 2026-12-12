@@ -96,6 +96,10 @@ fn describe(rule: &VjpRule) -> (&'static str, usize) {
         Arithmetic(r) => match r {
             ArithmeticRule::Neg => ("neg", 0),
             ArithmeticRule::Sub => ("sub", 0),
+            ArithmeticRule::Polar { angle, lhs, rhs } => (
+                if *angle { "atan2" } else { "hypot" },
+                saved_bytes([Some(lhs), Some(rhs)]),
+            ),
             ArithmeticRule::Div {
                 numerator,
                 denominator,
@@ -168,6 +172,11 @@ fn describe(rule: &VjpRule) -> (&'static str, usize) {
             ),
         },
         Affine(r) => match r {
+            AffineRule::MatrixCopy { .. } => ("matrix_copy", 0),
+            AffineRule::RankPair { factors, .. } => (
+                "symmetric_rank_update",
+                saved_bytes([factors[0].as_deref(), factors[1].as_deref()]),
+            ),
             AffineRule::Product { lhs, rhs, .. } => (
                 "affine_product",
                 saved_bytes([lhs.as_deref(), rhs.as_deref()]),

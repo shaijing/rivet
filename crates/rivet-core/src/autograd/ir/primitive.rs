@@ -21,6 +21,10 @@ pub enum Primitive {
     Mul,
     Div,
     Pow,
+    /// Quadrant-aware atan2(y, x). Both partials are NaN at the origin.
+    Atan2,
+    /// Euclidean radius. Both partials are NaN at the origin.
+    Hypot,
     Matmul,
     /// Fixed gather/index_select or its zero-base additive transpose.
     Index(IndexAction),
@@ -42,6 +46,8 @@ pub enum Primitive {
     Reshape(Shape),
     Permute(Vec<usize>),
     Broadcast(Shape),
+    /// Cast between differentiable floating-point formats.
+    Cast(DType),
     StopGradient,
 }
 
@@ -57,6 +63,8 @@ impl Primitive {
             Self::Mul => "mul",
             Self::Div => "div",
             Self::Pow => "pow",
+            Self::Atan2 => "atan2",
+            Self::Hypot => "hypot",
             Self::Matmul => "matmul",
             Self::Index(action) | Self::IndexedAdd(action) => action.name(),
             Self::Neg => "neg",
@@ -73,6 +81,7 @@ impl Primitive {
             Self::Reshape(_) => "reshape",
             Self::Permute(_) => "permute",
             Self::Broadcast(_) => "broadcast",
+            Self::Cast(_) => "cast",
             Self::StopGradient => "stop_gradient",
         }
     }
@@ -86,6 +95,8 @@ impl Primitive {
             | Self::Mul
             | Self::Div
             | Self::Pow
+            | Self::Atan2
+            | Self::Hypot
             | Self::Matmul
             | Self::IndexedAdd(_) => 2,
             _ => 1,
@@ -147,6 +158,10 @@ impl Primitive {
         }
         let shape = match self {
             Self::Branch(b) => return b.infer(inputs),
+            Self::Cast(dtype) => {
+                self.check_type(*dtype, &inputs[0].device)?;
+                return TensorSpec::new(&inputs[0].shape, *dtype, inputs[0].device.clone());
+            }
             Self::Constant(t) => {
                 self.check_constant(t)?;
                 return Ok(TensorSpec::of(t));
@@ -161,7 +176,13 @@ impl Primitive {
                 self.check_type(*dtype, &Device::Cpu)?;
                 return TensorSpec::new((), *dtype, Device::Cpu);
             }
-            Self::Add | Self::Sub | Self::Mul | Self::Div | Self::Pow => inputs[0]
+            Self::Add
+            | Self::Sub
+            | Self::Mul
+            | Self::Div
+            | Self::Pow
+            | Self::Atan2
+            | Self::Hypot => inputs[0]
                 .shape
                 .broadcast_shape_binary_op(&inputs[1].shape)?,
             Self::Index(action) => return action.infer(inputs[0]),
@@ -235,6 +256,8 @@ impl Primitive {
             Self::Mul => inputs[0].broadcast_mul(inputs[1]),
             Self::Div => inputs[0].broadcast_div(inputs[1]),
             Self::Pow => inputs[0].broadcast_pow(inputs[1]),
+            Self::Atan2 => inputs[0].atan2(inputs[1]),
+            Self::Hypot => inputs[0].hypot(inputs[1]),
             Self::Index(action) => action.execute(inputs[0]),
             Self::IndexedAdd(action) => action.execute_add(inputs[0], inputs[1]),
             Self::Matmul => inputs[0].broadcast_matmul(inputs[1]),
@@ -280,6 +303,10 @@ impl Primitive {
             Self::Broadcast(shape) => {
                 check_extent(shape, inputs[0].dtype())?;
                 inputs[0].broadcast_as(shape)
+            }
+            Self::Cast(dtype) => {
+                self.check_type(*dtype, inputs[0].device())?;
+                inputs[0].to_dtype(*dtype)
             }
             Self::StopGradient => Ok(inputs[0].detach()),
         }

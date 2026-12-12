@@ -1,0 +1,32 @@
+name: CPU autograd matrix
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  operator-matrix:
+    runs-on: ubuntu-24.04
+    env:
+      JAX_PLATFORMS: cpu
+      RAYON_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake mold pkg-config protobuf-compiler
+          python -m venv .venv
+          .venv/bin/python -m pip install 'maturin>=1.12,<2' 'jax[cpu]==0.11.2' pytest
+      - name: Check device declarations and staged execution
+        run: |
+          cargo test --locked -j 2 -p rivet-core --features autograd --test autograd_operator_catalog --test autograd_inventory
+          source .venv/bin/activate
+          maturin develop --locked -j 2
+          python -m pytest -q tests/test_autograd_operator_catalog.py
+          python bench/check_autograd_matrix.py --check

@@ -87,6 +87,10 @@ impl Device {
                             | BatchTriangularSolveVector
                             | Gram
                             | GramUpdate
+                            | MatrixCopy
+                            | SymmetricRank1Update
+                            | SymmetricRank2Update
+                            | SymmetricRank2kUpdate
                             | SymmetricMatmul
                             | SymmetricMatmulWithSide
                             | SymmetricMv
@@ -118,6 +122,11 @@ impl Device {
                             | GatherNd
                             | ScatterNd
                             | MaskSelect
+                            | NanToNum
+                            | NanMin
+                            | NanMax
+                            | NanSum
+                            | NanMean
                             | MaskedSum
                             | MaskedMean
                             | Pad
@@ -174,6 +183,8 @@ impl Device {
                             | Asin
                             | Acos
                             | Atan
+                            | Atan2
+                            | Hypot
                             | Sinh
                             | Cosh
                             | Tanh
@@ -194,6 +205,8 @@ impl Device {
                             | Flip
                             | Cat
                             | Stack
+                            | Meshgrid
+                            | CartesianGrid
                             | Diag
                             | Tril
                             | Triu
@@ -297,6 +310,7 @@ impl Device {
                             | Matmul
                             | Mv
                             | Dot
+                            | Cast
                             | Copy
                             | CopyManyTo
                             | MoveDim

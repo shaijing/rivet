@@ -5,7 +5,7 @@ from typing import Any, Literal, SupportsIndex, overload
 
 import numpy as np
 
-from .autograd import Gradients, Graph, HookHandle
+from .autograd import Expr, Gradients, Graph, HookHandle
 
 type _Index = SupportsIndex | slice | EllipsisType | None
 type _IndexList = list[int] | list[bool] | list[_IndexList]
@@ -102,6 +102,10 @@ type _BackendOp = Literal[
     "batch_triangular_solve_vector",
     "gram",
     "gram_update",
+    "matrix_copy",
+    "symmetric_rank1_update",
+    "symmetric_rank2_update",
+    "symmetric_rank2k_update",
     "symmetric_matmul",
     "symmetric_matmul_with_side",
     "symmetric_mv",
@@ -672,13 +676,35 @@ class Tensor:
         dtype: str = "float32",
     ) -> Tensor: ...
     @staticmethod
+    @overload
     def meshgrid(
         tensors: Sequence[Tensor], *, indexing: _GridIndexing = "ij"
     ) -> list[Tensor]: ...
     @staticmethod
+    @overload
+    def meshgrid(
+        tensors: Sequence[Expr], *, indexing: _GridIndexing = "ij"
+    ) -> list[Expr]: ...
+    @staticmethod
+    @overload
+    def meshgrid(
+        tensors: Sequence[Expr | Tensor], *, indexing: _GridIndexing = "ij"
+    ) -> list[Expr] | list[Tensor]: ...
+    @staticmethod
+    @overload
     def cartesian_grid(
         tensors: Sequence[Tensor], *, indexing: _GridIndexing = "ij"
     ) -> Tensor: ...
+    @staticmethod
+    @overload
+    def cartesian_grid(
+        tensors: Sequence[Expr], *, indexing: _GridIndexing = "ij"
+    ) -> Expr: ...
+    @staticmethod
+    @overload
+    def cartesian_grid(
+        tensors: Sequence[Expr | Tensor], *, indexing: _GridIndexing = "ij"
+    ) -> Expr | Tensor: ...
     @staticmethod
     def rand(
         shape: _Shape,

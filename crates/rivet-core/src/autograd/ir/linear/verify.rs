@@ -105,6 +105,7 @@ impl Program {
                 (Mul | Matmul, _) => return Err(reject("product of two directions")),
                 (op, [Direction(x)]) => {
                     let action = match op {
+                        Cast(dtype) => Action::Cast(self.spec(step.args[0]).dtype, *dtype),
                         Neg => Action::Neg,
                         Index(index) => Action::Index(index.clone()),
                         Broadcast(s) => Action::Broadcast(s.clone()),

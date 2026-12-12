@@ -23,13 +23,17 @@ macro_rules! pair {
     ($($name:ident, $scalar:ident => $op:ident),* $(,)?) => {$(
         #[doc = concat!("Elementwise `", stringify!($name), "` with a broadcastable tensor of the same dtype.")]
         pub fn $name(&self, other: &Self) -> Result<Self> {
-            check_untracked!(stringify!($name), self, other);
+            if !matches!(Pair::$op, Pair::Atan2 | Pair::Hypot) {
+                check_untracked!(stringify!($name), self, other);
+            }
             self.numeric_pair(other, Pair::$op, stringify!($name))
         }
 
         #[doc = concat!("Apply [`Self::", stringify!($name), "`] with a scalar in the input dtype.")]
         pub fn $scalar<T: WithDType>(&self, value: T) -> Result<Self> {
-            check_untracked!(stringify!($scalar), self);
+            if !matches!(Pair::$op, Pair::Atan2 | Pair::Hypot) {
+                check_untracked!(stringify!($scalar), self);
+            }
             self.$name(&Self::full(value, (), self.device())?)
         }
     )*};
@@ -69,6 +73,18 @@ impl Tensor {
             }
         };
         let output = Self::from_exact_owned_storage(storage, shape)?;
+        #[cfg(feature = "autograd")]
+        if matches!(op, Pair::Atan2 | Pair::Hypot) {
+            return output.record([&lhs, &rhs], || {
+                Ok(VjpRule::Arithmetic(
+                    crate::autograd::ArithmeticRule::Polar {
+                        angle: matches!(op, Pair::Atan2),
+                        lhs: lhs.save_value(name)?,
+                        rhs: rhs.save_value(name)?,
+                    },
+                ))
+            });
+        }
         #[cfg(feature = "autograd")]
         if matches!(op, Pair::Powi) {
             use crate::autograd::ArithmeticRule;

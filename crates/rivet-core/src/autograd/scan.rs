@@ -44,8 +44,9 @@ mod private {
             shape: &Shape,
             left: &Tensor,
             right: &Tensor,
+            axis: usize,
         ) -> Result<Self>;
-        fn direct_stack(_values: &[Self]) -> Option<Result<Self>> {
+        fn direct_stack(_values: &[Self], _axis: usize) -> Option<Result<Self>> {
             None
         }
     }
@@ -73,15 +74,19 @@ mod private {
             shape: &Shape,
             left: &Tensor,
             right: &Tensor,
+            axis: usize,
         ) -> Result<Self> {
-            let zero = Tensor::zeros((), self.dtype(), self.device())?.broadcast_as(shape)?;
-            zero.index_add(left, self, 0)?.index_add(right, other, 0)
+            let zero = Primitive::Scalar(-0., self.dtype())
+                .execute(&[])?
+                .broadcast_as(shape)?;
+            zero.index_add(left, self, axis)?
+                .index_add(right, other, axis)
         }
-        fn direct_stack(values: &[Self]) -> Option<Result<Self>> {
+        fn direct_stack(values: &[Self], axis: usize) -> Option<Result<Self>> {
             values
                 .iter()
                 .all(|v| !v.requires_grad())
-                .then(|| Tensor::stack(&values.iter().collect::<Vec<_>>(), 0))
+                .then(|| Tensor::stack(&values.iter().collect::<Vec<_>>(), axis))
         }
     }
 
@@ -109,10 +114,12 @@ mod private {
             shape: &Shape,
             left: &Tensor,
             right: &Tensor,
+            axis: usize,
         ) -> Result<Self> {
-            let placement = IndexAction::new(shape, left, 0, true)?.transpose();
-            self.bind(Primitive::Index(placement), &[self])?
-                .index_add(right, other, 0)
+            let left = IndexAction::placement(shape, left, axis)?;
+            let right = IndexAction::placement(shape, right, axis)?;
+            let base = self.bind(Primitive::Index(left), &[self])?;
+            self.bind(Primitive::IndexedAdd(right), &[&base, other])
         }
     }
 }
@@ -124,11 +131,16 @@ impl ScanValue for Expr {}
 
 // Grow disjoint contiguous runs in pairs. Successive full-length scatter
 // updates would retain quadratic intermediate storage in a differentiated scan.
-fn stack<T: ScanValue>(mut values: Vec<T>, lane: &Shape) -> Result<T> {
-    if let Some(stacked) = T::direct_stack(&values) {
+pub(super) fn stack<T: ScanValue>(mut values: Vec<T>, lane: &Shape, axis: usize) -> Result<T> {
+    if let Some(stacked) = T::direct_stack(&values, axis) {
         return stacked;
     }
-    let one = leading(1, lane);
+    let stacked = |count| {
+        let mut dims = lane.dims().to_vec();
+        dims.insert(axis, count);
+        Shape::from(dims)
+    };
+    let one = stacked(1);
     for value in &mut values {
         *value = value.singleton(&one)?;
     }
@@ -140,13 +152,14 @@ fn stack<T: ScanValue>(mut values: Vec<T>, lane: &Shape) -> Result<T> {
                 merged.push(left);
                 break;
             };
-            let split = left.signature().shape.dims()[0];
-            let count = split + right.signature().shape.dims()[0];
+            let split = left.signature().shape.dims()[axis];
+            let count = split + right.signature().shape.dims()[axis];
             merged.push(left.append(
                 &right,
-                &leading(count, lane),
+                &stacked(count),
                 &indices(0, split)?,
                 &indices(split, count)?,
+                axis,
             )?);
         }
         values = merged;
@@ -244,6 +257,6 @@ pub fn scan_with<T: ScanValue>(
     if options.reverse {
         outputs.reverse();
     }
-    let result = stack(outputs, &spec.expect("nonempty scan").shape)?;
+    let result = stack(outputs, &spec.expect("nonempty scan").shape, 0)?;
     Ok((carry, result))
 }

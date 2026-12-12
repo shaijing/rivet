@@ -12,6 +12,11 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub(crate) enum ArithmeticRule {
     Neg,
+    Polar {
+        angle: bool,
+        lhs: Arc<SavedTensor>,
+        rhs: Arc<SavedTensor>,
+    },
     Power {
         base: Arc<SavedTensor>,
         exponent: Arc<SavedTensor>,
@@ -34,6 +39,24 @@ impl ArithmeticRule {
         match self {
             Self::Sub if position == 0 => Ok(grad.clone()),
             Self::Sub | Self::Neg => grad.neg(),
+            Self::Polar { angle, lhs, rhs } => {
+                use crate::autograd::{
+                    TensorSpec,
+                    ir::linear::nonlinear::{self, Source},
+                };
+                let factor = nonlinear::coefficient(
+                    &nonlinear::polar(*angle),
+                    position,
+                    &TensorSpec::of(grad),
+                    |src| match src {
+                        Source::Input(0) => ctx.input(lhs, 0),
+                        Source::Input(1) => ctx.input(rhs, 1),
+                        _ => unreachable!("polar derivatives read the two inputs"),
+                    },
+                    |op, args| op.execute(args),
+                )?;
+                grad.mul(&factor)
+            }
             Self::Power { base, exponent } => weighted(
                 if position == 0 {
                     Partial::Base

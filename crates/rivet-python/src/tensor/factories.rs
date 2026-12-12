@@ -1,5 +1,7 @@
 use super::*;
-use rivet_core::GridIndexing;
+use crate::autograd::ir::PyExpr;
+use pyo3::IntoPyObjectExt;
+use rivet_core::{GridIndexing, autograd::Expr};
 
 fn indexing(name: &str) -> PyResult<GridIndexing> {
     match name {
@@ -68,24 +70,92 @@ impl PyTensor {
 
     #[staticmethod]
     #[pyo3(signature=(tensors, *, indexing="ij"))]
-    fn meshgrid(tensors: Vec<PyRef<'_, Self>>, indexing: &str) -> PyResult<Vec<Self>> {
-        let inputs = tensors.iter().map(|x| &x.inner).collect::<Vec<_>>();
+    fn meshgrid(
+        py: Python<'_>,
+        tensors: Vec<Bound<'_, PyAny>>,
+        indexing: &str,
+    ) -> PyResult<Py<PyAny>> {
+        if tensors.iter().any(|t| t.is_instance_of::<PyExpr>()) {
+            return PyExpr::meshgrid(tensors, indexing)?.into_py_any(py);
+        }
+        let inputs = tensors
+            .iter()
+            .map(|t| Ok(&t.cast::<Self>()?.get().inner))
+            .collect::<PyResult<Vec<_>>>()?;
         Tensor::meshgrid(&inputs, self::indexing(indexing)?)
-            .map(|v| v.into_iter().map(Self::from).collect())
-            .map_err(input_error)
+            .map_err(input_error)?
+            .into_iter()
+            .map(Self::from)
+            .collect::<Vec<_>>()
+            .into_py_any(py)
     }
 
     #[staticmethod]
     #[pyo3(signature=(tensors, *, indexing="ij"))]
     fn cartesian_grid(
         py: Python<'_>,
-        tensors: Vec<PyRef<'_, Self>>,
+        tensors: Vec<Bound<'_, PyAny>>,
         indexing: &str,
-    ) -> PyResult<Self> {
-        let inputs = tensors.iter().map(|x| &x.inner).collect::<Vec<_>>();
+    ) -> PyResult<Py<PyAny>> {
+        if tensors.iter().any(|t| t.is_instance_of::<PyExpr>()) {
+            return PyExpr::cartesian_grid(tensors, indexing)?.into_py_any(py);
+        }
+        let inputs = tensors
+            .iter()
+            .map(|t| Ok(&t.cast::<Self>()?.get().inner))
+            .collect::<PyResult<Vec<_>>>()?;
         let mode = self::indexing(indexing)?;
         py.detach(|| Tensor::cartesian_grid(&inputs, mode))
             .map(Self::from)
-            .map_err(input_error)
+            .map_err(input_error)?
+            .into_py_any(py)
+    }
+}
+
+fn coordinates(tensors: &[Bound<'_, PyAny>]) -> PyResult<Vec<Expr>> {
+    let anchor = tensors
+        .iter()
+        .find_map(|v| v.cast::<PyExpr>().ok())
+        .ok_or_else(|| PyValueError::new_err("expected at least one Expr coordinate"))?;
+    tensors
+        .iter()
+        .map(|v| {
+            if let Ok(value) = v.cast::<PyExpr>() {
+                Ok(value.get().inner.clone())
+            } else {
+                anchor
+                    .get()
+                    .inner
+                    .constant(&v.cast::<PyTensor>()?.get().inner)
+                    .map_err(input_error)
+            }
+        })
+        .collect()
+}
+
+#[pymethods]
+impl PyExpr {
+    #[staticmethod]
+    #[pyo3(signature=(tensors, *, indexing="ij"))]
+    fn meshgrid(tensors: Vec<Bound<'_, PyAny>>, indexing: &str) -> PyResult<Vec<Self>> {
+        let values = coordinates(&tensors)?;
+        Expr::meshgrid(
+            &values.iter().collect::<Vec<_>>(),
+            self::indexing(indexing)?,
+        )
+        .map(|views| views.into_iter().map(|inner| Self { inner }).collect())
+        .map_err(input_error)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(tensors, *, indexing="ij"))]
+    fn cartesian_grid(tensors: Vec<Bound<'_, PyAny>>, indexing: &str) -> PyResult<Self> {
+        let values = coordinates(&tensors)?;
+        Expr::cartesian_grid(
+            &values.iter().collect::<Vec<_>>(),
+            self::indexing(indexing)?,
+        )
+        .map(|inner| Self { inner })
+        .map_err(input_error)
     }
 }

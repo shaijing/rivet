@@ -68,7 +68,7 @@ fn local(
     if let Some(fragment) = Fragment::stage(
         &step.op,
         &step.args,
-        &x.spec().shape,
+        x.spec(),
         [position == 0, position == 1],
     )? {
         return fragment

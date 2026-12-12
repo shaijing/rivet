@@ -195,6 +195,38 @@ impl PrimitiveRegistry {
         Self::default()
     }
 
+    /// Device-level declarations. A name in this catalogue need not have
+    /// a staged rule. Use query for a concrete primitive and signature.
+    pub fn backend_capabilities(
+        &self,
+        device: &crate::Device,
+        dtype: crate::DType,
+        order: usize,
+    ) -> Result<Vec<(&'static str, bool, bool)>> {
+        if order == 0 {
+            return Err(invalid("expected a positive derivative order"));
+        }
+        Ok(crate::BackendOp::ALL
+            .iter()
+            .map(|&op| {
+                (
+                    op.name(),
+                    device.supports(op, dtype),
+                    device.supports_backward_order(op, dtype, order),
+                )
+            })
+            .collect())
+    }
+    /// Current extension handles in name order. Replaced versions are not listed.
+    pub fn extensions(&self) -> Vec<PrimitiveId> {
+        let mut ids = self
+            .entries
+            .values()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        ids.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        ids
+    }
     /// Install a checked decomposition. A higher rule version supersedes the
     /// old handle atomically. A failed registration leaves that handle valid.
     pub fn register(

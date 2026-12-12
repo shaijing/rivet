@@ -13,6 +13,7 @@ mod batch;
 mod branch;
 pub use branch::{Branch, branch_index, cond, switch};
 mod convolution;
+mod grid;
 mod optimize;
 mod primitive;
 mod random;
@@ -169,9 +170,18 @@ impl Expr {
         self.bind(Primitive::Scalar(value, self.spec.dtype), &[])
     }
     unary!(neg=>Neg,sin=>Sin,cos=>Cos,exp=>Exp,log=>Log,sqrt=>Sqrt,tanh=>Tanh,sigmoid=>Sigmoid,stop_gradient=>StopGradient);
-    binary!(add=>Add,sub=>Sub,mul=>Mul,div=>Div,pow=>Pow,matmul=>Matmul);
+    binary!(add=>Add,sub=>Sub,mul=>Mul,div=>Div,pow=>Pow,atan2=>Atan2,hypot=>Hypot,matmul=>Matmul);
+    pub fn atan2_scalar(&self, value: f64) -> Result<Self> {
+        self.atan2(&self.scalar(value)?)
+    }
+    pub fn hypot_scalar(&self, value: f64) -> Result<Self> {
+        self.hypot(&self.scalar(value)?)
+    }
     pub fn square(&self) -> Result<Self> {
         self.mul(self)
+    }
+    pub fn to_dtype(&self, dtype: DType) -> Result<Self> {
+        self.bind(Primitive::Cast(dtype), &[self])
     }
     pub fn powf(&self, n: f64) -> Result<Self> {
         self.bind(Primitive::Powf(n), &[self])

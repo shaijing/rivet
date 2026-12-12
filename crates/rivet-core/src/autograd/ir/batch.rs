@@ -242,7 +242,7 @@ impl Program {
                                     &args.iter().collect::<Vec<_>>(),
                                 )?
                             }
-                            Add | Sub | Mul | Div | Pow => {
+                            Add | Sub | Mul | Div | Pow | Atan2 | Hypot => {
                                 let lhs = x.align(shape.rank())?;
                                 let rhs = values[step.args[1]].align(shape.rank())?;
                                 anchor.bind(step.op.clone(), &[&lhs, &rhs])?
@@ -275,7 +275,7 @@ impl Program {
                                 x.expr.permute(&order)?
                             }
                             Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Powf(_)
-                            | StopGradient => anchor.bind(step.op.clone(), &[&x.expr])?,
+                            | Cast(_) | StopGradient => anchor.bind(step.op.clone(), &[&x.expr])?,
                             Constant(_) | Scalar(..) | Random(_) => {
                                 unreachable!("constant has no mapped operands")
                             }

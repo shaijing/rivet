@@ -319,8 +319,28 @@ impl PyExpr {
         Self::wrap(self.inner.random_normal(key.0))
     }
 
+    fn astype(&self, dtype: &str) -> PyResult<Self> {
+        Self::wrap(self.inner.to_dtype(dtype_from_name(dtype)?))
+    }
+
     fn powf(&self, exponent: f64) -> PyResult<Self> {
         Self::wrap(self.inner.powf(exponent))
+    }
+
+    fn atan2(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.atan2(&self.operand(other)?))
+    }
+
+    fn hypot(&self, other: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.hypot(&self.operand(other)?))
+    }
+
+    fn atan2_scalar(&self, value: f64) -> PyResult<Self> {
+        Self::wrap(self.inner.atan2_scalar(value))
+    }
+
+    fn hypot_scalar(&self, value: f64) -> PyResult<Self> {
+        Self::wrap(self.inner.hypot_scalar(value))
     }
 
     fn pow(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {

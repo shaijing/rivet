@@ -13,6 +13,14 @@ macro_rules! backend_ops {
         #[non_exhaustive]
         pub enum BackendOp { $($variant),+ }
 
+        impl BackendOp {
+            /// Device operation catalogue in stable declaration order.
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+            pub const fn name(self) -> &'static str {
+                match self { $(Self::$variant => $name,)+ }
+            }
+        }
+
         impl std::str::FromStr for BackendOp {
             type Err = Error;
 
@@ -117,6 +125,10 @@ backend_ops! {
     BatchTriangularSolveVector => "batch_triangular_solve_vector",
     Gram => "gram",
     GramUpdate => "gram_update",
+    MatrixCopy => "matrix_copy",
+    SymmetricRank1Update => "symmetric_rank1_update",
+    SymmetricRank2Update => "symmetric_rank2_update",
+    SymmetricRank2kUpdate => "symmetric_rank2k_update",
     SymmetricMatmul => "symmetric_matmul",
     SymmetricMatmulWithSide => "symmetric_matmul_with_side",
     SymmetricMv => "symmetric_mv",

@@ -1,6 +1,6 @@
 use super::{RangeElement, Tensor};
 use crate::cpu_backend::utils::ReduceElement;
-use crate::{DType, Device, Error, Result, WithDType};
+use crate::{DType, Device, Error, Result, Shape, WithDType};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GridIndexing {
@@ -9,6 +9,47 @@ pub enum GridIndexing {
     IJ,
     /// Cartesian indexing exchanges the first two output axes.
     XY,
+}
+
+impl GridIndexing {
+    // Both Tensor and Expr insert singleton axes before broadcasting. XY
+    // exchanges the first two dimensions without reordering the outputs.
+    pub(crate) fn views<T>(
+        self,
+        inputs: &[&T],
+        metadata: impl Fn(&T) -> (&Shape, &Device),
+        view: impl Fn(&T, usize, &Shape) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let first = inputs.first().ok_or(Error::EmptyTensorList)?;
+        let (_, device) = metadata(first);
+        let mut dims = Vec::with_capacity(inputs.len());
+        for x in inputs {
+            let (shape, current) = metadata(x);
+            if shape.rank() != 1 {
+                return Err(Error::InvalidRank {
+                    expected: 1,
+                    actual: shape.rank(),
+                });
+            }
+            if !current.same_device(device) {
+                return Err(Error::DeviceMismatch);
+            }
+            dims.push(shape.dims()[0]);
+        }
+        let xy = self == Self::XY && dims.len() > 1;
+        if xy {
+            dims.swap(0, 1);
+        }
+        let shape = Shape::from(dims);
+        inputs
+            .iter()
+            .enumerate()
+            .map(|(i, x)| {
+                let axis = if xy && i < 2 { 1 - i } else { i };
+                view(x, axis, &shape)
+            })
+            .collect()
+    }
 }
 
 /// A numeric endpoint that can be interpolated without converting integer
@@ -161,44 +202,29 @@ impl Tensor {
 
     /// Broadcast rank-one inputs as shared coordinate views.
     pub fn meshgrid(inputs: &[&Self], indexing: GridIndexing) -> Result<Vec<Self>> {
-        check_untracked!("meshgrid", inputs);
-        let first = inputs.first().ok_or(Error::EmptyTensorList)?;
-        let mut dims = Vec::with_capacity(inputs.len());
-        for x in inputs {
-            if x.rank() != 1 {
-                return Err(Error::InvalidRank {
-                    expected: 1,
-                    actual: x.rank(),
-                });
-            }
-            if !x.device().same_device(first.device()) {
-                return Err(Error::DeviceMismatch);
-            }
-            dims.push(x.dims()[0]);
-        }
-        let xy = indexing == GridIndexing::XY && dims.len() > 1;
-        if xy {
-            dims.swap(0, 1);
-        }
-        inputs
-            .iter()
-            .enumerate()
-            .map(|(i, x)| {
-                let axis = if xy && i < 2 { 1 - i } else { i };
-                let mut stride = vec![0; dims.len()];
+        indexing.views(
+            inputs,
+            |x| (x.shape(), x.device()),
+            |x, axis, shape| {
+                let mut stride = vec![0; shape.rank()];
                 stride[axis] = x.stride()[0];
-                x.with_shared_storage(crate::Layout::new(
-                    dims.clone().into(),
-                    stride,
-                    x.layout().start_offset(),
-                )?)
-            })
-            .collect()
+                let offset = x.layout().start_offset();
+                #[cfg(feature = "autograd")]
+                if x.requires_grad() {
+                    // Keep zero strides even on length-one coordinate axes.
+                    let mut lane = vec![1; shape.rank()];
+                    lane[axis] = x.dims()[0];
+                    return x
+                        .reshape_layout(crate::Layout::new(lane.into(), stride, offset)?)?
+                        .broadcast_as(shape);
+                }
+                x.with_shared_storage(crate::Layout::new(shape.clone(), stride, offset)?)
+            },
+        )
     }
 
     /// Stack meshgrid components along a new final axis in input order.
     pub fn cartesian_grid(inputs: &[&Self], indexing: GridIndexing) -> Result<Self> {
-        check_untracked!("cartesian_grid", inputs);
         let views = Self::meshgrid(inputs, indexing)?;
         Self::stack(&views.iter().collect::<Vec<_>>(), inputs.len())
     }

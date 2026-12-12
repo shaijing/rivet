@@ -87,12 +87,24 @@ impl Tensor {
         self.to_dtype(DType::F32)?.require_grad()
     }
 
+    /// Convert elements in logical order. F32/F64 casts convert directions
+    /// to the destination dtype and cotangents back to the original dtype.
     pub fn to_dtype(&self, dtype: DType) -> Result<Self> {
-        check_untracked!("to_dtype", self);
+        if !matches!(self.dtype(), DType::F32 | DType::F64)
+            || !matches!(dtype, DType::F32 | DType::F64)
+        {
+            check_untracked!("to_dtype", self);
+        }
         if dtype == self.dtype() {
             return Ok(self.untracked_alias());
         }
         let storage = self.storage().to_dtype(self.layout(), dtype)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || {
+            use crate::autograd::{TapeFragment, VjpRule};
+            Ok(VjpRule::Direct(TapeFragment::Cast(self.dtype(), dtype)))
+        })?;
+        Ok(output)
     }
 }

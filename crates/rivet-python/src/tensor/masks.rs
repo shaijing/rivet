@@ -24,6 +24,7 @@ impl PyTensor {
         py.detach(|| self.inner.contains_nan()).map_err(input_error)
     }
 
+    /// Replace nonfinite values. Only finite inputs pass derivatives through.
     #[pyo3(signature=(nan=0.0,posinf=None,neginf=None))]
     fn nan_to_num(
         &self,

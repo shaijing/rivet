@@ -113,6 +113,10 @@ impl BackendDevice for CpuDevice {
             | BatchTriangularSolveVector
             | Gram
             | GramUpdate
+            | MatrixCopy
+            | SymmetricRank1Update
+            | SymmetricRank2Update
+            | SymmetricRank2kUpdate
             | SymmetricMatmul
             | SymmetricMatmulWithSide
             | SymmetricMv

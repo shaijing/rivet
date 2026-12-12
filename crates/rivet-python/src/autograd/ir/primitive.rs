@@ -35,7 +35,7 @@ impl PyPrimitive {
         let indexed_add = matches!(name, "index_add" | "scatter_add");
         let indexed = indexed_add || matches!(name, "index_select" | "gather");
         if value.is_some() && !matches!(name, "constant" | "scalar")
-            || dtype.is_some() && name != "scalar" && !random
+            || dtype.is_some() && !matches!(name, "scalar" | "cast") && !random
             || key.is_some() && !random
             || exponent.is_some() && name != "powf"
             || axes.is_some() && !matches!(name, "sum" | "mean" | "permute")
@@ -81,6 +81,8 @@ impl PyPrimitive {
             "mul" => Mul,
             "div" => Div,
             "pow" => Pow,
+            "atan2" => Atan2,
+            "hypot" => Hypot,
             "matmul" => Matmul,
             "index_add" | "scatter_add" | "index_select" | "gather" => {
                 let action = IndexAction::new(
@@ -118,6 +120,7 @@ impl PyPrimitive {
             "reshape" => Reshape(shape.ok_or_else(|| missing("shape"))?.into()),
             "permute" => Permute(axes.ok_or_else(|| missing("axes"))?),
             "broadcast" => Broadcast(shape.ok_or_else(|| missing("shape"))?.into()),
+            "cast" => Cast(dtype_from_name(dtype.ok_or_else(|| missing("dtype"))?)?),
             "stop_gradient" => StopGradient,
             _ => return Err(PyValueError::new_err(format!("unknown primitive {name:?}"))),
         };

@@ -24,6 +24,12 @@ fn apply(op: BackendOp, x: &Tensor) -> Result<Tensor> {
         }
         BatchMv => x.unsqueeze(0)?.batch_mv(&ones(&[1, 3])?, false),
         BatchAddmv => ones(&[1, 2])?.batch_addmv(&x.unsqueeze(0)?, &ones(&[1, 3])?, 1., 1., false),
+        MatrixCopy => x.matrix_copy(true, -2.),
+        SymmetricRank1Update => ones(&[3, 3])?.symmetric_rank1_update(&x.get(0)?, 1., 1., false),
+        SymmetricRank2Update => {
+            ones(&[3, 3])?.symmetric_rank2_update(&x.get(0)?, &x.get(1)?, 1., 1., true)
+        }
+        SymmetricRank2kUpdate => ones(&[2, 2])?.symmetric_rank2k_update(x, x, false, 1., 1., false),
         Gram => x.gram(false),
         GramUpdate => ones(&[2, 2])?.gram_update(x, false, 1., 1., false),
         SymmetricMatmul => x.narrow(1, 0, 2)?.symmetric_matmul(x, false),
@@ -115,6 +121,7 @@ fn verify(name: &str) -> Result<()> {
                 Ok(ys)
             },
         ),
+        "to_dtype" => (Cast, |x| x.to_dtype(DType::F64)?.to_dtype(x.dtype())),
         "max_all" => (Max, Tensor::max_all),
         "min_all" => (Min, Tensor::min_all),
         "max_dims" => (Max, |x| x.max_dims(&[0, 1], true)),

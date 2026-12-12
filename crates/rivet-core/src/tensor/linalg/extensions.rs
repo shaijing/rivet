@@ -15,9 +15,8 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
-        check_untracked!("symmetric_rank1_update", self, x);
         self.check_linear_peer(x)?;
-        dispatch!(
+        let output = dispatch!(
             self,
             "symmetric_rank1_update",
             rank,
@@ -31,7 +30,10 @@ impl Tensor {
                 alpha,
                 beta
             }
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_gram(x, Some(self), false, upper, (alpha, beta))?;
+        Ok(output)
     }
     /// Computes beta*C + alpha*(x*y^T + y*x^T), returning full symmetry.
     pub fn symmetric_rank2_update(
@@ -42,10 +44,9 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
-        check_untracked!("symmetric_rank2_update", self, x, y);
         self.check_linear_peer(x)?;
         self.check_linear_peer(y)?;
-        dispatch!(
+        let output = dispatch!(
             self,
             "symmetric_rank2_update",
             rank,
@@ -59,7 +60,10 @@ impl Tensor {
                 alpha,
                 beta
             }
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_rank_pair(self, x, y, false, upper, (alpha, beta))?;
+        Ok(output)
     }
     /// Computes beta*C + alpha*A*A^T, or alpha*A^T*A when transpose=true.
     pub fn gram_update(
@@ -112,10 +116,9 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
-        check_untracked!("symmetric_rank2k_update", self, a, b);
         self.check_linear_peer(a)?;
         self.check_linear_peer(b)?;
-        dispatch!(
+        let output = dispatch!(
             self,
             "symmetric_rank2k_update",
             rank,
@@ -129,7 +132,10 @@ impl Tensor {
                 alpha,
                 beta
             }
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_rank_pair(self, a, b, transpose, upper, (alpha, beta))?;
+        Ok(output)
     }
     /// Compute a fused broadcast product, optionally summing all batch
     /// dimensions before adding the scaled destination matrix.
@@ -299,8 +305,10 @@ impl Tensor {
     /// Makes an independent contiguous copy, optionally transposing and
     /// scaling. A zero coefficient clears the output without reading values.
     pub fn matrix_copy(&self, transpose: bool, alpha: f64) -> Result<Self> {
-        check_untracked!("matrix_copy", self);
-        dispatch!(self, "matrix_copy", matrix_copy, self, transpose, alpha)
+        let output = dispatch!(self, "matrix_copy", matrix_copy, self, transpose, alpha)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_matrix_copy(self, transpose, alpha)?;
+        Ok(output)
     }
     /// Returns a flattened logical index. Ties choose the first index;
     /// any NaN chooses the first NaN, consistently across BLAS providers.

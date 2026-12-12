@@ -64,6 +64,8 @@ SMOOTH.update(
     {
         "affine": lambda t: t.affine(1.25, -2.0),
         "acosh": lambda t: (t + 1.2).acosh(),
+        "atan2": lambda t: t.atan2(t + 1.0),
+        "hypot": lambda t: t.hypot(t + 1.0),
         "elu": lambda t: (-t).elu(0.7),
         "leaky_relu": lambda t: (-t).leaky_relu(0.2),
         "powf": lambda t: t**2.7,

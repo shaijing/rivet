@@ -5,7 +5,7 @@ use crate::autograd::{
     graph::{Node, SavedTensor},
     rules,
 };
-use crate::{Result, Shape, Tensor};
+use crate::{DType, Result, Shape, Tensor};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -13,6 +13,7 @@ pub(crate) enum Fragment<R> {
     Add,
     Sub,
     Neg,
+    Cast(DType, DType),
     Reshape(Shape),
     Permute(Vec<usize>),
     Index(IndexAction),
@@ -65,6 +66,7 @@ impl<R: Clone> Fragment<R> {
             Self::Add => return Ok(None),
             Self::Sub if i == 0 => return Ok(None),
             Self::Sub | Self::Neg => Action::Neg,
+            Self::Cast(from, to) => Action::Cast(*from, *to),
             Self::Reshape(_) => Action::Reshape(output.clone()),
             Self::Permute(axes) => Action::Permute(axes.clone()),
             Self::Index(index) => Action::Index(index.clone()),
@@ -97,10 +99,12 @@ impl Fragment<usize> {
     pub(in crate::autograd::ir) fn stage(
         op: &Primitive,
         args: &[usize],
-        input: &Shape,
+        spec: &super::TensorSpec,
         active: [bool; 2],
     ) -> Result<Option<Self>> {
+        let input = &spec.shape;
         Ok(Some(match op {
+            Primitive::Cast(dtype) => Self::Cast(spec.dtype, *dtype),
             Primitive::Add => Self::Add,
             Primitive::Sub => Self::Sub,
             Primitive::Neg => Self::Neg,
@@ -127,6 +131,7 @@ impl TapeFragment {
             Self::Add => ("add", 0),
             Self::Sub => ("sub", 0),
             Self::Neg => ("neg", 0),
+            Self::Cast(..) => ("cast", 0),
             Self::Reshape(_) => ("reshape", 0),
             Self::Permute(_) => ("permute", 0),
             Self::Index(index) => (index.name(), index.bytes()),

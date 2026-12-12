@@ -7,6 +7,17 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub(crate) enum AffineRule {
+    MatrixCopy {
+        transpose: bool,
+        alpha: f64,
+    },
+    RankPair {
+        factors: [Option<Arc<SavedTensor>>; 2],
+        transpose: bool,
+        upper: bool,
+        alpha: f64,
+        beta: f64,
+    },
     Product {
         lhs: Option<Arc<SavedTensor>>,
         rhs: Option<Arc<SavedTensor>>,
@@ -38,7 +49,67 @@ fn coefficient(x: &Tensor, value: f64) -> f64 {
     }
 }
 
+// Save only the opposite operand for each active position. A repeated
+// handle still has two edges but requires only one snapshot.
+fn saved_pair(a: &Tensor, b: &Tensor, op: &'static str) -> Result<[Option<Arc<SavedTensor>>; 2]> {
+    let lhs = b
+        .requires_grad()
+        .then(|| a.save_product_operand(op, None))
+        .transpose()?;
+    let rhs = if a.id() == b.id() {
+        lhs.clone()
+    } else {
+        a.requires_grad()
+            .then(|| b.save_product_operand(op, lhs.as_ref()))
+            .transpose()?
+    };
+    Ok([lhs, rhs])
+}
+
 impl Tensor {
+    pub(crate) fn record_matrix_copy(self, x: &Self, transpose: bool, alpha: f64) -> Result<Self> {
+        self.record([x], || {
+            Ok(VjpRule::Affine(AffineRule::MatrixCopy {
+                transpose,
+                alpha: coefficient(x, alpha),
+            }))
+        })
+    }
+
+    pub(crate) fn record_rank_pair(
+        self,
+        add: &Self,
+        a: &Self,
+        b: &Self,
+        transpose: bool,
+        upper: bool,
+        (alpha, beta): (f64, f64),
+    ) -> Result<Self> {
+        self.record([a, b, add], || {
+            let alpha = coefficient(a, alpha);
+            let beta = coefficient(a, beta);
+            if alpha == 0. || a.elem_count() == 0 {
+                return Ok(VjpRule::Affine(AffineRule::Inactive {
+                    shapes: Box::new([a.shape().clone(), b.shape().clone()]),
+                    beta,
+                    upper: Some(upper),
+                }));
+            }
+            let op = if a.rank() == 1 {
+                "symmetric_rank2_update"
+            } else {
+                "symmetric_rank2k_update"
+            };
+            Ok(VjpRule::Affine(AffineRule::RankPair {
+                factors: saved_pair(a, b, op)?,
+                transpose,
+                upper,
+                alpha,
+                beta,
+            }))
+        })
+    }
+
     #[inline]
     pub(crate) fn record_affine_product(
         self,
@@ -59,17 +130,7 @@ impl Tensor {
                     upper: None,
                 }));
             }
-            let lhs = b
-                .requires_grad()
-                .then(|| a.save_product_operand(op, None))
-                .transpose()?;
-            let rhs = if a.id() == b.id() {
-                lhs.clone()
-            } else {
-                a.requires_grad()
-                    .then(|| b.save_product_operand(op, lhs.as_ref()))
-                    .transpose()?
-            };
+            let [lhs, rhs] = saved_pair(a, b, op)?;
             Ok(VjpRule::Affine(AffineRule::Product {
                 lhs,
                 rhs,
@@ -160,7 +221,15 @@ fn prescale(g: &Tensor, alpha: f64) -> Result<Option<Tensor>> {
 }
 
 fn gram_product(x: &Tensor, g: &Tensor, transpose: bool) -> Result<Tensor> {
-    let multiply = |s: &Tensor| if transpose { x.matmul(s) } else { s.matmul(x) };
+    let multiply = |s: &Tensor| {
+        if x.rank() == 1 {
+            s.mv(x)
+        } else if transpose {
+            x.matmul(s)
+        } else {
+            s.matmul(x)
+        }
+    };
     let gt = g.t()?;
     let both = g.add(&gt)?;
     let overflow = both.with_cpu_storage_inner(|data, _| {
@@ -203,6 +272,33 @@ fn push_addend(d: &Tensor, beta: f64, upper: Option<bool>) -> Result<Tensor> {
     scaled(value, beta)
 }
 
+// Each differentiated factor contributes alpha*(d xᵀ + x dᵀ), with
+// x the opposite factor. The same action covers a repeated Gram factor.
+fn rank_direction(x: &Tensor, d: &Tensor, transpose: bool, alpha: f64) -> Result<Tensor> {
+    let prescaled = prescale(d, alpha)?;
+    let direction = prescaled.as_ref().unwrap_or(d);
+    let term = if x.rank() == 1 {
+        direction.outer(x)?
+    } else if transpose {
+        direction.t()?.matmul(x)?
+    } else {
+        direction.matmul(&x.t()?)?
+    };
+    let term = if prescaled.is_some() {
+        term
+    } else {
+        scaled(term, alpha)?
+    };
+    term.add(&term.t()?)
+}
+
+fn rank_adjoint(x: &Tensor, grad: &Tensor, transpose: bool, alpha: f64) -> Result<Tensor> {
+    match prescale(grad, alpha)? {
+        Some(seed) => gram_product(x, &seed, transpose),
+        None => scaled(gram_product(x, grad, transpose)?, alpha),
+    }
+}
+
 impl AffineRule {
     pub(in crate::autograd) fn push(
         &self,
@@ -213,6 +309,21 @@ impl AffineRule {
     ) -> Result<Tensor> {
         let ctx = Context(node, false);
         let value = match self {
+            Self::MatrixCopy { transpose, alpha } => d.matrix_copy(*transpose, *alpha)?,
+            Self::RankPair {
+                factors,
+                transpose,
+                upper,
+                alpha,
+                beta,
+            } => {
+                if position == 2 {
+                    return push_addend(d, *beta, Some(*upper));
+                }
+                let j = 1 - position;
+                let other = ctx.input(factors[j].as_deref().expect("opposite rank operand"), j)?;
+                rank_direction(&other, d, *transpose, *alpha)?
+            }
             Self::Inactive {
                 shapes,
                 beta,
@@ -271,19 +382,7 @@ impl AffineRule {
                     return push_addend(d, *beta, Some(*upper));
                 }
                 let x = ctx.input(input.as_deref().expect("tracked Gram input"), 0)?;
-                let prescaled = prescale(d, *alpha)?;
-                let direction = prescaled.as_ref().unwrap_or(d);
-                let term = if *transpose {
-                    direction.t()?.matmul(&x)?
-                } else {
-                    direction.matmul(&x.t()?)?
-                };
-                let term = if prescaled.is_some() {
-                    term
-                } else {
-                    scaled(term, *alpha)?
-                };
-                term.add(&term.t()?)?
+                rank_direction(&x, d, *transpose, *alpha)?
             }
         };
         Ok(value)
@@ -296,6 +395,21 @@ impl AffineRule {
         ctx: &Context<'_>,
     ) -> Result<Tensor> {
         match self {
+            Self::MatrixCopy { transpose, alpha } => grad.matrix_copy(*transpose, *alpha),
+            Self::RankPair {
+                factors,
+                transpose,
+                upper,
+                alpha,
+                beta,
+            } => {
+                if position == 2 {
+                    return addend(grad, *beta, Some(*upper));
+                }
+                let j = 1 - position;
+                let other = ctx.input(factors[j].as_deref().expect("opposite rank operand"), j)?;
+                rank_adjoint(&other, grad, *transpose, *alpha)
+            }
             Self::Inactive {
                 shapes,
                 beta,
@@ -368,10 +482,7 @@ impl AffineRule {
                     return addend(grad, *beta, Some(*upper));
                 }
                 let x = ctx.input(input.as_deref().expect("tracked Gram input"), 0)?;
-                match prescale(grad, *alpha)? {
-                    Some(seed) => gram_product(&x, &seed, *transpose),
-                    None => scaled(gram_product(&x, grad, *transpose)?, *alpha),
-                }
+                rank_adjoint(&x, grad, *transpose, *alpha)
             }
         }
     }

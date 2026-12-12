@@ -168,6 +168,8 @@ impl PyTensor {
             .map_err(input_error)
     }
 
+    /// Ignore NaNs and split derivatives equally among minima. All-NaN
+    /// lanes return NaN with zero derivative. Empty lanes raise an error.
     #[pyo3(signature=(dim=-1, keepdim=false))]
     fn nan_min(&self, py: Python<'_>, dim: isize, keepdim: bool) -> PyResult<Self> {
         let dim = axis(&self.inner, dim)?;
@@ -176,6 +178,8 @@ impl PyTensor {
             .map_err(input_error)
     }
 
+    /// Ignore NaNs and split derivatives equally among maxima. All-NaN
+    /// lanes return NaN with zero derivative. Empty lanes raise an error.
     #[pyo3(signature=(dim=-1, keepdim=false))]
     fn nan_max(&self, py: Python<'_>, dim: isize, keepdim: bool) -> PyResult<Self> {
         let dim = axis(&self.inner, dim)?;
@@ -184,6 +188,7 @@ impl PyTensor {
             .map_err(input_error)
     }
 
+    /// Sum non-NaN inputs. Empty and all-NaN lanes return zero with zero derivative.
     #[pyo3(signature=(dim=-1, keepdim=false))]
     fn nan_sum(&self, py: Python<'_>, dim: isize, keepdim: bool) -> PyResult<Self> {
         let dim = axis(&self.inner, dim)?;
@@ -192,6 +197,8 @@ impl PyTensor {
             .map_err(input_error)
     }
 
+    /// Average non-NaN inputs. Empty and all-NaN floating lanes return NaN
+    /// with zero derivative.
     #[pyo3(signature=(dim=-1, keepdim=false))]
     fn nan_mean(&self, py: Python<'_>, dim: isize, keepdim: bool) -> PyResult<Self> {
         let dim = axis(&self.inner, dim)?;

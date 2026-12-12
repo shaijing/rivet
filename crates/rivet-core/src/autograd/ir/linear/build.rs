@@ -228,9 +228,8 @@ impl Program {
                 continue;
             }
             let active = [ds[0].is_some(), ds.get(1).is_some_and(Option::is_some)];
-            let fragment =
-                Fragment::stage(&step.op, &step.args, &self.spec(step.args[0]).shape, active)?
-                    .ok_or_else(|| invalid(step.op.name(), i, "no direct linearization rule"))?;
+            let fragment = Fragment::stage(&step.op, &step.args, self.spec(step.args[0]), active)?
+                .ok_or_else(|| invalid(step.op.name(), i, "no direct linearization rule"))?;
             let result = draft.append(&fragment, &ds, &step.spec.shape, |b, _, &id| {
                 Ok(save(b, id, self.spec(id)))
             })?;
@@ -260,6 +259,7 @@ fn eager_op(rule: &VjpRule, output: &Shape) -> Option<Primitive> {
         VjpRule::Unary(u) => nonlinear::unary_op(u)?,
         VjpRule::Arithmetic(B::Div { .. }) => Primitive::Div,
         VjpRule::Arithmetic(B::Power { .. }) => Primitive::Pow,
+        VjpRule::Arithmetic(B::Polar { angle, .. }) => nonlinear::polar(*angle),
         VjpRule::Arithmetic(B::Neg) => Primitive::Neg,
         VjpRule::Arithmetic(B::Sub) => Primitive::Sub,
         VjpRule::Shape(S::Reduce(r)) => r.primitive(output),
@@ -288,6 +288,8 @@ fn read(node: &Node, rule: &VjpRule, op: &Primitive, src: Source) -> Result<Tens
             (VjpRule::Unary(u), 0) => u.forward().map(|(_, x)| x),
             (VjpRule::Arithmetic(B::Div { numerator, .. }), 0) => numerator.as_ref(),
             (VjpRule::Arithmetic(B::Div { denominator, .. }), 1) => Some(denominator),
+            (VjpRule::Arithmetic(B::Polar { lhs, .. }), 0) => Some(lhs),
+            (VjpRule::Arithmetic(B::Polar { rhs, .. }), 1) => Some(rhs),
             (VjpRule::Arithmetic(B::Power { base, .. }), 0) => Some(base),
             (VjpRule::Arithmetic(B::Power { exponent, .. }), 1) => Some(exponent),
             _ => None,
@@ -354,13 +356,28 @@ pub(in crate::autograd) fn freeze_tape(
                             bind(b, value, &mut residuals)
                         })?
                     } else if let Some(&d) = ds.iter().flatten().next() {
-                        let input = &draft.spec(d, draft.specs.len())?.shape;
+                        let input = draft.spec(d, draft.specs.len())?;
                         let frag = Fragment::stage(&op, &[], input, [true, true])?
                             .ok_or_else(|| invalid(op.name(), index, "missing view rule"))?;
                         draft.append(&frag, &ds, &trace.1, |_, _, _| unreachable!())?
                     } else {
                         None
                     }
+                } else if let VjpRule::Shape(crate::autograd::ShapeRule::Stack(axis)) = &trace.0 {
+                    // An operand occupies a single slice of the result. Its
+                    // transpose is the corresponding indexed read.
+                    let mut singleton = trace.1.dims().to_vec();
+                    singleton[*axis] = 1;
+                    let mut total = None;
+                    for (pos, &d) in ds.iter().enumerate() {
+                        let Some(d) = d else { continue };
+                        let index = Tensor::from_slice(&[pos as i64], 1, &crate::Device::Cpu)?;
+                        let place = super::index::IndexAction::placement(&trace.1, &index, *axis)?;
+                        let source = draft.apply(Action::Reshape(singleton.clone().into()), d)?;
+                        let part = draft.apply(Action::Index(place), source)?;
+                        draft.add(&mut total, part)?;
+                    }
+                    total
                 } else if let VjpRule::Scale(scale) = trace.0 {
                     draft.diagonal(&Primitive::Mul, &ds, &trace.1, |b, _, s| {
                         bind(

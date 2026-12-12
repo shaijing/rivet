@@ -8,8 +8,9 @@ use std::collections::HashMap;
 enum Attribute<'a> {
     None,
     Bits(u64),
+    Cast(DType),
     Branch((usize, usize)),
-    Index((u64, usize, &'a [usize])),
+    Index((u64, usize, &'a [usize], bool)),
     Scalar(u64, DType),
     Random(&'a super::RandomDraw),
     Axes(&'a [usize], bool),
@@ -24,12 +25,13 @@ impl Primitive {
             Scalar(x, d) => Attribute::Scalar(x.to_bits(), *d),
             Random(draw) => Attribute::Random(draw),
             Index(action) | IndexedAdd(action) => Attribute::Index(action.key()),
+            Cast(dtype) => Attribute::Cast(*dtype),
             Powf(x) => Attribute::Bits(x.to_bits()),
             Sum(a, k) | Mean(a, k) => Attribute::Axes(a, *k),
             Permute(a) => Attribute::Axes(a, false),
             Broadcast(s) | Reshape(s) => Attribute::Axes(s.dims(), false),
-            Add | Sub | Mul | Div | Pow | Matmul | Neg | Sin | Cos | Exp | Log | Tanh | Sqrt
-            | Sigmoid | StopGradient => Attribute::None,
+            Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Matmul | Neg | Sin | Cos | Exp | Log
+            | Tanh | Sqrt | Sigmoid | StopGradient => Attribute::None,
         }
     }
 }

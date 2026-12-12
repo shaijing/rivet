@@ -104,3 +104,15 @@ y = samples(Tensor.ones((32, 3), dtype="float64"))
 Rust 的 custom_vmap 规则接收批长、每个输入的映射标记和已移到首轴的输入，返回结果树和逐叶布尔标记。Python 使用 @custom_vmap 和 @f.def_vmap 装饰器，规则签名为 `rule(size, in_batched, *args, **kwargs)`，返回 `(outputs, out_batched)`。映射标记按输入树和输出树排列。共享输出可保留为共享值或广播到指定轴。该接口支持在具体输入上直接调用 vmap(f)，暂不支持 program 策略或非默认随机策略。
 
 Pullback 和 MultiPullback 也提供 batch_restriction，Python 可读取 pull.batch_restriction。批长和分块大小均大于 1 时，支持整块执行的 pullback 直接运行已验证的转置程序。依赖逐种子 hook、异常检测或专用数值内核时保留逐种子执行，并可查询原因。种子、输出和每块的临时量由本次调用持有。
+
+## 数学算子与差距表
+
+Rust 的 `BackendOp::ALL` 和 name() 来自设备注册宏。Rust 调用 `registry.backend_capabilities(&device, dtype, order)`，Python 调用 `registry.backend_capabilities(dtype, device="cpu", order=1)`。每项为名称、前向支持和指定正阶数的反向支持。extensions 按名字列出本注册表当前有效的扩展身份。形状、静态选项、批量和编译限制须用具体签名查询。见[自动生成的差距表](operator_matrix.md)。
+
+- atan2(y, x) 和 hypot(y, x) 支持两端张量与标量形式。使用缩放后的坐标计算系数，避免平方溢出。在原点两个偏导均取 NaN。
+- F32 与 F64 转换的切向转到目标精度，余切回到源精度，保留实际舍入。Rust 的 to_dtype 和 Python 的 astype 均适用。整数和半精度仍有单独的记录限制。
+- meshgrid 与 cartesian_grid 支持 ij 和 xy。重复坐标按出现位置独立求导，广播的余切回到原坐标轴。独占填充保留负零，普通加法散射仍从正零开始。
+- nan_to_num 屏蔽非有限位置的方向和种子。nan_sum、nan_mean、nan_min、nan_max 忽略 NaN，非空全 NaN 组导数为零。空归约的 sum 为零，mean 为 NaN，min 和 max 拒绝空组。
+- matrix_copy 与对称秩一、秩二、秩 2k 更新以实际读取的三角形为准。独占写接口仍拒绝追踪张量。
+- fmod、remainder、floor_divide、ceil、floor、round、round_to、sign 和 trunc 保留不可微契约。任一数据位置带有轨迹时拒绝，包含分段内部与边界。显式关闭记录后可仅计算主值。abs 在零处取斜率 0，成对极值相等时各分一半，归约极值平均分给并列位置。重复索引按使用次数累加。
+- 不可微索引和布尔掩码没有浮点切空间。统计计数和离散采样、量化与独占写分别按输出语义和存储所有权检查，均不能把缺失的浮点规则解释为零梯度。

@@ -22,8 +22,8 @@ fn all_tensor_positions_are_guarded_before_kernel_dispatch() -> Result<()> {
     let x = Tensor::ones([2, 2], DType::F32, &Device::Cpu)?;
     let y = x.require_grad()?;
     rejected("floor", y.floor());
-    rejected("hypot", x.hypot(&y));
-    rejected("atan2_scalar", y.atan2_scalar(1f32));
+    assert!(x.hypot(&y)?.requires_grad());
+    assert!(y.atan2_scalar(1f32)?.requires_grad());
     assert!(y.min_dims(&[], false)?.requires_grad());
     let (v, i) = y.topk_with_indices(1, 0, true, true)?;
     assert!(v.requires_grad() && !i.requires_grad());

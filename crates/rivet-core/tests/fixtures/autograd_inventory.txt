@@ -37,6 +37,7 @@ rust primitive slice
 rust composite get
 both primitive diagonal gather index_select narrow unfold where_cond
 both composite get_on_dim
+both composite cartesian_grid meshgrid
 both primitive exp layer_norm log relu rms_norm softmax
 
 # P2. Spatial and spectral pullbacks support two orders.
@@ -47,6 +48,8 @@ both primitive fft fft_complex ifft irfft rfft stft
 # Elementary math, activations and data composition.
 both primitive abs affine elu powf pow powi powi_scalar log1p expm1
 both primitive sqrt recip rsqrt sigmoid sin cos tan asin
+both primitive atan2 hypot
+both composite atan2_scalar hypot_scalar
 both primitive acos atan sinh cosh tanh asinh acosh atanh
 both primitive erf deg2rad rad2deg silu gelu gelu_erf leaky_relu softplus
 both primitive log_softmax masked_softmax cumsum flip cat stack diag tril
@@ -106,28 +109,26 @@ rust stop cpu_view for_each read_scalar_at storage_base_ptr weak_storage with_cp
 rust stop to_bool to_scalar to_vec to_vec0 to_vec1 to_vec2 to_vec3
 
 # Tracked inputs must be rejected until the operation has an audited rule.
-both unsupported atan2 atan2_scalar
 both unsupported ceil
 both unsupported floor floor_divide floor_divide_scalar fmod fmod_scalar
-both unsupported hypot hypot_scalar
-both unsupported nan_to_num
+both primitive nan_to_num
 both unsupported remainder remainder_scalar round round_to sign
 both unsupported trunc
 both primitive gather_nd index_add mask_select scatter scatter_add scatter_nd
 both primitive select_assign slice_assign
 both composite slice_fill slice_scatter slice_scatter0
 rust primitive advanced_index
-rust unsupported to_dtype
-both unsupported cartesian_grid meshgrid
+rust primitive to_dtype
+python primitive astype
 both primitive pad pad_constant stack_padded
 both composite pad_sequence pad_with_same pad_with_zeros
 both unsupported bincount histogram
 both primitive masked_mean masked_sum
-both unsupported nan_max nan_mean nan_min nan_sum
+both primitive nan_max nan_mean nan_min nan_sum
 both unsupported unique_with_counts
 both unsupported dequantize quantize quantize_dynamic
-rust unsupported matrix_copy
-rust unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
+rust primitive matrix_copy
+rust primitive symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
 
 # ExclusiveTensor is untracked. Audit every additional Tensor passed to a mutation.
 exclusive stop into_parts into_tensor
@@ -139,7 +140,7 @@ python composite __add__ __matmul__ __mul__ __neg__ __radd__ __rmul__ __rsub__ _
 python discrete __and__ __dlpack_device__ __eq__ __ge__ __gt__ __invert__ __le__ __len__ __lshift__ __lt__ __ne__
 python discrete __or__ __rand__ __rlshift__ __ror__ __rrshift__ __rshift__ __rxor__ __xor__ ndim size strides supports
 python stop __array__ __bool__ __dlpack__ __new__ from_numpy item numpy
-python unsupported __floordiv__ __mod__ __rfloordiv__ __rmatmul__ __rmod__ __round__ __rpow__ astype
+python unsupported __floordiv__ __mod__ __rfloordiv__ __rmatmul__ __rmod__ __round__ __rpow__
 python discrete __repr__
 python composite __getitem__
 
@@ -147,8 +148,8 @@ python composite __getitem__
 linalg composite matmul dot mv
 linalg stop givens_rotation
 linalg discrete argmax_abs
-linalg unsupported matrix_copy
-linalg unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
+linalg primitive matrix_copy
+linalg primitive symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
 
 # Private scan trait implementations on Tensor are included in the AST audit.
 rust discrete Ops::signature Ops::check_peer

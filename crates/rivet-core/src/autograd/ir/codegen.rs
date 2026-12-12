@@ -274,7 +274,9 @@ impl Emitter<'_> {
                             | Primitive::Sub
                             | Primitive::Mul
                             | Primitive::Div
-                            | Primitive::Pow => broadcast(index, input.dims(), shape.dims()),
+                            | Primitive::Pow
+                            | Primitive::Atan2
+                            | Primitive::Hypot => broadcast(index, input.dims(), shape.dims()),
                             _ => index.clone(),
                         };
                         let next = if next != *index && next != "0" {
@@ -311,6 +313,8 @@ impl Emitter<'_> {
                 Mul => format!("{a} * {b}"),
                 Div => format!("{a} / {b}"),
                 Pow => format!("pow({a}, {b})"),
+                Atan2 => format!("atan2({a}, {b})"),
+                Hypot => format!("hypot({a}, {b})"),
                 Powf(n) => format!("pow({a}, {})", literal(*n)),
                 Neg => format!("-{a}"),
                 Sin => format!("sin({a})"),
@@ -325,7 +329,7 @@ impl Emitter<'_> {
                 Sqrt => format!("sqrt({a})"),
                 Tanh => format!("tanh({a})"),
                 Sigmoid => format!("rv_sigmoid({a})"),
-                Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
+                Cast(_) | Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
                 Index(_) | IndexedAdd(_) => unreachable!("index stage boundary"),
                 Constant(_) | Random(_) | Branch(_) | Matmul | Sum(..) | Mean(..) => {
                     unreachable!("stage boundary")
@@ -507,6 +511,8 @@ impl Emitter<'_> {
             writeln!(self.source, "    for (size_t i=0; i<{n}ULL; ++i) {{").expect("string");
             let initial = if step.args.len() == 2 {
                 self.scalar(step.args[0], "i")
+            } else if action.is_placement() {
+                "-0.0".into()
             } else {
                 "0".into()
             };

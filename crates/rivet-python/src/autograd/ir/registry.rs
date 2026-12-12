@@ -98,6 +98,28 @@ impl PyPrimitiveRegistry {
         *self = Self::default();
     }
 
+    #[pyo3(signature=(dtype,*,device="cpu",order=1))]
+    fn backend_capabilities(
+        &self,
+        dtype: &str,
+        device: &str,
+        order: usize,
+    ) -> PyResult<Vec<(&'static str, bool, bool)>> {
+        let device = crate::tensor::device_from_name(device)?;
+        let dtype = crate::tensor::dtype_from_name(dtype)?;
+        self.inner
+            .backend_capabilities(&device, dtype, order)
+            .map_err(failure)
+    }
+    #[getter]
+    fn extensions(&self) -> Vec<PyPrimitiveId> {
+        self.inner
+            .extensions()
+            .into_iter()
+            .map(PyPrimitiveId)
+            .collect()
+    }
+
     /// Register a checked Program. Higher versions invalidate prior handles.
     fn register(
         &mut self,

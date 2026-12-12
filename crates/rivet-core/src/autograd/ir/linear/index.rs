@@ -20,6 +20,7 @@ struct Plan {
 pub struct IndexAction {
     plan: Arc<Plan>,
     transpose: bool,
+    placement: bool,
 }
 
 fn mismatch(lhs: &Shape, rhs: &Shape) -> Error {
@@ -111,7 +112,22 @@ impl IndexAction {
                 select,
             }),
             transpose: false,
+            placement: false,
         }
+    }
+
+    // Stack components occupy disjoint slices. Adding to -0 preserves
+    // both zero signs at a written position. Ordinary scatters start at +0.
+    pub(in crate::autograd) fn placement(shape: &Shape, ids: &Tensor, dim: usize) -> Result<Self> {
+        Ok(Self {
+            transpose: true,
+            placement: true,
+            ..Self::new(shape, ids, dim, true)?
+        })
+    }
+
+    pub(in crate::autograd::ir) fn is_placement(&self) -> bool {
+        self.placement
     }
 
     pub(super) fn bytes(&self) -> usize {
@@ -126,6 +142,7 @@ impl IndexAction {
         Self {
             plan: self.plan.clone(),
             transpose: !self.transpose,
+            placement: self.placement,
         }
     }
 
@@ -138,11 +155,12 @@ impl IndexAction {
         }
     }
 
-    pub(in crate::autograd::ir) fn key(&self) -> (u64, usize, &[usize]) {
+    pub(in crate::autograd::ir) fn key(&self) -> (u64, usize, &[usize], bool) {
         (
             self.plan.indexes.id().as_u64(),
             self.plan.dim,
             self.plan.full.dims(),
+            self.placement,
         )
     }
 
@@ -168,6 +186,7 @@ impl IndexAction {
                 select: p.select,
             }),
             transpose: self.transpose,
+            placement: self.placement,
         })
     }
 
@@ -215,7 +234,12 @@ impl IndexAction {
         let p = &self.plan;
         self.infer(&TensorSpec::of(input))?;
         if self.transpose {
-            let zeros = Tensor::zeros((), input.dtype(), input.device())?.broadcast_as(&p.full)?;
+            let zero = if self.placement {
+                super::Primitive::Scalar(-0., input.dtype()).execute(&[])?
+            } else {
+                Tensor::zeros((), input.dtype(), input.device())?
+            };
+            let zeros = zero.broadcast_as(&p.full)?;
             if p.select {
                 zeros.index_add(&p.indexes, input, p.dim)
             } else {
