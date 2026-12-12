@@ -1,10 +1,12 @@
 """CPU matrix and vector operations backed by rivet-core."""
 
 from ._rivet import (
+    addbmm,
     addmm,
     addmv,
     addr,
     argmax_abs,
+    baddbmm,
     batch_addmv,
     batch_mv,
     batch_triangular_solve,
@@ -31,10 +33,12 @@ from ._rivet import (
 )
 
 __all__ = [
+    "addbmm",
     "addmm",
     "addmv",
     "addr",
     "argmax_abs",
+    "baddbmm",
     "batch_addmv",
     "batch_mv",
     "batch_triangular_solve",

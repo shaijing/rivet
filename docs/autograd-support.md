@@ -8,7 +8,7 @@ Rust 需启用 `rivet-core/autograd`，Python 扩展已启用。以下各行支�
 | `slice` | 基础切片，包括整数、正负步长、None、Ellipsis 和空选区 | 反转轴后还原父视图。支持独立 flip。Tensor 键见高级索引。 |
 | `diagonal` | 不同轴、正负偏移、空对角线 | 梯度回到原对角线。也支持 diag 和 trace。 |
 | `index_select`、`gather` | 整数索引，前者一维，后者与输入同秩 | 重复索引相加，索引没有梯度。非索引轴可以选择 gather 支持的前缀。 |
-| `unfold` | 跨步或重叠窗口 | 使用 fold 累加贡献，步长必须为正。独立 fold 尚未接入。 |
+| `unfold` | 跨步或重叠窗口 | 使用 fold 累加贡献，步长必须为正。独立 fold 的梯度通过 unfold 取回。 |
 | `where_cond` | U8 条件、广播分支和非连续种子 | 按条件选择 g 或 0，再归约到原分支形状。掩码没有梯度。 |
 | `exp`、`log`、`relu` | 逐元素、标量、非连续和空张量 | 分别使用输出、输入和激活结果。ReLU 在零点导数为 0。 |
 | `softmax` | 指定单轴，Python 接受负轴 | 沿该轴还原梯度。另见 [log_softmax 和 masked_softmax](autograd-math.md)。 |
@@ -84,3 +84,19 @@ CPU F32/F64 数据支持以下一阶和二阶规则。索引、掩码、长度�
 | `mask_select`、`masked_sum`、`masked_mean` | [按掩码回填](autograd-masks.md)，全掩码组梯度为零 |
 | `pad`、`pad_constant`、`pad_with_zeros`、`pad_with_same` | [裁剪或累加重复位置](autograd-padding.md)，含边界、反射和周期映射 |
 | `pad_sequence`、`stack_padded` | 取回各个样本实际占用区域，同一输入的多次贡献累加 |
+
+## 线性代数与采样
+
+下列名称均支持 CPU F32、F64 的两阶反传。Python 的矩阵融合操作、三角求解和对称运算通过 `rivet.linalg` 使用。带选项的 Rust 入口对应 Python 同一函数的关键字选项。独占写入仍要求所有输入无历史。
+
+| 查询名 | 行为 |
+| --- | --- |
+| `outer`、`addmm`、`addmv`、`addr` | [矩阵与向量乘加](autograd-affine.md)，零系数屏蔽对应路径 |
+| `batch_mv`、`batch_addmv`、`batched_addmm`、`addbmm`、`baddbmm` | 按前向批次和归约约定恢复广播输入 |
+| `gram`、`gram_update` | 合并输入在乘法两侧的贡献，更新按存储三角投影 |
+| `triangular_solve`、`triangular_solve_with_options`、`batch_triangular_solve`、`batch_triangular_solve_vector` | [转置求解与矩阵投影](autograd-structured.md)，单位对角线不回传 |
+| `triangular_matmul`、`triangular_matmul_with_options`、`triangular_mv`、`symmetric_matmul`、`symmetric_matmul_with_side`、`symmetric_mv` | 仅存储三角接收梯度，镜像非对角项合并 |
+| `cross`、`cov` | 叉积沿指定轴，协方差遵循样本轴和 correction |
+| `interpolate1d`、`interpolate2d`、`upsample_nearest1d`、`upsample_nearest2d`、`upsample_bilinear2d` | [插值的转置](autograd-interpolation.md)，沿用前向坐标和滤波权重 |
+| `grid_sample_2d` | [网格与图像均可导](autograd-grid.md)，最近邻的坐标导数取零 |
+| `fold`、`fold2d` | 通过对应窗口取回种子，重叠窗口分别接收贡献 |

@@ -1,6 +1,6 @@
 # 卷积与池化的梯度
 
-在 Rust 中启用 `rivet-core/autograd`，Python 已默认启用。沿用[空间算子的前向约定](tensor-spatial.md)。本阶段范围为 CPU F32、F64 的 `conv1d`、`conv2d`、`conv_transpose1d`、`conv_transpose2d`、`avg_pool2d`、`max_pool2d` 及两种自适应池化。这些操作支持二阶函数变换。网格采样和插值梯度尚未开放。
+在 Rust 中启用 `rivet-core/autograd`，Python 已默认启用。沿用[空间算子的前向约定](tensor-spatial.md)。本阶段范围为 CPU F32、F64 的 `conv1d`、`conv2d`、`conv_transpose1d`、`conv_transpose2d`、`avg_pool2d`、`max_pool2d` 及两种自适应池化。这些操作支持二阶函数变换。另见[网格采样](autograd-grid.md)和[插值、折叠](autograd-interpolation.md)。
 
 ## 数学与边界
 

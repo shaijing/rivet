@@ -99,7 +99,28 @@ impl BackendDevice for CpuDevice {
             BroadcastPow | LogSumExpDims | LogSumExpKeepdim | BroadcastMatmul | Matmul
             | LogSumExp | Exp | Log | Log1p | Expm1 | Sqrt | Recip | Rsqrt | Norm | Dot | Mv
             | Pow | Powf | Elu => dtype.is_float(),
-            NormL1 | Outer => matches!(dtype, DType::F32 | DType::F64),
+            NormL1
+            | Outer
+            | Addbmm
+            | Addmm
+            | Addmv
+            | Addr
+            | Baddbmm
+            | BatchedAddmm
+            | BatchAddmv
+            | BatchMv
+            | BatchTriangularSolve
+            | BatchTriangularSolveVector
+            | Gram
+            | GramUpdate
+            | SymmetricMatmul
+            | SymmetricMatmulWithSide
+            | SymmetricMv
+            | TriangularMatmul
+            | TriangularMatmulWithOptions
+            | TriangularMv
+            | TriangularSolve
+            | TriangularSolveWithOptions => matches!(dtype, DType::F32 | DType::F64),
             LogicalNot | LogicalAnd | LogicalOr | LogicalXor | Any | All => dtype == DType::U8,
             OneHot | OneHotFill => dtype.is_int(),
             Sub | Div | Neg | AddScalar | SubScalar | MulScalar | DivScalar | RsubScalar

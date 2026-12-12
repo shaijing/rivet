@@ -136,7 +136,7 @@ fn main() -> Result<()> {
 | [卷积与池化](autograd-spatial.md) | 普通和转置卷积支持输入、权重和偏置梯度。平均和最大池化支持固定和自适应窗口。 |
 | [频域变换](autograd-spectral.md) | FFT 系列按末轴实虚对计算伴随，STFT 支持可选窗口梯度。 |
 | [半精度输入](autograd-precision.md) | F16/BF16 可用 require_grad_f32() 创建独立 F32 叶子。 |
-| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。例如整数除法、舍入和网格采样。可显式使用 `no_grad`。 |
+| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。例如整数除法、舍入和量化。可显式使用 `no_grad`。 |
 | 标量与数组提取、NumPy、DLPack、文件写入 | 即使位于 `no_grad` 中，也需先 `detach()`。NPZ 与 SafeTensors 在写入之前检查整个输入集合。 |
 | 独占转换 | 带历史时保留原句柄并拒绝转换。detach 后仍需结束所有共享别名和快照的生命周期。 |
 

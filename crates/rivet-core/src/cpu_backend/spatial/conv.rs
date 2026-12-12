@@ -326,3 +326,54 @@ pub(crate) fn fold_image(
         })
     })
 }
+
+/// Transpose of fold_image. The forward validated the window geometry and
+/// column count. Invalid positions in a padded window receive exactly zero.
+#[cfg(feature = "autograd")]
+pub(crate) fn unfold_image(
+    grad: &Tensor,
+    [kh, kw]: [usize; 2],
+    options: ConvOptions<2>,
+) -> Result<Tensor> {
+    let [n, c, h, w] = *grad.dims() else {
+        unreachable!("canonical seed")
+    };
+    let oh = Axis::new(h, kh, options, 0).output(false, 0)?;
+    let ow = Axis::new(w, kw, options, 1).output(false, 0)?;
+    let shape = [n, c * kh * kw, oh * ow];
+    let [sy, sx] = options.stride;
+    let [dy, dx] = options.dilation;
+    let [py, px] = options.padding;
+    floats!(grad, |T| image::<T, _>(
+        grad,
+        |g| Tensor::from_exact_writer(shape, grad.device(), |out| {
+            if n == 0 || c == 0 {
+                return Ok(());
+            }
+            let zero = <T as ReduceElement>::zero();
+            for b in 0..n {
+                for ch in 0..c {
+                    for ky in 0..kh {
+                        for kx in 0..kw {
+                            for oy in 0..oh {
+                                let Some(y) =
+                                    (oy * sy + ky * dy).checked_sub(py).filter(|&y| y < h)
+                                else {
+                                    out.extend_repeated(zero, ow)?;
+                                    continue;
+                                };
+                                out.extend_exact((0..ow).map(|ox| {
+                                    match (ox * sx + kx * dx).checked_sub(px) {
+                                        Some(x) if x < w => g.at(b, ch, y, x),
+                                        _ => zero,
+                                    }
+                                }))?;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
+    ))
+}

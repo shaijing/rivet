@@ -8,7 +8,6 @@ impl Tensor {
     /// dimensions. transpose swaps A's last two axes before multiplication.
     /// CPU F32/F64 only; the result has shape [...,M].
     pub fn batch_mv(&self, x: &Self, transpose: bool) -> Result<Self> {
-        check_untracked!("batch_mv", self, x);
         self.check_linear_peer(x)?;
         dispatch!(self, "batch_mv", mv, self, x, None, transpose, 1.0, 0.0)
     }
@@ -23,7 +22,6 @@ impl Tensor {
         beta: f64,
         transpose: bool,
     ) -> Result<Self> {
-        check_untracked!("batch_addmv", self, a, x);
         self.check_linear_peer(a)?;
         self.check_linear_peer(x)?;
         dispatch!(
@@ -44,7 +42,6 @@ impl Tensor {
     /// Triangle selection precedes transpose; unit diagonal values are ignored.
     /// A zero diagonal reports BatchedSingularMatrix with a flattened batch index.
     pub fn batch_triangular_solve(&self, rhs: &Self, options: TriangularOptions) -> Result<Self> {
-        check_untracked!("batch_triangular_solve", self, rhs);
         self.check_linear_peer(rhs)?;
         dispatch!(
             self,
@@ -65,7 +62,6 @@ impl Tensor {
         rhs: &Self,
         options: TriangularOptions,
     ) -> Result<Self> {
-        check_untracked!("batch_triangular_solve_vector", self, rhs);
         self.check_linear_peer(rhs)?;
         dispatch!(
             self,
@@ -189,12 +185,12 @@ fn mv<T: ExtendedFloat>(
             rhs: shape.dims().to_vec(),
         });
     }
-    let seed = seed.map(|seed| seed.unsqueeze(seed.rank())).transpose()?;
-    let add = seed
+    let matrix_seed = seed.map(|seed| seed.unsqueeze(seed.rank())).transpose()?;
+    let add = matrix_seed
         .as_ref()
         .map(|seed| input::<T>(seed, "batch_addmv"))
         .transpose()?;
-    finish(
+    let output = finish(
         linalg::batched_fused(
             input::<T>(&a, "batch_mv")?,
             input::<T>(&x, "batch_mv")?,
@@ -204,7 +200,21 @@ fn mv<T: ExtendedFloat>(
             false,
         )?,
         shape,
-    )
+    )?;
+    #[cfg(feature = "autograd")]
+    let output = output.record_affine_product(
+        seed,
+        &a,
+        &x,
+        (alpha, beta),
+        true,
+        if seed.is_some() {
+            "batch_addmv"
+        } else {
+            "batch_mv"
+        },
+    )?;
+    Ok(output)
 }
 
 fn mv_into<T: ExtendedFloat>(
@@ -259,19 +269,33 @@ fn solve_result<T: ExtendedFloat>(
 ) -> Result<Tensor> {
     let rhs = matrix_rhs(rhs, options.side, vector)?;
     let (a, rhs) = broadcast_matrix_inputs(a, &rhs)?;
-    let shape = if vector {
+    // Record matrix-shaped solves. The squeeze view reverses the vector
+    // promotion, and the input broadcast views reduce shared batch axes.
+    #[cfg(feature = "autograd")]
+    let promote =
+        vector && (a.requires_grad() || rhs.requires_grad()) && crate::autograd::is_grad_enabled();
+    #[cfg(not(feature = "autograd"))]
+    let promote = false;
+    let shape = if vector && !promote {
         vector_shape(rhs.dims(), options.side)
     } else {
         rhs.shape().clone()
     };
-    finish(
+    let result = finish(
         linalg::triangular_batch(
             input::<T>(&a, "batch_triangular_solve")?,
             input::<T>(&rhs, "batch_triangular_solve")?,
             options,
         )?,
         shape,
-    )
+    )?;
+    #[cfg(feature = "autograd")]
+    let result = result.record_triangular(&a, &rhs, options, true)?;
+    if promote {
+        let axis = result.rank() - 1 - usize::from(options.side == MatrixSide::Right);
+        return result.squeeze(axis);
+    }
+    Ok(result)
 }
 
 fn solve_owned<T: ExtendedFloat>(

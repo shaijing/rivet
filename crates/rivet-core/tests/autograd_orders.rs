@@ -14,6 +14,44 @@ fn apply(op: BackendOp, x: &Tensor) -> Result<Tensor> {
         AdvancedIndex => x.advanced_index(&[rivet_core::AdvancedIndex::Tensor(
             &Tensor::from_slice(&[0i64, 0, 1], 3, &CPU)?,
         )]),
+        Addmm => ones(&[2, 2])?.addmm(x, &x.t()?, 1., 1.),
+        Addmv => ones(&[2])?.addmv(x, &ones(&[3])?, 1., 1.),
+        Addr => x.addr(&ones(&[2])?, &x.get(0)?, 1., 1.),
+        Addbmm => ones(&[2, 2])?.addbmm(&x.unsqueeze(0)?, &x.t()?.unsqueeze(0)?, 1., 1.),
+        Baddbmm => ones(&[1, 2, 2])?.baddbmm(&x.unsqueeze(0)?, &x.t()?.unsqueeze(0)?, 1., 1.),
+        BatchedAddmm => {
+            ones(&[1, 2, 2])?.batched_addmm(&x.unsqueeze(0)?, &x.t()?.unsqueeze(0)?, 1., 1., false)
+        }
+        BatchMv => x.unsqueeze(0)?.batch_mv(&ones(&[1, 3])?, false),
+        BatchAddmv => ones(&[1, 2])?.batch_addmv(&x.unsqueeze(0)?, &ones(&[1, 3])?, 1., 1., false),
+        Gram => x.gram(false),
+        GramUpdate => ones(&[2, 2])?.gram_update(x, false, 1., 1., false),
+        SymmetricMatmul => x.narrow(1, 0, 2)?.symmetric_matmul(x, false),
+        SymmetricMatmulWithSide => x.narrow(1, 0, 2)?.symmetric_matmul_with_side(
+            &x.t()?,
+            true,
+            rivet_core::MatrixSide::Right,
+        ),
+        SymmetricMv => x.narrow(1, 0, 2)?.symmetric_mv(&ones(&[2])?, true),
+        TriangularMv => x.narrow(1, 0, 2)?.triangular_mv(&ones(&[2])?, false, false),
+        TriangularMatmul => x.narrow(1, 0, 2)?.triangular_matmul(x, false, false),
+        TriangularMatmulWithOptions => x
+            .narrow(1, 0, 2)?
+            .triangular_matmul_with_options(x, Default::default()),
+        TriangularSolve => x
+            .narrow(1, 0, 2)?
+            .triangular_solve(&ones(&[2])?, true, false),
+        TriangularSolveWithOptions => x
+            .narrow(1, 0, 2)?
+            .triangular_solve_with_options(&ones(&[2, 3])?, Default::default()),
+        BatchTriangularSolve => x
+            .narrow(1, 0, 2)?
+            .unsqueeze(0)?
+            .batch_triangular_solve(&ones(&[1, 2, 3])?, Default::default()),
+        BatchTriangularSolveVector => x
+            .narrow(1, 0, 2)?
+            .unsqueeze(0)?
+            .batch_triangular_solve_vector(&ones(&[1, 2])?, Default::default()),
         Add => x.add(x),
         Mul => x.mul(x),
         SumAll => x.sum_all(),

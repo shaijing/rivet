@@ -499,20 +499,22 @@ impl Tensor {
 
     /// Cross product of length-three vectors along the broadcast output axis.
     pub fn cross(&self, rhs: &Self, dim: usize) -> Result<Self> {
-        check_untracked!("cross", self, rhs);
         let (a, b) = broadcast_pair(self, rhs)?;
         if a.dim(dim)? != 3 {
             return Err(invalid("cross", "the vector axis must have length three"));
         }
         if a.elem_count() == 0 {
-            return a.force_contiguous();
+            let empty = Self::zeros(a.shape(), a.dtype(), a.device())?;
+            #[cfg(feature = "autograd")]
+            let empty = empty.record_cross(&a, &b, dim)?;
+            return Ok(empty);
         }
         let (sa, sb) = (a.stride()[dim], b.stride()[dim]);
         let inner = a.dims()[dim + 1..].iter().product::<usize>();
         // Each component reads the other two coordinates of the same lane.
         // Walking logical output order lets us write directly into the result.
         let starts = a.layout().strided_index().zip(b.layout().strided_index());
-        a.with_cpu_storage_inner(|left, _| {
+        let result = a.with_cpu_storage_inner(|left, _| {
             b.with_cpu_storage_inner(|right, _| {
                 numeric_type!(a.dtype(), |T| {
                     let x = T::cpu_storage_ref_as_slice(left)?;
@@ -530,14 +532,16 @@ impl Tensor {
                     })
                 })
             })
-        })
+        })?;
+        #[cfg(feature = "autograd")]
+        let result = result.record_cross(&a, &b, dim)?;
+        Ok(result)
     }
 
     /// Covariance over the observation axis. The final remaining axis
     /// identifies variables and earlier axes identify independent batches.
     /// A rank-one input yields its scalar variance.
     pub fn cov(&self, dim: usize, correction: usize) -> Result<Self> {
-        check_untracked!("cov", self);
         let n = self.dim(dim)?;
         float_input(self, "cov")?;
         if n <= correction {
@@ -551,9 +555,14 @@ impl Tensor {
         if self.rank() == 1 {
             return self.var_with_correction(dim, correction);
         }
-        let x = self
-            .movedim(dim as isize, -2)?
-            .to_dtype(crate::DType::F64)?;
+        let cast = |value: Self, dtype| {
+            #[cfg(feature = "autograd")]
+            if value.requires_grad() && crate::autograd::is_grad_enabled() {
+                return value.covariance_cast(dtype);
+            }
+            value.to_dtype(dtype)
+        };
+        let x = cast(self.movedim(dim as isize, -2)?, crate::DType::F64)?;
         let axis = x.rank() - 2;
         // Shift before averaging to retain small variations on a large offset.
         let shifted = x.broadcast_sub(&x.narrow(axis, 0, 1)?)?;
@@ -563,7 +572,6 @@ impl Tensor {
         } else {
             centered.t()?.broadcast_matmul(&centered)?
         };
-        gram.div_scalar((n - correction) as f64)?
-            .to_dtype(self.dtype())
+        cast(gram.div_scalar((n - correction) as f64)?, self.dtype())
     }
 }

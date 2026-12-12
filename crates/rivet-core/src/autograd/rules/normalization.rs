@@ -67,7 +67,7 @@ impl NormRule {
     ) -> Result<Tensor> {
         let features = match self {
             Self::Forward(features) => features,
-            Self::Cast(dtype) => return grad.to_dtype(*dtype),
+            Self::Cast(dtype) => return cast(grad, *dtype),
             Self::Inverse {
                 normalized,
                 inverse,
@@ -120,7 +120,7 @@ fn inverse_grad(z: &SavedTensor, r: &SavedTensor, grad: &Tensor) -> Result<Tenso
 
 // The fused kernel accumulates in F64. Match it for nested calls, where
 // even the inverse standard deviation need not fit the input dtype.
-fn cast(value: &Tensor, dtype: DType) -> Result<Tensor> {
+pub(super) fn cast(value: &Tensor, dtype: DType) -> Result<Tensor> {
     if value.dtype() == dtype {
         return Ok(value.clone());
     }

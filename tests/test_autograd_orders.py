@@ -15,6 +15,19 @@ IDX = Tensor([1, 0, 1], dtype="int64")
 MASK = Tensor([1, 0, 1], dtype="uint8")
 OPS = {
     **SMOOTH,
+    "outer": lambda x: x[0].outer(x[1]),
+    "cross": lambda x: x.cross(x.ones_like()),
+    "cov": lambda x: x.cov(),
+    "interpolate1d": lambda x: x.interpolate1d(5, mode="linear"),
+    "interpolate2d": lambda x: x.unsqueeze(0).interpolate2d((3, 5), mode="bilinear"),
+    "upsample_nearest1d": lambda x: x.upsample_nearest1d(5),
+    "upsample_nearest2d": lambda x: x.unsqueeze(0).upsample_nearest2d((3, 5)),
+    "upsample_bilinear2d": lambda x: x.unsqueeze(0).upsample_bilinear2d((3, 5)),
+    "grid_sample_2d": lambda x: x.unsqueeze(0).grid_sample_2d(
+        Tensor([[[0.2, 0.3]]], dtype=x.dtype)
+    ),
+    "fold": lambda x: x.fold(0, 6, 1),
+    "fold2d": lambda x: x.fold2d((2, 4), (2, 2)),
     "scatter": lambda x: x.scatter(IDX.unsqueeze(0).broadcast_to(x.shape), x, 1),
     "scatter_add": lambda x: x.scatter_add(
         IDX.unsqueeze(0).broadcast_to(x.shape), x, 1

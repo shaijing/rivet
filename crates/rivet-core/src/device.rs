@@ -75,7 +75,38 @@ impl Device {
                 matches!(dtype, DType::F32 | DType::F64)
                     && matches!(
                         op,
-                        Scatter
+                        Addbmm
+                            | Addmm
+                            | Addmv
+                            | Addr
+                            | Baddbmm
+                            | BatchedAddmm
+                            | BatchAddmv
+                            | BatchMv
+                            | BatchTriangularSolve
+                            | BatchTriangularSolveVector
+                            | Gram
+                            | GramUpdate
+                            | SymmetricMatmul
+                            | SymmetricMatmulWithSide
+                            | SymmetricMv
+                            | TriangularMatmul
+                            | TriangularMatmulWithOptions
+                            | TriangularMv
+                            | TriangularSolve
+                            | TriangularSolveWithOptions
+                            | Outer
+                            | Cov
+                            | Cross
+                            | Fold
+                            | Fold2d
+                            | Interpolate1d
+                            | Interpolate2d
+                            | UpsampleNearest1d
+                            | UpsampleNearest2d
+                            | UpsampleBilinear2d
+                            | GridSample2d
+                            | Scatter
                             | ScatterAdd
                             | IndexAdd
                             | SliceScatter

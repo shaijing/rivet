@@ -244,23 +244,32 @@ impl Tensor {
     }
 
     pub fn interpolate1d(&self, size: usize, options: ResizeOptions) -> Result<Self> {
-        check_untracked!("interpolate1d", self);
         let (x, axis) = self.signal_as_image(options.layout)?;
         x.interpolate2d([1, size], options)?.squeeze(axis)
     }
 
     pub fn interpolate2d(&self, size: [usize; 2], options: ResizeOptions) -> Result<Self> {
-        check_untracked!("interpolate2d", self);
         self.image_op(
             "interpolate2d",
             options.layout,
             options.mode == ResizeMode::Linear,
-            |x| cpu::resize(x, size, options),
+            |x| {
+                let result = cpu::resize(x, size, options)?;
+                #[cfg(feature = "autograd")]
+                let result = result.record([x], || {
+                    Ok(VjpRule::Interpolation(
+                        crate::autograd::InterpolationRule::Resize {
+                            input: [x.dims()[2], x.dims()[3]],
+                            options,
+                        },
+                    ))
+                })?;
+                Ok(result)
+            },
         )
     }
 
     pub fn upsample_nearest1d(&self, size: usize, layout: SpatialLayout) -> Result<Self> {
-        check_untracked!("upsample_nearest1d", self);
         self.interpolate1d(
             size,
             ResizeOptions {
@@ -271,7 +280,6 @@ impl Tensor {
     }
 
     pub fn upsample_nearest2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
-        check_untracked!("upsample_nearest2d", self);
         self.interpolate2d(
             size,
             ResizeOptions {
@@ -287,7 +295,6 @@ impl Tensor {
         align_corners: bool,
         layout: SpatialLayout,
     ) -> Result<Self> {
-        check_untracked!("upsample_bilinear2d", self);
         self.interpolate2d(
             size,
             ResizeOptions {
@@ -302,7 +309,6 @@ impl Tensor {
     /// Sample normalized (x,y) locations. The grid shape is [N,H,W,2] or
     /// [H,W,2] for unbatched images, regardless of the image layout.
     pub fn grid_sample_2d(&self, grid: &Self, options: GridSampleOptions) -> Result<Self> {
-        check_untracked!("grid_sample_2d", self, grid);
         self.spatial_peer(grid)?;
         if grid.rank() != self.rank() {
             return Err(invalid(
@@ -316,7 +322,14 @@ impl Tensor {
             grid.clone()
         };
         self.image_op("grid_sample_2d", options.layout, true, |x| {
-            cpu::grid(x, &grid, options)
+            let y = cpu::grid(x, &grid, options)?;
+            #[cfg(feature = "autograd")]
+            let y = y.record([x, &grid], || {
+                Ok(VjpRule::Grid(crate::autograd::GridRule::new(
+                    x, &grid, options,
+                )?))
+            })?;
+            Ok(y)
         })
     }
 
@@ -420,7 +433,6 @@ impl Tensor {
 
     /// Sum windows produced by unfold, leaving uncovered elements zero.
     pub fn fold(&self, dim: usize, output_size: usize, step: usize) -> Result<Self> {
-        check_untracked!("fold", self);
         let (size, dims) = self.dims().split_last().ok_or(Error::InvalidRank {
             expected: 2,
             actual: self.rank(),
@@ -440,7 +452,21 @@ impl Tensor {
                 rhs: windows.dims().to_vec(),
             });
         }
-        cpu::fold(self, &windows, &shape)
+        let value = cpu::fold(self, &windows, &shape)?;
+        #[cfg(feature = "autograd")]
+        let value = value.record_index(self, || {
+            if self.elem_count() == 0 {
+                return Ok(crate::autograd::IndexRule::Empty(self.shape().clone()));
+            }
+            Ok(crate::autograd::IndexRule::Windows {
+                dim,
+                size: *size,
+                // A larger step selects the very same single window. Avoid
+                // overflowing the inactive stride of a noncontiguous seed.
+                step: step.min(output_size),
+            })
+        })?;
+        Ok(value)
     }
 
     /// Sum image patches in [N, C*KH*KW, L] or [C*KH*KW, L] column order.
@@ -451,13 +477,18 @@ impl Tensor {
         kernel_size: [usize; 2],
         options: ConvOptions<2>,
     ) -> Result<Self> {
-        check_untracked!("fold2d", self);
         let x = match self.rank() {
             2 => self.unsqueeze(0)?,
             3 => self.clone(),
             _ => return Err(invalid("fold2d", "expected rank two or three columns")),
         };
         let y = cpu::fold_image(&x, output_size, kernel_size, options)?;
+        #[cfg(feature = "autograd")]
+        let y = y.record([&x], || {
+            Ok(VjpRule::Interpolation(
+                crate::autograd::InterpolationRule::fold(output_size, kernel_size, options),
+            ))
+        })?;
         if self.rank() == 2 {
             y.squeeze(0)
         } else {

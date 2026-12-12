@@ -2,9 +2,12 @@
 //! reattaches only the enclosing transform's edges to saved numeric values.
 mod activation;
 mod advanced;
+mod affine;
 mod arithmetic;
 mod extreme;
+mod grid;
 mod indexing;
+mod interpolation;
 mod mask;
 mod normalization;
 mod ordering;
@@ -13,14 +16,18 @@ mod shape;
 mod spatial;
 mod spectral;
 mod statistics;
+mod structured;
 mod unary;
 mod vector;
 
 pub(crate) use activation::ActivationRule;
 pub(crate) use advanced::AdvancedRule;
+pub(crate) use affine::AffineRule;
 pub(crate) use arithmetic::{ArithmeticRule, sum_to_shape};
 pub(crate) use extreme::ExtremeRule;
+pub(crate) use grid::GridRule;
 pub(crate) use indexing::IndexRule;
+pub(crate) use interpolation::InterpolationRule;
 pub(crate) use mask::MaskRule;
 pub(crate) use normalization::NormRule;
 pub(crate) use ordering::OrderingRule;
@@ -29,6 +36,7 @@ pub(crate) use shape::ShapeRule;
 pub(crate) use spatial::SpatialRule;
 pub(crate) use spectral::SpectralRule;
 pub(crate) use statistics::StatisticsRule;
+pub(crate) use structured::StructuredRule;
 pub(crate) use unary::{LocalOp, UnaryRule};
 pub(crate) use vector::VectorRule;
 
@@ -70,6 +78,10 @@ pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor)
         VjpRule::Mask(rule) => rule.apply(grad),
         VjpRule::Padding(rule) => rule.apply(position, grad),
         VjpRule::Advanced(rule) => rule.apply(position, grad),
+        VjpRule::Affine(rule) => rule.apply(position, grad, &ctx),
+        VjpRule::Structured(rule) => rule.apply(position, grad, &ctx),
+        VjpRule::Grid(rule) => rule.apply(position, grad, &ctx),
+        VjpRule::Interpolation(rule) => rule.apply(grad),
         VjpRule::Unary(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Scale(0.) => grad.zeros_like(),
         VjpRule::Scale(scale) => grad.affine(*scale, 0.),

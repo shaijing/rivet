@@ -41,7 +41,7 @@ fn all_tensor_positions_are_guarded_before_kernel_dispatch() -> Result<()> {
         x.advanced_index(&[AdvancedIndex::Tensor(&y)]),
     );
     rejected("scatter_nd", x.scatter_nd(&y, &x, true));
-    rejected("addmm", x.addmm(&x, &y, 0., 0.));
+    assert!(x.addmm(&x, &y, 0., 0.)?.requires_grad());
     rejected("quantize", x.quantize(&y, &x, None));
     let window = y.get(0)?;
     assert!(x.stft(StftOptions::new(2), Some(&window))?.requires_grad());

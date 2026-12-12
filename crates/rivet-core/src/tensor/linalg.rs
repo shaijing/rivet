@@ -93,15 +93,17 @@ impl Tensor {
     /// The addend must have exactly the output shape; no broadcasting occurs.
     /// A zero beta ignores addend values, and a zero alpha ignores products.
     pub fn addmm(&self, lhs: &Self, rhs: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        check_untracked!("addmm", self, lhs, rhs);
         self.check_linear_peer(lhs)?;
         self.check_linear_peer(rhs)?;
-        dispatch!(self, "addmm", addmm, self, lhs, rhs, alpha, beta)
+        let output = dispatch!(self, "addmm", addmm, self, lhs, rhs, alpha, beta)?;
+        #[cfg(feature = "autograd")]
+        let output =
+            output.record_affine_product(Some(self), lhs, rhs, (alpha, beta), false, "addmm")?;
+        Ok(output)
     }
 
     /// Computes `beta * self + alpha * matrix @ vector` with strict shapes.
     pub fn addmv(&self, matrix: &Self, vector: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        check_untracked!("addmv", self, matrix, vector);
         if self.rank() != 1 || matrix.rank() != 2 || vector.rank() != 1 {
             return Err(Error::MatmulShapeMismatch {
                 lhs: matrix.dims().to_vec(),
@@ -110,22 +112,37 @@ impl Tensor {
         }
         self.check_linear_peer(matrix)?;
         self.check_linear_peer(vector)?;
-        dispatch!(self, "addmv", addmv, self, matrix, vector, alpha, beta)
+        let output = dispatch!(self, "addmv", addmv, self, matrix, vector, alpha, beta)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_affine_product(
+            Some(self),
+            matrix,
+            vector,
+            (alpha, beta),
+            false,
+            "addmv",
+        )?;
+        Ok(output)
     }
 
     /// Computes the outer product of two CPU F32/F64 rank-1 tensors.
     pub fn outer(&self, rhs: &Self) -> Result<Self> {
-        check_untracked!("outer", self, rhs);
         self.check_linear_peer(rhs)?;
-        dispatch!(self, "outer", outer, self, rhs, None, 1.0, 0.0)
+        let output = dispatch!(self, "outer", outer, self, rhs, None, 1.0, 0.0)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_affine_product(None, self, rhs, (1., 0.), false, "outer")?;
+        Ok(output)
     }
 
     /// Computes `beta * self + alpha * x * y^T` with an exact matrix addend.
     pub fn addr(&self, x: &Self, y: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        check_untracked!("addr", self, x, y);
         self.check_linear_peer(x)?;
         self.check_linear_peer(y)?;
-        dispatch!(self, "addr", outer, x, y, Some(self), alpha, beta)
+        let output = dispatch!(self, "addr", outer, x, y, Some(self), alpha, beta)?;
+        #[cfg(feature = "autograd")]
+        let output =
+            output.record_affine_product(Some(self), x, y, (alpha, beta), false, "addr")?;
+        Ok(output)
     }
 
     /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
@@ -139,21 +156,24 @@ impl Tensor {
     /// Computes `A^T A` when `transpose=true`, otherwise `A A^T`.
     /// The result is a full symmetric matrix, not a triangular representation.
     pub fn gram(&self, transpose: bool) -> Result<Self> {
-        check_untracked!("gram", self);
-        dispatch!(self, "gram", gram, self, transpose)
+        let output = dispatch!(self, "gram", gram, self, transpose)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_gram(self, None, transpose, false, (1., 0.))?;
+        Ok(output)
     }
 
     /// Multiplies the symmetric matrix described by one triangle of `self`
     /// with a rank-2 RHS. Values in the other triangle are ignored.
     pub fn symmetric_matmul(&self, rhs: &Self, upper: bool) -> Result<Self> {
-        check_untracked!("symmetric_matmul", self, rhs);
         self.check_linear_peer(rhs)?;
-        dispatch!(self, "symmetric_matmul", symmetric, self, rhs, upper)
+        let result = dispatch!(self, "symmetric_matmul", symmetric, self, rhs, upper)?;
+        #[cfg(feature = "autograd")]
+        let result = result.record_symmetric(self, rhs, upper, MatrixSide::Left)?;
+        Ok(result)
     }
 
     /// Symmetric matrix-vector multiplication, reading only the chosen triangle.
     pub fn symmetric_mv(&self, rhs: &Self, upper: bool) -> Result<Self> {
-        check_untracked!("symmetric_mv", self, rhs);
         if rhs.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -167,14 +187,13 @@ impl Tensor {
     /// a vector or matrix. Unit diagonal ignores stored diagonal values;
     /// otherwise an exactly zero diagonal is reported before computation.
     pub fn triangular_solve(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
-        check_untracked!("triangular_solve", self, rhs);
         self.check_linear_peer(rhs)?;
         if rhs.rank() == 1 {
             return self
                 .triangular_solve(&rhs.unsqueeze(1)?, upper, unit_diagonal)?
                 .squeeze(1);
         }
-        dispatch!(
+        let result = dispatch!(
             self,
             "triangular_solve",
             triangular,
@@ -182,7 +201,19 @@ impl Tensor {
             rhs,
             upper,
             unit_diagonal
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let result = result.record_triangular(
+            self,
+            rhs,
+            TriangularOptions {
+                upper,
+                unit_diagonal,
+                ..Default::default()
+            },
+            true,
+        )?;
+        Ok(result)
     }
 
     pub(super) fn cpu_broadcast_matmul(&self, rhs: &Self, shape: Shape) -> Result<Self> {

@@ -70,9 +70,8 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
-        check_untracked!("gram_update", self, a);
         self.check_linear_peer(a)?;
-        dispatch!(
+        let output = dispatch!(
             self,
             "gram_update",
             rank,
@@ -86,7 +85,10 @@ impl Tensor {
                 alpha,
                 beta
             }
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_gram(a, Some(self), transpose, upper, (alpha, beta))?;
+        Ok(output)
     }
     /// Computes beta*C + alpha*(A*B^T+B*A^T); transpose=true instead
     /// uses A^T*B+B^T*A. A and B must have the same shape.
@@ -118,27 +120,50 @@ impl Tensor {
             }
         )
     }
+    /// Compute a fused broadcast product, optionally summing all batch
+    /// dimensions before adding the scaled destination matrix.
+    pub fn batched_addmm(
+        &self,
+        lhs: &Self,
+        rhs: &Self,
+        alpha: f64,
+        beta: f64,
+        reduce: bool,
+    ) -> Result<Self> {
+        if reduce {
+            self.addbmm(lhs, rhs, alpha, beta)
+        } else {
+            self.baddbmm(lhs, rhs, alpha, beta)
+        }
+    }
+
     /// Adds a matrix product per broadcast batch. The addend must exactly
     /// match the resulting batch shape; no addend broadcasting occurs.
     pub fn baddbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        check_untracked!("baddbmm", self, a, b);
         self.check_linear_peer(a)?;
         self.check_linear_peer(b)?;
         let (a, b, shape) = broadcast_inputs(a, b, false)?;
-        dispatch!(
+        let output = dispatch!(
             self, "baddbmm", batch, self, &a, &b, shape, alpha, beta, false
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let output =
+            output.record_affine_product(Some(self), &a, &b, (alpha, beta), false, "baddbmm")?;
+        Ok(output)
     }
     /// Adds the sum of all products across the broadcast batch dimensions.
     /// Writes every product directly into one matrix allocation.
     pub fn addbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        check_untracked!("addbmm", self, a, b);
         self.check_linear_peer(a)?;
         self.check_linear_peer(b)?;
         let (a, b, shape) = broadcast_inputs(a, b, true)?;
-        dispatch!(
+        let output = dispatch!(
             self, "addbmm", batch, self, &a, &b, shape, alpha, beta, true
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let output =
+            output.record_affine_product(Some(self), &a, &b, (alpha, beta), false, "addbmm")?;
+        Ok(output)
     }
     /// Computes A*B or B*A using the chosen triangle of symmetric A=self.
     pub fn symmetric_matmul_with_side(
@@ -147,14 +172,13 @@ impl Tensor {
         upper: bool,
         side: MatrixSide,
     ) -> Result<Self> {
-        check_untracked!("symmetric_matmul_with_side", self, rhs);
         self.check_linear_peer(rhs)?;
         let options = TriangularOptions {
             upper,
             side,
             ..Default::default()
         };
-        dispatch!(
+        let result = dispatch!(
             self,
             "symmetric_matmul_with_side",
             structured,
@@ -163,11 +187,13 @@ impl Tensor {
             options,
             false,
             true
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let result = result.record_symmetric(self, rhs, upper, side)?;
+        Ok(result)
     }
     /// Left-side triangular multiplication; unused triangle is ignored.
     pub fn triangular_matmul(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
-        check_untracked!("triangular_matmul", self, rhs);
         self.triangular_matmul_with_options(
             rhs,
             TriangularOptions {
@@ -182,9 +208,8 @@ impl Tensor {
         rhs: &Self,
         options: TriangularOptions,
     ) -> Result<Self> {
-        check_untracked!("triangular_matmul_with_options", self, rhs);
         self.check_linear_peer(rhs)?;
-        dispatch!(
+        let result = dispatch!(
             self,
             "triangular_matmul",
             structured,
@@ -193,11 +218,13 @@ impl Tensor {
             options,
             false,
             false
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let result = result.record_triangular(self, rhs, options, false)?;
+        Ok(result)
     }
     /// Left-side triangular matrix-vector product, using TRMV when possible.
     pub fn triangular_mv(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
-        check_untracked!("triangular_mv", self, rhs);
         if rhs.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -214,14 +241,13 @@ impl Tensor {
         rhs: &Self,
         options: TriangularOptions,
     ) -> Result<Self> {
-        check_untracked!("triangular_solve_with_options", self, rhs);
         self.check_linear_peer(rhs)?;
         if rhs.rank() == 1 && options.side == MatrixSide::Left {
             return self
                 .triangular_solve_with_options(&rhs.unsqueeze(1)?, options)?
                 .squeeze(1);
         }
-        dispatch!(
+        let result = dispatch!(
             self,
             "triangular_solve",
             structured,
@@ -230,7 +256,10 @@ impl Tensor {
             options,
             true,
             false
-        )
+        )?;
+        #[cfg(feature = "autograd")]
+        let result = result.record_triangular(self, rhs, options, true)?;
+        Ok(result)
     }
     /// Makes an independent contiguous copy, optionally transposing and
     /// scaling. A zero coefficient clears the output without reading values.

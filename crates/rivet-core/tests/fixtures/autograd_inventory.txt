@@ -70,6 +70,16 @@ both primitive median median_with_indices quantile topk topk_with_indices
 both composite percentile sort sort_with_indices
 rust composite median_dims median_with_indices_dims quantile_dims percentile_dims
 
+# Linear algebra, resampling and folding.
+both primitive cross outer grid_sample_2d fold fold2d interpolate2d
+both composite cov interpolate1d upsample_bilinear2d upsample_nearest1d upsample_nearest2d
+rust primitive addbmm addmm addmv addr baddbmm batch_addmv batch_mv gram gram_update
+rust primitive batch_triangular_solve batch_triangular_solve_vector symmetric_matmul symmetric_matmul_with_side
+rust primitive triangular_solve triangular_solve_with_options triangular_matmul_with_options
+rust composite batched_addmm symmetric_mv triangular_matmul triangular_mv
+linalg composite outer addmm addmv addr addbmm baddbmm batched_addmm batch_addmv batch_mv gram gram_update
+linalg composite batch_triangular_solve batch_triangular_solve_vector symmetric_matmul symmetric_mv triangular_matmul triangular_mv triangular_solve
+
 # Discrete outputs and metadata.
 both discrete device dtype shape logical_bytes storage_bytes same_storage is_contiguous is_uniquely_owned
 both discrete normalize_axis normalize_axes normalize_insert_axis synchronize
@@ -115,12 +125,8 @@ both primitive masked_mean masked_sum
 both unsupported nan_max nan_mean nan_min nan_sum
 both unsupported unique_with_counts
 both unsupported dequantize quantize quantize_dynamic
-both unsupported cov cross outer
-rust unsupported addbmm addmm addmv addr baddbmm batch_addmv batch_mv batch_triangular_solve batch_triangular_solve_vector
-rust unsupported gram gram_update matrix_copy symmetric_matmul symmetric_matmul_with_side symmetric_mv
+rust unsupported matrix_copy
 rust unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
-rust unsupported triangular_matmul triangular_matmul_with_options triangular_mv triangular_solve triangular_solve_with_options
-both unsupported fold fold2d grid_sample_2d interpolate1d interpolate2d upsample_bilinear2d upsample_nearest1d upsample_nearest2d
 
 # ExclusiveTensor is untracked. Audit every additional Tensor passed to a mutation.
 exclusive stop into_parts into_tensor
@@ -140,6 +146,5 @@ python composite __getitem__
 linalg composite matmul dot mv
 linalg stop givens_rotation
 linalg discrete argmax_abs
-linalg unsupported addmm addmv addr batch_addmv batch_mv batch_triangular_solve batch_triangular_solve_vector
-linalg unsupported batched_addmm gram gram_update matrix_copy outer symmetric_matmul symmetric_mv
-linalg unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update triangular_matmul triangular_mv triangular_solve
+linalg unsupported matrix_copy
+linalg unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update

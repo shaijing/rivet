@@ -183,7 +183,7 @@ impl Tensor {
         self.snapshot(op, || SavedLayout::Owned(self.layout().clone()))
     }
 
-    fn save_product_operand(
+    pub(crate) fn save_product_operand(
         &self,
         op: &'static str,
         other: Option<&Arc<SavedTensor>>,

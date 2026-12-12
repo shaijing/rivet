@@ -7,6 +7,8 @@ use crate::{
 };
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(addbmm, module)?)?;
+    module.add_function(wrap_pyfunction!(baddbmm, module)?)?;
     module.add_function(wrap_pyfunction!(addmm, module)?)?;
     module.add_function(wrap_pyfunction!(addmv, module)?)?;
     module.add_function(wrap_pyfunction!(addr, module)?)?;
@@ -96,13 +98,7 @@ fn batched_addmm(
     let native = is_tensor(add) || is_tensor(lhs) || is_tensor(rhs);
     let (add, lhs, rhs) = (tensor_input(add)?, tensor_input(lhs)?, tensor_input(rhs)?);
     let out = py
-        .detach(move || {
-            if reduce {
-                add.addbmm(&lhs, &rhs, alpha, beta)
-            } else {
-                add.baddbmm(&lhs, &rhs, alpha, beta)
-            }
-        })
+        .detach(move || add.batched_addmm(&lhs, &rhs, alpha, beta, reduce))
         .map_err(to_py_err)?;
     tensor_output(py, out, native)
 }
@@ -185,6 +181,16 @@ linear_op!(
 linear_op!(
     /// Compute the outer product of two vectors.
     outer(x, y) => x.outer(&y));
+
+linear_op!(
+    /// Add the sum of all broadcast batch products to a matrix.
+    addbmm(add, lhs, rhs; alpha: f64 = 1.0, beta: f64 = 1.0)
+    => add.addbmm(&lhs, &rhs, alpha, beta));
+
+linear_op!(
+    /// Add one product per broadcast batch to the matching addend.
+    baddbmm(add, lhs, rhs; alpha: f64 = 1.0, beta: f64 = 1.0)
+    => add.baddbmm(&lhs, &rhs, alpha, beta));
 
 linear_op!(
     /// Compute beta*add + alpha*(matrix @ vector).

@@ -89,7 +89,7 @@ pub(crate) fn resize(x: &Tensor, [oh, ow]: [usize; 2], options: ResizeOptions) -
     )))
 }
 
-fn position(mut coordinate: f64, size: usize, options: GridSampleOptions) -> f64 {
+pub(super) fn position(mut coordinate: f64, size: usize, options: GridSampleOptions) -> f64 {
     if coordinate.is_nan() {
         coordinate = -1.;
     }
@@ -157,5 +157,94 @@ pub(crate) fn grid(x: &Tensor, grid: &Tensor, options: GridSampleOptions) -> Res
             }
             <T as ReduceElement>::from_f64(sum)
         })
+    )))
+}
+
+// Store the transpose of each one-dimensional sampling table in compressed
+// rows. All batches and channels share the geometry. Each input receives one
+// F64 sum, avoiding atomics and repeated rounding on large upsampling ratios.
+#[cfg(feature = "autograd")]
+struct ReverseAxis {
+    starts: Vec<usize>,
+    entries: Vec<(usize, f64)>,
+}
+
+#[cfg(feature = "autograd")]
+impl ReverseAxis {
+    fn new(grad: &Tensor, input: usize, output: usize, options: ResizeOptions) -> Result<Self> {
+        let length = input
+            .checked_add(1)
+            .ok_or(Error::ShapeElementCountOverflow)?;
+        let mut starts = axis_table(grad, length, |_| 0usize)?;
+        let weights = |i| taps(i, input, output, options);
+        let selected = |i| nearest(i, input, output, options.mode == ResizeMode::NearestExact);
+        for i in 0..output {
+            if options.mode == ResizeMode::Linear {
+                for (index, _) in weights(i) {
+                    starts[index] += 1;
+                }
+            } else {
+                starts[selected(i)] += 1;
+            }
+        }
+        let mut count = 0usize;
+        for end in &mut starts {
+            count = count
+                .checked_add(*end)
+                .ok_or(Error::ShapeElementCountOverflow)?;
+            *end = count;
+        }
+        let mut entries = axis_table(grad, count, |_| (0usize, 0.))?;
+        // Fill from the back to preserve the source traversal order.
+        for i in (0..output).rev() {
+            if options.mode == ResizeMode::Linear {
+                let taps = weights(i);
+                let total = taps.clone().map(|(_, w)| w).sum::<f64>();
+                for (index, w) in taps {
+                    starts[index] -= 1;
+                    entries[starts[index]] = (i, w / total);
+                }
+            } else {
+                let index = selected(i);
+                starts[index] -= 1;
+                entries[starts[index]] = (i, 1.);
+            }
+        }
+        Ok(Self { starts, entries })
+    }
+
+    fn lane(&self, i: usize) -> &[(usize, f64)] {
+        &self.entries[self.starts[i]..self.starts[i + 1]]
+    }
+}
+
+#[cfg(feature = "autograd")]
+pub(crate) fn resize_grad(
+    grad: &Tensor,
+    [h, w]: [usize; 2],
+    options: ResizeOptions,
+) -> Result<Tensor> {
+    let [n, c, oh, ow] = *grad.dims() else {
+        unreachable!("canonical seed")
+    };
+    let shape = [n, c, h, w];
+    if grad.elem_count() == 0 {
+        return Tensor::zeros(shape, grad.dtype(), grad.device());
+    }
+    let rows = ReverseAxis::new(grad, h, oh, options)?;
+    let cols = ReverseAxis::new(grad, w, ow, options)?;
+    floats!(grad, |T| image::<T, _>(grad, |g| write(
+        grad,
+        shape,
+        SpatialLayout::ChannelsFirst,
+        |b, ch, y, x| {
+            let mut sum = 0.;
+            for &(oy, wy) in rows.lane(y) {
+                for &(ox, wx) in cols.lane(x) {
+                    sum += (wy * wx) * g.at(b, ch, oy, ox).to_f64();
+                }
+            }
+            <T as ReduceElement>::from_f64(sum)
+        }
     )))
 }

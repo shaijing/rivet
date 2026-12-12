@@ -17,9 +17,9 @@ pub use aux::DetachAux;
 pub(crate) use graph::VjpRule;
 pub use mode::{GradModeGuard, enable_grad, is_grad_enabled, no_grad};
 pub(crate) use rules::{
-    ActivationRule, AdvancedRule, ArithmeticRule, ExtremeRule, IndexRule, LocalOp, MaskRule,
-    NormRule, OrderingRule, PaddingRule, ShapeRule, SpatialRule, SpectralRule, StatisticsRule,
-    UnaryRule, VectorRule, sum_to_shape,
+    ActivationRule, AdvancedRule, AffineRule, ArithmeticRule, ExtremeRule, GridRule, IndexRule,
+    InterpolationRule, LocalOp, MaskRule, NormRule, OrderingRule, PaddingRule, ShapeRule,
+    SpatialRule, SpectralRule, StatisticsRule, StructuredRule, UnaryRule, VectorRule, sum_to_shape,
 };
 pub use transform::{
     Argnums, MultiPullback, Pullback, StructuredPullback, TensorTree, TransformError, grad,
