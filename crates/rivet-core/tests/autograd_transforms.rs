@@ -167,7 +167,8 @@ fn failed_callbacks_and_unwinding_restore_both_modes() -> Result<()> {
 fn reject_nested_and_escaped_transforms_without_publishing_gradients() -> Result<()> {
     let x = Tensor::full(2f32, (), &CPU)?.require_grad()?;
     let higher = AutogradErrorKind::HigherOrderUnsupported;
-    expect_kind(grad(grad(energy))(&x), higher);
+    assert_eq!(grad(grad(energy))(&x)?.to_scalar::<f32>()?, 2.);
+    expect_kind(grad(grad(grad(energy)))(&x), higher);
     expect_kind(
         grad(|t| {
             x.backward()?;

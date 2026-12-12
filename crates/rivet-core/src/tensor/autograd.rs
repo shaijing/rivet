@@ -1,6 +1,7 @@
 //! Attach history at the logical tensor boundary, leaving storage immutable.
 use super::{Tensor, Tensor_, TensorId};
 use crate::autograd::graph::{Node, NodeKind, ProductOp, SavedTensor, VjpRule};
+use crate::autograd::mode::Layer;
 use crate::autograd::{AutogradError, AutogradErrorKind, is_grad_enabled};
 use crate::{DType, Error, Result};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -58,9 +59,29 @@ impl Tensor {
         Ok(())
     }
 
-    pub(crate) fn temporary_leaf(&self, op: &'static str) -> Result<Self> {
+    pub(crate) fn temporary_leaf(&self, op: &'static str, layer: Layer) -> Result<Self> {
         self.validate_leaf(op)?;
-        Ok(self.alias_with_history(Some(NodeKind::Leaf { slot: None })))
+        let outer = Node::project(&self.0.history, layer.parent);
+        let node = Arc::new(Node {
+            id: TensorId::new(),
+            kind: NodeKind::Leaf { slot: None },
+            layer,
+            outer,
+        });
+        Ok(self.with_history(Some(node)))
+    }
+
+    // Reuse the node's identity so a saved value joins the correct outer
+    // edges. This never mutates the original handle or backing allocation.
+    pub(crate) fn with_history(&self, history: Option<Arc<Node>>) -> Self {
+        Self(Arc::new(Tensor_ {
+            id: history.as_ref().map_or_else(TensorId::new, |n| n.id),
+            storage: Arc::clone(&self.0.storage),
+            layout: self.layout().clone(),
+            dtype: self.dtype(),
+            device: self.device().clone(),
+            history,
+        }))
     }
 
     pub(crate) fn history(&self) -> Option<&Arc<Node>> {
@@ -190,6 +211,27 @@ impl Tensor {
     ) -> Result<Self> {
         if !inputs.iter().flatten().any(|t| t.requires_grad()) || !is_grad_enabled() {
             return Ok(self);
+        }
+        // Independent temporary graphs cannot be combined as if one were
+        // the parent of the other. Persistent values may be captured freely.
+        let mut active: Option<Layer> = None;
+        for node in inputs.iter().flatten().filter_map(|t| t.history()) {
+            let layer = node.layer;
+            if layer.id == 0 {
+                continue;
+            }
+            if let Some(previous) = active {
+                if layer.id != previous.id
+                    && layer.parent != previous.id
+                    && previous.parent != layer.id
+                {
+                    return Err(crate::autograd::higher_order("record", self.dtype()));
+                }
+                if previous.parent == layer.id {
+                    continue;
+                }
+            }
+            active = Some(layer);
         }
         let kind = NodeKind::Op {
             inputs: Box::new(inputs.map(|t| t.and_then(|x| x.0.history.clone()))),

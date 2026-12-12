@@ -108,9 +108,7 @@ fn callback_errors_and_nested_transforms_leave_the_input_unchanged() -> Result<(
     assert!(matches!(bad, Err(TransformError::Callback("callback"))));
     let good = grad_wrt(|xs| xs[0].square(), [0])?;
     let nested = grad_wrt(|xs| Ok(good(xs)?.remove(0)), [0])?;
-    assert!(
-        matches!(nested(std::slice::from_ref(&x)),Err(Error::Autograd(err)) if err.kind == AutogradErrorKind::HigherOrderUnsupported)
-    );
+    assert_eq!(nested(std::slice::from_ref(&x))?[0].to_scalar::<f32>()?, 2.);
     assert_eq!(good(std::slice::from_ref(&x))?[0].to_scalar::<f32>()?, 4.);
     assert!(x.grad()?.is_none());
     Ok(())

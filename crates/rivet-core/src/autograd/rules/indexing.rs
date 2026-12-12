@@ -4,7 +4,7 @@ use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::{Layout, Result, Shape, Tensor};
 use std::sync::Arc;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum IndexRule {
     Empty(Shape),
     View(Box<Selection>),
@@ -20,7 +20,7 @@ pub(crate) enum IndexRule {
     },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Selection {
     input: Shape,
     positions: Layout,

@@ -48,7 +48,7 @@
     "non_leaf_require_grad": "InvalidLeaf",
     "integer_require_grad": "InvalidLeaf",
     "unimplemented_op": "BackwardUnsupported",
-    "nested_grad": "HigherOrderUnsupported",
+    "third_order_grad": "HigherOrderUnsupported",
     "poisoned_slot": "LockPoisoned"
   }
 }

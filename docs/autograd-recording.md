@@ -1,6 +1,6 @@
 # Tensor 一阶自动微分与记录模式
 
-Rust 启用 `rivet-core` 的 `autograd` feature 后可以记录前向历史。Python 扩展默认启用。CPU F32 和 F64 支持广播四则运算、平方、归约、形状变换、矩阵乘法、基础切片、索引、激活和特征归一化。用 `backward` 将梯度累加到可达叶子，或用函数变换返回梯度。完整训练示例见[线性回归](autograd-training.md)，新增算子的适用范围见[支持矩阵](autograd-support.md)。
+Rust 启用 `rivet-core` 的 `autograd` feature 后可以记录前向历史。Python 扩展默认启用。CPU F32 和 F64 支持广播四则运算、平方、归约、形状变换、矩阵乘法、基础切片、索引、激活、特征归一化、卷积、池化和频域变换。用 `backward` 将梯度累加到可达叶子，或用函数变换返回梯度。完整训练示例见[线性回归](autograd-training.md)，新增算子的适用范围见[支持矩阵](autograd-support.md)。
 
 ## 选择求导入口
 
@@ -114,7 +114,7 @@ fn main() -> Result<()> {
 
 每次变换调用为输入创建独立的临时叶子，调用者无需先执行 `require_grad()`。闭包捕获的其他张量即使与输入共享存储，也视作常量。若函数返回与输入无关的浮点张量或显式 detach 的结果，返回与输入同形、同类型的零梯度。值与梯度均无历史，原有叶子的梯度不变。函数需要返回单个 F32 或 F64 Tensor。
 
-`vjp` 只执行一次前向，返回的 pullback 不保留回调。调用时每个种子独立求导，可以跨线程复用。标量输出也可以调用 `apply_scalar()`。外层 `no_grad` 不会关闭变换内部的前向追踪，函数内部的 `no_grad` 仍然生效。嵌套求导、在回调里反传或再次对逸出的临时值求导会得到 `HigherOrderUnsupported`。高阶求导尚未开放。
+`vjp` 只执行一次前向，返回的 pullback 不保留回调。调用时每个种子独立求导，可以跨线程复用。标量输出也可以调用 `apply_scalar()`。外层 `no_grad` 不会关闭变换内部的前向追踪，函数内部的 `no_grad` 仍然生效。可微原语支持[两层嵌套求导](autograd-higher.md)。三阶变换、回调里显式反传或再次对逸出的临时值求导会得到 `HigherOrderUnsupported`。
 
 [多输入求导](autograd-multi.md)支持按位置选择参数。Rust 使用 `grad_wrt` 或 `value_and_grad_wrt`，Python 使用 `argnums`。即使两个位置传入同一个句柄，也分别返回偏导数。
 
@@ -132,7 +132,10 @@ fn main() -> Result<()> {
 | [选择与激活](autograd-activation.md) | where_cond、exp、log、relu 和 softmax 均支持非连续布局。 |
 | [特征归一化](autograd-normalization.md) | layer_norm 与 rms_norm 支持多特征轴和广播参数。 |
 | 比较、离散输出、只依赖形状的构造 | 输出不传播历史，例如 `x > 0`、`x.ones_like()`。 |
-| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。例如高级索引、masked_softmax 和卷积。可显式使用 `no_grad`。 |
+| [卷积与池化](autograd-spatial.md) | 普通和转置卷积支持输入、权重和偏置梯度。平均和最大池化支持固定和自适应窗口。 |
+| [频域变换](autograd-spectral.md) | FFT 系列按末轴实虚对计算伴随，STFT 支持可选窗口梯度。 |
+| [半精度输入](autograd-precision.md) | F16/BF16 可用 require_grad_f32() 创建独立 F32 叶子。 |
+| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。例如高级索引、masked_softmax 和网格采样。可显式使用 `no_grad`。 |
 | 标量与数组提取、NumPy、DLPack、文件写入 | 即使位于 `no_grad` 中，也需先 `detach()`。NPZ 与 SafeTensors 在写入之前检查整个输入集合。 |
 | 独占转换 | 带历史时保留原句柄并拒绝转换。detach 后仍需结束所有共享别名和快照的生命周期。 |
 

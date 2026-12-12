@@ -44,6 +44,12 @@ macro_rules! floats {
 }
 
 mod conv;
+#[cfg(feature = "autograd")]
+mod pool_grad;
+#[cfg(feature = "autograd")]
+pub(crate) use conv::{conv_input_grad, conv_weight_grad};
+#[cfg(feature = "autograd")]
+pub(crate) use pool_grad::pool_grad;
 mod resize;
 pub(crate) use conv::{conv, fold, fold_image};
 pub(crate) use resize::{grid, resize};
@@ -169,6 +175,21 @@ fn forward_len(
     Ok((padded - span) / stride + 1)
 }
 
+fn pool_range(size: usize, options: Pool2dOptions, axis: usize, i: usize) -> Range<usize> {
+    let start = i * options.stride[axis];
+    let pad = options.padding[axis];
+    let end = (start + options.kernel_size[axis] - pad).min(size);
+    start.saturating_sub(pad)..end
+}
+
+fn adaptive_range(size: usize, count: usize, i: usize) -> Range<usize> {
+    let size = size as u128;
+    let count = count as u128;
+    let start = i as u128 * size / count;
+    let end = ((i as u128 + 1) * size).div_ceil(count);
+    start as usize..end as usize
+}
+
 pub(crate) fn pool(x: &Tensor, options: Pool2dOptions, average: Option<bool>) -> Result<Tensor> {
     let mut output = [0; 2];
     for (i, n) in output.iter_mut().enumerate() {
@@ -188,12 +209,7 @@ pub(crate) fn pool(x: &Tensor, options: Pool2dOptions, average: Option<bool>) ->
     } else {
         None
     };
-    let range = |axis: usize, i: usize| {
-        let start = i * options.stride[axis];
-        let pad = options.padding[axis];
-        let end = (start + options.kernel_size[axis] - pad).min(x.dims()[axis + 2]);
-        start.saturating_sub(pad)..end
-    };
+    let range = |axis: usize, i: usize| pool_range(x.dims()[axis + 2], options, axis, i);
     pool_windows(x, output, options.layout, average.is_some(), divisor, range)
 }
 
@@ -206,13 +222,7 @@ pub(crate) fn adaptive(
     if output.contains(&0) {
         return Err(invalid("adaptive_pool2d", "output size must be positive"));
     }
-    let range = |axis: usize, i: usize| {
-        let size = x.dims()[axis + 2] as u128;
-        let count = output[axis] as u128;
-        let start = i as u128 * size / count;
-        let end = ((i as u128 + 1) * size).div_ceil(count);
-        start as usize..end as usize
-    };
+    let range = |axis: usize, i: usize| adaptive_range(x.dims()[axis + 2], output[axis], i);
     let ranges = [
         axis_table(x, output[0], |i| range(0, i))?,
         axis_table(x, output[1], |i| range(1, i))?,

@@ -65,7 +65,21 @@ impl Device {
                 matches!(dtype, DType::F32 | DType::F64)
                     && matches!(
                         op,
-                        Narrow
+                        Conv1d
+                            | Conv2d
+                            | ConvTranspose1d
+                            | ConvTranspose2d
+                            | AvgPool2d
+                            | MaxPool2d
+                            | AdaptiveAvgPool2d
+                            | AdaptiveMaxPool2d
+                            | Fft
+                            | Ifft
+                            | FftComplex
+                            | Rfft
+                            | Irfft
+                            | Stft
+                            | Narrow
                             | Get
                             | GetOnDim
                             | Slice

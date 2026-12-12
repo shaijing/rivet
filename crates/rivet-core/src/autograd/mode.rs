@@ -54,17 +54,50 @@ pub fn enable_grad<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-thread_local! {
-    static DIFFERENTIATING: Cell<bool> = const { Cell::new(false) };
+// A layer identifies one invocation, not the thread or its current depth.
+// Zero is reserved for ordinary eager execution outside a transform.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Layer {
+    pub(crate) id: u64,
+    pub(crate) parent: u64,
 }
 
-// Independent of RECORDING: no_grad inside a callback must not allow nested
-// differentiation. Keep the anonymous guard local to this thread.
-pub(super) fn enter_derivative(op: &'static str, dtype: crate::DType) -> crate::Result<impl Drop> {
-    if DIFFERENTIATING.replace(true) {
+thread_local! {
+    static ACTIVE: Cell<Layer> = const { Cell::new(Layer {id:0, parent:0}) };
+    static REVERSING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn active() -> Layer {
+    ACTIVE.get()
+}
+
+pub(super) fn next(dtype: crate::DType) -> crate::Result<Layer> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let parent = active();
+    if parent.parent != 0 || REVERSING.get() {
+        return Err(super::higher_order("grad", dtype));
+    }
+    Ok(Layer {
+        id: NEXT.fetch_add(1, Ordering::Relaxed),
+        parent: parent.id,
+    })
+}
+
+pub(super) fn enter(layer: Layer) -> impl Drop {
+    let previous = ACTIVE.replace(layer);
+    std::mem::DropGuard::new(PhantomData::<Rc<()>>, move |_| ACTIVE.set(previous))
+}
+
+pub(super) fn reverse(
+    op: &'static str,
+    dtype: crate::DType,
+    parent: u64,
+) -> crate::Result<impl Drop> {
+    if active().id != parent || REVERSING.replace(true) {
         return Err(super::higher_order(op, dtype));
     }
     Ok(std::mem::DropGuard::new(PhantomData::<Rc<()>>, |_| {
-        DIFFERENTIATING.set(false)
+        REVERSING.set(false)
     }))
 }

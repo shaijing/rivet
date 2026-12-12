@@ -78,7 +78,7 @@ def test_callback_contract_and_recovery_after_nested_differentiation():
         return energy(t)
 
     for transform in (
-        grad(derivative),
+        grad(grad(derivative)),
         grad(recursive_backward),
         grad(lambda t: pullback.apply_scalar().sum()),
     ):

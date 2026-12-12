@@ -1,4 +1,5 @@
 //! Immutable reverse edges. Only a persistent leaf has a writable gradient slot.
+use super::mode::Layer;
 use crate::{Layout, Shape, Storage, Tensor, TensorId};
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -7,7 +8,10 @@ pub(crate) struct Node {
     pub(crate) id: TensorId,
     pub(crate) kind: NodeKind,
     // Follow transformed values even when a callback sends them to a worker.
-    pub(crate) has_temporary: bool,
+    pub(crate) layer: Layer,
+    // The same value seen from the enclosing transform. Only nested calls
+    // build a projection. It never points back to its inner counterpart.
+    pub(crate) outer: Option<Arc<Node>>,
 }
 
 pub(crate) enum NodeKind {
@@ -39,7 +43,10 @@ impl ProductOp {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum VjpRule {
+    Spectral(super::SpectralRule),
+    Spatial(super::SpatialRule),
     Activation(super::ActivationRule),
     Index(super::IndexRule),
     Norm(super::NormRule),
@@ -79,6 +86,8 @@ impl fmt::Debug for Node {
         match &self.kind {
             NodeKind::Leaf { .. } => summary.field("op", &"leaf"),
             NodeKind::Op { rule, .. } => match rule {
+                VjpRule::Spectral(rule) => summary.field("spectral", rule),
+                VjpRule::Spatial(rule) => summary.field("spatial", rule),
                 VjpRule::Activation(rule) => summary.field("activation", rule),
                 VjpRule::Index(rule) => summary.field("indexing", rule),
                 VjpRule::Norm(rule) => summary.field("normalization", rule),
@@ -98,18 +107,70 @@ impl fmt::Debug for Node {
 
 impl Node {
     pub(crate) fn new(id: TensorId, kind: NodeKind) -> Self {
-        let has_temporary = match &kind {
-            NodeKind::Leaf { slot } => slot.is_none(),
-            NodeKind::Op { inputs, .. } => inputs.iter().flatten().any(|n| n.has_temporary),
+        let NodeKind::Op { inputs, rule } = &kind else {
+            return Self {
+                id,
+                kind,
+                layer: Layer::default(),
+                outer: None,
+            };
+        };
+        let layer = inputs
+            .iter()
+            .flatten()
+            .map(|p| p.layer)
+            .max_by_key(|l| l.id)
+            .unwrap_or_default();
+        // All inner edges terminate at temporary leaves. For the outer
+        // graph, substitute their original histories and preserve captures.
+        let outer = if layer.parent != 0 {
+            let parents: Box<[_]> = inputs
+                .iter()
+                .map(|p| Self::project(p, layer.parent))
+                .collect();
+            parents.iter().any(Option::is_some).then(|| {
+                Arc::new(Self {
+                    id: TensorId::new(),
+                    kind: NodeKind::Op {
+                        inputs: parents,
+                        rule: rule.clone(),
+                    },
+                    layer: Layer {
+                        id: layer.parent,
+                        parent: 0,
+                    },
+                    outer: None,
+                })
+            })
+        } else {
+            None
         };
         Self {
             id,
             kind,
-            has_temporary,
+            layer,
+            outer,
+        }
+    }
+
+    pub(crate) fn project(edge: &Option<Arc<Self>>, parent: u64) -> Option<Arc<Self>> {
+        let node = edge.as_ref()?;
+        if parent == 0 {
+            return None;
+        }
+        if node.layer.id == parent {
+            Some(node.clone())
+        } else if node.layer.parent == parent {
+            node.outer.clone()
+        } else {
+            None
         }
     }
 
     fn take_parents(&mut self, pending: &mut Vec<Arc<Node>>) {
+        if let Some(node) = self.outer.take() {
+            pending.push(node);
+        }
         if let NodeKind::Op { inputs, .. } = &mut self.kind {
             for edge in inputs.iter_mut().filter_map(Option::take) {
                 pending.push(edge);

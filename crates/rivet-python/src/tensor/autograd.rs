@@ -7,6 +7,13 @@ impl PyTensor {
         self.inner.require_grad().map(Self::from).map_err(to_py_err)
     }
 
+    /// Promote float16 or bfloat16 data to an independent float32 leaf.
+    fn require_grad_f32(&self, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| self.inner.require_grad_f32())
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
     #[getter]
     fn requires_grad(&self) -> bool {
         self.inner.requires_grad()

@@ -1,8 +1,6 @@
 //! Positional transforms. Temporary leaf identity isolates each invocation
 //! from the caller's gradient slots and any other tensors captured by f.
-use super::{
-    AutogradError, AutogradErrorKind, DetachAux, Output, enable_grad, mode, reject_temporary,
-};
+use super::{AutogradError, AutogradErrorKind, DetachAux, Output, enable_grad, higher_order, mode};
 use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};
 use std::collections::HashSet;
 
@@ -71,8 +69,9 @@ pub fn try_vjp<F, E>(f: F, x: &Tensor) -> std::result::Result<(Tensor, Pullback)
 where
     F: FnOnce(&Tensor) -> std::result::Result<Tensor, E>,
 {
-    let input = temporary(x)?;
-    let ((value, ()), output) = forward(|| f(&input).map(|t| (t, ())), input.dtype())?;
+    let layer = mode::next(x.dtype())?;
+    let input = temporary(x, layer)?;
+    let ((value, ()), output) = forward(|| f(&input).map(|t| (t, ())), layer)?;
     Ok((
         value,
         Pullback {
@@ -82,16 +81,25 @@ where
     ))
 }
 
-fn temporary(x: &Tensor) -> Result<Tensor> {
-    reject_temporary(x, "vjp")?;
-    x.temporary_leaf("vjp")
+fn check_input(x: &Tensor, layer: mode::Layer) -> Result<()> {
+    if x.history()
+        .is_some_and(|n| n.layer.id != 0 && n.layer.id != layer.parent)
+    {
+        return Err(higher_order("vjp", x.dtype()));
+    }
+    Ok(())
+}
+
+fn temporary(x: &Tensor, layer: mode::Layer) -> Result<Tensor> {
+    check_input(x, layer)?;
+    x.temporary_leaf("vjp", layer)
 }
 
 fn forward<E, A: DetachAux>(
     f: impl FnOnce() -> std::result::Result<(Tensor, A), E>,
-    dtype: DType,
+    layer: mode::Layer,
 ) -> std::result::Result<((Tensor, A), Output), TransformError<E>> {
-    let _scope = mode::enter_derivative("vjp", dtype)?;
+    let _scope = mode::enter(layer);
     let (y, aux) = enable_grad(f).map_err(TransformError::Callback)?;
     if !matches!(y.dtype(), DType::F32 | DType::F64) {
         return Err(Error::Autograd(AutogradError {
@@ -102,11 +110,24 @@ fn forward<E, A: DetachAux>(
         })
         .into());
     }
+    // A callback may return a temporary saved by a previous invocation.
+    // Its numeric value may be reused only after an explicit detach.
+    if y.history()
+        .is_some_and(|n| n.layer.id != 0 && n.layer.id != layer.id && n.layer.id != layer.parent)
+    {
+        return Err(higher_order("vjp", y.dtype()).into());
+    }
     let mut output = Output::new(&y);
     // A function returning only a captured value has a zero derivative.
     // Avoid retaining its unrelated graph for the pullback's lifetime.
-    output.root = output.root.filter(|root| root.has_temporary);
-    let value = if y.requires_grad() { y.detach() } else { y };
+    output.parent = layer.parent;
+    let outer = super::graph::Node::project(&output.root, layer.parent);
+    output.root = output.root.filter(|root| root.layer.id == layer.id);
+    let value = if y.requires_grad() {
+        y.with_history(outer)
+    } else {
+        y
+    };
     Ok(((value, aux.detach_aux()), output))
 }
 
@@ -210,6 +231,7 @@ impl Argnums {
         tensor: impl Fn(&mut A) -> Option<&mut Tensor>,
         f: impl FnOnce(&[A]) -> std::result::Result<(Tensor, B), E>,
     ) -> std::result::Result<WithAux<B, Vec<Tensor>>, TransformError<E>> {
+        let mut layer = None;
         let mut targets = Vec::with_capacity(self.0.len());
         let mut ids = Vec::with_capacity(self.0.len());
         for &index in &self.0 {
@@ -221,22 +243,29 @@ impl Argnums {
                 op: "argnums",
                 reason: "selected argument must be a Tensor",
             })?;
-            *x = temporary(x)?;
+            let selected = match layer {
+                Some(l) => l,
+                None => *layer.insert(mode::next(x.dtype())?),
+            };
+            *x = temporary(x, selected)?;
             targets.push(Target::new(x));
             ids.push(x.id());
         }
-        // Unselected positions are constants. Remove existing histories so
-        // they neither build unnecessary branches nor receive any gradients.
+        let layer = layer.expect("validated argument selection is nonempty");
+        // Unselected positions are constants for this pass, but a partial
+        // derivative may still depend on them in the enclosing transform.
         for arg in &mut args {
             if let Some(x) = tensor(arg)
                 && x.requires_grad()
                 && ids.binary_search(&x.id()).is_err()
             {
-                reject_temporary(x, "vjp")?;
-                *x = x.detach();
+                check_input(x, layer)?;
+                if layer.parent == 0 || x.history().is_none_or(|n| n.layer.id != layer.parent) {
+                    *x = x.detach();
+                }
             }
         }
-        let (value, output) = forward(|| f(&args), targets[0].dtype)?;
+        let (value, output) = forward(|| f(&args), layer)?;
         drop(args);
         let mut table = output.reverse(None, Some(&ids))?;
         let gradients = targets
@@ -310,8 +339,9 @@ where
     F: Fn(&Tensor) -> Result<(Tensor, A)>,
 {
     move |x| {
-        let input = temporary(x)?;
-        let (value, output) = forward(|| f(&input), input.dtype()).map_err(core_error)?;
+        let layer = mode::next(x.dtype())?;
+        let input = temporary(x, layer)?;
+        let (value, output) = forward(|| f(&input), layer).map_err(core_error)?;
         let pullback = Pullback {
             output,
             target: Target::new(&input),

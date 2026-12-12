@@ -39,11 +39,15 @@ fn seed_for(output: &Output, seed: Option<&Tensor>, op: &'static str) -> Result<
         )));
     }
     // Identity and add may pass this exact handle through to a leaf slot.
-    Ok(if seed.requires_grad() {
-        seed.detach()
-    } else {
-        seed.clone()
-    })
+    Ok(
+        if seed.requires_grad()
+            && (output.parent == 0 || seed.history().is_none_or(|n| n.layer.id != output.parent))
+        {
+            seed.detach()
+        } else {
+            seed.clone()
+        },
+    )
 }
 
 /// Functional targets are temporary leaves allocated in request order, so
@@ -164,7 +168,7 @@ pub(super) fn run(
                     if !needed[&parent.id] {
                         continue;
                     }
-                    let contribution = rules::apply(rule, position, &grad)?;
+                    let contribution = rules::apply(node, rule, position, &grad)?;
                     match pending.entry(parent.id) {
                         Entry::Vacant(entry) => {
                             entry.insert(contribution);

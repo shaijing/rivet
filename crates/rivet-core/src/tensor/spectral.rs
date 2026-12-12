@@ -1,6 +1,8 @@
 //! One-dimensional spectral transforms. Complex values are stored as a
 //! trailing axis of length two, ordered [real, imaginary].
 use super::{Tensor, axis::resolve};
+#[cfg(feature = "autograd")]
+use crate::autograd::{SpectralRule, VjpRule};
 use crate::cpu_backend::spectral::{self, Transform};
 use crate::{DType, Error, Result};
 
@@ -46,28 +48,23 @@ fn invalid(op: &'static str, reason: &'static str) -> Error {
 impl Tensor {
     /// Full complex spectrum of a real signal. Appends a [real, imaginary] axis.
     pub fn fft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        check_untracked!("fft", self);
         self.spectrum(dim, n, norm, Transform::Real)
     }
     /// Full complex spectrum of a [real, imaginary] pair tensor. The signed
     /// axis is resolved without counting the trailing pair axis.
     pub fn fft_complex(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        check_untracked!("fft_complex", self);
         self.spectrum(dim, n, norm, Transform::Complex)
     }
     /// Invert a full complex spectrum, retaining the trailing pair axis.
     pub fn ifft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        check_untracked!("ifft", self);
         self.spectrum(dim, n, norm, Transform::Inverse)
     }
     /// One-sided complex spectrum of a real input, keeping n / 2 + 1 bins.
     pub fn rfft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        check_untracked!("rfft", self);
         self.spectrum(dim, n, norm, Transform::OneSided)
     }
     /// Invert a one-sided spectrum. Set n explicitly for odd original lengths.
     pub fn irfft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        check_untracked!("irfft", self);
         self.spectrum(dim, n, norm, Transform::InverseReal)
     }
 
@@ -107,7 +104,18 @@ impl Tensor {
         if kind != Transform::InverseReal {
             shape.push(2);
         }
-        spectral::transform(self, shape, axis, length, norm, kind)
+        let output = spectral::transform(self, shape, axis, length, norm, kind)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || {
+            Ok(VjpRule::Spectral(SpectralRule::Transform {
+                kind,
+                axis,
+                length,
+                width: self.dims()[axis],
+                norm,
+            }))
+        })?;
+        Ok(output)
     }
 
     fn check_spectral_dtype(&self, op: &'static str) -> Result<()> {
@@ -123,7 +131,6 @@ impl Tensor {
     /// Window the last axis and return [..., frequency, frame, 2].
     /// Centering uses zero padding. Short windows are centered in the frame.
     pub fn stft(&self, options: StftOptions, window: Option<&Self>) -> Result<Self> {
-        check_untracked!("stft", self, window);
         self.check_spectral_dtype("stft")?;
         let (&length, leading) = self.dims().split_last().ok_or(Error::InvalidRank {
             expected: 1,
@@ -162,12 +169,18 @@ impl Tensor {
         let bins = if options.onesided { n / 2 + 1 } else { n };
         let mut shape = leading.to_vec();
         shape.extend([bins, frames, 2]);
-        // The kernel reads the window as a host vector. During no_grad,
-        // drop any input history before reaching that export boundary.
+        let output = spectral::frames(
+            self,
+            shape,
+            options,
+            window.map(|w| (w.storage(), w.layout())),
+        )?;
         #[cfg(feature = "autograd")]
-        let window = window.map(Tensor::untracked_alias);
-        #[cfg(feature = "autograd")]
-        let window = window.as_ref();
-        spectral::frames(self, shape, options, window)
+        let output = output.record_optional([Some(self), window], || {
+            Ok(VjpRule::Spectral(SpectralRule::stft(
+                self, window, options, frames,
+            )?))
+        })?;
+        Ok(output)
     }
 }

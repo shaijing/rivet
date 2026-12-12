@@ -3,7 +3,7 @@
 use crate::autograd::VjpRule;
 use crate::{DType, Device, Error, Result, Shape, Tensor};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum ShapeRule {
     Reshape(Shape),
     Transpose(usize, usize),
@@ -13,7 +13,7 @@ pub(crate) enum ShapeRule {
     Reduce(Box<Reduction>),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Reduction {
     input: Shape,
     // A scalar seed already broadcasts without any inserted dimensions.

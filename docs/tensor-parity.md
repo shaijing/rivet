@@ -27,7 +27,12 @@ The Python methods on `rivet.Tensor` call the corresponding `rivet_core::Tensor`
 - [Reproducible streams and weighted sampling](tensor-sampling.md)
 - [Probabilities, special functions and integer math](tensor-numerics.md)
 
+- [Second derivatives](autograd-higher.md) and [low-precision inputs](autograd-precision.md)
+- [Convolution and pooling gradients](autograd-spatial.md) and [spectral adjoints](autograd-spectral.md)
+
 ## Design proposals
+
+- [Autograd extension assessment](autograd-extensions.md)
 
 - [Automatic differentiation in Rust and Python (中文设计草案)](tensor-autograd.md)
 

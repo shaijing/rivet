@@ -4,7 +4,7 @@ use crate::autograd::graph::SavedTensor;
 use crate::{Error, Result, Shape, Tensor};
 use std::sync::Arc;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum ArithmeticRule {
     Broadcast(Shape),
     Neg,
@@ -16,7 +16,12 @@ pub(crate) enum ArithmeticRule {
 }
 
 impl ArithmeticRule {
-    pub(crate) fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
+    pub(super) fn apply(
+        &self,
+        position: usize,
+        grad: &Tensor,
+        ctx: &super::Context<'_>,
+    ) -> Result<Tensor> {
         match self {
             Self::Broadcast(shape) => sum_to_shape(grad, shape),
             Self::Sub if position == 0 => Ok(grad.clone()),
@@ -25,15 +30,17 @@ impl ArithmeticRule {
                 numerator,
                 denominator,
             } => {
-                let y = Tensor::from_saved(denominator)?;
+                let y = ctx.input(denominator, 1)?;
                 if position == 0 {
                     return grad.div(&y);
                 }
-                let x =
-                    Tensor::from_saved(numerator.as_deref().ok_or(Error::InvalidArgument {
+                let x = ctx.input(
+                    numerator.as_deref().ok_or(Error::InvalidArgument {
                         op: "backward",
                         reason: "missing numerator for division",
-                    })?)?;
+                    })?,
+                    0,
+                )?;
                 // -g * ((x / y) / y) avoids overflow/underflow from squaring y.
                 grad.neg()?.mul(&x.div(&y)?.div(&y)?)
             }

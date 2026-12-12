@@ -69,6 +69,24 @@ impl Tensor {
         self.copy_to(self.device())
     }
 
+    /// Promote an F16 or BF16 value to an independent, contiguous F32 leaf.
+    ///
+    /// Gradients accumulate on the returned leaf in F32. Promotion starts a
+    /// new graph and cannot recover precision lost when storing the input.
+    /// Use [`Self::require_grad`] directly for F32 or F64 inputs.
+    #[cfg(feature = "autograd")]
+    pub fn require_grad_f32(&self) -> Result<Self> {
+        if !matches!(self.dtype(), DType::F16 | DType::BF16) {
+            return Err(crate::Error::Autograd(crate::autograd::AutogradError {
+                kind: crate::autograd::AutogradErrorKind::InvalidLeaf,
+                op: "require_grad_f32",
+                dtype: self.dtype(),
+                reason: "explicit F32 promotion requires float16 or bfloat16 input".into(),
+            }));
+        }
+        self.to_dtype(DType::F32)?.require_grad()
+    }
+
     pub fn to_dtype(&self, dtype: DType) -> Result<Self> {
         check_untracked!("to_dtype", self);
         if dtype == self.dtype() {

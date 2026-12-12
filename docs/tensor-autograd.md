@@ -1,6 +1,6 @@
 # Rivet Tensor 自动微分设计
 
-**状态**　已交付 [CPU F32/F64 一阶求导](autograd-recording.md)、[多输入与辅助结果](autograd-aux.md)、[线性回归训练闭环](autograd-training.md)和 [P1 数据与模型算子](autograd-support.md)。高阶求导与低精度扩展仍为后续方向。另见[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)与[推理基线](autograd-baseline.md)。
+**状态**　已交付 [CPU F32/F64 一阶求导](autograd-recording.md)、[多输入与辅助结果](autograd-aux.md)、[线性回归训练闭环](autograd-training.md)和 [P1 数据与模型算子](autograd-support.md)。另支持[嵌套二阶求导](autograd-higher.md)、[半精度输入提升](autograd-precision.md)、[卷积与池化](autograd-spatial.md)以及[频域一阶反传](autograd-spectral.md)。另见[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)与[推理基线](autograd-baseline.md)。
 
 ### 已提供的诊断
 
@@ -299,7 +299,7 @@ for _ in range(3):
 
 - 只有受支持的浮点张量可成为叶子。整数、U8 掩码、索引和比较结果不携带梯度。允许这些值作为选择条件或索引。浮点转整数、量化以及跨 NumPy、DLPack、文件的往返必须明确告知调用者梯度边界，要求对追踪值先 detach 再导出。
 - 未支持的浮点操作只要收到追踪输入就返回包含算子名、dtype 和原因的错误。普通无追踪输入沿用已有实现。对标量提取和外部库转换，提供显式的停梯度路径，不隐式转换为可微的数值。
-- 最大值并列、排序、离散采样、伪量化、复数与 FFT、半精度累积以及卷积梯度需分别给出约定和对照测试。首版不承诺直通估计器或自动混合精度。
+- 排序、离散采样、伪量化和自动混合精度仍有限制。最大池化并列值按行优先选首项。频域求导使用末轴实虚对的实内积。
 
 ## 7. Rust 模块与 Python 绑定
 
@@ -322,16 +322,11 @@ for _ in range(3):
 
 **扩展规则**　内置算子先使用枚举匹配，方便编译器检查覆盖。以后可为自定义 Rust 算子开放 `Send + Sync` 的反向规则 trait，要求声明所需快照、输入位置和输出梯度形状。Python 自定义 VJP 涉及回调生命周期和 GIL，单独设计。
 
-## 8. 为高阶求导保留的边界
+## 8. 分层求导与扩展边界
 
-第一阶段提供与 JAX 相似的调用形式，求导阶数为一。明确拒绝嵌套的 `grad(grad(f))`、对正在变换的输入再次求导和反向期间递归调用 `backward`。返回清晰的 `HigherOrderUnsupported` 错误，避免由于中途去图而返回看似有效的零。普通的 `grad(f)` 多次独立调用始终允许。
+[追踪层](autograd-higher.md)支持两层纯函数变换，包括多参数混合偏导与 Hessian 向量积。内层的前向数值和可微反向表达式保留外层依赖，显式 detach 和辅助结果会去除全部历史。最外层反向及持久梯度槽继续使用无历史值。
 
-下一阶段按以下顺序扩展。
-
-1. 引入独立的追踪层标识。内层变换构造新输入身份时保留外层依赖。退出当前层只移除本层信息，普通 `detach` 保持明确的全层停梯度语义。
-2. 将一阶快照扩展为可恢复外层依赖的保存值。对需要高阶微分的运算，用可微 Tensor 原语构建反向表达式，控制仅屏蔽当前层。为保存输出设计无环的历史引用或通过输入重算。只把记录开关切回开启无法恢复已经丢失的依赖。
-3. 先支持纯函数变换的二阶梯度，验证标量 `f(x)=x³` 在 `x=2` 时二阶导数为 12，以及线性函数二阶导数为 0。若要开放 `create_graph`，优先让梯度作为返回值，避免叶子通过梯度槽引用自身。
-4. 再考虑前向模式 JVP、Hessian 向量积、`jacrev`、`jacfwd`、`vmap` 和结构化参数。编译、JIT、梯度检查点、分布式归约和优化器各自独立评估。
+三阶变换、递归 backward 和越过父层使用内层 pullback 返回 `HigherOrderUnsupported`。一阶支持矩阵不代表二阶规则可用。关于 JVP、Jacobian、批量变换、自定义 VJP 和训练系统的判断见[扩展评估](autograd-extensions.md)。
 
 ## 9. 实施顺序与验收
 

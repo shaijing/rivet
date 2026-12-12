@@ -85,9 +85,8 @@ def test_validation_before_forward_and_error_recovery():
         grad(fail, 1)(x, Tensor([1], dtype="int32"))
     assert err.value.kind == "InvalidLeaf"
     nested = grad(lambda a, b: grad(lambda t: t.sum())(a).sum(), (0, 1))
-    with pytest.raises(AutogradError) as err:
-        nested(x, x)
-    assert err.value.kind == "HigherOrderUnsupported"
+    for g in nested(x, x):
+        np.testing.assert_array_equal(g.numpy(), np.zeros(x.shape))
     exc = LookupError("config failure")
 
     def f(a, b, *, should_fail):

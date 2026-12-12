@@ -1,6 +1,8 @@
 //! Strided image and signal operations. The CPU kernels receive an NCHW
 //! view and write directly in the requested output order.
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::{SpatialRule, VjpRule};
 use crate::cpu_backend::spatial as cpu;
 use crate::{Error, Result};
 
@@ -176,34 +178,69 @@ impl Tensor {
         Ok(())
     }
 
+    fn pool_image(&self, options: Pool2dOptions, average: Option<bool>) -> Result<Self> {
+        let op = if average.is_some() {
+            "avg_pool2d"
+        } else {
+            "max_pool2d"
+        };
+        self.image_op(op, options.layout, average.is_some(), |x| {
+            let output = cpu::pool(x, options, average)?;
+            #[cfg(feature = "autograd")]
+            let output = output.record([x], || {
+                Ok(VjpRule::Spatial(SpatialRule::pool(
+                    x,
+                    options.layout,
+                    Some(options),
+                    average,
+                )?))
+            })?;
+            Ok(output)
+        })
+    }
+
+    fn adaptive_pool_image(
+        &self,
+        size: [usize; 2],
+        layout: SpatialLayout,
+        average: bool,
+    ) -> Result<Self> {
+        let op = if average {
+            "adaptive_avg_pool2d"
+        } else {
+            "adaptive_max_pool2d"
+        };
+        self.image_op(op, layout, average, |x| {
+            let output = cpu::adaptive(x, size, layout, average)?;
+            #[cfg(feature = "autograd")]
+            let output = output.record([x], || {
+                Ok(VjpRule::Spatial(SpatialRule::pool(
+                    x,
+                    layout,
+                    None,
+                    average.then_some(false),
+                )?))
+            })?;
+            Ok(output)
+        })
+    }
+
     /// Mean of each pooling window, optionally counting zero padding.
     pub fn avg_pool2d(&self, options: Pool2dOptions, count_include_pad: bool) -> Result<Self> {
-        check_untracked!("avg_pool2d", self);
-        self.image_op("avg_pool2d", options.layout, true, |x| {
-            cpu::pool(x, options, Some(count_include_pad))
-        })
+        self.pool_image(options, Some(count_include_pad))
     }
 
     /// Maximum of the in-bounds elements in each pooling window.
     pub fn max_pool2d(&self, options: Pool2dOptions) -> Result<Self> {
-        check_untracked!("max_pool2d", self);
-        self.image_op("max_pool2d", options.layout, false, |x| {
-            cpu::pool(x, options, None)
-        })
+        self.pool_image(options, None)
     }
 
     pub fn adaptive_avg_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
-        check_untracked!("adaptive_avg_pool2d", self);
-        self.image_op("adaptive_avg_pool2d", layout, true, |x| {
-            cpu::adaptive(x, size, layout, true)
-        })
+        self.adaptive_pool_image(size, layout, true)
     }
 
     pub fn adaptive_max_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
-        check_untracked!("adaptive_max_pool2d", self);
-        self.image_op("adaptive_max_pool2d", layout, false, |x| {
-            cpu::adaptive(x, size, layout, false)
-        })
+        self.adaptive_pool_image(size, layout, false)
     }
 
     pub fn interpolate1d(&self, size: usize, options: ResizeOptions) -> Result<Self> {
@@ -302,7 +339,16 @@ impl Tensor {
             },
             options.layout,
             true,
-            |x| cpu::conv(x, weight, bias, options, transpose),
+            |x| {
+                let output = cpu::conv(x, weight, bias, options, transpose)?;
+                #[cfg(feature = "autograd")]
+                let output = output.record_optional([Some(x), Some(weight), bias], || {
+                    Ok(VjpRule::Spatial(SpatialRule::conv(
+                        x, weight, options, transpose,
+                    )?))
+                })?;
+                Ok(output)
+            },
         )
     }
 
@@ -339,7 +385,6 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<1>,
     ) -> Result<Self> {
-        check_untracked!("conv1d", self, weight, bias);
         self.convolve_signal(weight, bias, options, false)
     }
 
@@ -350,7 +395,6 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<2>,
     ) -> Result<Self> {
-        check_untracked!("conv2d", self, weight, bias);
         self.convolve(weight, bias, options, false)
     }
 
@@ -361,7 +405,6 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<1>,
     ) -> Result<Self> {
-        check_untracked!("conv_transpose1d", self, weight, bias);
         self.convolve_signal(weight, bias, options, true)
     }
 
@@ -372,7 +415,6 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<2>,
     ) -> Result<Self> {
-        check_untracked!("conv_transpose2d", self, weight, bias);
         self.convolve(weight, bias, options, true)
     }
 

@@ -131,7 +131,7 @@ fn expected_errors_match_rust_categories() {
         ("integer_require_grad", InvalidLeaf),
         ("non_leaf_require_grad", InvalidLeaf),
         ("unimplemented_op", BackwardUnsupported),
-        ("nested_grad", HigherOrderUnsupported),
+        ("third_order_grad", HigherOrderUnsupported),
         ("poisoned_slot", LockPoisoned),
     ] {
         assert_eq!(examples["errors"][case], kind.name());

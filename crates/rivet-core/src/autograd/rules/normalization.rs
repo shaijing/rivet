@@ -5,10 +5,10 @@ use crate::{DType, Error, Result, Shape, Storage, Tensor, WithDType};
 use std::sync::Arc;
 
 // Isolate the optional feature parameter metadata from unrelated graph nodes.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct NormRule(Box<Features>);
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Features {
     x: Option<Arc<SavedTensor>>,
     weight: Option<Arc<SavedTensor>>,

@@ -4,14 +4,15 @@
 mod aux;
 mod engine;
 pub(crate) mod graph;
-mod mode;
+pub(crate) mod mode;
 mod rules;
 mod transform;
 pub use aux::DetachAux;
 pub(crate) use graph::VjpRule;
 pub use mode::{GradModeGuard, enable_grad, is_grad_enabled, no_grad};
 pub(crate) use rules::{
-    ActivationRule, ArithmeticRule, IndexRule, NormRule, ShapeRule, sum_to_shape,
+    ActivationRule, ArithmeticRule, IndexRule, NormRule, ShapeRule, SpatialRule, SpectralRule,
+    sum_to_shape,
 };
 pub use transform::{
     Argnums, Pullback, TransformError, grad, grad_with_aux, grad_wrt, grad_wrt_with_aux, try_vjp,
@@ -73,6 +74,7 @@ pub struct AutogradError {
 /// does not need to keep the output allocation alive.
 struct Output {
     root: Option<Arc<graph::Node>>,
+    parent: u64,
     shape: Shape,
     dtype: DType,
     device: Device,
@@ -82,6 +84,7 @@ impl Output {
     fn new(value: &Tensor) -> Self {
         Self {
             root: value.history().cloned(),
+            parent: 0,
             shape: value.shape().clone(),
             dtype: value.dtype(),
             device: value.device().clone(),
@@ -100,24 +103,27 @@ impl Output {
         } else {
             "grad"
         };
-        let _scope = mode::enter_derivative(op, self.dtype)?;
-        no_grad(|| engine::run(self, seed, targets, op))
+        let _scope = mode::reverse(op, self.dtype, self.parent)?;
+        let _recording = GradModeGuard::new(self.parent != 0);
+        engine::run(self, seed, targets, op)
     }
 }
 
 fn reject_temporary(value: &Tensor, op: &'static str) -> Result<()> {
-    if value.history().is_some_and(|node| node.has_temporary) {
+    if value.history().is_some_and(|node| node.layer.id != 0) {
         return Err(higher_order(op, value.dtype()));
     }
     Ok(())
 }
 
-fn higher_order(op: &'static str, dtype: DType) -> Error {
+pub(crate) fn higher_order(op: &'static str, dtype: DType) -> Error {
     Error::Autograd(AutogradError {
         kind: AutogradErrorKind::HigherOrderUnsupported,
         op,
         dtype,
-        reason: "nested differentiation and reentrant backward are unsupported".into(),
+        reason:
+            "expected at most two active transform layers and no reentrant or escaped reverse pass"
+                .into(),
     })
 }
 

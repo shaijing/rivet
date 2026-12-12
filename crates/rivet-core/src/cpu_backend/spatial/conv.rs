@@ -123,7 +123,6 @@ pub(crate) fn conv(
         }
         a
     };
-    let per_output = outputs / groups;
     if bias.is_some_and(|b| b.dims() != [outputs]) {
         return Err(invalid(
             "conv",
@@ -138,6 +137,23 @@ pub(crate) fn conv(
         rows.output(transpose, options.output_padding[0])?,
         cols.output(transpose, options.output_padding[1])?,
     ];
+    product(x, weight, bias, options, transpose, shape)
+}
+
+// The input pullback is the same product with the incidence relation
+// reversed. Its exact destination extent is known from the forward input.
+fn product(
+    x: &Tensor,
+    weight: &Tensor,
+    bias: Option<&Tensor>,
+    options: ConvOptions<2>,
+    transpose: bool,
+    shape: [usize; 4],
+) -> Result<Tensor> {
+    let rows = Axis::new(x.dims()[2], weight.dims()[2], options, 0);
+    let cols = Axis::new(x.dims()[3], weight.dims()[3], options, 1);
+    let per_input = x.dims()[1] / options.groups;
+    let per_output = shape[1] / options.groups;
     floats!(x, |T| image::<T, _>(x, |src| image::<T, _>(
         weight,
         |weights| {
@@ -173,6 +189,67 @@ pub(crate) fn conv(
             }
         }
     )))
+}
+
+#[cfg(feature = "autograd")]
+pub(crate) fn conv_input_grad(
+    grad: &Tensor,
+    weight: &Tensor,
+    shape: [usize; 4],
+    mut options: ConvOptions<2>,
+    transpose: bool,
+) -> Result<Tensor> {
+    options.layout = SpatialLayout::ChannelsFirst;
+    product(grad, weight, None, options, !transpose, shape)
+}
+
+// Reversing a transposed product exchanges x and g in the weight VJP.
+// The same ordinary cross-correlation coordinates then apply to both cases.
+#[cfg(feature = "autograd")]
+pub(crate) fn conv_weight_grad(
+    grad: &Tensor,
+    x: &Tensor,
+    shape: [usize; 4],
+    options: ConvOptions<2>,
+    transpose: bool,
+) -> Result<Tensor> {
+    let (x, g) = if transpose { (grad, x) } else { (x, grad) };
+    let per_output = shape[0] / options.groups;
+    let [batch, _, oh, ow] = *g.dims() else {
+        unreachable!("canonical gradient")
+    };
+    let [_, per_input, _, _] = shape;
+    // All coordinate products were bounded by the checked forward geometry.
+    let coordinate = |axis: usize, o: usize, k: usize| {
+        (o * options.stride[axis] + k * options.dilation[axis])
+            .checked_sub(options.padding[axis])
+            .filter(|&i| i < x.dims()[axis + 2])
+    };
+    floats!(g, |T| image::<T, _>(x, |src| image::<T, _>(g, |seed| {
+        write(
+            g,
+            shape,
+            SpatialLayout::ChannelsFirst,
+            |oc, local, ky, kx| {
+                let ic = oc / per_output * per_input + local;
+                let mut sum = 0.;
+                for n in 0..batch {
+                    for oy in 0..oh {
+                        let Some(iy) = coordinate(0, oy, ky) else {
+                            continue;
+                        };
+                        for ox in 0..ow {
+                            if let Some(ix) = coordinate(1, ox, kx) {
+                                sum += ReduceElement::to_f64(src.at(n, ic, iy, ix))
+                                    * ReduceElement::to_f64(seed.at(n, oc, oy, ox));
+                            }
+                        }
+                    }
+                }
+                <T as ReduceElement>::from_f64(sum)
+            },
+        )
+    })))
 }
 
 pub(crate) fn fold(x: &Tensor, windows: &Layout, shape: &[usize]) -> Result<Tensor> {

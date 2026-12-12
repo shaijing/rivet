@@ -26,4 +26,15 @@ assert not x.supports_backward("log_softmax")
 assert x.supports("log_softmax")
 ```
 
-[逐项验收](../tests/test_autograd_capabilities.py) 检查上表 15 个名字的查询、两种精度、连续与转置布局、记录关闭、错误种子和正常反传。另有[索引与切片](autograd-indexing.md)、[分支与激活](autograd-activation.md)、[特征归一化](autograd-normalization.md)和[辅助结果](autograd-aux.md)的公式和示例。已有算子见[一阶求导指南](autograd-recording.md)。高阶求导、GPU 和自动混合精度仍未开放。
+[逐项验收](../tests/test_autograd_capabilities.py) 检查上表 15 个名字的查询、两种精度、连续与转置布局、记录关闭、错误种子和正常反传。另有[索引与切片](autograd-indexing.md)、[分支与激活](autograd-activation.md)、[特征归一化](autograd-normalization.md)和[辅助结果](autograd-aux.md)的公式和示例。已有算子见[一阶求导指南](autograd-recording.md)。GPU 和自动混合精度仍未开放。
+
+
+## P2 的一阶扩展与二阶范围
+
+| 能力查询名 | 支持范围 | 主要限制 |
+| --- | --- | --- |
+| `conv1d`、`conv2d`、`conv_transpose1d`、`conv_transpose2d` | CPU F32/F64，通道前置与后置，分组、步幅、膨胀与填充 | 只支持一阶，配置参数不可导 |
+| `avg_pool2d`、`adaptive_avg_pool2d`、`max_pool2d`、`adaptive_max_pool2d` | CPU F32/F64，重叠窗口累加 | 有限最大值并列取首个，NaN 取最后一个 |
+| `fft`、`fft_complex`、`ifft`、`rfft`、`irfft`、`stft` | CPU F32/F64，实虚对、单双边频谱，与前向相同的归一化方式 | 长度和轴不可导，STFT 窗口可导 |
+
+详见[空间算子](autograd-spatial.md)和[频域算子](autograd-spectral.md)。F16/BF16 输入可[先提升为 F32](autograd-precision.md)。`supports_backward` 只查询一阶规则。两层函数变换支持算术、矩阵乘法、归约、视图重排和部分激活，详见[二阶求导](autograd-higher.md)。
