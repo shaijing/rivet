@@ -139,10 +139,9 @@ pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor)
                         a.broadcast_matmul(b)
                     }
                 }
-                ProductOp::Mul => grad.mul(&other),
             }
         }
-        VjpRule::SumAll { input } => grad.broadcast_as(input),
+        VjpRule::Direct(tape) => tape.execute(node, position, grad, grad.shape(), true),
     }
 }
 

@@ -78,3 +78,28 @@ fn main() -> Result<()> {
 ```
 
 对一般非线性计算，应在求值点做直接线性化。当前受限语言支持方向相加、系数缩放、取负、广播、求和、重排和轴置换。对未纳入的指令明确拒绝认证。
+
+## 直接线性化的两个入口
+
+`Program.linearize()` 按指令生成一对可复用程序。Python 的 `pair.primal(*inputs)` 返回主值树和按槽排列的残差元组，`pair(*inputs)` 返回主值树和绑定到该点的 LinearMap。Rust 的 `pair.primal().run(inputs)` 先返回主值叶子再返回残差，`pair.run(inputs)` 将结果分为主值向量和 LinearMap。反复调用同一对程序不会替换旧映射的残差。
+
+```python
+from rivet import Tensor
+from rivet.autograd import linearize, linear_transpose, make_ir
+
+def loss(x, b):
+    z = x + b
+    return (z * z).sum()
+
+x = Tensor([[1., 2.], [3., 4.]])
+b = Tensor([1., -1.])
+value, eager = linearize(loss, x, b)
+pair = make_ir(loss, x, b).linearize()
+y, staged = pair(x, b)
+assert value.item() == y.item() == 30.
+assert eager.verified().residual_uses == staged.residual_uses == [[2, 3]]
+cx, cb = linear_transpose(staged).apply(Tensor(2.))
+assert cb.numpy().tolist() == [24., 16.]
+```
+
+即时路径在执行 add、broadcast、mul 和 sum 时记录小段线性操作。冻结时从返回位置裁剪，按照形参位置确定方向输入。一般 SSA 按主值编号保留系数，跳过没有可微使用者的指令。两者通过同一套线性动作和转置表解释这些原语。尚未迁移的原语在显式请求验证时会报错。

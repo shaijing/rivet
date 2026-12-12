@@ -128,3 +128,85 @@ def test_general_ssa_and_leaf_training():
     b.zero_grad()
     assert x.grad is b.grad is None
     np.testing.assert_array_equal(array(snapshot), CASE["cx"])
+
+
+def test_two_entry_points_share_one_coefficient_and_signature():
+    from rivet.autograd import TensorSpec, linear_transpose
+
+    x, b, u = map(tensor, ("x", "b", "unused"))
+    directions = tensor("dx"), tensor("db"), u
+    y, push = linearize(loss, x, b, u)
+    eager = push.verified()
+    pair = make_ir(loss, x, b, u).linearize()
+    raw, residuals = pair.primal(x, b, u)
+    yy, staged = pair(x, b, u)
+    assert raw.item() == y.item() == yy.item() == CASE["y"]
+    assert len(residuals) == 1
+    np.testing.assert_array_equal(array(residuals[0]), CASE["z"])
+    assert (
+        pair.instructions
+        == eager.instructions
+        == staged.instructions
+        == ["broadcast", "add", "scale", "scale", "add", "sum"]
+    )
+    assert (
+        pair.residual_specs
+        == eager.residual_specs
+        == staged.residual_specs
+        == [TensorSpec.of(x)]
+    )
+    assert pair.residual_uses == eager.residual_uses == staged.residual_uses == [[2, 3]]
+    for handle in (eager, staged):
+        np.testing.assert_array_equal(array(handle.residuals[0]), CASE["z"])
+        t = linear_transpose(handle)
+        double = linear_transpose(t)
+        for seed in CASE["seeds"]:
+            g = t.apply(Tensor(float(seed)))
+            for actual, expected in zip(
+                g,
+                (
+                    np.array(CASE["cx"]) * seed / 2,
+                    np.array(CASE["cb"]) * seed / 2,
+                    [0, 0, 0],
+                ),
+                strict=True,
+            ):
+                np.testing.assert_array_equal(array(actual), expected)
+            rhs = sum((a * d).sum().item() for a, d in zip(g, directions, strict=True))
+            assert seed * handle(*directions).item() == rhs == seed * CASE["inner"] / 2
+        assert double(*directions).item() == CASE["dy"]
+    _, other = pair(x, tensor("other_b"), u)
+    for current, expected in [(staged, "dy"), (other, "other_dy"), (staged, "dy")]:
+        assert current(*directions).item() == CASE[expected]
+    np.testing.assert_array_equal(
+        array(linear_transpose(push).apply(Tensor(2.0))[1]), CASE["cb"]
+    )
+
+
+def test_residual_path_and_seed_remain_visible_to_outer_trace():
+    from rivet.autograd import linear_transpose
+
+    x = Tensor(2.0)
+
+    def cube(t):
+        return t * t * t
+
+    pair = make_ir(cube, x).linearize()
+    for source in [lambda t: linearize(cube, t)[1].verified(), lambda t: pair(t)[1]]:
+
+        def contract(t, w, source=source):
+            return linear_transpose(source(t))(w)[0]
+
+        dx, dw = grad(contract, (0, 1))(x, Tensor(5.0))
+        assert dx.item() == 60 and dw.item() == 12
+
+
+def test_stopped_and_dead_results_do_not_retain_coefficients():
+    def f(x):
+        _dead = x.square()
+        return x + x.square().detach()
+
+    p = make_ir(f, Tensor(3.0)).linearize()
+    y, handle = p(Tensor(3.0))
+    assert p.residual_specs == handle.residuals == []
+    assert y.item() == 12 and handle(Tensor(2.0)).item() == 2

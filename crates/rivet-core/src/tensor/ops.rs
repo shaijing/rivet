@@ -131,7 +131,7 @@ impl Tensor {
         }
         let output = self.binary(rhs, BinaryOp::Mul)?;
         #[cfg(feature = "autograd")]
-        let output = output.record_product(self, rhs, ProductOp::Mul)?;
+        let output = output.record_mul(self, rhs)?;
         Ok(output)
     }
 

@@ -54,7 +54,7 @@ fn describe(rule: &VjpRule) -> (&'static str, usize) {
         Checkpoint(rule) => ("checkpoint", rule.snapshot_bytes()),
         Custom(rule) => (rule.op_name(), rule.snapshot_bytes()),
         Add => ("add", 0),
-        SumAll { .. } => ("sum_all", 0),
+        Direct(tape) => tape.inspection(),
         Scale(_) => ("affine", 0),
         Product { lhs, rhs, op } => (op.name(), saved_bytes([lhs.as_deref(), rhs.as_deref()])),
         Grid(r) => r.inspection(),
@@ -96,7 +96,6 @@ fn describe(rule: &VjpRule) -> (&'static str, usize) {
         Arithmetic(r) => match r {
             ArithmeticRule::Neg => ("neg", 0),
             ArithmeticRule::Sub => ("sub", 0),
-            ArithmeticRule::Broadcast(_) => ("broadcast_as", 0),
             ArithmeticRule::Div {
                 numerator,
                 denominator,

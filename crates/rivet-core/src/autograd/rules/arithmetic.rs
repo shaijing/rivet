@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub(crate) enum ArithmeticRule {
-    Broadcast(Shape),
     Neg,
     Power {
         base: Arc<SavedTensor>,
@@ -33,7 +32,6 @@ impl ArithmeticRule {
         ctx: &Context<'_>,
     ) -> Result<Tensor> {
         match self {
-            Self::Broadcast(shape) => sum_to_shape(grad, shape),
             Self::Sub if position == 0 => Ok(grad.clone()),
             Self::Sub | Self::Neg => grad.neg(),
             Self::Power { base, exponent } => weighted(

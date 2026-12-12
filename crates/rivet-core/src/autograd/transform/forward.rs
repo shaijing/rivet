@@ -3,7 +3,7 @@
 use super::{Target, TransformError, core_error, trace_many};
 use crate::autograd::engine::plan::{self, BackwardPlan, SKIP};
 use crate::autograd::graph::{Node, NodeKind, ProductOp, VjpRule};
-use crate::autograd::{self, ActivationRule, ArithmeticRule, ShapeRule, mode, rules};
+use crate::autograd::{self, ActivationRule, ShapeRule, mode, rules};
 use crate::{DType, Error, Result, Shape, Tensor};
 use std::sync::Arc;
 
@@ -150,6 +150,37 @@ where
 }
 
 impl Linearization {
+    /// Freeze the live tape into a reusable, structurally verified linear map.
+    pub fn verified(&self) -> Result<autograd::LinearMap> {
+        if !mode::active().contains_id(self.parent) {
+            return Err(autograd::higher_order("linearize", self.diagnostic_dtype()));
+        }
+        let inputs = self
+            .inputs
+            .iter()
+            .map(|t| {
+                (
+                    t.id,
+                    autograd::TensorSpec {
+                        shape: t.shape.clone(),
+                        dtype: t.dtype,
+                        device: t.device.clone(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let outputs = self
+            .outputs
+            .iter()
+            .map(|t| autograd::TensorSpec {
+                shape: t.shape.clone(),
+                dtype: t.dtype,
+                device: t.device.clone(),
+            })
+            .collect::<Vec<_>>();
+        autograd::ir::linear::freeze_tape(&self.plan, &inputs, &outputs)
+    }
+
     fn diagnostic_dtype(&self) -> DType {
         self.outputs.first().map_or_else(
             || self.inputs.first().map_or(DType::F32, |i| i.dtype),
@@ -463,15 +494,13 @@ fn push(
         Ordering(r) => r.push(d),
         Vector(r) => r.push(node, i, d, shape),
         Statistics(stat) => stat.push(node, i, d),
-        SumAll { .. } => d.sum_all(),
-        Arithmetic(ArithmeticRule::Broadcast(_)) => d.broadcast_as(shape),
+        Direct(tape) => tape.execute(node, i, d, shape, false),
         Product { lhs, rhs, op } => {
             let other = if i == 0 { rhs } else { lhs };
             let other =
                 rules::project_input(node, other.as_deref().expect("opposite factor"), 1 - i)?;
             let (a, b) = if i == 0 { (d, &other) } else { (&other, d) };
             match op {
-                ProductOp::Mul => a.mul(b),
                 ProductOp::Dot => a.dot(b),
                 ProductOp::Matmul if a.rank() == 2 => a.matmul(b),
                 ProductOp::Matmul => a.broadcast_matmul(b),

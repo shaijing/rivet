@@ -190,3 +190,103 @@ fn ssa_and_training() -> Result<()> {
     }
     check(&snapshot, &c["cx"], 1.)
 }
+
+#[test]
+fn compare_eager_tape_and_staged_linear_program() -> Result<()> {
+    let c = cases();
+    let xs = [array(&c["x"])?, array(&c["b"])?, array(&c["unused"])?];
+    let ds = [array(&c["dx"])?, array(&c["db"])?, xs[2].clone()];
+    let (y, push) = linearize_many(function, &xs)?;
+    let eager = push.verified()?;
+    let p = make_ir(
+        |a| Ok(vec![a[0].add(&a[1])?.square()?.sum_all()?]),
+        &xs.iter().map(TensorSpec::of).collect::<Vec<_>>(),
+    )?
+    .linearize()?;
+    let raw = p.primal().run(&xs)?;
+    assert_eq!(raw.len(), 2);
+    check(&raw[1], &c["z"], 1.)?;
+    let (staged_y, staged) = p.run(&xs)?;
+    for value in [&raw[0], &y[0], &staged_y[0]] {
+        assert_eq!(value.to_scalar::<f64>()?, 30.);
+    }
+    for map in [&eager, &staged] {
+        let code = map.program();
+        assert_eq!(
+            code.instructions(),
+            ["broadcast", "add", "scale", "scale", "add", "sum"]
+        );
+        assert_eq!(code.residual_specs(), &[TensorSpec::of(&xs[0])]);
+        assert_eq!(code.residual_uses(), [vec![2, 3]]);
+        assert_eq!(map.residuals().len(), 1);
+        check(&map.residuals()[0], &c["z"], 1.)?;
+        let t = map.transpose()?;
+        let g = t.apply(&[scalar(2.)?])?;
+        check(&g[0], &c["cx"], 1.)?;
+        check(&g[1], &c["cb"], 1.)?;
+        check(&g[2], &c["unused"], 0.)?;
+        let mut inner = 0.;
+        for (v, w) in ds.iter().zip(g) {
+            inner += v.mul(&w)?.sum_all()?.to_scalar::<f64>()?;
+        }
+        assert_eq!(inner, 44.);
+        assert_eq!(map.apply(&ds)?[0].to_scalar::<f64>()? * 2., inner);
+        assert_eq!(t.transpose()?.apply(&ds)?[0].to_scalar::<f64>()?, 22.);
+    }
+    let mut second = xs.clone();
+    second[1] = array(&c["other_b"])?;
+    let (_, other) = p.run(&second)?;
+    for (map, key) in [(&staged, "dy"), (&other, "other_dy"), (&staged, "dy")] {
+        assert_eq!(
+            map.apply(&ds)?[0].to_scalar::<f64>()?,
+            c[key].as_f64().unwrap()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn differentiate_residual_and_seed() -> Result<()> {
+    let x = scalar(2.)?;
+    let program = make_ir(
+        |xs| Ok(vec![xs[0].square()?.mul(&xs[0])?]),
+        &[TensorSpec::of(&x)],
+    )?
+    .linearize()?;
+    for staged in [true, false] {
+        let f = |args: &[Tensor]| {
+            let inputs = &args[..1];
+            let linear = if staged {
+                program.run(inputs)?.1
+            } else {
+                linearize_many(|xs| Ok(vec![xs[0].square()?.mul(&xs[0])?]), inputs)?
+                    .1
+                    .verified()?
+            };
+            Ok(linear.transpose()?.apply(&args[1..])?.remove(0))
+        };
+        let g = grad_wrt(f, [0, 1])?(&[x.clone(), scalar(5.)?])?;
+        assert_eq!(g[0].to_scalar::<f64>()?, 60.);
+        assert_eq!(g[1].to_scalar::<f64>()?, 12.);
+    }
+    Ok(())
+}
+
+#[test]
+fn stopped_and_dead_results_do_not_retain_coefficients() -> Result<()> {
+    let x = scalar(3.)?;
+    let p = make_ir(
+        |args| {
+            let _dead = args[0].square()?;
+            let frozen = args[0].square()?.stop_gradient()?;
+            Ok(vec![args[0].add(&frozen)?])
+        },
+        &[TensorSpec::of(&x)],
+    )?
+    .linearize()?;
+    assert!(p.linear().residual_specs().is_empty());
+    let (y, l) = p.run(&[x])?;
+    assert_eq!(y[0].to_scalar::<f64>()?, 12.);
+    assert_eq!(l.apply(&[scalar(2.)?])?[0].to_scalar::<f64>()?, 2.);
+    Ok(())
+}

@@ -13,6 +13,7 @@ use rivet_core::{
 use std::sync::Mutex;
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyLinearizedProgram>()?;
     m.add_class::<PyLinearMap>()
 }
 
@@ -151,5 +152,80 @@ impl PyProgram {
             self.input.copy(py, false),
             self.output.copy(py, false),
         ))
+    }
+}
+
+#[pyclass(name = "LinearizedProgram", module = "rivet.autograd", frozen)]
+struct PyLinearizedProgram {
+    pair: rivet_core::autograd::LinearizedProgram,
+    input: Tree,
+    output: Tree,
+}
+#[pymethods]
+impl PyLinearizedProgram {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.input.traverse(&visit)?;
+        self.output.traverse(&visit)
+    }
+    #[getter]
+    fn residual_specs(&self) -> Vec<PyTensorSpec> {
+        self.pair
+            .linear()
+            .residual_specs()
+            .iter()
+            .cloned()
+            .map(|inner| PyTensorSpec { inner })
+            .collect()
+    }
+    #[getter]
+    fn instructions(&self) -> Vec<&'static str> {
+        self.pair.linear().instructions()
+    }
+    #[getter]
+    fn residual_uses(&self) -> Vec<Vec<usize>> {
+        self.pair.linear().residual_uses()
+    }
+    #[getter]
+    fn primal(&self, py: Python<'_>) -> PyProgram {
+        let residuals = self
+            .pair
+            .linear()
+            .residual_specs()
+            .iter()
+            .map(|_| Tree::Tensor)
+            .collect();
+        PyProgram {
+            inner: self.pair.primal().clone(),
+            input: self.input.copy(py, true),
+            output: Tree::Tuple(vec![self.output.copy(py, true), Tree::Tuple(residuals)]),
+        }
+    }
+    #[pyo3(signature=(*args))]
+    fn __call__(
+        &self,
+        py: Python<'_>,
+        args: &Bound<'_, PyTuple>,
+    ) -> PyResult<(Py<PyAny>, PyLinearMap)> {
+        let mut values = vec![];
+        self.input.arguments(args.as_any(), &mut values, |x| {
+            Ok(x.cast::<PyTensor>()?.get().inner.clone())
+        })?;
+        let (y, map) = py.detach(|| self.pair.run(&values)).map_err(failure)?;
+        Ok((
+            self.output.rebuild(py, &mut y.into_iter())?,
+            PyLinearMap::new(map, self.input.copy(py, false), self.output.copy(py, false)),
+        ))
+    }
+}
+
+#[pymethods]
+impl PyProgram {
+    fn linearize(&self, py: Python<'_>) -> PyResult<PyLinearizedProgram> {
+        let pair = py.detach(|| self.inner.linearize()).map_err(failure)?;
+        Ok(PyLinearizedProgram {
+            pair,
+            input: self.input.copy(py, true),
+            output: self.output.copy(py, true),
+        })
     }
 }

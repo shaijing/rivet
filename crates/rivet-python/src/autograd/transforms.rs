@@ -252,6 +252,15 @@ impl PyLinearization {
 
 #[pymethods]
 impl PyLinearization {
+    fn verified(&self, py: Python<'_>) -> PyResult<super::ir::linear::PyLinearMap> {
+        let map = py.detach(|| self.inner.verified()).map_err(core_error)?;
+        Ok(super::ir::linear::PyLinearMap::new(
+            map,
+            self.input.copy(py, false),
+            self.output().copy(py, false),
+        ))
+    }
+
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         self.input.traverse(&visit)?;
         if let Some(output) = &self.output {

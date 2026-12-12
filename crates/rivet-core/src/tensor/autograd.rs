@@ -4,7 +4,7 @@ use crate::autograd::graph::{
     Inputs, Node, NodeKind, ProductOp, SavedLayout, SavedTensor, VjpRule,
 };
 use crate::autograd::mode::Layer;
-use crate::autograd::{AutogradError, AutogradErrorKind, is_grad_enabled};
+use crate::autograd::{AutogradError, AutogradErrorKind, TapeFragment, is_grad_enabled};
 use crate::{DType, Error, Result};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -309,7 +309,18 @@ impl Tensor {
 
     #[track_caller]
     pub(crate) fn record_add(self, lhs: &Self, rhs: &Self) -> Result<Self> {
-        self.record([lhs, rhs], || Ok(VjpRule::Add))
+        self.record([lhs, rhs], || Ok(VjpRule::Direct(TapeFragment::Add)))
+    }
+
+    pub(super) fn record_mul(self, lhs: &Self, rhs: &Self) -> Result<Self> {
+        self.record([lhs, rhs], || {
+            let step = TapeFragment::product(
+                [lhs.requires_grad(), rhs.requires_grad()],
+                Arc::ptr_eq(&lhs.0, &rhs.0),
+                |i, other| [lhs, rhs][i].save_product_operand("mul", other),
+            )?;
+            Ok(VjpRule::Direct(step))
+        })
     }
 
     pub(super) fn record_product(self, lhs: &Self, rhs: &Self, op: ProductOp) -> Result<Self> {
@@ -336,9 +347,9 @@ impl Tensor {
 
     pub(crate) fn record_sum_all(self, input: &Self) -> Result<Self> {
         self.record([input], || {
-            Ok(VjpRule::SumAll {
+            Ok(VjpRule::Direct(TapeFragment::SumAll {
                 input: input.shape().clone(),
-            })
+            }))
         })
     }
 }
@@ -449,7 +460,7 @@ mod tests {
         let inputs = match &node(&y).kind {
             NodeKind::Op {
                 inputs,
-                rule: VjpRule::Add,
+                rule: VjpRule::Direct(TapeFragment::Add),
             } => inputs,
             _ => panic!("expected add"),
         };
@@ -460,7 +471,7 @@ mod tests {
         match &node(&z).kind {
             NodeKind::Op {
                 inputs,
-                rule: VjpRule::SumAll { input },
+                rule: VjpRule::Direct(TapeFragment::SumAll { input }),
             } => {
                 assert_eq!(inputs.len(), 1);
                 assert!(Arc::ptr_eq(inputs[0].as_ref().expect("parent"), node(&y)));
@@ -485,11 +496,10 @@ mod tests {
             NodeKind::Op {
                 inputs,
                 rule:
-                    VjpRule::Product {
-                        op: ProductOp::Mul,
+                    VjpRule::Direct(TapeFragment::Product {
                         lhs: None,
                         rhs: Some(saved),
-                    },
+                    }),
             } => {
                 assert!(inputs[0].is_some() && inputs[1].is_none());
                 assert_eq!(&*saved.layout, k.layout());
@@ -501,11 +511,10 @@ mod tests {
         assert!(matches!(
             node(&reverse).kind,
             NodeKind::Op {
-                rule: VjpRule::Product {
-                    op: ProductOp::Mul,
+                rule: VjpRule::Direct(TapeFragment::Product {
                     lhs: Some(_),
                     rhs: None
-                },
+                }),
                 ..
             }
         ));
@@ -532,11 +541,10 @@ mod tests {
             let NodeKind::Op {
                 inputs,
                 rule:
-                    VjpRule::Product {
-                        op: ProductOp::Mul,
+                    VjpRule::Direct(TapeFragment::Product {
                         lhs: Some(a),
                         rhs: Some(b),
-                    },
+                    }),
             } = &node(&out).kind
             else {
                 panic!("expected both input positions");
@@ -604,11 +612,11 @@ mod tests {
         let product = x.mul(&y)?;
         let NodeKind::Op {
             rule:
-                VjpRule::Product {
+                VjpRule::Direct(TapeFragment::Product {
                     lhs: Some(lhs),
                     rhs: Some(rhs),
                     ..
-                },
+                }),
             ..
         } = &node(&product).kind
         else {
@@ -624,10 +632,10 @@ mod tests {
         let shared = x.mul(&constant)?;
         let NodeKind::Op {
             rule:
-                VjpRule::Product {
+                VjpRule::Direct(TapeFragment::Product {
                     rhs: Some(snapshot),
                     ..
-                },
+                }),
             ..
         } = &node(&shared).kind
         else {

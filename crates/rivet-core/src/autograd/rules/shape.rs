@@ -91,6 +91,16 @@ impl Tensor {
         axes: &[usize],
         divisor: Option<usize>,
     ) -> Result<Self> {
+        if divisor.is_none() {
+            let keep = self.rank() == input.rank();
+            return self.record([input], || {
+                Ok(VjpRule::Direct(crate::autograd::TapeFragment::sum(
+                    input.shape(),
+                    axes,
+                    keep,
+                )))
+            });
+        }
         let has_removed_axes = self.rank() != 0 && self.rank() != input.rank();
         self.record_shape(input, || {
             ShapeRule::Reduce(Box::new(Reduction {

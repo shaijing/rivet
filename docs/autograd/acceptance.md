@@ -14,3 +14,16 @@ cargo test -j 12 -p rivet-core --features autograd --test autograd_direct
 ```
 
 两端各 3 项通过，零跳过。Rust 使用 autograd feature，Python 使用 maturin develop --release -j 12 构建的扩展。
+
+### 1.2 · 受限线性程序
+
+`0b6e93e` 增加 ValueId、TangentId、ResidualId 和 arena 所属检查。一般程序检查操作数先定义后使用、结果规格和使用计数。受限程序先推断再整体验证，降级成一般程序后再次验证。公开句柄可检查顺序、残差规格和使用位置，实际系数单独绑定。Rust compile_fail 示例验证不能将一般 Program 直接传给 transpose。运行时测试覆盖跨 arena、未定义切向、错误结果规格、非法广播、方向乘方向、仿射偏移和重绑定错误。
+
+```bash
+cargo test -j 12 -p rivet-core --features autograd --lib --test autograd_linear_ir
+cargo test -j 12 -p rivet-core --features autograd --doc VerifiedLinearProgram
+maturin develop -j 12
+.venv/bin/python -m pytest -q tests/test_autograd_linear_ir.py
+```
+
+限定 Rust 库与全部 autograd 集成目标共 384 项通过，编译失败测试 1 项通过，Python 自动微分 2348 项通过。Python 测试进程在 sys.path 末尾加上 /home/lingyu/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages，设置 JAX_PLATFORMS=cpu 运行，零跳过。

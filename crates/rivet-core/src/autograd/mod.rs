@@ -19,7 +19,8 @@ pub use check::{
 mod inspection;
 mod ir;
 pub use inspection::{Graph, GraphNode, graph};
-pub use ir::linear::{LinearMap, VerifiedLinearProgram, transpose};
+pub(crate) use ir::linear::TapeFragment;
+pub use ir::linear::{LinearMap, LinearizedProgram, VerifiedLinearProgram, transpose};
 pub use ir::{
     CompiledProgram, Expr, Instruction, Jit, Primitive, Program, StaticJit, TensorSpec, eval_shape,
     jit, jit_with_static, make_ir, tracing_ir, try_make_ir,

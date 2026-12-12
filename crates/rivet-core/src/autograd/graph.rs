@@ -81,7 +81,6 @@ pub(crate) enum NodeKind {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ProductOp {
-    Mul,
     Dot,
     Matmul,
 }
@@ -89,7 +88,6 @@ pub(crate) enum ProductOp {
 impl ProductOp {
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Mul => "mul",
             Self::Dot => "dot",
             Self::Matmul => "matmul",
         }
@@ -131,9 +129,7 @@ pub(crate) enum VjpRule {
         op: ProductOp,
     },
     Add,
-    SumAll {
-        input: Shape,
-    },
+    Direct(super::TapeFragment),
 }
 
 /// A value saved for backward cannot hold its own history, even when the value
@@ -210,7 +206,7 @@ impl fmt::Debug for Node {
                     .field("op", &op.name())
                     .field("lhs", lhs)
                     .field("rhs", rhs),
-                VjpRule::SumAll { input } => summary.field("op", &"sum_all").field("input", input),
+                VjpRule::Direct(tape) => summary.field("op", &tape.inspection().0),
             },
         };
         summary.finish()

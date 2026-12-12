@@ -1,5 +1,10 @@
 //! A homogeneous linear language. Only a checked map can be transposed.
 //! Coefficients are parameters of the program, never literals in the code.
+mod build;
+pub use build::LinearizedProgram;
+pub(in crate::autograd) use build::freeze_tape;
+pub(super) mod fragment;
+pub(crate) use fragment::TapeFragment;
 mod transpose;
 mod verify;
 pub use transpose::transpose;

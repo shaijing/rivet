@@ -21,7 +21,7 @@ impl<R: Clone> Action<R> {
                 emit(Self::Permute(inverse))
             }
             Self::Sum(axes, keep) => {
-                if !keep {
+                if !keep && output.rank() != 0 {
                     let mut dims = input.dims().to_vec();
                     for &a in axes {
                         dims[a] = 1;

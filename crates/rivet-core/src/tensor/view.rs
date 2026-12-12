@@ -132,8 +132,8 @@ impl Tensor {
         let output = self.with_shared_storage(self.layout().broadcast_as(shape.into())?)?;
         #[cfg(feature = "autograd")]
         let output = output.record([self], || {
-            use crate::autograd::{ArithmeticRule, VjpRule};
-            Ok(VjpRule::Arithmetic(ArithmeticRule::Broadcast(
+            use crate::autograd::{TapeFragment, VjpRule};
+            Ok(VjpRule::Direct(TapeFragment::Broadcast(
                 self.shape().clone(),
             )))
         })?;

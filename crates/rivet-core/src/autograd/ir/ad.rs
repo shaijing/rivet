@@ -136,9 +136,20 @@ fn local(
     let value = match &step.op {
         Constant(_) | Scalar(..) | StopGradient | Powf(0.) => return Ok(None),
         Sub if position == 1 => d.neg()?,
-        Add | Sub => d.clone(),
+        Add | Mul | Sum(..) | Broadcast(_) => {
+            let fragment = super::linear::fragment::Fragment::stage(
+                &step.op,
+                &step.args,
+                &x.spec().shape,
+                [position == 0, position == 1],
+            )?
+            .expect("direct primitive");
+            return fragment
+                .expression(values, target, &y.spec().shape, position, d, transpose)
+                .map(Some);
+        }
+        Sub => d.clone(),
         Neg => d.neg()?,
-        Mul => d.mul(input(1 - position))?,
         Div if position == 0 => d.div(input(1))?,
         Div => d.div(input(1))?.mul(y)?.neg()?,
         Pow if position == 0 => {
@@ -167,17 +178,14 @@ fn local(
             }
             .map(Some);
         }
-        Sum(axes, keep) | Mean(axes, keep) => {
-            let mean = matches!(step.op, Mean(..));
+        Mean(axes, keep) => {
             return if transpose {
                 if target.elem_count() == 0 {
                     return Ok(None);
                 }
-                reduction_transpose(d, target, axes, *keep, mean)
-            } else if mean {
-                d.mean(axes, *keep)
+                reduction_transpose(d, target, axes, *keep, true)
             } else {
-                d.sum(axes, *keep)
+                d.mean(axes, *keep)
             }
             .map(Some);
         }
@@ -192,7 +200,6 @@ fn local(
             }
             return d.permute(&inverse).map(Some);
         }
-        Broadcast(_) => d.clone(),
     };
     if transpose {
         sum_to(&value, target)
