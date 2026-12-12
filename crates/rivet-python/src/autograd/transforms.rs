@@ -57,7 +57,7 @@ impl Function {
     fn new(f: Py<PyAny>, params: &Bound<'_, PyAny>) -> PyResult<(Self, Vec<Tensor>)> {
         let mut xs = Vec::new();
         let input = Tree::primal(params, &mut xs)?;
-        if xs.is_empty() {
+        if xs.is_empty() && !input.empty_container() {
             return Err(PyValueError::new_err(
                 "expected at least one Tensor parameter",
             ));
@@ -79,7 +79,7 @@ impl Function {
             let result = self.call(py, xs)?;
             let mut leaves = Vec::new();
             *spec = Some(Tree::primal(&result, &mut leaves)?);
-            if leaves.is_empty() {
+            if leaves.is_empty() && !spec.as_ref().is_some_and(Tree::empty_container) {
                 return Err(PyValueError::new_err(
                     "expected a result with at least one Tensor leaf",
                 ));

@@ -51,7 +51,7 @@
 
 - [x] 03.1 全面组合 grad、value_and_grad、jvp、vjp、linearize、jacfwd、jacrev、hessian、hvp。覆盖前套前、反套反、前套反、反套前和三层以上混合路径。
 - [x] 03.2 扩展 [Jacobian/Hessian](../crates/rivet-core/src/autograd/jacobian.rs) 到向量及树输出。Hessian 块轴顺序为输出轴、第一输入轴、第二输入轴。保留标量 grad/HVP 契约、chunk_size 和内存上限。
-- [ ] 03.3 统一多参数 argnums、has_aux、关键字参数、静态元数据、空树、重复叶子、嵌套容器和自定义 PyTree 注册。检查展平顺序、树还原、辅助输出及错误路径。
+- [x] 03.3 统一多参数 argnums、has_aux、关键字参数、静态元数据、空树、重复叶子、嵌套容器和自定义 PyTree 注册。检查展平顺序、树还原、辅助输出及错误路径。
 - [x] 03.4 提供矩阵自由的 Jacobian、Hessian 线性算子及高阶方向收缩。验证对 HVP、线性化和 pullback 本身再求导，包括对方向和种子的求导。
 - [x] 03.5 实现可微参数更新和无副作用的多步优化示例。内层更新保持历史，外层对初值、学习率和其他超参数求导。
 

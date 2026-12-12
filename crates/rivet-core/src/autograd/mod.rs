@@ -3,6 +3,8 @@
 
 mod accumulation;
 mod aux;
+mod with_aux;
+pub use with_aux::*;
 pub(crate) mod checkpoint;
 mod custom;
 pub(crate) mod debug;
@@ -66,9 +68,9 @@ pub use transform::{
     SymbolicLinearization, Tangent, TensorTree, TransformError, grad, grad_with_aux, grad_wrt,
     grad_wrt_with_aux, jvp, jvp_many, jvp_symbolic_many, linear_transpose, linear_transpose_many,
     linearize, linearize_many, linearize_symbolic_many, try_jvp_many, try_linearize_many,
-    try_linearize_symbolic_many, try_vjp, try_vjp_many, try_vjp_structured, value_and_grad,
-    value_and_grad_with_aux, value_and_grad_wrt, value_and_grad_wrt_with_aux, vjp, vjp_many,
-    vjp_structured,
+    try_linearize_symbolic_many, try_vjp, try_vjp_leaves, try_vjp_many, try_vjp_structured,
+    value_and_grad, value_and_grad_with_aux, value_and_grad_wrt, value_and_grad_wrt_with_aux, vjp,
+    vjp_many, vjp_structured,
 };
 
 use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};

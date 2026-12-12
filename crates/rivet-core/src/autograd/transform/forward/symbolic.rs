@@ -132,8 +132,8 @@ impl SymbolicLinearization {
         const OP: &str = "transpose_symbolic";
         let l = &self.linear;
         let active = mode::active();
-        if !active.contains_id(l.outputs[0].parent) {
-            return Err(autograd::higher_order(OP, l.outputs[0].dtype));
+        if !active.contains_id(l.parent) {
+            return Err(autograd::higher_order(OP, l.diagnostic_dtype()));
         }
         if seeds.len() != l.outputs.len() {
             return Err(Error::InvalidArgument {
@@ -142,7 +142,7 @@ impl SymbolicLinearization {
             });
         }
         let _precision = autograd::AutocastGuard::new(None);
-        let _reverse = mode::reverse(OP, l.outputs[0].dtype, active.id)?;
+        let _reverse = mode::reverse(OP, l.diagnostic_dtype(), active.id)?;
         let _record = mode::GradModeGuard::new(active.id != 0);
         let mut live = Vec::new();
         for (i, (seed, output)) in seeds.iter().zip(&l.outputs).enumerate() {

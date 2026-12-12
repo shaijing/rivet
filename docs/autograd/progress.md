@@ -65,3 +65,7 @@ Rust 314 项通过，Clippy -D warnings 和关闭 feature 检查通过。Release
 可微 SGD 提交为 `2216334 feat(core): differentiate functional SGD updates`。补测应用规模 8，24 个训练点、16 个特征或隐藏单元。Poisson、曲率正则化、五步更新的 Release 中位耗时为 44.70/150.17/67.26 µs，JAX JIT 为 22.43/15.97/19.07 µs，目标值及梯度最大绝对差为 2.84e-14。
 
 Rust 与 PyO3 自定义节点已接入树规格、变换和参数更新。解决回调持有自身规格、pullback 和线性化产生的跨语言引用环，六种快照回收均有测试。Rust 332 项、Debug Python 2242 项通过，零跳过，Clippy 和 Ruff 通过。03.3 尚需进一步统一参数选择、辅助输出和空树。
+
+### 03.3 · 统一变换接口
+
+自定义节点提交为 `d00e051 feat(core): register custom parameter trees`。多参数选择现在可以定位显式关键字和仅限关键字的值，保留重排与嵌套签名。补充[辅助输出](aux.md)和空树路径。Rust 339 项、Release Python 2272 项通过，Clippy 和 Ruff 通过，零跳过。相同 64×128 变换基准的未追踪、建图、一阶、二阶和混合中位耗时依次为 46.13、45.75、108.55、186.14、198.64 µs。M1 仍需统一原语体系、能力矩阵和更广的规则审计。

@@ -53,6 +53,17 @@ fn configuration(value: &Bound<'_, PyAny>) -> bool {
 }
 
 impl Tree {
+    pub(super) fn empty_container(&self) -> bool {
+        match self {
+            Self::Tensor | Self::Static(_) => false,
+            Self::Tuple(children) | Self::List(children) => {
+                children.iter().all(Self::empty_container)
+            }
+            Self::Dict { items, .. } => items.iter().all(|(_, v)| v.empty_container()),
+            Self::Custom(node) => node.children.iter().all(Self::empty_container),
+        }
+    }
+
     pub(super) fn extract(
         value: &Bound<'_, PyAny>,
         leaves: &mut Vec<Tensor>,

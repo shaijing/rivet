@@ -2,7 +2,7 @@
 //! sweeps share basis construction and the aligned batched-gradient writer.
 use super::{
     AutogradError, AutogradErrorKind, TransformError, mode, transform::Batch, try_linearize_many,
-    try_vjp_many,
+    try_vjp_leaves,
 };
 use crate::{Error, Result, Tensor};
 
@@ -134,7 +134,7 @@ where
     F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
 {
     check_chunk("jacrev", chunk_size)?;
-    let (outputs, pullback) = try_vjp_many(f, inputs)?;
+    let (outputs, pullback) = try_vjp_leaves(f, inputs)?;
     Ok(sweep(inputs, &outputs, chunk_size, false, |seeds| {
         pullback.apply(seeds)
     })?)
@@ -173,7 +173,7 @@ fn gradient<F, E>(f: F, inputs: &[Tensor], op: &'static str) -> Fallible<Vec<Ten
 where
     F: FnOnce(&[Tensor]) -> std::result::Result<Tensor, E>,
 {
-    let (values, pullback) = try_vjp_many(|args| f(args).map(|value| vec![value]), inputs)?;
+    let (values, pullback) = try_vjp_leaves(|args| f(args).map(|value| vec![value]), inputs)?;
     let value = &values[0];
     if value.rank() != 0 {
         return Err(Error::Autograd(AutogradError {
@@ -226,7 +226,7 @@ where
     }
     // The outer VJP computes grad(sum_i <grad_i f, v_i>) directly, including
     // differently typed inputs, without constructing the Hessian or scalar sum.
-    let (_, pullback) = try_vjp_many(|args| gradient(f, args, "hvp"), inputs).map_err(nested)?;
+    let (_, pullback) = try_vjp_leaves(|args| gradient(f, args, "hvp"), inputs).map_err(nested)?;
     Ok(pullback.apply(directions)?)
 }
 
@@ -293,9 +293,11 @@ where
     F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
 {
     check_chunk("hessian", chunk_size)?;
+    let mut count = 0;
     let rows = try_jacfwd_many(
         |args| {
-            let (values, pullback) = try_vjp_many(f, args)?;
+            let (values, pullback) = try_vjp_leaves(f, args)?;
+            count = values.len();
             check_hessian_size(args, Some(&values), max_bytes)?;
             if values.len() == 1 && values[0].rank() == 0 {
                 return Ok(pullback.apply_scalar()?);
@@ -309,7 +311,6 @@ where
         chunk_size,
     )
     .map_err(nested)?;
-    let count = rows.len() / inputs.len();
     let mut rows = rows.into_iter();
     Ok((0..count)
         .map(|_| rows.by_ref().take(inputs.len()).collect())

@@ -10,7 +10,7 @@ use pyo3::{
 };
 use rivet_core::{
     Tensor,
-    autograd::{MultiPullback, Pullback, TransformError, try_vjp_many},
+    autograd::{MultiPullback, Pullback, TransformError, try_vjp_leaves},
 };
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -148,7 +148,7 @@ fn vjp(
         let mut argument = |value: &Bound<'_, PyAny>| {
             let before = many.len();
             let spec = Tree::primal(value, &mut many)?;
-            if before == many.len() {
+            if before == many.len() && !spec.empty_container() {
                 return Err(PyTypeError::new_err(
                     "each vjp input must contain at least one Tensor",
                 ));
@@ -169,7 +169,7 @@ fn vjp(
         (input, many.as_slice())
     };
     let mut output = Tree::Tensor;
-    let (values, pullback) = try_vjp_many(
+    let (values, pullback) = try_vjp_leaves(
         |xs| -> PyResult<_> {
             let result = if matches!(input, Tree::Tensor) {
                 f.call1((PyTensor::from(xs[0].clone()),))?
@@ -183,11 +183,6 @@ fn vjp(
             };
             let mut leaves = Vec::new();
             output = Tree::extract(&result, &mut leaves, &mut Vec::new())?;
-            if leaves.is_empty() {
-                return Err(PyValueError::new_err(
-                    "vjp output requires at least one Tensor leaf",
-                ));
-            }
             Ok(leaves)
         },
         inputs,

@@ -123,6 +123,12 @@ fn evaluate<'a, R: IntoIterator<Item = Tensor>>(
             reason: "chunk_size must be positive",
         });
     }
+    if outputs.is_empty() {
+        return Err(Error::InvalidArgument {
+            op: "vjp_batched",
+            reason: "cannot infer batch length from an empty seed tree",
+        });
+    }
     let batch = validate(outputs, seeds.clone())?;
     let parent = crate::autograd::pullback_scope(outputs[0].parent, seeds.clone());
     // Even a batch with no lanes cannot reuse an escaped pullback.

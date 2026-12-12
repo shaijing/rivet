@@ -160,6 +160,7 @@ fn project_output(y: Tensor, layer: &mode::Layer) -> Result<(Tensor, Output)> {
 /// Reusable multi-output reverse pass. Each application takes one seed per
 /// output, returning one cotangent per input position, including unused ones.
 pub struct MultiPullback {
+    parent: u64,
     plan: super::engine::PlanCache,
     outputs: Vec<Output>,
     targets: Vec<Target>,
@@ -202,7 +203,7 @@ impl MultiPullback {
         Error::Autograd(AutogradError {
             kind: AutogradErrorKind::SeedMismatch,
             op: "vjp",
-            dtype: self.outputs[0].dtype,
+            dtype: self.outputs.first().map_or(DType::F32, |o| o.dtype),
             reason: reason.into(),
         })
     }
@@ -214,6 +215,18 @@ impl MultiPullback {
                 self.outputs.len(),
                 seeds.len()
             )));
+        }
+        if self.outputs.is_empty() {
+            let _guard = mode::reverse(
+                "vjp",
+                self.targets.first().map_or(DType::F32, |t| t.dtype),
+                self.parent,
+            )?;
+            return self
+                .targets
+                .iter()
+                .map(|t| Tensor::zeros((), t.dtype, &t.device)?.broadcast_as(&t.shape))
+                .collect();
         }
         let mut table = super::execute_with_plan(
             &self.outputs,
@@ -238,6 +251,34 @@ pub fn try_vjp_many<F, E>(
 where
     F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
 {
+    if inputs.is_empty() {
+        return Err(Error::InvalidArgument {
+            op: "vjp",
+            reason: "expected at least one input tensor",
+        }
+        .into());
+    }
+    try_vjp_leaves(f, inputs).and_then(|(out, pull)| {
+        if out.is_empty() {
+            return Err(Error::InvalidArgument {
+                op: "vjp",
+                reason: "expected at least one output tensor",
+            }
+            .into());
+        }
+        Ok((out, pull))
+    })
+}
+
+/// Trace the dynamic leaves of a structured function. Empty products
+/// have an empty list of slots and require no placeholder tensor.
+pub fn try_vjp_leaves<F, E>(
+    f: F,
+    inputs: &[Tensor],
+) -> std::result::Result<(Vec<Tensor>, MultiPullback), TransformError<E>>
+where
+    F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
+{
     trace_many::<false, _, _>(f, inputs, false)
 }
 
@@ -249,11 +290,8 @@ fn trace_many<const SYMBOLIC: bool, F, E>(
 where
     F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
 {
-    let first = inputs.first().ok_or(Error::InvalidArgument {
-        op: "vjp",
-        reason: "expected at least one input tensor",
-    })?;
-    let layer = mode::next(first.dtype())?;
+    // A dtype is needed only to diagnose an invalid reentry.
+    let layer = mode::next(inputs.first().map_or(DType::F32, Tensor::dtype))?;
     let layer = if forward_mode { layer.forward() } else { layer };
     let args = inputs
         .iter()
@@ -267,13 +305,6 @@ where
         .collect::<Result<Vec<_>>>()?;
     let _scope = mode::trace(&layer);
     let results = enable_grad(|| f(&args)).map_err(TransformError::Callback)?;
-    if results.is_empty() {
-        return Err(Error::InvalidArgument {
-            op: "vjp",
-            reason: "expected at least one output tensor",
-        }
-        .into());
-    }
     let mut outputs = Vec::with_capacity(results.len());
     let values = results
         .into_iter()
@@ -295,6 +326,7 @@ where
     Ok((
         values,
         MultiPullback {
+            parent: layer.parent,
             plan: Default::default(),
             outputs,
             targets,

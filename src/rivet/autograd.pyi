@@ -71,19 +71,63 @@ type _Container = (
 )
 
 @overload
-def vjp[S](f: Callable[[Tensor], S], x: Tensor) -> tuple[S, Pullback[S, Tensor]]: ...
+def vjp[S](
+    f: Callable[[Tensor], S], x: Tensor, *, has_aux: Literal[False] = False
+) -> tuple[S, Pullback[S, Tensor]]: ...
 @overload
 def vjp[S](
-    f: Callable[..., S], x: Tensor, y: Tensor, /, *args: Tensor
+    f: Callable[..., S],
+    x: Tensor,
+    y: Tensor,
+    /,
+    *args: Tensor,
+    has_aux: Literal[False] = False,
 ) -> tuple[S, Pullback[S, tuple[Tensor, ...]]]: ...
 @overload
 def vjp[S](
-    f: Callable[..., S], x: _Container, *args: _ParameterTree
+    f: Callable[..., S],
+    x: _Container,
+    *args: _ParameterTree,
+    has_aux: Literal[False] = False,
 ) -> tuple[S, Pullback[S, _ParameterTree]]: ...
 @overload
 def vjp[S](
-    f: Callable[..., S], x: Tensor, y: _Container, /, *args: _ParameterTree
+    f: Callable[..., S],
+    x: Tensor,
+    y: _Container,
+    /,
+    *args: _ParameterTree,
+    has_aux: Literal[False] = False,
 ) -> tuple[S, Pullback[S, tuple[_ParameterTree, ...]]]: ...
+@overload
+def vjp[S, A](
+    f: Callable[[Tensor], tuple[S, A]], x: Tensor, *, has_aux: Literal[True]
+) -> tuple[S, Pullback[S, Tensor], A]: ...
+@overload
+def vjp[S, A](
+    f: Callable[..., tuple[S, A]],
+    x: Tensor,
+    y: Tensor,
+    /,
+    *args: Tensor,
+    has_aux: Literal[True],
+) -> tuple[S, Pullback[S, tuple[Tensor, ...]], A]: ...
+@overload
+def vjp[S, A](
+    f: Callable[..., tuple[S, A]],
+    x: _Container,
+    *args: _ParameterTree,
+    has_aux: Literal[True],
+) -> tuple[S, Pullback[S, _ParameterTree], A]: ...
+@overload
+def vjp[S, A](
+    f: Callable[..., tuple[S, A]],
+    x: Tensor,
+    y: _Container,
+    /,
+    *args: _ParameterTree,
+    has_aux: Literal[True],
+) -> tuple[S, Pullback[S, tuple[_ParameterTree, ...]], A]: ...
 @overload
 def grad[T: _Container](
     f: Callable[[T], Tensor],
@@ -201,9 +245,14 @@ class Linearization[R = Tensor]:
 def linear_transpose[R](
     f: Callable[..., R], *primals: _ParameterTree
 ) -> Callable[[R], tuple[_ParameterTree, ...]]: ...
+@overload
 def linearize[R](
-    f: Callable[..., R], *primals: _ParameterTree
+    f: Callable[..., R], *primals: _ParameterTree, has_aux: Literal[False] = False
 ) -> tuple[R, Linearization[R]]: ...
+@overload
+def linearize[R, A](
+    f: Callable[..., tuple[R, A]], *primals: _ParameterTree, has_aux: Literal[True]
+) -> tuple[R, Linearization[R], A]: ...
 def jacobian_operator[R](
     f: Callable[..., R], *primals: _ParameterTree
 ) -> Linearization[R]: ...
@@ -230,37 +279,107 @@ def directional_derivative[R](
     /,
     *directions: _ParameterTree,
 ) -> R: ...
+@overload
 def jvp[R](
-    f: Callable[..., R], primals: _ParameterTree, tangents: _ParameterTree
+    f: Callable[..., R],
+    primals: _ParameterTree,
+    tangents: _ParameterTree,
+    *,
+    has_aux: Literal[False] = False,
 ) -> tuple[R, R]: ...
 @overload
-def hvp(f: Callable[[Tensor], Tensor], primals: Tensor, tangents: Tensor) -> Tensor: ...
+def jvp[R, A](
+    f: Callable[..., tuple[R, A]],
+    primals: _ParameterTree,
+    tangents: _ParameterTree,
+    *,
+    has_aux: Literal[True],
+) -> tuple[R, R, A]: ...
 @overload
 def hvp(
-    f: Callable[..., Tensor], primals: _ParameterTree, tangents: _ParameterTree
+    f: Callable[[Tensor], Tensor],
+    primals: Tensor,
+    tangents: Tensor,
+    *,
+    has_aux: Literal[False] = False,
+) -> Tensor: ...
+@overload
+def hvp(
+    f: Callable[..., Tensor],
+    primals: _ParameterTree,
+    tangents: _ParameterTree,
+    *,
+    has_aux: Literal[False] = False,
 ) -> _ParameterTree: ...
+@overload
+def hvp[A](
+    f: Callable[[Tensor], tuple[Tensor, A]],
+    primals: Tensor,
+    tangents: Tensor,
+    *,
+    has_aux: Literal[True],
+) -> tuple[Tensor, A]: ...
+@overload
+def hvp[A](
+    f: Callable[..., tuple[Tensor, A]],
+    primals: _ParameterTree,
+    tangents: _ParameterTree,
+    *,
+    has_aux: Literal[True],
+) -> tuple[_ParameterTree, A]: ...
+@overload
 def jacrev[**P](
     f: Callable[P, _ParameterTree],
     argnums: int | tuple[int, ...] = 0,
     *,
     chunk_size: int = 16,
+    has_aux: Literal[False] = False,
 ) -> Callable[P, _ParameterTree]: ...
+@overload
+def jacrev[A, **P](
+    f: Callable[P, tuple[_ParameterTree, A]],
+    argnums: int | tuple[int, ...] = 0,
+    *,
+    chunk_size: int = 16,
+    has_aux: Literal[True],
+) -> Callable[P, tuple[_ParameterTree, A]]: ...
+@overload
 def jacfwd[**P](
     f: Callable[P, _ParameterTree],
     argnums: int | tuple[int, ...] = 0,
     *,
     chunk_size: int = 16,
+    has_aux: Literal[False] = False,
 ) -> Callable[P, _ParameterTree]: ...
+@overload
+def jacfwd[A, **P](
+    f: Callable[P, tuple[_ParameterTree, A]],
+    argnums: int | tuple[int, ...] = 0,
+    *,
+    chunk_size: int = 16,
+    has_aux: Literal[True],
+) -> Callable[P, tuple[_ParameterTree, A]]: ...
 
 jacobian = jacrev
 
+@overload
 def hessian[**P](
     f: Callable[P, _ParameterTree],
     argnums: int | tuple[int, ...] = 0,
     *,
     chunk_size: int = 16,
     max_bytes: int = 1073741824,
+    has_aux: Literal[False] = False,
 ) -> Callable[P, _ParameterTree]: ...
+@overload
+def hessian[A, **P](
+    f: Callable[P, tuple[_ParameterTree, A]],
+    argnums: int | tuple[int, ...] = 0,
+    *,
+    chunk_size: int = 16,
+    max_bytes: int = 1073741824,
+    has_aux: Literal[True],
+) -> Callable[P, tuple[_ParameterTree, A]]: ...
 def vmap[R, **P](
     f: Callable[P, R],
     in_axes: _BatchAxes = 0,

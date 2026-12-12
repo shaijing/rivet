@@ -26,6 +26,7 @@ pub struct JvpStats {
 
 /// Reusable linear function at fixed primals. Outputs follow callback order.
 pub struct Linearization {
+    parent: u64,
     plan: BackwardPlan<Arc<Node>>,
     inputs: Vec<Target>,
     outputs: Vec<autograd::Output>,
@@ -67,6 +68,7 @@ where
         output.root = None;
     }
     let linear = Linearization {
+        parent: trace.parent,
         plan,
         inputs: trace.targets,
         outputs: trace.outputs,
@@ -148,13 +150,20 @@ where
 }
 
 impl Linearization {
+    fn diagnostic_dtype(&self) -> DType {
+        self.outputs.first().map_or_else(
+            || self.inputs.first().map_or(DType::F32, |i| i.dtype),
+            |o| o.dtype,
+        )
+    }
+
     /// Traverse this exact linearization in reverse, sharing its primal
     /// residuals and topology with every forward sweep.
     pub fn transpose(&self, seeds: &[Tensor]) -> Result<Vec<Tensor>> {
         const OP: &str = "linear_transpose";
         let active = mode::active();
-        if !active.contains_id(self.outputs[0].parent) {
-            return Err(autograd::higher_order(OP, self.inputs[0].dtype));
+        if !active.contains_id(self.parent) {
+            return Err(autograd::higher_order(OP, self.diagnostic_dtype()));
         }
         if seeds.len() != self.outputs.len() {
             return Err(Error::InvalidArgument {
@@ -163,7 +172,7 @@ impl Linearization {
             });
         }
         let _precision = autograd::AutocastGuard::new(None);
-        let _reverse = mode::reverse(OP, self.inputs[0].dtype, active.id)?;
+        let _reverse = mode::reverse(OP, self.diagnostic_dtype(), active.id)?;
         let _recording = mode::GradModeGuard::new(active.id != 0);
         let mut table =
             autograd::engine::traverse(&self.plan, &self.outputs, |i| Some(&seeds[i]), OP, false)?;
@@ -227,8 +236,8 @@ impl Linearization {
     ) -> Result<Vec<V>> {
         let _precision = autograd::AutocastGuard::new(None);
         let active = mode::active();
-        if !active.contains_id(self.outputs[0].parent) {
-            return Err(autograd::higher_order("linearize", self.outputs[0].dtype));
+        if !active.contains_id(self.parent) {
+            return Err(autograd::higher_order("linearize", self.diagnostic_dtype()));
         }
         if self.inputs.len() != count {
             return Err(Error::InvalidArgument {
@@ -288,7 +297,7 @@ impl Linearization {
                     let edges = &self.plan.parents[cursor..cursor + inputs.len()];
                     cursor += inputs.len();
                     let VjpRule::Linearized(trace) = rule else {
-                        return Err(autograd::higher_order("jvp", self.outputs[0].dtype));
+                        return Err(autograd::higher_order("jvp", self.diagnostic_dtype()));
                     };
                     let (rule, shape, dtype) = &**trace;
                     if rule.custom().is_some()

@@ -124,7 +124,7 @@ def test_callback_errors_cycle_detection_and_lifetime():
         assert not is_grad_enabled()
     loop = []
     loop.append(loop)
-    for invalid in [loop, (), {"empty": []}, [x, 5], {0: x}]:
+    for invalid in [loop, [x, 5], {0: x}]:
         with pytest.raises((TypeError, ValueError)):
             vjp(lambda a, b, invalid=invalid: invalid, x, y)
     with pytest.raises(TypeError):
@@ -219,3 +219,17 @@ def test_broadcast_and_noncontiguous_seeds_against_frameworks(framework):
         np.testing.assert_allclose(
             projected, (objective(h) - objective(-h)) / (2 * h), rtol=1e-7, atol=1e-7
         )
+
+
+@pytest.mark.parametrize("output", [(), {"empty": []}])
+def test_empty_output_tree_has_unique_empty_cotangent(output):
+    x, y = Tensor(2.0), Tensor(3.0)
+    result, pull = vjp(lambda a, b: output, x, y)
+    assert result == output
+    assert [g.item() for g in pull(output)] == [0, 0]
+    with pytest.raises(ValueError):
+        pull.apply_scalar()
+    with pytest.raises((ValueError, RuntimeError)):
+        pull.batched(output)
+    with pytest.raises((TypeError, ValueError)):
+        pull(x)

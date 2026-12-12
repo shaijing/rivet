@@ -4,7 +4,7 @@
 use super::{
     DetachAux, Linearization, MultiPullback, PyTreeKey, PyTreeNode, SymbolicLinearization, Tangent,
     TensorTree, hessian_outputs, hvp_many, jacfwd_many, jacrev_many, linearize_many,
-    linearize_symbolic_many, vjp_many,
+    linearize_symbolic_many, try_vjp_leaves,
 };
 use crate::{Error, Result, Tensor};
 use std::collections::HashMap;
@@ -326,8 +326,17 @@ fn trace<R>(
     ))
 }
 
+fn trace_leaves(
+    f: impl FnOnce(&[Tensor]) -> Result<Vec<Tensor>>,
+    xs: &[Tensor],
+) -> Result<(Vec<Tensor>, MultiPullback)> {
+    try_vjp_leaves(f, xs).map_err(|e| match e {
+        super::TransformError::Core(e) | super::TransformError::Callback(e) => e,
+    })
+}
+
 pub fn vjp_tree(f: impl FnOnce(&Tree) -> Result<Tree>, tree: Tree) -> Result<(Tree, TreePullback)> {
-    let (input, output, (ys, pull)) = trace(f, tree, |xs, callback| vjp_many(callback, xs))?;
+    let (input, output, (ys, pull)) = trace(f, tree, |xs, callback| trace_leaves(callback, xs))?;
     Ok((
         output.unflatten(&ys)?,
         TreePullback {
@@ -395,7 +404,7 @@ pub fn value_and_grad_tree(
     tree: Tree,
 ) -> Result<(Tensor, Tree)> {
     let (xs, input) = tree_flatten(tree);
-    let (mut values, pull) = vjp_many(|args| Ok(vec![f(&input.unflatten(args)?)?]), &xs)?;
+    let (mut values, pull) = trace_leaves(|args| Ok(vec![f(&input.unflatten(args)?)?]), &xs)?;
     Ok((values.remove(0), input.derivatives(pull.apply_scalar()?)?))
 }
 pub fn grad_tree(f: impl FnOnce(&Tree) -> Result<Tensor>, tree: Tree) -> Result<Tree> {

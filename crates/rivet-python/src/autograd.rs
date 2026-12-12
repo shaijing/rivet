@@ -61,6 +61,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     multi::register(m)?;
     inspection::register(m)?;
     tree::register_nodes(m)?;
+    m.add_function(wrap_pyfunction!(_split_aux, m)?)?;
+    m.add_function(wrap_pyfunction!(_empty_value_and_grad, m)?)?;
     transforms::register(m)?;
     vmap::register(m)?;
     m.add_class::<PyArgnums>()?;
@@ -243,4 +245,62 @@ mod tests {
             Ok(())
         })
     }
+}
+
+#[pyfunction]
+fn _split_aux(result: &Bound<'_, PyAny>) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+    use rivet_core::autograd::DetachAux;
+    let pair = result
+        .cast_exact::<PyTuple>()
+        .ok()
+        .filter(|p| p.len() == 2)
+        .ok_or_else(|| PyTypeError::new_err("has_aux=True requires a (primary, aux) pair"))?;
+    let aux = Aux::parse(&pair.get_item(1)?, &mut Vec::new())?;
+    Ok((
+        pair.get_item(0)?.unbind(),
+        aux.detach_aux().into_python(result.py())?,
+    ))
+}
+
+#[pyfunction]
+fn _empty_value_and_grad(
+    py: Python<'_>,
+    f: &Bound<'_, PyAny>,
+    params: &Bound<'_, PyAny>,
+    has_aux: bool,
+) -> PyResult<(PyTensor, Py<PyAny>, Py<PyAny>)> {
+    let mut inputs = Vec::new();
+    let spec = tree::Tree::primal(params, &mut inputs)?;
+    if !spec.empty_container() {
+        return Err(PyValueError::new_err(
+            "the selected parameters contain no Tensor leaves",
+        ));
+    }
+    let mut aux = py.None();
+    let (mut outputs, pull) = rivet_core::autograd::try_vjp_leaves(
+        |_| -> PyResult<_> {
+            let result = f.call1((params,))?;
+            let primary = if has_aux {
+                let (value, other) = _split_aux(&result)?;
+                aux = other;
+                value
+            } else {
+                result.unbind()
+            };
+            Ok(vec![
+                primary.bind(py).cast::<PyTensor>()?.get().inner.clone(),
+            ])
+        },
+        &inputs,
+    )
+    .map_err(|e| match e {
+        TransformError::Core(e) => core_error(e),
+        TransformError::Callback(e) => e,
+    })?;
+    let gradients = pull.apply_scalar().map_err(core_error)?;
+    Ok((
+        outputs.remove(0).into(),
+        spec.derivatives(py, gradients)?,
+        aux,
+    ))
 }

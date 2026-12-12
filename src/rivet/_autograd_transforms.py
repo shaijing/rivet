@@ -1,5 +1,7 @@
 """Argument selection and container handling for Rust function transforms."""
 
+from inspect import Parameter, signature
+
 from ._rivet import (
     Linearization,
     SymbolicLinearization,
@@ -8,6 +10,7 @@ from ._rivet import (
     TreeSpec,
     _Argnums,
     _directional_derivative,
+    _empty_value_and_grad,
     _hessian,
     _hessian_operator,
     _hvp,
@@ -18,8 +21,10 @@ from ._rivet import (
     _jvp,
     _linearize,
     _linearize_symbolic,
+    _split_aux,
     tree_flatten,
 )
+from ._rivet import vjp as _vjp
 
 __all__ = [
     "Linearization",
@@ -41,6 +46,7 @@ __all__ = [
     "linearize_symbolic",
     "tree_flatten",
     "value_and_grad",
+    "vjp",
 ]
 
 
@@ -62,6 +68,60 @@ def _positions(f, argnums):
     return multiple, positions, _Argnums(positions)
 
 
+def _keyword_arguments(f, args, kwargs, positions):
+    """Expose selected keywords to the positional Rust argument selector."""
+    sig = signature(f)
+    sig.bind(*args, **kwargs)
+    names = []
+    for p in sig.parameters.values():
+        if p.kind is Parameter.VAR_POSITIONAL:
+            # Extra positional values occupy their ordinary call positions.
+            names.extend([None] * (len(args) - len(names)))
+        elif p.kind is not Parameter.VAR_KEYWORD:
+            names.append(p.name)
+    selected = {}
+    for i in positions:
+        if i < len(args):
+            continue
+        if i >= len(names) or names[i] not in kwargs:
+            raise ValueError("argnums: argument position out of range or not supplied")
+        selected[i] = names[i]
+
+    # Gaps from omitted defaults keep their declaration positions. Pass only
+    # explicitly selected values through Rust, preserving opaque kwargs.
+    slots = [None] * (max(selected) + 1 - len(args))
+    for i, name in selected.items():
+        slots[i - len(args)] = kwargs[name]
+
+    def positional(*values):
+        named = kwargs.copy()
+        for i, name in selected.items():
+            named[name] = values[i]
+        return f(*values[: len(args)], **named)
+
+    return positional, args + tuple(slots), {}
+
+
+def _check_aux(has_aux):
+    if type(has_aux) is not bool:
+        raise TypeError("has_aux must be a bool")
+
+
+class _Auxiliary:
+    """Capture one detached auxiliary tree during the ordinary primal trace."""
+
+    __slots__ = ("aux", "f")
+
+    def __init__(self, f):
+        if not callable(f):
+            raise TypeError("expected a callable")
+        self.f = f
+
+    def __call__(self, *args):
+        value, self.aux = _split_aux(self.f(*args))
+        return value
+
+
 def _bind(f, args, kwargs, positions, multiple):
     if any(i >= len(args) for i in positions):
         raise ValueError("argnums: argument position out of range")
@@ -79,47 +139,55 @@ def _bind(f, args, kwargs, positions, multiple):
 
 
 def _transform(f, argnums, with_value, has_aux):
-    if type(has_aux) is not bool:
-        raise TypeError("has_aux must be a bool")
+    _check_aux(has_aux)
     multiple, positions, selection = _positions(f, argnums)
 
     first = positions == (0,)
+    last = max(positions)
 
     def evaluate(*args, **kwargs):
+        fn = f
+        if kwargs and last >= len(args):
+            fn, args, kwargs = _keyword_arguments(f, args, kwargs, positions)
         structured = (
             args and _structured(args[0])
             if first
             else any(i < len(args) and _structured(args[i]) for i in positions)
         )
         if structured:
-            bound, params = _bind(f, args, kwargs, positions, multiple)
+            bound, params = _bind(fn, args, kwargs, positions, multiple)
             leaves, spec = tree_flatten(params)
             if not leaves:
-                raise ValueError("the selected parameters contain no Tensor leaves")
+                value, grads, aux = _empty_value_and_grad(bound, params, has_aux)
+            else:
 
-            def callback(*xs):
-                return bound(spec.unflatten(xs))
+                def callback(*xs):
+                    return bound(spec.unflatten(xs))
 
-            flat = _Argnums(tuple(range(len(leaves))))
-            value, grads, aux = flat.evaluate(callback, tuple(leaves), {}, has_aux)
-            grads = spec._gradients(grads)
+                flat = _Argnums(tuple(range(len(leaves))))
+                value, grads, aux = flat.evaluate(callback, tuple(leaves), {}, has_aux)
+                grads = spec._gradients(grads)
         else:
-            value, grads, aux = selection.evaluate(f, args, kwargs, has_aux)
+            value, grads, aux = selection.evaluate(fn, args, kwargs, has_aux)
             grads = tuple(grads) if multiple else grads[0]
         result = (value, grads) if with_value else grads
         if has_aux:
             return ((value, aux), grads) if with_value else (grads, aux)
         return result
 
+    # Nested transforms resolve the original parameter declarations too.
+    evaluate.__wrapped__ = f
     return evaluate
 
 
 def grad(f, argnums=0, *, has_aux=False):
-    """Differentiate a scalar Tensor function over positional parameter trees.
+    """Differentiate a scalar Tensor function over selected parameter trees.
 
     Integer argnums selects one argument. A tuple requests gradients in the
-    given order. With has_aux=True, f returns (loss, aux) and the transform
-    returns (grads, aux). Static configuration gets None in gradient trees.
+    given order. Supplied keyword arguments use declaration order, including
+    keyword-only parameters after positional arguments. With has_aux=True,
+    f returns (loss, aux) and the transform returns (grads, aux). Static
+    configuration gets None in gradient trees.
     """
     return _transform(f, argnums, False, has_aux)
 
@@ -129,33 +197,53 @@ def value_and_grad(f, argnums=0, *, has_aux=False):
     return _transform(f, argnums, True, has_aux)
 
 
-def _matrix_transform(f, argnums, transform, chunk_size, *options):
+def _matrix_transform(f, argnums, transform, chunk_size, has_aux, *options):
+    _check_aux(has_aux)
     multiple, positions, _ = _positions(f, argnums)
+    last = max(positions)
     if type(chunk_size) is not int or chunk_size < 1:
         raise ValueError("chunk_size must be a positive integer")
 
     def evaluate(*args, **kwargs):
-        bound, params = _bind(f, args, kwargs, positions, multiple)
+        fn = f
+        if kwargs and last >= len(args):
+            fn, args, kwargs = _keyword_arguments(f, args, kwargs, positions)
+        bound, params = _bind(fn, args, kwargs, positions, multiple)
+        if has_aux:
+            primary = _Auxiliary(bound)
+            blocks = transform(primary, params, chunk_size, *options)
+            return blocks, primary.aux
         return transform(bound, params, chunk_size, *options)
 
+    evaluate.__wrapped__ = f
     return evaluate
 
 
-def jacrev(f, argnums=0, *, chunk_size=16):
-    """Build a reverse-mode Jacobian with output axes before parameter axes."""
-    return _matrix_transform(f, argnums, _jacrev, chunk_size)
+def jacrev(f, argnums=0, *, chunk_size=16, has_aux=False):
+    """Build a reverse Jacobian. With has_aux=True return (blocks, aux)."""
+    return _matrix_transform(f, argnums, _jacrev, chunk_size, has_aux)
 
 
-def jacfwd(f, argnums=0, *, chunk_size=16):
-    """Build a forward-mode Jacobian with output axes before parameter axes."""
-    return _matrix_transform(f, argnums, _jacfwd, chunk_size)
+def jacfwd(f, argnums=0, *, chunk_size=16, has_aux=False):
+    """Build a forward Jacobian. With has_aux=True return (blocks, aux)."""
+    return _matrix_transform(f, argnums, _jacfwd, chunk_size, has_aux)
 
 
-def hessian(f, argnums=0, *, chunk_size=16, max_bytes=1 << 30):
-    """Build output-major Hessian blocks for a Tensor or tree of outputs."""
+def hessian(f, argnums=0, *, chunk_size=16, max_bytes=1 << 30, has_aux=False):
+    """Build output-major Hessian blocks, optionally paired with detached aux."""
     if type(max_bytes) is not int or max_bytes < 0:
         raise ValueError("max_bytes must be a nonnegative integer")
-    return _matrix_transform(f, argnums, _hessian, chunk_size, max_bytes)
+    return _matrix_transform(f, argnums, _hessian, chunk_size, has_aux, max_bytes)
+
+
+def vjp(f, x, *args, has_aux=False):
+    """Return (value, pullback), appending detached aux when has_aux=True."""
+    _check_aux(has_aux)
+    if not has_aux:
+        return _vjp(f, x, *args)
+    primary = _Auxiliary(f)
+    value, pullback = _vjp(primary, x, *args)
+    return value, pullback, primary.aux
 
 
 def _directional(transform, f, primals, tangents):
@@ -166,20 +254,28 @@ def _directional(transform, f, primals, tangents):
     return transform(f, primals, tangents)
 
 
-def hvp(f, primals, tangents):
+def hvp(f, primals, tangents, *, has_aux=False):
     """Apply the scalar Hessian without building it. Outer transforms can differentiate the direction.
 
     Use a tuple of primals and matching tuple of directions for multiple inputs.
+    With has_aux=True return (product, detached auxiliary tree).
     """
-    result = _directional(_hvp, f, primals, tangents)
+    _check_aux(has_aux)
+    primary = _Auxiliary(f) if has_aux else f
+    result = _directional(_hvp, primary, primals, tangents)
     if isinstance(primals, tuple) and len(primals) == 1:
-        return result[0]
-    return result
+        result = result[0]
+    return (result, primary.aux) if has_aux else result
 
 
-def jvp(f, primals, tangents):
-    """Return (f(*primals), J tangents). Single inputs can be passed directly."""
-    return _directional(_jvp, f, primals, tangents)
+def jvp(f, primals, tangents, *, has_aux=False):
+    """Return (value, tangent), appending detached aux when has_aux=True."""
+    _check_aux(has_aux)
+    if not has_aux:
+        return _directional(_jvp, f, primals, tangents)
+    primary = _Auxiliary(f)
+    value, tangent = _directional(_jvp, primary, primals, tangents)
+    return value, tangent, primary.aux
 
 
 def directional_derivative(f, primals, *directions):
@@ -199,9 +295,14 @@ def _linear_map(transform, f, primals):
     return transform(lambda xs: f(*xs), primals)
 
 
-def linearize(f, *primals):
-    """Return the primal result and a reusable linear map at fixed primals."""
-    return _linear_map(_linearize, f, primals)
+def linearize(f, *primals, has_aux=False):
+    """Return (value, pushforward), appending detached aux when has_aux=True."""
+    _check_aux(has_aux)
+    if not has_aux:
+        return _linear_map(_linearize, f, primals)
+    primary = _Auxiliary(f)
+    value, push = _linear_map(_linearize, primary, primals)
+    return value, push, primary.aux
 
 
 def jacobian_operator(f, *primals):

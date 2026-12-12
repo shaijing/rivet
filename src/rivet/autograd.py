@@ -20,6 +20,7 @@ from ._autograd_transforms import (
     linearize_symbolic,
     tree_flatten,
     value_and_grad,
+    vjp,
 )
 from ._custom_autograd import custom_jvp, custom_vjp
 from ._rivet import (
@@ -49,7 +50,6 @@ from ._rivet import (
     register_pytree_node,
     sgd_step,
     unregister_pytree_node,
-    vjp,
 )
 from ._vmap import vmap
 

@@ -54,3 +54,24 @@ fn main() -> Result<()> {
 ```
 
 [DetachAux](../../crates/rivet-core/src/autograd/aux.rs) 支持 Tensor、数值标量、布尔值、字符串、单元类型、长度 1 至 4 的元组、Option、Vec、数组和以 String 为键的 BTreeMap。自定义结构实现该 trait 时，需逐字段移除所有嵌套 Tensor 的历史。回调把追踪张量另存到外部变量时，该外部引用仍由调用方管理。
+
+## 其他变换
+
+Python 中 `vjp`、`jvp`、`linearize` 设置 `has_aux=True` 后，返回原来的两个结果并附加第三项 aux。对 `jacrev`、`jacfwd`、`jacobian`、`hessian` 和 `hvp` 设置该选项则返回 (导数结果, aux)。辅助树在本次前向中分离，不接受种子，不计入稠密结果预算。Rivet 的辅助 Tensor 会去掉全部历史，外层也不能通过它继续求导。
+
+```python
+from rivet import Tensor
+from rivet.autograd import hessian, jvp
+
+def model(x, *, w):
+    z = x.square() * w
+    return z, {"prediction": z}
+
+x, w = Tensor(2.), Tensor(3.)
+blocks, aux = hessian(model, (1, 0), has_aux=True)(x=x, w=w)
+assert blocks[0][1].item() == 4. and aux["prediction"].item() == 12.
+value, slope, aux = jvp(lambda t: model(t, w=w), x, x, has_aux=True)
+assert slope.item() == 24. and not aux["prediction"].requires_grad
+```
+
+Rust 对应接口为 `vjp_many_with_aux`、`linearize_many_with_aux`、`jvp_many_with_aux`、`jacrev_many_with_aux`、`jacfwd_many_with_aux`、`hessian_outputs_with_aux`、`hvp_many_with_aux`。自定义结构和树变换可以使用 `transform_with_aux`，该适配器要求成功时只执行一次前向。

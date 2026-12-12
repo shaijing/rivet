@@ -77,3 +77,7 @@ Rivet 在这些小型 CPU 用例的稳态仍慢于编译后的 JAX。元学习�
 ## 自定义 PyTree 节点
 
 Python 拆分与还原遵循 JAX 的子项、元数据参数顺序。Rivet 拒绝含 Tensor 的元数据并允许注销。验证了有序字典、重复位置、静态项、变长节点、梯度、辅助值、线性化、转置和嵌套 Hessian。Python 的节点类必须能容纳变换后的子项类型。Rust 的强类型结构若只能保存 Tensor，可通过 Tree::Custom 读取包含子树的高阶块。
+
+## 03.3 · 参数选择与空树
+
+JAX 0.11.2 CPU 实测 grad 接受空字典参数，空输出的 vjp 返回零余切。对空字典参数，jacfwd 和 hessian 报至少需要一个数组或 dtype，jacrev 报结构叶数不足。Rivet 在这些路径返回对应空结构。JAX 按位置选择仅通过关键字提供的参数时报 TypeError，Rivet 支持按声明位置选择这些参数。Rivet 保持非负、互异、非空的 argnums 约束。
