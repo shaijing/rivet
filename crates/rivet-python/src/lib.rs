@@ -2,6 +2,7 @@
 
 use pyo3::prelude::*;
 
+mod autograd;
 mod dataset;
 mod dlpack;
 mod download;
@@ -21,6 +22,10 @@ mod volume;
 
 #[pymodule]
 fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add(
+        "AutogradError",
+        m.py().get_type::<autograd::AutogradError>(),
+    )?;
     text::register(m)?;
     linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;

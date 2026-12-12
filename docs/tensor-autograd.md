@@ -1,6 +1,19 @@
 # Rivet Tensor 自动微分设计
 
-**状态**　设计提案，尚未实现。文中的 Rust、Python 示例是目标接口。当前范围是 eager 模式的反向自动微分。第一阶段仅支持 CPU F32 和 F64，后续按算子扩展。
+**状态**　已完成接入前的[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)、[推理基线](autograd-baseline.md)与错误类型。后文的求导示例描述目标接口。当前尚未记录计算图，也未提供 `backward` 或 `grad`。第一阶段计划支持 CPU F32 和 F64 的 eager 反向自动微分。
+
+### 已提供的诊断
+
+Rust 的可选 feature `autograd` 默认关闭。启用后可匹配 `rivet_core::Error::Autograd(err)`，其中 `err` 为 [AutogradError](../crates/rivet-core/src/autograd/mod.rs)。Python 扩展已启用该 feature，导出 `rivet.autograd.AutogradError`，继承 `RuntimeError`。两端都保留 `op`、`dtype` 和 `reason`。Python 的 `dtype` 采用 Rust `DType::name()`，`kind` 采用 Rust `AutogradErrorKind::name()`，调用方可以按类别处理错误。
+
+| 稳定类别名 | 对应情况 |
+| --- | --- |
+| `NoGraph` | 对没有历史的值显式反传 |
+| `InvalidLeaf` | 输入类型或节点状态不允许建立叶子 |
+| `SeedMismatch` | 缺少必要种子，或形状、类型、设备不符 |
+| `BackwardUnsupported` | 算子或特定输入缺少反向规则 |
+| `HigherOrderUnsupported` | 请求尚未支持的高阶求导 |
+| `LockPoisoned` | 叶子梯度锁因先前的 panic 而中毒 |
 
 ## 1. 设计结论
 

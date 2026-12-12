@@ -3,6 +3,10 @@ use crate::dtype::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[cfg(feature = "autograd")]
+    #[error(transparent)]
+    Autograd(crate::autograd::AutogradError),
+
     #[cfg(feature = "tensor-io")]
     #[error("invalid tensor file: {0}")]
     TensorFormat(String),

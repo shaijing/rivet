@@ -1,0 +1,102 @@
+# Autograd routing plan, not runtime support. See docs/autograd-inventory.md.
+# surface   route   method names
+# Tensor methods shared by Rust and Python appear once under both.
+
+# P0a. square calls mul(self); the two operand positions must survive.
+rust primitive add mul sum_all
+both composite square
+
+# P0b. Check scalar, broadcast and same-shape paths separately.
+rust primitive div sub broadcast_as broadcast_matmul
+rust composite broadcast_add broadcast_div broadcast_mul broadcast_sub broadcast_left expand
+both primitive add_scalar div_scalar mul_scalar sub_scalar neg matmul mean sum
+both composite rdiv_scalar rsub_scalar
+rust primitive mean_all mean_dims mean_keepdim sum_dims sum_keepdim
+both primitive reshape view permute transpose squeeze unsqueeze
+rust primitive squeeze_all
+both composite flatten flatten_all movedim movedims squeeze_dims swap_dims t unsqueeze_dims
+rust composite flatten_from flatten_to reshape_infer view_infer
+both primitive copy copy_to
+both composite to_device copy_many_to contiguous force_contiguous
+
+# P1. Input masks and index tensors do not receive gradients.
+rust primitive slice
+rust composite get
+both primitive diagonal gather index_select narrow unfold where_cond
+both composite get_on_dim
+both primitive exp layer_norm log relu rms_norm softmax
+
+# Discrete outputs and metadata.
+both discrete device dtype shape logical_bytes storage_bytes same_storage is_contiguous is_uniquely_owned
+both discrete normalize_axis normalize_axes normalize_insert_axis synchronize
+rust discrete id dim dims rank stride layout elem_count storage_len strided_index
+rust discrete storage_alignment effective_alignment is_handle_unique is_storage_unique is_fortran_contiguous
+both discrete all all_close any contains_nan is_close is_finite is_inf is_nan
+both discrete argmax argmin argsort argsort_last_dim argtopk argwhere nonzero
+rust discrete all_dim any_dim arg_sort_last_dim argmax_abs argmax_keepdim argmin_keepdim
+both discrete eq eq_scalar ge ge_scalar gt gt_scalar le le_scalar lt lt_scalar ne ne_scalar
+rust discrete cmp cmp_scalar
+both discrete lengths_to_mask logical_and logical_not logical_or logical_xor to_mask tril_mask triu_mask
+both discrete bitwise_and bitwise_and_scalar bitwise_not bitwise_or bitwise_or_scalar bitwise_xor bitwise_xor_scalar
+both discrete bitwise_left_shift bitwise_left_shift_scalar bitwise_right_shift bitwise_right_shift_scalar
+both discrete categorical multinomial randint randperm
+
+# Sources without a value dependency and boundaries requiring explicit detach.
+both stop arange eye full full_like linspace logspace ones ones_like rand rand_like randn randn_like zeros zeros_like
+both stop one_hot one_hot_fill from_npy_bytes from_safetensors_bytes read_npy read_npz read_safetensors
+both stop write_npy write_npz write_safetensors
+rust stop arange_step one_hot_as from_exact_fn from_exact_iter from_exact_try_iter from_exact_writer
+rust stop from_iter from_slice from_storage from_vec
+rust stop cpu_view for_each read_scalar_at storage_base_ptr weak_storage with_cpu_storage try_into_exclusive
+rust stop to_bool to_scalar to_vec to_vec0 to_vec1 to_vec2 to_vec3
+
+# Tracked inputs must be rejected until the operation has an audited rule.
+both unsupported abs acos acosh affine asin asinh atan atan2 atan2_scalar atanh
+both unsupported broadcast_maximum broadcast_minimum broadcast_pow ceil clamp clamp_max clamp_min
+both unsupported cos cosh deg2rad elu erf expm1 floor floor_divide floor_divide_scalar fmod fmod_scalar
+both unsupported gelu gelu_erf hypot hypot_scalar leaky_relu log1p log_softmax masked_softmax
+both unsupported maximum maximum_scalar minimum minimum_scalar nan_to_num pow powf powi powi_scalar
+both unsupported rad2deg recip remainder remainder_scalar round round_to rsqrt sigmoid sign silu
+both unsupported sin sinh softplus sqrt tan tanh trunc
+both unsupported chunk flip iter_dim repeat repeat_dim repeat_interleave roll roll_dims split split_with_sizes
+both unsupported gather_nd embedding index_add mask_fill mask_select scatter scatter_add scatter_nd
+both unsupported select_assign slice_assign slice_fill slice_scatter take
+rust unsupported advanced_index repeat_interleave_counts slice_scatter0 to_dtype
+both unsupported cartesian_grid cat meshgrid pad pad_constant pad_sequence pad_with_same pad_with_zeros stack stack_padded
+both unsupported bincount cummax cummin cumprod cumsum histogram log_sum_exp masked_mean masked_sum
+both unsupported max max_with_indices median median_with_indices min min_with_indices nan_max nan_mean nan_min nan_sum
+both unsupported percentile prod quantile sort sort_with_indices std std_mean topk topk_with_indices unique_with_counts var var_mean
+rust unsupported log_sum_exp_dims log_sum_exp_keepdim max_all max_dims max_keepdim min_all min_dims min_keepdim
+rust unsupported prod_all prod_dims prod_keepdim std_dims std_keepdim std_mean_dims std_with_correction
+rust unsupported var_dims var_keepdim var_mean_dims var_with_correction
+both unsupported dequantize quantize quantize_dynamic
+both unsupported cosine_similarity cov cross diag dot einsum mv norm norm_l1 normalize outer tensordot trace tril triu vector_norm
+rust unsupported addbmm addmm addmv addr baddbmm batch_addmv batch_mv batch_triangular_solve batch_triangular_solve_vector
+rust unsupported gram gram_update matrix_copy symmetric_matmul symmetric_matmul_with_side symmetric_mv
+rust unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update tensordot_axes
+rust unsupported triangular_matmul triangular_matmul_with_options triangular_mv triangular_solve triangular_solve_with_options
+both unsupported adaptive_avg_pool2d adaptive_max_pool2d avg_pool2d max_pool2d conv1d conv2d conv_transpose1d conv_transpose2d
+both unsupported fold fold2d grid_sample_2d interpolate1d interpolate2d upsample_bilinear2d upsample_nearest1d upsample_nearest2d
+both unsupported fft fft_complex ifft irfft rfft stft
+
+# ExclusiveTensor is untracked. Audit every additional Tensor passed to a mutation.
+exclusive stop into_parts into_tensor
+exclusive unsupported addbmm addmm addmv addr axpby axpy baddbmm batch_addmv batch_triangular_solve batch_triangular_solve_vector
+exclusive unsupported copy_from gram gram_update rotate scale swap symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
+
+# Python-specific methods, including slots installed by PyO3.
+python composite __add__ __matmul__ __mul__ __neg__ __radd__ __rmul__ __rsub__ __rtruediv__ __sub__ __truediv__ broadcast_to
+python discrete __and__ __dlpack_device__ __eq__ __ge__ __gt__ __invert__ __le__ __len__ __lshift__ __lt__ __ne__
+python discrete __or__ __rand__ __rlshift__ __ror__ __rrshift__ __rshift__ __rxor__ __xor__ ndim size strides supports
+python stop __array__ __bool__ __dlpack__ __new__ from_numpy item numpy
+python unsupported __abs__ __floordiv__ __mod__ __pow__ __rfloordiv__ __rmatmul__ __rmod__ __round__ __rpow__ astype
+python discrete __repr__
+python composite __getitem__
+
+# rivet.linalg exports have their own conversion and dispatch paths.
+linalg composite matmul
+linalg stop givens_rotation
+linalg discrete argmax_abs
+linalg unsupported addmm addmv addr batch_addmv batch_mv batch_triangular_solve batch_triangular_solve_vector
+linalg unsupported batched_addmm dot gram gram_update matrix_copy mv norm norm_l1 outer symmetric_matmul symmetric_mv
+linalg unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update triangular_matmul triangular_mv triangular_solve

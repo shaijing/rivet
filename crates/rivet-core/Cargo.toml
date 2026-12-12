@@ -25,10 +25,13 @@ thiserror.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+serde_json.workspace = true
+syn = { version = "2", features = ["full"] }
 tempfile = "3"
 
 [features]
 default = []
+autograd = []
 tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
 mimalloc = ["dep:mimalloc"]
 
@@ -81,3 +84,8 @@ harness = false
 [[bench]]
 name = "topk"
 harness = false
+
+[[bench]]
+name = "autograd_baseline"
+harness = false
+required-features = ["bench-internals"]

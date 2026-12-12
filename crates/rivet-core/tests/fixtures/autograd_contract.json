@@ -1,0 +1,54 @@
+{
+  "x": [2.0, -3.0],
+  "energy": {
+    "value": 13.0,
+    "shape": [],
+    "grad": [4.0, -6.0],
+    "forward_calls_per_transform": 1,
+    "backward": {
+      "initial": null,
+      "first": [4.0, -6.0],
+      "second": [8.0, -12.0],
+      "after_zero_grad": null,
+      "first_snapshot_after_clear": [4.0, -6.0]
+    },
+    "functional": {
+      "caller_grad_before": [7.0, -1.0],
+      "caller_grad_after": [7.0, -1.0],
+      "constant_grad": [0.0, 0.0],
+      "detached_grad": [0.0, 0.0]
+    }
+  },
+  "square_vjp": {
+    "value": [4.0, 9.0],
+    "forward_calls_total": 1,
+    "pullbacks": [
+      {"seed": [2.0, 3.0], "grad": [8.0, -18.0]},
+      {"seed": [-1.0, 0.5], "grad": [-4.0, -3.0]}
+    ]
+  },
+  "shared_subexpression": {"value": 26.0, "grad": [8.0, -12.0]},
+  "arguments": {
+    "same_handle_two_positions": [[2.0, -3.0], [2.0, -3.0]],
+    "same_position_used_twice": [4.0, -6.0],
+    "second_unused_argnums_1_0": [[0.0, 0.0], [4.0, -6.0]]
+  },
+  "seeds": [
+    {"output": [], "seed": null, "error": null},
+    {"output": [], "seed": [], "error": null},
+    {"output": [1], "seed": null, "error": "SeedMismatch"},
+    {"output": [1], "seed": [1], "error": null},
+    {"output": [2], "seed": [], "error": "SeedMismatch"},
+    {"output": [2], "seed": [1, 2], "error": "SeedMismatch"},
+    {"output": [2], "seed": [2], "seed_dtype": "float64", "error": "SeedMismatch"},
+    {"output": [2], "seed": [2], "seed_device": "other", "error": "SeedMismatch"}
+  ],
+  "errors": {
+    "untracked_backward": "NoGraph",
+    "non_leaf_require_grad": "InvalidLeaf",
+    "integer_require_grad": "InvalidLeaf",
+    "unimplemented_op": "BackwardUnsupported",
+    "nested_grad": "HigherOrderUnsupported",
+    "poisoned_slot": "LockPoisoned"
+  }
+}

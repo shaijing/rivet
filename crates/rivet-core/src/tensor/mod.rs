@@ -93,6 +93,9 @@ struct Tensor_ {
 #[derive(Debug, Clone)]
 pub struct Tensor(Arc<Tensor_>);
 
+#[cfg(feature = "bench-internals")]
+pub(crate) const TENSOR_METADATA_BYTES: usize = size_of::<Tensor_>();
+
 /// A tensor whose handle and backing storage have been moved out of the
 /// reference-counted [`Tensor`] representation.
 ///

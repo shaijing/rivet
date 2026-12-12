@@ -135,3 +135,6 @@ impl MatmulCase {
         )
     }
 }
+
+/// Inline tensor metadata, excluding Arc counters and separately allocated buffers.
+pub const TENSOR_METADATA_BYTES: usize = crate::tensor::TENSOR_METADATA_BYTES;

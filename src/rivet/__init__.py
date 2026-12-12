@@ -80,6 +80,7 @@ __all__ = [
     "UniformTemporalSubsample",
     "VideoSample",
     "VolumeSample",
+    "autograd",
     "convert_imagefolder_lance",
     "dataset",
     "delete_dataset",
@@ -108,7 +109,7 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    if name in {"linalg", "text", "vision"}:
+    if name in {"autograd", "linalg", "text", "vision"}:
         import importlib
 
         module = importlib.import_module(f".{name}", __name__)
