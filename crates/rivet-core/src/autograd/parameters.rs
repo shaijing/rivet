@@ -441,3 +441,50 @@ pub fn hessian_tree<O: Into<Tree>>(
             .collect::<Result<_>>()?,
     )
 }
+
+/// Return a structured Jacobian operator without materializing its blocks.
+pub fn jacobian_operator_tree(
+    f: impl FnOnce(&Tree) -> Result<Tree>,
+    tree: Tree,
+) -> Result<TreeLinearization> {
+    linearize_tree(f, tree).map(|(_, map)| map)
+}
+
+/// Reuse the scalar gradient linearization for multiple structured directions.
+pub fn hessian_operator_tree(
+    f: impl FnOnce(&Tree) -> Result<Tensor>,
+    tree: Tree,
+) -> Result<TreeLinearization> {
+    let (xs, input) = tree_flatten(tree);
+    let linear = super::hessian_operator_many(|args| f(&input.unflatten(args)?), &xs)?;
+    Ok(TreeLinearization {
+        output: input.clone(),
+        input,
+        linear,
+    })
+}
+
+/// Each direction tree matches the original input, and the contraction
+/// retains the original output structure.
+pub fn directional_tree(
+    f: impl FnOnce(&Tree) -> Result<Tree>,
+    tree: Tree,
+    directions: &[Tree],
+) -> Result<Tree> {
+    let (xs, input) = tree_flatten(tree);
+    let directions = directions
+        .iter()
+        .map(|d| input.directions(d))
+        .collect::<Result<Vec<_>>>()?;
+    let mut output = None;
+    let values = super::directional_many(
+        |args| {
+            let (values, spec) = tree_flatten(f(&input.unflatten(args)?)?);
+            output = Some(spec);
+            Ok(values)
+        },
+        &xs,
+        &directions,
+    )?;
+    output.expect("successful callback").derivatives(values)
+}

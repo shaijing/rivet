@@ -108,3 +108,37 @@ fn main() -> Result<()> {
 | F64 | 64 → 8 | 7.791 | 41.883 | 61.628 | 5.782 |
 
 本例中，输入较少时按列扫描更快，输出较少时按行扫描更快。64 个 F64 输入的完整 Hessian 数据占 32,768 字节，同一目标的 HVP 结果占 512 字节。两者均为返回值的数据大小，不代表进程峰值。脚本还输出块大小 1 的对照和各轮时间。
+
+## 矩阵自由算子和高阶方向导数
+
+在同一点反复计算 Ju、Jᵀv、Hu 或 Hᵀv 时，先构造一次算子。两个算子都返回[线性化对象](forward.md)，可跨线程复用。Jacobian 允许张量树输出，Hessian 算子要求标量目标。调用 Hessian 算子得到与参数相同的方向树，单参数直接返回该树。转置总是按位置参数返回元组。
+
+```python
+from rivet import Tensor
+from rivet.autograd import directional_derivative, hessian_operator, jacobian_operator
+
+x = Tensor([1., 2.], dtype="float64")
+d = Tensor([2., -1.], dtype=x.dtype)
+j = jacobian_operator(lambda t: t**3, x)
+h = hessian_operator(lambda t: (t**3).sum(), x)
+assert j(d).numpy().tolist() == [6., -12.]
+assert h(d).numpy().tolist() == [12., -12.]
+assert h.transpose(d)[0].numpy().tolist() == [12., -12.]
+third = directional_derivative(lambda t: t**3, x, d, d, d)
+assert third.numpy().tolist() == [48., -6.]
+```
+
+```rust
+use rivet_core::{Device, Result, Tensor, autograd::{directional_derivative, hessian_operator}};
+fn main() -> Result<()> {
+    let x = Tensor::full(2f64, (), &Device::Cpu)?;
+    let d = Tensor::full(1f64, (), &Device::Cpu)?;
+    let h = hessian_operator(|t| t.powf(4.), &x)?;
+    assert_eq!(h.apply_one(&d)?.to_scalar::<f64>()?, 48.);
+    let third = directional_derivative(|t| t.powf(4.), &x, &[d.clone(), d.clone(), d])?;
+    assert_eq!(third.to_scalar::<f64>()?, 48.);
+    Ok(())
+}
+```
+
+Rust 的 `jacobian_operator_many`、`hessian_operator_many`、`directional_many` 按位置传入多个张量，树接口使用 `_tree` 后缀。方向导数的阶数由方向数确定，每个方向均与完整输入同结构。方向固定于本次局部求导，外层仍可对方向求导。该接口不除以阶乘。多层嵌套会增加残差和调用栈占用。

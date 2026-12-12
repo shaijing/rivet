@@ -6,8 +6,9 @@ use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
 use rivet_core::{
     Tensor,
     autograd::{
-        Linearization, SymbolicLinearization, Tangent, TransformError, try_hessian_outputs,
-        try_hvp_many, try_jacfwd_many, try_jacrev_many, try_jvp_many, try_linearize_many,
+        Linearization, SymbolicLinearization, Tangent, TransformError, try_directional_many,
+        try_hessian_operator_many, try_hessian_outputs, try_hvp_many, try_jacfwd_many,
+        try_jacobian_operator_many, try_jacrev_many, try_jvp_many, try_linearize_many,
         try_linearize_symbolic_many,
     },
 };
@@ -25,6 +26,9 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_jacrev, m)?)?;
     m.add_function(wrap_pyfunction!(_jacfwd, m)?)?;
     m.add_function(wrap_pyfunction!(_jvp, m)?)?;
+    m.add_function(wrap_pyfunction!(_directional_derivative, m)?)?;
+    m.add_function(wrap_pyfunction!(_jacobian_operator, m)?)?;
+    m.add_function(wrap_pyfunction!(_hessian_operator, m)?)?;
     m.add_function(wrap_pyfunction!(_linearize, m)?)
 }
 
@@ -191,6 +195,27 @@ fn _jvp(
     ))
 }
 
+#[pyfunction]
+fn _directional_derivative(
+    py: Python<'_>,
+    f: Py<PyAny>,
+    params: &Bound<'_, PyAny>,
+    directions: &Bound<'_, PyTuple>,
+) -> PyResult<Py<PyAny>> {
+    let (f, xs) = Function::new(f, params)?;
+    let mut vs = Vec::with_capacity(directions.len());
+    for direction in directions.iter() {
+        let mut leaves = Vec::with_capacity(xs.len());
+        f.input.seeds(&direction, &mut leaves)?;
+        vs.push(leaves);
+    }
+    let mut output = None;
+    let result = py
+        .detach(|| try_directional_many(|p| f.vector(p, &mut output), &xs, &vs))
+        .map_err(error)?;
+    output.expect("successful callback").derivatives(py, result)
+}
+
 /// Per-sweep diagnostics from the Rust forward interpreter.
 #[pyclass(name = "JvpStats", module = "rivet.autograd", frozen, get_all)]
 struct PyJvpStats {
@@ -204,7 +229,19 @@ struct PyJvpStats {
 struct PyLinearization {
     inner: Linearization,
     input: Tree,
-    output: Tree,
+    // A Hessian maps the parameter tree to itself. Reuse its existing
+    // structure rather than retaining a duplicate of every static field.
+    output: Option<Tree>,
+}
+
+impl PyLinearization {
+    fn output(&self) -> &Tree {
+        match (&self.output, &self.input) {
+            (Some(tree), _) => tree,
+            (None, Tree::Tuple(args)) if args.len() == 1 => &args[0],
+            (None, input) => input,
+        }
+    }
 }
 
 #[pymethods]
@@ -221,7 +258,7 @@ impl PyLinearization {
             .detach(|| self.inner.apply_with_stats(&vs))
             .map_err(core_error)?;
         Ok((
-            self.output.derivatives(py, result)?,
+            self.output().derivatives(py, result)?,
             PyJvpStats {
                 direct: stats.direct,
                 local_transposes: stats.local_transposes,
@@ -233,7 +270,7 @@ impl PyLinearization {
     /// Apply the transpose to an output cotangent tree.
     fn transpose(&self, py: Python<'_>, cotangent: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let mut seeds = Vec::new();
-        self.output.seeds(cotangent, &mut seeds)?;
+        self.output().seeds(cotangent, &mut seeds)?;
         let result = py
             .detach(|| self.inner.transpose(&seeds))
             .map_err(core_error)?;
@@ -245,7 +282,7 @@ impl PyLinearization {
         let mut vs = Vec::new();
         self.input.seeds(tangents.as_any(), &mut vs)?;
         let result = py.detach(|| self.inner.apply(&vs)).map_err(core_error)?;
-        self.output.derivatives(py, result)
+        self.output().derivatives(py, result)
     }
 }
 
@@ -266,9 +303,44 @@ fn _linearize(
         PyLinearization {
             inner,
             input: f.input,
-            output,
+            output: Some(output),
         },
     ))
+}
+
+#[pyfunction]
+fn _jacobian_operator(
+    py: Python<'_>,
+    f: Py<PyAny>,
+    params: &Bound<'_, PyAny>,
+) -> PyResult<PyLinearization> {
+    let (f, xs) = Function::new(f, params)?;
+    let mut output = None;
+    let inner = py
+        .detach(|| try_jacobian_operator_many(|p| f.vector(p, &mut output), &xs))
+        .map_err(error)?;
+    Ok(PyLinearization {
+        inner,
+        input: f.input,
+        output: Some(output.expect("successful callback")),
+    })
+}
+
+#[pyfunction]
+fn _hessian_operator(
+    py: Python<'_>,
+    f: Py<PyAny>,
+    params: &Bound<'_, PyAny>,
+) -> PyResult<PyLinearization> {
+    let (f, xs) = Function::new(f, params)?;
+    let inner = py
+        .detach(|| try_hessian_operator_many(|p| f.scalar(p), &xs))
+        .map_err(error)?;
+    Ok(PyLinearization {
+        inner,
+        input: f.input,
+        output: None,
+    })
 }
 
 /// Symbolic derivative leaves. Concrete derivatives are ordinary Tensors.

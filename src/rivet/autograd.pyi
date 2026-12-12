@@ -204,6 +204,32 @@ def linear_transpose[R](
 def linearize[R](
     f: Callable[..., R], *primals: _ParameterTree
 ) -> tuple[R, Linearization[R]]: ...
+def jacobian_operator[R](
+    f: Callable[..., R], *primals: _ParameterTree
+) -> Linearization[R]: ...
+@overload
+def hessian_operator(
+    f: Callable[[Tensor], Tensor], x: Tensor, /
+) -> Linearization[Tensor]: ...
+@overload
+def hessian_operator(
+    f: Callable[..., Tensor], x: _Container, /
+) -> Linearization[_Container]: ...
+@overload
+def hessian_operator(
+    f: Callable[..., Tensor],
+    x: _ParameterTree,
+    y: _ParameterTree,
+    /,
+    *args: _ParameterTree,
+) -> Linearization[tuple[_ParameterTree, ...]]: ...
+def directional_derivative[R](
+    f: Callable[..., R],
+    primals: _ParameterTree,
+    direction: _ParameterTree,
+    /,
+    *directions: _ParameterTree,
+) -> R: ...
 def jvp[R](
     f: Callable[..., R], primals: _ParameterTree, tangents: _ParameterTree
 ) -> tuple[R, R]: ...

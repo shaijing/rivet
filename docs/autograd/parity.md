@@ -55,3 +55,9 @@ Release 下 Rivet Python 通过同一脚本 35/35，最大绝对误差为 0。Ru
 ## 03.2 · 树输出 Hessian
 
 [共享测试](../../bench/autograd_reference_hessian.py) 使用 JAX 与 jaxlib 0.11.2 CPU x64、随机种子 1470。对非连续输入、嵌套列表与字典、逆序参数、空轴和混合块正则项的梯度逐叶比较结构、轴序、dtype 和数值。chunk_size 取 1、4、32。共 55 个叶子，最大绝对误差 2.22e-16，位于混合块惩罚项的 bias 梯度。另用解析结果检查 F32 和 F64 混合参数的总预算与重复输出。
+
+## 03.1 与 03.4 · 混合变换
+
+Rust 和 Python 分别执行 grad、value_and_grad、jvp、vjp、linearize、jacfwd、jacrev、hessian、hvp 的 81 个有序二元组合和 729 个有序三元组合。输入 1.25，基函数 x⁷。用单项式系数和指数推导期望值，方向和种子本身依赖 x，逐例检查回调只执行一次。另测广播、矩形矩阵、非连续方向与混合种子。
+
+[独立对照](../../bench/autograd_reference_compositions.py) 选取 16 个 F64 数值结果，JAX 0.11.2 与 PyTorch 2.14.0+cu130 在 CPU 上的最大绝对误差均为 0。PyTorch 在 jacfwd 内调用 linearize 的探测报嵌套前向 AD 不受支持，混合块对照显式使用单方向 torch.func.jvp，标量案例仍测试 linearize。JAX 混合块直接使用 linearize。

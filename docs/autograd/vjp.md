@@ -86,3 +86,5 @@ fn main() -> Result<()> {
 [Python 回归](../../tests/test_autograd_multi_vjp.py)验证位置别名、祖先输出、异常恢复、并发和回调释放。广播示例使用相同 F64 数据和非连续种子核对 PyTorch `autograd.grad`、JAX `vjp` 及中心差分。单输入的返回约定延续 Rivet 原有接口。JAX 的单输入 pullback 会返回一元组。
 
 多次应用使用[可复用执行计划](execution.md)。同一组输出有多个方向时，可用 [`pb.batched`](batched.md) 按块处理前置种子轴。
+
+顶层已缓存的 pullback 还可对新的显式种子求导，如 `grad(lambda g: pb(g).sum())(seed)`。嵌套创建的对象只允许在其父变换有效时使用，子层可传入当前层或祖先层的活跃种子。隐式种子不能借此跨层发起反传。持久槽与反向重入的保护不变。

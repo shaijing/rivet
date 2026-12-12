@@ -49,3 +49,9 @@
 符号方向阶段为 `f332f02 feat(core): propagate symbolic tangent slots`。复用多输出 VJP 和切向计划，扩展 [Hessian](jacobian.md) 和树接口。保留标量目标的 grad 与 HVP，新增 jacobian 等价入口。先验证形状和完整字节预算，再分块生成基向量。全空输出不创建基向量。单输出 Rust hessian_many 保留原有预算预检，零预算空输出用 hessian_outputs。
 
 Rust 314 项通过，Clippy -D warnings 和关闭 feature 检查通过。Release Python 2188 项通过，零跳过，JAX x64 对照覆盖 55 个叶子。对照 f332f02，运行 `RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_jacobian.py --cpu 6`，F64、块 16、7 轮各 50 次。映射尺寸 8→64、8→8、64→8 的标量损失 Hessian 中位数由 16.04/14.26/64.01 变为 15.94/14.32/63.80 µs，HVP 从 6.68/6.43/6.48 变为 6.51/6.61/6.48 µs。下一步为矩阵自由算子和高阶方向收缩。
+
+### 03.1、03.4 · 变换组合与矩阵自由求导
+
+向量和树 Hessian 提交为 `04eda57 feat(core): support tensor and tree Hessian outputs`。新增可复用 Jacobian 和 Hessian 算子、多方向收缩、缓存 pullback 的显式种子求导和组合矩阵。Rust 322 项、Release Python 2217 项通过，零跳过。Clippy、Ruff 与关闭 feature 检查通过。对照见[混合变换](parity.md)。
+
+`RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_operators.py --cpu 6`，Release F64，7 轮中位数。长度为 16/4096/131072 时，复用 J 耗时 0.44/2.61/705.56 µs，复用 H 耗时 0.52/2.29/693.88 µs，逐次 HVP 为 3.45/9.36/1270.47 µs。最大尺寸对应 128 GiB 稠密矩阵，整个基准进程峰值 RSS 54044 KiB。exp 一、二、四、八、十阶方向收缩分别为 1.15/1.88/4.57/13.52/20.39 µs。下一步为可微参数更新。

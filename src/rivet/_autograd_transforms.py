@@ -6,9 +6,12 @@ from ._rivet import (
     Tangent,
     TreeSpec,
     _Argnums,
+    _directional_derivative,
     _hessian,
+    _hessian_operator,
     _hvp,
     _jacfwd,
+    _jacobian_operator,
     _jacrev,
     _jvp,
     _linearize,
@@ -21,10 +24,13 @@ __all__ = [
     "SymbolicLinearization",
     "Tangent",
     "TreeSpec",
+    "directional_derivative",
     "grad",
     "hessian",
+    "hessian_operator",
     "hvp",
     "jacfwd",
+    "jacobian_operator",
     "jacrev",
     "jvp",
     "jvp_symbolic",
@@ -173,17 +179,45 @@ def jvp(f, primals, tangents):
     return _directional(_jvp, f, primals, tangents)
 
 
+def directional_derivative(f, primals, *directions):
+    """Contract one derivative of f per direction, preserving its output tree.
+
+    Pass at least one direction. Each follows the same structure as the
+    tangents of jvp. Tuple primals denote multiple positional arguments.
+    """
+    return _directional(_directional_derivative, f, primals, directions)
+
+
 def _linear_map(transform, f, primals):
     if not callable(f):
         raise TypeError("expected a callable")
     if not primals:
-        raise ValueError("linearize requires at least one primal")
+        raise ValueError("expected at least one primal")
     return transform(lambda xs: f(*xs), primals)
 
 
 def linearize(f, *primals):
     """Return the primal result and a reusable linear map at fixed primals."""
     return _linear_map(_linearize, f, primals)
+
+
+def jacobian_operator(f, *primals):
+    """Trace f once for matrix-free Jacobian products at fixed primals.
+
+    Call the operator with one tangent tree per argument. Its transpose
+    accepts one output cotangent tree and returns a tuple of input trees.
+    """
+    return _linear_map(_jacobian_operator, f, primals)
+
+
+def hessian_operator(f, *primals):
+    """Trace a scalar function once for matrix-free Hessian products.
+
+    Call with one tangent tree per argument. Results match the input trees,
+    unwrapped for a single argument. The transpose takes one cotangent tree
+    matching the result and always returns a tuple.
+    """
+    return _linear_map(_hessian_operator, f, primals)
 
 
 def linearize_symbolic(f, *primals):

@@ -124,7 +124,7 @@ fn evaluate<'a, R: IntoIterator<Item = Tensor>>(
         });
     }
     let batch = validate(outputs, seeds.clone())?;
-    let parent = outputs[0].parent;
+    let parent = crate::autograd::pullback_scope(outputs[0].parent, seeds.clone());
     // Even a batch with no lanes cannot reuse an escaped pullback.
     drop(mode::reverse("vjp_batched", outputs[0].dtype, parent)?);
     let _recording = mode::GradModeGuard::new(parent != 0);

@@ -20,9 +20,11 @@ mod jacobian;
 pub(crate) mod vmap;
 pub use jacobian::jacrev as jacobian;
 pub use jacobian::{
-    hessian, hessian_many, hessian_outputs, hvp, hvp_many, jacfwd, jacfwd_many, jacrev,
-    jacrev_many, try_hessian_many, try_hessian_outputs, try_hvp_many, try_jacfwd_many,
-    try_jacrev_many,
+    directional_derivative, directional_many, hessian, hessian_many, hessian_operator,
+    hessian_operator_many, hessian_outputs, hvp, hvp_many, jacfwd, jacfwd_many, jacobian_operator,
+    jacobian_operator_many, jacrev, jacrev_many, try_directional_many, try_hessian_many,
+    try_hessian_operator_many, try_hessian_outputs, try_hvp_many, try_jacfwd_many,
+    try_jacobian_operator_many, try_jacrev_many,
 };
 pub use vmap::{VmapOptions, VmapRandomness, try_vmap, vmap, vmap_with};
 mod gradients;
@@ -34,10 +36,10 @@ use engine::Destination;
 pub use engine::parallel::{ParallelGuard, ParallelOptions, parallel_backward};
 pub use gradients::Gradients;
 pub use parameters::{
-    Config, Tree, TreeLinearization, TreePullback, TreeSpec, TreeSymbolicLinearization, grad_tree,
-    hessian_tree, hvp_tree, jacfwd_tree, jacrev_tree, jvp_symbolic_tree, jvp_tree,
-    linear_transpose_tree, linearize_symbolic_tree, linearize_tree, tree_flatten,
-    value_and_grad_tree, vjp_tree,
+    Config, Tree, TreeLinearization, TreePullback, TreeSpec, TreeSymbolicLinearization,
+    directional_tree, grad_tree, hessian_operator_tree, hessian_tree, hvp_tree, jacfwd_tree,
+    jacobian_operator_tree, jacrev_tree, jvp_symbolic_tree, jvp_tree, linear_transpose_tree,
+    linearize_symbolic_tree, linearize_tree, tree_flatten, value_and_grad_tree, vjp_tree,
 };
 pub use precision::{AutocastGuard, MixedPrecision, autocast, current_autocast};
 pub use query::{GradOptions, UnusedGrad, backward_many, gradients};
@@ -212,7 +214,29 @@ fn execute_with_plan(
         return Err(higher_order(op, first.dtype));
     }
     let _precision = AutocastGuard::new(None);
-    let _scope = mode::reverse(op, first.dtype, first.parent)?;
-    let _recording = GradModeGuard::new(first.parent != 0);
+    let parent = if matches!(destination, Destination::Transform(_)) {
+        pullback_scope(first.parent, seeds.iter().filter_map(|s| *s))
+    } else {
+        first.parent
+    };
+    let _scope = mode::reverse(op, first.dtype, parent)?;
+    let _recording = GradModeGuard::new(parent != 0);
     engine::run(outputs, seeds, destination, op, cache)
+}
+
+// A cached pullback is a linear function of its explicit cotangents.
+// Permit a new transform over these slots only while its original
+// context is reachable. The reverse guard still rejects engine reentry.
+fn pullback_scope<'a>(parent: u64, mut seeds: impl Iterator<Item = &'a Tensor>) -> u64 {
+    let active = mode::active();
+    if active.id != parent
+        && active.contains_id(parent)
+        && seeds.any(|s| {
+            s.history()
+                .is_some_and(|n| n.layer.id != 0 && active.contains(&n.layer))
+        })
+    {
+        return active.id;
+    }
+    parent
 }

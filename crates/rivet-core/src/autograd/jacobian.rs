@@ -6,6 +6,9 @@ use super::{
 };
 use crate::{Error, Result, Tensor};
 
+mod operator;
+pub use operator::*;
+
 const DEFAULT_CHUNK: usize = 16;
 const DEFAULT_HESSIAN_BYTES: usize = 1 << 30;
 
