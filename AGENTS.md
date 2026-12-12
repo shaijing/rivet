@@ -97,6 +97,8 @@ scaling trend, using the same hot kernels as the five-run benchmark.
 
 
 # References
+pytorch: /home/lingyu/ws/gitWS/pytorch
+jax: /home/lingyu/ws/gitWS/jax
 candle: /home/lingyu/ws/rustWS/candle
 burn: /home/lingyu/ws/rustWS/burn
 polars: /home/lingyu/ws/rustWS/polars
