@@ -124,7 +124,7 @@ impl Frames {
             window_grad,
             factor.as_ref().map(|s| {
                 let Storage::Cpu(data) = s.storage.as_ref();
-                (data.as_ref(), &s.layout)
+                (data.as_ref(), &*s.layout)
             }),
         )?;
         // Empty frame sets and empty signals define an identically zero map.

@@ -138,3 +138,21 @@ impl MatmulCase {
 
 /// Inline tensor metadata, excluding Arc counters and separately allocated buffers.
 pub const TENSOR_METADATA_BYTES: usize = crate::tensor::TENSOR_METADATA_BYTES;
+
+/// Sizes of a reverse node, its rule, the edge container and a numeric snapshot.
+#[cfg(feature = "autograd")]
+pub const GRAPH_METADATA_BYTES: [usize; 4] = {
+    use crate::autograd::graph::{Inputs, Node, SavedTensor, VjpRule};
+    [
+        size_of::<Node>(),
+        size_of::<VjpRule>(),
+        size_of::<Inputs>(),
+        size_of::<SavedTensor>(),
+    ]
+};
+
+/// Keep the internal snapshot type opaque to the benchmark executable.
+#[cfg(feature = "autograd")]
+pub fn snapshot(t: &crate::Tensor) -> Result<impl Sized> {
+    t.save_value("snapshot_benchmark")
+}

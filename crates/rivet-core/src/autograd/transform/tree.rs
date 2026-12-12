@@ -178,13 +178,22 @@ impl<T: TensorTree> StructuredPullback<T> {
     /// Validate the container structure and apply all seeds together.
     pub fn apply(&self, seeds: &T) -> Result<Vec<Tensor>> {
         let mut flat = Vec::with_capacity(self.flat.outputs.len());
-        seeds
-            .visit_tensors(&self.spec, &mut |seed| flat.push(Some(seed)))
-            .map_err(|err| {
-                self.flat
-                    .seed_error(format!("output seed structure mismatch: {err}"))
-            })?;
+        self.visit_seeds(seeds, |seed| flat.push(Some(seed)))?;
         self.flat.run(&flat)
+    }
+
+    /// Add the same leading batch axis to every tensor in the seed tree.
+    pub fn apply_batched(&self, seeds: &T, chunk_size: usize) -> Result<Vec<Tensor>> {
+        let mut flat = Vec::with_capacity(self.flat.outputs.len());
+        self.visit_seeds(seeds, |seed| flat.push(seed))?;
+        self.flat.batched_refs(flat.into_iter(), chunk_size)
+    }
+
+    fn visit_seeds<'a>(&self, seeds: &'a T, mut visit: impl FnMut(&'a Tensor)) -> Result<()> {
+        seeds.visit_tensors(&self.spec, &mut visit).map_err(|err| {
+            self.flat
+                .seed_error(format!("output seed structure mismatch: {err}"))
+        })
     }
 }
 

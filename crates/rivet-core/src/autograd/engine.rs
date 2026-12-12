@@ -3,7 +3,12 @@
 use super::graph::{Node, NodeKind};
 use super::{AutogradError, AutogradErrorKind, Output, rules};
 use crate::{Error, Result, Tensor, TensorId};
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::HashMap;
+use std::ops::Deref;
+mod plan;
+mod workspace;
+pub(super) use plan::PlanCache;
+use plan::{BackwardPlan, SKIP};
 use std::sync::Mutex;
 
 fn seed_for(output: &Output, seed: Option<&Tensor>, op: &'static str) -> Result<Tensor> {
@@ -54,44 +59,6 @@ fn seed_for(output: &Output, seed: Option<&Tensor>, op: &'static str) -> Result<
     })
 }
 
-/// A single postorder over all roots visits shared nodes once. Sorted target
-/// ids may designate intermediate operations as well as leaves.
-/// Postorder ensures every parent has a final reachability flag when its
-/// child is visited. The DFS stack can hold multiple edges to the same parent.
-fn plan<'a>(
-    roots: impl Iterator<Item = &'a Node>,
-    targets: Option<&[TensorId]>,
-) -> (Vec<&'a Node>, HashMap<TensorId, bool>) {
-    debug_assert!(targets.is_none_or(|ids| ids.is_sorted()));
-    let mut order = Vec::new();
-    let mut needed = HashMap::new();
-    let mut stack: Vec<_> = roots.map(|root| (root, false)).collect();
-    while let Some((node, expanded)) = stack.pop() {
-        if !expanded {
-            let Entry::Vacant(entry) = needed.entry(node.id) else {
-                continue;
-            };
-            entry.insert(false);
-            if let NodeKind::Op { inputs, .. } = &node.kind {
-                stack.push((node, true));
-                for parent in inputs.iter().rev().flatten() {
-                    stack.push((parent, false));
-                }
-                continue;
-            }
-        }
-        if targets.is_none()
-            || targets.is_some_and(|ids| ids.binary_search(&node.id).is_ok())
-            || matches!(&node.kind, NodeKind::Op { inputs, .. }
-                if inputs.iter().flatten().any(|parent| needed[&parent.id]))
-        {
-            needed.insert(node.id, true);
-            order.push(node);
-        }
-    }
-    (order, needed)
-}
-
 type Update<'a> = (TensorId, &'a Mutex<Option<Tensor>>, Tensor);
 
 fn commit(mut updates: Vec<Update<'_>>) -> Result<()> {
@@ -99,7 +66,7 @@ fn commit(mut updates: Vec<Update<'_>>) -> Result<()> {
     // infallible publication step so a failed lock or add changes no slot.
     updates.sort_unstable_by_key(|(id, _, _)| *id);
     let mut guards = Vec::with_capacity(updates.len());
-    for (_, slot, delta) in &mut updates {
+    for (_, slot, delta) in updates {
         let guard = slot.lock().map_err(|_| {
             Error::Autograd(AutogradError {
                 kind: AutogradErrorKind::LockPoisoned,
@@ -108,13 +75,14 @@ fn commit(mut updates: Vec<Update<'_>>) -> Result<()> {
                 reason: "leaf gradient lock was poisoned".into(),
             })
         })?;
-        if let Some(previous) = guard.as_ref() {
-            *delta = previous.add(delta)?;
-        }
-        guards.push(guard);
+        let next = match guard.as_ref() {
+            Some(previous) => super::accumulation::add_delta(previous, delta)?,
+            None => delta,
+        };
+        guards.push((guard, Some(next)));
     }
-    for (guard, (_, _, value)) in guards.iter_mut().zip(updates) {
-        **guard = Some(value);
+    for (guard, value) in &mut guards {
+        std::mem::swap(&mut **guard, value);
     }
     Ok(())
 }
@@ -127,26 +95,20 @@ pub(super) enum Destination<'a> {
     Transform(&'a [TensorId]),
 }
 
-fn add(pending: &mut HashMap<TensorId, Tensor>, id: TensorId, contribution: Tensor) -> Result<()> {
-    match pending.entry(id) {
-        Entry::Vacant(entry) => {
-            entry.insert(contribution);
-        }
-        Entry::Occupied(mut entry) => {
-            let total = entry.get().add(&contribution)?;
-            entry.insert(total);
-        }
-    }
+fn add(slot: &mut Option<Tensor>, contribution: Tensor) -> Result<()> {
+    *slot = Some(match slot.take() {
+        None => contribution,
+        Some(previous) => super::accumulation::add_owned(previous, contribution)?,
+    });
     Ok(())
 }
 
-/// Validate all roots before traversing edges. The only externally visible
-/// writes occur in commit, after all contributions have succeeded.
 pub(super) fn run(
     outputs: &[Output],
     seeds: &[Option<&Tensor>],
     destination: Destination<'_>,
     op: &'static str,
+    cache: Option<&PlanCache>,
 ) -> Result<HashMap<TensorId, Tensor>> {
     if !seeds.is_empty() && seeds.len() != outputs.len() {
         return Err(Error::InvalidArgument {
@@ -154,66 +116,101 @@ pub(super) fn run(
             reason: "expected one seed per output",
         });
     }
-    let targets = match destination {
-        Destination::Targets(ids) | Destination::Transform(ids) => Some(ids),
-        _ => None,
-    };
-    let mut pending = HashMap::with_capacity(outputs.len());
-    for (i, output) in outputs.iter().enumerate() {
-        if output.root.is_none() && !matches!(destination, Destination::Transform(_)) {
-            return Err(Error::Autograd(AutogradError {
-                kind: AutogradErrorKind::NoGraph,
-                op,
-                dtype: output.dtype,
-                reason: format!(
-                    "output {i} with shape {:?} has no gradient history",
-                    output.shape.dims()
-                )
-                .into(),
-            }));
-        }
-        let initial = seed_for(output, seeds.get(i).copied().flatten(), op)?;
-        if let Some(root) = &output.root {
-            add(&mut pending, root.id, initial)?;
-        }
-    }
-    let roots = outputs.iter().rev().filter_map(|o| o.root.as_deref());
-    let (order, needed) = plan(roots, targets);
-    pending.retain(|id, _| needed[id]);
-    let mut updates = Vec::new();
-    for node in order.into_iter().rev() {
-        if !matches!(destination, Destination::Slots) && matches!(node.kind, NodeKind::Leaf { .. })
-        {
-            continue;
-        }
-        let grad = pending
-            .remove(&node.id)
-            .expect("planned node has an incoming gradient");
-        match &node.kind {
-            NodeKind::Leaf { slot: Some(slot) } => updates.push((node.id, slot, grad)),
-            NodeKind::Leaf { slot: None } => return Err(super::higher_order(op, grad.dtype())),
-            NodeKind::Op { inputs, rule } => {
-                for (position, parent) in inputs.iter().enumerate() {
-                    let Some(parent) = parent else { continue };
-                    if needed[&parent.id] {
-                        let contribution = rules::apply(node, rule, position, &grad)?;
-                        add(&mut pending, parent.id, contribution)?;
-                    }
-                }
-                // All downstream paths have now contributed. Retain the
-                // finalized value after propagating through the operation.
-                if let Destination::Targets(ids) = destination
-                    && ids.binary_search(&node.id).is_ok()
-                {
-                    pending.insert(node.id, grad);
-                }
+    if !matches!(destination, Destination::Transform(_)) {
+        for (i, o) in outputs.iter().enumerate() {
+            if o.root.is_none() {
+                return Err(Error::Autograd(AutogradError {
+                    kind: AutogradErrorKind::NoGraph,
+                    op,
+                    dtype: o.dtype,
+                    reason: format!(
+                        "output {i} with shape {:?} has no gradient history",
+                        o.shape.dims()
+                    )
+                    .into(),
+                }));
             }
         }
     }
-    if !updates.is_empty() {
-        commit(updates)?;
+    // A single primitive with only direct edges to one temporary leaf
+    // already encodes its entire execution order. Building a second plan
+    // for this common case would cost more than the traversal.
+    if let Destination::Transform([target]) = destination
+        && let [output] = outputs
+        && let Some(root) = output.root.as_deref()
+        && let NodeKind::Op { inputs, rule } = &root.kind
+        && inputs.len() <= 3
+        && inputs.iter().flatten().all(|n| n.id == *target)
+    {
+        let seed = seed_for(output, seeds.first().copied().flatten(), op)?;
+        let mut result = None;
+        for (position, edge) in inputs.iter().enumerate() {
+            if edge.is_some() {
+                add(&mut result, rules::apply(root, rule, position, &seed)?)?;
+            }
+        }
+        return Ok(result.into_iter().map(|value| (*target, value)).collect());
     }
-    Ok(pending)
+    if let Some(cache) = cache {
+        traverse(cache.get(outputs, destination), outputs, seeds, op)
+    } else {
+        let plan = plan::build(outputs, destination, |node| node.as_ref());
+        traverse(&plan, outputs, seeds, op)
+    }
+}
+
+fn traverse<N: Deref<Target = Node>>(
+    plan: &BackwardPlan<N>,
+    outputs: &[Output],
+    seeds: &[Option<&Tensor>],
+    op: &'static str,
+) -> Result<HashMap<TensorId, Tensor>> {
+    workspace::with_slots(plan.steps.len(), |slots| {
+        // Validate even disconnected outputs, then merge repeated roots.
+        for (i, (&slot, output)) in plan.roots.iter().zip(outputs).enumerate() {
+            let initial = seed_for(output, seeds.get(i).copied().flatten(), op)?;
+            if slot != SKIP {
+                add(&mut slots[slot], initial)?;
+            }
+        }
+        let mut results = HashMap::new();
+        let mut updates = Vec::new();
+        // Edges are packed in postorder. Consume them from the end
+        // with their owning operation, avoiding an offset per node.
+        let mut remaining = plan.parents.as_slice();
+        for (slot, step) in plan.steps.iter().enumerate().rev() {
+            let node = &*step.node;
+            let grad = slots[slot]
+                .take()
+                .expect("planned node has an incoming gradient");
+            match &node.kind {
+                NodeKind::Leaf { .. } if step.requested => {}
+                NodeKind::Leaf { slot: Some(slot) } => {
+                    updates.push((node.id, slot, grad));
+                    continue;
+                }
+                NodeKind::Leaf { slot: None } => return Err(super::higher_order(op, grad.dtype())),
+                NodeKind::Op { inputs, rule } => {
+                    let (rest, edges) = remaining.split_at(remaining.len() - inputs.len());
+                    remaining = rest;
+                    for (position, &parent) in edges.iter().enumerate() {
+                        if parent != SKIP {
+                            let delta = rules::apply(node, rule, position, &grad)?;
+                            add(&mut slots[parent], delta)?;
+                        }
+                    }
+                }
+            }
+            if step.requested {
+                results.insert(node.id, grad);
+            }
+        }
+        debug_assert!(remaining.is_empty());
+        if !updates.is_empty() {
+            commit(updates)?;
+        }
+        Ok(results)
+    })
 }
 
 #[cfg(test)]
@@ -269,10 +266,10 @@ mod tests {
         let right = y.square()?;
         let out = left.mul(&right)?.add(&left)?;
         let output = Output::new(&out);
-        let root = output.root.as_deref().expect("tracked output");
-        let (order, needed) = plan(std::iter::once(root), Some(&[x.id()]));
+        let plan = plan::build(&[output], Destination::Transform(&[x.id()]), |n| n.clone());
+        let order = plan.steps.iter().map(|s| &s.node).collect::<Vec<_>>();
         assert_eq!(order.len(), 4); // x, x², x²*y², x²*y²+x²
-        assert!(!needed[&right.id()] && !needed[&y.id()]);
+        assert!(order.iter().all(|n| n.id != right.id() && n.id != y.id()));
         assert_eq!(order.first().expect("x").id, x.id());
         assert_eq!(order.last().expect("root").id, out.id());
         Ok(())
@@ -284,10 +281,10 @@ mod tests {
         let a = z.sin()?;
         let b = z.exp()?;
         let roots = [&z, &a, &b, &z, &a].map(Output::new);
-        let (order, _) = plan(
-            roots.iter().filter_map(|o| o.root.as_deref()),
-            Some(&[x.id(), z.id()]),
-        );
+        let plan = plan::build(&roots, Destination::Targets(&[x.id(), z.id()]), |n| {
+            n.as_ref()
+        });
+        let order = plan.steps.iter().map(|s| s.node).collect::<Vec<_>>();
         assert_eq!(order.len(), 4);
         assert_eq!(order[0].id, x.id());
         assert_eq!(order[1].id, z.id());

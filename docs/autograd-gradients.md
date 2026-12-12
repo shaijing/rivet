@@ -89,3 +89,29 @@ fn main() -> Result<()> {
 无历史输出报告 NoGraph，错误的种子形状或 dtype 报告 SeedMismatch。所有根完成计算后，`backward_many` 才提交持久梯度。任何一次失败后均可复用原图。已有图查询返回去图结果，普通带历史的种子作为常量使用。嵌套函数变换和跨层逸出的临时种子不能用于直接查询。需要二阶导数时，使用[嵌套函数变换](autograd-higher.md)。
 
 [Rust 回归](../crates/rivet-core/tests/autograd_gradients.rs)验证所有权、失败原子性与重复身份。[Python 回归](../tests/test_autograd_gradients.py)还覆盖并发访问、PyTorch 与 JAX 对照和中心差分。JAX 对照通过给中间值附加零扰动读取该节点的余切量。
+
+## 独占存储与首次提交
+
+[累加内核](../crates/rivet-core/src/autograd/accumulation.rs)对未追踪的 CPU F32、F64 稠密梯度尝试复用存储。形状、dtype 和设备必须匹配。两个输入均须连续，写入目标还须覆盖整个分配。工作区可以转移任一侧的所有权。叶子提交与手动 `accumulate` 仅允许转移新贡献的所有权，因此已发布的旧值在其他更新失败时仍然有效。
+
+`is_uniquely_owned` 只用于快速排除共享句柄。实际写入前，`try_into_exclusive` 必须成功取得句柄和存储两层的独占权。随后按原加法顺序写入，恢复为具有新身份的不可变 Tensor。若所有权转移失败，或有外层追踪、重叠广播或转置布局，则使用普通 `add`。共享种子、保留的中间值与返回给调用者的快照都保持可读。
+
+### 复测方法
+
+```bash
+RAYON_NUM_THREADS=1 RIVET_BENCH_TRACK=1 taskset -c 4 cargo bench -j 12 -p rivet-core \
+  --bench autograd_graph --features bench-internals,autograd
+RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_accumulation.py --cpu 4 --runs 7
+```
+
+在 Intel Core Ultra 7 270K Plus、Rust 1.100.1、CPU 4 上，Rust 基准比较了同一版本的两种输入。每次建立独立集合，存入一份 4×4 F32 初值，再加入一次平方结果并取出总梯度。保持平方结果别名时需要 11 次分配，独占时需要 8 次。三次进程测量的中位时间分别为 268.35 和 202.21 ns。每个结果持有 240 B，释放后计数均为 0 B。
+
+Python 基准比较 `53fe020` 与加入执行计划缓存、工作区和独占累加后的 Release 构建。每项为三轮交替执行所得的中位数，每轮取七次测量的中位数，单位为 µs。此表反映整条反传路径。共享种子用 `x+x`，新贡献和叶子提交用 `x.square()`。输入均为 512×512。
+
+| 路径 | F32 原版 | F32 优化后 | F64 原版 | F64 优化后 |
+| --- | ---: | ---: | ---: | ---: |
+| 共用种子的重复 VJP | 22.551 | 21.981 | 65.718 | 66.806 |
+| 两份新贡献的重复 VJP | 708.787 | 479.502 | 1463.702 | 1061.527 |
+| 重复 backward 并保留初始快照 | 394.216 | 350.172 | 850.742 | 789.903 |
+
+小规模和不同布局的收益会变化。128×128 F32 的两份新贡献耗时为 5.268 与 5.283 µs。共享种子的 F64 路径也未显示加速。

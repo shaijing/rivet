@@ -14,14 +14,66 @@ pub(crate) struct Node {
     pub(crate) outer: Option<Arc<Node>>,
 }
 
+type Edge = Option<Arc<Node>>;
+
+/// Preserve input positions, including constants and repeated parents.
+/// Fixed arities avoid a separate allocation on the ordinary recording path.
+pub(crate) enum Inputs {
+    One([Edge; 1]),
+    Two([Edge; 2]),
+    Many(Box<[Edge]>),
+}
+
+impl Inputs {
+    #[inline]
+    pub(crate) fn new(mut edges: impl ExactSizeIterator<Item = Edge>) -> Self {
+        let len = edges.len();
+        let mut next = || edges.next().expect("known input count");
+        match len {
+            1 => Self::One([next()]),
+            2 => Self::Two([next(), next()]),
+            _ => Self::Many(edges.collect()),
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [Edge] {
+        match self {
+            Self::One(v) => v,
+            Self::Two(v) => v,
+            Self::Many(v) => v,
+        }
+    }
+}
+
+impl std::ops::Deref for Inputs {
+    type Target = [Edge];
+
+    #[inline]
+    fn deref(&self) -> &[Edge] {
+        match self {
+            Self::One(v) => v,
+            Self::Two(v) => v,
+            Self::Many(v) => v,
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a Inputs {
+    type Item = &'a Edge;
+    type IntoIter = std::slice::Iter<'a, Edge>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 pub(crate) enum NodeKind {
     Leaf {
         // Function transforms can use a temporary leaf with no persistent slot.
         slot: Option<Mutex<Option<Tensor>>>,
     },
     Op {
-        // Preserve input positions including constant operands and repeated parents.
-        inputs: Box<[Option<Arc<Node>>]>,
+        inputs: Inputs,
         rule: VjpRule,
     },
 }
@@ -76,7 +128,28 @@ pub(crate) enum VjpRule {
 /// is an operation's output. Keep the layout to interpret non-contiguous views.
 pub(crate) struct SavedTensor {
     pub(crate) storage: Arc<Storage>,
-    pub(crate) layout: Layout,
+    pub(crate) layout: SavedLayout,
+}
+
+/// Only an operand already known to have no history can be borrowed.
+/// Output snapshots always own their layout, since recording attaches
+/// history to the result after creating the rule.
+pub(crate) enum SavedLayout {
+    Owned(Layout),
+    Constant(Tensor),
+    SameAs(Arc<SavedTensor>),
+}
+
+impl std::ops::Deref for SavedLayout {
+    type Target = Layout;
+
+    fn deref(&self) -> &Layout {
+        match self {
+            Self::Owned(layout) => layout,
+            Self::Constant(value) => value.layout(),
+            Self::SameAs(other) => &other.layout,
+        }
+    }
 }
 
 impl fmt::Debug for SavedTensor {
@@ -142,10 +215,7 @@ impl Node {
         // All inner edges terminate at temporary leaves. For the outer
         // graph, substitute their original histories and preserve captures.
         let outer = if layer.parent != 0 {
-            let parents: Box<[_]> = inputs
-                .iter()
-                .map(|p| Self::project(p, layer.parent))
-                .collect();
+            let parents = Inputs::new(inputs.iter().map(|p| Self::project(p, layer.parent)));
             parents.iter().any(Option::is_some).then(|| {
                 Arc::new(Self {
                     id: TensorId::new(),
@@ -190,7 +260,7 @@ impl Node {
             pending.push(node);
         }
         if let NodeKind::Op { inputs, .. } = &mut self.kind {
-            for edge in inputs.iter_mut().filter_map(Option::take) {
+            for edge in inputs.as_mut_slice().iter_mut().filter_map(Option::take) {
                 pending.push(edge);
             }
         }

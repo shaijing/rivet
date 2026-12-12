@@ -1,6 +1,7 @@
 //! Gradient recording, leaf state and diagnostics for reverse-mode differentiation.
 //! Explicit backward accumulates into leaves. Function transforms return gradients directly.
 
+mod accumulation;
 mod aux;
 mod engine;
 mod gradients;
@@ -157,6 +158,16 @@ fn execute(
     destination: Destination<'_>,
     op: &'static str,
 ) -> Result<HashMap<TensorId, Tensor>> {
+    execute_with_plan(outputs, seeds, destination, op, None)
+}
+
+fn execute_with_plan(
+    outputs: &[Output],
+    seeds: &[Option<&Tensor>],
+    destination: Destination<'_>,
+    op: &'static str,
+    cache: Option<&engine::PlanCache>,
+) -> Result<HashMap<TensorId, Tensor>> {
     let first = outputs.first().ok_or(Error::InvalidArgument {
         op,
         reason: "expected at least one output",
@@ -166,5 +177,5 @@ fn execute(
     }
     let _scope = mode::reverse(op, first.dtype, first.parent)?;
     let _recording = GradModeGuard::new(first.parent != 0);
-    engine::run(outputs, seeds, destination, op)
+    engine::run(outputs, seeds, destination, op, cache)
 }

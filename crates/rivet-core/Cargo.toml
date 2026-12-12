@@ -89,3 +89,8 @@ harness = false
 name = "autograd_baseline"
 harness = false
 required-features = ["bench-internals"]
+
+[[bench]]
+name = "autograd_graph"
+harness = false
+required-features = ["bench-internals"]

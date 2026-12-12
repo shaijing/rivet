@@ -4,6 +4,7 @@ use super::{AutogradError, AutogradErrorKind, DetachAux, Output, enable_grad, hi
 use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};
 use std::collections::HashSet;
 
+mod batched;
 mod tree;
 pub use tree::{StructuredPullback, TensorTree, try_vjp_structured, vjp_structured};
 
@@ -20,6 +21,7 @@ pub enum TransformError<E> {
 /// Reusable vector-Jacobian product for one evaluated input. The callback
 /// is never retained. Each application owns its intermediate gradients.
 pub struct Pullback {
+    plan: super::engine::PlanCache,
     output: Output,
     target: Target,
 }
@@ -50,6 +52,11 @@ impl Target {
 }
 
 impl Pullback {
+    fn once(self) -> Result<Tensor> {
+        let mut table = self.output.reverse(None, Some(&[self.target.id]))?;
+        self.target.gradient(table.remove(&self.target.id))
+    }
+
     /// Compute Jᵀ times the supplied cotangent, without accumulating into leaves.
     pub fn apply(&self, seed: &Tensor) -> Result<Tensor> {
         self.run(Some(seed))
@@ -61,7 +68,13 @@ impl Pullback {
     }
 
     fn run(&self, seed: Option<&Tensor>) -> Result<Tensor> {
-        let mut gradients = self.output.reverse(seed, Some(&[self.target.id]))?;
+        let mut gradients = super::execute_with_plan(
+            std::slice::from_ref(&self.output),
+            &[seed],
+            super::Destination::Transform(&[self.target.id]),
+            "vjp",
+            Some(&self.plan),
+        )?;
         self.target.gradient(gradients.remove(&self.target.id))
     }
 }
@@ -78,6 +91,7 @@ where
     Ok((
         value,
         Pullback {
+            plan: Default::default(),
             output,
             target: Target::new(&input),
         },
@@ -143,6 +157,7 @@ fn project_output(y: Tensor, layer: mode::Layer) -> Result<(Tensor, Output)> {
 /// Reusable multi-output reverse pass. Each application takes one seed per
 /// output, returning one cotangent per input position, including unused ones.
 pub struct MultiPullback {
+    plan: super::engine::PlanCache,
     outputs: Vec<Output>,
     targets: Vec<Target>,
     ids: Vec<TensorId>,
@@ -174,6 +189,7 @@ impl MultiPullback {
             });
         }
         Ok(Pullback {
+            plan: self.plan,
             output: self.outputs.pop().expect("one output"),
             target: self.targets.pop().expect("one input"),
         })
@@ -196,7 +212,13 @@ impl MultiPullback {
                 seeds.len()
             )));
         }
-        let mut table = super::reverse_many(&self.outputs, seeds, &self.ids, "vjp")?;
+        let mut table = super::execute_with_plan(
+            &self.outputs,
+            seeds,
+            super::Destination::Transform(&self.ids),
+            "vjp",
+            Some(&self.plan),
+        )?;
         self.targets
             .iter()
             .map(|target| target.gradient(table.remove(&target.id)))
@@ -245,6 +267,7 @@ where
     Ok((
         values,
         MultiPullback {
+            plan: Default::default(),
             outputs,
             targets,
             ids,
@@ -290,7 +313,7 @@ where
 {
     move |x| {
         let (value, pullback) = vjp(&f, x)?;
-        Ok((value, pullback.apply_scalar()?))
+        Ok((value, pullback.once()?))
     }
 }
 
@@ -486,10 +509,11 @@ where
         let input = temporary(x, layer)?;
         let (value, output) = forward(|| f(&input), layer).map_err(core_error)?;
         let pullback = Pullback {
+            plan: Default::default(),
             output,
             target: Target::new(&input),
         };
-        Ok((value, pullback.apply_scalar()?))
+        Ok((value, pullback.once()?))
     }
 }
 

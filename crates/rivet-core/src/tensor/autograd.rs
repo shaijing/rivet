@@ -1,6 +1,8 @@
 //! Attach history at the logical tensor boundary, leaving storage immutable.
 use super::{Tensor, Tensor_, TensorId};
-use crate::autograd::graph::{Node, NodeKind, ProductOp, SavedTensor, VjpRule};
+use crate::autograd::graph::{
+    Inputs, Node, NodeKind, ProductOp, SavedLayout, SavedTensor, VjpRule,
+};
 use crate::autograd::mode::Layer;
 use crate::autograd::{AutogradError, AutogradErrorKind, is_grad_enabled};
 use crate::{DType, Error, Result};
@@ -101,6 +103,9 @@ impl Tensor {
     }
 
     pub(crate) fn from_saved(saved: &SavedTensor) -> Result<Self> {
+        if let SavedLayout::Constant(value) = &saved.layout {
+            return Ok(value.clone());
+        }
         Self::from_parts_checked(
             Arc::clone(&saved.storage),
             saved.layout.clone(),
@@ -175,6 +180,32 @@ impl Tensor {
     }
 
     pub(crate) fn save_value(&self, op: &'static str) -> Result<Arc<SavedTensor>> {
+        self.snapshot(op, || SavedLayout::Owned(self.layout().clone()))
+    }
+
+    fn save_product_operand(
+        &self,
+        op: &'static str,
+        other: Option<&Arc<SavedTensor>>,
+    ) -> Result<Arc<SavedTensor>> {
+        self.snapshot(op, || {
+            if !self.requires_grad() {
+                SavedLayout::Constant(self.clone())
+            } else if let Some(other) = other
+                && self.layout() == &*other.layout
+            {
+                SavedLayout::SameAs(other.clone())
+            } else {
+                SavedLayout::Owned(self.layout().clone())
+            }
+        })
+    }
+
+    fn snapshot(
+        &self,
+        op: &'static str,
+        layout: impl FnOnce() -> SavedLayout,
+    ) -> Result<Arc<SavedTensor>> {
         if !self.0.storage.can_transfer_exclusively() {
             return Err(self.grad_error(
                 AutogradErrorKind::BackwardUnsupported,
@@ -184,7 +215,7 @@ impl Tensor {
         }
         Ok(Arc::new(SavedTensor {
             storage: Arc::clone(&self.0.storage),
-            layout: self.layout().clone(),
+            layout: layout(),
         }))
     }
 
@@ -246,9 +277,7 @@ impl Tensor {
             active = Some(layer);
         }
         let kind = NodeKind::Op {
-            inputs: inputs
-                .map(|t| t.and_then(|x| x.0.history.clone()))
-                .collect(),
+            inputs: Inputs::new(inputs.map(|t| t.and_then(|x| x.0.history.clone()))),
             rule: rule(&self)?,
         };
         // Fresh backend outputs already have a unique id and handle. A future
@@ -270,13 +299,13 @@ impl Tensor {
             // A repeated operand has two edges but only needs one snapshot.
             let saved_lhs = rhs
                 .requires_grad()
-                .then(|| lhs.save_value(op.name()))
+                .then(|| lhs.save_product_operand(op.name(), None))
                 .transpose()?;
             let saved_rhs = if Arc::ptr_eq(&lhs.0, &rhs.0) {
                 saved_lhs.clone()
             } else {
                 lhs.requires_grad()
-                    .then(|| rhs.save_value(op.name()))
+                    .then(|| rhs.save_product_operand(op.name(), saved_lhs.as_ref()))
                     .transpose()?
             };
             Ok(VjpRule::Product {
@@ -445,7 +474,7 @@ mod tests {
                     },
             } => {
                 assert!(inputs[0].is_some() && inputs[1].is_none());
-                assert_eq!(&saved.layout, k.layout());
+                assert_eq!(&*saved.layout, k.layout());
                 assert!(Arc::ptr_eq(&saved.storage, &k.0.storage));
             }
             _ => panic!("expected only rhs saved"),
@@ -500,8 +529,101 @@ mod tests {
             assert_eq!(Arc::ptr_eq(left, right), same);
             assert_eq!(Arc::ptr_eq(a, b), same);
             assert!(Arc::ptr_eq(&a.storage, &b.storage));
-            assert_eq!(a.layout == b.layout, same);
+            assert_eq!(*a.layout == *b.layout, same);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_edges_and_dynamic_edges_preserve_positions() -> Result<()> {
+        let x = Tensor::ones([2, 2], DType::F32, &CPU)?.require_grad()?;
+        let k = Tensor::ones([2, 2], DType::F32, &CPU)?;
+        let unary = x.sin()?;
+        let binary = k.add(&x)?;
+        let many = Tensor::cat(&[&x, &k, &x, &k], 0)?;
+        let edges = |tensor: &Tensor| match &node(tensor).kind {
+            NodeKind::Op { inputs, .. } => inputs
+                .iter()
+                .map(|p| p.as_ref().map(|n| n.id))
+                .collect::<Vec<_>>(),
+            _ => panic!("expected operation"),
+        };
+        assert_eq!(edges(&unary), [Some(x.id())]);
+        assert_eq!(edges(&binary), [None, Some(x.id())]);
+        assert_eq!(edges(&many), [Some(x.id()), None, Some(x.id()), None]);
+        assert!(matches!(
+            &node(&unary).kind,
+            NodeKind::Op {
+                inputs: Inputs::One(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &node(&binary).kind,
+            NodeKind::Op {
+                inputs: Inputs::Two(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &node(&many).kind,
+            NodeKind::Op {
+                inputs: Inputs::Many(_),
+                ..
+            }
+        ));
+        many.sum_all()?.backward()?;
+        assert_eq!(x.grad()?.unwrap().to_vec::<f32>()?, [2.; 4]);
+        Ok(())
+    }
+
+    #[test]
+    fn product_snapshot_shares_only_identical_layouts_and_frozen_constants() -> Result<()> {
+        let x = Tensor::arange(1f64, 5., &CPU)?
+            .reshape([2, 2])?
+            .require_grad()?;
+        let y = Tensor::full(3f64, [2, 2], &CPU)?.require_grad()?;
+        let product = x.mul(&y)?;
+        let NodeKind::Op {
+            rule:
+                VjpRule::Product {
+                    lhs: Some(lhs),
+                    rhs: Some(rhs),
+                    ..
+                },
+            ..
+        } = &node(&product).kind
+        else {
+            panic!("expected two saved values");
+        };
+        assert!(std::ptr::eq(&*lhs.layout, &*rhs.layout));
+        assert!(!Arc::ptr_eq(&lhs.storage, &rhs.storage));
+        product.sum_all()?.backward()?;
+        assert_eq!(x.grad()?.unwrap().to_vec::<f64>()?, [3.; 4]);
+        assert_eq!(y.grad()?.unwrap().to_vec::<f64>()?, [1., 2., 3., 4.]);
+
+        let constant = Tensor::arange(0f64, 4., &CPU)?.reshape([2, 2])?.t()?;
+        let shared = x.mul(&constant)?;
+        let NodeKind::Op {
+            rule:
+                VjpRule::Product {
+                    rhs: Some(snapshot),
+                    ..
+                },
+            ..
+        } = &node(&shared).kind
+        else {
+            panic!("expected saved constant");
+        };
+        assert!(std::ptr::eq(&*snapshot.layout, constant.layout()));
+        assert!(!Tensor::from_saved(snapshot)?.requires_grad());
+        let constant = constant
+            .try_into_exclusive()
+            .expect_err("snapshot prevents exclusive access");
+        thread::scope(|s| {
+            s.spawn(move || drop(shared));
+        });
+        assert!(constant.try_into_exclusive().is_ok());
         Ok(())
     }
 

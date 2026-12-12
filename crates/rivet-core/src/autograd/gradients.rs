@@ -94,7 +94,7 @@ impl Gradients {
                 slot.insert(gradient);
             }
             Entry::Occupied(mut slot) => {
-                let total = slot.get().add(&gradient)?;
+                let total = super::accumulation::add_delta(slot.get(), gradient)?;
                 slot.insert(total);
             }
         }

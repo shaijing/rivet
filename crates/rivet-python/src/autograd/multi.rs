@@ -204,6 +204,44 @@ impl PyPullback {
         }
     }
 
+    /// Apply the pullback to a batch of seeds. Every seed tensor has a new
+    /// leading batch dimension, shared by all leaves. The default block is 16.
+    #[pyo3(signature=(seeds, *, chunk_size=None))]
+    fn batched(
+        &self,
+        py: Python<'_>,
+        seeds: &Bound<'_, PyAny>,
+        chunk_size: Option<isize>,
+    ) -> PyResult<Py<PyAny>> {
+        let chunk_size = usize::try_from(chunk_size.unwrap_or(16))
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| PyValueError::new_err("chunk_size must be positive"))?;
+        match &self.0 {
+            Inner::Single(pb) => {
+                let seeds = seeds.cast::<PyTensor>()?.get();
+                wrap(
+                    py,
+                    py.detach(|| pb.apply_batched(&seeds.inner, chunk_size))
+                        .map_err(core_error)?,
+                )
+            }
+            Inner::Many {
+                pullback,
+                output,
+                count,
+            } => {
+                let mut flat = Vec::with_capacity(*count);
+                output.seeds(seeds, &mut flat)?;
+                gradients(
+                    py,
+                    py.detach(|| pullback.apply_batched(&flat, chunk_size))
+                        .map_err(core_error)?,
+                )
+            }
+        }
+    }
+
     /// Apply seed one to a single rank-zero Tensor output.
     fn apply_scalar(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         match &self.0 {
