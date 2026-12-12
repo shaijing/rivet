@@ -84,24 +84,37 @@ def main():
     for _ in range(args.runs):
         for name, exe in configs.items():
             output = run(exe, name == "tracked")
-            calls = re.findall(r"^(\w+) allocations=(\d+)", output, re.MULTILINE)
+            calls = re.findall(
+                r"^(\w+) allocations=(\d+).* tensors=(\d+) global=(\d+)",
+                output,
+                re.MULTILINE,
+            )
             samples = re.findall(r"time:\s*\[\S+ ns (\S+) ns", output)
-            if len(samples) != 4 or [op for op, _ in calls] != [
+            if len(samples) != 4 or [op for op, *_ in calls] != [
                 "add",
                 "mul",
                 "transpose",
                 "narrow",
             ]:
                 raise RuntimeError(f"Unexpected Criterion output\n{output}")
+            for op, total, tensors, rust in calls:
+                if int(total) != int(tensors) + int(rust) or int(tensors) != int(
+                    op in ("add", "mul")
+                ):
+                    raise RuntimeError(
+                        f"Unexpected allocation breakdown in {name}: {calls}"
+                    )
             if counts.setdefault(name, calls) != calls:
                 raise RuntimeError(f"Unstable allocation count in {name}")
             times[name].append(list(map(float, samples)))
-    print("mode         operation     allocs      median ns")
+    print("mode         operation     allocs tensors global      median ns")
     for name, rows in times.items():
-        for (op, count), samples in zip(
+        for (op, count, tensors, rust), samples in zip(
             counts[name], zip(*rows, strict=True), strict=True
         ):
-            print(f"{name:<13}{op:<14}{count:>5} {statistics.median(samples):>14.3f}")
+            print(
+                f"{name:<13}{op:<14}{count:>5}{tensors:>8}{rust:>7} {statistics.median(samples):>14.3f}"
+            )
     if counts["off"] != counts["untracked"]:
         raise SystemExit(
             "Untracked tensor allocations differ from the feature-off baseline"

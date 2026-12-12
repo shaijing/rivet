@@ -155,3 +155,32 @@ pub const GRAPH_METADATA_BYTES: [usize; 4] = {
 pub fn snapshot(t: &crate::Tensor) -> Result<impl Sized> {
     t.save_value("snapshot_benchmark")
 }
+
+/// Process-wide counters for isolated benchmark calls. Both the benchmark
+/// global allocator and the independent tensor allocator report here.
+pub mod allocations {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+    pub static TENSORS: AtomicUsize = AtomicUsize::new(0);
+    pub static COUNTING: AtomicBool = AtomicBool::new(false);
+    pub static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+    pub static LIVE: AtomicUsize = AtomicUsize::new(0);
+    pub static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn add(bytes: usize) {
+        ALLOCS.fetch_add(1, Relaxed);
+        let current = LIVE.fetch_add(bytes, Relaxed) + bytes;
+        PEAK.fetch_max(current, Relaxed);
+    }
+
+    pub(crate) fn tensor_alloc(bytes: usize) {
+        if COUNTING.load(Relaxed) {
+            TENSORS.fetch_add(1, Relaxed);
+            add(bytes);
+        }
+    }
+    pub(crate) fn tensor_free(bytes: usize) {
+        if COUNTING.load(Relaxed) {
+            LIVE.fetch_sub(bytes, Relaxed);
+        }
+    }
+}

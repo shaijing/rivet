@@ -1,7 +1,7 @@
 //! CPU inference and recording. Run one process per configuration.
 //! See docs/autograd/baseline.md for the reference workload and environment.
 use criterion::{Criterion, criterion_group, criterion_main};
-use rivet_core::{DType, Device, Tensor, TensorAllocator, bench::TENSOR_METADATA_BYTES};
+use rivet_core::{DType, Device, Tensor, bench::TENSOR_METADATA_BYTES};
 use std::time::Duration;
 
 mod support;
@@ -18,11 +18,6 @@ fn memory(label: &str) {
 }
 
 fn baseline(c: &mut Criterion) {
-    assert_eq!(
-        TensorAllocator.name(),
-        "default",
-        "the counter requires the global allocator"
-    );
     let x = Tensor::ones([4, 4], DType::F32, &Device::Cpu).unwrap();
     let y = Tensor::full(2f32, [4, 4], &Device::Cpu).unwrap();
     eprintln!(

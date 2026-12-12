@@ -1,0 +1,147 @@
+off
+Tensor handle=8 bytes, inline Tensor_=80 bytes
+start VmHWM:	    8552 kB
+start VmRSS:	    8552 kB
+50k_products VmHWM:	    8616 kB
+50k_products VmRSS:	    8616 kB
+released VmHWM:	    8616 kB
+released VmRSS:	    8616 kB
+untracked
+Tensor handle=8 bytes, inline Tensor_=88 bytes
+start VmHWM:	   16432 kB
+start VmRSS:	   16432 kB
+50k_products VmHWM:	   17136 kB
+50k_products VmRSS:	   17136 kB
+released VmHWM:	   17136 kB
+released VmRSS:	   17136 kB
+tracked
+Tensor handle=8 bytes, inline Tensor_=88 bytes
+start VmHWM:	   16836 kB
+start VmRSS:	   16836 kB
+50k_products VmHWM:	   29416 kB
+50k_products VmRSS:	   29416 kB
+backward VmHWM:	   34300 kB
+backward VmRSS:	   32580 kB
+released VmHWM:	   34300 kB
+released VmRSS:	   32580 kB
+mode         operation     allocs tensors global      median ns
+off          add               5       1      4         77.630
+off          mul               5       1      4         77.947
+off          transpose         3       0      3         36.667
+off          narrow            3       0      3         43.291
+untracked    add               5       1      4         81.948
+untracked    mul               5       1      4         79.359
+untracked    transpose         3       0      3         38.323
+untracked    narrow            3       0      3         41.156
+tracked      add               6       1      5        120.460
+tracked      mul              10       1      9        193.340
+tracked      transpose         4       0      4         78.899
+tracked      narrow           10       0     10        107.850
+node, rule, edges, snapshot = [112, 48, 24, 64]
+n=10000 tracked=true metadata=88
+transpose alloc=4.00 live_B=264.00 peak_B=2640000 released_B=0 median_ns=83.61
+sin alloc=9.00 live_B=480.00 peak_B=4800000 released_B=0 median_ns=142.12
+add alloc=6.00 live_B=368.00 peak_B=3680000 released_B=0 median_ns=80.74
+mul alloc=10.00 live_B=560.00 peak_B=5600000 released_B=0 median_ns=127.08
+mul_constant alloc=7.00 live_B=448.00 peak_B=4480000 released_B=0 median_ns=100.96
+square alloc=9.00 live_B=480.00 peak_B=4800000 released_B=0 median_ns=116.15
+layer_norm alloc=33.00 live_B=704.00 peak_B=7040304 released_B=0 median_ns=567.04
+cat8 alloc=11.00 live_B=1008.00 peak_B=10080128 released_B=0 median_ns=260.45
+snapshot_2d alloc=3.00 live_B=112.00 peak_B=1120000 released_B=0 median_ns=21.02
+snapshot_1d alloc=3.00 live_B=96.00 peak_B=960000 released_B=0 median_ns=20.44
+accumulate_shared alloc=11.00 live_B=240.00 peak_B=2400324 released_B=0 median_ns=196.47
+accumulate_owned alloc=8.00 live_B=240.00 peak_B=2400084 released_B=0 median_ns=150.65
+Namespace(runs=7, cpu=6, dtype='float32', rows=64, cols=128) iterations 122 RAYON_NUM_THREADS 1
+workload median_us checksum samples_us
+inference 47.853 12422.4521484375 49.567 47.643 46.987 46.592 47.853 48.183 47.955
+build 48.707 12422.4521484375 48.994 48.665 48.707 48.881 48.853 48.056 46.759
+first 112.45 7920.55279841274 113.281 113.09 112.947 112.45 112.345 112.091 111.824
+second 188.989 35.126244336832315 191.136 191.696 190.899 188.989 187.08 186.592 186.255
+mixed 197.543 4226.823917046189 199.349 197.663 197.543 197.497 197.851 197.19 196.97
+sin_vjp 99.449 4.54433170008997 100.308 99.618 99.637 99.416 99.179 99.449 99.253
+sin_reuse 60.078 4.54433170008997 59.86 60.17 60.127 60.085 60.078 59.782 60.0
+exp_vjp 12.765 -55.40156231255969 12.812 12.742 12.803 12.675 12.665 12.765 12.785
+exp_reuse 0.913 -55.40156231255969 0.941 0.913 0.913 0.911 0.914 0.909 0.909
+softmax_vjp 59.579 -2.1095274860272184e-08 59.786 59.68 59.578 59.579 59.645 59.567 59.559
+softmax_reuse 4.099 -2.1095274860272184e-08 4.119 4.093 4.078 4.099 4.137 4.07 4.105
+cube_vjp 6.035 -94.03005714260507 6.085 6.041 6.062 6.031 6.035 5.985 6.03
+cube_reuse 3.851 -94.03005714260507 3.865 3.845 3.851 3.973 3.871 3.841 3.851
+power_vjp 115.839 -54.04978544975165 115.794 115.945 115.655 115.973 115.947 115.54 115.839
+power_reuse 51.762 -54.04978544975165 51.762 51.994 51.459 51.975 51.869 51.634 51.444
+denominator_vjp 8.84 -3.122219632656197 8.835 8.767 8.877 8.862 8.745 8.855 8.84
+denominator_reuse 3.684 -3.122219632656197 3.778 3.894 3.723 3.568 3.67 3.617 3.684
+linearize
+width 16
+trace median_us 11.279229947831482
+jvp median_us 16.594960034126416
+reuse median_us 5.09126010001637
+transpose median_us 4.643569991458207
+width 512
+trace median_us 13.15271991188638
+jvp median_us 20.224439940648153
+reuse median_us 7.023889920674264
+transpose median_us 6.20135004282929
+width 4096
+trace median_us 27.277260087430477
+jvp median_us 60.69087001378648
+reuse median_us 34.86399000394158
+transpose median_us 31.336039974121377
+jacobian
+Namespace(short=8, long=64, chunks=[1, 16], dtype='float64', cpu=6, runs=7, calls=50) RAYON_NUM_THREADS 1
+inputs outputs method chunk result_bytes median_us samples_us
+8 64 jacrev 1 4096 55.434 57.307 55.643 55.434 55.654 55.417 55.403 55.302
+8 64 jacfwd 1 4096 9.505 9.951 9.638 9.525 9.505 9.501 9.401 9.449
+8 64 hessian 1 512 16.279 17.113 16.402 16.289 16.169 16.279 16.159 16.168
+8 64 jacrev 16 4096 22.187 23.727 22.376 22.187 22.205 22.017 21.871 21.97
+8 64 jacfwd 16 4096 10.56 11.352 10.56 10.447 10.43 10.598 10.458 10.616
+8 64 hessian 16 512 17.955 19.565 17.72 18.053 17.858 17.955 18.007 17.884
+8 64 hvp - 64 6.94 7.44 7.018 6.94 6.883 6.89 6.989 6.88
+8 8 jacrev 1 512 9.28 9.765 9.28 9.33 9.271 9.268 9.342 9.206
+8 8 jacfwd 1 512 9.118 9.293 9.036 9.227 9.118 9.143 9.013 9.044
+8 8 hessian 1 512 15.383 15.815 15.371 15.435 15.492 15.293 15.242 15.383
+8 8 jacrev 16 512 12.489 13.961 12.626 12.67 12.391 12.454 12.381 12.489
+8 8 jacfwd 16 512 9.946 10.775 10.073 10.015 9.861 9.87 9.891 9.946
+8 8 hessian 16 512 16.981 18.868 17.103 17.062 16.981 16.914 16.947 16.847
+8 8 hvp - 64 6.561 6.905 6.605 6.549 6.513 6.561 6.519 6.568
+64 8 jacrev 1 4096 9.48 9.842 9.438 9.599 9.491 9.476 9.461 9.48
+64 8 jacfwd 1 4096 51.341 52.397 51.805 51.595 51.339 51.289 51.033 51.341
+64 8 hessian 1 32768 75.667 75.667 75.566 75.774 75.826 75.318 75.404 75.815
+64 8 jacrev 16 4096 12.778 14.181 12.778 12.878 12.727 12.64 12.654 12.787
+64 8 jacfwd 16 4096 17.127 17.922 17.086 17.127 17.17 17.207 17.063 17.085
+64 8 hessian 16 32768 27.025 28.499 27.325 27.267 26.92 26.853 26.782 27.025
+64 8 hvp - 512 6.709 7.112 6.802 6.791 6.7 6.709 6.7 6.695
+vmap
+Namespace(cpu=6, runs=7, batch=64, features=128) RAYON_NUM_THREADS 1
+operation median_us
+loop_grad 184.09
+rand 10.6
+randn 154.765
+randperm 41.101
+raw_word 0.023
+vmap_grad 190.182
+vmap_rand_same 32.448
+vmap_rand_different 32.347
+Namespace(policy='save', depth=32, side=256, runs=5, cpu=6) RAYON_NUM_THREADS 1
+start RSS_KiB peak_KiB 52904 52904
+forward RSS_KiB peak_KiB 70440 70440
+snapshot_bytes 11534336
+backward RSS_KiB peak_KiB 72112 72112
+loss 7264.10595703125 gradient_sum 45684.76953125
+released RSS_KiB peak_KiB 72720 72720
+median forward_ms backward_ms 7.015 13.929
+Namespace(policy='fixed', depth=32, side=256, runs=5, cpu=6) RAYON_NUM_THREADS 1
+start RSS_KiB peak_KiB 52828 52828
+forward RSS_KiB peak_KiB 58464 58464
+snapshot_bytes 2097152
+backward RSS_KiB peak_KiB 62496 62496
+loss 7264.10595703125 gradient_sum 45684.76953125
+released RSS_KiB peak_KiB 62976 62976
+median forward_ms backward_ms 7.009 20.833
+Namespace(policy='cost', depth=32, side=256, runs=5, cpu=6) RAYON_NUM_THREADS 1
+start RSS_KiB peak_KiB 52828 52828
+forward RSS_KiB peak_KiB 66784 66784
+snapshot_bytes 7340032
+backward RSS_KiB peak_KiB 68644 68644
+loss 7264.10595703125 gradient_sum 45684.76953125
+released RSS_KiB peak_KiB 69124 69124
+median forward_ms backward_ms 7.005 18.043

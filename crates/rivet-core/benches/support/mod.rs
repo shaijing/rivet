@@ -33,14 +33,31 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 pub fn report(id: &str, inputs: &[&Tensor], copy: bool, run: &impl Fn() -> Tensor) {
     std::hint::black_box(run());
     ALLOCATIONS.store(0, Ordering::Relaxed);
+    #[cfg(feature = "bench-internals")]
+    {
+        use rivet_core::bench::allocations as counters;
+        counters::TENSORS.store(0, Ordering::Relaxed);
+        counters::COUNTING.store(true, Ordering::Relaxed);
+    }
     COUNTING.store(true, Ordering::Relaxed);
     let result = std::hint::black_box(run());
     COUNTING.store(false, Ordering::Relaxed);
-    let allocations = ALLOCATIONS.load(Ordering::Relaxed);
+    let global = ALLOCATIONS.load(Ordering::Relaxed);
+    #[cfg(feature = "bench-internals")]
+    let tensors = {
+        use rivet_core::bench::allocations as counters;
+        counters::COUNTING.store(false, Ordering::Relaxed);
+        counters::TENSORS.load(Ordering::Relaxed)
+    };
+    #[cfg(not(feature = "bench-internals"))]
+    let tensors = 0;
+    let allocations = global + tensors;
     let shared = inputs.iter().any(|input| result.same_storage(input));
     let written = if shared { 0 } else { result.logical_bytes() };
     let copied = if copy { written } else { 0 };
     eprint!("{id} allocations={allocations} copied={copied} written={written}");
+    #[cfg(feature = "bench-internals")]
+    eprint!(" tensors={tensors} global={global}");
     for input in inputs {
         eprint!(
             " {:?} {:?} stride={:?}",

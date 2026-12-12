@@ -1,10 +1,10 @@
 //! Measure allocation traffic separately from wall time. Run with
 //! RAYON_NUM_THREADS=1 in a fresh process pinned to one CPU.
-use rivet_core::{DType, Device, Tensor, TensorAllocator};
+use rivet_core::{DType, Device, Tensor};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     hint::black_box,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+    sync::atomic::Ordering::Relaxed,
     time::Instant,
 };
 
@@ -15,17 +15,7 @@ mod policies;
 struct Counter;
 #[global_allocator]
 static ALLOCATOR: Counter = Counter;
-static COUNTING: AtomicBool = AtomicBool::new(false);
-static ALLOCS: AtomicUsize = AtomicUsize::new(0);
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-fn add(bytes: usize) {
-    ALLOCS.fetch_add(1, Relaxed);
-    let current = LIVE.fetch_add(bytes, Relaxed) + bytes;
-    PEAK.fetch_max(current, Relaxed);
-}
-
+use rivet_core::bench::allocations::{ALLOCS, COUNTING, LIVE, PEAK, add};
 // SAFETY: Every request is forwarded unchanged to System. The counters
 // only use atomics and cannot allocate recursively.
 unsafe impl GlobalAlloc for Counter {
@@ -90,7 +80,6 @@ fn measure<T>(label: &str, n: usize, run: impl Fn() -> T) {
 }
 
 fn main() {
-    assert_eq!(TensorAllocator.name(), "default");
     #[cfg(feature = "autograd")]
     if std::env::var_os("RIVET_BENCH_POLICIES").is_some() {
         policies::run();

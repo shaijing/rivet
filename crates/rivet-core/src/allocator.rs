@@ -21,6 +21,8 @@ unsafe impl Allocator for TensorAllocator {
             // SAFETY: Layout is valid and nonempty.
             let ptr =
                 NonNull::new(unsafe { mimalloc::MiMalloc.alloc(layout) }).ok_or(AllocError)?;
+            #[cfg(feature = "bench-internals")]
+            crate::bench::allocations::tensor_alloc(layout.size());
             return Ok(NonNull::slice_from_raw_parts(ptr, layout.size()));
         }
         Global.allocate(layout)
@@ -31,6 +33,8 @@ unsafe impl Allocator for TensorAllocator {
         if layout.size() != 0 {
             // SAFETY: the caller supplies a live block allocated by this
             // backend and its fitting layout.
+            #[cfg(feature = "bench-internals")]
+            crate::bench::allocations::tensor_free(layout.size());
             unsafe { mimalloc::MiMalloc.dealloc(ptr.as_ptr(), layout) };
             return;
         }
