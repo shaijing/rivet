@@ -3,6 +3,7 @@
 use pyo3::prelude::*;
 
 mod autograd;
+mod complex;
 mod dataset;
 mod dlpack;
 mod download;
@@ -23,6 +24,7 @@ mod volume;
 #[pymodule]
 fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     autograd::register(m)?;
+    complex::register(m)?;
     text::register(m)?;
     linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;

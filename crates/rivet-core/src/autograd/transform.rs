@@ -134,6 +134,11 @@ fn check_input(x: &Tensor, layer: &mode::Layer) -> Result<()> {
 
 fn temporary(x: &Tensor, layer: &mode::Layer) -> Result<Tensor> {
     check_input(x, layer)?;
+    // Only selected differentiable positions reach this point. Leave
+    // unselected half constants in their original storage and dtype.
+    if super::precision::promote(x) {
+        return super::precision::full(x)?.temporary_leaf("vjp", layer.clone());
+    }
     x.temporary_leaf("vjp", layer.clone())
 }
 

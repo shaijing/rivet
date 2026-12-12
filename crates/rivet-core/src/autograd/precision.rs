@@ -36,6 +36,19 @@ impl MixedPrecision {
         DType::F32
     }
 
+    /// Widen F16/BF16 data to the F32 input space used by functional
+    /// transforms in autocast. Already full-precision tensors retain their
+    /// identity and any outer history. This never creates a gradient slot.
+    pub fn promote_input(self, input: &Tensor) -> Result<Tensor> {
+        match input.dtype() {
+            DType::F16 | DType::BF16 | DType::F32 | DType::F64 => full(input),
+            dtype => Err(Error::UnsupportedDTypeForOp {
+                op: "promote_input",
+                dtype,
+            }),
+        }
+    }
+
     /// Start an independent leaf, promoting low-precision source data to
     /// F32. F64 inputs remain F64, including their gradient slots.
     pub fn master_parameter(self, input: &Tensor) -> Result<Tensor> {
@@ -140,6 +153,13 @@ pub fn autocast<R>(policy: MixedPrecision, f: impl FnOnce() -> R) -> R {
 #[inline]
 pub(crate) fn promote(t: &Tensor) -> bool {
     matches!(t.dtype(), DType::F16 | DType::BF16) && current_autocast().is_some()
+}
+
+// Metadata for basis construction and allocation limits, without widening
+// the input twice. This is also the required direction and cotangent dtype.
+#[inline]
+pub(super) fn transform_dtype(t: &Tensor) -> DType {
+    if promote(t) { DType::F32 } else { t.dtype() }
 }
 
 #[inline]

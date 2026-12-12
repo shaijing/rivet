@@ -1,5 +1,6 @@
 //! Dense Jacobian blocks and directional curvature. Reverse and forward
 //! sweeps share basis construction and the aligned batched-gradient writer.
+use super::precision::transform_dtype;
 use super::{
     AutogradError, AutogradErrorKind, TransformError, mode, transform::Batch, try_linearize_many,
     try_vjp_leaves,
@@ -65,14 +66,14 @@ fn sweep(
                 let mut shape = output.dims().to_vec();
                 shape.extend_from_slice(input.dims());
                 let t = if forward { output } else { input };
-                row.push(Tensor::zeros(shape, t.dtype(), t.device())?);
+                row.push(Tensor::zeros(shape, transform_dtype(t), t.device())?);
             }
         }
         return Ok(blocks);
     }
     let mut directions = sources
         .iter()
-        .map(|t| Tensor::zeros((), t.dtype(), t.device())?.broadcast_as(t.shape()))
+        .map(|t| Tensor::zeros((), transform_dtype(t), t.device())?.broadcast_as(t.shape()))
         .collect::<Result<Vec<_>>>()?;
     let recording = !mode::active().id.is_eager();
     let map = if let Some(l) = linear
@@ -92,7 +93,7 @@ fn sweep(
         let n = source.elem_count();
         let mut buffers = targets
             .iter()
-            .map(|t| Batch::new(t.shape(), t.dtype(), n, recording))
+            .map(|t| Batch::new(t.shape(), transform_dtype(t), n, recording))
             .collect::<Result<Vec<_>>>()?;
         let zero = directions[i].clone();
         for start in (0..n).step_by(chunk_size) {
@@ -101,8 +102,8 @@ fn sweep(
             shape.push(width);
             shape.extend_from_slice(source.dims());
             let offset = isize::try_from(start).map_err(|_| Error::ShapeElementCountOverflow)?;
-            let tile =
-                Tensor::eye(width, n, offset, source.dtype(), source.device())?.reshape(shape)?;
+            let tile = Tensor::eye(width, n, offset, transform_dtype(source), source.device())?
+                .reshape(shape)?;
             if let Some(batched) = &mut runner {
                 let args = directions
                     .iter()
@@ -247,15 +248,18 @@ where
         .into());
     }
     for (i, (x, v)) in inputs.iter().zip(directions).enumerate() {
-        if x.shape() != v.shape() || x.dtype() != v.dtype() || !x.device().same_device(v.device()) {
+        if x.shape() != v.shape()
+            || transform_dtype(x) != v.dtype()
+            || !x.device().same_device(v.device())
+        {
             return Err(Error::Autograd(AutogradError {
                 kind: AutogradErrorKind::SeedMismatch,
                 op: "hvp",
-                dtype: x.dtype(),
+                dtype: transform_dtype(x),
                 reason: format!(
                     "direction {i} expected {:?} {} on {:?}, got {:?} {} on {:?}",
                     x.dims(),
-                    x.dtype().name(),
+                    transform_dtype(x).name(),
                     x.device(),
                     v.dims(),
                     v.dtype().name(),
@@ -306,7 +310,7 @@ fn check_hessian_size(
         rows = rows.checked_add(n).ok_or_else(overflow)?;
         bytes = bytes
             .checked_add(
-                n.checked_mul(input.dtype().size_in_bytes())
+                n.checked_mul(transform_dtype(input).size_in_bytes())
                     .ok_or_else(overflow)?,
             )
             .ok_or_else(overflow)?;

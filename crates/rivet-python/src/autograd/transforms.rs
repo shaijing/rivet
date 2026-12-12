@@ -13,7 +13,7 @@ use rivet_core::{
     autograd::{
         Linearization, SymbolicLinearization, Tangent, TransformError, try_directional_many,
         try_hessian_operator_many, try_hessian_outputs, try_hvp_many, try_jacfwd_many,
-        try_jacobian_operator_many, try_jacrev_many, try_jvp_many, try_linearize_many,
+        try_jacobian_operator_many, try_jacrev_many, try_linearize_many,
         try_linearize_symbolic_many,
     },
 };
@@ -191,18 +191,13 @@ fn _jvp(
     let mut vs = Vec::with_capacity(xs.len());
     f.input.seeds(tangents, &mut vs)?;
     let mut output = None;
-    let (ys, dy) = py
-        .detach(|| try_jvp_many(|p| f.vector(p, &mut output), &xs, &vs))
-        .map_err(|e| match e {
-            TransformError::Core(e @ rivet_core::Error::Autograd(_)) => f.input.seed_error(
-                e,
-                &xs.iter()
-                    .map(rivet_core::autograd::TensorSpec::of)
-                    .collect::<Vec<_>>(),
-                &vs,
-            ),
-            other => error(other),
-        })?;
+    let (ys, dy) = py.detach(|| {
+        let (ys, linear) = try_linearize_many(|p| f.vector(p, &mut output), &xs).map_err(error)?;
+        let dy = linear
+            .apply(&vs)
+            .map_err(|e| f.input.seed_error(e, &linear.input_specs(), &vs))?;
+        Ok::<_, PyErr>((ys, dy))
+    })?;
     let output = output.expect("successful callback");
     Ok((
         output.rebuild(py, &mut ys.into_iter())?,

@@ -231,7 +231,7 @@ mod reductions;
 mod sampling;
 mod sequence;
 pub(crate) mod spatial;
-mod spectral;
+pub(crate) mod spectral;
 
 #[pymethods]
 impl PyTensor {

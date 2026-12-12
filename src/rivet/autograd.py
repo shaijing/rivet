@@ -26,6 +26,8 @@ from ._custom_autograd import custom_jvp, custom_vjp
 from ._rivet import (
     AutogradError,
     CompiledProgram,
+    ComplexLinearization,
+    ComplexPullback,
     DonationBuffer,
     Expr,
     Gradients,
@@ -49,11 +51,16 @@ from ._rivet import (
     Pullback,
     Tensor,
     TensorSpec,
+    _complex_value_and_grad,
+    _holomorphic_grad,
     _static_fori_loop,
     autocast,
     backward_many,
     checkpoint,
     checkpoint_sequential,
+    complex_jvp,
+    complex_linearize,
+    complex_vjp,
     cond,
     current_autocast,
     custom_linear_solve,
@@ -85,6 +92,8 @@ jacobian = jacrev
 __all__ = [
     "AutogradError",
     "CompiledProgram",
+    "ComplexLinearization",
+    "ComplexPullback",
     "DonationBuffer",
     "Expr",
     "Gradients",
@@ -115,6 +124,11 @@ __all__ = [
     "backward_many",
     "checkpoint",
     "checkpoint_sequential",
+    "complex_grad",
+    "complex_jvp",
+    "complex_linearize",
+    "complex_value_and_grad",
+    "complex_vjp",
     "cond",
     "current_autocast",
     "custom_jvp",
@@ -134,6 +148,7 @@ __all__ = [
     "graph",
     "hessian",
     "hessian_operator",
+    "holomorphic_grad",
     "hvp",
     "is_grad_enabled",
     "jacfwd",
@@ -200,3 +215,18 @@ def while_loop(cond_fun, body_fun, init_val, *, max_steps):
     if isinstance(init_val, Expr):
         return init_val._while_loop(cond_fun, body_fun, max_steps)
     return _eager_while_loop(cond_fun, body_fun, init_val, max_steps=max_steps)
+
+
+def complex_value_and_grad(f):
+    """Differentiate a real scalar objective in interleaved complex coordinates."""
+    return lambda x: _complex_value_and_grad(f, x)
+
+
+def complex_grad(f):
+    """Return the real-inner-product gradient, dx + i dy."""
+    return lambda x: _complex_value_and_grad(f, x)[1]
+
+
+def holomorphic_grad(f):
+    """Differentiate a complex scalar output after checking local complex linearity."""
+    return lambda x: _holomorphic_grad(f, x)

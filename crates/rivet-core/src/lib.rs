@@ -4,6 +4,8 @@ pub mod allocator;
 #[cfg(feature = "autograd")]
 pub mod autograd;
 pub mod backend;
+mod complex;
+pub use complex::{ComplexDType, ComplexTensor};
 #[cfg(feature = "bench-internals")]
 pub mod bench;
 pub mod cpu_backend;

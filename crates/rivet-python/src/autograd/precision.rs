@@ -48,6 +48,14 @@ impl PyMixedPrecision {
         self.0.gradient_dtype().name()
     }
 
+    /// Widen half storage to float32 without creating a gradient slot.
+    /// Float32 and float64 inputs retain any outer derivative history.
+    fn promote_input(&self, py: Python<'_>, input: &PyTensor) -> PyResult<PyTensor> {
+        py.detach(|| self.0.promote_input(&input.inner))
+            .map(PyTensor::from)
+            .map_err(to_py_err)
+    }
+
     /// Start a full-precision training leaf with an independent gradient slot.
     fn master_parameter(&self, py: Python<'_>, input: &PyTensor) -> PyResult<PyTensor> {
         py.detach(|| self.0.master_parameter(&input.inner))
@@ -97,6 +105,8 @@ impl Drop for PyAutocast {
 }
 
 /// Apply the CPU mixed precision policy in a thread-local context.
+/// Selected float16/bfloat16 arguments to functional differentiation are
+/// promoted to float32. Supply float32 directions for those arguments.
 #[pyfunction]
 #[pyo3(signature=(dtype="bfloat16", *, enabled=true))]
 fn autocast(dtype: &str, enabled: bool) -> PyResult<PyAutocast> {

@@ -72,7 +72,9 @@ macro_rules! binary_op {
                 .detach(|| $lhs.$tensor(other))
                 .map(Self::from)
                 .map_err(basic_error)
-        } else if $rhs.is_instance_of::<crate::autograd::ir::PyExpr>() {
+        } else if $rhs.is_instance_of::<crate::autograd::ir::PyExpr>()
+            || $rhs.is_instance_of::<crate::complex::PyComplexTensor>()
+        {
             return Ok($rhs.py().NotImplemented());
         } else {
             scalar_op!($lhs, $rhs, $scalar)

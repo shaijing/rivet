@@ -56,13 +56,15 @@ from ._volume import VolumeSample
 
 if TYPE_CHECKING:
     from . import autograd as autograd
+    from ._complex import ComplexTensor
     from ._tensor import Generator, RandomContext, RandomKey, Tensor
 else:
-    from ._rivet import Generator, RandomContext, RandomKey, Tensor
+    from ._rivet import ComplexTensor, Generator, RandomContext, RandomKey, Tensor
 
 __all__ = [
     "AnnotatedSample",
     "ArrowDataset",
+    "ComplexTensor",
     "Compose",
     "CutMix",
     "DataLoader",

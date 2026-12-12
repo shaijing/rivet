@@ -1,7 +1,7 @@
 use super::*;
 use rivet_core::{FftNorm, StftOptions};
 
-fn parse_norm(norm: &str) -> PyResult<FftNorm> {
+pub(crate) fn parse_norm(norm: &str) -> PyResult<FftNorm> {
     match norm {
         "backward" => Ok(FftNorm::Backward),
         "forward" => Ok(FftNorm::Forward),

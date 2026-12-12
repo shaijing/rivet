@@ -2,6 +2,11 @@
 //! Explicit backward accumulates into leaves. Function transforms return gradients directly.
 
 mod accumulation;
+mod complex;
+pub use complex::{
+    ComplexLinearization, ComplexPullback, complex_grad, complex_jvp, complex_linearize,
+    complex_value_and_grad, complex_vjp, holomorphic_grad,
+};
 mod implicit;
 pub use implicit::{ImplicitOperator, SolveOptions, custom_linear_solve, custom_root};
 mod loops;
