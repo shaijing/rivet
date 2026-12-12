@@ -56,3 +56,34 @@ RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_transforms.py --cpu 6 --runs
 [独立脚本](../../bench/check_direct_ad.py) 在 JAX x64、torch.func、Rivet eager 和 SSA 均得到 30、22、44。中心差分步长 1e−5 和 1e−6 的绝对误差为 1.22e−10 和 4.78e−10。PyTorch 两次独立前向与 Rivet 的叶子累加一致。两个 Rivet 入口使用相同线性片段及同一逆序转置表，双转置、种子 2/0/−1、不同求值点交替执行和两轮训练通过。
 
 64×128 F32 七轮中位数为 46.408、46.224、109.413、186.204、198.697 µs。4×4 add、mul、transpose、narrow 在关闭 feature 与未追踪时分配次数均为 5/5/3/3，追踪后为 6/10/4/10。五万节点链起始 RSS 6544 KiB，反向峰值 23836 KiB，释放后 RSS 21680 KiB，RSS 包含分配器保留空间。该结论仅覆盖 M1 的实数纯操作单基本块。其他原语仍在迁移。
+
+## M2
+
+实现和双端测试提交为 `f74a1d8`。用法和支持边界见[原语查询与线性映射](primitives.md)。本阶段限于 CPU 实数静态程序，动态索引和固定索引的原生编译不在本次验收内。
+
+| 项目 | 新增测试文件名（Python 加 test_ 前缀） | 实测结果 |
+| --- | --- | --- |
+| 2.1 | autograd_primitive_registry | 比对合法与非法轴、整数和浮点规格、非标量 grad、八种变换和实际执行。静态分解的旧身份、跨注册表身份均拒绝，已内联的程序仍可执行。 |
+| 2.2 | autograd_linear_nonlinear、autograd_linear_matrix、autograd_linear_index | 两端 F32/F64 对照解析偏导、标量循环或 NumPy 基向量。七组矩阵与向量形状覆盖双侧广播、共享多输出、转置和双转置。重复索引累加，未访问区域为零。自定义 quadratic 只写分解，得到 18、12、[10,14]。 |
+| 2.3 | autograd_trace_scope | 异常和 panic 后保留父作用域，兄弟轨迹拒绝逃逸值，捕获外层变量可微，拒绝提交期间重入。Rust 调试版 2×2 F64 乘法普通、禁用记录和记录分配次数为 5、5、8。 |
+| 2.4 | autograd_linear_lifetime | 交替使用同一程序的两个求值点。输入 2、−5 和方向 3 的结果为 12、−30、12。转置仍持有原环境，释放后弱引用失效。并发种子、写入拒绝、别名消费、回调异常、panic、循环和深链释放通过。 |
+| 2.5 | autograd_commit_atomic | 同一叶子的多条边及重复输出在 hook 前合并。hook 抛错或最后一个叶子累加溢出时所有旧槽保持不变，重试成功。测试图按节点累计的快照为 F32 32 B、F64 64 B。 |
+
+两个 2×2 F64 视图共享 6×2 存储时 LinearMap 统计 96 B。各自 copy 保留完整布局和独立存储，共 192 B。新生成两个紧凑结果共 64 B。50,000 层乘积链的进程峰值为 22,764 KiB，M1 对照为 23,836 KiB。关闭 autograd 与未记录时 add、mul、transpose、narrow 的分配次数分别均为 5、5、3、3。64×128 F32 同机单线程七轮中位数依次为推理 47.869、建图 47.918、一阶 112.045、二阶 189.370、混合 200.681 µs。
+
+```bash
+targets=()
+for file in crates/rivet-core/tests/autograd*.rs; do
+    targets+=(--test "$(basename "$file" .rs)")
+done
+cargo check -j 12 -p rivet-core --lib
+cargo test -j 12 -p rivet-core --features autograd --lib "${targets[@]}" --no-fail-fast
+cargo clippy -j 12 -p rivet-core --features autograd --lib "${targets[@]}" -- -D warnings
+source .venv/bin/activate
+maturin develop --release -j 12
+JAX_PLATFORMS=cpu python -c 'import sys; sys.path.append("/home/lingyu/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages"); import pytest; sys.exit(pytest.main())' -q -rf tests/test_autograd_*.py
+python bench/check_autograd.py --runs 3
+RAYON_NUM_THREADS=1 python bench/autograd_transforms.py --cpu 6 --runs 7
+```
+
+Rust 412 项通过，关闭功能检查和 Clippy 通过。Release Python 2442 项通过，其中 12 项为已加入工作区的 M3.1 嵌套测试，零跳过，PyTorch 有一条弃用警告。
