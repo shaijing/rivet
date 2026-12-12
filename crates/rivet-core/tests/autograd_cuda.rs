@@ -141,6 +141,13 @@ fn shard_reassemble_and_reduce_gradients() -> Result<()> {
     } else {
         a.fork()?
     };
+    if std::env::var("RIVET_REQUIRE_MULTI_GPU").as_deref() == Ok("1") {
+        assert_ne!(
+            a.ordinal(),
+            b.ordinal(),
+            "multi-GPU validation requires two visible CUDA devices"
+        );
+    }
     let mesh = CudaMesh::new(&[a.clone(), b.clone()])?;
     assert!(CudaMesh::new(&[a.clone(), a.clone()]).is_err());
     let p = make_ir(

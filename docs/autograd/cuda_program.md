@@ -38,3 +38,14 @@ maturin develop --release -j 12
 .venv/bin/python -m pytest -q tests/test_cuda_program.py tests/test_cuda_runtime.py tests/test_cuda_mesh.py
 .venv/bin/python bench/check_cuda_ad.py
 ```
+
+## 多卡验收
+
+常规 mesh 测试在可见卡数不足时使用同卡双流。正式验证跨卡通信时，用下面的开关要求至少两张可见的 CUDA 卡。Rust 和 Python 都会核对两个 rank 的设备序号。单卡环境已验证两端均会在此模式下报错。
+
+```bash
+RIVET_REQUIRE_MULTI_GPU=1 cargo test -j 6 -p rivet-core --features autograd,cuda --test autograd_cuda shard_reassemble
+RIVET_REQUIRE_MULTI_GPU=1 .venv/bin/python -m pytest -q tests/test_cuda_mesh.py
+```
+
+[单卡测量](results/cuda_ad.jsonl)在 RTX 4070 Ti 上执行四组独立进程，每组同步计时 15 次。F32 和 F64 的驻留计算均未上传或下载。F64 重计算使捕获量由 131,080 B 降到 98,304 B，内核调用数由 31 增至 55，稳态中位耗时由 2,529 µs 增至 2,755 µs。两种模式下张量峰值均为 376,864 B。未计入第三方库自行管理的池外空间。

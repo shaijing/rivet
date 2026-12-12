@@ -1,5 +1,7 @@
 """Run on physical ranks when present, otherwise two real streams on GPU 0."""
 
+import os
+
 import numpy as np
 import pytest
 
@@ -11,6 +13,8 @@ from rivet.autograd import CudaMesh, TensorSpec, grad, make_ir, vjp
 def mesh():
     root = CudaDevice()
     rank = CudaDevice(1) if CudaDevice.count() > 1 else root.fork()
+    if os.environ.get("RIVET_REQUIRE_MULTI_GPU") == "1" and root.ordinal == rank.ordinal:
+        pytest.fail("multi-GPU validation requires two visible CUDA devices")
     return CudaMesh([root, rank])
 
 
