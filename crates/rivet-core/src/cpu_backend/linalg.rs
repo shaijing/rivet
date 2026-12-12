@@ -967,7 +967,7 @@ macro_rules! impl_float {
                     let b = batch.rhs.values.as_ptr();
                     let c = output;
                     // SAFETY: Input::new checked the complete input spans.
-                    // StridedBatch checked constant batch offsets; the caller
+                    // StridedBatch maps indices into the validated batch prefix. The caller
                     // validated the exact, non-empty output. All native matrix
                     // dimensions/increments were checked once above. Inputs
                     // can alias each other, but never the exclusive output. A

@@ -1,8 +1,9 @@
 use super::buffer::AlignedBufferBuilder;
-use super::storage::{aligned, CpuStorage};
+use super::storage::{CpuStorage, aligned};
 use super::utils::{
-    arg_reduce_map, binary_map, binary_scalar_map, cat_map, cmp_map, cmp_scalar_map, mean_all_map,
-    mean_map, reduce_all_map, reduce_map, unary_map, var_map, where_map, ValidatedValues,
+    ValidatedValues, arg_reduce_map, binary_map, binary_scalar_map, cat_map, cmp_map,
+    cmp_scalar_map, mean_all_map, mean_map, reduce_all_map, reduce_map, unary_map, var_map,
+    where_map,
 };
 use crate::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 use crate::{DType, Error, Layout, Result, Shape, WithDType};
@@ -380,9 +381,7 @@ impl CpuStorage {
                     }
                 }
                 let mut builder = AlignedBufferBuilder::new(output_shape.checked_elem_count()?)?;
-                cat_map(&typed, output_shape.dims(), dim, |value| {
-                    builder.write_next(value)
-                })?;
+                cat_map(&typed, output_shape.dims(), dim, &mut builder)?;
                 Ok(Self::$variant(builder.finish()?))
             }};
         }
@@ -416,21 +415,7 @@ impl CpuStorage {
                         });
                     };
                     let values = ValidatedValues::new(values.as_slice(), layout)?;
-                    if layout.checked_elem_count()? == 0 {
-                        continue;
-                    }
-                    if let Some((start, end)) = layout.contiguous_offsets() {
-                        builder.extend_from_slice(
-                            values
-                                .as_slice()
-                                .get(start..end)
-                                .ok_or(Error::StorageOutOfBounds)?,
-                        )?;
-                    } else {
-                        for index in layout.strided_index() {
-                            builder.write_next(values.read(index))?;
-                        }
-                    }
+                    values.append_layout(&mut builder, layout)?;
                 }
                 Ok(Self::$variant(builder.finish()?))
             }};

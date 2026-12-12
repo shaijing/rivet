@@ -2,7 +2,7 @@ use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::storage::{CpuStorage, aligned};
 use super::utils::{BinaryElement, ValidatedValues, copy_logical};
 use crate::ops::BinaryOp;
-use crate::{Error, Layout, Result, Shape, StridedIndex};
+use crate::{Error, Layout, Result, StridedIndex};
 
 fn aligned_from_iter<T, I>(iter: I) -> Result<AlignedBuffer<T>>
 where
@@ -233,49 +233,48 @@ pub fn index_select_map<T: Copy, I: IndexElement>(
     output_dims[dim] = indexes_layout.dims()[0];
     let values = ValidatedValues::new(values, values_layout)?;
     let indexes = ValidatedValues::new(indexes, indexes_layout)?;
-    let output_len = Shape::from(output_dims.clone()).checked_elem_count()?;
+    let output_len = crate::shape::checked_element_count(&output_dims)?;
     let axis_size = values_layout.dims()[dim];
-    if output_len != 0 && axis_size != 0 {
-        let (split, block_len) = values_layout.contiguous_suffix(dim + 1);
-        if split == dim + 1 {
-            let mut output = AlignedBufferBuilder::new(output_len)?;
-            let outer_offsets = StridedIndex::new(
-                &values_layout.dims()[..dim],
-                &values_layout.stride()[..dim],
-                values_layout.start_offset(),
-            );
-            let axis_stride = values_layout.stride()[dim];
-            for outer in outer_offsets {
-                for position in 0..indexes_layout.dims()[0] {
-                    let index = read_index(
-                        &indexes,
-                        indexes_layout,
-                        &[position],
-                        axis_size,
-                        "index_select",
-                    )?;
-                    output
-                        .extend_from_slice(values.block(outer + index * axis_stride, block_len)?)?;
-                }
+    if output_len != 0 && axis_size == 0 {
+        // A nonempty result implies at least one requested index.
+        let index = indexes
+            .read(indexes_layout.start_offset())
+            .to_index("index_select")?;
+        return Err(Error::InvalidIndex {
+            op: "index_select",
+            index,
+            size: 0,
+        });
+    }
+    let mut output = AlignedBufferBuilder::new(output_len)?;
+    if output_len == 0 {
+        return output.finish();
+    }
+    let axis_stride = values_layout.stride()[dim];
+    let (split, block_len, step) = values_layout.strided_suffix(dim + 1);
+    for outer in values_layout.block_offsets(dim) {
+        for position in 0..indexes_layout.dims()[0] {
+            let index = read_index(
+                &indexes,
+                indexes_layout,
+                &[position],
+                axis_size,
+                "index_select",
+            )?;
+            let base = outer + index * axis_stride;
+            if split == dim + 1 {
+                values.append_run(&mut output, base, block_len, step)?;
+            } else {
+                let offsets = StridedIndex::new(
+                    &values_layout.dims()[dim + 1..split],
+                    &values_layout.stride()[dim + 1..split],
+                    base,
+                );
+                values.append_blocks(&mut output, offsets, block_len, step)?;
             }
-            return output.finish();
         }
     }
-
-    aligned_from_iter((0..output_len).map(|linear| {
-        let coordinates = coordinates(&output_dims, linear);
-        let index = read_index(
-            &indexes,
-            indexes_layout,
-            &[coordinates[dim]],
-            axis_size,
-            "index_select",
-        )?;
-        let mut source_coordinates = coordinates;
-        source_coordinates[dim] = index;
-        let physical = physical_index(values_layout, &source_coordinates)?;
-        Ok(values.read(physical))
-    }))
+    output.finish()
 }
 
 impl CpuStorage {

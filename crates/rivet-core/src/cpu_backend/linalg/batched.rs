@@ -1,4 +1,4 @@
-//! Allocation-free traversal of regular batches. This uses the linked BLAS
+//! Allocation-free traversal of matrix batches. This uses the linked BLAS
 //! provider's ordinary GEMM/GEMV entry points, so it also works through
 //! FlexiBLAS and does not require vendor-specific batch symbols.
 use super::*;
@@ -11,14 +11,15 @@ pub(crate) struct StridedBatch<'a, T> {
     pub(super) n: usize,
     pub(super) k: usize,
     pub(super) count: usize,
-    lhs_step: usize,
-    rhs_step: usize,
+    batch_rank: usize,
+    lhs_step: Option<usize>,
+    rhs_step: Option<usize>,
     output_step: usize,
 }
 
 /// Flatten only batches whose logical iteration has one constant increment.
 /// Singleton dimensions do not constrain the stride; fully broadcast inputs
-/// have increment zero. Partial broadcasts/interleaving retain the fallback.
+/// have increment zero. Irregular batches use per-matrix offsets.
 fn batch_step(dims: &[usize], strides: &[usize]) -> Option<usize> {
     let mut step = None;
     let mut span = 0usize;
@@ -51,37 +52,71 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
             lhs.layout.dims()[rank - 1],
             rhs.layout.dims()[rank - 1],
         );
-        let mut batch = Self {
+        // Fold each trailing batch axis that shares the RHS and advances
+        // the LHS by one matrix. Earlier axes can still vary independently.
+        // Reductions need to keep their original accumulation order.
+        let mut batch_rank = batch_dims.len();
+        let mut rows = m;
+        let mut products = count;
+        if !reduce {
+            while batch_rank > 0 {
+                let axis = batch_rank - 1;
+                let dim = batch_dims[axis];
+                if dim > 1 {
+                    if rhs.layout.stride()[axis] != 0
+                        || rows.checked_mul(lhs.layout.stride()[rank - 2])
+                            != Some(lhs.layout.stride()[axis])
+                    {
+                        break;
+                    }
+                    rows = rows.checked_mul(dim)?;
+                    products /= dim;
+                }
+                batch_rank -= 1;
+            }
+        }
+        let step =
+            |layout: &Layout| batch_step(&batch_dims[..batch_rank], &layout.stride()[..batch_rank]);
+        let lhs_step = step(lhs.layout);
+        let rhs_step = step(rhs.layout);
+        if reduce && (lhs_step.is_none() || rhs_step.is_none()) {
+            return None;
+        }
+        Some(Self {
             lhs,
             rhs,
-            m,
+            m: rows,
             n,
             k,
-            count,
-            lhs_step: batch_step(batch_dims, &lhs.layout.stride()[..rank - 2])?,
-            rhs_step: batch_step(batch_dims, &rhs.layout.stride()[..rank - 2])?,
-            output_step: if reduce { 0 } else { m.checked_mul(n)? },
-        };
-        // A shared RHS and consecutive LHS rows are one larger matrix
-        // product: stack(A_i * B) == stack(A_i) * B. This eliminates all but
-        // one GEMM/GEMV call without a vendor batch extension or packing.
-        // A reduction cannot share this transformation: its outputs overlap.
-        if !reduce
-            && batch.rhs_step == 0
-            && batch.lhs_step == m.checked_mul(lhs.layout.stride()[rank - 2])?
-        {
-            batch.m = m.checked_mul(count)?;
-            batch.count = 1;
+            count: products,
+            batch_rank,
+            lhs_step,
+            rhs_step,
+            output_step: if reduce { 0 } else { rows.checked_mul(n)? },
+        })
+    }
+
+    // The product index ranges over the unmerged prefix. Decode it only
+    // for irregular layouts, once per matrix rather than per element.
+    fn offset(&self, layout: &Layout, mut index: usize, step: Option<usize>) -> usize {
+        let mut offset = layout.start_offset();
+        if let Some(step) = step {
+            return offset + index * step;
         }
-        Some(batch)
+        for axis in (0..self.batch_rank).rev() {
+            let dim = layout.dims()[axis];
+            offset += (index % dim) * layout.stride()[axis];
+            index /= dim;
+        }
+        offset
     }
 
     pub(super) fn lhs_offset(&self, index: usize) -> usize {
-        self.lhs.layout.start_offset() + index * self.lhs_step
+        self.offset(self.lhs.layout, index, self.lhs_step)
     }
 
     pub(super) fn rhs_offset(&self, index: usize) -> usize {
-        self.rhs.layout.start_offset() + index * self.rhs_step
+        self.offset(self.rhs.layout, index, self.rhs_step)
     }
 
     pub(super) fn output_offset(&self, index: usize) -> usize {
@@ -144,10 +179,17 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
         // Give each active worker enough aggregate work, even for very
         // small matrices. Above the per-product threading threshold, use
         // batch parallelism only when the batch can occupy the whole pool.
+        // For irregular batches, dispatch overhead outweighs the benefit
+        // of splitting small products at the regular 16K boundary.
+        let work_per_worker = if self.lhs_step.is_none() || self.rhs_step.is_none() {
+            32 * 1024
+        } else {
+            16 * 1024
+        };
         if self.output_step != 0
             && batch_threads > 1
             && work <= 128 * 128 * 128
-            && self.count.saturating_mul(work) >= batch_threads.saturating_mul(16 * 1024)
+            && self.count.saturating_mul(work) >= batch_threads.saturating_mul(work_per_worker)
             && (work < gemm::get_threading_threshold() || self.count >= threads)
         {
             // Small independent products parallelize across disjoint outputs.

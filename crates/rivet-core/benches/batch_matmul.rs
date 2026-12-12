@@ -2,35 +2,9 @@
 //! counts include Rust allocations only, not allocations inside native BLAS.
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use rivet_core::{DType, Device, Tensor};
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
-
-struct CountingAllocator;
-static COUNTING: AtomicBool = AtomicBool::new(false);
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
-
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNTING.load(Ordering::Relaxed) {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, len: usize) -> *mut u8 {
-        if COUNTING.load(Ordering::Relaxed) {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        unsafe { System.realloc(ptr, layout, len) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
+mod support;
 
 fn batches(c: &mut Criterion) {
     let mut group = c.benchmark_group("batch_matmul");
@@ -87,20 +61,27 @@ fn batches(c: &mut Criterion) {
                         .iter()
                         .all(|v| *v == expected)
                 );
-                ALLOCATIONS.store(0, Ordering::Relaxed);
-                COUNTING.store(true, Ordering::Relaxed);
-                black_box(run());
-                COUNTING.store(false, Ordering::Relaxed);
                 let id = format!("{op}/{layout}/{count}x{size}");
-                eprintln!(
-                    "Rust allocations {id}: {}",
-                    ALLOCATIONS.load(Ordering::Relaxed)
-                );
+                support::report(&id, &[&a, &b], false, &run);
                 group.bench_function(BenchmarkId::from_parameter(id), |bench| {
                     bench.iter(|| black_box(run()));
                 });
             }
         }
+    }
+    for (dtype, k) in [
+        (DType::F16, 32),
+        (DType::F16, 513),
+        (DType::BF16, 32),
+        (DType::F32, 0),
+    ] {
+        let a = Tensor::ones([8, 1, 8, k], dtype, &Device::Cpu).unwrap();
+        let b = Tensor::ones([1, 4, k, 8], dtype, &Device::Cpu).unwrap();
+        let run = || a.broadcast_matmul(&b).unwrap();
+        let id = format!("matmul/multi-axis/{dtype:?}-k{k}");
+        assert_eq!(run().dims(), &[8, 4, 8, 8]);
+        support::report(&id, &[&a, &b], false, &run);
+        group.bench_function(id, |bench| bench.iter(|| black_box(run())));
     }
     group.finish();
 }

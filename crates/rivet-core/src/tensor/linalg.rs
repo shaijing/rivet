@@ -174,7 +174,7 @@ impl Tensor {
         )
     }
 
-    pub(super) fn cpu_broadcast_matmul(&self, rhs: &Self, shape: Shape) -> Result<Option<Self>> {
+    pub(super) fn cpu_broadcast_matmul(&self, rhs: &Self, shape: Shape) -> Result<Self> {
         match (self.storage(), rhs.storage()) {
             (Storage::Cpu(CpuStorage::F16(lhs)), Storage::Cpu(CpuStorage::F16(rhs_values))) => {
                 let output = crate::cpu_backend::matmul::f16_batched(
@@ -184,10 +184,9 @@ impl Tensor {
                     rhs.layout(),
                 )?;
                 Self::from_exact_owned_storage(Storage::Cpu(CpuStorage::F16(output)), shape)
-                    .map(Some)
             }
             (Storage::Cpu(_), Storage::Cpu(_)) => {
-                dispatch!(self, "broadcast_matmul", batched, self, rhs, shape).map(Some)
+                dispatch!(self, "broadcast_matmul", batched, self, rhs, shape)
             }
         }
     }

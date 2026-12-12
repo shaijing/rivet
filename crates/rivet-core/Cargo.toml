@@ -59,3 +59,7 @@ harness = false
 [[bench]]
 name = "batch_vector_solve"
 harness = false
+
+[[bench]]
+name = "tensor_layouts"
+harness = false

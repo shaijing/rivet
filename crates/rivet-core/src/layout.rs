@@ -85,23 +85,37 @@ impl Layout {
         Some((self.start_offset, self.start_offset.checked_add(len)?))
     }
 
-    /// Locate the contiguous suffix at or after `first_axis` in a nonempty,
-    /// size-validated layout. Singleton axes do not constrain its strides.
-    pub(crate) fn contiguous_suffix(&self, first_axis: usize) -> (usize, usize) {
-        let mut split = self.dims().len();
-        let mut len = 1;
-        for (&dim, &stride) in self.dims()[first_axis..]
-            .iter()
-            .zip(&self.stride[first_axis..])
-            .rev()
-        {
-            if dim > 1 && stride != len {
-                break;
-            }
-            len *= dim;
-            split -= 1;
+    /// Longest suffix with a constant element stride, restricted to axes
+    /// at or after `first_axis`. Returns (split axis, run length, step).
+    /// Callers have checked the shape product. Empty layouts yield no runs.
+    pub(crate) fn strided_suffix(&self, first_axis: usize) -> (usize, usize, usize) {
+        let rank = self.dims().len();
+        if self.dims().contains(&0) {
+            return (rank, 1, 1);
         }
-        (split, len)
+        let mut split = rank;
+        let mut len = 1usize;
+        let mut step = 1;
+        for axis in (first_axis..rank).rev() {
+            let dim = self.dims()[axis];
+            if dim > 1 {
+                if len == 1 {
+                    step = self.stride[axis];
+                } else if len.checked_mul(step) != Some(self.stride[axis]) {
+                    break;
+                }
+                len *= dim;
+            }
+            split = axis;
+        }
+        (split, len, step)
+    }
+
+    pub(crate) fn contiguous_suffix(&self, first_axis: usize) -> (usize, usize) {
+        match self.strided_suffix(first_axis) {
+            (split, len, 1) => (split, len),
+            _ => (self.dims().len(), 1),
+        }
     }
 
     /// Returns the inclusive range of storage elements touched by this view.
@@ -285,6 +299,15 @@ impl Layout {
             .ok_or(Error::StorageOutOfBounds)?;
         stride.push(self.stride[dim]);
         Self::new(Shape::from(dims), stride, self.start_offset)
+    }
+
+    /// Iterate the starting offsets of blocks spanning axes from `split` on.
+    pub(crate) fn block_offsets(&self, split: usize) -> StridedIndex<'_> {
+        StridedIndex::new(
+            &self.dims()[..split],
+            &self.stride[..split],
+            self.start_offset,
+        )
     }
 
     pub fn strided_index(&self) -> StridedIndex<'_> {

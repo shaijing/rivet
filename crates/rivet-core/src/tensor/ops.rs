@@ -318,35 +318,26 @@ impl Tensor {
                 .broadcast_matmul(&rhs.to_dtype(DType::F32)?)?
                 .to_dtype(self.dtype());
         }
-        let mut lhs_broadcast_dims = batch.dims().to_vec();
-        lhs_broadcast_dims.extend_from_slice(&lhs_matrix);
-        let mut rhs_broadcast_dims = batch.dims().to_vec();
-        rhs_broadcast_dims.extend_from_slice(&rhs_matrix);
-
-        let lhs = self.broadcast_as(lhs_broadcast_dims.clone())?;
-        let rhs = rhs.broadcast_as(rhs_broadcast_dims.clone())?;
-        let batch_count = batch.elem_count();
-        let mut output_dims = batch.dims().to_vec();
+        // CPU kernels accept strided inputs, including partially broadcast
+        // batches. Only construct views for operands that actually expand.
+        let expand = |input: &Self, matrix: [usize; 2]| {
+            if input.dims()[..input.rank() - 2] == *batch.dims() {
+                return Ok(input.clone());
+            }
+            let mut dims = Vec::with_capacity(batch.rank() + 2);
+            dims.extend_from_slice(batch.dims());
+            dims.extend_from_slice(&matrix);
+            input.broadcast_as(dims)
+        };
+        let lhs = expand(self, lhs_matrix)?;
+        let rhs = expand(rhs, rhs_matrix)?;
+        let empty = batch.dims().contains(&0);
+        let mut output_dims = batch.into_dims();
         output_dims.extend_from_slice(&[lhs_matrix[0], rhs_matrix[1]]);
-        if batch_count == 0 {
+        if empty {
             return Self::zeros(output_dims, self.dtype(), self.device());
         }
-
-        if let Some(output) = lhs.cpu_broadcast_matmul(&rhs, Shape::from(output_dims.clone()))? {
-            return Ok(output);
-        }
-        let lhs = lhs.contiguous()?;
-        let rhs = rhs.contiguous()?;
-
-        let lhs = lhs.reshape((batch_count, lhs_matrix[0], lhs_matrix[1]))?;
-        let rhs = rhs.reshape((batch_count, rhs_matrix[0], rhs_matrix[1]))?;
-        let mut products = Vec::with_capacity(batch_count);
-        for batch_index in 0..batch_count {
-            products.push(lhs.get(batch_index)?.matmul(&rhs.get(batch_index)?)?);
-        }
-        let product_refs = products.iter().collect::<Vec<_>>();
-        let result = Self::stack(&product_refs, 0)?;
-        result.reshape(output_dims)
+        lhs.cpu_broadcast_matmul(&rhs, Shape::from(output_dims))
     }
 
     fn matmul_requires_f32(&self, depth: usize) -> bool {
@@ -692,14 +683,19 @@ impl Tensor {
                 .ok_or(Error::StorageOutOfBounds)?;
         }
 
-        let guards: Vec<_> = tensors.iter().map(|tensor| tensor.storage()).collect();
-        let inputs: Vec<_> = guards
-            .iter()
-            .zip(tensors.iter())
-            .map(|(storage, tensor)| (&**storage, tensor.layout()))
-            .collect();
+        Self::join(tensors, output_dims, dim)
+    }
+
+    // Both operations concatenate whole runs after each shared prefix.
+    // For stack the inserted axis is implicit, including at the end.
+    fn join(tensors: &[&Self], output_dims: Vec<usize>, dim: usize) -> Result<Self> {
+        let inputs: Vec<_> = tensors.iter().map(|t| (t.storage(), t.layout())).collect();
         let output_shape = Shape::from(output_dims);
-        let storage = Storage::cat(&inputs, &output_shape, dim)?;
+        let storage = if dim == 0 {
+            Storage::stack_dim0(&inputs, &output_shape)?
+        } else {
+            Storage::cat(&inputs, &output_shape, dim)?
+        };
         Self::from_exact_owned_storage(storage, output_shape)
     }
 
@@ -712,32 +708,27 @@ impl Tensor {
             });
         }
 
-        if dim == 0
-            && tensors.iter().all(|tensor| {
-                tensor.shape() == first.shape()
-                    && tensor.dtype() == first.dtype()
-                    && tensor.device().same_device(first.device())
-            })
-        {
-            let mut output_dims = Vec::with_capacity(first.rank() + 1);
-            output_dims.push(tensors.len());
-            output_dims.extend_from_slice(first.dims());
-            let output_shape = Shape::from(output_dims);
-            let guards: Vec<_> = tensors.iter().map(|tensor| tensor.storage()).collect();
-            let inputs: Vec<_> = guards
-                .iter()
-                .zip(tensors.iter())
-                .map(|(storage, tensor)| (&**storage, tensor.layout()))
-                .collect();
-            let storage = Storage::stack_dim0(&inputs, &output_shape)?;
-            return Self::from_exact_owned_storage(storage, output_shape);
+        for tensor in &tensors[1..] {
+            if tensor.shape() != first.shape() {
+                return Err(Error::ShapeMismatchBinary {
+                    lhs: first.dims().to_vec(),
+                    rhs: tensor.dims().to_vec(),
+                });
+            }
+            if tensor.dtype() != first.dtype() {
+                return Err(Error::DTypeMismatch {
+                    lhs: first.dtype(),
+                    rhs: tensor.dtype(),
+                });
+            }
+            if !tensor.device().same_device(first.device()) {
+                return Err(Error::DeviceMismatch);
+            }
         }
-
-        let expanded: Vec<Self> = tensors
-            .iter()
-            .map(|tensor| tensor.unsqueeze(dim))
-            .collect::<Result<Vec<_>>>()?;
-        let expanded_refs: Vec<&Self> = expanded.iter().collect();
-        Self::cat(&expanded_refs, dim)
+        let mut output_dims = Vec::with_capacity(first.rank() + 1);
+        output_dims.extend_from_slice(&first.dims()[..dim]);
+        output_dims.push(tensors.len());
+        output_dims.extend_from_slice(&first.dims()[dim..]);
+        Self::join(tensors, output_dims, dim)
     }
 }

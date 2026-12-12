@@ -244,3 +244,40 @@ fn empty_batches_allow_huge_inactive_dimensions() {
     assert_eq!(output.dims(), &[0, usize::MAX, 2]);
     assert_eq!(output.elem_count(), 0);
 }
+
+#[test]
+fn irregular_batches_preserve_offsets_and_partial_weight_sharing() {
+    for dtype in [DType::F32, DType::F64] {
+        let lhs = values([5, 3, 2, 8, 16], dtype)
+            .narrow(0, 1, 4)
+            .unwrap()
+            .transpose(0, 1)
+            .unwrap();
+        let rhs = values([3, 4, 1, 7, 16], dtype).transpose(3, 4).unwrap();
+        let expected = reference(&lhs, &rhs.broadcast_as([3, 4, 2, 16, 7]).unwrap());
+        check(&lhs.broadcast_matmul(&rhs).unwrap(), &expected);
+    }
+}
+
+#[test]
+fn multi_axis_broadcast_preserves_half_accumulation() {
+    for (dtype, k) in [(DType::F16, 32), (DType::F16, 513), (DType::BF16, 32)] {
+        let lhs = values([3, 1, 2, k], dtype);
+        let rhs = values([1, 4, k, 3], dtype);
+        let expected = reference(
+            &lhs.broadcast_as([3, 4, 2, k]).unwrap(),
+            &rhs.broadcast_as([3, 4, k, 3]).unwrap(),
+        );
+        let rounded = Tensor::from_vec(expected, [3, 4, 2, 3], &Device::Cpu)
+            .unwrap()
+            .to_dtype(dtype)
+            .unwrap()
+            .to_dtype(DType::F64)
+            .unwrap()
+            .to_vec::<f64>()
+            .unwrap();
+        let output = lhs.broadcast_matmul(&rhs).unwrap();
+        assert_eq!(output.dtype(), dtype);
+        check(&output, &rounded);
+    }
+}
