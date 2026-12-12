@@ -3,7 +3,7 @@
 //! real-linear, including conjugation. The holomorphic API checks its
 //! stronger contract locally with two independent scalar cotangents.
 use super::{Linearization, linearize, vjp};
-use crate::{ComplexTensor as C, DType, Error, Result, Tensor};
+use crate::{ComplexTensor as C, DType, Error, Result, Tensor, WithDType};
 
 pub struct ComplexLinearization(Linearization);
 
@@ -69,6 +69,33 @@ pub fn complex_grad<F: Fn(&C) -> Result<Tensor>>(f: F) -> impl Fn(&C) -> Result<
     move |x| Ok(both(x)?.1)
 }
 
+// The two rows of the real Jacobian must satisfy v = i u. Compare
+// separately for each complex input so a large derivative elsewhere
+// cannot mask an antiholomorphic term. Normalize before subtracting:
+// opposing finite maxima must not overflow, and subnormals must count.
+fn satisfies_cr<T: WithDType + Into<f64>>(u: &C, v: &C, tolerance: f64) -> Result<bool> {
+    u.packed().with_cpu_storage_inner(|us, ul| {
+        let a = T::cpu_storage_ref_as_slice(us)?;
+        v.packed().with_cpu_storage_inner(|vs, vl| {
+            let b = T::cpu_storage_ref_as_slice(vs)?;
+            // ComplexTensor::from_packed guarantees unit stride within a pair.
+            Ok(ul
+                .block_offsets(u.rank())
+                .zip(vl.block_offsets(v.rank()))
+                .all(|(i, j)| {
+                    let [x, y, p, q]: [f64; 4] = [a[i], a[i + 1], b[j], b[j + 1]].map(Into::into);
+                    if ![x, y, p, q].iter().all(|c| c.is_finite()) {
+                        return false;
+                    }
+                    let scale = x.abs().max(y.abs()).max(p.abs()).max(q.abs());
+                    scale == 0.
+                        || ((p / scale + y / scale).abs() <= tolerance
+                            && (q / scale - x / scale).abs() <= tolerance)
+                }))
+        })
+    })
+}
+
 /// Return the complex derivative of a complex scalar function. The numerical
 /// Cauchy–Riemann test is local and cannot certify a neighborhood.
 pub fn holomorphic_grad<F: Fn(&C) -> Result<C>>(f: F) -> impl Fn(&C) -> Result<C> {
@@ -90,13 +117,12 @@ pub fn holomorphic_grad<F: Fn(&C) -> Result<C>>(f: F) -> impl Fn(&C) -> Result<C
         } else {
             2e-12
         };
-        let expected = C::from_parts(&u.imag()?.neg()?, &u.real()?)?;
-        if !v.packed().detach().all_close(
-            &expected.packed().detach(),
-            tolerance,
-            tolerance,
-            false,
-        )? {
+        let valid = if u.packed().dtype() == DType::F32 {
+            satisfies_cr::<f32>(&u, &v, tolerance)?
+        } else {
+            satisfies_cr::<f64>(&u, &v, tolerance)?
+        };
+        if !valid {
             return Err(Error::InvalidArgument {
                 op: "holomorphic_grad",
                 reason: "local derivative violates Cauchy-Riemann equations",
