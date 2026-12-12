@@ -1,6 +1,8 @@
 # Tensor 自动微分入口清单
 
-[分类数据](../../crates/rivet-core/tests/fixtures/autograd_inventory.txt) 是[设计第 4 节](design.md)的接入计划。当前的[一阶求导与边界保护](recording.md)覆盖 P0a、P0b、[P1 和 P2 的一阶算子](support.md)及[数学与组合运算](math.md)。表中标为原语的操作也要等反向规则、运行时保护和测试交付后才能声明支持。前向 `Tensor.supports` 保留原有语义。
+> 历史资料。本文记录旧实现，目标设计见[自动微分目录](README.md)，新进度见[路线图](../todo.md)。
+
+[分类数据](../../crates/rivet-core/tests/fixtures/autograd_inventory.txt) 是[设计第 4 节](legacy-design.md)的接入计划。当前的[一阶求导与边界保护](recording.md)覆盖 P0a、P0b、[P1 和 P2 的一阶算子](support.md)及[数学与组合运算](math.md)。表中标为原语的操作也要等反向规则、运行时保护和测试交付后才能声明支持。前向 `Tensor.supports` 保留原有语义。
 
 ## 读法
 
@@ -43,4 +45,4 @@ python -m pytest -q tests/test_autograd_inventory.py
 
 - [Rust 测试](../../crates/rivet-core/tests/autograd_inventory.rs) 用 syn 遍历 core 的 src，读取显式 impl 中的公开方法、关联函数及 trait 方法，包括引用接收者和 cfg 分支。识别当前生成方法的 unary、pair、reduce_dims 宏，未知的 impl 内宏会使测试失败。新增文件级代码生成、类型别名实现或外部扩展 trait 时需扩展提取器。检查不运行编译器宏展开。
 - [Python 测试](../../tests/test_autograd_inventory.py) 核对已构建扩展的 Tensor 属性、静态方法、运算槽、类型声明与 linalg 导出。更改绑定后需重建扩展，确保测试读取新代码。Python 构造器统一按 `__new__` 登记。
-- 新增入口时先写入具体分类，未决定导数语义时用 `unsupported`。删除或重命名入口要同步清理旧记录。现有名称增加重载、改变实现或引入新快捷路径时需要人工复核上表。名称一致性测试无法验证实际反传数值，行为验收见[接口契约](contract.md)。
+- 新增入口时先写入具体分类，未决定导数语义时用 `unsupported`。删除或重命名入口要同步清理旧记录。现有名称增加重载、改变实现或引入新快捷路径时需要人工复核上表。名称一致性测试无法验证实际反传数值，行为验收见[接口契约](legacy-contract.md)。

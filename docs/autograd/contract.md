@@ -1,37 +1,39 @@
-# 自动微分共享契约样例
+# Rust 与 Python 的自动微分契约
 
-对应 [设计第 3、5 节](design.md) 的契约检查。Rust 和 Python 共用
-[autograd_contract.json](../../crates/rivet-core/tests/fixtures/autograd_contract.json)。
-两端已用同一份数据验证 [Rivet 一阶反传与函数变换](recording.md)。
-多输入位置选择由 [argnums 契约](multi.md) 覆盖。安装 PyTorch 和 JAX 后可额外执行参考对照。
+[目录](README.md) · [数学定义](design.md) · [资源管理](execution.md)
 
-| 数据组 | 调用及验收 |
+以下是拟议接口。Rust 返回的可失败结果用 `Result` 表示，Python 通过 PyO3 调用同一实现。表中省略命名空间、泛型和可选参数。
+
+| 目的 | Rust 示意 | Python 示意 |
+| --- | --- | --- |
+| 标量目标 | `value_and_grad(f, &x)?` | `value_and_grad(f)(x)` |
+| 单次方向导数 | `jvp(f, &x, &v)?` | `jvp(f, x, v)` |
+| 固定点复用 | `let (y, l) = linearize(f, &x)?;` | `y, l = linearize(f, x)` |
+| 转置已有映射 | `linear_transpose(&l)?.apply(&w)?` | `linear_transpose(l).apply(w)` |
+| 反向函数 | `let (y, pb) = vjp(f, &x)?;` | `y, pb = vjp(f, x)` |
+| 一次性执行 | `pb.apply_once(w)?` | `pb.apply_once(w)` |
+| 训练 | `loss.backward()?;`、`x.grad()`、`x.zero_grad()?` | `loss.backward()`、`x.grad`、`x.zero_grad()` |
+
+## 调用边界
+
+- `grad` 要求可微标量输出，`value_and_grad` 返回值在前。只有形状为 `()` 的实标量可省略反向种子。显式方向和种子逐叶匹配树、shape、dtype 和设备，禁止隐式广播。`has_aux` 只给主结果播种。
+- 函数式参数按位置独立。即使 `f(a,b)=sum(a*b)` 的两个实参是同一个张量，两个位置也分别返回 `b` 和 `a`。命令式 `sum(x*x)` 对同一叶子累计 `2*x`。未使用的浮点位置返回同形零，静态元数据不参与求导。
+- `apply` 可重复使用且不会再次调用原始函数，显式 remat 区域可重算。Python 的 `apply_once` 在进入消费调用时取走 Rust 句柄，即使执行失败也保持已消费状态。所有 Python 别名再次访问都报错。
+- 首期约定 `backward` 成功提交后消费本次输出的反传记录，同一输出再次调用报已消费。失败时保留记录，允许更正种子后重试。共享前缀的其他输出和独立 pullback 继续有效。需要重复应用时可持有可复用 pullback 或重新前向。累加跨前向保留，`zero_grad` 清空槽。高阶求导走可组合的函数变换。是否保留记录与梯度是否继续可微分别定义。
+- 两端错误保留类别、原语、变换栈、叶子路径与预期和实际规格。缺失规则、过期句柄、残差版本冲突及未验证程序分别诊断。禁止把未知导数返回为零。
+
+## 首个双端共享用例
+
+沿用[广播平方和](design.md)，使用 CPU F64。Rust 和 Python 读取相同数据，分别跑 eager、一般 SSA 解释和线性程序解释。以下结果由公式直接计算。
+
+| 项目 | 数值 |
 | --- | --- |
-| `energy` | 对 `x` 计算平方和，输出形状严格为 `()`。同一结果连续调用两次 `backward`，检查旧快照、累积值及 `zero_grad` 后的空槽。 |
-| `energy.functional` | 预置调用者的梯度，反复调用 `grad` 与 `value_and_grad`。每次执行一次前向，调用者梯度不变。浮点常量和显式 detach 的结果均返回同形零梯度。 |
-| `square_vjp` | 对逐元素平方构造一次 VJP。用两组不同的种子调用同一个反向函数，每次独立返回 `2*x*seed`，前向总计执行一次。 |
-| `shared_subexpression` | 令 `z=x*x` 并归约 `z+z`，预期梯度为 `4*x`。按节点去重时保留每条输入边的贡献。 |
-| `arguments` | 比较同一句柄传给点积的两个位置和同一参数在点积中使用两次。最后一例对 `f(a,b)=sum(a*a)` 按 `(1,0)` 取梯度，未用的 b 先返回零。 |
-| `seeds` | output 与 seed 表示形状。null 表示省略，空数组表示标量。默认 CPU float32。种子与输出逐项匹配，不广播。`other` 是设备不匹配的元数据样例。 |
-| `errors` | 显式反传无图、无效叶子、缺失规则、高阶求导和锁中毒等场景的类别。发生错误后保留所有叶子的旧梯度。 |
+| 输入 | `x=[[1,2],[3,4]]`，`b=[1,-1]` |
+| 中间值与结果 | `z=[[2,1],[4,3]]`，`y=30` |
+| 方向 | `dx=[[1,0],[0,1]]`，`db=[1,0]` |
+| JVP | `dz=[[2,0],[1,1]]`，`dy=22` |
+| VJP，种子 2 | `cx=[[8,4],[16,12]]`，`cb=[24,16]` |
+| 内积 | `2*22 = (8+12)+24 = 44` |
+| backward，默认种子 | 两次独立前向各反传一次，第一次梯度是上述 VJP 的一半，第二次累加后等于该 VJP |
 
-Rivet 的目标行为允许直接重复反传。PyTorch 对照首次调用显式使用
-`retain_graph=True` 并复制第一次的梯度快照。PyTorch 的 `grad_and_value`
-返回顺序为梯度、值，Rivet 的 `value_and_grad` 约定为值、梯度。
-
-```bash
-cargo test -j 12 -p rivet-core --features autograd --test autograd_contract --test autograd_backward --test autograd_transforms --test autograd_rules --test autograd_multi --test autograd_training
-.venv/bin/python -m pytest -q tests/test_autograd*.py
-```
-
-## 数值与资源回归
-
-[方向导数检查](../../tests/test_autograd_gradcheck.py)使用相同的 F64 输入、方向和上游种子，分别用 1e-5 与 1e-6 的步长比较中心差分和 VJP 内积，并对梯度函数本身再检查一次。非光滑点按约定单独断言。对照框架安装后，测试还验证 PyTorch backward、torch.func.grad、JAX x64 grad 和 vjp。
-
-[Rust 回归测试](../../crates/rivet-core/tests/autograd_completion.rs)覆盖空收缩、重复边、整数指数边界、失败种子与 256 步训练后的旧存储释放。三种记录配置的计时、分配和内存结果见[自动微分基线](baseline.md)。
-
-```bash
-cargo test -j 12 -p rivet-core --features autograd --test autograd_completion
-.venv/bin/python -m pytest -q -rs tests/test_autograd_gradcheck.py
-.venv/bin/python bench/check_autograd.py --runs 3
-```
+预置非零梯度槽再调用所有函数式入口，旧值应保持不变。用同一个 pullback 依次传入 2、0、−1，检查线性缩放和前向计数。再传形状为 `[1]` 的错误种子，检查无部分提交。改变偏置重新求值，验证旧句柄仍对应旧点，新句柄使用新残差。

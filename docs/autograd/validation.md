@@ -1,8 +1,10 @@
 # 自动微分验收与性能对照
 
+> 历史资料。本文记录旧实现，目标设计见[自动微分目录](README.md)，新进度见[路线图](../todo.md)。
+
 ## 环境和范围
 
-2026-12-12，Linux x86_64，Intel Core Ultra 7 270K Plus，Rust 1.100.1，CPython 3.13.15。对照版本为 `f34f7fb`。功能入口见[自动微分指南](design.md)。默认 Python 扩展已启用 CPU 自动微分，Rust 构建需启用 `rivet-core/autograd`。
+2026-12-12，Linux x86_64，Intel Core Ultra 7 270K Plus，Rust 1.100.1，CPython 3.13.15。对照版本为 `f34f7fb`。功能入口见[自动微分指南](legacy-design.md)。默认 Python 扩展已启用 CPU 自动微分，Rust 构建需启用 `rivet-core/autograd`。
 
 [执行矩阵](../../tests/test_autograd_orders.py)从真实 BackendOp 注册表读取名称，核对两阶查询返回的集合。229 个名称的执行覆盖分为 179 个 Python 通用入口、14 个[空间与频域入口](../../tests/test_autograd_spatial_orders.py)及 36 个 [Rust 入口](../../crates/rivet-core/tests/autograd_orders.rs)。同一个名称还可能对应多个 Rust 方法。注册表没有穷举每个形状或选项。前向支持、数据操作数的反向支持、掩码或索引是否可导是三个独立问题。
 
@@ -31,7 +33,7 @@ PyTorch 和 JAX 用于可执行数值对照，Candle 和 Burn 用于源码与设
 
 ## Release 复测
 
-在同机相同输入上交替检查。时间为每次调用的中位数。单线程函数变换固定 CPU 6，Rayon 单线程，64×128 F32，七轮。共享图使用 4×4 F32，深度 10,000，九轮，以开始支持多根查询的 `53fe020` 为基线。程序及更详细的内存定义见[微基准](baseline.md)、[图存储](graph-storage.md)和[执行计划](execution.md)。
+在同机相同输入上交替检查。时间为每次调用的中位数。单线程函数变换固定 CPU 6，Rayon 单线程，64×128 F32，七轮。共享图使用 4×4 F32，深度 10,000，九轮，以开始支持多根查询的 `53fe020` 为基线。程序及更详细的内存定义见[微基准](baseline.md)、[图存储](graph-storage.md)和[执行计划](legacy-execution.md)。
 
 | 操作 | 对照 µs | 最终 µs |
 | --- | ---: | ---: |

@@ -1,56 +1,50 @@
-# 数组程序、形状推断和批量求导
+# SSA、线性指令与验证器
 
-`make_ir` 在符号输入上执行一次回调，保存输入规格、指令和输出位置。以后调用程序无需重新执行原回调。`eval_shape` 只返回结果规格。Python 可用 TensorSpec、Tensor 或嵌套树作为输入示例，普通静态字段按类型和值校验。Rust 回调接收 Expr 切片，输出按顺序排列。当前支持 CPU F32/F64 静态形状，构图至少需要一个动态输入。
+[目录](README.md) · [贯穿样例](design.md) · [执行策略](execution.md)
 
-```python
-from rivet import Tensor
-from rivet.autograd import TensorSpec, eval_shape, make_ir
+## 程序和环境分离
 
-def loss(x, weights):
-    return (x * weights).square().sum()
+一般 `Program` 在 arena 中存放输入、常量、操作、结果和返回值。每个 SSA 值只定义一次，操作引用先前定义的值。每个结果有独立规格，操作携带属性、源位置、效果及注册身份。首期使用单基本块，控制流扩展为有显式参数和返回值的区域，检查支配关系及分支、循环携带值的签名。
 
-lane = TensorSpec((3,), dtype="float64")
-assert eval_shape(loss, lane, lane).shape == ()
-p = make_ir(loss, lane, lane)
-batch = p.grad().vmap(2, in_axes=(0, None)).optimized()
-x = Tensor([[1., 2., 3.], [2., 1., 0.]], dtype="float64")
-w = Tensor([1., 2., 3.], dtype="float64")
-dx, dw = batch(x, w)
-assert dw.numpy().tolist() == [[2., 16., 54.], [8., 4., 0.]]
-```
+线性化一般程序得到 `P(x) -> (y,r)` 与 `L(r,v) -> dy`。前者可有非线性操作，后者只有受限指令。残差签名记录槽位、规格和用途，实际值由每次调用的环境拥有。程序检查和缓存都能在不持有训练数据的情况下工作。
 
 ```rust
-use rivet_core::{DType, Device, Result, Tensor, autograd::{TensorSpec, make_ir}};
-fn main() -> Result<()> {
-    let s = TensorSpec::new([3], DType::F64, Device::Cpu)?;
-    let p = make_ir(|xs| Ok(vec![xs[0].mul(&xs[1])?.square()?.sum_all()?]), &[s.clone(), s])?;
-    let batch = p.grad()?.vmap(2, &[Some(0), None], &[Some(0)])?.optimized()?;
-    let x = Tensor::ones([2, 3], DType::F64, &Device::Cpu)?;
-    let w = Tensor::ones(3, DType::F64, &Device::Cpu)?;
-    let result = batch.run(&[x, w])?;
-    assert_eq!(result[1].to_vec::<f64>()?, [2.; 6]);
-    Ok(())
+enum LinearOp {
+    Zero(TangentSpec),
+    Add(TangentId, TangentId),
+    Scale(ResidualId, TangentId),
+    MatMulLeft(ResidualId, TangentId),
+    MatMulRight(TangentId, ResidualId),
+    ReduceSum(TangentId, Axes),
+    Broadcast(TangentId, Shape),
+    Reshape(TangentId, Shape),
 }
+
+fn verify(p: LinearProgram) -> Result<VerifiedLinearProgram, Error>;
+fn transpose(p: &VerifiedLinearProgram) -> Result<VerifiedLinearProgram, Error>;
 ```
 
-## 原语与程序检查
+枚举只展示首批指令。验证态的字段和构造器私有，程序通过验证后不可变。普通 `Program` 和未验证的草稿在 Rust 中无法传给 `transpose`。Python 接口也检查句柄类型和状态。对外的 `linear_transpose` 接受已验证的映射，若允许传函数，先用受限输入追踪并验证线性性。对非线性函数必须显式指定求值点做线性化，不能暗中在零点取导。
 
-`Primitive.infer` 验证抽象输入，`Primitive.execute` 调用已有的可微张量运算，`Expr.bind` 追加原语。Rust 使用同名枚举和方法。Python 的 `instructions` 按顺序返回 (原语, 操作数编号, 结果规格)。编号从输入开始，随后每条指令占用一个位置，`outputs` 给出最终结果位置。同一结果可以多次返回。
+## 验证顺序
 
-| 原语 | 参数和行为 |
+1. 检查所属程序、编号范围、定义唯一性、先定义后使用、参数及返回签名。检查残差绑定数量、shape、dtype 和设备。
+2. 残差来源只能是主值计算或独立于本层方向的捕获。构造器禁止方向写入残差槽。拒绝 `v*v`、`v+r`、依赖方向的分支和可观察写入。选择掩码可以取自残差。
+3. 逐指令推断切空间，检查广播相容、归约轴合法、重排元素数一致、矩阵收缩维相等。拒绝无转置定义的扩展指令。错误携带变换栈、操作位置和冲突规格。
+4. 转置、改写、反序列化和外部导入创建新的草稿，重新验证后才能执行或发布。降级到一般 SSA 后保留输入输出签名，重新检查一般 SSA 的不变量。
+
+## 转置算法
+
+给返回位置注入余切种子，重复返回同一值时先求和。逆序遍历指令，取出结果余切，对每个操作数位置发出贡献，用新的 SSA 加法合并。无贡献的值使用符号零。最终按原方向输入顺序返回余切，残差仍是只读参数。以下记结果余切为 `c`。
+
+| 线性运算 | 输入方向收到的贡献 |
 | --- | --- |
-| constant、scalar | 无历史的张量捕获或有显式 dtype 的标量 |
-| add、sub、mul、div、pow、matmul | 相同 dtype，按尾轴广播，矩阵乘法另处理向量升维和批前缀 |
-| neg、sin、cos、exp、log、tanh、sqrt、sigmoid、powf | 逐元素，powf 的指数属于静态参数 |
-| sum、mean、reshape、permute、broadcast | 轴和形状为静态参数，均值不能沿零长度轴归约 |
-| stop_gradient | 数值不变，切断导数路径 |
+| `a+b` | 两个位置各收 `c` |
+| `r*v`，同形逐元素 | `r*c` |
+| `R @ v` 或 `v @ R`，实矩阵 | `Rᵀ @ c` 或 `c @ Rᵀ`，残差转置用只读视图或转置属性表达 |
+| sum | 恢复删去的轴，再广播至输入形状 |
+| broadcast | 沿新增轴及扩展的单例轴求和，再恢复原形状 |
+| reshape | 按原逻辑顺序恢复输入形状 |
+| gather，索引固定 | scatter-add，重复索引累加 |
 
-用 `x.weighted_squared_error(target, weight)` 将平方差、广播权重和标量归约分解成现有原语。表达式可捕获无历史 Tensor，需对其求导的参数必须显式传入。表达式跨调用使用、按动态数值进入 Python 分支、导出为 NumPy 或在纯追踪中使用有状态 Rivet 随机采样会报错。Python 的其他副作用仅发生于追踪期间，调用者应使用纯函数。
-
-## 程序变换
-
-- `p.jvp()` 的参数是原参数后追加对应方向。Python 返回 (原结果, 切向树)，Rust 按相同顺序拼接两组叶子。
-- `p.vjp()` 在原参数后追加输出种子，`p.grad()` 对单个标量输出自动传入单位种子。两者均按输入位置返回梯度，Python 的单输入也保留元组。
-- `p.vmap(size, in_axes, out_axes)` 在每个选中输入插入批轴。可以指定共享轴或每个张量叶子的轴，支持负轴。None 表示共享输入或保持未映射输出。映射输出必须保留批轴。可嵌套，批长零无需原型数据。普通回调的 vmap 路径另见[批量指南](vmap.md)。
-- `p.specialize(None, w)` 固定第二个参数，保留第一个动态参数。Rust 的 specialize 按张量叶子指定，Python 按整个位置参数指定。已知子图只求值一次，`residuals` 返回保留的常量位置和值。全部固定后可无参数执行。
-- `p.pruned()` 消除死指令。`p.optimized()` 还折叠常量和合并相同表达式，保留浮点位模式与操作数顺序。当前使用 Rust 张量解释器，尚未验证本机代码编译。程序求导生成普通表达式，超出数值范围的中间量、零底数与可变指数的特殊值可能与即时稳定内核不同。
+可在构造时记录原形状和规范化轴，避免反向猜测。双转置要求数值等价，允许 SSA 编号和加法顺序变化。验收覆盖空维、重复输出、共享中间值和非方形映射，并对照[内积恒等式](design.md)。

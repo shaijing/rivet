@@ -1,8 +1,10 @@
 # 自动微分实施记录
 
+> 历史资料。本文记录旧实现，目标设计见[自动微分目录](README.md)，新进度见[路线图](../todo.md)。
+
 ## M1 · 01 追踪与生命周期
 
-起点为 29a38b4，Rust 1.100.1，Python 3.13，Linux x86_64。新增 autograd_higher 两个 Rust 测试与三个 Python 用例在原实现均复现 HigherOrderUnsupported。跟踪[设计](architecture.md)、[源码审计](trace-audit.md)和[对照](parity.md)。
+起点为 29a38b4，Rust 1.100.1，Python 3.13，Linux x86_64。新增 autograd_higher 两个 Rust 测试与三个 Python 用例在原实现均复现 HigherOrderUnsupported。跟踪[设计](legacy-architecture.md)、[源码审计](trace-audit.md)和[对照](parity.md)。
 
 同机 maturin develop --release -j 12 后，运行 RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_transforms.py --runs 7 --cpu 6。64×128 F32，种子 795，中位耗时如下。
 
@@ -72,6 +74,6 @@ Rust 与 PyO3 自定义节点已接入树规格、变换和参数更新。解决
 
 ### 02.1、04、06 · 可变换的数组程序
 
-结构化变换提交为 `e74d6ff feat(core): align structured transform interfaces`。Rust 与 PyO3 新增 23 个带形状推断的原语、表达式、程序检查及解释执行、程序级 JVP/VJP/grad/vmap、部分求值、残差提取及死代码和公共子表达式消除。见[用法](ir.md)和[基准](parity.md)。已验证 1,000,000×2048 广播的抽象形状、零批次、多层映射、加权平方差的三阶混合收缩及常量特化。尚未统一全部即时入口、状态记录、编译和分片。
+结构化变换提交为 `e74d6ff feat(core): align structured transform interfaces`。Rust 与 PyO3 新增 23 个带形状推断的原语、表达式、程序检查及解释执行、程序级 JVP/VJP/grad/vmap、部分求值、残差提取及死代码和公共子表达式消除。见[用法](legacy-ir.md)和[基准](parity.md)。已验证 1,000,000×2048 广播的抽象形状、零批次、多层映射、加权平方差的三阶混合收缩及常量特化。尚未统一全部即时入口、状态记录、编译和分片。
 
 限定 Rust 目标 361 项通过，Clippy 与关闭 feature 检查通过。Release Python 自动微分 2311 项通过，补充纯追踪随机数保护及残差检查后 Debug 2313 项通过，均零跳过。下游 tests/test_tensor*.py 通过 291 项，safetensors 使用参考环境补测。Release 同机常规变换依次为 45.95/46.17/108.98/187.02/198.31 µs。公开的 Program.vmap 路径已按 1/32/1024 验证，原有普通回调路径仍逐样本执行。

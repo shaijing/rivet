@@ -1,5 +1,7 @@
 # 01.1 追踪与历史审计
 
+> 历史资料。本文记录旧实现，目标设计见[自动微分目录](README.md)，新进度见[路线图](../todo.md)。
+
 以下是 `29a38b4` 的静态审计。路径相对于 `crates/rivet-core/src/`，绑定路径以仓库根目录为准。这里记录基线代码中的依赖和风险，后续支持情况以执行测试为准。复查基线可用 `git grep -nE 'higher_order|layer\.(id|parent)|Node::project|mode::(active|reverse)|detach\(|Tensor::detach|detach_aux|from_saved|save_value|recording\(' 29a38b4 -- crates/rivet-core/src crates/rivet-python/src`。PyO3 的 `py.detach(|| …)` 只释放解释器锁。
 
 ## 层数、归属与安全检查
