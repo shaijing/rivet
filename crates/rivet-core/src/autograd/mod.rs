@@ -21,7 +21,7 @@ mod loops;
 mod scan;
 pub use loops::{LoopBound, dynamic_fori_loop, while_loop};
 pub use scan::{ScanOptions, ScanValue, fori_loop, scan, scan_with};
-mod aux;
+mod auxiliary;
 mod with_aux;
 pub use with_aux::*;
 pub(crate) mod checkpoint;
@@ -98,7 +98,7 @@ pub(crate) mod graph;
 pub(crate) mod mode;
 mod rules;
 mod transform;
-pub use aux::DetachAux;
+pub use auxiliary::DetachAux;
 pub(crate) use graph::VjpRule;
 pub use mode::{GradModeGuard, enable_grad, is_grad_enabled, no_grad};
 pub(crate) use rules::{

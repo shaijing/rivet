@@ -53,7 +53,7 @@ fn main() -> Result<()> {
 }
 ```
 
-[DetachAux](../../crates/rivet-core/src/autograd/aux.rs) 支持 Tensor、数值标量、布尔值、字符串、单元类型、长度 1 至 4 的元组、Option、Vec、数组和以 String 为键的 BTreeMap。自定义结构实现该 trait 时，需逐字段移除所有嵌套 Tensor 的历史。回调把追踪张量另存到外部变量时，该外部引用仍由调用方管理。
+[DetachAux](../../crates/rivet-core/src/autograd/auxiliary.rs) 支持 Tensor、数值标量、布尔值、字符串、单元类型、长度 1 至 4 的元组、Option、Vec、数组和以 String 为键的 BTreeMap。自定义结构实现该 trait 时，需逐字段移除所有嵌套 Tensor 的历史。回调把追踪张量另存到外部变量时，该外部引用仍由调用方管理。
 
 ## 其他变换
 

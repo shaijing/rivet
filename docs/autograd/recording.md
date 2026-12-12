@@ -118,7 +118,7 @@ fn main() -> Result<()> {
 
 [多输入求导](multi.md)支持按位置选择参数。Rust 使用 `grad_wrt` 或 `value_and_grad_wrt`，Python 使用 `argnums`。即使两个位置传入同一个句柄，也分别返回偏导数。
 
-若回调返回 `(loss, aux)`，可用 Python `has_aux=True` 或 Rust `value_and_grad_with_aux`，获得 `((loss, aux), grads)`。只有主损失参与反向传播。[辅助输出](aux.md)列出了支持的容器类型和多输入用法。
+若回调返回 `(loss, aux)`，可用 Python `has_aux=True` 或 Rust `value_and_grad_with_aux`，获得 `((loss, aux), grads)`。只有主损失参与反向传播。[辅助输出](auxiliary.md)列出了支持的容器类型和多输入用法。
 
 ## 算子与边界
 

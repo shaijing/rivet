@@ -9,7 +9,7 @@ The Python methods on `rivet.Tensor` call the corresponding `rivet_core::Tensor`
 - [Matrix products and linear regression training](../autograd/training.md)
 - [Indexing](../autograd/indexing.md), [activations](../autograd/activation.md) and [feature normalization](../autograd/normalization.md)
 - [Elementary functions, probability and tensor composition](../autograd/math.md)
-- [Auxiliary outputs](../autograd/aux.md) and [operator support matrix](../autograd/support.md)
+- [Auxiliary outputs](../autograd/auxiliary.md) and [operator support matrix](../autograd/support.md)
 - [Construction, arithmetic and indexed updates](basic.md)
 - [Signed axes, extrema and elementary functions](elementwise.md)
 - [Numeric checks, mask selection and label encoding](masks.md)

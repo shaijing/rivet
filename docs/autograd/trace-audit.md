@@ -35,7 +35,7 @@
 
 其他去图边界如下。
 
-- `tensor/tracking.rs` 的 untracked_alias 与 `crates/rivet-python/src/tensor.rs` 的构造快捷路径遵守 no_grad。显式 detach、导出前 check_detached、无规则时拒绝记录需保留。`autograd/aux.rs`、`autograd/parameters.rs` 和 `crates/rivet-python/src/autograd/aux.rs` 按现有辅助输出契约去图。主输出独立投影。
+- `tensor/tracking.rs` 的 untracked_alias 与 `crates/rivet-python/src/tensor.rs` 的构造快捷路径遵守 no_grad。显式 detach、导出前 check_detached、无规则时拒绝记录需保留。`autograd/auxiliary.rs`、`autograd/parameters.rs` 和 `crates/rivet-python/src/autograd/auxiliary.rs` 按现有辅助输出契约去图。主输出独立投影。
 - `autograd/precision.rs` 的独立叶和低精度副本有显式去图，MixedRule 通过投影恢复对侧因子。`autograd/scaler.rs` 的更新和 `autograd/check.rs` 的数值探针关闭记录，不能复用于可微更新。
 - `autograd/custom.rs` 的 primals 按最大层 id 选父层，依据 higher 标志决定投影或去图。clean 去掉持久历史并检查当前身份。输出重新记录自定义规则，方向线性检查另用去图探针。`crates/rivet-python/src/autograd/custom.rs` 在未启用高阶或无追踪输入时去掉残差历史。克隆包含回调的规则时要核实残差是否仍绑定旧层。
 - `autograd/checkpoint.rs` 的前向用去图输入和 no_grad，保存输入、函数、随机记录与精度。反向投影输入，在 local_reverse 内重放 VJP。check_capture 拒绝隐藏的追踪依赖，重放校验输出签名。该限制不能随嵌套上限删除。

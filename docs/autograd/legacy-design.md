@@ -8,7 +8,7 @@
 
 | 目标 | 文档 |
 | --- | --- |
-| 建图和训练 | [基础指南](recording.md)、[多参数](multi.md)、[辅助输出](aux.md)、[线性回归](training.md) |
+| 建图和训练 | [基础指南](recording.md)、[多参数](multi.md)、[辅助输出](auxiliary.md)、[线性回归](training.md) |
 | 函数变换 | [JVP 与线性化](forward.md)、[Jacobian、Hessian 和 HVP](jacobian.md)、[vmap](vmap.md)、[批量 VJP](batched.md) |
 | 参数树 | [Python](parameter-trees.md)、[Rust](rust-trees.md)、[静态容器](vjp-tree.md) |
 | 扩展和调试 | [自定义导数](custom.md)、[梯度检查](check.md)、[hook 与异常](debug.md)、[图导出](inspection.md) |
@@ -188,7 +188,7 @@ dx = grad(lambda t: cost(t, t))(x)
 
 即使传入两个相同的 Tensor，每个被选中的参数位置也要分配独立叶子。未选中的参数和闭包捕获值在本次变换中视为常量。返回值为浮点常量或未使用某个参数时，为该参数生成同形零梯度。显式 `detach` 同样切断路径。未实现导数的运算必须在前向报告错误，避免把缺少梯度规则误报为常量。
 
-Rust 已提供 `value_and_grad_with_aux` 等变换，Python 支持 `has_aux=True`。f 返回 `(loss, aux)`，变换返回 `((loss, aux), grads)`。只有 loss 接收种子。辅助结果中的 Tensor 自动去除历史，可用容器与自定义 Rust 结构的约定见[辅助输出](aux.md)。
+Rust 已提供 `value_and_grad_with_aux` 等变换，Python 支持 `has_aux=True`。f 返回 `(loss, aux)`，变换返回 `((loss, aux), grads)`。只有 loss 接收种子。辅助结果中的 Tensor 自动去除历史，可用容器与自定义 Rust 结构的约定见[辅助输出](auxiliary.md)。
 
 ## 4. 图结构与所有权
 

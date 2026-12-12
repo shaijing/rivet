@@ -1,4 +1,4 @@
-mod aux;
+mod auxiliary;
 mod check;
 mod checkpoint;
 mod complex;
@@ -19,7 +19,7 @@ mod scan;
 mod transforms;
 mod tree;
 mod vmap;
-use aux::Aux;
+use auxiliary::Aux;
 use pyo3::{
     exceptions::{PyRuntimeError, PyTypeError, PyValueError},
     prelude::*,
