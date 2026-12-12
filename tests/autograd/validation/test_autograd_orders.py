@@ -1,6 +1,5 @@
 """Exercise advertised orders with input-only, seed-only and joint histories."""
 
-import re
 from pathlib import Path
 
 import numpy as np
@@ -9,7 +8,7 @@ from test_autograd_gradcheck import SMOOTH
 from test_autograd_spatial_orders import CASES as SPATIAL
 
 from rivet import Tensor
-from rivet.autograd import grad, vjp
+from rivet.autograd import PrimitiveRegistry, grad, vjp
 
 IDX = Tensor([1, 0, 1], dtype="int64")
 MASK = Tensor([1, 0, 1], dtype="uint8")
@@ -168,10 +167,12 @@ OPS = {
 
 
 def test_exhaustive_order_matrix():
-    # BackendOp is the registry parsed by the Python binding.
-    source = Path(__file__).parents[3] / "crates/rivet-core/src/backend.rs"
-    registered = set(re.findall(r'=> "(\w+)"', source.read_text()))
-    inventory = source.parents[1] / "tests/fixtures/autograd_inventory.txt"
+    registry = PrimitiveRegistry()
+    registered = {name for name, _, _ in registry.backend_capabilities("float64")}
+    inventory = (
+        Path(__file__).parents[3]
+        / "crates/rivet-core/tests/fixtures/autograd_inventory.txt"
+    )
     rust = {
         name
         for line in inventory.read_text().splitlines()

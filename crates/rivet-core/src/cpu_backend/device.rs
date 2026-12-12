@@ -56,6 +56,7 @@ impl BackendDevice for CpuDevice {
     fn supports(&self, op: BackendOp, dtype: DType) -> bool {
         use BackendOp::*;
         match op {
+            Eq | Ne | Lt | Le | Gt | Ge | ArgMin | ArgMax => true,
             Abs
             | Affine
             | Cat

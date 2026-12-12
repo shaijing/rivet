@@ -1,8 +1,23 @@
+import ast
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from rivet import Tensor
 from rivet.autograd import AutogradError, PrimitiveRegistry, grad, make_ir
+
+
+def test_backend_op_literal_matches_registry():
+    stub = Path(__file__).parents[3] / "src/rivet/_tensor.pyi"
+    literal = next(
+        node.value
+        for node in ast.parse(stub.read_text()).body
+        if isinstance(node, ast.TypeAlias) and node.name.id == "_BackendOp"
+    )
+    names = [ast.literal_eval(item) for item in literal.slice.elts]
+    rows = PrimitiveRegistry().backend_capabilities("float32")
+    assert sorted(names) == sorted(name for name, _, _ in rows)
 
 
 def test_catalogue_matches_device_queries_and_replaces_old_versions():

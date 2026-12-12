@@ -204,6 +204,17 @@ def forward_only(dtype):
     x = Tensor.from_numpy(values)
     idx = Tensor([0, 1, 2], dtype="int64")
     mask = Tensor([0, 1, 1], dtype="uint8")
+    for name, compare in [
+        ("eq", np.equal),
+        ("ne", np.not_equal),
+        ("lt", np.less),
+        ("le", np.less_equal),
+        ("gt", np.greater),
+        ("ge", np.greater_equal),
+    ]:
+        yield name, getattr(x, name)(x.ones_like()), compare(values, 1)
+    yield "argmin", x.argmin(0), np.argmin(values)
+    yield "argmax", x.argmax(0), np.argmax(values)
     yield "full", Tensor.full((3,), 2, dtype=dtype), [2] * 3
     yield "full_like", x.full_like(2), [2] * 3
     yield "arange", Tensor.arange(3, dtype=dtype), values

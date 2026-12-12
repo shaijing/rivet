@@ -337,6 +337,20 @@ type _BackendOp = Literal[
     "irfft",
     "stft",
     "dequantize",
+    "sparse_solve",
+    "solve",
+    "solve_with_options",
+    "inverse",
+    "det",
+    "slogdet",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "argmin",
+    "argmax",
 ]
 type _GridIndexing = Literal["ij", "xy"]
 type _Side = Literal["left", "right"]
