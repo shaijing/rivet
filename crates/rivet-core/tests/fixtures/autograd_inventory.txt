@@ -1,4 +1,4 @@
-# Autograd routing plan, not runtime support. See docs/autograd-inventory.md.
+# Autograd routing plan, not runtime support. See docs/autograd/inventory.md.
 # surface   route   method names
 # Tensor methods shared by Rust and Python appear once under both.
 

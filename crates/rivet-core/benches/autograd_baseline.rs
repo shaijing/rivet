@@ -1,5 +1,5 @@
 //! CPU inference and recording. Run one process per configuration.
-//! See docs/autograd-baseline.md for the reference workload and environment.
+//! See docs/autograd/baseline.md for the reference workload and environment.
 use criterion::{Criterion, criterion_group, criterion_main};
 use rivet_core::{DType, Device, Tensor, TensorAllocator, bench::TENSOR_METADATA_BYTES};
 use std::time::Duration;

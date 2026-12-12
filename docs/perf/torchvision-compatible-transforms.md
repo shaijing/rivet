@@ -4,7 +4,7 @@
 
 These fast paths optimize memory access and allocation while retaining the
 Pillow/torchvision numerical contract documented in
-[image compatibility](../torchvision-compatibility.md). Public parameters and
+[image compatibility](../vision/torchvision-compatibility.md). Public parameters and
 random stream identities are unchanged.
 
 - Continuous U8/F32 ranges honor `Layout::start_offset`; strided dtype and

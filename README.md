@@ -17,6 +17,9 @@ multi-worker loading, deterministic sampling, and optional Lance-backed dataset 
 The Rust [pipeline IR](docs/pipeline-ir.md) supports executable DAGs with shared
 inputs and image branch joins, while retaining the CPU linear fast path.
 
+See the [documentation index](docs/README.md) for [Tensor operations](docs/tensor/README.md),
+[automatic differentiation](docs/autograd/README.md) and the [autograd roadmap](docs/todo.md).
+
 ## Python package
 
 The Python distribution is named `rivetml`. It provides the
@@ -443,9 +446,9 @@ elastic transforms follow torchvision's Tensor path, including reflection
 padding and float rounding. Execution stays in Rust, without Python callbacks
 or a PyTorch runtime dependency.
 
-See [compatibility and migration notes](docs/torchvision-compatibility.md) for
+See [compatibility and migration notes](docs/vision/torchvision-compatibility.md) for
 source references, tested tolerances, parameter changes and remaining limits.
-The [torchvision coverage inventory](docs/torchvision-coverage.md) lists native
+The [torchvision coverage inventory](docs/vision/torchvision-coverage.md) lists native
 operators, migrated augmentation policies and remaining interface gaps.
 
 ## Workspace crates
@@ -579,21 +582,21 @@ read-only zero-copy view, and the tensor itself implements the NumPy and
 DLPack protocols. `rivet.linalg` returns a Tensor when any input is a Tensor.
 
 Use `x[:, 1::2]` for a shared view and `x.view((-1,))` to flatten only
-when the strides allow it. See [slicing and ownership](docs/tensor-views.md),
-[padding, masks and backend capabilities](docs/tensor-backends.md) and
-[Rust and Python tensor examples](docs/tensor-parity.md).
+when the strides allow it. See [slicing and ownership](docs/tensor/views.md),
+[padding, masks and backend capabilities](docs/tensor/backends.md) and
+[Rust and Python tensor examples](docs/tensor/parity.md).
 
-For data preparation, use [mask selection and one-hot labels](docs/tensor-masks.md)
-with [multi-axis statistics](docs/tensor-reductions.md). Rivet also supports
-[padded sequences and category counts](docs/tensor-data.md), [reproducible
-sampling](docs/tensor-sampling.md), [advanced indexing](docs/tensor-advanced.md),
-[Top-K selection](docs/tensor-ordering.md) and [softmax](docs/tensor-numerics.md).
+For data preparation, use [mask selection and one-hot labels](docs/tensor/masks.md)
+with [multi-axis statistics](docs/tensor/reductions.md). Rivet also supports
+[padded sequences and category counts](docs/tensor/data.md), [reproducible
+sampling](docs/tensor/sampling.md), [advanced indexing](docs/tensor/advanced.md),
+[Top-K selection](docs/tensor/ordering.md) and [softmax](docs/tensor/numerics.md).
 
-Tensor operations also cover [linear algebra](docs/tensor-linear.md),
-[contractions and feature normalization](docs/tensor-contractions.md),
-[pooling, resampling and convolution](docs/tensor-spatial.md),
-[FFT and STFT](docs/tensor-spectral.md) and
-[quantized caches and file interchange](docs/tensor-optional.md).
+Tensor operations also cover [linear algebra](docs/tensor/linear.md),
+[contractions and feature normalization](docs/tensor/contractions.md),
+[pooling, resampling and convolution](docs/tensor/spatial.md),
+[FFT and STFT](docs/tensor/spectral.md) and
+[quantized caches and file interchange](docs/tensor/optional.md).
 
 ```python
 from rivet import Tensor
@@ -949,7 +952,7 @@ batching. Both are also available on `vision.Transform` for composition.
 remain consecutive. `batch["views_per_sample"]` and
 `batch["source_batch_size"]` describe the groups. Subsequent transforms run
 per view; `drop_last` counts source samples. Put `skip`/`take`/`shuffle` before
-the crop. See the [multi-view guide](docs/torchvision-coverage.md#multi-view-pipelines)
+the crop. See the [multi-view guide](docs/vision/torchvision-coverage.md#multi-view-pipelines)
 for crop order, layouts, random streams and grouping examples.
 
 With the `lance` feature, the Lance backend uses the native image schema (`image` plus

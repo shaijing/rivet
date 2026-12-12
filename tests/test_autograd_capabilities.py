@@ -1,4 +1,4 @@
-"""Executable counterparts of the P1 support matrix in docs/autograd-support.md."""
+"""Executable counterparts of the P1 support matrix in docs/autograd/support.md."""
 
 import numpy as np
 import pytest
