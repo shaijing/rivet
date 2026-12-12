@@ -39,4 +39,4 @@ fn main() -> Result<()> {
 
 `try_vjp_structured` 与 `try_vjp_many` 保留回调本身的错误类型。回调失败得到 `TransformError::Callback`，Rivet 参数和输出校验错误得到 `TransformError::Core`。回调与前向返回的容器在反传时都不必继续存活。
 
-[Rust 回归测试](../../crates/rivet-core/tests/autograd_vjp_many.rs)覆盖嵌套结构错配、重复输入与输出、祖先根、非连续种子、广播方向差分、并发复用、失败恢复和释放。
+[Rust 回归测试](../../crates/rivet-core/tests/autograd/runtime/autograd_vjp_many.rs)覆盖嵌套结构错配、重复输入与输出、祖先根、非连续种子、广播方向差分、并发复用、失败恢复和释放。

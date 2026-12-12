@@ -83,7 +83,7 @@ fn main() -> Result<()> {
 
 前向回调只运行一次。Python 绑定记录输出的容器描述，不保留回调和可变容器。修改已返回的容器不会改变种子契约。最外层的结果不带梯度历史，内部反传图和必要的数值快照由 pullback 持有。顶层 pullback 可跨线程复用，各次反传独立累加。嵌套的 pullback 必须在创建它的父变换内调用，历史的投影与释放见[二阶求导](higher.md)。
 
-[Python 回归](../../tests/test_autograd_multi_vjp.py)验证位置别名、祖先输出、异常恢复、并发和回调释放。广播示例使用相同 F64 数据和非连续种子核对 PyTorch `autograd.grad`、JAX `vjp` 及中心差分。单输入的返回约定延续 Rivet 原有接口。JAX 的单输入 pullback 会返回一元组。
+[Python 回归](../../tests/autograd/runtime/test_autograd_multi_vjp.py)验证位置别名、祖先输出、异常恢复、并发和回调释放。广播示例使用相同 F64 数据和非连续种子核对 PyTorch `autograd.grad`、JAX `vjp` 及中心差分。单输入的返回约定延续 Rivet 原有接口。JAX 的单输入 pullback 会返回一元组。
 
 多次应用使用[可复用执行计划](legacy-execution.md)。同一组输出有多个方向时，可用 [`pb.batched`](batched.md) 按块处理前置种子轴。
 

@@ -72,7 +72,7 @@ assert s.grad.numpy().tolist() == [13., 11., 13.]
 
 `slice_scatter0` 等价于将 `slice_scatter` 的维度设为 0。写入张量的轴从右侧对齐，允许在写入轴以外广播。若缺少写入轴，写入长度为 1。因此向形状为 `[3, 4]` 的张量调用 `slice_scatter0`，传入长度为 4 的向量时替换一行，传入标量时填满一行。标量参数的梯度为该行种子之和。起点须非负，替换区间不得越界。
 
-[Python 数值测试](../../tests/test_autograd_scatter.py)用 F64 中心差分验证一阶、二阶和种子方向。PyTorch 和 JAX 对照在重复覆盖时使用按序的单次写入，以固定最终来源。[Rust 测试](../../crates/rivet-core/tests/autograd_scatter.rs)还检查了索引快照释放、非连续布局和有重叠的输入视图。
+[Python 数值测试](../../tests/autograd/operators/test_autograd_scatter.py)用 F64 中心差分验证一阶、二阶和种子方向。PyTorch 和 JAX 对照在重复覆盖时使用按序的单次写入，以固定最终来源。[Rust 测试](../../crates/rivet-core/tests/autograd/operators/autograd_scatter.rs)还检查了索引快照释放、非连续布局和有重叠的输入视图。
 
 ## 二阶伴随
 

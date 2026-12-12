@@ -33,16 +33,20 @@ jobs:
           source .venv/bin/activate
           maturin develop --locked -j 2
           python -m pytest -q --junitxml=matrix-tests.xml \
-            tests/test_autograd_operator_catalog.py tests/test_autograd_public_api.py tests/test_autograd_boundaries.py \
-            tests/test_autograd_orders.py tests/test_autograd_forward.py \
-            tests/test_autograd_spatial_orders.py tests/test_jax_inventory.py \
-            tests/test_autograd_jit_structured.py
+            tests/autograd/validation/test_autograd_operator_catalog.py \
+            tests/autograd/validation/test_autograd_public_api.py \
+            tests/autograd/validation/test_autograd_boundaries.py \
+            tests/autograd/validation/test_autograd_orders.py \
+            tests/autograd/validation/test_autograd_forward.py \
+            tests/autograd/validation/test_autograd_spatial_orders.py \
+            tests/autograd/validation/test_jax_inventory.py \
+            tests/autograd/compiler/test_autograd_jit_structured.py
           python -c 'import xml.etree.ElementTree as ET; assert not ET.parse("matrix-tests.xml").findall(".//skipped")'
-          python bench/check_autograd_matrix.py --check
-          python bench/check_jax_inventory.py --check
-          python bench/check_derivative_error.py --check
+          python bench/validation/check_autograd_matrix.py --check
+          python bench/validation/check_jax_inventory.py --check
+          python bench/validation/check_derivative_error.py --check
       - name: Verify all seven end-to-end workloads
         run: |
           source .venv/bin/activate
           cpu="$(python -c 'import os; print(min(os.sched_getaffinity(0)))')"
-          python bench/check_ad_workloads.py --cpu "$cpu" --runs 1 --calls 1
+          python bench/autograd/check_ad_workloads.py --cpu "$cpu" --runs 1 --calls 1

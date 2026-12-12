@@ -49,7 +49,7 @@ assert dx.numpy().tolist() == [[2., 5., 3.]]
 assert dw.numpy().tolist() == [[[3., 5.]]]
 ```
 
-[卷积与池化内核](../../crates/rivet-core/src/cpu_backend/spatial) 与 [梯度规则](../../crates/rivet-core/src/autograd/rules/spatial.rs) 的验收包含 [Rust 分量差分测试](../../crates/rivet-core/tests/autograd_spatial.rs) 和 [Python 对照测试](../../tests/test_autograd_spatial.py)。
+[卷积与池化内核](../../crates/rivet-core/src/cpu_backend/spatial) 与 [梯度规则](../../crates/rivet-core/src/autograd/rules/spatial.rs) 的验收包含 [Rust 分量差分测试](../../crates/rivet-core/tests/autograd/operators/autograd_spatial.rs) 和 [Python 对照测试](../../tests/autograd/operators/test_autograd_spatial.py)。
 
 ## 二阶规则
 

@@ -193,10 +193,10 @@ RGB uint8 and layout restrictions still apply to individual operators.
 
 ## Numerical tests and reference generation
 
-`tests/test_torch_image_migration.py` compares new functions to installed
+`tests/vision/test_torch_image_migration.py` compares new functions to installed
 Pillow/torchvision, checks probability-0/1 and fixed-range random limits,
 validates bad parameters and checks reproducibility across workers. The older
-`tests/test_torch_image_compat.py` remains unchanged.
+`tests/vision/test_torch_image_compat.py` remains unchanged.
 
 The native policy tests use independently generated CPU/PIL fixtures stored at
 `crates/rivet-vision/tests/fixtures/torchvision_augment.json`. The reference
@@ -209,7 +209,7 @@ where Pillow selects it, rather than relying only on ideal double coordinates.
 
 ```bash
 # Regenerate fixtures only when intentionally updating the reference version.
-.venv/bin/python bench/generate_torchvision_augment_reference.py
+.venv/bin/python bench/vision/generate_torchvision_augment_reference.py
 maturin develop --release -j 12
 cargo test -j 12 -p rivet-vision --lib --no-default-features
 .venv/bin/python -m pytest -q tests

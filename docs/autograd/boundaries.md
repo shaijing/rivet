@@ -24,7 +24,7 @@
 
 ## 饱和区的舍入
 
-原有[算子对照](../../bench/check_autograd_matrix.py)使用 0.6、0.9、1.2、1.5，没有覆盖饱和尾部。旧 eager 通过 1 − sigmoid(x) 或 1 − tanh²(x) 计算斜率，主值舍入到 1 或 −1 时会丢掉仍可表示的导数。[一元反向规则](../../crates/rivet-core/src/autograd/rules/unary.rs)改用 σ(x)σ(−x) 与 4σ(2x)σ(−2x)。标量核复用 exp(−|x|)，嵌套反向中的曲率也使用相同的稳定乘积。
+原有[算子对照](../../bench/validation/check_autograd_matrix.py)使用 0.6、0.9、1.2、1.5，没有覆盖饱和尾部。旧 eager 通过 1 − sigmoid(x) 或 1 − tanh²(x) 计算斜率，主值舍入到 1 或 −1 时会丢掉仍可表示的导数。[一元反向规则](../../crates/rivet-core/src/autograd/rules/unary.rs)改用 σ(x)σ(−x) 与 4σ(2x)σ(−2x)。标量核复用 exp(−|x|)，嵌套反向中的曲率也使用相同的稳定乘积。
 
 | 输入 | Rivet 一阶 | Rivet 二阶 | Rivet 三阶 | JAX 一至三阶 |
 | --- | --- | --- | --- | --- |
@@ -44,11 +44,15 @@
 
 ## 复现
 
-[Rust 定向测试](../../crates/rivet-core/tests/autograd_boundaries.rs)通过 3 项。[Python 边界测试](../../tests/test_autograd_boundaries.py)通过 14 项。连同科学计算、双输入数学与混合精度用例共通过 54 项，无跳过。使用 Release 扩展和可导入 JAX、PyTorch 的 Python 环境运行[独立对照](../../bench/check_autograd_boundaries.py)。
+[Rust 定向测试](../../crates/rivet-core/tests/autograd/validation/autograd_boundaries.rs)通过 3 项。[Python 边界测试](../../tests/autograd/validation/test_autograd_boundaries.py)通过 14 项。连同科学计算、双输入数学与混合精度用例共通过 54 项，无跳过。使用 Release 扩展和可导入 JAX、PyTorch 的 Python 环境运行[独立对照](../../bench/validation/check_autograd_boundaries.py)。
 
 ```bash
 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test -j6 -p rivet-core --features autograd --test autograd_boundaries
 maturin develop --release -j 12
-JAX_PLATFORMS=cpu taskset -c 6 .venv/bin/python -m pytest -q tests/test_autograd_{boundaries,scientific,binary_math,mixed_precision}.py
-JAX_PLATFORMS=cpu taskset -c 6 .venv/bin/python bench/check_autograd_boundaries.py
+JAX_PLATFORMS=cpu taskset -c 6 .venv/bin/python -m pytest -q \
+  tests/autograd/validation/test_autograd_boundaries.py \
+  tests/autograd/applications/test_autograd_scientific.py \
+  tests/autograd/operators/test_autograd_binary_math.py \
+  tests/autograd/precision/test_autograd_mixed_precision.py
+JAX_PLATFORMS=cpu taskset -c 6 .venv/bin/python bench/validation/check_autograd_boundaries.py
 ```

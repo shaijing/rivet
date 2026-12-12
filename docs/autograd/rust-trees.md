@@ -32,4 +32,4 @@ Rust 键值对按顺序匹配。方向或种子在配置位置可以填空，也
 
 ## 注册 Rust 结构体
 
-`register_pytree_node::<T>(flatten, unflatten)` 在进程内按 TypeId 登记一对线程安全函数。flatten 接收 &T，返回有序子树与 Config。unflatten 接收 &Config 和子树切片，返回 T。用 `Tree::from_custom(&p)?` 转为参数树，运算中用 `t.to_custom::<T>()?` 还原，最后可调用 `unregister_pytree_node::<T>()?`。已有树保留原注册身份。新注册产生的新节点不会被旧的结构规格接受。普通 TensorTree 实现也仍可使用。完整例子见 [Pair 测试](../../crates/rivet-core/tests/autograd_registered_trees.rs)。
+`register_pytree_node::<T>(flatten, unflatten)` 在进程内按 TypeId 登记一对线程安全函数。flatten 接收 &T，返回有序子树与 Config。unflatten 接收 &Config 和子树切片，返回 T。用 `Tree::from_custom(&p)?` 转为参数树，运算中用 `t.to_custom::<T>()?` 还原，最后可调用 `unregister_pytree_node::<T>()?`。已有树保留原注册身份。新注册产生的新节点不会被旧的结构规格接受。普通 TensorTree 实现也仍可使用。完整例子见 [Pair 测试](../../crates/rivet-core/tests/autograd/transforms/autograd_registered_trees.rs)。

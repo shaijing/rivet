@@ -9,13 +9,13 @@
 ```bash
 maturin develop --release -j 12
 export RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 JAX_PLATFORMS=cpu
-taskset -c 8 python bench/check_derivative_error.py --check
-python bench/check_ad_workloads.py --cpu 8 --runs 5 --calls 3 > /tmp/workloads_cpu.jsonl
+taskset -c 8 python bench/validation/check_derivative_error.py --check
+python bench/autograd/check_ad_workloads.py --cpu 8 --runs 5 --calls 3 > /tmp/workloads_cpu.jsonl
 ```
 
 ## 10.3 · 数值验证
 
-[数值脚本](../../bench/check_derivative_error.py)以种子 50921 生成矩阵、向量、方向和余切。测试包括矩形映射 `sin(A @ b)` 和三组 2×2 非对称求解，后者按二范数条件数 1、16、256 构造。F32 输入先舍入，解析式和 JAX x64 均使用相同的可表示值。两种精度、八组输入共通过 192 项检查，零失败。复测 `--record` 后[记录](results/derivative_error.json)与此前一致。`--check` 复核固定输入、版本、检查项目和数量，并要求误差在预算内。失败时输出输入、检查名、索引、实际值、参考值和预算。
+[数值脚本](../../bench/validation/check_derivative_error.py)以种子 50921 生成矩阵、向量、方向和余切。测试包括矩形映射 `sin(A @ b)` 和三组 2×2 非对称求解，后者按二范数条件数 1、16、256 构造。F32 输入先舍入，解析式和 JAX x64 均使用相同的可表示值。两种精度、八组输入共通过 192 项检查，零失败。复测 `--record` 后[记录](results/derivative_error.json)与此前一致。`--check` 复核固定输入、版本、检查项目和数量，并要求误差在预算内。失败时输出输入、检查名、索引、实际值、参考值和预算。
 
 检查覆盖函数值、JVP、VJP、伴随内积和一至四阶方向导数。对半平方范数损失，直接 HVP 与完整 Hessian 分块乘方向分别对照解析式，另对照 JAX 的梯度 JVP，并核对两组混合块互为转置。求解的解析参考直接写出 2×2 逆矩阵，高阶方向导数由上一阶左乘 `−k A⁻¹ dA` 递推。
 
@@ -26,7 +26,7 @@ python bench/check_ad_workloads.py --cpu 8 --runs 5 --calls 3 > /tmp/workloads_c
 
 ## 10.5 · 七类端到端用例
 
-[验收脚本](../../bench/check_ad_workloads.py)使用 F64，随机种子为 417。每项核对输出及梯度的形状、类型、有限性和逐元素误差，容差为 `atol=2e-12`、`rtol=2e-10`。12 个变体共 28 次独立进程测量均通过。[原始结果](results/workloads_cpu.jsonl)首行给出配置，后续每行记录一个变体，包括 Rivet 输出与梯度、逐字段最大误差和最差扁平索引。
+[验收脚本](../../bench/autograd/check_ad_workloads.py)使用 F64，随机种子为 417。每项核对输出及梯度的形状、类型、有限性和逐元素误差，容差为 `atol=2e-12`、`rtol=2e-10`。12 个变体共 28 次独立进程测量均通过。[原始结果](results/workloads_cpu.jsonl)首行给出配置，后续每行记录一个变体，包括 Rivet 输出与梯度、逐字段最大误差和最差扁平索引。
 
 | 用例 | 验证内容与结果 |
 | --- | --- |

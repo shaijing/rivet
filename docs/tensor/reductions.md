@@ -95,5 +95,5 @@ assert values.numpy().tolist() == [3, 1, 1, 1]
 assert indices.numpy().tolist() == [0, 1, 1, 1]
 ```
 
-See the [Rust tests](../../crates/rivet-core/tests/tensor_reductions.rs) and
-[NumPy comparisons](../../tests/test_tensor_reductions.py).
+See the [Rust tests](../../crates/rivet-core/tests/tensor/tensor_reductions.rs) and
+[NumPy comparisons](../../tests/tensor/test_tensor_reductions.py).

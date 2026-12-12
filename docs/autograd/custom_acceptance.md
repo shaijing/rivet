@@ -71,7 +71,22 @@ fn checked() -> Result<()> {
 cargo test -j 8 -p rivet-core --features autograd --test autograd_staged_custom --test autograd_custom --test autograd_checked_custom
 source .venv/bin/activate
 maturin develop --release -j 12
-JAX_PLATFORMS=cpu python -m pytest -q tests/test_autograd_{staged_custom,custom,checked_custom,custom_vmap,remat_composition,symbolic,registered_trees,consumption,linear_lifetime,checkpoint,ir,ir_mapping,native,parameter_trees,linear_transpose}.py
+JAX_PLATFORMS=cpu python -m pytest -q \
+  tests/autograd/custom/test_autograd_staged_custom.py \
+  tests/autograd/custom/test_autograd_custom.py \
+  tests/autograd/custom/test_autograd_checked_custom.py \
+  tests/autograd/custom/test_autograd_custom_vmap.py \
+  tests/autograd/compiler/test_autograd_remat_composition.py \
+  tests/autograd/compiler/test_autograd_symbolic.py \
+  tests/autograd/transforms/test_autograd_registered_trees.py \
+  tests/autograd/runtime/test_autograd_consumption.py \
+  tests/autograd/runtime/test_autograd_linear_lifetime.py \
+  tests/autograd/compiler/test_autograd_checkpoint.py \
+  tests/autograd/compiler/test_autograd_ir.py \
+  tests/autograd/compiler/test_autograd_ir_mapping.py \
+  tests/autograd/compiler/test_autograd_native.py \
+  tests/autograd/transforms/test_autograd_parameter_trees.py \
+  tests/autograd/linear/test_autograd_linear_transpose.py
 ```
 
-Python 完整对照需要安装 JAX、jaxlib 和 PyTorch。新回归见 [Rust](../../crates/rivet-core/tests/autograd_staged_custom.rs) 与 [Python](../../tests/test_autograd_staged_custom.py)。覆盖重复位置、符号零、单向限制、错误规则、混合精度多输出、并发、循环所有权、checkpoint 与并行回放。
+Python 完整对照需要安装 JAX、jaxlib 和 PyTorch。新回归见 [Rust](../../crates/rivet-core/tests/autograd/custom/autograd_staged_custom.rs) 与 [Python](../../tests/autograd/custom/test_autograd_staged_custom.py)。覆盖重复位置、符号零、单向限制、错误规则、混合精度多输出、并发、循环所有权、checkpoint 与并行回放。

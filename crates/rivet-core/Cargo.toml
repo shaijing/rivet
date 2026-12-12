@@ -98,3 +98,637 @@ required-features = ["bench-internals"]
 name = "autograd_graph"
 harness = false
 required-features = ["bench-internals"]
+
+# Keep each integration test independently runnable by its original target name.
+
+[[test]]
+name = "autograd_applications"
+path = "tests/autograd/applications/autograd_applications.rs"
+
+[[test]]
+name = "autograd_curvature"
+path = "tests/autograd/applications/autograd_curvature.rs"
+
+[[test]]
+name = "autograd_differentiable_update"
+path = "tests/autograd/applications/autograd_differentiable_update.rs"
+
+[[test]]
+name = "autograd_scientific"
+path = "tests/autograd/applications/autograd_scientific.rs"
+
+[[test]]
+name = "autograd_branches"
+path = "tests/autograd/compiler/autograd_branches.rs"
+
+[[test]]
+name = "autograd_checkpoint"
+path = "tests/autograd/compiler/autograd_checkpoint.rs"
+
+[[test]]
+name = "autograd_dynamic_loops"
+path = "tests/autograd/compiler/autograd_dynamic_loops.rs"
+
+[[test]]
+name = "autograd_expr_transforms"
+path = "tests/autograd/compiler/autograd_expr_transforms.rs"
+
+[[test]]
+name = "autograd_frozen_transforms"
+path = "tests/autograd/compiler/autograd_frozen_transforms.rs"
+
+[[test]]
+name = "autograd_inspection"
+path = "tests/autograd/compiler/autograd_inspection.rs"
+
+[[test]]
+name = "autograd_ir"
+path = "tests/autograd/compiler/autograd_ir.rs"
+
+[[test]]
+name = "autograd_ir_ad"
+path = "tests/autograd/compiler/autograd_ir_ad.rs"
+
+[[test]]
+name = "autograd_ir_batch"
+path = "tests/autograd/compiler/autograd_ir_batch.rs"
+
+[[test]]
+name = "autograd_ir_primitives"
+path = "tests/autograd/compiler/autograd_ir_primitives.rs"
+
+[[test]]
+name = "autograd_ir_random"
+path = "tests/autograd/compiler/autograd_ir_random.rs"
+
+[[test]]
+name = "autograd_jit"
+path = "tests/autograd/compiler/autograd_jit.rs"
+
+[[test]]
+name = "autograd_loop_regions"
+path = "tests/autograd/compiler/autograd_loop_regions.rs"
+
+[[test]]
+name = "autograd_native"
+path = "tests/autograd/compiler/autograd_native.rs"
+
+[[test]]
+name = "autograd_remat_composition"
+path = "tests/autograd/compiler/autograd_remat_composition.rs"
+
+[[test]]
+name = "autograd_scan"
+path = "tests/autograd/compiler/autograd_scan.rs"
+
+[[test]]
+name = "autograd_shape"
+path = "tests/autograd/compiler/autograd_shape.rs"
+
+[[test]]
+name = "autograd_specialization"
+path = "tests/autograd/compiler/autograd_specialization.rs"
+
+[[test]]
+name = "autograd_symbolic"
+path = "tests/autograd/compiler/autograd_symbolic.rs"
+
+[[test]]
+name = "autograd_symbolic_tree"
+path = "tests/autograd/compiler/autograd_symbolic_tree.rs"
+
+[[test]]
+name = "autograd_cuda"
+path = "tests/autograd/cuda/autograd_cuda.rs"
+
+[[test]]
+name = "autograd_checked_custom"
+path = "tests/autograd/custom/autograd_checked_custom.rs"
+
+[[test]]
+name = "autograd_custom"
+path = "tests/autograd/custom/autograd_custom.rs"
+
+[[test]]
+name = "autograd_custom_vmap"
+path = "tests/autograd/custom/autograd_custom_vmap.rs"
+
+[[test]]
+name = "autograd_implicit"
+path = "tests/autograd/custom/autograd_implicit.rs"
+
+[[test]]
+name = "autograd_staged_custom"
+path = "tests/autograd/custom/autograd_staged_custom.rs"
+
+[[test]]
+name = "autograd_linear_batched"
+path = "tests/autograd/linear/autograd_linear_batched.rs"
+
+[[test]]
+name = "autograd_linear_index"
+path = "tests/autograd/linear/autograd_linear_index.rs"
+
+[[test]]
+name = "autograd_linear_ir"
+path = "tests/autograd/linear/autograd_linear_ir.rs"
+
+[[test]]
+name = "autograd_linear_matrix"
+path = "tests/autograd/linear/autograd_linear_matrix.rs"
+
+[[test]]
+name = "autograd_linear_nonlinear"
+path = "tests/autograd/linear/autograd_linear_nonlinear.rs"
+
+[[test]]
+name = "autograd_linear_transpose"
+path = "tests/autograd/linear/autograd_linear_transpose.rs"
+
+[[test]]
+name = "autograd_activation"
+path = "tests/autograd/operators/autograd_activation.rs"
+
+[[test]]
+name = "autograd_affine"
+path = "tests/autograd/operators/autograd_affine.rs"
+
+[[test]]
+name = "autograd_arithmetic"
+path = "tests/autograd/operators/autograd_arithmetic.rs"
+
+[[test]]
+name = "autograd_binary_math"
+path = "tests/autograd/operators/autograd_binary_math.rs"
+
+[[test]]
+name = "autograd_cast"
+path = "tests/autograd/operators/autograd_cast.rs"
+
+[[test]]
+name = "autograd_cholesky"
+path = "tests/autograd/operators/autograd_cholesky.rs"
+
+[[test]]
+name = "autograd_coordinate_grids"
+path = "tests/autograd/operators/autograd_coordinate_grids.rs"
+
+[[test]]
+name = "autograd_decomposition"
+path = "tests/autograd/operators/autograd_decomposition.rs"
+
+[[test]]
+name = "autograd_dense_solve"
+path = "tests/autograd/operators/autograd_dense_solve.rs"
+
+[[test]]
+name = "autograd_extrema"
+path = "tests/autograd/operators/autograd_extrema.rs"
+
+[[test]]
+name = "autograd_grid"
+path = "tests/autograd/operators/autograd_grid.rs"
+
+[[test]]
+name = "autograd_index_jvp"
+path = "tests/autograd/operators/autograd_index_jvp.rs"
+
+[[test]]
+name = "autograd_indexing"
+path = "tests/autograd/operators/autograd_indexing.rs"
+
+[[test]]
+name = "autograd_interpolation"
+path = "tests/autograd/operators/autograd_interpolation.rs"
+
+[[test]]
+name = "autograd_masks"
+path = "tests/autograd/operators/autograd_masks.rs"
+
+[[test]]
+name = "autograd_matrix_jvp"
+path = "tests/autograd/operators/autograd_matrix_jvp.rs"
+
+[[test]]
+name = "autograd_nan"
+path = "tests/autograd/operators/autograd_nan.rs"
+
+[[test]]
+name = "autograd_normalization"
+path = "tests/autograd/operators/autograd_normalization.rs"
+
+[[test]]
+name = "autograd_operators"
+path = "tests/autograd/operators/autograd_operators.rs"
+
+[[test]]
+name = "autograd_ordering"
+path = "tests/autograd/operators/autograd_ordering.rs"
+
+[[test]]
+name = "autograd_padding"
+path = "tests/autograd/operators/autograd_padding.rs"
+
+[[test]]
+name = "autograd_power_division"
+path = "tests/autograd/operators/autograd_power_division.rs"
+
+[[test]]
+name = "autograd_rank_updates"
+path = "tests/autograd/operators/autograd_rank_updates.rs"
+
+[[test]]
+name = "autograd_scatter"
+path = "tests/autograd/operators/autograd_scatter.rs"
+
+[[test]]
+name = "autograd_sparse_solve"
+path = "tests/autograd/operators/autograd_sparse_solve.rs"
+
+[[test]]
+name = "autograd_spatial"
+path = "tests/autograd/operators/autograd_spatial.rs"
+
+[[test]]
+name = "autograd_spatial_higher"
+path = "tests/autograd/operators/autograd_spatial_higher.rs"
+
+[[test]]
+name = "autograd_spatial_jvp"
+path = "tests/autograd/operators/autograd_spatial_jvp.rs"
+
+[[test]]
+name = "autograd_special"
+path = "tests/autograd/operators/autograd_special.rs"
+
+[[test]]
+name = "autograd_spectral"
+path = "tests/autograd/operators/autograd_spectral.rs"
+
+[[test]]
+name = "autograd_statistics"
+path = "tests/autograd/operators/autograd_statistics.rs"
+
+[[test]]
+name = "autograd_statistics_higher"
+path = "tests/autograd/operators/autograd_statistics_higher.rs"
+
+[[test]]
+name = "autograd_vector"
+path = "tests/autograd/operators/autograd_vector.rs"
+
+[[test]]
+name = "autograd_vector_higher"
+path = "tests/autograd/operators/autograd_vector_higher.rs"
+
+[[test]]
+name = "autograd_complex"
+path = "tests/autograd/precision/autograd_complex.rs"
+
+[[test]]
+name = "autograd_mixed_precision"
+path = "tests/autograd/precision/autograd_mixed_precision.rs"
+
+[[test]]
+name = "autograd_precision"
+path = "tests/autograd/precision/autograd_precision.rs"
+
+[[test]]
+name = "autograd_precision_inputs"
+path = "tests/autograd/precision/autograd_precision_inputs.rs"
+
+[[test]]
+name = "autograd_scaler"
+path = "tests/autograd/precision/autograd_scaler.rs"
+
+[[test]]
+name = "autograd_backward"
+path = "tests/autograd/runtime/autograd_backward.rs"
+
+[[test]]
+name = "autograd_commit_atomic"
+path = "tests/autograd/runtime/autograd_commit_atomic.rs"
+
+[[test]]
+name = "autograd_consumption"
+path = "tests/autograd/runtime/autograd_consumption.rs"
+
+[[test]]
+name = "autograd_debug"
+path = "tests/autograd/runtime/autograd_debug.rs"
+
+[[test]]
+name = "autograd_donation"
+path = "tests/autograd/runtime/autograd_donation.rs"
+
+[[test]]
+name = "autograd_errors"
+path = "tests/autograd/runtime/autograd_errors.rs"
+
+[[test]]
+name = "autograd_gradients"
+path = "tests/autograd/runtime/autograd_gradients.rs"
+
+[[test]]
+name = "autograd_guards"
+path = "tests/autograd/runtime/autograd_guards.rs"
+
+[[test]]
+name = "autograd_linear_lifetime"
+path = "tests/autograd/runtime/autograd_linear_lifetime.rs"
+
+[[test]]
+name = "autograd_mode"
+path = "tests/autograd/runtime/autograd_mode.rs"
+
+[[test]]
+name = "autograd_multi"
+path = "tests/autograd/runtime/autograd_multi.rs"
+
+[[test]]
+name = "autograd_parallel"
+path = "tests/autograd/runtime/autograd_parallel.rs"
+
+[[test]]
+name = "autograd_query_graph"
+path = "tests/autograd/runtime/autograd_query_graph.rs"
+
+[[test]]
+name = "autograd_sgd"
+path = "tests/autograd/runtime/autograd_sgd.rs"
+
+[[test]]
+name = "autograd_trace_scope"
+path = "tests/autograd/runtime/autograd_trace_scope.rs"
+
+[[test]]
+name = "autograd_training"
+path = "tests/autograd/runtime/autograd_training.rs"
+
+[[test]]
+name = "autograd_vjp_many"
+path = "tests/autograd/runtime/autograd_vjp_many.rs"
+
+[[test]]
+name = "autograd_advanced"
+path = "tests/autograd/transforms/autograd_advanced.rs"
+
+[[test]]
+name = "autograd_argument_contract"
+path = "tests/autograd/transforms/autograd_argument_contract.rs"
+
+[[test]]
+name = "autograd_aux"
+path = "tests/autograd/transforms/autograd_aux.rs"
+
+[[test]]
+name = "autograd_batch_axes"
+path = "tests/autograd/transforms/autograd_batch_axes.rs"
+
+[[test]]
+name = "autograd_batch_conv2d"
+path = "tests/autograd/transforms/autograd_batch_conv2d.rs"
+
+[[test]]
+name = "autograd_batched"
+path = "tests/autograd/transforms/autograd_batched.rs"
+
+[[test]]
+name = "autograd_compositions"
+path = "tests/autograd/transforms/autograd_compositions.rs"
+
+[[test]]
+name = "autograd_derivative_blocks"
+path = "tests/autograd/transforms/autograd_derivative_blocks.rs"
+
+[[test]]
+name = "autograd_direct_nested"
+path = "tests/autograd/transforms/autograd_direct_nested.rs"
+
+[[test]]
+name = "autograd_empty_tree"
+path = "tests/autograd/transforms/autograd_empty_tree.rs"
+
+[[test]]
+name = "autograd_hessian_outputs"
+path = "tests/autograd/transforms/autograd_hessian_outputs.rs"
+
+[[test]]
+name = "autograd_higher"
+path = "tests/autograd/transforms/autograd_higher.rs"
+
+[[test]]
+name = "autograd_jacobian"
+path = "tests/autograd/transforms/autograd_jacobian.rs"
+
+[[test]]
+name = "autograd_jet"
+path = "tests/autograd/transforms/autograd_jet.rs"
+
+[[test]]
+name = "autograd_mixed"
+path = "tests/autograd/transforms/autograd_mixed.rs"
+
+[[test]]
+name = "autograd_registered_trees"
+path = "tests/autograd/transforms/autograd_registered_trees.rs"
+
+[[test]]
+name = "autograd_seed_paths"
+path = "tests/autograd/transforms/autograd_seed_paths.rs"
+
+[[test]]
+name = "autograd_structured"
+path = "tests/autograd/transforms/autograd_structured.rs"
+
+[[test]]
+name = "autograd_transform_aux"
+path = "tests/autograd/transforms/autograd_transform_aux.rs"
+
+[[test]]
+name = "autograd_transforms"
+path = "tests/autograd/transforms/autograd_transforms.rs"
+
+[[test]]
+name = "autograd_vmap"
+path = "tests/autograd/transforms/autograd_vmap.rs"
+
+[[test]]
+name = "autograd_adjoint"
+path = "tests/autograd/validation/autograd_adjoint.rs"
+
+[[test]]
+name = "autograd_boundaries"
+path = "tests/autograd/validation/autograd_boundaries.rs"
+
+[[test]]
+name = "autograd_check"
+path = "tests/autograd/validation/autograd_check.rs"
+
+[[test]]
+name = "autograd_completion"
+path = "tests/autograd/validation/autograd_completion.rs"
+
+[[test]]
+name = "autograd_contract"
+path = "tests/autograd/validation/autograd_contract.rs"
+
+[[test]]
+name = "autograd_direct"
+path = "tests/autograd/validation/autograd_direct.rs"
+
+[[test]]
+name = "autograd_forward"
+path = "tests/autograd/validation/autograd_forward.rs"
+
+[[test]]
+name = "autograd_inventory"
+path = "tests/autograd/validation/autograd_inventory.rs"
+
+[[test]]
+name = "autograd_operator_catalog"
+path = "tests/autograd/validation/autograd_operator_catalog.rs"
+
+[[test]]
+name = "autograd_orders"
+path = "tests/autograd/validation/autograd_orders.rs"
+
+[[test]]
+name = "autograd_primitive_registry"
+path = "tests/autograd/validation/autograd_primitive_registry.rs"
+
+[[test]]
+name = "autograd_public_api"
+path = "tests/autograd/validation/autograd_public_api.rs"
+
+[[test]]
+name = "autograd_rules"
+path = "tests/autograd/validation/autograd_rules.rs"
+
+[[test]]
+name = "cuda_runtime"
+path = "tests/cuda/cuda_runtime.rs"
+
+[[test]]
+name = "backend_conformance"
+path = "tests/tensor/backend_conformance.rs"
+
+[[test]]
+name = "batch_matmul_tests"
+path = "tests/tensor/batch_matmul_tests.rs"
+
+[[test]]
+name = "batch_vector_solve_tests"
+path = "tests/tensor/batch_vector_solve_tests.rs"
+
+[[test]]
+name = "cpu_layouts"
+path = "tests/tensor/cpu_layouts.rs"
+
+[[test]]
+name = "exclusive_linalg_tests"
+path = "tests/tensor/exclusive_linalg_tests.rs"
+
+[[test]]
+name = "layout_boundaries"
+path = "tests/tensor/layout_boundaries.rs"
+
+[[test]]
+name = "linalg_extension_tests"
+path = "tests/tensor/linalg_extension_tests.rs"
+
+[[test]]
+name = "linalg_tests"
+path = "tests/tensor/linalg_tests.rs"
+
+[[test]]
+name = "padding"
+path = "tests/tensor/padding.rs"
+
+[[test]]
+name = "random_key"
+path = "tests/tensor/random_key.rs"
+
+[[test]]
+name = "reshape"
+path = "tests/tensor/reshape.rs"
+
+[[test]]
+name = "slicing"
+path = "tests/tensor/slicing.rs"
+
+[[test]]
+name = "tensor_advanced"
+path = "tests/tensor/tensor_advanced.rs"
+
+[[test]]
+name = "tensor_basic"
+path = "tests/tensor/tensor_basic.rs"
+
+[[test]]
+name = "tensor_bfloat_rounding"
+path = "tests/tensor/tensor_bfloat_rounding.rs"
+
+[[test]]
+name = "tensor_complex"
+path = "tests/tensor/tensor_complex.rs"
+
+[[test]]
+name = "tensor_contractions"
+path = "tests/tensor/tensor_contractions.rs"
+
+[[test]]
+name = "tensor_data"
+path = "tests/tensor/tensor_data.rs"
+
+[[test]]
+name = "tensor_elementwise"
+path = "tests/tensor/tensor_elementwise.rs"
+
+[[test]]
+name = "tensor_io"
+path = "tests/tensor/tensor_io.rs"
+
+[[test]]
+name = "tensor_linear"
+path = "tests/tensor/tensor_linear.rs"
+
+[[test]]
+name = "tensor_masks"
+path = "tests/tensor/tensor_masks.rs"
+
+[[test]]
+name = "tensor_numerics"
+path = "tests/tensor/tensor_numerics.rs"
+
+[[test]]
+name = "tensor_ordering"
+path = "tests/tensor/tensor_ordering.rs"
+
+[[test]]
+name = "tensor_parity"
+path = "tests/tensor/tensor_parity.rs"
+
+[[test]]
+name = "tensor_quantization"
+path = "tests/tensor/tensor_quantization.rs"
+
+[[test]]
+name = "tensor_reductions"
+path = "tests/tensor/tensor_reductions.rs"
+
+[[test]]
+name = "tensor_spatial"
+path = "tests/tensor/tensor_spatial.rs"
+
+[[test]]
+name = "tensor_spectral"
+path = "tests/tensor/tensor_spectral.rs"
+
+[[test]]
+name = "tensor_tests"
+path = "tests/tensor/tensor_tests.rs"
+
+[[test]]
+name = "view_ownership"
+path = "tests/tensor/view_ownership.rs"

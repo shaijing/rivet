@@ -272,11 +272,11 @@ compiled execution plan for subsequent `execute()` calls.
 After building the Python extension, run the self-contained test script:
 
 ```sh
-.venv/bin/python tests/test_ir_reordering.py --show-plans
+.venv/bin/python tests/data/test_ir_reordering.py --show-plans
 # Optional worker/epoch configurations:
-.venv/bin/python tests/test_ir_reordering.py --workers 0 4 --epochs 0 1 7
+.venv/bin/python tests/data/test_ir_reordering.py --workers 0 4 --epochs 0 1 7
 # The same tests are also discoverable by pytest:
-.venv/bin/pytest -q tests/test_ir_reordering.py
+.venv/bin/pytest -q tests/data/test_ir_reordering.py
 ```
 
 The script generates 24 distinct RGB PNG samples in temporary Arrow IPC files,

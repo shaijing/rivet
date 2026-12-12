@@ -95,7 +95,7 @@ done
 参考提交 `c262e26`。在上面的机器上执行以下脚本，三个配置分别启动新进程，默认各运行三轮。按机器调整 CPU 编号，省略 `--cpu` 可使用系统调度。脚本使用 Cargo 的 bench 优化配置。在 Linux 读取内存，若启用但不追踪的分配次数与关闭 feature 不同，脚本会以非零状态退出。
 
 ```bash
-.venv/bin/python bench/check_autograd.py --cpu 2
+.venv/bin/python bench/autograd/check_autograd.py --cpu 2
 ```
 
 下表每格表示三次 Criterion 时间估计的中位数（ns）和单次预热调用的 Rust 分配次数。追踪组的两个输入均为叶子。此处仅计前向和结果销毁，反传另测。
@@ -119,7 +119,7 @@ done
 | 启用但不追踪 | 5,608 | 5,864 | 无反传 | 5,864 |
 | 追踪 | 5,324 | 20,292 | 22,788 | 21,696 |
 
-追踪进程前向 RSS 增量约合每个乘法节点 307 B，包含边、布局、常量快照和分配器开销。释放后 RSS 仍高于初始值。RSS 衡量进程驻留页，不能直接说明哪些张量仍存活。单独的[多轮训练测试](../../crates/rivet-core/tests/autograd_completion.rs)连续运行 256 步，每步先故意提供错误种子，再正常反传并更新参数。旧参数和损失的弱引用须失效，共享常量须恢复独占存储。
+追踪进程前向 RSS 增量约合每个乘法节点 307 B，包含边、布局、常量快照和分配器开销。释放后 RSS 仍高于初始值。RSS 衡量进程驻留页，不能直接说明哪些张量仍存活。单独的[多轮训练测试](../../crates/rivet-core/tests/autograd/validation/autograd_completion.rs)连续运行 256 步，每步先故意提供错误种子，再正常反传并更新参数。旧参数和损失的弱引用须失效，共享常量须恢复独占存储。
 
 同机 Release CIFAR-10 配置仍为 4 workers、batch 128、3 epochs。三轮交替运行，原版本 1,311,158 / 1,333,066 / 1,323,818 img/s，改动后 1,321,275 / 1,310,607 / 1,323,132 img/s。均值从 1,322,681 到 1,318,338 img/s（−0.33%）。
 
@@ -128,7 +128,7 @@ done
 对照提交为 `f34f7fb`，Core Ultra 7 270K Plus，Rust 1.100.1，CPython 3.13，Release 构建。以下测量使用相同种子生成 64×128 的连续 F32 数据，进程绑定同一个逻辑核，Rayon 单线程。数值是每轮 122 次调用的中位耗时，单位 µs。构图和单次 VJP 包含创建与释放，重复 VJP 复用已记录的前向。脚本也会打印结果校验和。
 
 ```bash
-RAYON_NUM_THREADS=1 python bench/autograd_transforms.py --cpu 6 --runs 7
+RAYON_NUM_THREADS=1 python bench/autograd/autograd_transforms.py --cpu 6 --runs 7
 ```
 
 | 测量项 | 基线 | 改进后 |

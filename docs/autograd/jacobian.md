@@ -77,11 +77,11 @@ fn main() -> Result<()> {
 
 `chunk_size` 必须为正，默认 16。每块只构造当前输入或输出的矩形单位基片段，其他位置使用零步长视图。块大小控制基向量的临时存储，完整 Jacobian 或 Hessian 仍需常驻结果空间。Hessian 的 `max_bytes` 只限制稠密结果的数据字节，默认 1 GiB，不计追踪图、张量元数据和临时基向量。对于各有 nᵢ 个元素、每个元素占 bᵢ 字节的各输入，输出共有 m 个元素时预算为 `m × (Σ nᵢ) × (Σ nᵢ bᵢ)`。重复输出各计一次。一次前向确定形状后，在分配基向量前检查预算。所有目标为空时直接构造空块。Rust 的单输出 `hessian_many` 还会在调用前预检一个输出元素所需的空间，零字节预算的空输出请使用 `hessian_outputs`。
 
-[Rust 回归](../../crates/rivet-core/tests/autograd_jacobian.rs)覆盖方向检查、空轴、轴序、回调及预算边界。[Python 数值回归](../../tests/test_autograd_jacobian_reference.py)核对 PyTorch、JAX F64、双步长中心差分、Hessian 对称性与嵌套组合。
+[Rust 回归](../../crates/rivet-core/tests/autograd/transforms/autograd_jacobian.rs)覆盖方向检查、空轴、轴序、回调及预算边界。[Python 数值回归](../../tests/autograd/validation/test_autograd_jacobian_reference.py)核对 PyTorch、JAX F64、双步长中心差分、Hessian 对称性与嵌套组合。
 
 ## 输入与输出规模对计时的影响
 
-[基准脚本](../../bench/autograd_jacobian.py)测量映射 `f(x) = (A @ x).square()` 的 Jacobian，以及标量目标 `sum(f(x))` 的 Hessian 和 HVP。脚本先验证解析结果，每次计时调用都包含重新执行前向。同一 Release 二进制，CPU 4，Rayon 和 OpenBLAS 各 1 线程，块大小 16，每轮 50 次，表中为 7 轮中位数，单位为微秒。
+[基准脚本](../../bench/autograd/autograd_jacobian.py)测量映射 `f(x) = (A @ x).square()` 的 Jacobian，以及标量目标 `sum(f(x))` 的 Hessian 和 HVP。脚本先验证解析结果，每次计时调用都包含重新执行前向。同一 Release 二进制，CPU 4，Rayon 和 OpenBLAS 各 1 线程，块大小 16，每轮 50 次，表中为 7 轮中位数，单位为微秒。
 
 | dtype | 输入 → 输出 | jacrev | jacfwd | hessian | hvp |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -96,7 +96,7 @@ fn main() -> Result<()> {
 
 ## 输入和输出规模的影响
 
-[基准脚本](../../bench/autograd_jacobian.py)测量映射 `f(x) = (A @ x).square()` 的 Jacobian，以及标量目标 `sum(f(x))` 的 Hessian 和 HVP。先验证解析结果，每次计时调用均包括一次前向。使用同一 Release 扩展，CPU 4，Rayon 与 OpenBLAS 各 1 线程，块大小 16，每轮 50 次。表中是 7 轮中位数，单位为微秒。
+[基准脚本](../../bench/autograd/autograd_jacobian.py)测量映射 `f(x) = (A @ x).square()` 的 Jacobian，以及标量目标 `sum(f(x))` 的 Hessian 和 HVP。先验证解析结果，每次计时调用均包括一次前向。使用同一 Release 扩展，CPU 4，Rayon 与 OpenBLAS 各 1 线程，块大小 16，每轮 50 次。表中是 7 轮中位数，单位为微秒。
 
 | dtype | 输入 → 输出 | jacrev | jacfwd | hessian | hvp |
 | --- | ---: | ---: | ---: | ---: | ---: |

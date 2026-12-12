@@ -48,4 +48,4 @@ fn main() -> Result<()> {
 }
 ```
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_statistics.rs)覆盖零点混合偏导、极端尺度、重复与并发反传和快照释放。[Python 测试](../../tests/test_autograd_statistics.py)另以 PyTorch、JAX F64 和双步长中心差分验证梯度和方向导数。
+[Rust 测试](../../crates/rivet-core/tests/autograd/operators/autograd_statistics.rs)覆盖零点混合偏导、极端尺度、重复与并发反传和快照释放。[Python 测试](../../tests/autograd/operators/test_autograd_statistics.py)另以 PyTorch、JAX F64 和双步长中心差分验证梯度和方向导数。

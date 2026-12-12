@@ -64,4 +64,4 @@ fn main() -> Result<()> {
 }
 ```
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_padding.rs)覆盖多周期回绕、角点累加、空轴、复用和释放。[Python 测试](../../tests/test_autograd_padding.py)检查非连续布局、广播、左右填充和重复样本，用 F64 中心差分、PyTorch 反向求导和 JAX x64 的 `jvp(grad(...))` 核对一阶梯度与 Hessian 向量积。
+[Rust 测试](../../crates/rivet-core/tests/autograd/operators/autograd_padding.rs)覆盖多周期回绕、角点累加、空轴、复用和释放。[Python 测试](../../tests/autograd/operators/test_autograd_padding.py)检查非连续布局、广播、左右填充和重复样本，用 F64 中心差分、PyTorch 反向求导和 JAX x64 的 `jvp(grad(...))` 核对一阶梯度与 Hessian 向量积。

@@ -54,4 +54,4 @@ fn main() -> Result<()> {
 }
 ```
 
-基本切片只记录布局。高级选择和坐标更新在追踪时每个选中元素保存一个逻辑偏移，不保留输入或索引存储。覆盖模式从最后一次写入逆向标记生效位置，记录时临时使用每个目标元素一位的位图。对这些线性映射的反向再求导时，读与累加散射互为转置，清零操作的转置仍是清零。测试见 [Rust](../../crates/rivet-core/tests/autograd_advanced.rs) 与 [Python](../../tests/test_autograd_advanced.py)。
+基本切片只记录布局。高级选择和坐标更新在追踪时每个选中元素保存一个逻辑偏移，不保留输入或索引存储。覆盖模式从最后一次写入逆向标记生效位置，记录时临时使用每个目标元素一位的位图。对这些线性映射的反向再求导时，读与累加散射互为转置，清零操作的转置仍是清零。测试见 [Rust](../../crates/rivet-core/tests/autograd/transforms/autograd_advanced.rs) 与 [Python](../../tests/autograd/transforms/test_autograd_advanced.py)。

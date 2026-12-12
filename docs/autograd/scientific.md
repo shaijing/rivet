@@ -68,7 +68,7 @@ Rust 调用 `implicit_ridge(&a, &b, &penalty, max_steps, SolveOptions { rtol, at
 
 ## 精度和成本
 
-[运行脚本](../../bench/autograd_scientific.py)和[九组原始记录](results/scientific_cpu.jsonl)对应 `bdaac48` 引入的求解器及本次公开导出。Intel Core Ultra 7 270K Plus，Python 3.13.15，Release，单核 F64。每次重新建立 VJP 并施加一个种子，预热后取七次中位数。快照是独立追踪正向图中各节点 `snapshot_bytes` 之和，未计入时间网格、图元数据、临时重算或进程峰值内存。
+[运行脚本](../../bench/autograd/autograd_scientific.py)和[九组原始记录](results/scientific_cpu.jsonl)对应 `bdaac48` 引入的求解器及本次公开导出。Intel Core Ultra 7 270K Plus，Python 3.13.15，Release，单核 F64。每次重新建立 VJP 并施加一个种子，预热后取七次中位数。快照是独立追踪正向图中各节点 `snapshot_bytes` 之和，未计入时间网格、图元数据、临时重算或进程峰值内存。
 
 两例均设 atol = 0.01 × rtol。指数增长取上面的初值与参数。表中成对数字依次为展开和离散伴随。两者的误差在表中精度下一致。
 
@@ -90,11 +90,11 @@ Rust 调用 `implicit_ridge(&a, &b, &penalty, max_steps, SolveOptions { rtol, at
 
 ## 复现
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_scientific.rs)通过 3 项，[Python 测试](../../tests/test_autograd_scientific.py)通过 8 项，覆盖双端共享算例、重复反向、逆时间、多参数、二阶、两种差分步长、单精度及拒绝路径。
+[Rust 测试](../../crates/rivet-core/tests/autograd/applications/autograd_scientific.rs)通过 3 项，[Python 测试](../../tests/autograd/applications/test_autograd_scientific.py)通过 8 项，覆盖双端共享算例、重复反向、逆时间、多参数、二阶、两种差分步长、单精度及拒绝路径。
 
 ```bash
 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test -j6 -p rivet-core --features autograd --test autograd_scientific
 maturin develop --release -j 12
-.venv/bin/python -m pytest -q tests/test_autograd_scientific.py
-taskset -c 6 env OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_scientific.py
+.venv/bin/python -m pytest -q tests/autograd/applications/test_autograd_scientific.py
+taskset -c 6 env OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd/autograd_scientific.py
 ```

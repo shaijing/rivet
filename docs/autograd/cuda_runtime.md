@@ -73,5 +73,5 @@ upload_complex 接受 ComplexTensor。CudaComplexTensor 使用末维为 2 的 F3
 ```bash
 cargo test -j 8 -p rivet-core --features cuda --test cuda_runtime
 cargo test -j 8 -p rivet-core --features cuda,autograd --test cuda_runtime
-.venv/bin/python -m pytest -q tests/test_cuda_runtime.py
+.venv/bin/python -m pytest -q tests/cuda/test_cuda_runtime.py
 ```

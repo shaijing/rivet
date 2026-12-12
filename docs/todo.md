@@ -150,12 +150,12 @@ M3 的[复现记录](autograd/acceptance.md#m3)包含混合阶数、块轴和可
 cargo check -j 12 -p rivet-core --lib
 cargo test -j 12 -p rivet-core --features autograd --test autograd_higher --test autograd_forward --test autograd_jacobian --test autograd_vmap
 maturin develop -j 12
-.venv/bin/python -m pytest tests/test_autograd_*.py
+.venv/bin/python -m pytest tests/autograd/
 maturin develop --release -j 12
-.venv/bin/python bench/check_autograd.py --runs 3
+.venv/bin/python bench/autograd/check_autograd.py --runs 3
 ```
 
-性能专项复用 [linearize](../bench/autograd_linearize.py)、[Jacobian](../bench/autograd_jacobian.py)、[vmap](../bench/autograd_vmap.py) 和 [checkpoint](../bench/autograd_checkpoint.py)。涉及 Tensor 构造或视觉变换时按仓库要求跑 Release decoded CIFAR 对照，涉及 worker 调度、批处理或转换位置时加跑 worker sweep。
+性能专项复用 [linearize](../bench/autograd/autograd_linearize.py)、[Jacobian](../bench/autograd/autograd_jacobian.py)、[vmap](../bench/autograd/autograd_vmap.py) 和 [checkpoint](../bench/autograd/autograd_checkpoint.py)。涉及 Tensor 构造或视觉变换时按仓库要求跑 Release decoded CIFAR 对照，涉及 worker 调度、批处理或转换位置时加跑 worker sweep。
 
 ## 11 · 独立扩展
 

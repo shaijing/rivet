@@ -54,4 +54,4 @@ fn main() -> Result<()> {
 }
 ```
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_interpolation.rs)检查实内积恒等式、伴随再取伴随、空维和输入存储释放。[Python 测试](../../tests/test_autograd_interpolation.py)使用非连续种子、F64 中心差分、PyTorch 和 JAX x64 对照。JAX 对照中使用 nearest 对应 Rivet 的 nearest-exact，用 `conv_general_dilated_patches` 及其线性转置核对窗口提取和折叠。
+[Rust 测试](../../crates/rivet-core/tests/autograd/operators/autograd_interpolation.rs)检查实内积恒等式、伴随再取伴随、空维和输入存储释放。[Python 测试](../../tests/autograd/operators/test_autograd_interpolation.py)使用非连续种子、F64 中心差分、PyTorch 和 JAX x64 对照。JAX 对照中使用 nearest 对应 Rivet 的 nearest-exact，用 `conv_general_dilated_patches` 及其线性转置核对窗口提取和折叠。

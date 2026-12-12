@@ -145,10 +145,10 @@ A failed operation returns its own typed error, such as
    combination needs a transport or an explicit unsupported-operation error.
    Same-device `to_device` retains the handle. Cross-device `to_device` and
    every `copy_to` use the transfer path. Keep CPU dispatch statically typed.
-4. Register the device in the [conformance suite](../../crates/rivet-core/tests/backend_conformance.rs).
+4. Register the device in the [conformance suite](../../crates/rivet-core/tests/tensor/backend_conformance.rs).
    It checks views, copy ownership, casts, indexing, reductions, products,
    capabilities, special floating-point values and empty reductions.
-   [Python tests](../../tests/test_tensor_backend.py) compare the bindings with
+   [Python tests](../../tests/tensor/test_tensor_backend.py) compare the bindings with
    NumPy, including offset, broadcast and overlapping inputs.
 
 ## Batch copies and execution

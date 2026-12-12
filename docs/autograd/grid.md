@@ -26,4 +26,4 @@ assert dx.numpy().tolist() == [[[0.25, 0.25], [0.25, 0.25]]]
 assert dg.numpy().tolist() == [[[3., 4.]]]
 ```
 
-[Python 回归](../../tests/test_autograd_grid.py)用两种布局、两种坐标映射和三种边界规则检查双步长中心差分，对照 PyTorch 一阶和 JAX 组合公式的一二阶结果。[Rust 测试](../../crates/rivet-core/tests/autograd_grid.rs)覆盖重复坐标、交叉项、空批次和最近邻。
+[Python 回归](../../tests/autograd/operators/test_autograd_grid.py)用两种布局、两种坐标映射和三种边界规则检查双步长中心差分，对照 PyTorch 一阶和 JAX 组合公式的一二阶结果。[Rust 测试](../../crates/rivet-core/tests/autograd/operators/autograd_grid.rs)覆盖重复坐标、交叉项、空批次和最近邻。

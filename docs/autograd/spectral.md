@@ -85,6 +85,6 @@ fn main() -> Result<()> {
 }
 ```
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_spectral.rs)验证各变换的实内积恒等式、退化长度、空帧、相同底层值与快照释放。[Python 测试](../../tests/test_autograd_spectral.py)使用 NumPy 中心差分验证窗口和信号，并在安装 PyTorch 后核对频域变换的种子反传。对奇数长度的单边谱往返，`irfft` 需要显式指定原始长度。
+[Rust 测试](../../crates/rivet-core/tests/autograd/operators/autograd_spectral.rs)验证各变换的实内积恒等式、退化长度、空帧、相同底层值与快照释放。[Python 测试](../../tests/autograd/operators/test_autograd_spectral.py)使用 NumPy 中心差分验证窗口和信号，并在安装 PyTorch 后核对频域变换的种子反传。对奇数长度的单边谱往返，`irfft` 需要显式指定原始长度。
 
 二阶测试检查了每个 FFT 入口的伴随再取伴随、非连续种子、退化长度、单双边 STFT、共享窗口与快照释放。F64 Hessian 向量积对照步长 1e-5 和 1e-6 的中心差分，绝对和相对容差均为 1e-7。安装 PyTorch 后可用两次反向求导对照 FFT 与 STFT。安装 JAX 后另用 x64 的 `jvp(grad(...))` 验证 FFT 家族与 STFT 信号、窗口的联合 Hessian 向量积，框架对照的绝对和相对容差均为 1e-10。

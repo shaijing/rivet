@@ -6,7 +6,7 @@
 
 2026-12-12，Linux x86_64，Intel Core Ultra 7 270K Plus，Rust 1.100.1，CPython 3.13.15。对照版本为 `f34f7fb`。功能入口见[自动微分指南](legacy-design.md)。默认 Python 扩展已启用 CPU 自动微分，Rust 构建需启用 `rivet-core/autograd`。
 
-[执行矩阵](../../tests/test_autograd_orders.py)从真实 BackendOp 注册表读取名称，核对两阶查询返回的集合。229 个名称的执行覆盖分为 179 个 Python 通用入口、14 个[空间与频域入口](../../tests/test_autograd_spatial_orders.py)及 36 个 [Rust 入口](../../crates/rivet-core/tests/autograd_orders.rs)。同一个名称还可能对应多个 Rust 方法。注册表没有穷举每个形状或选项。前向支持、数据操作数的反向支持、掩码或索引是否可导是三个独立问题。
+[执行矩阵](../../tests/autograd/validation/test_autograd_orders.py)从真实 BackendOp 注册表读取名称，核对两阶查询返回的集合。229 个名称的执行覆盖分为 179 个 Python 通用入口、14 个[空间与频域入口](../../tests/autograd/validation/test_autograd_spatial_orders.py)及 36 个 [Rust 入口](../../crates/rivet-core/tests/autograd/validation/autograd_orders.rs)。同一个名称还可能对应多个 Rust 方法。注册表没有穷举每个形状或选项。前向支持、数据操作数的反向支持、掩码或索引是否可导是三个独立问题。
 
 ## 数值缺陷
 
@@ -18,7 +18,7 @@
 | F32 除法分母，x=1e−20，y=1e20，种子 1e30 | −0 | 约 −1e−30 |
 | F32 位模式 0x3f808001 转 BF16 再提升 | 0x3f800000 | 0x3f810000 |
 
-[混合偏导](../../tests/test_autograd_mixed.py)覆盖八种局部函数、闭包、别名、反序参数与非连续种子。对[幂和除法](../../tests/test_autograd_power_division.py)及[极值](../../tests/test_autograd_extremes.py)使用解析结果与高精度参考，单独检查符号，并在非零微小值上使用零绝对容差。[前向模式](../../tests/test_autograd_forward.py)还核对 JVP 与 VJP 的内积恒等式和四种二阶组合。
+[混合偏导](../../tests/autograd/transforms/test_autograd_mixed.py)覆盖八种局部函数、闭包、别名、反序参数与非连续种子。对[幂和除法](../../tests/autograd/operators/test_autograd_power_division.py)及[极值](../../tests/autograd/operators/test_autograd_extremes.py)使用解析结果与高精度参考，单独检查符号，并在非零微小值上使用零绝对容差。[前向模式](../../tests/autograd/validation/test_autograd_forward.py)还核对 JVP 与 VJP 的内积恒等式和四种二阶组合。
 
 ## 本地源码与数值对照
 

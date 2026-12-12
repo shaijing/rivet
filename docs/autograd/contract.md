@@ -60,12 +60,12 @@ Python 的 argnums 以声明位置选择显式传入的参数，包括关键词�
 
 ## 公开接口检查
 
-[Python 测试](../../tests/test_autograd_public_api.py)在安装扩展后读取 `autograd.pyi`，对照 `rivet.autograd.__all__`、别名、公开类的方法和属性。对每条函数重载，按必选参数、全部位置参数和关键词参数三种方式检查运行时签名。PyO3 对部分 Rust 默认表达式仅显示省略号，这些默认值由实际调用覆盖。动态表达式的 `item()` 和 `numpy()` 总是抛出 TypeError，类型声明为 `Never`。
+[Python 测试](../../tests/autograd/validation/test_autograd_public_api.py)在安装扩展后读取 `autograd.pyi`，对照 `rivet.autograd.__all__`、别名、公开类的方法和属性。对每条函数重载，按必选参数、全部位置参数和关键词参数三种方式检查运行时签名。PyO3 对部分 Rust 默认表达式仅显示省略号，这些默认值由实际调用覆盖。动态表达式的 `item()` 和 `numpy()` 总是抛出 TypeError，类型声明为 `Never`。
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_public_api.rs)与 Python 读取[同一份 CPU F64 用例](../../crates/rivet-core/tests/fixtures/autograd_extensions.json)。在 `x=2`、方向 `d=3` 处，平方函数的梯度为 4，二阶导数为 2，沿方向的二阶 Taylor 系数为 9，二阶方向导数为 18。单样本的 Gauss–Newton 与经验 Fisher 乘积均为 48。稀疏 Jacobian 和 Hessian 复用上述梯度与二阶导数。以 2 为初值，常数斜率 2 在单位时间上积分得到 4。单变量岭回归解为 `x*d/(x*x+x)=1`。
+[Rust 测试](../../crates/rivet-core/tests/autograd/validation/autograd_public_api.rs)与 Python 读取[同一份 CPU F64 用例](../../crates/rivet-core/tests/fixtures/autograd_extensions.json)。在 `x=2`、方向 `d=3` 处，平方函数的梯度为 4，二阶导数为 2，沿方向的二阶 Taylor 系数为 9，二阶方向导数为 18。单样本的 Gauss–Newton 与经验 Fisher 乘积均为 48。稀疏 Jacobian 和 Hessian 复用上述梯度与二阶导数。以 2 为初值，常数斜率 2 在单位时间上积分得到 4。单变量岭回归解为 `x*d/(x*x+x)=1`。
 
 ```bash
 cargo test -j 12 -p rivet-core --features autograd --test autograd_public_api
 maturin develop -j 12
-.venv/bin/python -m pytest -q tests/test_autograd_public_api.py
+.venv/bin/python -m pytest -q tests/autograd/validation/test_autograd_public_api.py
 ```

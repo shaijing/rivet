@@ -79,4 +79,4 @@ scores = x.astype("float32")
 - `log_sum_exp` reduces floating-point tensors over each distinct axis once. An empty axis list returns the original view. Reducing a zero-length axis raises an error.
 - `argsort_last_dim` and its Rust alias `arg_sort_last_dim` return the permutation for every row. `argmin` and `argmax` each return a single index per reduction. Sorting keeps equal values in input order and places NaNs last in both directions. A scalar has no sortable dimension.
 
-See [Rust tests](../../crates/rivet-core/tests/tensor_parity.rs) and [Python tests](../../tests/test_tensor_parity.py) for matching values, stride cases and errors.
+See [Rust tests](../../crates/rivet-core/tests/tensor/tensor_parity.rs) and [Python tests](../../tests/tensor/test_tensor_parity.py) for matching values, stride cases and errors.

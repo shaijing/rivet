@@ -40,9 +40,9 @@
 cargo test -j 12 -p rivet-core --test autograd_inventory
 source .venv/bin/activate
 maturin develop -j 12
-python -m pytest -q tests/test_autograd_inventory.py
+python -m pytest -q tests/autograd/validation/test_autograd_inventory.py
 ```
 
-- [Rust 测试](../../crates/rivet-core/tests/autograd_inventory.rs) 用 syn 遍历 core 的 src，读取显式 impl 中的公开方法、关联函数及 trait 方法，包括引用接收者和 cfg 分支。识别当前生成方法的 unary、pair、reduce_dims 宏，未知的 impl 内宏会使测试失败。新增文件级代码生成、类型别名实现或外部扩展 trait 时需扩展提取器。检查不运行编译器宏展开。
-- [Python 测试](../../tests/test_autograd_inventory.py) 核对已构建扩展的 Tensor 属性、静态方法、运算槽、类型声明与 linalg 导出。更改绑定后需重建扩展，确保测试读取新代码。Python 构造器统一按 `__new__` 登记。
+- [Rust 测试](../../crates/rivet-core/tests/autograd/validation/autograd_inventory.rs) 用 syn 遍历 core 的 src，读取显式 impl 中的公开方法、关联函数及 trait 方法，包括引用接收者和 cfg 分支。识别当前生成方法的 unary、pair、reduce_dims 宏，未知的 impl 内宏会使测试失败。新增文件级代码生成、类型别名实现或外部扩展 trait 时需扩展提取器。检查不运行编译器宏展开。
+- [Python 测试](../../tests/autograd/validation/test_autograd_inventory.py) 核对已构建扩展的 Tensor 属性、静态方法、运算槽、类型声明与 linalg 导出。更改绑定后需重建扩展，确保测试读取新代码。Python 构造器统一按 `__new__` 登记。
 - 新增入口时先写入具体分类，未决定导数语义时用 `unsupported`。删除或重命名入口要同步清理旧记录。现有名称增加重载、改变实现或引入新快捷路径时需要人工复核上表。名称一致性测试无法验证实际反传数值，行为验收见[接口契约](legacy-contract.md)。

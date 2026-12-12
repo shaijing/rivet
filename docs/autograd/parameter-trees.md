@@ -79,7 +79,7 @@ h = hessian(lambda a, b: a * b, (0, 1))(a, b)
 assert [[v.item() for v in row] for row in h] == [[0., 1.], [1., 0.]]
 ```
 
-[回归测试](../../tests/test_autograd_parameter_trees.py)覆盖别名、未用字段、非张量配置、辅助输出、错误恢复、回调释放和并发调用。方向导数和曲率同时核对解析值、F64 中心差分、PyTorch 和 JAX。
+[回归测试](../../tests/autograd/transforms/test_autograd_parameter_trees.py)覆盖别名、未用字段、非张量配置、辅助输出、错误恢复、回调释放和并发调用。方向导数和曲率同时核对解析值、F64 中心差分、PyTorch 和 JAX。
 
 ## 注册自定义节点
 
@@ -109,7 +109,7 @@ finally:
     unregister_pytree_node(Weights)
 ```
 
-注册表属于当前 Python 解释器。禁止重复注册或覆盖内置节点。已有结构规格、pullback 和线性化持有创建时的回调，在注销或更换注册后仍按原规则执行。种子的注册类型、元数据和子项结构都必须匹配。注册回调应保持纯函数语义。参见[回归用例](../../tests/test_autograd_registered_trees.py)。
+注册表属于当前 Python 解释器。禁止重复注册或覆盖内置节点。已有结构规格、pullback 和线性化持有创建时的回调，在注销或更换注册后仍按原规则执行。种子的注册类型、元数据和子项结构都必须匹配。注册回调应保持纯函数语义。参见[回归用例](../../tests/autograd/transforms/test_autograd_registered_trees.py)。
 
 ## 空容器
 

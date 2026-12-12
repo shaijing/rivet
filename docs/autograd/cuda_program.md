@@ -39,19 +39,19 @@ replicate 遵循调用时的梯度记录状态。源所在的 rank 可以共享�
 ```bash
 cargo test -j 8 -p rivet-core --features autograd,cuda --lib --test autograd_cuda --test cuda_runtime -- --test-threads=1
 maturin develop --release -j 12
-.venv/bin/python -m pytest -q tests/test_cuda_program.py tests/test_cuda_runtime.py tests/test_cuda_mesh.py
-.venv/bin/python bench/check_cuda_ad.py
+.venv/bin/python -m pytest -q tests/cuda/test_cuda_program.py tests/cuda/test_cuda_runtime.py tests/cuda/test_cuda_mesh.py
+.venv/bin/python bench/validation/check_cuda_ad.py
 ```
 
 ## 多卡验收
 
-[Rust](../../crates/rivet-core/tests/autograd_cuda.rs) 将分片计算的损失、输入梯度和共享权重梯度与完整的单设备 CUDA 程序对照。[Python](../../tests/test_cuda_mesh.py) 还从非根 rank 上传 F32 和 F64 输入，沿末轴分片，对照单设备主值、JVP 和同一反向映射在两个不同种子上的 VJP。两端都检查在各 rank 上禁用梯度记录时的复制行为。
+[Rust](../../crates/rivet-core/tests/autograd/cuda/autograd_cuda.rs) 将分片计算的损失、输入梯度和共享权重梯度与完整的单设备 CUDA 程序对照。[Python](../../tests/cuda/test_cuda_mesh.py) 还从非根 rank 上传 F32 和 F64 输入，沿末轴分片，对照单设备主值、JVP 和同一反向映射在两个不同种子上的 VJP。两端都检查在各 rank 上禁用梯度记录时的复制行为。
 
 常规 mesh 测试在可见卡数不足时使用同卡双流。正式验证跨卡通信时，用下面的开关要求至少两张可见的 CUDA 卡。Rust 和 Python 都会核对两个 rank 的设备序号。单卡环境已验证两端均会在此模式下报错。
 
 ```bash
 RIVET_REQUIRE_MULTI_GPU=1 cargo test -j 6 -p rivet-core --features autograd,cuda --test autograd_cuda shard_reassemble
-RIVET_REQUIRE_MULTI_GPU=1 .venv/bin/python -m pytest -q tests/test_cuda_mesh.py
+RIVET_REQUIRE_MULTI_GPU=1 .venv/bin/python -m pytest -q tests/cuda/test_cuda_mesh.py
 ```
 
 [单卡测量](results/cuda_ad.jsonl)在 RTX 4070 Ti 上执行四组独立进程，每组同步计时 15 次。F32 和 F64 的驻留计算均未上传或下载。F64 重计算使捕获量由 131,080 B 降到 98,304 B，内核调用数由 31 增至 55，稳态中位耗时由 2,529 µs 增至 2,755 µs。两种模式下张量峰值均为 376,864 B。未计入第三方库自行管理的池外空间。

@@ -1,6 +1,6 @@
 # JAX 公开接口与 CPU 导数清单
 
-由 [check_jax_inventory.py](../../bench/check_jax_inventory.py) 重新执行生成。映射及边界逐项登记在 [jax_inventory_scope.py](../../bench/jax_inventory_scope.py)。设备能力声明见[算子表](operator_matrix.md)，这里只给实测签名和已审阅的差距。
+由 [check_jax_inventory.py](../../bench/validation/check_jax_inventory.py) 重新执行生成。映射及边界逐项登记在 [jax_inventory_scope.py](../../bench/validation/jax_inventory_scope.py)。设备能力声明见[算子表](operator_matrix.md)，这里只给实测签名和已审阅的差距。
 
 ## 冻结范围
 
@@ -17,13 +17,13 @@
 
 等价只指列出的输入和变换通过。部分支持表明接口、定义域、精度或变换仍有限制。缺失指没有语义相同的公开入口。未验证表示只核对了接口或实现范围，不能推断数值一致。超出和参考不支持按实际拒绝的调用形式单独记录。命中一个同名方法、底层核或导数注册项都不能单独证明等价。
 
-**S** 使用 [SSA 测量](../../bench/check_autograd_matrix.py) 的 31 组固定签名。每组在 F32/F64 下检查主值、JVP、VJP、vmap、直接映射、双转置、一至三阶方向导数和错误输入规格查询。结果按 dtype、形状和容差核对，具体容差见脚本。只认定参考 Jaxpr 确实包含对应原语对象的样例。分解到多个原语的复合操作不会自动给内部原语记分。
+**S** 使用 [SSA 测量](../../bench/validation/check_autograd_matrix.py) 的 31 组固定签名。每组在 F32/F64 下检查主值、JVP、VJP、vmap、直接映射、双转置、一至三阶方向导数和错误输入规格查询。结果按 dtype、形状和容差核对，具体容差见脚本。只认定参考 Jaxpr 确实包含对应原语对象的样例。分解到多个原语的复合操作不会自动给内部原语记分。
 
 **E** 为 37 组 eager 实测。用 2×2 矩阵 [[0.36,0.12],[0.73,0.61]] 和 NumPy 种子 121203，在 F32/F64 下检查主值、JVP、随机非均匀种子 VJP、两样本 vmap、二三阶方向导数和错误种子。相对和绝对容差 F32 取 5e−5，F64 取 2e−11。**R** 为 5 组同样输入的主值及预期 JVP 拒绝。E 和 R 均检查参考 Jaxpr 中的对象身份。
 
 ## 公开变换
 
-专项指 [F64 变换对照](../../bench/jax_transform_checks.py)，覆盖抽象追踪、正反向复用、自定义规则、结构还原、循环与隐式求解。边界见下一表。
+专项指 [F64 变换对照](../../bench/validation/jax_transform_checks.py)，覆盖抽象追踪、正反向复用、自定义规则、结构还原、循环与隐式求解。边界见下一表。
 
 | JAX 入口 | 状态 | Rivet 对应 | 证据 | 边界 |
 | --- | --- | --- | --- | --- |
@@ -93,7 +93,7 @@
 
 ## 有序组合
 
-标量 F64，x=1.25，f(x)=x⁷。对每个组合分别核对两端与独立多项式。529 个有序二元组合中 522 个两端均通过，6 个 JAX 拒绝（J），1 个 Rivet 拒绝（R）。行先变换，列后变换，表中的编号与下行一致。另有[非方形组合测试](../../tests/test_autograd_jit_structured.py)，检查嵌套编译、结构化参数、辅助输出、捕获的常量和空树。
+标量 F64，x=1.25，f(x)=x⁷。对每个组合分别核对两端与独立多项式。529 个有序二元组合中 522 个两端均通过，6 个 JAX 拒绝（J），1 个 Rivet 拒绝（R）。行先变换，列后变换，表中的编号与下行一致。另有[非方形组合测试](../../tests/autograd/compiler/test_autograd_jit_structured.py)，检查嵌套编译、结构化参数、辅助输出、捕获的常量和空树。
 
 组合范围为可按本脚本适配成标量函数的 23 个入口，含 remat 别名。cond 使用运行时谓词，switch 固定选择第二条分支。循环、映射和向量化各执行一个元素。自定义规则按内层多项式导数构造，Rivet 显式开启 custom_vjp 的高阶支持。JAX 对 custom_vjp 和 custom_gradient 的前向变换有明确限制。Rivet 的原生 JIT 拒绝动态 cond。CI 同时核对拒绝类型和诊断。其余入口单独列出边界或专项，不能由此推断任意嵌套均支持。
 
@@ -344,6 +344,6 @@
 在同一个已安装 Rivet 和 JAX CPU 的 Python 环境中运行。更新快照还需安装 PyTorch，并指定扩展构建方式。
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python bench/check_jax_inventory.py --check
-JAX_PLATFORMS=cpu .venv/bin/python bench/check_jax_inventory.py --record --profile release
+JAX_PLATFORMS=cpu .venv/bin/python bench/validation/check_jax_inventory.py --check
+JAX_PLATFORMS=cpu .venv/bin/python bench/validation/check_jax_inventory.py --record --profile release
 ```

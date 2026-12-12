@@ -10,7 +10,7 @@ Rust 开启 `rivet-core/autograd` 后，CPU F16 与 BF16 数据可通过 `x.requ
 
 只需要稳定归约和完整 F32 运算时，使用 `require_grad_f32()`。需要在不同运算之间切换精度时，使用 `MixedPrecision("bfloat16").master_parameter(x)` 配合 `autocast`。在 CPU 上，普通矩阵乘法的输入和输出按 F16 或 BF16 舍入，返回 F32 训练值，乘数快照以低精度保存。融合乘加和卷积使用低精度舍入后的乘数与 F32 内核，归约和梯度保留 F32。F64 路径不自动降级。具体算子和累积规则见[精度策略表](mixed-precision.md)。
 
-F32 转 BF16 现在直接对原始 F32 尾数做最近偶数舍入。旧转换经由 F64 进入会先截断低位的转换函数，对略高于中点的输入可能误判为精确中点。例如 F32 位模式 `0x3f808001` 应舍入到 1.0078125，旧路径返回 1。连续、切片和转置输入使用相同规则。[布局回归](../../crates/rivet-core/tests/tensor_bfloat_rounding.rs)在关闭或开启 autograd 时均会运行。
+F32 转 BF16 现在直接对原始 F32 尾数做最近偶数舍入。旧转换经由 F64 进入会先截断低位的转换函数，对略高于中点的输入可能误判为精确中点。例如 F32 位模式 `0x3f808001` 应舍入到 1.0078125，旧路径返回 1。连续、切片和转置输入使用相同规则。[布局回归](../../crates/rivet-core/tests/tensor/tensor_bfloat_rounding.rs)在关闭或开启 autograd 时均会运行。
 
 ## 计算精度与内存基线
 
@@ -33,7 +33,7 @@ F32 转 BF16 现在直接对原始 F32 尾数做最近偶数舍入。旧转换�
 - F64 参考先读取已存储的 q，再评估 `mean(p²)` 和 `2p/N`。对有限、良态、幅度在 0.1 到 4 之间的测试样本，损失和梯度采用 `rtol=2e-6`、`atol=1e-8`。原始实数写入半精度时的舍入独立核对。
 - F16 的 256 平方超出 F16 范围，提升后可在 F32 中表示。F16 的 2⁻¹⁴ 平方在 F16 中下溢为零，提升后仍可表示。
 - BF16 和 F32 的指数位数相同。BF16 的 2⁶⁴ 平方即便提升后也会溢出，2⁻⁸⁰ 平方也会在 F32 中下溢。显式提升能保留较小的次正规结果，例如 2⁻⁶⁸ 的平方。极值用精确值或零、无穷分类验证。提升无法还原输入写入时已丢失的值。
-- [Rust 测试](../../crates/rivet-core/tests/autograd_precision.rs) 和 [Python 测试](../../tests/test_autograd_precision.py) 验证前向、归约、梯度精度和存储。
+- [Rust 测试](../../crates/rivet-core/tests/autograd/precision/autograd_precision.rs) 和 [Python 测试](../../tests/autograd/precision/test_autograd_precision.py) 验证前向、归约、梯度精度和存储。
 
 在本机用 `[0.101, -0.333, 1.124, -3.81, -0.8]` 写入两种格式，并对存下的 q 计算平方均值。后三列的参考为相同 q 上的 F64 损失与梯度。样例用于复现舍入路径，其他数据的误差取决于尺度与条件数。
 

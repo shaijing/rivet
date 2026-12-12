@@ -76,11 +76,11 @@ noise = vmap(lambda t: t.rand_like(generator=rng), randomness="same")(x)
 assert noise[0].numpy().tolist() == noise[1].numpy().tolist()
 ```
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_vmap.rs)验证生成器状态、异常展开和嵌套梯度。[Python 测试](../../tests/test_autograd_vmap.py)还对照 PyTorch、JAX 与显式循环，检查 F64 中心差分、非连续视图、空轴、结构化参数、JVP、Jacobian 和线程隔离。
+[Rust 测试](../../crates/rivet-core/tests/autograd/transforms/autograd_vmap.rs)验证生成器状态、异常展开和嵌套梯度。[Python 测试](../../tests/autograd/transforms/test_autograd_vmap.py)还对照 PyTorch、JAX 与显式循环，检查 F64 中心差分、非连续视图、空轴、结构化参数、JVP、Jacobian 和线程隔离。
 
 ## 性能和开销
 
-在 Intel Core Ultra 7 270K Plus、CPU 4、`RAYON_NUM_THREADS=1`、Rust 1.100.1 下运行 Release 版 `python bench/autograd_vmap.py --cpu 4 --runs 7`。使用 64×128 F32 数据，每项取五轮交替运行的中位数，每轮取七组测量的中位数。单位为 µs。
+在 Intel Core Ultra 7 270K Plus、CPU 4、`RAYON_NUM_THREADS=1`、Rust 1.100.1 下运行 Release 版 `python bench/autograd/autograd_vmap.py --cpu 4 --runs 7`。使用 64×128 F32 数据，每项取五轮交替运行的中位数，每轮取七组测量的中位数。单位为 µs。
 
 | 操作 | F 版 | G 版 |
 | --- | ---: | ---: |

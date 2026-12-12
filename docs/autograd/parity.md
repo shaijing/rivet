@@ -4,13 +4,13 @@
 
 ## 01 · CPU 标量高阶求导
 
-在 Intel Core Ultra 7 270K Plus、Linux x86_64、Python 3.13.15 上，用 [共享脚本](../../bench/autograd_reference_orders.py) 分进程执行。JAX 和 jaxlib 均为 0.11.2，显式开启 x64。PyTorch 2.14.0+cu130 使用 `torch.func` 和 CPU 张量。参考环境可与 Rivet 环境分开安装，运行 Rivet 用例无需导入其他框架。
+在 Intel Core Ultra 7 270K Plus、Linux x86_64、Python 3.13.15 上，用 [共享脚本](../../bench/validation/autograd_reference_orders.py) 分进程执行。JAX 和 jaxlib 均为 0.11.2，显式开启 x64。PyTorch 2.14.0+cu130 使用 `torch.func` 和 CPU 张量。参考环境可与 Rivet 环境分开安装，运行 Rivet 用例无需导入其他框架。
 
 ```bash
 # REF_PYTHON 指向安装上述参考版本的解释器
-"$REF_PYTHON" bench/autograd_reference_orders.py jax
-"$REF_PYTHON" bench/autograd_reference_orders.py torch
-.venv/bin/python bench/autograd_reference_orders.py rivet
+"$REF_PYTHON" bench/validation/autograd_reference_orders.py jax
+"$REF_PYTHON" bench/validation/autograd_reference_orders.py torch
+.venv/bin/python bench/validation/autograd_reference_orders.py rivet
 ```
 
 使用固定输入，检查标量形状和 F64 类型。解析对照取 `rtol=1e-13`、`atol=1e-14`。F 表示方向为 1 的 JVP，R 表示 grad，按内层到外层排列。脚本对运行错误、形状或类型不符、数值超差均返回非零退出码。
@@ -38,7 +38,7 @@
 
 Release 下 Rivet Python 通过同一脚本 35/35，最大绝对误差为 0。Rust 的 autograd_higher 覆盖 x=2 的四次幂一至六阶、exp 与 sin 一至十阶、x=0.5 的八种三层组合、跳层捕获以及 HVP 方向依赖。Python 另测 x=2 的四次幂至十阶。两个测试入口均复用 Rust 的求导实现。
 
-[一元函数对照](../../bench/autograd_reference_unary.py) 使用 mpmath 1.3.0、60 位精度，按 `|误差|/(1+|参考|)` 统计。F64、F32 各 180 个一至五阶导数和 288 个三层正反向组合，另有 252 个 F64 幂和除法混合偏导至六阶。F64 三组最坏误差依次为 1.65e-13、1.17e-14、9.76e-16。F32 两组为 6.63e-4、5.45e-6。最差样例是 x≈0.4 时 sin(x)/x 的五阶导数，F32 运算发生相消，结果 −0.05526543，参考 −0.05596541。该脚本同时报告按项幅度调整的误差。高阶中间值超过 F64 可表示范围时仍需专项验证。
+[一元函数对照](../../bench/validation/autograd_reference_unary.py) 使用 mpmath 1.3.0、60 位精度，按 `|误差|/(1+|参考|)` 统计。F64、F32 各 180 个一至五阶导数和 288 个三层正反向组合，另有 252 个 F64 幂和除法混合偏导至六阶。F64 三组最坏误差依次为 1.65e-13、1.17e-14、9.76e-16。F32 两组为 6.63e-4、5.45e-6。最差样例是 x≈0.4 时 sin(x)/x 的五阶导数，F32 运算发生相消，结果 −0.05526543，参考 −0.05596541。该脚本同时报告按项幅度调整的误差。高阶中间值超过 F64 可表示范围时仍需专项验证。
 
 注册表测试检查 CPU 浮点规则对正阶开放，逐项执行一至三阶及活跃种子。三阶用例覆盖一个选定输入和方向。更高阶覆盖代表性规则，网格采样对照六阶多项式，卷积与 STFT 对照四阶交叉项。未穷举每个算子的所有布局、极值、方向、混合精度与组合。
 
@@ -48,25 +48,25 @@ Release 下 Rivet Python 通过同一脚本 35/35，最大绝对误差为 0。Ru
 
 ## 02.5 · JVP
 
-[test_autograd_forward.py](../../tests/test_autograd_forward.py) 对 OPS 与 CASES 的 179 个名称检查直接传播、伴随内积和两步长方向差分。又将输入乘以标量 t，对输出平方和在 t=1 处检查三层 F/R 的八种排列是否与 RRR 一致。这是模式间的一致性检查，独立高阶精度参见上述解析和 mpmath 对照。自定义 VJP 单独验证转置计数。未纳入的 Python 配置和设备仍需单独验收。
+[test_autograd_forward.py](../../tests/autograd/validation/test_autograd_forward.py) 对 OPS 与 CASES 的 179 个名称检查直接传播、伴随内积和两步长方向差分。又将输入乘以标量 t，对输出平方和在 t=1 处检查三层 F/R 的八种排列是否与 RRR 一致。这是模式间的一致性检查，独立高阶精度参见上述解析和 mpmath 对照。自定义 VJP 单独验证转置计数。未纳入的 Python 配置和设备仍需单独验收。
 
 ## 02.2 · 离散输入与符号零
 
-[对照脚本](../../bench/autograd_reference_symbolic.py)在 JAX 0.11.2 x64 与 Rivet 上执行相同的索引、布尔选择与停梯度函数。JVP 为 [0.5, 0, 0.5]，VJP 为 [0, 0, −0.25]，F64 值逐项相同。索引和布尔输出在 JAX 使用 float0，Rivet 使用 NoTangent 并将形状保留在所属槽。断开连接的浮点参数在 JAX 返回全零数组，Rivet 的符号接口返回 Unused。普通函数梯度仍返回同形零张量。
+[对照脚本](../../bench/validation/autograd_reference_symbolic.py)在 JAX 0.11.2 x64 与 Rivet 上执行相同的索引、布尔选择与停梯度函数。JVP 为 [0.5, 0, 0.5]，VJP 为 [0, 0, −0.25]，F64 值逐项相同。索引和布尔输出在 JAX 使用 float0，Rivet 使用 NoTangent 并将形状保留在所属槽。断开连接的浮点参数在 JAX 返回全零数组，Rivet 的符号接口返回 Unused。普通函数梯度仍返回同形零张量。
 
 ## 03.2 · 树输出 Hessian
 
-[共享测试](../../bench/autograd_reference_hessian.py) 使用 JAX 与 jaxlib 0.11.2 CPU x64、随机种子 1470。对非连续输入、嵌套列表与字典、逆序参数、空轴和混合块正则项的梯度逐叶比较结构、轴序、dtype 和数值。chunk_size 取 1、4、32。共 55 个叶子，最大绝对误差 2.22e-16，位于混合块惩罚项的 bias 梯度。另用解析结果检查 F32 和 F64 混合参数的总预算与重复输出。
+[共享测试](../../bench/validation/autograd_reference_hessian.py) 使用 JAX 与 jaxlib 0.11.2 CPU x64、随机种子 1470。对非连续输入、嵌套列表与字典、逆序参数、空轴和混合块正则项的梯度逐叶比较结构、轴序、dtype 和数值。chunk_size 取 1、4、32。共 55 个叶子，最大绝对误差 2.22e-16，位于混合块惩罚项的 bias 梯度。另用解析结果检查 F32 和 F64 混合参数的总预算与重复输出。
 
 ## 03.1 与 03.4 · 混合变换
 
 Rust 和 Python 分别执行 grad、value_and_grad、jvp、vjp、linearize、jacfwd、jacrev、hessian、hvp 的 81 个有序二元组合和 729 个有序三元组合。输入 1.25，基函数 x⁷。用单项式系数和指数推导期望值，方向和种子本身依赖 x，逐例检查回调只执行一次。另测广播、矩形矩阵、非连续方向与混合种子。
 
-[独立对照](../../bench/autograd_reference_compositions.py) 选取 16 个 F64 数值结果，JAX 0.11.2 与 PyTorch 2.14.0+cu130 在 CPU 上的最大绝对误差均为 0。PyTorch 在 jacfwd 内调用 linearize 的探测报嵌套前向 AD 不受支持，混合块对照显式使用单方向 torch.func.jvp，标量案例仍测试 linearize。JAX 混合块直接使用 linearize。
+[独立对照](../../bench/validation/autograd_reference_compositions.py) 选取 16 个 F64 数值结果，JAX 0.11.2 与 PyTorch 2.14.0+cu130 在 CPU 上的最大绝对误差均为 0。PyTorch 在 jacfwd 内调用 linearize 的探测报嵌套前向 AD 不受支持，混合块对照显式使用单方向 torch.func.jvp，标量案例仍测试 linearize。JAX 混合块直接使用 linearize。
 
 ## 应用级对照
 
-[共享脚本](../../bench/autograd_applications.py)使用固定 F64 输入，比较每个损失以及所有参数和方向的梯度。运行命令为 `OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1 JAX_PLATFORMS=cpu .venv/bin/python bench/autograd_applications.py --cpu 6 --runs 7 --calls 5`，使用含 JAX 和 PyTorch 的测试环境。计时列为首次调用 / 稳态中位耗时，单位 µs。首次调用包含框架初始化及适用的编译。每次 JAX 计算后同步。
+[共享脚本](../../bench/autograd/autograd_applications.py)使用固定 F64 输入，比较每个损失以及所有参数和方向的梯度。运行命令为 `OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1 JAX_PLATFORMS=cpu .venv/bin/python bench/autograd/autograd_applications.py --cpu 6 --runs 7 --calls 5`，使用含 JAX 和 PyTorch 的测试环境。计时列为首次调用 / 稳态中位耗时，单位 µs。首次调用包含框架初始化及适用的编译。每次 JAX 计算后同步。
 
 | 用例 | 损失 | 相对 Rivet 最大绝对差 | Rivet Release | torch.func | JAX eager | jax.jit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -86,7 +86,7 @@ JAX 0.11.2 CPU 实测 grad 接受空字典参数，空输出的 vjp 返回零余
 
 ## 数组程序的算子级批量化
 
-[基准](../../bench/autograd_ir_vmap.py) 每组独立进程，CPU 6，Rayon 与 OpenBLAS 各一线程，128 维 F64，种子 519，7 轮中位数。目标为每行与共享权重逐元素相乘后的平方和，同时计算两侧梯度。Rivet 程序在每组构图调用用户函数一次，之后每次执行 6 条数组指令，用户回调零次。显式循环每次回调次数等于批长。JAX 使用 jit(vmap(grad)) 并等待完成。RSS 是含导入和输入的进程高水位。
+[基准](../../bench/autograd/autograd_ir_vmap.py) 每组独立进程，CPU 6，Rayon 与 OpenBLAS 各一线程，128 维 F64，种子 519，7 轮中位数。目标为每行与共享权重逐元素相乘后的平方和，同时计算两侧梯度。Rivet 程序在每组构图调用用户函数一次，之后每次执行 6 条数组指令，用户回调零次。显式循环每次回调次数等于批长。JAX 使用 jit(vmap(grad)) 并等待完成。RSS 是含导入和输入的进程高水位。
 
 | 批长 | 程序 µs | 显式循环 µs | JAX µs | 程序峰值 KiB | 循环峰值 KiB | JAX 峰值 KiB |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

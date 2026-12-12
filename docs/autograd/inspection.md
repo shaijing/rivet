@@ -51,4 +51,4 @@ fn main() -> Result<()> {
 
 `to_json()` 返回 JSON 字符串。`to_dot()` 返回 Graphviz DOT，实线从输入指向消费者并标注输入位置，虚线表示外层投影，每个根位置都有独立的输出标记。将字符串保存为 `graph.dot` 后可用 `dot -Tsvg graph.dot -o graph.svg` 渲染。
 
-[实现](../../crates/rivet-core/src/autograd/inspection.rs)使用迭代遍历。[Rust 测试](../../crates/rivet-core/tests/autograd_inspection.rs)覆盖深图、投影和底层存储释放。[Python 测试](../../tests/test_autograd_inspection.py)另验证只读属性、并发序列化以及 hook 生命周期。
+[实现](../../crates/rivet-core/src/autograd/inspection.rs)使用迭代遍历。[Rust 测试](../../crates/rivet-core/tests/autograd/compiler/autograd_inspection.rs)覆盖深图、投影和底层存储释放。[Python 测试](../../tests/autograd/compiler/test_autograd_inspection.py)另验证只读属性、并发序列化以及 hook 生命周期。

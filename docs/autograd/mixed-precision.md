@@ -64,15 +64,15 @@ fn main() -> Result<()> {
 
 对 F32 参数 A、B，矩阵乘法的反向在舍入后的乘数处计算 `G @ Q(B).T` 和 `Q(A).T @ G`。形状广播按原输入归约。浮点格式转换的导数按恒等映射处理，切向量和反向种子保留 F32。此约定支持组合二阶求导。直接对阶梯状的舍入输出做微小扰动并不能验证这种训练梯度。测试以真实舍入位模式、舍入后乘数上的解析导数和 PyTorch、JAX 的对应计算为参考。
 
-F32 转 BF16 的中点回归覆盖 `0x3f807fff`、`0x3f808000`、`0x3f808001`。PyTorch 和 JAX 转换后再提升到 F32，位模式为 `0x3f800000`、`0x3f800000`、`0x3f810000`。旧的通用 F64 中转路径在最后一项丢失最低位。现在 F32 输入直接调用 BF16 最近偶数舍入。详见 [Rust 规则测试](../../crates/rivet-core/tests/autograd_mixed_precision.rs)、[转换回归](../../crates/rivet-core/tests/tensor_bfloat_rounding.rs)和 [Python 对照](../../tests/test_autograd_mixed_precision.py)。
+F32 转 BF16 的中点回归覆盖 `0x3f807fff`、`0x3f808000`、`0x3f808001`。PyTorch 和 JAX 转换后再提升到 F32，位模式为 `0x3f800000`、`0x3f800000`、`0x3f810000`。旧的通用 F64 中转路径在最后一项丢失最低位。现在 F32 输入直接调用 BF16 最近偶数舍入。详见 [Rust 规则测试](../../crates/rivet-core/tests/autograd/precision/autograd_mixed_precision.rs)、[转换回归](../../crates/rivet-core/tests/tensor/tensor_bfloat_rounding.rs)和 [Python 对照](../../tests/autograd/precision/test_autograd_mixed_precision.py)。
 
 ## Release 测量
 
-使用 [bench/autograd_mixed_precision.py](../../bench/autograd_mixed_precision.py)，在 Intel Core Ultra 7 270K Plus、CPU 4、Rust 1.100.1 上交替测量三个独立进程，每次取七组各 32 次操作的中位数，再取三轮中位数。两个 128×128 矩阵和种子均取自相同的 F32 随机样本，范围为 [−0.25, 0.25]。参考值由相同输入提升为 F64 计算。误差为与 F64 结果差值的 L2 范数除以参考值的 L2 范数，梯度列取两个输入中较大的相对误差。
+使用 [bench/autograd/autograd_mixed_precision.py](../../bench/autograd/autograd_mixed_precision.py)，在 Intel Core Ultra 7 270K Plus、CPU 4、Rust 1.100.1 上交替测量三个独立进程，每次取七组各 32 次操作的中位数，再取三轮中位数。两个 128×128 矩阵和种子均取自相同的 F32 随机样本，范围为 [−0.25, 0.25]。参考值由相同输入提升为 F64 计算。误差为与 F64 结果差值的 L2 范数除以参考值的 L2 范数，梯度列取两个输入中较大的相对误差。
 
 ```bash
 RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python \
-  bench/autograd_mixed_precision.py --cpu 4 --runs 7
+  bench/autograd/autograd_mixed_precision.py --cpu 4 --runs 7
 ```
 
 | 格式 | 未追踪前向 µs | 追踪前向 µs | 重复 VJP µs | 主参数 KiB | 快照 KiB | 梯度 KiB | 输出误差 | 梯度误差 |

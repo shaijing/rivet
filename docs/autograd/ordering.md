@@ -60,4 +60,4 @@ fn main() -> Result<()> {
 
 仅在需要反传时，值输出才额外请求选择位置。排序和带索引归约复用 gather 的伴随，每个输出保留一个 I64 位置。分位数每组保存两个 I64 位置，不需要在反向时重新排序。前向按行复用选择工作区，跨轴重排若无法表示为视图则可能产生一次连续化复制。所有位置快照均不持有原输入存储。
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_ordering.rs)覆盖快照释放、带历史和无历史调用、极值种子与非连续方向。[Python 测试](../../tests/test_autograd_ordering.py)使用稳定 NumPy 排序核对位置，在互异值上用 F64 中心差分检查方向导数和 Hessian 向量积，并与 PyTorch、JAX x64 交叉验证。不同框架可能选择不同的并列元素，边界测试按上述约定直接检查位置。
+[Rust 测试](../../crates/rivet-core/tests/autograd/operators/autograd_ordering.rs)覆盖快照释放、带历史和无历史调用、极值种子与非连续方向。[Python 测试](../../tests/autograd/operators/test_autograd_ordering.py)使用稳定 NumPy 排序核对位置，在互异值上用 F64 中心差分检查方向导数和 Hessian 向量积，并与 PyTorch、JAX x64 交叉验证。不同框架可能选择不同的并列元素，边界测试按上述约定直接检查位置。

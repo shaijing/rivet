@@ -43,7 +43,7 @@ fn main() -> Result<()> {
 
 ## 本机测量
 
-以 `maturin develop --release -j 12` 构建，执行 `RAYON_NUM_THREADS=1 python bench/autograd_batched.py --cpu 4 --batch 64 --width 4096 --runs 7`。按行调用与分块模式都生成两个完整梯度批。每种模式在独立进程中运行，计时不含前向与逐行一致性检查。以下为同机对照的一次测量，时间取 7 轮中位数，峰值增长为测量前后进程 VmHWM 的差，含分配器开销。
+以 `maturin develop --release -j 12` 构建，执行 `RAYON_NUM_THREADS=1 python bench/autograd/autograd_batched.py --cpu 4 --batch 64 --width 4096 --runs 7`。按行调用与分块模式都生成两个完整梯度批。每种模式在独立进程中运行，计时不含前向与逐行一致性检查。以下为同机对照的一次测量，时间取 7 轮中位数，峰值增长为测量前后进程 VmHWM 的差，含分配器开销。
 
 | dtype | 宽度 | Python 逐行调用再堆叠，µs | 每块 16 组，µs | 逐行峰值增长，KiB | 分块峰值增长，KiB |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -54,4 +54,4 @@ fn main() -> Result<()> {
 | F32 | 65,536 | 20,794.645 | 14,576.059 | 70,488 | 32,316 |
 | F64 | 65,536 | 42,579.965 | 41,974.432 | 141,024 | 64,460 |
 
-[基准脚本](../../bench/autograd_batched.py)还比较块大小 1、4、64 和结果释放后的进程常驻内存。宽度为 16 时，当前配置的分块模式峰值增量略高。宽度为 65,536 的 F64 用例中，时间差较小，主要收益是减少峰值占用。数据规模、缓存和分配器都会影响结果。测试见 [Rust](../../crates/rivet-core/tests/autograd_batched.rs) 和 [Python](../../tests/test_autograd_batched.py)。
+[基准脚本](../../bench/autograd/autograd_batched.py)还比较块大小 1、4、64 和结果释放后的进程常驻内存。宽度为 16 时，当前配置的分块模式峰值增量略高。宽度为 65,536 的 F64 用例中，时间差较小，主要收益是减少峰值占用。数据规模、缓存和分配器都会影响结果。测试见 [Rust](../../crates/rivet-core/tests/autograd/transforms/autograd_batched.rs) 和 [Python](../../tests/autograd/transforms/test_autograd_batched.py)。

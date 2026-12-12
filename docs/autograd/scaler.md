@@ -70,4 +70,4 @@ fn main() -> Result<()> {
 
 Rust 修改状态需要独占借用。Python 调用更新函数时不持有状态锁，回调和其他线程可读取上一次已完成的状态，重入或并发写入会报错。若多个线程共同训练，调用者仍需保证同一累积窗口中的所有反传都使用相同因子。
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_scaler.rs)与 [Python 测试](../../tests/test_autograd_scaler.py)检查次正规数、正负零、非连续视图、状态恢复、异常和并发。动态训练步骤与 PyTorch CPU GradScaler 对照，F64 导数及曲率与中心差分和 JAX x64 对照。
+[Rust 测试](../../crates/rivet-core/tests/autograd/precision/autograd_scaler.rs)与 [Python 测试](../../tests/autograd/precision/test_autograd_scaler.py)检查次正规数、正负零、非连续视图、状态恢复、异常和并发。动态训练步骤与 PyTorch CPU GradScaler 对照，F64 导数及曲率与中心差分和 JAX x64 对照。

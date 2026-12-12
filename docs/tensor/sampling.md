@@ -109,7 +109,7 @@ their V1 sequences. **Generic fork results and text and structured shuffle
 orders changed** when the tensor-specific fork salt was removed and
 pipeline shuffles adopted the sampler domain. See the [Rust integration
 tests](../../crates/rivet-vision/tests/tensor_streams.rs) and [Python pipeline
-comparisons](../../tests/test_random.py).
+comparisons](../../tests/api/test_random.py).
 
 ## Weighted sampling
 

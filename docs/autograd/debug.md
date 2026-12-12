@@ -64,7 +64,7 @@ assert x.grad is None
 
 ## 开销对照
 
-`RAYON_NUM_THREADS=1 python bench/autograd_debug.py --cpu 6 --runs 7`，Release，Core Ultra 7 270K Plus。每轮重复 500 次 `sin(x²).sum()` 的构图、反传和清空，单位为每次 µs，取七轮中位数。对照提交 `4b26fe3`。观察列包括注册并调用 Python 观察函数。
+`RAYON_NUM_THREADS=1 python bench/autograd/autograd_debug.py --cpu 6 --runs 7`，Release，Core Ultra 7 270K Plus。每轮重复 500 次 `sin(x²).sum()` 的构图、反传和清空，单位为每次 µs，取七轮中位数。对照提交 `4b26fe3`。观察列包括注册并调用 Python 观察函数。
 
 | F32 元素数 | 对照 | 默认 | 保留中间梯度 | 观察 | 异常检测 |
 | ---: | ---: | ---: | ---: | ---: | ---: |

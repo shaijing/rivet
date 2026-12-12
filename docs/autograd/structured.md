@@ -61,4 +61,4 @@ fn main() -> Result<()> {
 
 `cov` 沿指定轴观察 N 个样本，剩余轴中最后一轴代表变量，其余为批维。将观测轴移到倒数第二位，对每个变量先减去第一项，再去均值，得到中心化矩阵 C。协方差为 `CᵀC / (N - correction)`。内部使用可微的 F64 转换与矩阵运算，再转回原 dtype。梯度由 `C(G + Gᵀ)/(N - correction)` 经过相同的中心化投影与轴还原得到。单向量沿用[方差规则](statistics.md)，N 必须大于修正量。协方差内部的类型转换不改变公开 `to_dtype` 的求导限制。
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_structured.rs)覆盖两种求解方向、向量、广播、空批、忽略区域和奇异输入。[Python 测试](../../tests/test_autograd_structured.py)组合上下三角、左右侧、转置和单位对角线，对比解析公式、中心差分、PyTorch 与 JAX F64。
+[Rust 测试](../../crates/rivet-core/tests/autograd/transforms/autograd_structured.rs)覆盖两种求解方向、向量、广播、空批、忽略区域和奇异输入。[Python 测试](../../tests/autograd/transforms/test_autograd_structured.py)组合上下三角、左右侧、转置和单位对角线，对比解析公式、中心差分、PyTorch 与 JAX F64。

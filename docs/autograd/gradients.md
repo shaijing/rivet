@@ -89,7 +89,7 @@ fn main() -> Result<()> {
 
 无历史输出报告 NoGraph，错误的种子形状或 dtype 报告 SeedMismatch。所有根完成计算后，`backward_many` 才提交持久梯度。任何一次失败后均可复用原图。默认查询返回去图结果，普通带历史的种子作为常量使用。默认查询不接受嵌套函数变换中的临时值。
 
-[Rust 回归](../../crates/rivet-core/tests/autograd_gradients.rs)验证所有权、失败原子性与重复身份。[Python 回归](../../tests/test_autograd_gradients.py)还覆盖并发访问、PyTorch 与 JAX 对照和中心差分。JAX 对照通过给中间值附加零扰动读取该节点的余切量。
+[Rust 回归](../../crates/rivet-core/tests/autograd/runtime/autograd_gradients.rs)验证所有权、失败原子性与重复身份。[Python 回归](../../tests/autograd/runtime/test_autograd_gradients.py)还覆盖并发访问、PyTorch 与 JAX 对照和中心差分。JAX 对照通过给中间值附加零扰动读取该节点的余切量。
 
 ## 保留可微依赖
 
@@ -114,7 +114,7 @@ assert x.grad.item() == 12
 
 显式记录可在 `no_grad` 或活动的外层函数变换中使用，退出后恢复原模式。失效的临时输入、输出和种子均报告 `HigherOrderUnsupported`。若所请求的路径穿过检查点、依赖前向残差的自定义规则或隐式求解，现有记录不足以恢复全部依赖，查询也报告该错误。可根据相应规则支持的阶数改用[嵌套函数变换](higher.md)。
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_query_graph.rs)和 [Python 测试](../../tests/test_autograd_query_graph.py)覆盖高阶导数、别名、多根、并行查询、记录复用和释放。
+[Rust 测试](../../crates/rivet-core/tests/autograd/runtime/autograd_query_graph.rs)和 [Python 测试](../../tests/autograd/runtime/test_autograd_query_graph.py)覆盖高阶导数、别名、多根、并行查询、记录复用和释放。
 
 ## 独占存储与首次提交
 
@@ -127,7 +127,7 @@ assert x.grad.item() == 12
 ```bash
 RAYON_NUM_THREADS=1 RIVET_BENCH_TRACK=1 taskset -c 4 cargo bench -j 12 -p rivet-core \
   --bench autograd_graph --features bench-internals,autograd
-RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_accumulation.py --cpu 4 --runs 7
+RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd/autograd_accumulation.py --cpu 4 --runs 7
 ```
 
 在 Intel Core Ultra 7 270K Plus、Rust 1.100.1、CPU 4 上，Rust 基准比较了同一版本的两种输入。每次建立独立集合，存入一份 4×4 F32 初值，再加入一次平方结果并取出总梯度。保持平方结果别名时需要 11 次分配，独占时需要 8 次。三次进程测量的中位时间分别为 268.35 和 202.21 ns。每个结果持有 240 B，释放后计数均为 0 B。

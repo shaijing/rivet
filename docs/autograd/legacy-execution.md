@@ -18,8 +18,8 @@ Rust 的 `Pullback` 和 `MultiPullback` 在首次需要遍历时用 `OnceLock` �
 以 `53fe020` 为对照，在同一台 Core Ultra 7 270K Plus、Rust 1.100.1、CPython 3.13 上用 `maturin develop --release -j 12`。单线程，固定 CPU 6，4×4 F32。每层先加第二个参数，再重复使用同一结果做加法并乘以 0.5。两个输出共享整条链，其中一个输出是另一个的祖先。每次检查结果。首次为单次实际调用，其余为九次中位数。
 
 ```bash
-RAYON_NUM_THREADS=1 python bench/autograd_graph.py --cpu 6 --depth 512 --runs 9
-RAYON_NUM_THREADS=1 python bench/autograd_graph.py --cpu 6 --depth 10000 --runs 9
+RAYON_NUM_THREADS=1 python bench/autograd/autograd_graph.py --cpu 6 --depth 512 --runs 9
+RAYON_NUM_THREADS=1 python bench/autograd/autograd_graph.py --cpu 6 --depth 10000 --runs 9
 ```
 
 | 深度 | 操作 | 基线 µs | 新实现 µs |

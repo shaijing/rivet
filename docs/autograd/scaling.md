@@ -6,16 +6,16 @@
 source .venv/bin/activate
 maturin develop --release -j 12
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 RAYON_NUM_THREADS=1 JAX_PLATFORMS=cpu
-python bench/check_autograd.py --cpu 6 --runs 3
+python bench/autograd/check_autograd.py --cpu 6 --runs 3
 RIVET_BENCH_TRACK=1 taskset -c 6 cargo bench -j 6 -p rivet-core --bench autograd_graph --features bench-internals,autograd
-python bench/autograd_transforms.py --cpu 6 --runs 7
+python bench/autograd/autograd_transforms.py --cpu 6 --runs 7
 for b in linearize jacobian vmap; do
-    python bench/autograd_$b.py --cpu 6 --runs 7
+    python bench/autograd/autograd_$b.py --cpu 6 --runs 7
 done
 for policy in save fixed cost; do
-    python bench/autograd_checkpoint.py --cpu 6 --runs 5 --policy "$policy"
+    python bench/autograd/autograd_checkpoint.py --cpu 6 --runs 5 --policy "$policy"
 done
-python bench/check_ad_scaling.py --cpu 6 --runs 15
+python bench/autograd/check_ad_scaling.py --cpu 6 --runs 15
 ```
 
 ## 记录成本

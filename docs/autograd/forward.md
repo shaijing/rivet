@@ -39,11 +39,11 @@ fn main() -> Result<()> {
 3. 内置原语直接计算切向量。拼接、堆叠和批量填充联合处理所有输入，未追踪的位置用广播零填充。对声明可高阶求导的 custom_vjp，在种子上转置其反向规则。checkpoint 按原随机流重放一次并传播方向。
 4. 固定点线性化可以跨线程重复使用。嵌套线性化仅在相应父变换及其后代中有效。祖先层的方向参与外层求导。输入和方向的持久梯度槽保持原值。
 
-[回归矩阵](../../tests/test_autograd_forward.py)对 179 个入口验证 F64 两步长差分、内积恒等式、反向套前向、前向套反向和前向套前向。测试还覆盖回调释放、错误后重试和并发调用。
+[回归矩阵](../../tests/autograd/validation/test_autograd_forward.py)对 179 个入口验证 F64 两步长差分、内积恒等式、反向套前向、前向套反向和前向套前向。测试还覆盖回调释放、错误后重试和并发调用。
 
 ## 重复方向测量
 
-`RAYON_NUM_THREADS=1 python bench/autograd_linearize.py --cpu 6 --runs 7`，Core Ultra 7 270K Plus，Release，F64，八层逐元素多项式后求和。每轮 100 次，表内是七轮中位数，单位 µs。
+`RAYON_NUM_THREADS=1 python bench/autograd/autograd_linearize.py --cpu 6 --runs 7`，Core Ultra 7 270K Plus，Release，F64，八层逐元素多项式后求和。每轮 100 次，表内是七轮中位数，单位 µs。
 
 | 向量长度 | 构建并释放线性化 | 每次调用 jvp | 复用一次方向 |
 | ---: | ---: | ---: | ---: |

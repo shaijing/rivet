@@ -70,4 +70,4 @@ checkpoint 在 SSA 中接受一个参数和一个结果。Rust 用 x.checkpoint(
 | 动态 fori_loop | 支持 | 有界 | 解释条件区域，检查最大步数 |
 | while_loop | 支持 | 有界 | 按实际终止条件选择路径，超限报错 |
 
-[动态边界对照](../../tests/test_autograd_dynamic_loops.py)将上界作为 JIT 的运行时参数传给 JAX 0.11.2，以免常量折叠改变 fori_loop 的实现。两种动态循环的 JVP 都与 JAX 对齐。相同条件下 JAX 拒绝反向，Rivet 另测有界反向结果。[区域测试](../../tests/test_autograd_loop_regions.py)覆盖改写后复用、不同批样本的终止条件及预算错误。此处的支持不代表每个区域都能生成原生代码。
+[动态边界对照](../../tests/autograd/compiler/test_autograd_dynamic_loops.py)将上界作为 JIT 的运行时参数传给 JAX 0.11.2，以免常量折叠改变 fori_loop 的实现。两种动态循环的 JVP 都与 JAX 对齐。相同条件下 JAX 拒绝反向，Rivet 另测有界反向结果。[区域测试](../../tests/autograd/compiler/test_autograd_loop_regions.py)覆盖改写后复用、不同批样本的终止条件及预算错误。此处的支持不代表每个区域都能生成原生代码。

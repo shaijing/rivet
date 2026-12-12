@@ -140,8 +140,8 @@ Run the native kernels against the installed torchvision reference:
 
 ```bash
 maturin develop --release -j 12
-.venv/bin/python -m pytest -q tests/test_torch_image_compat.py \
-  tests/test_arrow_pipeline.py tests/test_image_folder.py
+.venv/bin/python -m pytest -q tests/vision/test_torch_image_compat.py \
+  tests/data/test_arrow_pipeline.py tests/data/test_image_folder.py
 cargo test -j 12 -p rivet-vision --lib --no-default-features
 ```
 

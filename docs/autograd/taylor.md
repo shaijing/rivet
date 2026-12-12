@@ -62,7 +62,7 @@ fn example() -> Result<()> {
 
 ```bash
 cargo test -j 8 -p rivet-core --features autograd --test autograd_jet
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q tests/test_autograd_jet.py
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q tests/autograd/transforms/test_autograd_jet.py
 ```
 
 JAX 参考需要安装 JAX 和 jaxlib。测试将 F64 曲线在两套系数约定下的 1、3、6 阶截断与 JAX experimental.jet 对照。另以解析多项式、非零十二阶导数和逐层嵌套的 JVP 独立复核，覆盖 F32、矩阵乘法、显式随机键、树形结果和不合法输入。

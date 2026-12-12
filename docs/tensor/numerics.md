@@ -108,5 +108,5 @@ assert Tensor([2.0, 4.0]).powi(Tensor([-1, -2])).numpy().tolist() == [0.5, 0.062
   A U8 bitwise complement inverts all eight bits. Use
   [logical_not](masks.md) for a 0/1 mask.
 
-See the [Rust tests](../../crates/rivet-core/tests/tensor_numerics.rs) and
-[Python comparisons](../../tests/test_tensor_numerics.py).
+See the [Rust tests](../../crates/rivet-core/tests/tensor/tensor_numerics.rs) and
+[Python comparisons](../../tests/tensor/test_tensor_numerics.py).

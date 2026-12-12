@@ -31,7 +31,7 @@ assert not x.supports_backward("floor")
 assert x.supports("log_softmax")
 ```
 
-[逐项验收](../../tests/test_autograd_capabilities.py) 检查上表 15 个名字的查询、两种精度、连续与转置布局、记录关闭、错误种子和正常反传。另有[索引与切片](indexing.md)、[分支与激活](activation.md)、[特征归一化](normalization.md)和[辅助结果](aux.md)的公式和示例。已有算子见[一阶求导指南](recording.md)。GPU 尚未开放。CPU 可选择[混合精度](mixed-precision.md)，直接追踪的叶子仍为 F32、F64。
+[逐项验收](../../tests/autograd/validation/test_autograd_capabilities.py) 检查上表 15 个名字的查询、两种精度、连续与转置布局、记录关闭、错误种子和正常反传。另有[索引与切片](indexing.md)、[分支与激活](activation.md)、[特征归一化](normalization.md)和[辅助结果](aux.md)的公式和示例。已有算子见[一阶求导指南](recording.md)。GPU 尚未开放。CPU 可选择[混合精度](mixed-precision.md)，直接追踪的叶子仍为 F32、F64。
 
 
 ## 数学与组合运算
@@ -58,7 +58,7 @@ assert!(Device::Cpu.supports_backward_order(BackendOp::Gather, DType::F64, 2));
 assert!(!Device::Cpu.supports_backward_order(BackendOp::Gather, DType::F16, 2));
 ```
 
-[注册表测试](../../tests/test_autograd_orders.py)对照实际可查询的名称集合。它与 [Rust 专属入口](../../crates/rivet-core/tests/autograd_orders.rs) 和 [空间与频域测试](../../tests/test_autograd_spatial_orders.py) 一起执行各阶规则。复合入口中，切分和迭代依赖窄视图，重复与滚动依赖广播、拼接或索引，收缩依赖轴置换、重排和矩阵乘法，卷积一维入口依赖升维与二维内核。对不可微点，二阶结果沿前向选定的分支计算。
+[注册表测试](../../tests/autograd/validation/test_autograd_orders.py)对照实际可查询的名称集合。它与 [Rust 专属入口](../../crates/rivet-core/tests/autograd/validation/autograd_orders.rs) 和 [空间与频域测试](../../tests/autograd/validation/test_autograd_spatial_orders.py) 一起执行各阶规则。复合入口中，切分和迭代依赖窄视图，重复与滚动依赖广播、拼接或索引，收缩依赖轴置换、重排和矩阵乘法，卷积一维入口依赖升维与二维内核。对不可微点，二阶结果沿前向选定的分支计算。
 
 ## 归约、统计、排序与向量
 

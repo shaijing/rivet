@@ -62,15 +62,15 @@ assert y.gradients().get(x).item() == 96.
 - 重放核对随机操作的种类与次序、输出形状、dtype 和设备。不会保存所有输出逐值比较。分支条件、输入以外的状态和副作用仍需调用者保证一致。不要在函数里执行优化器更新、文件写入或依赖调用次数的计算。
 - 支持在检查点外组合两层函数变换和 JVP。回调内部不要自行反传或创建新的求导层。Python 异常保留原始类型及回溯，重算失败不会提交部分叶子梯度。异常不会撤销任意用户副作用或已经完成的首遍采样。
 
-[Rust 验证](../../crates/rivet-core/tests/autograd_checkpoint.rs)包括中间存储释放、异常展开、分段执行次数和并发重放。[Python 验证](../../tests/test_autograd_checkpoint.py)还覆盖层间组合、回调生命周期、不同采样源、中心差分、PyTorch 和 JAX 对照。
+[Rust 验证](../../crates/rivet-core/tests/autograd/compiler/autograd_checkpoint.rs)包括中间存储释放、异常展开、分段执行次数和并发重放。[Python 验证](../../tests/autograd/compiler/test_autograd_checkpoint.py)还覆盖层间组合、回调生命周期、不同采样源、中心差分、PyTorch 和 JAX 对照。
 
 ## 时间与内存实测
 
-在 Intel Core Ultra 7 270K Plus、CPU 4、Rust 1.100.1、Release 下使用[基准脚本](../../bench/autograd_checkpoint.py)。共 32 个阶段，输入为 256×256 F32。每八步包含七次 sin 及一个由四个非线性操作组成的高成本阶段，成本分别为 1 和 4。固定段长取 4，成本预算取 3。每种策略在三个独立进程中交替测量，每个进程运行五次，表中报告中位数。
+在 Intel Core Ultra 7 270K Plus、CPU 4、Rust 1.100.1、Release 下使用[基准脚本](../../bench/autograd/autograd_checkpoint.py)。共 32 个阶段，输入为 256×256 F32。每八步包含七次 sin 及一个由四个非线性操作组成的高成本阶段，成本分别为 1 和 4。固定段长取 4，成本预算取 3。每种策略在三个独立进程中交替测量，每个进程运行五次，表中报告中位数。
 
 ```bash
 for policy in save fixed cost; do
-  RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_checkpoint.py \
+  RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd/autograd_checkpoint.py \
     --cpu 4 --runs 5 --policy "$policy"
 done
 ```

@@ -26,7 +26,7 @@ assert grad(cube)(x).item() == 12.
 assert grad(grad(cube))(x).item() == 12.
 ```
 
-下面的例子先对固定的 b 求导，再对闭包捕获的 a 求导。混合偏导为 cos(0.5)。[混合偏导回归](../../tests/test_autograd_mixed.py)还对照 PyTorch 和 JAX 的 F64 结果，覆盖反序参数、别名和转置种子。
+下面的例子先对固定的 b 求导，再对闭包捕获的 a 求导。混合偏导为 cos(0.5)。[混合偏导回归](../../tests/autograd/transforms/test_autograd_mixed.py)还对照 PyTorch 和 JAX 的 F64 结果，覆盖反序参数、别名和转置种子。
 
 ```python
 import math
@@ -44,7 +44,7 @@ assert math.isclose(mixed(Tensor(2., dtype="float64")).item(), math.cos(0.5))
 
 `recip`、`rsqrt`、`sqrt` 和 `log1p` 的反向运算把种子纳入乘除计算。中间值超出 F64 正规范围时，分开处理尾数与二进制指数，最后按目标 dtype 舍入。例如 F64 的 x 与 g 均为 10³⁰⁰ 时，`recip` 的梯度为 −10⁻³⁰⁰，`rsqrt` 的梯度为 −5×10⁻¹⁵¹。幂与除法参见[算术规则](arithmetic.md)。
 
-[极值回归](../../tests/test_autograd_extremes.py)以实际存储的输入和种子计算 80 位十进制参考值。有限非零样例分别检查符号和相对误差，F32 允许 3×10⁻⁷，F64 允许 3×10⁻¹⁵，绝对容差为零。无穷、NaN 和符号零单独验证。数字预算仅针对列出的样例。
+[极值回归](../../tests/autograd/operators/test_autograd_extremes.py)以实际存储的输入和种子计算 80 位十进制参考值。有限非零样例分别检查符号和相对误差，F32 允许 3×10⁻⁷，F64 允许 3×10⁻¹⁵，绝对容差为零。无穷、NaN 和符号零单独验证。数字预算仅针对列出的样例。
 
 ## 概率与归约
 

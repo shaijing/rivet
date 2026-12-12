@@ -70,4 +70,4 @@ _, quotient = vjp(lambda t: 1e-20 / t, y)
 assert abs(quotient(g).item() / -1e-30 - 1) < 2e-7
 ```
 
-[Python 回归](../../tests/test_autograd_power_division.py)对已存储浮点数使用 90 位十进制精度计算参考值，非零极值检查符号，相对误差预算为 8 倍对应 dtype 的机器精度，绝对容差为零。平滑点的二阶偏导另与 PyTorch、JAX F64 和中心差分核对。[Rust 回归](../../crates/rivet-core/tests/autograd_power_division.rs)覆盖广播、非连续种子和加权二阶导数。
+[Python 回归](../../tests/autograd/operators/test_autograd_power_division.py)对已存储浮点数使用 90 位十进制精度计算参考值，非零极值检查符号，相对误差预算为 8 倍对应 dtype 的机器精度，绝对容差为零。平滑点的二阶偏导另与 PyTorch、JAX F64 和中心差分核对。[Rust 回归](../../crates/rivet-core/tests/autograd/operators/autograd_power_division.rs)覆盖广播、非连续种子和加权二阶导数。

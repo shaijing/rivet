@@ -56,7 +56,13 @@ JAX 对复数余切使用双线性配对 Re Σ uv。对照时，传给 JAX 的�
 ```bash
 cargo test -j 12 -p rivet-core --features autograd --test tensor_complex --test autograd_complex --test autograd_precision_inputs --test autograd_precision --test autograd_mixed_precision --test autograd_scaler
 maturin develop --release -j 12
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q -rs tests/test_tensor_complex.py tests/test_autograd_{complex,precision_inputs,precision,mixed_precision,scaler}.py
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q -rs \
+  tests/tensor/test_tensor_complex.py \
+  tests/autograd/precision/test_autograd_complex.py \
+  tests/autograd/precision/test_autograd_precision_inputs.py \
+  tests/autograd/precision/test_autograd_precision.py \
+  tests/autograd/precision/test_autograd_mixed_precision.py \
+  tests/autograd/precision/test_autograd_scaler.py
 ```
 
 Python 参考测试需要 JAX 和 PyTorch。验收时检查跳过数量。复数样例固定 NumPy 种子 2702，采用非方形映射 f(z)=(z²+conj(z))A，比较实部和虚部的显式分块、复数 JVP/VJP、实损失梯度和高阶方向导数。另用矩形 DFT 矩阵核对变换长度变化时的转置。

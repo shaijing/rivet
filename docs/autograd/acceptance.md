@@ -10,7 +10,7 @@
 
 ```bash
 cargo test -j 12 -p rivet-core --features autograd --test autograd_direct
-.venv/bin/python -m pytest -q tests/test_autograd_direct.py
+.venv/bin/python -m pytest -q tests/autograd/validation/test_autograd_direct.py
 ```
 
 两端各 3 项通过，零跳过。Rust 使用 autograd feature，Python 使用 maturin develop --release -j 12 构建的扩展。
@@ -23,7 +23,7 @@ cargo test -j 12 -p rivet-core --features autograd --test autograd_direct
 cargo test -j 12 -p rivet-core --features autograd --lib --test autograd_linear_ir
 cargo test -j 12 -p rivet-core --features autograd --doc VerifiedLinearProgram
 maturin develop -j 12
-.venv/bin/python -m pytest -q tests/test_autograd_linear_ir.py
+.venv/bin/python -m pytest -q tests/autograd/linear/test_autograd_linear_ir.py
 ```
 
 限定 Rust 库与全部 autograd 集成目标共 384 项通过，编译失败测试 1 项通过，Python 自动微分 2348 项通过。Python 测试进程在 sys.path 末尾加上 /home/lingyu/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages，设置 JAX_PLATFORMS=cpu 运行，零跳过。
@@ -34,26 +34,26 @@ maturin develop -j 12
 
 ### 1.4 · 转置和复用
 
-`899bb1f` 对可调用的线性函数补充结构检查和消费式接口。Rust 用 `cargo test -j 12 -p rivet-core --features autograd --test autograd_direct --test autograd_linear_ir --test autograd_linear_transpose`，Python 用 `.venv/bin/python -m pytest -q tests/test_autograd_direct.py tests/test_autograd_linear_ir.py tests/test_autograd_linear_transpose.py`。验证双转置、重复返回、同一系数两次贡献、未用位置、错误后的重试、一次性调用失败后的全部别名失效。重复调用未再次执行用户函数。库和全部 autograd 集成目标 389 项、Debug Python 2362 项通过。三次函数在 x=2、种子 5 的求值点导数为 60，种子导数为 12。
+`899bb1f` 对可调用的线性函数补充结构检查和消费式接口。Rust 用 `cargo test -j 12 -p rivet-core --features autograd --test autograd_direct --test autograd_linear_ir --test autograd_linear_transpose`，Python 用 `.venv/bin/python -m pytest -q tests/autograd/validation/test_autograd_direct.py tests/autograd/linear/test_autograd_linear_ir.py tests/autograd/linear/test_autograd_linear_transpose.py`。验证双转置、重复返回、同一系数两次贡献、未用位置、错误后的重试、一次性调用失败后的全部别名失效。重复调用未再次执行用户函数。库和全部 autograd 集成目标 389 项、Debug Python 2362 项通过。三次函数在 x=2、种子 5 的求值点导数为 60，种子导数为 12。
 
 ### 1.5 · 叶子提交和 M1 退出检查
 
-`f07c36b` 按显式输出身份预留，全部梯度准备成功后才消费。新的 [Rust 测试](../../crates/rivet-core/tests/autograd_consumption.rs) 和 [Python 测试](../../tests/test_autograd_consumption.py) 检查共享前缀、已消费别名、重复多根、错误后重试和并发冲突。此前依赖多次提交的用例显式保留记录，原梯度、异常和并发次数断言继续执行。保留只影响复用，叶子槽默认去图。
+`f07c36b` 按显式输出身份预留，全部梯度准备成功后才消费。新的 [Rust 测试](../../crates/rivet-core/tests/autograd/runtime/autograd_consumption.rs) 和 [Python 测试](../../tests/autograd/runtime/test_autograd_consumption.py) 检查共享前缀、已消费别名、重复多根、错误后重试和并发冲突。此前依赖多次提交的用例显式保留记录，原梯度、异常和并发次数断言继续执行。保留只影响复用，叶子槽默认去图。
 
 ```bash
 cargo check -j 12 -p rivet-core --lib
 cargo test -j 12 -p rivet-core --features autograd --test autograd_direct --test autograd_linear_ir --test autograd_consumption
 maturin develop --release -j 12
 export PYTHONPATH="$PWD/src:$HOME/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages"
-JAX_PLATFORMS=cpu .venv/bin/python bench/check_direct_ad.py
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q tests/test_autograd_*.py
-RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_transforms.py --cpu 6 --runs 7
-.venv/bin/python bench/check_autograd.py --runs 3
+JAX_PLATFORMS=cpu .venv/bin/python bench/validation/check_direct_ad.py
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q tests/autograd/
+RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd/autograd_transforms.py --cpu 6 --runs 7
+.venv/bin/python bench/autograd/check_autograd.py --runs 3
 ```
 
 同机 Rust 1.100.1、CPython 3.13.15、JAX 和 jaxlib 0.11.2、PyTorch 2.14.0+cu130，使用 CPU。上面的参考路径为本机安装位置，实际 pytest 通过 sys.path 末尾追加该目录。Rust 库及 autograd 全部集成目标共 392 项通过，Clippy -D warnings 通过。Release Python 2365 项通过，无跳过。PyTorch 给出一条 torch.jit.script 弃用警告。
 
-[独立脚本](../../bench/check_direct_ad.py) 在 JAX x64、torch.func、Rivet eager 和 SSA 均得到 30、22、44。中心差分步长 1e−5 和 1e−6 的绝对误差为 1.22e−10 和 4.78e−10。PyTorch 两次独立前向与 Rivet 的叶子累加一致。两个 Rivet 入口使用相同线性片段及同一逆序转置表，双转置、种子 2/0/−1、不同求值点交替执行和两轮训练通过。
+[独立脚本](../../bench/validation/check_direct_ad.py) 在 JAX x64、torch.func、Rivet eager 和 SSA 均得到 30、22、44。中心差分步长 1e−5 和 1e−6 的绝对误差为 1.22e−10 和 4.78e−10。PyTorch 两次独立前向与 Rivet 的叶子累加一致。两个 Rivet 入口使用相同线性片段及同一逆序转置表，双转置、种子 2/0/−1、不同求值点交替执行和两轮训练通过。
 
 64×128 F32 七轮中位数为 46.408、46.224、109.413、186.204、198.697 µs。4×4 add、mul、transpose、narrow 在关闭 feature 与未追踪时分配次数均为 5/5/3/3，追踪后为 6/10/4/10。五万节点链起始 RSS 6544 KiB，反向峰值 23836 KiB，释放后 RSS 21680 KiB，RSS 包含分配器保留空间。该结论仅覆盖 M1 的实数纯操作单基本块。其他原语仍在迁移。
 
@@ -73,7 +73,7 @@ RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_transforms.py --cpu 6 --runs
 
 ```bash
 targets=()
-for file in crates/rivet-core/tests/autograd*.rs; do
+for file in crates/rivet-core/tests/autograd/*/*.rs; do
     targets+=(--test "$(basename "$file" .rs)")
 done
 cargo check -j 12 -p rivet-core --lib
@@ -81,9 +81,9 @@ cargo test -j 12 -p rivet-core --features autograd --lib "${targets[@]}" --no-fa
 cargo clippy -j 12 -p rivet-core --features autograd --lib "${targets[@]}" -- -D warnings
 source .venv/bin/activate
 maturin develop --release -j 12
-JAX_PLATFORMS=cpu python -c 'import sys; sys.path.append("/home/lingyu/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages"); import pytest; sys.exit(pytest.main())' -q -rf tests/test_autograd_*.py
-python bench/check_autograd.py --runs 3
-RAYON_NUM_THREADS=1 python bench/autograd_transforms.py --cpu 6 --runs 7
+JAX_PLATFORMS=cpu python -c 'import sys; sys.path.append("/home/lingyu/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages"); import pytest; sys.exit(pytest.main())' -q -rf tests/autograd/
+python bench/autograd/check_autograd.py --runs 3
+RAYON_NUM_THREADS=1 python bench/autograd/autograd_transforms.py --cpu 6 --runs 7
 ```
 
 Rust 412 项通过，关闭功能检查和 Clippy 通过。Release Python 2442 项通过，其中 12 项为已加入工作区的 M3.1 嵌套测试，零跳过，PyTorch 有一条弃用警告。
@@ -111,9 +111,9 @@ Rust 412 项通过，关闭功能检查和 Clippy 通过。Release Python 2442 �
 ```bash
 export PYTHONPATH="$PWD/src:$HOME/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages"
 export JAX_PLATFORMS=cpu RAYON_NUM_THREADS=1
-.venv/bin/python bench/check_batch_ad.py
-.venv/bin/python bench/autograd_batched.py --batch 1024 --width 128 --cpu 6 --runs 7
-.venv/bin/python bench/autograd_native.py --cpu 6
+.venv/bin/python bench/validation/check_batch_ad.py
+.venv/bin/python bench/autograd/autograd_batched.py --batch 1024 --width 128 --cpu 6 --runs 7
+.venv/bin/python bench/autograd/autograd_native.py --cpu 6
 ```
 
 [48 组批量测量](results/batch_cpu.jsonl)逐项核对显式循环及 JAX x64，F64 每个样本 4 个特征，批长 1、32、1024，五轮。SSA 每组追踪 1 次，执行时用户回调 0 次。普通 eager 逐样本调用，嵌套用例为 2B 次，其余为 B 次。脚本记录 Python 主值算子数和 SSA 解释指令数，未暴露的 eager 与 XLA 内核计数标为 null。RSS 包括解释器与依赖。以下是批长 1024 的中位耗时。
@@ -149,8 +149,8 @@ M2 所列的限定 Rust 与 Python 回归命令分别通过 484 和 2698 项，�
 
 ```bash
 cargo test -j 8 -p rivet-core --features autograd --test autograd_operator_catalog
-.venv/bin/python -m pytest -q tests/test_autograd_operator_catalog.py
-PYTHONPATH="$PWD/src:$HOME/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages" JAX_PLATFORMS=cpu .venv/bin/python bench/check_autograd_matrix.py --check
+.venv/bin/python -m pytest -q tests/autograd/validation/test_autograd_operator_catalog.py
+PYTHONPATH="$PWD/src:$HOME/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages" JAX_PLATFORMS=cpu .venv/bin/python bench/validation/check_autograd_matrix.py --check
 .venv/bin/python bench/compare_cifar10_torchvision_rivet_decoded.py --offline --batch 128 --workers 4 --epochs 3
 ```
 
@@ -168,7 +168,7 @@ source .venv/bin/activate
 export CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0
 cargo check -j 6 -p rivet-core --lib
 targets=()
-for path in crates/rivet-core/tests/autograd*.rs; do
+for path in crates/rivet-core/tests/autograd/*/*.rs; do
     targets+=(--test "$(basename "$path" .rs)")
 done
 cargo test -j 6 -p rivet-core --features autograd --lib "${targets[@]}" --no-fail-fast
@@ -178,11 +178,11 @@ cargo test -j 6 -p rivet-core --features cuda --test cuda_runtime
 cargo test -j 6 -p rivet-core --features autograd --doc VerifiedLinearProgram
 maturin develop --release -j 12
 export JAX_PLATFORMS=cpu OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1
-python -m pytest -q -rs tests/test_autograd_*.py tests/test_tensor_complex.py tests/test_random_key.py tests/test_jax_inventory.py
-python -m pytest -q -rs tests/test_cuda_{mesh,runtime,program}.py
-python bench/check_autograd_matrix.py --check
-python bench/check_jax_inventory.py --check
-python bench/check_cuda_ad.py
+python -m pytest -q -rs tests/autograd/ tests/tensor/test_tensor_complex.py tests/api/test_random_key.py
+python -m pytest -q -rs tests/cuda/test_cuda_mesh.py tests/cuda/test_cuda_runtime.py tests/cuda/test_cuda_program.py
+python bench/validation/check_autograd_matrix.py --check
+python bench/validation/check_jax_inventory.py --check
+python bench/validation/check_cuda_ad.py
 ```
 
 起点通过 557 次 Rust 测试（包括不同功能组合和编译失败用例）、3,008 项 Python 回归和 38 项单卡 CUDA 测试。Python 没有跳过，PyTorch 发出一条 JIT 弃用警告。以下按测试文件列出定位线索，Rust 和 Python 的测试分别以 autograd_ 和 test_autograd_ 开头。
@@ -230,10 +230,10 @@ python bench/check_cuda_ad.py
 
 ```bash
 cargo test -j 6 -p rivet-core --lib
-python bench/check_derivative_error.py --check
-python bench/check_autograd_boundaries.py
-python bench/check_ad_workloads.py --cpu 8 --runs 5 --calls 3
-python bench/check_ad_scaling.py --cpu 6 --runs 15
+python bench/validation/check_derivative_error.py --check
+python bench/validation/check_autograd_boundaries.py
+python bench/autograd/check_ad_workloads.py --cpu 8 --runs 5 --calls 3
+python bench/autograd/check_ad_scaling.py --cpu 6 --runs 15
 ```
 
 ### 10.7 · 发布结论

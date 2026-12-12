@@ -62,11 +62,11 @@ fn main() -> Result<()> {
 - 系数按前向 dtype 舍入。零系数对应的分支返回同形零，不读取该分支的 NaN 或无穷数值。空批次或空收缩轴没有乘积贡献，仍保留有效的加数梯度。
 - 对量级相反的极端系数和种子，[反向规则](../../crates/rivet-core/src/autograd/rules/affine.rs)可将系数提前作用于种子。若 Gram 的 G + Gᵀ 溢出，则分别计算两个矩阵乘积后求和。矩阵内积仍在原 dtype 中计算，不能保证所有动态范围和严重消减场景下的相对精度。
 - 求导支持非连续输入、非连续种子以及复用同一参数。独占写入接口继续拒绝追踪输入。无需读取的乘数不会保存值快照。
-- [Rust 回归](../../crates/rivet-core/tests/autograd_affine.rs)检查显式解析式、共享参数、空批次和存储释放。[Python 回归](../../tests/test_autograd_affine.py)逐项验证两个步长的 F64 一阶与二阶方向差分，并用 PyTorch 和 JAX 检查批量乘法与 Gram 组合的混合偏导。
+- [Rust 回归](../../crates/rivet-core/tests/autograd/operators/autograd_affine.rs)检查显式解析式、共享参数、空批次和存储释放。[Python 回归](../../tests/autograd/operators/test_autograd_affine.py)逐项验证两个步长的 F64 一阶与二阶方向差分，并用 PyTorch 和 JAX 检查批量乘法与 Gram 组合的混合偏导。
 
 ## 性能复测
 
-[基准脚本](../../bench/autograd_affine.py)使用 CPU 4、`RAYON_NUM_THREADS=1`、16×16 F32 矩阵、长度 16 的向量及 4 个批次。E 版 `93b0b0a` 运行 `--forward-only`。F 版使用相同前向输入，并对所有操作数构建 VJP，以全 1 种子复用反传。Intel Core Ultra 7 270K Plus、Rust 1.100.1，Release 构建。交替运行三次，每次对 7 组各 256 次调用取中位数，再取三次运行的中位数。单位为 µs。
+[基准脚本](../../bench/autograd/autograd_affine.py)使用 CPU 4、`RAYON_NUM_THREADS=1`、16×16 F32 矩阵、长度 16 的向量及 4 个批次。E 版 `93b0b0a` 运行 `--forward-only`。F 版使用相同前向输入，并对所有操作数构建 VJP，以全 1 种子复用反传。Intel Core Ultra 7 270K Plus、Rust 1.100.1，Release 构建。交替运行三次，每次对 7 组各 256 次调用取中位数，再取三次运行的中位数。单位为 µs。
 
 | 操作 | E 前向 | F 前向 | F 构建 VJP | F 重复反传 |
 | --- | ---: | ---: | ---: | ---: |

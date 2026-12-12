@@ -134,7 +134,7 @@ order when comparing small performance differences.
 - `cargo test -j 12 -p rivet-plan -p rivet-exec -p rivet-data -p rivet-vision
   --lib`: 16 plan, 29 execution, 22 data and 218 vision tests passed (285 total).
 - Release editable extension built with maturin, using 12 jobs.
-- `.venv/bin/pytest -q tests/test_arrow_pipeline.py`: 37 tests passed with the
+- `.venv/bin/pytest -q tests/data/test_arrow_pipeline.py`: 37 tests passed with the
   rebuilt release extension.
 - Scoped library Clippy completed with existing repository warnings; this is
   not a clean `-D warnings` result.

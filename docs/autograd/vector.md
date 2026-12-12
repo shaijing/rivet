@@ -31,7 +31,7 @@ Rust 开启 `rivet-core/autograd` 后，CPU F32、F64 支持以下入口的一�
 
 [反向规则](../../crates/rivet-core/src/autograd/rules/vector.rs)保留输入和种子的外层依赖。对归一化反传再求导时，种子方向使用 `(u − z (a·u)) / d`。输入方向还包括范数曲率。在光滑的有限 p 分支，`n Hₙu = (p−1) (abs(z)^(p−2) u − a (a·u))`。归一化与余弦相似度的一阶和二阶结果均接受非连续种子。
 
-计算以最大绝对值缩放向量，在 F64 中分别保留尺度、幂和及其 p 次方根。即使范数在目标精度中溢出，也能从输入恢复梯度。例如四个最大有限值组成的向量，L2 范数会溢出，梯度仍为四个 0.5。极小分量与大种子的乘除使用分离指数的路径。[Rust 回归](../../crates/rivet-core/tests/autograd_vector.rs)与 [Python 回归](../../tests/test_autograd_vector.py)覆盖这些极值、F64 两个步长的中心差分和 PyTorch、JAX 对照。对照只在光滑区域要求一致。PyTorch 的零阶计数范数不返回梯度，JAX 在部分零向量上的范数梯度可能为 NaN。
+计算以最大绝对值缩放向量，在 F64 中分别保留尺度、幂和及其 p 次方根。即使范数在目标精度中溢出，也能从输入恢复梯度。例如四个最大有限值组成的向量，L2 范数会溢出，梯度仍为四个 0.5。极小分量与大种子的乘除使用分离指数的路径。[Rust 回归](../../crates/rivet-core/tests/autograd/operators/autograd_vector.rs)与 [Python 回归](../../tests/autograd/operators/test_autograd_vector.py)覆盖这些极值、F64 两个步长的中心差分和 PyTorch、JAX 对照。对照只在光滑区域要求一致。PyTorch 的零阶计数范数不返回梯度，JAX 在部分零向量上的范数梯度可能为 NaN。
 
 ## 示例
 

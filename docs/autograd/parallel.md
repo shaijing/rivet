@@ -54,12 +54,12 @@ fn main() -> Result<()> {
 
 ## Release 计时与内存
 
-[基准脚本](../../bench/autograd_parallel.py)为每个配置启动独立进程，并将 `RAYON_NUM_THREADS`、`OMP_NUM_THREADS` 和 `OPENBLAS_NUM_THREADS` 设为 1。使用普通逐元素正弦内核，计时对象为缓存计划的重复 VJP，排除建图、线程池创建、预热及对照验证。每种配置独立运行三次，每次取七轮中位数，每轮三次调用，下表再取三次中位数，单位为微秒。
+[基准脚本](../../bench/autograd/autograd_parallel.py)为每个配置启动独立进程，并将 `RAYON_NUM_THREADS`、`OMP_NUM_THREADS` 和 `OPENBLAS_NUM_THREADS` 设为 1。使用普通逐元素正弦内核，计时对象为缓存计划的重复 VJP，排除建图、线程池创建、预热及对照验证。每种配置独立运行三次，每次取七轮中位数，每轮三次调用，下表再取三次中位数，单位为微秒。
 
 ```bash
 maturin develop --release -j 12
-python bench/autograd_parallel.py --cpus 0 1 2 3 7 8 9 10
-python bench/autograd_parallel.py --cpus 0 1 2 3 7 8 9 10 --no-deterministic
+python bench/autograd/autograd_parallel.py --cpus 0 1 2 3 7 8 9 10
+python bench/autograd/autograd_parallel.py --cpus 0 1 2 3 7 8 9 10 --no-deterministic
 ```
 
 本机使用 Intel Core Ultra 7 270K Plus，F64，CPU 集合如上。共享图从同一个中间值分出 16 条链，独立图有 16 个输入及各自独立的输出，分支均连续计算 4 次正弦再求和。每条链的向量宽度为 32,768，小图仅为 16。深链为 64 次串联的正弦。H 阶段提交 `333619e` 的串行基线使用相同脚本的 `--serial-only`。
@@ -82,4 +82,4 @@ python bench/autograd_parallel.py --cpus 0 1 2 3 7 8 9 10 --no-deterministic
 | 小图 | 0 | 680 | 0 | 760 |
 | 深链 | 256 | 548 | 256 | 640 |
 
-[Python 回归](../../tests/test_autograd_parallel.py)验证 worker 实际并发执行、相反根顺序下的并发提交、共享根、未用分支剪枝、重复边、回调重入、失败恢复和串行按位一致性。另以 PyTorch、JAX 及 F64 中心差分核对一阶与二阶结果。
+[Python 回归](../../tests/autograd/runtime/test_autograd_parallel.py)验证 worker 实际并发执行、相反根顺序下的并发提交、共享根、未用分支剪枝、重复边、回调重入、失败恢复和串行按位一致性。另以 PyTorch、JAX 及 F64 中心差分核对一阶与二阶结果。

@@ -23,4 +23,4 @@ Rust 的数组接口是 Tensor 方法。Python 在 rivet.linalg 中提供矩阵�
 
 ## 特殊函数
 
-Tensor 与 Expr 提供 erf、erfc、erfinv、gamma、lgamma、digamma、polygamma、beta、betainc、bessel_jn、bessel_yn、zeta 和 log_ndtr。lgamma 表示 log|Γ|。polygamma 的阶数为静态非负整数。beta 对两个正实参数求导。x.betainc(a,b) 的形状参数为正的静态常数，仅对 x 求导。q.zeta(s) 为 Hurwitz ζ(s,q)，要求 s>1，s 固定，仅对 q 求导。Bessel 接口使用静态整数阶。域外、极点和端点由[数值回归](../../tests/test_autograd_special.py)逐项约束。特殊函数的原生编译只支持具有相应 lowering 的操作，显式编译失败时不切回解释器。
+Tensor 与 Expr 提供 erf、erfc、erfinv、gamma、lgamma、digamma、polygamma、beta、betainc、bessel_jn、bessel_yn、zeta 和 log_ndtr。lgamma 表示 log|Γ|。polygamma 的阶数为静态非负整数。beta 对两个正实参数求导。x.betainc(a,b) 的形状参数为正的静态常数，仅对 x 求导。q.zeta(s) 为 Hurwitz ζ(s,q)，要求 s>1，s 固定，仅对 q 求导。Bessel 接口使用静态整数阶。域外、极点和端点由[数值回归](../../tests/autograd/operators/test_autograd_special.py)逐项约束。特殊函数的原生编译只支持具有相应 lowering 的操作，显式编译失败时不切回解释器。

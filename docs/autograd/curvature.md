@@ -62,14 +62,14 @@ assert h.matvec(Tensor([1., 2.])).numpy().tolist() == [12., 36.]
 
 ## 数值和内存复验
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_curvature.rs) 和 [Python 测试](../../tests/test_autograd_curvature.py) 验证独立稠密参考、三对角和非方形映射、两类 Fisher、外层混合偏导、第三阶导数、空形状、结构及字节预算错误。分类 Fisher 另与固定目标分布的 JAX x64 交叉熵 Hessian 对照。
+[Rust 测试](../../crates/rivet-core/tests/autograd/applications/autograd_curvature.rs) 和 [Python 测试](../../tests/autograd/applications/test_autograd_curvature.py) 验证独立稠密参考、三对角和非方形映射、两类 Fisher、外层混合偏导、第三阶导数、空形状、结构及字节预算错误。分类 Fisher 另与固定目标分布的 JAX x64 交叉熵 Hessian 对照。
 
 ```bash
 cargo test -j 8 -p rivet-core --features autograd --test autograd_curvature
 source .venv/bin/activate
 maturin develop --release -j 8
-JAX_PLATFORMS=cpu python -m pytest -q tests/test_autograd_curvature.py
-python bench/autograd_curvature.py --cpu 6
+JAX_PLATFORMS=cpu python -m pytest -q tests/autograd/applications/test_autograd_curvature.py
+python bench/autograd/autograd_curvature.py --cpu 6
 ```
 
 [原始结果](results/curvature_cpu.jsonl) 包含 20 次独立进程的测量。每个子进程固定 CPU 6，Rayon、OpenBLAS 和 OMP 均为单线程，F64，预热 2 次后测 5 次。曲率积计时复用已建立的算子。稀疏恢复复用结构，计时包含一次函数追踪、一次着色方向和两个验证方向。残差为 x²，Hessian 的目标为 Σ x³。每个结果在计时后按独立公式核对，最大绝对误差 2.78e−17。下表为峰值进程 RSS，单位 KiB，包含解释器、依赖、输入和结果。稠密列按 n² × 8 估算，未申请相应大数组。

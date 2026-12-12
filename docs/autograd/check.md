@@ -51,4 +51,4 @@ fn main() -> Result<()> {
 }
 ```
 
-[Rust 回归](../../crates/rivet-core/tests/autograd_check.rs)与 [Python 回归](../../tests/test_autograd_check.py)包括刻意返回错误斜率的自定义 VJP、反向切断种子、非连续种子、非光滑点及参考框架对照。
+[Rust 回归](../../crates/rivet-core/tests/autograd/validation/autograd_check.rs)与 [Python 回归](../../tests/autograd/validation/test_autograd_check.py)包括刻意返回错误斜率的自定义 VJP、反向切断种子、非连续种子、非光滑点及参考框架对照。

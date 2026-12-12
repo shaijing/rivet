@@ -88,7 +88,7 @@ fn main() -> Result<()> {
 | 权重梯度 | `Xᵀ @ G` | `[[5/3, -7/3], [11/3, -5/3]]` |
 | 偏置梯度 | `sum(G, dim=0)` | `[2, -2]` |
 
-[Rust 测试](../../crates/rivet-core/tests/autograd_training.rs) 追踪旧参数和损失的弱引用，验证迭代后可以释放。[Python 测试](../../tests/test_autograd_training.py) 每步对照 NumPy 解析梯度和两种求导入口。
+[Rust 测试](../../crates/rivet-core/tests/autograd/runtime/autograd_training.rs) 追踪旧参数和损失的弱引用，验证迭代后可以释放。[Python 测试](../../tests/autograd/runtime/test_autograd_training.py) 每步对照 NumPy 解析梯度和两种求导入口。
 
 ## 矩阵乘法规则
 

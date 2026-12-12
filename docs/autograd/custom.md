@@ -114,4 +114,4 @@ fn main() -> Result<()> {
 
 Python 绑定只在执行回调和处理容器时持有 GIL。图保留求导需要的回调，所以即使装饰器对象离开作用域，已创建的 pullback 仍可调用。**避免在回调闭包、可变状态或 Rust 保存值中反向持有该调用的输出图、pullback 或线性化对象**，此类跨语言强引用环可能无法被 Python 垃圾回收器发现。保存原始输入和前向中间值即可。回调异常保留原类型、对象和 traceback，退出后恢复线程的记录模式。
 
-[Rust 回归](../../crates/rivet-core/tests/autograd_custom.rs)与 [Python 回归](../../tests/test_autograd_custom.py)覆盖混合 dtype、未使用输出、共享输入、方向和反向内积、异常恢复、并发复用、回调回收、嵌套求导及 PyTorch、JAX 数值对照。
+[Rust 回归](../../crates/rivet-core/tests/autograd/custom/autograd_custom.rs)与 [Python 回归](../../tests/autograd/custom/test_autograd_custom.py)覆盖混合 dtype、未使用输出、共享输入、方向和反向内积、异常恢复、并发复用、回调回收、嵌套求导及 PyTorch、JAX 数值对照。
