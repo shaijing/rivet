@@ -1,4 +1,4 @@
-# 一阶求导支持矩阵
+# 反向求导支持矩阵
 
 Rust 需启用 `rivet-core/autograd`，Python 扩展已启用。以下各行支持 CPU F32 和 F64，适用于持久叶子的 `backward`、单输入 `vjp` 及选择位置参数的 `grad` 和 `value_and_grad`。矩阵中的名称可直接传给 `Tensor.supports_backward`。对掩码和索引操作，请查询浮点数据分支的 dtype。
 
@@ -21,6 +21,8 @@ from rivet import Tensor
 
 x = Tensor.ones((2, 3), dtype="float32")
 assert x.supports_backward("layer_norm")
+assert x.supports_backward("layer_norm", order=2)
+assert not x.supports_backward("layer_norm", order=3)
 assert not x.supports_backward("softmax", "float16")
 assert x.supports_backward("log_softmax")
 assert not x.supports_backward("floor")
@@ -34,12 +36,24 @@ assert x.supports("log_softmax")
 
 [数学函数与张量组合](autograd-math.md)覆盖幂、三角与双曲函数、激活、对数概率、累积求和、拼接、拆分、重复、翻转、三角区域和张量收缩。这些入口遵循同样的 CPU F32/F64 限制。用 `x.supports_backward("powf")` 查询 Python 标量浮点幂，张量指数的广播版本查 `"broadcast_pow"`。复合操作的二阶能力还取决于实际执行的原语。
 
-## P2 的一阶扩展与二阶范围
+## 空间与频域
 
 | 能力查询名 | 支持范围 | 主要限制 |
 | --- | --- | --- |
-| `conv1d`、`conv2d`、`conv_transpose1d`、`conv_transpose2d` | CPU F32/F64，通道前置与后置，分组、步幅、膨胀与填充 | 只支持一阶，配置参数不可导 |
+| `conv1d`、`conv2d`、`conv_transpose1d`、`conv_transpose2d` | CPU F32/F64，通道前置与后置，分组、步幅、膨胀与填充 | 支持输入和权重交叉项，配置参数不可导 |
 | `avg_pool2d`、`adaptive_avg_pool2d`、`max_pool2d`、`adaptive_max_pool2d` | CPU F32/F64，重叠窗口累加 | 有限最大值并列取首个，NaN 取最后一个 |
 | `fft`、`fft_complex`、`ifft`、`rfft`、`irfft`、`stft` | CPU F32/F64，实虚对、单双边频谱，与前向相同的归一化方式 | 长度和轴不可导，STFT 窗口可导 |
 
-详见[空间算子](autograd-spatial.md)和[频域算子](autograd-spectral.md)。F16/BF16 输入可[先提升为 F32](autograd-precision.md)。`supports_backward` 只查询一阶规则。两层函数变换支持算术、矩阵乘法、归约、视图重排和部分激活，详见[二阶求导](autograd-higher.md)。
+详见[空间算子](autograd-spatial.md)和[频域算子](autograd-spectral.md)。F16/BF16 输入可[先提升为 F32](autograd-precision.md)。两层函数变换的用法见[二阶求导](autograd-higher.md)。
+
+## 按阶数查询
+
+Python 的 `order` 是仅限关键字的整数，省略时为 1。Rust 保留双参数查询，并在 Tensor 与 Device 上提供 `supports_backward_order(op, dtype, order)`。阶数 2 表示嵌套函数变换，持久叶子槽只累积去图结果。未知名称在解析时出错，0 和超过 2 的阶数返回 false。这里查询数据类型和设备上的规则，实际调用仍检查形状、布局、轴、指数类型和选项。离散索引、掩码及配置不参与求导。
+
+```rust
+use rivet_core::{BackendOp, DType, Device};
+assert!(Device::Cpu.supports_backward_order(BackendOp::Gather, DType::F64, 2));
+assert!(!Device::Cpu.supports_backward_order(BackendOp::Gather, DType::F16, 2));
+```
+
+[注册表测试](../tests/test_autograd_orders.py)对照实际可查询的名称集合。它与 [Rust 专属入口](../crates/rivet-core/tests/autograd_orders.rs) 和 [空间与频域测试](../tests/test_autograd_spatial_orders.py) 一起执行各阶规则。复合入口中，切分和迭代依赖窄视图，重复与滚动依赖广播、拼接或索引，收缩依赖轴置换、重排和矩阵乘法，卷积一维入口依赖升维与二维内核。对不可微点，二阶结果沿前向选定的分支计算。

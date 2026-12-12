@@ -1,0 +1,162 @@
+"""Exercise advertised orders with input-only, seed-only and joint histories."""
+
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+from test_autograd_gradcheck import SMOOTH
+from test_autograd_spatial_orders import CASES as SPATIAL
+
+from rivet import Tensor
+from rivet.autograd import AutogradError, grad, vjp
+
+IDX = Tensor([1, 0, 1], dtype="int64")
+MASK = Tensor([1, 0, 1], dtype="uint8")
+OPS = {
+    **SMOOTH,
+    **{
+        name: lambda x, name=name: getattr(x, name)()
+        for name in [
+            "neg",
+            "t",
+            "flatten",
+            "flatten_all",
+            "contiguous",
+            "force_contiguous",
+            "exp",
+            "log",
+            "copy",
+            "sum",
+            "square",
+            "mean",
+            "relu",
+            "diagonal",
+            "trace",
+            "tril",
+            "triu",
+        ]
+    },
+    **{
+        name: lambda x, name=name: getattr(x, name)(1.25)
+        for name in [
+            "add_scalar",
+            "sub_scalar",
+            "mul_scalar",
+            "div_scalar",
+            "rsub_scalar",
+            "rdiv_scalar",
+        ]
+    },
+    "cat": lambda x: Tensor.cat([x, x]),
+    "stack": lambda x: Tensor.stack([x, x]),
+    "broadcast_pow": lambda x: x.broadcast_pow(x[0]),
+    "chunk": lambda x: x.chunk(2)[0],
+    "repeat": lambda x: x.repeat((1, 2)),
+    "narrow": lambda x: x.narrow(0, 1, 2),
+    "get_on_dim": lambda x: x.get_on_dim(1, 0),
+    "unfold": lambda x: x.unfold(1, 2, 1),
+    "reshape": lambda x: x.reshape((2, 6)),
+    "view": lambda x: x.view((4, 1, 3)),
+    "transpose": lambda x: x.transpose(0, 1),
+    "permute": lambda x: x.permute((1, 0)),
+    "squeeze": lambda x: x.unsqueeze(1).squeeze(1),
+    "unsqueeze": lambda x: x.unsqueeze(0),
+    "copy_to": lambda x: x.copy_to("cpu"),
+    "to_device": lambda x: x.to_device("cpu"),
+    "matmul": lambda x: x.matmul(x.t()),
+    "dot": lambda x: x[0].dot(x[1]),
+    "mv": lambda x: x.mv(x[0]),
+    "index_select": lambda x: x.index_select(IDX, 0),
+    "mask_fill": lambda x: x.mask_fill(MASK, 0.2),
+    "gather": lambda x: x.gather(IDX.unsqueeze(0), 1),
+    "embedding": lambda x: x.embedding(IDX),
+    "where_cond": lambda x: MASK.where_cond(x, -x),
+    "split": lambda x: x.split(2)[1],
+    "split_with_sizes": lambda x: x.split_with_sizes([1, 3])[1],
+    "movedim": lambda x: x.movedim(0, 1),
+    "movedims": lambda x: x.movedims([0], [1]),
+    "swap_dims": lambda x: x.swap_dims(0, 1),
+    "squeeze_dims": lambda x: x.unsqueeze(0).squeeze_dims([0]),
+    "unsqueeze_dims": lambda x: x.unsqueeze_dims([0, 2]),
+    "take": lambda x: x.take(IDX),
+    "repeat_dim": lambda x: x.repeat_dim(1, 2),
+    "repeat_interleave": lambda x: x.repeat_interleave(2, 1),
+    "iter_dim": lambda x: next(x.iter_dim()),
+    "roll": lambda x: x.roll(1, 1),
+    "roll_dims": lambda x: x.roll_dims([1, 1], [1, 0]),
+    "softmax": lambda x: x.softmax(0),
+    "diag": lambda x: x[0].diag(),
+    "copy_many_to": lambda x: Tensor.copy_many_to([x])[0],
+    "tensordot": lambda x: x.tensordot(x.t(), 1),
+    "einsum": lambda x: Tensor.einsum("ij,kj->ik", [x, x]),
+    "layer_norm": lambda x: x.layer_norm(3, eps=0.2),
+    "rms_norm": lambda x: x.rms_norm(3, eps=0.2),
+}
+
+
+def test_exhaustive_order_matrix():
+    # BackendOp is the registry parsed by the Python binding.
+    source = Path(__file__).parents[1] / "crates/rivet-core/src/backend.rs"
+    registered = set(re.findall(r'=> "(\w+)"', source.read_text()))
+    inventory = source.parents[1] / "tests/fixtures/autograd_inventory.txt"
+    rust = {
+        name
+        for line in inventory.read_text().splitlines()
+        if line.startswith(("rust primitive ", "rust composite "))
+        for name in line.split()[2:]
+    }
+    spatial = set(SPATIAL)
+    x = Tensor(1.0)
+    for order in (1, 2):
+        assert {op for op in registered if x.supports_backward(op, order=order)} == set(
+            OPS
+        ) | rust | spatial
+    with pytest.raises(ValueError):
+        x.supports_backward("not_registered", order=2)
+
+
+@pytest.mark.parametrize("op", sorted(OPS))
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_orders(op, dtype):
+    rng = np.random.default_rng(123)
+    x = Tensor.from_numpy(rng.uniform(0.2, 0.7, (3, 4)).astype(dtype)).t()
+    u = Tensor.from_numpy(rng.normal(size=x.shape).astype(dtype))
+    f = OPS[op]
+    assert x.supports_backward(op) and x.supports_backward(op, order=2)
+    for order in (0, -1, 3):
+        assert not x.supports_backward(op, order=order)
+    for unsupported in ("float16", "bfloat16", "int32"):
+        assert not x.supports_backward(op, unsupported, order=2)
+    y, pb = vjp(f, x)
+    seed = Tensor.from_numpy(np.asarray(rng.normal(size=y.shape), dtype=dtype))
+    first = pb(seed)
+    assert first.shape == x.shape and np.isfinite(first.numpy()).all()
+
+    def project(t, g):
+        return (vjp(f, t)[1](g) * u).sum()
+
+    dx, dg = grad(project, (0, 1))(x, seed)
+    for result in (dx, dg):
+        assert np.isfinite(result.numpy()).all()
+    seed_only = grad(lambda g: project(x, g))(seed)
+    np.testing.assert_array_equal(dg.numpy(), seed_only.numpy())
+    np.testing.assert_array_equal(
+        dx.numpy(), grad(lambda t: project(t, seed))(x).numpy()
+    )
+    if dtype == "float64":
+        h = 1e-5
+        plus, minus = x + h * u, x - h * u
+        tangent = (f(plus) - f(minus)) / (2 * h)
+        hv = (vjp(f, plus)[1](seed) - vjp(f, minus)[1](seed)) / (2 * h)
+        np.testing.assert_allclose(dg.numpy(), tangent.numpy(), rtol=1e-5, atol=1e-7)
+        np.testing.assert_allclose(dx.numpy(), hv.numpy(), rtol=1e-5, atol=1e-7)
+        np.testing.assert_allclose(
+            (first * u).sum().item(),
+            (tangent * seed).sum().item(),
+            rtol=1e-5,
+            atol=1e-7,
+        )
+    with pytest.raises(AutogradError) as exc:
+        grad(lambda t: grad(lambda z: project(z, seed))(t).sum())(x)
+    assert exc.value.kind == "HigherOrderUnsupported"

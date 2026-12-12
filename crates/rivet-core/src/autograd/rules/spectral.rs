@@ -1,7 +1,8 @@
 //! Real-inner-product adjoints for the trailing [real, imaginary] convention.
-use crate::autograd::graph::SavedTensor;
+use super::Context;
+use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::spectral::{self, Transform};
-use crate::{FftNorm, Result, StftOptions, Tensor};
+use crate::{FftNorm, Result, StftOptions, Storage, Tensor};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -14,7 +15,14 @@ pub(crate) enum SpectralRule {
         width: usize,
         norm: FftNorm,
     },
+    TransformAdjoint {
+        kind: Transform,
+        axis: usize,
+        length: usize,
+        norm: FftNorm,
+    },
     Stft(Arc<Frames>),
+    StftAdjoint(Arc<FrameAdjoint>),
 }
 
 #[derive(Debug)]
@@ -24,6 +32,16 @@ pub(crate) struct Frames {
     width: usize,
     signal: Option<Arc<SavedTensor>>,
     window: Option<Arc<SavedTensor>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct FrameAdjoint {
+    options: StftOptions,
+    length: usize,
+    width: usize,
+    window_grad: bool,
+    factor: Option<Arc<SavedTensor>>,
+    seed: Option<Arc<SavedTensor>>,
 }
 
 impl SpectralRule {
@@ -51,7 +69,12 @@ impl SpectralRule {
         })))
     }
 
-    pub(crate) fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
+    pub(super) fn apply(
+        &self,
+        position: usize,
+        grad: &Tensor,
+        ctx: &Context<'_>,
+    ) -> Result<Tensor> {
         match self {
             Self::Transform {
                 kind,
@@ -59,23 +82,112 @@ impl SpectralRule {
                 length,
                 width,
                 norm,
-            } => spectral::transform_adjoint(grad, *axis, *length, *width, *norm, *kind),
-            Self::Stft(plan) => {
-                let window_grad = position == 1;
-                let factor = if window_grad {
-                    &plan.signal
-                } else {
-                    &plan.window
-                };
-                spectral::frames_adjoint(
-                    grad,
-                    plan.options,
-                    plan.length,
-                    plan.width,
-                    window_grad,
-                    factor.as_ref().map(|s| (s.storage.as_ref(), &s.layout)),
-                )
+            } => {
+                let value =
+                    spectral::transform_adjoint(grad, *axis, *length, *width, *norm, *kind)?;
+                value.record([grad], || {
+                    Ok(VjpRule::Spectral(Self::TransformAdjoint {
+                        kind: *kind,
+                        axis: *axis,
+                        length: *length,
+                        norm: *norm,
+                    }))
+                })
             }
+            // Under the real-pair inner product (A*)* = A. Replaying the
+            // original transform also restores any padding and truncation.
+            Self::TransformAdjoint {
+                kind,
+                axis,
+                length,
+                norm,
+            } => grad.spectrum(*axis as isize, Some(*length), *norm, *kind),
+            Self::Stft(plan) => plan.apply(position, grad, ctx),
+            Self::StftAdjoint(plan) => plan.apply(position, grad),
         }
+    }
+}
+
+impl Frames {
+    fn apply(&self, position: usize, grad: &Tensor, ctx: &Context<'_>) -> Result<Tensor> {
+        let window_grad = position == 1;
+        let factor = if window_grad {
+            &self.signal
+        } else {
+            &self.window
+        };
+        let value = spectral::frames_adjoint(
+            grad,
+            self.options,
+            self.length,
+            self.width,
+            window_grad,
+            factor.as_ref().map(|s| {
+                let Storage::Cpu(data) = s.storage.as_ref();
+                (data.as_ref(), &s.layout)
+            }),
+        )?;
+        // Empty frame sets and empty signals define an identically zero map.
+        if ctx.0.layer.parent == 0 || self.length == 0 || grad.elem_count() == 0 {
+            return Ok(value);
+        }
+        let other = factor
+            .as_ref()
+            .map(|f| ctx.input(f, 1 - position))
+            .transpose()?;
+        value.record_optional([Some(grad), other.as_ref()], || {
+            let seed = other
+                .as_ref()
+                .is_some_and(Tensor::requires_grad)
+                .then(|| grad.save_value("stft_backward"))
+                .transpose()?;
+            Ok(VjpRule::Spectral(SpectralRule::StftAdjoint(Arc::new(
+                FrameAdjoint {
+                    options: self.options,
+                    length: self.length,
+                    width: self.width,
+                    window_grad,
+                    factor: if grad.requires_grad() {
+                        factor.clone()
+                    } else {
+                        None
+                    },
+                    seed,
+                },
+            ))))
+        })
+    }
+}
+
+impl FrameAdjoint {
+    fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
+        if position == 0 {
+            // Differentiate the inner VJP with respect to its seed.
+            let other = self.factor.as_deref().map(Tensor::from_saved).transpose()?;
+            return if self.window_grad {
+                other
+                    .expect("window VJP requires the saved signal")
+                    .stft(self.options, Some(grad))
+            } else {
+                grad.stft(self.options, other.as_ref())
+            };
+        }
+        // Differentiate with respect to the opposite operand. Exchange
+        // signal and window roles, keeping the inner spectral seed fixed.
+        let seed = Tensor::from_saved(
+            self.seed
+                .as_deref()
+                .expect("mixed STFT VJP requires a seed"),
+        )?;
+        grad.with_cpu_storage_inner(|data, layout| {
+            spectral::frames_adjoint(
+                &seed,
+                self.options,
+                self.length,
+                self.width,
+                !self.window_grad,
+                Some((data, layout)),
+            )
+        })
     }
 }

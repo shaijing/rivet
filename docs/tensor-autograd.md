@@ -1,6 +1,6 @@
 # Rivet Tensor 自动微分设计
 
-**状态**　已交付 [CPU F32/F64 一阶求导](autograd-recording.md)、[多输入与辅助结果](autograd-aux.md)、[线性回归训练闭环](autograd-training.md)和 [P1 数据与模型算子](autograd-support.md)。另支持[嵌套二阶求导](autograd-higher.md)、[半精度输入提升](autograd-precision.md)、[卷积与池化](autograd-spatial.md)以及[频域一阶反传](autograd-spectral.md)。另见[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)与[推理基线](autograd-baseline.md)。
+**状态**　已交付 [CPU F32/F64 一阶求导](autograd-recording.md)、[多输入与辅助结果](autograd-aux.md)、[线性回归训练闭环](autograd-training.md)和 [P1 数据与模型算子](autograd-support.md)。另支持[嵌套二阶求导](autograd-higher.md)、[半精度输入提升](autograd-precision.md)、[卷积与池化](autograd-spatial.md)以及[频域反传](autograd-spectral.md)。另见[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)与[推理基线](autograd-baseline.md)。
 
 ### 已提供的诊断
 
@@ -326,7 +326,7 @@ for _ in range(3):
 
 [追踪层](autograd-higher.md)支持两层纯函数变换，包括多参数混合偏导与 Hessian 向量积。内层的前向数值和可微反向表达式保留外层依赖，显式 detach 和辅助结果会去除全部历史。最外层反向及持久梯度槽继续使用无历史值。
 
-三阶变换、递归 backward 和越过父层使用内层 pullback 返回 `HigherOrderUnsupported`。一阶支持矩阵不代表二阶规则可用。关于 JVP、Jacobian、批量变换、自定义 VJP 和训练系统的判断见[扩展评估](autograd-extensions.md)。
+三阶变换、递归 backward 和越过父层使用内层 pullback 返回 `HigherOrderUnsupported`。通过 `supports_backward_order` 或 Python 的 `order=2` 查询二阶能力。关于 JVP、Jacobian、批量变换、自定义 VJP 和训练系统的判断见[扩展评估](autograd-extensions.md)。
 
 ## 9. 实施顺序与验收
 

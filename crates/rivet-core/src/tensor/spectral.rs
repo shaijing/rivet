@@ -68,7 +68,7 @@ impl Tensor {
         self.spectrum(dim, n, norm, Transform::InverseReal)
     }
 
-    fn spectrum(
+    pub(crate) fn spectrum(
         &self,
         dim: isize,
         n: Option<usize>,

@@ -1,6 +1,7 @@
-//! First-order rules for masked selection, pointwise functions and softmax.
-use crate::autograd::graph::SavedTensor;
-use crate::{DType, Error, Result, Tensor};
+//! Reverse rules for masked selection, pointwise functions and softmax.
+use crate::autograd::{VjpRule, graph::SavedTensor};
+mod softmax;
+use crate::{CpuStorageRef, DType, Error, Result, Tensor};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -26,6 +27,11 @@ pub(crate) enum ActivationRule {
         output: Arc<SavedTensor>,
         dim: usize,
     },
+    ScaledSoftmax {
+        input: Arc<SavedTensor>,
+        dim: usize,
+        seed: Option<Arc<SavedTensor>>,
+    },
 }
 
 // Real selection matters for non-finite seeds. Multiplying by a zero mask
@@ -40,6 +46,35 @@ fn select(mask: &Tensor, grad: &Tensor, keep_true: bool) -> Result<Tensor> {
 }
 
 impl ActivationRule {
+    pub(crate) fn softmax(x: &Tensor, output: &Tensor, dim: usize) -> Result<VjpRule> {
+        // Retain one snapshot. Use the normal output directly except where
+        // small probabilities or subtraction from one could lose digits.
+        let regular = output.with_cpu_storage_inner(|data, _| {
+            Ok(match data {
+                CpuStorageRef::F32(p) => p
+                    .iter()
+                    .fold(true, |ok, &v| ok & (f32::MIN_POSITIVE..0.99).contains(&v)),
+                CpuStorageRef::F64(p) => p
+                    .iter()
+                    .fold(true, |ok, &v| ok & (f64::MIN_POSITIVE..0.99).contains(&v)),
+                _ => false,
+            })
+        })?;
+        let rule = if regular {
+            Self::Softmax {
+                output: output.save_value("softmax")?,
+                dim,
+            }
+        } else {
+            Self::ScaledSoftmax {
+                input: x.save_value("softmax")?,
+                dim,
+                seed: None,
+            }
+        };
+        Ok(VjpRule::Activation(rule))
+    }
+
     pub(super) fn apply(
         &self,
         position: usize,
@@ -92,7 +127,48 @@ impl ActivationRule {
             Self::Softmax { output, dim } => {
                 let y = ctx.output(output)?;
                 let dot = grad.mul(&y)?.sum_keepdim(*dim)?;
+                // Below half an ulp of MAX, subtracting dot cannot overflow
+                // even for a cotangent equal to the largest finite number.
+                let large = dot.with_cpu_storage_inner(|data, _| {
+                    Ok(match data {
+                        CpuStorageRef::F32(v) => {
+                            v.iter().any(|v| v.abs() > f32::MAX * f32::EPSILON / 8.)
+                        }
+                        CpuStorageRef::F64(v) => {
+                            v.iter().any(|v| v.abs() > f64::MAX * f64::EPSILON / 8.)
+                        }
+                        _ => false,
+                    })
+                })?;
+                if large {
+                    // For a near-maximal weighted sum, center the seeds
+                    // before reduction. All probabilities are normal here.
+                    return Self::ScaledSoftmax {
+                        input: y.detach().log()?.save_value("softmax_backward")?,
+                        dim: *dim,
+                        seed: None,
+                    }
+                    .apply(position, grad, ctx);
+                }
                 y.mul(&grad.broadcast_sub(&dot)?)
+            }
+            Self::ScaledSoftmax { input, dim, seed } => {
+                let inner = if position == 0 { seed.as_deref() } else { None };
+                let result = softmax::pullback(input, *dim, grad, inner)?;
+                if ctx.0.layer.parent == 0 {
+                    return Ok(result);
+                }
+                let x = ctx.input(input, 0)?;
+                result.record([&x, grad], || {
+                    Ok(VjpRule::Activation(Self::ScaledSoftmax {
+                        input: input.clone(),
+                        dim: *dim,
+                        seed: x
+                            .requires_grad()
+                            .then(|| grad.save_value("softmax_backward"))
+                            .transpose()?,
+                    }))
+                })
             }
         }
     }

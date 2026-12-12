@@ -48,28 +48,15 @@ impl Context<'_> {
 
 pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor) -> Result<Tensor> {
     let ctx = Context(node);
-    if node.layer.parent != 0
-        && matches!(
-            rule,
-            VjpRule::Index(_) | VjpRule::Norm(_) | VjpRule::Spectral(_) | VjpRule::Spatial(_)
-        )
-    {
-        return Err(Error::Autograd(super::AutogradError {
-            kind: super::AutogradErrorKind::HigherOrderUnsupported,
-            op: "grad",
-            dtype: grad.dtype(),
-            reason: "indexing, feature normalization, spatial and spectral rules currently support first derivatives only".into(),
-        }));
-    }
     match rule {
-        VjpRule::Unary(rule) => rule.apply(grad, &ctx),
+        VjpRule::Unary(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Scale(0.) => grad.zeros_like(),
         VjpRule::Scale(scale) => grad.affine(*scale, 0.),
         VjpRule::Activation(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Index(rule) => rule.apply(position, grad),
-        VjpRule::Norm(rule) => rule.apply(position, grad),
-        VjpRule::Spectral(rule) => rule.apply(position, grad),
-        VjpRule::Spatial(rule) => rule.apply(position, grad),
+        VjpRule::Norm(rule) => rule.apply(position, grad, &ctx),
+        VjpRule::Spectral(rule) => rule.apply(position, grad, &ctx),
+        VjpRule::Spatial(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Add => Ok(grad.clone()),
         VjpRule::Arithmetic(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Shape(rule) => rule.apply(position, grad),

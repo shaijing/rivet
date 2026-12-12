@@ -1,0 +1,150 @@
+#![cfg(feature = "autograd")]
+
+use rivet_core::{
+    BackendOp, DType, Device, Error, Result, Tensor, TensorIndex,
+    autograd::{AutogradErrorKind, grad, grad_wrt, vjp},
+};
+
+const CPU: Device = Device::Cpu;
+
+fn apply(op: BackendOp, x: &Tensor) -> Result<Tensor> {
+    use BackendOp::*;
+    let ones = |shape: &[usize]| Tensor::ones(shape, x.dtype(), &CPU);
+    match op {
+        Add => x.add(x),
+        Mul => x.mul(x),
+        SumAll => x.sum_all(),
+        Div => ones(&[2, 3])?.div(x),
+        Sub => x.sub(&ones(&[2, 3])?),
+        BroadcastAs => x.broadcast_as([3, 2, 3]),
+        BroadcastMatmul => x.broadcast_matmul(&ones(&[2, 3, 4])?),
+        BroadcastAdd => x.broadcast_add(&ones(&[2, 1])?),
+        BroadcastDiv => ones(&[2, 1])?.broadcast_div(x),
+        BroadcastMul => x.broadcast_mul(&ones(&[3])?),
+        BroadcastSub => x.broadcast_sub(&ones(&[3])?),
+        BroadcastLeft => x.broadcast_left([3, 2]),
+        Expand => x.expand([4, 2, 3]),
+        MeanAll => x.mean_all(),
+        MeanDims => x.mean_dims(&[-1, 0], true),
+        MeanKeepdim => x.mean_keepdim(0),
+        SumDims => x.reshape([2, 1, 3])?.sum_dims(&[-1, 0], false),
+        SumKeepdim => x.sum_keepdim(1),
+        SqueezeAll => x.reshape([1, 2, 1, 3])?.squeeze_all(),
+        FlattenFrom => x.reshape([1, 2, 3])?.flatten_from(1),
+        FlattenTo => x.reshape([2, 3, 1])?.flatten_to(1),
+        ReshapeInfer => x.reshape_infer(&[-1, 2]),
+        ViewInfer => x.view_infer(&[-1, 2]),
+        Slice => x.slice(&[
+            TensorIndex::Ellipsis,
+            TensorIndex::Slice {
+                start: None,
+                stop: None,
+                step: -2,
+            },
+        ]),
+        Get => x.get(1),
+        TensordotAxes => x.tensordot_axes(&ones(&[3, 2])?, 1),
+        RepeatInterleaveCounts => {
+            x.repeat_interleave_counts(&Tensor::from_slice(&[1i64, 0, 2], 3, &CPU)?, 1)
+        }
+        LogSumExpDims => x.log_sum_exp_dims(&[-1], false),
+        LogSumExpKeepdim => x.log_sum_exp_keepdim(&[0]),
+        _ => panic!("missing executable Rust-only derivative case for {op:?}"),
+    }
+}
+
+// Squaring gives even a linear operation a nonconstant cotangent. A severed
+// reverse edge then fails the second directional difference.
+fn verify(op: BackendOp) -> Result<()> {
+    let input = Tensor::from_slice(&[0.6f64, 1.2, 1.5, 2., 2.25, 1.75], [2, 3], &CPU)?;
+    let direction = Tensor::from_slice(&[0.7f64, 0.3, 0.4, 0.9, 0.8, 0.1], [2, 3], &CPU)?;
+    let loss = |t: &Tensor| apply(op, t)?.square()?.sum_all();
+    let first = grad(loss);
+    let projected = |t: &Tensor| first(t)?.mul(&direction.to_dtype(t.dtype())?)?.sum_all();
+    let second = grad(projected);
+    let step = 1e-5;
+    let delta = direction.mul_scalar(step)?;
+    let plus = input.add(&delta)?;
+    let minus = input.sub(&delta)?;
+    let d1 = (loss(&plus)?.to_scalar::<f64>()? - loss(&minus)?.to_scalar::<f64>()?) / (2. * step);
+    let d2 = (projected(&plus)?.to_scalar::<f64>()? - projected(&minus)?.to_scalar::<f64>()?)
+        / (2. * step);
+    for (dtype, tol) in [(DType::F32, 2e-5), (DType::F64, 1e-8)] {
+        let x = input.to_dtype(dtype)?;
+        assert!(x.supports_backward(op, dtype));
+        assert!(x.supports_backward_order(op, dtype, 1));
+        assert!(x.supports_backward_order(op, dtype, 2));
+        let project = |t: &Tensor, seed: &Tensor| {
+            let (_, pb) = vjp(|v| apply(op, v), t)?;
+            pb.apply(seed)?.mul(&direction.to_dtype(dtype)?)?.sum_all()
+        };
+        let seed = apply(op, &x)?.ones_like()?;
+        let x_only = grad(|t| project(t, &seed))(&x)?;
+        let seed_only = grad(|g| project(&x, g))(&seed)?;
+        let both = grad_wrt(|p| project(&p[0], &p[1]), [0, 1])?(&[x.clone(), seed])?;
+        for (value, reference) in both.iter().zip([&x_only, &seed_only]) {
+            assert_eq!(
+                value.to_dtype(DType::F64)?.to_vec::<f64>()?,
+                reference.to_dtype(DType::F64)?.to_vec::<f64>()?
+            );
+        }
+        let tangent = apply(op, &plus)?
+            .sub(&apply(op, &minus)?)?
+            .div_scalar(2. * step)?;
+        assert_eq!(seed_only.shape(), tangent.shape());
+        for (actual, reference) in seed_only
+            .to_dtype(DType::F64)?
+            .to_vec::<f64>()?
+            .into_iter()
+            .zip(tangent.to_vec::<f64>()?)
+        {
+            assert!(
+                (actual - reference).abs() < tol * (1. + reference.abs()),
+                "{op:?} {dtype:?} seed derivative: {actual} vs {reference}"
+            );
+        }
+        let values = [first(&x)?, second(&x)?];
+        for (order, (value, reference)) in values.into_iter().zip([d1, d2]).enumerate() {
+            assert_eq!(value.shape(), x.shape());
+            assert_eq!(value.dtype(), dtype);
+            let actual = value
+                .to_dtype(DType::F64)?
+                .mul(&direction)?
+                .sum_all()?
+                .to_scalar::<f64>()?;
+            assert!(
+                reference.abs() > 1e-6 && (actual / reference - 1.).abs() < tol,
+                "{op:?} {dtype:?} order {}: {actual} vs {reference}",
+                order + 1
+            );
+        }
+        for order in [0, 3, usize::MAX] {
+            assert!(!x.supports_backward_order(op, dtype, order));
+        }
+        let third = grad(|t| second(t)?.sum_all());
+        assert!(
+            matches!(third(&x),Err(Error::Autograd(e)) if e.kind==AutogradErrorKind::HigherOrderUnsupported)
+        );
+    }
+    for dtype in [DType::I64, DType::BF16, DType::F16] {
+        assert!(!input.supports_backward_order(op, dtype, 1));
+        assert!(!input.supports_backward_order(op, dtype, 2));
+        assert!(
+            matches!(first(&input.to_dtype(dtype)?),Err(Error::Autograd(e)) if e.kind==AutogradErrorKind::InvalidLeaf)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_only_derivatives_follow_the_inventory() -> Result<()> {
+    for line in include_str!("fixtures/autograd_inventory.txt").lines() {
+        let mut row = line.split_whitespace();
+        if row.next() == Some("rust") && matches!(row.next(), Some("primitive" | "composite")) {
+            for name in row {
+                verify(name.parse()?).unwrap_or_else(|e| panic!("{name}: {e}"));
+            }
+        }
+    }
+    Ok(())
+}

@@ -36,17 +36,7 @@ pub(crate) fn pool_grad(
                         for (ox, xs) in cols.iter().enumerate() {
                             let g = seed.at(batch, channel, oy, ox);
                             if let Some(input) = values {
-                                let mut best = (ys.start, xs.start);
-                                let mut max = input.at(batch, channel, best.0, best.1);
-                                for y in ys.clone() {
-                                    for x in xs.clone() {
-                                        let value = input.at(batch, channel, y, x);
-                                        if value.is_nan() || value.greater(max) {
-                                            max = value;
-                                            best = (y, x);
-                                        }
-                                    }
-                                }
+                                let best = winner(input, batch, channel, ys, xs);
                                 let i = base + best.0 * w + best.1;
                                 dst[i] = dst[i].add(g);
                             } else {
@@ -71,4 +61,49 @@ pub(crate) fn pool_grad(
         }
     }))?;
     Ok(result.into_tensor())
+}
+
+fn winner<T: WithDType + ReduceElement>(
+    input: Image<'_, T>,
+    batch: usize,
+    channel: usize,
+    ys: &Range<usize>,
+    xs: &Range<usize>,
+) -> (usize, usize) {
+    let mut best = (ys.start, xs.start);
+    let mut max = input.at(batch, channel, best.0, best.1);
+    for y in ys.clone() {
+        for x in xs.clone() {
+            let value = input.at(batch, channel, y, x);
+            if value.is_nan() || value.greater(max) {
+                max = value;
+                best = (y, x);
+            }
+        }
+    }
+    best
+}
+
+// Apply the same fixed selection to a different tensor. Re-running max
+// on the direction would pick unrelated positions, including at ties.
+pub(crate) fn pool_selected(
+    input: &Tensor,
+    direction: &Tensor,
+    output: [usize; 2],
+    options: Option<Pool2dOptions>,
+) -> Result<Tensor> {
+    let range = |axis: usize, i: usize| match options {
+        Some(opts) => pool_range(input.dims()[axis + 2], opts, axis, i),
+        None => adaptive_range(input.dims()[axis + 2], output[axis], i),
+    };
+    let shape = [input.dims()[0], input.dims()[1], output[0], output[1]];
+    floats!(input, |T| image::<T, _>(input, |reference| image::<T, _>(
+        direction,
+        |values| {
+            write(input, shape, SpatialLayout::ChannelsFirst, |n, c, y, x| {
+                let (i, j) = winner(reference, n, c, &range(0, y), &range(1, x));
+                values.at(n, c, i, j)
+            })
+        }
+    )))
 }

@@ -792,11 +792,8 @@ impl Tensor {
     pub fn exp(&self) -> Result<Self> {
         let output = self.elementwise_value(ElementwiseOp::Exp)?;
         #[cfg(feature = "autograd")]
-        let output = output.record_with_output([self], |out| {
-            Ok(VjpRule::Activation(ActivationRule::Exp(
-                out.save_value("exp")?,
-            )))
-        })?;
+        let output =
+            output.record_with_output([self], |out| crate::autograd::UnaryRule::exp(self, out))?;
         Ok(output)
     }
 
@@ -821,7 +818,7 @@ impl Tensor {
     pub fn expm1(&self) -> Result<Self> {
         let output = self.elementwise_value(ElementwiseOp::Expm1)?;
         #[cfg(feature = "autograd")]
-        let output = output.record_unary(self, LocalOp::Expm1, "expm1")?;
+        let output = output.record_unary(self, LocalOp::Exp, "expm1")?;
         Ok(output)
     }
 

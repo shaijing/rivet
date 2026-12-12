@@ -66,6 +66,17 @@ impl Tensor {
             let output = output.record([self], || Ok(crate::autograd::VjpRule::Scale(0.)))?;
             return Ok(output);
         }
+        #[cfg(feature = "autograd")]
+        if exponent > 1 && self.requires_grad() && crate::autograd::is_grad_enabled() {
+            // Preserve forward rounding by squaring, but differentiate the
+            // whole power. Intermediate squares can round to zero or infinity.
+            let value = crate::autograd::no_grad(|| self.powi_scalar(exponent))?;
+            return value.record_unary(
+                self,
+                crate::autograd::LocalOp::Power(f64::from(exponent)),
+                "powi_scalar",
+            );
+        }
         let mut result = self.untracked_alias();
         // The leading bit already contributes the initial factor.
         for bit in (0..exponent.ilog2()).rev() {

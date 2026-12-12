@@ -1,10 +1,10 @@
 //! Local first and second derivatives. First-order reverse multiplies the
-//! seed directly into the result. Nested reverse records the slope as a
-//! function of the projected input so both factors remain differentiable.
-use super::Context;
+//! seed directly into the result. Nested reverse records the same product
+//! with edges for both the projected input and the upstream cotangent.
+use super::{Context, arithmetic::product};
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::{math::FloatElement, numerics::Unary};
-use crate::{DType, Error, Result, Tensor, WithDType};
+use crate::{CpuStorageRef, DType, Error, Result, Storage, Tensor, WithDType};
 use std::{f64::consts, sync::Arc};
 
 #[derive(Debug, Clone, Copy)]
@@ -13,7 +13,7 @@ pub(crate) enum LocalOp {
     Elu(f64),
     Power(f64),
     Log1p,
-    Expm1,
+    Exp,
     Sqrt,
     Reciprocal,
     Rsqrt,
@@ -24,7 +24,7 @@ pub(crate) enum LocalOp {
 pub(crate) struct UnaryRule {
     op: LocalOp,
     input: Arc<SavedTensor>,
-    second: bool,
+    seed: Option<Arc<SavedTensor>>,
 }
 
 impl Tensor {
@@ -34,98 +34,201 @@ impl Tensor {
             Ok(VjpRule::Unary(UnaryRule {
                 op,
                 input: x.save_value(name)?,
-                second: false,
+                seed: None,
             }))
         })
     }
 }
 
 impl UnaryRule {
-    pub(super) fn apply(&self, grad: &Tensor, ctx: &Context<'_>) -> Result<Tensor> {
-        let x = ctx.input(&self.input, 0)?;
-        if !x.requires_grad() {
-            return self.map(&x, Some(grad));
-        }
-        let slope = self.map(&x, None)?.record([&x], || {
+    // The normal output is an accurate slope. If exp has rounded to zero,
+    // a subnormal or infinity, keep x instead to rescale before rounding.
+    pub(crate) fn exp(x: &Tensor, output: &Tensor) -> Result<VjpRule> {
+        // A nested reverse also needs to combine two cotangents before
+        // rounding, even when the forward exponential is normal.
+        let nested = x.history().is_some_and(|node| node.layer.parent != 0);
+        let normal = !nested
+            && output.with_cpu_storage_inner(|storage, _| {
+                Ok(match storage {
+                    CpuStorageRef::F32(v) => v.iter().fold(true, |ok, x| ok & x.is_normal()),
+                    CpuStorageRef::F64(v) => v.iter().fold(true, |ok, x| ok & x.is_normal()),
+                    _ => false,
+                })
+            })?;
+        if normal {
+            Ok(VjpRule::Activation(super::ActivationRule::Exp(
+                output.save_value("exp")?,
+            )))
+        } else {
             Ok(VjpRule::Unary(Self {
-                second: true,
-                ..self.clone()
+                op: LocalOp::Exp,
+                input: x.save_value("exp")?,
+                seed: None,
             }))
-        })?;
-        grad.mul(&slope)
+        }
     }
 
-    fn map(&self, x: &Tensor, seed: Option<&Tensor>) -> Result<Tensor> {
-        match x.dtype() {
-            DType::F32 => self.typed::<f32>(x, seed),
-            DType::F64 => self.typed::<f64>(x, seed),
-            dtype => Err(Error::UnsupportedDTypeForOp {
-                op: "unary_backward",
-                dtype,
-            }),
+    pub(super) fn apply(
+        &self,
+        position: usize,
+        grad: &Tensor,
+        ctx: &Context<'_>,
+    ) -> Result<Tensor> {
+        if let LocalOp::Power(n) = self.op {
+            return super::arithmetic::scalar_power_backward(&self.input, n, grad, ctx);
         }
+        let outer = (ctx.0.layer.parent != 0)
+            .then(|| ctx.input(&self.input, 0))
+            .transpose()?;
+        // A seed-only VJP can reuse a bounded trigonometric slope for
+        // the outer pass instead of evaluating the same function twice.
+        // F32 must round once after weighting, as in the joint VJP.
+        if grad.dtype() == DType::F64
+            && let Some(x) = &outer
+            && !x.requires_grad()
+            && grad.requires_grad()
+        {
+            match self.op {
+                LocalOp::Numeric(Unary::Sin) => return grad.mul(&x.cos()?),
+                LocalOp::Numeric(Unary::Cos) => return grad.mul(&x.sin()?.neg()?),
+                _ => {}
+            }
+        }
+        // d(g f'(x))/dx = g f''(x), d(g f'(x))/dg = f'(x).
+        let seed = if position == 0 {
+            self.seed.as_deref()
+        } else {
+            None
+        };
+        let product = match grad.dtype() {
+            DType::F32 => self.typed::<f32>(grad, seed)?,
+            DType::F64 => self.typed::<f64>(grad, seed)?,
+            dtype => {
+                return Err(Error::UnsupportedDTypeForOp {
+                    op: "unary_backward",
+                    dtype,
+                });
+            }
+        };
+        let Some(x) = outer else {
+            return Ok(product);
+        };
+        // Keep the multiplication differentiable even for a constant x.
+        // Saving g is only necessary when propagating into x. A separately
+        // materialized f'(x) could overflow or underflow before multiplying.
+        product.record([&x, grad], || {
+            Ok(VjpRule::Unary(Self {
+                seed: x
+                    .requires_grad()
+                    .then(|| grad.save_value("unary_backward"))
+                    .transpose()?,
+                ..self.clone()
+            }))
+        })
     }
 
     fn typed<T: WithDType + FloatElement>(
         &self,
-        x: &Tensor,
-        seed: Option<&Tensor>,
+        grad: &Tensor,
+        seed: Option<&SavedTensor>,
     ) -> Result<Tensor> {
-        x.with_cpu_storage_inner(|storage, layout| {
-            let values = T::cpu_storage_ref_as_slice(storage)?;
-            let slopes = layout.strided_index().map(|i| {
-                let (first, second) = self.op.derivatives(values[i].to_f64());
-                if self.second { second } else { first }
-            });
-            match seed {
-                None => Tensor::from_exact_iter(slopes.map(T::from_f64), x.shape(), x.device()),
-                Some(g) => g.with_cpu_storage_inner(|storage, layout| {
-                    let seeds = T::cpu_storage_ref_as_slice(storage)?;
-                    let result = slopes
-                        .zip(layout.strided_index())
-                        .map(|(d, i)| T::from_f64(d * seeds[i].to_f64()));
-                    Tensor::from_exact_iter(result, x.shape(), x.device())
-                }),
+        let Storage::Cpu(input) = self.input.storage.as_ref();
+        let values = T::cpu_storage_as_slice(input)?;
+        grad.with_cpu_storage_inner(|storage, layout| {
+            let cotangent = T::cpu_storage_ref_as_slice(storage)?;
+            // Contiguous views can start at a non-zero offset. Iterating
+            // slices avoids per-element stride updates for all three inputs.
+            if let Some((a, b)) = self.input.layout.contiguous_offsets()
+                && let Some((c, d)) = layout.contiguous_offsets()
+            {
+                let pairs = values[a..b].iter().zip(&cotangent[c..d]);
+                if let Some(seed) = seed {
+                    if let Some((e, f)) = seed.layout.contiguous_offsets() {
+                        let Storage::Cpu(data) = seed.storage.as_ref();
+                        let seeds = T::cpu_storage_as_slice(data)?;
+                        let iter = pairs.zip(&seeds[e..f]).map(|((x, g), s)| {
+                            T::from_f64(self.op.product::<T>(
+                                x.to_f64(),
+                                g.to_f64(),
+                                Some(s.to_f64()),
+                            ))
+                        });
+                        return Tensor::from_exact_iter(iter, grad.shape(), grad.device());
+                    }
+                } else {
+                    let iter = pairs.map(|(x, g)| {
+                        T::from_f64(self.op.product::<T>(x.to_f64(), g.to_f64(), None))
+                    });
+                    return Tensor::from_exact_iter(iter, grad.shape(), grad.device());
+                }
+            }
+            let pairs = self
+                .input
+                .layout
+                .strided_index()
+                .zip(layout.strided_index())
+                .map(|(i, j)| (values[i].to_f64(), cotangent[j].to_f64()));
+            if let Some(seed) = seed {
+                let Storage::Cpu(data) = seed.storage.as_ref();
+                let seeds = T::cpu_storage_as_slice(data)?;
+                let iter = pairs.zip(seed.layout.strided_index()).map(|((x, g), k)| {
+                    T::from_f64(self.op.product::<T>(x, g, Some(seeds[k].to_f64())))
+                });
+                Tensor::from_exact_iter(iter, grad.shape(), grad.device())
+            } else {
+                let iter = pairs.map(|(x, g)| T::from_f64(self.op.product::<T>(x, g, None)));
+                Tensor::from_exact_iter(iter, grad.shape(), grad.device())
             }
         })
     }
 }
 
+// A finite exp can round to zero or infinity before either cotangent
+// is included. Eight factors cover all products recoverable by two seeds.
+pub(super) fn scaled_exp(x: f64, g: f64, h: f64) -> f64 {
+    if !x.is_finite() || !g.is_finite() || !h.is_finite() || x.abs() < 700. {
+        return product([x.exp(), g, h], []);
+    }
+    if g == 0. || h == 0. {
+        return g * h;
+    }
+    let r = (x * 0.125).exp();
+    product([r, r, r, r, r, r, r, r, g, h], [])
+}
+
 impl LocalOp {
-    fn derivatives(self, x: f64) -> (f64, f64) {
-        match self {
-            Self::Abs => (if x == 0. { 0. } else { x.signum() }, 0.),
-            Self::Elu(alpha) => {
+    fn product<T: WithDType>(self, x: f64, g: f64, seed: Option<f64>) -> f64 {
+        let h = seed.unwrap_or(1.);
+        match (self, seed.is_some()) {
+            (Self::Exp, _) => scaled_exp(x, g, h),
+            (Self::Reciprocal, false) => product([-g, h], [x, x]),
+            (Self::Reciprocal, true) => product([2., g, h], [x, x, x]),
+            (Self::Rsqrt, false) => product([-0.5, g, h], [x, x.sqrt()]),
+            (Self::Rsqrt, true) => product([0.75, g, h], [x, x, x.sqrt()]),
+            (Self::Sqrt, false) => product([0.5, g], [x.sqrt()]),
+            (Self::Sqrt, true) => product([-0.25, g, h], [x, x.sqrt()]),
+            (Self::Log1p, false) => product([g], [1. + x]),
+            (Self::Log1p, true) => product([-g, h], [1. + x, 1. + x]),
+            (Self::Power(_), _) => unreachable!("power uses the shared arithmetic rule"),
+            (Self::Abs, true) => 0. * g * h,
+            (Self::Abs, false) => g * if x == 0. { 0. } else { x.signum() },
+            (Self::Elu(alpha), second) => {
                 if x > 0. {
-                    (1., 0.)
+                    if second { 0. * g * h } else { g }
                 } else {
-                    let v = alpha * x.exp();
-                    (v, v)
+                    product([alpha, x.exp(), g, h], [])
                 }
             }
-            Self::Power(n) => match n {
-                0. => (0., 0.),
-                1. => (1., 0.),
-                _ => (n * x.powf(n - 1.), n * (n - 1.) * x.powf(n - 2.)),
-            },
-            Self::Log1p => {
-                let v = (1. + x).recip();
-                (v, -v * v)
+            (Self::Numeric(op), _) => {
+                let (first, curvature) = numeric(op, x);
+                match seed {
+                    // Two nonzero F32 cotangents always multiply to a
+                    // normal F64, including the smallest subnormals.
+                    Some(s) if T::DTYPE == DType::F32 => curvature * (s * g),
+                    Some(s) => product([curvature, s, g], []),
+                    None => first * g,
+                }
             }
-            Self::Expm1 => (x.exp(), x.exp()),
-            Self::Sqrt => {
-                let v = 0.5 / x.sqrt();
-                (v, -0.5 * v / x)
-            }
-            Self::Reciprocal => {
-                let v = x.recip();
-                (-v * v, 2. * v * v * v)
-            }
-            Self::Rsqrt => {
-                let v = 1. / x.sqrt();
-                (-0.5 * v / x, 0.75 * v / x / x)
-            }
-            Self::Numeric(op) => numeric(op, x),
         }
     }
 }

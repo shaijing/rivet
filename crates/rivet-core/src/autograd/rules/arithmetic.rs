@@ -1,7 +1,11 @@
 //! Elementwise reverse rules. Broadcasting is a separate view operation,
 //! so the binary rules always receive inputs of the same logical shape.
-use crate::autograd::graph::SavedTensor;
-use crate::{Error, Result, Shape, Tensor};
+mod scaled;
+use crate::autograd::{VjpRule, graph::SavedTensor};
+use crate::cpu_backend::math::FloatElement;
+use crate::{DType, Error, Result, Shape, Storage, Tensor, WithDType};
+use scaled::Partial;
+pub(super) use scaled::product;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -13,6 +17,7 @@ pub(crate) enum ArithmeticRule {
         exponent: Arc<SavedTensor>,
     },
     Sub,
+    Weighted(Box<Weighted>),
     Div {
         numerator: Option<Arc<SavedTensor>>,
         denominator: Arc<SavedTensor>,
@@ -30,57 +35,314 @@ impl ArithmeticRule {
             Self::Broadcast(shape) => sum_to_shape(grad, shape),
             Self::Sub if position == 0 => Ok(grad.clone()),
             Self::Sub | Self::Neg => grad.neg(),
-            Self::Power { base, exponent } => {
-                let x = ctx.input(base, 0)?;
-                if exponent.storage.dtype().is_int() {
-                    // Preserve integer parity, including beyond the F32 exact range.
-                    let n = Tensor::from_saved(exponent)?.to_dtype(crate::DType::I64)?;
-                    let min = n.eq_scalar(i64::from(i32::MIN))?;
-                    // Do not evaluate x^(-1) at n=0 or divide by x on
-                    // inactive lanes. A later VJP would see 0 * infinity.
-                    let zero = n.eq_scalar(0i64)?;
-                    let keep = min.logical_or(&zero)?;
-                    let lower = keep.where_cond(&n, &n.sub_scalar(1i64)?)?;
-                    let power = x.powi(&lower)?;
-                    let denominator = min.where_cond(&x, &x.ones_like()?)?;
-                    let factor = power.div(&denominator)?;
-                    let dx = grad.mul(&n.to_dtype(x.dtype())?)?.mul(&factor)?;
-                    return zero.where_cond(&dx.zeros_like()?, &dx);
-                }
-                let n = ctx.input(exponent, 1)?;
-                let zero = n.zeros_like()?;
+            Self::Power { base, exponent } => weighted(
                 if position == 0 {
-                    let singular = n.eq(&zero)?.logical_and(&x.eq(&zero)?)?;
-                    let lower = singular.where_cond(&zero, &n.affine(1., -1.)?)?;
-                    let dx = grad.mul(&n)?.mul(&x.pow(&lower)?)?;
-                    singular.where_cond(&zero, &dx)
+                    Partial::Base
                 } else {
-                    let at_zero = x.eq(&zero)?.logical_and(&n.gt(&zero)?)?;
-                    let positive = at_zero.where_cond(&x.ones_like()?, &x)?;
-                    let dn = grad.mul(&positive.pow(&n)?)?.mul(&positive.log()?)?;
-                    at_zero.where_cond(&zero, &dn)
-                }
-            }
+                    Partial::Exponent
+                },
+                base,
+                Operand::Tensor(exponent),
+                grad,
+                ctx,
+            ),
+            Self::Weighted(rule) => rule.apply(position, grad),
             Self::Div {
                 numerator,
                 denominator,
             } => {
-                let y = ctx.input(denominator, 1)?;
                 if position == 0 {
-                    return grad.div(&y);
+                    return grad.div(&ctx.input(denominator, 1)?);
                 }
-                let x = ctx.input(
-                    numerator.as_deref().ok_or(Error::InvalidArgument {
-                        op: "backward",
-                        reason: "missing numerator for division",
-                    })?,
-                    0,
-                )?;
-                // -g * ((x / y) / y) avoids overflow/underflow from squaring y.
-                grad.neg()?.mul(&x.div(&y)?.div(&y)?)
+                let x = numerator.as_ref().ok_or(Error::InvalidArgument {
+                    op: "backward",
+                    reason: "missing numerator for division",
+                })?;
+                weighted(
+                    Partial::Denominator,
+                    x,
+                    Operand::Tensor(denominator),
+                    grad,
+                    ctx,
+                )
             }
         }
     }
+}
+
+#[derive(Clone, Debug)]
+enum Operand<T> {
+    Tensor(T),
+    Scalar(f64),
+}
+
+/// Only nested reverse needs this rule. Keep its snapshots off the common
+/// node and share both operands with the original forward when possible.
+#[derive(Clone, Debug)]
+pub(crate) struct Weighted {
+    partial: Partial,
+    x: Arc<SavedTensor>,
+    y: Operand<Arc<SavedTensor>>,
+    inner_seed: Arc<SavedTensor>,
+}
+
+impl Weighted {
+    fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
+        let y = match &self.y {
+            Operand::Tensor(y) => Operand::Tensor(y),
+            Operand::Scalar(n) => Operand::Scalar(*n),
+        };
+        let inner = (position != 2).then_some(self.inner_seed.as_ref());
+        evaluate(self.partial.derivative(position), &self.x, &y, inner, grad)
+    }
+}
+
+pub(super) fn scalar_power_backward(
+    x: &Arc<SavedTensor>,
+    n: f64,
+    grad: &Tensor,
+    ctx: &super::Context<'_>,
+) -> Result<Tensor> {
+    weighted(Partial::Base, x, Operand::Scalar(n), grad, ctx)
+}
+
+fn weighted(
+    partial: Partial,
+    x: &Arc<SavedTensor>,
+    y: Operand<&Arc<SavedTensor>>,
+    grad: &Tensor,
+    ctx: &super::Context<'_>,
+) -> Result<Tensor> {
+    let value = evaluate(partial, x, &y, None, grad)?;
+    if ctx.0.layer.parent == 0 {
+        return Ok(value);
+    }
+    let base = ctx.input(x, 0)?;
+    // Integer powers only have one recorded input.
+    let rhs = match y {
+        Operand::Tensor(t) if !t.storage.dtype().is_int() => Some(ctx.input(t, 1)?),
+        _ => None,
+    };
+    value.record_optional([Some(&base), rhs.as_ref(), Some(grad)], || {
+        Ok(VjpRule::Arithmetic(ArithmeticRule::Weighted(Box::new(
+            Weighted {
+                partial,
+                x: x.clone(),
+                y: match y {
+                    Operand::Tensor(t) => Operand::Tensor(t.clone()),
+                    Operand::Scalar(n) => Operand::Scalar(n),
+                },
+                inner_seed: grad.save_value("arithmetic_backward")?,
+            },
+        ))))
+    })
+}
+
+fn evaluate(
+    partial: Partial,
+    x: &SavedTensor,
+    y: &Operand<&Arc<SavedTensor>>,
+    inner: Option<&SavedTensor>,
+    grad: &Tensor,
+) -> Result<Tensor> {
+    match grad.dtype() {
+        DType::F32 => typed::<f32>(partial, x, y, inner, grad),
+        DType::F64 => typed::<f64>(partial, x, y, inner, grad),
+        dtype => Err(Error::UnsupportedDTypeForOp {
+            op: "arithmetic_backward",
+            dtype,
+        }),
+    }
+}
+
+fn values<T: WithDType + FloatElement>(t: &SavedTensor) -> Result<impl Iterator<Item = f64> + '_> {
+    let Storage::Cpu(data) = t.storage.as_ref();
+    let data = T::cpu_storage_as_slice(data)?;
+    Ok(t.layout.strided_index().map(|i| data[i].to_f64()))
+}
+
+fn typed<T: WithDType + FloatElement>(
+    partial: Partial,
+    x: &SavedTensor,
+    y: &Operand<&Arc<SavedTensor>>,
+    inner: Option<&SavedTensor>,
+    grad: &Tensor,
+) -> Result<Tensor> {
+    if inner.is_none()
+        && let Some(result) = contiguous::<T>(partial, x, y, grad)?
+    {
+        return Ok(result);
+    }
+    let t = match y {
+        Operand::Scalar(n) => return lanes::<T>(partial, x, std::iter::repeat(*n), inner, grad),
+        Operand::Tensor(t) => t,
+    };
+    // The forward checks integer exponents fit i32. Read them directly as f64
+    // to keep parity above 2^24 without materializing an expanded exponent.
+    let Storage::Cpu(data) = t.storage.as_ref();
+    macro_rules! integers {
+        ($a:expr) => {{
+            let y = t.layout.strided_index().map(|j| $a[j] as f64);
+            lanes::<T>(partial, x, y, inner, grad)
+        }};
+    }
+    use crate::CpuStorageRef::*;
+    match data.as_ref() {
+        U8(a) => integers!(a),
+        I16(a) => integers!(a),
+        I32(a) => integers!(a),
+        U32(a) => integers!(a),
+        I64(a) => integers!(a),
+        _ => lanes::<T>(partial, x, values::<T>(t)?, inner, grad),
+    }
+}
+
+// Bounding each nonzero factor by [1e-60, 1e60] keeps all products
+// through degree four and all quotients of two products normal in f64.
+// Every nonzero f32 already satisfies this, including subnormals.
+fn bounded<T: WithDType + FloatElement>(data: &[T]) -> bool {
+    T::DTYPE == DType::F32
+        || data.iter().all(|v| {
+            let a = v.to_f64().abs();
+            a == 0. || (1e-60..=1e60).contains(&a)
+        })
+}
+
+fn scalar(y: &Operand<&Arc<SavedTensor>>) -> Option<f64> {
+    let t = match y {
+        Operand::Scalar(n) => return Some(*n),
+        Operand::Tensor(t) => t,
+    };
+    if t.layout.stride().iter().any(|&s| s != 0) || t.layout.elem_count() == 0 {
+        return None;
+    }
+    let Storage::Cpu(data) = t.storage.as_ref();
+    let i = t.layout.start_offset();
+    use crate::CpuStorageRef::*;
+    Some(match data.as_ref() {
+        U8(a) => f64::from(a[i]),
+        I16(a) => f64::from(a[i]),
+        I32(a) => f64::from(a[i]),
+        U32(a) => f64::from(a[i]),
+        I64(a) => a[i] as f64,
+        F32(a) => f64::from(a[i]),
+        F64(a) => a[i],
+        _ => return None,
+    })
+}
+
+// Dense first-order pullbacks are common in training. Dispatch outside the
+// loop so division and small integer powers can use packed f64 operations.
+fn contiguous<T: WithDType + FloatElement>(
+    partial: Partial,
+    x: &SavedTensor,
+    y: &Operand<&Arc<SavedTensor>>,
+    grad: &Tensor,
+) -> Result<Option<Tensor>> {
+    let Some((a, b)) = x.layout.contiguous_offsets() else {
+        return Ok(None);
+    };
+    let Some((c, d)) = grad.layout().contiguous_offsets() else {
+        return Ok(None);
+    };
+    let Storage::Cpu(data) = x.storage.as_ref();
+    let x = &T::cpu_storage_as_slice(data)?[a..b];
+    grad.with_cpu_storage_inner(|storage, _| {
+        let g = &T::cpu_storage_ref_as_slice(storage)?[c..d];
+        let pairs = x.iter().zip(g).map(|(a, b)| (a.to_f64(), b.to_f64()));
+        let output = match (partial, y) {
+            (Partial::Denominator, Operand::Tensor(t)) => {
+                let Some((start, end)) = t.layout.contiguous_offsets() else {
+                    return Ok(None);
+                };
+                let Storage::Cpu(data) = t.storage.as_ref();
+                let y = &T::cpu_storage_as_slice(data)?[start..end];
+                if !bounded(y) || !bounded(x) || !bounded(g) {
+                    return Ok(None);
+                }
+                Tensor::from_exact_iter(
+                    pairs.zip(y).map(|((x, g), y)| {
+                        let y = y.to_f64();
+                        T::from_f64(-g * x / (y * y))
+                    }),
+                    grad.shape(),
+                    grad.device(),
+                )?
+            }
+            (Partial::Base, Operand::Tensor(t))
+                if t.storage.dtype().is_float()
+                    && t.layout.is_contiguous()
+                    && t.layout.elem_count() > 1 =>
+            {
+                let (start, end) = t.layout.contiguous_offsets().expect("contiguous exponent");
+                let Storage::Cpu(data) = t.storage.as_ref();
+                let exponents = &T::cpu_storage_as_slice(data)?[start..end];
+                Tensor::from_exact_iter(
+                    pairs.zip(exponents).map(|((x, g), n)| {
+                        let n = n.to_f64();
+                        // Finite nonzero f32 coefficients can shift an exponent
+                        // by at most 298 bits together. If the power leaves the
+                        // f64 range the final f32 is necessarily zero or infinite.
+                        let dx = if T::DTYPE == DType::F32
+                            && x > 0.
+                            && n != 0.
+                            && g != 0.
+                            && g.is_finite()
+                            && n.is_finite()
+                        {
+                            g * n * x.powf(n - 1.)
+                        } else {
+                            Partial::Base.evaluate(x, n, g, 1.)
+                        };
+                        T::from_f64(dx)
+                    }),
+                    grad.shape(),
+                    grad.device(),
+                )?
+            }
+            (Partial::Base, _) => {
+                let Some(n @ (2. | 3. | 4.)) = scalar(y) else {
+                    return Ok(None);
+                };
+                if !bounded(x) || !bounded(g) {
+                    return Ok(None);
+                }
+                Tensor::from_exact_iter(
+                    pairs.map(|(x, g)| {
+                        T::from_f64(match n {
+                            2. => 2. * g * x,
+                            3. => 3. * g * x * x,
+                            _ => 4. * g * x * x * x,
+                        })
+                    }),
+                    grad.shape(),
+                    grad.device(),
+                )?
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(output))
+    })
+}
+
+fn lanes<T: WithDType + FloatElement>(
+    partial: Partial,
+    x: &SavedTensor,
+    rhs: impl Iterator<Item = f64>,
+    inner: Option<&SavedTensor>,
+    grad: &Tensor,
+) -> Result<Tensor> {
+    let mut inputs = values::<T>(x)?.zip(rhs);
+    let mut seeds = inner.map(values::<T>).transpose()?;
+    grad.with_cpu_storage_inner(|storage, layout| {
+        let outer = T::cpu_storage_ref_as_slice(storage)?;
+        let output = layout.strided_index().map(|i| {
+            let (x, y) = inputs.next().expect("same element count");
+            let g = seeds.as_mut().and_then(Iterator::next).unwrap_or(1.);
+            T::from_f64(partial.evaluate(x, y, g, outer[i].to_f64()))
+        });
+        Tensor::from_exact_iter(output, grad.shape(), grad.device())
+    })
 }
 
 /// Undo a broadcast by reducing leading axes and expanded singleton axes.

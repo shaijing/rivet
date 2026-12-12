@@ -103,3 +103,26 @@ fn nested_pullback_is_bound_to_its_parent() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn vjp_rejects_unrelated_temporary_seed() -> Result<()> {
+    let x = Tensor::full(2f64, (), &CPU)?;
+    let mut escaped = None;
+    let (_, pb) = vjp(
+        |t| {
+            escaped = Some(t.clone());
+            t.square()
+        },
+        &x,
+    )?;
+    let seed = escaped.unwrap();
+    assert!(
+        matches!(pb.apply(&seed), Err(Error::Autograd(e)) if e.kind == AutogradErrorKind::HigherOrderUnsupported)
+    );
+    let nested = grad(|t| vjp(Tensor::square, t)?.1.apply(&seed));
+    assert!(
+        matches!(nested(&x), Err(Error::Autograd(e)) if e.kind == AutogradErrorKind::HigherOrderUnsupported)
+    );
+    assert_eq!(pb.apply(&seed.detach())?.to_scalar::<f64>()?, 8.);
+    Ok(())
+}

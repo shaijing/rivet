@@ -88,6 +88,18 @@ impl Tensor {
         self.0.history.as_ref()
     }
 
+    // Selection offsets are relative to a dense logical input, even when the
+    // outer cotangent is a broadcast, transpose or contiguous subview.
+    pub(crate) fn read_selection(&self, positions: &crate::Layout) -> Result<Self> {
+        let dense = self.contiguous()?;
+        let layout = crate::Layout::new(
+            positions.shape().clone(),
+            positions.stride().to_vec(),
+            dense.layout().start_offset() + positions.start_offset(),
+        )?;
+        dense.with_shared_storage(layout)
+    }
+
     pub(crate) fn from_saved(saved: &SavedTensor) -> Result<Self> {
         Self::from_parts_checked(
             Arc::clone(&saved.storage),

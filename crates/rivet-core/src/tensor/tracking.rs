@@ -33,6 +33,17 @@ impl Tensor {
     pub fn supports_backward(&self, op: crate::BackendOp, dtype: crate::DType) -> bool {
         self.device().supports_backward(op, dtype)
     }
+
+    /// Query a reverse derivative order on this tensor's device.
+    #[cfg(feature = "autograd")]
+    pub fn supports_backward_order(
+        &self,
+        op: crate::BackendOp,
+        dtype: crate::DType,
+        order: usize,
+    ) -> bool {
+        self.device().supports_backward_order(op, dtype, order)
+    }
 }
 
 #[cfg(feature = "autograd")]

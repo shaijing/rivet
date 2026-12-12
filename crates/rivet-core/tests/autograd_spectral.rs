@@ -168,3 +168,93 @@ fn snapshots_keep_only_opposite_operands() -> Result<()> {
     assert_eq!(pb.apply(&sample(&[6, 2], DType::F32)?)?.dims(), [6]);
     Ok(())
 }
+
+fn assert_close(actual: &Tensor, expected: &Tensor) -> Result<()> {
+    assert_eq!(actual.dims(), expected.dims());
+    assert_eq!(actual.dtype(), expected.dtype());
+    assert!(!actual.requires_grad());
+    let values = |t: &Tensor| t.to_dtype(DType::F64)?.to_vec::<f64>();
+    for (a, e) in values(actual)?.into_iter().zip(values(expected)?) {
+        close(a, e, actual.dtype());
+    }
+    Ok(())
+}
+
+// With x fixed, the only outer dependence is the cotangent g. The VJP of
+// g -> A* g at direction u must be A u, including padding and truncation.
+fn check_double_adjoint(x: &Tensor, transform: impl Fn(&Tensor) -> Result<Tensor>) -> Result<()> {
+    let direction = x.affine(-0.7, 0.1)?;
+    let expected = transform(&direction)?;
+    let seed = sample(expected.dims(), x.dtype())?;
+    let actual = grad(|g| {
+        let (_, pb) = vjp(&transform, x)?;
+        pb.apply(g)?.mul(&direction)?.sum_all()
+    })(&seed)?;
+    assert_close(&actual, &expected)
+}
+
+#[test]
+fn fft_double_adjoint_preserves_real_pair_axes_and_length() -> Result<()> {
+    for dtype in [DType::F32, DType::F64] {
+        let real = sample(&[3, 4], dtype)?;
+        let pairs = sample(&[3, 4, 2], dtype)?;
+        for n in [1, 2, 3, 4, 5, 6, 9] {
+            for norm in NORMS {
+                for (input, op) in [
+                    (
+                        &real,
+                        Tensor::fft as fn(&Tensor, isize, Option<usize>, FftNorm) -> Result<Tensor>,
+                    ),
+                    (&real, Tensor::rfft),
+                    (&pairs, Tensor::fft_complex),
+                    (&pairs, Tensor::ifft),
+                    (&pairs, Tensor::irfft),
+                ] {
+                    for axis in [0, -1] {
+                        check_double_adjoint(input, |x| op(x, axis, Some(n), norm))?;
+                    }
+                }
+            }
+        }
+        check_double_adjoint(&sample(&[3, 0], dtype)?, |t| {
+            t.rfft(-1, Some(4), FftNorm::Ortho)
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn stft_double_adjoint_and_empty_frame_gradients() -> Result<()> {
+    let window = sample(&[3], DType::F64)?;
+    for (shape, center) in [
+        ([2, 8], true),
+        ([2, 1], false),
+        ([0, 8], true),
+        ([2, 0], true),
+    ] {
+        let signal = sample(&shape, DType::F64)?;
+        let options = StftOptions {
+            center,
+            ..StftOptions::new(4)
+        };
+        check_double_adjoint(&signal, |x| x.stft(options, None))?;
+        check_double_adjoint(&signal, |x| x.stft(options, Some(&window)))?;
+        check_double_adjoint(&window, |w| signal.stft(options, Some(w)))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn stft_mixed_partials_swap_operands_and_release_saved_values() -> Result<()> {
+    let signal = sample(&[2, 7], DType::F64)?;
+    let window = sample(&[3], DType::F64)?;
+    let opts = StftOptions::new(5);
+    let seed = sample(signal.stft(opts, Some(&window))?.dims(), DType::F64)?;
+    let loss = |x: &Tensor, w: &Tensor| x.stft(opts, Some(w))?.mul(&seed)?.sum_all();
+    let mixed_x = grad(|x| grad(|w| loss(x, w))(&window)?.mul(&window)?.sum_all());
+    let mixed_w = grad(|w| grad(|x| loss(x, w))(&signal)?.mul(&signal)?.sum_all());
+    assert_close(&mixed_x(&signal)?, &grad(|x| loss(x, &window))(&signal)?)?;
+    assert_close(&mixed_w(&window)?, &grad(|w| loss(&signal, w))(&window)?)?;
+    assert!(signal.is_storage_unique() && window.is_storage_unique() && seed.is_storage_unique());
+    Ok(())
+}

@@ -1,6 +1,6 @@
-# 卷积与池化的一阶梯度
+# 卷积与池化的梯度
 
-在 Rust 中启用 `rivet-core/autograd`，Python 已默认启用。沿用[空间算子的前向约定](tensor-spatial.md)。本阶段范围为 CPU F32、F64 的 `conv1d`、`conv2d`、`conv_transpose1d`、`conv_transpose2d`、`avg_pool2d`、`max_pool2d` 及两种自适应池化。暂不提供空间算子的高阶导数、网格采样或插值梯度。
+在 Rust 中启用 `rivet-core/autograd`，Python 已默认启用。沿用[空间算子的前向约定](tensor-spatial.md)。本阶段范围为 CPU F32、F64 的 `conv1d`、`conv2d`、`conv_transpose1d`、`conv_transpose2d`、`avg_pool2d`、`max_pool2d` 及两种自适应池化。这些操作支持二阶函数变换。网格采样和插值梯度尚未开放。
 
 ## 数学与边界
 
@@ -50,3 +50,9 @@ assert dw.numpy().tolist() == [[[3., 5.]]]
 ```
 
 [卷积与池化内核](../crates/rivet-core/src/cpu_backend/spatial) 与 [梯度规则](../crates/rivet-core/src/autograd/rules/spatial.rs) 的验收包含 [Rust 分量差分测试](../crates/rivet-core/tests/autograd_spatial.rs) 和 [Python 对照测试](../tests/test_autograd_spatial.py)。
+
+## 二阶规则
+
+卷积 B(x,w) 对两个输入分别线性。将输入梯度沿方向 h 投影后，对种子的导数是 B(h,w)，对 w 的导数是以 h 代替 x 的权重反传。交换角色可得另一混合偏导。偏置只需在空间和批次轴上求和。反传内核统一使用 NCHW，外围置换恢复用户的通道顺序。
+
+平均池化散射再求导使用原窗口和相同的除数。最大池化固定前向位置，有限并列取首个，存在 NaN 时取最后一个 NaN。对种子的导数在这些位置读取方向。对输入本身，固定种子和选点下的二阶导数取零，切换边界处不保证经典二阶导数存在。

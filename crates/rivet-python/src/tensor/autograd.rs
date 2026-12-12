@@ -53,13 +53,13 @@ impl PyTensor {
     }
 
     /// Check availability of a backward rule on this device for the given dtype.
-    #[pyo3(signature = (op, dtype=None))]
-    fn supports_backward(&self, op: &str, dtype: Option<&str>) -> PyResult<bool> {
+    #[pyo3(signature = (op, dtype=None, *, order=1))]
+    fn supports_backward(&self, op: &str, dtype: Option<&str>, order: i64) -> PyResult<bool> {
         let op = op.parse::<BackendOp>().map_err(input_error)?;
         let dtype = dtype
             .map(dtype_from_name)
             .transpose()?
             .unwrap_or_else(|| self.inner.dtype());
-        Ok(self.inner.supports_backward(op, dtype))
+        Ok(usize::try_from(order).is_ok_and(|n| self.inner.supports_backward_order(op, dtype, n)))
     }
 }

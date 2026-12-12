@@ -6,16 +6,23 @@ use std::sync::Arc;
 
 // Isolate the optional feature parameter metadata from unrelated graph nodes.
 #[derive(Clone, Debug)]
-pub(crate) struct NormRule(Box<Features>);
+pub(crate) enum NormRule {
+    Forward(Box<Features>),
+    Cast(DType),
+    Inverse {
+        normalized: Arc<SavedTensor>,
+        inverse: Arc<SavedTensor>,
+    },
+}
 
 #[derive(Clone, Debug)]
-struct Features {
+pub(crate) struct Features {
     x: Option<Arc<SavedTensor>>,
     weight: Option<Arc<SavedTensor>>,
     weight_shape: Option<Shape>,
     bias_shape: Option<Shape>,
     width: usize,
-    sqrt_eps: f64,
+    eps: f64,
     center: bool,
 }
 
@@ -41,40 +48,154 @@ impl NormRule {
             .filter(|_| x.requires_grad())
             .map(|w| w.save_value(op))
             .transpose()?;
-        Ok(Self(Box::new(Features {
+        Ok(Self::Forward(Box::new(Features {
             x: saved_x,
             weight: saved_weight,
             weight_shape,
             bias_shape,
             width,
-            sqrt_eps: eps.sqrt(),
+            eps,
             center,
         })))
     }
 
-    pub(crate) fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
+    pub(super) fn apply(
+        &self,
+        position: usize,
+        grad: &Tensor,
+        ctx: &super::Context<'_>,
+    ) -> Result<Tensor> {
+        let features = match self {
+            Self::Forward(features) => features,
+            Self::Cast(dtype) => return grad.to_dtype(*dtype),
+            Self::Inverse {
+                normalized,
+                inverse,
+            } => {
+                // r = (mean(c²)+eps)^(-1/2), z = c*r. Centering
+                // contributes no extra term because centered z sums to zero.
+                return inverse_grad(normalized, inverse, grad);
+            }
+        };
         let missing = Error::InvalidArgument {
             op: "normalization_backward",
             reason: "missing parameter metadata",
         };
         match position {
-            0 => self.0.gradient(grad, true),
+            0 => features.gradient(grad, true, ctx),
             1 => sum_to_shape(
-                &self.0.gradient(grad, false)?,
-                self.0.weight_shape.as_ref().ok_or(missing)?,
+                &features.gradient(grad, false, ctx)?,
+                features.weight_shape.as_ref().ok_or(missing)?,
             ),
-            2 => sum_to_shape(grad, self.0.bias_shape.as_ref().ok_or(missing)?),
+            2 => sum_to_shape(grad, features.bias_shape.as_ref().ok_or(missing)?),
             _ => Err(missing),
         }
     }
 }
 
+// Keep the normalized value in the product before rounding r². In
+// particular, zero-centered data has zero curvature even if r² overflows.
+fn inverse_grad(z: &SavedTensor, r: &SavedTensor, grad: &Tensor) -> Result<Tensor> {
+    let Storage::Cpu(samples) = z.storage.as_ref();
+    let Storage::Cpu(inverses) = r.storage.as_ref();
+    let samples = f64::cpu_storage_as_slice(samples)?;
+    let inverses = f64::cpu_storage_as_slice(inverses)?;
+    let width = z.layout.dims()[1];
+    grad.with_cpu_storage_inner(|storage, layout| {
+        let seeds = f64::cpu_storage_ref_as_slice(storage)?;
+        let mut indices = z.layout.strided_index();
+        Tensor::from_exact_writer(z.layout.shape(), grad.device(), |out| {
+            for (i, j) in layout.strided_index().zip(r.layout.strided_index()) {
+                let g = seeds[i];
+                let inv = inverses[j];
+                for k in indices.by_ref().take(width) {
+                    let v = super::arithmetic::product([-g, samples[k], inv, inv], [width as f64]);
+                    out.write_next(v)?;
+                }
+            }
+            Ok(())
+        })
+    })
+}
+
+// The fused kernel accumulates in F64. Match it for nested calls, where
+// even the inverse standard deviation need not fit the input dtype.
+fn cast(value: &Tensor, dtype: DType) -> Result<Tensor> {
+    if value.dtype() == dtype {
+        return Ok(value.clone());
+    }
+    value.detach().to_dtype(dtype)?.record([value], || {
+        Ok(crate::autograd::VjpRule::Norm(NormRule::Cast(
+            value.dtype(),
+        )))
+    })
+}
+
 impl Features {
-    fn gradient(&self, grad: &Tensor, input: bool) -> Result<Tensor> {
+    fn gradient(&self, grad: &Tensor, input: bool, ctx: &super::Context<'_>) -> Result<Tensor> {
         let x = self.x.as_deref().ok_or(Error::InvalidArgument {
             op: "normalization_backward",
             reason: "missing saved input",
         })?;
+        if ctx.0.layer.parent != 0 && grad.elem_count() != 0 {
+            let value = ctx.input(x, 0)?;
+            let weight = self
+                .weight
+                .as_deref()
+                .map(|w| ctx.input(w, 1))
+                .transpose()?;
+            if value.requires_grad()
+                || grad.requires_grad()
+                || weight.as_ref().is_some_and(Tensor::requires_grad)
+            {
+                let shape = (grad.elem_count() / self.width, self.width);
+                let rows = cast(&value, DType::F64)?.reshape(shape)?;
+                let seed = cast(grad, DType::F64)?;
+                let z = if self.center {
+                    rows.layer_norm(&[self.width], None, None, self.eps)?
+                } else {
+                    rows.rms_norm(&[self.width], None, self.eps)?
+                };
+                if !input {
+                    return cast(&seed.mul(&z.reshape(grad.shape())?)?, grad.dtype());
+                }
+                let inv = match grad.dtype() {
+                    DType::F32 => self.inverse::<f32>(x, &rows)?,
+                    DType::F64 => self.inverse::<f64>(x, &rows)?,
+                    dtype => {
+                        return Err(Error::UnsupportedDTypeForOp {
+                            op: "normalization_backward",
+                            dtype,
+                        });
+                    }
+                }
+                .record_with_output([&rows], |r| {
+                    Ok(crate::autograd::VjpRule::Norm(NormRule::Inverse {
+                        normalized: z.save_value("normalization_backward")?,
+                        inverse: r.save_value("normalization_backward")?,
+                    }))
+                })?;
+                let g = match weight {
+                    Some(w) => seed.broadcast_mul(&cast(&w, DType::F64)?)?,
+                    None => seed,
+                }
+                .reshape(shape)?;
+                // Subtract a common origin before reducing, so a constant
+                // finite seed cancels even when its sum would overflow.
+                let centered = if self.center {
+                    let shifted = g.broadcast_sub(&g.narrow(1, 0, 1)?)?;
+                    shifted.broadcast_sub(&shifted.mean_keepdim(1)?)?
+                } else {
+                    g
+                };
+                let dot = centered.mul(&z)?.mean_keepdim(1)?;
+                let dx = centered
+                    .sub(&z.broadcast_mul(&dot)?)?
+                    .broadcast_mul(&inv)?
+                    .reshape(grad.shape())?;
+                return cast(&dx, grad.dtype());
+            }
+        }
         match grad.dtype() {
             DType::F32 => self.rows::<f32>(x, grad, input),
             DType::F64 => self.rows::<f64>(x, grad, input),
@@ -83,6 +204,34 @@ impl Features {
                 dtype,
             }),
         }
+    }
+
+    // Reuse scaled forward statistics, including the constant-row branch.
+    fn inverse<T: WithDType + FloatElement>(
+        &self,
+        x: &SavedTensor,
+        rows: &Tensor,
+    ) -> Result<Tensor> {
+        let Storage::Cpu(data) = x.storage.as_ref();
+        let data = T::cpu_storage_as_slice(data)?;
+        let samples = || x.layout.strided_index().map(|i| data[i].to_f64());
+        let mut scales = samples();
+        let mut moments = samples();
+        let count = rows.dims()[0];
+        Tensor::from_exact_iter(
+            (0..count).map(|_| {
+                let stats = row_stats(
+                    &mut scales,
+                    &mut moments,
+                    self.width,
+                    self.eps.sqrt(),
+                    self.center,
+                );
+                stats.inverse()
+            }),
+            (count, 1),
+            rows.device(),
+        )
     }
 
     fn rows<T: WithDType + FloatElement>(
@@ -105,8 +254,13 @@ impl Features {
                 let mut g = seeds();
                 return Tensor::from_exact_writer(grad.shape(), grad.device(), |out| {
                     for _ in 0..grad.elem_count() / width {
-                        let stats =
-                            row_stats(&mut scales, &mut moments, width, self.sqrt_eps, self.center);
+                        let stats = row_stats(
+                            &mut scales,
+                            &mut moments,
+                            width,
+                            self.eps.sqrt(),
+                            self.center,
+                        );
                         for (x, dy) in values.by_ref().zip(&mut g).take(width) {
                             out.write_next(T::from_f64(stats.normalized(x) * dy))?;
                         }
@@ -132,15 +286,39 @@ impl Features {
                 seeds().map(move |dy| dy * weights.as_mut().and_then(Iterator::next).unwrap_or(1.))
             };
             let mut reduction = weighted();
+            let mut magnitudes = weighted();
             let mut g = weighted();
             let mut projected = samples();
             Tensor::from_exact_writer(grad.shape(), grad.device(), |out| {
                 for _ in 0..grad.elem_count() / width {
-                    let stats =
-                        row_stats(&mut scales, &mut moments, width, self.sqrt_eps, self.center);
+                    let stats = row_stats(
+                        &mut scales,
+                        &mut moments,
+                        width,
+                        self.eps.sqrt(),
+                        self.center,
+                    );
+                    // Reserve exponent headroom for opposite extrema, the
+                    // sum, and the normalized projection (|z| <= sqrt(width)).
+                    let mut origin = 0.;
+                    let mut scale = 1.;
+                    if T::DTYPE == DType::F64 {
+                        let headroom = 8. * (width.next_power_of_two() as f64).powi(2);
+                        let mut row = magnitudes.by_ref().take(width);
+                        let first = row.next().expect("nonempty row");
+                        let largest = row.fold(first.abs(), |m, v| m.max(v.abs()));
+                        if largest > f64::MAX / headroom {
+                            scale = headroom;
+                            if self.center {
+                                origin = first / scale;
+                            }
+                        }
+                    }
+                    let down = scale.recip();
                     let mut mean = 0.;
                     let mut dot = 0.;
                     for (x, dy) in projected.by_ref().zip(&mut reduction).take(width) {
+                        let dy = dy * down - origin;
                         if self.center {
                             mean += dy;
                         }
@@ -149,7 +327,12 @@ impl Features {
                     mean /= width as f64;
                     dot /= width as f64;
                     for (x, dy) in values.by_ref().zip(&mut g).take(width) {
-                        let dx = (dy - mean - stats.normalized(x) * dot) * stats.inverse();
+                        let centered = dy * down - origin - mean - stats.normalized(x) * dot;
+                        let dx = if scale == 1. {
+                            centered * stats.inverse()
+                        } else {
+                            super::arithmetic::product([centered, stats.inverse(), scale], [])
+                        };
                         out.write_next(T::from_f64(dx))?;
                     }
                 }

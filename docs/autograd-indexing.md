@@ -1,4 +1,4 @@
-# 切片、索引和重叠窗口的一阶梯度
+# 切片、索引和重叠窗口的梯度
 
 CPU F32 与 F64 可通过以下操作求导。Rust 启用 `rivet-core/autograd`，Python 使用相同的 [Rust 反向规则](../crates/rivet-core/src/autograd/rules/indexing.rs)。
 
@@ -43,3 +43,7 @@ fn main() -> Result<()> {
 ```
 
 基础切片与数组高级索引有单独的入口。使用 Tensor 作为 `x[ids]` 的键时，高级索引仍会拒绝追踪。对单轴整数选择，请使用 `index_select` 或 `gather`。另支持 [flip、diag、trace、take 和 embedding](autograd-math.md)。独立的 fold 仍未接入。
+
+## 二阶伴随
+
+对逻辑选择矩阵 S，内层返回 Sᵀg。对 g 求导会重新执行 S，按原位置读取外层方向，不对索引求导。切片使用父张量的逻辑连续坐标，外层方向先整理为连续视图并保留起始偏移。负步长的翻转单独反传。重复 gather 在内层累加，在外层重复读取。重叠 unfold 的散射再求导得到相同窗口参数的 unfold。

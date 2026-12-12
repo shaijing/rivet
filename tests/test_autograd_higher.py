@@ -119,10 +119,12 @@ def test_scope_recovery_and_thread_isolation():
         lambda t: t.conv1d(Tensor.ones((1, 1, 2), dtype=t.dtype)).sum(),
     ],
 )
-def test_first_order_only_rules_cannot_silently_drop_history(fn):
+def test_linear_and_centered_sums_have_zero_curvature_and_reject_third_order(fn):
     x = Tensor.ones((1, 3))
+    second = grad(lambda t: grad(fn)(t).sum())
+    np.testing.assert_array_equal(second(x).numpy(), np.zeros(x.shape))
     with pytest.raises(AutogradError) as exc:
-        grad(lambda t: grad(fn)(t).sum())(x)
+        grad(lambda t: second(t).sum())(x)
     assert exc.value.kind == "HigherOrderUnsupported"
     assert grad(fn)(x).shape == x.shape
 
@@ -168,3 +170,23 @@ def test_unrelated_layers_require_explicit_detach():
             grad(f)(x)
         assert exc.value.kind == "HigherOrderUnsupported"
     assert grad(lambda t: t * escaped[0].detach())(x).item() == 2.0
+
+
+def test_vjp_seed_cannot_escape_an_unrelated_transform():
+    x = Tensor(2.0)
+    escaped = []
+
+    def save(t):
+        escaped.append(t)
+        return t.square()
+
+    grad(save)(x)
+
+    def apply(t, seed):
+        return vjp(lambda z: z.square(), t)[1](seed)
+
+    for f in (lambda t: apply(t, escaped[0]), grad(lambda t: apply(t, escaped[0]))):
+        with pytest.raises(AutogradError) as exc:
+            f(x)
+        assert exc.value.kind == "HigherOrderUnsupported"
+    assert grad(lambda t: apply(t, escaped[0].detach()))(x).item() == 4.0

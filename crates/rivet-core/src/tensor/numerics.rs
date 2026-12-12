@@ -113,12 +113,8 @@ impl Tensor {
     pub fn softmax(&self, dim: usize) -> Result<Self> {
         let output = self.normalize_probabilities(dim, None, false)?;
         #[cfg(feature = "autograd")]
-        let output = output.record_with_output([self], |out| {
-            Ok(VjpRule::Activation(ActivationRule::Softmax {
-                output: out.save_value("softmax")?,
-                dim,
-            }))
-        })?;
+        let output =
+            output.record_with_output([self], |y| ActivationRule::softmax(self, y, dim))?;
         Ok(output)
     }
 

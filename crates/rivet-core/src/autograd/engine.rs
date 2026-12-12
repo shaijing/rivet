@@ -38,6 +38,15 @@ fn seed_for(output: &Output, seed: Option<&Tensor>, op: &'static str) -> Result<
             seed.device(),
         )));
     }
+    // Ordinary leaf seeds are constants. A temporary from an unrelated
+    // transform would silently lose its history if treated the same way.
+    if op == "vjp"
+        && seed
+            .history()
+            .is_some_and(|node| node.layer.id != 0 && node.layer.id != output.parent)
+    {
+        return Err(super::higher_order(op, seed.dtype()));
+    }
     // Identity and add may pass this exact handle through to a leaf slot.
     Ok(
         if seed.requires_grad()

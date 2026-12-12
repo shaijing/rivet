@@ -1,4 +1,4 @@
-//! First-order spatial pullbacks. The forward wrappers have already promoted
+//! Spatial pullbacks. The forward wrappers have already promoted
 //! signals and unbatched inputs and converted the logical input axes to NCHW.
 use super::super::graph::SavedTensor;
 use crate::cpu_backend::spatial as cpu;
@@ -10,6 +10,20 @@ pub(crate) struct SpatialRule(Box<SpatialOp>);
 
 #[derive(Clone, Debug)]
 enum SpatialOp {
+    ConvAdjoint {
+        input_grad: bool,
+        factor: Option<Arc<SavedTensor>>,
+        seed: Option<Arc<SavedTensor>>,
+        factor_shape: [usize; 4],
+        options: ConvOptions<2>,
+        transpose: bool,
+    },
+    PoolAdjoint {
+        output: [usize; 2],
+        options: Option<Pool2dOptions>,
+        include_pad: bool,
+        maxima: Option<Arc<SavedTensor>>,
+    },
     Conv {
         input_shape: [usize; 4],
         weight_shape: [usize; 4],
@@ -75,8 +89,55 @@ impl SpatialRule {
         })))
     }
 
-    pub(crate) fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
+    pub(super) fn apply(
+        &self,
+        position: usize,
+        grad: &Tensor,
+        ctx: &super::Context<'_>,
+    ) -> Result<Tensor> {
         let layout = match self.0.as_ref() {
+            SpatialOp::ConvAdjoint {
+                input_grad,
+                factor,
+                seed,
+                factor_shape,
+                options,
+                transpose,
+            } => {
+                // For B(x,w), the VJP of B_x* (g,w) in g is B(h,w);
+                // the w contribution is B_w* (g,h). Swap x,w for B_w*.
+                return if position == 0 {
+                    let other =
+                        Tensor::from_saved(factor.as_deref().expect("saved convolution factor"))?;
+                    let (x, w) = if *input_grad {
+                        (grad, &other)
+                    } else {
+                        (&other, grad)
+                    };
+                    cpu::conv(x, w, None, *options, *transpose)
+                } else {
+                    let g = Tensor::from_saved(seed.as_deref().expect("saved convolution seed"))?;
+                    if *input_grad {
+                        cpu::conv_weight_grad(&g, grad, *factor_shape, *options, *transpose)
+                    } else {
+                        cpu::conv_input_grad(&g, grad, *factor_shape, *options, *transpose)
+                    }
+                };
+            }
+            SpatialOp::PoolAdjoint {
+                output,
+                options,
+                include_pad,
+                maxima,
+            } => {
+                return if let Some(saved) = maxima {
+                    cpu::pool_selected(&Tensor::from_saved(saved)?, grad, *output, *options)
+                } else if let Some(opts) = options {
+                    cpu::pool(grad, *opts, Some(*include_pad))
+                } else {
+                    cpu::adaptive(grad, *output, SpatialLayout::ChannelsFirst, true)
+                };
+            }
             SpatialOp::Conv { options, .. } => options.layout,
             SpatialOp::Pool { layout, .. } => *layout,
         };
@@ -99,27 +160,49 @@ impl SpatialRule {
                 options,
                 transpose,
             } => {
-                let saved = |s: &Option<Arc<SavedTensor>>| {
-                    Tensor::from_saved(s.as_deref().ok_or(Error::InvalidArgument {
+                if position == 2 {
+                    return g.sum_dims(&[0, 2, 3], false);
+                }
+                let input_grad = position == 0;
+                let saved = if input_grad { weight } else { input };
+                let other = ctx.input(
+                    saved.as_deref().ok_or(Error::InvalidArgument {
                         op: "conv_backward",
                         reason: "missing saved operand",
-                    })?)
+                    })?,
+                    1 - position,
+                )?;
+                let result = if input_grad {
+                    cpu::conv_input_grad(g, &other, *input_shape, *options, *transpose)?
+                } else {
+                    cpu::conv_weight_grad(g, &other, *weight_shape, *options, *transpose)?
                 };
-                match position {
-                    0 => {
-                        cpu::conv_input_grad(g, &saved(weight)?, *input_shape, *options, *transpose)
-                    }
-                    1 => cpu::conv_weight_grad(
-                        g,
-                        &saved(input)?,
-                        *weight_shape,
-                        *options,
-                        *transpose,
-                    ),
-                    2 => g.sum_dims(&[0, 2, 3], false),
-                    _ => unreachable!("convolution has at most three inputs"),
-                }
+                result.record([g, &other], || {
+                    let op = SpatialOp::ConvAdjoint {
+                        input_grad,
+                        factor: g
+                            .requires_grad()
+                            .then(|| other.save_value("conv_backward"))
+                            .transpose()?,
+                        seed: other
+                            .requires_grad()
+                            .then(|| g.save_value("conv_backward"))
+                            .transpose()?,
+                        factor_shape: if input_grad {
+                            *weight_shape
+                        } else {
+                            *input_shape
+                        },
+                        options: ConvOptions {
+                            layout: SpatialLayout::ChannelsFirst,
+                            ..*options
+                        },
+                        transpose: *transpose,
+                    };
+                    Ok(crate::autograd::VjpRule::Spatial(Self(Box::new(op))))
+                })
             }
+            SpatialOp::ConvAdjoint { .. } | SpatialOp::PoolAdjoint { .. } => unreachable!(),
             SpatialOp::Pool {
                 input_shape,
                 options,
@@ -128,7 +211,21 @@ impl SpatialRule {
                 ..
             } => {
                 let x = maxima.as_deref().map(Tensor::from_saved).transpose()?;
-                cpu::pool_grad(g, *input_shape, *options, *include_pad, x.as_ref())
+                cpu::pool_grad(g, *input_shape, *options, *include_pad, x.as_ref())?.record(
+                    [g],
+                    || {
+                        let op = SpatialOp::PoolAdjoint {
+                            output: [g.dims()[2], g.dims()[3]],
+                            options: options.map(|opts| Pool2dOptions {
+                                layout: SpatialLayout::ChannelsFirst,
+                                ..opts
+                            }),
+                            include_pad: *include_pad,
+                            maxima: maxima.clone(),
+                        };
+                        Ok(crate::autograd::VjpRule::Spatial(Self(Box::new(op))))
+                    },
+                )
             }
         }
     }

@@ -7,6 +7,16 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub(crate) enum IndexRule {
     Empty(Shape),
+    Read(Box<Layout>),
+    Take {
+        indexes: Arc<SavedTensor>,
+        dim: usize,
+    },
+    Windows {
+        dim: usize,
+        size: usize,
+        step: usize,
+    },
     View(Box<Selection>),
     Gather {
         input: Shape,
@@ -30,6 +40,9 @@ pub(crate) struct Selection {
 impl IndexRule {
     pub(crate) fn apply(&self, _position: usize, grad: &Tensor) -> Result<Tensor> {
         match self {
+            Self::Read(layout) => grad.read_selection(layout),
+            Self::Take { indexes, dim } => grad.gather(&Tensor::from_saved(indexes)?, *dim),
+            Self::Windows { dim, size, step } => grad.unfold(*dim, *size, *step),
             Self::Empty(input) => Tensor::zeros(input, grad.dtype(), grad.device()),
             Self::View(plan) => {
                 let flipped;
@@ -40,7 +53,8 @@ impl IndexRule {
                     &flipped
                 };
                 // This kernel accumulates source values at arbitrary strided offsets.
-                crate::cpu_backend::spatial::fold(source, &plan.positions, plan.input.dims())
+                crate::cpu_backend::spatial::fold(source, &plan.positions, plan.input.dims())?
+                    .record_index(source, || Ok(Self::Read(Box::new(plan.positions.clone()))))
             }
             Self::Gather {
                 input,
@@ -58,13 +72,35 @@ impl IndexRule {
                 } else {
                     indexes
                 };
-                zeros.scatter_add_gather(&indexes, grad, *dim)
+                zeros
+                    .scatter_add_gather(&indexes, grad, *dim)?
+                    .record_index(grad, || {
+                        Ok(Self::Take {
+                            indexes: indexes.save_value("gather_backward")?,
+                            dim: *dim,
+                        })
+                    })
             }
             Self::Unfold {
                 dim,
                 output_size,
                 step,
-            } => grad.fold(*dim, *output_size, *step),
+            } => {
+                let mut dims = grad.dims()[..grad.rank() - 1].to_vec();
+                dims[*dim] = *output_size;
+                let windows = Layout::contiguous(dims.as_slice()).unfold(
+                    *dim,
+                    grad.dims()[grad.rank() - 1],
+                    *step,
+                )?;
+                crate::cpu_backend::spatial::fold(grad, &windows, &dims)?.record_index(grad, || {
+                    Ok(Self::Windows {
+                        dim: *dim,
+                        size: grad.dims()[grad.rank() - 1],
+                        step: *step,
+                    })
+                })
+            }
         }
     }
 }

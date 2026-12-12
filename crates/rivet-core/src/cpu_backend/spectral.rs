@@ -356,7 +356,7 @@ pub(crate) fn frames_adjoint(
     length: usize,
     width: usize,
     window_grad: bool,
-    factor: Option<(&Storage, &Layout)>,
+    factor: Option<(crate::CpuStorageRef<'_>, &Layout)>,
 ) -> Result<Tensor> {
     match grad.dtype() {
         DType::F32 => overlap_add::<f32>(grad, options, length, width, window_grad, factor),
@@ -372,7 +372,7 @@ fn overlap_add<T: WithDType + FftNum + FloatElement>(
     length: usize,
     width: usize,
     window_grad: bool,
-    factor: Option<(&Storage, &Layout)>,
+    factor: Option<(crate::CpuStorageRef<'_>, &Layout)>,
 ) -> Result<Tensor> {
     let axis = grad.rank() - 3;
     let shape = if window_grad {
@@ -396,10 +396,10 @@ fn overlap_add<T: WithDType + FftNum + FloatElement>(
         // For dx the same window is reused on every lane. For dw the
         // opposite operand is a different strided signal on each lane.
         let (data, mut rows, step) = match factor {
-            Some((Storage::Cpu(storage), layout)) => {
+            Some((storage, layout)) => {
                 let last = layout.dims().len() - 1;
                 (
-                    T::cpu_storage_as_slice(storage)?,
+                    T::cpu_storage_ref_as_slice(storage)?,
                     Some(layout.block_offsets(last)),
                     layout.stride()[last],
                 )

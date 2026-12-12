@@ -113,3 +113,148 @@ def test_stft_uncovered_samples_and_shared_signal_window():
     np.testing.assert_array_equal(dx.numpy(), [1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0])
     dx = grad(lambda t: t.stft(7, 2, t, center=False)[0, 0, 0])(x)
     np.testing.assert_allclose(dx.numpy(), 2 * x.numpy(), atol=1e-10)
+
+
+@pytest.mark.parametrize("norm", NORMS)
+@pytest.mark.parametrize("n", [5, 6])
+@pytest.mark.parametrize("onesided", [True, False])
+def test_stft_joint_hessian_vector(norm, n, onesided):
+    rng = np.random.default_rng(227)
+    x, u = [strided(rng.normal(size=(2, 9))) for _ in range(2)]
+    w, v = [Tensor.from_numpy(rng.normal(size=(3, 2)))[:, 0] for _ in range(2)]
+
+    def energy(a, b):
+        return a.stft(n, 2, b, onesided=onesided, norm=norm).square().sum()
+
+    df = grad(energy, (1, 0))
+
+    def projection(a, b):
+        dw, dx = df(a, b)
+        return (dx * u).sum() + (dw * v).sum()
+
+    hw, hx = grad(projection, (1, 0))(x, w)
+    for h in (1e-5, 1e-6):
+        plus = df(x + h * u, w + h * v)
+        minus = df(x - h * u, w - h * v)
+        for actual, p, m in zip((hw, hx), plus, minus, strict=True):
+            expected = (p - m) / (2 * h)
+            np.testing.assert_allclose(
+                actual.numpy(), expected.numpy(), rtol=1e-7, atol=1e-7
+            )
+
+
+def test_shared_window_second_derivative():
+    x = Tensor([0.5, -1.0, 1.5, 0.0], dtype="float64")
+
+    def energy(t):
+        return (
+            t.stft(4, 1, t, center=False, onesided=False, norm="ortho").square().sum()
+        )
+
+    # Parseval gives sum(x**4) when x is both the signal and its window.
+    actual = grad(lambda t: grad(energy)(t).sum())(x)
+    np.testing.assert_allclose(actual.numpy(), 12 * x.numpy() ** 2, atol=1e-10)
+
+
+@pytest.mark.parametrize("op", ["fft", "fft_complex", "ifft", "rfft", "irfft"])
+@pytest.mark.parametrize("reference", ["finite_difference", "torch", "jax"])
+def test_fourier_second_derivative(op, reference):
+    rng = np.random.default_rng(723)
+    paired = op in ("fft_complex", "ifft", "irfft")
+    shape = (4, 2, 2) if paired else (4, 2)
+    a, u = (rng.normal(size=shape) for _ in range(2))
+    x, direction = strided(a), strided(u)
+
+    def energy(t):
+        return getattr(t, op)(0, 5, "ortho").square().sum()
+
+    df = grad(energy)
+    actual = grad(lambda t: (df(t) * direction).sum())(x)
+    if reference == "finite_difference":
+        for h in (1e-5, 1e-6):
+            difference = (df(x + h * direction) - df(x - h * direction)) / (2 * h)
+            np.testing.assert_allclose(
+                actual.numpy(), difference.numpy(), rtol=1e-7, atol=1e-7
+            )
+        return
+    name = "fft" if op == "fft_complex" else op
+    if reference == "torch":
+        torch = pytest.importorskip("torch")
+        ta = torch.tensor(a, requires_grad=True)
+        transform = getattr(torch.fft, name)
+        y = transform(
+            torch.view_as_complex(ta) if paired else ta, n=5, dim=0, norm="ortho"
+        )
+        loss = (torch.view_as_real(y) if y.is_complex() else y).square().sum()
+        (first,) = torch.autograd.grad(loss, ta, create_graph=True)
+        (expected,) = torch.autograd.grad(first, ta, torch.tensor(u))
+    else:
+        jax = pytest.importorskip("jax")
+        import jax.numpy as jnp
+
+        def jax_energy(t):
+            z = t[..., 0] + 1j * t[..., 1] if paired else t
+            y = getattr(jnp.fft, name)(z, n=5, axis=0, norm="ortho")
+            return (y.real**2 + y.imag**2).sum()
+
+        with jax_x64(jax):
+            _, expected = jax.jvp(jax.grad(jax_energy), (a,), (u,))
+    np.testing.assert_allclose(actual.numpy(), expected, rtol=1e-10, atol=1e-10)
+
+
+def jax_x64(jax):
+    return (
+        jax.enable_x64()
+        if hasattr(jax, "enable_x64")
+        else jax.experimental.enable_x64()
+    )
+
+
+@pytest.mark.parametrize("framework", ["jax", "torch"])
+def test_stft_signal_and_window_hessian_against_frameworks(framework):
+    rng = np.random.default_rng(332)
+    a, b, u, v = (rng.normal(size=s) for s in ((2, 9), 3, (2, 9), 3))
+    x, w, dx, dw = map(Tensor.from_numpy, (a, b, u, v))
+
+    def energy(t, window):
+        return t.stft(5, 2, window, norm="ortho").square().sum()
+
+    def projected(t, window):
+        gx, gw = grad(energy, (0, 1))(t, window)
+        return (gx * dx).sum() + (gw * dw).sum()
+
+    actual = grad(projected, (0, 1))(x, w)
+    if framework == "torch":
+        torch = pytest.importorskip("torch")
+        inputs = tuple(torch.tensor(t, requires_grad=True) for t in (a, b))
+        y = torch.stft(
+            inputs[0],
+            5,
+            2,
+            3,
+            inputs[1],
+            pad_mode="constant",
+            normalized=True,
+            return_complex=True,
+        )
+        loss = torch.view_as_real(y).square().sum()
+        first = torch.autograd.grad(loss, inputs, create_graph=True)
+        expected = torch.autograd.grad(
+            first, inputs, (torch.tensor(u), torch.tensor(v))
+        )
+    else:
+        jax = pytest.importorskip("jax")
+        import jax.numpy as jnp
+
+        def jax_energy(t, window):
+            # Gather overlapping frames and zero-pad both the signal and window.
+            padded = jnp.pad(t, ((0, 0), (2, 2)))
+            indices = jnp.arange(5)[:, None] * 2 + jnp.arange(5)
+            frames = padded[:, indices] * jnp.pad(window, (1, 1))
+            y = jnp.fft.rfft(frames, norm="ortho")
+            return (y.real**2 + y.imag**2).sum()
+
+        with jax_x64(jax):
+            _, expected = jax.jvp(jax.grad(jax_energy, (0, 1)), (a, b), (u, v))
+    for result, reference in zip(actual, expected, strict=True):
+        np.testing.assert_allclose(result.numpy(), reference, atol=1e-10, rtol=1e-10)
