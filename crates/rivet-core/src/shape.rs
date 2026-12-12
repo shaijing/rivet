@@ -1,5 +1,17 @@
 use crate::{Error, Result};
 
+pub(crate) fn checked_element_count(dims: &[usize]) -> Result<usize> {
+    match dims
+        .iter()
+        .try_fold(1usize, |count, &dim| count.checked_mul(dim))
+    {
+        Some(count) => Ok(count),
+        // A zero axis makes the whole product zero even if a prefix overflowed.
+        None if dims.contains(&0) => Ok(0),
+        None => Err(Error::ShapeElementCountOverflow),
+    }
+}
+
 /// The dimensions of a tensor. An empty shape represents a scalar.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Shape {
@@ -19,23 +31,20 @@ impl Shape {
         self.dims.len()
     }
 
+    /// Logical element count, saturating at `usize::MAX` for oversized shapes.
+    /// Any zero dimension makes the shape empty, regardless of axis order.
     pub fn elem_count(&self) -> usize {
-        self.dims
-            .iter()
-            .try_fold(1usize, |count, &dim| count.checked_mul(dim))
-            .unwrap_or(usize::MAX)
+        self.checked_elem_count().unwrap_or(usize::MAX)
     }
 
     /// Computes the number of logical elements without allowing overflow to
     /// enter an allocation or shape transformation boundary.
     pub fn checked_elem_count(&self) -> Result<usize> {
-        self.dims
-            .iter()
-            .try_fold(1usize, |count, &dim| count.checked_mul(dim))
-            .ok_or(Error::ShapeElementCountOverflow)
+        checked_element_count(&self.dims)
     }
 
-    /// Row-major element strides for this shape.
+    /// Row-major element strides for this shape. An unrepresentable suffix
+    /// product saturates at `usize::MAX`. Empty shapes never use it for access.
     pub fn stride_contiguous(&self) -> Vec<usize> {
         let mut strides = Vec::with_capacity(self.rank());
         let mut stride = 1usize;

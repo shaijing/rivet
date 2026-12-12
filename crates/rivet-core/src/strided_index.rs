@@ -18,10 +18,7 @@ impl<'a> StridedIndex<'a> {
             stride,
             index: vec![0; dims.len()],
             next_storage_index: start_offset,
-            remaining: dims
-                .iter()
-                .try_fold(1usize, |count, &dim| count.checked_mul(dim))
-                .unwrap_or(usize::MAX),
+            remaining: crate::shape::checked_element_count(dims).unwrap_or(usize::MAX),
         }
     }
 

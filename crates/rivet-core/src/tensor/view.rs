@@ -9,13 +9,12 @@ impl Tensor {
         self.from_validated_shared_storage(self.layout().narrow(dim, start, len)?)
     }
 
-    /// Returns one row of the first dimension without constructing an
-    /// intermediate singleton view.
-    pub(crate) fn row_view(&self, index: usize) -> Result<Self> {
-        let dim_size = self.dims().first().copied().ok_or(Error::InvalidRank {
-            expected: 1,
-            actual: self.rank(),
-        })?;
+    /// Returns a view of the row at `index`, preserving all remaining strides.
+    /// For a scalar, returns a clone of the handle regardless of the index.
+    pub fn get(&self, index: usize) -> Result<Self> {
+        let Some(&dim_size) = self.dims().first() else {
+            return Ok(self.clone());
+        };
         if index >= dim_size {
             return Err(Error::InvalidNarrow {
                 dim: 0,
@@ -40,18 +39,6 @@ impl Tensor {
             offset,
         )?;
         self.from_validated_shared_storage(layout)
-    }
-
-    /// Returns the slice at index `i` on the first dimension.
-    pub fn get(&self, i: usize) -> Result<Self> {
-        if self.rank() == 0 {
-            return Ok(self.clone());
-        }
-        if self.is_contiguous() {
-            self.row_view(i)
-        } else {
-            self.narrow(0, i, 1)?.reshape(&self.dims()[1..])
-        }
     }
 
     /// Returns the slice at `index` on `dim`, removing that dimension.
@@ -188,15 +175,16 @@ impl Tensor {
     /// Rolls values along one dimension, wrapping values that cross an edge.
     pub fn roll(&self, shift: i32, dim: usize) -> Result<Self> {
         let size = self.dim(dim)?;
-        if size == 0 {
+        if self.elem_count() == 0 {
             return Ok(self.clone());
         }
-        let shift = shift.rem_euclid(size as i32) as usize;
-        if shift == 0 {
+        let amount = shift.unsigned_abs() as usize % size;
+        if amount == 0 {
             return Ok(self.clone());
         }
-        let first = self.narrow(dim, 0, size - shift)?;
-        let second = self.narrow(dim, size - shift, shift)?;
+        let split = if shift < 0 { amount } else { size - amount };
+        let first = self.narrow(dim, 0, split)?;
+        let second = self.narrow(dim, split, size - split)?;
         Self::cat(&[&second, &first], dim)
     }
 
@@ -213,10 +201,7 @@ impl Tensor {
         }
 
         let mut dims = self.dims()[..start].to_vec();
-        let flattened = self.dims()[start..=end]
-            .iter()
-            .try_fold(1usize, |count, &dim| count.checked_mul(dim))
-            .ok_or(Error::ShapeElementCountOverflow)?;
+        let flattened = crate::shape::checked_element_count(&self.dims()[start..=end])?;
         dims.push(flattened);
         dims.extend_from_slice(&self.dims()[end + 1..]);
         self.reshape(dims)

@@ -1054,6 +1054,10 @@ pub(crate) fn cat_map<T: Copy>(
         .iter()
         .map(|(values, layout)| Ok((ValidatedValues::new(values, layout)?, *layout)))
         .collect::<Result<Vec<_>>>()?;
+    // Avoid computing or iterating an oversized prefix of an empty result.
+    if output_shape.contains(&0) {
+        return Ok(());
+    }
     let inner = Shape::from(output_shape[dim + 1..].to_vec()).checked_elem_count()?;
     let outer = Shape::from(output_shape[..dim].to_vec()).checked_elem_count()?;
     let mut logical_indices = inputs

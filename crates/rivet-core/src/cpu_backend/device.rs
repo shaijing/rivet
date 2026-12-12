@@ -1,4 +1,4 @@
-use super::buffer::AlignedBuffer;
+use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::storage::CpuStorage;
 use crate::backend::{BackendDevice, BackendStorage};
 use crate::{DType, Layout, Result, Shape};
@@ -29,44 +29,42 @@ impl BackendStorage for CpuStorage {
     }
 }
 
+fn filled<T: Copy>(value: T, count: usize) -> Result<AlignedBuffer<T>> {
+    let mut builder = AlignedBufferBuilder::new(count)?;
+    builder.extend_repeated(value, count)?;
+    builder.finish()
+}
+
 impl BackendDevice for CpuDevice {
     type Storage = CpuStorage;
 
     fn zeros(&self, shape: &Shape, dtype: DType) -> Result<Self::Storage> {
         let count = shape.checked_elem_count()?;
         Ok(match dtype {
-            DType::U8 => CpuStorage::U8(AlignedBuffer::from_vec(vec![0; count])?),
-            DType::U32 => CpuStorage::U32(AlignedBuffer::from_vec(vec![0; count])?),
-            DType::I16 => CpuStorage::I16(AlignedBuffer::from_vec(vec![0; count])?),
-            DType::I32 => CpuStorage::I32(AlignedBuffer::from_vec(vec![0; count])?),
-            DType::I64 => CpuStorage::I64(AlignedBuffer::from_vec(vec![0; count])?),
-            DType::BF16 => {
-                CpuStorage::BF16(AlignedBuffer::from_vec(vec![bf16::from_f32(0.0); count])?)
-            }
-            DType::F16 => {
-                CpuStorage::F16(AlignedBuffer::from_vec(vec![f16::from_f32(0.0); count])?)
-            }
-            DType::F32 => CpuStorage::F32(AlignedBuffer::from_vec(vec![0.0; count])?),
-            DType::F64 => CpuStorage::F64(AlignedBuffer::from_vec(vec![0.0; count])?),
+            DType::U8 => CpuStorage::U8(filled(0, count)?),
+            DType::U32 => CpuStorage::U32(filled(0, count)?),
+            DType::I16 => CpuStorage::I16(filled(0, count)?),
+            DType::I32 => CpuStorage::I32(filled(0, count)?),
+            DType::I64 => CpuStorage::I64(filled(0, count)?),
+            DType::BF16 => CpuStorage::BF16(filled(bf16::from_f32(0.0), count)?),
+            DType::F16 => CpuStorage::F16(filled(f16::from_f32(0.0), count)?),
+            DType::F32 => CpuStorage::F32(filled(0.0, count)?),
+            DType::F64 => CpuStorage::F64(filled(0.0, count)?),
         })
     }
 
     fn ones(&self, shape: &Shape, dtype: DType) -> Result<Self::Storage> {
         let count = shape.checked_elem_count()?;
         Ok(match dtype {
-            DType::U8 => CpuStorage::U8(AlignedBuffer::from_vec(vec![1; count])?),
-            DType::U32 => CpuStorage::U32(AlignedBuffer::from_vec(vec![1; count])?),
-            DType::I16 => CpuStorage::I16(AlignedBuffer::from_vec(vec![1; count])?),
-            DType::I32 => CpuStorage::I32(AlignedBuffer::from_vec(vec![1; count])?),
-            DType::I64 => CpuStorage::I64(AlignedBuffer::from_vec(vec![1; count])?),
-            DType::BF16 => {
-                CpuStorage::BF16(AlignedBuffer::from_vec(vec![bf16::from_f32(1.0); count])?)
-            }
-            DType::F16 => {
-                CpuStorage::F16(AlignedBuffer::from_vec(vec![f16::from_f32(1.0); count])?)
-            }
-            DType::F32 => CpuStorage::F32(AlignedBuffer::from_vec(vec![1.0; count])?),
-            DType::F64 => CpuStorage::F64(AlignedBuffer::from_vec(vec![1.0; count])?),
+            DType::U8 => CpuStorage::U8(filled(1, count)?),
+            DType::U32 => CpuStorage::U32(filled(1, count)?),
+            DType::I16 => CpuStorage::I16(filled(1, count)?),
+            DType::I32 => CpuStorage::I32(filled(1, count)?),
+            DType::I64 => CpuStorage::I64(filled(1, count)?),
+            DType::BF16 => CpuStorage::BF16(filled(bf16::from_f32(1.0), count)?),
+            DType::F16 => CpuStorage::F16(filled(f16::from_f32(1.0), count)?),
+            DType::F32 => CpuStorage::F32(filled(1.0, count)?),
+            DType::F64 => CpuStorage::F64(filled(1.0, count)?),
         })
     }
 

@@ -331,10 +331,13 @@ impl Tensor {
         }
         let values = self.to_vec::<T>()?;
         let width = self.dims()[1];
+        let mut rows = output_vec(self.dims()[0])?;
         if width == 0 {
-            return Ok((0..self.dims()[0]).map(|_| Vec::new()).collect());
+            rows.resize_with(self.dims()[0], Vec::new);
+        } else {
+            rows.extend(values.chunks(width).map(ToOwned::to_owned));
         }
-        Ok(values.chunks(width).map(ToOwned::to_owned).collect())
+        Ok(rows)
     }
 
     pub fn to_vec3<T: WithDType>(&self) -> Result<Vec<Vec<Vec<T>>>> {
@@ -348,10 +351,10 @@ impl Tensor {
         let [dim0, dim1, dim2] = self.dims() else {
             unreachable!("rank was checked above");
         };
-        let mut output = Vec::with_capacity(*dim0);
+        let mut output = output_vec(*dim0)?;
         let mut offset = 0usize;
         for _ in 0..*dim0 {
-            let mut rows = Vec::with_capacity(*dim1);
+            let mut rows = output_vec(*dim1)?;
             for _ in 0..*dim1 {
                 let end = offset.checked_add(*dim2).ok_or(Error::StorageOutOfBounds)?;
                 rows.push(
@@ -376,6 +379,19 @@ impl Tensor {
     }
 }
 
+// Broadcast views and nested vectors for empty shapes may require more
+// bytes than a Vec can address, even when the source storage is tiny.
+fn output_vec<T>(len: usize) -> Result<Vec<T>> {
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(len)
+        .map_err(|_| Error::AllocationFailed {
+            bytes: len.saturating_mul(size_of::<T>()),
+            alignment: align_of::<T>(),
+        })?;
+    Ok(output)
+}
+
 fn logical_values<T: Copy>(values: &[T], layout: &Layout) -> Result<Vec<T>> {
     if let Some((start, end)) = layout.contiguous_offsets() {
         return values
@@ -383,8 +399,10 @@ fn logical_values<T: Copy>(values: &[T], layout: &Layout) -> Result<Vec<T>> {
             .map(ToOwned::to_owned)
             .ok_or(Error::StorageOutOfBounds);
     }
-    layout
-        .strided_index()
-        .map(|index| values.get(index).copied().ok_or(Error::StorageOutOfBounds))
-        .collect()
+    let indices = layout.strided_index();
+    let mut output = output_vec(indices.len())?;
+    for index in indices {
+        output.push(*values.get(index).ok_or(Error::StorageOutOfBounds)?);
+    }
+    Ok(output)
 }

@@ -482,6 +482,57 @@ fn exact_iter_construction_writes_final_storage_directly() {
 }
 
 #[test]
+fn get_preserves_strides_and_offsets_on_non_contiguous_views() -> rivet_core::Result<()> {
+    let source = Tensor::from_vec((0u8..24).collect(), [2, 3, 4], &Device::Cpu)?;
+    let view = source.narrow(2, 1, 2)?.transpose(1, 2)?;
+    let row = view.get(1)?;
+    assert!(row.same_storage(&source));
+    assert_eq!(row.dims(), &[2, 3]);
+    assert_eq!(row.stride(), &[1, 4]);
+    assert_eq!(row.layout().start_offset(), 13);
+    assert_eq!(row.to_vec::<u8>()?, [13, 17, 21, 14, 18, 22]);
+    assert!(matches!(view.get(2), Err(Error::InvalidNarrow { .. })));
+
+    let broadcast = row.narrow(0, 1, 1)?.broadcast_as([4, 2, 3])?;
+    let repeated = broadcast.get(3)?;
+    assert!(repeated.same_storage(&source));
+    assert_eq!(repeated.stride(), &[0, 4]);
+    assert_eq!(repeated.layout().start_offset(), 14);
+    assert_eq!(repeated.to_vec::<u8>()?, [14, 18, 22, 14, 18, 22]);
+
+    let empty = view.narrow(1, 0, 0)?.get(1)?;
+    assert!(empty.same_storage(&source));
+    assert_eq!(empty.dims(), &[0, 3]);
+    assert_eq!(empty.stride(), &[1, 4]);
+    assert!(empty.to_vec::<u8>()?.is_empty());
+
+    let scalar = row.get(1)?.get(0)?;
+    assert_eq!(scalar.get(usize::MAX)?.id(), scalar.id());
+    Ok(())
+}
+
+#[test]
+fn flatten_and_roll_handle_extreme_dimensions() -> rivet_core::Result<()> {
+    let empty = Tensor::zeros([usize::MAX, 2, 0], DType::U8, &Device::Cpu)?;
+    assert_eq!(empty.flatten(0, 2)?.dims(), &[0]);
+    assert!(matches!(
+        empty.flatten(0, 1),
+        Err(Error::ShapeElementCountOverflow)
+    ));
+    assert_eq!(empty.roll(1, 1)?.id(), empty.id());
+    assert!(matches!(empty.roll(1, 3), Err(Error::InvalidDim { .. })));
+
+    let data = Tensor::from_vec(vec![0u8, 1, 2], [3], &Device::Cpu)?;
+    assert_eq!(data.roll(i32::MIN, 0)?.to_vec::<u8>()?, [2, 0, 1]);
+    #[cfg(target_pointer_width = "64")]
+    {
+        let wide = data.narrow(0, 0, 1)?.broadcast_as([1usize << 32])?;
+        assert_eq!(wide.roll(0, 0)?.id(), wide.id());
+    }
+    Ok(())
+}
+
+#[test]
 fn phase1_view_composition_preserves_logical_order_and_storage_contracts() {
     let tensor = Tensor::from_vec((0u8..24).collect(), [2, 3, 4], &Device::Cpu).unwrap();
 

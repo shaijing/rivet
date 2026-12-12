@@ -1,12 +1,8 @@
 use crate::error::to_py_err;
-use half::{bf16, f16};
-use numpy::{
-    PyArrayDyn, PyArrayMethods,
-    ndarray::{ArrayViewD, IxDyn, ShapeBuilder},
-};
+use half::f16;
+use numpy::{PY_ARRAY_API, PyArrayDescrMethods, PyArrayDyn, PyArrayMethods, dtype, npyffi};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use rivet_core::{DType, Device, Tensor};
-use rivet_vision::api::invalid_argument;
 
 pub(crate) fn tensor_from_numpy(value: &Bound<'_, PyAny>) -> PyResult<Tensor> {
     macro_rules! read {
@@ -53,66 +49,77 @@ struct TensorArrayOwner {
 /// boundary for the Python API.
 pub(crate) fn tensor_to_numpy(py: Python<'_>, tensor: Tensor) -> PyResult<Py<PyAny>> {
     let view = tensor.cpu_view().map_err(to_py_err)?;
-    let shape = view.dims.to_vec();
-    let strides = view.strides.to_vec();
-    if strides.iter().any(|&stride| {
-        stride
-            .checked_mul(view.dtype.size_in_bytes())
-            .is_none_or(|bytes| bytes > isize::MAX as usize)
-    }) || view.elements > isize::MAX as usize
-    {
-        return Err(to_py_err(invalid_argument(
-            "tensor layout cannot be represented by NumPy",
-        )));
-    }
-    // The validated view bounds cover the byte offset for nonempty tensors.
-    let pointer = unsafe { view.base.add(view.byte_offset) };
-    macro_rules! export {
-        ($ty:ty) => {
-            tensor_array_view_from_pointer::<$ty>(py, tensor, pointer.cast(), &shape, &strides)
-        };
-    }
-
-    match view.dtype {
-        DType::U8 => export!(u8),
-        DType::U32 => export!(u32),
-        DType::I16 => export!(i16),
-        DType::I32 => export!(i32),
-        DType::I64 => export!(i64),
-        DType::BF16 => {
-            // NumPy does not ship bfloat16 on every supported version. The
-            // numpy crate can use an external provider such as ml_dtypes,
-            // but turn its absence into a normal Python error instead of the
-            // provider lookup panicking inside Element::get_dtype.
-            numpy::PyArrayDescr::new(py, "bfloat16").map_err(|_| {
-                pyo3::exceptions::PyTypeError::new_err(
-                    "NumPy bfloat16 support is required for a zero-copy BF16 view",
-                )
-            })?;
-            export!(bf16)
+    let invalid_layout = || PyValueError::new_err("tensor layout cannot be represented by NumPy");
+    let rank = i32::try_from(view.dims.len()).map_err(|_| invalid_layout())?;
+    let item_size = view.dtype.size_in_bytes();
+    // NumPy checks the byte product of nonzero dimensions even for empty
+    // arrays. Check before converting unsigned metadata to npy_intp.
+    let mut shape = Vec::with_capacity(view.dims.len());
+    let mut strides = Vec::with_capacity(view.strides.len());
+    let mut bytes = item_size;
+    for (&dim, &stride) in view.dims.iter().zip(view.strides) {
+        bytes = bytes.checked_mul(dim.max(1)).ok_or_else(invalid_layout)?;
+        if bytes > isize::MAX as usize {
+            return Err(invalid_layout());
         }
-        DType::F16 => export!(f16),
-        DType::F32 => export!(f32),
-        DType::F64 => export!(f64),
+        shape.push(dim as isize);
+        let stride = stride.checked_mul(item_size).ok_or_else(invalid_layout)?;
+        strides.push(isize::try_from(stride).map_err(|_| invalid_layout())?);
     }
-}
-
-fn tensor_array_view_from_pointer<T: numpy::Element>(
-    py: Python<'_>,
-    tensor: Tensor,
-    pointer: *const T,
-    shape: &[usize],
-    strides: &[usize],
-) -> PyResult<Py<PyAny>> {
-    let view = unsafe {
-        // ndarray takes element strides; NumPy receives byte strides through
-        // borrow_from_array below.
-        ArrayViewD::from_shape_ptr(IxDyn(shape).strides(IxDyn(strides)), pointer)
+    let descr = match view.dtype {
+        DType::U8 => dtype::<u8>(py),
+        DType::U32 => dtype::<u32>(py),
+        DType::I16 => dtype::<i16>(py),
+        DType::I32 => dtype::<i32>(py),
+        DType::I64 => dtype::<i64>(py),
+        DType::F16 => dtype::<f16>(py),
+        DType::F32 => dtype::<f32>(py),
+        DType::F64 => dtype::<f64>(py),
+        DType::BF16 => numpy::PyArrayDescr::new(py, "bfloat16").map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err(
+                "NumPy bfloat16 support is required for a zero-copy BF16 view",
+            )
+        })?,
     };
+    if descr.itemsize() != item_size || descr.has_object() {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "incompatible NumPy dtype for tensor storage",
+        ));
+    }
+    // BF16 can be registered by an external NumPy dtype provider.
+    if descr.itemsize() != item_size || descr.has_object() {
+        return Err(PyValueError::new_err("incompatible NumPy dtype"));
+    }
+    // SAFETY: cpu_view validates every nonempty address and gives empty
+    // views a zero offset, even for slices past the last storage element.
+    let data = unsafe { view.base.add(view.byte_offset) };
     let owner = Py::new(py, TensorArrayOwner { _tensor: tensor })?;
-    let array = unsafe { PyArrayDyn::borrow_from_array(&view, owner.into_bound(py).into_any()) };
-    array.readwrite().make_nonwriteable();
-    Ok(array.into_any().unbind())
+    // Build the read-only array directly. An empty tensor need not have
+    // backing storage for traversing its nonzero axes as an ndarray view.
+    // SAFETY: NumPy copies both rank-sized metadata arrays and steals the
+    // descriptor reference. The owner keeps data alive until attached below.
+    let array = unsafe {
+        let ptr = PY_ARRAY_API.PyArray_NewFromDescr(
+            py,
+            npyffi::get_type_object(py, npyffi::NpyTypes::PyArray_Type),
+            descr.into_dtype_ptr(),
+            rank,
+            shape.as_mut_ptr(),
+            strides.as_mut_ptr(),
+            data.cast_mut().cast(),
+            0,
+            std::ptr::null_mut(),
+        );
+        Bound::from_owned_ptr_or_err(py, ptr)?
+    };
+    // SAFETY: array is a new ndarray with no base. SetBaseObject steals
+    // the owner reference, keeping Rivet storage alive for all child views.
+    if unsafe { PY_ARRAY_API.PyArray_SetBaseObject(py, array.as_ptr().cast(), owner.into_ptr()) }
+        < 0
+    {
+        return Err(PyErr::fetch(py));
+    }
+    Ok(array.unbind())
 }
 
 #[cfg(test)]

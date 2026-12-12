@@ -71,11 +71,18 @@ impl Layout {
         self.shape.is_fortran_contiguous(&self.stride)
     }
 
+    /// Half-open storage range for a contiguous view, if representable.
+    /// Empty views always use `0..0` for slicing because their logical start
+    /// offset may lie beyond the allocation after further view operations.
     pub fn contiguous_offsets(&self) -> Option<(usize, usize)> {
-        self.is_contiguous().then_some((
-            self.start_offset,
-            self.start_offset.checked_add(self.elem_count())?,
-        ))
+        if !self.is_contiguous() {
+            return None;
+        }
+        let len = self.checked_elem_count().ok()?;
+        if len == 0 {
+            return Some((0, 0));
+        }
+        Some((self.start_offset, self.start_offset.checked_add(len)?))
     }
 
     /// Locate the contiguous suffix at or after `first_axis` in a nonempty,
@@ -103,10 +110,6 @@ impl Layout {
     /// `start_offset` and the last one is the sum of each dimension's span.
     /// Empty layouts do not touch storage and therefore return `None`.
     pub fn storage_bounds(&self) -> Option<(usize, usize)> {
-        if self.elem_count() == 0 {
-            return None;
-        }
-
         let max_offset = self.max_storage_offset()?;
         Some((self.start_offset, max_offset))
     }
@@ -116,10 +119,8 @@ impl Layout {
     /// `None` means either that the layout is empty or that computing the
     /// offset overflowed `usize`.
     pub fn max_storage_offset(&self) -> Option<usize> {
-        if self.elem_count() == 0 {
-            return None;
-        }
-
+        // A zero dimension has no last index, so checked_sub also handles
+        // empty layouts without computing the logical element count.
         self.dims().iter().zip(self.stride()).try_fold(
             self.start_offset,
             |max_offset, (&dim, &stride)| {
@@ -257,6 +258,8 @@ impl Layout {
     }
 
     /// Creates an overlapping sliding-window view along `dim`.
+    /// A zero-sized window yields `dim_size / step + 1` empty windows,
+    /// provided that the window count fits in `usize`.
     pub fn unfold(&self, dim: usize, size: usize, step: usize) -> Result<Self> {
         let dim_size = *self.dims().get(dim).ok_or(Error::InvalidDim {
             dim,
@@ -270,7 +273,9 @@ impl Layout {
                 dim_size,
             });
         }
-        let window_count = (dim_size - size) / step + 1;
+        let window_count = ((dim_size - size) / step)
+            .checked_add(1)
+            .ok_or(Error::ShapeElementCountOverflow)?;
         let mut dims = self.dims().to_vec();
         dims[dim] = window_count;
         dims.push(size);

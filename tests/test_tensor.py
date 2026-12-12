@@ -33,6 +33,19 @@ def test_tensor_view_export_preserves_aliases_and_lifetime():
     np.testing.assert_array_equal(dlpack, array)
 
 
+def test_tensor_integer_index_keeps_permuted_view():
+    array = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
+    view = Tensor.from_numpy(array).permute([0, 2, 1])
+    for index in (0, -1):
+        row = view[index]
+        assert row.strides == (1, 4)
+        assert np.shares_memory(view.numpy(), row.numpy())
+        np.testing.assert_array_equal(row.numpy(), array[index].T)
+    for index in (-3, 2):
+        with pytest.raises(IndexError):
+            _ = view[index]
+
+
 def test_tensor_operations_and_linalg_keep_native_results():
     a = Tensor([[1, 2], [3, 4]], dtype="float32")
     ones = Tensor.ones((2, 2))
@@ -81,3 +94,18 @@ def test_tensor_contiguous_axis_reductions():
         options = {"ddof": 1} if name == "var" else {}
         expected = getattr(np, name)(array[:, 1:], axis=1, keepdims=True, **options)
         np.testing.assert_array_equal(getattr(view, name)(1, keepdim=True).numpy(), expected)
+
+
+def test_tensor_extreme_shapes_check_size_before_allocation():
+    maximum = int(np.iinfo(np.uintp).max)
+    for constructor in (Tensor.zeros, Tensor.ones):
+        with pytest.raises(RuntimeError, match="storage access out of bounds"):
+            constructor((maximum,), dtype="float32")
+        with pytest.raises(RuntimeError, match="allocation failed"):
+            constructor((maximum,), dtype="uint8")
+        for shape in ((maximum, 2, 0), (0, maximum, 2)):
+            tensor = constructor(shape, dtype="uint8")
+            assert tensor.shape == shape
+            assert tensor.reshape((0,)).numpy().size == 0
+    with pytest.raises(RuntimeError, match="storage access out of bounds"):
+        Tensor.ones((1,), dtype="float32").broadcast_to((maximum,))

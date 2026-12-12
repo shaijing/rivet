@@ -1,7 +1,7 @@
 use super::{Tensor, Tensor_};
 use crate::cpu_backend::buffer::AlignedBuffer;
 use crate::dtype::IntoCpuStorageBuffer;
-use crate::storage::{validate_layout_for_storage, Storage};
+use crate::storage::{Storage, validate_layout_for_storage};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, WithDType};
 use std::ops::Add;
 use std::sync::Arc;
@@ -134,7 +134,12 @@ impl Tensor {
     /// layout. Callers must only pass layouts produced by checked view
     /// transformations such as narrow, permute, or reshape.
     pub(super) fn from_validated_shared_storage(&self, layout: Layout) -> Result<Self> {
-        layout.checked_elem_count()?;
+        // A broadcast can overflow the logical byte count even when its
+        // entire backing allocation is a single element.
+        layout
+            .checked_elem_count()?
+            .checked_mul(self.dtype().size_in_bytes())
+            .ok_or(Error::StorageOutOfBounds)?;
         Ok(Self::from_validated_parts(
             Arc::clone(&self.0.storage),
             layout,
@@ -256,7 +261,7 @@ impl Tensor {
     {
         let shape = shape.into();
         let count = shape.checked_elem_count()?;
-        Self::from_vec(vec![value; count], shape, device)
+        Self::from_exact_writer(shape, device, |out| out.extend_repeated(value, count))
     }
 
     /// Creates a one-dimensional tensor from an iterator.
