@@ -189,6 +189,15 @@ fn integer_arrays_broadcast_and_preserve_numpy_axis_order() -> Result<()> {
         x.advanced_index(&[Array(&mask)])?.to_vec::<i32>()?,
         [21, 22, 23]
     );
-    assert!(x.advanced_index(&[Array(&mask), Basic(Ellipsis)]).is_err());
+    assert_eq!(
+        x.advanced_index(&[Array(&mask), Basic(Ellipsis)])?
+            .to_vec::<i32>()?,
+        [21, 22, 23]
+    );
+    let bad_mask = Tensor::ones(4, DType::U8, &CPU)?;
+    assert!(
+        x.advanced_index(&[Array(&bad_mask), Basic(Ellipsis)])
+            .is_err()
+    );
     Ok(())
 }

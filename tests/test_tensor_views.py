@@ -56,7 +56,8 @@ def test_invalid_indices_and_scalar_selection():
             _ = tensor[key]
     with pytest.raises(ValueError, match="step"):
         _ = tensor[:, ::0]
-    for key in [True, [1], 0.5, slice(1.5)]:
+    np.testing.assert_array_equal(tensor[[1]].numpy(), tensor.numpy()[[1]])
+    for key in [True, [1.5], 0.5, slice(1.5)]:
         with pytest.raises(TypeError):
             _ = tensor[key]
     scalar = tensor[0, 0]

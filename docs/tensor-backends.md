@@ -20,19 +20,22 @@ assert y.numpy().tolist() == [[1, 2, 3], [-1, -1, -1]]
 ```rust
 use rivet_core::{BackendOp, DType, Device, PadMode, Tensor};
 
-let cpu = Device::Cpu;
-let x = Tensor::from_slice(&[1i64, 2, 3], (1, 3), &cpu)?;
-let mask = Tensor::from_slice(&[0u8, 2], (2, 1), &cpu)?;
-let y = x.mask_fill(&mask, -1i64)?;
-assert_eq!(y.to_vec::<i64>()?, [1, 2, 3, -1, -1, -1]);
-let mirrored = x.pad(&[(1, 2)], PadMode::Reflect)?;
-assert_eq!(mirrored.to_vec::<i64>()?, [2, 1, 2, 3, 2, 1]);
-let filled = x.pad_constant(&[(1, 1)], -4i64)?;
-assert_eq!(filled.to_vec::<i64>()?, [-4, 1, 2, 3, -4]);
-assert!(cpu.supports(BackendOp::Matmul, DType::F32));
-let copy = y.copy_to(&cpu)?;
-copy.synchronize()?;
-assert!(!copy.same_storage(&y));
+fn main() -> rivet_core::Result<()> {
+    let cpu = Device::Cpu;
+    let x = Tensor::from_slice(&[1i64, 2, 3], (1, 3), &cpu)?;
+    let mask = Tensor::from_slice(&[0u8, 2], (2, 1), &cpu)?;
+    let y = x.mask_fill(&mask, -1i64)?;
+    assert_eq!(y.to_vec::<i64>()?, [1, 2, 3, -1, -1, -1]);
+    let mirrored = x.pad(&[(1, 2)], PadMode::Reflect)?;
+    assert_eq!(mirrored.to_vec::<i64>()?, [2, 1, 2, 3, 2, 1]);
+    let filled = x.pad_constant(&[(1, 1)], -4i64)?;
+    assert_eq!(filled.to_vec::<i64>()?, [-4, 1, 2, 3, -4]);
+    assert!(cpu.supports(BackendOp::Matmul, DType::F32));
+    let copy = y.copy_to(&cpu)?;
+    copy.synchronize()?;
+    assert!(!copy.same_storage(&y));
+    Ok(())
+}
 ```
 
 Rust requires the fill value to have the exact data dtype. Python converts
@@ -53,6 +56,7 @@ use `[(top, bottom), (left, right), (0, 0)]` to preserve the channels.
 | `x.pad_constant(&[(1, 2)], -4i64)?` | `x.pad([(1, 2)], value=-4)` | `[-4, 1, 2, 3, -4, -4]` |
 | `x.pad(&[(1, 2)], PadMode::Edge)?` | `x.pad([(1, 2)], "edge")` | `[1, 1, 2, 3, 3, 3]` |
 | `x.pad(&[(1, 2)], PadMode::Reflect)?` | `x.pad([(1, 2)], "reflect")` | `[2, 1, 2, 3, 2, 1]` |
+| `x.pad(&[(1, 2)], PadMode::Circular)?` | `x.pad([(1, 2)], "circular")` | `[3, 1, 2, 3, 1, 2]` |
 
 Python also exposes `pad_constant(padding, value)` and accepts `mode="zero"`
 for zero padding. Only `mode="constant"` accepts an explicit value.
@@ -62,6 +66,8 @@ for zero padding. Only `mode="constant"` accepts an explicit value.
 - Constant padding can populate an empty axis. Edge padding can extend a
   nonempty axis by any representable width. Reflection excludes endpoints,
   so each side must be smaller than the original axis length.
+- Circular padding wraps around a nonempty axis. Either width may span
+  multiple periods. Edge padding corresponds to PyTorch's `replicate`.
 - Zero-length axes left untouched keep the result empty. A scalar accepts
   only an empty list. Shape and allocation overflow are checked.
 - The single-axis helpers `pad_with_zeros(dim, left, right)` and
@@ -69,6 +75,9 @@ for zero padding. Only `mode="constant"` accepts an explicit value.
   its original rule that any nonzero edge padding requires a nonempty tensor.
 - For a batch of variable-sized samples, use [stack_padded](tensor-parity.md).
   It writes trailing gaps while stacking in one allocation.
+
+For CPU F32 and F64, [padding gradients](autograd-padding.md) crop constant
+borders and add contributions from repeated positions in the other modes.
 
 ## Device contract
 

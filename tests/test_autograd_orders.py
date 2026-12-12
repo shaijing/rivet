@@ -15,6 +15,27 @@ IDX = Tensor([1, 0, 1], dtype="int64")
 MASK = Tensor([1, 0, 1], dtype="uint8")
 OPS = {
     **SMOOTH,
+    "scatter": lambda x: x.scatter(IDX.unsqueeze(0).broadcast_to(x.shape), x, 1),
+    "scatter_add": lambda x: x.scatter_add(
+        IDX.unsqueeze(0).broadcast_to(x.shape), x, 1
+    ),
+    "index_add": lambda x: x.index_add(IDX, x, 1),
+    "gather_nd": lambda x: x.gather_nd(IDX.unsqueeze(1)),
+    "scatter_nd": lambda x: x.scatter_nd(IDX.unsqueeze(1), x[:3]),
+    "select_assign": lambda x: x.select_assign(IDX, x[:3]),
+    "slice_assign": lambda x: x.slice_assign(slice(None, None, 2), x[:2]),
+    "slice_fill": lambda x: x.slice_fill(slice(None, None, 2), 0.3),
+    "slice_scatter": lambda x: x.slice_scatter(x[:2], 0, 1),
+    "slice_scatter0": lambda x: x.slice_scatter0(x[:2], 1),
+    "mask_select": lambda x: x.mask_select(MASK),
+    "masked_sum": lambda x: x.masked_sum(MASK, 1),
+    "masked_mean": lambda x: x.masked_mean(MASK, 1),
+    "pad": lambda x: x.pad([(1, 2)], "circular"),
+    "pad_constant": lambda x: x.pad_constant([(1, 2)], 0.4),
+    "pad_with_same": lambda x: x.pad_with_same(1, 2, 1),
+    "pad_with_zeros": lambda x: x.pad_with_zeros(0, 2, 3),
+    "pad_sequence": lambda x: Tensor.pad_sequence([x[:2], x]),
+    "stack_padded": lambda x: Tensor.stack_padded([x, x[:2]], (5, 4), 0.2),
     "min": lambda x: x.min(0),
     "max": lambda x: x.max(1),
     "min_with_indices": lambda x: x.min_with_indices(0)[0],

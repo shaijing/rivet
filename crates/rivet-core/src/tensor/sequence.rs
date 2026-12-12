@@ -18,7 +18,6 @@ impl Tensor {
         fill: T,
         side: PaddingSide,
     ) -> Result<(Self, Self)> {
-        check_untracked!("pad_sequence", tensors);
         let first = tensors.first().ok_or(Error::EmptyTensorList)?;
         first.dim(0)?;
         let mut shape = first.dims().to_vec();
@@ -101,14 +100,14 @@ impl Tensor {
 
     /// Sum selected values after broadcasting. None reduces every axis.
     pub fn masked_sum(&self, mask: &Self, dims: Option<&[isize]>, keepdim: bool) -> Result<Self> {
-        check_untracked!("masked_sum", self, mask);
+        check_untracked!("masked_sum", mask);
         self.masked_reduce(mask, dims, keepdim, false)
     }
 
     /// Mean of selected values. Fully masked groups yield zero. Integers
     /// accumulate in I128 and divide once, truncating toward zero.
     pub fn masked_mean(&self, mask: &Self, dims: Option<&[isize]>, keepdim: bool) -> Result<Self> {
-        check_untracked!("masked_mean", self, mask);
+        check_untracked!("masked_mean", mask);
         self.masked_reduce(mask, dims, keepdim, true)
     }
 
@@ -146,35 +145,39 @@ impl Tensor {
                 shape.push(1);
             }
         }
-        order.extend(axes);
+        order.extend_from_slice(&axes);
         let shape = Shape::from(shape);
         let count = shape.checked_elem_count()?;
-        if count == 0 || input.elem_count() == 0 {
-            return Self::zeros(shape, self.dtype(), self.device());
-        }
-        let width = input.elem_count() / count;
-        let a = input.layout().permute(&order)?;
-        let b = mask.layout().permute(&order)?;
-        input.with_cpu_storage_inner(|data, _| {
-            mask.with_cpu_storage_inner(|flags, _| {
-                let mask = u8::cpu_storage_ref_as_slice(flags)?;
-                numeric_type!(self.dtype(), |T| {
-                    let data = T::cpu_storage_ref_as_slice(data)?;
-                    Self::from_exact_writer(shape, self.device(), |out| {
-                        let mut pairs = a.strided_index().zip(b.strided_index());
-                        for _ in 0..count {
-                            let selected = pairs
-                                .by_ref()
-                                .take(width)
-                                .filter(|&(_, j)| mask[j] != 0)
-                                .map(|(i, _)| data[i]);
-                            out.write_next(reduce(selected, mean))?;
-                        }
-                        Ok(())
+        let output = if count == 0 || input.elem_count() == 0 {
+            Self::zeros(shape, self.dtype(), self.device())?
+        } else {
+            let width = input.elem_count() / count;
+            let a = input.layout().permute(&order)?;
+            let b = mask.layout().permute(&order)?;
+            input.with_cpu_storage_inner(|data, _| {
+                mask.with_cpu_storage_inner(|flags, _| {
+                    let mask = u8::cpu_storage_ref_as_slice(flags)?;
+                    numeric_type!(self.dtype(), |T| {
+                        let data = T::cpu_storage_ref_as_slice(data)?;
+                        Self::from_exact_writer(shape, self.device(), |out| {
+                            let mut pairs = a.strided_index().zip(b.strided_index());
+                            for _ in 0..count {
+                                let selected = pairs
+                                    .by_ref()
+                                    .take(width)
+                                    .filter(|&(_, j)| mask[j] != 0)
+                                    .map(|(i, _)| data[i]);
+                                out.write_next(reduce(selected, mean))?;
+                            }
+                            Ok(())
+                        })
                     })
                 })
-            })
-        })
+            })?
+        };
+        #[cfg(feature = "autograd")]
+        let output = output.record_masked(&input, &mask, &axes, mean)?;
+        Ok(output)
     }
 }
 

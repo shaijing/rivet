@@ -75,7 +75,28 @@ impl Device {
                 matches!(dtype, DType::F32 | DType::F64)
                     && matches!(
                         op,
-                        Min | Max
+                        Scatter
+                            | ScatterAdd
+                            | IndexAdd
+                            | SliceScatter
+                            | SliceScatter0
+                            | SliceAssign
+                            | SliceFill
+                            | SelectAssign
+                            | AdvancedIndex
+                            | GatherNd
+                            | ScatterNd
+                            | MaskSelect
+                            | MaskedSum
+                            | MaskedMean
+                            | Pad
+                            | PadConstant
+                            | PadWithZeros
+                            | PadWithSame
+                            | StackPadded
+                            | PadSequence
+                            | Min
+                            | Max
                             | MinWithIndices
                             | MaxWithIndices
                             | Minimum

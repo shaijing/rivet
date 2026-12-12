@@ -496,6 +496,13 @@ impl PyTensor {
             .map_err(basic_error)
     }
 
+    /// Replace an interval along the first axis.
+    fn slice_scatter0(&self, py: Python<'_>, source: &Self, start: usize) -> PyResult<Self> {
+        py.detach(|| self.inner.slice_scatter0(&source.inner, start))
+            .map(Self::from)
+            .map_err(basic_error)
+    }
+
     fn dot(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
         py.detach(|| self.inner.dot(&rhs.inner))
             .map(Self::from)

@@ -108,7 +108,8 @@ impl BackendDevice for CpuDevice {
             | MeanKeepdim | Reshape | ReshapeInfer | View | ViewInfer | Transpose | Permute | T
             | Flatten | FlattenAll | FlattenFrom | FlattenTo | Squeeze | SqueezeAll | Unsqueeze
             | Contiguous | ForceContiguous | CopyTo | ToDevice | Add | Mul | SumAll | Copy
-            | Cast | IndexSelect | Sum | MaskFill | Pad | Full | Arange | Gather | Scatter
+            | Cast | IndexSelect | Sum | MaskFill | Pad | PadConstant | PadWithZeros
+            | PadWithSame | StackPadded | SliceScatter0 | Full | Arange | Gather | Scatter
             | ScatterAdd | IndexAdd | SliceScatter | Embedding | WhereCond | Minimum | Maximum
             | Clamp | ClampMin | ClampMax | Square | Floor | Ceil | Round | RoundTo | Trunc
             | Sign | IsNan | IsInf | IsFinite | ContainsNan | MaskSelect | Argwhere | Nonzero

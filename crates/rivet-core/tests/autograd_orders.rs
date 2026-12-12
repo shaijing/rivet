@@ -11,6 +11,9 @@ fn apply(op: BackendOp, x: &Tensor) -> Result<Tensor> {
     use BackendOp::*;
     let ones = |shape: &[usize]| Tensor::ones(shape, x.dtype(), &CPU);
     match op {
+        AdvancedIndex => x.advanced_index(&[rivet_core::AdvancedIndex::Tensor(
+            &Tensor::from_slice(&[0i64, 0, 1], 3, &CPU)?,
+        )]),
         Add => x.add(x),
         Mul => x.mul(x),
         SumAll => x.sum_all(),

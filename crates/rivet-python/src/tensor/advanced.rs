@@ -1,4 +1,5 @@
 use super::*;
+use pyo3::types::PyList;
 use rivet_core::{AdvancedIndex, TensorDimIter};
 
 fn index_error(error: Error) -> PyErr {
@@ -30,10 +31,26 @@ enum Key {
     Array(Tensor),
 }
 
+pub(super) fn is_array_key(index: &Bound<'_, PyAny>) -> bool {
+    index.is_instance_of::<PyTensor>() || index.is_instance_of::<PyList>()
+}
+
 pub(super) fn getitem(tensor: &Tensor, index: &Bound<'_, PyAny>) -> PyResult<PyTensor> {
     let parse = |key: &Bound<'_, PyAny>| {
         if let Ok(t) = key.cast::<PyTensor>() {
             Ok(Key::Array(t.get().inner.clone()))
+        } else if key.is_instance_of::<PyList>() {
+            let mut tensor = PyTensor::new(key.py(), key, None)?.inner;
+            // Empty lists infer a float dtype in NumPy but denote an empty
+            // integer selection. Never truncate nonempty float coordinates.
+            if tensor.elem_count() == 0 {
+                tensor = tensor.to_dtype(DType::I64).map_err(index_error)?;
+            } else if !tensor.dtype().is_int() {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "index lists require integers or booleans",
+                ));
+            }
+            Ok(Key::Array(tensor))
         } else {
             parse_index(key).map(Key::Basic)
         }

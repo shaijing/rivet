@@ -100,11 +100,16 @@ both unsupported hypot hypot_scalar
 both unsupported nan_to_num
 both unsupported remainder remainder_scalar round round_to sign
 both unsupported trunc
-both unsupported gather_nd index_add mask_select scatter scatter_add scatter_nd
-both unsupported select_assign slice_assign slice_fill slice_scatter
-rust unsupported advanced_index slice_scatter0 to_dtype
-both unsupported cartesian_grid meshgrid pad pad_constant pad_sequence pad_with_same pad_with_zeros stack_padded
-both unsupported bincount histogram masked_mean masked_sum
+both primitive gather_nd index_add mask_select scatter scatter_add scatter_nd
+both primitive select_assign slice_assign
+both composite slice_fill slice_scatter slice_scatter0
+rust primitive advanced_index
+rust unsupported to_dtype
+both unsupported cartesian_grid meshgrid
+both primitive pad pad_constant stack_padded
+both composite pad_sequence pad_with_same pad_with_zeros
+both unsupported bincount histogram
+both primitive masked_mean masked_sum
 both unsupported nan_max nan_mean nan_min nan_sum
 both unsupported unique_with_counts
 both unsupported dequantize quantize quantize_dynamic

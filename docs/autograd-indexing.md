@@ -8,6 +8,9 @@ CPU F32 与 F64 可通过以下操作求导。Rust 启用 `rivet-core/autograd`�
 | `slice(&[TensorIndex])` | 基础 `x[...]` | 支持整数、正负步长、`None`、省略号。反向时先还原反转的轴，再按逻辑坐标散射。 |
 | `diagonal(offset, dim1, dim2)` | `x.diagonal(offset, dim1, dim2)` | 沿指定轴对和偏移还原末轴上的对角线。超出矩阵范围的空对角线产生全零梯度。 |
 | `index_select`、`gather` | `x.index_select(ids, dim)`、`x.gather(ids, dim)` | 根据整数索引执行散射累加。重复索引的各份贡献相加，索引本身没有梯度。 |
+| `scatter_add`、`index_add` | `x.scatter_add(ids, source, dim)`、`x.index_add(ids, source, dim)` | 原张量接收全部种子。写入张量分别用 gather 或 index_select 取回每一份贡献。 |
+| `scatter` | `x.scatter(ids, source, dim)` | 原张量仅接收未写入位置的梯度，写入张量每个目标位置仅最后一次写入接收梯度。 |
+| `slice_scatter`、`slice_scatter0` | `x.slice_scatter(source, dim, start)`、`x.slice_scatter0(source, start)` | 原张量接收区间外的梯度，写入张量接收区间内的梯度并还原广播。 |
 | `unfold` | `x.unfold(dim, size, step)` | 用 fold 累加窗口内的梯度。未覆盖的间隔为零。 |
 
 ## 视图的坐标
@@ -42,7 +45,34 @@ fn main() -> Result<()> {
 }
 ```
 
-基础切片与数组高级索引有单独的入口。使用 Tensor 作为 `x[ids]` 的键时，高级索引仍会拒绝追踪。对单轴整数选择，请使用 `index_select` 或 `gather`。另支持 [flip、diag、trace、take 和 embedding](autograd-math.md)。独立的 fold 仍未接入。
+基础切片与数组高级索引有单独的入口。单轴整数选择可用 `index_select` 或 `gather`。另支持 [flip、diag、trace、take 和 embedding](autograd-math.md)。
+
+## 加法与覆盖
+
+这些操作均返回新张量，保留原输入。整数索引允许 U8、U32、I16、I32 和 I64，负值和越界值报错。`scatter` 和 `scatter_add` 要求索引与写入张量同形，非索引轴的长度须与目标一致。`index_add` 使用一维索引向量，按给定轴添加整个切片。只有写入张量需要梯度时，加法操作才保存索引快照。
+
+对于覆盖写入，按写入张量的逻辑行主序决定每个目标位置的最终来源。转置或广播产生的物理步幅不会改变顺序。重复写入采用 U8 掩码筛选，旧来源即使遇到非有限种子也收到零。原张量和写入张量若共享叶子，梯度贡献会累加。
+
+```python
+from rivet import Tensor
+
+x = Tensor([1., 2., 3.], dtype="float64").require_grad()
+s = Tensor([5., 3., 4.], dtype=x.dtype).require_grad()
+ids = Tensor([2, 1, 2], dtype="int64")
+seed = Tensor([7., 11., 13.], dtype=x.dtype)
+x.scatter(ids, s, 0).backward(seed)
+assert x.grad.numpy().tolist() == [7., 0., 0.]
+assert s.grad.numpy().tolist() == [0., 11., 13.]
+x.zero_grad()
+s.zero_grad()
+x.scatter_add(ids, s, 0).backward(seed)
+assert x.grad.numpy().tolist() == [7., 11., 13.]
+assert s.grad.numpy().tolist() == [13., 11., 13.]
+```
+
+`slice_scatter0` 等价于将 `slice_scatter` 的维度设为 0。写入张量的轴从右侧对齐，允许在写入轴以外广播。若缺少写入轴，写入长度为 1。因此向形状为 `[3, 4]` 的张量调用 `slice_scatter0`，传入长度为 4 的向量时替换一行，传入标量时填满一行。标量参数的梯度为该行种子之和。起点须非负，替换区间不得越界。
+
+[Python 数值测试](../tests/test_autograd_scatter.py)用 F64 中心差分验证一阶、二阶和种子方向。PyTorch 和 JAX 对照在重复覆盖时使用按序的单次写入，以固定最终来源。[Rust 测试](../crates/rivet-core/tests/autograd_scatter.rs)还检查了索引快照释放、非连续布局和有重叠的输入视图。
 
 ## 二阶伴随
 

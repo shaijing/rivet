@@ -1,16 +1,23 @@
 //! Pullbacks scatter into the immediate input's logical row-major coordinates.
 //! Never use storage offsets from a sliced, broadcast or transposed parent.
 use crate::autograd::{VjpRule, graph::SavedTensor};
-use crate::{Layout, Result, Shape, Tensor};
+use crate::cpu_backend::index::IndexElement;
+use crate::{CpuStorageRef, Error, Layout, Result, Shape, Tensor};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub(crate) enum IndexRule {
     Empty(Shape),
     Read(Box<Layout>),
-    Take {
+    IndexedAdd {
+        indexes: Option<Arc<SavedTensor>>,
+        dim: usize,
+        select: bool,
+    },
+    Scatter {
         indexes: Arc<SavedTensor>,
         dim: usize,
+        winners: Option<Arc<SavedTensor>>,
     },
     Windows {
         dim: usize,
@@ -38,10 +45,44 @@ pub(crate) struct Selection {
 }
 
 impl IndexRule {
-    pub(crate) fn apply(&self, _position: usize, grad: &Tensor) -> Result<Tensor> {
+    pub(crate) fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
         match self {
             Self::Read(layout) => grad.read_selection(layout),
-            Self::Take { indexes, dim } => grad.gather(&Tensor::from_saved(indexes)?, *dim),
+            Self::IndexedAdd {
+                indexes,
+                dim,
+                select,
+            } => {
+                if position == 0 {
+                    return Ok(grad.clone());
+                }
+                let indexes =
+                    Tensor::from_saved(indexes.as_deref().expect("source gradient needs indexes"))?;
+                if *select {
+                    grad.index_select(&indexes, *dim)
+                } else {
+                    grad.gather(&indexes, *dim)
+                }
+            }
+            Self::Scatter {
+                indexes,
+                dim,
+                winners,
+            } => {
+                let indexes = Tensor::from_saved(indexes)?;
+                let zero = || Tensor::zeros((), grad.dtype(), grad.device());
+                if position == 0 {
+                    return grad.scatter(&indexes, &zero()?.broadcast_as(indexes.shape())?, *dim);
+                }
+                let contribution = grad.gather(&indexes, *dim)?;
+                if let Some(mask) = winners {
+                    // Selection discards NaN/Inf cotangents for overwritten
+                    // sources. Multiplication by zero would leak them.
+                    Tensor::from_saved(mask)?.where_cond(&contribution, &zero()?)
+                } else {
+                    Ok(contribution)
+                }
+            }
             Self::Windows { dim, size, step } => grad.unfold(*dim, *size, *step),
             Self::Empty(input) => Tensor::zeros(input, grad.dtype(), grad.device()),
             Self::View(plan) => {
@@ -72,14 +113,7 @@ impl IndexRule {
                 } else {
                     indexes
                 };
-                zeros
-                    .scatter_add_gather(&indexes, grad, *dim)?
-                    .record_index(grad, || {
-                        Ok(Self::Take {
-                            indexes: indexes.save_value("gather_backward")?,
-                            dim: *dim,
-                        })
-                    })
+                zeros.scatter_add_gather(&indexes, grad, *dim)
             }
             Self::Unfold {
                 dim,
@@ -141,4 +175,108 @@ impl Tensor {
             })))
         })
     }
+
+    #[inline]
+    pub(crate) fn record_indexed_add(
+        self,
+        base: &Self,
+        indexes: &Self,
+        source: &Self,
+        dim: usize,
+        select: bool,
+    ) -> Result<Self> {
+        self.record([base, source], || {
+            let op = if select { "index_add" } else { "scatter_add" };
+            Ok(VjpRule::Index(IndexRule::IndexedAdd {
+                indexes: source
+                    .requires_grad()
+                    .then(|| indexes.save_value(op))
+                    .transpose()?,
+                dim,
+                select,
+            }))
+        })
+    }
+
+    #[inline]
+    pub(crate) fn record_scatter(
+        self,
+        base: &Self,
+        indexes: &Self,
+        source: &Self,
+        dim: usize,
+    ) -> Result<Self> {
+        self.record([base, source], || {
+            let saved = indexes.save_value("scatter")?;
+            let winners =
+                if source.requires_grad() && indexes.elem_count() != 0 && indexes.dims()[dim] > 1 {
+                    last_writers(indexes, dim, base.dims()[dim])?
+                } else {
+                    None
+                };
+            Ok(VjpRule::Index(IndexRule::Scatter {
+                indexes: saved,
+                dim,
+                winners,
+            }))
+        })
+    }
+}
+
+// Only positions in the same lane can collide. Swapping the scatter
+// dimension to the end preserves their relative forward write order.
+fn last_writers(indexes: &Tensor, dim: usize, size: usize) -> Result<Option<Arc<SavedTensor>>> {
+    let last = indexes.rank() - 1;
+    let layout = indexes.layout().transpose(dim, last)?;
+    let mut unique = true;
+    let mask = indexes.with_cpu_storage_inner(|data, _| {
+        Tensor::from_exact_writer(layout.shape(), indexes.device(), |out| {
+            match data {
+                CpuStorageRef::U8(ids) => mark(ids, &layout, size, out),
+                CpuStorageRef::U32(ids) => mark(ids, &layout, size, out),
+                CpuStorageRef::I16(ids) => mark(ids, &layout, size, out),
+                CpuStorageRef::I32(ids) => mark(ids, &layout, size, out),
+                CpuStorageRef::I64(ids) => mark(ids, &layout, size, out),
+                _ => Err(Error::UnsupportedDTypeForOp {
+                    op: "scatter",
+                    dtype: data.dtype(),
+                }),
+            }
+            .map(|all| unique = all)
+        })
+    })?;
+    if unique {
+        Ok(None)
+    } else {
+        Ok(Some(mask.transpose(dim, last)?.save_value("scatter")?))
+    }
+}
+
+fn mark<I: IndexElement>(
+    ids: &[I],
+    layout: &Layout,
+    size: usize,
+    out: &mut crate::ExactOutput<u8>,
+) -> Result<bool> {
+    let axis = layout.dims().len() - 1;
+    let width = layout.dims()[axis];
+    let step = layout.stride()[axis];
+    let mut unique = true;
+    let mut writers = std::collections::HashMap::with_capacity(width.min(size));
+    for base in layout.block_offsets(axis) {
+        writers.clear();
+        let index = |i: usize| ids[base + i * step].to_index("scatter");
+        for i in 0..width {
+            writers.insert(index(i)?, i);
+        }
+        if writers.len() == width {
+            out.extend_repeated(1, width)?;
+        } else {
+            unique = false;
+            for i in 0..width {
+                out.write_next(u8::from(writers[&index(i)?] == i))?;
+            }
+        }
+    }
+    Ok(unique)
 }

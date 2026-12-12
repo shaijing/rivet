@@ -400,10 +400,10 @@ impl PyTensor {
     }
 
     fn __getitem__(&self, index: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if index.is_instance_of::<Self>()
+        if advanced::is_array_key(index)
             || index
                 .cast::<PyTuple>()
-                .is_ok_and(|keys| keys.iter().any(|k| k.is_instance_of::<Self>()))
+                .is_ok_and(|keys| keys.iter().any(|k| advanced::is_array_key(&k)))
         {
             return advanced::getitem(&self.inner, index);
         }
@@ -490,7 +490,8 @@ impl PyTensor {
             ("constant" | "zero", None) => PadMode::Zero,
             ("reflect", None) => PadMode::Reflect,
             ("edge", None) => PadMode::Edge,
-            ("reflect" | "edge" | "zero", Some(_)) => {
+            ("circular", None) => PadMode::Circular,
+            ("reflect" | "edge" | "zero" | "circular", Some(_)) => {
                 return Err(PyValueError::new_err(
                     "value is only valid for constant padding",
                 ));

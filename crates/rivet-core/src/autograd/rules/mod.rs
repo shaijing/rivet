@@ -1,11 +1,14 @@
 //! Reverse rules use detached values in a first-order pass. A nested pass
 //! reattaches only the enclosing transform's edges to saved numeric values.
 mod activation;
+mod advanced;
 mod arithmetic;
 mod extreme;
 mod indexing;
+mod mask;
 mod normalization;
 mod ordering;
+mod padding;
 mod shape;
 mod spatial;
 mod spectral;
@@ -14,11 +17,14 @@ mod unary;
 mod vector;
 
 pub(crate) use activation::ActivationRule;
+pub(crate) use advanced::AdvancedRule;
 pub(crate) use arithmetic::{ArithmeticRule, sum_to_shape};
 pub(crate) use extreme::ExtremeRule;
 pub(crate) use indexing::IndexRule;
+pub(crate) use mask::MaskRule;
 pub(crate) use normalization::NormRule;
 pub(crate) use ordering::OrderingRule;
+pub(crate) use padding::PaddingRule;
 pub(crate) use shape::ShapeRule;
 pub(crate) use spatial::SpatialRule;
 pub(crate) use spectral::SpectralRule;
@@ -61,6 +67,9 @@ pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor)
         VjpRule::Ordering(rule) => rule.apply(grad),
         VjpRule::Vector(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Statistics(rule) => rule.apply(position, grad, &ctx),
+        VjpRule::Mask(rule) => rule.apply(grad),
+        VjpRule::Padding(rule) => rule.apply(position, grad),
+        VjpRule::Advanced(rule) => rule.apply(position, grad),
         VjpRule::Unary(rule) => rule.apply(position, grad, &ctx),
         VjpRule::Scale(0.) => grad.zeros_like(),
         VjpRule::Scale(scale) => grad.affine(*scale, 0.),

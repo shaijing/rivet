@@ -78,4 +78,4 @@ Tensor.einsum("ij,ji->", [x, x]).backward()
 assert x.grad.numpy().tolist() == [[2., 6.], [4., 8.]]
 ```
 
-排序和并列极值见[归约与排序](autograd-support.md)。尚未接入的路径包括整数除法及舍入、部分掩码归约、高级索引和量化。完整登记见[算子清单](../crates/rivet-core/tests/fixtures/autograd_inventory.txt)。
+排序和并列极值见[归约与排序](autograd-support.md)。尚未接入的路径包括整数除法、舍入和量化。完整登记见[算子清单](../crates/rivet-core/tests/fixtures/autograd_inventory.txt)。

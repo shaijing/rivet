@@ -6,6 +6,7 @@ from typing import Any, Literal, SupportsIndex, overload
 import numpy as np
 
 type _Index = SupportsIndex | slice | EllipsisType | None
+type _IndexList = list[int] | list[bool] | list[_IndexList]
 type _Shape = Sequence[int]
 type _Padding = Sequence[tuple[int, int]]
 type _BackendOp = Literal[
@@ -101,6 +102,11 @@ type _BackendOp = Literal[
     "sum",
     "mask_fill",
     "pad",
+    "pad_constant",
+    "pad_with_zeros",
+    "pad_with_same",
+    "stack_padded",
+    "slice_scatter0",
     "full",
     "arange",
     "gather",
@@ -355,7 +361,7 @@ class Tensor:
     def pad(
         self,
         padding: _Padding,
-        mode: Literal["constant", "zero", "edge", "reflect"] = "constant",
+        mode: Literal["constant", "zero", "edge", "reflect", "circular"] = "constant",
         *,
         value: float | None = None,
     ) -> Tensor: ...
@@ -474,6 +480,7 @@ class Tensor:
     def scatter(self, indexes: Tensor, source: Tensor, dim: int) -> Tensor: ...
     def scatter_add(self, indexes: Tensor, source: Tensor, dim: int) -> Tensor: ...
     def index_add(self, indexes: Tensor, source: Tensor, dim: int) -> Tensor: ...
+    def slice_scatter0(self, source: Tensor, start: int) -> Tensor: ...
     def slice_scatter(self, source: Tensor, dim: int, start: int) -> Tensor: ...
     def dot(self, rhs: Tensor) -> Tensor: ...
     def norm(self) -> Tensor: ...
@@ -742,7 +749,9 @@ class Tensor:
     ) -> tuple[Tensor, Tensor]: ...
     def unique_with_counts(self) -> tuple[Tensor, Tensor]: ...
     def __getitem__(
-        self, index: _Index | Tensor | tuple[_Index | Tensor, ...], /
+        self,
+        index: _Index | Tensor | _IndexList | tuple[_Index | Tensor | _IndexList, ...],
+        /,
     ) -> Tensor: ...
     def split(self, size: int, dim: int = 0) -> list[Tensor]: ...
     def split_with_sizes(self, sizes: Sequence[int], dim: int = 0) -> list[Tensor]: ...

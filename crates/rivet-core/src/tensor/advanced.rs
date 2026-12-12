@@ -4,7 +4,8 @@ use crate::{CpuStorage, DType, Error, Layout, Result, Shape, Storage, WithDType}
 use std::ops::Range;
 
 /// Mix basic slice components with broadcastable integer tensor coordinates.
-/// A single U8 tensor is a mask, as in [`Tensor::mask_select`].
+/// A broadcastable single U8 tensor uses [`Tensor::mask_select`]. In a
+/// mixed key a mask consumes the matching consecutive source axes.
 #[derive(Clone, Copy, Debug)]
 pub enum AdvancedIndex<'a> {
     Basic(TensorIndex),
@@ -315,28 +316,33 @@ impl Tensor {
     /// Assign a broadcast source to the selected region of an independent,
     /// row-major copy. Destination offsets refer to the copy's layout.
     pub fn slice_assign(&self, indices: &[TensorIndex], source: &Self) -> Result<Self> {
-        check_untracked!("slice_assign", self, source);
         self.check_update(source)?;
         let (target, reverse) = Layout::contiguous(self.shape()).slice_plan(indices)?;
         let source = source.broadcast_as(target.shape())?;
-        if target.checked_elem_count()? == 0 {
-            return self.force_contiguous();
-        }
         let reverse = reverse
             .into_iter()
-            .filter(|&dim| source.stride()[dim] != 0 && source.dims()[dim] > 1)
+            .filter(|&dim| {
+                #[cfg(feature = "autograd")]
+                if source.requires_grad() && crate::autograd::is_grad_enabled() {
+                    // A zero-stride leaf may still have distinct logical gradients.
+                    return source.dims()[dim] > 1;
+                }
+                source.stride()[dim] != 0 && source.dims()[dim] > 1
+            })
             .collect::<Vec<_>>();
         let source = if reverse.is_empty() {
             source
         } else {
             source.flip(&reverse)?
         };
-        self.updated(target.strided_index().map(Ok), &source, false)
+        let output = self.updated(target.strided_index().map(Ok), &source, false)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_advanced_slice(self, &source, target)?;
+        Ok(output)
     }
 
     /// Fill a basic slice without modifying the original allocation.
     pub fn slice_fill<T: WithDType>(&self, indices: &[TensorIndex], value: T) -> Result<Self> {
-        check_untracked!("slice_fill", self);
         self.slice_assign(indices, &Self::full(value, (), self.device())?)
     }
 
@@ -370,7 +376,7 @@ impl Tensor {
 
     /// Assign whole slices selected by a vector. The last duplicate wins.
     pub fn select_assign(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
-        check_untracked!("select_assign", self, indexes, source);
+        check_untracked!("select_assign", indexes);
         self.dim(dim)?;
         self.check_update(source)?;
         self.check_indices(indexes, "select_assign")?;
@@ -389,7 +395,22 @@ impl Tensor {
             indexes.shape(),
             dim,
         )?;
-        self.updated(plan.offsets("select_assign", false), &source, false)
+        self.update_selection(&plan, &source, false, "select_assign")
+    }
+
+    fn update_selection(
+        &self,
+        plan: &Selection<'_>,
+        source: &Self,
+        add: bool,
+        op: &'static str,
+    ) -> Result<Self> {
+        let output = self.updated(plan.offsets(op, false), source, add)?;
+        #[cfg(feature = "autograd")]
+        if (self.requires_grad() || source.requires_grad()) && crate::autograd::is_grad_enabled() {
+            return output.record_advanced_update(self, source, add, plan.offsets(op, false));
+        }
+        Ok(output)
     }
 }
 
@@ -504,37 +525,124 @@ impl Tensor {
     /// Select tuples of nonnegative leading-axis coordinates. For indexes
     /// shaped `[..., K]`, return `[..., input.dims()[K..]]`.
     pub fn gather_nd(&self, indexes: &Self) -> Result<Self> {
-        check_untracked!("gather_nd", self, indexes);
+        check_untracked!("gather_nd", indexes);
         let (batch, columns) = self.nd_columns(indexes, "gather_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
         let plan = Selection::new(self.layout(), &arrays, &batch, 0)?;
         let storage = select(cpu(self), plan.offsets("gather_nd", false))?;
-        Self::from_exact_owned_storage(Storage::Cpu(storage), plan.base.shape().clone())
+        let output =
+            Self::from_exact_owned_storage(Storage::Cpu(storage), plan.base.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_advanced_read(self, || {
+            let logical = Selection::new(&Layout::contiguous(self.shape()), &arrays, &batch, 0)?;
+            logical.offsets("gather_nd", false).collect()
+        })?;
+        Ok(output)
     }
 
     /// Update the regions read by `gather_nd`, broadcasting the source to
     /// that shape. Duplicate coordinates are processed in logical order.
     pub fn scatter_nd(&self, indexes: &Self, source: &Self, add: bool) -> Result<Self> {
-        check_untracked!("scatter_nd", self, indexes, source);
+        check_untracked!("scatter_nd", indexes);
         self.check_update(source)?;
         let (batch, columns) = self.nd_columns(indexes, "scatter_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
         let plan = Selection::new(&Layout::contiguous(self.shape()), &arrays, &batch, 0)?;
         let source = source.broadcast_as(plan.base.shape())?;
-        self.updated(plan.offsets("scatter_nd", false), &source, add)
+        self.update_selection(&plan, &source, add, "scatter_nd")
+    }
+
+    // A mixed mask becomes one array per consumed axis. Resolve ellipses
+    // before validating the mask dimensions, independently of inserted axes.
+    fn masked_index(&self, indices: &[AdvancedIndex<'_>]) -> Result<Self> {
+        use AdvancedIndex::{Basic, Tensor as Array};
+        use TensorIndex::{Ellipsis, Index, NewAxis, Slice};
+        let consumed = indices
+            .iter()
+            .map(|key| match key {
+                Basic(NewAxis | Ellipsis) => 0,
+                Array(t) if t.dtype() == DType::U8 => t.rank(),
+                _ => 1,
+            })
+            .sum::<usize>();
+        let omitted = self
+            .rank()
+            .checked_sub(consumed)
+            .ok_or(invalid("too many tensor indices"))?;
+        let mut source = self.clone();
+        let mut axis = 0;
+        let mut masks = Vec::new();
+        let mut ellipsis = false;
+        for key in indices {
+            match key {
+                Basic(NewAxis) => {}
+                Basic(Ellipsis) => {
+                    if ellipsis {
+                        return Err(Error::InvalidSlice {
+                            reason: "only one ellipsis is allowed",
+                        });
+                    }
+                    ellipsis = true;
+                    axis += omitted;
+                }
+                Basic(Index(_) | Slice { .. }) => axis += 1,
+                Array(t) if t.dtype() != DType::U8 => axis += 1,
+                Array(mask) => {
+                    if !source.device().same_device(mask.device()) {
+                        return Err(Error::DeviceMismatch);
+                    }
+                    if mask.rank() == 0 {
+                        source = source.unsqueeze(axis)?;
+                        masks.push(mask.reshape([1])?.nonzero()?);
+                        axis += 1;
+                    } else {
+                        if source.dims().get(axis..axis + mask.rank()) != Some(mask.dims()) {
+                            return Err(invalid("boolean mask does not match the indexed axes"));
+                        }
+                        axis += mask.rank();
+                        masks.push(mask.nonzero()?);
+                    }
+                }
+            }
+        }
+        let mut masks = masks.iter();
+        let mut expanded = Vec::with_capacity(indices.len());
+        for key in indices {
+            if let Array(mask) = key
+                && mask.dtype() == DType::U8
+            {
+                expanded.extend(
+                    masks
+                        .next()
+                        .expect("one coordinate group per mask")
+                        .iter()
+                        .map(Array),
+                );
+            } else {
+                expanded.push(*key);
+            }
+        }
+        source.advanced_index(&expanded)
     }
 
     /// Apply basic keys and integer tensor indexing. Integer arrays broadcast
     /// together. Consecutive advanced components insert the broadcast shape
     /// at their position. Separated components move it to the front.
     pub fn advanced_index(&self, indices: &[AdvancedIndex<'_>]) -> Result<Self> {
-        check_untracked!("advanced_index", self, indices);
+        check_untracked!("advanced_index", indices);
         use AdvancedIndex::{Basic, Tensor as Array};
         use TensorIndex::{Ellipsis, Index, NewAxis, Slice};
         if let [Array(mask)] = indices
             && mask.dtype() == DType::U8
+            && self.shape().broadcast_shape_binary_op(mask.shape()).is_ok()
         {
             return self.mask_select(mask);
+        }
+        if indices
+            .iter()
+            .any(|key| matches!(key,Array(mask) if mask.dtype()==DType::U8))
+        {
+            return self.masked_index(indices);
         }
         // First resolve basic slicing. Each array temporarily retains its
         // source axis, which is then consumed by the coordinate plan.
@@ -585,9 +693,6 @@ impl Tensor {
                     free += self.rank() - consumed;
                 }
                 Array(tensor) => {
-                    if tensor.dtype() == DType::U8 {
-                        return Err(invalid("a uint8 mask must be the only index"));
-                    }
                     self.check_indices(tensor, "advanced_index")?;
                     batch = batch.broadcast_shape_binary_op(tensor.shape())?;
                     array_axes.push((axis, *tensor));
@@ -600,6 +705,12 @@ impl Tensor {
         let storage = select(cpu(self), plan.offsets("advanced_index", true))?;
         let result =
             Self::from_exact_owned_storage(Storage::Cpu(storage), plan.base.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let result = result.record_advanced_read(self, || {
+            let (layout, _) = Layout::contiguous(self.shape()).slice_plan(&basic)?;
+            let logical = Selection::new(&layout, &array_axes, &batch, insert)?;
+            logical.offsets("advanced_index", true).collect()
+        })?;
         if reverse.is_empty() {
             return Ok(result);
         }

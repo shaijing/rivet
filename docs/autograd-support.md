@@ -5,7 +5,7 @@ Rust 需启用 `rivet-core/autograd`，Python 扩展已启用。以下各行支�
 | 能力查询名 | 形状及布局 | 反向行为和限制 |
 | --- | --- | --- |
 | `get`、`get_on_dim`、`narrow` | 连续或跨步视图，允许非零起点 | 按逻辑位置写回，未选中位置为零。索引和范围须合法。 |
-| `slice` | 基础切片，包括整数、正负步长、None、Ellipsis 和空选区 | 反转轴后还原父视图。支持独立 flip。Tensor 键的高级索引仍受保护。 |
+| `slice` | 基础切片，包括整数、正负步长、None、Ellipsis 和空选区 | 反转轴后还原父视图。支持独立 flip。Tensor 键见高级索引。 |
 | `diagonal` | 不同轴、正负偏移、空对角线 | 梯度回到原对角线。也支持 diag 和 trace。 |
 | `index_select`、`gather` | 整数索引，前者一维，后者与输入同秩 | 重复索引相加，索引没有梯度。非索引轴可以选择 gather 支持的前缀。 |
 | `unfold` | 跨步或重叠窗口 | 使用 fold 累加贡献，步长必须为正。独立 fold 尚未接入。 |
@@ -71,3 +71,16 @@ assert!(!Device::Cpu.supports_backward_order(BackendOp::Gather, DType::F16, 2));
 | `norm`、`norm_l1`、`vector_norm`、`normalize`、`cosine_similarity` | [范数、向量归一化与相似度](autograd-vector.md) |
 | `median`、`median_with_indices`、`quantile`、`percentile` | [稳定秩与插值](autograd-ordering.md)。分位数输出及种子为 F64，梯度还原到输入精度。 |
 | `sort`、`sort_with_indices`、`topk`、`topk_with_indices` | 使用前向位置逆散射。纯索引输出不追踪。 |
+
+## 更新、掩码和填充
+
+CPU F32/F64 数据支持以下一阶和二阶规则。索引、掩码、长度和标量填充值始终视为常量。
+
+| 查询名 | 回传行为 |
+| --- | --- |
+| `scatter_add`、`index_add`、`scatter` | [按位置取回](autograd-indexing.md)，写入覆盖时仅最后一次写入有效 |
+| `select_assign`、`scatter_nd`、`gather_nd`、`advanced_index` | [多维坐标](autograd-advanced.md)，重复读取累加，scatter_nd 区分累加与覆盖 |
+| `slice_assign`、`slice_fill`、`slice_scatter`、`slice_scatter0` | 原输入在覆盖区为零，写入源收到选区的种子并还原广播 |
+| `mask_select`、`masked_sum`、`masked_mean` | [按掩码回填](autograd-masks.md)，全掩码组梯度为零 |
+| `pad`、`pad_constant`、`pad_with_zeros`、`pad_with_same` | [裁剪或累加重复位置](autograd-padding.md)，含边界、反射和周期映射 |
+| `pad_sequence`、`stack_padded` | 取回各个样本实际占用区域，同一输入的多次贡献累加 |

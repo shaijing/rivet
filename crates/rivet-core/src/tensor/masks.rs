@@ -119,11 +119,21 @@ impl Tensor {
 
     /// Flatten selected values in logical row-major order after broadcasting.
     pub fn mask_select(&self, mask: &Self) -> Result<Self> {
-        check_untracked!("mask_select", self, mask);
+        check_untracked!("mask_select", mask);
         let (x, mask) = self.mask_pair(mask)?;
         let values = masks::mask_select(x.mask_input(), mask.mask_input())?;
         let shape = Shape::from(values.len());
-        Self::from_exact_owned_storage(Storage::Cpu(values), shape)
+        let output = Self::from_exact_owned_storage(Storage::Cpu(values), shape)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || {
+            Ok(crate::autograd::VjpRule::Mask(
+                crate::autograd::MaskRule::Select {
+                    mask: mask.save_value("mask_select")?,
+                    input: self.shape().clone(),
+                },
+            ))
+        })?;
+        Ok(output)
     }
     /// Row-major nonzero coordinates as I64 `[hits, rank]`, including `[hits, 0]` for scalars.
     pub fn argwhere(&self) -> Result<Self> {

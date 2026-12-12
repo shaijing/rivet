@@ -184,17 +184,26 @@ impl Tensor {
             dim,
             add,
         )?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = if add {
+            output.record_indexed_add(self, indexes, source, dim, false)?
+        } else {
+            output.record_scatter(self, indexes, source, dim)?
+        };
+        Ok(output)
     }
 
+    /// Replace indexed elements in logical row-major order. For repeated
+    /// destinations, only the last source element receives a cotangent.
     pub fn scatter(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
-        check_untracked!("scatter", self, indexes, source);
+        check_untracked!("scatter", indexes);
         self.validate_scatter(indexes, source, dim, false)?;
         self.scatter_impl(indexes, source, dim, false)
     }
 
     pub fn scatter_add(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
-        check_untracked!("scatter_add", self, indexes, source);
+        check_untracked!("scatter_add", indexes);
         self.validate_scatter(indexes, source, dim, false)?;
         self.scatter_impl(indexes, source, dim, true)
     }
@@ -233,7 +242,7 @@ impl Tensor {
     }
 
     pub fn index_add(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
-        check_untracked!("index_add", self, indexes, source);
+        check_untracked!("index_add", indexes);
         self.validate_index_add(indexes, source, dim)?;
         let storage = self.storage();
         let indexes_storage = indexes.storage();
@@ -247,11 +256,15 @@ impl Tensor {
             source.layout(),
             dim,
         )?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_indexed_add(self, indexes, source, dim, true)?;
+        Ok(output)
     }
 
+    /// Replace a contiguous interval. Align source axes from the right and
+    /// broadcast outside dim. A missing source axis has length one.
     pub fn slice_scatter(&self, source: &Self, dim: usize, start: usize) -> Result<Self> {
-        check_untracked!("slice_scatter", self, source);
         self.dim(dim)?;
         if self.dtype() != source.dtype() {
             return Err(Error::DTypeMismatch {
@@ -262,20 +275,23 @@ impl Tensor {
         if !self.device().same_device(source.device()) {
             return Err(Error::DeviceMismatch);
         }
-        if self.rank() != source.rank() {
-            return Err(Error::ShapeMismatchBinary {
-                lhs: self.dims().to_vec(),
-                rhs: source.dims().to_vec(),
-            });
-        }
-        for axis in 0..self.rank() {
-            if axis != dim && self.dims()[axis] != source.dims()[axis] {
-                return Err(Error::ShapeMismatchBinary {
+        let expanded;
+        let source = if self.rank() == source.rank()
+            && (0..self.rank()).all(|axis| axis == dim || self.dims()[axis] == source.dims()[axis])
+        {
+            source
+        } else {
+            let leading = self.rank().checked_sub(source.rank()).ok_or_else(|| {
+                Error::ShapeMismatchBinary {
                     lhs: self.dims().to_vec(),
                     rhs: source.dims().to_vec(),
-                });
-            }
-        }
+                }
+            })?;
+            let mut shape = self.dims().to_vec();
+            shape[dim] = dim.checked_sub(leading).map_or(1, |d| source.dims()[d]);
+            expanded = source.broadcast_as(shape)?;
+            &expanded
+        };
         let source_len = source.dims()[dim];
         if start > self.dims()[dim] || source_len > self.dims()[dim] - start {
             return Err(Error::InvalidNarrow {
@@ -295,7 +311,6 @@ impl Tensor {
     }
 
     pub fn slice_scatter0(&self, source: &Self, start: usize) -> Result<Self> {
-        check_untracked!("slice_scatter0", self, source);
         self.slice_scatter(source, 0, start)
     }
 }

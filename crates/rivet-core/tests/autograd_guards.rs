@@ -31,10 +31,8 @@ fn all_tensor_positions_are_guarded_before_kernel_dispatch() -> Result<()> {
     assert!(v.requires_grad() && m.requires_grad());
     assert!(x.layer_norm(&[2, 2], None, Some(&y), 1e-5)?.requires_grad());
     assert!(Tensor::einsum("ij,ij->ij", &[&x, &y])?.requires_grad());
-    rejected(
-        "pad_sequence",
-        Tensor::pad_sequence(&[&x, &y], 0f32, PaddingSide::Right),
-    );
+    let (batch, lengths) = Tensor::pad_sequence(&[&x, &y], 0f32, PaddingSide::Right)?;
+    assert!(batch.requires_grad() && !lengths.requires_grad());
     let copied = Tensor::copy_many_to(&[x.clone(), y.clone()], &Device::Cpu)?;
     assert!(!copied[0].requires_grad() && copied[1].requires_grad());
     // An invalid float index must be caught before any index validation or data access.
@@ -42,7 +40,7 @@ fn all_tensor_positions_are_guarded_before_kernel_dispatch() -> Result<()> {
         "advanced_index",
         x.advanced_index(&[AdvancedIndex::Tensor(&y)]),
     );
-    rejected("scatter_nd", x.scatter_nd(&x, &y, true));
+    rejected("scatter_nd", x.scatter_nd(&y, &x, true));
     rejected("addmm", x.addmm(&x, &y, 0., 0.));
     rejected("quantize", x.quantize(&y, &x, None));
     let window = y.get(0)?;

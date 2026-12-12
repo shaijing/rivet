@@ -4,22 +4,16 @@ use super::CpuStorage;
 use super::utils::ValidatedValues;
 use crate::{Layout, PadMode, Result, Shape, WithDType};
 
-#[derive(Clone, Copy)]
-enum Mode<T> {
-    Constant(T),
-    Edge,
-    Reflect,
-}
-
-impl<T> Mode<T> {
+impl PadMode {
     // A missing source coordinate indicates a constant-fill position.
     // Reflection widths are checked against the axis before dispatch.
-    fn source(&self, pos: usize, before: usize, size: usize) -> Option<usize> {
+    pub(crate) fn source(&self, pos: usize, before: usize, size: usize) -> Option<usize> {
         if pos < before {
             return match self {
-                Self::Constant(_) => None,
+                Self::Zero => None,
                 Self::Edge => Some(0),
                 Self::Reflect => Some(before - pos),
+                Self::Circular => Some(size - 1 - (before - pos - 1) % size),
             };
         }
         let index = pos - before;
@@ -27,9 +21,10 @@ impl<T> Mode<T> {
             return Some(index);
         }
         match self {
-            Self::Constant(_) => None,
+            Self::Zero => None,
             Self::Edge => Some(size - 1),
             Self::Reflect => Some(size - 2 - (index - size)),
+            Self::Circular => Some(index % size),
         }
     }
 }
@@ -44,12 +39,14 @@ impl CpuStorage {
     ) -> Result<Self> {
         macro_rules! run {
             ($values:expr) => {{
-                let mode = match boundary {
-                    PadMode::Zero => Mode::Constant(Default::default()),
-                    PadMode::Edge => Mode::Edge,
-                    PadMode::Reflect => Mode::Reflect,
-                };
-                pad($values.as_slice(), layout, shape, widths, mode)
+                pad(
+                    $values.as_slice(),
+                    layout,
+                    shape,
+                    widths,
+                    boundary,
+                    Default::default(),
+                )
             }};
         }
         match self {
@@ -73,7 +70,7 @@ pub(crate) fn pad_constant<T: WithDType>(
     widths: &[(usize, usize)],
     fill: T,
 ) -> Result<CpuStorage> {
-    pad(values, layout, shape, widths, Mode::Constant(fill))
+    pad(values, layout, shape, widths, PadMode::Zero, fill)
 }
 
 fn pad<T: WithDType>(
@@ -81,7 +78,8 @@ fn pad<T: WithDType>(
     layout: &Layout,
     shape: &Shape,
     widths: &[(usize, usize)],
-    mode: Mode<T>,
+    mode: PadMode,
+    fill: T,
 ) -> Result<CpuStorage> {
     let values = ValidatedValues::new(values, layout)?;
     let count = shape.checked_elem_count()?;
@@ -90,9 +88,7 @@ fn pad<T: WithDType>(
         if count == 0 {
             return Ok(());
         }
-        if let Mode::Constant(fill) = mode
-            && layout.elem_count() == 0
-        {
+        if mode == PadMode::Zero && layout.elem_count() == 0 {
             return out.extend_repeated(fill, count);
         }
 
@@ -129,13 +125,13 @@ fn pad<T: WithDType>(
                     if width == 0 {
                         return Ok(());
                     }
-                    if let Mode::Constant(fill) = mode {
+                    if mode == PadMode::Zero {
                         return out.extend_repeated(fill, width * tail);
                     }
                     for pos in start..start + width {
                         let index = mode
                             .source(pos, left, size)
-                            .expect("edge and reflect have source elements");
+                            .expect("validated nonconstant boundary");
                         values.append_run(out, base + index * layout.stride()[last], tail, step)?;
                     }
                     Ok(())
@@ -143,7 +139,7 @@ fn pad<T: WithDType>(
                 border(out, 0, left)?;
                 values.append_run(out, base, len, step)?;
                 border(out, left + size, right)?;
-            } else if let Mode::Constant(fill) = mode {
+            } else if mode == PadMode::Zero {
                 out.extend_repeated(fill, row_len)?;
             }
             for axis in (0..split).rev() {

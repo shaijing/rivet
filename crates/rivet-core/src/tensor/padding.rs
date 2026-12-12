@@ -1,4 +1,6 @@
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::{PaddingRule, VjpRule};
 use crate::{Error, ExactOutput, Result, Shape, WithDType};
 
 /// Boundary rules for [`Tensor::pad`]. For a typed nonzero fill use
@@ -10,13 +12,14 @@ pub enum PadMode {
     Edge,
     /// Mirror the interior without repeating the boundary element.
     Reflect,
+    /// Repeat a nonempty axis periodically, including multiple full periods.
+    Circular,
 }
 
 impl Tensor {
     /// Pad trailing dimensions in axis order. Each pair is (before, after).
     /// Reflect widths must be strictly smaller than the padded dimension.
     pub fn pad(&self, padding: &[(usize, usize)], mode: PadMode) -> Result<Self> {
-        check_untracked!("pad", self);
         self.pad_impl(padding, mode, |shape, widths| {
             self.storage().pad(self.layout(), shape, widths, mode)
         })
@@ -24,7 +27,6 @@ impl Tensor {
 
     /// Pad trailing dimensions with a scalar of the same dtype as the input.
     pub fn pad_constant<T: WithDType>(&self, padding: &[(usize, usize)], value: T) -> Result<Self> {
-        check_untracked!("pad_constant", self);
         if T::DTYPE != self.dtype() {
             return Err(Error::UnexpectedDType {
                 expected: self.dtype(),
@@ -69,9 +71,13 @@ impl Tensor {
                     right,
                 });
             }
-            if mode == PadMode::Edge && size == 0 {
+            if matches!(mode, PadMode::Edge | PadMode::Circular) && size == 0 {
                 return Err(Error::InvalidPadding {
-                    mode: "edge",
+                    mode: if mode == PadMode::Edge {
+                        "edge"
+                    } else {
+                        "circular"
+                    },
                     dim,
                     size,
                     left,
@@ -87,7 +93,15 @@ impl Tensor {
         widths.extend_from_slice(padding);
         let shape = Shape::from(dims);
         let storage = write(&shape, &widths)?;
-        Self::from_exact_owned_storage(storage, shape)
+        let value = Self::from_exact_owned_storage(storage, shape)?;
+        #[cfg(feature = "autograd")]
+        let value = value.record([self], || {
+            Ok(VjpRule::Padding(PaddingRule::Boundary {
+                mode,
+                widths: widths.into(),
+            }))
+        })?;
+        Ok(value)
     }
 
     fn pad_axis(&self, dim: usize, left: usize, right: usize, mode: PadMode) -> Result<Self> {
@@ -106,12 +120,10 @@ impl Tensor {
     }
 
     pub fn pad_with_zeros(&self, dim: usize, left: usize, right: usize) -> Result<Self> {
-        check_untracked!("pad_with_zeros", self);
         self.pad_axis(dim, left, right, PadMode::Zero)
     }
 
     pub fn pad_with_same(&self, dim: usize, left: usize, right: usize) -> Result<Self> {
-        check_untracked!("pad_with_same", self);
         self.pad_axis(dim, left, right, PadMode::Edge)
     }
 
@@ -135,7 +147,6 @@ impl Tensor {
         sample_shape: &[usize],
         fill: T,
     ) -> Result<Self> {
-        check_untracked!("stack_padded", tensors);
         Self::stack_padded_impl(tensors, sample_shape, fill, false)
     }
 
@@ -175,7 +186,7 @@ impl Tensor {
         let mut output_shape = Vec::with_capacity(sample_shape.len() + 1);
         output_shape.push(tensors.len());
         output_shape.extend_from_slice(sample_shape);
-        Self::from_exact_writer(output_shape, first.device(), |out| {
+        let batch = Self::from_exact_writer(output_shape, first.device(), |out| {
             if sample_elements == 0 {
                 return Ok(());
             }
@@ -212,7 +223,12 @@ impl Tensor {
                 })?;
             }
             Ok(())
-        })
+        })?;
+        #[cfg(feature = "autograd")]
+        let batch = batch.record_inputs(tensors.iter().copied().map(Some), |_| {
+            Ok(VjpRule::Padding(PaddingRule::batch(tensors, left_sequence)))
+        })?;
+        Ok(batch)
     }
 }
 
