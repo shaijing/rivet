@@ -161,8 +161,21 @@ impl Tree {
     }
 
     pub(super) fn seeds(&self, seed: &Bound<'_, PyAny>, leaves: &mut Vec<Tensor>) -> PyResult<()> {
+        self.seeds_with(seed, leaves, |v| {
+            Ok(v.cast::<PyTensor>()?.get().inner.clone())
+        })
+    }
+
+    // Both dense and symbolic derivatives follow the primal traversal,
+    // even if the seed mapping was inserted in a different order.
+    pub(super) fn seeds_with<T>(
+        &self,
+        seed: &Bound<'_, PyAny>,
+        leaves: &mut Vec<T>,
+        convert: fn(&Bound<'_, PyAny>) -> PyResult<T>,
+    ) -> PyResult<()> {
         match self {
-            Self::Tensor => leaves.push(seed.cast::<PyTensor>()?.get().inner.clone()),
+            Self::Tensor => leaves.push(convert(seed)?),
             Self::Static(_) if seed.is_none() => (),
             Self::Static(_) => {
                 return Err(PyTypeError::new_err(
@@ -170,10 +183,10 @@ impl Tree {
                 ));
             }
             Self::Tuple(items) => {
-                Self::sequence_seeds(items, seed.cast_exact::<PyTuple>()?.iter(), leaves)?
+                Self::sequence_seeds(items, seed.cast_exact::<PyTuple>()?.iter(), leaves, convert)?
             }
             Self::List(items) => {
-                Self::sequence_seeds(items, seed.cast_exact::<PyList>()?.iter(), leaves)?
+                Self::sequence_seeds(items, seed.cast_exact::<PyList>()?.iter(), leaves, convert)?
             }
             Self::Dict { ordered, items } => {
                 if *ordered != ordered_dict(seed)? {
@@ -191,17 +204,18 @@ impl Tree {
                     let v = dict.get_item(key)?.ok_or_else(|| {
                         PyValueError::new_err(format!("seed missing key {key:?}"))
                     })?;
-                    item.seeds(&v, leaves)?;
+                    item.seeds_with(&v, leaves, convert)?;
                 }
             }
         }
         Ok(())
     }
 
-    fn sequence_seeds<'py>(
+    fn sequence_seeds<'py, T>(
         items: &[Self],
         values: impl ExactSizeIterator<Item = Bound<'py, PyAny>>,
-        leaves: &mut Vec<Tensor>,
+        leaves: &mut Vec<T>,
+        convert: fn(&Bound<'_, PyAny>) -> PyResult<T>,
     ) -> PyResult<()> {
         if items.len() != values.len() {
             return Err(PyValueError::new_err(format!(
@@ -211,7 +225,7 @@ impl Tree {
             )));
         }
         for (item, value) in items.iter().zip(values) {
-            item.seeds(&value, leaves)?;
+            item.seeds_with(&value, leaves, convert)?;
         }
         Ok(())
     }

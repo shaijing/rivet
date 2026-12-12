@@ -10,7 +10,7 @@ Rust 启用 `rivet-core/autograd`，Python 从 `rivet.autograd` 导入。CPU F32
 | --- | --- |
 | 查询已构建的图 | [读取梯度](gradients.md) · [检查与导出计算图](inspection.md) |
 | 对函数求导 | [多个输入](multi.md) · [辅助输出](aux.md) · [二阶与混合偏导](higher.md) |
-| 计算方向导数 | [JVP 与线性化](forward.md) · [VJP](vjp.md) · [Jacobian、Hessian 与 HVP](jacobian.md) |
+| 计算方向导数 | [JVP 与线性化](forward.md) · [符号零](symbolic.md) · [VJP](vjp.md) · [Jacobian、Hessian 与 HVP](jacobian.md) |
 | 处理批次 | [逐样本 vmap](vmap.md) · [同一图的批量 VJP](batched.md) |
 | 处理嵌套参数 | [Python 参数树](parameter-trees.md) · [Rust 参数树](rust-trees.md) · [Rust TensorTree](vjp-tree.md) |
 | 扩展与排错 | [自定义导数](custom.md) · [梯度检查](check.md) · [Hook 与异常定位](debug.md) |

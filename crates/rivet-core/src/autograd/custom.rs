@@ -47,7 +47,7 @@ impl Signature {
         }
     }
     fn zeros(&self) -> Result<Tensor> {
-        Tensor::zeros(&self.shape, self.dtype, &self.device)
+        Tensor::zeros((), self.dtype, &self.device)?.broadcast_as(&self.shape)
     }
     fn validate(&self, t: &Tensor, index: usize, op: &'static str) -> Result<()> {
         if self.shape != *t.shape()

@@ -2,6 +2,8 @@
 
 from ._rivet import (
     Linearization,
+    SymbolicLinearization,
+    Tangent,
     TreeSpec,
     _Argnums,
     _hessian,
@@ -10,11 +12,14 @@ from ._rivet import (
     _jacrev,
     _jvp,
     _linearize,
+    _linearize_symbolic,
     tree_flatten,
 )
 
 __all__ = [
     "Linearization",
+    "SymbolicLinearization",
+    "Tangent",
     "TreeSpec",
     "grad",
     "hessian",
@@ -22,8 +27,10 @@ __all__ = [
     "jacfwd",
     "jacrev",
     "jvp",
+    "jvp_symbolic",
     "linear_transpose",
     "linearize",
+    "linearize_symbolic",
     "tree_flatten",
     "value_and_grad",
 ]
@@ -166,13 +173,39 @@ def jvp(f, primals, tangents):
     return _directional(_jvp, f, primals, tangents)
 
 
-def linearize(f, *primals):
-    """Return the primal result and a reusable linear map at fixed primals."""
+def _linear_map(transform, f, primals):
     if not callable(f):
         raise TypeError("expected a callable")
     if not primals:
         raise ValueError("linearize requires at least one primal")
-    return _linearize(lambda xs: f(*xs), primals)
+    return transform(lambda xs: f(*xs), primals)
+
+
+def linearize(f, *primals):
+    """Return the primal result and a reusable linear map at fixed primals."""
+    return _linear_map(_linearize, f, primals)
+
+
+def linearize_symbolic(f, *primals):
+    """Trace once and return the value and a reusable symbolic linear map.
+
+    Pass a Tensor or Tangent.Zero for a floating leaf, Tangent.NoTangent
+    for an integer leaf and None for static configuration. The transpose
+    returns Tangent.Unused for disconnected floating inputs. Tangent.Unused
+    can also be passed as a zero direction for a floating input.
+    """
+    return _linear_map(_linearize_symbolic, f, primals)
+
+
+def jvp_symbolic(f, primals, tangents):
+    """Apply a symbolic linearization, using the same argument convention as jvp."""
+    if isinstance(primals, tuple):
+        if not isinstance(tangents, tuple):
+            raise TypeError("tuple primals require tuple tangents")
+        value, push = linearize_symbolic(f, *primals)
+        return value, push(*tangents)
+    value, push = linearize_symbolic(f, primals)
+    return value, push(tangents)
 
 
 def linear_transpose(f, *primals):

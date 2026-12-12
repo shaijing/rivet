@@ -6,14 +6,18 @@ use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
 use rivet_core::{
     Tensor,
     autograd::{
-        Linearization, TransformError, try_hessian_many, try_hvp_many, try_jacfwd_many,
-        try_jacrev_many, try_jvp_many, try_linearize_many,
+        Linearization, SymbolicLinearization, Tangent, TransformError, try_hessian_many,
+        try_hvp_many, try_jacfwd_many, try_jacrev_many, try_jvp_many, try_linearize_many,
+        try_linearize_symbolic_many,
     },
 };
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTreeSpec>()?;
     m.add_class::<PyLinearization>()?;
+    m.add_class::<PySymbolicLinearization>()?;
+    m.add_class::<PyTangent>()?;
+    m.add_function(wrap_pyfunction!(_linearize_symbolic, m)?)?;
     m.add_class::<PyJvpStats>()?;
     m.add_function(wrap_pyfunction!(tree_flatten, m)?)?;
     m.add_function(wrap_pyfunction!(_hvp, m)?)?;
@@ -254,6 +258,99 @@ fn _linearize(
     Ok((
         output.rebuild(py, &mut ys.into_iter())?,
         PyLinearization {
+            inner,
+            input: f.input,
+            output,
+        },
+    ))
+}
+
+/// Symbolic derivative leaves. Concrete derivatives are ordinary Tensors.
+#[pyclass(name = "Tangent", module = "rivet.autograd", frozen, eq, hash)]
+#[derive(PartialEq, Eq, Hash)]
+enum PyTangent {
+    Zero,
+    NoTangent,
+    Unused,
+}
+
+fn symbolic_leaf(value: &Bound<'_, PyAny>) -> PyResult<Tangent> {
+    if let Ok(tensor) = value.cast::<PyTensor>() {
+        return Ok(Tangent::Value(tensor.get().inner.clone()));
+    }
+    Ok(match value.cast::<PyTangent>()?.get() {
+        PyTangent::Zero => Tangent::Zero,
+        PyTangent::NoTangent => Tangent::NoTangent,
+        PyTangent::Unused => Tangent::Unused,
+    })
+}
+
+fn symbolic_tree(py: Python<'_>, tree: &Tree, values: Vec<Tangent>) -> PyResult<Py<PyAny>> {
+    let mut leaves = values.into_iter();
+    let result = tree.map(py, false, &mut || {
+        // Return the canonical class attributes so users can pattern-match
+        // markers by identity without allocating a Python object per zero.
+        let name = match leaves.next() {
+            Some(Tangent::Value(t)) => return Ok(Py::new(py, PyTensor::from(t))?.into_any()),
+            Some(Tangent::Zero) => "Zero",
+            Some(Tangent::NoTangent) => "NoTangent",
+            Some(Tangent::Unused) => "Unused",
+            None => return Err(PyValueError::new_err("missing tangent leaf")),
+        };
+        Ok(py.get_type::<PyTangent>().getattr(name)?.unbind())
+    })?;
+    if leaves.len() != 0 {
+        return Err(PyValueError::new_err("extra tangent leaves"));
+    }
+    Ok(result)
+}
+
+/// Reusable tangent and cotangent maps preserving symbolic zeros.
+#[pyclass(name = "SymbolicLinearization", module = "rivet.autograd", frozen)]
+struct PySymbolicLinearization {
+    inner: SymbolicLinearization,
+    input: Tree,
+    output: Tree,
+}
+
+#[pymethods]
+impl PySymbolicLinearization {
+    #[pyo3(signature=(*directions))]
+    fn __call__(&self, py: Python<'_>, directions: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        let mut vs = Vec::new();
+        self.input
+            .seeds_with(directions.as_any(), &mut vs, symbolic_leaf)?;
+        let result = py.detach(|| self.inner.apply(&vs)).map_err(core_error)?;
+        symbolic_tree(py, &self.output, result)
+    }
+
+    /// Return a tuple of cotangent trees, one per positional primal.
+    fn transpose(&self, py: Python<'_>, cotangent: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let mut seeds = Vec::new();
+        self.output
+            .seeds_with(cotangent, &mut seeds, symbolic_leaf)?;
+        let result = py
+            .detach(|| self.inner.transpose(&seeds))
+            .map_err(core_error)?;
+        symbolic_tree(py, &self.input, result)
+    }
+}
+
+#[pyfunction]
+fn _linearize_symbolic(
+    py: Python<'_>,
+    f: Py<PyAny>,
+    params: &Bound<'_, PyAny>,
+) -> PyResult<(Py<PyAny>, PySymbolicLinearization)> {
+    let (f, xs) = Function::new(f, params)?;
+    let mut output = None;
+    let (ys, inner) = py
+        .detach(|| try_linearize_symbolic_many(|p| f.vector(p, &mut output), &xs))
+        .map_err(error)?;
+    let output = output.expect("successful callback");
+    Ok((
+        output.rebuild(py, &mut ys.into_iter())?,
+        PySymbolicLinearization {
             inner,
             input: f.input,
             output,

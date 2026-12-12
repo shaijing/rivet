@@ -9,8 +9,9 @@ pub(super) use batched::Batch;
 mod forward;
 mod tree;
 pub use forward::{
-    JvpStats, Linearization, jvp, jvp_many, linear_transpose, linear_transpose_many, linearize,
-    linearize_many, try_jvp_many, try_linearize_many,
+    JvpStats, Linearization, SymbolicLinearization, Tangent, jvp, jvp_many, jvp_symbolic_many,
+    linear_transpose, linear_transpose_many, linearize, linearize_many, linearize_symbolic_many,
+    try_jvp_many, try_linearize_many, try_linearize_symbolic_many,
 };
 pub use tree::{StructuredPullback, TensorTree, try_vjp_structured, vjp_structured};
 
@@ -237,10 +238,10 @@ pub fn try_vjp_many<F, E>(
 where
     F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
 {
-    trace_many(f, inputs, false)
+    trace_many::<false, _, _>(f, inputs, false)
 }
 
-fn trace_many<F, E>(
+fn trace_many<const SYMBOLIC: bool, F, E>(
     f: F,
     inputs: &[Tensor],
     forward_mode: bool,
@@ -256,7 +257,13 @@ where
     let layer = if forward_mode { layer.forward() } else { layer };
     let args = inputs
         .iter()
-        .map(|x| temporary(x, &layer))
+        .map(|x| {
+            if SYMBOLIC && x.dtype().is_int() {
+                Ok(x.clone())
+            } else {
+                temporary(x, &layer)
+            }
+        })
         .collect::<Result<Vec<_>>>()?;
     let _scope = mode::trace(&layer);
     let results = enable_grad(|| f(&args)).map_err(TransformError::Callback)?;
@@ -271,13 +278,20 @@ where
     let values = results
         .into_iter()
         .map(|value| {
+            if SYMBOLIC && value.dtype().is_int() {
+                let mut output = Output::new(&value);
+                output.parent = layer.parent;
+                outputs.push(output);
+                return Ok(value);
+            }
             let (value, output) = project_output(value, &layer)?;
             outputs.push(output);
             Ok(value)
         })
         .collect::<Result<Vec<_>>>()?;
-    let targets = args.iter().map(Target::new).collect();
-    let ids = args.iter().map(Tensor::id).collect();
+    let variables = args.iter().filter(|v| !SYMBOLIC || !v.dtype().is_int());
+    let targets = variables.clone().map(Target::new).collect();
+    let ids = variables.map(Tensor::id).collect();
     Ok((
         values,
         MultiPullback {

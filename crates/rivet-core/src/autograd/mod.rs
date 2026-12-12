@@ -32,8 +32,9 @@ use engine::Destination;
 pub use engine::parallel::{ParallelGuard, ParallelOptions, parallel_backward};
 pub use gradients::Gradients;
 pub use parameters::{
-    Config, Tree, TreeLinearization, TreePullback, TreeSpec, grad_tree, hessian_tree, hvp_tree,
-    jacfwd_tree, jacrev_tree, jvp_tree, linear_transpose_tree, linearize_tree, tree_flatten,
+    Config, Tree, TreeLinearization, TreePullback, TreeSpec, TreeSymbolicLinearization, grad_tree,
+    hessian_tree, hvp_tree, jacfwd_tree, jacrev_tree, jvp_symbolic_tree, jvp_tree,
+    linear_transpose_tree, linearize_symbolic_tree, linearize_tree, tree_flatten,
     value_and_grad_tree, vjp_tree,
 };
 pub use precision::{AutocastGuard, MixedPrecision, autocast, current_autocast};
@@ -52,10 +53,11 @@ pub(crate) use rules::{
     SpatialRule, SpectralRule, StatisticsRule, StructuredRule, UnaryRule, VectorRule, sum_to_shape,
 };
 pub use transform::{
-    Argnums, JvpStats, Linearization, MultiPullback, Pullback, StructuredPullback, TensorTree,
-    TransformError, grad, grad_with_aux, grad_wrt, grad_wrt_with_aux, jvp, jvp_many,
-    linear_transpose, linear_transpose_many, linearize, linearize_many, try_jvp_many,
-    try_linearize_many, try_vjp, try_vjp_many, try_vjp_structured, value_and_grad,
+    Argnums, JvpStats, Linearization, MultiPullback, Pullback, StructuredPullback,
+    SymbolicLinearization, Tangent, TensorTree, TransformError, grad, grad_with_aux, grad_wrt,
+    grad_wrt_with_aux, jvp, jvp_many, jvp_symbolic_many, linear_transpose, linear_transpose_many,
+    linearize, linearize_many, linearize_symbolic_many, try_jvp_many, try_linearize_many,
+    try_linearize_symbolic_many, try_vjp, try_vjp_many, try_vjp_structured, value_and_grad,
     value_and_grad_with_aux, value_and_grad_wrt, value_and_grad_wrt_with_aux, vjp, vjp_many,
     vjp_structured,
 };

@@ -7,6 +7,12 @@ use crate::autograd::{self, ActivationRule, ArithmeticRule, ShapeRule, mode, rul
 use crate::{DType, Error, Result, Shape, Tensor};
 use std::sync::Arc;
 
+mod symbolic;
+pub use symbolic::{
+    SymbolicLinearization, Tangent, jvp_symbolic_many, linearize_symbolic_many,
+    try_linearize_symbolic_many,
+};
+
 /// Work performed by one tangent sweep, excluding any nested sweeps.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct JvpStats {
@@ -33,7 +39,17 @@ pub fn try_linearize_many<F, E>(
 where
     F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
 {
-    let (values, mut trace) = trace_many(f, inputs, true)?;
+    build::<false, _, _>(f, inputs)
+}
+
+fn build<const SYMBOLIC: bool, F, E>(
+    f: F,
+    inputs: &[Tensor],
+) -> std::result::Result<(Vec<Tensor>, Linearization), TransformError<E>>
+where
+    F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
+{
+    let (values, mut trace) = trace_many::<SYMBOLIC, _, _>(f, inputs, true)?;
     let plan = plan::build(
         &trace.outputs,
         autograd::Destination::Transform(&trace.ids),
@@ -190,23 +206,38 @@ impl Linearization {
         Ok((values, stats))
     }
 
-    fn sweep(
+    fn sweep(&self, directions: &[Tensor], stats: Option<&mut JvpStats>) -> Result<Vec<Tensor>> {
+        self.sweep_with(
+            directions.len(),
+            |i| Some(&directions[i]),
+            stats,
+            |output, value| match value {
+                Some(v) => Ok(v),
+                None => Tensor::zeros(&output.shape, output.dtype, &output.device),
+            },
+        )
+    }
+
+    fn sweep_with<'a, V>(
         &self,
-        directions: &[Tensor],
+        count: usize,
+        direction: impl Fn(usize) -> Option<&'a Tensor>,
         mut stats: Option<&mut JvpStats>,
-    ) -> Result<Vec<Tensor>> {
+        finish: impl Fn(&autograd::Output, Option<Tensor>) -> Result<V>,
+    ) -> Result<Vec<V>> {
         let _precision = autograd::AutocastGuard::new(None);
         let active = mode::active();
         if !active.contains_id(self.outputs[0].parent) {
-            return Err(autograd::higher_order("linearize", self.inputs[0].dtype));
+            return Err(autograd::higher_order("linearize", self.outputs[0].dtype));
         }
-        if self.inputs.len() != directions.len() {
+        if self.inputs.len() != count {
             return Err(Error::InvalidArgument {
                 op: "jvp",
                 reason: "expected one direction per input",
             });
         }
-        for (i, (input, d)) in self.inputs.iter().zip(directions).enumerate() {
+        for (i, input) in self.inputs.iter().enumerate() {
+            let Some(d) = direction(i) else { continue };
             if d.shape() != &input.shape
                 || d.dtype() != input.dtype
                 || !d.device().same_device(&input.device)
@@ -243,7 +274,10 @@ impl Linearization {
                         .inputs
                         .binary_search_by_key(&node.id, |t| t.id)
                         .expect("planned input");
-                    let d = &directions[i];
+                    let Some(d) = direction(i) else {
+                        slots.push(None);
+                        continue;
+                    };
                     if d.history().is_some_and(|n| n.layer.id == 0) {
                         d.detach()
                     } else {
@@ -254,7 +288,7 @@ impl Linearization {
                     let edges = &self.plan.parents[cursor..cursor + inputs.len()];
                     cursor += inputs.len();
                     let VjpRule::Linearized(trace) = rule else {
-                        return Err(autograd::higher_order("jvp", self.inputs[0].dtype));
+                        return Err(autograd::higher_order("jvp", self.outputs[0].dtype));
                     };
                     let (rule, shape, dtype) = &**trace;
                     if rule.custom().is_some()
@@ -264,6 +298,13 @@ impl Linearization {
                                 | VjpRule::Padding(autograd::PaddingRule::Batch { .. })
                         )
                     {
+                        if edges
+                            .iter()
+                            .all(|&slot| slot == SKIP || slots[slot].is_none())
+                        {
+                            slots.push(None);
+                            continue;
+                        }
                         if let Some(report) = stats.as_deref_mut() {
                             if rule.custom().is_some_and(|c| c.transposes_for_jvp()) {
                                 report.local_transposes.push(node.op_name());
@@ -304,7 +345,9 @@ impl Linearization {
                         if slot == SKIP {
                             continue;
                         }
-                        let d = slots[slot].as_ref().expect("live tangent");
+                        let Some(d) = slots[slot].as_ref() else {
+                            continue;
+                        };
                         if let Some(report) = stats.as_deref_mut() {
                             report.direct += 1;
                         }
@@ -328,7 +371,11 @@ impl Linearization {
                             slots[slot] = None;
                         }
                     }
-                    sum.expect("every planned operation has a live input")
+                    let Some(value) = sum else {
+                        slots.push(None);
+                        continue;
+                    };
+                    value
                 }
             };
             slots.push(Some(tangent));
@@ -338,11 +385,14 @@ impl Linearization {
             .iter()
             .zip(&self.outputs)
             .map(|(&slot, t)| {
-                if slot == SKIP {
-                    Tensor::zeros(&t.shape, t.dtype, &t.device)
-                } else {
-                    Ok(slots[slot].as_ref().expect("live output").clone())
-                }
+                finish(
+                    t,
+                    if slot == SKIP {
+                        None
+                    } else {
+                        slots[slot].clone()
+                    },
+                )
             })
             .collect()
     }

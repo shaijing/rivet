@@ -2,8 +2,9 @@
 //! Map entries retain insertion order. Tensor occurrences are independent
 //! positional variables, even when more than one occurrence shares an id.
 use super::{
-    DetachAux, Linearization, MultiPullback, TensorTree, hessian_many, hvp_many, jacfwd_many,
-    jacrev_many, linearize_many, vjp_many,
+    DetachAux, Linearization, MultiPullback, SymbolicLinearization, Tangent, TensorTree,
+    hessian_many, hvp_many, jacfwd_many, jacrev_many, linearize_many, linearize_symbolic_many,
+    vjp_many,
 };
 use crate::{Error, Result, Tensor};
 use std::collections::HashMap;
@@ -43,6 +44,37 @@ impl<T> Tree<T> {
                     .collect(),
             ),
         }
+    }
+
+    // Tensor values and symbolic directions share one structural check.
+    // Visit by occurrence, including aliases, in the order used by flatten.
+    fn visit_leaves<'a>(&'a self, spec: &Tree<()>, visit: &mut impl FnMut(&'a T)) -> Result<()> {
+        match (self, spec) {
+            (Tree::Leaf(x), Tree::Leaf(())) => visit(x),
+            (Tree::Static(Config::None), Tree::Static(_)) => {}
+            (Tree::Static(x), Tree::Static(y)) if x == y => {}
+            (Tree::Tuple(xs), Tree::Tuple(ys)) | (Tree::List(xs), Tree::List(ys))
+                if xs.len() == ys.len() =>
+            {
+                for (x, y) in xs.iter().zip(ys) {
+                    x.visit_leaves(y, visit)?;
+                }
+            }
+            (Tree::Map(xs), Tree::Map(ys)) if xs.len() == ys.len() => {
+                for ((a, x), (b, y)) in xs.iter().zip(ys) {
+                    if a != b {
+                        return Err(invalid("map keys or insertion order differ"));
+                    }
+                    x.visit_leaves(y, visit)?;
+                }
+            }
+            _ => {
+                return Err(invalid(
+                    "parameter trees differ in structure or configuration",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn paths(&self, path: &str, paths: &mut Vec<String>) {
@@ -101,12 +133,12 @@ impl TreeSpec {
         Tree::unflatten(self, &mut leaves)
     }
 
-    fn directions(&self, tree: &Tree) -> Result<Vec<Tensor>> {
+    fn directions<T: Clone>(&self, tree: &Tree<T>) -> Result<Vec<T>> {
         let mut v = Vec::with_capacity(self.aliases.len());
-        tree.visit_tensors(self, &mut |x| v.push(x.clone()))?;
+        tree.visit_leaves(&self.shape, &mut |x| v.push(x.clone()))?;
         Ok(v)
     }
-    fn replace(&self, values: Vec<Tree>) -> Result<Tree> {
+    fn replace<T>(&self, values: Vec<Tree<T>>) -> Result<Tree<T>> {
         if self.aliases.len() != values.len() {
             return Err(invalid("incorrect derivative count"));
         }
@@ -116,7 +148,7 @@ impl TreeSpec {
             .clone()
             .map(&mut |()| it.next().expect("validated length"), false))
     }
-    fn derivatives(&self, values: Vec<Tensor>) -> Result<Tree> {
+    fn derivatives<T>(&self, values: Vec<T>) -> Result<Tree<T>> {
         self.replace(values.into_iter().map(Tree::Leaf).collect())
     }
 }
@@ -159,39 +191,7 @@ impl TensorTree for Tree {
         spec: &Self::Spec,
         visit: &mut impl FnMut(&'a Tensor),
     ) -> Result<()> {
-        fn walk<'a>(
-            tree: &'a Tree,
-            spec: &Tree<()>,
-            visit: &mut impl FnMut(&'a Tensor),
-        ) -> Result<()> {
-            match (tree, spec) {
-                (Tree::Leaf(x), Tree::Leaf(())) => visit(x),
-                (Tree::Static(Config::None), Tree::Static(_)) => {}
-                (Tree::Static(x), Tree::Static(y)) if x == y => {}
-                (Tree::Tuple(xs), Tree::Tuple(ys)) | (Tree::List(xs), Tree::List(ys))
-                    if xs.len() == ys.len() =>
-                {
-                    for (x, y) in xs.iter().zip(ys) {
-                        walk(x, y, visit)?;
-                    }
-                }
-                (Tree::Map(xs), Tree::Map(ys)) if xs.len() == ys.len() => {
-                    for ((a, x), (b, y)) in xs.iter().zip(ys) {
-                        if a != b {
-                            return Err(invalid("map keys or insertion order differ"));
-                        }
-                        walk(x, y, visit)?;
-                    }
-                }
-                _ => {
-                    return Err(invalid(
-                        "parameter trees differ in structure or configuration",
-                    ));
-                }
-            }
-            Ok(())
-        }
-        walk(self, &spec.shape, visit)
+        self.visit_leaves(&spec.shape, visit)
     }
 }
 
@@ -254,6 +254,35 @@ impl TreeLinearization {
     }
 }
 
+/// A fixed linear map whose tangent and cotangent leaves may be symbolic.
+/// The original input and output trees determine the container structure.
+/// Static slots in directions and seeds accept the corresponding configuration
+/// or [Config::None]. Derivative trees always use [Config::None] in these slots.
+pub struct TreeSymbolicLinearization {
+    input: TreeSpec,
+    output: TreeSpec,
+    linear: SymbolicLinearization,
+}
+
+impl TreeSymbolicLinearization {
+    /// Push input directions to the output tree. Floating leaves accept
+    /// [Tangent::Value], [Tangent::Zero] or [Tangent::Unused]. Integer
+    /// leaves require [Tangent::NoTangent]. Constant floating outputs
+    /// receive [Tangent::Zero].
+    pub fn apply(&self, directions: &Tree<Tangent>) -> Result<Tree<Tangent>> {
+        self.output
+            .derivatives(self.linear.apply(&self.input.directions(directions)?)?)
+    }
+
+    /// Pull output cotangents back to input positions. Disconnected floating
+    /// inputs receive [Tangent::Unused], including when the same tensor appears
+    /// in a different, connected position.
+    pub fn transpose(&self, seeds: &Tree<Tangent>) -> Result<Tree<Tangent>> {
+        self.input
+            .derivatives(self.linear.transpose(&self.output.directions(seeds)?)?)
+    }
+}
+
 fn trace<R>(
     f: impl FnOnce(&Tree) -> Result<Tree>,
     tree: Tree,
@@ -311,6 +340,36 @@ pub fn jvp_tree(
     let (ys, linear) = linearize_tree(f, tree)?;
     Ok((ys, linear.apply(directions)?))
 }
+
+/// Evaluate a structured function once, retaining a reusable linearization
+/// with symbolic zeros and explicit markers for discrete leaves.
+pub fn linearize_symbolic_tree(
+    f: impl FnOnce(&Tree) -> Result<Tree>,
+    tree: Tree,
+) -> Result<(Tree, TreeSymbolicLinearization)> {
+    let (input, output, (ys, linear)) = trace(f, tree, |xs, callback| {
+        linearize_symbolic_many(callback, xs)
+    })?;
+    Ok((
+        output.unflatten(&ys)?,
+        TreeSymbolicLinearization {
+            input,
+            output,
+            linear,
+        },
+    ))
+}
+
+/// Evaluate a structured function and a symbolic tangent in one trace.
+pub fn jvp_symbolic_tree(
+    f: impl FnOnce(&Tree) -> Result<Tree>,
+    tree: Tree,
+    directions: &Tree<Tangent>,
+) -> Result<(Tree, Tree<Tangent>)> {
+    let (ys, linear) = linearize_symbolic_tree(f, tree)?;
+    Ok((ys, linear.apply(directions)?))
+}
+
 pub fn value_and_grad_tree(
     f: impl FnOnce(&Tree) -> Result<Tensor>,
     tree: Tree,

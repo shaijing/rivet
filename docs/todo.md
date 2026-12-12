@@ -39,7 +39,7 @@
 依赖 01。以 [rules](../crates/rivet-core/src/autograd/rules/mod.rs)、[forward](../crates/rivet-core/src/autograd/transform/forward.rs) 和 [算子清单](../crates/rivet-core/tests/fixtures/autograd_inventory.txt) 为入口。
 
 - [ ] 02.1 统一原语契约，登记前向实现、抽象形状与 dtype、JVP、线性转置或 VJP、批量规则、残差、设备和限制。复合算子可由原语分解。缺失规则给出算子名、变换栈与原因。
-- [ ] 02.2 实现零切向量、无切空间输入和未使用输入的独立语义。明确整数、布尔、索引、静态参数、stop_gradient 与 JAX float0 的映射，避免分配巨大零张量。
+- [x] 02.2 实现零切向量、无切空间输入和未使用输入的独立语义。明确整数、布尔、索引、静态参数、stop_gradient 与 JAX float0 的映射，避免分配巨大零张量。
 - [ ] 02.3 支持对线性化程序做转置，公开等价于 linear_transpose 的能力。验证 pullback 与 pushforward 在同一点复用、多输出共享残差、外层参数变化和多方向并发。
 - [ ] 02.4 按算子族审计可微反向公式。先算术、广播、归约、视图和矩阵乘，再归一化、极值、索引、散射、卷积、池化、插值、网格、FFT/STFT。保留普通训练的专用内核和稳定舍入。
 - [x] 02.5 给主要算子补直接 JVP，优先大输出算子。记录局部转置和逐基回退次数。单方向 JVP、VJP、HVP 不物化稠密 Jacobian 或 Hessian。

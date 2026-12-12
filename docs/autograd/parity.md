@@ -47,3 +47,7 @@ Release 下 Rivet Python 通过同一脚本 35/35，最大绝对误差为 0。Ru
 ## 02.5 · JVP
 
 [test_autograd_forward.py](../../tests/test_autograd_forward.py) 对 OPS 与 CASES 的 179 个名称检查直接传播、伴随内积和两步长方向差分。又将输入乘以标量 t，对输出平方和在 t=1 处检查三层 F/R 的八种排列是否与 RRR 一致。这是模式间的一致性检查，独立高阶精度参见上述解析和 mpmath 对照。自定义 VJP 单独验证转置计数。未纳入的 Python 配置和设备仍需单独验收。
+
+## 02.2 · 离散输入与符号零
+
+[对照脚本](../../bench/autograd_reference_symbolic.py)在 JAX 0.11.2 x64 与 Rivet 上执行相同的索引、布尔选择与停梯度函数。JVP 为 [0.5, 0, 0.5]，VJP 为 [0, 0, −0.25]，F64 值逐项相同。索引和布尔输出在 JAX 使用 float0，Rivet 使用 NoTangent 并将形状保留在所属槽。断开连接的浮点参数在 JAX 返回全零数组，Rivet 的符号接口返回 Unused。普通函数梯度仍返回同形零张量。

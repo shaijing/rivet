@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
-from typing import Literal, overload
+from typing import ClassVar, Literal, overload
 
 from ._tensor import Tensor
 
@@ -167,6 +167,31 @@ class JvpStats:
     def local_transposes(self) -> list[str]: ...
     @property
     def basis_rows(self) -> int: ...
+
+class Tangent:
+    Zero: ClassVar[Tangent]
+    NoTangent: ClassVar[Tangent]
+    Unused: ClassVar[Tangent]
+
+type _TangentTree = (
+    Tensor
+    | Tangent
+    | None
+    | tuple[_TangentTree, ...]
+    | list[_TangentTree]
+    | dict[str, _TangentTree]
+)
+
+class SymbolicLinearization:
+    def __call__(self, *directions: _TangentTree) -> _TangentTree: ...
+    def transpose(self, cotangent: _TangentTree) -> tuple[_TangentTree, ...]: ...
+
+def linearize_symbolic[R](
+    f: Callable[..., R], *primals: _ParameterTree
+) -> tuple[R, SymbolicLinearization]: ...
+def jvp_symbolic[R](
+    f: Callable[..., R], primals: _ParameterTree, tangents: _TangentTree
+) -> tuple[R, _TangentTree]: ...
 
 class Linearization[R = Tensor]:
     def apply_with_stats(self, *tangents: _ParameterTree) -> tuple[R, JvpStats]: ...
