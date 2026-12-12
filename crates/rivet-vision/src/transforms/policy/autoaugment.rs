@@ -7,8 +7,7 @@ use crate::transforms::{
     InvertConfig, PosterizeConfig, SaturationConfig, SharpnessConfig, SolarizeConfig,
     with_rgb_pixels,
 };
-use rivet_core::{CpuStorageRef, Device, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, Device, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AugmentOp {
@@ -368,7 +367,7 @@ impl AutoAugmentConfig {
         &self,
         width: usize,
         height: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Vec<AugmentStep>> {
         self.validate()?;
         let table = match self.policy {
@@ -391,7 +390,7 @@ impl AutoAugmentConfig {
         }
         Ok(steps)
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut RandomStream) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
         self.validate()?;
         let (w, h) = dimensions(&sample)?;
         run_steps(
@@ -434,7 +433,7 @@ impl RandAugmentConfig {
         &self,
         width: usize,
         height: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Vec<AugmentStep>> {
         self.validate()?;
         (0..self.num_ops)
@@ -456,7 +455,7 @@ impl RandAugmentConfig {
             })
             .collect()
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut RandomStream) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
         self.validate()?;
         let (w, h) = dimensions(&sample)?;
         run_steps(
@@ -495,7 +494,7 @@ impl TrivialAugmentWideConfig {
         &self,
         width: usize,
         height: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Vec<AugmentStep>> {
         self.validate()?;
         let op = ALL[rng.gen_range_usize(0..ALL.len())?];
@@ -521,7 +520,7 @@ impl TrivialAugmentWideConfig {
         }
         Ok(vec![AugmentStep { op, magnitude: m }])
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut RandomStream) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
         self.validate()?;
         let (w, h) = dimensions(&sample)?;
         run_steps(
@@ -583,7 +582,7 @@ impl AugMixConfig {
         }
         Ok(())
     }
-    pub fn resolve(&self, w: usize, h: usize, rng: &mut RandomStream) -> RivetResult<AugMixPlan> {
+    pub fn resolve(&self, w: usize, h: usize, rng: &mut Generator) -> RivetResult<AugMixPlan> {
         self.validate()?;
         let beta = dirichlet(2, self.alpha, rng);
         let weights = dirichlet(self.mixture_width, self.alpha, rng);
@@ -678,20 +677,20 @@ impl AugMixConfig {
             label: original.label,
         }))
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut RandomStream) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
         self.validate()?;
         let (w, h) = dimensions(&sample)?;
         self.apply_plan(sample, &self.resolve(w, h, rng)?)
     }
 }
-fn dirichlet(n: usize, alpha: f32, rng: &mut RandomStream) -> Vec<f32> {
+fn dirichlet(n: usize, alpha: f32, rng: &mut Generator) -> Vec<f32> {
     let values: Vec<f64> = (0..n)
         .map(|_| gamma_sample(f64::from(alpha), rng).max(f64::MIN_POSITIVE))
         .collect();
     let sum: f64 = values.iter().sum();
     values.into_iter().map(|v| (v / sum) as f32).collect()
 }
-fn gamma_sample(alpha: f64, rng: &mut RandomStream) -> f64 {
+fn gamma_sample(alpha: f64, rng: &mut Generator) -> f64 {
     if alpha < 1.0 {
         return gamma_sample(alpha + 1.0, rng)
             * rng.next_f64().max(f64::MIN_POSITIVE).powf(1.0 / alpha);
@@ -952,7 +951,7 @@ mod tests {
         for kind in 0..6 {
             let mut outputs = Vec::new();
             for seed in 0..20 {
-                let mut rng = RandomStream::from_seed(seed);
+                let mut rng = Generator::new(seed);
                 let output = match kind {
                     0 => AutoAugmentConfig::new(AutoAugmentPolicy::ImageNet)
                         .apply(input(&data), &mut rng),
@@ -1047,7 +1046,7 @@ mod tests {
     #[test]
     fn dirichlet_samples_have_expected_mean_and_variance() {
         for alpha in [0.5, 1.0, 2.0] {
-            let mut rng = RandomStream::from_seed(17);
+            let mut rng = Generator::new(17);
             let samples: Vec<f32> = (0..4096)
                 .map(|_| {
                     let weights = dirichlet(3, alpha, &mut rng);

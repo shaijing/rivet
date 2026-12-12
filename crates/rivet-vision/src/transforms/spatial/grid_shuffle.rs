@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, Generator, Tensor, WithDType};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +20,7 @@ impl RandomGridShuffleConfig {
         &self,
         h: usize,
         w: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<GridShuffleMap> {
         if h == 0 || w == 0 {
             return Err(invalid_argument(

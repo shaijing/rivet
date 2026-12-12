@@ -4,8 +4,7 @@ use super::{
 };
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
 
 #[derive(Clone, Debug)]
 pub struct CopyPasteDonor {
@@ -126,7 +125,7 @@ impl StructuredSample {
     pub fn copy_and_paste(
         mut self,
         config: &CopyAndPasteConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         config.validate()?;
         if config.donors.is_empty() {

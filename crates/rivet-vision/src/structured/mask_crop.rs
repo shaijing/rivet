@@ -1,7 +1,6 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{CpuStorageRef, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, Generator, Tensor};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CropNonEmptyMaskConfig {
@@ -26,7 +25,7 @@ impl StructuredSample {
     pub fn crop_non_empty_mask_if_exists(
         self,
         config: &CropNonEmptyMaskConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         config.validate()?;
         let (height, width) = self.size()?;
@@ -71,7 +70,7 @@ impl StructuredSample {
 fn mask_point(
     mask: &Tensor,
     config: &CropNonEmptyMaskConfig,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Option<(usize, usize)>> {
     let mask = if mask.rank() == 2 {
         mask.unsqueeze(0)?

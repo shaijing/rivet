@@ -1,8 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::logical_offset;
-use rivet_core::{CpuStorageRef, DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EraseRegion {
@@ -233,12 +232,7 @@ impl RandomErasingConfig {
         Ok(())
     }
 
-    pub fn resolve(
-        &self,
-        width: usize,
-        height: usize,
-        rng: &mut RandomStream,
-    ) -> Option<EraseRegion> {
+    pub fn resolve(&self, width: usize, height: usize, rng: &mut Generator) -> Option<EraseRegion> {
         if uniform(rng) >= self.probability {
             return None;
         }
@@ -249,7 +243,7 @@ impl RandomErasingConfig {
         &self,
         width: usize,
         height: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> Option<EraseRegion> {
         if width == 0 || height == 0 {
             return None;
@@ -292,7 +286,7 @@ impl RandomErasingConfig {
     pub fn apply(
         &self,
         sample: ImageSample,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         axis_order: ImageAxisOrder,
     ) -> RivetResult<ImageSample> {
         self.validate()?;
@@ -465,7 +459,7 @@ fn erase_random_values<T: rivet_core::WithDType, F: FnMut(usize, usize, usize) -
     })
 }
 
-fn normal(rng: &mut RandomStream) -> f32 {
+fn normal(rng: &mut Generator) -> f32 {
     let u1 = rng.next_f32().max(f32::MIN_POSITIVE);
     let u2 = rng.next_f32();
     (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
@@ -475,7 +469,7 @@ fn in_region(x: usize, y: usize, region: EraseRegion) -> bool {
     x >= region.x && x < region.x + region.width && y >= region.y && y < region.y + region.height
 }
 
-fn uniform(rng: &mut RandomStream) -> f64 {
+fn uniform(rng: &mut Generator) -> f64 {
     rng.next_f64()
 }
 

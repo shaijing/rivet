@@ -1,4 +1,4 @@
-use super::mix::combine;
+use rivet_core::random::combine;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SampleKey(u64);

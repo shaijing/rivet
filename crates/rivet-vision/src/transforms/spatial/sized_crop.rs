@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::InterpolationMode;
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RandomSizedCropConfig {
@@ -26,7 +26,7 @@ impl RandomSizedCropConfig {
         &self,
         height: usize,
         width: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<[u32; 4]> {
         if height == 0 || width == 0 || height > u32::MAX as usize || width > u32::MAX as usize {
             return Err(invalid_argument(

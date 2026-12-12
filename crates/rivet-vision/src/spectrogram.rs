@@ -1,5 +1,5 @@
 //! Augment precomputed real spectrograms in FT or CFT layout.
-use crate::RandomStream;
+use crate::Generator;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use rivet_core::{DType, Tensor};
 
@@ -38,7 +38,7 @@ impl SpectrogramSample {
         mut self,
         axis: SpectrogramAxis,
         max_length: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         if max_length == 0 {

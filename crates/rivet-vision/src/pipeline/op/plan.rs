@@ -352,10 +352,7 @@ impl CompiledSampleOp {
             SampleKernel::RandomOrder { key, ops } => {
                 let mut order: Vec<usize> = (0..ops.len()).collect();
                 let mut rng = ctx.stream(*key);
-                for index in (1..order.len()).rev() {
-                    let swap = rng.gen_range_usize(0..index + 1)?;
-                    order.swap(index, swap);
-                }
+                rng.shuffle(&mut order);
                 for index in order {
                     sample = ops[index].execute(sample, ctx)?;
                 }

@@ -22,7 +22,7 @@ impl VolumeSample {
     pub fn coarse_dropout(
         mut self,
         config: &CoarseDropout3DConfig,
-        rng: &mut rivet_data::random::RandomStream,
+        rng: &mut rivet_core::Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         let shape = self.spatial_shape()?;

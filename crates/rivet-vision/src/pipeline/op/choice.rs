@@ -1,5 +1,5 @@
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 /// Validate relative weights and precompute a normalized cumulative distribution.
 /// None preserves the existing uniform integer sampler and its random stream.
@@ -53,7 +53,7 @@ pub(crate) fn choice_cumulative_weights(
 }
 
 pub(crate) fn choose_branch(
-    rng: &mut RandomStream,
+    rng: &mut Generator,
     count: usize,
     cumulative: Option<&[f64]>,
 ) -> RivetResult<usize> {

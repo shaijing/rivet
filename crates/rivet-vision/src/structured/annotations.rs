@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{DType, Device, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{DType, Device, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoxFormat {
@@ -257,7 +256,7 @@ impl StructuredSample {
     pub fn at_least_one_bbox_random_crop(
         self,
         cfg: &AtLeastOneBBoxRandomCropConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         cfg.validate()?;
         let (height, width) = self.size()?;
@@ -323,7 +322,7 @@ impl StructuredSample {
     pub fn random_iou_crop(
         self,
         cfg: &RandomIoUCropConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         cfg.validate()?;
         let (h, w) = self.size()?;
@@ -403,7 +402,7 @@ fn bbox_crop_origin(
     crop: usize,
     image: usize,
     erosion: f64,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<usize> {
     let span = crop as f64;
     let limit = (image - crop) as f64;
@@ -626,7 +625,7 @@ mod tests {
             max_attempts: 2,
             ..Default::default()
         };
-        let mut rng = RandomStream::from_seed(3);
+        let mut rng = Generator::new(3);
         let out = s.clone().random_iou_crop(&config, &mut rng).unwrap();
         assert!(out.image.same_storage(&s.image));
     }

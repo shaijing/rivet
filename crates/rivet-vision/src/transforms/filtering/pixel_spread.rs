@@ -1,6 +1,6 @@
 use crate::errors::RivetResult;
 use crate::transforms::spatial::remap::SpatialRemap;
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PixelSpreadConfig {
@@ -19,7 +19,7 @@ impl PixelSpreadConfig {
         &self,
         h: usize,
         w: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<PixelSpreadMap> {
         let radius = self.radius as usize;
         let mut points = Vec::new();

@@ -5,7 +5,7 @@ impl VolumeSample {
     pub fn apply_callback(
         mut self,
         config: &crate::api::CallbackConfig,
-        rng: &mut crate::RandomStream,
+        rng: &mut crate::Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         if let Some(seed) = config.sample(rng)? {

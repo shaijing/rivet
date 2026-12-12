@@ -2,8 +2,7 @@ use super::{BoxFormat, StructuredSample, geometry};
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::{InterpolationMode, PadConfig};
-use rivet_core::{DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug)]
 pub enum MosaicFit {
@@ -112,7 +111,7 @@ fn join_grid(tiles: &[&Tensor], cols: usize, y_axis: usize, x_axis: usize) -> Ri
 }
 
 impl StructuredSample {
-    pub fn mosaic(self, config: &MosaicConfig, rng: &mut RandomStream) -> RivetResult<Self> {
+    pub fn mosaic(self, config: &MosaicConfig, rng: &mut Generator) -> RivetResult<Self> {
         config.validate()?;
         let (rows, cols) = (config.grid_yx.0 as usize, config.grid_yx.1 as usize);
         let (ch, cw) = (config.cell_shape.0 as usize, config.cell_shape.1 as usize);

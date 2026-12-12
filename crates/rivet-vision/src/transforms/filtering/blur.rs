@@ -1013,7 +1013,7 @@ pub(in crate::transforms) fn advanced_blur(
     angle: f64,
     beta: f64,
     noise: (f64, f64),
-    rng: &mut rivet_data::random::RandomStream,
+    rng: &mut rivet_core::Generator,
 ) -> RivetResult<rivet_core::Tensor> {
     let radius = (size / 2) as i32;
     let (sin, cos) = angle.to_radians().sin_cos();
@@ -1051,7 +1051,7 @@ pub(in crate::transforms) fn stochastic_convolution(
     strength: f64,
     per_channel: bool,
     padding: crate::transforms::PaddingMode,
-    rng: &mut rivet_data::random::RandomStream,
+    rng: &mut rivet_core::Generator,
 ) -> RivetResult<rivet_core::Tensor> {
     let name = "StochasticConvolution";
     let [_, _, channels] = convolution_shape(input, name)?;
@@ -1179,7 +1179,7 @@ pub(in crate::transforms) fn glass_blur(
     sigma: f64,
     max_delta: usize,
     iterations: u32,
-    rng: &mut rivet_data::random::RandomStream,
+    rng: &mut rivet_core::Generator,
 ) -> RivetResult<rivet_core::Tensor> {
     use rivet_core::CpuStorageRef;
 

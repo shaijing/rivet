@@ -1,8 +1,7 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
 
 #[derive(Clone, Debug)]
 pub struct OverlayElement {
@@ -53,7 +52,7 @@ impl StructuredSample {
     pub fn overlay_elements(
         mut self,
         config: &OverlayElementsConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         config.validate()?;
         if config.elements.is_empty() {

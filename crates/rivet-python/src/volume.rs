@@ -79,7 +79,7 @@ impl PyVolumeSample {
                 ));
             }
         };
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let inner = self
             .inner
             .clone()
@@ -106,7 +106,7 @@ impl PyVolumeSample {
         fill_mask: i64,
         seed: Option<u64>,
     ) -> PyResult<Self> {
-        let mut rng = seed.map(rivet_vision::RandomStream::from_seed);
+        let mut rng = seed.map(rivet_core::Generator::new);
         let inner = self
             .inner
             .clone()
@@ -137,7 +137,7 @@ impl PyVolumeSample {
             }
             fixed
         } else {
-            let bits = rivet_vision::RandomStream::from_seed(seed).next_u64() as u8 & allowed;
+            let bits = rivet_core::Generator::new(seed).next_u64() as u8 & allowed;
             (0..3).filter(|axis| bits & (1 << axis) != 0).collect()
         };
         let inner = self
@@ -168,7 +168,7 @@ impl PyVolumeSample {
                 "expected distinct ascending DHW axis pairs",
             ));
         }
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let pair = match axis_pair {
             Some(pair) => pair,
             None => {
@@ -201,7 +201,7 @@ impl PyVolumeSample {
     fn cubic_symmetry(&self, element: Option<usize>, seed: u64) -> PyResult<Self> {
         let element = match element {
             Some(element) => element,
-            None => rivet_vision::RandomStream::from_seed(seed)
+            None => rivet_core::Generator::new(seed)
                 .gen_range_usize(0..48)
                 .map_err(to_py_err)?,
         };
@@ -214,7 +214,7 @@ impl PyVolumeSample {
     }
 
     fn grid_shuffle3d(&self, grid_zyx: [usize; 3], seed: u64) -> PyResult<Self> {
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let inner = self
             .inner
             .clone()
@@ -233,7 +233,7 @@ impl PyVolumeSample {
         remove_invisible: bool,
         seed: u64,
     ) -> PyResult<Self> {
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let config = CoarseDropout3DConfig {
             num_holes_range,
             hole_ranges,
@@ -257,7 +257,7 @@ impl PyVolumeSample {
         antialias: bool,
         seed: u64,
     ) -> PyResult<Self> {
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let config = Anisotropy3DConfig {
             axes,
             num_axes_range,
@@ -294,7 +294,7 @@ impl PyVolumeSample {
             fill,
             fill_mask,
         };
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let inner = self
             .inner
             .clone()
@@ -323,7 +323,7 @@ impl PyVolumeSample {
             fill,
             fill_mask,
         };
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let inner = self
             .inner
             .clone()
@@ -343,7 +343,7 @@ impl PyVolumeSample {
         seed: u64,
     ) -> PyResult<Self> {
         let (interpolation, _) = warp_modes(interpolation, "constant")?;
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let config = rivet_vision::volume::MotionArtifactConfig {
             num_events_range,
             rotate_range,
@@ -367,7 +367,7 @@ impl PyVolumeSample {
         restore_range: [f64; 2],
         seed: u64,
     ) -> PyResult<Self> {
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let config = rivet_vision::volume::GhostingArtifactConfig {
             num_ghosts_range,
             intensity_range,
@@ -389,7 +389,7 @@ impl PyVolumeSample {
         per_channel: bool,
         seed: u64,
     ) -> PyResult<Self> {
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let config = rivet_vision::volume::KSpaceSpikeNoiseConfig {
             num_spikes_range,
             intensity_range,
@@ -425,7 +425,7 @@ impl PyVolumeSample {
             augment_background,
             residual,
         )?;
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let inner = self
             .inner
             .clone()
@@ -435,7 +435,7 @@ impl PyVolumeSample {
     }
 
     fn gibbs_ringing(&self, retained_fraction_range: [f64; 2], seed: u64) -> PyResult<Self> {
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let config = rivet_vision::volume::GibbsRingingConfig {
             retained_fraction_range,
         };
@@ -454,7 +454,7 @@ impl PyVolumeSample {
         per_channel: bool,
         seed: u64,
     ) -> PyResult<Self> {
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let config = rivet_vision::volume::BiasFieldConfig {
             std_range,
             scale_range,
@@ -469,7 +469,7 @@ impl PyVolumeSample {
     }
 
     fn rician_noise(&self, std_range: [f64; 2], per_channel: bool, seed: u64) -> PyResult<Self> {
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let inner = self
             .inner
             .clone()
@@ -499,7 +499,7 @@ impl PyVolumeSample {
             probability,
             py,
         )?;
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let inner = self
             .inner
             .clone()
@@ -529,7 +529,7 @@ impl PyVolumeSample {
                 ));
             }
         };
-        let mut rng = rivet_vision::RandomStream::from_seed(seed);
+        let mut rng = rivet_core::Generator::new(seed);
         let inner = self
             .inner
             .clone()

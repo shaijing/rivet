@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RainType {
@@ -40,7 +39,7 @@ impl RandomRainConfig {
 pub(in crate::transforms) fn random_rain(
     input: &Tensor,
     config: &RandomRainConfig,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let [height, width, 3] = *input.dims() else {
         return Err(invalid_argument("RandomRain requires HWC RGB input"));
@@ -145,7 +144,7 @@ impl RandomSnowConfig {
 pub(in crate::transforms) fn random_snow(
     input: &Tensor,
     config: &RandomSnowConfig,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let [height, width, 3] = *input.dims() else {
         return Err(invalid_argument("RandomSnow requires HWC RGB input"));
@@ -250,7 +249,7 @@ impl RandomGravelConfig {
 pub(in crate::transforms) fn random_gravel(
     input: &Tensor,
     config: &RandomGravelConfig,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let [height, width, 3] = *input.dims() else {
         return Err(invalid_argument("RandomGravel requires HWC RGB input"));
@@ -341,7 +340,7 @@ impl SpatterConfig {
 pub(in crate::transforms) fn spatter(
     input: &Tensor,
     config: &SpatterConfig,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let [height, width, 3] = *input.dims() else {
         return Err(invalid_argument("Spatter requires HWC RGB input"));

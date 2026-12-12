@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from rivet import Generator, Tensor
+from rivet import Generator, RandomContext, Tensor
 
 
 @pytest.mark.parametrize(
@@ -166,7 +166,7 @@ def test_generators_replay_and_distribution(dtype):
 
 
 def test_worker_count_does_not_change_logically_partitioned_draws():
-    root = Generator.for_epoch(9, 3)
+    root = RandomContext(9, 3).tensor_stream()
     state = root.state
 
     def sample(i):
@@ -179,7 +179,7 @@ def test_worker_count_does_not_change_logically_partitioned_draws():
     for workers in (1, 4):
         with ThreadPoolExecutor(max_workers=workers) as pool:
             assert list(pool.map(sample, reversed(range(20)))) == expected[::-1]
-    assert root.state == state and Generator.for_epoch(9, 4).state != state
+    assert root.state == state and RandomContext(9, 4).tensor_stream().state != state
     assert sorted(Tensor.randperm(12, seed=0).numpy()) == list(range(12))
     assert Tensor.randint(2**53 + 1, 2**53 + 2, (), seed=1).item() == 2**53 + 1
     assert Tensor.randint(-(2**63), 2**63, (12,), seed=0).shape == (12,)

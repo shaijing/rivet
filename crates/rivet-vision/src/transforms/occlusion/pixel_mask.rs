@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
 
 pub(crate) fn apply(
     input: &Tensor,
@@ -103,7 +102,7 @@ pub(in crate::transforms) fn salt_and_pepper(
     size: (usize, usize),
     amount: f64,
     salt_ratio: f64,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let white = if input.dtype() == DType::U8 {
         255.0
@@ -124,7 +123,7 @@ pub(in crate::transforms) fn grid_dropout(
     unit_size: usize,
     ratio: f64,
     fill: f32,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let (rows, cols) = sample_grid_dropout(size, unit_size, ratio, rng)?;
     apply(input, axis, size.0, size.1, [fill; 2], |y, x| {
@@ -136,7 +135,7 @@ pub(crate) fn sample_grid_dropout(
     size: (usize, usize),
     unit_size: usize,
     ratio: f64,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<(Vec<bool>, Vec<bool>)> {
     let hole = ((unit_size as f64 * ratio).floor() as usize).clamp(1, unit_size - 1);
     let offsets = 0..unit_size - hole + 1;
@@ -160,7 +159,7 @@ pub(in crate::transforms) fn coarse_dropout(
     hole_height: (u32, u32),
     hole_width: (u32, u32),
     fill: f32,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let rectangles = sample_coarse_dropout(size, holes, hole_height, hole_width, rng)?;
     if rectangles.is_empty() {
@@ -181,13 +180,13 @@ pub(crate) fn sample_coarse_dropout(
     holes: (u32, u32),
     hole_height: (u32, u32),
     hole_width: (u32, u32),
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Vec<DropoutRectangle>> {
     let (height, width) = size;
     if height == 0 || width == 0 {
         return Err(invalid_argument("CoarseDropout requires a nonempty image"));
     }
-    let sample = |rng: &mut RandomStream, bounds: (u32, u32), limit: usize| {
+    let sample = |rng: &mut Generator, bounds: (u32, u32), limit: usize| {
         let low = (bounds.0 as usize).min(limit);
         let high = (bounds.1 as usize).min(limit);
         rng.gen_range_usize(low..high + 1)
@@ -221,7 +220,7 @@ mod tests {
             .narrow(1, 1, 4)
             .unwrap();
         let chw = hwc.permute(&[2, 0, 1]).unwrap();
-        let mut rng = RandomStream::from_seed(7);
+        let mut rng = Generator::new(7);
         let hwc_output = salt_and_pepper(
             &hwc,
             ImageAxisOrder::Hwc,
@@ -275,7 +274,7 @@ impl PixelDropoutConfig {
         &self,
         input: &Tensor,
         axis: ImageAxisOrder,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         record: Option<&mut Vec<bool>>,
     ) -> RivetResult<Tensor> {
         if input.rank() != 3 || !matches!(input.dtype(), DType::U8 | DType::F32) {
@@ -403,7 +402,7 @@ impl ChannelDropoutConfig {
         &self,
         input: &Tensor,
         axis: ImageAxisOrder,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         if input.rank() != 3 || !matches!(input.dtype(), DType::U8 | DType::F32) {
             return Err(invalid_argument(
@@ -552,12 +551,7 @@ impl XyMaskingConfig {
             && self.fill.is_finite()
     }
 
-    pub(crate) fn sample(
-        &self,
-        h: usize,
-        w: usize,
-        rng: &mut RandomStream,
-    ) -> RivetResult<StripMask> {
+    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> RivetResult<StripMask> {
         let mut axis =
             |length: usize, (lo, hi): (u32, u32), size: StripLength| -> RivetResult<Vec<bool>> {
                 let mut mask = vec![false; length];

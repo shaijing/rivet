@@ -3,7 +3,7 @@
 use crate::errors::RivetResult;
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::InterpolationMode;
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 pub(crate) trait SpatialRemap {
     fn source(&self, output: [f64; 2]) -> [f64; 2];
@@ -50,7 +50,7 @@ impl OpticalDistortionConfig {
             )
     }
 
-    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut RandomStream) -> OpticalMap {
+    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> OpticalMap {
         let (lo, hi) = self.distort_range;
         let center = [
             w.saturating_sub(1) as f64 * 0.5,
@@ -175,7 +175,7 @@ impl GridDistortionConfig {
             )
     }
 
-    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut RandomStream) -> GridMap {
+    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> GridMap {
         let mut axis = |length: usize| {
             let span = length.saturating_sub(1) as f64;
             let cells = (self.num_steps as usize).min(length.saturating_sub(1).max(1));

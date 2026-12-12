@@ -1,5 +1,5 @@
 use super::{VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat};
-use crate::RandomStream;
+use crate::Generator;
 use crate::errors::{RivetResult, invalid_argument};
 use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
 
@@ -21,7 +21,7 @@ pub struct Affine3DConfig {
 }
 
 impl VolumeSample {
-    pub fn affine(mut self, config: &Affine3DConfig, rng: &mut RandomStream) -> RivetResult<Self> {
+    pub fn affine(mut self, config: &Affine3DConfig, rng: &mut Generator) -> RivetResult<Self> {
         self.validate()?;
         validate_fill(&self, &config.fill, config.fill_mask, config.border)?;
         for ranges in [

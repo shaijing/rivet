@@ -2,7 +2,7 @@ use super::{
     Affine3DConfig, VolumeBorder, VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat,
 };
 use crate::errors::{RivetResult, invalid_argument};
-use crate::{RandomStream, transforms::degradation::frequency::Fft3};
+use crate::{Generator, transforms::degradation::frequency::Fft3};
 use rivet_core::{CpuStorageRef, DType, Tensor};
 use rustfft::num_complex::Complex64;
 
@@ -19,7 +19,7 @@ impl VolumeSample {
     pub fn motion_artifact(
         mut self,
         config: MotionArtifactConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         let shape = self.spatial_shape()?;

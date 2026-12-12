@@ -11,8 +11,8 @@ use crate::transforms::{
     AffineConfig, ArbitraryRotateConfig, FlipDirection, InterpolationMode, PadConfig,
     PerspectiveConfig, Point2, ResizeConfig, RotationAngle, V2Config,
 };
-use rivet_core::{Device, Tensor};
-use rivet_data::random::{OpKey, RandomStream};
+use rivet_core::{Device, Generator, Tensor};
+use rivet_data::random::OpKey;
 
 fn apply_sequence(
     mut sample: StructuredSample,
@@ -33,7 +33,7 @@ fn apply_sequence(
 pub(super) fn apply(
     mut s: StructuredSample,
     op: &ImageOp,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
     ctx: &SampleContext,
     key: OpKey,
 ) -> RivetResult<StructuredSample> {
@@ -256,10 +256,7 @@ pub(super) fn apply(
         }
         ImageOp::RandomOrder { ops } => {
             let mut order: Vec<_> = (0..ops.len()).collect();
-            for i in (1..order.len()).rev() {
-                let j = rng.gen_range_usize(0..i + 1)?;
-                order.swap(i, j);
-            }
+            rng.shuffle(&mut order);
             for i in order {
                 let child = key.derive(OpKey::from_parts(ops[i].name(), i as u32));
                 let mut child_rng = ctx.stream(child);

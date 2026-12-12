@@ -1,18 +1,15 @@
 //! Select a small prefix versus sorting the entire axis then narrowing.
 use criterion::{Criterion, criterion_group, criterion_main};
-use rivet_core::{Device, Tensor};
+use rivet_core::{Device, Generator, Tensor};
 use std::hint::black_box;
 use std::time::Duration;
 mod support;
 
 fn topk(c: &mut Criterion) {
     let mut group = c.benchmark_group("topk");
-    let mut state = 20261212u32;
+    let mut rng = Generator::new(20261212);
     let input = Tensor::from_exact_iter(
-        (0..32 * 4096).map(|_| {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            ((state >> 8) % 1000) as f32
-        }),
+        (0..32 * 4096).map(|_| rng.gen_range_usize(0..1000).unwrap() as f32),
         [32, 4096],
         &Device::Cpu,
     )

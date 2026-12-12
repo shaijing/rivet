@@ -198,7 +198,7 @@ impl VolumeSample {
     pub fn anisotropy(
         mut self,
         config: &Anisotropy3DConfig,
-        rng: &mut rivet_data::random::RandomStream,
+        rng: &mut rivet_core::Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         volume_axis_mask(&config.axes)?;

@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values, degradation::frequency::Fft2};
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
 use rustfft::num_complex::Complex64;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,7 +45,7 @@ impl FdaConfig {
     pub(in crate::transforms) fn apply(
         &self,
         input: &Tensor,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         let &[h, w, c] = input.dims() else {
             return Err(invalid_argument("FDA expects HWC input"));

@@ -1,7 +1,6 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Debug)]
 pub struct GuidedCoarseDropoutConfig {
@@ -45,7 +44,7 @@ impl StructuredSample {
         mut self,
         config: &GuidedCoarseDropoutConfig,
         index: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         config.validate()?;
         let (h, w) = self.size()?;
@@ -105,7 +104,7 @@ impl StructuredSample {
         if count == 0 || available == 0 {
             return Ok(self);
         }
-        let sample_size = |(lo, hi): (f64, f64), len: usize, rng: &mut RandomStream| {
+        let sample_size = |(lo, hi): (f64, f64), len: usize, rng: &mut Generator| {
             ((lo + rng.next_f64() * (hi - lo)) * len as f64)
                 .round()
                 .max(1.0) as usize

@@ -1,8 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::with_rgb_pixels;
-use rivet_core::{DType, ExactOutput, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{DType, ExactOutput, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CropConfig {
@@ -185,7 +184,7 @@ impl RandomCropConfig {
     pub fn apply(
         &self,
         sample: ImageSample,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         layout: ImageAxisOrder,
     ) -> RivetResult<ImageSample> {
         self.validate()?;
@@ -275,7 +274,7 @@ impl RandomCropConfig {
     fn apply_with_padding_options(
         &self,
         mut sample: crate::sample::image::DecodedSample,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<ImageSample> {
         let label = sample.label.clone();
         let [left, top, right, bottom] = self.padding_sides.unwrap_or([self.padding; 4]);

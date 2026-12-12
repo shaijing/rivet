@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArtifactElement {
@@ -118,7 +117,7 @@ impl AnnotationArtifactsConfig {
     pub(in crate::transforms) fn apply(
         &self,
         input: &Tensor,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         let [h, w, c] = *input.dims() else {
             return Err(invalid_argument("AnnotationArtifacts expects HWC input"));

@@ -33,8 +33,9 @@ pub use cache::{
 };
 pub use errors::{RivetError, RivetResult, VisionError, VisionResult};
 pub use pipeline::{Compose, ImagePipeline, ImageTransform, TransformSequence};
+pub use rivet_core::Generator;
 pub use rivet_data::random::{
-    OpKey, RNG_ALGORITHM_VERSION, RandomContext, RandomDomain, RandomStream, SampleKey,
+    OpKey, RNG_ALGORITHM_VERSION, RandomContext, RandomDomain, SampleKey,
 };
 pub use runtime::ImageDataLoader;
 pub use sample::image::{

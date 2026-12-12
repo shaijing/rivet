@@ -3,7 +3,7 @@
 use super::GaussianBlurConfig;
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageSample;
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RandomGaussianBlurConfig {
@@ -37,7 +37,7 @@ impl RandomGaussianBlurConfig {
         };
         config.validate()
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut RandomStream) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
         self.validate()?;
         let sigma = self.sigma[0] + (self.sigma[1] - self.sigma[0]) * rng.next_f32();
         let config = GaussianBlurConfig::new(sigma);

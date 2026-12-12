@@ -1,12 +1,11 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
 
 pub(in crate::transforms) fn fancy_pca(
     input: &Tensor,
     alpha: f64,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let [height, width, channels] = *input.dims() else {
         return Err(invalid_argument("FancyPCA expects rank-3 HWC input"));
@@ -53,7 +52,7 @@ fn apply<T: WithDType + Into<f64>>(
     channels: usize,
     scale: f64,
     alpha: f64,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
     cast: impl Fn(f64) -> T,
 ) -> rivet_core::Result<Tensor> {
     let count = (pixels.len() / channels) as f64;

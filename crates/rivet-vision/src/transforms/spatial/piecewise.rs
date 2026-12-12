@@ -1,5 +1,5 @@
 use crate::transforms::{InterpolationMode, spatial::remap::SpatialRemap};
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PiecewiseAffineConfig {
@@ -31,7 +31,7 @@ impl PiecewiseAffineConfig {
         &self,
         h: usize,
         w: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> crate::errors::RivetResult<TriangleGrid> {
         let (lo, hi) = self.scale_range;
         let sigma = lo + rng.next_f64() * (hi - lo);
@@ -224,7 +224,7 @@ impl GridElasticDeformConfig {
             )
     }
 
-    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut RandomStream) -> TriangleGrid {
+    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> TriangleGrid {
         let (cols, rows) = (
             self.num_grid_xy.0 as usize + 1,
             self.num_grid_xy.1 as usize + 1,

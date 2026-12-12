@@ -1,9 +1,7 @@
 use crate::{error::to_py_err, numpy::tensor_to_numpy, structured::tensor_from_numpy};
 use pyo3::{prelude::*, types::PyDict};
-use rivet_vision::{
-    RandomStream,
-    spectrogram::{SpectrogramAxis, SpectrogramSample},
-};
+use rivet_core::Generator;
+use rivet_vision::spectrogram::{SpectrogramAxis, SpectrogramSample};
 
 #[pyclass(name = "_SpectrogramSample")]
 pub(crate) struct PySpectrogramSample {
@@ -28,7 +26,7 @@ impl PySpectrogramSample {
         } else {
             SpectrogramAxis::Time
         };
-        let mut rng = RandomStream::from_seed(seed);
+        let mut rng = Generator::new(seed);
         let inner = self
             .inner
             .clone()

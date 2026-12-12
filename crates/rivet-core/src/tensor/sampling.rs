@@ -1,88 +1,7 @@
-//! Deterministic SplitMix64 streams compatible with rivet-data's V1 sampler.
-//! Draws follow logical order and never depend on Rayon scheduling.
+//! Tensor distributions consume the shared core generator in logical order.
 use super::Tensor;
 use crate::cpu_backend::utils::ReduceElement;
-use crate::{DType, Device, Error, Result, Shape, WithDType};
-
-// These constants also appear in rivet-data's random::{mix,stream}. Keep
-// rivet-core independent of dataset I/O and check compatibility in tests.
-fn mix(mut x: u64) -> u64 {
-    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
-}
-
-const TENSOR_DOMAIN: u64 = 0x5445_4E53_4F52_0101;
-
-fn combine(seed: u64, value: u64) -> u64 {
-    mix(seed ^ mix(value))
-}
-
-/// A reproducible, non-cryptographic stream. Clone or save the state to replay it.
-#[derive(Debug, Clone)]
-pub struct Generator {
-    state: u64,
-}
-
-impl Generator {
-    pub const fn new(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    /// Start at the V1 tensor seed of a Rivet data epoch.
-    pub fn for_epoch(seed: u64, epoch: u64) -> Self {
-        Self::new(combine(combine(combine(1, seed), TENSOR_DOMAIN), epoch))
-    }
-
-    pub fn from_entropy() -> Result<Self> {
-        getrandom::u64()
-            .map(Self::new)
-            .map_err(|_| Error::RandomSeedUnavailable)
-    }
-
-    pub const fn state(&self) -> u64 {
-        self.state
-    }
-
-    pub fn set_state(&mut self, state: u64) {
-        self.state = state;
-    }
-
-    /// Derive a child stream from the current state and a stable logical ID.
-    /// The parent is unchanged. Use sample IDs rather than worker IDs.
-    pub fn fork(&self, stream: u64) -> Self {
-        Self::new(combine(self.state ^ TENSOR_DOMAIN, stream))
-    }
-
-    fn next(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        mix(self.state)
-    }
-
-    fn uniform(&mut self, bits: u32) -> f64 {
-        (self.next() >> (64 - bits)) as f64 / (1u64 << bits) as f64
-    }
-
-    fn normal(&mut self) -> f64 {
-        // Two draws per value, with no hidden spare variate in the state.
-        let radius = libm::sqrt(-2.0 * libm::log1p(-self.uniform(53)));
-        radius * libm::cos(std::f64::consts::TAU * self.uniform(53))
-    }
-
-    fn below(&mut self, upper: u64) -> u64 {
-        // A width of 2^64 wraps to zero and uses the entire word.
-        if upper == 0 {
-            return self.next();
-        }
-        let threshold = upper.wrapping_neg() % upper;
-        loop {
-            let x = self.next();
-            if x >= threshold {
-                return x % upper;
-            }
-        }
-    }
-}
+use crate::{DType, Device, Error, Generator, Result, Shape, WithDType};
 
 impl Tensor {
     /// Uniform values in [0, 1). Use no more bits than the output precision
@@ -185,9 +104,7 @@ impl Tensor {
             .map_err(|_| Error::StorageAliasConflict { op: "randperm" })?;
         let crate::Storage::Cpu(storage) = &mut result.storage;
         let indices = i64::cpu_storage_as_mut_slice(storage)?;
-        for i in (1..n).rev() {
-            indices.swap(i, rng.below(i as u64 + 1) as usize);
-        }
+        rng.shuffle(indices);
         Ok(result.into_tensor())
     }
 
@@ -278,7 +195,7 @@ fn sample_row(
             *weight = sum;
         }
         for _ in 0..samples {
-            let draw = rng.uniform(53) * sum;
+            let draw = rng.next_f64() * sum;
             let index = weights
                 .partition_point(|w| w.0 <= draw)
                 .min(weights.len() - 1);

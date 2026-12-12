@@ -1,6 +1,6 @@
 use crate::errors::RivetResult;
 use crate::transforms::{InterpolationMode, spatial::remap::SpatialRemap};
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaterRefractionConfig {
@@ -32,12 +32,7 @@ impl WaterRefractionConfig {
             )
     }
 
-    pub(crate) fn sample(
-        &self,
-        h: usize,
-        w: usize,
-        rng: &mut RandomStream,
-    ) -> RivetResult<WaterMap> {
+    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> RivetResult<WaterMap> {
         let (min, max) = self.num_waves_range;
         let count = rng.gen_range_usize(min as usize..max as usize + 1)?;
         let tau = std::f64::consts::TAU;
@@ -132,9 +127,7 @@ mod tests {
             fill: 0,
             fill_mask: 0,
         };
-        let map = config
-            .sample(17, 23, &mut RandomStream::from_seed(51))
-            .unwrap();
+        let map = config.sample(17, 23, &mut Generator::new(51)).unwrap();
         for point in [[0., 0.], [22., 16.], [-2., 4.], [12.5, 8.5]] {
             let inverse = map.destination(map.source(point));
             assert!((inverse[0] - point[0]).abs() < 1e-8);

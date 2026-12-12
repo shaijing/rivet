@@ -2,7 +2,7 @@ pub(crate) fn sample_border_crop(
     height: usize,
     width: usize,
     [left, right, top, bottom]: [f64; 4],
-    rng: &mut rivet_data::random::RandomStream,
+    rng: &mut rivet_core::Generator,
 ) -> crate::errors::RivetResult<[u32; 4]> {
     if height == 0 || width == 0 || height > u32::MAX as usize || width > u32::MAX as usize {
         return Err(crate::errors::invalid_shape(

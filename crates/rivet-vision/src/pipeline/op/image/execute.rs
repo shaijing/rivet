@@ -3,8 +3,8 @@ use crate::errors::{RivetResult, invalid_argument, invalid_pipeline};
 use crate::pipeline::op::SampleContext;
 use crate::pipeline::op::choice::{choice_cumulative_weights, choose_branch};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
-use rivet_core::DType;
-use rivet_data::random::{OpKey, RandomStream};
+use rivet_core::{DType, Generator};
+use rivet_data::random::OpKey;
 
 impl ImageOp {
     pub fn apply(
@@ -161,10 +161,7 @@ impl ImageOp {
                 let key = required_key(random_key, self.name())?;
                 let mut order: Vec<usize> = (0..ops.len()).collect();
                 let mut rng = ctx.stream(key);
-                for index in (1..order.len()).rev() {
-                    let swap = rng.gen_range_usize(0..index + 1)?;
-                    order.swap(index, swap);
-                }
+                rng.shuffle(&mut order);
                 apply_ordered_sequence(sample, ops, &order, ctx, input_state, key)
                     .map(|(sample, _)| sample)
             }
@@ -295,7 +292,7 @@ fn required_rng(
     ctx: &SampleContext,
     random_key: Option<OpKey>,
     op_name: &str,
-) -> RivetResult<RandomStream> {
+) -> RivetResult<Generator> {
     Ok(ctx.stream(required_key(random_key, op_name)?))
 }
 

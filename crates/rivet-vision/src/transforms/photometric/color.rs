@@ -1,8 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::with_rgb_pixels;
-use rivet_core::{DType, Device, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{DType, Device, Generator, Tensor};
 
 pub use super::u8_color::{
     AutocontrastConfig, EqualizeConfig, InvertConfig, PosterizeConfig, SharpnessConfig,
@@ -376,14 +375,11 @@ impl ColorJitterConfig {
         }
         Ok(())
     }
-    pub fn resolve(&self, rng: &mut RandomStream) -> RivetResult<ColorJitterParams> {
+    pub fn resolve(&self, rng: &mut Generator) -> RivetResult<ColorJitterParams> {
         let mut order = [0, 1, 2, 3];
         let count = if self.saturation == 0.0 { 3 } else { 4 };
-        for i in (1..count).rev() {
-            let j = rng.gen_range_usize(0..i + 1)?;
-            order.swap(i, j);
-        }
-        let factor = |range: f32, rng: &mut RandomStream| {
+        rng.shuffle(&mut order[..count]);
+        let factor = |range: f32, rng: &mut Generator| {
             let low = (1.0 - range).max(0.0);
             low + (1.0 + range - low) * rng.next_f32()
         };
@@ -406,7 +402,7 @@ impl ColorJitterConfig {
             ],
         })
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut RandomStream) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
         self.validate()?;
         self.resolve(rng)?.apply(sample)
     }
@@ -483,7 +479,7 @@ impl RandomGrayscaleConfig {
     pub fn apply(
         &self,
         sample: ImageSample,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         axis_order: ImageAxisOrder,
     ) -> RivetResult<ImageSample> {
         self.validate()?;
@@ -936,7 +932,7 @@ impl ColorizeConfig {
     pub(in crate::transforms) fn apply(
         &self,
         input: &Tensor,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         use rivet_core::CpuStorageRef;
 
@@ -948,7 +944,7 @@ impl ColorizeConfig {
                 "Colorize requires nonempty uint8 or float32 HWC grayscale input",
             ));
         }
-        let sample_rgb = |(lo, hi): AnchorRange, rng: &mut RandomStream| -> RivetResult<[f64; 3]> {
+        let sample_rgb = |(lo, hi): AnchorRange, rng: &mut Generator| -> RivetResult<[f64; 3]> {
             let mut rgb = [0.0; 3];
             for (i, value) in rgb.iter_mut().enumerate() {
                 *value = rng.gen_range_usize(lo[i] as usize..hi[i] as usize + 1)? as f64;

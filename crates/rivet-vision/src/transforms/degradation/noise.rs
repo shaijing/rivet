@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Layout, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Layout, Tensor, WithDType};
 
 pub(in crate::transforms) fn validate_gaussian_noise(mean: f64, sigma: f64) -> RivetResult<()> {
     if !mean.is_finite() || !sigma.is_finite() || sigma < 0.0 {
@@ -10,13 +9,13 @@ pub(in crate::transforms) fn validate_gaussian_noise(mean: f64, sigma: f64) -> R
     Ok(())
 }
 
-pub(crate) fn normal_pair(rng: &mut RandomStream) -> (f64, f64) {
+pub(crate) fn normal_pair(rng: &mut Generator) -> (f64, f64) {
     let radius = (-2.0 * rng.next_f64().max(f64::MIN_POSITIVE).ln()).sqrt();
     let (sine, cosine) = (std::f64::consts::TAU * rng.next_f64()).sin_cos();
     (radius * cosine, radius * sine)
 }
 
-fn standard_normal(rng: &mut RandomStream) -> f32 {
+fn standard_normal(rng: &mut Generator) -> f32 {
     let radius = (-2.0 * rng.next_f64().max(f64::MIN_POSITIVE).ln()).sqrt();
     (radius * (std::f64::consts::TAU * rng.next_f64()).cos()) as f32
 }
@@ -63,7 +62,7 @@ pub fn gaussian_noise(
     mean: f64,
     sigma: f64,
     clip: bool,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     validate_gaussian_noise(mean, sigma)?;
     if !matches!(input.dtype(), DType::U8 | DType::F32) {
@@ -118,7 +117,7 @@ pub(in crate::transforms) fn validate_shot_noise(intensity: f32) -> RivetResult<
 /// Each element receives independent standard normal noise scaled by
 /// `intensity * sqrt(max(pixel, 0) + 0.5)`. Results are clipped to [0, 1].
 /// Shape is preserved for strided views and tensors with batch or frame dimensions.
-pub fn shot_noise(input: &Tensor, intensity: f32, rng: &mut RandomStream) -> RivetResult<Tensor> {
+pub fn shot_noise(input: &Tensor, intensity: f32, rng: &mut Generator) -> RivetResult<Tensor> {
     validate_shot_noise(intensity)?;
     if input.dtype() != DType::F32 {
         return Err(invalid_argument("ShotNoise requires float32 input"));
@@ -148,7 +147,7 @@ mod tests {
             .unwrap()
             .transpose(0, 1)
             .unwrap();
-        let mut rng = RandomStream::from_seed(11);
+        let mut rng = Generator::new(11);
         let mut reference_rng = rng.clone();
         let expected = [-0.25f32, 0.5, 0.1, 1.25].map(|pixel| {
             let normal = standard_normal(&mut reference_rng);
@@ -171,7 +170,7 @@ mod tests {
             .unwrap()
             .transpose(0, 1)
             .unwrap();
-        let mut rng = RandomStream::from_seed(7);
+        let mut rng = Generator::new(7);
         for (clip, expected) in [(true, [0, 249, 0, 254]), (false, [255, 249, 0, 254])] {
             let output = gaussian_noise(&input, -1.5 / 255.0, 0.0, clip, &mut rng).unwrap();
             assert_eq!(output.dims(), input.dims());
@@ -182,7 +181,7 @@ mod tests {
     #[test]
     fn float_noise_clips_and_preserves_batched_shape() {
         let input = Tensor::from_vec(vec![0.25f32, 0.75], [2, 1, 1, 1], &Device::Cpu).unwrap();
-        let mut rng = RandomStream::from_seed(7);
+        let mut rng = Generator::new(7);
         for (clip, expected) in [(true, [0.75, 1.0]), (false, [0.75, 1.25])] {
             let output = gaussian_noise(&input, 0.5, 0.0, clip, &mut rng).unwrap();
             assert_eq!(output.dims(), input.dims());
@@ -196,7 +195,7 @@ mod tests {
     fn noise_is_seeded_and_sampled_independently_across_frames() {
         let input = Tensor::from_vec(vec![0.5f32; 16], [2, 1, 2, 4], &Device::Cpu).unwrap();
         let sample = || {
-            gaussian_noise(&input, 0.0, 0.1, false, &mut RandomStream::from_seed(7))
+            gaussian_noise(&input, 0.0, 0.1, false, &mut Generator::new(7))
                 .unwrap()
                 .to_vec::<f32>()
                 .unwrap()
@@ -211,7 +210,7 @@ pub(in crate::transforms) fn iso_noise(
     input: &Tensor,
     color_shift: f64,
     intensity: f64,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     if !matches!(input.dims(), [h, w, 3] if *h > 0 && *w > 0)
         || !matches!(input.dtype(), DType::U8 | DType::F32)
@@ -272,7 +271,7 @@ pub(in crate::transforms) fn film_grain(
     intensity: f64,
     size: usize,
     per_channel: bool,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let [h, w, channels] = *input.dims() else {
         return Err(invalid_argument("FilmGrain expects rank-3 HWC input"));
@@ -364,7 +363,7 @@ pub(in crate::transforms) fn multiplicative_noise(
     multiplier: (f64, f64),
     per_channel: bool,
     elementwise: bool,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let (low, high) = multiplier;
     apply_sampled_noise(
@@ -544,7 +543,7 @@ impl AdditiveDistribution {
     }
 }
 
-fn log_gamma_sample(shape: f64, rng: &mut RandomStream) -> f64 {
+fn log_gamma_sample(shape: f64, rng: &mut Generator) -> f64 {
     // Marsaglia–Tsang sampler. Work in log space to retain small-shape samples.
     let (shape, adjustment) = if shape < 1.0 {
         (
@@ -574,7 +573,7 @@ pub(in crate::transforms) fn additive_noise(
     input: &Tensor,
     distribution: &AdditiveDistribution,
     sharing: NoiseSharing,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     if let AdditiveDistribution::Uniform(ranges) = distribution
         && ranges.len() != 1
@@ -610,7 +609,7 @@ pub(in crate::transforms) fn additive_noise(
             ));
         }
         let count = rng.gen_range_usize(count.0 as usize..count.1 as usize + 1)?;
-        let sample_extent = |(lo, hi): (f64, f64), len: usize, rng: &mut RandomStream| {
+        let sample_extent = |(lo, hi): (f64, f64), len: usize, rng: &mut Generator| {
             (((lo + rng.next_f64() * (hi - lo)) * len as f64).round() as usize).clamp(1, len)
         };
         for _ in 0..count {
@@ -657,7 +656,7 @@ pub(in crate::transforms) fn additive_noise(
 pub(in crate::transforms) fn rgb_shift(
     input: &Tensor,
     ranges: &[(f64, f64); 3],
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     if !matches!(input.dims(), [_, _, 3]) {
         return Err(invalid_argument("RGBShift requires HWC RGB input"));
@@ -691,7 +690,7 @@ pub(crate) fn rician_noise(
     channels: usize,
     std_range: [f64; 2],
     per_channel: bool,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     validate_rician_std(std_range)?;
     if !matches!(input.dtype(), DType::U8 | DType::F32) || channels == 0 {

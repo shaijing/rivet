@@ -1,8 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::occlusion::pixel_mask::apply;
-use rivet_core::{DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GridMaskConfig {
@@ -55,12 +54,7 @@ impl GridMaskConfig {
             && self.fill.is_finite()
     }
 
-    pub(crate) fn sample(
-        &self,
-        h: usize,
-        w: usize,
-        rng: &mut RandomStream,
-    ) -> RivetResult<GridLines> {
+    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> RivetResult<GridLines> {
         if h == 0 || w == 0 {
             return Err(invalid_argument(
                 "GridMask requires nonempty spatial dimensions",

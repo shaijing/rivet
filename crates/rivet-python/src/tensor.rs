@@ -217,14 +217,13 @@ fn axis(tensor: &Tensor, dim: isize) -> PyResult<usize> {
 mod advanced;
 mod basic;
 mod counts;
+mod elementwise;
 mod factories;
+mod masks;
 mod numerics;
 mod ordering;
-mod sampling;
-pub(crate) use sampling::PyGenerator;
-mod elementwise;
-mod masks;
 mod reductions;
+mod sampling;
 mod sequence;
 
 #[pymethods]

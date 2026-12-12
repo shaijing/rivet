@@ -9,8 +9,7 @@ use crate::transforms::{
     quarter_turn, representation, require_u8_hwc, sample_border_crop, sample_scale, shot_noise,
     spatial,
 };
-use rivet_core::{DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{DType, Generator, Tensor};
 
 impl V2Config {
     pub fn apply_batch(&self, input: Tensor, axis: ImageAxisOrder) -> RivetResult<Tensor> {
@@ -32,7 +31,7 @@ impl V2Config {
         &self,
         sample: ImageSample,
         axis: ImageAxisOrder,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<ImageSample> {
         self.validate()?;
         if let Self::ToDtype { dtype, scale } = self {
@@ -61,14 +60,13 @@ impl V2Config {
                 hue,
                 probability,
             } => {
-                let factor =
-                    |range: (f32, f32), rng: &mut RandomStream| -> RivetResult<Option<f32>> {
-                        Ok(if rng.gen_bool(*probability)? {
-                            Some(range.0 + (range.1 - range.0) * rng.next_f64() as f32)
-                        } else {
-                            None
-                        })
-                    };
+                let factor = |range: (f32, f32), rng: &mut Generator| -> RivetResult<Option<f32>> {
+                    Ok(if rng.gen_bool(*probability)? {
+                        Some(range.0 + (range.1 - range.0) * rng.next_f64() as f32)
+                    } else {
+                        None
+                    })
+                };
                 let b = factor(*brightness, rng)?;
                 let ct = factor(*contrast, rng)?;
                 let sat = factor(*saturation, rng)?;
@@ -77,10 +75,7 @@ impl V2Config {
                 let permute_channels = rng.gen_bool(*probability)?;
                 let mut order: Vec<usize> = (0..c).collect();
                 if permute_channels {
-                    for i in (1..c).rev() {
-                        let j = rng.gen_range_usize(0..i + 1)?;
-                        order.swap(i, j);
-                    }
+                    rng.shuffle(&mut order);
                 }
                 let mut sample = ImageSample::Decoded(s);
                 if let Some(v) = b {
@@ -1033,10 +1028,7 @@ impl V2Config {
             Self::RandomChannelPermutation { probability } => {
                 if rng.gen_bool(*probability)? {
                     let mut order: Vec<_> = (0..c).collect();
-                    for i in (1..c).rev() {
-                        let j = rng.gen_range_usize(0..i + 1)?;
-                        order.swap(i, j);
-                    }
+                    rng.shuffle(&mut order);
                     s.image = permute(&s.image, &dims, axis, &order)?;
                 }
             }

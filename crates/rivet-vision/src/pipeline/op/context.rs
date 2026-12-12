@@ -1,4 +1,5 @@
-use rivet_data::random::{OpKey, RandomContext, RandomStream, SampleKey};
+use rivet_core::Generator;
+use rivet_data::random::{OpKey, RandomContext, SampleKey};
 
 /// Semantic random context for one logical sample.
 ///
@@ -29,7 +30,7 @@ impl SampleContext {
         self.sample_key.as_u64()
     }
 
-    pub fn stream(&self, op_key: OpKey) -> RandomStream {
+    pub fn stream(&self, op_key: OpKey) -> Generator {
         self.random.stream(self.sample_key, op_key)
     }
 }

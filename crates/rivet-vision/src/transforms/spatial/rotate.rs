@@ -109,7 +109,7 @@ pub enum SquareSymmetry {
 impl SquareSymmetry {
     pub(crate) fn sample(
         element: Option<Self>,
-        rng: &mut rivet_data::random::RandomStream,
+        rng: &mut rivet_core::Generator,
     ) -> RivetResult<Self> {
         use SquareSymmetry::*;
         let elements = [

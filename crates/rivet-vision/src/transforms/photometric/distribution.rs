@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values};
-use rivet_core::{CpuStorageRef, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, Generator, Tensor, WithDType};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +60,7 @@ impl PixelDistributionAdaptationConfig {
     pub(in crate::transforms) fn apply(
         &self,
         input: &Tensor,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         let channels = channels(input)?;
         if input.rank() != 3 || channels != self.channels() {

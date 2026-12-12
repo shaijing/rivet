@@ -7,7 +7,7 @@ use rivet_data::dataset::Dataset;
 use rivet_data::dataset::memory::MemoryDataset;
 use rivet_data::dataset::source::validate_indices;
 use rivet_data::random::{OpKey, RandomContext, SampleKey};
-use rivet_data::sampler::{IndexSampler, SamplerPlan, permute};
+use rivet_data::sampler::{IndexSampler, SamplerPlan};
 use std::sync::Arc;
 
 /// A CPU text pipeline. The tokenizer owns its internal batch parallelism;
@@ -122,28 +122,25 @@ impl TextPipeline {
             .map_err(|e| TextError::Plan(e.to_string()))?;
         // Sequential sources avoid an O(dataset length) index allocation.
         let sampler_plan = match (self.indices, self.shuffle_seed) {
-            (Some(indices), seed) => {
-                validate_indices(&indices, self.source.len())?;
-                let indices = if let Some(seed) = seed {
-                    permute(indices.len(), rivet_data::random::combine(seed, self.epoch))
-                        .into_iter()
-                        .map(|index| indices[index])
-                        .collect()
-                } else {
-                    indices
-                };
-                SamplerPlan::Permutation { indices }
-            }
-            (None, Some(seed)) => SamplerPlan::Permutation {
-                indices: permute(
-                    self.source.len(),
-                    rivet_data::random::combine(seed, self.epoch),
-                ),
-            },
             (None, None) => SamplerPlan::Sequential {
                 start: 0,
                 end: self.source.len(),
             },
+            (indices, seed) => {
+                let mut indices = if let Some(indices) = indices {
+                    validate_indices(&indices, self.source.len())?;
+                    indices
+                } else {
+                    (0..self.source.len()).collect()
+                };
+                if let Some(seed) = seed {
+                    RandomContext::new(seed)
+                        .with_epoch(self.epoch)
+                        .sampler_stream()
+                        .shuffle(&mut indices);
+                }
+                SamplerPlan::Permutation { indices }
+            }
         };
         let remaining = sampler_plan.len();
         Ok(TextDataLoader {

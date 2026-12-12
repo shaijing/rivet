@@ -1,6 +1,6 @@
+use super::RNG_ALGORITHM_VERSION;
 use super::key::{OpKey, SampleKey};
-use super::mix::{RNG_ALGORITHM_VERSION, combine};
-use super::stream::RandomStream;
+use rivet_core::{Generator, random::combine};
 
 pub const DOMAIN_SAMPLER: u64 = 0x5341_4D50_4C45_5201;
 pub const DOMAIN_TRANSFORM: u64 = 0x5452_414E_5346_4D01;
@@ -58,10 +58,21 @@ impl RandomContext {
         self.domain_seed(RandomDomain::Tensor)
     }
 
-    pub fn stream(self, sample: SampleKey, op: OpKey) -> RandomStream {
+    /// Start a fresh sampler stream for this seed and epoch.
+    pub fn sampler_stream(self) -> Generator {
+        Generator::new(self.sampler_seed())
+    }
+
+    /// Start a fresh tensor stream for this seed and epoch.
+    pub fn tensor_stream(self) -> Generator {
+        Generator::new(self.tensor_seed())
+    }
+
+    /// Address a transform by its logical sample and operator identity.
+    pub fn stream(self, sample: SampleKey, op: OpKey) -> Generator {
         let mut seed = self.domain_seed(RandomDomain::Transform);
         seed = combine(seed, sample.as_u64());
-        RandomStream::from_seed(combine(seed, op.as_u64()))
+        Generator::new(combine(seed, op.as_u64()))
     }
 }
 

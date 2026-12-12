@@ -1,5 +1,5 @@
 use crate::transforms::{InterpolationMode, spatial::remap::SpatialRemap};
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThinPlateSplineConfig {
@@ -23,7 +23,7 @@ impl ThinPlateSplineConfig {
             )
     }
 
-    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut RandomStream) -> SplineMap {
+    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> SplineMap {
         let extent = [w.saturating_sub(1) as f64, h.saturating_sub(1) as f64];
         let (lo, hi) = self.scale_range;
         let scale = lo + rng.next_f64() * (hi - lo);
@@ -216,7 +216,7 @@ mod tests {
             fill: 0,
             fill_mask: 0,
         };
-        let map = config.sample(17, 23, &mut RandomStream::from_seed(47));
+        let map = config.sample(17, 23, &mut Generator::new(47));
         for p in [[0., 0.], [22., 16.], [5., 11.], [2., 16.], [20., 0.]] {
             for (actual, expected) in map.destination(map.source(p)).into_iter().zip(p) {
                 assert!((actual - expected).abs() < 1e-8);

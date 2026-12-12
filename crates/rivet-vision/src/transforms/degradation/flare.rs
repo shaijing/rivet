@@ -1,6 +1,5 @@
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::{CpuStorageRef, DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
 
 type FlareRoi = (f64, f64, f64, f64);
 
@@ -51,11 +50,11 @@ pub(in crate::transforms) fn lens_flare_valid(c: &LensFlareConfig) -> bool {
         && flare_count_valid(c.num_rays_range)
 }
 
-fn flare_sample((lo, hi): (f64, f64), rng: &mut RandomStream) -> f64 {
+fn flare_sample((lo, hi): (f64, f64), rng: &mut Generator) -> f64 {
     lo + rng.next_f64() * (hi - lo)
 }
 
-fn flare_count((lo, hi): (u32, u32), rng: &mut RandomStream) -> RivetResult<usize> {
+fn flare_count((lo, hi): (u32, u32), rng: &mut Generator) -> RivetResult<usize> {
     Ok(rng.gen_range_usize(lo as usize..hi as usize + 1)?)
 }
 
@@ -71,7 +70,7 @@ fn flare_source(
     input: &Tensor,
     name: &str,
     (x0, y0, x1, y1): FlareRoi,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<(f64, f64, f64, f64)> {
     let [h, w, 3] = *input.dims() else {
         return Err(invalid_argument(format!("{name} requires HWC RGB input")));
@@ -93,7 +92,7 @@ fn flare_source(
 pub(in crate::transforms) fn random_sun_flare(
     input: &Tensor,
     c: &RandomSunFlareConfig,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let (x, y, w, h) = flare_source(input, "RandomSunFlare", c.flare_roi, rng)?;
     let diagonal = w.hypot(h).max(1.0);
@@ -126,7 +125,7 @@ pub(in crate::transforms) fn random_sun_flare(
 pub(in crate::transforms) fn lens_flare(
     input: &Tensor,
     c: &LensFlareConfig,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let (x, y, w, h) = flare_source(input, "LensFlare", c.flare_roi, rng)?;
     let strength = flare_sample(c.intensity_range, rng);

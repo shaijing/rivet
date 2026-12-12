@@ -54,7 +54,7 @@ fn box_blur(criterion: &mut Criterion) {
         let config = V2Config::Blur {
             kernel_range: (kernel, kernel),
         };
-        let mut rng = RandomStream::from_seed(42);
+        let mut rng = Generator::new(42);
         group.throughput(Throughput::Elements((size * size) as u64));
         for input in [u8_input.clone(), u8_input.to_dtype(DType::F32).unwrap()] {
             let name = format!("{}/{size}x{size}/k{kernel}", input.dtype().name());
@@ -102,7 +102,7 @@ fn square_convolution(criterion: &mut Criterion) {
                     "{label}/{}/{height}x{width}/k{kernel}",
                     input.dtype().name()
                 );
-                let mut rng = RandomStream::from_seed(42);
+                let mut rng = Generator::new(42);
                 group.bench_function(BenchmarkId::from_parameter(name), |bench| {
                     bench.iter(|| {
                         black_box(

@@ -1,6 +1,5 @@
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::{CpuStorageRef, DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IlluminationMode {
@@ -27,7 +26,7 @@ pub struct RandomShadowConfig {
 pub(in crate::transforms) fn tone_curve(
     input: &Tensor,
     scale: f64,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     if scale == 0.0 {
         return Ok(input.clone());
@@ -349,7 +348,7 @@ pub(in crate::transforms) fn illumination(
     intensity: (f64, f64),
     mode: IlluminationMode,
     effect: IlluminationEffect,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let amount = intensity.0 + rng.next_f64() * (intensity.1 - intensity.0);
     let signed = match effect {
@@ -445,7 +444,7 @@ pub(in crate::transforms) fn apply_plasma(
     size: usize,
     roughness: f64,
     identity: bool,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
     affine: impl Fn(f64) -> (f64, f64),
 ) -> RivetResult<Tensor> {
     if identity {
@@ -512,7 +511,7 @@ pub(in crate::transforms) fn apply_plasma(
 pub(in crate::transforms) fn random_shadow(
     input: &Tensor,
     config: &RandomShadowConfig,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let (min, max) = config.num_shadows_range;
     let (low, high) = config.shadow_intensity_range;

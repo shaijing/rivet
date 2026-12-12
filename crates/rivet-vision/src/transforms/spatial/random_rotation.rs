@@ -2,7 +2,7 @@
 use super::{ArbitraryRotateConfig, InterpolationMode};
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RandomRotationConfig {
@@ -63,7 +63,7 @@ impl RandomRotationConfig {
     pub fn apply(
         &self,
         sample: ImageSample,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         axis: ImageAxisOrder,
     ) -> RivetResult<ImageSample> {
         self.validate()?;

@@ -1,7 +1,6 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{CpuStorageRef, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, Generator, Tensor};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,7 +24,7 @@ impl StructuredSample {
     pub fn mask_dropout(
         mut self,
         config: &MaskDropoutConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         config.validate()?;
         let Some(mask) = &self.masks else {

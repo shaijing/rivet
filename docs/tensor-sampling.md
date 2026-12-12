@@ -39,30 +39,77 @@ assert_eq!(ids.dims(), &[16]);
 | `Tensor.randint(low, high, shape, dtype="int64")` | Uniform integer samples from the half-open interval. The entire interval must fit the chosen dtype. Rejection sampling avoids modulo bias. |
 | `Tensor.randperm(n)` | Fisher–Yates permutation of 0 through n−1 with I64 output and the same order as the Rivet data sampler for the same seed. |
 
-## Worker-independent streams
+## A single generator for all consumers
 
-`Generator.for_epoch(seed, epoch)` uses the tensor domain of Rivet's V1
-random context. Calling `fork(stream)` derives a child from the current
-state and a logical identifier without advancing the parent. Give each
-sample its own child. For multiple independent transforms per sample, fork
-again with a stable operation ID. A shared generator serializes access,
-but the order of competing calls can depend on the scheduler.
+[`rivet_core::Generator`](../crates/rivet-core/src/random.rs) owns the
+SplitMix64 state. The Rust and Python APIs expose `next_u64`, `next_u32`,
+`next_f32`, `next_f64`, `gen_bool`, `gen_range_usize` and `shuffle`.
+Uniform floats lie in [0, 1). The integer range excludes the end. Invalid
+ranges and probabilities return errors without advancing the generator.
+A valid Bernoulli draw consumes a word even at probability zero or one.
 
 ```python
 from rivet import Generator, Tensor
 
-epoch = Generator.for_epoch(42, 3)
+g = Generator(42)
+items = list(range(10))
+g.shuffle(items)
+assert items == Tensor.randperm(10, seed=42).numpy().tolist()
+assert 2 <= g.gen_range_usize(2, 5) < 5
+```
+
+## Worker-independent streams
+
+[`rivet_data::RandomContext`](../crates/rivet-data/src/random/context.rs)
+owns the pipeline seed and epoch. Its methods return fresh core generators.
+In Python, replace `Generator.for_epoch(seed, epoch)` with
+`RandomContext(seed, epoch).tensor_stream()`. In Rust, replace the former
+data-layer stream type with `rivet_core::Generator` and construct a raw stream
+with `Generator::new(seed)`.
+
+| Context method | Stream identity |
+| --- | --- |
+| `sampler_stream()` | Seed and epoch in the sampler domain. For a single shuffle, image, text and structured pipelines use the same permutation of the same input order. |
+| `tensor_stream()` | Seed and epoch in the tensor domain. |
+| `stream(sample, op, occurrence=0)` | Transform domain, logical sample ID and operator identity. Rust uses `SampleKey` and `OpKey`. |
+
+Use `fork(stream)` to derive a child from the current state and a stable
+identifier without advancing the parent. Assign a child per sample to make
+the results independent of worker scheduling. Sharing one mutable generator
+between concurrent calls makes draw order depend on scheduling.
+
+```python
+from rivet import RandomContext, Tensor
+
+ctx = RandomContext(42, epoch=3)
+root = ctx.tensor_stream()
 def sample(i):
-    return Tensor.rand((4,), generator=epoch.fork(i))
+    return Tensor.rand((4,), generator=root.fork(i))
 
 first = sample(19)
 sample(7)
 assert first.all_close(sample(19), 0, 0)
+assert ctx.stream(7, "RandomCrop").next_u64() == 5533641612311874201
+assert ctx.with_epoch(4).tensor_stream().state != root.state
 ```
 
-[Cross-crate tests](../crates/rivet-vision/tests/tensor_streams.rs) check
-the epoch seed, raw F32 draws and permutations against `rivet-data`.
-The core crate has no dependency on the dataset stack.
+```rust
+use rivet_core::{DType, Device, Tensor};
+use rivet_data::{OpKey, RandomContext, SampleKey};
+
+let ctx = RandomContext::new(42).with_epoch(3);
+let mut rng = ctx.stream(SampleKey::from_index(7), OpKey::from_parts("RandomCrop", 0));
+assert_eq!(rng.next_u64(), 5_533_641_612_311_874_201);
+let x = Tensor::rand(4, DType::F32, &Device::Cpu, &mut ctx.tensor_stream())?;
+assert_eq!(x.dims(), &[4]);
+```
+
+Raw seeded draws, tensor epoch seeds and keyed transform streams retain
+their V1 sequences. **Generic fork results and text and structured shuffle
+orders changed** when the tensor-specific fork salt was removed and
+pipeline shuffles adopted the sampler domain. See the [Rust integration
+tests](../crates/rivet-vision/tests/tensor_streams.rs) and [Python pipeline
+comparisons](../tests/test_random.py).
 
 ## Weighted sampling
 

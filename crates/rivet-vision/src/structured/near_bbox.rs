@@ -1,6 +1,6 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RandomCropNearBBoxConfig {
@@ -29,7 +29,7 @@ impl StructuredSample {
     pub fn random_crop_near_bbox(
         self,
         config: &RandomCropNearBBoxConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         config.validate()?;
         let (height, width) = self.size()?;
@@ -41,7 +41,7 @@ impl StructuredSample {
         let Some([l, t, r, b]) = reference else {
             return Ok(self);
         };
-        let draw = |lo: f64, hi: f64, limit: usize, shift: f64, rng: &mut RandomStream| {
+        let draw = |lo: f64, hi: f64, limit: usize, shift: f64, rng: &mut Generator| {
             let limit = limit as f64;
             let (lo, hi) = (lo.clamp(0.0, limit), hi.clamp(0.0, limit));
             if lo >= hi {

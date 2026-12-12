@@ -2,8 +2,7 @@ use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::InterpolationMode;
 use crate::transforms::spatial::resize::ResizeConfig;
-use rivet_core::DType;
-use rivet_data::random::RandomStream;
+use rivet_core::{DType, Generator};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CropRegion {
@@ -84,12 +83,7 @@ impl RandomResizedCropConfig {
         Ok(())
     }
 
-    pub fn resolve(
-        &self,
-        image_width: u32,
-        image_height: u32,
-        rng: &mut RandomStream,
-    ) -> CropRegion {
+    pub fn resolve(&self, image_width: u32, image_height: u32, rng: &mut Generator) -> CropRegion {
         if image_width == 0 || image_height == 0 {
             return CropRegion {
                 x: 0,
@@ -162,7 +156,7 @@ impl RandomResizedCropConfig {
     pub fn apply(
         &self,
         sample: ImageSample,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         axis_order: ImageAxisOrder,
     ) -> RivetResult<ImageSample> {
         self.validate()?;
@@ -203,7 +197,7 @@ impl RandomResizedCropConfig {
     }
 }
 
-fn uniform(rng: &mut RandomStream, min: f64, max: f64) -> f64 {
+fn uniform(rng: &mut Generator, min: f64, max: f64) -> f64 {
     min + (max - min) * rng.next_f64()
 }
 

@@ -83,13 +83,13 @@ Integer inputs use ordinary integer reduction semantics.
 Run `cargo bench -j 12 -p rivet-core --bench topk -- --noplot` with the
 default allocator. Each case checks the selected values against a prefix of
 the full descending sort. The input is F32 with shape `[32, 4096]`, drawn
-from a deterministic sequence with repeated values. These local Criterion
+with the core generator seeded at 20261212 and values in [0, 1000). These local Criterion
 estimates use ten samples, with input generation outside the timed loop.
 
 | Element strides | Full sort | K = 1 | K = 8 | K = 64 |
 | --- | ---: | ---: | ---: | ---: |
-| [4096, 1] | 7270 µs | 115 µs | 129 µs | 512 µs |
-| [1, 32] | 7430 µs | 136 µs | 151 µs | 537 µs |
+| [4096, 1] | 7063 µs | 115 µs | 129 µs | 508 µs |
+| [1, 32] | 7234 µs | 137 µs | 151 µs | 535 µs |
 
 All four value-only variants used nine Rust allocations per call. The result
 payloads were 524,288, 128, 1,024 and 8,192 bytes respectively. For K up

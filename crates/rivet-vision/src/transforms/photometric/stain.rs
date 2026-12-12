@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{contiguous_values, photometric::pca::diagonalize};
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
 
 type Vector = [f64; 3];
 
@@ -194,7 +193,7 @@ impl HEStainConfig {
         }
     }
 
-    pub(crate) fn apply(self, input: &Tensor, rng: &mut RandomStream) -> RivetResult<Tensor> {
+    pub(crate) fn apply(self, input: &Tensor, rng: &mut Generator) -> RivetResult<Tensor> {
         self.validate()?;
         if input.dims().last() != Some(&3) || !matches!(input.dtype(), DType::U8 | DType::F32) {
             return Err(invalid_argument(
@@ -222,7 +221,7 @@ impl HEStainConfig {
         input: &Tensor,
         pixels: &[T],
         limit: f64,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         cast: impl Fn(f64) -> T,
     ) -> rivet_core::Result<Tensor> {
         let (pair, count) = match self.basis {

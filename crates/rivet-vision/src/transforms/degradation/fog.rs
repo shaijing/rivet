@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::degradation::weather::write_weather_rgb;
-use rivet_core::{DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RandomFogConfig {
@@ -51,7 +50,7 @@ fn fog_shape(input: &Tensor, name: &str) -> RivetResult<(usize, usize)> {
 pub(in crate::transforms) fn random_fog(
     input: &Tensor,
     config: &RandomFogConfig,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let (height, width) = fog_shape(input, "RandomFog")?;
     let (lo, hi) = config.fog_coef_range;
@@ -91,7 +90,7 @@ pub(in crate::transforms) fn random_fog(
 pub(in crate::transforms) fn atmospheric_fog(
     input: &Tensor,
     config: &AtmosphericFogConfig,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<Tensor> {
     let (height, width) = fog_shape(input, "AtmosphericFog")?;
     let (lo, hi) = config.density_range;

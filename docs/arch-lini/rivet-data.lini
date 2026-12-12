@@ -52,7 +52,7 @@
 
 |group#sampling| "Sampling & randomness" { cell: 3 2; } [
   |box#sampler| "IndexSampler + SamplerPlan\nsequential / skip / take / shuffle" .sampling
-  |box#random| "RandomContext + Stream\ndeterministic domains" .sampling
+  |box#random| "RandomContext + epoch\nrivet-core Generator" .sampling
   |box#keys| "SampleKey + OpKey\nstable sample identity" .sampling
 
   sampler -> random "seeded order"

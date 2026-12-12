@@ -3,8 +3,7 @@ use super::resize::InterpolationMode;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::logical_offset;
-use rivet_core::{CpuStorageRef, DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point2 {
@@ -334,7 +333,7 @@ impl RandomAffineConfig {
     pub fn apply(
         &self,
         sample: ImageSample,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         axis_order: ImageAxisOrder,
     ) -> RivetResult<ImageSample> {
         self.validate()?;
@@ -499,7 +498,7 @@ impl RandomPerspectiveConfig {
     pub fn apply(
         &self,
         sample: ImageSample,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         axis_order: ImageAxisOrder,
     ) -> RivetResult<ImageSample> {
         self.validate()?;
@@ -610,7 +609,7 @@ impl ElasticTransformConfig {
     pub fn apply(
         &self,
         sample: ImageSample,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         axis_order: ImageAxisOrder,
     ) -> RivetResult<ImageSample> {
         self.validate()?;
@@ -625,7 +624,7 @@ impl ElasticTransformConfig {
         &self,
         height: usize,
         width: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<ElasticMap> {
         let count = height
             .checked_mul(width)
@@ -1166,7 +1165,7 @@ pub(crate) fn rotation_inverse(
     (m, ow, oh)
 }
 
-fn uniform(rng: &mut RandomStream, min: f32, max: f32) -> f32 {
+fn uniform(rng: &mut Generator, min: f32, max: f32) -> f32 {
     min + (max - min) * rng.next_f32()
 }
 
@@ -1584,7 +1583,7 @@ impl SafeRotateConfig {
         validate_interpolation(self.interpolation, "SafeRotate")
     }
 
-    pub(crate) fn sample(&self, w: usize, h: usize, rng: &mut RandomStream) -> [f64; 6] {
+    pub(crate) fn sample(&self, w: usize, h: usize, rng: &mut Generator) -> [f64; 6] {
         let (lo, hi) = (f64::from(self.angle_range.0), f64::from(self.angle_range.1));
         let angle = (lo + rng.next_f64() * (hi - lo)) as f32;
         let (mut m, ow, oh) = rotation_inverse(w, h, angle, true, None);

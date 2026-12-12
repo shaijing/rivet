@@ -50,9 +50,9 @@ pub use crate::transforms::{
     TrivialAugmentWideConfig, V2Config, gaussian_noise, shot_noise,
 };
 pub use crate::video::{VideoLayout, VideoSample, uniform_temporal_subsample};
-pub use rivet_core::DType;
+pub use rivet_core::{DType, Generator};
 pub use rivet_data::random::{
-    OpKey, RNG_ALGORITHM_VERSION, RandomContext, RandomDomain, RandomStream, SampleKey,
+    OpKey, RNG_ALGORITHM_VERSION, RandomContext, RandomDomain, SampleKey,
 };
 
 /// Decode one encoded image and expose it as the standard one-item batch

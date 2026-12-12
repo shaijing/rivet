@@ -1,3 +1,5 @@
+use rivet_core::Generator;
+
 #[derive(Clone)]
 pub enum SamplerPlan {
     Sequential { start: usize, end: usize },
@@ -60,13 +62,7 @@ impl SamplerPlan {
 /// count or scheduling.
 pub fn permute(len: usize, seed: u64) -> Vec<usize> {
     let mut indices: Vec<usize> = (0..len).collect();
-    let mut stream = RandomStream::from_seed(seed);
-    for i in (1..len).rev() {
-        let j = stream
-            .gen_range_usize(0..i + 1)
-            .expect("Fisher-Yates range is non-empty");
-        indices.swap(i, j);
-    }
+    Generator::new(seed).shuffle(&mut indices);
     indices
 }
 
@@ -107,4 +103,3 @@ mod tests {
         );
     }
 }
-use crate::random::RandomStream;

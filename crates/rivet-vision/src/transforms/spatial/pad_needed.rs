@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{PadConfig, PaddingMode};
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadPosition {
@@ -60,7 +60,7 @@ impl PadIfNeededConfig {
         &self,
         height: usize,
         width: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<PadConfig> {
         let dh = Self::output_axis(height, self.min_height, self.pad_height_divisor)? - height;
         let dw = Self::output_axis(width, self.min_width, self.pad_width_divisor)? - width;

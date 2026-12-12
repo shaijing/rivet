@@ -1,5 +1,5 @@
 use crate::errors::{TextResult, invalid};
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 const COMMON_WORDS: &[&str] = &[
     "the", "a", "is", "it", "and", "to", "of", "in", "for", "with",
@@ -96,7 +96,7 @@ impl TextNoise {
             .1
     }
 
-    pub fn apply(self, text: &str, rng: &mut RandomStream) -> TextResult<String> {
+    pub fn apply(self, text: &str, rng: &mut Generator) -> TextResult<String> {
         use TextNoiseKind::*;
         match self.kind {
             Clean => Ok(text.to_owned()),
@@ -117,7 +117,7 @@ impl TextNoise {
         }
     }
 
-    fn apply_chars(self, text: &str, rng: &mut RandomStream) -> TextResult<String> {
+    fn apply_chars(self, text: &str, rng: &mut Generator) -> TextResult<String> {
         use TextNoiseKind::*;
         let mut chars: Vec<char> = text.chars().collect();
         let count = self.edit_count(chars.len());
@@ -153,7 +153,7 @@ impl TextNoise {
         Ok(chars.into_iter().collect())
     }
 
-    fn apply_words(self, text: &str, rng: &mut RandomStream) -> TextResult<String> {
+    fn apply_words(self, text: &str, rng: &mut Generator) -> TextResult<String> {
         use TextNoiseKind::*;
         // Python str.split() also treats the ASCII information separators as whitespace.
         let mut words: Vec<_> = text
@@ -201,7 +201,7 @@ impl TextNoise {
 }
 
 // Partial Fisher–Yates samples uniformly without replacement.
-fn sample_prefix<T>(values: &mut [T], count: usize, rng: &mut RandomStream) -> TextResult<()> {
+fn sample_prefix<T>(values: &mut [T], count: usize, rng: &mut Generator) -> TextResult<()> {
     for index in 0..count.min(values.len()) {
         let selected = rng.gen_range_usize(index..values.len())?;
         values.swap(index, selected);
@@ -209,7 +209,7 @@ fn sample_prefix<T>(values: &mut [T], count: usize, rng: &mut RandomStream) -> T
     Ok(())
 }
 
-fn delete<T>(values: &mut Vec<T>, count: usize, rng: &mut RandomStream) -> TextResult<()> {
+fn delete<T>(values: &mut Vec<T>, count: usize, rng: &mut Generator) -> TextResult<()> {
     let count = count.min(values.len());
     let mut indices: Vec<_> = (0..values.len()).collect();
     sample_prefix(&mut indices, count, rng)?;
@@ -226,7 +226,7 @@ fn delete<T>(values: &mut Vec<T>, count: usize, rng: &mut RandomStream) -> TextR
     Ok(())
 }
 
-fn swap_adjacent<T>(values: &mut [T], count: usize, rng: &mut RandomStream) -> TextResult<()> {
+fn swap_adjacent<T>(values: &mut [T], count: usize, rng: &mut Generator) -> TextResult<()> {
     if values.len() >= 2 {
         for _ in 0..count {
             let index = rng.gen_range_usize(0..values.len() - 1)?;

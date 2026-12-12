@@ -10,6 +10,7 @@ description = "Dataset abstractions, storage backends, sampling, caching, and ru
 lance = ["dep:lance"]
 
 [dependencies]
+rivet-core.workspace = true
 anyhow.workspace = true
 arrow-array.workspace = true
 arrow-buffer.workspace = true

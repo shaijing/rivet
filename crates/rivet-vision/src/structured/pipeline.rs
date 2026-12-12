@@ -14,7 +14,7 @@ use crate::pipeline::{
     op::{ImageOp, SampleContext},
 };
 use rivet_core::Tensor;
-use rivet_data::random::{OpKey, RandomContext, SampleKey};
+use rivet_data::random::{OpKey, RandomContext};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -181,14 +181,10 @@ impl StructuredPipeline {
         }
         let mut indices: Vec<_> = (0..self.samples.len()).collect();
         if self.shuffle {
-            let mut rng = RandomContext::new(self.seed).with_epoch(self.epoch).stream(
-                SampleKey::from_index(0),
-                OpKey::from_parts("StructuredShuffle", 0),
-            );
-            for i in (1..indices.len()).rev() {
-                let j = rng.gen_range_usize(0..i + 1)?;
-                indices.swap(i, j);
-            }
+            RandomContext::new(self.seed)
+                .with_epoch(self.epoch)
+                .sampler_stream()
+                .shuffle(&mut indices);
         }
         Ok(StructuredLoader {
             pipeline: self,

@@ -1,6 +1,7 @@
 use crate::errors::RivetResult;
 use crate::sampler::{SamplerPlan, permute};
-use rivet_data::random::{RandomContext, combine};
+use rivet_core::random::combine;
+use rivet_data::random::RandomContext;
 
 #[derive(Clone)]
 pub enum IndexOp {

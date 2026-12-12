@@ -2,8 +2,7 @@ use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::{from_rgb_image, into_rgb_image, with_rgb_pixels};
 use image::imageops::{flip_horizontal, flip_vertical};
-use rivet_core::{CpuStorageRef, DType, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlipDirection {
@@ -62,14 +61,14 @@ impl RandomHorizontalFlipConfig {
     }
 
     /// Apply to the historical HWC representation.
-    pub fn apply(&self, sample: ImageSample, rng: &mut RandomStream) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
         self.apply_with_axis_order(sample, rng, ImageAxisOrder::Hwc)
     }
 
     pub fn apply_with_axis_order(
         &self,
         sample: ImageSample,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         axis_order: ImageAxisOrder,
     ) -> RivetResult<ImageSample> {
         let sample = sample.into_decoded()?;

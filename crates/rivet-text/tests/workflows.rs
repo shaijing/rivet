@@ -366,6 +366,12 @@ fn seeded_shuffle_is_reproducible_and_epoch_changes_the_order() {
             .flat_map(|b| b.unwrap().source_indices)
             .collect()
     }
+    let mut expected: Vec<_> = (0..20).collect();
+    rivet_data::RandomContext::new(17)
+        .with_epoch(1)
+        .sampler_stream()
+        .shuffle(&mut expected);
+    assert_eq!(order(1), expected);
     assert_eq!(order(0), order(0));
     assert_ne!(order(0), order(1));
     let mut sorted = order(1);
@@ -814,12 +820,12 @@ fn packed_blocks_collate_into_continuous_causal_targets() {
 
 #[test]
 fn text_noise_covers_robustness_modes_and_edge_cases() {
-    use rivet_data::random::RandomStream;
+    use rivet_core::Generator;
 
     let apply = |name: &str, ratio, input: &str| {
         TextNoise::new(name.parse().unwrap(), ratio)
             .unwrap()
-            .apply(input, &mut RandomStream::from_seed(42))
+            .apply(input, &mut Generator::new(42))
             .unwrap()
     };
     assert_eq!(apply("clean", 0.0, " A\tB "), " A\tB ");

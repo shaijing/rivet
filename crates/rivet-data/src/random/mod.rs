@@ -1,15 +1,11 @@
-//! Deterministic semantic random namespaces for data pipelines.
-//!
-//! Random values are derived from semantic identities rather than execution
-//! order. The algorithm and constants in this module are part of the V1
-//! reproducibility contract.
+//! Dataset, sample and operator identities for deterministic pipeline draws.
+//! The underlying generator and seed mixing live in rivet-core.
 
 mod context;
 mod key;
-mod mix;
-mod stream;
+
+/// Version of the semantic seed derivation used by Rivet pipelines.
+pub const RNG_ALGORITHM_VERSION: u32 = 1;
 
 pub use context::{DOMAIN_SAMPLER, DOMAIN_TENSOR, DOMAIN_TRANSFORM, RandomContext, RandomDomain};
 pub use key::{OpKey, SampleKey};
-pub use mix::{RNG_ALGORITHM_VERSION, combine, mix_u64};
-pub use stream::RandomStream;

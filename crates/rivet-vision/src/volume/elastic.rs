@@ -1,6 +1,6 @@
 use super::{VolumeBorder, VolumeInterpolation, VolumeSample, warp};
 use crate::{
-    RandomStream,
+    Generator,
     errors::{RivetResult, invalid_argument},
 };
 use rivet_core::Tensor;
@@ -68,7 +68,7 @@ impl VolumeSample {
     pub fn elastic_transform(
         mut self,
         config: &ElasticTransform3DConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         warp::validate_fill(&self, &config.fill, config.fill_mask, config.border)?;

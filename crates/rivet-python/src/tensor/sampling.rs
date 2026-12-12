@@ -1,51 +1,6 @@
 use super::*;
+use crate::random::PyGenerator;
 use rivet_core::Generator;
-use std::sync::Mutex;
-
-#[pyclass(name = "Generator", module = "rivet", frozen)]
-pub(crate) struct PyGenerator(Mutex<Generator>);
-
-impl PyGenerator {
-    fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, Generator>> {
-        self.0
-            .lock()
-            .map_err(|_| pyo3::exceptions::PyRuntimeError::new_err("generator lock poisoned"))
-    }
-}
-
-#[pymethods]
-impl PyGenerator {
-    #[new]
-    fn new(seed: u64) -> Self {
-        Self(Mutex::new(Generator::new(seed)))
-    }
-
-    #[staticmethod]
-    fn for_epoch(seed: u64, epoch: u64) -> Self {
-        Self(Mutex::new(Generator::for_epoch(seed, epoch)))
-    }
-
-    #[staticmethod]
-    fn from_entropy() -> PyResult<Self> {
-        Generator::from_entropy()
-            .map(|g| Self(Mutex::new(g)))
-            .map_err(to_py_err)
-    }
-
-    #[getter]
-    fn state(&self) -> PyResult<u64> {
-        Ok(self.lock()?.state())
-    }
-
-    fn set_state(&self, state: u64) -> PyResult<()> {
-        self.lock()?.set_state(state);
-        Ok(())
-    }
-
-    fn fork(&self, stream: u64) -> PyResult<Self> {
-        Ok(Self(Mutex::new(self.lock()?.fork(stream))))
-    }
-}
 
 fn draw(
     py: Python<'_>,

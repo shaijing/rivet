@@ -1,6 +1,6 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConstrainedCoarseDropoutConfig {
@@ -35,7 +35,7 @@ impl StructuredSample {
     pub fn constrained_coarse_dropout(
         mut self,
         config: &ConstrainedCoarseDropoutConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         config.validate()?;
         let (height, width) = self.size()?;
@@ -50,7 +50,7 @@ impl StructuredSample {
                 region[row * width + x..row * width + (x + w).min(width)].fill(true);
             }
         };
-        let extent = |(lo, hi): (f64, f64), len: f64, rng: &mut RandomStream| {
+        let extent = |(lo, hi): (f64, f64), len: f64, rng: &mut Generator| {
             ((lo + rng.next_f64() * (hi - lo)) * len).round().max(1.0) as usize
         };
         if let (Some(ids), Some(mask)) = (&config.mask_indices, &self.masks) {

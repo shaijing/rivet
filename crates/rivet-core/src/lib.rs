@@ -10,6 +10,7 @@ pub mod dtype;
 pub mod error;
 pub mod layout;
 pub mod ops;
+pub mod random;
 pub mod shape;
 pub mod storage;
 pub mod strided_index;
@@ -24,11 +25,12 @@ pub use dtype::{DType, ExactOutput, WithDType};
 pub use error::{Error, Result};
 pub use layout::Layout;
 pub use ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
+pub use random::Generator;
 pub use shape::Shape;
 pub use storage::Storage;
 pub use strided_index::StridedIndex;
 pub use tensor::{
-    AdvancedIndex, CpuTensorView, ExclusiveTensor, Generator, GridIndexing, LinspaceElement,
-    MatrixSide, PadMode, PaddingSide, RangeElement, Tensor, TensorDimIter, TensorId, TensorIndex,
+    AdvancedIndex, CpuTensorView, ExclusiveTensor, GridIndexing, LinspaceElement, MatrixSide,
+    PadMode, PaddingSide, RangeElement, Tensor, TensorDimIter, TensorId, TensorIndex,
     TriangularOptions, givens_rotation,
 };

@@ -2,13 +2,12 @@ use super::V2Config;
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::representation::channels::permute;
 use crate::transforms::*;
-use rivet_core::{DType, Device, Tensor};
-use rivet_data::random::RandomStream;
+use rivet_core::{DType, Device, Generator, Tensor};
 
 mod v2_tests {
     use super::*;
     fn run(config: V2Config, image: Tensor, axis: ImageAxisOrder, seed: u64) -> Tensor {
-        let mut rng = RandomStream::from_seed(seed);
+        let mut rng = Generator::new(seed);
         config
             .apply(
                 ImageSample::Decoded(DecodedSample { image, label: 17 }),
@@ -76,7 +75,7 @@ mod v2_tests {
         };
         let seed = 8;
         let actual = run(config.clone(), image.clone(), ImageAxisOrder::Hwc, seed);
-        let mut rng = RandomStream::from_seed(seed);
+        let mut rng = Generator::new(seed);
         for _ in 0..4 {
             assert!(rng.gen_bool(1.0).unwrap());
             rng.next_f64();
@@ -109,7 +108,7 @@ mod v2_tests {
     fn zoom_out_uses_floor_offset_and_per_channel_fill() {
         let image = Tensor::from_vec(vec![5u8, 6, 7, 8, 9, 10], [1, 2, 3], &Device::Cpu).unwrap();
         let seed = 7;
-        let mut rng = RandomStream::from_seed(seed);
+        let mut rng = Generator::new(seed);
         assert!(rng.gen_bool(1.0).unwrap());
         rng.next_f64();
         let left = (2.0 * rng.next_f64()).floor() as u32;

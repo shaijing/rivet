@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SuperpixelsConfig {
@@ -26,7 +25,7 @@ impl SuperpixelsConfig {
     pub(in crate::transforms) fn apply(
         &self,
         input: &Tensor,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         if !matches!(input.dims(), [h,w,c] if *h>0 && *w>0 && matches!(c,1|3))
             || !matches!(input.dtype(), DType::U8 | DType::F32)
@@ -189,7 +188,7 @@ fn write<T: WithDType + Into<f64>>(
     segments: usize,
     max_size: Option<u32>,
     probability: f64,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
     cast: impl Fn(f64) -> T,
 ) -> rivet_core::Result<Tensor> {
     let [h, w, c] = *input.dims() else {

@@ -3,7 +3,7 @@ use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{
     V2Config, replace_spatial_pixels, sample_coarse_dropout, sample_grid_dropout,
 };
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SpatialDropout {
@@ -62,7 +62,7 @@ impl StructuredSample {
     pub fn spatial_dropout(
         self,
         config: &StructuredDropoutConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         config.validate()?;
         let (h, w) = self.size()?;

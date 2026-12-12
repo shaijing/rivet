@@ -104,7 +104,7 @@ impl VolumeSample {
     pub fn grid_shuffle(
         mut self,
         grid: [usize; 3],
-        rng: &mut rivet_data::random::RandomStream,
+        rng: &mut rivet_core::Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         let shape = self.spatial_shape()?;

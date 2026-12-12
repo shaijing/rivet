@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, Generator, Tensor, WithDType};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -84,7 +83,7 @@ impl HistogramMatchingConfig {
     pub(in crate::transforms) fn apply(
         &self,
         input: &Tensor,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         let &[h, w, channels] = input.dims() else {
             return Err(invalid_argument("HistogramMatching expects HWC input"));

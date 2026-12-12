@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::InterpolationMode;
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LongestSizeLimit {
@@ -75,7 +75,7 @@ impl LongestMaxSizeConfig {
         &self,
         w: usize,
         h: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<(u32, u32)> {
         let choice = if let LongestSizeLimit::Longest(sizes) = &self.limit
             && sizes.len() > 1
@@ -93,7 +93,7 @@ pub(crate) fn sample_scale(
     h: usize,
     x: (f64, f64),
     y: Option<(f64, f64)>,
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<(u32, u32)> {
     let mut sample = |(lo, hi)| (1.0 + lo) + rng.next_f64() * (hi - lo);
     let sx = sample(x);

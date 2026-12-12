@@ -1,6 +1,6 @@
 use super::{BBoxSafeRandomCropConfig, StructuredSample};
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_data::random::RandomStream;
+use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BBoxSubsetSafeRandomCropConfig {
@@ -33,7 +33,7 @@ impl StructuredSample {
     pub fn bbox_subset_safe_random_crop(
         self,
         config: &BBoxSubsetSafeRandomCropConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         config.validate()?;
         self.safe_crop(
@@ -52,7 +52,7 @@ pub(super) fn sample_aspect_crop(
     width: usize,
     height: usize,
     (min_ratio, max_ratio): (f64, f64),
-    rng: &mut RandomStream,
+    rng: &mut Generator,
 ) -> RivetResult<[usize; 4]> {
     let left = (x0.floor() as usize).min(width - 1);
     let right = (x1.ceil() as usize).max(left + 1).min(width);

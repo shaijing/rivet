@@ -3,7 +3,7 @@ use super::{
     resample::{AxisSample, axis_samples},
 };
 use crate::errors::{RivetResult, invalid_argument};
-use crate::{RandomStream, transforms::degradation::noise::normal_pair};
+use crate::{Generator, transforms::degradation::noise::normal_pair};
 use rivet_core::{CpuStorageRef, DType, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,7 +35,7 @@ impl BiasFieldConfig {
         input: &Tensor,
         shape: [usize; 3],
         channels: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         self.validate()?;
         if !matches!(input.dtype(), DType::U8 | DType::F32) || channels == 0 || shape.contains(&0) {
@@ -113,11 +113,7 @@ impl BiasFieldConfig {
 }
 
 impl VolumeSample {
-    pub fn bias_field(
-        mut self,
-        config: BiasFieldConfig,
-        rng: &mut RandomStream,
-    ) -> RivetResult<Self> {
+    pub fn bias_field(mut self, config: BiasFieldConfig, rng: &mut Generator) -> RivetResult<Self> {
         self.validate()?;
         let channels = self.volume.dims().get(3).copied().unwrap_or(1);
         self.volume = config.apply(&self.volume, self.spatial_shape()?, channels, rng)?;

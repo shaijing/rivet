@@ -53,7 +53,6 @@ pub use construction::RangeElement;
 pub use factories::{GridIndexing, LinspaceElement};
 pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
 pub use padding::PadMode;
-pub use sampling::Generator;
 pub use sequence::PaddingSide;
 pub use slice::TensorIndex;
 

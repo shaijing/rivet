@@ -1,6 +1,6 @@
 use super::{VolumeSample, resample::IntoVolumeFloat};
 use crate::errors::{RivetResult, invalid_argument};
-use crate::{RandomStream, transforms::degradation::frequency::Fft3};
+use crate::{Generator, transforms::degradation::frequency::Fft3};
 use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
 use rustfft::num_complex::Complex64;
 
@@ -25,7 +25,7 @@ impl GibbsRingingConfig {
         input: &Tensor,
         shape: [usize; 3],
         channels: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         self.validate()?;
         if !matches!(input.dtype(), DType::U8 | DType::F32) || shape.contains(&0) || channels == 0 {
@@ -61,7 +61,7 @@ impl VolumeSample {
     pub fn gibbs_ringing(
         mut self,
         config: GibbsRingingConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         let c = self.volume.dims().get(3).copied().unwrap_or(1);
@@ -144,7 +144,7 @@ impl VolumeSample {
     pub fn ghosting_artifact(
         mut self,
         config: GhostingArtifactConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         let [min, max] = config.num_ghosts_range;
@@ -285,7 +285,7 @@ impl KSpaceSpikeNoiseConfig {
         input: &Tensor,
         [d, h, w]: [usize; 3],
         channels: usize,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         self.validate()?;
         if !matches!(input.dtype(), DType::U8 | DType::F32)
@@ -350,7 +350,7 @@ impl VolumeSample {
     pub fn k_space_spike_noise(
         mut self,
         config: KSpaceSpikeNoiseConfig,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         let c = self.volume.dims().get(3).copied().unwrap_or(1);

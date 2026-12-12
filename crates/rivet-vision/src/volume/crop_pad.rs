@@ -23,7 +23,7 @@ impl VolumeSample {
     pub fn pad_if_needed(
         self,
         config: &PadIfNeeded3DConfig,
-        rng: &mut rivet_data::random::RandomStream,
+        rng: &mut rivet_core::Generator,
     ) -> RivetResult<Self> {
         let shape = self.spatial_shape()?;
         if config.min_zyx.is_none() && config.pad_divisor_zyx.is_none()
@@ -207,7 +207,7 @@ impl VolumeSample {
     pub fn crop(
         mut self,
         config: &Crop3DConfig,
-        mut rng: Option<&mut rivet_data::random::RandomStream>,
+        mut rng: Option<&mut rivet_core::Generator>,
     ) -> RivetResult<Self> {
         self.validate()?;
         if config.size.contains(&0) {
@@ -271,7 +271,7 @@ impl VolumeSample {
 
 pub(super) fn crop_offset(
     extra: usize,
-    rng: Option<&mut rivet_data::random::RandomStream>,
+    rng: Option<&mut rivet_core::Generator>,
 ) -> RivetResult<usize> {
     match rng {
         Some(rng) if extra > 0 => Ok(rng.gen_range_usize(0..extra + 1)?),
@@ -291,7 +291,7 @@ impl VolumeSample {
     pub fn random_resized_crop(
         self,
         config: RandomResizedCrop3DConfig,
-        rng: &mut rivet_data::random::RandomStream,
+        rng: &mut rivet_core::Generator,
     ) -> RivetResult<Self> {
         self.validate()?;
         let source = self.spatial_shape()?;
@@ -317,7 +317,7 @@ impl VolumeSample {
 fn resized_crop_shape(
     source: [usize; 3],
     config: RandomResizedCrop3DConfig,
-    rng: &mut rivet_data::random::RandomStream,
+    rng: &mut rivet_core::Generator,
 ) -> ([usize; 3], bool) {
     let bounds = source.map(|v| v as f64);
     let source_volume = bounds.iter().product::<f64>();

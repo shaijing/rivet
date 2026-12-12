@@ -1,8 +1,7 @@
 //! Terminal batch augmentation. Randomness is keyed by output batch ordinal.
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageBatch};
-use rivet_core::{CpuStorageRef, DType, Device, Layout, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Device, Generator, Layout, Tensor, WithDType};
 
 #[derive(Clone, Debug)]
 pub struct BatchMixConfig {
@@ -22,7 +21,7 @@ impl BatchMixConfig {
         }
         Ok(())
     }
-    pub fn apply(&self, batch: ImageBatch, rng: &mut RandomStream) -> RivetResult<ImageBatch> {
+    pub fn apply(&self, batch: ImageBatch, rng: &mut Generator) -> RivetResult<ImageBatch> {
         self.validate()?;
         let a = log_gamma(self.alpha, rng);
         let b = log_gamma(self.alpha, rng);
@@ -319,7 +318,7 @@ fn mix_labels(
         )),
     }
 }
-fn log_gamma(alpha: f64, rng: &mut RandomStream) -> f64 {
+fn log_gamma(alpha: f64, rng: &mut Generator) -> f64 {
     if alpha < 1.0 {
         return log_gamma(alpha + 1.0, rng) + rng.next_f64().max(f64::MIN_POSITIVE).ln() / alpha;
     }
@@ -465,7 +464,7 @@ mod tests {
 
     #[test]
     fn beta_distribution_moments_and_extreme_shapes() {
-        let mut rng = RandomStream::from_seed(7);
+        let mut rng = Generator::new(7);
         let mut values = Vec::new();
         for _ in 0..10000 {
             let a = log_gamma(0.7, &mut rng);

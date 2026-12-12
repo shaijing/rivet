@@ -6726,6 +6726,7 @@ dependencies = [
  "parquet",
  "percent-encoding",
  "reqwest 0.13.5",
+ "rivet-core",
  "rustix",
  "serde",
  "serde_json",

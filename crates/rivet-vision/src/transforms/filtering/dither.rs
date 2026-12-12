@@ -1,7 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
-use rivet_data::random::RandomStream;
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffusionAlgorithm {
@@ -144,7 +143,7 @@ impl DitheringConfig {
     pub(in crate::transforms) fn apply(
         &self,
         input: &Tensor,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
     ) -> RivetResult<Tensor> {
         if !matches!(input.dims(), [h,w,c] if *h > 0 && *w > 0 && *c > 0)
             || !matches!(input.dtype(), DType::U8 | DType::F32)
@@ -176,7 +175,7 @@ impl DitheringConfig {
         input: &Tensor,
         pixels: &[T],
         scale: f64,
-        rng: &mut RandomStream,
+        rng: &mut Generator,
         finish: impl Fn(f64) -> T,
     ) -> rivet_core::Result<Tensor> {
         let [height, width, channels] = *input.dims() else {

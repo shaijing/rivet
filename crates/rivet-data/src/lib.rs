@@ -10,5 +10,5 @@ pub use dataset::{
     Source, SplitManifest,
 };
 pub use errors::{DataError, DataResult};
-pub use random::{OpKey, RandomContext, RandomDomain, RandomStream, SampleKey};
+pub use random::{OpKey, RandomContext, RandomDomain, SampleKey};
 pub use sampler::{IndexSampler, SamplerPlan};

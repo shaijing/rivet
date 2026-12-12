@@ -1,6 +1,5 @@
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::Tensor;
-use rivet_data::random::RandomStream;
+use rivet_core::{Generator, Tensor};
 use std::sync::Arc;
 
 pub type TargetCallback = dyn Fn(&str, &Tensor, u64) -> RivetResult<Tensor> + Send + Sync;
@@ -19,7 +18,7 @@ impl CallbackConfig {
         Ok(())
     }
 
-    pub(crate) fn sample(&self, rng: &mut RandomStream) -> RivetResult<Option<u64>> {
+    pub(crate) fn sample(&self, rng: &mut Generator) -> RivetResult<Option<u64>> {
         Ok(rng.gen_bool(self.probability)?.then(|| rng.next_u64()))
     }
 
