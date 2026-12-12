@@ -30,16 +30,22 @@ Rust 的 Program::compile_cuda 返回 CudaProgram，run 接受 CudaTensor 切片
 - Python 可将一个输入叶包装为 CudaDonationBuffer 再调 run_donated。Rust 使用 run_donated(inputs, donor)。返回结果及实际复用标记。仅独占存储、单输出单步逐元素程序、同一流、同一规格、无活动微分时允许复用。驱动事件使覆盖写排在先前异步读取之后。若同一存储仍由别名或残差持有，正常分配。有效移交请求一经消费不能再次使用。
 - CudaMesh 按给定设备流的顺序建立一维网格。shard 要求轴长可整除，gather 拼回根设备，replicate 复制到各流。sum 在根设备归约。all_reduce_sum、all_gather、reduce_scatter_sum 按 rank 返回列表，可通过显式传输和算术的转置规则微分。compile 为各流编译一次局部 Program，Python 执行时传入每个 rank 的位置参数元组，Rust 的 CudaMeshProgram::run 接受逐 rank 的输入向量。采用根设备归约和转发，未使用 NCCL。单卡多流验证不能替代物理多卡验证。
 
+replicate 遵循调用时的梯度记录状态。源所在的 rank 可以共享存储。在 no_grad 作用域内，所有副本都脱离原记录，原张量的梯度历史保持不变。退出作用域后把这些副本相加也不会恢复原依赖。
+
+跨流拷贝在提交前申请完成事件，提交后由源流等待目标流的读取结束。正常路径无需主机同步。如果事件记录或等待失败，运行时会先同步目标流并返回错误。如果同步也失败，运行时保留源分配直到进程结束，避免后续操作复用可能仍被读取的地址。
+
 ## 复现
 
 ```bash
-cargo test -j 8 -p rivet-core --features autograd,cuda --test autograd_cuda --test cuda_runtime -- --test-threads=1
+cargo test -j 8 -p rivet-core --features autograd,cuda --lib --test autograd_cuda --test cuda_runtime -- --test-threads=1
 maturin develop --release -j 12
 .venv/bin/python -m pytest -q tests/test_cuda_program.py tests/test_cuda_runtime.py tests/test_cuda_mesh.py
 .venv/bin/python bench/check_cuda_ad.py
 ```
 
 ## 多卡验收
+
+[Rust](../../crates/rivet-core/tests/autograd_cuda.rs) 将分片计算的损失、输入梯度和共享权重梯度与完整的单设备 CUDA 程序对照。[Python](../../tests/test_cuda_mesh.py) 还从非根 rank 上传 F32 和 F64 输入，沿末轴分片，对照单设备主值、JVP 和同一反向映射在两个不同种子上的 VJP。两端都检查在各 rank 上禁用梯度记录时的复制行为。
 
 常规 mesh 测试在可见卡数不足时使用同卡双流。正式验证跨卡通信时，用下面的开关要求至少两张可见的 CUDA 卡。Rust 和 Python 都会核对两个 rank 的设备序号。单卡环境已验证两端均会在此模式下报错。
 

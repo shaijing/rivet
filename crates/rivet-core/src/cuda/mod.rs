@@ -420,15 +420,37 @@ impl CudaTensor {
         }
         Ok(t)
     }
+    fn finish_copy(&self, d: &CudaDevice, done: &cudarc::driver::CudaEvent) -> Result<()> {
+        // The source stream must not free or donate the buffer while the
+        // destination is reading. A failed fence needs a synchronous drain.
+        if let Err(err) = done
+            .record(d.stream())
+            .and_then(|()| self.device.stream.wait(done))
+        {
+            if let Err(sync) = d.synchronize() {
+                // Neither ordering mechanism succeeded. Pin just the allocation
+                // rather than risk reusing it during a pending device read.
+                std::mem::forget(self.allocation.clone());
+                return Err(Error::Cuda(format!(
+                    "copy fence failed: {err:?}, drain failed: {sync}"
+                )));
+            }
+            return Err(cuda_error(err));
+        }
+        Ok(())
+    }
     pub fn copy_to(&self, d: &CudaDevice) -> Result<Self> {
+        // Reserve the completion event before submitting any peer reads.
+        let done = (!Arc::ptr_eq(&d.stream, &self.device.stream))
+            .then(|| d.context().new_event(None))
+            .transpose()
+            .map_err(cuda_error)?;
         let buffer = match self.buffer() {
             Buffer::F32(x) => Buffer::F32(d.stream.clone_dtod(x).map_err(cuda_error)?),
             Buffer::F64(x) => Buffer::F64(d.stream.clone_dtod(x).map_err(cuda_error)?),
         };
-        // Protect the source even for peer or simultaneous copies. The
-        // producer stream may queue its free as soon as the last alias drops.
-        if !Arc::ptr_eq(&d.stream, &self.device.stream) {
-            self.device.wait(&d.record_event()?)?;
+        if let Some(done) = done {
+            self.finish_copy(d, &done)?;
         }
         d.counters.copy_bytes.fetch_add(buffer.bytes(), Relaxed);
         let result = d.wrap(self.shape.clone(), buffer)?;
@@ -789,5 +811,32 @@ impl CudaTensor {
     /// Callers must arrange ordered access on the allocation's own stream.
     pub(crate) fn exclusive_buffer(&mut self) -> Option<&mut Buffer> {
         Arc::get_mut(&mut self.allocation).map(|a| &mut a.data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cudarc::driver::{result::DriverError, sys::cudaError_enum};
+
+    #[test]
+    fn failed_copy_fence_drains_destination_before_returning() -> Result<()> {
+        let src = CudaDevice::new(0)?;
+        let dst = src.fork()?;
+        let x = src.zeros(256, DType::F32)?;
+        let done = dst.context().new_event(None).map_err(cuda_error)?;
+        let Buffer::F32(data) = x.buffer() else {
+            unreachable!()
+        };
+        let _copy = dst.stream.clone_dtod(data).map_err(cuda_error)?;
+        let before = dst.stats().synchronizations;
+        dst.context()
+            .record_err::<()>(Err(DriverError(cudaError_enum::CUDA_ERROR_INVALID_VALUE)));
+        assert!(x.finish_copy(&dst, &done).is_err());
+        assert_eq!(dst.stats().synchronizations, before + 1);
+        assert_eq!(Arc::strong_count(&x.allocation), 1);
+        x.copy_to(&dst)?;
+        assert_eq!(dst.stats().synchronizations, before + 1);
+        Ok(())
     }
 }

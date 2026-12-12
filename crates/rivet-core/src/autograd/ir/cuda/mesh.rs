@@ -35,7 +35,12 @@ fn same(a: &CudaDevice, b: &CudaDevice) -> bool {
 }
 fn place(x: &CudaTensor, d: &CudaDevice) -> Result<CudaTensor> {
     if same(x.device(), d) {
-        Ok(x.clone())
+        // The zero-copy rank must respect the same recording scope as copy_to.
+        Ok(if crate::autograd::is_grad_enabled() {
+            x.clone()
+        } else {
+            x.detach()
+        })
     } else {
         x.copy_to(d)
     }

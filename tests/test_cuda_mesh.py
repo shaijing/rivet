@@ -6,14 +6,17 @@ import numpy as np
 import pytest
 
 from rivet import CudaDevice, Tensor
-from rivet.autograd import CudaMesh, TensorSpec, grad, make_ir, vjp
+from rivet.autograd import CudaMesh, TensorSpec, grad, jvp, make_ir, no_grad, vjp
 
 
 @pytest.fixture(scope="module")
 def mesh():
     root = CudaDevice()
     rank = CudaDevice(1) if CudaDevice.count() > 1 else root.fork()
-    if os.environ.get("RIVET_REQUIRE_MULTI_GPU") == "1" and root.ordinal == rank.ordinal:
+    if (
+        os.environ.get("RIVET_REQUIRE_MULTI_GPU") == "1"
+        and root.ordinal == rank.ordinal
+    ):
         pytest.fail("multi-GPU validation requires two visible CUDA devices")
     return CudaMesh([root, rank])
 
@@ -82,3 +85,61 @@ def test_empty_shards_invalid_ranks_and_shapes(mesh):
         mesh.sum([d.zeros((2,)), d.zeros((2,))])
     shards = mesh.shard(d.zeros((2, 0)), 1)
     assert mesh.gather(shards, 1).shape == (2, 0)
+
+
+@pytest.mark.parametrize("source_rank", [0, 1])
+def test_replicate_respects_recording_on_every_rank(mesh, source_rank):
+    source = mesh.devices[source_rank]
+
+    def loss(x, record):
+        original = source.upload(x)
+        if record:
+            copies = mesh.replicate(original)
+        else:
+            with no_grad():
+                copies = mesh.replicate(original)
+        assert original.requires_grad
+        assert [c.requires_grad for c in copies] == [record, record]
+        return (x + mesh.sum(copies).to_cpu()).sum()
+
+    x = Tensor([1.0, 2.0])
+    for record, expected in [(False, 1.0), (True, 3.0)]:
+        np.testing.assert_array_equal(
+            grad(lambda t, record=record: loss(t, record))(x).numpy(), expected
+        )
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_mesh_matches_single_device_with_nonuniform_seeds(mesh, dtype):
+    root, other = mesh.devices
+    x = Tensor.from_numpy(np.arange(1, 13, dtype=dtype).reshape(3, 4))
+    w = Tensor([[1.0], [-2.0], [0.5]], dtype=dtype)
+    seed = Tensor.from_numpy(np.arange(-5, 7, dtype=dtype).reshape(3, 4))
+
+    def model(t, weight):
+        return (t * weight).square()
+
+    full = make_ir(model, x, w).compile_cuda(root)
+    local = mesh.compile(make_ir(model, TensorSpec((3, 2), dtype=dtype), w))
+
+    def single(t, weight):
+        return full(root.upload(t), root.upload(weight)).to_cpu()
+
+    def mapped(t, weight):
+        # Start away from the root to exercise transfers in both directions.
+        parts = mesh.shard(other.upload(t), -1)
+        weights = mesh.replicate(other.upload(weight))
+        out = local(list(zip(parts, weights, strict=True)))
+        return mesh.gather(out, -1).to_cpu()
+
+    expected, reference = vjp(single, x, w)
+    actual, pull = vjp(mapped, x, w)
+    np.testing.assert_array_equal(actual.numpy(), expected.numpy())
+    for cotangent in (seed, x):
+        for got, ref in zip(pull(cotangent), reference(cotangent), strict=True):
+            np.testing.assert_array_equal(got.numpy(), ref.numpy())
+    tangent = (seed, -w)
+    np.testing.assert_array_equal(
+        jvp(mapped, (x, w), tangent)[1].numpy(),
+        jvp(single, (x, w), tangent)[1].numpy(),
+    )

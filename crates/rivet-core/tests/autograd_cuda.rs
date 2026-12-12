@@ -178,6 +178,39 @@ fn shard_reassemble_and_reduce_gradients() -> Result<()> {
     let gradients = grad_wrt(loss, [0, 1])?(&xs)?;
     assert_eq!(gradients[0].to_vec::<f64>()?, [-3.; 4]);
     assert_eq!(gradients[1].to_scalar::<f64>()?, 10.);
+    let single = make_ir(
+        |v| Ok(vec![v[0].mul(&v[1])?.sum_all()?]),
+        &xs.each_ref().map(TensorSpec::of),
+    )?
+    .compile_cuda(&a)?;
+    let reference = |v: &[Tensor]| single.run(&[a.upload(&v[0])?, a.upload(&v[1])?])?[0].to_cpu();
+    assert_eq!(
+        loss(&xs)?.to_scalar::<f64>()?,
+        reference(&xs)?.to_scalar::<f64>()?
+    );
+    for (sharded, full) in gradients.iter().zip(grad_wrt(reference, [0, 1])?(&xs)?) {
+        assert_eq!(
+            sharded.flatten_all()?.to_vec::<f64>()?,
+            full.flatten_all()?.to_vec::<f64>()?
+        );
+    }
+    for device in mesh.devices() {
+        for record in [false, true] {
+            let f = |t: &Tensor| {
+                let source = device.upload(t)?;
+                let copies = if record {
+                    mesh.replicate(&source)?
+                } else {
+                    rivet_core::autograd::no_grad(|| mesh.replicate(&source))?
+                };
+                assert!(source.requires_grad());
+                assert!(copies.iter().all(|c| c.requires_grad() == record));
+                t.add(&mesh.sum(&copies)?.to_cpu()?)?.sum_all()
+            };
+            let expected = if record { 3. } else { 1. };
+            assert_eq!(grad(f)(&x)?.to_vec::<f64>()?, [expected; 4]);
+        }
+    }
     let pieces = mesh.shard(&a.upload(&x)?, -1)?;
     let reconstructed = mesh.all_gather(&pieces, -1)?;
     let result = mesh.reduce_scatter_sum(&reconstructed, -1)?;
