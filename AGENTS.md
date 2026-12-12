@@ -63,12 +63,12 @@ Build with `maturin develop --release -j 12` and run:
   --offline --batch 128 --workers 4 --epochs 3
 ```
 
-On 2026-12-07, five offline Release runs of the implementation committed as
-`4145456` with Rust `1.99.1` produced steady throughput of `1,238,853`,
-`1,254,074`, `1,248,034`, `1,247,516`, and `1,245,610` img/s. The
-arithmetic mean was **1,246,817 img/s**, the median was **1,247,516 img/s**,
-and the range was **1,238,853–1,254,074 img/s**. The historical mean was
-1,124,138 img/s at `b323e8f` on 2026-11-26.
+On 2026-12-12, five offline Release runs of `970fc81` with Rust `1.100.1`
+and mimalloc averaged **1,380,629 img/s**. The median was **1,377,959 img/s**
+and the range was **1,333,287–1,431,137 img/s**. TorchVision averaged
+50,493 img/s in the same runs. See the [individual measurements](bench/pipeline_baseline.md#decoded-cifar-10-worker-sweep).
+Historical means were 1,246,817 img/s at `4145456` on 2026-12-07
+and 1,124,138 img/s at `b323e8f` on 2026-11-26.
 
 The reference measures `Normalize().hwc_to_chw()`. Steady throughput uses
 epochs 2 and 3. Rerun several times on the same machine to establish a
@@ -85,16 +85,18 @@ For changes to worker scheduling, batching, or image conversion placement, run:
 
 The sweep reuses one decoded cache across 0, 1, 2, 4, 8, and 16 workers.
 It reports `Normalize().hwc_to_chw()` and `ToTensor().Normalize()`
-separately. Compare each pipeline with its own previous results. A single
-local Release sweep produced the following values as a reference for the
-scaling trend, using the same hot kernels as the five-run benchmark.
+separately. Compare each pipeline with its own previous results. The table shows the
+arithmetic mean of five full Release sweeps at `970fc81` on 2026-12-12.
+These runs are independent of the four-worker TorchVision comparison.
 
 | Workers | Normalize then CHW (img/s) | ToTensor then Normalize (img/s) |
 | ---: | ---: | ---: |
-| 4 | 1,264,793 | 947,080 |
-| 8 | 1,296,449 | 1,289,439 |
-| 16 | 1,245,695 | 1,235,336 |
-
+| 0 | 619,848 | 237,532 |
+| 1 | 663,365 | 267,729 |
+| 2 | 1,051,628 | 925,527 |
+| 4 | 1,395,249 | 1,397,323 |
+| 8 | 1,408,460 | 1,338,471 |
+| 16 | 1,394,342 | 1,409,205 |
 
 # References
 pytorch: /home/lingyu/ws/gitWS/pytorch
