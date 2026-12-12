@@ -69,6 +69,7 @@ pub(crate) struct Layer(Option<Arc<Frame>>);
 
 pub(crate) struct Frame {
     closed: AtomicBool,
+    opaque_use: AtomicBool,
     pub(crate) id: u64,
     pub(crate) parent: u64,
     pub(crate) outer: Layer,
@@ -82,6 +83,7 @@ impl std::ops::Deref for Layer {
     fn deref(&self) -> &Frame {
         static EAGER: Frame = Frame {
             closed: AtomicBool::new(false),
+            opaque_use: AtomicBool::new(false),
             id: 0,
             parent: 0,
             outer: Layer(None),
@@ -94,6 +96,17 @@ impl std::ops::Deref for Layer {
 }
 
 impl Layer {
+    // A detached operand or a value-dependent predicate cannot certify a
+    // function as linear, even if the surviving arithmetic looks linear.
+    pub(crate) fn mark_opaque(&self) {
+        if self.forward && !self.closed() {
+            self.opaque_use.store(true, Ordering::Release);
+        }
+    }
+    pub(super) fn has_opaque_use(&self) -> bool {
+        self.opaque_use.load(Ordering::Acquire)
+    }
+
     pub(super) fn forward(mut self) -> Self {
         let frame =
             Arc::get_mut(self.0.as_mut().expect("fresh transform")).expect("unshared frame");
@@ -149,6 +162,7 @@ pub(super) fn next(dtype: crate::DType) -> crate::Result<Layer> {
     let outer = active();
     Ok(Layer(Some(Arc::new(Frame {
         closed: AtomicBool::new(false),
+        opaque_use: AtomicBool::new(false),
         id: NEXT.fetch_add(1, Ordering::Relaxed),
         parent: outer.id,
         depth: outer.depth + 1,

@@ -306,3 +306,30 @@ fn _empty_value_and_grad(
         aux,
     ))
 }
+
+// Clone only the immutable execution handle. Never hold the mutex
+// while validating Python objects or invoking callbacks.
+struct Handle<T>(std::sync::Mutex<Option<std::sync::Arc<T>>>);
+impl<T> Handle<T> {
+    fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(Some(std::sync::Arc::new(value))))
+    }
+    fn snapshot(&self) -> Option<std::sync::Arc<T>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    fn get(&self, consume: bool) -> PyResult<std::sync::Arc<T>> {
+        let handle = if consume {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+        } else {
+            self.snapshot()
+        };
+        handle.ok_or_else(|| {
+            to_py_err(CoreAutogradError {
+                kind: rivet_core::autograd::AutogradErrorKind::Consumed,
+                op: "apply",
+                dtype: rivet_core::DType::F64,
+                reason: "derivative handle has already been consumed".into(),
+            })
+        })
+    }
+}

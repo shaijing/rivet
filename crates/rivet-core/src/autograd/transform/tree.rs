@@ -175,6 +175,9 @@ pub struct StructuredPullback<T: TensorTree> {
 }
 
 impl<T: TensorTree> StructuredPullback<T> {
+    pub fn apply_once(self, seeds: &T) -> Result<Vec<Tensor>> {
+        self.apply(seeds)
+    }
     /// Validate the container structure and apply all seeds together.
     pub fn apply(&self, seeds: &T) -> Result<Vec<Tensor>> {
         let mut flat = Vec::with_capacity(self.flat.outputs.len());

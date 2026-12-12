@@ -27,3 +27,7 @@ maturin develop -j 12
 ```
 
 限定 Rust 库与全部 autograd 集成目标共 384 项通过，编译失败测试 1 项通过，Python 自动微分 2348 项通过。Python 测试进程在 sys.path 末尾加上 /home/lingyu/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages，设置 JAX_PLATFORMS=cpu 运行，零跳过。
+
+### 1.3 · 即时记录和一般程序
+
+`986c5d9` 将 add、broadcast、mul、sum 接入直接线性片段。运行 1.1 命令，两端各 6 项通过。即时冻结和一般程序线性化都得到 broadcast、add、scale、scale、add、sum，一份 F64 [2,2] 残差 z 供位置 2 和 3 共同读取。另验证无活跃用途的中间值不会进入残差签名。相同命令运行 Rust 全部 autograd 与库用例以及 Release Python 自动微分集，分别通过 386 和 2351 项，另补测新增 Rust 失活分支用例。64×128 对照的中位耗时为 47.281、47.136、109.143、186.320、198.701 µs。

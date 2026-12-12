@@ -233,7 +233,7 @@ struct PyJvpStats {
 /// Reusable tangent map at fixed parameter values.
 #[pyclass(name = "Linearization", module = "rivet.autograd", frozen)]
 struct PyLinearization {
-    inner: Linearization,
+    inner: super::Handle<Linearization>,
     input: Tree,
     // A Hessian maps the parameter tree to itself. Reuse its existing
     // structure rather than retaining a duplicate of every static field.
@@ -252,8 +252,13 @@ impl PyLinearization {
 
 #[pymethods]
 impl PyLinearization {
+    fn _check_linear(&self) -> PyResult<()> {
+        self.inner.get(false)?.check_linear().map_err(core_error)
+    }
+
     fn verified(&self, py: Python<'_>) -> PyResult<super::ir::linear::PyLinearMap> {
-        let map = py.detach(|| self.inner.verified()).map_err(core_error)?;
+        let inner = self.inner.get(false)?;
+        let map = py.detach(|| inner.verified()).map_err(core_error)?;
         Ok(super::ir::linear::PyLinearMap::new(
             map,
             self.input.copy(py, false),
@@ -275,10 +280,11 @@ impl PyLinearization {
         py: Python<'_>,
         tangents: &Bound<'_, PyTuple>,
     ) -> PyResult<(Py<PyAny>, PyJvpStats)> {
+        let inner = self.inner.get(false)?;
         let mut vs = Vec::new();
         self.input.seeds(tangents.as_any(), &mut vs)?;
         let (result, stats) = py
-            .detach(|| self.inner.apply_with_stats(&vs))
+            .detach(|| inner.apply_with_stats(&vs))
             .map_err(core_error)?;
         Ok((
             self.output().derivatives(py, result)?,
@@ -292,19 +298,33 @@ impl PyLinearization {
 
     /// Apply the transpose to an output cotangent tree.
     fn transpose(&self, py: Python<'_>, cotangent: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let inner = self.inner.get(false)?;
         let mut seeds = Vec::new();
         self.output().seeds(cotangent, &mut seeds)?;
-        let result = py
-            .detach(|| self.inner.transpose(&seeds))
-            .map_err(core_error)?;
+        let result = py.detach(|| inner.transpose(&seeds)).map_err(core_error)?;
         self.input.derivatives(py, result)
     }
 
     #[pyo3(signature=(*tangents))]
-    fn __call__(&self, py: Python<'_>, tangents: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+    fn apply_once(&self, py: Python<'_>, tangents: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        let inner = self.inner.get(true)?;
         let mut vs = Vec::new();
         self.input.seeds(tangents.as_any(), &mut vs)?;
-        let result = py.detach(|| self.inner.apply(&vs)).map_err(core_error)?;
+        let result = py.detach(|| inner.apply(&vs)).map_err(core_error)?;
+        self.output().derivatives(py, result)
+    }
+
+    #[pyo3(signature=(*tangents))]
+    fn apply(&self, py: Python<'_>, tangents: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        self.__call__(py, tangents)
+    }
+
+    #[pyo3(signature=(*tangents))]
+    fn __call__(&self, py: Python<'_>, tangents: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        let inner = self.inner.get(false)?;
+        let mut vs = Vec::new();
+        self.input.seeds(tangents.as_any(), &mut vs)?;
+        let result = py.detach(|| inner.apply(&vs)).map_err(core_error)?;
         self.output().derivatives(py, result)
     }
 }
@@ -324,7 +344,7 @@ fn _linearize(
     Ok((
         output.rebuild(py, &mut ys.into_iter())?,
         PyLinearization {
-            inner,
+            inner: super::Handle::new(inner),
             input: f.input,
             output: Some(output),
         },
@@ -343,7 +363,7 @@ fn _jacobian_operator(
         .detach(|| try_jacobian_operator_many(|p| f.vector(p, &mut output), &xs))
         .map_err(error)?;
     Ok(PyLinearization {
-        inner,
+        inner: super::Handle::new(inner),
         input: f.input,
         output: Some(output.expect("successful callback")),
     })
@@ -360,7 +380,7 @@ fn _hessian_operator(
         .detach(|| try_hessian_operator_many(|p| f.scalar(p), &xs))
         .map_err(error)?;
     Ok(PyLinearization {
-        inner,
+        inner: super::Handle::new(inner),
         input: f.input,
         output: None,
     })

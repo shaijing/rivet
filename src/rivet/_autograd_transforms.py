@@ -368,4 +368,10 @@ def linear_transpose(f, *primals):
         if primals:
             raise TypeError("a verified map already has a bound environment")
         return f.transpose()
-    return linearize(f, *primals)[1].transpose
+    if not primals:
+        raise TypeError(
+            "expected a verified map or a linear callable with input examples"
+        )
+    _, linear = linearize(f, *primals)
+    linear._check_linear()
+    return linear.transpose

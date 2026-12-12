@@ -109,3 +109,36 @@ fn empty_broadcast_and_noncontiguous_direction() -> Result<()> {
     assert_eq!(values[1].to_vec::<f64>()?, [1., 3., 5., 2., 4., 6.]);
     Ok(())
 }
+
+#[test]
+fn reject_nonhomogeneous_functions_and_consume_handles() -> Result<()> {
+    use rivet_core::autograd::{linear_transpose, linearize, vjp};
+    for point in [0., 1., -2.] {
+        let x = scalar(point)?;
+        for f in [Tensor::square, Tensor::sin, |t: &Tensor| t.add_scalar(1f64)] {
+            assert!(
+                matches!(linear_transpose(f,&x),Err(Error::Autograd(e)) if e.kind==AutogradErrorKind::InvalidProgram)
+            );
+        }
+    }
+    let x = scalar(3.)?;
+    let (_, push) = linearize(Tensor::square, &x)?;
+    let transpose = push.transposed()?;
+    assert_eq!(
+        transpose.apply_once(&[scalar(2.)?])?[0].to_scalar::<f64>()?,
+        12.
+    );
+    assert_eq!(push.apply_once(&[scalar(3.)?])?[0].to_scalar::<f64>()?, 18.);
+    let (_, pull) = vjp(Tensor::square, &x)?;
+    assert_eq!(pull.apply(&scalar(2.)?)?.to_scalar::<f64>()?, 12.);
+    assert_eq!(pull.apply_once(&scalar(-1.)?)?.to_scalar::<f64>()?, -6.);
+    Ok(())
+}
+
+#[test]
+fn reject_direction_as_a_detached_coefficient() -> Result<()> {
+    use rivet_core::autograd::linear_transpose;
+    let err = linear_transpose(|v| v.mul(&v.detach()), &scalar(1.)?);
+    assert!(matches!(err,Err(Error::Autograd(e)) if e.kind==AutogradErrorKind::InvalidProgram));
+    Ok(())
+}

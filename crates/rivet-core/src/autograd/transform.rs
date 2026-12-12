@@ -59,6 +59,9 @@ impl Target {
 }
 
 impl Pullback {
+    pub fn apply_once(self, seed: &Tensor) -> Result<Tensor> {
+        self.apply(seed)
+    }
     fn once(self) -> Result<Tensor> {
         let mut table = self.output.reverse(None, Some(&[self.target.id]))?;
         self.target.gradient(table.remove(&self.target.id))
@@ -168,6 +171,9 @@ pub struct MultiPullback {
 }
 
 impl MultiPullback {
+    pub fn apply_once(self, seeds: &[Tensor]) -> Result<Vec<Tensor>> {
+        self.apply(seeds)
+    }
     /// Compute the sum of the output VJPs in one traversal.
     pub fn apply(&self, seeds: &[Tensor]) -> Result<Vec<Tensor>> {
         match seeds {

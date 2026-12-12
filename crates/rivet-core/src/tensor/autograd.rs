@@ -148,6 +148,9 @@ impl Tensor {
     /// Share the storage and layout with a new, history-free logical tensor.
     #[must_use]
     pub fn detach(&self) -> Self {
+        if let Some(node) = self.history() {
+            node.layer.mark_opaque();
+        }
         self.alias_with_history(None)
     }
 
@@ -260,6 +263,9 @@ impl Tensor {
         }
         crate::autograd::checkpoint::check_capture(inputs.clone().flatten())?;
         if !is_grad_enabled() {
+            for node in inputs.flatten().filter_map(|t| t.history()) {
+                node.layer.mark_opaque();
+            }
             return Ok(self);
         }
         let trace = if crate::autograd::debug::enabled() {

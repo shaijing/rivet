@@ -34,12 +34,12 @@ enum Inner {
 
 /// A reusable vector-Jacobian product with a fixed output structure.
 #[pyclass(name = "Pullback", module = "rivet.autograd", frozen)]
-struct PyPullback(Inner);
+struct PyPullback(super::Handle<Inner>);
 
 #[pymethods]
 impl PyPullback {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        if let Inner::Many { input, output, .. } = &self.0 {
+        if let Some(Inner::Many { input, output, .. }) = self.0.snapshot().as_deref() {
             input.traverse(&visit)?;
             output.traverse(&visit)?;
         }
@@ -48,25 +48,15 @@ impl PyPullback {
 
     /// Match each output tensor with a seed of the same shape, dtype and device.
     fn __call__(&self, py: Python<'_>, seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-        match &self.0 {
-            Inner::Single(pb) => {
-                let seed = seed.cast::<PyTensor>()?.get();
-                wrap(py, py.detach(|| pb.apply(&seed.inner)).map_err(core_error)?)
-            }
-            Inner::Many {
-                pullback,
-                input,
-                output,
-                count,
-            } => {
-                let mut seeds = Vec::with_capacity(*count);
-                output.seeds(seed, &mut seeds)?;
-                input.derivatives(
-                    py,
-                    py.detach(|| pullback.apply(&seeds)).map_err(core_error)?,
-                )
-            }
-        }
+        self.apply(py, seed)
+    }
+
+    fn apply(&self, py: Python<'_>, seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        self.0.get(false)?.evaluate(py, seed)
+    }
+
+    fn apply_once(&self, py: Python<'_>, seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        self.0.get(true)?.evaluate(py, seed)
     }
 
     /// Apply the pullback to a batch of seeds. Every seed tensor has a new
@@ -82,7 +72,7 @@ impl PyPullback {
             .ok()
             .filter(|n| *n > 0)
             .ok_or_else(|| PyValueError::new_err("chunk_size must be positive"))?;
-        match &self.0 {
+        match &*self.0.get(false)? {
             Inner::Single(pb) => {
                 let seeds = seeds.cast::<PyTensor>()?.get();
                 wrap(
@@ -110,7 +100,7 @@ impl PyPullback {
 
     /// Apply seed one to a single rank-zero Tensor output.
     fn apply_scalar(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        match &self.0 {
+        match &*self.0.get(false)? {
             Inner::Single(pb) => wrap(py, py.detach(|| pb.apply_scalar()).map_err(core_error)?),
             Inner::Many {
                 pullback,
@@ -203,5 +193,29 @@ fn vjp(
             count,
         }
     };
-    Ok((result, PyPullback(inner)))
+    Ok((result, PyPullback(super::Handle::new(inner))))
+}
+
+impl Inner {
+    fn evaluate(&self, py: Python<'_>, seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        match self {
+            Inner::Single(pb) => {
+                let seed = seed.cast::<PyTensor>()?.get();
+                wrap(py, py.detach(|| pb.apply(&seed.inner)).map_err(core_error)?)
+            }
+            Inner::Many {
+                pullback,
+                input,
+                output,
+                count,
+            } => {
+                let mut seeds = Vec::with_capacity(*count);
+                output.seeds(seed, &mut seeds)?;
+                input.derivatives(
+                    py,
+                    py.detach(|| pullback.apply(&seeds)).map_err(core_error)?,
+                )
+            }
+        }
+    }
 }

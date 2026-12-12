@@ -779,6 +779,12 @@ impl Tensor {
     }
 
     fn cmp_tensor(&self, rhs: &Self, op: CmpOp) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        for t in [self, rhs] {
+            if let Some(node) = t.history() {
+                node.layer.mark_opaque();
+            }
+        }
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -798,6 +804,10 @@ impl Tensor {
     }
 
     fn cmp_scalar_tensor<T: WithDType>(&self, scalar: T, op: CmpOp) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(node) = self.history() {
+            node.layer.mark_opaque();
+        }
         if self.dtype() != T::DTYPE {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),

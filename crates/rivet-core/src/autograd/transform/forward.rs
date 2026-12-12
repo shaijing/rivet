@@ -133,6 +133,7 @@ where
     F: FnOnce(&Tensor) -> Result<Tensor>,
 {
     let (_, linear) = linearize(f, x)?;
+    linear.check_linear()?;
     Ok(move |seed: &Tensor| linear.transpose_one(seed))
 }
 
@@ -146,10 +147,70 @@ where
     F: FnOnce(&[Tensor]) -> Result<Vec<Tensor>>,
 {
     let (_, linear) = linearize_many(f, xs)?;
+    linear.check_linear()?;
     Ok(move |seeds: &[Tensor]| linear.transpose(seeds))
 }
 
 impl Linearization {
+    /// Validate a callable supplied as a linear function. Constants are
+    /// allowed as factors, never as offsets or disconnected outputs.
+    pub fn check_linear(&self) -> Result<()> {
+        use autograd::{ArithmeticRule, TapeFragment};
+        let mut cursor = 0;
+        let reject = |op: &'static str, index: usize| {
+            let reason = format!(
+                "linear_transpose > {op} at instruction {index}: expected a homogeneous linear rule; use linearize at an explicit point for a nonlinear function"
+            );
+            Error::Autograd(autograd::AutogradError {
+                kind: autograd::AutogradErrorKind::InvalidProgram,
+                op,
+                dtype: self.diagnostic_dtype(),
+                reason: reason.into(),
+            })
+        };
+        for (index, step) in self.plan.steps.iter().enumerate() {
+            if step.node.layer.has_opaque_use() {
+                return Err(reject("opaque input use", index));
+            }
+            let NodeKind::Op { inputs, rule } = &step.node.kind else {
+                continue;
+            };
+            let edges = &self.plan.parents[cursor..cursor + inputs.len()];
+            cursor += inputs.len();
+            let live = edges.iter().filter(|&&p| p != SKIP).count();
+            let VjpRule::Linearized(trace) = rule else {
+                return Err(reject(step.node.op_name(), index));
+            };
+            let linear = match &trace.0 {
+                VjpRule::Direct(TapeFragment::Add) | VjpRule::Arithmetic(ArithmeticRule::Sub) => {
+                    live == 2
+                }
+                VjpRule::Direct(TapeFragment::Product { .. }) | VjpRule::Product { .. } => {
+                    live == 1
+                }
+                VjpRule::Direct(_) | VjpRule::Arithmetic(ArithmeticRule::Neg) => true,
+                VjpRule::Shape(_) => live == edges.len(),
+                _ => false,
+            };
+            if !linear {
+                return Err(reject(step.node.op_name(), index));
+            }
+        }
+        if self.plan.roots.contains(&SKIP) {
+            return Err(reject("return", self.plan.steps.len()));
+        }
+        Ok(())
+    }
+
+    /// Transpose the checked linear map at the original evaluation point.
+    pub fn transposed(&self) -> Result<autograd::LinearMap> {
+        self.verified()?.transpose()
+    }
+
+    pub fn apply_once(self, directions: &[Tensor]) -> Result<Vec<Tensor>> {
+        self.apply(directions)
+    }
+
     /// Freeze the live tape into a reusable, structurally verified linear map.
     pub fn verified(&self) -> Result<autograd::LinearMap> {
         if !mode::active().contains_id(self.parent) {

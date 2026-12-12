@@ -227,6 +227,9 @@ pub struct TreePullback {
     pull: MultiPullback,
 }
 impl TreePullback {
+    pub fn apply_once(self, seeds: &Tree) -> Result<Tree> {
+        self.apply(seeds)
+    }
     pub fn apply(&self, seeds: &Tree) -> Result<Tree> {
         self.input
             .derivatives(self.pull.apply(&self.output.directions(seeds)?)?)
@@ -250,10 +253,14 @@ pub fn linear_transpose_tree<F: FnOnce(&Tree) -> Result<Tree>>(
     tree: Tree,
 ) -> Result<impl Fn(&Tree) -> Result<Tree>> {
     let (_, linear) = linearize_tree(f, tree)?;
+    linear.linear.check_linear()?;
     Ok(move |seeds: &Tree| linear.transpose(seeds))
 }
 
 impl TreeLinearization {
+    pub fn apply_once(self, directions: &Tree) -> Result<Tree> {
+        self.apply(directions)
+    }
     /// Structured tangent sweep with dispatch diagnostics.
     pub fn apply_with_stats(&self, directions: &Tree) -> Result<(Tree, super::JvpStats)> {
         let (values, stats) = self

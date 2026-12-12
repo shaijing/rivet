@@ -65,3 +65,55 @@ def test_checked_map_signature_double_transpose_and_consumption():
         alias((Tensor(1.0), Tensor(2.0)))
     assert exc.value.kind == "Consumed"
     assert linear(*args)[0].item() == 8.0
+
+
+@pytest.mark.parametrize("f", [lambda t: t * t, lambda t: t + 1, lambda t: t.sin()])
+def test_callable_requires_homogeneous_inputs(f):
+    for point in [0.0, 1.0, -2.0]:
+        with pytest.raises(AutogradError) as e:
+            linear_transpose(f, Tensor(point))
+        assert e.value.kind == "InvalidProgram"
+
+
+@pytest.mark.parametrize("mode", ["pull", "push", "verified"])
+@pytest.mark.parametrize("fail", [True, False])
+def test_single_use_across_aliases(mode, fail):
+    from rivet.autograd import linearize, vjp
+
+    x = Tensor(3.0)
+    if mode == "pull":
+        _, h = vjp(Tensor.square, x)
+    else:
+        _, h = linearize(Tensor.square, x)
+        if mode == "verified":
+            h = h.verified()
+    alias = h
+    assert h.apply(Tensor(2.0)).item() == 12
+    if fail:
+        with pytest.raises(AutogradError) as e:
+            alias.apply_once(Tensor([2.0]))
+        assert e.value.kind == "SeedMismatch"
+    else:
+        assert alias.apply_once(Tensor(-1.0)).item() == -6
+    for fn in (h, h.apply, alias.apply_once):
+        with pytest.raises(AutogradError) as e:
+            fn(Tensor(1.0))
+        assert e.value.kind == "Consumed"
+
+
+def test_pullback_consumption_even_on_structure_mismatch():
+    from rivet.autograd import vjp
+
+    _, pull = vjp(lambda a, b: {"z": a * b}, Tensor(2.0), Tensor(3.0))
+    with pytest.raises(ValueError):
+        pull.apply_once({})
+    with pytest.raises(AutogradError) as e:
+        pull({"z": Tensor(1.0)})
+    assert e.value.kind == "Consumed"
+
+
+def test_direction_cannot_be_disguised_as_a_constant():
+    for fn in (lambda t: t * t.detach(), lambda t: t if t > 0 else -t):
+        with pytest.raises(AutogradError) as exc:
+            linear_transpose(fn, Tensor(1.0))
+        assert exc.value.kind == "InvalidProgram"
