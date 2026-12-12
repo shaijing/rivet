@@ -42,7 +42,7 @@ impl ArithmeticRule {
 }
 
 /// Undo a broadcast by reducing leading axes and expanded singleton axes.
-fn sum_to_shape(grad: &Tensor, shape: &Shape) -> Result<Tensor> {
+pub(crate) fn sum_to_shape(grad: &Tensor, shape: &Shape) -> Result<Tensor> {
     if grad.shape() == shape {
         return Ok(grad.clone());
     }

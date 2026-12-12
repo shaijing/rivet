@@ -8,7 +8,6 @@ impl Tensor {
     /// Keep all other axes in order and append a shared diagonal axis.
     /// Positive offsets advance on dim2. Negative offsets advance on dim1.
     pub fn diagonal(&self, offset: isize, dim1: usize, dim2: usize) -> Result<Self> {
-        check_untracked!("diagonal", self);
         let rows = self.dim(dim1)?;
         let cols = self.dim(dim2)?;
         if dim1 == dim2 {
@@ -20,27 +19,33 @@ impl Tensor {
             (0, offset as usize)
         };
         let width = rows.saturating_sub(row).min(cols.saturating_sub(col));
-        let mut dims = self.dims().to_vec();
-        let mut strides = self.stride().to_vec();
-        for axis in [dim1.max(dim2), dim1.min(dim2)] {
-            dims.remove(axis);
-            strides.remove(axis);
-        }
-        dims.push(width);
-        let mut start = self.layout().start_offset();
-        if width != 0 && self.elem_count() != 0 {
-            for (axis, shift) in [(dim1, row), (dim2, col)] {
-                start = shift
-                    .checked_mul(self.stride()[axis])
-                    .and_then(|delta| start.checked_add(delta))
-                    .ok_or(Error::StorageOutOfBounds)?;
+        let diagonal = |layout: &Layout| {
+            let mut dims = layout.dims().to_vec();
+            let mut strides = layout.stride().to_vec();
+            for axis in [dim1.max(dim2), dim1.min(dim2)] {
+                dims.remove(axis);
+                strides.remove(axis);
             }
-        }
-        let stride = self.stride()[dim1]
-            .checked_add(self.stride()[dim2])
-            .ok_or(Error::StorageOutOfBounds)?;
-        strides.push(stride);
-        self.with_shared_storage(Layout::new(dims.into(), strides, start)?)
+            dims.push(width);
+            let mut start = layout.start_offset();
+            if width != 0 && layout.elem_count() != 0 {
+                for (axis, shift) in [(dim1, row), (dim2, col)] {
+                    start = shift
+                        .checked_mul(layout.stride()[axis])
+                        .and_then(|delta| start.checked_add(delta))
+                        .ok_or(Error::StorageOutOfBounds)?;
+                }
+            }
+            let stride = layout.stride()[dim1]
+                .checked_add(layout.stride()[dim2])
+                .ok_or(Error::StorageOutOfBounds)?;
+            strides.push(stride);
+            Layout::new(dims.into(), strides, start)
+        };
+        let output = self.with_shared_storage(diagonal(self.layout())?)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_selection(self, |layout| Ok((diagonal(layout)?, Vec::new())))?;
+        Ok(output)
     }
 
     /// Extract a diagonal view of a matrix or place a vector into a fresh

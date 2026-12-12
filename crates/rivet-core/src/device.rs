@@ -65,7 +65,23 @@ impl Device {
                 matches!(dtype, DType::F32 | DType::F64)
                     && matches!(
                         op,
-                        Sub | Div
+                        Narrow
+                            | Get
+                            | GetOnDim
+                            | Slice
+                            | Unfold
+                            | Diagonal
+                            | Gather
+                            | IndexSelect
+                            | WhereCond
+                            | Exp
+                            | Log
+                            | Relu
+                            | Softmax
+                            | LayerNorm
+                            | RmsNorm
+                            | Sub
+                            | Div
                             | Neg
                             | AddScalar
                             | SubScalar

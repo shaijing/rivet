@@ -9,6 +9,12 @@ type _Index = SupportsIndex | slice | EllipsisType | None
 type _Shape = Sequence[int]
 type _Padding = Sequence[tuple[int, int]]
 type _BackendOp = Literal[
+    "narrow",
+    "get",
+    "get_on_dim",
+    "slice",
+    "unfold",
+    "flip",
     "add",
     "sub",
     "div",

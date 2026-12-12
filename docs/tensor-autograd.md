@@ -1,6 +1,6 @@
 # Rivet Tensor 自动微分设计
 
-**状态**　已交付 [CPU F32/F64 一阶求导](autograd-recording.md)、[按参数位置求导](autograd-multi.md)与[线性回归训练闭环](autograd-training.md)。两端均支持四则运算、广播、形状变换、求和与均值及矩阵乘法。辅助输出、更多算子和高阶求导仍为后续目标。另见[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)与[推理基线](autograd-baseline.md)。
+**状态**　已交付 [CPU F32/F64 一阶求导](autograd-recording.md)、[多输入与辅助结果](autograd-aux.md)、[线性回归训练闭环](autograd-training.md)和 [P1 数据与模型算子](autograd-support.md)。高阶求导与低精度扩展仍为后续方向。另见[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)与[推理基线](autograd-baseline.md)。
 
 ### 已提供的诊断
 
@@ -164,7 +164,7 @@ dx = grad(lambda t: cost(t, t))(x)
 
 即使传入两个相同的 Tensor，每个被选中的参数位置也要分配独立叶子。未选中的参数和闭包捕获值在本次变换中视为常量。返回值为浮点常量或未使用某个参数时，为该参数生成同形零梯度。显式 `detach` 同样切断路径。未实现导数的运算必须在前向报告错误，避免把缺少梯度规则误报为常量。
 
-后续提供 Rust `value_and_grad_with_aux<F, A>` 和 Python `has_aux=True`。f 返回 `(loss, aux)`，变换返回 `((loss, aux), grads)`。仅 loss 接收种子。若 aux 包含 Tensor，需要显式约定可遍历的容器并去除本次追踪信息。先支持元组和有序结构，再评估类似 PyTree 的 trait，避免任意对象意外保留整张图。
+Rust 已提供 `value_and_grad_with_aux` 等变换，Python 支持 `has_aux=True`。f 返回 `(loss, aux)`，变换返回 `((loss, aux), grads)`。只有 loss 接收种子。辅助结果中的 Tensor 自动去除历史，可用容器与自定义 Rust 结构的约定见[辅助输出](autograd-aux.md)。
 
 ## 4. 图结构与所有权
 

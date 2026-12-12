@@ -41,17 +41,20 @@ fn reshape_strides(layout: &Layout, shape: &Shape) -> Option<Vec<usize>> {
 
 impl Tensor {
     pub fn narrow(&self, dim: usize, start: usize, len: usize) -> Result<Self> {
-        check_untracked!("narrow", self);
         if self.dims().get(dim).copied() == Some(len) && start == 0 {
             return Ok(self.untracked_alias());
         }
-        Ok(self.share_layout(self.layout().narrow(dim, start, len)?))
+        let output = self.share_layout(self.layout().narrow(dim, start, len)?);
+        #[cfg(feature = "autograd")]
+        let output = output.record_selection(self, |layout| {
+            Ok((layout.narrow(dim, start, len)?, Vec::new()))
+        })?;
+        Ok(output)
     }
 
     /// Returns a view of the row at `index`, preserving all remaining strides.
     /// For a scalar, returns a clone of the handle regardless of the index.
     pub fn get(&self, index: usize) -> Result<Self> {
-        check_untracked!("get", self);
         let Some(&dim_size) = self.dims().first() else {
             return Ok(self.untracked_alias());
         };
@@ -78,12 +81,16 @@ impl Tensor {
             self.stride()[1..].to_vec(),
             offset,
         )?;
-        self.with_shared_storage(layout)
+        let output = self.with_shared_storage(layout)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_selection(self, |layout| {
+            Ok((layout.narrow(0, index, 1)?.squeeze(0)?, Vec::new()))
+        })?;
+        Ok(output)
     }
 
     /// Returns the slice at `index` on `dim`, removing that dimension.
     pub fn get_on_dim(&self, dim: usize, index: usize) -> Result<Self> {
-        check_untracked!("get_on_dim", self);
         self.narrow(dim, index, 1)?.squeeze(dim)
     }
 

@@ -1,0 +1,29 @@
+# 一阶求导支持矩阵
+
+Rust 需启用 `rivet-core/autograd`，Python 扩展已启用。以下各行支持 CPU F32 和 F64，适用于持久叶子的 `backward`、单输入 `vjp` 及选择位置参数的 `grad` 和 `value_and_grad`。矩阵中的名称可直接传给 `Tensor.supports_backward`。对掩码和索引操作，请查询浮点数据分支的 dtype。
+
+| 能力查询名 | 形状及布局 | 反向行为和限制 |
+| --- | --- | --- |
+| `get`、`get_on_dim`、`narrow` | 连续或跨步视图，允许非零起点 | 按逻辑位置写回，未选中位置为零。索引和范围须合法。 |
+| `slice` | 基础切片，包括整数、正负步长、None、Ellipsis 和空选区 | 反转轴后还原父视图。独立 flip 和 Tensor 键的高级索引仍受保护。 |
+| `diagonal` | 不同轴、正负偏移、空对角线 | 梯度回到原对角线。diag 和 trace 尚未接入。 |
+| `index_select`、`gather` | 整数索引，前者一维，后者与输入同秩 | 重复索引相加，索引没有梯度。非索引轴可以选择 gather 支持的前缀。 |
+| `unfold` | 跨步或重叠窗口 | 使用 fold 累加贡献，步长必须为正。独立 fold 尚未接入。 |
+| `where_cond` | U8 条件、广播分支和非连续种子 | 按条件选择 g 或 0，再归约到原分支形状。掩码没有梯度。 |
+| `exp`、`log`、`relu` | 逐元素、标量、非连续和空张量 | 分别使用输出、输入和激活结果。ReLU 在零点导数为 0。 |
+| `softmax` | 指定单轴，Python 接受负轴 | 沿该轴还原梯度。log_softmax 和 masked_softmax 尚未接入。 |
+| `layer_norm`、`rms_norm` | 非空尾部特征维，允许空批次、跨步输入及广播参数 | 支持输入与权重梯度，LayerNorm 还支持偏置。eps 必须有限且为正。 |
+
+`no_grad` 中允许执行这些操作，输出不带历史。对无历史结果反传会得到 `NoGraph`。种子形状、dtype 或设备不匹配时返回 `SeedMismatch`，旧梯度不变。F16、BF16、整数张量不能创建可求导叶子。前向是否可用需单独查询 `supports`。未注册的操作名在 Python 中触发 ValueError。
+
+```python
+from rivet import Tensor
+
+x = Tensor.ones((2, 3), dtype="float32")
+assert x.supports_backward("layer_norm")
+assert not x.supports_backward("softmax", "float16")
+assert not x.supports_backward("log_softmax")
+assert x.supports("log_softmax")
+```
+
+[逐项验收](../tests/test_autograd_capabilities.py) 检查上表 15 个名字的查询、两种精度、连续与转置布局、记录关闭、错误种子和正常反传。另有[索引与切片](autograd-indexing.md)、[分支与激活](autograd-activation.md)、[特征归一化](autograd-normalization.md)和[辅助结果](autograd-aux.md)的公式和示例。已有算子见[一阶求导指南](autograd-recording.md)。高阶求导、GPU 和自动混合精度仍未开放。

@@ -1,6 +1,6 @@
 # Tensor 一阶自动微分与记录模式
 
-Rust 启用 `rivet-core` 的 `autograd` feature 后可以记录前向历史。Python 扩展默认启用。CPU F32 和 F64 支持广播四则运算、平方、求和与均值、形状变换和矩阵乘法。用 `backward` 将梯度累加到可达叶子，或用函数变换返回梯度。完整训练示例见[线性回归](autograd-training.md)。
+Rust 启用 `rivet-core` 的 `autograd` feature 后可以记录前向历史。Python 扩展默认启用。CPU F32 和 F64 支持广播四则运算、平方、归约、形状变换、矩阵乘法、基础切片、索引、激活和特征归一化。用 `backward` 将梯度累加到可达叶子，或用函数变换返回梯度。完整训练示例见[线性回归](autograd-training.md)，新增算子的适用范围见[支持矩阵](autograd-support.md)。
 
 ## 选择求导入口
 
@@ -118,6 +118,8 @@ fn main() -> Result<()> {
 
 [多输入求导](autograd-multi.md)支持按位置选择参数。Rust 使用 `grad_wrt` 或 `value_and_grad_wrt`，Python 使用 `argnums`。即使两个位置传入同一个句柄，也分别返回偏导数。
 
+若回调返回 `(loss, aux)`，可用 Python `has_aux=True` 或 Rust `value_and_grad_with_aux`，获得 `((loss, aux), grads)`。只有主损失参与反向传播。[辅助输出](autograd-aux.md)列出了支持的容器类型和多输入用法。
+
 ## 算子与边界
 
 | 入口 | 当前行为 |
@@ -126,8 +128,11 @@ fn main() -> Result<()> {
 | `square` | 委托同一输入相乘，保留两条位置边并共享一份快照。 |
 | [归约与视图](autograd-shape.md) | sum 和 mean 可按单轴、多轴或全量归约。支持 reshape、transpose、permute、连续化和复制。 |
 | [矩阵与向量乘法](autograd-training.md) | 支持 dot、mv、matmul 和前置批维广播。 |
+| [基础切片与索引](autograd-indexing.md) | 支持基础下标、diagonal、gather、index_select 和 unfold，重复位置累加。 |
+| [选择与激活](autograd-activation.md) | where_cond、exp、log、relu 和 softmax 均支持非连续布局。 |
+| [特征归一化](autograd-normalization.md) | layer_norm 与 rms_norm 支持多特征轴和广播参数。 |
 | 比较、离散输出、只依赖形状的构造 | 输出不传播历史，例如 `x > 0`、`x.ones_like()`。 |
-| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。例如切片、gather、softmax 和卷积。可显式使用 `no_grad`。 |
+| 其余尚未接入的浮点路径 | 记录开启时，遇到带历史的输入会报 `BackwardUnsupported`。例如高级索引、masked_softmax 和卷积。可显式使用 `no_grad`。 |
 | 标量与数组提取、NumPy、DLPack、文件写入 | 即使位于 `no_grad` 中，也需先 `detach()`。NPZ 与 SafeTensors 在写入之前检查整个输入集合。 |
 | 独占转换 | 带历史时保留原句柄并拒绝转换。detach 后仍需结束所有共享别名和快照的生命周期。 |
 

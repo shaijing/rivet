@@ -1,5 +1,7 @@
 //! Probability transforms, elementary functions and integer operators.
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::{ActivationRule, VjpRule};
 use crate::cpu_backend::numerics::{Pair, Unary};
 use crate::{DType, Error, Result, Storage, WithDType};
 
@@ -96,8 +98,15 @@ impl Tensor {
     /// Normalize each lane along `dim`. Infinite maxima share the probability
     /// equally. Any NaN makes the full lane NaN.
     pub fn softmax(&self, dim: usize) -> Result<Self> {
-        check_untracked!("softmax", self);
-        self.normalize_probabilities(dim, None, false)
+        let output = self.normalize_probabilities(dim, None, false)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_with_output([self], |out| {
+            Ok(VjpRule::Activation(ActivationRule::Softmax {
+                output: out.save_value("softmax")?,
+                dim,
+            }))
+        })?;
+        Ok(output)
     }
 
     /// Compute log probabilities directly from centered values, including
@@ -112,6 +121,18 @@ impl Tensor {
     pub fn masked_softmax(&self, mask: &Self, dim: usize) -> Result<Self> {
         check_untracked!("masked_softmax", self, mask);
         self.normalize_probabilities(dim, Some(mask), false)
+    }
+
+    /// Rectify negative values. The derivative at zero is zero.
+    pub fn relu(&self) -> Result<Self> {
+        let output = self.numeric_unary(Unary::Relu, "relu")?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_with_output([self], |out| {
+            Ok(VjpRule::Activation(ActivationRule::Relu(
+                out.save_value("relu")?,
+            )))
+        })?;
+        Ok(output)
     }
 
     /// Scale negative values by `negative_slope`.
@@ -134,7 +155,7 @@ impl Tensor {
         sinh => Sinh, cosh => Cosh, tanh => Tanh,
         asinh => Asinh, acosh => Acosh, atanh => Atanh,
         erf => Erf, deg2rad => Deg2Rad, rad2deg => Rad2Deg,
-        relu => Relu, silu => Silu, gelu => Gelu, gelu_erf => GeluErf,
+        silu => Silu, gelu => Gelu, gelu_erf => GeluErf,
         softplus => Softplus, bitwise_not => BitwiseNot,
     }
 

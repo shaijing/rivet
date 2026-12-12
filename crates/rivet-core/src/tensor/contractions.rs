@@ -129,7 +129,6 @@ impl Tensor {
         bias: Option<&Self>,
         eps: f64,
     ) -> Result<Self> {
-        check_untracked!("layer_norm", self, weight, bias);
         self.normalize_features(normalized_shape, weight, bias, eps, true)
     }
 
@@ -140,7 +139,6 @@ impl Tensor {
         weight: Option<&Self>,
         eps: f64,
     ) -> Result<Self> {
-        check_untracked!("rms_norm", self, weight);
         self.normalize_features(normalized_shape, weight, None, eps, false)
     }
 
@@ -163,24 +161,45 @@ impl Tensor {
         if !eps.is_finite() || eps <= 0.0 {
             return Err(invalid(op, "eps must be finite and positive"));
         }
+        // These are private kernel views. Record the original parameter
+        // positions once, with the broadcast reductions in the fused VJP.
         let parameter = |p: &Self| {
             check_peer(self, p)?;
-            p.broadcast_as(shape)?.broadcast_as(self.shape())
+            let layout = p
+                .layout()
+                .broadcast_as(shape)?
+                .broadcast_as(self.shape().clone())?;
+            p.with_shared_storage(layout)
         };
-        let weight = weight.map(parameter).transpose()?;
-        let bias = bias.map(parameter).transpose()?;
-        if self.elem_count() == 0 {
-            return self.force_contiguous();
-        }
-        let storage = feature_norm(
-            input(self),
-            checked_element_count(shape)?,
-            weight.as_ref().map(input),
-            bias.as_ref().map(input),
-            eps,
-            center,
-        )?;
-        Self::from_exact_owned_storage(Storage::Cpu(storage), self.shape().clone())
+        let expanded_weight = weight.map(parameter).transpose()?;
+        let expanded_bias = bias.map(parameter).transpose()?;
+        // An empty batch can have enormous inactive feature dimensions.
+        let width = if self.elem_count() == 0 {
+            1
+        } else {
+            checked_element_count(shape)?
+        };
+        let output = if self.elem_count() == 0 {
+            Self::zeros(self.shape(), self.dtype(), self.device())?
+        } else {
+            let storage = feature_norm(
+                input(self),
+                width,
+                expanded_weight.as_ref().map(input),
+                expanded_bias.as_ref().map(input),
+                eps,
+                center,
+            )?;
+            Self::from_exact_owned_storage(Storage::Cpu(storage), self.shape().clone())?
+        };
+        #[cfg(feature = "autograd")]
+        let output = output.record_optional([Some(self), weight, bias], || {
+            use crate::autograd::{NormRule, VjpRule};
+            Ok(VjpRule::Norm(NormRule::save(
+                self, weight, bias, width, eps, center,
+            )?))
+        })?;
+        Ok(output)
     }
 }
 

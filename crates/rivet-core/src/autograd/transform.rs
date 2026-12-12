@@ -1,6 +1,8 @@
 //! Positional transforms. Temporary leaf identity isolates each invocation
 //! from the caller's gradient slots and any other tensors captured by f.
-use super::{AutogradError, AutogradErrorKind, Output, enable_grad, mode, reject_temporary};
+use super::{
+    AutogradError, AutogradErrorKind, DetachAux, Output, enable_grad, mode, reject_temporary,
+};
 use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};
 use std::collections::HashSet;
 
@@ -70,7 +72,7 @@ where
     F: FnOnce(&Tensor) -> std::result::Result<Tensor, E>,
 {
     let input = temporary(x)?;
-    let (value, output) = forward(|| f(&input), input.dtype())?;
+    let ((value, ()), output) = forward(|| f(&input).map(|t| (t, ())), input.dtype())?;
     Ok((
         value,
         Pullback {
@@ -85,12 +87,12 @@ fn temporary(x: &Tensor) -> Result<Tensor> {
     x.temporary_leaf("vjp")
 }
 
-fn forward<E>(
-    f: impl FnOnce() -> std::result::Result<Tensor, E>,
+fn forward<E, A: DetachAux>(
+    f: impl FnOnce() -> std::result::Result<(Tensor, A), E>,
     dtype: DType,
-) -> std::result::Result<(Tensor, Output), TransformError<E>> {
+) -> std::result::Result<((Tensor, A), Output), TransformError<E>> {
     let _scope = mode::enter_derivative("vjp", dtype)?;
-    let y = enable_grad(f).map_err(TransformError::Callback)?;
+    let (y, aux) = enable_grad(f).map_err(TransformError::Callback)?;
     if !matches!(y.dtype(), DType::F32 | DType::F64) {
         return Err(Error::Autograd(AutogradError {
             kind: AutogradErrorKind::BackwardUnsupported,
@@ -105,7 +107,7 @@ fn forward<E>(
     // Avoid retaining its unrelated graph for the pullback's lifetime.
     output.root = output.root.filter(|root| root.has_temporary);
     let value = if y.requires_grad() { y.detach() } else { y };
-    Ok((value, output))
+    Ok(((value, aux.detach_aux()), output))
 }
 
 /// Evaluate f once and return its detached value and a reusable pullback.
@@ -113,9 +115,7 @@ pub fn vjp<F>(f: F, x: &Tensor) -> Result<(Tensor, Pullback)>
 where
     F: FnOnce(&Tensor) -> Result<Tensor>,
 {
-    try_vjp(f, x).map_err(|error| match error {
-        TransformError::Core(e) | TransformError::Callback(e) => e,
-    })
+    try_vjp(f, x).map_err(core_error)
 }
 
 /// Transform a scalar-valued function into one returning the value and its
@@ -184,12 +184,32 @@ impl Argnums {
         self.evaluate(args, Option::as_mut, f)
     }
 
+    /// Binding adapter for auxiliary outputs. Only the scalar loss contributes
+    /// a seed. The auxiliary result is detached before the reverse traversal.
+    pub fn try_value_and_grad_with_aux<E, B: DetachAux>(
+        &self,
+        args: Vec<Option<Tensor>>,
+        f: impl FnOnce(&[Option<Tensor>]) -> std::result::Result<(Tensor, B), E>,
+    ) -> std::result::Result<WithAux<B, Vec<Tensor>>, TransformError<E>> {
+        self.evaluate_aux(args, Option::as_mut, f)
+    }
+
     fn evaluate<A, E>(
         &self,
-        mut args: Vec<A>,
+        args: Vec<A>,
         tensor: impl Fn(&mut A) -> Option<&mut Tensor>,
         f: impl FnOnce(&[A]) -> std::result::Result<Tensor, E>,
     ) -> std::result::Result<ValueAndGradients, TransformError<E>> {
+        self.evaluate_aux(args, tensor, |xs| f(xs).map(|t| (t, ())))
+            .map(|((value, ()), gradients)| (value, gradients))
+    }
+
+    fn evaluate_aux<A, E, B: DetachAux>(
+        &self,
+        mut args: Vec<A>,
+        tensor: impl Fn(&mut A) -> Option<&mut Tensor>,
+        f: impl FnOnce(&[A]) -> std::result::Result<(Tensor, B), E>,
+    ) -> std::result::Result<WithAux<B, Vec<Tensor>>, TransformError<E>> {
         let mut targets = Vec::with_capacity(self.0.len());
         let mut ids = Vec::with_capacity(self.0.len());
         for &index in &self.0 {
@@ -251,9 +271,7 @@ where
     Ok(move |xs: &[Tensor]| {
         selection
             .evaluate(xs.to_vec(), |x| Some(x), &f)
-            .map_err(|error| match error {
-                TransformError::Core(e) | TransformError::Callback(e) => e,
-            })
+            .map_err(core_error)
     })
 }
 
@@ -268,4 +286,79 @@ where
 {
     let both = value_and_grad_wrt(f, argnums)?;
     Ok(move |xs: &[Tensor]| both(xs).map(|(_, gradients)| gradients))
+}
+
+type WithAux<A, G> = ((Tensor, A), G);
+type MultiValueWithAux<A> = WithAux<A, Vec<Tensor>>;
+type MultiGradWithAux<A> = (Vec<Tensor>, A);
+
+/// Return ((scalar value, detached auxiliary data), input gradient).
+/// The callback runs once, including when auxiliary data contains tensors.
+///
+/// ```
+/// use rivet_core::{Device, Tensor, autograd::value_and_grad_with_aux};
+/// let evaluate = value_and_grad_with_aux(|x| Ok((x.square()?, x.mul_scalar(9f64)?)));
+/// let ((loss, prediction), dx) = evaluate(&Tensor::full(2f64, (), &Device::Cpu)?)?;
+/// assert_eq!(prediction.to_scalar::<f64>()?, 18.);
+/// assert_eq!(dx.to_scalar::<f64>()?, 4.);
+/// # Ok::<(), rivet_core::Error>(())
+/// ```
+pub fn value_and_grad_with_aux<F, A: DetachAux>(
+    f: F,
+) -> impl Fn(&Tensor) -> Result<WithAux<A, Tensor>>
+where
+    F: Fn(&Tensor) -> Result<(Tensor, A)>,
+{
+    move |x| {
+        let input = temporary(x)?;
+        let (value, output) = forward(|| f(&input), input.dtype()).map_err(core_error)?;
+        let pullback = Pullback {
+            output,
+            target: Target::new(&input),
+        };
+        Ok((value, pullback.apply_scalar()?))
+    }
+}
+
+/// Return the input gradient and detached auxiliary data.
+pub fn grad_with_aux<F, A: DetachAux>(f: F) -> impl Fn(&Tensor) -> Result<(Tensor, A)>
+where
+    F: Fn(&Tensor) -> Result<(Tensor, A)>,
+{
+    let both = value_and_grad_with_aux(f);
+    move |x| both(x).map(|((_, aux), grad)| (grad, aux))
+}
+
+/// Return a scalar, auxiliary data and partial derivatives in requested order.
+pub fn value_and_grad_wrt_with_aux<F, A: DetachAux>(
+    f: F,
+    argnums: impl AsRef<[usize]>,
+) -> Result<impl Fn(&[Tensor]) -> Result<MultiValueWithAux<A>>>
+where
+    F: Fn(&[Tensor]) -> Result<(Tensor, A)>,
+{
+    let selection = Argnums::new(argnums)?;
+    Ok(move |xs: &[Tensor]| {
+        selection
+            .evaluate_aux(xs.to_vec(), |x| Some(x), &f)
+            .map_err(core_error)
+    })
+}
+
+/// Return the selected gradients and detached auxiliary data.
+pub fn grad_wrt_with_aux<F, A: DetachAux>(
+    f: F,
+    argnums: impl AsRef<[usize]>,
+) -> Result<impl Fn(&[Tensor]) -> Result<MultiGradWithAux<A>>>
+where
+    F: Fn(&[Tensor]) -> Result<(Tensor, A)>,
+{
+    let both = value_and_grad_wrt_with_aux(f, argnums)?;
+    Ok(move |xs: &[Tensor]| both(xs).map(|((_, aux), grads)| (grads, aux)))
+}
+
+fn core_error(err: TransformError<Error>) -> Error {
+    match err {
+        TransformError::Core(e) | TransformError::Callback(e) => e,
+    }
 }

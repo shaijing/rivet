@@ -157,16 +157,43 @@ impl Tensor {
 
     #[inline]
     pub(crate) fn record<const N: usize>(
-        mut self,
+        self,
         inputs: [&Self; N],
         rule: impl FnOnce() -> Result<VjpRule>,
     ) -> Result<Self> {
-        if !inputs.iter().any(|t| t.requires_grad()) || !is_grad_enabled() {
+        self.record_with_output(inputs, |_| rule())
+    }
+
+    #[inline]
+    pub(crate) fn record_with_output<const N: usize>(
+        self,
+        inputs: [&Self; N],
+        rule: impl FnOnce(&Self) -> Result<VjpRule>,
+    ) -> Result<Self> {
+        self.record_inputs(inputs.map(Some), rule)
+    }
+
+    #[inline]
+    pub(crate) fn record_optional<const N: usize>(
+        self,
+        inputs: [Option<&Self>; N],
+        rule: impl FnOnce() -> Result<VjpRule>,
+    ) -> Result<Self> {
+        self.record_inputs(inputs, |_| rule())
+    }
+
+    #[inline]
+    fn record_inputs<const N: usize>(
+        mut self,
+        inputs: [Option<&Self>; N],
+        rule: impl FnOnce(&Self) -> Result<VjpRule>,
+    ) -> Result<Self> {
+        if !inputs.iter().flatten().any(|t| t.requires_grad()) || !is_grad_enabled() {
             return Ok(self);
         }
         let kind = NodeKind::Op {
-            inputs: Box::new(inputs.map(|t| t.0.history.clone())),
-            rule: rule()?,
+            inputs: Box::new(inputs.map(|t| t.and_then(|x| x.0.history.clone()))),
+            rule: rule(&self)?,
         };
         // Fresh backend outputs already have a unique id and handle. A future
         // identity shortcut may return an alias and must leave the source alone.

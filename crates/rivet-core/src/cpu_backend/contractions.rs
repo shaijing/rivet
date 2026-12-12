@@ -45,39 +45,9 @@ fn normalize<T: WithDType + FloatElement>(
     let sqrt_eps = eps.sqrt();
     T::into_cpu_storage_writer(x.1.checked_elem_count()?, |out| {
         for _ in 0..x.1.elem_count() / width {
-            // Scaling by a power of two preserves low bits and prevents
-            // overflow in the squared terms for very large finite inputs.
-            let max = scales
-                .by_ref()
-                .take(width)
-                .fold(0.0f64, |m, v| m.max(v.abs()));
-            let scale = f64::from_bits(max.to_bits() & 0x7ff0_0000_0000_0000).max(sqrt_eps);
-            let mut origin = 0.;
-            let mut mean = 0.;
-            let mut squares = 0.;
-            for (i, x) in moments.by_ref().take(width).enumerate() {
-                let scaled = x / scale;
-                if center {
-                    if i == 0 {
-                        origin = scaled;
-                    }
-                    let shifted = scaled - origin;
-                    let delta = shifted - mean;
-                    mean += delta / (i + 1) as f64;
-                    squares += delta * (shifted - mean);
-                } else {
-                    squares += scaled * scaled;
-                }
-            }
-            let denominator = (squares / width as f64).sqrt().hypot(sqrt_eps / scale);
+            let stats = row_stats(&mut scales, &mut moments, width, sqrt_eps, center);
             for x in values.by_ref().take(width) {
-                // A constant group can have both zero variance and a scaled
-                // epsilon below the smallest representable F64.
-                let y = if denominator == 0. {
-                    0.
-                } else {
-                    ((x / scale - origin) - mean) / denominator
-                };
+                let y = stats.normalized(x);
                 let w = weights.as_mut().and_then(Iterator::next).unwrap_or(1.);
                 let b = biases.as_mut().and_then(Iterator::next).unwrap_or(0.);
                 out.write_next(T::from_f64(y * w + b))?;
@@ -85,4 +55,77 @@ fn normalize<T: WithDType + FloatElement>(
         }
         Ok(())
     })
+}
+
+/// Scaled statistics shared by the fused forward and its pullback.
+pub(crate) struct RowStats {
+    scale: f64,
+    origin: f64,
+    mean: f64,
+    denominator: f64,
+    #[cfg(feature = "autograd")]
+    inverse: f64,
+}
+
+impl RowStats {
+    pub(crate) fn normalized(&self, x: f64) -> f64 {
+        // A constant group may have a scaled epsilon below the smallest F64.
+        if self.denominator == 0. {
+            0.
+        } else {
+            ((x / self.scale - self.origin) - self.mean) / self.denominator
+        }
+    }
+
+    #[cfg(feature = "autograd")]
+    pub(crate) fn inverse(&self) -> f64 {
+        self.inverse
+    }
+}
+
+pub(crate) fn row_stats(
+    scales: &mut impl Iterator<Item = f64>,
+    moments: &mut impl Iterator<Item = f64>,
+    width: usize,
+    sqrt_eps: f64,
+    center: bool,
+) -> RowStats {
+    // Scaling by a power of two preserves low bits and prevents
+    // overflow in the squared terms for very large finite inputs.
+    let max = scales
+        .by_ref()
+        .take(width)
+        .fold(0.0f64, |m, v| m.max(v.abs()));
+    let scale = f64::from_bits(max.to_bits() & 0x7ff0_0000_0000_0000).max(sqrt_eps);
+    let mut origin = 0.;
+    let mut mean = 0.;
+    let mut squares = 0.;
+    for (i, x) in moments.by_ref().take(width).enumerate() {
+        let scaled = x / scale;
+        if center {
+            if i == 0 {
+                origin = scaled;
+            }
+            let shifted = scaled - origin;
+            let delta = shifted - mean;
+            mean += delta / (i + 1) as f64;
+            squares += delta * (shifted - mean);
+        } else {
+            squares += scaled * scaled;
+        }
+    }
+    let denominator = (squares / width as f64).sqrt().hypot(sqrt_eps / scale);
+
+    RowStats {
+        scale,
+        origin,
+        mean,
+        denominator,
+        #[cfg(feature = "autograd")]
+        inverse: if squares == 0. {
+            sqrt_eps.recip()
+        } else {
+            scale.recip() / denominator
+        },
+    }
 }

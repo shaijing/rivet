@@ -1,12 +1,24 @@
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::IndexRule;
 use crate::storage::Storage;
 use crate::{Error, Result, Shape};
 
 impl Tensor {
     /// Returns an overlapping sliding-window view along `dim`.
     pub fn unfold(&self, dim: usize, size: usize, step: usize) -> Result<Self> {
-        check_untracked!("unfold", self);
-        self.with_shared_storage(self.layout().unfold(dim, size, step)?)
+        let output = self.with_shared_storage(self.layout().unfold(dim, size, step)?)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_index(self, || {
+            Ok(IndexRule::Unfold {
+                dim,
+                output_size: self.dims()[dim],
+                // A step larger than the axis can only produce one
+                // nonempty window. Avoid overflow on a broadcast parent.
+                step: step.min(self.dims()[dim]),
+            })
+        })?;
+        Ok(output)
     }
 
     /// Reverses values along the selected dimensions into a fresh contiguous tensor.
@@ -32,7 +44,7 @@ impl Tensor {
     }
 
     pub fn index_select(&self, indexes: &Self, dim: usize) -> Result<Self> {
-        check_untracked!("index_select", self, indexes);
+        check_untracked!("index_select", indexes);
         self.validate_index_select(indexes, dim)?;
         let storage = self.storage();
         let indexes_storage = indexes.storage();
@@ -45,11 +57,20 @@ impl Tensor {
         )?;
         let mut dims = self.dims().to_vec();
         dims[dim] = indexes.dims()[0];
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        let output = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_index(self, || {
+            Ok(IndexRule::Gather {
+                input: self.shape().clone(),
+                indexes: indexes.save_value("index_select")?,
+                dim,
+            })
+        })?;
+        Ok(output)
     }
 
     pub fn gather(&self, indexes: &Self, dim: usize) -> Result<Self> {
-        check_untracked!("gather", self, indexes);
+        check_untracked!("gather", indexes);
         self.dim(dim)?;
         if self.rank() != indexes.rank() {
             return Err(Error::ShapeMismatchBinary {
@@ -77,7 +98,16 @@ impl Tensor {
             indexes.layout(),
             dim,
         )?;
-        Self::from_exact_owned_storage(storage, indexes.shape().clone())
+        let output = Self::from_exact_owned_storage(storage, indexes.shape().clone())?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_index(self, || {
+            Ok(IndexRule::Gather {
+                input: self.shape().clone(),
+                indexes: indexes.save_value("gather")?,
+                dim,
+            })
+        })?;
+        Ok(output)
     }
 
     pub fn embedding(&self, indexes: &Self) -> Result<Self> {
@@ -91,7 +121,13 @@ impl Tensor {
         self.index_select(indexes, 0)
     }
 
-    fn validate_scatter(&self, indexes: &Self, source: &Self, dim: usize) -> Result<()> {
+    fn validate_scatter(
+        &self,
+        indexes: &Self,
+        source: &Self,
+        dim: usize,
+        allow_prefix: bool,
+    ) -> Result<()> {
         self.dim(dim)?;
         if self.dtype() != source.dtype() {
             return Err(Error::DTypeMismatch {
@@ -111,7 +147,10 @@ impl Tensor {
             });
         }
         for axis in 0..self.rank() {
-            if axis != dim && self.dims()[axis] != source.dims()[axis] {
+            if axis != dim
+                && (source.dims()[axis] > self.dims()[axis]
+                    || (!allow_prefix && source.dims()[axis] != self.dims()[axis]))
+            {
                 return Err(Error::ShapeMismatchBinary {
                     lhs: self.dims().to_vec(),
                     rhs: source.dims().to_vec(),
@@ -121,8 +160,20 @@ impl Tensor {
         Ok(())
     }
 
+    // Gather can visit a prefix of each non-index axis. The scatter kernel
+    // already addresses the full destination using logical coordinates.
+    #[cfg(feature = "autograd")]
+    pub(crate) fn scatter_add_gather(
+        &self,
+        indexes: &Self,
+        source: &Self,
+        dim: usize,
+    ) -> Result<Self> {
+        self.validate_scatter(indexes, source, dim, true)?;
+        self.scatter_impl(indexes, source, dim, true)
+    }
+
     fn scatter_impl(&self, indexes: &Self, source: &Self, dim: usize, add: bool) -> Result<Self> {
-        self.validate_scatter(indexes, source, dim)?;
         let storage = Storage::scatter(
             (self.storage(), self.layout()),
             (indexes.storage(), indexes.layout()),
@@ -135,11 +186,13 @@ impl Tensor {
 
     pub fn scatter(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
         check_untracked!("scatter", self, indexes, source);
+        self.validate_scatter(indexes, source, dim, false)?;
         self.scatter_impl(indexes, source, dim, false)
     }
 
     pub fn scatter_add(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
         check_untracked!("scatter_add", self, indexes, source);
+        self.validate_scatter(indexes, source, dim, false)?;
         self.scatter_impl(indexes, source, dim, true)
     }
 

@@ -34,7 +34,6 @@ impl Tensor {
     /// # Ok::<_, rivet_core::Error>(())
     /// ```
     pub fn slice(&self, indices: &[TensorIndex]) -> Result<Self> {
-        check_untracked!("slice", self);
         if let [TensorIndex::Index(index)] = indices
             && let Some(&size) = self.dims().first()
         {
@@ -42,11 +41,14 @@ impl Tensor {
         }
         let (layout, reverse) = self.layout().slice_plan(indices)?;
         let view = self.with_shared_storage(layout)?;
-        if reverse.is_empty() {
-            Ok(view)
+        let output = if reverse.is_empty() {
+            view
         } else {
-            view.flip(&reverse)
-        }
+            view.flip(&reverse)?
+        };
+        #[cfg(feature = "autograd")]
+        let output = output.record_selection(self, |layout| layout.slice_plan(indices))?;
+        Ok(output)
     }
 }
 

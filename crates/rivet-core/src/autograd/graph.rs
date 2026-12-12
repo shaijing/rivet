@@ -40,6 +40,9 @@ impl ProductOp {
 }
 
 pub(crate) enum VjpRule {
+    Activation(super::ActivationRule),
+    Index(super::IndexRule),
+    Norm(super::NormRule),
     Arithmetic(super::ArithmeticRule),
     Shape(super::ShapeRule),
     Product {
@@ -76,6 +79,9 @@ impl fmt::Debug for Node {
         match &self.kind {
             NodeKind::Leaf { .. } => summary.field("op", &"leaf"),
             NodeKind::Op { rule, .. } => match rule {
+                VjpRule::Activation(rule) => summary.field("activation", rule),
+                VjpRule::Index(rule) => summary.field("indexing", rule),
+                VjpRule::Norm(rule) => summary.field("normalization", rule),
                 VjpRule::Arithmetic(rule) => summary.field("arithmetic", rule),
                 VjpRule::Shape(rule) => summary.field("shape", rule),
                 VjpRule::Add => summary.field("op", &"add"),

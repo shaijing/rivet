@@ -27,16 +27,40 @@ class Pullback:
 
 def vjp(f: Callable[[Tensor], Tensor], x: Tensor) -> tuple[Tensor, Pullback]: ...
 @overload
-def grad[**P](f: Callable[P, Tensor], argnums: int = 0) -> Callable[P, Tensor]: ...
+def grad[**P](
+    f: Callable[P, Tensor], argnums: int = 0, *, has_aux: Literal[False] = False
+) -> Callable[P, Tensor]: ...
 @overload
 def grad[**P](
-    f: Callable[P, Tensor], argnums: tuple[int, ...]
+    f: Callable[P, Tensor], argnums: tuple[int, ...], *, has_aux: Literal[False] = False
 ) -> Callable[P, tuple[Tensor, ...]]: ...
 @overload
+def grad[A, **P](
+    f: Callable[P, tuple[Tensor, A]], argnums: int = 0, *, has_aux: Literal[True]
+) -> Callable[P, tuple[Tensor, A]]: ...
+@overload
+def grad[A, **P](
+    f: Callable[P, tuple[Tensor, A]],
+    argnums: tuple[int, ...],
+    *,
+    has_aux: Literal[True],
+) -> Callable[P, tuple[tuple[Tensor, ...], A]]: ...
+@overload
 def value_and_grad[**P](
-    f: Callable[P, Tensor], argnums: int = 0
+    f: Callable[P, Tensor], argnums: int = 0, *, has_aux: Literal[False] = False
 ) -> Callable[P, tuple[Tensor, Tensor]]: ...
 @overload
 def value_and_grad[**P](
-    f: Callable[P, Tensor], argnums: tuple[int, ...]
+    f: Callable[P, Tensor], argnums: tuple[int, ...], *, has_aux: Literal[False] = False
 ) -> Callable[P, tuple[Tensor, tuple[Tensor, ...]]]: ...
+@overload
+def value_and_grad[A, **P](
+    f: Callable[P, tuple[Tensor, A]], argnums: int = 0, *, has_aux: Literal[True]
+) -> Callable[P, tuple[tuple[Tensor, A], Tensor]]: ...
+@overload
+def value_and_grad[A, **P](
+    f: Callable[P, tuple[Tensor, A]],
+    argnums: tuple[int, ...],
+    *,
+    has_aux: Literal[True],
+) -> Callable[P, tuple[tuple[Tensor, A], tuple[Tensor, ...]]]: ...

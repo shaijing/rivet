@@ -1,8 +1,15 @@
 //! First-order pullbacks evaluated once per requested input position.
 //! The engine supplies an untracked upstream gradient and disables recording.
+mod activation;
 mod arithmetic;
+mod indexing;
+mod normalization;
 mod shape;
-pub(crate) use arithmetic::ArithmeticRule;
+
+pub(crate) use activation::ActivationRule;
+pub(crate) use arithmetic::{ArithmeticRule, sum_to_shape};
+pub(crate) use indexing::IndexRule;
+pub(crate) use normalization::NormRule;
 pub(crate) use shape::ShapeRule;
 
 use super::graph::{ProductOp, VjpRule};
@@ -11,6 +18,9 @@ use crate::{Error, Result, Tensor};
 pub(super) fn apply(rule: &VjpRule, position: usize, grad: &Tensor) -> Result<Tensor> {
     debug_assert!(!grad.requires_grad());
     match rule {
+        VjpRule::Activation(rule) => rule.apply(position, grad),
+        VjpRule::Index(rule) => rule.apply(position, grad),
+        VjpRule::Norm(rule) => rule.apply(position, grad),
         VjpRule::Add => Ok(grad.clone()),
         VjpRule::Arithmetic(rule) => rule.apply(position, grad),
         VjpRule::Shape(rule) => rule.apply(position, grad),

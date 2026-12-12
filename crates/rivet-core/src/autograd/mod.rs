@@ -1,17 +1,21 @@
 //! Gradient recording, leaf state and diagnostics for reverse-mode differentiation.
 //! Explicit backward accumulates into leaves. Function transforms return gradients directly.
 
+mod aux;
 mod engine;
 pub(crate) mod graph;
 mod mode;
 mod rules;
 mod transform;
+pub use aux::DetachAux;
 pub(crate) use graph::VjpRule;
 pub use mode::{GradModeGuard, enable_grad, is_grad_enabled, no_grad};
-pub(crate) use rules::{ArithmeticRule, ShapeRule};
+pub(crate) use rules::{
+    ActivationRule, ArithmeticRule, IndexRule, NormRule, ShapeRule, sum_to_shape,
+};
 pub use transform::{
-    Argnums, Pullback, TransformError, grad, grad_wrt, try_vjp, value_and_grad, value_and_grad_wrt,
-    vjp,
+    Argnums, Pullback, TransformError, grad, grad_with_aux, grad_wrt, grad_wrt_with_aux, try_vjp,
+    value_and_grad, value_and_grad_with_aux, value_and_grad_wrt, value_and_grad_wrt_with_aux, vjp,
 };
 
 use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};

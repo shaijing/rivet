@@ -127,6 +127,21 @@ fn validate_whole_archive_before_writing() -> std::result::Result<(), Box<dyn st
 fn backward_support_is_limited_to_implemented_rules_and_dtypes() -> Result<()> {
     let x = Tensor::full(1f32, [2], &Device::Cpu)?.require_grad()?;
     for op in [
+        BackendOp::Narrow,
+        BackendOp::Get,
+        BackendOp::GetOnDim,
+        BackendOp::Slice,
+        BackendOp::Diagonal,
+        BackendOp::Gather,
+        BackendOp::IndexSelect,
+        BackendOp::Unfold,
+        BackendOp::WhereCond,
+        BackendOp::Exp,
+        BackendOp::Log,
+        BackendOp::Relu,
+        BackendOp::Softmax,
+        BackendOp::LayerNorm,
+        BackendOp::RmsNorm,
         BackendOp::Add,
         BackendOp::Mul,
         BackendOp::Square,
@@ -151,7 +166,7 @@ fn backward_support_is_limited_to_implemented_rules_and_dtypes() -> Result<()> {
             assert!(!x.supports_backward(op, dtype));
         }
     }
-    for op in [BackendOp::Exp, BackendOp::Log, BackendOp::Max] {
+    for op in [BackendOp::LogSoftmax, BackendOp::Sin, BackendOp::Max] {
         assert!(x.device().supports(op, x.dtype()));
         assert!(!x.supports_backward(op, x.dtype()));
     }
@@ -164,7 +179,7 @@ fn backward_support_is_limited_to_implemented_rules_and_dtypes() -> Result<()> {
     let b = Tensor::full(1f32, (), &Device::Cpu)?;
     assert!(b.broadcast_mul(&x)?.requires_grad());
     assert!(x.broadcast_add(&b)?.requires_grad());
-    assert_rejected(x.exp(), "exp");
+    assert_rejected(x.sin(), "sin");
     assert_rejected(Tensor::cat(&[&x.detach(), &x], 0), "cat");
     assert!(x.detach().sub(&x)?.requires_grad());
     assert!(x.detach().matmul(&x)?.requires_grad());

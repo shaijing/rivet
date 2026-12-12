@@ -1,5 +1,7 @@
+mod aux;
+use aux::Aux;
 use pyo3::{
-    exceptions::{PyRuntimeError, PyValueError},
+    exceptions::{PyRuntimeError, PyTypeError, PyValueError},
     prelude::*,
     types::{PyDict, PyTuple},
 };
@@ -107,15 +109,16 @@ impl PyArgnums {
         f: Py<PyAny>,
         args: Py<PyTuple>,
         kwargs: Py<PyDict>,
-    ) -> PyResult<(PyTensor, Vec<PyTensor>)> {
+        has_aux: bool,
+    ) -> PyResult<(PyTensor, Vec<PyTensor>, Option<Py<PyAny>>)> {
         let inputs = args
             .bind(py)
             .iter()
             .map(|item| item.cast::<PyTensor>().ok().map(|t| t.get().inner.clone()))
             .collect();
-        let (value, gradients) = py
+        let ((value, aux), gradients) = py
             .detach(|| {
-                self.0.try_value_and_grad(inputs, |temporary| {
+                self.0.try_value_and_grad_with_aux(inputs, |temporary| {
                     Python::attach(|py| -> PyResult<_> {
                         let args = args.bind(py);
                         let values = temporary
@@ -131,7 +134,19 @@ impl PyArgnums {
                         let output = f
                             .bind(py)
                             .call(PyTuple::new(py, values)?, Some(kwargs.bind(py)))?;
-                        Ok(output.cast::<PyTensor>()?.get().inner.clone())
+                        if !has_aux {
+                            return Ok((output.cast::<PyTensor>()?.get().inner.clone(), None));
+                        }
+                        let pair = output
+                            .cast_exact::<PyTuple>()
+                            .ok()
+                            .filter(|v| v.len() == 2)
+                            .ok_or_else(|| {
+                                PyTypeError::new_err("has_aux=True requires a (loss, aux) pair")
+                            })?;
+                        let loss = pair.get_item(0)?.cast::<PyTensor>()?.get().inner.clone();
+                        let aux = Aux::parse(&pair.get_item(1)?, &mut Vec::new())?;
+                        Ok((loss, Some(aux)))
                     })
                 })
             })
@@ -142,6 +157,7 @@ impl PyArgnums {
         Ok((
             value.into(),
             gradients.into_iter().map(PyTensor::from).collect(),
+            aux.map(|v| v.into_python(py)).transpose()?,
         ))
     }
 }

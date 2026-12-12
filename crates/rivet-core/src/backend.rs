@@ -27,6 +27,12 @@ macro_rules! backend_ops {
 }
 
 backend_ops! {
+    Narrow => "narrow",
+    Get => "get",
+    GetOnDim => "get_on_dim",
+    Slice => "slice",
+    Unfold => "unfold",
+    Flip => "flip",
     Add => "add",
     Sub => "sub",
     Div => "div",

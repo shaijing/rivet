@@ -2,7 +2,7 @@ use super::Tensor;
 #[cfg(feature = "autograd")]
 use crate::autograd::graph::ProductOp;
 #[cfg(feature = "autograd")]
-use crate::autograd::{ArithmeticRule, VjpRule};
+use crate::autograd::{ActivationRule, ArithmeticRule, VjpRule};
 use crate::ops::{BinaryOp, CmpOp, ElementwiseOp, ReduceOp, UnaryOp};
 use crate::storage::Storage;
 use crate::{DType, Error, Result, Shape, WithDType};
@@ -758,16 +758,34 @@ impl Tensor {
 
     fn elementwise(&self, op: ElementwiseOp) -> Result<Self> {
         check_untracked!(op.name(), self);
+        self.elementwise_value(op)
+    }
+
+    fn elementwise_value(&self, op: ElementwiseOp) -> Result<Self> {
         let storage = self.storage().elementwise(self.layout(), op)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
     pub fn exp(&self) -> Result<Self> {
-        self.elementwise(ElementwiseOp::Exp)
+        let output = self.elementwise_value(ElementwiseOp::Exp)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record_with_output([self], |out| {
+            Ok(VjpRule::Activation(ActivationRule::Exp(
+                out.save_value("exp")?,
+            )))
+        })?;
+        Ok(output)
     }
 
     pub fn log(&self) -> Result<Self> {
-        self.elementwise(ElementwiseOp::Log)
+        let output = self.elementwise_value(ElementwiseOp::Log)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([self], || {
+            Ok(VjpRule::Activation(ActivationRule::Log(
+                self.save_value("log")?,
+            )))
+        })?;
+        Ok(output)
     }
 
     pub fn log1p(&self) -> Result<Self> {
@@ -867,7 +885,6 @@ impl Tensor {
     }
 
     pub fn where_cond(&self, on_true: &Self, on_false: &Self) -> Result<Self> {
-        check_untracked!("where_cond", self, on_true, on_false);
         if self.dtype() != DType::U8 {
             return Err(Error::UnexpectedDType {
                 expected: DType::U8,
@@ -889,9 +906,16 @@ impl Tensor {
             .shape()
             .broadcast_shape_binary_op(on_true.shape())?
             .broadcast_shape_binary_op(on_false.shape())?;
-        let condition = self.broadcast_as(shape.clone())?;
-        let on_true = on_true.broadcast_as(shape.clone())?;
-        let on_false = on_false.broadcast_as(shape.clone())?;
+        let expand = |x: &Self| {
+            if x.shape() == &shape {
+                Ok(x.clone())
+            } else {
+                x.broadcast_as(&shape)
+            }
+        };
+        let condition = expand(self)?;
+        let on_true = expand(on_true)?;
+        let on_false = expand(on_false)?;
         let condition_storage = condition.storage();
         let true_storage = on_true.storage();
         let false_storage = on_false.storage();
@@ -903,7 +927,14 @@ impl Tensor {
             false_storage,
             on_false.layout(),
         )?;
-        Self::from_exact_owned_storage(storage, shape)
+        let output = Self::from_exact_owned_storage(storage, shape)?;
+        #[cfg(feature = "autograd")]
+        let output = output.record([&on_true, &on_false], || {
+            Ok(VjpRule::Activation(ActivationRule::Where(
+                condition.save_value("where_cond")?,
+            )))
+        })?;
+        Ok(output)
     }
 
     pub fn cat(tensors: &[&Self], dim: usize) -> Result<Self> {

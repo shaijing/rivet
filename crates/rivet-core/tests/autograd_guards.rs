@@ -27,7 +27,7 @@ fn all_tensor_positions_are_guarded_before_kernel_dispatch() -> Result<()> {
     rejected("min_dims", y.min_dims(&[], false));
     rejected("topk_with_indices", y.topk_with_indices(1, 0, true, true));
     rejected("var_mean", y.var_mean(0));
-    rejected("layer_norm", x.layer_norm(&[2, 2], None, Some(&y), 1e-5));
+    assert!(x.layer_norm(&[2, 2], None, Some(&y), 1e-5)?.requires_grad());
     rejected("einsum", Tensor::einsum("ij,ij->ij", &[&x, &y]));
     rejected(
         "pad_sequence",
@@ -63,7 +63,7 @@ fn exclusive_mutations_check_sources_before_writing() -> Result<()> {
 #[test]
 fn no_grad_views_and_shortcuts_do_not_escape_with_history() -> Result<()> {
     let x = Tensor::ones([2, 2], DType::F32, &Device::Cpu)?.require_grad()?;
-    rejected("narrow", x.narrow(0, 0, 2));
+    assert!(x.narrow(0, 0, 2)?.requires_grad());
     assert!(x.reshape([2, 2])?.requires_grad());
     assert!(x.to_device(&Device::Cpu)?.requires_grad());
     rejected("powi_scalar", x.powi_scalar(0));

@@ -7,6 +7,8 @@ The Python methods on `rivet.Tensor` call the corresponding `rivet_core::Tensor`
 - [First-order autograd and recording modes (中文)](autograd-recording.md)
 - [Multi-input gradients](autograd-multi.md), [broadcast arithmetic](autograd-arithmetic.md), [reductions and views](autograd-shape.md)
 - [Matrix products and linear regression training](autograd-training.md)
+- [Indexing](autograd-indexing.md), [activations](autograd-activation.md) and [feature normalization](autograd-normalization.md)
+- [Auxiliary outputs](autograd-aux.md) and [operator support matrix](autograd-support.md)
 - [Construction, arithmetic and indexed updates](tensor-basic.md)
 - [Signed axes, extrema and elementary functions](tensor-elementwise.md)
 - [Numeric checks, mask selection and label encoding](tensor-masks.md)

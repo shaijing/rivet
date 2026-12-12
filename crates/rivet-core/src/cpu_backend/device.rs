@@ -56,6 +56,7 @@ impl BackendDevice for CpuDevice {
     fn supports(&self, op: BackendOp, dtype: DType) -> bool {
         use BackendOp::*;
         match op {
+            Narrow | Get | GetOnDim | Slice | Unfold | Flip => true,
             Diagonal | Diag | Trace | Tril | Triu | TrilMask | TriuMask | Cross | MaxPool2d
             | AdaptiveMaxPool2d | Interpolate1d | Interpolate2d | UpsampleNearest1d
             | UpsampleNearest2d | Fold | Fold2d | ToMask | CopyManyTo => true,
