@@ -49,6 +49,7 @@ def gradients(
     seeds: _Seeds = None,
     *,
     unused: Literal["error", "none", "zero"] = "error",
+    create_graph: bool = False,
 ) -> tuple[Tensor | None, ...]: ...
 def backward_many(
     outputs: _Tensors, seeds: _Seeds = None, *, retain_graph: bool = False

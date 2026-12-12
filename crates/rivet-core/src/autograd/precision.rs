@@ -331,12 +331,10 @@ impl MixedRule {
             unreachable!()
         };
         // Reattach the outer F32 input only after widening its snapshot.
-        Ok(
-            match Node::project(&inputs[1 - position], &node.layer.outer) {
-                Some(edge) => value.with_history(Some(edge)),
-                None => value,
-            },
-        )
+        Ok(match node.project_operand(&inputs[1 - position]) {
+            Some(edge) => value.with_history(Some(edge)),
+            None => value,
+        })
     }
 
     pub(super) fn push(&self, node: &Node, position: usize, direction: &Tensor) -> Result<Tensor> {

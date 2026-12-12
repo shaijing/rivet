@@ -231,7 +231,7 @@ impl Node {
         }
         self.extras.get()?.retained.get()
     }
-    pub(super) fn run_hooks(&self, mut grad: Tensor) -> Result<Tensor> {
+    pub(super) fn run_hooks(&self, mut grad: Tensor, record: bool) -> Result<Tensor> {
         let Some(extra) = self.extras.get() else {
             return Ok(grad);
         };
@@ -274,7 +274,7 @@ impl Node {
                 {
                     return Err(super::higher_order("register_hook", grad.dtype()));
                 }
-                grad = if next.history().is_some_and(|n| n.layer.id.is_eager()) {
+                grad = if !record && next.history().is_some_and(|n| n.layer.id.is_eager()) {
                     next.detach()
                 } else {
                     next

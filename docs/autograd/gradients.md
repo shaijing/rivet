@@ -7,6 +7,7 @@
 | 查询标量可达的全部叶子 | `loss.gradients()?` | `loss.gradients()` | 保持原值 |
 | 查询指定种子下的全部叶子 | `y.gradients_with(&seed)?` | `y.gradients(seed)` | 保持原值 |
 | 按输入顺序查询叶子和中间值 | `gradients(&outputs, &inputs, &seeds, options)?` | `gradients(outputs, inputs, seeds, unused="error")` | 保持原值 |
+| 保留返回梯度的可微依赖 | `gradients_with_graph(&outputs, &inputs, &seeds, options)?` | `gradients(outputs, inputs, seeds, create_graph=True)` | 保持原值 |
 | 一次累积多个输出 | `backward_many(&outputs, &seeds)?` | `backward_many(outputs, seeds)` | 成功后累加到所有可达叶子 |
 
 ## 从叶子集合取出梯度
@@ -86,9 +87,34 @@ fn main() -> Result<()> {
 | `UnusedGrad::None` | `"none"` | 对应位置返回 None |
 | `UnusedGrad::Zero` | `"zero"` | 对应位置使用同形、同 dtype 和设备的零张量 |
 
-无历史输出报告 NoGraph，错误的种子形状或 dtype 报告 SeedMismatch。所有根完成计算后，`backward_many` 才提交持久梯度。任何一次失败后均可复用原图。已有图查询返回去图结果，普通带历史的种子作为常量使用。嵌套函数变换和跨层逸出的临时种子不能用于直接查询。需要二阶导数时，使用[嵌套函数变换](higher.md)。
+无历史输出报告 NoGraph，错误的种子形状或 dtype 报告 SeedMismatch。所有根完成计算后，`backward_many` 才提交持久梯度。任何一次失败后均可复用原图。默认查询返回去图结果，普通带历史的种子作为常量使用。默认查询不接受嵌套函数变换中的临时值。
 
 [Rust 回归](../../crates/rivet-core/tests/autograd_gradients.rs)验证所有权、失败原子性与重复身份。[Python 回归](../../tests/test_autograd_gradients.py)还覆盖并发访问、PyTorch 与 JAX 对照和中心差分。JAX 对照通过给中间值附加零扰动读取该节点的余切量。
+
+## 保留可微依赖
+
+Rust 的 `gradients_with_graph` 与 `gradients` 接受相同的参数。Python 使用关键字参数 `create_graph=True`。两者记录反传中对原始操作数、输出、显式种子和钩子返回值的依赖，包括本次未请求梯度的其他输入。常量导数和未用输入的零梯度可以没有历史。
+
+```python
+from rivet import Tensor
+from rivet.autograd import gradients
+
+x = Tensor(2.).require_grad()
+w = Tensor(3.).require_grad()
+y = x.square() * x
+dx, = gradients(y, x, w, create_graph=True)
+dxx, dxw = gradients(dx, (x, w))
+assert (dxx.item(), dxw.item()) == (36, 12)
+assert x.grad is None and w.grad is None
+y.backward()
+assert x.grad.item() == 12
+```
+
+查询只读取已有记录，允许重复读取已被普通 `backward` 消费的根。查询不会恢复该根的写入资格。需要多次累积同一根时，应在消费前使用 Rust 的 `backward_retain` 或 Python 的 `backward(retain_graph=True)`。持久叶子和保留中间值的梯度槽均保持去图。每次查询只在当前规则内恢复所需边，原图没有指回返回梯度的边。释放梯度后即可回收仅由它持有的记录。
+
+显式记录可在 `no_grad` 或活动的外层函数变换中使用，退出后恢复原模式。失效的临时输入、输出和种子均报告 `HigherOrderUnsupported`。若所请求的路径穿过检查点、依赖前向残差的自定义规则或隐式求解，现有记录不足以恢复全部依赖，查询也报告该错误。可根据相应规则支持的阶数改用[嵌套函数变换](higher.md)。
+
+[Rust 测试](../../crates/rivet-core/tests/autograd_query_graph.rs)和 [Python 测试](../../tests/test_autograd_query_graph.py)覆盖高阶导数、别名、多根、并行查询、记录复用和释放。
 
 ## 独占存储与首次提交
 

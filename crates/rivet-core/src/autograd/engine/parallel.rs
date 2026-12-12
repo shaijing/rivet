@@ -1,6 +1,6 @@
 //! Graph parallelism uses a pool owned by the current scope. Workers never
 //! lock gradient slots. The coordinator is the only writer to pending values.
-use super::{BackwardPlan, Node, NodeKind, SKIP, add, commit, propagate};
+use super::{BackwardPlan, Node, NodeKind, PlannedNode, SKIP, add, commit, propagate};
 use crate::autograd::{debug, mode};
 use crate::{Error, Result, Tensor, TensorId};
 use rayon::prelude::*;
@@ -9,7 +9,6 @@ use std::{
     cmp::Reverse,
     collections::HashMap,
     marker::PhantomData,
-    ops::Deref,
     rc::Rc,
     sync::{
         Arc,
@@ -100,13 +99,13 @@ struct Completed {
 }
 
 fn evaluate(
-    node: &Node,
+    node: &impl PlannedNode,
     index: usize,
     incoming: Tensor,
     edges: &[usize],
     keep: bool,
 ) -> Result<Completed> {
-    let grad = node.run_hooks(incoming)?;
+    let grad = node.run_hooks(incoming, node.original().is_some())?;
     let mut contributions = Vec::new();
     if let NodeKind::Op { rule, .. } = &node.kind {
         contributions.reserve(edges.len());
@@ -124,7 +123,7 @@ fn evaluate(
 }
 
 impl Pool {
-    pub(super) fn run<N: Deref<Target = Node> + Sync>(
+    pub(super) fn run<N: PlannedNode>(
         &self,
         plan: &BackwardPlan<N>,
         slots: &mut [Option<Tensor>],
@@ -162,7 +161,7 @@ impl Pool {
             }
             let keep = step.requested || persistent && node.retained().is_some();
             evaluate(
-                node,
+                &step.node,
                 index,
                 value,
                 &plan.parents[starts[index]..starts[index + 1]],
@@ -184,7 +183,8 @@ impl Pool {
                         .map(|(i, g)| {
                             let _layer = mode::enter(layer.clone());
                             let _reverse = mode::reverse(op, g.dtype(), layer.id)?;
-                            let _record = mode::GradModeGuard::new(!layer.id.is_eager());
+                            let _record =
+                                mode::GradModeGuard::new(N::RECORD || !layer.id.is_eager());
                             let _monitor = monitor.map(debug::AnomalyGuard::new);
                             let mut item = process((i, g))?;
                             if !self.deterministic {

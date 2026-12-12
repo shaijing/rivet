@@ -89,7 +89,9 @@ pub use parameters::{
     vjp_tree,
 };
 pub use precision::{AutocastGuard, MixedPrecision, autocast, current_autocast};
-pub use query::{GradOptions, UnusedGrad, backward_many, backward_many_retain, gradients};
+pub use query::{
+    GradOptions, UnusedGrad, backward_many, backward_many_retain, gradients, gradients_with_graph,
+};
 pub use scaler::{LossScaleState, LossScaler};
 pub use update::{sgd_step, sgd_step_many};
 pub(crate) mod graph;
@@ -291,13 +293,16 @@ fn execute_with_plan(
         return Err(higher_order(op, first.dtype));
     }
     let _precision = AutocastGuard::new(None);
-    let parent = if matches!(destination, Destination::Transform(_)) {
+    let recording = matches!(destination, Destination::Recorded(_));
+    let parent = if recording {
+        mode::active().id
+    } else if matches!(destination, Destination::Transform(_)) {
         pullback_scope(first.parent, seeds.iter().filter_map(|s| *s))
     } else {
         first.parent
     };
     let _scope = mode::reverse(op, first.dtype, parent)?;
-    let _recording = GradModeGuard::new(!parent.is_eager());
+    let _recording = GradModeGuard::new(recording || !parent.is_eager());
     if let Destination::Slots { retain } = destination {
         consume::transaction(outputs, op, retain, || {
             engine::run(outputs, seeds, destination, op, cache)

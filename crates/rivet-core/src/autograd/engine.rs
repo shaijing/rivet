@@ -10,9 +10,39 @@ pub(super) mod plan;
 mod workspace;
 pub(super) use plan::PlanCache;
 use plan::{BackwardPlan, SKIP};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-fn seed_for(output: &Output, seed: Option<&Tensor>, op: &'static str) -> Result<Tensor> {
+// One-shot recorded plans borrow the owning edge, so a saved output
+// can recover its original history without putting a cycle in the tape.
+struct Recorded<'a>(&'a Arc<Node>);
+impl Deref for Recorded<'_> {
+    type Target = Node;
+    fn deref(&self) -> &Node {
+        self.0
+    }
+}
+
+pub(super) trait PlannedNode: Deref<Target = Node> + Sync {
+    const RECORD: bool = false;
+    fn original(&self) -> Option<&Arc<Node>> {
+        None
+    }
+}
+impl PlannedNode for &Node {}
+impl PlannedNode for Arc<Node> {}
+impl PlannedNode for Recorded<'_> {
+    const RECORD: bool = true;
+    fn original(&self) -> Option<&Arc<Node>> {
+        Some(self.0)
+    }
+}
+
+fn seed_for(
+    output: &Output,
+    seed: Option<&Tensor>,
+    op: &'static str,
+    record: bool,
+) -> Result<Tensor> {
     let mismatch = |reason: String| {
         Error::Autograd(AutogradError {
             kind: AutogradErrorKind::SeedMismatch,
@@ -52,11 +82,13 @@ fn seed_for(output: &Output, seed: Option<&Tensor>, op: &'static str) -> Result<
         return Err(super::higher_order(op, seed.dtype()));
     }
     // Identity and add may pass this exact handle through to a leaf slot.
-    Ok(if seed.history().is_some_and(|n| n.layer.id.is_eager()) {
-        seed.detach()
-    } else {
-        seed.clone()
-    })
+    Ok(
+        if !record && seed.history().is_some_and(|n| n.layer.id.is_eager()) {
+            seed.detach()
+        } else {
+            seed.clone()
+        },
+    )
 }
 
 type Update<'a> = (&'a Node, &'a Mutex<Option<Tensor>>, Tensor);
@@ -96,6 +128,7 @@ pub(super) enum Destination<'a> {
     Slots { retain: bool },
     Leaves,
     Targets(&'a [TensorId]),
+    Recorded(&'a [TensorId]),
     Transform(&'a [TensorId]),
 }
 
@@ -153,7 +186,7 @@ pub(super) fn run(
             .flatten()
             .all(|n| n.id == *target && n.extras.get().is_none())
     {
-        let seed = seed_for(output, seeds.first().copied().flatten(), op)?;
+        let seed = seed_for(output, seeds.first().copied().flatten(), op, false)?;
         let mut result = None;
         for (position, edge) in inputs.iter().enumerate() {
             if edge.is_some() {
@@ -163,7 +196,10 @@ pub(super) fn run(
         return Ok(result.into_iter().map(|value| (*target, value)).collect());
     }
     let seed_at = |i: usize| seeds.get(i).copied().flatten();
-    if let Some(cache) = cache {
+    if matches!(destination, Destination::Recorded(_)) {
+        let plan = plan::build(outputs, destination, Recorded);
+        traverse(&plan, outputs, seed_at, op, false)
+    } else if let Some(cache) = cache {
         traverse(cache.get(outputs, destination), outputs, seed_at, op, false)
     } else {
         let plan = plan::build(outputs, destination, |node| node.as_ref());
@@ -177,7 +213,7 @@ pub(super) fn run(
     }
 }
 
-pub(super) fn traverse<'a, N: Deref<Target = Node> + Sync>(
+pub(super) fn traverse<'a, N: PlannedNode>(
     plan: &BackwardPlan<N>,
     outputs: &[Output],
     seed_at: impl Fn(usize) -> Option<&'a Tensor>,
@@ -187,7 +223,7 @@ pub(super) fn traverse<'a, N: Deref<Target = Node> + Sync>(
     workspace::with_slots(plan.steps.len(), |slots| {
         // Validate even disconnected outputs, then merge repeated roots.
         for (i, (&slot, output)) in plan.roots.iter().zip(outputs).enumerate() {
-            let initial = seed_for(output, seed_at(i), op)?;
+            let initial = seed_for(output, seed_at(i), op, N::RECORD)?;
             if slot != SKIP {
                 add(&mut slots[slot], initial)?;
                 plan.steps[slot]
@@ -208,7 +244,7 @@ pub(super) fn traverse<'a, N: Deref<Target = Node> + Sync>(
             let grad = slots[slot]
                 .take()
                 .expect("planned node has an incoming gradient");
-            let grad = node.run_hooks(grad)?;
+            let grad = node.run_hooks(grad, N::RECORD)?;
             match &node.kind {
                 NodeKind::Leaf { .. } if step.requested => {}
                 NodeKind::Leaf { slot: Some(slot) } => {
@@ -219,7 +255,7 @@ pub(super) fn traverse<'a, N: Deref<Target = Node> + Sync>(
                 NodeKind::Op { inputs, rule } => {
                     let (rest, edges) = remaining.split_at(remaining.len() - inputs.len());
                     remaining = rest;
-                    propagate(node, rule, edges, &grad, |parent, delta| {
+                    propagate(&step.node, rule, edges, &grad, |parent, delta| {
                         let accumulated = slots[parent].is_some();
                         add(&mut slots[parent], delta)?;
                         if accumulated {
@@ -249,15 +285,23 @@ pub(super) fn traverse<'a, N: Deref<Target = Node> + Sync>(
 }
 
 fn propagate(
-    node: &Node,
+    node: &impl PlannedNode,
     rule: &super::VjpRule,
     edges: &[usize],
     grad: &Tensor,
     mut emit: impl FnMut(usize, Tensor) -> Result<()>,
 ) -> Result<()> {
-    let mut joint = if !edges.iter().any(|&p| p != SKIP) {
-        None
-    } else if let Some(r) = rule.compiled() {
+    if !edges.iter().any(|&p| p != SKIP) {
+        return Ok(());
+    }
+    let _projection = node.original().map(super::query::project);
+    if node.original().is_some()
+        && let Some(custom) = rule.custom()
+        && custom.needs_primals()
+    {
+        return Err(super::query::unsupported(custom.op_name(), grad.dtype()));
+    }
+    let mut joint = if let Some(r) = rule.compiled() {
         Some(r.apply(node, grad)?.into_iter())
     } else {
         rule.custom()

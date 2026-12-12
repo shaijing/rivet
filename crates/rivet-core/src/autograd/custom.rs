@@ -297,6 +297,12 @@ impl CustomRule {
         )
     }
 
+    // Pure linear adapters need only the supplied cotangent. User
+    // callbacks and implicit solves can hold detached forward residuals.
+    pub(super) fn needs_primals(&self) -> bool {
+        matches!(self.0.as_ref(), Kind::Call(_) | Kind::Implicit(_))
+    }
+
     pub(super) fn op_name(&self) -> &'static str {
         match self.0.as_ref() {
             Kind::Implicit(rule) => rule.op,

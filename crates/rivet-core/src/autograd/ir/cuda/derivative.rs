@@ -90,7 +90,7 @@ impl CudaRule {
             .iter()
             .zip(inputs)
             .map(|(t, edge)| {
-                if let Some(history) = Node::project(edge, &node.layer.outer) {
+                if let Some(history) = node.project_operand(edge) {
                     t.clone()
                         .with_source(&t.source()?.with_history(Some(history)))
                 } else {

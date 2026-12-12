@@ -123,15 +123,17 @@ fn query_error(error: Error) -> PyErr {
 
 /// Query an existing graph in input order without updating leaf slots.
 /// Accept one Tensor or a sequence for each of outputs, inputs and seeds.
+/// With create_graph=True, preserve dependencies on primals and seeds.
 /// The unused policy is 'error', 'none' or 'zero'.
 #[pyfunction]
-#[pyo3(signature = (outputs, inputs, seeds=None, *, unused="error"))]
+#[pyo3(signature = (outputs, inputs, seeds=None, *, unused="error", create_graph=false))]
 fn gradients<'py>(
     py: Python<'py>,
     outputs: &Bound<'py, PyAny>,
     inputs: &Bound<'py, PyAny>,
     seeds: Option<&Bound<'py, PyAny>>,
     unused: &str,
+    create_graph: bool,
 ) -> PyResult<Bound<'py, PyTuple>> {
     let unused = match unused {
         "error" => UnusedGrad::Error,
@@ -146,8 +148,13 @@ fn gradients<'py>(
     let outputs = one_or_many(outputs, tensor)?;
     let inputs = one_or_many(inputs, tensor)?;
     let seeds = parse_seeds(seeds)?;
+    let query = if create_graph {
+        autograd::gradients_with_graph
+    } else {
+        autograd::gradients
+    };
     let result = py
-        .detach(|| autograd::gradients(&outputs, &inputs, &seeds, GradOptions { unused }))
+        .detach(|| query(&outputs, &inputs, &seeds, GradOptions { unused }))
         .map_err(query_error)?;
     PyTuple::new(py, result.into_iter().map(|v| v.map(PyTensor::from)))
 }

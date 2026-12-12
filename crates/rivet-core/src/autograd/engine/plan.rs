@@ -39,7 +39,9 @@ pub(in crate::autograd) fn build<'a, N>(
     save: impl Fn(&'a Arc<Node>) -> N,
 ) -> BackwardPlan<N> {
     let targets = match destination {
-        Destination::Targets(ids) | Destination::Transform(ids) => Some(ids),
+        Destination::Recorded(ids) | Destination::Targets(ids) | Destination::Transform(ids) => {
+            Some(ids)
+        }
         _ => None,
     };
     debug_assert!(targets.is_none_or(|ids| ids.is_sorted()));
@@ -67,7 +69,7 @@ pub(in crate::autograd) fn build<'a, N>(
                 Destination::Slots { .. } => false,
                 Destination::Leaves => leaf,
                 Destination::Transform(_) if !leaf => false,
-                Destination::Targets(t) | Destination::Transform(t) => {
+                Destination::Recorded(t) | Destination::Targets(t) | Destination::Transform(t) => {
                     t.binary_search(&node.id).is_ok()
                 }
             };

@@ -1,7 +1,61 @@
 //! Existing-graph queries do not create temporary identities.
-use super::{Destination, Gradients, Output, execute, reject_temporary};
+use super::{Destination, Gradients, Output, execute, graph::Node, mode, reject_temporary};
 use crate::{DType, Error, Result, Tensor, TensorId};
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
+
+// Only the current rule may restore its own saved inputs and output.
+// A nested transform, even on the same thread, still projects its own
+// nodes normally. No original node holds a pointer to the derivative.
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<Node>>> = const { RefCell::new(None) };
+}
+
+pub(super) fn project(node: &Arc<Node>) -> impl Drop {
+    std::mem::DropGuard::new(CURRENT.replace(Some(node.clone())), |old| CURRENT.set(old))
+}
+
+impl Node {
+    pub(super) fn in_query(&self) -> bool {
+        CURRENT.with_borrow(|n| n.as_deref().is_some_and(|n| std::ptr::eq(n, self)))
+    }
+
+    pub(super) fn project_operand(&self, input: &Option<Arc<Node>>) -> Option<Arc<Node>> {
+        if self.in_query() {
+            input.clone()
+        } else {
+            Self::project(input, &self.layer.outer)
+        }
+    }
+
+    pub(super) fn project_result(&self) -> Option<Arc<Node>> {
+        if self.in_query() {
+            CURRENT.with_borrow(Clone::clone)
+        } else {
+            self.outer.clone()
+        }
+    }
+}
+
+pub(super) fn unsupported(op: &'static str, dtype: DType) -> Error {
+    Error::Autograd(super::AutogradError {
+        kind: super::AutogradErrorKind::HigherOrderUnsupported,
+        op: "gradients",
+        dtype,
+        reason: format!("cannot reconstruct {op} dependencies from an existing record").into(),
+    })
+}
+
+fn validate(t: &Tensor, create_graph: bool, op: &'static str) -> Result<()> {
+    if !create_graph {
+        return reject_temporary(t, op);
+    }
+    if t.history()
+        .is_some_and(|n| !mode::active().contains(&n.layer))
+    {
+        return Err(super::higher_order(op, t.dtype()));
+    }
+    Ok(())
+}
 
 /// How an explicit query treats a target disconnected from every root.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +81,7 @@ fn direct(
     let roots = outputs
         .iter()
         .map(|t| {
-            reject_temporary(t, op)?;
+            validate(t, matches!(destination, Destination::Recorded(_)), op)?;
             Ok(Output::new(t))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -44,6 +98,28 @@ pub fn gradients(
     seeds: &[Option<Tensor>],
     options: GradOptions,
 ) -> Result<Vec<Option<Tensor>>> {
+    query(outputs, inputs, seeds, options, false)
+}
+
+/// Like [gradients], but retain differentiable dependencies of the returned
+/// cotangents on recorded primals and explicit seeds. Constant derivatives
+/// may have no history. Queries never consume roots or write gradient slots.
+pub fn gradients_with_graph(
+    outputs: &[Tensor],
+    inputs: &[Tensor],
+    seeds: &[Option<Tensor>],
+    options: GradOptions,
+) -> Result<Vec<Option<Tensor>>> {
+    query(outputs, inputs, seeds, options, true)
+}
+
+fn query(
+    outputs: &[Tensor],
+    inputs: &[Tensor],
+    seeds: &[Option<Tensor>],
+    options: GradOptions,
+    create_graph: bool,
+) -> Result<Vec<Option<Tensor>>> {
     if inputs.is_empty() {
         return Err(Error::InvalidArgument {
             op: "gradients",
@@ -52,7 +128,7 @@ pub fn gradients(
     }
     let mut targets = Vec::with_capacity(inputs.len());
     for x in inputs {
-        reject_temporary(x, "gradients")?;
+        validate(x, create_graph, "gradients")?;
         if !matches!(x.dtype(), DType::F32 | DType::F64) {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "gradients",
@@ -63,7 +139,12 @@ pub fn gradients(
     }
     targets.sort_unstable();
     targets.dedup();
-    let table = direct(outputs, seeds, Destination::Targets(&targets), "gradients")?;
+    let destination = if create_graph {
+        Destination::Recorded(&targets)
+    } else {
+        Destination::Targets(&targets)
+    };
+    let table = direct(outputs, seeds, destination, "gradients")?;
     inputs
         .iter()
         .map(|input| match table.get(&input.id()) {

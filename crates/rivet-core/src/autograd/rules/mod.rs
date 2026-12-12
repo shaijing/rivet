@@ -50,7 +50,7 @@ struct Context<'a>(&'a Node, bool);
 
 impl Context<'_> {
     fn recording(&self) -> bool {
-        self.1 || !self.0.layer.parent.is_eager()
+        self.1 || !self.0.layer.parent.is_eager() || self.0.in_query()
     }
 
     fn input(&self, saved: &SavedTensor, position: usize) -> Result<Tensor> {
@@ -58,18 +58,16 @@ impl Context<'_> {
         let NodeKind::Op { inputs, .. } = &self.0.kind else {
             unreachable!()
         };
-        Ok(
-            match Node::project(&inputs[position], &self.0.layer.outer) {
-                Some(edge) => value.with_history(Some(edge)),
-                None => value,
-            },
-        )
+        Ok(match self.0.project_operand(&inputs[position]) {
+            Some(edge) => value.with_history(Some(edge)),
+            None => value,
+        })
     }
 
     fn output(&self, saved: &SavedTensor) -> Result<Tensor> {
         let value = Tensor::from_saved(saved)?;
-        Ok(match &self.0.outer {
-            Some(edge) => value.with_history(Some(edge.clone())),
+        Ok(match self.0.project_result() {
+            Some(edge) => value.with_history(Some(edge)),
             None => value,
         })
     }
@@ -83,6 +81,9 @@ pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor)
         VjpRule::Linearized(trace) => apply(node, &trace.0, position, grad),
         VjpRule::Compiled(_) => unreachable!("compiled adjoints are evaluated jointly"),
         VjpRule::Mixed(rule) => rule.apply(node, position, grad),
+        VjpRule::Checkpoint(_) if node.in_query() => {
+            Err(super::query::unsupported("checkpoint", grad.dtype()))
+        }
         VjpRule::Checkpoint(rule) => rule.apply(node, grad),
         VjpRule::Custom(rule) => {
             rule.apply(grad)?
