@@ -424,3 +424,15 @@ fn structured_operations_reject_invalid_shapes_and_handle_empty_matrices() {
         assert_eq!(matrix.symmetric_matmul(&rhs, true).unwrap().dims(), &[0, 2]);
     }
 }
+
+#[test]
+fn eig_sorts_right_eigenvectors_with_their_values() {
+    for dtype in [DType::F32, DType::F64] {
+        let a = tensor(&[4., 0., 4., 1.], (2, 2), dtype)
+            .transpose(0, 1)
+            .unwrap();
+        let (values, vectors) = a.eig().unwrap();
+        check(&values, &[1., 4.]);
+        check(&vectors, &[0.8, 1., -0.6, 0.]);
+    }
+}

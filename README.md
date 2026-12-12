@@ -462,13 +462,16 @@ operators, migrated augmentation policies and remaining interface gaps.
 
 Rust and Python source builds require BLAS and mimalloc. Cargo builds
 mimalloc automatically. The `rivet-blas-sys` binding links dynamically to
-LP64 OpenBLAS by default.
+LP64 OpenBLAS by default. General eigendecomposition also requires LAPACKE.
 
 On Linux, install the OpenBLAS development package so `pkg-config --libs openblas`
-works. On macOS, install `openblas` and `pkgconf` with Homebrew and set
+works. If LAPACKE is packaged separately, install its development package
+as well (on Ubuntu, install both `libopenblas-pthread-dev` and `liblapacke-dev`).
+On macOS, install `openblas` and `pkgconf` with Homebrew and set
 `PKG_CONFIG_PATH="$(brew --prefix openblas)/lib/pkgconfig"`.
 On Windows x64 with MSVC, set `VCPKG_ROOT` to your vcpkg installation and
-run `vcpkg install openblas:x64-windows`. For a local build, register the
+run `./.github/scripts/install-openblas.ps1` in PowerShell to enable LAPACKE.
+For a local build, register the
 vcpkg `installed/x64-windows/bin` directory with `os.add_dll_directory()`
 before importing Rivet and keep the returned handle open.
 The Windows wheel workflow bundles the required DLLs with `delvewheel`.
