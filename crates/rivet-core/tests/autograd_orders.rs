@@ -100,6 +100,21 @@ fn verify(name: &str) -> Result<()> {
     use BackendOp::*;
     type Operation = fn(&Tensor) -> Result<Tensor>;
     let (op, method): (BackendOp, Operation) = match name {
+        // Exercise the private scan adapters through the public transform.
+        // A full two-row run visits the read, singleton and append paths.
+        "Ops::element" | "Ops::singleton" | "Ops::append" => (
+            match name {
+                "Ops::element" => IndexSelect,
+                "Ops::singleton" => Reshape,
+                _ => IndexAdd,
+            },
+            |x| {
+                let init = Tensor::zeros((), x.dtype(), x.device())?;
+                let (_, ys) =
+                    rivet_core::autograd::scan(|c, t| Ok((c.clone(), t.square()?)), &init, x)?;
+                Ok(ys)
+            },
+        ),
         "max_all" => (Max, Tensor::max_all),
         "min_all" => (Min, Tensor::min_all),
         "max_dims" => (Max, |x| x.max_dims(&[0, 1], true)),

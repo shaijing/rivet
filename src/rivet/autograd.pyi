@@ -660,6 +660,8 @@ class Primitive:
         key: RandomKey | None = None,
     ) -> None: ...
     @property
+    def branches(self) -> list[Program]: ...
+    @property
     def random_key(self) -> RandomKey | None: ...
     @property
     def random_batch_rank(self) -> int | None: ...
@@ -868,3 +870,70 @@ def jit(
 def jit(
     f: None = None, *, static_argnums: int | tuple[int, ...] = ()
 ) -> Callable[[Callable[..., object]], Jit]: ...
+def scan[T: (Tensor, Expr)](
+    f: Callable[[T, T], tuple[T, T]],
+    init: T,
+    xs: T,
+    *,
+    length: int | None = None,
+    reverse: bool = False,
+    output_spec: TensorSpec | None = None,
+) -> tuple[T, T]: ...
+@overload
+def fori_loop[T: (Tensor, Expr)](
+    lower: int, upper: int, body_fun: Callable[[int, T], T], init_val: T
+) -> T: ...
+@overload
+def fori_loop(
+    lower: int | Tensor,
+    upper: int | Tensor,
+    body_fun: Callable[[int, Tensor], Tensor],
+    init_val: Tensor,
+    *,
+    max_steps: int,
+) -> Tensor: ...
+def while_loop(
+    cond_fun: Callable[[Tensor], bool | Tensor],
+    body_fun: Callable[[Tensor], Tensor],
+    init_val: Tensor,
+    *,
+    max_steps: int,
+) -> Tensor: ...
+
+class ImplicitOperator:
+    def __call__(self, x: Tensor) -> Tensor: ...
+
+type _Solve = Callable[[ImplicitOperator, Tensor], Tensor]
+
+def custom_linear_solve(
+    matvec: Callable[..., Tensor],
+    b: Tensor,
+    solve: _Solve,
+    transpose_solve: _Solve,
+    *,
+    params: Sequence[Tensor] = (),
+    rtol: float = 1e-5,
+    atol: float = 1e-7,
+) -> Tensor: ...
+def custom_root(
+    f: Callable[..., Tensor],
+    initial_guess: Tensor,
+    solve: _Solve,
+    tangent_solve: _Solve,
+    transpose_solve: _Solve,
+    *,
+    params: Sequence[Tensor] = (),
+    rtol: float = 1e-5,
+    atol: float = 1e-7,
+) -> Tensor: ...
+def cond[T: (Tensor, Expr)](
+    pred: bool | int | Tensor | Expr,
+    true_fun: Callable[..., T],
+    false_fun: Callable[..., T],
+    *operands: Tensor | Expr,
+) -> T: ...
+def switch[T: (Tensor, Expr)](
+    index: int | Tensor | Expr,
+    branches: Sequence[Callable[..., T]],
+    *operands: Tensor | Expr,
+) -> T: ...

@@ -2,6 +2,12 @@
 //! Explicit backward accumulates into leaves. Function transforms return gradients directly.
 
 mod accumulation;
+mod implicit;
+pub use implicit::{ImplicitOperator, SolveOptions, custom_linear_solve, custom_root};
+mod loops;
+mod scan;
+pub use loops::{LoopBound, dynamic_fori_loop, while_loop};
+pub use scan::{ScanOptions, ScanValue, fori_loop, scan, scan_with};
 mod aux;
 mod with_aux;
 pub use with_aux::*;
@@ -25,10 +31,10 @@ pub use ir::linear::{
     LinearBatchStats, LinearMap, LinearizedProgram, VerifiedLinearProgram, transpose,
 };
 pub use ir::{
-    CompiledProgram, Expr, IndexAction, Instruction, Jit, Primitive, PrimitiveCapability,
+    Branch, CompiledProgram, Expr, IndexAction, Instruction, Jit, Primitive, PrimitiveCapability,
     PrimitiveId, PrimitiveRef, PrimitiveRegistry, PrimitiveTangent, PrimitiveTransform, Program,
-    RandomDraw, StaticJit, TensorSpec, eval_shape, jit, jit_with_static, make_ir, tracing_ir,
-    try_make_ir,
+    RandomDraw, StaticJit, TensorSpec, branch_index, cond, eval_shape, jit, jit_with_static,
+    make_ir, switch, tracing_ir, try_make_ir,
 };
 mod jacobian;
 pub(crate) mod vmap;

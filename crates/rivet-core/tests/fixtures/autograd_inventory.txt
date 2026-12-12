@@ -149,3 +149,8 @@ linalg stop givens_rotation
 linalg discrete argmax_abs
 linalg unsupported matrix_copy
 linalg unsupported symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_update
+
+# Private scan trait implementations on Tensor are included in the AST audit.
+rust discrete Ops::signature Ops::check_peer
+rust stop Ops::empty Ops::direct_stack
+rust composite Ops::element Ops::singleton Ops::append

@@ -1,0 +1,38 @@
+# 分支、循环与隐式求解
+
+这些接口在 Rust 中位于 `rivet_core::autograd`，Python 位于 `rivet.autograd`。
+
+## 单结果分支
+
+Rust 用 `cond(&predicate, on_true, on_false)` 和 `switch(&index, branches)` 执行无参闭包。branch_index 也可直接解析选择器。追踪时在 Expr 上调用 cond 或 switch，显式传入分支 Program 和操作数切片。Python 形式为 `cond(pred, true_fun, false_fun, *operands)` 和 `switch(index, branches, *operands)`。至少提供一个操作数。条件为零时走假分支。switch 要求有限整数，超界下标截至首尾。
+
+具体标量只调用选中的函数。符号选择器在独立的作用域中各追踪一次，检查操作数和单结果规格。跨作用域的数据依赖须通过操作数显式传入。可用 Rust 的 Branch::branches() 或 Python 的 Primitive.branches 检查分支体。选择器导数为零，操作数按独立位置求导。标量分支只读取选中分支的系数。映射后的分支计算各分支的整批结果再逐样本选择，保留共享系数的完整形状。当前原生编译拒绝动态分支。
+
+```python
+from rivet import Tensor
+from rivet.autograd import cond, make_ir, scan
+
+x = Tensor(3.)
+choose = make_ir(lambda flag, a: cond(flag, lambda z: z.square(), lambda z: -z, a), x, x)
+y, push = choose.linearize()(Tensor(1.), x)
+assert y.item() == 9 and push(Tensor(0.), Tensor(2.)).item() == 12
+carry, ys = scan(lambda c, a: (c + a, c + a), Tensor(0.), Tensor([1., 2., 3.]))
+assert carry.item() == 6 and ys.numpy().tolist() == [1., 3., 6.]
+```
+
+## 循环
+
+| 接口 | 执行与微分约定 |
+| --- | --- |
+| scan、scan_with | 沿首轴遍历。单步返回新状态和单步输出。反向扫描仍按原索引排列输出。空序列不调用回调，单步规格使用 output_spec 或初值规格。Rust 由 ScanOptions 指定选项。 |
+| fori_loop | 静态整数上下界，左闭右开。Rust 与 Python 均接收 body(index, carry)。静态循环与 scan 在 SSA 中按步展开，支持 JIT 和高阶变换。 |
+| dynamic_fori_loop | Python 用 fori_loop 的整数 Tensor 边界及 max_steps。Rust 用 LoopBound。执行前检查步数，超限拒绝。 |
+| while_loop | 必须给出 max_steps。谓词读取脱离当前记录的状态。条件仍成立且已达上限时报告错误。 |
+
+状态的形状、类型和设备必须保持不变。动态循环当前限于 eager 的单张量状态，保存实际执行路径供反向重用，空间随步数增长。不会在反向重跑用户回调。静态 SSA 展开会随步数增加程序大小。
+
+## 隐式求解
+
+custom_linear_solve 解 A(p)x = b，custom_root 解 F(x,p) = 0。Python 通过 params 传入张量参数，回调分别接收 (x, *params)。Rust 回调接收 x 和参数切片，容差由 SolveOptions 指定。求解器接收一个 ImplicitOperator 和右端或初始猜测，可使用矩阵自由方法。Rust 调用算子的 apply，Python 直接调用对象。调用者需要提供转置求解器，求根另需线性化系统的求解器。
+
+局部雅可比必须可逆。对解方程求一阶导数，求解迭代和初值不参与求导。线性系统的方向方程为 A dx = db − dA x。求根的方向方程为 Fₓ dx = −Fₚ dp。反向求解相应的转置系统。残差无穷范数须不超过 atol + rtol × 参考值，参考值分别取右端和初始残差的无穷范数。非有限值和未收敛会报错。当前不支持二阶隐式微分。

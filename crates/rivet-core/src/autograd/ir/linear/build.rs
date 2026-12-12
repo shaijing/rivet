@@ -127,10 +127,19 @@ impl Program {
     /// Emit linear instructions while walking primal SSA, without tracing a
     /// dummy direction. The primal program exposes only live coefficients.
     pub fn linearize(&self) -> Result<LinearizedProgram> {
+        self.linearize_one(None)
+    }
+
+    pub(super) fn linearize_one(&self, active: Option<usize>) -> Result<LinearizedProgram> {
         self.validate()?;
-        let mut draft = Draft::new(&self.inputs);
+        let mut draft = Draft::new(active.map_or(self.inputs.as_slice(), |i| {
+            std::slice::from_ref(&self.inputs[i])
+        }));
         let mut directions = (0..self.inputs.len())
-            .map(|i| Some(draft.input(i)))
+            .map(|i| match active {
+                None => Some(draft.input(i)),
+                Some(pos) => (pos == i).then(|| draft.input(0)),
+            })
             .collect::<Vec<_>>();
         let mut saved = HashMap::new();
         let mut outputs = self.outputs.clone();
@@ -170,6 +179,11 @@ impl Program {
                     b.residual(spec.clone())
                 })
             };
+            if let Primitive::Branch(region) = &step.op {
+                let result = draft.selection(region, step, &mut primal, &ds, save)?;
+                directions.push(result);
+                continue;
+            }
             if matches!(step.op, Primitive::Matmul) {
                 let mut total = None;
                 for (pos, &d) in ds.iter().enumerate() {

@@ -51,6 +51,20 @@ fn local(
     let x = input(0);
     let target = &input(position).spec().shape;
     let output = &y.spec().shape;
+    if let Branch(b) = &step.op {
+        if position == 0 {
+            return Ok(None);
+        }
+        let args = step
+            .args
+            .iter()
+            .map(|&i| &values[i])
+            .chain([d])
+            .collect::<Vec<_>>();
+        return y
+            .bind(Branch(b.partial(position - 1, transpose)?), &args)
+            .map(Some);
+    }
     if let Some(fragment) = Fragment::stage(
         &step.op,
         &step.args,

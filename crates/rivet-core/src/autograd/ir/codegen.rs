@@ -327,7 +327,9 @@ impl Emitter<'_> {
                 Sigmoid => format!("rv_sigmoid({a})"),
                 Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
                 Index(_) | IndexedAdd(_) => unreachable!("index stage boundary"),
-                Constant(_) | Random(_) | Matmul | Sum(..) | Mean(..) => unreachable!("stage boundary"),
+                Constant(_) | Random(_) | Branch(_) | Matmul | Sum(..) | Mean(..) => {
+                    unreachable!("stage boundary")
+                }
             };
             let t = ty(step.spec.dtype);
             writeln!(self.source, "        const {t} v{id} = ({t})({expr});").expect("string");
@@ -611,6 +613,13 @@ impl Emitter<'_> {
 }
 
 pub(super) fn emit(p: &Program) -> Result<KernelSource> {
+    if let Some(s) = p
+        .steps
+        .iter()
+        .find(|s| matches!(s.op, Primitive::Branch(_)))
+    {
+        return Err(Error::UnsupportedBackendOperation { op: s.op.name() });
+    }
     let bytes = (0..p.uses.len())
         .map(|id| {
             let spec = p.spec(id);

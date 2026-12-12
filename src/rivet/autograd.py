@@ -31,6 +31,7 @@ from ._rivet import (
     Graph,
     GraphNode,
     HookHandle,
+    ImplicitOperator,
     Jit,
     JvpStats,
     LinearBatchStats,
@@ -46,11 +47,15 @@ from ._rivet import (
     Pullback,
     Tensor,
     TensorSpec,
+    _static_fori_loop,
     autocast,
     backward_many,
     checkpoint,
     checkpoint_sequential,
+    cond,
     current_autocast,
+    custom_linear_solve,
+    custom_root,
     detect_anomaly,
     enable_grad,
     eval_shape,
@@ -63,8 +68,11 @@ from ._rivet import (
     no_grad,
     parallel_backward,
     register_pytree_node,
+    scan,
     sgd_step,
+    switch,
     unregister_pytree_node,
+    while_loop,
 )
 from ._vmap import custom_vmap, vmap
 
@@ -78,6 +86,7 @@ __all__ = [
     "Graph",
     "GraphNode",
     "HookHandle",
+    "ImplicitOperator",
     "Jit",
     "JvpStats",
     "LinearBatchStats",
@@ -100,14 +109,18 @@ __all__ = [
     "backward_many",
     "checkpoint",
     "checkpoint_sequential",
+    "cond",
     "current_autocast",
     "custom_jvp",
+    "custom_linear_solve",
+    "custom_root",
     "custom_vjp",
     "custom_vmap",
     "detect_anomaly",
     "directional_derivative",
     "enable_grad",
     "eval_shape",
+    "fori_loop",
     "grad",
     "gradcheck",
     "gradgradcheck",
@@ -131,12 +144,15 @@ __all__ = [
     "no_grad",
     "parallel_backward",
     "register_pytree_node",
+    "scan",
     "sgd_step",
+    "switch",
     "tree_flatten",
     "unregister_pytree_node",
     "value_and_grad",
     "vjp",
     "vmap",
+    "while_loop",
 ]
 
 
@@ -158,3 +174,14 @@ def jit(f=None, *, static_argnums=()):
     if getattr(f, "__objclass__", None) is Tensor:
         f = getattr(Expr, f.__name__, f)
     return Jit(f, static_argnums)
+
+
+def fori_loop(lower, upper, body_fun, init_val, *, max_steps=None):
+    """Use static unfolding for integer bounds and bounded replay for tensor bounds."""
+    if type(lower) is int and type(upper) is int and max_steps is None:
+        return _static_fori_loop(lower, upper, body_fun, init_val)
+    if max_steps is None:
+        raise TypeError("tensor loop bounds require max_steps")
+    from ._rivet import _dynamic_fori_loop
+
+    return _dynamic_fori_loop(lower, upper, body_fun, init_val, max_steps=max_steps)

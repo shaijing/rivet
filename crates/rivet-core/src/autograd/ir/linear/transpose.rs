@@ -66,6 +66,10 @@ pub fn transpose(program: &VerifiedLinearProgram) -> Result<VerifiedLinearProgra
             continue;
         };
         match op {
+            LinearOp::Branch(branch, x) => {
+                let term = b.push(LinearOp::Branch(Box::new(branch.adjoint(&b)?), g))?;
+                b.add(&mut slots[x.1], term)?;
+            }
             LinearOp::Matrix(m, x) => {
                 let adjoint = super::matrix::Matrix {
                     factor: ResidualId(b.arena, m.factor.1),

@@ -149,7 +149,8 @@ impl PrimitiveTangent {
                 continue;
             }
             let stopped = matches!(step.op, Primitive::StopGradient | Primitive::Powf(0.));
-            for &arg in &step.args {
+            for (pos, &arg) in step.args.iter().enumerate() {
+                let stopped = stopped || pos == 0 && matches!(step.op, Primitive::Branch(_));
                 if activity[arg] != Active {
                     activity[arg] = if stopped { Zero } else { path };
                 }

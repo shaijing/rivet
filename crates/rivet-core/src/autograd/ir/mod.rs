@@ -10,6 +10,8 @@ pub use cache::{Jit, StaticJit, jit, jit_with_static};
 pub use compiled::CompiledProgram;
 pub(crate) use compiled::CompiledRule;
 mod batch;
+mod branch;
+pub use branch::{Branch, branch_index, cond, switch};
 mod convolution;
 mod optimize;
 mod primitive;
@@ -119,6 +121,12 @@ macro_rules! binary {
 }
 
 impl Expr {
+    pub(super) fn check_scan_peer(&self, other: &Self) -> Result<()> {
+        if !self.trace.ptr_eq(&other.trace) || self.trace.upgrade().is_none() {
+            return Err(invalid("expected a live expression from the same trace"));
+        }
+        Ok(())
+    }
     pub fn spec(&self) -> &TensorSpec {
         &self.spec
     }

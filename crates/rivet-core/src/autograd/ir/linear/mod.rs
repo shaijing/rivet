@@ -2,6 +2,7 @@
 //! Coefficients are parameters of the program, never literals in the code.
 pub(in crate::autograd) mod batched;
 pub use batched::LinearBatchStats;
+mod branch;
 mod build;
 pub(super) mod index;
 pub(super) mod matrix;
@@ -99,6 +100,7 @@ enum LinearOp {
     Zero(TensorSpec),
     Add(TangentId, TangentId),
     Matrix(matrix::Matrix, TangentId),
+    Branch(Box<branch::Selection>, TangentId),
     Apply(Action<ResidualId>, TangentId),
 }
 
@@ -172,6 +174,7 @@ impl Draft {
         let infer =
             |p: Primitive, xs: &[&TensorSpec]| p.infer(xs).map_err(|e| invalid(p.name(), limit, e));
         match op {
+            LinearOp::Branch(branch, x) => branch.infer(self, get(*x)?),
             LinearOp::Matrix(m, x) => m.infer(self, get(*x)?),
             LinearOp::Zero(s) => Ok(s.clone()),
             LinearOp::Add(a, b) => {
@@ -267,6 +270,7 @@ impl Draft {
         for (i, op) in self.ops.iter().enumerate() {
             let spec = self.specs[self.inputs + i].clone();
             let (op, args) = match op {
+                LinearOp::Branch(branch, x) => branch.lower(self, *x, ids[x.1])?,
                 LinearOp::Matrix(m, x) => {
                     let mut id = m.factor.1;
                     let c = &self.residuals[id];
@@ -322,6 +326,11 @@ impl VerifiedLinearProgram {
     pub fn residual_uses(&self) -> Vec<Vec<usize>> {
         let mut uses = vec![Vec::new(); self.residual_specs().len()];
         for (i, op) in self.0.body.ops.iter().enumerate() {
+            if let LinearOp::Branch(branch, _) = op {
+                for r in &branch.captures {
+                    uses[r.1].push(i);
+                }
+            }
             if let LinearOp::Apply(Action::Scale(r), _)
             | LinearOp::Matrix(matrix::Matrix { factor: r, .. }, _) = op
             {
@@ -336,6 +345,7 @@ impl VerifiedLinearProgram {
             .ops
             .iter()
             .map(|op| match op {
+                LinearOp::Branch(_, _) => "branch",
                 LinearOp::Matrix(m, _) => {
                     if m.left {
                         "left_matmul"

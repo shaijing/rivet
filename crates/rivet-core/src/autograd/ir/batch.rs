@@ -231,6 +231,17 @@ impl Program {
                         let shape = &step.spec.shape;
                         use Primitive::*;
                         match &step.op {
+                            Branch(b) => {
+                                let args = step
+                                    .args
+                                    .iter()
+                                    .map(|&i| values[i].output(size, Some(0)))
+                                    .collect::<Result<Vec<_>>>()?;
+                                anchor.bind(
+                                    Branch(b.batched(size, randomness)?),
+                                    &args.iter().collect::<Vec<_>>(),
+                                )?
+                            }
                             Add | Sub | Mul | Div | Pow => {
                                 let lhs = x.align(shape.rank())?;
                                 let rhs = values[step.args[1]].align(shape.rank())?;

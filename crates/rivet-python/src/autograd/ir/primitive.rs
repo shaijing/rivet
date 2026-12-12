@@ -130,6 +130,22 @@ impl PyPrimitive {
     }
 
     #[getter]
+    fn branches(&self) -> Vec<super::super::PyProgram> {
+        use super::super::{PyProgram, Tree};
+        match &self.inner {
+            Primitive::Branch(region) => region
+                .branches()
+                .iter()
+                .map(|p| PyProgram {
+                    inner: p.clone(),
+                    input: Tree::Tuple(p.inputs().iter().map(|_| Tree::Tensor).collect()),
+                    output: Tree::Tensor,
+                })
+                .collect(),
+            _ => vec![],
+        }
+    }
+    #[getter]
     fn random_key(&self) -> Option<PyRandomKey> {
         if let Primitive::Random(draw) = &self.inner {
             Some(PyRandomKey(draw.key()))

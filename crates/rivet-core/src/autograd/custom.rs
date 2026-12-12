@@ -157,6 +157,7 @@ struct Invocation {
 }
 
 enum Kind {
+    Implicit(super::implicit::ImplicitRule),
     Call(Invocation),
     Output {
         offset: usize,
@@ -259,6 +260,10 @@ fn verified_rule(
 }
 
 impl CustomRule {
+    pub(super) fn implicit(rule: super::implicit::ImplicitRule) -> VjpRule {
+        Self::new_rule(Kind::Implicit(rule))
+    }
+
     fn new_rule(kind: Kind) -> VjpRule {
         VjpRule::Custom(Self(Arc::new(kind)))
     }
@@ -275,6 +280,7 @@ impl CustomRule {
 
     pub(super) fn op_name(&self) -> &'static str {
         match self.0.as_ref() {
+            Kind::Implicit(rule) => rule.op,
             Kind::Call(call) => match call.direction {
                 Direction::Reverse { .. } => "custom_vjp",
                 Direction::Forward(_) => "custom_jvp",
@@ -285,6 +291,7 @@ impl CustomRule {
     }
     pub(super) fn snapshot_bytes(&self) -> usize {
         match self.0.as_ref() {
+            Kind::Implicit(rule) => rule.jacobian.residual_bytes(),
             Kind::Call(call) => call.bytes,
             _ => 0,
         }
@@ -292,6 +299,7 @@ impl CustomRule {
 
     pub(super) fn apply(&self, grad: &Tensor) -> Result<Vec<Tensor>> {
         match self.0.as_ref() {
+            Kind::Implicit(rule) => Ok(vec![rule.apply(grad, true)?]),
             Kind::Cast { from, .. } => Ok(vec![cast(grad, *from)?]),
             Kind::Output {
                 offset,
@@ -338,6 +346,7 @@ impl CustomRule {
 
     pub(super) fn push(&self, directions: &[Option<&Tensor>]) -> Result<Tensor> {
         match self.0.as_ref() {
+            Kind::Implicit(rule) => rule.apply(directions[0].expect("live direction"), false),
             Kind::Cast { to, .. } => cast(directions[0].expect("live direction"), *to),
             Kind::Output { offset, spec, .. } => {
                 segment(directions[0].expect("live direction"), *offset, spec)
