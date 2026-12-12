@@ -96,3 +96,47 @@ Rust 412 项通过，关闭功能检查和 Clippy 通过。Release Python 2442 �
 - 3.2 的 argument_contract 和 seed_paths 验证乱序参数 (3,0,4)、关键字与默认配置、重复位置、辅助输出、空树、注册树、整数索引和符号切向。形状错误定位到 weights 的第二项。相同句柄更正种子后执行成功。
 - 3.3 的 derivative_blocks 对 (Ab)² 验证非方形 Jacobian 和全部 Hessian 块，分块 1、4、32，预算少 1 B 时拒绝。65,537×2 输入的矩阵自由乘积不展开稠密基，basis_rows 为 0。
 - 3.4 的 differentiable_update 逐叶核对一次可微更新后的初始权重、共享偏置、学习率和闭包目标。2×6 Jacobian、梯度和 16 个 Hessian 块与独立解析值、JAX x64 一致。
+
+## M4 · 已验收范围
+
+本阶段的 CPU 结果按任务记录。未通过的组合和设备保持开放。使用 M2 同样的构建和限定测试命令。Rust 475 项、关闭功能检查和 Clippy 通过。该次运行包含并行开发中的部分 07.1 用例。Python 新增分块测试 12 项通过。合并回归中出现的网格存储和算子清单问题归入 07.1 复测。
+
+### 批量化与自定义规则
+
+- `16bd1ed`、`38b79ab` 和 `3d46172` 的 batch_axes、batch_conv2d、linear_batched、ir_random、custom_vmap 和 linear_index 覆盖首轴与非首轴映射、嵌套、树形轴、未映射输入、空批、卷积、固定索引、重复散射、随机子流和分块复用。静态键在优化后仍可分流，编译缓存不持有运行时样本。自定义批量规则在 0、1、32、1024 四种批长各调用一次。
+- `ea2d6e5` 的 branches、scan 覆盖逐样本分支、混合 dtype 选择器、静态扫描和共享系数。新增特征数恰等于批长的回归，防止共享向量被当作逐样本残差。动态循环仅有 eager 执行路径，04.2 尚未涵盖所有 SSA 控制流。
+- `16bd1ed` 的 checked_custom 检验结构线性、非法 detach、非零偏移、错误规格和能通过有限数值探测的非线性多项式。整数输入没有浮点方向。自定义 JVP 自动转置通过受检程序，仅提供 VJP 时只有明确声明高阶支持且反向映射可受检转置才能推导前向。与 JAX custom_vjp 的前向限制有差异。用户规则在编译区域内的直接追踪仍有限制。
+- `ea2d6e5` 的 implicit 验证一阶隐式微分。非对称二阶线性系统的方向解为 (0.5,1)，转置解为 (1,2/3)，非线性定点的参数导数为 12/13。另验证 65,536 维对角系统、不收敛及异常恢复。二阶隐式导数未支持。
+
+```bash
+export PYTHONPATH="$PWD/src:$HOME/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages"
+export JAX_PLATFORMS=cpu RAYON_NUM_THREADS=1
+.venv/bin/python bench/check_batch_ad.py
+.venv/bin/python bench/autograd_batched.py --batch 1024 --width 128 --cpu 6 --runs 7
+.venv/bin/python bench/autograd_native.py --cpu 6
+```
+
+[48 组批量测量](results/batch_cpu.jsonl)逐项核对显式循环及 JAX x64，F64 每个样本 4 个特征，批长 1、32、1024，五轮。SSA 每组追踪 1 次，执行时用户回调 0 次。普通 eager 逐样本调用，嵌套用例为 2B 次，其余为 B 次。脚本记录 Python 主值算子数和 SSA 解释指令数，未暴露的 eager 与 XLA 内核计数标为 null。RSS 包括解释器与依赖。以下是批长 1024 的中位耗时。
+
+| 用例 | 循环 µs | eager µs | SSA µs | JAX µs | SSA 指令数 | SSA 峰值 KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 嵌套 vmap | 2074.952 | 2242.036 | 18.746 | 20.267 | 3 | 50148 |
+| vmap(grad) | 3347.325 | 4471.263 | 25.635 | 40.894 | 10 | 50012 |
+| grad(sum(vmap)) | 4233.704 | 2415.129 | 36.338 | 31.410 | 13 | 50008 |
+| vmap(hessian) | 15200.826 | 15249.521 | 254.148 | 52.093 | 28 | 50592 |
+
+[双输出 pullback](results/pullback_cpu.txt) 使用 F32，每个方向宽 128，逐次应用需 1391.799 µs，块宽 64 时为 379.514 µs。分块后峰值进程 RSS 为 47,752 KiB。基准逐行对照同一求值点的标量 pullback。
+
+### 编译与重计算
+
+`ea2d6e5`、`5891ef1` 的 scan、dynamic_loops、remat_composition、specialization、donation 与 native、ir、jit 回归共同验证。静态 scan 支持编译和三阶导数。动态 Tensor 上界或谓词的 JAX x64 JIT 对照中，JVP 通过，反向报 ValueError。Rivet 以 max_steps 限制 eager 记录，支持有界反向，未提供 SSA 动态循环。三步扫描的图节点快照合计从 112 B 降为双层 checkpoint 的 8 B，前向调用均为 3 次，两次反向后累计分别为 3 和 15 次，导数均为 79。自定义微分的局部投影允许重放，同源未显式捕获的值仍拒绝。
+
+形状特化以完整规格为键。规则版本与随机键分别变化形成三个特化，旧版本缓存的代码保持原语义，动态输入弱引用在调用后失效。验证 CPU F32/F64 独占输入首地址复用及别名、残差、视图、多输出和外层变换的安全分配。异步事件仍待设备阶段验证。主机 AOT 目标文件通过独立链接执行测试，随机程序的独立导出和动态分支的原生 lowering 未支持。
+
+[原生编译测量](results/native_cpu.jsonl) 以 128 特征、F64、CPU 6、七轮每轮 20 次计时。最大绝对误差不超过 7.11e−15。批长 1024 时 JIT 稳态约为 JAX 的 6.7 倍耗时，每次约 478 次进程次要缺页，仍需改进。下表所有时间以 µs 计。
+
+| 批长 | 解释稳态 | 原生编译 | 缓存命中 | JIT 调用稳态 | JAX 调用稳态 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.035 | 35425.972 | 0.201 | 0.727 | 4.850 |
+| 32 | 4.551 | 33729.128 | 0.219 | 3.134 | 10.598 |
+| 1024 | 532.006 | 33819.427 | 0.231 | 367.416 | 55.165 |
