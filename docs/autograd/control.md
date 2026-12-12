@@ -56,3 +56,18 @@ Rust 在追踪内部调用 linearize_expr(outputs, targets)，返回 ExprLinearM
 Python 中的 make_ir 和 jit 自动分派 jvp、vjp、linearize、linear_transpose、jacfwd、jacrev、jacobian、hessian 和 hvp。也可直接调用 linearize_expr、hessian_expr 和 Expr.capture。表达式与系数绑定到当前 arena，不能把句柄带出追踪作用域。闭包中的常量参数可提升为独立的形式位置，外层活跃表达式作为系数继续求导。空参数树保留输出结构。Jacobian 逐块生成基向量，Hessian 在构造基之前检查总结果预算。
 
 checkpoint 在 SSA 中接受一个参数和一个结果。Rust 用 x.checkpoint(&body)，Python 用 checkpoint(f, x)。Program.effects 标记区域及其内部的随机键和运行时检查。直接线性化保存区域输入，正向与转置在应用时重算所需系数。生成原生代码前展开重计算区域并重新验证签名。只将纯计算放入该区域，外部写入无法被追踪或回滚。
+
+## 控制流的微分支持
+
+下表针对 CPU，选择器、循环边界和谓词均按离散决策处理。反向只针对可微操作数及状态。动态循环要求给出有限的 max_steps。
+
+| 操作 | JVP | VJP | SSA 执行边界 |
+| --- | --- | --- | --- |
+| cond | 支持 | 支持 | 区域解释，按条件选择 |
+| switch | 支持 | 支持 | 区域解释，按受限下标选择 |
+| scan | 支持 | 支持 | 静态步数展开，循环体需支持目标变换 |
+| 静态 fori_loop | 支持 | 支持 | 按整数区间展开 |
+| 动态 fori_loop | 支持 | 有界 | 解释条件区域，检查最大步数 |
+| while_loop | 支持 | 有界 | 按实际终止条件选择路径，超限报错 |
+
+[动态边界对照](../../tests/test_autograd_dynamic_loops.py)将上界作为 JIT 的运行时参数传给 JAX 0.11.2，以免常量折叠改变 fori_loop 的实现。两种动态循环的 JVP 都与 JAX 对齐。相同条件下 JAX 拒绝反向，Rivet 另测有界反向结果。[区域测试](../../tests/test_autograd_loop_regions.py)覆盖改写后复用、不同批样本的终止条件及预算错误。此处的支持不代表每个区域都能生成原生代码。

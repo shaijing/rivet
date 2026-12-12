@@ -153,3 +153,85 @@ cargo test -j 8 -p rivet-core --features autograd --test autograd_operator_catal
 PYTHONPATH="$PWD/src:$HOME/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages" JAX_PLATFORMS=cpu .venv/bin/python bench/check_autograd_matrix.py --check
 .venv/bin/python bench/compare_cifar10_torchvision_rivet_decoded.py --offline --batch 128 --workers 4 --epochs 3
 ```
+
+<a id="release-recheck"></a>
+## 2026-12-12 复验
+
+以 `964b0a9` 为起点，使用 Rust 1.100.1、Python 3.13.15 和 Release 扩展。张量使用 mimalloc，矩阵后端使用 BLAS 和 LAPACKE。CPU 参考为 JAX 和 jaxlib 0.11.2、PyTorch 2.14.0+cu130。下列结果对应实际执行过的签名和平台。早期各节保留当时的测量口径。
+
+### 公共复现命令
+
+在装有 NumPy、SciPy、JAX、PyTorch 和 pytest 的环境中执行。Rust 侧仅选择库和自动微分集成测试。单独启用 CUDA 后再执行设备用例。
+
+```bash
+source .venv/bin/activate
+export CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0
+cargo check -j 6 -p rivet-core --lib
+targets=()
+for path in crates/rivet-core/tests/autograd*.rs; do
+    targets+=(--test "$(basename "$path" .rs)")
+done
+cargo test -j 6 -p rivet-core --features autograd --lib "${targets[@]}" --no-fail-fast
+cargo clippy -j 6 -p rivet-core --features autograd --lib "${targets[@]}" -- -D warnings
+cargo test -j 6 -p rivet-core --features autograd,cuda --test autograd_cuda --test cuda_runtime --test tensor_complex -- --test-threads=1
+cargo test -j 6 -p rivet-core --features cuda --test cuda_runtime
+cargo test -j 6 -p rivet-core --features autograd --doc VerifiedLinearProgram
+maturin develop --release -j 12
+export JAX_PLATFORMS=cpu OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1
+python -m pytest -q -rs tests/test_autograd_*.py tests/test_tensor_complex.py tests/test_random_key.py tests/test_jax_inventory.py
+python -m pytest -q -rs tests/test_cuda_{mesh,runtime,program}.py
+python bench/check_autograd_matrix.py --check
+python bench/check_jax_inventory.py --check
+python bench/check_cuda_ad.py
+```
+
+起点通过 557 次 Rust 测试（包括不同功能组合和编译失败用例）、3,008 项 Python 回归和 38 项单卡 CUDA 测试。Python 没有跳过，PyTorch 发出一条 JIT 弃用警告。以下按测试文件列出定位线索，Rust 和 Python 的测试分别以 autograd_ 和 test_autograd_ 开头。
+
+### 微分能力与执行边界
+
+| 项目 | 实现 | 复验结果与限制 |
+| --- | --- | --- |
+| 04.2 | `16bd1ed`、`38b79ab`、`e69de43` | batch_axes、batch_conv2d、ir_batch、ir_random、branches、scan 和 loop_regions 通过。覆盖负轴、嵌套轴、广播、索引与碰撞、卷积、显式键拆分与重放、逐样本循环终止。 |
+| 05.1 | `38b79ab`、`64ad491` | [自定义规则](custom_acceptance.md)的 checked_custom、staged_custom 通过。树残差、静态参数、符号零与捕获均有实测。单独给出普通 VJP 只保证反向，前向需可验证的转置。 |
+| 05.3 | `64ad491`、`6a98fb5` | custom_vmap、remat_composition、staged_custom 通过。用户指定的导数可区别于主值导数，实测并行调用、异常后恢复、回调和引用环释放。 |
+| 06.2 | `e69de43`、`6a98fb5` | expr_transforms、jit_structured、remat_composition 通过。检查线性程序与转置的签名、作用域逃逸、动态值拒绝、随机键及重计算区域的效果记录。无法追踪任意 Python 外部写入。 |
+| 06.3 | `ea2d6e5`、`e69de43` | branches、scan、dynamic_loops、loop_regions 通过。[逐操作 JVP/VJP 表](control.md#控制流的微分支持)说明有界反向和 JAX 拒绝的条件。 |
+| 06.7 | `5891ef1`、`64ad491` | donation、specialization 和 test_cuda_program 通过。覆盖指针复用、重复读取、视图和残差阻止复用、异步拷贝排序、流绑定、静态值和规则版本变化。只授权复用满足条件的独占缓冲区。跨物理卡仍未实测。 |
+| 11.1 | `6577856` | [命令式查询](gradients.md)的 query_graph 通过。显式可微查询保留种子和外层依赖，重复查询不消费记录，叶子槽默认脱离记录。无法从保存值重建依赖时明确拒绝。 |
+| 11.2 | `6a98fb5` | [Taylor 系数](taylor.md)的 jet 通过，核对阶乘归一化、截断、解析系数和嵌套方向导数。 |
+| 11.3 | `6a98fb5` | [曲率与稀疏恢复](curvature.md)的 curvature 通过。[规模记录](results/curvature_cpu.jsonl)中 262,144 维对角 Hessian 恢复误差为零，进程峰值增加 46,088 KiB，稠密结果需 512 GiB。 |
+| 11.4 | `bdaac48`、`2be92c1` | [科学计算](scientific.md)通过 Rust 3 项、Python 8 项，记录 9 组容差测量。比较 RK4 展开与离散伴随。隐式岭回归只保证一阶。 |
+
+### 算子与设备
+
+| 项目 | 实现 | 复验结果与限制 |
+| --- | --- | --- |
+| 07.3 | `e69de43` | dense_solve、cholesky、structured 通过。覆盖向量及矩阵右端、转置、批广播、指定三角和奇异点。 |
+| 07.4 | `e69de43`、`964b0a9` | decomposition、sparse_solve 通过。[实数矩阵说明](real_math.md)列出秩、重根、符号选择和简单实谱要求。 |
+| 07.5 | `e69de43` | special 通过。[特殊函数](real_math.md#特殊函数)按实际可微参数验收，betainc 的形状参数和 zeta 的指数固定。 |
+| 07.6 | `bf17655` | [边界回归](boundaries.md)通过 Rust 3 项、Python 14 项。修复零底数正指数和饱和激活的导数，区分 NaN、无穷、下溢、空轴及低精度舍入。 |
+| 08.1、08.2 | `d5b59ea`、`0e0fe0c` | tensor_complex、autograd_complex 通过。核对 FFT、Hermitian 转置、实内积、分量分解、高阶与逐坐标全纯检查。[复数契约](complex_precision.md)说明 JAX 与 PyTorch 余切向转换。 |
+| 08.3 | `d5b59ea` | precision_inputs、mixed_precision、scaler 通过。涵盖半精度叶子、主参数、累加类型、非有限值跳步及双精度保持。 |
+| 09.1、09.2 | `64ad491` | [CUDA 运行时](cuda_runtime.md)和[编译程序](cuda_program.md)在 RTX 4070 Ti 通过。实测显式传输边、事件、矩阵、卷积、FFT、批量、重计算与高阶。设备程序只支持已实现的内核。 |
+| 09.3 | `64ad491`、`997a63b` | **未验证多卡**。test_cuda_mesh 在同卡两条流上验证分片还原、共享梯度、all-gather 和 reduce-scatter 互为伴随。主机只有一张卡，仍需在至少两张物理卡上重跑。 |
+
+### 数值、执行成本与发布范围
+
+| 项目 | 实现 | 复验结果与限制 |
+| --- | --- | --- |
+| 10.1 | `64ad491`、`78bbcf2` | [JAX 公开清单](jax_inventory.md)固定 189 个原语和 51 个变换。原语按受测签名统计，44 个等价、93 个部分支持、52 个缺失。见[环境快照](results/jax_inventory_cpu.json)。 |
+| 10.2 | `78bbcf2`、`3bde443` | [CI](../../.github/workflows/autograd-matrix.yml)检查[CPU 能力矩阵](operator_matrix.md)。331 个注册项中，274 个可微签名在两种精度下测正反向、批量、二三阶和错误种子，另 57 项覆盖主值或离散边界。41 个 SSA 签名分别与 JAX 比较。未覆盖的 SSA 单元格留空。 |
+| 10.3 | `bdaac48`、`076b757` | [数值验收](workloads.md)通过 192 项，最坏误差占预算 20.82%，对应条件数 16 的 F64 求解和较大差分步长。 |
+| 10.4 | `2be92c1`、`723f11e`、`a1c7d92` | [公开接口检查](contract.md#公开接口检查)对照 107 个导出、类型声明和双端共享样例。关闭 autograd 的库测试通过 29 项，开启后不追踪的四个小操作与关闭时分配数一致。 |
+| 10.5 | `076b757` | [七类工作负载](workloads.md)共 28 次独立测量，最大绝对差 7.11e−15。长序列重计算把快照降到 8 B，稳态耗时约为 JAX 的 3.77 倍。 |
+| 10.6 | `a1c7d92` | [规模与开销](scaling.md)记录冷启动、预热、中位数、峰值和残差。批长 1,024、四阶、八方向时 Rivet 耗时为 JAX JIT 的 7.85 倍。五轮完整 decoded CIFAR-10 四 worker 均值 1,407,907 img/s，另完成两条流水线的 worker 扫描。 |
+
+补充命令如下。重建参考快照时使用 `--record --profile release`，日常验证使用 `--check`。各工作负载的运行选项见表内链接。
+
+```bash
+cargo test -j 6 -p rivet-core --lib
+python bench/check_derivative_error.py --check
+python bench/check_autograd_boundaries.py
+python bench/check_ad_workloads.py --cpu 8 --runs 5 --calls 3
+python bench/check_ad_scaling.py --cpu 6 --runs 15
+```
