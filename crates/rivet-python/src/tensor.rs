@@ -3,7 +3,7 @@ use pyo3::{
     prelude::*,
     types::{PyBool, PyDict, PyEllipsis, PySlice, PyTuple},
 };
-use rivet_core::{DType, Device, Error, Tensor, TensorAllocator, TensorIndex};
+use rivet_core::{BackendOp, DType, Device, Error, PadMode, Tensor, TensorAllocator, TensorIndex};
 
 use crate::{
     dlpack::PyDLPackTensor,
@@ -25,6 +25,15 @@ pub(crate) fn tensor_allocator() -> &'static str {
 impl From<Tensor> for PyTensor {
     fn from(inner: Tensor) -> Self {
         Self { inner }
+    }
+}
+
+fn device_from_name(name: &str) -> PyResult<Device> {
+    match name {
+        "cpu" => Ok(Device::Cpu),
+        _ => Err(PyValueError::new_err(format!(
+            "unsupported device {name:?}"
+        ))),
     }
 }
 
@@ -120,6 +129,43 @@ fn shape_error(error: Error) -> PyErr {
         | Error::IncompatibleView
         | Error::ShapeElementCountOverflow => PyValueError::new_err(error.to_string()),
         _ => to_py_err(error),
+    }
+}
+
+// Convert once at the Python boundary. In particular, i64 fills must never
+// pass through f64, even for noncontiguous or broadcast inputs.
+macro_rules! with_scalar {
+    ($dtype:expr, $object:expr, |$value:ident| $body:expr) => {{
+        macro_rules! typed {
+            ($scalar:expr) => {{
+                let $value = $scalar;
+                $body
+            }};
+        }
+        match $dtype {
+            DType::U8 => typed!($object.extract::<u8>()?),
+            DType::U32 => typed!($object.extract::<u32>()?),
+            DType::I16 => typed!($object.extract::<i16>()?),
+            DType::I32 => typed!($object.extract::<i32>()?),
+            DType::I64 => typed!($object.extract::<i64>()?),
+            DType::BF16 => typed!(half::bf16::from_f64($object.extract::<f64>()?)),
+            DType::F16 => typed!(half::f16::from_f64($object.extract::<f64>()?)),
+            DType::F32 => typed!($object.extract::<f32>()?),
+            DType::F64 => typed!($object.extract::<f64>()?),
+        }
+    }};
+}
+
+fn input_error(error: Error) -> PyErr {
+    match error {
+        Error::InvalidPaddingRank { .. }
+        | Error::InvalidPadding { .. }
+        | Error::InvalidBroadcast { .. }
+        | Error::UnexpectedDType { .. }
+        | Error::EmptyTensorForOp { .. }
+        | Error::InvalidDim { .. }
+        | Error::UnknownBackendOp(_) => PyValueError::new_err(error.to_string()),
+        _ => shape_error(error),
     }
 }
 
@@ -319,6 +365,97 @@ impl PyTensor {
             .map_err(to_py_err)
     }
 
+    /// Replace positions selected by a broadcastable nonzero uint8 mask.
+    fn mask_fill(&self, py: Python<'_>, mask: &Self, value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        with_scalar!(self.inner.dtype(), value, |fill| py
+            .detach(|| self.inner.mask_fill(&mask.inner, fill)))
+        .map(Self::from)
+        .map_err(input_error)
+    }
+
+    /// Pad trailing axes with (before, after) pairs, in axis order.
+    #[pyo3(signature = (padding, mode="constant", *, value=None))]
+    fn pad(
+        &self,
+        py: Python<'_>,
+        padding: Vec<(usize, usize)>,
+        mode: &str,
+        value: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mode = match (mode, value) {
+            ("constant", Some(fill)) => return self.pad_constant(py, padding, fill),
+            ("constant" | "zero", None) => PadMode::Zero,
+            ("reflect", None) => PadMode::Reflect,
+            ("edge", None) => PadMode::Edge,
+            ("reflect" | "edge" | "zero", Some(_)) => {
+                return Err(PyValueError::new_err(
+                    "value is only valid for constant padding",
+                ));
+            }
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown padding mode {mode:?}"
+                )));
+            }
+        };
+        py.detach(|| self.inner.pad(&padding, mode))
+            .map(Self::from)
+            .map_err(input_error)
+    }
+
+    /// Pad trailing axes with a scalar converted to the tensor dtype.
+    fn pad_constant(
+        &self,
+        py: Python<'_>,
+        padding: Vec<(usize, usize)>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        with_scalar!(self.inner.dtype(), value, |fill| py
+            .detach(|| self.inner.pad_constant(&padding, fill)))
+        .map(Self::from)
+        .map_err(input_error)
+    }
+
+    fn pad_with_zeros(
+        &self,
+        py: Python<'_>,
+        dim: usize,
+        left: usize,
+        right: usize,
+    ) -> PyResult<Self> {
+        py.detach(|| self.inner.pad_with_zeros(dim, left, right))
+            .map(Self::from)
+            .map_err(input_error)
+    }
+
+    fn pad_with_same(
+        &self,
+        py: Python<'_>,
+        dim: usize,
+        left: usize,
+        right: usize,
+    ) -> PyResult<Self> {
+        py.detach(|| self.inner.pad_with_same(dim, left, right))
+            .map(Self::from)
+            .map_err(input_error)
+    }
+
+    /// Check operation support on this device for the specified or current data dtype.
+    #[pyo3(signature = (op, dtype=None))]
+    fn supports(&self, op: &str, dtype: Option<&str>) -> PyResult<bool> {
+        let op = op.parse::<BackendOp>().map_err(input_error)?;
+        let dtype = dtype
+            .map(dtype_from_name)
+            .transpose()?
+            .unwrap_or_else(|| self.inner.dtype());
+        Ok(self.inner.device().supports(op, dtype))
+    }
+
+    /// Wait for outstanding work on the tensor's device.
+    fn synchronize(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| self.inner.synchronize()).map_err(to_py_err)
+    }
+
     /// Stack samples along a new leading axis, filling trailing gaps in each axis.
     #[staticmethod]
     fn stack_padded(
@@ -332,23 +469,8 @@ impl PyTensor {
             .first()
             .ok_or_else(|| to_py_err(rivet_core::Error::EmptyTensorList))?;
         let refs: Vec<_> = values.iter().collect();
-        macro_rules! stack {
-            ($fill:expr) => {{
-                let fill = $fill;
-                py.detach(|| Tensor::stack_padded(&refs, &sample_shape, fill))
-            }};
-        }
-        match first.dtype() {
-            DType::U8 => stack!(fill.extract::<u8>()?),
-            DType::U32 => stack!(fill.extract::<u32>()?),
-            DType::I16 => stack!(fill.extract::<i16>()?),
-            DType::I32 => stack!(fill.extract::<i32>()?),
-            DType::I64 => stack!(fill.extract::<i64>()?),
-            DType::BF16 => stack!(half::bf16::from_f64(fill.extract::<f64>()?)),
-            DType::F16 => stack!(half::f16::from_f64(fill.extract::<f64>()?)),
-            DType::F32 => stack!(fill.extract::<f32>()?),
-            DType::F64 => stack!(fill.extract::<f64>()?),
-        }
+        with_scalar!(first.dtype(), fill, |value| py
+            .detach(|| Tensor::stack_padded(&refs, &sample_shape, value)))
         .map(Self::from)
         .map_err(to_py_err)
     }
@@ -396,14 +518,17 @@ impl PyTensor {
     }
 
     /// Return a tensor on the requested device. Currently only CPU is supported.
-    fn to_device(&self, device: &str) -> PyResult<Self> {
-        if device != "cpu" {
-            return Err(PyValueError::new_err(format!(
-                "unsupported device {device:?}"
-            )));
-        }
-        self.inner
-            .to_device(&Device::Cpu)
+    fn to_device(&self, py: Python<'_>, device: &str) -> PyResult<Self> {
+        let device = device_from_name(device)?;
+        py.detach(|| self.inner.to_device(&device))
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
+    /// Materialize logical values into new contiguous storage on the target device.
+    fn copy_to(&self, py: Python<'_>, device: &str) -> PyResult<Self> {
+        let device = device_from_name(device)?;
+        py.detach(|| self.inner.copy_to(&device))
             .map(Self::from)
             .map_err(to_py_err)
     }

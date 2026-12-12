@@ -16,6 +16,7 @@ mod view;
 
 pub use construction::RangeElement;
 pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
+pub use padding::PadMode;
 pub use slice::TensorIndex;
 
 /// Unique identifier for a logical tensor node.

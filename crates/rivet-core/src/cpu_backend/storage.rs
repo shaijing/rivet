@@ -216,6 +216,9 @@ impl CpuStorage {
 
     /// Materializes a logical layout into a new contiguous storage.
     pub fn to_dtype(&self, layout: &Layout, dtype: DType) -> Result<Self> {
+        if dtype == self.dtype() {
+            return self.copy_logical(layout);
+        }
         crate::storage::validate_layout_for_storage(layout, self.len())?;
         macro_rules! convert {
             ($variant:ident, $ty:ty, $convert:expr) => {{

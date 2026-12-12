@@ -1,6 +1,6 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::storage::CpuStorage;
-use crate::backend::{BackendDevice, BackendStorage};
+use crate::backend::{BackendDevice, BackendOp, BackendStorage};
 use crate::{DType, Layout, Result, Shape};
 use half::{bf16, f16};
 
@@ -20,8 +20,23 @@ impl BackendStorage for CpuStorage {
         &CPU_DEVICE
     }
 
-    fn try_clone(&self, _layout: &Layout) -> Result<Self> {
-        Ok(self.clone())
+    fn copy_to(&self, layout: &Layout, _target: &CpuDevice) -> Result<Self> {
+        self.copy_logical(layout)
+    }
+
+    fn try_clone(&self, layout: &Layout) -> Result<Self> {
+        crate::storage::validate_layout_for_storage(layout, self.len())?;
+        Ok(match self {
+            Self::U8(v) => Self::U8(v.try_clone()?),
+            Self::U32(v) => Self::U32(v.try_clone()?),
+            Self::I16(v) => Self::I16(v.try_clone()?),
+            Self::I32(v) => Self::I32(v.try_clone()?),
+            Self::I64(v) => Self::I64(v.try_clone()?),
+            Self::BF16(v) => Self::BF16(v.try_clone()?),
+            Self::F16(v) => Self::F16(v.try_clone()?),
+            Self::F32(v) => Self::F32(v.try_clone()?),
+            Self::F64(v) => Self::F64(v.try_clone()?),
+        })
     }
 
     fn to_dtype(&self, layout: &Layout, dtype: DType) -> Result<Self> {
@@ -37,6 +52,22 @@ fn filled<T: Copy>(value: T, count: usize) -> Result<AlignedBuffer<T>> {
 
 impl BackendDevice for CpuDevice {
     type Storage = CpuStorage;
+
+    fn supports(&self, op: BackendOp, dtype: DType) -> bool {
+        match op {
+            BackendOp::Matmul | BackendOp::LogSumExp => dtype.is_float(),
+            BackendOp::Copy
+            | BackendOp::Cast
+            | BackendOp::IndexSelect
+            | BackendOp::Sum
+            | BackendOp::MaskFill
+            | BackendOp::Pad => true,
+        }
+    }
+
+    fn synchronize(&self) -> Result<()> {
+        Ok(())
+    }
 
     fn zeros(&self, shape: &Shape, dtype: DType) -> Result<Self::Storage> {
         let count = shape.checked_elem_count()?;

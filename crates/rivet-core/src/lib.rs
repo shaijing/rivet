@@ -16,6 +16,7 @@ pub mod strided_index;
 pub mod tensor;
 
 pub use allocator::TensorAllocator;
+pub use backend::BackendOp;
 pub use cpu_backend::CPU_STORAGE_ALIGNMENT;
 pub use cpu_backend::{CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef};
 pub use device::{Device, DeviceLocation};
@@ -27,6 +28,6 @@ pub use shape::Shape;
 pub use storage::Storage;
 pub use strided_index::StridedIndex;
 pub use tensor::{
-    CpuTensorView, ExclusiveTensor, MatrixSide, RangeElement, Tensor, TensorId, TensorIndex,
-    TriangularOptions, givens_rotation,
+    CpuTensorView, ExclusiveTensor, MatrixSide, PadMode, RangeElement, Tensor, TensorId,
+    TensorIndex, TriangularOptions, givens_rotation,
 };

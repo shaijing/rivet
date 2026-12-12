@@ -97,7 +97,7 @@ pub trait WithDType: Copy + Send + Sync + 'static {
 /// The writer owns the final aligned allocation and requires callers to write
 /// exactly one value per output element before it is finished.
 pub struct ExactOutput<T> {
-    builder: AlignedBufferBuilder<T>,
+    pub(crate) builder: AlignedBufferBuilder<T>,
 }
 
 impl<T> ExactOutput<T> {

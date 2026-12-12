@@ -1,6 +1,6 @@
 use std::hash::{Hash, Hasher};
 
-use crate::backend::BackendDevice;
+use crate::backend::{BackendDevice, BackendOp};
 use crate::cpu_backend::{CpuDevice, buffer::AlignedBuffer};
 use crate::dtype::{ExactOutput, IntoCpuStorageBuffer};
 use crate::{DType, Result, Shape, Storage, WithDType};
@@ -48,10 +48,18 @@ impl Device {
         }
     }
 
+    /// Query support for a data dtype. Shapes and auxiliary inputs are
+    /// validated separately when the operation runs.
+    pub fn supports(&self, op: BackendOp, dtype: DType) -> bool {
+        match self {
+            Self::Cpu => CpuDevice.supports(op, dtype),
+        }
+    }
+
     /// Waits for work submitted to this device. CPU is already synchronous.
     pub fn synchronize(&self) -> Result<()> {
         match self {
-            Self::Cpu => Ok(()),
+            Self::Cpu => CpuDevice.synchronize(),
         }
     }
 

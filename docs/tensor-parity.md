@@ -2,6 +2,8 @@
 
 The Python methods on `rivet.Tensor` call the corresponding `rivet_core::Tensor` methods. The [PyO3 bindings](../crates/rivet-python/src/tensor.rs) handle argument conversion. Type checkers see [the Tensor declarations](../src/rivet/_tensor.pyi) through the `TYPE_CHECKING` import in [rivet](../src/rivet/__init__.py).
 
+See [padding, masking and backend capabilities](tensor-backends.md) for typed fills, reflection and device transfers.
+
 ## Operation examples
 
 These examples use a two-row matrix. The second row contains the values 4, 2 and 0.

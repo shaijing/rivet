@@ -3,6 +3,24 @@ use crate::dtype::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("unknown backend operation {0:?}")]
+    UnknownBackendOp(String),
+
+    #[error("backend does not support {op}")]
+    UnsupportedBackendOperation { op: &'static str },
+
+    #[error("got {pairs} padding pairs for a tensor of rank {rank}")]
+    InvalidPaddingRank { pairs: usize, rank: usize },
+
+    #[error("invalid {mode} padding ({left}, {right}) on dimension {dim} of size {size}")]
+    InvalidPadding {
+        mode: &'static str,
+        dim: usize,
+        size: usize,
+        left: usize,
+        right: usize,
+    },
+
     #[error("invalid slice: {reason}")]
     InvalidSlice { reason: &'static str },
 

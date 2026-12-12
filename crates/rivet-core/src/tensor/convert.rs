@@ -1,5 +1,4 @@
 use super::Tensor;
-use crate::storage::Storage;
 use crate::{DType, Device, Result};
 use std::sync::Arc;
 
@@ -18,7 +17,13 @@ impl Tensor {
             return Ok(self.clone());
         }
 
-        let storage = Storage::to_device(self.storage(), self.layout(), device)?;
+        self.copy_to(device)
+    }
+
+    /// Copy the logical elements to independent contiguous storage, including
+    /// when the target is the current device.
+    pub fn copy_to(&self, device: &Device) -> Result<Self> {
+        let storage = self.storage().to_device(self.layout(), device)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
@@ -39,15 +44,13 @@ impl Tensor {
         if self.is_contiguous() {
             return Ok(self.clone());
         }
-        let storage = Storage::copy_logical(self.storage(), self.layout())?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        self.copy_to(self.device())
     }
 
     /// Materializes the logical tensor into a new contiguous allocation even
     /// when the input is already contiguous.
     pub fn force_contiguous(&self) -> Result<Self> {
-        let storage = Storage::copy_logical(self.storage(), self.layout())?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        self.copy_to(self.device())
     }
 
     pub fn to_dtype(&self, dtype: DType) -> Result<Self> {

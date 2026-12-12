@@ -15,44 +15,6 @@ impl Tensor {
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
-    pub fn pad_with_zeros(&self, dim: usize, left: usize, right: usize) -> Result<Self> {
-        self.dim(dim)?;
-        if left == 0 && right == 0 {
-            return Ok(self.clone());
-        }
-        let mut dims = self.dims().to_vec();
-        dims[dim] = left;
-        let left_tensor = Tensor::zeros(dims.as_slice(), self.dtype(), self.device())?;
-        dims[dim] = right;
-        let right_tensor = Tensor::zeros(dims.as_slice(), self.dtype(), self.device())?;
-        match (left, right) {
-            (0, 0) => Ok(self.clone()),
-            (0, _) => Tensor::cat(&[self, &right_tensor], dim),
-            (_, 0) => Tensor::cat(&[&left_tensor, self], dim),
-            _ => Tensor::cat(&[&left_tensor, self, &right_tensor], dim),
-        }
-    }
-
-    pub fn pad_with_same(&self, dim: usize, left: usize, right: usize) -> Result<Self> {
-        self.dim(dim)?;
-        if left == 0 && right == 0 {
-            return Ok(self.clone());
-        }
-        if self.elem_count() == 0 {
-            return Err(Error::EmptyTensorForOp {
-                op: "pad_with_same",
-            });
-        }
-
-        let first = self.narrow(dim, 0, 1)?;
-        let last = self.narrow(dim, self.dim(dim)? - 1, 1)?;
-        let mut tensors = Vec::with_capacity(left + right + 1);
-        tensors.extend(std::iter::repeat_n(&first, left));
-        tensors.push(self);
-        tensors.extend(std::iter::repeat_n(&last, right));
-        Tensor::cat(&tensors, dim)
-    }
-
     fn validate_index_select(&self, indexes: &Self, dim: usize) -> Result<()> {
         self.dim(dim)?;
         if indexes.rank() != 1 {

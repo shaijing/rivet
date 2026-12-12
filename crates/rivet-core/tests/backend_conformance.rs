@@ -1,0 +1,188 @@
+//! Shared public Tensor contract. Add a device fixture at the bottom to run
+//! the same value, layout and error checks on a new backend.
+use rivet_core::backend::{BackendDevice, BackendStorage};
+use rivet_core::{BackendOp, DType, Device, Error, Layout, PadMode, Result, Tensor};
+
+const DTYPES: [DType; 9] = [
+    DType::U8,
+    DType::U32,
+    DType::I16,
+    DType::I32,
+    DType::I64,
+    DType::F16,
+    DType::BF16,
+    DType::F32,
+    DType::F64,
+];
+
+fn close(actual: &Tensor, expected: &[f64]) -> Result<()> {
+    let tolerance = match actual.dtype() {
+        DType::BF16 => 1e-2,
+        DType::F16 => 1e-3,
+        DType::F32 => 1e-6,
+        DType::F64 => 1e-12,
+        _ => 0.0,
+    };
+    let values = actual.to_dtype(DType::F64)?.to_vec::<f64>()?;
+    assert_eq!(values.len(), expected.len());
+    for (&v, &e) in values.iter().zip(expected) {
+        let matches = if e.is_nan() {
+            v.is_nan()
+        } else if e.is_infinite() {
+            v == e
+        } else {
+            (v - e).abs() <= tolerance * (1.0 + e.abs())
+        };
+        assert!(matches, "{:?}: got {v}, expected {e}", actual.dtype());
+    }
+    Ok(())
+}
+
+fn views_and_copies(device: &Device) -> Result<()> {
+    for dtype in DTYPES {
+        for op in [
+            BackendOp::Copy,
+            BackendOp::Cast,
+            BackendOp::IndexSelect,
+            BackendOp::Sum,
+            BackendOp::Pad,
+            BackendOp::MaskFill,
+        ] {
+            assert!(device.supports(op, dtype), "{op:?} {dtype:?}");
+        }
+        let x = Tensor::arange(0u8, 12, device)?
+            .reshape((3, 4))?
+            .to_dtype(dtype)?;
+        let view = x.narrow(1, 1, 2)?.t()?;
+        assert_eq!(view.stride(), &[1, 4]);
+        assert_eq!(view.layout().start_offset(), 1);
+        assert!(view.same_storage(&x));
+        assert!(view.to_device(device)?.same_storage(&x));
+        assert!(view.to_dtype(dtype)?.same_storage(&x));
+        let copy = view.copy_to(device)?;
+        copy.synchronize()?;
+        assert!(copy.is_contiguous() && !copy.same_storage(&x));
+        assert_eq!(copy.device(), device);
+        assert_eq!(copy.dtype(), dtype);
+        assert_eq!(copy.storage_bytes(), 6 * dtype.size_in_bytes());
+        close(&copy, &[1., 5., 9., 2., 6., 10.])?;
+        let ids = Tensor::from_slice(&[2i64, 0, 2], 3, device)?;
+        close(&view.index_select(&ids, 1)?, &[9., 1., 9., 10., 2., 10.])?;
+        close(&view.sum(1)?, &[15., 18.])?;
+        close(
+            &view.pad(&[(1, 0)], PadMode::Reflect)?,
+            &[5., 1., 5., 9., 6., 2., 6., 10.],
+        )?;
+        let repeated = view.get(0)?.broadcast_as((2, 3))?;
+        close(&repeated.copy_to(device)?, &[1., 5., 9., 1., 5., 9.])?;
+    }
+    device.synchronize()
+}
+
+fn products_and_capabilities(device: &Device) -> Result<()> {
+    for dtype in DTYPES {
+        let x = Tensor::from_slice(&[1u8, 2, 3, 4, 5, 6], (2, 3), device)?.to_dtype(dtype)?;
+        let product = x.matmul(&x.t()?);
+        let logs = x.log_sum_exp(&[1]);
+        assert_eq!(device.supports(BackendOp::Matmul, dtype), product.is_ok());
+        assert_eq!(device.supports(BackendOp::LogSumExp, dtype), logs.is_ok());
+        if dtype.is_float() {
+            close(&product?, &[14., 32., 32., 77.])?;
+            let base = (1f64.exp() + 2f64.exp() + 3f64.exp()).ln();
+            close(&logs?, &[base, base + 3.])?;
+            let a =
+                Tensor::from_slice(&[0.1f64, 0.2, 0.3, 0.4], (2, 2), device)?.to_dtype(dtype)?;
+            close(
+                &a.broadcast_as((2, 2, 2))?.broadcast_matmul(&a.t()?)?,
+                &[0.05, 0.11, 0.11, 0.25, 0.05, 0.11, 0.11, 0.25],
+            )?;
+        } else {
+            assert!(matches!(product, Err(Error::UnsupportedMatmulDType { .. })));
+            assert!(matches!(logs, Err(Error::UnsupportedDTypeForOp { .. })));
+        }
+    }
+    Ok(())
+}
+
+fn special_reductions(device: &Device) -> Result<()> {
+    for dtype in DTYPES {
+        let empty = Tensor::zeros((2, 0), dtype, device)?;
+        close(&empty.sum(1)?, &[0., 0.])?;
+        close(&empty.sum_all()?, &[0.])?;
+        for result in [
+            empty.mean(1),
+            empty.min(1),
+            empty.max(1),
+            empty.argmin(1),
+            empty.argmax(1),
+        ] {
+            assert!(matches!(result, Err(Error::EmptyReduction { .. })));
+        }
+        if dtype.is_float() {
+            let (nan, inf) = (f64::NAN, f64::INFINITY);
+            let x = Tensor::from_slice(&[inf, 1., -inf, -inf, nan, 2.], (3, 2), device)?
+                .to_dtype(dtype)?;
+            close(&x.sum(1)?, &[inf, -inf, nan])?;
+            close(&x.min(1)?, &[1., -inf, nan])?;
+            close(&x.max(1)?, &[inf, -inf, nan])?;
+            close(&x.log_sum_exp(&[1])?, &[inf, -inf, nan])?;
+            assert!(matches!(
+                empty.log_sum_exp(&[1]),
+                Err(Error::EmptyReduction { .. })
+            ));
+        }
+    }
+    Ok(())
+}
+
+macro_rules! tensor_contract {
+    ($module:ident, $device:expr) => {
+        mod $module {
+            use super::*;
+            #[test]
+            fn views_and_copies() -> Result<()> {
+                super::views_and_copies(&$device)
+            }
+            #[test]
+            fn products_and_capabilities() -> Result<()> {
+                super::products_and_capabilities(&$device)
+            }
+            #[test]
+            fn special_reductions() -> Result<()> {
+                super::special_reductions(&$device)
+            }
+        }
+    };
+}
+tensor_contract!(cpu, Device::Cpu);
+
+#[test]
+fn cpu_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Result<()> {
+    use rivet_core::{CpuDevice, CpuStorageRef};
+    let value = (1i64 << 53) + 1;
+    let storage = CpuDevice.storage_from_slice(&[0, value, 2, i64::MAX])?;
+    let layout = Layout::new(2.into(), vec![2], 1)?;
+    for copy in [
+        storage.copy_to(&layout, &CpuDevice)?,
+        BackendStorage::to_dtype(&storage, &layout, DType::I64)?,
+    ] {
+        let CpuStorageRef::I64(values) = copy.as_ref() else {
+            panic!("wrong dtype")
+        };
+        assert_eq!(values, &[value, i64::MAX]);
+    }
+    let bad = Layout::contiguous_with_offset(2, 3);
+    assert!(matches!(
+        storage.copy_to(&bad, &CpuDevice),
+        Err(Error::StorageOutOfBounds)
+    ));
+    assert!(matches!(
+        storage.try_clone(&bad),
+        Err(Error::StorageOutOfBounds)
+    ));
+    assert!(matches!(
+        "unknown".parse::<BackendOp>(),
+        Err(Error::UnknownBackendOp(_))
+    ));
+    Ok(())
+}

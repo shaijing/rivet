@@ -7,6 +7,7 @@ pub(crate) mod index;
 pub(crate) mod linalg;
 pub(crate) mod math;
 pub(crate) mod matmul;
+pub(crate) mod padding;
 #[cfg(target_arch = "x86_64")]
 mod reduce_simd;
 pub(crate) mod storage;

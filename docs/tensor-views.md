@@ -78,6 +78,7 @@ assert not transposed.reshape((-1,)).same_storage(x)
 | `copy()` | `copy()` | Copies the full backing allocation and preserves the view offset and strides. |
 | `contiguous()` | `contiguous()` | Shares an already contiguous input. Otherwise copies only the logical values into contiguous storage. |
 | `force_contiguous()` | `force_contiguous()` | Always copies just the logical values into fresh contiguous storage. |
+| `copy_to(&Device::Cpu)` | `copy_to("cpu")` | Copies logical elements into independent contiguous storage on the target device. |
 | `to_device(&Device::Cpu)` | `to_device("cpu")` | Shares storage and layout on the same device. CPU is the current device. |
 | `to_dtype(dtype)` | `astype(dtype)` | Shares storage and layout for the same dtype. Converting dtype creates contiguous output. |
 

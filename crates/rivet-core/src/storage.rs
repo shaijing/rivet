@@ -1,3 +1,4 @@
+use crate::backend::BackendStorage;
 use crate::cpu_backend::CpuStorage;
 use crate::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 use crate::{DType, Device, Error, Layout, Result, Shape, WithDType};
@@ -231,6 +232,38 @@ impl Storage {
         }
     }
 
+    pub(crate) fn pad(
+        &self,
+        layout: &Layout,
+        shape: &Shape,
+        widths: &[(usize, usize)],
+        mode: crate::PadMode,
+    ) -> Result<Self> {
+        match self {
+            Self::Cpu(storage) => Ok(Self::Cpu(
+                storage.pad_boundary(layout, shape, widths, mode)?,
+            )),
+        }
+    }
+
+    pub(crate) fn pad_constant<T: WithDType>(
+        &self,
+        layout: &Layout,
+        shape: &Shape,
+        widths: &[(usize, usize)],
+        value: T,
+    ) -> Result<Self> {
+        match self {
+            Self::Cpu(storage) => Ok(Self::Cpu(crate::cpu_backend::padding::pad_constant(
+                T::cpu_storage_as_slice(storage)?,
+                layout,
+                shape,
+                widths,
+                value,
+            )?)),
+        }
+    }
+
     pub(crate) fn where_cond(
         condition: &Self,
         condition_layout: &Layout,
@@ -309,18 +342,14 @@ impl Storage {
         }
     }
 
-    pub(crate) fn copy_logical(storage: &Self, layout: &Layout) -> Result<Self> {
-        match storage {
-            Self::Cpu(storage) => Ok(Self::Cpu(storage.copy_logical(layout)?)),
-        }
-    }
-
     /// Copies a logical view to a target device as a new contiguous storage.
     pub(crate) fn to_device(&self, layout: &Layout, device: &Device) -> Result<Self> {
-        validate_layout_for_storage(layout, self.len())?;
-
+        // Explicit pairs force each new cross-backend route to choose a
+        // transport or return UnsupportedBackendOperation.
         match (self, device) {
-            (Self::Cpu(storage), Device::Cpu) => Ok(Self::Cpu(storage.copy_logical(layout)?)),
+            (Self::Cpu(storage), Device::Cpu) => {
+                Ok(Self::Cpu(storage.copy_to(layout, &crate::CpuDevice)?))
+            }
         }
     }
 
@@ -384,20 +413,16 @@ impl Storage {
         self.len() == 0
     }
 
-    pub fn try_clone(&self, _layout: &Layout) -> Result<Self> {
+    pub fn try_clone(&self, layout: &Layout) -> Result<Self> {
         match self {
-            Self::Cpu(storage) => Ok(Self::Cpu(storage.clone())),
+            Self::Cpu(storage) => Ok(Self::Cpu(storage.try_clone(layout)?)),
         }
     }
 
     /// Convert/materialize a logical layout into contiguous storage.
     pub fn to_dtype(&self, layout: &Layout, dtype: DType) -> Result<Self> {
-        validate_layout_for_storage(layout, self.len())?;
-        if dtype == self.dtype() {
-            return Self::copy_logical(self, layout);
-        }
         match self {
-            Self::Cpu(storage) => Ok(Self::Cpu(storage.to_dtype(layout, dtype)?)),
+            Self::Cpu(storage) => Ok(Self::Cpu(BackendStorage::to_dtype(storage, layout, dtype)?)),
         }
     }
 }
