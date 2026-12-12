@@ -97,6 +97,9 @@ impl ProductOp {
 
 #[derive(Clone)]
 pub(crate) enum VjpRule {
+    // Output metadata is needed only for a forward sweep, e.g. to push
+    // a tangent through reshape. Share it between projected layers.
+    Linearized(Arc<(VjpRule, Shape, crate::DType)>),
     Extreme(super::ExtremeRule),
     Ordering(super::OrderingRule),
     Vector(super::VectorRule),
@@ -172,6 +175,7 @@ impl fmt::Debug for Node {
         match &self.kind {
             NodeKind::Leaf { .. } => summary.field("op", &"leaf"),
             NodeKind::Op { rule, .. } => match rule {
+                VjpRule::Linearized(trace) => summary.field("linearized", &trace.1),
                 VjpRule::Spectral(rule) => summary.field("spectral", rule),
                 VjpRule::Spatial(rule) => summary.field("spatial", rule),
                 VjpRule::Extreme(rule) => summary.field("extreme", rule),

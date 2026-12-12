@@ -155,7 +155,7 @@ impl ActivationRule {
             Self::ScaledSoftmax { input, dim, seed } => {
                 let inner = if position == 0 { seed.as_deref() } else { None };
                 let result = softmax::pullback(input, *dim, grad, inner)?;
-                if ctx.0.layer.parent == 0 {
+                if !ctx.recording() {
                     return Ok(result);
                 }
                 let x = ctx.input(input, 0)?;

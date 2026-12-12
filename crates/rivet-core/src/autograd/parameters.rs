@@ -1,0 +1,351 @@
+//! Heterogeneous trees for models with nested parameters and static options.
+//! Map entries retain insertion order. Tensor occurrences are independent
+//! positional variables, even when more than one occurrence shares an id.
+use super::{
+    DetachAux, Linearization, MultiPullback, TensorTree, hessian_many, hvp_many, jacfwd_many,
+    jacrev_many, linearize_many, vjp_many,
+};
+use crate::{Error, Result, Tensor};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Config {
+    None,
+    Bool(bool),
+    Integer(i64),
+    Float(f64),
+    Text(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum Tree<T = Tensor> {
+    Leaf(T),
+    Static(Config),
+    Tuple(Vec<Self>),
+    List(Vec<Self>),
+    Map(Vec<(String, Self)>),
+}
+
+impl<T> Tree<T> {
+    fn map<U>(self, change: &mut impl FnMut(T) -> Tree<U>, keep_config: bool) -> Tree<U> {
+        match self {
+            Self::Leaf(x) => change(x),
+            Self::Static(c) => Tree::Static(if keep_config { c } else { Config::None }),
+            Self::Tuple(xs) => {
+                Tree::Tuple(xs.into_iter().map(|x| x.map(change, keep_config)).collect())
+            }
+            Self::List(xs) => {
+                Tree::List(xs.into_iter().map(|x| x.map(change, keep_config)).collect())
+            }
+            Self::Map(xs) => Tree::Map(
+                xs.into_iter()
+                    .map(|(k, x)| (k, x.map(change, keep_config)))
+                    .collect(),
+            ),
+        }
+    }
+
+    fn paths(&self, path: &str, paths: &mut Vec<String>) {
+        match self {
+            Self::Leaf(_) => paths.push(path.to_owned()),
+            Self::Static(_) => {}
+            Self::Tuple(xs) | Self::List(xs) => {
+                for (i, x) in xs.iter().enumerate() {
+                    x.paths(&format!("{path}[{i}]"), paths);
+                }
+            }
+            Self::Map(xs) => {
+                for (k, x) in xs {
+                    x.paths(&format!("{path}[{k:?}]"), paths);
+                }
+            }
+        }
+    }
+}
+
+impl DetachAux for Tree {
+    fn detach_aux(self) -> Self {
+        self.map(&mut |x| Tree::Leaf(x.detach()), true)
+    }
+}
+
+/// Structure and logical alias positions. Holds no tensor storage.
+#[derive(Clone, Debug)]
+pub struct TreeSpec {
+    shape: Tree<()>,
+    aliases: Vec<usize>,
+}
+
+fn invalid(reason: &'static str) -> Error {
+    Error::InvalidArgument {
+        op: "tensor_tree",
+        reason,
+    }
+}
+
+impl TreeSpec {
+    pub fn aliases(&self) -> &[usize] {
+        &self.aliases
+    }
+    pub fn paths(&self) -> Vec<String> {
+        let mut paths = Vec::with_capacity(self.aliases.len());
+        self.shape.paths("$", &mut paths);
+        paths
+    }
+    /// Restore configuration and containers using exactly one tensor per occurrence.
+    pub fn unflatten(&self, leaves: &[Tensor]) -> Result<Tree> {
+        if self.aliases.len() != leaves.len() {
+            return Err(invalid("incorrect tensor leaf count"));
+        }
+        let mut leaves = leaves.iter().cloned();
+        Tree::unflatten(self, &mut leaves)
+    }
+
+    fn directions(&self, tree: &Tree) -> Result<Vec<Tensor>> {
+        let mut v = Vec::with_capacity(self.aliases.len());
+        tree.visit_tensors(self, &mut |x| v.push(x.clone()))?;
+        Ok(v)
+    }
+    fn replace(&self, values: Vec<Tree>) -> Result<Tree> {
+        if self.aliases.len() != values.len() {
+            return Err(invalid("incorrect derivative count"));
+        }
+        let mut it = values.into_iter();
+        Ok(self
+            .shape
+            .clone()
+            .map(&mut |()| it.next().expect("validated length"), false))
+    }
+    fn derivatives(&self, values: Vec<Tensor>) -> Result<Tree> {
+        self.replace(values.into_iter().map(Tree::Leaf).collect())
+    }
+}
+
+impl TensorTree for Tree {
+    type Spec = TreeSpec;
+    fn flatten(self, leaves: &mut Vec<Tensor>) -> TreeSpec {
+        let mut seen = HashMap::new();
+        let mut aliases = vec![];
+        let shape = self.map(
+            &mut |x| {
+                aliases.push(*seen.entry(x.id()).or_insert(aliases.len()));
+                leaves.push(x);
+                Tree::Leaf(())
+            },
+            true,
+        );
+        TreeSpec { shape, aliases }
+    }
+    fn unflatten(spec: &TreeSpec, leaves: &mut impl Iterator<Item = Tensor>) -> Result<Self> {
+        let mut missing = false;
+        let output = spec.shape.clone().map(
+            &mut |()| match leaves.next() {
+                Some(x) => Tree::Leaf(x),
+                None => {
+                    missing = true;
+                    Tree::Static(Config::None)
+                }
+            },
+            true,
+        );
+        if missing {
+            Err(invalid("missing leaf"))
+        } else {
+            Ok(output)
+        }
+    }
+    fn visit_tensors<'a>(
+        &'a self,
+        spec: &Self::Spec,
+        visit: &mut impl FnMut(&'a Tensor),
+    ) -> Result<()> {
+        fn walk<'a>(
+            tree: &'a Tree,
+            spec: &Tree<()>,
+            visit: &mut impl FnMut(&'a Tensor),
+        ) -> Result<()> {
+            match (tree, spec) {
+                (Tree::Leaf(x), Tree::Leaf(())) => visit(x),
+                (Tree::Static(Config::None), Tree::Static(_)) => {}
+                (Tree::Static(x), Tree::Static(y)) if x == y => {}
+                (Tree::Tuple(xs), Tree::Tuple(ys)) | (Tree::List(xs), Tree::List(ys))
+                    if xs.len() == ys.len() =>
+                {
+                    for (x, y) in xs.iter().zip(ys) {
+                        walk(x, y, visit)?;
+                    }
+                }
+                (Tree::Map(xs), Tree::Map(ys)) if xs.len() == ys.len() => {
+                    for ((a, x), (b, y)) in xs.iter().zip(ys) {
+                        if a != b {
+                            return Err(invalid("map keys or insertion order differ"));
+                        }
+                        walk(x, y, visit)?;
+                    }
+                }
+                _ => {
+                    return Err(invalid(
+                        "parameter trees differ in structure or configuration",
+                    ));
+                }
+            }
+            Ok(())
+        }
+        walk(self, &spec.shape, visit)
+    }
+}
+
+pub fn tree_flatten(tree: Tree) -> (Vec<Tensor>, TreeSpec) {
+    let mut leaves = Vec::new();
+    let spec = tree.flatten(&mut leaves);
+    (leaves, spec)
+}
+
+pub struct TreePullback {
+    input: TreeSpec,
+    output: TreeSpec,
+    pull: MultiPullback,
+}
+impl TreePullback {
+    pub fn apply(&self, seeds: &Tree) -> Result<Tree> {
+        self.input
+            .derivatives(self.pull.apply(&self.output.directions(seeds)?)?)
+    }
+    pub fn apply_batched(&self, seeds: &Tree, chunk_size: usize) -> Result<Tree> {
+        self.input.derivatives(
+            self.pull
+                .apply_batched(&self.output.directions(seeds)?, chunk_size)?,
+        )
+    }
+}
+
+pub struct TreeLinearization {
+    input: TreeSpec,
+    output: TreeSpec,
+    linear: Linearization,
+}
+impl TreeLinearization {
+    pub fn apply(&self, directions: &Tree) -> Result<Tree> {
+        self.output
+            .derivatives(self.linear.apply(&self.input.directions(directions)?)?)
+    }
+}
+
+fn trace<R>(
+    f: impl FnOnce(&Tree) -> Result<Tree>,
+    tree: Tree,
+    transform: impl FnOnce(&[Tensor], &mut dyn FnMut(&[Tensor]) -> Result<Vec<Tensor>>) -> Result<R>,
+) -> Result<(TreeSpec, TreeSpec, R)> {
+    let (xs, input) = tree_flatten(tree);
+    let mut f = Some(f);
+    let mut output = None;
+    let result = transform(&xs, &mut |args| {
+        let callback = f
+            .take()
+            .ok_or_else(|| invalid("forward callback already consumed"))?;
+        let (values, spec) = tree_flatten(callback(&input.unflatten(args)?)?);
+        output = Some(spec);
+        Ok(values)
+    })?;
+    Ok((
+        input,
+        output.ok_or_else(|| invalid("missing output tree"))?,
+        result,
+    ))
+}
+
+pub fn vjp_tree(f: impl FnOnce(&Tree) -> Result<Tree>, tree: Tree) -> Result<(Tree, TreePullback)> {
+    let (input, output, (ys, pull)) = trace(f, tree, |xs, callback| vjp_many(callback, xs))?;
+    Ok((
+        output.unflatten(&ys)?,
+        TreePullback {
+            input,
+            output,
+            pull,
+        },
+    ))
+}
+pub fn linearize_tree(
+    f: impl FnOnce(&Tree) -> Result<Tree>,
+    tree: Tree,
+) -> Result<(Tree, TreeLinearization)> {
+    let (input, output, (ys, linear)) =
+        trace(f, tree, |xs, callback| linearize_many(callback, xs))?;
+    Ok((
+        output.unflatten(&ys)?,
+        TreeLinearization {
+            input,
+            output,
+            linear,
+        },
+    ))
+}
+pub fn jvp_tree(
+    f: impl FnOnce(&Tree) -> Result<Tree>,
+    tree: Tree,
+    directions: &Tree,
+) -> Result<(Tree, Tree)> {
+    let (ys, linear) = linearize_tree(f, tree)?;
+    Ok((ys, linear.apply(directions)?))
+}
+pub fn value_and_grad_tree(
+    f: impl FnOnce(&Tree) -> Result<Tensor>,
+    tree: Tree,
+) -> Result<(Tensor, Tree)> {
+    let (xs, input) = tree_flatten(tree);
+    let (mut values, pull) = vjp_many(|args| Ok(vec![f(&input.unflatten(args)?)?]), &xs)?;
+    Ok((values.remove(0), input.derivatives(pull.apply_scalar()?)?))
+}
+pub fn grad_tree(f: impl FnOnce(&Tree) -> Result<Tensor>, tree: Tree) -> Result<Tree> {
+    value_and_grad_tree(f, tree).map(|(_, grads)| grads)
+}
+pub fn hvp_tree(
+    f: impl FnOnce(&Tree) -> Result<Tensor>,
+    tree: Tree,
+    directions: &Tree,
+) -> Result<Tree> {
+    let (xs, input) = tree_flatten(tree);
+    input.derivatives(hvp_many(
+        |args| f(&input.unflatten(args)?),
+        &xs,
+        &input.directions(directions)?,
+    )?)
+}
+fn blocks(input: &TreeSpec, output: &TreeSpec, rows: Vec<Vec<Tensor>>) -> Result<Tree> {
+    output.replace(
+        rows.into_iter()
+            .map(|row| input.derivatives(row))
+            .collect::<Result<_>>()?,
+    )
+}
+pub fn jacrev_tree(
+    f: impl FnOnce(&Tree) -> Result<Tree>,
+    tree: Tree,
+    chunk_size: usize,
+) -> Result<Tree> {
+    let (input, output, rows) = trace(f, tree, |xs, cb| jacrev_many(cb, xs, chunk_size))?;
+    blocks(&input, &output, rows)
+}
+pub fn jacfwd_tree(
+    f: impl FnOnce(&Tree) -> Result<Tree>,
+    tree: Tree,
+    chunk_size: usize,
+) -> Result<Tree> {
+    let (input, output, rows) = trace(f, tree, |xs, cb| jacfwd_many(cb, xs, chunk_size))?;
+    blocks(&input, &output, rows)
+}
+pub fn hessian_tree(
+    f: impl FnOnce(&Tree) -> Result<Tensor>,
+    tree: Tree,
+    chunk_size: usize,
+    max_bytes: usize,
+) -> Result<Tree> {
+    let (xs, input) = tree_flatten(tree);
+    let rows = hessian_many(
+        |args| f(&input.unflatten(args)?),
+        &xs,
+        chunk_size,
+        max_bytes,
+    )?;
+    blocks(&input, &input, rows)
+}

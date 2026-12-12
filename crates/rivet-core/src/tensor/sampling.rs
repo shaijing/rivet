@@ -19,7 +19,9 @@ impl Tensor {
             DType::F64 => 53,
             _ => return Err(Error::UnsupportedDTypeForOp { op: "rand", dtype }),
         };
-        Self::generate_float(shape.into(), dtype, device, || rng.uniform(bits))
+        rng.sample("rand", |rng| {
+            Self::generate_float(shape.into(), dtype, device, || rng.sampled_uniform(bits))
+        })
     }
 
     pub fn randn(
@@ -31,7 +33,9 @@ impl Tensor {
         if !dtype.is_float() {
             return Err(Error::UnsupportedDTypeForOp { op: "randn", dtype });
         }
-        Self::generate_float(shape.into(), dtype, device, || rng.normal())
+        rng.sample("randn", |rng| {
+            Self::generate_float(shape.into(), dtype, device, || rng.normal())
+        })
     }
 
     fn generate_float(
@@ -76,11 +80,13 @@ impl Tensor {
                     });
                 }
                 let width = (high - low) as u64;
-                Self::from_exact_iter(
-                    (0..len).map(|_| (low + i128::from(rng.below(width))) as $t),
-                    shape,
-                    device,
-                )
+                rng.sample("randint", |rng| {
+                    Self::from_exact_iter(
+                        (0..len).map(|_| (low + i128::from(rng.below(width))) as $t),
+                        shape,
+                        device,
+                    )
+                })
             }};
         }
         match dtype {
@@ -104,7 +110,10 @@ impl Tensor {
             .map_err(|_| Error::StorageAliasConflict { op: "randperm" })?;
         let crate::Storage::Cpu(storage) = &mut result.storage;
         let indices = i64::cpu_storage_as_mut_slice(storage)?;
-        rng.shuffle(indices);
+        rng.sample("randperm", |rng| {
+            rng.shuffle(indices);
+            Ok(())
+        })?;
         Ok(result.into_tensor())
     }
 
@@ -116,6 +125,17 @@ impl Tensor {
     /// Sample indices from finite nonnegative weights along the last axis.
     /// Each successful draw advances the supplied stream. Errors leave it unchanged.
     pub fn multinomial(
+        &self,
+        samples: usize,
+        replacement: bool,
+        rng: &mut Generator,
+    ) -> Result<Self> {
+        rng.sample("multinomial", |rng| {
+            self.sample_indices(samples, replacement, rng)
+        })
+    }
+
+    fn sample_indices(
         &self,
         samples: usize,
         replacement: bool,
@@ -204,7 +224,7 @@ fn sample_row(
     } else {
         // Exponential races in log space avoid over/underflow for extreme weights.
         for (weight, _) in weights.iter_mut() {
-            let uniform = rng.uniform(52) + f64::EPSILON / 2.0;
+            let uniform = rng.sampled_uniform(52) + f64::EPSILON / 2.0;
             *weight = libm::log(-libm::log(uniform)) - libm::log(*weight);
         }
         let cmp = |a: &(f64, i64), b: &(f64, i64)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));

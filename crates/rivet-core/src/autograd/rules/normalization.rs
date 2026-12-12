@@ -120,7 +120,7 @@ fn inverse_grad(z: &SavedTensor, r: &SavedTensor, grad: &Tensor) -> Result<Tenso
 
 // The fused kernel accumulates in F64. Match it for nested calls, where
 // even the inverse standard deviation need not fit the input dtype.
-pub(super) fn cast(value: &Tensor, dtype: DType) -> Result<Tensor> {
+pub(in crate::autograd) fn cast(value: &Tensor, dtype: DType) -> Result<Tensor> {
     if value.dtype() == dtype {
         return Ok(value.clone());
     }
@@ -137,7 +137,7 @@ impl Features {
             op: "normalization_backward",
             reason: "missing saved input",
         })?;
-        if ctx.0.layer.parent != 0 && grad.elem_count() != 0 {
+        if ctx.recording() && grad.elem_count() != 0 {
             let value = ctx.input(x, 0)?;
             let weight = self
                 .weight

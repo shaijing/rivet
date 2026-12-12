@@ -276,9 +276,13 @@ impl Tensor {
             }
             active = Some(layer);
         }
+        let mut rule = rule(&self)?;
+        if active.is_some_and(Layer::tracing_tangents) {
+            rule = VjpRule::Linearized(Arc::new((rule, self.shape().clone(), self.dtype())));
+        }
         let kind = NodeKind::Op {
             inputs: Inputs::new(inputs.map(|t| t.and_then(|x| x.0.history.clone()))),
-            rule: rule(&self)?,
+            rule,
         };
         // Fresh backend outputs already have a unique id and handle. A future
         // identity shortcut may return an alias and must leave the source alone.

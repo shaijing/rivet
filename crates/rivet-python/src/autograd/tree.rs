@@ -1,0 +1,317 @@
+//! Python structure snapshots. Only immutable scalar configuration and
+//! container metadata may outlive the callback.
+use crate::tensor::PyTensor;
+use pyo3::{
+    exceptions::{PyTypeError, PyValueError},
+    prelude::*,
+    types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
+};
+use rivet_core::Tensor;
+use std::collections::HashMap;
+
+pub(super) enum Tree {
+    Tensor,
+    Static(Py<PyAny>),
+    Tuple(Vec<Self>),
+    List(Vec<Self>),
+    Dict {
+        ordered: bool,
+        items: Vec<(String, Self)>,
+    },
+}
+
+fn ordered_dict(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(obj.is_instance_of::<PyDict>()
+        && !obj.is_exact_instance_of::<PyDict>()
+        && obj
+            .get_type()
+            .is(&obj.py().import("collections")?.getattr("OrderedDict")?))
+}
+
+fn mapping(py: Python<'_>, ordered: bool) -> PyResult<Bound<'_, PyAny>> {
+    if ordered {
+        py.import("collections")?.getattr("OrderedDict")?.call0()
+    } else {
+        Ok(PyDict::new(py).into_any())
+    }
+}
+
+fn configuration(value: &Bound<'_, PyAny>) -> bool {
+    value.is_none()
+        || value.is_exact_instance_of::<PyBool>()
+        || value.is_exact_instance_of::<PyInt>()
+        || value.is_exact_instance_of::<PyFloat>()
+        || value.is_exact_instance_of::<PyString>()
+}
+
+impl Tree {
+    pub(super) fn extract(
+        value: &Bound<'_, PyAny>,
+        leaves: &mut Vec<Tensor>,
+        parents: &mut Vec<*mut pyo3::ffi::PyObject>,
+    ) -> PyResult<Self> {
+        Self::parse(value, leaves, parents, false)
+    }
+
+    pub(super) fn primal(value: &Bound<'_, PyAny>, leaves: &mut Vec<Tensor>) -> PyResult<Self> {
+        Self::parse(value, leaves, &mut Vec::new(), true)
+    }
+
+    pub(super) fn parse(
+        value: &Bound<'_, PyAny>,
+        leaves: &mut Vec<Tensor>,
+        parents: &mut Vec<*mut pyo3::ffi::PyObject>,
+        allow_static: bool,
+    ) -> PyResult<Self> {
+        if let Ok(t) = value.cast::<PyTensor>() {
+            leaves.push(t.get().inner.clone());
+            return Ok(Self::Tensor);
+        }
+        // A structured gradient uses None for static fields. Preserve
+        // those holes when the gradient is itself the output of a VJP.
+        if (allow_static && configuration(value)) || (!parents.is_empty() && value.is_none()) {
+            return Ok(Self::Static(value.clone().unbind()));
+        }
+        if parents.len() >= 64 || parents.contains(&value.as_ptr()) {
+            return Err(PyValueError::new_err(
+                "tensor tree must be acyclic and nested at most 64 containers deep",
+            ));
+        }
+        parents.push(value.as_ptr());
+        let mut child = |v: Bound<'_, PyAny>| Self::parse(&v, leaves, parents, allow_static);
+        let tree = if let Ok(items) = value.cast_exact::<PyTuple>() {
+            Self::Tuple(items.iter().map(child).collect::<PyResult<_>>()?)
+        } else if let Ok(items) = value.cast_exact::<PyList>() {
+            Self::List(items.iter().map(child).collect::<PyResult<_>>()?)
+        } else if value.is_exact_instance_of::<PyDict>() || ordered_dict(value)? {
+            let mut items = Vec::with_capacity(value.len()?);
+            // OrderedDict.move_to_end changes iteration order without changing
+            // the underlying PyDict table. Iterate through the Python protocol.
+            for key in value.try_iter()? {
+                let key = key?;
+                let name = key.cast_exact::<PyString>().map_err(|_| {
+                    PyTypeError::new_err("tensor tree dictionary keys must be strings")
+                })?;
+                items.push((name.to_str()?.to_owned(), child(value.get_item(&key)?)?));
+            }
+            Self::Dict {
+                ordered: !value.is_exact_instance_of::<PyDict>(),
+                items,
+            }
+        } else {
+            return Err(PyTypeError::new_err(if allow_static {
+                "expected Tensor, scalar configuration, tuple, list, dict or OrderedDict"
+            } else {
+                "vjp output requires Tensor leaves or None placeholders in tuple, list, dict or OrderedDict"
+            }));
+        };
+        parents.pop();
+        Ok(tree)
+    }
+
+    pub(super) fn map(
+        &self,
+        py: Python<'_>,
+        keep_config: bool,
+        next: &mut impl FnMut() -> PyResult<Py<PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        match self {
+            Self::Tensor => next(),
+            Self::Static(v) => Ok(if keep_config {
+                v.clone_ref(py)
+            } else {
+                py.None()
+            }),
+            Self::Tuple(items) | Self::List(items) => {
+                let children = items
+                    .iter()
+                    .map(|v| v.map(py, keep_config, next))
+                    .collect::<PyResult<Vec<_>>>()?;
+                if matches!(self, Self::Tuple(_)) {
+                    Ok(PyTuple::new(py, children)?.into_any().unbind())
+                } else {
+                    Ok(PyList::new(py, children)?.into_any().unbind())
+                }
+            }
+            Self::Dict { ordered, items } => {
+                let dict = mapping(py, *ordered)?;
+                for (key, item) in items {
+                    dict.set_item(key, item.map(py, keep_config, next)?)?;
+                }
+                Ok(dict.unbind())
+            }
+        }
+    }
+
+    pub(super) fn rebuild(
+        &self,
+        py: Python<'_>,
+        values: &mut impl Iterator<Item = Tensor>,
+    ) -> PyResult<Py<PyAny>> {
+        self.map(py, true, &mut || wrap_next(py, values))
+    }
+
+    pub(super) fn derivatives(&self, py: Python<'_>, values: Vec<Tensor>) -> PyResult<Py<PyAny>> {
+        let mut leaves = values.into_iter();
+        let result = self.map(py, false, &mut || wrap_next(py, &mut leaves))?;
+        if leaves.len() != 0 {
+            return Err(PyValueError::new_err("extra tensor leaves"));
+        }
+        Ok(result)
+    }
+
+    pub(super) fn seeds(&self, seed: &Bound<'_, PyAny>, leaves: &mut Vec<Tensor>) -> PyResult<()> {
+        match self {
+            Self::Tensor => leaves.push(seed.cast::<PyTensor>()?.get().inner.clone()),
+            Self::Static(_) if seed.is_none() => (),
+            Self::Static(_) => {
+                return Err(PyTypeError::new_err(
+                    "a static parameter requires a None tangent",
+                ));
+            }
+            Self::Tuple(items) => {
+                Self::sequence_seeds(items, seed.cast_exact::<PyTuple>()?.iter(), leaves)?
+            }
+            Self::List(items) => {
+                Self::sequence_seeds(items, seed.cast_exact::<PyList>()?.iter(), leaves)?
+            }
+            Self::Dict { ordered, items } => {
+                if *ordered != ordered_dict(seed)? {
+                    return Err(PyTypeError::new_err(
+                        "seed mapping type must match the tensor tree",
+                    ));
+                }
+                let dict = seed.cast::<PyDict>()?;
+                if dict.len() != items.len() {
+                    return Err(PyValueError::new_err(
+                        "seed keys must match the tensor tree",
+                    ));
+                }
+                for (key, item) in items {
+                    let v = dict.get_item(key)?.ok_or_else(|| {
+                        PyValueError::new_err(format!("seed missing key {key:?}"))
+                    })?;
+                    item.seeds(&v, leaves)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn sequence_seeds<'py>(
+        items: &[Self],
+        values: impl ExactSizeIterator<Item = Bound<'py, PyAny>>,
+        leaves: &mut Vec<Tensor>,
+    ) -> PyResult<()> {
+        if items.len() != values.len() {
+            return Err(PyValueError::new_err(format!(
+                "seed expected {} entries, got {}",
+                items.len(),
+                values.len()
+            )));
+        }
+        for (item, value) in items.iter().zip(values) {
+            item.seeds(&value, leaves)?;
+        }
+        Ok(())
+    }
+
+    fn paths(&self, path: &str, paths: &mut Vec<String>) {
+        match self {
+            Self::Tensor => paths.push(path.to_owned()),
+            Self::Static(_) => (),
+            Self::Tuple(items) | Self::List(items) => {
+                for (i, t) in items.iter().enumerate() {
+                    t.paths(&format!("{path}[{i}]"), paths);
+                }
+            }
+            Self::Dict { items, .. } => {
+                for (key, t) in items {
+                    t.paths(&format!("{path}[{key:?}]"), paths);
+                }
+            }
+        }
+    }
+}
+
+fn wrap_next(py: Python<'_>, values: &mut impl Iterator<Item = Tensor>) -> PyResult<Py<PyAny>> {
+    let t = values
+        .next()
+        .ok_or_else(|| PyValueError::new_err("missing tensor leaf"))?;
+    Ok(Py::new(py, PyTensor::from(t))?.into_any())
+}
+
+/// Structure, leaf paths and original alias positions without Tensor values.
+#[pyclass(name = "TreeSpec", module = "rivet.autograd", frozen)]
+pub(super) struct PyTreeSpec {
+    tree: Tree,
+    aliases: Vec<usize>,
+}
+
+#[pymethods]
+impl PyTreeSpec {
+    #[getter]
+    fn paths<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let mut paths = Vec::with_capacity(self.aliases.len());
+        self.tree.paths("$", &mut paths);
+        PyTuple::new(py, paths)
+    }
+
+    #[getter]
+    fn aliases<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.aliases.iter().copied())
+    }
+
+    #[pyo3(signature=(leaves))]
+    fn unflatten(&self, py: Python<'_>, leaves: Vec<Py<PyTensor>>) -> PyResult<Py<PyAny>> {
+        self.restore(py, leaves, true)
+    }
+
+    fn _gradients(&self, py: Python<'_>, leaves: Vec<Py<PyTensor>>) -> PyResult<Py<PyAny>> {
+        self.restore(py, leaves, false)
+    }
+}
+
+impl PyTreeSpec {
+    fn restore(
+        &self,
+        py: Python<'_>,
+        leaves: Vec<Py<PyTensor>>,
+        config: bool,
+    ) -> PyResult<Py<PyAny>> {
+        if leaves.len() != self.aliases.len() {
+            return Err(PyValueError::new_err(format!(
+                "expected {} tensor leaves, got {}",
+                self.aliases.len(),
+                leaves.len()
+            )));
+        }
+        let mut it = leaves.into_iter();
+        self.tree.map(py, config, &mut || {
+            Ok(it.next().expect("validated tensor count").into_any())
+        })
+    }
+}
+
+/// Flatten a tensor tree in traversal order, preserving scalar configuration.
+#[pyfunction]
+pub(super) fn tree_flatten(
+    py: Python<'_>,
+    tree: &Bound<'_, PyAny>,
+) -> PyResult<(Vec<Py<PyTensor>>, PyTreeSpec)> {
+    let mut values = Vec::new();
+    let tree = Tree::primal(tree, &mut values)?;
+    let mut first = HashMap::with_capacity(values.len());
+    let mut aliases = Vec::with_capacity(values.len());
+    let mut leaves: Vec<Py<PyTensor>> = Vec::with_capacity(values.len());
+    for (i, t) in values.into_iter().enumerate() {
+        let index = *first.entry(t.id()).or_insert(i);
+        aliases.push(index);
+        leaves.push(if index == i {
+            Py::new(py, PyTensor::from(t))?
+        } else {
+            leaves[index].clone_ref(py)
+        });
+    }
+    Ok((leaves, PyTreeSpec { tree, aliases }))
+}

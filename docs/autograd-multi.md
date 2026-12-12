@@ -1,6 +1,6 @@
 # 多输入函数求导
 
-[一阶自动微分](autograd-recording.md)可以在一次前向和一次反向遍历中计算多个位置参数的偏导数。函数必须返回形状为 `()` 的浮点 Tensor。选中的输入需要是 CPU F32 或 F64 Tensor。直接求导无须先创建持久叶子。
+[一阶自动微分](autograd-recording.md)可以在一次前向和一次反向遍历中计算多个位置参数的偏导数。函数必须返回形状为 `()` 的浮点 Tensor。选中的输入为 CPU F32、F64 Tensor，也可以是包含这些张量的[参数树](autograd-parameter-trees.md)。直接求导无须先创建持久叶子。
 
 ## Python
 

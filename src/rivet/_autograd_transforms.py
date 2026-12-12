@@ -1,0 +1,174 @@
+"""Argument selection and container handling for Rust function transforms."""
+
+from ._rivet import (
+    Linearization,
+    TreeSpec,
+    _Argnums,
+    _hessian,
+    _hvp,
+    _jacfwd,
+    _jacrev,
+    _jvp,
+    _linearize,
+    tree_flatten,
+)
+
+__all__ = [
+    "Linearization",
+    "TreeSpec",
+    "grad",
+    "hessian",
+    "hvp",
+    "jacfwd",
+    "jacrev",
+    "jvp",
+    "linearize",
+    "tree_flatten",
+    "value_and_grad",
+]
+
+
+_CONTAINERS = (tuple, list, dict)
+
+
+def _positions(f, argnums):
+    if not callable(f):
+        raise TypeError("expected a callable")
+    multiple = isinstance(argnums, tuple)
+    positions = argnums if multiple else (argnums,)
+    if any(type(i) is not int for i in positions):
+        raise TypeError("argnums must be an integer or a tuple of integers")
+    if any(i < 0 for i in positions):
+        raise ValueError("argnums must contain nonnegative positions")
+    return multiple, positions, _Argnums(positions)
+
+
+def _bind(f, args, kwargs, positions, multiple):
+    if any(i >= len(args) for i in positions):
+        raise ValueError("argnums: argument position out of range")
+    if not multiple and len(args) == 1 and not kwargs:
+        return f, args[0]
+
+    def bound(params):
+        actual = list(args)
+        for pos, t in zip(positions, params if multiple else (params,), strict=True):
+            actual[pos] = t
+        return f(*actual, **kwargs)
+
+    params = tuple(args[i] for i in positions) if multiple else args[positions[0]]
+    return bound, params
+
+
+def _transform(f, argnums, with_value, has_aux):
+    if type(has_aux) is not bool:
+        raise TypeError("has_aux must be a bool")
+    multiple, positions, selection = _positions(f, argnums)
+
+    first = positions == (0,)
+
+    def evaluate(*args, **kwargs):
+        structured = (
+            args and isinstance(args[0], _CONTAINERS)
+            if first
+            else any(
+                i < len(args) and isinstance(args[i], _CONTAINERS) for i in positions
+            )
+        )
+        if structured:
+            bound, params = _bind(f, args, kwargs, positions, multiple)
+            leaves, spec = tree_flatten(params)
+            if not leaves:
+                raise ValueError("the selected parameters contain no Tensor leaves")
+
+            def callback(*xs):
+                return bound(spec.unflatten(xs))
+
+            flat = _Argnums(tuple(range(len(leaves))))
+            value, grads, aux = flat.evaluate(callback, tuple(leaves), {}, has_aux)
+            grads = spec._gradients(grads)
+        else:
+            value, grads, aux = selection.evaluate(f, args, kwargs, has_aux)
+            grads = tuple(grads) if multiple else grads[0]
+        result = (value, grads) if with_value else grads
+        if has_aux:
+            return ((value, aux), grads) if with_value else (grads, aux)
+        return result
+
+    return evaluate
+
+
+def grad(f, argnums=0, *, has_aux=False):
+    """Differentiate a scalar Tensor function over positional parameter trees.
+
+    Integer argnums selects one argument. A tuple requests gradients in the
+    given order. With has_aux=True, f returns (loss, aux) and the transform
+    returns (grads, aux). Static configuration gets None in gradient trees.
+    """
+    return _transform(f, argnums, False, has_aux)
+
+
+def value_and_grad(f, argnums=0, *, has_aux=False):
+    """Return (value, gradients) in one evaluation, or ((value, aux), grads)."""
+    return _transform(f, argnums, True, has_aux)
+
+
+def _matrix_transform(f, argnums, transform, chunk_size, *options):
+    multiple, positions, _ = _positions(f, argnums)
+    if type(chunk_size) is not int or chunk_size < 1:
+        raise ValueError("chunk_size must be a positive integer")
+
+    def evaluate(*args, **kwargs):
+        bound, params = _bind(f, args, kwargs, positions, multiple)
+        return transform(bound, params, chunk_size, *options)
+
+    return evaluate
+
+
+def jacrev(f, argnums=0, *, chunk_size=16):
+    """Build a reverse-mode Jacobian with output axes before parameter axes."""
+    return _matrix_transform(f, argnums, _jacrev, chunk_size)
+
+
+def jacfwd(f, argnums=0, *, chunk_size=16):
+    """Build a forward-mode Jacobian with output axes before parameter axes."""
+    return _matrix_transform(f, argnums, _jacfwd, chunk_size)
+
+
+def hessian(f, argnums=0, *, chunk_size=16, max_bytes=1 << 30):
+    """Build the dense Hessian of a scalar function within the output byte limit."""
+    if type(max_bytes) is not int or max_bytes < 0:
+        raise ValueError("max_bytes must be a nonnegative integer")
+    return _matrix_transform(f, argnums, _hessian, chunk_size, max_bytes)
+
+
+def _directional(transform, f, primals, tangents):
+    if not callable(f):
+        raise TypeError("expected a callable")
+    if isinstance(primals, tuple):
+        return transform(lambda xs: f(*xs), primals, tangents)
+    return transform(f, primals, tangents)
+
+
+def hvp(f, primals, tangents):
+    """Apply the scalar Hessian to a constant direction without building it.
+
+    Use a tuple of primals and matching tuple of directions for multiple inputs.
+    """
+    result = _directional(_hvp, f, primals, tangents)
+    if isinstance(primals, tuple) and len(primals) == 1:
+        return result[0]
+    return result
+
+
+def jvp(f, primals, tangents):
+    """Return (f(*primals), J tangents). Single inputs can be passed directly."""
+    return _directional(_jvp, f, primals, tangents)
+
+
+def linearize(f, *primals):
+    """Return the primal result and a reusable linear map at fixed primals."""
+    if not callable(f):
+        raise TypeError("expected a callable")
+    if not primals:
+        raise ValueError("linearize requires at least one primal")
+    return _linearize(lambda xs: f(*xs), primals)

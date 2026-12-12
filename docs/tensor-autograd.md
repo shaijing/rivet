@@ -148,7 +148,7 @@ where F: FnOnce(&Tensor) -> Result<Tensor>;
 
 ### 3.3 多输入、共享参数与辅助输出
 
-Rust 提供 `grad_wrt(f, argnums)?` 和 `value_and_grad_wrt(f, argnums)?`。f 接收 `&[Tensor]`，变换拥有校验后的参数下标列表，返回的闭包按请求顺序输出 `Vec<Tensor>`。两种接口复用同一个反向引擎。Python 将 `argnums=int` 映射为单个 Tensor，将元组映射为对应顺序的元组。首版只选择位置参数，拒绝空列表、越界和重复下标。
+Rust 提供 `grad_wrt(f, argnums)?` 和 `value_and_grad_wrt(f, argnums)?`。f 接收 `&[Tensor]`，变换拥有校验后的参数下标列表，返回的闭包按请求顺序输出 `Vec<Tensor>`。两种接口复用同一个反向引擎。Python 的 `argnums=int` 保留选中参数的树结构，多个位置按请求顺序返回元组。见 [Rust 参数树](autograd-rust-trees.md) 和 [Python 参数树](autograd-parameter-trees.md)。首版只选择位置参数，拒绝空列表、越界和重复下标。
 
 ```python
 from rivet import Tensor
@@ -329,7 +329,7 @@ for _ in range(3):
 
 [追踪层](autograd-higher.md)支持两层纯函数变换，包括多参数混合偏导与 Hessian 向量积。内层的前向数值和可微反向表达式保留外层依赖，显式 detach 和辅助结果会去除全部历史。最外层反向及持久梯度槽继续使用无历史值。
 
-三阶变换、递归 backward 和越过父层使用内层 pullback 返回 `HigherOrderUnsupported`。通过 `supports_backward_order` 或 Python 的 `order=2` 查询二阶能力。关于 JVP、Jacobian、批量变换、自定义 VJP 和训练系统的判断见[扩展评估](autograd-extensions.md)。
+三阶变换、递归 backward 和越过父层使用内层 pullback 返回 `HigherOrderUnsupported`。通过 `supports_backward_order` 或 Python 的 `order=2` 查询二阶能力。另见[前向切向传播](autograd-forward.md)、[Jacobian 与 Hessian](autograd-jacobian.md)、[批轴映射](autograd-vmap.md)。
 
 ## 9. 实施顺序与验收
 

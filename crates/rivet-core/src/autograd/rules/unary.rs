@@ -77,7 +77,8 @@ impl UnaryRule {
         if let LocalOp::Power(n) = self.op {
             return super::arithmetic::scalar_power_backward(&self.input, n, grad, ctx);
         }
-        let outer = (ctx.0.layer.parent != 0)
+        let outer = ctx
+            .recording()
             .then(|| ctx.input(&self.input, 0))
             .transpose()?;
         // A seed-only VJP can reuse a bounded trigonometric slope for

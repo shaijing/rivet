@@ -62,6 +62,18 @@ pub(crate) struct Layer {
     pub(crate) parent: u64,
 }
 
+impl Layer {
+    // Reserve the low bit for linearization. Unlike a thread-local flag,
+    // the layer follows a temporary tensor into another worker.
+    pub(super) fn forward(mut self) -> Self {
+        self.id |= 1;
+        self
+    }
+    pub(crate) fn tracing_tangents(self) -> bool {
+        (self.id | self.parent) & 1 != 0
+    }
+}
+
 thread_local! {
     static ACTIVE: Cell<Layer> = const { Cell::new(Layer {id:0, parent:0}) };
     static REVERSING: Cell<bool> = const { Cell::new(false) };
@@ -73,13 +85,13 @@ pub(super) fn active() -> Layer {
 
 pub(super) fn next(dtype: crate::DType) -> crate::Result<Layer> {
     use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(1);
+    static NEXT: AtomicU64 = AtomicU64::new(2);
     let parent = active();
     if parent.parent != 0 || REVERSING.get() {
         return Err(super::higher_order("grad", dtype));
     }
     Ok(Layer {
-        id: NEXT.fetch_add(1, Ordering::Relaxed),
+        id: NEXT.fetch_add(2, Ordering::Relaxed),
         parent: parent.id,
     })
 }

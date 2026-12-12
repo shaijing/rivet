@@ -87,6 +87,34 @@ impl Tensor {
 }
 
 impl StatisticsRule {
+    /// The Jacobian of a reverse node in its seed is the transpose of
+    /// the original Jacobian. In x it is a symmetric Hessian contraction.
+    pub(in crate::autograd) fn push(&self, position: usize, d: &Tensor) -> Result<Tensor> {
+        let pass = if position == 1 {
+            Pass::Reverse
+        } else if self.seed.is_some() {
+            Pass::Curvature
+        } else {
+            Pass::Tangent
+        };
+        match d.dtype() {
+            DType::F32 => self.groups.run::<f32>(
+                pass,
+                d,
+                self.seed.as_deref().filter(|_| pass == Pass::Curvature),
+            ),
+            DType::F64 => self.groups.run::<f64>(
+                pass,
+                d,
+                self.seed.as_deref().filter(|_| pass == Pass::Curvature),
+            ),
+            dtype => Err(Error::UnsupportedDTypeForOp {
+                op: "statistics_jvp",
+                dtype,
+            }),
+        }
+    }
+
     pub(super) fn apply(
         &self,
         position: usize,
@@ -111,7 +139,7 @@ impl StatisticsRule {
                 });
             }
         };
-        if ctx.0.layer.parent == 0 {
+        if !ctx.recording() {
             return Ok(value);
         }
         let x = ctx.input(&self.groups.input, 0)?;

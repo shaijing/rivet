@@ -4,7 +4,7 @@ use super::{
     AutogradError, AutogradErrorKind, MultiPullback, Output, Pullback, Target, higher_order, mode,
 };
 use crate::cpu_backend::buffer::AlignedBufferBuilder;
-use crate::{DType, Error, Result, Shape, Tensor, WithDType};
+use crate::{DType, Device, Error, Result, Shape, Tensor, WithDType};
 
 impl Pullback {
     /// Apply a batch of cotangents, with a new leading axis on both the
@@ -131,7 +131,7 @@ fn evaluate<'a, R: IntoIterator<Item = Tensor>>(
     let _recording = mode::GradModeGuard::new(parent != 0);
     let mut buffers = targets
         .iter()
-        .map(|target| Batch::new(target, batch, parent != 0))
+        .map(|target| Batch::new(&target.shape, target.dtype, batch, parent != 0))
         .collect::<Result<Vec<_>>>()?;
     let capacity = batch
         .min(chunk_size)
@@ -163,14 +163,14 @@ fn evaluate<'a, R: IntoIterator<Item = Tensor>>(
     buffers
         .into_iter()
         .zip(targets)
-        .map(|(buffer, target)| buffer.finish(target, batch))
+        .map(|(buffer, target)| buffer.finish(&target.shape, &target.device, batch))
         .collect()
 }
 
 // The ordinary path copies each completed lane directly into its final
 // aligned allocation. Nested calls use differentiable stack and concatenate
 // operations instead of losing dependencies on outer inputs and seeds.
-enum Batch {
+pub(in crate::autograd) enum Batch {
     F32(AlignedBufferBuilder<f32>),
     F64(AlignedBufferBuilder<f64>),
     Nested {
@@ -191,9 +191,13 @@ fn append<T: WithDType>(out: &mut AlignedBufferBuilder<T>, row: &Tensor) -> Resu
 }
 
 impl Batch {
-    fn new(target: &Target, batch: usize, nested: bool) -> Result<Self> {
-        let size = target
-            .shape
+    pub(in crate::autograd) fn new(
+        shape: &Shape,
+        dtype: DType,
+        batch: usize,
+        nested: bool,
+    ) -> Result<Self> {
+        let size = shape
             .checked_elem_count()?
             .checked_mul(batch)
             .ok_or(Error::ShapeElementCountOverflow)?;
@@ -203,7 +207,7 @@ impl Batch {
                 chunks: Vec::new(),
             });
         }
-        match target.dtype {
+        match dtype {
             DType::F32 => Ok(Self::F32(AlignedBufferBuilder::new(size)?)),
             DType::F64 => Ok(Self::F64(AlignedBufferBuilder::new(size)?)),
             dtype => Err(Error::UnsupportedDTypeForOp {
@@ -212,7 +216,7 @@ impl Batch {
             }),
         }
     }
-    fn append(&mut self, gradient: Tensor) -> Result<()> {
+    pub(in crate::autograd) fn append(&mut self, gradient: Tensor) -> Result<()> {
         match self {
             Self::F32(out) => append(out, &gradient),
             Self::F64(out) => append(out, &gradient),
@@ -222,21 +226,26 @@ impl Batch {
             }
         }
     }
-    fn flush(&mut self) -> Result<()> {
+    pub(in crate::autograd) fn flush(&mut self) -> Result<()> {
         if let Self::Nested { rows, chunks } = self {
             chunks.push(Tensor::stack(&rows.iter().collect::<Vec<_>>(), 0)?);
             rows.clear();
         }
         Ok(())
     }
-    fn finish(self, target: &Target, batch: usize) -> Result<Tensor> {
-        let mut dims = Vec::with_capacity(target.shape.rank() + 1);
+    pub(in crate::autograd) fn finish(
+        self,
+        row: &Shape,
+        device: &Device,
+        batch: usize,
+    ) -> Result<Tensor> {
+        let mut dims = Vec::with_capacity(row.rank() + 1);
         dims.push(batch);
-        dims.extend_from_slice(target.shape.dims());
+        dims.extend_from_slice(row.dims());
         let shape = Shape::from(dims);
         match self {
-            Self::F32(out) => Tensor::from_aligned_buffer(out.finish()?, shape, &target.device),
-            Self::F64(out) => Tensor::from_aligned_buffer(out.finish()?, shape, &target.device),
+            Self::F32(out) => Tensor::from_aligned_buffer(out.finish()?, shape, device),
+            Self::F64(out) => Tensor::from_aligned_buffer(out.finish()?, shape, device),
             Self::Nested { mut chunks, .. } if chunks.len() == 1 => {
                 Ok(chunks.pop().expect("one chunk"))
             }

@@ -50,7 +50,29 @@ impl Generator {
     }
 
     #[inline]
+    pub(crate) fn sample<R>(
+        &mut self,
+        _op: &'static str,
+        f: impl FnOnce(&mut Self) -> Result<R>,
+    ) -> Result<R> {
+        #[cfg(feature = "autograd")]
+        if crate::autograd::vmap::randomness::active() {
+            return crate::autograd::vmap::randomness::sample(self, _op, f);
+        }
+        f(self)
+    }
+
+    #[inline]
     pub fn next_u64(&mut self) -> u64 {
+        #[cfg(feature = "autograd")]
+        if crate::autograd::vmap::randomness::active() {
+            return crate::autograd::vmap::randomness::word(self);
+        }
+        self.word()
+    }
+
+    #[inline]
+    fn word(&mut self) -> u64 {
         self.state = self.state.wrapping_add(STEP);
         mix_u64(self.state)
     }
@@ -101,8 +123,15 @@ impl Generator {
     }
 
     #[inline]
-    pub(crate) fn uniform(&mut self, bits: u32) -> f64 {
-        (self.next_u64() >> (64 - bits)) as f64 / (1u64 << bits) as f64
+    fn uniform(&mut self, bits: u32) -> f64 {
+        unit(self.next_u64(), bits)
+    }
+
+    /// A tensor sampling kernel already entered the stream policy once
+    /// for the whole operation. Keep its inner draw free of TLS lookups.
+    #[inline]
+    pub(crate) fn sampled_uniform(&mut self, bits: u32) -> f64 {
+        unit(self.word(), bits)
     }
 
     pub(crate) fn normal(&mut self) -> f64 {
@@ -125,6 +154,11 @@ impl Generator {
             }
         }
     }
+}
+
+#[inline]
+fn unit(word: u64, bits: u32) -> f64 {
+    (word >> (64 - bits)) as f64 / (1u64 << bits) as f64
 }
 
 #[cfg(test)]

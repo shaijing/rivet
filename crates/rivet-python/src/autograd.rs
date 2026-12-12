@@ -1,6 +1,9 @@
 mod aux;
 pub(crate) mod gradients;
 mod multi;
+mod transforms;
+mod tree;
+mod vmap;
 use aux::Aux;
 use pyo3::{
     exceptions::{PyRuntimeError, PyTypeError, PyValueError},
@@ -37,6 +40,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("AutogradError", m.py().get_type::<AutogradError>())?;
     gradients::register(m)?;
     multi::register(m)?;
+    transforms::register(m)?;
+    vmap::register(m)?;
     m.add_class::<PyArgnums>()?;
     m.add_function(wrap_pyfunction!(is_grad_enabled, m)?)?;
     m.add_function(wrap_pyfunction!(no_grad, m)?)?;

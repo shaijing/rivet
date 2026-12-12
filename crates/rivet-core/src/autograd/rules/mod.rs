@@ -30,6 +30,7 @@ pub(crate) use indexing::IndexRule;
 pub(crate) use interpolation::InterpolationRule;
 pub(crate) use mask::MaskRule;
 pub(crate) use normalization::NormRule;
+pub(super) use normalization::cast;
 pub(crate) use ordering::OrderingRule;
 pub(crate) use padding::PaddingRule;
 pub(crate) use shape::ShapeRule;
@@ -43,9 +44,13 @@ pub(crate) use vector::VectorRule;
 use super::graph::{Node, NodeKind, ProductOp, SavedTensor, VjpRule};
 use crate::{Error, Result, Tensor};
 
-struct Context<'a>(&'a Node);
+struct Context<'a>(&'a Node, bool);
 
 impl Context<'_> {
+    fn recording(&self) -> bool {
+        self.1 || self.0.layer.parent != 0
+    }
+
     fn input(&self, saved: &SavedTensor, position: usize) -> Result<Tensor> {
         let value = Tensor::from_saved(saved)?;
         let NodeKind::Op { inputs, .. } = &self.0.kind else {
@@ -69,8 +74,19 @@ impl Context<'_> {
 }
 
 pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor) -> Result<Tensor> {
-    let ctx = Context(node);
+    apply_with(node, rule, position, grad, false)
+}
+
+pub(super) fn apply_with(
+    node: &Node,
+    rule: &VjpRule,
+    position: usize,
+    grad: &Tensor,
+    transpose: bool,
+) -> Result<Tensor> {
+    let ctx = Context(node, transpose);
     match rule {
+        VjpRule::Linearized(trace) => apply_with(node, &trace.0, position, grad, transpose),
         VjpRule::Extreme(rule) => rule.apply(position, grad),
         VjpRule::Ordering(rule) => rule.apply(grad),
         VjpRule::Vector(rule) => rule.apply(position, grad, &ctx),
@@ -124,4 +140,8 @@ pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor)
         }
         VjpRule::SumAll { input } => grad.broadcast_as(input),
     }
+}
+
+pub(super) fn project_input(node: &Node, saved: &SavedTensor, position: usize) -> Result<Tensor> {
+    Context(node, false).input(saved, position)
 }

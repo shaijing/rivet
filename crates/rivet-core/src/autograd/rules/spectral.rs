@@ -128,7 +128,7 @@ impl Frames {
             }),
         )?;
         // Empty frame sets and empty signals define an identically zero map.
-        if ctx.0.layer.parent == 0 || self.length == 0 || grad.elem_count() == 0 {
+        if !ctx.recording() || self.length == 0 || grad.elem_count() == 0 {
             return Ok(value);
         }
         let other = factor

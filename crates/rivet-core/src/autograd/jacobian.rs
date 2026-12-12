@@ -1,0 +1,353 @@
+//! Dense Jacobian blocks and directional curvature. Reverse and forward
+//! sweeps share basis construction and the aligned batched-gradient writer.
+use super::{
+    AutogradError, AutogradErrorKind, TransformError, mode, transform::Batch, try_linearize_many,
+    try_vjp_many,
+};
+use crate::{Error, Result, Tensor};
+
+const DEFAULT_CHUNK: usize = 16;
+const DEFAULT_HESSIAN_BYTES: usize = 1 << 30;
+
+type Fallible<T, E> = std::result::Result<T, TransformError<E>>;
+type Blocks = Vec<Vec<Tensor>>;
+
+fn core(err: TransformError<Error>) -> Error {
+    match err {
+        TransformError::Callback(e) | TransformError::Core(e) => e,
+    }
+}
+
+fn nested<E>(err: TransformError<TransformError<E>>) -> TransformError<E> {
+    match err {
+        TransformError::Callback(e) => e,
+        TransformError::Core(e) => TransformError::Core(e),
+    }
+}
+
+fn check_chunk(op: &'static str, chunk_size: usize) -> Result<()> {
+    if chunk_size == 0 {
+        return Err(Error::InvalidArgument {
+            op,
+            reason: "chunk_size must be positive",
+        });
+    }
+    Ok(())
+}
+
+// Always return [output][input]. Build one rectangular basis tile at a
+// time and use zero-stride views for the inactive arguments or outputs.
+fn sweep(
+    inputs: &[Tensor],
+    outputs: &[Tensor],
+    chunk_size: usize,
+    forward: bool,
+    apply: impl Fn(&[Tensor]) -> Result<Vec<Tensor>>,
+) -> Result<Blocks> {
+    let (sources, targets) = if forward {
+        (inputs, outputs)
+    } else {
+        (outputs, inputs)
+    };
+    let mut blocks: Blocks = outputs
+        .iter()
+        .map(|_| Vec::with_capacity(inputs.len()))
+        .collect();
+    let mut directions = sources
+        .iter()
+        .map(|t| Tensor::zeros((), t.dtype(), t.device())?.broadcast_as(t.shape()))
+        .collect::<Result<Vec<_>>>()?;
+    let recording = mode::active().id != 0;
+    for (i, source) in sources.iter().enumerate() {
+        let n = source.elem_count();
+        let mut buffers = targets
+            .iter()
+            .map(|t| Batch::new(t.shape(), t.dtype(), n, recording))
+            .collect::<Result<Vec<_>>>()?;
+        let zero = directions[i].clone();
+        for start in (0..n).step_by(chunk_size) {
+            let width = chunk_size.min(n - start);
+            let mut shape = Vec::with_capacity(source.rank() + 1);
+            shape.push(width);
+            shape.extend_from_slice(source.dims());
+            let offset = isize::try_from(start).map_err(|_| Error::ShapeElementCountOverflow)?;
+            let tile =
+                Tensor::eye(width, n, offset, source.dtype(), source.device())?.reshape(shape)?;
+            for lane in 0..width {
+                directions[i] = tile.get(lane)?;
+                for (buffer, value) in buffers.iter_mut().zip(apply(&directions)?) {
+                    buffer.append(value)?;
+                }
+            }
+            // The last direction is a view into this tile. Drop that view
+            // before allocating the next one, even if the final row is empty.
+            directions[i] = zero.clone();
+            for buffer in &mut buffers {
+                buffer.flush()?;
+            }
+        }
+        for (j, (buffer, target)) in buffers.into_iter().zip(targets).enumerate() {
+            let rows = buffer.finish(target.shape(), target.device(), n)?;
+            let mut shape = source.dims().to_vec();
+            shape.extend_from_slice(target.dims());
+            let block = rows.reshape(shape)?;
+            if forward {
+                // Columns were assembled in input-major order. Permute the
+                // two axis groups as a view, preserving order within each.
+                let block = if source.rank() == 0 || target.rank() == 0 {
+                    block
+                } else {
+                    let order = (source.rank()..block.rank())
+                        .chain(0..source.rank())
+                        .collect::<Vec<_>>();
+                    block.permute(&order)?
+                };
+                blocks[j].push(block);
+            } else {
+                blocks[i].push(block);
+            }
+        }
+    }
+    Ok(blocks)
+}
+
+/// Evaluate `f` once and sweep the output basis with a reusable pullback.
+/// Returns `[output][input]` blocks with output axes before input axes.
+pub fn try_jacrev_many<F, E>(f: F, inputs: &[Tensor], chunk_size: usize) -> Fallible<Blocks, E>
+where
+    F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
+{
+    check_chunk("jacrev", chunk_size)?;
+    let (outputs, pullback) = try_vjp_many(f, inputs)?;
+    Ok(sweep(inputs, &outputs, chunk_size, false, |seeds| {
+        pullback.apply(seeds)
+    })?)
+}
+
+/// Reverse Jacobian blocks with at most `chunk_size` basis rows in memory.
+pub fn jacrev_many<F>(f: F, inputs: &[Tensor], chunk_size: usize) -> Result<Blocks>
+where
+    F: FnOnce(&[Tensor]) -> Result<Vec<Tensor>>,
+{
+    try_jacrev_many(f, inputs, chunk_size).map_err(core)
+}
+
+/// Evaluate `f` once and sweep the input basis with one linearization.
+/// Returns `[output][input]` blocks with output axes before input axes.
+pub fn try_jacfwd_many<F, E>(f: F, inputs: &[Tensor], chunk_size: usize) -> Fallible<Blocks, E>
+where
+    F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
+{
+    check_chunk("jacfwd", chunk_size)?;
+    let (outputs, linear) = try_linearize_many(f, inputs)?;
+    Ok(sweep(inputs, &outputs, chunk_size, true, |directions| {
+        linear.apply(directions)
+    })?)
+}
+
+/// Forward Jacobian blocks with at most `chunk_size` basis columns in memory.
+pub fn jacfwd_many<F>(f: F, inputs: &[Tensor], chunk_size: usize) -> Result<Blocks>
+where
+    F: FnOnce(&[Tensor]) -> Result<Vec<Tensor>>,
+{
+    try_jacfwd_many(f, inputs, chunk_size).map_err(core)
+}
+
+fn gradient<F, E>(f: F, inputs: &[Tensor], op: &'static str) -> Fallible<Vec<Tensor>, E>
+where
+    F: FnOnce(&[Tensor]) -> std::result::Result<Tensor, E>,
+{
+    let (values, pullback) = try_vjp_many(|args| f(args).map(|value| vec![value]), inputs)?;
+    let value = &values[0];
+    if value.rank() != 0 {
+        return Err(Error::Autograd(AutogradError {
+            kind: AutogradErrorKind::SeedMismatch,
+            op,
+            dtype: value.dtype(),
+            reason: format!("expected a scalar objective, got shape {:?}", value.dims()).into(),
+        })
+        .into());
+    }
+    Ok(pullback.apply_scalar()?)
+}
+
+/// Compute the Hessian-vector product of a scalar function with a fallible
+/// callback. Directions are constants and never accumulate gradients.
+pub fn try_hvp_many<F, E>(
+    f: F,
+    inputs: &[Tensor],
+    directions: &[Tensor],
+) -> Fallible<Vec<Tensor>, E>
+where
+    F: FnOnce(&[Tensor]) -> std::result::Result<Tensor, E>,
+{
+    if inputs.len() != directions.len() {
+        return Err(Error::InvalidArgument {
+            op: "hvp",
+            reason: "expected one direction per input",
+        }
+        .into());
+    }
+    for (i, (x, v)) in inputs.iter().zip(directions).enumerate() {
+        if x.shape() != v.shape() || x.dtype() != v.dtype() || !x.device().same_device(v.device()) {
+            return Err(Error::Autograd(AutogradError {
+                kind: AutogradErrorKind::SeedMismatch,
+                op: "hvp",
+                dtype: x.dtype(),
+                reason: format!(
+                    "direction {i} expected {:?} {} on {:?}, got {:?} {} on {:?}",
+                    x.dims(),
+                    x.dtype().name(),
+                    x.device(),
+                    v.dims(),
+                    v.dtype().name(),
+                    v.device()
+                )
+                .into(),
+            })
+            .into());
+        }
+    }
+    // The outer VJP computes grad(sum_i <grad_i f, v_i>) directly, including
+    // differently typed inputs, without constructing the Hessian or scalar sum.
+    let (_, pullback) = try_vjp_many(|args| gradient(f, args, "hvp"), inputs).map_err(nested)?;
+    if directions.iter().any(Tensor::requires_grad) {
+        let constants = directions.iter().map(Tensor::detach).collect::<Vec<_>>();
+        Ok(pullback.apply(&constants)?)
+    } else {
+        Ok(pullback.apply(directions)?)
+    }
+}
+
+/// Hessian-vector product for multiple positional inputs. The result follows
+/// input order, with zeros for unused arguments.
+pub fn hvp_many<F>(f: F, inputs: &[Tensor], directions: &[Tensor]) -> Result<Vec<Tensor>>
+where
+    F: FnOnce(&[Tensor]) -> Result<Tensor>,
+{
+    try_hvp_many(f, inputs, directions).map_err(core)
+}
+
+fn check_hessian_size(inputs: &[Tensor], max_bytes: usize) -> Result<()> {
+    let overflow = || Error::InvalidArgument {
+        op: "hessian",
+        reason: "dense Hessian exceeds max_bytes or addressable storage",
+    };
+    let mut rows = 0usize;
+    let mut bytes = 0usize;
+    for input in inputs {
+        let n = input.elem_count();
+        rows = rows.checked_add(n).ok_or_else(overflow)?;
+        bytes = bytes
+            .checked_add(
+                n.checked_mul(input.dtype().size_in_bytes())
+                    .ok_or_else(overflow)?,
+            )
+            .ok_or_else(overflow)?;
+    }
+    if rows.checked_mul(bytes).is_none_or(|n| n > max_bytes) {
+        return Err(overflow());
+    }
+    Ok(())
+}
+
+/// Forward-over-reverse Hessian. Check the dense result byte budget before
+/// invoking the callback. Intermediate graph and basis memory are separate.
+pub fn try_hessian_many<F, E>(
+    f: F,
+    inputs: &[Tensor],
+    chunk_size: usize,
+    max_bytes: usize,
+) -> Fallible<Blocks, E>
+where
+    F: FnOnce(&[Tensor]) -> std::result::Result<Tensor, E>,
+{
+    check_chunk("hessian", chunk_size)?;
+    check_hessian_size(inputs, max_bytes)?;
+    try_jacfwd_many(|args| gradient(f, args, "hessian"), inputs, chunk_size).map_err(nested)
+}
+
+/// Block `[i][j]` is the Jacobian of gradient i with respect to input j.
+pub fn hessian_many<F>(
+    f: F,
+    inputs: &[Tensor],
+    chunk_size: usize,
+    max_bytes: usize,
+) -> Result<Blocks>
+where
+    F: FnOnce(&[Tensor]) -> Result<Tensor>,
+{
+    try_hessian_many(f, inputs, chunk_size, max_bytes).map_err(core)
+}
+
+/// Compute a Hessian-vector product without allocating a dense Hessian.
+///
+/// ```
+/// use rivet_core::{Device, Tensor, autograd::hvp};
+/// let x = Tensor::from_slice(&[2f64, 3.], 2, &Device::Cpu)?;
+/// let action = hvp(|t| t.square()?.sum_all(), &x, &x)?;
+/// assert_eq!(action.to_vec::<f64>()?, [4., 6.]);
+/// # Ok::<(), rivet_core::Error>(())
+/// ```
+pub fn hvp<F>(f: F, x: &Tensor, direction: &Tensor) -> Result<Tensor>
+where
+    F: FnOnce(&Tensor) -> Result<Tensor>,
+{
+    let mut answer = hvp_many(
+        |p| f(&p[0]),
+        std::slice::from_ref(x),
+        std::slice::from_ref(direction),
+    )?;
+    Ok(answer.pop().expect("one input"))
+}
+
+fn single(mut blocks: Blocks) -> Tensor {
+    blocks.pop().expect("one output").pop().expect("one input")
+}
+
+/// Transform a single-input, single-output function into its reverse Jacobian.
+pub fn jacrev<F>(f: F) -> impl Fn(&Tensor) -> Result<Tensor>
+where
+    F: Fn(&Tensor) -> Result<Tensor>,
+{
+    move |x| {
+        jacrev_many(
+            |p| Ok(vec![f(&p[0])?]),
+            std::slice::from_ref(x),
+            DEFAULT_CHUNK,
+        )
+        .map(single)
+    }
+}
+
+/// Transform a single-input, single-output function into its forward Jacobian.
+pub fn jacfwd<F>(f: F) -> impl Fn(&Tensor) -> Result<Tensor>
+where
+    F: Fn(&Tensor) -> Result<Tensor>,
+{
+    move |x| {
+        jacfwd_many(
+            |p| Ok(vec![f(&p[0])?]),
+            std::slice::from_ref(x),
+            DEFAULT_CHUNK,
+        )
+        .map(single)
+    }
+}
+
+/// Transform a scalar objective into its dense Hessian. The default result
+/// budget is 1 GiB. Use [`hessian_many`] to choose a different budget.
+pub fn hessian<F>(f: F) -> impl Fn(&Tensor) -> Result<Tensor>
+where
+    F: Fn(&Tensor) -> Result<Tensor>,
+{
+    move |x| {
+        hessian_many(
+            |p| f(&p[0]),
+            std::slice::from_ref(x),
+            DEFAULT_CHUNK,
+            DEFAULT_HESSIAN_BYTES,
+        )
+        .map(single)
+    }
+}

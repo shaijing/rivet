@@ -5,7 +5,12 @@ use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};
 use std::collections::HashSet;
 
 mod batched;
+pub(super) use batched::Batch;
+mod forward;
 mod tree;
+pub use forward::{
+    Linearization, jvp, jvp_many, linearize, linearize_many, try_jvp_many, try_linearize_many,
+};
 pub use tree::{StructuredPullback, TensorTree, try_vjp_structured, vjp_structured};
 
 /// Separate a foreign callback failure from a Rivet validation error.
@@ -235,11 +240,23 @@ pub fn try_vjp_many<F, E>(
 where
     F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
 {
+    trace_many(f, inputs, false)
+}
+
+fn trace_many<F, E>(
+    f: F,
+    inputs: &[Tensor],
+    forward_mode: bool,
+) -> std::result::Result<(Vec<Tensor>, MultiPullback), TransformError<E>>
+where
+    F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
+{
     let first = inputs.first().ok_or(Error::InvalidArgument {
         op: "vjp",
         reason: "expected at least one input tensor",
     })?;
     let layer = mode::next(first.dtype())?;
+    let layer = if forward_mode { layer.forward() } else { layer };
     let args = inputs
         .iter()
         .map(|x| temporary(x, layer))

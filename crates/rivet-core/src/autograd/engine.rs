@@ -5,7 +5,7 @@ use super::{AutogradError, AutogradErrorKind, Output, rules};
 use crate::{Error, Result, Tensor, TensorId};
 use std::collections::HashMap;
 use std::ops::Deref;
-mod plan;
+pub(super) mod plan;
 mod workspace;
 pub(super) use plan::PlanCache;
 use plan::{BackwardPlan, SKIP};

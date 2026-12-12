@@ -114,7 +114,7 @@ fn weighted(
     ctx: &super::Context<'_>,
 ) -> Result<Tensor> {
     let value = evaluate(partial, x, &y, None, grad)?;
-    if ctx.0.layer.parent == 0 {
+    if !ctx.recording() {
         return Ok(value);
     }
     let base = ctx.input(x, 0)?;

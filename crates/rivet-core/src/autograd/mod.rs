@@ -4,10 +4,23 @@
 mod accumulation;
 mod aux;
 mod engine;
+mod jacobian;
+pub(crate) mod vmap;
+pub use jacobian::{
+    hessian, hessian_many, hvp, hvp_many, jacfwd, jacfwd_many, jacrev, jacrev_many,
+    try_hessian_many, try_hvp_many, try_jacfwd_many, try_jacrev_many,
+};
+pub use vmap::{VmapOptions, VmapRandomness, try_vmap, vmap, vmap_with};
 mod gradients;
+mod parameters;
 mod query;
 use engine::Destination;
 pub use gradients::Gradients;
+pub use parameters::{
+    Config, Tree, TreeLinearization, TreePullback, TreeSpec, grad_tree, hessian_tree, hvp_tree,
+    jacfwd_tree, jacrev_tree, jvp_tree, linearize_tree, tree_flatten, value_and_grad_tree,
+    vjp_tree,
+};
 pub use query::{GradOptions, UnusedGrad, backward_many, gradients};
 pub(crate) mod graph;
 pub(crate) mod mode;
@@ -22,8 +35,9 @@ pub(crate) use rules::{
     SpatialRule, SpectralRule, StatisticsRule, StructuredRule, UnaryRule, VectorRule, sum_to_shape,
 };
 pub use transform::{
-    Argnums, MultiPullback, Pullback, StructuredPullback, TensorTree, TransformError, grad,
-    grad_with_aux, grad_wrt, grad_wrt_with_aux, try_vjp, try_vjp_many, try_vjp_structured,
+    Argnums, Linearization, MultiPullback, Pullback, StructuredPullback, TensorTree,
+    TransformError, grad, grad_with_aux, grad_wrt, grad_wrt_with_aux, jvp, jvp_many, linearize,
+    linearize_many, try_jvp_many, try_linearize_many, try_vjp, try_vjp_many, try_vjp_structured,
     value_and_grad, value_and_grad_with_aux, value_and_grad_wrt, value_and_grad_wrt_with_aux, vjp,
     vjp_many, vjp_structured,
 };

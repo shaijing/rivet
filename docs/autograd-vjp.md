@@ -9,7 +9,7 @@
 
 ## Python
 
-`rivet.autograd.vjp(f, x, *args)` 返回前向结果和可重复使用的 `Pullback`。每个位置参数都是独立的求导输入，即使几个位置传入同一 Tensor。一个输入返回一个梯度 Tensor，多个输入按位置返回梯度元组。未参与计算的输入收到同形、同 dtype、同设备的零梯度。调用者已有的梯度槽保持不变。
+`rivet.autograd.vjp(f, x, *args)` 返回前向结果和可重复使用的 `Pullback`。每个位置参数都是独立的求导输入，即使几个位置传入同一 Tensor。单个 Tensor 输入返回一个梯度 Tensor，[参数树](autograd-parameter-trees.md)输入返回同结构的梯度。多个输入按位置返回梯度元组。未参与计算的输入收到同形、同 dtype、同设备的零梯度。调用者已有的梯度槽保持不变。
 
 ```python
 from rivet import Tensor
@@ -30,7 +30,7 @@ _, single = vjp(lambda a: a.square(), x)
 assert single.apply_scalar().item() == 4.0
 ```
 
-输出可以由 Tensor、内置 tuple、list 和字符串键 dict 嵌套组成。至少需要一个 Tensor 叶子。输出结构必须无环，和辅助结果一样，容器嵌套最多 64 层。种子匹配每一层容器类型、长度和键集合。返回的字典沿用前向插入顺序，种子字典通过键匹配。结构化输出即使只有一个标量也需显式提供同结构的种子。
+输出可以由 Tensor、内置 tuple、list 和字符串键 dict、collections.OrderedDict 嵌套组成。至少需要一个 Tensor 叶子。容器中的 None 可作为静态字段的占位符，种子对应位置也应为 None，因此可以直接使用 `vjp(grad(f), params)`。输出结构必须无环，和辅助结果一样，容器嵌套最多 64 层。种子匹配每一层容器类型、长度和键集合。返回的字典沿用前向插入顺序，种子字典通过键匹配。结构化输出即使只有一个标量也需显式提供同结构的种子。
 
 ```python
 from rivet import Tensor

@@ -105,3 +105,32 @@ impl Tensor {
         })
     }
 }
+
+impl Reduction {
+    pub(crate) fn push(&self, direction: &Tensor, output: &Shape) -> Result<Tensor> {
+        if output.rank() == 0 {
+            return if self.divisor.is_some() {
+                direction.mean_all()
+            } else {
+                direction.sum_all()
+            };
+        }
+        let keep = self.removed.is_empty();
+        let axes: Vec<_> = if keep {
+            self.input
+                .dims()
+                .iter()
+                .zip(output.dims())
+                .enumerate()
+                .filter_map(|(i, (a, b))| (a != b).then_some(i as isize))
+                .collect()
+        } else {
+            self.removed.iter().map(|&a| a as isize).collect()
+        };
+        if self.divisor.is_some() {
+            direction.mean_dims(&axes, keep)
+        } else {
+            direction.sum_dims(&axes, keep)
+        }
+    }
+}

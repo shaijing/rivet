@@ -29,7 +29,7 @@ assert not info["prediction"].requires_grad
 assert dx.numpy().tolist() == [0., 6.]
 ```
 
-- 辅助结果允许 Tensor、None、bool、int、float、str 以及内置 tuple、list 和字符串键的 dict。容器可以嵌套，保留字典顺序。最大深度为 64 层，拒绝循环引用、非字符串键及任意自定义对象。
+- 辅助结果允许 Tensor、None、bool、int、float、str 以及内置 tuple、list 和字符串键的 dict、collections.OrderedDict。容器可以嵌套，保留字典顺序，使用和[参数树](autograd-parameter-trees.md)相同的结构描述。最大深度为 64 层，拒绝循环引用、非字符串键及任意自定义对象。
 - 必须返回两个元素的元组。损失若为向量，仍会触发 `SeedMismatch`。在回调内直接返回要观察的 Tensor 即可，无需为记录指标提前调用 `.item()` 或 `.numpy()`。
 - 辅助 Tensor 与原值共享存储，移除历史后可以直接读取。保留一个小切片仍可能延长整块底层存储的寿命。若需要长期保存紧凑数据，可以在取得结果后调用 `copy_to("cpu")`。
 
