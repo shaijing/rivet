@@ -165,12 +165,9 @@ impl Storage {
     }
 
     pub(crate) fn scatter(
-        storage: &Self,
-        layout: &Layout,
-        indexes: &Self,
-        indexes_layout: &Layout,
-        source: &Self,
-        source_layout: &Layout,
+        (storage, layout): (&Self, &Layout),
+        (indexes, indexes_layout): (&Self, &Layout),
+        (source, source_layout): (&Self, &Layout),
         dim: usize,
         add: bool,
     ) -> Result<Self> {
@@ -178,10 +175,8 @@ impl Storage {
             (Self::Cpu(storage), Self::Cpu(indexes), Self::Cpu(source)) => {
                 Ok(Self::Cpu(storage.scatter(
                     layout,
-                    indexes,
-                    indexes_layout,
-                    source,
-                    source_layout,
+                    (indexes, indexes_layout),
+                    (source, source_layout),
                     dim,
                     add,
                 )?))
@@ -278,14 +273,11 @@ impl Storage {
 
     pub(crate) fn arg_sort_last_dim(
         storage: &Self,
-        _layout: &Layout,
-        _descending: bool,
+        layout: &Layout,
+        descending: bool,
     ) -> Result<Self> {
         match storage {
-            Self::Cpu(storage) => Err(Error::UnsupportedDTypeForOp {
-                op: "arg_sort_last_dim",
-                dtype: storage.dtype(),
-            }),
+            Self::Cpu(storage) => Ok(Self::Cpu(storage.arg_sort_last_dim(layout, descending)?)),
         }
     }
 
@@ -385,6 +377,11 @@ impl Storage {
         match self {
             Self::Cpu(storage) => storage.len(),
         }
+    }
+
+    /// Whether the backing allocation contains no elements.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     pub fn try_clone(&self, _layout: &Layout) -> Result<Self> {

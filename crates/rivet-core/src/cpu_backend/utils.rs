@@ -418,7 +418,7 @@ impl UnaryElement for half::bf16 {
     }
 }
 
-fn checked_slice<'a, T>(data: &'a [T], start: usize, end: usize) -> Result<&'a [T]> {
+fn checked_slice<T>(data: &[T], start: usize, end: usize) -> Result<&[T]> {
     data.get(start..end).ok_or(Error::StorageOutOfBounds)
 }
 
@@ -653,7 +653,7 @@ fn select_extreme<T: ReduceElement>(current: T, candidate: T, use_min: bool) -> 
     } else {
         candidate.greater(current)
     };
-    better.then_some(candidate).unwrap_or(current)
+    if better { candidate } else { current }
 }
 
 fn reduce_contiguous_axis<T: Copy, U>(

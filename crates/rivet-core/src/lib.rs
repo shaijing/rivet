@@ -27,6 +27,6 @@ pub use shape::Shape;
 pub use storage::Storage;
 pub use strided_index::StridedIndex;
 pub use tensor::{
-    CpuTensorView, ExclusiveTensor, MatrixSide, RangeElement, Tensor, TensorId, TriangularOptions,
-    givens_rotation,
+    CpuTensorView, ExclusiveTensor, MatrixSide, RangeElement, Tensor, TensorId, TensorIndex,
+    TriangularOptions, givens_rotation,
 };

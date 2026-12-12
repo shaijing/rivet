@@ -112,6 +112,21 @@ fn input_base_index(layout: &Layout, dim: usize, output_coordinates: &[usize]) -
 }
 
 impl CpuStorage {
+    pub(crate) fn arg_sort_last_dim(&self, layout: &Layout, descending: bool) -> Result<Self> {
+        let indices = match self {
+            Self::U8(values) => argsort_rows(values, layout, descending),
+            Self::U32(values) => argsort_rows(values, layout, descending),
+            Self::I16(values) => argsort_rows(values, layout, descending),
+            Self::I32(values) => argsort_rows(values, layout, descending),
+            Self::I64(values) => argsort_rows(values, layout, descending),
+            Self::BF16(values) => argsort_rows(values, layout, descending),
+            Self::F16(values) => argsort_rows(values, layout, descending),
+            Self::F32(values) => argsort_rows(values, layout, descending),
+            Self::F64(values) => argsort_rows(values, layout, descending),
+        }?;
+        Ok(Self::I64(indices))
+    }
+
     pub(crate) fn affine(&self, layout: &Layout, mul: f64, add: f64) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty, $convert:expr) => {
@@ -351,6 +366,52 @@ impl CpuStorage {
     }
 }
 
+fn argsort_rows<T: Copy + PartialOrd>(
+    values: &[T],
+    layout: &Layout,
+    descending: bool,
+) -> Result<AlignedBuffer<i64>> {
+    let (&width, outer) = layout
+        .dims()
+        .split_last()
+        .ok_or(Error::InvalidDim { dim: 0, rank: 0 })?;
+    let values = ValidatedValues::new(values, layout)?;
+    let count = layout.checked_elem_count()?;
+    let mut output = AlignedBufferBuilder::new(count)?;
+    if count == 0 {
+        return output.finish();
+    }
+    // The allocated I64 output bounds each row's indices below i64::MAX.
+    for _ in 0..count / width {
+        output.extend_exact((0..width).map(|i| i as i64))?;
+    }
+    let mut output = output.finish()?;
+    let stride = layout.stride()[outer.len()];
+    let bases = StridedIndex::new(
+        outer,
+        &layout.stride()[..outer.len()],
+        layout.start_offset(),
+    );
+    for (row, base) in output.as_mut_slice().chunks_exact_mut(width).zip(bases) {
+        // Break ties by the original index for a stable result without scratch space.
+        row.sort_unstable_by(|&i, &j| {
+            let a = values.read(base + i as usize * stride);
+            let b = values.read(base + j as usize * stride);
+            let order = match a.partial_cmp(&b) {
+                Some(order) if descending => order.reverse(),
+                Some(order) => order,
+                // Only NaN is unordered for Rivet's numeric dtypes.
+                None => a
+                    .partial_cmp(&a)
+                    .is_none()
+                    .cmp(&b.partial_cmp(&b).is_none()),
+            };
+            order.then(i.cmp(&j))
+        });
+    }
+    Ok(output)
+}
+
 pub(crate) fn affine_map<T: Copy>(
     values: &[T],
     layout: &Layout,
@@ -544,8 +605,8 @@ pub fn log_sum_exp_map<T: FloatElement>(
 
         let result = if has_nan {
             f64::NAN
-        } else if maximum == f64::NEG_INFINITY {
-            f64::NEG_INFINITY
+        } else if maximum.is_infinite() {
+            maximum
         } else {
             let mut sum = 0.0;
             for offset in 0..reduce_len {

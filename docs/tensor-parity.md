@@ -1,0 +1,44 @@
+# Tensor operations in Rust and Python
+
+The Python methods on `rivet.Tensor` call the corresponding `rivet_core::Tensor` methods. The [PyO3 bindings](../crates/rivet-python/src/tensor.rs) handle argument conversion. Type checkers see [the Tensor declarations](../src/rivet/_tensor.pyi) through the `TYPE_CHECKING` import in [rivet](../src/rivet/__init__.py).
+
+## Operation examples
+
+These examples use a two-row matrix. The second row contains the values 4, 2 and 0.
+
+```rust
+use rivet_core::{Device, Tensor};
+let x = Tensor::from_slice(&[3i32, 1, 1, 4, 2, 0], [2, 3], &Device::Cpu)?;
+let column = x.get_on_dim(1, 1)?;
+let row = x.get(0)?;
+let scores = x.to_dtype(rivet_core::DType::F32)?;
+```
+
+```python
+from rivet import Tensor
+
+x = Tensor([[3, 1, 1], [4, 2, 0]], dtype="int32")
+column = x.get_on_dim(1, 1)
+row = x[0]
+scores = x.astype("float32")
+```
+
+| Rust | Python | Result |
+| --- | --- | --- |
+| `x.get_on_dim(1, 1)?` | `x.get_on_dim(1, 1)` | A view of the second column, `[1, 2]`. The indexed axis is removed. |
+| `x.unfold(1, 2, 1)?` | `x.unfold(1, 2, 1)` | A view of shape `(2, 2, 2)`. The first row yields overlapping windows `[[3, 1], [1, 1]]`. |
+| `Tensor::stack_padded(&[&column, &row], &[3], -1i32)?` | `Tensor.stack_padded([column, row], (3,), fill=-1)` | A new contiguous tensor containing `[[1, 2, -1], [3, 1, 1]]`. |
+| `x.roll(-1, 1)?` | `x.roll(-1, 1)` | One position left on axis 1, yielding `[[1, 1, 3], [2, 0, 4]]`. |
+| `scores.log_sum_exp(&[1])?` | `scores.log_sum_exp([1])` | One log-sum-exp value per row, approximately `[3.239545, 4.142932]`. |
+| `x.argsort_last_dim(false)?` | `x.argsort_last_dim()` | Ascending int64 indices `[[1, 2, 0], [2, 1, 0]]`. Set `descending=True` in Python or pass `true` in Rust for descending order. |
+
+## Choosing an operation
+
+- `x[:, 1]` also selects the second column. `get_on_dim` accepts a nonnegative axis and index, which is useful when the axis is determined at runtime. `index_select` accepts a vector of indices and retains that axis.
+- `unfold(dim, size, step)` appends the window axis. The step must be positive. A zero-sized window yields `dim_size // step + 1` empty windows. Overlapping windows can refer to the same element.
+- `stack` requires equal input shapes. `stack_padded` accepts different sizes within the requested sample shape and fills the end of each axis. All tensors must have the same rank and dtype. Python converts the fill value to that dtype, preserving integer precision and rejecting out-of-range integers.
+- `roll` takes a signed 32-bit shift. Empty tensors and whole rotations reuse the original storage. Other shifts allocate a new result.
+- `log_sum_exp` reduces floating-point tensors over each distinct axis once. An empty axis list returns the original view. Reducing a zero-length axis raises an error.
+- `argsort_last_dim` and its Rust alias `arg_sort_last_dim` return the permutation for every row. `argmin` and `argmax` each return a single index per reduction. Sorting keeps equal values in input order and places NaNs last in both directions. A scalar has no sortable dimension.
+
+See [Rust tests](../crates/rivet-core/tests/tensor_parity.rs) and [Python tests](../tests/test_tensor_parity.py) for matching values, stride cases and errors.

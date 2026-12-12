@@ -7,7 +7,7 @@ upgrade without changing every import at once.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._datasets import (
     ArrowDataset,
@@ -39,7 +39,7 @@ from ._io import (
 )
 from ._loader import DataLoader
 from ._pipeline import Pipeline
-from ._rivet import Tensor, load_dataset, tensor_allocator
+from ._rivet import load_dataset, tensor_allocator
 from ._spectrogram import SpectrogramSample
 from ._structured import (
     AnnotatedSample,
@@ -53,6 +53,11 @@ from ._structured import (
 )
 from ._transforms import Compose, Transform
 from ._volume import VolumeSample
+
+if TYPE_CHECKING:
+    from ._tensor import Tensor
+else:
+    from ._rivet import Tensor
 
 __all__ = [
     "AnnotatedSample",
@@ -68,9 +73,8 @@ __all__ = [
     "SpectrogramSample",
     "StructuredDataLoader",
     "StructuredPipeline",
-    "Transform",
     "Tensor",
-    "tensor_allocator",
+    "Transform",
     "UniformTemporalSubsample",
     "VideoSample",
     "VolumeSample",
@@ -78,25 +82,26 @@ __all__ = [
     "dataset",
     "delete_dataset",
     "download_dataset",
-    "prepare_hub_dataset",
-    "publish_to_s3",
-    "push_to_hub",
-    "upload_dataset",
     "hf_arrow_files",
+    "linalg",
     "list_datasets",
     "load_dataset",
     "load_hf_arrow_files",
     "load_hf_image_batch",
+    "prepare_hub_dataset",
+    "publish_to_s3",
+    "push_to_hub",
     "read_hf_image_batch",
     "read_image_batch",
     "scan_arrow",
     "scan_hf",
     "scan_image_folder",
     "scan_lance",
+    "tensor_allocator",
     "text",
     "uniform_temporal_subsample",
+    "upload_dataset",
     "vision",
-    "linalg",
 ]
 
 

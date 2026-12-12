@@ -134,16 +134,50 @@ pub(crate) fn flip_map<T: Copy>(
         reverse[dim] = !reverse[dim];
     }
 
-    aligned_from_iter((0..output_len).map(|linear| {
-        let mut coordinates = coordinates(layout.dims(), linear);
-        for (axis, coordinate) in coordinates.iter_mut().enumerate() {
+    let mut output = AlignedBufferBuilder::new(output_len)?;
+    if output_len == 0 {
+        return output.finish();
+    }
+
+    // Copy whole forward blocks after the last reversed axis. The validated
+    // layout bounds every coordinate, including each reverse starting point.
+    let suffix = reverse.iter().rposition(|&r| r).map_or(0, |axis| axis + 1);
+    let (split, block) = layout.contiguous_suffix(suffix);
+    let mut position = vec![0; split];
+    let mut offset = layout.start_offset();
+    for (axis, &backwards) in reverse[..split].iter().enumerate() {
+        if backwards {
+            offset += (layout.dims()[axis] - 1) * layout.stride()[axis];
+        }
+    }
+    for _ in 0..output_len / block {
+        if block == 1 {
+            output.write_next(values.read(offset))?;
+        } else {
+            output.extend_from_slice(values.block(offset, block)?)?;
+        }
+        // Advance in logical order, resetting completed axes in place.
+        for axis in (0..split).rev() {
+            let stride = layout.stride()[axis];
+            let last = layout.dims()[axis] - 1;
+            if position[axis] < last {
+                position[axis] += 1;
+                if reverse[axis] {
+                    offset -= stride;
+                } else {
+                    offset += stride;
+                }
+                break;
+            }
+            position[axis] = 0;
             if reverse[axis] {
-                *coordinate = layout.dims()[axis] - 1 - *coordinate;
+                offset += last * stride;
+            } else {
+                offset -= last * stride;
             }
         }
-        let physical = physical_index(layout, &coordinates)?;
-        Ok(values.read(physical))
-    }))
+    }
+    output.finish()
 }
 
 pub fn gather_map<T: Copy, I: IndexElement>(
@@ -404,10 +438,8 @@ impl CpuStorage {
     pub(crate) fn scatter(
         &self,
         values_layout: &Layout,
-        indexes: &Self,
-        indexes_layout: &Layout,
-        source: &Self,
-        source_layout: &Layout,
+        (indexes, indexes_layout): (&Self, &Layout),
+        (source, source_layout): (&Self, &Layout),
         dim: usize,
         add: bool,
     ) -> Result<Self> {
@@ -421,52 +453,37 @@ impl CpuStorage {
             ($variant:ident, $values:expr, $source:expr) => {
                 match indexes {
                     Self::U8(ids) => Ok(Self::$variant(aligned(scatter_map(
-                        $values,
-                        values_layout,
-                        ids,
-                        indexes_layout,
-                        $source,
-                        source_layout,
+                        ($values.as_slice(), values_layout),
+                        (ids.as_slice(), indexes_layout),
+                        ($source.as_slice(), source_layout),
                         dim,
                         add,
                     )?)?)),
                     Self::U32(ids) => Ok(Self::$variant(aligned(scatter_map(
-                        $values,
-                        values_layout,
-                        ids,
-                        indexes_layout,
-                        $source,
-                        source_layout,
+                        ($values.as_slice(), values_layout),
+                        (ids.as_slice(), indexes_layout),
+                        ($source.as_slice(), source_layout),
                         dim,
                         add,
                     )?)?)),
                     Self::I16(ids) => Ok(Self::$variant(aligned(scatter_map(
-                        $values,
-                        values_layout,
-                        ids,
-                        indexes_layout,
-                        $source,
-                        source_layout,
+                        ($values.as_slice(), values_layout),
+                        (ids.as_slice(), indexes_layout),
+                        ($source.as_slice(), source_layout),
                         dim,
                         add,
                     )?)?)),
                     Self::I32(ids) => Ok(Self::$variant(aligned(scatter_map(
-                        $values,
-                        values_layout,
-                        ids,
-                        indexes_layout,
-                        $source,
-                        source_layout,
+                        ($values.as_slice(), values_layout),
+                        (ids.as_slice(), indexes_layout),
+                        ($source.as_slice(), source_layout),
                         dim,
                         add,
                     )?)?)),
                     Self::I64(ids) => Ok(Self::$variant(aligned(scatter_map(
-                        $values,
-                        values_layout,
-                        ids,
-                        indexes_layout,
-                        $source,
-                        source_layout,
+                        ($values.as_slice(), values_layout),
+                        (ids.as_slice(), indexes_layout),
+                        ($source.as_slice(), source_layout),
                         dim,
                         add,
                     )?)?)),
@@ -602,13 +619,10 @@ impl CpuStorage {
     }
 }
 
-pub fn scatter_map<T: Copy + BinaryElement, I: IndexElement>(
-    values: &[T],
-    values_layout: &Layout,
-    indexes: &[I],
-    indexes_layout: &Layout,
-    source: &[T],
-    source_layout: &Layout,
+fn scatter_map<T: Copy + BinaryElement, I: IndexElement>(
+    (values, values_layout): (&[T], &Layout),
+    (indexes, indexes_layout): (&[I], &Layout),
+    (source, source_layout): (&[T], &Layout),
     dim: usize,
     add: bool,
 ) -> Result<AlignedBuffer<T>> {

@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
-use rivet_core::{CpuStorageRef, DType, Device, Error, Tensor};
+use rivet_core::{CpuStorageRef, DType, Device, Error, Shape, Tensor};
 use rivet_data::dataset::MemoryDataset;
 use rivet_data::dataset::source::{Dataset, validate_indices};
 use rivet_data::errors::{DataError, DataResult};
@@ -138,7 +138,8 @@ impl Dataset for DenseImageMemoryDataset {
 #[derive(Clone, Copy, Debug)]
 struct PackedImageEntry {
     slab: usize,
-    offset: usize,
+    // Position on the slab's leading axis: a row for NHWC, a byte for flat data.
+    start: usize,
     len: usize,
     shape: [usize; 3],
     label: i64,
@@ -189,9 +190,13 @@ impl PackedImageMemoryDataset {
         let entry = self.entries.get(index).ok_or_else(|| {
             invalid_argument(format!("decoded cache index {index} is out of range"))
         })?;
-        let image = self.slabs[entry.slab]
-            .narrow(0, entry.offset, entry.len)?
-            .reshape(entry.shape)?;
+        let slab = &self.slabs[entry.slab];
+        let image = if slab.rank() == 4 {
+            slab.get(entry.start)?
+        } else {
+            slab.narrow(0, entry.start, entry.len)?
+                .reshape(entry.shape)?
+        };
         Ok(DecodedSample {
             image,
             label: entry.label,
@@ -210,7 +215,7 @@ impl PackedImageMemoryDataset {
         )?;
         let images = if indices.is_empty() {
             Tensor::zeros([0, shape[0], shape[1], shape[2]], DType::U8, &Device::Cpu)?
-        } else if let Some(image) = self.consecutive_batch_view(indices, shape)? {
+        } else if let Some(image) = self.consecutive_batch_view(indices)? {
             image
         } else {
             let samples = indices
@@ -227,34 +232,17 @@ impl PackedImageMemoryDataset {
         })
     }
 
-    fn consecutive_batch_view(
-        &self,
-        indices: &[usize],
-        shape: [usize; 3],
-    ) -> RivetResult<Option<Tensor>> {
-        let Some((&first_index, rest)) = indices.split_first() else {
+    // Called only for fixed-shape datasets. Rows are appended in dataset
+    // order, so a consecutive range is a view if it stays in one slab.
+    fn consecutive_batch_view(&self, indices: &[usize]) -> RivetResult<Option<Tensor>> {
+        let Some((start, len)) = consecutive_range(indices) else {
             return Ok(None);
         };
-        let first = self.entries[first_index];
-        let contiguous = rest.iter().enumerate().all(|(offset, &index)| {
-            let entry = self.entries[index];
-            index == first_index + offset + 1
-                && entry.slab == first.slab
-                && entry.offset == first.offset + (offset + 1) * first.len
-                && entry.len == first.len
-        });
-        if !contiguous {
+        let first = &self.entries[start];
+        if self.entries[start + len - 1].slab != first.slab {
             return Ok(None);
         }
-        let len = first
-            .len
-            .checked_mul(indices.len())
-            .ok_or_else(|| invalid_shape("packed decoded batch size overflow"))?;
-        Ok(Some(
-            self.slabs[first.slab]
-                .narrow(0, first.offset, len)?
-                .reshape([indices.len(), shape[0], shape[1], shape[2]])?,
-        ))
+        Ok(Some(self.slabs[first.slab].narrow(0, first.start, len)?))
     }
 }
 
@@ -339,7 +327,16 @@ impl PackedImageMemoryBuilder {
             shapes.push((shape, len));
         }
 
-        let pixels = Tensor::from_exact_writer::<u8, _, _>([slab_bytes], &Device::Cpu, |output| {
+        // Store uniform chunks as NHWC once so each sample needs just one
+        // row view. A later chunk may have a different resolution.
+        let (first, _) = shapes[0];
+        let uniform = shapes.iter().all(|&(shape, _)| shape == first);
+        let slab_shape = if uniform {
+            Shape::from([samples.len(), first[0], first[1], first[2]])
+        } else {
+            Shape::from([slab_bytes])
+        };
+        let pixels = Tensor::from_exact_writer::<u8, _, _>(slab_shape, &Device::Cpu, |output| {
             for sample in &samples {
                 sample.image.with_cpu_storage(|storage, layout| {
                     let CpuStorageRef::U8(values) = storage else {
@@ -359,16 +356,17 @@ impl PackedImageMemoryBuilder {
         })?;
 
         let slab = self.slabs.len();
-        let mut offset = 0usize;
-        for (sample, (shape, len)) in samples.into_iter().zip(shapes) {
+        let mut start = 0usize;
+        for (sample, (shape, bytes)) in samples.into_iter().zip(shapes) {
+            let len = if uniform { 1 } else { bytes };
             self.entries.push(PackedImageEntry {
                 slab,
-                offset,
+                start,
                 len,
                 shape,
                 label: sample.label,
             });
-            offset += len;
+            start += len;
         }
         self.payload_bytes = self
             .payload_bytes
@@ -666,6 +664,15 @@ mod tests {
         assert_eq!(view.images.to_vec::<u8>().unwrap(), [10, 10, 20, 20]);
         assert!(view.images.same_storage(&first_slab[0].image));
 
+        let tail = dataset.get_batch(&[1]).unwrap();
+        assert!(tail.images.same_storage(&first_slab[0].image));
+        assert_eq!(tail.images.layout().start_offset(), 2);
+        assert_eq!(tail.images.to_vec::<u8>().unwrap(), [20, 20]);
+        let crossing = dataset.get_batch(&[1, 2]).unwrap();
+        assert_eq!(crossing.images.to_vec::<u8>().unwrap(), [20, 20, 30, 30]);
+        assert!(!crossing.images.same_storage(&first_slab[0].image));
+        assert_eq!(dataset.get_batch(&[]).unwrap().images.dims(), [0, 1, 2, 1]);
+
         let gathered = dataset.get_batch(&[3, 0, 3]).unwrap();
         assert_eq!(gathered.images.dims(), [3, 1, 2, 1]);
         assert_eq!(
@@ -673,6 +680,53 @@ mod tests {
             [40, 40, 10, 10, 40, 40]
         );
         assert_eq!(gathered.labels.to_vec::<i64>().unwrap(), [40, 10, 40]);
+    }
+
+    #[test]
+    fn packed_slabs_choose_layout_independently() {
+        let mut builder = PackedImageMemoryBuilder::with_capacity(6);
+        for shapes in [
+            [[1, 2, 1], [1, 2, 1]],
+            [[1, 2, 1], [2, 1, 1]],
+            [[1, 1, 3], [1, 1, 3]],
+        ] {
+            builder
+                .push_chunk(vec![sample(1, 10, shapes[0]), sample(2, 20, shapes[1])])
+                .unwrap();
+        }
+        let dataset = builder.finish();
+        assert!(!dataset.is_fixed_shape());
+        assert_eq!(dataset.slabs[0].dims(), [2, 1, 2, 1]);
+        assert_eq!(dataset.slabs[1].dims(), [4]);
+        assert_eq!(dataset.slabs[2].dims(), [2, 1, 1, 3]);
+        let rows = dataset.get_many(&[5, 3, 1, 3]).unwrap();
+        for (row, (slab, shape)) in rows.iter().zip([
+            (2, [1, 1, 3]),
+            (1, [2, 1, 1]),
+            (0, [1, 2, 1]),
+            (1, [2, 1, 1]),
+        ]) {
+            assert_eq!(row.label, 20);
+            assert!(row.image.same_storage(&dataset.slabs[slab]));
+            assert_eq!(row.image.dims(), shape);
+            assert_eq!(
+                row.image.to_vec::<u8>().unwrap(),
+                vec![2; shape.iter().product()]
+            );
+        }
+    }
+
+    #[test]
+    fn packed_empty_images_keep_their_row_dimension() {
+        let mut builder = PackedImageMemoryBuilder::with_capacity(2);
+        builder
+            .push_chunk(vec![sample(1, 10, [0, 2, 3]), sample(2, 20, [0, 2, 3])])
+            .unwrap();
+        let dataset = builder.finish();
+        let batch = dataset.get_batch(&[1]).unwrap();
+        assert_eq!(batch.images.dims(), [1, 0, 2, 3]);
+        assert_eq!(batch.labels.to_vec::<i64>().unwrap(), [20]);
+        assert_eq!(dataset.get_many(&[1]).unwrap()[0].image.dims(), [0, 2, 3]);
     }
 
     #[test]

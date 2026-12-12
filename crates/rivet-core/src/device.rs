@@ -11,8 +11,9 @@ pub enum DeviceLocation {
     Cpu,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub enum Device {
+    #[default]
     Cpu,
 }
 
@@ -132,11 +133,5 @@ impl Device {
         match self {
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_writer(len, fill)?)),
         }
-    }
-}
-
-impl Default for Device {
-    fn default() -> Self {
-        Self::Cpu
     }
 }

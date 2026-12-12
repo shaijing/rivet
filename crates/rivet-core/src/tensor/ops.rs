@@ -31,7 +31,7 @@ impl Tensor {
 
         let lhs_storage = self.storage();
         let rhs_storage = rhs.storage();
-        let storage = Storage::binary(&lhs_storage, self.layout(), &rhs_storage, rhs.layout(), op)?;
+        let storage = Storage::binary(lhs_storage, self.layout(), rhs_storage, rhs.layout(), op)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
@@ -53,7 +53,7 @@ impl Tensor {
 
     fn unary(&self, op: UnaryOp) -> Result<Self> {
         let storage = self.storage();
-        let storage = Storage::unary(&storage, self.layout(), op)?;
+        let storage = Storage::unary(storage, self.layout(), op)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
@@ -65,7 +65,7 @@ impl Tensor {
             });
         }
         let storage = self.storage();
-        let storage = Storage::binary_scalar(&storage, self.layout(), scalar, op)?;
+        let storage = Storage::binary_scalar(storage, self.layout(), scalar, op)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
@@ -131,7 +131,7 @@ impl Tensor {
             return Ok(self.clone());
         }
         let storage = self.storage();
-        let storage = Storage::affine(&storage, self.layout(), mul, add)?;
+        let storage = Storage::affine(storage, self.layout(), mul, add)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
@@ -141,7 +141,7 @@ impl Tensor {
             return Ok(self.clone());
         }
         let storage = self.storage();
-        let storage = Storage::elu(&storage, self.layout(), alpha)?;
+        let storage = Storage::elu(storage, self.layout(), alpha)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
@@ -151,7 +151,7 @@ impl Tensor {
             return Ok(self.clone());
         }
         let storage = self.storage();
-        let storage = Storage::powf(&storage, self.layout(), exponent)?;
+        let storage = Storage::powf(storage, self.layout(), exponent)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
@@ -221,7 +221,7 @@ impl Tensor {
     /// Computes the Frobenius/L2 norm of all elements.
     pub fn norm(&self) -> Result<Self> {
         let storage = self.storage();
-        let storage = Storage::norm(&storage, self.layout())?;
+        let storage = Storage::norm(storage, self.layout())?;
         Self::from_exact_owned_storage(storage, Shape::from(()))
     }
 
@@ -358,7 +358,7 @@ impl Tensor {
     fn reduce_dim(&self, dim: usize, keepdim: bool, op: ReduceOp) -> Result<Self> {
         self.dim(dim)?;
         let storage = self.storage();
-        let storage = Storage::reduce_dim(&storage, self.layout(), dim, keepdim, op)?;
+        let storage = Storage::reduce_dim(storage, self.layout(), dim, keepdim, op)?;
         let mut dims = self.dims().to_vec();
         if keepdim {
             dims[dim] = 1;
@@ -370,7 +370,7 @@ impl Tensor {
 
     fn reduce_all(&self, op: ReduceOp) -> Result<Self> {
         let storage = self.storage();
-        let storage = Storage::reduce_all(&storage, self.layout(), op)?;
+        let storage = Storage::reduce_all(storage, self.layout(), op)?;
         Self::from_exact_owned_storage(storage, Shape::from(()))
     }
 
@@ -389,7 +389,7 @@ impl Tensor {
     pub fn mean_keepdim(&self, dim: usize) -> Result<Self> {
         self.dim(dim)?;
         let storage = self.storage();
-        let storage = Storage::mean_dim(&storage, self.layout(), dim, true)?;
+        let storage = Storage::mean_dim(storage, self.layout(), dim, true)?;
         let mut dims = self.dims().to_vec();
         dims[dim] = 1;
         Self::from_exact_owned_storage(storage, Shape::from(dims))
@@ -398,7 +398,7 @@ impl Tensor {
     pub fn mean(&self, dim: usize) -> Result<Self> {
         self.dim(dim)?;
         let storage = self.storage();
-        let storage = Storage::mean_dim(&storage, self.layout(), dim, false)?;
+        let storage = Storage::mean_dim(storage, self.layout(), dim, false)?;
         let mut dims = self.dims().to_vec();
         dims.remove(dim);
         Self::from_exact_owned_storage(storage, Shape::from(dims))
@@ -406,7 +406,7 @@ impl Tensor {
 
     pub fn mean_all(&self) -> Result<Self> {
         let storage = self.storage();
-        let storage = Storage::mean_all(&storage, self.layout())?;
+        let storage = Storage::mean_all(storage, self.layout())?;
         Self::from_exact_owned_storage(storage, Shape::from(()))
     }
 
@@ -417,14 +417,14 @@ impl Tensor {
         }
         self.dim(dim)?;
         let storage = self.storage();
-        let storage = Storage::cumsum(&storage, self.layout(), dim)?;
+        let storage = Storage::cumsum(storage, self.layout(), dim)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
     fn log_sum_exp_dim(&self, dim: usize) -> Result<Self> {
         self.dim(dim)?;
         let storage = self.storage();
-        let storage = Storage::log_sum_exp(&storage, self.layout(), dim)?;
+        let storage = Storage::log_sum_exp(storage, self.layout(), dim)?;
         let mut dims = self.dims().to_vec();
         dims.remove(dim);
         Self::from_exact_owned_storage(storage, Shape::from(dims))
@@ -489,15 +489,14 @@ impl Tensor {
         self.reduce_dim(dim, false, ReduceOp::ArgMax)
     }
 
-    /// Returns the indices that sort the last dimension of each row.
-    ///
-    /// The CPU backend currently returns an unsupported-operation error.
+    /// Returns I64 indices that sort each row along the last dimension.
+    /// Equal elements keep their input order. NaNs sort last in either direction.
     pub fn arg_sort_last_dim(&self, descending: bool) -> Result<Self> {
         if self.rank() == 0 {
             return Err(Error::InvalidDim { dim: 0, rank: 0 });
         }
         let storage = self.storage();
-        let storage = Storage::arg_sort_last_dim(&storage, self.layout(), descending)?;
+        let storage = Storage::arg_sort_last_dim(storage, self.layout(), descending)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
@@ -509,7 +508,7 @@ impl Tensor {
     pub fn var_keepdim(&self, dim: usize) -> Result<Self> {
         self.dim(dim)?;
         let storage = self.storage();
-        let storage = Storage::var_dim(&storage, self.layout(), dim, true)?;
+        let storage = Storage::var_dim(storage, self.layout(), dim, true)?;
         let mut dims = self.dims().to_vec();
         dims[dim] = 1;
         Self::from_exact_owned_storage(storage, Shape::from(dims))
@@ -518,7 +517,7 @@ impl Tensor {
     pub fn var(&self, dim: usize) -> Result<Self> {
         self.dim(dim)?;
         let storage = self.storage();
-        let storage = Storage::var_dim(&storage, self.layout(), dim, false)?;
+        let storage = Storage::var_dim(storage, self.layout(), dim, false)?;
         let mut dims = self.dims().to_vec();
         dims.remove(dim);
         Self::from_exact_owned_storage(storage, Shape::from(dims))
@@ -539,7 +538,7 @@ impl Tensor {
         let rhs = rhs.broadcast_as(shape.clone())?;
         let lhs_storage = lhs.storage();
         let rhs_storage = rhs.storage();
-        let storage = Storage::cmp(&lhs_storage, lhs.layout(), &rhs_storage, rhs.layout(), op)?;
+        let storage = Storage::cmp(lhs_storage, lhs.layout(), rhs_storage, rhs.layout(), op)?;
         Self::from_exact_owned_storage(storage, shape)
     }
 
@@ -551,7 +550,7 @@ impl Tensor {
             });
         }
         let storage = self.storage();
-        let storage = Storage::cmp_scalar(&storage, self.layout(), scalar, op)?;
+        let storage = Storage::cmp_scalar(storage, self.layout(), scalar, op)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
@@ -645,11 +644,11 @@ impl Tensor {
         let true_storage = on_true.storage();
         let false_storage = on_false.storage();
         let storage = Storage::where_cond(
-            &condition_storage,
+            condition_storage,
             condition.layout(),
-            &true_storage,
+            true_storage,
             on_true.layout(),
-            &false_storage,
+            false_storage,
             on_false.layout(),
         )?;
         Self::from_exact_owned_storage(storage, shape)

@@ -39,14 +39,14 @@ impl Tensor {
         if self.is_contiguous() {
             return Ok(self.clone());
         }
-        let storage = Storage::copy_logical(&self.storage(), self.layout())?;
+        let storage = Storage::copy_logical(self.storage(), self.layout())?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
     /// Materializes the logical tensor into a new contiguous allocation even
     /// when the input is already contiguous.
     pub fn force_contiguous(&self) -> Result<Self> {
-        let storage = Storage::copy_logical(&self.storage(), self.layout())?;
+        let storage = Storage::copy_logical(self.storage(), self.layout())?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 

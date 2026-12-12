@@ -3,6 +3,18 @@ use crate::dtype::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid slice: {reason}")]
+    InvalidSlice { reason: &'static str },
+
+    #[error("slice step cannot be zero")]
+    ZeroSliceStep,
+
+    #[error("invalid inferred shape: {reason}")]
+    InvalidInferredShape { reason: &'static str },
+
+    #[error("shape is incompatible with the tensor's strides without copying")]
+    IncompatibleView,
+
     #[error("shape mismatch: expected {expected} elements, got {actual}")]
     ShapeMismatch { expected: usize, actual: usize },
 

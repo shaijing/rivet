@@ -227,7 +227,7 @@ impl Tensor {
     /// physical storage order.
     pub fn to_vec<T: WithDType>(&self) -> Result<Vec<T>> {
         let storage = self.storage();
-        match &*storage {
+        match storage {
             Storage::Cpu(storage) => {
                 let values = T::cpu_storage_ref_as_slice(storage.as_ref())?;
                 logical_values(values, self.layout())
@@ -260,7 +260,7 @@ impl Tensor {
         f: impl FnOnce(CpuStorageRef<'_>, &Layout) -> Result<R>,
     ) -> Result<R> {
         let storage = self.storage();
-        match &*storage {
+        match storage {
             Storage::Cpu(storage) => f(storage.as_ref(), self.layout()),
         }
     }

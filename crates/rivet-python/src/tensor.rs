@@ -1,9 +1,9 @@
 use pyo3::{
-    exceptions::{PyIndexError, PyValueError},
+    exceptions::{PyIndexError, PyOverflowError, PyValueError},
     prelude::*,
-    types::{PyDict, PyTuple},
+    types::{PyBool, PyDict, PyEllipsis, PySlice, PyTuple},
 };
-use rivet_core::{DType, Device, Tensor, TensorAllocator};
+use rivet_core::{DType, Device, Error, Tensor, TensorAllocator, TensorIndex};
 
 use crate::{
     dlpack::PyDLPackTensor,
@@ -74,6 +74,52 @@ pub(crate) fn tensor_matmul(
         lhs.broadcast_matmul(rhs)
     } else {
         lhs.matmul(rhs)
+    }
+}
+
+// Python clips arbitrarily large slice bounds to the platform index range.
+// Keep None distinct from an explicit -1 for a backwards slice.
+fn slice_bound(value: Bound<'_, PyAny>) -> PyResult<Option<isize>> {
+    match value.extract::<Option<isize>>() {
+        Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => {
+            Ok(Some(if value.lt(0)? { isize::MIN } else { isize::MAX }))
+        }
+        result => result,
+    }
+}
+
+fn parse_index(index: &Bound<'_, PyAny>) -> PyResult<TensorIndex> {
+    if index.is_none() {
+        Ok(TensorIndex::NewAxis)
+    } else if index.is_instance_of::<PyEllipsis>() {
+        Ok(TensorIndex::Ellipsis)
+    } else if index.is_instance_of::<PySlice>() {
+        Ok(TensorIndex::Slice {
+            start: slice_bound(index.getattr("start")?)?,
+            stop: slice_bound(index.getattr("stop")?)?,
+            step: slice_bound(index.getattr("step")?)?.unwrap_or(1),
+        })
+    } else if index.is_instance_of::<PyBool>() {
+        Err(pyo3::exceptions::PyTypeError::new_err(
+            "boolean indexing is not supported",
+        ))
+    } else {
+        match index.extract::<isize>() {
+            Err(error) if error.is_instance_of::<PyOverflowError>(index.py()) => {
+                Err(PyIndexError::new_err("tensor index out of range"))
+            }
+            result => result.map(TensorIndex::Index),
+        }
+    }
+}
+
+fn shape_error(error: Error) -> PyErr {
+    match error {
+        Error::InvalidInferredShape { .. }
+        | Error::InvalidReshape { .. }
+        | Error::IncompatibleView
+        | Error::ShapeElementCountOverflow => PyValueError::new_err(error.to_string()),
+        _ => to_py_err(error),
     }
 }
 
@@ -181,10 +227,19 @@ impl PyTensor {
         self.inner.is_contiguous()
     }
 
-    fn reshape(&self, py: Python<'_>, shape: Vec<usize>) -> PyResult<Self> {
-        py.detach(|| self.inner.reshape(shape))
+    /// Infer at most one -1 dimension and copy only if the layout requires it.
+    fn reshape(&self, py: Python<'_>, shape: Vec<i128>) -> PyResult<Self> {
+        py.detach(|| self.inner.reshape_infer(&shape))
             .map(Self::from)
-            .map_err(to_py_err)
+            .map_err(shape_error)
+    }
+
+    /// Reshape without copying. Incompatible strides raise ValueError.
+    fn view(&self, shape: Vec<i128>) -> PyResult<Self> {
+        self.inner
+            .view_infer(&shape)
+            .map(Self::from)
+            .map_err(shape_error)
     }
 
     fn transpose(&self, dim0: usize, dim1: usize) -> PyResult<Self> {
@@ -205,17 +260,33 @@ impl PyTensor {
             .map_err(to_py_err)
     }
 
-    fn __getitem__(&self, index: isize) -> PyResult<Self> {
-        let size = self.__len__()?;
-        let index = if index < 0 {
-            size.checked_sub(index.unsigned_abs())
+    fn __getitem__(&self, index: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let single;
+        let multiple;
+        let indices: &[TensorIndex] = if let Ok(tuple) = index.cast::<PyTuple>() {
+            multiple = tuple
+                .iter()
+                .map(|item| parse_index(&item))
+                .collect::<PyResult<Vec<_>>>()?;
+            &multiple
         } else {
-            Some(index as usize)
+            single = [parse_index(index)?];
+            &single
         };
-        let index = index
-            .filter(|index| *index < size)
-            .ok_or_else(|| PyIndexError::new_err("tensor index out of range"))?;
-        self.inner.get(index).map(Self::from).map_err(to_py_err)
+        let slice = || self.inner.slice(indices);
+        let result = if indices
+            .iter()
+            .any(|i| matches!(i, TensorIndex::Slice { step, .. } if *step < 0))
+        {
+            index.py().detach(slice)
+        } else {
+            slice()
+        };
+        result.map(Self::from).map_err(|error| match error {
+            Error::InvalidSlice { .. } => PyIndexError::new_err(error.to_string()),
+            Error::ZeroSliceStep => PyValueError::new_err(error.to_string()),
+            _ => to_py_err(error),
+        })
     }
 
     fn broadcast_to(&self, shape: Vec<usize>) -> PyResult<Self> {
@@ -232,10 +303,128 @@ impl PyTensor {
             .map_err(to_py_err)
     }
 
+    /// Select an index on one dimension, returning a view without that dimension.
+    fn get_on_dim(&self, dim: usize, index: usize) -> PyResult<Self> {
+        self.inner
+            .get_on_dim(dim, index)
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
+    /// Return a sliding-window view with the window size as the last dimension.
+    fn unfold(&self, dim: usize, size: usize, step: usize) -> PyResult<Self> {
+        self.inner
+            .unfold(dim, size, step)
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
+    /// Stack samples along a new leading axis, filling trailing gaps in each axis.
+    #[staticmethod]
+    fn stack_padded(
+        py: Python<'_>,
+        tensors: Vec<PyRef<'_, Self>>,
+        sample_shape: Vec<usize>,
+        fill: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let values: Vec<_> = tensors.into_iter().map(|t| t.inner.clone()).collect();
+        let first = values
+            .first()
+            .ok_or_else(|| to_py_err(rivet_core::Error::EmptyTensorList))?;
+        let refs: Vec<_> = values.iter().collect();
+        macro_rules! stack {
+            ($fill:expr) => {{
+                let fill = $fill;
+                py.detach(|| Tensor::stack_padded(&refs, &sample_shape, fill))
+            }};
+        }
+        match first.dtype() {
+            DType::U8 => stack!(fill.extract::<u8>()?),
+            DType::U32 => stack!(fill.extract::<u32>()?),
+            DType::I16 => stack!(fill.extract::<i16>()?),
+            DType::I32 => stack!(fill.extract::<i32>()?),
+            DType::I64 => stack!(fill.extract::<i64>()?),
+            DType::BF16 => stack!(half::bf16::from_f64(fill.extract::<f64>()?)),
+            DType::F16 => stack!(half::f16::from_f64(fill.extract::<f64>()?)),
+            DType::F32 => stack!(fill.extract::<f32>()?),
+            DType::F64 => stack!(fill.extract::<f64>()?),
+        }
+        .map(Self::from)
+        .map_err(to_py_err)
+    }
+
+    /// Shift along one dimension with wraparound.
+    fn roll(&self, py: Python<'_>, shift: i32, dim: usize) -> PyResult<Self> {
+        py.detach(|| self.inner.roll(shift, dim))
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
+    /// Compute the stable log-sum-exp over the distinct dimensions in dims.
+    fn log_sum_exp(&self, py: Python<'_>, dims: Vec<usize>) -> PyResult<Self> {
+        py.detach(|| self.inner.log_sum_exp(&dims))
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
+    /// Return stable int64 sort indices for the last dimension, with NaNs last.
+    #[pyo3(signature = (descending=false))]
+    fn argsort_last_dim(&self, py: Python<'_>, descending: bool) -> PyResult<Self> {
+        py.detach(|| self.inner.argsort_last_dim(descending))
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
     fn contiguous(&self, py: Python<'_>) -> PyResult<Self> {
         py.detach(|| self.inner.contiguous())
             .map(Self::from)
             .map_err(to_py_err)
+    }
+
+    /// Copy the full backing allocation and preserve this view's layout.
+    fn copy(&self, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| self.inner.copy())
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
+    /// Copy just the logical values into fresh, contiguous storage.
+    fn force_contiguous(&self, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| self.inner.force_contiguous())
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
+    /// Return a tensor on the requested device. Currently only CPU is supported.
+    fn to_device(&self, device: &str) -> PyResult<Self> {
+        if device != "cpu" {
+            return Err(PyValueError::new_err(format!(
+                "unsupported device {device:?}"
+            )));
+        }
+        self.inner
+            .to_device(&Device::Cpu)
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+
+    fn same_storage(&self, other: &Self) -> bool {
+        self.inner.same_storage(&other.inner)
+    }
+
+    /// Snapshot of Rust handle and storage uniqueness, including exported views.
+    fn is_uniquely_owned(&self) -> bool {
+        self.inner.is_uniquely_owned()
+    }
+
+    #[getter]
+    fn storage_bytes(&self) -> usize {
+        self.inner.storage_bytes()
+    }
+
+    #[getter]
+    fn logical_bytes(&self) -> usize {
+        self.inner.logical_bytes()
     }
 
     fn astype(&self, py: Python<'_>, dtype: &str) -> PyResult<Self> {

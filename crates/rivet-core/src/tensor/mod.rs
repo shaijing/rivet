@@ -11,10 +11,12 @@ mod index;
 mod linalg;
 mod ops;
 mod padding;
+mod slice;
 mod view;
 
 pub use construction::RangeElement;
 pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
+pub use slice::TensorIndex;
 
 /// Unique identifier for a logical tensor node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

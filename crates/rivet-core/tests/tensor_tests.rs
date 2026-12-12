@@ -558,7 +558,7 @@ fn phase1_view_composition_preserves_logical_order_and_storage_contracts() {
         matrix.t().unwrap().to_vec::<u8>().unwrap(),
         [0, 3, 1, 4, 2, 5]
     );
-    assert!(matches!(tensor.t(), Ok(_)));
+    assert!(tensor.t().is_ok());
     assert!(
         Tensor::from_vec(vec![1u8], 1, &Device::Cpu)
             .unwrap()

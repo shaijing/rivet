@@ -133,7 +133,7 @@ impl Tensor {
     /// Creates a view from a layout derived from this tensor's already-valid
     /// layout. Callers must only pass layouts produced by checked view
     /// transformations such as narrow, permute, or reshape.
-    pub(super) fn from_validated_shared_storage(&self, layout: Layout) -> Result<Self> {
+    pub(super) fn with_shared_storage(&self, layout: Layout) -> Result<Self> {
         // A broadcast can overflow the logical byte count even when its
         // entire backing allocation is a single element.
         layout

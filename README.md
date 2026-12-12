@@ -578,6 +578,10 @@ NumPy inputs are copied into aligned storage. `tensor.numpy()` returns a
 read-only zero-copy view, and the tensor itself implements the NumPy and
 DLPack protocols. `rivet.linalg` returns a Tensor when any input is a Tensor.
 
+Use `x[:, 1::2]` for a shared view and `x.view((-1,))` to flatten only
+when the strides allow it. See [slicing and ownership](docs/tensor-views.md)
+and [Rust and Python tensor examples](docs/tensor-parity.md).
+
 Shapes are strict; `addmm`, `addmv`, and
 `addr` do not broadcast their addend. Coefficients are converted to the tensor
 dtype, and zero coefficients ignore the corresponding operand values.

@@ -77,7 +77,7 @@ impl<T> AlignedBuffer<T> {
 
     #[cfg(test)]
     pub(crate) fn is_aligned_to(&self, alignment: usize) -> bool {
-        self.is_empty() || (alignment != 0 && (self.as_ptr() as usize) % alignment == 0)
+        self.is_empty() || (alignment != 0 && (self.as_ptr() as usize).is_multiple_of(alignment))
     }
 }
 
@@ -362,7 +362,7 @@ pub(crate) fn alignment_after_offset(base_alignment: usize, byte_offset: usize) 
     if byte_offset == 0 {
         return base_alignment;
     }
-    base_alignment.min(byte_offset & byte_offset.wrapping_neg())
+    base_alignment.min(byte_offset.isolate_lowest_one())
 }
 
 fn allocation_layout<T>(len: usize) -> Result<Layout> {

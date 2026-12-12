@@ -1,12 +1,48 @@
 use super::Tensor;
 use crate::{Error, Layout, Result, Shape};
 
+/// Match output dimensions against runs of input axes whose logical elements
+/// are evenly spaced. A run may be split or merged, including at stride zero,
+/// but an output axis cannot cross a gap between runs. Both shapes have the
+/// same checked, nonzero element count. Singleton axes do not constrain strides.
+fn reshape_strides(layout: &Layout, shape: &Shape) -> Option<Vec<usize>> {
+    let mut axes = layout
+        .dims()
+        .iter()
+        .copied()
+        .zip(layout.stride().iter().copied())
+        .rev()
+        .filter(|&(dim, _)| dim > 1)
+        .peekable();
+    let mut strides = vec![0; shape.rank()];
+    let mut end = shape.rank();
+    while let Some((mut count, base)) = axes.next() {
+        while let Some(&(dim, stride)) = axes.peek() {
+            if count.checked_mul(base) != Some(stride) {
+                break;
+            }
+            count *= dim;
+            axes.next();
+        }
+        let mut used = 1usize;
+        while end > 0 && (used < count || shape.dims()[end - 1] == 1) {
+            end -= 1;
+            strides[end] = used.checked_mul(base)?;
+            used *= shape.dims()[end];
+        }
+        if used != count {
+            return None;
+        }
+    }
+    (end == 0).then_some(strides)
+}
+
 impl Tensor {
     pub fn narrow(&self, dim: usize, start: usize, len: usize) -> Result<Self> {
         if self.dims().get(dim).copied() == Some(len) && start == 0 {
             return Ok(self.clone());
         }
-        self.from_validated_shared_storage(self.layout().narrow(dim, start, len)?)
+        self.with_shared_storage(self.layout().narrow(dim, start, len)?)
     }
 
     /// Returns a view of the row at `index`, preserving all remaining strides.
@@ -38,7 +74,7 @@ impl Tensor {
             self.stride()[1..].to_vec(),
             offset,
         )?;
-        self.from_validated_shared_storage(layout)
+        self.with_shared_storage(layout)
     }
 
     /// Returns the slice at `index` on `dim`, removing that dimension.
@@ -47,11 +83,11 @@ impl Tensor {
     }
 
     pub fn transpose(&self, dim1: usize, dim2: usize) -> Result<Self> {
-        self.from_validated_shared_storage(self.layout().transpose(dim1, dim2)?)
+        self.with_shared_storage(self.layout().transpose(dim1, dim2)?)
     }
 
     pub fn permute(&self, dims: &[usize]) -> Result<Self> {
-        self.from_validated_shared_storage(self.layout().permute(dims)?)
+        self.with_shared_storage(self.layout().permute(dims)?)
     }
 
     /// Swaps the last two dimensions.
@@ -69,7 +105,7 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
-        self.from_validated_shared_storage(self.layout().broadcast_as(shape.into())?)
+        self.with_shared_storage(self.layout().broadcast_as(shape.into())?)
     }
 
     /// Inserts broadcast dimensions on the left of the current shape.
@@ -95,32 +131,65 @@ impl Tensor {
         if layout == *self.layout() {
             Ok(self.clone())
         } else {
-            self.from_validated_shared_storage(layout)
+            self.with_shared_storage(layout)
         }
     }
 
     pub fn unsqueeze(&self, dim: usize) -> Result<Self> {
-        self.from_validated_shared_storage(self.layout().unsqueeze(dim)?)
+        self.with_shared_storage(self.layout().unsqueeze(dim)?)
     }
 
-    pub fn reshape<S>(&self, shape: S) -> Result<Self>
-    where
-        S: Into<Shape>,
-    {
-        let shape = shape.into();
-        if shape.checked_elem_count()? != self.elem_count() {
+    /// Reshape in logical row-major order, sharing storage whenever the
+    /// current strides permit it. Otherwise copy into contiguous storage.
+    pub fn reshape<S: Into<Shape>>(&self, shape: S) -> Result<Self> {
+        self.reshape_impl(shape.into(), true)
+    }
+
+    /// Like [`Self::reshape`], with at most one `-1` inferred from the
+    /// element count. A literal zero and `-1` together are ambiguous.
+    pub fn reshape_infer(&self, shape: &[i128]) -> Result<Self> {
+        self.reshape(Shape::infer(shape, self.elem_count())?)
+    }
+
+    /// Reshape without copying. Returns [`Error::IncompatibleView`] if the
+    /// requested dimensions cannot represent the current logical order.
+    pub fn view<S: Into<Shape>>(&self, shape: S) -> Result<Self> {
+        self.reshape_impl(shape.into(), false)
+    }
+
+    /// Like [`Self::view`], with the inference rules of [`Self::reshape_infer`].
+    pub fn view_infer(&self, shape: &[i128]) -> Result<Self> {
+        self.view(Shape::infer(shape, self.elem_count())?)
+    }
+
+    fn reshape_impl(&self, shape: Shape, allow_copy: bool) -> Result<Self> {
+        if &shape == self.shape() {
+            return Ok(self.clone());
+        }
+        let elements = shape.checked_elem_count()?;
+        if elements != self.elem_count() {
             return Err(Error::InvalidReshape {
                 from: self.dims().to_vec(),
                 to: shape.dims().to_vec(),
             });
         }
-        if self.is_contiguous() {
-            return self.from_validated_shared_storage(Layout::contiguous_with_offset(
+        if elements == 0 || self.is_contiguous() {
+            return self.with_shared_storage(Layout::contiguous_with_offset(
                 shape,
                 self.layout().start_offset(),
             ));
         }
-        self.contiguous()?.reshape(shape)
+        if let Some(strides) = reshape_strides(self.layout(), &shape) {
+            return self.with_shared_storage(Layout::new(
+                shape,
+                strides,
+                self.layout().start_offset(),
+            )?);
+        }
+        if !allow_copy {
+            return Err(Error::IncompatibleView);
+        }
+        self.contiguous()?.view(shape)
     }
 
     /// Splits a dimension into at most `chunks` views with balanced sizes.

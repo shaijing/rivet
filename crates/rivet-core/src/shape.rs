@@ -19,6 +19,49 @@ pub struct Shape {
 }
 
 impl Shape {
+    /// Resolve a reshape specification. Zero is a literal size, so a
+    /// product containing zero cannot determine an inferred dimension.
+    pub(crate) fn infer(dims: &[i128], elements: usize) -> Result<Self> {
+        let mut inferred = None;
+        let mut sizes = Vec::with_capacity(dims.len());
+        for (axis, &dim) in dims.iter().enumerate() {
+            match dim {
+                -1 if inferred.is_none() => {
+                    inferred = Some(axis);
+                    sizes.push(1);
+                }
+                -1 => {
+                    return Err(Error::InvalidInferredShape {
+                        reason: "only one dimension can be inferred",
+                    });
+                }
+                ..=-2 => {
+                    return Err(Error::InvalidInferredShape {
+                        reason: "dimensions must be nonnegative or -1",
+                    });
+                }
+                _ => {
+                    sizes.push(usize::try_from(dim).map_err(|_| Error::ShapeElementCountOverflow)?)
+                }
+            }
+        }
+        if let Some(axis) = inferred {
+            let known = checked_element_count(&sizes)?;
+            if known == 0 {
+                return Err(Error::InvalidInferredShape {
+                    reason: "cannot infer a dimension when a specified dimension is zero",
+                });
+            }
+            if !elements.is_multiple_of(known) {
+                return Err(Error::InvalidInferredShape {
+                    reason: "element count is not divisible by the specified dimensions",
+                });
+            }
+            sizes[axis] = elements / known;
+        }
+        Ok(Self::new(sizes))
+    }
+
     pub fn new(dims: impl Into<Vec<usize>>) -> Self {
         Self { dims: dims.into() }
     }

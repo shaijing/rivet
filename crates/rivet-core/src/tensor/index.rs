@@ -5,13 +5,13 @@ use crate::{Error, Result, Shape};
 impl Tensor {
     /// Returns an overlapping sliding-window view along `dim`.
     pub fn unfold(&self, dim: usize, size: usize, step: usize) -> Result<Self> {
-        self.from_validated_shared_storage(self.layout().unfold(dim, size, step)?)
+        self.with_shared_storage(self.layout().unfold(dim, size, step)?)
     }
 
     /// Reverses values along the selected dimensions into a fresh contiguous tensor.
     pub fn flip(&self, dims: &[usize]) -> Result<Self> {
         let storage = self.storage();
-        let storage = Storage::flip(&storage, self.layout(), dims)?;
+        let storage = Storage::flip(storage, self.layout(), dims)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
@@ -72,9 +72,9 @@ impl Tensor {
         let storage = self.storage();
         let indexes_storage = indexes.storage();
         let storage = Storage::index_select(
-            &storage,
+            storage,
             self.layout(),
-            &indexes_storage,
+            indexes_storage,
             indexes.layout(),
             dim,
         )?;
@@ -105,9 +105,9 @@ impl Tensor {
         let storage = self.storage();
         let indexes_storage = indexes.storage();
         let storage = Storage::gather(
-            &storage,
+            storage,
             self.layout(),
-            &indexes_storage,
+            indexes_storage,
             indexes.layout(),
             dim,
         )?;
@@ -156,16 +156,10 @@ impl Tensor {
 
     fn scatter_impl(&self, indexes: &Self, source: &Self, dim: usize, add: bool) -> Result<Self> {
         self.validate_scatter(indexes, source, dim)?;
-        let storage = self.storage();
-        let indexes_storage = indexes.storage();
-        let source_storage = source.storage();
         let storage = Storage::scatter(
-            &storage,
-            self.layout(),
-            &indexes_storage,
-            indexes.layout(),
-            &source_storage,
-            source.layout(),
+            (self.storage(), self.layout()),
+            (indexes.storage(), indexes.layout()),
+            (source.storage(), source.layout()),
             dim,
             add,
         )?;
@@ -219,11 +213,11 @@ impl Tensor {
         let indexes_storage = indexes.storage();
         let source_storage = source.storage();
         let storage = Storage::index_add(
-            &storage,
+            storage,
             self.layout(),
-            &indexes_storage,
+            indexes_storage,
             indexes.layout(),
-            &source_storage,
+            source_storage,
             source.layout(),
             dim,
         )?;
