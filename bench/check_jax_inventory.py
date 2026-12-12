@@ -830,6 +830,13 @@ def command(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
+def cell_counts(cells):
+    return {
+        str(count): dict(Counter(c for ops, c in cells.items() if len(ops) == count))
+        for count in (1, 2, 3)
+    }
+
+
 def record(digest_value, errors, cells, profile):
     import torch
 
@@ -895,12 +902,7 @@ def record(digest_value, errors, cells, profile):
         "git_dirty": bool(command("git", "status", "--porcelain")),
         "extension_sha256": extension_hash,
         "input_seed": SEED,
-        "cases": {
-            str(count): dict(
-                Counter(c for ops, c in cells.items() if len(ops) == count)
-            )
-            for count in [1, 2, 3]
-        },
+        "cases": cell_counts(cells),
         "eager_worst_errors": worst,
     }
     RUN.parent.mkdir(parents=True, exist_ok=True)
@@ -933,9 +935,11 @@ def main():
             REPORT.read_text() == content,
             "review the inventory before regenerating docs/autograd/jax_inventory.md",
         )
+        snapshot = json.loads(RUN.read_text())
         require(
-            json.loads(RUN.read_text())["scope_sha256"] == digest_value,
-            "run --record to refresh version metadata",
+            snapshot["scope_sha256"] == digest_value
+            and snapshot["cases"] == cell_counts(cells),
+            "run --record to refresh version metadata and composition counts",
         )
     else:
         if args.record:

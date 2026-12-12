@@ -84,3 +84,29 @@ def test_unexpected_jax_version_fails_before_runtime_configuration(
     monkeypatch.setattr(inventory.jaxlib, "__version__", "0.0.0")
     with pytest.raises(AssertionError, match="JAX/JAXLIB"):
         inventory.configure()
+
+
+def test_ordered_grid_requires_exact_known_rejections(inventory, monkeypatch):
+    scope = inventory.scope
+    monkeypatch.setattr(scope, "PAIRED", ("lax.cond", "jit", "custom_vjp", "jvp"))
+    monkeypatch.setattr(inventory, "TRIPLES", [])
+
+    def simulate(lib, ops):
+        if lib is inventory.ad and ops == ("lax.cond", "jit"):
+            raise ValueError("backend does not support cond")
+        if lib is inventory.jax and ops == ("custom_vjp", "jvp"):
+            raise TypeError("forward-mode autodiff")
+        return inventory.polynomial(ops)
+
+    monkeypatch.setattr(inventory, "scalar", simulate)
+    cells = inventory.compositions()
+    assert inventory.cell_counts(cells) == {
+        "1": {"✓": 4},
+        "2": {"✓": 14, "R": 1, "J": 1},
+        "3": {},
+    }
+    assert cells["lax.cond", "jit"] == "R"
+    assert cells["custom_vjp", "jvp"] == "J"
+    monkeypatch.setattr(inventory, "scalar", lambda lib, ops: inventory.polynomial(ops))
+    with pytest.raises(AssertionError, match="did not raise ValueError"):
+        inventory.compositions()
