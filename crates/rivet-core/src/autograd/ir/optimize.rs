@@ -8,6 +8,7 @@ use std::collections::HashMap;
 enum Attribute<'a> {
     None,
     Bits(u64),
+    Custom(usize),
     Cast(DType),
     Special(crate::Special),
     Branch((usize, usize)),
@@ -21,6 +22,7 @@ impl Primitive {
     fn attribute(&self) -> Attribute<'_> {
         use Primitive::*;
         match self {
+            Custom(c) => Attribute::Custom(c.key()),
             Branch(b) => Attribute::Branch(b.key()),
             Constant(t) => Attribute::Bits(t.id().as_u64()),
             Scalar(x, d) => Attribute::Scalar(x.to_bits(), *d),
@@ -145,7 +147,12 @@ impl Program {
             // A later vmap can still split this draw by logical lane.
             // Treat the result and its descendants as unknown until run.
             let output = values
-                .filter(|_| !matches!(step.op, Primitive::Random(_) | Primitive::Branch(_)))
+                .filter(|_| {
+                    !matches!(
+                        step.op,
+                        Primitive::Random(_) | Primitive::Branch(_) | Primitive::Custom(_)
+                    )
+                })
                 .map(|xs| step.op.execute(&xs))
                 .transpose()?;
             let slot = n + steps.len();

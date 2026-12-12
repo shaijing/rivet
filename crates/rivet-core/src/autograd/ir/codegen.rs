@@ -192,7 +192,7 @@ fn schedule(p: &Program) -> Vec<Plan> {
 // Convert a flat row-major position to an offset with a different stride
 // for each coordinate. Called only for nonempty validated shapes; each
 // contribution and their sum fit within the source's element count.
-fn offset(index: &str, dims: &[usize], strides: &[usize]) -> String {
+pub(super) fn offset(index: &str, dims: &[usize], strides: &[usize]) -> String {
     let mut terms = Vec::new();
     let mut divisor = 1usize;
     let mut unit = None;
@@ -221,7 +221,7 @@ fn offset(index: &str, dims: &[usize], strides: &[usize]) -> String {
     }
 }
 
-fn broadcast(index: &str, source: &[usize], target: &[usize]) -> String {
+pub(super) fn broadcast(index: &str, source: &[usize], target: &[usize]) -> String {
     if source == target {
         return index.into();
     }
@@ -263,7 +263,9 @@ impl Emitter<'_> {
                     let step = &self.p.steps[id - self.p.inputs.len()];
                     tasks.push(Task::Apply(id));
                     for (pos, &arg) in step.args.iter().enumerate().rev() {
-                        if pos > 0 && arg == step.args[0] {
+                        if pos > 0
+                            && (arg == step.args[0] || matches!(step.op, Primitive::Custom(_)))
+                        {
                             continue;
                         }
                         let input = &self.p.spec(arg).shape;
@@ -298,7 +300,10 @@ impl Emitter<'_> {
                 Task::Apply(id) => id,
             };
             let step = &self.p.steps[id - self.p.inputs.len()];
-            let rhs = if step.args.len() == 2 && step.args[0] != step.args[1] {
+            let rhs = if step.args.len() == 2
+                && step.args[0] != step.args[1]
+                && !matches!(step.op, Primitive::Custom(_))
+            {
                 values.pop().expect("right argument")
             } else {
                 String::new()
@@ -344,7 +349,7 @@ impl Emitter<'_> {
                     }
                 }
                 Less | LoopIndex | LoopGuard => unreachable!("interpreted control flow"),
-                Cast(_) | Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
+                Custom(_) | Cast(_) | Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
                 Index(_) | IndexedAdd(_) => unreachable!("index stage boundary"),
                 Constant(_) | Random(_) | Branch(_) | Matmul | Sum(..) | Mean(..) => {
                     unreachable!("stage boundary")

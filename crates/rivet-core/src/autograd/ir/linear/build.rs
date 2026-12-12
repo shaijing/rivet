@@ -4,8 +4,10 @@ use super::{
     VerifiedLinearProgram, fragment::Fragment, invalid,
 };
 use crate::autograd::{
+    ArithmeticRule, IndexRule,
     engine::plan::{BackwardPlan, SKIP},
     graph::{Node, NodeKind, SavedTensor, VjpRule},
+    ir::CompiledRule,
     mode, rules,
 };
 use crate::{Result, Shape, Tensor, TensorId};
@@ -194,6 +196,11 @@ impl Program {
                     b.residual(spec.clone())
                 })
             };
+            if let Primitive::Custom(c) = &step.op {
+                let result = draft.custom(c, step, &mut primal, &ds, save)?;
+                directions.push(result);
+                continue;
+            }
             if let Primitive::Branch(region) = &step.op {
                 let result = draft.selection(region, step, &mut primal, &ds, save)?;
                 directions.push(result);
@@ -358,7 +365,62 @@ pub(in crate::autograd) fn freeze_tape(
                     env.push(v);
                     Ok(id)
                 };
-                if let Some(op) = eager_op(&trace.0, &trace.1) {
+                if let VjpRule::Custom(rule) = &trace.0 {
+                    draft.frozen_custom(rule, &ds, &mut residuals, &trace.1)?
+                } else if ds.iter().all(Option::is_none) {
+                    None
+                } else if let VjpRule::Arithmetic(ArithmeticRule::Weighted(rule)) = &trace.0 {
+                    let mut total = None;
+                    for (pos, &d) in ds.iter().enumerate() {
+                        if let Some(d) = d
+                            && let Some(c) = rule.linear_coefficient(node, pos)?
+                        {
+                            let term = draft.wide_scale(d, c, &mut residuals)?;
+                            draft.add(&mut total, term)?;
+                        }
+                    }
+                    total
+                } else if let VjpRule::Norm(crate::autograd::NormRule::Cast(from)) = &trace.0 {
+                    ds[0]
+                        .map(|d| draft.apply(Action::Cast(*from, trace.2), d))
+                        .transpose()?
+                } else if let VjpRule::Index(rule) = &trace.0 {
+                    let [Some(d)] = ds.as_slice() else {
+                        return Err(invalid(node.op_name(), index, "expected a unary selection"));
+                    };
+                    match rule {
+                        IndexRule::Empty(_) => None,
+                        IndexRule::View(plan) => {
+                            let (layout, reverse) = plan.coordinates();
+                            Some(draft.slice(*d, layout, reverse, false, &trace.1)?)
+                        }
+                        IndexRule::Read(layout) => {
+                            Some(draft.slice(*d, layout, &[], true, &trace.1)?)
+                        }
+                        _ => {
+                            return Err(invalid(
+                                node.op_name(),
+                                index,
+                                "no direct linearization rule",
+                            ));
+                        }
+                    }
+                } else if let VjpRule::Checkpoint(rule) = &trace.0 {
+                    let inner = rule.freeze(node)?;
+                    let actual = inner.program().output_specs();
+                    if actual.len() != 1 || actual[0].shape != trace.1 || actual[0].dtype != trace.2
+                    {
+                        return Err(invalid(
+                            "checkpoint",
+                            index,
+                            "recomputed output signature changed",
+                        ));
+                    }
+                    draft.splice(inner, ds[0].expect("active checkpoint"), &mut residuals)?
+                } else if let VjpRule::Compiled(CompiledRule::Host(host)) = &trace.0 {
+                    let (program, values) = host.frozen_inputs(node)?;
+                    draft.compiled(&program, &values, &ds, &mut residuals)?
+                } else if let Some(op) = eager_op(&trace.0, &trace.1) {
                     if nonlinear::supports(&op) {
                         draft.diagonal(&op, &ds, &trace.1, |b, pos, input| {
                             let value = nonlinear::coefficient(

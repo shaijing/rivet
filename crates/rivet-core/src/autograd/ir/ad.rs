@@ -58,6 +58,9 @@ fn local(
             d.bind(LoopGuard, &[input(0), d]).map(Some)
         };
     }
+    if let Custom(c) = &step.op {
+        return c.local(values, step, position, d, transpose);
+    }
     if let Branch(b) = &step.op {
         if position == 0 {
             return Ok(None);

@@ -1,0 +1,219 @@
+#![cfg(all(feature = "autograd", feature = "cuda"))]
+use rivet_core::{
+    CudaDevice, DType, Device, Result, Tensor,
+    autograd::{TensorSpec, grad, make_ir},
+};
+const CPU: Device = Device::Cpu;
+fn scalar(n: f64) -> Result<Tensor> {
+    Tensor::full(n, (), &CPU)
+}
+#[test]
+fn direct_program_keeps_residuals_and_transposes_on_device() -> Result<()> {
+    let d = CudaDevice::new(0)?;
+    let args = [
+        Tensor::from_slice(&[1., 2., 3., 4.], (2, 2), &CPU)?,
+        Tensor::from_slice(&[1., -1.], 2, &CPU)?,
+    ];
+    let p = make_ir(
+        |v| Ok(vec![v[0].add(&v[1])?.square()?.sum_all()?]),
+        &args.each_ref().map(TensorSpec::of),
+    )?;
+    let pair = p.linearize_cuda(&d)?;
+    let xs = [d.upload(&args[0])?, d.upload(&args[1])?];
+    let ds = [
+        d.upload(&Tensor::from_slice(&[1., 0., 0., 1.], (2, 2), &CPU)?)?,
+        d.upload(&Tensor::from_slice(&[1., 0.], 2, &CPU)?)?,
+    ];
+    let seed = d.upload(&scalar(2.)?)?;
+    for remat in [false, true] {
+        let before = d.stats();
+        let (y, m) = pair.run(&xs, remat)?;
+        let dy = m.apply(&ds)?;
+        let grad = m.transpose().apply(std::slice::from_ref(&seed))?;
+        let dd = m.transpose().transpose().apply(&ds)?;
+        let after = d.stats();
+        assert!(after.kernels > before.kernels);
+        assert_eq!(before.upload_bytes, after.upload_bytes);
+        assert_eq!(before.download_bytes, after.download_bytes);
+        assert_eq!(before.synchronizations, after.synchronizations);
+        assert_eq!(m.rematerializes(), remat);
+        assert_eq!(m.captured_bytes(), if remat { 48 } else { 32 });
+        assert_eq!(y[0].to_cpu()?.to_scalar::<f64>()?, 30.);
+        assert_eq!(dy[0].to_cpu()?.to_scalar::<f64>()?, 22.);
+        assert_eq!(dd[0].to_cpu()?.to_scalar::<f64>()?, 22.);
+        assert_eq!(grad[0].to_cpu()?.to_vec::<f64>()?, [8., 4., 16., 12.]);
+        assert_eq!(grad[1].to_cpu()?.to_vec::<f64>()?, [24., 16.]);
+    }
+    Ok(())
+}
+#[test]
+fn explicit_copy_round_trip_supports_mixed_orders() -> Result<()> {
+    let d = CudaDevice::new(0)?;
+    let p = make_ir(
+        |v| Ok(vec![v[0].square()?.mul(&v[0])?]),
+        &[TensorSpec::of(&scalar(1.)?)],
+    )?;
+    let f = p.compile_cuda(&d)?;
+    let loss = |x: &Tensor| f.run(&[d.upload(x)?])?[0].to_cpu();
+    let x = scalar(3.)?;
+    assert_eq!(grad(loss)(&x)?.to_scalar::<f64>()?, 27.);
+    assert_eq!(grad(grad(loss))(&x)?.to_scalar::<f64>()?, 18.);
+    assert_eq!(grad(grad(grad(loss)))(&x)?.to_scalar::<f64>()?, 6.);
+    Ok(())
+}
+#[test]
+fn batched_matmul_index_collision_and_empty() -> Result<()> {
+    let d = CudaDevice::new(0)?;
+    let ids = Tensor::from_slice(&[1i64, 0, 1], 3, &CPU)?;
+    let p = make_ir(
+        |v| Ok(vec![v[0].matmul(&v[1])?.index_select(&ids, 1)?.sum_all()?]),
+        &[
+            TensorSpec::new((2, 3), DType::F32, CPU)?,
+            TensorSpec::new((3, 2), DType::F32, CPU)?,
+        ],
+    )?;
+    for n in [0, 1, 4] {
+        let batch = p.grad()?.vmap(n, &[Some(0), None], &[Some(0)])?;
+        let x = Tensor::arange(0f32, (n * 6) as f32, &CPU)?.reshape((n, 2, 3))?;
+        let b = Tensor::arange(1f32, 7., &CPU)?.reshape((3, 2))?;
+        let inputs = [d.upload(&x)?, d.upload(&b)?];
+        let expected = batch.run(&[x, b])?;
+        let compiled = batch.compile_cuda(&d)?;
+        let out = compiled.run(&inputs)?;
+        for (a, b) in out.iter().zip(expected) {
+            assert_eq!(a.dims(), b.dims());
+            assert_eq!(a.to_cpu()?.to_vec::<f32>()?, b.to_vec::<f32>()?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn dense_and_batched_gemm_differentiate_both_sides() -> Result<()> {
+    let d = CudaDevice::new(0)?;
+    for dtype in [DType::F32, DType::F64] {
+        let p = make_ir(
+            |a| Ok(vec![a[0].matmul(&a[1])?]),
+            &[
+                TensorSpec::new([2, 3], dtype, CPU)?,
+                TensorSpec::new([3, 4], dtype, CPU)?,
+            ],
+        )?;
+        for batch in [None, Some(3)] {
+            let p = if let Some(n) = batch {
+                p.vmap(n, &[Some(0)], &[Some(0)])?
+            } else {
+                p.clone()
+            };
+            let mut args = vec![];
+            for s in p.inputs() {
+                args.push(
+                    Tensor::arange(1f64, s.shape.elem_count() as f64 + 1., &CPU)?
+                        .reshape(&s.shape)?
+                        .to_dtype(dtype)?,
+                );
+            }
+            let cuda = args
+                .iter()
+                .map(|x| d.upload(x))
+                .collect::<Result<Vec<_>>>()?;
+            let (y, map) = p.linearize_cuda(&d)?.run(&cuda, false)?;
+            let (expected, cpu) = p.linearize()?.run(&args)?;
+            assert_eq!(
+                y[0].to_cpu()?.to_dtype(DType::F64)?.to_vec::<f64>()?,
+                expected[0].to_dtype(DType::F64)?.to_vec::<f64>()?
+            );
+            let backward = map.transpose().apply(&y)?;
+            for (value, reference) in backward.iter().zip(cpu.transpose()?.apply(&expected)?) {
+                assert!(value.to_cpu()?.all_close(&reference, 0., 0., false)?)
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn shard_reassemble_and_reduce_gradients() -> Result<()> {
+    use rivet_core::autograd::{CudaMesh, grad_wrt};
+    let a = CudaDevice::new(0)?;
+    let b = if CudaDevice::count()? > 1 {
+        CudaDevice::new(1)?
+    } else {
+        a.fork()?
+    };
+    let mesh = CudaMesh::new(&[a.clone(), b.clone()])?;
+    assert!(CudaMesh::new(&[a.clone(), a.clone()]).is_err());
+    let p = make_ir(
+        |v| Ok(vec![v[0].mul(&v[1])?.sum_all()?]),
+        &[
+            TensorSpec::new(2, DType::F64, CPU)?,
+            TensorSpec::new((), DType::F64, CPU)?,
+        ],
+    )?;
+    let executable = mesh.compile(&p)?;
+    let loss = |v: &[Tensor]| {
+        let shards = mesh.shard(&a.upload(&v[0])?, 0)?;
+        let weights = mesh.replicate(&a.upload(&v[1])?)?;
+        let ranks = shards
+            .into_iter()
+            .zip(weights)
+            .map(|(x, w)| vec![x, w])
+            .collect::<Vec<_>>();
+        let sums = executable
+            .run(&ranks)?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        mesh.sum(&sums)?.to_cpu()
+    };
+    let x = Tensor::arange(1f64, 5., &CPU)?;
+    let xs = [x.clone(), scalar(-3.)?];
+    let gradients = grad_wrt(loss, [0, 1])?(&xs)?;
+    assert_eq!(gradients[0].to_vec::<f64>()?, [-3.; 4]);
+    assert_eq!(gradients[1].to_scalar::<f64>()?, 10.);
+    let pieces = mesh.shard(&a.upload(&x)?, -1)?;
+    let reconstructed = mesh.all_gather(&pieces, -1)?;
+    let result = mesh.reduce_scatter_sum(&reconstructed, -1)?;
+    assert_eq!(
+        mesh.gather(&result, 0)?.to_cpu()?.to_vec::<f64>()?,
+        [2., 4., 6., 8.]
+    );
+    for t in mesh.all_reduce_sum(&pieces)? {
+        assert_eq!(t.to_cpu()?.to_vec::<f64>()?, [4., 6.]);
+    }
+    Ok(())
+}
+
+#[test]
+fn donation_orders_after_async_reads_and_respects_live_residuals() -> Result<()> {
+    let d = CudaDevice::new(0)?;
+    let reader = d.fork()?;
+    let spec = TensorSpec::new(65536, DType::F32, CPU)?;
+    let p = make_ir(|a| Ok(vec![a[0].square()?]), &[spec])?;
+    let square = p.compile_cuda(&d)?;
+    let x = Tensor::full(3f32, 65536, &CPU)?;
+    let buffer = d.upload(&x)?;
+    let saved = buffer.copy_to(&reader)?;
+    let count = d.stats().allocations;
+    let (outputs, reused) = square.run_donated(vec![buffer], 0)?;
+    assert!(reused);
+    assert_eq!(d.stats().allocations, count);
+    assert!(saved.to_cpu()?.all_close(&x, 0., 0., false)?);
+    assert!(
+        outputs[0]
+            .to_cpu()?
+            .all_close(&x.square()?, 0., 0., false)?
+    );
+    let buffer = d.upload(&x)?;
+    let (_, map) = p
+        .linearize_cuda(&d)?
+        .run(std::slice::from_ref(&buffer), false)?;
+    assert!(!square.run_donated(vec![buffer], 0)?.1);
+    let v = d.upload(&x.ones_like()?)?;
+    assert!(
+        map.apply(&[v])?[0]
+            .to_cpu()?
+            .all_close(&x.add(&x)?, 0., 0., false)?
+    );
+    Ok(())
+}

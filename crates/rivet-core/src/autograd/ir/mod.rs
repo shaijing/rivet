@@ -5,6 +5,10 @@ use linear::{ArenaId, ValueId};
 mod cache;
 mod codegen;
 mod compiled;
+#[cfg(feature = "cuda")]
+mod cuda;
+#[cfg(feature = "cuda")]
+pub use cuda::{CudaLinearMap, CudaLinearizedProgram, CudaMesh, CudaMeshProgram, CudaProgram};
 mod native;
 pub use cache::{Jit, StaticJit, jit, jit_with_static};
 pub use compiled::CompiledProgram;

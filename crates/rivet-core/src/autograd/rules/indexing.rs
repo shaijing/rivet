@@ -328,3 +328,9 @@ fn mark<I: IndexElement>(
     }
     Ok(unique)
 }
+
+impl Selection {
+    pub(in crate::autograd) fn coordinates(&self) -> (&Layout, &[usize]) {
+        (&self.positions, &self.reverse)
+    }
+}

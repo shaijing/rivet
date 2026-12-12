@@ -32,6 +32,7 @@ mod inspection;
 mod ir;
 pub use inspection::{Graph, GraphNode, graph};
 pub use ir::ProgramEffect;
+pub use ir::linear::CustomDerivative;
 pub(crate) use ir::linear::TapeFragment;
 pub use ir::linear::{
     LinearBatchStats, LinearMap, LinearizedProgram, VerifiedLinearProgram, transpose,
@@ -42,6 +43,8 @@ pub use ir::{
     RandomDraw, StaticJit, TensorSpec, branch_index, cond, eval_shape, jit, jit_with_static,
     make_ir, switch, tracing_ir, try_make_ir,
 };
+#[cfg(feature = "cuda")]
+pub use ir::{CudaLinearMap, CudaLinearizedProgram, CudaMesh, CudaMeshProgram, CudaProgram};
 mod jacobian;
 pub(crate) mod vmap;
 pub use jacobian::jacrev as jacobian;

@@ -157,7 +157,11 @@ impl PrimitiveTangent {
             );
             for (pos, &arg) in step.args.iter().enumerate() {
                 let stopped = stopped
-                    || pos == 0 && matches!(step.op, Primitive::Branch(_) | Primitive::LoopGuard);
+                    || pos == 0
+                        && matches!(
+                            step.op,
+                            Primitive::Branch(_) | Primitive::Custom(_) | Primitive::LoopGuard
+                        );
                 if activity[arg] != Active {
                     activity[arg] = if stopped { Zero } else { path };
                 }

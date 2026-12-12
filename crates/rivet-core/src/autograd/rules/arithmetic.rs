@@ -475,3 +475,60 @@ impl Weighted {
         (op, saved_bytes([Some(&self.x), y, Some(&self.inner_seed)]))
     }
 }
+
+impl Weighted {
+    /// Coefficients of d(seed * partial(x,y)), by active operand occurrence.
+    /// Work in F64 as in the nested numerical path. A structural zero has
+    /// no residual and does not evaluate a singular inactive power.
+    pub(in crate::autograd) fn linear_coefficient(
+        &self,
+        node: &crate::autograd::graph::Node,
+        position: usize,
+    ) -> Result<Option<Tensor>> {
+        let ctx = Context(node, false);
+        let x = ctx.input(&self.x, 0)?.to_dtype(DType::F64)?;
+        let slope = match &self.y {
+            Operand::Scalar(n) => {
+                if *n == 0. || (*n == 1. && position == 0) {
+                    return Ok(None);
+                }
+                if position == 2 {
+                    if *n == 1. {
+                        return Ok(Some(x.ones_like()?));
+                    }
+                    x.powf(n - 1.)?.affine(*n, 0.)?
+                } else {
+                    let seed = ctx.input(&self.inner_seed, 2)?.to_dtype(DType::F64)?;
+                    x.powf(n - 2.)?.affine(n * (n - 1.), 0.)?.mul(&seed)?
+                }
+            }
+            Operand::Tensor(t) => {
+                let y = if t.storage.dtype().is_int() {
+                    Tensor::from_saved(t)?.to_dtype(DType::F64)?
+                } else {
+                    ctx.input(t, 1)?.to_dtype(DType::F64)?
+                };
+                if position == 2 {
+                    match self.partial {
+                        Partial::Base => {
+                            let mask = y.eq_scalar(0f64)?;
+                            let base = mask.where_cond(&x.ones_like()?, &x)?;
+                            y.mul(&base.pow(&y.affine(1., -1.)?)?)?
+                        }
+                        Partial::Exponent => {
+                            let mask = x.eq_scalar(0f64)?.mul(&y.gt_scalar(0f64)?)?;
+                            let base = mask.where_cond(&x.ones_like()?, &x)?;
+                            base.pow(&y)?.mul(&base.log()?)?
+                        }
+                        Partial::Denominator => x.div(&y)?.neg()?.div(&y)?,
+                        _ => unreachable!("only first partials are recorded"),
+                    }
+                } else {
+                    let seed = ctx.input(&self.inner_seed, 2)?.to_dtype(DType::F64)?;
+                    curvature(self.partial.derivative(position), &x, &y)?.mul(&seed)?
+                }
+            }
+        };
+        Ok(Some(slope))
+    }
+}

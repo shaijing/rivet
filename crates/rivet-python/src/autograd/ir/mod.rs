@@ -1,5 +1,7 @@
 //! PyTree adapters for the Rust abstract interpreter.
 mod branch;
+mod cuda;
+mod custom;
 mod expr;
 mod jit;
 pub(crate) mod linear;
@@ -25,6 +27,8 @@ use rivet_core::{
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
     branch::register(m)?;
+    cuda::register(m)?;
+    custom::register(m)?;
     registry::register(m)?;
     jit::register(m)?;
     mapping::register(m)?;

@@ -1601,6 +1601,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cudarc"
+version = "0.19.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7359bf1de037ddada72729c3acec9b040f3468400c6e9e740b01ba0cd2e89562"
+dependencies = [
+ "libloading",
+]
+
+[[package]]
 name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6795,6 +6804,7 @@ version = "0.1.1"
 dependencies = [
  "bytemuck",
  "criterion 0.8.2",
+ "cudarc",
  "gemm",
  "getrandom 0.4.3",
  "half",

@@ -21,3 +21,5 @@
 [实数求解、分解与特殊函数](real_math.md)列出矩阵因子约定、奇异输入和可微参数范围。
 
 [复数和混合精度](complex_precision.md)给出实内积、共轭、全纯性检查和主参数精度约定。
+
+[CUDA 运行时](cuda_runtime.md)与[设备端程序](cuda_program.md)介绍异步生命周期、编译、转置、重算和网格。

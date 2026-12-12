@@ -3,8 +3,11 @@
 pub(in crate::autograd) mod batched;
 pub use batched::LinearBatchStats;
 mod branch;
-mod special;
 mod build;
+mod custom;
+mod nested;
+mod special;
+pub use custom::CustomDerivative;
 pub(super) mod index;
 pub(super) mod matrix;
 pub(in crate::autograd) mod nonlinear;
@@ -326,6 +329,10 @@ impl Draft {
 }
 
 impl VerifiedLinearProgram {
+    #[cfg(feature = "cuda")]
+    pub(super) fn lowered(&self) -> &Program {
+        &self.0.lowered
+    }
     pub fn inputs(&self) -> &[TensorSpec] {
         &self.0.body.specs[..self.0.body.inputs]
     }

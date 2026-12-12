@@ -1,0 +1,218 @@
+#![cfg(feature = "cuda")]
+
+use rivet_core::{ComplexTensor, CudaDevice, DType, Device, FftNorm, Result, Tensor};
+
+#[test]
+fn explicit_copy_events_and_lifetime() -> Result<()> {
+    let d = CudaDevice::new(0)?;
+    let stream = d.fork()?;
+    assert_eq!(d.ordinal(), stream.ordinal());
+    assert!(d.same_context(&stream));
+    assert!(!d.name()?.is_empty());
+    let t = Tensor::from_slice(&[1., 2., 3., 4., 5., 6.], [2, 3], &Device::Cpu)?.t()?;
+    let y = d.upload(&t)?;
+    let alias = y.clone();
+    let start = d.record_event()?;
+    stream.wait(&start)?;
+    let z = y.copy_to(&stream)?;
+    let complete = stream.record_event()?;
+    drop(y);
+    assert_eq!(d.stats().live_bytes, 96);
+    drop(alias);
+    complete.synchronize()?;
+    assert!(complete.is_complete()?);
+    assert_eq!(d.stats().upload_bytes, 48);
+    assert_eq!(d.stats().copy_bytes, 48);
+    assert_eq!(d.stats().download_bytes, 0);
+    assert_eq!(z.to_cpu()?.to_vec::<f64>()?, [1., 4., 2., 5., 3., 6.]);
+    drop(z);
+    d.synchronize()?;
+    assert_eq!(d.stats().download_bytes, 48);
+    assert_eq!(d.stats().live_bytes, 0);
+    assert_eq!(d.stats().peak_bytes, 96);
+    assert_eq!(d.zeros([2, 0], DType::F32)?.to_cpu()?.dims(), [2, 0]);
+    assert!(CudaDevice::new(usize::MAX).is_err());
+    assert!(d.zeros([usize::MAX], DType::F64).is_err());
+    assert!(d.zeros([1], DType::I64).is_err());
+    Ok(())
+}
+
+fn input(dtype: DType) -> Result<ComplexTensor> {
+    let p = Tensor::arange(0f64, 48., &Device::Cpu)?
+        .reshape([2, 3, 4, 2])?
+        .to_dtype(dtype)?;
+    ComplexTensor::from_packed(p)
+}
+#[test]
+fn fft_round_trip_strides_and_normalization() -> Result<()> {
+    let d = CudaDevice::new(0)?;
+    for dtype in [DType::F32, DType::F64] {
+        let x = input(dtype)?;
+        let z = d.upload_complex(&x)?;
+        for dim in [-1, 1, 0] {
+            for norm in [FftNorm::Backward, FftNorm::Forward, FftNorm::Ortho] {
+                for n in [None, Some(2), Some(5)] {
+                    let before = d.stats();
+                    let y = z.fft(dim, n, norm)?;
+                    let after = d.stats();
+                    assert_eq!(before.download_bytes, after.download_bytes);
+                    assert_eq!(before.upload_bytes, after.upload_bytes);
+                    assert!(after.kernels > before.kernels);
+                    let tol = if dtype == DType::F32 { 3e-5 } else { 1e-11 };
+                    assert!(x.fft(dim, n, norm)?.packed().all_close(
+                        y.to_cpu()?.packed(),
+                        tol,
+                        tol,
+                        false
+                    )?);
+                    if n.is_none() {
+                        assert!(x.packed().all_close(
+                            y.ifft(dim, n, norm)?.to_cpu()?.packed(),
+                            tol,
+                            tol,
+                            false
+                        )?);
+                    }
+                }
+            }
+        }
+        assert!(z.fft(3, None, FftNorm::Ortho).is_err());
+        assert!(z.fft(-1, Some(0), FftNorm::Ortho).is_err());
+        let empty = ComplexTensor::from_packed(Tensor::zeros([0, 3, 2], dtype, &Device::Cpu)?)?;
+        assert_eq!(
+            d.upload_complex(&empty)?
+                .fft(1, None, FftNorm::Backward)?
+                .dims(),
+            [0, 3]
+        );
+    }
+    Ok(())
+}
+
+#[cfg(feature = "autograd")]
+#[test]
+fn transfer_and_fourier_adjoints() -> Result<()> {
+    use rivet_core::autograd::{complex_jvp, complex_vjp, grad};
+    let d = CudaDevice::new(0)?;
+    let fork = d.fork()?;
+    let x = input(DType::F64)?;
+    let forward = |z: &ComplexTensor| {
+        d.upload_complex(z)?
+            .copy_to(&fork)?
+            .fft(1, None, FftNorm::Ortho)?
+            .to_cpu()
+    };
+    let (y, pb) = complex_vjp(forward, &x)?;
+    let v = x.conj()?;
+    let (_, dy) = complex_jvp(forward, &x, &v)?;
+    let jt = pb.apply(&y)?;
+    let tr = d
+        .upload_complex(&y)?
+        .fft_adjoint(1, FftNorm::Ortho, false)?
+        .to_cpu()?;
+    assert!(jt.packed().all_close(tr.packed(), 1e-11, 1e-11, false)?);
+    let dot = |a: &ComplexTensor, b: &ComplexTensor| {
+        a.packed().mul(b.packed())?.sum_all()?.to_scalar::<f64>()
+    };
+    assert!((dot(&dy, &y)? - dot(&v, &jt)?).abs() < 1e-9);
+    let dx = grad(|t| d.upload(t)?.copy_to(&fork)?.to_cpu()?.square()?.sum_all())(x.packed())?;
+    assert!(dx.all_close(&x.packed().add(x.packed())?, 1e-11, 1e-11, false)?);
+    Ok(())
+}
+
+#[cfg(feature = "autograd")]
+#[test]
+fn resized_fourier_rules_dispatch_device_kernels_for_every_sweep() -> Result<()> {
+    use rivet_core::autograd::{complex_grad, complex_jvp, complex_linearize};
+    let d = CudaDevice::new(0)?;
+    for dtype in [DType::F32, DType::F64] {
+        let x = input(dtype)?;
+        let v = x.conj()?;
+        for inverse in [false, true] {
+            for n in [2, 5] {
+                let op = |z: &ComplexTensor| {
+                    let input = d.upload_complex(z)?;
+                    if inverse {
+                        input.ifft(1, Some(n), FftNorm::Backward)?.to_cpu()
+                    } else {
+                        input.fft(1, Some(n), FftNorm::Backward)?.to_cpu()
+                    }
+                };
+                let (y, l) = complex_linearize(op, &x)?;
+                let before = d.stats();
+                let dy = l.apply(&v)?;
+                let after = d.stats();
+                assert!(after.kernels > before.kernels);
+                assert_eq!(
+                    after.upload_bytes - before.upload_bytes,
+                    v.packed().storage_bytes()
+                );
+                assert_eq!(
+                    after.download_bytes - before.download_bytes,
+                    dy.packed().storage_bytes()
+                );
+                let dx = l.transpose(&y)?;
+                let end = d.stats();
+                assert!(end.kernels > after.kernels);
+                assert_eq!(
+                    end.upload_bytes - after.upload_bytes,
+                    y.packed().storage_bytes()
+                );
+                assert_eq!(
+                    end.download_bytes - after.download_bytes,
+                    dx.packed().storage_bytes()
+                );
+                let energy = |z: &ComplexTensor| op(z)?.abs_square()?.sum_all();
+                let (_, hv) = complex_jvp(complex_grad(energy), &x, &v)?;
+                let expected = l.transpose(&dy)?;
+                let tol = if dtype == DType::F32 { 1e-4 } else { 1e-10 };
+                assert!(hv.packed().all_close(
+                    &expected.packed().add(expected.packed())?,
+                    tol,
+                    tol,
+                    false
+                )?);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn concurrent_copies_retain_storage_until_every_read_completes() -> Result<()> {
+    let device = CudaDevice::new(0)?;
+    let len = 256 * 1024;
+    let source = Tensor::arange(0f32, len as f32, &Device::Cpu)?;
+    let x = device.upload(&source)?;
+    let outputs = std::thread::scope(|scope| {
+        let jobs = (0..4)
+            .map(|_| {
+                let d = device.fork()?;
+                let x = x.clone();
+                Ok(scope.spawn(move || x.copy_to(&d)))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        jobs.into_iter()
+            .map(|j| j.join().expect("copy thread"))
+            .collect::<Result<Vec<_>>>()
+    })?;
+    drop(x);
+    let scratch = device.zeros(len, DType::F32)?;
+    device.synchronize()?;
+    let logical = device.stats().live_bytes;
+    assert_eq!(logical, len * 4 * 5);
+    if device.has_async_alloc() {
+        let (used, peak) = device.pool_bytes()?;
+        assert!(used >= logical as u64 && peak >= used);
+        println!(
+            "allocated tensor bytes={logical}, CUDA pool used={used}, CUDA pool high-water={peak}"
+        );
+    }
+    for out in outputs {
+        assert!(out.to_cpu()?.all_close(&source, 0., 0., false)?);
+    }
+    drop(scratch);
+    device.synchronize()?;
+    assert_eq!(device.stats().live_bytes, 0);
+    Ok(())
+}

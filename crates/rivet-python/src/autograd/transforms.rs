@@ -1,5 +1,6 @@
 //! Structured bindings. All derivative evaluation and numerical validation
 //! happen in rivet-core. Reacquire the GIL only to call Python or build trees.
+use super::custom::{Owners, Retained};
 use super::tree::{PyTreeSpec, Tree, tree_flatten};
 use crate::{error::to_py_err as core_error, tensor::PyTensor};
 use pyo3::{
@@ -237,7 +238,7 @@ struct PyJvpStats {
 /// Reusable tangent map at fixed parameter values.
 #[pyclass(name = "Linearization", module = "rivet.autograd", frozen)]
 struct PyLinearization {
-    inner: super::Handle<Linearization>,
+    inner: super::Handle<Retained<Linearization>>,
     input: Tree,
     // A Hessian maps the parameter tree to itself. Reuse its existing
     // structure rather than retaining a duplicate of every static field.
@@ -295,6 +296,9 @@ impl PyLinearization {
     }
 
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Some(handle) = self.inner.snapshot() {
+            handle.traverse(&visit)?
+        }
         self.input.traverse(&visit)?;
         if let Some(output) = &self.output {
             output.traverse(&visit)?;
@@ -371,14 +375,15 @@ fn _linearize(
 ) -> PyResult<(Py<PyAny>, PyLinearization)> {
     let (f, xs) = Function::new(f, params)?;
     let mut output = None;
+    let mut owners = Owners::default();
     let (ys, inner) = py
-        .detach(|| try_linearize_many(|p| f.vector(p, &mut output), &xs))
+        .detach(|| try_linearize_many(|p| owners.capture(p, || f.vector(p, &mut output)), &xs))
         .map_err(error)?;
     let output = output.expect("successful callback");
     Ok((
         output.rebuild(py, &mut ys.into_iter())?,
         PyLinearization {
-            inner: super::Handle::new(inner),
+            inner: super::Handle::new(owners.retain(inner)),
             input: f.input,
             output: Some(output),
         },
@@ -393,11 +398,14 @@ fn _jacobian_operator(
 ) -> PyResult<PyLinearization> {
     let (f, xs) = Function::new(f, params)?;
     let mut output = None;
+    let mut owners = Owners::default();
     let inner = py
-        .detach(|| try_jacobian_operator_many(|p| f.vector(p, &mut output), &xs))
+        .detach(|| {
+            try_jacobian_operator_many(|p| owners.capture(p, || f.vector(p, &mut output)), &xs)
+        })
         .map_err(error)?;
     Ok(PyLinearization {
-        inner: super::Handle::new(inner),
+        inner: super::Handle::new(owners.retain(inner)),
         input: f.input,
         output: Some(output.expect("successful callback")),
     })
@@ -410,11 +418,12 @@ fn _hessian_operator(
     params: &Bound<'_, PyAny>,
 ) -> PyResult<PyLinearization> {
     let (f, xs) = Function::new(f, params)?;
+    let mut owners = Owners::default();
     let inner = py
-        .detach(|| try_hessian_operator_many(|p| f.scalar(p), &xs))
+        .detach(|| try_hessian_operator_many(|p| owners.capture(p, || f.scalar(p)), &xs))
         .map_err(error)?;
     Ok(PyLinearization {
-        inner: super::Handle::new(inner),
+        inner: super::Handle::new(owners.retain(inner)),
         input: f.input,
         output: None,
     })
@@ -423,7 +432,7 @@ fn _hessian_operator(
 /// Symbolic derivative leaves. Concrete derivatives are ordinary Tensors.
 #[pyclass(name = "Tangent", module = "rivet.autograd", frozen, eq, hash)]
 #[derive(PartialEq, Eq, Hash)]
-enum PyTangent {
+pub(super) enum PyTangent {
     Zero,
     NoTangent,
     Unused,
@@ -463,7 +472,7 @@ fn symbolic_tree(py: Python<'_>, tree: &Tree, values: Vec<Tangent>) -> PyResult<
 /// Reusable tangent and cotangent maps preserving symbolic zeros.
 #[pyclass(name = "SymbolicLinearization", module = "rivet.autograd", frozen)]
 struct PySymbolicLinearization {
-    inner: SymbolicLinearization,
+    inner: Retained<SymbolicLinearization>,
     input: Tree,
     output: Tree,
 }
@@ -471,6 +480,7 @@ struct PySymbolicLinearization {
 #[pymethods]
 impl PySymbolicLinearization {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.inner.traverse(&visit)?;
         self.input.traverse(&visit)?;
         self.output.traverse(&visit)
     }
@@ -504,14 +514,17 @@ fn _linearize_symbolic(
 ) -> PyResult<(Py<PyAny>, PySymbolicLinearization)> {
     let (f, xs) = Function::new(f, params)?;
     let mut output = None;
+    let mut owners = Owners::default();
     let (ys, inner) = py
-        .detach(|| try_linearize_symbolic_many(|p| f.vector(p, &mut output), &xs))
+        .detach(|| {
+            try_linearize_symbolic_many(|p| owners.capture(p, || f.vector(p, &mut output)), &xs)
+        })
         .map_err(error)?;
     let output = output.expect("successful callback");
     Ok((
         output.rebuild(py, &mut ys.into_iter())?,
         PySymbolicLinearization {
-            inner,
+            inner: owners.retain(inner),
             input: f.input,
             output,
         },

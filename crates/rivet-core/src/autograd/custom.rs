@@ -30,7 +30,26 @@ pub trait CustomVjp: Send + Sync + 'static {
 /// arguments. Reverse mode transposes a verified homogeneous linear program.
 pub trait CustomJvp: Send + Sync + 'static {
     fn forward(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>>;
-    fn jvp(&self, primals: &[Tensor], directions: &[Tensor]) -> Result<Vec<Tensor>>;
+    /// Implement this method or jvp_symbolic. All output positions are checked.
+    fn jvp(&self, _primals: &[Tensor], _directions: &[Tensor]) -> Result<Vec<Tensor>> {
+        Err(Error::InvalidArgument {
+            op: "custom_jvp",
+            reason: "missing tangent rule",
+        })
+    }
+    /// Return typed floating zero markers instead of materializing dense zeros.
+    /// Integer input positions are skipped in the direction list, as in jvp.
+    fn jvp_symbolic(
+        &self,
+        primals: &[Tensor],
+        directions: &[Tensor],
+    ) -> Result<Vec<super::Tangent>> {
+        Ok(self
+            .jvp(primals, directions)?
+            .into_iter()
+            .map(super::Tangent::Value)
+            .collect())
+    }
 }
 
 #[derive(Clone)]
@@ -526,7 +545,7 @@ fn checked_jvp<R: CustomJvp>(
     d: &[Tensor],
     expected: &[Signature],
 ) -> Result<Vec<Tensor>> {
-    let result = rule.jvp(x, d)?;
+    let result = rule.jvp_symbolic(x, d)?;
     if result.len() != expected.len() {
         return Err(mismatch(
             "custom_jvp",
@@ -541,9 +560,17 @@ fn checked_jvp<R: CustomJvp>(
     result
         .into_iter()
         .enumerate()
-        .map(|(i, t)| {
-            expected[i].validate(&t, i, "custom_jvp")?;
-            clean(t)
+        .map(|(i, t)| match t {
+            super::Tangent::Zero => expected[i].zeros(),
+            super::Tangent::Value(t) => {
+                expected[i].validate(&t, i, "custom_jvp")?;
+                clean(t)
+            }
+            _ => Err(mismatch(
+                "custom_jvp",
+                expected[i].dtype,
+                format!("position {i} requires a Tensor or Zero tangent"),
+            )),
         })
         .collect()
 }
@@ -626,4 +653,79 @@ pub fn custom_jvp<R: CustomJvp>(rule: R, inputs: &[Tensor]) -> Result<Vec<Tensor
         checked_jvp(&rule, &args, directions, expected)
     };
     record(inputs, outputs, Direction::Forward(Box::new(map)), bytes)
+}
+
+// An SSA custom operation has already been checked. Reuse the same
+// invocation and projection protocol as a user-defined eager callback.
+pub(super) fn staged(
+    inputs: &[Tensor],
+    value: &Tensor,
+    reverse: bool,
+    higher: bool,
+    evaluate: impl Fn(&[Tensor], &[Tensor]) -> Result<Vec<Tensor>> + Send + Sync + 'static,
+) -> Result<Tensor> {
+    if !is_grad_enabled() || !inputs.iter().any(Tensor::requires_grad) {
+        return Ok(value.with_history(None));
+    }
+    let x = primals(inputs, higher);
+    let bytes = x
+        .iter()
+        .map(Tensor::logical_bytes)
+        .fold(0usize, usize::saturating_add);
+    let map: Box<Map> = Box::new(move |d, _| evaluate(&x, d));
+    let direction = if reverse {
+        Direction::Reverse { map, higher }
+    } else {
+        Direction::Forward(map)
+    };
+    Ok(record(inputs, vec![value.clone()], direction, bytes)?.remove(0))
+}
+
+/// Checked forms of the private packing nodes and a single rule call.
+/// Freezing evaluates the derivative rule once and drops the callback.
+pub(super) enum FrozenRule {
+    Map(LinearMap),
+    Segment {
+        offset: usize,
+        total: usize,
+        shape: Shape,
+        dtype: DType,
+    },
+    Cast(DType, DType),
+}
+
+impl CustomRule {
+    pub(super) fn freeze(&self) -> Result<FrozenRule> {
+        Ok(match self.0.as_ref() {
+            Kind::Call(call) => FrozenRule::Map(match &call.direction {
+                Direction::Forward(map) => {
+                    verified_rule("custom_jvp", &call.inputs, |ds| map(ds, &call.outputs))?
+                }
+                Direction::Reverse { map, higher: true } => {
+                    verified_rule("custom_vjp", &call.outputs, |gs| map(gs, &call.inputs))?
+                        .transpose()?
+                }
+                Direction::Reverse { higher: false, .. } => {
+                    return Err(unsupported(call.inputs[0].dtype));
+                }
+            }),
+            Kind::Output {
+                offset,
+                total,
+                spec,
+            } => FrozenRule::Segment {
+                offset: *offset,
+                total: *total,
+                shape: spec.shape.clone(),
+                dtype: spec.dtype,
+            },
+            Kind::Cast { from, to } => FrozenRule::Cast(*from, *to),
+            Kind::Implicit(rule) => {
+                return Err(Error::InvalidArgument {
+                    op: rule.op,
+                    reason: "implicit solver callbacks cannot be frozen",
+                });
+            }
+        })
+    }
 }

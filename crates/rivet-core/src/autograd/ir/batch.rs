@@ -238,6 +238,17 @@ impl Program {
                                     &values[step.args[1]].output(size, Some(0))?,
                                 ],
                             )?,
+                            Custom(c) => {
+                                let args = step
+                                    .args
+                                    .iter()
+                                    .map(|&i| values[i].output(size, Some(0)))
+                                    .collect::<Result<Vec<_>>>()?;
+                                anchor.bind(
+                                    Custom(c.batched(size)?),
+                                    &args.iter().collect::<Vec<_>>(),
+                                )?
+                            }
                             Branch(b) => {
                                 let args = step
                                     .args

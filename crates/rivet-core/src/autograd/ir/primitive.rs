@@ -16,6 +16,7 @@ pub enum Primitive {
     /// An explicit key and shape. No draw occurs during tracing.
     Random(RandomDraw),
     Branch(super::Branch),
+    Custom(super::linear::CustomDerivative),
     Add,
     Sub,
     Mul,
@@ -60,6 +61,7 @@ impl Primitive {
         match self {
             Self::Constant(_) => "constant",
             Self::Scalar(..) => "scalar",
+            Self::Custom(c) => c.name(),
             Self::Branch(b) => b.name(),
             Self::Random(draw) => draw.name(),
             Self::Add => "add",
@@ -96,6 +98,7 @@ impl Primitive {
 
     pub fn arity(&self) -> usize {
         match self {
+            Self::Custom(c) => c.arity(),
             Self::Branch(b) => b.arity(),
             Self::Constant(_) | Self::Scalar(..) | Self::Random(_) => 0,
             Self::LoopGuard
@@ -159,7 +162,8 @@ impl Primitive {
         for input in inputs {
             self.check_type(input.dtype, &input.device)?;
             check_extent(&input.shape, input.dtype)?;
-            if !matches!(self, Self::Branch(_)) && input.dtype != inputs[0].dtype {
+            if !matches!(self, Self::Branch(_) | Self::Custom(_)) && input.dtype != inputs[0].dtype
+            {
                 return Err(Error::DTypeMismatch {
                     lhs: inputs[0].dtype,
                     rhs: input.dtype,
@@ -172,6 +176,7 @@ impl Primitive {
             Self::Less => inputs[0]
                 .shape
                 .broadcast_shape_binary_op(&inputs[1].shape)?,
+            Self::Custom(c) => return c.infer(inputs),
             Self::Branch(b) => return b.infer(inputs),
             Self::Cast(dtype) => {
                 self.check_type(*dtype, &inputs[0].device)?;
@@ -250,6 +255,7 @@ impl Primitive {
             self.check_type(input.dtype(), input.device())?;
         }
         match self {
+            Self::Custom(c) => c.execute(inputs),
             Self::Branch(b) => b.execute(inputs),
             Self::Constant(t) => {
                 self.check_constant(t)?;

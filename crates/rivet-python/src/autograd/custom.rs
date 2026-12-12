@@ -1,7 +1,9 @@
 //! Freeze residual containers at forward time and retain only the callback
 //! needed to evaluate subsequent derivatives.
-use super::{callback_error, tree::Tree};
+mod owner;
+use super::{callback_error, transforms::PyTangent, tree::Tree};
 use crate::{error::to_py_err as core_error, tensor::PyTensor};
+pub(super) use owner::{Owners, Retained};
 use pyo3::{
     exceptions::{PyRuntimeError, PyTypeError, PyValueError},
     prelude::*,
@@ -9,9 +11,9 @@ use pyo3::{
 };
 use rivet_core::{
     DType, Result, Shape, Tensor,
-    autograd::{CustomJvp, CustomVjp, custom_jvp, custom_vjp, is_grad_enabled},
+    autograd::{CustomJvp, CustomVjp, Tangent, custom_jvp, custom_vjp, is_grad_enabled},
 };
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Mutex;
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_custom_vjp, m)?)?;
@@ -19,8 +21,8 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 struct Residual {
-    tree: Tree,
     tensors: Vec<Tensor>,
+    integer_slots: Vec<bool>,
 }
 
 struct Structure {
@@ -30,8 +32,7 @@ struct Structure {
 
 struct Callbacks {
     forward: Mutex<Option<Py<PyAny>>>,
-    derivative: Py<PyAny>,
-    output: Arc<OnceLock<Structure>>,
+    binding: owner::Link,
     higher: bool,
 }
 
@@ -57,7 +58,9 @@ impl Callbacks {
             .iter()
             .map(|v| (v.dtype(), v.shape().clone()))
             .collect();
-        self.output
+        self.binding
+            .get()?
+            .output
             .set(Structure { tree, leaves })
             .map_err(|_| PyRuntimeError::new_err("duplicate custom forward"))?;
         Ok(values)
@@ -94,28 +97,59 @@ impl CustomVjp for Callbacks {
                     }
                 }
             }
-            Ok((self.outputs(&value)?, Residual { tree, tensors }))
+            self.binding
+                .get()?
+                .residual
+                .set(tree)
+                .map_err(|_| PyRuntimeError::new_err("duplicate residual tree"))?;
+            let integer_slots = inputs.iter().map(|x| x.dtype().is_int()).collect();
+            Ok((
+                self.outputs(&value)?,
+                Residual {
+                    tensors,
+                    integer_slots,
+                },
+            ))
         })
         .map_err(callback_error)
     }
 
     fn backward(&self, saved: &Residual, seeds: &[Tensor]) -> Result<Vec<Option<Tensor>>> {
         Python::attach(|py| -> PyResult<_> {
-            let signature = self.output.get().expect("validated custom forward");
+            let binding = self.binding.get()?;
+            let signature = binding.output.get().expect("validated custom forward");
             let seed = signature.tree.rebuild(py, &mut seeds.iter().cloned())?;
-            let residual = saved.tree.rebuild(py, &mut saved.tensors.iter().cloned())?;
-            let answer = self.derivative.bind(py).call1((residual, seed))?;
-            if answer.is_none() {
-                return Ok(vec![None]);
+            let residual = binding
+                .residual
+                .get()
+                .expect("validated residuals")
+                .rebuild(py, &mut saved.tensors.iter().cloned())?;
+            let answer = binding.derivative.bind(py).call1((residual, seed))?;
+            let gradient = |pos: usize, t: &Bound<'_, PyAny>| -> PyResult<Option<Tensor>> {
+                if t.is_none() {
+                    return Ok(None);
+                }
+                if t.cast::<PyTangent>()
+                    .is_ok_and(|x| x.get() == &PyTangent::Zero)
+                {
+                    if saved.integer_slots.get(pos) == Some(&true) {
+                        return Err(PyValueError::new_err("integer cotangent must be None"));
+                    }
+                    return Ok(None);
+                }
+                Ok(Some(t.cast::<PyTensor>()?.get().inner.clone()))
+            };
+            if answer.is_none()
+                || answer.is_instance_of::<PyTensor>()
+                || answer.is_instance_of::<PyTangent>()
+            {
+                return Ok(vec![gradient(0, &answer)?]);
             }
-            if let Ok(t) = answer.cast::<PyTensor>() {
-                return Ok(vec![Some(t.get().inner.clone())]);
-            }
-            let gradients = answer.extract::<Vec<Option<Py<PyTensor>>>>()?;
-            Ok(gradients
-                .into_iter()
-                .map(|t| t.map(|x| x.get().inner.clone()))
-                .collect())
+            answer
+                .try_iter()?
+                .enumerate()
+                .map(|(i, v)| gradient(i, &v?))
+                .collect::<PyResult<Vec<_>>>()
         })
         .map_err(callback_error)
     }
@@ -137,7 +171,7 @@ impl CustomJvp for Callbacks {
         Python::attach(|py| self.outputs(&self.invoke(py, inputs)?)).map_err(callback_error)
     }
 
-    fn jvp(&self, primals: &[Tensor], directions: &[Tensor]) -> Result<Vec<Tensor>> {
+    fn jvp_symbolic(&self, primals: &[Tensor], directions: &[Tensor]) -> Result<Vec<Tangent>> {
         Python::attach(|py| -> PyResult<_> {
             // Rust linear programs take only differentiable slots. Restore
             // integer parameter positions in the Python argument tuple.
@@ -150,7 +184,8 @@ impl CustomJvp for Callbacks {
                     })
                 }),
             )?;
-            let result = self
+            let binding = self.binding.get()?;
+            let result = binding
                 .derivative
                 .bind(py)
                 .call1((arguments(py, primals)?, tangents))?;
@@ -158,7 +193,7 @@ impl CustomJvp for Callbacks {
                 &result,
                 "custom_jvp rule must return (output, tangent_output)",
             )?;
-            let signature = self.output.get().expect("validated custom forward");
+            let signature = binding.output.get().expect("validated custom forward");
             let mut leaves = Vec::with_capacity(signature.leaves.len());
             signature.tree.seeds(&value, &mut leaves)?;
             for (i, (t, (dtype, shape))) in leaves.iter().zip(&signature.leaves).enumerate() {
@@ -172,9 +207,17 @@ impl CustomJvp for Callbacks {
                     )));
                 }
             }
-            leaves.clear();
-            signature.tree.seeds(&tangent, &mut leaves)?;
-            Ok(leaves)
+            let mut seeds = Vec::with_capacity(signature.leaves.len());
+            signature.tree.seeds_with(&tangent, &mut seeds, |v| {
+                if v.is_none()
+                    || v.cast::<PyTangent>()
+                        .is_ok_and(|t| t.get() == &PyTangent::Zero)
+                {
+                    return Ok(Tangent::Zero);
+                }
+                Ok(Tangent::Value(v.cast::<PyTensor>()?.get().inner.clone()))
+            })?;
+            Ok(seeds)
         })
         .map_err(callback_error)
     }
@@ -192,11 +235,10 @@ fn evaluate(
         .iter()
         .map(|a| Ok(a.cast::<PyTensor>()?.get().inner.clone()))
         .collect::<PyResult<Vec<_>>>()?;
-    let output = Arc::new(OnceLock::new());
+    let binding = owner::Binding::new(derivative);
     let rule = Callbacks {
         forward: Mutex::new(Some(forward)),
-        derivative,
-        output: output.clone(),
+        binding: owner::link(&binding, &inputs),
         higher,
     };
     let values = py
@@ -208,7 +250,8 @@ fn evaluate(
             }
         })
         .map_err(core_error)?;
-    output
+    binding
+        .output
         .get()
         .expect("successful custom forward")
         .tree

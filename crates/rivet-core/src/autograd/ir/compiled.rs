@@ -35,7 +35,7 @@ struct Derivatives {
 }
 
 // A stop or an unused argument must not acquire a synthetic reverse edge.
-fn dependencies(p: &Program, root: usize) -> Vec<bool> {
+pub(super) fn dependencies(p: &Program, root: usize) -> Vec<bool> {
     let mut live = vec![false; p.uses.len()];
     live[root] = true;
     for (i, step) in p.steps.iter().enumerate().rev() {
@@ -179,11 +179,11 @@ impl CompiledProgram {
                 value.record_inputs(
                     inputs.iter().zip(mask).map(|(x, &keep)| keep.then_some(x)),
                     |_| {
-                        Ok(VjpRule::Compiled(CompiledRule {
+                        Ok(VjpRule::Compiled(CompiledRule::Host(HostRule {
                             kernel: self.clone(),
                             index,
                             saved: saved.clone(),
-                        }))
+                        })))
                     },
                 )
             })
@@ -218,13 +218,13 @@ impl CompiledProgram {
 }
 
 #[derive(Clone)]
-pub(crate) struct CompiledRule {
+pub(crate) struct HostRule {
     kernel: CompiledProgram,
     index: usize,
     saved: Arc<[Arc<SavedTensor>]>,
 }
 
-impl CompiledRule {
+impl HostRule {
     fn primals(&self, node: &Node) -> Result<Vec<Tensor>> {
         self.saved
             .iter()
@@ -297,4 +297,69 @@ fn lift_draws(p: &Program) -> Result<Option<(Program, Vec<super::RandomDraw>)>> 
     let native = Program::new(input, steps, p.outputs.iter().copied().map(remap).collect());
     native.validate()?;
     Ok(Some((native, draws)))
+}
+
+#[derive(Clone)]
+pub(crate) enum CompiledRule {
+    Host(HostRule),
+    #[cfg(feature = "cuda")]
+    Cuda(super::cuda::CudaRule),
+    #[cfg(feature = "cuda")]
+    CudaFft(crate::cuda::CudaFftRule),
+}
+impl CompiledRule {
+    pub(in crate::autograd) fn apply(&self, node: &Node, seed: &Tensor) -> Result<Vec<Tensor>> {
+        match self {
+            Self::Host(r) => r.apply(node, seed),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(r) => r.apply(node, seed),
+            #[cfg(feature = "cuda")]
+            Self::CudaFft(r) => r.apply(seed),
+        }
+    }
+    pub(in crate::autograd) fn push(&self, node: &Node, ds: &[Option<&Tensor>]) -> Result<Tensor> {
+        match self {
+            Self::Host(r) => r.push(node, ds),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(r) => r.push(node, ds),
+            #[cfg(feature = "cuda")]
+            Self::CudaFft(r) => r.push(ds),
+        }
+    }
+    pub(in crate::autograd) fn bytes(&self) -> usize {
+        match self {
+            Self::Host(r) => r.bytes(),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(r) => r.bytes(),
+            #[cfg(feature = "cuda")]
+            Self::CudaFft(r) => r.bytes(),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl VjpRule {
+    pub(crate) fn cuda_fft(rule: crate::cuda::CudaFftRule) -> Self {
+        Self::Compiled(CompiledRule::CudaFft(rule))
+    }
+}
+
+impl HostRule {
+    /// Recover only the selected output path and the actual differentiable
+    /// primals. Random draws were already lifted into saved argument slots.
+    pub(super) fn frozen_inputs(&self, node: &Node) -> Result<(Program, Vec<Tensor>)> {
+        let p = self
+            .kernel
+            .0
+            .lifted
+            .as_ref()
+            .map_or(self.kernel.program(), |(p, _)| p);
+        let local = Program::new(
+            p.inputs.clone(),
+            p.steps.clone(),
+            vec![p.outputs[self.index]],
+        )
+        .pruned();
+        Ok((local, self.primals(node)?))
+    }
 }

@@ -1,0 +1,77 @@
+# CUDA 存储、流和复数 FFT
+
+CPU 张量和设备张量的边界由调用者显式选择。Rust 对 `rivet-core` 开启 `cuda` feature，Python 扩展已启用它。驱动和 CUDA 数学库按需加载，导入模块时不初始化 CUDA。当前绑定选择 CUDA 13。没有驱动、缺少所需库或设备序号无效时显式报错。
+
+## 生命周期
+
+`CudaDevice::new(ordinal)` 或 `CudaDevice(ordinal)` 持有主上下文和独立非阻塞流。count() 查询设备数量。fork() 在同一设备创建流并等待父流已有的工作。record_event() 在当前流中插入事件，另一流的 wait(event) 只提交依赖。事件的 is_complete() 查询完成状态，事件和设备句柄的 synchronize() 会等待当前事件或当前流。
+
+upload 接受 CPU F32/F64 Tensor，按视图的逻辑次序上传。zeros 在设备上创建连续数组。CudaTensor 的 Rust clone 和 Python 别名共享不可变显存，copy_to 创建目标流持有的新分配。源流在目标复制完成后才可释放源缓冲区。to_cpu 把结果下载到独立的连续 CPU 张量。跨设备拷贝使用驱动的 peer copy 调用。本轮只有一张 GPU，尚未验证物理设备间的复制。has_async_alloc 表示驱动是否支持流有序显存分配。无此能力时底层驱动绑定使用同步分配和释放。
+
+```python
+from rivet import CudaDevice, Tensor
+
+device = CudaDevice(0)
+other = device.fork()
+x = device.upload(Tensor([1.0, 2.0, 3.0]))
+y = x.copy_to(other)
+del x
+event = other.record_event()
+device.wait(event)
+event.synchronize()
+assert y.to_cpu().numpy().tolist() == [1.0, 2.0, 3.0]
+```
+
+```rust
+use rivet_core::{CudaDevice, DType, Result};
+
+fn copy() -> Result<()> {
+    let device = CudaDevice::new(0)?;
+    let branch = device.fork()?;
+    let x = device.zeros([2, 3], DType::F32)?;
+    let y = x.copy_to(&branch)?;
+    drop(x);
+    device.wait(&branch.record_event()?)?;
+    assert_eq!(y.to_cpu()?.dims(), [2, 3]);
+    Ok(())
+}
+```
+
+## 测量口径
+
+stats() 返回当前设备及其派生流共用计数器的快照。独立构造的设备句柄有自己的计数器。建议在测量区间前后分别采样，并在读取耗时前等待事件完成。
+
+| 字段 | 含义 |
+| --- | --- |
+| upload_bytes、download_bytes、copy_bytes | 显式上传、下载和设备复制字节。静态索引表计入上传。FFT 对输入的设备端复制计入 copy_bytes。 |
+| allocations、live_bytes、peak_bytes | 创建的设备张量分配数、仍有句柄持有的字节和该值的历史峰值。别名不重复计数。排队等待释放的缓冲、驱动池保留空间、静态索引表和库内部工作区另计。 |
+| kernels | Rivet 提交的计算内核和数学库执行调用数，库内部多次启动不会单独计数。 |
+| synchronizations | 显式流同步、显式事件同步及下载次数。该数字不包括驱动或数学库内部同步。 |
+
+使用 pool_bytes() 查询当前 CUDA 内存池报告的 (使用字节数, 历史峰值字节数)。该数值由设备池共享，包含其他流使用的同一池中的内存。查询不会重置峰值，也不会等待待处理的工作。需获取完成后的占用时，先同步相关流。驱动不支持异步分配时明确报错。CUDA 库自行管理的池外分配不在该值内。
+
+## 微分和 FFT
+
+启用 autograd 时，上传、跨流拷贝和下载保留恒等微分边。传输本身只持有图边，不保存额外的主机张量副本。detach 和 no_grad 可显式关闭历史。对主机输入构造的损失使用正常的主机 autograd 接口，导数的输出也位于主机。
+
+upload_complex 接受 ComplexTensor。CudaComplexTensor 使用末维为 2 的 F32/F64 交错存储。fft、ifft 的 dim 指逻辑复数轴，允许负轴。n 控制截断和零填充，必须为正。cuFFT 在设备上执行一维批量变换，cuBLAS 在需要时应用归一化。
+
+| norm | 正向缩放 | 逆向缩放 |
+| --- | --- | --- |
+| backward | 1 | 1/n |
+| forward | 1/n | 1 |
+| ortho | 1/√n | 1/√n |
+
+等长 FFT 的显式设备端切向使用相同变换，余切使用 fft_adjoint，inverse 标记原变换方向。该路径保持种子和结果在 GPU 上。若函数显式地上传输入、执行 FFT、下载结果，主机微分解释器记录 CudaFftRule。每次 JVP 或 VJP 各上传一次方向或种子、调用 cuFFT 并下载一次对应的导数。反向先在正向实际使用的 FFT 长度上计算伴随，再在设备上裁剪或补零恢复原始输入长度。线性 FFT 的高阶混合导数复用相同规则，无需保留输入样本。
+
+## 复验
+
+下列为需要 CUDA 硬件的测试。单张 NVIDIA GeForce RTX 4070 Ti 上，Rust 单独开启 CUDA 通过 3 项，附加 autograd 时通过 5 项，Python 通过 26 项。用例包含并发流、提前释放源句柄、零长度批次、转置输入、非末轴复数变换、三种归一化、长度变化、内积恒等式和传输的混合偏导。
+
+并发测试用 4 条流各复制一份 1 MiB 张量，释放源后在源流上分配同样大小的临时数组。一次单线程单测进程在同步后记录到 5,242,880 B 活跃张量，CUDA 池的使用量和峰值也均为 5,242,880 B。多线程并行运行其他测试时共享池的峰值可能更高。
+
+```bash
+cargo test -j 8 -p rivet-core --features cuda --test cuda_runtime
+cargo test -j 8 -p rivet-core --features cuda,autograd --test cuda_runtime
+.venv/bin/python -m pytest -q tests/test_cuda_runtime.py
+```

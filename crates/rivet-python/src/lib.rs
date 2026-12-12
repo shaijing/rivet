@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 
 mod autograd;
 mod complex;
+mod cuda;
 mod dataset;
 mod dlpack;
 mod download;
@@ -25,6 +26,7 @@ mod volume;
 fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     autograd::register(m)?;
     complex::register(m)?;
+    cuda::register(m)?;
     text::register(m)?;
     linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;

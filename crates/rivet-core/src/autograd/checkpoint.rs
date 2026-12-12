@@ -275,3 +275,14 @@ pub fn checkpoint_sequential(
         Ok(value)
     }
 }
+
+impl CheckpointRule {
+    /// Replay only at freeze time. The resulting verified map can be
+    /// applied or transposed without invoking the callback again.
+    pub(super) fn freeze(&self, node: &Node) -> Result<super::LinearMap> {
+        let x = rules::project_input(node, &self.0.input, 0)?;
+        let _local = mode::local_reverse();
+        let (_, linear) = super::linearize(|t| self.replay(t), &x)?;
+        linear.verified()
+    }
+}

@@ -3,6 +3,10 @@ use crate::dtype::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[cfg(feature = "cuda")]
+    #[error("CUDA operation failed: {0}")]
+    Cuda(String),
+
     #[cfg(feature = "autograd")]
     #[error("native compilation failed: {0}")]
     Compilation(String),
