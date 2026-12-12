@@ -196,12 +196,12 @@ def learning(b, kind):
     return b.all_grads(loss, 4), args, expected, None
 
 
-def batched_model(b):
+def batched_model(b, offset=0.0):
     rng = np.random.default_rng(SEED)
     x = rng.normal(size=(4, 8, 3))
     target = rng.normal(size=(4, 8))
     w = rng.normal(size=3)
-    bias = 0.3
+    bias = 0.3 + offset
     r = x @ w + bias - target
     expected = {"loss": 0.5 * r**2, "weights": r[..., None] * x, "bias": r}
     params = {"weights": b.array(w), "bias": b.array(bias)}
@@ -260,7 +260,9 @@ def implicit(b, kind):
                 x = x - f(x)
             return x
 
-        tangent = lambda op, r: r / op(1.0 + 0.0 * r)
+        # The transpose rule needs a denominator independent of the tangent RHS.
+        one = b.array(1.0)
+        tangent = lambda op, r: r / op(one)
 
         def loss(q, x):
             if b.native:
@@ -354,8 +356,8 @@ def sequence(b, kind):
     return b.all_grads(wrap(model), 1), (b.array(initial),), expected, audit
 
 
-def extension(b):
-    x = np.linspace(-1.2, 1.3, 32)
+def extension(b, offset=0.0):
+    x = np.linspace(-1.2, 1.3, 32) + offset
 
     # Purposely distinct from 2x to detect accidental fallback.
     @b.ad.custom_jvp
@@ -422,13 +424,11 @@ def worker(job):
         )
         result[key] = value
     details = {} if audit is None else audit()
-    if b.compiled and name == "extension":
-        shifted = args[0] + 0.25
-        second = b.sync(run(shifted))
-        x = np.linspace(-1.2, 1.3, 32) + 0.25
-        for value, ref in zip(
-            second, [x * x, 3 * x * x, 6 * x, np.full_like(x, 6.0)], strict=True
-        ):
+    if b.compiled:
+        # Reuse the original specialization with a new batch or parameter leaf.
+        _, shifted, fresh, _ = CASES[name](b, offset=0.25)
+        second = b.sync(run(*shifted))
+        for value, ref in zip(second, fresh.values(), strict=True):
             np.testing.assert_allclose(
                 value.numpy() if b.native else np.asarray(value),
                 ref,
@@ -479,6 +479,8 @@ def main():
         json.dumps(
             {
                 "python": platform.python_version(),
+                "numpy": np.__version__,
+                "machine": platform.machine(),
                 "jax": version("jax"),
                 "jaxlib": version("jaxlib"),
                 "cpu": args.cpu,
@@ -495,7 +497,13 @@ def main():
     )
     with multiprocessing.get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
         previous = {}
-        for name in args.cases:
+        # Keep both comparison runs in dependency order even for a custom subset.
+        paired = {"meta_scan": "meta_unrolled", "sequence_checkpoint": "sequence_plain"}
+        selected = set(args.cases)
+        selected.update(paired[k] for k in args.cases if k in paired)
+        for name in CASES:
+            if name not in selected:
+                continue
             modes = ["rivet", "jax"]
             if name in ("batched_model", "extension"):
                 modes += ["rivet.jit", "jax.jit"]
@@ -525,19 +533,14 @@ def main():
                 row["rivet_compile_delta"] = errors(
                     outputs["rivet.jit"], outputs["rivet"]
                 )
-            for baseline, variant in [
-                ("meta_unrolled", "meta_scan"),
-                ("sequence_plain", "sequence_checkpoint"),
-            ]:
-                if name == variant and baseline in previous:
-                    row["rivet_variant_delta"] = errors(
-                        outputs["rivet"], previous[baseline]["rivet"]
+            if name in paired:
+                baseline = previous[paired[name]]
+                row["rivet_variant_delta"] = errors(outputs["rivet"], baseline["rivet"])
+                if name == "sequence_checkpoint":
+                    assert (
+                        row["measurements"]["rivet"]["snapshot_bytes_sum"]
+                        < baseline["metrics"]["snapshot_bytes_sum"]
                     )
-                    if name == "sequence_checkpoint":
-                        assert (
-                            row["measurements"]["rivet"]["snapshot_bytes_sum"]
-                            < previous[baseline]["metrics"]["snapshot_bytes_sum"]
-                        )
             previous[name] = {
                 "rivet": outputs["rivet"],
                 "metrics": row["measurements"]["rivet"],
