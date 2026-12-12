@@ -13,8 +13,6 @@ path = "src/lib.rs"
 
 [features]
 lance = ["rivet-data/lance", "rivet-vision/lance"]
-blas = ["rivet-vision/blas"]
-mimalloc = ["rivet-core/mimalloc"]
 
 [dependencies]
 arrow-buffer.workspace = true

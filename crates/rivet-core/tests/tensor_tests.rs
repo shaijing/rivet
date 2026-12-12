@@ -1244,7 +1244,6 @@ fn vector_reductions_support_offsets_strides_and_fallback_layouts() {
     }
 }
 
-#[cfg(feature = "blas")]
 #[test]
 fn blas_norm_handles_large_and_tiny_f64_values_without_square_overflow() {
     for magnitude in [1e200f64, 1e-200] {

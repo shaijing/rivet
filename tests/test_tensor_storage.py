@@ -1,7 +1,11 @@
 import numpy as np
 import pytest
 
-from rivet import Tensor
+from rivet import Tensor, tensor_allocator
+
+
+def test_tensor_allocator_uses_mimalloc():
+    assert tensor_allocator() == "mimalloc"
 
 
 def test_boolean_interchange_and_batched_copy():

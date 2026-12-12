@@ -3,7 +3,7 @@ wheel jobs="24" features="":
 
 # Build the Linux wheel with the same Maturin options as CI.
 [script("bash")]
-wheel-ci $jobs="24" $features="blas":
+wheel-ci $jobs="24" $features="":
     feature_args=()
     if [[ -n "$features" ]]; then
         feature_args=(--features "$features")

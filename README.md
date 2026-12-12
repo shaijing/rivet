@@ -460,25 +460,23 @@ operators, migrated augmentation policies and remaining interface gaps.
 
 ## Rust
 
-CPU F32/F64 matrix multiplication uses the Rust `gemm` crate by default. Enable
-the `rivet-core` feature `blas` to use native CBLAS instead:
+Rust and Python source builds require BLAS and mimalloc. Cargo builds
+mimalloc automatically. The `rivet-blas-sys` binding links dynamically to
+LP64 OpenBLAS by default.
 
-```toml
-rivet-core = { version = "0.1.1", features = ["blas"] }
-```
-
-The optional `rivet-blas-sys` binding defaults to dynamic LP64 OpenBLAS.
 On Linux, install the OpenBLAS development package so `pkg-config --libs openblas`
-works. On Windows x64 with MSVC, set `VCPKG_ROOT` to your vcpkg installation and
+works. On macOS, install `openblas` and `pkgconf` with Homebrew and set
+`PKG_CONFIG_PATH="$(brew --prefix openblas)/lib/pkgconfig"`.
+On Windows x64 with MSVC, set `VCPKG_ROOT` to your vcpkg installation and
 run `vcpkg install openblas:x64-windows`. For a local build, register the
 vcpkg `installed/x64-windows/bin` directory with `os.add_dll_directory()`
 before importing Rivet and keep the returned handle open.
 The Windows wheel workflow bundles the required DLLs with `delvewheel`.
 
-The Rust and BLAS paths both support CPU F32/F64 matrices,
-including offset, transposed, and padded views. Regular layouts use native
-kernels directly; other layouts use typed fallback loops without input copies.
-With `blas`, a single output column (including `mv`) uses `sgemv`/`dgemv`. F32/F64
+CPU F32/F64 matrix multiplication supports offset, transposed, and padded
+views. Regular layouts use native CBLAS kernels directly. Other layouts
+use Rust fallback kernels without input copies. A single output column
+(including `mv`) uses `sgemv`/`dgemv`. F32/F64
 `dot` and `norm` use native vector reductions for supported layouts: `dot`
 accepts positive-stride vectors, while `norm` also accepts contiguous tensors
 of any rank. F32 `dot` uses `dsdot` to retain double-precision accumulation.
@@ -487,53 +485,38 @@ existing kernels. BLAS reductions can differ in rounding; `nrm2` also avoids
 some overflow/underflow cases of a direct sum of squares.
 
 ```bash
-cargo build -j 12 -p rivet-core --lib --features blas
-```
-
-`rivet-vision` and the Python extension forward their `blas` feature to
-`rivet-core`. Enable it for a Rust vision build or a Python extension build:
-
-```bash
-cargo build -j 12 -p rivet-vision --lib --features blas
-maturin develop --release -j 12 --features blas
-maturin build --release -j 12 --features blas
+cargo build -j 12 -p rivet-core --lib
+cargo build -j 12 -p rivet-vision --lib
+maturin develop --release -j 12
+maturin build --release -j 12
 ```
 
 Arrow IPC is available in the default build. Enable the optional Lance backend
 with `maturin develop --release -j 12 --features lance` or
 `maturin build --release -j 12 --features lance`. Rust callers can enable the
 `lance` feature on `rivet-data` or `rivet-vision` as appropriate.
-BLAS is selected at compile time.
 
 `rivet-core` requires Rust 1.100 or newer for the standard `Allocator` trait.
-Its `TensorAllocator` uses the application's Rust global allocator by default.
-The optional `rivet-core/mimalloc` feature selects mimalloc for the aligned CPU
-tensor buffers. To enable it in Python, build with
-`maturin develop --release -j 12 --features mimalloc`. Call
-`rivet.tensor_allocator()` to check the selected backend.
+`TensorAllocator` uses mimalloc for aligned CPU tensor buffers and leaves the
+application's global allocator unchanged. In Python, `rivet.tensor_allocator()`
+returns `"mimalloc"`.
 
 The native runtime on `main` supports CPU execution. CUDA development lives on
 the `cuda/cuda13.3` branch. The tensor device and storage boundaries remain in
 place so accelerator backends can be integrated without changing tensor layouts.
 
-Compare vector reductions and matrix-vector multiplication in release mode:
+Benchmark vector reductions and matrix-vector multiplication in release mode:
 
 ```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core \
-  --bench blas_ops -- --save-baseline default
-FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core \
-  --bench blas_ops --features blas -- --baseline default
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core --bench blas_ops
 ```
-
-The BLAS comparison selects FlexiBLAS's `OPENBLAS-SERIAL` backend explicitly;
-use an installed backend name from `flexiblas list` on other systems.
 
 Compare the original GEMM kernel and the BLAS kernel side by side in one
 process, including identical checks and aligned output allocation:
 
 ```bash
 RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench matmul_backends --features blas,bench-internals
+  cargo bench -j 12 -p rivet-core --bench matmul_backends --features bench-internals
 ```
 
 The benchmark checks matching results before timing square, rectangular, and
@@ -551,7 +534,7 @@ half GEMM kernel for inner depths up to 512, where the sums fit one FP32
 accumulation panel. Deeper F16 and all BF16 products accumulate through FP32
 GEMM and round to the input dtype after the product.
 
-BLAS builds try CBLAS for representable layouts, then use the strided GEMM
+F32/F64 products try CBLAS for representable layouts, then use the strided GEMM
 kernel before the scalar fallback. Regular batches of small independent GEMM
 products can parallelize across batch entries. Wide RHS triangular solves use
 GEMM updates between diagonal panels when native triangular solve is unavailable.
@@ -627,7 +610,7 @@ dtype, and zero coefficients ignore the corresponding operand values.
 `upper=true` selects the upper triangle; the other triangle is ignored. A unit
 diagonal ignores stored diagonal values. Otherwise triangular solve reports an
 exactly zero diagonal as `SingularMatrix`. Gram returns a full symmetric matrix.
-BLAS reductions may have different rounding from the default kernels.
+BLAS reductions may have different rounding from the Rust fallback kernels.
 
 Immutable tensors retain their shared-storage semantics. In-place
 updates require exclusive contiguous CPU storage and support offset views:
@@ -649,15 +632,12 @@ Compare fused vs. composed operations and direct vs. legacy batch output:
 
 ```bash
 RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench linalg_ops -- --save-baseline default
-RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench linalg_ops --features blas -- --baseline default
+  cargo bench -j 12 -p rivet-core --bench linalg_ops
 ```
 
 ### Additional CPU BLAS operations
 
-The following APIs support CPU F32/F64. The default path uses Rust kernels
-and `gemm`; `blas` enables native kernels for supported layouts.
+The following CPU F32/F64 APIs use native kernels for supported layouts.
 
 | API | Formula or purpose | Native path |
 | --- | --- | --- |
@@ -693,13 +673,13 @@ Compare fresh output allocations with a destination reused across calls:
 
 ```bash
 RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench exclusive_linalg --features blas \
+  cargo bench -j 12 -p rivet-core --bench exclusive_linalg \
   -- --save-baseline exclusive-blas
 ```
 
-The benchmark checks results before timing and reports Rust allocations,
-excluding native BLAS workspaces. Omit `--features blas` and use a separate
-baseline name to measure the default kernels.
+The benchmark checks results before timing and counts allocations through
+Rust's global allocator. The counts exclude mimalloc tensor buffers and
+native BLAS workspaces.
 
 ### Batched vectors and triangular solves
 
@@ -730,13 +710,13 @@ supported, and singular/shape/layout errors preserve the original RHS.
 
 Regular GEMV batches reuse GEMV or the typed fallback. Solves write directly
 into one final allocation through standard TRSV/TRSM or typed substitution.
-With `blas`, shared A can combine right-side RHS rows or left-side vector RHS
+Shared A can combine right-side RHS rows or left-side vector RHS
 into one TRSM without packing. Unsupported native layouts retain per-matrix
 fallback traversal. No vendor-specific batch symbol is required.
 
 ```bash
 RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench batch_vector_solve --features blas \
+  cargo bench -j 12 -p rivet-core --bench batch_vector_solve \
   -- --save-baseline batch-vector-blas
 ```
 
@@ -777,7 +757,7 @@ empty tensors. `givens_rotation(a, b)` returns `Some((c, s, r))` for finite F64
 inputs, with `c*a+s*b=r` and `c*b-s*a=0`; nonfinite inputs return `None`.
 Scaling avoids intermediate overflow, although an unrepresentable `r` may
 still be infinite. AXPBY and OMATCOPY use the existing OpenBLAS/FlexiBLAS
-extension bindings; general layouts and non-BLAS builds retain Rust paths.
+extension bindings; general layouts retain Rust paths.
 
 The `linalg_extensions` group in the `linalg_ops` benchmark compares fused
 batch operations with compositions, and allocated `addmm` with exclusive

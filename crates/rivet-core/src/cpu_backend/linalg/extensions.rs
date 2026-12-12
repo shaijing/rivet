@@ -20,7 +20,6 @@ pub(crate) struct RankOptions {
 }
 
 pub(crate) trait ExtendedFloat: LinearFloat {
-    #[cfg(feature = "blas")]
     fn native_solve_matrix(
         output: &mut [Self],
         a: Input<'_, Self>,
@@ -28,7 +27,6 @@ pub(crate) trait ExtendedFloat: LinearFloat {
         cols: usize,
         options: TriangularOptions,
     ) -> bool;
-    #[cfg(feature = "blas")]
     fn native_rank(
         output: &mut [Self],
         a: Input<'_, Self>,
@@ -37,7 +35,6 @@ pub(crate) trait ExtendedFloat: LinearFloat {
         transpose: bool,
         alpha: Self,
     ) -> bool;
-    #[cfg(feature = "blas")]
     fn native_structured(
         output: &mut [Self],
         a: Input<'_, Self>,
@@ -46,19 +43,13 @@ pub(crate) trait ExtendedFloat: LinearFloat {
         solve: bool,
         symmetric: bool,
     ) -> bool;
-    #[cfg(feature = "blas")]
     fn native_axpby(output: &mut [Self], x: Input<'_, Self>, alpha: Self, beta: Self) -> bool;
-    #[cfg(feature = "blas")]
     fn native_copy(output: &mut [Self], x: Input<'_, Self>, transpose: bool, alpha: Self) -> bool;
-    #[cfg(feature = "blas")]
     fn native_argmax(x: Input<'_, Self>) -> Option<usize>;
-    #[cfg(feature = "blas")]
     fn native_rotate(x: &mut [Self], y: &mut [Self], c: Self, s: Self) -> bool;
-    #[cfg(feature = "blas")]
     fn native_swap(x: &mut [Self], y: &mut [Self]) -> bool;
 }
 
-#[cfg(feature = "blas")]
 pub(super) fn vector<T: Copy>(x: Input<'_, T>) -> Option<(CBlasInt, CBlasInt)> {
     let n = x.layout.checked_elem_count().ok()?;
     if n == 0 {
@@ -227,7 +218,6 @@ fn rank_accumulate<T: ExtendedFloat>(
     if n == 0 || k == 0 || alpha == T::from_f64(0.0) {
         return Ok(());
     }
-    #[cfg(feature = "blas")]
     if T::native_rank(out, a, b, kind, transpose, alpha) {
         mirror(out, n);
         return Ok(());
@@ -345,7 +335,6 @@ pub(crate) fn structured<T: ExtendedFloat>(
     if count == 0 {
         return Ok(out);
     }
-    #[cfg(feature = "blas")]
     if T::native_structured(out.as_mut_slice(), a, b, options, solve, symmetric) {
         return Ok(out);
     }
@@ -480,7 +469,6 @@ pub(crate) fn outer_into<T: LinearFloat>(
     if out.is_empty() || alpha == T::from_f64(0.0) {
         return Ok(());
     }
-    #[cfg(feature = "blas")]
     if T::native_outer(x, y, out, alpha) {
         return Ok(());
     }
@@ -508,7 +496,6 @@ pub(crate) fn axpby<T: ExtendedFloat>(out: &mut [T], x: Input<'_, T>, alpha: f64
     if beta == T::from_f64(0.0) {
         out.fill(T::from_f64(0.0));
     }
-    #[cfg(feature = "blas")]
     if T::native_axpby(out, x, alpha, beta) {
         return;
     }
@@ -535,7 +522,6 @@ pub(crate) fn copy_into<T: ExtendedFloat>(
         out.fill(T::from_f64(0.0));
         return;
     }
-    #[cfg(feature = "blas")]
     if T::native_copy(out, x, transpose, alpha) {
         return;
     }
@@ -577,7 +563,6 @@ pub(crate) fn matrix_copy<T: ExtendedFloat>(
     {
         return AlignedBuffer::from_slice(&x.values[start..end]);
     }
-    #[cfg(feature = "blas")]
     if matrix(x.layout).is_some() {
         let mut out = seed(None, len, 0.0)?;
         copy_into(out.as_mut_slice(), x, transpose, alpha.to_f64());
@@ -614,7 +599,6 @@ pub(crate) fn argmax_abs<T: ExtendedFloat>(x: Input<'_, T>) -> Result<usize> {
     if count == 1 || x.layout.stride().iter().all(|&s| s == 0) {
         return Ok(0);
     }
-    #[cfg(feature = "blas")]
     if vector(x).is_some() {
         // Make NaN behavior independent of the BLAS provider.
         for (index, offset) in x.layout.strided_index().enumerate() {
@@ -659,7 +643,6 @@ pub(crate) fn rotate<T: ExtendedFloat>(x: &mut [T], y: &mut [T], c: f64, s: f64)
         }
         return;
     }
-    #[cfg(feature = "blas")]
     if T::native_rotate(x, y, c, s) {
         return;
     }
@@ -674,7 +657,6 @@ pub(crate) fn swap<T: ExtendedFloat>(x: &mut [T], y: &mut [T]) {
     if x.is_empty() {
         return;
     }
-    #[cfg(feature = "blas")]
     if T::native_swap(x, y) {
         return;
     }
@@ -685,7 +667,6 @@ pub(crate) fn givens(a: f64, b: f64) -> (f64, f64, f64) {
     if a == 0.0 && b == 0.0 {
         return (1.0, 0.0, 0.0);
     }
-    #[cfg(feature = "blas")]
     if a.is_finite() && b.is_finite() {
         let (mut r, mut z, mut c, mut s) = (a, b, 0.0, 0.0);
         // SAFETY: ROTG receives four distinct initialized scalar objects.
@@ -708,7 +689,6 @@ pub(crate) fn givens(a: f64, b: f64) -> (f64, f64, f64) {
 macro_rules! native {
     ($ty:ty,$syr:ident,$syr2:ident,$syrk:ident,$syr2k:ident,$trmm:ident,$trmv:ident,$trsm:ident,$trsv:ident,$symm:ident,$axpby:ident,$copy:ident,$omatcopy:ident,$iamax:ident,$rot:ident,$swap:ident) => {
         impl ExtendedFloat for $ty {
-            #[cfg(feature = "blas")]
             fn native_solve_matrix(
                 out: &mut [Self],
                 a: Input<'_, Self>,
@@ -781,7 +761,6 @@ macro_rules! native {
                 }
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_rank(
                 out: &mut [Self],
                 a: Input<'_, Self>,
@@ -895,7 +874,6 @@ macro_rules! native {
                 }
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_structured(
                 out: &mut [Self],
                 a: Input<'_, Self>,
@@ -1012,7 +990,6 @@ macro_rules! native {
                 }
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_axpby(out: &mut [Self], x: Input<'_, Self>, alpha: Self, beta: Self) -> bool {
                 let Some((n, inc)) = vector(x) else {
                     return false;
@@ -1021,7 +998,6 @@ macro_rules! native {
                 unsafe { $axpby(n, alpha, x.ptr(), inc, beta, out.as_mut_ptr(), 1) };
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_copy(
                 out: &mut [Self],
                 x: Input<'_, Self>,
@@ -1079,14 +1055,12 @@ macro_rules! native {
                 };
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_argmax(x: Input<'_, Self>) -> Option<usize> {
                 let (n, inc) = vector(x)?;
                 // SAFETY: nonempty validated positive-stride vector.
                 let index = unsafe { $iamax(n, x.ptr(), inc) };
                 usize::try_from(index).ok().filter(|&i| i < n as usize)
             }
-            #[cfg(feature = "blas")]
             fn native_rotate(x: &mut [Self], y: &mut [Self], c: Self, s: Self) -> bool {
                 let Ok(n) = CBlasInt::try_from(x.len()) else {
                     return false;
@@ -1095,7 +1069,6 @@ macro_rules! native {
                 unsafe { $rot(n, x.as_mut_ptr(), 1, y.as_mut_ptr(), 1, c, s) };
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_swap(x: &mut [Self], y: &mut [Self]) -> bool {
                 let Ok(n) = CBlasInt::try_from(x.len()) else {
                     return false;

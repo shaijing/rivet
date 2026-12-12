@@ -1,31 +1,22 @@
-#[cfg(feature = "mimalloc")]
-use std::alloc::GlobalAlloc;
-use std::alloc::{AllocError, Allocator, Global, Layout};
+use std::alloc::{AllocError, Allocator, Global, GlobalAlloc, Layout};
 use std::ptr::NonNull;
 
-/// Allocator for Rivet-owned tensor buffers. By default it delegates to the
-/// application's Rust global allocator. The `mimalloc` feature selects
-/// mimalloc for these allocations.
+/// Uses mimalloc for Rivet-owned tensor buffers.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TensorAllocator;
 
 impl TensorAllocator {
-    /// Backend selected at build time.
+    /// Name of the tensor buffer allocator.
     pub const fn name(self) -> &'static str {
-        if cfg!(feature = "mimalloc") {
-            "mimalloc"
-        } else {
-            "default"
-        }
+        "mimalloc"
     }
 }
 
-// SAFETY: all instances use the same compile-time backend and can release
+// SAFETY: all instances use mimalloc and can release
 // each other's blocks. The allocator has no state or destructor.
 unsafe impl Allocator for TensorAllocator {
     #[inline]
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        #[cfg(feature = "mimalloc")]
         if layout.size() != 0 {
             // SAFETY: Layout is valid and nonempty.
             let ptr =
@@ -37,7 +28,6 @@ unsafe impl Allocator for TensorAllocator {
 
     #[inline]
     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
-        #[cfg(feature = "mimalloc")]
         if layout.size() != 0 {
             // SAFETY: the caller supplies a live block allocated by this
             // backend and its fitting layout.

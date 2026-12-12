@@ -252,7 +252,6 @@ impl CpuStorage {
                 rhs: rhs.dtype(),
             });
         }
-        #[cfg(feature = "blas")]
         if lhs_layout.dims().len() != 1
             || rhs_layout.dims().len() != 1
             || lhs_layout.shape() != rhs_layout.shape()
@@ -262,7 +261,6 @@ impl CpuStorage {
                 rhs: rhs_layout.dims().to_vec(),
             });
         }
-        #[cfg(feature = "blas")]
         if let Some(output) = self.blas_dot(lhs_layout, rhs, rhs_layout)? {
             return Ok(output);
         }
@@ -290,7 +288,6 @@ impl CpuStorage {
     }
 
     pub(crate) fn norm(&self, layout: &Layout) -> Result<Self> {
-        #[cfg(feature = "blas")]
         if let Some(output) = self.blas_norm(layout)? {
             return Ok(output);
         }

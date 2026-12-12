@@ -1,5 +1,4 @@
 pub(crate) mod advanced;
-#[cfg(feature = "blas")]
 mod blas;
 pub(crate) mod buffer;
 pub(crate) mod contractions;

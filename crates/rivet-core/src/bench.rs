@@ -124,7 +124,6 @@ impl MatmulCase {
     }
 
     /// Production BLAS path, including GEMV for a single output column.
-    #[cfg(feature = "blas")]
     pub fn blas(&self) -> Result<impl AsRef<[f32]>> {
         linalg::addmm(
             Input::new(&self.lhs, &self.lhs_layout)?,

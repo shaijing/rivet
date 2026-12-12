@@ -8,7 +8,6 @@ description = "Image semantics, transforms, and image dataset adapters for Rivet
 
 [features]
 lance = ["dep:lance", "dep:tokio", "rivet-data/lance"]
-blas = ["rivet-core/blas"]
 
 [dependencies]
 arrow.workspace = true
