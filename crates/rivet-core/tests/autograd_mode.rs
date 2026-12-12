@@ -1,7 +1,7 @@
 #![cfg(feature = "autograd")]
 
 use rivet_core::{
-    BackendOp, Device, Error, Result, Tensor,
+    BackendOp, DType, Device, Error, Result, Tensor,
     autograd::{AutogradErrorKind, GradModeGuard, enable_grad, is_grad_enabled, no_grad},
 };
 
@@ -124,7 +124,7 @@ fn validate_whole_archive_before_writing() -> std::result::Result<(), Box<dyn st
 }
 
 #[test]
-fn recording_is_distinct_from_executable_backward_support() -> Result<()> {
+fn backward_support_is_limited_to_implemented_rules_and_dtypes() -> Result<()> {
     let x = Tensor::full(1f32, [2], &Device::Cpu)?.require_grad()?;
     for op in [
         BackendOp::Add,
@@ -132,6 +132,15 @@ fn recording_is_distinct_from_executable_backward_support() -> Result<()> {
         BackendOp::Square,
         BackendOp::SumAll,
     ] {
+        assert!(x.device().supports(op, x.dtype()));
+        for dtype in [DType::F32, DType::F64] {
+            assert!(x.supports_backward(op, dtype));
+        }
+        for dtype in [DType::U8, DType::I64, DType::F16, DType::BF16] {
+            assert!(!x.supports_backward(op, dtype));
+        }
+    }
+    for op in [BackendOp::Sum, BackendOp::Matmul, BackendOp::Exp] {
         assert!(x.device().supports(op, x.dtype()));
         assert!(!x.supports_backward(op, x.dtype()));
     }

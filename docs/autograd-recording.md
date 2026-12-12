@@ -1,6 +1,18 @@
-# Tensor 前向历史与记录模式
+# Tensor 一阶自动微分与记录模式
 
-Rust 启用 `rivet-core` 的 `autograd` feature 后可以记录前向历史。Python 扩展默认启用。当前支持 CPU F32 和 F64，尚未执行反向求导。`Tensor.grad()`（Python 的 `.grad`）在没有累积值时返回 `None`。设计中的 `backward()`、`grad(f)`、`value_and_grad(f)` 和 `vjp(f, x)` 将在后续阶段实现。
+Rust 启用 `rivet-core` 的 `autograd` feature 后可以记录前向历史。Python 扩展默认启用。当前支持 CPU F32 和 F64 的同形加法、同形乘法、平方与全量求和。用 `backward` 将梯度累加到可达叶子，或用 `grad`、`value_and_grad` 和 `vjp` 对单输入函数求导。
+
+## 选择求导入口
+
+| 需求 | Rust | Python |
+| --- | --- | --- |
+| 对已计算的标量损失反传 | `loss.backward()?` | `loss.backward()` |
+| 对输出指定上游梯度 | `y.backward_with(&seed)?` | `y.backward(seed)` |
+| 返回标量函数的梯度函数 | `grad(f)(&x)?` | `grad(f)(x)` |
+| 在同一次前向中得到值和梯度 | `value_and_grad(f)(&x)?` | `value_and_grad(f)(x)` |
+| 重复计算不同的向量雅可比积 | `let (y, pb) = vjp(f, &x)?;`，再调用 `pb.apply(&seed)?` | `y, pb = vjp(f, x)`，再调用 `pb(seed)` |
+
+默认种子 1 仅适用于形状为 `()` 的标量。形状 `(1,)` 也要传入种子。种子必须与输出的形状、dtype 和设备相同，种子本身不会接收梯度。对已记录的结果可以反复调用 backward，无需额外的保留图参数。每次调用先在独立的梯度表中完成计算，再按叶子 id 排序加锁、准备并提交所有梯度。发生校验或累加错误时保留原有梯度。
 
 ## 创建叶子与读取结果
 
@@ -16,7 +28,12 @@ loss = x.square().sum()
 assert loss.requires_grad and not loss.is_leaf
 assert loss.detach().item() == 13.
 assert x.grad is None
+loss.backward()
+first = x.grad
+loss.backward()
+assert x.grad.numpy().tolist() == [8., -12.]
 x.zero_grad()
+assert x.grad is None and first.numpy().tolist() == [4., -6.]
 
 with no_grad():
     assert not x.square().requires_grad
@@ -42,6 +59,9 @@ fn main() -> Result<()> {
         assert!(enable_grad(|| x.mul(&x))?.requires_grad());
         Ok(())
     })?;
+    loss.backward()?;
+    let dx = x.grad()?.expect("x is a reachable leaf");
+    assert_eq!(dx.to_vec::<f32>()?, [4., -6.]);
     x.zero_grad()?;
     assert!(x.grad()?.is_none());
     Ok(())
@@ -52,6 +72,48 @@ fn main() -> Result<()> {
 - `detach()` 共享存储和布局，创建不带历史的新身份。可以先在普通输入上创建切片，再对切片调用 `require_grad()`。此时梯度身份属于该切片。
 - `no_grad` 使作用域内的运算返回无历史值，保留输入身份。已有叶子的显式克隆仍是同一个叶子。直接返回已有句柄的算子快捷路径会剥离历史。模式按线程独立，异常与提前返回恢复外层状态。
 - 在 Rust 工作线程执行 Tensor 运算时，先在调用线程捕获 `let enabled = is_grad_enabled();`，再在工作线程创建 `let _guard = GradModeGuard::new(enabled);`。嵌套 guard 按相反顺序释放。Python 在工作线程内重新创建对应上下文。线程局部状态不会随异步任务切换，避免跨越挂起点。
+
+## 函数式求导
+
+```python
+from rivet import Tensor
+from rivet.autograd import grad, value_and_grad, vjp
+
+def energy(t):
+    return t.square().sum()
+
+x = Tensor([2., -3.], dtype="float64")
+derivative = grad(energy)
+assert derivative(x).numpy().tolist() == [4., -6.]
+value, dx = value_and_grad(energy)(x)
+assert value.item() == 13. and x.grad is None
+y, pullback = vjp(lambda t: t.square(), x)
+seed = Tensor([2., 3.], dtype="float64")
+assert pullback(seed).numpy().tolist() == [8., -18.]
+assert pullback(seed).numpy().tolist() == [8., -18.]
+```
+
+```rust
+use rivet_core::{Device, Result, Tensor, autograd::{grad, value_and_grad, vjp}};
+
+fn main() -> Result<()> {
+    let x = Tensor::from_slice(&[2f64, -3.], 2, &Device::Cpu)?;
+    let energy = |t: &Tensor| t.square()?.sum_all();
+    let derivative = grad(energy);
+    assert_eq!(derivative(&x)?.to_vec::<f64>()?, [4., -6.]);
+    let (loss, dx) = value_and_grad(energy)(&x)?;
+    assert_eq!(loss.to_scalar::<f64>()?, 13.);
+    assert_eq!(dx.to_vec::<f64>()?, [4., -6.]);
+    let (_, pullback) = vjp(Tensor::square, &x)?;
+    let seed = Tensor::from_slice(&[2f64, 3.], 2, &Device::Cpu)?;
+    assert_eq!(pullback.apply(&seed)?.to_vec::<f64>()?, [8., -18.]);
+    Ok(())
+}
+```
+
+每次变换调用为输入创建独立的临时叶子，调用者无需先执行 `require_grad()`。闭包捕获的其他张量即使与输入共享存储，也视作常量。若函数返回与输入无关的浮点张量或显式 detach 的结果，返回与输入同形、同类型的零梯度。值与梯度均无历史，原有叶子的梯度不变。函数需要返回单个 F32 或 F64 Tensor。
+
+`vjp` 只执行一次前向，返回的 pullback 不保留回调。调用时每个种子独立求导，可以跨线程复用。标量输出也可以调用 `apply_scalar()`。外层 `no_grad` 不会关闭变换内部的前向追踪，函数内部的 `no_grad` 仍然生效。嵌套求导、在回调里反传或再次对逸出的临时值求导会得到 `HigherOrderUnsupported`。多参数 `argnums` 和高阶求导尚未开放。
 
 ## 算子与边界
 
@@ -65,7 +127,7 @@ fn main() -> Result<()> {
 | 标量与数组提取、NumPy、DLPack、文件写入 | 即使位于 `no_grad` 中，也需先 `detach()`。NPZ 与 SafeTensors 在写入之前检查整个输入集合。 |
 | 独占转换 | 带历史时保留原句柄并拒绝转换。detach 后仍需结束所有共享别名和快照的生命周期。 |
 
-Rust `Device::supports_backward(op, dtype)`、`Tensor::supports_backward(op, dtype)` 和 Python `x.supports_backward("mul")` 查询可执行的反向规则。此阶段对已注册操作均返回 false。已有 `supports` 查询前向计算。完整的计划分类见[入口清单](autograd-inventory.md)。
+Rust `Device::supports_backward(op, dtype)`、`Tensor::supports_backward(op, dtype)` 和 Python `x.supports_backward("mul")` 查询可执行的反向规则。当前 CPU 的 float32 和 float64 在 `add`、`mul`、`square`、`sum_all` 上返回 true。按维度求和 `sum` 尚未接入。已有 `supports` 查询前向计算。完整的计划分类见[入口清单](autograd-inventory.md)。
 
 ## 生命周期
 

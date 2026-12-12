@@ -1,12 +1,17 @@
 //! Gradient recording, leaf state and diagnostics for reverse-mode differentiation.
-//! This stage records forward history only. Backward execution is pending.
+//! Explicit backward accumulates into leaves. Function transforms return gradients directly.
 
+mod engine;
 pub(crate) mod graph;
 mod mode;
+mod rules;
+mod transform;
 pub use mode::{GradModeGuard, enable_grad, is_grad_enabled, no_grad};
+pub use transform::{Pullback, TransformError, grad, try_vjp, value_and_grad, vjp};
 
-use crate::DType;
+use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};
 use std::borrow::Cow;
+use std::sync::Arc;
 
 /// Machine-readable category shared with the Python bindings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -52,4 +57,58 @@ pub struct AutogradError {
     pub dtype: DType,
     /// Context such as the expected and actual seed shapes.
     pub reason: Cow<'static, str>,
+}
+
+/// A pullback needs the root and output metadata for seed validation, but
+/// does not need to keep the output allocation alive.
+struct Output {
+    root: Option<Arc<graph::Node>>,
+    shape: Shape,
+    dtype: DType,
+    device: Device,
+}
+
+impl Output {
+    fn new(value: &Tensor) -> Self {
+        Self {
+            root: value.history().cloned(),
+            shape: value.shape().clone(),
+            dtype: value.dtype(),
+            device: value.device().clone(),
+        }
+    }
+
+    fn reverse(&self, seed: Option<&Tensor>, target: Option<TensorId>) -> Result<Option<Tensor>> {
+        let op = if target.is_none() {
+            "backward"
+        } else if seed.is_some() {
+            "vjp"
+        } else {
+            "grad"
+        };
+        let _scope = mode::enter_derivative(op, self.dtype)?;
+        no_grad(|| engine::run(self, seed, target, op))
+    }
+}
+
+fn reject_temporary(value: &Tensor, op: &'static str) -> Result<()> {
+    if value.history().is_some_and(|node| node.has_temporary) {
+        return Err(higher_order(op, value.dtype()));
+    }
+    Ok(())
+}
+
+fn higher_order(op: &'static str, dtype: DType) -> Error {
+    Error::Autograd(AutogradError {
+        kind: AutogradErrorKind::HigherOrderUnsupported,
+        op,
+        dtype,
+        reason: "nested differentiation and reentrant backward are unsupported".into(),
+    })
+}
+
+pub(crate) fn backward(value: &Tensor, seed: Option<&Tensor>) -> Result<()> {
+    reject_temporary(value, "backward")?;
+    Output::new(value).reverse(seed, None)?;
+    Ok(())
 }

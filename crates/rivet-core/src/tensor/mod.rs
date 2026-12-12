@@ -83,7 +83,7 @@ pub use spatial::{
 pub use spectral::{FftNorm, StftOptions};
 
 /// Unique identifier for a logical tensor node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TensorId(u64);
 
 impl TensorId {

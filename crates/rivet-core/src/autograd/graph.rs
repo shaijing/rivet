@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 pub(crate) struct Node {
     pub(crate) id: TensorId,
     pub(crate) kind: NodeKind,
+    // Follow transformed values even when a callback sends them to a worker.
+    pub(crate) has_temporary: bool,
 }
 
 pub(crate) enum NodeKind {
@@ -67,6 +69,18 @@ impl fmt::Debug for Node {
 }
 
 impl Node {
+    pub(crate) fn new(id: TensorId, kind: NodeKind) -> Self {
+        let has_temporary = match &kind {
+            NodeKind::Leaf { slot } => slot.is_none(),
+            NodeKind::Op { inputs, .. } => inputs.iter().flatten().any(|n| n.has_temporary),
+        };
+        Self {
+            id,
+            kind,
+            has_temporary,
+        }
+    }
+
     fn take_parents(&mut self, pending: &mut Vec<Arc<Node>>) {
         if let NodeKind::Op { inputs, .. } = &mut self.kind {
             for edge in inputs.iter_mut().filter_map(Option::take) {

@@ -53,3 +53,18 @@ pub fn enable_grad<R>(f: impl FnOnce() -> R) -> R {
     let _guard = GradModeGuard::new(true);
     f()
 }
+
+thread_local! {
+    static DIFFERENTIATING: Cell<bool> = const { Cell::new(false) };
+}
+
+// Independent of RECORDING: no_grad inside a callback must not allow nested
+// differentiation. Keep the anonymous guard local to this thread.
+pub(super) fn enter_derivative(op: &'static str, dtype: crate::DType) -> crate::Result<impl Drop> {
+    if DIFFERENTIATING.replace(true) {
+        return Err(super::higher_order(op, dtype));
+    }
+    Ok(std::mem::DropGuard::new(PhantomData::<Rc<()>>, |_| {
+        DIFFERENTIATING.set(false)
+    }))
+}

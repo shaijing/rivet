@@ -1,6 +1,6 @@
 # Rivet Tensor 自动微分设计
 
-**状态**　已完成接入前的[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)、[推理基线](autograd-baseline.md)与错误类型。后文的求导示例描述目标接口。目前可对 CPU F32/F64 的同形加乘、平方和全量求和[记录前向历史](autograd-recording.md)。反向引擎尚未接入，`backward()` 和函数变换 `grad(f)` 仍为目标接口。
+**状态**　已交付[单输入一阶求导](autograd-recording.md)、[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)和[推理基线](autograd-baseline.md)。第 3.1、3.2 节的接口已可用，支持 CPU F32/F64 同形加乘、平方与全量求和。第 3.3 节及后续算子扩展仍为设计目标。
 
 ### 已提供的诊断
 
@@ -128,7 +128,7 @@ v = Tensor([2., 3.], dtype="float64")
 assert pullback(v).numpy().tolist() == [8., -18.]
 ```
 
-Rust 单输入接口建议采用以下签名。返回闭包持有 f，允许 f 借用模型和常量，避免强加 `'static`、`Send` 或 `Sync`。调用一次即完成一次求导，每次调用创建独立的输入叶子。需要跨线程共享时由 Rust 根据捕获内容推导约束。
+Rust 单输入接口采用以下签名。返回闭包持有 f，允许 f 借用模型和常量，避免强加 `'static`、`Send` 或 `Sync`。调用一次即完成一次求导，每次调用创建独立的输入叶子。需要跨线程共享时由 Rust 根据捕获内容推导约束。
 
 ```rust
 pub fn grad<F>(f: F) -> impl Fn(&Tensor) -> Result<Tensor>
@@ -141,7 +141,7 @@ pub fn vjp<F>(f: F, x: &Tensor) -> Result<(Tensor, Pullback)>
 where F: FnOnce(&Tensor) -> Result<Tensor>;
 ```
 
-这些是签名草案。`Pullback` 持有图根和目标节点标识，前向返回后即可释放 f。它实现 `apply(&self, seed: &Tensor)`。函数变换默认返回脱离本次追踪的值，调用者原来的 `.grad` 始终保持不变。
+`Pullback` 持有图根和目标节点标识，前向返回后即可释放 f。它实现 `apply(&self, seed: &Tensor)`。函数变换默认返回脱离本次追踪的值，调用者原来的 `.grad` 始终保持不变。
 
 ### 3.3 多输入、共享参数与辅助输出
 
@@ -311,7 +311,7 @@ for _ in range(3):
 | `crates/rivet-python/src/autograd.rs`、`src/rivet/autograd.py` | Python 可调用对象、参数绑定、上下文管理和公开导出 |
 | `src/rivet/_tensor.pyi`、`src/rivet/autograd.pyi` | Tensor 属性、函数变换重载与返回类型 |
 
-**回调错误处理**　Rust 公开的单输入函数接受返回 `rivet_core::Result` 的闭包。内部再提供可由绑定调用的通用步骤，例如 `try_value_and_grad<F, E>`，接收返回 `Result<Tensor, E>` 的闭包，以 `TransformError<E>` 区分用户回调错误和引擎错误。Python 绑定选择 `E = PyErr`，完整传回异常类型和 traceback。core 不依赖 PyO3。
+**回调错误处理**　Rust 公开的单输入函数接受返回 `rivet_core::Result` 的闭包。绑定调用 `try_vjp<F, E>`，接收返回 `Result<Tensor, E>` 的闭包，以 `TransformError<E>` 区分用户回调错误和引擎错误。Python 绑定选择 `E = PyErr`，完整传回异常类型和 traceback。core 不依赖 PyO3。
 
 **GIL 与对象生命周期**　Python 梯度函数对象持有用户 callable。各次调用在持有 GIL 时包装临时输入并执行 Python 前向，普通算子继续使用现有绑定。取得 Rust 输出后，纯 Rust 反向阶段通过 `py.detach` 释放 GIL。图节点不保存 Python 对象。Python 的 `py.detach` 表示释放解释器锁，Tensor 的 `detach()` 表示切断梯度路径，二者职责独立。Python 只负责参数映射和调用，不实现任何梯度公式。
 

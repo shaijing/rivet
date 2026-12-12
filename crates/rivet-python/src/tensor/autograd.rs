@@ -22,6 +22,16 @@ impl PyTensor {
         self.inner.detach().into()
     }
 
+    /// Accumulate into reachable leaves, using a scalar one when seed is omitted.
+    #[pyo3(signature = (seed=None))]
+    fn backward(&self, py: Python<'_>, seed: Option<&Self>) -> PyResult<()> {
+        py.detach(|| match seed {
+            Some(seed) => self.inner.backward_with(&seed.inner),
+            None => self.inner.backward(),
+        })
+        .map_err(to_py_err)
+    }
+
     /// Read the current gradient snapshot, if this leaf has one.
     #[getter]
     fn grad(&self, py: Python<'_>) -> PyResult<Option<Self>> {

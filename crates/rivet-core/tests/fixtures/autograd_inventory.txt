@@ -3,7 +3,8 @@
 # Tensor methods shared by Rust and Python appear once under both.
 
 # Feature-gated identity, diagnostics and explicit boundaries.
-both discrete requires_grad is_leaf supports_backward zero_grad
+both discrete requires_grad is_leaf supports_backward zero_grad backward
+rust discrete backward_with
 both stop require_grad grad detach
 # Include the internal guard trait scanned alongside public trait methods.
 rust discrete check_detached CheckInput::check_input

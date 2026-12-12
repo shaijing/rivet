@@ -1,4 +1,4 @@
-"""Validate reference values for the planned Rivet API, before graph recording."""
+"""Check Rivet and optional PyTorch references against the shared contract."""
 
 import json
 from pathlib import Path
@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from rivet import Tensor
+from rivet.autograd import AutogradError, Pullback, grad, value_and_grad, vjp
 
 CASES = json.loads(
     (
@@ -50,6 +51,97 @@ def test_seed_contract(case):
             and case.get("seed_device", "cpu") == "cpu"
         )
     assert case["error"] == (None if valid else "SeedMismatch")
+
+    if case.get("seed_device") == "other":
+        return
+    x = Tensor.ones(case["output"], dtype="float32").require_grad()
+    seed = (
+        None
+        if case["seed"] is None
+        else Tensor.ones(case["seed"], dtype=case.get("seed_dtype", "float32"))
+    )
+    if valid:
+        x.backward(seed=seed)
+        np.testing.assert_array_equal(x.grad.numpy(), x.detach().numpy())
+    else:
+        with pytest.raises(AutogradError) as caught:
+            x.backward(seed=seed)
+        assert caught.value.kind == case["error"]
+        assert x.grad is None
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_leaf_snapshots_and_shared_paths(dtype):
+    x = Tensor(CASES["x"], dtype=dtype).require_grad()
+    slots = CASES["energy"]["backward"]
+    assert x.grad is slots["initial"] is None
+    loss = x.square().sum()
+    assert loss.backward() is None
+    first = x.grad
+    assert first.dtype == dtype and not first.requires_grad
+    assert first.numpy().tolist() == slots["first"]
+    loss.backward()
+    assert x.grad.numpy().tolist() == slots["second"]
+    x.zero_grad()
+    assert x.grad is slots["after_zero_grad"] is None
+    assert first.numpy().tolist() == slots["first_snapshot_after_clear"]
+
+    z = x * x
+    (z + z).sum().backward()
+    assert x.grad.numpy().tolist() == CASES["shared_subexpression"]["grad"]
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_scalar_transforms_preserve_caller_slots(dtype):
+    x = Tensor(CASES["x"], dtype=dtype).require_grad()
+    energy = CASES["energy"]
+    expected = energy["functional"]
+    x.backward(Tensor(expected["caller_grad_before"], dtype=dtype))
+    calls = 0
+
+    def f(t):
+        nonlocal calls
+        calls += 1
+        assert t.is_leaf and t.grad is None
+        return t.square().sum()
+
+    gradient = grad(f)
+    assert gradient(x).numpy().tolist() == energy["grad"]
+    assert gradient(x).numpy().tolist() == energy["grad"]
+    value, dx = value_and_grad(f)(x)
+    assert calls == 3 * energy["forward_calls_per_transform"]
+    assert value.item() == energy["value"] and dx.numpy().tolist() == energy["grad"]
+    assert dx.dtype == value.dtype == dtype
+    assert not value.requires_grad and not dx.requires_grad
+    constant = grad(lambda _: Tensor.ones((), dtype=dtype))(x)
+    detached = grad(lambda t: t.detach().sum())(x)
+    assert constant.numpy().tolist() == expected["constant_grad"]
+    assert detached.numpy().tolist() == expected["detached_grad"]
+    assert x.grad.numpy().tolist() == expected["caller_grad_after"]
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_reusable_pullback_and_shared_parameter(dtype):
+    calls = 0
+
+    def square(t):
+        nonlocal calls
+        calls += 1
+        return t.square()
+
+    x = Tensor(CASES["x"], dtype=dtype)
+    expected = CASES["square_vjp"]
+    value, pullback = vjp(square, x)
+    assert isinstance(pullback, Pullback)
+    assert value.numpy().tolist() == expected["value"]
+    for entry in expected["pullbacks"]:
+        seed = Tensor(entry["seed"], dtype=dtype).require_grad()
+        dx = pullback(seed)
+        assert not dx.requires_grad and seed.grad is None
+        assert dx.numpy().tolist() == entry["grad"]
+    assert calls == expected["forward_calls_total"] == 1
+    combined = grad(lambda t: (t * t).sum())(x)
+    assert combined.numpy().tolist() == CASES["arguments"]["same_position_used_twice"]
 
 
 def test_reference_leaf_accumulation_and_functional_isolation():

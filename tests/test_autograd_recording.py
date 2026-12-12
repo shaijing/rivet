@@ -1,4 +1,4 @@
-"""Forward history, export boundaries and recording mode before the VJP engine."""
+"""Forward history, export boundaries and recording mode."""
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -164,7 +164,10 @@ def test_unsupported_input_positions_and_capabilities():
     plain = x.detach()
     for op in ("add", "mul", "square", "sum_all"):
         assert x.supports(op)
-        assert not x.supports_backward(op)
+        assert x.supports_backward(op)
+        assert x.supports_backward(op, "float64")
+        assert not x.supports_backward(op, "float16")
+        assert not x.supports_backward(op, "uint8")
     assert not x.supports_backward("matmul", "float64")
     with pytest.raises(ValueError):
         x.supports_backward("unregistered")

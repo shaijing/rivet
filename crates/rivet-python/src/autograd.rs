@@ -1,5 +1,9 @@
 use pyo3::{exceptions::PyRuntimeError, prelude::*};
-use rivet_core::autograd::{AutogradError as CoreAutogradError, GradModeGuard};
+use rivet_core::autograd::{
+    AutogradError as CoreAutogradError, GradModeGuard, Pullback, TransformError, try_vjp,
+};
+
+use crate::{error::to_py_err as core_error, tensor::PyTensor};
 
 pyo3::create_exception!(
     rivet.autograd,
@@ -23,10 +27,52 @@ pub(crate) fn to_py_err(err: CoreAutogradError) -> PyErr {
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("AutogradError", m.py().get_type::<AutogradError>())?;
+    m.add_class::<PyPullback>()?;
+    m.add_function(wrap_pyfunction!(vjp, m)?)?;
     m.add_function(wrap_pyfunction!(is_grad_enabled, m)?)?;
     m.add_function(wrap_pyfunction!(no_grad, m)?)?;
     m.add_function(wrap_pyfunction!(enable_grad, m)?)?;
     Ok(())
+}
+
+/// A reusable vector-Jacobian product that holds only the Rust graph.
+#[pyclass(name = "Pullback", module = "rivet.autograd", frozen)]
+struct PyPullback {
+    inner: Pullback,
+}
+
+#[pymethods]
+impl PyPullback {
+    /// Apply the transpose of the Jacobian to an output-shaped seed.
+    fn __call__(&self, py: Python<'_>, seed: &PyTensor) -> PyResult<PyTensor> {
+        py.detach(|| self.inner.apply(&seed.inner))
+            .map(PyTensor::from)
+            .map_err(core_error)
+    }
+
+    /// Apply the scalar seed one. Requires a rank-zero output.
+    fn apply_scalar(&self, py: Python<'_>) -> PyResult<PyTensor> {
+        py.detach(|| self.inner.apply_scalar())
+            .map(PyTensor::from)
+            .map_err(core_error)
+    }
+}
+
+/// Run f(x) once and return its detached value and a reusable pullback.
+#[pyfunction]
+fn vjp(f: &Bound<'_, PyAny>, x: &PyTensor) -> PyResult<(PyTensor, PyPullback)> {
+    let (value, inner) = try_vjp(
+        |input| -> PyResult<_> {
+            let output = f.call1((PyTensor::from(input.clone()),))?;
+            Ok(output.cast::<PyTensor>()?.get().inner.clone())
+        },
+        &x.inner,
+    )
+    .map_err(|err| match err {
+        TransformError::Core(err) => core_error(err),
+        TransformError::Callback(err) => err,
+    })?;
+    Ok((value.into(), PyPullback { inner }))
 }
 
 /// Return the recording mode of this thread.

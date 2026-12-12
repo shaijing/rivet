@@ -23,7 +23,7 @@ impl Tensor {
             layout: self.layout().clone(),
             dtype: self.dtype(),
             device: self.device().clone(),
-            history: kind.map(|kind| Arc::new(Node { id, kind })),
+            history: kind.map(|kind| Arc::new(Node::new(id, kind))),
         }))
     }
 
@@ -41,15 +41,51 @@ impl Tensor {
                 "detach the non-leaf tensor before starting a new graph",
             ));
         }
+        self.validate_leaf("require_grad")?;
+        Ok(self.alias_with_history(Some(NodeKind::Leaf {
+            slot: Some(Mutex::new(None)),
+        })))
+    }
+
+    fn validate_leaf(&self, op: &'static str) -> Result<()> {
+        let invalid = |reason| self.grad_error(AutogradErrorKind::InvalidLeaf, op, reason);
         if !matches!(self.dtype(), DType::F32 | DType::F64) {
             return Err(invalid("gradient tracking requires float32 or float64"));
         }
         if !self.0.storage.can_transfer_exclusively() {
             return Err(invalid("gradient tracking requires Rivet-owned storage"));
         }
-        Ok(self.alias_with_history(Some(NodeKind::Leaf {
-            slot: Some(Mutex::new(None)),
-        })))
+        Ok(())
+    }
+
+    pub(crate) fn temporary_leaf(&self, op: &'static str) -> Result<Self> {
+        self.validate_leaf(op)?;
+        Ok(self.alias_with_history(Some(NodeKind::Leaf { slot: None })))
+    }
+
+    pub(crate) fn history(&self) -> Option<&Arc<Node>> {
+        self.0.history.as_ref()
+    }
+
+    pub(crate) fn from_saved(saved: &SavedTensor) -> Result<Self> {
+        Self::from_parts_checked(
+            Arc::clone(&saved.storage),
+            saved.layout.clone(),
+            saved.storage.dtype(),
+            saved.storage.device(),
+        )
+    }
+
+    /// Accumulate this scalar's derivatives into reachable leaf slots.
+    /// The graph can be used again while this handle is alive.
+    pub fn backward(&self) -> Result<()> {
+        crate::autograd::backward(self, None)
+    }
+
+    /// Accumulate a vector-Jacobian product. The seed must have the same
+    /// shape, dtype and device as this output. Its history is ignored.
+    pub fn backward_with(&self, seed: &Self) -> Result<()> {
+        crate::autograd::backward(self, Some(seed))
     }
 
     /// Whether this value carries history, independent of the recording mode.
@@ -135,10 +171,7 @@ impl Tensor {
         // Fresh backend outputs already have a unique id and handle. A future
         // identity shortcut may return an alias and must leave the source alone.
         if let Some(result) = Arc::get_mut(&mut self.0) {
-            result.history = Some(Arc::new(Node {
-                id: result.id,
-                kind,
-            }));
+            result.history = Some(Arc::new(Node::new(result.id, kind)));
             Ok(self)
         } else {
             Ok(self.alias_with_history(Some(kind)))
