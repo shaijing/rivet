@@ -22,6 +22,10 @@ The Python methods on `rivet.Tensor` call the corresponding `rivet_core::Tensor`
 - [Reproducible streams and weighted sampling](tensor-sampling.md)
 - [Probabilities, special functions and integer math](tensor-numerics.md)
 
+## Design proposals
+
+- [Automatic differentiation in Rust and Python (中文设计草案)](tensor-autograd.md)
+
 ## Operation examples
 
 These examples use a two-row matrix. The second row contains the values 4, 2 and 0.
