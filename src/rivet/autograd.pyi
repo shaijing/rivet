@@ -1192,3 +1192,39 @@ def sparse_jacobian(
 def sparse_hessian(
     f: _Model, x: Tensor, *, pattern: SparsityPattern | None = None, verify: bool = True
 ) -> SparseDerivative: ...
+
+class OdeSolution:
+    @property
+    def value(self) -> Tensor: ...
+    @property
+    def accepted_steps(self) -> int: ...
+    @property
+    def rejected_steps(self) -> int: ...
+    @property
+    def evaluations(self) -> int: ...
+    @property
+    def checkpoints(self) -> int: ...
+
+def ode_solve(
+    rhs: Callable[..., Tensor],
+    initial: Tensor,
+    t0: float,
+    t1: float,
+    *,
+    params: Sequence[Tensor] = (),
+    strategy: Literal["unroll", "adjoint"] = "unroll",
+    initial_steps: int = 8,
+    max_steps: int = 4096,
+    checkpoint_interval: int = 8,
+    rtol: float = 1e-6,
+    atol: float = 1e-8,
+) -> OdeSolution: ...
+def implicit_ridge(
+    design: Tensor,
+    observations: Tensor,
+    penalty: Tensor,
+    *,
+    max_steps: int = 1024,
+    rtol: float = 1e-5,
+    atol: float = 1e-7,
+) -> Tensor: ...
