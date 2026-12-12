@@ -1,6 +1,8 @@
 //! Probability transforms, elementary functions and integer operators.
 use super::Tensor;
 #[cfg(feature = "autograd")]
+use crate::autograd::precision;
+#[cfg(feature = "autograd")]
 use crate::autograd::{ActivationRule, VjpRule};
 use crate::cpu_backend::numerics::{Pair, Unary};
 use crate::{DType, Error, Result, Storage, WithDType};
@@ -111,6 +113,10 @@ impl Tensor {
     /// Normalize each lane along `dim`. Infinite maxima share the probability
     /// equally. Any NaN makes the full lane NaN.
     pub fn softmax(&self, dim: usize) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.softmax(dim);
+        }
         let output = self.normalize_probabilities(dim, None, false)?;
         #[cfg(feature = "autograd")]
         let output =
@@ -121,6 +127,10 @@ impl Tensor {
     /// Compute log probabilities directly from centered values, including
     /// logits for which the ordinary softmax would underflow.
     pub fn log_softmax(&self, dim: usize) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.log_softmax(dim);
+        }
         let output = self.normalize_probabilities(dim, None, true)?;
         #[cfg(feature = "autograd")]
         let output = output.record_with_output([self], |y| {
@@ -135,6 +145,10 @@ impl Tensor {
     /// U8 nonzero entries participate. Masked positions are always zero,
     /// including in lanes with no enabled positions or with an active NaN.
     pub fn masked_softmax(&self, mask: &Self, dim: usize) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.masked_softmax(mask, dim);
+        }
         check_untracked!("masked_softmax", mask);
         let output = self.normalize_probabilities(dim, Some(mask), false)?;
         #[cfg(feature = "autograd")]

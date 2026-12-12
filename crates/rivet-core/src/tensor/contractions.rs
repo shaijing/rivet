@@ -1,5 +1,7 @@
 //! Label-based contractions lower to existing tensor views, reductions and GEMM.
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::precision;
 use crate::cpu_backend::contractions::feature_norm;
 use crate::shape::checked_element_count;
 use crate::{CpuStorage, Error, Layout, Result, Storage};
@@ -147,6 +149,21 @@ impl Tensor {
         eps: f64,
         center: bool,
     ) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self)
+            || weight.is_some_and(precision::promote)
+            || bias.is_some_and(precision::promote)
+        {
+            let w = weight.map(precision::full).transpose()?;
+            let b = bias.map(precision::full).transpose()?;
+            return precision::full(self)?.normalize_features(
+                shape,
+                w.as_ref(),
+                b.as_ref(),
+                eps,
+                center,
+            );
+        }
         let op = if center { "layer_norm" } else { "rms_norm" };
         check_float(self, op)?;
         if shape.is_empty() || !self.dims().ends_with(shape) || shape.contains(&0) {

@@ -300,7 +300,11 @@ impl Tensor {
         // Fresh backend outputs already have a unique id and handle. A future
         // identity shortcut may return an alias and must leave the source alone.
         if let Some(result) = Arc::get_mut(&mut self.0) {
-            result.history = Some(Arc::new(Node::new(result.id, kind)));
+            result.history = Some(Arc::new(Node::in_layer(
+                result.id,
+                kind,
+                active.unwrap_or_default(),
+            )));
         } else {
             self = self.alias_with_history(Some(kind));
         }

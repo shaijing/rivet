@@ -333,3 +333,7 @@ impl Node {
         ))
     }
 }
+
+pub(super) fn options() -> Option<AnomalyOptions> {
+    MONITOR.get().map(|m| m.options)
+}

@@ -220,6 +220,19 @@ impl CpuStorage {
             return self.copy_logical(layout);
         }
         crate::storage::validate_layout_for_storage(layout, self.len())?;
+        // The BF16 conversion from F64 discards low mantissa bits before
+        // rounding. Keep the full F32 remainder near a halfway value.
+        if dtype == DType::BF16
+            && let Self::F32(data) = self
+        {
+            let mut builder = AlignedBufferBuilder::new(layout.checked_elem_count()?)?;
+            if let Some((start, end)) = layout.contiguous_offsets() {
+                builder.extend_exact(data[start..end].iter().copied().map(bf16::from_f32))?;
+            } else {
+                builder.extend_exact(layout.strided_index().map(|i| bf16::from_f32(data[i])))?;
+            }
+            return Ok(Self::BF16(builder.finish()?));
+        }
         macro_rules! convert {
             ($variant:ident, $ty:ty, $convert:expr) => {{
                 let mut builder = AlignedBufferBuilder::new(layout.checked_elem_count()?)?;

@@ -107,6 +107,7 @@ impl Linearization {
 
     /// Apply one direction per input. The primal callback is never replayed.
     pub fn apply(&self, directions: &[Tensor]) -> Result<Vec<Tensor>> {
+        let _precision = autograd::AutocastGuard::new(None);
         let active = mode::active();
         if self.parent != 0 && self.parent != active.id {
             return Err(autograd::higher_order("linearize", self.inputs[0].dtype));
@@ -249,6 +250,7 @@ fn push(
 ) -> Result<Tensor> {
     use VjpRule::*;
     match rule {
+        Mixed(rule) => rule.push(node, i, d),
         Add => Ok(d.clone()),
         Statistics(stat) if mode::active().id == 0 => stat.push(i, d),
         SumAll { .. } => d.sum_all(),

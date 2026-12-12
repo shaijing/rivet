@@ -222,7 +222,12 @@ impl<T> AlignedBufferBuilder<T> {
             std::slice::from_raw_parts_mut(self.ptr.as_ptr().add(self.initialized), count)
         };
         for slot in slots {
-            slot.write(values.next().ok_or(Error::StorageOutOfBounds)?);
+            // Construct the error only on exhaustion. Eager ok_or can emit
+            // an Error destructor call for every successfully written pixel.
+            let Some(value) = values.next() else {
+                return Err(Error::StorageOutOfBounds);
+            };
+            slot.write(value);
         }
         if values.next().is_some() {
             return Err(Error::StorageOutOfBounds);
@@ -258,7 +263,9 @@ impl<T> AlignedBufferBuilder<T> {
         let (red, rest) = slots.split_at_mut(count);
         let (green, blue) = rest.split_at_mut(count);
         for ((red, green), blue) in red.iter_mut().zip(green).zip(blue) {
-            let [r, g, b] = pixels.next().ok_or(Error::StorageOutOfBounds)?;
+            let Some([r, g, b]) = pixels.next() else {
+                return Err(Error::StorageOutOfBounds);
+            };
             red.write(r);
             green.write(g);
             blue.write(b);
@@ -471,6 +478,19 @@ mod tests {
             }
         }
         impl ExactSizeIterator for IncorrectLength {}
+
+        let mut rgb = AlignedBufferBuilder::<u8>::new(9).unwrap();
+        for reported in [1, 3] {
+            let pairs = IncorrectLength([8, 9].into_iter(), reported);
+            assert!(rgb.extend_planar_rgb(pairs.map(|x| [x; 3])).is_err());
+            assert_eq!(rgb.remaining(), 9);
+        }
+        rgb.extend_planar_rgb([[1, 4, 7], [2, 5, 8], [3, 6, 9]].into_iter())
+            .unwrap();
+        assert_eq!(
+            rgb.finish().unwrap().as_slice(),
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9]
+        );
 
         let mut builder = AlignedBufferBuilder::<u8>::new(4).unwrap();
         builder.write_next(1).unwrap();

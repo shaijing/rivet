@@ -8,6 +8,13 @@ impl Tensor {
     /// dimensions. transpose swaps A's last two axes before multiplication.
     /// CPU F32/F64 only; the result has shape [...,M].
     pub fn batch_mv(&self, x: &Self, transpose: bool) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(self, x) {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            return policy
+                .rounded(self)?
+                .batch_mv(&policy.rounded(x)?, transpose);
+        }
         self.check_linear_peer(x)?;
         dispatch!(self, "batch_mv", mv, self, x, None, transpose, 1.0, 0.0)
     }
@@ -22,6 +29,19 @@ impl Tensor {
         beta: f64,
         transpose: bool,
     ) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(a, x)
+            && precision::eligible(self)
+        {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            return precision::full(self)?.batch_addmv(
+                &policy.rounded(a)?,
+                &policy.rounded(x)?,
+                alpha,
+                beta,
+                transpose,
+            );
+        }
         self.check_linear_peer(a)?;
         self.check_linear_peer(x)?;
         dispatch!(

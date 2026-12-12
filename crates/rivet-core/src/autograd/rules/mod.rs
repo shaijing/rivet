@@ -87,6 +87,7 @@ pub(super) fn apply_with(
     let ctx = Context(node, transpose);
     match rule {
         VjpRule::Linearized(trace) => apply_with(node, &trace.0, position, grad, transpose),
+        VjpRule::Mixed(rule) => rule.apply(node, position, grad),
         VjpRule::Checkpoint(rule) => rule.apply(node, grad),
         VjpRule::Custom(rule) => {
             rule.apply(grad)?

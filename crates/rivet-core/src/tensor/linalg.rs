@@ -1,4 +1,6 @@
 use super::{ExclusiveTensor, Tensor, Tensor_, TensorId};
+#[cfg(feature = "autograd")]
+use crate::autograd::precision;
 use crate::cpu_backend::buffer::AlignedBuffer;
 use crate::cpu_backend::linalg::{self, Input, LinearFloat};
 use crate::storage::{Storage, validate_layout_for_storage};
@@ -93,6 +95,18 @@ impl Tensor {
     /// The addend must have exactly the output shape; no broadcasting occurs.
     /// A zero beta ignores addend values, and a zero alpha ignores products.
     pub fn addmm(&self, lhs: &Self, rhs: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(lhs, rhs)
+            && precision::eligible(self)
+        {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            return precision::full(self)?.addmm(
+                &policy.rounded(lhs)?,
+                &policy.rounded(rhs)?,
+                alpha,
+                beta,
+            );
+        }
         self.check_linear_peer(lhs)?;
         self.check_linear_peer(rhs)?;
         let output = dispatch!(self, "addmm", addmm, self, lhs, rhs, alpha, beta)?;
@@ -104,6 +118,18 @@ impl Tensor {
 
     /// Computes `beta * self + alpha * matrix @ vector` with strict shapes.
     pub fn addmv(&self, matrix: &Self, vector: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(matrix, vector)
+            && precision::eligible(self)
+        {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            return precision::full(self)?.addmv(
+                &policy.rounded(matrix)?,
+                &policy.rounded(vector)?,
+                alpha,
+                beta,
+            );
+        }
         if self.rank() != 1 || matrix.rank() != 2 || vector.rank() != 1 {
             return Err(Error::MatmulShapeMismatch {
                 lhs: matrix.dims().to_vec(),
@@ -127,6 +153,11 @@ impl Tensor {
 
     /// Computes the outer product of two CPU F32/F64 rank-1 tensors.
     pub fn outer(&self, rhs: &Self) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(self, rhs) {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            return policy.rounded(self)?.outer(&policy.rounded(rhs)?);
+        }
         self.check_linear_peer(rhs)?;
         let output = dispatch!(self, "outer", outer, self, rhs, None, 1.0, 0.0)?;
         #[cfg(feature = "autograd")]
@@ -136,6 +167,18 @@ impl Tensor {
 
     /// Computes `beta * self + alpha * x * y^T` with an exact matrix addend.
     pub fn addr(&self, x: &Self, y: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(x, y)
+            && precision::eligible(self)
+        {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            return precision::full(self)?.addr(
+                &policy.rounded(x)?,
+                &policy.rounded(y)?,
+                alpha,
+                beta,
+            );
+        }
         self.check_linear_peer(x)?;
         self.check_linear_peer(y)?;
         let output = dispatch!(self, "addr", outer, x, y, Some(self), alpha, beta)?;
@@ -147,6 +190,10 @@ impl Tensor {
 
     /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
     pub fn norm_l1(&self) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.norm_l1();
+        }
         let output = dispatch!(self, "norm_l1", norm_l1, self)?;
         #[cfg(feature = "autograd")]
         let output = output.record_vector_norm(self, None, 1., "norm_l1")?;
@@ -156,6 +203,13 @@ impl Tensor {
     /// Computes `A^T A` when `transpose=true`, otherwise `A A^T`.
     /// The result is a full symmetric matrix, not a triangular representation.
     pub fn gram(&self, transpose: bool) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::current_autocast()
+            && precision::eligible(self)
+        {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            return policy.rounded(self)?.gram(transpose);
+        }
         let output = dispatch!(self, "gram", gram, self, transpose)?;
         #[cfg(feature = "autograd")]
         let output = output.record_gram(self, None, transpose, false, (1., 0.))?;

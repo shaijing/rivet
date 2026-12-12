@@ -29,7 +29,7 @@ assert not x.supports_backward("floor")
 assert x.supports("log_softmax")
 ```
 
-[逐项验收](../tests/test_autograd_capabilities.py) 检查上表 15 个名字的查询、两种精度、连续与转置布局、记录关闭、错误种子和正常反传。另有[索引与切片](autograd-indexing.md)、[分支与激活](autograd-activation.md)、[特征归一化](autograd-normalization.md)和[辅助结果](autograd-aux.md)的公式和示例。已有算子见[一阶求导指南](autograd-recording.md)。GPU 和自动混合精度仍未开放。
+[逐项验收](../tests/test_autograd_capabilities.py) 检查上表 15 个名字的查询、两种精度、连续与转置布局、记录关闭、错误种子和正常反传。另有[索引与切片](autograd-indexing.md)、[分支与激活](autograd-activation.md)、[特征归一化](autograd-normalization.md)和[辅助结果](autograd-aux.md)的公式和示例。已有算子见[一阶求导指南](autograd-recording.md)。GPU 尚未开放。CPU 可选择[混合精度](autograd-mixed-precision.md)，直接追踪的叶子仍为 F32、F64。
 
 
 ## 数学与组合运算

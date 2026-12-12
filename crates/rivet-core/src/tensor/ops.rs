@@ -2,6 +2,8 @@ use super::Tensor;
 #[cfg(feature = "autograd")]
 use crate::autograd::graph::ProductOp;
 #[cfg(feature = "autograd")]
+use crate::autograd::precision;
+#[cfg(feature = "autograd")]
 use crate::autograd::{ActivationRule, ArithmeticRule, LocalOp, VjpRule};
 use crate::ops::{BinaryOp, CmpOp, ElementwiseOp, ReduceOp, UnaryOp};
 use crate::storage::Storage;
@@ -49,6 +51,10 @@ impl Tensor {
     }
 
     fn broadcast_binary(&self, rhs: &Self, op: BinaryOp) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote_pair(self, rhs) {
+            return precision::full(self)?.broadcast_binary(&precision::full(rhs)?, op);
+        }
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -97,6 +103,10 @@ impl Tensor {
     }
 
     pub fn add(&self, rhs: &Self) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote_pair(self, rhs) {
+            return precision::full(self)?.add(&precision::full(rhs)?);
+        }
         let output = self.binary(rhs, BinaryOp::Add)?;
         #[cfg(feature = "autograd")]
         let output = output.record_add(self, rhs)?;
@@ -104,6 +114,10 @@ impl Tensor {
     }
 
     pub fn sub(&self, rhs: &Self) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote_pair(self, rhs) {
+            return precision::full(self)?.sub(&precision::full(rhs)?);
+        }
         let output = self.binary(rhs, BinaryOp::Sub)?;
         #[cfg(feature = "autograd")]
         let output = output.record([self, rhs], || Ok(VjpRule::Arithmetic(ArithmeticRule::Sub)))?;
@@ -111,6 +125,10 @@ impl Tensor {
     }
 
     pub fn mul(&self, rhs: &Self) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote_pair(self, rhs) {
+            return precision::full(self)?.mul(&precision::full(rhs)?);
+        }
         let output = self.binary(rhs, BinaryOp::Mul)?;
         #[cfg(feature = "autograd")]
         let output = output.record_product(self, rhs, ProductOp::Mul)?;
@@ -118,6 +136,10 @@ impl Tensor {
     }
 
     pub fn div(&self, rhs: &Self) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote_pair(self, rhs) {
+            return precision::full(self)?.div(&precision::full(rhs)?);
+        }
         let output = self.binary(rhs, BinaryOp::Div)?;
         #[cfg(feature = "autograd")]
         let output = output.record([self, rhs], || {
@@ -298,6 +320,10 @@ impl Tensor {
 
     /// Computes the dot product of two same-shaped floating-point vectors.
     pub fn dot(&self, rhs: &Self) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(self, rhs) {
+            return policy.product(self, rhs, precision::Product::Dot);
+        }
         if self.rank() != 1 || rhs.rank() != 1 || self.shape() != rhs.shape() {
             return Err(Error::ShapeMismatchBinary {
                 lhs: self.dims().to_vec(),
@@ -324,6 +350,10 @@ impl Tensor {
 
     /// Computes the Frobenius/L2 norm of all elements.
     pub fn norm(&self) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.norm();
+        }
         let storage = self.storage();
         let storage = Storage::norm(storage, self.layout())?;
         let output = Self::from_exact_owned_storage(storage, Shape::from(()))?;
@@ -345,6 +375,10 @@ impl Tensor {
             (2, 1) => return self.mv(rhs),
             (1, 2) => return self.unsqueeze(0)?.matmul(rhs)?.squeeze(0),
             _ => {}
+        }
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(self, rhs) {
+            return policy.product(self, rhs, precision::Product::Matrix);
         }
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
@@ -406,6 +440,10 @@ impl Tensor {
         if rhs.rank() == 1 {
             let y = self.broadcast_matmul(&rhs.unsqueeze(1)?)?;
             return y.squeeze(y.rank() - 1);
+        }
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(self, rhs) {
+            return policy.product(self, rhs, precision::Product::Batched);
         }
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
@@ -512,6 +550,10 @@ impl Tensor {
     }
 
     fn sum_axis(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.sum_axis(dim, keepdim);
+        }
         let output = self.reduce_dim(dim, keepdim, ReduceOp::Sum)?;
         #[cfg(feature = "autograd")]
         let output = output.record_reduction(self, &[dim], None)?;
@@ -528,6 +570,10 @@ impl Tensor {
 
     pub fn sum_all(&self) -> Result<Self> {
         #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.sum_all();
+        }
+        #[cfg(feature = "autograd")]
         if self.requires_grad() {
             // Match Python's sum over all axes, including the identity on a
             // scalar (preserve -0.0) and the single-axis vector fast path.
@@ -542,6 +588,10 @@ impl Tensor {
     }
 
     fn mean_axis(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.mean_axis(dim, keepdim);
+        }
         self.dim(dim)?;
         if self.dtype() == DType::I64 {
             return self.mean_dims(&[dim as isize], keepdim);
@@ -568,6 +618,10 @@ impl Tensor {
     }
 
     pub fn mean_all(&self) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.mean_all();
+        }
         if self.dtype() == DType::I64 {
             return self.mean_dims(&(0..self.rank() as isize).collect::<Vec<_>>(), false);
         }
@@ -580,6 +634,10 @@ impl Tensor {
 
     /// Computes cumulative sums along one dimension.
     pub fn cumsum(&self, dim: usize) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.cumsum(dim);
+        }
         if self.rank() == 0 {
             return Ok(self.untracked_alias());
         }
@@ -593,6 +651,10 @@ impl Tensor {
     }
 
     fn log_sum_exp_dim(&self, dim: usize) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.log_sum_exp_dim(dim);
+        }
         self.dim(dim)?;
         let storage = self.storage();
         let storage = Storage::log_sum_exp(storage, self.layout(), dim)?;

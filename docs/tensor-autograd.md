@@ -1,8 +1,17 @@
 # Rivet Tensor 自动微分设计
 
-**状态**　已交付 [CPU F32/F64 一阶求导](autograd-recording.md)、[多输入与辅助结果](autograd-aux.md)、[线性回归训练闭环](autograd-training.md)和 [P1 数据与模型算子](autograd-support.md)。另支持[嵌套二阶求导](autograd-higher.md)、[半精度输入提升](autograd-precision.md)、[卷积与池化](autograd-spatial.md)以及[频域反传](autograd-spectral.md)。另见[接口契约](autograd-contract.md)、[入口分类](autograd-inventory.md)与[推理基线](autograd-baseline.md)。
+**状态**　CPU F32/F64 支持[按阶数查询能力](autograd-support.md)、[直接查询梯度](autograd-gradients.md)、[多输入输出 VJP](autograd-vjp.md)与[嵌套二阶求导](autograd-higher.md)。训练可选[混合精度](autograd-mixed-precision.md)、[损失缩放](autograd-scaler.md)、[检查点](autograd-checkpoint.md)和[并行反传](autograd-parallel.md)。
 
-### 已提供的诊断
+| 目标 | 文档 |
+| --- | --- |
+| 建图和训练 | [基础指南](autograd-recording.md)、[多参数](autograd-multi.md)、[辅助输出](autograd-aux.md)、[线性回归](autograd-training.md) |
+| 函数变换 | [JVP 与线性化](autograd-forward.md)、[Jacobian、Hessian 和 HVP](autograd-jacobian.md)、[vmap](autograd-vmap.md)、[批量 VJP](autograd-batched.md) |
+| 参数树 | [Python](autograd-parameter-trees.md)、[Rust](autograd-rust-trees.md)、[静态容器](autograd-vjp-tree.md) |
+| 扩展和调试 | [自定义导数](autograd-custom.md)、[梯度检查](autograd-check.md)、[hook 与异常](autograd-debug.md)、[图导出](autograd-inspection.md) |
+| 执行成本 | [执行计划](autograd-execution.md)、[节点与快照](autograd-graph-storage.md)、[基准](autograd-baseline.md)、[完整验收对照](autograd-validation.md) |
+| 接口覆盖 | [契约](autograd-contract.md)、[入口分类](autograd-inventory.md)、[低精度提升](autograd-precision.md) |
+
+## 已提供的诊断
 
 Rust 的可选 feature `autograd` 默认关闭。启用后可匹配 `rivet_core::Error::Autograd(err)`，其中 `err` 为 [AutogradError](../crates/rivet-core/src/autograd/mod.rs)。Python 扩展已启用该 feature，导出 `rivet.autograd.AutogradError`，继承 `RuntimeError`。两端都保留 `op`、`dtype` 和 `reason`。Python 的 `dtype` 采用 Rust `DType::name()`，`kind` 采用 Rust `AutogradErrorKind::name()`，调用方可以按类别处理错误。
 
@@ -12,6 +21,7 @@ Rust 的可选 feature `autograd` 默认关闭。启用后可匹配 `rivet_core:
 | `InvalidLeaf` | 输入类型或节点状态不允许建立叶子 |
 | `SeedMismatch` | 缺少必要种子，或形状、类型、设备不符 |
 | `BackwardUnsupported` | 算子或特定输入缺少反向规则 |
+| `Anomaly` | 检测到非有限梯度 |
 | `HigherOrderUnsupported` | 请求尚未支持的高阶求导 |
 | `LockPoisoned` | 叶子梯度锁因先前的 panic 而中毒 |
 
@@ -131,17 +141,24 @@ v = Tensor([2., 3.], dtype="float64")
 assert pullback(v).numpy().tolist() == [8., -18.]
 ```
 
-Rust 单输入接口采用以下签名。返回闭包持有 f，允许 f 借用模型和常量，避免强加 `'static`、`Send` 或 `Sync`。调用一次即完成一次求导，每次调用创建独立的输入叶子。需要跨线程共享时由 Rust 根据捕获内容推导约束。
+下面用类型约束展示 Rust 单输入接口。返回闭包持有 f，允许 f 借用模型和常量，避免强加 `'static`、`Send` 或 `Sync`。调用一次即完成一次求导，每次调用创建独立的输入叶子。需要跨线程共享时由 Rust 根据捕获内容推导约束。
 
 ```rust
-pub fn grad<F>(f: F) -> impl Fn(&Tensor) -> Result<Tensor>
-where F: Fn(&Tensor) -> Result<Tensor>;
+use rivet_core::{Device, Result, Tensor, autograd::{grad, value_and_grad, vjp, Pullback}};
 
-pub fn value_and_grad<F>(f: F) -> impl Fn(&Tensor) -> Result<(Tensor, Tensor)>
-where F: Fn(&Tensor) -> Result<Tensor>;
+fn verify<F>(f: F, x: &Tensor) -> Result<()>
+where F: Fn(&Tensor) -> Result<Tensor> {
+    let derivative = grad(&f);
+    let both = value_and_grad(&f);
+    let _: Tensor = derivative(x)?;
+    let _: (Tensor, Tensor) = both(x)?;
+    let _: (Tensor, Pullback) = vjp(&f, x)?;
+    Ok(())
+}
 
-pub fn vjp<F>(f: F, x: &Tensor) -> Result<(Tensor, Pullback)>
-where F: FnOnce(&Tensor) -> Result<Tensor>;
+fn main() -> Result<()> {
+    verify(Tensor::square, &Tensor::full(2f64, (), &Device::Cpu)?)
+}
 ```
 
 `Pullback` 持有图根和目标节点标识，前向返回后即可释放 f。它实现 `apply(&self, seed: &Tensor)`。函数变换默认返回脱离本次追踪的值，调用者原来的 `.grad` 始终保持不变。
@@ -173,49 +190,14 @@ Rust 已提供 `value_and_grad_with_aux` 等变换，Python 支持 `has_aux=True
 
 ### 4.1 分开数值、节点和梯度
 
-建议将以下字段添加到 [Tensor_](../crates/rivet-core/src/tensor/mod.rs)，用 Cargo feature `autograd` 控制编译。Python 扩展启用此 feature。关闭 feature 的 Rust 构建保留当前布局和执行路径。
-
-```rust
-// Tensor_ 内的新增字段
-#[cfg(feature = "autograd")]
-history: Option<Arc<Node>>,
-```
-
-```rust
-// 内部结构示意，省略错误处理和模块限定名
-struct Node {
-    id: TensorId,
-    kind: NodeKind,
-}
-
-enum NodeKind {
-    Leaf { slot: Option<GradSlot> },
-    Op { inputs: Box<[Option<Arc<Node>>]>, rule: VjpRule },
-}
-
-struct GradSlot(Mutex<Option<Tensor>>);
-
-enum VjpRule {
-    Add,
-    Mul { lhs: Option<SavedTensor>, rhs: Option<SavedTensor> },
-    Sum { input: Shape, axes: Box<[usize]>, keepdim: bool },
-    Permute { inverse: Box<[usize]> },
-    // 其余规则按原语添加
-}
-
-struct SavedTensor {
-    storage: Arc<Storage>,
-    layout: Layout,
-    // dtype 和 device 可从 storage 取得
-}
-```
+[Tensor_](../crates/rivet-core/src/tensor/mod.rs) 通过可选的 `history: Option<Arc<Node>>` 持有[图节点](../crates/rivet-core/src/autograd/graph.rs)。Rust 使用 `autograd` feature 控制编译，Python 扩展默认启用。普通张量不分配节点。每个节点含逻辑身份、追踪层和可选外层投影。一元、二元边直接内联，多输入边按需分配。可选调试状态按需初始化，详情见[梯度观察](autograd-debug.md)。
 
 - 每个被追踪的逻辑输出使用自身 `TensorId` 标识节点。克隆句柄保留身份。真实视图有独立 id，即使共享同一存储。重复操作数在输入边数组中保留重复位置。不得按存储地址合并梯度。
 - `require_grad()` 为普通值创建共享存储、独立 id 的新叶子。函数变换创建无持久槽的临时叶子。`detach()` 创建无历史的共享句柄。保留原句柄及其别名的语义。
 - 节点只强引用父节点和所需数值。保存输出时只能持有去图的数值快照，禁止节点持有带自身历史的输出 Tensor。叶子槽中的梯度也必须去图。这样不会形成 `Arc` 强引用环。
-- 梯度规则按需求保存值。加法无需保存输入数据。乘法仅左侧需要梯度时只保存右值，反之亦然。指数函数保存输出，归约只保存形状与轴。视图快照可能保留很大的底层分配，先测量再决定是否复制小切片。
+- 梯度规则按需求保存值。加法无需保存输入数据。乘法仅左侧需要梯度时只保存右值，反之亦然。指数函数按数值范围和嵌套状态保存输入或输出。求和和均值仅保存形状与轴信息，统计量按需要保存输入。视图快照可能保留很大的底层分配，先测量再决定是否复制小切片。
 - 通过 `Arc` 保存值可复用当前不可变存储。扩展 [try_into_exclusive](../crates/rivet-core/src/tensor/access.rs) 时显式拒绝带历史的句柄，失败返回原值。即使调用者已 detach，只要快照仍共享存储，现有唯一所有权检查也必须失败。对外部可写别名无法保证内容稳定时，在保存前复制或拒绝追踪。
-- 初期只支持一层反向追踪，节点只含 Rust 数据，保持 `Tensor: Send + Sync`。用自定义 Debug 摘要展示 id 和算子名，避免递归打印整张图。长链释放采用迭代拆边，只展开成功取得唯一所有权的节点。
+- 反向变换最多嵌套两层，回调要求线程安全，保持 `Tensor: Send + Sync`。用自定义 Debug 摘要展示 id 和算子名，避免递归打印整张图。长链释放采用迭代拆边，只展开成功取得唯一所有权的节点。
 
 ### 4.2 在哪个层次记录运算
 
@@ -252,17 +234,17 @@ vjp(f, x) → pullback(v)    ─┘                              ├→ 按参�
 
 ### 5.2 生命周期、并发与失败
 
-**首版选择可重复反传**。只要输出或 `Pullback` 仍持有根，其图和必要快照就存活。第二次反传使用独立的临时梯度槽，pullback 复用只读计划。释放最后一个根时自动回收不可达节点，保留叶子不会反向持有子图。此语义与 PyTorch 默认反传后释放中间保存值的行为有差异。首版不提供 `retain_graph`。训练日志若需要长期保存损失值，应存入脱离历史的 Tensor 或标量。
+**首版选择可重复反传**。只要输出或 `Pullback` 仍持有根，其图和必要快照就存活。第二次反传使用独立的临时梯度槽，pullback 复用只读计划。释放最后一个根时自动回收不可达节点，保留叶子不会反向持有子图。此语义与 PyTorch 默认反传后释放中间保存值的行为有差异。重复反传不需要 `retain_graph`。训练日志若需要长期保存损失值，应存入脱离历史的 Tensor 或标量。
 
 - 普通反向运算使用无历史的数值和种子，不记录梯度的计算过程。函数变换每次调用只执行一次 f，支持按实际执行的分支建图，不回放随机数和副作用。
 - 多次函数式求导可共享不可变图。并发 `backward` 先独立计算，再按稳定的 TensorId 顺序锁定相关叶子，计算所有待提交的新值，成功后统一替换。避免在持锁期间调用 Python 回调。锁中毒或计算失败转换为 Rust 错误，保留原有梯度。并发批次的浮点累加顺序不保证逐位一致。
-- `zero_grad` 与提交共享叶子锁，训练循环负责规定清空与反传的先后。首版反向拓扑遍历保持单线程，各张量内核仍可使用已有并行实现。
+- `zero_grad` 与提交共享叶子锁，训练循环负责规定清空与反传的先后。默认串行遍历拓扑。可选择[并行调度](autograd-parallel.md)，张量内核仍可使用已有并行实现。
 - `no_grad(|| ...)` 对应 Python `with no_grad():`。用线程局部嵌套状态和不可跨线程移动的 RAII guard 恢复模式，覆盖提前返回、错误和异常。函数变换进入自己的显式启用作用域，f 内部的 `no_grad` 仍有效。状态只影响记录，不存放整张图。工作线程若执行 Tensor 级逻辑，需要显式传递模式。
 - 函数变换对本次所选参数创建新叶子，反向只求这些叶子的梯度。对于闭包捕获的已有历史，前向允许复用其数值，目标裁剪阻止提交到外部槽。禁止通过改写调用者的 `requires_grad` 标记实现隔离。
 
 ### 5.3 训练更新示例
 
-下例假定 P0b 已完成。持久叶子的值保持不可变，更新后重新绑定参数。新叶子有新的 id，梯度槽初始为空。若以后引入优化器，应使用独立的参数标识维护动量等跨步状态，不能直接以每步变化的 TensorId 为键。
+持久叶子的值保持不可变，更新后重新绑定参数。新叶子有新的 id，梯度槽初始为空。若以后引入优化器，应使用独立的参数标识维护动量等跨步状态，不能直接以每步变化的 TensorId 为键。
 
 ```python
 from rivet import Tensor
@@ -302,7 +284,7 @@ for _ in range(3):
 
 - 只有受支持的浮点张量可成为叶子。整数、U8 掩码、索引和比较结果不携带梯度。允许这些值作为选择条件或索引。浮点转整数、量化以及跨 NumPy、DLPack、文件的往返必须明确告知调用者梯度边界，要求对追踪值先 detach 再导出。
 - 未支持的浮点操作只要收到追踪输入就返回包含算子名、dtype 和原因的错误。普通无追踪输入沿用已有实现。对标量提取和外部库转换，提供显式的停梯度路径，不隐式转换为可微的数值。
-- 排序、离散采样、伪量化和自动混合精度仍有限制。最大池化并列值按行优先选首项。频域求导使用末轴实虚对的实内积。
+- 离散采样与伪量化没有隐式导数。排序仅将值的梯度送回选中位置。最大池化并列值按行优先选首项。频域求导使用末轴实虚对的实内积。
 
 ## 7. Rust 模块与 Python 绑定
 

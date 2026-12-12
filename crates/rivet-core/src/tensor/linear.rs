@@ -1,5 +1,7 @@
 //! Diagonal views, triangular selection and vector statistics.
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::precision;
 use crate::cpu_backend::utils::{BinaryElement, ReduceElement, ValidatedValues};
 use crate::ops::BinaryOp;
 use crate::{DType, Device, Error, Layout, Result, Shape, WithDType};
@@ -361,6 +363,10 @@ impl Tensor {
     /// Lp norm along one axis. p=0 counts nonzero entries and +inf uses
     /// the largest absolute value. Empty lanes reduce to zero.
     pub fn vector_norm(&self, dim: usize, p: f64, keepdim: bool) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.vector_norm(dim, p, keepdim);
+        }
         let width = self.dim(dim)?;
         float_input(self, "vector_norm")?;
         if p.is_nan() || p < 0. {
@@ -404,6 +410,10 @@ impl Tensor {
     /// Divide each vector by max(norm, eps). A zero vector remains zero,
     /// including when eps is zero.
     pub fn normalize(&self, dim: usize, p: f64, eps: f64) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.normalize(dim, p, eps);
+        }
         let width = self.dim(dim)?;
         float_input(self, "normalize")?;
         if p.is_nan() || p <= 0. {
@@ -445,6 +455,10 @@ impl Tensor {
     /// Broadcast inputs, normalize each L2 norm separately with eps, and
     /// compute their dot product in F64. The vector axis is removed.
     pub fn cosine_similarity(&self, rhs: &Self, dim: usize, eps: f64) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if precision::promote_pair(self, rhs) {
+            return precision::full(self)?.cosine_similarity(&precision::full(rhs)?, dim, eps);
+        }
         float_input(self, "cosine_similarity")?;
         if eps < 0. || !eps.is_finite() {
             return Err(invalid(

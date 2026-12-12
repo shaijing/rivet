@@ -98,6 +98,7 @@ impl ProductOp {
 
 #[derive(Clone)]
 pub(crate) enum VjpRule {
+    Mixed(super::precision::MixedRule),
     Checkpoint(super::checkpoint::CheckpointRule),
     Custom(super::custom::CustomRule),
     // Output metadata is needed only for a forward sweep, e.g. to push
@@ -179,6 +180,7 @@ impl fmt::Debug for Node {
             NodeKind::Leaf { .. } => summary.field("op", &"leaf"),
             NodeKind::Op { rule, .. } => match rule {
                 VjpRule::Linearized(trace) => summary.field("linearized", &trace.1),
+                VjpRule::Mixed(rule) => summary.field("mixed", rule),
                 VjpRule::Checkpoint(_) => summary.field("op", &"checkpoint"),
                 VjpRule::Custom(rule) => summary.field("op", &rule.op_name()),
                 VjpRule::Spectral(rule) => summary.field("spectral", rule),
@@ -215,42 +217,26 @@ impl fmt::Debug for Node {
 
 impl Node {
     pub(crate) fn new(id: TensorId, kind: NodeKind) -> Self {
-        let NodeKind::Op { inputs, rule } = &kind else {
-            return Self {
-                id,
-                extras: Default::default(),
-                kind,
-                layer: Layer::default(),
-                outer: None,
-            };
+        let layer = match &kind {
+            NodeKind::Leaf { .. } => Layer::default(),
+            NodeKind::Op { inputs, .. } => inputs
+                .iter()
+                .flatten()
+                .map(|p| p.layer)
+                .max_by_key(|l| l.id)
+                .unwrap_or_default(),
         };
-        let layer = inputs
-            .iter()
-            .flatten()
-            .map(|p| p.layer)
-            .max_by_key(|l| l.id)
-            .unwrap_or_default();
-        // All inner edges terminate at temporary leaves. For the outer
-        // graph, substitute their original histories and preserve captures.
-        let outer = if layer.parent != 0 {
-            let parents = Inputs::new(inputs.iter().map(|p| Self::project(p, layer.parent)));
-            parents.iter().any(Option::is_some).then(|| {
-                Arc::new(Self {
-                    id: TensorId::new(),
-                    extras: Default::default(),
-                    kind: NodeKind::Op {
-                        inputs: parents,
-                        rule: rule.clone(),
-                    },
-                    layer: Layer {
-                        id: layer.parent,
-                        parent: 0,
-                    },
-                    outer: None,
-                })
-            })
-        } else {
+        Self::in_layer(id, kind, layer)
+    }
+
+    // Recording already validated all input layers. In the ordinary
+    // non-nested case there is no need to read the input edges again.
+    #[inline]
+    pub(crate) fn in_layer(id: TensorId, kind: NodeKind, layer: Layer) -> Self {
+        let outer = if layer.parent == 0 {
             None
+        } else {
+            Self::projection(&kind, layer)
         };
         Self {
             id,
@@ -259,6 +245,30 @@ impl Node {
             layer,
             outer,
         }
+    }
+
+    fn projection(kind: &NodeKind, layer: Layer) -> Option<Arc<Self>> {
+        let NodeKind::Op { inputs, rule } = kind else {
+            return None;
+        };
+        // All inner edges terminate at temporary leaves. For the outer
+        // graph, substitute their original histories and preserve captures.
+        let parents = Inputs::new(inputs.iter().map(|p| Self::project(p, layer.parent)));
+        parents.iter().any(Option::is_some).then(|| {
+            Arc::new(Self {
+                id: TensorId::new(),
+                extras: Default::default(),
+                kind: NodeKind::Op {
+                    inputs: parents,
+                    rule: rule.clone(),
+                },
+                layer: Layer {
+                    id: layer.parent,
+                    parent: 0,
+                },
+                outer: None,
+            })
+        })
     }
 
     pub(crate) fn project(edge: &Option<Arc<Self>>, parent: u64) -> Option<Arc<Self>> {

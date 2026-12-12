@@ -70,6 +70,17 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(self, a) {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            return precision::full(self)?.gram_update(
+                &policy.rounded(a)?,
+                transpose,
+                alpha,
+                beta,
+                upper,
+            );
+        }
         self.check_linear_peer(a)?;
         let output = dispatch!(
             self,
@@ -140,6 +151,18 @@ impl Tensor {
     /// Adds a matrix product per broadcast batch. The addend must exactly
     /// match the resulting batch shape; no addend broadcasting occurs.
     pub fn baddbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(a, b)
+            && precision::eligible(self)
+        {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            return precision::full(self)?.baddbmm(
+                &policy.rounded(a)?,
+                &policy.rounded(b)?,
+                alpha,
+                beta,
+            );
+        }
         self.check_linear_peer(a)?;
         self.check_linear_peer(b)?;
         let (a, b, shape) = broadcast_inputs(a, b, false)?;
@@ -154,6 +177,18 @@ impl Tensor {
     /// Adds the sum of all products across the broadcast batch dimensions.
     /// Writes every product directly into one matrix allocation.
     pub fn addbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(a, b)
+            && precision::eligible(self)
+        {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            return precision::full(self)?.addbmm(
+                &policy.rounded(a)?,
+                &policy.rounded(b)?,
+                alpha,
+                beta,
+            );
+        }
         self.check_linear_peer(a)?;
         self.check_linear_peer(b)?;
         let (a, b, shape) = broadcast_inputs(a, b, true)?;

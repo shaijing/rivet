@@ -62,6 +62,7 @@ struct Plan {
     input: Arc<SavedTensor>,
     function: Arc<Function>,
     draws: streams::Trace,
+    precision: Option<super::MixedPrecision>,
 }
 
 #[derive(Clone)]
@@ -82,6 +83,7 @@ impl CheckpointRule {
         let _scope = mode::local_reverse();
         let (y, pull) = vjp(
             |t| {
+                let _precision = super::AutocastGuard::new(self.0.precision);
                 streams::replay(&self.0.draws, || {
                     invoke(&*self.0.function, t, mode::active().id)
                 })
@@ -134,6 +136,7 @@ where
             input: x.save_value("checkpoint")?,
             function: Arc::new(f),
             draws,
+            precision: super::current_autocast(),
         }))))
     })
 }

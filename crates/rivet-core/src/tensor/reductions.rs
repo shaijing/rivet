@@ -1,5 +1,7 @@
 //! Multi-axis reductions, joint statistics and scans.
 use super::Tensor;
+#[cfg(feature = "autograd")]
+use crate::autograd::precision;
 use crate::cpu_backend::reductions::{Aggregate, Reduction, Scan};
 use crate::{Error, Result, Shape, Storage};
 
@@ -172,6 +174,16 @@ impl Tensor {
         correction: usize,
         include_mean: bool,
     ) -> Result<(Self, Option<Self>)> {
+        #[cfg(feature = "autograd")]
+        if precision::promote(self) {
+            return precision::full(self)?.aggregate_dims(
+                dims,
+                keepdim,
+                op,
+                correction,
+                include_mean,
+            );
+        }
         let mut axes = self.normalize_axes(dims)?;
         axes.sort_unstable();
         let mut selected = vec![false; self.rank()];

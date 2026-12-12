@@ -5,6 +5,7 @@ use super::{AutogradError, AutogradErrorKind, Output, rules};
 use crate::{Error, Result, Tensor, TensorId};
 use std::collections::HashMap;
 use std::ops::Deref;
+pub(super) mod parallel;
 pub(super) mod plan;
 mod workspace;
 pub(super) use plan::PlanCache;
@@ -175,7 +176,7 @@ pub(super) fn run(
     }
 }
 
-fn traverse<N: Deref<Target = Node>>(
+fn traverse<N: Deref<Target = Node> + Sync>(
     plan: &BackwardPlan<N>,
     outputs: &[Output],
     seeds: &[Option<&Tensor>],
@@ -192,6 +193,9 @@ fn traverse<N: Deref<Target = Node>>(
                     .node
                     .check(slots[slot].as_ref().expect("initialized root slot"), "seed")?;
             }
+        }
+        if let Some(pool) = parallel::current() {
+            return pool.run(plan, slots, op, persistent);
         }
         let mut results = HashMap::new();
         let mut updates = Vec::new();
@@ -214,30 +218,17 @@ fn traverse<N: Deref<Target = Node>>(
                 NodeKind::Op { inputs, rule } => {
                     let (rest, edges) = remaining.split_at(remaining.len() - inputs.len());
                     remaining = rest;
-                    let mut custom = rule
-                        .custom()
-                        .filter(|_| edges.iter().any(|&p| p != SKIP))
-                        .map(|r| r.apply(&grad))
-                        .transpose()?
-                        .map(Vec::into_iter);
-                    for (position, &parent) in edges.iter().enumerate() {
-                        let supplied = custom.as_mut().and_then(Iterator::next);
-                        if parent != SKIP {
-                            let delta = match supplied {
-                                Some(value) => value,
-                                None => rules::apply(node, rule, position, &grad)?,
-                            };
-                            node.check(&delta, "pullback")?;
-                            let accumulated = slots[parent].is_some();
-                            add(&mut slots[parent], delta)?;
-                            if accumulated {
-                                node.check(
-                                    slots[parent].as_ref().expect("accumulated gradient"),
-                                    "accumulation",
-                                )?;
-                            }
+                    propagate(node, rule, edges, &grad, |parent, delta| {
+                        let accumulated = slots[parent].is_some();
+                        add(&mut slots[parent], delta)?;
+                        if accumulated {
+                            node.check(
+                                slots[parent].as_ref().expect("accumulated gradient"),
+                                "accumulation",
+                            )?;
                         }
-                    }
+                        Ok(())
+                    })?;
                     if persistent && let Some(retained) = node.retained() {
                         updates.push((node, retained, grad));
                         continue;
@@ -254,6 +245,33 @@ fn traverse<N: Deref<Target = Node>>(
         }
         Ok(results)
     })
+}
+
+fn propagate(
+    node: &Node,
+    rule: &super::VjpRule,
+    edges: &[usize],
+    grad: &Tensor,
+    mut emit: impl FnMut(usize, Tensor) -> Result<()>,
+) -> Result<()> {
+    let mut custom = rule
+        .custom()
+        .filter(|_| edges.iter().any(|&p| p != SKIP))
+        .map(|r| r.apply(grad))
+        .transpose()?
+        .map(Vec::into_iter);
+    for (position, &parent) in edges.iter().enumerate() {
+        let supplied = custom.as_mut().and_then(Iterator::next);
+        if parent != SKIP {
+            let delta = match supplied {
+                Some(value) => value,
+                None => rules::apply(node, rule, position, grad)?,
+            };
+            node.check(&delta, "pullback")?;
+            emit(parent, delta)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

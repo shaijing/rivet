@@ -2,6 +2,8 @@
 //! view and write directly in the requested output order.
 use super::Tensor;
 #[cfg(feature = "autograd")]
+use crate::autograd::precision;
+#[cfg(feature = "autograd")]
 use crate::autograd::{SpatialRule, VjpRule};
 use crate::cpu_backend::spatial as cpu;
 use crate::{Error, Result};
@@ -340,6 +342,19 @@ impl Tensor {
         options: ConvOptions<2>,
         transpose: bool,
     ) -> Result<Self> {
+        #[cfg(feature = "autograd")]
+        if let Some(policy) = precision::pair(self, weight)
+            && bias.is_none_or(precision::eligible)
+        {
+            let _guard = crate::autograd::AutocastGuard::new(None);
+            let bias = bias.map(precision::full).transpose()?;
+            return policy.rounded(self)?.convolve(
+                &policy.rounded(weight)?,
+                bias.as_ref(),
+                options,
+                transpose,
+            );
+        }
         self.spatial_peer(weight)?;
         if let Some(bias) = bias {
             self.spatial_peer(bias)?;

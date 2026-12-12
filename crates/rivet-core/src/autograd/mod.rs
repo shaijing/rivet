@@ -25,15 +25,20 @@ pub use jacobian::{
 pub use vmap::{VmapOptions, VmapRandomness, try_vmap, vmap, vmap_with};
 mod gradients;
 mod parameters;
+pub(crate) mod precision;
 mod query;
+mod scaler;
 use engine::Destination;
+pub use engine::parallel::{ParallelGuard, ParallelOptions, parallel_backward};
 pub use gradients::Gradients;
 pub use parameters::{
     Config, Tree, TreeLinearization, TreePullback, TreeSpec, grad_tree, hessian_tree, hvp_tree,
     jacfwd_tree, jacrev_tree, jvp_tree, linearize_tree, tree_flatten, value_and_grad_tree,
     vjp_tree,
 };
+pub use precision::{AutocastGuard, MixedPrecision, autocast, current_autocast};
 pub use query::{GradOptions, UnusedGrad, backward_many, gradients};
+pub use scaler::{LossScaleState, LossScaler};
 pub(crate) mod graph;
 pub(crate) mod mode;
 mod rules;
@@ -203,6 +208,7 @@ fn execute_with_plan(
     if outputs.iter().any(|o| o.parent != first.parent) {
         return Err(higher_order(op, first.dtype));
     }
+    let _precision = AutocastGuard::new(None);
     let _scope = mode::reverse(op, first.dtype, first.parent)?;
     let _recording = GradModeGuard::new(first.parent != 0);
     engine::run(outputs, seeds, destination, op, cache)
