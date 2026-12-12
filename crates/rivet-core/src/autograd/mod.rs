@@ -2,6 +2,8 @@
 //! Explicit backward accumulates into leaves. Function transforms return gradients directly.
 
 mod accumulation;
+mod scientific;
+pub use scientific::{OdeOptions, OdeSolution, OdeStrategy, implicit_ridge, ode_solve};
 mod curvature;
 pub use curvature::{
     CurvatureOperator, FisherMetric, SparseDerivative, SparsityPattern, fisher_operator,

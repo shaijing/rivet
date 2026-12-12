@@ -1,0 +1,111 @@
+{
+  "build_profile": "release",
+  "cases": {
+    "1": {
+      "✓": 14
+    },
+    "2": {
+      "✓": 169
+    },
+    "3": {
+      "✓": 9
+    }
+  },
+  "clang": "clang version 22.1.8 (Fedora 22.1.8-4.fc44)",
+  "cpu": "Intel(R) Core(TM) Ultra 7 270K Plus",
+  "cpu_affinity": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+  ],
+  "eager_worst_errors": {
+    "float32/batch": {
+      "case": "float32/acosh",
+      "max_abs": 1.1920928955078125e-07
+    },
+    "float32/d2": {
+      "case": "float32/rsqrt",
+      "max_abs": 1.52587890625e-05
+    },
+    "float32/d3": {
+      "case": "float32/rsqrt",
+      "max_abs": 0.00048828125
+    },
+    "float32/jvp": {
+      "case": "float32/rsqrt",
+      "max_abs": 9.5367431640625e-07
+    },
+    "float32/value": {
+      "case": "float32/acosh",
+      "max_abs": 1.1920928955078125e-07
+    },
+    "float32/vjp": {
+      "case": "float32/tan",
+      "max_abs": 1.1920928955078125e-07
+    },
+    "float64/batch": {
+      "case": "float64/expm1",
+      "max_abs": 2.220446049250313e-16
+    },
+    "float64/d2": {
+      "case": "float64/rsqrt",
+      "max_abs": 5.684341886080802e-14
+    },
+    "float64/d3": {
+      "case": "float64/rsqrt",
+      "max_abs": 9.094947017729282e-13
+    },
+    "float64/jvp": {
+      "case": "float64/sinh",
+      "max_abs": 4.440892098500626e-16
+    },
+    "float64/value": {
+      "case": "float64/expm1",
+      "max_abs": 2.220446049250313e-16
+    },
+    "float64/vjp": {
+      "case": "float64/expm1",
+      "max_abs": 4.440892098500626e-16
+    }
+  },
+  "extension_sha256": "ce3e3a11c69c3c512d071b101956dddb9ebcadb067165090b3c733511789d6a8",
+  "git_base": "64ad491cdc59836ae3d2a35c6a0771f61af171a1",
+  "git_dirty": true,
+  "input_seed": 121203,
+  "jax": "0.11.2",
+  "jax_backend": "cpu",
+  "jax_enable_x64": true,
+  "jax_source_review": "907b63dcc5171b2d2c88ea857a337794878d137a",
+  "jaxlib": "0.11.2",
+  "maturin": "maturin 1.15.0",
+  "numpy": "2.5.3",
+  "openblas_num_threads": "1",
+  "platform": "Linux 7.3.6-200.fc44.x86_64 x86_64",
+  "python": "3.13.15",
+  "rayon_num_threads": "1",
+  "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "scope_sha256": "6753bacd4a30f66d295572f85e326589c151415ccf9b71c9a4fb38704981fdec",
+  "tensor_allocator": "mimalloc",
+  "torch": "2.14.0+cu130"
+}

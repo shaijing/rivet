@@ -14,6 +14,7 @@ mod multi;
 mod parallel;
 mod precision;
 mod scaler;
+mod scientific;
 mod scan;
 mod transforms;
 mod tree;
@@ -62,6 +63,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     debug::register(m)?;
     checkpoint::register(m)?;
     scaler::register(m)?;
+    scientific::register(m)?;
     scan::register(m)?;
     implicit::register(m)?;
     loops::register(m)?;

@@ -1,0 +1,363 @@
+"""Reviewed correspondences for JAX 0.11.2. Export discovery lives in the runner.
+
+A group here is a scope note, never sufficient evidence for numerical parity.
+The runner checks that the groups partition the discovered primitives exactly.
+"""
+
+JAX_VERSION = "0.11.2"
+JAX_SOURCE = "907b63dcc5171b2d2c88ea857a337794878d137a"
+MODULES = (
+    "jax.lax",
+    "jax.lax.linalg",
+    "jax.extend.core.primitives",
+    "jax.custom_derivatives",
+    "jax.random",
+    "jax.interpreters.ad",
+    "jax",
+    "jax.numpy",
+    "jax.nn",
+    "jax.scipy.special",
+    "jax.custom_batching",
+    "jax.ad_checkpoint",
+    "jax.tree",
+    "jax.tree_util",
+    "jax.ref",
+    "jax.sharding",
+    "jax.ffi",
+    "jax.debug",
+    "jax.experimental.checkify",
+    "jax.experimental.jet",
+)
+
+# Keep the envelope explicit. New exported functions, including ones that look
+# unrelated to AD, must be reviewed before updating this snapshot.
+NON_TRANSFORMS = [
+    "block_until_ready",
+    "clear_caches",
+    "copy_to_host_async",
+    "default_backend",
+    "device_count",
+    "device_get",
+    "device_put",
+    "devices",
+    "ds",
+    "effects_barrier",
+    "empty_ref",
+    "free_ref",
+    "freeze",
+    "get_abstract_mesh",
+    "get_mesh",
+    "host_count",
+    "host_id",
+    "host_ids",
+    "live_arrays",
+    "local_device_count",
+    "local_devices",
+    "make_array_from_callback",
+    "make_array_from_process_local_data",
+    "make_array_from_single_device_arrays",
+    "make_mesh",
+    "make_user_context",
+    "new_ref",
+    "print_environment_info",
+    "process_count",
+    "process_index",
+    "process_indices",
+    "reshard",
+    "set_mesh",
+    "transfer_guard",
+    "typeof",
+]
+
+# Stable tuple order is the inner-to-outer order used for the cross product.
+PAIRED = (
+    "grad",
+    "value_and_grad",
+    "jacfwd",
+    "jacrev",
+    "jacobian",
+    "jvp",
+    "vjp",
+    "linearize",
+    "linear_transpose",
+    "hessian",
+    "vmap",
+    "jit",
+    "checkpoint",
+)
+
+# Keys are public API paths relative to jax. Each note names the difference or
+# the correspondence tested by the scalar composition harness.
+TRANSFORMS = {
+    "grad": "实标量导数。Rivet 另支持按声明位置选择显式关键字实参",
+    "value_and_grad": "输出与导数分别求值并相加用于嵌套",
+    "jacfwd": "前向 Jacobian，分块参数属于 Rivet 扩展",
+    "jacrev": "反向 Jacobian，分块参数属于 Rivet 扩展",
+    "jacobian": "两端均按反向 Jacobian 对照",
+    "jvp": "方向 2x，Rivet 单输入直接传 Tensor",
+    "vjp": "种子 x²，Rivet 单输入去掉外层元组",
+    "linearize": "一次线性化后代入方向 −x",
+    "linear_transpose": "先在求值点构造线性映射，再转置并代入 x",
+    "hessian": "标量 Hessian，未推广到任意静态叶子和布局",
+    "vmap": "把标量放入长度一的前轴，映射后求和",
+    "jit": "CPU 原生专用程序，依赖系统 clang，未宣称 XLA 选项兼容",
+    "checkpoint": "一元重计算，Rivet 显式传入输入",
+    "remat": "映射到 Rivet 的 checkpoint，未覆盖 JAX 的策略参数",
+}
+
+# (space-separated names, Rivet relationship, distinction)
+PARTIAL_TRANSFORMS = [
+    (
+        "experimental.jet.jet experimental.jet.jet2",
+        "jet / jet2",
+        "可追踪程序的 Taylor 系数，限验证过的算子和静态阶数",
+    ),
+    (
+        "pmap shard_map",
+        "CudaMesh.compile / shard",
+        "显式设备网格，未验证 JAX 轴名和设备分片约束",
+    ),
+    ("smap", "CudaMesh.shard", "支持显式分片，未验证 JAX 变换的静态分片规则"),
+    ("eval_shape", "eval_shape", "抽象输入和输出规格，限受检 SSA 范围"),
+    ("make_jaxpr", "make_ir", "可观察 SSA 和效果，载体与 Jaxpr 不同"),
+    ("fwd_and_bwd", "vjp / linearize", "可重用闭包，未提供独立的残差函数对"),
+    (
+        "custom_jvp custom_jvp.defjvp",
+        "custom_jvp.defjvp",
+        "显式方向和结构检查，参数接口不同",
+    ),
+    (
+        "custom_vjp custom_vjp.defvjp",
+        "custom_vjp.defvjp",
+        "支持残差树，自动转置需单独声明",
+    ),
+    ("custom_gradient", "custom_vjp", "可组合正反向规则，非内联返回反向闭包的接口"),
+    (
+        "custom_batching.custom_vmap custom_batching.custom_vmap.def_vmap",
+        "custom_vmap.def_vmap",
+        "具体张量的批规则，静态编译和随机策略有限制",
+    ),
+    ("custom_batching.sequential_vmap", "vmap", "具体输入逐样本执行，空批使用原型"),
+    ("lax.map", "vmap", "首轴逐样本回调，不保证 map 的分块和跟踪语义"),
+    ("lax.cond lax.switch", "cond / switch", "受检单结果分支，映射后按样本选择"),
+    ("lax.scan", "scan", "单张量状态和单步输出，静态展开"),
+    (
+        "lax.fori_loop lax.while_loop",
+        "fori_loop / while_loop",
+        "动态循环需显式预算，见动态反向对照",
+    ),
+    (
+        "lax.custom_linear_solve lax.custom_root",
+        "custom_linear_solve / custom_root",
+        "参数显式传入，求解器需满足残差标准，限一阶",
+    ),
+    ("numpy.vectorize", "vmap", "可提升批轴，未提供广义 ufunc 签名协议"),
+    (
+        "tree_util.register_pytree_node tree_util.tree_flatten",
+        "register_pytree_node / tree_flatten",
+        "叶子顺序和静态元数据范围需遵循 Rivet 树契约",
+    ),
+]
+
+MISSING_TRANSFORMS = [
+    ("custom_jvp.defjvps", "逐参数独立注册 JVP 的入口"),
+    ("custom_vjp.defvjp_with_logs", "反向日志的独立通道"),
+    ("custom_remat", "合并自定义重算与自定义反向的四回调协议"),
+    ("closure_convert", "将一般闭包环境转换为显式参数的公开接口"),
+    ("disable_jit ensure_compile_time_eval", "控制嵌套编译或强制编译时求值的作用域"),
+    ("named_call named_scope", "在生成的程序中保留用户命名区间"),
+    ("pure_callback", "编译程序调用任意纯宿主函数"),
+    ("lax.associative_scan", "关联操作的并行前缀扫描"),
+]
+
+# Public primitive export stems mapped to cases from check_autograd_matrix.
+# A trace must actually contain the indicated JAX Primitive object. E.g. the
+# existing switch probe uses a fixed branch reference, so it is NOT listed.
+SSA = {
+    "sin": "sin",
+    "cos": "cos",
+    "log": "log",
+    "exp": "exp",
+    "tanh": "tanh",
+    "sqrt": "sqrt",
+    "erf": "erf",
+    "erfc": "erfc",
+    "erf_inv": "erfinv",
+    "lgamma": "lgamma",
+    "digamma": "digamma",
+    "polygamma": "polygamma",
+    "regularized_incomplete_beta": "betainc",
+    "zeta": "zeta",
+    "logistic": "sigmoid",
+    "neg": "neg",
+    "convert_element_type": "cast",
+    "add": "add",
+    "sub": "sub",
+    "mul": "mul",
+    "div": "div",
+    "pow": "pow",
+    "atan2": "atan2",
+    "dot_general": "matmul",
+    "reduce_sum": "sum",
+    "reshape": "reshape",
+    "transpose": "permute",
+    "broadcast_in_dim": "broadcast_as",
+    "stop_gradient": "stop_gradient",
+    "gather": "gather",
+    "scatter_add": "scatter_add",
+}
+
+# Numeric equivalence is confined to the tested domain. More general
+# interfaces still need explicit caveats even after a sample passes.
+LIMITS = {
+    "atan2": "排除原点及非有限值",
+    "polygamma": "静态整数阶 2",
+    "regularized_incomplete_beta": "静态正参数，仅对 x 求导",
+    "zeta": "静态 s=2.5，仅对 q 求导",
+    "convert_element_type": "仅 F32 与 F64 互转",
+    "dot_general": "矩阵乘法，未验证任意收缩维和精度选项",
+    "broadcast_in_dim": "仅右对齐广播",
+    "gather": "固定整数索引，未验证任意窗口和越界策略",
+    "scatter_add": "固定整数索引，重复目标相加",
+    "cond": "单结果，按数值选择分支",
+    "sort": "无并列的单键排序",
+    "top_k": "只对照值输出，未对照索引槽",
+    "select_n": "两个候选，固定布尔掩码",
+    "slice": "静态单位步长",
+    "pad": "静态常数边界，内部填充为零",
+    "reduce_max": "排除并列和 NaN",
+    "reduce_min": "排除并列和 NaN",
+    "max": "无并列的逐元素选择",
+    "min": "无并列的逐元素选择",
+    "clamp": "静态上下界，排除端点",
+    "integer_pow": "静态三次幂",
+    "split": "仅检查第二段输出",
+    "unstack": "仅检查第一个输出",
+    "abs": "实数非零输入",
+}
+
+# These are domain reviews, not automatic proofs. Keep reasons specific even
+# for related families. The runner rejects any rows not assigned exactly once.
+PARTIAL_PRIMITIVES = [
+    (
+        "all_gather psum",
+        "CudaMesh.all_gather / all_reduce_sum",
+        "显式设备集合，未验证 JAX 具名设备轴及物理多卡",
+    ),
+    ("add_jaxvals", "转置程序的贡献累加", "无独立的 JAX 切空间加法对象"),
+    ("call", "Program.replay", "内联受检程序，非通用 Jaxpr 调用约定"),
+    (
+        "custom_jvp_call custom_vjp_call custom_lin",
+        "custom_jvp / custom_vjp",
+        "用户线性规则需满足验证器要求",
+    ),
+    (
+        "device_put",
+        "Tensor.to_device / CUDA 显式拷贝",
+        "设备和异步策略不同，未验证分片",
+    ),
+    ("jit", "jit", "依赖宿主编译器，特化接口不同"),
+    ("remat", "checkpoint", "单输入重计算，闭包捕获受限"),
+    ("and or xor not", "Tensor.bitwise_*", "仅对整数做位运算，非浮点切空间"),
+    (
+        "shift_left shift_right_arithmetic shift_right_logical",
+        "Tensor.bitwise_*_shift",
+        "符号和 dtype 决定位移行为，未逐宽度对照",
+    ),
+    ("argmax argmin", "Tensor.argmax / argmin", "离散索引，不提供浮点导数"),
+    ("eq ge gt le lt ne", "Tensor 比较", "结果是掩码，非浮点切空间"),
+    ("is_finite", "Tensor.is_finite", "离散掩码，无浮点输出"),
+    ("iota", "Tensor.arange", "一维序列可表示，未验证多轴与分片"),
+    ("reduce_and reduce_or", "Tensor.all / any", "布尔归约，不覆盖通用整数归约语义"),
+    (
+        "complex real imag conj",
+        "ComplexTensor",
+        "单独的交错分量类型，VJP 采用实内积，需转换共轭约定",
+    ),
+    ("fft", "ComplexTensor.fft / ifft", "支持单逻辑轴及多种归一化，未验证多维复合 FFT"),
+    (
+        "cbrt exp2 log2 one_minus_square",
+        "可用实数基础算子分解",
+        "没有对应直接原语，未验证定义域、舍入或融合",
+    ),
+    ("dynamic_slice", "Tensor.narrow", "仅宿主索引，缺少可追踪动态起点"),
+    (
+        "dynamic_update_slice",
+        "Tensor.slice_assign",
+        "静态下标，未验证动态更新及越界截断",
+    ),
+    ("scatter", "Tensor.scatter", "具体索引写入，冲突和越界语义未对照"),
+    ("scatter_sub", "Tensor.scatter_add 与 neg", "通过负增量表达，未验证重复和舍入"),
+    (
+        "conv_general_dilated",
+        "Tensor.conv2d / Expr.conv2d",
+        "已有分组和膨胀，未覆盖任意维度编号",
+    ),
+    (
+        "reduce_window_max reduce_window_sum",
+        "max_pool2d / avg_pool2d",
+        "限池化场景，未覆盖任意归约窗口",
+    ),
+    (
+        "select_and_scatter_add select_and_gather_add",
+        "极值池化的局部微分",
+        "仅池化规则，缺少通用选择和窗口接口",
+    ),
+    ("cummin cummax", "Tensor.cummin / cummax", "含离散索引输出，未对照逆序与并列"),
+    ("linear_solve", "custom_linear_solve", "矩阵自由求解，限一阶和可验证残差"),
+    ("scan", "scan", "静态展开、单状态单结果"),
+    ("while", "while_loop", "显式最大步数，见动态循环对照"),
+    ("cholesky", "linalg.cholesky", "只读选定三角，非正主元报错"),
+    ("eig", "linalg.eig", "仅简单实谱，不支持一般复特征对"),
+    ("eigh", "linalg.eigh", "实对称，特征值须可分离，符号约定固定"),
+    ("lu", "linalg.lu", "显式 P、L、U，固定主元分支，输出结构不同"),
+    ("qr", "linalg.qr", "仅实数经济型，要求数值列独立"),
+    ("svd", "linalg.svd", "经济型实分解，向量梯度要求奇异值分离"),
+    ("symmetric_product", "linalg.gram_update", "只覆盖特定对称秩更新形式"),
+    ("triangular_solve", "linalg.triangular_solve", "左右与转置实数求解，未验证复共轭"),
+    (
+        "random_fold_in random_seed random_split",
+        "RandomKey",
+        "使用 SplitMix64，未承诺 JAX 键格式或逐位相同",
+    ),
+    ("rng_uniform", "RandomKey.uniform", "均匀实数样本，流与重放策略不同"),
+]
+
+MISSING_PRIMITIVES = [
+    ("after_all create_token", "可排序外部效果的 token 数据流"),
+    (
+        "all_to_all pmax pmin ppermute ragged_all_to_all axis_index",
+        "JAX 具名设备轴和集合通信语义",
+    ),
+    ("approx_top_k", "近似排序及误差参数"),
+    ("bessel_i0e bessel_i1e", "指数缩放的修正 Bessel I，J/Y 族不替代它"),
+    ("bitcast_convert_type", "可追踪的逐位重解释转换"),
+    ("cholesky_update", "直接更新 Cholesky 因子"),
+    ("clz population_count mulhi", "整数前导零、置位计数或乘积高位"),
+    ("cumlogsumexp", "累积对数和指数"),
+    ("empty2", "指定内存空间和类型的空标量原语"),
+    ("eq_to lt_to le_to", "浮点全序比较，普通比较不保证相同的有符号零与 NaN 顺序"),
+    ("get swap", "可变 Ref 的读取或交换和效果跟踪"),
+    (
+        "hessenberg householder_product ormqr",
+        "显式 Hessenberg、Householder 或正交变换接口",
+    ),
+    ("igamma igammac igamma_grad_a", "不完全 Gamma 或其形状参数微分"),
+    ("lu_pivots_to_permutation", "单独的主元序列转置换接口"),
+    ("name", "以名字选择重计算残差"),
+    ("nextafter", "沿目标方向取相邻浮点值"),
+    ("optimization_barrier", "显式编译优化屏障"),
+    ("random_bits rng_bit_generator threefry2x32", "JAX 原始随机位流与算法协议"),
+    ("random_gamma", "Gamma 分布随机采样"),
+    ("reduce", "用户指定的通用归约区域和初值"),
+    ("reduce_precision", "按指定位宽降低指数与尾数精度"),
+    ("reduce_window reduce_window_min", "通用窗口归约或最小值窗口"),
+    ("reduce_xor", "异或归约"),
+    ("remat_opt", "自定义 VJP 的重算优化标记"),
+    ("scatter_max scatter_min scatter_mul", "最大、最小或乘法冲突归并"),
+    ("schur", "公开 Schur 分解，eig 内部求解不等同于此接口"),
+    ("select_and_scatter", "可定制的选择与散射归约区域"),
+    ("sharding_constraint", "编译区域内的分片约束"),
+    ("stage", "显式提升当前 JAX trace 层级"),
+    ("tridiagonal tridiagonal_solve", "三对角专用分解或求解"),
+]
