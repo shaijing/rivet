@@ -1,6 +1,9 @@
 //! A homogeneous linear language. Only a checked map can be transposed.
 //! Coefficients are parameters of the program, never literals in the code.
 mod build;
+pub(super) mod index;
+pub(super) mod matrix;
+pub(in crate::autograd) mod nonlinear;
 pub use build::LinearizedProgram;
 pub(in crate::autograd) use build::freeze_tape;
 pub(super) mod fragment;
@@ -61,6 +64,7 @@ pub(in crate::autograd) enum Action<R> {
     Sum(Vec<usize>, bool),
     Reshape(Shape),
     Permute(Vec<usize>),
+    Index(index::IndexAction),
 }
 
 impl<R> Action<R> {
@@ -72,6 +76,7 @@ impl<R> Action<R> {
             Self::Sum(a, k) => Primitive::Sum(a.clone(), *k),
             Self::Reshape(s) => Primitive::Reshape(s.clone()),
             Self::Permute(a) => Primitive::Permute(a.clone()),
+            Self::Index(action) => Primitive::Index(action.clone()),
         }
     }
     pub(in crate::autograd) fn map<S>(&self, mut f: impl FnMut(&R) -> S) -> Action<S> {
@@ -82,6 +87,7 @@ impl<R> Action<R> {
             Self::Sum(a, k) => Action::Sum(a.clone(), *k),
             Self::Reshape(s) => Action::Reshape(s.clone()),
             Self::Permute(a) => Action::Permute(a.clone()),
+            Self::Index(action) => Action::Index(action.clone()),
         }
     }
 }
@@ -90,6 +96,7 @@ impl<R> Action<R> {
 enum LinearOp {
     Zero(TensorSpec),
     Add(TangentId, TangentId),
+    Matrix(matrix::Matrix, TangentId),
     Apply(Action<ResidualId>, TangentId),
 }
 
@@ -125,7 +132,7 @@ pub struct VerifiedLinearProgram(Arc<Code>);
 pub struct LinearMap {
     program: VerifiedLinearProgram,
     residuals: Arc<[Tensor]>,
-    parent: u64,
+    parent: mode::TraceId,
 }
 
 impl Draft {
@@ -163,6 +170,7 @@ impl Draft {
         let infer =
             |p: Primitive, xs: &[&TensorSpec]| p.infer(xs).map_err(|e| invalid(p.name(), limit, e));
         match op {
+            LinearOp::Matrix(m, x) => m.infer(self, get(*x)?),
             LinearOp::Zero(s) => Ok(s.clone()),
             LinearOp::Add(a, b) => {
                 if get(*a)? != get(*b)? {
@@ -257,6 +265,20 @@ impl Draft {
         for (i, op) in self.ops.iter().enumerate() {
             let spec = self.specs[self.inputs + i].clone();
             let (op, args) = match op {
+                LinearOp::Matrix(m, x) => {
+                    let mut id = m.factor.1;
+                    let c = &self.residuals[id];
+                    if let Some(op) = m.transform(c) {
+                        let spec = op.infer(&[c])?;
+                        steps.push(Instruction {
+                            op,
+                            args: vec![id],
+                            spec,
+                        });
+                        id = inputs.len() + steps.len() - 1;
+                    }
+                    (Primitive::Matmul, m.operands(ids[x.1], id).to_vec())
+                }
                 LinearOp::Zero(s) => {
                     let id = inputs.len() + steps.len();
                     steps.push(Instruction {
@@ -298,7 +320,9 @@ impl VerifiedLinearProgram {
     pub fn residual_uses(&self) -> Vec<Vec<usize>> {
         let mut uses = vec![Vec::new(); self.residual_specs().len()];
         for (i, op) in self.0.body.ops.iter().enumerate() {
-            if let LinearOp::Apply(Action::Scale(r), _) = op {
+            if let LinearOp::Apply(Action::Scale(r), _)
+            | LinearOp::Matrix(matrix::Matrix { factor: r, .. }, _) = op
+            {
                 uses[r.1].push(i);
             }
         }
@@ -310,6 +334,13 @@ impl VerifiedLinearProgram {
             .ops
             .iter()
             .map(|op| match op {
+                LinearOp::Matrix(m, _) => {
+                    if m.left {
+                        "left_matmul"
+                    } else {
+                        "right_matmul"
+                    }
+                }
                 LinearOp::Zero(_) => "zero",
                 LinearOp::Add(..) => "add",
                 LinearOp::Apply(Action::Scale(_), _) => "scale",
@@ -369,7 +400,22 @@ fn check_slots(
     }
     Ok(())
 }
+// Valid for comparisons while the residual environment holds the allocation.
+#[derive(PartialEq, Eq, Hash)]
+struct StorageId(*const crate::Storage);
+
 impl LinearMap {
+    /// Total bytes in distinct backing stores held by dynamic residuals.
+    /// Views pin the entire store. Static program attributes are excluded.
+    pub fn residual_bytes(&self) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        self.residuals
+            .iter()
+            .filter(|v| seen.insert(StorageId(v.weak_storage().as_ptr())))
+            .map(|v| v.storage_len().saturating_mul(v.dtype().size_in_bytes()))
+            .fold(0, usize::saturating_add)
+    }
+
     pub fn program(&self) -> &VerifiedLinearProgram {
         &self.program
     }
@@ -387,13 +433,13 @@ impl LinearMap {
             "linear_apply",
             AutogradErrorKind::SeedMismatch,
         )?;
-        let _record = mode::GradModeGuard::new(active.id != 0);
+        let _record = mode::GradModeGuard::new(!active.id.is_eager());
         let args = self
             .residuals
             .iter()
             .chain(directions)
             .map(|x| {
-                if x.history().is_some_and(|n| n.layer.id == 0) {
+                if x.history().is_some_and(|n| n.layer.id.is_eager()) {
                     x.detach()
                 } else {
                     x.clone()

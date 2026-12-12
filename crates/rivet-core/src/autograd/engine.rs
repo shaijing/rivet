@@ -47,12 +47,12 @@ fn seed_for(output: &Output, seed: Option<&Tensor>, op: &'static str) -> Result<
     // Ordinary leaf seeds are constants. A temporary from an unrelated
     // transform would silently lose its history if treated the same way.
     if seed.history().is_some_and(|node| {
-        node.layer.id != 0 && !crate::autograd::mode::active().contains(&node.layer)
+        !node.layer.id.is_eager() && !crate::autograd::mode::active().contains(&node.layer)
     }) {
         return Err(super::higher_order(op, seed.dtype()));
     }
     // Identity and add may pass this exact handle through to a leaf slot.
-    Ok(if seed.history().is_some_and(|n| n.layer.id == 0) {
+    Ok(if seed.history().is_some_and(|n| n.layer.id.is_eager()) {
         seed.detach()
     } else {
         seed.clone()

@@ -1,7 +1,7 @@
 //! Direct access to the same primitives used by Expr.bind and Program.run.
 use super::{PyTensor, PyTensorSpec, dtype_from_name, invalid, operands};
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
-use rivet_core::autograd::Primitive;
+use rivet_core::autograd::{IndexAction, Primitive};
 
 /// A typed IR operation. Supply axes explicitly for reductions and permutations.
 /// Primitive axes and shapes are concrete, unlike Expr's signed indexing syntax.
@@ -13,7 +13,8 @@ pub(crate) struct PyPrimitive {
 #[pymethods]
 impl PyPrimitive {
     #[new]
-    #[pyo3(signature=(name, *, value=None, dtype=None, exponent=None, axes=None, keepdim=None, shape=None))]
+    #[pyo3(signature=(name, *, value=None, dtype=None, exponent=None, axes=None, keepdim=None, shape=None, indexes=None, dim=None, zero_base=None))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         name: &str,
         value: Option<&Bound<'_, PyAny>>,
@@ -22,15 +23,22 @@ impl PyPrimitive {
         axes: Option<Vec<usize>>,
         keepdim: Option<bool>,
         shape: Option<Vec<usize>>,
+        indexes: Option<&PyTensor>,
+        dim: Option<usize>,
+        zero_base: Option<bool>,
     ) -> PyResult<Self> {
         use Primitive::*;
         let missing = |field: &str| PyValueError::new_err(format!("{name} requires {field}"));
+        let indexed_add = matches!(name, "index_add" | "scatter_add");
+        let indexed = indexed_add || matches!(name, "index_select" | "gather");
         if value.is_some() && !matches!(name, "constant" | "scalar")
             || dtype.is_some() && name != "scalar"
             || exponent.is_some() && name != "powf"
             || axes.is_some() && !matches!(name, "sum" | "mean" | "permute")
             || keepdim.is_some() && !matches!(name, "sum" | "mean")
-            || shape.is_some() && !matches!(name, "reshape" | "broadcast")
+            || shape.is_some() && !indexed && !matches!(name, "reshape" | "broadcast")
+            || (indexes.is_some() || dim.is_some()) && !indexed
+            || zero_base.is_some() && !indexed_add
         {
             return Err(PyValueError::new_err(format!(
                 "unexpected options for primitive {name:?}"
@@ -55,6 +63,22 @@ impl PyPrimitive {
             "div" => Div,
             "pow" => Pow,
             "matmul" => Matmul,
+            "index_add" | "scatter_add" | "index_select" | "gather" => {
+                let action = IndexAction::new(
+                    &shape.ok_or_else(|| missing("shape"))?.into(),
+                    &indexes.ok_or_else(|| missing("indexes"))?.inner,
+                    dim.ok_or_else(|| missing("dim"))?,
+                    matches!(name, "index_select" | "index_add"),
+                )
+                .map_err(invalid)?;
+                if !indexed_add {
+                    Index(action)
+                } else if zero_base.unwrap_or(false) {
+                    Index(action.transpose())
+                } else {
+                    IndexedAdd(action.transpose())
+                }
+            }
             "neg" => Neg,
             "sin" => Sin,
             "cos" => Cos,

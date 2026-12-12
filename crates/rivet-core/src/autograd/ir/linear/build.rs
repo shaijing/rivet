@@ -1,10 +1,11 @@
+use super::nonlinear::{self, Source};
 use super::{
     Action, Draft, LinearMap, LinearOp, Primitive, Program, TangentId, TensorSpec,
     VerifiedLinearProgram, fragment::Fragment, invalid,
 };
 use crate::autograd::{
     engine::plan::{BackwardPlan, SKIP},
-    graph::{Node, NodeKind, VjpRule},
+    graph::{Node, NodeKind, SavedTensor, VjpRule},
     mode, rules,
 };
 use crate::{Result, Shape, Tensor, TensorId};
@@ -27,7 +28,7 @@ impl LinearizedProgram {
     }
     pub fn run(&self, xs: &[Tensor]) -> Result<(Vec<Tensor>, LinearMap)> {
         let active = mode::active();
-        let _record = mode::GradModeGuard::new(active.id != 0);
+        let _record = mode::GradModeGuard::new(!active.id.is_eager());
         let args = xs
             .iter()
             .map(|x| {
@@ -35,7 +36,7 @@ impl LinearizedProgram {
                     if !active.contains(&node.layer) {
                         return Err(crate::autograd::higher_order("linearize", x.dtype()));
                     }
-                    if node.layer.id == 0 {
+                    if node.layer.id.is_eager() {
                         return Ok(x.detach());
                     }
                 }
@@ -49,6 +50,34 @@ impl LinearizedProgram {
 }
 
 impl Draft {
+    fn diagonal(
+        &mut self,
+        op: &Primitive,
+        ds: &[Option<TangentId>],
+        output: &Shape,
+        mut coefficient: impl FnMut(&mut Self, usize, &TensorSpec) -> Result<super::ResidualId>,
+    ) -> Result<Option<TangentId>> {
+        if matches!(op, Primitive::Powf(0.)) {
+            return Ok(None);
+        }
+        if matches!(op, Primitive::Powf(1.)) {
+            return Ok(ds[0]);
+        }
+        let mut total = None;
+        for (pos, &d) in ds.iter().enumerate() {
+            let Some(d) = d else { continue };
+            let input = self.spec(d, self.specs.len())?.clone();
+            let factor = coefficient(self, pos, &input)?;
+            let d = if let Primitive::Mean(axes, keep) = op {
+                self.apply(Action::Sum(axes.clone(), *keep), d)?
+            } else {
+                self.expand(d, output)?
+            };
+            let term = self.apply(Action::Scale(factor), d)?;
+            self.add(&mut total, term)?;
+        }
+        Ok(total)
+    }
     fn append<R: Clone>(
         &mut self,
         fragment: &Fragment<R>,
@@ -61,7 +90,13 @@ impl Draft {
             let Some(mut d) = d else {
                 continue;
             };
-            if matches!(fragment, Fragment::Add | Fragment::Product { .. }) {
+            if matches!(fragment, Fragment::EmptyIndex(_)) {
+                return Ok(None);
+            }
+            if matches!(
+                fragment,
+                Fragment::Add | Fragment::Sub | Fragment::Product { .. }
+            ) {
                 d = self.expand(d, output)?;
             }
             if let Some(action) = fragment.action(i, output)? {
@@ -99,6 +134,7 @@ impl Program {
             .collect::<Vec<_>>();
         let mut saved = HashMap::new();
         let mut outputs = self.outputs.clone();
+        let mut primal = self.clone();
         // Only a path to an active result may request a coefficient. The
         // primal program can still need values behind a stop boundary.
         let mut live = vec![false; self.uses.len()];
@@ -106,7 +142,9 @@ impl Program {
             live[id] = true;
         }
         for (i, step) in self.steps.iter().enumerate().rev() {
-            if live[self.inputs.len() + i] && !matches!(step.op, Primitive::StopGradient) {
+            if live[self.inputs.len() + i]
+                && !matches!(step.op, Primitive::StopGradient | Primitive::Powf(0.))
+            {
                 for &arg in &step.args {
                     live[arg] = true;
                 }
@@ -126,15 +164,61 @@ impl Program {
                 directions.push(None);
                 continue;
             }
+            let mut save = |b: &mut Draft, id: usize, spec: &TensorSpec| {
+                *saved.entry(id).or_insert_with(|| {
+                    outputs.push(id);
+                    b.residual(spec.clone())
+                })
+            };
+            if matches!(step.op, Primitive::Matmul) {
+                let mut total = None;
+                for (pos, &d) in ds.iter().enumerate() {
+                    if let Some(d) = d {
+                        let id = step.args[1 - pos];
+                        let r = save(&mut draft, id, self.spec(id));
+                        let value = draft.matrix(d, r, pos == 1, &step.spec.shape)?;
+                        draft.add(&mut total, value)?;
+                    }
+                }
+                directions.push(total);
+                continue;
+            }
+            if nonlinear::supports(&step.op) {
+                let result = draft.diagonal(&step.op, &ds, &step.spec.shape, |b, pos, input| {
+                    let id = nonlinear::coefficient(
+                        &step.op,
+                        pos,
+                        input,
+                        |src| {
+                            Ok(match src {
+                                Source::Input(j) => step.args[j],
+                                Source::Output => self.inputs.len() + i,
+                            })
+                        },
+                        |op, args| {
+                            let spec = op.infer(
+                                &args.iter().map(|&&a| primal.spec(a)).collect::<Vec<_>>(),
+                            )?;
+                            let id = primal.inputs.len() + primal.steps.len();
+                            primal.steps.push(super::Instruction {
+                                op,
+                                args: args.iter().map(|&&a| a).collect(),
+                                spec,
+                            });
+                            Ok(id)
+                        },
+                    )?;
+                    Ok(save(b, id, primal.spec(id)))
+                })?;
+                directions.push(result);
+                continue;
+            }
             let active = [ds[0].is_some(), ds.get(1).is_some_and(Option::is_some)];
             let fragment =
                 Fragment::stage(&step.op, &step.args, &self.spec(step.args[0]).shape, active)?
                     .ok_or_else(|| invalid(step.op.name(), i, "no direct linearization rule"))?;
             let result = draft.append(&fragment, &ds, &step.spec.shape, |b, _, &id| {
-                Ok(*saved.entry(id).or_insert_with(|| {
-                    outputs.push(id);
-                    b.residual(self.spec(id).clone())
-                }))
+                Ok(save(b, id, self.spec(id)))
             })?;
             directions.push(result);
         }
@@ -144,13 +228,66 @@ impl Program {
             .map(|&id| draft.result(directions[id], self.spec(id)))
             .collect::<Result<Vec<_>>>()?;
         let linear = draft.finish(roots)?;
-        let primal = Program::new(self.inputs.clone(), self.steps.clone(), outputs).pruned();
+        let primal = Program::new(self.inputs.clone(), primal.steps, outputs).pruned();
         primal.validate()?;
         Ok(LinearizedProgram {
             primal,
             outputs: self.outputs.len(),
             linear,
         })
+    }
+}
+
+fn eager_op(rule: &VjpRule, output: &Shape) -> Option<Primitive> {
+    use crate::autograd::{ActivationRule as A, ArithmeticRule as B, ShapeRule as S};
+    Some(match rule {
+        VjpRule::Activation(A::Exp(_)) => Primitive::Exp,
+        VjpRule::Activation(A::Log(_)) => Primitive::Log,
+        VjpRule::Unary(u) => nonlinear::unary_op(u)?,
+        VjpRule::Arithmetic(B::Div { .. }) => Primitive::Div,
+        VjpRule::Arithmetic(B::Power { .. }) => Primitive::Pow,
+        VjpRule::Arithmetic(B::Neg) => Primitive::Neg,
+        VjpRule::Arithmetic(B::Sub) => Primitive::Sub,
+        VjpRule::Shape(S::Reduce(r)) => r.primitive(output),
+        VjpRule::Shape(S::Reshape(_) | S::Copy(_)) => Primitive::Reshape(output.clone()),
+        VjpRule::Shape(S::Transpose(a, b)) => {
+            let mut perm = (0..output.rank()).collect::<Vec<_>>();
+            perm.swap(*a, *b);
+            Primitive::Permute(perm)
+        }
+        VjpRule::Shape(S::Permute(inverse)) => {
+            let mut perm = vec![0; inverse.len()];
+            for (i, &j) in inverse.iter().enumerate() {
+                perm[j] = i
+            }
+            Primitive::Permute(perm)
+        }
+        _ => return None,
+    })
+}
+
+fn read(node: &Node, rule: &VjpRule, op: &Primitive, src: Source) -> Result<Tensor> {
+    use crate::autograd::{ActivationRule as A, ArithmeticRule as B};
+    let input = |pos| {
+        let saved = match (rule, pos) {
+            (VjpRule::Activation(A::Log(x)), 0) => Some(x),
+            (VjpRule::Unary(u), 0) => u.forward().map(|(_, x)| x),
+            (VjpRule::Arithmetic(B::Div { numerator, .. }), 0) => numerator.as_ref(),
+            (VjpRule::Arithmetic(B::Div { denominator, .. }), 1) => Some(denominator),
+            (VjpRule::Arithmetic(B::Power { base, .. }), 0) => Some(base),
+            (VjpRule::Arithmetic(B::Power { exponent, .. }), 1) => Some(exponent),
+            _ => None,
+        }
+        .ok_or_else(|| invalid(op.name(), pos, "missing saved operand"))?;
+        rules::project_input(node, saved, pos)
+    };
+    match src {
+        Source::Input(i) => input(i),
+        Source::Output => match rule {
+            VjpRule::Activation(A::Exp(y)) => rules::project_output(node, y),
+            _ if op.arity() == 1 => op.execute(&[&input(0)?]),
+            _ => op.execute(&[&input(0)?, &input(1)?]),
+        },
     }
 }
 
@@ -180,34 +317,99 @@ pub(in crate::autograd) fn freeze_tape(
                 let VjpRule::Linearized(trace) = rule else {
                     return Err(invalid("tape", index, "missing output signature"));
                 };
-                let VjpRule::Direct(fragment) = &trace.0 else {
-                    return Err(invalid(
-                        node.op_name(),
-                        index,
-                        "no direct linearization rule",
-                    ));
-                };
                 let ds = plan.parents[cursor..cursor + edges.len()]
                     .iter()
                     .map(|&i| if i == SKIP { None } else { slots[i] })
                     .collect::<Vec<_>>();
                 cursor += edges.len();
-                draft.append(fragment, &ds, &trace.1, |builder, pos, snapshot| {
-                    // A graph value may have several uses. Constant snapshots
-                    // without an edge can only be coalesced by shared identity.
-                    let key = match &edges[pos] {
-                        Some(parent) => (Some(parent.id), 0),
-                        None => (None, Arc::as_ptr(snapshot).addr()),
-                    };
-                    if let Some(&id) = saved.get(&key) {
-                        return Ok(id);
-                    }
-                    let value = rules::project_input(node, snapshot, pos)?;
-                    let id = builder.residual(TensorSpec::of(&value));
-                    saved.insert(key, id);
-                    residuals.push(value);
+                let bind = |b: &mut Draft, v: Tensor, env: &mut Vec<Tensor>| {
+                    let id = b.residual(TensorSpec::of(&v));
+                    env.push(v);
                     Ok(id)
-                })?
+                };
+                if let Some(op) = eager_op(&trace.0, &trace.1) {
+                    if nonlinear::supports(&op) {
+                        draft.diagonal(&op, &ds, &trace.1, |b, pos, input| {
+                            let value = nonlinear::coefficient(
+                                &op,
+                                pos,
+                                input,
+                                |src| read(node, &trace.0, &op, src),
+                                |p, args| p.execute(args),
+                            )?;
+                            bind(b, value, &mut residuals)
+                        })?
+                    } else if let Some(&d) = ds.iter().flatten().next() {
+                        let input = &draft.spec(d, draft.specs.len())?.shape;
+                        let frag = Fragment::stage(&op, &[], input, [true, true])?
+                            .ok_or_else(|| invalid(op.name(), index, "missing view rule"))?;
+                        draft.append(&frag, &ds, &trace.1, |_, _, _| unreachable!())?
+                    } else {
+                        None
+                    }
+                } else if let VjpRule::Scale(scale) = trace.0 {
+                    draft.diagonal(&Primitive::Mul, &ds, &trace.1, |b, _, s| {
+                        bind(
+                            b,
+                            Primitive::Scalar(scale, s.dtype).execute(&[])?,
+                            &mut residuals,
+                        )
+                    })?
+                } else if matches!(trace.0, VjpRule::Add) {
+                    draft.append(
+                        &Fragment::<usize>::Add,
+                        &ds,
+                        &trace.1,
+                        |_, _, _| unreachable!(),
+                    )?
+                } else if let VjpRule::Direct(_) | VjpRule::Product { .. } = &trace.0 {
+                    let mut save =
+                        |builder: &mut Draft, pos: usize, snapshot: &Arc<SavedTensor>| {
+                            // A graph value may have several uses. Constant snapshots
+                            // without an edge can only be coalesced by shared identity.
+                            let key = match &edges[pos] {
+                                Some(parent) => (Some(parent.id), 0),
+                                None => (None, Arc::as_ptr(snapshot).addr()),
+                            };
+                            if let Some(&id) = saved.get(&key) {
+                                return Ok(id);
+                            }
+                            let value = rules::project_input(node, snapshot, pos)?;
+                            let id = builder.residual(TensorSpec::of(&value));
+                            saved.insert(key, id);
+                            residuals.push(value);
+                            Ok(id)
+                        };
+                    if let VjpRule::Product { lhs, rhs, .. } = &trace.0 {
+                        let mut total = None;
+                        for (pos, &d) in ds.iter().enumerate() {
+                            if let Some(d) = d {
+                                let value = if pos == 0 { rhs } else { lhs };
+                                let r = save(
+                                    &mut draft,
+                                    1 - pos,
+                                    value.as_ref().ok_or_else(|| {
+                                        invalid("matmul", index, "missing factor")
+                                    })?,
+                                )?;
+                                let term = draft.matrix(d, r, pos == 1, &trace.1)?;
+                                draft.add(&mut total, term)?;
+                            }
+                        }
+                        total
+                    } else {
+                        let VjpRule::Direct(fragment) = &trace.0 else {
+                            unreachable!()
+                        };
+                        draft.append(fragment, &ds, &trace.1, save)?
+                    }
+                } else {
+                    return Err(invalid(
+                        node.op_name(),
+                        index,
+                        "no direct linearization rule",
+                    ));
+                }
             }
         };
         slots.push(slot);

@@ -235,7 +235,7 @@ impl Features {
                         inverse: r.save_value("normalization_backward")?,
                         rows: rows
                             .history()
-                            .filter(|n| n.layer.parent != 0)
+                            .filter(|n| !n.layer.parent.is_eager())
                             .map(|_| rows.save_value("normalization_backward"))
                             .transpose()?,
                         center: self.center,

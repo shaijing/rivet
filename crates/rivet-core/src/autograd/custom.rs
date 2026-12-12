@@ -129,7 +129,7 @@ fn primals(inputs: &[Tensor], higher: bool) -> Vec<Tensor> {
 
 fn clean(t: Tensor) -> Result<Tensor> {
     if let Some(node) = t.history() {
-        if node.layer.id == 0 {
+        if node.layer.id.is_eager() {
             return Ok(t.detach());
         }
         if !mode::active().contains(&node.layer) {
@@ -285,7 +285,7 @@ impl CustomRule {
                 };
                 match &call.direction {
                     Direction::Reverse { map, higher } => {
-                        if !higher && mode::active().id != 0 {
+                        if !higher && !mode::active().id.is_eager() {
                             return Err(unsupported(grad.dtype()));
                         }
                         map(&seeds, &call.inputs)

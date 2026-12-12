@@ -178,6 +178,14 @@ impl Program {
                                 let rhs = values[step.args[1]].align(shape.rank())?;
                                 anchor.bind(step.op.clone(), &[&lhs, &rhs])?
                             }
+                            Index(action) => {
+                                anchor.bind(Index(action.batched(size)?), &[&x.expr])?
+                            }
+                            IndexedAdd(action) => {
+                                let base = x.output(size, Some(0))?;
+                                let source = values[step.args[1]].output(size, Some(0))?;
+                                anchor.bind(IndexedAdd(action.batched(size)?), &[&base, &source])?
+                            }
                             Matmul => x.matmul(&values[step.args[1]], size, shape)?,
                             Sum(axes, keep) | Mean(axes, keep) => {
                                 let shifted = axes.iter().map(|&a| a + 1).collect::<Vec<_>>();

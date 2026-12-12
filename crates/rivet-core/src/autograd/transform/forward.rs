@@ -26,7 +26,7 @@ pub struct JvpStats {
 
 /// Reusable linear function at fixed primals. Outputs follow callback order.
 pub struct Linearization {
-    parent: u64,
+    parent: mode::TraceId,
     plan: BackwardPlan<Arc<Node>>,
     inputs: Vec<Target>,
     outputs: Vec<autograd::Output>,
@@ -182,9 +182,10 @@ impl Linearization {
                 return Err(reject(step.node.op_name(), index));
             };
             let linear = match &trace.0 {
-                VjpRule::Direct(TapeFragment::Add) | VjpRule::Arithmetic(ArithmeticRule::Sub) => {
-                    live == 2
-                }
+                VjpRule::Direct(
+                    TapeFragment::Add | TapeFragment::Sub | TapeFragment::IndexedAdd { .. },
+                )
+                | VjpRule::Arithmetic(ArithmeticRule::Sub) => live == 2,
                 VjpRule::Direct(TapeFragment::Product { .. }) | VjpRule::Product { .. } => {
                     live == 1
                 }
@@ -265,7 +266,7 @@ impl Linearization {
         }
         let _precision = autograd::AutocastGuard::new(None);
         let _reverse = mode::reverse(OP, self.diagnostic_dtype(), active.id)?;
-        let _recording = mode::GradModeGuard::new(active.id != 0);
+        let _recording = mode::GradModeGuard::new(!active.id.is_eager());
         let mut table =
             autograd::engine::traverse(&self.plan, &self.outputs, |i| Some(&seeds[i]), OP, false)?;
         self.inputs
@@ -363,7 +364,7 @@ impl Linearization {
                 return Err(autograd::higher_order("jvp", d.dtype()));
             }
         }
-        let _recording = mode::GradModeGuard::new(active.id != 0);
+        let _recording = mode::GradModeGuard::new(!active.id.is_eager());
         let mut uses = self.uses.clone();
         let mut slots = Vec::<Option<Tensor>>::with_capacity(uses.len());
         let mut cursor = 0;
@@ -379,7 +380,7 @@ impl Linearization {
                         slots.push(None);
                         continue;
                     };
-                    if d.history().is_some_and(|n| n.layer.id == 0) {
+                    if d.history().is_some_and(|n| n.layer.id.is_eager()) {
                         d.detach()
                     } else {
                         d.clone()

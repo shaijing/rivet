@@ -13,9 +13,9 @@ use std::{cell::Cell, fmt, mem::DropGuard, sync::Arc};
 type Function = dyn Fn(&Tensor) -> Result<Tensor> + Send + Sync;
 
 thread_local! {
-    // Some(0) is the detached forward. During replay only the local
+    // Some(EAGER) is the detached forward. During replay only the local
     // function's temporary graph can contribute differentiable operands.
-    static ALLOWED: Cell<Option<u64>> = const { Cell::new(None) };
+    static ALLOWED: Cell<Option<mode::TraceId>> = const { Cell::new(None) };
 }
 
 fn unsupported(x: &Tensor, reason: &str) -> Error {
@@ -32,7 +32,7 @@ pub(crate) fn check_capture<'a>(inputs: impl Iterator<Item = &'a Tensor>) -> Res
     if let Some(expected) = ALLOWED.get() {
         for x in inputs {
             if x.history()
-                .is_some_and(|n| expected == 0 || n.layer.id != expected)
+                .is_some_and(|n| expected.is_eager() || n.layer.id != expected)
             {
                 return Err(unsupported(
                     x,
@@ -44,7 +44,7 @@ pub(crate) fn check_capture<'a>(inputs: impl Iterator<Item = &'a Tensor>) -> Res
     Ok(())
 }
 
-fn invoke(f: &Function, x: &Tensor, layer: u64) -> Result<Tensor> {
+fn invoke(f: &Function, x: &Tensor, layer: mode::TraceId) -> Result<Tensor> {
     let _restore = DropGuard::new(ALLOWED.replace(Some(layer)), |old| ALLOWED.set(old));
     let result = f(x)?;
     // A closure can return a captured tensor without running an operation.
@@ -135,7 +135,7 @@ where
     if !x.requires_grad() {
         return f(x);
     }
-    let (y, draws) = streams::record(|| no_grad(|| invoke(&f, &x.detach(), 0)))?;
+    let (y, draws) = streams::record(|| no_grad(|| invoke(&f, &x.detach(), mode::TraceId::EAGER)))?;
     y.record([x], || {
         Ok(VjpRule::Checkpoint(CheckpointRule(Arc::new(Plan {
             input: x.save_value("checkpoint")?,

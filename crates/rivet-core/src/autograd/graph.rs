@@ -231,7 +231,7 @@ impl Node {
     // non-nested case there is no need to read the input edges again.
     #[inline]
     pub(crate) fn in_layer(id: TensorId, kind: NodeKind, layer: Layer) -> Self {
-        let outer = if layer.parent == 0 {
+        let outer = if layer.parent.is_eager() {
             None
         } else {
             Self::projection(&kind, &layer.outer)
@@ -254,26 +254,30 @@ impl Node {
         let parents = Inputs::new(inputs.iter().map(|p| Self::project(p, outer)));
         // A capture can skip levels. Never synthesize dependencies on
         // intervening transforms that do not own any of these operands.
-        parents.iter().flatten().any(|p| p.layer.id != 0).then(|| {
-            Arc::new(Self::new(
-                TensorId::new(),
-                NodeKind::Op {
-                    inputs: parents,
-                    rule: rule.clone(),
-                },
-            ))
-        })
+        parents
+            .iter()
+            .flatten()
+            .any(|p| !p.layer.id.is_eager())
+            .then(|| {
+                Arc::new(Self::new(
+                    TensorId::new(),
+                    NodeKind::Op {
+                        inputs: parents,
+                        rule: rule.clone(),
+                    },
+                ))
+            })
     }
 
     pub(crate) fn project(edge: &Edge, target: &Layer) -> Edge {
-        if target.id == 0 {
+        if target.id.is_eager() {
             return None;
         }
         let mut node = edge.as_ref()?;
         while node.layer.depth > target.depth {
             node = node.outer.as_ref()?;
         }
-        (node.layer.id != 0 && target.contains(&node.layer)).then(|| node.clone())
+        (!node.layer.id.is_eager() && target.contains(&node.layer)).then(|| node.clone())
     }
 
     fn take_parents(&mut self, pending: &mut Vec<Arc<Node>>) {

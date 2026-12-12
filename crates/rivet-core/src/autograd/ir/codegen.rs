@@ -322,6 +322,7 @@ impl Emitter<'_> {
                 Tanh => format!("tanh({a})"),
                 Sigmoid => format!("rv_sigmoid({a})"),
                 Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
+                Index(_) | IndexedAdd(_) => unreachable!("fixed indexing rejected by emit"),
                 Constant(_) | Matmul | Sum(..) | Mean(..) => unreachable!("stage boundary"),
             };
             let t = ty(step.spec.dtype);
@@ -534,6 +535,11 @@ impl Emitter<'_> {
 }
 
 pub(super) fn emit(p: &Program) -> Result<KernelSource> {
+    for step in &p.steps {
+        if matches!(step.op, Primitive::Index(_) | Primitive::IndexedAdd(_)) {
+            return Err(Error::UnsupportedBackendOperation { op: step.op.name() });
+        }
+    }
     let bytes = (0..p.uses.len())
         .map(|id| {
             let spec = p.spec(id);

@@ -62,13 +62,7 @@ impl Tensor {
         dims[dim] = indexes.dims()[0];
         let output = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
         #[cfg(feature = "autograd")]
-        let output = output.record_index(self, || {
-            Ok(IndexRule::Gather {
-                input: self.shape().clone(),
-                indexes: indexes.save_value("index_select")?,
-                dim,
-            })
-        })?;
+        let output = output.record_fixed_read(self, indexes, dim, true)?;
         Ok(output)
     }
 
@@ -103,13 +97,7 @@ impl Tensor {
         )?;
         let output = Self::from_exact_owned_storage(storage, indexes.shape().clone())?;
         #[cfg(feature = "autograd")]
-        let output = output.record_index(self, || {
-            Ok(IndexRule::Gather {
-                input: self.shape().clone(),
-                indexes: indexes.save_value("gather")?,
-                dim,
-            })
-        })?;
+        let output = output.record_fixed_read(self, indexes, dim, false)?;
         Ok(output)
     }
 

@@ -143,7 +143,7 @@ impl SymbolicLinearization {
         }
         let _precision = autograd::AutocastGuard::new(None);
         let _reverse = mode::reverse(OP, l.diagnostic_dtype(), active.id)?;
-        let _record = mode::GradModeGuard::new(active.id != 0);
+        let _record = mode::GradModeGuard::new(!active.id.is_eager());
         let mut live = Vec::new();
         for (i, (seed, output)) in seeds.iter().zip(&l.outputs).enumerate() {
             if let Some(value) = seed.validate(OP, output.dtype, i)? {

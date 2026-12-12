@@ -131,12 +131,6 @@ fn describe(rule: &VjpRule) -> (&'static str, usize) {
             IndexRule::Read(_) => ("read_selection", 0),
             IndexRule::View(_) => ("slice", 0),
             IndexRule::Empty(_) => ("empty_selection", 0),
-            IndexRule::IndexedAdd {
-                indexes, select, ..
-            } => (
-                if *select { "index_add" } else { "scatter_add" },
-                saved_bytes([indexes.as_deref()]),
-            ),
             IndexRule::Scatter {
                 indexes, winners, ..
             } => ("scatter", saved_bytes([Some(indexes), winners.as_deref()])),
@@ -358,8 +352,8 @@ pub fn graph(outputs: &[Tensor]) -> Result<Graph> {
             id: node.id,
             op: node.op_name(),
             inputs,
-            layer: node.layer.id,
-            parent_layer: node.layer.parent,
+            layer: node.layer.id.as_u64(),
+            parent_layer: node.layer.parent.as_u64(),
             outer: node.outer.as_ref().map(|n| n.id),
             snapshot_bytes: node.snapshot_bytes(),
             shape: info.map(|(s, _)| s.clone()),

@@ -364,6 +364,38 @@ impl PyExpr {
         self.broadcast_as(shape)
     }
 
+    fn index_select(&self, indexes: &PyTensor, dim: isize) -> PyResult<Self> {
+        Self::wrap(self.inner.index_select(&indexes.inner, self.axis(dim)?))
+    }
+
+    fn gather(&self, indexes: &PyTensor, dim: isize) -> PyResult<Self> {
+        Self::wrap(self.inner.gather(&indexes.inner, self.axis(dim)?))
+    }
+
+    fn index_add(
+        &self,
+        indexes: &PyTensor,
+        source: &Bound<'_, PyAny>,
+        dim: isize,
+    ) -> PyResult<Self> {
+        Self::wrap(
+            self.inner
+                .index_add(&indexes.inner, &self.operand(source)?, self.axis(dim)?),
+        )
+    }
+
+    fn scatter_add(
+        &self,
+        indexes: &PyTensor,
+        source: &Bound<'_, PyAny>,
+        dim: isize,
+    ) -> PyResult<Self> {
+        Self::wrap(
+            self.inner
+                .scatter_add(&indexes.inner, &self.operand(source)?, self.axis(dim)?),
+        )
+    }
+
     fn permute(&self, axes: Vec<isize>) -> PyResult<Self> {
         let order = axes
             .into_iter()

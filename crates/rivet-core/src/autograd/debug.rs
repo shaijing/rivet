@@ -274,7 +274,7 @@ impl Node {
                 {
                     return Err(super::higher_order("register_hook", grad.dtype()));
                 }
-                grad = if next.history().is_some_and(|n| n.layer.id == 0) {
+                grad = if next.history().is_some_and(|n| n.layer.id.is_eager()) {
                     next.detach()
                 } else {
                     next

@@ -13,6 +13,7 @@ impl<R: Clone> Action<R> {
         match self {
             Self::Scale(_) | Self::Neg => emit(self.clone()),
             Self::Reshape(_) => emit(Self::Reshape(input.clone())),
+            Self::Index(action) => emit(Self::Index(action.transpose())),
             Self::Permute(axes) => {
                 let mut inverse = vec![0; axes.len()];
                 for (i, &a) in axes.iter().enumerate() {
@@ -65,6 +66,15 @@ pub fn transpose(program: &VerifiedLinearProgram) -> Result<VerifiedLinearProgra
             continue;
         };
         match op {
+            LinearOp::Matrix(m, x) => {
+                let adjoint = super::matrix::Matrix {
+                    factor: ResidualId(b.arena, m.factor.1),
+                    transposed: !m.transposed,
+                    ..*m
+                };
+                let term = b.push(LinearOp::Matrix(adjoint, g))?;
+                b.add(&mut slots[x.1], term)?;
+            }
             LinearOp::Zero(_) => {}
             LinearOp::Add(a, c) => {
                 b.add(&mut slots[a.1], g)?;

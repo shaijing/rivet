@@ -62,6 +62,34 @@ pub fn enable_grad<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Process-wide identity of a dynamic transform invocation. Zero is
+/// reserved for eager execution and cannot be issued to a traced frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TraceId(u64);
+
+impl TraceId {
+    pub(super) const EAGER: Self = Self(0);
+
+    fn fresh() -> crate::Result<Self> {
+        use std::sync::atomic::AtomicU64;
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map(Self)
+            .map_err(|_| crate::Error::InvalidArgument {
+                op: "trace",
+                reason: "trace identity exhausted",
+            })
+    }
+
+    pub(super) fn is_eager(self) -> bool {
+        self == Self::EAGER
+    }
+
+    pub(super) fn as_u64(self) -> u64 {
+        self.0
+    }
+}
+
 // The empty handle represents eager execution and needs no allocation.
 
 #[derive(Clone, Default)]
@@ -70,8 +98,8 @@ pub(crate) struct Layer(Option<Arc<Frame>>);
 pub(crate) struct Frame {
     closed: AtomicBool,
     opaque_use: AtomicBool,
-    pub(crate) id: u64,
-    pub(crate) parent: u64,
+    pub(crate) id: TraceId,
+    pub(crate) parent: TraceId,
     pub(crate) outer: Layer,
     pub(crate) depth: usize,
     forward: bool,
@@ -84,8 +112,8 @@ impl std::ops::Deref for Layer {
         static EAGER: Frame = Frame {
             closed: AtomicBool::new(false),
             opaque_use: AtomicBool::new(false),
-            id: 0,
-            parent: 0,
+            id: TraceId::EAGER,
+            parent: TraceId::EAGER,
             outer: Layer(None),
             depth: 0,
             forward: false,
@@ -123,9 +151,9 @@ impl Layer {
             .is_some_and(|frame| frame.closed.load(Ordering::Acquire))
     }
 
-    pub(super) fn contains_id(&self, id: u64) -> bool {
+    pub(super) fn contains_id(&self, id: TraceId) -> bool {
         let mut cursor = self;
-        while cursor.id != id && cursor.id != 0 {
+        while cursor.id != id && !cursor.id.is_eager() {
             cursor = &cursor.outer;
         }
         cursor.id == id
@@ -133,7 +161,7 @@ impl Layer {
 
     // Depth orders related frames, but cannot identify siblings.
     pub(crate) fn contains(&self, other: &Layer) -> bool {
-        if other.id == 0 {
+        if other.id.is_eager() {
             return true;
         }
         let mut cursor = self;
@@ -154,8 +182,6 @@ pub(super) fn active() -> Layer {
 }
 
 pub(super) fn next(dtype: crate::DType) -> crate::Result<Layer> {
-    use std::sync::atomic::AtomicU64;
-    static NEXT: AtomicU64 = AtomicU64::new(1);
     if REVERSING.get() {
         return Err(super::higher_order("grad", dtype));
     }
@@ -163,7 +189,7 @@ pub(super) fn next(dtype: crate::DType) -> crate::Result<Layer> {
     Ok(Layer(Some(Arc::new(Frame {
         closed: AtomicBool::new(false),
         opaque_use: AtomicBool::new(false),
-        id: NEXT.fetch_add(1, Ordering::Relaxed),
+        id: TraceId::fresh()?,
         parent: outer.id,
         depth: outer.depth + 1,
         forward: false,
@@ -192,7 +218,7 @@ pub(super) fn enter(layer: Layer) -> impl Drop {
 pub(super) fn reverse(
     op: &'static str,
     dtype: crate::DType,
-    parent: u64,
+    parent: TraceId,
 ) -> crate::Result<impl Drop> {
     if active().id != parent || REVERSING.replace(true) {
         return Err(super::higher_order(op, dtype));

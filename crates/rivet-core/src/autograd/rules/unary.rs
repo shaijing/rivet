@@ -42,12 +42,19 @@ impl Tensor {
 }
 
 impl UnaryRule {
+    /// The seed-weighted backward operation has its own derivative.
+    pub(in crate::autograd) fn forward(&self) -> Option<(LocalOp, &Arc<SavedTensor>)> {
+        self.seed.is_none().then_some((self.op, &self.input))
+    }
+
     // The normal output is an accurate slope. If exp has rounded to zero,
     // a subnormal or infinity, keep x instead to rescale before rounding.
     pub(crate) fn exp(x: &Tensor, output: &Tensor) -> Result<VjpRule> {
         // A nested reverse also needs to combine two cotangents before
         // rounding, even when the forward exponential is normal.
-        let nested = x.history().is_some_and(|node| node.layer.parent != 0);
+        let nested = x
+            .history()
+            .is_some_and(|node| !node.layer.parent.is_eager());
         let normal = !nested
             && output.with_cpu_storage_inner(|storage, _| {
                 Ok(match storage {

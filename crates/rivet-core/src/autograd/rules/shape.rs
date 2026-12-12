@@ -125,18 +125,8 @@ impl Reduction {
                 direction.sum_all()
             };
         }
-        let keep = self.removed.is_empty();
-        let axes: Vec<_> = if keep {
-            self.input
-                .dims()
-                .iter()
-                .zip(output.dims())
-                .enumerate()
-                .filter_map(|(i, (a, b))| (a != b).then_some(i as isize))
-                .collect()
-        } else {
-            self.removed.iter().map(|&a| a as isize).collect()
-        };
+        let (axes, keep) = self.axes(output);
+        let axes = axes.into_iter().map(|i| i as isize).collect::<Vec<_>>();
         if self.divisor.is_some() {
             direction.mean_dims(&axes, keep)
         } else {
@@ -155,5 +145,34 @@ impl Reduction {
             },
             0,
         )
+    }
+}
+
+impl Reduction {
+    pub(in crate::autograd) fn primitive(&self, output: &Shape) -> crate::autograd::Primitive {
+        let (axes, keep) = self.axes(output);
+        if self.divisor.is_some() {
+            crate::autograd::Primitive::Mean(axes, keep)
+        } else {
+            crate::autograd::Primitive::Sum(axes, keep)
+        }
+    }
+
+    fn axes(&self, output: &Shape) -> (Vec<usize>, bool) {
+        let keep = output.rank() == self.input.rank();
+        let axes = if output.rank() == 0 {
+            (0..self.input.rank()).collect()
+        } else if keep {
+            self.input
+                .dims()
+                .iter()
+                .zip(output.dims())
+                .enumerate()
+                .filter_map(|(i, (a, b))| (a != b).then_some(i))
+                .collect()
+        } else {
+            self.removed.clone()
+        };
+        (axes, keep)
     }
 }

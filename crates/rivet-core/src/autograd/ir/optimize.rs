@@ -8,6 +8,7 @@ use std::collections::HashMap;
 enum Attribute<'a> {
     None,
     Bits(u64),
+    Index((u64, usize, &'a [usize])),
     Scalar(u64, DType),
     Axes(&'a [usize], bool),
 }
@@ -18,6 +19,7 @@ impl Primitive {
         match self {
             Constant(t) => Attribute::Bits(t.id().as_u64()),
             Scalar(x, d) => Attribute::Scalar(x.to_bits(), *d),
+            Index(action) | IndexedAdd(action) => Attribute::Index(action.key()),
             Powf(x) => Attribute::Bits(x.to_bits()),
             Sum(a, k) | Mean(a, k) => Attribute::Axes(a, *k),
             Permute(a) => Attribute::Axes(a, false),

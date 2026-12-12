@@ -48,7 +48,7 @@ struct Context<'a>(&'a Node, bool);
 
 impl Context<'_> {
     fn recording(&self) -> bool {
-        self.1 || self.0.layer.parent != 0
+        self.1 || !self.0.layer.parent.is_eager()
     }
 
     fn input(&self, saved: &SavedTensor, position: usize) -> Result<Tensor> {

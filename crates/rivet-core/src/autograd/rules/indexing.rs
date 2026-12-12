@@ -1,6 +1,6 @@
 //! Pullbacks scatter into the immediate input's logical row-major coordinates.
 //! Never use storage offsets from a sliced, broadcast or transposed parent.
-use crate::autograd::{VjpRule, graph::SavedTensor};
+use crate::autograd::{IndexAction, TapeFragment, VjpRule, graph::SavedTensor};
 use crate::cpu_backend::index::IndexElement;
 use crate::{CpuStorageRef, Error, Layout, Result, Shape, Tensor};
 use std::sync::Arc;
@@ -9,11 +9,6 @@ use std::sync::Arc;
 pub(crate) enum IndexRule {
     Empty(Shape),
     Read(Box<Layout>),
-    IndexedAdd {
-        indexes: Option<Arc<SavedTensor>>,
-        dim: usize,
-        select: bool,
-    },
     Scatter {
         indexes: Arc<SavedTensor>,
         dim: usize,
@@ -74,24 +69,6 @@ impl IndexRule {
                     d.gather(&ids, *dim)?
                 }
             }
-            Self::IndexedAdd {
-                indexes,
-                dim,
-                select,
-            } => {
-                if position == 0 {
-                    return Ok(d.clone());
-                }
-                let ids =
-                    Tensor::from_saved(indexes.as_deref().expect("tracked source needs indexes"))?;
-                if *select {
-                    zeros()?.index_add(&ids, d, *dim)?
-                } else {
-                    // Includes gather's adjoint, which can cover a prefix
-                    // of the destination along every non-index axis.
-                    zeros()?.scatter_add_gather(&ids, d, *dim)?
-                }
-            }
             Self::Scatter { indexes, dim, .. } => {
                 if position == 0 {
                     // Clearing the written positions is self-adjoint.
@@ -116,22 +93,6 @@ impl IndexRule {
     pub(crate) fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
         match self {
             Self::Read(layout) => grad.read_selection(layout),
-            Self::IndexedAdd {
-                indexes,
-                dim,
-                select,
-            } => {
-                if position == 0 {
-                    return Ok(grad.clone());
-                }
-                let indexes =
-                    Tensor::from_saved(indexes.as_deref().expect("source gradient needs indexes"))?;
-                if *select {
-                    grad.index_select(&indexes, *dim)
-                } else {
-                    grad.gather(&indexes, *dim)
-                }
-            }
             Self::Scatter {
                 indexes,
                 dim,
@@ -244,6 +205,30 @@ impl Tensor {
     }
 
     #[inline]
+    pub(crate) fn record_fixed_read(
+        self,
+        input: &Self,
+        indexes: &Self,
+        dim: usize,
+        select: bool,
+    ) -> Result<Self> {
+        self.record_with_output([input], |output| {
+            let fragment = if output.elem_count() == 0 {
+                TapeFragment::EmptyIndex(input.shape().clone())
+            } else {
+                TapeFragment::Index(IndexAction::recorded(
+                    input.shape(),
+                    output.shape(),
+                    indexes,
+                    dim,
+                    select,
+                ))
+            };
+            Ok(VjpRule::Direct(fragment))
+        })
+    }
+
+    #[inline]
     pub(crate) fn record_indexed_add(
         self,
         base: &Self,
@@ -253,15 +238,11 @@ impl Tensor {
         select: bool,
     ) -> Result<Self> {
         self.record([base, source], || {
-            let op = if select { "index_add" } else { "scatter_add" };
-            Ok(VjpRule::Index(IndexRule::IndexedAdd {
-                indexes: source
-                    .requires_grad()
-                    .then(|| indexes.save_value(op))
-                    .transpose()?,
-                dim,
-                select,
-            }))
+            let index = source.requires_grad().then(|| {
+                IndexAction::recorded(base.shape(), source.shape(), indexes, dim, select)
+                    .transpose()
+            });
+            Ok(VjpRule::Direct(TapeFragment::IndexedAdd { index, select }))
         })
     }
 

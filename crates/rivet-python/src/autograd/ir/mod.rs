@@ -3,6 +3,7 @@ mod expr;
 mod jit;
 pub(crate) mod linear;
 mod mapping;
+mod registry;
 use super::tree::Tree;
 use crate::tensor::PyTensor;
 pub(crate) use expr::PyExpr;
@@ -20,6 +21,7 @@ use rivet_core::{
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
+registry::register(m)?;
     jit::register(m)?;
     mapping::register(m)?;
     linear::register(m)?;

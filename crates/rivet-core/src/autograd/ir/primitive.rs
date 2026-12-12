@@ -1,7 +1,7 @@
 //! Primitive contracts for the tensor IR. Abstract evaluation never reads
 //! tensor storage or allocates a result buffer. Concrete execution uses the
 //! same differentiable Tensor operations as ordinary eager programs.
-use super::TensorSpec;
+use super::{IndexAction, TensorSpec};
 use crate::{DType, Device, Error, Layout, Result, Shape, Tensor};
 
 /// CPU floating-point primitives. Binary arithmetic broadcasts from the
@@ -19,6 +19,10 @@ pub enum Primitive {
     Div,
     Pow,
     Matmul,
+    /// Fixed gather/index_select or its zero-base additive transpose.
+    Index(IndexAction),
+    /// Add a transposed index map into an explicit base.
+    IndexedAdd(IndexAction),
     Neg,
     Sin,
     Cos,
@@ -49,6 +53,7 @@ impl Primitive {
             Self::Div => "div",
             Self::Pow => "pow",
             Self::Matmul => "matmul",
+            Self::Index(action) | Self::IndexedAdd(action) => action.name(),
             Self::Neg => "neg",
             Self::Sin => "sin",
             Self::Cos => "cos",
@@ -70,7 +75,13 @@ impl Primitive {
     pub fn arity(&self) -> usize {
         match self {
             Self::Constant(_) | Self::Scalar(..) => 0,
-            Self::Add | Self::Sub | Self::Mul | Self::Div | Self::Pow | Self::Matmul => 2,
+            Self::Add
+            | Self::Sub
+            | Self::Mul
+            | Self::Div
+            | Self::Pow
+            | Self::Matmul
+            | Self::IndexedAdd(_) => 2,
             _ => 1,
         }
     }
@@ -140,6 +151,8 @@ impl Primitive {
             Self::Add | Self::Sub | Self::Mul | Self::Div | Self::Pow => inputs[0]
                 .shape
                 .broadcast_shape_binary_op(&inputs[1].shape)?,
+            Self::Index(action) => return action.infer(inputs[0]),
+            Self::IndexedAdd(action) => return action.infer_add(inputs[0], inputs[1]),
             Self::Matmul => matmul_shape(&inputs[0].shape, &inputs[1].shape)?,
             Self::Sum(axes, keep) | Self::Mean(axes, keep) => reduction_shape(
                 &inputs[0].shape,
@@ -204,6 +217,8 @@ impl Primitive {
             Self::Mul => inputs[0].broadcast_mul(inputs[1]),
             Self::Div => inputs[0].broadcast_div(inputs[1]),
             Self::Pow => inputs[0].broadcast_pow(inputs[1]),
+            Self::Index(action) => action.execute(inputs[0]),
+            Self::IndexedAdd(action) => action.execute_add(inputs[0], inputs[1]),
             Self::Matmul => inputs[0].broadcast_matmul(inputs[1]),
             Self::Neg => inputs[0].neg(),
             Self::Sin => inputs[0].sin(),

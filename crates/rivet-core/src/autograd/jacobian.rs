@@ -73,7 +73,7 @@ fn sweep(
         .iter()
         .map(|t| Tensor::zeros((), t.dtype(), t.device())?.broadcast_as(t.shape()))
         .collect::<Result<Vec<_>>>()?;
-    let recording = mode::active().id != 0;
+    let recording = !mode::active().id.is_eager();
     for (i, source) in sources.iter().enumerate() {
         let n = source.elem_count();
         let mut buffers = targets

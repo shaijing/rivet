@@ -184,7 +184,7 @@ impl Pool {
                         .map(|(i, g)| {
                             let _layer = mode::enter(layer.clone());
                             let _reverse = mode::reverse(op, g.dtype(), layer.id)?;
-                            let _record = mode::GradModeGuard::new(layer.id != 0);
+                            let _record = mode::GradModeGuard::new(!layer.id.is_eager());
                             let _monitor = monitor.map(debug::AnomalyGuard::new);
                             let mut item = process((i, g))?;
                             if !self.deterministic {

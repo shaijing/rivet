@@ -12,7 +12,13 @@ pub(crate) use compiled::CompiledRule;
 mod batch;
 mod optimize;
 mod primitive;
+mod registry;
+pub use linear::index::IndexAction;
 pub use primitive::Primitive;
+pub use registry::{
+    PrimitiveCapability, PrimitiveId, PrimitiveRef, PrimitiveRegistry, PrimitiveTangent,
+    PrimitiveTransform,
+};
 
 use super::TransformError;
 use crate::{DType, Device, Error, Result, Shape, Tensor};
@@ -180,6 +186,26 @@ impl Expr {
     pub fn broadcast_as(&self, shape: impl Into<Shape>) -> Result<Self> {
         self.bind(Primitive::Broadcast(shape.into()), &[self])
     }
+    pub fn index_select(&self, indexes: &Tensor, dim: usize) -> Result<Self> {
+        let index = IndexAction::new(&self.spec.shape, indexes, dim, true)?;
+        self.bind(Primitive::Index(index), &[self])
+    }
+
+    pub fn gather(&self, indexes: &Tensor, dim: usize) -> Result<Self> {
+        let index = IndexAction::new(&self.spec.shape, indexes, dim, false)?;
+        self.bind(Primitive::Index(index), &[self])
+    }
+
+    pub fn index_add(&self, indexes: &Tensor, source: &Self, dim: usize) -> Result<Self> {
+        let index = IndexAction::new(&self.spec.shape, indexes, dim, true)?;
+        self.bind(Primitive::IndexedAdd(index.transpose()), &[self, source])
+    }
+
+    pub fn scatter_add(&self, indexes: &Tensor, source: &Self, dim: usize) -> Result<Self> {
+        let index = IndexAction::new(&self.spec.shape, indexes, dim, false)?;
+        self.bind(Primitive::IndexedAdd(index.transpose()), &[self, source])
+    }
+
     pub fn permute(&self, dims: &[usize]) -> Result<Self> {
         self.bind(Primitive::Permute(dims.to_vec()), &[self])
     }

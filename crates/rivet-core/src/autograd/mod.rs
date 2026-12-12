@@ -23,8 +23,9 @@ pub use inspection::{Graph, GraphNode, graph};
 pub(crate) use ir::linear::TapeFragment;
 pub use ir::linear::{LinearMap, LinearizedProgram, VerifiedLinearProgram, transpose};
 pub use ir::{
-    CompiledProgram, Expr, Instruction, Jit, Primitive, Program, StaticJit, TensorSpec, eval_shape,
-    jit, jit_with_static, make_ir, tracing_ir, try_make_ir,
+    CompiledProgram, Expr, IndexAction, Instruction, Jit, Primitive, PrimitiveCapability,
+    PrimitiveId, PrimitiveRef, PrimitiveRegistry, PrimitiveTangent, PrimitiveTransform, Program,
+    StaticJit, TensorSpec, eval_shape, jit, jit_with_static, make_ir, tracing_ir, try_make_ir,
 };
 mod jacobian;
 pub(crate) mod vmap;
@@ -146,7 +147,7 @@ pub struct AutogradError {
 /// does not need to keep the output allocation alive.
 struct Output {
     root: Option<Arc<graph::Node>>,
-    parent: u64,
+    parent: mode::TraceId,
     shape: Shape,
     dtype: DType,
     device: Device,
@@ -156,7 +157,7 @@ impl Output {
     fn new(value: &Tensor) -> Self {
         Self {
             root: value.history().cloned(),
-            parent: 0,
+            parent: mode::TraceId::EAGER,
             shape: value.shape().clone(),
             dtype: value.dtype(),
             device: value.device().clone(),
@@ -188,7 +189,10 @@ impl Output {
 }
 
 fn reject_temporary(value: &Tensor, op: &'static str) -> Result<()> {
-    if value.history().is_some_and(|node| node.layer.id != 0) {
+    if value
+        .history()
+        .is_some_and(|node| !node.layer.id.is_eager())
+    {
         return Err(higher_order(op, value.dtype()));
     }
     Ok(())
@@ -261,7 +265,7 @@ fn execute_with_plan(
         first.parent
     };
     let _scope = mode::reverse(op, first.dtype, parent)?;
-    let _recording = GradModeGuard::new(parent != 0);
+    let _recording = GradModeGuard::new(!parent.is_eager());
     if let Destination::Slots { retain } = destination {
         consume::transaction(outputs, op, retain, || {
             engine::run(outputs, seeds, destination, op, cache)
@@ -274,13 +278,16 @@ fn execute_with_plan(
 // A cached pullback is a linear function of its explicit cotangents.
 // Permit a new transform over these slots only while its original
 // context is reachable. The reverse guard still rejects engine reentry.
-fn pullback_scope<'a>(parent: u64, mut seeds: impl Iterator<Item = &'a Tensor>) -> u64 {
+fn pullback_scope<'a>(
+    parent: mode::TraceId,
+    mut seeds: impl Iterator<Item = &'a Tensor>,
+) -> mode::TraceId {
     let active = mode::active();
     if active.id != parent
         && active.contains_id(parent)
         && seeds.any(|s| {
             s.history()
-                .is_some_and(|n| n.layer.id != 0 && active.contains(&n.layer))
+                .is_some_and(|n| !n.layer.id.is_eager() && active.contains(&n.layer))
         })
     {
         return active.id;

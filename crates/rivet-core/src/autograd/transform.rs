@@ -163,7 +163,7 @@ fn project_output(y: Tensor, layer: &mode::Layer) -> Result<(Tensor, Output)> {
 /// Reusable multi-output reverse pass. Each application takes one seed per
 /// output, returning one cotangent per input position, including unused ones.
 pub struct MultiPullback {
-    parent: u64,
+    parent: mode::TraceId,
     plan: super::engine::PlanCache,
     outputs: Vec<Output>,
     targets: Vec<Target>,
@@ -492,7 +492,7 @@ impl Argnums {
                 && ids.binary_search(&x.id()).is_err()
             {
                 check_input(x, &layer)?;
-                if x.history().is_some_and(|n| n.layer.id == 0) {
+                if x.history().is_some_and(|n| n.layer.id.is_eager()) {
                     *x = x.detach();
                 }
             }

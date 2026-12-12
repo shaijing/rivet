@@ -72,6 +72,10 @@ impl PyLinearMap {
         self.outputs.traverse(&visit)
     }
     #[getter]
+    fn residual_bytes(&self) -> PyResult<usize> {
+        Ok(self.get(false)?.residual_bytes())
+    }
+    #[getter]
     fn residual_uses(&self) -> PyResult<Vec<Vec<usize>>> {
         Ok(self.get(false)?.program().residual_uses())
     }

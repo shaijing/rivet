@@ -83,19 +83,30 @@ impl Program {
                     }
                     builder.push(LinearOp::Add(left, right))?
                 }
-                (Add | Sub, _) => return Err(reject("affine offset is not a direction")),
-                (Mul, [Direction(x), Coefficient(c)] | [Coefficient(c), Direction(x)]) => {
+                (IndexedAdd(index), [Direction(base), Direction(source)]) => {
+                    let contribution = builder.apply(Action::Index(index.clone()), *source)?;
+                    builder.push(LinearOp::Add(*base, contribution))?
+                }
+                (Add | Sub | IndexedAdd(_), _) => {
+                    return Err(reject("affine offset is not a direction"));
+                }
+                (Mul | Matmul, [Direction(x), Coefficient(c)] | [Coefficient(c), Direction(x)]) => {
                     let r = *slots.entry(c.id()).or_insert_with(|| {
                         saved.push(c.clone());
                         builder.residual(super::TensorSpec::of(c))
                     });
-                    let d = builder.expand(*x, shape)?;
-                    builder.apply(Action::Scale(r), d)?
+                    if matches!(step.op, Matmul) {
+                        builder.matrix(*x, r, matches!(args[0], Coefficient(_)), shape)?
+                    } else {
+                        let d = builder.expand(*x, shape)?;
+                        builder.apply(Action::Scale(r), d)?
+                    }
                 }
-                (Mul, _) => return Err(reject("product of two directions")),
+                (Mul | Matmul, _) => return Err(reject("product of two directions")),
                 (op, [Direction(x)]) => {
                     let action = match op {
                         Neg => Action::Neg,
+                        Index(index) => Action::Index(index.clone()),
                         Broadcast(s) => Action::Broadcast(s.clone()),
                         Reshape(s) => Action::Reshape(s.clone()),
                         Permute(p) => Action::Permute(p.clone()),

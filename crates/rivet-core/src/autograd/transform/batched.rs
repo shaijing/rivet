@@ -101,7 +101,7 @@ fn validate<'a>(
             ));
         }
         if seed.history().is_some_and(|node| {
-            node.layer.id != 0 && !crate::autograd::mode::active().contains(&node.layer)
+            !node.layer.id.is_eager() && !crate::autograd::mode::active().contains(&node.layer)
         }) {
             return Err(higher_order("vjp_batched", seed.dtype()));
         }
@@ -133,10 +133,10 @@ fn evaluate<'a, R: IntoIterator<Item = Tensor>>(
     let parent = crate::autograd::pullback_scope(outputs[0].parent, seeds.clone());
     // Even a batch with no lanes cannot reuse an escaped pullback.
     drop(mode::reverse("vjp_batched", outputs[0].dtype, parent)?);
-    let _recording = mode::GradModeGuard::new(parent != 0);
+    let _recording = mode::GradModeGuard::new(!parent.is_eager());
     let mut buffers = targets
         .iter()
-        .map(|target| Batch::new(&target.shape, target.dtype, batch, parent != 0))
+        .map(|target| Batch::new(&target.shape, target.dtype, batch, !parent.is_eager()))
         .collect::<Result<Vec<_>>>()?;
     let capacity = batch
         .min(chunk_size)
