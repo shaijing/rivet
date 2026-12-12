@@ -1,6 +1,6 @@
 //! Trace the logical lane once and replay the whole-array rewrite into
 //! the caller's trace, or run it directly on concrete tensor arguments.
-use super::{PyExpr, PyProgram, PyTensor, TensorSpec, Tree, failure, trace_program};
+use super::{PyExpr, PyProgram, PyTensor, PyTensorSpec, TensorSpec, Tree, failure, trace_program};
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
@@ -18,6 +18,13 @@ enum Axes {
     Axis(Option<isize>),
     Sequence(Vec<Self>),
     Dict(Vec<(String, Self)>),
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for Axes {
+    type Error = PyErr;
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        Self::parse(&obj, 0)
+    }
 }
 
 impl Axes {
@@ -112,27 +119,38 @@ impl Axes {
         Ok(())
     }
 
-    fn outputs(&self, tree: &Tree) -> PyResult<Vec<Option<isize>>> {
-        // A matching tree prefix takes priority over the flat convention.
-        // For ("tag", (x, y)), (None, 0) maps both x and y at axis 0.
-        let mut axes = Vec::new();
-        let Err(mismatch) = self.expand(tree, true, &mut axes) else {
-            return Ok(axes);
-        };
-        // Eager vmap also accepts one entry per tensor leaf.
-        if let Self::Sequence(items) = self
-            && items.len() == tree.leaf_count()
-            && let Some(axes) = items
+    fn flat(&self) -> Option<Vec<Option<isize>>> {
+        match self {
+            Self::Axis(axis) => Some(vec![*axis]),
+            Self::Sequence(items) => items
                 .iter()
                 .map(|axis| match axis {
                     Self::Axis(v) => Some(*v),
                     _ => None,
                 })
-                .collect::<Option<Vec<_>>>()
-        {
-            return Ok(axes);
+                .collect(),
+            _ => None,
         }
-        Err(mismatch)
+    }
+
+    fn for_tree(
+        &self,
+        tree: &Tree,
+        output: bool,
+        shared_sequence: bool,
+    ) -> PyResult<Vec<Option<isize>>> {
+        // Prefer matching prefixes over the historical flat convention.
+        // For ("tag", (x, y)), (None, 0) maps both tensors at axis 0.
+        let mut axes = Vec::new();
+        match self.expand(tree, output, &mut axes) {
+            Ok(()) => Ok(axes),
+            // A direct Program.vmap scalar historically applies to every
+            // tensor slot, ignoring static metadata in the saved signature.
+            Err(err) => self
+                .flat()
+                .filter(|a| a.len() == tree.leaf_count() || (shared_sequence && a.len() == 1))
+                .ok_or(err),
+        }
     }
 }
 
@@ -154,29 +172,43 @@ fn parse(value: &Bound<'_, PyAny>, specs: &mut Vec<TensorSpec>) -> PyResult<Tree
     })
 }
 
-fn lane_specs(specs: &mut [TensorSpec], axes: &[Option<isize>]) -> PyResult<usize> {
-    let mut batch = None;
-    for (spec, &axis) in specs.iter_mut().zip(axes) {
-        let Some(axis) = axis else {
-            continue;
-        };
-        let rank = spec.shape.rank();
-        let dim = if axis < 0 {
-            rank.checked_sub(axis.unsigned_abs())
-        } else {
-            ((axis as usize) < rank).then_some(axis as usize)
-        }
-        .ok_or_else(|| failure(rivet_core::Error::InvalidAxis { axis, rank }))?;
-        let mut dims = spec.shape.dims().to_vec();
-        let size = dims.remove(dim);
-        if batch.replace(size).is_some_and(|b| b != size) {
-            return Err(PyValueError::new_err(
-                "all mapped dimensions must have the same length",
-            ));
-        }
-        *spec = TensorSpec::new(dims, spec.dtype, spec.device.clone()).map_err(failure)?;
+#[pymethods]
+impl PyTensorSpec {
+    #[staticmethod]
+    #[pyo3(signature=(inputs,in_axes=Axes::Axis(Some(0))))]
+    fn vmap_lanes(
+        inputs: Vec<Py<PyTensorSpec>>,
+        in_axes: Axes,
+    ) -> PyResult<(usize, Vec<PyTensorSpec>)> {
+        let specs = inputs
+            .into_iter()
+            .map(|spec| spec.get().inner.clone())
+            .collect::<Vec<_>>();
+        let axes = in_axes
+            .flat()
+            .ok_or_else(|| PyTypeError::new_err("expected one axis per tensor specification"))?;
+        let (size, lanes) = TensorSpec::vmap_lanes(&specs, &axes).map_err(failure)?;
+        Ok((
+            size,
+            lanes
+                .into_iter()
+                .map(|inner| PyTensorSpec { inner })
+                .collect(),
+        ))
     }
-    batch.ok_or_else(|| PyValueError::new_err("expected at least one mapped input"))
+}
+
+#[pymethods]
+impl PyProgram {
+    #[pyo3(signature=(size,in_axes=Axes::Axis(Some(0)),out_axes=Axes::Axis(Some(0))))]
+    fn vmap(&self, py: Python<'_>, size: usize, in_axes: Axes, out_axes: Axes) -> PyResult<Self> {
+        let input = in_axes.for_tree(&self.input, false, true)?;
+        let output = out_axes.for_tree(&self.output, true, true)?;
+        let inner = py
+            .detach(|| self.inner.vmap(size, &input, &output))
+            .map_err(failure)?;
+        Ok(self.with_program(py, inner))
+    }
 }
 
 #[pyclass(name = "_ProgramVmap", module = "rivet._rivet", frozen)]
@@ -238,7 +270,7 @@ impl ProgramVmap {
         };
         let mut axes = Vec::new();
         self.input.expand(signature, false, &mut axes)?;
-        let size = lane_specs(&mut specs, &axes)?;
+        let (size, mut specs) = TensorSpec::vmap_lanes(&specs, &axes).map_err(failure)?;
         let mut actual = args.clone();
         let traced;
         let lane = if let Some(p) = program {
@@ -263,7 +295,7 @@ impl ProgramVmap {
             traced = trace_program(py, f, input, &specs)?;
             &traced
         };
-        let outputs = self.output.outputs(&lane.output)?;
+        let outputs = self.output.for_tree(&lane.output, true, false)?;
         let batched = py
             .detach(|| lane.inner.vmap(size, &axes, &outputs))
             .map_err(failure)?;

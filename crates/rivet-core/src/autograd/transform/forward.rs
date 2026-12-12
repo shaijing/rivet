@@ -155,6 +155,17 @@ impl Linearization {
     /// Validate a callable supplied as a linear function. Constants are
     /// allowed as factors, never as offsets or disconnected outputs.
     pub fn check_linear(&self) -> Result<()> {
+        self.check_linear_paths(false)
+    }
+
+    // Custom callbacks are traced at zero, with an independent check that
+    // every output is exactly zero. This additionally admits zero outputs
+    // and scalar affine kernels whose tape retains only the multiplier.
+    pub(in crate::autograd) fn check_custom_linear(&self) -> Result<()> {
+        self.check_linear_paths(true)
+    }
+
+    fn check_linear_paths(&self, zero_checked: bool) -> Result<()> {
         use autograd::{ArithmeticRule, TapeFragment};
         let mut cursor = 0;
         let reject = |op: &'static str, index: usize| {
@@ -182,14 +193,17 @@ impl Linearization {
                 return Err(reject(step.node.op_name(), index));
             };
             let linear = match &trace.0 {
-                VjpRule::Direct(
-                    TapeFragment::Add | TapeFragment::Sub | TapeFragment::IndexedAdd { .. },
-                )
+                VjpRule::Direct(TapeFragment::IndexedAdd { .. }) => live == 2 || zero_checked,
+                VjpRule::Direct(TapeFragment::Add | TapeFragment::Sub)
                 | VjpRule::Arithmetic(ArithmeticRule::Sub) => live == 2,
                 VjpRule::Direct(TapeFragment::Product { .. }) | VjpRule::Product { .. } => {
                     live == 1
                 }
                 VjpRule::Direct(_) | VjpRule::Arithmetic(ArithmeticRule::Neg) => true,
+                VjpRule::Scale(_) => zero_checked,
+                VjpRule::Arithmetic(ArithmeticRule::Div { .. }) => {
+                    zero_checked && live == 1 && edges[0] != SKIP
+                }
                 VjpRule::Shape(_) => live == edges.len(),
                 _ => false,
             };
@@ -197,7 +211,7 @@ impl Linearization {
                 return Err(reject(step.node.op_name(), index));
             }
         }
-        if self.plan.roots.contains(&SKIP) {
+        if !zero_checked && self.plan.roots.contains(&SKIP) {
             return Err(reject("return", self.plan.steps.len()));
         }
         Ok(())
@@ -210,6 +224,11 @@ impl Linearization {
 
     pub fn apply_once(self, directions: &[Tensor]) -> Result<Vec<Tensor>> {
         self.apply(directions)
+    }
+
+    /// Reason a dense basis sweep needs the per-direction interpreter.
+    pub fn batch_restriction(&self) -> Option<String> {
+        autograd::ir::linear::batch_restriction(&self.plan)
     }
 
     /// Freeze the live tape into a reusable, structurally verified linear map.

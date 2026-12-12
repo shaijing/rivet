@@ -135,7 +135,11 @@ fn schedule(p: &Program) -> Vec<Plan> {
         let id = n + i;
         if matches!(
             step.op,
-            Primitive::Matmul | Primitive::Sum(..) | Primitive::Mean(..)
+            Primitive::Matmul
+                | Primitive::Sum(..)
+                | Primitive::Mean(..)
+                | Primitive::Index(_)
+                | Primitive::IndexedAdd(_)
         ) {
             plan[id].barrier = true;
         }
@@ -322,7 +326,7 @@ impl Emitter<'_> {
                 Tanh => format!("tanh({a})"),
                 Sigmoid => format!("rv_sigmoid({a})"),
                 Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
-                Index(_) | IndexedAdd(_) => unreachable!("fixed indexing rejected by emit"),
+                Index(_) | IndexedAdd(_) => unreachable!("index stage boundary"),
                 Constant(_) | Matmul | Sum(..) | Mean(..) => unreachable!("stage boundary"),
             };
             let t = ty(step.spec.dtype);
@@ -449,6 +453,8 @@ impl Emitter<'_> {
                 Primitive::Sum(..)
                 | Primitive::Mean(..)
                 | Primitive::Matmul
+                | Primitive::Index(_)
+                | Primitive::IndexedAdd(_)
                 | Primitive::Permute(_) => true,
                 _ => s.spec.shape != *shape,
             })
@@ -470,6 +476,76 @@ impl Emitter<'_> {
         }
         self.source.push_str("    }\n");
         true
+    }
+
+    // Static indices can be embedded as validated integers. The coordinate
+    // table is shared across rows for index_select. Scatter runs in logical
+    // order so repeated destinations see all earlier additions.
+    fn index_stage(
+        &mut self,
+        id: usize,
+        dst: Location,
+        action: &super::IndexAction,
+    ) -> Result<usize> {
+        let step = &self.p.steps[id - self.p.inputs.len()];
+        let (full, selected, ids, dim, shared, scatter) = action.native_parts();
+        let t = ty(step.spec.dtype);
+        let count = selected.elem_count();
+        let store = |index: &str, value: &str| match dst {
+            Location::Output(slot) => {
+                format!("(({t} *)outputs[{slot}])[{index}] = ({t})({value});")
+            }
+            Location::Scratch(offset) => format!(
+                "const {t} result = ({t})({value}); memcpy(scratch + {offset}ULL + ({index}) * sizeof({t}), &result, sizeof result);"
+            ),
+            _ => unreachable!("read-only destination"),
+        };
+        if scatter {
+            let n = full.elem_count();
+            writeln!(self.source, "    for (size_t i=0; i<{n}ULL; ++i) {{").expect("string");
+            let initial = if step.args.len() == 2 {
+                self.scalar(step.args[0], "i")
+            } else {
+                "0".into()
+            };
+            writeln!(self.source, "        {}\n    }}", store("i", &initial)).expect("string");
+        }
+        if count > 0 {
+            let indices = ids.to_dtype(DType::I64)?.to_vec::<i64>()?;
+            writeln!(self.source, "    static const size_t ids{id}[] = {{").expect("string");
+            for index in indices {
+                if index < 0 || index as usize >= full.dims()[dim] {
+                    return Err(Error::InvalidArgument {
+                        op: action.name(),
+                        reason: "invalid fixed coordinate",
+                    });
+                }
+                write!(self.source, "{index}ULL,").expect("string");
+            }
+            let mut strides = full.stride_contiguous();
+            let step_size = strides[dim];
+            strides[dim] = 0;
+            let base = offset("i", selected.dims(), &strides);
+            let coordinate = if shared {
+                let width = selected.dims()[dim];
+                let stride = selected.stride_contiguous()[dim];
+                format!("(i / {stride}ULL) % {width}ULL")
+            } else {
+                "i".into()
+            };
+            writeln!(self.source,"    }};\n    for (size_t i=0; i<{count}ULL; ++i) {{\n        const size_t j = ({base}) + ids{id}[{coordinate}] * {step_size}ULL;").expect("string");
+            let assignment = if scatter {
+                let source = self.scalar(*step.args.last().expect("indexed source"), "i");
+                let old = dst.load(step.spec.dtype, "j");
+                store("j", &format!("{old} + {source}"))
+            } else {
+                let value = self.scalar(step.args[0], "j");
+                store("i", &value)
+            };
+            writeln!(self.source, "        {assignment}\n    }}").expect("string");
+        }
+        self.locations[id] = dst;
+        Ok(usize::from(scatter) + usize::from(count > 0))
     }
 
     fn stage(&mut self, id: usize, dst: Location) {
@@ -535,11 +611,6 @@ impl Emitter<'_> {
 }
 
 pub(super) fn emit(p: &Program) -> Result<KernelSource> {
-    for step in &p.steps {
-        if matches!(step.op, Primitive::Index(_) | Primitive::IndexedAdd(_)) {
-            return Err(Error::UnsupportedBackendOperation { op: step.op.name() });
-        }
-    }
     let bytes = (0..p.uses.len())
         .map(|id| {
             let spec = p.spec(id);
@@ -585,8 +656,15 @@ pub(super) fn emit(p: &Program) -> Result<KernelSource> {
             Some(index) => Location::Output(index),
             None => scratch.assign(id, last, bytes[id])?,
         };
-        emitter.stage(id, dst);
-        loops += 1;
+        match &p.steps[id - p.inputs.len()].op {
+            Primitive::Index(action) | Primitive::IndexedAdd(action) => {
+                loops += emitter.index_stage(id, dst, action)?
+            }
+            _ => {
+                emitter.stage(id, dst);
+                loops += 1
+            }
+        }
     }
     // Only identity results, captured arrays and repeated outputs need a
     // copy. Outputs are independent writable buffers supplied by the caller.

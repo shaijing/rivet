@@ -3,6 +3,7 @@
 mod primitive;
 pub(crate) use primitive::PyPrimitive;
 
+use crate::tensor::spatial::{Pair, parse_layout};
 use crate::tensor::{PyTensor, device_from_name, dtype_from_name};
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
@@ -362,6 +363,31 @@ impl PyExpr {
 
     fn broadcast_to(&self, shape: Vec<usize>) -> PyResult<Self> {
         self.broadcast_as(shape)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(weight,bias=None,*,stride=Pair::One(1),padding=Pair::One(0),dilation=Pair::One(1),groups=1,layout="nchw"))]
+    fn conv2d(
+        &self,
+        weight: &Bound<'_, PyAny>,
+        bias: Option<&Bound<'_, PyAny>>,
+        stride: Pair,
+        padding: Pair,
+        dilation: Pair,
+        groups: usize,
+        layout: &str,
+    ) -> PyResult<Self> {
+        let options = rivet_core::ConvOptions {
+            stride: stride.values(),
+            padding: padding.values(),
+            dilation: dilation.values(),
+            groups,
+            layout: parse_layout(layout, false)?,
+            ..Default::default()
+        };
+        let weight = self.operand(weight)?;
+        let bias = bias.map(|b| self.operand(b)).transpose()?;
+        Self::wrap(self.inner.conv2d(&weight, bias.as_ref(), options))
     }
 
     fn index_select(&self, indexes: &PyTensor, dim: isize) -> PyResult<Self> {

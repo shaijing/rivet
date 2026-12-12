@@ -422,3 +422,33 @@ pub(in crate::autograd) fn freeze_tape(
         .collect::<Result<_>>()?;
     draft.finish(roots)?.bind(&residuals)
 }
+
+/// A missing batch rule is reported before any coefficient is evaluated.
+/// Once the direct path is selected, validation and kernel errors propagate.
+pub(in crate::autograd) fn batch_restriction(plan: &BackwardPlan<Arc<Node>>) -> Option<String> {
+    for (index, step) in plan.steps.iter().enumerate() {
+        let node = &step.node;
+        let NodeKind::Op { rule, .. } = &node.kind else {
+            continue;
+        };
+        if node.extras.get().is_some() {
+            return Some(format!(
+                "{} at {index} has per-sweep instrumentation",
+                node.op_name()
+            ));
+        }
+        if let VjpRule::Linearized(trace) = rule
+            && (matches!(
+                trace.0,
+                VjpRule::Scale(_) | VjpRule::Add | VjpRule::Product { .. } | VjpRule::Direct(_)
+            ) || eager_op(&trace.0, &trace.1).is_some())
+        {
+            continue;
+        }
+        return Some(format!(
+            "{} at {index} requires individual sweeps",
+            node.op_name()
+        ));
+    }
+    None
+}

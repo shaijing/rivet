@@ -53,6 +53,34 @@ input_tangents 按输入顺序返回 active、zero、unused、no_tangent 或 unk
 ## 线性化和所有权
 
 - CPU F32/F64 支持逐元素加减乘除、取负、幂、sin、cos、exp、log、sqrt、tanh、sigmoid、sum、mean、广播、reshape、permute 和两侧矩阵乘法。向量先升为行或列，方向的批轴显式广播，转置时先归约再恢复向量形状。
-- Expr 支持 `index_select(indexes, dim)`、`gather(indexes, dim)`、`index_add(indexes, source, dim)` 和 `scatter_add(indexes, source, dim)`。固定整数索引在构造时检查。Rust 用 IndexAction::new 和 transpose，Python 可用 Primitive 的 shape、indexes、dim 和 zero_base 参数指定完整形状与零底散射。重复位置累加。原生编译暂未支持固定索引。
+- Expr 支持 `index_select(indexes, dim)`、`gather(indexes, dim)`、`index_add(indexes, source, dim)` 和 `scatter_add(indexes, source, dim)`。固定整数索引在构造时检查。Rust 用 IndexAction::new 和 transpose，Python 可用 Primitive 的 shape、indexes、dim 和 zero_base 参数指定完整形状与零底散射。重复位置累加。原生编译将固定坐标写入只读表，按逻辑顺序累加重复位置。
 - eager 的 linearize 结果经 verified() 冻结，Program.linearize() 可在多个求值点运行。映射的 apply 复用只读残差，每次执行拥有独立工作区。apply_once 消费当前句柄，Python 对同一对象的所有别名同时失效。独立创建的转置仍可使用。Rust 的 residual_bytes() 和 Python 的 residual_bytes 统计动态残差保留的底层存储字节，按存储身份去重，包含视图未覆盖的区域。静态索引、程序元数据和临时工作区另计。
 - 程序预计算浮点系数，在极端值可能先于乘种子出现上溢或下溢。张量指数幂的零底数偏导仍有数值域限制。边界值与专用数值内核的对照归入路线图 07.6。
+
+## 批轴、分块和重放
+
+`TensorSpec.vmap_lanes(specs, axes)` 从物理输入规格中移除批轴并返回共同批长和单样本规格。Rust 使用 `TensorSpec::vmap_lanes`。Program.vmap 允许负轴、非首轴和共享输入，Python 可按树结构传递 in_axes 和 out_axes。显式选择 `vmap(f, strategy="program")` 时用单样本规格追踪一次，再对整个数组执行程序。普通 eager 回调仍逐样本运行，空批次可调用原型以确定结果形状。
+
+对已验证的 LinearMap，Rust 调用 `apply_batched(&directions, chunk_size)` 或 `apply_batched_with_stats`，Python 调用 `batched(*directions, chunk_size=16)` 或 `batched_with_stats`。转置后的映射以同样方式接收一批种子。首轴为共同批长，残差不带这个新轴。LinearBatchStats 给出 lanes、chunks、programs 和 instructions，分别为批长、实际执行块数、生成的不同块宽程序数和实际解释的 SSA 指令数。空批执行一次宽度为零的程序。块大小必须为正。
+
+```python
+from rivet import Tensor, autograd as ad
+
+x = Tensor([2., -3.])
+_, linear = ad.linearize(lambda t: t.square().sum(), x)
+assert linear.batch_restriction is None
+pull = linear.verified().transpose()
+(dx,), stats = pull.batched_with_stats(Tensor([1., 2., 3.]), chunk_size=2)
+assert dx.numpy().tolist() == [[4., -6.], [8., -12.], [12., -18.]]
+assert stats.lanes == 3 and stats.chunks == 2
+```
+
+Rust 的 `Linearization::batch_restriction()` 与 Python 的同名只读属性报告缺少批量路径的节点。Jacobian 在存在可合并方向且支持整块执行时复用同一个批量程序，未支持的操作仍用逐方向解释器。选定整块路径后，验证错误和内核失败直接返回。
+
+Expr.conv2d 将分组卷积分解为固定索引、矩阵乘法和视图，支持 CHW、HWC 及其带批轴布局。Rust 使用 ConvOptions，Python 通过 stride、padding、dilation、groups 和 layout 传参。跳过图像外的卷积核位置。F32 矩阵乘法的求和顺序可能与 eager 卷积不同。
+
+`rivet_core::RandomKey::new(seed)` 与 `rivet.RandomKey(seed)` 构造不可变随机键。state 可以完整恢复随机键。split 产生独立子流，fold_in 通过编号选择子流。uniform 和 normal 在相同键、形状和类型下重放相同样本。eager vmap 的 same 复用键，different 按从外到内的样本编号派生子键，默认 error 拒绝抽样。
+
+## 自定义微分的验证
+
+custom_jvp 以及支持高阶的 custom_vjp 在需要自动转置时检查零输入的结果、方向使用方式和受限线性程序。拒绝使用方向自乘、隐藏方向依赖、非零偏移和错误规格。普通显式 VJP 仍直接调用用户提供的反向函数。Rust JVP 的方向切片只含浮点位置，Python 在整数输入的对应位置传入 None。VJP 也必须对整数位置返回 None。

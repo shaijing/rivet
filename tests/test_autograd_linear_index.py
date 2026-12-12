@@ -130,3 +130,25 @@ def test_partial_activity_preserves_the_derivative_and_rejects_affine_offsets():
         linear_transpose(update_source, source)
     with pytest.raises(AutogradError):
         make_ir(update_base, base).verify_linear()
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_native_index_maps_with_scratch_and_repeated_destinations(dtype):
+    x = Tensor([[1, 2, 3], [4, 5, 6]], dtype=dtype)
+    ids = Tensor([2, 0, 2], dtype="int64")
+
+    def f(a):
+        src = (a + a).index_select(ids, 1)
+        return a.index_add(ids, src, 1).square()
+
+    p = make_ir(f, x)
+    y = p.compile()(x)
+    expected = x.numpy() * [3, 1, 5]
+    np.testing.assert_array_equal(y.numpy(), expected**2)
+    (dx,) = p.vjp().compile()(x, x.ones_like())
+    np.testing.assert_array_equal(dx.numpy(), 2 * expected * [3, 1, 5])
+    empty = Tensor([], dtype="int64")
+    g = make_ir(lambda a: a.index_select(empty, 1), x)
+    seed = Tensor.zeros((2, 0), dtype=dtype)
+    (zero,) = g.vjp().compile()(x, seed)
+    np.testing.assert_array_equal(zero.numpy(), np.zeros((2, 3)))

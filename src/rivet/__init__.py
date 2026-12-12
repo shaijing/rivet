@@ -56,9 +56,9 @@ from ._volume import VolumeSample
 
 if TYPE_CHECKING:
     from . import autograd as autograd
-    from ._tensor import Generator, RandomContext, Tensor
+    from ._tensor import Generator, RandomContext, RandomKey, Tensor
 else:
-    from ._rivet import Generator, RandomContext, Tensor
+    from ._rivet import Generator, RandomContext, RandomKey, Tensor
 
 __all__ = [
     "AnnotatedSample",
@@ -73,6 +73,7 @@ __all__ = [
     "MixUp",
     "Pipeline",
     "RandomContext",
+    "RandomKey",
     "SpectrogramSample",
     "StructuredDataLoader",
     "StructuredPipeline",

@@ -21,7 +21,9 @@ mod inspection;
 mod ir;
 pub use inspection::{Graph, GraphNode, graph};
 pub(crate) use ir::linear::TapeFragment;
-pub use ir::linear::{LinearMap, LinearizedProgram, VerifiedLinearProgram, transpose};
+pub use ir::linear::{
+    LinearBatchStats, LinearMap, LinearizedProgram, VerifiedLinearProgram, transpose,
+};
 pub use ir::{
     CompiledProgram, Expr, IndexAction, Instruction, Jit, Primitive, PrimitiveCapability,
     PrimitiveId, PrimitiveRef, PrimitiveRegistry, PrimitiveTangent, PrimitiveTransform, Program,

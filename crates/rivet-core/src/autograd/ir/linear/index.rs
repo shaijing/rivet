@@ -242,3 +242,19 @@ impl IndexAction {
         }
     }
 }
+
+impl IndexAction {
+    pub(in crate::autograd::ir) fn native_parts(
+        &self,
+    ) -> (&Shape, &Shape, &Tensor, usize, bool, bool) {
+        let p = &self.plan;
+        (
+            &p.full,
+            &p.selected,
+            &p.indexes,
+            p.dim,
+            p.select,
+            self.transpose,
+        )
+    }
+}

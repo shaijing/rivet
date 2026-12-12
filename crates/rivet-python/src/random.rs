@@ -1,3 +1,5 @@
+mod key;
+pub(crate) use key::PyRandomKey;
 use crate::error::to_py_err;
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyList};
 use rivet_core::Generator;

@@ -1,8 +1,8 @@
 //! User-provided linear maps at a primal point. A multi-output invocation
 //! shares one reverse node, so even repeated outputs call backward only once.
 use super::{
-    AutogradError, AutogradErrorKind, GradModeGuard, VjpRule, graph::Node, is_grad_enabled,
-    jvp_many, mode, vjp_many,
+    AutogradError, AutogradErrorKind, GradModeGuard, LinearMap, VjpRule, graph::Node,
+    is_grad_enabled, linearize_many, mode,
 };
 use crate::{DType, Device, Error, Result, Shape, Tensor};
 use std::{fmt, sync::Arc};
@@ -12,7 +12,8 @@ use std::{fmt, sync::Arc};
 pub trait CustomVjp: Send + Sync + 'static {
     type Saved: Send + Sync + 'static;
     fn forward(&self, inputs: &[Tensor]) -> Result<(Vec<Tensor>, Self::Saved)>;
-    /// One entry per input. None denotes the exact zero cotangent.
+    /// One entry per input. None denotes the exact zero cotangent and is
+    /// mandatory for integer operands, which have no tangent space.
     fn backward(&self, saved: &Self::Saved, seeds: &[Tensor]) -> Result<Vec<Option<Tensor>>>;
     /// A true declaration requires differentiable operations in backward.
     fn supports_higher_order(&self) -> bool {
@@ -25,7 +26,8 @@ pub trait CustomVjp: Send + Sync + 'static {
 }
 
 /// A forward rule, linear and differentiable in its tangent arguments.
-/// Reverse mode transposes this map using a local reverse pass.
+/// The directions are ordered by floating input position, skipping integer
+/// arguments. Reverse mode transposes a verified homogeneous linear program.
 pub trait CustomJvp: Send + Sync + 'static {
     fn forward(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>>;
     fn jvp(&self, primals: &[Tensor], directions: &[Tensor]) -> Result<Vec<Tensor>>;
@@ -81,13 +83,14 @@ fn mismatch(op: &'static str, dtype: DType, reason: String) -> Error {
     })
 }
 
-fn validate(op: &'static str, values: &[Tensor]) -> Result<()> {
+fn validate(op: &'static str, values: &[Tensor], inputs: bool) -> Result<()> {
     let first = values.first().ok_or(Error::InvalidArgument {
         op,
         reason: "expected at least one Tensor",
     })?;
     for (i, t) in values.iter().enumerate() {
-        if !matches!(t.dtype(), DType::F32 | DType::F64) || !t.device().same_device(first.device())
+        if !(matches!(t.dtype(), DType::F32 | DType::F64) || inputs && t.dtype().is_int())
+            || !t.device().same_device(first.device())
         {
             return Err(Error::Autograd(AutogradError {
                 op,
@@ -207,19 +210,52 @@ fn pack(mut values: Vec<Tensor>) -> Result<Tensor> {
     Tensor::cat(&parts.iter().collect::<Vec<_>>(), 0)
 }
 
-fn transpose(
-    map: &Map,
+// Both automatic transposition boundaries use the same proof. A local
+// trace provides the graph; no reverse formula is inferred from samples.
+fn verified_rule(
+    op: &'static str,
     inputs: &[Signature],
-    targets: &[Signature],
-    seed: &[Tensor],
-) -> Result<Vec<Tensor>> {
+    evaluate: impl FnOnce(&[Tensor]) -> Result<Vec<Tensor>>,
+) -> Result<LinearMap> {
     let zero = inputs
         .iter()
         .map(Signature::zeros)
         .collect::<Result<Vec<_>>>()?;
     let _local = mode::local_reverse();
-    let (_, pb) = vjp_many(|d| map(d, targets), &zero)?;
-    pb.apply(seed)
+    let (values, trace) = linearize_many(
+        |slots| {
+            let values = evaluate(slots)?;
+            // A fully detached result has no reachable steps for the plan to
+            // inspect. Check the owner while even such a trace is still live.
+            if mode::active().has_opaque_use() {
+                return Err(mismatch(
+                    op,
+                    inputs[0].dtype,
+                    "detached or opaque direction or seed".into(),
+                ));
+            }
+            Ok(values)
+        },
+        &zero,
+    )?;
+    for (i, t) in values.iter().enumerate() {
+        let value = t.with_history(None);
+        if !value.all_close(&value.zeros_like()?, 0., 0., false)? {
+            return Err(mismatch(
+                op,
+                t.dtype(),
+                format!("output {i} must map zero to zero"),
+            ));
+        }
+    }
+    trace.check_custom_linear().map_err(|e| {
+        mismatch(
+            op,
+            inputs[0].dtype,
+            format!("nonlinear direction or seed: {e}"),
+        )
+    })?;
+    trace.verified()
 }
 
 impl CustomRule {
@@ -291,7 +327,9 @@ impl CustomRule {
                         map(&seeds, &call.inputs)
                     }
                     Direction::Forward(map) => {
-                        transpose(map.as_ref(), &call.inputs, &call.outputs, &seeds)
+                        verified_rule("custom_jvp", &call.inputs, |d| map(d, &call.outputs))?
+                            .transpose()?
+                            .apply(&seeds)
                     }
                 }
             }
@@ -316,12 +354,17 @@ impl CustomRule {
                     .collect::<Result<Vec<_>>>()?;
                 let results = match &call.direction {
                     Direction::Reverse { map, higher: true } => {
-                        transpose(map.as_ref(), &call.outputs, &call.inputs, &tangents)?
+                        verified_rule("custom_vjp", &call.outputs, |s| map(s, &call.inputs))?
+                            .transpose()?
+                            .apply(&tangents)?
                     }
                     Direction::Reverse { higher: false, .. } => {
                         return Err(unsupported(call.inputs[0].dtype));
                     }
-                    Direction::Forward(map) => map(&tangents, &call.outputs)?,
+                    Direction::Forward(map) => {
+                        verified_rule("custom_jvp", &call.inputs, |d| map(d, &call.outputs))?
+                            .apply(&tangents)?
+                    }
                 };
                 pack(results)
             }
@@ -345,14 +388,19 @@ fn record(
     direction: Direction,
     bytes: usize,
 ) -> Result<Vec<Tensor>> {
+    // Integer operands are callback parameters, never graph edges.
+    let active = inputs
+        .iter()
+        .filter(|x| !x.dtype().is_int())
+        .collect::<Vec<_>>();
     let call = Invocation {
-        inputs: inputs.iter().map(Signature::of).collect(),
+        inputs: active.iter().copied().map(Signature::of).collect(),
         outputs: outputs.iter().map(Signature::of).collect(),
         direction,
         bytes,
     };
     let attach = |value: Tensor| {
-        value.record_inputs(inputs.iter().map(Some), |_| {
+        value.record_inputs(active.iter().copied().map(Some), |_| {
             Ok(CustomRule::new_rule(Kind::Call(call)))
         })
     };
@@ -388,16 +436,21 @@ fn record(
 /// Apply a reverse rule. A callback receives all seeds in output order,
 /// including zeros for disconnected results, once per reverse traversal.
 pub fn custom_vjp<R: CustomVjp>(rule: R, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
-    validate("custom_vjp", inputs)?;
+    validate("custom_vjp", inputs, true)?;
     let tracked = is_grad_enabled() && inputs.iter().any(Tensor::requires_grad);
     let higher = rule.supports_higher_order();
     let args = primals(inputs, tracked && higher);
     let (outputs, saved) = {
-        let _record =
-            GradModeGuard::new(tracked && higher && args.iter().any(Tensor::requires_grad));
+        // A constant differentiation point can still have a residual
+        // constructed from a captured outer variable.
+        let nested = inputs
+            .iter()
+            .filter_map(Tensor::history)
+            .any(|n| !n.layer.parent.is_eager());
+        let _record = GradModeGuard::new(tracked && higher && nested);
         rule.forward(&args)?
     };
-    validate("custom_vjp", &outputs)?;
+    validate("custom_vjp", &outputs, false)?;
     if !tracked {
         return Ok(outputs
             .into_iter()
@@ -405,31 +458,42 @@ pub fn custom_vjp<R: CustomVjp>(rule: R, inputs: &[Tensor]) -> Result<Vec<Tensor
             .collect());
     }
     let bytes = rule.saved_bytes(&saved);
+    let dtypes = inputs.iter().map(Tensor::dtype).collect::<Vec<_>>();
     let map = move |seeds: &[Tensor], expected: &[Signature]| {
         let values = rule.backward(&saved, seeds)?;
-        if values.len() != expected.len() {
+        if values.len() != dtypes.len() {
             return Err(mismatch(
                 "custom_vjp",
                 expected[0].dtype,
                 format!(
                     "expected {} input gradients, got {}",
-                    expected.len(),
+                    dtypes.len(),
                     values.len()
                 ),
             ));
         }
-        expected
-            .iter()
-            .zip(values)
-            .enumerate()
-            .map(|(i, (spec, entry))| match entry {
-                None => spec.zeros(),
+        let mut gradients = Vec::with_capacity(expected.len());
+        for (i, (dtype, entry)) in dtypes.iter().zip(values).enumerate() {
+            if dtype.is_int() {
+                if entry.is_some() {
+                    return Err(mismatch(
+                        "custom_vjp",
+                        *dtype,
+                        format!("position {i} has no tangent space and requires None"),
+                    ));
+                }
+                continue;
+            }
+            let spec = &expected[gradients.len()];
+            gradients.push(match entry {
+                None => spec.zeros()?,
                 Some(t) => {
                     spec.validate(&t, i, "custom_vjp")?;
-                    clean(t)
+                    clean(t)?
                 }
-            })
-            .collect()
+            });
+        }
+        Ok(gradients)
     };
     record(
         inputs,
@@ -470,18 +534,21 @@ fn checked_jvp<R: CustomJvp>(
         .collect()
 }
 
-// Check homogeneity against the derivative at zero. The trace also detects
-// a numerically linear callback that detached its direction from autograd.
+// Retain the two callback consistency probes in addition to structural
+// verification. They also catch callbacks that branch on recording mode.
 fn check_linear<R: CustomJvp>(rule: &R, args: &[Tensor], outputs: &[Signature]) -> Result<()> {
-    let _local = mode::local_reverse();
-    let _layer = mode::enter(mode::Layer::default());
-    let x = args.iter().map(Tensor::detach).collect::<Vec<_>>();
-    let zero = x
+    let x = args
         .iter()
-        .map(Tensor::zeros_like)
-        .collect::<Result<Vec<_>>>()?;
-    let probes = x
+        .map(|t| t.with_history(None))
+        .collect::<Vec<_>>();
+    let floating = x.iter().filter(|x| !x.dtype().is_int()).collect::<Vec<_>>();
+    let inputs = floating
         .iter()
+        .copied()
+        .map(Signature::of)
+        .collect::<Vec<_>>();
+    let probes = floating
+        .into_iter()
         .enumerate()
         .map(|(i, t)| {
             let it = (0..t.elem_count()).map(|j| (((i * 7 + j * 3) % 13) as f64 - 5.5) * 0.125);
@@ -489,29 +556,19 @@ fn check_linear<R: CustomJvp>(rule: &R, args: &[Tensor], outputs: &[Signature]) 
         })
         .collect::<Result<Vec<_>>>()?;
     let evaluate = |d: &[Tensor]| checked_jvp(rule, &x, d, outputs);
-    let (at_zero, predicted) = jvp_many(evaluate, &zero, &probes)?;
+    let predicted = verified_rule("custom_jvp", &inputs, evaluate)?.apply(&probes)?;
     let actual = super::no_grad(|| evaluate(&probes))?;
     // A one-sided nonlinearity can agree with the derivative on a single
     // probe. Also require odd symmetry on the opposite direction.
     let opposite = probes.iter().map(Tensor::neg).collect::<Result<Vec<_>>>()?;
     let reversed = super::no_grad(|| evaluate(&opposite))?;
-    for (i, ((z, expected), got)) in at_zero.iter().zip(predicted).zip(actual).enumerate() {
-        if !z.all_close(&z.zeros_like()?, 0., 0., false)? {
-            return Err(mismatch(
-                "custom_jvp",
-                z.dtype(),
-                format!(
-                    "output {i} with shape {:?} must map the zero direction to zero",
-                    z.dims()
-                ),
-            ));
-        }
+    for (i, (expected, got)) in predicted.iter().zip(actual).enumerate() {
         let tol = if got.dtype() == DType::F32 {
             2e-5
         } else {
             1e-10
         };
-        if !got.all_close(&expected, tol, tol, false)?
+        if !got.all_close(expected, tol, tol, false)?
             || !reversed[i].all_close(&expected.neg()?, tol, tol, false)?
         {
             return Err(mismatch(
@@ -530,10 +587,10 @@ fn check_linear<R: CustomJvp>(rule: &R, args: &[Tensor], outputs: &[Signature]) 
 /// Register a forward rule at this primal point. The tangent callback must
 /// be pure. A zero and linearity probe runs on each tracked invocation.
 pub fn custom_jvp<R: CustomJvp>(rule: R, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
-    validate("custom_jvp", inputs)?;
+    validate("custom_jvp", inputs, true)?;
     let args = primals(inputs, true);
     let outputs = super::no_grad(|| rule.forward(&args))?;
-    validate("custom_jvp", &outputs)?;
+    validate("custom_jvp", &outputs, false)?;
     if !is_grad_enabled() || !inputs.iter().any(Tensor::requires_grad) {
         return Ok(outputs
             .into_iter()

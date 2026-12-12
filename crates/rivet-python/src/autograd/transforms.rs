@@ -281,6 +281,10 @@ impl PyLinearization {
             .map(|inner| super::ir::PyTensorSpec { inner })
             .collect())
     }
+    #[getter]
+    fn batch_restriction(&self) -> PyResult<Option<String>> {
+        Ok(self.inner.get(false)?.batch_restriction())
+    }
     fn _check_linear(&self) -> PyResult<()> {
         self.inner.get(false)?.check_linear().map_err(core_error)
     }

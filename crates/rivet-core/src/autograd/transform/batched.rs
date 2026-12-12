@@ -231,6 +231,16 @@ impl Batch {
             }
         }
     }
+    pub(in crate::autograd) fn append_chunk(&mut self, tile: Tensor) -> Result<()> {
+        match self {
+            Self::F32(out) => append(out, &tile),
+            Self::F64(out) => append(out, &tile),
+            Self::Nested { chunks, .. } => {
+                chunks.push(tile);
+                Ok(())
+            }
+        }
+    }
     pub(in crate::autograd) fn flush(&mut self) -> Result<()> {
         if let Self::Nested { rows, chunks } = self {
             chunks.push(Tensor::stack(&rows.iter().collect::<Vec<_>>(), 0)?);

@@ -28,6 +28,7 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<dlpack::PyDLPackTensor>()?;
     m.add_class::<tensor::PyTensor>()?;
     m.add_class::<random::PyGenerator>()?;
+    m.add_class::<random::PyRandomKey>()?;
     m.add_class::<random::PyRandomContext>()?;
     m.add_function(wrap_pyfunction!(tensor::tensor_allocator, m)?)?;
     m.add_class::<dataset::PyArrowDataset>()?;

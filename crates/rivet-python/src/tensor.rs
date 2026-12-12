@@ -230,7 +230,7 @@ mod quantization;
 mod reductions;
 mod sampling;
 mod sequence;
-mod spatial;
+pub(crate) mod spatial;
 mod spectral;
 
 #[pymethods]

@@ -10,6 +10,7 @@ pub use cache::{Jit, StaticJit, jit, jit_with_static};
 pub use compiled::CompiledProgram;
 pub(crate) use compiled::CompiledRule;
 mod batch;
+mod convolution;
 mod optimize;
 mod primitive;
 mod registry;

@@ -108,3 +108,32 @@ fn empty_index_and_invalid_metadata() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn native_read_scatter_and_transpose_preserve_collision_order() -> Result<()> {
+    let ids = Tensor::from_slice(&[2i32, 0, 2, 1, 0, 1], (3, 2), &Device::Cpu)?.transpose(0, 1)?;
+    for dtype in [DType::F32, DType::F64] {
+        let x = Tensor::from_slice(
+            &[1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12.],
+            (3, 4),
+            &Device::Cpu,
+        )?
+        .to_dtype(dtype)?;
+        let seed = Tensor::from_slice(&[2., 3., 5., 7., 11., 13.], (2, 3), &Device::Cpu)?
+            .to_dtype(dtype)?;
+        let p = make_ir(|v| Ok(vec![v[0].gather(&ids, 1)?]), &[TensorSpec::of(&x)])?;
+        let xs = std::slice::from_ref(&x);
+        assert_eq!(
+            p.compile()?.run(xs)?[0]
+                .to_dtype(DType::F64)?
+                .to_vec::<f64>()?,
+            [3., 3., 1., 5., 6., 6.]
+        );
+        let dx = p.vjp()?.compile()?.run(&[x, seed])?;
+        assert_eq!(
+            dx[0].to_dtype(DType::F64)?.to_vec::<f64>()?,
+            [5., 0., 5., 0., 7., 24., 0., 0., 0., 0., 0., 0.]
+        );
+    }
+    Ok(())
+}

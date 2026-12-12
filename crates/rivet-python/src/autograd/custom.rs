@@ -9,7 +9,7 @@ use pyo3::{
 };
 use rivet_core::{
     DType, Result, Shape, Tensor,
-    autograd::{CustomJvp, CustomVjp, custom_jvp, custom_vjp},
+    autograd::{CustomJvp, CustomVjp, custom_jvp, custom_vjp, is_grad_enabled},
 };
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -87,7 +87,7 @@ impl CustomVjp for Callbacks {
             let mut tensors = Vec::new();
             let tree = Tree::primal(&saved, &mut tensors)?;
             // A first-order residual cannot keep an unrelated captured graph.
-            if !self.higher || !inputs.iter().any(Tensor::requires_grad) {
+            if !is_grad_enabled() {
                 for tensor in &mut tensors {
                     if tensor.requires_grad() {
                         *tensor = tensor.detach();
@@ -139,10 +139,21 @@ impl CustomJvp for Callbacks {
 
     fn jvp(&self, primals: &[Tensor], directions: &[Tensor]) -> Result<Vec<Tensor>> {
         Python::attach(|py| -> PyResult<_> {
+            // Rust linear programs take only differentiable slots. Restore
+            // integer parameter positions in the Python argument tuple.
+            let mut floating = directions.iter();
+            let tangents = PyTuple::new(
+                py,
+                primals.iter().map(|x| {
+                    (!x.dtype().is_int()).then(|| {
+                        PyTensor::from(floating.next().expect("floating direction").clone())
+                    })
+                }),
+            )?;
             let result = self
                 .derivative
                 .bind(py)
-                .call1((arguments(py, primals)?, arguments(py, directions)?))?;
+                .call1((arguments(py, primals)?, tangents))?;
             let (value, tangent) = pair(
                 &result,
                 "custom_jvp rule must return (output, tangent_output)",

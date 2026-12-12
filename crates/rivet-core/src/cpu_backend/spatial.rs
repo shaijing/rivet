@@ -154,7 +154,7 @@ fn write<T: WithDType>(
     })
 }
 
-fn forward_len(
+pub(crate) fn forward_len(
     input: usize,
     kernel: usize,
     stride: usize,

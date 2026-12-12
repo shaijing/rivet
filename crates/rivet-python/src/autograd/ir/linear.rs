@@ -13,8 +13,17 @@ use rivet_core::{
 use std::sync::Mutex;
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyLinearBatchStats>()?;
     m.add_class::<PyLinearizedProgram>()?;
     m.add_class::<PyLinearMap>()
+}
+
+#[pyclass(name = "LinearBatchStats", module = "rivet.autograd", frozen, get_all)]
+struct PyLinearBatchStats {
+    lanes: usize,
+    chunks: usize,
+    programs: usize,
+    instructions: usize,
 }
 
 #[pyclass(name = "LinearMap", module = "rivet.autograd", frozen)]
@@ -49,6 +58,13 @@ impl PyLinearMap {
     }
     fn run(&self, py: Python<'_>, args: &Bound<'_, PyTuple>, once: bool) -> PyResult<Py<PyAny>> {
         let map = self.get(once)?;
+        let leaves = self.leaves(args)?;
+        let values = py
+            .detach(|| map.apply(&leaves))
+            .map_err(|e| self.inputs.seed_error(e, map.program().inputs(), &leaves))?;
+        self.outputs.derivatives(py, values)
+    }
+    fn leaves(&self, args: &Bound<'_, PyTuple>) -> PyResult<Vec<Tensor>> {
         let mut leaves = Vec::new();
         if self.positional {
             self.inputs.seeds(args.as_any(), &mut leaves)?;
@@ -58,15 +74,46 @@ impl PyLinearMap {
             }
             self.inputs.seeds(&args.get_item(0)?, &mut leaves)?;
         }
-        let values = py
-            .detach(|| map.apply(&leaves))
-            .map_err(|e| self.inputs.seed_error(e, map.program().inputs(), &leaves))?;
-        self.outputs.derivatives(py, values)
+        Ok(leaves)
     }
 }
 
 #[pymethods]
 impl PyLinearMap {
+    #[pyo3(signature=(*args,chunk_size=16))]
+    fn batched_with_stats(
+        &self,
+        py: Python<'_>,
+        args: &Bound<'_, PyTuple>,
+        chunk_size: usize,
+    ) -> PyResult<(Py<PyAny>, PyLinearBatchStats)> {
+        let map = self.get(false)?;
+        let leaves = self.leaves(args)?;
+        let (values, stats) = py
+            .detach(|| map.apply_batched_with_stats(&leaves, chunk_size))
+            .map_err(|e| match e {
+                rivet_core::Error::InvalidArgument { .. } => failure(e),
+                _ => self.inputs.seed_error(e, map.program().inputs(), &leaves),
+            })?;
+        Ok((
+            self.outputs.derivatives(py, values)?,
+            PyLinearBatchStats {
+                lanes: stats.lanes,
+                chunks: stats.chunks,
+                programs: stats.programs,
+                instructions: stats.instructions,
+            },
+        ))
+    }
+    #[pyo3(signature=(*args,chunk_size=16))]
+    fn batched(
+        &self,
+        py: Python<'_>,
+        args: &Bound<'_, PyTuple>,
+        chunk_size: usize,
+    ) -> PyResult<Py<PyAny>> {
+        Ok(self.batched_with_stats(py, args, chunk_size)?.0)
+    }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         self.inputs.traverse(&visit)?;
         self.outputs.traverse(&visit)

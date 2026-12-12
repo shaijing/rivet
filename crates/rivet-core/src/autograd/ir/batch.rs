@@ -7,8 +7,7 @@ fn invalid(reason: &'static str) -> Error {
     Error::InvalidArgument { op: "vmap", reason }
 }
 
-fn insertion(axis: isize, lane_rank: usize) -> Result<usize> {
-    let rank = lane_rank + 1;
+fn physical_axis(axis: isize, rank: usize) -> Result<usize> {
     if axis < 0 {
         rank.checked_sub(axis.unsigned_abs())
     } else {
@@ -32,6 +31,33 @@ fn leading(size: usize, shape: &Shape) -> Vec<usize> {
     dims.push(size);
     dims.extend_from_slice(shape.dims());
     dims
+}
+
+impl TensorSpec {
+    /// Remove the mapped physical axes for tracing a logical lane. The
+    /// returned size can be passed to Program::vmap with the same axes.
+    /// Shared arguments keep their full shape. No sample data is needed.
+    pub fn vmap_lanes(inputs: &[Self], in_axes: &[Option<isize>]) -> Result<(usize, Vec<Self>)> {
+        let mut batch = None;
+        let mut lanes = Vec::with_capacity(inputs.len());
+        for (spec, axis) in inputs.iter().zip(axes(in_axes, inputs.len())?) {
+            let Some(axis) = axis else {
+                lanes.push(spec.clone());
+                continue;
+            };
+            let dim = physical_axis(axis, spec.shape.rank())?;
+            let mut dims = spec.shape.dims().to_vec();
+            let size = dims.remove(dim);
+            if batch.replace(size).is_some_and(|b| b != size) {
+                return Err(invalid("all mapped dimensions must have the same length"));
+            }
+            lanes.push(Self::new(dims, spec.dtype, spec.device.clone())?);
+        }
+        Ok((
+            batch.ok_or_else(|| invalid("expected at least one mapped input"))?,
+            lanes,
+        ))
+    }
 }
 
 // Only mapped values have a leading physical batch axis. In particular,
@@ -65,7 +91,7 @@ impl Value {
             return Ok(self.expr.clone());
         };
         let shape = &self.expr.spec().shape;
-        let dim = insertion(axis, shape.rank() - usize::from(self.mapped))?;
+        let dim = physical_axis(axis, shape.rank() + usize::from(!self.mapped))?;
         let result = if self.mapped {
             self.expr.clone()
         } else {
@@ -148,7 +174,9 @@ impl Program {
         let mut specs = Vec::with_capacity(self.inputs.len());
         let mut positions = Vec::with_capacity(self.inputs.len());
         for (spec, axis) in self.inputs.iter().zip(axes(in_axes, self.inputs.len())?) {
-            let dim = axis.map(|a| insertion(a, spec.shape.rank())).transpose()?;
+            let dim = axis
+                .map(|a| physical_axis(a, spec.shape.rank() + 1))
+                .transpose()?;
             let mut shape = spec.shape.dims().to_vec();
             if let Some(index) = dim {
                 shape.insert(index, size);

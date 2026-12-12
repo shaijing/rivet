@@ -1,11 +1,13 @@
 //! A homogeneous linear language. Only a checked map can be transposed.
 //! Coefficients are parameters of the program, never literals in the code.
+pub(in crate::autograd) mod batched;
+pub use batched::LinearBatchStats;
 mod build;
 pub(super) mod index;
 pub(super) mod matrix;
 pub(in crate::autograd) mod nonlinear;
 pub use build::LinearizedProgram;
-pub(in crate::autograd) use build::freeze_tape;
+pub(in crate::autograd) use build::{batch_restriction, freeze_tape};
 pub(super) mod fragment;
 pub(crate) use fragment::TapeFragment;
 mod transpose;
@@ -423,16 +425,19 @@ impl LinearMap {
         &self.residuals
     }
     pub fn apply(&self, directions: &[Tensor]) -> Result<Vec<Tensor>> {
-        let active = mode::active();
-        if !active.contains_id(self.parent) {
-            return Err(crate::autograd::higher_order("linear_apply", DType::F64));
-        }
         check_slots(
             self.program.inputs(),
             directions,
             "linear_apply",
             AutogradErrorKind::SeedMismatch,
         )?;
+        self.execute(&self.program.0.lowered, directions)
+    }
+    fn execute(&self, p: &Program, directions: &[Tensor]) -> Result<Vec<Tensor>> {
+        let active = mode::active();
+        if !active.contains_id(self.parent) {
+            return Err(crate::autograd::higher_order("linear_apply", DType::F64));
+        }
         let _record = mode::GradModeGuard::new(!active.id.is_eager());
         let args = self
             .residuals
@@ -446,7 +451,7 @@ impl LinearMap {
                 }
             })
             .collect::<Vec<_>>();
-        self.program.0.lowered.run(&args)
+        p.run(&args)
     }
     pub fn apply_once(self, directions: &[Tensor]) -> Result<Vec<Tensor>> {
         self.apply(directions)

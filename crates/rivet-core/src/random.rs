@@ -1,5 +1,7 @@
 //! SplitMix64 draws and deterministic seed mixing.
 //! A generator owns its state. Callers choose how to name independent streams.
+mod key;
+pub use key::RandomKey;
 use std::ops::Range;
 
 use crate::{Error, Result};

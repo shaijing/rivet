@@ -27,7 +27,7 @@ pub use dtype::{DType, ExactOutput, WithDType};
 pub use error::{Error, Result};
 pub use layout::Layout;
 pub use ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
-pub use random::Generator;
+pub use random::{Generator, RandomKey};
 pub use shape::Shape;
 pub use storage::Storage;
 pub use strided_index::StridedIndex;

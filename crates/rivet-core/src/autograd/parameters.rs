@@ -585,13 +585,13 @@ impl super::AutogradError {
         if self.kind != super::AutogradErrorKind::SeedMismatch {
             return;
         }
-        let batch = if self.op == "vjp_batched" {
+        let batch = if matches!(self.op, "vjp_batched" | "linear_batched") {
             values.first().and_then(|v| v.dims().first()).copied()
         } else {
             None
         };
         let mismatch = expected.iter().zip(values).position(|(s, v)| {
-            let shape = if self.op == "vjp_batched" {
+            let shape = if matches!(self.op, "vjp_batched" | "linear_batched") {
                 if batch.is_none() || v.dims().first().copied() != batch {
                     return true;
                 }

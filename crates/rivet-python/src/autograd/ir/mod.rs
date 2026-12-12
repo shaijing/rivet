@@ -40,20 +40,6 @@ fn failure(e: rivet_core::Error) -> PyErr {
     }
 }
 
-#[derive(FromPyObject)]
-enum Axes {
-    One(Option<isize>),
-    Many(Vec<Option<isize>>),
-}
-impl Axes {
-    fn as_slice(&self) -> &[Option<isize>] {
-        match self {
-            Self::One(x) => std::slice::from_ref(x),
-            Self::Many(xs) => xs,
-        }
-    }
-}
-
 enum Argument {
     Array(Tensor),
     Symbol(Expr),
@@ -229,16 +215,6 @@ impl PyProgram {
                 self.output.copy(py, false),
             ]),
         })
-    }
-    #[pyo3(signature=(size,in_axes=Axes::One(Some(0)),out_axes=Axes::One(Some(0))))]
-    fn vmap(&self, py: Python<'_>, size: usize, in_axes: Axes, out_axes: Axes) -> PyResult<Self> {
-        let inner = py
-            .detach(|| {
-                self.inner
-                    .vmap(size, in_axes.as_slice(), out_axes.as_slice())
-            })
-            .map_err(failure)?;
-        Ok(self.with_program(py, inner))
     }
     fn optimized(&self, py: Python<'_>) -> PyResult<Self> {
         Ok(self.with_program(py, py.detach(|| self.inner.optimized()).map_err(failure)?))

@@ -45,6 +45,7 @@ fn sweep(
     outputs: &[Tensor],
     chunk_size: usize,
     forward: bool,
+    linear: Option<&super::Linearization>,
     apply: impl Fn(&[Tensor]) -> Result<Vec<Tensor>>,
 ) -> Result<Blocks> {
     let (sources, targets) = if forward {
@@ -74,6 +75,19 @@ fn sweep(
         .map(|t| Tensor::zeros((), t.dtype(), t.device())?.broadcast_as(t.shape()))
         .collect::<Result<Vec<_>>>()?;
     let recording = !mode::active().id.is_eager();
+    let map = if let Some(l) = linear
+        && chunk_size > 1
+        && sources.iter().any(|s| s.elem_count() > 1)
+        && l.batch_restriction().is_none()
+    {
+        let map = l.verified()?;
+        Some(if forward { map } else { map.transpose()? })
+    } else {
+        None
+    };
+    let mut runner = map
+        .as_ref()
+        .map(super::ir::linear::batched::BatchRunner::new);
     for (i, source) in sources.iter().enumerate() {
         let n = source.elem_count();
         let mut buffers = targets
@@ -89,6 +103,24 @@ fn sweep(
             let offset = isize::try_from(start).map_err(|_| Error::ShapeElementCountOverflow)?;
             let tile =
                 Tensor::eye(width, n, offset, source.dtype(), source.device())?.reshape(shape)?;
+            if let Some(batched) = &mut runner {
+                let args = directions
+                    .iter()
+                    .enumerate()
+                    .map(|(j, t)| {
+                        if i == j {
+                            return Ok(tile.clone());
+                        }
+                        let mut dims = vec![width];
+                        dims.extend_from_slice(t.dims());
+                        t.broadcast_as(dims)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                for (buffer, value) in buffers.iter_mut().zip(batched.run(width, &args)?) {
+                    buffer.append_chunk(value)?;
+                }
+                continue;
+            }
             for lane in 0..width {
                 directions[i] = tile.get(lane)?;
                 for (buffer, value) in buffers.iter_mut().zip(apply(&directions)?) {
@@ -134,10 +166,15 @@ where
     F: FnOnce(&[Tensor]) -> std::result::Result<Vec<Tensor>, E>,
 {
     check_chunk("jacrev", chunk_size)?;
-    let (outputs, pullback) = try_vjp_leaves(f, inputs)?;
-    Ok(sweep(inputs, &outputs, chunk_size, false, |seeds| {
-        pullback.apply(seeds)
-    })?)
+    let (outputs, linear) = try_linearize_many(f, inputs)?;
+    Ok(sweep(
+        inputs,
+        &outputs,
+        chunk_size,
+        false,
+        Some(&linear),
+        |seeds| linear.transpose(seeds),
+    )?)
 }
 
 /// Reverse Jacobian blocks with at most `chunk_size` basis rows in memory.
@@ -156,9 +193,14 @@ where
 {
     check_chunk("jacfwd", chunk_size)?;
     let (outputs, linear) = try_linearize_many(f, inputs)?;
-    Ok(sweep(inputs, &outputs, chunk_size, true, |directions| {
-        linear.apply(directions)
-    })?)
+    Ok(sweep(
+        inputs,
+        &outputs,
+        chunk_size,
+        true,
+        Some(&linear),
+        |directions| linear.apply(directions),
+    )?)
 }
 
 /// Forward Jacobian blocks with at most `chunk_size` basis columns in memory.
@@ -302,7 +344,7 @@ where
             if values.len() == 1 && values[0].rank() == 0 {
                 return Ok(pullback.apply_scalar()?);
             }
-            let jacobian = sweep(args, &values, chunk_size, false, |seed| {
+            let jacobian = sweep(args, &values, chunk_size, false, None, |seed| {
                 pullback.apply(seed)
             })?;
             Ok(jacobian.into_iter().flatten().collect())
