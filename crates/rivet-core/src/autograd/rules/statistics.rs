@@ -447,6 +447,23 @@ fn moments(row: &mut [Entry], pass: Pass, divisor: f64, std: bool) {
     }
 }
 
+impl StatisticsRule {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        let name = match self.groups.kind {
+            Kind::Product => "prod",
+            Kind::Cumprod => "cumprod",
+            Kind::Variance => "var",
+            Kind::Std => "std",
+        };
+        (
+            name,
+            saved_bytes([Some(&self.groups.input), self.seed.as_deref()]),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Wide;

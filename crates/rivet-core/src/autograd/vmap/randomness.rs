@@ -1,6 +1,7 @@
 //! A local trace stores only the start of each sampling operation in the
 //! first lane. Nested maps replay or split streams in outer-to-inner order.
 use super::{VmapRandomness, invalid};
+use crate::autograd::checkpoint::streams;
 use crate::{Generator, Result};
 use std::cell::{Cell, RefCell};
 
@@ -21,6 +22,10 @@ thread_local! {
 #[inline]
 pub(crate) fn active() -> bool {
     ENABLED.get()
+}
+
+pub(crate) fn enable() -> impl Drop {
+    std::mem::DropGuard::new(ENABLED.replace(true), |flag| ENABLED.set(flag))
 }
 
 pub(super) fn enter(policy: VmapRandomness, empty: bool) -> impl Drop {
@@ -75,31 +80,39 @@ pub(crate) fn sample<R>(
     let mut local = rng.clone();
     let mut commit = true;
     let mut split = false;
-    STACK.with_borrow_mut(|frames| -> Result<()> {
-        for frame in frames {
-            if frame.policy == VmapRandomness::Error {
-                frame.failure = Some(FORBIDDEN);
-                return Err(invalid(FORBIDDEN));
+    if let Some(state) = streams::next(op)? {
+        // A checkpoint already captured the selected stream for this
+        // logical lane. Replaying must not advance a parent vmap cursor.
+        local.set_state(state);
+        commit = false;
+    } else {
+        STACK.with_borrow_mut(|frames| -> Result<()> {
+            for frame in frames {
+                if frame.policy == VmapRandomness::Error {
+                    frame.failure = Some(FORBIDDEN);
+                    return Err(invalid(FORBIDDEN));
+                }
+                commit &= frame.lane == 0 && !frame.empty;
+                if frame.lane == 0 {
+                    frame.draws.push((op, local.state()));
+                } else if let Some(&(kind, state)) = frame.draws.get(frame.cursor)
+                    && kind == op
+                {
+                    local.set_state(state);
+                } else {
+                    frame.failure = Some(UNMATCHED);
+                    return Err(invalid(UNMATCHED));
+                }
+                frame.cursor += 1;
+                if frame.policy == VmapRandomness::Different {
+                    local = local.fork(frame.lane as u64);
+                    split = true;
+                }
             }
-            commit &= frame.lane == 0 && !frame.empty;
-            if frame.lane == 0 {
-                frame.draws.push((op, local.state()));
-            } else if let Some(&(kind, state)) = frame.draws.get(frame.cursor)
-                && kind == op
-            {
-                local.set_state(state);
-            } else {
-                frame.failure = Some(UNMATCHED);
-                return Err(invalid(UNMATCHED));
-            }
-            frame.cursor += 1;
-            if frame.policy == VmapRandomness::Different {
-                local = local.fork(frame.lane as u64);
-                split = true;
-            }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        })?;
+    }
+    streams::capture(op, local.state());
     // The sampling kernel draws freely from its private generator. It does
     // not create a per-element trace or recursively invoke this interceptor.
     let _restore = std::mem::DropGuard::new(ENABLED.replace(false), |flag| ENABLED.set(flag));
@@ -118,6 +131,9 @@ pub(crate) fn sample<R>(
 // callback and supply a throwaway stream so rejection sampling terminates.
 pub(crate) fn word(rng: &mut Generator) -> u64 {
     sample(rng, "next_u64", |g| Ok(g.next_u64())).unwrap_or_else(|_| {
+        if let Some(word) = streams::failed_word() {
+            return word;
+        }
         STACK.with_borrow_mut(|frames| {
             let frame = frames.last_mut().expect("vmap scope");
             frame.cursor = frame.cursor.wrapping_add(1);

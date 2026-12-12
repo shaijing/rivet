@@ -124,3 +124,18 @@ impl GridRule {
         }
     }
 }
+
+impl GridRule {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        let seed = match &self.0.derivative {
+            Derivative::Forward => None,
+            Derivative::Input(seed) | Derivative::Coordinates(seed) => seed.as_deref(),
+        };
+        (
+            "grid_sample_2d",
+            saved_bytes([self.0.input.as_deref(), Some(&self.0.grid), seed]),
+        )
+    }
+}

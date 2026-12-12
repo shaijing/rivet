@@ -170,6 +170,29 @@ impl Linearization {
                         return Err(autograd::higher_order("jvp", self.inputs[0].dtype));
                     };
                     let (rule, shape, dtype) = &**trace;
+                    if let Some(custom) = rule.custom() {
+                        let directions = edges
+                            .iter()
+                            .map(|&slot| {
+                                if slot == SKIP {
+                                    None
+                                } else {
+                                    slots[slot].as_ref()
+                                }
+                            })
+                            .collect::<Vec<_>>();
+                        let output = custom.push(&directions)?;
+                        for &slot in edges {
+                            if slot != SKIP {
+                                uses[slot] -= 1;
+                                if uses[slot] == 0 {
+                                    slots[slot] = None;
+                                }
+                            }
+                        }
+                        slots.push(Some(output));
+                        continue;
+                    }
                     let mut sum: Option<Tensor> = None;
                     for (i, &slot) in edges.iter().enumerate() {
                         if slot == SKIP {

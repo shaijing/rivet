@@ -229,3 +229,26 @@ impl Map {
         Ok(output.into_tensor())
     }
 }
+
+impl AdvancedRule {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        let op = match self.action {
+            Action::Gather => "advanced_gather",
+            Action::Scatter => "advanced_index",
+            Action::Clear => "clear_selection",
+            Action::Update { add: true } => "scatter_nd_add",
+            Action::Update { add: false } => {
+                if matches!(self.map.positions, Positions::Slice(_)) {
+                    "slice_assign"
+                } else {
+                    "indexed_assign"
+                }
+            }
+        };
+        let bytes = match &self.map.positions {
+            Positions::Indices(v) => std::mem::size_of_val(v.as_ref()),
+            Positions::Slice(_) => 0,
+        };
+        (op, bytes)
+    }
+}

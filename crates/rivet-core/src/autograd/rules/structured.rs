@@ -173,3 +173,14 @@ impl StructuredRule {
         }
     }
 }
+
+impl StructuredRule {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        (
+            self.op.name(),
+            saved_bytes([self.left.as_deref(), self.factor.as_deref()]),
+        )
+    }
+}

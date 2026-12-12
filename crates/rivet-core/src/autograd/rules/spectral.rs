@@ -191,3 +191,21 @@ impl FrameAdjoint {
         })
     }
 }
+
+impl SpectralRule {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        match self {
+            Self::Transform { kind, .. } | Self::TransformAdjoint { kind, .. } => (kind.name(), 0),
+            Self::Stft(f) => (
+                "stft",
+                saved_bytes([f.signal.as_deref(), f.window.as_deref()]),
+            ),
+            Self::StftAdjoint(f) => (
+                "stft_backward",
+                saved_bytes([f.factor.as_deref(), f.seed.as_deref()]),
+            ),
+        }
+    }
+}

@@ -12,6 +12,7 @@ class AutogradError(RuntimeError):
         "BackwardUnsupported",
         "HigherOrderUnsupported",
         "LockPoisoned",
+        "Anomaly",
     ]
     op: str
     dtype: str
@@ -200,3 +201,91 @@ def vmap[R, **P](
     *,
     randomness: Literal["error", "same", "different", "split"] = "error",
 ) -> Callable[P, R]: ...
+
+class HookHandle:
+    def remove(self) -> bool: ...
+
+def detect_anomaly(
+    *, check_nan: bool = True, check_inf: bool = True
+) -> AbstractContextManager[None]: ...
+
+class GraphNode:
+    @property
+    def id(self) -> int: ...
+    @property
+    def op(self) -> str: ...
+    @property
+    def inputs(self) -> tuple[int | None, ...]: ...
+    @property
+    def layer(self) -> int: ...
+    @property
+    def parent_layer(self) -> int: ...
+    @property
+    def outer(self) -> int | None: ...
+    @property
+    def snapshot_bytes(self) -> int: ...
+    @property
+    def shape(self) -> tuple[int, ...] | None: ...
+    @property
+    def dtype(self) -> str | None: ...
+
+class Graph:
+    @property
+    def roots(self) -> tuple[int, ...]: ...
+    @property
+    def nodes(self) -> tuple[GraphNode, ...]: ...
+    def to_json(self) -> str: ...
+    def to_dot(self) -> str: ...
+
+def graph(outputs: _Tensors) -> Graph: ...
+def checkpoint(f: Callable[[Tensor], Tensor], x: Tensor) -> Tensor: ...
+def checkpoint_sequential(
+    functions: Sequence[Callable[[Tensor], Tensor]],
+    x: Tensor,
+    *,
+    policy: Literal["save", "fixed", "cost"] = "fixed",
+    segment_size: int = 1,
+    costs: Sequence[int] | None = None,
+    budget: int = 1,
+) -> Tensor: ...
+
+class custom_vjp[R]:
+    def __init__(self, function: Callable[..., R]) -> None: ...
+    def __call__(self, *args: Tensor) -> R: ...
+    def defvjp[A](
+        self,
+        forward: Callable[..., tuple[R, A]],
+        backward: Callable[[A, R], Sequence[Tensor | None]],
+        *,
+        supports_higher_order: bool = False,
+    ) -> None: ...
+
+type _JvpCallback[R] = Callable[[tuple[Tensor, ...], tuple[Tensor, ...]], tuple[R, R]]
+
+class custom_jvp[R]:
+    def __init__(self, function: Callable[..., R]) -> None: ...
+    def __call__(self, *args: Tensor) -> R: ...
+    def defjvp(self, rule: _JvpCallback[R]) -> _JvpCallback[R]: ...
+
+def gradcheck(
+    f: Callable[..., _Tensors],
+    inputs: _Tensors,
+    *,
+    directions: _Tensors | None = None,
+    seeds: _Tensors | None = None,
+    step: float = 1e-6,
+    rtol: float = 1e-5,
+    atol: float = 1e-7,
+    nonsmooth: Literal["strict", "central", "subgradient"] = "strict",
+) -> bool: ...
+def gradgradcheck(
+    f: Callable[..., _Tensors],
+    inputs: _Tensors,
+    *,
+    directions: _Tensors | None = None,
+    seeds: _Tensors | None = None,
+    step: float = 1e-6,
+    rtol: float = 1e-5,
+    atol: float = 1e-7,
+    nonsmooth: Literal["strict", "central", "subgradient"] = "strict",
+) -> bool: ...

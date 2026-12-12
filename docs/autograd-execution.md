@@ -7,9 +7,9 @@ Rust 的 `Pullback` 和 `MultiPullback` 在首次需要遍历时用 `OnceLock` �
 1. 对全部输出执行迭代式后序遍历。规划时用 `TensorId` 去重，给通往目标的节点分配连续编号。每个输入位置保存父节点的编号，常量和被裁剪的边使用跳过标志。重复边保留原顺序。
 2. 每次反传都重新校验种子，包括不通往目标的输出。重复根把种子加到同一槽。逆序执行时，根若同时是其他输出的祖先，会先收齐下游贡献。
 3. 反向操作从 `Vec<Option<Tensor>>` 取出上游梯度，按边顺序累加。每个节点只执行一次。只有请求的梯度进入返回表，选中的非叶子仍继续向上游传播。
-4. 叶子提交先按 id 顺序取得所有锁，准备好所有新值再统一替换。已发布快照保持不变。详见[独占累加](autograd-gradients.md)。
+4. 叶子和保留的中间梯度提交先按 id 顺序取得所有锁，准备好所有新值再统一替换。已发布快照保持不变。详见[独占累加](autograd-gradients.md)。
 
-计划只持有节点、输入位置和编号，不保存种子、临时梯度或 Python 回调。节点不会反向引用计划。一次调用独占自己的工作区，并发读者共享拓扑。线程局部只缓存清空后的槽位容量，每线程最多 65,536 槽，64 位平台约 512 KiB。更大的临时缓冲在返回时释放。`DropGuard` 在错误返回和栈展开时也清空所有槽位。重复计算无需复用任何旧梯度。相关测试在 [plan.rs](../crates/rivet-core/src/autograd/engine/plan.rs) 和 [workspace.rs](../crates/rivet-core/src/autograd/engine/workspace.rs)。
+计划只持有节点、输入位置和编号，不保存每次传入的种子或临时梯度。节点自身可能持有自定义规则、检查点函数或已注册的 hook。节点不会反向引用计划。一次调用独占自己的工作区，并发读者共享拓扑。线程局部只缓存清空后的槽位容量，每线程最多 65,536 槽，64 位平台约 512 KiB。更大的临时缓冲在返回时释放。`DropGuard` 在错误返回和栈展开时也清空所有槽位。重复计算无需复用任何旧梯度。相关测试在 [plan.rs](../crates/rivet-core/src/autograd/engine/plan.rs) 和 [workspace.rs](../crates/rivet-core/src/autograd/engine/workspace.rs)。
 
 ## 可复现实验
 

@@ -126,3 +126,11 @@ impl Ranks {
         })
     }
 }
+
+impl OrderingRule {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        ("quantile", saved_bytes([Some(&self.ranks.indices)]))
+    }
+}

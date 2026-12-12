@@ -149,9 +149,9 @@ fn failed_callbacks_and_unwinding_restore_both_modes() -> Result<()> {
     no_grad(|| -> Result<()> {
         let result = try_vjp(|_| Err("callback"), &x);
         assert!(matches!(result, Err(TransformError::Callback("callback"))));
-        let panic = std::panic::catch_unwind(|| {
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _ = vjp(|_| panic!("unexpected callback exit"), &x);
-        });
+        }));
         assert!(panic.is_err());
         assert!(!is_grad_enabled());
         assert_eq!(grad(energy)(&x)?.to_scalar::<f32>()?, 4.);

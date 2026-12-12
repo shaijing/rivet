@@ -38,7 +38,7 @@ mod tests {
         for panic in [false, true] {
             let x = Tensor::full(3f32, (), &Device::Cpu)?;
             let weak = x.weak_storage();
-            let outcome = std::panic::catch_unwind(move || {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
                 with_slots(64, |slots| -> Result<()> {
                     slots[63] = Some(x);
                     if panic {
@@ -46,7 +46,7 @@ mod tests {
                     }
                     Err(Error::StorageOutOfBounds)
                 })
-            });
+            }));
             if panic {
                 assert!(outcome.is_err());
             } else {

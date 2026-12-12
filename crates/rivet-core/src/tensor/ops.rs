@@ -842,7 +842,7 @@ impl Tensor {
     pub fn expm1(&self) -> Result<Self> {
         let output = self.elementwise_value(ElementwiseOp::Expm1)?;
         #[cfg(feature = "autograd")]
-        let output = output.record_unary(self, LocalOp::Exp, "expm1")?;
+        let output = output.record_unary(self, LocalOp::Expm1, "expm1")?;
         Ok(output)
     }
 

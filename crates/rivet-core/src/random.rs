@@ -30,9 +30,18 @@ impl Generator {
     }
 
     pub fn from_entropy() -> Result<Self> {
-        getrandom::u64()
-            .map(Self::new)
-            .map_err(|_| Error::RandomSeedUnavailable)
+        let entropy = || getrandom::u64().map_err(|_| Error::RandomSeedUnavailable);
+        #[cfg(feature = "autograd")]
+        if crate::autograd::vmap::randomness::active() {
+            use crate::autograd::checkpoint::streams;
+            let seed = match streams::next("from_entropy")? {
+                Some(state) => state,
+                None => entropy()?,
+            };
+            streams::capture("from_entropy", seed);
+            return Ok(Self::new(seed));
+        }
+        entropy().map(Self::new)
     }
 
     pub const fn state(&self) -> u64 {

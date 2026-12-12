@@ -82,3 +82,11 @@ impl Tensor {
         })
     }
 }
+
+impl Group {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        ("extreme_reduction", saved_bytes([Some(&self.selected)]))
+    }
+}

@@ -134,3 +134,16 @@ impl Reduction {
         }
     }
 }
+
+impl Reduction {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        (
+            if self.divisor.is_some() {
+                "mean"
+            } else {
+                "sum"
+            },
+            0,
+        )
+    }
+}

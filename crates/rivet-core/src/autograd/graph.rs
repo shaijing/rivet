@@ -1,4 +1,4 @@
-//! Immutable reverse edges. Only a persistent leaf has a writable gradient slot.
+//! Immutable reverse edges with optional hooks, tracing and retained gradients.
 use super::mode::Layer;
 use crate::{Layout, Shape, Storage, Tensor, TensorId};
 use std::fmt;
@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 pub(crate) struct Node {
     pub(crate) id: TensorId,
     pub(crate) kind: NodeKind,
+    pub(crate) extras: std::sync::OnceLock<Box<super::debug::Extras>>,
     // Follow transformed values even when a callback sends them to a worker.
     pub(crate) layer: Layer,
     // The same value seen from the enclosing transform. Only nested calls
@@ -97,6 +98,8 @@ impl ProductOp {
 
 #[derive(Clone)]
 pub(crate) enum VjpRule {
+    Checkpoint(super::checkpoint::CheckpointRule),
+    Custom(super::custom::CustomRule),
     // Output metadata is needed only for a forward sweep, e.g. to push
     // a tangent through reshape. Share it between projected layers.
     Linearized(Arc<(VjpRule, Shape, crate::DType)>),
@@ -176,6 +179,8 @@ impl fmt::Debug for Node {
             NodeKind::Leaf { .. } => summary.field("op", &"leaf"),
             NodeKind::Op { rule, .. } => match rule {
                 VjpRule::Linearized(trace) => summary.field("linearized", &trace.1),
+                VjpRule::Checkpoint(_) => summary.field("op", &"checkpoint"),
+                VjpRule::Custom(rule) => summary.field("op", &rule.op_name()),
                 VjpRule::Spectral(rule) => summary.field("spectral", rule),
                 VjpRule::Spatial(rule) => summary.field("spatial", rule),
                 VjpRule::Extreme(rule) => summary.field("extreme", rule),
@@ -213,6 +218,7 @@ impl Node {
         let NodeKind::Op { inputs, rule } = &kind else {
             return Self {
                 id,
+                extras: Default::default(),
                 kind,
                 layer: Layer::default(),
                 outer: None,
@@ -231,6 +237,7 @@ impl Node {
             parents.iter().any(Option::is_some).then(|| {
                 Arc::new(Self {
                     id: TensorId::new(),
+                    extras: Default::default(),
                     kind: NodeKind::Op {
                         inputs: parents,
                         rule: rule.clone(),
@@ -247,6 +254,7 @@ impl Node {
         };
         Self {
             id,
+            extras: Default::default(),
             kind,
             layer,
             outer,
@@ -289,6 +297,16 @@ impl Drop for Node {
             if let Some(mut node) = Arc::into_inner(edge) {
                 node.take_parents(&mut pending);
             }
+        }
+    }
+}
+
+impl VjpRule {
+    pub(super) fn custom(&self) -> Option<&super::custom::CustomRule> {
+        match self {
+            Self::Custom(rule) => Some(rule),
+            Self::Linearized(trace) => trace.0.custom(),
+            _ => None,
         }
     }
 }

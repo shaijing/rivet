@@ -230,3 +230,43 @@ impl SpatialRule {
         }
     }
 }
+
+impl SpatialRule {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        match self.0.as_ref() {
+            SpatialOp::Conv {
+                input,
+                weight,
+                transpose,
+                ..
+            } => (
+                if *transpose {
+                    "conv_transpose2d"
+                } else {
+                    "conv2d"
+                },
+                saved_bytes([input.as_deref(), weight.as_deref()]),
+            ),
+            SpatialOp::ConvAdjoint { factor, seed, .. } => (
+                "convolution_backward",
+                saved_bytes([factor.as_deref(), seed.as_deref()]),
+            ),
+            SpatialOp::Pool {
+                options, maxima, ..
+            }
+            | SpatialOp::PoolAdjoint {
+                options, maxima, ..
+            } => {
+                let name = match (options.is_some(), maxima.is_some()) {
+                    (true, true) => "max_pool2d",
+                    (true, false) => "avg_pool2d",
+                    (false, true) => "adaptive_max_pool2d",
+                    (false, false) => "adaptive_avg_pool2d",
+                };
+                (name, saved_bytes([maxima.as_deref()]))
+            }
+        }
+    }
+}

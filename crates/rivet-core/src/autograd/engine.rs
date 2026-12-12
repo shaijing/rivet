@@ -59,14 +59,14 @@ fn seed_for(output: &Output, seed: Option<&Tensor>, op: &'static str) -> Result<
     })
 }
 
-type Update<'a> = (TensorId, &'a Mutex<Option<Tensor>>, Tensor);
+type Update<'a> = (&'a Node, &'a Mutex<Option<Tensor>>, Tensor);
 
 fn commit(mut updates: Vec<Update<'_>>) -> Result<()> {
     // Every graph takes the same lock order. Keep all locks through the
     // infallible publication step so a failed lock or add changes no slot.
-    updates.sort_unstable_by_key(|(id, _, _)| *id);
+    updates.sort_unstable_by_key(|(node, _, _)| node.id);
     let mut guards = Vec::with_capacity(updates.len());
-    for (_, slot, delta) in updates {
+    for (node, slot, delta) in updates {
         let guard = slot.lock().map_err(|_| {
             Error::Autograd(AutogradError {
                 kind: AutogradErrorKind::LockPoisoned,
@@ -76,7 +76,11 @@ fn commit(mut updates: Vec<Update<'_>>) -> Result<()> {
             })
         })?;
         let next = match guard.as_ref() {
-            Some(previous) => super::accumulation::add_delta(previous, delta)?,
+            Some(previous) => {
+                let merged = super::accumulation::add_delta(previous, delta)?;
+                node.check(&merged, "persistent accumulation")?;
+                merged
+            }
             None => delta,
         };
         guards.push((guard, Some(next)));
@@ -139,8 +143,14 @@ pub(super) fn run(
         && let [output] = outputs
         && let Some(root) = output.root.as_deref()
         && let NodeKind::Op { inputs, rule } = &root.kind
+        && !super::debug::enabled()
+        && root.extras.get().is_none()
+        && rule.custom().is_none()
         && inputs.len() <= 3
-        && inputs.iter().flatten().all(|n| n.id == *target)
+        && inputs
+            .iter()
+            .flatten()
+            .all(|n| n.id == *target && n.extras.get().is_none())
     {
         let seed = seed_for(output, seeds.first().copied().flatten(), op)?;
         let mut result = None;
@@ -152,10 +162,16 @@ pub(super) fn run(
         return Ok(result.into_iter().map(|value| (*target, value)).collect());
     }
     if let Some(cache) = cache {
-        traverse(cache.get(outputs, destination), outputs, seeds, op)
+        traverse(cache.get(outputs, destination), outputs, seeds, op, false)
     } else {
         let plan = plan::build(outputs, destination, |node| node.as_ref());
-        traverse(&plan, outputs, seeds, op)
+        traverse(
+            &plan,
+            outputs,
+            seeds,
+            op,
+            matches!(destination, Destination::Slots),
+        )
     }
 }
 
@@ -164,6 +180,7 @@ fn traverse<N: Deref<Target = Node>>(
     outputs: &[Output],
     seeds: &[Option<&Tensor>],
     op: &'static str,
+    persistent: bool,
 ) -> Result<HashMap<TensorId, Tensor>> {
     workspace::with_slots(plan.steps.len(), |slots| {
         // Validate even disconnected outputs, then merge repeated roots.
@@ -171,6 +188,9 @@ fn traverse<N: Deref<Target = Node>>(
             let initial = seed_for(output, seeds.get(i).copied().flatten(), op)?;
             if slot != SKIP {
                 add(&mut slots[slot], initial)?;
+                plan.steps[slot]
+                    .node
+                    .check(slots[slot].as_ref().expect("initialized root slot"), "seed")?;
             }
         }
         let mut results = HashMap::new();
@@ -183,21 +203,44 @@ fn traverse<N: Deref<Target = Node>>(
             let grad = slots[slot]
                 .take()
                 .expect("planned node has an incoming gradient");
+            let grad = node.run_hooks(grad)?;
             match &node.kind {
                 NodeKind::Leaf { .. } if step.requested => {}
                 NodeKind::Leaf { slot: Some(slot) } => {
-                    updates.push((node.id, slot, grad));
+                    updates.push((node, slot, grad));
                     continue;
                 }
                 NodeKind::Leaf { slot: None } => return Err(super::higher_order(op, grad.dtype())),
                 NodeKind::Op { inputs, rule } => {
                     let (rest, edges) = remaining.split_at(remaining.len() - inputs.len());
                     remaining = rest;
+                    let mut custom = rule
+                        .custom()
+                        .filter(|_| edges.iter().any(|&p| p != SKIP))
+                        .map(|r| r.apply(&grad))
+                        .transpose()?
+                        .map(Vec::into_iter);
                     for (position, &parent) in edges.iter().enumerate() {
+                        let supplied = custom.as_mut().and_then(Iterator::next);
                         if parent != SKIP {
-                            let delta = rules::apply(node, rule, position, &grad)?;
+                            let delta = match supplied {
+                                Some(value) => value,
+                                None => rules::apply(node, rule, position, &grad)?,
+                            };
+                            node.check(&delta, "pullback")?;
+                            let accumulated = slots[parent].is_some();
                             add(&mut slots[parent], delta)?;
+                            if accumulated {
+                                node.check(
+                                    slots[parent].as_ref().expect("accumulated gradient"),
+                                    "accumulation",
+                                )?;
+                            }
                         }
+                    }
+                    if persistent && let Some(retained) = node.retained() {
+                        updates.push((node, retained, grad));
+                        continue;
                     }
                 }
             }
@@ -222,10 +265,12 @@ mod tests {
     fn commit_failure_keeps_all_old_slots() -> Result<()> {
         let x = Tensor::full(2f32, (), &Device::Cpu)?;
         let y = Tensor::full(3f32, (), &Device::Cpu)?;
+        let a = Node::new(x.id(), NodeKind::Leaf { slot: None });
+        let b = Node::new(y.id(), NodeKind::Leaf { slot: None });
         let first = Mutex::new(Some(x.clone()));
         let second = Mutex::new(Some(y.clone()));
         let invalid = Tensor::full(1f32, 2, &Device::Cpu)?;
-        let updates = vec![(y.id(), &second, invalid), (x.id(), &first, x.clone())];
+        let updates = vec![(&b, &second, invalid), (&a, &first, x.clone())];
         assert!(matches!(
             commit(updates),
             Err(Error::ShapeMismatchBinary { .. })
@@ -243,7 +288,7 @@ mod tests {
             let _guard = second.lock().expect("lock");
             panic!("interrupted update");
         });
-        let updates = vec![(x.id(), &first, x.clone()), (y.id(), &second, y.clone())];
+        let updates = vec![(&a, &first, x.clone()), (&b, &second, y.clone())];
         assert!(matches!(
             commit(updates),
             Err(Error::Autograd(AutogradError {

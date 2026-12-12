@@ -105,9 +105,9 @@ fn callback_failures_and_implicit_draws_restore_scope() -> Result<()> {
         result,
         Err(TransformError::Callback("failed callback"))
     ));
-    let unwind = std::panic::catch_unwind(|| {
+    let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = vmap(|_| -> Result<Tensor> { panic!("interrupt") })(&x);
-    });
+    }));
     assert!(unwind.is_err());
     assert_eq!(generator.next_u64(), Generator::new(512).next_u64());
     assert_eq!(vmap(Tensor::sum_all)(&x)?.to_vec::<f32>()?, [2.; 3]);

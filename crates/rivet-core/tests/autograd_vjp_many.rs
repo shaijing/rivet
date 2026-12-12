@@ -189,9 +189,9 @@ fn failures_restore_mode_and_do_not_retain_callbacks_or_results() -> Result<()> 
             bad,
             Err(TransformError::Callback("tree callback"))
         ));
-        let panic = std::panic::catch_unwind(|| {
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _ = vjp_many(|_| panic!("callback panic"), std::slice::from_ref(&x));
-        });
+        }));
         assert!(panic.is_err());
         assert!(!is_grad_enabled());
         assert!(vjp_many(|_| panic!("must not evaluate"), &[]).is_err());

@@ -375,3 +375,20 @@ pub(crate) fn sum_to_shape(grad: &Tensor, shape: &Shape) -> Result<Tensor> {
     }
     grad.sum_dims(&axes, true)?.reshape(shape)
 }
+
+impl Weighted {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        let y = match &self.y {
+            Operand::Tensor(y) => Some(y.as_ref()),
+            Operand::Scalar(_) => None,
+        };
+        let op = if matches!(self.partial, Partial::Denominator) {
+            "div_backward"
+        } else {
+            "pow_backward"
+        };
+        (op, saved_bytes([Some(&self.x), y, Some(&self.inner_seed)]))
+    }
+}

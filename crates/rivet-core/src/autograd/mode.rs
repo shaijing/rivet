@@ -113,3 +113,11 @@ pub(super) fn reverse(
         REVERSING.set(false)
     }))
 }
+
+/// Permit one local transform while implementing a reverse rule. Call only
+/// around an internal VJP. The enclosing reverse guard stays in force when
+/// the local transform returns, fails, or unwinds.
+pub(super) fn local_reverse() -> impl Drop {
+    let previous = REVERSING.replace(false);
+    std::mem::DropGuard::new(PhantomData::<Rc<()>>, move |_| REVERSING.set(previous))
+}

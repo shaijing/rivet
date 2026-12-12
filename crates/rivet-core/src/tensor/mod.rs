@@ -89,6 +89,11 @@ pub use spectral::{FftNorm, StftOptions};
 pub struct TensorId(u64);
 
 impl TensorId {
+    /// Numeric identity used by graph descriptions in this process.
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+
     pub(crate) fn new() -> Self {
         static NEXT_TENSOR_ID: AtomicU64 = AtomicU64::new(1);
         Self(NEXT_TENSOR_ID.fetch_add(1, Ordering::Relaxed))

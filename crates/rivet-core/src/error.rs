@@ -7,6 +7,10 @@ pub enum Error {
     #[error(transparent)]
     Autograd(crate::autograd::AutogradError),
 
+    #[cfg(feature = "autograd")]
+    #[error("autograd callback failed: {0}")]
+    Callback(#[source] Box<dyn std::error::Error + Send + Sync>),
+
     #[cfg(feature = "tensor-io")]
     #[error("invalid tensor file: {0}")]
     TensorFormat(String),

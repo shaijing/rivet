@@ -100,3 +100,16 @@ impl Tensor {
         })
     }
 }
+
+impl Reduction {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        let name = if self.axes.is_some() {
+            "masked_mean"
+        } else {
+            "masked_sum"
+        };
+        (name, saved_bytes([Some(&self.mask)]))
+    }
+}

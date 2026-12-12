@@ -1,5 +1,10 @@
 mod aux;
+mod check;
+mod checkpoint;
+mod custom;
+mod debug;
 pub(crate) mod gradients;
+mod inspection;
 mod multi;
 mod transforms;
 mod tree;
@@ -23,6 +28,10 @@ pyo3::create_exception!(
     "Differentiation failure with kind, op, dtype and reason attributes."
 );
 
+pub(super) fn callback_error(error: PyErr) -> rivet_core::Error {
+    rivet_core::Error::Callback(Box::new(error))
+}
+
 pub(crate) fn to_py_err(err: CoreAutogradError) -> PyErr {
     let error = AutogradError::new_err(err.to_string());
     Python::attach(|py| {
@@ -38,8 +47,13 @@ pub(crate) fn to_py_err(err: CoreAutogradError) -> PyErr {
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("AutogradError", m.py().get_type::<AutogradError>())?;
+    custom::register(m)?;
+    debug::register(m)?;
+    checkpoint::register(m)?;
+    check::register(m)?;
     gradients::register(m)?;
     multi::register(m)?;
+    inspection::register(m)?;
     transforms::register(m)?;
     vmap::register(m)?;
     m.add_class::<PyArgnums>()?;

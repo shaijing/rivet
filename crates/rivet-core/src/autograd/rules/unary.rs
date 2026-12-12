@@ -14,6 +14,7 @@ pub(crate) enum LocalOp {
     Power(f64),
     Log1p,
     Exp,
+    Expm1,
     Sqrt,
     Reciprocal,
     Rsqrt,
@@ -201,7 +202,7 @@ impl LocalOp {
     fn product<T: WithDType>(self, x: f64, g: f64, seed: Option<f64>) -> f64 {
         let h = seed.unwrap_or(1.);
         match (self, seed.is_some()) {
-            (Self::Exp, _) => scaled_exp(x, g, h),
+            (Self::Exp | Self::Expm1, _) => scaled_exp(x, g, h),
             (Self::Reciprocal, false) => product([-g, h], [x, x]),
             (Self::Reciprocal, true) => product([2., g, h], [x, x, x]),
             (Self::Rsqrt, false) => product([-0.5, g, h], [x, x.sqrt()]),
@@ -310,5 +311,50 @@ fn numeric(op: Unary, x: f64) -> (f64, f64) {
             (0.5 * (1. + t + x * dt), dt + 0.5 * x * ddt)
         }
         Relu | BitwiseNot => unreachable!("ReLU uses a mask and bitwise operations are discrete"),
+    }
+}
+
+impl UnaryRule {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        use LocalOp::*;
+        let name = match self.op {
+            Abs => "abs",
+            Elu(_) => "elu",
+            Power(_) => "powf",
+            Log1p => "log1p",
+            Exp => "exp",
+            Expm1 => "expm1",
+            Sqrt => "sqrt",
+            Reciprocal => "recip",
+            Rsqrt => "rsqrt",
+            Numeric(op) => match op {
+                Unary::Sigmoid => "sigmoid",
+                Unary::Sin => "sin",
+                Unary::Cos => "cos",
+                Unary::Tan => "tan",
+                Unary::Asin => "asin",
+                Unary::Acos => "acos",
+                Unary::Atan => "atan",
+                Unary::Sinh => "sinh",
+                Unary::Cosh => "cosh",
+                Unary::Tanh => "tanh",
+                Unary::Asinh => "asinh",
+                Unary::Acosh => "acosh",
+                Unary::Atanh => "atanh",
+                Unary::Erf => "erf",
+                Unary::Deg2Rad => "deg2rad",
+                Unary::Rad2Deg => "rad2deg",
+                Unary::Relu => "relu",
+                Unary::Silu => "silu",
+                Unary::Gelu => "gelu",
+                Unary::GeluErf => "gelu_erf",
+                Unary::LeakyRelu(_) => "leaky_relu",
+                Unary::Softplus => "softplus",
+                Unary::BitwiseNot => "bitwise_not",
+            },
+        };
+        (name, saved_bytes([Some(&self.input), self.seed.as_deref()]))
     }
 }

@@ -341,3 +341,19 @@ impl Features {
         })
     }
 }
+
+impl Features {
+    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+        use crate::autograd::inspection::saved_bytes;
+
+        let name = if self.center {
+            "layer_norm"
+        } else {
+            "rms_norm"
+        };
+        (
+            name,
+            saved_bytes([self.x.as_deref(), self.weight.as_deref()]),
+        )
+    }
+}

@@ -5,6 +5,7 @@
 # Feature-gated identity, diagnostics and explicit boundaries.
 both discrete requires_grad is_leaf supports_backward zero_grad backward
 rust discrete backward_with supports_backward_order TensorTree::flatten TensorTree::unflatten TensorTree::visit_tensors
+both discrete graph retain_grad register_hook
 both stop gradients
 rust stop gradients_with
 both stop require_grad require_grad_f32 grad detach

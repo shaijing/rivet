@@ -66,6 +66,7 @@ impl Tensor {
         let outer = Node::project(&self.0.history, layer.parent);
         let node = Arc::new(Node {
             id: TensorId::new(),
+            extras: Default::default(),
             kind: NodeKind::Leaf { slot: None },
             layer,
             outer,
@@ -149,11 +150,7 @@ impl Tensor {
     }
 
     fn grad_slot(&self, op: &'static str) -> Result<Option<MutexGuard<'_, Option<Self>>>> {
-        let Some(Node {
-            kind: NodeKind::Leaf { slot: Some(slot) },
-            ..
-        }) = self.0.history.as_deref()
-        else {
+        let Some(slot) = self.history().and_then(|n| n.retained()) else {
             return Ok(None);
         };
         slot.lock().map(Some).map_err(|_| {
@@ -165,7 +162,7 @@ impl Tensor {
         })
     }
 
-    /// Read an immutable snapshot of the leaf gradient, if one has accumulated.
+    /// Read an immutable snapshot of a leaf or retained gradient, if one has accumulated.
     pub fn grad(&self) -> Result<Option<Self>> {
         Ok(self.grad_slot("grad")?.and_then(|slot| slot.clone()))
     }
@@ -220,6 +217,7 @@ impl Tensor {
     }
 
     #[inline]
+    #[track_caller]
     pub(crate) fn record<const N: usize>(
         self,
         inputs: [&Self; N],
@@ -229,6 +227,7 @@ impl Tensor {
     }
 
     #[inline]
+    #[track_caller]
     pub(crate) fn record_with_output<const N: usize>(
         self,
         inputs: [&Self; N],
@@ -238,6 +237,7 @@ impl Tensor {
     }
 
     #[inline]
+    #[track_caller]
     pub(crate) fn record_optional<const N: usize>(
         self,
         inputs: [Option<&Self>; N],
@@ -247,14 +247,27 @@ impl Tensor {
     }
 
     #[inline]
-    pub(super) fn record_inputs<'a>(
+    #[track_caller]
+    pub(crate) fn record_inputs<'a>(
         mut self,
         inputs: impl ExactSizeIterator<Item = Option<&'a Self>> + Clone,
         rule: impl FnOnce(&Self) -> Result<VjpRule>,
     ) -> Result<Self> {
-        if !inputs.clone().flatten().any(|t| t.requires_grad()) || !is_grad_enabled() {
+        if !inputs.clone().flatten().any(|t| t.requires_grad()) {
             return Ok(self);
         }
+        crate::autograd::checkpoint::check_capture(inputs.clone().flatten())?;
+        if !is_grad_enabled() {
+            return Ok(self);
+        }
+        let trace = if crate::autograd::debug::enabled() {
+            Some(crate::autograd::debug::capture(
+                &self,
+                inputs.clone().flatten(),
+            ))
+        } else {
+            None
+        };
         // Independent temporary graphs cannot be combined as if one were
         // the parent of the other. Persistent values may be captured freely.
         let mut active: Option<Layer> = None;
@@ -288,12 +301,16 @@ impl Tensor {
         // identity shortcut may return an alias and must leave the source alone.
         if let Some(result) = Arc::get_mut(&mut self.0) {
             result.history = Some(Arc::new(Node::new(result.id, kind)));
-            Ok(self)
         } else {
-            Ok(self.alias_with_history(Some(kind)))
+            self = self.alias_with_history(Some(kind));
         }
+        if let Some(trace) = trace {
+            self.history().expect("recorded result").attach_trace(trace);
+        }
+        Ok(self)
     }
 
+    #[track_caller]
     pub(crate) fn record_add(self, lhs: &Self, rhs: &Self) -> Result<Self> {
         self.record([lhs, rhs], || Ok(VjpRule::Add))
     }

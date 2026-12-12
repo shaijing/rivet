@@ -3,7 +3,19 @@
 
 mod accumulation;
 mod aux;
+pub(crate) mod checkpoint;
+mod custom;
+pub(crate) mod debug;
+pub use checkpoint::{CheckpointPolicy, CheckpointStage, checkpoint, checkpoint_sequential};
+pub use custom::{CustomJvp, CustomVjp, custom_jvp, custom_vjp};
+pub use debug::{AnomalyGuard, AnomalyOptions, HookHandle, detect_anomaly};
+mod check;
 mod engine;
+pub use check::{
+    GradCheckOptions, NonSmooth, gradcheck, gradgradcheck, try_gradcheck, try_gradgradcheck,
+};
+mod inspection;
+pub use inspection::{Graph, GraphNode, graph};
 mod jacobian;
 pub(crate) mod vmap;
 pub use jacobian::{
@@ -63,6 +75,7 @@ pub enum AutogradErrorKind {
     HigherOrderUnsupported,
     /// A previous panic poisoned a leaf's gradient lock.
     LockPoisoned,
+    Anomaly,
 }
 
 impl AutogradErrorKind {
@@ -75,6 +88,7 @@ impl AutogradErrorKind {
             Self::BackwardUnsupported => "BackwardUnsupported",
             Self::HigherOrderUnsupported => "HigherOrderUnsupported",
             Self::LockPoisoned => "LockPoisoned",
+            Self::Anomaly => "Anomaly",
         }
     }
 }
