@@ -140,3 +140,16 @@ export JAX_PLATFORMS=cpu RAYON_NUM_THREADS=1
 | 1 | 1.035 | 35425.972 | 0.201 | 0.727 | 4.850 |
 | 32 | 4.551 | 33729.128 | 0.219 | 3.134 | 10.598 |
 | 1024 | 532.006 | 33819.427 | 0.231 | 367.416 | 55.165 |
+
+## M5 · 07.1 和 07.2
+
+`b9ce480` 完成[差距表](operator_matrix.md)和[数学边界说明](primitives.md#数学算子与差距表)。当时 300 个设备操作中 CPU F64 声明 282 个前向、243 个反向。另有 30 个 SSA 样例在 F32 和 F64 下逐项通过 JAX CPU 比较，涵盖直接线性化、双转置、批量与一至三阶方向导数。表中空白不推断为缺失或已通过。CI 工作流已接入，本地执行了对应检查，尚未观察远端 CI。
+
+M2 所列的限定 Rust 与 Python 回归命令分别通过 484 和 2698 项，关闭功能检查和 Clippy 通过，Python 无跳过，PyTorch 有一条弃用警告。另加的 operator_catalog 用例 Rust 2 项和 Python 3 项通过。新测试 binary_math、cast、coordinate_grids、nan 和 rank_updates 覆盖两个操作数、标量形式、非连续视图、空维、非有限值、符号零和三角形选择。迭代开发时发现网格独立存储和能力清单遗漏，均已修复并复测。decoded CIFAR-10 四 worker 稳态 1,329,232 img/s，对照本轮起点 1,295,351 img/s。
+
+```bash
+cargo test -j 8 -p rivet-core --features autograd --test autograd_operator_catalog
+.venv/bin/python -m pytest -q tests/test_autograd_operator_catalog.py
+PYTHONPATH="$PWD/src:$HOME/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages" JAX_PLATFORMS=cpu .venv/bin/python bench/check_autograd_matrix.py --check
+.venv/bin/python bench/compare_cifar10_torchvision_rivet_decoded.py --offline --batch 128 --workers 4 --epochs 3
+```

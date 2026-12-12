@@ -93,8 +93,10 @@ M3 的[复现记录](autograd/acceptance.md#m3)包含混合阶数、块轴和可
 
 ### 07 · P1 数学算子与数值契约
 
-- [ ] 07.1 从原语注册表自动生成差距表。覆盖 atan2、hypot、nan_to_num、nan 系归约、meshgrid、cartesian_grid、浮点转换和相关标量/反向运算符。复核 matrix_copy 和对称秩更新。
-- [ ] 07.2 为 fmod、remainder、floor_divide、ceil、floor、round、sign、trunc、并列极值、重复索引和边界点制定分段导数或拒绝约定。离散、量化、统计计数和独占写操作单独分类。
+[CPU 算子差距表](autograd/operator_matrix.md) · [数值与拒绝路径验证](autograd/acceptance.md#m5--071-和-072)
+
+- [x] 07.1 从原语注册表自动生成差距表。覆盖 atan2、hypot、nan_to_num、nan 系归约、meshgrid、cartesian_grid、浮点转换和相关标量/反向运算符。复核 matrix_copy 和对称秩更新。
+- [x] 07.2 为 fmod、remainder、floor_divide、ceil、floor、round、sign、trunc、并列极值、重复索引和边界点制定分段导数或拒绝约定。离散、量化、统计计数和独占写操作单独分类。
 - [ ] 07.3 覆盖三角求解、 solve、inverse、det、slogdet、Cholesky 及求解。验证矩阵与向量右端、转置、批量和广播。
 - [ ] 07.4 扩展 QR、LU、lstsq、SVD、svdvals、pinv、eigh、eigvalsh、eig、matrix_exp、matrix_power 和稀疏求解。单列奇异、病态、重根、符号或相位不唯一的限制。
 - [ ] 07.5 覆盖 erf 的高阶路径及 erfc、erfinv、gamma、lgamma、digamma、polygamma、beta、不完全 beta、Bessel、zeta、log_ndtr。按可微依赖链验收。
