@@ -3,17 +3,19 @@
 use super::tree::Tree;
 use crate::error::to_py_err as core_error;
 use pyo3::{
+    IntoPyObjectExt,
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
-    types::{PyDict, PyInt, PyList, PyTuple},
+    types::{PyBool, PyDict, PyInt, PyList, PyTuple},
 };
 use rivet_core::{
     Error, Tensor,
-    autograd::{TransformError, VmapOptions, VmapRandomness, try_vmap},
+    autograd::{TransformError, VmapOptions, VmapRandomness, try_custom_vmap, try_vmap},
 };
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyVmap>()
+    m.add_class::<PyVmap>()?;
+    m.add_class::<PyCustomVmap>()
 }
 
 enum Axes {
@@ -215,17 +217,90 @@ impl PyVmap {
                     &options,
                 )
             })
-            .map_err(|err| match err {
-                TransformError::Callback(err) => err,
-                TransformError::Core(
-                    err @ (Error::InvalidArgument { .. }
-                    | Error::InvalidAxis { .. }
-                    | Error::ShapeMismatchBinary { .. }),
-                ) => PyValueError::new_err(err.to_string()),
-                TransformError::Core(err) => core_error(err),
-            })?;
+            .map_err(failure)?;
         result_tree
             .expect("one callback even on empty batches")
             .rebuild(py, &mut values.into_iter())
+    }
+}
+
+fn failure(err: TransformError<PyErr>) -> PyErr {
+    match err {
+        TransformError::Callback(err) => err,
+        TransformError::Core(
+            err @ (Error::InvalidArgument { .. }
+            | Error::InvalidAxis { .. }
+            | Error::ShapeMismatchBinary { .. }),
+        ) => PyValueError::new_err(err.to_string()),
+        TransformError::Core(err) => core_error(err),
+    }
+}
+
+#[pyclass(name = "_CustomVmap", module = "rivet._rivet", frozen)]
+struct PyCustomVmap {
+    input: Axes,
+    output: Axes,
+}
+
+#[pymethods]
+impl PyCustomVmap {
+    #[new]
+    fn new(in_axes: &Bound<'_, PyAny>, out_axes: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            input: Axes::parse(in_axes, 0)?,
+            output: Axes::parse(out_axes, 0)?,
+        })
+    }
+
+    fn apply(
+        &self,
+        py: Python<'_>,
+        rule: &Bound<'_, PyAny>,
+        args: &Bound<'_, PyTuple>,
+        kwargs: &Bound<'_, PyDict>,
+    ) -> PyResult<Py<PyAny>> {
+        let mut inputs = Vec::new();
+        let template = Tree::primal(args.as_any(), &mut inputs)?;
+        let mut in_axes = Vec::with_capacity(inputs.len());
+        self.input.expand(&template, &mut in_axes)?;
+        let mut output = None;
+        let leaves = try_custom_vmap(
+            |size, flags, values| {
+                let mut flags = flags.iter();
+                let mapped = template.map(py, false, &mut || {
+                    flags.next().expect("one flag per tensor").into_py_any(py)
+                })?;
+                let args = template.rebuild(py, &mut values.iter().cloned())?;
+                let args = args.bind(py).cast::<PyTuple>()?;
+                let mut call = Vec::with_capacity(2 + args.len());
+                call.push(size.into_pyobject(py)?.into_any());
+                call.push(mapped.into_bound(py));
+                call.extend(args.iter());
+                let result = rule.call(PyTuple::new(py, call)?, Some(kwargs))?;
+                let (value, batched) = result.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
+                let mut leaves = Vec::new();
+                let schema = Tree::extract(&value, &mut leaves, &mut Vec::new())?;
+                let mut mapped = Vec::with_capacity(leaves.len());
+                if let Ok(flag) = batched.cast_exact::<PyBool>() {
+                    mapped.push(flag.is_true());
+                } else {
+                    schema.seeds_with(&batched, &mut mapped, |flag| {
+                        Ok(flag.cast_exact::<PyBool>()?.is_true())
+                    })?;
+                }
+                let mut out_axes = Vec::with_capacity(leaves.len());
+                self.output.expand(&schema, &mut out_axes).map_err(|_| {
+                    PyValueError::new_err("out_axes must match the custom output tree")
+                })?;
+                output = Some(schema);
+                Ok((leaves, mapped, out_axes))
+            },
+            &inputs,
+            &in_axes,
+        )
+        .map_err(failure)?;
+        output
+            .expect("one custom batch call")
+            .rebuild(py, &mut leaves.into_iter())
     }
 }

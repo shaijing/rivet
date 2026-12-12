@@ -13,9 +13,11 @@ mod batch;
 mod convolution;
 mod optimize;
 mod primitive;
+mod random;
 mod registry;
 pub use linear::index::IndexAction;
 pub use primitive::Primitive;
+pub use random::RandomDraw;
 pub use registry::{
     PrimitiveCapability, PrimitiveId, PrimitiveRef, PrimitiveRegistry, PrimitiveTangent,
     PrimitiveTransform,

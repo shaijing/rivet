@@ -1,6 +1,7 @@
 //! Rewrite one logical batch dimension into ordinary tensor primitives.
 //! A previous vmap's dimensions are part of the lane shape on the next pass.
 use super::{Expr, Primitive, Program, TensorSpec, make_ir};
+use crate::autograd::VmapRandomness;
 use crate::{Error, Result, Shape};
 
 fn invalid(reason: &'static str) -> Error {
@@ -171,6 +172,19 @@ impl Program {
         in_axes: &[Option<isize>],
         out_axes: &[Option<isize>],
     ) -> Result<Self> {
+        self.vmap_with_randomness(size, in_axes, out_axes, VmapRandomness::Error)
+    }
+
+    /// Like [Self::vmap], with an explicit policy for keyed draws.
+    /// Same shares each draw, Different folds in the new leading axis
+    /// before any existing child stream IDs. Error rejects random programs.
+    pub fn vmap_with_randomness(
+        &self,
+        size: usize,
+        in_axes: &[Option<isize>],
+        out_axes: &[Option<isize>],
+        randomness: VmapRandomness,
+    ) -> Result<Self> {
         let mut specs = Vec::with_capacity(self.inputs.len());
         let mut positions = Vec::with_capacity(self.inputs.len());
         for (spec, axis) in self.inputs.iter().zip(axes(in_axes, self.inputs.len())?) {
@@ -195,6 +209,22 @@ impl Program {
                     values.push(Value::input(input, dim)?);
                 }
                 for step in &self.steps {
+                    if let Primitive::Random(draw) = &step.op {
+                        let draw = match randomness {
+                            VmapRandomness::Error => {
+                                return Err(invalid(
+                                    "random operation inside vmap with randomness='error'",
+                                ));
+                            }
+                            VmapRandomness::Same => draw.clone(),
+                            VmapRandomness::Different => draw.batched(size)?,
+                        };
+                        values.push(Value {
+                            expr: anchor.bind(Primitive::Random(draw), &[])?,
+                            mapped: randomness == VmapRandomness::Different,
+                        });
+                        continue;
+                    }
                     let mapped = step.args.iter().any(|&id| values[id].mapped);
                     let expr = if mapped {
                         let x = &values[step.args[0]];
@@ -235,7 +265,7 @@ impl Program {
                             }
                             Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Powf(_)
                             | StopGradient => anchor.bind(step.op.clone(), &[&x.expr])?,
-                            Constant(_) | Scalar(..) => {
+                            Constant(_) | Scalar(..) | Random(_) => {
                                 unreachable!("constant has no mapped operands")
                             }
                         }

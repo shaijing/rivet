@@ -84,3 +84,21 @@ Expr.conv2d 将分组卷积分解为固定索引、矩阵乘法和视图，支�
 ## 自定义微分的验证
 
 custom_jvp 以及支持高阶的 custom_vjp 在需要自动转置时检查零输入的结果、方向使用方式和受限线性程序。拒绝使用方向自乘、隐藏方向依赖、非零偏移和错误规格。普通显式 VJP 仍直接调用用户提供的反向函数。Rust JVP 的方向切片只含浮点位置，Python 在整数输入的对应位置传入 None。VJP 也必须对整数位置返回 None。
+
+## 显式随机原语与自定义批量规则
+
+Rust 的 RandomDraw::uniform 和 normal 接收 RandomKey 和 TensorSpec，封装为 Primitive::Random。Expr 的 random_uniform(key) 和 random_normal(key) 从接收者取得静态规格，样本与接收者数值无关。Python 还可构造 `Primitive("random_normal", shape=(3,), dtype="float64", key=key)`，通过 random_key 和 random_batch_rank 读取静态属性。
+
+Rust 用 Program::vmap_with_randomness，Python 用 Program.vmap 的 randomness 选项。same 保持未映射样本，different 从外到内按逻辑批坐标派生独立流。优化保留随机原语。编译时将样本转换成内部参数，调用时生成，用对应的样本求导。带随机原语的程序需要运行时选择流，暂不支持独立目标文件导出。普通 Generator 在纯追踪中仍然报错。
+
+```python
+from rivet import RandomKey, Tensor, autograd as ad
+
+key = RandomKey(17)
+x = Tensor.ones((3,), dtype="float64")
+p = ad.make_ir(lambda t: t * t.random_normal(key), x)
+samples = p.vmap(32, randomness="different").compile()
+y = samples(Tensor.ones((32, 3), dtype="float64"))
+```
+
+Rust 的 custom_vmap 规则接收批长、每个输入的映射标记和已移到首轴的输入，返回结果树和逐叶布尔标记。Python 使用 @custom_vmap 和 @f.def_vmap 装饰器，规则签名为 `rule(size, in_batched, *args, **kwargs)`，返回 `(outputs, out_batched)`。映射标记按输入树和输出树排列。共享输出可保留为共享值或广播到指定轴。该接口支持在具体输入上直接调用 vmap(f)，暂不支持 program 策略或非默认随机策略。

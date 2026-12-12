@@ -81,24 +81,7 @@ where
     F: FnMut(&[Tensor]) -> std::result::Result<T, E>,
     T: TensorTree,
 {
-    let axes = &options.in_axes;
-    if inputs.is_empty() || (axes.len() != 1 && axes.len() != inputs.len()) {
-        return Err(invalid("expected one input axis per argument or a shared axis").into());
-    }
-    let mut extent = None;
-    let mut dims = Vec::with_capacity(inputs.len());
-    for (i, x) in inputs.iter().enumerate() {
-        let axis = if axes.len() == 1 { axes[0] } else { axes[i] };
-        let dim = axis.map(|a| x.normalize_axis(a)).transpose()?;
-        if let Some(d) = dim {
-            let n = x.dims()[d];
-            if extent.replace(n).is_some_and(|size| size != n) {
-                return Err(invalid("all mapped dimensions must have the same length").into());
-            }
-        }
-        dims.push(dim);
-    }
-    let n = extent.ok_or_else(|| invalid("expected at least one mapped input"))?;
+    let (n, dims) = mapped_dimensions(inputs, &options.in_axes)?;
     let _scope = randomness::enter(options.randomness, n == 0);
     let mut args = Vec::with_capacity(inputs.len());
     let mut columns: Vec<(usize, Vec<Tensor>)> = Vec::new();
@@ -171,4 +154,128 @@ where
         return Err(invalid("unused tensor leaves after vmap reconstruction").into());
     }
     Ok(output)
+}
+
+fn mapped_dimensions(
+    inputs: &[Tensor],
+    axes: &[Option<isize>],
+) -> Result<(usize, Vec<Option<usize>>)> {
+    if inputs.is_empty() || (axes.len() != 1 && axes.len() != inputs.len()) {
+        return Err(invalid(
+            "expected one input axis per argument or a shared axis",
+        ));
+    }
+    let mut extent = None;
+    let mut dims = Vec::with_capacity(inputs.len());
+    for (i, x) in inputs.iter().enumerate() {
+        let axis = if axes.len() == 1 { axes[0] } else { axes[i] };
+        let dim = axis.map(|a| x.normalize_axis(a)).transpose()?;
+        if let Some(d) = dim {
+            let n = x.dims()[d];
+            if extent.replace(n).is_some_and(|size| size != n) {
+                return Err(invalid("all mapped dimensions must have the same length"));
+            }
+        }
+        dims.push(dim);
+    }
+    let n = extent.ok_or_else(|| invalid("expected at least one mapped input"))?;
+    Ok((n, dims))
+}
+
+/// Run a user batch rule once, including for a zero-length batch. Its
+/// arguments are the batch length, mapped flags and inputs with every
+/// mapped axis moved to the front. The result flags follow flattened
+/// tensor leaves. A single flag or axis applies to every leaf.
+///
+/// A mapped result must have a leading dimension of the batch length.
+/// An unmapped result is broadcast at its requested axis or left shared
+/// for None. Stateful random draws are rejected inside a batch rule.
+pub fn custom_vmap<F, T>(
+    rule: F,
+    inputs: &[Tensor],
+    in_axes: &[Option<isize>],
+    out_axes: &[Option<isize>],
+) -> Result<T>
+where
+    F: FnOnce(usize, &[bool], &[Tensor]) -> Result<(T, Vec<bool>)>,
+    T: TensorTree,
+{
+    try_custom_vmap(
+        |n, flags, args| {
+            rule(n, flags, args).map(|(value, mapped)| (value, mapped, out_axes.to_vec()))
+        },
+        inputs,
+        in_axes,
+    )
+    .map_err(|e| match e {
+        TransformError::Core(e) | TransformError::Callback(e) => e,
+    })
+}
+
+/// Foreign callback adapter for [custom_vmap]. The callback also returns
+/// the requested output axes after expanding them against the output tree.
+pub fn try_custom_vmap<F, T, E>(
+    rule: F,
+    inputs: &[Tensor],
+    in_axes: &[Option<isize>],
+) -> std::result::Result<T, TransformError<E>>
+where
+    F: FnOnce(
+        usize,
+        &[bool],
+        &[Tensor],
+    ) -> std::result::Result<(T, Vec<bool>, Vec<Option<isize>>), E>,
+    T: TensorTree,
+{
+    let (size, dims) = mapped_dimensions(inputs, in_axes)?;
+    let flags = dims.iter().map(Option::is_some).collect::<Vec<_>>();
+    let args = inputs
+        .iter()
+        .zip(dims)
+        .map(|(x, d)| match d {
+            None | Some(0) => Ok(x.clone()),
+            Some(axis) => x.movedim(axis as isize, 0),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let _scope = randomness::enter(VmapRandomness::Error, size == 0);
+    let (result, mapped, axes) = rule(size, &flags, &args).map_err(TransformError::Callback)?;
+    randomness::finish()?;
+    let mut leaves = Vec::new();
+    let spec = result.flatten(&mut leaves);
+    if mapped.len() != 1 && mapped.len() != leaves.len() {
+        return Err(invalid("custom batch rule needs one mapped flag per output").into());
+    }
+    if axes.len() != 1 && axes.len() != leaves.len() {
+        return Err(invalid("custom batch rule needs one axis per output").into());
+    }
+    for ((value, &batched), &axis) in leaves
+        .iter_mut()
+        .zip(mapped.iter().cycle())
+        .zip(axes.iter().cycle())
+    {
+        if batched {
+            if value.dims().first() != Some(&size) {
+                return Err(invalid(
+                    "custom batch rule returned an invalid leading batch dimension",
+                )
+                .into());
+            }
+            let axis =
+                axis.ok_or_else(|| invalid("mapped custom output requires an output axis"))?;
+            if axis != 0 {
+                *value = value.movedim(0, axis)?;
+            }
+        } else if let Some(axis) = axis {
+            let dim = value.normalize_insert_axis(axis)?;
+            let mut shape = value.dims().to_vec();
+            shape.insert(dim, size);
+            *value = value.unsqueeze(dim)?.broadcast_as(shape)?;
+        }
+    }
+    let mut leaves = leaves.into_iter();
+    let result = T::unflatten(&spec, &mut leaves)?;
+    if leaves.len() != 0 {
+        return Err(invalid("unused tensor leaves after custom vmap reconstruction").into());
+    }
+    Ok(result)
 }

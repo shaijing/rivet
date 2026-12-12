@@ -1,7 +1,8 @@
 //! Direct access to the same primitives used by Expr.bind and Program.run.
 use super::{PyTensor, PyTensorSpec, dtype_from_name, invalid, operands};
+use crate::random::PyRandomKey;
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
-use rivet_core::autograd::{IndexAction, Primitive};
+use rivet_core::autograd::{IndexAction, Primitive, RandomDraw, TensorSpec};
 
 /// A typed IR operation. Supply axes explicitly for reductions and permutations.
 /// Primitive axes and shapes are concrete, unlike Expr's signed indexing syntax.
@@ -13,7 +14,7 @@ pub(crate) struct PyPrimitive {
 #[pymethods]
 impl PyPrimitive {
     #[new]
-    #[pyo3(signature=(name, *, value=None, dtype=None, exponent=None, axes=None, keepdim=None, shape=None, indexes=None, dim=None, zero_base=None))]
+    #[pyo3(signature=(name, *, value=None, dtype=None, exponent=None, axes=None, keepdim=None, shape=None, indexes=None, dim=None, zero_base=None,key=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         name: &str,
@@ -26,17 +27,20 @@ impl PyPrimitive {
         indexes: Option<&PyTensor>,
         dim: Option<usize>,
         zero_base: Option<bool>,
+        key: Option<&PyRandomKey>,
     ) -> PyResult<Self> {
         use Primitive::*;
         let missing = |field: &str| PyValueError::new_err(format!("{name} requires {field}"));
+        let random = matches!(name, "random_uniform" | "random_normal");
         let indexed_add = matches!(name, "index_add" | "scatter_add");
         let indexed = indexed_add || matches!(name, "index_select" | "gather");
         if value.is_some() && !matches!(name, "constant" | "scalar")
-            || dtype.is_some() && name != "scalar"
+            || dtype.is_some() && name != "scalar" && !random
+            || key.is_some() && !random
             || exponent.is_some() && name != "powf"
             || axes.is_some() && !matches!(name, "sum" | "mean" | "permute")
             || keepdim.is_some() && !matches!(name, "sum" | "mean")
-            || shape.is_some() && !indexed && !matches!(name, "reshape" | "broadcast")
+            || shape.is_some() && !indexed && !random && !matches!(name, "reshape" | "broadcast")
             || (indexes.is_some() || dim.is_some()) && !indexed
             || zero_base.is_some() && !indexed_add
         {
@@ -45,6 +49,21 @@ impl PyPrimitive {
             )));
         }
         let inner = match name {
+            "random_uniform" | "random_normal" => {
+                let key = key.ok_or_else(|| missing("key"))?.0;
+                let dtype = dtype_from_name(dtype.unwrap_or("float32"))?;
+                let spec = TensorSpec::new(
+                    shape.ok_or_else(|| missing("shape"))?,
+                    dtype,
+                    rivet_core::Device::Cpu,
+                )
+                .map_err(invalid)?;
+                Random(if name == "random_uniform" {
+                    RandomDraw::uniform(key, spec)
+                } else {
+                    RandomDraw::normal(key, spec)
+                })
+            }
             "constant" => Constant(
                 value
                     .ok_or_else(|| missing("value"))?
@@ -110,6 +129,22 @@ impl PyPrimitive {
         Ok(Self { inner })
     }
 
+    #[getter]
+    fn random_key(&self) -> Option<PyRandomKey> {
+        if let Primitive::Random(draw) = &self.inner {
+            Some(PyRandomKey(draw.key()))
+        } else {
+            None
+        }
+    }
+    #[getter]
+    fn random_batch_rank(&self) -> Option<usize> {
+        if let Primitive::Random(draw) = &self.inner {
+            Some(draw.batch_rank())
+        } else {
+            None
+        }
+    }
     #[getter]
     fn name(&self) -> &'static str {
         self.inner.name()

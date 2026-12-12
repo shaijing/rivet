@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 pub struct CompiledProgram(Arc<Executable>);
 struct Executable {
     program: Program,
+    lifted: Option<(Program, Vec<super::RandomDraw>)>,
     kernel: Kernel,
     code: KernelSource,
     outputs: Vec<TensorSpec>,
@@ -49,19 +50,26 @@ impl Program {
     /// Compile to native CPU loops. Requires clang on the host.
     pub fn compile(&self) -> Result<CompiledProgram> {
         let program = self.optimized()?;
-        let code = codegen::emit(&program)?;
+        program.validate()?;
+        // A draw is effect-free for a fixed stream, but enclosing maps or
+        // checkpoints choose that stream per invocation. Pass samples as
+        // hidden inputs and save them for the adjoint, never in the cache.
+        let lifted = lift_draws(&program)?;
+        let native = lifted.as_ref().map_or(&program, |(p, _)| p);
+        let code = codegen::emit(native)?;
         // SAFETY: only typed program instructions reach emit. The compiler
         // receives no foreign source, names, paths, or function pointers.
         let kernel = unsafe { Kernel::compile(&code.source)? };
-        let paths = program
+        let paths = native
             .outputs
             .iter()
-            .map(|&id| dependencies(&program, id))
+            .map(|&id| dependencies(native, id))
             .collect();
         let outputs = program.output_specs();
         let derivatives = outputs.iter().map(|_| Derivatives::default()).collect();
         Ok(CompiledProgram(Arc::new(Executable {
             program,
+            lifted,
             kernel,
             outputs,
             paths,
@@ -87,6 +95,11 @@ impl CompiledProgram {
     /// Relocatable object for the host ABI. Constants follow the dynamic
     /// inputs in [Program::residuals] order.
     pub fn export_object(&self) -> Result<Vec<u8>> {
+        if self.0.lifted.is_some() {
+            return Err(Error::Compilation(
+                "random programs require a runtime stream for each invocation".into(),
+            ));
+        }
         native::compile_object(self.source())
     }
 
@@ -101,6 +114,17 @@ impl CompiledProgram {
         for (s, t) in p.inputs.iter().zip(inputs) {
             s.check(t)?;
         }
+        if let Some((native, draws)) = &self.0.lifted {
+            let mut expanded = inputs.to_vec();
+            for draw in draws {
+                expanded.push(draw.materialize()?);
+            }
+            return self.run_native(native, &expanded);
+        }
+        self.run_native(p, inputs)
+    }
+
+    fn run_native(&self, p: &Program, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
         let mut all = inputs.to_vec();
         all.extend(p.residuals().map(|(_, t)| t.clone()));
         // SAFETY: the executable owns its immutable argument and output
@@ -150,7 +174,7 @@ impl CompiledProgram {
         }
         // The lock guards only native lowering, never user callbacks or
         // execution. A failed build leaves the slot empty for a retry.
-        let p = self.program();
+        let p = self.0.lifted.as_ref().map_or(self.program(), |(p, _)| p);
         let local =
             Program::new(p.inputs.clone(), p.steps.clone(), vec![p.outputs[index]]).pruned();
         let differentiated = if let Some(mask) = &active {
@@ -212,4 +236,38 @@ impl CompiledRule {
             })
             .fold(0, usize::saturating_add)
     }
+}
+
+fn lift_draws(p: &Program) -> Result<Option<(Program, Vec<super::RandomDraw>)>> {
+    let draws = p
+        .steps
+        .iter()
+        .filter_map(|s| match &s.op {
+            Primitive::Random(draw) => Some(draw.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if draws.is_empty() {
+        return Ok(None);
+    }
+    let n = p.inputs.len();
+    let mut input = p.inputs.clone();
+    input.extend(draws.iter().map(|d| d.spec().clone()));
+    let mut next = n;
+    let remap = |id: usize| if id < n { id } else { id + draws.len() };
+    let mut steps = p.steps.clone();
+    for step in &mut steps {
+        if matches!(step.op, Primitive::Random(_)) {
+            step.op = Primitive::StopGradient;
+            step.args = vec![next];
+            next += 1;
+        } else {
+            for id in &mut step.args {
+                *id = remap(*id);
+            }
+        }
+    }
+    let native = Program::new(input, steps, p.outputs.iter().copied().map(remap).collect());
+    native.validate()?;
+    Ok(Some((native, draws)))
 }

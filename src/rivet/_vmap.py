@@ -1,8 +1,48 @@
 """Map a Rust tensor transform over selected input axes."""
 
+from functools import update_wrapper
 from types import FunctionType, MethodDescriptorType
 
 from ._rivet import Expr, Program, Tensor, _ProgramVmap, _Vmap
+
+
+class custom_vmap:
+    """Register one whole-batch implementation of a pure Tensor function."""
+
+    def __init__(self, function):
+        if not callable(function):
+            raise TypeError("custom_vmap expects a callable")
+        update_wrapper(self, function, updated=())
+        self.fun = function
+        self._batch_rule = None
+
+    def __call__(self, *args, **kwargs):
+        return self.fun(*args, **kwargs)
+
+    def def_vmap(self, rule):
+        """Register rule(size, in_batched, *args, **kwargs) returning (value, out_batched).
+
+        Mapped tensors arrive with the batch dimension first. The boolean
+        flags follow positional tensor leaves, with None for static fields.
+        Output flags mirror the result tree or use one bool for every leaf.
+        A False output can stay shared (out_axes=None) or be broadcast.
+        """
+        if not callable(rule):
+            raise TypeError("custom batch rule must be callable")
+        self._batch_rule = rule
+        return rule
+
+    def _mapped(self, in_axes, out_axes):
+        from ._rivet import _CustomVmap
+
+        mapping = _CustomVmap(in_axes, out_axes)
+
+        def evaluate(*args, **kwargs):
+            if self._batch_rule is None:
+                raise ValueError("register a batch rule with def_vmap before mapping")
+            return mapping.apply(self._batch_rule, args, kwargs)
+
+        return evaluate
 
 
 def vmap(f, in_axes=0, out_axes=0, *, randomness="error", strategy="auto"):
@@ -21,6 +61,12 @@ def vmap(f, in_axes=0, out_axes=0, *, randomness="error", strategy="auto"):
     """
     if not callable(f):
         raise TypeError("vmap expects a callable")
+    if isinstance(f, custom_vmap):
+        if randomness != "error" or strategy != "auto":
+            raise ValueError(
+                "custom_vmap requires randomness='error' and strategy='auto'"
+            )
+        return f._mapped(in_axes, out_axes)
     # Preserve an explicitly selected whole-array transform through
     # vmap(vmap(...)), including the vmap(Program) shorthand.
     if (

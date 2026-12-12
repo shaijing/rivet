@@ -66,7 +66,7 @@ from ._rivet import (
     sgd_step,
     unregister_pytree_node,
 )
-from ._vmap import vmap
+from ._vmap import custom_vmap, vmap
 
 jacobian = jacrev
 
@@ -103,6 +103,7 @@ __all__ = [
     "current_autocast",
     "custom_jvp",
     "custom_vjp",
+    "custom_vmap",
     "detect_anomaly",
     "directional_derivative",
     "enable_grad",

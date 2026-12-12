@@ -6,7 +6,7 @@ use pyo3::{
     prelude::*,
     types::{PyDict, PyInt, PyList, PyTuple},
 };
-use rivet_core::autograd::tracing_ir;
+use rivet_core::autograd::{VmapRandomness, tracing_ir};
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ProgramVmap>()
@@ -198,14 +198,36 @@ impl PyTensorSpec {
     }
 }
 
+fn random_policy(policy: &str) -> PyResult<VmapRandomness> {
+    match policy {
+        "error" => Ok(VmapRandomness::Error),
+        "same" => Ok(VmapRandomness::Same),
+        "different" | "split" => Ok(VmapRandomness::Different),
+        _ => Err(PyValueError::new_err(
+            "vmap randomness must be 'error', 'same', 'different' or 'split'",
+        )),
+    }
+}
+
 #[pymethods]
 impl PyProgram {
-    #[pyo3(signature=(size,in_axes=Axes::Axis(Some(0)),out_axes=Axes::Axis(Some(0))))]
-    fn vmap(&self, py: Python<'_>, size: usize, in_axes: Axes, out_axes: Axes) -> PyResult<Self> {
+    #[pyo3(signature=(size,in_axes=Axes::Axis(Some(0)),out_axes=Axes::Axis(Some(0)),*,randomness="error"))]
+    fn vmap(
+        &self,
+        py: Python<'_>,
+        size: usize,
+        in_axes: Axes,
+        out_axes: Axes,
+        randomness: &str,
+    ) -> PyResult<Self> {
+        let policy = random_policy(randomness)?;
         let input = in_axes.for_tree(&self.input, false, true)?;
         let output = out_axes.for_tree(&self.output, true, true)?;
         let inner = py
-            .detach(|| self.inner.vmap(size, &input, &output))
+            .detach(|| {
+                self.inner
+                    .vmap_with_randomness(size, &input, &output, policy)
+            })
             .map_err(failure)?;
         Ok(self.with_program(py, inner))
     }
@@ -216,6 +238,7 @@ struct ProgramVmap {
     input: Axes,
     output: Axes,
     force: bool,
+    randomness: VmapRandomness,
 }
 
 #[pymethods]
@@ -227,11 +250,7 @@ impl ProgramVmap {
         randomness: &str,
         strategy: &str,
     ) -> PyResult<Self> {
-        if !matches!(randomness, "error" | "same" | "different" | "split") {
-            return Err(PyValueError::new_err(
-                "vmap randomness must be 'error', 'same', 'different' or 'split'",
-            ));
-        }
+        let randomness = random_policy(randomness)?;
         let force = match strategy {
             "program" => true,
             "auto" => false,
@@ -245,6 +264,7 @@ impl ProgramVmap {
             input: Axes::parse(in_axes, 0)?,
             output: Axes::parse(out_axes, 0)?,
             force,
+            randomness,
         })
     }
 
@@ -297,7 +317,10 @@ impl ProgramVmap {
         };
         let outputs = self.output.for_tree(&lane.output, true, false)?;
         let batched = py
-            .detach(|| lane.inner.vmap(size, &axes, &outputs))
+            .detach(|| {
+                lane.inner
+                    .vmap_with_randomness(size, &axes, &outputs, self.randomness)
+            })
             .map_err(failure)?;
         lane.with_program(py, batched).__call__(py, &actual)
     }

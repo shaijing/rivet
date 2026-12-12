@@ -327,7 +327,7 @@ impl Emitter<'_> {
                 Sigmoid => format!("rv_sigmoid({a})"),
                 Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
                 Index(_) | IndexedAdd(_) => unreachable!("index stage boundary"),
-                Constant(_) | Matmul | Sum(..) | Mean(..) => unreachable!("stage boundary"),
+                Constant(_) | Random(_) | Matmul | Sum(..) | Mean(..) => unreachable!("stage boundary"),
             };
             let t = ty(step.spec.dtype);
             writeln!(self.source, "        const {t} v{id} = ({t})({expr});").expect("string");

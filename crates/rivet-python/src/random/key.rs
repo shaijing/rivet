@@ -19,7 +19,7 @@ fn sampling_error(error: Error) -> PyErr {
 /// Eager vmap applies its randomness policy to each draw, outer lane first.
 #[pyclass(name = "RandomKey", module = "rivet", frozen, eq, hash)]
 #[derive(PartialEq, Eq, Hash)]
-pub(crate) struct PyRandomKey(RandomKey);
+pub(crate) struct PyRandomKey(pub(crate) RandomKey);
 
 #[pymethods]
 impl PyRandomKey {

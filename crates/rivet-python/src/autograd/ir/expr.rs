@@ -309,6 +309,16 @@ impl PyExpr {
         self.neg()
     }
 
+    /// Trace a uniform draw with this expression's shape and dtype.
+    fn random_uniform(&self, key: &crate::random::PyRandomKey) -> PyResult<Self> {
+        Self::wrap(self.inner.random_uniform(key.0))
+    }
+
+    /// Trace a standard normal draw with this expression's shape and dtype.
+    fn random_normal(&self, key: &crate::random::PyRandomKey) -> PyResult<Self> {
+        Self::wrap(self.inner.random_normal(key.0))
+    }
+
     fn powf(&self, exponent: f64) -> PyResult<Self> {
         Self::wrap(self.inner.powf(exponent))
     }

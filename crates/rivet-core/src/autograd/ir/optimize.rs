@@ -10,6 +10,7 @@ enum Attribute<'a> {
     Bits(u64),
     Index((u64, usize, &'a [usize])),
     Scalar(u64, DType),
+    Random(&'a super::RandomDraw),
     Axes(&'a [usize], bool),
 }
 
@@ -19,6 +20,7 @@ impl Primitive {
         match self {
             Constant(t) => Attribute::Bits(t.id().as_u64()),
             Scalar(x, d) => Attribute::Scalar(x.to_bits(), *d),
+            Random(draw) => Attribute::Random(draw),
             Index(action) | IndexedAdd(action) => Attribute::Index(action.key()),
             Powf(x) => Attribute::Bits(x.to_bits()),
             Sum(a, k) | Mean(a, k) => Attribute::Axes(a, *k),
@@ -130,7 +132,12 @@ impl Program {
                 .iter()
                 .map(|&id| constants[id].as_ref())
                 .collect::<Option<Vec<_>>>();
-            let output = values.map(|xs| step.op.execute(&xs)).transpose()?;
+            // A later vmap can still split this draw by logical lane.
+            // Treat the result and its descendants as unknown until run.
+            let output = values
+                .filter(|_| !matches!(step.op, Primitive::Random(_)))
+                .map(|xs| step.op.execute(&xs))
+                .transpose()?;
             let slot = n + steps.len();
             seen.insert(key, (slot, slots.len()));
             slots.push(slot);

@@ -1,7 +1,7 @@
 //! Primitive contracts for the tensor IR. Abstract evaluation never reads
 //! tensor storage or allocates a result buffer. Concrete execution uses the
 //! same differentiable Tensor operations as ordinary eager programs.
-use super::{IndexAction, TensorSpec};
+use super::{IndexAction, RandomDraw, TensorSpec};
 use crate::{DType, Device, Error, Layout, Result, Shape, Tensor};
 
 /// CPU floating-point primitives. Binary arithmetic broadcasts from the
@@ -13,6 +13,8 @@ pub enum Primitive {
     Constant(Tensor),
     /// A rank-zero literal with explicit storage precision.
     Scalar(f64, DType),
+    /// An explicit key and shape. No draw occurs during tracing.
+    Random(RandomDraw),
     Add,
     Sub,
     Mul,
@@ -47,6 +49,7 @@ impl Primitive {
         match self {
             Self::Constant(_) => "constant",
             Self::Scalar(..) => "scalar",
+            Self::Random(draw) => draw.name(),
             Self::Add => "add",
             Self::Sub => "sub",
             Self::Mul => "mul",
@@ -74,7 +77,7 @@ impl Primitive {
 
     pub fn arity(&self) -> usize {
         match self {
-            Self::Constant(_) | Self::Scalar(..) => 0,
+            Self::Constant(_) | Self::Scalar(..) | Self::Random(_) => 0,
             Self::Add
             | Self::Sub
             | Self::Mul
@@ -144,6 +147,12 @@ impl Primitive {
                 self.check_constant(t)?;
                 return Ok(TensorSpec::of(t));
             }
+            Self::Random(draw) => {
+                let spec = draw.spec();
+                self.check_type(spec.dtype, &spec.device)?;
+                check_extent(&spec.shape, spec.dtype)?;
+                return Ok(spec.clone());
+            }
             Self::Scalar(_, dtype) => {
                 self.check_type(*dtype, &Device::Cpu)?;
                 return TensorSpec::new((), *dtype, Device::Cpu);
@@ -203,6 +212,10 @@ impl Primitive {
             Self::Constant(t) => {
                 self.check_constant(t)?;
                 Ok(t.clone())
+            }
+            Self::Random(draw) => {
+                self.infer(&[])?;
+                draw.materialize()
             }
             Self::Scalar(value, dtype) => {
                 self.check_type(*dtype, &Device::Cpu)?;

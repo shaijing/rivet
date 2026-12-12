@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from typing import ClassVar, Literal, overload
 
-from ._tensor import Tensor
+from ._tensor import RandomKey, Tensor
 
 class AutogradError(RuntimeError):
     kind: Literal[
@@ -489,6 +489,13 @@ def checkpoint_sequential(
     budget: int = 1,
 ) -> Tensor: ...
 
+class custom_vmap[R, **P]:
+    def __init__(self, function: Callable[P, R]) -> None: ...
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R: ...
+    def def_vmap(
+        self, rule: Callable[..., tuple[R, object]]
+    ) -> Callable[..., tuple[R, object]]: ...
+
 class custom_vjp[R]:
     def __init__(self, function: Callable[..., R]) -> None: ...
     def __call__(self, *args: Tensor) -> R: ...
@@ -650,7 +657,12 @@ class Primitive:
         indexes: Tensor | None = None,
         dim: int | None = None,
         zero_base: bool | None = None,
+        key: RandomKey | None = None,
     ) -> None: ...
+    @property
+    def random_key(self) -> RandomKey | None: ...
+    @property
+    def random_batch_rank(self) -> int | None: ...
     @property
     def name(self) -> str: ...
     @property
@@ -703,6 +715,8 @@ class PrimitiveRegistry:
 type _Operand = Expr | Tensor | float
 
 class Expr(_ArrayMetadata):
+    def random_uniform(self, key: RandomKey) -> Expr: ...
+    def random_normal(self, key: RandomKey) -> Expr: ...
     @property
     def id(self) -> int: ...
     @property
@@ -814,6 +828,8 @@ class Program:
         size: int,
         in_axes: _BatchAxes = 0,
         out_axes: _BatchAxes = 0,
+        *,
+        randomness: Literal["error", "same", "different", "split"] = "error",
     ) -> Program: ...
     def pruned(self) -> Program: ...
     def optimized(self) -> Program: ...

@@ -27,7 +27,8 @@ pub use ir::linear::{
 pub use ir::{
     CompiledProgram, Expr, IndexAction, Instruction, Jit, Primitive, PrimitiveCapability,
     PrimitiveId, PrimitiveRef, PrimitiveRegistry, PrimitiveTangent, PrimitiveTransform, Program,
-    StaticJit, TensorSpec, eval_shape, jit, jit_with_static, make_ir, tracing_ir, try_make_ir,
+    RandomDraw, StaticJit, TensorSpec, eval_shape, jit, jit_with_static, make_ir, tracing_ir,
+    try_make_ir,
 };
 mod jacobian;
 pub(crate) mod vmap;
@@ -39,7 +40,9 @@ pub use jacobian::{
     try_hessian_operator_many, try_hessian_outputs, try_hvp_many, try_jacfwd_many,
     try_jacobian_operator_many, try_jacrev_many,
 };
-pub use vmap::{VmapOptions, VmapRandomness, try_vmap, vmap, vmap_with};
+pub use vmap::{
+    VmapOptions, VmapRandomness, custom_vmap, try_custom_vmap, try_vmap, vmap, vmap_with,
+};
 mod gradients;
 mod parameters;
 pub(crate) mod precision;
