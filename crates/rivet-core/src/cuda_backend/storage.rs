@@ -2,7 +2,7 @@
 //! belong to Tensor, including when multiple views refer to one allocation.
 use super::{Allocation, Buffer, CudaDevice, CudaTensor, checked_len, cuda_error, gemm};
 use crate::{
-    BackendOp, CpuStorage, CpuStorageRef, DType, Error, Layout, Result, Shape, WithDType,
+    CpuStorage, CpuStorageRef, DType, Error, Layout, Result, Shape, WithDType,
     backend::{BackendDevice, BackendStorage},
     ops::{BinaryOp, ReduceOp, UnaryOp},
     storage::validate_layout_for_storage,
@@ -21,7 +21,7 @@ pub struct CudaStorage {
 
 impl CudaStorage {
     // Only private, history-free kernel results cross this boundary.
-    fn from_buffer(t: CudaTensor) -> Self {
+    pub(super) fn from_buffer(t: CudaTensor) -> Self {
         debug_assert!(!t.requires_grad());
         Self {
             allocation: t.allocation,
@@ -146,117 +146,6 @@ impl CudaDevice {
         module
             .load_function(&format!("{name}_{suffix}"))
             .map_err(cuda_error)
-    }
-
-    #[cfg(feature = "autograd")]
-    pub(crate) fn supports_derivative(&self, op: BackendOp, dtype: DType, _order: usize) -> bool {
-        use BackendOp::*;
-        self.supports(op, dtype)
-            && matches!(
-                op,
-                Add | Sub
-                    | Mul
-                    | Div
-                    | AddScalar
-                    | SubScalar
-                    | MulScalar
-                    | DivScalar
-                    | Affine
-                    | Mean
-                    | MeanAll
-                    | MeanKeepdim
-                    | BroadcastDiv
-                    | BroadcastSub
-                    | BroadcastMatmul
-                    | Neg
-                    | Square
-                    | Sum
-                    | SumAll
-                    | SumKeepdim
-                    | Narrow
-                    | Fold
-                    | Unfold
-                    | Dot
-                    | Matmul
-                    | Transpose
-                    | Reshape
-                    | Copy
-                    | CopyTo
-                    | ToDevice
-                    | BroadcastAs
-                    | BroadcastAdd
-                    | BroadcastMul
-                    | Cast
-            )
-    }
-}
-
-impl BackendDevice for CudaDevice {
-    type Storage = CudaStorage;
-    fn supports(&self, op: BackendOp, dtype: DType) -> bool {
-        use BackendOp::*;
-        matches!(dtype, DType::F32 | DType::F64)
-            && matches!(
-                op,
-                Add | Sub
-                    | Mul
-                    | Div
-                    | Neg
-                    | Abs
-                    | Square
-                    | Affine
-                    | AddScalar
-                    | SubScalar
-                    | MulScalar
-                    | DivScalar
-                    | Sum
-                    | SumAll
-                    | SumKeepdim
-                    | Mean
-                    | MeanAll
-                    | MeanKeepdim
-                    | Narrow
-                    | Fold
-                    | Unfold
-                    | Dot
-                    | Matmul
-                    | BroadcastMatmul
-                    | BroadcastAs
-                    | BroadcastLeft
-                    | BroadcastAdd
-                    | BroadcastSub
-                    | BroadcastMul
-                    | BroadcastDiv
-                    | Transpose
-                    | Permute
-                    | Reshape
-                    | View
-                    | Contiguous
-                    | ForceContiguous
-                    | Squeeze
-                    | Unsqueeze
-                    | Copy
-                    | CopyTo
-                    | CopyManyTo
-                    | ToDevice
-                    | Cast
-            )
-    }
-    fn synchronize(&self) -> Result<()> {
-        CudaDevice::synchronize(self)
-    }
-    fn zeros(&self, shape: &Shape, dtype: DType) -> Result<CudaStorage> {
-        self.zeros(shape, dtype).map(CudaStorage::from_buffer)
-    }
-    fn ones(&self, shape: &Shape, dtype: DType) -> Result<CudaStorage> {
-        let base = BackendDevice::zeros(self, &Shape::from(()), dtype)?;
-        base.affine(&Layout::contiguous(()).broadcast_as(shape)?, 0., 1.)
-    }
-    fn storage_from_vec<T: WithDType>(&self, data: Vec<T>) -> Result<CudaStorage> {
-        self.upload_storage(&T::into_cpu_storage(data)?, None)
-    }
-    fn storage_from_slice<T: WithDType>(&self, data: &[T]) -> Result<CudaStorage> {
-        self.upload_storage(&T::into_cpu_storage_iter(data.iter().copied())?, None)
     }
 }
 
