@@ -2,9 +2,9 @@
 //! Map entries retain insertion order. Tensor occurrences are independent
 //! positional variables, even when more than one occurrence shares an id.
 use super::{
-    DetachAux, Linearization, MultiPullback, SymbolicLinearization, Tangent, TensorTree,
-    hessian_outputs, hvp_many, jacfwd_many, jacrev_many, linearize_many, linearize_symbolic_many,
-    vjp_many,
+    DetachAux, Linearization, MultiPullback, PyTreeKey, PyTreeNode, SymbolicLinearization, Tangent,
+    TensorTree, hessian_outputs, hvp_many, jacfwd_many, jacrev_many, linearize_many,
+    linearize_symbolic_many, vjp_many,
 };
 use crate::{Error, Result, Tensor};
 use std::collections::HashMap;
@@ -16,6 +16,8 @@ pub enum Config {
     Integer(i64),
     Float(f64),
     Text(String),
+    Bytes(Vec<u8>),
+    Tuple(Vec<Config>),
 }
 
 #[derive(Clone, Debug)]
@@ -25,12 +27,21 @@ pub enum Tree<T = Tensor> {
     Tuple(Vec<Self>),
     List(Vec<Self>),
     Map(Vec<(String, Self)>),
+    Custom(PyTreeNode<PyTreeKey, Config, Self>),
 }
 
 impl<T> Tree<T> {
     fn map<U>(self, change: &mut impl FnMut(T) -> Tree<U>, keep_config: bool) -> Tree<U> {
         match self {
             Self::Leaf(x) => change(x),
+            Self::Custom(node) => Tree::Custom(PyTreeNode::new(
+                node.key,
+                node.metadata,
+                node.children
+                    .into_iter()
+                    .map(|v| v.map(change, keep_config))
+                    .collect(),
+            )),
             Self::Static(c) => Tree::Static(if keep_config { c } else { Config::None }),
             Self::Tuple(xs) => {
                 Tree::Tuple(xs.into_iter().map(|x| x.map(change, keep_config)).collect())
@@ -51,6 +62,15 @@ impl<T> Tree<T> {
     fn visit_leaves<'a>(&'a self, spec: &Tree<()>, visit: &mut impl FnMut(&'a T)) -> Result<()> {
         match (self, spec) {
             (Tree::Leaf(x), Tree::Leaf(())) => visit(x),
+            (Tree::Custom(x), Tree::Custom(y))
+                if x.key == y.key
+                    && x.metadata == y.metadata
+                    && x.children.len() == y.children.len() =>
+            {
+                for (a, b) in x.children.iter().zip(&y.children) {
+                    a.visit_leaves(b, visit)?;
+                }
+            }
             (Tree::Static(Config::None), Tree::Static(_)) => {}
             (Tree::Static(x), Tree::Static(y)) if x == y => {}
             (Tree::Tuple(xs), Tree::Tuple(ys)) | (Tree::List(xs), Tree::List(ys))
@@ -81,7 +101,7 @@ impl<T> Tree<T> {
         match self {
             Self::Leaf(_) => paths.push(path.to_owned()),
             Self::Static(_) => {}
-            Self::Tuple(xs) | Self::List(xs) => {
+            Self::Tuple(xs) | Self::List(xs) | Self::Custom(PyTreeNode { children: xs, .. }) => {
                 for (i, x) in xs.iter().enumerate() {
                     x.paths(&format!("{path}[{i}]"), paths);
                 }

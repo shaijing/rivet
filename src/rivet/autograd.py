@@ -46,7 +46,9 @@ from ._rivet import (
     is_grad_enabled,
     no_grad,
     parallel_backward,
+    register_pytree_node,
     sgd_step,
+    unregister_pytree_node,
     vjp,
 )
 from ._vmap import vmap
@@ -97,8 +99,10 @@ __all__ = [
     "linearize_symbolic",
     "no_grad",
     "parallel_backward",
+    "register_pytree_node",
     "sgd_step",
     "tree_flatten",
+    "unregister_pytree_node",
     "value_and_grad",
     "vjp",
     "vmap",

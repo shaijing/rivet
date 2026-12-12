@@ -29,3 +29,7 @@ fn main() -> Result<()> {
 `value_and_grad_tree`、`grad_tree`、`hvp_tree` 按输入树返回结果。未使用的浮点叶子补零，静态字段在导数树中为 `Config::None`。`linearize_tree` 与 `jvp_tree` 按输出结构组织方向结果，`vjp_tree` 将输出种子树映射回输入。`TreePullback` 也能按块应用带批轴的种子。`jacrev_tree` 和 `jacfwd_tree` 把每个输出叶子替换为对应的输入导数树。`hessian_tree` 将每个输出叶子替换为两层输入结构，块轴按输出、第一输入、第二输入排列。
 
 Rust 键值对按顺序匹配。方向或种子在配置位置可以填空，也可以重复相同配置。透过 `DetachAux` 返回辅助树时保留配置并切断 Tensor 历史。Python 端约定见[参数树](parameter-trees.md)。
+
+## 注册 Rust 结构体
+
+`register_pytree_node::<T>(flatten, unflatten)` 在进程内按 TypeId 登记一对线程安全函数。flatten 接收 &T，返回有序子树与 Config。unflatten 接收 &Config 和子树切片，返回 T。用 `Tree::from_custom(&p)?` 转为参数树，运算中用 `t.to_custom::<T>()?` 还原，最后可调用 `unregister_pytree_node::<T>()?`。已有树保留原注册身份。新注册产生的新节点不会被旧的结构规格接受。普通 TensorTree 实现也仍可使用。完整例子见 [Pair 测试](../../crates/rivet-core/tests/autograd_registered_trees.rs)。

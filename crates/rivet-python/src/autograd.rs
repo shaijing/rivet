@@ -60,6 +60,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     gradients::register(m)?;
     multi::register(m)?;
     inspection::register(m)?;
+    tree::register_nodes(m)?;
     transforms::register(m)?;
     vmap::register(m)?;
     m.add_class::<PyArgnums>()?;

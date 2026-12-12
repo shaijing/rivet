@@ -4,12 +4,14 @@ from ._rivet import (
     Linearization,
     SymbolicLinearization,
     Tangent,
+    Tensor,
     TreeSpec,
     _Argnums,
     _directional_derivative,
     _hessian,
     _hessian_operator,
     _hvp,
+    _is_pytree_node,
     _jacfwd,
     _jacobian_operator,
     _jacrev,
@@ -42,7 +44,10 @@ __all__ = [
 ]
 
 
-_CONTAINERS = (tuple, list, dict)
+def _structured(value):
+    return not isinstance(value, Tensor) and (
+        isinstance(value, (tuple, list, dict)) or _is_pytree_node(value)
+    )
 
 
 def _positions(f, argnums):
@@ -82,11 +87,9 @@ def _transform(f, argnums, with_value, has_aux):
 
     def evaluate(*args, **kwargs):
         structured = (
-            args and isinstance(args[0], _CONTAINERS)
+            args and _structured(args[0])
             if first
-            else any(
-                i < len(args) and isinstance(args[i], _CONTAINERS) for i in positions
-            )
+            else any(i < len(args) and _structured(args[i]) for i in positions)
         )
         if structured:
             bound, params = _bind(f, args, kwargs, positions, multiple)

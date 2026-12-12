@@ -73,6 +73,16 @@ impl Axes {
                     self.expand(child, out)?;
                 }
             }
+            (Self::One(_), Tree::Custom(node)) => {
+                for child in &node.children {
+                    self.expand(child, out)?;
+                }
+            }
+            (Self::Sequence(axes), Tree::Custom(node)) if axes.len() == node.children.len() => {
+                for (axis, child) in axes.iter().zip(&node.children) {
+                    axis.expand(child, out)?;
+                }
+            }
             (Self::One(_), Tree::Dict { items, .. }) => {
                 for (_, child) in items {
                     self.expand(child, out)?;

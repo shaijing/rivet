@@ -1,17 +1,25 @@
-//! Python structure snapshots. Only immutable scalar configuration and
-//! container metadata may outlive the callback.
+//! Python tree snapshots retain static configuration, structure and custom
+//! node callbacks. Tensor data is passed separately in leaf order.
+mod registry;
 use crate::tensor::PyTensor;
 use pyo3::{
+    class::{PyTraverseError, PyVisit},
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
     types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
 };
-use rivet_core::Tensor;
+use registry::Registration;
+use rivet_core::{Tensor, autograd::PyTreeNode};
 use std::collections::HashMap;
+
+pub(super) fn register_nodes(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    registry::install(m)
+}
 
 pub(super) enum Tree {
     Tensor,
     Static(Py<PyAny>),
+    Custom(PyTreeNode<Registration, Py<PyAny>, Self>),
     Tuple(Vec<Self>),
     List(Vec<Self>),
     Dict {
@@ -98,6 +106,10 @@ impl Tree {
                 ordered: !value.is_exact_instance_of::<PyDict>(),
                 items,
             }
+        } else if let Some(registration) = Registration::lookup(value)? {
+            let (children, metadata) = registration.flatten(value, None)?;
+            let items = children.iter().map(child).collect::<PyResult<_>>()?;
+            Self::Custom(PyTreeNode::new(registration, metadata, items))
         } else {
             return Err(PyTypeError::new_err(if allow_static {
                 "expected Tensor, scalar configuration, tuple, list, dict or OrderedDict"
@@ -132,6 +144,14 @@ impl Tree {
                 } else {
                     Ok(PyList::new(py, children)?.into_any().unbind())
                 }
+            }
+            Self::Custom(node) => {
+                let children = node
+                    .children
+                    .iter()
+                    .map(|v| v.map(py, keep_config, next))
+                    .collect::<PyResult<Vec<_>>>()?;
+                node.key.rebuild(py, &node.metadata, children)
             }
             Self::Dict { ordered, items } => {
                 let dict = mapping(py, *ordered)?;
@@ -188,6 +208,10 @@ impl Tree {
             Self::List(items) => {
                 Self::sequence_seeds(items, seed.cast_exact::<PyList>()?.iter(), leaves, convert)?
             }
+            Self::Custom(node) => {
+                let (children, _) = node.key.flatten(seed, Some(&node.metadata))?;
+                Self::sequence_seeds(&node.children, children.iter(), leaves, convert)?
+            }
             Self::Dict { ordered, items } => {
                 if *ordered != ordered_dict(seed)? {
                     return Err(PyTypeError::new_err(
@@ -230,11 +254,33 @@ impl Tree {
         Ok(())
     }
 
+    // A custom callback can hold a reference to its spec. Expose those
+    // edges to Python's cyclic GC without invoking Python during traversal.
+    pub(super) fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        match self {
+            Self::Tensor => Ok(()),
+            Self::Static(value) => visit.call(value),
+            Self::Tuple(items) | Self::List(items) => {
+                items.iter().try_for_each(|v| v.traverse(visit))
+            }
+            Self::Dict { items, .. } => items.iter().try_for_each(|(_, v)| v.traverse(visit)),
+            Self::Custom(node) => {
+                node.key.traverse(visit)?;
+                visit.call(&node.metadata)?;
+                node.children.iter().try_for_each(|v| v.traverse(visit))
+            }
+        }
+    }
+
     fn paths(&self, path: &str, paths: &mut Vec<String>) {
         match self {
             Self::Tensor => paths.push(path.to_owned()),
             Self::Static(_) => (),
-            Self::Tuple(items) | Self::List(items) => {
+            Self::Tuple(items)
+            | Self::List(items)
+            | Self::Custom(PyTreeNode {
+                children: items, ..
+            }) => {
                 for (i, t) in items.iter().enumerate() {
                     t.paths(&format!("{path}[{i}]"), paths);
                 }
@@ -264,6 +310,10 @@ pub(super) struct PyTreeSpec {
 
 #[pymethods]
 impl PyTreeSpec {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.tree.traverse(&visit)
+    }
+
     #[getter]
     fn paths<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let mut paths = Vec::with_capacity(self.aliases.len());

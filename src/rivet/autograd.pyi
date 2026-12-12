@@ -431,3 +431,9 @@ def sgd_step(
     momentum: Tensor | None = None,
     weight_decay: Tensor | None = None,
 ) -> tuple[_ParameterTree, _ParameterTree]: ...
+def register_pytree_node[T, M](
+    cls: type[T],
+    flatten: Callable[[T], tuple[Sequence[object], M]],
+    unflatten: Callable[[M, tuple[object, ...]], T],
+) -> None: ...
+def unregister_pytree_node(cls: type[object]) -> None: ...

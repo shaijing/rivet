@@ -80,3 +80,33 @@ assert [[v.item() for v in row] for row in h] == [[0., 1.], [1., 0.]]
 ```
 
 [回归测试](../../tests/test_autograd_parameter_trees.py)覆盖别名、未用字段、非张量配置、辅助输出、错误恢复、回调释放和并发调用。方向导数和曲率同时核对解析值、F64 中心差分、PyTorch 和 JAX。
+
+## 注册自定义节点
+
+按确切类型注册拆分与还原方法，子项顺序决定导数的顺序。元数据可为 None、布尔值、整数、浮点数、字符串、字节或它们组成的不可变元组。需要求导的值放在子项中。元数据在导数节点上保留。容器中的普通静态字段在梯度树上仍为 None。
+
+```python
+from dataclasses import dataclass
+from rivet import Tensor
+from rivet.autograd import grad, register_pytree_node, unregister_pytree_node
+
+@dataclass
+class Weights:
+    kernel: object
+    bias: object
+    name: str
+
+register_pytree_node(
+    Weights,
+    lambda w: ((w.kernel, w.bias), w.name),
+    lambda name, xs: Weights(*xs, name),
+)
+try:
+    p = Weights(Tensor(2.), Tensor(3.), "output")
+    g = grad(lambda w: w.kernel.square() * w.bias)(p)
+    assert (g.kernel.item(), g.bias.item(), g.name) == (12., 4., "output")
+finally:
+    unregister_pytree_node(Weights)
+```
+
+注册表属于当前 Python 解释器。禁止重复注册或覆盖内置节点。已有结构规格、pullback 和线性化持有创建时的回调，在注销或更换注册后仍按原规则执行。种子的注册类型、元数据和子项结构都必须匹配。注册回调应保持纯函数语义。参见[回归用例](../../tests/test_autograd_registered_trees.py)。

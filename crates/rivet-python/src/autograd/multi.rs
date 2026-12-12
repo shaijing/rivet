@@ -3,6 +3,7 @@
 use super::tree::Tree;
 use crate::{error::to_py_err as core_error, tensor::PyTensor};
 use pyo3::{
+    class::{PyTraverseError, PyVisit},
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
     types::PyTuple,
@@ -37,6 +38,14 @@ struct PyPullback(Inner);
 
 #[pymethods]
 impl PyPullback {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Inner::Many { input, output, .. } = &self.0 {
+            input.traverse(&visit)?;
+            output.traverse(&visit)?;
+        }
+        Ok(())
+    }
+
     /// Match each output tensor with a seed of the same shape, dtype and device.
     fn __call__(&self, py: Python<'_>, seed: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         match &self.0 {

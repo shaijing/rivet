@@ -31,6 +31,8 @@ mod gradients;
 mod parameters;
 pub(crate) mod precision;
 mod query;
+mod registry;
+pub use registry::{PyTreeKey, PyTreeNode, register_pytree_node, unregister_pytree_node};
 mod scaler;
 mod update;
 use engine::Destination;

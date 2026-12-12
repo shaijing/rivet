@@ -2,7 +2,12 @@
 //! happen in rivet-core. Reacquire the GIL only to call Python or build trees.
 use super::tree::{PyTreeSpec, Tree, tree_flatten};
 use crate::{error::to_py_err as core_error, tensor::PyTensor};
-use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
+use pyo3::{
+    class::{PyTraverseError, PyVisit},
+    exceptions::PyValueError,
+    prelude::*,
+    types::PyTuple,
+};
 use rivet_core::{
     Tensor,
     autograd::{
@@ -247,6 +252,14 @@ impl PyLinearization {
 
 #[pymethods]
 impl PyLinearization {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.input.traverse(&visit)?;
+        if let Some(output) = &self.output {
+            output.traverse(&visit)?;
+        }
+        Ok(())
+    }
+
     #[pyo3(signature=(*tangents))]
     fn apply_with_stats(
         &self,
@@ -394,6 +407,11 @@ struct PySymbolicLinearization {
 
 #[pymethods]
 impl PySymbolicLinearization {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.input.traverse(&visit)?;
+        self.output.traverse(&visit)
+    }
+
     #[pyo3(signature=(*directions))]
     fn __call__(&self, py: Python<'_>, directions: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
         let mut vs = Vec::new();

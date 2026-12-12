@@ -59,3 +59,9 @@ Rust 314 项通过，Clippy -D warnings 和关闭 feature 检查通过。Release
 ### 03.5 · 函数式参数更新
 
 03.1 与 03.4 提交为 `5de5cab feat(core): add matrix-free derivative operators`。新增 Rust 和 PyO3 的 sgd_step、速度和静态配置处理及[可执行示例](../../examples/differentiable_sgd.py)。Rust 330 项、Release Python 2224 项通过，零跳过，Clippy、Ruff、格式检查通过。示例验证损失为 0.004002444458256972。PINN、曲率正则与五步元学习的独立结果和性能见[应用对照](parity.md)。10.5 其余工作仍在进行，尤其是 scan、编译和隐式微分。
+
+### 03.3 · 自定义树注册
+
+可微 SGD 提交为 `2216334 feat(core): differentiate functional SGD updates`。补测应用规模 8，24 个训练点、16 个特征或隐藏单元。Poisson、曲率正则化、五步更新的 Release 中位耗时为 44.70/150.17/67.26 µs，JAX JIT 为 22.43/15.97/19.07 µs，目标值及梯度最大绝对差为 2.84e-14。
+
+Rust 与 PyO3 自定义节点已接入树规格、变换和参数更新。解决回调持有自身规格、pullback 和线性化产生的跨语言引用环，六种快照回收均有测试。Rust 332 项、Debug Python 2242 项通过，零跳过，Clippy 和 Ruff 通过。03.3 尚需进一步统一参数选择、辅助输出和空树。
