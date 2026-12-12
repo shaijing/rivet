@@ -589,6 +589,12 @@ with [multi-axis statistics](docs/tensor-reductions.md). Rivet also supports
 sampling](docs/tensor-sampling.md), [advanced indexing](docs/tensor-advanced.md),
 [Top-K selection](docs/tensor-ordering.md) and [softmax](docs/tensor-numerics.md).
 
+Tensor operations also cover [linear algebra](docs/tensor-linear.md),
+[contractions and feature normalization](docs/tensor-contractions.md),
+[pooling, resampling and convolution](docs/tensor-spatial.md),
+[FFT and STFT](docs/tensor-spectral.md) and
+[quantized caches and file interchange](docs/tensor-optional.md).
+
 ```python
 from rivet import Tensor
 

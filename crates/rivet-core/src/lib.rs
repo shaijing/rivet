@@ -30,7 +30,8 @@ pub use shape::Shape;
 pub use storage::Storage;
 pub use strided_index::StridedIndex;
 pub use tensor::{
-    AdvancedIndex, CpuTensorView, ExclusiveTensor, GridIndexing, LinspaceElement, MatrixSide,
-    PadMode, PaddingSide, RangeElement, Tensor, TensorDimIter, TensorId, TensorIndex,
-    TriangularOptions, givens_rotation,
+    AdvancedIndex, ConvOptions, CpuTensorView, ExclusiveTensor, FftNorm, GridIndexing, GridPadding,
+    GridSampleOptions, LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions,
+    RangeElement, ResizeMode, ResizeOptions, SpatialLayout, StftOptions, Tensor, TensorDimIter,
+    TensorId, TensorIndex, TriangularOptions, givens_rotation,
 };

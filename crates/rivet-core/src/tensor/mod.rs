@@ -31,20 +31,27 @@ mod advanced;
 mod axis;
 mod basic;
 mod construction;
+mod contractions;
 mod convert;
 mod counts;
 mod factories;
 mod index;
+#[cfg(feature = "tensor-io")]
+mod io;
 mod linalg;
+mod linear;
 mod masks;
 mod numerics;
 mod ops;
 mod ordering;
 mod padding;
+mod quantization;
 mod reductions;
 mod sampling;
 mod sequence;
 mod slice;
+mod spatial;
+mod spectral;
 mod view;
 
 pub use access::CpuTensorView;
@@ -55,6 +62,11 @@ pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
 pub use padding::PadMode;
 pub use sequence::PaddingSide;
 pub use slice::TensorIndex;
+pub use spatial::{
+    ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,
+    SpatialLayout,
+};
+pub use spectral::{FftNorm, StftOptions};
 
 /// Unique identifier for a logical tensor node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

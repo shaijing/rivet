@@ -15,6 +15,21 @@ pub(crate) fn tensor_from_numpy(value: &Bound<'_, PyAny>) -> PyResult<Tensor> {
             }
         };
     }
+    if value.is_instance_of::<PyArrayDyn<bool>>() {
+        // Read the raw bytes, never a Rust bool reference. NumPy allows
+        // noncanonical nonzero bytes in boolean arrays.
+        let bytes = value
+            .call_method1("view", ("uint8",))?
+            .cast_into::<PyArrayDyn<u8>>()?;
+        let read = bytes.readonly();
+        let view = read.as_array();
+        return Tensor::from_exact_iter(
+            view.iter().map(|&v| u8::from(v != 0)),
+            view.shape(),
+            &Device::Cpu,
+        )
+        .map_err(to_py_err);
+    }
     read!(u8);
     read!(u32);
     read!(i16);
@@ -85,10 +100,6 @@ pub(crate) fn tensor_to_numpy(py: Python<'_>, tensor: Tensor) -> PyResult<Py<PyA
         return Err(pyo3::exceptions::PyTypeError::new_err(
             "incompatible NumPy dtype for tensor storage",
         ));
-    }
-    // BF16 can be registered by an external NumPy dtype provider.
-    if descr.itemsize() != item_size || descr.has_object() {
-        return Err(PyValueError::new_err("incompatible NumPy dtype"));
     }
     // SAFETY: cpu_view validates every nonempty address and gives empty
     // views a zero offset, even for slices past the last storage element.

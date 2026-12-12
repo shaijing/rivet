@@ -3,6 +3,14 @@ use crate::dtype::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[cfg(feature = "tensor-io")]
+    #[error("invalid tensor file: {0}")]
+    TensorFormat(String),
+
+    #[cfg(feature = "tensor-io")]
+    #[error("tensor file I/O: {0}")]
+    TensorIo(#[source] std::io::Error),
+
     #[error("{op}: {reason}")]
     InvalidArgument {
         op: &'static str,

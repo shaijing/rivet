@@ -9,6 +9,11 @@ The Python methods on `rivet.Tensor` call the corresponding `rivet_core::Tensor`
 - [Numeric checks, mask selection and label encoding](tensor-masks.md)
 - [Multi-axis reductions, statistics and cumulative operations](tensor-reductions.md)
 - [Slicing and storage ownership](tensor-views.md)
+- [Linear algebra and vector statistics](tensor-linear.md)
+- [Tensor contraction and feature normalization](tensor-contractions.md)
+- [Pooling, resampling, convolution and folding](tensor-spatial.md)
+- [Fourier transforms and short-time spectra](tensor-spectral.md)
+- [Quantized caches, NPY, NPZ and SafeTensors](tensor-optional.md)
 - [Padding and backend capabilities](tensor-backends.md)
 
 - [Sorting, Top-K and quantiles](tensor-ordering.md)

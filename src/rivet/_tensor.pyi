@@ -1,4 +1,5 @@
 from collections.abc import Iterator, Sequence
+from os import PathLike
 from types import EllipsisType
 from typing import Any, Literal, SupportsIndex, overload
 
@@ -175,6 +176,49 @@ type _BackendOp = Literal[
     "gelu_erf",
     "leaky_relu",
     "softplus",
+    "diagonal",
+    "diag",
+    "trace",
+    "tril",
+    "triu",
+    "tril_mask",
+    "triu_mask",
+    "cross",
+    "max_pool2d",
+    "adaptive_max_pool2d",
+    "interpolate1d",
+    "interpolate2d",
+    "upsample_nearest1d",
+    "upsample_nearest2d",
+    "fold",
+    "fold2d",
+    "to_mask",
+    "copy_many_to",
+    "vector_norm",
+    "normalize",
+    "cosine_similarity",
+    "cov",
+    "tensordot",
+    "einsum",
+    "layer_norm",
+    "rms_norm",
+    "avg_pool2d",
+    "adaptive_avg_pool2d",
+    "upsample_bilinear2d",
+    "grid_sample_2d",
+    "conv1d",
+    "conv2d",
+    "conv_transpose1d",
+    "conv_transpose2d",
+    "quantize",
+    "quantize_dynamic",
+    "fft",
+    "fft_complex",
+    "ifft",
+    "rfft",
+    "irfft",
+    "stft",
+    "dequantize",
 ]
 type _GridIndexing = Literal["ij", "xy"]
 type _Side = Literal["left", "right"]
@@ -738,6 +782,247 @@ class Tensor:
     def __xor__(self, other: Tensor | int, /) -> Tensor: ...
     def __lshift__(self, other: Tensor | int, /) -> Tensor: ...
     def __rshift__(self, other: Tensor | int, /) -> Tensor: ...
+    def diagonal(self, offset: int = 0, dim1: int = -2, dim2: int = -1) -> Tensor: ...
+    def diag(self, offset: int = 0) -> Tensor: ...
+    def trace(self, offset: int = 0, dim1: int = -2, dim2: int = -1) -> Tensor: ...
+    def tril(self, diagonal: int = 0) -> Tensor: ...
+    def triu(self, diagonal: int = 0) -> Tensor: ...
+    @staticmethod
+    def tril_mask(shape: _Shape, diagonal: int = 0) -> Tensor: ...
+    @staticmethod
+    def triu_mask(shape: _Shape, diagonal: int = 0) -> Tensor: ...
+    def vector_norm(
+        self, dim: int = -1, p: float = 2.0, keepdim: bool = False
+    ) -> Tensor: ...
+    def normalize(
+        self, dim: int = -1, p: float = 2.0, eps: float = 1e-12
+    ) -> Tensor: ...
+    def cosine_similarity(
+        self, other: Tensor, dim: int = -1, eps: float = 1e-8
+    ) -> Tensor: ...
+    def cross(self, other: Tensor, dim: int = -1) -> Tensor: ...
+    def cov(self, dim: int = -1, correction: int = 1) -> Tensor: ...
+    def tensordot(
+        self, other: Tensor, axes: int | Sequence[int | Sequence[int]] | None = None
+    ) -> Tensor: ...
+    @staticmethod
+    def einsum(equation: str, operands: Sequence[Tensor]) -> Tensor: ...
+    def layer_norm(
+        self,
+        normalized_shape: int | Sequence[int] | None = None,
+        weight: Tensor | None = None,
+        bias: Tensor | None = None,
+        eps: float = 1e-5,
+    ) -> Tensor: ...
+    def rms_norm(
+        self,
+        normalized_shape: int | Sequence[int] | None = None,
+        weight: Tensor | None = None,
+        eps: float = 1e-5,
+    ) -> Tensor: ...
+    def fft(
+        self,
+        dim: int = -1,
+        n: int | None = None,
+        norm: Literal["backward", "forward", "ortho"] = "backward",
+    ) -> Tensor: ...
+    def fft_complex(
+        self,
+        dim: int = -1,
+        n: int | None = None,
+        norm: Literal["backward", "forward", "ortho"] = "backward",
+    ) -> Tensor: ...
+    def ifft(
+        self,
+        dim: int = -1,
+        n: int | None = None,
+        norm: Literal["backward", "forward", "ortho"] = "backward",
+    ) -> Tensor: ...
+    def rfft(
+        self,
+        dim: int = -1,
+        n: int | None = None,
+        norm: Literal["backward", "forward", "ortho"] = "backward",
+    ) -> Tensor: ...
+    def irfft(
+        self,
+        dim: int = -1,
+        n: int | None = None,
+        norm: Literal["backward", "forward", "ortho"] = "backward",
+    ) -> Tensor: ...
+    def stft(
+        self,
+        n_fft: int,
+        hop_length: int | None = None,
+        window: Tensor | None = None,
+        *,
+        center: bool = True,
+        onesided: bool = True,
+        norm: Literal["backward", "forward", "ortho"] = "backward",
+    ) -> Tensor: ...
+    def avg_pool2d(
+        self,
+        kernel_size: int | Sequence[int],
+        stride: int | Sequence[int] | None = None,
+        padding: int | Sequence[int] = 0,
+        *,
+        count_include_pad: bool = True,
+        layout: str = "nchw",
+    ) -> Tensor: ...
+    def max_pool2d(
+        self,
+        kernel_size: int | Sequence[int],
+        stride: int | Sequence[int] | None = None,
+        padding: int | Sequence[int] = 0,
+        *,
+        layout: str = "nchw",
+    ) -> Tensor: ...
+    def adaptive_avg_pool2d(
+        self, output_size: int | Sequence[int], *, layout: str = "nchw"
+    ) -> Tensor: ...
+    def adaptive_max_pool2d(
+        self, output_size: int | Sequence[int], *, layout: str = "nchw"
+    ) -> Tensor: ...
+    def interpolate1d(
+        self,
+        size: int,
+        *,
+        mode: str = "nearest",
+        align_corners: bool = False,
+        antialias: bool = False,
+        layout: str = "ncw",
+    ) -> Tensor: ...
+    def interpolate2d(
+        self,
+        size: int | Sequence[int],
+        *,
+        mode: str = "nearest",
+        align_corners: bool = False,
+        antialias: bool = False,
+        layout: str = "nchw",
+    ) -> Tensor: ...
+    def upsample_nearest1d(self, size: int, *, layout: str = "ncw") -> Tensor: ...
+    def upsample_nearest2d(
+        self, size: int | Sequence[int], *, layout: str = "nchw"
+    ) -> Tensor: ...
+    def upsample_bilinear2d(
+        self,
+        size: int | Sequence[int],
+        *,
+        align_corners: bool = False,
+        layout: str = "nchw",
+    ) -> Tensor: ...
+    def grid_sample_2d(
+        self,
+        grid: Tensor,
+        *,
+        mode: str = "bilinear",
+        padding_mode: str = "zeros",
+        align_corners: bool = False,
+        layout: str = "nchw",
+    ) -> Tensor: ...
+    def conv1d(
+        self,
+        weight: Tensor,
+        bias: Tensor | None = None,
+        *,
+        stride: int = 1,
+        padding: int = 0,
+        dilation: int = 1,
+        groups: int = 1,
+        layout: str = "ncw",
+    ) -> Tensor: ...
+    def conv2d(
+        self,
+        weight: Tensor,
+        bias: Tensor | None = None,
+        *,
+        stride: int | Sequence[int] = 1,
+        padding: int | Sequence[int] = 0,
+        dilation: int | Sequence[int] = 1,
+        groups: int = 1,
+        layout: str = "nchw",
+    ) -> Tensor: ...
+    def conv_transpose1d(
+        self,
+        weight: Tensor,
+        bias: Tensor | None = None,
+        *,
+        stride: int = 1,
+        padding: int = 0,
+        dilation: int = 1,
+        output_padding: int = 0,
+        groups: int = 1,
+        layout: str = "ncw",
+    ) -> Tensor: ...
+    def conv_transpose2d(
+        self,
+        weight: Tensor,
+        bias: Tensor | None = None,
+        *,
+        stride: int | Sequence[int] = 1,
+        padding: int | Sequence[int] = 0,
+        dilation: int | Sequence[int] = 1,
+        output_padding: int | Sequence[int] = 0,
+        groups: int = 1,
+        layout: str = "nchw",
+    ) -> Tensor: ...
+    def fold(self, dim: int, output_size: int, step: int) -> Tensor: ...
+    def fold2d(
+        self,
+        output_size: int | Sequence[int],
+        kernel_size: int | Sequence[int],
+        *,
+        stride: int | Sequence[int] = 1,
+        padding: int | Sequence[int] = 0,
+        dilation: int | Sequence[int] = 1,
+        layout: str = "nchw",
+    ) -> Tensor: ...
+    def to_mask(self) -> Tensor: ...
+    def quantize(
+        self,
+        scale: float | Tensor,
+        zero_point: int | Tensor | None = None,
+        *,
+        axis: int | None = None,
+    ) -> Tensor: ...
+    def quantize_dynamic(
+        self, axis: int | None = None
+    ) -> tuple[Tensor, Tensor, Tensor]: ...
+    def dequantize(
+        self,
+        scale: float | Tensor,
+        zero_point: int | Tensor | None = None,
+        *,
+        axis: int | None = None,
+        dtype: str = "float32",
+    ) -> Tensor: ...
+    @staticmethod
+    def copy_many_to(
+        tensors: Sequence[Tensor], device: str = "cpu"
+    ) -> list[Tensor]: ...
+    @staticmethod
+    def read_npy(path: str | PathLike[str]) -> Tensor: ...
+    @staticmethod
+    def from_npy_bytes(data: bytes) -> Tensor: ...
+    def write_npy(self, path: str | PathLike[str]) -> None: ...
+    @staticmethod
+    def read_npz(path: str | PathLike[str]) -> dict[str, Tensor]: ...
+    @staticmethod
+    def write_npz(
+        path: str | PathLike[str],
+        tensors: dict[str, Tensor],
+        *,
+        compressed: bool = False,
+    ) -> None: ...
+    @staticmethod
+    def read_safetensors(path: str | PathLike[str]) -> dict[str, Tensor]: ...
+    @staticmethod
+    def from_safetensors_bytes(data: bytes) -> dict[str, Tensor]: ...
+    @staticmethod
+    def write_safetensors(
+        path: str | PathLike[str], tensors: dict[str, Tensor]
+    ) -> None: ...
     def numpy(self) -> np.ndarray: ...
     def __array__(self, dtype: Any = None, copy: bool | None = None) -> np.ndarray: ...
     def __dlpack_device__(self) -> tuple[int, int]: ...

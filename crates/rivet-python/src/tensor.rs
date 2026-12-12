@@ -216,15 +216,21 @@ fn axis(tensor: &Tensor, dim: isize) -> PyResult<usize> {
 
 mod advanced;
 mod basic;
+mod contractions;
 mod counts;
 mod elementwise;
 mod factories;
+mod io;
+mod linear;
 mod masks;
 mod numerics;
 mod ordering;
+mod quantization;
 mod reductions;
 mod sampling;
 mod sequence;
+mod spatial;
+mod spectral;
 
 #[pymethods]
 impl PyTensor {
@@ -609,6 +615,22 @@ impl PyTensor {
         py.detach(|| self.inner.to_device(&device))
             .map(Self::from)
             .map_err(to_py_err)
+    }
+
+    /// Copy each input synchronously and return independent tensors in order.
+    #[staticmethod]
+    #[pyo3(signature=(tensors,device="cpu"))]
+    fn copy_many_to(
+        py: Python<'_>,
+        tensors: Vec<PyRef<'_, Self>>,
+        device: &str,
+    ) -> PyResult<Vec<Self>> {
+        let device = device_from_name(device)?;
+        let tensors = tensors.iter().map(|t| t.inner.clone()).collect::<Vec<_>>();
+        let copied = py
+            .detach(|| Tensor::copy_many_to(&tensors, &device))
+            .map_err(input_error)?;
+        Ok(copied.into_iter().map(Self::from).collect())
     }
 
     /// Materialize logical values into new contiguous storage on the target device.

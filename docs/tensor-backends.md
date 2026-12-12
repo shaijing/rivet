@@ -141,3 +141,22 @@ A failed operation returns its own typed error, such as
    capabilities, special floating-point values and empty reductions.
    [Python tests](../tests/test_tensor_backend.py) compare the bindings with
    NumPy, including offset, broadcast and overlapping inputs.
+
+## Batch copies and execution
+
+`Tensor::copy_many_to(&tensors, &Device::Cpu)` and
+`Tensor.copy_many_to(tensors, device="cpu")` copy logical values in order.
+Every result owns an independent contiguous allocation, including repeated
+inputs. Python releases the GIL once for the batch. CPU copies complete
+before return. Empty batches produce an empty list.
+
+The CPU is the only device. A future device needs a concrete
+`BackendDevice` and `BackendStorage` pair, transfer implementations for
+both endpoints and tests for noncontiguous inputs and lifetime management.
+Asynchronous reads would need an owner that keeps source and destination
+storage alive through completion and reports deferred errors. Streams would
+also need ordering, synchronization and interoperability rules for DLPack.
+Current capability queries only advertise implemented operations. A
+successful dtype check still requires valid shapes and options. For example,
+integer interpolation supports nearest sampling, while linear sampling
+requires floating data.

@@ -56,6 +56,18 @@ impl BackendDevice for CpuDevice {
     fn supports(&self, op: BackendOp, dtype: DType) -> bool {
         use BackendOp::*;
         match op {
+            Diagonal | Diag | Trace | Tril | Triu | TrilMask | TriuMask | Cross | MaxPool2d
+            | AdaptiveMaxPool2d | Interpolate1d | Interpolate2d | UpsampleNearest1d
+            | UpsampleNearest2d | Fold | Fold2d | ToMask | CopyManyTo => true,
+            VectorNorm | Normalize | CosineSimilarity | Cov | Tensordot | Einsum | LayerNorm
+            | RmsNorm | AvgPool2d | AdaptiveAvgPool2d | UpsampleBilinear2d | GridSample2d
+            | Conv1d | Conv2d | ConvTranspose1d | ConvTranspose2d | Quantize | QuantizeDynamic => {
+                dtype.is_float()
+            }
+            Fft | FftComplex | Ifft | Rfft | Irfft | Stft => {
+                matches!(dtype, DType::F32 | DType::F64)
+            }
+            Dequantize => dtype == DType::U8,
             Rand | Randn | RandLike | RandnLike | Logspace | Softmax | LogSoftmax
             | MaskedSoftmax | Sigmoid | Sin | Cos | Tan | Asin | Acos | Atan | Atan2 | Sinh
             | Cosh | Tanh | Asinh | Acosh | Atanh | Hypot | Erf | Deg2Rad | Rad2Deg | Silu

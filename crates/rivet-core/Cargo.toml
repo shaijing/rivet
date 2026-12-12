@@ -8,20 +8,28 @@ repository.workspace = true
 description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
+bytemuck = { version = "1", optional = true }
+py_literal = { version = "0.4", optional = true }
+safetensors = { version = "0.8", optional = true }
+tempfile = { version = "3", optional = true }
+zip = { version = "9.8", default-features = false, features = ["deflate"], optional = true }
 gemm = { version = "0.19.0", default-features = false, features = ["std", "rayon", "f16"] }
 getrandom = "0.4"
 half.workspace = true
 libm = "0.2"
 mimalloc = { version = "0.1", optional = true }
 rayon = "1"
+rustfft = "6.4.1"
 rivet-blas-sys = { version = "0.1.2", optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+tempfile = "3"
 
 [features]
 default = []
+tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
 mimalloc = ["dep:mimalloc"]
 
 # Use native CBLAS for CPU F32/F64 linear algebra. The binding defaults to

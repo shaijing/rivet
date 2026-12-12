@@ -27,6 +27,14 @@ impl Tensor {
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
+    /// Copy a batch synchronously in input order. Each output owns its storage.
+    pub fn copy_many_to(tensors: &[Self], device: &Device) -> Result<Vec<Self>> {
+        tensors
+            .iter()
+            .map(|tensor| tensor.copy_to(device))
+            .collect()
+    }
+
     /// Copies the complete backing allocation and preserves this view's layout.
     pub fn copy(&self) -> Result<Self> {
         let storage = self.storage().try_clone(self.layout())?;
