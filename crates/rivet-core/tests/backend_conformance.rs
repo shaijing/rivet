@@ -168,6 +168,40 @@ fn preprocessing(device: &Device) -> Result<()> {
     Ok(())
 }
 
+fn selection_and_sampling(device: &Device) -> Result<()> {
+    use rivet_core::{Generator, PaddingSide};
+    for dtype in DTYPES {
+        let x = Tensor::from_slice(&[1u8, 3, 3, 2, 0, 1], [2, 3], device)?.to_dtype(dtype)?;
+        let (values, indices) = x.topk_with_indices(2, 1, true, true)?;
+        assert!(device.supports(BackendOp::TopK, dtype));
+        assert_eq!(indices.to_vec::<i64>()?, [1, 2, 0, 2]);
+        close(&values, &[3., 3., 2., 1.])?;
+        close(&x.gather(&indices, 1)?, &[3., 3., 2., 1.])?;
+        let coords = Tensor::from_slice(&[0i64, 1, 1, 2], [2, 2], device)?;
+        close(&x.gather_nd(&coords)?, &[3., 1.])?;
+        let lengths = Tensor::from_slice(&[2i64, 0], 2, device)?;
+        let mask = lengths.lengths_to_mask(Some(3), PaddingSide::Right)?;
+        close(&x.masked_sum(&mask, Some(&[-1]), false)?, &[4., 0.])?;
+        let mut rng = Generator::new(100);
+        assert_eq!(
+            device.supports(BackendOp::Softmax, dtype),
+            x.softmax(1).is_ok()
+        );
+        assert_eq!(
+            device.supports(BackendOp::Rand, dtype),
+            x.rand_like(&mut rng).is_ok()
+        );
+        assert_eq!(
+            device.supports(BackendOp::BitwiseNot, dtype),
+            x.bitwise_not().is_ok()
+        );
+        if dtype.is_float() {
+            close(&x.masked_softmax(&mask, 1)?.sum(1)?, &[1., 0.])?;
+        }
+    }
+    Ok(())
+}
+
 macro_rules! tensor_contract {
     ($module:ident, $device:expr) => {
         mod $module {
@@ -179,6 +213,10 @@ macro_rules! tensor_contract {
             #[test]
             fn products_and_capabilities() -> Result<()> {
                 super::products_and_capabilities(&$device)
+            }
+            #[test]
+            fn selection_and_sampling() -> Result<()> {
+                super::selection_and_sampling(&$device)
             }
             #[test]
             fn preprocessing() -> Result<()> {

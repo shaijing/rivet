@@ -3,6 +3,15 @@ use crate::dtype::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("{op}: {reason}")]
+    InvalidArgument {
+        op: &'static str,
+        reason: &'static str,
+    },
+
+    #[error("unable to initialize random generator from the operating system")]
+    RandomSeedUnavailable,
+
     #[error("invalid dimension {axis} for rank {rank}")]
     InvalidAxis { axis: isize, rank: usize },
 
@@ -32,6 +41,9 @@ pub enum Error {
         left: usize,
         right: usize,
     },
+
+    #[error("invalid indexing: {reason}")]
+    InvalidIndexing { reason: &'static str },
 
     #[error("invalid slice: {reason}")]
     InvalidSlice { reason: &'static str },
@@ -85,6 +97,13 @@ pub enum Error {
 
     #[error("unsupported dtype {dtype:?} for {op}")]
     UnsupportedDTypeForOp { op: &'static str, dtype: DType },
+
+    #[error("invalid operand {value} for {op}: {reason}")]
+    InvalidIntegerOperand {
+        op: &'static str,
+        value: i64,
+        reason: &'static str,
+    },
 
     #[error("division by zero for dtype {dtype:?}")]
     DivisionByZero { dtype: DType },
@@ -182,6 +201,16 @@ pub enum Error {
         step: usize,
         dim_size: usize,
     },
+    #[error("top-k count {k} exceeds axis length {size}")]
+    InvalidTopK { k: usize, size: usize },
+
+    #[error("{op} requires a finite value in [0, {upper}], got {value}")]
+    InvalidQuantile {
+        op: &'static str,
+        upper: u8,
+        value: f64,
+    },
+
     #[error("rtol and atol must be finite and nonnegative")]
     InvalidTolerance,
 

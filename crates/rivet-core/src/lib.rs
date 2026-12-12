@@ -28,6 +28,7 @@ pub use shape::Shape;
 pub use storage::Storage;
 pub use strided_index::StridedIndex;
 pub use tensor::{
-    CpuTensorView, ExclusiveTensor, MatrixSide, PadMode, RangeElement, Tensor, TensorId,
-    TensorIndex, TriangularOptions, givens_rotation,
+    AdvancedIndex, CpuTensorView, ExclusiveTensor, Generator, GridIndexing, LinspaceElement,
+    MatrixSide, PadMode, PaddingSide, RangeElement, Tensor, TensorDimIter, TensorId, TensorIndex,
+    TriangularOptions, givens_rotation,
 };

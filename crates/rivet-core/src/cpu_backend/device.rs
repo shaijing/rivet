@@ -56,6 +56,21 @@ impl BackendDevice for CpuDevice {
     fn supports(&self, op: BackendOp, dtype: DType) -> bool {
         use BackendOp::*;
         match op {
+            Rand | Randn | RandLike | RandnLike | Logspace | Softmax | LogSoftmax
+            | MaskedSoftmax | Sigmoid | Sin | Cos | Tan | Asin | Acos | Atan | Atan2 | Sinh
+            | Cosh | Tanh | Asinh | Acosh | Atanh | Hypot | Erf | Deg2Rad | Rad2Deg | Silu
+            | Gelu | GeluErf | LeakyRelu | Softplus => dtype.is_float(),
+            RandInt | LengthsToMask | BinCount | BitwiseAnd | BitwiseOr | BitwiseXor
+            | BitwiseNot | BitwiseLeftShift | BitwiseRightShift => dtype.is_int(),
+            Argsort | Sort | SortWithIndices | TopK | TopKWithIndices | ArgTopK
+            | MinWithIndices | MaxWithIndices | Median | MedianWithIndices | Quantile
+            | Percentile | NanMin | NanMax | NanSum | NanMean | Split | SplitWithSizes
+            | MoveDim | MoveDims | SwapDims | SqueezeDims | UnsqueezeDims | SliceAssign
+            | SliceFill | Take | GatherNd | ScatterNd | SelectAssign | RepeatDim
+            | RepeatInterleave | IterDim | Roll | RollDims | AdvancedIndex | FullLike | Eye
+            | Linspace | Meshgrid | CartesianGrid | RandPerm | PadSequence | MaskedSum
+            | MaskedMean | Histogram | UniqueWithCounts | Categorical | Multinomial | Relu
+            | Remainder | Fmod | FloorDivide | Powi => true,
             Matmul | LogSumExp | Exp | Log | Log1p | Expm1 | Sqrt | Recip | Rsqrt | Norm | Dot
             | Mv | Pow | Powf | Elu => dtype.is_float(),
             NormL1 | Outer => matches!(dtype, DType::F32 | DType::F64),

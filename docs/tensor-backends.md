@@ -105,6 +105,14 @@ math such as `sqrt` accepts all four floating dtypes, while `outer` and
 `norm_l1` support F32 and F64. Queries for `mask_select` and `where_cond`
 refer to the data dtype. Their masks must still be U8.
 
+[Ordering](tensor-ordering.md) and [indexed reads and updates](tensor-advanced.md)
+support all nine numeric data types. [Random generation](tensor-sampling.md)
+uses floating types for uniform and normal draws, integer types for
+`randint` and I64 output for `randperm`. [Sequence lengths and dense
+category labels](tensor-data.md) must be integers. For
+[probability functions](tensor-numerics.md) and masked softmax, query the
+floating data dtype. Bitwise operations require integers.
+
 A known operation with an unsupported dtype returns `false` from the query.
 Unknown names return `Error::UnknownBackendOp` in Rust parsing and
 `ValueError` in Python. Python also rejects unavailable device names.

@@ -130,6 +130,15 @@ impl Tensor {
         sample_shape: &[usize],
         fill: T,
     ) -> Result<Self> {
+        Self::stack_padded_impl(tensors, sample_shape, fill, false)
+    }
+
+    pub(super) fn stack_padded_impl<T: WithDType>(
+        tensors: &[&Self],
+        sample_shape: &[usize],
+        fill: T,
+        left_sequence: bool,
+    ) -> Result<Self> {
         let first = tensors.first().ok_or(Error::EmptyTensorList)?;
         for tensor in tensors {
             if tensor.dtype() != T::DTYPE {
@@ -171,12 +180,19 @@ impl Tensor {
                 }
                 tensor.with_cpu_storage(|storage, layout| {
                     let values = T::cpu_storage_ref_as_slice(storage)?;
-                    if layout.dims() == sample_shape
-                        && let Some((start, end)) = layout.contiguous_offsets()
-                    {
-                        return out.extend_from_slice(
-                            values.get(start..end).ok_or(Error::StorageOutOfBounds)?,
-                        );
+                    // Sequence padding moves the whole sample as one logical
+                    // view. Reuse the strided block writer for cropped inputs.
+                    if layout.dims().get(1..) == sample_shape.get(1..) {
+                        let gap = sample_elements - layout.elem_count();
+                        if left_sequence {
+                            out.extend_repeated(fill, gap)?;
+                        }
+                        crate::cpu_backend::utils::ValidatedValues::new(values, layout)?
+                            .append_layout(&mut out.builder, layout)?;
+                        if !left_sequence {
+                            out.extend_repeated(fill, gap)?;
+                        }
+                        return Ok(());
                     }
                     PadCopy {
                         values,

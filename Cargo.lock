@@ -6689,7 +6689,9 @@ version = "0.1.1"
 dependencies = [
  "criterion 0.8.2",
  "gemm",
+ "getrandom 0.4.3",
  "half",
+ "libm",
  "mimalloc",
  "rayon",
  "rivet-blas-sys",

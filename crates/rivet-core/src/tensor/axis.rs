@@ -1,7 +1,7 @@
 use super::Tensor;
 use crate::{Error, Result};
 
-fn resolve(axis: isize, rank: usize) -> Result<usize> {
+pub(super) fn resolve(axis: isize, rank: usize) -> Result<usize> {
     if axis < 0 {
         rank.checked_sub(axis.unsigned_abs())
     } else {

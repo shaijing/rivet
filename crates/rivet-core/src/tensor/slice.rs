@@ -52,7 +52,7 @@ impl Tensor {
 impl Layout {
     // Select the smallest forward view first. Each reversed axis is recorded
     // in output coordinates so inserted and removed axes need no later remap.
-    fn slice_plan(&self, indices: &[TensorIndex]) -> Result<(Self, Vec<usize>)> {
+    pub(super) fn slice_plan(&self, indices: &[TensorIndex]) -> Result<(Self, Vec<usize>)> {
         use TensorIndex::*;
         let mut consumed = 0;
         let mut inserted = 0;

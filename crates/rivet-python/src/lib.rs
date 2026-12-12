@@ -24,6 +24,7 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;
     m.add_class::<tensor::PyTensor>()?;
+    m.add_class::<tensor::PyGenerator>()?;
     m.add_function(wrap_pyfunction!(tensor::tensor_allocator, m)?)?;
     m.add_class::<dataset::PyArrowDataset>()?;
     m.add("_HAS_LANCE", cfg!(feature = "lance"))?;

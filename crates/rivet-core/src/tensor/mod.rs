@@ -3,24 +3,58 @@ use crate::{DType, Device, Layout};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+// Keep numeric dispatch outside the loops that fill typed storage.
+macro_rules! numeric_type {
+    ($dtype:expr, |$ty:ident| $body:expr) => {{
+        macro_rules! run {
+            ($t:ty) => {{
+                type $ty = $t;
+                $body
+            }};
+        }
+        match $dtype {
+            crate::DType::U8 => run!(u8),
+            crate::DType::U32 => run!(u32),
+            crate::DType::I16 => run!(i16),
+            crate::DType::I32 => run!(i32),
+            crate::DType::I64 => run!(i64),
+            crate::DType::F16 => run!(half::f16),
+            crate::DType::BF16 => run!(half::bf16),
+            crate::DType::F32 => run!(f32),
+            crate::DType::F64 => run!(f64),
+        }
+    }};
+}
+
 mod access;
-pub use access::CpuTensorView;
+mod advanced;
 mod axis;
 mod basic;
 mod construction;
 mod convert;
+mod counts;
+mod factories;
 mod index;
 mod linalg;
 mod masks;
+mod numerics;
 mod ops;
+mod ordering;
 mod padding;
 mod reductions;
+mod sampling;
+mod sequence;
 mod slice;
 mod view;
 
+pub use access::CpuTensorView;
+pub use advanced::{AdvancedIndex, TensorDimIter};
 pub use construction::RangeElement;
+pub use factories::{GridIndexing, LinspaceElement};
 pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
 pub use padding::PadMode;
+pub use sampling::Generator;
+pub use sequence::PaddingSide;
 pub use slice::TensorIndex;
 
 /// Unique identifier for a logical tensor node.

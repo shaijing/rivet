@@ -9,7 +9,9 @@ description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
 gemm = { version = "0.19.0", default-features = false, features = ["std", "rayon", "f16"] }
+getrandom = "0.4"
 half.workspace = true
+libm = "0.2"
 mimalloc = { version = "0.1", optional = true }
 rayon = "1"
 rivet-blas-sys = { version = "0.1.2", optional = true }
@@ -66,4 +68,8 @@ harness = false
 
 [[bench]]
 name = "mask_select"
+harness = false
+
+[[bench]]
+name = "topk"
 harness = false

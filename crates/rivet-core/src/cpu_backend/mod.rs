@@ -1,3 +1,4 @@
+pub(crate) mod advanced;
 #[cfg(feature = "blas")]
 mod blas;
 pub(crate) mod buffer;
@@ -9,6 +10,8 @@ pub(crate) mod linalg;
 pub(crate) mod masks;
 pub(crate) mod math;
 pub(crate) mod matmul;
+pub(crate) mod numerics;
+pub(crate) mod ordering;
 pub(crate) mod padding;
 #[cfg(target_arch = "x86_64")]
 mod reduce_simd;

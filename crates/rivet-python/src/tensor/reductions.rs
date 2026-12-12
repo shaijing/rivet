@@ -1,6 +1,9 @@
 use super::*;
 
-fn reduction_axes(tensor: &Tensor, dim: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<isize>> {
+pub(super) fn reduction_axes(
+    tensor: &Tensor,
+    dim: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Vec<isize>> {
     let Some(dim) = dim else {
         return Ok((0..tensor.rank() as isize).collect());
     };

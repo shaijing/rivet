@@ -11,6 +11,12 @@ The Python methods on `rivet.Tensor` call the corresponding `rivet_core::Tensor`
 - [Slicing and storage ownership](tensor-views.md)
 - [Padding and backend capabilities](tensor-backends.md)
 
+- [Sorting, Top-K and quantiles](tensor-ordering.md)
+- [Advanced indexing and functional updates](tensor-advanced.md)
+- [Grids, padded sequences and counts](tensor-data.md)
+- [Reproducible streams and weighted sampling](tensor-sampling.md)
+- [Probabilities, special functions and integer math](tensor-numerics.md)
+
 ## Operation examples
 
 These examples use a two-row matrix. The second row contains the values 4, 2 and 0.

@@ -457,12 +457,12 @@ fn elementwise_runs<const N: usize>(
     )
 }
 
-fn map_pair<T: Copy, U: Copy>(
+pub(super) fn map_pair<T: Copy, R: Copy, U: Copy>(
     lhs: &[T],
     lhs_layout: &Layout,
-    rhs: &[T],
+    rhs: &[R],
     rhs_layout: &Layout,
-    apply: impl Fn(T, T) -> Result<U>,
+    apply: impl Fn(T, R) -> Result<U>,
 ) -> Result<AlignedBuffer<U>> {
     if lhs_layout.shape() != rhs_layout.shape() {
         return Err(Error::ShapeMismatchBinary {

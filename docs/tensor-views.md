@@ -37,8 +37,9 @@ assert_eq!(x.slice(&[Index(-1), Index(0), Index(1)])?.to_scalar::<i32>()?, 19);
 Rivet measures strides in elements. Positive steps share storage. A zero
 step raises `ValueError` in Python and returns `Error::ZeroSliceStep` in Rust.
 Out-of-range integers and excess axes raise `IndexError`. A slice clips its
-bounds to the axis. Boolean masks and arrays of indices are outside basic
-slicing. Use `index_select` for a vector of integer indices.
+bounds to the axis. A single U8 tensor selects matching values. Integer
+tensor keys broadcast together and return independent storage.
+See [advanced indexing](tensor-advanced.md) for mixed keys and axis order.
 
 Rivet stores unsigned strides. A negative step such as `x[::-1, ::-2]`
 selects the required subset first, then flips all reversed axes together

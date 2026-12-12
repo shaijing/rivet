@@ -397,16 +397,7 @@ fn argsort_rows<T: Copy + PartialOrd>(
         row.sort_unstable_by(|&i, &j| {
             let a = values.read(base + i as usize * stride);
             let b = values.read(base + j as usize * stride);
-            let order = match a.partial_cmp(&b) {
-                Some(order) if descending => order.reverse(),
-                Some(order) => order,
-                // Only NaN is unordered for Rivet's numeric dtypes.
-                None => a
-                    .partial_cmp(&a)
-                    .is_none()
-                    .cmp(&b.partial_cmp(&b).is_none()),
-            };
-            order.then(i.cmp(&j))
+            super::ordering::compare(a, b, descending).then(i.cmp(&j))
         });
     }
     Ok(output)

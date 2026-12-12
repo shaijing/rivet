@@ -584,7 +584,10 @@ when the strides allow it. See [slicing and ownership](docs/tensor-views.md),
 [Rust and Python tensor examples](docs/tensor-parity.md).
 
 For data preparation, use [mask selection and one-hot labels](docs/tensor-masks.md)
-with [multi-axis statistics](docs/tensor-reductions.md).
+with [multi-axis statistics](docs/tensor-reductions.md). Rivet also supports
+[padded sequences and category counts](docs/tensor-data.md), [reproducible
+sampling](docs/tensor-sampling.md), [advanced indexing](docs/tensor-advanced.md),
+[Top-K selection](docs/tensor-ordering.md) and [softmax](docs/tensor-numerics.md).
 
 ```python
 from rivet import Tensor

@@ -189,7 +189,11 @@ macro_rules! with_scalar {
 fn input_error(error: Error) -> PyErr {
     match error {
         Error::RoundingOverflow { .. } => PyOverflowError::new_err(error.to_string()),
-        Error::InvalidTolerance
+        Error::InvalidArgument { .. }
+        | Error::InvalidTopK { .. }
+        | Error::InvalidQuantile { .. }
+        | Error::InvalidIndexing { .. }
+        | Error::InvalidTolerance
         | Error::InvalidClassCount { .. }
         | Error::InvalidClassIndex { .. }
         | Error::InvalidDecimals { .. }
@@ -210,10 +214,18 @@ fn axis(tensor: &Tensor, dim: isize) -> PyResult<usize> {
     tensor.normalize_axis(dim).map_err(input_error)
 }
 
+mod advanced;
 mod basic;
+mod counts;
+mod factories;
+mod numerics;
+mod ordering;
+mod sampling;
+pub(crate) use sampling::PyGenerator;
 mod elementwise;
 mod masks;
 mod reductions;
+mod sequence;
 
 #[pymethods]
 impl PyTensor {
@@ -379,6 +391,13 @@ impl PyTensor {
     }
 
     fn __getitem__(&self, index: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if index.is_instance_of::<Self>()
+            || index
+                .cast::<PyTuple>()
+                .is_ok_and(|keys| keys.iter().any(|k| k.is_instance_of::<Self>()))
+        {
+            return advanced::getitem(&self.inner, index);
+        }
         let single;
         let multiple;
         let indices: &[TensorIndex] = if let Ok(tuple) = index.cast::<PyTuple>() {
@@ -552,12 +571,9 @@ impl PyTensor {
         .map_err(to_py_err)
     }
 
-    /// Shift along one dimension with wraparound.
-    fn roll(&self, py: Python<'_>, shift: i32, dim: isize) -> PyResult<Self> {
-        let dim = self.inner.normalize_axis(dim).map_err(to_py_err)?;
-        py.detach(|| self.inner.roll(shift, dim))
-            .map(Self::from)
-            .map_err(to_py_err)
+    /// Shift along one or several dimensions with wraparound.
+    fn roll(&self, shift: &Bound<'_, PyAny>, dim: &Bound<'_, PyAny>) -> PyResult<Self> {
+        advanced::roll(&self.inner, shift, dim)
     }
 
     /// Return stable int64 sort indices for the last dimension, with NaNs last.
