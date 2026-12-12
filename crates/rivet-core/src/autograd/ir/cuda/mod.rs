@@ -4,12 +4,11 @@
 mod derivative;
 mod donation;
 mod emit;
-use crate::cuda::gemm;
 mod mesh;
 use super::{Primitive, Program, TensorSpec};
 use crate::{
     CudaDevice, CudaTensor, DType, Error, Result,
-    cuda::{Buffer, cuda_error},
+    cuda_backend::{Buffer, cuda_error, gemm},
 };
 use cudarc::{
     driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg},

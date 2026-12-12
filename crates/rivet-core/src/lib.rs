@@ -10,9 +10,11 @@ pub use complex::{ComplexDType, ComplexTensor};
 pub mod bench;
 pub mod cpu_backend;
 #[cfg(feature = "cuda")]
-pub mod cuda;
+pub mod cuda_backend;
 #[cfg(feature = "cuda")]
-pub use cuda::{CudaComplexTensor, CudaDevice, CudaEvent, CudaStats, CudaStorage, CudaTensor};
+pub use cuda_backend::{
+    CudaComplexTensor, CudaDevice, CudaEvent, CudaStats, CudaStorage, CudaTensor,
+};
 pub mod device;
 pub mod dtype;
 pub mod error;

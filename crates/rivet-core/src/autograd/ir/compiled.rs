@@ -305,7 +305,7 @@ pub(crate) enum CompiledRule {
     #[cfg(feature = "cuda")]
     Cuda(super::cuda::CudaRule),
     #[cfg(feature = "cuda")]
-    CudaFft(crate::cuda::CudaFftRule),
+    CudaFft(crate::cuda_backend::CudaFftRule),
 }
 impl CompiledRule {
     pub(in crate::autograd) fn apply(&self, node: &Node, seed: &Tensor) -> Result<Vec<Tensor>> {
@@ -339,7 +339,7 @@ impl CompiledRule {
 
 #[cfg(feature = "cuda")]
 impl VjpRule {
-    pub(crate) fn cuda_fft(rule: crate::cuda::CudaFftRule) -> Self {
+    pub(crate) fn cuda_fft(rule: crate::cuda_backend::CudaFftRule) -> Self {
         Self::Compiled(CompiledRule::CudaFft(rule))
     }
 }
