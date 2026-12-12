@@ -2,13 +2,15 @@
   "build_profile": "release",
   "cases": {
     "1": {
-      "✓": 14
+      "✓": 23
     },
     "2": {
-      "✓": 169
+      "J": 6,
+      "R": 1,
+      "✓": 522
     },
     "3": {
-      "✓": 9
+      "✓": 15
     }
   },
   "clang": "clang version 22.1.8 (Fedora 22.1.8-4.fc44)",
@@ -89,9 +91,9 @@
       "max_abs": 4.440892098500626e-16
     }
   },
-  "extension_sha256": "ce3e3a11c69c3c512d071b101956dddb9ebcadb067165090b3c733511789d6a8",
-  "git_base": "64ad491cdc59836ae3d2a35c6a0771f61af171a1",
-  "git_dirty": true,
+  "extension_sha256": "c25f082ab00fb4cd4b3da8d4293f1ea8e1646d2772441fb1208497f96ab111bb",
+  "git_base": "2a543b9f9e7a0ca6c197d8e81b99d7a3135201c1",
+  "git_dirty": false,
   "input_seed": 121203,
   "jax": "0.11.2",
   "jax_backend": "cpu",

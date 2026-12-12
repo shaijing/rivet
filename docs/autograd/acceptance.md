@@ -235,3 +235,11 @@ python bench/check_autograd_boundaries.py
 python bench/check_ad_workloads.py --cpu 8 --runs 5 --calls 3
 python bench/check_ad_scaling.py --cpu 6 --runs 15
 ```
+
+### 10.7 · 发布结论
+
+在 `2a543b9` 的干净工作区记录 Release 环境，按上述范围复测。Rust 共 569 次通过、零失败、零忽略，另有关闭 autograd 的 29 项库测试。Clippy 通过。Python 3,044 项和单卡 CUDA 38 项通过，无跳过。唯一警告来自 PyTorch 的 JIT 弃用提示。CI 的测试命令已在本机复核，未触发远端工作流。
+
+- **微分能力**　[有序组合](jax_inventory.md#有序组合)覆盖 23 个可按标量函数适配的入口。529 对中 522 对与 JAX 和独立解析式一致，另有 15 个三层组合通过。JAX 拒绝 custom_vjp 和 custom_gradient 分别接 jacfwd、jvp、linearize。Rivet 拒绝动态 cond 接原生 JIT。七种拒绝均核对异常类型与诊断。
+- **算子覆盖**　CPU 表记录每个受测签名及限制。标量组合不能证明其他变换、任意形状、所有 SSA 路径或多卡执行通过。单卡机器开启 [RIVET_REQUIRE_MULTI_GPU](cuda_program.md#多卡验收) 后，两端均如期拒绝以双流替代两张卡。09.3 保留未验证。
+- **执行性能**　[七类端到端测量](workloads.md)和[规模对照](scaling.md)显示高阶大批次、长序列重计算仍有明显差距。性能数据仅适用于此处列出的软硬件配置。保留 M4、M5 的逐项结论，不作全平台通过声明。
