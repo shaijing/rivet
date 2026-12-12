@@ -49,3 +49,11 @@ Python 的 pullback 和 pushforward 都可用 `apply` 或直接调用。调用 `
 默认调用成功后，同一输出及其别名再次执行 backward 会收到 `Consumed`。多根调用只保留一份消费状态，同一输出出现多次时仍合并全部种子。种子校验、回调、数值检查或提交准备失败均释放预留，允许重试。并发调用中若记录正被独占，另一调用会收到 `BackwardInProgress`。只有显式根受消费限制，其他输出仍可通过共享边使用前缀。叶子清零不会重置消费状态。
 
 有意多次累积时，Rust 使用 `backward_retain(&loss, None)` 或 `backward_many_retain(&outputs, &seeds)`。Python 使用 `loss.backward(retain_graph=True)` 或 `backward_many(outputs, seeds, retain_graph=True)`。最后一次可以用默认调用消费。保留操作不能复活已消费的记录，也不会让叶子槽保存可微历史。只读梯度查询与写槽的消费状态分开管理，图节点会在最后一个输出或计划句柄释放后回收。
+
+## 结构化变换的签名与诊断
+
+Rust 的 `Linearization::input_specs()` 和 `output_specs()` 分别列出方向和转置种子的规格。单输出 Pullback 与 MultiPullback 都提供 `seed_specs()`。Python 对应只读属性 `input_specs`、`output_specs` 和 `seed_specs`。规格按主值树展平顺序排列，保留重复张量的每个位置。静态配置不占张量槽。批量种子在每个规格前再增加相同长度的批轴。
+
+树结构匹配但方向或种子的 shape、dtype、设备不匹配时，稠密树映射在 SeedMismatch 中给出首个错误路径。例如 `$["weights"][1]` 指向 weights 列表的第二项。Python 接受多个位置参数的映射还会在路径开头列出参数位置。仅在错误路径中创建字符串，正常求导无需展平路径名。一次性句柄的消费规则不受诊断影响。
+
+Python 的 argnums 以声明位置选择显式传入的参数，包括关键词参数，元组按请求顺序返回。未选择的默认配置和闭包捕获不占所选梯度槽。Rust 可使用 Argnums 或 grad_wrt 选择参数，使用闭包传入静态配置。整数索引在符号变换中使用 NoTangent，不能作为普通梯度目标。has_aux 的辅助输出不接收种子。多参数 Hessian 的每个块按输出、第一参数、第二参数的轴顺序排列。

@@ -193,7 +193,16 @@ fn _jvp(
     let mut output = None;
     let (ys, dy) = py
         .detach(|| try_jvp_many(|p| f.vector(p, &mut output), &xs, &vs))
-        .map_err(error)?;
+        .map_err(|e| match e {
+            TransformError::Core(e @ rivet_core::Error::Autograd(_)) => f.input.seed_error(
+                e,
+                &xs.iter()
+                    .map(rivet_core::autograd::TensorSpec::of)
+                    .collect::<Vec<_>>(),
+                &vs,
+            ),
+            other => error(other),
+        })?;
     let output = output.expect("successful callback");
     Ok((
         output.rebuild(py, &mut ys.into_iter())?,
@@ -252,6 +261,26 @@ impl PyLinearization {
 
 #[pymethods]
 impl PyLinearization {
+    #[getter]
+    fn input_specs(&self) -> PyResult<Vec<super::ir::PyTensorSpec>> {
+        Ok(self
+            .inner
+            .get(false)?
+            .input_specs()
+            .into_iter()
+            .map(|inner| super::ir::PyTensorSpec { inner })
+            .collect())
+    }
+    #[getter]
+    fn output_specs(&self) -> PyResult<Vec<super::ir::PyTensorSpec>> {
+        Ok(self
+            .inner
+            .get(false)?
+            .output_specs()
+            .into_iter()
+            .map(|inner| super::ir::PyTensorSpec { inner })
+            .collect())
+    }
     fn _check_linear(&self) -> PyResult<()> {
         self.inner.get(false)?.check_linear().map_err(core_error)
     }
@@ -285,7 +314,7 @@ impl PyLinearization {
         self.input.seeds(tangents.as_any(), &mut vs)?;
         let (result, stats) = py
             .detach(|| inner.apply_with_stats(&vs))
-            .map_err(core_error)?;
+            .map_err(|e| self.input.seed_error(e, &inner.input_specs(), &vs))?;
         Ok((
             self.output().derivatives(py, result)?,
             PyJvpStats {
@@ -301,7 +330,9 @@ impl PyLinearization {
         let inner = self.inner.get(false)?;
         let mut seeds = Vec::new();
         self.output().seeds(cotangent, &mut seeds)?;
-        let result = py.detach(|| inner.transpose(&seeds)).map_err(core_error)?;
+        let result = py
+            .detach(|| inner.transpose(&seeds))
+            .map_err(|e| self.output().seed_error(e, &inner.output_specs(), &seeds))?;
         self.input.derivatives(py, result)
     }
 
@@ -310,7 +341,9 @@ impl PyLinearization {
         let inner = self.inner.get(true)?;
         let mut vs = Vec::new();
         self.input.seeds(tangents.as_any(), &mut vs)?;
-        let result = py.detach(|| inner.apply(&vs)).map_err(core_error)?;
+        let result = py
+            .detach(|| inner.apply(&vs))
+            .map_err(|e| self.input.seed_error(e, &inner.input_specs(), &vs))?;
         self.output().derivatives(py, result)
     }
 
@@ -324,7 +357,9 @@ impl PyLinearization {
         let inner = self.inner.get(false)?;
         let mut vs = Vec::new();
         self.input.seeds(tangents.as_any(), &mut vs)?;
-        let result = py.detach(|| inner.apply(&vs)).map_err(core_error)?;
+        let result = py
+            .detach(|| inner.apply(&vs))
+            .map_err(|e| self.input.seed_error(e, &inner.input_specs(), &vs))?;
         self.output().derivatives(py, result)
     }
 }

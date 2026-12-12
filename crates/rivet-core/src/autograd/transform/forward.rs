@@ -220,29 +220,20 @@ impl Linearization {
         let inputs = self
             .inputs
             .iter()
-            .map(|t| {
-                (
-                    t.id,
-                    autograd::TensorSpec {
-                        shape: t.shape.clone(),
-                        dtype: t.dtype,
-                        device: t.device.clone(),
-                    },
-                )
-            })
+            .map(|t| (t.id, t.spec()))
             .collect::<Vec<_>>();
-        let outputs = self
-            .outputs
-            .iter()
-            .map(|t| autograd::TensorSpec {
-                shape: t.shape.clone(),
-                dtype: t.dtype,
-                device: t.device.clone(),
-            })
-            .collect::<Vec<_>>();
+        let outputs = self.output_specs();
         autograd::ir::linear::freeze_tape(&self.plan, &inputs, &outputs)
     }
 
+    /// Expected directions, in argument leaf order.
+    pub fn input_specs(&self) -> Vec<autograd::TensorSpec> {
+        self.inputs.iter().map(Target::spec).collect()
+    }
+    /// Expected transpose seeds, in result leaf order.
+    pub fn output_specs(&self) -> Vec<autograd::TensorSpec> {
+        self.outputs.iter().map(autograd::Output::spec).collect()
+    }
     fn diagnostic_dtype(&self) -> DType {
         self.outputs.first().map_or_else(
             || self.inputs.first().map_or(DType::F32, |i| i.dtype),

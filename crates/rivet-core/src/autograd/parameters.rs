@@ -231,14 +231,20 @@ impl TreePullback {
         self.apply(seeds)
     }
     pub fn apply(&self, seeds: &Tree) -> Result<Tree> {
-        self.input
-            .derivatives(self.pull.apply(&self.output.directions(seeds)?)?)
+        let values = self.output.directions(seeds)?;
+        let gradients = self
+            .pull
+            .apply(&values)
+            .map_err(|e| seed_error(e, &self.output, self.pull.seed_specs(), &values))?;
+        self.input.derivatives(gradients)
     }
     pub fn apply_batched(&self, seeds: &Tree, chunk_size: usize) -> Result<Tree> {
-        self.input.derivatives(
-            self.pull
-                .apply_batched(&self.output.directions(seeds)?, chunk_size)?,
-        )
+        let values = self.output.directions(seeds)?;
+        let gradients = self
+            .pull
+            .apply_batched(&values, chunk_size)
+            .map_err(|e| seed_error(e, &self.output, self.pull.seed_specs(), &values))?;
+        self.input.derivatives(gradients)
     }
 }
 
@@ -263,21 +269,31 @@ impl TreeLinearization {
     }
     /// Structured tangent sweep with dispatch diagnostics.
     pub fn apply_with_stats(&self, directions: &Tree) -> Result<(Tree, super::JvpStats)> {
+        let ds = self.input.directions(directions)?;
         let (values, stats) = self
             .linear
-            .apply_with_stats(&self.input.directions(directions)?)?;
+            .apply_with_stats(&ds)
+            .map_err(|e| seed_error(e, &self.input, self.linear.input_specs(), &ds))?;
         Ok((self.output.derivatives(values)?, stats))
     }
 
     /// Apply the adjoint, preserving parameter structure and static slots.
     pub fn transpose(&self, seeds: &Tree) -> Result<Tree> {
-        self.input
-            .derivatives(self.linear.transpose(&self.output.directions(seeds)?)?)
+        let ds = self.output.directions(seeds)?;
+        let values = self
+            .linear
+            .transpose(&ds)
+            .map_err(|e| seed_error(e, &self.output, self.linear.output_specs(), &ds))?;
+        self.input.derivatives(values)
     }
 
     pub fn apply(&self, directions: &Tree) -> Result<Tree> {
-        self.output
-            .derivatives(self.linear.apply(&self.input.directions(directions)?)?)
+        let ds = self.input.directions(directions)?;
+        let values = self
+            .linear
+            .apply(&ds)
+            .map_err(|e| seed_error(e, &self.input, self.linear.input_specs(), &ds))?;
+        self.output.derivatives(values)
     }
 }
 
@@ -541,4 +557,54 @@ pub fn sgd_step_tree(
     let (updated, buffers) =
         super::sgd_step_many(&xs, &g, learning_rate, v.as_deref(), momentum, weight_decay)?;
     Ok((spec.unflatten(&updated)?, spec.derivatives(buffers)?))
+}
+
+/// Decorate a failed flat seed check only after the numerical interpreter
+/// reports a mismatch. A valid application never builds path strings.
+fn seed_error(
+    mut error: Error,
+    spec: &TreeSpec,
+    expected: Vec<super::TensorSpec>,
+    values: &[Tensor],
+) -> Error {
+    if let Error::Autograd(e) = &mut error {
+        e.annotate_seed(&expected, values, || spec.paths());
+    }
+    error
+}
+
+impl super::AutogradError {
+    /// Attach the first mismatching seed path from a structured front end.
+    /// Resolve paths lazily so an ordinary valid sweep does no formatting.
+    pub fn annotate_seed(
+        &mut self,
+        expected: &[super::TensorSpec],
+        values: &[Tensor],
+        paths: impl FnOnce() -> Vec<String>,
+    ) {
+        if self.kind != super::AutogradErrorKind::SeedMismatch {
+            return;
+        }
+        let batch = if self.op == "vjp_batched" {
+            values.first().and_then(|v| v.dims().first()).copied()
+        } else {
+            None
+        };
+        let mismatch = expected.iter().zip(values).position(|(s, v)| {
+            let shape = if self.op == "vjp_batched" {
+                if batch.is_none() || v.dims().first().copied() != batch {
+                    return true;
+                }
+                &v.dims()[1..]
+            } else {
+                v.dims()
+            };
+            s.dtype != v.dtype() || !s.device.same_device(v.device()) || shape != s.shape.dims()
+        });
+        if let Some(i) = mismatch
+            && let Some(path) = paths().get(i)
+        {
+            self.reason = format!("{path}: {}", self.reason).into();
+        }
+    }
 }

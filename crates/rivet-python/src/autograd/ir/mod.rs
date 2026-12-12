@@ -7,7 +7,8 @@ mod registry;
 use super::tree::Tree;
 use crate::tensor::PyTensor;
 pub(crate) use expr::PyExpr;
-use expr::{PyPrimitive, PyTensorSpec};
+use expr::PyPrimitive;
+pub(super) use expr::PyTensorSpec;
 use pyo3::{
     class::{PyTraverseError, PyVisit},
     exceptions::{PyTypeError, PyValueError},
@@ -21,7 +22,7 @@ use rivet_core::{
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
-registry::register(m)?;
+    registry::register(m)?;
     jit::register(m)?;
     mapping::register(m)?;
     linear::register(m)?;

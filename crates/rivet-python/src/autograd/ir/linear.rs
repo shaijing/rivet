@@ -59,8 +59,8 @@ impl PyLinearMap {
             self.inputs.seeds(&args.get_item(0)?, &mut leaves)?;
         }
         let values = py
-            .detach(move || map.apply_once(&leaves))
-            .map_err(failure)?;
+            .detach(|| map.apply(&leaves))
+            .map_err(|e| self.inputs.seed_error(e, map.program().inputs(), &leaves))?;
         self.outputs.derivatives(py, values)
     }
 }

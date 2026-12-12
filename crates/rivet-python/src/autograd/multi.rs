@@ -38,6 +38,17 @@ struct PyPullback(super::Handle<Inner>);
 
 #[pymethods]
 impl PyPullback {
+    #[getter]
+    fn seed_specs(&self) -> PyResult<Vec<super::ir::PyTensorSpec>> {
+        let specs = match &*self.0.get(false)? {
+            Inner::Single(pb) => pb.seed_specs(),
+            Inner::Many { pullback, .. } => pullback.seed_specs(),
+        };
+        Ok(specs
+            .into_iter()
+            .map(|inner| super::ir::PyTensorSpec { inner })
+            .collect())
+    }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         if let Some(Inner::Many { input, output, .. }) = self.0.snapshot().as_deref() {
             input.traverse(&visit)?;
@@ -92,7 +103,7 @@ impl PyPullback {
                 input.derivatives(
                     py,
                     py.detach(|| pullback.apply_batched(&flat, chunk_size))
-                        .map_err(core_error)?,
+                        .map_err(|e| output.seed_error(e, &pullback.seed_specs(), &flat))?,
                 )
             }
         }
@@ -213,7 +224,8 @@ impl Inner {
                 output.seeds(seed, &mut seeds)?;
                 input.derivatives(
                     py,
-                    py.detach(|| pullback.apply(&seeds)).map_err(core_error)?,
+                    py.detach(|| pullback.apply(&seeds))
+                        .map_err(|e| output.seed_error(e, &pullback.seed_specs(), &seeds))?,
                 )
             }
         }

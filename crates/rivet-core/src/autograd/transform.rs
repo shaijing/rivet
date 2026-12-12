@@ -59,6 +59,11 @@ impl Target {
 }
 
 impl Pullback {
+    /// Expected cotangent leaves in primal result order.
+    pub fn seed_specs(&self) -> Vec<super::TensorSpec> {
+        vec![self.output.spec()]
+    }
+
     pub fn apply_once(self, seed: &Tensor) -> Result<Tensor> {
         self.apply(seed)
     }
@@ -171,6 +176,11 @@ pub struct MultiPullback {
 }
 
 impl MultiPullback {
+    /// Expected cotangent leaves in primal result order.
+    pub fn seed_specs(&self) -> Vec<super::TensorSpec> {
+        self.outputs.iter().map(Output::spec).collect()
+    }
+
     pub fn apply_once(self, seeds: &[Tensor]) -> Result<Vec<Tensor>> {
         self.apply(seeds)
     }
@@ -623,5 +633,25 @@ where
 fn core_error(err: TransformError<Error>) -> Error {
     match err {
         TransformError::Core(e) | TransformError::Callback(e) => e,
+    }
+}
+
+impl Target {
+    fn spec(&self) -> super::TensorSpec {
+        super::TensorSpec {
+            shape: self.shape.clone(),
+            dtype: self.dtype,
+            device: self.device.clone(),
+        }
+    }
+}
+
+impl Output {
+    fn spec(&self) -> super::TensorSpec {
+        super::TensorSpec {
+            shape: self.shape.clone(),
+            dtype: self.dtype,
+            device: self.device.clone(),
+        }
     }
 }

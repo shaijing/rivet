@@ -382,6 +382,22 @@ impl Tree {
         }
     }
 
+    pub(super) fn seed_error(
+        &self,
+        mut error: rivet_core::Error,
+        expected: &[rivet_core::autograd::TensorSpec],
+        values: &[Tensor],
+    ) -> PyErr {
+        if let rivet_core::Error::Autograd(e) = &mut error {
+            e.annotate_seed(expected, values, || {
+                let mut paths = Vec::new();
+                self.paths("$", &mut paths);
+                paths
+            });
+        }
+        crate::error::to_py_err(error)
+    }
+
     fn paths(&self, path: &str, paths: &mut Vec<String>) {
         match self {
             Self::Tensor => paths.push(path.to_owned()),
