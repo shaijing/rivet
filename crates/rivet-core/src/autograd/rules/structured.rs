@@ -106,6 +106,10 @@ fn matrix_gradient(grad: &Tensor, rhs: &Tensor, side: MatrixSide) -> Result<Tens
 
 fn triangular_projection(v: Tensor, o: TriangularOptions) -> Result<Tensor> {
     let raw = if o.transpose { v.t()? } else { v };
+    stored_triangle(&raw, o)
+}
+
+fn stored_triangle(raw: &Tensor, o: TriangularOptions) -> Result<Tensor> {
     let skip = isize::from(o.unit_diagonal);
     if o.upper {
         raw.triu(skip)
@@ -114,7 +118,75 @@ fn triangular_projection(v: Tensor, o: TriangularOptions) -> Result<Tensor> {
     }
 }
 
+// A unit diagonal is constant. Its tangent must be zero, including
+// when the caller places nonfinite data in ignored storage.
+fn triangular_action(d: &Tensor, rhs: &Tensor, o: TriangularOptions) -> Result<Tensor> {
+    if d.rank() == 2 && !o.unit_diagonal {
+        return d.triangular_matmul_with_options(rhs, o);
+    }
+    let raw = stored_triangle(d, o)?;
+    let matrix = if o.transpose { raw.t()? } else { raw };
+    match o.side {
+        MatrixSide::Left => matrix.broadcast_matmul(rhs),
+        MatrixSide::Right => rhs.broadcast_matmul(&matrix),
+    }
+}
+
+fn solve(matrix: &Tensor, rhs: &Tensor, o: TriangularOptions) -> Result<Tensor> {
+    if matrix.rank() == 2 {
+        matrix.triangular_solve_with_options(rhs, o)
+    } else {
+        matrix.batch_triangular_solve(rhs, o)
+    }
+}
+
 impl StructuredRule {
+    pub(in crate::autograd) fn push(
+        &self,
+        node: &crate::autograd::graph::Node,
+        position: usize,
+        d: &Tensor,
+        _shape: &crate::Shape,
+    ) -> Result<Tensor> {
+        let ctx = Context(node, false);
+        let missing = || Error::InvalidArgument {
+            op: self.op.name(),
+            reason: "missing saved structured operand",
+        };
+        if let Operation::Solve(o) = self.op {
+            // M dX = dB - dM X, or dX M = dB - X dM. The outer
+            // trace needs both the original matrix and the solution.
+            let matrix = ctx.input(self.left.as_deref().ok_or_else(missing)?, 0)?;
+            let perturbation;
+            let rhs = if position == 0 {
+                let solution = ctx.output(self.factor.as_deref().ok_or_else(missing)?)?;
+                perturbation = triangular_action(d, &solution, o)?.neg()?;
+                &perturbation
+            } else {
+                d
+            };
+            return solve(&matrix, rhs, o);
+        }
+        let saved = if position == 0 {
+            &self.factor
+        } else {
+            &self.left
+        };
+        let other = ctx.input(saved.as_deref().ok_or_else(missing)?, 1 - position)?;
+        let (a, b) = if position == 0 {
+            (d, &other)
+        } else {
+            (&other, d)
+        };
+        match self.op {
+            Operation::Cross(dim) => a.cross(b, dim),
+            Operation::Symmetric { upper, side } => a.symmetric_matmul_with_side(b, upper, side),
+            Operation::Triangular(o) if position == 0 => triangular_action(a, b, o),
+            Operation::Triangular(o) => a.triangular_matmul_with_options(b, o),
+            Operation::Solve(_) => unreachable!("solves use the saved output"),
+        }
+    }
+
     pub(super) fn apply(
         &self,
         position: usize,
@@ -131,11 +203,7 @@ impl StructuredRule {
                 transpose: !o.transpose,
                 ..o
             };
-            let db = if matrix.rank() == 2 {
-                matrix.triangular_solve_with_options(grad, adjoint)?
-            } else {
-                matrix.batch_triangular_solve(grad, adjoint)?
-            };
+            let db = solve(&matrix, grad, adjoint)?;
             if position == 1 {
                 return Ok(db);
             }

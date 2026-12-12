@@ -22,20 +22,41 @@ pub(crate) struct Reduction {
 }
 
 impl MaskRule {
+    pub(in crate::autograd) fn push(
+        &self,
+        _position: usize,
+        d: &Tensor,
+        shape: &Shape,
+    ) -> Result<Tensor> {
+        let value = match self {
+            Self::Select { mask, .. } => d.mask_select(&Tensor::from_saved(mask)?)?,
+            Self::Scatter(mask) => expand(mask, d)?,
+            Self::Reduce(group) => {
+                let flags = Tensor::from_saved(&group.mask)?;
+                let kept = if let Some(axes) = &group.axes {
+                    d.masked_mean(&flags, Some(axes), true)?
+                } else {
+                    // Sum stores only the retained shape. A reduced singleton
+                    // is equivalent to a masked identity before reshaping.
+                    let axes = d
+                        .dims()
+                        .iter()
+                        .zip(group.kept.dims())
+                        .enumerate()
+                        .filter_map(|(i, (from, to))| (from != to).then_some(i as isize))
+                        .collect::<Vec<_>>();
+                    d.masked_sum(&flags, Some(&axes), true)?
+                };
+                kept.reshape(shape)?
+            }
+        };
+        Ok(value)
+    }
+
     pub(crate) fn apply(&self, grad: &Tensor) -> Result<Tensor> {
         match self {
             Self::Select { mask, input } => {
-                let expanded = match grad.dtype() {
-                    DType::F32 => scatter::<f32>(mask, grad)?,
-                    DType::F64 => scatter::<f64>(mask, grad)?,
-                    dtype => {
-                        return Err(Error::UnsupportedDTypeForOp {
-                            op: "mask_select_backward",
-                            dtype,
-                        });
-                    }
-                }
-                .record([grad], || Ok(VjpRule::Mask(Self::Scatter(mask.clone()))))?;
+                let expanded = expand(mask, grad)?;
                 sum_to_shape(&expanded, input)
             }
             Self::Scatter(mask) => grad.mask_select(&Tensor::from_saved(mask)?),
@@ -57,6 +78,22 @@ impl MaskRule {
             }
         }
     }
+}
+
+fn expand(mask: &Arc<SavedTensor>, grad: &Tensor) -> Result<Tensor> {
+    match grad.dtype() {
+        DType::F32 => scatter::<f32>(mask, grad)?,
+        DType::F64 => scatter::<f64>(mask, grad)?,
+        dtype => {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: "mask_select_backward",
+                dtype,
+            });
+        }
+    }
+    .record([grad], || {
+        Ok(VjpRule::Mask(MaskRule::Scatter(mask.clone())))
+    })
 }
 
 fn scatter<T: WithDType + Default>(mask: &SavedTensor, grad: &Tensor) -> Result<Tensor> {

@@ -1,6 +1,6 @@
 //! Padding is linear in the source, with the scalar fill held fixed.
 use crate::autograd::VjpRule;
-use crate::{DType, Error, PadMode, Result, Shape, Storage, Tensor, WithDType};
+use crate::{DType, Error, PadMode, PaddingSide, Result, Shape, Storage, Tensor, WithDType};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -21,6 +21,68 @@ pub(crate) enum PaddingRule {
 }
 
 impl PaddingRule {
+    pub(in crate::autograd) fn push(
+        &self,
+        position: usize,
+        d: &Tensor,
+        _shape: &Shape,
+    ) -> Result<Tensor> {
+        let value = match self {
+            Self::Boundary { mode, widths } => d.pad(widths, *mode)?,
+            Self::Transpose { mode, widths } => Self::Boundary {
+                mode: *mode,
+                widths: widths.clone(),
+            }
+            .apply(position, d)?,
+            Self::Batch { .. } => unreachable!("padded batches have a joint rule"),
+        };
+        Ok(value)
+    }
+
+    // One padded write for the whole batch. All inactive samples can
+    // share a zero-stride tensor with the final sample shape, including
+    // when the longest sequence has no tangent.
+    pub(in crate::autograd) fn push_batch(
+        &self,
+        directions: &[Option<&Tensor>],
+        shape: &Shape,
+    ) -> Result<Tensor> {
+        let Self::Batch { left, .. } = self else {
+            unreachable!("joint padding only applies to batches")
+        };
+        let sample = &shape.dims()[1..];
+        let active = directions.iter().flatten().next().expect("planned input");
+        let zero = directions
+            .iter()
+            .any(Option::is_none)
+            .then(|| Tensor::zeros((), active.dtype(), active.device())?.broadcast_as(sample))
+            .transpose()?;
+        let inputs = directions
+            .iter()
+            .map(|d| d.or(zero.as_ref()).expect("zero for missing input"))
+            .collect::<Vec<_>>();
+        fn write<T: WithDType>(
+            inputs: &[&Tensor],
+            sample: &[usize],
+            left: bool,
+            fill: T,
+        ) -> Result<Tensor> {
+            if left {
+                Tensor::pad_sequence(inputs, fill, PaddingSide::Left).map(|(batch, _)| batch)
+            } else {
+                Tensor::stack_padded(inputs, sample, fill)
+            }
+        }
+        match active.dtype() {
+            DType::F32 => write(&inputs, sample, *left, 0f32),
+            DType::F64 => write(&inputs, sample, *left, 0f64),
+            dtype => Err(Error::UnsupportedDTypeForOp {
+                op: "padding_jvp",
+                dtype,
+            }),
+        }
+    }
+
     pub(crate) fn batch(tensors: &[&Tensor], left: bool) -> Self {
         Self::Batch {
             dimensions: tensors

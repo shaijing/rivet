@@ -36,8 +36,8 @@ fn main() -> Result<()> {
 
 1. 仅线性化层记录各操作输出的形状与精度。层标识随临时输入传递，回调只执行一次。前向计划引用不可变图，不保留回调。释放最后一个计划和图根时释放对应快照。
 2. 每次调用按输入到输出的拓扑顺序传播切向量，最后一个使用者读完后释放该槽。矩阵乘法按 `dA @ B + A @ dB`，广播、视图和求和沿同一方向映射。对角与对称雅可比可直接复用乘积内核。统计量使用前缀或中心矩切向规则。
-3. 对只实现了可微伴随的原语，在该节点局部转置线性映射。嵌套求导或终端数值规则无法直接转置时，按输出基方向逐行收缩局部导数，保留外层依赖。这类大输出原语可能需要多次计算，尤其是嵌套网格采样。不会对整个函数做有限差分。用 [Jacobian 与 Hessian](jacobian.md) 选择合适的变换方向。
-4. 固定点线性化可以跨线程重复使用。嵌套线性化仅在相应父变换中有效。祖先层的方向参与外层求导。输入和方向的持久梯度槽保持原值。
+3. 内置原语直接计算切向量。拼接、堆叠和批量填充联合处理所有输入，未追踪的位置用广播零填充。对声明可高阶求导的 custom_vjp，在种子上转置其反向规则。checkpoint 按原随机流重放一次并传播方向。
+4. 固定点线性化可以跨线程重复使用。嵌套线性化仅在相应父变换及其后代中有效。祖先层的方向参与外层求导。输入和方向的持久梯度槽保持原值。
 
 [回归矩阵](../../tests/test_autograd_forward.py)对 179 个入口验证 F64 两步长差分、内积恒等式、反向套前向、前向套反向和前向套前向。测试还覆盖回调释放、错误后重试和并发调用。
 
@@ -82,3 +82,19 @@ fn main() -> Result<()> {
 ```
 
 独立入口 `linear_transpose` 要求调用者保证函数线性。Rust 另有 `linear_transpose_many` 和 `linear_transpose_tree`。当前使用具体 F32/F64 张量执行一次前向追踪，不能只提供形状和 dtype。对非线性函数应显式调用 `linearize` 选择线性化点。嵌套创建的线性化仅在所属父变换或其后代中有效。顶层线性化可跨线程重用，转置可对新种子求导。
+
+## 单次调用的执行统计
+
+Rust 的 `Linearization::apply_with_stats` 和 `TreeLinearization::apply_with_stats`、Python 的 `push.apply_with_stats(*directions)` 返回切向结果和 `JvpStats`。统计范围是本次计划，回调里的独立变换另计。direct 记录直接规则调用数，普通多输入规则按活跃输入边计数，联合规则只计一次。local_transposes 按执行顺序列出需要转置的自定义规则名。basis_rows 表示逐基收缩行数，内置前向执行器已移除逐基路径。显式构造稠密 Jacobian 时选择的方向数另计。
+
+```python
+from rivet import Tensor
+from rivet.autograd import linearize
+
+x = Tensor([1., 2., 3.])
+_, push = linearize(lambda t: t[1:].square(), x)
+dy, stats = push.apply_with_stats(x.ones_like())
+assert dy.numpy().tolist() == [4., 6.]
+assert stats.direct > 0
+assert stats.local_transposes == [] and stats.basis_rows == 0
+```

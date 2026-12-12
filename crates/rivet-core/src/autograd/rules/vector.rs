@@ -91,6 +91,60 @@ impl Tensor {
 }
 
 impl VectorRule {
+    pub(in crate::autograd) fn push(
+        &self,
+        node: &crate::autograd::graph::Node,
+        position: usize,
+        d: &Tensor,
+        shape: &crate::Shape,
+    ) -> Result<Tensor> {
+        let ctx = Context(node, d.requires_grad());
+        if d.elem_count() == 0 {
+            return Tensor::zeros(shape, d.dtype(), d.device());
+        }
+        let push = |input: &Tensor, dim: usize, p: f64, kind: Function| {
+            let x = input.movedim(dim as isize, -1)?;
+            let u = d.movedim(dim as isize, -1)?;
+            let value = direction(&x, &u, p, kind)?;
+            if kind.reduced() {
+                value.reshape(shape)
+            } else {
+                value.movedim(-1, dim as isize)
+            }
+        };
+        match self {
+            Self::Norm { input, dim, p } => {
+                let x = ctx.input(input, 0)?;
+                match *dim {
+                    Some(axis) => push(&x, axis, *p, Function::Norm),
+                    None => direction(&x.flatten_all()?, &d.flatten_all()?, *p, Function::Norm)?
+                        .reshape(shape),
+                }
+            }
+            Self::Normalize { input, dim, p, eps } => {
+                push(&ctx.input(input, 0)?, *dim, *p, Function::Normalize(*eps))
+            }
+            Self::Cosine { lhs, rhs, dim, eps } => {
+                let (a, b) = if position == 0 {
+                    (lhs, rhs)
+                } else {
+                    (rhs, lhs)
+                };
+                let x = ctx.input(a, position)?;
+                let y = ctx.input(b, 1 - position)?;
+                let dx = push(&x, *dim, 2., Function::Normalize(*eps))?;
+                dx.mul(&y.normalize(*dim, 2., *eps)?)?
+                    .sum(*dim)?
+                    .reshape(shape)
+            }
+            Self::Pullback { input, p, kind, .. } if position == 1 => {
+                let x = ctx.input(input, 0)?;
+                pullback(&x, x.rank() - 1, *p, *kind, d)
+            }
+            Self::Pullback { .. } => self.apply(position, d, &ctx),
+        }
+    }
+
     pub(super) fn apply(
         &self,
         position: usize,
@@ -157,6 +211,16 @@ impl VectorRule {
             }
         }
     }
+}
+
+fn direction(x: &Tensor, u: &Tensor, p: f64, kind: Function) -> Result<Tensor> {
+    if x.requires_grad() || u.requires_grad() {
+        return cast(
+            &contraction(&cast(x, DType::F64)?, &cast(u, DType::F64)?, None, p, kind)?,
+            u.dtype(),
+        );
+    }
+    evaluate(x, u, p, kind, Action::Push)
 }
 
 // Differentiate J(x)^T g in the seed (J u) or in the input (H_g u).

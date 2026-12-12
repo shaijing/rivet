@@ -42,6 +42,37 @@ impl InterpolationRule {
         }))
     }
 
+    pub(in crate::autograd) fn push(
+        &self,
+        _node: &crate::autograd::graph::Node,
+        _position: usize,
+        d: &Tensor,
+        shape: &crate::Shape,
+    ) -> Result<Tensor> {
+        // The resize input is already NCHW. Keep the original output layout
+        // on the kernel and its transpose, even for a channels-last caller.
+        let value = match self {
+            Self::Resize { options, .. } => {
+                let dims = shape.dims();
+                let output = match options.layout {
+                    SpatialLayout::ChannelsFirst => [dims[2], dims[3]],
+                    SpatialLayout::ChannelsLast => [dims[1], dims[2]],
+                };
+                cpu::resize(d, output, *options)?
+                    .record([d], || Ok(VjpRule::Interpolation(self.clone())))?
+            }
+            Self::ResizeAdjoint { options, .. } => {
+                let input = [shape.dims()[2], shape.dims()[3]];
+                cpu::resize_grad(d, input, *options)?
+                    .record([d], || Ok(VjpRule::Interpolation(self.clone())))?
+            }
+            Self::Fold(plan) => d.fold2d(plan.output, plan.kernel, plan.options)?,
+            Self::Columns(plan) => cpu::unfold_image(d, plan.kernel, plan.options)?
+                .record([d], || Ok(VjpRule::Interpolation(self.clone())))?,
+        };
+        Ok(value)
+    }
+
     pub(crate) fn apply(&self, grad: &Tensor) -> Result<Tensor> {
         match self {
             Self::Resize { input, options } => {

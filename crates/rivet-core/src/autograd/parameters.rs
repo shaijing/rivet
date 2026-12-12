@@ -234,6 +234,14 @@ pub fn linear_transpose_tree<F: FnOnce(&Tree) -> Result<Tree>>(
 }
 
 impl TreeLinearization {
+    /// Structured tangent sweep with dispatch diagnostics.
+    pub fn apply_with_stats(&self, directions: &Tree) -> Result<(Tree, super::JvpStats)> {
+        let (values, stats) = self
+            .linear
+            .apply_with_stats(&self.input.directions(directions)?)?;
+        Ok((self.output.derivatives(values)?, stats))
+    }
+
     /// Apply the adjoint, preserving parameter structure and static slots.
     pub fn transpose(&self, seeds: &Tree) -> Result<Tree> {
         self.input

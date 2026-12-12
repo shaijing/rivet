@@ -29,6 +29,41 @@ pub(crate) struct Features {
 }
 
 impl NormRule {
+    pub(in crate::autograd) fn push(
+        &self,
+        node: &crate::autograd::graph::Node,
+        position: usize,
+        d: &Tensor,
+        shape: &Shape,
+        dtype: DType,
+    ) -> Result<Tensor> {
+        let ctx = super::Context(node, d.requires_grad());
+        match self {
+            Self::Cast(_) => cast(d, dtype),
+            Self::Inverse { .. } => {
+                let ones = Tensor::ones(shape, dtype, d.device())?;
+                self.apply(0, &ones, &ctx)?.mul(d)?.sum_keepdim(1)
+            }
+            Self::Forward(f) => match position {
+                // The unweighted Jacobian is symmetric. Weight scaling
+                // follows the direction contraction in forward mode.
+                0 => {
+                    if let Some(w) = &f.weight {
+                        let mut unweighted = (**f).clone();
+                        unweighted.weight = None;
+                        unweighted
+                            .gradient(d, true, &ctx)?
+                            .broadcast_mul(&ctx.input(w, 1)?)
+                    } else {
+                        f.gradient(d, true, &ctx)
+                    }
+                }
+                1 => f.gradient(&d.broadcast_as(shape)?, false, &ctx),
+                _ => d.broadcast_as(shape),
+            },
+        }
+    }
+
     pub(crate) fn save(
         x: &Tensor,
         weight: Option<&Tensor>,

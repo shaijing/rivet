@@ -189,7 +189,106 @@ fn addend(g: &Tensor, beta: f64, upper: Option<bool>) -> Result<Tensor> {
     }
 }
 
+// A Gram addend stores only one triangle. Forward propagation mirrors
+// its off-diagonal entries, whereas reverse propagation sums both sides.
+fn push_addend(d: &Tensor, beta: f64, upper: Option<bool>) -> Result<Tensor> {
+    if beta == 0. {
+        return d.zeros_like();
+    }
+    let value = match upper {
+        Some(true) => d.triu(0)?.add(&d.triu(1)?.t()?)?,
+        Some(false) => d.tril(0)?.add(&d.tril(-1)?.t()?)?,
+        None => d.clone(),
+    };
+    scaled(value, beta)
+}
+
 impl AffineRule {
+    pub(in crate::autograd) fn push(
+        &self,
+        node: &crate::autograd::graph::Node,
+        position: usize,
+        d: &Tensor,
+        shape: &Shape,
+    ) -> Result<Tensor> {
+        let ctx = Context(node, false);
+        let value = match self {
+            Self::Inactive {
+                shapes,
+                beta,
+                upper,
+            } => {
+                if position < shapes.len() {
+                    Tensor::zeros(shape, d.dtype(), d.device())?
+                } else {
+                    push_addend(d, *beta, *upper)?
+                }
+            }
+            Self::Product {
+                lhs,
+                rhs,
+                alpha,
+                beta,
+                column,
+            } => {
+                if position == 2 {
+                    return push_addend(d, *beta, None);
+                }
+                let saved = if position == 0 { rhs } else { lhs };
+                let other = ctx.input(
+                    saved.as_deref().expect("opposite product operand"),
+                    1 - position,
+                )?;
+                let prescaled = prescale(d, *alpha)?;
+                let alpha = if prescaled.is_some() { 1. } else { *alpha };
+                let direction = prescaled.as_ref().unwrap_or(d);
+                let (a, b) = if position == 0 {
+                    (direction, &other)
+                } else {
+                    (&other, direction)
+                };
+                // Broadcast and transpose views have already expanded the two
+                // factors. Only batch_mv removes its promoted column here.
+                if a.rank() == 1 {
+                    scaled(a.outer(b)?, alpha)?
+                } else if *column {
+                    scaled(a.broadcast_matmul(b)?.squeeze(shape.rank())?, alpha)?
+                } else if shape.rank() == 2 && a.rank() > 2 {
+                    // Sum all batch axes without materializing the stack.
+                    Tensor::zeros(shape, d.dtype(), d.device())?.addbmm(a, b, alpha, 0.)?
+                } else {
+                    scaled(a.broadcast_matmul(b)?, alpha)?
+                }
+            }
+            Self::Gram {
+                input,
+                transpose,
+                upper,
+                alpha,
+                beta,
+            } => {
+                if position == 1 {
+                    return push_addend(d, *beta, Some(*upper));
+                }
+                let x = ctx.input(input.as_deref().expect("tracked Gram input"), 0)?;
+                let prescaled = prescale(d, *alpha)?;
+                let direction = prescaled.as_ref().unwrap_or(d);
+                let term = if *transpose {
+                    direction.t()?.matmul(&x)?
+                } else {
+                    direction.matmul(&x.t()?)?
+                };
+                let term = if prescaled.is_some() {
+                    term
+                } else {
+                    scaled(term, *alpha)?
+                };
+                term.add(&term.t()?)?
+            }
+        };
+        Ok(value)
+    }
+
     pub(super) fn apply(
         &self,
         position: usize,

@@ -78,18 +78,23 @@ impl fmt::Debug for CheckpointRule {
 }
 
 impl CheckpointRule {
+    pub(super) fn push(&self, node: &Node, direction: &Tensor) -> Result<Tensor> {
+        let x = rules::project_input(node, &self.0.input, 0)?;
+        let (_, tangent) = super::jvp(|t| self.replay(t), &x, direction)?;
+        Ok(tangent)
+    }
+
+    fn replay(&self, t: &Tensor) -> Result<Tensor> {
+        let _precision = super::AutocastGuard::new(self.0.precision);
+        streams::replay(&self.0.draws, || {
+            invoke(&*self.0.function, t, mode::active().id)
+        })
+    }
+
     pub(super) fn apply(&self, node: &Node, grad: &Tensor) -> Result<Tensor> {
         let x = rules::project_input(node, &self.0.input, 0)?;
         let _scope = mode::local_reverse();
-        let (y, pull) = vjp(
-            |t| {
-                let _precision = super::AutocastGuard::new(self.0.precision);
-                streams::replay(&self.0.draws, || {
-                    invoke(&*self.0.function, t, mode::active().id)
-                })
-            },
-            &x,
-        )?;
+        let (y, pull) = vjp(|t| self.replay(t), &x)?;
         if grad.shape() != y.shape()
             || grad.dtype() != y.dtype()
             || !grad.device().same_device(y.device())

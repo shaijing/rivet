@@ -43,3 +43,7 @@ Release 下 Rivet Python 通过同一脚本 35/35，最大绝对误差为 0。Ru
 ## 02.3 · 线性转置
 
 同一对照脚本增加 F64 的 2×3 矩阵与种子 [1, −2]。JAX linear_transpose、PyTorch func.vjp 和 Rivet linear_transpose 均返回 [−6, −7, −8]。Rivet 的独立入口使用具体张量构建线性化，JAX 还允许只给出抽象形状和类型。Rivet 尚缺该抽象追踪路径、float0 和整数到整数的转置。Rust 和 Python 专项测试另验证非线性函数在线性化点的正向与转置复用、八个并发方向、重复根、常量、嵌套树、种子求导和外层系数变化。
+
+## 02.5 · JVP
+
+[test_autograd_forward.py](../../tests/test_autograd_forward.py) 对 OPS 与 CASES 的 179 个名称检查直接传播、伴随内积和两步长方向差分。又将输入乘以标量 t，对输出平方和在 t=1 处检查三层 F/R 的八种排列是否与 RRR 一致。这是模式间的一致性检查，独立高阶精度参见上述解析和 mpmath 对照。自定义 VJP 单独验证转置计数。未纳入的 Python 配置和设备仍需单独验收。

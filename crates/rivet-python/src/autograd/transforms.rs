@@ -14,6 +14,7 @@ use rivet_core::{
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTreeSpec>()?;
     m.add_class::<PyLinearization>()?;
+    m.add_class::<PyJvpStats>()?;
     m.add_function(wrap_pyfunction!(tree_flatten, m)?)?;
     m.add_function(wrap_pyfunction!(_hvp, m)?)?;
     m.add_function(wrap_pyfunction!(_hessian, m)?)?;
@@ -180,6 +181,14 @@ fn _jvp(
     ))
 }
 
+/// Per-sweep diagnostics from the Rust forward interpreter.
+#[pyclass(name = "JvpStats", module = "rivet.autograd", frozen, get_all)]
+struct PyJvpStats {
+    direct: usize,
+    local_transposes: Vec<&'static str>,
+    basis_rows: usize,
+}
+
 /// Reusable tangent map at fixed parameter values.
 #[pyclass(name = "Linearization", module = "rivet.autograd", frozen)]
 struct PyLinearization {
@@ -190,6 +199,27 @@ struct PyLinearization {
 
 #[pymethods]
 impl PyLinearization {
+    #[pyo3(signature=(*tangents))]
+    fn apply_with_stats(
+        &self,
+        py: Python<'_>,
+        tangents: &Bound<'_, PyTuple>,
+    ) -> PyResult<(Py<PyAny>, PyJvpStats)> {
+        let mut vs = Vec::new();
+        self.input.seeds(tangents.as_any(), &mut vs)?;
+        let (result, stats) = py
+            .detach(|| self.inner.apply_with_stats(&vs))
+            .map_err(core_error)?;
+        Ok((
+            self.output.derivatives(py, result)?,
+            PyJvpStats {
+                direct: stats.direct,
+                local_transposes: stats.local_transposes,
+                basis_rows: stats.basis_rows,
+            },
+        ))
+    }
+
     /// Apply the transpose to an output cotangent tree.
     fn transpose(&self, py: Python<'_>, cotangent: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let mut seeds = Vec::new();

@@ -120,13 +120,29 @@ impl AdvancedRule {
         })
     }
 
+    pub(in crate::autograd) fn push(
+        &self,
+        position: usize,
+        d: &Tensor,
+        _shape: &Shape,
+    ) -> Result<Tensor> {
+        self.transform(position, d, true)
+    }
+
     pub(crate) fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
+        self.transform(position, grad, false)
+    }
+
+    // The saved action describes the pullback. Its transpose uses the
+    // identical offsets, including the list of shadowed source positions.
+    fn transform(&self, position: usize, grad: &Tensor, forward: bool) -> Result<Tensor> {
         let action = match (self.action, position) {
             (Action::Update { add: true }, 0) => return Ok(grad.clone()),
             (Action::Update { add: false }, 0) => Action::Clear,
             (Action::Update { .. }, _) => Action::Gather,
             (action, _) => action,
         };
+        let action = if forward { action.transpose() } else { action };
         let output = match grad.dtype() {
             DType::F32 => self.map.typed::<f32>(action, grad)?,
             DType::F64 => self.map.typed::<f64>(action, grad)?,
@@ -140,14 +156,20 @@ impl AdvancedRule {
         output.record([grad], || {
             Ok(VjpRule::Advanced(Self {
                 map: self.map.clone(),
-                action: match action {
-                    Action::Gather => Action::Scatter,
-                    Action::Scatter => Action::Gather,
-                    Action::Clear => Action::Clear,
-                    Action::Update { .. } => unreachable!("updates resolve to one map per input"),
-                },
+                action: action.transpose(),
             }))
         })
+    }
+}
+
+impl Action {
+    fn transpose(self) -> Self {
+        match self {
+            Self::Gather => Self::Scatter,
+            Self::Scatter => Self::Gather,
+            Self::Clear => Self::Clear,
+            Self::Update { .. } => unreachable!("updates resolve to one map per input"),
+        }
     }
 }
 

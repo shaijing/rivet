@@ -52,7 +52,7 @@ pub(crate) use rules::{
     SpatialRule, SpectralRule, StatisticsRule, StructuredRule, UnaryRule, VectorRule, sum_to_shape,
 };
 pub use transform::{
-    Argnums, Linearization, MultiPullback, Pullback, StructuredPullback, TensorTree,
+    Argnums, JvpStats, Linearization, MultiPullback, Pullback, StructuredPullback, TensorTree,
     TransformError, grad, grad_with_aux, grad_wrt, grad_wrt_with_aux, jvp, jvp_many,
     linear_transpose, linear_transpose_many, linearize, linearize_many, try_jvp_many,
     try_linearize_many, try_vjp, try_vjp_many, try_vjp_structured, value_and_grad,

@@ -1,11 +1,22 @@
 //! A fixed linearization propagates tangent values in primal topological
 //! order. Neither the callback nor its mutable environment is retained.
-use super::{Target, TransformError, core_error, trace_many, vjp};
+use super::{Target, TransformError, core_error, trace_many};
 use crate::autograd::engine::plan::{self, BackwardPlan, SKIP};
 use crate::autograd::graph::{Node, NodeKind, ProductOp, VjpRule};
 use crate::autograd::{self, ActivationRule, ArithmeticRule, ShapeRule, mode, rules};
-use crate::{DType, Device, Error, Result, Shape, Tensor};
+use crate::{DType, Error, Result, Shape, Tensor};
 use std::sync::Arc;
+
+/// Work performed by one tangent sweep, excluding any nested sweeps.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct JvpStats {
+    /// Direct rule calls. A joint rule counts once for all its inputs.
+    pub direct: usize,
+    /// Local transpositions attempted, in execution order.
+    pub local_transposes: Vec<&'static str>,
+    /// Number of explicit basis rows. Built-in rules require none.
+    pub basis_rows: usize,
+}
 
 /// Reusable linear function at fixed primals. Outputs follow callback order.
 pub struct Linearization {
@@ -169,6 +180,21 @@ impl Linearization {
 
     /// Apply one direction per input. The primal callback is never replayed.
     pub fn apply(&self, directions: &[Tensor]) -> Result<Vec<Tensor>> {
+        self.sweep(directions, None)
+    }
+
+    /// Return the tangent values with per-invocation dispatch diagnostics.
+    pub fn apply_with_stats(&self, directions: &[Tensor]) -> Result<(Vec<Tensor>, JvpStats)> {
+        let mut stats = JvpStats::default();
+        let values = self.sweep(directions, Some(&mut stats))?;
+        Ok((values, stats))
+    }
+
+    fn sweep(
+        &self,
+        directions: &[Tensor],
+        mut stats: Option<&mut JvpStats>,
+    ) -> Result<Vec<Tensor>> {
         let _precision = autograd::AutocastGuard::new(None);
         let active = mode::active();
         if !active.contains_id(self.outputs[0].parent) {
@@ -231,7 +257,20 @@ impl Linearization {
                         return Err(autograd::higher_order("jvp", self.inputs[0].dtype));
                     };
                     let (rule, shape, dtype) = &**trace;
-                    if let Some(custom) = rule.custom() {
+                    if rule.custom().is_some()
+                        || matches!(
+                            rule,
+                            VjpRule::Shape(ShapeRule::Stack(_) | ShapeRule::Cat(..))
+                                | VjpRule::Padding(autograd::PaddingRule::Batch { .. })
+                        )
+                    {
+                        if let Some(report) = stats.as_deref_mut() {
+                            if rule.custom().is_some_and(|c| c.transposes_for_jvp()) {
+                                report.local_transposes.push(node.op_name());
+                            } else {
+                                report.direct += 1;
+                            }
+                        }
                         let directions = edges
                             .iter()
                             .map(|&slot| {
@@ -242,7 +281,13 @@ impl Linearization {
                                 }
                             })
                             .collect::<Vec<_>>();
-                        let output = custom.push(&directions)?;
+                        let output = if let Some(custom) = rule.custom() {
+                            custom.push(&directions)?
+                        } else if let VjpRule::Padding(r) = rule {
+                            r.push_batch(&directions, shape)?
+                        } else {
+                            join(rule, shape, &directions)?
+                        };
                         for &slot in edges {
                             if slot != SKIP {
                                 uses[slot] -= 1;
@@ -260,6 +305,9 @@ impl Linearization {
                             continue;
                         }
                         let d = slots[slot].as_ref().expect("live tangent");
+                        if let Some(report) = stats.as_deref_mut() {
+                            report.direct += 1;
+                        }
                         let term = push(node, rule, i, d, shape, *dtype)?;
                         if term.shape() != shape
                             || term.dtype() != *dtype
@@ -300,6 +348,42 @@ impl Linearization {
     }
 }
 
+// Reconstruct the joined tangent once, regardless of how many positions
+// are active. Missing inputs are scalar-zero broadcasts.
+fn join(rule: &VjpRule, shape: &Shape, directions: &[Option<&Tensor>]) -> Result<Tensor> {
+    let (dim, ranges) = match rule {
+        VjpRule::Shape(ShapeRule::Cat(dim, ranges)) => (*dim, Some(ranges)),
+        VjpRule::Shape(ShapeRule::Stack(dim)) => (*dim, None),
+        _ => unreachable!(),
+    };
+    let live = directions.iter().flatten().next().expect("active join");
+    let mut zeros = Vec::new();
+    if directions.iter().any(Option::is_none) {
+        let zero = Tensor::zeros((), live.dtype(), live.device())?;
+        for (i, d) in directions.iter().enumerate() {
+            if d.is_none() {
+                let mut dims = shape.dims().to_vec();
+                if let Some(ranges) = ranges {
+                    dims[dim] = ranges[i].1;
+                } else {
+                    dims.remove(dim);
+                }
+                zeros.push(zero.broadcast_as(dims)?);
+            }
+        }
+    }
+    let mut missing = zeros.iter();
+    let inputs = directions
+        .iter()
+        .map(|d| d.unwrap_or_else(|| missing.next().expect("zero slot")))
+        .collect::<Vec<_>>();
+    if ranges.is_some() {
+        Tensor::cat(&inputs, dim)
+    } else {
+        Tensor::stack(&inputs, dim)
+    }
+}
+
 fn push(
     node: &Node,
     rule: &VjpRule,
@@ -312,8 +396,11 @@ fn push(
     match rule {
         Mixed(rule) => rule.push(node, i, d),
         Add => Ok(d.clone()),
-        Norm(autograd::NormRule::Cast(_)) => rules::cast(d, dtype),
-        Statistics(stat) if mode::active().id == 0 => stat.push(i, d),
+        Norm(r) => r.push(node, i, d, shape, dtype),
+        Extreme(r) => r.push(i, d, shape),
+        Ordering(r) => r.push(d),
+        Vector(r) => r.push(node, i, d, shape),
+        Statistics(stat) => stat.push(node, i, d),
         SumAll { .. } => d.sum_all(),
         Arithmetic(ArithmeticRule::Broadcast(_)) => d.broadcast_as(shape),
         Product { lhs, rhs, op } => {
@@ -360,76 +447,27 @@ fn push(
             | ActivationRule::MaskedSoftmax { .. }
             | ActivationRule::ScaledSoftmax { .. },
         ) => rules::apply(node, rule, i, d),
-        _ => transpose_local(node, rule, i, d, shape, dtype),
-    }
-}
-
-// For a primitive with an existing differentiable adjoint, transpose only
-// that local linear map. No global Jacobian or full reverse sweep is needed.
-fn transpose_local(
-    node: &Node,
-    rule: &VjpRule,
-    i: usize,
-    d: &Tensor,
-    shape: &Shape,
-    dtype: DType,
-) -> Result<Tensor> {
-    let seed = Tensor::zeros(shape, dtype, d.device())?;
-    if seed.elem_count() == 0 || d.elem_count() == 0 {
-        return Ok(seed);
-    }
-    if mode::active().id == 0 {
-        let (_, pb) = vjp(|s| rules::apply_with(node, rule, i, s, true), &seed)?;
-        if pb.output.root.is_some() {
-            return pb.apply(d);
+        Activation(ActivationRule::LogSoftmax { output, dim }) => {
+            let p = rules::project_output(node, output)?.exp()?;
+            d.broadcast_sub(&p.mul(d)?.sum_keepdim(*dim)?)
+        }
+        Activation(ActivationRule::LogSumExp { input, dim }) => {
+            let p = rules::project_input(node, input, 0)?.softmax(*dim)?;
+            p.mul(d)?.sum(*dim)
+        }
+        Index(r) => r.push(i, d, shape),
+        Advanced(r) => r.push(i, d, shape),
+        Mask(r) => r.push(i, d, shape),
+        Padding(r) => r.push(i, d, shape),
+        Spatial(r) => r.push(node, i, d, shape),
+        Spectral(r) => r.push(node, i, d, shape),
+        Interpolation(r) => r.push(node, i, d, shape),
+        Structured(r) => r.push(node, i, d, shape),
+        Affine(r) => r.push(node, i, d, shape),
+        Grid(r) => r.push(node, i, d, shape),
+        Checkpoint(r) => r.push(node, d),
+        Custom(_) | Linearized(_) | Shape(ShapeRule::Cat(..) | ShapeRule::Stack(_)) => {
+            unreachable!("joint rules and linearization metadata are handled before input dispatch")
         }
     }
-    // A nested transform must retain both dependencies of the contraction.
-    // A terminal second-order rule may also produce a detached numeric row.
-    // Contract exact rows individually, never interpreting detachment as zero.
-    match dtype {
-        DType::F32 => rows::<f32>(node, rule, i, d, shape),
-        DType::F64 => rows::<f64>(node, rule, i, d, shape),
-        _ => Err(Error::UnsupportedDTypeForOp { op: "jvp", dtype }),
-    }
-}
-
-fn rows<T: crate::WithDType + crate::cpu_backend::math::FloatElement>(
-    node: &Node,
-    rule: &VjpRule,
-    i: usize,
-    d: &Tensor,
-    shape: &Shape,
-) -> Result<Tensor> {
-    let n = shape.elem_count();
-    let flat = d.flatten_all()?;
-    let row = |index| -> Result<Tensor> {
-        let seed = Tensor::from_exact_iter(
-            (0..n).map(|k| T::from_f64(if k == index { 1. } else { 0. })),
-            shape,
-            &Device::Cpu,
-        )?;
-        let gradient = rules::apply_with(node, rule, i, &seed, true)?;
-        gradient.flatten_all()?.dot(&flat)
-    };
-    if mode::active().id != 0 {
-        let values = (0..n).map(row).collect::<Result<Vec<_>>>()?;
-        let result = Tensor::stack(&values.iter().collect::<Vec<_>>(), 0)?.reshape(shape)?;
-        return rules::cast(&result, T::DTYPE);
-    }
-    Tensor::from_exact_try_iter(
-        (0..n).map(|index| {
-            let dot = row(index)?;
-            match dot.dtype() {
-                DType::F64 => Ok(T::from_f64(dot.to_scalar::<f64>()?)),
-                DType::F32 => Ok(T::from_f64(f64::from(dot.to_scalar::<f32>()?))),
-                other => Err(Error::UnsupportedDTypeForOp {
-                    op: "jvp",
-                    dtype: other,
-                }),
-            }
-        }),
-        shape,
-        d.device(),
-    )
 }

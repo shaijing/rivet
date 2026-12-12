@@ -43,10 +43,64 @@ impl GridRule {
         })))
     }
 
+    // Differentiating a linear argument replaces that argument. A grid
+    // direction occupies one of two symmetric slots, including the slot
+    // reserved for a coordinate-valued output. A bilinear cell has no
+    // higher coordinate term and nearest sampling is locally constant.
+    fn slot(&self, position: usize) -> Option<usize> {
+        if position != GRID {
+            return Some(position);
+        }
+        if self.0.options.mode == ResizeMode::Nearest {
+            return None;
+        }
+        [FIRST, SECOND]
+            .into_iter()
+            .find(|&i| i != self.0.output && self.0.operands[i].is_none())
+    }
+
+    pub(in crate::autograd) fn push(
+        &self,
+        node: &crate::autograd::graph::Node,
+        position: usize,
+        d: &Tensor,
+        shape: &crate::Shape,
+    ) -> Result<Tensor> {
+        let Some(slot) = self.slot(position) else {
+            return Tensor::zeros(shape, d.dtype(), d.device());
+        };
+        let ctx = Context(node, d.requires_grad());
+        let value = self.contract(self.0.output, slot, d.clone(), &ctx)?;
+        Ok(match self.0.options.layout {
+            SpatialLayout::ChannelsFirst => value,
+            SpatialLayout::ChannelsLast => value.permute(&[0, 2, 3, 1])?,
+        })
+    }
+
     pub(super) fn apply(
         &self,
         position: usize,
         grad: &Tensor,
+        ctx: &Context<'_>,
+    ) -> Result<Tensor> {
+        let Some(output) = self.slot(position) else {
+            return Tensor::from_saved(self.0.operands[GRID].as_deref().expect("sampling grid"))?
+                .zeros_like();
+        };
+        let seed = match self.0.options.layout {
+            SpatialLayout::ChannelsFirst => grad.clone(),
+            SpatialLayout::ChannelsLast => grad.permute(&[0, 3, 1, 2])?,
+        };
+        self.contract(output, self.0.output, seed, ctx)
+    }
+
+    // JVP leaves the free slot unchanged. Transposition instead fills the
+    // previous free slot with the incoming cotangent and frees another.
+    fn contract(
+        &self,
+        output: usize,
+        inserted: usize,
+        value: Tensor,
         ctx: &Context<'_>,
     ) -> Result<Tensor> {
         let plan = &self.0;
@@ -56,28 +110,16 @@ impl GridRule {
         };
         let mut args: [Option<Tensor>; 5] = Default::default();
         for (i, saved) in plan.operands.iter().enumerate() {
-            if let Some(value) = saved
-                && (i != position || i == GRID)
+            if let Some(saved) = saved
+                && i != output
+                && i != inserted
             {
-                args[i] = Some(ctx.input(value, i)?);
+                args[i] = Some(ctx.input(saved, i)?);
             }
         }
-        args[plan.output] = Some(if plan.options.layout == SpatialLayout::ChannelsLast {
-            grad.permute(&[0, 3, 1, 2])?
-        } else {
-            grad.clone()
-        });
+        args[inserted] = Some(value);
         let [image, grid, seed, u, v] = args.each_ref().map(Option::as_ref);
         let grid = grid.expect("sampling grid");
-        let output = if position == GRID {
-            // No third coordinate partial exists inside a bilinear cell.
-            if opts.mode == ResizeMode::Nearest || v.is_some() && u.is_some() {
-                return grid.zeros_like();
-            }
-            if u.is_none() { FIRST } else { SECOND }
-        } else {
-            position
-        };
         let value = match output {
             IMAGE => grid_grad::input(
                 seed.expect("image or coordinate adjoint requires seed"),
@@ -113,10 +155,10 @@ impl GridRule {
         value.record_optional(args.each_ref().map(Option::as_ref), || {
             let mut operands = plan.operands.clone();
             operands[output] = None;
-            operands[plan.output] = Some(
-                args[plan.output]
+            operands[inserted] = Some(
+                args[inserted]
                     .as_ref()
-                    .expect("incoming cotangent")
+                    .expect("incoming direction or cotangent")
                     .save_value("grid_sample_backward")?,
             );
             Ok(VjpRule::Grid(Self(Box::new(Sampling {

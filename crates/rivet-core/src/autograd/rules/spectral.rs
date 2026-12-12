@@ -69,6 +69,79 @@ impl SpectralRule {
         })))
     }
 
+    pub(in crate::autograd) fn push(
+        &self,
+        node: &crate::autograd::graph::Node,
+        position: usize,
+        d: &Tensor,
+        shape: &crate::Shape,
+    ) -> Result<Tensor> {
+        let ctx = Context(node, d.requires_grad());
+        let value = match self {
+            Self::Transform {
+                kind,
+                axis,
+                length,
+                norm,
+                ..
+            } => d.spectrum(*axis as isize, Some(*length), *norm, *kind)?,
+            Self::TransformAdjoint {
+                kind,
+                axis,
+                length,
+                norm,
+            } => {
+                let width = shape.dims()[*axis];
+                spectral::transform_adjoint(d, *axis, *length, width, *norm, *kind)?
+                    .record([d], || Ok(VjpRule::Spectral(self.clone())))?
+            }
+            Self::Stft(plan) => {
+                if plan.length == 0 || shape.elem_count() == 0 {
+                    Tensor::zeros(shape, d.dtype(), d.device())?
+                } else if position == 0 {
+                    let w = plan
+                        .window
+                        .as_deref()
+                        .map(|f| ctx.input(f, 1))
+                        .transpose()?;
+                    d.stft(plan.options, w.as_ref())?
+                } else {
+                    let x = ctx.input(plan.signal.as_deref().expect("saved STFT signal"), 0)?;
+                    x.stft(plan.options, Some(d))?
+                }
+            }
+            Self::StftAdjoint(plan) => {
+                // Overlap-add is bilinear in the spectral seed and factor.
+                // Each term substitutes its direction in just one slot.
+                let (seed, factor) = if position == 0 {
+                    (
+                        d.clone(),
+                        plan.factor
+                            .as_deref()
+                            .map(|f| ctx.input(f, 1))
+                            .transpose()?,
+                    )
+                } else {
+                    (
+                        ctx.input(plan.seed.as_deref().expect("saved spectral seed"), 0)?,
+                        Some(d.clone()),
+                    )
+                };
+                FrameAdjoint {
+                    factor: if position == 0 && seed.requires_grad() {
+                        plan.factor.clone()
+                    } else {
+                        None
+                    },
+                    seed: None,
+                    ..**plan
+                }
+                .evaluate(&seed, factor.as_ref())?
+            }
+        };
+        Ok(value)
+    }
+
     pub(super) fn apply(
         &self,
         position: usize,
@@ -166,6 +239,24 @@ impl FrameAdjoint {
         })
     }
 
+    fn evaluate(self, seed: &Tensor, factor: Option<&Tensor>) -> Result<Tensor> {
+        let run = |data: Option<(crate::CpuStorageRef<'_>, &crate::Layout)>| {
+            spectral::frames_adjoint(
+                seed,
+                self.options,
+                self.length,
+                self.width,
+                self.window_grad,
+                data,
+            )
+        };
+        let result = match factor {
+            Some(f) => f.with_cpu_storage_inner(|data, layout| run(Some((data, layout))))?,
+            None => run(None)?,
+        };
+        self.record(result, seed, factor)
+    }
+
     fn apply(&self, position: usize, grad: &Tensor, ctx: &Context<'_>) -> Result<Tensor> {
         if position == 0 {
             // Differentiate the inner VJP with respect to its seed.
@@ -190,23 +281,13 @@ impl FrameAdjoint {
                 .expect("mixed STFT VJP requires a seed"),
             0,
         )?;
-        let result = grad.with_cpu_storage_inner(|data, layout| {
-            spectral::frames_adjoint(
-                &seed,
-                self.options,
-                self.length,
-                self.width,
-                !self.window_grad,
-                Some((data, layout)),
-            )
-        })?;
         Self {
             window_grad: !self.window_grad,
             factor: None,
             seed: None,
             ..*self
         }
-        .record(result, &seed, Some(grad))
+        .evaluate(&seed, Some(grad))
     }
 }
 

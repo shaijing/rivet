@@ -227,6 +227,16 @@ impl CustomRule {
         VjpRule::Custom(Self(Arc::new(kind)))
     }
 
+    pub(super) fn transposes_for_jvp(&self) -> bool {
+        matches!(
+            self.0.as_ref(),
+            Kind::Call(Invocation {
+                direction: Direction::Reverse { .. },
+                ..
+            })
+        )
+    }
+
     pub(super) fn op_name(&self) -> &'static str {
         match self.0.as_ref() {
             Kind::Call(call) => match call.direction {

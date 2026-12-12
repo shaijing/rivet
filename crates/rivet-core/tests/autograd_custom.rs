@@ -144,3 +144,22 @@ fn custom_jvp_rejects_nonlinear_shifted_detached_or_misshapen_tangents() -> Resu
     assert!(x.grad()?.is_none());
     Ok(())
 }
+
+#[test]
+fn sweep_reports_the_transpose_of_a_user_reverse_rule() -> Result<()> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let x = Tensor::full(2f64, (), &CPU)?;
+    let (_, lin) = rivet_core::autograd::linearize_many(
+        |p| custom_vjp(Pair(calls.clone()), p),
+        &[x.clone(), x.clone()],
+    )?;
+    for n in 1..=2 {
+        let (d, stats) = lin.apply_with_stats(&[x.clone(), x.clone()])?;
+        assert_eq!(stats.local_transposes, ["custom_vjp"]);
+        assert_eq!(stats.basis_rows, 0);
+        assert_eq!(d[0].to_scalar::<f64>()?, 8.);
+        assert_eq!(d[1].to_scalar::<f64>()?, 4.);
+        assert_eq!(calls.load(Relaxed), n);
+    }
+    Ok(())
+}

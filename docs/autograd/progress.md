@@ -29,3 +29,11 @@
 
 - 同一组 Rust 目标 290 项通过，Clippy -D warnings 和关闭 feature 的库检查通过。Release Python 1942 项通过，零跳过，沿用上述 CPU JAX 环境。
 - RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd_linearize.py --runs 7 --cpu 6 使用 F64、种子 324、每轮 100 次。长度 16/512/4096 的中位耗时（µs）分别为构建 12.60/15.16/28.67，逐次 JVP 17.32/24.27/67.63，复用正向 4.29/7.86/37.72，复用转置 4.00/6.30/29.79。逐项验证伴随内积。
+
+### 02.5 · 直接切向传播
+
+线性转置阶段提交为 `5f43ca1 feat(core): transpose reusable linearizations`。替换内置原语的局部反向追踪及逐输出基收缩，提供每次扫图独立的 [JvpStats](forward.md)。保留 custom_vjp 的局部转置。单方向 JVP、VJP 与 HVP 只按图传递张量，无需稠密导数矩阵。
+
+- 同一 Rust 范围 303 项通过，Clippy -D warnings 通过。Release Python 2168 项通过，零跳过，包含 179 个入口各八种三层正反组合和直接执行统计、131072 元素插值、三角求解两侧、重复索引、并列与非连续方向。
+- 同机 Release，`RAYON_NUM_THREADS=1 taskset -c 6 .venv/bin/python bench/autograd_slice_jvp.py`，F64、5 轮每轮 10 次。长度 16/128/512 的切片平方和反套前从 12.77/97.83/978.92 µs 到 6.34/6.53/7.59 µs，复测为 6.37/6.22/7.69 µs。测试先对照解析结果。基线使用 5f43ca1。
+- 相同 linearize 微基准的复用正向为 4.17/7.88/37.62 µs，复用转置为 3.98/6.37/29.82 µs。新增诊断只在显式请求时收集路径。后续处理 02.2 的无切空间和符号零。

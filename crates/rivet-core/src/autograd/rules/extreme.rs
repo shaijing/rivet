@@ -20,6 +20,24 @@ pub(crate) struct Group {
 }
 
 impl ExtremeRule {
+    pub(in crate::autograd) fn push(
+        &self,
+        position: usize,
+        d: &Tensor,
+        shape: &Shape,
+    ) -> Result<Tensor> {
+        let Self::Reduce(group) = self else {
+            return self.apply(position, d);
+        };
+        let mask = Tensor::from_saved(&group.selected)?;
+        let counts = mask.to_dtype(d.dtype())?.sum_dims(&group.axes, true)?;
+        let zero = Tensor::zeros((), d.dtype(), d.device())?;
+        mask.where_cond(d, &zero)?
+            .broadcast_div(&counts)?
+            .sum_dims(&group.axes, true)?
+            .reshape(shape)
+    }
+
     pub(crate) fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
         let zero = Tensor::zeros((), grad.dtype(), grad.device())?;
         match self {

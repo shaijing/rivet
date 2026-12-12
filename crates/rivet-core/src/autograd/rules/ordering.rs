@@ -21,6 +21,14 @@ struct Ranks {
 }
 
 impl OrderingRule {
+    pub(in crate::autograd) fn push(&self, d: &Tensor) -> Result<Tensor> {
+        Self {
+            ranks: self.ranks.clone(),
+            transpose: !self.transpose,
+        }
+        .apply(d)
+    }
+
     pub(crate) fn quantile(input: &Tensor, indices: &Tensor, dim: usize, q: f64) -> Result<Self> {
         Ok(Self {
             ranks: Arc::new(Ranks {

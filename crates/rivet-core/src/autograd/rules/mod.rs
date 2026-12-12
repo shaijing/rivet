@@ -76,19 +76,9 @@ impl Context<'_> {
 pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor) -> Result<Tensor> {
     // A linearization made outside this scope can still receive an
     // active direction or cotangent from the caller.
-    apply_with(node, rule, position, grad, grad.requires_grad())
-}
-
-pub(super) fn apply_with(
-    node: &Node,
-    rule: &VjpRule,
-    position: usize,
-    grad: &Tensor,
-    transpose: bool,
-) -> Result<Tensor> {
-    let ctx = Context(node, transpose);
+    let ctx = Context(node, grad.requires_grad());
     match rule {
-        VjpRule::Linearized(trace) => apply_with(node, &trace.0, position, grad, transpose),
+        VjpRule::Linearized(trace) => apply(node, &trace.0, position, grad),
         VjpRule::Mixed(rule) => rule.apply(node, position, grad),
         VjpRule::Checkpoint(rule) => rule.apply(node, grad),
         VjpRule::Custom(rule) => {
@@ -157,4 +147,8 @@ pub(super) fn apply_with(
 
 pub(super) fn project_input(node: &Node, saved: &SavedTensor, position: usize) -> Result<Tensor> {
     Context(node, false).input(saved, position)
+}
+
+pub(super) fn project_output(node: &Node, saved: &SavedTensor) -> Result<Tensor> {
+    Context(node, false).output(saved)
 }

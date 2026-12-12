@@ -89,7 +89,23 @@ impl Tensor {
 impl StatisticsRule {
     /// The Jacobian of a reverse node in its seed is the transpose of
     /// the original Jacobian. In x it is a symmetric Hessian contraction.
-    pub(in crate::autograd) fn push(&self, position: usize, d: &Tensor) -> Result<Tensor> {
+    pub(in crate::autograd) fn push(
+        &self,
+        node: &crate::autograd::graph::Node,
+        position: usize,
+        d: &Tensor,
+    ) -> Result<Tensor> {
+        let ctx = Context(node, d.requires_grad());
+        if ctx.recording() {
+            if position == 1 {
+                return Self {
+                    groups: self.groups.clone(),
+                    seed: None,
+                }
+                .apply(0, d, &ctx);
+            }
+            return self.groups.compose(&ctx, d, self.seed.as_deref());
+        }
         let pass = if position == 1 {
             Pass::Reverse
         } else if self.seed.is_some() {

@@ -129,6 +129,138 @@ impl SpatialRule {
         })
     }
 
+    pub(in crate::autograd) fn push(
+        &self,
+        node: &crate::autograd::graph::Node,
+        position: usize,
+        d: &Tensor,
+        shape: &crate::Shape,
+    ) -> Result<Tensor> {
+        let ctx = super::Context(node, d.requires_grad());
+        let value = match self.0.as_ref() {
+            SpatialOp::Conv {
+                input,
+                weight,
+                options,
+                transpose,
+                ..
+            } => {
+                if position == 2 {
+                    let bias = match options.layout {
+                        SpatialLayout::ChannelsFirst => d.reshape([1, d.elem_count(), 1, 1])?,
+                        SpatialLayout::ChannelsLast => d.clone(),
+                    };
+                    return bias.broadcast_as(shape);
+                }
+                // Forward wrappers already canonicalized the signal, so
+                // pass it directly to the kernel and keep its output layout.
+                let saved = if position == 0 { weight } else { input };
+                let other =
+                    ctx.input(saved.as_deref().expect("convolution factor"), 1 - position)?;
+                let (x, w) = if position == 0 {
+                    (d, &other)
+                } else {
+                    (&other, d)
+                };
+                cpu::conv(x, w, None, *options, *transpose)?.record([x, w], || {
+                    Ok(VjpRule::Spatial(Self::conv(x, w, *options, *transpose)?))
+                })?
+            }
+            SpatialOp::ConvAdjoint {
+                input_grad,
+                factor,
+                seed,
+                options,
+                transpose,
+                ..
+            } => {
+                let saved = if position == 0 { factor } else { seed };
+                let other = ctx.input(saved.as_deref().expect("adjoint factor"), 1 - position)?;
+                let (g, x) = if position == 0 {
+                    (d, &other)
+                } else {
+                    (&other, d)
+                };
+                Self::conv_adjoint(
+                    g,
+                    x,
+                    shape
+                        .dims()
+                        .try_into()
+                        .expect("canonical convolution target"),
+                    *options,
+                    *transpose,
+                    *input_grad,
+                )?
+            }
+            SpatialOp::Pool {
+                layout,
+                options,
+                include_pad,
+                maxima,
+                ..
+            } => {
+                let dims = shape.dims();
+                let output = match layout {
+                    SpatialLayout::ChannelsFirst => [dims[2], dims[3]],
+                    SpatialLayout::ChannelsLast => [dims[1], dims[2]],
+                };
+                let opts = options.map(|o| Pool2dOptions {
+                    layout: SpatialLayout::ChannelsFirst,
+                    ..o
+                });
+                let value = Self::pool_direction(d, output, opts, *include_pad, maxima)?;
+                match layout {
+                    SpatialLayout::ChannelsFirst => value,
+                    SpatialLayout::ChannelsLast => value.permute(&[0, 2, 3, 1])?,
+                }
+            }
+            SpatialOp::PoolAdjoint {
+                options,
+                include_pad,
+                maxima,
+                ..
+            } => {
+                let x = maxima.as_deref().map(Tensor::from_saved).transpose()?;
+                cpu::pool_grad(
+                    d,
+                    shape.dims().try_into().expect("canonical pool target"),
+                    *options,
+                    *include_pad,
+                    x.as_ref(),
+                )?
+                .record([d], || Ok(VjpRule::Spatial(self.clone())))?
+            }
+        };
+        Ok(value)
+    }
+
+    // The JVP and the transpose of the pullback use the same linear map.
+    // The primal selects the winners, even if the direction ranks them differently.
+    fn pool_direction(
+        d: &Tensor,
+        output: [usize; 2],
+        options: Option<Pool2dOptions>,
+        include_pad: bool,
+        maxima: &Option<Arc<SavedTensor>>,
+    ) -> Result<Tensor> {
+        if let Some(saved) = maxima {
+            cpu::pool_selected(&Tensor::from_saved(saved)?, d, output, options)?.record([d], || {
+                Ok(VjpRule::Spatial(Self(Box::new(SpatialOp::Pool {
+                    input_shape: d.dims().try_into().expect("canonical image"),
+                    layout: SpatialLayout::ChannelsFirst,
+                    options,
+                    include_pad,
+                    maxima: maxima.clone(),
+                }))))
+            })
+        } else if let Some(opts) = options {
+            d.avg_pool2d(opts, include_pad)
+        } else {
+            d.adaptive_avg_pool2d(output, SpatialLayout::ChannelsFirst)
+        }
+    }
+
     pub(super) fn apply(
         &self,
         position: usize,
@@ -170,24 +302,7 @@ impl SpatialRule {
                 include_pad,
                 maxima,
             } => {
-                return if let Some(saved) = maxima {
-                    // Gather using the primal's fixed winners, never the maxima
-                    // of the incoming direction. Its transpose scatters again.
-                    cpu::pool_selected(&Tensor::from_saved(saved)?, grad, *output, *options)?
-                        .record([grad], || {
-                            Ok(VjpRule::Spatial(Self(Box::new(SpatialOp::Pool {
-                                input_shape: grad.dims().try_into().expect("canonical image"),
-                                layout: SpatialLayout::ChannelsFirst,
-                                options: *options,
-                                include_pad: *include_pad,
-                                maxima: maxima.clone(),
-                            }))))
-                        })
-                } else if let Some(opts) = options {
-                    grad.avg_pool2d(*opts, *include_pad)
-                } else {
-                    grad.adaptive_avg_pool2d(*output, SpatialLayout::ChannelsFirst)
-                };
+                return Self::pool_direction(grad, *output, *options, *include_pad, maxima);
             }
             SpatialOp::Conv { options, .. } => options.layout,
             SpatialOp::Pool { layout, .. } => *layout,

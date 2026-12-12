@@ -45,6 +45,74 @@ pub(crate) struct Selection {
 }
 
 impl IndexRule {
+    pub(in crate::autograd) fn push(
+        &self,
+        position: usize,
+        d: &Tensor,
+        shape: &Shape,
+    ) -> Result<Tensor> {
+        // Scatter copies its base into the output. Broadcast a single zero
+        // so a source-only tangent needs no extra dense destination.
+        let zeros = || Tensor::zeros((), d.dtype(), d.device())?.broadcast_as(shape);
+        let value = match self {
+            Self::Empty(_) => zeros()?,
+            Self::View(plan) => {
+                let selected = d.read_selection(&plan.positions)?;
+                if plan.reverse.is_empty() {
+                    selected
+                } else {
+                    selected.flip(&plan.reverse)?
+                }
+            }
+            // Read is the adjoint recorded by View's pullback.
+            Self::Read(layout) => Self::fold_selection(d, layout, shape)?,
+            Self::Gather { indexes, dim, .. } => {
+                let ids = Tensor::from_saved(indexes)?;
+                if ids.rank() == 1 && d.rank() > 1 {
+                    d.index_select(&ids, *dim)?
+                } else {
+                    d.gather(&ids, *dim)?
+                }
+            }
+            Self::IndexedAdd {
+                indexes,
+                dim,
+                select,
+            } => {
+                if position == 0 {
+                    return Ok(d.clone());
+                }
+                let ids =
+                    Tensor::from_saved(indexes.as_deref().expect("tracked source needs indexes"))?;
+                if *select {
+                    zeros()?.index_add(&ids, d, *dim)?
+                } else {
+                    // Includes gather's adjoint, which can cover a prefix
+                    // of the destination along every non-index axis.
+                    zeros()?.scatter_add_gather(&ids, d, *dim)?
+                }
+            }
+            Self::Scatter { indexes, dim, .. } => {
+                if position == 0 {
+                    // Clearing the written positions is self-adjoint.
+                    self.apply(position, d)?
+                } else {
+                    zeros()?.scatter(&Tensor::from_saved(indexes)?, d, *dim)?
+                }
+            }
+            Self::Unfold { dim, step, .. } => {
+                d.unfold(*dim, shape.dims()[shape.rank() - 1], *step)?
+            }
+            Self::Windows { dim, step, .. } => d.fold(*dim, shape.dims()[*dim], *step)?,
+        };
+        Ok(value)
+    }
+
+    fn fold_selection(source: &Tensor, positions: &Layout, shape: &Shape) -> Result<Tensor> {
+        crate::cpu_backend::spatial::fold(source, positions, shape.dims())?
+            .record_index(source, || Ok(Self::Read(Box::new(positions.clone()))))
+    }
+
     pub(crate) fn apply(&self, position: usize, grad: &Tensor) -> Result<Tensor> {
         match self {
             Self::Read(layout) => grad.read_selection(layout),
@@ -94,8 +162,7 @@ impl IndexRule {
                     &flipped
                 };
                 // This kernel accumulates source values at arbitrary strided offsets.
-                crate::cpu_backend::spatial::fold(source, &plan.positions, plan.input.dims())?
-                    .record_index(source, || Ok(Self::Read(Box::new(plan.positions.clone()))))
+                Self::fold_selection(source, &plan.positions, &plan.input)
             }
             Self::Gather {
                 input,
