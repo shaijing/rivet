@@ -3,6 +3,32 @@
 use rivet_core::{ComplexTensor, CudaDevice, DType, Device, FftNorm, Result, Tensor};
 
 #[test]
+fn event_survives_producer_drop_and_cross_thread_wait() -> Result<()> {
+    let producer = CudaDevice::new(0)?;
+    let consumer = producer.fork()?;
+    let event = {
+        let source = producer.fork()?;
+        let _data = source.zeros(4096, DType::F32)?;
+        source.record_event()?
+    };
+    drop(producer);
+    let completed = std::thread::spawn(move || -> Result<_> {
+        consumer.wait(&event)?;
+        assert_eq!(consumer.stats().synchronizations, 0);
+        let completed = consumer.record_event()?;
+        consumer.synchronize()?;
+        assert!(event.is_complete()?);
+        assert_eq!(consumer.stats().synchronizations, 1);
+        Ok(completed)
+    })
+    .join()
+    .unwrap()?;
+    completed.synchronize()?;
+    assert!(completed.is_complete()?);
+    Ok(())
+}
+
+#[test]
 fn explicit_copy_events_and_lifetime() -> Result<()> {
     let d = CudaDevice::new(0)?;
     let stream = d.fork()?;

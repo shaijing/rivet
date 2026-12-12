@@ -2,6 +2,20 @@
 
 CPU 张量和设备张量的边界由调用者显式选择。Rust 对 `rivet-core` 开启 `cuda` feature，Python 扩展已启用它。驱动和 CUDA 数学库按需加载，导入模块时不初始化 CUDA。当前绑定选择 CUDA 13。没有驱动、缺少所需库或设备序号无效时显式报错。
 
+## 选择 NVIDIA 主机运行时
+
+Rust 和 Python 可在构建时开启 `nvidia-cuda`。它会同时启用 `cuda`，保留相同的公开接口。构建机需要 CUDA 13 Toolkit 头文件和 libclang。使用非标准安装目录时，设置 `CUDA_TOOLKIT_PATH` 或 `CUDA_HOME`。详见 [NVIDIA cuda-bindings](https://github.com/NVIDIA/cuda-rust/tree/main/cuda-bindings)。
+
+```bash
+cargo test -j 12 -p rivet-core --features nvidia-cuda,autograd --test cuda_runtime --test autograd_cuda
+maturin develop -j 12 --features nvidia-cuda
+.venv/bin/python -m pytest -q tests/cuda/
+```
+
+启用后，`cuda-core` 负责设备枚举、名称和序号查询、主上下文初始化、公开事件和流同步。两套库分别持有同一设备的主上下文。Rivet 核对上下文句柄后，使用带所有者的借用把已有流交给 NVIDIA 接口。每条流只创建一次，事件与张量操作按该流的提交顺序执行。
+
+流的创建和派生、显存分配与拷贝、内部拷贝事件、内存池查询、NVRTC、内核启动、cuBLAS 和 cuFFT 仍由 `cudarc` 提供。仅开启 `cuda` 时继续使用原运行时，默认 Python 构建不需要安装 CUDA Toolkit。运行时不会在两个后端之间自动切换。
+
 ## 生命周期
 
 `CudaDevice::new(ordinal)` 或 `CudaDevice(ordinal)` 持有主上下文和独立非阻塞流。count() 查询设备数量。fork() 在同一设备创建流并等待父流已有的工作。record_event() 在当前流中插入事件，另一流的 wait(event) 只提交依赖。事件的 is_complete() 查询完成状态，事件和设备句柄的 synchronize() 会等待当前事件或当前流。

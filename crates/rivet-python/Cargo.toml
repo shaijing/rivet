@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [features]
+nvidia-cuda = ["rivet-core/nvidia-cuda"]
 lance = ["rivet-data/lance", "rivet-vision/lance"]
 
 [dependencies]

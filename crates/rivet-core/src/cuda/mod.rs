@@ -7,7 +7,7 @@ use cudarc::driver::{CudaContext, CudaSlice, CudaStream, DevicePtrMut, DeviceRep
 use std::{
     fmt::Debug,
     sync::{
-        Arc, OnceLock,
+        Arc,
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
 };
@@ -20,16 +20,12 @@ fn unavailable(name: &str) -> Error {
     Error::Cuda(format!("could not load {name}"))
 }
 
-fn driver() -> Result<()> {
-    static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    // SAFETY: cudarc probes only the installed vendor driver names. It
-    // releases the temporary library without retaining function pointers.
-    if *AVAILABLE.get_or_init(|| unsafe { cudarc::driver::sys::is_culib_present() }) {
-        Ok(())
-    } else {
-        Err(unavailable("CUDA driver"))
-    }
-}
+#[cfg(not(feature = "nvidia-cuda"))]
+#[path = "cudarc_runtime.rs"]
+mod runtime;
+#[cfg(feature = "nvidia-cuda")]
+#[path = "nvidia_runtime.rs"]
+mod runtime;
 
 #[derive(Debug, Default)]
 struct Counters {
@@ -60,13 +56,21 @@ pub struct CudaStats {
 #[derive(Clone, Debug)]
 pub struct CudaDevice {
     stream: Arc<CudaStream>,
+    #[cfg(feature = "nvidia-cuda")]
+    runtime: Arc<cuda_core::Stream>,
     counters: Arc<Counters>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CudaEvent {
-    inner: Arc<cudarc::driver::CudaEvent>,
+    inner: Arc<runtime::Event>,
     counters: Arc<Counters>,
+}
+
+impl Debug for CudaEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CudaEvent").finish_non_exhaustive()
+    }
 }
 
 impl CudaEvent {
@@ -76,8 +80,7 @@ impl CudaEvent {
         Ok(())
     }
     pub fn is_complete(&self) -> Result<bool> {
-        self.inner.context().bind_to_thread().map_err(cuda_error)?;
-        self.inner.try_is_complete().map_err(cuda_error)
+        runtime::is_complete(&self.inner)
     }
 }
 
@@ -145,8 +148,7 @@ fn checked_len(shape: &Shape, dtype: DType) -> Result<usize> {
 
 impl CudaDevice {
     pub fn count() -> Result<usize> {
-        driver()?;
-        Ok(CudaContext::device_count().map_err(cuda_error)? as usize)
+        runtime::count()
     }
     pub fn new(ordinal: usize) -> Result<Self> {
         if ordinal >= Self::count()? {
@@ -154,18 +156,7 @@ impl CudaDevice {
                 "invalid CUDA device ordinal {ordinal}"
             )));
         }
-        let context = CudaContext::new(ordinal).map_err(cuda_error)?;
-        let stream = context.new_stream().map_err(cuda_error)?;
-        Ok(Self {
-            stream,
-            counters: Arc::default(),
-        })
-    }
-    pub fn ordinal(&self) -> usize {
-        self.context().ordinal()
-    }
-    pub fn name(&self) -> Result<String> {
-        self.context().name().map_err(cuda_error)
+        Self::open(ordinal)
     }
     pub fn has_async_alloc(&self) -> bool {
         self.context().has_async_alloc()
@@ -225,23 +216,14 @@ impl CudaDevice {
             synchronizations: c.synchronizations.load(Relaxed),
         }
     }
-    pub fn fork(&self) -> Result<Self> {
-        Ok(Self {
-            stream: self.stream.fork().map_err(cuda_error)?,
-            counters: self.counters.clone(),
-        })
-    }
     pub fn record_event(&self) -> Result<CudaEvent> {
         Ok(CudaEvent {
-            inner: Arc::new(self.stream.record_event(None).map_err(cuda_error)?),
+            inner: Arc::new(self.record()?),
             counters: self.counters.clone(),
         })
     }
-    pub fn wait(&self, event: &CudaEvent) -> Result<()> {
-        self.stream.wait(&event.inner).map_err(cuda_error)
-    }
     pub fn synchronize(&self) -> Result<()> {
-        self.stream.synchronize().map_err(cuda_error)?;
+        self.sync_stream()?;
         self.counters.synchronizations.fetch_add(1, Relaxed);
         Ok(())
     }

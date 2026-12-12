@@ -17,6 +17,30 @@ from rivet import (
 from rivet.autograd import complex_jvp, complex_vjp, grad, no_grad
 
 
+def test_event_survives_producer_drop_and_cross_thread_wait():
+    producer = CudaDevice()
+    consumer = producer.fork()
+    source = producer.fork()
+    data = source.zeros((4096,))
+    event = source.record_event()
+    del data, source, producer
+
+    def wait_and_record(consumer):
+        consumer.wait(event)
+        assert consumer.stats().synchronizations == 0
+        completed = consumer.record_event()
+        consumer.synchronize()
+        assert event.is_complete()
+        assert consumer.stats().synchronizations == 1
+        return completed
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        completed = executor.submit(wait_and_record, consumer).result()
+    del consumer
+    completed.synchronize()
+    assert completed.is_complete()
+
+
 def test_stream_copy_lifetime_and_zero_batch():
     d = CudaDevice()
     assert d.ordinal == 0 and d.name and CudaDevice.count() >= 1
