@@ -16,7 +16,7 @@ pub(crate) fn pool_grad(
         .map_err(|_| Error::StorageAliasConflict {
             op: "pool_backward",
         })?;
-    let crate::Storage::Cpu(storage) = &mut result.storage;
+    let storage = result.storage.cpu_mut()?;
     let range = |axis: usize, i: usize| match options {
         Some(opts) => pool_range(shape[axis + 2], opts, axis, i),
         None => adaptive_range(shape[axis + 2], grad.dims()[axis + 2], i),

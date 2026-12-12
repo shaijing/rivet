@@ -256,7 +256,7 @@ pub(crate) fn fold(x: &Tensor, windows: &Layout, shape: &[usize]) -> Result<Tens
     let mut output = Tensor::zeros(shape, x.dtype(), x.device())?
         .try_into_exclusive()
         .map_err(|_| Error::StorageAliasConflict { op: "fold" })?;
-    let crate::Storage::Cpu(storage) = &mut output.storage;
+    let storage = output.storage.cpu_mut()?;
     x.with_cpu_storage_inner(|input, layout| {
         dispatch!(x, |T| {
             let values = T::cpu_storage_ref_as_slice(input)?;

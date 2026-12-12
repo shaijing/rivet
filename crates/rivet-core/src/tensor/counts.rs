@@ -197,7 +197,7 @@ impl Tensor {
         let mut output = Self::zeros(bins, dtype, self.device())?
             .try_into_exclusive()
             .map_err(|_| Error::StorageAliasConflict { op: "count_bins" })?;
-        let crate::Storage::Cpu(storage) = &mut output.storage;
+        let storage = output.storage.cpu_mut()?;
         if let Some(weights) = weights {
             let dst = f64::cpu_storage_as_mut_slice(storage)?;
             weights

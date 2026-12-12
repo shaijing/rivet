@@ -11,9 +11,9 @@ fn invalid(op: &'static str, reason: &'static str) -> Error {
     Error::InvalidArgument { op, reason }
 }
 
-fn input(tensor: &Tensor) -> (&CpuStorage, &Layout) {
-    let Storage::Cpu(values) = tensor.storage();
-    (values, tensor.layout())
+fn input(tensor: &Tensor) -> Result<(&CpuStorage, &Layout)> {
+    let values = tensor.storage().cpu()?;
+    Ok((values, tensor.layout()))
 }
 
 fn check_float(tensor: &Tensor, op: &'static str) -> Result<()> {
@@ -197,10 +197,10 @@ impl Tensor {
             Self::zeros(self.shape(), self.dtype(), self.device())?
         } else {
             let storage = feature_norm(
-                input(self),
+                input(self)?,
                 width,
-                expanded_weight.as_ref().map(input),
-                expanded_bias.as_ref().map(input),
+                expanded_weight.as_ref().map(input).transpose()?,
+                expanded_bias.as_ref().map(input).transpose()?,
                 eps,
                 center,
             )?;

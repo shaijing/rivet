@@ -46,6 +46,15 @@ impl Tensor {
                 self.mean(dim)
             };
         }
+        if self.device().is_cuda() && dims.len() == self.rank() {
+            self.normalize_axes(dims)?;
+            let out = self.mean_all()?;
+            return if keepdim {
+                out.view(vec![1; self.rank()])
+            } else {
+                Ok(out)
+            };
+        }
         self.aggregate_dims(dims, keepdim, Aggregate::Mean, 0, false)
             .map(|p| p.0)
     }
@@ -246,8 +255,9 @@ impl Tensor {
             correction,
             include_mean,
         };
-        let (values, means) = match self.storage() {
-            Storage::Cpu(storage) => storage.aggregate(&layout, &plan)?,
+        let (values, means) = {
+            let storage = self.storage().cpu()?;
+            storage.aggregate(&layout, &plan)?
         };
         let means = means
             .map(|m| Self::from_exact_owned_storage(Storage::Cpu(m), shape.clone()))
@@ -288,8 +298,9 @@ impl Tensor {
 
     fn scan_dim(&self, dim: usize, op: Scan) -> Result<(Self, Option<Self>)> {
         self.dim(dim)?;
-        let (values, indices) = match self.storage() {
-            Storage::Cpu(storage) => storage.scan(self.layout(), dim, op)?,
+        let (values, indices) = {
+            let storage = self.storage().cpu()?;
+            storage.scan(self.layout(), dim, op)?
         };
         let wrap =
             |storage| Self::from_exact_owned_storage(Storage::Cpu(storage), self.shape().clone());

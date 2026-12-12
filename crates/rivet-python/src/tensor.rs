@@ -31,12 +31,12 @@ impl From<Tensor> for PyTensor {
 }
 
 pub(crate) fn device_from_name(name: &str) -> PyResult<Device> {
-    match name {
-        "cpu" => Ok(Device::Cpu),
-        _ => Err(PyValueError::new_err(format!(
-            "unsupported device {name:?}"
-        ))),
-    }
+    name.parse().map_err(|err| match err {
+        Error::InvalidArgument { .. } => {
+            PyValueError::new_err(format!("unsupported device {name:?}"))
+        }
+        err => to_py_err(err),
+    })
 }
 
 pub(crate) fn dtype_from_name(name: &str) -> PyResult<DType> {
@@ -233,12 +233,8 @@ mod sequence;
 pub(crate) mod spatial;
 pub(crate) mod spectral;
 
-#[pymethods]
 impl PyTensor {
-    /// Create a CPU tensor from array-like values or an existing Rivet Tensor.
-    #[new]
-    #[pyo3(signature = (data, *, dtype=None))]
-    fn new(py: Python<'_>, data: &Bound<'_, PyAny>, dtype: Option<&str>) -> PyResult<Self> {
+    fn from_data(py: Python<'_>, data: &Bound<'_, PyAny>, dtype: Option<&str>) -> PyResult<Self> {
         if let Ok(tensor) = data.extract::<PyRef<'_, PyTensor>>() {
             let tensor = tensor.inner.clone();
             return match dtype {
@@ -274,6 +270,25 @@ impl PyTensor {
             Ok(tensor)
         }
     }
+}
+
+#[pymethods]
+impl PyTensor {
+    /// Create a tensor from array-like values or an existing Rivet Tensor.
+    #[new]
+    #[pyo3(signature = (data, *, dtype=None, device=None))]
+    fn new(
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        dtype: Option<&str>,
+        device: Option<&str>,
+    ) -> PyResult<Self> {
+        let tensor = Self::from_data(py, data, dtype)?;
+        match device {
+            Some(name) => tensor.to_device(py, name),
+            None => Ok(tensor),
+        }
+    }
 
     /// Copy a NumPy array into aligned, Rust-owned CPU storage.
     #[staticmethod]
@@ -282,19 +297,21 @@ impl PyTensor {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (shape, *, dtype="float32"))]
-    fn zeros(py: Python<'_>, shape: Vec<usize>, dtype: &str) -> PyResult<Self> {
+    #[pyo3(signature = (shape, *, dtype="float32",device="cpu"))]
+    fn zeros(py: Python<'_>, shape: Vec<usize>, dtype: &str, device: &str) -> PyResult<Self> {
+        let device = device_from_name(device)?;
         let dtype = dtype_from_name(dtype)?;
-        py.detach(move || Tensor::zeros(shape, dtype, &Device::Cpu))
+        py.detach(move || Tensor::zeros(shape, dtype, &device))
             .map(Self::from)
             .map_err(to_py_err)
     }
 
     #[staticmethod]
-    #[pyo3(signature = (shape, *, dtype="float32"))]
-    fn ones(py: Python<'_>, shape: Vec<usize>, dtype: &str) -> PyResult<Self> {
+    #[pyo3(signature = (shape, *, dtype="float32",device="cpu"))]
+    fn ones(py: Python<'_>, shape: Vec<usize>, dtype: &str, device: &str) -> PyResult<Self> {
+        let device = device_from_name(device)?;
         let dtype = dtype_from_name(dtype)?;
-        py.detach(move || Tensor::ones(shape, dtype, &Device::Cpu))
+        py.detach(move || Tensor::ones(shape, dtype, &device))
             .map(Self::from)
             .map_err(to_py_err)
     }
@@ -316,8 +333,8 @@ impl PyTensor {
     }
 
     #[getter]
-    fn device(&self) -> &'static str {
-        "cpu"
+    fn device(&self) -> String {
+        self.inner.device().to_string()
     }
 
     #[getter]
@@ -340,9 +357,10 @@ impl PyTensor {
 
     fn __repr__(&self) -> String {
         format!(
-            "Tensor(shape={:?}, dtype='{}', device='cpu')",
+            "Tensor(shape={:?}, dtype='{}', device='{}')",
             self.inner.dims(),
-            self.dtype()
+            self.dtype(),
+            self.device()
         )
     }
 
@@ -614,7 +632,18 @@ impl PyTensor {
             .map_err(to_py_err)
     }
 
-    /// Return a tensor on the requested device. Currently only CPU is supported.
+    fn cpu(&self, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| self.inner.cpu())
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+    #[pyo3(signature=(ordinal=0))]
+    fn cuda(&self, py: Python<'_>, ordinal: usize) -> PyResult<Self> {
+        py.detach(|| self.inner.cuda(ordinal))
+            .map(Self::from)
+            .map_err(to_py_err)
+    }
+    /// Return a tensor on the requested device.
     fn to_device(&self, py: Python<'_>, device: &str) -> PyResult<Self> {
         let device = device_from_name(device)?;
         py.detach(|| self.inner.to_device(&device))
@@ -778,7 +807,10 @@ impl PyTensor {
     }
 
     fn __dlpack_device__(&self) -> (i32, i32) {
-        (crate::dlpack::DL_DEVICE_CPU, 0)
+        match self.inner.device() {
+            Device::Cpu => (crate::dlpack::DL_DEVICE_CPU, 0),
+            Device::Cuda(d) => (2, d.ordinal() as i32),
+        }
     }
 
     #[pyo3(signature = (stream=None, max_version=None, dl_device=None, copy=None))]

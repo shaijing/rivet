@@ -105,7 +105,7 @@ def test_copy_and_storage_lifetimes():
     assert tiny.astype("int32").same_storage(tiny)
     assert tiny.to_device("cpu").same_storage(tiny)
     with pytest.raises(ValueError):
-        tiny.to_device("cuda")
+        tiny.to_device("unknown:0")
     full = tiny.copy()
     compact = tiny.force_contiguous()
     assert not full.same_storage(tiny) and full.storage_bytes == 4000

@@ -5,6 +5,20 @@ use crate::{DType, Device, Result};
 use std::sync::Arc;
 
 impl Tensor {
+    /// Return the same CPU view or download the logical CUDA elements.
+    pub fn cpu(&self) -> Result<Self> {
+        self.to_device(&Device::Cpu)
+    }
+
+    #[cfg(feature = "cuda")]
+    /// Move to a visible CUDA ordinal, retaining an existing same-device view.
+    pub fn cuda(&self, ordinal: usize) -> Result<Self> {
+        if self.device().location() == (crate::DeviceLocation::Cuda { ordinal }) {
+            return Ok(self.untracked_alias());
+        }
+        self.to_device(&Device::cuda(ordinal)?)
+    }
+
     /// Waits for all asynchronous work associated with this tensor's device.
     /// CPU tensors are already complete, so this is a no-op on CPU.
     pub fn synchronize(&self) -> Result<()> {

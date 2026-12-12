@@ -4,7 +4,7 @@
 use super::{IndexAction, RandomDraw, TensorSpec};
 use crate::{DType, Device, Error, Layout, Result, Shape, Tensor};
 
-/// CPU floating-point primitives. Binary arithmetic broadcasts from the
+/// Floating-point primitives. Binary arithmetic broadcasts from the
 /// right. Reduction axes are zero-based, distinct and unsigned. An empty
 /// axis list retains the input, including for a scalar.
 #[derive(Clone, Debug)]
@@ -134,7 +134,25 @@ impl Primitive {
     }
 
     fn check_type(&self, dtype: DType, device: &Device) -> Result<()> {
-        if !device.is_cpu() {
+        if device.is_cuda()
+            && !matches!(
+                self,
+                Self::Constant(_)
+                    | Self::Add
+                    | Self::Sub
+                    | Self::Mul
+                    | Self::Div
+                    | Self::Matmul
+                    | Self::Neg
+                    | Self::Sum(..)
+                    | Self::Mean(..)
+                    | Self::Reshape(_)
+                    | Self::Permute(_)
+                    | Self::Broadcast(_)
+                    | Self::Cast(_)
+                    | Self::StopGradient
+            )
+        {
             return Err(Error::UnsupportedBackendOperation { op: self.name() });
         }
         if !matches!(dtype, DType::F32 | DType::F64) {
@@ -164,6 +182,9 @@ impl Primitive {
         for input in inputs {
             self.check_type(input.dtype, &input.device)?;
             check_extent(&input.shape, input.dtype)?;
+            if !input.device.same_device(&inputs[0].device) {
+                return Err(Error::DeviceMismatch);
+            }
             if !matches!(self, Self::Branch(_) | Self::Custom(_)) && input.dtype != inputs[0].dtype
             {
                 return Err(Error::DTypeMismatch {

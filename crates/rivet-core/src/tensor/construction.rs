@@ -212,7 +212,10 @@ impl Tensor {
         if expected != actual {
             return Err(Error::ShapeMismatch { expected, actual });
         }
-        if !storage.device().same_device(device) {
+        // The caller selects a logical device. Keep the storage's actual
+        // stream so synchronize() waits on the producer of this allocation.
+        let owner = storage.device();
+        if !owner.same_device(device) {
             return Err(Error::DeviceMismatch);
         }
         let dtype = storage.dtype();
@@ -220,7 +223,7 @@ impl Tensor {
             Arc::new(storage),
             Layout::contiguous(shape),
             dtype,
-            device.clone(),
+            owner,
         ))
     }
 

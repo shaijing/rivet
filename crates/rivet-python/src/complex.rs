@@ -226,10 +226,8 @@ impl PyComplexTensor {
         self.inner.dtype().name()
     }
     #[getter]
-    fn device(&self) -> &'static str {
-        match self.inner.device() {
-            Device::Cpu => "cpu",
-        }
+    fn device(&self) -> String {
+        self.inner.device().to_string()
     }
     #[getter]
     fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {

@@ -9,12 +9,53 @@ use crate::{DType, Result, Shape, Storage, WithDType};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeviceLocation {
     Cpu,
+    #[cfg(feature = "cuda")]
+    Cuda {
+        ordinal: usize,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
 pub enum Device {
     #[default]
     Cpu,
+    #[cfg(feature = "cuda")]
+    Cuda(crate::CudaDevice),
+}
+
+impl std::fmt::Display for Device {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cpu => f.write_str("cpu"),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => write!(f, "cuda:{}", d.ordinal()),
+        }
+    }
+}
+
+impl std::str::FromStr for Device {
+    type Err = crate::Error;
+    fn from_str(name: &str) -> Result<Self> {
+        if name == "cpu" {
+            return Ok(Self::Cpu);
+        }
+        #[cfg(feature = "cuda")]
+        {
+            if name == "cuda" {
+                return Self::cuda(0);
+            }
+            if let Some(id) = name.strip_prefix("cuda:")
+                && id.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(ordinal) = id.parse()
+            {
+                return Self::cuda(ordinal);
+            }
+        }
+        Err(crate::Error::InvalidArgument {
+            op: "device",
+            reason: "unsupported device name",
+        })
+    }
 }
 
 impl PartialEq for Device {
@@ -32,8 +73,21 @@ impl Hash for Device {
 }
 
 impl Device {
+    #[cfg(feature = "cuda")]
+    pub fn cuda(ordinal: usize) -> Result<Self> {
+        crate::CudaDevice::new(ordinal).map(Self::Cuda)
+    }
+
+    pub fn is_cuda(&self) -> bool {
+        !self.is_cpu()
+    }
+
     pub fn location(&self) -> DeviceLocation {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => DeviceLocation::Cuda {
+                ordinal: d.ordinal(),
+            },
             Self::Cpu => DeviceLocation::Cpu,
         }
     }
@@ -43,15 +97,15 @@ impl Device {
     }
 
     pub fn same_device(&self, rhs: &Self) -> bool {
-        match (self, rhs) {
-            (Self::Cpu, Self::Cpu) => true,
-        }
+        self.location() == rhs.location()
     }
 
     /// Query support for a data dtype. Shapes and auxiliary inputs are
     /// validated separately when the operation runs.
     pub fn supports(&self, op: BackendOp, dtype: DType) -> bool {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => d.supports(op, dtype),
             Self::Cpu => CpuDevice.supports(op, dtype),
         }
     }
@@ -71,6 +125,8 @@ impl Device {
         }
         use BackendOp::*;
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => d.supports_derivative(op, dtype, order),
             Self::Cpu => {
                 matches!(dtype, DType::F32 | DType::F64)
                     && matches!(
@@ -357,6 +413,8 @@ impl Device {
     /// Waits for work submitted to this device. CPU is already synchronous.
     pub fn synchronize(&self) -> Result<()> {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => d.synchronize(),
             Self::Cpu => CpuDevice.synchronize(),
         }
     }
@@ -368,24 +426,32 @@ impl Device {
     /// keeps backend allocation and runtime dispatch in one place.
     pub(crate) fn zeros(&self, shape: &Shape, dtype: DType) -> Result<Storage> {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => BackendDevice::zeros(d, shape, dtype).map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(CpuDevice.zeros(shape, dtype)?)),
         }
     }
 
     pub(crate) fn ones(&self, shape: &Shape, dtype: DType) -> Result<Storage> {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => BackendDevice::ones(d, shape, dtype).map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(CpuDevice.ones(shape, dtype)?)),
         }
     }
 
     pub(crate) fn storage_from_vec<T: WithDType>(&self, data: Vec<T>) -> Result<Storage> {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => d.storage_from_vec(data).map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(CpuDevice.storage_from_vec(data)?)),
         }
     }
 
     pub(crate) fn storage_from_slice<T: WithDType>(&self, data: &[T]) -> Result<Storage> {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => d.storage_from_slice(data).map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(CpuDevice.storage_from_slice(data)?)),
         }
     }
@@ -395,6 +461,10 @@ impl Device {
         buffer: AlignedBuffer<T>,
     ) -> Result<Storage> {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => d
+                .upload_storage(&crate::CpuStorage::from_aligned_buffer(buffer), None)
+                .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(
                 crate::cpu_backend::CpuStorage::from_aligned_buffer(buffer),
             )),
@@ -407,6 +477,10 @@ impl Device {
         I: ExactSizeIterator<Item = T>,
     {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => d
+                .upload_storage(&T::into_cpu_storage_iter(data)?, None)
+                .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_iter(data)?)),
         }
     }
@@ -417,6 +491,10 @@ impl Device {
         I: ExactSizeIterator<Item = Result<T>>,
     {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => d
+                .upload_storage(&T::try_into_cpu_storage_iter(data)?, None)
+                .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(T::try_into_cpu_storage_iter(data)?)),
         }
     }
@@ -427,6 +505,10 @@ impl Device {
         F: FnOnce(&mut dyn FnMut(T) -> Result<()>) -> Result<()>,
     {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => d
+                .upload_storage(&T::into_cpu_storage_with(len, fill)?, None)
+                .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_with(len, fill)?)),
         }
     }
@@ -437,6 +519,10 @@ impl Device {
         F: FnOnce(&mut ExactOutput<T>) -> Result<()>,
     {
         match self {
+            #[cfg(feature = "cuda")]
+            Self::Cuda(d) => d
+                .upload_storage(&T::into_cpu_storage_writer(len, fill)?, None)
+                .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_writer(len, fill)?)),
         }
     }

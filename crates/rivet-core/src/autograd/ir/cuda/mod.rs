@@ -4,7 +4,7 @@
 mod derivative;
 mod donation;
 mod emit;
-mod gemm;
+use crate::cuda::gemm;
 mod mesh;
 use super::{Primitive, Program, TensorSpec};
 use crate::{
@@ -52,7 +52,10 @@ impl Program {
         let mut tables = Vec::with_capacity(program.steps.len());
         for (i, s) in program.steps.iter().enumerate() {
             let gemm = if matches!(s.op, Primitive::Matmul) {
-                gemm::Plan::for_operands(program.spec(s.args[0]), program.spec(s.args[1]))
+                gemm::Plan::for_operands(
+                    &program.spec(s.args[0]).shape,
+                    &program.spec(s.args[1]).shape,
+                )
             } else {
                 None
             };
@@ -184,7 +187,7 @@ impl CudaProgram {
             let value = match op {
                 Step::Literal(t) => t.clone(),
                 Step::Gemm(plan, handle) => {
-                    plan.run(handle, self.device(), args[0], args[1], &step.spec)?
+                    plan.run(handle, self.device(), args[0], args[1], &step.spec.shape)?
                 }
                 Step::Identity => args[0].clone(),
                 Step::Empty => self.device().zeros(&step.spec.shape, step.spec.dtype)?,

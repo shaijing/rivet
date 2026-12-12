@@ -119,7 +119,9 @@ pub fn observe_live_morsels<'a>(
             );
             let bytes = tensor.storage_bytes();
             if bytes != 0 {
-                let id = tensor.storage_base_ptr() as usize;
+                // Views share the Storage allocation, including for CUDA tensors
+                // whose host base pointer is unavailable.
+                let id = tensor.weak_storage().as_ptr().addr();
                 allocations
                     .entry(id)
                     .and_modify(|capacity| *capacity = (*capacity).max(bytes))

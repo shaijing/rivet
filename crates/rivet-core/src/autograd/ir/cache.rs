@@ -57,7 +57,9 @@ impl Entry {
     }
 }
 
-type Entries<K> = Mutex<HashMap<(Vec<TensorSpec>, K), Arc<Entry>>>;
+// Runtime stream handles are not part of a specialization key.
+type InputKey = (crate::Shape, crate::DType, crate::DeviceLocation);
+type Entries<K> = Mutex<HashMap<(Vec<InputKey>, K), Arc<Entry>>>;
 
 /// Static values are immutable keys. Closures should use explicit inputs
 /// for all dependencies that change between calls.
@@ -80,7 +82,13 @@ impl<K: Clone + Hash + Eq, F> StaticJit<K, F> {
     fn lookup(&self, specs: &[TensorSpec], key: &K) -> Result<Arc<Entry>> {
         let mut map = self.entries.lock().map_err(|_| poisoned())?;
         Ok(map
-            .entry((specs.to_vec(), key.clone()))
+            .entry((
+                specs
+                    .iter()
+                    .map(|s| (s.shape.clone(), s.dtype, s.device.location()))
+                    .collect(),
+                key.clone(),
+            ))
             .or_default()
             .clone())
     }

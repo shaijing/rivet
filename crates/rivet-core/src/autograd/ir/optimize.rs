@@ -15,7 +15,13 @@ enum Attribute<'a> {
     Branch((usize, usize)),
     Index((u64, usize, &'a [usize], bool)),
     Scalar(u64, DType),
-    Random(&'a super::RandomDraw),
+    Random(
+        crate::RandomKey,
+        &'a crate::Shape,
+        DType,
+        crate::DeviceLocation,
+        usize,
+    ),
     Axes(&'a [usize], bool),
 }
 
@@ -28,7 +34,16 @@ impl Primitive {
             Branch(b) => Attribute::Branch(b.key()),
             Constant(t) => Attribute::Bits(t.id().as_u64()),
             Scalar(x, d) => Attribute::Scalar(x.to_bits(), *d),
-            Random(draw) => Attribute::Random(draw),
+            Random(draw) => {
+                let spec = draw.spec();
+                Attribute::Random(
+                    draw.key(),
+                    &spec.shape,
+                    spec.dtype,
+                    spec.device.location(),
+                    draw.batch_rank(),
+                )
+            }
             Index(action) | IndexedAdd(action) => Attribute::Index(action.key()),
             Special(op) => Attribute::Special(*op),
             Cast(dtype) => Attribute::Cast(*dtype),

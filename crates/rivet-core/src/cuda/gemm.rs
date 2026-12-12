@@ -1,6 +1,6 @@
 //! cuBLAS contracts dense matrices and equal batch prefixes. The generated
 //! CUDA matrix kernel handles broadcasts, vector promotion and empty K.
-use super::{Buffer, CudaDevice, CudaTensor, Error, Result, TensorSpec, cuda_error};
+use super::{Buffer, CudaDevice, CudaTensor, Error, Result, Shape, cuda_error};
 use cudarc::{
     cublas::{
         CudaBlas, Gemm, GemmConfig, StridedBatchedConfig,
@@ -10,21 +10,21 @@ use cudarc::{
 };
 use std::sync::{Arc, OnceLock};
 
-pub(super) struct Plan {
+pub(crate) struct Plan {
     rows: i32,
     cols: i32,
     inner: i32,
     batch: i32,
 }
 impl Plan {
-    pub fn for_operands(lhs: &TensorSpec, rhs: &TensorSpec) -> Option<Self> {
-        let [a @ .., m, k] = lhs.shape.dims() else {
+    pub fn for_operands(lhs: &Shape, rhs: &Shape) -> Option<Self> {
+        let [a @ .., m, k] = lhs.dims() else {
             return None;
         };
-        let [b @ .., l, n] = rhs.shape.dims() else {
+        let [b @ .., l, n] = rhs.dims() else {
             return None;
         };
-        if a != b || k != l || *k == 0 || *m == 0 || *n == 0 || lhs.shape.elem_count() == 0 {
+        if a != b || k != l || *k == 0 || *m == 0 || *n == 0 || lhs.elem_count() == 0 {
             return None;
         }
         Some(Self {
@@ -114,15 +114,15 @@ impl Plan {
         d: &CudaDevice,
         x: &CudaTensor,
         y: &CudaTensor,
-        spec: &TensorSpec,
+        spec: &Shape,
     ) -> Result<CudaTensor> {
-        let len = spec.shape.elem_count();
+        let len = spec.elem_count();
         let data = match (x.buffer(), y.buffer()) {
             (Buffer::F32(a), Buffer::F32(b)) => Buffer::F32(self.product(handle, d, a, b, len)?),
             (Buffer::F64(a), Buffer::F64(b)) => Buffer::F64(self.product(handle, d, a, b, len)?),
             _ => return Err(Error::Cuda("cuBLAS operand types differ".into())),
         };
         d.count_kernel();
-        d.wrap(spec.shape.clone(), data)
+        d.wrap(spec.clone(), data)
     }
 }

@@ -160,10 +160,8 @@ macro_rules! metadata {
                 self.metadata().dtype.name()
             }
             #[getter]
-            fn device(&self) -> &'static str {
-                match self.metadata().device {
-                    rivet_core::Device::Cpu => "cpu",
-                }
+            fn device(&self) -> String {
+                self.metadata().device.to_string()
             }
         }
     };

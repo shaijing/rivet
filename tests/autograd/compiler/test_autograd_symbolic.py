@@ -130,10 +130,9 @@ def test_reject_mismatched_seeds_then_reuse():
         linear(Tangent.Zero)
     with pytest.raises(TypeError):
         linear.transpose([x, Tangent.NoTangent])
-    # This build can only construct CPU tensors. A foreign seed cannot
-    # be created by requesting an unregistered device.
+    # An unregistered device cannot provide a foreign seed.
     with pytest.raises(ValueError, match="device"):
-        x.copy_to("cuda")
+        x.copy_to("unknown:0")
     dx, di = linear(x.copy_to("cpu"), Tangent.NoTangent)
     assert dx.item() == 3 and di is Tangent.NoTangent
 

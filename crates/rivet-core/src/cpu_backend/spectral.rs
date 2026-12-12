@@ -170,7 +170,7 @@ fn output<T: WithDType>(
     let mut result = result
         .try_into_exclusive()
         .map_err(|_| Error::StorageAliasConflict { op: "fft" })?;
-    let Storage::Cpu(storage) = &mut result.storage;
+    let storage = result.storage.cpu_mut()?;
     let out = T::cpu_storage_as_mut_slice(storage)?;
     x.with_cpu_storage_inner(|data, _| f(T::cpu_storage_ref_as_slice(data)?, out))?;
     Ok(result.into_tensor())
@@ -316,7 +316,8 @@ fn stft<T: WithDType + FftNum + FloatElement>(
             return Ok(());
         }
         let window = window
-            .map(|(Storage::Cpu(storage), layout)| {
+            .map(|(data, layout)| {
+                let storage = data.cpu()?;
                 Ok::<_, Error>((T::cpu_storage_as_slice(storage)?, layout))
             })
             .transpose()?;

@@ -1,5 +1,52 @@
 # Tensor padding, masking and backend capabilities
 
+## CUDA tensors
+
+Build `rivet-core` with `cuda` or `nvidia-cuda`. The Python extension enables
+`cuda` by default. See [host runtime selection](../autograd/cuda_runtime.md)
+for the optional NVIDIA runtime. The ordinary `Tensor` API works with either.
+The examples require a CUDA device, NVRTC and cuBLAS.
+
+```rust
+use rivet_core::{Device, Tensor};
+
+fn main() -> rivet_core::Result<()> {
+    let gpu = Device::cuda(0)?;
+    let x = Tensor::from_slice(&[1f32, 2., 3., 4.], [2, 2], &gpu)?;
+    let gram = x.matmul(&x.t()?)?;
+    assert_eq!(gram.cpu()?.to_vec::<f32>()?, [5., 11., 11., 25.]);
+    Ok(())
+}
+```
+
+```python
+from rivet import Tensor
+
+x = Tensor([[1., 2.], [3., 4.]], dtype="float32", device="cuda:0").require_grad()
+loss = x.square().sum()
+loss.backward()
+assert x.grad.device == "cuda:0"
+assert x.grad.cpu().numpy().tolist() == [[2., 4.], [6., 8.]]
+```
+
+`cuda` selects ordinal zero. `cuda:N` selects a visible device. The logical
+location includes the ordinal and is independent of stream identity.
+`x.cuda()` and `x.cpu()` use `to_device`. On the same device this preserves
+storage and layout. Use `copy_to` for independent contiguous storage. CPU
+and CUDA operands in a binary operation must be moved to a common device
+explicitly. A differentiable transfer copies the gradient back to its source.
+
+CUDA storage currently accepts F32 and F64. Supported eager paths include
+views, contiguous copies, casts between those two types, broadcast arithmetic,
+square, sum, mean, dot and matrix products. Strided kernels accept up to 32
+axes. Unsupported operations return errors. Use `cpu()` before accessing
+host data via NumPy, DLPack or Rust slices. For a tracked value use
+`detach().cpu()` before exporting it. The low-level Rust `storage_base_ptr()`
+returns null for CUDA allocations.
+
+See the [Rust](../../crates/rivet-core/tests/cuda/cuda_runtime.rs) and
+[Python](../../tests/cuda/test_tensor_device.py) device tests.
+
 ## Masked values
 
 A mask is a `uint8` tensor. Every nonzero byte selects the fill value.
@@ -81,8 +128,8 @@ borders and add contributions from repeated positions in the other modes.
 
 ## Device contract
 
-CPU is the only implemented device. The capability query checks a data dtype
-on that device. Shape compatibility, index dtype, auxiliary masks and memory
+CPU is the default device. The capability query checks the data dtype on
+the selected device. Shape compatibility, index dtype, auxiliary masks and memory
 limits are checked by the operation itself.
 
 ```python
@@ -159,12 +206,8 @@ Every result owns an independent contiguous allocation, including repeated
 inputs. Python releases the GIL once for the batch. CPU copies complete
 before return. Empty batches produce an empty list.
 
-The CPU is the only device. A future device needs a concrete
-`BackendDevice` and `BackendStorage` pair, transfer implementations for
-both endpoints and tests for noncontiguous inputs and lifetime management.
-Asynchronous reads would need an owner that keeps source and destination
-storage alive through completion and reports deferred errors. Streams would
-also need ordering, synchronization and interoperability rules for DLPack.
+CUDA copies use the destination stream and protect source storage until
+the read completes. Call `synchronize()` to wait for queued work.
 Current capability queries only advertise implemented operations. A
 successful dtype check still requires valid shapes and options. For example,
 integer interpolation supports nearest sampling, while linear sampling

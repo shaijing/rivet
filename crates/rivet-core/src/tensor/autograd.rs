@@ -55,7 +55,7 @@ impl Tensor {
         if !matches!(self.dtype(), DType::F32 | DType::F64) {
             return Err(invalid("gradient tracking requires float32 or float64"));
         }
-        if !self.0.storage.can_transfer_exclusively() {
+        if !self.0.storage.is_rivet_owned() {
             return Err(invalid("gradient tracking requires Rivet-owned storage"));
         }
         Ok(())
@@ -210,7 +210,7 @@ impl Tensor {
         op: &'static str,
         layout: impl FnOnce() -> SavedLayout,
     ) -> Result<Arc<SavedTensor>> {
-        if !self.0.storage.can_transfer_exclusively() {
+        if !self.0.storage.is_rivet_owned() {
             return Err(self.grad_error(
                 AutogradErrorKind::BackwardUnsupported,
                 op,

@@ -2,7 +2,7 @@
 //! their logical indices, so the original input can be released immediately.
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::math::FloatElement;
-use crate::{DType, Error, Result, Shape, Storage, StridedIndex, Tensor, WithDType};
+use crate::{DType, Error, Result, Shape, StridedIndex, Tensor, WithDType};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -43,7 +43,7 @@ impl OrderingRule {
     }
 
     pub(crate) fn apply(&self, grad: &Tensor) -> Result<Tensor> {
-        let Storage::Cpu(data) = self.ranks.indices.storage.as_ref();
+        let data = self.ranks.indices.storage.as_ref().cpu()?;
         let (indices, rest) = i64::cpu_storage_as_slice(data)?.as_chunks::<2>();
         debug_assert!(rest.is_empty());
         let result = match (self.ranks.dtype, self.transpose) {
@@ -82,7 +82,7 @@ impl Ranks {
             .map_err(|_| Error::StorageAliasConflict {
                 op: "quantile_backward",
             })?;
-        let Storage::Cpu(storage) = &mut result.storage;
+        let storage = result.storage.cpu_mut()?;
         let dst = T::cpu_storage_as_mut_slice(storage)?;
         let step = self.input.dims()[self.dim + 1..].iter().product::<usize>();
         let width = self.input.dims()[self.dim];

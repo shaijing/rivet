@@ -268,7 +268,7 @@ impl Draft {
             return Err(invalid("signature", 0, "invalid definition count"));
         }
         for (idx, s) in self.specs.iter().chain(&self.residuals).enumerate() {
-            if !matches!(s.dtype, DType::F32 | DType::F64) || !s.device.is_cpu() {
+            if !matches!(s.dtype, DType::F32 | DType::F64) {
                 return Err(invalid("signature", idx, "unsupported tangent type"));
             }
             TensorSpec::new(&s.shape, s.dtype, s.device.clone())?;

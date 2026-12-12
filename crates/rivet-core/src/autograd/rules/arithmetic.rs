@@ -4,7 +4,7 @@ mod scaled;
 use super::{Context, cast};
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::math::FloatElement;
-use crate::{DType, Error, Result, Shape, Storage, Tensor, WithDType};
+use crate::{DType, Error, Result, Shape, Tensor, WithDType};
 use scaled::Partial;
 pub(super) use scaled::product;
 use std::sync::Arc;
@@ -80,6 +80,12 @@ impl ArithmeticRule {
                     op: "backward",
                     reason: "missing numerator for division",
                 })?;
+                if grad.device().is_cuda() {
+                    // Keep both operands in the graph for nested reverse mode.
+                    let a = ctx.input(x, 0)?;
+                    let b = ctx.input(denominator, 1)?;
+                    return grad.div(&b)?.mul(&a.div(&b)?)?.neg();
+                }
                 weighted(
                     Partial::Denominator,
                     x,
@@ -239,7 +245,7 @@ fn evaluate(
 }
 
 fn values<T: WithDType + FloatElement>(t: &SavedTensor) -> Result<impl Iterator<Item = f64> + '_> {
-    let Storage::Cpu(data) = t.storage.as_ref();
+    let data = t.storage.as_ref().cpu()?;
     let data = T::cpu_storage_as_slice(data)?;
     Ok(t.layout.strided_index().map(|i| data[i].to_f64()))
 }
@@ -262,7 +268,7 @@ fn typed<T: WithDType + FloatElement>(
     };
     // The forward checks integer exponents fit i32. Read them directly as f64
     // to keep parity above 2^24 without materializing an expanded exponent.
-    let Storage::Cpu(data) = t.storage.as_ref();
+    let data = t.storage.as_ref().cpu()?;
     macro_rules! integers {
         ($a:expr) => {{
             let y = t.layout.strided_index().map(|j| $a[j] as f64);
@@ -299,7 +305,7 @@ fn scalar(y: &Operand<&Arc<SavedTensor>>) -> Option<f64> {
     if t.layout.stride().iter().any(|&s| s != 0) || t.layout.elem_count() == 0 {
         return None;
     }
-    let Storage::Cpu(data) = t.storage.as_ref();
+    let data = t.storage.as_ref().cpu().ok()?;
     let i = t.layout.start_offset();
     use crate::CpuStorageRef::*;
     Some(match data.as_ref() {
@@ -328,7 +334,7 @@ fn contiguous<T: WithDType + FloatElement>(
     let Some((c, d)) = grad.layout().contiguous_offsets() else {
         return Ok(None);
     };
-    let Storage::Cpu(data) = x.storage.as_ref();
+    let data = x.storage.as_ref().cpu()?;
     let x = &T::cpu_storage_as_slice(data)?[a..b];
     grad.with_cpu_storage_inner(|storage, _| {
         let g = &T::cpu_storage_ref_as_slice(storage)?[c..d];
@@ -338,7 +344,7 @@ fn contiguous<T: WithDType + FloatElement>(
                 let Some((start, end)) = t.layout.contiguous_offsets() else {
                     return Ok(None);
                 };
-                let Storage::Cpu(data) = t.storage.as_ref();
+                let data = t.storage.as_ref().cpu()?;
                 let y = &T::cpu_storage_as_slice(data)?[start..end];
                 if !bounded(y) || !bounded(x) || !bounded(g) {
                     return Ok(None);
@@ -358,7 +364,7 @@ fn contiguous<T: WithDType + FloatElement>(
                     && t.layout.elem_count() > 1 =>
             {
                 let (start, end) = t.layout.contiguous_offsets().expect("contiguous exponent");
-                let Storage::Cpu(data) = t.storage.as_ref();
+                let data = t.storage.as_ref().cpu()?;
                 let exponents = &T::cpu_storage_as_slice(data)?[start..end];
                 Tensor::from_exact_iter(
                     pairs.zip(exponents).map(|((x, g), n)| {

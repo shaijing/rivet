@@ -41,8 +41,9 @@ macro_rules! pair {
 
 impl Tensor {
     fn numeric_unary(&self, op: Unary, name: &'static str) -> Result<Self> {
-        let storage = match self.storage() {
-            Storage::Cpu(values) => Storage::Cpu(values.numeric_unary(self.layout(), op, name)?),
+        let storage = {
+            let values = self.storage().cpu()?;
+            Storage::Cpu(values.numeric_unary(self.layout(), op, name)?)
         };
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
@@ -67,10 +68,10 @@ impl Tensor {
         };
         let lhs = expand(self)?;
         let rhs = expand(other)?;
-        let storage = match (lhs.storage(), rhs.storage()) {
-            (Storage::Cpu(x), Storage::Cpu(y)) => {
-                Storage::Cpu(x.numeric_pair(lhs.layout(), y, rhs.layout(), op, name)?)
-            }
+        let storage = {
+            let x = lhs.storage().cpu()?;
+            let y = rhs.storage().cpu()?;
+            Storage::Cpu(x.numeric_pair(lhs.layout(), y, rhs.layout(), op, name)?)
         };
         let output = Self::from_exact_owned_storage(storage, shape)?;
         #[cfg(feature = "autograd")]
@@ -116,12 +117,14 @@ impl Tensor {
         };
         let mask = mask
             .as_ref()
-            .map(|m| match m.storage() {
-                Storage::Cpu(values) => u8::cpu_storage_as_slice(values).map(|v| (v, m.layout())),
+            .map(|m| {
+                let values = m.storage().cpu()?;
+                u8::cpu_storage_as_slice(values).map(|v| (v, m.layout()))
             })
             .transpose()?;
-        let storage = match self.storage() {
-            Storage::Cpu(x) => Storage::Cpu(x.softmax(self.layout(), dim, mask, log)?),
+        let storage = {
+            let x = self.storage().cpu()?;
+            Storage::Cpu(x.softmax(self.layout(), dim, mask, log)?)
         };
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }

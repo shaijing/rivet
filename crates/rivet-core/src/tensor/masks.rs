@@ -3,10 +3,8 @@ use crate::cpu_backend::masks::{self, Tolerance};
 use crate::{CpuStorage, DType, Error, Layout, Result, Shape, Storage, WithDType};
 
 impl Tensor {
-    fn mask_input(&self) -> (&CpuStorage, &Layout) {
-        match self.storage() {
-            Storage::Cpu(data) => (data, self.layout()),
-        }
+    fn mask_input(&self) -> Result<(&CpuStorage, &Layout)> {
+        Ok((self.storage().cpu()?, self.layout()))
     }
 
     fn mask_pair(&self, other: &Self) -> Result<(Self, Self)> {
@@ -24,7 +22,7 @@ impl Tensor {
     }
 
     pub(super) fn classify(&self, predicate: impl Fn(f64) -> bool) -> Result<Self> {
-        let (data, layout) = self.mask_input();
+        let (data, layout) = self.mask_input()?;
         let mask = masks::classify(data, layout, predicate)?;
         Self::from_exact_owned_storage(Storage::Cpu(mask), self.shape().clone())
     }
@@ -43,7 +41,7 @@ impl Tensor {
     }
     /// Stop on the first NaN without materializing a mask.
     pub fn contains_nan(&self) -> Result<bool> {
-        let (data, layout) = self.mask_input();
+        let (data, layout) = self.mask_input()?;
         Ok(masks::contains_nan(data, layout))
     }
 
@@ -54,7 +52,7 @@ impl Tensor {
         if self.dtype().is_int() {
             return Ok(self.clone());
         }
-        let (data, layout) = self.mask_input();
+        let (data, layout) = self.mask_input()?;
         let values = masks::nan_to_num(data, layout, nan, posinf, neginf)?;
         let output = Self::from_exact_owned_storage(Storage::Cpu(values), self.shape().clone())?;
         #[cfg(feature = "autograd")]
@@ -81,7 +79,7 @@ impl Tensor {
 
     fn logical(&self, rhs: &Self, op: impl Fn(bool, bool) -> bool) -> Result<Self> {
         let (a, b) = self.mask_pair(rhs)?;
-        let output = masks::logical(a.mask_input(), b.mask_input(), op)?;
+        let output = masks::logical(a.mask_input()?, b.mask_input()?, op)?;
         Self::from_exact_owned_storage(Storage::Cpu(output), a.shape().clone())
     }
 
@@ -109,7 +107,7 @@ impl Tensor {
         } else {
             Shape::from(())
         };
-        let (data, layout) = self.mask_input();
+        let (data, layout) = self.mask_input()?;
         let output = masks::reduce_truth(data, layout, dim, all, &shape)?;
         Self::from_exact_owned_storage(Storage::Cpu(output), shape)
     }
@@ -130,7 +128,7 @@ impl Tensor {
     pub fn mask_select(&self, mask: &Self) -> Result<Self> {
         check_untracked!("mask_select", mask);
         let (x, mask) = self.mask_pair(mask)?;
-        let values = masks::mask_select(x.mask_input(), mask.mask_input())?;
+        let values = masks::mask_select(x.mask_input()?, mask.mask_input()?)?;
         let shape = Shape::from(values.len());
         let output = Self::from_exact_owned_storage(Storage::Cpu(values), shape)?;
         #[cfg(feature = "autograd")]
@@ -146,7 +144,7 @@ impl Tensor {
     }
     /// Row-major nonzero coordinates as I64 `[hits, rank]`, including `[hits, 0]` for scalars.
     pub fn argwhere(&self) -> Result<Self> {
-        let (data, layout) = self.mask_input();
+        let (data, layout) = self.mask_input()?;
         let (values, shape) = masks::argwhere(data, layout)?;
         Self::from_exact_owned_storage(Storage::Cpu(values), shape)
     }
@@ -227,7 +225,7 @@ impl Tensor {
             let stride = crate::shape::checked_element_count(&self.dims()[axis..])?;
             let outer_stride = num_classes * stride;
             let values = T::cpu_storage_as_mut_slice(&mut output)?;
-            let (labels, layout) = self.mask_input();
+            let (labels, layout) = self.mask_input()?;
             masks::visit_labels(labels, layout, num_classes, ignore_index, |i, label| {
                 let outer = i / stride;
                 let inner = i % stride;
@@ -269,7 +267,7 @@ impl Tensor {
     pub fn is_close(&self, other: &Self, rtol: f64, atol: f64, equal_nan: bool) -> Result<Self> {
         let (a, b, tol) = self.close_inputs(other, rtol, atol, equal_nan)?;
         Self::from_exact_writer(a.shape().clone(), a.device(), |out| {
-            masks::compare_close(a.mask_input(), b.mask_input(), tol, Some(out))?;
+            masks::compare_close(a.mask_input()?, b.mask_input()?, tol, Some(out))?;
             Ok(())
         })
     }
@@ -277,6 +275,6 @@ impl Tensor {
     /// Stop at the first mismatch. Empty broadcasts compare equal.
     pub fn all_close(&self, other: &Self, rtol: f64, atol: f64, equal_nan: bool) -> Result<bool> {
         let (a, b, tol) = self.close_inputs(other, rtol, atol, equal_nan)?;
-        masks::compare_close(a.mask_input(), b.mask_input(), tol, None)
+        masks::compare_close(a.mask_input()?, b.mask_input()?, tol, None)
     }
 }

@@ -1,7 +1,7 @@
 //! A selection maps logical output positions to logical input positions.
 //! Both the primal storage and the index arrays can be released after recording.
 use crate::autograd::{VjpRule, no_grad};
-use crate::{DType, Error, Layout, Result, Shape, Storage, Tensor, WithDType};
+use crate::{DType, Error, Layout, Result, Shape, Tensor, WithDType};
 use std::sync::Arc;
 
 // A logical index is always strictly less than the element count.
@@ -229,7 +229,7 @@ impl Map {
             .map_err(|_| Error::StorageAliasConflict {
                 op: "advanced_backward",
             })?;
-        let Storage::Cpu(storage) = &mut output.storage;
+        let storage = output.storage.cpu_mut()?;
         let dst = T::cpu_storage_as_mut_slice(storage)?;
         if clear {
             for offset in offsets {

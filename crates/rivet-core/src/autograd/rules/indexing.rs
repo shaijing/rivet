@@ -86,7 +86,8 @@ impl IndexRule {
     }
 
     fn fold_selection(source: &Tensor, positions: &Layout, shape: &Shape) -> Result<Tensor> {
-        crate::cpu_backend::spatial::fold(source, positions, shape.dims())?
+        source
+            .fold_layout(positions, shape.dims())?
             .record_index(source, || Ok(Self::Read(Box::new(positions.clone()))))
     }
 
@@ -155,7 +156,7 @@ impl IndexRule {
                     grad.dims()[grad.rank() - 1],
                     *step,
                 )?;
-                crate::cpu_backend::spatial::fold(grad, &windows, &dims)?.record_index(grad, || {
+                grad.fold_layout(&windows, &dims)?.record_index(grad, || {
                     Ok(Self::Windows {
                         dim: *dim,
                         size: grad.dims()[grad.rank() - 1],

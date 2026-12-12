@@ -242,3 +242,100 @@ fn concurrent_copies_retain_storage_until_every_read_completes() -> Result<()> {
     assert_eq!(device.stats().live_bytes, 0);
     Ok(())
 }
+
+#[test]
+fn unified_tensor_execution() -> Result<()> {
+    let gpu = Device::cuda(0)?;
+    let Device::Cuda(d) = &gpu else {
+        unreachable!()
+    };
+    let cpu = &Device::Cpu;
+    let x = Tensor::from_slice(&[1., 2., 3., 4., 5., 6.], [2, 3], &gpu)?;
+    assert_eq!(x.device(), &gpu);
+    assert!(x.cpu_view().is_err());
+    assert!(x.storage_base_ptr().is_null());
+    assert!(x.to_vec::<f64>().is_err());
+    let t = x.t()?;
+    let y = t.square()?.sum(1)?;
+    let gram = x.matmul(&t)?;
+    assert_eq!(d.stats().download_bytes, 0);
+    assert_eq!(y.to_device(cpu)?.to_vec::<f64>()?, [17., 29., 45.]);
+    assert_eq!(gram.to_device(cpu)?.to_vec::<f64>()?, [14., 32., 32., 77.]);
+    assert_eq!(
+        t.narrow(0, 1, 2)?
+            .contiguous()?
+            .to_dtype(DType::F32)?
+            .to_device(cpu)?
+            .to_vec::<f32>()?,
+        [2., 5., 3., 6.]
+    );
+    assert!(x.same_storage(&x.to_device(&gpu)?));
+    assert!(!x.same_storage(&x.copy_to(&gpu)?));
+    assert!(x.add(&x.to_device(cpu)?).is_err());
+    assert!(Tensor::zeros(1, DType::I64, &gpu).is_err());
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "autograd")]
+fn unified_tensor_backward() -> Result<()> {
+    let gpu = Device::cuda(0)?;
+    let x = Tensor::from_slice(&[1f32, 2., 3., 4.], [2, 2], &Device::Cpu)?.require_grad()?;
+    let y = x.to_device(&gpu)?;
+    let b = Tensor::ones(2, DType::F32, &gpu)?.require_grad()?;
+    let loss = y.broadcast_add(&b)?.square()?.sum_all()?;
+    loss.backward()?;
+    assert_eq!(x.grad()?.unwrap().to_vec::<f32>()?, [4., 6., 8., 10.]);
+    let db = b.grad()?.unwrap();
+    assert_eq!(db.device(), &gpu);
+    assert_eq!(db.to_device(&Device::Cpu)?.to_vec::<f32>()?, [12., 16.]);
+    Ok(())
+}
+
+#[test]
+fn unified_streams_share_location_and_preserve_copy_order() -> Result<()> {
+    use rivet_core::{BackendOp, DeviceLocation};
+    let primary = CudaDevice::new(0)?;
+    let secondary = primary.fork()?;
+    let first = Device::Cuda(primary.clone());
+    let second = Device::Cuda(secondary);
+    assert_eq!(first, second);
+    assert_eq!(first.location(), DeviceLocation::Cuda { ordinal: 0 });
+    assert_eq!(first.to_string(), "cuda:0");
+    assert!(first.supports(BackendOp::Matmul, DType::F64));
+    assert!(!first.supports(BackendOp::Sin, DType::F64));
+    let a = Tensor::arange(0f64, 12., &first)?.reshape((3, 4))?;
+    let b = a.t()?.narrow(0, 1, 2)?.copy_to(&second)?;
+    let c = b.copy_to(&first)?;
+    let sum = b.add(&c)?;
+    drop((a, b, c));
+    assert_eq!(primary.stats().download_bytes, 0);
+    assert_eq!(sum.cpu()?.to_vec::<f64>()?, [2., 10., 18., 4., 12., 20.]);
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "autograd")]
+fn unified_view_backward() -> Result<()> {
+    let gpu = Device::cuda(0)?;
+    let x = Tensor::from_slice(&[1f64, 2., 3., 4.], 4, &gpu)?.require_grad()?;
+    x.narrow(0, 1, 2)?.square()?.sum_all()?.backward()?;
+    assert_eq!(x.grad()?.unwrap().cpu()?.to_vec::<f64>()?, [0., 4., 6., 0.]);
+    x.zero_grad()?;
+    x.unfold(0, 2, 1)?.sum_all()?.backward()?;
+    assert_eq!(x.grad()?.unwrap().cpu()?.to_vec::<f64>()?, [1., 2., 2., 1.]);
+    Ok(())
+}
+
+#[test]
+fn unified_storage_retains_producer_stream() -> Result<()> {
+    use rivet_core::{Storage, backend::BackendDevice};
+    let producer = CudaDevice::new(0)?;
+    let other = CudaDevice::new(0)?;
+    let data = BackendDevice::ones(&producer, &[2, 3].into(), DType::F32)?;
+    let t = Tensor::from_storage(Storage::Cuda(data), [2, 3], &Device::Cuda(other.clone()))?;
+    t.synchronize()?;
+    assert_eq!(producer.stats().synchronizations, 1);
+    assert_eq!(other.stats().synchronizations, 0);
+    Ok(())
+}

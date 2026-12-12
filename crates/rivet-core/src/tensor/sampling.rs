@@ -108,7 +108,7 @@ impl Tensor {
         let mut result = Self::arange(0i64, end, device)?
             .try_into_exclusive()
             .map_err(|_| Error::StorageAliasConflict { op: "randperm" })?;
-        let crate::Storage::Cpu(storage) = &mut result.storage;
+        let storage = result.storage.cpu_mut()?;
         let indices = i64::cpu_storage_as_mut_slice(storage)?;
         rng.sample("randperm", |rng| {
             rng.shuffle(indices);

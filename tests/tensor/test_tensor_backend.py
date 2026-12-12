@@ -130,4 +130,4 @@ def test_invalid_arguments():
     with pytest.raises(ValueError, match="unknown backend operation"):
         x.supports("invalid")
     with pytest.raises(ValueError, match="device"):
-        x.copy_to("cuda")
+        x.copy_to("unknown:0")

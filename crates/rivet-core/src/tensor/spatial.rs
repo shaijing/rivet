@@ -446,6 +446,16 @@ impl Tensor {
         self.convolve(weight, bias, options, true)
     }
 
+    pub(crate) fn fold_layout(&self, positions: &crate::Layout, dims: &[usize]) -> Result<Self> {
+        #[cfg(feature = "cuda")]
+        if let crate::Storage::Cuda(data) = self.storage() {
+            let shape = crate::Shape::from(dims);
+            let values = data.fold(self.layout(), positions, shape.checked_elem_count()?)?;
+            return Self::from_exact_owned_storage(crate::Storage::Cuda(values), shape);
+        }
+        cpu::fold(self, positions, dims)
+    }
+
     /// Sum windows produced by unfold, leaving uncovered elements zero.
     pub fn fold(&self, dim: usize, output_size: usize, step: usize) -> Result<Self> {
         let (size, dims) = self.dims().split_last().ok_or(Error::InvalidRank {
@@ -467,7 +477,7 @@ impl Tensor {
                 rhs: windows.dims().to_vec(),
             });
         }
-        let value = cpu::fold(self, &windows, &shape)?;
+        let value = self.fold_layout(&windows, &shape)?;
         #[cfg(feature = "autograd")]
         let value = value.record_index(self, || {
             if self.elem_count() == 0 {

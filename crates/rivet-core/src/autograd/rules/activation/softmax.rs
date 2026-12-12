@@ -2,7 +2,7 @@
 use super::super::unary::scaled_exp;
 use crate::autograd::graph::SavedTensor;
 use crate::cpu_backend::math::FloatElement;
-use crate::{DType, Error, Result, Storage, Tensor, WithDType};
+use crate::{DType, Error, Result, Tensor, WithDType};
 
 pub(super) fn pullback(
     input: &SavedTensor,
@@ -28,13 +28,13 @@ fn lanes<T: FloatElement + WithDType>(
 ) -> Result<Tensor> {
     let last = grad.rank() - 1;
     let width = grad.dims()[dim];
-    let Storage::Cpu(data) = input.storage.as_ref();
+    let data = input.storage.as_ref().cpu()?;
     let samples = T::cpu_storage_as_slice(data)?;
     let x = input.layout.transpose(dim, last)?;
     let h = seed.map(|s| s.layout.transpose(dim, last)).transpose()?;
     let values = seed
         .map(|s| {
-            let Storage::Cpu(data) = s.storage.as_ref();
+            let data = s.storage.as_ref().cpu()?;
             T::cpu_storage_as_slice(data)
         })
         .transpose()?;

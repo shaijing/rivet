@@ -1,6 +1,6 @@
 use super::{Tensor, TensorIndex, axis::resolve};
 use crate::cpu_backend::advanced::{coordinate, select, update};
-use crate::{CpuStorage, DType, Error, Layout, Result, Shape, Storage, WithDType};
+use crate::{DType, Error, Layout, Result, Shape, Storage, WithDType};
 use std::ops::Range;
 
 /// Mix basic slice components with broadcastable integer tensor coordinates.
@@ -33,12 +33,6 @@ impl std::iter::FusedIterator for TensorDimIter {}
 
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidIndexing { reason }
-}
-
-fn cpu(tensor: &Tensor) -> &CpuStorage {
-    match tensor.storage() {
-        Storage::Cpu(storage) => storage,
-    }
 }
 
 impl Tensor {
@@ -193,7 +187,7 @@ impl Tensor {
                 rhs: counts.dims().to_vec(),
             });
         }
-        let data = cpu(counts).as_ref();
+        let data = counts.storage().cpu()?.as_ref();
         let lengths = || {
             counts.strided_index().map(|i| {
                 let value = coordinate(data, i)?;
@@ -283,7 +277,7 @@ impl Tensor {
             }
             Ok(value)
         });
-        let storage = select(cpu(self), offsets)?;
+        let storage = select(self.storage().cpu()?, offsets)?;
         Self::from_exact_owned_storage(Storage::Cpu(storage), self.shape().clone())
     }
 
@@ -353,10 +347,10 @@ impl Tensor {
         add: bool,
     ) -> Result<Self> {
         let storage = update(
-            cpu(self),
+            self.storage().cpu()?,
             self.layout(),
             offsets,
-            cpu(source),
+            source.storage().cpu()?,
             source.layout(),
             add,
         )?;
@@ -456,7 +450,7 @@ impl<'a> Selection<'a> {
             let mut strides = vec![0; base.dims().len()];
             strides[insert..insert + batch.rank()].copy_from_slice(source.stride());
             columns.push(Column {
-                data: cpu(tensor).as_ref(),
+                data: tensor.storage().cpu()?.as_ref(),
                 layout: Layout::new(base.shape().clone(), strides, source.start_offset())?,
                 size,
                 step: layout.stride()[axis],
@@ -529,7 +523,7 @@ impl Tensor {
         let (batch, columns) = self.nd_columns(indexes, "gather_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
         let plan = Selection::new(self.layout(), &arrays, &batch, 0)?;
-        let storage = select(cpu(self), plan.offsets("gather_nd", false))?;
+        let storage = select(self.storage().cpu()?, plan.offsets("gather_nd", false))?;
         let output =
             Self::from_exact_owned_storage(Storage::Cpu(storage), plan.base.shape().clone())?;
         #[cfg(feature = "autograd")]
@@ -702,7 +696,7 @@ impl Tensor {
         }
         let insert = insert.expect("one or more tensor coordinates");
         let plan = Selection::new(&layout, &array_axes, &batch, insert)?;
-        let storage = select(cpu(self), plan.offsets("advanced_index", true))?;
+        let storage = select(self.storage().cpu()?, plan.offsets("advanced_index", true))?;
         let result =
             Self::from_exact_owned_storage(Storage::Cpu(storage), plan.base.shape().clone())?;
         #[cfg(feature = "autograd")]

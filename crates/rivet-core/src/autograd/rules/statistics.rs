@@ -3,7 +3,7 @@
 use super::{Context, arithmetic::product, cast};
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::{math::FloatElement, reductions::Aggregate};
-use crate::{DType, Error, Result, Shape, Storage, Tensor, WithDType};
+use crate::{DType, Error, Result, Shape, Tensor, WithDType};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -186,7 +186,7 @@ enum Pass {
 }
 
 fn saved<T: WithDType>(value: &SavedTensor) -> Result<&[T]> {
-    let Storage::Cpu(data) = value.storage.as_ref();
+    let data = value.storage.as_ref().cpu()?;
     T::cpu_storage_as_slice(data)
 }
 

@@ -1,7 +1,7 @@
 //! Reuse an unpublished, uniquely owned gradient allocation. The ownership
 //! transfer is the proof of exclusivity, including in the presence of weak
 //! storage observers. A count check alone would race a concurrent upgrade.
-use crate::{CpuStorageRef, DType, Error, ExclusiveTensor, Result, Storage, Tensor, WithDType};
+use crate::{CpuStorageRef, DType, Error, ExclusiveTensor, Result, Tensor, WithDType};
 use std::ops::Add;
 
 #[inline]
@@ -56,7 +56,7 @@ fn reuse_delta(previous: &Tensor, delta: Tensor) -> Result<Tensor> {
 }
 
 fn merge<const LEFT: bool>(mut owned: ExclusiveTensor, other: &Tensor) -> Result<Tensor> {
-    let Storage::Cpu(data) = &mut owned.storage;
+    let data = owned.storage.cpu_mut()?;
     other.with_cpu_storage_inner(|source, layout| {
         let (start, end) = layout
             .contiguous_offsets()
@@ -132,7 +132,7 @@ mod tests {
         assert_ne!(output.storage_base_ptr(), y_ptr);
         assert!(!output.same_storage(&view));
         assert_eq!(view.to_vec::<f64>()?, [1.; 8]);
-        let Storage::Cpu(data) = pinned.as_ref();
+        let data = pinned.as_ref().cpu()?;
         assert_eq!(f64::cpu_storage_as_slice(data)?, [1.; 8]);
         assert_eq!(output.to_vec::<f64>()?, [2.; 8]);
         Ok(())

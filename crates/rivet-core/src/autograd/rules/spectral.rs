@@ -2,7 +2,7 @@
 use super::Context;
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::spectral::{self, Transform};
-use crate::{FftNorm, Result, StftOptions, Storage, Tensor};
+use crate::{FftNorm, Result, StftOptions, Tensor};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -195,10 +195,13 @@ impl Frames {
             self.length,
             self.width,
             window_grad,
-            factor.as_ref().map(|s| {
-                let Storage::Cpu(data) = s.storage.as_ref();
-                (data.as_ref(), &*s.layout)
-            }),
+            factor
+                .as_ref()
+                .map(|s| {
+                    let data = s.storage.as_ref().cpu()?;
+                    Ok::<_, crate::Error>((data.as_ref(), &*s.layout))
+                })
+                .transpose()?,
         )?;
         // Empty frame sets and empty signals define an identically zero map.
         if !ctx.recording() || self.length == 0 || grad.elem_count() == 0 {

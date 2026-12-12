@@ -1,7 +1,7 @@
 //! Layer and RMS normalization over a trailing block of nonempty axes.
 use crate::autograd::{graph::SavedTensor, sum_to_shape};
 use crate::cpu_backend::{contractions::row_stats, math::FloatElement};
-use crate::{DType, Error, Result, Shape, Storage, Tensor, WithDType};
+use crate::{DType, Error, Result, Shape, Tensor, WithDType};
 use std::sync::Arc;
 
 // Isolate the optional feature parameter metadata from unrelated graph nodes.
@@ -156,8 +156,8 @@ impl NormRule {
 // Keep the normalized value in the product before rounding r². In
 // particular, zero-centered data has zero curvature even if r² overflows.
 fn inverse_grad(z: &SavedTensor, r: &SavedTensor, grad: &Tensor) -> Result<Tensor> {
-    let Storage::Cpu(samples) = z.storage.as_ref();
-    let Storage::Cpu(inverses) = r.storage.as_ref();
+    let samples = z.storage.as_ref().cpu()?;
+    let inverses = r.storage.as_ref().cpu()?;
     let samples = f64::cpu_storage_as_slice(samples)?;
     let inverses = f64::cpu_storage_as_slice(inverses)?;
     let width = z.layout.dims()[1];
@@ -278,7 +278,7 @@ impl Features {
         x: &SavedTensor,
         rows: &Tensor,
     ) -> Result<Tensor> {
-        let Storage::Cpu(data) = x.storage.as_ref();
+        let data = x.storage.as_ref().cpu()?;
         let data = T::cpu_storage_as_slice(data)?;
         let samples = || x.layout.strided_index().map(|i| data[i].to_f64());
         let mut scales = samples();
@@ -306,7 +306,7 @@ impl Features {
         grad: &Tensor,
         input: bool,
     ) -> Result<Tensor> {
-        let Storage::Cpu(data) = x.storage.as_ref();
+        let data = x.storage.as_ref().cpu()?;
         let data = T::cpu_storage_as_slice(data)?;
         let samples = || x.layout.strided_index().map(|i| data[i].to_f64());
         let mut scales = samples();
@@ -338,7 +338,7 @@ impl Features {
                 .weight
                 .as_deref()
                 .map(|w| -> Result<_> {
-                    let Storage::Cpu(data) = w.storage.as_ref();
+                    let data = w.storage.as_ref().cpu()?;
                     Ok((
                         T::cpu_storage_as_slice(data)?,
                         w.layout.broadcast_as(grad.shape().clone())?,

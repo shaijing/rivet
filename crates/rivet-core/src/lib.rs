@@ -12,7 +12,7 @@ pub mod cpu_backend;
 #[cfg(feature = "cuda")]
 pub mod cuda;
 #[cfg(feature = "cuda")]
-pub use cuda::{CudaComplexTensor, CudaDevice, CudaEvent, CudaStats, CudaTensor};
+pub use cuda::{CudaComplexTensor, CudaDevice, CudaEvent, CudaStats, CudaStorage, CudaTensor};
 pub mod device;
 pub mod dtype;
 pub mod error;

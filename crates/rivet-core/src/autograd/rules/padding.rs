@@ -1,6 +1,6 @@
 //! Padding is linear in the source, with the scalar fill held fixed.
 use crate::autograd::VjpRule;
-use crate::{DType, Error, PadMode, PaddingSide, Result, Shape, Storage, Tensor, WithDType};
+use crate::{DType, Error, PadMode, PaddingSide, Result, Shape, Tensor, WithDType};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -162,7 +162,7 @@ fn accumulate<T: WithDType + std::ops::AddAssign>(
     let mut result = result
         .try_into_exclusive()
         .map_err(|_| Error::StorageAliasConflict { op: "pad_backward" })?;
-    let Storage::Cpu(storage) = &mut result.storage;
+    let storage = result.storage.cpu_mut()?;
     let dst = T::cpu_storage_as_mut_slice(storage)?;
     let strides = shape.stride_contiguous();
     let last = widths

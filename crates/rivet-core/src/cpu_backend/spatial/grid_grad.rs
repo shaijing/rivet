@@ -133,7 +133,7 @@ pub(crate) fn input(
         .map_err(|_| Error::StorageAliasConflict {
             op: "grid_sample_2d_backward",
         })?;
-    let crate::Storage::Cpu(storage) = &mut result.storage;
+    let storage = result.storage.cpu_mut()?;
     floats!(grid, |T| image::<T, _>(grid, |q| image::<T, _>(
         seed,
         |g| optional::<T, _>(direction, |v| optional::<T, _>(second, |other| {

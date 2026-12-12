@@ -1,5 +1,7 @@
 //! CUDA storage, ordering, explicit transfers and interleaved complex FFTs.
 //! The driver and math libraries are loaded only by actual CUDA operations.
+pub(crate) mod gemm;
+mod storage;
 use crate::{
     ComplexDType, ComplexTensor, DType, Device, Error, FftNorm, Result, Shape, Tensor, WithDType,
 };
@@ -11,6 +13,7 @@ use std::{
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
 };
+pub use storage::CudaStorage;
 
 pub(crate) fn cuda_error(e: impl Debug) -> Error {
     Error::Cuda(format!("{e:?}"))
@@ -29,6 +32,7 @@ mod runtime;
 
 #[derive(Debug, Default)]
 struct Counters {
+    eager: std::sync::OnceLock<Arc<cudarc::driver::CudaModule>>,
     upload_bytes: AtomicUsize,
     download_bytes: AtomicUsize,
     copy_bytes: AtomicUsize,

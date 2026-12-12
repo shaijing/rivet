@@ -57,17 +57,15 @@ macro_rules! dispatch_exclusive {
     }
 }
 
-mod cholesky;
 mod batch;
-mod dense;
-mod sparse;
-mod extensions;
+mod cholesky;
 mod decomposition;
+mod dense;
+mod extensions;
+mod sparse;
 
 fn values<'a, T: WithDType>(tensor: &'a Tensor, _op: &'static str) -> Result<&'a [T]> {
-    match tensor.storage() {
-        Storage::Cpu(storage) => T::cpu_storage_as_slice(storage),
-    }
+    T::cpu_storage_as_slice(tensor.storage().cpu()?)
 }
 
 fn input<'a, T: WithDType>(tensor: &'a Tensor, _op: &'static str) -> Result<Input<'a, T>> {
@@ -275,8 +273,8 @@ impl Tensor {
     }
 
     pub(super) fn cpu_broadcast_matmul(&self, rhs: &Self, shape: Shape) -> Result<Self> {
-        match (self.storage(), rhs.storage()) {
-            (Storage::Cpu(CpuStorage::F16(lhs)), Storage::Cpu(CpuStorage::F16(rhs_values))) => {
+        match (self.storage().cpu()?, rhs.storage().cpu()?) {
+            (CpuStorage::F16(lhs), CpuStorage::F16(rhs_values)) => {
                 let output = crate::cpu_backend::matmul::f16_batched(
                     lhs,
                     self.layout(),
@@ -285,7 +283,7 @@ impl Tensor {
                 )?;
                 Self::from_exact_owned_storage(Storage::Cpu(CpuStorage::F16(output)), shape)
             }
-            (Storage::Cpu(_), Storage::Cpu(_)) => {
+            _ => {
                 dispatch!(self, "broadcast_matmul", batched, self, rhs, shape)
             }
         }
@@ -446,7 +444,7 @@ fn mutable_values<'a, T: WithDType>(
     if !tensor.layout.is_contiguous() {
         return Err(Error::UnsupportedLayoutForOp { op });
     }
-    let Storage::Cpu(storage) = &mut tensor.storage;
+    let storage = tensor.storage.cpu_mut()?;
     let values = T::cpu_storage_as_mut_slice(storage)?;
     validate_layout_for_storage(&tensor.layout, values.len())?;
     let count = tensor.layout.checked_elem_count()?;

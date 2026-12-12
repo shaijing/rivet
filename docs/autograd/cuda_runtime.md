@@ -1,6 +1,6 @@
 # CUDA 存储、流和复数 FFT
 
-CPU 张量和设备张量的边界由调用者显式选择。Rust 对 `rivet-core` 开启 `cuda` feature，Python 扩展已启用它。驱动和 CUDA 数学库按需加载，导入模块时不初始化 CUDA。当前绑定选择 CUDA 13。没有驱动、缺少所需库或设备序号无效时显式报错。
+普通 [Tensor](../tensor/backends.md#cuda-tensors) 支持通过 `Device::cuda(0)` 或 `device="cuda:0"` 直接创建设备张量。下文介绍底层流、显式传输和复数 FFT。Rust 对 `rivet-core` 开启 `cuda` feature，Python 扩展已启用它。驱动和 CUDA 数学库按需加载，导入模块时不初始化 CUDA。当前绑定选择 CUDA 13。没有驱动、缺少所需库或设备序号无效时显式报错。
 
 ## 选择 NVIDIA 主机运行时
 

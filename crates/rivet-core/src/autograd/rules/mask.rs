@@ -1,7 +1,7 @@
 //! Masked operations are linear for a fixed U8 mask. The adjoint of
 //! selection writes to logical coordinates, before undoing broadcasts.
 use crate::autograd::{VjpRule, graph::SavedTensor, sum_to_shape};
-use crate::{DType, Error, Result, Shape, Storage, Tensor, WithDType};
+use crate::{DType, Error, Result, Shape, Tensor, WithDType};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -97,7 +97,7 @@ fn expand(mask: &Arc<SavedTensor>, grad: &Tensor) -> Result<Tensor> {
 }
 
 fn scatter<T: WithDType + Default>(mask: &SavedTensor, grad: &Tensor) -> Result<Tensor> {
-    let Storage::Cpu(data) = mask.storage.as_ref();
+    let data = mask.storage.as_ref().cpu()?;
     let flags = u8::cpu_storage_as_slice(data)?;
     grad.with_cpu_storage_inner(|storage, layout| {
         let data = T::cpu_storage_ref_as_slice(storage)?;

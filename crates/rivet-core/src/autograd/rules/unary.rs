@@ -4,7 +4,7 @@
 use super::{Context, arithmetic::product, cast};
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::{math::FloatElement, numerics::Unary};
-use crate::{CpuStorageRef, DType, Error, Result, Storage, Tensor, WithDType};
+use crate::{CpuStorageRef, DType, Error, Result, Tensor, WithDType};
 use std::{f64::consts, sync::Arc};
 
 #[derive(Debug, Clone, Copy)]
@@ -169,7 +169,7 @@ impl UnaryRule {
         grad: &Tensor,
         seed: Option<&SavedTensor>,
     ) -> Result<Tensor> {
-        let Storage::Cpu(input) = self.input.storage.as_ref();
+        let input = self.input.storage.as_ref().cpu()?;
         let values = T::cpu_storage_as_slice(input)?;
         grad.with_cpu_storage_inner(|storage, layout| {
             let cotangent = T::cpu_storage_ref_as_slice(storage)?;
@@ -181,7 +181,7 @@ impl UnaryRule {
                 let pairs = values[a..b].iter().zip(&cotangent[c..d]);
                 if let Some(seed) = seed {
                     if let Some((e, f)) = seed.layout.contiguous_offsets() {
-                        let Storage::Cpu(data) = seed.storage.as_ref();
+                        let data = seed.storage.as_ref().cpu()?;
                         let seeds = T::cpu_storage_as_slice(data)?;
                         let iter = pairs.zip(&seeds[e..f]).map(|((x, g), s)| {
                             T::from_f64(self.op.product::<T>(
@@ -206,7 +206,7 @@ impl UnaryRule {
                 .zip(layout.strided_index())
                 .map(|(i, j)| (values[i].to_f64(), cotangent[j].to_f64()));
             if let Some(seed) = seed {
-                let Storage::Cpu(data) = seed.storage.as_ref();
+                let data = seed.storage.as_ref().cpu()?;
                 let seeds = T::cpu_storage_as_slice(data)?;
                 let iter = pairs.zip(seed.layout.strided_index()).map(|((x, g), k)| {
                     T::from_f64(self.op.product::<T>(x, g, Some(seeds[k].to_f64())))

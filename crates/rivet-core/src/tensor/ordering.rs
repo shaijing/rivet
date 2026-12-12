@@ -27,8 +27,9 @@ impl Tensor {
         } else {
             outputs
         };
-        let (primary, indices) = match self.storage() {
-            Storage::Cpu(data) => data.order(self.layout(), dim, op, outputs, count)?,
+        let (primary, indices) = {
+            let data = self.storage().cpu()?;
+            data.order(self.layout(), dim, op, outputs, count)?
         };
         let primary = Self::from_exact_owned_storage(Storage::Cpu(primary), shape)?;
         #[cfg(feature = "autograd")]

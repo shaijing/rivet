@@ -21,6 +21,7 @@ impl Tensor {
     pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
         #[cfg(feature = "autograd")]
         self.check_detached("cpu_view")?;
+        self.storage().cpu()?;
         let layout = self.layout();
         let elements = layout.checked_elem_count()?;
         let byte_offset = if elements == 0 {
@@ -190,13 +191,15 @@ impl Tensor {
         Arc::downgrade(&self.0.storage)
     }
 
-    /// Returns the backing allocation base address.
+    /// Returns the CPU allocation base address, or null for device memory.
     ///
     /// The pointer is valid only while this tensor keeps the backing storage
     /// alive. For an empty storage it is dangling and must not be dereferenced.
     pub fn storage_base_ptr(&self) -> *const u8 {
         match self.storage() {
             Storage::Cpu(storage) => storage.base_ptr(),
+            #[cfg(feature = "cuda")]
+            Storage::Cuda(_) => std::ptr::null(),
         }
     }
 
@@ -204,6 +207,8 @@ impl Tensor {
     pub fn storage_alignment(&self) -> usize {
         match self.storage() {
             Storage::Cpu(storage) => storage.base_alignment(),
+            #[cfg(feature = "cuda")]
+            Storage::Cuda(_) => 1,
         }
     }
 
@@ -213,6 +218,10 @@ impl Tensor {
     pub fn effective_alignment(&self) -> Result<usize> {
         match self.storage() {
             Storage::Cpu(storage) => storage.effective_alignment(self.layout()),
+            #[cfg(feature = "cuda")]
+            Storage::Cuda(_) => Err(crate::Error::UnsupportedBackendOperation {
+                op: "CPU alignment",
+            }),
         }
     }
 
@@ -238,13 +247,8 @@ impl Tensor {
     pub fn to_vec<T: WithDType>(&self) -> Result<Vec<T>> {
         #[cfg(feature = "autograd")]
         self.check_detached("to_vec")?;
-        let storage = self.storage();
-        match storage {
-            Storage::Cpu(storage) => {
-                let values = T::cpu_storage_ref_as_slice(storage.as_ref())?;
-                logical_values(values, self.layout())
-            }
-        }
+        let values = T::cpu_storage_as_slice(self.storage().cpu()?)?;
+        logical_values(values, self.layout())
     }
 
     /// Visits values in logical row-major order without allocating a second
@@ -257,13 +261,9 @@ impl Tensor {
     {
         #[cfg(feature = "autograd")]
         self.check_detached("for_each")?;
-        match self.storage() {
-            Storage::Cpu(storage) => {
-                let values = T::cpu_storage_ref_as_slice(storage.as_ref())?;
-                for value in logical_values(values, self.layout())? {
-                    f(value);
-                }
-            }
+        let values = T::cpu_storage_as_slice(self.storage().cpu()?)?;
+        for value in logical_values(values, self.layout())? {
+            f(value);
         }
         Ok(())
     }
@@ -283,9 +283,7 @@ impl Tensor {
         f: impl FnOnce(CpuStorageRef<'_>, &Layout) -> Result<R>,
     ) -> Result<R> {
         let storage = self.storage();
-        match storage {
-            Storage::Cpu(storage) => f(storage.as_ref(), self.layout()),
-        }
+        f(storage.cpu()?.as_ref(), self.layout())
     }
 
     /// Reads one element from a rank-1 tensor without constructing a scalar

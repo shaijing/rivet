@@ -339,6 +339,9 @@ impl Tensor {
         if !self.device().same_device(rhs.device()) {
             return Err(Error::DeviceMismatch);
         }
+        if self.device().is_cuda() {
+            return self.mul(rhs)?.sum_all();
+        }
         let storage = Self::with_two_storage(self, rhs, |lhs_storage, rhs_storage| {
             Storage::dot(lhs_storage, self.layout(), rhs_storage, rhs.layout())
         })?;
@@ -503,6 +506,11 @@ impl Tensor {
         output_dims.extend_from_slice(&[lhs_matrix[0], rhs_matrix[1]]);
         let output = if empty {
             Self::zeros(output_dims, self.dtype(), self.device())?
+        } else if self.device().is_cuda() {
+            Self::from_exact_owned_storage(
+                Storage::matmul(lhs.storage(), lhs.layout(), rhs.storage(), rhs.layout())?,
+                output_dims.into(),
+            )?
         } else {
             lhs.cpu_broadcast_matmul(&rhs, Shape::from(output_dims))?
         };

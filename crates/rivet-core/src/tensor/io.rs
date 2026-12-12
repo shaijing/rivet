@@ -1,7 +1,7 @@
 //! Numeric-only persistence. Files are always decoded into owned storage.
 //! Serialization visits logical elements, never the parent bytes of a crop.
 use super::Tensor;
-use crate::{DType, Device, Error, Result, Shape, Storage, WithDType};
+use crate::{DType, Device, Error, Result, Shape, WithDType};
 use py_literal::Value;
 use safetensors::tensor::{Dtype, SafeTensors, TensorView, serialize_to_file};
 use std::borrow::Cow;
@@ -23,7 +23,7 @@ fn bytes(x: &Tensor) -> Result<Cow<'_, [u8]>> {
         .layout()
         .contiguous_offsets()
         .ok_or(Error::StorageOutOfBounds)?;
-    let Storage::Cpu(storage) = x.storage();
+    let storage = x.storage().cpu()?;
     let data: &[u8] = numeric_type!(x.dtype(), |T| {
         let typed = T::cpu_storage_as_slice(storage)?;
         bytemuck::cast_slice(typed.get(start..end).ok_or(Error::StorageOutOfBounds)?)

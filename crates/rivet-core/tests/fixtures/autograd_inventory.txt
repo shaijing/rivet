@@ -30,7 +30,7 @@ rust primitive squeeze_all
 both composite flatten flatten_all movedim movedims squeeze_dims swap_dims t unsqueeze_dims
 rust composite flatten_from flatten_to reshape_infer view_infer
 both primitive copy copy_to
-both composite to_device copy_many_to contiguous force_contiguous
+both composite cpu cuda to_device copy_many_to contiguous force_contiguous
 
 # P1. Input masks and index tensors do not receive gradients.
 rust primitive slice

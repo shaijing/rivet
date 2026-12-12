@@ -4,7 +4,7 @@ use super::{Context, arithmetic::product, cast};
 use crate::autograd::{VjpRule, graph::SavedTensor};
 use crate::cpu_backend::utils::ReduceElement;
 use crate::tensor::ScaledNorm;
-use crate::{DType, Error, Layout, Result, Storage, Tensor, WithDType};
+use crate::{DType, Error, Layout, Result, Tensor, WithDType};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -429,7 +429,7 @@ fn rows<T: WithDType + ReduceElement>(
     let reduced = kind.reduced() && matches!(action, Action::Push);
     let shape = if reduced { &x.dims()[..axis] } else { x.dims() };
     let mut inner = if let Action::Second(seed) = action {
-        let Storage::Cpu(data) = seed.storage.as_ref();
+        let data = seed.storage.as_ref().cpu()?;
         Some(lanes(T::cpu_storage_as_slice(data)?, &seed.layout, axis))
     } else {
         None

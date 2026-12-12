@@ -40,7 +40,7 @@ pub(super) fn getitem(tensor: &Tensor, index: &Bound<'_, PyAny>) -> PyResult<PyT
         if let Ok(t) = key.cast::<PyTensor>() {
             Ok(Key::Array(t.get().inner.clone()))
         } else if key.is_instance_of::<PyList>() {
-            let mut tensor = PyTensor::new(key.py(), key, None)?.inner;
+            let mut tensor = PyTensor::new(key.py(), key, None, None)?.inner;
             // Empty lists infer a float dtype in NumPy but denote an empty
             // integer selection. Never truncate nonempty float coordinates.
             if tensor.elem_count() == 0 {
