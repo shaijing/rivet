@@ -463,7 +463,7 @@ impl Device {
         match self {
             #[cfg(feature = "nvidia-cuda")]
             Self::Cuda(d) => d
-                .upload_storage(&crate::CpuStorage::from_aligned_buffer(buffer), None)
+                .upload_storage(crate::CpuStorage::from_aligned_buffer(buffer))
                 .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(
                 crate::cpu_backend::CpuStorage::from_aligned_buffer(buffer),
@@ -479,7 +479,7 @@ impl Device {
         match self {
             #[cfg(feature = "nvidia-cuda")]
             Self::Cuda(d) => d
-                .upload_storage(&T::into_cpu_storage_iter(data)?, None)
+                .upload_storage(T::into_cpu_storage_iter(data)?)
                 .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_iter(data)?)),
         }
@@ -493,7 +493,7 @@ impl Device {
         match self {
             #[cfg(feature = "nvidia-cuda")]
             Self::Cuda(d) => d
-                .upload_storage(&T::try_into_cpu_storage_iter(data)?, None)
+                .upload_storage(T::try_into_cpu_storage_iter(data)?)
                 .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(T::try_into_cpu_storage_iter(data)?)),
         }
@@ -507,7 +507,7 @@ impl Device {
         match self {
             #[cfg(feature = "nvidia-cuda")]
             Self::Cuda(d) => d
-                .upload_storage(&T::into_cpu_storage_with(len, fill)?, None)
+                .upload_storage(T::into_cpu_storage_with(len, fill)?)
                 .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_with(len, fill)?)),
         }
@@ -521,7 +521,7 @@ impl Device {
         match self {
             #[cfg(feature = "nvidia-cuda")]
             Self::Cuda(d) => d
-                .upload_storage(&T::into_cpu_storage_writer(len, fill)?, None)
+                .upload_storage(T::into_cpu_storage_writer(len, fill)?)
                 .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_writer(len, fill)?)),
         }

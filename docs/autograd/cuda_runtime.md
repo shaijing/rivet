@@ -12,17 +12,17 @@ maturin develop -j 12 --features nvidia-cuda
 .venv/bin/python -m pytest -q tests/cuda/
 ```
 
-启用后，`cuda-core` 负责设备枚举、名称和序号查询、主上下文初始化、公开事件和流同步。两套库分别持有同一设备的主上下文。Rivet 核对上下文句柄后，使用带所有者的借用把已有流交给 NVIDIA 接口。每条流只创建一次，事件与张量操作按该流的提交顺序执行。
+启用后，NVIDIA `cuda-core` 管理主上下文、流、事件、显存、传输和内存池查询。九种存储类型共用 `DeviceBuffer<T>`，其中半精度类型使用 `half::f16` 和 `half::bf16`。普通张量算子和自动微分程序都通过 `cuda-core` 加载 PTX、查找函数并在所属流上启动内核。
 
-流的创建和派生、显存分配与拷贝、内部拷贝事件、内存池查询、NVRTC、内核启动、cuBLAS 和 cuFFT 仍由 `cudarc` 提供。
+Rivet 直接使用 `cudarc` 的地方限于三个库。NVRTC 将 CUDA 源码编译为 PTX。cuBLAS 和 cuFFT 直接使用 `cuda-core` 持有的流和设备地址。`cudarc` 的 `cublas` 和 `cufft` 特性仍会间接启用其 `driver` 特性。
 
 ## 生命周期
 
 `CudaDevice::new(ordinal)` 或 `CudaDevice(ordinal)` 持有主上下文和独立非阻塞流。count() 查询设备数量。fork() 在同一设备创建流并等待父流已有的工作。record_event() 在当前流中插入事件，另一流的 wait(event) 只提交依赖。事件的 is_complete() 查询完成状态，事件和设备句柄的 synchronize() 会等待当前事件或当前流。
 
-`CudaDevice.upload` 和 `CudaDevice.zeros` 支持 CPU 的全部九种存储类型，包括 U8、U32、I16、I32、I64、BF16、F16、F32 和 F64。上传时按视图的逻辑次序读取，零初始化时在设备上创建连续数组。普通 CUDA Tensor 的 Rust `to_dtype` 和 Python `astype` 在设备上完成类型转换。通用算术与自动微分仍使用 F32/F64。
+`CudaDevice.upload` 和 `CudaDevice.zeros` 支持 CPU 的全部九种存储类型，包括 U8、U32、I16、I32、I64、BF16、F16、F32 和 F64。上传时按视图的逻辑次序读取。连续视图保留主机存储，非连续视图保留打包后的数据。两者都由 `cuda_core::completion` 持有至复制完成，无需调用者保留源张量。零初始化在设备上创建连续数组。普通 CUDA Tensor 的 Rust `to_dtype` 和 Python `astype` 在设备上完成类型转换。通用算术与自动微分仍使用 F32/F64。
 
-CudaTensor 的 Rust clone 和 Python 别名共享不可变显存，copy_to 创建目标流持有的新分配。源流在目标复制完成后才可释放源缓冲区。to_cpu 把结果下载到独立的连续 CPU 张量。跨设备拷贝使用驱动的 peer copy 调用。本轮只有一张 GPU，尚未验证物理设备间的复制。has_async_alloc 表示驱动是否支持流有序显存分配。无此能力时底层驱动绑定使用同步分配和释放。
+CudaTensor 的 Rust clone 和 Python 别名共享不可变显存，copy_to 创建目标流持有的新分配。跨流复制时，目标流先等待源数据就绪，复制完成后源流再通过事件依赖安全地释放或复用源缓冲区。to_cpu 把结果下载到独立的连续 CPU 张量。跨设备拷贝使用驱动的 peer copy 调用。本轮只有一张 GPU，尚未验证物理设备间的复制。has_async_alloc 表示驱动是否支持流有序显存分配。支持时，Rivet 使用 `DeviceAllocation` 在所属流上提交异步分配和释放，允许后续分配复用空间。无此能力时使用 `DeviceBuffer::zeroed` 的同步分配路径。
 
 ```python
 from rivet import CudaDevice, Tensor
@@ -64,11 +64,11 @@ stats() 返回当前设备及其派生流共用计数器的快照。独立构造
 | kernels | Rivet 提交的计算内核和数学库执行调用数，库内部多次启动不会单独计数。 |
 | synchronizations | 显式流同步、显式事件同步及下载次数。该数字不包括驱动或数学库内部同步。 |
 
-使用 pool_bytes() 查询当前 CUDA 内存池报告的 (使用字节数, 历史峰值字节数)。该数值由设备池共享，包含其他流使用的同一池中的内存。查询不会重置峰值，也不会等待待处理的工作。需获取完成后的占用时，先同步相关流。驱动不支持异步分配时明确报错。CUDA 库自行管理的池外分配不在该值内。
+使用 pool_bytes() 查询设备默认 CUDA 内存池报告的 (使用字节数, 历史峰值字节数)。该数值由设备池共享，包含其他流使用的同一池中的内存。查询不会重置峰值，也不会等待待处理的工作。读取完成后的占用前，应先同步相关流。驱动不支持异步分配时明确报错。CUDA 库自行管理的池外分配不在该值内。
 
 ## 微分和 FFT
 
-启用 autograd 时，上传、跨流拷贝和下载保留恒等微分边。传输本身只持有图边，不保存额外的主机张量副本。detach 和 no_grad 可显式关闭历史。对主机输入构造的损失使用正常的主机 autograd 接口，导数的输出也位于主机。
+启用 autograd 时，上传、跨流拷贝和下载保留恒等微分边。异步上传仅为复制保留主机数据，微分规则本身无需保存输入值。detach 和 no_grad 可显式关闭历史。对主机输入构造的损失使用正常的主机 autograd 接口，导数的输出也位于主机。
 
 upload_complex 接受 ComplexTensor。CudaComplexTensor 使用末维为 2 的 F32/F64 交错存储。fft、ifft 的 dim 指逻辑复数轴，允许负轴。n 控制截断和零填充，必须为正。cuFFT 在设备上执行一维批量变换，cuBLAS 在需要时应用归一化。
 
@@ -82,7 +82,7 @@ upload_complex 接受 ComplexTensor。CudaComplexTensor 使用末维为 2 的 F3
 
 ## 复验
 
-下列为需要 CUDA 硬件的测试。单张 NVIDIA GeForce RTX 4070 Ti 上，Rust 单独开启 CUDA 通过 3 项，附加 autograd 时通过 5 项，Python 通过 26 项。用例包含并发流、提前释放源句柄、零长度批次、转置输入、非末轴复数变换、三种归一化、长度变化、内积恒等式和传输的混合偏导。
+下列为需要 CUDA 硬件的测试。用例包含并发流、提前释放源句柄、零长度批次、转置输入、非末轴复数变换、三种归一化、长度变化、内积恒等式和传输的混合偏导。
 
 并发测试用 4 条流各复制一份 1 MiB 张量，释放源后在源流上分配同样大小的临时数组。一次单线程单测进程在同步后记录到 5,242,880 B 活跃张量，CUDA 池的使用量和峰值也均为 5,242,880 B。多线程并行运行其他测试时共享池的峰值可能更高。
 

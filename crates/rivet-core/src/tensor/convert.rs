@@ -49,7 +49,7 @@ impl Tensor {
     /// Copy the logical elements to independent contiguous storage, including
     /// when the target is the current device.
     pub fn copy_to(&self, device: &Device) -> Result<Self> {
-        let storage = self.storage().to_device(self.layout(), device)?;
+        let storage = self.storage_handle().to_device(self.layout(), device)?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
         #[cfg(feature = "autograd")]
         let output = output.record_shape(self, || ShapeRule::Copy(self.device().clone()))?;

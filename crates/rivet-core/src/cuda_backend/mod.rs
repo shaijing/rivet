@@ -13,9 +13,8 @@ macro_rules! cuda_types {
 
 macro_rules! define_buffers {
     ($($kind:ident: $ty:ty),+) => {
-        #[derive(Debug)]
         pub(crate) enum Buffer {
-            $($kind(CudaSlice<$ty>)),+
+            $($kind(DeviceBuffer<$ty>)),+
         }
 
         impl Buffer {
@@ -23,17 +22,12 @@ macro_rules! define_buffers {
                 match self { $(Self::$kind(_) => DType::$kind),+ }
             }
 
-            fn zeros(stream: &Arc<CudaStream>, n: usize, dtype: DType) -> Result<Self> {
+            pub(crate) fn zeros(device: &CudaDevice, n: usize, dtype: DType) -> Result<Self> {
                 Ok(match dtype {
-                    $(DType::$kind => Self::$kind(stream.alloc_zeros(n).map_err(cuda_error)?)),+
+                    $(DType::$kind => Self::$kind(device.allocate_zeroed(n)?)),+
                 })
             }
 
-            fn copy_to(&self, stream: &Arc<CudaStream>) -> Result<Self> {
-                Ok(match self {
-                    $(Self::$kind(x) => Self::$kind(stream.clone_dtod(x).map_err(cuda_error)?)),+
-                })
-            }
         }
 
         macro_rules! with_buffer {
@@ -52,19 +46,43 @@ impl Buffer {
     fn bytes(&self) -> usize {
         with_buffer!(self, |x| x.num_bytes())
     }
-    fn stream(&self) -> &Arc<CudaStream> {
-        with_buffer!(self, |x| x.stream())
+    fn context(&self) -> &Arc<cuda_core::Context> {
+        with_buffer!(self, |x| x.context())
+    }
+    #[cfg(feature = "autograd")]
+    pub(crate) fn program_ptr(&self) -> Result<u64> {
+        match self {
+            Self::F32(_) | Self::F64(_) => Ok(self.ptr()),
+            _ => Err(Error::UnsupportedBackendOperation {
+                op: "CUDA program dtype",
+            }),
+        }
+    }
+    pub(crate) fn ptr(&self) -> u64 {
+        with_buffer!(self, |x| x.cu_deviceptr())
+    }
+}
+
+impl Debug for Buffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Buffer")
+            .field("dtype", &self.dtype())
+            .field("len", &self.len())
+            .finish()
     }
 }
 
 mod comparison;
 mod device;
 mod dispatch;
+mod fft;
 pub(crate) mod gemm;
+pub(crate) mod launch;
 mod reductions;
 mod storage;
+mod transfer;
 use crate::{ComplexDType, ComplexTensor, DType, Device, Error, FftNorm, Result, Shape, Tensor};
-use cudarc::driver::{CudaSlice, CudaStream, DevicePtrMut, DeviceRepr};
+use cuda_core::DeviceBuffer;
 use device::Counters;
 pub use device::{CudaDevice, CudaEvent, CudaStats};
 use std::{
@@ -180,7 +198,7 @@ impl CudaTensor {
     pub fn to_cpu(&self) -> Result<Tensor> {
         let d = self.device();
         let t = with_buffer!(self.buffer(), |x| Tensor::from_vec(
-            d.stream.clone_dtoh(x).map_err(cuda_error)?,
+            x.to_host_vec(&d.stream).map_err(cuda_error)?,
             self.shape(),
             &Device::Cpu,
         )?);
@@ -196,35 +214,8 @@ impl CudaTensor {
         }
         Ok(t)
     }
-    fn finish_copy(&self, d: &CudaDevice, done: &cudarc::driver::CudaEvent) -> Result<()> {
-        // The source stream must not free or donate the buffer while the
-        // destination is reading. A failed fence needs a synchronous drain.
-        if let Err(err) = done
-            .record(d.stream())
-            .and_then(|()| self.device.stream.wait(done))
-        {
-            if let Err(sync) = d.synchronize() {
-                // Neither ordering mechanism succeeded. Pin just the allocation
-                // rather than risk reusing it during a pending device read.
-                std::mem::forget(self.allocation.clone());
-                return Err(Error::Cuda(format!(
-                    "copy fence failed: {err:?}, drain failed: {sync}"
-                )));
-            }
-            return Err(cuda_error(err));
-        }
-        Ok(())
-    }
     pub fn copy_to(&self, d: &CudaDevice) -> Result<Self> {
-        // Reserve the completion event before submitting any peer reads.
-        let done = (!Arc::ptr_eq(&d.stream, &self.device.stream))
-            .then(|| d.context().new_event(None))
-            .transpose()
-            .map_err(cuda_error)?;
-        let buffer = self.buffer().copy_to(&d.stream)?;
-        if let Some(done) = done {
-            self.finish_copy(d, &done)?;
-        }
+        let buffer = self.copy_buffer(d)?;
         d.counters.copy_bytes.fetch_add(buffer.bytes(), Relaxed);
         let result = d.wrap(self.shape.clone(), buffer)?;
         #[cfg(feature = "autograd")]
@@ -306,10 +297,7 @@ impl CudaComplexTensor {
         let count = checked_len(&shape, self.packed.dtype())?;
         let d = self.device();
         let buffer = if count == 0 {
-            match self.dtype() {
-                ComplexDType::C64 => Buffer::F32(d.stream.null().map_err(cuda_error)?),
-                ComplexDType::C128 => Buffer::F64(d.stream.null().map_err(cuda_error)?),
-            }
+            Buffer::zeros(d, 0, self.packed.dtype())?
         } else {
             let inner = self.dims()[axis + 1..].iter().product::<usize>();
             let outer = count / 2 / len / inner;
@@ -391,158 +379,6 @@ impl CudaComplexTensor {
     }
 }
 
-impl CudaDevice {
-    fn prepare_fft<T: DeviceRepr + cudarc::driver::ValidAsZeroBits>(
-        &self,
-        src: &CudaSlice<T>,
-        outer: usize,
-        from: usize,
-        to: usize,
-    ) -> Result<CudaSlice<T>> {
-        if from == to {
-            return self.stream.clone_dtod(src).map_err(cuda_error);
-        }
-        let mut out = self.stream.alloc_zeros(outer * to).map_err(cuda_error)?;
-        let n = from.min(to);
-        if n != 0 {
-            for i in 0..outer {
-                let src = src.slice(i * from..i * from + n);
-                let mut dst = out.slice_mut(i * to..i * to + n);
-                self.stream
-                    .memcpy_dtod(&src, &mut dst)
-                    .map_err(cuda_error)?;
-            }
-        }
-        Ok(out)
-    }
-
-    fn fft_in_place(
-        &self,
-        buffer: &mut Buffer,
-        n: usize,
-        inner: usize,
-        inverse: bool,
-        scale: f64,
-    ) -> Result<()> {
-        use cudarc::{
-            cublas,
-            cufft::{self, CudaFft, FftDirection, sys::cufftType},
-        };
-        // SAFETY: probing vendor libraries neither calls user code nor keeps
-        // any symbols from the temporary handles.
-        if !unsafe { cufft::sys::is_culib_present() } {
-            return Err(unavailable("cuFFT"));
-        }
-        if scale != 1. && !unsafe { cublas::sys::is_culib_present() } {
-            return Err(unavailable("cuBLAS"));
-        }
-        self.context().bind_to_thread().map_err(cuda_error)?;
-        let single = matches!(buffer, Buffer::F32(_));
-        let (ty, scalar_bytes) = match buffer {
-            Buffer::F32(_) => (cufftType::CUFFT_C2C, 4),
-            Buffer::F64(_) => (cufftType::CUFFT_Z2Z, 8),
-            _ => {
-                return Err(Error::UnsupportedBackendOperation {
-                    op: "CUDA FFT dtype",
-                });
-            }
-        };
-        let direction = if inverse {
-            FftDirection::Inverse
-        } else {
-            FftDirection::Forward
-        };
-        let block = n * inner * 2;
-        let len = buffer.len();
-        let fft_len = i32::try_from(n).map_err(|_| Error::ShapeElementCountOverflow)?;
-        let stride = i32::try_from(inner).map_err(|_| Error::ShapeElementCountOverflow)?;
-        let runs = i32::try_from(len / 2 / n).map_err(|_| Error::ShapeElementCountOverflow)?;
-        let contiguous = inner == 1;
-        let plan = if contiguous {
-            CudaFft::plan_1d(fft_len, ty, runs, self.stream.clone())
-        } else {
-            i32::try_from(n * inner).map_err(|_| Error::ShapeElementCountOverflow)?;
-            CudaFft::plan_many(
-                &[fft_len],
-                Some(&[fft_len]),
-                stride,
-                1,
-                Some(&[fft_len]),
-                stride,
-                1,
-                ty,
-                stride,
-                self.stream.clone(),
-            )
-        }
-        .map_err(cuda_error)?;
-        let (base, _fence) = match buffer {
-            Buffer::F32(x) => x.device_ptr_mut(&self.stream),
-            Buffer::F64(x) => x.device_ptr_mut(&self.stream),
-            _ => {
-                return Err(Error::UnsupportedBackendOperation {
-                    op: "CUDA FFT dtype",
-                });
-            }
-        };
-        let step = if contiguous { len } else { block };
-        for start in (0..len).step_by(step) {
-            let addr = base + (start * scalar_bytes) as u64;
-            // SAFETY: the exclusively borrowed, interleaved allocation is
-            // CUDA-aligned. Each launch covers exactly one chunk of n*inner
-            // complex values (or all contiguous chunks). cuFFT supports
-            // identical input/output pointers for C2C and Z2Z. The pointer
-            // guard records completion on this same stream after scaling.
-            unsafe {
-                match single {
-                    true => cufft::result::exec_c2c(
-                        plan.handle(),
-                        addr as *mut _,
-                        addr as *mut _,
-                        direction as i32,
-                    ),
-                    false => cufft::result::exec_z2z(
-                        plan.handle(),
-                        addr as *mut _,
-                        addr as *mut _,
-                        direction as i32,
-                    ),
-                }
-            }
-            .map_err(cuda_error)?;
-            self.count_kernel();
-        }
-        if scale != 1. {
-            let blas = cublas::CudaBlas::new(self.stream.clone()).map_err(cuda_error)?;
-            // SAFETY: the fresh handle is in host pointer mode. The scalar
-            // is copied during submission. len real elements at stride one
-            // exactly span the borrowed allocation on the cuFFT stream.
-            unsafe {
-                match single {
-                    true => cublas::sys::cublasSscal_v2_64(
-                        *blas.handle(),
-                        len as i64,
-                        &(scale as f32),
-                        base as *mut f32,
-                        1,
-                    ),
-                    false => cublas::sys::cublasDscal_v2_64(
-                        *blas.handle(),
-                        len as i64,
-                        &scale,
-                        base as *mut f64,
-                        1,
-                    ),
-                }
-            }
-            .result()
-            .map_err(cuda_error)?;
-            self.count_kernel();
-        }
-        Ok(())
-    }
-}
-
 /// A cuFFT transform is linear, requiring no stored device activation.
 /// Its transpose first transforms at the forward FFT length, then undoes
 /// the input crop/padding. Higher orders alternate the same pair of maps.
@@ -605,32 +441,5 @@ impl CudaTensor {
     /// Callers must arrange ordered access on the allocation's own stream.
     pub(crate) fn exclusive_buffer(&mut self) -> Option<&mut Buffer> {
         Arc::get_mut(&mut self.allocation).map(|a| &mut a.data)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cudarc::driver::{result::DriverError, sys::cudaError_enum};
-
-    #[test]
-    fn failed_copy_fence_drains_destination_before_returning() -> Result<()> {
-        let src = CudaDevice::new(0)?;
-        let dst = src.fork()?;
-        let x = src.zeros(256, DType::F32)?;
-        let done = dst.context().new_event(None).map_err(cuda_error)?;
-        let Buffer::F32(data) = x.buffer() else {
-            unreachable!()
-        };
-        let _copy = dst.stream.clone_dtod(data).map_err(cuda_error)?;
-        let before = dst.stats().synchronizations;
-        dst.context()
-            .record_err::<()>(Err(DriverError(cudaError_enum::CUDA_ERROR_INVALID_VALUE)));
-        assert!(x.finish_copy(&dst, &done).is_err());
-        assert_eq!(dst.stats().synchronizations, before + 1);
-        assert_eq!(Arc::strong_count(&x.allocation), 1);
-        x.copy_to(&dst)?;
-        assert_eq!(dst.stats().synchronizations, before + 1);
-        Ok(())
     }
 }

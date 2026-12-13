@@ -459,14 +459,16 @@ impl Storage {
     }
 
     /// Copies a logical view to a target device as a new contiguous storage.
-    pub(crate) fn to_device(&self, layout: &Layout, device: &Device) -> Result<Self> {
+    pub(crate) fn to_device(
+        self: &std::sync::Arc<Self>,
+        layout: &Layout,
+        device: &Device,
+    ) -> Result<Self> {
         // Explicit pairs force each new cross-backend route to choose a
         // transport or return UnsupportedBackendOperation.
-        match (self, device) {
+        match (self.as_ref(), device) {
             #[cfg(feature = "nvidia-cuda")]
-            (Self::Cpu(data), Device::Cuda(d)) => {
-                d.upload_storage(data, Some(layout)).map(Self::Cuda)
-            }
+            (Self::Cpu(_), Device::Cuda(d)) => d.upload_shared(self, Some(layout)).map(Self::Cuda),
             #[cfg(feature = "nvidia-cuda")]
             (Self::Cuda(data), Device::Cpu) => data.download(layout).map(Self::Cpu),
             #[cfg(feature = "nvidia-cuda")]

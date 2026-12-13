@@ -534,3 +534,27 @@ fn strided_cuda_casts_match_cpu() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn pending_uploads_outlive_host_views_and_producer_stream() -> Result<()> {
+    let producer = CudaDevice::new(0)?;
+    let consumer = producer.fork()?;
+    let mut copies = Vec::new();
+    for i in 0..16i32 {
+        // Alternate an offset into shared storage with a packed strided view.
+        let x = Tensor::full(i, [257, 256], &Device::Cpu)?.narrow(0, 1, 256)?;
+        let view = if i % 2 == 0 { x } else { x.t()? };
+        let uploaded = producer.upload(&view)?;
+        drop(view);
+        copies.push(uploaded.copy_to(&consumer)?);
+    }
+    drop(producer);
+    assert_eq!(consumer.stats().synchronizations, 0);
+    for (i, copy) in copies.into_iter().enumerate() {
+        let values = copy.to_cpu()?.to_vec::<i32>()?;
+        assert_eq!(values.len(), 256 * 256);
+        assert!(values.iter().all(|&v| v == i as i32));
+    }
+    assert_eq!(consumer.stats().live_bytes, 0);
+    Ok(())
+}

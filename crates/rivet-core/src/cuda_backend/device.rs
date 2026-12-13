@@ -5,7 +5,7 @@ use crate::{
     BackendOp, ComplexTensor, DType, Error, Result, Shape, Tensor, WithDType,
     backend::BackendDevice,
 };
-use cudarc::driver::{CudaContext, CudaStream};
+use cuda_core::{Context, Module, Stream};
 use std::{
     fmt::Debug,
     sync::{
@@ -19,7 +19,7 @@ mod runtime;
 
 #[derive(Debug, Default)]
 pub(super) struct Counters {
-    pub(super) eager: std::sync::OnceLock<Arc<cudarc::driver::CudaModule>>,
+    pub(super) eager: std::sync::OnceLock<Arc<Module>>,
     pub(super) upload_bytes: AtomicUsize,
     pub(super) download_bytes: AtomicUsize,
     pub(super) copy_bytes: AtomicUsize,
@@ -46,8 +46,8 @@ pub struct CudaStats {
 
 #[derive(Clone, Debug)]
 pub struct CudaDevice {
-    pub(super) stream: Arc<CudaStream>,
-    runtime: Arc<cuda_core::Stream>,
+    pub(super) stream: Arc<Stream>,
+    async_alloc: bool,
     pub(super) counters: Arc<Counters>,
 }
 
@@ -87,45 +87,25 @@ impl CudaDevice {
         Self::open(ordinal)
     }
     pub fn has_async_alloc(&self) -> bool {
-        self.context().has_async_alloc()
+        self.async_alloc
     }
     /// Driver pool (used bytes, high-water mark) shared by the device.
     /// No synchronization or reset is implied by a query.
     pub fn pool_bytes(&self) -> Result<(u64, u64)> {
-        use cudarc::driver::{result, sys::CUmemPool_attribute as Attr};
-        let ctx = self.context();
-        if !ctx.has_async_alloc() {
+        if !self.has_async_alloc() {
             return Err(Error::Cuda("CUDA memory pools are unavailable".into()));
         }
-        ctx.bind_to_thread().map_err(cuda_error)?;
-        let mut used = 0u64;
-        let mut peak = 0u64;
-        // SAFETY: the live context owns a valid device. The two documented
-        // byte counters both expect a pointer to an unsigned 64-bit value.
-        unsafe {
-            let pool = result::device::get_mem_pool(ctx.cu_device()).map_err(cuda_error)?;
-            result::mem_pool::get_attribute(
-                pool,
-                Attr::CU_MEMPOOL_ATTR_USED_MEM_CURRENT,
-                (&raw mut used).cast(),
-            )
-            .map_err(cuda_error)?;
-            result::mem_pool::get_attribute(
-                pool,
-                Attr::CU_MEMPOOL_ATTR_USED_MEM_HIGH,
-                (&raw mut peak).cast(),
-            )
-            .map_err(cuda_error)?;
-        }
-        Ok((used, peak))
+        let pool = self.context().default_mem_pool().map_err(cuda_error)?;
+        let stats = pool.mem_stats().map_err(cuda_error)?;
+        Ok((stats.used_current, stats.used_high))
     }
     pub fn same_context(&self, other: &Self) -> bool {
         self.context() == other.context()
     }
-    pub(crate) fn stream(&self) -> &Arc<CudaStream> {
+    pub(crate) fn stream(&self) -> &Arc<Stream> {
         &self.stream
     }
-    pub(crate) fn context(&self) -> &Arc<CudaContext> {
+    pub(crate) fn context(&self) -> &Arc<Context> {
         self.stream().context()
     }
     pub(crate) fn count_kernel(&self) {
@@ -158,11 +138,11 @@ impl CudaDevice {
     pub fn zeros(&self, shape: impl Into<Shape>, dtype: DType) -> Result<CudaTensor> {
         let shape = shape.into();
         let n = checked_len(&shape, dtype)?;
-        let data = Buffer::zeros(&self.stream, n, dtype)?;
+        let data = Buffer::zeros(self, n, dtype)?;
         self.wrap(shape, data)
     }
     pub(crate) fn wrap(&self, shape: Shape, data: Buffer) -> Result<CudaTensor> {
-        if data.stream().context() != self.context() {
+        if data.context() != self.context() {
             return Err(Error::DeviceMismatch);
         }
         if checked_len(&shape, data.dtype())? != data.len() {
@@ -187,8 +167,8 @@ impl CudaDevice {
         })
     }
     #[cfg(feature = "autograd")]
-    pub(crate) fn upload_indices(&self, ids: &[u64]) -> Result<cudarc::driver::CudaSlice<u64>> {
-        let buf = self.stream.clone_htod(ids).map_err(cuda_error)?;
+    pub(crate) fn upload_indices(&self, ids: Vec<u64>) -> Result<cuda_core::DeviceBuffer<u64>> {
+        let buf = self.upload_host(Arc::new(ids), |data| Ok(data.as_slice()))?;
         self.counters
             .upload_bytes
             .fetch_add(buf.num_bytes(), Relaxed);
@@ -196,7 +176,7 @@ impl CudaDevice {
     }
     pub fn upload(&self, t: &Tensor) -> Result<CudaTensor> {
         checked_len(t.shape(), t.dtype())?;
-        t.with_cpu_storage_inner(|data, layout| self.upload_ref(data, Some(layout)))?
+        self.upload_shared(t.storage_handle(), Some(t.layout()))?
             .raw(t.shape().clone())
             .with_source(t)
     }
@@ -328,9 +308,9 @@ impl BackendDevice for CudaDevice {
         self.ones_storage(shape, dtype)
     }
     fn storage_from_vec<T: WithDType>(&self, data: Vec<T>) -> Result<CudaStorage> {
-        self.upload_storage(&T::into_cpu_storage(data)?, None)
+        self.upload_storage(T::into_cpu_storage(data)?)
     }
     fn storage_from_slice<T: WithDType>(&self, data: &[T]) -> Result<CudaStorage> {
-        self.upload_storage(&T::into_cpu_storage_iter(data.iter().copied())?, None)
+        self.upload_storage(T::into_cpu_storage_iter(data.iter().copied())?)
     }
 }

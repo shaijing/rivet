@@ -407,6 +407,11 @@ impl Tensor {
         self.reshape(vec![self.elem_count()])
     }
 
+    // Retain only the allocation, never the autograd history, during DMA.
+    pub(crate) fn storage_handle(&self) -> &Arc<Storage> {
+        &self.0.storage
+    }
+
     pub(super) fn storage(&self) -> &Storage {
         &self.0.storage
     }

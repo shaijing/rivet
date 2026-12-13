@@ -224,3 +224,14 @@ def test_driver_pool_tracks_fanout_without_implicit_host_copies():
     del scratch, copy, copies
     d.synchronize()
     assert d.stats().live_bytes == 0
+
+
+def test_uploaded_view_survives_host_and_producer_drop():
+    producer = CudaDevice()
+    consumer = producer.fork()
+    expected = np.arange(512 * 512, dtype=np.int32).reshape(512, 512)
+    uploaded = producer.upload(Tensor.from_numpy(expected).t())
+    copied = uploaded.copy_to(consumer)
+    del uploaded, producer
+    assert consumer.stats().synchronizations == 0
+    np.testing.assert_array_equal(copied.to_cpu().numpy(), expected.T)

@@ -9,7 +9,7 @@ description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
 cuda-core = { version = "=0.5.1", optional = true }
-cudarc = { version = "=0.19.10", optional = true, default-features = false, features = ["std", "f16", "driver", "nvrtc", "cublas", "cufft", "cuda-13040", "dynamic-loading"] }
+cudarc = { version = "=0.19.10", optional = true, default-features = false, features = ["std", "nvrtc", "cublas", "cufft", "cuda-13040", "dynamic-loading"] }
 libloading = { version = "0.9", optional = true }
 bytemuck = { version = "1", optional = true }
 py_literal = { version = "0.4", optional = true }

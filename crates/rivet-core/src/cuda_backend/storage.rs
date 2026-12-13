@@ -1,15 +1,13 @@
 //! Device allocations for ordinary tensors. Layout and differentiation history
 //! belong to Tensor, including when multiple views refer to one allocation.
+use super::launch::{self, Params};
 use super::{Allocation, Buffer, CudaDevice, CudaTensor, checked_len, cuda_error, gemm};
 use crate::{
-    CpuStorage, CpuStorageRef, DType, Error, Layout, Result, Shape, WithDType,
+    CpuStorage, DType, Error, Layout, Result, Shape, Storage, WithDType,
     backend::{BackendDevice, BackendStorage},
     storage::validate_layout_for_storage,
 };
-use cudarc::{
-    driver::{CudaFunction, DeviceRepr, LaunchConfig, PushKernelArg},
-    nvrtc::{CompileOptions, compile_ptx_with_opts},
-};
+use cuda_core::{DeviceCopy, Function, LaunchConfig};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -39,7 +37,7 @@ struct View {
     strides: [u64; 32],
 }
 // SAFETY: fixed-width integers, fully initialized and no padding.
-unsafe impl DeviceRepr for View {}
+unsafe impl DeviceCopy for View {}
 impl View {
     fn checked(len: usize, l: &Layout) -> Result<Self> {
         validate_layout_for_storage(l, len)?;
@@ -78,40 +76,23 @@ fn kernel_suffix(dtype: DType) -> &'static str {
 }
 
 impl CudaDevice {
-    pub(crate) fn upload_storage(
-        &self,
-        data: &CpuStorage,
-        layout: Option<&Layout>,
-    ) -> Result<CudaStorage> {
-        self.upload_ref(data.as_ref(), layout)
+    pub(crate) fn upload_storage(&self, data: CpuStorage) -> Result<CudaStorage> {
+        self.upload_shared(&Arc::new(Storage::Cpu(data)), None)
     }
 
-    pub(super) fn upload_ref(
+    pub(crate) fn upload_shared(
         &self,
-        data: CpuStorageRef<'_>,
+        data: &Arc<Storage>,
         layout: Option<&Layout>,
     ) -> Result<CudaStorage> {
-        fn gather<'a, T: Copy>(
-            s: &'a [T],
-            layout: Option<&Layout>,
-        ) -> Result<std::borrow::Cow<'a, [T]>> {
-            let Some(l) = layout else { return Ok(s.into()) };
-            validate_layout_for_storage(l, s.len())?;
-            if l.elem_count() == 0 {
-                return Ok(s[..0].into());
-            }
-            Ok(if let Some((i, j)) = l.contiguous_offsets() {
-                s[i..j].into()
-            } else {
-                l.strided_index().map(|i| s[i]).collect()
-            })
+        let cpu = data.cpu()?;
+        if let Some(l) = layout {
+            validate_layout_for_storage(l, cpu.len())?;
         }
         macro_rules! upload {
             ($($kind:ident: $ty:ty),+) => {
-                match data {
-                    $(CpuStorageRef::$kind(x) => Buffer::$kind(
-                        self.stream.clone_htod(gather(x, layout)?.as_ref()).map_err(cuda_error)?
-                    )),+
+                match cpu.dtype() {
+                    $(DType::$kind => Buffer::$kind(self.upload_view::<$ty>(data, layout)?)),+
                 }
             };
         }
@@ -124,55 +105,48 @@ impl CudaDevice {
     }
 
     pub(super) fn ones_storage(&self, shape: &Shape, dtype: DType) -> Result<CudaStorage> {
-        let mut output = self.zeros(shape, dtype)?;
+        let output = self.zeros(shape, dtype)?;
         let n = output.elem_count() as u64;
         if n != 0 {
             let f = self.kernel("ones", dtype)?;
-            let mut launch = self.stream.launch_builder(&f);
-            let out = &mut Arc::get_mut(&mut output.allocation)
-                .expect("fresh CUDA allocation")
-                .data;
-            with_buffer!(out, |v| launch.arg(v));
+            let mut launch = Params::default();
+            let out = output.buffer().ptr();
+            launch.arg(&out);
             launch.arg(&n);
             // SAFETY: the dtype selects the matching kernel and n is the allocation length.
             unsafe {
-                launch.launch(LaunchConfig {
-                    grid_dim: (n.div_ceil(256).min(65535) as u32, 1, 1),
-                    block_dim: (256, 1, 1),
-                    shared_mem_bytes: 0,
-                })
-            }
-            .map_err(cuda_error)?;
-            self.count_kernel();
+                launch.launch(
+                    self,
+                    &f,
+                    LaunchConfig {
+                        grid_dim: (n.div_ceil(256).min(65535) as u32, 1, 1),
+                        block_dim: (256, 1, 1),
+                        shared_mem_bytes: 0,
+                    },
+                )
+            }?;
         }
         Ok(CudaStorage::from_buffer(output))
     }
 
-    fn kernel(&self, name: &str, dtype: DType) -> Result<CudaFunction> {
+    fn kernel(&self, name: &str, dtype: DType) -> Result<Function> {
         let cache = &self.counters.eager;
         let module = if let Some(module) = cache.get() {
             module
         } else {
-            // SAFETY: probe the vendor library before using dynamic bindings.
-            if !unsafe { cudarc::nvrtc::sys::is_culib_present() } {
-                return Err(Error::Cuda("NVRTC is unavailable".into()));
-            }
             // The source and compiler options are independent of the stream.
             // Share the PTX, but load a module in each owning context.
-            static PTX: std::sync::OnceLock<std::result::Result<cudarc::nvrtc::Ptx, String>> =
+            static PTX: std::sync::OnceLock<std::result::Result<String, String>> =
                 std::sync::OnceLock::new();
             let ptx = PTX
                 .get_or_init(|| {
-                    let mut options = CompileOptions {
-                        fmad: Some(false),
-                        ..Default::default()
-                    };
+                    let mut options = Vec::new();
                     // half::f16::from_f64 uses an intermediate f32 with F16C.
                     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
                     if std::is_x86_feature_detected!("f16c") {
-                        options.options.push("-DRIVET_F16C".into());
+                        options.push("-DRIVET_F16C".into());
                     }
-                    compile_ptx_with_opts(
+                    launch::compile(
                         concat!(
                             include_str!("kernels/layout.cu"),
                             "\n",
@@ -192,7 +166,7 @@ impl CudaDevice {
                 .map_err(|e| Error::Cuda(e.clone()))?;
             let module = self
                 .context()
-                .load_module(ptx.clone())
+                .load_module_from_ptx_src(ptx)
                 .map_err(cuda_error)?;
             cache.get_or_init(|| module)
         };
@@ -309,7 +283,7 @@ impl CudaStorage {
     pub(crate) fn download(&self, l: &Layout) -> Result<CpuStorage> {
         let x = self.dense(l, self.device())?;
         let data = with_buffer!(x.buffer(), |s| WithDType::into_cpu_storage(
-            self.device.stream.clone_dtoh(s).map_err(cuda_error)?
+            s.to_host_vec(&self.device.stream).map_err(cuda_error)?
         )?);
         use std::sync::atomic::Ordering::Relaxed;
         self.device
@@ -382,7 +356,7 @@ impl CudaStorage {
                 dtype: self.dtype(),
             });
         }
-        let mut output = d.zeros(n, dtype)?;
+        let output = d.zeros(n, dtype)?;
         // Fold scatters each input element into a zeroed destination.
         let n = if matches!(kernel, Kernel::Fold(_)) {
             l.checked_elem_count()?
@@ -404,12 +378,12 @@ impl CudaStorage {
             Kernel::Reduce { name, .. } => (name, n),
         };
         let f = d.kernel(name, self.dtype())?;
-        let mut launch = d.stream.launch_builder(&f);
-        let out = &mut Arc::get_mut(&mut output.allocation)
-            .expect("fresh CUDA allocation")
-            .data;
-        with_buffer!(out, |v| launch.arg(v));
-        with_buffer!(&self.allocation.data, |v| launch.arg(v));
+        let mut launch = Params::default();
+        let out = output.buffer().ptr();
+        let lhs = self.allocation.data.ptr();
+        let rhs_ptr;
+        let mask_ptr;
+        launch.arg(&out).arg(&lhs);
         let count = n as u64;
         let y;
         let mut copied = None;
@@ -428,7 +402,8 @@ impl CudaStorage {
                 }
                 let input;
                 (input, y) = other.operand(r, d, &mut copied)?;
-                with_buffer!(input, |v| launch.arg(v));
+                rhs_ptr = input.ptr();
+                launch.arg(&rhs_ptr);
                 launch.arg(&x).arg(&y).arg(&count).arg(alpha).arg(beta);
             }
             Kernel::Select {
@@ -441,15 +416,15 @@ impl CudaStorage {
                 let mask_data;
                 (selected, y) = rhs.operand(right, d, &mut copied)?;
                 (mask_data, mask_view) = mask.operand(condition, d, &mut copied_mask)?;
-                match selected {
-                    Buffer::F32(v) => launch.arg(v),
-                    Buffer::F64(v) => launch.arg(v),
-                    _ => return Err(Error::DeviceMismatch),
-                };
-                let Buffer::U8(m) = mask_data else {
-                    return Err(Error::DeviceMismatch);
-                };
-                launch.arg(m).arg(&x).arg(&y).arg(&mask_view).arg(&count);
+                rhs_ptr = selected.ptr();
+                mask_ptr = mask_data.ptr();
+                launch
+                    .arg(&rhs_ptr)
+                    .arg(&mask_ptr)
+                    .arg(&x)
+                    .arg(&y)
+                    .arg(&mask_view)
+                    .arg(&count);
             }
             Kernel::Reduce { width, inner, .. } => {
                 launch.arg(&x).arg(&count).arg(width).arg(inner);
@@ -470,8 +445,7 @@ impl CudaStorage {
         // SAFETY: validated views bound every read. The entry point selects
         // the matching argument list and types; all operands share a stream.
         // Outputs are fresh. Fold uses atomic addition for overlapping windows.
-        unsafe { launch.launch(cfg) }.map_err(cuda_error)?;
-        d.count_kernel();
+        unsafe { launch.launch(d, &f, cfg) }?;
         Ok(Self::from_buffer(output))
     }
 }

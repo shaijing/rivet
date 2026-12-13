@@ -6,27 +6,25 @@ mod donation;
 mod emit;
 mod mesh;
 use super::{Primitive, Program, TensorSpec};
+use crate::cuda_backend::launch;
 use crate::{
     CudaDevice, CudaTensor, DType, Error, Result,
     cuda_backend::{Buffer, cuda_error, gemm},
 };
-use cudarc::{
-    driver::{CudaFunction, CudaSlice, LaunchConfig, PushKernelArg},
-    nvrtc::{CompileOptions, compile_ptx_with_opts},
-};
+use cuda_core::{DeviceBuffer, Function};
 pub(super) use derivative::CudaRule;
 pub use mesh::{CudaMesh, CudaMeshProgram};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
 };
 
 enum Step {
     Literal(CudaTensor),
-    Gemm(gemm::Plan, Arc<cudarc::cublas::CudaBlas>),
+    Gemm(gemm::Plan, Arc<gemm::Blas>),
     Empty,
     Identity,
-    Launch(CudaFunction, Option<CudaSlice<u64>>),
+    Launch(Function, Option<DeviceBuffer<u64>>),
 }
 type Derivatives = Mutex<HashMap<(usize, Option<Vec<bool>>), CudaProgram>>;
 struct Execution {
@@ -70,23 +68,16 @@ impl Program {
         let module = if code.len() == emit::HEADER.len() {
             None
         } else {
-            static NVRTC: OnceLock<bool> = OnceLock::new();
-            // SAFETY: this only probes the presence of the vendor library.
-            if !*NVRTC.get_or_init(|| unsafe { cudarc::nvrtc::sys::is_culib_present() }) {
-                return Err(Error::Cuda("NVRTC is unavailable".into()));
-            }
-            let ptx = compile_ptx_with_opts(
-                code,
-                CompileOptions {
-                    fmad: Some(false),
-                    ..Default::default()
-                },
+            let ptx = launch::compile(&code, vec![])?;
+            Some(
+                device
+                    .context()
+                    .load_module_from_ptx_src(&ptx)
+                    .map_err(cuda_error)?,
             )
-            .map_err(cuda_error)?;
-            Some(device.context().load_module(ptx).map_err(cuda_error)?)
         };
         let mut steps = Vec::with_capacity(tables.len());
-        let mut blas: Option<Arc<cudarc::cublas::CudaBlas>> = None;
+        let mut blas: Option<Arc<gemm::Blas>> = None;
         for (i, (s, (table, gemm))) in program.steps.iter().zip(tables).enumerate() {
             if let Some(plan) = gemm {
                 if blas.is_none() {
@@ -111,7 +102,7 @@ impl Program {
                     let ids = if table.is_empty() {
                         None
                     } else {
-                        Some(device.upload_indices(&table)?)
+                        Some(device.upload_indices(table)?)
                     };
                     Step::Launch(f, ids)
                 }
@@ -210,60 +201,34 @@ impl CudaProgram {
 
     fn launch(
         &self,
-        f: &CudaFunction,
+        f: &Function,
         args: &[&CudaTensor],
-        table: Option<&CudaSlice<u64>>,
+        table: Option<&DeviceBuffer<u64>>,
         spec: &TensorSpec,
     ) -> Result<CudaTensor> {
         let device = self.device();
-        let stream = device.stream();
         let n = spec.shape.elem_count();
-        let mut out = match spec.dtype {
-            DType::F32 => Buffer::F32(stream.alloc_zeros(n).map_err(cuda_error)?),
-            DType::F64 => Buffer::F64(stream.alloc_zeros(n).map_err(cuda_error)?),
-            dtype => {
-                return Err(Error::UnsupportedDTypeForOp {
-                    op: "cuda_run",
-                    dtype,
-                });
-            }
-        };
-        let mut launch = stream.launch_builder(f);
-        match &mut out {
-            Buffer::F32(x) => launch.arg(x),
-            Buffer::F64(x) => launch.arg(x),
-            _ => {
-                return Err(Error::UnsupportedBackendOperation {
-                    op: "CUDA program dtype",
-                });
-            }
-        };
+        if !matches!(spec.dtype, DType::F32 | DType::F64) {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: "cuda_run",
+                dtype: spec.dtype,
+            });
+        }
+        let out = Buffer::zeros(device, n, spec.dtype)?;
+        let mut pointers = Vec::with_capacity(args.len() + 2);
+        pointers.push(out.ptr());
         for tensor in args {
-            match tensor.buffer() {
-                Buffer::F32(x) => launch.arg(x),
-                Buffer::F64(x) => launch.arg(x),
-                _ => {
-                    return Err(Error::UnsupportedBackendOperation {
-                        op: "CUDA program dtype",
-                    });
-                }
-            };
+            pointers.push(tensor.buffer().program_ptr()?);
         }
         if let Some(t) = table {
-            launch.arg(t);
+            pointers.push(t.cu_deviceptr());
         }
-        let config = LaunchConfig {
-            grid_dim: (n.div_ceil(256).min(65535) as u32, 1, 1),
-            block_dim: (256, 1, 1),
-            shared_mem_bytes: 0,
-        };
         // SAFETY: the private kernel and its parameter order are generated
         // together from validated shapes and dtypes. All operands belong to
         // this stream. No user source or raw pointer is accepted. Independent
         // threads write distinct elements of a fresh buffer. Captured index
         // tables are range-checked before upload and owned by the executable.
-        unsafe { launch.launch(config) }.map_err(cuda_error)?;
-        device.count_kernel();
+        unsafe { launch::launch_pointers(device, f, n, &pointers) }?;
         device.wrap(spec.shape.clone(), out)
     }
 }
