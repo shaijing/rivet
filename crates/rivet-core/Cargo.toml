@@ -10,6 +10,7 @@ autobenches = false
 description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
+rivet-ops.workspace = true
 cuda-core = { version = "=0.5.1", optional = true }
 cudarc = { workspace = true, optional = true, features = ["nvrtc", "cublas", "cufft", "cudnn"] }
 rivet-kernels = { workspace = true, optional = true, features = ["embedded-ptx"] }

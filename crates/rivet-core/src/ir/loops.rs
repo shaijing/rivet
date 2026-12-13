@@ -155,7 +155,7 @@ impl Loop {
     pub(super) fn scan(&self) -> bool {
         self.body().outputs().len() == 2
     }
-    pub(super) fn kind(&self) -> RegionKind {
+    pub(super) fn region_kind(&self) -> RegionKind {
         if self.scan() {
             RegionKind::Scan(self.info)
         } else if self.regions.len() == 2 {
@@ -165,13 +165,7 @@ impl Loop {
         }
     }
     pub(super) fn name(&self) -> &'static str {
-        if self.scan() {
-            "scan"
-        } else if self.regions.len() == 2 {
-            "while"
-        } else {
-            "for"
-        }
+        self.region_kind().kind().name()
     }
     pub(super) fn arity(&self) -> usize {
         (if self.fixed() {

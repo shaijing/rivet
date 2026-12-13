@@ -59,68 +59,19 @@ macro_rules! tensor_op {
     };
 }
 
-// An opaque runtime binding uses the source index to address the trace's
-// side table. No device or closure handles enter the IR context.
-#[pliron_op(name = "rivet.bound", format, verifier = "succ")]
-struct BoundOp;
-
-tensor_op!(ConstantOp, "rivet.constant", 0);
-tensor_op!(ScalarOp, "rivet.scalar", 0);
-tensor_op!(AddOp, "rivet.add", 2);
-tensor_op!(MulOp, "rivet.mul", 2);
-tensor_op!(
-    SinOp,
-    "rivet.sin",
-    1,
-    SameOperandsType,
-    SameResultsType,
-    SameOperandsAndResultType
-);
-tensor_op!(
-    CosOp,
-    "rivet.cos",
-    1,
-    SameOperandsType,
-    SameResultsType,
-    SameOperandsAndResultType
-);
-tensor_op!(SubOp, "rivet.sub", 2);
-tensor_op!(DivOp, "rivet.div", 2);
-tensor_op!(PowOp, "rivet.pow", 2);
-tensor_op!(Atan2Op, "rivet.atan2", 2);
-tensor_op!(HypotOp, "rivet.hypot", 2);
-tensor_op!(NegOp, "rivet.neg", 1);
-tensor_op!(ExpOp, "rivet.exp", 1);
-tensor_op!(LogOp, "rivet.log", 1);
-tensor_op!(TanhOp, "rivet.tanh", 1);
-tensor_op!(SqrtOp, "rivet.sqrt", 1);
-tensor_op!(SigmoidOp, "rivet.sigmoid", 1);
-tensor_op!(LessOp, "rivet.lt", 2);
-tensor_op!(LoopGuardOp, "rivet.loop_guard", 2);
-tensor_op!(LoopIndexOp, "rivet.loop_index", 1);
-tensor_op!(StopGradientOp, "rivet.stop_gradient", 1);
-tensor_op!(IndexOp, "rivet.index", 1);
-tensor_op!(IndexedAddOp, "rivet.indexed_add", 2);
-tensor_op!(SpecialOp, "rivet.special", 1);
-tensor_op!(PowfOp, "rivet.powf", 1);
-tensor_op!(MeanOp, "rivet.mean", 1);
-tensor_op!(PermuteOp, "rivet.permute", 1);
-tensor_op!(CastOp, "rivet.cast", 1);
-tensor_op!(RandomOp, "rivet.random", 0);
-tensor_op!(SumOp, "rivet.sum", 1);
-tensor_op!(ReshapeOp, "rivet.reshape", 1);
-tensor_op!(BroadcastOp, "rivet.broadcast", 1);
-tensor_op!(MatmulOp, "rivet.matmul", 2);
-
-#[pliron_op(
-    name = "rivet.return",
-    format,
-    interfaces = [IsTerminatorInterface, NResultsInterface<0>],
-    verifier = "succ"
-)]
-pub(crate) struct ReturnOp;
-#[pliron_op(name="rivet.yield",format,interfaces=[IsTerminatorInterface,NResultsInterface<0>],verifier="succ")]
-pub(crate) struct YieldOp;
+macro_rules! structural_op {
+    (Bound $wire:literal)=>{
+        #[pliron_op(name=$wire,format,verifier="succ")]
+        struct BoundOp;
+    };
+    (Return $wire:literal)=>{structural_op!(@terminator ReturnOp $wire);};
+    (Yield $wire:literal)=>{structural_op!(@terminator YieldOp $wire);};
+    (@terminator $op:ident $wire:literal)=>{
+        #[pliron_op(name=$wire,format,interfaces=[IsTerminatorInterface,NResultsInterface<0>],verifier="succ")]
+        pub(crate) struct $op;
+    };
+    ($id:ident $wire:literal)=>{};
+}
 
 #[pliron_attr(
     name = "rivet.dims",
@@ -148,53 +99,110 @@ pub struct IndexData {
     pub bits: Vec<u64>,
 }
 
-/// A tensor operation's static payload. Shapes of cast, reshape and broadcast
-/// are carried by the SSA result type.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Op {
-    Region(crate::RegionKind, Vec<crate::ExecutionPlan>),
-    Bound,
-    Constant(Vec<u64>),
-    Scalar(u64),
-    Add,
-    Mul,
-    Sin,
-    Cos,
-    Sub,
-    Div,
-    Pow,
-    Atan2,
-    Hypot,
-    Neg,
-    Exp,
-    Log,
-    Tanh,
-    Sqrt,
-    Sigmoid,
-    Less,
-    LoopGuard,
-    LoopIndex,
-    StopGradient,
-    Index(IndexData),
-    IndexedAdd(IndexData),
-    Special {
-        name: String,
-        parameters: Vec<u64>,
-    },
-    Powf(u64),
-    Mean(Vec<usize>, bool),
-    Permute(Vec<usize>),
-    Cast,
-    Random {
-        distribution: String,
-        key: u64,
-        batch_rank: usize,
-    },
-    Sum(Vec<usize>, bool),
-    Reshape,
-    Broadcast,
-    Matmul,
+// Generate the dialect types and unit codecs from the same declarations
+// that feed Primitive registration. Payload encoding remains local.
+macro_rules! tensor_dialect {
+    (plain { $( $unit:ident $pl:ident $name:literal $wire:literal $arity:literal $cat:ident $kernel:ident $effect:ident $impl:ident [$($iface:ident),*];)* }
+     typed { $( $typed:ident $tpl:ident $tn:literal $tw:literal $ta:literal $tc:ident $tk:ident $te:ident $ti:ident;)* }
+     packed { $( $family:ident $fpl:ident $fw:literal $fa:literal;)* }
+     semantic { $( $id:ident $sn:literal $sw:literal $sc:ident $sk:ident $se:ident $si:ident, $sa:expr, $sr:expr;)* }
+     composites $composites:tt special $special:tt) => {
+        $(structural_op!($id $sw);)*
+        $(tensor_op!($pl,$wire,$arity $(,$iface)*);)*
+        $(tensor_op!($tpl,$tw,$ta);)*
+        $(tensor_op!($fpl,$fw,$fa);)*
+
+        /// A tensor operation's static payload. Shapes of cast, reshape and broadcast
+        /// are carried by the SSA result type.
+        #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+        pub enum Op {
+            Region(crate::RegionKind, Vec<crate::ExecutionPlan>),
+            Bound,
+            $($unit,)*
+            Constant(Vec<u64>),
+            Scalar(u64),
+            Index(IndexData),
+            IndexedAdd(IndexData),
+            Special {
+                name: String,
+                parameters: Vec<u64>,
+            },
+            Powf(u64),
+            Mean(Vec<usize>, bool),
+            Permute(Vec<usize>),
+            Cast,
+            Random {
+                distribution: String,
+                key: u64,
+                batch_rank: usize,
+            },
+            Sum(Vec<usize>, bool),
+            Reshape,
+            Broadcast,
+        }
+
+        impl Op {
+            pub fn kind(&self) -> Result<crate::OpKind> {
+                use crate::OpKind as K;
+                Ok(match self {
+                    $(Self::$unit => K::$unit,)*
+                    $(Self::$typed{..}=>K::$typed,)*
+                    Self::Bound => K::Bound,
+                    Self::Region(k, _) => k.kind(),
+                    Self::Index(data) | Self::IndexedAdd(data) => {
+                        K::index(data.map.select, data.map.transpose)
+                    }
+                    Self::Special { name, .. } => K::from_name(name)
+                        .filter(|k| {
+                            k.schema().category == rivet_ops::Category::Special
+                                && k.schema().dialect.is_some()
+                        })
+                        .ok_or_else(|| IrError("unknown special function".into()))?,
+                    Self::Random { distribution, .. } => K::from_name(distribution)
+                        .filter(|k| matches!(k, K::RandomUniform | K::RandomNormal))
+                        .ok_or_else(|| IrError("unknown random distribution".into()))?,
+                })
+            }
+            fn decode_unit(ctx: &Context, ptr: Ptr<Operation>) -> Option<Self> {
+                $(if Operation::get_op::<$pl>(ptr,ctx).is_some(){return Some(Self::$unit)})*
+                None
+            }
+            pub(crate) fn build_many(
+                self,
+                ctx: &mut Context,
+                source: usize,
+                operands: Vec<Value>,
+                types: Vec<TypeHandle>,
+            ) -> Result<Ptr<Operation>> {
+                let schema = self.kind()?.schema();
+                if !schema.accepts(operands.len(), types.len()) {
+                    return Err(IrError(format!(
+                        "instruction {source}: invalid signature for {} (expected {} operands, {} results)",
+                        schema.name, schema.operands, schema.results
+                    )));
+                }
+                let (info, arity) = match self {
+                    Self::Region(kind, bodies) => return kind.build(ctx, source, operands, types, bodies),
+                    Self::Bound => (BoundOp::get_concrete_op_info(), operands.len()),
+                    $(Self::$unit=>($pl::get_concrete_op_info(),$arity),)*
+                    $(Self::$typed{..}=>($tpl::get_concrete_op_info(),$ta),)*
+                    $(Self::$family{..}=>($fpl::get_concrete_op_info(),$fa),)*
+                };
+                if operands.len() != arity {
+                    return Err(IrError(format!(
+                        "instruction {source}: expected {arity} operands"
+                    )));
+                }
+                let ptr = Operation::new(ctx, info, types, operands, vec![], 0);
+                let mut op = ptr.deref_mut(ctx);
+                op.attributes.set(ident!("source"), SourceIndex(source));
+                self.write_attributes(&mut op.attributes);
+                Ok(ptr)
+            }
+        }
+    };
 }
+rivet_ops::staged_operations!(tensor_dialect);
 
 impl Op {
     pub(crate) fn project(&self, index: usize) -> Self {
@@ -211,70 +219,6 @@ impl Op {
         }
         self.clone()
     }
-    pub(crate) fn build_many(
-        self,
-        ctx: &mut Context,
-        source: usize,
-        operands: Vec<Value>,
-        types: Vec<TypeHandle>,
-    ) -> Result<Ptr<Operation>> {
-        let (info, arity) = match self {
-            Self::Region(kind, bodies) => {
-                return kind.build(ctx, source, operands, types, bodies);
-            }
-            Self::Bound => (BoundOp::get_concrete_op_info(), operands.len()),
-            Self::Constant(..) => (ConstantOp::get_concrete_op_info(), 0),
-            Self::Scalar(..) => (ScalarOp::get_concrete_op_info(), 0),
-            Self::Add => (AddOp::get_concrete_op_info(), 2),
-            Self::Mul => (MulOp::get_concrete_op_info(), 2),
-            Self::Sin => (SinOp::get_concrete_op_info(), 1),
-            Self::Cos => (CosOp::get_concrete_op_info(), 1),
-            Self::Sub => (SubOp::get_concrete_op_info(), 2),
-            Self::Div => (DivOp::get_concrete_op_info(), 2),
-            Self::Pow => (PowOp::get_concrete_op_info(), 2),
-            Self::Atan2 => (Atan2Op::get_concrete_op_info(), 2),
-            Self::Hypot => (HypotOp::get_concrete_op_info(), 2),
-            Self::Neg => (NegOp::get_concrete_op_info(), 1),
-            Self::Exp => (ExpOp::get_concrete_op_info(), 1),
-            Self::Log => (LogOp::get_concrete_op_info(), 1),
-            Self::Tanh => (TanhOp::get_concrete_op_info(), 1),
-            Self::Sqrt => (SqrtOp::get_concrete_op_info(), 1),
-            Self::Sigmoid => (SigmoidOp::get_concrete_op_info(), 1),
-            Self::Less => (LessOp::get_concrete_op_info(), 2),
-            Self::LoopGuard => (LoopGuardOp::get_concrete_op_info(), 2),
-            Self::LoopIndex => (LoopIndexOp::get_concrete_op_info(), 1),
-            Self::StopGradient => (StopGradientOp::get_concrete_op_info(), 1),
-            Self::Index(..) => (IndexOp::get_concrete_op_info(), 1),
-            Self::IndexedAdd(..) => (IndexedAddOp::get_concrete_op_info(), 2),
-            Self::Special { .. } => (SpecialOp::get_concrete_op_info(), 1),
-            Self::Powf(..) => (PowfOp::get_concrete_op_info(), 1),
-            Self::Mean(..) => (MeanOp::get_concrete_op_info(), 1),
-            Self::Permute(..) => (PermuteOp::get_concrete_op_info(), 1),
-            Self::Cast => (CastOp::get_concrete_op_info(), 1),
-            Self::Random { .. } => (RandomOp::get_concrete_op_info(), 0),
-            Self::Sum(..) => (SumOp::get_concrete_op_info(), 1),
-            Self::Reshape => (ReshapeOp::get_concrete_op_info(), 1),
-            Self::Broadcast => (BroadcastOp::get_concrete_op_info(), 1),
-            Self::Matmul => (MatmulOp::get_concrete_op_info(), 2),
-        };
-        if types.is_empty() || (types.len() != 1 && !matches!(self, Self::Bound)) {
-            return Err(IrError(format!(
-                "instruction {source}: invalid result count"
-            )));
-        }
-        if operands.len() != arity {
-            return Err(IrError(format!(
-                "instruction {source}: expected {arity} operands"
-            )));
-        }
-        let ptr = Operation::new(ctx, info, types, operands, vec![], 0);
-        let mut op = ptr.deref_mut(ctx);
-        let attrs = &mut op.attributes;
-        attrs.set(ident!("source"), SourceIndex(source));
-        self.write_attributes(attrs);
-        Ok(ptr)
-    }
-
     pub(crate) fn write_attributes(self, attrs: &mut AttributeDict) {
         match self {
             Self::Constant(bits) => attrs.set(ident!("bits"), Bits(bits)),
@@ -381,62 +325,8 @@ impl Op {
         if Operation::get_op::<ScalarOp>(ptr, ctx).is_some() {
             return Ok(Self::Scalar(single()?));
         }
-        if Operation::get_op::<AddOp>(ptr, ctx).is_some() {
-            return Ok(Self::Add);
-        }
-        if Operation::get_op::<MulOp>(ptr, ctx).is_some() {
-            return Ok(Self::Mul);
-        }
-        if Operation::get_op::<SinOp>(ptr, ctx).is_some() {
-            return Ok(Self::Sin);
-        }
-        if Operation::get_op::<CosOp>(ptr, ctx).is_some() {
-            return Ok(Self::Cos);
-        }
-        if Operation::get_op::<SubOp>(ptr, ctx).is_some() {
-            return Ok(Self::Sub);
-        }
-        if Operation::get_op::<DivOp>(ptr, ctx).is_some() {
-            return Ok(Self::Div);
-        }
-        if Operation::get_op::<PowOp>(ptr, ctx).is_some() {
-            return Ok(Self::Pow);
-        }
-        if Operation::get_op::<Atan2Op>(ptr, ctx).is_some() {
-            return Ok(Self::Atan2);
-        }
-        if Operation::get_op::<HypotOp>(ptr, ctx).is_some() {
-            return Ok(Self::Hypot);
-        }
-        if Operation::get_op::<NegOp>(ptr, ctx).is_some() {
-            return Ok(Self::Neg);
-        }
-        if Operation::get_op::<ExpOp>(ptr, ctx).is_some() {
-            return Ok(Self::Exp);
-        }
-        if Operation::get_op::<LogOp>(ptr, ctx).is_some() {
-            return Ok(Self::Log);
-        }
-        if Operation::get_op::<TanhOp>(ptr, ctx).is_some() {
-            return Ok(Self::Tanh);
-        }
-        if Operation::get_op::<SqrtOp>(ptr, ctx).is_some() {
-            return Ok(Self::Sqrt);
-        }
-        if Operation::get_op::<SigmoidOp>(ptr, ctx).is_some() {
-            return Ok(Self::Sigmoid);
-        }
-        if Operation::get_op::<LessOp>(ptr, ctx).is_some() {
-            return Ok(Self::Less);
-        }
-        if Operation::get_op::<LoopGuardOp>(ptr, ctx).is_some() {
-            return Ok(Self::LoopGuard);
-        }
-        if Operation::get_op::<LoopIndexOp>(ptr, ctx).is_some() {
-            return Ok(Self::LoopIndex);
-        }
-        if Operation::get_op::<StopGradientOp>(ptr, ctx).is_some() {
-            return Ok(Self::StopGradient);
+        if let Some(unit) = Self::decode_unit(ctx, ptr) {
+            return Ok(unit);
         }
         if Operation::get_op::<PowfOp>(ptr, ctx).is_some() {
             return Ok(Self::Powf(single()?));
@@ -458,9 +348,6 @@ impl Op {
         }
         if Operation::get_op::<BroadcastOp>(ptr, ctx).is_some() {
             return Ok(Self::Broadcast);
-        }
-        if Operation::get_op::<MatmulOp>(ptr, ctx).is_some() {
-            return Ok(Self::Matmul);
         }
         Err(IrError("unknown tensor operation".into()))
     }

@@ -82,19 +82,41 @@ pub struct BuiltinRule {
     pub jet: JetRule,
     pub partial_eval: PartialEvalRule,
     pub effects: EffectRule,
-    pub(in crate::ir) kind: Kind,
+    pub kinds: &'static [OpKind],
+    pub(in crate::ir) family: RuleFamily,
 }
-// A unit variant has the same spelling in the portable dialect. Generate
-// both directions of the codec and the public name constructor together.
-macro_rules! rules {
-    (plain { $($unit:ident: $name:literal, $n:literal, $a:ident, $l:ident, $b:ident, $j:ident, $p:ident, $e:ident;)+ }
-     attributed { $($payload:tt)* }) => {
-        rules!(@table
-            $($unit: P::$unit => &[$name], Some($n), $a,$l,$b,$j,$p,$e;)+
-            $($payload)*
-        );
+use rivet_ops::{Arity, OpKind};
+
+// The codec and the semantic identity are generated together. Several wire
+// operations encode families whose identity depends on their attributes.
+macro_rules! bindings {
+    (plain { $( $unit:ident $pl:ident $name:literal $wire:literal $n:literal $cat:ident $ke:ident $eff:ident $route:ident $iface:tt;)* }
+     typed { $( $typed:ident $tpl:ident $tn:literal $tw:literal $ta:literal $tc:ident $tk:ident $te:ident $ti:ident;)* }
+     packed $packed:tt semantic $semantic:tt composites $composites:tt special $special:tt) => {
         impl Primitive {
-            /// Construct an attribute-free built-in by its registered name.
+            pub fn kind(&self)->OpKind{
+                match self {
+                    $(Self::$unit=>OpKind::$unit,)*
+                    $(Self::$typed{..}=>OpKind::$typed,)*
+                    Self::Loop(l)=>l.region_kind().kind(),
+                    Self::Branch(b)=>b.kind(),
+                    Self::Custom(c)=>c.region().0.kind(),
+                    Self::Index(a)|Self::IndexedAdd(a)=>a.kind(),
+                    Self::Remat(_)=>OpKind::Checkpoint,
+                    Self::Random(d)=>d.kind(),
+                    Self::Special(s)=>s.kind(),
+                }
+            }
+            fn family(&self)->RuleFamily{
+                match self {
+                    $(Self::$unit=>RuleFamily::$unit,)*
+                    $(Self::$typed{..}=>RuleFamily::$typed,)*
+                    Self::Loop(_)=>RuleFamily::Loop,Self::Branch(_)=>RuleFamily::Branch,
+                    Self::Custom(_)=>RuleFamily::Custom,Self::Remat(_)=>RuleFamily::Checkpoint,
+                    Self::Index(_)=>RuleFamily::Index,Self::IndexedAdd(_)=>RuleFamily::IndexedAdd,
+                    Self::Random(_)=>RuleFamily::Random,Self::Special(_)=>RuleFamily::Special,
+                }
+            }
             pub fn from_name(name:&str)->Option<Self>{
                 match name { $($name=>Some(Self::$unit),)+ _=>crate::Special::from_name(name).map(Self::Special) }
             }
@@ -105,84 +127,90 @@ macro_rules! rules {
                 match op { $(rivet_ir::Op::$unit=>Some(Self::$unit),)+ _=>None }
             }
         }
-    };
-    (@table $($kind:ident: $pattern:pat => $names:expr, $arity:expr, $infer:ident,
-        $linear:ident, $batch:ident, $jet:ident, $partial:ident, $effects:ident;)+) => {
+    }
+}
+rivet_ops::staged_operations!(bindings);
+
+macro_rules! kinds {
+    ($family:ident)=>{&[OpKind::$family]};
+    ($family:ident special)=>{rivet_ops::SPECIAL_KINDS};
+    ($family:ident [$($op:ident),+])=>{&[$(OpKind::$op),+]};
+}
+macro_rules! names {
+    ($family:ident)=>{&[OpKind::$family.name()]};
+    ($family:ident special)=>{rivet_ops::SPECIAL_NAMES};
+    ($family:ident [$($op:ident),+])=>{&[$(OpKind::$op.name()),+]};
+}
+macro_rules! policies {
+    ($($family:ident $(($kinds:tt))? => $infer:ident, $linear:ident, $batch:ident, $jet:ident, $partial:ident, $effects:ident;)+) => {
         #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-        pub(in crate::ir) enum Kind { $($kind),+ }
+        pub(in crate::ir) enum RuleFamily { $($family),+ }
         pub const BUILTINS:&[BuiltinRule]=&[$(BuiltinRule {
-            kind:Kind::$kind, names:$names, version:1, arity:$arity,
+            family:RuleFamily::$family, names:names!($family $($kinds)?), kinds:kinds!($family $($kinds)?),
+            version:1, arity:family_arity(RuleFamily::$family,kinds!($family $($kinds)?)),
             abstract_eval:AbstractEvalRule::$infer, linearize:LinearizeRule::$linear,
             batching:BatchingRule::$batch, jet:JetRule::$jet,
             partial_eval:PartialEvalRule::$partial, effects:EffectRule::$effects,
         }),+];
-        impl Primitive {
-            #[inline]
-            pub fn rule(&self)->&'static BuiltinRule {
-                let kind=match self { $($pattern=>Kind::$kind),+ };
-                &BUILTINS[kind as usize]
-            }
-        }
-    };
+    }
 }
-use Primitive as P;
-// Name, arity, abstract evaluation, linearization, batching, jet,
-// partial evaluation and effects. Each row must specify every policy.
-rules! {
-  plain {
-    Add: "add", 2, Binary, Direct, Binary, Sum, Fold, Pure;
-    Sub: "sub", 2, Binary, Direct, Binary, Sum, Fold, Pure;
-    Mul: "mul", 2, Binary, Direct, Binary, Product, Fold, Pure;
-    Div: "div", 2, Binary, Diagonal, Binary, Quotient, Fold, Pure;
-    Pow: "pow", 2, Binary, Diagonal, Binary, Chain, Fold, Pure;
-    Atan2: "atan2", 2, Binary, Diagonal, Binary, Chain, Fold, Pure;
-    Hypot: "hypot", 2, Binary, Diagonal, Binary, Chain, Fold, Pure;
-    Matmul: "matmul", 2, Matrix, Matrix, Matrix, Product, Fold, Pure;
-    Neg: "neg", 1, Preserve, Direct, Unary, Linear, Fold, Pure;
-    Sin: "sin", 1, Preserve, Diagonal, Unary, Chain, Fold, Pure;
-    Cos: "cos", 1, Preserve, Diagonal, Unary, Chain, Fold, Pure;
-    Exp: "exp", 1, Preserve, Diagonal, Unary, Chain, Fold, Pure;
-    Log: "log", 1, Preserve, Diagonal, Unary, Chain, Fold, Pure;
-    Tanh: "tanh", 1, Preserve, Diagonal, Unary, Chain, Fold, Pure;
-    Sqrt: "sqrt", 1, Preserve, Diagonal, Unary, Chain, Fold, Pure;
-    Sigmoid: "sigmoid", 1, Preserve, Diagonal, Unary, Chain, Fold, Pure;
-    Less: "lt", 2, Binary, Zero, Binary, Zero, Fold, Pure;
-    LoopGuard: "loop_guard", 2, Specific, Guard, Guard, Guard, Runtime, Guard;
-    LoopIndex: "loop_index", 1, Preserve, Zero, Unary, Zero, Runtime, Guard;
-    StopGradient: "stop_gradient", 1, Preserve, Zero, Unary, Zero, Fold, Pure;
-  }
-  attributed {
-    Constant: P::Constant(_) => &["constant"], Some(0), Specific, Zero, Shared, Zero, Fold, Pure;
-    Scalar: P::Scalar(..) => &["scalar"], Some(0), Specific, Zero, Shared, Zero, Fold, Pure;
-    Random: P::Random(_) => &["random_uniform","random_normal"], Some(0), Specific, Zero, Random, Zero, Runtime, Random;
-    Checkpoint: P::Remat(_) => &["checkpoint"], Some(1), Specific, Checkpoint, Checkpoint, Inline, Runtime, Checkpoint;
-    Loop: P::Loop(_) => &["scan","while","for"], None, Specific, Loop, Loop, Unsupported, Runtime, Loop;
-    Branch: P::Branch(_) => &["cond","switch"], None, Specific, Branch, Branch, Branch, Runtime, Branch;
-    Custom: P::Custom(_) => &["custom_jvp","custom_vjp","first_order_only"], None, Specific, Custom, Custom, Custom, Runtime, Pure;
-    Index: P::Index(_) => &["index_select","gather","index_add","scatter_add"], Some(1), Specific, Direct, Index, Linear, Fold, Pure;
-    IndexedAdd: P::IndexedAdd(_) => &["index_add","scatter_add"], Some(2), Specific, Direct, IndexedAdd, Sum, Fold, Pure;
-    Special: P::Special(_) => crate::Special::NAMES, Some(1), Preserve, Diagonal, Unary, Chain, Fold, Pure;
-    Powf: P::Powf(_) => &["powf"], Some(1), Preserve, Diagonal, Unary, Chain, Fold, Pure;
-    Sum: P::Sum(..) => &["sum"], Some(1), Specific, Direct, Reduce, Linear, Fold, Pure;
-    Mean: P::Mean(..) => &["mean"], Some(1), Specific, Diagonal, Reduce, Linear, Fold, Pure;
-    Reshape: P::Reshape(_) => &["reshape"], Some(1), Specific, Direct, Reshape, Linear, Fold, Pure;
-    Permute: P::Permute(_) => &["permute"], Some(1), Specific, Direct, Permute, Linear, Fold, Pure;
-    Broadcast: P::Broadcast(_) => &["broadcast"], Some(1), Specific, Direct, Broadcast, Linear, Fold, Pure;
-    Cast: P::Cast(_) => &["cast"], Some(1), Specific, Direct, Unary, Linear, Fold, Pure;
-  }
+// Rule families select algorithms. In particular a zero-base transpose and
+// an explicit-base update implement the same semantic kind at different arities.
+policies! {
+    Add => Binary, Direct, Binary, Sum, Fold, Pure;
+    Sub => Binary, Direct, Binary, Sum, Fold, Pure;
+    Mul => Binary, Direct, Binary, Product, Fold, Pure;
+    Div => Binary, Diagonal, Binary, Quotient, Fold, Pure;
+    Pow => Binary, Diagonal, Binary, Chain, Fold, Pure;
+    Atan2 => Binary, Diagonal, Binary, Chain, Fold, Pure;
+    Hypot => Binary, Diagonal, Binary, Chain, Fold, Pure;
+    Matmul => Matrix, Matrix, Matrix, Product, Fold, Pure;
+    Neg => Preserve, Direct, Unary, Linear, Fold, Pure;
+    Sin => Preserve, Diagonal, Unary, Chain, Fold, Pure;
+    Cos => Preserve, Diagonal, Unary, Chain, Fold, Pure;
+    Exp => Preserve, Diagonal, Unary, Chain, Fold, Pure;
+    Log => Preserve, Diagonal, Unary, Chain, Fold, Pure;
+    Tanh => Preserve, Diagonal, Unary, Chain, Fold, Pure;
+    Sqrt => Preserve, Diagonal, Unary, Chain, Fold, Pure;
+    Sigmoid => Preserve, Diagonal, Unary, Chain, Fold, Pure;
+    Less => Binary, Zero, Binary, Zero, Fold, Pure;
+    LoopGuard => Specific, Guard, Guard, Guard, Runtime, Guard;
+    LoopIndex => Preserve, Zero, Unary, Zero, Runtime, Guard;
+    StopGradient => Preserve, Zero, Unary, Zero, Fold, Pure;
+    Constant => Specific, Zero, Shared, Zero, Fold, Pure;
+    Scalar => Specific, Zero, Shared, Zero, Fold, Pure;
+    Random([RandomUniform, RandomNormal]) => Specific, Zero, Random, Zero, Runtime, Random;
+    Checkpoint => Specific, Checkpoint, Checkpoint, Inline, Runtime, Checkpoint;
+    Loop([Scan, While, For]) => Specific, Loop, Loop, Unsupported, Runtime, Loop;
+    Branch([Cond, Switch]) => Specific, Branch, Branch, Branch, Runtime, Branch;
+    Custom([CustomJvp, CustomVjp, FirstOnly]) => Specific, Custom, Custom, Custom, Runtime, Pure;
+    Index([IndexSelect, Gather, IndexAdd, ScatterAdd]) => Specific, Direct, Index, Linear, Fold, Pure;
+    IndexedAdd([IndexAdd, ScatterAdd]) => Specific, Direct, IndexedAdd, Sum, Fold, Pure;
+    Special(special) => Preserve, Diagonal, Unary, Chain, Fold, Pure;
+    Powf => Preserve, Diagonal, Unary, Chain, Fold, Pure;
+    Sum => Specific, Direct, Reduce, Linear, Fold, Pure;
+    Mean => Specific, Diagonal, Reduce, Linear, Fold, Pure;
+    Reshape => Specific, Direct, Reshape, Linear, Fold, Pure;
+    Permute => Specific, Direct, Permute, Linear, Fold, Pure;
+    Broadcast => Specific, Direct, Broadcast, Linear, Fold, Pure;
+    Cast => Specific, Direct, Unary, Linear, Fold, Pure;
 }
-
+const fn family_arity(family: RuleFamily, kinds: &[OpKind]) -> Option<usize> {
+    match family {
+        RuleFamily::IndexedAdd => Some(2),
+        RuleFamily::Loop | RuleFamily::Branch | RuleFamily::Custom => None,
+        _ => match kinds[0].schema().operands {
+            Arity::Fixed(n) => Some(n),
+            _ => None,
+        },
+    }
+}
 impl Primitive {
     pub fn name(&self) -> &'static str {
-        match self {
-            Self::Loop(l) => l.name(),
-            Self::Custom(c) => c.name(),
-            Self::Branch(b) => b.name(),
-            Self::Index(a) | Self::IndexedAdd(a) => a.name(),
-            Self::Random(r) => r.name(),
-            Self::Special(s) => s.name(),
-            _ => self.rule().names[0],
-        }
+        self.kind().name()
+    }
+    pub fn rule(&self) -> &'static BuiltinRule {
+        &BUILTINS[self.family() as usize]
     }
     pub fn arity(&self) -> usize {
         match self {

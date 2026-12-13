@@ -353,7 +353,7 @@ impl Emitter<'_> {
                 Tanh => format!("tanh({a})"),
                 Sigmoid => format!("rv_sigmoid({a})"),
                 Special(op) => {
-                    let name = super::backend::lowering::native_symbol(op.name())
+                    let name = super::backend::lowering::native_symbol(op.kind())
                         .expect("checked during lowering");
                     match op {
                         crate::Special::BesselJn(n) | crate::Special::BesselYn(n) => {

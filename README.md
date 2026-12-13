@@ -453,6 +453,8 @@ operators, migrated augmentation policies and remaining interface gaps.
 
 ## Workspace crates
 
+- `rivet-ops` — shared operation identities, schemas, device aliases, and decomposition dependencies.
+- `rivet-ir` — portable tensor dialect, verification, and execution plans.
 - `rivet-core` — tensor storage, layouts, and operations.
 - `rivet-data` — dataset abstractions, sampling, caching, and runtime primitives.
 - `rivet-vision` — image datasets, transforms, batching, and data loaders.

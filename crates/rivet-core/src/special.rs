@@ -37,41 +37,23 @@ pub enum Special {
     LogNdtrRemainder,
 }
 
-// Keep public names, the attribute-free constructor and the staged
-// catalogue exhaustive over the same set of functions.
 macro_rules! special_names {
-    ($($unit:ident => $name:literal,)+ ; $($param:ident => $attr:literal,)+) => {
-        impl Special {
-            pub(crate) const NAMES: &'static [&'static str] = &[$($name,)+ $($attr,)+];
-            pub fn name(self) -> &'static str {
-                match self { $(Self::$unit => $name,)+ $(Self::$param(_) => $attr,)+ }
+    (plain $plain:tt typed $typed:tt packed $packed:tt semantic $semantic:tt
+     composites $composites:tt special {$( $variant:ident $name:literal $route:ident $form:ident;)*}) => {
+        impl Special{
+            pub fn kind(self)->rivet_ops::OpKind{
+                match self {$(Self::$variant{..}=>rivet_ops::OpKind::$variant,)*}
             }
-            pub(crate) fn from_name(name: &str) -> Option<Self> {
-                match name { $($name => Some(Self::$unit),)+ _ => None }
+            pub fn name(self)->&'static str{self.kind().name()}
+            pub(crate) fn from_name(name:&str)->Option<Self>{
+                match name{$($name=>special_names!(@create $form $variant),)* _=>None}
             }
         }
     };
+    (@create unit $v:ident)=>{Some(Self::$v)};
+    (@create param $v:ident)=>{None};
 }
-
-special_names! {
-    Erf => "erf",
-    Erfc => "erfc",
-    Erfinv => "erfinv",
-    Gamma => "gamma",
-    Lgamma => "lgamma",
-    Digamma => "digamma",
-    LogNdtr => "log_ndtr",
-    PositiveLgamma => "positive_lgamma",
-    LogNdtrSlope => "log_ndtr_slope",
-    LogNdtrRemainder => "log_ndtr_remainder",
-    ;
-    Polygamma => "polygamma",
-    Betainc => "betainc",
-    Zeta => "zeta",
-    BesselJn => "bessel_jn",
-    BesselYn => "bessel_yn",
-    BetaDensity => "beta_density",
-}
+rivet_ops::staged_operations!(special_names);
 
 impl Special {
     pub(crate) fn evaluate(self, x: f64) -> f64 {

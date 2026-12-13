@@ -267,6 +267,13 @@ pub(crate) fn plan_block(
             .ok_or_else(|| invalid("missing instruction source"))?
             .0;
         let operation = Op::decode(ctx, ptr)?;
+        if !operation
+            .kind()?
+            .schema()
+            .accepts(op.get_num_operands(), op.get_num_results())
+        {
+            return Err(invalid("operation signature differs from catalogue"));
+        }
 
         let mut args: SmallVec<[ValueId; 4]> = SmallVec::with_capacity(op.get_num_operands());
         let mut release = Vec::new();

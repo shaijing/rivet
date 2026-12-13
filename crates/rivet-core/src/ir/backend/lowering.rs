@@ -1,7 +1,7 @@
 //! Backend-owned legalization policies. CUDA coverage is inspectable even
 //! on CPU-only hosts. It does not imply a CUDA driver is installed.
-use super::super::{Primitive, Program, registry::Kind};
-use crate::{DType, Error, Result};
+use super::super::{Primitive, Program, registry::RuleFamily};
+use crate::{DType, Error, OpKind, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoweringRule {
@@ -20,24 +20,24 @@ impl LoweringRule {
     }
 }
 
-pub(in crate::ir) fn native_symbol(name: &str) -> Option<&'static str> {
+pub(in crate::ir) fn native_symbol(name: OpKind) -> Option<&'static str> {
     match name {
-        "erf" => Some("erf"),
-        "erfc" => Some("erfc"),
-        "gamma" => Some("tgamma"),
-        "lgamma" => Some("lgamma"),
-        "positive_lgamma" => Some("rv_positive_lgamma"),
-        "bessel_jn" => Some("jn"),
-        "bessel_yn" => Some("yn"),
+        OpKind::Erf => Some("erf"),
+        OpKind::Erfc => Some("erfc"),
+        OpKind::Gamma => Some("tgamma"),
+        OpKind::Lgamma => Some("lgamma"),
+        OpKind::PositiveLgamma => Some("rv_positive_lgamma"),
+        OpKind::BesselJn => Some("jn"),
+        OpKind::BesselYn => Some("yn"),
         _ => None,
     }
 }
 
 // Each backend covers every family explicitly. New registrations must
 // choose a lowering or give a reason for rejecting the operation.
-pub(in crate::ir) fn native(kind: Kind, name: &str) -> LoweringRule {
-    use Kind::*;
+pub(in crate::ir) fn native(kind: RuleFamily, name: OpKind) -> LoweringRule {
     use LoweringRule::*;
+    use RuleFamily::*;
     match kind {
         Branch | LoopGuard | LoopIndex => Unsupported("requires interpreted control flow"),
         Special if native_symbol(name).is_none() => Unsupported("no native math symbol"),
@@ -48,13 +48,15 @@ pub(in crate::ir) fn native(kind: Kind, name: &str) -> LoweringRule {
         | Sum | Mean | Reshape | Permute | Broadcast | Cast | Less | StopGradient => Kernel,
     }
 }
-pub(in crate::ir) fn cuda(kind: Kind, name: &str) -> LoweringRule {
-    use Kind::*;
+pub(in crate::ir) fn cuda(kind: RuleFamily, name: OpKind) -> LoweringRule {
     use LoweringRule::*;
+    use RuleFamily::*;
     match kind {
         Branch | Loop | LoopGuard | LoopIndex => Unsupported("no CUDA control-flow lowering"),
         Random => Unsupported("no CUDA random stream lowering"),
-        Special if !matches!(name, "erf" | "erfc") => Unsupported("no CUDA math kernel"),
+        Special if !matches!(name, OpKind::Erf | OpKind::Erfc) => {
+            Unsupported("no CUDA math kernel")
+        }
         Checkpoint | Custom => Inline,
         Constant | Scalar | Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Matmul | Index
         | IndexedAdd | Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Special | Powf
@@ -63,10 +65,10 @@ pub(in crate::ir) fn cuda(kind: Kind, name: &str) -> LoweringRule {
 }
 impl Primitive {
     pub fn native_lowering(&self) -> LoweringRule {
-        native(self.rule().kind, self.name())
+        native(self.rule().family, self.kind())
     }
     pub fn cuda_lowering(&self) -> LoweringRule {
-        cuda(self.rule().kind, self.name())
+        cuda(self.rule().family, self.kind())
     }
 }
 
@@ -103,6 +105,7 @@ use std::hash::{Hash, Hasher};
 pub(super) struct LoweringKey {
     backend: String,
     id: Option<PrimitiveId>,
+    kind: Option<OpKind>,
     name: String,
     version: u64,
     hash: u64,
@@ -110,7 +113,15 @@ pub(super) struct LoweringKey {
 }
 impl Hash for LoweringKey {
     fn hash<H: Hasher>(&self, h: &mut H) {
-        (&self.backend, &self.id, &self.name, self.version, self.hash).hash(h)
+        (
+            &self.backend,
+            &self.id,
+            self.kind,
+            &self.name,
+            self.version,
+            self.hash,
+        )
+            .hash(h)
     }
 }
 
@@ -126,6 +137,7 @@ impl BackendRegistry {
             LoweringKey {
                 backend: backend.into(),
                 id: d.id().cloned(),
+                kind: d.kind(),
                 name: d.name().into(),
                 version: d.version(),
                 hash: p.fingerprint()?,
@@ -142,24 +154,37 @@ impl BackendRegistry {
         d: &PrimitiveDefinition,
         lowered: &Program,
     ) -> Result<()> {
-        let (key, source) = self.lowering_key(backend, d)?;
-        if self.lowerings.contains_key(&key) {
-            return Err(Error::Compilation("duplicate primitive lowering".into()));
+        self.register_lowerings(d, &[(backend, lowered)])
+    }
+    pub(in crate::ir) fn register_lowerings(
+        &mut self,
+        d: &PrimitiveDefinition,
+        lowerings: &[(&str, &Program)],
+    ) -> Result<()> {
+        let mut pending = std::collections::HashMap::new();
+        for &(backend, lowered) in lowerings {
+            let (key, source) = self.lowering_key(backend, d)?;
+            if self.lowerings.contains_key(&key) || pending.contains_key(&key) {
+                return Err(Error::Compilation("duplicate primitive lowering".into()));
+            }
+            if source.inputs() != lowered.inputs()
+                || source.output_specs() != lowered.output_specs()
+            {
+                return Err(Error::Compilation("lowering signature mismatch".into()));
+            }
+            let replacement = lowered.freeze(false)?;
+            let effects = |p: &FrozenProgram| {
+                p.effects()
+                    .iter()
+                    .map(|e| (e.op, e.key, e.batch_rank))
+                    .collect::<Vec<_>>()
+            };
+            if effects(&source) != effects(&replacement) {
+                return Err(Error::Compilation("lowering effects mismatch".into()));
+            }
+            pending.insert(key, replacement);
         }
-        if source.inputs() != lowered.inputs() || source.output_specs() != lowered.output_specs() {
-            return Err(Error::Compilation("lowering signature mismatch".into()));
-        }
-        let replacement = lowered.freeze(false)?;
-        let effects = |p: &FrozenProgram| {
-            p.effects()
-                .iter()
-                .map(|e| (e.op, e.key, e.batch_rank))
-                .collect::<Vec<_>>()
-        };
-        if effects(&source) != effects(&replacement) {
-            return Err(Error::Compilation("lowering effects mismatch".into()));
-        }
-        self.lowerings.insert(key, replacement);
+        self.lowerings.extend(pending);
         Ok(())
     }
     /// Select the backend-specific rule before computing the executable cache key.

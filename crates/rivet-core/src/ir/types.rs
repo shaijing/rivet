@@ -91,16 +91,11 @@ impl Expr {
 
 impl Primitive {
     pub(super) fn check_numeric(&self, dtype: DType) -> Result<()> {
-        use Primitive::*;
         let supported = match self {
-            Random(_) | Special(_) => matches!(dtype, DType::F32 | DType::F64),
-            Scalar(x, _) if dtype.is_int() => {
+            Primitive::Scalar(x, _) if dtype.is_int() => {
                 x.fract() == 0. && x.abs() < 9007199254740992. && integer_fits(*x as i64, dtype)
             }
-            Div | Pow | Powf(_) | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Atan2 | Hypot
-            | Matmul | Mean(..) => dtype.is_float(),
-            Neg => !matches!(dtype, DType::U8 | DType::U32),
-            _ => true,
+            _ => supports_dtype(self.kind(), dtype),
         };
         if !supported {
             return Err(Error::UnsupportedDTypeForOp {
@@ -109,5 +104,19 @@ impl Primitive {
             });
         }
         Ok(())
+    }
+}
+
+pub(super) fn supports_dtype(kind: crate::OpKind, dtype: DType) -> bool {
+    use crate::OpKind::*;
+    match kind {
+        RandomNormal | RandomUniform => matches!(dtype, DType::F32 | DType::F64),
+        Div | Pow | Powf | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Atan2 | Hypot
+        | Matmul | Mean => dtype.is_float(),
+        Neg => !matches!(dtype, DType::U8 | DType::U32),
+        _ if kind.schema().category == rivet_ops::Category::Special => {
+            matches!(dtype, DType::F32 | DType::F64)
+        }
+        _ => true,
     }
 }

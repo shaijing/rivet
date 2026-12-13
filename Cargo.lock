@@ -7267,6 +7267,7 @@ dependencies = [
  "rivet-blas-sys",
  "rivet-ir",
  "rivet-kernels",
+ "rivet-ops",
  "rustfft",
  "safetensors",
  "serde_json",
@@ -7342,6 +7343,7 @@ name = "rivet-ir"
 version = "0.1.1"
 dependencies = [
  "pliron",
+ "rivet-ops",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -7365,6 +7367,10 @@ dependencies = [
  "rivet-vision",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "rivet-ops"
+version = "0.1.1"
 
 [[package]]
 name = "rivet-plan"

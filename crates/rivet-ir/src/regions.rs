@@ -69,42 +69,45 @@ struct LoopAttr {
 }
 
 macro_rules! region {
-    ($op:ident,$name:literal) => {
-        #[pliron_op(name=$name,format,interfaces=[OneResultInterface,IsolatedFromAboveInterface],verifier="succ")]
+    (@emit $op:ident $name:literal $($iface:ident)?) => {
+        #[pliron_op(name=$name,format,interfaces=[$($iface,)? IsolatedFromAboveInterface],verifier="succ")]
         struct $op;
         #[op_interface_impl]
         impl RegionKindInterface for $op {
             fn get_region_kind(&self,_:usize)->Kind {Kind::SSACFG}
         }
-    }
-}
-region!(While, "rivet.while");
-region!(For, "rivet.for");
-#[pliron_op(name="rivet.scan",format,interfaces=[IsolatedFromAboveInterface],verifier="succ")]
-struct Scan;
-#[op_interface_impl]
-impl RegionKindInterface for Scan {
-    fn get_region_kind(&self, _: usize) -> Kind {
-        Kind::SSACFG
-    }
+    };
+    (Region Scan $name:literal)=>{region!(@emit Scan $name);};
+    (Region Call $name:literal)=>{region!(@emit Call $name);};
+    (Region $id:ident $name:literal)=>{region!(@emit $id $name OneResultInterface);};
+    ($family:ident $id:ident $name:literal)=>{};
 }
 
-#[pliron_op(name="rivet.call",format,interfaces=[IsolatedFromAboveInterface],verifier="succ")]
-struct Call;
-#[op_interface_impl]
-impl RegionKindInterface for Call {
-    fn get_region_kind(&self, _: usize) -> Kind {
-        Kind::SSACFG
-    }
+macro_rules! regions {
+    (plain $plain:tt typed $typed:tt packed $packed:tt
+     semantic { $( $id:ident $name:literal $wire:literal $cat:ident $kernel:ident $effects:ident $route:ident, $args:expr, $results:expr;)* }
+     composites $composites:tt special $special:tt) => {
+        $(region!($kernel $id $wire);)*
+    };
 }
-region!(Checkpoint, "rivet.checkpoint");
-region!(Cond, "rivet.cond");
-region!(Switch, "rivet.switch");
-region!(CustomJvp, "rivet.custom_jvp");
-region!(CustomVjp, "rivet.custom_vjp");
-region!(FirstOnly, "rivet.first_order_only");
+rivet_ops::staged_operations!(regions);
 
 impl RegionKind {
+    pub const fn kind(self) -> crate::OpKind {
+        use crate::OpKind as K;
+        match self {
+            Self::Call => K::Call,
+            Self::While(_) => K::While,
+            Self::Scan(_) => K::Scan,
+            Self::For(_) => K::For,
+            Self::Checkpoint => K::Checkpoint,
+            Self::Cond(_) => K::Cond,
+            Self::Switch(_) => K::Switch,
+            Self::CustomJvp(_) => K::CustomJvp,
+            Self::CustomVjp(..) => K::CustomVjp,
+            Self::FirstOnly => K::FirstOnly,
+        }
+    }
     fn loop_info(self) -> Option<LoopInfo> {
         match self {
             Self::While(m) | Self::For(m) | Self::Scan(m) => Some(m),

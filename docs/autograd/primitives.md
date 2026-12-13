@@ -63,9 +63,34 @@ assert compiled(x).item() == 9
 
 `lower` 返回选中的冻结程序，`compile_primitive` 在查询编译缓存前选择该程序。规则按后端、身份、版本、属性和程序语义隔离。没有匹配规则时使用原定义。注册时检查展平的输入输出签名和可观察效果序列。数值等价性、导数以及控制流语义由规则作者保证。替代程序只作用于显式选择的定义，已经内联的调用不会追溯替换。
 
+### 跨层算子目录
+
+`rivet-ops` 仅依赖标准库。[语义目录](../../crates/rivet-ops/src/catalog.rs)定义 IR 操作的名称、参数与结果数量、效果、内核类别和方言映射。[设备目录](../../crates/rivet-ops/src/device.rs)维护设备入口、别名和仅在运行时可用的操作。持久化使用规范名称。动态扩展的 `PrimitiveId` 仍由每个注册表独立分配，同名扩展不会自动获得内置身份。
+
+`operation_catalog()` 按设备入口顺序列出能力，再追加没有设备入口的操作。可在[跨层矩阵](operation-catalog.md)中查找具体行。`tensor_arity` 统计设备调用的张量数量，`kind.schema.operands` 统计 IR 操作数，例如索引数组可作为静态属性。组合操作的 `restriction` 保守检查所有可能的依赖，具体签名请使用 `query`。
+
+```python
+from rivet import Tensor
+from rivet.autograd import BackendRegistry, OpKind, PrimitiveDefinition, PrimitiveRegistry, make_ir
+
+registry = PrimitiveRegistry()
+assert registry.operation("broadcast_add").kind == OpKind("add")
+x = Tensor(3.0)
+program = make_ir(lambda t: t.square(), x)
+alt = make_ir(lambda t: t.powf(2), x)
+definition = PrimitiveDefinition.decomposition(OpKind("square"), 1, program)
+backends = BackendRegistry()
+key = registry.register_primitive(
+    definition, backends=backends, lowerings={"interpreter": alt}
+)
+assert backends.compile_primitive("interpreter", registry.get(key))(x).item() == 9
+```
+
+Rust 对应入口为 `PrimitiveRegistry::register_with_lowerings`。所有后端实现通过验证后才更新注册表。分解检查输入输出数量与允许的依赖，数值等价性由作者验证。
+
 ### 维护内置规则
 
-[内置规则表](../../crates/rivet-core/src/ir/registry/rules.rs)集中声明名称、参数个数、形状推断、线性化、批处理、Taylor 展开、部分求值和效果规则。无属性操作还由同一行生成按名构造和双向 IR 编解码。新增算法的数值实现仍放在对应变换或内核模块。[后端规则](../../crates/rivet-core/src/ir/backend/lowering.rs)分别选择 Native 和 CUDA 的实现路径或明确拒绝原因。
+共享目录生成无属性操作的按名构造和双向 IR 编解码。`rivet-ir` 负责方言与带属性的编解码。[内置规则表](../../crates/rivet-core/src/ir/registry/rules.rs)选择形状推断、线性化、批处理、Taylor 展开、部分求值和效果规则。新增算法的数值实现仍放在对应变换或内核模块。[后端规则](../../crates/rivet-core/src/ir/backend/lowering.rs)分别选择 Native 和 CUDA 的实现路径或明确拒绝原因。
 
 - `registry.capability_matrix()` 列出内置名称和参数个数对应的规则。零底转置与显式基底的加法操作可能同名。
 - `definition.matrix()` 对具体签名探测各项变换，结果包含不支持的原因。`native` 和 `cuda` 检查默认降级路径，不调用编译器或探测显卡。需要验证实际原生编译时单独查询 `compile`。

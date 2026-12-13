@@ -3,6 +3,7 @@
 //! Converting a selector returns its canonical operation, not the call form.
 mod registry;
 pub use registry::BackendOp;
+pub use rivet_ops::{Arity, Category, Effects, Implementation, KernelFamily, OpKind, OpSchema};
 
 // Referencing the registry variant here makes an unregistered selector a
 // compile error. Parameters such as decimal places only affect execution.
@@ -16,6 +17,9 @@ macro_rules! kernel_ops {
             $($variant $(($param))?),+
         }
 
+        impl From<$kind> for OpKind{
+            fn from(op:$kind)->Self{BackendOp::from(op).kind()}
+        }
         impl From<$kind> for BackendOp {
             fn from(op: $kind) -> Self {
                 match op {

@@ -128,7 +128,7 @@ impl CompilerBackend for Plugin {
 }
 
 #[pyclass(name = "BackendRegistry", module = "rivet.autograd")]
-pub(super) struct Registry(BackendRegistry, Vec<Arc<Plugin>>);
+pub(super) struct Registry(pub(super) BackendRegistry, Vec<Arc<Plugin>>);
 #[pymethods]
 impl Registry {
     #[new]

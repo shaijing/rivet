@@ -36,7 +36,10 @@ pub use device::{Device, DeviceLocation};
 pub use dtype::{DType, ExactOutput, WithDType};
 pub use error::{Error, Result};
 pub use layout::Layout;
-pub use ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
+pub use ops::{
+    Arity, BinaryOp, Category, CmpOp, Effects, Implementation, KernelFamily, OpKind, OpSchema,
+    ReduceOp, UnaryOp,
+};
 pub use random::{Generator, RandomKey};
 pub use shape::Shape;
 pub use storage::Storage;

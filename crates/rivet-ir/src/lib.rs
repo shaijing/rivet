@@ -12,6 +12,7 @@ pub use plan::{
     BoundStep, ExecutionPlan, FrozenBlock, FrozenOp, OpId, Producer, Step, ValueId, ValueInfo,
 };
 pub use regions::{LoopInfo, RegionKind};
+pub use rivet_ops::{OpKind, OpSchema};
 
 #[derive(Debug, thiserror::Error)]
 #[error("Pliron: {0}")]

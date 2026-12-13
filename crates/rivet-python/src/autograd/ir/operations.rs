@@ -16,6 +16,10 @@ struct PyOperationInfo(OperationInfo);
 #[pymethods]
 impl PyOperationInfo {
     #[getter]
+    fn kind(&self) -> super::catalog::PyOpKind {
+        super::catalog::PyOpKind(self.0.kind)
+    }
+    #[getter]
     fn name(&self) -> &'static str {
         self.0.name
     }

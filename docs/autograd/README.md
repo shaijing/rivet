@@ -8,6 +8,7 @@
 
 [线性化残差与重算](residuals.md)介绍残差来源、内存预算与符号零。
 
+[跨层算子目录](operation-catalog.md)列出设备入口、语义操作、分解依赖与变换覆盖。
 [原语注册](primitives.md#统一注册与能力查询)介绍统一定义、后端实现和[自动生成的规则矩阵](primitive-rules.md)。
 
 [抽象值、切空间与符号形状](abstract-types.md)介绍多类型 IR、离散方向和动态形状特化。

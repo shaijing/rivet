@@ -77,8 +77,8 @@ impl PyPrimitiveCapability {
 
 #[pyclass(name = "PrimitiveRegistry", module = "rivet.autograd")]
 #[derive(Default)]
-struct PyPrimitiveRegistry {
-    inner: PrimitiveRegistry,
+pub(super) struct PyPrimitiveRegistry {
+    pub(super) inner: PrimitiveRegistry,
     trees: HashMap<u64, Py<PyProgram>>,
 }
 
@@ -175,7 +175,7 @@ use rivet_core::ir::{LoweringRule, PrimitiveDefinition, PrimitiveRule};
 
 /// Static rule coverage. Restrictions describe the family, not a particular signature.
 #[pyclass(name = "PrimitiveRule", module = "rivet.autograd", frozen)]
-struct PyRule(PrimitiveRule);
+pub(super) struct PyRule(pub(super) PrimitiveRule);
 fn lowering(rule: LoweringRule) -> &'static str {
     match rule {
         LoweringRule::Kernel => "kernel",
@@ -326,15 +326,34 @@ impl PyPrimitiveRegistry {
     fn matrix_markdown(&self) -> String {
         self.inner.matrix_markdown()
     }
+    #[pyo3(signature=(definition,*,backends=None,lowerings=None))]
     fn register_primitive(
         &mut self,
         py: Python<'_>,
         definition: &PyDefinition,
+        backends: Option<PyRefMut<'_, super::backend::Registry>>,
+        lowerings: Option<std::collections::BTreeMap<String, Py<PyProgram>>>,
     ) -> PyResult<PyPrimitiveId> {
-        let id = self
-            .inner
-            .register_primitive(definition.inner.clone())
-            .map_err(failure)?;
+        let id = match (backends, lowerings) {
+            (None, None) => self.inner.register_primitive(definition.inner.clone()),
+            (Some(mut backends), Some(lowerings)) => {
+                let rules = lowerings
+                    .iter()
+                    .map(|(name, p)| (name.as_str(), &p.get().inner))
+                    .collect::<Vec<_>>();
+                self.inner.register_with_lowerings(
+                    definition.inner.clone(),
+                    &mut backends.0,
+                    &rules,
+                )
+            }
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "provide backends and lowerings together",
+                ));
+            }
+        }
+        .map_err(failure)?;
         self.trees
             .insert(id.identity(), definition.program.clone_ref(py));
         Ok(PyPrimitiveId(id))
@@ -393,6 +412,7 @@ impl PyPrimitive {
     #[getter]
     fn rule(&self) -> PyRule {
         PyRule(PrimitiveRule {
+            kind: self.inner.kind(),
             name: self.inner.name(),
             rules: self.inner.rule(),
         })

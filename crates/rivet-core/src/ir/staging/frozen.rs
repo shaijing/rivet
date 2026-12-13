@@ -297,14 +297,14 @@ impl FrozenProgram {
                     Ok((result, plan.slots[id]))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let (name, opcode) = if let Op::Region(RegionKind::Call, regions) = &step.op {
+            let (kind, opcode) = if let Op::Region(RegionKind::Call, regions) = &step.op {
                 let callee = Self::lower(&regions[0].thaw().map_err(super::compilation)?)?;
                 for effect in callee.effects() {
                     let mut effect = effect.clone();
                     effect.path.splice(0..0, [step.source, 0]);
                     effects.push(effect);
                 }
-                ("call", Opcode::Call(callee, args))
+                (crate::OpKind::Call, Opcode::Call(callee, args))
             } else {
                 let id = *step
                     .results
@@ -325,12 +325,19 @@ impl FrozenProgram {
                     op
                 };
                 op.collect_effects(&mut vec![step.source], &mut effects);
-                (op.name(), Opcode::lower(op, &args, &mut constants)?)
+                (op.kind(), Opcode::lower(op, &args, &mut constants)?)
             };
+            if !matches!(step.op, Op::Bound) && step.op.kind().map_err(super::compilation)? != kind
+            {
+                return Err(invalid(
+                    "runtime and portable operation identities disagree",
+                ));
+            }
             steps.push(Step {
                 opcode,
                 info: OperationInfo {
-                    name,
+                    name: kind.name(),
+                    kind,
                     source: step.source,
                     operands: step.operands.to_vec(),
                     results: step.results.to_vec(),

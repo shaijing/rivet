@@ -213,11 +213,7 @@ impl CustomDerivative {
         Self::new(mode, result, source, index, n)
     }
     pub fn name(&self) -> &'static str {
-        match self.0.mode {
-            Mode::Jvp => "custom_jvp",
-            Mode::Vjp { .. } => "custom_vjp",
-            Mode::FirstOnly => "first_order_only",
-        }
+        self.region().0.kind().name()
     }
     pub(in crate::ir) fn arity(&self) -> usize {
         1 + self.0.inputs

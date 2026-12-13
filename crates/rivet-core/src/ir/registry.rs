@@ -1,6 +1,8 @@
 //! Static built-in rules and versioned, signature-specialized definitions.
 //! Resolve before replay so emitted programs keep their original semantics
 //! after a registry upgrade and carry no mutable registry references.
+mod catalog;
+pub use catalog::OperationCapability;
 mod matrix;
 pub use matrix::PrimitiveRule;
 mod rules;
@@ -256,6 +258,7 @@ impl PrimitiveCapability {
 /// decomposition use the same Program transforms and frozen calling convention.
 #[derive(Clone, Debug)]
 pub struct PrimitiveDefinition {
+    kind: Option<crate::OpKind>,
     id: Option<PrimitiveId>,
     name: String,
     version: u64,
@@ -274,6 +277,7 @@ impl PrimitiveDefinition {
         program.validate()?;
         Ok(Self {
             id: None,
+            kind: None,
             name: name.into(),
             version,
             program,
@@ -284,6 +288,9 @@ impl PrimitiveDefinition {
     }
     pub fn version(&self) -> u64 {
         self.version
+    }
+    pub fn kind(&self) -> Option<crate::OpKind> {
+        self.kind
     }
     pub fn id(&self) -> Option<&PrimitiveId> {
         self.id.as_ref()
@@ -336,14 +343,18 @@ impl PrimitiveDefinition {
         self.program.partial_eval(known, policy)
     }
     pub fn with_jvp(self, rule: &Program) -> Result<Self> {
-        Self::new(&self.name, self.version, self.program.custom_jvp(rule)?)
+        let mut d = Self::new(&self.name, self.version, self.program.custom_jvp(rule)?)?;
+        d.kind = self.kind;
+        Ok(d)
     }
     pub fn with_vjp(self, rule: &Program, supports_higher_order: bool) -> Result<Self> {
-        Self::new(
+        let mut d = Self::new(
             &self.name,
             self.version,
             self.program.custom_vjp(rule, supports_higher_order)?,
-        )
+        )?;
+        d.kind = self.kind;
+        Ok(d)
     }
     fn builtin(op: &Primitive, inputs: &[TensorSpec]) -> Result<Self> {
         let args = inputs.iter().collect::<Vec<_>>();
@@ -365,6 +376,7 @@ impl PrimitiveDefinition {
         let program = trace.finish(inputs.to_vec(), &outputs)?;
         Ok(Self {
             id: None,
+            kind: Some(op.kind()),
             name: op.name().into(),
             version: op.rule().version,
             program,
@@ -445,9 +457,22 @@ impl PrimitiveRegistry {
         self.register_primitive(PrimitiveDefinition::new(name, version, decomposition)?)
     }
 
-    pub fn register_primitive(
+    pub fn register_primitive(&mut self, definition: PrimitiveDefinition) -> Result<PrimitiveId> {
+        self.install(definition, |_| Ok(()))
+    }
+    /// Validate all lowering replacements before publishing any part of a version.
+    pub fn register_with_lowerings(
+        &mut self,
+        definition: PrimitiveDefinition,
+        backends: &mut super::BackendRegistry,
+        lowerings: &[(&str, &Program)],
+    ) -> Result<PrimitiveId> {
+        self.install(definition, |d| backends.register_lowerings(d, lowerings))
+    }
+    fn install(
         &mut self,
         mut definition: PrimitiveDefinition,
+        prepare: impl FnOnce(&PrimitiveDefinition) -> Result<()>,
     ) -> Result<PrimitiveId> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let name = &definition.name;
@@ -469,6 +494,7 @@ impl PrimitiveRegistry {
             version,
         };
         definition.id = Some(id.clone());
+        prepare(&definition)?;
         self.entries.insert(name.clone(), definition);
         Ok(id)
     }

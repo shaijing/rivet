@@ -7,6 +7,7 @@ pub use rivet_ir::{OpId, Producer, ValueId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OperationInfo {
+    pub kind: crate::OpKind,
     pub name: &'static str,
     pub operands: Vec<ValueId>,
     pub results: Vec<ValueId>,

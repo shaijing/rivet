@@ -1,4 +1,5 @@
 //! Functional single-assignment programs over typed array primitives.
+pub use rivet_ops::{OpKind, OpSchema};
 mod ad;
 pub(crate) mod linear;
 use linear::{ArenaId, ValueId};
@@ -55,8 +56,8 @@ pub use primitive::Primitive;
 pub use random::RandomDraw;
 pub use registry::{
     AbstractEvalRule, BatchingRule, BuiltinRule, EffectRule, JetRule, LinearizeRule,
-    PartialEvalRule, PrimitiveCapability, PrimitiveDefinition, PrimitiveId, PrimitiveRef,
-    PrimitiveRegistry, PrimitiveRule, PrimitiveTangent, PrimitiveTransform,
+    OperationCapability, PartialEvalRule, PrimitiveCapability, PrimitiveDefinition, PrimitiveId,
+    PrimitiveRef, PrimitiveRegistry, PrimitiveRule, PrimitiveTangent, PrimitiveTransform,
 };
 
 use crate::autograd::TransformError;

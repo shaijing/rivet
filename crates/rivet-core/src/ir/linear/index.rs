@@ -146,13 +146,11 @@ impl IndexAction {
         }
     }
 
+    pub fn kind(&self) -> crate::OpKind {
+        crate::OpKind::index(self.plan.select, self.transpose)
+    }
     pub fn name(&self) -> &'static str {
-        match (self.plan.select, self.transpose) {
-            (true, false) => "index_select",
-            (false, false) => "gather",
-            (true, true) => "index_add",
-            (false, true) => "scatter_add",
-        }
+        self.kind().name()
     }
 
     pub(in crate::ir) fn key(&self) -> (u64, usize, &[usize], bool) {
@@ -252,11 +250,7 @@ impl IndexAction {
         }
     }
 
-    pub(in crate::ir) fn execute_add(
-        &self,
-        base: &Tensor,
-        source: &Tensor,
-    ) -> Result<Tensor> {
+    pub(in crate::ir) fn execute_add(&self, base: &Tensor, source: &Tensor) -> Result<Tensor> {
         self.infer_add(&TensorSpec::of(base), &TensorSpec::of(source))?;
         let p = &self.plan;
         if p.select {
@@ -268,9 +262,7 @@ impl IndexAction {
 }
 
 impl IndexAction {
-    pub(in crate::ir) fn native_parts(
-        &self,
-    ) -> (&Shape, &Shape, &Tensor, usize, bool, bool) {
+    pub(in crate::ir) fn native_parts(&self) -> (&Shape, &Shape, &Tensor, usize, bool, bool) {
         let p = &self.plan;
         (
             &p.full,

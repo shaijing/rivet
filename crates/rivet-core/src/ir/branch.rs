@@ -46,8 +46,15 @@ impl Branch {
     pub fn branches(&self) -> &[Program] {
         &self.arms
     }
+    pub fn kind(&self) -> crate::OpKind {
+        if self.conditional {
+            crate::OpKind::Cond
+        } else {
+            crate::OpKind::Switch
+        }
+    }
     pub fn name(&self) -> &'static str {
-        if self.conditional { "cond" } else { "switch" }
+        self.kind().name()
     }
     pub(super) fn key(&self) -> (usize, usize) {
         (self.arms.as_ptr().addr(), self.rank)

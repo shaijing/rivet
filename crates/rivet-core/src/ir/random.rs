@@ -50,12 +50,15 @@ impl RandomDraw {
         }))
     }
 
-    pub fn name(&self) -> &'static str {
+    pub fn kind(&self) -> crate::OpKind {
         if self.0.normal {
-            "random_normal"
+            crate::OpKind::RandomNormal
         } else {
-            "random_uniform"
+            crate::OpKind::RandomUniform
         }
+    }
+    pub fn name(&self) -> &'static str {
+        self.kind().name()
     }
 
     pub fn key(&self) -> RandomKey {

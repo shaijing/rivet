@@ -27,5 +27,5 @@ jobs:
       - name: Lint libraries and CLI
         run: |
           cargo clippy --locked -j 2 --lib --bin rivet \
-            -p rivet-cli -p rivet-core -p rivet-data -p rivet-exec \
+            -p rivet-cli -p rivet-ops -p rivet-ir -p rivet-core -p rivet-data -p rivet-exec \
             -p rivet-plan -p rivet-python -p rivet-text -p rivet-vision
