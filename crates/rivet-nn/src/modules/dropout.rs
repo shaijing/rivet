@@ -1,3 +1,4 @@
+use crate::state::layer_state;
 use crate::{ModuleT, invalid};
 use rivet_core::{DType, RandomKey, Result, Tensor};
 
@@ -41,3 +42,5 @@ impl ModuleT for Dropout {
         }
     }
 }
+
+layer_state!(Dropout, [], []);

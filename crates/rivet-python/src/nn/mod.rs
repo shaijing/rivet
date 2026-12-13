@@ -9,6 +9,8 @@ mod linear;
 mod loss;
 mod normalization;
 mod pooling;
+mod reshape;
+mod resnet;
 mod spatial;
 mod state;
 
@@ -25,6 +27,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     nn.add_function(wrap_pyfunction!(loss::cross_entropy, &nn)?)?;
     convolution::register(&nn)?;
     pooling::register(&nn)?;
+    nn.add_class::<normalization::PyBatchNorm2d>()?;
+    nn.add_class::<reshape::PyFlatten>()?;
+    nn.add_class::<container::PyResidual>()?;
     nn.add_function(wrap_pyfunction!(loss::l1_loss, &nn)?)?;
+    nn.add_function(wrap_pyfunction!(resnet::resnet18, &nn)?)?;
     m.add_submodule(&nn)
 }

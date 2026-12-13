@@ -4,6 +4,7 @@ use super::{
     activation::PyActivation, dropout::PyDropout, embedding::PyEmbedding, linear::PyLinear,
     normalization::PyLayerNorm,
 };
+use super::{normalization::PyBatchNorm2d, reshape::PyFlatten, state::bind_state};
 use crate::{error::to_py_err, random::PyRandomKey, tensor::PyTensor};
 use pyo3::{exceptions::PyTypeError, prelude::*};
 use rivet_nn::ModuleT;
@@ -45,6 +46,12 @@ impl PySequential {
             self.0.add(name, layer.0)
         } else if let Ok(layer) = layer.extract::<PyRef<'_, PyAdaptiveMaxPool2d>>() {
             self.0.add(name, layer.0)
+        } else if let Ok(layer) = layer.extract::<PyRef<'_, PyBatchNorm2d>>() {
+            self.0.add(name, layer.0.clone())
+        } else if let Ok(layer) = layer.extract::<PyRef<'_, PyFlatten>>() {
+            self.0.add(name, layer.0)
+        } else if let Ok(layer) = layer.extract::<PyRef<'_, PyResidual>>() {
+            self.0.add(name, layer.0.clone())
         } else if let Ok(layer) = layer.extract::<PyRef<'_, PyActivation>>() {
             self.0.add_activation(name, layer.native())
         } else if let Ok(layer) = layer.extract::<PyRef<'_, PySequential>>() {
@@ -83,3 +90,37 @@ impl PySequential {
 }
 
 super::state::bind_state!(PySequential);
+
+#[pyclass(name = "Residual", module = "rivet.nn")]
+pub(super) struct PyResidual(pub(super) rivet_nn::Residual);
+
+#[pymethods]
+impl PyResidual {
+    #[new]
+    #[pyo3(signature = (branch, shortcut=None))]
+    fn new(branch: &PySequential, shortcut: Option<&PySequential>) -> PyResult<Self> {
+        rivet_nn::Residual::new(branch.0.clone(), shortcut.map(|layer| layer.0.clone()))
+            .map(Self)
+            .map_err(to_py_err)
+    }
+
+    fn forward(&self, input: &PyTensor, key: &PyRandomKey) -> PyResult<PyTensor> {
+        self.0
+            .forward(&input.inner, key.0)
+            .map(Into::into)
+            .map_err(to_py_err)
+    }
+
+    fn forward_t(&self, input: &PyTensor, training: bool, key: &PyRandomKey) -> PyResult<PyTensor> {
+        self.0
+            .forward_t(&input.inner, training, key.0)
+            .map(Into::into)
+            .map_err(to_py_err)
+    }
+
+    fn __call__(&self, input: &PyTensor, key: &PyRandomKey) -> PyResult<PyTensor> {
+        self.forward(input, key)
+    }
+}
+
+bind_state!(PyResidual);

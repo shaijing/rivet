@@ -2,10 +2,7 @@ use std::collections::BTreeMap;
 
 use rivet_core::{Error, Tensor};
 
-use crate::{
-    AdaptiveAvgPool2d, AdaptiveMaxPool2d, AvgPool2d, Conv1d, Conv2d, ConvTranspose1d,
-    ConvTranspose2d, Dropout, Embedding, LayerNorm, Linear, MaxPool2d, ModuleT,
-};
+use crate::ModuleT;
 
 /// Named tensors in deterministic name order.
 pub type StateDict = BTreeMap<String, Tensor>;
@@ -105,14 +102,14 @@ pub trait StatefulModule: ModuleT {
 
 macro_rules! layer_state {
     ($layer:ty, [$($required:ident),*], [$($optional:ident),*]) => {
-        impl StatefulModule for $layer {
+        impl $crate::StatefulModule for $layer {
             fn training(&self) -> bool { self.training }
 
             fn train(&mut self, training: bool) { self.training = training; }
 
             #[allow(unused_mut)]
-            fn named_parameters(&self) -> StateDict {
-                let mut values = StateDict::new();
+            fn named_parameters(&self) -> $crate::StateDict {
+                let mut values = $crate::StateDict::new();
                 $(values.insert(stringify!($required).into(), self.$required.clone());)*
                 $(if let Some(tensor) = &self.$optional {
                     values.insert(stringify!($optional).into(), tensor.clone());
@@ -121,7 +118,7 @@ macro_rules! layer_state {
             }
 
             #[allow(unused_mut, unused_variables)]
-            fn apply_state(&mut self, mut state: StateDict) {
+            fn apply_state(&mut self, mut state: $crate::StateDict) {
                 $(if let Some(value) = state.remove(stringify!($required)) {
                     self.$required = value;
                 })*
@@ -132,18 +129,5 @@ macro_rules! layer_state {
         }
     };
 }
-
-layer_state!(Linear, [weight], [bias]);
-layer_state!(Embedding, [weight], []);
-layer_state!(LayerNorm, [], [weight, bias]);
-layer_state!(Dropout, [], []);
-layer_state!(AdaptiveMaxPool2d, [], []);
-layer_state!(AdaptiveAvgPool2d, [], []);
-layer_state!(AvgPool2d, [], []);
-layer_state!(MaxPool2d, [], []);
-layer_state!(ConvTranspose2d, [weight], [bias]);
-layer_state!(ConvTranspose1d, [weight], [bias]);
-layer_state!(Conv2d, [weight], [bias]);
-layer_state!(Conv1d, [weight], [bias]);
 
 pub(crate) use layer_state;

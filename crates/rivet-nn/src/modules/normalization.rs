@@ -1,3 +1,4 @@
+use crate::state::layer_state;
 use crate::{Module, invalid};
 use rivet_core::{DType, Device, Result, Tensor};
 
@@ -59,3 +60,5 @@ impl Module for LayerNorm {
         )
     }
 }
+
+layer_state!(LayerNorm, [], [weight, bias]);

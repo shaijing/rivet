@@ -177,3 +177,59 @@ impl StatefulModule for Sequential {
         }
     }
 }
+
+/// Add the output of a branch to either the input or a projected shortcut.
+#[derive(Clone)]
+pub struct Residual {
+    branches: Sequential,
+}
+
+impl Residual {
+    pub fn new(branch: Sequential, shortcut: Option<Sequential>) -> Result<Self> {
+        let mut branches = Sequential::new();
+        branches.add("branch", branch)?;
+        if let Some(shortcut) = shortcut {
+            branches.add("shortcut", shortcut)?;
+        }
+        Ok(Self { branches })
+    }
+
+    pub fn forward(&self, input: &Tensor, key: RandomKey) -> Result<Tensor> {
+        self.forward_t(input, self.training(), key)
+    }
+}
+
+impl ModuleT for Residual {
+    fn forward_t(&self, input: &Tensor, training: bool, key: RandomKey) -> Result<Tensor> {
+        let branch = self.branches.layers[0]
+            .1
+            .forward_t(input, training, key.fold_in(0))?;
+        let shortcut = match self.branches.layers.get(1) {
+            Some((_, layer)) => layer.forward_t(input, training, key.fold_in(1))?,
+            None => input.clone(),
+        };
+        branch.add(&shortcut)
+    }
+}
+
+impl StatefulModule for Residual {
+    fn training(&self) -> bool {
+        self.branches.training()
+    }
+
+    fn train(&mut self, training: bool) {
+        self.branches.train(training);
+    }
+
+    fn named_parameters(&self) -> StateDict {
+        self.branches.named_parameters()
+    }
+
+    fn named_buffers(&self) -> StateDict {
+        self.branches.named_buffers()
+    }
+
+    fn apply_state(&mut self, state: StateDict) {
+        self.branches.apply_state(state);
+    }
+}

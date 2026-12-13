@@ -1,3 +1,4 @@
+use crate::state::layer_state;
 use crate::{Module, invalid};
 use rivet_core::{DType, Device, RandomKey, Result, Tensor};
 
@@ -40,3 +41,5 @@ impl Module for Embedding {
             .reshape(shape)
     }
 }
+
+layer_state!(Embedding, [weight], []);

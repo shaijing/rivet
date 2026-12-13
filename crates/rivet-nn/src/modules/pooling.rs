@@ -1,5 +1,6 @@
 use rivet_core::{Pool2dOptions, Result, SpatialLayout, Tensor};
 
+use crate::state::layer_state;
 use crate::{Module, invalid};
 
 fn validate_fixed(options: Pool2dOptions) -> Result<()> {
@@ -87,3 +88,8 @@ macro_rules! adaptive_pool {
 
 adaptive_pool!(AdaptiveAvgPool2d, adaptive_avg_pool2d);
 adaptive_pool!(AdaptiveMaxPool2d, adaptive_max_pool2d);
+
+layer_state!(MaxPool2d, [], []);
+layer_state!(AvgPool2d, [], []);
+layer_state!(AdaptiveMaxPool2d, [], []);
+layer_state!(AdaptiveAvgPool2d, [], []);

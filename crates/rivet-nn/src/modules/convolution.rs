@@ -1,5 +1,6 @@
 use rivet_core::{ConvOptions, DType, Device, RandomKey, Result, Tensor};
 
+use crate::state::layer_state;
 use crate::{Module, invalid};
 
 /// A grouped convolution with trainable weights and optional bias.
@@ -101,3 +102,8 @@ conv_forward!(Conv1d, conv1d);
 conv_forward!(Conv2d, conv2d);
 conv_forward!(ConvTranspose1d, conv_transpose1d);
 conv_forward!(ConvTranspose2d, conv_transpose2d);
+
+layer_state!(Conv1d, [weight], [bias]);
+layer_state!(Conv2d, [weight], [bias]);
+layer_state!(ConvTranspose1d, [weight], [bias]);
+layer_state!(ConvTranspose2d, [weight], [bias]);
