@@ -13,7 +13,7 @@ pub struct LinearBatchStats {
     pub instructions: usize,
 }
 
-pub(in crate::autograd) struct BatchRunner<'a> {
+pub(crate) struct BatchRunner<'a> {
     map: &'a LinearMap,
     programs: HashMap<usize, Program>,
     pub stats: LinearBatchStats,

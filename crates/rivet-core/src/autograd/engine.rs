@@ -6,7 +6,7 @@ use crate::{Error, Result, Tensor, TensorId};
 use std::collections::HashMap;
 use std::ops::Deref;
 pub(super) mod parallel;
-pub(super) mod plan;
+pub(crate) mod plan;
 mod workspace;
 pub(super) use plan::PlanCache;
 use plan::{BackwardPlan, SKIP};

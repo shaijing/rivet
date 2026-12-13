@@ -1,10 +1,11 @@
 //! Immutable execution records. Only lowering needs the primitive registry.
 use super::{ConstantPool, ProgramSignature, invalid};
-use crate::autograd::ir::loops;
-use crate::autograd::{IndexAction, RandomDraw};
+use crate::ir::loops;
+use crate::ir::{IndexAction, RandomDraw};
 use crate::{
     Result, Tensor,
-    autograd::{AutocastGuard, Primitive, TensorSpec},
+    autograd::AutocastGuard,
+    ir::{Primitive, TensorSpec},
 };
 
 #[derive(Debug)]

@@ -1,0 +1,11 @@
+[package]
+name = "rivet-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Rivet tensor dialect and single-block SSA infrastructure"
+
+[dependencies]
+pliron = "=0.20.0"
+thiserror.workspace = true

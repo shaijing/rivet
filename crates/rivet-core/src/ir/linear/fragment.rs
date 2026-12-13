@@ -96,7 +96,7 @@ impl<R: Clone> Fragment<R> {
 }
 
 impl Fragment<usize> {
-    pub(in crate::autograd::ir) fn stage(
+    pub(in crate::ir) fn stage(
         op: &Primitive,
         args: &[usize],
         spec: &super::TensorSpec,
@@ -126,7 +126,7 @@ impl Fragment<usize> {
 pub(crate) type TapeFragment = Fragment<Arc<SavedTensor>>;
 
 impl TapeFragment {
-    pub(in crate::autograd) fn inspection(&self) -> (&'static str, usize) {
+    pub(crate) fn inspection(&self) -> (&'static str, usize) {
         match self {
             Self::Add => ("add", 0),
             Self::Sub => ("sub", 0),
@@ -152,7 +152,7 @@ impl TapeFragment {
 
     // The eager interpreter consumes the same tape in either direction.
     // Addition is handled by the enclosing schedule, once per occurrence.
-    pub(in crate::autograd) fn execute(
+    pub(crate) fn execute(
         &self,
         node: &Node,
         i: usize,
@@ -193,7 +193,7 @@ impl TapeFragment {
 // Inline a local fragment while transforming a larger SSA program. Use
 // the same action table when other instructions still use legacy rules.
 impl Fragment<usize> {
-    pub(in crate::autograd::ir) fn expression(
+    pub(in crate::ir) fn expression(
         &self,
         values: &[super::super::Expr],
         input: &Shape,

@@ -1,0 +1,288 @@
+use crate::{
+    Element, IrError, Op, Result, TensorType,
+    dialect::{ArrayType, ReturnOp},
+};
+use pliron::{
+    builtin::{
+        ops::FuncOp,
+        types::{FP32Type, FP64Type, FunctionType},
+    },
+    context::{Context, Ptr},
+    ident,
+    op::Op as PlironOp,
+    operation::{Operation, verify_operation},
+    pass::{AnalysisManager, Pass, PassResult, Passes},
+    printable::Printable,
+    r#type::TypeHandle,
+    value::Value,
+};
+use std::collections::HashMap;
+
+fn tensor_type(ctx: &mut Context, spec: TensorType) -> TypeHandle {
+    let element = match spec.element {
+        Element::F32 => FP32Type::get(ctx).into(),
+        Element::F64 => FP64Type::get(ctx).into(),
+    };
+    ArrayType::get(ctx, element, spec.dims).into()
+}
+
+/// A single function under construction. Operand numbers reference arguments,
+/// followed by results in insertion order. Pliron owns the SSA values.
+pub struct Builder {
+    function: Function,
+    values: Vec<Value>,
+}
+
+impl Builder {
+    pub fn new(inputs: Vec<TensorType>, outputs: Vec<TensorType>) -> Self {
+        let mut ctx = Context::new();
+        let inputs = inputs
+            .into_iter()
+            .map(|spec| tensor_type(&mut ctx, spec))
+            .collect();
+        let outputs = outputs
+            .into_iter()
+            .map(|spec| tensor_type(&mut ctx, spec))
+            .collect();
+        let signature = FunctionType::get(&ctx, inputs, outputs);
+        let function = FuncOp::new(&mut ctx, ident!("main"), signature);
+        let block = function.get_entry_block(&ctx);
+        let values = block.deref(&ctx).arguments().collect();
+        Self {
+            function: Function {
+                ctx,
+                root: function.get_operation(),
+            },
+            values,
+        }
+    }
+
+    fn resolve(&self, ids: &[usize]) -> Result<Vec<Value>> {
+        ids.iter()
+            .map(|&id| {
+                self.values
+                    .get(id)
+                    .copied()
+                    .ok_or_else(|| IrError(format!("undefined SSA value {id}")))
+            })
+            .collect()
+    }
+
+    pub fn push(
+        &mut self,
+        source: usize,
+        op: Op,
+        args: &[usize],
+        result: TensorType,
+    ) -> Result<usize> {
+        let operands = self.resolve(args)?;
+        let block = self.function.entry();
+        let ctx = &mut self.function.ctx;
+        let ty = tensor_type(ctx, result);
+        let operation = op.build(ctx, source, operands, ty)?;
+        operation.insert_at_back(block, ctx);
+        let id = self.values.len();
+        self.values.push(operation.deref(ctx).get_result(0));
+        Ok(id)
+    }
+
+    pub fn finish(mut self, outputs: &[usize]) -> Result<Function> {
+        let values = self.resolve(outputs)?;
+        let block = self.function.entry();
+        let ctx = &mut self.function.ctx;
+        Operation::new(
+            ctx,
+            ReturnOp::get_concrete_op_info(),
+            vec![],
+            values,
+            vec![],
+            0,
+        )
+        .insert_at_back(block, ctx);
+        self.function.verify()?;
+        Ok(self.function)
+    }
+}
+
+/// Task-local function. Structural checks precede domain-specific validation.
+pub struct Function {
+    pub(crate) ctx: Context,
+    pub(crate) root: Ptr<Operation>,
+}
+
+impl Function {
+    fn entry(&self) -> Ptr<pliron::basic_block::BasicBlock> {
+        Operation::get_op::<FuncOp>(self.root, &self.ctx)
+            .expect("function root")
+            .get_entry_block(&self.ctx)
+    }
+
+    pub fn text(&self) -> String {
+        self.root.deref(&self.ctx).disp(&self.ctx).to_string()
+    }
+
+    pub fn parse(text: &str) -> Result<Self> {
+        use pliron::{irfmt::parsers::spaced, parsable::parse_from_str};
+        let mut ctx = Context::new();
+        let root = parse_from_str(spaced(Operation::top_level_parser()), &mut ctx, text)
+            .map_err(|error| IrError(error.disp(&ctx).to_string()))?;
+        let function = Self { ctx, root };
+        function.verify()?;
+        Ok(function)
+    }
+
+    fn verify(&self) -> Result<()> {
+        verify_operation(self.root, &self.ctx)
+            .map_err(|error| IrError(error.disp(&self.ctx).to_string()))?;
+        let func = Operation::get_op::<FuncOp>(self.root, &self.ctx)
+            .ok_or_else(|| IrError("expected function".into()))?;
+        use pliron::{builtin::op_interfaces::OneRegionInterface, linked_list::ContainsLinkedList};
+        if func
+            .get_region(&self.ctx)
+            .deref(&self.ctx)
+            .iter(&self.ctx)
+            .count()
+            != 1
+        {
+            return Err(IrError("expected a single block".into()));
+        }
+        Ok(())
+    }
+
+    pub fn eliminate_duplicates(&mut self) -> Result<()> {
+        self.optimize(&mut AnalysisManager::default())
+    }
+
+    fn optimize(&mut self, analyses: &mut AnalysisManager) -> Result<()> {
+        let mut passes = Passes::default();
+        passes.add_pass(EliminateDuplicates);
+        passes
+            .run(self.root, &mut self.ctx, analyses)
+            .map_err(|error| IrError(error.disp(&self.ctx).to_string()))?;
+        self.verify()
+    }
+}
+
+struct EliminateDuplicates;
+
+impl Pass for EliminateDuplicates {
+    fn name(&self) -> &str {
+        "rivet-cse"
+    }
+
+    // Only the four pure, attribute-free, single-result operations above
+    // participate. Operand order is significant, including for floating point.
+    fn run(
+        &mut self,
+        root: Ptr<Operation>,
+        ctx: &mut Context,
+        _: &mut AnalysisManager,
+    ) -> ::pliron::result::Result<PassResult> {
+        use ::pliron::linked_list::ContainsLinkedList;
+        let mut change = PassResult::default();
+        let Some(func) = Operation::get_op::<FuncOp>(root, ctx) else {
+            return Ok(change);
+        };
+        let block = func.get_entry_block(ctx);
+        let ops: Vec<_> = block.deref(ctx).iter(ctx).collect();
+        let mut seen = HashMap::new();
+        for op in ops {
+            if !Op::can_merge(op, ctx) {
+                continue;
+            }
+            let operands: Vec<_> = op.deref(ctx).operands().collect();
+            let key = (Operation::get_opid(op, ctx), operands);
+            let result = op.deref(ctx).get_result(0);
+            if let Some(previous) = seen.get(&key) {
+                result.replace_all_uses_with(ctx, previous);
+                Operation::erase(op, ctx);
+                change.ir_changed = true.into();
+            } else {
+                seen.insert(key, result);
+            }
+        }
+        Ok(change)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pliron::{linked_list::ContainsLinkedList, pass::Analysis};
+
+    struct Size(usize);
+
+    impl Analysis for Size {
+        fn name(&self) -> &str {
+            "operation count"
+        }
+
+        fn compute(
+            root: Ptr<Operation>,
+            ctx: &Context,
+            _: &mut AnalysisManager,
+        ) -> pliron::result::Result<Self> {
+            let function = Operation::get_op::<FuncOp>(root, ctx).expect("function");
+            Ok(Self(
+                function.get_entry_block(ctx).deref(ctx).iter(ctx).count(),
+            ))
+        }
+    }
+
+    #[test]
+    fn round_trip_and_invalidate() -> Result<()> {
+        fn send<T: Send>() {}
+        fn shared<T: Send + Sync>() {}
+        send::<Context>();
+        shared::<crate::ExecutionPlan>();
+        for dims in [vec![], vec![2, 0, 3]] {
+            let ty = TensorType {
+                element: Element::F32,
+                dims,
+            };
+            let mut builder = Builder::new(vec![ty.clone()], vec![ty.clone(); 3]);
+            let a = builder.push(0, Op::Mul, &[0, 0], ty.clone())?;
+            let b = builder.push(1, Op::Mul, &[0, 0], ty.clone())?;
+            let sin = builder.push(2, Op::Sin, &[b], ty.clone())?;
+            let sum = builder.push(3, Op::Add, &[a, sin], ty)?;
+            let mut ir = builder.finish(&[sum, b, b])?;
+            let mut analyses = AnalysisManager::default();
+            assert_eq!(
+                analyses.get_analysis::<Size>(ir.root, &ir.ctx).unwrap().0,
+                5
+            );
+            ir.optimize(&mut analyses)?;
+            assert!(analyses.try_get_analysis::<Size>(ir.root).is_none());
+            assert_eq!(
+                analyses.get_analysis::<Size>(ir.root, &ir.ctx).unwrap().0,
+                4
+            );
+            let parsed = Function::parse(&ir.text())?;
+            let ops: Vec<_> = parsed
+                .entry()
+                .deref(&parsed.ctx)
+                .iter(&parsed.ctx)
+                .collect();
+            let product = ops[0].deref(&parsed.ctx).get_result(0);
+            assert_eq!(product.num_uses(&parsed.ctx), 4);
+            let plan = parsed.freeze()?;
+            assert_eq!(plan.steps.len(), 3);
+            assert_eq!(plan.returns[1], plan.returns[2]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_operands_do_not_consume_a_result_number() -> Result<()> {
+        let ty = TensorType {
+            element: Element::F64,
+            dims: vec![2],
+        };
+        let mut builder = Builder::new(vec![ty.clone()], vec![ty.clone()]);
+        assert!(builder.push(0, Op::Add, &[0], ty.clone()).is_err());
+        assert!(builder.push(0, Op::Sin, &[1], ty.clone()).is_err());
+        assert_eq!(builder.push(0, Op::Cos, &[0], ty)?, 1);
+        assert_eq!(builder.finish(&[1])?.freeze()?.slot_count, 1);
+        Ok(())
+    }
+}

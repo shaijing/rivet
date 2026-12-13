@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 // Charge a retained allocation once per node, including when both inputs
 // alias the same storage. A small view can pin a much larger allocation.
-pub(super) fn saved_bytes<const N: usize>(saved: [Option<&SavedTensor>; N]) -> usize {
+pub(crate) fn saved_bytes<const N: usize>(saved: [Option<&SavedTensor>; N]) -> usize {
     let mut total = 0usize;
     for (i, item) in saved.iter().enumerate() {
         let Some(t) = item else { continue };
@@ -29,7 +29,7 @@ pub(super) fn saved_bytes<const N: usize>(saved: [Option<&SavedTensor>; N]) -> u
 }
 
 impl Node {
-    pub(super) fn op_name(&self) -> &'static str {
+    pub(crate) fn op_name(&self) -> &'static str {
         match &self.kind {
             NodeKind::Leaf { .. } => "leaf",
             NodeKind::Op { rule, .. } => describe(rule).0,

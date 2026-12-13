@@ -6,12 +6,12 @@ use crate::autograd::{LocalOp, UnaryRule};
 use crate::cpu_backend::numerics::Unary;
 
 #[derive(Clone, Copy, Debug)]
-pub(in crate::autograd) enum Source {
+pub(crate) enum Source {
     Input(usize),
     Output,
 }
 
-pub(in crate::autograd) fn unary_op(rule: &UnaryRule) -> Option<Primitive> {
+pub(crate) fn unary_op(rule: &UnaryRule) -> Option<Primitive> {
     Some(match rule.forward()?.0 {
         LocalOp::Power(p) => Primitive::Powf(p),
         LocalOp::Exp => Primitive::Exp,
@@ -25,7 +25,7 @@ pub(in crate::autograd) fn unary_op(rule: &UnaryRule) -> Option<Primitive> {
     })
 }
 
-pub(in crate::autograd) fn polar(angle: bool) -> Primitive {
+pub(crate) fn polar(angle: bool) -> Primitive {
     if angle {
         Primitive::Atan2
     } else {
@@ -33,7 +33,7 @@ pub(in crate::autograd) fn polar(angle: bool) -> Primitive {
     }
 }
 
-pub(in crate::autograd) fn supports(op: &Primitive) -> bool {
+pub(crate) fn supports(op: &Primitive) -> bool {
     use Primitive::*;
     matches!(
         op,
@@ -57,7 +57,7 @@ pub(in crate::autograd) fn supports(op: &Primitive) -> bool {
 /// Coefficient for one active operand occurrence. Binary operands are
 /// broadcast by the primitives. Mean scales the result of a linear sum.
 /// Reading only the values requested here also supports partial tapes.
-pub(in crate::autograd) fn coefficient<V>(
+pub(crate) fn coefficient<V>(
     op: &Primitive,
     position: usize,
     input: &TensorSpec,

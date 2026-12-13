@@ -96,7 +96,7 @@ impl IndexAction {
 
     // A successful eager kernel already validated the indices. Avoid a
     // second scan, especially for a large read with a dense index tensor.
-    pub(in crate::autograd) fn recorded(
+    pub(crate) fn recorded(
         input: &Shape,
         selected: &Shape,
         indexes: &Tensor,
@@ -118,7 +118,7 @@ impl IndexAction {
 
     // Stack components occupy disjoint slices. Adding to -0 preserves
     // both zero signs at a written position. Ordinary scatters start at +0.
-    pub(in crate::autograd) fn placement(shape: &Shape, ids: &Tensor, dim: usize) -> Result<Self> {
+    pub(crate) fn placement(shape: &Shape, ids: &Tensor, dim: usize) -> Result<Self> {
         Ok(Self {
             transpose: true,
             placement: true,
@@ -126,7 +126,7 @@ impl IndexAction {
         })
     }
 
-    pub(in crate::autograd::ir) fn is_placement(&self) -> bool {
+    pub(in crate::ir) fn is_placement(&self) -> bool {
         self.placement
     }
 
@@ -155,7 +155,7 @@ impl IndexAction {
         }
     }
 
-    pub(in crate::autograd::ir) fn key(&self) -> (u64, usize, &[usize], bool) {
+    pub(in crate::ir) fn key(&self) -> (u64, usize, &[usize], bool) {
         (
             self.plan.indexes.id().as_u64(),
             self.plan.dim,
@@ -164,7 +164,7 @@ impl IndexAction {
         )
     }
 
-    pub(in crate::autograd::ir) fn batched(&self, size: usize) -> Result<Self> {
+    pub(in crate::ir) fn batched(&self, size: usize) -> Result<Self> {
         let p = &self.plan;
         let leading = |shape: &Shape| {
             let mut dims = shape.dims().to_vec();
@@ -190,7 +190,7 @@ impl IndexAction {
         })
     }
 
-    pub(in crate::autograd::ir) fn infer(&self, input: &TensorSpec) -> Result<TensorSpec> {
+    pub(in crate::ir) fn infer(&self, input: &TensorSpec) -> Result<TensorSpec> {
         let p = &self.plan;
         let (from, to) = if self.transpose {
             (&p.selected, &p.full)
@@ -206,7 +206,7 @@ impl IndexAction {
         TensorSpec::new(to, input.dtype, input.device.clone())
     }
 
-    pub(in crate::autograd::ir) fn infer_add(
+    pub(in crate::ir) fn infer_add(
         &self,
         base: &TensorSpec,
         source: &TensorSpec,
@@ -230,7 +230,7 @@ impl IndexAction {
         Ok(output)
     }
 
-    pub(in crate::autograd::ir) fn execute(&self, input: &Tensor) -> Result<Tensor> {
+    pub(in crate::ir) fn execute(&self, input: &Tensor) -> Result<Tensor> {
         let p = &self.plan;
         self.infer(&TensorSpec::of(input))?;
         if self.transpose {
@@ -252,7 +252,7 @@ impl IndexAction {
         }
     }
 
-    pub(in crate::autograd::ir) fn execute_add(
+    pub(in crate::ir) fn execute_add(
         &self,
         base: &Tensor,
         source: &Tensor,
@@ -268,7 +268,7 @@ impl IndexAction {
 }
 
 impl IndexAction {
-    pub(in crate::autograd::ir) fn native_parts(
+    pub(in crate::ir) fn native_parts(
         &self,
     ) -> (&Shape, &Shape, &Tensor, usize, bool, bool) {
         let p = &self.plan;

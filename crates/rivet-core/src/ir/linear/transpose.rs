@@ -4,7 +4,7 @@ use crate::{Result, Shape};
 impl<R: Clone> Action<R> {
     // The only transpose table for these instructions. Both immediate
     // application and SSA construction consume this ordered sequence.
-    pub(in crate::autograd) fn adjoint(
+    pub(crate) fn adjoint(
         &self,
         input: &Shape,
         output: &Shape,

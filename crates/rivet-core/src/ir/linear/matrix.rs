@@ -105,7 +105,7 @@ impl Draft {
     }
 }
 
-pub(in crate::autograd::ir) fn expression(
+pub(in crate::ir) fn expression(
     input: &TensorSpec,
     factor: &super::super::Expr,
     left: bool,

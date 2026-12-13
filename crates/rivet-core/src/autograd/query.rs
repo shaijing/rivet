@@ -19,7 +19,7 @@ impl Node {
         CURRENT.with_borrow(|n| n.as_deref().is_some_and(|n| std::ptr::eq(n, self)))
     }
 
-    pub(super) fn project_operand(&self, input: &Option<Arc<Node>>) -> Option<Arc<Node>> {
+    pub(crate) fn project_operand(&self, input: &Option<Arc<Node>>) -> Option<Arc<Node>> {
         if self.in_query() {
             input.clone()
         } else {

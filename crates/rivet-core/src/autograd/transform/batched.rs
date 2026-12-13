@@ -9,8 +9,8 @@ use crate::{DType, Device, Error, Result, Shape, Tensor, WithDType};
 use crate::autograd::{
     self,
     graph::{NodeKind, VjpRule},
-    ir::linear,
 };
+use crate::ir::linear;
 use autograd::engine::PlanCache;
 type Plan = autograd::engine::plan::BackwardPlan<std::sync::Arc<autograd::graph::Node>>;
 
@@ -258,7 +258,7 @@ fn evaluate<'a, R: IntoIterator<Item = Tensor>>(
 // The ordinary path copies each completed lane directly into its final
 // aligned allocation. Nested calls use differentiable stack and concatenate
 // operations instead of losing dependencies on outer inputs and seeds.
-pub(in crate::autograd) enum Batch {
+pub(crate) enum Batch {
     F32(AlignedBufferBuilder<f32>),
     F64(AlignedBufferBuilder<f64>),
     Nested {
@@ -279,12 +279,7 @@ fn append<T: WithDType>(out: &mut AlignedBufferBuilder<T>, row: &Tensor) -> Resu
 }
 
 impl Batch {
-    pub(in crate::autograd) fn new(
-        shape: &Shape,
-        dtype: DType,
-        batch: usize,
-        nested: bool,
-    ) -> Result<Self> {
+    pub(crate) fn new(shape: &Shape, dtype: DType, batch: usize, nested: bool) -> Result<Self> {
         let size = shape
             .checked_elem_count()?
             .checked_mul(batch)
@@ -314,7 +309,7 @@ impl Batch {
             }
         }
     }
-    pub(in crate::autograd) fn append_chunk(&mut self, tile: Tensor) -> Result<()> {
+    pub(crate) fn append_chunk(&mut self, tile: Tensor) -> Result<()> {
         match self {
             Self::F32(out) => append(out, &tile),
             Self::F64(out) => append(out, &tile),
@@ -331,12 +326,7 @@ impl Batch {
         }
         Ok(())
     }
-    pub(in crate::autograd) fn finish(
-        self,
-        row: &Shape,
-        device: &Device,
-        batch: usize,
-    ) -> Result<Tensor> {
+    pub(crate) fn finish(self, row: &Shape, device: &Device, batch: usize) -> Result<Tensor> {
         let mut dims = Vec::with_capacity(row.rank() + 1);
         dims.push(batch);
         dims.extend_from_slice(row.dims());

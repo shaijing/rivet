@@ -18,7 +18,7 @@ pub use complex::{
 mod implicit;
 pub use implicit::{ImplicitOperator, SolveOptions, custom_linear_solve, custom_root};
 mod loops;
-mod scan;
+pub(crate) mod scan;
 pub use loops::{LoopBound, dynamic_fori_loop, while_loop};
 pub use scan::{ScanOptions, ScanValue, fori_loop, scan, scan_with};
 mod auxiliary;
@@ -26,37 +26,21 @@ mod with_aux;
 pub use with_aux::*;
 pub(crate) mod checkpoint;
 mod consume;
-mod custom;
+pub(crate) mod custom;
 pub(crate) mod debug;
 pub use checkpoint::{CheckpointPolicy, CheckpointStage, checkpoint, checkpoint_sequential};
 pub use custom::{CustomJvp, CustomVjp, custom_jvp, custom_vjp};
 pub use debug::{AnomalyGuard, AnomalyOptions, HookHandle, detect_anomaly};
 mod check;
-mod engine;
+pub(crate) mod engine;
 pub use check::{
     GradCheckOptions, NonSmooth, gradcheck, gradgradcheck, try_gradcheck, try_gradgradcheck,
 };
-mod inspection;
-mod ir;
+pub(crate) mod inspection;
 pub use inspection::{Graph, GraphNode, graph};
-pub use ir::ProgramEffect;
-pub use ir::linear::CustomDerivative;
-pub(crate) use ir::linear::TapeFragment;
-pub use ir::linear::{
-    ExprLinearMap, hessian_expr, hvp_expr, linear_transpose_expr, linearize_expr,
-};
-pub use ir::linear::{
-    LinearBatchStats, LinearMap, LinearizedProgram, VerifiedLinearProgram, transpose,
-};
-pub use ir::{
-    Branch, CompiledProgram, Expr, FrozenProgram, IndexAction, Instruction, Jit, Primitive,
-    PrimitiveCapability, PrimitiveId, PrimitiveRef, PrimitiveRegistry, PrimitiveTangent,
-    PrimitiveTransform, Program, RandomDraw, StaticJit, TensorSpec, branch_index, cond, eval_shape,
-    jit, jit_with_static, make_ir, switch, tracing_ir, try_make_ir,
-};
-#[cfg(feature = "nvidia-cuda")]
-pub use ir::{CudaLinearMap, CudaLinearizedProgram, CudaMesh, CudaMeshProgram, CudaProgram};
-pub use ir::{jet, jet2};
+// Keep existing autograd imports available to Rust callers.
+pub use crate::ir::*;
+pub(crate) use crate::ir::linear::TapeFragment;
 mod jacobian;
 pub(crate) mod vmap;
 pub use jacobian::jacrev as jacobian;
@@ -96,8 +80,8 @@ pub use scaler::{LossScaleState, LossScaler};
 pub use update::{sgd_step, sgd_step_many};
 pub(crate) mod graph;
 pub(crate) mod mode;
-mod rules;
-mod transform;
+pub(crate) mod rules;
+pub(crate) mod transform;
 pub use auxiliary::DetachAux;
 pub(crate) use graph::VjpRule;
 pub use mode::{GradModeGuard, enable_grad, is_grad_enabled, no_grad};

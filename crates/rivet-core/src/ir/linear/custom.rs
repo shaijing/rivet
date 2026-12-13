@@ -185,13 +185,13 @@ impl CustomDerivative {
             Mode::FirstOnly => "first_order_only",
         }
     }
-    pub(in crate::autograd::ir) fn arity(&self) -> usize {
+    pub(in crate::ir) fn arity(&self) -> usize {
         1 + self.0.inputs
     }
-    pub(in crate::autograd::ir) fn key(&self) -> usize {
+    pub(in crate::ir) fn key(&self) -> usize {
         Arc::as_ptr(&self.0).addr()
     }
-    pub(in crate::autograd::ir) fn infer(&self, inputs: &[&TensorSpec]) -> Result<TensorSpec> {
+    pub(in crate::ir) fn infer(&self, inputs: &[&TensorSpec]) -> Result<TensorSpec> {
         if inputs[0] != &self.0.result
             || !inputs[1..]
                 .iter()
@@ -206,7 +206,7 @@ impl CustomDerivative {
         }
         Ok(self.0.result.clone())
     }
-    pub(in crate::autograd::ir) fn batched(&self, size: usize) -> Result<Self> {
+    pub(in crate::ir) fn batched(&self, size: usize) -> Result<Self> {
         let source = self.0.source.vmap(size, &[Some(0)], &[Some(0)])?;
         let mut result = self.0.result.clone();
         let mut shape = vec![size];
@@ -222,7 +222,7 @@ impl CustomDerivative {
         }
         Ok(())
     }
-    pub(in crate::autograd::ir) fn local(
+    pub(in crate::ir) fn local(
         &self,
         values: &[Expr],
         step: &Instruction,
@@ -262,7 +262,7 @@ impl CustomDerivative {
         }
         Ok(Some(value))
     }
-    pub(in crate::autograd::ir) fn execute(&self, args: &[&Tensor]) -> Result<Tensor> {
+    pub(in crate::ir) fn execute(&self, args: &[&Tensor]) -> Result<Tensor> {
         let specs = args.iter().map(|t| TensorSpec::of(t)).collect::<Vec<_>>();
         self.infer(&specs.iter().collect::<Vec<_>>())?;
         if matches!(self.0.mode, Mode::FirstOnly) {

@@ -232,12 +232,12 @@ impl HostRule {
             .map(|(i, t)| rules::project_input(node, t, i))
             .collect()
     }
-    pub(in crate::autograd) fn apply(&self, node: &Node, seed: &Tensor) -> Result<Vec<Tensor>> {
+    pub(crate) fn apply(&self, node: &Node, seed: &Tensor) -> Result<Vec<Tensor>> {
         let mut args = self.primals(node)?;
         args.push(seed.clone());
         self.kernel.derivative(self.index, None)?.run(&args)
     }
-    pub(in crate::autograd) fn push(&self, node: &Node, ds: &[Option<&Tensor>]) -> Result<Tensor> {
+    pub(crate) fn push(&self, node: &Node, ds: &[Option<&Tensor>]) -> Result<Tensor> {
         let mut args = self.primals(node)?;
         let active = ds.iter().map(Option::is_some).collect();
         args.extend(ds.iter().filter_map(|d| d.cloned()));
@@ -247,7 +247,7 @@ impl HostRule {
             .run(&args)?
             .remove(0))
     }
-    pub(in crate::autograd) fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         self.saved
             .iter()
             .enumerate()
@@ -308,7 +308,7 @@ pub(crate) enum CompiledRule {
     CudaFft(crate::cuda_backend::CudaFftRule),
 }
 impl CompiledRule {
-    pub(in crate::autograd) fn apply(&self, node: &Node, seed: &Tensor) -> Result<Vec<Tensor>> {
+    pub(crate) fn apply(&self, node: &Node, seed: &Tensor) -> Result<Vec<Tensor>> {
         match self {
             Self::Host(r) => r.apply(node, seed),
             #[cfg(feature = "nvidia-cuda")]
@@ -317,7 +317,7 @@ impl CompiledRule {
             Self::CudaFft(r) => r.apply(seed),
         }
     }
-    pub(in crate::autograd) fn push(&self, node: &Node, ds: &[Option<&Tensor>]) -> Result<Tensor> {
+    pub(crate) fn push(&self, node: &Node, ds: &[Option<&Tensor>]) -> Result<Tensor> {
         match self {
             Self::Host(r) => r.push(node, ds),
             #[cfg(feature = "nvidia-cuda")]
@@ -326,7 +326,7 @@ impl CompiledRule {
             Self::CudaFft(r) => r.push(ds),
         }
     }
-    pub(in crate::autograd) fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         match self {
             Self::Host(r) => r.bytes(),
             #[cfg(feature = "nvidia-cuda")]

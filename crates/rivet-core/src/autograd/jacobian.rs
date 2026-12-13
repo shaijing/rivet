@@ -88,7 +88,7 @@ fn sweep(
     };
     let mut runner = map
         .as_ref()
-        .map(super::ir::linear::batched::BatchRunner::new);
+        .map(crate::ir::linear::batched::BatchRunner::new);
     for (i, source) in sources.iter().enumerate() {
         let n = source.elem_count();
         let mut buffers = targets

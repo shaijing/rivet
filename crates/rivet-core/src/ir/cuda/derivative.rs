@@ -99,13 +99,13 @@ impl CudaRule {
             })
             .collect()
     }
-    pub(in crate::autograd) fn apply(&self, node: &Node, seed: &Tensor) -> Result<Vec<Tensor>> {
+    pub(crate) fn apply(&self, node: &Node, seed: &Tensor) -> Result<Vec<Tensor>> {
         let mut args = self.args(node)?;
         args.push(self.kernel.device().upload(seed)?);
         let outputs = self.kernel.derivative(self.index, None)?.run(&args)?;
         outputs.iter().map(CudaTensor::to_cpu).collect()
     }
-    pub(in crate::autograd) fn push(&self, node: &Node, ds: &[Option<&Tensor>]) -> Result<Tensor> {
+    pub(crate) fn push(&self, node: &Node, ds: &[Option<&Tensor>]) -> Result<Tensor> {
         let mut args = self.args(node)?;
         for x in ds.iter().flatten() {
             args.push(self.kernel.device().upload(x)?);
@@ -113,7 +113,7 @@ impl CudaRule {
         let mask = ds.iter().map(Option::is_some).collect();
         self.kernel.derivative(self.index, Some(mask))?.run(&args)?[0].to_cpu()
     }
-    pub(in crate::autograd) fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         self.saved
             .iter()
             .map(CudaTensor::storage_bytes)

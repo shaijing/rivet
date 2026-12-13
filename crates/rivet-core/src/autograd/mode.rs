@@ -81,7 +81,7 @@ impl TraceId {
             })
     }
 
-    pub(super) fn is_eager(self) -> bool {
+    pub(crate) fn is_eager(self) -> bool {
         self == Self::EAGER
     }
 
@@ -151,7 +151,7 @@ impl Layer {
             .is_some_and(|frame| frame.closed.load(Ordering::Acquire))
     }
 
-    pub(super) fn contains_id(&self, id: TraceId) -> bool {
+    pub(crate) fn contains_id(&self, id: TraceId) -> bool {
         let mut cursor = self;
         while cursor.id != id && !cursor.id.is_eager() {
             cursor = &cursor.outer;
@@ -177,7 +177,7 @@ thread_local! {
     static REVERSING: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(super) fn active() -> Layer {
+pub(crate) fn active() -> Layer {
     ACTIVE.with_borrow(Clone::clone)
 }
 

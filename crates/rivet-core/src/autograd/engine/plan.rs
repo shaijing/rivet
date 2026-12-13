@@ -5,14 +5,14 @@ use crate::TensorId;
 use std::collections::{HashMap, hash_map::Entry};
 use std::sync::{Arc, OnceLock};
 
-pub(in crate::autograd) const SKIP: usize = usize::MAX;
+pub(crate) const SKIP: usize = usize::MAX;
 
-pub(in crate::autograd) struct Step<N> {
+pub(crate) struct Step<N> {
     pub node: N,
     pub requested: bool,
 }
 
-pub(in crate::autograd) struct BackwardPlan<N> {
+pub(crate) struct BackwardPlan<N> {
     pub steps: Vec<Step<N>>,
     // One slot per original input position, preserving constants and aliases.
     pub parents: Vec<usize>,

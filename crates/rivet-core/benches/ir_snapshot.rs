@@ -1,7 +1,7 @@
-//! Run with cargo bench -p rivet-core --features bench-internals --bench pliron_snapshot.
+//! Run with cargo bench -p rivet-core --features bench-internals --bench ir_snapshot.
 use rivet_core::{
     DType, Device, Tensor,
-    autograd::{TensorSpec, make_ir},
+    ir::{TensorSpec, make_ir},
 };
 use std::{hint::black_box, time::Instant};
 

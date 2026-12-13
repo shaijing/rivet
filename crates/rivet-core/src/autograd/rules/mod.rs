@@ -149,10 +149,10 @@ pub(super) fn apply(node: &Node, rule: &VjpRule, position: usize, grad: &Tensor)
     }
 }
 
-pub(super) fn project_input(node: &Node, saved: &SavedTensor, position: usize) -> Result<Tensor> {
+pub(crate) fn project_input(node: &Node, saved: &SavedTensor, position: usize) -> Result<Tensor> {
     Context(node, false).input(saved, position)
 }
 
-pub(super) fn project_output(node: &Node, saved: &SavedTensor) -> Result<Tensor> {
+pub(crate) fn project_output(node: &Node, saved: &SavedTensor) -> Result<Tensor> {
     Context(node, false).output(saved)
 }

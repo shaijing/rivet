@@ -1,6 +1,6 @@
 //! A homogeneous linear language. Only a checked map can be transposed.
 //! Coefficients are parameters of the program, never literals in the code.
-pub(in crate::autograd) mod batched;
+pub(crate) mod batched;
 pub use batched::LinearBatchStats;
 mod branch;
 mod build;
@@ -14,9 +14,9 @@ mod special;
 pub use custom::CustomDerivative;
 pub(super) mod index;
 pub(super) mod matrix;
-pub(in crate::autograd) mod nonlinear;
+pub(crate) mod nonlinear;
 pub use build::LinearizedProgram;
-pub(in crate::autograd) use build::{batch_restriction, freeze_tape};
+pub(crate) use build::{batch_restriction, freeze_tape};
 pub(super) mod fragment;
 pub(crate) use fragment::TapeFragment;
 mod transpose;
@@ -68,7 +68,7 @@ fn invalid(op: &'static str, idx: usize, reason: impl std::fmt::Display) -> Erro
 /// A unary linear action. A scale may broadcast the coefficient only.
 /// Direction broadcasting is always explicit so its adjoint has known axes.
 #[derive(Clone, Debug)]
-pub(in crate::autograd) enum Action<R> {
+pub(crate) enum Action<R> {
     Scale(R),
     Cast(DType, DType),
     Neg,
@@ -80,7 +80,7 @@ pub(in crate::autograd) enum Action<R> {
 }
 
 impl<R> Action<R> {
-    pub(in crate::autograd) fn primitive(&self) -> Primitive {
+    pub(crate) fn primitive(&self) -> Primitive {
         match self {
             Self::Scale(_) => Primitive::Mul,
             Self::Cast(_, to) => Primitive::Cast(*to),
@@ -92,7 +92,7 @@ impl<R> Action<R> {
             Self::Index(action) => Primitive::Index(action.clone()),
         }
     }
-    pub(in crate::autograd) fn map<S>(&self, mut f: impl FnMut(&R) -> S) -> Action<S> {
+    pub(crate) fn map<S>(&self, mut f: impl FnMut(&R) -> S) -> Action<S> {
         match self {
             Self::Scale(r) => Action::Scale(f(r)),
             Self::Cast(from, to) => Action::Cast(*from, *to),
@@ -137,7 +137,7 @@ struct Code {
 /// A general program does not provide this proof.
 ///
 /// ```compile_fail,E0308
-/// use rivet_core::autograd::{Program,transpose};
+/// use rivet_core::ir::{Program,transpose};
 /// fn illegal(program:&Program) { let _=transpose(program); }
 /// ```
 #[derive(Clone, Debug)]

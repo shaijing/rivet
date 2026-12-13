@@ -2,16 +2,11 @@
 use super::*;
 use crate::{
     Device, RandomKey, Special, Tensor,
-    autograd::{IndexAction, RandomDraw, make_ir},
+    ir::{IndexAction, RandomDraw, make_ir},
 };
-use ::pliron::{irfmt::parsers::spaced, parsable::parse_from_str};
-
 fn round_trip(program: &Program) -> Result<FrozenProgram> {
-    let text = program.pliron_ir(false)?;
-    let mut ctx = Context::new();
-    let root = parse_from_str(spaced(Operation::top_level_parser()), &mut ctx, &text)
-        .unwrap_or_else(|error| panic!("{text}: {}", error.disp(&ctx)));
-    Function { ctx, root }.verify()
+    let ir = Function::parse(&program.pliron_ir(false)?).map_err(compilation)?;
+    FrozenProgram::lower(&ir)
 }
 
 fn parity(program: &Program, inputs: &[Tensor]) -> Result<()> {
@@ -195,30 +190,61 @@ fn draws_guards_and_errors_survive_freezing() -> Result<()> {
 
 #[test]
 fn invalid_payloads_do_not_change_the_original_program() -> Result<()> {
-    use ::pliron::linked_list::ContainsLinkedList;
     let x = Tensor::ones([2], DType::F32, &Device::Cpu)?;
     let ids = Tensor::from_slice(&[0u8, 1], [2], &Device::Cpu)?;
     let program = make_ir(
         |xs| Ok(vec![xs[0].index_select(&ids, 0)?]),
         &[TensorSpec::of(&x)],
     )?;
-    let ir = Function::import(&program)?;
-    let func = Operation::get_op::<FuncOp>(ir.root, &ir.ctx).unwrap();
-    let entry = func.get_entry_block(&ir.ctx);
-    let op = entry.deref(&ir.ctx).iter(&ir.ctx).next().unwrap();
-    // A narrowing cast would incorrectly turn 256 into a valid U8 index.
-    op.deref_mut(&ir.ctx)
-        .attributes
-        .set(ident!("bits"), Bits(vec![256, 1]));
+    let text = program.pliron_ir(false)?;
+    let malformed = |bits: &str| -> Result<FrozenProgram> {
+        let replaced = text.replace("rivet.bits [0, 1]", bits);
+        assert_ne!(text, replaced);
+        let ir = Function::parse(&replaced).map_err(compilation)?;
+        FrozenProgram::lower(&ir)
+    };
     assert!(
-        ir.verify()
+        malformed("rivet.bits [256, 1]")
             .unwrap_err()
             .to_string()
             .contains("index does not fit")
     );
-    op.deref_mut(&ir.ctx)
-        .attributes
-        .set(ident!("bits"), Bits(vec![2, 1]));
-    assert!(matches!(ir.verify(), Err(Error::InvalidIndex { .. })));
+    assert!(matches!(
+        malformed("rivet.bits [2, 1]"),
+        Err(Error::InvalidIndex { .. })
+    ));
     parity(&program, &[x])
+}
+
+#[test]
+fn verifier_rejects_inconsistent_operands_without_mutating_source() -> Result<()> {
+    let inputs = [
+        TensorSpec::new([3], DType::F32, Device::Cpu)?,
+        TensorSpec::new([3], DType::F64, Device::Cpu)?,
+    ];
+    let program = make_ir(|args| Ok(vec![args[0].add(&args[0])?]), &inputs)?;
+    let ir = import(&program)?;
+    let text = ir.text().replace("(v0, v0)", "(v0, v1)");
+    let check = Function::parse(&text)
+        .map_err(compilation)
+        .and_then(|f| FrozenProgram::lower(&f));
+    assert!(check.is_err());
+    assert!(program.pliron_ir(false)?.contains("rivet.add"));
+    Ok(())
+}
+
+#[test]
+fn foreign_expression_cannot_enter_import() -> Result<()> {
+    let inputs = [TensorSpec::new([2], DType::F32, Device::Cpu)?];
+    let mut foreign = None;
+    make_ir(
+        |xs| {
+            foreign = Some(xs[0].clone());
+            Ok(vec![xs[0].clone()])
+        },
+        &inputs,
+    )?;
+    let captured = foreign.expect("captured expression");
+    assert!(make_ir(|xs| Ok(vec![xs[0].add(&captured)?]), &inputs).is_err());
+    Ok(())
 }

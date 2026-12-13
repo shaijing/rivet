@@ -96,7 +96,7 @@ impl ProductOp {
 
 #[derive(Clone)]
 pub(crate) enum VjpRule {
-    Compiled(super::ir::CompiledRule),
+    Compiled(crate::ir::CompiledRule),
     Mixed(super::precision::MixedRule),
     Checkpoint(super::checkpoint::CheckpointRule),
     Custom(super::custom::CustomRule),
@@ -309,7 +309,7 @@ impl Drop for Node {
 }
 
 impl VjpRule {
-    pub(super) fn compiled(&self) -> Option<&super::ir::CompiledRule> {
+    pub(super) fn compiled(&self) -> Option<&crate::ir::CompiledRule> {
         match self {
             Self::Compiled(r) => Some(r),
             Self::Linearized(t) => t.0.compiled(),

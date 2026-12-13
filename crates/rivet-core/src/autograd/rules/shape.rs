@@ -149,7 +149,7 @@ impl Reduction {
 }
 
 impl Reduction {
-    pub(in crate::autograd) fn primitive(&self, output: &Shape) -> crate::autograd::Primitive {
+    pub(crate) fn primitive(&self, output: &Shape) -> crate::autograd::Primitive {
         let (axes, keep) = self.axes(output);
         if self.divisor.is_some() {
             crate::autograd::Primitive::Mean(axes, keep)

@@ -6,7 +6,7 @@
 
 令 f(x,y) = xʸ。固定 x = 0 时，y > 0 上的函数恒为 0，指数偏导也为 0。旧版 `Program.grad()` 直接计算 xʸ log(x)，产生 0 × (−∞) = NaN。广播共享指数时，一个零基数就可能污染整列的梯度。另一处缺陷发生在 x = y = 0，底数偏导使用 0 × 0⁻¹，违反了 Rivet 对固定零次幂的约定。
 
-[线性化规则](../../crates/rivet-core/src/autograd/ir/linear/nonlinear.rs)现在对零基数且正指数的元素先把对数的参数改为 1。计算底数偏导时仅在 x = y = 0 处把 y − 1 换为 0。比较谓词不求导，逐元素区分两个符号的零和任意非零值。[CPU 代码生成](../../crates/rivet-core/src/autograd/ir/codegen.rs)支持广播的 `Less`，编译导数可执行同一规则。
+[线性化规则](../../crates/rivet-core/src/ir/linear/nonlinear.rs)现在对零基数且正指数的元素先把对数的参数改为 1。计算底数偏导时仅在 x = y = 0 处把 y − 1 换为 0。比较谓词不求导，逐元素区分两个符号的零和任意非零值。[CPU 代码生成](../../crates/rivet-core/src/ir/codegen.rs)支持广播的 `Less`，编译导数可执行同一规则。
 
 下表的每个结果均按 (底数偏导, 指数偏导) 排列。正负零在数值比较中视为相等。对负零的一次幂，eager 的指数偏导为 +0，IR、编译与 JAX 为 −0。
 

@@ -1,7 +1,12 @@
 //! Functional single-assignment programs over typed array primitives.
 mod ad;
-pub(super) mod linear;
+pub(crate) mod linear;
 use linear::{ArenaId, ValueId};
+pub use linear::{
+    CustomDerivative, ExprLinearMap, LinearBatchStats, LinearMap, LinearizedProgram,
+    VerifiedLinearProgram, hessian_expr, hvp_expr, linear_transpose_expr, linearize_expr,
+    transpose,
+};
 mod cache;
 mod codegen;
 mod compiled;
@@ -21,11 +26,11 @@ pub use effects::ProgramEffect;
 mod branch;
 mod loops;
 pub use branch::{Branch, branch_index, cond, switch};
+mod adapter;
 mod convolution;
 mod grid;
 mod optimize;
-mod pliron;
-pub use pliron::FrozenProgram;
+pub use adapter::FrozenProgram;
 mod primitive;
 mod random;
 mod registry;
@@ -38,7 +43,7 @@ pub use registry::{
     PrimitiveTransform,
 };
 
-use super::TransformError;
+use crate::autograd::{AutocastGuard, TransformError};
 use crate::{DType, Device, Error, Result, Shape, Tensor};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -304,7 +309,7 @@ where
         let _restore = std::mem::DropGuard::new(TRACING.replace(Some(args[0].clone())), |old| {
             TRACING.set(old)
         });
-        super::vmap::randomness::pure_trace(|| f(&args))?
+        crate::autograd::vmap::randomness::pure_trace(|| f(&args))?
     };
     if ys.iter().any(|x| !trace.ptr_eq(&x.trace)) {
         return Err(invalid("output belongs to another trace").into());
@@ -385,7 +390,7 @@ impl Program {
                 reason: "wrong number of inputs",
             });
         }
-        let _precision = super::AutocastGuard::new(None);
+        let _precision = AutocastGuard::new(None);
         let mut uses = self.uses.clone();
         let mut slots = Vec::<Option<Tensor>>::with_capacity(uses.len());
         for (x, spec) in xs.iter().zip(&self.inputs) {

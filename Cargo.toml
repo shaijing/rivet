@@ -2,6 +2,7 @@
 members = [
     "crates/rivet-cli",
     "crates/rivet-core",
+    "crates/rivet-ir",
     "crates/rivet-kernels",
     "crates/rivet-nn",
     "crates/rivet-data",
@@ -34,6 +35,7 @@ lance = {version = "14.0.3", default-features = false}
 memmap2 = "0.9.12"
 rivet-cli = { path = "crates/rivet-cli" }
 rivet-core = { path = "crates/rivet-core" }
+rivet-ir = { path = "crates/rivet-ir" }
 rivet-data = { path = "crates/rivet-data" }
 rivet-exec = { path = "crates/rivet-exec" }
 rivet-kernels = { path = "crates/rivet-kernels" }

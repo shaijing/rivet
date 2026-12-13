@@ -131,7 +131,7 @@ impl ScanValue for Expr {}
 
 // Grow disjoint contiguous runs in pairs. Successive full-length scatter
 // updates would retain quadratic intermediate storage in a differentiated scan.
-pub(super) fn stack<T: ScanValue>(mut values: Vec<T>, lane: &Shape, axis: usize) -> Result<T> {
+pub(crate) fn stack<T: ScanValue>(mut values: Vec<T>, lane: &Shape, axis: usize) -> Result<T> {
     if let Some(stacked) = T::direct_stack(&values, axis) {
         return stacked;
     }

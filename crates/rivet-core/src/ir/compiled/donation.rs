@@ -3,13 +3,13 @@
 use super::{CompiledProgram, KernelSource, Primitive, Program};
 use crate::{Error, ExclusiveTensor, Result, Tensor, autograd};
 
-pub(in crate::autograd::ir) struct Donation {
+pub(in crate::ir) struct Donation {
     index: usize,
     tensor: ExclusiveTensor,
 }
 
 impl Donation {
-    pub(in crate::autograd::ir) fn into_parts(self) -> (usize, ExclusiveTensor) {
+    pub(in crate::ir) fn into_parts(self) -> (usize, ExclusiveTensor) {
         (self.index, self.tensor)
     }
 }

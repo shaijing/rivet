@@ -5,7 +5,7 @@ use crate::{DType, Device, Error, Result, Shape, Tensor, TensorId};
 use std::collections::HashSet;
 
 mod batched;
-pub(super) use batched::Batch;
+pub(crate) use batched::Batch;
 mod forward;
 mod tree;
 pub use forward::{

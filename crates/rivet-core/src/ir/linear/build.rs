@@ -7,9 +7,9 @@ use crate::autograd::{
     ArithmeticRule, IndexRule,
     engine::plan::{BackwardPlan, SKIP},
     graph::{Node, NodeKind, SavedTensor, VjpRule},
-    ir::CompiledRule,
     mode, rules,
 };
+use crate::ir::CompiledRule;
 use crate::{DType, Result, Shape, Tensor, TensorId};
 use std::{collections::HashMap, sync::Arc};
 
@@ -381,7 +381,7 @@ fn read(node: &Node, rule: &VjpRule, op: &Primitive, src: Source) -> Result<Tens
     }
 }
 
-pub(in crate::autograd) fn freeze_tape(
+pub(crate) fn freeze_tape(
     plan: &BackwardPlan<Arc<Node>>,
     inputs: &[(TensorId, TensorSpec)],
     outputs: &[TensorSpec],
@@ -594,7 +594,7 @@ pub(in crate::autograd) fn freeze_tape(
 
 /// A missing batch rule is reported before any coefficient is evaluated.
 /// Once the direct path is selected, validation and kernel errors propagate.
-pub(in crate::autograd) fn batch_restriction(plan: &BackwardPlan<Arc<Node>>) -> Option<String> {
+pub(crate) fn batch_restriction(plan: &BackwardPlan<Arc<Node>>) -> Option<String> {
     for (index, step) in plan.steps.iter().enumerate() {
         let node = &step.node;
         let NodeKind::Op { rule, .. } = &node.kind else {

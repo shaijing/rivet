@@ -663,7 +663,7 @@ pub fn custom_jvp<R: CustomJvp>(rule: R, inputs: &[Tensor]) -> Result<Vec<Tensor
 
 // An SSA custom operation has already been checked. Reuse the same
 // invocation and projection protocol as a user-defined eager callback.
-pub(super) fn staged(
+pub(crate) fn staged(
     inputs: &[Tensor],
     value: &Tensor,
     reverse: bool,
@@ -689,7 +689,7 @@ pub(super) fn staged(
 
 /// Checked forms of the private packing nodes and a single rule call.
 /// Freezing evaluates the derivative rule once and drops the callback.
-pub(super) enum FrozenRule {
+pub(crate) enum FrozenRule {
     Map(LinearMap),
     Segment {
         offset: usize,
@@ -701,7 +701,7 @@ pub(super) enum FrozenRule {
 }
 
 impl CustomRule {
-    pub(super) fn freeze(&self) -> Result<FrozenRule> {
+    pub(crate) fn freeze(&self) -> Result<FrozenRule> {
         Ok(match self.0.as_ref() {
             Kind::Call(call) => FrozenRule::Map(match &call.direction {
                 Direction::Forward(map) => {

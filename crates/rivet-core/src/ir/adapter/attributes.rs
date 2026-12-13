@@ -1,26 +1,15 @@
-//! Lossless payloads for the single-block tensor dialect.
-use super::Bits;
+//! Translate storage-backed Rivet payloads to portable IR attributes.
 use crate::{
     DType, Device, Error, RandomKey, Result, Shape, Special, Tensor,
-    autograd::{IndexAction, RandomDraw, TensorSpec},
+    ir::{IndexAction, RandomDraw, TensorSpec},
 };
-use ::pliron::{
-    attribute::AttributeDict, builtin::attributes::StringAttr, derive::pliron_attr, ident,
-};
+use rivet_ir::{IndexData, IndexMap, Op};
 
 fn invalid(message: &str) -> Error {
     Error::Compilation(format!("Pliron: {message}"))
 }
 
-pub(super) fn bits(attrs: &AttributeDict) -> Result<&[u64]> {
-    attrs
-        .get::<Bits>(&ident!("bits"))
-        .map(|v| v.0.as_slice())
-        .ok_or_else(|| invalid("missing bits"))
-}
-
-pub(super) fn encode_special(attrs: &mut AttributeDict, special: Special) {
-    attrs.set(ident!("function"), StringAttr::from(special.name()));
+pub(super) fn encode_special(special: Special) -> Op {
     let params = match special {
         Special::Polygamma(order) => vec![order.into()],
         Special::BesselJn(order) | Special::BesselYn(order) => vec![order.into()],
@@ -40,20 +29,15 @@ pub(super) fn encode_special(attrs: &mut AttributeDict, special: Special) {
         | Special::LogNdtrSlope
         | Special::LogNdtrRemainder => vec![],
     };
-    attrs.set(ident!("bits"), Bits(params));
+    Op::Special {
+        name: special.name().into(),
+        parameters: params,
+    }
 }
 
-fn name(attrs: &AttributeDict) -> Result<String> {
-    attrs
-        .get::<StringAttr>(&ident!("function"))
-        .cloned()
-        .map(String::from)
-        .ok_or_else(|| invalid("missing function name"))
-}
-
-pub(super) fn decode_special(attrs: &AttributeDict) -> Result<Special> {
+pub(super) fn decode_special(name: &str, parameters: &[u64]) -> Result<Special> {
     let invalid_order = |_| invalid("invalid special function order");
-    Ok(match (name(attrs)?.as_str(), bits(attrs)?) {
+    Ok(match (name, parameters) {
         ("erf", []) => Special::Erf,
         ("erfc", []) => Special::Erfc,
         ("erfinv", []) => Special::Erfinv,
@@ -79,26 +63,19 @@ pub(super) fn decode_special(attrs: &AttributeDict) -> Result<Special> {
     })
 }
 
-pub(super) fn encode_draw(attrs: &mut AttributeDict, draw: &RandomDraw) {
-    attrs.set(ident!("function"), StringAttr::from(draw.name()));
-    attrs.set(
-        ident!("bits"),
-        Bits(vec![draw.key().state(), draw.batch_rank() as u64]),
-    );
-}
-
-pub(super) fn decode_draw(attrs: &AttributeDict, result: &TensorSpec) -> Result<RandomDraw> {
-    let &[key, rank] = bits(attrs)? else {
-        return Err(invalid("expected random key and batch rank"));
-    };
-    let rank = usize::try_from(rank).map_err(|_| invalid("random batch rank overflow"))?;
+pub(super) fn decode_draw(
+    distribution: &str,
+    key: u64,
+    rank: usize,
+    result: &TensorSpec,
+) -> Result<RandomDraw> {
     let dims = result.shape.dims();
     let sample = dims
         .get(rank..)
         .ok_or_else(|| invalid("random batch rank exceeds result rank"))?;
     let spec = TensorSpec::new(sample, result.dtype, Device::Cpu)?;
     let key = RandomKey::new(key);
-    let mut draw = match name(attrs)?.as_str() {
+    let mut draw = match distribution {
         "random_normal" => RandomDraw::normal(key, spec),
         "random_uniform" => RandomDraw::uniform(key, spec),
         _ => return Err(invalid("invalid random distribution")),
@@ -109,67 +86,41 @@ pub(super) fn decode_draw(attrs: &AttributeDict, result: &TensorSpec) -> Result<
     Ok(draw)
 }
 
-#[pliron_attr(
-    name = "rivet.dims",
-    format = "`[` vec($0, CharSpace(`,`)) `]`",
-    verifier = "succ"
-)]
-#[derive(Clone, PartialEq, Debug, Hash)]
-struct Dims(Vec<usize>);
-
-#[pliron_attr(name = "rivet.index_map", format, verifier = "succ")]
-#[derive(Clone, PartialEq, Debug, Hash)]
-struct IndexMap {
-    axis: usize,
-    select: bool,
-    transpose: bool,
-    placement: bool,
-}
-
-pub(super) fn encode_index(attrs: &mut AttributeDict, action: &IndexAction) -> Result<()> {
+pub(super) fn encode_index(action: &IndexAction) -> Result<IndexData> {
     let (full, _, indexes, axis, select, transpose) = action.native_parts();
-    attrs.set(
-        ident!("map"),
-        IndexMap {
-            axis,
-            select,
-            transpose,
-            placement: action.is_placement(),
-        },
-    );
-    attrs.set(ident!("full"), Dims(full.dims().to_vec()));
-    attrs.set(ident!("indices"), Dims(indexes.dims().to_vec()));
-    attrs.set(ident!("dtype"), StringAttr::from(indexes.dtype().name()));
     let bits = indexes
         .to_dtype(DType::I64)?
         .to_vec::<i64>()?
         .into_iter()
         .map(|i| i as u64)
         .collect();
-    attrs.set(ident!("bits"), Bits(bits));
-    Ok(())
+    Ok(IndexData {
+        map: IndexMap {
+            axis,
+            select,
+            transpose,
+            placement: action.is_placement(),
+        },
+        full: full.dims().to_vec(),
+        indices: indexes.dims().to_vec(),
+        dtype: indexes.dtype().name().into(),
+        bits,
+    })
 }
 
-pub(super) fn decode_index(attrs: &AttributeDict) -> Result<IndexAction> {
-    let map = attrs
-        .get::<IndexMap>(&ident!("map"))
-        .ok_or_else(|| invalid("missing index map"))?;
-    let full = attrs
-        .get::<Dims>(&ident!("full"))
-        .ok_or_else(|| invalid("missing full shape"))?;
-    let dims = attrs
-        .get::<Dims>(&ident!("indices"))
-        .ok_or_else(|| invalid("missing index shape"))?;
-    let dtype = attrs
-        .get::<StringAttr>(&ident!("dtype"))
-        .cloned()
-        .map(String::from)
-        .ok_or_else(|| invalid("missing index dtype"))?;
+pub(super) fn decode_index(data: IndexData) -> Result<IndexAction> {
+    let IndexData {
+        map,
+        full,
+        indices,
+        dtype,
+        bits,
+    } = data;
     let dtype = [DType::U8, DType::U32, DType::I16, DType::I32, DType::I64]
         .into_iter()
         .find(|ty| ty.name() == dtype)
         .ok_or_else(|| invalid("invalid index dtype"))?;
-    let data = bits(attrs)?
+    let data = bits
         .iter()
         .map(|&n| {
             let value = n as i64;
@@ -186,8 +137,8 @@ pub(super) fn decode_index(attrs: &AttributeDict) -> Result<IndexAction> {
                 .ok_or_else(|| invalid("index does not fit encoded dtype"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let ids = Tensor::from_vec(data, dims.0.as_slice(), &Device::Cpu)?.to_dtype(dtype)?;
-    let shape = Shape::from(full.0.as_slice());
+    let ids = Tensor::from_vec(data, indices.as_slice(), &Device::Cpu)?.to_dtype(dtype)?;
+    let shape = Shape::from(full.as_slice());
     let mut action = if map.placement {
         if !map.select {
             return Err(invalid("placement requires a shared index vector"));

@@ -17,6 +17,7 @@ pub use cuda_backend::{
 pub mod device;
 pub mod dtype;
 pub mod error;
+pub mod ir;
 pub mod layout;
 pub mod ops;
 pub mod random;

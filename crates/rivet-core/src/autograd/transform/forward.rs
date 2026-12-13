@@ -228,7 +228,7 @@ impl Linearization {
 
     /// Reason a dense basis sweep needs the per-direction interpreter.
     pub fn batch_restriction(&self) -> Option<String> {
-        autograd::ir::linear::batch_restriction(&self.plan)
+        crate::ir::linear::batch_restriction(&self.plan)
     }
 
     /// Freeze the live tape into a reusable, structurally verified linear map.
@@ -242,7 +242,7 @@ impl Linearization {
             .map(|t| (t.id, t.spec()))
             .collect::<Vec<_>>();
         let outputs = self.output_specs();
-        autograd::ir::linear::freeze_tape(&self.plan, &inputs, &outputs)
+        crate::ir::linear::freeze_tape(&self.plan, &inputs, &outputs)
     }
 
     /// Expected directions, in argument leaf order.

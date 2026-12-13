@@ -143,7 +143,7 @@ pub(crate) fn word(rng: &mut Generator) -> u64 {
 }
 
 /// Pure abstract traces must never freeze a stateful generator draw.
-pub(in crate::autograd) fn pure_trace<T, E>(
+pub(crate) fn pure_trace<T, E>(
     f: impl FnOnce() -> std::result::Result<T, E>,
 ) -> std::result::Result<T, crate::autograd::TransformError<E>> {
     let _scope = enter(VmapRandomness::Error, false);

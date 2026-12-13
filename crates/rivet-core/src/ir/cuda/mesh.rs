@@ -2,7 +2,7 @@
 //! and arithmetic stay explicit, so the ordinary AD graph can transpose
 //! each collective. Distinct streams can stand in for ranks on one device.
 use super::{CudaDevice, CudaProgram, CudaTensor, Program, TensorSpec};
-use crate::{Device, Error, Result, Shape, Tensor, autograd::make_ir};
+use crate::{Device, Error, Result, Shape, Tensor, ir::make_ir};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},

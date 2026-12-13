@@ -40,9 +40,9 @@ impl ArithmeticRule {
             Self::Sub if position == 0 => Ok(grad.clone()),
             Self::Sub | Self::Neg => grad.neg(),
             Self::Polar { angle, lhs, rhs } => {
-                use crate::autograd::{
+                use crate::ir::{
                     TensorSpec,
-                    ir::linear::nonlinear::{self, Source},
+                    linear::nonlinear::{self, Source},
                 };
                 let factor = nonlinear::coefficient(
                     &nonlinear::polar(*angle),
@@ -508,7 +508,7 @@ impl Weighted {
     /// Coefficients of d(seed * partial(x,y)), by active operand occurrence.
     /// Work in F64 as in the nested numerical path. A structural zero has
     /// no residual and does not evaluate a singular inactive power.
-    pub(in crate::autograd) fn linear_coefficient(
+    pub(crate) fn linear_coefficient(
         &self,
         node: &crate::autograd::graph::Node,
         position: usize,

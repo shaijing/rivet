@@ -43,7 +43,7 @@ impl Tensor {
 
 impl UnaryRule {
     /// The seed-weighted backward operation has its own derivative.
-    pub(in crate::autograd) fn forward(&self) -> Option<(LocalOp, &Arc<SavedTensor>)> {
+    pub(crate) fn forward(&self) -> Option<(LocalOp, &Arc<SavedTensor>)> {
         self.seed.is_none().then_some((self.op, &self.input))
     }
 
@@ -88,7 +88,7 @@ impl UnaryRule {
             return self.op.cuda_product(&x, grad);
         }
         if let LocalOp::Numeric(Unary::Special(op)) = self.op {
-            use crate::autograd::ir::linear::nonlinear::{Source, coefficient};
+            use crate::ir::linear::nonlinear::{Source, coefficient};
             use crate::autograd::{Primitive, TensorSpec};
             let x = cast(&ctx.input(&self.input, 0)?, DType::F64)?;
             let slope = coefficient(
@@ -248,7 +248,7 @@ pub(super) fn scaled_exp(x: f64, g: f64, h: f64) -> f64 {
 impl LocalOp {
     // The product stays in ordinary tensor operations so an outer transform
     // can trace both the primal and the seed on the originating stream.
-    pub(in crate::autograd) fn cuda_product(self, input: &Tensor, seed: &Tensor) -> Result<Tensor> {
+    pub(crate) fn cuda_product(self, input: &Tensor, seed: &Tensor) -> Result<Tensor> {
         let x = cast(input, DType::F64)?;
         let g = cast(seed, DType::F64)?;
         let result = match self {
