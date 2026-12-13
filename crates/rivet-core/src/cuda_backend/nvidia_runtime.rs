@@ -46,7 +46,7 @@ fn context_state(ordinal: usize) -> Result<Arc<ContextState>> {
     let state = Arc::new(ContextState {
         context,
         async_alloc: pools != 0,
-        eager: Default::default(),
+        modules: Default::default(),
     });
     states.insert(ordinal, Arc::downgrade(&state));
     Ok(state)

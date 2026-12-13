@@ -5,9 +5,8 @@ use crate::{
     BackendOp, ComplexTensor, DType, Error, Result, Shape, Tensor, WithDType,
     backend::BackendDevice,
 };
-use cuda_core::{Context, Function, Module, Stream};
+use cuda_core::{Context, Stream};
 use std::{
-    collections::HashMap,
     fmt::Debug,
     sync::{
         Arc, Mutex,
@@ -44,17 +43,11 @@ pub struct CudaStats {
     pub synchronizations: usize,
 }
 
-#[derive(Debug, Default)]
-pub(super) struct EagerKernels {
-    pub(super) module: Option<Arc<Module>>,
-    pub(super) functions: HashMap<String, Function>,
-}
-
 #[derive(Debug)]
 pub(super) struct ContextState {
     pub(super) context: Arc<Context>,
     pub(super) async_alloc: bool,
-    pub(super) eager: Mutex<EagerKernels>,
+    pub(super) modules: super::module::ModuleCache,
 }
 
 #[derive(Clone, Debug)]
@@ -347,20 +340,12 @@ mod tests {
         let first_ones = BackendDevice::ones(&first, &shape, DType::F32)?;
         let module = first
             .state
-            .eager
-            .lock()
-            .expect("eager cache")
-            .module
-            .clone()
-            .expect("ones loaded an eager module");
+            .modules
+            .loaded_module()
+            .expect("ones loaded a module");
         let second_ones = BackendDevice::ones(&second, &shape, DType::F32)?;
-        let cache = second.state.eager.lock().expect("eager cache");
-        assert!(Arc::ptr_eq(
-            &module,
-            cache.module.as_ref().expect("loaded module")
-        ));
-        assert!(cache.functions.contains_key("ones_f32"));
-        drop(cache);
+        let shared = second.state.modules.loaded_module().expect("loaded module");
+        assert!(Arc::ptr_eq(&module, &shared));
         drop((first_ones, second_ones));
         assert_eq!(first.stats().kernels, 1);
         assert_eq!(second.stats().kernels, 1);

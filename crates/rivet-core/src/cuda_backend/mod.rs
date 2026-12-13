@@ -85,6 +85,7 @@ mod dispatch;
 mod fft;
 pub(crate) mod gemm;
 pub(crate) mod launch;
+mod module;
 mod reductions;
 mod storage;
 mod transfer;
