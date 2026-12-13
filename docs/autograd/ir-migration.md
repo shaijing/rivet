@@ -1,6 +1,6 @@
 # Rivet 可微分编译器设计
 
-**状态**　M0 至 M5 已接入，静态 CPU 程序可以冻结并独立解释执行。下节列出可运行的接口与验证范围。直接线性化与转置通过显式入口提供。make_ir 已直接构造 Pliron，区域可随主函数导出，外部编译器集成仍属后续设计。
+**状态**　M0 至 M6 已接入，静态 CPU 程序可以冻结并独立解释执行。下节列出可运行的接口与验证范围。直接线性化与转置通过显式入口提供。make_ir 已直接构造 Pliron，区域可随主函数导出，外部编译器集成仍属后续设计。
 
 [自动微分目录](README.md) · [线性 IR 与验证器](ir.md) · [执行与资源管理](execution.md) · [公开契约](contract.md)
 
@@ -111,7 +111,7 @@ Rust 的 `make_ir`、`try_make_ir`、`eval_shape` 和 Python 的 `make_ir` 共�
 - 嵌套 grad_wrt、linearize_expr 和 linear_transpose_expr 从活跃块读取只读前缀。读取不插入 return，后续定义编号继续递增。
 - 捕获常量、索引以及包含这些捕获或非 CPU 张量的区域使用 `rivet.bound` 引用调用内绑定表。这样可保留原有设备、别名和非连续视图，追踪大广播常量时无需展开数据。公开文本和独立冻结会复制可移植的常量与索引，并拒绝非 CPU 规格。
 - Program 通过 Arc 共享不可变程序体。直接追踪在返回前发布执行快照。旧变换生成的只读投影在首次运行时构建并缓存执行计划。所有运行使用同一槽位解释器，各调用分别读取当前梯度记录模式。
-- `instructions()`、`outputs()` 和使用计数为现有检查、变换与编译器保留只读投影。无捕获的普通 CPU 程序调用 `freeze(false)` 可直接共享快照。请求 CSE 或便携常量副本时创建独立导出。M6–M7 继续迁移后端和兼容投影。
+- `instructions()`、`outputs()` 和使用计数为现有检查、变换与编译器保留只读投影。无捕获的普通 CPU 程序调用 `freeze(false)` 可直接共享快照。请求 CSE 或便携常量副本时创建独立导出。M7 继续清理兼容投影。
 
 验收覆盖重复输入与返回、参数树、跨追踪拒绝、追踪前缀读取、常量存储身份、共享快照在 no_grad 与正常模式间切换及反向梯度累积。
 
@@ -143,6 +143,31 @@ assert run.state.item() == 2
 ~~~
 
 验收用例见 [Rust 往返与反向测试](../../crates/rivet-core/src/ir/adapter/parity.rs) 和 [Python 变换组合与提交测试](../../tests/autograd/compiler/test_ir_regions.py)。
+
+### M6 Native JIT 与 CUDA
+
+[后端注册表](../../crates/rivet-core/src/ir/backend.rs) 默认注册 interpreter 和 native。启用 nvidia-cuda 时同时注册 cuda。编译器和目标分开选择，CPU 使用 BackendTarget::Cpu，CUDA 使用 BackendTarget::Cuda(device)。同一个冻结程序可以在多个目标上编译。可直接调用 frozen.compile() 或 frozen.compile_cuda(device)，需要跨程序复用时使用同一个注册表。
+
+~~~python
+from rivet import Tensor
+from rivet.autograd import BackendRegistry, make_ir
+
+x = Tensor([1., 2.], dtype="float64")
+p = make_ir(lambda t: (t.square() + t.square().sin()).sum(), x)
+registry = BackendRegistry(capacity=16)
+gradient = p.grad().freeze(cse=True)
+assert registry.capabilities(gradient)["native"] is None
+run = registry.compile("native", gradient)
+(dx,) = run(x)
+~~~
+
+- 冻结契约保留稳定定义编号和独立的解释器槽位。后端可以用 frozen.pliron_ir() 检查程序。Program.compile、Program.compile_cuda 及现有 JIT 通过冻结入口编译。代码生成和已有 AD 规则仍使用从快照恢复的只读 Program 投影，清退工作归入 M7。
+- capabilities 对指定程序和目标逐个检查后端，返回编译器名称到拒绝原因的映射。None 表示通过静态检查。check 单独检查指定编译器。实际编译还需要可用的 clang 或 CUDA 工具链。Native 和 CUDA 均拒绝尚未降级的动态分支与循环检查。CUDA 还拒绝随机抽样。调用方显式选择其他后端，不会自动迁移输入。
+- Rust 注册 Arc<dyn CompilerBackend>。Python 使用 register(name, compiler, version)，插件实现 check(frozen, device) 和 compile(frozen, device)。前者成功返回 None，失败抛异常。后者返回 FrozenProgram、CompiledProgram 或 CudaProgram。插件接收按叶子展平的元组签名，注册表校验输出签名和目标，PyO3 在每次取回可执行对象时恢复当前调用者的树结构。改变插件规则或选项需要改变版本。
+- 注册表有独立的进程内 LRU，默认容量 32，容量 0 禁用结果保留。键覆盖编译器 ID、版本、完整冻结定义和 CUDA 设备与流。fingerprint 用于快速筛选，命中还需比较结构，包含常量位模式、形状、dtype、索引和嵌套区域。该摘要仅用于当前进程。现有 jit 仍按输入规格与静态参数缓存追踪结果。同键并发构建合并，失败后可重试，同线程递归请求报错。clear_cache 不影响已返回的句柄。
+- CUDA 根据 Pliron 使用链预生成槽位和最后使用位置。可执行对象绑定创建它的流。跨流调用前显式使用 copy_to。donation 继续检查独占性、梯度记录与调度安全。主值、线性和转置快照都可以单独编译，运行时残差由调用方传入。
+
+验收见 [Rust 并发特化](../../crates/rivet-core/tests/autograd/compiler/autograd_jit.rs)、[Python 注册表](../../tests/autograd/compiler/test_backend_registry.py) 和 [CUDA 设备测试](../../tests/cuda/test_cuda_program.py)。
 
 ### M1.5 微基准
 
@@ -470,7 +495,7 @@ cargo test --locked -j 12 -p rivet-core --lib ir::adapter
 
 ## 9. 迁移路线与退出条件
 
-本节采用重构后的编号。M0 至 M4 已交付，后续阶段按依赖顺序推进。优先级表示对最终切换的必要程度，M7 依赖 M2–M6 通过验收。外部编译器接入与删除旧 IR 解耦。
+本节采用重构后的编号。M0 至 M6 已交付，后续阶段按依赖顺序推进。优先级表示对最终切换的必要程度，M7 依赖 M2–M6 通过验收。外部编译器接入与删除旧 IR 解耦。
 
 | 阶段 | 优先级 | 交付物与退出条件 |
 | --- | --- | --- |
@@ -481,7 +506,7 @@ cargo test --locked -j 12 -p rivet-core --lib ir::adapter
 | M3 原生线性化与转置 | 已完成 | 落地 linear 方言、活动性、Direct Linearize、Transpose、残差优化和降级。通过 JVP、VJP、grad、双转置与非法程序测试 |
 | M4 直接追踪与公开门面 | 已完成 | make_ir 直接构造 Pliron，Program 持有独立快照。迁移调用者后删除旧 SSA Builder，验证 Rust/Python API、参数树、别名和 no_grad |
 | M5 高级变换与状态 | 已完成 | 迁移 vmap、remat、分支、循环、custom AD、随机、效果和高阶求导。覆盖嵌套顺序、重算和状态提交 |
-| M6 Native JIT 与 CUDA | P1 | 后端注册、能力协商、编译缓存和执行器消费冻结契约。验证并发特化、跨流、donation 和编译梯度 |
+| M6 Native JIT 与 CUDA | 已完成 | 后端注册、能力协商、编译缓存和执行器消费冻结契约。验证并发特化、跨流、donation 和编译梯度 |
 | M7 清退旧 IR | P0 | 完成下方删除检查，移除旧表示、重复验证、旧变换和临时桥接。生产路径统一使用 Pliron |
 | M8 外部后端与后续优化 | P2 | 优先验证 StableHLO → OpenXLA/PJRT，再选 IREE 或 CubeCL 验证可插拔性。按需求扩展 Cranelift、动态形状、分布式、融合、内存规划与自动调优 |
 

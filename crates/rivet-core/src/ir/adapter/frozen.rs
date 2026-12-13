@@ -18,6 +18,10 @@ struct ConstantPool(Vec<Tensor>);
 
 #[derive(Debug)]
 struct Snapshot {
+    // Stable definition numbers survive interpreter slot reuse. Live device
+    // traces only need this second view when explicitly exported.
+    fingerprint: std::sync::OnceLock<u64>,
+    definitions: std::sync::OnceLock<Arc<rivet_ir::ExecutionPlan>>,
     signature: ProgramSignature,
     constants: ConstantPool,
     plan: ExecutionPlan,
@@ -30,6 +34,50 @@ struct Snapshot {
 pub struct FrozenProgram(Arc<Snapshot>);
 
 impl FrozenProgram {
+    /// Process-local structural hash. Cache lookup also compares definitions.
+    pub fn fingerprint(&self) -> Result<u64> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let definitions = self.definitions()?;
+        Ok(*self.0.fingerprint.get_or_init(|| {
+            let mut h = DefaultHasher::new();
+            definitions.hash(&mut h);
+            h.finish()
+        }))
+    }
+
+    /// Reconstruct the portable tensor dialect for backend inspection.
+    pub fn pliron_ir(&self) -> Result<String> {
+        let plan = self.definitions()?;
+        let mut builder = rivet_ir::Builder::new(plan.inputs.clone(), plan.outputs.clone());
+        for step in &plan.steps {
+            builder
+                .push(
+                    step.source,
+                    step.op.clone(),
+                    &step.args,
+                    step.result.clone(),
+                )
+                .map_err(compilation)?;
+        }
+        Ok(builder.finish(&plan.returns).map_err(compilation)?.text())
+    }
+    pub(super) fn export(&self, program: &crate::ir::Program) -> Result<Self> {
+        if self.0.definitions.get().is_none() {
+            let defs = super::regions::body(program)?;
+            let _ = self.0.definitions.set(Arc::new(defs));
+        }
+        Ok(self.clone())
+    }
+    pub(in crate::ir) fn definitions(&self) -> Result<&Arc<rivet_ir::ExecutionPlan>> {
+        self.0
+            .definitions
+            .get()
+            .ok_or_else(|| invalid("live trace has no portable definitions"))
+    }
+    pub(in crate::ir) fn projection(&self) -> Result<crate::ir::Program> {
+        super::regions::restore(self.definitions()?.as_ref().clone())
+    }
+
     pub fn inputs(&self) -> &[TensorSpec] {
         &self.0.signature.inputs
     }
@@ -174,6 +222,8 @@ impl FrozenProgram {
             });
         }
         Ok(Self(Arc::new(Snapshot {
+            fingerprint: Default::default(),
+            definitions: Default::default(),
             signature,
             constants,
             effects: program.effects(),
@@ -249,6 +299,8 @@ impl FrozenProgram {
             returns: plan.returns,
         };
         Ok(FrozenProgram(Arc::new(Snapshot {
+            fingerprint: Default::default(),
+            definitions: Arc::new(function.definitions().map_err(compilation)?).into(),
             signature,
             constants,
             plan,

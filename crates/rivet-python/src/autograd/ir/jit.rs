@@ -73,10 +73,10 @@ fn donation_argument(value: &Bound<'_, PyAny>) -> PyResult<DonationArgument> {
 
 /// Native executable with a fixed signature and reusable derivative plans.
 #[pyclass(name = "CompiledProgram", module = "rivet.autograd", frozen)]
-struct PyCompiledProgram {
-    inner: CompiledProgram,
-    input: Tree,
-    output: Tree,
+pub(super) struct PyCompiledProgram {
+    pub(super) inner: CompiledProgram,
+    pub(super) input: Tree,
+    pub(super) output: Tree,
 }
 
 impl PyCompiledProgram {

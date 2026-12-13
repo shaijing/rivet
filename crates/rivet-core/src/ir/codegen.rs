@@ -654,7 +654,7 @@ fn native_special(op: crate::Special) -> Option<&'static str> {
     }
 }
 
-pub(super) fn emit(p: &Program) -> Result<KernelSource> {
+pub(super) fn check(p: &Program) -> Result<()> {
     if let Some(s) = p.body.steps.iter().find(|s| {
         matches!(
             s.op,
@@ -663,6 +663,10 @@ pub(super) fn emit(p: &Program) -> Result<KernelSource> {
     }) {
         return Err(Error::UnsupportedBackendOperation { op: s.op.name() });
     }
+    Ok(())
+}
+pub(super) fn emit(p: &Program) -> Result<KernelSource> {
+    check(p)?;
     let bytes = (0..p.body.uses.len())
         .map(|id| {
             let spec = p.spec(id);

@@ -27,6 +27,7 @@ from ._autograd.transforms import (
 from ._autograd.vmap import custom_vmap, vmap
 from ._rivet import (
     AutogradError,
+    BackendRegistry,
     CompiledProgram,
     ComplexLinearization,
     ComplexPullback,
@@ -114,6 +115,7 @@ jacobian = jacrev
 
 __all__ = [
     "AutogradError",
+    "BackendRegistry",
     "CompiledProgram",
     "ComplexLinearization",
     "ComplexPullback",

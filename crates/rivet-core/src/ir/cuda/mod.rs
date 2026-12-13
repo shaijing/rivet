@@ -19,6 +19,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+struct Schedule {
+    args: Vec<usize>,
+    spec: TensorSpec,
+    release: Vec<usize>,
+    destination: Option<usize>,
+}
 enum Step {
     Literal(CudaTensor),
     Gemm(gemm::Plan, Arc<gemm::Blas>),
@@ -28,6 +34,9 @@ enum Step {
 }
 type Derivatives = Mutex<HashMap<(usize, Option<Vec<bool>>), CudaProgram>>;
 struct Execution {
+    signature: super::FrozenProgram,
+    schedule: Vec<Schedule>,
+    returns: Vec<usize>,
     program: Program,
     device: CudaDevice,
     steps: Vec<Step>,
@@ -42,9 +51,14 @@ pub struct CudaProgram(Arc<Execution>);
 
 impl Program {
     pub fn compile_cuda(&self, device: &CudaDevice) -> Result<CudaProgram> {
-        self.validate()?;
-        let program = self.inline_remat()?.pruned();
+        self.freeze(false)?.compile_cuda(device)
+    }
+}
+impl super::FrozenProgram {
+    pub fn compile_cuda(&self, device: &CudaDevice) -> Result<CudaProgram> {
+        let program = self.projection()?.inline_remat()?.pruned();
         program.validate()?;
+        check(&program)?;
         let mut code = String::from(emit::HEADER);
         let mut tables = Vec::with_capacity(program.body.steps.len());
         for (i, s) in program.body.steps.iter().enumerate() {
@@ -114,7 +128,11 @@ impl Program {
             .iter()
             .map(|&root| super::compiled::dependencies(&program, root))
             .collect();
+        let (schedule, returns) = schedule(&program)?;
         Ok(CudaProgram(Arc::new(Execution {
+            signature: self.clone(),
+            schedule,
+            returns,
             program,
             device: device.clone(),
             steps,
@@ -138,14 +156,14 @@ impl CudaProgram {
             .count()
     }
     fn check_inputs(&self, xs: &[CudaTensor]) -> Result<()> {
-        let p = self.program();
-        if xs.len() != p.body.inputs.len() {
+        let inputs = self.0.signature.inputs();
+        if xs.len() != inputs.len() {
             return Err(Error::InvalidArgument {
                 op: "cuda_run",
                 reason: "incorrect input count",
             });
         }
-        for (i, (x, s)) in xs.iter().zip(&p.body.inputs).enumerate() {
+        for (i, (x, s)) in xs.iter().zip(inputs).enumerate() {
             if !Arc::ptr_eq(x.device().stream(), self.device().stream()) {
                 return Err(Error::Cuda(format!(
                     "input {i} is on another CUDA stream or device, use copy_to before execution"
@@ -165,11 +183,9 @@ impl CudaProgram {
     }
     pub fn run(&self, xs: &[CudaTensor]) -> Result<Vec<CudaTensor>> {
         self.check_inputs(xs)?;
-        let p = self.program();
-        let mut uses = p.body.uses.clone();
-        let mut slots = Vec::with_capacity(uses.len());
+        let mut slots = Vec::with_capacity(xs.len() + self.0.schedule.len());
         slots.extend(xs.iter().map(|x| Some(x.detach())));
-        for (step, op) in p.body.steps.iter().zip(&self.0.steps) {
+        for (step, op) in self.0.schedule.iter().zip(&self.0.steps) {
             let args = step
                 .args
                 .iter()
@@ -184,17 +200,20 @@ impl CudaProgram {
                 Step::Empty => self.device().zeros(&step.spec.shape, step.spec.dtype)?,
                 Step::Launch(f, map) => self.launch(f, &args, map.as_ref(), &step.spec)?,
             };
-            for &arg in &step.args {
-                uses[arg] -= 1;
-                if uses[arg] == 0 {
-                    slots[arg] = None
+            for &slot in &step.release {
+                slots[slot] = None;
+            }
+            if let Some(slot) = step.destination {
+                if slot == slots.len() {
+                    slots.push(Some(value));
+                } else {
+                    slots[slot] = Some(value);
                 }
             }
-            slots.push(Some(value));
         }
-        let values = p
-            .body
-            .outputs
+        let values = self
+            .0
+            .returns
             .iter()
             .map(|&i| slots[i].as_ref().expect("live output").clone())
             .collect();
@@ -315,4 +334,42 @@ impl CudaLinearMap {
         };
         f.run(&args)
     }
+}
+
+// Compile use chains to a slot schedule once. Values are read before a
+// last-use slot is released and potentially rebound to the result.
+fn schedule(program: &Program) -> Result<(Vec<Schedule>, Vec<usize>)> {
+    let plan = super::adapter::import(program)?
+        .freeze()
+        .map_err(|e| Error::Compilation(e.to_string()))?;
+    let steps = plan
+        .steps
+        .into_iter()
+        .map(|step| Schedule {
+            args: step.args,
+            spec: program.instructions()[step.source].spec.clone(),
+            release: step.release,
+            destination: step.destination,
+        })
+        .collect();
+    Ok((steps, plan.returns))
+}
+
+pub(super) fn check(program: &Program) -> Result<()> {
+    use Primitive::*;
+    for step in program.instructions() {
+        match step.op {
+            Random(_) | Branch(_) | LoopIndex | LoopGuard => {
+                return Err(Error::UnsupportedBackendOperation { op: step.op.name() });
+            }
+            Special(op)
+                if !matches!(op, crate::Special::Erf | crate::Special::Erfc)
+                    && step.spec.shape.elem_count() != 0 =>
+            {
+                return Err(Error::UnsupportedBackendOperation { op: step.op.name() });
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }

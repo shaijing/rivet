@@ -21,7 +21,7 @@ use pliron::{
     value::Value,
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RegionKind {
     Checkpoint,
     Cond(usize),

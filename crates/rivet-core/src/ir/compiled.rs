@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 pub struct CompiledProgram(Arc<Executable>);
 struct Executable {
+    signature: super::FrozenProgram,
     program: Program,
     lifted: Option<(Program, Vec<super::RandomDraw>)>,
     kernel: Kernel,
@@ -52,7 +53,12 @@ pub(super) fn dependencies(p: &Program, root: usize) -> Vec<bool> {
 impl Program {
     /// Compile to native CPU loops. Requires clang on the host.
     pub fn compile(&self) -> Result<CompiledProgram> {
-        let program = self.inline_remat()?.optimized()?;
+        self.freeze(false)?.compile()
+    }
+}
+impl super::FrozenProgram {
+    pub fn compile(&self) -> Result<CompiledProgram> {
+        let program = self.projection()?.inline_remat()?.optimized()?;
         program.validate()?;
         // A draw is effect-free for a fixed stream, but enclosing maps or
         // checkpoints choose that stream per invocation. Pass samples as
@@ -73,6 +79,7 @@ impl Program {
         let derivatives = outputs.iter().map(|_| Derivatives::default()).collect();
         let pointwise = lifted.is_none() && donation::pointwise(&program, &code);
         Ok(CompiledProgram(Arc::new(Executable {
+            signature: self.clone(),
             pointwise,
             program,
             lifted,
@@ -115,14 +122,14 @@ impl CompiledProgram {
     }
 
     fn check_inputs(&self, inputs: &[Tensor]) -> Result<()> {
-        let p = self.program();
-        if inputs.len() != p.body.inputs.len() {
+        let expected = self.0.signature.inputs();
+        if inputs.len() != expected.len() {
             return Err(Error::InvalidArgument {
                 op: "jit",
                 reason: "wrong number of compiled inputs",
             });
         }
-        for (s, t) in p.body.inputs.iter().zip(inputs) {
+        for (s, t) in expected.iter().zip(inputs) {
             s.check(t)?;
         }
         Ok(())

@@ -122,7 +122,7 @@ fn encode(op: &Primitive) -> Result<Op> {
     })
 }
 
-fn import(program: &Program) -> Result<Function> {
+pub(super) fn import(program: &Program) -> Result<Function> {
     program.validate()?;
     let inputs = program
         .inputs()
@@ -175,7 +175,7 @@ impl Program {
                 .iter()
                 .all(|s| s.spec.device.is_cpu() && !trace::requires_binding(&s.op))
         {
-            return self.execution().cloned();
+            return self.execution()?.export(self);
         }
         Ok(self.prepare_ir(cse)?.1)
     }

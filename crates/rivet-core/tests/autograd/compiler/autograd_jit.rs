@@ -84,3 +84,71 @@ fn shape_dtype_and_static_keys_and_composed_gradient() -> Result<()> {
     assert_eq!(p.compile()?.run(&[x])?[0].to_vec::<f64>()?, [36., 81.]);
     Ok(())
 }
+
+#[test]
+fn frozen_specializations_are_structural_versioned_and_retriable() -> Result<()> {
+    use rivet_core::ir::{
+        BackendExecutable, BackendRegistry, BackendTarget, CompilerBackend, FrozenProgram,
+    };
+    use std::sync::Arc;
+    #[derive(Default)]
+    struct Compiler {
+        calls: AtomicUsize,
+        version: AtomicUsize,
+    }
+    impl CompilerBackend for Compiler {
+        fn version(&self) -> u64 {
+            self.version.load(Ordering::SeqCst) as u64
+        }
+        fn check(&self, _: &FrozenProgram, _: &BackendTarget) -> Result<()> {
+            Ok(())
+        }
+        fn compile(&self, p: &FrozenProgram, _: &BackendTarget) -> Result<BackendExecutable> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(rivet_core::Error::Compilation("retry".into()));
+            }
+            Ok(BackendExecutable::Native(p.compile()?))
+        }
+    }
+    let compiler = Arc::new(Compiler::default());
+    let mut registry = BackendRegistry::new(2);
+    registry.register("counted", compiler.clone())?;
+    let cpu = BackendTarget::Cpu;
+    let build = |c: f64| {
+        make_ir(
+            |x| Ok(vec![x[0].add(&x[0].constant(&scalar(c)?)?)?]),
+            &[TensorSpec::of(&scalar(0.)?)],
+        )?
+        .freeze(false)
+    };
+    let a = build(1.)?;
+    let b = build(1.)?;
+    assert_eq!(a.fingerprint()?, b.fingerprint()?);
+    assert_ne!(a.fingerprint()?, build(2.)?.fingerprint()?);
+    assert!(a.pliron_ir()?.contains("rivet.add"));
+    assert!(registry.compile("counted", &a, &cpu).is_err());
+    assert_eq!(registry.cache_size(), 0);
+    std::thread::scope(|scope| -> Result<()> {
+        let calls = (0..8)
+            .map(|i| {
+                let p = if i % 2 == 0 { &a } else { &b };
+                let registry = &registry;
+                scope.spawn(move || registry.compile("counted", p, &BackendTarget::Cpu))
+            })
+            .collect::<Vec<_>>();
+        for call in calls {
+            let BackendExecutable::Native(f) = call.join().expect("worker")? else {
+                panic!()
+            };
+            assert_eq!(f.run(&[scalar(2.)?])?[0].to_scalar::<f64>()?, 3.);
+        }
+        Ok(())
+    })?;
+    assert_eq!(compiler.calls.load(Ordering::SeqCst), 2);
+    compiler.version.store(1, Ordering::SeqCst);
+    registry.compile("counted", &a, &cpu)?;
+    registry.compile("counted", &build(2.)?, &cpu)?;
+    assert_eq!(compiler.calls.load(Ordering::SeqCst), 4);
+    assert_eq!(registry.cache_size(), 2);
+    Ok(())
+}

@@ -9,9 +9,9 @@ use rivet_core::autograd::FrozenProgram;
 
 #[pyclass(name = "FrozenProgram", module = "rivet.autograd", frozen)]
 pub(super) struct PyFrozenProgram {
-    inner: FrozenProgram,
-    input: Tree,
-    output: Tree,
+    pub(super) inner: FrozenProgram,
+    pub(super) input: Tree,
+    pub(super) output: Tree,
 }
 
 #[pymethods]

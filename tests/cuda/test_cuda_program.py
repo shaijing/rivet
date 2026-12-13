@@ -186,3 +186,39 @@ def test_donation_orders_pending_copy_and_keeps_aliases_valid(device):
     assert not transpose.run_donated(
         CudaDonationBuffer(d.zeros((2, 2), dtype="float64"))
     )[1]
+
+
+def test_frozen_registry_isolates_streams_and_compiles_transpose(device):
+    from rivet.autograd import BackendRegistry, CudaDonationBuffer
+
+    registry = BackendRegistry()
+    x = Tensor([1, 2, 3], dtype="float64")
+    program = make_ir(lambda t: t.square(), x)
+    frozen = program.freeze()
+    peer = device.fork()
+    first = registry.compile("cuda", frozen, device)
+    second = registry.compile("cuda", frozen, peer)
+    registry.compile("cuda", frozen, device)
+    assert registry.cache_size == 2
+    with pytest.raises(ValueError, match="target"):
+        registry.compile("native", frozen, peer)
+    a = device.upload(x)
+    b = a.copy_to(peer)
+    with pytest.raises(ValueError, match="stream"):
+        first(b)
+    y = second(b)
+    np.testing.assert_array_equal(y.to_cpu().numpy(), [1, 4, 9])
+    offer = CudaDonationBuffer(device.upload(x))
+    out, reused = first.run_donated(offer)
+    assert reused and offer.consumed
+    np.testing.assert_array_equal(out.to_cpu().numpy(), [1, 4, 9])
+    pair = program.linearize_ir()
+    primal = pair.primal.compile_cuda(device)
+    reverse = registry.compile("cuda", pair.transposed, device)
+    before = device.stats()
+    _, residuals = primal(a)
+    (dx,) = reverse(residuals, a)
+    after = device.stats()
+    assert before.download_bytes == after.download_bytes
+    assert before.upload_bytes == after.upload_bytes
+    np.testing.assert_array_equal(dx.to_cpu().numpy(), [2, 8, 18])

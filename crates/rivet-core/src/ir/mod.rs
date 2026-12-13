@@ -7,7 +7,9 @@ pub use linear::{
     VerifiedLinearProgram, hessian_expr, hvp_expr, linear_transpose_expr, linearize_expr,
     transpose,
 };
+mod backend;
 mod cache;
+pub use backend::{BackendExecutable, BackendRegistry, BackendTarget, CompilerBackend};
 mod codegen;
 mod compiled;
 #[cfg(feature = "nvidia-cuda")]

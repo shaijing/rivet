@@ -129,7 +129,7 @@ pub(crate) struct ReturnOp;
 struct Dims(Vec<usize>);
 
 #[pliron_attr(name = "rivet.index_map", format, verifier = "succ")]
-#[derive(Clone, PartialEq, Debug, Hash)]
+#[derive(Clone, PartialEq, Eq, Debug, Hash)]
 pub struct IndexMap {
     pub axis: usize,
     pub select: bool,
@@ -137,7 +137,7 @@ pub struct IndexMap {
     pub placement: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IndexData {
     pub map: IndexMap,
     pub full: Vec<usize>,
@@ -148,7 +148,7 @@ pub struct IndexData {
 
 /// A tensor operation's static payload. Shapes of cast, reshape and broadcast
 /// are carried by the SSA result type.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Op {
     Region(crate::RegionKind, Vec<crate::ExecutionPlan>),
     Bound,

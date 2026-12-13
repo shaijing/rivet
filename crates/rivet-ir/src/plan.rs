@@ -18,7 +18,7 @@ use pliron::{
 use std::collections::HashMap;
 
 /// Immutable slot assignment for one single-block function.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ExecutionPlan {
     pub inputs: Vec<TensorType>,
     pub outputs: Vec<TensorType>,
@@ -27,7 +27,7 @@ pub struct ExecutionPlan {
     pub returns: Vec<usize>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Step {
     pub op: Op,
     pub args: Vec<usize>,

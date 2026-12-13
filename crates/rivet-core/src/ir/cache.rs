@@ -9,23 +9,35 @@ use std::{
 };
 
 #[derive(Default)]
-enum State {
+enum State<T> {
     #[default]
     Vacant,
     Building(ThreadId),
-    Ready(CompiledProgram),
+    Ready(T),
 }
-#[derive(Default)]
-struct Entry {
-    state: Mutex<State>,
+pub(super) struct Entry<T = CompiledProgram> {
+    state: Mutex<State<T>>,
     wait: Condvar,
 }
 fn poisoned() -> Error {
     Error::Compilation("specialization cache poisoned".into())
 }
 
-impl Entry {
-    fn lower(&self, build: impl FnOnce() -> Result<CompiledProgram>) -> Result<CompiledProgram> {
+impl<T> Default for Entry<T> {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(State::Vacant),
+            wait: Condvar::new(),
+        }
+    }
+}
+impl<T: Clone> Entry<T> {
+    pub(super) fn ready(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| matches!(*s, State::Ready(_)))
+    }
+    pub(super) fn lower(&self, build: impl FnOnce() -> Result<T>) -> Result<T> {
         let mut guard = self.state.lock().map_err(|_| poisoned())?;
         loop {
             match &*guard {

@@ -1,4 +1,5 @@
 //! PyTree adapters for the Rust abstract interpreter.
+mod backend;
 mod branch;
 #[cfg(feature = "nvidia-cuda")]
 mod cuda;
@@ -30,6 +31,7 @@ use rivet_core::{
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
+    m.add_class::<backend::Registry>()?;
     expression::register(m)?;
     m.add_class::<frozen::PyFrozenProgram>()?;
     m.add_class::<frozen::PyStatefulProgram>()?;

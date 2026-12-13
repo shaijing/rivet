@@ -43,10 +43,10 @@ fn rebuild(
     Ok(out)
 }
 #[pyclass(name = "CudaProgram", module = "rivet.autograd", frozen)]
-struct Executable {
-    inner: CudaProgram,
-    input: Tree,
-    output: Tree,
+pub(super) struct Executable {
+    pub(super) inner: CudaProgram,
+    pub(super) input: Tree,
+    pub(super) output: Tree,
 }
 #[pyclass(name = "CudaLinearizedProgram", module = "rivet.autograd", frozen)]
 struct Pair {

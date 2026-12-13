@@ -51,7 +51,7 @@ impl CompiledProgram {
             reason: "donor input index out of range",
         })?;
         if self.0.pointwise
-            && self.program().body.inputs[donor] == self.0.outputs[0]
+            && self.0.signature.inputs()[donor] == self.0.outputs[0]
             && candidate.device().is_cpu()
             && candidate.is_contiguous()
             && candidate.layout().start_offset() == 0
