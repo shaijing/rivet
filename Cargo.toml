@@ -31,9 +31,14 @@ criterion = "0.8.2"
 half = "2.7.1"
 lance = {version = "14.0.3", default-features = false}
 memmap2 = "0.9.12"
+rivet-cli = { path = "crates/rivet-cli" }
 rivet-core = { path = "crates/rivet-core" }
 rivet-data = { path = "crates/rivet-data" }
+rivet-exec = { path = "crates/rivet-exec" }
+rivet-kernels = { path = "crates/rivet-kernels" }
 rivet-plan = { path = "crates/rivet-plan" }
+rivet-text = { path = "crates/rivet-text" }
+rivet-vision = { path = "crates/rivet-vision" }
 serde_json = "1.0.154"
 tar = "0.4"
 thiserror = "2.0.21"

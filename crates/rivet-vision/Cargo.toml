@@ -21,7 +21,7 @@ mozjpeg = { version = "0.10.13", default-features = false }
 lance = { workspace = true, optional = true }
 rivet-core.workspace = true
 rivet-data.workspace = true
-rivet-exec = { path = "../rivet-exec" }
+rivet-exec.workspace = true
 rivet-plan.workspace = true
 serde_json.workspace = true
 tempfile = "3.27.0"
