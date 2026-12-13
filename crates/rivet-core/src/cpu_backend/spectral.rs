@@ -34,17 +34,18 @@ impl Transform {
 // A one-sided RFFT is a truncated complex output. A one-sided
 // IRFFT input instead expands its interior bins by conjugate symmetry.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Domain {
+#[repr(u32)]
+pub(crate) enum Domain {
     Real,
     Complex,
     Hermitian,
 }
 
-struct Mapping {
-    input: Domain,
-    output: Domain,
-    inverse: bool,
-    norm: FftNorm,
+pub(crate) struct Mapping {
+    pub(crate) input: Domain,
+    pub(crate) output: Domain,
+    pub(crate) inverse: bool,
+    pub(crate) norm: FftNorm,
 }
 
 impl Mapping {
@@ -215,6 +216,10 @@ fn transform_impl(
     n: usize,
     map: Mapping,
 ) -> Result<Tensor> {
+    #[cfg(feature = "nvidia-cuda")]
+    if x.device().is_cuda() {
+        return x.cuda_spectrum(shape.into(), axis, n, &map);
+    }
     match x.dtype() {
         DType::F32 => signal::<f32>(x, shape, axis, n, map),
         DType::F64 => signal::<f64>(x, shape, axis, n, map),

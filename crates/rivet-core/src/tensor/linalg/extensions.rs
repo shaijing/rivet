@@ -172,6 +172,15 @@ impl Tensor {
         self.check_linear_peer(a)?;
         self.check_linear_peer(b)?;
         let (a, b, shape) = broadcast_inputs(a, b, false)?;
+        #[cfg(feature = "nvidia-cuda")]
+        let output = if self.device().is_cuda() {
+            cuda_affine_matmul(&a, &b, Some(self), shape, (alpha, beta))?
+        } else {
+            dispatch!(
+                self, "baddbmm", batch, self, &a, &b, shape, alpha, beta, false
+            )?
+        };
+        #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(
             self, "baddbmm", batch, self, &a, &b, shape, alpha, beta, false
         )?;
@@ -198,6 +207,15 @@ impl Tensor {
         self.check_linear_peer(a)?;
         self.check_linear_peer(b)?;
         let (a, b, shape) = broadcast_inputs(a, b, true)?;
+        #[cfg(feature = "nvidia-cuda")]
+        let output = if self.device().is_cuda() {
+            cuda_addbmm(self, &a, &b, shape, (alpha, beta))?
+        } else {
+            dispatch!(
+                self, "addbmm", batch, self, &a, &b, shape, alpha, beta, true
+            )?
+        };
+        #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(
             self, "addbmm", batch, self, &a, &b, shape, alpha, beta, true
         )?;
@@ -363,6 +381,59 @@ fn broadcast_inputs(a: &Tensor, b: &Tensor, reduce: bool) -> Result<(Tensor, Ten
     };
     shape.extend_from_slice(&[a.dims()[rank - 2], b.dims()[rank - 1]]);
     Ok((a, b, shape.into()))
+}
+
+#[cfg(feature = "nvidia-cuda")]
+fn cuda_addbmm(
+    c: &Tensor,
+    a: &Tensor,
+    b: &Tensor,
+    shape: Shape,
+    (alpha, beta): (f64, f64),
+) -> Result<Tensor> {
+    let rank = a.rank();
+    if a.dims()[rank - 1] != b.dims()[rank - 2] || c.shape() != &shape {
+        return Err(Error::MatmulShapeMismatch {
+            lhs: a.dims().to_vec(),
+            rhs: b.dims().to_vec(),
+        });
+    }
+    let (alpha, beta) = match c.dtype() {
+        DType::F32 => (f64::from(alpha as f32), f64::from(beta as f32)),
+        DType::F64 => (alpha, beta),
+        dtype => {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: "addbmm",
+                dtype,
+            });
+        }
+    };
+    let run = || {
+        let m = shape.dims()[0];
+        let n = shape.dims()[1];
+        let batches = Shape::from(a.dims()[..rank - 2].to_vec()).checked_elem_count()?;
+        let sum = if alpha == 0. || batches == 0 || a.dims()[rank - 1] == 0 {
+            if beta == 0. {
+                return Tensor::zeros(shape, c.dtype(), c.device());
+            }
+            return c.affine(beta, 0.);
+        } else {
+            let mut dims = a.dims()[..rank - 2].to_vec();
+            dims.extend([m, n]);
+            cuda_affine_matmul(a, b, None, dims.into(), (alpha, 0.))?
+                .reshape([batches, m, n])?
+                .sum(0)?
+        };
+        if beta == 0. {
+            Ok(sum)
+        } else {
+            sum.add(&c.affine(beta, 0.)?)
+        }
+    };
+    #[cfg(feature = "autograd")]
+    return crate::autograd::no_grad(run);
+    #[cfg(not(feature = "autograd"))]
+    run()
 }
 
 fn batch<T: ExtendedFloat>(

@@ -93,7 +93,7 @@ impl Tensor {
         Ok(())
     }
 
-    /// Computes `beta * self + alpha * lhs @ rhs` for CPU F32/F64 tensors.
+    /// Computes `beta * self + alpha * lhs @ rhs` for F32/F64 tensors.
     /// The addend must have exactly the output shape; no broadcasting occurs.
     /// A zero beta ignores addend values, and a zero alpha ignores products.
     pub fn addmm(&self, lhs: &Self, rhs: &Self, alpha: f64, beta: f64) -> Result<Self> {
@@ -111,6 +111,13 @@ impl Tensor {
         }
         self.check_linear_peer(lhs)?;
         self.check_linear_peer(rhs)?;
+        #[cfg(feature = "nvidia-cuda")]
+        let output = if self.device().is_cuda() {
+            cuda_addmm(lhs, rhs, Some(self), (alpha, beta))?
+        } else {
+            dispatch!(self, "addmm", addmm, self, lhs, rhs, alpha, beta)?
+        };
+        #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(self, "addmm", addmm, self, lhs, rhs, alpha, beta)?;
         #[cfg(feature = "autograd")]
         let output =
@@ -140,6 +147,19 @@ impl Tensor {
         }
         self.check_linear_peer(matrix)?;
         self.check_linear_peer(vector)?;
+        #[cfg(feature = "nvidia-cuda")]
+        let output = if self.device().is_cuda() {
+            cuda_addmm(
+                matrix,
+                &vector.unsqueeze(1)?,
+                Some(&self.unsqueeze(1)?),
+                (alpha, beta),
+            )?
+            .squeeze(1)?
+        } else {
+            dispatch!(self, "addmv", addmv, self, matrix, vector, alpha, beta)?
+        };
+        #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(self, "addmv", addmv, self, matrix, vector, alpha, beta)?;
         #[cfg(feature = "autograd")]
         let output = output.record_affine_product(
@@ -153,7 +173,7 @@ impl Tensor {
         Ok(output)
     }
 
-    /// Computes the outer product of two CPU F32/F64 rank-1 tensors.
+    /// Computes the outer product of two F32/F64 rank-1 tensors.
     pub fn outer(&self, rhs: &Self) -> Result<Self> {
         #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(self, rhs) {
@@ -161,6 +181,13 @@ impl Tensor {
             return policy.rounded(self)?.outer(&policy.rounded(rhs)?);
         }
         self.check_linear_peer(rhs)?;
+        #[cfg(feature = "nvidia-cuda")]
+        let output = if self.device().is_cuda() {
+            cuda_outer(self, rhs, None, (1., 0.))?
+        } else {
+            dispatch!(self, "outer", outer, self, rhs, None, 1.0, 0.0)?
+        };
+        #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(self, "outer", outer, self, rhs, None, 1.0, 0.0)?;
         #[cfg(feature = "autograd")]
         let output = output.record_affine_product(None, self, rhs, (1., 0.), false, "outer")?;
@@ -183,6 +210,13 @@ impl Tensor {
         }
         self.check_linear_peer(x)?;
         self.check_linear_peer(y)?;
+        #[cfg(feature = "nvidia-cuda")]
+        let output = if self.device().is_cuda() {
+            cuda_outer(x, y, Some(self), (alpha, beta))?
+        } else {
+            dispatch!(self, "addr", outer, x, y, Some(self), alpha, beta)?
+        };
+        #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(self, "addr", outer, x, y, Some(self), alpha, beta)?;
         #[cfg(feature = "autograd")]
         let output =
@@ -190,13 +224,20 @@ impl Tensor {
         Ok(output)
     }
 
-    /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
+    /// Sum of absolute values of all elements of an F32/F64 tensor.
     pub fn norm_l1(&self) -> Result<Self> {
         #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.norm_l1();
         }
-        let output = dispatch!(self, "norm_l1", norm_l1, self)?;
+        let output = match self.storage() {
+            #[cfg(feature = "nvidia-cuda")]
+            Storage::Cuda(x) => Tensor::from_exact_owned_storage(
+                Storage::Cuda(x.vector_scalar(self.layout(), None, true)?),
+                Shape::from(()),
+            )?,
+            _ => dispatch!(self, "norm_l1", norm_l1, self)?,
+        };
         #[cfg(feature = "autograd")]
         let output = output.record_vector_norm(self, None, 1., "norm_l1")?;
         Ok(output)
@@ -212,6 +253,17 @@ impl Tensor {
             let _guard = crate::autograd::AutocastGuard::new(None);
             return policy.rounded(self)?.gram(transpose);
         }
+        #[cfg(feature = "nvidia-cuda")]
+        let output = if self.device().is_cuda() {
+            {
+                let t = self.t()?;
+                let (a, b) = if transpose { (&t, self) } else { (self, &t) };
+                cuda_addmm(a, b, None, (1., 0.))?
+            }
+        } else {
+            dispatch!(self, "gram", gram, self, transpose)?
+        };
+        #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(self, "gram", gram, self, transpose)?;
         #[cfg(feature = "autograd")]
         let output = output.record_gram(self, None, transpose, false, (1., 0.))?;
@@ -288,6 +340,81 @@ impl Tensor {
             }
         }
     }
+}
+
+#[cfg(feature = "nvidia-cuda")]
+fn cuda_addmm(
+    lhs: &Tensor,
+    rhs: &Tensor,
+    add: Option<&Tensor>,
+    scale: (f64, f64),
+) -> Result<Tensor> {
+    for input in [lhs, rhs] {
+        if input.rank() != 2 {
+            return Err(Error::InvalidRank {
+                expected: 2,
+                actual: input.rank(),
+            });
+        }
+    }
+    let shape = Shape::from([lhs.dims()[0], rhs.dims()[1]]);
+    cuda_affine_matmul(lhs, rhs, add, shape, scale)
+}
+
+#[cfg(feature = "nvidia-cuda")]
+fn cuda_outer(
+    lhs: &Tensor,
+    rhs: &Tensor,
+    add: Option<&Tensor>,
+    scale: (f64, f64),
+) -> Result<Tensor> {
+    for input in [lhs, rhs] {
+        if input.rank() != 1 {
+            return Err(Error::InvalidRank {
+                expected: 1,
+                actual: input.rank(),
+            });
+        }
+    }
+    let shape = Shape::from([lhs.dims()[0], rhs.dims()[0]]);
+    if let Some(add) = add
+        && add.shape() != &shape
+    {
+        return Err(Error::ShapeMismatchBinary {
+            lhs: add.dims().to_vec(),
+            rhs: shape.into_dims(),
+        });
+    }
+    cuda_affine_matmul(&lhs.unsqueeze(1)?, &rhs.unsqueeze(0)?, add, shape, scale)
+}
+
+#[cfg(feature = "nvidia-cuda")]
+fn cuda_affine_matmul(
+    lhs: &Tensor,
+    rhs: &Tensor,
+    add: Option<&Tensor>,
+    shape: Shape,
+    scale: (f64, f64),
+) -> Result<Tensor> {
+    if lhs.dims()[lhs.rank() - 1] != rhs.dims()[rhs.rank() - 2]
+        || add.is_some_and(|a| a.shape() != &shape)
+    {
+        return Err(Error::MatmulShapeMismatch {
+            lhs: lhs.dims().to_vec(),
+            rhs: rhs.dims().to_vec(),
+        });
+    }
+    let (Storage::Cuda(left), Storage::Cuda(right)) = (lhs.storage(), rhs.storage()) else {
+        return Err(Error::DeviceMismatch);
+    };
+    let seed = add
+        .map(|a| match a.storage() {
+            Storage::Cuda(s) => Ok((s, a.layout())),
+            _ => Err(Error::DeviceMismatch),
+        })
+        .transpose()?;
+    let output = left.affine_matmul(lhs.layout(), right, rhs.layout(), seed, &shape, scale)?;
+    Tensor::from_exact_owned_storage(Storage::Cuda(output), shape)
 }
 
 fn addmm<T: LinearFloat>(

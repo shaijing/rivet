@@ -339,9 +339,6 @@ impl Tensor {
         if !self.device().same_device(rhs.device()) {
             return Err(Error::DeviceMismatch);
         }
-        if self.device().is_cuda() {
-            return self.mul(rhs)?.sum_all();
-        }
         let storage = Self::with_two_storage(self, rhs, |lhs_storage, rhs_storage| {
             Storage::dot(lhs_storage, self.layout(), rhs_storage, rhs.layout())
         })?;
@@ -664,11 +661,19 @@ impl Tensor {
             return precision::full(self)?.log_sum_exp_dim(dim);
         }
         self.dim(dim)?;
-        let storage = self.storage();
-        let storage = Storage::log_sum_exp(storage, self.layout(), dim)?;
-        let mut dims = self.dims().to_vec();
-        dims.remove(dim);
-        let output = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
+        let output = if self.device().is_cuda() {
+            let run = || self.cuda_log_sum_exp_dim(dim);
+            #[cfg(feature = "autograd")]
+            let value = crate::autograd::no_grad(run)?;
+            #[cfg(not(feature = "autograd"))]
+            let value = run()?;
+            value
+        } else {
+            let storage = Storage::log_sum_exp(self.storage(), self.layout(), dim)?;
+            let mut dims = self.dims().to_vec();
+            dims.remove(dim);
+            Self::from_exact_owned_storage(storage, Shape::from(dims))?
+        };
         #[cfg(feature = "autograd")]
         let output = output.record([self], || {
             Ok(VjpRule::Activation(ActivationRule::LogSumExp {
@@ -677,6 +682,34 @@ impl Tensor {
             }))
         })?;
         Ok(output)
+    }
+
+    fn cuda_log_sum_exp_dim(&self, dim: usize) -> Result<Self> {
+        if !self.dtype().is_float() {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: "log_sum_exp",
+                dtype: self.dtype(),
+            });
+        }
+        if self.dims()[dim] == 0 {
+            return Err(Error::EmptyReduction {
+                op: "log_sum_exp",
+                dim,
+            });
+        }
+        let input = self.to_dtype(DType::F64)?;
+        let max = input.max_keepdim(dim)?;
+        let result = input
+            .broadcast_sub(&max)?
+            .exp()?
+            .sum_keepdim(dim)?
+            .log()?
+            .add(&max)?;
+        max.abs()?
+            .eq_scalar(f64::INFINITY)?
+            .where_cond(&max, &result)?
+            .squeeze(dim)?
+            .to_dtype(self.dtype())
     }
 
     /// Computes a numerically stable log-sum-exp over the listed dimensions.

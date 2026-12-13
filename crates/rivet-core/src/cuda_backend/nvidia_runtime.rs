@@ -60,6 +60,7 @@ impl CudaDevice {
             state,
             stream,
             blas: Default::default(),
+            blas_device_scalars: Default::default(),
             counters: Default::default(),
         })
     }
@@ -77,6 +78,7 @@ impl CudaDevice {
         Ok(Self {
             stream,
             blas: Default::default(),
+            blas_device_scalars: Default::default(),
             ..self.clone()
         })
     }

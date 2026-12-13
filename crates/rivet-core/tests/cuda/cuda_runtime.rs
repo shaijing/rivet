@@ -303,7 +303,7 @@ fn unified_streams_share_location_and_preserve_copy_order() -> Result<()> {
     assert_eq!(first.location(), DeviceLocation::Cuda { ordinal: 0 });
     assert_eq!(first.to_string(), "cuda:0");
     assert!(first.supports(BackendOp::Matmul, DType::F64));
-    assert!(!first.supports(BackendOp::Sin, DType::F64));
+    assert!(!first.supports(BackendOp::Qr, DType::F64));
     let a = Tensor::arange(0f64, 12., &first)?.reshape((3, 4))?;
     let b = a.t()?.narrow(0, 1, 2)?.copy_to(&second)?;
     let c = b.copy_to(&first)?;
@@ -619,6 +619,117 @@ fn flip_and_select_match_cpu_for_all_storage_types() -> rivet_core::Result<()> {
         ));
         let empty = gpu.narrow(0, 0, 0)?.flip(&[1])?;
         assert_eq!(empty.dims(), &[0, 3]);
+    }
+    Ok(())
+}
+
+#[test]
+fn cuda_affine_products_match_cpu_and_skip_zero_coefficient_inputs() -> Result<()> {
+    let gpu = Device::cuda(0)?;
+    let a = Tensor::arange(1f64, 7., &Device::Cpu)?
+        .reshape([3, 2])?
+        .t()?;
+    let b = Tensor::arange(1f64, 7., &Device::Cpu)?.reshape([3, 2])?;
+    let c = Tensor::full(2f64, [2, 2], &Device::Cpu)?.t()?;
+    let (ag, bg, cg) = (a.to_device(&gpu)?, b.to_device(&gpu)?, c.to_device(&gpu)?);
+    let verify = |got: Tensor, expected: Tensor| -> Result<()> {
+        assert_eq!(got.device(), &gpu);
+        assert_eq!(got.dims(), expected.dims());
+        let values = got.cpu()?.to_vec::<f64>()?;
+        for (actual, reference) in values.into_iter().zip(expected.to_vec::<f64>()?) {
+            assert!((actual - reference).abs() < 1e-12);
+        }
+        Ok(())
+    };
+    verify(cg.addmm(&ag, &bg, 0.5, -2.)?, c.addmm(&a, &b, 0.5, -2.)?)?;
+    verify(ag.gram(true)?, a.gram(true)?)?;
+    let x = a.get(0)?;
+    let y = b.t()?.get(0)?;
+    let xg = x.to_device(&gpu)?;
+    let yg = y.to_device(&gpu)?;
+    verify(xg.outer(&yg)?, x.outer(&y)?)?;
+    let cvec = c.get(0)?;
+    verify(
+        cvec.to_device(&gpu)?.addmv(&ag, &xg, 2., 3.)?,
+        cvec.addmv(&a, &x, 2., 3.)?,
+    )?;
+    verify(
+        cg.addr(&xg.narrow(0, 0, 2)?, &yg.narrow(0, 0, 2)?, 2., 3.)?,
+        c.addr(&x.narrow(0, 0, 2)?, &y.narrow(0, 0, 2)?, 2., 3.)?,
+    )?;
+    let ab = a.unsqueeze(0)?.broadcast_as([2, 2, 3])?;
+    let bb = b.unsqueeze(0)?;
+    let cb = c.unsqueeze(0)?.broadcast_as([2, 2, 2])?;
+    verify(
+        cb.to_device(&gpu)?
+            .baddbmm(&ab.to_device(&gpu)?, &bb.to_device(&gpu)?, 2., 3.)?,
+        cb.baddbmm(&ab, &bb, 2., 3.)?,
+    )?;
+    verify(
+        cg.addbmm(&ab.to_device(&gpu)?, &bb.to_device(&gpu)?, 2., 3.)?,
+        c.addbmm(&ab, &bb, 2., 3.)?,
+    )?;
+    let xb = x.unsqueeze(0)?.broadcast_as([2, 3])?;
+    verify(
+        ab.to_device(&gpu)?.batch_mv(&xb.to_device(&gpu)?, false)?,
+        ab.batch_mv(&xb, false)?,
+    )?;
+    let seed = Tensor::ones([2, 2], DType::F64, &Device::Cpu)?;
+    verify(
+        seed.to_device(&gpu)?.batch_addmv(
+            &ab.to_device(&gpu)?,
+            &xb.to_device(&gpu)?,
+            2.,
+            -3.,
+            false,
+        )?,
+        seed.batch_addmv(&ab, &xb, 2., -3., false)?,
+    )?;
+    let nan_a = Tensor::full(f64::NAN, [2, 3], &gpu)?;
+    let nan_c = Tensor::full(f64::NAN, [2, 2], &gpu)?;
+    verify(cg.addmm(&nan_a, &bg, 0., 2.)?, c.mul_scalar(2f64)?)?;
+    verify(
+        nan_c.addmm(&ag, &bg, 2., 0.)?,
+        a.matmul(&b)?.mul_scalar(2f64)?,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn cuda_tensor_fft_matches_cpu_for_strided_real_and_complex_inputs() -> Result<()> {
+    let gpu = Device::cuda(0)?;
+    let x = Tensor::arange(0f64, 12., &Device::Cpu)?
+        .reshape([3, 4])?
+        .t()?;
+    let z = Tensor::arange(1f64, 25., &Device::Cpu)?
+        .reshape([3, 4, 2])?
+        .transpose(0, 1)?;
+    let xg = x.t()?.to_device(&gpu)?.t()?;
+    let zg = z.transpose(0, 1)?.to_device(&gpu)?.transpose(0, 1)?;
+    let check = |got: Tensor, reference: Tensor| -> Result<()> {
+        assert_eq!(got.dims(), reference.dims());
+        assert_eq!(got.device(), &gpu);
+        for (a, b) in got
+            .cpu()?
+            .to_vec::<f64>()?
+            .into_iter()
+            .zip(reference.to_vec::<f64>()?)
+        {
+            assert!((a - b).abs() < 1e-10, "{a} != {b}");
+        }
+        Ok(())
+    };
+    for norm in [FftNorm::Forward, FftNorm::Backward, FftNorm::Ortho] {
+        for n in [3, 4, 7] {
+            check(xg.fft(0, Some(n), norm)?, x.fft(0, Some(n), norm)?)?;
+            check(xg.rfft(-1, Some(n), norm)?, x.rfft(-1, Some(n), norm)?)?;
+            check(
+                zg.fft_complex(0, Some(n), norm)?,
+                z.fft_complex(0, Some(n), norm)?,
+            )?;
+            check(zg.ifft(0, Some(n), norm)?, z.ifft(0, Some(n), norm)?)?;
+            check(zg.irfft(-1, Some(n), norm)?, z.irfft(-1, Some(n), norm)?)?;
+        }
     }
     Ok(())
 }

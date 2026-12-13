@@ -118,6 +118,21 @@ impl Tensor {
         Ok(output)
     }
 
+    #[cfg(feature = "nvidia-cuda")]
+    pub(crate) fn cuda_spectrum(
+        &self,
+        shape: crate::Shape,
+        axis: usize,
+        length: usize,
+        map: &spectral::Mapping,
+    ) -> Result<Self> {
+        let crate::Storage::Cuda(input) = self.storage() else {
+            return Err(Error::DeviceMismatch);
+        };
+        let output = input.spectral_transform(self.layout(), &shape, axis, length, map)?;
+        Self::from_exact_owned_storage(crate::Storage::Cuda(output), shape)
+    }
+
     fn check_spectral_dtype(&self, op: &'static str) -> Result<()> {
         if !matches!(self.dtype(), DType::F32 | DType::F64) {
             return Err(Error::UnsupportedDTypeForOp {
@@ -169,6 +184,47 @@ impl Tensor {
         let bins = if options.onesided { n / 2 + 1 } else { n };
         let mut shape = leading.to_vec();
         shape.extend([bins, frames, 2]);
+        #[cfg(feature = "nvidia-cuda")]
+        if self.device().is_cuda() {
+            let axis = self.rank() - 1;
+            // An empty signal or frame set is a zero linear map. Keep the
+            // public spectral rule so both input gradients have their shapes.
+            if length != 0 && frames != 0 && !shape.contains(&0) {
+                let input = self.pad_with_zeros(axis, pad, pad)?;
+                let mut lanes = input.unfold(axis, n, options.hop_length)?;
+                if let Some(window) = window {
+                    let before = (n - window.elem_count()) / 2;
+                    let width = window.elem_count();
+                    let after = n - before - width;
+                    lanes = lanes
+                        .narrow(axis + 1, before, width)?
+                        .broadcast_mul(window)?;
+                    if pad != 0 {
+                        let valid = Self::ones([length], DType::U8, self.device())?
+                            .pad_with_zeros(0, pad, pad)?
+                            .unfold(0, n, options.hop_length)?
+                            .narrow(1, before, width)?;
+                        lanes = valid
+                            .where_cond(&lanes, &Self::zeros((), self.dtype(), self.device())?)?;
+                    }
+                    lanes = lanes.pad_with_zeros(axis + 1, before, after)?;
+                }
+                let spectrum = if options.onesided {
+                    lanes.rfft(-1, None, options.norm)?
+                } else {
+                    lanes.fft(-1, None, options.norm)?
+                };
+                return spectrum.transpose(axis, axis + 1);
+            }
+            let output = Self::zeros(shape, self.dtype(), self.device())?;
+            #[cfg(feature = "autograd")]
+            let output = output.record_optional([Some(self), window], || {
+                Ok(VjpRule::Spectral(SpectralRule::stft(
+                    self, window, options, frames,
+                )?))
+            })?;
+            return Ok(output);
+        }
         let output = spectral::frames(
             self,
             shape,

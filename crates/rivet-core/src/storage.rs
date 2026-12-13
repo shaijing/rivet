@@ -157,14 +157,18 @@ impl Storage {
                 Ok(Self::Cpu(lhs.dot(lhs_layout, rhs, rhs_layout)?))
             }
             #[cfg(feature = "nvidia-cuda")]
-            _ => Err(Error::UnsupportedBackendOperation { op: "dot" }),
+            (Self::Cuda(lhs), Self::Cuda(rhs)) => lhs
+                .vector_scalar(lhs_layout, Some((rhs, rhs_layout)), false)
+                .map(Self::Cuda),
+            #[cfg(feature = "nvidia-cuda")]
+            _ => Err(Error::DeviceMismatch),
         }
     }
 
     pub(crate) fn norm(storage: &Self, layout: &Layout) -> Result<Self> {
         match storage {
             #[cfg(feature = "nvidia-cuda")]
-            Self::Cuda(_) => Err(Error::UnsupportedBackendOperation { op: "norm" }),
+            Self::Cuda(s) => s.vector_scalar(layout, None, false).map(Self::Cuda),
             Self::Cpu(storage) => Ok(Self::Cpu(storage.norm(layout)?)),
         }
     }
@@ -331,7 +335,13 @@ impl Storage {
     ) -> Result<Self> {
         match self {
             #[cfg(feature = "nvidia-cuda")]
-            Self::Cuda(_) => Err(Error::UnsupportedBackendOperation { op: "pad" }),
+            Self::Cuda(s) if mode == crate::PadMode::Zero => {
+                s.pad_bits(layout, shape, widths, 0).map(Self::Cuda)
+            }
+            #[cfg(feature = "nvidia-cuda")]
+            Self::Cuda(_) => Err(Error::UnsupportedBackendOperation {
+                op: "pad boundary mode",
+            }),
             Self::Cpu(storage) => Ok(Self::Cpu(
                 storage.pad_boundary(layout, shape, widths, mode)?,
             )),
@@ -347,7 +357,7 @@ impl Storage {
     ) -> Result<Self> {
         match self {
             #[cfg(feature = "nvidia-cuda")]
-            Self::Cuda(_) => Err(Error::UnsupportedBackendOperation { op: "pad_constant" }),
+            Self::Cuda(s) => s.pad_constant(layout, shape, widths, value).map(Self::Cuda),
             Self::Cpu(storage) => Ok(Self::Cpu(crate::cpu_backend::padding::pad_constant(
                 T::cpu_storage_as_slice(storage)?,
                 layout,
@@ -487,6 +497,10 @@ impl Storage {
         if inputs.is_empty() {
             return Err(Error::EmptyTensorList);
         }
+        #[cfg(feature = "nvidia-cuda")]
+        if matches!(inputs[0].0, Self::Cuda(_)) {
+            return crate::cuda_backend::join(inputs, output_shape, dim).map(Self::Cuda);
+        }
         let cpu_inputs = inputs
             .iter()
             .map(|(storage, layout)| match storage {
@@ -501,6 +515,10 @@ impl Storage {
     pub(crate) fn stack_dim0(inputs: &[(&Self, &Layout)], output_shape: &Shape) -> Result<Self> {
         if inputs.is_empty() {
             return Err(Error::EmptyTensorList);
+        }
+        #[cfg(feature = "nvidia-cuda")]
+        if matches!(inputs[0].0, Self::Cuda(_)) {
+            return crate::cuda_backend::join(inputs, output_shape, 0).map(Self::Cuda);
         }
         let cpu_inputs = inputs
             .iter()

@@ -41,6 +41,18 @@ macro_rules! pair {
 
 impl Tensor {
     fn numeric_unary(&self, op: Unary, name: &'static str) -> Result<Self> {
+        #[cfg(feature = "nvidia-cuda")]
+        if let Storage::Cuda(storage) = self.storage() {
+            let alpha = match op {
+                Unary::LeakyRelu(alpha) => alpha,
+                Unary::Special(_) | Unary::BitwiseNot | Unary::Gelu | Unary::GeluErf => {
+                    return Err(Error::UnsupportedBackendOperation { op: name });
+                }
+                _ => 0.,
+            };
+            let output = storage.numeric_unary(self.layout(), name, alpha)?;
+            return Self::from_exact_owned_storage(Storage::Cuda(output), self.shape().clone());
+        }
         let storage = {
             let values = self.storage().cpu()?;
             Storage::Cpu(values.numeric_unary(self.layout(), op, name)?)
@@ -115,6 +127,14 @@ impl Tensor {
         } else {
             None
         };
+        #[cfg(feature = "nvidia-cuda")]
+        if self.device().is_cuda() {
+            let run = || self.cuda_probabilities(dim, mask.as_ref(), log);
+            #[cfg(feature = "autograd")]
+            return crate::autograd::no_grad(run);
+            #[cfg(not(feature = "autograd"))]
+            return run();
+        }
         let mask = mask
             .as_ref()
             .map(|m| {
@@ -127,6 +147,56 @@ impl Tensor {
             Storage::Cpu(x.softmax(self.layout(), dim, mask, log)?)
         };
         Self::from_exact_owned_storage(storage, self.shape().clone())
+    }
+
+    #[cfg(feature = "nvidia-cuda")]
+    fn cuda_probabilities(&self, dim: usize, mask: Option<&Self>, log: bool) -> Result<Self> {
+        if !self.dtype().is_float() {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: if log {
+                    "log_softmax"
+                } else if mask.is_some() {
+                    "masked_softmax"
+                } else {
+                    "softmax"
+                },
+                dtype: self.dtype(),
+            });
+        }
+        if self.elem_count() == 0 {
+            return Self::zeros(self.shape(), self.dtype(), self.device());
+        }
+        let input = self.to_dtype(DType::F64)?;
+        let zero = Self::zeros((), DType::F64, self.device())?;
+        let values = if let Some(mask) = mask {
+            mask.where_cond(&input, &Self::full(f64::NEG_INFINITY, (), self.device())?)?
+        } else {
+            input
+        };
+        let max = values.max_keepdim(dim)?;
+        // Equal infinite maxima have zero centered logit. NaNs still
+        // propagate through the lane, unless masked out.
+        let centered = values
+            .eq(&max)?
+            .where_cond(&zero, &values.broadcast_sub(&max)?)?;
+        let weights = centered.exp()?;
+        let weights = if let Some(mask) = mask {
+            mask.where_cond(&weights, &zero)?
+        } else {
+            weights
+        };
+        let total = weights.sum_keepdim(dim)?;
+        let result = if log {
+            centered.broadcast_sub(&total.log()?)?
+        } else {
+            weights.broadcast_div(&total)?
+        };
+        let result = if let Some(mask) = mask {
+            mask.where_cond(&result, &zero)?
+        } else {
+            result
+        };
+        result.to_dtype(self.dtype())
     }
 
     /// Normalize each lane along `dim`. Infinite maxima share the probability

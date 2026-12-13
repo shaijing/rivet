@@ -49,6 +49,15 @@ impl CudaStorage {
         self.eval(layout, None, BackendOp::from(op).name(), 0., 0.)
     }
 
+    pub(crate) fn numeric_unary(
+        &self,
+        layout: &Layout,
+        name: &'static str,
+        alpha: f64,
+    ) -> Result<Self> {
+        self.eval(layout, None, name, alpha, 0.)
+    }
+
     pub(crate) fn elementwise(&self, layout: &Layout, op: ElementwiseOp) -> Result<Self> {
         let ElementwiseOp::RoundTo(decimals) = op else {
             return self.eval(layout, None, op.name(), 0., 0.);

@@ -6,7 +6,7 @@ use crate::cpu_backend::linalg::extensions::ExtendedFloat;
 impl Tensor {
     /// Computes op(A)*x for op(A)=[...,M,K] and x=[...,K], broadcasting leading
     /// dimensions. transpose swaps A's last two axes before multiplication.
-    /// CPU F32/F64 only; the result has shape [...,M].
+    /// F32/F64; the result has shape [...,M].
     pub fn batch_mv(&self, x: &Self, transpose: bool) -> Result<Self> {
         #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(self, x) {
@@ -206,21 +206,32 @@ fn mv<T: ExtendedFloat>(
         });
     }
     let matrix_seed = seed.map(|seed| seed.unsqueeze(seed.rank())).transpose()?;
-    let add = matrix_seed
-        .as_ref()
-        .map(|seed| input::<T>(seed, "batch_addmv"))
-        .transpose()?;
-    let output = finish(
-        linalg::batched_fused(
-            input::<T>(&a, "batch_mv")?,
-            input::<T>(&x, "batch_mv")?,
-            add,
-            alpha,
-            beta,
-            false,
-        )?,
-        shape,
-    )?;
+    let cpu = || {
+        let add = matrix_seed
+            .as_ref()
+            .map(|seed| input::<T>(seed, "batch_addmv"))
+            .transpose()?;
+        finish(
+            linalg::batched_fused(
+                input::<T>(&a, "batch_mv")?,
+                input::<T>(&x, "batch_mv")?,
+                add,
+                alpha,
+                beta,
+                false,
+            )?,
+            shape.clone(),
+        )
+    };
+    #[cfg(feature = "nvidia-cuda")]
+    let output = if a.device().is_cuda() {
+        cuda_affine_matmul(&a, &x, matrix_seed.as_ref(), matrix_shape, (alpha, beta))?
+            .squeeze(shape.rank())?
+    } else {
+        cpu()?
+    };
+    #[cfg(not(feature = "nvidia-cuda"))]
+    let output = cpu()?;
     #[cfg(feature = "autograd")]
     let output = output.record_affine_product(
         seed,

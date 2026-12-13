@@ -16,7 +16,7 @@ def test_device_construction_transfer_and_views(dtype):
     a = np.arange(12, dtype=dtype).reshape(3, 4)
     x = Tensor(a, device="cuda")
     assert x.device == "cuda:0" and "cuda:0" in repr(x)
-    assert x.supports("matmul") and not x.supports("sin")
+    assert x.supports("matmul") and not x.supports("qr")
     assert x.cuda().same_storage(x)
     assert x.to_device("cuda:0").same_storage(x)
     assert not x.copy_to("cuda").same_storage(x)
@@ -43,7 +43,7 @@ def test_backward_through_copy_and_broadcast():
 
 def test_explicit_host_boundary():
     x = Tensor.ones((2,), device="cuda")
-    for f in [x.numpy, x.__dlpack__, x.sin, lambda: x + x.cpu()]:
+    for f in [x.numpy, x.__dlpack__, lambda: x + x.cpu()]:
         with pytest.raises((ValueError, RuntimeError, BufferError)):
             f()
     with pytest.raises((ValueError, RuntimeError)):
@@ -325,3 +325,155 @@ def test_cuda_flip_and_where_use_views_and_preserve_gradients():
         ints, ints.flip([0])
     )
     np.testing.assert_array_equal(chosen.cpu().numpy(), [-(2**54) - 3, -(2**54) - 3])
+
+
+@pytest.mark.parametrize("dtype,rtol", [("float32", 2e-5), ("float64", 1e-11)])
+def test_cuda_vendor_fft_and_gemm_public_apis(dtype, rtol):
+    from rivet import linalg
+
+    cpu = Tensor(np.arange(1, 13, dtype=dtype).reshape(3, 4)).require_grad()
+    gpu = cpu.detach().cuda().require_grad()
+    window = Tensor([0.2, 1.0, 0.5], dtype=dtype).require_grad()
+    window_gpu = window.detach().cuda().require_grad()
+    expected = cpu.stft(5, 2, window, center=True, norm="ortho")
+    actual = gpu.stft(5, 2, window_gpu, center=True, norm="ortho")
+    assert actual.device == gpu.device
+    np.testing.assert_allclose(
+        actual.detach().cpu().numpy(), expected.detach().numpy(), rtol=rtol, atol=rtol
+    )
+    expected.square().sum().backward()
+    actual.square().sum().backward()
+    np.testing.assert_allclose(
+        gpu.grad.cpu().numpy(), cpu.grad.numpy(), rtol=rtol, atol=rtol
+    )
+    np.testing.assert_allclose(
+        window_gpu.grad.cpu().numpy(), window.grad.numpy(), rtol=rtol, atol=rtol
+    )
+
+    for transform in (
+        lambda x: x.rfft(n=7, norm="forward"),
+        lambda x: x.fft(dim=0, n=2, norm="ortho"),
+        lambda x: x.rfft(n=7).irfft(n=7),
+    ):
+        x = cpu.detach().require_grad()
+        y = x.detach().cuda().require_grad()
+        ref = transform(x)
+        out = transform(y)
+        np.testing.assert_allclose(
+            out.detach().cpu().numpy(), ref.detach().numpy(), rtol=rtol, atol=rtol
+        )
+        ref.square().sum().backward()
+        out.square().sum().backward()
+        np.testing.assert_allclose(
+            y.grad.cpu().numpy(), x.grad.numpy(), rtol=rtol, atol=rtol
+        )
+
+    lhs = cpu.detach()
+    rhs = lhs.t()
+    seed = Tensor.ones((3, 3), dtype=dtype)
+    expected = linalg.addmm(seed, lhs, rhs, alpha=0.5, beta=-2)
+    actual = linalg.addmm(seed.cuda(), lhs.cuda(), rhs.cuda(), alpha=0.5, beta=-2)
+    np.testing.assert_allclose(
+        actual.cpu().numpy(), expected.numpy(), rtol=rtol, atol=rtol
+    )
+
+
+def test_cuda_cat_stack_and_constant_padding_preserve_integer_bits():
+    a = Tensor([[2**54 + 1, -3], [4, 5]], dtype="int64")
+    b = a.t()
+    x, y = a.cuda(), b.cuda()
+    for dim in (0, 1):
+        np.testing.assert_array_equal(
+            Tensor.cat([x, y], dim).cpu().numpy(), Tensor.cat([a, b], dim).numpy()
+        )
+    for dim in (0, 1, 2):
+        np.testing.assert_array_equal(
+            Tensor.stack([x, y], dim).cpu().numpy(), Tensor.stack([a, b], dim).numpy()
+        )
+    expected = b.pad_with_zeros(0, 1, 2)
+    actual = x.t().pad_with_zeros(0, 1, 2)
+    np.testing.assert_array_equal(actual.cpu().numpy(), expected.numpy())
+
+
+def test_cuda_math_matches_cpu_and_traces_higher_derivatives():
+    from rivet.autograd import grad
+
+    sample = Tensor([0.2, 0.5, 0.8], dtype="float64")
+    for name in (
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "sinh",
+        "cosh",
+        "tanh",
+        "asinh",
+        "atanh",
+        "sigmoid",
+        "relu",
+        "softplus",
+        "silu",
+        "deg2rad",
+        "rad2deg",
+    ):
+        cpu = getattr(sample, name)()
+        cuda = getattr(sample.cuda(), name)()
+        assert cuda.device == "cuda:0"
+        np.testing.assert_allclose(
+            cuda.cpu().numpy(), cpu.numpy(), atol=1e-13, rtol=1e-13
+        )
+
+    x = Tensor(0.7, dtype="float64", device="cuda")
+    third = grad(grad(grad(Tensor.sin)))(x)
+    assert third.device == x.device
+    assert third.cpu().item() == pytest.approx(-np.cos(0.7))
+
+
+def test_cuda_softmax_logsumexp_keep_nonfinite_cpu_semantics():
+    data = np.array(
+        [
+            [np.inf, np.inf, 0],
+            [-np.inf, -np.inf, -np.inf],
+            [np.nan, 0, 1],
+            [-1000, 0, 1000],
+        ],
+        dtype=np.float64,
+    )
+    a = Tensor(data).t()
+    x = Tensor(data, device="cuda").t()
+    mask = Tensor([[1, 1, 0, 1], [0, 1, 1, 1], [1, 1, 1, 0]], dtype="uint8")
+    funcs = (
+        lambda t, m: t.softmax(0),
+        lambda t, m: t.log_softmax(0),
+        lambda t, m: t.masked_softmax(m, 0),
+        lambda t, m: t.log_sum_exp([0]),
+    )
+    for op in funcs:
+        np.testing.assert_allclose(
+            op(x, mask.cuda()).cpu().numpy(),
+            op(a, mask).numpy(),
+            equal_nan=True,
+            atol=1e-14,
+        )
+    seed = Tensor([1.0, -2.0, 0.5], dtype="float64")
+    cpu = Tensor([0.2, 0.5, 0.8], dtype="float64").require_grad()
+    gpu = cpu.detach().cuda().require_grad()
+    cpu.softmax(0).backward(seed)
+    gpu.softmax(0).backward(seed.cuda())
+    np.testing.assert_allclose(gpu.grad.cpu().numpy(), cpu.grad.numpy(), atol=1e-14)
+
+
+def test_cuda_blas_vector_norms_and_dot_stay_on_device():
+    from rivet import linalg
+
+    cpu = Tensor([3.0, -4.0], dtype="float64").require_grad()
+    cuda = cpu.detach().cuda().require_grad()
+    assert cuda.dot(cuda).detach().cpu().item() == pytest.approx(25.0)
+    assert linalg.norm_l1(cuda).detach().cpu().item() == pytest.approx(7.0)
+    norm = cuda.norm()
+    assert norm.device == cuda.device
+    assert norm.detach().cpu().item() == pytest.approx(5.0)
+    norm.backward()
+    np.testing.assert_allclose(cuda.grad.cpu().numpy(), [0.6, -0.8])

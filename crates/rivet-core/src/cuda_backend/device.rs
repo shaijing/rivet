@@ -55,6 +55,7 @@ pub struct CudaDevice {
     pub(super) stream: Arc<Stream>,
     pub(super) state: Arc<ContextState>,
     pub(super) blas: Arc<Mutex<Option<Arc<super::gemm::Blas>>>>,
+    pub(super) blas_device_scalars: Arc<Mutex<Option<Arc<super::gemm::Blas>>>>,
     pub(super) counters: Arc<Counters>,
 }
 
@@ -246,14 +247,68 @@ impl BackendDevice for CudaDevice {
                 | BroadcastLeft
                 | Flip
                 | WhereCond
+                | PadConstant
+                | PadWithZeros
+                | MaskFill
+                | Cat
+                | Expand
+                | ReshapeInfer
+                | ViewInfer
+                | T
+                | Flatten
+                | FlattenAll
+                | FlattenFrom
+                | FlattenTo
+                | Split
+                | SplitWithSizes
+                | MoveDim
+                | MoveDims
+                | SwapDims
+                | SqueezeDims
+                | UnsqueezeDims
+                | IterDim
+                | Slice
+                | Repeat
+                | RepeatDim
+                | RepeatInterleave
+                | Roll
+                | RollDims
+                | Full
+                | FullLike
+                | Stack
         ) {
             return true;
+        }
+        if matches!(
+            op,
+            Softmax | LogSoftmax | MaskedSoftmax | LogSumExp | LogSumExpDims | LogSumExpKeepdim
+        ) {
+            return dtype.is_float();
         }
         matches!(dtype, DType::F32 | DType::F64)
             && matches!(
                 op,
                 Exp | Log
                     | Log1p
+                    | Sin
+                    | Cos
+                    | Tan
+                    | Asin
+                    | Acos
+                    | Atan
+                    | Sinh
+                    | Cosh
+                    | Tanh
+                    | Asinh
+                    | Acosh
+                    | Atanh
+                    | Sigmoid
+                    | Relu
+                    | LeakyRelu
+                    | Softplus
+                    | Silu
+                    | Deg2Rad
+                    | Rad2Deg
                     | Expm1
                     | Sqrt
                     | Recip
@@ -298,7 +353,26 @@ impl BackendDevice for CudaDevice {
                     | MeanKeepdim
                     | Fold
                     | Dot
+                    | Norm
+                    | NormL1
                     | Matmul
+                    | Mv
+                    | Addmm
+                    | Addmv
+                    | Outer
+                    | Addr
+                    | Gram
+                    | Fft
+                    | FftComplex
+                    | Ifft
+                    | Rfft
+                    | Irfft
+                    | Stft
+                    | Addbmm
+                    | Baddbmm
+                    | BatchedAddmm
+                    | BatchMv
+                    | BatchAddmv
                     | BroadcastMatmul
                     | BroadcastAdd
                     | BroadcastSub

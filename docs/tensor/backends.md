@@ -50,6 +50,17 @@ CUDA `where_cond` selects between all nine storage types using a U8 mask.
 It supports broadcasting and strided inputs. CUDA `flip` reverses axes for
 all nine types, including strided views with up to 32 axes.
 
+CUDA F32/F64 linear algebra uses cuBLAS for matrix and vector products,
+including `addmm`, `addmv`, `addr`, `gram`, the batched variants, and the
+scalar `dot` and norm reductions. Ordinary tensors use cuFFT for `fft`,
+`fft_complex`, `ifft`, `rfft`, `irfft` and `stft`. Spectral packing and
+cropping stay on the device.
+
+CUDA also supports typed constant padding, concatenation and stack, including
+strided inputs. Softmax, masked softmax, log softmax and log-sum-exp use
+existing CUDA tensor operations. Common trigonometric and activation
+functions use cuda-oxide kernels.
+
 CUDA eager arithmetic and automatic differentiation use F32 and F64.
 The Rust and Python APIs
 share the same operator registry. Use `x.supports("exp")` and

@@ -49,17 +49,18 @@ impl ActivationRule {
     pub(crate) fn softmax(x: &Tensor, output: &Tensor, dim: usize) -> Result<VjpRule> {
         // Retain one snapshot. Use the normal output directly except where
         // small probabilities or subtraction from one could lose digits.
-        let regular = output.with_cpu_storage_inner(|data, _| {
-            Ok(match data {
-                CpuStorageRef::F32(p) => p
-                    .iter()
-                    .fold(true, |ok, &v| ok & (f32::MIN_POSITIVE..0.99).contains(&v)),
-                CpuStorageRef::F64(p) => p
-                    .iter()
-                    .fold(true, |ok, &v| ok & (f64::MIN_POSITIVE..0.99).contains(&v)),
-                _ => false,
-            })
-        })?;
+        let regular = output.device().is_cuda()
+            || output.with_cpu_storage_inner(|data, _| {
+                Ok(match data {
+                    CpuStorageRef::F32(p) => p
+                        .iter()
+                        .fold(true, |ok, &v| ok & (f32::MIN_POSITIVE..0.99).contains(&v)),
+                    CpuStorageRef::F64(p) => p
+                        .iter()
+                        .fold(true, |ok, &v| ok & (f64::MIN_POSITIVE..0.99).contains(&v)),
+                    _ => false,
+                })
+            })?;
         let rule = if regular {
             Self::Softmax {
                 output: output.save_value("softmax")?,
@@ -127,6 +128,27 @@ impl ActivationRule {
             Self::Softmax { output, dim } => {
                 let y = ctx.output(output)?;
                 let dot = grad.mul(&y)?.sum_keepdim(*dim)?;
+                if grad.device().is_cuda() {
+                    let cutoff = match grad.dtype() {
+                        DType::F32 => f64::from(f32::MAX * f32::EPSILON / 8.),
+                        _ => f64::MAX * f64::EPSILON / 8.,
+                    };
+                    let wide = super::cast(grad, DType::F64)?;
+                    let probabilities = super::cast(&y, DType::F64)?;
+                    let large = super::cast(&dot.detach(), DType::F64)?
+                        .abs()?
+                        .gt_scalar(cutoff)?;
+                    let scale = large.where_cond(
+                        &Tensor::full(0.5f64, (), grad.device())?,
+                        &Tensor::full(1f64, (), grad.device())?,
+                    )?;
+                    let seeds = wide.broadcast_mul(&scale)?;
+                    let center = probabilities.mul(&seeds)?.sum_keepdim(*dim)?;
+                    let result = probabilities
+                        .mul(&seeds.broadcast_sub(&center)?)?
+                        .broadcast_div(&scale)?;
+                    return super::cast(&result, grad.dtype());
+                }
                 // Below half an ulp of MAX, subtracting dot cannot overflow
                 // even for a cotangent equal to the largest finite number.
                 let large = dot.with_cpu_storage_inner(|data, _| {

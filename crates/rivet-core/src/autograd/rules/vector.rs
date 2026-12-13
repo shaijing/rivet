@@ -90,6 +90,24 @@ impl Tensor {
     }
 }
 
+fn cuda_norm_direction(input: &Tensor, seed: &Tensor, p: f64) -> Result<Tensor> {
+    if input.elem_count() == 0 {
+        return input.zeros_like();
+    }
+    let x = cast(input, DType::F64)?;
+    let d = cast(seed, DType::F64)?;
+    let slope = if p == 1. {
+        x.detach().sign()?
+    } else {
+        let norm = x.norm()?;
+        let inactive = norm.detach().eq_scalar(0f64)?;
+        let safe = inactive.where_cond(&norm.ones_like()?, &norm)?;
+        x.broadcast_div(&safe)?
+    };
+    let value = slope.broadcast_mul(&d)?;
+    cast(&value, seed.dtype())
+}
+
 impl VectorRule {
     pub(in crate::autograd) fn push(
         &self,
@@ -115,6 +133,9 @@ impl VectorRule {
         match self {
             Self::Norm { input, dim, p } => {
                 let x = ctx.input(input, 0)?;
+                if x.device().is_cuda() && dim.is_none() && matches!(*p, 1. | 2.) {
+                    return cuda_norm_direction(&x, d, *p)?.sum_all()?.reshape(shape);
+                }
                 match *dim {
                     Some(axis) => push(&x, axis, *p, Function::Norm),
                     None => direction(&x.flatten_all()?, &d.flatten_all()?, *p, Function::Norm)?
@@ -154,6 +175,9 @@ impl VectorRule {
         match self {
             Self::Norm { input, dim, p } => {
                 let x = ctx.input(input, 0)?;
+                if x.device().is_cuda() && dim.is_none() && matches!(*p, 1. | 2.) {
+                    return cuda_norm_direction(&x, grad, *p);
+                }
                 if let Some(axis) = *dim {
                     let seed = if grad.rank() == x.rank() {
                         grad.squeeze(axis)?

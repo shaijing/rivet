@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct CudaStorage {
-    allocation: Arc<Allocation>,
+    pub(super) allocation: Arc<Allocation>,
     device: Arc<CudaDevice>,
 }
 
@@ -30,7 +30,7 @@ impl CudaStorage {
 // Matches View in rivet-kernels. All strides and offsets count elements.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-struct View {
+pub(super) struct View {
     offset: u64,
     rank: u64,
     dims: [u64; 32],
@@ -39,11 +39,11 @@ struct View {
 // SAFETY: fixed-width integers, fully initialized and no padding.
 unsafe impl DeviceCopy for View {}
 impl View {
-    fn checked(len: usize, l: &Layout) -> Result<Self> {
+    pub(super) fn checked(len: usize, l: &Layout) -> Result<Self> {
         Self::checked_with_axes(len, l, false)
     }
 
-    fn checked_with_axes(len: usize, l: &Layout, keep_axes: bool) -> Result<Self> {
+    pub(super) fn checked_with_axes(len: usize, l: &Layout, keep_axes: bool) -> Result<Self> {
         validate_layout_for_storage(l, len)?;
         let mut view = Self {
             offset: l.start_offset() as u64,
@@ -137,7 +137,7 @@ impl CudaDevice {
             .map(CudaStorage::from_buffer)
     }
 
-    fn kernel(&self, name: &str, dtype: DType) -> Result<Function> {
+    pub(super) fn kernel(&self, name: &str, dtype: DType) -> Result<Function> {
         self.state
             .modules
             .get_or_load_func(self.context(), name, kernel_suffix(dtype))
@@ -232,7 +232,7 @@ impl CudaStorage {
     }
     // Preserve broadcast and strided views when the producer uses this stream.
     // A different stream requires an ordered copy retained through launch.
-    fn operand<'a>(
+    pub(super) fn operand<'a>(
         &'a self,
         layout: &Layout,
         device: &CudaDevice,
@@ -276,6 +276,80 @@ impl CudaStorage {
         plan.run(&handle, d, &self.dense(x, d)?, &rhs.dense(y, d)?, &shape)
             .map(CudaStorage::from_buffer)
     }
+    pub(crate) fn vector_scalar(
+        &self,
+        layout: &Layout,
+        rhs: Option<(&Self, &Layout)>,
+        l1: bool,
+    ) -> Result<Self> {
+        if !matches!(self.dtype(), DType::F32 | DType::F64) {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: "cuda_vector_scalar",
+                dtype: self.dtype(),
+            });
+        }
+        let device = self.device();
+        let lhs = self.dense(layout, device)?;
+        let rhs = rhs.map(|(t, l)| t.dense(l, device)).transpose()?;
+        gemm::Blas::vector_scalar(device, &lhs, rhs.as_ref(), l1).map(Self::from_buffer)
+    }
+
+    pub(crate) fn affine_matmul(
+        &self,
+        left: &Layout,
+        rhs: &Self,
+        right: &Layout,
+        seed: Option<(&Self, &Layout)>,
+        shape: &Shape,
+        (alpha, beta): (f64, f64),
+    ) -> Result<Self> {
+        let device = self.device();
+        let len = checked_len(shape, self.dtype())?;
+        let (alpha, beta) = match self.dtype() {
+            DType::F32 => (f64::from(alpha as f32), f64::from(beta as f32)),
+            DType::F64 => (alpha, beta),
+            dtype => {
+                return Err(Error::UnsupportedDTypeForOp {
+                    op: "cuda_affine_matmul",
+                    dtype,
+                });
+            }
+        };
+        let seed = seed.filter(|_| beta != 0.);
+        if len == 0 || alpha == 0. || left.checked_elem_count()? == 0 {
+            return match seed {
+                Some((add, layout)) if len != 0 => {
+                    let add = add.copy_to(layout, device)?;
+                    add.scalar(
+                        &Layout::contiguous(shape.clone()),
+                        beta,
+                        crate::ops::BinaryOp::Mul,
+                    )
+                }
+                _ => BackendDevice::zeros(device, shape, self.dtype()),
+            };
+        }
+        let plan = gemm::Plan::for_operands(left.shape(), right.shape()).ok_or(
+            Error::UnsupportedBackendOperation {
+                op: "cuda_affine_matmul",
+            },
+        )?;
+        let seed = seed
+            .map(|(add, layout)| add.dense(layout, device)?.copy_buffer(device))
+            .transpose()?;
+        let handle = gemm::Plan::handle(device)?;
+        plan.run_scaled(
+            &handle,
+            device,
+            &self.dense(left, device)?,
+            &rhs.dense(right, device)?,
+            shape,
+            seed,
+            (alpha, beta),
+        )
+        .map(Self::from_buffer)
+    }
+
     pub(super) fn eval(
         &self,
         l: &Layout,

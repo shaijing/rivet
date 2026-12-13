@@ -256,7 +256,60 @@ impl LocalOp {
             Self::Sqrt => g.div(&x.sqrt()?)?.mul_scalar(0.5f64)?,
             Self::Reciprocal => g.neg()?.div(&x)?.div(&x)?,
             Self::Rsqrt => g.div(&x.sqrt()?)?.div(&x)?.mul_scalar(-0.5f64)?,
-            Self::Elu(_) | Self::Power(_) | Self::Numeric(_) => {
+            Self::Numeric(op) => {
+                use Unary::*;
+                let slope = match op {
+                    Sin => x.cos()?,
+                    Cos => x.sin()?.neg()?,
+                    Tan => x.tan()?.square()?.add_scalar(1f64)?,
+                    Asin | Acos => {
+                        let d = x.square()?.affine(-1., 1.)?.rsqrt()?;
+                        if matches!(op, Acos) { d.neg()? } else { d }
+                    }
+                    Atan => x.square()?.add_scalar(1f64)?.recip()?,
+                    Sinh => x.cosh()?,
+                    Cosh => x.sinh()?,
+                    Tanh => {
+                        let v = x.mul_scalar(2f64)?;
+                        v.sigmoid()?.mul(&v.neg()?.sigmoid()?)?.mul_scalar(4f64)?
+                    }
+                    Asinh => x.square()?.add_scalar(1f64)?.rsqrt()?,
+                    Acosh => x
+                        .sub_scalar(1f64)?
+                        .sqrt()?
+                        .recip()?
+                        .div(&x.add_scalar(1f64)?.sqrt()?)?,
+                    Atanh => x.square()?.affine(-1., 1.)?.recip()?,
+                    Deg2Rad => {
+                        return cast(&g.mul_scalar(std::f64::consts::PI / 180.)?, seed.dtype());
+                    }
+                    Rad2Deg => {
+                        return cast(&g.mul_scalar(180. / std::f64::consts::PI)?, seed.dtype());
+                    }
+                    LeakyRelu(alpha) => x
+                        .gt_scalar(0f64)?
+                        .where_cond(&x.ones_like()?, &Tensor::full(alpha, (), x.device())?)?,
+                    Softplus => x.sigmoid()?,
+                    Sigmoid | Silu => {
+                        let s = x.sigmoid()?;
+                        let d = s.mul(&x.neg()?.sigmoid()?)?;
+                        if matches!(op, Sigmoid) {
+                            d
+                        } else {
+                            let zero = x.zeros_like()?;
+                            let active = d.ne_scalar(0f64)?;
+                            s.add(&active.where_cond(&x, &zero)?.mul(&d)?)?
+                        }
+                    }
+                    _ => {
+                        return Err(Error::UnsupportedBackendOperation {
+                            op: "cuda_unary_backward",
+                        });
+                    }
+                };
+                g.mul(&slope)?
+            }
+            Self::Elu(_) | Self::Power(_) => {
                 return Err(Error::UnsupportedBackendOperation {
                     op: "cuda_unary_backward",
                 });
