@@ -2,7 +2,7 @@
 use super::{OperationInfo, Producer, ValueInfo};
 use super::{Primitive, TensorSpec, attributes};
 use crate::{DType, Device, Error, Result, Tensor, ir::ProgramEffect};
-use rivet_ir::{Element, Function, Op, RegionKind, TensorType};
+use rivet_ir::{Function, Op, RegionKind, TensorType};
 use std::sync::Arc;
 
 mod interpreter;
@@ -111,6 +111,7 @@ impl FrozenProgram {
             .enumerate()
             .map(|(i, s)| ValueInfo {
                 spec: s.clone(),
+                ty: s.value_type(),
                 producer: Producer::Argument(i),
             })
             .collect::<Vec<_>>();
@@ -121,6 +122,7 @@ impl FrozenProgram {
                     .enumerate()
                     .map(|(result, (s, _))| ValueInfo {
                         spec: s.clone(),
+                        ty: self.0.plan.types[step.info.results[result]].clone(),
                         producer: Producer::Operation { operation, result },
                     }),
             );
@@ -162,10 +164,7 @@ fn invalid(message: &str) -> Error {
 }
 
 pub(in crate::ir) fn spec(ty: TensorType) -> Result<TensorSpec> {
-    let dtype = match ty.element {
-        Element::F32 => DType::F32,
-        Element::F64 => DType::F64,
-    };
+    let dtype = ty.element.try_into()?;
     TensorSpec::new(ty.dims, dtype, Device::Cpu)
 }
 
@@ -214,7 +213,34 @@ pub(super) fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
                     &result.shape,
                     &Device::Cpu,
                 )?,
-                _ => return Err(invalid("invalid constant type")),
+                DType::F16 | DType::BF16 => {
+                    let bits = bits
+                        .into_iter()
+                        .map(|v| u16::try_from(v).map_err(|_| invalid("invalid 16-bit constant")))
+                        .collect::<Result<Vec<_>>>()?;
+                    if result.dtype == DType::F16 {
+                        Tensor::from_vec(
+                            bits.into_iter().map(half::f16::from_bits).collect(),
+                            &result.shape,
+                            &Device::Cpu,
+                        )?
+                    } else {
+                        Tensor::from_vec(
+                            bits.into_iter().map(half::bf16::from_bits).collect(),
+                            &result.shape,
+                            &Device::Cpu,
+                        )?
+                    }
+                }
+                dtype => {
+                    let raw = bits.into_iter().map(|v| v as i64).collect::<Vec<_>>();
+                    let t = Tensor::from_vec(raw.clone(), &result.shape, &Device::Cpu)?
+                        .to_dtype(dtype)?;
+                    if t.to_dtype(DType::I64)?.to_vec::<i64>()? != raw {
+                        return Err(invalid("integer constant out of range"));
+                    }
+                    t
+                }
             };
             Primitive::Constant(value)
         }
@@ -285,7 +311,7 @@ impl FrozenProgram {
                     let result = if let Some(body) = body {
                         body.steps[id - body.inputs.len()].spec.clone()
                     } else {
-                        spec(plan.values[id].ty.clone())?
+                        spec(plan.values[id].tensor_type().map_err(super::compilation)?)?
                     };
                     Ok((result, plan.slots[id]))
                 })
@@ -310,7 +336,7 @@ impl FrozenProgram {
                     let specs = step
                         .operands
                         .iter()
-                        .map(|&i| spec(plan.values[i].ty.clone()))
+                        .map(|&i| spec(plan.values[i].tensor_type().map_err(super::compilation)?))
                         .collect::<Result<Vec<_>>>()?;
                     if op.infer(&specs.iter().collect::<Vec<_>>())? != results[0].0 {
                         return Err(invalid("result signature mismatch"));
@@ -348,6 +374,7 @@ impl FrozenProgram {
                 slot_count: plan.slot_count,
                 returns,
                 output_ids: plan.returns,
+                types: plan.values.into_iter().map(|v| v.ty).collect(),
             },
         })))
     }

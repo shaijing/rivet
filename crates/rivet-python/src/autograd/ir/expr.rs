@@ -109,6 +109,12 @@ impl PyExpr {
             Ok(expr.get().inner.clone())
         } else if let Ok(tensor) = value.cast::<PyTensor>() {
             self.inner.constant(&tensor.get().inner).map_err(invalid)
+        } else if self.inner.spec().dtype.is_int()
+            && value.is_exact_instance_of::<pyo3::types::PyInt>()
+        {
+            self.inner
+                .integer(value.extract::<i64>()?, self.inner.spec().dtype)
+                .map_err(invalid)
         } else {
             self.inner.scalar(value.extract::<f64>()?).map_err(invalid)
         }

@@ -19,6 +19,13 @@ impl Program {
     /// Certify a homogeneous function of its inputs. Constants may occur
     /// only as coefficients. No probe at a numerical point establishes this.
     pub fn verify_linear(&self) -> Result<LinearMap> {
+        if self.inputs().iter().any(|s| s.dtype.is_int()) {
+            return Err(invalid(
+                "verify_linear",
+                0,
+                "discrete values have Float0 tangents",
+            ));
+        }
         use Primitive::*;
         use Role::*;
 
@@ -42,6 +49,9 @@ impl Program {
                 continue;
             }
             let reject = |why| invalid(step.op.name(), i, why);
+            if step.spec.dtype.is_int() {
+                return Err(reject("discrete result has a Float0 tangent"));
+            }
             let shape = &step.spec.shape;
             let out = match (&step.op, args.as_slice()) {
                 (Loop(l), [Direction(_), ..]) if l.fixed() && l.info.input.is_none() => {

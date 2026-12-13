@@ -81,11 +81,9 @@ fn cast_preserves_half_and_integer_recording_boundaries() -> Result<()> {
         assert!(
             matches!(x.to_dtype(dtype),Err(Error::Autograd(e)) if e.kind==AutogradErrorKind::BackwardUnsupported)
         );
-        assert!(
-            Primitive::Cast(dtype)
-                .infer(&[&TensorSpec::of(&x)])
-                .is_err()
-        );
+        let output = Primitive::Cast(dtype).infer(&[&TensorSpec::of(&x)])?;
+        assert_eq!(output.dtype, dtype);
+        assert_eq!(output.value_type().has_tensor_tangent(), dtype.is_float());
         assert_eq!(x.detach().to_dtype(dtype)?.dtype(), dtype);
     }
     x.to_dtype(DType::F64)?.square()?.sum_all()?.backward()?;

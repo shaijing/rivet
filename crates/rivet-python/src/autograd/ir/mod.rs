@@ -14,6 +14,7 @@ mod mapping;
 mod operations;
 mod partial;
 mod registry;
+mod types;
 use super::tree::Tree;
 use crate::tensor::PyTensor;
 pub(crate) use expr::PyExpr;
@@ -34,6 +35,7 @@ use rivet_core::{
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
     operations::register(m)?;
+    types::register(m)?;
     m.add_class::<backend::Registry>()?;
     expression::register(m)?;
     m.add_class::<frozen::PyFrozenProgram>()?;
@@ -470,6 +472,10 @@ struct PyProgramEffect(rivet_core::autograd::ProgramEffect);
 
 #[pymethods]
 impl PyProgramEffect {
+    #[getter]
+    fn value_type(&self) -> types::PyValueType {
+        types::PyValueType(self.0.value_type())
+    }
     #[getter]
     fn path(&self) -> Vec<usize> {
         self.0.path.clone()

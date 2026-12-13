@@ -32,7 +32,7 @@ def test_builtin_probes_check_real_attributes_and_transform_restrictions(dtype):
     assert result.outputs == [TensorSpec.of(op.execute(x))]
     for bad, arg in [
         (Primitive("sum", axes=[1]), x),
-        (op, Tensor([2, 3], dtype="int64")),
+        (Primitive("log"), Tensor([2, 3], dtype="int64")),
     ]:
         answer = r.query(bad, [TensorSpec.of(arg)])
         assert not answer.supported and answer.restriction and not answer.outputs
@@ -141,6 +141,6 @@ def test_activity_is_structural_and_separate_from_rule_support():
     assert answer.input_tangents == ["active", "zero", "unused"]
     assert not answer.supported and answer.restriction
     integer = TensorSpec((2,), dtype="int64")
-    unsupported = r.query(Primitive("neg"), [integer], "jvp")
-    assert unsupported.input_tangents == ["no_tangent"]
-    assert not unsupported.supported and unsupported.restriction
+    discrete = r.query(Primitive("neg"), [integer], "jvp")
+    assert discrete.input_tangents == ["float0"]
+    assert discrete.supported

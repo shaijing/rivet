@@ -34,6 +34,12 @@ static inline double rv_sigmoid(double x) {
     double z = exp(x);
     return z / (1.0 + z);
 }
+#define RV_READ(T) static inline T rv_##T(const unsigned char *p) { T x; memcpy(&x, p, sizeof x); return x; }
+RV_READ(uint8_t)
+RV_READ(uint32_t)
+RV_READ(int16_t)
+RV_READ(int32_t)
+RV_READ(int64_t)
 static inline float rv_float(const unsigned char *p) {
     float x;
     memcpy(&x, p, sizeof x);
@@ -50,6 +56,11 @@ void rivet_run(const void *const *inputs, void *const *outputs, unsigned char *s
 
 fn ty(dtype: DType) -> &'static str {
     match dtype {
+        DType::U8 => "uint8_t",
+        DType::U32 => "uint32_t",
+        DType::I16 => "int16_t",
+        DType::I32 => "int32_t",
+        DType::I64 => "int64_t",
         DType::F32 => "float",
         DType::F64 => "double",
         _ => unreachable!("validated IR precision"),
@@ -656,11 +667,25 @@ fn native_special(op: crate::Special) -> Option<&'static str> {
 }
 
 pub(super) fn check(p: &Program) -> Result<()> {
+    if let Some(s) = p
+        .inputs()
+        .iter()
+        .chain(p.body.steps.iter().map(|s| &s.spec))
+        .find(|s| matches!(s.dtype, DType::F16 | DType::BF16))
+    {
+        return Err(Error::UnsupportedDTypeForOp {
+            op: "native",
+            dtype: s.dtype,
+        });
+    }
     if let Some(s) = p.body.steps.iter().find(|s| {
-        matches!(
-            s.op,
-            Primitive::Branch(_) | Primitive::LoopGuard | Primitive::LoopIndex
-        ) || matches!(s.op, Primitive::Special(op) if native_special(op).is_none())
+        // C conversions from out-of-range floats to integers are undefined.
+        matches!(s.op,Primitive::Cast(to) if to.is_int() && p.spec(s.args[0]).dtype.is_float())
+            || matches!(
+                s.op,
+                Primitive::Branch(_) | Primitive::LoopGuard | Primitive::LoopIndex
+            )
+            || matches!(s.op, Primitive::Special(op) if native_special(op).is_none())
     }) {
         return Err(Error::UnsupportedBackendOperation { op: s.op.name() });
     }

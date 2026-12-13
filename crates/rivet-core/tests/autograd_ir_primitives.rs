@@ -137,7 +137,7 @@ fn malformed_programs_fail_in_both_paths() -> Result<()> {
         (Op::Add, vec![&x]),
         (Op::Sin, vec![]),
         (Op::Scalar(1., DType::F32), vec![&x]),
-        (Op::Scalar(1., DType::I64), vec![]),
+        (Op::Scalar(1.5, DType::I64), vec![]),
         (Op::Constant(x.require_grad()?), vec![]),
         (Op::Log, vec![&integer]),
         (Op::Add, vec![&x, &f64_input]),

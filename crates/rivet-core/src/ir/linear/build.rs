@@ -169,6 +169,11 @@ impl Program {
             let slot = selected
                 .get_mut(id)
                 .ok_or_else(|| invalid("linearize", i, "unknown target"))?;
+            // Float0 has no numerical direction, even when the dense API
+            // supplies a positional placeholder for an integer input.
+            if !self.body.plan.values[id].ty.has_tensor_tangent() {
+                continue;
+            }
             if slot.replace(i).is_some() {
                 return Err(invalid("linearize", i, "repeated target identity"));
             }
@@ -214,7 +219,11 @@ impl Program {
                 directions.push(Some(draft.input(pos)));
                 continue;
             }
-            if !live[self.body.inputs.len() + i] {
+            if !self.body.plan.values[self.inputs().len() + i]
+                .ty
+                .has_tensor_tangent()
+                || !live[self.body.inputs.len() + i]
+            {
                 directions.push(None);
                 continue;
             }

@@ -206,7 +206,8 @@ impl RegionKind {
                     || m.history
                     || m.reverse
                     || m.input == Some(1)
-                    || args[1] != scalar
+                    || !args[1].dims.is_empty()
+                    || args[1].element != crate::Element::I64
                     || body.inputs != args
                     || body.outputs.len() != 1
                 {
@@ -240,9 +241,18 @@ impl RegionKind {
                     {
                         return Err(err());
                     }
-                } else if args[1] != scalar
-                    || args[2] != scalar
-                    || body.inputs != [scalar, output.clone()]
+                } else if !args[1].dims.is_empty()
+                    || (args[1] != scalar
+                        && !matches!(
+                            args[1].element,
+                            crate::Element::U8
+                                | crate::Element::U32
+                                | crate::Element::I16
+                                | crate::Element::I32
+                                | crate::Element::I64
+                        ))
+                    || args[2] != args[1]
+                    || body.inputs != [args[1].clone(), output.clone()]
                 {
                     return Err(err());
                 }

@@ -142,6 +142,7 @@ pub(super) struct ExecutionPlan {
     pub slot_count: usize,
     pub returns: Vec<usize>,
     pub output_ids: Vec<usize>,
+    pub types: Vec<crate::ir::ValueType>,
 }
 
 impl ExecutionPlan {

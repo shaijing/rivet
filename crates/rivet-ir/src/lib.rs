@@ -19,11 +19,9 @@ pub struct IrError(pub String);
 
 type Result<T> = std::result::Result<T, IrError>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Element {
-    F32,
-    F64,
-}
+mod abstract_value;
+pub use ElementType as Element;
+pub use abstract_value::*;
 
 /// Logical type independent of placement and storage.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

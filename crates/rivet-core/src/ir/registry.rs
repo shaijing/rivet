@@ -115,6 +115,7 @@ pub enum PrimitiveTangent {
     Active,
     Zero,
     Unused,
+    Float0,
     NoTangent,
     /// A rejected signature has no graph on which to infer activity.
     Unknown,
@@ -126,6 +127,7 @@ impl PrimitiveTangent {
             Self::Active => "active",
             Self::Zero => "zero",
             Self::Unused => "unused",
+            Self::Float0 => "float0",
             Self::NoTangent => "no_tangent",
             Self::Unknown => "unknown",
         }
@@ -136,7 +138,7 @@ impl PrimitiveTangent {
         let Some(program) = program else {
             return inputs
                 .iter()
-                .map(|s| if s.dtype.is_int() { NoTangent } else { Unknown })
+                .map(|s| if s.dtype.is_int() { Float0 } else { Unknown })
                 .collect();
         };
         let mut activity = vec![Unused; program.body.uses.len()];
@@ -148,13 +150,14 @@ impl PrimitiveTangent {
             if path == Unused {
                 continue;
             }
-            let stopped = matches!(
-                step.op,
-                Primitive::Less
-                    | Primitive::LoopIndex
-                    | Primitive::StopGradient
-                    | Primitive::Powf(0.)
-            );
+            let stopped = step.spec.dtype.is_int()
+                || matches!(
+                    step.op,
+                    Primitive::Less
+                        | Primitive::LoopIndex
+                        | Primitive::StopGradient
+                        | Primitive::Powf(0.)
+                );
             for (pos, &arg) in step.args.iter().enumerate() {
                 let stopped = stopped
                     || matches!(&step.op, Primitive::Loop(l) if !l.scan() && (pos==1||(!l.info.counted&&pos==2)))
@@ -171,7 +174,7 @@ impl PrimitiveTangent {
         activity.truncate(inputs.len());
         for (slot, spec) in activity.iter_mut().zip(inputs) {
             if spec.dtype.is_int() {
-                *slot = NoTangent;
+                *slot = Float0;
             }
         }
         activity

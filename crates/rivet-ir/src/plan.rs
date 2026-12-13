@@ -28,7 +28,7 @@ pub enum Producer {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ValueInfo {
-    pub ty: TensorType,
+    pub ty: crate::ValueType,
     pub producer: Producer,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -60,6 +60,11 @@ pub struct Step {
     pub source: usize,
     pub result_index: usize,
 }
+impl ValueInfo {
+    pub fn tensor_type(&self) -> Result<TensorType> {
+        self.ty.as_tensor()?.specialize(&Default::default())
+    }
+}
 impl ExecutionPlan {
     pub fn slot(&self, id: ValueId) -> Result<usize> {
         self.slots
@@ -74,24 +79,26 @@ impl ExecutionPlan {
             .map(|&id| {
                 self.values
                     .get(id)
-                    .map(|v| v.ty.clone())
-                    .ok_or_else(|| invalid("unknown result"))
+                    .ok_or_else(|| invalid("unknown result"))?
+                    .tensor_type()
             })
             .collect()
     }
-    pub(crate) fn projections(&self) -> Vec<Step> {
+    pub(crate) fn projections(&self) -> Result<Vec<Step>> {
         self.steps
             .iter()
             .flat_map(|step| {
                 step.results
                     .iter()
                     .enumerate()
-                    .map(move |(result_index, &id)| Step {
-                        op: step.op.project(result_index),
-                        args: step.operands.to_vec(),
-                        result: self.values[id].ty.clone(),
-                        source: step.source,
-                        result_index,
+                    .map(move |(result_index, &id)| {
+                        Ok(Step {
+                            op: step.op.project(result_index),
+                            args: step.operands.to_vec(),
+                            result: self.values[id].tensor_type()?,
+                            source: step.source,
+                            result_index,
+                        })
                     })
             })
             .collect()
@@ -107,12 +114,31 @@ pub(crate) fn spec(ctx: &Context, handle: TypeHandle) -> Result<TensorType> {
         .downcast_ref::<ArrayType>()
         .ok_or_else(|| invalid("expected rivet.tensor"))?;
     let element = tensor.element.deref(ctx);
-    let dtype = if element.is::<FP32Type>() {
+    use pliron::builtin::types::{BF16Type, FP16Type, IntegerType, Signedness::*};
+    let dtype = if let Some(i) = element.downcast_ref::<IntegerType>() {
+        match (i.width(), i.signedness()) {
+            (1, Signless) => Element::Bool,
+            (8, Unsigned) => Element::U8,
+            (32, Unsigned) => Element::U32,
+            (16, Signed) => Element::I16,
+            (32, Signed) => Element::I32,
+            (64, Signed) => Element::I64,
+            _ => return Err(invalid("unsupported integer type")),
+        }
+    } else if element.is::<FP16Type>() {
+        Element::F16
+    } else if element.is::<BF16Type>() {
+        Element::BF16
+    } else if element.is::<crate::dialect::Complex64Type>() {
+        Element::C64
+    } else if element.is::<crate::dialect::Complex128Type>() {
+        Element::C128
+    } else if element.is::<FP32Type>() {
         Element::F32
     } else if element.is::<FP64Type>() {
         Element::F64
     } else {
-        return Err(invalid("expected an F32 or F64 element type"));
+        return Err(invalid("unsupported tensor element type"));
     };
     Ok(TensorType {
         element: dtype,
@@ -187,7 +213,7 @@ pub(crate) fn plan_block(
         .iter()
         .enumerate()
         .map(|(i, t)| ValueInfo {
-            ty: t.clone(),
+            ty: t.value_type(),
             producer: Producer::Argument(i),
         })
         .collect::<Vec<_>>();
@@ -242,7 +268,7 @@ pub(crate) fn plan_block(
             .0;
         let operation = Op::decode(ctx, ptr)?;
 
-        let mut args = SmallVec::with_capacity(op.get_num_operands());
+        let mut args: SmallVec<[ValueId; 4]> = SmallVec::with_capacity(op.get_num_operands());
         let mut release = Vec::new();
         for operand in op.operands() {
             let binding = bindings
@@ -262,8 +288,31 @@ pub(crate) fn plan_block(
         let mut results = SmallVec::with_capacity(op.get_num_results());
         for (result, value) in op.results().enumerate() {
             let id = values.len();
+            let mut ty = spec(ctx, value.get_type(ctx))?.value_type();
+            let weak = match &operation {
+                Op::Scalar(_) => true,
+                Op::Region(crate::RegionKind::Call, bodies) => {
+                    let body = &bodies[0];
+                    body.values[body.returns[result]].ty.as_tensor()?.weak_type
+                }
+                Op::Region(..)
+                | Op::Cast
+                | Op::Bound
+                | Op::Less
+                | Op::LoopIndex
+                | Op::LoopGuard => false,
+                _ => {
+                    !args.is_empty()
+                        && args
+                            .iter()
+                            .all(|&i| values[i].ty.as_tensor().is_ok_and(|s| s.weak_type))
+                }
+            };
+            if let crate::ValueType::Tensor(t) = &mut ty {
+                t.weak_type = weak
+            }
             values.push(ValueInfo {
-                ty: spec(ctx, value.get_type(ctx))?,
+                ty,
                 producer: Producer::Operation {
                     operation: steps.len(),
                     result,
@@ -376,7 +425,7 @@ impl Function {
             )
             .map(|v| v.num_uses(&self.ctx))
             .collect();
-        let steps = bind_steps(plan.projections(), &inputs, resolve)?;
+        let steps = bind_steps(plan.projections().map_err(&error)?, &inputs, resolve)?;
         Ok(FrozenBlock {
             inputs,
             steps,
@@ -416,7 +465,7 @@ impl ExecutionPlan {
         for (i, t) in self.inputs.iter().enumerate() {
             if self.values.get(i)
                 != Some(&ValueInfo {
-                    ty: t.clone(),
+                    ty: t.value_type(),
                     producer: Producer::Argument(i),
                 })
             {
@@ -439,11 +488,13 @@ impl ExecutionPlan {
         }
         if self.values.len() != next
             || self.returns.len() != self.outputs.len()
-            || self
-                .returns
-                .iter()
-                .zip(&self.outputs)
-                .any(|(&i, t)| self.values.get(i).map(|v| &v.ty) != Some(t))
+            || self.returns.iter().zip(&self.outputs).any(|(&i, t)| {
+                self.values
+                    .get(i)
+                    .and_then(|v| v.tensor_type().ok())
+                    .as_ref()
+                    != Some(t)
+            })
         {
             return Err(invalid("invalid return definitions"));
         }

@@ -86,12 +86,15 @@ def test_half_and_integer_targets_remain_outside_tracked_casts(dtype):
     assert error.value.kind == "BackwardUnsupported"
     with no_grad():
         assert not x.astype(dtype).requires_grad
-    with pytest.raises(ValueError):
-        make_ir(lambda t: t.astype(dtype), x)
+    p = make_ir(lambda t: t.astype(dtype), x)
     op = Primitive("cast", dtype=dtype)
-    assert not PrimitiveRegistry().query(op, [TensorSpec.of(x)]).supported
-    with pytest.raises(ValueError):
-        op.execute(x.detach())
+    assert PrimitiveRegistry().query(op, [TensorSpec.of(x)]).supported
+    assert op.execute(x.detach()).dtype == dtype
+    assert p.freeze()(x.detach()).dtype == dtype
+    expected = "float0" if dtype in ("int32", "uint8") else "tensor"
+    assert p.values[p.outputs[0]].tangent_type.kind == expected
+    with pytest.raises(AutogradError):
+        p(x)
 
 
 @pytest.mark.parametrize("low", ["float16", "bfloat16"])

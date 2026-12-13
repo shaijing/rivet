@@ -34,6 +34,76 @@ impl Program {
         self.jvp_active(&vec![true; self.body.inputs.len()])
     }
 
+    /// Flat JVP ABI without storage for Float0 slots. Primals retain all
+    /// positions. Only differentiable leaves supply or receive directions.
+    pub fn jvp_compact(&self) -> Result<Self> {
+        let active = self.tensor_positions();
+        let output_count = self.outputs().len();
+        if active.is_empty() {
+            return self.with_zero_directions();
+        }
+        let p = self.differentiated(&active, false, false)?;
+        let mut ids = p.outputs()[..output_count].to_vec();
+        ids.extend(
+            self.outputs()
+                .iter()
+                .enumerate()
+                .filter(|&(_, &id)| self.body.plan.values[id].ty.has_tensor_tangent())
+                .map(|(i, _)| p.outputs()[output_count + i]),
+        );
+        Ok(p.pruned_outputs(&ids))
+    }
+
+    /// Flat VJP ABI. Seeds and returned gradients omit Float0 positions.
+    pub fn vjp_compact(&self) -> Result<Self> {
+        let active = self.tensor_positions();
+        let outputs = self
+            .outputs()
+            .iter()
+            .copied()
+            .filter(|&id| self.body.plan.values[id].ty.has_tensor_tangent())
+            .collect::<Vec<_>>();
+        if active.is_empty() || outputs.is_empty() {
+            let mut inputs = self.inputs().to_vec();
+            inputs.extend(outputs.iter().map(|&id| self.spec(id).clone()));
+            let mut trace = Trace::new(&inputs)?;
+            self.append_to(&mut trace, (0..self.inputs().len()).collect(), false)?;
+            let ids = Self::zeros(&mut trace, active.iter().map(|&i| self.spec(i)))?;
+            return Ok(trace.finish(inputs, &ids)?.pruned());
+        }
+        self.pruned_outputs(&outputs)
+            .differentiated(&active, true, false)
+    }
+
+    fn tensor_positions(&self) -> Vec<usize> {
+        (0..self.inputs().len())
+            .filter(|&i| self.body.plan.values[i].ty.has_tensor_tangent())
+            .collect()
+    }
+    fn zeros<'a>(
+        trace: &mut Trace,
+        specs: impl Iterator<Item = &'a super::TensorSpec>,
+    ) -> Result<Vec<usize>> {
+        specs
+            .map(|s| {
+                let zero = crate::Tensor::zeros((), s.dtype, &s.device)?.broadcast_as(&s.shape)?;
+                trace.push(Primitive::Constant(zero), &[], s)
+            })
+            .collect()
+    }
+    fn with_zero_directions(&self) -> Result<Self> {
+        let mut trace = Trace::copy_of(self)?;
+        let mut ids = self.outputs().to_vec();
+        ids.extend(Self::zeros(
+            &mut trace,
+            self.outputs()
+                .iter()
+                .map(|&i| self.spec(i))
+                .filter(|s| s.dtype.is_float()),
+        )?);
+        trace.finish(self.inputs().to_vec(), &ids)
+    }
+
     pub(super) fn jvp_active(&self, active: &[bool]) -> Result<Self> {
         let targets = active
             .iter()
@@ -51,7 +121,10 @@ impl Program {
 
     /// Differentiate a program with one rank-zero output in every input.
     pub fn grad(&self) -> Result<Self> {
-        if self.body.outputs.len() != 1 || self.spec(self.body.outputs[0]).shape.rank() != 0 {
+        if self.body.outputs.len() != 1
+            || self.spec(self.body.outputs[0]).shape.rank() != 0
+            || !self.spec(self.body.outputs[0]).dtype.is_float()
+        {
             return Err(Error::InvalidArgument {
                 op: "grad",
                 reason: "expected exactly one scalar program output",

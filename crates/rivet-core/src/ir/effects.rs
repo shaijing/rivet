@@ -11,6 +11,16 @@ pub struct ProgramEffect {
     pub batch_rank: usize,
 }
 
+impl ProgramEffect {
+    /// Type of the explicit key or the ordering token carried by the effect.
+    pub fn value_type(&self) -> super::ValueType {
+        if self.key.is_some() {
+            super::ValueType::RandomKey("default".into())
+        } else {
+            super::ValueType::Token(self.op.into())
+        }
+    }
+}
 impl Program {
     pub fn effects(&self) -> Vec<ProgramEffect> {
         let mut out = vec![];

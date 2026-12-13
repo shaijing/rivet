@@ -19,7 +19,18 @@ use pliron::{
 use std::collections::HashMap;
 
 pub(crate) fn tensor_type(ctx: &mut Context, spec: TensorType) -> TypeHandle {
+    use pliron::builtin::types::{BF16Type, FP16Type, IntegerType, Signedness::*};
     let element = match spec.element {
+        Element::Bool => IntegerType::get(ctx, 1, Signless).into(),
+        Element::U8 => IntegerType::get(ctx, 8, Unsigned).into(),
+        Element::U32 => IntegerType::get(ctx, 32, Unsigned).into(),
+        Element::I16 => IntegerType::get(ctx, 16, Signed).into(),
+        Element::I32 => IntegerType::get(ctx, 32, Signed).into(),
+        Element::I64 => IntegerType::get(ctx, 64, Signed).into(),
+        Element::F16 => FP16Type::get(ctx).into(),
+        Element::BF16 => BF16Type::get(ctx).into(),
+        Element::C64 => crate::dialect::Complex64Type::get(ctx).into(),
+        Element::C128 => crate::dialect::Complex128Type::get(ctx).into(),
         Element::F32 => FP32Type::get(ctx).into(),
         Element::F64 => FP64Type::get(ctx).into(),
     };
@@ -133,7 +144,7 @@ impl Builder {
     /// Per-result compatibility view. Effect-only operations are retained
     /// in prefix_plan, where they have an empty result list.
     pub fn prefix(&self) -> Result<Vec<crate::Step>> {
-        Ok(self.prefix_plan()?.projections())
+        self.prefix_plan()?.projections()
     }
 
     /// Finalize a primal whose residual results were discovered during traversal.

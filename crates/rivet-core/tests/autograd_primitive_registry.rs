@@ -127,8 +127,8 @@ fn activity_is_structural_and_separate_from_rule_support() -> Result<()> {
     assert_eq!(answer.input_tangents, [Active, Zero, Unused]);
     assert!(!answer.supported());
     let integer = TensorSpec::new(2, DType::I64, Device::Cpu)?;
-    let unsupported = registry.query(&Primitive::Neg, &[integer], Jvp)?;
-    assert_eq!(unsupported.input_tangents, [NoTangent]);
-    assert!(!unsupported.supported());
+    let discrete = registry.query(&Primitive::Neg, &[integer], Jvp)?;
+    assert_eq!(discrete.input_tangents, [Float0]);
+    assert!(discrete.supported());
     Ok(())
 }

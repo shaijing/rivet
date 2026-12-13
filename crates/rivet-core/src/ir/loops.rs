@@ -8,7 +8,12 @@ fn invalid(reason: &'static str) -> Error {
 
 pub(super) fn check_index(x: &Tensor) -> Result<Tensor> {
     let value = x.detach();
+    if x.dtype().is_int() {
+        return Ok(value);
+    }
     let limit = match x.dtype() {
+        DType::F16 => 1u64 << 11,
+        DType::BF16 => 1u64 << 8,
         DType::F32 => 1u64 << 24,
         _ => 1u64 << 53,
     } as f64;
@@ -84,9 +89,14 @@ impl Expr {
         body: &Program,
         max_steps: usize,
     ) -> Result<Self> {
-        let index = TensorSpec::new((), self.spec.dtype, self.spec.device.clone())?;
-        if lower.spec() != &index || upper.spec() != &index {
-            return Err(invalid("expected scalar bounds with the carry dtype"));
+        let index = TensorSpec::new((), lower.spec.dtype, self.spec.device.clone())?;
+        if lower.spec() != &index
+            || upper.spec() != &index
+            || (!index.dtype.is_int() && index.dtype != self.spec.dtype)
+        {
+            return Err(invalid(
+                "expected matching integer bounds or scalar bounds with the carry dtype",
+            ));
         }
         let signature_inputs = [index, self.spec().clone()];
         signature(body, &signature_inputs, self.spec())?;
@@ -139,7 +149,7 @@ impl Loop {
     pub(super) fn fixed(&self) -> bool {
         self.scan() || self.info.counted
     }
-    fn body(&self) -> &Program {
+    pub(super) fn body(&self) -> &Program {
         self.regions.last().expect("verified loop body")
     }
     pub(super) fn scan(&self) -> bool {
@@ -274,13 +284,14 @@ impl Loop {
         let m = self.info;
         let counted = self.regions.len() == 1;
         let bounds = if counted {
-            let read = |t: &Tensor| check_index(t)?.to_dtype(DType::F64)?.to_scalar::<f64>();
+            let read = |t: &Tensor| check_index(t)?.to_dtype(DType::I64)?.to_scalar::<i64>();
             Some((read(&xs[1])?, read(&xs[2])?))
         } else {
             None
         };
         if let Some((lo, hi)) = bounds
-            && hi - lo > m.limit as f64
+            && hi > lo
+            && hi.abs_diff(lo) > m.limit as u64
         {
             return Err(invalid("loop exceeded max_steps"));
         }
@@ -292,12 +303,12 @@ impl Loop {
         let derivative = self.derivative()?;
         for step in 0..=m.limit {
             let inputs = if let Some((lo, hi)) = bounds {
-                let i = lo + step as f64;
-                if i >= hi {
+                if hi <= lo || step as u64 >= hi.abs_diff(lo) {
                     break;
                 }
                 vec![
-                    Primitive::Scalar(i, carry.dtype()).execute(&[])?,
+                    Tensor::full(lo.wrapping_add_unsigned(step as u64), (), carry.device())?
+                        .to_dtype(xs[1].dtype())?,
                     carry.clone(),
                 ]
             } else {
@@ -408,6 +419,24 @@ impl Loop {
         } else {
             c.zero()?
         };
+        // A symbolic sequence can specialize to length zero after the
+        // body was traced. The carry map is the identity and no frame runs.
+        if m.limit == 0 && self.scan() {
+            if let Some(slot) = history {
+                *slot = Some(c.empty(&outputs[1])?);
+                return Ok(c);
+            }
+            if m.transpose
+                && let Some(j) = m.input
+                && j != 0
+            {
+                return args[j].zero();
+            }
+            if m.history && !m.transpose {
+                return c.empty(&outputs[1]);
+            }
+            return Ok(d);
+        }
         let mut ys = vec![];
         let mut tape = vec![];
         let derivative = self.derivative()?;
@@ -501,7 +530,7 @@ trait StepValue: ScanValue {
 }
 impl StepValue for Tensor {
     fn offset(&self, i: usize) -> Result<Self> {
-        self.add(&Primitive::Scalar(i as f64, self.dtype()).execute(&[])?)
+        self.add(&Tensor::full(i as i64, (), self.device())?)
     }
     fn eval(p: &Program, kernel: Option<&CompiledProgram>, args: &[Self]) -> Result<Vec<Self>> {
         kernel.map_or_else(|| p.run(args), |k| k.run(args))
@@ -515,7 +544,7 @@ impl StepValue for Tensor {
 }
 impl StepValue for Expr {
     fn offset(&self, i: usize) -> Result<Self> {
-        self.add(&self.scalar(i as f64)?)
+        self.add(&self.integer(i as i64, DType::I64)?)
     }
     fn eval(p: &Program, kernel: Option<&CompiledProgram>, args: &[Self]) -> Result<Vec<Self>> {
         debug_assert!(kernel.is_none());
@@ -593,15 +622,7 @@ impl Expr {
         if lower >= upper {
             return Ok(self.clone());
         }
-        let limit = if self.spec.dtype == DType::F32 {
-            1u64 << 24
-        } else {
-            1u64 << 53
-        };
-        if lower.unsigned_abs() as u64 >= limit || upper.unsigned_abs() as u64 >= limit {
-            return Err(invalid("expected exactly representable integer bounds"));
-        }
-        let start = self.scalar(lower as f64)?;
+        let start = self.integer(lower as i64, DType::I64)?;
         let (body, args) = self.trace_step(&start, &start.spec.shape, |c, i| Ok(vec![f(i, c)?]))?;
         let op = Loop::new(
             LoopInfo {

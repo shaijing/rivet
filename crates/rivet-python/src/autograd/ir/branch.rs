@@ -139,22 +139,34 @@ fn switch<'py>(
     choose(index, &branches, operands, false)
 }
 
-fn bound(anchor: &Expr, x: &Bound<'_, PyAny>) -> PyResult<Expr> {
+fn bound(anchor: &Expr, x: &Bound<'_, PyAny>, integer: bool) -> PyResult<Expr> {
     if let Ok(expr) = x.cast::<PyExpr>() {
-        return Ok(expr.get().inner.clone());
+        let value = &expr.get().inner;
+        if integer && value.spec().dtype != rivet_core::DType::I64 {
+            return value.to_dtype(rivet_core::DType::I64).map_err(failure);
+        }
+        return Ok(value.clone());
     }
+    let dtype = if integer {
+        rivet_core::DType::I64
+    } else {
+        anchor.spec().dtype
+    };
     if let Ok(t) = x.cast::<PyTensor>() {
         let t = &t.get().inner;
         if t.rank() != 0 || !t.dtype().is_int() {
             return Err(PyValueError::new_err("expected a scalar integer bound"));
         }
         return anchor
-            .constant(&t.to_dtype(anchor.spec().dtype).map_err(failure)?)
+            .constant(&t.to_dtype(dtype).map_err(failure)?)
             .map_err(failure);
     }
-    anchor
-        .scalar(x.cast_exact::<PyInt>()?.extract::<i64>()? as f64)
-        .map_err(failure)
+    let n = x.cast_exact::<PyInt>()?.extract::<i64>()?;
+    if integer {
+        anchor.integer(n, dtype).map_err(failure)
+    } else {
+        anchor.scalar(n as f64).map_err(failure)
+    }
 }
 
 #[pymethods]
@@ -182,8 +194,12 @@ impl PyExpr {
         body_fun: &Bound<'_, PyAny>,
         max_steps: usize,
     ) -> PyResult<Self> {
-        let lower = bound(&self.inner, lower)?;
-        let upper = bound(&self.inner, upper)?;
+        let integer = [lower, upper].iter().all(|v| {
+            v.cast::<PyExpr>()
+                .map_or(true, |x| x.get().inner.spec().dtype.is_int())
+        });
+        let lower = bound(&self.inner, lower, integer)?;
+        let upper = bound(&self.inner, upper, integer)?;
         let body = trace(body_fun, &[lower.spec().clone(), self.inner.spec().clone()])?;
         let inner = self
             .inner

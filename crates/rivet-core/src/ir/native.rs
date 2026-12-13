@@ -50,6 +50,7 @@ fn compile(source: &str, shared: bool) -> Result<(TempDir, PathBuf)> {
             "-std=c11",
             "-O3",
             "-fno-fast-math",
+            "-fwrapv",
             "-ffp-contract=off",
             "-fPIC",
         ])
@@ -89,49 +90,36 @@ pub(super) fn compile_object(source: &str) -> Result<Vec<u8>> {
     Ok(object)
 }
 
-enum Output {
-    F32(AlignedBufferBuilder<f32>),
-    F64(AlignedBufferBuilder<f64>),
-}
-
-impl Output {
-    fn allocate(spec: &TensorSpec) -> Result<Self> {
-        if !spec.device.is_cpu() {
-            return Err(Error::DeviceMismatch);
-        }
-        let count = spec.shape.checked_elem_count()?;
-        match spec.dtype {
-            DType::F32 => Ok(Self::F32(AlignedBufferBuilder::new(count)?)),
-            DType::F64 => Ok(Self::F64(AlignedBufferBuilder::new(count)?)),
-            dtype => Err(Error::UnsupportedDTypeForOp { op: "jit", dtype }),
-        }
-    }
-
-    fn ptr(&mut self) -> *mut c_void {
-        match self {
-            Self::F32(buffer) => buffer.as_mut_ptr().cast(),
-            Self::F64(buffer) => buffer.as_mut_ptr().cast(),
-        }
-    }
-
-    /// # Safety
-    /// The kernel must have initialized every element and released all
-    /// mutable accesses to this allocation before the buffer is published.
-    unsafe fn finish(self, spec: &TensorSpec) -> Result<Tensor> {
-        match self {
-            Self::F32(mut buffer) => {
-                // SAFETY: full initialization is guaranteed by the caller.
-                unsafe { buffer.assume_initialized() };
-                Tensor::from_aligned_buffer(buffer.finish()?, &spec.shape, &spec.device)
+// Keep allocation, ABI pointer and publication paired for each C type.
+macro_rules! kernel_outputs {
+    ($($kind:ident => $ty:ty),+ $(,)?) => {
+        enum Output { $($kind(AlignedBufferBuilder<$ty>)),+ }
+        impl Output {
+            fn allocate(spec:&TensorSpec)->Result<Self>{
+                if !spec.device.is_cpu(){return Err(Error::DeviceMismatch)}
+                let count=spec.shape.checked_elem_count()?;
+                match spec.dtype{
+                    $(DType::$kind=>Ok(Self::$kind(AlignedBufferBuilder::new(count)?)),)+
+                    dtype=>Err(Error::UnsupportedDTypeForOp{op:"jit",dtype}),
+                }
             }
-            Self::F64(mut buffer) => {
-                // SAFETY: full initialization is guaranteed by the caller.
-                unsafe { buffer.assume_initialized() };
-                Tensor::from_aligned_buffer(buffer.finish()?, &spec.shape, &spec.device)
+            fn ptr(&mut self)->*mut c_void{
+                match self{$(Self::$kind(buffer)=>buffer.as_mut_ptr().cast()),+}
+            }
+            /// # Safety
+            /// The kernel must initialize every element and release all mutable
+            /// accesses before the allocation is published.
+            unsafe fn finish(self,spec:&TensorSpec)->Result<Tensor>{
+                match self{$(Self::$kind(mut buffer)=>{
+                    // SAFETY: full initialization is guaranteed by the caller.
+                    unsafe{buffer.assume_initialized()};
+                    Tensor::from_aligned_buffer(buffer.finish()?,&spec.shape,&spec.device)
+                }),+}
             }
         }
     }
 }
+kernel_outputs!(U8=>u8,U32=>u32,I16=>i16,I32=>i32,I64=>i64,F32=>f32,F64=>f64);
 
 // AlignedBufferBuilder guarantees this alignment for nonempty allocations.
 // Give the zero-workspace case a valid aligned address without allocating.
@@ -197,7 +185,7 @@ impl Kernel {
             if !input.device().is_cpu() {
                 return Err(Error::DeviceMismatch);
             }
-            if !matches!(input.dtype(), DType::F32 | DType::F64) {
+            if matches!(input.dtype(), DType::F16 | DType::BF16) {
                 return Err(Error::UnsupportedDTypeForOp {
                     op: "jit",
                     dtype: input.dtype(),

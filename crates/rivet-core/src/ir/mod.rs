@@ -41,6 +41,10 @@ pub use staging::{
     FrozenBuilder, FrozenProgram, IrLinearization, OpId, OperationInfo, Producer, StatefulProgram,
     ValueId as FrozenValueId, ValueInfo,
 };
+mod symbolic;
+pub use symbolic::{AbstractEvaluation, SymbolicProgram};
+mod types;
+pub use types::*;
 mod primitive;
 mod random;
 mod registry;
@@ -148,7 +152,14 @@ macro_rules! unary {
 }
 macro_rules! binary {
     ($($name:ident=>$op:ident),*) => {$(
-        pub fn $name(&self,rhs:&Self)->Result<Self>{self.bind(Primitive::$op,&[self,rhs])}
+        pub fn $name(&self,rhs:&Self)->Result<Self>{
+            let op=Primitive::$op;
+            if matches!(op,Primitive::Add|Primitive::Sub|Primitive::Mul|Primitive::Div){
+                if self.spec.dtype.is_int() && self.spec.shape.rank()==0 && rhs.spec.dtype.is_float(){return rhs.bind(op,&[&self.to_dtype(rhs.spec.dtype)?,rhs])}
+                if rhs.spec.dtype.is_int() && rhs.spec.shape.rank()==0 && self.spec.dtype.is_float(){return self.bind(op,&[self,&rhs.to_dtype(self.spec.dtype)?])}
+            }
+            self.bind(op,&[self,rhs])
+        }
     )*};
 }
 
@@ -246,6 +257,12 @@ impl Expr {
         self.bind(Primitive::Constant(value.clone()), &[])
     }
     pub fn scalar(&self, value: f64) -> Result<Self> {
+        if self.spec.dtype.is_int() {
+            if value.fract() != 0. || value.abs() >= 9007199254740992. {
+                return Err(invalid("use integer() for exact integer literals"));
+            }
+            return self.integer(value as i64, self.spec.dtype);
+        }
         self.bind(Primitive::Scalar(value, self.spec.dtype), &[])
     }
     unary!(neg=>Neg,sin=>Sin,cos=>Cos,exp=>Exp,log=>Log,sqrt=>Sqrt,tanh=>Tanh,sigmoid=>Sigmoid,stop_gradient=>StopGradient);
@@ -337,7 +354,7 @@ where
     }
     for input in inputs {
         TensorSpec::new(&input.shape, input.dtype, input.device.clone())?;
-        if !matches!(input.dtype, DType::F32 | DType::F64) {
+        if input.device.is_cuda() && !matches!(input.dtype, DType::F32 | DType::F64) {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "make_ir",
                 dtype: input.dtype,

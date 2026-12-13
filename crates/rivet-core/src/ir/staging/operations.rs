@@ -16,6 +16,7 @@ pub struct OperationInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValueInfo {
     pub spec: TensorSpec,
+    pub ty: crate::ir::ValueType,
     pub producer: Producer,
 }
 

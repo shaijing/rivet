@@ -67,6 +67,14 @@ struct PyValueInfo(ValueInfo);
 #[pymethods]
 impl PyValueInfo {
     #[getter]
+    fn value_type(&self) -> super::types::PyValueType {
+        super::types::PyValueType(self.0.ty.clone())
+    }
+    #[getter]
+    fn tangent_type(&self) -> super::types::PyTangentType {
+        super::types::PyTangentType(self.0.ty.tangent())
+    }
+    #[getter]
     fn spec(&self) -> PyTensorSpec {
         PyTensorSpec {
             inner: self.0.spec.clone(),

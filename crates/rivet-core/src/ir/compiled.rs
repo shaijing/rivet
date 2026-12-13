@@ -52,9 +52,15 @@ pub(super) fn dependencies(p: &Program, root: usize) -> Vec<bool> {
     let mut live = vec![false; p.body.uses.len()];
     live[root] = true;
     for (i, step) in p.body.steps.iter().enumerate().rev() {
-        if live[p.body.inputs.len() + i] && !matches!(step.op, Primitive::StopGradient) {
+        if live[p.body.inputs.len() + i]
+            && step.spec.dtype.is_float()
+            && !matches!(
+                step.op,
+                Primitive::StopGradient | Primitive::Less | Primitive::LoopIndex
+            )
+        {
             for &id in &step.args {
-                live[id] = true;
+                live[id] |= p.spec(id).dtype.is_float();
             }
         }
     }
@@ -71,6 +77,7 @@ impl Program {
 impl super::FrozenProgram {
     pub fn compile(&self) -> Result<CompiledProgram> {
         let program = self.restore()?.inline_remat()?.optimized()?;
+        check(&program)?;
 
         // A draw is effect-free for a fixed stream, but enclosing maps or
         // checkpoints choose that stream per invocation. Pass samples as

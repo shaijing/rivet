@@ -4,7 +4,7 @@
 use super::{IndexAction, RandomDraw, TensorSpec};
 use crate::{DType, Device, Error, Layout, Result, Shape, Tensor};
 
-/// Floating-point primitives. Binary arithmetic broadcasts from the
+/// Tensor primitives. Binary arithmetic broadcasts from the
 /// right. Reduction axes are zero-based, distinct and unsigned. An empty
 /// axis list retains the input, including for a scalar.
 #[derive(Clone, Debug)]
@@ -172,13 +172,13 @@ impl Primitive {
         {
             return Err(Error::UnsupportedBackendOperation { op: self.name() });
         }
-        if !matches!(dtype, DType::F32 | DType::F64) {
+        if device.is_cuda() && !matches!(dtype, DType::F32 | DType::F64) {
             return Err(Error::UnsupportedDTypeForOp {
                 op: self.name(),
                 dtype,
             });
         }
-        Ok(())
+        self.check_numeric(dtype)
     }
 
     fn check_constant(&self, t: &Tensor) -> Result<()> {
@@ -322,7 +322,7 @@ impl Primitive {
                 if *dtype == DType::F32 {
                     Tensor::full(*value as f32, (), &Device::Cpu)
                 } else {
-                    Tensor::full(*value, (), &Device::Cpu)
+                    Tensor::full(*value, (), &Device::Cpu)?.to_dtype(*dtype)
                 }
             }
             Self::LoopGuard => super::loops::guard(inputs[0], inputs[1]),

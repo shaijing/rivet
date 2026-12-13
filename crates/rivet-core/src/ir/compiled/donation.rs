@@ -26,6 +26,9 @@ pub(super) fn pointwise(p: &Program, code: &KernelSource) -> bool {
     if *root < p.body.inputs.len() || code.loops != 1 || code.scratch_bytes != 0 {
         return false;
     }
+    if p.spec(*root).dtype.is_int() {
+        return false;
+    }
     let shape = &p.spec(*root).shape;
     p.body.steps.iter().all(|s| match s.op {
         Constant(_) | Scalar(..) => true,

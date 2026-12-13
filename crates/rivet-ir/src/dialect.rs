@@ -496,3 +496,20 @@ impl IndexData {
         })
     }
 }
+
+#[pliron_type(
+    name = "rivet.complex64",
+    format,
+    generate_get = true,
+    verifier = "succ"
+)]
+#[derive(Hash, PartialEq, Eq, Debug)]
+pub(crate) struct Complex64Type;
+#[pliron_type(
+    name = "rivet.complex128",
+    format,
+    generate_get = true,
+    verifier = "succ"
+)]
+#[derive(Hash, PartialEq, Eq, Debug)]
+pub(crate) struct Complex128Type;

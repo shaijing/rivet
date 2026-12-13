@@ -14,7 +14,7 @@ mod parity;
 use super::{Primitive, Program, TensorSpec};
 use crate::{DType, Error, Result};
 pub use frozen::{FrozenProgram, StatefulProgram};
-use rivet_ir::{Builder, Element, Function, Op, TensorType};
+use rivet_ir::{Builder, Function, Op, TensorType};
 
 pub(super) fn compilation(error: rivet_ir::IrError) -> Error {
     Error::Compilation(error.to_string())
@@ -30,16 +30,7 @@ fn tensor_type(spec: &TensorSpec) -> Result<TensorType> {
 }
 
 pub(super) fn logical_type(spec: &TensorSpec) -> Result<TensorType> {
-    let element = match spec.dtype {
-        DType::F32 => Element::F32,
-        DType::F64 => Element::F64,
-        dtype => {
-            return Err(Error::UnsupportedDTypeForOp {
-                op: "pliron_ir",
-                dtype,
-            });
-        }
-    };
+    let element = spec.dtype.into();
     Ok(TensorType {
         element,
         dims: spec.shape.dims().to_vec(),
@@ -80,12 +71,22 @@ pub(super) fn encode(op: &Primitive) -> Result<Op> {
                     .into_iter()
                     .map(f64::to_bits)
                     .collect(),
-                dtype => {
-                    return Err(Error::UnsupportedDTypeForOp {
-                        op: "pliron_ir",
-                        dtype,
-                    });
-                }
+                DType::F16 => value
+                    .to_vec::<half::f16>()?
+                    .into_iter()
+                    .map(|v| u64::from(v.to_bits()))
+                    .collect(),
+                DType::BF16 => value
+                    .to_vec::<half::bf16>()?
+                    .into_iter()
+                    .map(|v| u64::from(v.to_bits()))
+                    .collect(),
+                _ => value
+                    .to_dtype(DType::I64)?
+                    .to_vec::<i64>()?
+                    .into_iter()
+                    .map(|v| v as u64)
+                    .collect(),
             };
             Op::Constant(bits)
         }
@@ -141,7 +142,7 @@ impl Program {
         Ok(ir)
     }
 
-    /// Export the verified static CPU F32/F64 program in Pliron diagnostic syntax.
+    /// Export the verified static CPU tensor program in Pliron diagnostic syntax.
     pub fn pliron_ir(&self, cse: bool) -> Result<String> {
         Ok(self.prepare_ir(cse)?.text())
     }
