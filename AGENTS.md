@@ -99,6 +99,7 @@ These runs are independent of the four-worker TorchVision comparison.
 | 16 | 1,394,342 | 1,409,205 |
 
 # References
+cuda-rust: /home/lingyu/ws/gitWS/cuda-rust
 pytorch: /home/lingyu/ws/gitWS/pytorch
 jax: /home/lingyu/ws/gitWS/jax
 candle: /home/lingyu/ws/rustWS/candle
