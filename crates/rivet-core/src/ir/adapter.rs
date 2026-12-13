@@ -1,5 +1,7 @@
 //! Bridge between Rivet's existing trace and the standalone tensor dialect.
 mod attributes;
+mod differentiate;
+pub use differentiate::IrLinearization;
 mod frozen;
 #[cfg(test)]
 mod parity;

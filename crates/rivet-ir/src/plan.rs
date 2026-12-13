@@ -41,7 +41,7 @@ fn invalid(message: &str) -> IrError {
     IrError(message.into())
 }
 
-fn spec(ctx: &Context, handle: TypeHandle) -> Result<TensorType> {
+pub(crate) fn spec(ctx: &Context, handle: TypeHandle) -> Result<TensorType> {
     let ty = handle.deref(ctx);
     let tensor = ty
         .downcast_ref::<ArrayType>()
@@ -68,6 +68,16 @@ struct Binding {
 
 impl Function {
     pub fn freeze(&self) -> Result<ExecutionPlan> {
+        self.plan(true)
+    }
+
+    /// Read-only traversal with stable definition numbers for transformation passes.
+    /// Each operation receives its own index, including unused effectful operations.
+    pub fn definitions(&self) -> Result<ExecutionPlan> {
+        self.plan(false)
+    }
+
+    fn plan(&self, reuse: bool) -> Result<ExecutionPlan> {
         let ctx = &self.ctx;
         let func = Operation::get_op::<FuncOp>(self.root, ctx)
             .ok_or_else(|| invalid("expected function"))?;
@@ -98,7 +108,7 @@ impl Function {
         let mut bindings = HashMap::<Value, Binding>::new();
         for (slot, value) in block.arguments().enumerate() {
             let remaining = value.num_uses(ctx);
-            if remaining == 0 {
+            if reuse && remaining == 0 {
                 free.push(slot);
             }
             bindings.insert(value, Binding { slot, remaining });
@@ -149,7 +159,7 @@ impl Function {
                     .remaining
                     .checked_sub(1)
                     .ok_or_else(|| invalid("inconsistent Pliron use count"))?;
-                if binding.remaining == 0 {
+                if reuse && binding.remaining == 0 {
                     release.push(binding.slot);
                 }
             }
@@ -157,7 +167,7 @@ impl Function {
             // destination can reuse an operand whose final use is this step.
             free.extend(release.iter().copied());
             let remaining = value.num_uses(ctx);
-            let destination = if remaining == 0 {
+            let destination = if reuse && remaining == 0 {
                 None
             } else {
                 let slot = if let Some(slot) = free.pop() {

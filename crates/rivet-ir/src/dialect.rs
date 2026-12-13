@@ -47,9 +47,9 @@ pub(crate) struct SourceIndex(pub(crate) usize);
     verifier = "succ"
 )]
 #[derive(Clone, PartialEq, Debug, Hash)]
-struct Axes {
-    dims: Vec<usize>,
-    keep: bool,
+pub(crate) struct Axes {
+    pub(crate) dims: Vec<usize>,
+    pub(crate) keep: bool,
 }
 
 macro_rules! tensor_op {
@@ -239,6 +239,11 @@ impl Op {
         let mut op = ptr.deref_mut(ctx);
         let attrs = &mut op.attributes;
         attrs.set(ident!("source"), SourceIndex(source));
+        self.write_attributes(attrs);
+        Ok(ptr)
+    }
+
+    pub(crate) fn write_attributes(self, attrs: &mut AttributeDict) {
         match self {
             Self::Constant(bits) => attrs.set(ident!("bits"), Bits(bits)),
             Self::Scalar(bits) | Self::Powf(bits) => attrs.set(ident!("bits"), Bits(vec![bits])),
@@ -267,7 +272,6 @@ impl Op {
             }
             _ => {}
         }
-        Ok(ptr)
     }
 
     pub(crate) fn can_merge(ptr: Ptr<Operation>, ctx: &Context) -> bool {
@@ -422,7 +426,7 @@ impl Op {
 }
 
 impl IndexData {
-    fn decode(attrs: &AttributeDict) -> Result<Self> {
+    pub(crate) fn decode(attrs: &AttributeDict) -> Result<Self> {
         Ok(Self {
             map: attrs
                 .get::<IndexMap>(&ident!("map"))

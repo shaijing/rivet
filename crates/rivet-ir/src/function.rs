@@ -18,7 +18,7 @@ use pliron::{
 };
 use std::collections::HashMap;
 
-fn tensor_type(ctx: &mut Context, spec: TensorType) -> TypeHandle {
+pub(crate) fn tensor_type(ctx: &mut Context, spec: TensorType) -> TypeHandle {
     let element = match spec.element {
         Element::F32 => FP32Type::get(ctx).into(),
         Element::F64 => FP64Type::get(ctx).into(),
@@ -29,8 +29,8 @@ fn tensor_type(ctx: &mut Context, spec: TensorType) -> TypeHandle {
 /// A single function under construction. Operand numbers reference arguments,
 /// followed by results in insertion order. Pliron owns the SSA values.
 pub struct Builder {
-    function: Function,
-    values: Vec<Value>,
+    pub(crate) function: Function,
+    pub(crate) values: Vec<Value>,
 }
 
 impl Builder {
@@ -86,6 +86,28 @@ impl Builder {
         Ok(id)
     }
 
+    /// Finalize a primal whose residual results were discovered during traversal.
+    pub fn finish_inferred(self, outputs: &[usize]) -> Result<Function> {
+        use pliron::{builtin::attributes::TypeAttr, r#type::Typed};
+        let ctx = &self.function.ctx;
+        let args = self
+            .function
+            .entry()
+            .deref(ctx)
+            .arguments()
+            .map(|v| v.get_type(ctx))
+            .collect();
+        let results = self
+            .resolve(outputs)?
+            .iter()
+            .map(|v| v.get_type(ctx))
+            .collect();
+        let ty = FunctionType::get(ctx, args, results);
+        let func = Operation::get_op::<FuncOp>(self.function.root, ctx).expect("function");
+        func.set_attr_builtin_func_type(ctx, TypeAttr::new(ty.into()));
+        self.finish(outputs)
+    }
+
     pub fn finish(mut self, outputs: &[usize]) -> Result<Function> {
         let values = self.resolve(outputs)?;
         let block = self.function.entry();
@@ -111,7 +133,7 @@ pub struct Function {
 }
 
 impl Function {
-    fn entry(&self) -> Ptr<pliron::basic_block::BasicBlock> {
+    pub(crate) fn entry(&self) -> Ptr<pliron::basic_block::BasicBlock> {
         Operation::get_op::<FuncOp>(self.root, &self.ctx)
             .expect("function root")
             .get_entry_block(&self.ctx)

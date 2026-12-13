@@ -64,7 +64,7 @@ fn invalid(message: &str) -> Error {
     Error::Compilation(format!("Pliron: {message}"))
 }
 
-fn spec(ty: TensorType) -> Result<TensorSpec> {
+pub(super) fn spec(ty: TensorType) -> Result<TensorSpec> {
     let dtype = match ty.element {
         Element::F32 => DType::F32,
         Element::F64 => DType::F64,
@@ -72,7 +72,7 @@ fn spec(ty: TensorType) -> Result<TensorSpec> {
     TensorSpec::new(ty.dims, dtype, Device::Cpu)
 }
 
-fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
+pub(super) fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
     Ok(match op {
         Op::Add => Primitive::Add,
         Op::Mul => Primitive::Mul,

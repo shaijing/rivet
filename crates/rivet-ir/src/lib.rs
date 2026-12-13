@@ -2,6 +2,7 @@
 //! Build a function, verify it and lower to a context-independent slot plan.
 mod dialect;
 mod function;
+pub mod linear;
 mod plan;
 
 pub use dialect::{IndexData, IndexMap, Op};
