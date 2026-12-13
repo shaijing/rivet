@@ -7160,6 +7160,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rivet-nn"
+version = "0.1.1"
+dependencies = [
+ "rivet-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rivet-plan"
 version = "0.1.1"
 dependencies = [
@@ -7177,6 +7185,7 @@ dependencies = [
  "rivet-cli",
  "rivet-core",
  "rivet-data",
+ "rivet-nn",
  "rivet-text",
  "rivet-vision",
 ]

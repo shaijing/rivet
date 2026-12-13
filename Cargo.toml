@@ -3,6 +3,7 @@ members = [
     "crates/rivet-cli",
     "crates/rivet-core",
     "crates/rivet-kernels",
+    "crates/rivet-nn",
     "crates/rivet-data",
     "crates/rivet-plan",
     "crates/rivet-exec",
@@ -36,6 +37,7 @@ rivet-core = { path = "crates/rivet-core" }
 rivet-data = { path = "crates/rivet-data" }
 rivet-exec = { path = "crates/rivet-exec" }
 rivet-kernels = { path = "crates/rivet-kernels" }
+rivet-nn = { path = "crates/rivet-nn" }
 rivet-plan = { path = "crates/rivet-plan" }
 rivet-text = { path = "crates/rivet-text" }
 rivet-vision = { path = "crates/rivet-vision" }

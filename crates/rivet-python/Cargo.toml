@@ -24,5 +24,6 @@ pyo3 = { version = "0.30.1", features = ["multiple-pymethods"] }
 rivet-cli.workspace = true
 rivet-core = { workspace = true, features = ["autograd", "tensor-io", "extension-tls"] }
 rivet-data.workspace = true
+rivet-nn.workspace = true
 rivet-text.workspace = true
 rivet-vision.workspace = true

@@ -13,6 +13,7 @@ mod dtype;
 mod error;
 mod linalg;
 mod loader;
+mod nn;
 mod numpy;
 mod pipeline;
 mod publish;
@@ -31,6 +32,7 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     cuda::register(m)?;
     text::register(m)?;
     linalg::register(m)?;
+    nn::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;
     m.add_class::<tensor::PyTensor>()?;
     m.add_class::<random::PyGenerator>()?;
