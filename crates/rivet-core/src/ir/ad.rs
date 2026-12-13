@@ -143,9 +143,9 @@ fn local(
 
 impl Program {
     pub(super) fn replay_values(&self, inputs: &[Expr]) -> Result<Vec<Expr>> {
-        let mut values = Vec::with_capacity(inputs.len() + self.steps.len());
+        let mut values = Vec::with_capacity(inputs.len() + self.body.steps.len());
         values.extend_from_slice(inputs);
-        for step in &self.steps {
+        for step in &self.body.steps {
             let op = step.op.clone();
             let expr = match step.args.as_slice() {
                 [] => inputs[0].bind(op, &[])?,
@@ -161,16 +161,16 @@ impl Program {
     /// Return a program mapping (primals..., directions...) to
     /// (outputs..., output tangents...). Each primal operation runs once.
     pub fn jvp(&self) -> Result<Self> {
-        self.jvp_active(&vec![true; self.inputs.len()])
+        self.jvp_active(&vec![true; self.body.inputs.len()])
     }
 
     pub(super) fn jvp_active(&self, active: &[bool]) -> Result<Self> {
-        let n = self.inputs.len();
+        let n = self.body.inputs.len();
         if n == 0 {
             // Fully specialized programs have no input to anchor a new trace.
-            let mut steps = self.steps.clone();
-            let mut outputs = self.outputs.clone();
-            for &id in &self.outputs {
+            let mut steps = self.body.steps.clone();
+            let mut outputs = self.body.outputs.clone();
+            for &id in &self.body.outputs {
                 let spec = self.spec(id);
                 let scalar = Primitive::Scalar(0., spec.dtype);
                 let zero = steps.len();
@@ -192,9 +192,10 @@ impl Program {
             result.validate()?;
             return Ok(result);
         }
-        let mut specs = self.inputs.clone();
+        let mut specs = self.body.inputs.clone();
         specs.extend(
-            self.inputs
+            self.body
+                .inputs
                 .iter()
                 .zip(active)
                 .filter(|(_, a)| **a)
@@ -210,7 +211,7 @@ impl Program {
                         *slot = Some(directions.next().expect("live tangent").clone());
                     }
                 }
-                for (i, step) in self.steps.iter().enumerate() {
+                for (i, step) in self.body.steps.iter().enumerate() {
                     let mut slot = None;
                     for (position, &id) in step.args.iter().enumerate() {
                         if let Some(d) = &tangents[id]
@@ -222,9 +223,9 @@ impl Program {
                     }
                     tangents[n + i] = slot;
                 }
-                let mut result = Vec::with_capacity(2 * self.outputs.len());
-                result.extend(self.outputs.iter().map(|&id| values[id].clone()));
-                for &id in &self.outputs {
+                let mut result = Vec::with_capacity(2 * self.body.outputs.len());
+                result.extend(self.body.outputs.iter().map(|&id| values[id].clone()));
+                for &id in &self.body.outputs {
                     result.push(finish(tangents[id].clone(), &values[id])?);
                 }
                 Ok(result)
@@ -246,7 +247,7 @@ impl Program {
 
     /// Differentiate a program with one rank-zero output in every input.
     pub fn grad(&self) -> Result<Self> {
-        if self.outputs.len() != 1 || self.spec(self.outputs[0]).shape.rank() != 0 {
+        if self.body.outputs.len() != 1 || self.spec(self.body.outputs[0]).shape.rank() != 0 {
             return Err(Error::InvalidArgument {
                 op: "grad",
                 reason: "expected exactly one scalar program output",
@@ -256,10 +257,10 @@ impl Program {
     }
 
     fn transpose_program(&self, scalar: bool) -> Result<Self> {
-        let n = self.inputs.len();
-        let mut specs = self.inputs.clone();
+        let n = self.body.inputs.len();
+        let mut specs = self.body.inputs.clone();
         if !scalar {
-            specs.extend(self.outputs.iter().map(|&id| self.spec(id).clone()));
+            specs.extend(self.body.outputs.iter().map(|&id| self.spec(id).clone()));
         }
         if n == 0 {
             return Ok(Self::new(specs, Vec::new(), Vec::new()));
@@ -268,11 +269,17 @@ impl Program {
             |xs| {
                 let values = self.replay_values(&xs[..n])?;
                 let seeds = if scalar {
-                    vec![values[self.outputs[0]].scalar(1.)?]
+                    vec![values[self.body.outputs[0]].scalar(1.)?]
                 } else {
                     xs[n..].to_vec()
                 };
-                reverse(&self.steps, &values, &self.outputs, &seeds, &values[..n])
+                reverse(
+                    &self.body.steps,
+                    &values,
+                    &self.body.outputs,
+                    &seeds,
+                    &values[..n],
+                )
             },
             &specs,
         )
@@ -357,7 +364,7 @@ impl Expr {
             .map_err(|_| super::invalid("trace lock poisoned"))?
             .as_ref()
             .ok_or_else(|| super::invalid("trace closed"))?
-            .clone();
+            .prefix(&self.inputs)?;
         let values = self
             .inputs
             .iter()

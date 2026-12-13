@@ -11,6 +11,8 @@ use crate::{
 #[derive(Debug)]
 pub(super) enum Opcode {
     Constant(usize),
+    Scalar(f64, crate::DType),
+    Region(Box<Primitive>, Vec<usize>),
     Sub(usize, usize),
     Div(usize, usize),
     Pow(usize, usize),
@@ -56,9 +58,13 @@ impl Opcode {
     ) -> Result<Self> {
         let mean = matches!(op, Primitive::Mean(..));
         Ok(match (op, args) {
-            (op @ (Primitive::Constant(_) | Primitive::Scalar(..)), []) => {
+            (op @ (Primitive::Remat(_) | Primitive::Branch(_) | Primitive::Custom(_)), args) => {
+                Self::Region(Box::new(op), args.to_vec())
+            }
+            (Primitive::Scalar(value, dtype), []) => Self::Scalar(value, dtype),
+            (Primitive::Constant(value), []) => {
                 let index = constants.0.len();
-                constants.0.push(op.execute(&[])?);
+                constants.0.push(value);
                 Self::Constant(index)
             }
             (Primitive::Sub, &[a, b]) => Self::Sub(a, b),
@@ -147,6 +153,10 @@ impl ExecutionPlan {
         for step in &self.steps {
             let read = |slot: usize| slots[slot].as_ref().expect("verified live operand");
             let result = match &step.opcode {
+                Opcode::Scalar(value, dtype) => Primitive::Scalar(*value, *dtype).execute(&[])?,
+                Opcode::Region(op, args) => {
+                    op.execute(&args.iter().map(|&slot| read(slot)).collect::<Vec<_>>())?
+                }
                 Opcode::Constant(index) => constants.0[*index].clone(),
                 Opcode::Sub(a, b) => read(*a).broadcast_sub(read(*b))?,
                 Opcode::Div(a, b) => read(*a).broadcast_div(read(*b))?,

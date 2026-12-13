@@ -14,7 +14,7 @@ pub struct ProgramEffect {
 impl Program {
     pub fn effects(&self) -> Vec<ProgramEffect> {
         fn walk(p: &Program, path: &mut Vec<usize>, out: &mut Vec<ProgramEffect>) {
-            for (i, step) in p.steps.iter().enumerate() {
+            for (i, step) in p.body.steps.iter().enumerate() {
                 path.push(i);
                 match &step.op {
                     Primitive::Remat(body) => {

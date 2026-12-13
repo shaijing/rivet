@@ -36,16 +36,16 @@ struct Derivatives {
 
 // A stop or an unused argument must not acquire a synthetic reverse edge.
 pub(super) fn dependencies(p: &Program, root: usize) -> Vec<bool> {
-    let mut live = vec![false; p.uses.len()];
+    let mut live = vec![false; p.body.uses.len()];
     live[root] = true;
-    for (i, step) in p.steps.iter().enumerate().rev() {
-        if live[p.inputs.len() + i] && !matches!(step.op, Primitive::StopGradient) {
+    for (i, step) in p.body.steps.iter().enumerate().rev() {
+        if live[p.body.inputs.len() + i] && !matches!(step.op, Primitive::StopGradient) {
             for &id in &step.args {
                 live[id] = true;
             }
         }
     }
-    live.truncate(p.inputs.len());
+    live.truncate(p.body.inputs.len());
     live
 }
 
@@ -64,6 +64,7 @@ impl Program {
         // receives no foreign source, names, paths, or function pointers.
         let kernel = unsafe { Kernel::compile(&code.source)? };
         let paths = native
+            .body
             .outputs
             .iter()
             .map(|&id| dependencies(native, id))
@@ -115,13 +116,13 @@ impl CompiledProgram {
 
     fn check_inputs(&self, inputs: &[Tensor]) -> Result<()> {
         let p = self.program();
-        if inputs.len() != p.inputs.len() {
+        if inputs.len() != p.body.inputs.len() {
             return Err(Error::InvalidArgument {
                 op: "jit",
                 reason: "wrong number of compiled inputs",
             });
         }
-        for (s, t) in p.inputs.iter().zip(inputs) {
+        for (s, t) in p.body.inputs.iter().zip(inputs) {
             s.check(t)?;
         }
         Ok(())
@@ -202,12 +203,15 @@ impl CompiledProgram {
         // The lock guards only native lowering, never user callbacks or
         // execution. A failed build leaves the slot empty for a retry.
         let p = self.0.lifted.as_ref().map_or(self.program(), |(p, _)| p);
-        let local =
-            Program::new(p.inputs.clone(), p.steps.clone(), vec![p.outputs[index]]).pruned();
+        let local = Program::new(
+            p.body.inputs.clone(),
+            p.body.steps.clone(),
+            vec![p.body.outputs[index]],
+        )
+        .pruned();
         let differentiated = if let Some(mask) = &active {
-            let mut tangent = local.jvp_active(mask)?;
-            tangent.outputs.remove(0);
-            tangent.pruned()
+            let tangent = local.jvp_active(mask)?;
+            tangent.pruned_outputs(&tangent.outputs()[1..])
         } else {
             local.vjp()?
         };
@@ -267,6 +271,7 @@ impl HostRule {
 
 fn lift_draws(p: &Program) -> Result<Option<(Program, Vec<super::RandomDraw>)>> {
     let draws = p
+        .body
         .steps
         .iter()
         .filter_map(|s| match &s.op {
@@ -277,12 +282,12 @@ fn lift_draws(p: &Program) -> Result<Option<(Program, Vec<super::RandomDraw>)>> 
     if draws.is_empty() {
         return Ok(None);
     }
-    let n = p.inputs.len();
-    let mut input = p.inputs.clone();
+    let n = p.body.inputs.len();
+    let mut input = p.body.inputs.clone();
     input.extend(draws.iter().map(|d| d.spec().clone()));
     let mut next = n;
     let remap = |id: usize| if id < n { id } else { id + draws.len() };
-    let mut steps = p.steps.clone();
+    let mut steps = p.body.steps.clone();
     for step in &mut steps {
         if matches!(step.op, Primitive::Random(_)) {
             step.op = Primitive::StopGradient;
@@ -294,7 +299,11 @@ fn lift_draws(p: &Program) -> Result<Option<(Program, Vec<super::RandomDraw>)>> 
             }
         }
     }
-    let native = Program::new(input, steps, p.outputs.iter().copied().map(remap).collect());
+    let native = Program::new(
+        input,
+        steps,
+        p.body.outputs.iter().copied().map(remap).collect(),
+    );
     native.validate()?;
     Ok(Some((native, draws)))
 }
@@ -355,9 +364,9 @@ impl HostRule {
             .as_ref()
             .map_or(self.kernel.program(), |(p, _)| p);
         let local = Program::new(
-            p.inputs.clone(),
-            p.steps.clone(),
-            vec![p.outputs[self.index]],
+            p.body.inputs.clone(),
+            p.body.steps.clone(),
+            vec![p.body.outputs[self.index]],
         )
         .pruned();
         Ok((local, self.primals(node)?))

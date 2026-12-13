@@ -149,7 +149,10 @@ impl Program {
     }
 
     pub(super) fn linearize_one(&self, active: Option<usize>) -> Result<LinearizedProgram> {
-        let ids = active.map_or_else(|| (0..self.inputs.len()).collect::<Vec<_>>(), |id| vec![id]);
+        let ids = active.map_or_else(
+            || (0..self.body.inputs.len()).collect::<Vec<_>>(),
+            |id| vec![id],
+        );
         self.linearize_selected(&ids, true)
     }
 
@@ -161,7 +164,7 @@ impl Program {
         prune: bool,
     ) -> Result<LinearizedProgram> {
         self.validate()?;
-        let mut selected = vec![None; self.uses.len()];
+        let mut selected = vec![None; self.body.uses.len()];
         for (i, &id) in targets.iter().enumerate() {
             let slot = selected
                 .get_mut(id)
@@ -176,22 +179,22 @@ impl Program {
                 .map(|&id| self.spec(id).clone())
                 .collect::<Vec<_>>(),
         );
-        let mut directions = selected[..self.inputs.len()]
+        let mut directions = selected[..self.body.inputs.len()]
             .iter()
             .map(|v| v.map(|i| draft.input(i)))
             .collect::<Vec<_>>();
         let mut saved = HashMap::new();
-        let mut outputs = self.outputs.clone();
-        let mut primal = self.clone();
+        let mut outputs = self.body.outputs.clone();
+        let mut primal = crate::ir::Trace::copy_of(self)?;
         // Only a path to an active result may request a coefficient. The
         // primal program can still need values behind a stop boundary.
-        let mut live = vec![false; self.uses.len()];
+        let mut live = vec![false; self.body.uses.len()];
         for &id in &outputs {
             live[id] = true;
         }
-        for (i, step) in self.steps.iter().enumerate().rev() {
-            if selected[self.inputs.len() + i].is_none()
-                && live[self.inputs.len() + i]
+        for (i, step) in self.body.steps.iter().enumerate().rev() {
+            if selected[self.body.inputs.len() + i].is_none()
+                && live[self.body.inputs.len() + i]
                 && !matches!(
                     step.op,
                     Primitive::Less
@@ -205,12 +208,12 @@ impl Program {
                 }
             }
         }
-        for (i, step) in self.steps.iter().enumerate() {
-            if let Some(pos) = selected[self.inputs.len() + i] {
+        for (i, step) in self.body.steps.iter().enumerate() {
+            if let Some(pos) = selected[self.body.inputs.len() + i] {
                 directions.push(Some(draft.input(pos)));
                 continue;
             }
-            if !live[self.inputs.len() + i] {
+            if !live[self.body.inputs.len() + i] {
                 directions.push(None);
                 continue;
             }
@@ -278,7 +281,7 @@ impl Program {
                         |src| {
                             Ok(match src {
                                 Source::Input(j) => step.args[j],
-                                Source::Output => self.inputs.len() + i,
+                                Source::Output => self.body.inputs.len() + i,
                             })
                         },
                         |op, args| {
@@ -286,13 +289,8 @@ impl Program {
                             let spec = op.infer(
                                 &args.iter().map(|&&a| primal.spec(a)).collect::<Vec<_>>(),
                             )?;
-                            let id = primal.inputs.len() + primal.steps.len();
-                            primal.steps.push(super::Instruction {
-                                op,
-                                args: args.iter().map(|&&a| a).collect(),
-                                spec,
-                            });
-                            Ok(id)
+                            let ids = args.iter().map(|&&a| a).collect::<Vec<_>>();
+                            primal.push(op, &ids, &spec)
                         },
                     )?;
                     Ok(save(b, id, primal.spec(id)))
@@ -309,17 +307,18 @@ impl Program {
             directions.push(result);
         }
         let roots = self
+            .body
             .outputs
             .iter()
             .map(|&id| draft.result(directions[id], self.spec(id)))
             .collect::<Result<Vec<_>>>()?;
         let linear = draft.finish(roots)?;
-        let primal = Program::new(self.inputs.clone(), primal.steps, outputs);
+        let primal = primal.finish(self.body.inputs.clone(), &outputs)?;
         let primal = if prune { primal.pruned() } else { primal };
         primal.validate()?;
         Ok(LinearizedProgram {
             primal,
-            outputs: self.outputs.len(),
+            outputs: self.body.outputs.len(),
             linear,
         })
     }

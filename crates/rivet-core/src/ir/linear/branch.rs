@@ -2,8 +2,8 @@
 //! a verified body. The selector and residuals are always primal slots.
 use super::super::{Branch, Instruction, make_ir};
 use super::{
-    Draft, LinearOp, Primitive, Program, ResidualId, TangentId, TensorSpec, VerifiedLinearProgram,
-    invalid, transpose,
+    Draft, LinearOp, Primitive, ResidualId, TangentId, TensorSpec, VerifiedLinearProgram, invalid,
+    transpose,
 };
 use crate::Result;
 use std::sync::Arc;
@@ -97,7 +97,7 @@ impl Draft {
         &mut self,
         source: &Branch,
         step: &Instruction,
-        primal: &mut Program,
+        primal: &mut crate::ir::Trace,
         ds: &[Option<TangentId>],
         mut save: impl FnMut(&mut Self, usize, &TensorSpec) -> ResidualId,
     ) -> Result<Option<TangentId>> {
@@ -112,18 +112,19 @@ impl Draft {
                 // outputs. Keep each complete residual in that case: a
                 // shared feature vector can look just like a lane vector.
                 if primal.spec(step.args[0]).shape.rank() != 0 {
-                    let mut p = pair.primal().clone();
-                    p.outputs.remove(0);
-                    let p = p.pruned();
+                    let p = pair.primal().pruned_outputs(&pair.primal().outputs()[1..]);
                     let mut slots = step.args[1..].to_vec();
-                    for mut instruction in p.steps {
+                    for mut instruction in p.instructions().iter().cloned() {
                         for id in &mut instruction.args {
                             *id = slots[*id];
                         }
-                        slots.push(primal.inputs.len() + primal.steps.len());
-                        primal.steps.push(instruction);
+                        slots.push(primal.push(
+                            instruction.op,
+                            &instruction.args,
+                            &instruction.spec,
+                        )?);
                     }
-                    for result in p.outputs {
+                    for &result in p.outputs() {
                         let id = slots[result];
                         captures.push(save(self, id, primal.spec(id)));
                     }
@@ -133,9 +134,9 @@ impl Draft {
                 // Inactive arms emit typed zeros without evaluating a
                 // coefficient from an unselected (possibly singular) path.
                 for (j, spec) in pair.linear().residual_specs().iter().enumerate() {
-                    let mut active = pair.primal().clone();
-                    active.outputs = vec![active.outputs[1 + j]];
-                    let active = active.pruned();
+                    let active = pair
+                        .primal()
+                        .pruned_outputs(&[pair.primal().outputs()[1 + j]]);
                     let zero = make_ir(
                         |args| {
                             Ok(vec![
@@ -158,12 +159,8 @@ impl Draft {
                             }
                         })
                         .collect();
-                    let id = primal.inputs.len() + primal.steps.len();
-                    primal.steps.push(Instruction {
-                        op: Primitive::Branch(source.derive(cases)?),
-                        args: step.args.clone(),
-                        spec: spec.clone(),
-                    });
+                    let id =
+                        primal.push(Primitive::Branch(source.derive(cases)?), &step.args, spec)?;
                     captures.push(save(self, id, spec));
                 }
                 arms.push(pair.linear().clone());

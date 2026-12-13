@@ -306,12 +306,10 @@ impl Draft {
             let spec = self.specs[self.inputs + i].clone();
             let (op, args) = match op {
                 LinearOp::Replay(pair, r, x, reverse) => {
-                    let mut coefficients = pair.primal().clone();
-                    coefficients.outputs.remove(0);
-                    let mut args =
-                        coefficients
-                            .pruned()
-                            .append_region(inputs.len(), &mut steps, vec![r.1]);
+                    let coefficients = pair.primal();
+                    let mut args = coefficients
+                        .pruned_outputs(&coefficients.outputs()[1..])
+                        .append_region(inputs.len(), &mut steps, vec![r.1]);
                     args.push(ids[x.1]);
                     let body = if *reverse {
                         transpose(pair.linear())?

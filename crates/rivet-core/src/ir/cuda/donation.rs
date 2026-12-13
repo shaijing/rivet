@@ -16,10 +16,11 @@ impl CudaProgram {
         })?;
         let p = self.program();
         use Primitive::*;
-        if let ([op], [Step::Launch(kernel, None)]) = (p.steps.as_slice(), self.0.steps.as_slice())
-            && p.outputs == [p.inputs.len()]
+        if let ([op], [Step::Launch(kernel, None)]) =
+            (p.body.steps.as_slice(), self.0.steps.as_slice())
+            && p.body.outputs == [p.body.inputs.len()]
             && op.args.contains(&donor)
-            && op.spec == p.inputs[donor]
+            && op.spec == p.body.inputs[donor]
             && matches!(
                 op.op,
                 Add | Sub

@@ -32,7 +32,7 @@ pub fn linearize_expr(outputs: &[Expr], targets: &[Expr]) -> Result<ExprLinearMa
         .map_err(|_| invalid("linearize", 0, "trace lock poisoned"))?
         .as_ref()
         .ok_or_else(|| invalid("linearize", 0, "closed trace"))?
-        .clone();
+        .prefix(&anchor.inputs)?;
     let n = steps.len();
     let p = Program::new(
         anchor.inputs.to_vec(),
@@ -41,9 +41,10 @@ pub fn linearize_expr(outputs: &[Expr], targets: &[Expr]) -> Result<ExprLinearMa
     );
     let pair = p.linearize_selected(&targets.iter().map(Expr::id).collect::<Vec<_>>(), false)?;
     let mut values = p
+        .body
         .inputs
         .iter()
-        .chain(p.steps.iter().map(|s| &s.spec))
+        .chain(p.body.steps.iter().map(|s| &s.spec))
         .enumerate()
         .map(|(id, spec)| Expr {
             trace: anchor.trace.clone(),
@@ -54,11 +55,11 @@ pub fn linearize_expr(outputs: &[Expr], targets: &[Expr]) -> Result<ExprLinearMa
         .collect::<Vec<_>>();
     // Reuse all existing primals. Only append the newly synthesized
     // coefficients, preserving enclosing seed and capture dependencies.
-    for step in &pair.primal().steps[n..] {
+    for step in &pair.primal().body.steps[n..] {
         let args = step.args.iter().map(|&id| &values[id]).collect::<Vec<_>>();
         values.push(anchor.bind(step.op.clone(), &args)?);
     }
-    let captures = pair.primal().outputs[outputs.len()..]
+    let captures = pair.primal().body.outputs[outputs.len()..]
         .iter()
         .map(|&id| values[id].clone())
         .collect();
@@ -246,7 +247,8 @@ pub fn linear_transpose_expr(outputs: &[Expr], targets: &[Expr]) -> Result<ExprL
         .map_err(|_| invalid("linear_transpose", 0, "trace lock poisoned"))?;
     let body = instructions
         .as_ref()
-        .ok_or_else(|| invalid("linear_transpose", 0, "closed trace"))?;
+        .ok_or_else(|| invalid("linear_transpose", 0, "closed trace"))?
+        .prefix(&a.inputs)?;
     let n = a.inputs.len();
     let mut inputs = a.inputs.to_vec();
     inputs.extend(targets.iter().map(|x| x.spec().clone()));

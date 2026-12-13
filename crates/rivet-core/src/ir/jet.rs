@@ -46,7 +46,7 @@ pub fn jet(
         .cloned()
         .collect::<Vec<_>>();
     let mut outputs = p.jet(order, factorial_scaled)?.run(&inputs)?;
-    let mut coefficients = outputs.split_off(p.outputs.len()).into_iter();
+    let mut coefficients = outputs.split_off(p.body.outputs.len()).into_iter();
     let per_output = (0..outputs.len())
         .map(|_| coefficients.by_ref().take(order).collect())
         .collect();
@@ -337,11 +337,7 @@ impl Expansion<'_> {
         for k in 1..=order {
             let parts = arms
                 .iter()
-                .map(|p| {
-                    let mut local = p.clone();
-                    local.outputs = vec![p.outputs[k]];
-                    local.pruned()
-                })
+                .map(|p| p.pruned_outputs(&[p.outputs()[k]]))
                 .collect();
             let term = self
                 .anchor
@@ -429,6 +425,7 @@ impl Program {
     /// Output slots use the same grouping. A zero-order jet is the primal.
     pub fn jet(&self, order: usize, factorial_scaled: bool) -> Result<Self> {
         if self
+            .body
             .steps
             .iter()
             .any(|s| matches!(s.op, Primitive::Remat(_)))
@@ -439,7 +436,7 @@ impl Program {
         if order == 0 {
             return Ok(self.clone());
         }
-        let n = self.inputs.len();
+        let n = self.body.inputs.len();
         if n == 0 {
             return Err(invalid("expected at least one Taylor input"));
         }
@@ -451,8 +448,8 @@ impl Program {
         specs
             .try_reserve_exact(slots)
             .map_err(|_| Error::ShapeElementCountOverflow)?;
-        specs.extend_from_slice(&self.inputs);
-        for spec in &self.inputs {
+        specs.extend_from_slice(&self.body.inputs);
+        for spec in &self.body.inputs {
             specs.extend(std::iter::repeat_n(spec.clone(), order));
         }
         let result = make_ir(
@@ -463,11 +460,11 @@ impl Program {
                     nodes: vec![],
                     shared: HashMap::new(),
                 };
-                let mut vars = Vec::with_capacity(self.uses.len());
+                let mut vars = Vec::with_capacity(self.body.uses.len());
                 for (v, terms) in args[..n].iter().zip(args[n..].chunks_exact(order)) {
                     vars.push(expansion.input(v, terms));
                 }
-                for step in &self.steps {
+                for step in &self.body.steps {
                     let ids = step.args.iter().map(|&j| vars[j]).collect();
                     let id = expansion.bind(step.op.clone(), ids)?;
                     match &step.op {
@@ -480,11 +477,12 @@ impl Program {
                     vars.push(id);
                 }
                 let mut ys = self
+                    .body
                     .outputs
                     .iter()
                     .map(|&j| expansion.primal(vars[j]).clone())
                     .collect::<Vec<_>>();
-                for &j in &self.outputs {
+                for &j in &self.body.outputs {
                     let id = vars[j];
                     for k in 1..=order {
                         let term = expansion.term(id, k)?;

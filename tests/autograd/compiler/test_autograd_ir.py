@@ -422,3 +422,28 @@ def test_pliron_cast_stop_gradient_and_broadcast():
     actual = program.freeze()(x)
     actual.backward()
     np.testing.assert_allclose(x.grad.numpy(), np.exp([0.25, 0.75]) / 2, rtol=1e-6)
+
+
+def test_direct_trace_aliases_and_no_grad_across_tree_calls():
+    from rivet.autograd import no_grad
+
+    def f(pair):
+        y = pair["a"] * pair["b"]
+        return {"outputs": [y, y]}
+
+    x = scalar(3.0).require_grad()
+    inputs = {"a": x, "b": x}
+    program = make_ir(f, inputs)
+    frozen = program.freeze()
+    for call in (program, frozen):
+        x.zero_grad()
+        with no_grad():
+            outputs = call(inputs)["outputs"]
+            assert all(not value.requires_grad for value in outputs)
+            assert [value.item() for value in outputs] == [9.0, 9.0]
+        a, b = call(inputs)["outputs"]
+        (a + b).backward()
+        assert x.grad.item() == 12.0
+    (partials,) = make_ir(lambda pair: f(pair)["outputs"][0], inputs).grad()(inputs)
+    assert partials["a"].detach().item() == 3.0
+    assert partials["b"].detach().item() == 3.0

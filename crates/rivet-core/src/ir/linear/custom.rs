@@ -58,8 +58,8 @@ pub(super) fn homogeneous(p: &Program, n: usize) -> Result<()> {
     use Primitive::*;
     use Role::*;
     let mut roles = vec![Coefficient; n];
-    roles.resize(p.inputs.len(), Linear);
-    for (i, s) in p.steps.iter().enumerate() {
+    roles.resize(p.body.inputs.len(), Linear);
+    for (i, s) in p.body.steps.iter().enumerate() {
         let args = s.args.iter().map(|&j| roles[j]).collect::<Vec<_>>();
         let linear = args.contains(&Linear);
         let role = match (&s.op, args.as_slice()) {
@@ -97,7 +97,7 @@ pub(super) fn homogeneous(p: &Program, n: usize) -> Result<()> {
         };
         roles.push(role);
     }
-    if p.outputs.iter().any(|&id| roles[id] == Coefficient) {
+    if p.body.outputs.iter().any(|&id| roles[id] == Coefficient) {
         return Err(invalid(
             "custom",
             0,
@@ -109,35 +109,32 @@ pub(super) fn homogeneous(p: &Program, n: usize) -> Result<()> {
 
 impl Block {
     fn new(rule: &Program, n: usize, position: usize, index: usize, reverse: bool) -> Result<Self> {
-        let mut local = rule.clone();
-        local.outputs = vec![rule.outputs[if reverse { position } else { index }]];
-        let pair = local
-            .pruned()
+        let pair = rule
+            .pruned_outputs(&[rule.outputs()[if reverse { position } else { index }]])
             .linearize_one(Some(n + if reverse { index } else { position }))?;
-        let mut p = pair.primal().clone();
-        p.outputs.remove(0);
-        let mut p = p.pruned();
+        let p = pair.primal().pruned_outputs(&pair.primal().outputs()[1..]);
         // Reject a direction captured as a coefficient even if a future
         // primitive's abstract rule were to authorize it accidentally.
-        if p.uses[n..p.inputs.len()].iter().any(|&x| x != 0) {
+        if p.body.uses[n..p.body.inputs.len()].iter().any(|&x| x != 0) {
             return Err(invalid("custom", index, "direction-dependent residual"));
         }
         let remap = |id: usize| {
             if id < n {
                 id
             } else {
-                id - (p.inputs.len() - n)
+                id - (p.body.inputs.len() - n)
             }
         };
-        for s in &mut p.steps {
+        let mut steps = p.instructions().to_vec();
+        for s in &mut steps {
             for arg in &mut s.args {
                 *arg = remap(*arg)
             }
         }
         let coefficients = Program::new(
-            p.inputs[..n].to_vec(),
-            p.steps,
-            p.outputs.iter().copied().map(remap).collect(),
+            p.body.inputs[..n].to_vec(),
+            steps,
+            p.body.outputs.iter().copied().map(remap).collect(),
         );
         coefficients.validate()?;
         let push = if reverse {
@@ -196,7 +193,7 @@ impl CustomDerivative {
             || !inputs[1..]
                 .iter()
                 .copied()
-                .eq(&self.0.source.inputs[..self.0.inputs])
+                .eq(&self.0.source.body.inputs[..self.0.inputs])
         {
             return Err(invalid(
                 self.name(),
@@ -314,16 +311,20 @@ impl Program {
     fn custom(&self, rule: &Program, mode: Mode) -> Result<Self> {
         self.validate()?;
         rule.validate()?;
-        let n = self.inputs.len();
+        let n = self.body.inputs.len();
         let outputs = self.output_specs();
         let (directions, results) = if matches!(mode, Mode::Jvp) {
-            (&self.inputs, &outputs)
+            (&self.body.inputs, &outputs)
         } else {
-            (&outputs, &self.inputs)
+            (&outputs, &self.body.inputs)
         };
         if n == 0
             || outputs.is_empty()
-            || !rule.inputs.iter().eq(self.inputs.iter().chain(directions))
+            || !rule
+                .body
+                .inputs
+                .iter()
+                .eq(self.body.inputs.iter().chain(directions))
             || &rule.output_specs() != results
         {
             return Err(invalid(
@@ -334,9 +335,9 @@ impl Program {
         }
         let rule = rule.pruned();
         homogeneous(&rule, n)?;
-        let mut steps = self.steps.clone();
+        let mut steps = self.body.steps.clone();
         let mut roots = Vec::new();
-        for (index, &root) in self.outputs.iter().enumerate() {
+        for (index, &root) in self.body.outputs.iter().enumerate() {
             let spec = self.spec(root).clone();
             let custom = CustomDerivative::new(mode, spec.clone(), rule.clone(), index, n)?;
             roots.push(n + steps.len());
@@ -346,7 +347,7 @@ impl Program {
                 spec,
             });
         }
-        let result = Program::new(self.inputs.clone(), steps, roots);
+        let result = Program::new(self.body.inputs.clone(), steps, roots);
         result.validate()?;
         Ok(result)
     }
@@ -467,7 +468,7 @@ impl Draft {
         &mut self,
         c: &CustomDerivative,
         step: &Instruction,
-        primal: &mut Program,
+        primal: &mut crate::ir::Trace,
         ds: &[Option<TangentId>],
         mut save: impl FnMut(&mut Self, usize, &TensorSpec) -> ResidualId,
     ) -> Result<Option<TangentId>> {
@@ -477,16 +478,13 @@ impl Draft {
             let Some(d) = d else { continue };
             let block = &c.0.blocks[pos];
             let mut slots = step.args[1..].to_vec();
-            for s in &block.coefficients.steps {
-                slots.push(primal.inputs.len() + primal.steps.len());
-                primal.steps.push(Instruction {
-                    op: s.op.clone(),
-                    spec: s.spec.clone(),
-                    args: s.args.iter().map(|&i| slots[i]).collect(),
-                });
+            for s in &block.coefficients.body.steps {
+                let args = s.args.iter().map(|&i| slots[i]).collect::<Vec<_>>();
+                slots.push(primal.push(s.op.clone(), &args, &s.spec)?);
             }
             let captures = block
                 .coefficients
+                .body
                 .outputs
                 .iter()
                 .map(|&out| {

@@ -139,11 +139,11 @@ impl PrimitiveTangent {
                 .map(|s| if s.dtype.is_int() { NoTangent } else { Unknown })
                 .collect();
         };
-        let mut activity = vec![Unused; program.uses.len()];
+        let mut activity = vec![Unused; program.body.uses.len()];
         for &id in program.outputs() {
             activity[id] = Active;
         }
-        for (i, step) in program.steps.iter().enumerate().rev() {
+        for (i, step) in program.body.steps.iter().enumerate().rev() {
             let path = activity[inputs.len() + i];
             if path == Unused {
                 continue;
@@ -255,7 +255,7 @@ impl PrimitiveRegistry {
         if version == 0 {
             return Err(invalid("expected a positive rule version"));
         }
-        if decomposition.inputs.is_empty() || decomposition.outputs.is_empty() {
+        if decomposition.body.inputs.is_empty() || decomposition.body.outputs.is_empty() {
             return Err(invalid("decomposition requires inputs and outputs"));
         }
         decomposition.validate()?;

@@ -59,6 +59,11 @@ macro_rules! tensor_op {
     };
 }
 
+// An opaque runtime binding uses the source index to address the trace's
+// side table. No device or closure handles enter the IR context.
+#[pliron_op(name = "rivet.bound", format, interfaces = [OneResultInterface], verifier = "succ")]
+struct BoundOp;
+
 tensor_op!(ConstantOp, "rivet.constant", 0);
 tensor_op!(ScalarOp, "rivet.scalar", 0);
 tensor_op!(AddOp, "rivet.add", 2);
@@ -145,6 +150,7 @@ pub struct IndexData {
 /// are carried by the SSA result type.
 #[derive(Clone, Debug)]
 pub enum Op {
+    Bound,
     Constant(Vec<u64>),
     Scalar(u64),
     Add,
@@ -196,6 +202,7 @@ impl Op {
         ty: TypeHandle,
     ) -> Result<Ptr<Operation>> {
         let (info, arity) = match &self {
+            Self::Bound => (BoundOp::get_concrete_op_info(), operands.len()),
             Self::Constant(..) => (ConstantOp::get_concrete_op_info(), 0),
             Self::Scalar(..) => (ScalarOp::get_concrete_op_info(), 0),
             Self::Add => (AddOp::get_concrete_op_info(), 2),
@@ -282,6 +289,9 @@ impl Op {
     }
 
     pub(crate) fn decode(ctx: &Context, ptr: Ptr<Operation>) -> Result<Self> {
+        if Operation::get_op::<BoundOp>(ptr, ctx).is_some() {
+            return Ok(Self::Bound);
+        }
         let operation = ptr.deref(ctx);
         let attrs = &operation.attributes;
         let bits = || {

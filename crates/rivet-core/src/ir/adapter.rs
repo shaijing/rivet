@@ -1,6 +1,7 @@
 //! Bridge between Rivet's existing trace and the standalone tensor dialect.
 mod attributes;
 mod differentiate;
+pub(super) mod trace;
 pub use differentiate::IrLinearization;
 mod frozen;
 #[cfg(test)]
@@ -21,6 +22,10 @@ fn tensor_type(spec: &TensorSpec) -> Result<TensorType> {
             "Pliron requires CPU tensor inputs".into(),
         ));
     }
+    logical_type(spec)
+}
+
+fn logical_type(spec: &TensorSpec) -> Result<TensorType> {
     let element = match spec.dtype {
         DType::F32 => Element::F32,
         DType::F64 => Element::F64,
@@ -149,6 +154,17 @@ impl Program {
 
     /// Import into Pliron and freeze the verified SSA for reference execution.
     pub fn freeze(&self, cse: bool) -> Result<FrozenProgram> {
+        // Captures need portable copies. Opaque operations must go through
+        // the export checks even when an in-process plan already exists.
+        if !cse
+            && self.inputs().iter().all(|s| s.device.is_cpu())
+            && self
+                .instructions()
+                .iter()
+                .all(|s| s.spec.device.is_cpu() && !trace::requires_binding(&s.op))
+        {
+            return self.execution().cloned();
+        }
         Ok(self.prepare_ir(cse)?.1)
     }
 }

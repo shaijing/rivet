@@ -74,6 +74,7 @@ pub(super) fn spec(ty: TensorType) -> Result<TensorSpec> {
 
 pub(super) fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
     Ok(match op {
+        Op::Bound => return Err(invalid("runtime binding requires its source trace")),
         Op::Add => Primitive::Add,
         Op::Mul => Primitive::Mul,
         Op::Sin => Primitive::Sin,
@@ -146,6 +147,43 @@ pub(super) fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
 }
 
 impl FrozenProgram {
+    pub(in crate::ir) fn from_projection(program: &crate::ir::Program) -> Result<Self> {
+        let trace = super::trace::Trace::copy_of(program)?;
+        let (function, _) = trace.finish_function(program.outputs())?;
+        Self::bind_trace(&function, program)
+    }
+
+    pub(super) fn bind_trace(function: &Function, program: &crate::ir::Program) -> Result<Self> {
+        let plan = function.freeze().map_err(compilation)?;
+        let signature = ProgramSignature {
+            inputs: program.inputs().to_vec(),
+            outputs: program.output_specs(),
+        };
+        let mut constants = ConstantPool::default();
+        let mut steps = Vec::with_capacity(plan.steps.len());
+        for step in plan.steps {
+            let instruction = &program.instructions()[step.source];
+            let opcode = Opcode::lower(instruction.op.clone(), &step.args, &mut constants)?;
+            steps.push(Step {
+                opcode,
+                source: step.source,
+                result: instruction.spec.clone(),
+                destination: step.destination,
+                release: step.release,
+            });
+        }
+        Ok(Self(Arc::new(Snapshot {
+            signature,
+            constants,
+            effects: program.effects(),
+            plan: ExecutionPlan {
+                steps,
+                slot_count: plan.slot_count,
+                returns: plan.returns,
+            },
+        })))
+    }
+
     pub(super) fn lower(function: &Function) -> Result<Self> {
         let plan = function.freeze().map_err(compilation)?;
         let inputs = plan

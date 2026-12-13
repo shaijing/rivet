@@ -1,10 +1,10 @@
 # Rivet 可微分编译器设计
 
-**状态**　M0 至 M3 已接入，静态 CPU 程序可以冻结并独立解释执行。下节列出可运行的接口与验证范围。直接线性化与转置通过显式入口提供。追踪器切换和外部编译器集成仍属后续设计。
+**状态**　M0 至 M4 已接入，静态 CPU 程序可以冻结并独立解释执行。下节列出可运行的接口与验证范围。直接线性化与转置通过显式入口提供。make_ir 已直接构造 Pliron，区域语义与外部编译器集成仍属后续设计。
 
 [自动微分目录](README.md) · [线性 IR 与验证器](ir.md) · [执行与资源管理](execution.md) · [公开契约](contract.md)
 
-## M0–M3 实现与复现
+## M0–M4 实现与复现
 
 [rivet-ir](../../crates/rivet-ir/src/lib.rs) 固定使用 Pliron 0.20.0。[适配层](../../crates/rivet-core/src/ir/adapter.rs) 连接现有追踪程序和独立 IR。Rust 调用 `Program::pliron_ir(false)` 导出原始文本，传入 `true` 在导出前执行公共子表达式消除。Python 通过 PyO3 委托同一入口。
 
@@ -104,6 +104,23 @@ maturin develop -j 12
 .venv/bin/python -m pytest -q tests/autograd/compiler/test_linear_dialect.py
 ~~~
 
+### M4 直接追踪与公开门面
+
+Rust 的 `make_ir`、`try_make_ir`、`eval_shape` 和 Python 的 `make_ir` 共用[直接追踪入口](../../crates/rivet-core/src/ir/mod.rs)。每次调用拥有独立的 [Trace](../../crates/rivet-core/src/ir/adapter/trace.rs)。Expr 只持有弱引用、定义编号、追踪身份与规格。每次 bind 先校验归属和抽象规格，再将操作插入 Pliron 入口块。回调结束时根据实际返回值推断函数签名并验证，失败或异常退出会恢复外层追踪。
+
+- 嵌套 grad_wrt、linearize_expr 和 linear_transpose_expr 从活跃块读取只读前缀。读取不插入 return，后续定义编号继续递增。
+- 捕获常量、索引以及 M5 的分支、重算、自定义规则使用 `rivet.bound` 引用调用内绑定表。这样可保留原有设备、别名和非连续视图，追踪大广播常量时无需展开数据。公开文本和独立冻结仍校验可移植性，未支持的区域明确拒绝。
+- Program 通过 Arc 共享不可变程序体。直接追踪在返回前发布执行快照。旧变换生成的只读投影在首次运行时构建并缓存执行计划。所有运行使用同一槽位解释器，各调用分别读取当前梯度记录模式。
+- `instructions()`、`outputs()` 和使用计数为现有检查、变换与编译器保留只读投影。无捕获的普通 CPU 程序调用 `freeze(false)` 可直接共享快照。请求 CSE 或便携常量副本时创建独立导出。M5–M7 继续迁移区域、后端和兼容投影。
+
+验收覆盖重复输入与返回、参数树、跨追踪拒绝、追踪前缀读取、常量存储身份、共享快照在 no_grad 与正常模式间切换及反向梯度累积。
+
+~~~bash
+cargo test --locked -j 12 -p rivet-core --lib ir::adapter::trace
+cargo test --locked -j 12 -p rivet-core --test autograd_ir --test autograd_expr_transforms --test autograd_mode --test autograd_symbolic_tree
+.venv/bin/python -m pytest -q tests/autograd/compiler/test_autograd_ir.py tests/autograd/runtime/test_autograd_training_modes.py
+~~~
+
 ### M1.5 微基准
 
 [测量程序](../../crates/rivet-core/benches/ir_snapshot.rs) 使用 CPU F32、长度 128 的全一向量，计算 a = x × x 和 sum(a + sin(a))，关闭 CSE。先预热 10 次，再取 7 组单次平均耗时的中位数，每组冻结 300 次或执行 10,000 次。冻结包含旧程序导入、验证和创建快照。热执行前释放原程序。分配次数来自单独一次预热后的调用。
@@ -164,11 +181,12 @@ flowchart TD
 
 **目标是让 Pliron 成为唯一可改写的高层编译器 IR。** 以 `492ca35` 为迁移基线，允许内部表示发生破坏性变化，保持 Rust 和 Python 的公开接口、数值语义及错误行为兼容。集中推进重构，逐模块验收，最后统一切换。第 9 节列出旧路径的删除条件。
 
-当前 [Program](../../crates/rivet-core/src/ir/mod.rs) 先构造手写 SSA。调用 freeze 时，[适配层](../../crates/rivet-core/src/ir/adapter.rs) 将它导入 Pliron，验证并按需执行 CSE。[冻结器](../../crates/rivet-core/src/ir/adapter/frozen.rs) 直接生成独立快照。旧 Program 仍是追踪入口和差分参照，M4 将迁移追踪器。
+当前追踪、执行与导出分别由 Pliron Builder、[冻结解释器](../../crates/rivet-core/src/ir/adapter/frozen/interpreter.rs) 和[可移植导出适配层](../../crates/rivet-core/src/ir/adapter.rs) 承担。以下路径记录各阶段的变化。
 
 ~~~text
 M1     Expr → 手写 Program → Pliron → 重建 Program → Program::run
 M1.5   Expr → 手写 Program → Pliron → FrozenProgram → 独立解释器
+M4     Expr → Pliron Builder → 验证 → Program 共享快照 → 解释器
 目标   Expr → Pliron Builder → 验证与程序变换 → FrozenProgram → 解释器 / Native / CUDA
 ~~~
 
@@ -314,7 +332,7 @@ Module<BackendReady> ──freeze──▶ FrozenProgram
 
 ### M1.5 独立快照与解释器
 
-以下为目标类型关系，字段私有。先让 FrozenProgram 独立，再于 M4 切换 Program 的内部所有权方向，避免两者循环持有。
+以下为目标类型关系，字段私有。M4 的 Program 还持有兼容投影，待编译与变换调用方迁移后进一步精简。
 
 ~~~rust,ignore
 pub struct FrozenProgram {
@@ -354,7 +372,7 @@ CompileRequest 独立携带 compiler、target 和 options。Target 含设备种�
 
 | 后端 | 目标路径 | 首次验收 |
 | --- | --- | --- |
-| Reference Interpreter | 遍历冻结操作，调用原语参考实现 | 对照旧 Program.run，逐操作定位差异 |
+| Reference Interpreter | 遍历冻结操作，调用原语参考实现 | 对照 eager 和独立参考数据，逐操作定位差异 |
 | 现有 Native / CUDA | 适配已有编译器、运行时和内核 | 同一主值与梯度程序跨后端一致 |
 | OpenXLA | StableHLO 导出 → XLA 编译 → PJRT 执行 | 首个外部高性能后端，先做静态 CPU 子集 |
 | IREE | MLIR 输入 → IREE 编译 → VMFB | 验证独立编译与运行时组合 |
@@ -429,7 +447,7 @@ cargo test --locked -j 12 -p rivet-core --lib ir::adapter
 
 ## 9. 迁移路线与退出条件
 
-本节采用重构后的编号。M0 至 M3 已交付，后续阶段按依赖顺序推进。优先级表示对最终切换的必要程度，M7 依赖 M2–M6 通过验收。外部编译器接入与删除旧 IR 解耦。
+本节采用重构后的编号。M0 至 M4 已交付，后续阶段按依赖顺序推进。优先级表示对最终切换的必要程度，M7 依赖 M2–M6 通过验收。外部编译器接入与删除旧 IR 解耦。
 
 | 阶段 | 优先级 | 交付物与退出条件 |
 | --- | --- | --- |
@@ -438,7 +456,7 @@ cargo test --locked -j 12 -p rivet-core --lib ir::adapter
 | M1.5 独立冻结与解释执行 | 已完成 | FrozenProgram 独立保存签名、常量池和执行计划，按最后使用位置复用槽位 |
 | M2 Tensor Dialect 全覆盖 | 已完成 | 按现有 Primitive 清单登记语义、推断和效果。所有张量原语通过规格、数值、错误和冻结往返对照；区域与自定义规则列入 M5 |
 | M3 原生线性化与转置 | 已完成 | 落地 linear 方言、活动性、Direct Linearize、Transpose、残差优化和降级。通过 JVP、VJP、grad、双转置与非法程序测试 |
-| M4 直接追踪与公开门面 | P0 | make_ir 直接构造 Pliron，Program 持有独立快照。迁移调用者后删除旧 SSA Builder，验证 Rust/Python API、参数树、别名和 no_grad |
+| M4 直接追踪与公开门面 | 已完成 | make_ir 直接构造 Pliron，Program 持有独立快照。迁移调用者后删除旧 SSA Builder，验证 Rust/Python API、参数树、别名和 no_grad |
 | M5 高级变换与状态 | P1 | 迁移 vmap、remat、分支、循环、custom AD、随机、效果和高阶求导。覆盖嵌套顺序、重算和状态提交 |
 | M6 Native JIT 与 CUDA | P1 | 后端注册、能力协商、编译缓存和执行器消费冻结契约。验证并发特化、跨流、donation 和编译梯度 |
 | M7 清退旧 IR | P0 | 完成下方删除检查，移除旧表示、重复验证、旧变换和临时桥接。生产路径统一使用 Pliron |

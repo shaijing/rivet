@@ -46,8 +46,8 @@ impl Program {
         let program = self.inline_remat()?.pruned();
         program.validate()?;
         let mut code = String::from(emit::HEADER);
-        let mut tables = Vec::with_capacity(program.steps.len());
-        for (i, s) in program.steps.iter().enumerate() {
+        let mut tables = Vec::with_capacity(program.body.steps.len());
+        for (i, s) in program.body.steps.iter().enumerate() {
             let gemm = if matches!(s.op, Primitive::Matmul) {
                 gemm::Plan::for_operands(
                     &program.spec(s.args[0]).shape,
@@ -78,7 +78,7 @@ impl Program {
         };
         let mut steps = Vec::with_capacity(tables.len());
         let mut blas: Option<Arc<gemm::Blas>> = None;
-        for (i, (s, (table, gemm))) in program.steps.iter().zip(tables).enumerate() {
+        for (i, (s, (table, gemm))) in program.body.steps.iter().zip(tables).enumerate() {
             if let Some(plan) = gemm {
                 if blas.is_none() {
                     blas = Some(gemm::Plan::handle(device)?);
@@ -109,6 +109,7 @@ impl Program {
             });
         }
         let paths = program
+            .body
             .outputs
             .iter()
             .map(|&root| super::compiled::dependencies(&program, root))
@@ -138,13 +139,13 @@ impl CudaProgram {
     }
     fn check_inputs(&self, xs: &[CudaTensor]) -> Result<()> {
         let p = self.program();
-        if xs.len() != p.inputs.len() {
+        if xs.len() != p.body.inputs.len() {
             return Err(Error::InvalidArgument {
                 op: "cuda_run",
                 reason: "incorrect input count",
             });
         }
-        for (i, (x, s)) in xs.iter().zip(&p.inputs).enumerate() {
+        for (i, (x, s)) in xs.iter().zip(&p.body.inputs).enumerate() {
             if !Arc::ptr_eq(x.device().stream(), self.device().stream()) {
                 return Err(Error::Cuda(format!(
                     "input {i} is on another CUDA stream or device, use copy_to before execution"
@@ -165,10 +166,10 @@ impl CudaProgram {
     pub fn run(&self, xs: &[CudaTensor]) -> Result<Vec<CudaTensor>> {
         self.check_inputs(xs)?;
         let p = self.program();
-        let mut uses = p.uses.clone();
+        let mut uses = p.body.uses.clone();
         let mut slots = Vec::with_capacity(uses.len());
         slots.extend(xs.iter().map(|x| Some(x.detach())));
-        for (step, op) in p.steps.iter().zip(&self.0.steps) {
+        for (step, op) in p.body.steps.iter().zip(&self.0.steps) {
             let args = step
                 .args
                 .iter()
@@ -192,6 +193,7 @@ impl CudaProgram {
             slots.push(Some(value));
         }
         let values = p
+            .body
             .outputs
             .iter()
             .map(|&i| slots[i].as_ref().expect("live output").clone())
@@ -250,7 +252,7 @@ impl Program {
             primal: pair.primal().compile_cuda(device)?,
             push: pair.linear().lowered().compile_cuda(device)?,
             pull: transpose.lowered().compile_cuda(device)?,
-            outputs: self.outputs.len(),
+            outputs: self.body.outputs.len(),
         })
     }
 }

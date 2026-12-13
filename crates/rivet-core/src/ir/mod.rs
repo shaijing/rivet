@@ -43,9 +43,10 @@ pub use registry::{
     PrimitiveTransform,
 };
 
-use crate::autograd::{AutocastGuard, TransformError};
+use crate::autograd::TransformError;
 use crate::{DType, Device, Error, Result, Shape, Tensor};
-use std::sync::{Arc, Mutex, Weak};
+use adapter::trace::Trace;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidArgument {
@@ -112,6 +113,15 @@ pub struct Instruction {
 /// An immutable program independent of its originating closure.
 #[derive(Clone, Debug)]
 pub struct Program {
+    body: Arc<ProgramBody>,
+}
+
+#[derive(Debug)]
+struct ProgramBody {
+    // Direct traces publish this at close. Programs synthesized by older
+    // transforms materialize their plan on the first execution.
+    execution: OnceLock<FrozenProgram>,
+    // Read-only compatibility projection for inspection and staged transforms.
     inputs: Vec<TensorSpec>,
     steps: Vec<Instruction>,
     outputs: Vec<usize>,
@@ -121,7 +131,7 @@ pub struct Program {
 /// A value that can be used only in the invocation that created it.
 #[derive(Clone, Debug)]
 pub struct Expr {
-    trace: Weak<Mutex<Option<Vec<Instruction>>>>,
+    trace: Weak<Mutex<Option<Trace>>>,
     id: ValueId,
     inputs: Arc<[TensorSpec]>,
     spec: TensorSpec,
@@ -164,15 +174,11 @@ impl Expr {
         }
         let spec = op.infer(&args.iter().map(|x| x.spec()).collect::<Vec<_>>())?;
         let mut guard = owner.lock().map_err(|_| invalid("trace lock poisoned"))?;
-        let steps = guard
+        let builder = guard
             .as_mut()
             .ok_or_else(|| invalid("trace already closed"))?;
-        let id = self.inputs.len() + steps.len();
-        steps.push(Instruction {
-            op,
-            args: args.iter().map(|x| x.id()).collect(),
-            spec: spec.clone(),
-        });
+        let operands = args.iter().map(|x| x.id()).collect::<Vec<_>>();
+        let id = builder.push(op, &operands, &spec)?;
         Ok(Self {
             trace: self.trace.clone(),
             id: ValueId(self.id.0, id),
@@ -293,7 +299,7 @@ where
     }
     let arena = ArenaId::fresh();
     let signature: Arc<[TensorSpec]> = inputs.into();
-    let owner = Arc::new(Mutex::new(Some(Vec::new())));
+    let owner = Arc::new(Mutex::new(Some(Trace::new(inputs)?)));
     let trace = Arc::downgrade(&owner);
     let args = inputs
         .iter()
@@ -314,13 +320,13 @@ where
     if ys.iter().any(|x| !trace.ptr_eq(&x.trace)) {
         return Err(invalid("output belongs to another trace").into());
     }
-    let steps = owner
+    let builder = owner
         .lock()
         .map_err(|_| invalid("trace lock poisoned"))?
         .take()
-        .expect("owner closes once");
-    let program = Program::new(inputs.to_vec(), steps, ys.iter().map(Expr::id).collect());
-    program.validate()?;
+        .ok_or_else(|| invalid("trace already closed"))?;
+    let outputs = ys.iter().map(Expr::id).collect::<Vec<_>>();
+    let program = builder.finish(inputs.to_vec(), &outputs)?;
     Ok(program)
 }
 
@@ -346,91 +352,77 @@ impl Program {
             uses[id] += 1;
         }
         Self {
-            inputs,
-            steps,
-            outputs,
-            uses,
+            body: Arc::new(ProgramBody {
+                inputs,
+                steps,
+                outputs,
+                uses,
+                execution: OnceLock::new(),
+            }),
         }
     }
     /// Constants crossing into this program, indexed by their SSA value.
     pub fn residuals(&self) -> impl Iterator<Item = (usize, &Tensor)> {
-        self.steps
+        self.body
+            .steps
             .iter()
             .enumerate()
             .filter_map(|(i, step)| match &step.op {
-                Primitive::Constant(t) => Some((self.inputs.len() + i, t)),
+                Primitive::Constant(t) => Some((self.body.inputs.len() + i, t)),
                 _ => None,
             })
     }
     pub fn inputs(&self) -> &[TensorSpec] {
-        &self.inputs
+        &self.body.inputs
     }
     pub fn instructions(&self) -> &[Instruction] {
-        &self.steps
+        &self.body.steps
     }
     pub fn outputs(&self) -> &[usize] {
-        &self.outputs
+        &self.body.outputs
     }
     pub fn output_specs(&self) -> Vec<TensorSpec> {
-        self.outputs.iter().map(|&i| self.spec(i).clone()).collect()
+        self.body
+            .outputs
+            .iter()
+            .map(|&i| self.spec(i).clone())
+            .collect()
     }
     fn spec(&self, id: usize) -> &TensorSpec {
-        if id < self.inputs.len() {
-            &self.inputs[id]
+        if id < self.body.inputs.len() {
+            &self.body.inputs[id]
         } else {
-            &self.steps[id - self.inputs.len()].spec
+            &self.body.steps[id - self.body.inputs.len()].spec
         }
     }
     /// Execute each operation once on whole tensors. Caller inputs, captured
     /// constants and repeated outputs are shared by handle.
     pub fn run(&self, xs: &[Tensor]) -> Result<Vec<Tensor>> {
-        if xs.len() != self.inputs.len() {
-            return Err(Error::InvalidArgument {
-                op: "program",
-                reason: "wrong number of inputs",
-            });
-        }
-        let _precision = AutocastGuard::new(None);
-        let mut uses = self.uses.clone();
-        let mut slots = Vec::<Option<Tensor>>::with_capacity(uses.len());
-        for (x, spec) in xs.iter().zip(&self.inputs) {
-            spec.check(x)?;
-            slots.push(Some(x.clone()));
-        }
-        for step in &self.steps {
-            let read = |i: usize| slots[i].as_ref().expect("live SSA operand");
-            let value = match step.args.as_slice() {
-                [] => step.op.execute(&[])?,
-                [a] => step.op.execute(&[read(*a)])?,
-                [a, b] => step.op.execute(&[read(*a), read(*b)])?,
-                ids => step
-                    .op
-                    .execute(&ids.iter().map(|&i| read(i)).collect::<Vec<_>>())?,
-            };
-            step.spec.check(&value)?;
-            for &i in &step.args {
-                uses[i] -= 1;
-                if uses[i] == 0 {
-                    slots[i] = None;
-                }
-            }
-            slots.push((uses[slots.len()] != 0).then_some(value));
-        }
-        Ok(self
-            .outputs
-            .iter()
-            .map(|&i| slots[i].as_ref().expect("live output").clone())
-            .collect())
+        self.execution()?.run(xs)
     }
+
+    fn execution(&self) -> Result<&FrozenProgram> {
+        if let Some(execution) = self.body.execution.get() {
+            return Ok(execution);
+        }
+        let execution = FrozenProgram::from_projection(self)?;
+        Ok(self.body.execution.get_or_init(|| execution))
+    }
+
     /// Inline this program in another trace.
     pub fn replay(&self, xs: &[Expr]) -> Result<Vec<Expr>> {
         if xs.is_empty() {
             return Err(invalid("missing input expression"));
         }
-        if !xs.iter().map(Expr::spec).eq(&self.inputs) {
+        if !xs.iter().map(Expr::spec).eq(&self.body.inputs) {
             return Err(invalid("input specs differ"));
         }
         let values = self.replay_values(xs)?;
-        Ok(self.outputs.iter().map(|&i| values[i].clone()).collect())
+        Ok(self
+            .body
+            .outputs
+            .iter()
+            .map(|&i| values[i].clone())
+            .collect())
     }
 }

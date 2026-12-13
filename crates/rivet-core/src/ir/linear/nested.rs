@@ -47,9 +47,8 @@ impl Draft {
             let pair = p.linearize_one(Some(i))?;
             // The host kernel already produced its primal. Evaluate only
             // residual expressions, not the entire program or its callback.
-            let mut captures = pair.primal().clone();
-            captures.outputs.remove(0);
-            let values = captures.pruned().run(xs)?;
+            let captures = pair.primal();
+            let values = captures.pruned_outputs(&captures.outputs()[1..]).run(xs)?;
             if let Some(term) = self.splice(pair.linear().bind(&values)?, d, residuals)? {
                 self.add(&mut total, term)?;
             }

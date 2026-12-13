@@ -185,9 +185,14 @@ impl Program {
         out_axes: &[Option<isize>],
         randomness: VmapRandomness,
     ) -> Result<Self> {
-        let mut specs = Vec::with_capacity(self.inputs.len());
-        let mut positions = Vec::with_capacity(self.inputs.len());
-        for (spec, axis) in self.inputs.iter().zip(axes(in_axes, self.inputs.len())?) {
+        let mut specs = Vec::with_capacity(self.body.inputs.len());
+        let mut positions = Vec::with_capacity(self.body.inputs.len());
+        for (spec, axis) in self
+            .body
+            .inputs
+            .iter()
+            .zip(axes(in_axes, self.body.inputs.len())?)
+        {
             let dim = axis
                 .map(|a| physical_axis(a, spec.shape.rank() + 1))
                 .transpose()?;
@@ -198,17 +203,17 @@ impl Program {
             specs.push(TensorSpec::new(shape, spec.dtype, spec.device.clone())?);
             positions.push(dim);
         }
-        let outputs = axes(out_axes, self.outputs.len())?;
+        let outputs = axes(out_axes, self.body.outputs.len())?;
         make_ir(
             |inputs| {
                 let anchor = inputs
                     .first()
                     .ok_or_else(|| invalid("expected at least one input"))?;
-                let mut values = Vec::with_capacity(inputs.len() + self.steps.len());
+                let mut values = Vec::with_capacity(inputs.len() + self.body.steps.len());
                 for (input, dim) in inputs.iter().zip(positions) {
                     values.push(Value::input(input, dim)?);
                 }
-                for step in &self.steps {
+                for step in &self.body.steps {
                     if let Primitive::Random(draw) = &step.op {
                         let draw = match randomness {
                             VmapRandomness::Error => {
@@ -316,7 +321,8 @@ impl Program {
                     };
                     values.push(Value { expr, mapped });
                 }
-                self.outputs
+                self.body
+                    .outputs
                     .iter()
                     .zip(outputs)
                     .map(|(&id, axis)| values[id].output(size, axis))

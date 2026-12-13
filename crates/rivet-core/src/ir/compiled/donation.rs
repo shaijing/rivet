@@ -20,14 +20,14 @@ impl Donation {
 // stage, permutation or contraction can read an overwritten element.
 pub(super) fn pointwise(p: &Program, code: &KernelSource) -> bool {
     use Primitive::*;
-    let [root] = p.outputs.as_slice() else {
+    let [root] = p.body.outputs.as_slice() else {
         return false;
     };
-    if *root < p.inputs.len() || code.loops != 1 || code.scratch_bytes != 0 {
+    if *root < p.body.inputs.len() || code.loops != 1 || code.scratch_bytes != 0 {
         return false;
     }
     let shape = &p.spec(*root).shape;
-    p.steps.iter().all(|s| match s.op {
+    p.body.steps.iter().all(|s| match s.op {
         Constant(_) | Scalar(..) => true,
         Add | Sub | Mul | Div | Pow | Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid
         | Powf(_) | StopGradient => &s.spec.shape == shape,
@@ -51,7 +51,7 @@ impl CompiledProgram {
             reason: "donor input index out of range",
         })?;
         if self.0.pointwise
-            && self.program().inputs[donor] == self.0.outputs[0]
+            && self.program().body.inputs[donor] == self.0.outputs[0]
             && candidate.device().is_cpu()
             && candidate.is_contiguous()
             && candidate.layout().start_offset() == 0

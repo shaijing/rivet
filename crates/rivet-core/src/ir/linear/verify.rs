@@ -12,9 +12,9 @@ impl Program {
     /// Check every operand before interpreting a general SSA graph.
     /// The definition index is implicit in the append-only arena.
     pub fn validate(&self) -> Result<()> {
-        let n = self.inputs.len();
-        let mut uses = vec![0; n + self.steps.len()];
-        for (i, step) in self.steps.iter().enumerate() {
+        let n = self.body.inputs.len();
+        let mut uses = vec![0; n + self.body.steps.len()];
+        for (i, step) in self.body.steps.iter().enumerate() {
             let mut inputs = Vec::with_capacity(step.args.len());
             for &arg in &step.args {
                 if arg >= n + i {
@@ -35,13 +35,13 @@ impl Program {
                 ));
             }
         }
-        for &id in &self.outputs {
+        for &id in &self.body.outputs {
             let used = uses
                 .get_mut(id)
                 .ok_or_else(|| invalid("return", id, "undefined value"))?;
             *used += 1;
         }
-        if uses != self.uses {
+        if uses != self.body.uses {
             return Err(invalid("uses", 0, "inconsistent liveness table"));
         }
         Ok(())
@@ -53,13 +53,13 @@ impl Program {
         use Primitive::*;
         use Role::*;
         self.validate()?;
-        let mut builder = Draft::new(&self.inputs);
-        let mut values = (0..self.inputs.len())
+        let mut builder = Draft::new(&self.body.inputs);
+        let mut values = (0..self.body.inputs.len())
             .map(|i| Direction(builder.input(i)))
             .collect::<Vec<_>>();
         let mut saved = Vec::new();
         let mut slots = HashMap::new();
-        for (i, step) in self.steps.iter().enumerate() {
+        for (i, step) in self.body.steps.iter().enumerate() {
             let args = step.args.iter().map(|&id| &values[id]).collect::<Vec<_>>();
             if let Some(constants) = args
                 .iter()
@@ -121,6 +121,7 @@ impl Program {
             values.push(Direction(out));
         }
         let outputs = self
+            .body
             .outputs
             .iter()
             .map(|&id| match values[id] {

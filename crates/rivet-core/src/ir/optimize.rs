@@ -60,12 +60,16 @@ impl Primitive {
 impl Program {
     /// Remove unreachable instructions while preserving all input positions.
     pub fn pruned(&self) -> Self {
-        let n = self.inputs.len();
-        let mut keep = vec![false; self.uses.len()];
-        for &id in &self.outputs {
+        self.pruned_outputs(&self.body.outputs)
+    }
+
+    pub(super) fn pruned_outputs(&self, outputs: &[usize]) -> Self {
+        let n = self.body.inputs.len();
+        let mut keep = vec![false; self.body.uses.len()];
+        for &id in outputs {
             keep[id] = true;
         }
-        for (i, step) in self.steps.iter().enumerate().rev() {
+        for (i, step) in self.body.steps.iter().enumerate().rev() {
             // A bound violation is observable even if the carry is unused.
             if matches!(step.op, Primitive::LoopIndex | Primitive::LoopGuard) {
                 keep[n + i] = true;
@@ -78,7 +82,7 @@ impl Program {
         }
         let mut slots = (0..n).collect::<Vec<_>>();
         let mut steps = Vec::new();
-        for (i, step) in self.steps.iter().enumerate() {
+        for (i, step) in self.body.steps.iter().enumerate() {
             slots.push(n + steps.len());
             if keep[n + i] {
                 steps.push(Instruction {
@@ -89,19 +93,19 @@ impl Program {
             }
         }
         Self::new(
-            self.inputs.clone(),
+            self.body.inputs.clone(),
             steps,
-            self.outputs.iter().map(|&i| slots[i]).collect(),
+            outputs.iter().map(|&i| slots[i]).collect(),
         )
     }
 
     /// Fix selected inputs and evaluate their entirely known descendants
     /// once. Only constants needed by the remaining graph survive.
     pub fn specialize(&self, known: &[Option<Tensor>]) -> Result<Self> {
-        if known.len() != self.inputs.len() {
+        if known.len() != self.body.inputs.len() {
             return Err(invalid("expected one specialization slot per input"));
         }
-        for (x, spec) in known.iter().zip(&self.inputs) {
+        for (x, spec) in known.iter().zip(&self.body.inputs) {
             if let Some(x) = x {
                 spec.check(x)?;
                 if x.requires_grad() {
@@ -111,6 +115,7 @@ impl Program {
         }
         let source = self.pruned();
         let inputs = self
+            .body
             .inputs
             .iter()
             .zip(known)
@@ -121,8 +126,8 @@ impl Program {
         let mut next = 0;
         let mut steps = Vec::new();
         let mut constants = known.to_vec();
-        let mut slots = Vec::with_capacity(self.uses.len());
-        for (x, spec) in known.iter().zip(&self.inputs) {
+        let mut slots = Vec::with_capacity(self.body.uses.len());
+        for (x, spec) in known.iter().zip(&self.body.inputs) {
             if let Some(t) = x {
                 slots.push(n + steps.len());
                 steps.push(Instruction {
@@ -137,7 +142,7 @@ impl Program {
         }
         let mut seen: HashMap<_, (usize, usize)> = HashMap::new();
         let _precision = crate::autograd::AutocastGuard::new(None);
-        for step in &source.steps {
+        for step in &source.body.steps {
             // An identity used to isolate argument occurrences during
             // tracing can disappear after adjoints have been assembled.
             if let Primitive::Reshape(shape) = &step.op
@@ -195,7 +200,7 @@ impl Program {
         let result = Self::new(
             inputs,
             steps,
-            source.outputs.iter().map(|&i| slots[i]).collect(),
+            source.body.outputs.iter().map(|&i| slots[i]).collect(),
         )
         .pruned();
         result.validate()?;
@@ -204,6 +209,6 @@ impl Program {
 
     /// Fold closed subexpressions, share identical instructions, and prune.
     pub fn optimized(&self) -> Result<Self> {
-        self.specialize(&vec![None; self.inputs.len()])
+        self.specialize(&vec![None; self.body.inputs.len()])
     }
 }

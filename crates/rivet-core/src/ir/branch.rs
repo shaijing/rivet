@@ -53,20 +53,23 @@ impl Branch {
         (self.arms.as_ptr().addr(), self.rank)
     }
     pub(super) fn arity(&self) -> usize {
-        1 + self.arms[0].inputs.len()
+        1 + self.arms[0].body.inputs.len()
     }
     fn new(conditional: bool, arms: &[Program]) -> Result<Self> {
         let first = arms
             .first()
             .ok_or_else(|| invalid("expected at least one branch"))?;
-        if first.inputs.is_empty() || first.outputs.len() != 1 || conditional && arms.len() != 2 {
+        if first.body.inputs.is_empty()
+            || first.body.outputs.len() != 1
+            || conditional && arms.len() != 2
+        {
             return Err(invalid(
                 "expected a nonempty operand list and one result per branch",
             ));
         }
         for p in arms {
             p.validate()?;
-            if p.inputs != first.inputs || p.output_specs() != first.output_specs() {
+            if p.body.inputs != first.body.inputs || p.output_specs() != first.output_specs() {
                 return Err(invalid("branch signatures differ"));
             }
         }
@@ -83,10 +86,10 @@ impl Branch {
     }
     pub(super) fn infer(&self, values: &[&TensorSpec]) -> Result<TensorSpec> {
         let p = &self.arms[0];
-        if values.len() != self.arity() || !values[1..].iter().copied().eq(&p.inputs) {
+        if values.len() != self.arity() || !values[1..].iter().copied().eq(&p.body.inputs) {
             return Err(invalid("branch operands differ from region inputs"));
         }
-        let output = p.spec(p.outputs[0]);
+        let output = p.spec(p.body.outputs[0]);
         if values[0].shape.rank() != self.rank
             || output.shape.dims().get(..self.rank) != Some(values[0].shape.dims())
         {
@@ -141,15 +144,14 @@ impl Branch {
             .arms
             .iter()
             .map(|p| {
-                let mut q = if reverse {
+                let q = if reverse {
                     p.vjp()?
                 } else {
-                    let mut active = vec![false; p.inputs.len()];
+                    let mut active = vec![false; p.body.inputs.len()];
                     active[pos] = true;
                     p.jvp_active(&active)?
                 };
-                q.outputs = vec![q.outputs[if reverse { pos } else { 1 }]];
-                Ok(q.pruned())
+                Ok(q.pruned_outputs(&[q.outputs()[if reverse { pos } else { 1 }]]))
             })
             .collect::<Result<_>>()?;
         self.derive(arms)

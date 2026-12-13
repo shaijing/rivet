@@ -59,12 +59,15 @@ impl CudaProgram {
             return Ok(p.clone());
         }
         let p = self.program();
-        let local =
-            Program::new(p.inputs.clone(), p.steps.clone(), vec![p.outputs[index]]).pruned();
+        let local = Program::new(
+            p.body.inputs.clone(),
+            p.body.steps.clone(),
+            vec![p.body.outputs[index]],
+        )
+        .pruned();
         let transformed = if let Some(mask) = &key.1 {
-            let mut q = local.jvp_active(mask)?;
-            q.outputs.remove(0);
-            q.pruned()
+            let q = local.jvp_active(mask)?;
+            q.pruned_outputs(&q.outputs()[1..])
         } else {
             local.vjp()?
         };

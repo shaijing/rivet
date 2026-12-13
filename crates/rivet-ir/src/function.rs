@@ -86,6 +86,42 @@ impl Builder {
         Ok(id)
     }
 
+    /// Project an unfinished trace for transforms nested inside its callback.
+    /// No terminator is inserted and subsequent pushes retain their value IDs.
+    pub fn prefix(&self) -> Result<Vec<crate::Step>> {
+        use pliron::{linked_list::ContainsLinkedList, r#type::Typed};
+        let ctx = &self.function.ctx;
+        let ids: HashMap<_, _> = self
+            .values
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, v)| (v, i))
+            .collect();
+        let block = self.function.entry().deref(ctx);
+        block
+            .iter(ctx)
+            .enumerate()
+            .map(|(i, ptr)| {
+                let op = ptr.deref(ctx);
+                let args = op.operands().map(|v| ids[&v]).collect();
+                let source = op
+                    .attributes
+                    .get::<crate::dialect::SourceIndex>(&ident!("source"))
+                    .ok_or_else(|| IrError("missing instruction source".into()))?
+                    .0;
+                Ok(crate::Step {
+                    op: Op::decode(ctx, ptr)?,
+                    result: crate::plan::spec(ctx, op.get_result(0).get_type(ctx))?,
+                    args,
+                    source,
+                    destination: Some(block.get_num_arguments() + i),
+                    release: vec![],
+                })
+            })
+            .collect()
+    }
+
     /// Finalize a primal whose residual results were discovered during traversal.
     pub fn finish_inferred(self, outputs: &[usize]) -> Result<Function> {
         use pliron::{builtin::attributes::TypeAttr, r#type::Typed};
