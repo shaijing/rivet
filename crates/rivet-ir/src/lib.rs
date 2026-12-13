@@ -4,10 +4,12 @@ mod dialect;
 mod function;
 pub mod linear;
 mod plan;
+mod regions;
 
 pub use dialect::{IndexData, IndexMap, Op};
 pub use function::{Builder, Function};
 pub use plan::{ExecutionPlan, Step};
+pub use regions::RegionKind;
 
 #[derive(Debug, thiserror::Error)]
 #[error("Pliron: {0}")]

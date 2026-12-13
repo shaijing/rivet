@@ -1,6 +1,6 @@
 # Rivet 可微分编译器设计
 
-**状态**　M0 至 M4 已接入，静态 CPU 程序可以冻结并独立解释执行。下节列出可运行的接口与验证范围。直接线性化与转置通过显式入口提供。make_ir 已直接构造 Pliron，区域语义与外部编译器集成仍属后续设计。
+**状态**　M0 至 M5 已接入，静态 CPU 程序可以冻结并独立解释执行。下节列出可运行的接口与验证范围。直接线性化与转置通过显式入口提供。make_ir 已直接构造 Pliron，区域可随主函数导出，外部编译器集成仍属后续设计。
 
 [自动微分目录](README.md) · [线性 IR 与验证器](ir.md) · [执行与资源管理](execution.md) · [公开契约](contract.md)
 
@@ -38,7 +38,7 @@ M1.5 从 Pliron 的 def-use 链计算最后使用位置，生成只读签名、�
 
 ### M2 单块 Tensor Dialect 覆盖范围
 
-以 [Primitive 清单](../../crates/rivet-core/src/ir/primitive.rs) 为准。导入器穷举匹配 36 个变体，33 个支持静态 CPU F32/F64 的单块冻结。Remat、Branch 和 Custom 需要子程序或自定义导数，导入时带指令编号报告 M5 边界。原 Program 仍可运行。这里的覆盖范围是现有追踪原语，Tensor 上的复合 API 需先降为这些操作。
+以 [Primitive 清单](../../crates/rivet-core/src/ir/primitive.rs) 为准。导入器穷举匹配 36 个变体，其中 33 个由 M2 支持静态 CPU F32/F64 的单块冻结。M5 补齐了 Remat、Branch 和 Custom 的嵌套区域。这里的覆盖范围是现有追踪原语，Tensor 上的复合 API 需先降为这些操作。
 
 | 变体 | 属性、推断与执行 | 可观察效果 |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ cargo test --locked -j 12 -p rivet-core --lib ir::adapter
 
 ### M3 直接线性化、转置和降级
 
-Rust 的 `Program::linearize_ir()` 和 Python 的 `program.linearize_ir()` 都返回 `IrLinearization`。适用范围为 M2 的静态 CPU F32/F64 单块程序。现有 `Program.linearize()`、`Program.jvp()`、`Program.vjp()` 和 `Program.grad()` 保留为兼容入口和差分参照。显式请求新路径时，未支持的区域和自定义导数会报告 M5 边界。
+Rust 的 `Program::linearize_ir()` 和 Python 的 `program.linearize_ir()` 都返回 `IrLinearization`。支持静态 CPU F32/F64 程序。现有 `Program.linearize()`、`Program.jvp()`、`Program.vjp()` 和 `Program.grad()` 保留为兼容入口和差分参照。区域程序的转置与限制见 M5。
 
 ~~~python
 from rivet import Tensor
@@ -94,7 +94,7 @@ Rust 的 `pair.run(&xs)` 返回主值列表及残差列表。调用 `pair.linear
 
 - [直接线性化](../../crates/rivet-core/src/ir/adapter/differentiate.rs) 读取 Pliron 定义序号，先从输出逆向标记需要求导的路径，再从输入正向传播活动性。常量、抽样、比较、stop_gradient 和零次幂截断方向。主值保留随机与检查操作的执行顺序。只为活动操作数生成系数，按主值定义复用残差槽，缺失方向在返回处生成零。
 - [类型化构造](../../crates/rivet-ir/src/linear/mod.rs) 用私有所有者编号和 Pliron Value 区分残差和方向。构造时检查形状、元素类型、索引及收缩维。外部线性函数通过 `Function::verify_linear` 提供残差前缀规格并逐操作复验。跨函数引用、方向乘方向、常量加方向和错误种子都需拒绝。
-- [转置与降级](../../crates/rivet-ir/src/linear/transform.rs) 逆序遍历 Pliron 操作，累加重复返回和共享边的贡献。矩阵乘法显式提升向量并扩展方向批轴，转置时归约广播轴。固定 gather 与 scatter-add 互为伴随。降级后的三份 Tensor 函数分别冻结，执行期间无需持有原始 Context。批处理、控制流与自定义规则的统一迁移留到 M5。
+- [转置与降级](../../crates/rivet-ir/src/linear/transform.rs) 逆序遍历 Pliron 操作，累加重复返回和共享边的贡献。矩阵乘法显式提升向量并扩展方向批轴，转置时归约广播轴。固定 gather 与 scatter-add 互为伴随。降级后的三份 Tensor 函数分别冻结，执行期间无需持有原始 Context。
 - Rust 测试对照旧 JVP/VJP/grad、伴随内积和双转置，覆盖向量、非方阵、空批、重复索引和广播。[Python 测试](../../tests/autograd/compiler/test_linear_dialect.py) 另查解析梯度、线性叠加、嵌套参数树、并发和失败后重试。
 
 ~~~bash
@@ -109,9 +109,9 @@ maturin develop -j 12
 Rust 的 `make_ir`、`try_make_ir`、`eval_shape` 和 Python 的 `make_ir` 共用[直接追踪入口](../../crates/rivet-core/src/ir/mod.rs)。每次调用拥有独立的 [Trace](../../crates/rivet-core/src/ir/adapter/trace.rs)。Expr 只持有弱引用、定义编号、追踪身份与规格。每次 bind 先校验归属和抽象规格，再将操作插入 Pliron 入口块。回调结束时根据实际返回值推断函数签名并验证，失败或异常退出会恢复外层追踪。
 
 - 嵌套 grad_wrt、linearize_expr 和 linear_transpose_expr 从活跃块读取只读前缀。读取不插入 return，后续定义编号继续递增。
-- 捕获常量、索引以及 M5 的分支、重算、自定义规则使用 `rivet.bound` 引用调用内绑定表。这样可保留原有设备、别名和非连续视图，追踪大广播常量时无需展开数据。公开文本和独立冻结仍校验可移植性，未支持的区域明确拒绝。
+- 捕获常量、索引以及包含这些捕获或非 CPU 张量的区域使用 `rivet.bound` 引用调用内绑定表。这样可保留原有设备、别名和非连续视图，追踪大广播常量时无需展开数据。公开文本和独立冻结会复制可移植的常量与索引，并拒绝非 CPU 规格。
 - Program 通过 Arc 共享不可变程序体。直接追踪在返回前发布执行快照。旧变换生成的只读投影在首次运行时构建并缓存执行计划。所有运行使用同一槽位解释器，各调用分别读取当前梯度记录模式。
-- `instructions()`、`outputs()` 和使用计数为现有检查、变换与编译器保留只读投影。无捕获的普通 CPU 程序调用 `freeze(false)` 可直接共享快照。请求 CSE 或便携常量副本时创建独立导出。M5–M7 继续迁移区域、后端和兼容投影。
+- `instructions()`、`outputs()` 和使用计数为现有检查、变换与编译器保留只读投影。无捕获的普通 CPU 程序调用 `freeze(false)` 可直接共享快照。请求 CSE 或便携常量副本时创建独立导出。M6–M7 继续迁移后端和兼容投影。
 
 验收覆盖重复输入与返回、参数树、跨追踪拒绝、追踪前缀读取、常量存储身份、共享快照在 no_grad 与正常模式间切换及反向梯度累积。
 
@@ -120,6 +120,29 @@ cargo test --locked -j 12 -p rivet-core --lib ir::adapter::trace
 cargo test --locked -j 12 -p rivet-core --test autograd_ir --test autograd_expr_transforms --test autograd_mode --test autograd_symbolic_tree
 .venv/bin/python -m pytest -q tests/autograd/compiler/test_autograd_ir.py tests/autograd/runtime/test_autograd_training_modes.py
 ~~~
+
+### M5 高级变换与状态
+
+[区域定义](../../crates/rivet-ir/src/regions.rs) 使用 Pliron 的隔离单块区域。每个区域只引用块参数和局部定义。构造及读取均检查参数、返回类型、分支数量和选择器批轴。导出文本可在独立 Context 中解析。冻结后，分支、重算及自定义导数只保留子执行计划，执行无需源 Program。
+
+- 标量 cond 和 switch 只执行选中的分支。映射选择器按批计算各分支再逐位置选择。有界 while 和动态 for 沿用条件区域展开，保留循环索引与步数检查。循环上限会影响 IR 大小。
+- vmap 在每一层分别处理随机策略。共享参数区域中的随机操作也受 error、same、different 约束。checkpoint 重算复用显式 key。效果路径交替记录指令位置与区域编号，列出可能执行的效果。优化保留重复随机操作和无用结果上的循环检查。
+- 无区域程序使用 M3 的原生 linear 方言。区域程序从 Pliron 定义恢复只读投影，复用已验证的选择、重算与自定义线性块进行转置，再降为 Pliron 张量程序。此时 linear_ir 和 transpose_ir 展示降级后的程序。仅一阶 custom_vjp 支持反向求导，前向线性化与高阶求导仍会报错。
+- [状态接口](../../crates/rivet-core/src/ir/adapter/frozen.rs) 将最后 N 个输入与输出绑定为状态，要求非空且规格一致。Rust 使用 frozen.with_state(&initial) 和 run(&inputs)。Python 使用最后一个参数作为状态树，要求返回二元组，状态叶子路径与顺序一致。运行成功后整体替换状态句柄。失败保留上一次提交的状态。状态保留张量的梯度历史和存储别名，事务范围仅包含句柄替换。
+
+~~~python
+from rivet import Tensor
+from rivet.autograd import make_ir
+
+x = Tensor(2.0)
+initial = Tensor(0.0)
+program = make_ir(lambda x, total: (x.square(), total + x), x, initial)
+run = program.freeze().with_state(initial)
+assert run(x).item() == 4
+assert run.state.item() == 2
+~~~
+
+验收用例见 [Rust 往返与反向测试](../../crates/rivet-core/src/ir/adapter/parity.rs) 和 [Python 变换组合与提交测试](../../tests/autograd/compiler/test_ir_regions.py)。
 
 ### M1.5 微基准
 
@@ -457,7 +480,7 @@ cargo test --locked -j 12 -p rivet-core --lib ir::adapter
 | M2 Tensor Dialect 全覆盖 | 已完成 | 按现有 Primitive 清单登记语义、推断和效果。所有张量原语通过规格、数值、错误和冻结往返对照；区域与自定义规则列入 M5 |
 | M3 原生线性化与转置 | 已完成 | 落地 linear 方言、活动性、Direct Linearize、Transpose、残差优化和降级。通过 JVP、VJP、grad、双转置与非法程序测试 |
 | M4 直接追踪与公开门面 | 已完成 | make_ir 直接构造 Pliron，Program 持有独立快照。迁移调用者后删除旧 SSA Builder，验证 Rust/Python API、参数树、别名和 no_grad |
-| M5 高级变换与状态 | P1 | 迁移 vmap、remat、分支、循环、custom AD、随机、效果和高阶求导。覆盖嵌套顺序、重算和状态提交 |
+| M5 高级变换与状态 | 已完成 | 迁移 vmap、remat、分支、循环、custom AD、随机、效果和高阶求导。覆盖嵌套顺序、重算和状态提交 |
 | M6 Native JIT 与 CUDA | P1 | 后端注册、能力协商、编译缓存和执行器消费冻结契约。验证并发特化、跨流、donation 和编译梯度 |
 | M7 清退旧 IR | P0 | 完成下方删除检查，移除旧表示、重复验证、旧变换和临时桥接。生产路径统一使用 Pliron |
 | M8 外部后端与后续优化 | P2 | 优先验证 StableHLO → OpenXLA/PJRT，再选 IREE 或 CubeCL 验证可插拔性。按需求扩展 Cranelift、动态形状、分布式、融合、内存规划与自动调优 |

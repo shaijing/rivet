@@ -1,5 +1,7 @@
 //! Bridge between Rivet's existing trace and the standalone tensor dialect.
 mod attributes;
+mod regions;
+use rivet_ir::RegionKind;
 mod differentiate;
 pub(super) mod trace;
 pub use differentiate::IrLinearization;
@@ -9,7 +11,7 @@ mod parity;
 
 use super::{Primitive, Program, TensorSpec};
 use crate::{DType, Error, Result};
-pub use frozen::FrozenProgram;
+pub use frozen::{FrozenProgram, StatefulProgram};
 use rivet_ir::{Builder, Element, Function, Op, TensorType};
 
 fn compilation(error: rivet_ir::IrError) -> Error {
@@ -42,7 +44,7 @@ fn logical_type(spec: &TensorSpec) -> Result<TensorType> {
     })
 }
 
-fn encode(op: &Primitive, source: usize) -> Result<Op> {
+fn encode(op: &Primitive) -> Result<Op> {
     Ok(match op {
         Primitive::Add => Op::Add,
         Primitive::Mul => Op::Mul,
@@ -101,11 +103,21 @@ fn encode(op: &Primitive, source: usize) -> Result<Op> {
         Primitive::Cast(_) => Op::Cast,
         Primitive::Reshape(_) => Op::Reshape,
         Primitive::Broadcast(_) => Op::Broadcast,
-        Primitive::Remat(_) | Primitive::Branch(_) | Primitive::Custom(_) => {
-            return Err(Error::Compilation(format!(
-                "Pliron instruction {source} ({}): regions and custom rules require M5",
-                op.name()
-            )));
+        Primitive::Remat(p) => Op::Region(RegionKind::Checkpoint, vec![regions::body(p)?]),
+        Primitive::Branch(b) => Op::Region(
+            if b.conditional {
+                RegionKind::Cond(b.rank)
+            } else {
+                RegionKind::Switch(b.rank)
+            },
+            b.branches()
+                .iter()
+                .map(regions::body)
+                .collect::<Result<_>>()?,
+        ),
+        Primitive::Custom(c) => {
+            let (kind, p) = c.region();
+            Op::Region(kind, vec![regions::body(p)?])
         }
     })
 }
@@ -127,7 +139,7 @@ fn import(program: &Program) -> Result<Function> {
         builder
             .push(
                 index,
-                encode(&step.op, index)?,
+                encode(&step.op)?,
                 &step.args,
                 tensor_type(&step.spec)?,
             )

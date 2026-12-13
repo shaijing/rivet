@@ -18,7 +18,7 @@ use pliron::{
 use std::collections::HashMap;
 
 /// Immutable slot assignment for one single-block function.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ExecutionPlan {
     pub inputs: Vec<TensorType>,
     pub outputs: Vec<TensorType>,
@@ -27,7 +27,7 @@ pub struct ExecutionPlan {
     pub returns: Vec<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Step {
     pub op: Op,
     pub args: Vec<usize>,
@@ -94,106 +94,114 @@ impl Function {
         {
             return Err(invalid("entry arguments differ from function signature"));
         }
-        let inputs = block
-            .arguments()
-            .map(|v| spec(ctx, v.get_type(ctx)))
-            .collect::<Result<Vec<_>>>()?;
-        let result_types = signature.res_types();
-        let outputs = result_types
-            .iter()
-            .map(|&ty| spec(ctx, ty))
-            .collect::<Result<Vec<_>>>()?;
-        let mut slot_count = inputs.len();
-        let mut free = Vec::new();
-        let mut bindings = HashMap::<Value, Binding>::new();
-        for (slot, value) in block.arguments().enumerate() {
-            let remaining = value.num_uses(ctx);
-            if reuse && remaining == 0 {
-                free.push(slot);
-            }
-            bindings.insert(value, Binding { slot, remaining });
-        }
-        let mut steps = Vec::new();
-
-        let mut returns = None;
-        for ptr in block.iter(ctx) {
-            let op = ptr.deref(ctx);
-            if Operation::get_op::<ReturnOp>(ptr, ctx).is_some() {
-                if !op
-                    .operands()
-                    .map(|v| v.get_type(ctx))
-                    .eq(result_types.iter().copied())
-                {
-                    return Err(invalid("return types differ from function signature"));
-                }
-                // A return counts as a use, keeping the slot live through execution.
-                returns = Some(
-                    op.operands()
-                        .map(|value| {
-                            bindings
-                                .get(&value)
-                                .map(|binding| binding.slot)
-                                .ok_or_else(|| invalid("undefined return value"))
-                        })
-                        .collect::<Result<Vec<_>>>()?,
-                );
-                continue;
-            }
-            let source = op
-                .attributes
-                .get::<SourceIndex>(&ident!("source"))
-                .ok_or_else(|| invalid("missing instruction source"))?
-                .0;
-            let operation = Op::decode(ctx, ptr)?;
-            let value = op.get_result(0);
-            let result = spec(ctx, value.get_type(ctx))?;
-
-            let mut args = Vec::with_capacity(op.get_num_operands());
-            let mut release = Vec::new();
-            for operand in op.operands() {
-                let binding = bindings
-                    .get_mut(&operand)
-                    .ok_or_else(|| invalid("operand outside the verified block"))?;
-                args.push(binding.slot);
-                binding.remaining = binding
-                    .remaining
-                    .checked_sub(1)
-                    .ok_or_else(|| invalid("inconsistent Pliron use count"))?;
-                if reuse && binding.remaining == 0 {
-                    release.push(binding.slot);
-                }
-            }
-            // All operands are read before the result is assigned, so its
-            // destination can reuse an operand whose final use is this step.
-            free.extend(release.iter().copied());
-            let remaining = value.num_uses(ctx);
-            let destination = if reuse && remaining == 0 {
-                None
-            } else {
-                let slot = if let Some(slot) = free.pop() {
-                    slot
-                } else {
-                    slot_count += 1;
-                    slot_count - 1
-                };
-                bindings.insert(value, Binding { slot, remaining });
-                Some(slot)
-            };
-            steps.push(Step {
-                op: operation,
-                args,
-                source,
-                result,
-                destination,
-                release,
-            });
-        }
-        Ok(ExecutionPlan {
-            inputs,
-            outputs,
-            steps,
-            slot_count,
-            returns: returns.ok_or_else(|| invalid("missing return"))?,
-        })
+        block_plan(ctx, &block, &signature.res_types(), reuse)
     }
+}
+
+pub(crate) fn block_plan(
+    ctx: &Context,
+    block: &pliron::basic_block::BasicBlock,
+    result_types: &[TypeHandle],
+    reuse: bool,
+) -> Result<ExecutionPlan> {
+    let inputs = block
+        .arguments()
+        .map(|v| spec(ctx, v.get_type(ctx)))
+        .collect::<Result<Vec<_>>>()?;
+    let outputs = result_types
+        .iter()
+        .map(|&ty| spec(ctx, ty))
+        .collect::<Result<Vec<_>>>()?;
+    let mut slot_count = inputs.len();
+    let mut free = Vec::new();
+    let mut bindings = HashMap::<Value, Binding>::new();
+    for (slot, value) in block.arguments().enumerate() {
+        let remaining = value.num_uses(ctx);
+        if reuse && remaining == 0 {
+            free.push(slot);
+        }
+        bindings.insert(value, Binding { slot, remaining });
+    }
+    let mut steps = Vec::new();
+
+    let mut returns = None;
+    for ptr in block.iter(ctx) {
+        let op = ptr.deref(ctx);
+        if Operation::get_op::<ReturnOp>(ptr, ctx).is_some() {
+            if !op
+                .operands()
+                .map(|v| v.get_type(ctx))
+                .eq(result_types.iter().copied())
+            {
+                return Err(invalid("return types differ from function signature"));
+            }
+            // A return counts as a use, keeping the slot live through execution.
+            returns = Some(
+                op.operands()
+                    .map(|value| {
+                        bindings
+                            .get(&value)
+                            .map(|binding| binding.slot)
+                            .ok_or_else(|| invalid("undefined return value"))
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            );
+            continue;
+        }
+        let source = op
+            .attributes
+            .get::<SourceIndex>(&ident!("source"))
+            .ok_or_else(|| invalid("missing instruction source"))?
+            .0;
+        let operation = Op::decode(ctx, ptr)?;
+        let value = op.get_result(0);
+        let result = spec(ctx, value.get_type(ctx))?;
+
+        let mut args = Vec::with_capacity(op.get_num_operands());
+        let mut release = Vec::new();
+        for operand in op.operands() {
+            let binding = bindings
+                .get_mut(&operand)
+                .ok_or_else(|| invalid("operand outside the verified block"))?;
+            args.push(binding.slot);
+            binding.remaining = binding
+                .remaining
+                .checked_sub(1)
+                .ok_or_else(|| invalid("inconsistent Pliron use count"))?;
+            if reuse && binding.remaining == 0 {
+                release.push(binding.slot);
+            }
+        }
+        // All operands are read before the result is assigned, so its
+        // destination can reuse an operand whose final use is this step.
+        free.extend(release.iter().copied());
+        let remaining = value.num_uses(ctx);
+        let destination = if reuse && remaining == 0 {
+            None
+        } else {
+            let slot = if let Some(slot) = free.pop() {
+                slot
+            } else {
+                slot_count += 1;
+                slot_count - 1
+            };
+            bindings.insert(value, Binding { slot, remaining });
+            Some(slot)
+        };
+        steps.push(Step {
+            op: operation,
+            args,
+            source,
+            result,
+            destination,
+            release,
+        });
+    }
+    Ok(ExecutionPlan {
+        inputs,
+        outputs,
+        steps,
+        slot_count,
+        returns: returns.ok_or_else(|| invalid("missing return"))?,
+    })
 }

@@ -74,6 +74,7 @@ pub(super) fn spec(ty: TensorType) -> Result<TensorSpec> {
 
 pub(super) fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
     Ok(match op {
+        Op::Region(kind, bodies) => super::regions::decode(kind, bodies, result)?,
         Op::Bound => return Err(invalid("runtime binding requires its source trace")),
         Op::Add => Primitive::Add,
         Op::Mul => Primitive::Mul,
@@ -225,9 +226,7 @@ impl FrozenProgram {
                     primitive.name()
                 )));
             }
-            if let Some(effect) = primitive.local_effect(&[source]) {
-                effects.push(effect);
-            }
+            primitive.collect_effects(&mut vec![source], &mut effects);
             let opcode = Opcode::lower(primitive, &args, &mut constants)?;
             if let Some(slot) = destination {
                 if slot == slots.len() {
@@ -411,5 +410,51 @@ mod tests {
         assert_eq!(actual[1].dims(), [0, 2, 4]);
         assert_eq!(actual[0].to_vec::<f32>()?, expected[0].to_vec::<f32>()?);
         Ok(())
+    }
+}
+
+/// A private state cursor over a shared immutable executable. Clones advance independently.
+#[derive(Clone, Debug)]
+pub struct StatefulProgram {
+    program: FrozenProgram,
+    state: Vec<Tensor>,
+}
+
+impl FrozenProgram {
+    /// Bind the last N input and output leaves as loop-carried state.
+    pub fn with_state(&self, initial: &[Tensor]) -> Result<StatefulProgram> {
+        let n = initial.len();
+        let inputs = self.inputs();
+        let outputs = &self.0.signature.outputs;
+        if n == 0
+            || n > inputs.len()
+            || n > outputs.len()
+            || inputs[inputs.len() - n..] != outputs[outputs.len() - n..]
+        {
+            return Err(invalid(
+                "expected matching nonempty trailing state signatures",
+            ));
+        }
+        for (spec, value) in inputs[inputs.len() - n..].iter().zip(initial) {
+            spec.check(value)?;
+        }
+        Ok(StatefulProgram {
+            program: self.clone(),
+            state: initial.to_vec(),
+        })
+    }
+}
+
+impl StatefulProgram {
+    pub fn state(&self) -> &[Tensor] {
+        &self.state
+    }
+    /// Publish all next-state leaves together after successful interpretation.
+    pub fn run(&mut self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+        let mut args = inputs.to_vec();
+        args.extend_from_slice(&self.state);
+        let mut outputs = self.program.run(&args)?;
+        self.state = outputs.split_off(outputs.len() - self.state.len());
+        Ok(outputs)
     }
 }

@@ -230,7 +230,17 @@ impl Program {
                         });
                         continue;
                     }
-                    let mapped = step.args.iter().any(|&id| values[id].mapped);
+                    let mut mapped = step.args.iter().any(|&id| values[id].mapped);
+                    // A key inside a closed region can introduce a lane axis
+                    // even if none of the region operands carries one.
+                    if !mapped && randomness != VmapRandomness::Same && step.op.has_random() {
+                        if randomness == VmapRandomness::Error {
+                            return Err(invalid(
+                                "random operation inside vmap with randomness='error'",
+                            ));
+                        }
+                        mapped = true;
+                    }
                     let expr = if mapped {
                         let x = &values[step.args[0]];
                         let shape = &step.spec.shape;
@@ -254,12 +264,15 @@ impl Program {
                                     &args.iter().collect::<Vec<_>>(),
                                 )?
                             }
-                            Remat(p) => x.expr.checkpoint(&p.vmap_with_randomness(
-                                size,
-                                &[Some(0)],
-                                &[Some(0)],
-                                randomness,
-                            )?)?,
+                            Remat(p) => {
+                                x.output(size, Some(0))?
+                                    .checkpoint(&p.vmap_with_randomness(
+                                        size,
+                                        &[Some(0)],
+                                        &[Some(0)],
+                                        randomness,
+                                    )?)?
+                            }
                             Branch(b) => {
                                 let args = step
                                     .args

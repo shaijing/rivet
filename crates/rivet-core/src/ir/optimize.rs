@@ -71,7 +71,7 @@ impl Program {
         }
         for (i, step) in self.body.steps.iter().enumerate().rev() {
             // A bound violation is observable even if the carry is unused.
-            if matches!(step.op, Primitive::LoopIndex | Primitive::LoopGuard) {
+            if step.op.observable() {
                 keep[n + i] = true;
             }
             if keep[n + i] {
@@ -155,7 +155,8 @@ impl Program {
             }
             let args = step.args.iter().map(|&id| slots[id]).collect::<Vec<_>>();
             let key = (step.op.name(), step.op.attribute(), args.clone());
-            if let Some(&(slot, original)) = seen.get(&key) {
+            let observable = step.op.observable();
+            if !observable && let Some(&(slot, original)) = seen.get(&key) {
                 slots.push(slot);
                 let reused: Option<Tensor> = constants[original].clone();
                 constants.push(reused);
@@ -170,18 +171,21 @@ impl Program {
             // Treat the result and its descendants as unknown until run.
             let output = values
                 .filter(|_| {
-                    !matches!(
-                        step.op,
-                        Primitive::Random(_)
-                            | Primitive::Remat(_)
-                            | Primitive::Branch(_)
-                            | Primitive::Custom(_)
-                    )
+                    !observable
+                        && !matches!(
+                            step.op,
+                            Primitive::Random(_)
+                                | Primitive::Remat(_)
+                                | Primitive::Branch(_)
+                                | Primitive::Custom(_)
+                        )
                 })
                 .map(|xs| step.op.execute(&xs))
                 .transpose()?;
             let slot = n + steps.len();
-            seen.insert(key, (slot, slots.len()));
+            if !observable {
+                seen.insert(key, (slot, slots.len()));
+            }
             slots.push(slot);
             steps.push(match &output {
                 Some(value) => Instruction {

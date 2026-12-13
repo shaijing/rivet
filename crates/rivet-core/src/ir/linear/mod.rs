@@ -12,6 +12,7 @@ mod custom;
 mod nested;
 mod special;
 pub use custom::CustomDerivative;
+pub(super) use custom::FrozenCustom;
 pub(super) mod index;
 pub(super) mod matrix;
 pub(crate) mod nonlinear;
@@ -362,8 +363,7 @@ impl Draft {
 }
 
 impl VerifiedLinearProgram {
-    #[cfg(feature = "nvidia-cuda")]
-    pub(super) fn lowered(&self) -> &Program {
+    pub(in crate::ir) fn lowered(&self) -> &Program {
         &self.0.lowered
     }
     pub fn inputs(&self) -> &[TensorSpec] {

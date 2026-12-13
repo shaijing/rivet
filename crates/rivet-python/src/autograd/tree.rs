@@ -400,7 +400,7 @@ impl Tree {
         crate::error::to_py_err(error)
     }
 
-    fn paths(&self, path: &str, paths: &mut Vec<String>) {
+    pub(super) fn paths(&self, path: &str, paths: &mut Vec<String>) {
         match self {
             Self::Tensor => paths.push(path.to_owned()),
             Self::Static(_) => (),

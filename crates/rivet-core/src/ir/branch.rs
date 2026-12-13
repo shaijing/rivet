@@ -39,8 +39,8 @@ fn choose(x: f64, count: usize, conditional: bool) -> Result<usize> {
 #[derive(Clone, Debug)]
 pub struct Branch {
     pub(super) arms: Arc<[Program]>,
-    conditional: bool,
-    rank: usize,
+    pub(super) conditional: bool,
+    pub(super) rank: usize,
 }
 impl Branch {
     pub fn branches(&self) -> &[Program] {
@@ -55,7 +55,7 @@ impl Branch {
     pub(super) fn arity(&self) -> usize {
         1 + self.arms[0].body.inputs.len()
     }
-    fn new(conditional: bool, arms: &[Program]) -> Result<Self> {
+    pub(super) fn new(conditional: bool, arms: &[Program]) -> Result<Self> {
         let first = arms
             .first()
             .ok_or_else(|| invalid("expected at least one branch"))?;
@@ -104,30 +104,7 @@ impl Branch {
         let output = self.infer(&specs.iter().collect::<Vec<_>>())?;
         let inputs = args[1..].iter().map(|&x| x.clone()).collect::<Vec<_>>();
         let run = |i: usize| Ok::<_, Error>(self.arms[i].run(&inputs)?.remove(0));
-        if self.rank == 0 {
-            return run(branch_index(args[0], self.arms.len(), self.conditional)?);
-        }
-        let ids = args[0]
-            .detach()
-            .to_dtype(DType::F64)?
-            .to_vec::<f64>()?
-            .into_iter()
-            .map(|x| choose(x, self.arms.len(), self.conditional))
-            .collect::<Result<Vec<_>>>()?;
-        let mut shape = args[0].dims().to_vec();
-        shape.resize(output.shape.rank(), 1);
-        let mut result = run(0)?;
-        for i in 1..self.arms.len() {
-            let mask = Tensor::from_vec(
-                ids.iter().map(|&j| u8::from(i == j)).collect::<Vec<_>>(),
-                shape.as_slice(),
-                &output.device,
-            )?;
-            result = mask
-                .broadcast_as(&output.shape)?
-                .where_cond(&run(i)?, &result)?;
-        }
-        Ok(result)
+        select(args[0], self.arms.len(), self.conditional, &output, run)
     }
     pub(super) fn batched(&self, size: usize, policy: VmapRandomness) -> Result<Self> {
         let mut region = self.derive(
@@ -193,4 +170,37 @@ pub fn cond<T>(
 pub fn switch<T, F: FnOnce() -> Result<T>>(index: &Tensor, branches: Vec<F>) -> Result<T> {
     let i = branch_index(index, branches.len(), false)?;
     branches.into_iter().nth(i).expect("clipped branch")()
+}
+
+pub(super) fn select(
+    selector: &Tensor,
+    count: usize,
+    conditional: bool,
+    output: &TensorSpec,
+    run: impl Fn(usize) -> Result<Tensor>,
+) -> Result<Tensor> {
+    if selector.rank() == 0 {
+        return run(branch_index(selector, count, conditional)?);
+    }
+    let ids = selector
+        .detach()
+        .to_dtype(DType::F64)?
+        .to_vec::<f64>()?
+        .into_iter()
+        .map(|x| choose(x, count, conditional))
+        .collect::<Result<Vec<_>>>()?;
+    let mut shape = selector.dims().to_vec();
+    shape.resize(output.shape.rank(), 1);
+    let mut result = run(0)?;
+    for i in 1..count {
+        let mask = Tensor::from_vec(
+            ids.iter().map(|&j| u8::from(i == j)).collect::<Vec<_>>(),
+            shape.as_slice(),
+            &output.device,
+        )?;
+        result = mask
+            .broadcast_as(&output.shape)?
+            .where_cond(&run(i)?, &result)?;
+    }
+    Ok(result)
 }

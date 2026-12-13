@@ -248,3 +248,46 @@ fn foreign_expression_cannot_enter_import() -> Result<()> {
     assert!(make_ir(|xs| Ok(vec![xs[0].add(&captured)?]), &inputs).is_err());
     Ok(())
 }
+
+#[test]
+fn nested_derivatives_and_state_survive_round_trip() -> Result<()> {
+    let t = |x: f64| Tensor::full(x, (), &Device::Cpu);
+    let spec = TensorSpec::of(&t(2.)?);
+    let unary = std::slice::from_ref(&spec);
+    let square = make_ir(|x| Ok(vec![x[0].square()?]), unary)?;
+    let rule = make_ir(
+        |x| Ok(vec![x[0].mul(&x[1])?]),
+        &[spec.clone(), spec.clone()],
+    )?;
+    for custom in [square.custom_jvp(&rule)?, square.custom_vjp(&rule, true)?] {
+        let replay = make_ir(|x| Ok(vec![x[0].checkpoint(&custom)?]), unary)?;
+        let p = make_ir(
+            |x| Ok(vec![x[0].switch(&[square.clone(), replay], x)?]),
+            unary,
+        )?;
+        parity(&p, &[t(2.)?])?;
+        let input = t(2.)?.require_grad()?;
+        let y = round_trip(&p)?.run(std::slice::from_ref(&input))?;
+        y[0].backward()?;
+        assert_eq!(input.grad()?.unwrap().to_scalar::<f64>()?, 2.);
+        assert_eq!(
+            p.linearize_ir()?.grad(&[t(2.)?])?[0].to_scalar::<f64>()?,
+            2.
+        );
+    }
+    let tick = make_ir(
+        |x| {
+            let next = x[0].add(&x[1])?;
+            let index = x[0].bind(Primitive::LoopIndex, &[&x[0]])?;
+            Ok(vec![index, next])
+        },
+        &[spec.clone(), spec],
+    )?;
+    let frozen = round_trip(&tick)?;
+    assert!(frozen.with_state(&[]).is_err());
+    let mut run = frozen.with_state(&[t(3.)?])?;
+    run.run(&[t(1.)?])?;
+    assert!(run.run(&[t(0.5)?]).is_err());
+    assert_eq!(run.state()[0].to_scalar::<f64>()?, 4.);
+    Ok(())
+}

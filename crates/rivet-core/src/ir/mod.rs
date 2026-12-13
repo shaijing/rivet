@@ -30,7 +30,7 @@ mod adapter;
 mod convolution;
 mod grid;
 mod optimize;
-pub use adapter::{FrozenProgram, IrLinearization};
+pub use adapter::{FrozenProgram, IrLinearization, StatefulProgram};
 mod primitive;
 mod random;
 mod registry;

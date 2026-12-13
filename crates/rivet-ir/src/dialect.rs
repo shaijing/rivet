@@ -150,6 +150,7 @@ pub struct IndexData {
 /// are carried by the SSA result type.
 #[derive(Clone, Debug)]
 pub enum Op {
+    Region(crate::RegionKind, Vec<crate::ExecutionPlan>),
     Bound,
     Constant(Vec<u64>),
     Scalar(u64),
@@ -201,7 +202,8 @@ impl Op {
         operands: Vec<Value>,
         ty: TypeHandle,
     ) -> Result<Ptr<Operation>> {
-        let (info, arity) = match &self {
+        let (info, arity) = match self {
+            Self::Region(kind, bodies) => return kind.build(ctx, source, operands, ty, bodies),
             Self::Bound => (BoundOp::get_concrete_op_info(), operands.len()),
             Self::Constant(..) => (ConstantOp::get_concrete_op_info(), 0),
             Self::Scalar(..) => (ScalarOp::get_concrete_op_info(), 0),
@@ -289,6 +291,9 @@ impl Op {
     }
 
     pub(crate) fn decode(ctx: &Context, ptr: Ptr<Operation>) -> Result<Self> {
+        if let Some(region) = crate::regions::decode(ctx, ptr)? {
+            return Ok(region);
+        }
         if Operation::get_op::<BoundOp>(ptr, ctx).is_some() {
             return Ok(Self::Bound);
         }

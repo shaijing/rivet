@@ -205,3 +205,75 @@ impl PyIrLinearization {
         self.input.derivatives(py, gradients)
     }
 }
+
+#[pyclass(name = "StatefulProgram", module = "rivet.autograd")]
+pub(super) struct PyStatefulProgram {
+    inner: rivet_core::ir::StatefulProgram,
+    input: Tree,
+    output: Tree,
+    state: Tree,
+}
+
+#[pymethods]
+impl PyFrozenProgram {
+    fn with_state(
+        &self,
+        py: Python<'_>,
+        initial: &Bound<'_, PyAny>,
+    ) -> PyResult<PyStatefulProgram> {
+        let invalid =
+            || pyo3::exceptions::PyValueError::new_err("expected (..., state) -> (output, state)");
+        let (Tree::Tuple(args), Tree::Tuple(results)) = (&self.input, &self.output) else {
+            return Err(invalid());
+        };
+        let (state, inputs) = args.split_last().ok_or_else(invalid)?;
+        let [output, next] = results.as_slice() else {
+            return Err(invalid());
+        };
+        let mut leaves = vec![];
+        let tensor = |v: &Bound<'_, PyAny>| Ok(v.cast::<PyTensor>()?.get().inner.clone());
+        state.arguments(initial, &mut leaves, tensor)?;
+        next.arguments(initial, &mut vec![], tensor)?;
+        // Compare positions even if two state leaves alias the same tensor.
+        let paths = |tree: &Tree| {
+            let mut paths = vec![];
+            tree.paths("", &mut paths);
+            paths
+        };
+        if paths(state) != paths(next) {
+            return Err(invalid());
+        }
+        Ok(PyStatefulProgram {
+            inner: self.inner.with_state(&leaves).map_err(failure)?,
+            input: Tree::Tuple(inputs.iter().map(|t| t.copy(py, true)).collect()),
+            output: output.copy(py, true),
+            state: state.copy(py, true),
+        })
+    }
+}
+
+#[pymethods]
+impl PyStatefulProgram {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.input.traverse(&visit)?;
+        self.output.traverse(&visit)?;
+        self.state.traverse(&visit)
+    }
+    #[getter]
+    fn state(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.state
+            .rebuild(py, &mut self.inner.state().iter().cloned())
+    }
+    #[pyo3(signature=(*args))]
+    fn __call__(&mut self, py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        let mut inputs = vec![];
+        self.input.arguments(args.as_any(), &mut inputs, |v| {
+            Ok(v.cast::<PyTensor>()?.get().inner.clone())
+        })?;
+        let mut pending = self.inner.clone();
+        let outputs = py.detach(|| pending.run(&inputs)).map_err(failure)?;
+        let result = self.output.rebuild(py, &mut outputs.into_iter())?;
+        self.inner = pending;
+        Ok(result)
+    }
+}

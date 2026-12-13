@@ -1,5 +1,5 @@
 //! Immutable execution records. Only lowering needs the primitive registry.
-use super::{ConstantPool, ProgramSignature, invalid};
+use super::{ConstantPool, FrozenProgram, ProgramSignature, invalid};
 use crate::ir::loops;
 use crate::ir::{IndexAction, RandomDraw};
 use crate::{
@@ -12,7 +12,9 @@ use crate::{
 pub(super) enum Opcode {
     Constant(usize),
     Scalar(f64, crate::DType),
-    Region(Box<Primitive>, Vec<usize>),
+    Checkpoint(FrozenProgram, usize),
+    Branch(Vec<FrozenProgram>, bool, Vec<usize>),
+    Custom(crate::ir::linear::FrozenCustom, Vec<usize>),
     Sub(usize, usize),
     Div(usize, usize),
     Pow(usize, usize),
@@ -58,9 +60,17 @@ impl Opcode {
     ) -> Result<Self> {
         let mean = matches!(op, Primitive::Mean(..));
         Ok(match (op, args) {
-            (op @ (Primitive::Remat(_) | Primitive::Branch(_) | Primitive::Custom(_)), args) => {
-                Self::Region(Box::new(op), args.to_vec())
-            }
+            (Primitive::Remat(body), [x]) => Self::Checkpoint(body.execution()?.clone(), *x),
+            (Primitive::Branch(branch), args) => Self::Branch(
+                branch
+                    .branches()
+                    .iter()
+                    .map(|p| p.execution().cloned())
+                    .collect::<Result<_>>()?,
+                branch.conditional,
+                args.to_vec(),
+            ),
+            (Primitive::Custom(rule), args) => Self::Custom(rule.freeze()?, args.to_vec()),
             (Primitive::Scalar(value, dtype), []) => Self::Scalar(value, dtype),
             (Primitive::Constant(value), []) => {
                 let index = constants.0.len();
@@ -154,7 +164,27 @@ impl ExecutionPlan {
             let read = |slot: usize| slots[slot].as_ref().expect("verified live operand");
             let result = match &step.opcode {
                 Opcode::Scalar(value, dtype) => Primitive::Scalar(*value, *dtype).execute(&[])?,
-                Opcode::Region(op, args) => {
+                Opcode::Checkpoint(body, x) => {
+                    let body = body.clone();
+                    crate::autograd::checkpoint(
+                        move |t| Ok(body.run(std::slice::from_ref(t))?.remove(0)),
+                        read(*x),
+                    )?
+                }
+                Opcode::Branch(arms, conditional, args) => {
+                    let inputs = args[1..]
+                        .iter()
+                        .map(|&i| read(i).clone())
+                        .collect::<Vec<_>>();
+                    crate::ir::branch::select(
+                        read(args[0]),
+                        arms.len(),
+                        *conditional,
+                        &step.result,
+                        |i| Ok(arms[i].run(&inputs)?.remove(0)),
+                    )?
+                }
+                Opcode::Custom(op, args) => {
                     op.execute(&args.iter().map(|&slot| read(slot)).collect::<Vec<_>>())?
                 }
                 Opcode::Constant(index) => constants.0[*index].clone(),

@@ -103,11 +103,33 @@ fn scalar_error() -> Error {
 }
 
 impl Program {
-    /// Differentiate the M2 tensor subset via the native linear dialect.
+    /// Freeze a checked primal and its forward and transposed linear maps.
     pub fn linearize_ir(&self) -> Result<IrLinearization> {
         let mut function = import(self)?;
-        // Share repeated pure primal expressions before assigning residual slots.
         function.eliminate_duplicates().map_err(compilation)?;
+        if self.instructions().iter().any(|s| {
+            matches!(
+                s.op,
+                Primitive::Remat(_) | Primitive::Branch(_) | Primitive::Custom(_)
+            )
+        }) {
+            // Region rules construct checked selection, recomputation and custom
+            // blocks. Transpose before lowering either map to tensor operations.
+            let verified = super::regions::restore(function.definitions().map_err(compilation)?)?;
+            let pair = verified.linearize()?;
+            let reverse = crate::ir::transpose(pair.linear())?;
+            let (forward, linear) = pair.linear().lowered().prepare_ir(true)?;
+            let (backward, transposed) = reverse.lowered().prepare_ir(true)?;
+            return Ok(IrLinearization {
+                primal: pair.primal().freeze(true)?,
+                forward: linear,
+                reverse: transposed,
+                outputs: self.outputs().len(),
+                linear_text: forward.text(),
+                transpose_text: backward.text(),
+            });
+        }
+
         let (primal, linear, outputs) = differentiate(&function)?;
         let reverse = linear.transpose().map_err(compilation)?;
         Ok(IrLinearization {
@@ -134,7 +156,7 @@ impl Primal {
         let spec = op.infer(&inputs)?;
         let id = self
             .builder
-            .push(source, encode(&op, source)?, args, tensor_type(&spec)?)
+            .push(source, encode(&op)?, args, tensor_type(&spec)?)
             .map_err(compilation)?;
         self.specs.push(spec);
         Ok(id)

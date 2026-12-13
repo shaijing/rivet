@@ -10,15 +10,19 @@ use crate::{
 use std::collections::HashMap;
 
 pub(super) fn requires_binding(op: &Primitive) -> bool {
-    matches!(
-        op,
-        Primitive::Constant(_)
-            | Primitive::Index(_)
-            | Primitive::IndexedAdd(_)
-            | Primitive::Remat(_)
-            | Primitive::Branch(_)
-            | Primitive::Custom(_)
-    )
+    let captured = |p: &Program| {
+        p.inputs().iter().any(|s| !s.device.is_cpu())
+            || p.instructions()
+                .iter()
+                .any(|s| !s.spec.device.is_cpu() || requires_binding(&s.op))
+    };
+    match op {
+        Primitive::Constant(_) | Primitive::Index(_) | Primitive::IndexedAdd(_) => true,
+        Primitive::Remat(p) => captured(p),
+        Primitive::Branch(b) => b.branches().iter().any(captured),
+        Primitive::Custom(rule) => captured(rule.region().1),
+        _ => false,
+    }
 }
 
 #[derive(Default)]
@@ -96,13 +100,9 @@ impl Trace {
     ) -> Result<usize> {
         let source = self.specs.len() - self.inputs;
         // A capture must keep its exact storage identity, even for a broadcast
-        // view. Region and custom semantics remain with the existing runtime.
+        // view. Closed CPU regions can enter the dialect directly.
         let bound = requires_binding(&op);
-        let operation = if bound {
-            Op::Bound
-        } else {
-            encode(&op, source)?
-        };
+        let operation = if bound { Op::Bound } else { encode(&op)? };
         let id = self
             .builder
             .push(source, operation, args, logical_type(result)?)

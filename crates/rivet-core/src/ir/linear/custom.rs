@@ -7,6 +7,7 @@ use super::{
     invalid, transpose,
 };
 use crate::{Result, Tensor};
+use rivet_ir::RegionKind;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
@@ -175,6 +176,44 @@ impl CustomDerivative {
             blocks,
         })))
     }
+    pub(in crate::ir) fn region(&self) -> (RegionKind, &Program) {
+        let kind = match self.0.mode {
+            Mode::Jvp => RegionKind::CustomJvp(self.0.index),
+            Mode::Vjp { higher } => RegionKind::CustomVjp(self.0.index, higher),
+            Mode::FirstOnly => RegionKind::FirstOnly,
+        };
+        (kind, &self.0.source)
+    }
+    pub(in crate::ir) fn restore(
+        kind: RegionKind,
+        result: TensorSpec,
+        source: Program,
+    ) -> Result<Self> {
+        let ins = source.inputs();
+        let outs = source.output_specs();
+        let err = || invalid("custom", 0, "invalid derivative region signature");
+        let (mode, index, n) = match kind {
+            RegionKind::CustomJvp(i)
+                if ins.len().is_multiple_of(2)
+                    && ins[..ins.len() / 2] == ins[ins.len() / 2..]
+                    && outs.get(i) == Some(&result) =>
+            {
+                (Mode::Jvp, i, ins.len() / 2)
+            }
+            RegionKind::CustomVjp(i, higher)
+                if ins.starts_with(&outs) && ins[outs.len()..].get(i) == Some(&result) =>
+            {
+                (Mode::Vjp { higher }, i, outs.len())
+            }
+            RegionKind::FirstOnly if ins.starts_with(&outs) => (Mode::FirstOnly, 0, outs.len()),
+            _ => return Err(err()),
+        };
+        if n == 0 {
+            return Err(err());
+        }
+        homogeneous(&source, n)?;
+        Self::new(mode, result, source, index, n)
+    }
     pub fn name(&self) -> &'static str {
         match self.0.mode {
             Mode::Jvp => "custom_jvp",
@@ -262,27 +301,58 @@ impl CustomDerivative {
     pub(in crate::ir) fn execute(&self, args: &[&Tensor]) -> Result<Tensor> {
         let specs = args.iter().map(|t| TensorSpec::of(t)).collect::<Vec<_>>();
         self.infer(&specs.iter().collect::<Vec<_>>())?;
-        if matches!(self.0.mode, Mode::FirstOnly) {
+        self.freeze()?.execute(args)
+    }
+
+    pub(in crate::ir) fn freeze(&self) -> Result<FrozenCustom> {
+        let reverse = matches!(self.0.mode, Mode::Vjp { .. });
+        let blocks = self
+            .0
+            .blocks
+            .iter()
+            .map(|b| {
+                let map = if reverse {
+                    transpose(&b.push)?
+                } else {
+                    b.push.clone()
+                };
+                Ok((
+                    b.coefficients.execution()?.clone(),
+                    map.lowered().execution()?.clone(),
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(FrozenCustom {
+            mode: self.0.mode,
+            blocks: blocks.into(),
+        })
+    }
+}
+
+use crate::ir::FrozenProgram;
+#[derive(Debug)]
+pub(in crate::ir) struct FrozenCustom {
+    mode: Mode,
+    blocks: Arc<[(FrozenProgram, FrozenProgram)]>,
+}
+impl FrozenCustom {
+    pub(in crate::ir) fn execute(&self, args: &[&Tensor]) -> Result<Tensor> {
+        if matches!(self.mode, Mode::FirstOnly) {
             if args.iter().any(|t| t.requires_grad()) && crate::autograd::is_grad_enabled() {
-                return Err(unsupported(self.0.result.dtype));
+                return Err(unsupported(args[0].dtype()));
             }
             return Ok(args[0].clone());
         }
         let inputs = args[1..].iter().map(|&x| x.clone()).collect::<Vec<_>>();
-        let reverse = matches!(self.0.mode, Mode::Vjp { .. });
-        let higher = !matches!(self.0.mode, Mode::Vjp { higher: false });
-        let rule = self.clone();
+        let reverse = matches!(self.mode, Mode::Vjp { .. });
+        let higher = !matches!(self.mode, Mode::Vjp { higher: false });
+        let blocks = self.blocks.clone();
         crate::autograd::custom::staged(&inputs, args[0], reverse, higher, move |p, d| {
             let mut outputs = vec![];
-            for (i, block) in rule.0.blocks.iter().enumerate() {
-                let mut args = block.coefficients.run(p)?;
+            for (i, (coefficients, map)) in blocks.iter().enumerate() {
+                let mut args = coefficients.run(p)?;
                 args.push(d[if reverse { 0 } else { i }].clone());
-                let map = if reverse {
-                    transpose(&block.push)?
-                } else {
-                    block.push.clone()
-                };
-                let value = map.0.lowered.run(&args)?.remove(0);
+                let value = map.run(&args)?.remove(0);
                 if !reverse && !outputs.is_empty() {
                     outputs[0] = value.add(&outputs[0])?
                 } else {
@@ -335,21 +405,15 @@ impl Program {
         }
         let rule = rule.pruned();
         homogeneous(&rule, n)?;
-        let mut steps = self.body.steps.clone();
+        let mut trace = crate::ir::adapter::trace::Trace::copy_of(self)?;
         let mut roots = Vec::new();
         for (index, &root) in self.body.outputs.iter().enumerate() {
             let spec = self.spec(root).clone();
             let custom = CustomDerivative::new(mode, spec.clone(), rule.clone(), index, n)?;
-            roots.push(n + steps.len());
-            steps.push(Instruction {
-                op: Primitive::Custom(custom),
-                args: std::iter::once(root).chain(0..n).collect(),
-                spec,
-            });
+            let args = std::iter::once(root).chain(0..n).collect::<Vec<_>>();
+            roots.push(trace.push(Primitive::Custom(custom), &args, &spec)?);
         }
-        let result = Program::new(self.body.inputs.clone(), steps, roots);
-        result.validate()?;
-        Ok(result)
+        trace.finish(self.body.inputs.clone(), &roots)
     }
 }
 

@@ -32,6 +32,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
     expression::register(m)?;
     m.add_class::<frozen::PyFrozenProgram>()?;
+    m.add_class::<frozen::PyStatefulProgram>()?;
     m.add_class::<frozen::PyIrLinearization>()?;
     branch::register(m)?;
     #[cfg(feature = "nvidia-cuda")]

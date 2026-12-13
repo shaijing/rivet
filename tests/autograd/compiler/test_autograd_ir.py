@@ -376,16 +376,18 @@ def test_pliron_frozen_errors_and_shared_uses():
     assert "rivet.exp" in make_ir(lambda x: x.exp(), spec).pliron_ir()
 
 
-def test_pliron_region_boundary_and_recovery():
+def test_pliron_region_freeze_and_derivative():
     from rivet.autograd import cond
 
     program = make_ir(
         lambda x: cond(x, lambda a: a.sin(), lambda a: a.cos(), x), scalar(1)
     )
-    for export in (program.freeze, program.pliron_ir):
-        with pytest.raises(ValueError, match="instruction .*M5"):
-            export()
-    assert program(scalar(0)).item() == 1
+    assert "rivet.cond" in program.pliron_ir()
+    pair = program.linearize_ir()
+    for value in (0, 1):
+        x = scalar(value)
+        assert program.freeze(cse=True)(x).item() == program(x).item()
+        assert pair.grad(x)[0].item() == program.grad()(x)[0].item()
 
 
 def test_pliron_effects_and_indexed_execution():
