@@ -1,67 +1,288 @@
-//! ResNet-18 on synthetic images.
+//! Train and evaluate a ResNet-18 on CIFAR-10 with Rivet's data pipeline.
 //!
-//! Run with `cargo run -p rivet-nn --example resnet` for inference or
-//! `cargo run -p rivet-nn --example resnet -- --train` to run one SGD training step.
+//! `cargo run --release -p rivet-nn --example resnet -- --help` lists options.
+//! Use `--source /path/to/cifar10 --offline` for a local Rivet dataset bundle.
+//! For a quick end-to-end run, add `--batch-size 4 --max-train-batches 2
+//! --max-test-batches 2`. For CUDA, enable `--features nvidia-cuda` before
+//! the Cargo argument separator and pass `--device cuda:0` to the example.
+//! Generate the CUDA kernel PTX first, as described in
+//! `docs/autograd/cuda_runtime.md`.
 
-use rivet_core::{DType, Device, RandomKey, Result, Tensor, autograd::no_grad};
+use std::{error::Error, io, path::PathBuf, time::Instant};
+
+use clap::Parser;
+use rivet_core::{DType, Device, RandomKey, Tensor, autograd::no_grad};
+use rivet_data::DatasetLoadResult;
 use rivet_nn::{
-    Reduction, StatefulModule, cross_entropy,
+    Reduction, Sequential, StatefulModule, cross_entropy,
     optim::{LrScheduler, Schedule, Sgd, SgdConfig},
     resnet18,
 };
+use rivet_vision::{
+    ImageBatch, ImageDataLoader, ImagePipeline, ImageSource,
+    api::{LoadDatasetOptions, load_dataset},
+};
 
-const DTYPE: DType = DType::F32;
-const DEVICE: Device = Device::Cpu;
+type ExampleResult<T> = Result<T, Box<dyn Error>>;
 
-fn main() -> Result<()> {
-    let training = std::env::args().skip(1).any(|arg| arg == "--train");
-    let key = RandomKey::new(42);
-    let mut model = resnet18(1000, DTYPE, &DEVICE, key.fold_in(0))?;
-    model.train(training);
+const CIFAR10: &str = "hf:uoft-cs/cifar10";
+const MEAN: [f32; 3] = [0.4914, 0.4822, 0.4465];
+const STD: [f32; 3] = [0.2470, 0.2435, 0.2616];
 
-    // Small synthetic images keep the example quick and self-contained.
-    let images = key.fold_in(1).uniform([2, 3, 32, 32], DTYPE, &DEVICE)?;
-    let forward = || model.forward(&images, key.fold_in(2));
-    let logits = if training {
-        forward()?
-    } else {
-        no_grad(forward)?
+#[derive(Parser)]
+#[command(about = "Train and evaluate ResNet-18 on CIFAR-10")]
+struct Args {
+    /// Rivet CIFAR-10 bundle path or dataset source.
+    #[arg(long, env = "RIVET_CIFAR10_ROOT", default_value = CIFAR10)]
+    source: String,
+    /// Use only local or cached dataset files.
+    #[arg(long)]
+    offline: bool,
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
+    epochs: u64,
+    #[arg(long, default_value_t = 32)]
+    batch_size: usize,
+    #[arg(long, default_value_t = 4)]
+    workers: usize,
+    /// Compute device. CUDA requires the nvidia-cuda feature.
+    #[arg(long, default_value = "cpu")]
+    device: String,
+    #[arg(long, default_value_t = 42)]
+    seed: u64,
+    #[arg(long, default_value_t = 0.01)]
+    lr: f64,
+    /// Decay the learning rate by 0.1 after this many epochs.
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+    lr_step_size: u64,
+    /// Limit training batches per epoch for a smoke run.
+    #[arg(long)]
+    max_train_batches: Option<usize>,
+    /// Limit test batches per epoch for a smoke run.
+    #[arg(long)]
+    max_test_batches: Option<usize>,
+    /// Write the final model weights and buffers as a safetensors file.
+    #[arg(long)]
+    checkpoint: Option<PathBuf>,
+}
+
+fn load_splits(args: &Args) -> ExampleResult<(ImageSource, ImageSource)> {
+    let options = LoadDatasetOptions {
+        offline: args.offline,
+        image_column: if args.source == CIFAR10 {
+            "img"
+        } else {
+            "image"
+        }
+        .into(),
+        ..Default::default()
     };
-    assert_eq!(logits.dims(), [2, 1000]);
-    println!("Logits shape: {:?}", logits.dims());
-
-    if training {
-        let targets = Tensor::from_slice(&[0i64, 1], [2], &DEVICE)?;
-        let loss = cross_entropy(&logits, &targets, Reduction::Mean)?;
-        let value = loss.detach().to_scalar::<f32>()?;
-        assert!(value.is_finite());
-        loss.backward()?;
-        let grad = model.named_parameters()["conv1.weight"]
-            .grad()?
-            .expect("stem convolution gradient");
-        let grad_norm = grad.norm()?.to_scalar::<f32>()?;
-        assert!(grad_norm.is_finite() && grad_norm > 0.0);
-        println!("Training loss: {value:.4}, stem gradient norm: {grad_norm:.4}");
-        let mut optimizer = Sgd::new(
-            0.01,
-            SgdConfig {
-                momentum: 0.9,
-                ..Default::default()
-            },
-        )?;
-        let mut scheduler = LrScheduler::new(
-            &mut optimizer,
-            Schedule::Step {
-                step_size: 1,
-                gamma: 0.1,
-            },
-        )?;
-        let updated = optimizer.step(&mut model)?;
-        assert!(updated > 0);
-        println!(
-            "Updated {updated} parameters, next LR: {}",
-            scheduler.step(&mut optimizer)?
+    let DatasetLoadResult::Bundle(bundle) = load_dataset(args.source.as_str(), &options)? else {
+        return Err(
+            io::Error::other("expected a CIFAR-10 bundle with train and test splits").into(),
         );
+    };
+    let split = |name| {
+        bundle
+            .split(name)
+            .ok_or_else(|| io::Error::other(format!("CIFAR-10 bundle is missing the {name} split")))
+    };
+    Ok((split("train")?, split("test")?))
+}
+
+fn data_loader(
+    dataset: &ImageSource,
+    args: &Args,
+    epoch: u64,
+    training: bool,
+) -> ExampleResult<ImageDataLoader> {
+    let mut pipeline = ImagePipeline::from_source(dataset.clone()).seed(args.seed);
+    let batch_limit = if training {
+        pipeline = pipeline.epoch(epoch).shuffle(args.seed);
+        args.max_train_batches
+    } else {
+        args.max_test_batches
+    };
+
+    let samples = batch_limit.map_or(dataset.len(), |limit| {
+        dataset.len().min(limit.saturating_mul(args.batch_size))
+    });
+    if samples < if training { 2 } else { 1 } {
+        return Err(io::Error::other("not enough samples for a batch").into());
+    }
+    if samples < dataset.len() {
+        pipeline = pipeline.take(samples);
+    }
+    if matches!(dataset, ImageSource::Encoded(_)) {
+        pipeline = pipeline.decode_image();
+    }
+    if training {
+        pipeline = pipeline.random_crop(32, 32, 4).random_horizontal_flip(0.5);
+    }
+    // At the last ResNet stage a 32x32 input has one spatial value per
+    // channel. BatchNorm needs at least two values in training mode.
+    let drop_last = training && samples % args.batch_size == 1;
+    Ok(pipeline
+        .normalize(MEAN.to_vec(), STD.to_vec())
+        .hwc_to_chw()
+        .workers(args.workers)
+        .prefetch_batches(2)
+        .batch(args.batch_size, drop_last)
+        .compile()?)
+}
+
+#[derive(Default)]
+struct Metrics {
+    loss_sum: f64,
+    correct: i64,
+    samples: usize,
+    batches: usize,
+}
+
+impl Metrics {
+    fn record(&mut self, logits: &Tensor, targets: &Tensor, loss: &Tensor) -> ExampleResult<()> {
+        let samples = targets.elem_count();
+        let loss = loss.detach().to_device(&Device::Cpu)?.to_scalar::<f32>()?;
+        if !loss.is_finite() {
+            return Err(io::Error::other("cross-entropy loss became non-finite").into());
+        }
+        let correct = logits
+            .detach()
+            .argmax(1)?
+            .to_device(&Device::Cpu)?
+            .eq(targets)?
+            .to_dtype(DType::I64)?
+            .sum_all()?
+            .to_scalar::<i64>()?;
+        self.loss_sum += f64::from(loss) * samples as f64;
+        self.correct += correct;
+        self.samples += samples;
+        self.batches += 1;
+        Ok(())
+    }
+
+    fn accuracy(&self) -> f64 {
+        self.correct as f64 / self.samples as f64
+    }
+
+    fn report(&self, split: &str) {
+        println!(
+            "  {split:5} loss {:.4}  accuracy {:5.2}%  {} samples  {} batches",
+            self.loss_sum / self.samples as f64,
+            100.0 * self.accuracy(),
+            self.samples,
+            self.batches,
+        );
+    }
+}
+
+fn run_split(
+    model: &mut Sequential,
+    loader: &mut ImageDataLoader,
+    key: RandomKey,
+    device: &Device,
+    mut optimizer: Option<&mut Sgd>,
+) -> ExampleResult<Metrics> {
+    model.train(optimizer.is_some());
+    let mut metrics = Metrics::default();
+    for (index, batch) in loader.iter().enumerate() {
+        let ImageBatch { images, labels, .. } = batch?;
+        let images = images.to_device(device)?;
+        let device_labels = labels.to_device(device)?;
+        let key = key.fold_in(index as u64);
+        let forward = || {
+            let logits = model.forward(&images, key)?;
+            let loss = cross_entropy(&logits, &device_labels, Reduction::Mean)?;
+            Ok::<_, rivet_core::Error>((logits, loss))
+        };
+        if let Some(optimizer) = optimizer.as_deref_mut() {
+            optimizer.zero_grad(model)?;
+            let (logits, loss) = forward()?;
+            metrics.record(&logits, &labels, &loss)?;
+            loss.backward()?;
+            optimizer.step(model)?;
+        } else {
+            let (logits, loss) = no_grad(forward)?;
+            metrics.record(&logits, &labels, &loss)?;
+        }
+    }
+    if metrics.samples == 0 {
+        return Err(io::Error::other("data loader did not yield a batch").into());
+    }
+    Ok(metrics)
+}
+
+fn main() -> ExampleResult<()> {
+    let args = Args::parse();
+    if args.batch_size < 2 || args.max_train_batches == Some(0) || args.max_test_batches == Some(0)
+    {
+        return Err(io::Error::other(
+            "batch size must be at least 2 and batch limits must be positive",
+        )
+        .into());
+    }
+    let device = args.device.parse::<Device>()?;
+    let key = RandomKey::new(args.seed);
+    let mut optimizer = Sgd::new(
+        args.lr,
+        SgdConfig {
+            momentum: 0.9,
+            weight_decay: 5e-4,
+            ..Default::default()
+        },
+    )?;
+    let mut scheduler = LrScheduler::new(
+        &mut optimizer,
+        Schedule::Step {
+            step_size: args.lr_step_size,
+            gamma: 0.1,
+        },
+    )?;
+    let (train, test) = load_splits(&args)?;
+    println!(
+        "CIFAR-10: {} train images, {} test images; compute device {device}",
+        train.len(),
+        test.len()
+    );
+    let mut model = resnet18(10, DType::F32, &device, key.fold_in(0))?;
+    for epoch in 0..args.epochs {
+        let start = Instant::now();
+        let epoch_key = key.fold_in(1).fold_in(epoch);
+        let lr = optimizer.lr();
+        let mut train_loader = data_loader(&train, &args, epoch, true)?;
+        let train_metrics = run_split(
+            &mut model,
+            &mut train_loader,
+            epoch_key.fold_in(0),
+            &device,
+            Some(&mut optimizer),
+        )?;
+        let mut test_loader = data_loader(&test, &args, epoch, false)?;
+        let test_metrics = run_split(
+            &mut model,
+            &mut test_loader,
+            epoch_key.fold_in(1),
+            &device,
+            None,
+        )?;
+        scheduler.step(&mut optimizer)?;
+
+        println!(
+            "epoch {}/{} lr={lr:.5} elapsed={:.2}s",
+            epoch + 1,
+            args.epochs,
+            start.elapsed().as_secs_f64()
+        );
+        train_metrics.report("train");
+        test_metrics.report("test");
+    }
+    if let Some(path) = &args.checkpoint {
+        let state = model
+            .state_dict()
+            .into_iter()
+            .map(|(name, tensor)| Ok((name, tensor.to_device(&Device::Cpu)?)))
+            .collect::<rivet_core::Result<_>>()?;
+        Tensor::write_safetensors(path, &state)?;
+        println!("Saved {}", path.display());
     }
     Ok(())
 }

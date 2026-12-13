@@ -6,6 +6,15 @@ license.workspace = true
 repository.workspace = true
 description = "Neural network layers and losses for Rivet"
 
+[features]
+nvidia-cuda = ["rivet-core/nvidia-cuda"]
+
 [dependencies]
 rivet-core = { workspace = true, features = ["autograd"] }
 thiserror.workspace = true
+
+[dev-dependencies]
+clap = { version = "4.6", features = ["derive", "env"] }
+rivet-core = { workspace = true, features = ["tensor-io"] }
+rivet-data.workspace = true
+rivet-vision.workspace = true
