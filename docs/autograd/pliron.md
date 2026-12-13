@@ -1,0 +1,279 @@
+# Rivet 可微分编译器设计
+
+**状态**　架构提案。本文定义 Pliron 迁移边界、JAX 风格自动微分语义和可插拔后端契约。文中接口和 IR 为设计示意，Pliron 依赖、外部编译器适配、构建成本和性能均待原型验证。
+
+[自动微分目录](README.md) · [线性 IR 与验证器](ir.md) · [执行与资源管理](execution.md) · [公开契约](contract.md)
+
+## 1. 目标与依赖方向
+
+Rivet 的编译单元是可验证的张量函数。Tensor、Module 和 backward 提供命令式入口，grad、jvp、jit 和 vmap 提供函数变换入口。两种入口共享原语定义。更换编译器或设备时，上层程序仍使用同一套类型、求导和批处理规则。
+
+~~~mermaid
+flowchart TD
+    I["Tensor / Module / backward"] --> R["原语注册表"]
+    F["grad / jvp / vmap / jit"] --> R
+    R --> E["Eager 分派与 Tape"]
+    R --> T["追踪与函数式转换"]
+    E -->|显式捕获| T
+    T --> P["Pliron · func / tensor"]
+    P --> A["按请求执行高层变换"]
+    A --> L["线性化、验证与转置"]
+    L --> V["降级为张量程序、验证、冻结"]
+    A --> V
+    V --> D["能力检查与编译分派"]
+    D --> B["解释器 / Native / 外部编译器"]
+    E --> X["设备运行时"]
+    B --> X
+~~~
+
+| 系统 | 职责 | 边界 |
+| --- | --- | --- |
+| Semantic Core | 类型、原语、数值约定、效果、线性化与转置规则 | 抽象求值只读规格，禁止依赖具体代码生成器和设备句柄 |
+| Compiler | Pliron 构造、验证、变换调度、优化、合法化、编译缓存 | 目标相关分派在高层变换之后进行 |
+| Runtime | 设备、存储、流、事件、异步执行和资源释放 | 普通 Tensor 和 Buffer 无需携带 Pliron Context |
+
+首个设计检验是把同一份梯度程序交给解释器和现有 Native 编译器。两者应复用相同的微分结果，并能独立检查支持范围。后端可以选择专用内核实现已定义的操作，不能自行改变梯度、随机性或状态更新语义。
+
+## 2. 现有实现与迁移边界
+
+当前 [Program 与 Expr](../../crates/rivet-core/src/autograd/ir/mod.rs) 使用单结果 Instruction、整数操作数和 uses 计数。现有 [Primitive](../../crates/rivet-core/src/autograd/ir/primitive.rs)、[注册表](../../crates/rivet-core/src/autograd/ir/registry.rs)、[线性验证器](../../crates/rivet-core/src/autograd/ir/linear/verify.rs) 和 [VerifiedLinearProgram](../../crates/rivet-core/src/autograd/ir/linear/mod.rs) 提供迁移所需的语义和对照实现。
+
+| 现有对象 | 迁移方式 | 必须保持 |
+| --- | --- | --- |
+| TensorSpec | 分离逻辑 TensorType、放置约束和运行时绑定 | shape、dtype、设备检查与溢出错误 |
+| Expr、Instruction、Program | 先导入旧 Program，验收后由追踪器直接构造 Pliron | 跨追踪引用拒绝、重复输出、结果顺序和位置诊断 |
+| PrimitiveRegistry | 按稳定操作 ID 和版本注册 Dialect 接口 | 推断、数值和错误规则共用 |
+| Draft、LinearOp、LinearMap | 类型化 Builder、线性验证、残差绑定 | bind、apply、apply_once、transpose 和别名失效 |
+| Program.run、compile、CUDA 入口 | 通过适配器消费冻结程序 | 旧 Rust 和 Python 入口及诊断 |
+| eager 节点和反向规则 | 按原语迁移至共享局部模板 | 未追踪开销、梯度槽、嵌套求导和 no_grad |
+
+迁移期间每个操作指定一个语义权威。新变换只改写 Pliron SSA。旧程序用作兼容输入、差分参照和已有后端的临时适配格式。每个原语完成所有调用路径的验收后，删除相应旧构造和重复规则。
+
+### Pliron 适配
+
+以 [Pliron 0.20.0](https://docs.rs/pliron/0.20.0/pliron/) 为原型考察版本。其 [Context](https://docs.rs/pliron/0.20.0/pliron/context/struct.Context.html) 实现 Send，未实现 Sync。每个编译任务独占 Context，跨线程共享冻结结果。禁止为共享 Context 人工声明 unsafe Sync。
+
+Pliron 管理操作、类型、属性、SSA 值、块、区域、使用关系与来源位置。Rivet 在私有适配层封装注册、构造、遍历、替换与诊断。优先复用 Pliron 的操作接口、验证和 Pass 基础设施。M0 原型需确认注册时机、跨 Context 引用、改写后使用链、解析打印和分析失效机制。调试文本与磁盘缓存分别版本化。
+
+## 3. Dialect 与原语接口
+
+首期只注册 func、tensor、linear。名称为逻辑命名空间，原型阶段检查与 builtin 操作的冲突。
+
+| Dialect | 典型操作 | 验证重点 |
+| --- | --- | --- |
+| func | func、call、return | 参数、结果、调用签名、作用域和支配 |
+| tensor | constant、add、mul、sin、cos、matmul、sum、reshape、broadcast | 类型提升、轴、广播、矩阵收缩和数值语义 |
+| linear | zero、add、scale、contract、reduce、broadcast、reshape | 方向、只读系数、线性性与可转置性 |
+| shape | dim、broadcast_shape、assert | 符号约束和运行时 guard |
+| ad | linearize、transpose | 可选的延迟变换请求，冻结前消除 |
+| scf | if、while、scan、yield | 分支签名、循环携带值和退出条件 |
+| effect | token、read、write | 状态提交、可观察顺序和重放 |
+| dist | all_reduce、all_gather | mesh、分片和集合通信顺序 |
+
+首期 TensorType 包含静态形状和元素类型。参数和结果签名另存放置约束。逻辑轴顺序由操作定义，实际布局、对齐、SIMD、CUDA 分块、工作区和 launch 参数由后端选择。若用户可观察布局或别名，必须显式记录其约束。
+
+函数可返回多个值，操作的每个结果有独立类型。返回顺序和重复返回属于语义。参数树的展平顺序与恢复结构由前端签名保存。首期遇到动态维度、隐式状态或未支持的区域时返回带位置的错误。
+
+| 操作接口 | 输入与输出 |
+| --- | --- |
+| ShapeInfer | 操作数类型和属性 → 结果类型、约束 |
+| Linearizable | 主值和活动方向 → 主值、残差、线性结果 |
+| Transposable | 线性操作及结果余切 → 各操作数位置的贡献 |
+| Batchable | 操作数及批轴 → 批处理程序和结果批轴 |
+| Effects | 操作及子区域 → 读写、随机、通信与重放条件 |
+
+注册表按操作能力查询接口。缺少规则时允许经过验证的语义分解，否则报告操作、位置、变换栈和缺失能力。显式 stop_gradient 与缺少导数规则必须可区分。自定义原语声明稳定 ID 和规则版本，未注册闭包只允许进程内绑定。
+
+## 4. 直接线性化与转置
+
+对函数 f 生成主值程序 P 和受限线性程序 L。r 是一次主值调用产生的残差环境，v 是输入方向，w 是输出余切。
+
+~~~text
+P(x)    = (f(x), r)
+L(r, v) = J_f(x) v
+T(r, w) = J_f(x)ᵀ w       T = transpose(L)
+~~~
+
+以下示例对实数向量逐元素计算，展示共享中间值与重复操作数的梯度累加。
+
+~~~text
+f(x):
+    a = tensor.mul(x, x)
+    b = tensor.sin(a)
+    return tensor.add(a, b)
+
+P(x):
+    a = x * x
+    return a + sin(a), residuals(x, cos(a))
+
+L((x, c), v):
+    da = linear.add(linear.scale(x, v), linear.scale(x, v))
+    return linear.add(da, linear.scale(c, da))
+
+T((x, c), w):
+    bar_a = linear.add(w, linear.scale(c, w))
+    return linear.add(linear.scale(x, bar_a), linear.scale(x, bar_a))
+~~~
+
+1. 按拓扑顺序推进主值和方向。活动性分析决定保留哪些系数。无贡献的方向用符号零表示。残差签名记录类型、槽位和使用位置，实际值由每次调用独立持有。
+2. 转置按返回位置注入余切并逆序遍历。重复返回先合并种子，重复操作数按位置累加。广播的伴随归约扩展轴，固定索引 gather 的伴随用 scatter-add。复数遵循现有实内积及共轭约定。
+3. 对 Y = AB 保留高层乘法。方向为 dA B + A dB，实数余切为 dY Bᵀ 与 Aᵀ dY，再将批维广播归约回原形状。后端仍可选择 GEMM。
+4. 残差对当前方向为常量，仍可依赖外层主值。保存残差时保留外层依赖。高阶变换可以把验证后的线性操作降回可微 tensor 操作再变换。
+5. 绑定与调用分别检查残差、方向和种子签名。一次性消费、失败重试及别名失效遵守[执行契约](execution.md)。
+
+### 类型化 Builder
+
+三个 Newtype 封装 Pliron SSA 引用，构造器和原始句柄私有。生命周期限制存活期，额外使用作用域品牌或所有者检查区分同时存活的 Context、函数与嵌套变换层。
+
+~~~rust,ignore
+struct PrimalValue<'ir>(ScopedValue<'ir>);
+struct ResidualValue<'ir>(ScopedValue<'ir>);
+struct LinearValue<'ir>(ScopedValue<'ir>);
+
+trait LinearBuilder<'ir> {
+    fn scale(&mut self, r: ResidualValue<'ir>, v: LinearValue<'ir>)
+        -> Result<LinearValue<'ir>, IrError>;
+    fn add(&mut self, a: LinearValue<'ir>, b: LinearValue<'ir>)
+        -> Result<LinearValue<'ir>, IrError>;
+}
+~~~
+
+验证器依次检查 SSA 归属和支配、规格推断、残差来源、线性操作白名单及转置能力。拒绝方向相乘、方向加常量、方向控制分支和方向写入残差。构造器、外部导入和反序列化使用同一验证入口。
+
+## 5. 阶段类型与 Pass 管理
+
+~~~text
+Module<Raw> ──verify──▶ Module<Verified>
+Module<Verified> ──linearize──▶ { primal, VerifiedLinearModule, ResidualSchema }
+VerifiedLinearModule ──transpose──▶ VerifiedLinearModule
+VerifiedLinearModule ──lower_linear + verify──▶ Module<Verified>
+Module<Verified> ──prepare_backend + verify──▶ Module<BackendReady>
+Module<BackendReady> ──freeze──▶ FrozenProgram
+~~~
+
+验证态只提供只读访问。改写消费原句柄或新建草稿，完成后重新验证。失败时丢弃草稿，只发布完整结果。Python 句柄同样校验阶段、归属和消费状态。只有 VerifiedLinearModule 可以进入通用转置入口。
+
+保留用户变换树及嵌套顺序。vmap(grad(f)) 表示逐样本梯度，grad(lambda x: sum(vmap(f)(x))) 表示对归约后的结果求导。直接对向量输出调用要求标量的 grad 应报告签名错误。
+
+以编译标量梯度为例：
+
+1. 验证输入、形状推断、函数式转换、效果与活动性分析。
+2. 直接线性化，验证 L，转置并绑定标量种子，优化残差，降级 linear。
+3. 规范化、公共子表达式消除、死代码消除，重新验证并冻结。
+4. 按目标检查能力、分解、合法化、优化和代码生成。
+
+按 IR 修订号缓存 shape、activity、dominance、alias、liveness、effects 和 cost 分析。每次改写声明保留的分析，其余失效。禁止跨效果边界移动读写或重放不可重复的随机与外部操作。默认保持 IEEE 求值顺序、NaN、无穷大和有符号零约定。允许重结合等优化时单独记录数值策略。
+
+## 6. 冻结程序和后端契约
+
+FrozenProgram 只保留签名、规范化操作和属性、类型、操作数与返回值引用、常量表、效果顺序、来源映射和版本。允许紧凑编号用于读取，通用改写只发生在 Pliron 中。用编译期断言检查冻结程序和可执行对象的 Send + Sync。
+
+将当前 Primitive::Constant(Tensor)、索引张量、分支子程序和自定义规则按类别处理。可序列化常量记录 dtype、形状、字节序和内容摘要。训练参数、运行统计、随机 key 和外部缓冲区按签名绑定。冻结结果禁止持有 Pliron 指针、设备流、可变梯度槽或本次调用的激活。
+
+| 接口 | 方法与结果 |
+| --- | --- |
+| CompilerBackend | id、version、capabilities、compile(program, target, options) → Arc<dyn Executable> |
+| RuntimeBackend | devices、allocate、transfer、synchronize |
+| Executable | signature、execute(context, inputs) → outputs 和 completion event |
+
+CompileRequest 独立携带 compiler、target 和 options。Target 含设备种类、架构、功能集和运行时兼容要求。Registry 按 ID 查找编译器和运行时。一个设备可接受多个编译器，每次执行检查签名、内存空间、目标和 ABI。
+
+### 能力协商
+
+能力表声明操作、dtype、动态形状、控制流、异步执行、donation 和集合通信。编译时继续检查具体形状、布局、对齐、工作区和设备限制。失败时尝试等价分解、显式允许的回退或精确诊断。禁止静默将 GPU 张量搬到 CPU。
+
+例如精确 GELU 可分解为 x × (1 + erf(x / √2)) / 2。近似 GELU 要保留对应的近似公式。分解后继续合法性检查，检测分解环并限制展开规模。
+
+| 后端 | 目标路径 | 首次验收 |
+| --- | --- | --- |
+| Reference Interpreter | 遍历冻结操作，调用原语参考实现 | 对照旧 Program.run，逐操作定位差异 |
+| 现有 Native / CUDA | 适配已有编译器、运行时和内核 | 同一主值与梯度程序跨后端一致 |
+| OpenXLA | StableHLO 导出 → XLA 编译 → PJRT 执行 | 首个外部高性能后端，先做静态 CPU 子集 |
+| IREE | MLIR 输入 → IREE 编译 → VMFB | 验证独立编译与运行时组合 |
+| CubeCL | 张量分块与融合 → Kernel IR → 设备内核 | Rust GPU 内核和显式内存规划 |
+| Cranelift | Loop IR → 标量或向量指令 → CPU JIT | 验证 CPU 原生代码生成 |
+
+StableHLO 和 MLIR 用于交换或降级。各后端按需要选择导出器，可以评估 Melior 或 MLIR C API。每条路径分别实现转换并验证工具链版本、支持矩阵和部署依赖。
+
+初期用 Cargo features 控制外部依赖，进程内通过 Arc 和 trait object 注册。重复 ID 拒绝，加载失败保留原注册表。长期第三方二进制插件采用版本化 C ABI 函数表，进程外插件采用带协议版本的序列化 IR 和 IPC。
+
+## 7. Eager、运行时和缓存
+
+### 双入口共享语义
+
+无历史输入走即时内核分派。需要记录时，Tape 保存原语 ID、输入边、结果槽、残差引用和局部线性模板 ID。模板按操作及签名复用，每次调用绑定自己的残差。专用反向内核用同一线性规则做数值验证。先支持显式 eager 和 compiled 选择，自动选择需要成本数据和可观察的回退原因。
+
+编译路径捕获可追踪的原语和显式状态。BatchNorm 可表达为 (x, state) → (y, new_state)，参数更新同理。随机操作使用显式 key，remat 重用原 key。外部写入、别名写入和回调需要可验证的效果契约，否则在捕获边界拒绝。
+
+### Buffer、事件与所有权
+
+Buffer 是不透明运行时句柄，记录设备、大小、所有者和完成依赖。Tensor 通过 shape、stride、offset、dtype 解释逻辑视图。执行返回输出和完成事件，CPU 同步执行可返回已完成事件。读取、释放、跨流使用和异步错误报告均遵循事件依赖。
+
+Borrowed 输入只读借用。Owned 允许尝试 donation，复用前检查共享分配、重叠视图、存活残差、未完成事件及后端所有权。条件不满足时按约定复制或拒绝。交接失败要明确哪些句柄已消费。跨运行时零拷贝使用 DLPack 等显式协议，并处理生产者与消费者同步。
+
+### 缓存与失效
+
+| 层级 | 缓存对象 | 键的主要组成 |
+| --- | --- | --- |
+| L1 | 进程内 Executable | 程序摘要、输入特化、编译器、目标和运行时兼容性 |
+| L2 | 持久编译产物 | L1 信息、工具链版本、ABI、设备架构、编译选项 |
+| L3 | StableHLO、MLIR、Kernel IR | 冻结程序、导出器版本、目标合法化策略 |
+| L4 | 线性化、转置、批处理结果 | 规范化程序、变换顺序、活动输入、原语和自定义规则版本 |
+
+程序摘要包含静态参数、常量内容、符号形状约束、dtype 和精度策略。排除 arena 地址、运行时 ValueId、调试名称和动态张量内容。当前[优化器](../../crates/rivet-core/src/autograd/ir/optimize.rs)中的对象身份可以服务进程内去重。持久缓存使用独立的稳定编码。
+
+沿用[现有 JIT 缓存](../../crates/rivet-core/src/autograd/ir/cache.rs)的同键并发合并、递归检测、失败唤醒与重试行为。缓存设容量和逐出策略，持久化采用原子发布并检查版本和摘要。记录命中、失效、重编译原因及冷启动耗时。
+
+## 8. 工程组织与公开 API
+
+首期在 rivet-core 的 autograd/ir 内划分私有模块。接口稳定后再按共同类型、IR、变换、后端契约、运行时和 Tensor 前端拆 crate。先抽出 dtype、逻辑形状、原语 ID 和诊断等共同类型，避免 IR 与 Tensor 实现形成依赖环。外部后端按可选依赖单独拆分。
+
+~~~text
+autograd/ir/
+  pliron/       context、builder、verify、freeze、import
+  dialects/     func、tensor、linear
+  transforms/   activity、linearize、transpose、batch、remat
+  compiler/     pipeline、analysis、legalize、cache
+  backends/     registry、interpreter、native_adapter、cuda_adapter
+~~~
+
+保留 Tensor::require_grad、backward、grad、jvp、vmap、jit 及现有 Program 查询。新增后端选择接口可采用 jit(f).backend("openxla").target(target).compile()。优先覆盖编译前向、编译梯度和嵌套变换。公开功能由 Rust 实现，PyO3 委托相同实现，同步交付类型声明及双端测试。用户无需接触 Context 或自行管理 SSA 引用。
+
+## 9. 迁移路线与退出条件
+
+首期限定静态形状、CPU F32/F64、单函数单块、纯操作。现有 eager、控制流、CUDA 和高阶能力在新路径通过对应验收前继续走原实现。下列阶段只描述 Pliron 迁移进度。
+
+| 阶段 | 交付物 | 退出条件 |
+| --- | --- | --- |
+| M0 适配原型 | 固定 Pliron 版本，验证工具链、注册、类型、接口、诊断和 Context 隔离 | 最小示例通过编译和测试，记录编译耗时、依赖体积和线程约束 |
+| M1 计算语言 | func、tensor、旧程序导入、验证、冻结和解释器 | 常量、add、mul、sin、cos、sum、broadcast、reshape、matmul 的主值、规格和错误与旧实现一致 |
+| M2 自动微分 | linear、活动性、直接线性化、转置和降级 | 广播、非方阵通过 JVP、VJP、grad、双转置及非法程序拒绝测试 |
+| M3 编译边界 | Registry、能力协商、现有 Native 适配、StableHLO 与 OpenXLA/PJRT 原型 | 同一冻结程序可经解释器和编译后端执行，缺失能力有诊断 |
+| M4 前端统一 | eager 局部模板、捕获、状态函数式转换、Python 对接 | backward 与函数式求导一致，未追踪开销、图释放和梯度槽通过回归 |
+| M5 第二个外部后端 | IREE 或 CubeCL、运行时和互操作 | 复用语义与 AD 规则，验证跨后端执行、设备错误和同步 |
+| M6 高级变换 | vmap、remat、高阶 AD、scf、shape、effect、dist | 组合顺序、重算、分支、循环、动态形状和集合通信各有差分测试 |
+| M7 原生优化 | Loop/Kernel IR、融合、自动调优、内存规划和异步调度 | 同精度和工作负载下报告吞吐、编译开销和显存峰值 |
+
+### 首个端到端验收样例
+
+- [ ] 导入 f(x) = sum(a + sin(a))，其中 a = x × x。复用共享节点，另测同一值重复返回。
+- [ ] 通过类型化 Builder 生成 P 和 L，验证后转置，导出可打印的原始、线性及转置程序。释放原 Context 后仍可执行冻结结果。
+- [ ] 对照旧 Program、eager 和解析梯度 2x × (1 + cos(x²))。覆盖重复输入贡献、空维、无活动方向和错误种子。
+- [ ] 拒绝跨 Context 引用、错误广播与 dtype、方向写入残差、方向相乘和未经验证的转置。改写失败后原程序仍可执行。
+- [ ] 在两个独立 Context 冻结等价程序并核对摘要。改变常量、变换顺序或规则版本时验证缓存失效。
+- [ ] 记录迁移前后分配与延迟，确认普通 eager 运算不创建编译上下文。再决定切换默认追踪入口的范围。
+
+## 10. 一致性和性能验收
+
+以参考解释器作为跨后端基准，同时保留解析公式、有限差分与旧实现对照，避免共享规则掩盖错误。使用 proptest 生成合法程序并缩减失败样例，固定随机种子，单独覆盖非法程序。
+
+| 性质 | 判定方式 |
+| --- | --- |
+| 线性性 | 固定 r，比较 L(r, av + bw) 与 aL(r, v) + bL(r, w) |
+| 伴随一致性 | 比较内积 ⟨L(r, v), w⟩ 与 ⟨v, T(r, w)⟩ |
+| 双转置 | 比较 transpose(transpose(L)) 与 L 的签名和数值 |
+| 前反向一致性 | 对照 JVP、VJP、标量 grad 和有限差分，覆盖重复索引、共享中间值及空维 |
+| 执行一致性 | 比较 eager、解释器和各支持后端的值、shape、dtype、放置、错误和状态提交 |
+| 生命周期 | 并发编译、跨流读写、donation、一次性消费、失败恢复与缓存逐出 |
+
+按 dtype、归约规模和数值策略声明浮点容差，单独核对 NaN、无穷大和有符号零。用 Criterion 分别测量 eager 未追踪、记录、构图、验证、变换、冷编译、热缓存及稳态执行。GPU 计时记录同步边界，并报告活跃张量、工作区和内存池峰值。结果接入[自动微分验收](acceptance.md)和[神经网络性能计划](../nntodo.md)。
