@@ -134,7 +134,7 @@ impl CudaDevice {
         let module = if let Some(module) = cache.get() {
             module
         } else {
-            let ptx = rivet_kernels::eager_ptx().map_err(|e| Error::Cuda(e.into()))?;
+            let ptx = rivet_kernels::EAGER_PTX;
             let module = self
                 .context()
                 .load_module_from_ptx_src(ptx)
@@ -360,6 +360,7 @@ impl CudaStorage {
         let mut copied = None;
         let mut copied_mask = None;
         let mask_view;
+        let f16c;
         match &kernel {
             Kernel::Eval {
                 rhs,
@@ -405,7 +406,16 @@ impl CudaStorage {
                 launch.arg(&x).arg(&y).arg(&count);
             }
             Kernel::Cast => {
-                launch.arg(&x).arg(&count);
+                // Match half::f16::from_f64 on hosts that use F16C.
+                #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                {
+                    f16c = u32::from(std::is_x86_feature_detected!("f16c"));
+                }
+                #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+                {
+                    f16c = 0u32;
+                }
+                launch.arg(&x).arg(&count).arg(&f16c);
             }
         }
         let cfg = LaunchConfig {

@@ -1,0 +1,2 @@
+[env]
+CUDA_OXIDE_PTX_DIR = "target/cuda-oxide"

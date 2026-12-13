@@ -26,7 +26,7 @@ checksum = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1"
 dependencies = [
  "cipher",
  "cpubits",
- "cpufeatures",
+ "cpufeatures 0.3.1",
 ]
 
 [[package]]
@@ -806,7 +806,7 @@ dependencies = [
  "cc",
  "cfg-if",
  "constant_time_eq 0.4.2",
- "cpufeatures",
+ "cpufeatures 0.3.1",
 ]
 
 [[package]]
@@ -1010,7 +1010,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.3.1",
  "rand_core 0.10.1",
 ]
 
@@ -1363,6 +1363,15 @@ checksum = "15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae"
 
 [[package]]
 name = "cpufeatures"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "cpufeatures"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
@@ -1641,6 +1650,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "cuda-artifact-finalizer"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+dependencies = [
+ "libnvvm-sys",
+ "nvjitlink-sys",
+ "ptx-parse",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cuda-bindings"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+dependencies = [
+ "bindgen",
+ "libloading 0.8.9",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "cuda-bindings"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1656,17 +1691,41 @@ dependencies = [
 
 [[package]]
 name = "cuda-core"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "cuda-bindings 0.5.0",
+ "cuda-core-derive 0.5.0",
+ "cuda-repr 0.5.0",
+ "half",
+ "oxide-artifacts",
+]
+
+[[package]]
+name = "cuda-core"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e78348fcbfc8c0b96dd57634db66ae4ed1736f57454ab180ad12f245cf8f194"
 dependencies = [
  "anyhow",
  "bytemuck",
- "cuda-bindings",
- "cuda-core-derive",
- "cuda-repr",
+ "cuda-bindings 0.5.1",
+ "cuda-core-derive 0.5.1",
+ "cuda-repr 0.5.1",
  "half",
  "oxide-artifacts",
+]
+
+[[package]]
+name = "cuda-core-derive"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1681,10 +1740,64 @@ dependencies = [
 ]
 
 [[package]]
+name = "cuda-device"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+dependencies = [
+ "bytemuck",
+ "cuda-macros",
+ "cuda-repr 0.5.0",
+]
+
+[[package]]
+name = "cuda-host"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+dependencies = [
+ "cuda-artifact-finalizer",
+ "cuda-core 0.5.0",
+ "cuda-device",
+ "cuda-macros",
+ "half",
+ "libc",
+ "oxide-artifacts",
+ "ptx-parse",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cuda-macros"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+dependencies = [
+ "oxide-tile-export",
+ "proc-macro2",
+ "quote",
+ "reserved-oxide-symbols",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "cuda-repr"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+
+[[package]]
 name = "cuda-repr"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41fb845d2f06a43c19fc84186a4b454bb8095b74d6d849d48f1b6aacf9a2d929"
+
+[[package]]
+name = "cuda-target-spec"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+
+[[package]]
+name = "cuda-toolkit-discovery"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
 
 [[package]]
 name = "cudarc"
@@ -2072,7 +2185,7 @@ dependencies = [
  "num-traits",
  "rand 0.9.5",
  "regex",
- "sha2",
+ "sha2 0.11.1",
  "uuid",
 ]
 
@@ -4712,6 +4825,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "libnvvm-sys"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+dependencies = [
+ "cuda-target-spec",
+ "cuda-toolkit-discovery",
+ "libloading 0.8.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "libredox"
 version = "0.1.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4846,7 +4970,7 @@ version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef1d73c59a56771343712b22ea5615092c612c16ba291c0979e3105dfeec4890"
 dependencies = [
- "sha2",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -5278,6 +5402,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvjitlink-sys"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+dependencies = [
+ "cuda-toolkit-discovery",
+ "libloading 0.8.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "objc2"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5633,6 +5767,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide-tile-export"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "p256"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5642,7 +5786,7 @@ dependencies = [
  "elliptic-curve",
  "primefield",
  "primeorder",
- "sha2",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -5951,7 +6095,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0fa31d631f2b2cb2a544d0aa321ce847a94764d701ca2becc411138b93d49cd"
 dependencies = [
  "cpubits",
- "cpufeatures",
+ "cpufeatures 0.3.1",
  "universal-hash",
 ]
 
@@ -6155,6 +6299,11 @@ dependencies = [
  "tempfile",
  "xxhash-rust",
 ]
+
+[[package]]
+name = "ptx-parse"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
 
 [[package]]
 name = "pulp"
@@ -6742,7 +6891,7 @@ dependencies = [
  "reqsign-core",
  "rsa",
  "sha1",
- "sha2",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -6857,6 +7006,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "reserved-oxide-symbols"
+version = "0.5.0"
+source = "git+https://github.com/NVIDIA/cuda-rust.git?rev=6450374d9b346a46c0de11f283ebd4d8db036622#6450374d9b346a46c0de11f283ebd4d8db036622"
+
+[[package]]
 name = "rfc6979"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6912,7 +7066,7 @@ dependencies = [
  "rivet-data",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -6921,7 +7075,7 @@ version = "0.1.1"
 dependencies = [
  "bytemuck",
  "criterion 0.8.2",
- "cuda-core",
+ "cuda-core 0.5.1",
  "cudarc",
  "gemm",
  "getrandom 0.4.3",
@@ -6975,7 +7129,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.1",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -7000,7 +7154,9 @@ dependencies = [
 name = "rivet-kernels"
 version = "0.1.1"
 dependencies = [
- "cudarc",
+ "cuda-core 0.5.0",
+ "cuda-device",
+ "cuda-host",
 ]
 
 [[package]]
@@ -7099,7 +7255,7 @@ dependencies = [
  "pkcs1",
  "pkcs8",
  "rand_core 0.10.1",
- "sha2",
+ "sha2 0.11.1",
  "signature",
  "spki",
  "zeroize",
@@ -7507,8 +7663,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.3.1",
  "digest 0.11.3",
+]
+
+[[package]]
+name = "sha2"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
 ]
 
 [[package]]
@@ -7518,7 +7685,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.3.1",
  "digest 0.11.3",
 ]
 
@@ -9212,7 +9379,7 @@ dependencies = [
  "rand 0.10.3",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

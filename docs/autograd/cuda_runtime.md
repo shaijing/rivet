@@ -16,7 +16,14 @@ maturin develop -j 12 --features nvidia-cuda
 
 Rivet 直接使用 `cudarc` 的地方限于三个库。NVRTC 将 CUDA 源码编译为 PTX。cuBLAS 和 cuFFT 直接使用 `cuda-core` 持有的流和设备地址。`cudarc` 的 `cublas` 和 `cufft` 特性仍会间接启用其 `driver` 特性。
 
-静态 eager 内核源码位于 [rivet-kernels](../../crates/rivet-kernels/src/kernels)。该 crate 首次使用时通过 NVRTC 生成并缓存 PTX，`rivet-core` 在各 CUDA 上下文中加载模块。后续可在同一 PTX 接口接入 cuda-oxide 产物。Autograd IR 生成的动态内核仍由 `rivet-core` 调用 NVRTC 编译。
+静态 eager 内核使用 `#[cuda_module]` 和 `#[kernel]` 编写。CUDA 构建前，先从内核 crate 根目录生成 SM 7.5 PTX。
+
+```bash
+cd crates/rivet-kernels
+cargo +1.99.1 oxide build --features oxide --arch sm_75 --no-fmad
+```
+
+生成文件位于工作区的 `target/cuda-oxide/rivet_kernels.ptx`。随后在工作区根目录用常规工具链构建 Rust 或 Python CUDA 目标。CPU 构建无需生成 PTX。内核 crate 的三个 cuda-oxide 依赖固定到 NVIDIA GitHub 仓库的同一提交。运行时由 `rivet-core` 加载模块，Autograd IR 动态内核仍使用 NVRTC。
 
 ## 生命周期
 
