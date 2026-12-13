@@ -30,7 +30,7 @@ cargo test -j 12 -p rivet-core --test autograd_contract --test autograd_backward
 
 [方向导数检查](../../tests/autograd/validation/test_autograd_gradcheck.py)使用相同的 F64 输入、方向和上游种子，分别用 1e-5 与 1e-6 的步长比较中心差分和 VJP 内积，并对梯度函数本身再检查一次。非光滑点按约定单独断言。对照框架安装后，测试还验证 PyTorch backward、torch.func.grad、JAX x64 grad 和 vjp。
 
-[Rust 回归测试](../../crates/rivet-core/tests/autograd/validation/autograd_completion.rs)覆盖空收缩、重复边、整数指数边界、失败种子与 256 步训练后的旧存储释放。三种记录配置的计时、分配和内存结果见[自动微分基线](baseline.md)。
+[Rust 回归测试](../../crates/rivet-core/tests/autograd_completion.rs)覆盖空收缩、重复边、整数指数边界、失败种子与 256 步训练后的旧存储释放。三种记录配置的计时、分配和内存结果见[自动微分基线](baseline.md)。
 
 ```bash
 cargo test -j 12 -p rivet-core --test autograd_completion

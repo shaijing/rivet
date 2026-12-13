@@ -1,4 +1,4 @@
-//! Run with cargo bench -p rivet-core --features bench-internals --bench ir_snapshot.
+//! Run with cargo bench -p rivet-core-bench --features bench-internals --bench ir_snapshot.
 use rivet_core::{
     DType, Device, Tensor,
     ir::{TensorSpec, make_ir},

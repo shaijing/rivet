@@ -44,7 +44,7 @@
 
 ## 复现
 
-[Rust 定向测试](../../crates/rivet-core/tests/autograd/validation/autograd_boundaries.rs)通过 3 项。[Python 边界测试](../../tests/autograd/validation/test_autograd_boundaries.py)通过 14 项。连同科学计算、双输入数学与混合精度用例共通过 54 项，无跳过。使用 Release 扩展和可导入 JAX、PyTorch 的 Python 环境运行[独立对照](../../bench/validation/check_autograd_boundaries.py)。
+[Rust 定向测试](../../crates/rivet-core/tests/autograd_boundaries.rs)通过 3 项。[Python 边界测试](../../tests/autograd/validation/test_autograd_boundaries.py)通过 14 项。连同科学计算、双输入数学与混合精度用例共通过 54 项，无跳过。使用 Release 扩展和可导入 JAX、PyTorch 的 Python 环境运行[独立对照](../../bench/validation/check_autograd_boundaries.py)。
 
 ```bash
 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test -j6 -p rivet-core --test autograd_boundaries

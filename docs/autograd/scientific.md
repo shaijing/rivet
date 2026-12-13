@@ -90,7 +90,7 @@ Rust 调用 `implicit_ridge(&a, &b, &penalty, max_steps, SolveOptions { rtol, at
 
 ## 复现
 
-[Rust 测试](../../crates/rivet-core/tests/autograd/applications/autograd_scientific.rs)通过 3 项，[Python 测试](../../tests/autograd/applications/test_autograd_scientific.py)通过 8 项，覆盖双端共享算例、重复反向、逆时间、多参数、二阶、两种差分步长、单精度及拒绝路径。
+[Rust 测试](../../crates/rivet-core/tests/autograd_scientific.rs)通过 3 项，[Python 测试](../../tests/autograd/applications/test_autograd_scientific.py)通过 8 项，覆盖双端共享算例、重复反向、逆时间、多参数、二阶、两种差分步长、单精度及拒绝路径。
 
 ```bash
 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test -j6 -p rivet-core --test autograd_scientific

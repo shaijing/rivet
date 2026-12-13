@@ -6,7 +6,7 @@
 
 2026-12-12，Linux x86_64，Intel Core Ultra 7 270K Plus，Rust 1.100.1，CPython 3.13.15。对照版本为 `f34f7fb`。功能入口见[自动微分指南](legacy-design.md)。Rust 和 Python 均内置 CPU 自动微分。
 
-[执行矩阵](../../tests/autograd/validation/test_autograd_orders.py)从真实 BackendOp 注册表读取名称，核对两阶查询返回的集合。229 个名称的执行覆盖分为 179 个 Python 通用入口、14 个[空间与频域入口](../../tests/autograd/validation/test_autograd_spatial_orders.py)及 36 个 [Rust 入口](../../crates/rivet-core/tests/autograd/validation/autograd_orders.rs)。同一个名称还可能对应多个 Rust 方法。注册表没有穷举每个形状或选项。前向支持、数据操作数的反向支持、掩码或索引是否可导是三个独立问题。
+[执行矩阵](../../tests/autograd/validation/test_autograd_orders.py)从真实 BackendOp 注册表读取名称，核对两阶查询返回的集合。229 个名称的执行覆盖分为 179 个 Python 通用入口、14 个[空间与频域入口](../../tests/autograd/validation/test_autograd_spatial_orders.py)及 36 个 [Rust 入口](../../crates/rivet-core/tests/autograd_orders.rs)。同一个名称还可能对应多个 Rust 方法。注册表没有穷举每个形状或选项。前向支持、数据操作数的反向支持、掩码或索引是否可导是三个独立问题。
 
 ## 数值缺陷
 

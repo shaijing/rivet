@@ -49,7 +49,7 @@
 
 ```bash
 export RAYON_NUM_THREADS=1
-cargo bench -j 12 -p rivet-core --bench autograd_graph --features bench-internals
-RIVET_BENCH_TRACK=1 taskset -c 6 cargo bench -j 12 -p rivet-core --bench autograd_graph --features bench-internals
-RIVET_BENCH_POLICIES=1 taskset -c 6 cargo bench -j 12 -p rivet-core --bench autograd_graph --features bench-internals
+cargo bench -j 12 -p rivet-core-bench --bench autograd_graph --features bench-internals
+RIVET_BENCH_TRACK=1 taskset -c 6 cargo bench -j 12 -p rivet-core-bench --bench autograd_graph --features bench-internals
+RIVET_BENCH_POLICIES=1 taskset -c 6 cargo bench -j 12 -p rivet-core-bench --bench autograd_graph --features bench-internals
 ```

@@ -64,7 +64,7 @@ fn main() -> Result<()> {
 
 对 F32 参数 A、B，矩阵乘法的反向在舍入后的乘数处计算 `G @ Q(B).T` 和 `Q(A).T @ G`。形状广播按原输入归约。浮点格式转换的导数按恒等映射处理，切向量和反向种子保留 F32。此约定支持组合二阶求导。直接对阶梯状的舍入输出做微小扰动并不能验证这种训练梯度。测试以真实舍入位模式、舍入后乘数上的解析导数和 PyTorch、JAX 的对应计算为参考。
 
-F32 转 BF16 的中点回归覆盖 `0x3f807fff`、`0x3f808000`、`0x3f808001`。PyTorch 和 JAX 转换后再提升到 F32，位模式为 `0x3f800000`、`0x3f800000`、`0x3f810000`。旧的通用 F64 中转路径在最后一项丢失最低位。现在 F32 输入直接调用 BF16 最近偶数舍入。详见 [Rust 规则测试](../../crates/rivet-core/tests/autograd/precision/autograd_mixed_precision.rs)、[转换回归](../../crates/rivet-core/tests/tensor/tensor_bfloat_rounding.rs)和 [Python 对照](../../tests/autograd/precision/test_autograd_mixed_precision.py)。
+F32 转 BF16 的中点回归覆盖 `0x3f807fff`、`0x3f808000`、`0x3f808001`。PyTorch 和 JAX 转换后再提升到 F32，位模式为 `0x3f800000`、`0x3f800000`、`0x3f810000`。旧的通用 F64 中转路径在最后一项丢失最低位。现在 F32 输入直接调用 BF16 最近偶数舍入。详见 [Rust 规则测试](../../crates/rivet-core/tests/autograd_mixed_precision.rs)、[转换回归](../../crates/rivet-core/tests/tensor_bfloat_rounding.rs)和 [Python 对照](../../tests/autograd/precision/test_autograd_mixed_precision.py)。
 
 ## Release 测量
 

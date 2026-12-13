@@ -1,0 +1,85 @@
+[package]
+name = "rivet-core-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dev-dependencies]
+criterion.workspace = true
+rivet-core.workspace = true
+
+[features]
+bench-internals = ["rivet-core/bench-internals"]
+nvidia-cuda = ["rivet-core/nvidia-cuda"]
+
+# Criterion and the standalone measurement tools provide their own main.
+[[bench]]
+name = "aligned_buffer"
+path = "aligned_buffer.rs"
+harness = false
+required-features = ["bench-internals"]
+
+[[bench]]
+name = "blas_ops"
+path = "blas_ops.rs"
+harness = false
+
+[[bench]]
+name = "matmul_backends"
+path = "matmul_backends.rs"
+harness = false
+required-features = ["bench-internals"]
+
+[[bench]]
+name = "linalg_ops"
+path = "linalg_ops.rs"
+harness = false
+
+[[bench]]
+name = "batch_matmul"
+path = "batch_matmul.rs"
+harness = false
+
+[[bench]]
+name = "exclusive_linalg"
+path = "exclusive_linalg.rs"
+harness = false
+
+[[bench]]
+name = "batch_vector_solve"
+path = "batch_vector_solve.rs"
+harness = false
+
+[[bench]]
+name = "tensor_layouts"
+path = "tensor_layouts.rs"
+harness = false
+
+[[bench]]
+name = "mask_select"
+path = "mask_select.rs"
+harness = false
+
+[[bench]]
+name = "topk"
+path = "topk.rs"
+harness = false
+
+[[bench]]
+name = "ir_snapshot"
+path = "ir_snapshot.rs"
+harness = false
+required-features = ["bench-internals"]
+
+[[bench]]
+name = "autograd_baseline"
+path = "autograd_baseline.rs"
+harness = false
+required-features = ["bench-internals"]
+
+[[bench]]
+name = "autograd_graph"
+path = "autograd_graph.rs"
+harness = false
+required-features = ["bench-internals"]

@@ -5,7 +5,7 @@ use std::slice::from_ref;
 #[test]
 fn extension_contract() -> Result<()> {
     let case: serde_json::Value =
-        serde_json::from_str(include_str!("../../fixtures/autograd_extensions.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/autograd_extensions.json")).unwrap();
     let num = |k: &str| case[k].as_f64().unwrap();
     let x = Tensor::full(num("x"), (), &Device::Cpu)?;
     let d = Tensor::full(num("direction"), (), &Device::Cpu)?;

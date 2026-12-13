@@ -45,7 +45,7 @@ maturin develop --release -j 12 --features nvidia-cuda
 
 ## 多卡验收
 
-[Rust](../../crates/rivet-core/tests/autograd/cuda/autograd_cuda.rs) 将分片计算的损失、输入梯度和共享权重梯度与完整的单设备 CUDA 程序对照。[Python](../../tests/cuda/test_cuda_mesh.py) 还从非根 rank 上传 F32 和 F64 输入，沿末轴分片，对照单设备主值、JVP 和同一反向映射在两个不同种子上的 VJP。两端都检查在各 rank 上禁用梯度记录时的复制行为。
+[Rust](../../crates/rivet-core/tests/autograd_cuda.rs) 将分片计算的损失、输入梯度和共享权重梯度与完整的单设备 CUDA 程序对照。[Python](../../tests/cuda/test_cuda_mesh.py) 还从非根 rank 上传 F32 和 F64 输入，沿末轴分片，对照单设备主值、JVP 和同一反向映射在两个不同种子上的 VJP。两端都检查在各 rank 上禁用梯度记录时的复制行为。
 
 常规 mesh 测试在可见卡数不足时使用同卡双流。正式验证跨卡通信时，用下面的开关要求至少两张可见的 CUDA 卡。Rust 和 Python 都会核对两个 rank 的设备序号。单卡环境已验证两端均会在此模式下报错。
 

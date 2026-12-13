@@ -76,7 +76,7 @@ noise = vmap(lambda t: t.rand_like(generator=rng), randomness="same")(x)
 assert noise[0].numpy().tolist() == noise[1].numpy().tolist()
 ```
 
-[Rust 测试](../../crates/rivet-core/tests/autograd/transforms/autograd_vmap.rs)验证生成器状态、异常展开和嵌套梯度。[Python 测试](../../tests/autograd/transforms/test_autograd_vmap.py)还对照 PyTorch、JAX 与显式循环，检查 F64 中心差分、非连续视图、空轴、结构化参数、JVP、Jacobian 和线程隔离。
+[Rust 测试](../../crates/rivet-core/tests/autograd_vmap.rs)验证生成器状态、异常展开和嵌套梯度。[Python 测试](../../tests/autograd/transforms/test_autograd_vmap.py)还对照 PyTorch、JAX 与显式循环，检查 F64 中心差分、非连续视图、空轴、结构化参数、JVP、Jacobian 和线程隔离。
 
 ## 性能和开销
 

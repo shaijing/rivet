@@ -29,7 +29,7 @@ fn vector(data: &Value) -> Result<Tensor> {
 #[test]
 fn shared_contract_and_borrowed_closures() -> Result<()> {
     let cases: Value =
-        serde_json::from_str(include_str!("../../fixtures/autograd_contract.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/autograd_contract.json")).unwrap();
     let spec = &cases["energy"];
     let x = vector(&cases["x"])?.require_grad()?;
     x.backward_with(&vector(&spec["functional"]["caller_grad_before"])?)?;

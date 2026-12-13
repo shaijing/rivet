@@ -96,7 +96,7 @@ host data via NumPy, DLPack or Rust slices. For a tracked value use
 `detach().cpu()` before exporting it. The low-level Rust `storage_base_ptr()`
 returns null for CUDA allocations.
 
-See the [Rust](../../crates/rivet-core/tests/cuda/cuda_runtime.rs) and
+See the [Rust](../../crates/rivet-core/tests/cuda_runtime.rs) and
 [Python](../../tests/cuda/test_tensor_device.py) device tests.
 
 ## Masked values
@@ -244,7 +244,7 @@ A failed operation returns its own typed error, such as
    combination needs a transport or an explicit unsupported-operation error.
    Same-device `to_device` retains the handle. Cross-device `to_device` and
    every `copy_to` use the transfer path. Keep CPU dispatch statically typed.
-4. Register the device in the [conformance suite](../../crates/rivet-core/tests/tensor/backend_conformance.rs).
+4. Register the device in the [conformance suite](../../crates/rivet-core/tests/backend_conformance.rs).
    It checks views, copy ownership, casts, indexing, reductions, products,
    capabilities, special floating-point values and empty reductions.
    [Python tests](../../tests/tensor/test_tensor_backend.py) compare the bindings with

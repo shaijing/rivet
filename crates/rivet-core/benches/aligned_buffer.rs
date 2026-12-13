@@ -1,5 +1,5 @@
 //! Run with:
-//! `cargo bench -j 12 -p rivet-core --bench aligned_buffer --features bench-internals`
+//! `cargo bench -j 12 -p rivet-core-bench --bench aligned_buffer --features bench-internals`
 //!
 //! The five data sizes cover small image metadata through multi-megabyte batch
 //! outputs.  Access benchmarks use a stride of two so that the strided paths

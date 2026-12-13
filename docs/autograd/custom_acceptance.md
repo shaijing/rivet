@@ -89,4 +89,4 @@ JAX_PLATFORMS=cpu python -m pytest -q \
   tests/autograd/linear/test_autograd_linear_transpose.py
 ```
 
-Python 完整对照需要安装 JAX、jaxlib 和 PyTorch。新回归见 [Rust](../../crates/rivet-core/tests/autograd/custom/autograd_staged_custom.rs) 与 [Python](../../tests/autograd/custom/test_autograd_staged_custom.py)。覆盖重复位置、符号零、单向限制、错误规则、混合精度多输出、并发、循环所有权、checkpoint 与并行回放。
+Python 完整对照需要安装 JAX、jaxlib 和 PyTorch。新回归见 [Rust](../../crates/rivet-core/tests/autograd_staged_custom.rs) 与 [Python](../../tests/autograd/custom/test_autograd_staged_custom.py)。覆盖重复位置、符号零、单向限制、错误规则、混合精度多输出、并发、循环所有权、checkpoint 与并行回放。

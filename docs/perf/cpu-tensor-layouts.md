@@ -8,8 +8,8 @@ targets and manifest on both revisions.
 
 ```bash
 export RAYON_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
-cargo bench -j 12 -p rivet-core --bench tensor_layouts -- --noplot
-cargo bench -j 12 -p rivet-core --bench batch_matmul -- 'batch_matmul/matmul/' --noplot
+cargo bench -j 12 -p rivet-core-bench --bench tensor_layouts -- --noplot
+cargo bench -j 12 -p rivet-core-bench --bench batch_matmul -- 'batch_matmul/matmul/' --noplot
 ```
 
 The harness reports each input dtype, shape and element strides. Allocation

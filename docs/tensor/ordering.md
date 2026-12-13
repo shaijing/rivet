@@ -80,7 +80,7 @@ Integer inputs use ordinary integer reduction semantics.
 
 ## Small-K measurements
 
-Run `cargo bench -j 12 -p rivet-core --bench topk -- --noplot` with the
+Run `cargo bench -j 12 -p rivet-core-bench --bench topk -- --noplot` with the
 default allocator. Each case checks the selected values against a prefix of
 the full descending sort. The input is F32 with shape `[32, 4096]`, drawn
 with the core generator seeded at 20261212 and values in [0, 1000). These local Criterion

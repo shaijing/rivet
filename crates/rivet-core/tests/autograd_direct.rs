@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::cell::Cell;
 
 fn cases() -> Value {
-    serde_json::from_str(include_str!("../../fixtures/direct_ad.json")).unwrap()
+    serde_json::from_str(include_str!("fixtures/direct_ad.json")).unwrap()
 }
 fn scalar(v: f64) -> Result<Tensor> {
     Tensor::full(v, (), &Device::Cpu)

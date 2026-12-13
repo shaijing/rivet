@@ -18,7 +18,7 @@ fn values(grads: &[Tensor]) -> Result<Value> {
 #[test]
 fn positions_distinguish_aliases_and_return_in_requested_order() -> Result<()> {
     let spec: Value =
-        serde_json::from_str(include_str!("../../fixtures/autograd_contract.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/autograd_contract.json")).unwrap();
     let x = Tensor::from_vec(
         serde_json::from_value::<Vec<f64>>(spec["x"].clone()).unwrap(),
         2,

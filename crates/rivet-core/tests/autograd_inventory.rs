@@ -10,7 +10,7 @@ type Names = BTreeSet<String>;
 
 fn planned(scope: &str) -> Names {
     let mut names = Names::new();
-    for line in include_str!("../../fixtures/autograd_inventory.txt").lines() {
+    for line in include_str!("fixtures/autograd_inventory.txt").lines() {
         let mut fields = line.split('#').next().unwrap().split_whitespace();
         let Some(surface) = fields.next() else {
             continue;

@@ -2,6 +2,7 @@
 members = [
     "crates/rivet-cli",
     "crates/rivet-core",
+    "crates/rivet-core/benches",
     "crates/rivet-ir",
     "crates/rivet-kernels",
     "crates/rivet-nn",

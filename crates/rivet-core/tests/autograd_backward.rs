@@ -23,7 +23,7 @@ fn check_error(result: Result<()>, expected: AutogradErrorKind) {
 #[test]
 fn repeated_backward_matches_shared_contract_and_preserves_snapshots() -> Result<()> {
     let cases: Value =
-        serde_json::from_str(include_str!("../../fixtures/autograd_contract.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/autograd_contract.json")).unwrap();
     let slots = &cases["energy"]["backward"];
     let expected = |field: &Value| serde_json::from_value::<Vec<f64>>(field.clone()).unwrap();
     for dtype in [DType::F32, DType::F64] {

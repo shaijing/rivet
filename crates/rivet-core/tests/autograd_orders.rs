@@ -282,7 +282,7 @@ fn check(op: BackendOp, method: impl Fn(&Tensor) -> Result<Tensor>) -> Result<()
 
 #[test]
 fn rust_only_derivatives_follow_the_inventory() -> Result<()> {
-    for line in include_str!("../../fixtures/autograd_inventory.txt").lines() {
+    for line in include_str!("fixtures/autograd_inventory.txt").lines() {
         let mut row = line.split_whitespace();
         if row.next() == Some("rust") && matches!(row.next(), Some("primitive" | "composite")) {
             for name in row {

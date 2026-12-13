@@ -38,7 +38,7 @@ maturin develop -j 12
 
 ### 1.5 · 叶子提交和 M1 退出检查
 
-`f07c36b` 按显式输出身份预留，全部梯度准备成功后才消费。新的 [Rust 测试](../../crates/rivet-core/tests/autograd/runtime/autograd_consumption.rs) 和 [Python 测试](../../tests/autograd/runtime/test_autograd_consumption.py) 检查共享前缀、已消费别名、重复多根、错误后重试和并发冲突。此前依赖多次提交的用例显式保留记录，原梯度、异常和并发次数断言继续执行。保留只影响复用，叶子槽默认去图。
+`f07c36b` 按显式输出身份预留，全部梯度准备成功后才消费。新的 [Rust 测试](../../crates/rivet-core/tests/autograd_consumption.rs) 和 [Python 测试](../../tests/autograd/runtime/test_autograd_consumption.py) 检查共享前缀、已消费别名、重复多根、错误后重试和并发冲突。此前依赖多次提交的用例显式保留记录，原梯度、异常和并发次数断言继续执行。保留只影响复用，叶子槽默认去图。
 
 ```bash
 cargo check -j 12 -p rivet-core --lib
@@ -73,7 +73,7 @@ RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd/autograd_transforms.py --cpu
 
 ```bash
 targets=()
-for file in crates/rivet-core/tests/autograd/*/*.rs; do
+for file in crates/rivet-core/tests/autograd_*.rs; do
     targets+=(--test "$(basename "$file" .rs)")
 done
 cargo check -j 12 -p rivet-core --lib
@@ -168,7 +168,7 @@ source .venv/bin/activate
 export CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0
 cargo check -j 6 -p rivet-core --lib
 targets=()
-for path in crates/rivet-core/tests/autograd/*/*.rs; do
+for path in crates/rivet-core/tests/autograd_*.rs; do
     targets+=(--test "$(basename "$path" .rs)")
 done
 cargo test -j 6 -p rivet-core --lib "${targets[@]}" --no-fail-fast

@@ -511,7 +511,7 @@ place so accelerator backends can be integrated without changing tensor layouts.
 Benchmark vector reductions and matrix-vector multiplication in release mode:
 
 ```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core --bench blas_ops
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core-bench --bench blas_ops
 ```
 
 Compare the original GEMM kernel and the BLAS kernel side by side in one
@@ -519,7 +519,7 @@ process, including identical checks and aligned output allocation:
 
 ```bash
 RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench matmul_backends --features bench-internals
+  cargo bench -j 12 -p rivet-core-bench --bench matmul_backends --features bench-internals
 ```
 
 The benchmark checks matching results before timing square, rectangular, and
@@ -635,7 +635,7 @@ Compare fused vs. composed operations and direct vs. legacy batch output:
 
 ```bash
 RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench linalg_ops
+  cargo bench -j 12 -p rivet-core-bench --bench linalg_ops
 ```
 
 ### Additional CPU BLAS operations
@@ -676,7 +676,7 @@ Compare fresh output allocations with a destination reused across calls:
 
 ```bash
 RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench exclusive_linalg \
+  cargo bench -j 12 -p rivet-core-bench --bench exclusive_linalg \
   -- --save-baseline exclusive-blas
 ```
 
@@ -719,7 +719,7 @@ fallback traversal. No vendor-specific batch symbol is required.
 
 ```bash
 RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench batch_vector_solve \
+  cargo bench -j 12 -p rivet-core-bench --bench batch_vector_solve \
   -- --save-baseline batch-vector-blas
 ```
 
@@ -779,7 +779,7 @@ paths against the exact-size builder and validated Rivet kernels at five
 scales from 3 KiB to 12 MiB:
 
 ```bash
-cargo bench -j 12 -p rivet-core --bench aligned_buffer --features bench-internals
+cargo bench -j 12 -p rivet-core-bench --bench aligned_buffer --features bench-internals
 ```
 
 The Phase-0 pipeline baseline records first-batch latency and steady-state

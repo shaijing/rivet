@@ -54,4 +54,4 @@ fn main() -> Result<()> {
 | F32 | 65,536 | 20,794.645 | 14,576.059 | 70,488 | 32,316 |
 | F64 | 65,536 | 42,579.965 | 41,974.432 | 141,024 | 64,460 |
 
-[基准脚本](../../bench/autograd/autograd_batched.py)还比较块大小 1、4、64 和结果释放后的进程常驻内存。宽度为 16 时，当前配置的分块模式峰值增量略高。宽度为 65,536 的 F64 用例中，时间差较小，主要收益是减少峰值占用。数据规模、缓存和分配器都会影响结果。测试见 [Rust](../../crates/rivet-core/tests/autograd/transforms/autograd_batched.rs) 和 [Python](../../tests/autograd/transforms/test_autograd_batched.py)。
+[基准脚本](../../bench/autograd/autograd_batched.py)还比较块大小 1、4、64 和结果释放后的进程常驻内存。宽度为 16 时，当前配置的分块模式峰值增量略高。宽度为 65,536 的 F64 用例中，时间差较小，主要收益是减少峰值占用。数据规模、缓存和分配器都会影响结果。测试见 [Rust](../../crates/rivet-core/tests/autograd_batched.rs) 和 [Python](../../tests/autograd/transforms/test_autograd_batched.py)。

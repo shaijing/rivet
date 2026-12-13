@@ -167,7 +167,7 @@ run = registry.compile("native", gradient)
 - 注册表有独立的进程内 LRU，默认容量 32，容量 0 禁用结果保留。键覆盖编译器 ID、版本、完整冻结定义和 CUDA 设备与流。fingerprint 用于快速筛选，命中还需比较结构，包含常量位模式、形状、dtype、索引和嵌套区域。该摘要仅用于当前进程。现有 jit 仍按输入规格与静态参数缓存追踪结果。同键并发构建合并，失败后可重试，同线程递归请求报错。clear_cache 不影响已返回的句柄。
 - CUDA 根据 Pliron 使用链预生成槽位和最后使用位置。可执行对象绑定创建它的流。跨流调用前显式使用 copy_to。donation 继续检查独占性、梯度记录与调度安全。主值、线性和转置快照都可以单独编译，运行时残差由调用方传入。
 
-验收见 [Rust 并发特化](../../crates/rivet-core/tests/autograd/compiler/autograd_jit.rs)、[Python 注册表](../../tests/autograd/compiler/test_backend_registry.py) 和 [CUDA 设备测试](../../tests/cuda/test_cuda_program.py)。
+验收见 [Rust 并发特化](../../crates/rivet-core/tests/autograd_jit.rs)、[Python 注册表](../../tests/autograd/compiler/test_backend_registry.py) 和 [CUDA 设备测试](../../tests/cuda/test_cuda_program.py)。
 
 ### M7 清退旧 IR
 
@@ -185,14 +185,14 @@ run = registry.compile("native", gradient)
 | 94662ad | 11 ns | 719 ns | 17 / 4 | 18,648 KiB |
 | M7 | 11 ns | 724 ns | 17 / 4 | 18,172 KiB |
 
-[数值测试](../../tests/autograd/compiler/test_linear_dialect.py) 释放源程序后对照 eager、编译梯度、独立解析公式和中心差分，另测两种嵌套随机映射的摘要与数值。[CUDA 调度测试](../../crates/rivet-core/tests/autograd/cuda/autograd_cuda.rs) 覆盖 CSE 保留非连续来源编号的场景，执行计划按验证后的定义顺序关联规格，来源编号仅用于诊断。
+[数值测试](../../tests/autograd/compiler/test_linear_dialect.py) 释放源程序后对照 eager、编译梯度、独立解析公式和中心差分，另测两种嵌套随机映射的摘要与数值。[CUDA 调度测试](../../crates/rivet-core/tests/autograd_cuda.rs) 覆盖 CSE 保留非连续来源编号的场景，执行计划按验证后的定义顺序关联规格，来源编号仅用于诊断。
 
 两次冻结均无分配。热执行相差约 0.7%，单次测量不能推断训练吞吐变化。下方命令在仓库根目录运行。本机合并执行 Torch 与 CUDA 测试时，需为 pytest 进程预加载配套的系统 cuBLASLt，避免不同版本的动态库混用。
 
 ~~~bash
 cargo test --locked -j 12 -p rivet-ir --lib
 cargo test --locked -j 12 -p rivet-core --features nvidia-cuda --lib --test autograd_ir_ad --test autograd_linear_transpose --test autograd_linear_lifetime --test autograd_jet --test autograd_jit --test autograd_donation --test autograd_cuda
-cargo bench --locked -j 12 -p rivet-core --features bench-internals --bench ir_snapshot
+cargo bench --locked -j 12 -p rivet-core-bench --features bench-internals --bench ir_snapshot
 VIRTUAL_ENV="$PWD/.venv" maturin develop --release -j 12 --features nvidia-cuda
 .venv/bin/python bench/autograd/ir_migration.py | sha256sum
 LD_PRELOAD=/usr/local/cuda/targets/x86_64-linux/lib/libcublasLt.so.13 .venv/bin/python -m pytest -q tests/autograd tests/cuda/test_cuda_program.py tests/cuda/test_cuda_mesh.py
@@ -210,7 +210,7 @@ LD_PRELOAD=/usr/local/cuda/targets/x86_64-linux/lib/libcublasLt.so.13 .venv/bin/
 两版使用同一份测量代码，各运行一个进程。冻结阶段增加来源属性和槽位规划，热执行减少一次 Rust 分配。VmHWM 统计整个进程的历史峰值，包含分配器和编译基础设施。单次短跑只作量级参考。
 
 ~~~bash
-OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1 cargo bench -j 12 -p rivet-core --features bench-internals --bench ir_snapshot
+OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1 cargo bench -j 12 -p rivet-core-bench --features bench-internals --bench ir_snapshot
 ~~~
 
 ### M0 构建记录

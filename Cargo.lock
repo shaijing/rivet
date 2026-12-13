@@ -7253,7 +7253,6 @@ name = "rivet-core"
 version = "0.1.1"
 dependencies = [
  "bytemuck",
- "criterion 0.8.2",
  "cuda-core 0.5.1",
  "cudarc",
  "gemm",
@@ -7275,6 +7274,14 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "zip",
+]
+
+[[package]]
+name = "rivet-core-bench"
+version = "0.1.1"
+dependencies = [
+ "criterion 0.8.2",
+ "rivet-core",
 ]
 
 [[package]]

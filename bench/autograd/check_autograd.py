@@ -19,7 +19,7 @@ def build():
             "-j",
             "12",
             "-p",
-            "rivet-core",
+            "rivet-core-bench",
             "--bench",
             "autograd_baseline",
             "--features",

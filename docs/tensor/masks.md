@@ -81,7 +81,7 @@ An empty comparison is vacuously true for `all_close`.
 
 ## Compaction tradeoffs
 
-`cargo bench -j 12 -p rivet-core --bench mask_select -- --noplot` compares
+`cargo bench -j 12 -p rivet-core-bench --bench mask_select -- --noplot` compares
 the exact-size implementation against a growing Rust vector copied into
 aligned tensor storage. The benchmark checks equal logical results and
 records Rust allocations in a separate warmed call. Each input is F32

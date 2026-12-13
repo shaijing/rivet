@@ -4,7 +4,7 @@ use rivet_core::{DType, Device, Result, Tensor};
 use serde_json::{Value, json};
 
 fn contract() -> Value {
-    serde_json::from_str(include_str!("../../fixtures/autograd_contract.json")).unwrap()
+    serde_json::from_str(include_str!("fixtures/autograd_contract.json")).unwrap()
 }
 
 fn vector(values: &Value, dtype: DType) -> Result<Tensor> {

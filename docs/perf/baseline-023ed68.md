@@ -160,7 +160,7 @@ Criterion 的 time/throughput 是 20 样本估计区间（下/中/上）；修�
 ## 复现命令
 
 ```bash
-cargo bench -j 12 -p rivet-core --bench aligned_buffer --features bench-internals -- --sample-size 20 --warm-up-time 0.5 --measurement-time 1.5
+cargo bench -j 12 -p rivet-core-bench --bench aligned_buffer --features bench-internals -- --sample-size 20 --warm-up-time 0.5 --measurement-time 1.5
 cargo bench -j 12 -p rivet-data --bench mmap_arrow_rows -- --sample-size 20 --warm-up-time 0.5 --measurement-time 1.5
 cargo run -j 12 -p rivet-vision --release --no-default-features --example pipeline_baseline_bench
 RIVET_NORMALIZE_BENCH_ITERS=50 cargo run -j 12 -p rivet-vision --release --no-default-features --example normalize_bench
