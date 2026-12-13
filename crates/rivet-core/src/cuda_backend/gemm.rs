@@ -9,6 +9,7 @@ use cudarc::cublas::{
 use std::sync::{Arc, OnceLock};
 
 /// A fixed-stream handle. Pointer mode always remains host.
+#[derive(Debug)]
 pub(crate) struct Blas {
     pub(super) raw: sys::cublasHandle_t,
     stream: Arc<Stream>,
@@ -52,6 +53,13 @@ impl Plan {
         })
     }
     pub fn handle(device: &CudaDevice) -> Result<Arc<Blas>> {
+        let mut cache = device
+            .blas
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(handle) = cache.as_ref() {
+            return Ok(handle.clone());
+        }
         static AVAILABLE: OnceLock<bool> = OnceLock::new();
         // SAFETY: probe the library without retaining any symbol.
         if !*AVAILABLE.get_or_init(|| unsafe { sys::is_culib_present() }) {
@@ -65,7 +73,7 @@ impl Plan {
         // SAFETY: the retained stream belongs to the current context.
         unsafe { result::set_stream(handle.raw, handle.stream.cu_stream().cast()) }
             .map_err(cuda_error)?;
-        Ok(Arc::new(handle))
+        Ok(cache.insert(Arc::new(handle)).clone())
     }
     pub fn run(
         &self,

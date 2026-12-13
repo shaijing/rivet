@@ -29,6 +29,8 @@ cargo +1.99.1 oxide build --features oxide --arch sm_75 --no-fmad
 
 `CudaDevice::new(ordinal)` 或 `CudaDevice(ordinal)` 持有主上下文和独立非阻塞流。count() 查询设备数量。fork() 在同一设备创建流并等待父流已有的工作。record_event() 在当前流中插入事件，另一流的 wait(event) 只提交依赖。事件的 is_complete() 查询完成状态，事件和设备句柄的 synchronize() 会等待当前事件或当前流。
 
+同一设备上的 Rivet 句柄共享 primary context、eager module 和函数缓存。每条流分别缓存绑定到该流的 cuBLAS handle。克隆句柄共享流和它的 handle，新建或派生流拥有独立的 handle。独立构造的设备句柄仍各自统计分配和传输。
+
 `CudaDevice.upload` 和 `CudaDevice.zeros` 支持 CPU 的全部九种存储类型，包括 U8、U32、I16、I32、I64、BF16、F16、F32 和 F64。上传时按视图的逻辑次序读取。连续视图保留主机存储，非连续视图保留打包后的数据。两者都由 `cuda_core::completion` 持有至复制完成，无需调用者保留源张量。零初始化在设备上创建连续数组。普通 CUDA Tensor 的 Rust `to_dtype` 和 Python `astype` 在设备上完成类型转换。通用算术与自动微分仍使用 F32/F64。
 
 CudaTensor 的 Rust clone 和 Python 别名共享不可变显存，copy_to 创建目标流持有的新分配。跨流复制时，目标流先等待源数据就绪，复制完成后源流再通过事件依赖安全地释放或复用源缓冲区。to_cpu 把结果下载到独立的连续 CPU 张量。跨设备拷贝使用驱动的 peer copy 调用。本轮只有一张 GPU，尚未验证物理设备间的复制。has_async_alloc 表示驱动是否支持流有序显存分配。支持时，Rivet 使用 `DeviceAllocation` 在所属流上提交异步分配和释放，允许后续分配复用空间。无此能力时使用 `DeviceBuffer::zeroed` 的同步分配路径。
@@ -88,6 +90,17 @@ upload_complex 接受 ComplexTensor。CudaComplexTensor 使用末维为 2 的 F3
 | ortho | 1/√n | 1/√n |
 
 等长 FFT 的显式设备端切向使用相同变换，余切使用 fft_adjoint，inverse 标记原变换方向。该路径保持种子和结果在 GPU 上。若函数显式地上传输入、执行 FFT、下载结果，主机微分解释器记录 CudaFftRule。每次 JVP 或 VJP 各上传一次方向或种子、调用 cuFFT 并下载一次对应的导数。反向先在正向实际使用的 FFT 长度上计算伴随，再在设备上裁剪或补零恢复原始输入长度。线性 FFT 的高阶混合导数复用相同规则，无需保留输入样本。
+
+## 传输流基准
+
+使用 Release Python 扩展运行以下两条命令，对比单流上传和独立传输流预取。双流模式将上传的数据复制到计算流，通过现有的事件依赖保护源张量。两种模式都限制在途批次数，并报告吞吐、每批耗时和显存峰值。
+
+```bash
+.venv/bin/python bench/compare_cuda_streams.py --size 2048
+.venv/bin/python bench/compare_cuda_streams.py --size 2048 --transfer-stream
+```
+
+在 RTX 4070 Ti 上的一次共享 GPU 测量中，1024 阶矩阵的单流和双流吞吐分别为 452.2 和 469.8 批/秒。2048 阶分别为 352.9 和 346.3 批/秒。两种模式在对应规模下的内存池峰值均为 16 MiB 和 64 MiB。Nsight Systems 在双流测试中观察到 H2D 与 GEMM 重叠。双流模式还需要一次设备内复制，因此默认保持单流。
 
 ## 复验
 

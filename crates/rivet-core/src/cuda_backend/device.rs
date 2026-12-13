@@ -5,11 +5,12 @@ use crate::{
     BackendOp, ComplexTensor, DType, Error, Result, Shape, Tensor, WithDType,
     backend::BackendDevice,
 };
-use cuda_core::{Context, Module, Stream};
+use cuda_core::{Context, Function, Module, Stream};
 use std::{
+    collections::HashMap,
     fmt::Debug,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
 };
@@ -19,7 +20,6 @@ mod runtime;
 
 #[derive(Debug, Default)]
 pub(super) struct Counters {
-    pub(super) eager: std::sync::OnceLock<Arc<Module>>,
     pub(super) upload_bytes: AtomicUsize,
     pub(super) download_bytes: AtomicUsize,
     pub(super) copy_bytes: AtomicUsize,
@@ -44,10 +44,24 @@ pub struct CudaStats {
     pub synchronizations: usize,
 }
 
+#[derive(Debug, Default)]
+pub(super) struct EagerKernels {
+    pub(super) module: Option<Arc<Module>>,
+    pub(super) functions: HashMap<String, Function>,
+}
+
+#[derive(Debug)]
+pub(super) struct ContextState {
+    pub(super) context: Arc<Context>,
+    pub(super) async_alloc: bool,
+    pub(super) eager: Mutex<EagerKernels>,
+}
+
 #[derive(Clone, Debug)]
 pub struct CudaDevice {
     pub(super) stream: Arc<Stream>,
-    async_alloc: bool,
+    pub(super) state: Arc<ContextState>,
+    pub(super) blas: Arc<Mutex<Option<Arc<super::gemm::Blas>>>>,
     pub(super) counters: Arc<Counters>,
 }
 
@@ -87,7 +101,7 @@ impl CudaDevice {
         Self::open(ordinal)
     }
     pub fn has_async_alloc(&self) -> bool {
-        self.async_alloc
+        self.state.async_alloc
     }
     /// Driver pool (used bytes, high-water mark) shared by the device.
     /// No synchronization or reset is implied by a query.
@@ -106,7 +120,7 @@ impl CudaDevice {
         &self.stream
     }
     pub(crate) fn context(&self) -> &Arc<Context> {
-        self.stream().context()
+        &self.state.context
     }
     pub(crate) fn count_kernel(&self) {
         self.counters.kernels.fetch_add(1, Relaxed);
@@ -312,5 +326,58 @@ impl BackendDevice for CudaDevice {
     }
     fn storage_from_slice<T: WithDType>(&self, data: &[T]) -> Result<CudaStorage> {
         self.upload_storage(T::into_cpu_storage_iter(data.iter().copied())?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cuda_context_shares_kernels_but_streams_own_blas_handles() -> Result<()> {
+        let first = CudaDevice::new(0)?;
+        let second = CudaDevice::new(0)?;
+        let fork = first.fork()?;
+        assert!(Arc::ptr_eq(&first.state, &second.state));
+        assert!(Arc::ptr_eq(&first.state, &fork.state));
+        assert!(!Arc::ptr_eq(first.stream(), second.stream()));
+        assert!(!Arc::ptr_eq(first.stream(), fork.stream()));
+
+        let shape = Shape::from(4);
+        let first_ones = BackendDevice::ones(&first, &shape, DType::F32)?;
+        let module = first
+            .state
+            .eager
+            .lock()
+            .expect("eager cache")
+            .module
+            .clone()
+            .expect("ones loaded an eager module");
+        let second_ones = BackendDevice::ones(&second, &shape, DType::F32)?;
+        let cache = second.state.eager.lock().expect("eager cache");
+        assert!(Arc::ptr_eq(
+            &module,
+            cache.module.as_ref().expect("loaded module")
+        ));
+        assert!(cache.functions.contains_key("ones_f32"));
+        drop(cache);
+        drop((first_ones, second_ones));
+        assert_eq!(first.stats().kernels, 1);
+        assert_eq!(second.stats().kernels, 1);
+
+        let blas = super::super::gemm::Plan::handle(&first)?;
+        assert!(Arc::ptr_eq(
+            &blas,
+            &super::super::gemm::Plan::handle(&first.clone())?
+        ));
+        assert!(!Arc::ptr_eq(
+            &blas,
+            &super::super::gemm::Plan::handle(&second)?
+        ));
+        assert!(!Arc::ptr_eq(
+            &blas,
+            &super::super::gemm::Plan::handle(&fork)?
+        ));
+        Ok(())
     }
 }

@@ -152,7 +152,7 @@ impl CudaDevice {
         }
         if scale != 1. {
             let blas = gemm::Plan::handle(self)?;
-            // SAFETY: the fresh handle is in host pointer mode. The scalar
+            // SAFETY: the cached handle stays in host pointer mode. The scalar
             // is copied during submission. len real elements at stride one
             // exactly span the borrowed allocation on the cuFFT stream.
             unsafe {

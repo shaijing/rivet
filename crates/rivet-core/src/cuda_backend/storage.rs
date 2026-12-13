@@ -134,21 +134,28 @@ impl CudaDevice {
     }
 
     fn kernel(&self, name: &str, dtype: DType) -> Result<Function> {
-        let cache = &self.counters.eager;
-        let module = if let Some(module) = cache.get() {
+        let suffix = kernel_suffix(dtype);
+        let symbol = format!("{name}_{suffix}");
+        let mut cache = self
+            .state
+            .eager
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(function) = cache.functions.get(&symbol) {
+            return Ok(function.clone());
+        }
+        let module = if let Some(module) = &cache.module {
             module
         } else {
-            let ptx = rivet_kernels::EAGER_PTX;
             let module = self
                 .context()
-                .load_module_from_ptx_src(ptx)
+                .load_module_from_ptx_src(rivet_kernels::EAGER_PTX)
                 .map_err(cuda_error)?;
-            cache.get_or_init(|| module)
+            cache.module.insert(module)
         };
-        let suffix = kernel_suffix(dtype);
-        module
-            .load_function(&format!("{name}_{suffix}"))
-            .map_err(cuda_error)
+        let function = module.load_function(&symbol).map_err(cuda_error)?;
+        cache.functions.insert(symbol, function.clone());
+        Ok(function)
     }
 }
 

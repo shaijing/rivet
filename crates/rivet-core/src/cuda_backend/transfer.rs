@@ -3,8 +3,8 @@
 use super::{Buffer, CudaDevice, CudaTensor, cuda_error};
 use crate::{Error, Layout, Result, Storage, WithDType};
 use cuda_core::{
-    Context, DeviceAllocation, DeviceBuffer, DeviceCopy, Event, IntoResult, RawDeviceBuffer,
-    Stream, memory, sys,
+    Context, DeviceAllocation, DeviceBuffer, DeviceCopy, IntoResult, RawDeviceBuffer, Stream,
+    memory, sys,
 };
 use std::sync::Arc;
 
@@ -158,7 +158,11 @@ impl CudaTensor {
             .map_err(cuda_error)?;
         dst.wait(&self.device.record_event()?)?;
         let buffer = self.enqueue_copy(dst)?;
-        self.finish_copy(dst, &done)?;
+        let fence = done
+            .record(dst.stream())
+            .map_err(cuda_error)
+            .and_then(|()| self.device.wait_inner(&done));
+        self.finish_copy(dst, fence)?;
         Ok(buffer)
     }
 
@@ -193,12 +197,8 @@ impl CudaTensor {
         Ok(out)
     }
 
-    fn finish_copy(&self, dst: &CudaDevice, done: &Event) -> Result<()> {
-        if let Err(err) = done
-            .record(dst.stream())
-            .map_err(cuda_error)
-            .and_then(|()| self.device.wait_inner(done))
-        {
+    fn finish_copy(&self, dst: &CudaDevice, fence: Result<()>) -> Result<()> {
+        if let Err(err) = fence {
             if let Err(sync) = dst.synchronize() {
                 // Without either fence the source may still be in use.
                 std::mem::forget(self.allocation.clone());
@@ -215,24 +215,17 @@ impl CudaTensor {
 mod tests {
     use super::*;
     use crate::DType;
-    use cuda_core::{DriverError, sys};
 
     #[test]
     fn failed_copy_fence_drains_destination_before_returning() -> Result<()> {
         let src = CudaDevice::new(0)?;
         let dst = src.fork()?;
         let x = src.zeros(256, DType::F32)?;
-        let done = dst
-            .context()
-            .new_event_with_flags(None)
-            .map_err(cuda_error)?;
         dst.wait(&src.record_event()?)?;
         let _copy = x.enqueue_copy(&dst)?;
         let before = dst.stats().synchronizations;
-        dst.context().record_err::<()>(Err(DriverError(
-            sys::cudaError_enum_CUDA_ERROR_INVALID_VALUE,
-        )));
-        assert!(x.finish_copy(&dst, &done).is_err());
+        let failure = Err(Error::Cuda("injected copy fence failure".into()));
+        assert!(x.finish_copy(&dst, failure).is_err());
         assert_eq!(dst.stats().synchronizations, before + 1);
         assert_eq!(Arc::strong_count(&x.allocation), 1);
         x.copy_to(&dst)?;

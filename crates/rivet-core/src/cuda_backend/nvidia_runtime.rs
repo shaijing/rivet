@@ -1,8 +1,12 @@
 //! One primary context and a non-blocking cuda-core stream per device handle.
-use super::{CudaDevice, CudaEvent};
+use super::{ContextState, CudaDevice, CudaEvent};
 use crate::cuda_backend::cuda_error;
 use crate::{Error, Result};
 use cuda_core::{Context, IntoResult, sys};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock, Weak},
+};
 
 pub(super) use cuda_core::Event;
 
@@ -17,24 +21,45 @@ pub(super) fn is_complete(event: &Event) -> Result<bool> {
     event.query().map_err(cuda_error)
 }
 
+fn context_state(ordinal: usize) -> Result<Arc<ContextState>> {
+    static CONTEXTS: OnceLock<Mutex<HashMap<usize, Weak<ContextState>>>> = OnceLock::new();
+    let mut states = CONTEXTS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(state) = states.get(&ordinal).and_then(Weak::upgrade) {
+        return Ok(state);
+    }
+
+    let context = Context::new(ordinal).map_err(cuda_error)?;
+    let mut pools = 0;
+    // SAFETY: the retained primary context identifies a valid device.
+    unsafe {
+        sys::cuDeviceGetAttribute(
+            &mut pools,
+            sys::CUdevice_attribute_enum_CU_DEVICE_ATTRIBUTE_MEMORY_POOLS_SUPPORTED,
+            context.cu_device(),
+        )
+    }
+    .result()
+    .map_err(cuda_error)?;
+    let state = Arc::new(ContextState {
+        context,
+        async_alloc: pools != 0,
+        eager: Default::default(),
+    });
+    states.insert(ordinal, Arc::downgrade(&state));
+    Ok(state)
+}
+
 impl CudaDevice {
     pub(super) fn open(ordinal: usize) -> Result<Self> {
-        let context = Context::new(ordinal).map_err(cuda_error)?;
-        let stream = context.new_stream().map_err(cuda_error)?;
-        let mut pools = 0;
-        // SAFETY: the retained primary context identifies a valid device.
-        unsafe {
-            sys::cuDeviceGetAttribute(
-                &mut pools,
-                sys::CUdevice_attribute_enum_CU_DEVICE_ATTRIBUTE_MEMORY_POOLS_SUPPORTED,
-                context.cu_device(),
-            )
-        }
-        .result()
-        .map_err(cuda_error)?;
+        let state = context_state(ordinal)?;
+        let stream = state.context.new_stream().map_err(cuda_error)?;
         Ok(Self {
+            state,
             stream,
-            async_alloc: pools != 0,
+            blas: Default::default(),
             counters: Default::default(),
         })
     }
@@ -51,6 +76,7 @@ impl CudaDevice {
         let stream = self.stream.fork().map_err(cuda_error)?;
         Ok(Self {
             stream,
+            blas: Default::default(),
             ..self.clone()
         })
     }
