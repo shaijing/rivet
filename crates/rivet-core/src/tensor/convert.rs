@@ -18,7 +18,7 @@ impl Tensor {
         }
         #[cfg(feature = "nvidia-cuda")]
         {
-            self.to_device(&Device::cuda(ordinal)?)
+            self.to_device(&Device::shared_cuda(ordinal)?)
         }
         #[cfg(not(feature = "nvidia-cuda"))]
         {

@@ -45,7 +45,7 @@ impl Drop for StreamAllocation {
 
 impl CudaDevice {
     // Only the initializing methods below can observe unwritten storage.
-    fn allocate<T: DeviceCopy>(&self, n: usize) -> Result<DeviceBuffer<T>> {
+    pub(super) fn allocate<T: DeviceCopy>(&self, n: usize) -> Result<DeviceBuffer<T>> {
         let bytes = n
             .checked_mul(size_of::<T>())
             .filter(|&v| v <= isize::MAX as usize)

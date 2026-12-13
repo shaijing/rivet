@@ -22,6 +22,13 @@ macro_rules! define_buffers {
                 match self { $(Self::$kind(_) => DType::$kind),+ }
             }
 
+            /// The caller must initialize every element on this device's stream before exposing the buffer.
+            unsafe fn for_full_write(device: &CudaDevice, n: usize, dtype: DType) -> Result<Self> {
+                Ok(match dtype {
+                    $(DType::$kind => Self::$kind(device.allocate(n)?)),+
+                })
+            }
+
             pub(crate) fn zeros(device: &CudaDevice, n: usize, dtype: DType) -> Result<Self> {
                 Ok(match dtype {
                     $(DType::$kind => Self::$kind(device.allocate_zeroed(n)?)),+

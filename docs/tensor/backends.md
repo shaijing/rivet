@@ -31,6 +31,10 @@ assert x.grad.cpu().numpy().tolist() == [[2., 4.], [6., 8.]]
 
 `cuda` selects ordinal zero. `cuda:N` selects a visible device. The logical
 location includes the ordinal and is independent of stream identity.
+Device names and `Tensor.cuda()` reuse a process-wide stream and kernel
+cache per ordinal. Synchronization on that stream also waits for other
+work submitted to it. Use Rust `Device::cuda` or an explicit `CudaDevice`
+when an independent stream is needed.
 `x.cuda()` and `x.cpu()` use `to_device`. On the same device this preserves
 storage and layout. Use `copy_to` for independent contiguous storage. CPU
 and CUDA operands in a binary operation must be moved to a common device

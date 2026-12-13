@@ -558,3 +558,14 @@ fn pending_uploads_outlive_host_views_and_producer_stream() -> Result<()> {
     assert_eq!(consumer.stats().live_bytes, 0);
     Ok(())
 }
+
+#[test]
+fn ones_initializes_elements_past_the_first_grid_stride() -> Result<()> {
+    let gpu = Device::cuda(0)?;
+    let count = 65_535 * 256 + 1;
+    let output = Tensor::ones(count, DType::U8, &gpu)?;
+    let values = output.cpu()?.to_vec::<u8>()?;
+    assert_eq!(values.len(), count);
+    assert!(values.iter().all(|&value| value == 1));
+    Ok(())
+}

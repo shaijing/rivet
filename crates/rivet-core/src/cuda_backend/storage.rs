@@ -105,12 +105,15 @@ impl CudaDevice {
     }
 
     pub(super) fn ones_storage(&self, shape: &Shape, dtype: DType) -> Result<CudaStorage> {
-        let output = self.zeros(shape, dtype)?;
-        let n = output.elem_count() as u64;
+        let count = super::checked_len(shape, dtype)?;
+        // SAFETY: the fill kernel writes every element before the buffer is
+        // wrapped as a tensor. Empty buffers have no elements to initialize.
+        let output = unsafe { Buffer::for_full_write(self, count, dtype)? };
+        let n = count as u64;
         if n != 0 {
             let f = self.kernel("ones", dtype)?;
             let mut launch = Params::default();
-            let out = output.buffer().ptr();
+            let out = output.ptr();
             launch.arg(&out);
             launch.arg(&n);
             // SAFETY: the dtype selects the matching kernel and n is the allocation length.
@@ -126,7 +129,8 @@ impl CudaDevice {
                 )
             }?;
         }
-        Ok(CudaStorage::from_buffer(output))
+        self.wrap(shape.clone(), output)
+            .map(CudaStorage::from_buffer)
     }
 
     fn kernel(&self, name: &str, dtype: DType) -> Result<Function> {

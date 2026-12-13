@@ -42,13 +42,13 @@ impl std::str::FromStr for Device {
         #[cfg(feature = "nvidia-cuda")]
         {
             if name == "cuda" {
-                return Self::cuda(0);
+                return Self::shared_cuda(0);
             }
             if let Some(id) = name.strip_prefix("cuda:")
                 && id.bytes().all(|b| b.is_ascii_digit())
                 && let Ok(ordinal) = id.parse()
             {
-                return Self::cuda(ordinal);
+                return Self::shared_cuda(ordinal);
             }
         }
         Err(crate::Error::InvalidArgument {
@@ -76,6 +76,28 @@ impl Device {
     #[cfg(feature = "nvidia-cuda")]
     pub fn cuda(ordinal: usize) -> Result<Self> {
         crate::CudaDevice::new(ordinal).map(Self::Cuda)
+    }
+
+    /// Resolve the process-wide stream and kernel cache for a CUDA ordinal.
+    /// Explicit handles from `Device::cuda` and `CudaDevice::new` own independent streams.
+    #[cfg(feature = "nvidia-cuda")]
+    pub(crate) fn shared_cuda(ordinal: usize) -> Result<Self> {
+        use std::{
+            collections::HashMap,
+            sync::{Mutex, OnceLock},
+        };
+
+        static DEVICES: OnceLock<Mutex<HashMap<usize, crate::CudaDevice>>> = OnceLock::new();
+        let mut devices = DEVICES
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(device) = devices.get(&ordinal) {
+            return Ok(Self::Cuda(device.clone()));
+        }
+        let device = crate::CudaDevice::new(ordinal)?;
+        devices.insert(ordinal, device.clone());
+        Ok(Self::Cuda(device))
     }
 
     pub fn is_cuda(&self) -> bool {
@@ -525,5 +547,31 @@ impl Device {
                 .map(Storage::Cuda),
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_writer(len, fill)?)),
         }
+    }
+}
+
+#[cfg(all(test, feature = "nvidia-cuda"))]
+mod cuda_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn cuda_names_reuse_a_stream_across_threads() -> Result<()> {
+        let Device::Cuda(default) = "cuda".parse::<Device>()? else {
+            unreachable!()
+        };
+        let explicit_name = std::thread::spawn(|| "cuda:0".parse::<Device>())
+            .join()
+            .expect("CUDA device lookup thread panicked")?;
+        let Device::Cuda(named) = explicit_name else {
+            unreachable!()
+        };
+        assert!(Arc::ptr_eq(default.stream(), named.stream()));
+
+        let Device::Cuda(independent) = Device::cuda(0)? else {
+            unreachable!()
+        };
+        assert!(!Arc::ptr_eq(default.stream(), independent.stream()));
+        Ok(())
     }
 }
