@@ -9,7 +9,8 @@ description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
 cuda-core = { version = "=0.5.1", optional = true }
-cudarc = { version = "=0.19.10", optional = true, default-features = false, features = ["std", "nvrtc", "cublas", "cufft", "cuda-13040", "dynamic-loading"] }
+cudarc = { workspace = true, optional = true, features = ["nvrtc", "cublas", "cufft"] }
+rivet-kernels = { path = "../rivet-kernels", optional = true, features = ["nvrtc"] }
 libloading = { version = "0.9", optional = true }
 bytemuck = { version = "1", optional = true }
 py_literal = { version = "0.4", optional = true }
@@ -40,7 +41,7 @@ tempfile = "3"
 # Dynamically loaded extensions cannot assume spare initial-exec TLS.
 extension-tls = ["mimalloc/local_dynamic_tls"]
 default = []
-nvidia-cuda = ["dep:cuda-core", "dep:cudarc"]
+nvidia-cuda = ["dep:cuda-core", "dep:cudarc", "dep:rivet-kernels"]
 autograd = ["dep:serde_json", "dep:libloading", "dep:tempfile"]
 tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
 

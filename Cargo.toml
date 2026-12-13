@@ -2,6 +2,7 @@
 members = [
     "crates/rivet-cli",
     "crates/rivet-core",
+    "crates/rivet-kernels",
     "crates/rivet-data",
     "crates/rivet-plan",
     "crates/rivet-exec",
@@ -18,6 +19,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/shaijing/rivet"
 
 [workspace.dependencies]
+cudarc = { version = "=0.19.10", default-features = false, features = ["std", "cuda-13040", "dynamic-loading"] }
 anyhow = "1"
 # Keep Arrow aligned with Lance's Arrow types (Lance 14 uses Arrow 58).
 arrow = "58.4.1"

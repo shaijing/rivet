@@ -1,6 +1,6 @@
 //! Device allocations for ordinary tensors. Layout and differentiation history
 //! belong to Tensor, including when multiple views refer to one allocation.
-use super::launch::{self, Params};
+use super::launch::Params;
 use super::{Allocation, Buffer, CudaDevice, CudaTensor, checked_len, cuda_error, gemm};
 use crate::{
     CpuStorage, DType, Error, Layout, Result, Shape, Storage, WithDType,
@@ -134,36 +134,7 @@ impl CudaDevice {
         let module = if let Some(module) = cache.get() {
             module
         } else {
-            // The source and compiler options are independent of the stream.
-            // Share the PTX, but load a module in each owning context.
-            static PTX: std::sync::OnceLock<std::result::Result<String, String>> =
-                std::sync::OnceLock::new();
-            let ptx = PTX
-                .get_or_init(|| {
-                    let mut options = Vec::new();
-                    // half::f16::from_f64 uses an intermediate f32 with F16C.
-                    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-                    if std::is_x86_feature_detected!("f16c") {
-                        options.push("-DRIVET_F16C".into());
-                    }
-                    launch::compile(
-                        concat!(
-                            include_str!("kernels/layout.cu"),
-                            "\n",
-                            include_str!("kernels/cast.cu"),
-                            "\n",
-                            include_str!("kernels/elementwise.cu"),
-                            "\n",
-                            include_str!("kernels/comparison.cu"),
-                            "\n",
-                            include_str!("kernels/reduction.cu")
-                        ),
-                        options,
-                    )
-                    .map_err(|e| format!("{e:?}"))
-                })
-                .as_ref()
-                .map_err(|e| Error::Cuda(e.clone()))?;
+            let ptx = rivet_kernels::eager_ptx().map_err(|e| Error::Cuda(e.into()))?;
             let module = self
                 .context()
                 .load_module_from_ptx_src(ptx)

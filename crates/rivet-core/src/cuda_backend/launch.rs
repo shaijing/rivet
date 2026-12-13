@@ -1,11 +1,17 @@
 //! NVRTC supplies PTX only. Modules, functions and launches use cuda-core.
 use super::{CudaDevice, cuda_error};
-use crate::{Error, Result};
+#[cfg(feature = "autograd")]
+use crate::Error;
+use crate::Result;
 use cuda_core::{DeviceCopy, Function, LaunchConfig, launch_kernel_on_stream};
+#[cfg(feature = "autograd")]
 use cudarc::nvrtc::{self, CompileOptions};
-use std::{ffi::c_void, marker::PhantomData, sync::OnceLock};
+use std::{ffi::c_void, marker::PhantomData};
 
+#[cfg(feature = "autograd")]
 pub(crate) fn compile(source: &str, options: Vec<String>) -> Result<String> {
+    use std::sync::OnceLock;
+
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     // SAFETY: probe the vendor library before using dynamic bindings.
     if !*AVAILABLE.get_or_init(|| unsafe { nvrtc::sys::is_culib_present() }) {

@@ -16,6 +16,8 @@ maturin develop -j 12 --features nvidia-cuda
 
 Rivet 直接使用 `cudarc` 的地方限于三个库。NVRTC 将 CUDA 源码编译为 PTX。cuBLAS 和 cuFFT 直接使用 `cuda-core` 持有的流和设备地址。`cudarc` 的 `cublas` 和 `cufft` 特性仍会间接启用其 `driver` 特性。
 
+静态 eager 内核源码位于 [rivet-kernels](../../crates/rivet-kernels/src/kernels)。该 crate 首次使用时通过 NVRTC 生成并缓存 PTX，`rivet-core` 在各 CUDA 上下文中加载模块。后续可在同一 PTX 接口接入 cuda-oxide 产物。Autograd IR 生成的动态内核仍由 `rivet-core` 调用 NVRTC 编译。
+
 ## 生命周期
 
 `CudaDevice::new(ordinal)` 或 `CudaDevice(ordinal)` 持有主上下文和独立非阻塞流。count() 查询设备数量。fork() 在同一设备创建流并等待父流已有的工作。record_event() 在当前流中插入事件，另一流的 wait(event) 只提交依赖。事件的 is_complete() 查询完成状态，事件和设备句柄的 synchronize() 会等待当前事件或当前流。
