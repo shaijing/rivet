@@ -27,6 +27,7 @@ from ._autograd.transforms import (
 from ._autograd.vmap import custom_vmap, vmap
 from ._rivet import (
     AbstractEvaluation,
+    AttrSchema,
     AutogradError,
     BackendRegistry,
     CompiledProgram,
@@ -58,6 +59,7 @@ from ._rivet import (
     OperationInfo,
     OpKind,
     OpSchema,
+    OpSignature,
     PartialEvalResult,
     Primitive,
     PrimitiveCapability,
@@ -139,6 +141,7 @@ jacobian = jacrev
 
 __all__ = [
     "AbstractEvaluation",
+    "AttrSchema",
     "AutogradError",
     "BackendRegistry",
     "CompiledProgram",
@@ -169,6 +172,7 @@ __all__ = [
     "OdeSolution",
     "OpKind",
     "OpSchema",
+    "OpSignature",
     "OperationCapability",
     "OperationInfo",
     "PartialEvalResult",

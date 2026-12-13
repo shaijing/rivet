@@ -28,6 +28,11 @@ pub enum Primitive {
     Atan2,
     /// Euclidean radius. Both partials are NaN at the origin.
     Hypot,
+    Minimum,
+    Maximum,
+    Abs,
+    /// Nonzero numeric predicates select the second operand, zero the third.
+    WhereCond,
     Matmul,
     /// Fixed gather/index_select or its zero-base additive transpose.
     Index(IndexAction),
@@ -47,18 +52,49 @@ pub enum Primitive {
     Sum(Vec<usize>, bool),
     /// Mean over nonempty groups, optionally retaining singleton axes.
     Mean(Vec<usize>, bool),
+    Min(Vec<usize>, bool),
+    Max(Vec<usize>, bool),
     Reshape(Shape),
     Permute(Vec<usize>),
     Broadcast(Shape),
     /// Cast between differentiable floating-point formats.
     Cast(DType),
     Less,
+    Eq,
+    Ne,
+    Le,
+    Ge,
     LoopGuard,
     LoopIndex,
     StopGradient,
 }
 
 impl Primitive {
+    /// Staged predicates are numeric 0/1 values with stopped tangents.
+    pub(super) fn predicate(
+        kind: crate::OpKind,
+        lhs: &Tensor,
+        rhs: &Tensor,
+        shape: &Shape,
+    ) -> Result<Tensor> {
+        use crate::OpKind;
+        let a = lhs.detach().broadcast_as(shape)?;
+        let b = rhs.detach().broadcast_as(shape)?;
+        match kind {
+            OpKind::Less => a.lt(&b),
+            OpKind::Eq => a.eq(&b),
+            OpKind::Ne => a.ne(&b),
+            OpKind::Ge => a.ge(&b),
+            OpKind::Le => a.le(&b),
+            _ => unreachable!("expected comparison"),
+        }?
+        .to_dtype(lhs.dtype())
+    }
+    pub(super) fn select(mask: &Tensor, yes: &Tensor, no: &Tensor) -> Result<Tensor> {
+        let mask = mask.detach();
+        let zero = Tensor::zeros((), mask.dtype(), mask.device())?.broadcast_as(mask.shape())?;
+        mask.ne(&zero)?.where_cond(yes, no)
+    }
     fn check_arity(&self, count: usize) -> Result<()> {
         let expected = self.arity();
         if count != expected {
@@ -88,6 +124,15 @@ impl Primitive {
                     | Self::Sigmoid
                     | Self::Atan2
                     | Self::Hypot
+                    | Self::Minimum
+                    | Self::Maximum
+                    | Self::Abs
+                    | Self::WhereCond
+                    | Self::Less
+                    | Self::Eq
+                    | Self::Ne
+                    | Self::Le
+                    | Self::Ge
                     | Self::Pow
                     | Self::Powf(_)
                     | Self::Add
@@ -101,6 +146,8 @@ impl Primitive {
                     | Self::Sqrt
                     | Self::Sum(..)
                     | Self::Mean(..)
+                    | Self::Min(..)
+                    | Self::Max(..)
                     | Self::Reshape(_)
                     | Self::Permute(_)
                     | Self::Broadcast(_)
@@ -157,6 +204,10 @@ impl Primitive {
                 .broadcast_shape_binary_op(&inputs[1].shape)?,
             A::Matrix => matmul_shape(&inputs[0].shape, &inputs[1].shape)?,
             A::Specific => match self {
+                Self::WhereCond => inputs[0]
+                    .shape
+                    .broadcast_shape_binary_op(&inputs[1].shape)?
+                    .broadcast_shape_binary_op(&inputs[2].shape)?,
                 Self::LoopGuard => return Ok(inputs[1].clone()),
                 Self::Custom(c) => return c.infer(inputs),
                 Self::Remat(p) => return p.remat_output(inputs[0]),
@@ -183,12 +234,12 @@ impl Primitive {
                 Self::Index(action) => return action.infer(inputs[0]),
                 Self::IndexedAdd(action) => return action.infer_add(inputs[0], inputs[1]),
 
-                Self::Sum(axes, keep) | Self::Mean(axes, keep) => reduction_shape(
-                    &inputs[0].shape,
-                    axes,
-                    *keep,
-                    matches!(self, Self::Mean(..)),
-                )?,
+                Self::Sum(axes, keep)
+                | Self::Mean(axes, keep)
+                | Self::Min(axes, keep)
+                | Self::Max(axes, keep) => {
+                    reduction_shape(&inputs[0].shape, axes, *keep, self.name())?
+                }
                 Self::Reshape(target) => {
                     let from = &inputs[0].shape;
                     if from.elem_count() != target.checked_elem_count()? {
@@ -250,15 +301,11 @@ impl Primitive {
             }
             Self::LoopGuard => super::loops::guard(inputs[0], inputs[1]),
             Self::LoopIndex => super::loops::check_index(inputs[0]),
-            Self::Less => {
+            Self::Less | Self::Eq | Self::Ne | Self::Le | Self::Ge => {
                 let shape = inputs[0]
                     .shape()
                     .broadcast_shape_binary_op(inputs[1].shape())?;
-                inputs[0]
-                    .detach()
-                    .broadcast_as(&shape)?
-                    .lt(&inputs[1].detach().broadcast_as(&shape)?)?
-                    .to_dtype(inputs[0].dtype())
+                Self::predicate(self.kind(), inputs[0], inputs[1], &shape)
             }
             Self::Add => inputs[0].broadcast_add(inputs[1]),
             Self::Sub => inputs[0].broadcast_sub(inputs[1]),
@@ -267,6 +314,10 @@ impl Primitive {
             Self::Pow => inputs[0].broadcast_pow(inputs[1]),
             Self::Atan2 => inputs[0].atan2(inputs[1]),
             Self::Hypot => inputs[0].hypot(inputs[1]),
+            Self::WhereCond => Self::select(inputs[0], inputs[1], inputs[2]),
+            Self::Abs => inputs[0].abs(),
+            Self::Minimum => inputs[0].broadcast_minimum(inputs[1]),
+            Self::Maximum => inputs[0].broadcast_maximum(inputs[1]),
             Self::Index(action) => action.execute(inputs[0]),
             Self::IndexedAdd(action) => action.execute_add(inputs[0], inputs[1]),
             Self::Matmul => inputs[0].broadcast_matmul(inputs[1]),
@@ -280,6 +331,22 @@ impl Primitive {
             Self::Sigmoid => inputs[0].sigmoid(),
             Self::Special(op) => inputs[0].special(*op),
             Self::Powf(exponent) => inputs[0].powf(*exponent),
+            Self::Min(axes, keep) | Self::Max(axes, keep) => {
+                let axes = axes
+                    .iter()
+                    .map(|&d| {
+                        isize::try_from(d).map_err(|_| Error::InvalidDim {
+                            dim: d,
+                            rank: inputs[0].rank(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                if matches!(self, Self::Min(..)) {
+                    inputs[0].min_dims(&axes, *keep)
+                } else {
+                    inputs[0].max_dims(&axes, *keep)
+                }
+            }
             Self::Sum(axes, keep) | Self::Mean(axes, keep) => {
                 let x = inputs[0];
                 // Single-axis kernels accept the original unsigned axis.
@@ -333,7 +400,7 @@ fn check_extent(shape: &Shape, dtype: DType) -> Result<()> {
     Ok(())
 }
 
-fn reduction_shape(input: &Shape, axes: &[usize], keep: bool, mean: bool) -> Result<Shape> {
+fn reduction_shape(input: &Shape, axes: &[usize], keep: bool, op: &'static str) -> Result<Shape> {
     let rank = input.rank();
     let mut selected = vec![false; rank];
     for &dim in axes {
@@ -348,8 +415,8 @@ fn reduction_shape(input: &Shape, axes: &[usize], keep: bool, mean: bool) -> Res
     let mut shape = Vec::with_capacity(rank);
     for (dim, &size) in input.dims().iter().enumerate() {
         if selected[dim] {
-            if mean && size == 0 {
-                return Err(Error::EmptyReduction { op: "mean", dim });
+            if op != "sum" && size == 0 {
+                return Err(Error::EmptyReduction { op, dim });
             }
             if keep {
                 shape.push(1);

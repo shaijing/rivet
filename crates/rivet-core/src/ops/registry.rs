@@ -44,10 +44,9 @@ impl BackendOp {
     /// Device calls supply index arrays as tensors. Staged index maps
     /// capture those arrays as attributes.
     pub const fn tensor_arity(self) -> Arity {
-        match self {
-            Self::IndexSelect | Self::Gather => Arity::Fixed(2),
-            Self::IndexAdd | Self::ScatterAdd => Arity::Fixed(3),
-            _ => self.schema().operands,
-        }
+        self.schema()
+            .device_signature()
+            .expect("registered device API")
+            .operands
     }
 }

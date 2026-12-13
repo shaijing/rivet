@@ -13,6 +13,9 @@ macro_rules! staged_operations {
         Atan2 Atan2Op "atan2" "rivet.atan2" 2 Elementwise Elementwise Pure Direct [];
         Hypot HypotOp "hypot" "rivet.hypot" 2 Elementwise Elementwise Pure Direct [];
         Matmul MatmulOp "matmul" "rivet.matmul" 2 Contraction Gemm Pure Direct [];
+        Minimum MinimumOp "minimum" "rivet.minimum" 2 Elementwise Binary Pure Direct [];
+        Maximum MaximumOp "maximum" "rivet.maximum" 2 Elementwise Binary Pure Direct [];
+        Abs AbsOp "abs" "rivet.abs" 1 Elementwise Unary Pure Direct [];
         Neg NegOp "neg" "rivet.neg" 1 Elementwise Unary Pure Direct [];
         Sin SinOp "sin" "rivet.sin" 1 Elementwise Elementwise Pure Direct [SameOperandsType,SameResultsType,SameOperandsAndResultType];
         Cos CosOp "cos" "rivet.cos" 1 Elementwise Elementwise Pure Direct [SameOperandsType,SameResultsType,SameOperandsAndResultType];
@@ -21,7 +24,12 @@ macro_rules! staged_operations {
         Tanh TanhOp "tanh" "rivet.tanh" 1 Elementwise Elementwise Pure Direct [];
         Sqrt SqrtOp "sqrt" "rivet.sqrt" 1 Elementwise Elementwise Pure Direct [];
         Sigmoid SigmoidOp "sigmoid" "rivet.sigmoid" 1 Elementwise Elementwise Pure Direct [];
+        WhereCond WhereCondOp "where_cond" "rivet.where_cond" 3 Elementwise Elementwise Pure Direct [];
         Less LessOp "lt" "rivet.lt" 2 Comparison Comparison Pure Direct [];
+        Eq EqOp "eq" "rivet.eq" 2 Comparison Comparison Pure Direct [];
+        Ne NeOp "ne" "rivet.ne" 2 Comparison Comparison Pure Direct [];
+        Le LeOp "le" "rivet.le" 2 Comparison Comparison Pure Direct [];
+        Ge GeOp "ge" "rivet.ge" 2 Comparison Comparison Pure Direct [];
         LoopGuard LoopGuardOp "loop_guard" "rivet.loop_guard" 2 ControlFlow None Guard Internal [];
         LoopIndex LoopIndexOp "loop_index" "rivet.loop_index" 1 ControlFlow None Guard Internal [];
         StopGradient StopGradientOp "stop_gradient" "rivet.stop_gradient" 1 Autodiff None Pure Internal [];
@@ -30,6 +38,8 @@ macro_rules! staged_operations {
         Constant ConstantOp "constant" "rivet.constant" 0 Creation Creation Pure Internal;
         Scalar ScalarOp "scalar" "rivet.scalar" 0 Creation Creation Pure Internal;
         Powf PowfOp "powf" "rivet.powf" 1 Elementwise Elementwise Pure Direct;
+        Min MinOp "min" "rivet.min" 1 Reduction Reduction Pure Direct;
+        Max MaxOp "max" "rivet.max" 1 Reduction Reduction Pure Direct;
         Mean MeanOp "mean" "rivet.mean" 1 Reduction Reduction Pure Direct;
         Permute PermuteOp "permute" "rivet.permute" 1 Shape View Pure Direct;
         Cast CastOp "cast" "rivet.cast" 1 Elementwise Elementwise Pure Direct;

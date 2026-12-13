@@ -50,11 +50,12 @@ impl Primitive {
             Special(op) => Attribute::Special(*op),
             Cast(dtype) => Attribute::Cast(*dtype),
             Powf(x) => Attribute::Bits(x.to_bits()),
-            Sum(a, k) | Mean(a, k) => Attribute::Axes(a, *k),
+            Sum(a, k) | Mean(a, k) | Min(a, k) | Max(a, k) => Attribute::Axes(a, *k),
             Permute(a) => Attribute::Axes(a, false),
             Broadcast(s) | Reshape(s) => Attribute::Axes(s.dims(), false),
-            Less | LoopIndex | LoopGuard | Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Matmul
-            | Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | StopGradient => Attribute::None,
+            Less | Eq | Ne | Le | Ge | LoopIndex | LoopGuard | Add | Sub | Mul | Div | Pow
+            | Atan2 | Hypot | Abs | WhereCond | Minimum | Maximum | Matmul | Neg | Sin | Cos
+            | Exp | Log | Tanh | Sqrt | Sigmoid | StopGradient => Attribute::None,
         }
     }
 }

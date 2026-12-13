@@ -35,22 +35,17 @@ impl PyPrimitive {
     ) -> PyResult<Self> {
         use Primitive::*;
         let missing = |field: &str| PyValueError::new_err(format!("{name} requires {field}"));
-        let random = matches!(name, "random_uniform" | "random_normal");
         let indexed_add = matches!(name, "index_add" | "scatter_add");
-        let indexed = indexed_add || matches!(name, "index_select" | "gather");
-        if value.is_some() && !matches!(name, "constant" | "scalar")
-            || dtype.is_some() && !matches!(name, "scalar" | "cast") && !random
-            || order.is_some() && !matches!(name, "polygamma" | "bessel_jn" | "bessel_yn")
-            || (a.is_some() || b.is_some()) && !matches!(name, "betainc" | "beta_density")
-            || s.is_some() && name != "zeta"
-            || key.is_some() && !random
-            || exponent.is_some() && name != "powf"
-            || axes.is_some() && !matches!(name, "sum" | "mean" | "permute")
-            || keepdim.is_some() && !matches!(name, "sum" | "mean")
-            || shape.is_some() && !indexed && !random && !matches!(name, "reshape" | "broadcast")
-            || (indexes.is_some() || dim.is_some()) && !indexed
-            || zero_base.is_some() && !indexed_add
-        {
+        let schema = rivet_core::OpKind::from_name(name)
+            .filter(|k| k.name() == name && (k.is_primitive() || k.is_ir_only()))
+            .map(|k| k.schema_ref());
+        macro_rules! unexpected {
+            ($($arg:ident),*) => {false $(|| ($arg.is_some() && !schema.is_some_and(|s|s.has_attribute(stringify!($arg)))))*};
+        }
+        if unexpected!(
+            value, dtype, order, a, b, s, key, exponent, axes, keepdim, shape, indexes, dim,
+            zero_base
+        ) {
             return Err(PyValueError::new_err(format!(
                 "unexpected options for primitive {name:?}"
             )));
@@ -130,6 +125,14 @@ impl PyPrimitive {
             )),
             "powf" => Powf(exponent.ok_or_else(|| missing("exponent"))?),
             "sum" => Sum(
+                axes.ok_or_else(|| missing("axes"))?,
+                keepdim.unwrap_or(false),
+            ),
+            "min" => Min(
+                axes.ok_or_else(|| missing("axes"))?,
+                keepdim.unwrap_or(false),
+            ),
+            "max" => Max(
                 axes.ok_or_else(|| missing("axes"))?,
                 keepdim.unwrap_or(false),
             ),

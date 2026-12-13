@@ -46,7 +46,8 @@ fn matrix(a: &Shape, b: &Shape, out: &Shape, dt: DType) -> String {
     )
 }
 
-fn reduce(x: &TensorSpec, axes: &[usize], mean: bool) -> String {
+fn reduce(x: &TensorSpec, axes: &[usize], op: &Primitive) -> String {
+    let mean = matches!(op, Primitive::Mean(..));
     if x.shape.elem_count() == 0 {
         return "out[i]=0;".into();
     }
@@ -73,6 +74,16 @@ fn reduce(x: &TensorSpec, axes: &[usize], mean: bool) -> String {
     let base = offset("i", &outer, &bases);
     let delta = offset("j", &lane, &strides);
     let t = if mean { "double" } else { ty(x.dtype) };
+    if matches!(op, Primitive::Min(..) | Primitive::Max(..)) {
+        let cmp = if matches!(op, Primitive::Min(..)) {
+            "<"
+        } else {
+            ">"
+        };
+        return format!(
+            "const U base={base}; {t} acc=a[base]; for(U j=1;j<{size}ULL;++j) {{ {t} v=a[base+({delta})]; if (v {cmp} acc || (!isnan(acc) && isnan(v))) acc=v; }} out[i]=acc;"
+        );
+    }
     let result = if mean {
         format!("acc / {size}ULL")
     } else {
@@ -209,7 +220,7 @@ pub(super) fn kernel(p: &Program, s: &Definition, i: usize, code: &mut String) -
             table = mapping;
             body
         }
-        Sum(axes, _) | Mean(axes, _) => reduce(spec(0), axes, matches!(s.op, Mean(..))),
+        Sum(axes, _) | Mean(axes, _) | Min(axes, _) | Max(axes, _) => reduce(spec(0), axes, &s.op),
         Permute(axes) => {
             let st = spec(0).shape.stride_contiguous();
             let strides = axes.iter().map(|&j| st[j]).collect::<Vec<_>>();
@@ -221,7 +232,7 @@ pub(super) fn kernel(p: &Program, s: &Definition, i: usize, code: &mut String) -
             let mut loads = String::new();
             for (j, &arg) in s.args.iter().enumerate() {
                 let address = broadcast("i", p.spec(arg).shape.dims(), shape.dims());
-                let (v, name) = if j == 0 { ("x", "a") } else { ("y", "b") };
+                let (v, name) = [("x", "a"), ("y", "b"), ("z", "c")][j];
                 write!(loads, "const {t} {v}={name}[{address}]; ").expect("string");
             }
             let expr = match op {
@@ -230,10 +241,18 @@ pub(super) fn kernel(p: &Program, s: &Definition, i: usize, code: &mut String) -
                 Mul => "x*y",
                 Div => "x/y",
                 Less => "x<y",
+                Eq => "x==y",
+                Ne => "x!=y",
+                Le => "x<=y",
+                Ge => "x>=y",
                 Neg => "-x",
                 Pow => "pow((double)x,(double)y)",
                 Atan2 => "atan2((double)x,(double)y)",
                 Hypot => "hypot((double)x,(double)y)",
+                WhereCond => "x != 0 ? y : z",
+                Abs => "fabs((double)x)",
+                Minimum => "fmin((double)x,(double)y)",
+                Maximum => "fmax((double)x,(double)y)",
                 Sin => "sin((double)x)",
                 Cos => "cos((double)x)",
                 Tanh => "tanh((double)x)",
@@ -252,7 +271,7 @@ pub(super) fn kernel(p: &Program, s: &Definition, i: usize, code: &mut String) -
     };
     write!(code, "extern \"C\" __global__ void rv_{i}({t} *out").expect("string");
     for (j, &arg) in s.args.iter().enumerate() {
-        let name = if j == 0 { "a" } else { "b" };
+        let name = ["a", "b", "c"][j];
         write!(code, ",const {} *{name}", ty(p.spec(arg).dtype)).expect("string");
     }
     if !table.is_empty() {

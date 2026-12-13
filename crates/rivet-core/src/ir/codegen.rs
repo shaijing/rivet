@@ -154,6 +154,8 @@ fn schedule(p: &Program) -> Vec<Plan> {
             Primitive::Matmul
                 | Primitive::Sum(..)
                 | Primitive::Mean(..)
+                | Primitive::Min(..)
+                | Primitive::Max(..)
                 | Primitive::Index(_)
                 | Primitive::IndexedAdd(_)
         ) {
@@ -294,7 +296,14 @@ impl Emitter<'_> {
                             | Primitive::Div
                             | Primitive::Pow
                             | Primitive::Less
+                            | Primitive::Eq
+                            | Primitive::Ne
+                            | Primitive::Le
+                            | Primitive::Ge
                             | Primitive::Atan2
+                            | Primitive::WhereCond
+                            | Primitive::Minimum
+                            | Primitive::Maximum
                             | Primitive::Hypot => broadcast(index, input.dims(), shape.dims()),
                             _ => index.clone(),
                         };
@@ -312,7 +321,12 @@ impl Emitter<'_> {
                 Task::Apply(id) => id,
             };
             let step = &self.p.body.steps[id - self.p.body.inputs.len()];
-            let rhs = if step.args.len() == 2
+            let third = if matches!(step.op, Primitive::WhereCond) && step.args[2] != step.args[0] {
+                Some(values.pop().expect("false branch"))
+            } else {
+                None
+            };
+            let rhs = if (step.args.len() == 2 || matches!(step.op, Primitive::WhereCond))
                 && step.args[0] != step.args[1]
                 && !matches!(step.op, Primitive::Custom(_))
             {
@@ -334,10 +348,28 @@ impl Emitter<'_> {
                 Sub => format!("{a} - {b}"),
                 Mul => format!("{a} * {b}"),
                 Div => format!("{a} / {b}"),
+                WhereCond => format!("{a} != 0 ? {b} : {}", third.as_ref().unwrap_or(&a)),
                 Less => format!("{a} < {b}"),
+                Eq => format!("{a} == {b}"),
+                Ne => format!("{a} != {b}"),
+                Le => format!("{a} <= {b}"),
+                Ge => format!("{a} >= {b}"),
                 Pow => format!("pow({a}, {b})"),
                 Atan2 => format!("atan2({a}, {b})"),
                 Hypot => format!("hypot({a}, {b})"),
+                // Unsigned subtraction preserves wrapping_abs at signed MIN.
+                Abs if step.spec.dtype.is_int() => {
+                    format!("{a} < 0 ? 0ULL - (uint64_t){a} : (uint64_t){a}")
+                }
+                Minimum if step.spec.dtype.is_int() => format!("{a} < {b} ? {a} : {b}"),
+                Maximum if step.spec.dtype.is_int() => format!("{a} > {b} ? {a} : {b}"),
+                Abs => format!("fabs({a})"),
+                Minimum => format!(
+                    "isnan({a}) ? {b} : isnan({b}) || {a} < {b} || ({a} == {b} && signbit({a})) ? {a} : {b}"
+                ),
+                Maximum => format!(
+                    "isnan({a}) ? {b} : isnan({b}) || {a} > {b} || ({a} == {b} && !signbit({a})) ? {a} : {b}"
+                ),
                 Powf(n) => format!("pow({a}, {})", literal(*n)),
                 Neg => format!("-{a}"),
                 Sin => format!("sin({a})"),
@@ -366,7 +398,7 @@ impl Emitter<'_> {
                 Custom(_) | Cast(_) | Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,
                 Index(_) | IndexedAdd(_) => unreachable!("index stage boundary"),
                 Constant(_) | Random(_) | Remat(_) | Loop(_) | Branch(_) | Matmul | Sum(..)
-                | Mean(..) => {
+                | Mean(..) | Min(..) | Max(..) => {
                     unreachable!("stage boundary")
                 }
             };
@@ -377,7 +409,8 @@ impl Emitter<'_> {
         values.pop().expect("one fused value")
     }
 
-    fn reduction(&mut self, arg: usize, axes: &[usize], mean: bool) -> String {
+    fn reduction(&mut self, arg: usize, axes: &[usize], op: &Primitive) -> String {
+        let mean = matches!(op, Primitive::Mean(..));
         if axes.is_empty() {
             return self.scalar(arg, "i");
         }
@@ -418,7 +451,25 @@ impl Emitter<'_> {
         let t = if mean { "double" } else { ty(spec.dtype) };
         writeln!(self.source,"        {t} acc = 0;\n        for (size_t k=0; k<{count}ULL; ++k) {{\n        const size_t j = {base} + {delta};").expect("string");
         let term = self.scalar(arg, "j");
-        writeln!(self.source, "        acc += {term};\n        }}").expect("string");
+        if matches!(op, Primitive::Min(..) | Primitive::Max(..)) {
+            let cmp = if matches!(op, Primitive::Min(..)) {
+                "<"
+            } else {
+                ">"
+            };
+            let nan = if spec.dtype.is_float() {
+                format!(" || (!isnan(acc) && isnan({term}))")
+            } else {
+                String::new()
+            };
+            writeln!(
+                self.source,
+                "        if (k == 0 || {term} {cmp} acc{nan}) acc = {term};\n        }}"
+            )
+            .expect("string");
+        } else {
+            writeln!(self.source, "        acc += {term};\n        }}").expect("string");
+        }
         if mean {
             format!("acc / (double){count}ULL")
         } else {
@@ -494,6 +545,8 @@ impl Emitter<'_> {
                 Primitive::Constant(_) => false,
                 Primitive::Sum(..)
                 | Primitive::Mean(..)
+                | Primitive::Min(..)
+                | Primitive::Max(..)
                 | Primitive::Matmul
                 | Primitive::Index(_)
                 | Primitive::IndexedAdd(_)
@@ -621,8 +674,10 @@ impl Emitter<'_> {
         .expect("string");
         let result = match &step.op {
             Primitive::Matmul => self.matmul(step.args[0], step.args[1], &spec.shape, width),
-            Primitive::Sum(axes, _) => self.reduction(step.args[0], axes, false),
-            Primitive::Mean(axes, _) => self.reduction(step.args[0], axes, true),
+            Primitive::Sum(axes, _)
+            | Primitive::Mean(axes, _)
+            | Primitive::Min(axes, _)
+            | Primitive::Max(axes, _) => self.reduction(step.args[0], axes, &step.op),
             _ => self.scalar(id, "i"),
         };
         let matrix = matches!(step.op, Primitive::Matmul);

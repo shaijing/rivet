@@ -228,6 +228,8 @@ pub(super) fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
         Op::Powf(bits) => Primitive::Powf(f64::from_bits(bits)),
         Op::Permute(order) => Primitive::Permute(order),
         Op::Mean(axes, keep) => Primitive::Mean(axes, keep),
+        Op::Min(axes, keep) => Primitive::Min(axes, keep),
+        Op::Max(axes, keep) => Primitive::Max(axes, keep),
         Op::Sum(axes, keep) => Primitive::Sum(axes, keep),
         Op::Cast => Primitive::Cast(result.dtype),
         Op::Reshape => Primitive::Reshape(result.shape.clone()),

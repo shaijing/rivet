@@ -34,7 +34,10 @@ pub use branch::{Branch, branch_index, cond, switch};
 mod convolution;
 mod grid;
 mod optimize;
+mod probabilities;
 mod residual;
+mod statistics;
+mod vector;
 pub use residual::{RematCost, ResidualInfo, ResidualSchema, ResidualSource};
 mod partial;
 pub use partial::{OutputMapping, PartialEvalPolicy, PartialEvalResult, partial_eval};
@@ -276,6 +279,79 @@ impl Expr {
     pub fn hypot_scalar(&self, value: f64) -> Result<Self> {
         self.hypot(&self.scalar(value)?)
     }
+    unary!(abs=>Abs);
+    binary!(eq=>Eq,ne=>Ne,le=>Le,ge=>Ge,minimum=>Minimum,maximum=>Maximum);
+    pub fn where_cond(&self, yes: &Self, no: &Self) -> Result<Self> {
+        let mask = if self.spec.dtype == DType::U8 && yes.spec.dtype != DType::U8 {
+            self.to_dtype(yes.spec.dtype)?
+        } else {
+            self.clone()
+        };
+        mask.bind(Primitive::WhereCond, &[&mask, yes, no])
+    }
+    pub fn gt(&self, rhs: &Self) -> Result<Self> {
+        rhs.lt(self)
+    }
+    pub fn tan(&self) -> Result<Self> {
+        self.sin()?.div(&self.cos()?)
+    }
+    pub fn relu(&self) -> Result<Self> {
+        let zero = self.scalar(0.)?;
+        let nonpositive = self.lt(&zero)?.where_cond(&zero, &self.stop_gradient()?)?;
+        self.gt(&zero)?.where_cond(self, &nonpositive)
+    }
+    pub fn leaky_relu(&self, negative_slope: f64) -> Result<Self> {
+        if negative_slope == 0. {
+            return self.relu();
+        }
+        let zero = self.scalar(0.)?;
+        self.gt(&zero)?
+            .where_cond(self, &self.mul(&self.scalar(negative_slope)?)?)
+    }
+    // The limits at +/-infinity are identity and negative zero. Evaluate
+    // the regular branch at finite inputs to avoid inf*0 in its pullback.
+    fn gated(&self, regular: impl FnOnce(&Self) -> Result<Self>) -> Result<Self> {
+        if !self.spec.dtype.is_float() {
+            return Err(invalid("expected floating-point input"));
+        }
+        let x = self.to_dtype(DType::F64)?;
+        let infinite = x.abs()?.eq(&x.scalar(f64::INFINITY)?)?;
+        let zero = x.scalar(-0.)?;
+        let limit = x.gt(&zero)?.where_cond(&x, &zero)?;
+        let finite = infinite.where_cond(&zero, &x)?;
+        infinite
+            .where_cond(&limit, &regular(&finite)?)?
+            .to_dtype(self.spec.dtype)
+    }
+    pub fn silu(&self) -> Result<Self> {
+        self.gated(|x| x.mul(&x.sigmoid()?))
+    }
+    pub fn gelu(&self) -> Result<Self> {
+        self.gated(|x| {
+            let one = x.scalar(1.)?;
+            let poly = one.add(&x.mul(&x.scalar(0.044715)?)?.mul(x)?)?;
+            let gate = x
+                .mul(&x.scalar(std::f64::consts::FRAC_2_PI.sqrt())?)?
+                .mul(&poly)?
+                .tanh()?;
+            x.mul(&x.scalar(0.5)?)?.mul(&one.add(&gate)?)
+        })
+    }
+    pub fn recip(&self) -> Result<Self> {
+        self.scalar(1.0)?.div(self)
+    }
+    pub fn rsqrt(&self) -> Result<Self> {
+        self.sqrt()?.recip()
+    }
+    /// Use erfc rather than 1 + erf to retain the negative tail.
+    pub fn gelu_erf(&self) -> Result<Self> {
+        self.gated(|x| {
+            let tail = x
+                .mul(&x.scalar(-std::f64::consts::FRAC_1_SQRT_2)?)?
+                .erfc()?;
+            x.mul(&x.scalar(0.5)?)?.mul(&tail)
+        })
+    }
     pub fn square(&self) -> Result<Self> {
         self.mul(self)
     }
@@ -287,6 +363,12 @@ impl Expr {
     }
     pub fn sum(&self, axes: &[usize], keep: bool) -> Result<Self> {
         self.bind(Primitive::Sum(axes.to_vec(), keep), &[self])
+    }
+    pub fn min(&self, axes: &[usize], keep: bool) -> Result<Self> {
+        self.bind(Primitive::Min(axes.to_vec(), keep), &[self])
+    }
+    pub fn max(&self, axes: &[usize], keep: bool) -> Result<Self> {
+        self.bind(Primitive::Max(axes.to_vec(), keep), &[self])
     }
     pub fn mean(&self, axes: &[usize], keep: bool) -> Result<Self> {
         self.bind(Primitive::Mean(axes.to_vec(), keep), &[self])

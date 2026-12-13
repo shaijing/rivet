@@ -85,6 +85,36 @@ pub(crate) fn coefficient<V>(
             let partial = bind(Div, &[&unit, &r])?;
             bind(Div, &[&partial, &scale])
         }
+        WhereCond => {
+            let mask = read(Input(0))?;
+            let zero = bind(scalar(0.), &[])?;
+            bind(if position == 1 { Ne } else { Eq }, &[&mask, &zero])
+        }
+        Abs => {
+            let x = read(Input(0))?;
+            let zero = bind(scalar(0.), &[])?;
+            let pos = bind(Less, &[&zero, &x])?;
+            let neg = bind(Less, &[&x, &zero])?;
+            let sign = bind(Sub, &[&pos, &neg])?;
+            // Preserve a NaN slope without turning +/-infinity into NaN.
+            let ordered = bind(Eq, &[&x, &x])?;
+            bind(Div, &[&sign, &ordered])
+        }
+        Minimum | Maximum => {
+            // Match eager extrema: ignore one NaN and split ties (including
+            // signed zeros and pairs of NaNs) equally between operands.
+            let out = read(Output)?;
+            let both_nan = bind(Ne, &[&out, &out])?;
+            let mut selected = |i| {
+                let x = read(Input(i))?;
+                let equal = bind(Eq, &[&x, &out])?;
+                bind(Add, &[&equal, &both_nan])
+            };
+            let own = selected(position)?;
+            let other = selected(1 - position)?;
+            let count = bind(Add, &[&own, &other])?;
+            bind(Div, &[&own, &count])
+        }
         Sin => bind(Cos, &[&read(Input(0))?]),
         Cos => {
             let sin = bind(Sin, &[&read(Input(0))?])?;
@@ -161,6 +191,24 @@ pub(crate) fn coefficient<V>(
                 let log = bind(Log, &[&safe])?;
                 bind(Mul, &[&read(Output)?, &log])
             }
+        }
+        Min(axes, keep) | Max(axes, keep) => {
+            // A reduction propagates NaNs and shares a cotangent between
+            // all equal extrema, not between branches of a pairwise tree.
+            let x = read(Input(0))?;
+            let mut result = read(Output)?;
+            if !keep {
+                let mut dims = input.shape.dims().to_vec();
+                for &axis in axes {
+                    dims[axis] = 1;
+                }
+                result = bind(Reshape(dims.into()), &[&result])?;
+            }
+            let matched = bind(Eq, &[&x, &result])?;
+            let nan = bind(Ne, &[&x, &x])?;
+            let selected = bind(Add, &[&matched, &nan])?;
+            let count = bind(Sum(axes.clone(), true), &[&selected])?;
+            bind(Div, &[&selected, &count])
         }
         Mean(axes, _) => {
             let count = axes.iter().try_fold(1usize, |n, &axis| {

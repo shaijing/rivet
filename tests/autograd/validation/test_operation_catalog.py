@@ -52,10 +52,70 @@ def test_all_operations_and_rules_have_a_canonical_identity():
         r.operation_catalog(order=0)
 
 
+def test_static_contracts():
+    import rivet as rv
+
+    assert rv.ops.get("broadcast_add") == OpKind("add")
+    assert "broadcast_add" in OpKind("add").aliases
+    assert OpKind.indexed("gather", transpose=True) == OpKind("scatter_add")
+    assert OpKind("index_add") in rv.ops.list(dialect="rivet.index")
+    assert OpKind("sum") in rv.ops.list(category="reduction", kernel="Reduction")
+    assert not OpKind("meshgrid").schema.accepts(2, 1)
+    assert not OpKind("stack_padded").schema.accepts(0, 1)
+    assert OpKind("copy_many_to").schema.signature.accepts(0, 0)
+    assert not OpKind("copy_many_to").schema.signature.accepts(2, 3)
+    assert OpKind("index_add").schema.device_signature.accepts(3, 1)
+    assert OpKind("reshape").schema.attributes[0].name == "shape"
+    assert OpKind("reshape").schema.memory == "MayAlias"
+    assert OpKind("matmul") in OpKind("conv2d").schema.optional_dependencies
+    assert OpKind("rsqrt") in OpKind("div").dependents(transitive=True)
+    assert OpKind("rsqrt").depends_on(OpKind("div"))
+    assert not OpKind("div").depends_on(OpKind("rsqrt"))
+    assert "commutative" in OpKind("add").schema.traits
+    for kind in OpKind.all():
+        schema = kind.schema
+        assert kind.has_device_api == (schema.device_signature is not None)
+        assert kind.is_staged == (schema.runtime_reason is None)
+        assert set(schema.dependencies) == set(
+            schema.required_dependencies + schema.optional_dependencies
+        )
+        for name, (lo, hi) in schema.dialect_forms:
+            assert kind.dialect_for(lo) == name
+            if hi is not None:
+                assert kind.dialect_for(hi) == name
+
+
 def test_registered_dependencies_cover_real_decompositions():
     x = TensorSpec((2,))
     examples = {
         "square": (lambda a: a.square(), [x]),
+        "silu": (lambda a: a.silu(), [x]),
+        "gelu": (lambda a: a.gelu(), [x]),
+        "relu": (lambda a: a.relu(), [x]),
+        "leaky_relu": (lambda a: a.leaky_relu(), [x]),
+        "normalize": (lambda a: a.normalize(), [x]),
+        "vector_norm": (lambda a: a.vector_norm(), [x]),
+        "cosine_similarity": (lambda a, b: a.cosine_similarity(b), [x, x]),
+        "softmax": (lambda a: a.softmax(), [x]),
+        "log_softmax": (lambda a: a.log_softmax(), [x]),
+        "masked_softmax": (
+            lambda a, m: a.masked_softmax(m),
+            [x, TensorSpec((2,), "uint8")],
+        ),
+        "log_sum_exp": (lambda a: a.log_sum_exp(), [x]),
+        "log_sum_exp_keepdim": (lambda a: a.log_sum_exp(0, keepdim=True), [x]),
+        "log_sum_exp_dims": (lambda a: a.log_sum_exp([0]), [x]),
+        "gt": (lambda a, b: a.gt(b), [x, x]),
+        "tan": (lambda a: a.tan(), [x]),
+        "var": (lambda a: a.var(), [x]),
+        "std": (lambda a: a.std(), [x]),
+        "var_mean": (lambda a: a.var_mean(), [x]),
+        "std_mean": (lambda a: a.std_mean(), [x]),
+        "layer_norm": (lambda a, w, b: a.layer_norm(2, w, b), [x, x, x]),
+        "rms_norm": (lambda a, w: a.rms_norm(2, w), [x, x]),
+        "gelu_erf": (lambda a: a.gelu_erf(), [x]),
+        "recip": (lambda a: a.recip(), [x]),
+        "rsqrt": (lambda a: a.rsqrt(), [x]),
         "add_scalar": (lambda a: a + 2, [x]),
         "sub_scalar": (lambda a: a - 2, [x]),
         "mul_scalar": (lambda a: a * 2, [x]),

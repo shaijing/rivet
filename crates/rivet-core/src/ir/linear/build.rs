@@ -85,8 +85,17 @@ impl Draft {
         let mut total = None;
         for (pos, &d) in ds.iter().enumerate() {
             let Some(d) = d else { continue };
+            if op.stops_input(pos) {
+                continue;
+            }
             let input = self.spec(d, self.specs.len())?.clone();
             let factor = coefficient(self, pos, &input)?;
+            if let Primitive::Min(axes, keep) | Primitive::Max(axes, keep) = op {
+                let weighted = self.apply(Action::Scale(factor), d)?;
+                let term = self.apply(Action::Sum(axes.clone(), *keep), weighted)?;
+                self.add(&mut total, term)?;
+                continue;
+            }
             let d = if let Primitive::Mean(axes, keep) = op {
                 self.apply(Action::Sum(axes.clone(), *keep), d)?
             } else {

@@ -62,6 +62,8 @@ def example(row, regions):
         "cast": {"dtype": "float32"},
         "sum": {"axes": [0]},
         "mean": {"axes": [0]},
+        "min": {"axes": [0]},
+        "max": {"axes": [0]},
         "broadcast": {"shape": (2, 2)},
         "reshape": {"shape": (1, 2)},
         "permute": {"axes": [0]},

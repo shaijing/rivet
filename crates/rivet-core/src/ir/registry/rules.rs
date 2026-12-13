@@ -25,6 +25,7 @@ pub enum LinearizeRule {
 pub enum BatchingRule {
     Shared,
     Random,
+    Select,
     Unary,
     Binary,
     Matrix,
@@ -164,6 +165,10 @@ policies! {
     Pow => Binary, Diagonal, Binary, Chain, Fold, Pure;
     Atan2 => Binary, Diagonal, Binary, Chain, Fold, Pure;
     Hypot => Binary, Diagonal, Binary, Chain, Fold, Pure;
+    Minimum => Binary, Diagonal, Binary, Chain, Fold, Pure;
+    Maximum => Binary, Diagonal, Binary, Chain, Fold, Pure;
+    Abs => Preserve, Diagonal, Unary, Chain, Fold, Pure;
+    WhereCond => Specific, Diagonal, Select, Chain, Fold, Pure;
     Matmul => Matrix, Matrix, Matrix, Product, Fold, Pure;
     Neg => Preserve, Direct, Unary, Linear, Fold, Pure;
     Sin => Preserve, Diagonal, Unary, Chain, Fold, Pure;
@@ -174,6 +179,10 @@ policies! {
     Sqrt => Preserve, Diagonal, Unary, Chain, Fold, Pure;
     Sigmoid => Preserve, Diagonal, Unary, Chain, Fold, Pure;
     Less => Binary, Zero, Binary, Zero, Fold, Pure;
+    Eq => Binary, Zero, Binary, Zero, Fold, Pure;
+    Ne => Binary, Zero, Binary, Zero, Fold, Pure;
+    Le => Binary, Zero, Binary, Zero, Fold, Pure;
+    Ge => Binary, Zero, Binary, Zero, Fold, Pure;
     LoopGuard => Specific, Guard, Guard, Guard, Runtime, Guard;
     LoopIndex => Preserve, Zero, Unary, Zero, Runtime, Guard;
     StopGradient => Preserve, Zero, Unary, Zero, Fold, Pure;
@@ -190,6 +199,8 @@ policies! {
     Powf => Preserve, Diagonal, Unary, Chain, Fold, Pure;
     Sum => Specific, Direct, Reduce, Linear, Fold, Pure;
     Mean => Specific, Diagonal, Reduce, Linear, Fold, Pure;
+    Min => Specific, Diagonal, Reduce, Chain, Fold, Pure;
+    Max => Specific, Diagonal, Reduce, Chain, Fold, Pure;
     Reshape => Specific, Direct, Reshape, Linear, Fold, Pure;
     Permute => Specific, Direct, Permute, Linear, Fold, Pure;
     Broadcast => Specific, Direct, Broadcast, Linear, Fold, Pure;
@@ -227,7 +238,7 @@ impl Primitive {
             LinearizeRule::Loop => {
                 matches!(self,Self::Loop(l) if !l.scan() && (pos==1||(!l.info.counted&&pos==2)))
             }
-            _ => matches!(self, Self::Powf(0.)),
+            _ => matches!(self, Self::Powf(0.)) || (matches!(self, Self::WhereCond) && pos == 0),
         }
     }
 }

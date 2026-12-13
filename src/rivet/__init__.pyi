@@ -3,6 +3,7 @@ from typing import overload
 
 from . import autograd as autograd
 from . import linalg as linalg
+from . import ops as ops
 from . import text as text
 from . import vision as vision
 from ._complex import ComplexTensor as ComplexTensor

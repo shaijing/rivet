@@ -37,8 +37,18 @@ impl std::fmt::Display for Arity {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Category {
+macro_rules! classification {
+    ($name:ident { $($variant:ident,)* }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum $name { $($variant,)* }
+        impl $name {
+            pub const fn name(self)->&'static str {
+                match self {$(Self::$variant=>stringify!($variant),)*}
+            }
+        }
+    };
+}
+classification! { Category {
     Elementwise,
     Comparison,
     Reduction,
@@ -57,9 +67,8 @@ pub enum Category {
     Autodiff,
     Structural,
     Quantization,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum KernelFamily {
+}}
+classification! { KernelFamily {
     Unary,
     Binary,
     Comparison,
@@ -79,7 +88,7 @@ pub enum KernelFamily {
     Region,
     Composite,
     None,
-}
+}}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Effects {
     Pure,
@@ -116,7 +125,7 @@ impl OpSchema {
         }
     }
     pub const fn accepts(self, inputs: usize, outputs: usize) -> bool {
-        self.operands.accepts(inputs) && self.results.accepts(outputs)
+        self.signature().accepts(inputs, outputs)
     }
 }
 
@@ -134,49 +143,45 @@ impl OpKind {
     /// Ordered, distinct leaves in the declared decomposition DAG. A
     /// composite describes potential dependencies, not an executable graph.
     pub fn leaves(self) -> Vec<Self> {
-        fn visit(
-            kind: OpKind,
-            seen: &mut std::collections::BTreeSet<OpKind>,
-            out: &mut Vec<OpKind>,
-        ) {
-            if !seen.insert(kind) {
-                return;
-            }
-            match kind.schema().implementation {
-                Implementation::Composite(deps) => {
-                    for &dep in deps {
-                        visit(dep, seen, out)
-                    }
-                }
-                Implementation::Primitive(_) | Implementation::IrOnly => out.push(kind),
-                Implementation::RuntimeOnly => {}
-            }
+        self.leaf_kinds().to_vec()
+    }
+    /// Borrowed, allocation-free after the first query of a composite.
+    pub fn leaf_kinds(self) -> &'static [Self] {
+        use std::sync::OnceLock;
+        static CACHE: [OnceLock<Box<[OpKind]>>; OpKind::ALL.len()] =
+            [const { OnceLock::new() }; OpKind::ALL.len()];
+        let i = self as usize;
+        match self.schema().implementation {
+            Implementation::RuntimeOnly => &[],
+            Implementation::Primitive(_) | Implementation::IrOnly => &Self::ALL[i..=i],
+            Implementation::Composite(deps) => CACHE[i].get_or_init(|| {
+                let mut seen = [false; OpKind::ALL.len()];
+                deps.iter()
+                    .flat_map(|k| k.leaf_kinds())
+                    .copied()
+                    .filter(|&k| !std::mem::replace(&mut seen[k as usize], true))
+                    .collect()
+            }),
         }
-        let mut out = vec![];
-        visit(self, &mut Default::default(), &mut out);
-        out
     }
     /// Canonical selector for call forms sharing a binary kernel.
     pub fn kernel_kind(self) -> Option<Self> {
-        let schema = self.schema();
-        match (schema.kernel, schema.implementation) {
-            (KernelFamily::None | KernelFamily::Region | KernelFamily::Composite, _) => None,
-            (KernelFamily::Binary, Implementation::Composite(parts)) => parts
-                .iter()
-                .copied()
-                .find(|k| k.schema().kernel == KernelFamily::Binary),
-            _ => Some(self),
+        match self.schema().kernel_selector() {
+            crate::KernelSelector::None => None,
+            crate::KernelSelector::Shared(k) => Some(k),
+            crate::KernelSelector::SelfOp => Some(self),
         }
     }
     pub const fn dialect_for(self, arity: usize) -> Option<&'static str> {
-        let schema = self.schema();
-        if !schema.operands.accepts(arity) {
-            return None;
+        let forms = self.dialect_forms();
+        let mut i = 0;
+        while i < forms.len() {
+            if forms[i].operands.accepts(arity) {
+                return Some(forms[i].name);
+            }
+            i += 1;
         }
-        match (self, arity) {
-            (Self::IndexAdd | Self::ScatterAdd, 1) => Self::IndexSelect.schema().dialect,
-            _ => schema.dialect,
-        }
+        None
     }
 }
 
@@ -189,13 +194,89 @@ const fn validate(kind: OpKind, marks: &mut [u8]) {
     assert!(marks[i] == 0, "cyclic operation dependency");
     marks[i] = 1;
     let schema = kind.schema();
-    assert!(schema.operands.accepts(schema.operands.min()));
-    assert!(schema.results.accepts(schema.results.min()));
+    assert!(schema.kind as usize == i);
+    assert!(!schema.name.is_empty());
+    assert!(schema.accepts(schema.operands.min(), schema.results.min()));
+    let forms = kind.dialect_forms();
+    assert!(forms.is_empty() == schema.dialect.is_none());
+    assert!(
+        forms.is_empty()
+            == matches!(
+                schema.implementation,
+                Implementation::Composite(_) | Implementation::RuntimeOnly
+            )
+    );
+    if !forms.is_empty() {
+        assert!(forms[0].operands.min() == schema.operands.min());
+        match (forms[forms.len() - 1].operands.max(), schema.operands.max()) {
+            (Some(a), Some(b)) => assert!(a == b),
+            (None, None) => (),
+            _ => panic!("incomplete dialect forms"),
+        }
+    }
+    let attrs = schema.attributes();
+    let mut a = 0;
+    while a < attrs.len() {
+        assert!(!attrs[a].name.is_empty());
+        let mut b = 0;
+        while b < a {
+            let x = attrs[a].name.as_bytes();
+            let y = attrs[b].name.as_bytes();
+            if x.len() == y.len() {
+                let mut pos = 0;
+                while pos < x.len() && x[pos] == y[pos] {
+                    pos += 1;
+                }
+                assert!(pos < x.len(), "duplicate attribute");
+            }
+            b += 1;
+        }
+        a += 1;
+    }
+    let mut f = 0;
+    while f < forms.len() {
+        let form = forms[f];
+        assert!(!form.name.is_empty());
+        assert!(form.operands.accepts(form.operands.min()));
+        assert!(schema.operands.accepts(form.operands.min()));
+        if f > 0 {
+            assert!(matches!(forms[f-1].operands.max(),Some(n) if n+1==form.operands.min()));
+        }
+        f += 1;
+    }
+    if let Some(sig) = schema.device_signature() {
+        assert!(sig.accepts(sig.operands.min(), sig.results.min()));
+    }
+    if let crate::KernelSelector::Shared(k) = schema.kernel_selector() {
+        assert!(matches!(
+            k.schema().kernel_selector(),
+            crate::KernelSelector::SelfOp
+        ));
+        assert!(k.schema().kernel as usize == schema.kernel as usize);
+    }
+    if let Some(recipe) = schema.decomposition() {
+        let mut r = 0;
+        while r < recipe.required.len() {
+            let mut d = 0;
+            while d < recipe.possible.len()
+                && recipe.possible[d] as usize != recipe.required[r] as usize
+            {
+                d += 1;
+            }
+            assert!(d < recipe.possible.len(), "undeclared required dependency");
+            r += 1;
+        }
+    }
     if let Implementation::Composite(parts) = schema.implementation {
         assert!(!parts.is_empty(), "empty composite");
         let mut j = 0;
         while j < parts.len() {
             let dep = parts[j];
+            let mut prev = 0;
+            while prev < j {
+                assert!(parts[prev] as usize != dep as usize, "duplicate dependency");
+                prev += 1;
+            }
             assert!(
                 !matches!(dep.schema().implementation, Implementation::RuntimeOnly),
                 "runtime-only decomposition dependency"
@@ -211,6 +292,7 @@ const _: () = {
     let mut marks = [0; OpKind::ALL.len()];
     let mut i = 0;
     while i < OpKind::ALL.len() {
+        assert!(OpKind::ALL[i] as usize == i);
         validate(OpKind::ALL[i], &mut marks);
         i += 1;
     }

@@ -56,7 +56,13 @@ pub(super) fn dependencies(p: &Program, root: usize) -> Vec<bool> {
             && step.spec.dtype.is_float()
             && !matches!(
                 step.op,
-                Primitive::StopGradient | Primitive::Less | Primitive::LoopIndex
+                Primitive::StopGradient
+                    | Primitive::Less
+                    | Primitive::Eq
+                    | Primitive::Ne
+                    | Primitive::Le
+                    | Primitive::Ge
+                    | Primitive::LoopIndex
             )
         {
             for &id in &step.args {

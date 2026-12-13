@@ -22,13 +22,17 @@ pub(super) enum Opcode {
     Pow(usize, usize),
     Atan2(usize, usize),
     Hypot(usize, usize),
+    Minimum(usize, usize),
+    Maximum(usize, usize),
+    Abs(usize),
+    Select(usize, usize, usize),
     Neg(usize),
     Exp(usize),
     Log(usize),
     Tanh(usize),
     Sqrt(usize),
     Sigmoid(usize),
-    Less(usize, usize),
+    Compare(usize, usize, crate::OpKind),
     LoopGuard(usize, usize),
     LoopIndex(usize),
     StopGradient(usize),
@@ -47,7 +51,7 @@ pub(super) enum Opcode {
     Reshape(usize),
     Broadcast(usize),
     Reduction {
-        mean: bool,
+        kind: crate::OpKind,
         input: usize,
         axes: Vec<isize>,
         keep: bool,
@@ -60,7 +64,7 @@ impl Opcode {
         args: &[usize],
         constants: &mut ConstantPool,
     ) -> Result<Self> {
-        let mean = matches!(op, Primitive::Mean(..));
+        let kind = op.kind();
         Ok(match (op, args) {
             (Primitive::Remat(body), [x]) => Self::Checkpoint(body.execution.clone(), *x),
             (Primitive::Branch(branch), args) => Self::Branch(
@@ -85,8 +89,19 @@ impl Opcode {
             (Primitive::Pow, &[a, b]) => Self::Pow(a, b),
             (Primitive::Atan2, &[a, b]) => Self::Atan2(a, b),
             (Primitive::Hypot, &[a, b]) => Self::Hypot(a, b),
+            (Primitive::Minimum, &[a, b]) => Self::Minimum(a, b),
+            (Primitive::Maximum, &[a, b]) => Self::Maximum(a, b),
+            (Primitive::WhereCond, &[m, a, b]) => Self::Select(m, a, b),
+            (Primitive::Abs, &[a]) => Self::Abs(a),
             (Primitive::LoopGuard, &[a, b]) => Self::LoopGuard(a, b),
-            (Primitive::Less, &[a, b]) => Self::Less(a, b),
+            (
+                p @ (Primitive::Less
+                | Primitive::Eq
+                | Primitive::Ne
+                | Primitive::Le
+                | Primitive::Ge),
+                &[a, b],
+            ) => Self::Compare(a, b, p.kind()),
             (Primitive::Neg, &[x]) => Self::Neg(x),
             (Primitive::Exp, &[x]) => Self::Exp(x),
             (Primitive::Log, &[x]) => Self::Log(x),
@@ -109,20 +124,23 @@ impl Opcode {
             (Primitive::Cos, &[x]) => Self::Cos(x),
             (Primitive::Reshape(_), &[x]) => Self::Reshape(x),
             (Primitive::Broadcast(_), &[x]) => Self::Broadcast(x),
-            (Primitive::Sum(axes, keep) | Primitive::Mean(axes, keep), &[input]) => {
-                Self::Reduction {
-                    mean,
-                    input,
-                    axes: axes
-                        .into_iter()
-                        .map(|axis| {
-                            isize::try_from(axis)
-                                .map_err(|_| invalid("reduction axis exceeds isize"))
-                        })
-                        .collect::<Result<_>>()?,
-                    keep,
-                }
-            }
+            (
+                Primitive::Sum(axes, keep)
+                | Primitive::Mean(axes, keep)
+                | Primitive::Min(axes, keep)
+                | Primitive::Max(axes, keep),
+                &[input],
+            ) => Self::Reduction {
+                kind,
+                input,
+                axes: axes
+                    .into_iter()
+                    .map(|axis| {
+                        isize::try_from(axis).map_err(|_| invalid("reduction axis exceeds isize"))
+                    })
+                    .collect::<Result<_>>()?,
+                keep,
+            },
             _ => return Err(invalid("unsupported operation or operand count")),
         })
     }
@@ -233,16 +251,18 @@ impl ExecutionPlan {
                 Opcode::Pow(a, b) => read(*a).broadcast_pow(read(*b))?,
                 Opcode::Atan2(a, b) => read(*a).atan2(read(*b))?,
                 Opcode::Hypot(a, b) => read(*a).hypot(read(*b))?,
+                Opcode::Minimum(a, b) => read(*a).broadcast_minimum(read(*b))?,
+                Opcode::Maximum(a, b) => read(*a).broadcast_maximum(read(*b))?,
+                Opcode::Select(m, a, b) => Primitive::select(read(*m), read(*a), read(*b))?,
+                Opcode::Abs(x) => read(*x).abs()?,
                 Opcode::Neg(x) => read(*x).neg()?,
                 Opcode::Exp(x) => read(*x).exp()?,
                 Opcode::Log(x) => read(*x).log()?,
                 Opcode::Tanh(x) => read(*x).tanh()?,
                 Opcode::Sqrt(x) => read(*x).sqrt()?,
                 Opcode::Sigmoid(x) => read(*x).sigmoid()?,
-                Opcode::Less(a, b) => {
-                    let a = read(*a).detach().broadcast_as(&ty.shape)?;
-                    let b = read(*b).detach().broadcast_as(&ty.shape)?;
-                    a.lt(&b)?.to_dtype(ty.dtype)?
+                Opcode::Compare(a, b, kind) => {
+                    Primitive::predicate(*kind, read(*a), read(*b), &ty.shape)?
                 }
                 Opcode::Random(draw) => draw.materialize()?,
                 Opcode::Index(x, action) => action.execute(read(*x))?,
@@ -267,11 +287,15 @@ impl ExecutionPlan {
                     input,
                     axes,
                     keep,
-                    mean,
+                    kind,
                 } => match *axes.as_slice() {
-                    [axis] if *mean && *keep => read(*input).mean_keepdim(axis as usize)?,
-                    [axis] if *mean => read(*input).mean(axis as usize)?,
-                    _ if *mean => read(*input).mean_dims(axes, *keep)?,
+                    _ if *kind == crate::OpKind::Min => read(*input).min_dims(axes, *keep)?,
+                    _ if *kind == crate::OpKind::Max => read(*input).max_dims(axes, *keep)?,
+                    [axis] if *kind == crate::OpKind::Mean && *keep => {
+                        read(*input).mean_keepdim(axis as usize)?
+                    }
+                    [axis] if *kind == crate::OpKind::Mean => read(*input).mean(axis as usize)?,
+                    _ if *kind == crate::OpKind::Mean => read(*input).mean_dims(axes, *keep)?,
                     [axis] if *keep => read(*input).sum_keepdim(axis as usize)?,
                     [axis] => read(*input).sum(axis as usize)?,
                     _ => read(*input).sum_dims(axes, *keep)?,

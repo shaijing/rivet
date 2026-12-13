@@ -75,6 +75,8 @@ pub(super) fn encode(op: &Primitive) -> Result<Op> {
         Primitive::Permute(order) => Op::Permute(order.clone()),
         Primitive::Sum(dims, keep) => Op::Sum(dims.clone(), *keep),
         Primitive::Mean(dims, keep) => Op::Mean(dims.clone(), *keep),
+        Primitive::Min(dims, keep) => Op::Min(dims.clone(), *keep),
+        Primitive::Max(dims, keep) => Op::Max(dims.clone(), *keep),
         Primitive::Random(draw) => Op::Random {
             distribution: draw.name().into(),
             key: draw.key().state(),

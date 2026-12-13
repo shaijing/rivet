@@ -57,6 +57,7 @@ from ._vision.volume import VolumeSample
 
 if TYPE_CHECKING:
     from . import autograd as autograd
+    from . import ops as ops
     from ._complex import ComplexTensor
     from ._cuda import CudaComplexTensor, CudaDevice, CudaEvent, CudaStats, CudaTensor
     from ._tensor import Generator, RandomContext, RandomKey, Tensor
@@ -103,6 +104,7 @@ __all__ = [
     "load_dataset",
     "load_hf_arrow_files",
     "load_hf_image_batch",
+    "ops",
     "prepare_hub_dataset",
     "publish_to_s3",
     "push_to_hub",
@@ -137,7 +139,7 @@ if not TYPE_CHECKING and hasattr(_native, "CudaDevice"):
 
 
 def __getattr__(name: str) -> Any:
-    if name in {"autograd", "linalg", "text", "vision"}:
+    if name in {"autograd", "linalg", "ops", "text", "vision"}:
         import importlib
 
         module = importlib.import_module(f".{name}", __name__)

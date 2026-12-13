@@ -306,6 +306,10 @@ pub(crate) fn plan_block(
                 | Op::Cast
                 | Op::Bound
                 | Op::Less
+                | Op::Eq
+                | Op::Ne
+                | Op::Le
+                | Op::Ge
                 | Op::LoopIndex
                 | Op::LoopGuard => false,
                 _ => {

@@ -3,7 +3,11 @@
 //! Converting a selector returns its canonical operation, not the call form.
 mod registry;
 pub use registry::BackendOp;
-pub use rivet_ops::{Arity, Category, Effects, Implementation, KernelFamily, OpKind, OpSchema};
+pub use rivet_ops::{
+    Arity, ArityRelation, AttrKind, AttrSchema, Category, DecompositionSchema, DialectForm,
+    Effects, Implementation, IndexDirection, IndexMode, KernelFamily, KernelSelector,
+    MemoryBehavior, OpKind, OpSchema, OpStructure, RuntimeReason, ShapeRule, Signature, TypeRule,
+};
 
 // Referencing the registry variant here makes an unregistered selector a
 // compile error. Parameters such as decimal places only affect execution.

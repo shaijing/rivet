@@ -131,6 +131,23 @@ impl PyExpr {
         .ok_or_else(|| invalid(Error::InvalidAxis { axis: dim, rank }))
     }
 
+    fn features(&self, arg: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<usize>> {
+        match arg {
+            None => Ok(self
+                .inner
+                .spec()
+                .shape
+                .dims()
+                .last()
+                .copied()
+                .into_iter()
+                .collect()),
+            Some(arg) => arg
+                .extract::<usize>()
+                .map(|x| vec![x])
+                .or_else(|_| arg.extract()),
+        }
+    }
     fn axes(&self, dim: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<usize>> {
         let Some(dim) = dim else {
             return Ok((0..self.ndim()).collect());
@@ -194,6 +211,14 @@ unary!(
     sqrt,
     tanh,
     sigmoid,
+    abs,
+    tan,
+    silu,
+    gelu,
+    relu,
+    gelu_erf,
+    recip,
+    rsqrt,
     erf,
     erfc,
     erfinv,
@@ -406,10 +431,135 @@ impl PyExpr {
     }
 
     #[pyo3(signature=(dim=None, *, keepdim=false))]
+    fn min(&self, dim: Option<&Bound<'_, PyAny>>, keepdim: bool) -> PyResult<Self> {
+        Self::wrap(self.inner.min(&self.axes(dim)?, keepdim))
+    }
+    #[pyo3(signature=(dim=None, *, keepdim=false))]
+    fn max(&self, dim: Option<&Bound<'_, PyAny>>, keepdim: bool) -> PyResult<Self> {
+        Self::wrap(self.inner.max(&self.axes(dim)?, keepdim))
+    }
+    #[pyo3(signature=(dim=None, *, keepdim=false))]
     fn mean(&self, dim: Option<&Bound<'_, PyAny>>, keepdim: bool) -> PyResult<Self> {
         Self::wrap(self.inner.mean(&self.axes(dim)?, keepdim))
     }
 
+    #[pyo3(signature=(dim=None,*,keepdim=false,correction=1))]
+    fn var(
+        &self,
+        dim: Option<&Bound<'_, PyAny>>,
+        keepdim: bool,
+        correction: usize,
+    ) -> PyResult<Self> {
+        Self::wrap(self.inner.var(&self.axes(dim)?, keepdim, correction))
+    }
+    #[pyo3(signature=(dim=None,*,keepdim=false,correction=1))]
+    fn std(
+        &self,
+        dim: Option<&Bound<'_, PyAny>>,
+        keepdim: bool,
+        correction: usize,
+    ) -> PyResult<Self> {
+        Self::wrap(self.inner.std(&self.axes(dim)?, keepdim, correction))
+    }
+    #[pyo3(signature=(dim=None,*,keepdim=false,correction=1))]
+    fn var_mean(
+        &self,
+        dim: Option<&Bound<'_, PyAny>>,
+        keepdim: bool,
+        correction: usize,
+    ) -> PyResult<(Self, Self)> {
+        let (v, m) = self
+            .inner
+            .var_mean(&self.axes(dim)?, keepdim, correction)
+            .map_err(invalid)?;
+        Ok((Self { inner: v }, Self { inner: m }))
+    }
+    #[pyo3(signature=(dim=None,*,keepdim=false,correction=1))]
+    fn std_mean(
+        &self,
+        dim: Option<&Bound<'_, PyAny>>,
+        keepdim: bool,
+        correction: usize,
+    ) -> PyResult<(Self, Self)> {
+        let (v, m) = self
+            .inner
+            .std_mean(&self.axes(dim)?, keepdim, correction)
+            .map_err(invalid)?;
+        Ok((Self { inner: v }, Self { inner: m }))
+    }
+    #[pyo3(signature=(normalized_shape=None,weight=None,bias=None,eps=1e-5))]
+    fn layer_norm(
+        &self,
+        normalized_shape: Option<&Bound<'_, PyAny>>,
+        weight: Option<&Bound<'_, PyAny>>,
+        bias: Option<&Bound<'_, PyAny>>,
+        eps: f64,
+    ) -> PyResult<Self> {
+        let weight = weight.map(|p| self.operand(p)).transpose()?;
+        let bias = bias.map(|p| self.operand(p)).transpose()?;
+        Self::wrap(self.inner.layer_norm(
+            &self.features(normalized_shape)?,
+            weight.as_ref(),
+            bias.as_ref(),
+            eps,
+        ))
+    }
+    #[pyo3(signature=(normalized_shape=None,weight=None,eps=1e-5))]
+    fn rms_norm(
+        &self,
+        normalized_shape: Option<&Bound<'_, PyAny>>,
+        weight: Option<&Bound<'_, PyAny>>,
+        eps: f64,
+    ) -> PyResult<Self> {
+        let weight = weight.map(|p| self.operand(p)).transpose()?;
+        Self::wrap(
+            self.inner
+                .rms_norm(&self.features(normalized_shape)?, weight.as_ref(), eps),
+        )
+    }
+    #[pyo3(signature=(dim=-1))]
+    fn softmax(&self, dim: isize) -> PyResult<Self> {
+        Self::wrap(self.inner.softmax(self.axis(dim)?))
+    }
+    #[pyo3(signature=(dim=-1))]
+    fn log_softmax(&self, dim: isize) -> PyResult<Self> {
+        Self::wrap(self.inner.log_softmax(self.axis(dim)?))
+    }
+    #[pyo3(signature=(mask,dim=-1))]
+    fn masked_softmax(&self, mask: &Bound<'_, PyAny>, dim: isize) -> PyResult<Self> {
+        Self::wrap(
+            self.inner
+                .masked_softmax(&self.operand(mask)?, self.axis(dim)?),
+        )
+    }
+    #[pyo3(signature=(dims=None,*,keepdim=false))]
+    fn log_sum_exp(&self, dims: Option<&Bound<'_, PyAny>>, keepdim: bool) -> PyResult<Self> {
+        Self::wrap(self.inner.log_sum_exp_dims(&self.axes(dims)?, keepdim))
+    }
+    #[pyo3(signature=(negative_slope=0.01))]
+    fn leaky_relu(&self, negative_slope: f64) -> PyResult<Self> {
+        Self::wrap(self.inner.leaky_relu(negative_slope))
+    }
+    #[pyo3(signature=(dim=-1,p=2.,keepdim=false))]
+    fn vector_norm(&self, dim: isize, p: f64, keepdim: bool) -> PyResult<Self> {
+        Self::wrap(self.inner.vector_norm(self.axis(dim)?, p, keepdim))
+    }
+    #[pyo3(signature=(dim=-1,p=2.,eps=1e-12))]
+    fn normalize(&self, dim: isize, p: f64, eps: f64) -> PyResult<Self> {
+        Self::wrap(self.inner.normalize(self.axis(dim)?, p, eps))
+    }
+    #[pyo3(signature=(other,dim=-1,eps=1e-8))]
+    fn cosine_similarity(&self, other: &Bound<'_, PyAny>, dim: isize, eps: f64) -> PyResult<Self> {
+        let other = Self {
+            inner: self.operand(other)?,
+        };
+        let axis = if self.ndim() >= other.ndim() {
+            self.axis(dim)?
+        } else {
+            other.axis(dim)?
+        };
+        Self::wrap(self.inner.cosine_similarity(&other.inner, axis, eps))
+    }
     fn reshape(&self, shape: Vec<i128>) -> PyResult<Self> {
         Self::wrap(self.inner.reshape_infer(&shape))
     }
@@ -520,8 +670,39 @@ impl PyExpr {
         )
     }
 
+    fn minimum(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.minimum(&self.operand(rhs)?))
+    }
+    fn maximum(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.maximum(&self.operand(rhs)?))
+    }
+    fn where_cond(
+        &self,
+        on_true: &Bound<'_, PyAny>,
+        on_false: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        Self::wrap(
+            self.inner
+                .where_cond(&self.operand(on_true)?, &self.operand(on_false)?),
+        )
+    }
+    fn eq(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.eq(&self.operand(rhs)?))
+    }
+    fn ne(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.ne(&self.operand(rhs)?))
+    }
+    fn le(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.le(&self.operand(rhs)?))
+    }
+    fn ge(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.ge(&self.operand(rhs)?))
+    }
     fn lt(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
         Self::wrap(self.inner.lt(&self.operand(rhs)?))
+    }
+    fn gt(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::wrap(self.inner.gt(&self.operand(rhs)?))
     }
     fn lt_scalar(&self, rhs: f64) -> PyResult<Self> {
         Self::wrap(self.inner.lt_scalar(rhs))

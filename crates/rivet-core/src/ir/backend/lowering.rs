@@ -42,6 +42,8 @@ pub(in crate::ir) fn native(kind: RuleFamily, name: OpKind) -> LoweringRule {
         Branch | LoopGuard | LoopIndex => Unsupported("requires interpreted control flow"),
         Special if native_symbol(name).is_none() => Unsupported("no native math symbol"),
         Loop | Random => Host,
+        WhereCond | Min | Max => Kernel,
+        Abs | Minimum | Maximum | Eq | Ne | Le | Ge => Kernel,
         Checkpoint | Custom => Inline,
         Constant | Scalar | Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Matmul | Index
         | IndexedAdd | Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Special | Powf
@@ -54,6 +56,8 @@ pub(in crate::ir) fn cuda(kind: RuleFamily, name: OpKind) -> LoweringRule {
     match kind {
         Branch | Loop | LoopGuard | LoopIndex => Unsupported("no CUDA control-flow lowering"),
         Random => Unsupported("no CUDA random stream lowering"),
+        WhereCond | Min | Max => Kernel,
+        Abs | Minimum | Maximum | Eq | Ne | Le | Ge => Kernel,
         Special if !matches!(name, OpKind::Erf | OpKind::Erfc) => {
             Unsupported("no CUDA math kernel")
         }

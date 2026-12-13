@@ -83,7 +83,9 @@ pub(super) fn work(p: &Program, id: usize) -> u64 {
                 .expect("verified contraction") as u64;
             count.saturating_mul(k).saturating_mul(2)
         }
-        Primitive::Sum(..) | Primitive::Mean(..) => p.spec(s.args[0]).shape.elem_count() as u64,
+        Primitive::Sum(..) | Primitive::Mean(..) | Primitive::Min(..) | Primitive::Max(..) => {
+            p.spec(s.args[0]).shape.elem_count() as u64
+        }
         _ if s.spec.dtype.is_int() => 0,
         _ => count,
     }

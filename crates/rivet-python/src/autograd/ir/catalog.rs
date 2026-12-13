@@ -1,4 +1,5 @@
 //! Device API spellings and canonical operation schemas are owned by Rust.
+mod semantics;
 use super::{
     PyPrimitive, PyProgram, failure,
     registry::{PyDefinition, PyPrimitiveRegistry, PyRule},
@@ -13,6 +14,7 @@ use rivet_core::{
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyOpKind>()?;
     m.add_class::<PySchema>()?;
+    semantics::register(m)?;
     m.add_class::<PyCapability>()
 }
 
@@ -46,7 +48,7 @@ impl PyOpKind {
     }
     #[getter]
     fn leaves(&self) -> Vec<Self> {
-        self.0.leaves().into_iter().map(Self).collect()
+        self.0.leaf_kinds().iter().copied().map(Self).collect()
     }
     fn dialect_for(&self, arity: usize) -> Option<&'static str> {
         self.0.dialect_for(arity)
@@ -87,16 +89,16 @@ impl PySchema {
         bounds(self.0.results)
     }
     #[getter]
-    fn category(&self) -> String {
-        format!("{:?}", self.0.category)
+    fn category(&self) -> &'static str {
+        self.0.category.name()
     }
     #[getter]
     fn effects(&self) -> String {
         format!("{:?}", self.0.effects)
     }
     #[getter]
-    fn kernel(&self) -> String {
-        format!("{:?}", self.0.kernel)
+    fn kernel(&self) -> &'static str {
+        self.0.kernel.name()
     }
     #[getter]
     fn implementation(&self) -> &'static str {

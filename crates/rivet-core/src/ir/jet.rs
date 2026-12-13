@@ -273,6 +273,16 @@ impl Expansion<'_> {
         use super::JetRule as J;
         let val = match op.rule().jet {
             J::Zero => None,
+            J::Chain if matches!(op, WhereCond) => {
+                let yes = self.term(args[1], n)?;
+                let no = self.term(args[2], n)?;
+                if yes.is_none() && no.is_none() {
+                    return Ok(None);
+                }
+                let a = dense(yes, self.primal(args[1]))?;
+                let b = dense(no, self.primal(args[2]))?;
+                Some(self.primal(args[0]).where_cond(&a, &b)?)
+            }
             J::Chain if matches!(op, Powf(0.)) => None,
             J::Chain if matches!(op, Powf(1.)) => self.term(args[0], n)?,
             J::Sum => {
@@ -304,6 +314,12 @@ impl Expansion<'_> {
                 .map(|d| d.bind(op, &[&d]))
                 .transpose()?,
             J::Guard => self.term(args[1], n)?,
+            J::Chain if matches!(op, Min(..) | Max(..)) => {
+                let (Min(axes, keep) | Max(axes, keep)) = op else {
+                    unreachable!()
+                };
+                self.chain(id, n)?.map(|v| v.sum(&axes, keep)).transpose()?
+            }
             J::Chain => self.chain(id, n)?,
             J::Unsupported => return Err(invalid("Taylor series for loops are unsupported")),
             J::Inline | J::Branch | J::Custom => return Err(invalid("missing region series")),

@@ -67,6 +67,23 @@ assert compiled(x).item() == 9
 
 `rivet-ops` 仅依赖标准库。[语义目录](../../crates/rivet-ops/src/catalog.rs)定义 IR 操作的名称、参数与结果数量、效果、内核类别和方言映射。[设备目录](../../crates/rivet-ops/src/device.rs)维护设备入口、别名和仅在运行时可用的操作。持久化使用规范名称。动态扩展的 `PrimitiveId` 仍由每个注册表独立分配，同名扩展不会自动获得内置身份。
 
+`rivet.ops` 提供不依赖特定设备的只读目录，与 Rust `OpKind::query`、`OpKind::schema_ref` 共用定义：
+
+```python
+import rivet as rv
+
+add = rv.ops.get("broadcast_add")
+assert add.name == "add" and "broadcast_add" in add.aliases
+assert not rv.ops.get("meshgrid").schema.accepts(2, 1)
+assert rv.ops.get("index_add").schema.device_signature.accepts(3, 1)
+assert rv.ops.get("index_add") in rv.ops.list(dialect="rivet.index")
+assert rv.ops.get("rsqrt") in rv.ops.get("div").dependents(transitive=True)
+```
+
+`signature` 统计语义输入和输出，`device_signature` 只在有设备入口时存在。`dialect_forms` 列出编码和操作数范围。`attributes` 是已登记的静态属性，不是所有设备方法的完整参数列表。`shape_rule` 和 `type_rule` 描述分阶段计算的结果规则，不代替具体验证。`Unknown` 不保证别名、类型或形状性质。`traits` 不授权浮点重排。`required_dependencies` 和 `optional_dependencies` 描述优化前的直接依赖；`leaves` 是可能的传递叶节点，不是执行顺序。
+
+`Expr` 比较返回同精度的数值 0/1，切向量为零。`where_cond` 按非零条件选择并广播分支。`min` 和 `max` 归约传播 NaN，并在并列极值间均分梯度；逐元素 `minimum` 和 `maximum` 在只有一项为 NaN 时选择另一项。
+
 `operation_catalog()` 按设备入口顺序列出能力，再追加没有设备入口的操作。可在[跨层矩阵](operation-catalog.md)中查找具体行。`tensor_arity` 统计设备调用的张量数量，`kind.schema.operands` 统计 IR 操作数，例如索引数组可作为静态属性。组合操作的 `restriction` 保守检查所有可能的依赖，具体签名请使用 `query`。
 
 ```python

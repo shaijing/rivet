@@ -72,16 +72,27 @@ impl PrimitiveRegistry {
         dtype: DType,
         order: usize,
     ) -> OperationCapability {
-        let mut rules = vec![];
-        for leaf in kind.leaves() {
-            for rule in self.builtins().iter().filter(|r| r.kinds.contains(&leaf)) {
-                rules.push(PrimitiveRule {
-                    kind: leaf,
-                    name: leaf.name(),
-                    rules: rule,
-                });
-            }
-        }
+        // Builtins are static and shared across registries. Keep all arities
+        // for a semantic kind, in declaration order, without indexing extensions.
+        static RULES: std::sync::LazyLock<[Vec<PrimitiveRule>; OpKind::ALL.len()]> =
+            std::sync::LazyLock::new(|| {
+                let mut by_kind = std::array::from_fn(|_| Vec::new());
+                for rules in super::BUILTINS {
+                    for &kind in rules.kinds {
+                        by_kind[kind as usize].push(PrimitiveRule {
+                            kind,
+                            name: kind.name(),
+                            rules,
+                        });
+                    }
+                }
+                by_kind
+            });
+        let rules = kind
+            .leaf_kinds()
+            .iter()
+            .flat_map(|&k| RULES[k as usize].iter().copied())
+            .collect();
         OperationCapability {
             kind,
             backend: op,
@@ -127,7 +138,7 @@ impl PrimitiveRegistry {
             .map(|&op| self.describe(op.kind(), Some(op), device, dtype, order))
             .collect::<Vec<_>>();
         for &kind in OpKind::ALL {
-            if !BackendOp::ALL.iter().any(|op| op.kind() == kind) {
+            if !kind.has_device_api() {
                 rows.push(self.describe(kind, None, device, dtype, order))
             }
         }
@@ -165,10 +176,9 @@ impl PrimitiveRegistry {
                 Some(k) if k != row.kind => format!("{:?} ({})", s.kernel, k.name()),
                 _ => format!("{:?}", s.kernel),
             };
-            let dialect = match (s.dialect, row.kind.dialect_for(s.operands.min())) {
-                (Some(a), Some(b)) if a != b => format!("{b}, {a}"),
-                (Some(a), _) => a.into(),
-                _ => "—".to_string(),
+            let dialect = match row.kind.dialect_forms() {
+                [] => "—".to_string(),
+                forms => forms.iter().map(|f| f.name).collect::<Vec<_>>().join(", "),
             };
             writeln!(out,"| `{}` | `{}` | {:?} | {} | {} | {:?} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
                 row.name(),s.name,s.category,s.operands,s.results,s.effects,kernel,s.implementation.name(),dialect,deps,flag(row.forward),flag(row.backward),
@@ -189,7 +199,7 @@ impl PrimitiveDefinition {
         if !schema.accepts(program.inputs().len(), program.outputs().len()) {
             return Err(invalid("decomposition signature mismatch"));
         }
-        let leaves = kind.leaves();
+        let leaves = kind.leaf_kinds();
         for op in program.operations() {
             if !leaves.contains(&op.kind) {
                 return Err(crate::Error::Compilation(format!(

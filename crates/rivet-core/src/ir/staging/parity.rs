@@ -63,8 +63,14 @@ fn tensor_language() -> Result<()> {
                     Primitive::Pow,
                     Primitive::Atan2,
                     Primitive::Hypot,
+                    Primitive::Minimum,
+                    Primitive::Maximum,
                     Primitive::Matmul,
                     Primitive::Less,
+                    Primitive::Eq,
+                    Primitive::Ne,
+                    Primitive::Le,
+                    Primitive::Ge,
                 ] {
                     out.push(x.bind(op, &[x, y])?);
                 }
@@ -77,6 +83,7 @@ fn tensor_language() -> Result<()> {
                     Primitive::Tanh,
                     Primitive::Sqrt,
                     Primitive::Sigmoid,
+                    Primitive::Abs,
                     Primitive::Powf(-2.5),
                     Primitive::Cast(cast),
                     Primitive::StopGradient,

@@ -6,7 +6,7 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 
 | API | OpKind | Category | Inputs | Outputs | Effects | Kernel | Route | Dialect | Dependencies | Eager | AD | JVP | VJP | vmap | Jet | Native | CUDA |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `abs` | `abs` | Elementwise | 1 | 1 | Pure | Unary | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `abs` | `abs` | Elementwise | 1 | 1 | Pure | Unary | primitive | rivet.abs |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `affine` | `affine` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `cat` | `cat` | Shape | 1+ | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `stack` | `stack` | Shape | 1+ | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
@@ -16,8 +16,8 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `chunk` | `chunk` | Shape | 1 | 0+ | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `repeat` | `repeat` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `repeat_interleave_counts` | `repeat_interleave_counts` | Shape | 2 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `log_sum_exp_dims` | `log_sum_exp_dims` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `log_sum_exp_keepdim` | `log_sum_exp_keepdim` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `log_sum_exp_dims` | `log_sum_exp_dims` | Reduction | 1 | 1 | Pure | Reduction | composite | — | log_sum_exp | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `log_sum_exp_keepdim` | `log_sum_exp_keepdim` | Reduction | 1 | 1 | Pure | Reduction | composite | — | log_sum_exp | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `narrow` | `narrow` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `get` | `get` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `get_on_dim` | `get_on_dim` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
@@ -68,14 +68,14 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `mul` | `mul` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.mul |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `sum_all` | `sum` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.sum |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `matmul` | `matmul` | Contraction | 2 | 1 | Pure | Gemm | primitive | rivet.matmul |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `log_sum_exp` | `log_sum_exp` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `log_sum_exp` | `log_sum_exp` | Reduction | 1 | 1 | Pure | Reduction | composite | — | cast, max, sub, ne, eq, mul, scalar, where_cond, exp, sum, log, add, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `exp` | `exp` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.exp |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `log` | `log` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.log |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `log1p` | `log1p` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `expm1` | `expm1` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `sqrt` | `sqrt` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.sqrt |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `recip` | `recip` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `rsqrt` | `rsqrt` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `recip` | `recip` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | scalar, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `rsqrt` | `rsqrt` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | sqrt, recip | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `norm` | `norm` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `dot` | `matmul` | Contraction | 2 | 1 | Pure | Gemm | primitive | rivet.matmul |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `mv` | `matmul` | Contraction | 2 | 1 | Pure | Gemm | primitive | rivet.matmul |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -144,7 +144,7 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `pad_constant` | `pad_constant` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `pad_with_zeros` | `pad_with_zeros` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `pad_with_same` | `pad_with_same` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `stack_padded` | `stack_padded` | Shape | 0+ | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `stack_padded` | `stack_padded` | Shape | 1+ | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `slice_scatter0` | `slice_scatter0` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `full` | `full` | Creation | 0 | 1 | Pure | Creation | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `arange` | `arange` | Creation | 0 | 1 | Pure | Creation | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
@@ -154,9 +154,9 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `index_add` | `index_add` | Indexing | 1..=2 | 1 | Pure | Index | primitive | rivet.index, rivet.indexed_add |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `slice_scatter` | `slice_scatter` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `embedding` | `embedding` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `where_cond` | `where_cond` | Elementwise | 3 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `minimum` | `minimum` | Elementwise | 2 | 1 | Pure | Binary | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `maximum` | `maximum` | Elementwise | 2 | 1 | Pure | Binary | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `where_cond` | `where_cond` | Elementwise | 3 | 1 | Pure | Elementwise | primitive | rivet.where_cond |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `minimum` | `minimum` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.minimum |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `maximum` | `maximum` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.maximum |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `clamp` | `clamp` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `clamp_min` | `clamp_min` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `clamp_max` | `clamp_max` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
@@ -178,12 +178,12 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `is_close` | `is_close` | Comparison | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `all_close` | `all_close` | Comparison | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `mean` | `mean` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.mean |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `min` | `min` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `max` | `max` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `var` | `var` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `std` | `std` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `var_mean` | `var_mean` | Reduction | 1 | 2 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `std_mean` | `std_mean` | Reduction | 1 | 2 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `min` | `min` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.min |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `max` | `max` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.max |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `var` | `var` | Reduction | 1 | 1 | Pure | Reduction | composite | — | cast, index_select, sub, mean, square, sum, scalar, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `std` | `std` | Reduction | 1 | 1 | Pure | Reduction | composite | — | var, lt, add, sqrt, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `var_mean` | `var_mean` | Reduction | 1 | 2 | Pure | Reduction | composite | — | var, add, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `std_mean` | `std_mean` | Reduction | 1 | 2 | Pure | Reduction | composite | — | std, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `prod` | `prod` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `cumsum` | `cumsum` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `cumprod` | `cumprod` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
@@ -237,7 +237,7 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `unique_with_counts` | `unique_with_counts` | Reduction | 1 | 2 | Pure | Reduction | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `categorical` | `categorical` | Random | 1 | 1 | Random | Random | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `multinomial` | `multinomial` | Random | 1 | 1 | Random | Random | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `relu` | `relu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `relu` | `relu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | scalar, constant, lt, where_cond, stop_gradient | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `remainder` | `remainder` | Elementwise | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `fmod` | `fmod` | Elementwise | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `floor_divide` | `floor_divide` | Elementwise | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
@@ -256,13 +256,13 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `rand_like` | `rand_like` | Random | 1 | 1 | Random | Random | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `randn_like` | `randn_like` | Random | 1 | 1 | Random | Random | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `logspace` | `logspace` | Creation | 0 | 1 | Pure | Creation | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `softmax` | `softmax` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `log_softmax` | `log_softmax` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `masked_softmax` | `masked_softmax` | NeuralNetwork | 2 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `softmax` | `softmax` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | cast, max, stop_gradient, sub, ne, eq, mul, scalar, where_cond, exp, sum, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `log_softmax` | `log_softmax` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | cast, max, stop_gradient, sub, ne, eq, mul, scalar, where_cond, exp, sum, log | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `masked_softmax` | `masked_softmax` | NeuralNetwork | 2 | 1 | Pure | NeuralNetwork | composite | — | softmax, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `sigmoid` | `sigmoid` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.sigmoid |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `sin` | `sin` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.sin |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `cos` | `cos` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.cos |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `tan` | `tan` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `tan` | `tan` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | sin, cos, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `asin` | `asin` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `acos` | `acos` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `atan` | `atan` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
@@ -289,10 +289,10 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `zeta` | `zeta` | Special | 1 | 1 | Pure | Elementwise | primitive | rivet.special |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | × | × |
 | `deg2rad` | `deg2rad` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `rad2deg` | `rad2deg` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `silu` | `silu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `gelu` | `gelu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `gelu_erf` | `gelu_erf` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `leaky_relu` | `leaky_relu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `silu` | `silu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | cast, abs, eq, scalar, lt, where_cond, sigmoid, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `gelu` | `gelu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | cast, abs, eq, scalar, lt, where_cond, mul, add, tanh | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `gelu_erf` | `gelu_erf` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | cast, abs, eq, scalar, lt, where_cond, mul, erfc | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `leaky_relu` | `leaky_relu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | relu, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `softplus` | `softplus` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `diagonal` | `diagonal` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `diag` | `diag` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
@@ -312,14 +312,14 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `fold2d` | `fold2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `to_mask` | `to_mask` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `copy_many_to` | `copy_many_to` | Transfer | 0+ | 0+ | Transfer | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `vector_norm` | `vector_norm` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `normalize` | `normalize` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `cosine_similarity` | `cosine_similarity` | NeuralNetwork | 2 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `vector_norm` | `vector_norm` | Reduction | 1 | 1 | Pure | Reduction | composite | — | cast, ne, sum, scalar, abs, max, eq, where_cond, div, add, powf, mul, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `normalize` | `normalize` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | cast, abs, max, eq, scalar, where_cond, div, add, powf, sum, mul, lt | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `cosine_similarity` | `cosine_similarity` | NeuralNetwork | 2 | 1 | Pure | NeuralNetwork | composite | — | broadcast, normalize, mul, sum, cast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `cov` | `cov` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `tensordot` | `tensordot` | Contraction | 2 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `einsum` | `einsum` | Contraction | 1+ | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `layer_norm` | `layer_norm` | NeuralNetwork | 1..=3 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `rms_norm` | `rms_norm` | NeuralNetwork | 1..=2 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `layer_norm` | `layer_norm` | NeuralNetwork | 1..=3 | 1 | Pure | NeuralNetwork | composite | — | cast, broadcast, index_select, sub, mean, square, scalar, add, rsqrt, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `rms_norm` | `rms_norm` | NeuralNetwork | 1..=2 | 1 | Pure | NeuralNetwork | composite | — | cast, broadcast, mean, square, scalar, add, rsqrt, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `avg_pool2d` | `avg_pool2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `adaptive_avg_pool2d` | `adaptive_avg_pool2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `upsample_bilinear2d` | `upsample_bilinear2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
@@ -337,12 +337,12 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `irfft` | `irfft` | Signal | 1 | 1 | Pure | Signal | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `stft` | `stft` | Signal | 1..=2 | 1 | Pure | Signal | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
 | `dequantize` | `dequantize` | Quantization | 3 | 1 | Pure | Elementwise | runtime_only | — |  | × | × | — | — | — | — | — | — |
-| `eq` | `eq` | Comparison | 2 | 1 | Pure | Comparison | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `ne` | `ne` | Comparison | 2 | 1 | Pure | Comparison | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
+| `eq` | `eq` | Comparison | 2 | 1 | Pure | Comparison | primitive | rivet.eq |  | ✓ | × | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `ne` | `ne` | Comparison | 2 | 1 | Pure | Comparison | primitive | rivet.ne |  | ✓ | × | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `lt` | `lt` | Comparison | 2 | 1 | Pure | Comparison | primitive | rivet.lt |  | ✓ | × | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `le` | `le` | Comparison | 2 | 1 | Pure | Comparison | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `gt` | `gt` | Comparison | 2 | 1 | Pure | Comparison | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `ge` | `ge` | Comparison | 2 | 1 | Pure | Comparison | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
+| `le` | `le` | Comparison | 2 | 1 | Pure | Comparison | primitive | rivet.le |  | ✓ | × | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `gt` | `gt` | Comparison | 2 | 1 | Pure | Comparison | composite | — | lt | ✓ | × | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `ge` | `ge` | Comparison | 2 | 1 | Pure | Comparison | primitive | rivet.ge |  | ✓ | × | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `argmin` | `argmin` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `argmax` | `argmax` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `loop_guard` | `loop_guard` | ControlFlow | 2 | 1 | Guard | None | ir_only | rivet.loop_guard |  | — | — | ✓ | ✓ | ✓ | ✓ | × | × |

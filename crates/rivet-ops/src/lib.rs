@@ -4,7 +4,9 @@
 mod catalog;
 mod device;
 mod schema;
+mod semantics;
 pub use schema::*;
+pub use semantics::*;
 
 use Arity::{Fixed as N, Range, Variadic as V};
 
@@ -35,15 +37,35 @@ macro_rules! define {
         pub enum OpKind { $($u,)* $($t,)* $($m,)* $($s,)* $($x,)* $($($d,)?) * }
         impl OpKind{
             pub const ALL:&'static [Self]=&[$(Self::$u,)* $(Self::$t,)* $(Self::$m,)* $(Self::$s,)* $(Self::$x,)* $($(Self::$d,)?) *];
-            pub const fn schema(self)->OpSchema{
-                match self{
-                    $(Self::$u=>schema!($u,$un,Some($uw),$uc,$uk,N($ua),N(1),$ue,$ui),)*
-                    $(Self::$t=>schema!($t,$tn,Some($tw),$tc,$tk,N($ta),N(1),$te,$ti),)*
-                    $(Self::$m=>schema!($m,$mn,Some($mw),$mc,$mk,$ma,$mr,$me,$mi),)*
-                    $(Self::$s=>schema!($s,$sn,Some("rivet.special"),Special,Elementwise,N(1),N(1),Pure,$si),)*
-                    $(Self::$x=>schema!($x,$xn,None,$xc,Composite,N($xa),N(1),Pure,$deps),)*
-                    $($(Self::$d=>schema!($d,$dn,None,$dc,$dk,$da,$dr,$de,$di),)?)*
+            pub const ALIASES:&'static [(&'static str,Self)] = &[$($($(($alias,Self::$canonical),)?)?)*];
+            pub const fn has_device_api(self)->bool {
+                const DEVICE: [bool; OpKind::ALL.len()] = {
+                    let mut api = [false; OpKind::ALL.len()];
+                    $($(api[OpKind::$d as usize] = true;)? $(api[OpKind::$canonical as usize] = true;)?)*
+                    api
+                };
+                DEVICE[self as usize]
+            }
+            pub const fn dialect_forms(self)->&'static [DialectForm] {
+                match self {
+                    $(Self::$u=>forms!($u,$uw,N($ua)),)*
+                    $(Self::$t=>forms!($t,$tw,N($ta)),)*
+                    $(Self::$m=>forms!($m,$mw,$ma),)*
+                    $(Self::$s=>forms!($s,"rivet.special",N(1)),)*
+                    _=>&[],
                 }
+            }
+            pub const fn schema(self)->OpSchema { *self.schema_ref() }
+            pub const fn schema_ref(self)->&'static OpSchema {
+                static SCHEMAS: [OpSchema; OpKind::ALL.len()] = [
+                    $(schema!($u,$un,Some($uw),$uc,$uk,N($ua),N(1),$ue,$ui),)*
+                    $(schema!($t,$tn,Some($tw),$tc,$tk,N($ta),N(1),$te,$ti),)*
+                    $(schema!($m,$mn,Some($mw),$mc,$mk,$ma,$mr,$me,$mi),)*
+                    $(schema!($s,$sn,Some("rivet.special"),Special,Elementwise,N(1),N(1),Pure,$si),)*
+                    $(schema!($x,$xn,None,$xc,Composite,N($xa),N(1),Pure,$deps),)*
+                    $($(schema!($d,$dn,None,$dc,$dk,$da,$dr,$de,$di),)?)*
+                ];
+                &SCHEMAS[self as usize]
             }
             pub const fn name(self)->&'static str{match self{
                     $(Self::$u=>$un,)* $(Self::$t=>$tn,)* $(Self::$m=>$mn,)* $(Self::$s=>$sn,)* $(Self::$x=>$xn,)* $($(Self::$d=>$dn,)?)*
@@ -60,6 +82,29 @@ macro_rules! define {
         pub const SPECIAL_KINDS:&[OpKind]=&[$(OpKind::$s),*];
         pub const SPECIAL_NAMES:&[&str]=&[$($sn),*];
     }
+}
+macro_rules! forms {
+    (IndexAdd,$name:literal,$arity:expr) => {
+        forms!(ScatterAdd, $name, $arity)
+    };
+    (ScatterAdd,$name:literal,$arity:expr) => {
+        &[
+            DialectForm {
+                name: "rivet.index",
+                operands: N(1),
+            },
+            DialectForm {
+                name: $name,
+                operands: N(2),
+            },
+        ]
+    };
+    ($kind:ident,$name:literal,$arity:expr) => {
+        &[DialectForm {
+            name: $name,
+            operands: $arity,
+        }]
+    };
 }
 macro_rules! schema {
     ($k:ident,$name:literal,$wire:expr,$cat:ident,$kernel:ident,$arity:expr,$results:expr,$effects:ident,$route:tt) => {

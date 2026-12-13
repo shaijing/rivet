@@ -129,6 +129,8 @@ macro_rules! tensor_dialect {
             },
             Powf(u64),
             Mean(Vec<usize>, bool),
+            Min(Vec<usize>, bool),
+            Max(Vec<usize>, bool),
             Permute(Vec<usize>),
             Cast,
             Random {
@@ -223,9 +225,10 @@ impl Op {
         match self {
             Self::Constant(bits) => attrs.set(ident!("bits"), Bits(bits)),
             Self::Scalar(bits) | Self::Powf(bits) => attrs.set(ident!("bits"), Bits(vec![bits])),
-            Self::Sum(dims, keep) | Self::Mean(dims, keep) => {
-                attrs.set(ident!("axes"), Axes { dims, keep })
-            }
+            Self::Sum(dims, keep)
+            | Self::Mean(dims, keep)
+            | Self::Min(dims, keep)
+            | Self::Max(dims, keep) => attrs.set(ident!("axes"), Axes { dims, keep }),
             Self::Permute(dims) => attrs.set(ident!("axes"), Axes { dims, keep: false }),
             Self::Special { name, parameters } => {
                 attrs.set(ident!("function"), StringAttr::from(name));
@@ -330,6 +333,12 @@ impl Op {
         }
         if Operation::get_op::<PowfOp>(ptr, ctx).is_some() {
             return Ok(Self::Powf(single()?));
+        }
+        if Operation::get_op::<MinOp>(ptr, ctx).is_some() {
+            return Ok(Self::Min(axes()?.dims.clone(), axes()?.keep));
+        }
+        if Operation::get_op::<MaxOp>(ptr, ctx).is_some() {
+            return Ok(Self::Max(axes()?.dims.clone(), axes()?.keep));
         }
         if Operation::get_op::<MeanOp>(ptr, ctx).is_some() {
             return Ok(Self::Mean(axes()?.dims.clone(), axes()?.keep));

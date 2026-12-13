@@ -165,13 +165,25 @@ impl Primitive {
             super::ElementType::Bool
                 if !matches!(
                     self,
-                    Cast(_) | Reshape(_) | Permute(_) | Broadcast(_) | StopGradient | Less
+                    Cast(_)
+                        | Reshape(_)
+                        | Permute(_)
+                        | Broadcast(_)
+                        | StopGradient
+                        | Less
+                        | Eq
+                        | Ne
+                        | Le
+                        | Ge
                 ) =>
             {
                 return Err(invalid("unsupported boolean operation"));
             }
             super::ElementType::C64 | super::ElementType::C128
-                if matches!(self, Less | Atan2 | Hypot) =>
+                if matches!(
+                    self,
+                    Less | Eq | Ne | Le | Ge | Atan2 | Hypot | Abs | Minimum | Maximum
+                ) =>
             {
                 return Err(invalid("unsupported complex operation"));
             }
@@ -181,9 +193,14 @@ impl Primitive {
                 }
             }
         }
-        let weak_type = args.iter().all(|a| a.weak_type) && !matches!(self, Cast(_) | Less);
+        let weak_type =
+            args.iter().all(|a| a.weak_type) && !matches!(self, Cast(_) | Less | Eq | Ne | Le | Ge);
         let a = &first.shape;
         let shape = match self {
+            WhereCond => {
+                let pair = broadcast(a, &args[1].shape, &mut constraints)?;
+                broadcast(&pair, &args[2].shape, &mut constraints)?
+            }
             _ if self.rule().abstract_eval == super::AbstractEvalRule::Binary => {
                 broadcast(a, &args[1].shape, &mut constraints)?
             }
@@ -194,7 +211,7 @@ impl Primitive {
                 dtype = (*to).into();
                 a.clone()
             }
-            Sum(axes, keep) | Mean(axes, keep) => {
+            Sum(axes, keep) | Mean(axes, keep) | Min(axes, keep) | Max(axes, keep) => {
                 let mut dims = a.0.clone();
                 let mut ordered = axes.clone();
                 ordered.sort_unstable();
@@ -205,9 +222,9 @@ impl Primitive {
                     let d = dims
                         .get(i)
                         .ok_or_else(|| invalid("invalid reduction axis"))?;
-                    if matches!(self, Mean(..)) {
+                    if !matches!(self, Sum(..)) {
                         if *d == DimExpr::Static(0) {
-                            return Err(invalid("empty mean axis"));
+                            return Err(invalid("empty reduction axis"));
                         }
                         constraints.push(ShapeConstraint::AtLeast(d.clone(), 1));
                     }

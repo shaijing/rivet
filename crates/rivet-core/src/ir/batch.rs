@@ -329,6 +329,12 @@ impl Program {
                                     &args.iter().collect::<Vec<_>>(),
                                 )?
                             }
+                            (B::Select, WhereCond) => {
+                                let mask = x.align(shape.rank())?;
+                                let yes = values[step.args[1]].align(shape.rank())?;
+                                let no = values[step.args[2]].align(shape.rank())?;
+                                mask.where_cond(&yes, &no)?
+                            }
                             (B::Binary, _) => {
                                 let lhs = x.align(shape.rank())?;
                                 let rhs = values[step.args[1]].align(shape.rank())?;
@@ -343,6 +349,14 @@ impl Program {
                                 anchor.bind(IndexedAdd(action.batched(size)?), &[&base, &source])?
                             }
                             (B::Matrix, _) => x.matmul(&values[step.args[1]], size, shape)?,
+                            (B::Reduce, Min(axes, keep) | Max(axes, keep)) => {
+                                let shifted = axes.iter().map(|&a| a + 1).collect::<Vec<_>>();
+                                if matches!(step.op, Min(..)) {
+                                    x.expr.min(&shifted, *keep)?
+                                } else {
+                                    x.expr.max(&shifted, *keep)?
+                                }
+                            }
                             (B::Reduce, Sum(axes, keep) | Mean(axes, keep)) => {
                                 let shifted = axes.iter().map(|&a| a + 1).collect::<Vec<_>>();
                                 if matches!(step.op, Sum(..)) {
