@@ -75,19 +75,35 @@ impl Builder {
         args: &[usize],
         result: TensorType,
     ) -> Result<usize> {
+        Ok(self.append(source, op, args, [result])?.start)
+    }
+
+    /// Insert one operation atomically. An effect-only operation allocates no IDs.
+    pub fn push_many(
+        &mut self,
+        source: usize,
+        op: Op,
+        args: &[usize],
+        results: Vec<TensorType>,
+    ) -> Result<Vec<usize>> {
+        Ok(self.append(source, op, args, results)?.collect())
+    }
+    fn append(
+        &mut self,
+        source: usize,
+        op: Op,
+        args: &[usize],
+        results: impl IntoIterator<Item = TensorType>,
+    ) -> Result<std::ops::Range<usize>> {
         let operands = self.resolve(args)?;
         let block = self.function.entry();
         let ctx = &mut self.function.ctx;
-        let ty = tensor_type(ctx, result);
-        if let Some(y) = crate::regions::pair_scan(ctx, block, &op, &operands, ty, source)? {
-            self.values.push(y);
-            return Ok(self.values.len() - 1);
-        }
-        let operation = op.build(ctx, source, operands, ty)?;
+        let types = results.into_iter().map(|t| tensor_type(ctx, t)).collect();
+        let operation = op.build_many(ctx, source, operands, types)?;
         operation.insert_at_back(block, ctx);
-        let id = self.values.len();
-        self.values.push(operation.deref(ctx).get_result(0));
-        Ok(id)
+        let start = self.values.len();
+        self.values.extend(operation.deref(ctx).results());
+        Ok(start..self.values.len())
     }
 
     /// Project an unfinished trace for transforms nested inside its callback.
@@ -110,42 +126,14 @@ impl Builder {
         crate::plan::bind_steps(self.prefix().map_err(error)?, inputs, resolve)
     }
 
-    pub fn prefix(&self) -> Result<Vec<crate::Step>> {
-        use pliron::{linked_list::ContainsLinkedList, r#type::Typed};
+    pub fn prefix_plan(&self) -> Result<crate::ExecutionPlan> {
         let ctx = &self.function.ctx;
-        let ids: HashMap<_, _> = self
-            .values
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(i, v)| (v, i))
-            .collect();
-        let block = self.function.entry().deref(ctx);
-        let mut steps = vec![];
-        for ptr in block.iter(ctx) {
-            let op = ptr.deref(ctx);
-            let source = op
-                .attributes
-                .get::<crate::dialect::SourceIndex>(&ident!("source"))
-                .ok_or_else(|| IrError("missing instruction source".into()))?
-                .0;
-            for (result_index, (source, op_kind, value)) in
-                crate::regions::projections(ctx, ptr, source)?
-                    .into_iter()
-                    .enumerate()
-            {
-                steps.push(crate::Step {
-                    op: op_kind,
-                    result: crate::plan::spec(ctx, value.get_type(ctx))?,
-                    args: op.operands().map(|v| ids[&v]).collect(),
-                    source,
-                    result_index,
-                    destination: Some(block.get_num_arguments() + steps.len()),
-                    release: vec![],
-                });
-            }
-        }
-        Ok(steps)
+        crate::plan::plan_block(ctx, &self.function.entry().deref(ctx), &[], false, false)
+    }
+    /// Per-result compatibility view. Effect-only operations are retained
+    /// in prefix_plan, where they have an empty result list.
+    pub fn prefix(&self) -> Result<Vec<crate::Step>> {
+        Ok(self.prefix_plan()?.projections())
     }
 
     /// Finalize a primal whose residual results were discovered during traversal.

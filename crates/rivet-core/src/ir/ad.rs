@@ -8,7 +8,14 @@ impl Program {
     pub(super) fn replay_values(&self, inputs: &[Expr]) -> Result<Vec<Expr>> {
         let mut values = Vec::with_capacity(inputs.len() + self.body.steps.len());
         values.extend_from_slice(inputs);
-        for step in &self.body.steps {
+        for group in self.groups() {
+            let step = &group[0];
+            if group.len() > 1 {
+                let ops = group.iter().map(|s| s.op.clone()).collect::<Vec<_>>();
+                let args = step.args.iter().map(|&id| &values[id]).collect::<Vec<_>>();
+                values.extend(inputs[0].bind_many(&ops, &args)?);
+                continue;
+            }
             let op = step.op.clone();
             let expr = match step.args.as_slice() {
                 [] => inputs[0].bind(op, &[])?,

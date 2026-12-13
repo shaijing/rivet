@@ -32,8 +32,13 @@ impl Program {
         inline: bool,
     ) -> Result<Vec<usize>> {
         debug_assert_eq!(slots.len(), self.body.inputs.len());
-        for step in &self.body.steps {
+        for group in self.groups() {
+            let step = &group[0];
             let args = step.args.iter().map(|&i| slots[i]).collect::<Vec<_>>();
+            if group.len() > 1 {
+                slots.extend(trace.push_group(group, &args)?);
+                continue;
+            }
             let id = if inline && let Primitive::Remat(p) = &step.op {
                 p.append_region(trace, args)?[0]
             } else {

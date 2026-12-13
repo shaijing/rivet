@@ -15,29 +15,88 @@ use pliron::{
     r#type::{TypeHandle, Typed},
     value::Value,
 };
+use smallvec::SmallVec;
 use std::collections::HashMap;
 
-/// Immutable slot assignment for one single-block function.
+/// SSA identity never depends on storage slot reuse.
+pub type ValueId = usize;
+pub type OpId = usize;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Producer {
+    Argument(usize),
+    Operation { operation: OpId, result: usize },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ValueInfo {
+    pub ty: TensorType,
+    pub producer: Producer,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FrozenOp {
+    pub op: Op,
+    pub operands: SmallVec<[ValueId; 4]>,
+    pub results: SmallVec<[ValueId; 2]>,
+    pub source: usize,
+    pub release: Vec<usize>,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ExecutionPlan {
     pub inputs: Vec<TensorType>,
     pub outputs: Vec<TensorType>,
-    pub steps: Vec<Step>,
+    pub steps: Vec<FrozenOp>,
+    pub values: Vec<ValueInfo>,
+    /// Indexed by ValueId. Unused results need no physical storage.
+    pub slots: Vec<Option<usize>>,
     pub slot_count: usize,
-    pub returns: Vec<usize>,
+    pub returns: Vec<ValueId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// Single-value view for transforms that walk definitions individually.
+#[derive(Debug, Clone)]
 pub struct Step {
     pub op: Op,
-    pub args: Vec<usize>,
+    pub args: Vec<ValueId>,
     pub result: TensorType,
     pub source: usize,
     pub result_index: usize,
-    pub destination: Option<usize>,
-    pub release: Vec<usize>,
 }
-
+impl ExecutionPlan {
+    pub fn slot(&self, id: ValueId) -> Result<usize> {
+        self.slots
+            .get(id)
+            .copied()
+            .flatten()
+            .ok_or_else(|| invalid("value has no live storage"))
+    }
+    pub fn result_types(&self, step: &FrozenOp) -> Result<Vec<TensorType>> {
+        step.results
+            .iter()
+            .map(|&id| {
+                self.values
+                    .get(id)
+                    .map(|v| v.ty.clone())
+                    .ok_or_else(|| invalid("unknown result"))
+            })
+            .collect()
+    }
+    pub(crate) fn projections(&self) -> Vec<Step> {
+        self.steps
+            .iter()
+            .flat_map(|step| {
+                step.results
+                    .iter()
+                    .enumerate()
+                    .map(move |(result_index, &id)| Step {
+                        op: step.op.project(result_index),
+                        args: step.operands.to_vec(),
+                        result: self.values[id].ty.clone(),
+                        source: step.source,
+                        result_index,
+                    })
+            })
+            .collect()
+    }
+}
 fn invalid(message: &str) -> IrError {
     IrError(message.into())
 }
@@ -63,7 +122,7 @@ pub(crate) fn spec(ctx: &Context, handle: TypeHandle) -> Result<TensorType> {
 
 // Slot lifetimes are computed once, while Pliron still owns the use chains.
 struct Binding {
-    slot: usize,
+    id: ValueId,
     remaining: usize,
 }
 
@@ -105,6 +164,16 @@ pub(crate) fn block_plan(
     result_types: &[TypeHandle],
     reuse: bool,
 ) -> Result<ExecutionPlan> {
+    plan_block(ctx, block, result_types, reuse, true)
+}
+
+pub(crate) fn plan_block(
+    ctx: &Context,
+    block: &pliron::basic_block::BasicBlock,
+    result_types: &[TypeHandle],
+    reuse: bool,
+    terminated: bool,
+) -> Result<ExecutionPlan> {
     let inputs = block
         .arguments()
         .map(|v| spec(ctx, v.get_type(ctx)))
@@ -114,6 +183,15 @@ pub(crate) fn block_plan(
         .map(|&ty| spec(ctx, ty))
         .collect::<Result<Vec<_>>>()?;
     let mut slot_count = inputs.len();
+    let mut values = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, t)| ValueInfo {
+            ty: t.clone(),
+            producer: Producer::Argument(i),
+        })
+        .collect::<Vec<_>>();
+    let mut slots = (0..inputs.len()).map(Some).collect::<Vec<_>>();
     let mut free = Vec::new();
     let mut bindings = HashMap::<Value, Binding>::new();
     for (slot, value) in block.arguments().enumerate() {
@@ -121,11 +199,17 @@ pub(crate) fn block_plan(
         if reuse && remaining == 0 {
             free.push(slot);
         }
-        bindings.insert(value, Binding { slot, remaining });
+        bindings.insert(
+            value,
+            Binding {
+                id: slot,
+                remaining,
+            },
+        );
     }
     let mut steps = Vec::new();
 
-    let mut returns = None;
+    let mut returns = (!terminated).then(Vec::new);
     for ptr in block.iter(ctx) {
         let op = ptr.deref(ctx);
         if Operation::get_op::<ReturnOp>(ptr, ctx).is_some()
@@ -144,7 +228,7 @@ pub(crate) fn block_plan(
                     .map(|value| {
                         bindings
                             .get(&value)
-                            .map(|binding| binding.slot)
+                            .map(|binding| binding.id)
                             .ok_or_else(|| invalid("undefined return value"))
                     })
                     .collect::<Result<Vec<_>>>()?,
@@ -156,61 +240,62 @@ pub(crate) fn block_plan(
             .get::<SourceIndex>(&ident!("source"))
             .ok_or_else(|| invalid("missing instruction source"))?
             .0;
-        let results = crate::regions::projections(ctx, ptr, source)?;
+        let operation = Op::decode(ctx, ptr)?;
 
-        let mut args = Vec::with_capacity(op.get_num_operands());
+        let mut args = SmallVec::with_capacity(op.get_num_operands());
         let mut release = Vec::new();
         for operand in op.operands() {
             let binding = bindings
                 .get_mut(&operand)
                 .ok_or_else(|| invalid("operand outside the verified block"))?;
-            args.push(binding.slot);
+            args.push(binding.id);
             binding.remaining = binding
                 .remaining
                 .checked_sub(1)
                 .ok_or_else(|| invalid("inconsistent Pliron use count"))?;
             if reuse && binding.remaining == 0 {
-                release.push(binding.slot);
+                release.push(slots[binding.id].ok_or_else(|| invalid("dead operand"))?);
             }
         }
-        // All operands are read before the result is assigned, so its
-        // destination can reuse an operand whose final use is this step.
-        for (result_index, (source, operation, value)) in results.into_iter().enumerate() {
-            let result = spec(ctx, value.get_type(ctx))?;
-            let release = if result_index + 1 == op.get_num_results() {
-                std::mem::take(&mut release)
-            } else {
-                vec![]
-            };
-            free.extend(release.iter().copied());
+        // All inputs are read before any of the destinations are written.
+        free.extend(release.iter().copied());
+        let mut results = SmallVec::with_capacity(op.get_num_results());
+        for (result, value) in op.results().enumerate() {
+            let id = values.len();
+            values.push(ValueInfo {
+                ty: spec(ctx, value.get_type(ctx))?,
+                producer: Producer::Operation {
+                    operation: steps.len(),
+                    result,
+                },
+            });
             let remaining = value.num_uses(ctx);
-            let destination = if reuse && remaining == 0 {
+            let slot = if reuse && remaining == 0 {
                 None
             } else {
-                let slot = if let Some(slot) = free.pop() {
-                    slot
-                } else {
+                Some(free.pop().unwrap_or_else(|| {
                     slot_count += 1;
                     slot_count - 1
-                };
-                bindings.insert(value, Binding { slot, remaining });
-                Some(slot)
+                }))
             };
-            steps.push(Step {
-                op: operation,
-                result_index,
-                args: args.clone(),
-                source,
-                result,
-                destination,
-                release,
-            });
+            slots.push(slot);
+            results.push(id);
+            bindings.insert(value, Binding { id, remaining });
         }
+        steps.push(FrozenOp {
+            op: operation,
+            operands: args,
+            source,
+            results,
+            release,
+        });
     }
     Ok(ExecutionPlan {
         inputs,
         outputs,
         steps,
+        values,
+        slots,
         slot_count,
         returns: returns.ok_or_else(|| invalid("missing return"))?,
     })
@@ -222,27 +307,25 @@ pub(crate) fn block_plan(
 pub struct BoundStep<P, S> {
     pub op: P,
     pub spec: S,
-    definition: Step,
-}
-impl<P, S> std::ops::Deref for BoundStep<P, S> {
-    type Target = Step;
-    fn deref(&self) -> &Step {
-        &self.definition
-    }
+    pub args: Vec<ValueId>,
+    pub result_index: usize,
+    pub source: usize,
 }
 impl Step {
     fn bind<P, S>(self, op: P, spec: S) -> BoundStep<P, S> {
         BoundStep {
-            definition: self,
             op,
             spec,
+            args: self.args,
+            result_index: self.result_index,
+            source: self.source,
         }
     }
 }
-
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct FrozenBlock<P, S> {
+    pub plan: ExecutionPlan,
     pub inputs: Vec<S>,
     pub steps: Vec<BoundStep<P, S>>,
     pub outputs: Vec<usize>,
@@ -256,41 +339,19 @@ impl<P, S> FrozenBlock<P, S> {
         ty: impl Fn(&S) -> std::result::Result<TensorType, E>,
         resolve: impl Fn(&P) -> std::result::Result<Op, E>,
     ) -> std::result::Result<ExecutionPlan, E> {
-        let inputs = self
-            .inputs
-            .iter()
-            .map(&ty)
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let outputs = self
-            .outputs
-            .iter()
-            .map(|&id| {
-                if id < self.inputs.len() {
-                    ty(&self.inputs[id])
-                } else {
-                    ty(&self.steps[id - self.inputs.len()].spec)
-                }
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let steps = self
-            .steps
-            .iter()
-            .map(|step| {
-                ty(&step.spec)?;
-                let mut definition = step.definition.clone();
-                if matches!(definition.op, Op::Bound) {
-                    definition.op = resolve(&step.op)?;
-                }
-                Ok(definition)
-            })
-            .collect::<std::result::Result<Vec<_>, E>>()?;
-        Ok(ExecutionPlan {
-            slot_count: inputs.len() + steps.len(),
-            inputs,
-            outputs,
-            steps,
-            returns: self.outputs.clone(),
-        })
+        let mut plan = self.plan.clone();
+        for input in &self.inputs {
+            ty(input)?;
+        }
+        for step in &self.steps {
+            ty(&step.spec)?;
+        }
+        for op in &mut plan.steps {
+            if matches!(op.op, Op::Bound) {
+                op.op = resolve(&self.steps[op.results[0] - self.inputs.len()].op)?;
+            }
+        }
+        Ok(plan)
     }
 }
 impl Function {
@@ -315,11 +376,12 @@ impl Function {
             )
             .map(|v| v.num_uses(&self.ctx))
             .collect();
-        let steps = bind_steps(plan.steps, &inputs, resolve)?;
+        let steps = bind_steps(plan.projections(), &inputs, resolve)?;
         Ok(FrozenBlock {
             inputs,
             steps,
-            outputs: plan.returns,
+            outputs: plan.returns.clone(),
+            plan,
             uses,
         })
     }
@@ -348,20 +410,120 @@ pub(crate) fn bind_steps<P, S, E>(
     Ok(result)
 }
 impl ExecutionPlan {
-    /// Only an unallocated definition plan can be restored as SSA.
-    pub fn thaw(&self) -> Result<Function> {
-        let mut builder = crate::Builder::new(self.inputs.clone(), self.outputs.clone());
-        for step in &self.steps {
-            let id = builder.push(
-                step.source,
-                step.op.clone(),
-                &step.args,
-                step.result.clone(),
-            )?;
-            if step.destination != Some(id) {
-                return Err(invalid("expected definition order"));
+    /// Validate all immutable references before rebuilding Pliron SSA.
+    pub fn validate(&self) -> Result<()> {
+        let mut next = self.inputs.len();
+        for (i, t) in self.inputs.iter().enumerate() {
+            if self.values.get(i)
+                != Some(&ValueInfo {
+                    ty: t.clone(),
+                    producer: Producer::Argument(i),
+                })
+            {
+                return Err(invalid("invalid argument definition"));
             }
         }
+        for (operation, s) in self.steps.iter().enumerate() {
+            if s.operands.iter().any(|&i| i >= next) {
+                return Err(invalid("undefined operand"));
+            }
+            for (result, &id) in s.results.iter().enumerate() {
+                if id != next
+                    || self.values.get(id).map(|v| v.producer)
+                        != Some(Producer::Operation { operation, result })
+                {
+                    return Err(invalid("invalid result producer"));
+                }
+                next += 1;
+            }
+        }
+        if self.values.len() != next
+            || self.returns.len() != self.outputs.len()
+            || self
+                .returns
+                .iter()
+                .zip(&self.outputs)
+                .any(|(&i, t)| self.values.get(i).map(|v| &v.ty) != Some(t))
+        {
+            return Err(invalid("invalid return definitions"));
+        }
+        Ok(())
+    }
+    pub fn thaw(&self) -> Result<Function> {
+        self.validate()?;
+        let mut builder = crate::Builder::new(self.inputs.clone(), self.outputs.clone());
+        for step in &self.steps {
+            builder.push_many(
+                step.source,
+                step.op.clone(),
+                &step.operands,
+                self.result_types(step)?,
+            )?;
+        }
         builder.finish(&self.returns)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Builder, RegionKind};
+    #[test]
+    fn effect_and_variadic_results_survive_slot_reuse_and_text_roundtrip() -> Result<()> {
+        let t = TensorType {
+            element: Element::F64,
+            dims: vec![],
+        };
+        let mut body = Builder::new(vec![t.clone()], vec![t.clone(); 3]);
+        let neg = body.push(0, Op::Neg, &[0], t.clone())?;
+        let triple = body.finish(&[0, neg, 0])?.definitions()?;
+        let empty = Builder::new(vec![t.clone()], vec![])
+            .finish(&[])?
+            .definitions()?;
+        let mut b = Builder::new(vec![t.clone()], vec![t.clone(); 3]);
+        let call = |p| Op::Region(RegionKind::Call, vec![p]);
+        assert!(b.push_many(9, Op::Sin, &[0], vec![]).is_err());
+        assert!(
+            b.push_many(9, call(triple.clone()), &[0], vec![t.clone()])
+                .is_err()
+        );
+        assert!(b.push_many(10, call(empty), &[0], vec![])?.is_empty());
+        let ids = b.push_many(20, call(triple), &[0], vec![t.clone(); 3])?;
+        assert_eq!(ids, [1, 2, 3]);
+        assert_eq!(b.prefix_plan()?.steps.len(), 2);
+        let sum = b.push(30, Op::Add, &[1, 3], t)?;
+        let f = b.finish(&[sum, 3, sum])?;
+        let def = f.definitions()?;
+        let plan = f.freeze()?;
+        assert_eq!(def.values, plan.values);
+        assert_eq!(plan.returns, [4, 3, 4]);
+        assert_eq!(plan.steps.len(), 3);
+        assert_eq!(
+            plan.steps.iter().map(|s| s.source).collect::<Vec<_>>(),
+            [10, 20, 30]
+        );
+        assert_eq!(
+            plan.values[3].producer,
+            Producer::Operation {
+                operation: 1,
+                result: 2
+            }
+        );
+        assert!(plan.steps[0].results.is_empty());
+        assert_eq!(plan.steps[1].results.as_slice(), ids);
+        assert_eq!(plan.slots[2], None);
+        assert_eq!(plan.slot_count, 2);
+        assert_eq!(plan.slot(0)?, plan.slot(1)?);
+        assert_ne!(plan.slot(4)?, plan.slot(3)?);
+        let parsed = Function::parse(&f.text())?;
+        assert_eq!(parsed.definitions()?, def);
+        assert_eq!(plan.thaw()?.definitions()?, def);
+        let mut bad = def.clone();
+        bad.values[1].producer = Producer::Argument(1);
+        assert!(bad.thaw().is_err());
+        let mut bad = def;
+        bad.steps[0].operands[0] = 1;
+        assert!(bad.thaw().is_err());
+        Ok(())
     }
 }

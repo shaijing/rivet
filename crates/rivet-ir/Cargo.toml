@@ -8,4 +8,5 @@ description = "Rivet tensor dialect and single-block SSA infrastructure"
 
 [dependencies]
 pliron = "=0.20.0"
+smallvec = "1"
 thiserror.workspace = true

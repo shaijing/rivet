@@ -61,7 +61,7 @@ macro_rules! tensor_op {
 
 // An opaque runtime binding uses the source index to address the trace's
 // side table. No device or closure handles enter the IR context.
-#[pliron_op(name = "rivet.bound", format, interfaces = [OneResultInterface], verifier = "succ")]
+#[pliron_op(name = "rivet.bound", format, verifier = "succ")]
 struct BoundOp;
 
 tensor_op!(ConstantOp, "rivet.constant", 0);
@@ -197,15 +197,31 @@ pub enum Op {
 }
 
 impl Op {
-    pub(crate) fn build(
+    pub(crate) fn project(&self, index: usize) -> Self {
+        if index == 1
+            && let Self::Region(crate::RegionKind::Scan(m), bodies) = self
+        {
+            return Self::Region(
+                crate::RegionKind::Scan(crate::LoopInfo {
+                    history: true,
+                    ..*m
+                }),
+                bodies.clone(),
+            );
+        }
+        self.clone()
+    }
+    pub(crate) fn build_many(
         self,
         ctx: &mut Context,
         source: usize,
         operands: Vec<Value>,
-        ty: TypeHandle,
+        types: Vec<TypeHandle>,
     ) -> Result<Ptr<Operation>> {
         let (info, arity) = match self {
-            Self::Region(kind, bodies) => return kind.build(ctx, source, operands, ty, bodies),
+            Self::Region(kind, bodies) => {
+                return kind.build(ctx, source, operands, types, bodies);
+            }
             Self::Bound => (BoundOp::get_concrete_op_info(), operands.len()),
             Self::Constant(..) => (ConstantOp::get_concrete_op_info(), 0),
             Self::Scalar(..) => (ScalarOp::get_concrete_op_info(), 0),
@@ -241,12 +257,17 @@ impl Op {
             Self::Broadcast => (BroadcastOp::get_concrete_op_info(), 1),
             Self::Matmul => (MatmulOp::get_concrete_op_info(), 2),
         };
+        if types.is_empty() || (types.len() != 1 && !matches!(self, Self::Bound)) {
+            return Err(IrError(format!(
+                "instruction {source}: invalid result count"
+            )));
+        }
         if operands.len() != arity {
             return Err(IrError(format!(
                 "instruction {source}: expected {arity} operands"
             )));
         }
-        let ptr = Operation::new(ctx, info, vec![ty], operands, vec![], 0);
+        let ptr = Operation::new(ctx, info, types, operands, vec![], 0);
         let mut op = ptr.deref_mut(ctx);
         let attrs = &mut op.attributes;
         attrs.set(ident!("source"), SourceIndex(source));
@@ -297,6 +318,9 @@ impl Op {
             return Ok(region);
         }
         if Operation::get_op::<BoundOp>(ptr, ctx).is_some() {
+            if ptr.deref(ctx).get_num_results() == 0 {
+                return Err(IrError("missing runtime binding result".into()));
+            }
             return Ok(Self::Bound);
         }
         let operation = ptr.deref(ctx);

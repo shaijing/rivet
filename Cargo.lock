@@ -7342,6 +7342,7 @@ name = "rivet-ir"
 version = "0.1.1"
 dependencies = [
  "pliron",
+ "smallvec",
  "thiserror 2.0.21",
 ]
 

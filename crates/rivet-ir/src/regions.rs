@@ -23,6 +23,7 @@ use pliron::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RegionKind {
+    Call,
     While(LoopInfo),
     For(LoopInfo),
     Scan(LoopInfo),
@@ -88,83 +89,13 @@ impl RegionKindInterface for Scan {
     }
 }
 
-// The definition API numbers individual values. Adjacent projections of
-// one scan share the operation and its isolated body in Pliron.
-pub(crate) fn pair_scan(
-    ctx: &Context,
-    block: Ptr<BasicBlock>,
-    op: &Op,
-    args: &[Value],
-    ty: TypeHandle,
-    source: usize,
-) -> Result<Option<Value>> {
-    let Op::Region(RegionKind::Scan(m), bodies) = op else {
-        return Ok(None);
-    };
-    if !m.history || m.input.is_some() {
-        return Ok(None);
+#[pliron_op(name="rivet.call",format,interfaces=[IsolatedFromAboveInterface],verifier="succ")]
+struct Call;
+#[op_interface_impl]
+impl RegionKindInterface for Call {
+    fn get_region_kind(&self, _: usize) -> Kind {
+        Kind::SSACFG
     }
-    let Some(prev) = block.deref(ctx).get_tail() else {
-        return Ok(None);
-    };
-    if Operation::get_op::<Scan>(prev, ctx).is_none()
-        || prev.deref(ctx).get_num_results() != 1
-        || !prev.deref(ctx).operands().eq(args.iter().copied())
-    {
-        return Ok(None);
-    }
-    let Some(Op::Region(RegionKind::Scan(first), other)) = decode(ctx, prev)? else {
-        return Ok(None);
-    };
-    if first.history
-        || (LoopInfo {
-            history: true,
-            ..first
-        }) != *m
-        || other != *bodies
-    {
-        return Ok(None);
-    }
-    RegionKind::Scan(*m).verify(ctx, args, ty, bodies)?;
-    Operation::push_result(prev, ctx, ty);
-    prev.deref_mut(ctx)
-        .attributes
-        .set(ident!("history_source"), SourceIndex(source));
-    Ok(Some(prev.deref(ctx).get_result(1)))
-}
-
-pub(crate) fn projections(
-    ctx: &Context,
-    ptr: Ptr<Operation>,
-    source: usize,
-) -> Result<Vec<(usize, Op, Value)>> {
-    let op = Op::decode(ctx, ptr)?;
-    let raw = ptr.deref(ctx);
-    let mut results = vec![];
-    if raw.get_num_results() == 2 {
-        let Op::Region(RegionKind::Scan(m), body) = &op else {
-            return Err(IrError("expected a scan".into()));
-        };
-        let second = raw
-            .attributes
-            .get::<SourceIndex>(&ident!("history_source"))
-            .ok_or_else(|| IrError("missing scan result source".into()))?
-            .0;
-        let kind = RegionKind::Scan(LoopInfo {
-            history: true,
-            ..*m
-        });
-        let y = raw.get_result(1);
-        kind.verify(
-            ctx,
-            &raw.operands().collect::<Vec<_>>(),
-            y.get_type(ctx),
-            body,
-        )?;
-        results.push((second, Op::Region(kind, body.clone()), y));
-    }
-    results.insert(0, (source, op, raw.get_result(0)));
-    Ok(results)
 }
 region!(Checkpoint, "rivet.checkpoint");
 region!(Cond, "rivet.cond");
@@ -182,6 +113,7 @@ impl RegionKind {
     }
     fn check(self, n: usize, count: usize) -> Result<()> {
         let valid = match self {
+            Self::Call => count == 1,
             Self::While(m) => n == 1 + usize::from(m.input.is_some()) && count == 2,
             Self::For(m) if m.counted => n >= 2 + usize::from(m.input.is_some()) && count == 1,
             Self::For(m) => n == 3 + usize::from(m.input.is_some()) && count == 1,
@@ -195,6 +127,40 @@ impl RegionKind {
             return Err(IrError(format!("invalid operands or regions for {self:?}")));
         }
         Ok(())
+    }
+    fn verify_many(
+        self,
+        ctx: &Context,
+        args: &[Value],
+        types: &[TypeHandle],
+        bodies: &[ExecutionPlan],
+    ) -> Result<()> {
+        self.check(args.len(), bodies.len())?;
+        for body in bodies {
+            body.validate()?;
+        }
+        if self == Self::Call {
+            let inputs = args
+                .iter()
+                .map(|a| spec(ctx, a.get_type(ctx)))
+                .collect::<Result<Vec<_>>>()?;
+            let outputs = types
+                .iter()
+                .map(|&t| spec(ctx, t))
+                .collect::<Result<Vec<_>>>()?;
+            if bodies[0].inputs != inputs || bodies[0].outputs != outputs {
+                return Err(IrError("invalid call signature".into()));
+            }
+            return Ok(());
+        }
+        match (self, types) {
+            (_, [t]) => self.verify(ctx, args, *t, bodies),
+            (Self::Scan(m), [carry, ys]) if !m.history && m.input.is_none() => {
+                self.verify(ctx, args, *carry, bodies)?;
+                Self::Scan(LoopInfo { history: true, ..m }).verify(ctx, args, *ys, bodies)
+            }
+            _ => Err(IrError("invalid region result count".into())),
+        }
     }
     fn verify(
         self,
@@ -313,7 +279,7 @@ impl RegionKind {
                         && body.inputs.starts_with(rest)
                         && body.inputs[rest.len()..].get(i) == Some(&result)
                 }
-                Self::While(_) | Self::For(_) | Self::Scan(_) => unreachable!(),
+                Self::Call | Self::While(_) | Self::For(_) | Self::Scan(_) => unreachable!(),
                 Self::FirstOnly => {
                     inputs[0] == result
                         && body.outputs == rest
@@ -333,11 +299,12 @@ impl RegionKind {
         ctx: &mut Context,
         source: usize,
         operands: Vec<Value>,
-        ty: TypeHandle,
+        types: Vec<TypeHandle>,
         bodies: Vec<ExecutionPlan>,
     ) -> Result<Ptr<Operation>> {
-        self.verify(ctx, &operands, ty, &bodies)?;
+        self.verify_many(ctx, &operands, &types, &bodies)?;
         let (info, index, higher) = match self {
+            Self::Call => (Call::get_concrete_op_info(), 0, false),
             Self::While(m) => (While::get_concrete_op_info(), m.limit, m.reverse),
             Self::For(m) => (For::get_concrete_op_info(), m.limit, m.reverse),
             Self::Scan(m) => (Scan::get_concrete_op_info(), m.limit, m.reverse),
@@ -349,7 +316,7 @@ impl RegionKind {
             Self::FirstOnly => (FirstOnly::get_concrete_op_info(), 0, false),
         };
 
-        let ptr = Operation::new(ctx, info, vec![ty], operands, vec![], bodies.len());
+        let ptr = Operation::new(ctx, info, types, operands, vec![], bodies.len());
         ptr.deref_mut(ctx)
             .attributes
             .set(ident!("source"), SourceIndex(source));
@@ -376,7 +343,8 @@ impl RegionKind {
             let region = ptr.deref(ctx).get_region(i);
             let types = body
                 .inputs
-                .into_iter()
+                .iter()
+                .cloned()
                 .map(|t| tensor_type(ctx, t))
                 .collect();
             let block = BasicBlock::new(ctx, None, types);
@@ -392,19 +360,19 @@ impl RegionKind {
                     })
                     .collect::<Result<Vec<_>>>()
             };
-            for step in body.steps {
-                if step.destination != Some(values.len()) {
-                    return Err(IrError("expected regional definition order".into()));
-                }
-                let ty = tensor_type(ctx, step.result);
-                let operands = resolve(&values, step.args)?;
-                if let Some(y) = pair_scan(ctx, block, &step.op, &operands, ty, step.source)? {
-                    values.push(y);
-                    continue;
-                }
-                let op = step.op.build(ctx, step.source, operands, ty)?;
+            for step in &body.steps {
+                let types = body
+                    .result_types(step)?
+                    .into_iter()
+                    .map(|ty| tensor_type(ctx, ty))
+                    .collect();
+                let operands = resolve(&values, step.operands.to_vec())?;
+                let op = step
+                    .op
+                    .clone()
+                    .build_many(ctx, step.source, operands, types)?;
                 op.insert_at_back(block, ctx);
-                values.push(op.deref(ctx).get_result(0));
+                values.extend(op.deref(ctx).results());
             }
             let outputs = resolve(&values, body.returns)?;
             let expected = body
@@ -473,7 +441,9 @@ pub(crate) fn decode(ctx: &Context, ptr: Ptr<Operation>) -> Result<Option<Op>> {
             .attributes
             .get::<Info>(&ident!("region_info"))
             .ok_or_else(|| IrError("missing region information".into()))?;
-        if Operation::get_op::<Checkpoint>(ptr, ctx).is_some() {
+        if Operation::get_op::<Call>(ptr, ctx).is_some() {
+            RegionKind::Call
+        } else if Operation::get_op::<Checkpoint>(ptr, ctx).is_some() {
             RegionKind::Checkpoint
         } else if Operation::get_op::<Cond>(ptr, ctx).is_some() {
             RegionKind::Cond(index)
@@ -489,12 +459,6 @@ pub(crate) fn decode(ctx: &Context, ptr: Ptr<Operation>) -> Result<Option<Op>> {
             return Err(IrError("unexpected region operation".into()));
         }
     };
-    if op.get_num_results() != 1
-        && !(op.get_num_results() == 2
-            && matches!(kind,RegionKind::Scan(m) if !m.history&&m.input.is_none()))
-    {
-        return Err(IrError("invalid region result count".into()));
-    }
     kind.check(op.operands().count(), op.num_regions())?;
     let mut bodies = vec![];
     for i in 0..op.num_regions() {
@@ -523,10 +487,10 @@ pub(crate) fn decode(ctx: &Context, ptr: Ptr<Operation>) -> Result<Option<Op>> {
             .collect::<Vec<_>>();
         bodies.push(block_plan(ctx, &block, &types, false)?);
     }
-    kind.verify(
+    kind.verify_many(
         ctx,
         &op.operands().collect::<Vec<_>>(),
-        op.get_result(0).get_type(ctx),
+        &op.result_types().collect::<Vec<_>>(),
         &bodies,
     )?;
     Ok(Some(Op::Region(kind, bodies)))
@@ -562,9 +526,14 @@ mod tests {
         };
         let mut b = Builder::new(sig.clone(), sig);
         assert!(b.push(0, scan(1, false), &[0, 1], t.clone()).is_err());
-        b.push(0, scan(1024, false), &[0, 1], t.clone())?;
-        assert!(b.push(1, scan(1024, true), &[0, 1], t).is_err());
-        b.push(1, scan(1024, true), &[0, 1], xs)?;
+        assert!(
+            b.push_many(0, scan(1024, false), &[0, 1], vec![t.clone(), t.clone()])
+                .is_err()
+        );
+        assert_eq!(
+            b.push_many(0, scan(1024, false), &[0, 1], vec![t, xs])?,
+            [2, 3]
+        );
         let p = b.finish(&[2, 3])?;
         let text = p.text();
         assert_eq!(text.matches("rivet.scan").count(), 1);

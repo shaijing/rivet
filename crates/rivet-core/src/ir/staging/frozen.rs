@@ -1,7 +1,8 @@
 //! Lower the device-independent slot plan into a Rivet tensor interpreter.
+use super::{OperationInfo, Producer, ValueInfo};
 use super::{Primitive, TensorSpec, attributes};
 use crate::{DType, Device, Error, Result, Tensor, ir::ProgramEffect};
-use rivet_ir::{Element, Function, Op, TensorType};
+use rivet_ir::{Element, Function, Op, RegionKind, TensorType};
 use std::sync::Arc;
 
 mod interpreter;
@@ -68,7 +69,20 @@ impl FrozenProgram {
             .ok_or_else(|| invalid("live trace has no portable definitions"))
     }
     pub(in crate::ir) fn restore(&self) -> Result<crate::ir::Program> {
-        let function = self.definitions()?.thaw().map_err(super::compilation)?;
+        let plan = self.definitions()?;
+        if plan
+            .steps
+            .iter()
+            .any(|s| matches!(s.op, Op::Region(RegionKind::Call, _)))
+        {
+            let function = super::operations::inline_calls(plan)?;
+            return crate::ir::Program::bind_function(
+                &function,
+                Default::default(),
+                self.inputs().to_vec(),
+            );
+        }
+        let function = plan.thaw().map_err(super::compilation)?;
         let bindings = super::trace::Bindings::default();
         let body = function.bind(self.inputs().to_vec(), super::compilation, |s, args| {
             bindings.resolve(s, args)
@@ -80,6 +94,39 @@ impl FrozenProgram {
         })
     }
 
+    /// Restore a transformable program, inlining closed calls.
+    pub fn as_program(&self) -> Result<crate::ir::Program> {
+        self.restore()
+    }
+    pub fn operations(&self) -> impl ExactSizeIterator<Item = &OperationInfo> {
+        self.0.plan.steps.iter().map(|s| &s.info)
+    }
+    pub fn outputs(&self) -> &[usize] {
+        &self.0.plan.output_ids
+    }
+    pub fn values(&self) -> Vec<ValueInfo> {
+        let mut values = self
+            .inputs()
+            .iter()
+            .enumerate()
+            .map(|(i, s)| ValueInfo {
+                spec: s.clone(),
+                producer: Producer::Argument(i),
+            })
+            .collect::<Vec<_>>();
+        for (operation, step) in self.0.plan.steps.iter().enumerate() {
+            values.extend(
+                step.results
+                    .iter()
+                    .enumerate()
+                    .map(|(result, (s, _))| ValueInfo {
+                        spec: s.clone(),
+                        producer: Producer::Operation { operation, result },
+                    }),
+            );
+        }
+        values
+    }
     pub fn inputs(&self) -> &[TensorSpec] {
         &self.0.signature.inputs
     }
@@ -99,7 +146,7 @@ impl FrozenProgram {
 
     /// Original zero-based instruction positions in execution order after CSE.
     pub fn source_indices(&self) -> Vec<usize> {
-        self.0.plan.steps.iter().map(|step| step.source).collect()
+        self.operations().map(|step| step.source).collect()
     }
 
     /// Execute with independent, call-local storage for intermediate values.
@@ -214,40 +261,82 @@ impl FrozenProgram {
                 })
                 .collect(),
         };
+        Self::lower_plan(plan, signature, Some(body))
+    }
+
+    fn lower_plan(
+        plan: rivet_ir::ExecutionPlan,
+        signature: ProgramSignature,
+        body: Option<&crate::ir::BoundBlock>,
+    ) -> Result<Self> {
         let mut effects = vec![];
         let mut constants = ConstantPool::default();
-        let mut steps: Vec<Step> = Vec::with_capacity(plan.steps.len());
-        for (step, instruction) in plan.steps.into_iter().zip(&body.steps) {
-            let mut opcode = Opcode::lower(instruction.op.clone(), &step.args, &mut constants)?;
-            if let Opcode::Loop(l, _) = &opcode
-                && l.scan()
-                && l.info.history
-                && l.info.input.is_none()
-                && let Some(prev) = steps.last_mut()
-                && let Opcode::Loop(first, ids) = &prev.opcode
-                && (step.result_index == 1
-                    || (Arc::ptr_eq(&l.regions, &first.regions)
-                        && !first.info.history
-                        && first.info.input.is_none()
-                        && first.info.batch_rank == l.info.batch_rank
-                        && *ids == step.args))
-            {
-                prev.opcode = Opcode::ScanPair(first.clone(), ids.clone());
-                opcode = Opcode::ScanHistory;
+        let mut steps = Vec::with_capacity(plan.steps.len());
+        for step in &plan.steps {
+            let args = step
+                .operands
+                .iter()
+                .map(|&id| plan.slot(id).map_err(super::compilation))
+                .collect::<Result<Vec<_>>>()?;
+            let results = step
+                .results
+                .iter()
+                .map(|&id| {
+                    let result = if let Some(body) = body {
+                        body.steps[id - body.inputs.len()].spec.clone()
+                    } else {
+                        spec(plan.values[id].ty.clone())?
+                    };
+                    Ok((result, plan.slots[id]))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let (name, opcode) = if let Op::Region(RegionKind::Call, regions) = &step.op {
+                let callee = Self::lower(&regions[0].thaw().map_err(super::compilation)?)?;
+                for effect in callee.effects() {
+                    let mut effect = effect.clone();
+                    effect.path.splice(0..0, [step.source, 0]);
+                    effects.push(effect);
+                }
+                ("call", Opcode::Call(callee, args))
             } else {
-                instruction
-                    .op
-                    .collect_effects(&mut vec![step.source], &mut effects);
-            }
-
+                let id = *step
+                    .results
+                    .first()
+                    .ok_or_else(|| invalid("missing operation result"))?;
+                let op = if let Some(body) = body {
+                    body.steps[id - body.inputs.len()].op.clone()
+                } else {
+                    let op = decode(step.op.clone(), &results[0].0)?;
+                    let specs = step
+                        .operands
+                        .iter()
+                        .map(|&i| spec(plan.values[i].ty.clone()))
+                        .collect::<Result<Vec<_>>>()?;
+                    if op.infer(&specs.iter().collect::<Vec<_>>())? != results[0].0 {
+                        return Err(invalid("result signature mismatch"));
+                    }
+                    op
+                };
+                op.collect_effects(&mut vec![step.source], &mut effects);
+                (op.name(), Opcode::lower(op, &args, &mut constants)?)
+            };
             steps.push(Step {
                 opcode,
-                source: step.source,
-                result: instruction.spec.clone(),
-                destination: step.destination,
-                release: step.release,
+                info: OperationInfo {
+                    name,
+                    source: step.source,
+                    operands: step.operands.to_vec(),
+                    results: step.results.to_vec(),
+                },
+                results,
+                release: step.release.clone(),
             });
         }
+        let returns = plan
+            .returns
+            .iter()
+            .map(|&id| plan.slot(id).map_err(super::compilation))
+            .collect::<Result<_>>()?;
         Ok(Self(Arc::new(Snapshot {
             fingerprint: Default::default(),
             definitions: Default::default(),
@@ -257,7 +346,8 @@ impl FrozenProgram {
             plan: ExecutionPlan {
                 steps,
                 slot_count: plan.slot_count,
-                returns: plan.returns,
+                returns,
+                output_ids: plan.returns,
             },
         })))
     }
@@ -270,11 +360,17 @@ impl FrozenProgram {
             .cloned()
             .map(spec)
             .collect::<Result<_>>()?;
-        let bindings = super::trace::Bindings::default();
-        let body = function.bind(inputs, super::compilation, |s, args| {
-            bindings.resolve(s, args)
-        })?;
-        let frozen = Self::bind_trace(function, &body)?;
+        let outputs = definitions
+            .outputs
+            .iter()
+            .cloned()
+            .map(spec)
+            .collect::<Result<_>>()?;
+        let frozen = Self::lower_plan(
+            function.freeze().map_err(super::compilation)?,
+            ProgramSignature { inputs, outputs },
+            None,
+        )?;
         let _ = frozen.0.definitions.set(Arc::new(definitions));
         Ok(frozen)
     }

@@ -10,8 +10,7 @@ use crate::{
 
 #[derive(Debug)]
 pub(super) enum Opcode {
-    ScanPair(loops::Loop, Vec<usize>),
-    ScanHistory,
+    Call(FrozenProgram, Vec<usize>),
     Constant(usize),
     Scalar(f64, crate::DType),
     Checkpoint(FrozenProgram, usize),
@@ -132,9 +131,8 @@ impl Opcode {
 #[derive(Debug)]
 pub(super) struct Step {
     pub opcode: Opcode,
-    pub source: usize,
-    pub result: TensorSpec,
-    pub destination: Option<usize>,
+    pub info: crate::ir::OperationInfo,
+    pub results: Vec<(TensorSpec, Option<usize>)>,
     pub release: Vec<usize>,
 }
 
@@ -143,6 +141,7 @@ pub(super) struct ExecutionPlan {
     pub steps: Vec<Step>,
     pub slot_count: usize,
     pub returns: Vec<usize>,
+    pub output_ids: Vec<usize>,
 }
 
 impl ExecutionPlan {
@@ -164,15 +163,46 @@ impl ExecutionPlan {
             spec.check(input)?;
             *slot = Some(input.clone());
         }
-        let mut history = None;
+
         for step in &self.steps {
             let read = |slot: usize| slots[slot].as_ref().expect("verified live operand");
+            let many = match &step.opcode {
+                Opcode::Call(body, args) => {
+                    Some(body.run(&args.iter().map(|&i| read(i).clone()).collect::<Vec<_>>())?)
+                }
+                Opcode::Loop(op, args) if step.results.len() == 2 => {
+                    let mut ys = None;
+                    let carry = op.paired(
+                        &args.iter().map(|&i| read(i).clone()).collect::<Vec<_>>(),
+                        &mut ys,
+                    )?;
+                    Some(vec![
+                        carry,
+                        ys.ok_or_else(|| invalid("missing scan output"))?,
+                    ])
+                }
+                _ => None,
+            };
+            if let Some(results) = many {
+                if results.len() != step.results.len() {
+                    return Err(invalid("operation result count mismatch"));
+                }
+                for &slot in &step.release {
+                    slots[slot] = None;
+                }
+                for ((spec, dst), value) in step.results.iter().zip(results) {
+                    spec.check(&value)?;
+                    if let Some(slot) = dst {
+                        slots[*slot] = Some(value)
+                    }
+                }
+                continue;
+            }
+            let [(ty, destination)] = step.results.as_slice() else {
+                return Err(invalid("expected single result"));
+            };
             let result = match &step.opcode {
-                Opcode::ScanPair(op, args) => op.paired(
-                    &args.iter().map(|&i| read(i).clone()).collect::<Vec<_>>(),
-                    &mut history,
-                )?,
-                Opcode::ScanHistory => history.take().expect("paired scan"),
+                Opcode::Call(..) => unreachable!("handled variadic call"),
                 Opcode::Scalar(value, dtype) => Primitive::Scalar(*value, *dtype).execute(&[])?,
                 Opcode::Checkpoint(body, x) => {
                     let body = body.clone();
@@ -186,13 +216,9 @@ impl ExecutionPlan {
                         .iter()
                         .map(|&i| read(i).clone())
                         .collect::<Vec<_>>();
-                    crate::ir::branch::select(
-                        read(args[0]),
-                        arms.len(),
-                        *conditional,
-                        &step.result,
-                        |i| Ok(arms[i].run(&inputs)?.remove(0)),
-                    )?
+                    crate::ir::branch::select(read(args[0]), arms.len(), *conditional, ty, |i| {
+                        Ok(arms[i].run(&inputs)?.remove(0))
+                    })?
                 }
                 Opcode::Loop(op, args) => {
                     op.execute(&args.iter().map(|&i| read(i)).collect::<Vec<_>>())?
@@ -213,9 +239,9 @@ impl ExecutionPlan {
                 Opcode::Sqrt(x) => read(*x).sqrt()?,
                 Opcode::Sigmoid(x) => read(*x).sigmoid()?,
                 Opcode::Less(a, b) => {
-                    let a = read(*a).detach().broadcast_as(&step.result.shape)?;
-                    let b = read(*b).detach().broadcast_as(&step.result.shape)?;
-                    a.lt(&b)?.to_dtype(step.result.dtype)?
+                    let a = read(*a).detach().broadcast_as(&ty.shape)?;
+                    let b = read(*b).detach().broadcast_as(&ty.shape)?;
+                    a.lt(&b)?.to_dtype(ty.dtype)?
                 }
                 Opcode::Random(draw) => draw.materialize()?,
                 Opcode::Index(x, action) => action.execute(read(*x))?,
@@ -227,15 +253,15 @@ impl ExecutionPlan {
                 Opcode::Special(x, op) => read(*x).special(*op)?,
                 Opcode::Powf(x, exponent) => read(*x).powf(*exponent)?,
                 Opcode::Permute(x, order) => read(*x).permute(order)?,
-                Opcode::Cast(x) => read(*x).to_dtype(step.result.dtype)?,
+                Opcode::Cast(x) => read(*x).to_dtype(ty.dtype)?,
                 Opcode::StopGradient(x) => read(*x).detach(),
                 Opcode::Add(a, b) => read(*a).broadcast_add(read(*b))?,
                 Opcode::Mul(a, b) => read(*a).broadcast_mul(read(*b))?,
                 Opcode::Matmul(a, b) => read(*a).broadcast_matmul(read(*b))?,
                 Opcode::Sin(x) => read(*x).sin()?,
                 Opcode::Cos(x) => read(*x).cos()?,
-                Opcode::Reshape(x) => read(*x).reshape(&step.result.shape)?,
-                Opcode::Broadcast(x) => read(*x).broadcast_as(&step.result.shape)?,
+                Opcode::Reshape(x) => read(*x).reshape(&ty.shape)?,
+                Opcode::Broadcast(x) => read(*x).broadcast_as(&ty.shape)?,
                 Opcode::Reduction {
                     input,
                     axes,
@@ -250,11 +276,11 @@ impl ExecutionPlan {
                     _ => read(*input).sum_dims(axes, *keep)?,
                 },
             };
-            step.result.check(&result)?;
+            ty.check(&result)?;
             for &slot in &step.release {
                 slots[slot] = None;
             }
-            if let Some(slot) = step.destination {
+            if let Some(&slot) = destination.as_ref() {
                 slots[slot] = Some(result);
             }
         }

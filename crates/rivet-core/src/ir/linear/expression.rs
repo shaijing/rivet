@@ -41,8 +41,8 @@ fn selected_expr(outputs: &[Expr], targets: &[Expr], reverse: bool) -> Result<Ex
         .prefix(&anchor.inputs)?;
     let n = steps.len();
     let mut trace = crate::ir::Trace::new(&anchor.inputs)?;
-    for s in &steps {
-        trace.push(s.op.clone(), &s.args, &s.spec)?;
+    for group in steps.chunk_by(|_, next| next.result_index != 0) {
+        trace.push_group(group, &group[0].args)?;
     }
     let p = trace.finish(
         anchor.inputs.to_vec(),

@@ -1,6 +1,8 @@
 //! Pliron staging, portable tensor attributes and executable snapshots.
 pub(super) mod attributes;
+mod operations;
 mod regions;
+pub use operations::*;
 use rivet_ir::RegionKind;
 mod differentiate;
 pub(super) mod trace;

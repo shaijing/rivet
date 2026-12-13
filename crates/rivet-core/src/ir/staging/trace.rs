@@ -28,7 +28,7 @@ pub(super) fn requires_binding(op: &Primitive) -> bool {
 }
 
 #[derive(Default)]
-pub(in crate::ir) struct Bindings(HashMap<usize, Primitive>);
+pub(in crate::ir) struct Bindings(HashMap<(usize, usize), Primitive>);
 
 impl Bindings {
     pub(super) fn resolve(
@@ -39,7 +39,7 @@ impl Bindings {
         let op = match step.op.clone() {
             Op::Bound => self
                 .0
-                .get(&step.source)
+                .get(&(step.source, step.result_index))
                 .cloned()
                 .ok_or_else(|| Error::Compilation("missing trace binding".into()))?,
             op => frozen::decode(op, &frozen::spec(step.result.clone())?)?,
@@ -59,7 +59,7 @@ pub(in crate::ir) struct Trace {
     builder: Builder,
     bindings: Bindings,
     specs: Vec<TensorSpec>,
-    inputs: usize,
+    next_source: usize,
 }
 
 impl Trace {
@@ -71,7 +71,7 @@ impl Trace {
             ),
             bindings: Bindings::default(),
             specs: inputs.to_vec(),
-            inputs: inputs.len(),
+            next_source: 0,
         })
     }
 
@@ -81,19 +81,63 @@ impl Trace {
         args: &[usize],
         result: &TensorSpec,
     ) -> Result<usize> {
-        let source = self.specs.len() - self.inputs;
+        let source = self.next_source;
         // A capture must keep its exact storage identity, even for a broadcast
         // view. Closed CPU regions can enter the dialect directly.
         let bound = requires_binding(&op);
         let operation = if bound { Op::Bound } else { encode(&op)? };
         let id = self.insert(operation, args, logical_type(result)?, result.clone())?;
         if bound {
-            self.bindings.0.insert(source, op);
+            self.bindings.0.insert((source, 0), op);
         }
 
         Ok(id)
     }
 
+    pub(in crate::ir) fn push_group(
+        &mut self,
+        group: &[Definition],
+        args: &[usize],
+    ) -> Result<Vec<usize>> {
+        if let [s] = group {
+            return Ok(vec![self.push(s.op.clone(), args, &s.spec)?]);
+        }
+        let ops = group.iter().map(|s| s.op.clone()).collect::<Vec<_>>();
+        let specs = group.iter().map(|s| s.spec.clone()).collect::<Vec<_>>();
+        self.push_many(&ops, args, &specs)
+    }
+    pub(in crate::ir) fn push_many(
+        &mut self,
+        projections: &[Primitive],
+        args: &[usize],
+        specs: &[TensorSpec],
+    ) -> Result<Vec<usize>> {
+        let source = self.next_source;
+        if projections.is_empty() || projections.len() != specs.len() {
+            return Err(Error::Compilation(
+                "invalid projected result signature".into(),
+            ));
+        }
+        let bound = projections.iter().any(requires_binding);
+        let operation = if bound {
+            Op::Bound
+        } else {
+            encode(&projections[0])?
+        };
+        let types = specs.iter().map(logical_type).collect::<Result<_>>()?;
+        let ids = self
+            .builder
+            .push_many(source, operation, args, types)
+            .map_err(compilation)?;
+        if bound {
+            for (i, p) in projections.iter().enumerate() {
+                self.bindings.0.insert((source, i), p.clone());
+            }
+        }
+        self.next_source += 1;
+        self.specs.extend_from_slice(specs);
+        Ok(ids)
+    }
     pub(in crate::ir) fn push_tensor(
         &mut self,
         op: Op,
@@ -114,15 +158,16 @@ impl Trace {
     ) -> Result<usize> {
         let id = self
             .builder
-            .push(self.specs.len() - self.inputs, op, args, ty)
+            .push(self.next_source, op, args, ty)
             .map_err(compilation)?;
+        self.next_source += 1;
         self.specs.push(spec);
         Ok(id)
     }
     pub(in crate::ir) fn copy_of(program: &Program) -> Result<Self> {
         let mut trace = Self::new(program.inputs())?;
-        for step in &program.body.steps {
-            trace.push(step.op.clone(), &step.args, &step.spec)?;
+        for group in program.groups() {
+            trace.push_group(group, &group[0].args)?;
         }
         Ok(trace)
     }

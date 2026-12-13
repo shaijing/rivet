@@ -114,11 +114,14 @@ impl Program {
             specs.push(self.spec(id).clone());
         }
         let mut trace = Trace::new(&specs)?;
-        for (i, step) in self.body.steps.iter().enumerate() {
-            let id = self.inputs().len() + i;
-            if live[id] {
-                let args = step.args.iter().map(|&i| slots[i]).collect::<Vec<_>>();
-                slots[id] = trace.push(step.op.clone(), &args, &step.spec)?;
+        for (op, group) in self.operations().zip(self.groups()) {
+            if op.results.iter().any(|&id| live[id]) {
+                let args = op.operands.iter().map(|&i| slots[i]).collect::<Vec<_>>();
+                for (&id, new_id) in op.results.iter().zip(trace.push_group(group, &args)?) {
+                    if live[id] {
+                        slots[id] = new_id;
+                    }
+                }
             }
         }
         let returns = outputs.iter().map(|&i| slots[i]).collect::<Vec<_>>();
@@ -164,7 +167,14 @@ impl Program {
         }
         let mut seen: HashMap<_, (usize, usize)> = HashMap::new();
         let _precision = crate::autograd::AutocastGuard::new(None);
-        for step in &source.body.steps {
+        for group in source.groups() {
+            let step = &group[0];
+            if group.len() > 1 {
+                let args = step.args.iter().map(|&id| slots[id]).collect::<Vec<_>>();
+                slots.extend(trace.push_group(group, &args)?);
+                constants.resize(slots.len(), None);
+                continue;
+            }
             // An identity used to isolate argument occurrences during
             // tracing can disappear after adjoints have been assembled.
             if let Primitive::Reshape(shape) = &step.op

@@ -18,12 +18,9 @@ impl Program {
         out
     }
     fn walk(&self, path: &mut Vec<usize>, out: &mut Vec<ProgramEffect>) {
-        for (i, step) in self.body.steps.iter().enumerate() {
-            if step.result_index == 1 {
-                continue;
-            }
+        for (i, group) in self.groups().enumerate() {
             path.push(i);
-            step.op.collect_effects(path, out);
+            group[0].op.collect_effects(path, out);
             path.pop();
         }
     }

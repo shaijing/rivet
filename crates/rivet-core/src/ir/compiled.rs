@@ -320,13 +320,14 @@ fn lift_draws(p: &Program) -> Result<Option<(Program, Vec<super::RandomDraw>)>> 
     let mut next = n;
     let remap = |id: usize| if id < n { id } else { id + draws.len() };
     let mut trace = super::Trace::new(&input)?;
-    for step in &p.body.steps {
+    for group in p.groups() {
+        let step = &group[0];
         if matches!(step.op, Primitive::Random(_)) {
             trace.push(Primitive::StopGradient, &[next], &step.spec)?;
             next += 1;
         } else {
             let args = step.args.iter().copied().map(remap).collect::<Vec<_>>();
-            trace.push(step.op.clone(), &args, &step.spec)?;
+            trace.push_group(group, &args)?;
         }
     }
     let native = trace.finish(

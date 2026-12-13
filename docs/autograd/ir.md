@@ -26,6 +26,56 @@ fn transpose(p: &VerifiedLinearProgram) -> Result<VerifiedLinearProgram, Error>;
 
 枚举只展示首批指令。验证态的字段和构造器私有，程序通过验证后不可变。普通 `Program` 和未验证的草稿在 Rust 中无法传给 `transpose`。Python 接口也检查句柄类型和状态。对外的 `linear_transpose` 接受已验证的映射，若允许传函数，先用受限输入追踪并验证线性性。对非线性函数必须显式指定求值点做线性化，不能暗中在零点取导。
 
+## 多结果操作
+
+`Program` 和 `FrozenProgram` 都提供按操作排列的 `operations` 和按 SSA 值编号排列的 `values`。Rust 用同名方法，Python 用属性。操作的 `operands` 和 `results` 保存值 ID，`outputs` 则记录整个程序的返回顺序，允许重复引用。每个值都有独立的 `spec` 和 `producer`。参数的来源是入口参数序号，其他值的来源是操作序号和该操作的结果序号。所有编号从 0 开始，只在当前程序内有效。不要根据操作序号推算值 ID。
+
+例如，下面的 `scan` 只执行一次。两个输入占据 ID 0、1，最终状态和历史序列分别占据 ID 2、3。返回顺序与循环体的产出顺序可以不同。
+
+```python
+from rivet import Tensor
+from rivet.autograd import FrozenBuilder, make_ir, scan
+
+def run(c, xs):
+    carry, ys = scan(lambda a, x: (a + x, a * x), c, xs)
+    return ys, carry
+
+args = Tensor(1.0), Tensor([2.0, 3.0])
+p = make_ir(run, *args).freeze()
+assert p.instruction_count == 1
+assert p.operations[0].results == [2, 3]
+assert p.outputs == [3, 2]
+assert p.values[3].producer.operation == 0
+assert p.values[3].producer.result == 1
+
+builder = FrozenBuilder(p.input_specs)
+history, final = builder.call(p, [0, 1])
+q = builder.finish([final, history, final])
+assert [v.item() for v in q(*args)[::2]] == [6, 6]
+```
+
+`FrozenBuilder` 组合已冻结的 CPU 程序。每次 `call` 创建一个闭合的 `rivet.call` 区域，操作数按输入叶子的顺序传入。可选参数 `outputs` 指定被调程序的返回位置，允许重排和重复。传入空列表时仍执行区域内的检查等效果，不分配结果 ID。`finish` 按值 ID 选取结果，Python 返回平坦元组。再次追加调用不会改变已冻结的快照。`as_program()` 和原生编译会内联调用，变换后应重新读取值 ID。
+
+```rust
+use rivet_core::{Device, Result, Tensor, autograd::{FrozenBuilder, TensorSpec, make_ir}};
+
+fn example() -> Result<()> {
+    let x = Tensor::full(2.0f64, (), &Device::Cpu)?;
+    let body = make_ir(
+        |a| Ok(vec![a[0].square()?, a[0].neg()?]),
+        &[TensorSpec::of(&x)],
+    )?.freeze(false)?;
+    let mut b = FrozenBuilder::new(body.inputs())?;
+    let ids = b.call(&body, &[0], None)?;
+    let p = b.finish(&[ids[1], ids[0]])?;
+    assert_eq!(p.operations().len(), 1);
+    assert_eq!(p.run(&[x])?[0].to_scalar::<f64>()?, -2.0);
+    Ok(())
+}
+```
+
+底层 `rivet_ir::Builder::push_many` 一次插入整条操作，在分配 ID 前校验结果签名。`ExecutionPlan.steps` 每项为一个 `FrozenOp`，`values` 保留 `ValueInfo` 表。`slots` 单独保存执行时的存储槽，未使用的结果可以没有槽。单结果兼容接口 `Program.instructions` 的规格字段只描述第一个结果，检查所有结果应按 `operations` 中的 ID 查询 `values`。
+
 ## 验证顺序
 
 1. 检查所属程序、编号范围、定义唯一性、先定义后使用、参数及返回签名。检查残差绑定数量、shape、dtype 和设备。

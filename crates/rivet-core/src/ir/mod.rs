@@ -37,7 +37,10 @@ pub use partial::{
     OutputMapping, PartialEvalPolicy, PartialEvalResult, ResidualSchema, partial_eval,
 };
 mod staging;
-pub use staging::{FrozenProgram, IrLinearization, StatefulProgram};
+pub use staging::{
+    FrozenBuilder, FrozenProgram, IrLinearization, OpId, OperationInfo, Producer, StatefulProgram,
+    ValueId as FrozenValueId, ValueInfo,
+};
 mod primitive;
 mod random;
 mod registry;
@@ -109,9 +112,11 @@ impl TensorSpec {
     }
 }
 
-/// One array-producing instruction. Operands name inputs or earlier results.
+/// An operation and its SSA result IDs. The legacy spec describes result zero.
+/// See Program::values for the complete signature.
 #[derive(Clone, Debug)]
 pub struct Instruction {
+    pub results: Vec<usize>,
     pub op: Primitive,
     pub args: Vec<usize>,
     pub spec: TensorSpec,
@@ -198,6 +203,36 @@ impl Expr {
             inputs: self.inputs.clone(),
             spec,
         })
+    }
+    fn bind_many(&self, ops: &[Primitive], args: &[&Self]) -> Result<Vec<Self>> {
+        for arg in args {
+            self.check_scan_peer(arg)?;
+        }
+        let operands = args.iter().map(|x| x.id()).collect::<Vec<_>>();
+        let inputs = args.iter().map(|x| x.spec()).collect::<Vec<_>>();
+        let specs = ops
+            .iter()
+            .map(|op| op.infer(&inputs))
+            .collect::<Result<Vec<_>>>()?;
+        let owner = self
+            .trace
+            .upgrade()
+            .ok_or_else(|| invalid("expression escaped its trace"))?;
+        let mut guard = owner.lock().map_err(|_| invalid("trace lock poisoned"))?;
+        let trace = guard
+            .as_mut()
+            .ok_or_else(|| invalid("trace already closed"))?;
+        let ids = trace.push_many(ops, &operands, &specs)?;
+        Ok(ids
+            .into_iter()
+            .zip(specs)
+            .map(|(id, spec)| Self {
+                trace: self.trace.clone(),
+                id: ValueId(self.id.0, id),
+                inputs: self.inputs.clone(),
+                spec,
+            })
+            .collect())
     }
     /// Capture an untracked constant in the innermost active SSA trace.
     pub fn capture(value: &Tensor) -> Result<Self> {
@@ -373,15 +408,22 @@ impl Program {
     pub fn inputs(&self) -> &[TensorSpec] {
         &self.body.inputs
     }
+    fn groups(&self) -> impl DoubleEndedIterator<Item = &[Definition]> {
+        let inputs = self.inputs().len();
+        self.body.plan.steps.iter().map(move |op| {
+            let start = op.results[0] - inputs;
+            &self.body.steps[start..start + op.results.len()]
+        })
+    }
     pub fn instructions(&self) -> &[Instruction] {
         self.inspection.get_or_init(|| {
-            self.body
-                .steps
-                .iter()
-                .map(|s| Instruction {
-                    op: s.op.clone(),
-                    args: s.args.clone(),
-                    spec: s.spec.clone(),
+            self.operations()
+                .zip(self.groups())
+                .map(|(operation, group)| Instruction {
+                    results: operation.results.clone(),
+                    op: group[0].op.clone(),
+                    args: operation.operands.clone(),
+                    spec: group[0].spec.clone(),
                 })
                 .collect()
         })

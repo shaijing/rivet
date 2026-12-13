@@ -213,7 +213,8 @@ impl Program {
                 for (input, dim) in inputs.iter().zip(positions) {
                     values.push(Value::input(input, dim)?);
                 }
-                for step in &self.body.steps {
+                for group in self.groups() {
+                    let step = &group[0];
                     if let Primitive::Random(draw) = &step.op {
                         let draw = match randomness {
                             VmapRandomness::Error => {
@@ -241,6 +242,29 @@ impl Program {
                         }
                         mapped = true;
                     }
+                    if group.len() > 1 {
+                        let args = step
+                            .args
+                            .iter()
+                            .map(|&id| values[id].output(size, mapped.then_some(0)))
+                            .collect::<Result<Vec<_>>>()?;
+                        let mut ops = vec![];
+                        for s in group {
+                            let mut op = s.op.clone();
+                            if mapped && let Primitive::Loop(l) = &mut op {
+                                l.map_axis(randomness, step.op.has_random())?;
+                            }
+                            ops.push(op)
+                        }
+                        let refs = args.iter().collect::<Vec<_>>();
+                        values.extend(
+                            anchor
+                                .bind_many(&ops, &refs)?
+                                .into_iter()
+                                .map(|expr| Value { expr, mapped }),
+                        );
+                        continue;
+                    }
                     let expr = if mapped {
                         let x = &values[step.args[0]];
                         let shape = &step.spec.shape;
@@ -248,23 +272,7 @@ impl Program {
                         match &step.op {
                             Loop(l) => {
                                 let mut l = l.clone();
-                                if l.info.batch_rank >= 64 {
-                                    return Err(invalid("too many nested loop batch axes"));
-                                }
-                                if step.op.has_random() {
-                                    match randomness {
-                                        VmapRandomness::Error => {
-                                            return Err(invalid(
-                                                "random operation inside vmap with randomness='error'",
-                                            ));
-                                        }
-                                        VmapRandomness::Different => {
-                                            l.info.streams |= 1 << l.info.batch_rank
-                                        }
-                                        VmapRandomness::Same => {}
-                                    }
-                                }
-                                l.info.batch_rank += 1;
+                                l.map_axis(randomness, step.op.has_random())?;
                                 let args = step
                                     .args
                                     .iter()
@@ -377,5 +385,26 @@ impl Program {
             },
             &specs,
         )
+    }
+}
+
+impl super::loops::Loop {
+    fn map_axis(&mut self, randomness: VmapRandomness, random: bool) -> Result<()> {
+        if self.info.batch_rank >= 64 {
+            return Err(invalid("too many nested loop batch axes"));
+        }
+        if random {
+            match randomness {
+                VmapRandomness::Error => {
+                    return Err(invalid(
+                        "random operation inside vmap with randomness='error'",
+                    ));
+                }
+                VmapRandomness::Different => self.info.streams |= 1 << self.info.batch_rank,
+                VmapRandomness::Same => {}
+            }
+        }
+        self.info.batch_rank += 1;
+        Ok(())
     }
 }

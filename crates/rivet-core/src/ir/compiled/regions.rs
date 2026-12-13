@@ -37,14 +37,15 @@ impl Plan {
             let start = i;
             let stage = if let Primitive::Loop(region) = &steps[i].op {
                 let inputs = steps[i].args.clone();
-                let mut outputs = vec![n + i];
+                let rivet_ir::Producer::Operation { operation, .. } =
+                    p.body.plan.values[n + i].producer
+                else {
+                    unreachable!("verified result")
+                };
+                let outputs = p.body.plan.steps[operation].results.to_vec();
                 let mut region = region.clone();
                 region.compile_regions(&mut record)?;
-                i += 1;
-                if steps.get(i).is_some_and(|s| s.result_index == 1) {
-                    outputs.push(n + i);
-                    i += 1;
-                }
+                i += outputs.len();
                 Stage {
                     inputs,
                     outputs,

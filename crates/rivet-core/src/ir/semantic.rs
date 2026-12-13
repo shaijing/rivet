@@ -14,12 +14,19 @@ enum Operation<'a> {
 }
 
 impl<'a> SemanticKey<'a> {
-    fn signature(self) -> (&'a [TensorType], &'a [TensorType], &'a [usize], usize) {
+    fn signature(
+        self,
+    ) -> (
+        &'a [TensorType],
+        &'a [TensorType],
+        &'a [usize],
+        &'a [rivet_ir::ValueInfo],
+    ) {
         let p = self.0;
-        (&p.inputs, &p.outputs, &p.returns, p.steps.len())
+        (&p.inputs, &p.outputs, &p.returns, &p.values)
     }
 
-    fn steps(self) -> impl Iterator<Item = (Operation<'a>, &'a [usize], &'a TensorType)> {
+    fn steps(self) -> impl Iterator<Item = (Operation<'a>, &'a [usize], &'a [usize])> {
         self.0.steps.iter().map(|step| {
             let op = match &step.op {
                 Op::Region(kind, bodies) => {
@@ -27,7 +34,7 @@ impl<'a> SemanticKey<'a> {
                 }
                 op => Operation::Leaf(op),
             };
-            (op, step.args.as_slice(), &step.result)
+            (op, step.operands.as_slice(), step.results.as_slice())
         })
     }
 }

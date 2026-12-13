@@ -11,6 +11,7 @@ mod jet;
 mod jit;
 pub(crate) mod linear;
 mod mapping;
+mod operations;
 mod partial;
 mod registry;
 use super::tree::Tree;
@@ -32,6 +33,7 @@ use rivet_core::{
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
+    operations::register(m)?;
     m.add_class::<backend::Registry>()?;
     expression::register(m)?;
     m.add_class::<frozen::PyFrozenProgram>()?;
@@ -142,7 +144,7 @@ impl PyProgram {
     }
     #[getter]
     fn instruction_count(&self) -> usize {
-        self.inner.instructions().len()
+        self.inner.operations().len()
     }
     #[getter]
     fn instructions(&self) -> Vec<(PyPrimitive, Vec<usize>, PyTensorSpec)> {

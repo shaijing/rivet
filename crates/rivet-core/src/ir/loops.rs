@@ -573,9 +573,15 @@ impl Expr {
             },
             vec![body],
         );
-        let carry = self.bind(Primitive::Loop(op.clone()), &refs)?;
+        let carry = Primitive::Loop(op.clone());
         op.info.history = true;
-        Ok((carry, self.bind(Primitive::Loop(op), &refs)?))
+        let mut values = self
+            .bind_many(&[carry, Primitive::Loop(op)], &refs)?
+            .into_iter();
+        Ok((
+            values.next().expect("carry"),
+            values.next().expect("history"),
+        ))
     }
     /// Trace a static range once. The index is a discrete scalar expression.
     pub fn fori_loop(
