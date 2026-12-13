@@ -1,5 +1,5 @@
 //! Split a verified straight-line block without executing its operations.
-use super::{FrozenProgram, Primitive, Program, TensorSpec, invalid};
+use super::{FrozenProgram, Program, TensorSpec, invalid};
 use crate::{Result, Tensor};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -106,14 +106,7 @@ impl Program {
     pub(super) fn known_values(&self, inputs: &[bool]) -> Vec<bool> {
         let mut known = inputs.to_vec();
         for step in &self.body.steps {
-            let pure = !step.op.observable()
-                && !matches!(
-                    step.op,
-                    Primitive::Loop(_)
-                        | Primitive::Branch(_)
-                        | Primitive::Custom(_)
-                        | Primitive::Remat(_)
-                );
+            let pure = step.op.rule().partial_eval == super::PartialEvalRule::Fold;
             known.push(pure && step.args.iter().all(|&id| known[id]));
         }
         known

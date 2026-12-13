@@ -59,68 +59,6 @@ pub enum Primitive {
 }
 
 impl Primitive {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Constant(_) => "constant",
-            Self::Scalar(..) => "scalar",
-            Self::Custom(c) => c.name(),
-            Self::Remat(_) => "checkpoint",
-            Self::Loop(l) => l.name(),
-            Self::Branch(b) => b.name(),
-            Self::Random(draw) => draw.name(),
-            Self::Add => "add",
-            Self::Sub => "sub",
-            Self::Mul => "mul",
-            Self::Div => "div",
-            Self::Pow => "pow",
-            Self::Atan2 => "atan2",
-            Self::Hypot => "hypot",
-            Self::Matmul => "matmul",
-            Self::Index(action) | Self::IndexedAdd(action) => action.name(),
-            Self::Neg => "neg",
-            Self::Sin => "sin",
-            Self::Cos => "cos",
-            Self::Exp => "exp",
-            Self::Log => "log",
-            Self::Tanh => "tanh",
-            Self::Sqrt => "sqrt",
-            Self::Sigmoid => "sigmoid",
-            Self::Special(op) => op.name(),
-            Self::Powf(_) => "powf",
-            Self::Sum(..) => "sum",
-            Self::Mean(..) => "mean",
-            Self::Reshape(_) => "reshape",
-            Self::Permute(_) => "permute",
-            Self::Broadcast(_) => "broadcast",
-            Self::Cast(_) => "cast",
-            Self::Less => "lt",
-            Self::LoopGuard => "loop_guard",
-            Self::LoopIndex => "loop_index",
-            Self::StopGradient => "stop_gradient",
-        }
-    }
-
-    pub fn arity(&self) -> usize {
-        match self {
-            Self::Custom(c) => c.arity(),
-            Self::Loop(l) => l.arity(),
-            Self::Branch(b) => b.arity(),
-            Self::Constant(_) | Self::Scalar(..) | Self::Random(_) => 0,
-            Self::LoopGuard
-            | Self::Less
-            | Self::Add
-            | Self::Sub
-            | Self::Mul
-            | Self::Div
-            | Self::Pow
-            | Self::Atan2
-            | Self::Hypot
-            | Self::Matmul
-            | Self::IndexedAdd(_) => 2,
-            _ => 1,
-        }
-    }
-
     fn check_arity(&self, count: usize) -> Result<()> {
         let expected = self.arity();
         if count != expected {
@@ -211,81 +149,66 @@ impl Primitive {
                 });
             }
         }
-        let shape = match self {
-            Self::LoopGuard => return Ok(inputs[1].clone()),
-            Self::LoopIndex => return Ok(inputs[0].clone()),
-            Self::Less => inputs[0]
+        use super::AbstractEvalRule as A;
+        let shape = match self.rule().abstract_eval {
+            A::Preserve => inputs[0].shape.clone(),
+            A::Binary => inputs[0]
                 .shape
                 .broadcast_shape_binary_op(&inputs[1].shape)?,
-            Self::Custom(c) => return c.infer(inputs),
-            Self::Remat(p) => return p.remat_output(inputs[0]),
-            Self::Loop(l) => return l.infer(inputs),
-            Self::Branch(b) => return b.infer(inputs),
-            Self::Cast(dtype) => {
-                self.check_type(*dtype, &inputs[0].device)?;
-                return TensorSpec::new(&inputs[0].shape, *dtype, inputs[0].device.clone());
-            }
-            Self::Constant(t) => {
-                self.check_constant(t)?;
-                return Ok(TensorSpec::of(t));
-            }
-            Self::Random(draw) => {
-                let spec = draw.spec();
-                self.check_type(spec.dtype, &spec.device)?;
-                check_extent(&spec.shape, spec.dtype)?;
-                return Ok(spec.clone());
-            }
-            Self::Scalar(_, dtype) => {
-                self.check_type(*dtype, &Device::Cpu)?;
-                return TensorSpec::new((), *dtype, Device::Cpu);
-            }
-            Self::Add
-            | Self::Sub
-            | Self::Mul
-            | Self::Div
-            | Self::Pow
-            | Self::Atan2
-            | Self::Hypot => inputs[0]
-                .shape
-                .broadcast_shape_binary_op(&inputs[1].shape)?,
-            Self::Index(action) => return action.infer(inputs[0]),
-            Self::IndexedAdd(action) => return action.infer_add(inputs[0], inputs[1]),
-            Self::Matmul => matmul_shape(&inputs[0].shape, &inputs[1].shape)?,
-            Self::Sum(axes, keep) | Self::Mean(axes, keep) => reduction_shape(
-                &inputs[0].shape,
-                axes,
-                *keep,
-                matches!(self, Self::Mean(..)),
-            )?,
-            Self::Reshape(target) => {
-                let from = &inputs[0].shape;
-                if from.elem_count() != target.checked_elem_count()? {
-                    return Err(Error::InvalidReshape {
-                        from: from.dims().to_vec(),
-                        to: target.dims().to_vec(),
-                    });
+            A::Matrix => matmul_shape(&inputs[0].shape, &inputs[1].shape)?,
+            A::Specific => match self {
+                Self::LoopGuard => return Ok(inputs[1].clone()),
+                Self::Custom(c) => return c.infer(inputs),
+                Self::Remat(p) => return p.remat_output(inputs[0]),
+                Self::Loop(l) => return l.infer(inputs),
+                Self::Branch(b) => return b.infer(inputs),
+                Self::Cast(dtype) => {
+                    self.check_type(*dtype, &inputs[0].device)?;
+                    return TensorSpec::new(&inputs[0].shape, *dtype, inputs[0].device.clone());
                 }
-                target.clone()
-            }
-            Self::Permute(order) => Layout::contiguous(&inputs[0].shape)
-                .permute(order)?
-                .shape()
-                .clone(),
-            Self::Broadcast(target) => {
-                Layout::contiguous(&inputs[0].shape).broadcast_as(target)?;
-                target.clone()
-            }
-            Self::Neg
-            | Self::Sin
-            | Self::Cos
-            | Self::Exp
-            | Self::Log
-            | Self::Tanh
-            | Self::Sqrt
-            | Self::Sigmoid
-            | Self::Special(_)
-            | Self::Powf(_)
-            | Self::StopGradient => inputs[0].shape.clone(),
+                Self::Constant(t) => {
+                    self.check_constant(t)?;
+                    return Ok(TensorSpec::of(t));
+                }
+                Self::Random(draw) => {
+                    let spec = draw.spec();
+                    self.check_type(spec.dtype, &spec.device)?;
+                    check_extent(&spec.shape, spec.dtype)?;
+                    return Ok(spec.clone());
+                }
+                Self::Scalar(_, dtype) => {
+                    self.check_type(*dtype, &Device::Cpu)?;
+                    return TensorSpec::new((), *dtype, Device::Cpu);
+                }
+                Self::Index(action) => return action.infer(inputs[0]),
+                Self::IndexedAdd(action) => return action.infer_add(inputs[0], inputs[1]),
+
+                Self::Sum(axes, keep) | Self::Mean(axes, keep) => reduction_shape(
+                    &inputs[0].shape,
+                    axes,
+                    *keep,
+                    matches!(self, Self::Mean(..)),
+                )?,
+                Self::Reshape(target) => {
+                    let from = &inputs[0].shape;
+                    if from.elem_count() != target.checked_elem_count()? {
+                        return Err(Error::InvalidReshape {
+                            from: from.dims().to_vec(),
+                            to: target.dims().to_vec(),
+                        });
+                    }
+                    target.clone()
+                }
+                Self::Permute(order) => Layout::contiguous(&inputs[0].shape)
+                    .permute(order)?
+                    .shape()
+                    .clone(),
+                Self::Broadcast(target) => {
+                    Layout::contiguous(&inputs[0].shape).broadcast_as(target)?;
+                    target.clone()
+                }
+                _ => return Err(super::invalid("missing abstract evaluation rule")),
+            },
         };
         TensorSpec::new(shape, inputs[0].dtype, inputs[0].device.clone())
     }

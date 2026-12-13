@@ -38,16 +38,8 @@ pub(super) fn encode_special(special: Special) -> Op {
 pub(super) fn decode_special(name: &str, parameters: &[u64]) -> Result<Special> {
     let invalid_order = |_| invalid("invalid special function order");
     Ok(match (name, parameters) {
-        ("erf", []) => Special::Erf,
-        ("erfc", []) => Special::Erfc,
-        ("erfinv", []) => Special::Erfinv,
-        ("gamma", []) => Special::Gamma,
-        ("lgamma", []) => Special::Lgamma,
-        ("digamma", []) => Special::Digamma,
-        ("log_ndtr", []) => Special::LogNdtr,
-        ("positive_lgamma", []) => Special::PositiveLgamma,
-        ("log_ndtr_slope", []) => Special::LogNdtrSlope,
-        ("log_ndtr_remainder", []) => Special::LogNdtrRemainder,
+        (name, []) => Special::from_name(name)
+            .ok_or_else(|| invalid("invalid special function or parameters"))?,
         ("polygamma", &[order]) => Special::Polygamma(order.try_into().map_err(invalid_order)?),
         ("bessel_jn", &[order]) => Special::BesselJn(order.try_into().map_err(invalid_order)?),
         ("bessel_yn", &[order]) => Special::BesselYn(order.try_into().map_err(invalid_order)?),

@@ -83,15 +83,6 @@ impl PyPrimitive {
                 value.ok_or_else(|| missing("value"))?.extract()?,
                 dtype_from_name(dtype.unwrap_or("float64"))?,
             ),
-            "lt" => Less,
-            "add" => Add,
-            "sub" => Sub,
-            "mul" => Mul,
-            "div" => Div,
-            "pow" => Pow,
-            "atan2" => Atan2,
-            "hypot" => Hypot,
-            "matmul" => Matmul,
             "index_add" | "scatter_add" | "index_select" | "gather" => {
                 let action = IndexAction::new(
                     &shape.ok_or_else(|| missing("shape"))?.into(),
@@ -108,15 +99,6 @@ impl PyPrimitive {
                     IndexedAdd(action.transpose())
                 }
             }
-            "neg" => Neg,
-            "sin" => Sin,
-            "cos" => Cos,
-            "exp" => Exp,
-            "log" => Log,
-            "tanh" => Tanh,
-            "sqrt" => Sqrt,
-            "sigmoid" => Sigmoid,
-            "positive_lgamma" => Special(rivet_core::Special::PositiveLgamma),
             "betainc" | "beta_density" => {
                 let op = rivet_core::Special::betainc(
                     a.ok_or_else(|| missing("a"))?,
@@ -143,18 +125,9 @@ impl PyPrimitive {
                     rivet_core::Special::BesselYn(order)
                 })
             }
-            "erf" => Special(rivet_core::Special::Erf),
-            "erfc" => Special(rivet_core::Special::Erfc),
-            "erfinv" => Special(rivet_core::Special::Erfinv),
-            "gamma" => Special(rivet_core::Special::Gamma),
-            "lgamma" => Special(rivet_core::Special::Lgamma),
-            "digamma" => Special(rivet_core::Special::Digamma),
             "polygamma" => Special(rivet_core::Special::Polygamma(
                 order.ok_or_else(|| missing("order"))?,
             )),
-            "log_ndtr" => Special(rivet_core::Special::LogNdtr),
-            "log_ndtr_slope" => Special(rivet_core::Special::LogNdtrSlope),
-            "log_ndtr_remainder" => Special(rivet_core::Special::LogNdtrRemainder),
             "powf" => Powf(exponent.ok_or_else(|| missing("exponent"))?),
             "sum" => Sum(
                 axes.ok_or_else(|| missing("axes"))?,
@@ -168,8 +141,8 @@ impl PyPrimitive {
             "permute" => Permute(axes.ok_or_else(|| missing("axes"))?),
             "broadcast" => Broadcast(shape.ok_or_else(|| missing("shape"))?.into()),
             "cast" => Cast(dtype_from_name(dtype.ok_or_else(|| missing("dtype"))?)?),
-            "stop_gradient" => StopGradient,
-            _ => return Err(PyValueError::new_err(format!("unknown primitive {name:?}"))),
+            _ => Primitive::from_name(name)
+                .ok_or_else(|| PyValueError::new_err(format!("unknown primitive {name:?}")))?,
         };
         // Validate captures and literals before the Python handle can retain
         // an invalid or graph-bearing constant beyond its trace.

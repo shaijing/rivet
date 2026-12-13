@@ -12,6 +12,22 @@ from rivet import Tensor, _rivet, autograd
 ROOT = Path(__file__).resolve().parents[3]
 STUB = ast.parse((ROOT / "src/rivet/autograd.pyi").read_text()).body
 CLASSES = {node.name: node for node in STUB if isinstance(node, ast.ClassDef)}
+# The shared stubs describe both wheels. These exports are gated by the
+# nvidia-cuda feature in PyO3 and in rivet.autograd.
+CUDA_CLASSES = {
+    "CudaDonationBuffer",
+    "CudaLinearMap",
+    "CudaLinearizedProgram",
+    "CudaMesh",
+    "CudaMeshProgram",
+    "CudaProgram",
+}
+CUDA_METHODS = {
+    ("Program", "compile_cuda"),
+    ("Program", "linearize_cuda"),
+    ("FrozenProgram", "compile_cuda"),
+}
+CUDA_ENABLED = hasattr(_rivet, "CudaDevice")
 
 
 def test_exported_autograd_names_match_stub_and_native_types():
@@ -23,6 +39,9 @@ def test_exported_autograd_names_match_stub_and_native_types():
             alias = node.targets[0].id
             names.add(alias)
             assert getattr(autograd, alias) is getattr(autograd, node.value.id)
+    if not CUDA_ENABLED:
+        assert CUDA_CLASSES <= names
+        names -= CUDA_CLASSES
     assert len(autograd.__all__) == len(set(autograd.__all__))
     assert set(autograd.__all__) == {n for n in names if not n.startswith("_")}
     for name, obj in vars(_rivet).items():
@@ -98,6 +117,9 @@ def test_public_functions_and_class_members_accept_declared_calls():
             if method.name == "__init__":
                 check_signature(cls, method, constructor=True)
             if method.name.startswith("_"):
+                continue
+            if not CUDA_ENABLED and (name, method.name) in CUDA_METHODS:
+                assert not hasattr(cls, method.name)
                 continue
             declared.add(method.name)
             attr = getattr(cls, method.name)

@@ -34,24 +34,7 @@ pub(crate) fn polar(angle: bool) -> Primitive {
 }
 
 pub(crate) fn supports(op: &Primitive) -> bool {
-    use Primitive::*;
-    matches!(
-        op,
-        Special(_)
-            | Sin
-            | Cos
-            | Exp
-            | Log
-            | Tanh
-            | Sigmoid
-            | Sqrt
-            | Powf(_)
-            | Div
-            | Pow
-            | Atan2
-            | Hypot
-            | Mean(..)
-    )
+    op.rule().linearize == crate::ir::LinearizeRule::Diagonal
 }
 
 /// Coefficient for one active operand occurrence. Binary operands are

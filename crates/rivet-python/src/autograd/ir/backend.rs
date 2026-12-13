@@ -248,3 +248,46 @@ impl Registry {
         })
     }
 }
+
+#[pymethods]
+impl Registry {
+    fn register_lowering(
+        &mut self,
+        py: Python<'_>,
+        name: &str,
+        definition: &super::registry::PyDefinition,
+        program: &super::PyProgram,
+    ) -> PyResult<()> {
+        py.detach(|| {
+            self.0
+                .register_lowering(name, &definition.inner, &program.inner)
+        })
+        .map_err(failure)
+    }
+    fn lower(
+        &self,
+        py: Python<'_>,
+        name: &str,
+        definition: &super::registry::PyDefinition,
+    ) -> PyResult<PyFrozenProgram> {
+        let inner = py
+            .detach(|| self.0.lower(name, &definition.inner))
+            .map_err(failure)?;
+        let tree = definition.program.get();
+        Ok(PyFrozenProgram {
+            inner,
+            input: tree.input.copy(py, true),
+            output: tree.output.copy(py, true),
+        })
+    }
+    #[pyo3(signature=(name,definition,device=None))]
+    fn compile_primitive(
+        &self,
+        py: Python<'_>,
+        name: &str,
+        definition: &super::registry::PyDefinition,
+        device: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        self.compile(py, name, &self.lower(py, name, definition)?, device)
+    }
+}

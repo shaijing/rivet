@@ -1,5 +1,6 @@
 //! Compiler selection and bounded, process-local executable specialization.
 //! A fingerprint is diagnostic only. Cache hits compare all semantic fields.
+pub(super) mod lowering;
 use super::{CompiledProgram, FrozenProgram, cache::Entry};
 use crate::{Error, Result};
 use std::{
@@ -113,6 +114,7 @@ type Slot = Arc<Entry<BackendExecutable>>;
 /// CUDA executable identity because handles and uploads belong to that stream.
 pub struct BackendRegistry {
     compilers: BTreeMap<String, Arc<dyn CompilerBackend>>,
+    lowerings: std::collections::HashMap<lowering::LoweringKey, FrozenProgram>,
     capacity: usize,
     entries: Mutex<VecDeque<(Key, Slot)>>,
 }
@@ -130,6 +132,7 @@ impl BackendRegistry {
         compilers.insert("cuda".into(), Arc::new(Builtin::Cuda));
         Self {
             compilers,
+            lowerings: Default::default(),
             capacity,
             entries: Mutex::default(),
         }

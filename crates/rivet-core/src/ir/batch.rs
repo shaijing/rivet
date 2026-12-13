@@ -215,7 +215,9 @@ impl Program {
                 }
                 for group in self.groups() {
                     let step = &group[0];
-                    if let Primitive::Random(draw) = &step.op {
+                    if let (super::BatchingRule::Random, Primitive::Random(draw)) =
+                        (step.op.rule().batching, &step.op)
+                    {
                         let draw = match randomness {
                             VmapRandomness::Error => {
                                 return Err(invalid(
@@ -268,9 +270,10 @@ impl Program {
                     let expr = if mapped {
                         let x = &values[step.args[0]];
                         let shape = &step.spec.shape;
+                        use super::BatchingRule as B;
                         use Primitive::*;
-                        match &step.op {
-                            Loop(l) => {
+                        match (step.op.rule().batching, &step.op) {
+                            (B::Loop, Loop(l)) => {
                                 let mut l = l.clone();
                                 l.map_axis(randomness, step.op.has_random())?;
                                 let args = step
@@ -280,14 +283,14 @@ impl Program {
                                     .collect::<Result<Vec<_>>>()?;
                                 anchor.bind(Loop(l), &args.iter().collect::<Vec<_>>())?
                             }
-                            LoopGuard => anchor.bind(
+                            (B::Guard, LoopGuard) => anchor.bind(
                                 LoopGuard,
                                 &[
                                     &x.output(size, Some(0))?,
                                     &values[step.args[1]].output(size, Some(0))?,
                                 ],
                             )?,
-                            Custom(c) => {
+                            (B::Custom, Custom(c)) => {
                                 let args = step
                                     .args
                                     .iter()
@@ -298,7 +301,7 @@ impl Program {
                                     &args.iter().collect::<Vec<_>>(),
                                 )?
                             }
-                            Remat(p) => {
+                            (B::Checkpoint, Remat(p)) => {
                                 x.output(size, Some(0))?
                                     .checkpoint(&p.vmap_with_randomness(
                                         size,
@@ -307,7 +310,7 @@ impl Program {
                                         randomness,
                                     )?)?
                             }
-                            Branch(b) => {
+                            (B::Branch, Branch(b)) => {
                                 // A scalar selector stays lazy. Existing selector axes
                                 // must remain a prefix of the result across nested maps.
                                 let select_lanes = x.mapped || b.rank != 0;
@@ -326,21 +329,21 @@ impl Program {
                                     &args.iter().collect::<Vec<_>>(),
                                 )?
                             }
-                            Less | Add | Sub | Mul | Div | Pow | Atan2 | Hypot => {
+                            (B::Binary, _) => {
                                 let lhs = x.align(shape.rank())?;
                                 let rhs = values[step.args[1]].align(shape.rank())?;
                                 anchor.bind(step.op.clone(), &[&lhs, &rhs])?
                             }
-                            Index(action) => {
+                            (B::Index, Index(action)) => {
                                 anchor.bind(Index(action.batched(size)?), &[&x.expr])?
                             }
-                            IndexedAdd(action) => {
+                            (B::IndexedAdd, IndexedAdd(action)) => {
                                 let base = x.output(size, Some(0))?;
                                 let source = values[step.args[1]].output(size, Some(0))?;
                                 anchor.bind(IndexedAdd(action.batched(size)?), &[&base, &source])?
                             }
-                            Matmul => x.matmul(&values[step.args[1]], size, shape)?,
-                            Sum(axes, keep) | Mean(axes, keep) => {
+                            (B::Matrix, _) => x.matmul(&values[step.args[1]], size, shape)?,
+                            (B::Reduce, Sum(axes, keep) | Mean(axes, keep)) => {
                                 let shifted = axes.iter().map(|&a| a + 1).collect::<Vec<_>>();
                                 if matches!(step.op, Sum(..)) {
                                     x.expr.sum(&shifted, *keep)?
@@ -348,23 +351,18 @@ impl Program {
                                     x.expr.mean(&shifted, *keep)?
                                 }
                             }
-                            Reshape(_) => x.expr.reshape(leading(size, shape))?,
-                            Broadcast(_) => {
+                            (B::Reshape, _) => x.expr.reshape(leading(size, shape))?,
+                            (B::Broadcast, _) => {
                                 x.align(shape.rank())?.broadcast_as(leading(size, shape))?
                             }
-                            Permute(axes) => {
+                            (B::Permute, Permute(axes)) => {
                                 let order = std::iter::once(0)
                                     .chain(axes.iter().map(|&a| a + 1))
                                     .collect::<Vec<_>>();
                                 x.expr.permute(&order)?
                             }
-                            Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Special(_)
-                            | Powf(_) | Cast(_) | LoopIndex | StopGradient => {
-                                anchor.bind(step.op.clone(), &[&x.expr])?
-                            }
-                            Constant(_) | Scalar(..) | Random(_) => {
-                                unreachable!("constant has no mapped operands")
-                            }
+                            (B::Unary, _) => anchor.bind(step.op.clone(), &[&x.expr])?,
+                            _ => return Err(invalid("invalid batching rule")),
                         }
                     } else {
                         let args = step

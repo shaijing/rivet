@@ -1,8 +1,12 @@
-//! A registry owns immutable, signature-specialized decompositions. Resolution
-//! happens before replay, so emitted programs contain only checked built-ins.
-//! Already lowered programs keep their original semantics across upgrades.
+//! Static built-in rules and versioned, signature-specialized definitions.
+//! Resolve before replay so emitted programs keep their original semantics
+//! after a registry upgrade and carry no mutable registry references.
+mod matrix;
+pub use matrix::PrimitiveRule;
+mod rules;
 use super::{Primitive, Program, TensorSpec, Trace};
 use crate::{Error, Result};
+pub use rules::*;
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
@@ -66,11 +70,32 @@ pub enum PrimitiveTransform {
     Grad,
     /// Leading batch axis of size two on all inputs and outputs.
     Vmap,
+    Jet,
+    PartialEval,
+    Effects,
+    /// Structural lowering checks, without running a compiler or device.
+    Native,
+    Cuda,
     /// Invokes the native compiler, including its host toolchain checks.
     Compile,
 }
 
 impl PrimitiveTransform {
+    /// Matrix probes never invoke a compiler. Compile is an explicit opt-in.
+    pub const MATRIX: &[Self] = &[
+        Self::Infer,
+        Self::Execute,
+        Self::Linearize,
+        Self::Jvp,
+        Self::Vjp,
+        Self::Grad,
+        Self::Vmap,
+        Self::Jet,
+        Self::PartialEval,
+        Self::Effects,
+        Self::Native,
+        Self::Cuda,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Infer => "infer",
@@ -80,18 +105,58 @@ impl PrimitiveTransform {
             Self::Vjp => "vjp",
             Self::Grad => "grad",
             Self::Vmap => "vmap",
+            Self::Jet => "jet",
+            Self::PartialEval => "partial_eval",
+            Self::Effects => "effects",
+            Self::Native => "native",
+            Self::Cuda => "cuda",
             Self::Compile => "compile",
         }
     }
 
-    fn check(self, program: &Program) -> Result<()> {
+    fn check(self, definition: &PrimitiveDefinition) -> Result<()> {
+        let program = definition.program();
         match self {
             Self::Infer | Self::Execute => program.validate(),
-            Self::Linearize => program.linearize().map(drop),
+            Self::Linearize => definition.linearize().map(drop),
             Self::Jvp => program.jvp()?.validate(),
             Self::Vjp => program.vjp()?.validate(),
             Self::Grad => program.grad()?.validate(),
-            Self::Vmap => program.vmap(2, &[Some(0)], &[Some(0)])?.validate(),
+            Self::Vmap => definition
+                .vmap(
+                    2,
+                    &[Some(0)],
+                    &[Some(0)],
+                    crate::autograd::VmapRandomness::Error,
+                )?
+                .validate(),
+            Self::Jet => program.jet(2, true)?.validate(),
+            Self::PartialEval => {
+                let known = (0..program.inputs().len())
+                    .map(|i| i % 2 == 0)
+                    .collect::<Vec<_>>();
+                for policy in [
+                    super::PartialEvalPolicy::Save,
+                    super::PartialEvalPolicy::Recompute,
+                ] {
+                    definition.partial_eval(&known, &policy)?;
+                }
+                Ok(())
+            }
+            Self::Effects => {
+                definition.effects();
+                Ok(())
+            }
+            Self::Native => super::compiled::check(
+                &program
+                    .freeze(false)?
+                    .restore()?
+                    .inline_remat()?
+                    .optimized()?,
+            ),
+            Self::Cuda => super::backend::lowering::check_cuda(
+                &program.freeze(false)?.restore()?.inline_remat()?.pruned(),
+            ),
             Self::Compile => program.compile().map(drop),
         }
     }
@@ -100,9 +165,10 @@ impl PrimitiveTransform {
 impl std::str::FromStr for PrimitiveTransform {
     type Err = Error;
     fn from_str(s: &str) -> Result<Self> {
-        use PrimitiveTransform::*;
-        [Infer, Execute, Linearize, Jvp, Vjp, Grad, Vmap, Compile]
-            .into_iter()
+        Self::MATRIX
+            .iter()
+            .copied()
+            .chain([Self::Compile])
             .find(|t| t.name() == s)
             .ok_or_else(|| invalid("unknown primitive transform"))
     }
@@ -150,22 +216,8 @@ impl PrimitiveTangent {
             if path == Unused {
                 continue;
             }
-            let stopped = step.spec.dtype.is_int()
-                || matches!(
-                    step.op,
-                    Primitive::Less
-                        | Primitive::LoopIndex
-                        | Primitive::StopGradient
-                        | Primitive::Powf(0.)
-                );
             for (pos, &arg) in step.args.iter().enumerate() {
-                let stopped = stopped
-                    || matches!(&step.op, Primitive::Loop(l) if !l.scan() && (pos==1||(!l.info.counted&&pos==2)))
-                    || pos == 0
-                        && matches!(
-                            step.op,
-                            Primitive::Branch(_) | Primitive::Custom(_) | Primitive::LoopGuard
-                        );
+                let stopped = step.spec.dtype.is_int() || step.op.stops_input(pos);
                 if activity[arg] != Active {
                     activity[arg] = if stopped { Zero } else { path };
                 }
@@ -200,14 +252,148 @@ impl PrimitiveCapability {
     }
 }
 
+/// Immutable, signature-specialized rule bundle. A built-in and a checked
+/// decomposition use the same Program transforms and frozen calling convention.
+#[derive(Clone, Debug)]
+pub struct PrimitiveDefinition {
+    id: Option<PrimitiveId>,
+    name: String,
+    version: u64,
+    program: Program,
+}
+impl PrimitiveDefinition {
+    pub fn new(name: &str, version: u64, program: Program) -> Result<Self> {
+        if name.is_empty() || name.trim() != name {
+            return Err(invalid(
+                "expected a nonempty primitive name without surrounding whitespace",
+            ));
+        }
+        if version == 0 {
+            return Err(invalid("expected a positive rule version"));
+        }
+        program.validate()?;
+        Ok(Self {
+            id: None,
+            name: name.into(),
+            version,
+            program,
+        })
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+    pub fn id(&self) -> Option<&PrimitiveId> {
+        self.id.as_ref()
+    }
+    pub fn program(&self) -> &Program {
+        &self.program
+    }
+    /// One abstract value per output occurrence, including repeated returns.
+    pub fn abstract_eval(&self) -> Vec<super::ValueType> {
+        let values = &self.program.body.plan.values;
+        self.program
+            .outputs()
+            .iter()
+            .map(|&id| values[id].ty.clone())
+            .collect()
+    }
+    pub fn execute(&self, inputs: &[crate::Tensor]) -> Result<Vec<crate::Tensor>> {
+        self.program.run(inputs)
+    }
+    pub fn replay(&self, inputs: &[super::Expr]) -> Result<Vec<super::Expr>> {
+        self.program.replay(inputs)
+    }
+    pub fn effects(&self) -> Vec<super::ProgramEffect> {
+        self.program.effects()
+    }
+    pub fn linearize(&self) -> Result<super::LinearizedProgram> {
+        self.program.linearize()
+    }
+    pub fn vmap(
+        &self,
+        size: usize,
+        inputs: &[Option<isize>],
+        outputs: &[Option<isize>],
+        randomness: crate::autograd::VmapRandomness,
+    ) -> Result<Program> {
+        self.program
+            .vmap_with_randomness(size, inputs, outputs, randomness)
+    }
+    pub fn partial_eval(
+        &self,
+        known: &[bool],
+        policy: &super::PartialEvalPolicy,
+    ) -> Result<super::PartialEvalResult> {
+        self.program.partial_eval(known, policy)
+    }
+    pub fn with_jvp(self, rule: &Program) -> Result<Self> {
+        Self::new(&self.name, self.version, self.program.custom_jvp(rule)?)
+    }
+    pub fn with_vjp(self, rule: &Program, supports_higher_order: bool) -> Result<Self> {
+        Self::new(
+            &self.name,
+            self.version,
+            self.program.custom_vjp(rule, supports_higher_order)?,
+        )
+    }
+    fn builtin(op: &Primitive, inputs: &[TensorSpec]) -> Result<Self> {
+        let args = inputs.iter().collect::<Vec<_>>();
+        let spec = op.infer(&args)?;
+        let mut trace = Trace::new(inputs)?;
+        let ids = (0..inputs.len()).collect::<Vec<_>>();
+        let outputs = if let Primitive::Loop(l) = op
+            && l.scan()
+            && !l.info.history
+            && l.info.input.is_none()
+        {
+            let mut history = l.clone();
+            history.info.history = true;
+            let y = history.infer(&args)?;
+            trace.push_many(&[op.clone(), Primitive::Loop(history)], &ids, &[spec, y])?
+        } else {
+            vec![trace.push(op.clone(), &ids, &spec)?]
+        };
+        let program = trace.finish(inputs.to_vec(), &outputs)?;
+        Ok(Self {
+            id: None,
+            name: op.name().into(),
+            version: op.rule().version,
+            program,
+        })
+    }
+    pub fn query(&self, transform: PrimitiveTransform) -> PrimitiveCapability {
+        let p = &self.program;
+        PrimitiveCapability {
+            name: self.name.clone(),
+            version: self.version,
+            transform,
+            outputs: p.output_specs(),
+            input_tangents: PrimitiveTangent::inputs(p.inputs(), Some(p)),
+            restriction: transform.check(self).err().map(|e| e.to_string()),
+        }
+    }
+    pub fn matrix(&self) -> Vec<PrimitiveCapability> {
+        PrimitiveTransform::MATRIX
+            .iter()
+            .map(|&t| self.query(t))
+            .collect()
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct PrimitiveRegistry {
-    entries: HashMap<String, (PrimitiveId, Program)>,
+    entries: HashMap<String, PrimitiveDefinition>,
 }
 
 impl PrimitiveRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+    pub fn builtins(&self) -> &'static [BuiltinRule] {
+        BUILTINS
     }
 
     /// Device-level declarations. A name in this catalogue need not have
@@ -237,7 +423,7 @@ impl PrimitiveRegistry {
         let mut ids = self
             .entries
             .values()
-            .map(|(id, _)| id.clone())
+            .filter_map(|d| d.id.clone())
             .collect::<Vec<_>>();
         ids.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         ids
@@ -250,21 +436,18 @@ impl PrimitiveRegistry {
         version: u64,
         decomposition: Program,
     ) -> Result<PrimitiveId> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        if name.is_empty() || name.trim() != name {
-            return Err(invalid(
-                "expected a nonempty primitive name without surrounding whitespace",
-            ));
-        }
-        if version == 0 {
-            return Err(invalid("expected a positive rule version"));
-        }
-        if decomposition.body.inputs.is_empty() || decomposition.body.outputs.is_empty() {
-            return Err(invalid("decomposition requires inputs and outputs"));
-        }
+        self.register_primitive(PrimitiveDefinition::new(name, version, decomposition)?)
+    }
 
-        let identity = match self.entries.get(name) {
-            Some((previous, _)) => {
+    pub fn register_primitive(
+        &mut self,
+        mut definition: PrimitiveDefinition,
+    ) -> Result<PrimitiveId> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let name = &definition.name;
+        let version = definition.version;
+        let identity = match self.entries.get(name).and_then(|d| d.id()) {
+            Some(previous) => {
                 if version <= previous.version {
                     return Err(invalid("rule version must increase"));
                 }
@@ -275,80 +458,77 @@ impl PrimitiveRegistry {
                 .map_err(|_| invalid("primitive identity exhausted"))?,
         };
         let id = PrimitiveId {
-            name: name.into(),
+            name: name.clone(),
             identity,
             version,
         };
-        self.entries
-            .insert(name.into(), (id.clone(), decomposition));
+        definition.id = Some(id.clone());
+        self.entries.insert(name.clone(), definition);
         Ok(id)
     }
 
-    /// Use the returned program's replay method inside an Expr trace, or run
-    /// it directly. This never dispatches a foreign callback.
-    pub fn resolve(&self, id: &PrimitiveId) -> Result<&Program> {
-        let (registered, program) = self
+    pub fn get(&self, id: &PrimitiveId) -> Result<&PrimitiveDefinition> {
+        let d = self
             .entries
             .get(id.name())
             .ok_or_else(|| invalid("unregistered primitive"))?;
+        let registered = d.id().expect("registered definition");
         if registered.identity != id.identity {
             return Err(invalid("foreign primitive identity"));
         }
         if registered.version != id.version {
             return Err(invalid("stale primitive rule version"));
         }
-        Ok(program)
+        Ok(d)
+    }
+    pub fn resolve(&self, id: &PrimitiveId) -> Result<&Program> {
+        Ok(self.get(id)?.program())
     }
 
-    /// Check signature and transform availability. Invalid identities are
-    /// errors, while unsupported signatures and transforms carry a diagnostic.
+    /// Bind attributes and validate the input signature before applying any rule.
+    pub fn definition<'a>(
+        &self,
+        op: impl Into<PrimitiveRef<'a>>,
+        inputs: &[TensorSpec],
+    ) -> Result<PrimitiveDefinition> {
+        match op.into() {
+            PrimitiveRef::Builtin(op) => PrimitiveDefinition::builtin(op, inputs),
+            PrimitiveRef::Extension(id) => {
+                let d = self.get(id)?;
+                if d.program.inputs() != inputs {
+                    return Err(invalid("primitive input signature mismatch"));
+                }
+                Ok(d.clone())
+            }
+        }
+    }
+
+    /// Invalid identities are errors. Signature rejection is a capability
+    /// result with a diagnostic and no inferred outputs.
     pub fn query<'a>(
         &self,
         op: impl Into<PrimitiveRef<'a>>,
         inputs: &[TensorSpec],
         transform: PrimitiveTransform,
     ) -> Result<PrimitiveCapability> {
-        let builtin;
-        let (name, version, program) = match op.into() {
-            PrimitiveRef::Builtin(op) => {
-                let args = inputs.iter().collect::<Vec<_>>();
-                builtin = op.infer(&args).and_then(|spec| {
-                    let mut trace = Trace::new(inputs)?;
-                    let out =
-                        trace.push(op.clone(), &(0..inputs.len()).collect::<Vec<_>>(), &spec)?;
-                    trace.finish(inputs.to_vec(), &[out])
-                });
-                (op.name(), 1, builtin.as_ref().map_err(ToString::to_string))
-            }
+        let op = op.into();
+        let (name, version) = match op {
+            PrimitiveRef::Builtin(p) => (p.name(), p.rule().version),
             PrimitiveRef::Extension(id) => {
-                let program = self.resolve(id)?;
-                let matched = if program.inputs() == inputs {
-                    Ok(program)
-                } else {
-                    Err(format!(
-                        "{} expected {:?}, got {inputs:?}",
-                        id.name(),
-                        program.inputs()
-                    ))
-                };
-                (id.name(), id.version(), matched)
+                self.get(id)?;
+                (id.name(), id.version())
             }
         };
-        let input_tangents = PrimitiveTangent::inputs(inputs, program.as_ref().ok().copied());
-        let mut outputs = Vec::new();
-        let restriction = program
-            .and_then(|p| {
-                outputs = p.output_specs();
-                transform.check(p).map_err(|e| e.to_string())
-            })
-            .err();
-        Ok(PrimitiveCapability {
-            name: name.into(),
-            version,
-            transform,
-            input_tangents,
-            outputs,
-            restriction,
+        Ok(match self.definition(op, inputs) {
+            Ok(d) => d.query(transform),
+            Err(err) => PrimitiveCapability {
+                name: name.into(),
+                version,
+                transform,
+                input_tangents: PrimitiveTangent::inputs(inputs, None),
+                outputs: vec![],
+                restriction: Some(err.to_string()),
+            },
         })
     }
 }

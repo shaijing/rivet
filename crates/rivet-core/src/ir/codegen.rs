@@ -353,7 +353,8 @@ impl Emitter<'_> {
                 Tanh => format!("tanh({a})"),
                 Sigmoid => format!("rv_sigmoid({a})"),
                 Special(op) => {
-                    let name = native_special(*op).expect("checked during lowering");
+                    let name = super::backend::lowering::native_symbol(op.name())
+                        .expect("checked during lowering");
                     match op {
                         crate::Special::BesselJn(n) | crate::Special::BesselYn(n) => {
                             format!("{name}({n}, {a})")
@@ -653,19 +654,6 @@ impl Emitter<'_> {
     }
 }
 
-fn native_special(op: crate::Special) -> Option<&'static str> {
-    match op {
-        crate::Special::Erf => Some("erf"),
-        crate::Special::Erfc => Some("erfc"),
-        crate::Special::Gamma => Some("tgamma"),
-        crate::Special::Lgamma => Some("lgamma"),
-        crate::Special::PositiveLgamma => Some("rv_positive_lgamma"),
-        crate::Special::BesselJn(_) => Some("jn"),
-        crate::Special::BesselYn(_) => Some("yn"),
-        _ => None,
-    }
-}
-
 pub(super) fn check(p: &Program) -> Result<()> {
     if let Some(s) = p
         .inputs()
@@ -681,11 +669,7 @@ pub(super) fn check(p: &Program) -> Result<()> {
     if let Some(s) = p.body.steps.iter().find(|s| {
         // C conversions from out-of-range floats to integers are undefined.
         matches!(s.op,Primitive::Cast(to) if to.is_int() && p.spec(s.args[0]).dtype.is_float())
-            || matches!(
-                s.op,
-                Primitive::Branch(_) | Primitive::LoopGuard | Primitive::LoopIndex
-            )
-            || matches!(s.op, Primitive::Special(op) if native_special(op).is_none())
+            || s.op.native_lowering().restriction().is_some()
     }) {
         return Err(Error::UnsupportedBackendOperation { op: s.op.name() });
     }

@@ -213,7 +213,7 @@ impl PyProgram {
 }
 
 #[pyclass(name = "LinearizedProgram", module = "rivet.autograd", frozen)]
-struct PyLinearizedProgram {
+pub(super) struct PyLinearizedProgram {
     pair: rivet_core::autograd::LinearizedProgram,
     input: Tree,
     output: Tree,
@@ -277,7 +277,7 @@ impl PyLinearizedProgram {
 
 #[pymethods]
 impl PyProgram {
-    fn linearize(&self, py: Python<'_>) -> PyResult<PyLinearizedProgram> {
+    pub(super) fn linearize(&self, py: Python<'_>) -> PyResult<PyLinearizedProgram> {
         let pair = py.detach(|| self.inner.linearize()).map_err(failure)?;
         Ok(PyLinearizedProgram {
             pair,

@@ -1,6 +1,6 @@
 //! Observable interpreter operations. Paths alternate instruction position
 //! and region number, ending with an instruction in the innermost program.
-use super::{Primitive, Program};
+use super::{EffectRule as E, Primitive, Program};
 use crate::RandomKey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,8 +37,8 @@ impl Program {
 }
 impl Primitive {
     pub(super) fn collect_effects(&self, path: &mut Vec<usize>, out: &mut Vec<ProgramEffect>) {
-        match self {
-            Primitive::Remat(body) => {
+        match (self.rule().effects, self) {
+            (E::Checkpoint, Primitive::Remat(body)) => {
                 out.push(ProgramEffect {
                     path: path.clone(),
                     op: "checkpoint",
@@ -49,7 +49,7 @@ impl Primitive {
                 body.walk(path, out);
                 path.pop();
             }
-            Primitive::Loop(l) => {
+            (E::Loop, Primitive::Loop(l)) => {
                 if !l.fixed() {
                     out.push(ProgramEffect {
                         path: path.clone(),
@@ -70,24 +70,24 @@ impl Primitive {
                     }
                 }
             }
-            Primitive::Branch(branch) => {
+            (E::Branch, Primitive::Branch(branch)) => {
                 for (index, arm) in branch.branches().iter().enumerate() {
                     path.push(index);
                     arm.walk(path, out);
                     path.pop();
                 }
             }
-            op => {
-                if let Some(effect) = op.local_effect(path) {
+            _ => {
+                if let Some(effect) = self.local_effect(path) {
                     out.push(effect);
                 }
             }
         }
     }
     pub(super) fn local_effect(&self, path: &[usize]) -> Option<ProgramEffect> {
-        let (key, batch_rank) = match self {
-            Self::Random(draw) => (Some(draw.key()), draw.batch_rank()),
-            Self::LoopIndex | Self::LoopGuard => (None, 0),
+        let (key, batch_rank) = match (self.rule().effects, self) {
+            (E::Random, Self::Random(draw)) => (Some(draw.key()), draw.batch_rank()),
+            (E::Guard, _) => (None, 0),
             _ => return None,
         };
         Some(ProgramEffect {
@@ -102,24 +102,24 @@ impl Primitive {
 impl Primitive {
     pub(super) fn has_random(&self) -> bool {
         let draws = |p: &Program| p.body.steps.iter().any(|s| s.op.has_random());
-        match self {
-            Self::Random(_) => true,
-            Self::Remat(p) => draws(p),
-            Self::Loop(l) => l.regions.iter().any(draws),
-            Self::Branch(b) => b.branches().iter().any(draws),
+        match (self.rule().effects, self) {
+            (E::Random, _) => true,
+            (E::Checkpoint, Self::Remat(p)) => draws(p),
+            (E::Loop, Self::Loop(l)) => l.regions.iter().any(draws),
+            (E::Branch, Self::Branch(b)) => b.branches().iter().any(draws),
             _ => false,
         }
     }
     pub(super) fn observable(&self) -> bool {
-        match self {
-            Self::LoopIndex | Self::LoopGuard | Self::Random(_) | Self::Remat(_) => true,
-            Self::Loop(l) => {
+        match (self.rule().effects, self) {
+            (E::Guard | E::Random | E::Checkpoint, _) => true,
+            (E::Loop, Self::Loop(l)) => {
                 !l.fixed()
                     || l.regions
                         .iter()
                         .any(|p| p.body.steps.iter().any(|s| s.op.observable()))
             }
-            Self::Branch(b) => {
+            (E::Branch, Self::Branch(b)) => {
                 !b.conditional
                     || b.branches()
                         .iter()

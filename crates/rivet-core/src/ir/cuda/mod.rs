@@ -343,37 +343,36 @@ fn schedule(program: &Program) -> Result<(Vec<Schedule>, Vec<usize>)> {
         .function()?
         .freeze()
         .map_err(|e| Error::Compilation(e.to_string()))?;
-    // Source locations can have gaps after CSE. Pair the plans by verified
-    // definition order and reserve source indices for diagnostics.
-    let steps = plan
-        .steps
-        .into_iter()
-        .zip(&program.body.steps)
-        .map(|(step, definition)| Schedule {
-            args: step.args,
-            spec: definition.spec.clone(),
-            release: step.release,
-            destination: step.destination,
-        })
-        .collect();
-    Ok((steps, plan.returns))
+    let slot = |id| plan.slot(id).map_err(super::staging::compilation);
+    let mut steps = Vec::with_capacity(plan.steps.len());
+    for op in &plan.steps {
+        let [id] = op.results.as_slice() else {
+            return Err(Error::Compilation(
+                "CUDA expects single-result operations".into(),
+            ));
+        };
+        steps.push(Schedule {
+            args: op
+                .operands
+                .iter()
+                .copied()
+                .map(slot)
+                .collect::<Result<_>>()?,
+            spec: program.spec(*id).clone(),
+            release: op.release.clone(),
+            destination: plan.slots[*id],
+        });
+    }
+    Ok((
+        steps,
+        plan.returns
+            .iter()
+            .copied()
+            .map(slot)
+            .collect::<Result<_>>()?,
+    ))
 }
 
 pub(super) fn check(program: &Program) -> Result<()> {
-    use Primitive::*;
-    for step in &program.body.steps {
-        match step.op {
-            Random(_) | Loop(_) | Branch(_) | LoopIndex | LoopGuard => {
-                return Err(Error::UnsupportedBackendOperation { op: step.op.name() });
-            }
-            Special(op)
-                if !matches!(op, crate::Special::Erf | crate::Special::Erfc)
-                    && step.spec.shape.elem_count() != 0 =>
-            {
-                return Err(Error::UnsupportedBackendOperation { op: step.op.name() });
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+    super::backend::lowering::check_cuda(program)
 }

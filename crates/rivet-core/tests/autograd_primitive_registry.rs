@@ -132,3 +132,115 @@ fn activity_is_structural_and_separate_from_rule_support() -> Result<()> {
     assert!(discrete.supported());
     Ok(())
 }
+
+#[test]
+fn unified_definition_dispatch_and_matrix() -> Result<()> {
+    use rivet_core::autograd::{
+        BatchingRule, LinearizeRule, PartialEvalPolicy, PrimitiveDefinition, VmapRandomness,
+    };
+    let mut r = PrimitiveRegistry::new();
+    let x = Tensor::full(3f64, (), &Device::Cpu)?;
+    let spec = TensorSpec::of(&x);
+    let add = Primitive::from_name("add").expect("registered unit operation");
+    assert_eq!(add.rule().linearize, LinearizeRule::Direct);
+    assert_eq!(add.rule().batching, BatchingRule::Binary);
+    let binary = [spec.clone(), spec.clone()];
+    let d = r.definition(&add, &binary)?;
+    assert_eq!(d.abstract_eval(), [spec.value_type()]);
+    assert_eq!(
+        d.execute(&[x.clone(), x.clone()])?[0].to_scalar::<f64>()?,
+        6.
+    );
+    assert!(d.matrix().iter().all(|answer| answer.supported()));
+    let body = make_ir(|a| Ok(vec![a[0].square()?]), std::slice::from_ref(&spec))?;
+    let rule = make_ir(
+        |a| Ok(vec![a[0].mul(&a[1])?.mul(&a[0].scalar(3.)?)?]),
+        &binary,
+    )?;
+    let id = r.register_primitive(
+        PrimitiveDefinition::new("square", 1, body.clone())?.with_jvp(&rule)?,
+    )?;
+    let d = r.get(&id)?;
+    let args = std::slice::from_ref(&x);
+    assert!(d.effects().is_empty());
+    assert_eq!(
+        d.linearize()?.run(args)?.1.apply(args)?[0].to_scalar::<f64>()?,
+        27.
+    );
+    let batch = d.vmap(2, &[Some(0)], &[Some(0)], VmapRandomness::Error)?;
+    assert_eq!(
+        batch.run(&[x.broadcast_as(2)?])?[0].to_vec::<f64>()?,
+        [9., 9.]
+    );
+    let split = d.partial_eval(&[false], &PartialEvalPolicy::Recompute)?;
+    assert_eq!(split.run(args)?[0].to_scalar::<f64>()?, 9.);
+    let old = make_ir(|a| d.replay(a), std::slice::from_ref(&spec))?;
+    let new =
+        r.register_primitive(PrimitiveDefinition::new("square", 2, body)?.with_vjp(&rule, false)?)?;
+    assert!(r.get(&id).is_err());
+    let d = r.get(&new)?;
+    assert!(d.query(Vjp).supported());
+    assert!(!d.query(Jvp).supported());
+    assert!(!d.query(Jet).supported());
+    assert_eq!(old.grad()?.run(args)?[0].to_scalar::<f64>()?, 9.);
+    Ok(())
+}
+
+#[test]
+fn backend_overrides_are_scoped_by_semantics_and_identity() -> Result<()> {
+    use rivet_core::autograd::{BackendExecutable, BackendRegistry, BackendTarget};
+    let mut primitives = PrimitiveRegistry::new();
+    let mut backends = BackendRegistry::default();
+    let specs = [TensorSpec::new((), DType::F64, Device::Cpu)?];
+    let d = primitives.definition(&Primitive::Powf(2.), &specs)?;
+    let other = primitives.definition(&Primitive::Powf(3.), &specs)?;
+    let alt = make_ir(|a| Ok(vec![a[0].square()?]), &specs)?;
+    let cached = backends.compile_primitive("interpreter", &d, &BackendTarget::Cpu)?;
+    let BackendExecutable::Interpreter(cached) = cached else {
+        unreachable!()
+    };
+    backends.register_lowering("interpreter", &d, &alt)?;
+    assert_eq!(
+        backends.lower("native", &d)?.fingerprint()?,
+        cached.fingerprint()?
+    );
+    assert_eq!(
+        backends.lower("interpreter", &other)?.fingerprint()?,
+        other.program().freeze(false)?.fingerprint()?
+    );
+    let BackendExecutable::Interpreter(next) =
+        backends.compile_primitive("interpreter", &d, &BackendTarget::Cpu)?
+    else {
+        unreachable!()
+    };
+    assert_ne!(next.fingerprint()?, cached.fingerprint()?);
+    assert_eq!(backends.cache_size(), 2);
+    let key = primitives.register("square", 1, d.program().clone())?;
+    let ext = primitives.get(&key)?;
+    assert_eq!(
+        backends.lower("interpreter", ext)?.fingerprint()?,
+        cached.fingerprint()?
+    );
+    Ok(())
+}
+
+#[test]
+fn declaration_matrix_is_complete_and_current() {
+    let registry = PrimitiveRegistry::new();
+    let rows = registry.capability_matrix();
+    let mut seen = std::collections::HashSet::new();
+    for row in rows {
+        assert!(seen.insert((row.name, row.rules.arity)));
+        assert!(!row.name.is_empty());
+        assert_ne!(row.rules.version, 0);
+        for &transform in rivet_core::ir::PrimitiveTransform::MATRIX {
+            if let Some(reason) = row.restriction(transform) {
+                assert!(!reason.is_empty());
+            }
+        }
+    }
+    assert_eq!(
+        registry.matrix_markdown(),
+        include_str!("../../../docs/autograd/primitive-rules.md")
+    );
+}

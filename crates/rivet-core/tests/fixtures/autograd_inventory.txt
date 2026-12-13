@@ -169,6 +169,9 @@ linalg primitive symmetric_rank1_update symmetric_rank2_update symmetric_rank2k_
 rust discrete Ops::signature Ops::check_peer
 rust stop Ops::empty Ops::direct_stack
 rust composite Ops::element Ops::singleton Ops::append
+rust discrete StepValue::offset
+rust stop StepValue::zero
+rust composite StepValue::eval StepValue::plus
 rust primitive solve solve_with_options det slogdet sparse_solve
 rust composite inverse
 linalg composite solve inverse det slogdet sparse_solve

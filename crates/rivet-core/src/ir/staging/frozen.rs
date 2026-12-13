@@ -172,26 +172,6 @@ pub(super) fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
     Ok(match op {
         Op::Region(kind, bodies) => super::regions::decode(kind, bodies, result)?,
         Op::Bound => return Err(invalid("runtime binding requires its source trace")),
-        Op::Add => Primitive::Add,
-        Op::Mul => Primitive::Mul,
-        Op::Sin => Primitive::Sin,
-        Op::Cos => Primitive::Cos,
-        Op::Sub => Primitive::Sub,
-        Op::Div => Primitive::Div,
-        Op::Pow => Primitive::Pow,
-        Op::Atan2 => Primitive::Atan2,
-        Op::Hypot => Primitive::Hypot,
-        Op::Neg => Primitive::Neg,
-        Op::Exp => Primitive::Exp,
-        Op::Log => Primitive::Log,
-        Op::Tanh => Primitive::Tanh,
-        Op::Sqrt => Primitive::Sqrt,
-        Op::Sigmoid => Primitive::Sigmoid,
-        Op::Less => Primitive::Less,
-        Op::LoopGuard => Primitive::LoopGuard,
-        Op::LoopIndex => Primitive::LoopIndex,
-        Op::StopGradient => Primitive::StopGradient,
-        Op::Matmul => Primitive::Matmul,
         Op::Constant(bits) => {
             if bits.len() != result.shape.checked_elem_count()? {
                 return Err(invalid("constant size differs from its result type"));
@@ -267,6 +247,7 @@ pub(super) fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
         Op::Special { name, parameters } => {
             Primitive::Special(attributes::decode_special(&name, &parameters)?)
         }
+        unit => Primitive::from_unit(unit).ok_or_else(|| invalid("missing primitive decoder"))?,
     })
 }
 

@@ -39,26 +39,6 @@ pub(super) fn logical_type(spec: &TensorSpec) -> Result<TensorType> {
 
 pub(super) fn encode(op: &Primitive) -> Result<Op> {
     Ok(match op {
-        Primitive::Add => Op::Add,
-        Primitive::Mul => Op::Mul,
-        Primitive::Sin => Op::Sin,
-        Primitive::Cos => Op::Cos,
-        Primitive::Sub => Op::Sub,
-        Primitive::Div => Op::Div,
-        Primitive::Pow => Op::Pow,
-        Primitive::Atan2 => Op::Atan2,
-        Primitive::Hypot => Op::Hypot,
-        Primitive::Neg => Op::Neg,
-        Primitive::Exp => Op::Exp,
-        Primitive::Log => Op::Log,
-        Primitive::Tanh => Op::Tanh,
-        Primitive::Sqrt => Op::Sqrt,
-        Primitive::Sigmoid => Op::Sigmoid,
-        Primitive::Less => Op::Less,
-        Primitive::LoopGuard => Op::LoopGuard,
-        Primitive::LoopIndex => Op::LoopIndex,
-        Primitive::StopGradient => Op::StopGradient,
-        Primitive::Matmul => Op::Matmul,
         Primitive::Constant(value) => {
             let bits = match value.dtype() {
                 DType::F32 => value
@@ -126,6 +106,9 @@ pub(super) fn encode(op: &Primitive) -> Result<Op> {
             let (kind, p) = c.region();
             Op::Region(kind, vec![regions::body(p)?])
         }
+        unit => unit
+            .unit_op()
+            .ok_or_else(|| Error::Compilation(format!("missing encoding for {}", unit.name())))?,
     })
 }
 

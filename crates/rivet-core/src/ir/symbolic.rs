@@ -184,10 +184,12 @@ impl Primitive {
         let weak_type = args.iter().all(|a| a.weak_type) && !matches!(self, Cast(_) | Less);
         let a = &first.shape;
         let shape = match self {
-            Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Less => {
+            _ if self.rule().abstract_eval == super::AbstractEvalRule::Binary => {
                 broadcast(a, &args[1].shape, &mut constraints)?
             }
-            Matmul => matmul(a, &args[1].shape, &mut constraints)?,
+            _ if self.rule().abstract_eval == super::AbstractEvalRule::Matrix => {
+                matmul(a, &args[1].shape, &mut constraints)?
+            }
             Cast(to) => {
                 dtype = (*to).into();
                 a.clone()

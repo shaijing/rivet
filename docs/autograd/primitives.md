@@ -2,6 +2,75 @@
 
 Rust 使用 `rivet_core::autograd`，Python 使用 `rivet.autograd`。注册项由名字、注册表分配的身份、递增版本号和一个固定签名的纯 Program 组成。解析扩展时把分解内联到当前轨迹。跨表身份和旧版本都会报错，已经生成的程序仍可使用。
 
+## 统一注册与能力查询
+
+`PrimitiveRegistry.definition(op, inputs)` 接收内置 `Primitive` 或当前注册表签发的 `PrimitiveId`。两者都返回绑定到具体签名的 `PrimitiveDefinition`。Python 可以直接调用定义，Rust 分别用 `execute` 和 `replay` 传入实际张量与追踪表达式。多结果定义的 `abstract_eval()` 按返回顺序列出所有抽象值。
+
+```python
+from rivet import Tensor
+from rivet.autograd import Primitive, PrimitiveDefinition, PrimitiveRegistry, TensorSpec, make_ir
+
+registry = PrimitiveRegistry()
+x = Tensor(3.0)
+spec = TensorSpec.of(x)
+add = registry.definition(Primitive("add"), [spec, spec])
+assert add(x, x).item() == 6
+
+body = make_ir(lambda t: t.square(), x)
+rule = make_ir(lambda t, dt: 2 * t * dt, x, x)
+definition = PrimitiveDefinition("square", 1, body).with_jvp(rule)
+key = registry.register_primitive(definition)
+square = registry.get(key)
+assert square.program.grad()(x)[0].item() == 6
+assert square.abstract_eval() == [spec.value_type]
+assert square.query("partial_eval").supported
+assert square.partial_eval([False]).run(x).item() == 9
+```
+
+```rust
+use rivet_core::{Device, Result, Tensor, autograd::*};
+
+fn example() -> Result<()> {
+    let x = Tensor::full(3_f64, (), &Device::Cpu)?;
+    let spec = TensorSpec::of(&x);
+    let mut registry = PrimitiveRegistry::new();
+    let add = registry.definition(&Primitive::Add, &[spec.clone(), spec.clone()])?;
+    assert_eq!(add.execute(&[x.clone(), x.clone()])?[0].to_scalar::<f64>()?, 6.);
+    let body = make_ir(|a| Ok(vec![a[0].square()?]), &[spec])?;
+    let key = registry.register_primitive(PrimitiveDefinition::new("square", 1, body)?)?;
+    let square = registry.get(&key)?;
+    assert!(square.query(PrimitiveTransform::Jet).supported());
+    assert_eq!(square.program().grad()?.run(&[x])?[0].to_scalar::<f64>()?, 6.);
+    Ok(())
+}
+```
+
+扩展通过受检程序提供实现。默认的线性化、批处理、部分求值及效果分析来自分解中的原语。可以在注册前用 `with_jvp` 或 `with_vjp` 指定导数程序。反向规则默认仅支持一阶反向传播，启用高阶求导需显式声明 `supports_higher_order`。已有的 `register(name, version, program)` 使用相同的注册路径。`get` 返回定义，`resolve` 返回其程序。升级版本后，旧 ID 不能再次解析，已获得的定义和已经追踪的程序仍保留原语义。
+
+### 独立注册后端实现
+
+后端可为特定定义注册等价的替代程序。以下例子把平方改写成乘法。
+
+```python
+from rivet.autograd import BackendRegistry
+
+backends = BackendRegistry()
+alternative = make_ir(lambda t: t * t, x)
+backends.register_lowering("native", square, alternative)
+compiled = backends.compile_primitive("native", square)
+assert compiled(x).item() == 9
+```
+
+`lower` 返回选中的冻结程序，`compile_primitive` 在查询编译缓存前选择该程序。规则按后端、身份、版本、属性和程序语义隔离。没有匹配规则时使用原定义。注册时检查展平的输入输出签名和可观察效果序列。数值等价性、导数以及控制流语义由规则作者保证。替代程序只作用于显式选择的定义，已经内联的调用不会追溯替换。
+
+### 维护内置规则
+
+[内置规则表](../../crates/rivet-core/src/ir/registry/rules.rs)集中声明名称、参数个数、形状推断、线性化、批处理、Taylor 展开、部分求值和效果规则。无属性操作还由同一行生成按名构造和双向 IR 编解码。新增算法的数值实现仍放在对应变换或内核模块。[后端规则](../../crates/rivet-core/src/ir/backend/lowering.rs)分别选择 Native 和 CUDA 的实现路径或明确拒绝原因。
+
+- `registry.capability_matrix()` 列出内置名称和参数个数对应的规则。零底转置与显式基底的加法操作可能同名。
+- `definition.matrix()` 对具体签名探测各项变换，结果包含不支持的原因。`native` 和 `cuda` 检查默认降级路径，不调用编译器或探测显卡。需要验证实际原生编译时单独查询 `compile`。
+- [生成的能力矩阵](primitive-rules.md)由 `python bench/validation/check_primitive_rules.py` 更新。CI 核对文档，并对每行运行[代表性签名测试](../../tests/autograd/validation/test_primitive_rules.py)。提交前可用 `python bench/validation/check_primitive_rules.py --check` 检查同步状态。
+
 ## 用分解注册二次函数
 
 以下示例只定义主值。方向全为 1 时导数为 12，反向种子为 2 时梯度为 [10, 14]。
@@ -46,9 +115,9 @@ fn quadratic() -> Result<()> {
 
 ## 查询范围
 
-`query` 接受内建 Primitive 或扩展 PrimitiveId 以及展平的 TensorSpec 列表。结果中的 outputs 始终描述主值，restriction 给出不支持的原因。infer 和 execute 检查形状、设备、类型与静态属性，不检查实际数据的数值域。linearize、jvp、vjp、grad 会实际构造对应程序。vmap 探测长度为 2 的首轴批量，compile 会调用本机编译器。
+`query` 接受内建 Primitive 或扩展 PrimitiveId 以及展平的 TensorSpec 列表。结果中的 outputs 始终描述主值，restriction 给出不支持的原因。infer 和 execute 检查形状、设备、类型与静态属性，不检查实际数据的数值域。linearize、jvp、vjp、grad 会实际构造对应程序。vmap 探测长度为 2 的首轴批量，jet 探测二阶 Taylor 展开。partial_eval 使用交替的已知输入掩码检查保存与重算两种策略，effects 读取效果摘要。compile 会调用本机编译器。
 
-input_tangents 按输入顺序返回 active、zero、unused、no_tangent 或 unknown。zero 表示路径被 stop_gradient 或零次幂截断，unused 表示没有到输出的路径。整数位置没有切空间。无效签名无法推断浮点活性时返回 unknown。变换失败单独报告，不能当作零导数。
+input_tangents 按输入顺序返回 active、zero、unused、float0、no_tangent 或 unknown。zero 表示路径被 stop_gradient 或零次幂截断，unused 表示没有到输出的路径。整数位置的切空间为 float0。无效签名无法推断浮点活性时返回 unknown。变换失败单独报告，不能当作零导数。
 
 ## 线性化和所有权
 

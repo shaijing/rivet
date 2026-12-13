@@ -770,6 +770,8 @@ class TensorSpec(_ArrayMetadata):
     ) -> tuple[int, list[TensorSpec]]: ...
 
 class Primitive:
+    @property
+    def rule(self) -> PrimitiveRule: ...
     def abstract_eval(self, *inputs: ValueType) -> AbstractEvaluation: ...
     def __init__(
         self,
@@ -810,7 +812,19 @@ class Primitive:
     def execute(self, *inputs: Tensor | Sequence[Tensor]) -> Tensor: ...
 
 type _PrimitiveTransform = Literal[
-    "infer", "execute", "linearize", "jvp", "vjp", "grad", "vmap", "compile"
+    "infer",
+    "execute",
+    "linearize",
+    "jvp",
+    "vjp",
+    "grad",
+    "vmap",
+    "jet",
+    "partial_eval",
+    "effects",
+    "native",
+    "cuda",
+    "compile",
 ]
 
 class PrimitiveId:
@@ -841,7 +855,75 @@ class PrimitiveCapability:
     @property
     def outputs(self) -> list[TensorSpec]: ...
 
+class PrimitiveRule:
+    @property
+    def name(self) -> str: ...
+    @property
+    def version(self) -> int: ...
+    @property
+    def arity(self) -> int | None: ...
+    @property
+    def abstract_eval(self) -> str: ...
+    @property
+    def linearize(self) -> str: ...
+    @property
+    def batching(self) -> str: ...
+    @property
+    def partial_eval(self) -> str: ...
+    @property
+    def effects(self) -> str: ...
+    @property
+    def jet(self) -> str: ...
+    @property
+    def native(self) -> str: ...
+    @property
+    def cuda(self) -> str: ...
+    def restriction(self, transform: _PrimitiveTransform) -> str | None: ...
+
+class PrimitiveDefinition:
+    def abstract_eval(self) -> list[ValueType]: ...
+    @property
+    def effects(self) -> list[ProgramEffect]: ...
+    def linearize(self) -> LinearizedProgram: ...
+    def partial_eval(
+        self,
+        known_inputs: Sequence[bool],
+        *,
+        policy: Literal["save", "recompute"] = "save",
+    ) -> PartialEvalResult: ...
+    def vmap(
+        self,
+        size: int,
+        in_axes: _BatchAxes = 0,
+        out_axes: _BatchAxes = 0,
+        *,
+        randomness: Literal["error", "same", "different", "split"] = "error",
+    ) -> Program: ...
+    def __init__(self, name: str, version: int, program: Program) -> None: ...
+    @property
+    def id(self) -> PrimitiveId | None: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def version(self) -> int: ...
+    @property
+    def program(self) -> Program: ...
+    def with_jvp(self, rule: Program) -> PrimitiveDefinition: ...
+    def with_vjp(
+        self, rule: Program, *, supports_higher_order: bool = False
+    ) -> PrimitiveDefinition: ...
+    def query(self, transform: _PrimitiveTransform) -> PrimitiveCapability: ...
+    def matrix(self) -> list[PrimitiveCapability]: ...
+    def __call__(self, *args: object) -> object: ...
+
 class PrimitiveRegistry:
+    def capability_matrix(self) -> list[PrimitiveRule]: ...
+    def matrix_markdown(self) -> str: ...
+    def register_primitive(self, definition: PrimitiveDefinition) -> PrimitiveId: ...
+    def definition(
+        self, op: Primitive | PrimitiveId, inputs: Sequence[TensorSpec]
+    ) -> PrimitiveDefinition: ...
+    def get(self, id: PrimitiveId) -> PrimitiveDefinition: ...
     def backend_capabilities(
         self, dtype: str, *, device: str = "cpu", order: int = 1
     ) -> list[tuple[str, bool, bool]]: ...
@@ -1063,6 +1145,16 @@ class StatefulProgram:
     def __call__(self, *args: object) -> object: ...
 
 class BackendRegistry:
+    def register_lowering(
+        self, name: str, definition: PrimitiveDefinition, program: Program
+    ) -> None: ...
+    def lower(self, name: str, definition: PrimitiveDefinition) -> FrozenProgram: ...
+    def compile_primitive(
+        self,
+        name: str,
+        definition: PrimitiveDefinition,
+        device: CudaDevice | None = None,
+    ) -> FrozenProgram | CompiledProgram | CudaProgram: ...
     def capabilities(
         self, program: FrozenProgram, device: CudaDevice | None = None
     ) -> dict[str, str | None]: ...
@@ -1315,12 +1407,21 @@ def fori_loop(
 ) -> Tensor: ...
 @overload
 def fori_loop(
+    lower: int,
+    upper: int,
+    body_fun: Callable[[Expr, Expr], Expr],
+    init_val: Expr,
+    *,
+    max_steps: None = None,
+) -> Expr: ...
+@overload
+def fori_loop(
     lower: int | Tensor | Expr,
     upper: int | Tensor | Expr,
     body_fun: Callable[[Expr, Expr], Expr],
     init_val: Expr,
     *,
-    max_steps: int = ...,
+    max_steps: int,
 ) -> Expr: ...
 @overload
 def while_loop(
@@ -1328,7 +1429,7 @@ def while_loop(
     body_fun: Callable[[Expr], Expr],
     init_val: Expr,
     *,
-    max_steps: int | None = ...,
+    max_steps: int | None = None,
 ) -> Expr: ...
 @overload
 def while_loop(
@@ -1336,7 +1437,7 @@ def while_loop(
     body_fun: Callable[[Tensor], Tensor],
     init_val: Tensor,
     *,
-    max_steps: int | None = ...,
+    max_steps: int | None = None,
 ) -> Tensor: ...
 
 class ImplicitOperator:

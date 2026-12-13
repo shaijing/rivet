@@ -199,18 +199,11 @@ impl Program {
             live[id] = true;
         }
         for (i, step) in self.body.steps.iter().enumerate().rev() {
-            if selected[self.body.inputs.len() + i].is_none()
-                && live[self.body.inputs.len() + i]
-                && !matches!(
-                    step.op,
-                    Primitive::Less
-                        | Primitive::LoopIndex
-                        | Primitive::StopGradient
-                        | Primitive::Powf(0.)
-                )
-            {
-                for &arg in &step.args {
-                    live[arg] = true;
+            if selected[self.body.inputs.len() + i].is_none() && live[self.body.inputs.len() + i] {
+                for (pos, &arg) in step.args.iter().enumerate() {
+                    if !step.op.stops_input(pos) {
+                        live[arg] = true;
+                    }
                 }
             }
         }
@@ -232,16 +225,16 @@ impl Program {
                 .iter()
                 .map(|&arg| directions[arg])
                 .collect::<Vec<_>>();
+            use crate::ir::LinearizeRule as L;
+            let rule = step.op.rule().linearize;
             if ds.iter().all(Option::is_none)
-                || matches!(
-                    step.op,
-                    Primitive::LoopIndex | Primitive::Less | Primitive::StopGradient
-                )
+                || rule == L::Zero
+                || matches!(step.op, Primitive::Powf(0.))
             {
                 directions.push(None);
                 continue;
             }
-            if matches!(step.op, Primitive::LoopGuard) {
+            if rule == L::Guard {
                 directions.push(ds[1]);
                 continue;
             }
@@ -251,7 +244,7 @@ impl Program {
                     b.residual(spec.clone())
                 })
             };
-            if let Primitive::Remat(p) = &step.op {
+            if let (L::Checkpoint, Primitive::Remat(p)) = (rule, &step.op) {
                 let input = step.args[0];
                 let r = save(&mut draft, input, self.spec(input));
                 let pair = Arc::new(p.linearize_selected(&[0], true, reverse)?);
@@ -259,12 +252,12 @@ impl Program {
                 directions.push(Some(draft.push(LinearOp::Replay(pair, r, d, false))?));
                 continue;
             }
-            if let Primitive::Custom(c) = &step.op {
+            if let (L::Custom, Primitive::Custom(c)) = (rule, &step.op) {
                 let result = draft.custom(c, step, &mut primal, &ds, save)?;
                 directions.push(result);
                 continue;
             }
-            if let Primitive::Loop(l) = &step.op {
+            if let (L::Loop, Primitive::Loop(l)) = (rule, &step.op) {
                 if l.info.input.is_some() {
                     let specs = step
                         .args
@@ -309,12 +302,12 @@ impl Program {
                 directions.push(total);
                 continue;
             }
-            if let Primitive::Branch(region) = &step.op {
+            if let (L::Branch, Primitive::Branch(region)) = (rule, &step.op) {
                 let result = draft.selection(region, step, &mut primal, &ds, save)?;
                 directions.push(result);
                 continue;
             }
-            if matches!(step.op, Primitive::Matmul) {
+            if rule == L::Matrix {
                 let mut total = None;
                 for (pos, &d) in ds.iter().enumerate() {
                     if let Some(d) = d {
@@ -327,7 +320,7 @@ impl Program {
                 directions.push(total);
                 continue;
             }
-            if nonlinear::supports(&step.op) {
+            if rule == L::Diagonal {
                 let result = draft.diagonal(&step.op, &ds, &step.spec.shape, |b, pos, input| {
                     let id = nonlinear::coefficient(
                         &step.op,
@@ -352,6 +345,9 @@ impl Program {
                 })?;
                 directions.push(result);
                 continue;
+            }
+            if rule != L::Direct {
+                return Err(invalid(step.op.name(), i, "invalid linearization rule"));
             }
             let active = [ds[0].is_some(), ds.get(1).is_some_and(Option::is_some)];
             let fragment = Fragment::stage(&step.op, &step.args, self.spec(step.args[0]), active)?

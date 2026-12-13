@@ -9,6 +9,8 @@ use std::collections::HashMap;
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPrimitiveId>()?;
+    m.add_class::<PyDefinition>()?;
+    m.add_class::<PyRule>()?;
     m.add_class::<PyPrimitiveCapability>()?;
     m.add_class::<PyPrimitiveRegistry>()
 }
@@ -164,5 +166,279 @@ impl PyPrimitiveRegistry {
         py.detach(|| self.inner.query(op, &inputs, transform))
             .map(PyPrimitiveCapability)
             .map_err(failure)
+    }
+}
+
+use super::Tree;
+use pyo3::types::PyTuple;
+use rivet_core::ir::{LoweringRule, PrimitiveDefinition, PrimitiveRule};
+
+/// Static rule coverage. Restrictions describe the family, not a particular signature.
+#[pyclass(name = "PrimitiveRule", module = "rivet.autograd", frozen)]
+struct PyRule(PrimitiveRule);
+fn lowering(rule: LoweringRule) -> &'static str {
+    match rule {
+        LoweringRule::Kernel => "kernel",
+        LoweringRule::Inline => "inline",
+        LoweringRule::Host => "host",
+        LoweringRule::Unsupported(_) => "unsupported",
+    }
+}
+#[pymethods]
+impl PyRule {
+    #[getter]
+    fn name(&self) -> &'static str {
+        self.0.name
+    }
+    #[getter]
+    fn arity(&self) -> Option<usize> {
+        self.0.rules.arity
+    }
+    #[getter]
+    fn version(&self) -> u64 {
+        self.0.rules.version
+    }
+    #[getter]
+    fn abstract_eval(&self) -> String {
+        format!("{:?}", self.0.rules.abstract_eval)
+    }
+    #[getter]
+    fn linearize(&self) -> String {
+        format!("{:?}", self.0.rules.linearize)
+    }
+    #[getter]
+    fn batching(&self) -> String {
+        format!("{:?}", self.0.rules.batching)
+    }
+    #[getter]
+    fn partial_eval(&self) -> String {
+        format!("{:?}", self.0.rules.partial_eval)
+    }
+    #[getter]
+    fn effects(&self) -> String {
+        format!("{:?}", self.0.rules.effects)
+    }
+    #[getter]
+    fn jet(&self) -> String {
+        format!("{:?}", self.0.rules.jet)
+    }
+    #[getter]
+    fn native(&self) -> &'static str {
+        lowering(self.0.native())
+    }
+    #[getter]
+    fn cuda(&self) -> &'static str {
+        lowering(self.0.cuda())
+    }
+    fn restriction(&self, transform: &str) -> PyResult<Option<&'static str>> {
+        Ok(self.0.restriction(transform.parse().map_err(failure)?))
+    }
+}
+
+#[pyclass(name = "PrimitiveDefinition", module = "rivet.autograd", frozen)]
+pub(super) struct PyDefinition {
+    pub(super) inner: PrimitiveDefinition,
+    pub(super) program: Py<PyProgram>,
+}
+impl PyDefinition {
+    fn transformed(&self, py: Python<'_>, inner: PrimitiveDefinition) -> PyResult<Self> {
+        let program = Py::new(
+            py,
+            self.program.get().with_program(py, inner.program().clone()),
+        )?;
+        Ok(Self { inner, program })
+    }
+}
+#[pymethods]
+impl PyDefinition {
+    #[new]
+    fn new(name: &str, version: u64, program: Py<PyProgram>) -> PyResult<Self> {
+        let inner = PrimitiveDefinition::new(name, version, program.get().inner.clone())
+            .map_err(failure)?;
+        Ok(Self { inner, program })
+    }
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self.program)
+    }
+    #[getter]
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    #[getter]
+    fn version(&self) -> u64 {
+        self.inner.version()
+    }
+    #[getter]
+    fn id(&self) -> Option<PyPrimitiveId> {
+        self.inner.id().cloned().map(PyPrimitiveId)
+    }
+    #[getter]
+    fn program(&self, py: Python<'_>) -> Py<PyProgram> {
+        self.program.clone_ref(py)
+    }
+    #[pyo3(signature=(*args))]
+    fn __call__(&self, py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        self.program.get().__call__(py, args)
+    }
+    fn with_jvp(&self, py: Python<'_>, rule: &PyProgram) -> PyResult<Self> {
+        let inner = py
+            .detach(|| self.inner.clone().with_jvp(&rule.inner))
+            .map_err(failure)?;
+        self.transformed(py, inner)
+    }
+    #[pyo3(signature=(rule,*,supports_higher_order=false))]
+    fn with_vjp(
+        &self,
+        py: Python<'_>,
+        rule: &PyProgram,
+        supports_higher_order: bool,
+    ) -> PyResult<Self> {
+        let inner = py
+            .detach(|| {
+                self.inner
+                    .clone()
+                    .with_vjp(&rule.inner, supports_higher_order)
+            })
+            .map_err(failure)?;
+        self.transformed(py, inner)
+    }
+    fn query(&self, py: Python<'_>, transform: &str) -> PyResult<PyPrimitiveCapability> {
+        let t = transform.parse().map_err(failure)?;
+        Ok(PyPrimitiveCapability(py.detach(|| self.inner.query(t))))
+    }
+    fn matrix(&self, py: Python<'_>) -> Vec<PyPrimitiveCapability> {
+        py.detach(|| self.inner.matrix())
+            .into_iter()
+            .map(PyPrimitiveCapability)
+            .collect()
+    }
+}
+
+#[pymethods]
+impl PyPrimitiveRegistry {
+    fn capability_matrix(&self) -> Vec<PyRule> {
+        self.inner
+            .capability_matrix()
+            .into_iter()
+            .map(PyRule)
+            .collect()
+    }
+    fn matrix_markdown(&self) -> String {
+        self.inner.matrix_markdown()
+    }
+    fn register_primitive(
+        &mut self,
+        py: Python<'_>,
+        definition: &PyDefinition,
+    ) -> PyResult<PyPrimitiveId> {
+        let id = self
+            .inner
+            .register_primitive(definition.inner.clone())
+            .map_err(failure)?;
+        self.trees
+            .insert(id.identity(), definition.program.clone_ref(py));
+        Ok(PyPrimitiveId(id))
+    }
+    fn get(&self, py: Python<'_>, id: &PyPrimitiveId) -> PyResult<PyDefinition> {
+        let inner = self.inner.get(&id.0).map_err(failure)?.clone();
+        Ok(PyDefinition {
+            inner,
+            program: self.trees[&id.0.identity()].clone_ref(py),
+        })
+    }
+    fn definition(
+        &self,
+        py: Python<'_>,
+        op: &Bound<'_, PyAny>,
+        inputs: Vec<Py<PyTensorSpec>>,
+    ) -> PyResult<PyDefinition> {
+        let specs = inputs
+            .iter()
+            .map(|x| x.get().inner.clone())
+            .collect::<Vec<_>>();
+        let op = if let Ok(p) = op.cast::<PyPrimitive>() {
+            PrimitiveRef::Builtin(&p.get().inner)
+        } else {
+            PrimitiveRef::Extension(&op.cast::<PyPrimitiveId>()?.get().0)
+        };
+        let inner = py
+            .detach(|| self.inner.definition(op, &specs))
+            .map_err(failure)?;
+        let program = if let Some(id) = inner.id() {
+            self.trees[&id.identity()].clone_ref(py)
+        } else {
+            let p = inner.program();
+            let tuple = |n| Tree::Tuple((0..n).map(|_| Tree::Tensor).collect());
+            Py::new(
+                py,
+                PyProgram {
+                    inner: p.clone(),
+                    input: tuple(p.inputs().len()),
+                    output: if p.outputs().len() == 1 {
+                        Tree::Tensor
+                    } else {
+                        tuple(p.outputs().len())
+                    },
+                },
+            )?
+        };
+        Ok(PyDefinition { inner, program })
+    }
+}
+
+use super::mapping::Axes;
+
+#[pymethods]
+impl PyPrimitive {
+    #[getter]
+    fn rule(&self) -> PyRule {
+        PyRule(PrimitiveRule {
+            name: self.inner.name(),
+            rules: self.inner.rule(),
+        })
+    }
+}
+
+#[pymethods]
+impl PyDefinition {
+    fn abstract_eval(&self) -> Vec<super::types::PyValueType> {
+        self.inner
+            .abstract_eval()
+            .into_iter()
+            .map(super::types::PyValueType)
+            .collect()
+    }
+    #[getter]
+    fn effects(&self) -> Vec<super::PyProgramEffect> {
+        self.inner
+            .effects()
+            .into_iter()
+            .map(super::PyProgramEffect)
+            .collect()
+    }
+    fn linearize(&self, py: Python<'_>) -> PyResult<super::linear::PyLinearizedProgram> {
+        self.program.get().linearize(py)
+    }
+    #[pyo3(signature=(known_inputs,*,policy="save"))]
+    fn partial_eval(
+        &self,
+        py: Python<'_>,
+        known_inputs: Vec<bool>,
+        policy: &str,
+    ) -> PyResult<super::partial::PyPartialEvalResult> {
+        super::partial::partial_eval(py, self.program.get(), known_inputs, policy)
+    }
+    #[pyo3(signature=(size,in_axes=Axes::Axis(Some(0)),out_axes=Axes::Axis(Some(0)),*,randomness="error"))]
+    fn vmap(
+        &self,
+        py: Python<'_>,
+        size: usize,
+        in_axes: Axes,
+        out_axes: Axes,
+        randomness: &str,
+    ) -> PyResult<PyProgram> {
+        self.program
+            .get()
+            .vmap(py, size, in_axes, out_axes, randomness)
     }
 }

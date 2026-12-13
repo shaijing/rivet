@@ -6,6 +6,8 @@
 
 [Pliron 可微分编译器设计](ir-migration.md)说明高层 IR、线性化与转置、可插拔后端和现有手写 IR 的迁移路线。
 
+[原语注册](primitives.md#统一注册与能力查询)介绍统一定义、后端实现和[自动生成的规则矩阵](primitive-rules.md)。
+
 [抽象值、切空间与符号形状](abstract-types.md)介绍多类型 IR、离散方向和动态形状特化。
 
 [按已知输入切分程序](partial-eval.md)介绍如何在多次调用间复用参数预处理结果。

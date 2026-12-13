@@ -8,6 +8,7 @@ pub use linear::{
     transpose,
 };
 mod backend;
+pub use backend::lowering::LoweringRule;
 mod cache;
 mod semantic;
 pub use backend::{BackendExecutable, BackendRegistry, BackendTarget, CompilerBackend};
@@ -53,8 +54,9 @@ pub use linear::index::IndexAction;
 pub use primitive::Primitive;
 pub use random::RandomDraw;
 pub use registry::{
-    PrimitiveCapability, PrimitiveId, PrimitiveRef, PrimitiveRegistry, PrimitiveTangent,
-    PrimitiveTransform,
+    AbstractEvalRule, BatchingRule, BuiltinRule, EffectRule, JetRule, LinearizeRule,
+    PartialEvalRule, PrimitiveCapability, PrimitiveDefinition, PrimitiveId, PrimitiveRef,
+    PrimitiveRegistry, PrimitiveRule, PrimitiveTangent, PrimitiveTransform,
 };
 
 use crate::autograd::TransformError;

@@ -270,12 +270,12 @@ impl Expansion<'_> {
         use Primitive::*;
         let op = self.nodes[id].op.clone().expect("inputs supply all terms");
         let args = self.nodes[id].args.clone();
-        let val = match op {
-            Scalar(..) | Constant(_) | Random(_) | LoopIndex | Less | StopGradient | Powf(0.) => {
-                None
-            }
-            Powf(1.) => self.term(args[0], n)?,
-            Add | Sub | IndexedAdd(_) => {
+        use super::JetRule as J;
+        let val = match op.rule().jet {
+            J::Zero => None,
+            J::Chain if matches!(op, Powf(0.)) => None,
+            J::Chain if matches!(op, Powf(1.)) => self.term(args[0], n)?,
+            J::Sum => {
                 let lhs = self.term(args[0], n)?;
                 let rhs = self.term(args[1], n)?;
                 if lhs.is_none() && rhs.is_none() {
@@ -285,8 +285,8 @@ impl Expansion<'_> {
                 let b = dense(rhs, self.primal(args[1]))?;
                 Some(a.bind(op, &[&a, &b])?)
             }
-            Mul | Matmul => self.product(op, args[0], args[1], n, false)?,
-            Div => {
+            J::Product => self.product(op, args[0], args[1], n, false)?,
+            J::Quotient => {
                 // Recover the unknown order in denominator * quotient.
                 let rest = self.product(Mul, args[1], id, n, true)?;
                 let top = self.term(args[0], n)?;
@@ -299,17 +299,14 @@ impl Expansion<'_> {
                 }
                 Some(numerator.div(self.primal(args[1]))?)
             }
-            Neg | Sum(..) | Mean(..) | Cast(_) | Permute(_) | Reshape(_) | Broadcast(_)
-            | Index(_) => self
+            J::Linear => self
                 .term(args[0], n)?
                 .map(|d| d.bind(op, &[&d]))
                 .transpose()?,
-            LoopGuard => self.term(args[1], n)?,
-            Remat(_) | Loop(_) | Branch(_) | Custom(_) => {
-                return Err(invalid("missing region series"));
-            }
-            _ if nonlinear::supports(&op) => self.chain(id, n)?,
-            _ => return Err(invalid("missing Taylor rule")),
+            J::Guard => self.term(args[1], n)?,
+            J::Chain => self.chain(id, n)?,
+            J::Unsupported => return Err(invalid("Taylor series for loops are unsupported")),
+            J::Inline | J::Branch | J::Custom => return Err(invalid("missing region series")),
         };
         val.map(|x| dense(Some(x), self.primal(id))).transpose()
     }
@@ -422,7 +419,7 @@ impl Program {
             .body
             .steps
             .iter()
-            .any(|s| matches!(s.op, Primitive::Remat(_)))
+            .any(|s| s.op.rule().jet == super::JetRule::Inline)
         {
             return self.inline_remat()?.jet(order, factorial_scaled);
         }
@@ -461,9 +458,13 @@ impl Program {
                 for step in &self.body.steps {
                     let ids = step.args.iter().map(|&j| vars[j]).collect();
                     let id = expansion.bind(step.op.clone(), ids)?;
-                    match &step.op {
-                        Primitive::Branch(region) => expansion.branch(id, region, order)?,
-                        Primitive::Custom(rule) => expansion.custom(id, rule, order)?,
+                    match (step.op.rule().jet, &step.op) {
+                        (super::JetRule::Branch, Primitive::Branch(region)) => {
+                            expansion.branch(id, region, order)?
+                        }
+                        (super::JetRule::Custom, Primitive::Custom(rule)) => {
+                            expansion.custom(id, rule, order)?
+                        }
                         _ => {
                             expansion.term(id, order)?;
                         }

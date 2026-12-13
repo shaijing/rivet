@@ -29,10 +29,12 @@ jobs:
           .venv/bin/python -m pip install 'maturin>=1.12,<2' 'jax[cpu]==0.11.2' 'jaxlib==0.11.2' pytest
       - name: Check device declarations and staged execution
         run: |
-          cargo test --locked -j 2 -p rivet-core --test autograd_operator_catalog --test autograd_inventory --test autograd_public_api --test autograd_boundaries
+          cargo test --locked -j 2 -p rivet-core --test autograd_operator_catalog --test autograd_inventory --test autograd_public_api --test autograd_boundaries --test autograd_primitive_registry
           source .venv/bin/activate
           maturin develop --locked -j 2
           python -m pytest -q --junitxml=matrix-tests.xml \
+            tests/autograd/validation/test_primitive_rules.py \
+            tests/autograd/validation/test_autograd_primitive_registry.py \
             tests/autograd/validation/test_autograd_operator_catalog.py \
             tests/autograd/validation/test_autograd_public_api.py \
             tests/autograd/validation/test_autograd_boundaries.py \

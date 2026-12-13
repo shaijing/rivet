@@ -14,7 +14,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
 // Parse once, retaining neither Python axis containers nor Python callbacks.
 // A single integer or None is a tree prefix, including for a custom node.
-enum Axes {
+pub(super) enum Axes {
     Axis(Option<isize>),
     Sequence(Vec<Self>),
     Dict(Vec<(String, Self)>),
@@ -212,7 +212,7 @@ fn random_policy(policy: &str) -> PyResult<VmapRandomness> {
 #[pymethods]
 impl PyProgram {
     #[pyo3(signature=(size,in_axes=Axes::Axis(Some(0)),out_axes=Axes::Axis(Some(0)),*,randomness="error"))]
-    fn vmap(
+    pub(super) fn vmap(
         &self,
         py: Python<'_>,
         size: usize,

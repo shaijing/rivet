@@ -37,28 +37,43 @@ pub enum Special {
     LogNdtrRemainder,
 }
 
-impl Special {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Erf => "erf",
-            Self::Erfc => "erfc",
-            Self::Erfinv => "erfinv",
-            Self::Gamma => "gamma",
-            Self::Lgamma => "lgamma",
-            Self::Digamma => "digamma",
-            Self::Polygamma(_) => "polygamma",
-            Self::LogNdtr => "log_ndtr",
-            Self::Betainc(_) => "betainc",
-            Self::Zeta(_) => "zeta",
-            Self::BesselJn(_) => "bessel_jn",
-            Self::BesselYn(_) => "bessel_yn",
-            Self::PositiveLgamma => "positive_lgamma",
-            Self::BetaDensity(_) => "beta_density",
-            Self::LogNdtrSlope => "log_ndtr_slope",
-            Self::LogNdtrRemainder => "log_ndtr_remainder",
+// Keep public names, the attribute-free constructor and the staged
+// catalogue exhaustive over the same set of functions.
+macro_rules! special_names {
+    ($($unit:ident => $name:literal,)+ ; $($param:ident => $attr:literal,)+) => {
+        impl Special {
+            pub(crate) const NAMES: &'static [&'static str] = &[$($name,)+ $($attr,)+];
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$unit => $name,)+ $(Self::$param(_) => $attr,)+ }
+            }
+            pub(crate) fn from_name(name: &str) -> Option<Self> {
+                match name { $($name => Some(Self::$unit),)+ _ => None }
+            }
         }
-    }
+    };
+}
 
+special_names! {
+    Erf => "erf",
+    Erfc => "erfc",
+    Erfinv => "erfinv",
+    Gamma => "gamma",
+    Lgamma => "lgamma",
+    Digamma => "digamma",
+    LogNdtr => "log_ndtr",
+    PositiveLgamma => "positive_lgamma",
+    LogNdtrSlope => "log_ndtr_slope",
+    LogNdtrRemainder => "log_ndtr_remainder",
+    ;
+    Polygamma => "polygamma",
+    Betainc => "betainc",
+    Zeta => "zeta",
+    BesselJn => "bessel_jn",
+    BesselYn => "bessel_yn",
+    BetaDensity => "beta_density",
+}
+
+impl Special {
     pub(crate) fn evaluate(self, x: f64) -> f64 {
         match self {
             Self::Erf => libm::erf(x),
