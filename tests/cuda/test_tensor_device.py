@@ -47,7 +47,7 @@ def test_explicit_host_boundary():
         with pytest.raises((ValueError, RuntimeError, BufferError)):
             f()
     with pytest.raises((ValueError, RuntimeError)):
-        Tensor.zeros((2,), dtype="int64", device="cuda")
+        Tensor.zeros((2,), dtype="int64", device="cuda").sin()
     with pytest.raises(ValueError):
         x.to_device("cuda:-1")
 
@@ -268,3 +268,38 @@ def test_cuda_unary_linearization_and_capabilities(dtype):
         )
     for name in ("eq", "argmin", "argmax", "round_to", "trunc", "sign"):
         assert x.supports(name) and not x.supports_backward(name)
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        "uint8",
+        "uint32",
+        "int16",
+        "int32",
+        "int64",
+        "bfloat16",
+        "float16",
+        "float32",
+        "float64",
+    ],
+)
+def test_cuda_storage_types(dtype):
+    device = rivet.CudaDevice()
+    host = Tensor([[1, 2, 3], [4, 5, 6]], dtype=dtype)
+    packed = device.upload(host.t())
+    assert packed.dtype == dtype
+    assert device.zeros((2, 0), dtype=dtype).to_cpu().shape == (2, 0)
+    np.testing.assert_array_equal(
+        packed.copy_to(device.fork()).to_cpu().astype("float32").numpy(),
+        [[1, 4], [2, 5], [3, 6]],
+    )
+    x = host.cuda()
+    assert x.dtype == dtype and x.supports("cast")
+    assert x.supports("matmul") == (dtype in ("float32", "float64"))
+    np.testing.assert_array_equal(
+        x.t()[1:].astype("float32").cpu().numpy(), [[2, 5], [3, 6]]
+    )
+    ones = Tensor.ones((2, 3), dtype=dtype, device="cuda")
+    assert ones.dtype == dtype
+    np.testing.assert_array_equal(ones.cpu().astype("float32").numpy(), np.ones((2, 3)))

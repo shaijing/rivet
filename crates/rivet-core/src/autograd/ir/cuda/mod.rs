@@ -230,23 +230,23 @@ impl CudaProgram {
         };
         let mut launch = stream.launch_builder(f);
         match &mut out {
-            Buffer::U8(_) | Buffer::I64(_) => {
+            Buffer::F32(x) => launch.arg(x),
+            Buffer::F64(x) => launch.arg(x),
+            _ => {
                 return Err(Error::UnsupportedBackendOperation {
                     op: "CUDA program dtype",
                 });
             }
-            Buffer::F32(x) => launch.arg(x),
-            Buffer::F64(x) => launch.arg(x),
         };
         for tensor in args {
             match tensor.buffer() {
-                Buffer::U8(_) | Buffer::I64(_) => {
+                Buffer::F32(x) => launch.arg(x),
+                Buffer::F64(x) => launch.arg(x),
+                _ => {
                     return Err(Error::UnsupportedBackendOperation {
                         op: "CUDA program dtype",
                     });
                 }
-                Buffer::F32(x) => launch.arg(x),
-                Buffer::F64(x) => launch.arg(x),
             };
         }
         if let Some(t) = table {

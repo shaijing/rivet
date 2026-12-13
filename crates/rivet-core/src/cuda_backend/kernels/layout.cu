@@ -15,18 +15,14 @@ struct View {
     }
 };
 
-#define KERNELS(T, suffix, Other) \
+#define KERNELS(T, suffix) \
 extern "C" __global__ void fold_##suffix(T *out, const T *a, View x, View y, Index n) { \
     for (Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x; i < n; \
          i += Index(blockDim.x) * gridDim.x) atomicAdd(out + y.at(i), a[x.at(i)]); \
-} \
-extern "C" __global__ void cast_##suffix(Other *out, const T *a, View x, Index n) { \
-    for (Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x; i < n; \
-         i += Index(blockDim.x) * gridDim.x) out[i] = Other(a[x.at(i)]); \
 }
 
-KERNELS(float, f32, double)
-KERNELS(double, f64, float)
+KERNELS(float, f32)
+KERNELS(double, f64)
 #undef KERNELS
 
 #define DISCRETE_COPY(T, suffix) \
@@ -35,14 +31,15 @@ extern "C" __global__ void copy_##suffix(T *out, const T *a, const T *, View x, 
          i += Index(blockDim.x) * gridDim.x) out[i] = a[x.at(i)]; \
 }
 DISCRETE_COPY(unsigned char, u8)
+DISCRETE_COPY(unsigned int, u32)
+DISCRETE_COPY(short, i16)
+DISCRETE_COPY(int, i32)
 DISCRETE_COPY(long long, i64)
+DISCRETE_COPY(unsigned short, f16)
+DISCRETE_COPY(unsigned short, bf16)
 #undef DISCRETE_COPY
 
 #define MASK_KERNELS(T, suffix) \
-extern "C" __global__ void mask_cast_##suffix(T *out, const unsigned char *a, View x, Index n) { \
-    for (Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x; i < n; \
-         i += Index(blockDim.x) * gridDim.x) out[i] = T(a[x.at(i)]); \
-} \
 extern "C" __global__ void select_##suffix(T *out, const T *a, const T *b, const unsigned char *mask, \
         View x, View y, View m, Index n) { \
     for (Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x; i < n; \

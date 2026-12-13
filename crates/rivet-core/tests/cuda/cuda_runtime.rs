@@ -59,7 +59,7 @@ fn explicit_copy_events_and_lifetime() -> Result<()> {
     assert_eq!(d.zeros([2, 0], DType::F32)?.to_cpu()?.dims(), [2, 0]);
     assert!(CudaDevice::new(usize::MAX).is_err());
     assert!(d.zeros([usize::MAX], DType::F64).is_err());
-    assert!(d.zeros([1], DType::I64).is_err());
+    assert_eq!(d.zeros([1], DType::I64)?.dtype(), DType::I64);
     Ok(())
 }
 
@@ -272,7 +272,7 @@ fn unified_tensor_execution() -> Result<()> {
     assert!(x.same_storage(&x.to_device(&gpu)?));
     assert!(!x.same_storage(&x.copy_to(&gpu)?));
     assert!(x.add(&x.to_device(cpu)?).is_err());
-    assert!(Tensor::zeros(1, DType::I64, &gpu).is_err());
+    assert_eq!(Tensor::zeros(1, DType::I64, &gpu)?.dtype(), DType::I64);
     Ok(())
 }
 
@@ -425,5 +425,112 @@ fn eager_extrema_split_tied_gradients_without_host_transfers() -> Result<()> {
     assert_eq!(gradient.device(), &gpu);
     assert_eq!(device.stats().download_bytes, before.download_bytes);
     assert_eq!(gradient.cpu()?.to_vec::<f64>()?, [0., 1., 1., 3., 0., 3.]);
+    Ok(())
+}
+
+const STORAGE_TYPES: [DType; 9] = [
+    DType::U8,
+    DType::U32,
+    DType::I16,
+    DType::I32,
+    DType::I64,
+    DType::BF16,
+    DType::F16,
+    DType::F32,
+    DType::F64,
+];
+
+#[test]
+fn storage_round_trip_all_dtypes() -> Result<()> {
+    let d = CudaDevice::new(0)?;
+    let stream = d.fork()?;
+    let gpu = Device::Cuda(d.clone());
+    let data = Tensor::arange(0f64, 6., &Device::Cpu)?.reshape([2, 3])?;
+    for dtype in STORAGE_TYPES {
+        let host = data.to_dtype(dtype)?.t()?;
+        let uploaded = d.upload(&host)?;
+        let copy = uploaded.copy_to(&stream)?;
+        assert_eq!(copy.dtype(), dtype);
+        assert_eq!(copy.storage_bytes(), 6 * dtype.size_in_bytes());
+        assert_eq!(
+            copy.to_cpu()?.to_dtype(DType::F64)?.to_vec::<f64>()?,
+            [0., 3., 1., 4., 2., 5.]
+        );
+        assert_eq!(d.zeros([0, 2], dtype)?.to_cpu()?.dims(), [0, 2]);
+        let ones = Tensor::ones([2, 3], dtype, &gpu)?;
+        assert_eq!(ones.dtype(), dtype);
+        assert_eq!(ones.cpu()?.to_dtype(DType::F64)?.to_vec::<f64>()?, [1.; 6]);
+        let view = host.to_device(&gpu)?.t()?.narrow(1, 1, 2)?;
+        assert_eq!(
+            view.contiguous()?
+                .cpu()?
+                .to_dtype(DType::F64)?
+                .to_vec::<f64>()?,
+            [1., 2., 4., 5.]
+        );
+    }
+    assert_eq!(d.stats().live_bytes, 0);
+    // Copies must preserve integer bits even beyond the exact range of f64.
+    let values = [i64::MIN, i64::MAX, (1i64 << 54) + 1, -1];
+    let x = Tensor::from_slice(&values, [2, 2], &gpu)?;
+    assert_eq!(
+        x.t()?.cpu()?.to_vec::<i64>()?,
+        [values[0], values[2], values[1], values[3]]
+    );
+    Ok(())
+}
+
+#[test]
+fn strided_cuda_casts_match_cpu() -> Result<()> {
+    let gpu = Device::cuda(0)?;
+    let Device::Cuda(d) = &gpu else {
+        unreachable!()
+    };
+    let input = Tensor::from_slice(
+        &[
+            f64::NEG_INFINITY,
+            -1e25,
+            -32769.,
+            -3.75,
+            -0.,
+            0.5,
+            255.9,
+            256.,
+            65504.,
+            1e25,
+            f64::INFINITY,
+            f64::NAN,
+            1. + 2f64.powi(-8) + 2f64.powi(-23), // BF16 rounding boundary
+            1. + 2f64.powi(-11) + 2f64.powi(-30), // F16 double rounding
+            2f64.powi(-24),
+            2f64.powi(-133),
+        ],
+        [2, 8],
+        &Device::Cpu,
+    )?;
+    for src in STORAGE_TYPES {
+        let cpu = input.to_dtype(src)?;
+        let cuda = cpu.to_device(&gpu)?.t()?;
+        for dst in STORAGE_TYPES {
+            let before = d.stats();
+            let actual = cuda.to_dtype(dst)?;
+            assert_eq!(actual.device(), &gpu);
+            assert_eq!(actual.dtype(), dst);
+            assert_eq!(before.download_bytes, d.stats().download_bytes);
+            assert_eq!(before.upload_bytes, d.stats().upload_bytes);
+            let expected = cpu.t()?.to_dtype(dst)?;
+            if dst == DType::I64 {
+                assert_eq!(actual.cpu()?.to_vec::<i64>()?, expected.to_vec::<i64>()?);
+            }
+            let a = actual.cpu()?.to_dtype(DType::F64)?.to_vec::<f64>()?;
+            let b = expected.to_dtype(DType::F64)?.to_vec::<f64>()?;
+            for (x, y) in a.into_iter().zip(b) {
+                assert!(
+                    x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan()),
+                    "{src:?} -> {dst:?}: {x} vs {y}"
+                );
+            }
+        }
+    }
     Ok(())
 }

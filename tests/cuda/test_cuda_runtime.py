@@ -80,7 +80,7 @@ def test_stream_copy_lifetime_and_zero_batch():
     with pytest.raises(RuntimeError, match="ordinal"):
         CudaDevice(CudaDevice.count())
     with pytest.raises(RuntimeError):
-        d.upload(Tensor([1], dtype="int64"))
+        CudaComplexTensor.from_packed(d.zeros((3, 2), dtype="int64"))
     with pytest.raises(RuntimeError):
         CudaComplexTensor.from_packed(d.zeros((3, 4)))
 

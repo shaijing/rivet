@@ -20,7 +20,9 @@ maturin develop -j 12 --features nvidia-cuda
 
 `CudaDevice::new(ordinal)` 或 `CudaDevice(ordinal)` 持有主上下文和独立非阻塞流。count() 查询设备数量。fork() 在同一设备创建流并等待父流已有的工作。record_event() 在当前流中插入事件，另一流的 wait(event) 只提交依赖。事件的 is_complete() 查询完成状态，事件和设备句柄的 synchronize() 会等待当前事件或当前流。
 
-upload 接受 CPU F32/F64 Tensor，按视图的逻辑次序上传。zeros 在设备上创建连续数组。CudaTensor 的 Rust clone 和 Python 别名共享不可变显存，copy_to 创建目标流持有的新分配。源流在目标复制完成后才可释放源缓冲区。to_cpu 把结果下载到独立的连续 CPU 张量。跨设备拷贝使用驱动的 peer copy 调用。本轮只有一张 GPU，尚未验证物理设备间的复制。has_async_alloc 表示驱动是否支持流有序显存分配。无此能力时底层驱动绑定使用同步分配和释放。
+`CudaDevice.upload` 和 `CudaDevice.zeros` 支持 CPU 的全部九种存储类型，包括 U8、U32、I16、I32、I64、BF16、F16、F32 和 F64。上传时按视图的逻辑次序读取，零初始化时在设备上创建连续数组。普通 CUDA Tensor 的 Rust `to_dtype` 和 Python `astype` 在设备上完成类型转换。通用算术与自动微分仍使用 F32/F64。
+
+CudaTensor 的 Rust clone 和 Python 别名共享不可变显存，copy_to 创建目标流持有的新分配。源流在目标复制完成后才可释放源缓冲区。to_cpu 把结果下载到独立的连续 CPU 张量。跨设备拷贝使用驱动的 peer copy 调用。本轮只有一张 GPU，尚未验证物理设备间的复制。has_async_alloc 表示驱动是否支持流有序显存分配。无此能力时底层驱动绑定使用同步分配和释放。
 
 ```python
 from rivet import CudaDevice, Tensor

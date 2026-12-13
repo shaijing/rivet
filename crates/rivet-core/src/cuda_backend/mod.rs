@@ -1,5 +1,62 @@
 //! CUDA storage, ordering, explicit transfers and interleaved complex FFTs.
 //! The driver and math libraries are loaded only by actual CUDA operations.
+// One list binds Rust element types to their device allocations. Keep the
+// matches exhaustive so adding a DType requires a storage implementation.
+macro_rules! cuda_types {
+    ($define:ident) => {
+        $define! {
+            U8: u8, U32: u32, I16: i16, I32: i32, I64: i64,
+            BF16: half::bf16, F16: half::f16, F32: f32, F64: f64
+        }
+    };
+}
+
+macro_rules! define_buffers {
+    ($($kind:ident: $ty:ty),+) => {
+        #[derive(Debug)]
+        pub(crate) enum Buffer {
+            $($kind(CudaSlice<$ty>)),+
+        }
+
+        impl Buffer {
+            fn dtype(&self) -> DType {
+                match self { $(Self::$kind(_) => DType::$kind),+ }
+            }
+
+            fn zeros(stream: &Arc<CudaStream>, n: usize, dtype: DType) -> Result<Self> {
+                Ok(match dtype {
+                    $(DType::$kind => Self::$kind(stream.alloc_zeros(n).map_err(cuda_error)?)),+
+                })
+            }
+
+            fn copy_to(&self, stream: &Arc<CudaStream>) -> Result<Self> {
+                Ok(match self {
+                    $(Self::$kind(x) => Self::$kind(stream.clone_dtod(x).map_err(cuda_error)?)),+
+                })
+            }
+        }
+
+        macro_rules! with_buffer {
+            ($buf:expr, |$x:ident| $body:expr) => {
+                match $buf { $(Buffer::$kind($x) => $body),+ }
+            };
+        }
+    };
+}
+cuda_types!(define_buffers);
+
+impl Buffer {
+    fn len(&self) -> usize {
+        with_buffer!(self, |x| x.len())
+    }
+    fn bytes(&self) -> usize {
+        with_buffer!(self, |x| x.num_bytes())
+    }
+    fn stream(&self) -> &Arc<CudaStream> {
+        with_buffer!(self, |x| x.stream())
+    }
+}
+
 mod comparison;
 mod device;
 mod dispatch;
@@ -24,47 +81,6 @@ fn unavailable(name: &str) -> Error {
     Error::Cuda(format!("could not load {name}"))
 }
 
-#[derive(Debug)]
-pub(crate) enum Buffer {
-    U8(CudaSlice<u8>),
-    I64(CudaSlice<i64>),
-    F32(CudaSlice<f32>),
-    F64(CudaSlice<f64>),
-}
-impl Buffer {
-    fn len(&self) -> usize {
-        match self {
-            Self::U8(x) => x.len(),
-            Self::I64(x) => x.len(),
-            Self::F32(x) => x.len(),
-            Self::F64(x) => x.len(),
-        }
-    }
-    fn dtype(&self) -> DType {
-        match self {
-            Self::U8(_) => DType::U8,
-            Self::I64(_) => DType::I64,
-            Self::F32(_) => DType::F32,
-            Self::F64(_) => DType::F64,
-        }
-    }
-    fn bytes(&self) -> usize {
-        match self {
-            Self::U8(x) => x.num_bytes(),
-            Self::I64(x) => x.num_bytes(),
-            Self::F32(x) => x.num_bytes(),
-            Self::F64(x) => x.num_bytes(),
-        }
-    }
-    fn stream(&self) -> &Arc<CudaStream> {
-        match self {
-            Self::U8(x) => x.stream(),
-            Self::I64(x) => x.stream(),
-            Self::F32(x) => x.stream(),
-            Self::F64(x) => x.stream(),
-        }
-    }
-}
 #[derive(Debug)]
 struct Allocation {
     data: Buffer,
@@ -163,28 +179,11 @@ impl CudaTensor {
     }
     pub fn to_cpu(&self) -> Result<Tensor> {
         let d = self.device();
-        let t = match self.buffer() {
-            Buffer::U8(x) => Tensor::from_vec(
-                d.stream.clone_dtoh(x).map_err(cuda_error)?,
-                self.shape(),
-                &Device::Cpu,
-            )?,
-            Buffer::I64(x) => Tensor::from_vec(
-                d.stream.clone_dtoh(x).map_err(cuda_error)?,
-                self.shape(),
-                &Device::Cpu,
-            )?,
-            Buffer::F32(x) => Tensor::from_vec(
-                d.stream.clone_dtoh(x).map_err(cuda_error)?,
-                self.shape(),
-                &Device::Cpu,
-            )?,
-            Buffer::F64(x) => Tensor::from_vec(
-                d.stream.clone_dtoh(x).map_err(cuda_error)?,
-                self.shape(),
-                &Device::Cpu,
-            )?,
-        };
+        let t = with_buffer!(self.buffer(), |x| Tensor::from_vec(
+            d.stream.clone_dtoh(x).map_err(cuda_error)?,
+            self.shape(),
+            &Device::Cpu,
+        )?);
         d.counters
             .download_bytes
             .fetch_add(self.storage_bytes(), Relaxed);
@@ -222,12 +221,7 @@ impl CudaTensor {
             .then(|| d.context().new_event(None))
             .transpose()
             .map_err(cuda_error)?;
-        let buffer = match self.buffer() {
-            Buffer::U8(x) => Buffer::U8(d.stream.clone_dtod(x).map_err(cuda_error)?),
-            Buffer::I64(x) => Buffer::I64(d.stream.clone_dtod(x).map_err(cuda_error)?),
-            Buffer::F32(x) => Buffer::F32(d.stream.clone_dtod(x).map_err(cuda_error)?),
-            Buffer::F64(x) => Buffer::F64(d.stream.clone_dtod(x).map_err(cuda_error)?),
-        };
+        let buffer = self.buffer().copy_to(&d.stream)?;
         if let Some(done) = done {
             self.finish_copy(d, &done)?;
         }
@@ -249,6 +243,12 @@ pub struct CudaComplexTensor {
 }
 impl CudaComplexTensor {
     pub fn from_packed(packed: CudaTensor) -> Result<Self> {
+        if !matches!(packed.dtype(), DType::F32 | DType::F64) {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: "cuda_complex",
+                dtype: packed.dtype(),
+            });
+        }
         let [dims @ .., 2] = packed.dims() else {
             return Err(Error::InvalidArgument {
                 op: "cuda_complex",
@@ -316,13 +316,13 @@ impl CudaComplexTensor {
             let src_width = if width == 0 { 0 } else { width * inner * 2 };
             let dst_width = len * inner * 2;
             let dst = match self.packed.buffer() {
-                Buffer::U8(_) | Buffer::I64(_) => {
+                Buffer::F32(src) => Buffer::F32(d.prepare_fft(src, outer, src_width, dst_width)?),
+                Buffer::F64(src) => Buffer::F64(d.prepare_fft(src, outer, src_width, dst_width)?),
+                _ => {
                     return Err(Error::UnsupportedBackendOperation {
                         op: "CUDA FFT dtype",
                     });
                 }
-                Buffer::F32(src) => Buffer::F32(d.prepare_fft(src, outer, src_width, dst_width)?),
-                Buffer::F64(src) => Buffer::F64(d.prepare_fft(src, outer, src_width, dst_width)?),
             };
             d.counters
                 .copy_bytes
@@ -439,13 +439,13 @@ impl CudaDevice {
         self.context().bind_to_thread().map_err(cuda_error)?;
         let single = matches!(buffer, Buffer::F32(_));
         let (ty, scalar_bytes) = match buffer {
-            Buffer::U8(_) | Buffer::I64(_) => {
+            Buffer::F32(_) => (cufftType::CUFFT_C2C, 4),
+            Buffer::F64(_) => (cufftType::CUFFT_Z2Z, 8),
+            _ => {
                 return Err(Error::UnsupportedBackendOperation {
                     op: "CUDA FFT dtype",
                 });
             }
-            Buffer::F32(_) => (cufftType::CUFFT_C2C, 4),
-            Buffer::F64(_) => (cufftType::CUFFT_Z2Z, 8),
         };
         let direction = if inverse {
             FftDirection::Inverse
@@ -477,13 +477,13 @@ impl CudaDevice {
         }
         .map_err(cuda_error)?;
         let (base, _fence) = match buffer {
-            Buffer::U8(_) | Buffer::I64(_) => {
+            Buffer::F32(x) => x.device_ptr_mut(&self.stream),
+            Buffer::F64(x) => x.device_ptr_mut(&self.stream),
+            _ => {
                 return Err(Error::UnsupportedBackendOperation {
                     op: "CUDA FFT dtype",
                 });
             }
-            Buffer::F32(x) => x.device_ptr_mut(&self.stream),
-            Buffer::F64(x) => x.device_ptr_mut(&self.stream),
         };
         let step = if contiguous { len } else { block };
         for start in (0..len).step_by(step) {

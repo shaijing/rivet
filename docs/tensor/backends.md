@@ -36,7 +36,14 @@ storage and layout. Use `copy_to` for independent contiguous storage. CPU
 and CUDA operands in a binary operation must be moved to a common device
 explicitly. A differentiable transfer copies the gradient back to its source.
 
-CUDA eager kernels accept F32 and F64 inputs. The Rust and Python APIs
+CUDA storage supports the same nine element types as CPU storage. These are
+U8, U32, I16, I32, I64, BF16, F16, F32 and F64. All support zeros, ones,
+uploads, downloads, stream copies and strided views. Rust `to_dtype` and
+Python `astype` convert between these types on the device. For example,
+`x.cuda().astype("float32")` can convert an integer tensor before computation.
+
+CUDA eager arithmetic and automatic differentiation use F32 and F64.
+The Rust and Python APIs
 share the same operator registry. Use `x.supports("exp")` and
 `x.supports_backward("exp")` to query the current device.
 

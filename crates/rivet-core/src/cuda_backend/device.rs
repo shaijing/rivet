@@ -2,10 +2,10 @@
 use super::CudaComplexTensor;
 use super::{Allocation, Buffer, CudaStorage, CudaTensor, checked_len, cuda_error};
 use crate::{
-    BackendOp, ComplexTensor, DType, Error, Layout, Result, Shape, Tensor, WithDType,
+    BackendOp, ComplexTensor, DType, Error, Result, Shape, Tensor, WithDType,
     backend::BackendDevice,
 };
-use cudarc::driver::{CudaContext, CudaSlice, CudaStream, DeviceRepr};
+use cudarc::driver::{CudaContext, CudaStream};
 use std::{
     fmt::Debug,
     sync::{
@@ -158,16 +158,7 @@ impl CudaDevice {
     pub fn zeros(&self, shape: impl Into<Shape>, dtype: DType) -> Result<CudaTensor> {
         let shape = shape.into();
         let n = checked_len(&shape, dtype)?;
-        let data = match dtype {
-            DType::F32 => Buffer::F32(self.stream.alloc_zeros(n).map_err(cuda_error)?),
-            DType::F64 => Buffer::F64(self.stream.alloc_zeros(n).map_err(cuda_error)?),
-            _ => {
-                return Err(Error::UnsupportedDTypeForOp {
-                    op: "cuda_zeros",
-                    dtype,
-                });
-            }
-        };
+        let data = Buffer::zeros(&self.stream, n, dtype)?;
         self.wrap(shape, data)
     }
     pub(crate) fn wrap(&self, shape: Shape, data: Buffer) -> Result<CudaTensor> {
@@ -196,43 +187,18 @@ impl CudaDevice {
         })
     }
     #[cfg(feature = "autograd")]
-    pub(crate) fn upload_indices(&self, ids: &[u64]) -> Result<CudaSlice<u64>> {
+    pub(crate) fn upload_indices(&self, ids: &[u64]) -> Result<cudarc::driver::CudaSlice<u64>> {
         let buf = self.stream.clone_htod(ids).map_err(cuda_error)?;
         self.counters
             .upload_bytes
             .fetch_add(buf.num_bytes(), Relaxed);
         Ok(buf)
     }
-    fn upload_raw<T: WithDType + DeviceRepr>(&self, t: &Tensor) -> Result<CudaSlice<T>> {
-        t.with_cpu_storage_inner(|storage, layout| {
-            let values = T::cpu_storage_ref_as_slice(storage)?;
-            if let Some((start, end)) = layout.contiguous_offsets() {
-                return self
-                    .stream
-                    .clone_htod(&values[start..end])
-                    .map_err(cuda_error);
-            }
-            let dense = layout
-                .strided_index()
-                .map(|i| values[i])
-                .collect::<Vec<_>>();
-            self.stream.clone_htod(&dense).map_err(cuda_error)
-        })
-    }
     pub fn upload(&self, t: &Tensor) -> Result<CudaTensor> {
         checked_len(t.shape(), t.dtype())?;
-        let data = match t.dtype() {
-            DType::F32 => Buffer::F32(self.upload_raw(t)?),
-            DType::F64 => Buffer::F64(self.upload_raw(t)?),
-            dtype => {
-                return Err(Error::UnsupportedDTypeForOp {
-                    op: "cuda_upload",
-                    dtype,
-                });
-            }
-        };
-        self.counters.upload_bytes.fetch_add(data.bytes(), Relaxed);
-        self.wrap(t.shape().clone(), data)?.with_source(t)
+        t.with_cpu_storage_inner(|data, layout| self.upload_ref(data, Some(layout)))?
+            .raw(t.shape().clone())
+            .with_source(t)
     }
     pub fn upload_complex(&self, t: &ComplexTensor) -> Result<CudaComplexTensor> {
         CudaComplexTensor::from_packed(self.upload(t.packed())?)
@@ -269,23 +235,30 @@ impl BackendDevice for CudaDevice {
     type Storage = CudaStorage;
     fn supports(&self, op: BackendOp, dtype: DType) -> bool {
         use BackendOp::*;
-        if matches!(dtype, DType::U8 | DType::I64) {
-            return matches!(
-                op,
-                Copy | CopyTo
-                    | CopyManyTo
-                    | ToDevice
-                    | Contiguous
-                    | ForceContiguous
-                    | Narrow
-                    | Reshape
-                    | View
-                    | BroadcastAs
-                    | Permute
-                    | Transpose
-                    | Squeeze
-                    | Unsqueeze
-            ) || (dtype == DType::U8 && op == Cast);
+        // Storage and views do not require a numeric compute kernel.
+        if matches!(
+            op,
+            Copy | CopyTo
+                | CopyManyTo
+                | ToDevice
+                | Contiguous
+                | ForceContiguous
+                | Get
+                | GetOnDim
+                | Chunk
+                | Narrow
+                | Unfold
+                | Reshape
+                | View
+                | BroadcastAs
+                | Permute
+                | Transpose
+                | Squeeze
+                | Unsqueeze
+                | Cast
+                | BroadcastLeft
+        ) {
+            return true;
         }
         matches!(dtype, DType::F32 | DType::F64)
             && matches!(
@@ -335,31 +308,14 @@ impl BackendDevice for CudaDevice {
                     | Mean
                     | MeanAll
                     | MeanKeepdim
-                    | Narrow
                     | Fold
-                    | Unfold
                     | Dot
                     | Matmul
                     | BroadcastMatmul
-                    | BroadcastAs
-                    | BroadcastLeft
                     | BroadcastAdd
                     | BroadcastSub
                     | BroadcastMul
                     | BroadcastDiv
-                    | Transpose
-                    | Permute
-                    | Reshape
-                    | View
-                    | Contiguous
-                    | ForceContiguous
-                    | Squeeze
-                    | Unsqueeze
-                    | Copy
-                    | CopyTo
-                    | CopyManyTo
-                    | ToDevice
-                    | Cast
             )
     }
     fn synchronize(&self) -> Result<()> {
@@ -369,8 +325,7 @@ impl BackendDevice for CudaDevice {
         self.zeros(shape, dtype).map(CudaStorage::from_buffer)
     }
     fn ones(&self, shape: &Shape, dtype: DType) -> Result<CudaStorage> {
-        let base = BackendDevice::zeros(self, &Shape::from(()), dtype)?;
-        base.affine(&Layout::contiguous(()).broadcast_as(shape)?, 0., 1.)
+        self.ones_storage(shape, dtype)
     }
     fn storage_from_vec<T: WithDType>(&self, data: Vec<T>) -> Result<CudaStorage> {
         self.upload_storage(&T::into_cpu_storage(data)?, None)

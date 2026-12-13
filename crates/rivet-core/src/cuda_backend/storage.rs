@@ -63,10 +63,32 @@ impl View {
     }
 }
 
+fn kernel_suffix(dtype: DType) -> &'static str {
+    match dtype {
+        DType::U8 => "u8",
+        DType::U32 => "u32",
+        DType::I16 => "i16",
+        DType::I32 => "i32",
+        DType::I64 => "i64",
+        DType::BF16 => "bf16",
+        DType::F16 => "f16",
+        DType::F32 => "f32",
+        DType::F64 => "f64",
+    }
+}
+
 impl CudaDevice {
     pub(crate) fn upload_storage(
         &self,
         data: &CpuStorage,
+        layout: Option<&Layout>,
+    ) -> Result<CudaStorage> {
+        self.upload_ref(data.as_ref(), layout)
+    }
+
+    pub(super) fn upload_ref(
+        &self,
+        data: CpuStorageRef<'_>,
         layout: Option<&Layout>,
     ) -> Result<CudaStorage> {
         fn gather<'a, T: Copy>(
@@ -84,29 +106,46 @@ impl CudaDevice {
                 l.strided_index().map(|i| s[i]).collect()
             })
         }
-        let buffer = match data.as_ref() {
-            CpuStorageRef::F32(x) => Buffer::F32(
-                self.stream
-                    .clone_htod(gather(x, layout)?.as_ref())
-                    .map_err(cuda_error)?,
-            ),
-            CpuStorageRef::F64(x) => Buffer::F64(
-                self.stream
-                    .clone_htod(gather(x, layout)?.as_ref())
-                    .map_err(cuda_error)?,
-            ),
-            _ => {
-                return Err(Error::UnsupportedDTypeForOp {
-                    op: "cuda_upload",
-                    dtype: data.dtype(),
-                });
-            }
-        };
+        macro_rules! upload {
+            ($($kind:ident: $ty:ty),+) => {
+                match data {
+                    $(CpuStorageRef::$kind(x) => Buffer::$kind(
+                        self.stream.clone_htod(gather(x, layout)?.as_ref()).map_err(cuda_error)?
+                    )),+
+                }
+            };
+        }
+        let buffer = cuda_types!(upload);
         self.counters
             .upload_bytes
             .fetch_add(buffer.bytes(), std::sync::atomic::Ordering::Relaxed);
         self.wrap(buffer.len().into(), buffer)
             .map(CudaStorage::from_buffer)
+    }
+
+    pub(super) fn ones_storage(&self, shape: &Shape, dtype: DType) -> Result<CudaStorage> {
+        let mut output = self.zeros(shape, dtype)?;
+        let n = output.elem_count() as u64;
+        if n != 0 {
+            let f = self.kernel("ones", dtype)?;
+            let mut launch = self.stream.launch_builder(&f);
+            let out = &mut Arc::get_mut(&mut output.allocation)
+                .expect("fresh CUDA allocation")
+                .data;
+            with_buffer!(out, |v| launch.arg(v));
+            launch.arg(&n);
+            // SAFETY: the dtype selects the matching kernel and n is the allocation length.
+            unsafe {
+                launch.launch(LaunchConfig {
+                    grid_dim: (n.div_ceil(256).min(65535) as u32, 1, 1),
+                    block_dim: (256, 1, 1),
+                    shared_mem_bytes: 0,
+                })
+            }
+            .map_err(cuda_error)?;
+            self.count_kernel();
+        }
+        Ok(CudaStorage::from_buffer(output))
     }
 
     fn kernel(&self, name: &str, dtype: DType) -> Result<CudaFunction> {
@@ -124,9 +163,20 @@ impl CudaDevice {
                 std::sync::OnceLock::new();
             let ptx = PTX
                 .get_or_init(|| {
+                    let mut options = CompileOptions {
+                        fmad: Some(false),
+                        ..Default::default()
+                    };
+                    // half::f16::from_f64 uses an intermediate f32 with F16C.
+                    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                    if std::is_x86_feature_detected!("f16c") {
+                        options.options.push("-DRIVET_F16C".into());
+                    }
                     compile_ptx_with_opts(
                         concat!(
                             include_str!("kernels/layout.cu"),
+                            "\n",
+                            include_str!("kernels/cast.cu"),
                             "\n",
                             include_str!("kernels/elementwise.cu"),
                             "\n",
@@ -134,10 +184,7 @@ impl CudaDevice {
                             "\n",
                             include_str!("kernels/reduction.cu")
                         ),
-                        CompileOptions {
-                            fmad: Some(false),
-                            ..Default::default()
-                        },
+                        options,
                     )
                     .map_err(|e| format!("{e:?}"))
                 })
@@ -149,18 +196,7 @@ impl CudaDevice {
                 .map_err(cuda_error)?;
             cache.get_or_init(|| module)
         };
-        let suffix = match dtype {
-            DType::F32 => "f32",
-            DType::F64 => "f64",
-            DType::U8 => "u8",
-            DType::I64 => "i64",
-            _ => {
-                return Err(Error::UnsupportedDTypeForOp {
-                    op: "cuda_kernel",
-                    dtype,
-                });
-            }
-        };
+        let suffix = kernel_suffix(dtype);
         module
             .load_function(&format!("{name}_{suffix}"))
             .map_err(cuda_error)
@@ -183,12 +219,6 @@ impl BackendStorage for CudaStorage {
     fn to_dtype(&self, l: &Layout, dtype: DType) -> Result<Self> {
         if dtype == self.dtype() {
             return self.copy_to(l, self.device());
-        }
-        if !matches!(dtype, DType::F32 | DType::F64) || self.dtype() == DType::I64 {
-            return Err(Error::UnsupportedDTypeForOp {
-                op: "cuda_cast",
-                dtype,
-            });
         }
         self.launch(l, dtype, l.checked_elem_count()?, Kernel::Cast)
     }
@@ -238,7 +268,7 @@ impl CudaStorage {
     pub(crate) fn len(&self) -> usize {
         self.allocation.data.len()
     }
-    fn raw(&self, shape: Shape) -> CudaTensor {
+    pub(super) fn raw(&self, shape: Shape) -> CudaTensor {
         CudaTensor {
             allocation: self.allocation.clone(),
             device: self.device.as_ref().clone(),
@@ -278,20 +308,9 @@ impl CudaStorage {
     }
     pub(crate) fn download(&self, l: &Layout) -> Result<CpuStorage> {
         let x = self.dense(l, self.device())?;
-        let data = match x.buffer() {
-            Buffer::U8(s) => {
-                u8::into_cpu_storage(self.device.stream.clone_dtoh(s).map_err(cuda_error)?)?
-            }
-            Buffer::I64(s) => {
-                i64::into_cpu_storage(self.device.stream.clone_dtoh(s).map_err(cuda_error)?)?
-            }
-            Buffer::F32(s) => {
-                f32::into_cpu_storage(self.device.stream.clone_dtoh(s).map_err(cuda_error)?)?
-            }
-            Buffer::F64(s) => {
-                f64::into_cpu_storage(self.device.stream.clone_dtoh(s).map_err(cuda_error)?)?
-            }
-        };
+        let data = with_buffer!(x.buffer(), |s| WithDType::into_cpu_storage(
+            self.device.stream.clone_dtoh(s).map_err(cuda_error)?
+        )?);
         use std::sync::atomic::Ordering::Relaxed;
         self.device
             .counters
@@ -356,26 +375,14 @@ impl CudaStorage {
         let x = View::checked(self.len(), l)?;
         let output_len = n;
         if !matches!(self.dtype(), DType::F32 | DType::F64)
-            && !matches!(kernel, Kernel::Eval { op: "copy", .. })
-            && !(matches!(kernel, Kernel::Cast) && self.dtype() == DType::U8)
+            && !matches!(kernel, Kernel::Eval { op: "copy", .. } | Kernel::Cast)
         {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "cuda_kernel",
                 dtype: self.dtype(),
             });
         }
-        checked_len(&Shape::from(n), dtype)?;
-        let mut output = match dtype {
-            DType::U8 => d.wrap(
-                n.into(),
-                Buffer::U8(d.stream.alloc_zeros(n).map_err(cuda_error)?),
-            )?,
-            DType::I64 => d.wrap(
-                n.into(),
-                Buffer::I64(d.stream.alloc_zeros(n).map_err(cuda_error)?),
-            )?,
-            _ => d.zeros(n, dtype)?,
-        };
+        let mut output = d.zeros(n, dtype)?;
         // Fold scatters each input element into a zeroed destination.
         let n = if matches!(kernel, Kernel::Fold(_)) {
             l.checked_elem_count()?
@@ -385,38 +392,24 @@ impl CudaStorage {
         if n == 0 {
             return Ok(Self::from_buffer(output));
         }
+        let cast_name;
         let (name, blocks) = match kernel {
             Kernel::Fold(_) => ("fold", n.div_ceil(256)),
             Kernel::Select { .. } => ("select", n.div_ceil(256)),
-            Kernel::Cast if self.dtype() == DType::U8 => ("mask_cast", n.div_ceil(256)),
-            Kernel::Cast => ("cast", n.div_ceil(256)),
+            Kernel::Cast => {
+                cast_name = format!("cast_to_{}", kernel_suffix(dtype));
+                (cast_name.as_str(), n.div_ceil(256))
+            }
             Kernel::Eval { op, .. } => (op, n.div_ceil(256)),
             Kernel::Reduce { name, .. } => (name, n),
         };
-        let f = d.kernel(
-            name,
-            if name == "mask_cast" {
-                dtype
-            } else {
-                self.dtype()
-            },
-        )?;
+        let f = d.kernel(name, self.dtype())?;
         let mut launch = d.stream.launch_builder(&f);
-        match &mut Arc::get_mut(&mut output.allocation)
+        let out = &mut Arc::get_mut(&mut output.allocation)
             .expect("fresh CUDA allocation")
-            .data
-        {
-            Buffer::U8(v) => launch.arg(v),
-            Buffer::I64(v) => launch.arg(v),
-            Buffer::F32(v) => launch.arg(v),
-            Buffer::F64(v) => launch.arg(v),
-        };
-        match &self.allocation.data {
-            Buffer::U8(v) => launch.arg(v),
-            Buffer::I64(v) => launch.arg(v),
-            Buffer::F32(v) => launch.arg(v),
-            Buffer::F64(v) => launch.arg(v),
-        };
+            .data;
+        with_buffer!(out, |v| launch.arg(v));
+        with_buffer!(&self.allocation.data, |v| launch.arg(v));
         let count = n as u64;
         let y;
         let mut copied = None;
@@ -435,12 +428,7 @@ impl CudaStorage {
                 }
                 let input;
                 (input, y) = other.operand(r, d, &mut copied)?;
-                match input {
-                    Buffer::U8(v) => launch.arg(v),
-                    Buffer::I64(v) => launch.arg(v),
-                    Buffer::F32(v) => launch.arg(v),
-                    Buffer::F64(v) => launch.arg(v),
-                };
+                with_buffer!(input, |v| launch.arg(v));
                 launch.arg(&x).arg(&y).arg(&count).arg(alpha).arg(beta);
             }
             Kernel::Select {
