@@ -44,6 +44,10 @@ struct TensorType {
 #[derive(Clone, PartialEq, Debug, Hash)]
 struct Bits(Vec<u64>);
 
+#[pliron_attr(name = "rivet.source", format = "$0", verifier = "succ")]
+#[derive(Clone, PartialEq, Debug, Hash)]
+struct SourceIndex(usize);
+
 #[pliron_attr(
     name = "rivet.axes",
     format = "`[` vec($dims, CharSpace(`,`)) `]` `:` $keep",
@@ -163,6 +167,9 @@ impl Function {
             let operands = step.args.iter().map(|&arg| values[arg]).collect();
             let ty = tensor_type(&mut ctx, &step.spec)?;
             let op = Operation::new(&mut ctx, info, vec![ty], operands, vec![], 0);
+            op.deref_mut(&ctx)
+                .attributes
+                .set(ident!("source"), SourceIndex(index));
             match &step.op {
                 Primitive::Sum(dims, keep) => op.deref_mut(&ctx).attributes.set(
                     ident!("axes"),

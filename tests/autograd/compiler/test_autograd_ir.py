@@ -365,6 +365,7 @@ def test_pliron_frozen_errors_and_shared_uses():
     original = make_ir(lambda x: (x * x, x * x, x), spec)
     frozen = original.freeze(cse=True)
     assert frozen.instruction_count == 1
+    assert frozen.source_indices == [0]
     x = Tensor([2.0, 3.0], dtype="float64").require_grad()
     a, b, c = frozen(x)
     (a + b + c).sum().backward()

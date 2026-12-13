@@ -27,10 +27,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-// Count Rust allocations in a separate warmed call, outside Criterion timing.
-// Payload copies count logical bytes moved by copy operations, excluding
-// arithmetic results, metadata and any packing internal to a GEMM provider.
-pub fn report(id: &str, inputs: &[&Tensor], copy: bool, run: &impl Fn() -> Tensor) {
+pub fn measure_allocations<T>(run: &impl Fn() -> T) -> (T, usize, usize) {
     std::hint::black_box(run());
     ALLOCATIONS.store(0, Ordering::Relaxed);
     #[cfg(feature = "bench-internals")]
@@ -51,6 +48,14 @@ pub fn report(id: &str, inputs: &[&Tensor], copy: bool, run: &impl Fn() -> Tenso
     };
     #[cfg(not(feature = "bench-internals"))]
     let tensors = 0;
+    (result, global, tensors)
+}
+
+// Count Rust allocations in a separate warmed call, outside Criterion timing.
+// Payload copies count logical bytes moved by copy operations, excluding
+// arithmetic results, metadata and any packing internal to a GEMM provider.
+pub fn report(id: &str, inputs: &[&Tensor], copy: bool, run: &impl Fn() -> Tensor) {
+    let (result, global, tensors) = measure_allocations(run);
     let allocations = global + tensors;
     let shared = inputs.iter().any(|input| result.same_storage(input));
     let written = if shared { 0 } else { result.logical_bytes() };

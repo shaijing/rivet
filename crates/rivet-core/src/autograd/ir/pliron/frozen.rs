@@ -1,34 +1,71 @@
-//! Lower a verified Pliron function into immutable, context-independent bytecode.
-//! Reuse the existing whole-tensor interpreter and its primitive contracts.
-use super::*;
-use crate::{Device, Tensor, autograd::Instruction};
-use ::pliron::{
-    builtin::type_interfaces::FunctionTypeInterface, linked_list::ContainsLinkedList, r#type::Typed,
+//! Verify and lower Pliron SSA into a context-independent reference plan.
+use super::{
+    AddOp, Axes, Bits, BroadcastOp, ConstantOp, CosOp, Function, MatmulOp, MulOp, Primitive,
+    ReshapeOp, ReturnOp, ScalarOp, SinOp, SourceIndex, SumOp, TensorSpec, TensorType,
 };
-use std::sync::Arc;
+use crate::{DType, Device, Error, Result, Tensor};
+use ::pliron::{
+    builtin::{
+        ops::FuncOp,
+        type_interfaces::FunctionTypeInterface,
+        types::{FP32Type, FP64Type, FunctionType},
+    },
+    context::{Context, Ptr},
+    ident,
+    linked_list::ContainsLinkedList,
+    operation::Operation,
+    r#type::{TypeHandle, Typed},
+    value::Value,
+};
+use std::{collections::HashMap, sync::Arc};
 
-/// A verified, immutable CPU program reconstructed from Pliron SSA.
-///
-/// Clones share the snapshot. Each invocation owns its execution slots.
+mod interpreter;
+use interpreter::{ExecutionPlan, Opcode, Step};
+
+#[derive(Debug)]
+struct ProgramSignature {
+    inputs: Vec<TensorSpec>,
+    outputs: Vec<TensorSpec>,
+}
+
+#[derive(Debug, Default)]
+struct ConstantPool(Vec<Tensor>);
+
+#[derive(Debug)]
+struct Snapshot {
+    signature: ProgramSignature,
+    constants: ConstantPool,
+    plan: ExecutionPlan,
+}
+
+/// A verified CPU execution plan independent of the source graph and Pliron context.
+/// Clones share immutable metadata and constant storage, never execution slots.
 #[derive(Clone, Debug)]
-pub struct FrozenProgram(Arc<Program>);
+pub struct FrozenProgram(Arc<Snapshot>);
 
 impl FrozenProgram {
     pub fn inputs(&self) -> &[TensorSpec] {
-        self.0.inputs()
+        &self.0.signature.inputs
     }
 
     pub fn output_specs(&self) -> Vec<TensorSpec> {
-        self.0.output_specs()
+        self.0.signature.outputs.clone()
     }
 
     pub fn instruction_count(&self) -> usize {
-        self.0.instructions().len()
+        self.0.plan.steps.len()
     }
 
-    /// Interpret the frozen instructions using Rivet's differentiable tensor operations.
+    /// Original zero-based instruction positions in execution order after CSE.
+    pub fn source_indices(&self) -> Vec<usize> {
+        self.0.plan.steps.iter().map(|step| step.source).collect()
+    }
+
+    /// Execute with independent, call-local storage for intermediate values.
     pub fn run(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
-        self.0.run(inputs)
+        self.0
+            .plan
+            .run(&self.0.signature, &self.0.constants, inputs)
     }
 }
 
@@ -124,6 +161,12 @@ fn decode(ctx: &Context, op: Ptr<Operation>, result: &TensorSpec) -> Result<Prim
     Err(invalid("unknown tensor operation"))
 }
 
+// Slot lifetimes are computed once, while Pliron still owns the use chains.
+struct Binding {
+    slot: usize,
+    remaining: usize,
+}
+
 impl Function {
     pub(super) fn freeze(&self) -> Result<FrozenProgram> {
         let ctx = &self.ctx;
@@ -134,64 +177,132 @@ impl Function {
             .downcast_ref::<FunctionType>()
             .ok_or_else(|| invalid("expected function type"))?;
         let block = func.get_entry_block(ctx);
-        let arguments: Vec<_> = block.deref(ctx).arguments().collect();
-        if !arguments
-            .iter()
+        let block = block.deref(ctx);
+        if !block
+            .arguments()
             .map(|v| v.get_type(ctx))
             .eq(signature.arg_types())
         {
             return Err(invalid("entry arguments differ from function signature"));
         }
-        let inputs = arguments
-            .iter()
+        let inputs = block
+            .arguments()
             .map(|v| spec(ctx, v.get_type(ctx)))
             .collect::<Result<Vec<_>>>()?;
-        let mut ids: HashMap<_, _> = arguments
-            .into_iter()
-            .enumerate()
-            .map(|(i, v)| (v, i))
-            .collect();
+        let result_types = signature.res_types();
+        let outputs = result_types
+            .iter()
+            .map(|&ty| spec(ctx, ty))
+            .collect::<Result<Vec<_>>>()?;
+        let signature = ProgramSignature { inputs, outputs };
+        let mut constants = ConstantPool::default();
+        let mut slots = signature.inputs.clone();
+        let mut free = Vec::new();
+        let mut bindings = HashMap::<Value, Binding>::new();
+        for (slot, value) in block.arguments().enumerate() {
+            let remaining = value.num_uses(ctx);
+            if remaining == 0 {
+                free.push(slot);
+            }
+            bindings.insert(value, Binding { slot, remaining });
+        }
         let mut steps = Vec::new();
-        let mut outputs = None;
-        for ptr in block.deref(ctx).iter(ctx) {
+        let mut returns = None;
+        for ptr in block.iter(ctx) {
             let op = ptr.deref(ctx);
-            let args = op
-                .operands()
-                .map(|value| {
-                    ids.get(&value)
-                        .copied()
-                        .ok_or_else(|| invalid("operand outside the verified block"))
-                })
-                .collect::<Result<Vec<_>>>()?;
             if Operation::get_op::<ReturnOp>(ptr, ctx).is_some() {
                 if !op
                     .operands()
                     .map(|v| v.get_type(ctx))
-                    .eq(signature.res_types())
+                    .eq(result_types.iter().copied())
                 {
                     return Err(invalid("return types differ from function signature"));
                 }
-                outputs = Some(args);
+                // A return counts as a use, keeping the slot live through execution.
+                returns = Some(
+                    op.operands()
+                        .map(|value| {
+                            bindings
+                                .get(&value)
+                                .map(|binding| binding.slot)
+                                .ok_or_else(|| invalid("undefined return value"))
+                        })
+                        .collect::<Result<Vec<_>>>()?,
+                );
                 continue;
             }
+            let source = op
+                .attributes
+                .get::<SourceIndex>(&ident!("source"))
+                .ok_or_else(|| invalid("missing instruction source"))?
+                .0;
             let value = op.get_result(0);
             let result = spec(ctx, value.get_type(ctx))?;
             let primitive = decode(ctx, ptr, &result)?;
-            ids.insert(value, inputs.len() + steps.len());
-            steps.push(Instruction {
-                op: primitive,
-                args,
-                spec: result,
+            let mut args = Vec::with_capacity(op.get_num_operands());
+            let mut release = Vec::new();
+            for operand in op.operands() {
+                let binding = bindings
+                    .get_mut(&operand)
+                    .ok_or_else(|| invalid("operand outside the verified block"))?;
+                args.push(binding.slot);
+                binding.remaining = binding
+                    .remaining
+                    .checked_sub(1)
+                    .ok_or_else(|| invalid("inconsistent Pliron use count"))?;
+                if binding.remaining == 0 {
+                    release.push(binding.slot);
+                }
+            }
+            let operands = args.iter().map(|&slot| &slots[slot]).collect::<Vec<_>>();
+            let inferred = primitive.infer(&operands).map_err(|error| {
+                Error::Compilation(format!(
+                    "Pliron instruction {source} ({}): {error}",
+                    primitive.name()
+                ))
+            })?;
+            if inferred != result {
+                return Err(Error::Compilation(format!(
+                    "Pliron instruction {source} ({}): expected {inferred:?}, got {result:?}",
+                    primitive.name()
+                )));
+            }
+            let opcode = Opcode::lower(primitive, &args, &mut constants)?;
+            // All operands are read before the result is assigned, so its
+            // destination can reuse an operand whose final use is this step.
+            free.extend(release.iter().copied());
+            let remaining = value.num_uses(ctx);
+            let destination = if remaining == 0 {
+                None
+            } else {
+                let slot = if let Some(slot) = free.pop() {
+                    slots[slot] = result.clone();
+                    slot
+                } else {
+                    slots.push(result.clone());
+                    slots.len() - 1
+                };
+                bindings.insert(value, Binding { slot, remaining });
+                Some(slot)
+            };
+            steps.push(Step {
+                opcode,
+                source,
+                result,
+                destination,
+                release,
             });
         }
-        let program = Program::new(
-            inputs,
+        let plan = ExecutionPlan {
             steps,
-            outputs.ok_or_else(|| invalid("missing return"))?,
-        );
-        // Re-infer every result and check the reconstructed use counts.
-        program.validate()?;
-        Ok(FrozenProgram(Arc::new(program)))
+            slot_count: slots.len(),
+            returns: returns.ok_or_else(|| invalid("missing return"))?,
+        };
+        Ok(FrozenProgram(Arc::new(Snapshot {
+            signature,
+            constants,
+            plan,
+        })))
     }
 }
 
@@ -199,7 +310,7 @@ impl Function {
 mod tests {
     use super::*;
     use crate::autograd::make_ir;
-    use ::pliron::{irfmt::parsers::spaced, parsable::parse_from_str};
+    use ::pliron::{irfmt::parsers::spaced, parsable::parse_from_str, printable::Printable};
 
     #[test]
     fn freeze_after_text_round_trip() -> Result<()> {
@@ -246,6 +357,78 @@ mod tests {
                 Ok(t.to_vec::<f64>()?.into_iter().map(f64::to_bits).collect())
             };
             assert_eq!(bits(a)?, bits(&b)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn last_use_recycles_slots_and_keeps_returns_live() -> Result<()> {
+        let spec = TensorSpec::new([2], DType::F64, Device::Cpu)?;
+        let program = make_ir(
+            |args| {
+                let a = args[0].square()?;
+                let b = args[0].square()?;
+                let mut tail = b.add(&a)?;
+                for _ in 0..128 {
+                    tail = tail.sin()?;
+                }
+                Ok(vec![a, tail, b])
+            },
+            &[spec],
+        )?;
+        let frozen = program.freeze(true)?;
+        assert_eq!(&frozen.source_indices()[..3], &[0, 2, 3]);
+        assert_eq!(frozen.0.plan.slot_count, 2);
+        let input = Tensor::from_slice(&[1.0f64, 2.0], [2], &Device::Cpu)?;
+        let expected = program.run(std::slice::from_ref(&input))?;
+        drop(program);
+        let result = frozen.run(&[input])?;
+        assert_eq!(result[0].id(), result[2].id());
+        for (a, b) in result.iter().zip(expected) {
+            assert_eq!(a.to_vec::<f64>()?, b.to_vec::<f64>()?);
+        }
+        let weak = result[1].weak_storage();
+        drop(result);
+        assert!(weak.upgrade().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn constants_preserve_bits_and_concurrent_runs_have_private_slots() -> Result<()> {
+        let constant =
+            Tensor::from_slice(&[-0.0f32, f32::from_bits(0xffc00001)], [2], &Device::Cpu)?;
+        let weak = constant.weak_storage();
+        let frozen = make_ir(
+            |args| {
+                let x = &args[0];
+                Ok(vec![x.constant(&constant)?, x.add(&x.scalar(2.0)?)?])
+            },
+            &[TensorSpec::new([2], DType::F32, Device::Cpu)?],
+        )?
+        .freeze(false)?;
+        drop(constant);
+        assert!(weak.upgrade().is_none());
+        let workers = (0..8)
+            .map(|i| {
+                let frozen = frozen.clone();
+                std::thread::spawn(move || -> Result<()> {
+                    let input = Tensor::full(i as f32, [2], &Device::Cpu)?;
+                    for _ in 0..16 {
+                        let values = frozen.run(std::slice::from_ref(&input))?;
+                        let bits = values[0]
+                            .to_vec::<f32>()?
+                            .into_iter()
+                            .map(f32::to_bits)
+                            .collect::<Vec<_>>();
+                        assert_eq!(bits, [0x80000000, 0xffc00001]);
+                        assert_eq!(values[1].to_vec::<f32>()?, [i as f32 + 2.0; 2]);
+                    }
+                    Ok(())
+                })
+            })
+            .collect::<Vec<_>>();
+        for worker in workers {
+            worker.join().unwrap()?;
         }
         Ok(())
     }

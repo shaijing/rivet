@@ -45,6 +45,11 @@ impl PyFrozenProgram {
     }
 
     #[getter]
+    fn source_indices(&self) -> Vec<usize> {
+        self.inner.source_indices()
+    }
+
+    #[getter]
     fn instruction_count(&self) -> usize {
         self.inner.instruction_count()
     }
