@@ -14,7 +14,7 @@ rivet-core = { workspace = true, features = ["autograd"] }
 thiserror.workspace = true
 
 [dev-dependencies]
-clap = { version = "4.6", features = ["derive", "env"] }
+clap = { version = "4.6", features = ["derive"] }
 rivet-core = { workspace = true, features = ["tensor-io"] }
 rivet-data.workspace = true
 rivet-vision.workspace = true

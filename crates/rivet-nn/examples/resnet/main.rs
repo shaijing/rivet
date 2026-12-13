@@ -1,7 +1,7 @@
 //! Train and evaluate a ResNet-18 on CIFAR-10 with Rivet's data pipeline.
 //!
 //! `cargo run --release -p rivet-nn --example resnet -- --help` lists options.
-//! Use `--source /path/to/cifar10 --offline` for a local Rivet dataset bundle.
+//! CIFAR-10 uses Rivet's default dataset cache. Use `--offline` to avoid downloads.
 //! For a quick end-to-end run, add `--batch-size 4 --max-train-batches 2
 //! --max-test-batches 2`. For CUDA, enable `--features nvidia-cuda` before
 //! the Cargo argument separator and pass `--device cuda:0` to the example.
@@ -25,16 +25,12 @@ use rivet_vision::{
 
 type ExampleResult<T> = Result<T, Box<dyn Error>>;
 
-const CIFAR10: &str = "hf:uoft-cs/cifar10";
 const MEAN: [f32; 3] = [0.4914, 0.4822, 0.4465];
 const STD: [f32; 3] = [0.2470, 0.2435, 0.2616];
 
 #[derive(Parser)]
 #[command(about = "Train and evaluate ResNet-18 on CIFAR-10")]
 struct Args {
-    /// Rivet CIFAR-10 bundle path or dataset source.
-    #[arg(long, env = "RIVET_CIFAR10_ROOT", default_value = CIFAR10)]
-    source: String,
     /// Use only local or cached dataset files.
     #[arg(long)]
     offline: bool,
@@ -65,18 +61,26 @@ struct Args {
     checkpoint: Option<PathBuf>,
 }
 
-fn load_splits(args: &Args) -> ExampleResult<(ImageSource, ImageSource)> {
-    let options = LoadDatasetOptions {
-        offline: args.offline,
-        image_column: if args.source == CIFAR10 {
-            "img"
-        } else {
-            "image"
-        }
-        .into(),
-        ..Default::default()
-    };
-    let DatasetLoadResult::Bundle(bundle) = load_dataset(args.source.as_str(), &options)? else {
+fn load_splits(offline: bool) -> ExampleResult<(ImageSource, ImageSource)> {
+    // Reuse the same prepared CIFAR-10 cache as the other Rivet examples.
+    // For a cold cache, the Hub source can be prepared by the Rust loader.
+    let cached = load_dataset(
+        "torch:CIFAR10",
+        &LoadDatasetOptions {
+            offline: true,
+            ..Default::default()
+        },
+    );
+    let loaded = cached.or_else(|cache_error| {
+        load_dataset(
+            "hf:uoft-cs/cifar10",
+            &LoadDatasetOptions { offline, image_column: "img".into(), ..Default::default() },
+        )
+        .map_err(|hub_error| io::Error::other(format!(
+            "could not load CIFAR-10 from the Rivet cache ({cache_error}) or the Hub source ({hub_error})"
+        )))
+    })?;
+    let DatasetLoadResult::Bundle(bundle) = loaded else {
         return Err(
             io::Error::other("expected a CIFAR-10 bundle with train and test splits").into(),
         );
@@ -237,7 +241,7 @@ fn main() -> ExampleResult<()> {
             gamma: 0.1,
         },
     )?;
-    let (train, test) = load_splits(&args)?;
+    let (train, test) = load_splits(args.offline)?;
     println!(
         "CIFAR-10: {} train images, {} test images; compute device {device}",
         train.len(),
