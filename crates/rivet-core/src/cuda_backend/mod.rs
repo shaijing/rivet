@@ -88,6 +88,8 @@ mod indexing;
 pub(crate) use indexing::join;
 pub(crate) mod launch;
 mod module;
+mod optim;
+pub use optim::CudaSgdOptions;
 mod ordering;
 mod padding;
 mod reductions;

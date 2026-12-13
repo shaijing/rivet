@@ -58,6 +58,8 @@ pub(crate) use linear::ScaledNorm;
 mod masks;
 mod numerics;
 mod ops;
+#[cfg(feature = "nvidia-cuda")]
+mod optim;
 mod ordering;
 mod padding;
 mod quantization;

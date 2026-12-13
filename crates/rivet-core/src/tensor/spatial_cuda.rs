@@ -132,15 +132,20 @@ pub(super) fn conv(
             step: d.min(isize::MAX as usize) as isize,
         };
         let features = product(ci, area)?;
-        let locations = product(oh, ow)?;
+        let locations = product(batch, product(oh, ow)?)?;
+        // Put images and output positions on the same matrix axis. One GEMM
+        // per group reuses its weight matrix for every image. In backward,
+        // that axis is contracted directly to produce the weight gradient.
         let columns = windows
             .slice(&[TensorIndex::Ellipsis, step(dy), step(dx)])?
-            .permute(&[0, 1, 4, 5, 2, 3])?
-            .reshape([batch, groups, features, locations])?;
+            .reshape([batch, groups, ci, oh, ow, kh, kw])?
+            .permute(&[1, 2, 5, 6, 0, 3, 4])?
+            .reshape([groups, features, locations])?;
         weight
             .reshape([groups, co, features])?
             .broadcast_matmul(&columns)?
-            .reshape([batch, outputs, oh, ow])?
+            .reshape([outputs, batch, oh, ow])?
+            .permute(&[1, 0, 2, 3])?
     };
     let result = match bias {
         Some(b) => result.broadcast_add(&b.reshape([1, outputs, 1, 1])?)?,

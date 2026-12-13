@@ -6,6 +6,7 @@ pub mod elementwise;
 pub mod indexing;
 pub mod layout;
 pub mod math;
+pub mod optim;
 pub mod ordering;
 pub mod padding;
 pub mod reduction;

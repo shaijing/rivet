@@ -129,6 +129,21 @@ impl Sgd {
         let config = self.config;
         let gradient = gradient.detach();
         let parameter = parameter.detach();
+        #[cfg(feature = "nvidia-cuda")]
+        if parameter.device().is_cuda() {
+            let (weight, momentum) = parameter.cuda_sgd_update(
+                &gradient,
+                previous,
+                rivet_core::cuda_backend::CudaSgdOptions {
+                    lr: self.lr,
+                    momentum: config.momentum,
+                    dampening: config.dampening,
+                    weight_decay: config.weight_decay,
+                    nesterov: config.nesterov,
+                },
+            )?;
+            return Ok((weight.require_grad()?, momentum));
+        }
         let gradient = if config.weight_decay == 0.0 {
             gradient
         } else {

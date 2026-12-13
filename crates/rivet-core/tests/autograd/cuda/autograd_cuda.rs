@@ -257,3 +257,69 @@ fn donation_orders_after_async_reads_and_respects_live_residuals() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn cuda_conv_batches_positions_and_contracts_weight_gradients() -> Result<()> {
+    use rivet_core::{ConvOptions, RandomKey, SpatialLayout};
+
+    let gpu = Device::cuda(0)?;
+    let key = RandomKey::new(42);
+    let input = key.uniform([3, 4, 8, 9], DType::F64, &CPU)?;
+    let weight = key.fold_in(0).normal([6, 2, 2, 3], DType::F64, &CPU)?;
+    let bias = key.fold_in(1).normal([6], DType::F64, &CPU)?;
+    let compare = |value: &Tensor, expected: &Tensor| -> Result<()> {
+        assert_eq!(value.shape(), expected.shape());
+        let values = value.detach().to_device(&CPU)?.to_vec::<f64>()?;
+        for (actual, expected) in values.into_iter().zip(expected.detach().to_vec::<f64>()?) {
+            assert!((actual - expected).abs() < 1e-10, "{actual} != {expected}");
+        }
+        Ok(())
+    };
+
+    for layout in [SpatialLayout::ChannelsFirst, SpatialLayout::ChannelsLast] {
+        let options = ConvOptions {
+            groups: 2,
+            padding: [1, 2],
+            stride: [2, 1],
+            dilation: [2, 1],
+            layout,
+            ..Default::default()
+        };
+        let input = if layout == SpatialLayout::ChannelsLast {
+            input.permute(&[0, 2, 3, 1])?
+        } else {
+            input.clone()
+        };
+        let cpu = [&input, &weight, &bias].map(Tensor::require_grad);
+        let [x, w, b] = cpu;
+        let cpu = [x?, w?, b?];
+        let gpu_inputs = [&input, &weight, &bias].map(|t| t.to_device(&gpu)?.require_grad());
+        let [x, w, b] = gpu_inputs;
+        let gpu_inputs = [x?, w?, b?];
+
+        let expected = cpu[0].conv2d(&cpu[1], Some(&cpu[2]), options)?;
+        let actual = gpu_inputs[0].conv2d(&gpu_inputs[1], Some(&gpu_inputs[2]), options)?;
+        assert!(actual.is_contiguous());
+        compare(&actual, &expected)?;
+        let seed = key
+            .fold_in(2)
+            .normal(expected.shape().clone(), DType::F64, &CPU)?;
+        expected.backward_with(&seed)?;
+        actual.backward_with(&seed.to_device(&gpu)?)?;
+        for (actual, expected) in gpu_inputs.iter().zip(&cpu) {
+            compare(
+                &actual.grad()?.expect("CUDA gradient"),
+                &expected.grad()?.expect("CPU gradient"),
+            )?;
+        }
+    }
+
+    let empty = Tensor::zeros([0, 4, 8, 9], DType::F64, &gpu)?;
+    let options = ConvOptions {
+        groups: 2,
+        ..Default::default()
+    };
+    let output = empty.conv2d(&weight.to_device(&gpu)?, None, options)?;
+    assert_eq!(output.dims(), [0, 6, 7, 7]);
+    Ok(())
+}

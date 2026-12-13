@@ -77,3 +77,66 @@ fn schedules_apply_step_zero_and_validate_updates() -> Result<()> {
     assert_eq!(optim.lr(), 2.0);
     Ok(())
 }
+
+#[cfg(feature = "nvidia-cuda")]
+#[test]
+fn cuda_sgd_fuses_one_update_and_matches_cpu() -> Result<()> {
+    let device = Device::cuda(0)?;
+    let Device::Cuda(gpu) = &device else {
+        unreachable!()
+    };
+    let cpu = &Device::Cpu;
+    let key = RandomKey::new(42);
+    let values = Tensor::from_slice(&[0.2f64, -0.5, 0.7, 1.0, -0.6, 0.3], [2, 3], cpu)?;
+    for dtype in [DType::F32, DType::F64] {
+        for (momentum, dampening, nesterov) in
+            [(0.0, 0.0, false), (0.9, 0.2, false), (0.9, 0.0, true)]
+        {
+            let config = SgdConfig {
+                momentum,
+                dampening,
+                weight_decay: 0.03,
+                nesterov,
+            };
+            let mut cpu_sgd = Sgd::new(0.1, config)?;
+            let mut gpu_sgd = Sgd::new(0.1, config)?;
+            let mut cpu_layer = Linear::new(2, 3, false, dtype, cpu, key)?;
+            let mut gpu_layer = Linear::new(2, 3, false, dtype, &device, key)?;
+            let values = values.to_dtype(dtype)?;
+            cpu_layer.weight = values.t()?.require_grad()?;
+            gpu_layer.weight = values.to_device(&device)?.t()?.require_grad()?;
+            let data = Tensor::ones([4, 2], dtype, cpu)?;
+            let gpu_data = data.to_device(&device)?;
+
+            for _ in 0..3 {
+                cpu_layer.forward(&data)?.square()?.sum_all()?.backward()?;
+                gpu_layer
+                    .forward(&gpu_data)?
+                    .square()?
+                    .sum_all()?
+                    .backward()?;
+                cpu_sgd.step(&mut cpu_layer)?;
+                let start = gpu.stats().kernels;
+                assert_eq!(gpu_sgd.step(&mut gpu_layer)?, 1);
+                assert_eq!(gpu.stats().kernels - start, 1);
+                let expected = cpu_layer
+                    .weight
+                    .detach()
+                    .to_dtype(DType::F64)?
+                    .to_vec::<f64>()?;
+                let actual = gpu_layer
+                    .weight
+                    .detach()
+                    .to_device(cpu)?
+                    .to_dtype(DType::F64)?
+                    .to_vec::<f64>()?;
+                for (actual, expected) in actual.iter().zip(expected) {
+                    assert!(
+                        (actual - expected).abs() < if dtype == DType::F32 { 1e-6 } else { 1e-12 }
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
