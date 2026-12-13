@@ -5,6 +5,16 @@ use super::{dimensions, invalid, matrices, max_abs};
 use crate::{DType, Result, Tensor, WithDType};
 
 fn scalar(t: &Tensor) -> Result<f64> {
+    if t.device().is_cuda() {
+        #[cfg(feature = "autograd")]
+        let t = t.detach();
+        let value = t.cpu()?.to_scalar::<f64>()?;
+        return if value.is_finite() {
+            Ok(value)
+        } else {
+            Err(invalid("jacobi", "nonfinite rotation or residual"))
+        };
+    }
     t.with_cpu_storage_inner(|storage, layout| {
         let n = f64::cpu_storage_ref_as_slice(storage)?[layout.start_offset()];
         if !n.is_finite() {

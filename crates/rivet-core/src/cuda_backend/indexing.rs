@@ -98,3 +98,125 @@ pub(crate) fn join(
         .wrap(shape.clone(), output)
         .map(CudaStorage::from_buffer)
 }
+
+impl CudaStorage {
+    pub(crate) fn indexed(
+        &self,
+        layout: &Layout,
+        (ids, ids_layout): (&Self, &Layout),
+        source: Option<(&Self, &Layout)>,
+        dim: usize,
+        op: &'static str,
+    ) -> Result<Self> {
+        use super::{launch::Params, storage::View};
+        use crate::{DType, Shape};
+        use cuda_core::LaunchConfig;
+
+        let device = self.device();
+        let dtype = self.dtype();
+        if !matches!(dtype, DType::F32 | DType::F64) || !ids.dtype().is_int() {
+            return Err(Error::UnsupportedDTypeForOp {
+                op,
+                dtype: if ids.dtype().is_int() {
+                    dtype
+                } else {
+                    ids.dtype()
+                },
+            });
+        }
+        let select = matches!(op, "index_select" | "index_add");
+        let mut dims = layout.dims().to_vec();
+        let size = dims[dim];
+        let selected = if select {
+            dims[dim] = ids_layout.dims()[0];
+            Shape::from(dims)
+        } else {
+            ids_layout.shape().clone()
+        };
+        let count = selected.checked_elem_count()?;
+        let result = if source.is_some() {
+            self.copy_to(layout, device)?
+        } else {
+            Self::from_buffer(device.zeros(&selected, dtype)?)
+        };
+        if count == 0 {
+            return Ok(result);
+        }
+        let full_layout = if source.is_some() {
+            Layout::contiguous(layout.shape())
+        } else {
+            layout.clone()
+        };
+        let mut active = selected.dims().to_vec();
+        active[dim] = size;
+        let active = Layout::new(
+            active.into(),
+            full_layout.stride().to_vec(),
+            full_layout.start_offset(),
+        )?;
+        let full = if source.is_some() { &result } else { self };
+        let view = View::checked_with_axes(full.len(), &active, true)?;
+        let ids = ids.dense(ids_layout, device)?;
+        let ids = if ids.dtype() == DType::I64 {
+            ids
+        } else {
+            let shape = ids.shape().clone();
+            Self::from_buffer(ids)
+                .to_dtype(&Layout::contiguous(&shape), DType::I64)?
+                .raw(shape)
+        };
+        let update = source.map(|(src, l)| src.dense(l, device)).transpose()?;
+        let selected_ptr = update
+            .as_ref()
+            .map_or_else(|| result.allocation.data.ptr(), |s| s.buffer().ptr());
+        let full_ptr = full.allocation.data.ptr();
+        let ids_ptr = ids.buffer().ptr();
+        let invalid = device.zeros(2, DType::I64)?;
+        let invalid_ptr = invalid.buffer().ptr();
+        let width = selected.dims()[dim] as u64;
+        let lanes = count as u64 / width;
+        let inner = selected.dims()[dim + 1..].iter().product::<usize>() as u64;
+        let axis = dim as u32;
+        let shared = u32::from(select);
+        let mode = match op {
+            "scatter" => 2u32,
+            "index_add" | "scatter_add" => 1,
+            _ => 0,
+        };
+        let f = device.kernel("indexed", dtype)?;
+        let mut launch = Params::default();
+        launch
+            .arg(&full_ptr)
+            .arg(&selected_ptr)
+            .arg(&ids_ptr)
+            .arg(&invalid_ptr)
+            .arg(&view)
+            .arg(&lanes)
+            .arg(&width)
+            .arg(&inner)
+            .arg(&axis)
+            .arg(&shared)
+            .arg(&mode);
+        // SAFETY: validated public shapes and disjoint update lanes bound
+        // the selected buffer. The kernel checks each id before dereferencing.
+        unsafe {
+            launch.launch(
+                device,
+                &f,
+                LaunchConfig {
+                    grid_dim: (lanes.div_ceil(256).min(65535) as u32, 1, 1),
+                    block_dim: (256, 1, 1),
+                    shared_mem_bytes: 0,
+                },
+            )?;
+        }
+        // Return synchronous index errors without downloading the index array.
+        let status = invalid.to_cpu()?.to_vec::<i64>()?;
+        if status[0] != 0 {
+            let value = status[1];
+            let index = usize::try_from(value).map_err(|_| Error::NegativeIndex { op, value })?;
+            return Err(Error::InvalidIndex { op, index, size });
+        }
+        Ok(result)
+    }
+}

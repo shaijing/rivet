@@ -300,6 +300,49 @@ fn solve_result<T: ExtendedFloat>(
 ) -> Result<Tensor> {
     let rhs = matrix_rhs(rhs, options.side, vector)?;
     let (a, rhs) = broadcast_matrix_inputs(a, &rhs)?;
+    if a.device().is_cuda() {
+        let rank = rhs.rank();
+        let (rows, cols) = (rhs.dims()[rank - 2], rhs.dims()[rank - 1]);
+        let n = if options.side == MatrixSide::Left {
+            rows
+        } else {
+            cols
+        };
+        if a.dims()[rank - 2..] != [n, n] {
+            return Err(Error::MatmulShapeMismatch {
+                lhs: a.dims().to_vec(),
+                rhs: rhs.dims().to_vec(),
+            });
+        }
+        let count = crate::shape::checked_element_count(&rhs.dims()[..rank - 2])?;
+        let matrices = a.reshape([count, n, n])?;
+        let values = rhs.reshape([count, rows, cols])?;
+        let mut parts = Vec::with_capacity(count);
+        for batch in 0..count {
+            let result = matrices
+                .get(batch)?
+                .triangular_solve_with_options(&values.get(batch)?, options);
+            match result {
+                Err(Error::SingularMatrix { index }) => {
+                    return Err(Error::BatchedSingularMatrix { batch, index });
+                }
+                other => parts.push(other?),
+            }
+        }
+        let output = if count == 0 {
+            let y = rhs.zeros_like()?;
+            #[cfg(feature = "autograd")]
+            let y = y.record_triangular(&a, &rhs, options, true)?;
+            y
+        } else {
+            Tensor::stack(&parts.iter().collect::<Vec<_>>(), 0)?.reshape(rhs.shape())?
+        };
+        return if vector {
+            output.reshape(vector_shape(rhs.dims(), options.side))
+        } else {
+            Ok(output)
+        };
+    }
     // Record matrix-shaped solves. The squeeze view reverses the vector
     // promotion, and the input broadcast views reduce shared batch axes.
     #[cfg(feature = "autograd")]

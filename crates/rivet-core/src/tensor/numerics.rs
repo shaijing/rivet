@@ -45,7 +45,24 @@ impl Tensor {
         if let Storage::Cuda(storage) = self.storage() {
             let alpha = match op {
                 Unary::LeakyRelu(alpha) => alpha,
-                Unary::Special(_) | Unary::BitwiseNot | Unary::Gelu | Unary::GeluErf => {
+                Unary::Special(op) => {
+                    use crate::Special;
+                    let (alpha, beta) = match op {
+                        Special::BesselJn(n) | Special::BesselYn(n) => (f64::from(n), 0.),
+                        Special::Polygamma(n) => (f64::from(n), 0.),
+                        Special::Zeta(s) => (s.value(), 0.),
+                        Special::Betainc(params) | Special::BetaDensity(params) => {
+                            params.parameters()
+                        }
+                        _ => (0., 0.),
+                    };
+                    let result = storage.special(self.layout(), name, alpha, beta)?;
+                    return Self::from_exact_owned_storage(
+                        Storage::Cuda(result),
+                        self.shape().clone(),
+                    );
+                }
+                Unary::BitwiseNot => {
                     return Err(Error::UnsupportedBackendOperation { op: name });
                 }
                 _ => 0.,
@@ -80,10 +97,46 @@ impl Tensor {
         };
         let lhs = expand(self)?;
         let rhs = expand(other)?;
-        let storage = {
-            let x = lhs.storage().cpu()?;
-            let y = rhs.storage().cpu()?;
-            Storage::Cpu(x.numeric_pair(lhs.layout(), y, rhs.layout(), op, name)?)
+        if self.device().is_cuda() && matches!(op, Pair::Powi) {
+            if !rhs.dtype().is_int() || !self.dtype().is_float() {
+                return Err(Error::UnsupportedDTypeForOp {
+                    op: name,
+                    dtype: rhs.dtype(),
+                });
+            }
+            let exponent = rhs.to_dtype(DType::F64)?;
+            if exponent.elem_count() != 0 {
+                for value in [exponent.min_all()?, exponent.max_all()?] {
+                    let value = value.cpu()?.to_scalar::<f64>()?;
+                    if value < i32::MIN as f64 || value > i32::MAX as f64 {
+                        return Err(Error::InvalidIntegerOperand {
+                            op: name,
+                            value: value as i64,
+                            reason: "floating bases require a signed 32-bit exponent",
+                        });
+                    }
+                }
+            }
+            return lhs
+                .to_dtype(DType::F64)?
+                .pow(&exponent)?
+                .to_dtype(lhs.dtype());
+        }
+        let storage = match (lhs.storage(), rhs.storage()) {
+            (Storage::Cpu(x), Storage::Cpu(y)) => {
+                Storage::Cpu(x.numeric_pair(lhs.layout(), y, rhs.layout(), op, name)?)
+            }
+            #[cfg(feature = "nvidia-cuda")]
+            (Storage::Cuda(x), Storage::Cuda(y))
+                if matches!(
+                    op,
+                    Pair::Atan2 | Pair::Hypot | Pair::Remainder | Pair::Fmod | Pair::FloorDivide
+                ) =>
+            {
+                Storage::Cuda(x.numeric_pair(lhs.layout(), y, rhs.layout(), name)?)
+            }
+            #[cfg(feature = "nvidia-cuda")]
+            _ => return Err(Error::UnsupportedBackendOperation { op: name }),
         };
         let output = Self::from_exact_owned_storage(storage, shape)?;
         #[cfg(feature = "autograd")]

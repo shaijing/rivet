@@ -21,22 +21,24 @@ impl PyTensor {
     }
 
     #[staticmethod]
-    #[pyo3(signature=(rows, cols=None, *, diagonal=0, dtype="float32"))]
+    #[pyo3(signature=(rows, cols=None, *, diagonal=0, dtype="float32",device="cpu"))]
     fn eye(
         py: Python<'_>,
         rows: usize,
         cols: Option<usize>,
         diagonal: isize,
         dtype: &str,
+        device: &str,
     ) -> PyResult<Self> {
+        let device = device_from_name(device)?;
         let dtype = dtype_from_name(dtype)?;
-        py.detach(|| Tensor::eye(rows, cols.unwrap_or(rows), diagonal, dtype, &Device::Cpu))
+        py.detach(|| Tensor::eye(rows, cols.unwrap_or(rows), diagonal, dtype, &device))
             .map(Self::from)
             .map_err(input_error)
     }
 
     #[staticmethod]
-    #[pyo3(signature=(start,end,steps,*,endpoint=true,dtype="float32"))]
+    #[pyo3(signature=(start,end,steps,*,endpoint=true,dtype="float32",device="cpu"))]
     fn linspace(
         py: Python<'_>,
         start: &Bound<'_, PyAny>,
@@ -44,15 +46,17 @@ impl PyTensor {
         steps: usize,
         endpoint: bool,
         dtype: &str,
+        device: &str,
     ) -> PyResult<Self> {
+        let device = device_from_name(device)?;
         with_scalar!(dtype_from_name(dtype)?, start, end, |a, b| py
-            .detach(|| Tensor::linspace(a, b, steps, endpoint, &Device::Cpu)))
+            .detach(|| Tensor::linspace(a, b, steps, endpoint, &device)))
         .map(Self::from)
         .map_err(input_error)
     }
 
     #[staticmethod]
-    #[pyo3(signature=(start,end,steps,*,base=10.,endpoint=true,dtype="float32"))]
+    #[pyo3(signature=(start,end,steps,*,base=10.,endpoint=true,dtype="float32",device="cpu"))]
     fn logspace(
         py: Python<'_>,
         start: f64,
@@ -61,9 +65,11 @@ impl PyTensor {
         base: f64,
         endpoint: bool,
         dtype: &str,
+        device: &str,
     ) -> PyResult<Self> {
+        let device = device_from_name(device)?;
         let dtype = dtype_from_name(dtype)?;
-        py.detach(|| Tensor::logspace(start, end, steps, base, endpoint, dtype, &Device::Cpu))
+        py.detach(|| Tensor::logspace(start, end, steps, base, endpoint, dtype, &device))
             .map(Self::from)
             .map_err(input_error)
     }

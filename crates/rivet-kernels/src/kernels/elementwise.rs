@@ -4,7 +4,7 @@ use cuda_host::cuda_module;
 mod elementwise_kernels {
     use super::super::{
         View,
-        device::{__nv_exp, __nv_log1p},
+        device::{__nv_exp, __nv_expm1, __nv_log, __nv_log1p},
         position,
     };
     use cuda_device::{device, kernel, thread, uniform};
@@ -13,9 +13,7 @@ mod elementwise_kernels {
     unsafe extern "C" {
         fn __nv_expf(x: f32) -> f32;
         fn __nv_expm1f(x: f32) -> f32;
-        fn __nv_expm1(x: f64) -> f64;
         fn __nv_logf(x: f32) -> f32;
-        fn __nv_log(x: f64) -> f64;
         fn __nv_log1pf(x: f32) -> f32;
     }
 

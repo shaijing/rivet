@@ -49,6 +49,26 @@ impl CudaStorage {
         self.eval(layout, None, BackendOp::from(op).name(), 0., 0.)
     }
 
+    pub(crate) fn special(
+        &self,
+        layout: &Layout,
+        name: &'static str,
+        alpha: f64,
+        beta: f64,
+    ) -> Result<Self> {
+        self.eval(layout, None, name, alpha, beta)
+    }
+
+    pub(crate) fn numeric_pair(
+        &self,
+        layout: &Layout,
+        rhs: &Self,
+        other: &Layout,
+        name: &'static str,
+    ) -> Result<Self> {
+        self.eval(layout, Some((rhs, other)), name, 0., 0.)
+    }
+
     pub(crate) fn numeric_unary(
         &self,
         layout: &Layout,

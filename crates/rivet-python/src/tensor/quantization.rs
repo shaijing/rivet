@@ -1,20 +1,21 @@
 use super::*;
 
 fn parameters(
+    device: &Device,
     scale: &Bound<'_, PyAny>,
     zero: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<(Tensor, Tensor)> {
     let scale = if let Ok(t) = scale.cast::<PyTensor>() {
         t.get().inner.clone()
     } else {
-        Tensor::full(scale.extract::<f64>()?, (), &Device::Cpu).map_err(input_error)?
+        Tensor::full(scale.extract::<f64>()?, (), device).map_err(input_error)?
     };
     let zero = match zero {
         Some(v) if v.is_instance_of::<PyTensor>() => v.cast::<PyTensor>()?.get().inner.clone(),
         _ => Tensor::full(
             zero.map(|v| v.extract::<i64>()).transpose()?.unwrap_or(0),
             (),
-            &Device::Cpu,
+            device,
         )
         .map_err(input_error)?,
     };
@@ -37,7 +38,7 @@ impl PyTensor {
         zero_point: Option<&Bound<'_, PyAny>>,
         axis: Option<isize>,
     ) -> PyResult<Self> {
-        let (scale, zero) = parameters(scale, zero_point)?;
+        let (scale, zero) = parameters(self.inner.device(), scale, zero_point)?;
         py.detach(|| self.inner.quantize(&scale, &zero, axis))
             .map(Self::from)
             .map_err(input_error)
@@ -64,7 +65,7 @@ impl PyTensor {
         axis: Option<isize>,
         dtype: &str,
     ) -> PyResult<Self> {
-        let (scale, zero) = parameters(scale, zero_point)?;
+        let (scale, zero) = parameters(self.inner.device(), scale, zero_point)?;
         let dtype = dtype_from_name(dtype)?;
         py.detach(|| self.inner.dequantize(&scale, &zero, axis, dtype))
             .map(Self::from)

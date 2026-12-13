@@ -28,13 +28,14 @@ fn range<T: ScalarArgument>(
     first: T,
     end: Option<&Bound<'_, PyAny>>,
     step: Option<&Bound<'_, PyAny>>,
+    device: &Device,
 ) -> PyResult<PyTensor> {
     let (start, end) = match end {
         Some(stop) => (first, T::read(stop)?),
         None => (T::zero(), first),
     };
     let step = step.map(T::read).transpose()?.unwrap_or_else(T::one);
-    py.detach(|| Tensor::arange_step(start, end, step, &Device::Cpu))
+    py.detach(|| Tensor::arange_step(start, end, step, device))
         .map(PyTensor::from)
         .map_err(basic_error)
 }
@@ -84,20 +85,24 @@ macro_rules! binary_op {
 
 #[pymethods]
 impl PyTensor {
-    /// Fill aligned CPU storage. By default use int64 for integers and float32 otherwise.
+    /// Fill a tensor on the requested device. By default use int64 for integers and float32 otherwise.
     #[staticmethod]
-    #[pyo3(signature = (shape, value, *, dtype=None))]
-    fn full(shape: Vec<usize>, value: &Bound<'_, PyAny>, dtype: Option<&str>) -> PyResult<Self> {
+    #[pyo3(signature = (shape, value, *, dtype=None,device="cpu"))]
+    fn full(
+        shape: Vec<usize>,
+        value: &Bound<'_, PyAny>,
+        dtype: Option<&str>,
+        device: &str,
+    ) -> PyResult<Self> {
+        let device = device_from_name(device)?;
         let dtype = match dtype {
             Some(name) => dtype_from_name(name)?,
             None if value.hasattr("__index__")? => DType::I64,
             None => DType::F32,
         };
-        with_scalar!(dtype, value, |fill| value.py().detach(|| Tensor::full(
-            fill,
-            shape,
-            &Device::Cpu
-        )))
+        with_scalar!(dtype, value, |fill| value
+            .py()
+            .detach(|| Tensor::full(fill, shape, &device)))
         .map(Self::from)
         .map_err(basic_error)
     }
@@ -116,13 +121,15 @@ impl PyTensor {
 
     /// Half-open range. A single positional argument specifies the exclusive end.
     #[staticmethod]
-    #[pyo3(signature = (start, end=None, step=None, *, dtype=None))]
+    #[pyo3(signature = (start, end=None, step=None, *, dtype=None,device="cpu"))]
     fn arange(
         start: &Bound<'_, PyAny>,
         end: Option<&Bound<'_, PyAny>>,
         step: Option<&Bound<'_, PyAny>>,
         dtype: Option<&str>,
+        device: &str,
     ) -> PyResult<Self> {
+        let device = device_from_name(device)?;
         let dtype = if let Some(name) = dtype {
             dtype_from_name(name)?
         } else {
@@ -135,7 +142,13 @@ impl PyTensor {
             }
             inferred
         };
-        with_scalar!(dtype, start, |first| range(start.py(), first, end, step))
+        with_scalar!(dtype, start, |first| range(
+            start.py(),
+            first,
+            end,
+            step,
+            &device
+        ))
     }
 
     /// Return a Python number from a rank-zero tensor.

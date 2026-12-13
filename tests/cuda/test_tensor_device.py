@@ -16,7 +16,7 @@ def test_device_construction_transfer_and_views(dtype):
     a = np.arange(12, dtype=dtype).reshape(3, 4)
     x = Tensor(a, device="cuda")
     assert x.device == "cuda:0" and "cuda:0" in repr(x)
-    assert x.supports("matmul") and not x.supports("qr")
+    assert x.supports("matmul") and x.supports("qr")
     assert x.cuda().same_storage(x)
     assert x.to_device("cuda:0").same_storage(x)
     assert not x.copy_to("cuda").same_storage(x)
@@ -477,3 +477,370 @@ def test_cuda_blas_vector_norms_and_dot_stay_on_device():
     assert norm.detach().cpu().item() == pytest.approx(5.0)
     norm.backward()
     np.testing.assert_allclose(cuda.grad.cpu().numpy(), [0.6, -0.8])
+
+
+def test_cuda_duplicate_indices_and_prefix_gather():
+    a = Tensor(np.arange(12, dtype=np.float32).reshape(3, 4))
+    t = a.cuda().require_grad()
+    ids = Tensor([2, 0, 2], dtype="int32").cuda()
+    y = t.index_select(ids, 0)
+    np.testing.assert_array_equal(y.detach().cpu().numpy(), a.numpy()[[2, 0, 2]])
+    y.sum().backward()
+    np.testing.assert_array_equal(
+        t.grad.cpu().numpy(), np.array([[1] * 4, [0] * 4, [2] * 4])
+    )
+    prefix = Tensor([[3, 1], [2, 1]], dtype="int64")
+    z = a.cuda().require_grad()
+    selected = z.gather(prefix.cuda(), 1)
+    np.testing.assert_array_equal(selected.detach().cpu().numpy(), [[3, 1], [6, 5]])
+    selected.sum().backward()
+    np.testing.assert_array_equal(
+        z.grad.cpu().numpy(), [[0, 1, 0, 1], [0, 1, 1, 0], [0, 0, 0, 0]]
+    )
+    with pytest.raises((ValueError, RuntimeError, IndexError)):
+        t.index_select(Tensor([-1], dtype="int64").cuda(), 0)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "erf",
+        "erfc",
+        "erfinv",
+        "gamma",
+        "lgamma",
+        "gelu",
+        "gelu_erf",
+        "is_nan",
+        "is_inf",
+        "is_finite",
+        "tril",
+        "triu",
+        "trace",
+        "diag",
+        "prod",
+        "var",
+        "std",
+        "layer_norm",
+        "rms_norm",
+    ],
+)
+def test_cuda_extended_ops(name):
+    x = Tensor([[0.2, 0.5], [0.7, 0.9]], dtype="float64")
+
+    def run(t):
+        if name in ("prod", "var", "std"):
+            return getattr(t, name)(1)
+        if name in ("layer_norm", "rms_norm"):
+            return getattr(t, name)([2])
+        return getattr(t, name)()
+
+    expected = run(x)
+    actual = run(x.cuda())
+    assert actual.device == "cuda:0"
+    np.testing.assert_allclose(
+        actual.cpu().numpy(), expected.numpy(), rtol=1e-10, atol=1e-12
+    )
+
+
+def test_cuda_ordering_and_quantile_match_strided_cpu():
+    a = Tensor(
+        np.array(
+            [[4, 1, 2, 2, np.nan, -1, 2], [8, 3, 4, -2, 3, 2, 7]], dtype=np.float64
+        )
+    )
+    b = a.cuda()
+    for op in (
+        lambda t: t.sort_with_indices(0, True),
+        lambda t: t.topk_with_indices(4, 0, True, False),
+        lambda t: t.median_with_indices(0),
+        lambda t: t.max_with_indices(0),
+    ):
+        for x, y in zip(op(a.t()), op(b.t()), strict=True):
+            np.testing.assert_equal(x.numpy(), y.cpu().numpy())
+    for op in (
+        lambda t: t.quantile(0.35),
+        lambda t: t.nan_mean(),
+        lambda t: t.nan_sum(),
+        lambda t: t.nan_max(),
+    ):
+        np.testing.assert_allclose(op(a).numpy(), op(b).cpu().numpy(), equal_nan=True)
+
+
+@pytest.mark.parametrize("transpose", [False, True])
+def test_cuda_grouped_conv_and_pooling(transpose):
+    x = Tensor(np.arange(120, dtype=np.float64).reshape(2, 2, 5, 6) / 80)
+    w = Tensor(np.arange(12, dtype=np.float64).reshape(2, 1, 2, 3) / 15)
+    bias = Tensor([0.5, -0.5], dtype="float64")
+
+    def run(t, k, b):
+        if transpose:
+            y = t.conv_transpose2d(
+                k, b, groups=2, stride=2, dilation=(2, 1), padding=1, output_padding=1
+            )
+        else:
+            y = t.conv2d(k, b, groups=2, stride=2, dilation=(2, 1), padding=1)
+        return y, y.avg_pool2d(2, 1, 1, count_include_pad=False), y.max_pool2d(2, 1)
+
+    a = x.detach().require_grad()
+    b = x.cuda().require_grad()
+    expected = run(a, w, bias)
+    actual = run(b, w.cuda(), bias.cuda())
+    for lhs, rhs in zip(expected, actual, strict=True):
+        np.testing.assert_allclose(
+            lhs.detach().numpy(), rhs.detach().cpu().numpy(), atol=1e-10
+        )
+    expected[0].sum().backward()
+    actual[0].sum().backward()
+    np.testing.assert_allclose(a.grad.numpy(), b.grad.cpu().numpy(), atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "eig",
+        "eigh",
+        "eigvalsh",
+        "svd",
+        "svdvals",
+        "inverse",
+        "solve",
+        "cholesky",
+        "cholesky_solve",
+        "lu",
+        "qr",
+        "lstsq",
+        "pinv",
+        "matrix_exp",
+        "matrix_power",
+        "det",
+        "slogdet",
+        "symmetric_matmul",
+        "triangular_matmul",
+        "triangular_solve",
+    ],
+)
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_cuda_dense_linalg(name, dtype):
+    from rivet import linalg
+
+    a = Tensor([[4.0, 1.0], [1.0, 2.0]], dtype=dtype)
+    b = Tensor([[3.0, 1.0], [2.0, 5.0]], dtype=dtype)
+
+    def run(x, y):
+        fn = getattr(linalg, name)
+        if name in (
+            "lstsq",
+            "solve",
+            "cholesky_solve",
+            "symmetric_matmul",
+            "triangular_matmul",
+            "triangular_solve",
+        ):
+            return fn(x, y)
+        if name == "matrix_power":
+            return fn(x, -2)
+        return fn(x)
+
+    def parts(result):
+        return result if isinstance(result, tuple) else (result,)
+
+    for expected, actual in zip(
+        parts(run(a, b)), parts(run(a.cuda(), b.cuda())), strict=True
+    ):
+        assert actual.device == "cuda:0"
+        np.testing.assert_allclose(
+            actual.cpu().numpy(), expected.numpy(), rtol=1e-5, atol=1e-6
+        )
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda x: x.unique_with_counts(),
+        lambda x: x.histogram(4),
+        lambda x: x.cumsum(1),
+        lambda x: x.cummax(0),
+        lambda x: x.cummin(1),
+        lambda x: x.cumprod(1),
+        lambda x: x.vector_norm(1),
+        lambda x: x.normalize(0),
+        lambda x: x.cosine_similarity(x, 1),
+        lambda x: x.digamma(),
+        lambda x: x.polygamma(2),
+        lambda x: x.log_ndtr(),
+        lambda x: x.beta(x),
+        lambda x: x.betainc(2.0, 3.0),
+        lambda x: x.bessel_jn(2),
+        lambda x: x.bessel_yn(1),
+        lambda x: x.zeta(2.0),
+        lambda x: x.argwhere(),
+        lambda x: x.quantize_dynamic(0),
+        lambda x: x.powi(3),
+        lambda x: x.powf(-1.2),
+        lambda x: x.atan2(x),
+        lambda x: x.hypot(x),
+        lambda x: x.fmod(0.3),
+        lambda x: x.floor_divide(0.3),
+        lambda x: x.remainder(0.3),
+    ],
+)
+def test_cuda_math_and_counts(operation):
+    x = Tensor([[0.25, 0.5, 0.25], [0.125, 0.625, 0.875]], dtype="float64")
+
+    def parts(y):
+        return y if isinstance(y, tuple) else (y,)
+
+    for expected, actual in zip(
+        parts(operation(x)), parts(operation(x.cuda())), strict=True
+    ):
+        assert actual.device == "cuda:0"
+        np.testing.assert_allclose(
+            actual.cpu().numpy(), expected.numpy(), rtol=1e-10, atol=1e-12
+        )
+
+
+@pytest.mark.parametrize("mode", ["nearest", "bilinear"])
+@pytest.mark.parametrize("padding", ["zeros", "border", "reflection"])
+def test_cuda_grid_sampling(mode, padding):
+    x = Tensor(np.arange(24, dtype=np.float64).reshape(1, 2, 3, 4))
+    grid = Tensor(
+        [[[[-0.4, 0.2], [1.1, -0.5]], [[0.0, 0.0], [-2.5, 1.5]]]], dtype="float64"
+    )
+    expected = x.grid_sample_2d(grid, mode=mode, padding_mode=padding)
+    actual = x.cuda().grid_sample_2d(grid.cuda(), mode=mode, padding_mode=padding)
+    np.testing.assert_allclose(actual.cpu().numpy(), expected.numpy(), atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda device: Tensor.eye(4, device=device),
+        lambda device: Tensor.linspace(0.0, 1.0, 6, device=device),
+        lambda device: Tensor.logspace(0.0, 1.0, 6, device=device),
+        lambda device: Tensor.arange(6, device=device),
+        lambda device: Tensor.full((3, 4), 7, device=device),
+        lambda device: Tensor.tril_mask((3, 4), device=device),
+        lambda device: Tensor.triu_mask((3, 4), device=device),
+        lambda device: Tensor.rand((2, 4), seed=12, device=device),
+        lambda device: Tensor.randn((2, 4), seed=12, device=device),
+        lambda device: Tensor.randperm(9, seed=12, device=device),
+    ],
+)
+def test_cuda_factory_device(factory):
+    result = factory("cuda")
+    assert result.device == "cuda:0"
+    np.testing.assert_array_equal(result.cpu().numpy(), factory("cpu").numpy())
+
+
+def test_cuda_non_symmetric_eig():
+    from rivet import linalg
+
+    for data in (
+        [[4.0, 2.0], [1.0, 3.0]],
+        [[2.0, 1.0, 0.0], [0.0, 4.0, 1.0], [0.0, 0.0, 6.0]],
+    ):
+        matrix = Tensor(data, dtype="float64", device="cuda")
+        w, v = linalg.eig(matrix)
+        np.testing.assert_allclose(
+            (matrix @ v).cpu().numpy(), (v * w).cpu().numpy(), atol=1e-10
+        )
+
+
+def test_cuda_sparse_sampling_and_quantization():
+    from rivet import linalg
+
+    def run(device):
+        x = Tensor([[0.5, 0.0, 0.2], [0.0, 1.0, 0.3]], device=device, dtype="float64")
+        ids = Tensor([[1, 0], [0, 2]], device=device, dtype="int64")
+        values = Tensor([2.0, 4.0], dtype="float64", device=device)
+        c = Tensor([0, 1], dtype="int64", device=device)
+        p = Tensor([0, 1, 2], dtype="int64", device=device)
+        return (
+            x.gather_nd(ids),
+            x.scatter_nd(ids, values),
+            x.mask_select(x > 0.0),
+            x.quantize(0.1, 2),
+            x.categorical(seed=50),
+            x.multinomial(2, seed=4),
+            linalg.sparse_solve(values, c, p, values),
+        )
+
+    for expected, actual in zip(run("cpu"), run("cuda"), strict=True):
+        np.testing.assert_allclose(actual.cpu().numpy(), expected.numpy())
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_cuda_composed_ops(dtype):
+    from rivet import linalg
+
+    def run(device):
+        x = Tensor([[4.0, 1.0], [2.0, 5.0]], dtype=dtype, device=device)
+        y = Tensor([1.0, 2.0], dtype=dtype, device=device)
+        ids = Tensor([1, 0], dtype="int64", device=device)
+        m = x > 2
+        yield x.repeat_interleave(ids, 0)
+        yield x[ids, ids]
+        yield x.slice_fill((slice(None), 0), 0.5)
+        yield x.slice_assign((slice(None), 1), y)
+        yield x.select_assign(ids, x)
+        yield x.take(ids)
+        yield x.embedding(ids)
+        yield x.pad([(1, 1), (1, 1)], "reflect")
+        yield x.pad_with_same(0, 2, 1)
+        yield x.pad([(4, 3)], "circular")
+        yield Tensor.pad_sequence([y, y[:1]], padding_side="left")
+        yield Tensor.stack_padded([y, y[:1]], (3,), 0.0)
+        yield x.masked_mean(m, 0)
+        yield x.masked_sum(m, 1)
+        yield x.is_close(x)
+        yield x.nan_to_num()
+        yield x.cov(0)
+        yield x.tensordot(x, 1)
+        yield Tensor.einsum("ij,jk->ik", [x, x])
+        yield linalg.gram_update(x, x)
+        yield linalg.symmetric_rank1_update(x, y)
+        yield linalg.symmetric_rank2_update(x, y, y)
+        yield linalg.symmetric_rank2k_update(x, x, x)
+        yield linalg.matrix_copy(x, transpose=True, alpha=2.0)
+        yield linalg.triangular_mv(x, y)
+        yield linalg.symmetric_mv(x, y)
+        yield linalg.batch_triangular_solve(x, x)
+        yield linalg.batch_triangular_solve_vector(x, y)
+        yield x.unsqueeze(0).adaptive_avg_pool2d((2, 3))
+        yield x.unsqueeze(0).adaptive_max_pool2d((3, 2))
+        yield x.unsqueeze(0).interpolate2d((3, 4), mode="bilinear")
+        yield x.unsqueeze(0).interpolate2d((3, 4), mode="nearest")
+        yield x.interpolate1d(4, mode="linear")
+        yield x.conv1d(x.unsqueeze(0))
+        yield x.conv_transpose1d(x.unsqueeze(1))
+        yield x.reshape((4, 1)).fold2d((2, 2), (2, 2))
+
+    for cpu, gpu in zip(run("cpu"), run("cuda"), strict=True):
+        assert gpu.device == "cuda:0"
+        np.testing.assert_allclose(cpu.numpy(), gpu.cpu().numpy(), rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        lambda t: t.erf(),
+        lambda t: t.erfc(),
+        lambda t: t.erfinv(),
+        lambda t: t.gamma(),
+        lambda t: t.lgamma(),
+        lambda t: t.digamma(),
+        lambda t: t.atan2(t + 0.3),
+        lambda t: t.hypot(t + 0.2),
+        lambda t: t.powf(1.5),
+        lambda t: t.gelu_erf(),
+    ],
+)
+def test_cuda_math_gradient(op):
+    cpu = Tensor([0.1, 0.4, 0.7], dtype="float64").require_grad()
+    gpu = cpu.detach().cuda().require_grad()
+    op(cpu).sum().backward()
+    op(gpu).sum().backward()
+    np.testing.assert_allclose(
+        gpu.grad.cpu().numpy(), cpu.grad.numpy(), rtol=1e-9, atol=1e-10
+    )

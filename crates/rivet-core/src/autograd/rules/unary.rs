@@ -83,7 +83,7 @@ impl UnaryRule {
         grad: &Tensor,
         ctx: &Context<'_>,
     ) -> Result<Tensor> {
-        if grad.device().is_cuda() {
+        if grad.device().is_cuda() && !matches!(self.op, LocalOp::Numeric(Unary::Special(_))) {
             let x = ctx.input(&self.input, 0)?;
             return self.op.cuda_product(&x, grad);
         }
@@ -99,7 +99,14 @@ impl UnaryRule {
                     Source::Input(_) => Ok(x.clone()),
                     Source::Output => x.special(op),
                 },
-                |p, args| p.execute(args),
+                |p, args| {
+                    let result = p.execute(args)?;
+                    if args.is_empty() && grad.device().is_cuda() {
+                        result.to_device(grad.device())
+                    } else {
+                        Ok(result)
+                    }
+                },
             )?;
             return cast(&slope.mul(&cast(grad, DType::F64)?)?, grad.dtype());
         }
@@ -301,6 +308,48 @@ impl LocalOp {
                             s.add(&active.where_cond(&x, &zero)?.mul(&d)?)?
                         }
                     }
+                    Special(crate::Special::Erf | crate::Special::Erfc) => {
+                        let factor = if matches!(op, Special(crate::Special::Erf)) {
+                            consts::FRAC_2_SQRT_PI
+                        } else {
+                            -consts::FRAC_2_SQRT_PI
+                        };
+                        x.square()?.neg()?.exp()?.mul_scalar(factor)?
+                    }
+                    Special(crate::Special::Erfinv) => x
+                        .erfinv()?
+                        .square()?
+                        .exp()?
+                        .mul_scalar(0.5 * consts::PI.sqrt())?,
+                    GeluErf => {
+                        let cdf = x
+                            .mul_scalar(-consts::FRAC_1_SQRT_2)?
+                            .erfc()?
+                            .mul_scalar(0.5f64)?;
+                        let pdf = x
+                            .square()?
+                            .mul_scalar(-0.5f64)?
+                            .exp()?
+                            .div_scalar((2. * consts::PI).sqrt())?;
+                        let active = pdf.detach().ne_scalar(0f64)?;
+                        cdf.add(&active.where_cond(&x, &x.zeros_like()?)?.mul(&pdf)?)?
+                    }
+                    Gelu => {
+                        let c = consts::FRAC_2_PI.sqrt();
+                        let xx = x.square()?;
+                        let t = x.mul(&xx.affine(0.044715, 1.)?)?.mul_scalar(c)?.tanh()?;
+                        let dt = t
+                            .square()?
+                            .affine(-1., 1.)?
+                            .mul(&xx.affine(3. * 0.044715 * c, c)?)?;
+                        let slope = t.add_scalar(1f64)?;
+                        let correction = t
+                            .detach()
+                            .abs()?
+                            .eq_scalar(1f64)?
+                            .where_cond(&x.zeros_like()?, &x.mul(&dt)?)?;
+                        slope.add(&correction)?.mul_scalar(0.5f64)?
+                    }
                     _ => {
                         return Err(Error::UnsupportedBackendOperation {
                             op: "cuda_unary_backward",
@@ -309,11 +358,14 @@ impl LocalOp {
                 };
                 g.mul(&slope)?
             }
-            Self::Elu(_) | Self::Power(_) => {
-                return Err(Error::UnsupportedBackendOperation {
-                    op: "cuda_unary_backward",
-                });
+            Self::Elu(alpha) => {
+                let positive = x.detach().gt_scalar(0f64)?;
+                let negative = positive.where_cond(&x.zeros_like()?, &x)?;
+                positive.where_cond(&g, &g.mul(&negative.exp()?)?.mul_scalar(alpha)?)?
             }
+            Self::Power(0.) => g.zeros_like()?,
+            Self::Power(1.) => g,
+            Self::Power(n) => g.mul(&x.powf(n - 1.)?)?.mul_scalar(n)?,
         };
         cast(&result, seed.dtype())
     }

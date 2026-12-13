@@ -303,7 +303,7 @@ fn unified_streams_share_location_and_preserve_copy_order() -> Result<()> {
     assert_eq!(first.location(), DeviceLocation::Cuda { ordinal: 0 });
     assert_eq!(first.to_string(), "cuda:0");
     assert!(first.supports(BackendOp::Matmul, DType::F64));
-    assert!(!first.supports(BackendOp::Qr, DType::F64));
+    assert!(first.supports(BackendOp::Qr, DType::F64));
     let a = Tensor::arange(0f64, 12., &first)?.reshape((3, 4))?;
     let b = a.t()?.narrow(0, 1, 2)?.copy_to(&second)?;
     let c = b.copy_to(&first)?;
@@ -731,5 +731,61 @@ fn cuda_tensor_fft_matches_cpu_for_strided_real_and_complex_inputs() -> Result<(
             check(zg.irfft(-1, Some(n), norm)?, z.irfft(-1, Some(n), norm)?)?;
         }
     }
+    Ok(())
+}
+
+#[test]
+fn cuda_float_capabilities_cover_cpu_registry() -> Result<()> {
+    let device = Device::cuda(0)?;
+    for dtype in [DType::F32, DType::F64] {
+        let missing = rivet_core::BackendOp::ALL
+            .iter()
+            .filter(|&&op| Device::Cpu.supports(op, dtype) && !device.supports(op, dtype))
+            .collect::<Vec<_>>();
+        assert!(missing.is_empty(), "{dtype:?} missing {missing:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cuda_index_order_and_reduction_paths() -> Result<()> {
+    let gpu = Device::cuda(0)?;
+    let x = Tensor::from_slice(&[2f64, -1., 2., 0., 4., -1.], [2, 3], &gpu)?;
+    let (sorted, ids) = x.sort_with_indices(1, false)?;
+    assert_eq!(sorted.cpu()?.to_vec::<f64>()?, [-1., 2., 2., -1., 0., 4.]);
+    assert_eq!(ids.cpu()?.to_vec::<i64>()?, [1, 0, 2, 2, 0, 1]);
+    let indices = Tensor::from_slice(&[1i64, 0, 1], 3, &gpu)?;
+    let selected = x.index_select(&indices, 0)?;
+    let sums = x.zeros_like()?.index_add(&indices, &selected, 0)?;
+    assert_eq!(sums.cpu()?.to_vec::<f64>()?, [2., -1., 2., 0., 8., -2.]);
+    assert_eq!(
+        x.cumsum(1)?.cpu()?.to_vec::<f64>()?,
+        [2., 1., 3., 0., 4., 3.]
+    );
+    assert_eq!(
+        x.cumprod(1)?.cpu()?.to_vec::<f64>()?,
+        [2., -2., -4., 0., 0., 0.]
+    );
+    Ok(())
+}
+
+#[test]
+fn cuda_solve_broadcasts_rhs_and_reports_singular_batch() -> Result<()> {
+    let gpu = Device::cuda(0)?;
+    let a = Tensor::from_slice(&[3., 1., 2., 4., 1., 2., 3., 4.], [2, 2, 2], &gpu)?;
+    let b = Tensor::from_slice(&[1., 2., 3., 4., 5., 6.], [2, 3], &gpu)?;
+    let x = a.solve(&b)?;
+    let actual = a.broadcast_matmul(&x)?.cpu()?.to_vec::<f64>()?;
+    for (v, expected) in actual
+        .into_iter()
+        .zip([1., 2., 3., 4., 5., 6.].into_iter().cycle())
+    {
+        assert!((v - expected).abs() < 1e-10);
+    }
+    let singular = Tensor::from_slice(&[3., 1., 2., 4., 1., 2., 2., 4.], [2, 2, 2], &gpu)?;
+    assert!(matches!(
+        singular.solve(&b),
+        Err(rivet_core::Error::BatchedSingularMatrix { batch: 1, index: 1 })
+    ));
     Ok(())
 }

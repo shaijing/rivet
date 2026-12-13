@@ -92,6 +92,27 @@ impl Tensor {
         let mut widths = vec![(0, 0); leading];
         widths.extend_from_slice(padding);
         let shape = Shape::from(dims);
+        if self.device().is_cuda() && mode != PadMode::Zero {
+            let mut result = self.clone();
+            for (dim, &(left, right)) in widths.iter().enumerate() {
+                if left == 0 && right == 0 {
+                    continue;
+                }
+                let size = self.dims()[dim];
+                let ids = Self::from_exact_try_iter(
+                    (0..shape.dims()[dim]).map(|i| {
+                        let pos = mode
+                            .source(i, left, size)
+                            .ok_or(Error::StorageOutOfBounds)?;
+                        i64::try_from(pos).map_err(|_| Error::ShapeElementCountOverflow)
+                    }),
+                    shape.dims()[dim],
+                    self.device(),
+                )?;
+                result = result.index_select(&ids, dim)?;
+            }
+            return Ok(result);
+        }
         let storage = write(&shape, &widths)?;
         let value = Self::from_exact_owned_storage(storage, shape)?;
         #[cfg(feature = "autograd")]
@@ -179,6 +200,28 @@ impl Tensor {
                     rhs: sample_shape.to_vec(),
                 });
             }
+        }
+        if first.device().is_cuda() {
+            let padded = tensors
+                .iter()
+                .map(|x| {
+                    let widths = x
+                        .dims()
+                        .iter()
+                        .zip(sample_shape)
+                        .enumerate()
+                        .map(|(axis, (&n, &target))| {
+                            if left_sequence && axis == 0 {
+                                (target - n, 0)
+                            } else {
+                                (0, target - n)
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    x.pad_constant(&widths, fill)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            return Self::stack(&padded.iter().collect::<Vec<_>>(), 0);
         }
         let shape = Shape::from(sample_shape.to_vec());
         let sample_elements = shape.checked_elem_count()?;

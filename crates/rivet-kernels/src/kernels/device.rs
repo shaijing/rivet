@@ -31,6 +31,8 @@ pub(super) unsafe fn position(view: &View, mut i: u64) -> usize {
 
 #[device]
 unsafe extern "C" {
+    pub(crate) fn __nv_expm1(x: f64) -> f64;
+    pub(crate) fn __nv_log(x: f64) -> f64;
     pub(crate) fn __nv_exp(x: f64) -> f64;
     pub(crate) fn __nv_log1p(x: f64) -> f64;
 }

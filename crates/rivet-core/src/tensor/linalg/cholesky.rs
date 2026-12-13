@@ -48,6 +48,41 @@ fn factor<T: LinearFloat>(a: &Tensor) -> Result<Tensor> {
             reason: "expected square matrices",
         });
     }
+    if a.device().is_cuda() {
+        if a.elem_count() == 0 {
+            return a.force_contiguous();
+        }
+        let batches = a.elem_count() / n / n;
+        let wide = a.to_dtype(DType::F64)?.reshape([batches, n, n])?;
+        #[cfg(feature = "autograd")]
+        let wide = wide.detach();
+        let mut result = Vec::with_capacity(batches);
+        for batch in 0..batches {
+            let mut tail = wide.get(batch)?;
+            let mut cols = Vec::with_capacity(n);
+            for index in 0..n {
+                let pivot = tail.get(0)?.get(0)?;
+                let scalar = pivot.cpu()?.to_scalar::<f64>()?;
+                if !scalar.is_finite() || scalar <= 0. {
+                    return Err(Error::NotPositiveDefinite { batch, index });
+                }
+                let col = tail.get_on_dim(1, 0)?.broadcast_div(&pivot.sqrt()?)?;
+                cols.push(col.pad_with_zeros(0, index, 0)?);
+                if index + 1 < n {
+                    let len = n - index - 1;
+                    let rem = col.narrow(0, 1, len)?;
+                    tail = tail
+                        .narrow(0, 1, len)?
+                        .narrow(1, 1, len)?
+                        .sub(&rem.outer(&rem)?)?;
+                }
+            }
+            result.push(Tensor::stack(&cols.iter().collect::<Vec<_>>(), 1)?);
+        }
+        return Tensor::stack(&result.iter().collect::<Vec<_>>(), 0)?
+            .reshape(a.shape())?
+            .to_dtype(a.dtype());
+    }
     let mut out = AlignedBufferBuilder::<T>::new(a.elem_count())?;
     if a.elem_count() != 0 {
         let mut workspace = AlignedBufferBuilder::new(n * n)?;

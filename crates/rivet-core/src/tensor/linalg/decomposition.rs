@@ -66,6 +66,20 @@ fn matrices<const N: usize>(
 }
 
 fn max_abs(x: &Tensor, op: &'static str) -> Result<f64> {
+    if x.device().is_cuda() {
+        if x.elem_count() == 0 {
+            return Ok(0.);
+        }
+        let reduced = x.abs()?.max_all()?;
+        #[cfg(feature = "autograd")]
+        let reduced = reduced.detach();
+        let value = reduced.cpu()?.to_scalar::<f64>()?;
+        return if value.is_finite() {
+            Ok(value)
+        } else {
+            Err(invalid(op, "expected finite matrix entries"))
+        };
+    }
     x.with_cpu_storage_inner(|data, layout| {
         let values = f64::cpu_storage_ref_as_slice(data)?;
         let mut maximum = 0f64;
@@ -162,6 +176,13 @@ fn lu_one(a: &Tensor) -> Result<[Tensor; 3]> {
         return Ok([eye, a.reshape([m, k])?, a.reshape([k, n])?]);
     }
     max_abs(a, "lu")?;
+    if a.device().is_cuda() {
+        let (order, _, singular) = cuda_pivots(a)?;
+        if singular.is_some() {
+            return Err(invalid("lu", "singular matrix with a zero pivot"));
+        }
+        return lu_with_order(a, eye, order);
+    }
     let mut numeric = a.with_cpu_storage_inner(|data, layout| {
         let values = f64::cpu_storage_ref_as_slice(data)?;
         Ok(layout
@@ -177,6 +198,47 @@ fn lu_one(a: &Tensor) -> Result<[Tensor; 3]> {
     for (i, pivot) in pivots.into_iter().enumerate() {
         order.swap(i, pivot);
     }
+    lu_with_order(a, eye, order)
+}
+
+// Track pivot decisions on the host. Elimination and all matrix arithmetic
+// stay on the GPU. Only the discrete pivot and its magnitude are read back.
+pub(super) fn cuda_pivots(a: &Tensor) -> Result<(Vec<i64>, f64, Option<usize>)> {
+    let (m, n) = (a.dims()[0], a.dims()[1]);
+    let mut order = (0..m as i64).collect::<Vec<_>>();
+    let mut sign = 1.;
+    #[cfg(feature = "autograd")]
+    let mut tail = a.detach();
+    #[cfg(not(feature = "autograd"))]
+    let mut tail = a.clone();
+    for k in 0..m.min(n) {
+        let column = tail.get_on_dim(1, 0)?.abs()?;
+        let pivot = column.argmax(0)?.cpu()?.to_scalar::<i64>()? as usize;
+        if column.get(pivot)?.cpu()?.to_scalar::<f64>()? == 0. {
+            return Ok((order, sign, Some(k)));
+        }
+        if pivot != 0 {
+            order.swap(k, k + pivot);
+            sign = -sign;
+            let mut ids = (0..(m - k) as i64).collect::<Vec<_>>();
+            ids.swap(0, pivot);
+            tail = tail.index_select(&Tensor::from_vec(ids, m - k, a.device())?, 0)?;
+        }
+        if k + 1 < m.min(n) {
+            let row = tail.get(0)?;
+            let rest = tail.narrow(0, 1, m - k - 1)?;
+            let factors = rest.get_on_dim(1, 0)?.broadcast_div(&row.get(0)?)?;
+            tail = rest
+                .narrow(1, 1, n - k - 1)?
+                .sub(&factors.outer(&row.narrow(0, 1, n - k - 1)?)?)?;
+        }
+    }
+    Ok((order, sign, None))
+}
+
+pub(super) fn lu_with_order(a: &Tensor, eye: Tensor, order: Vec<i64>) -> Result<[Tensor; 3]> {
+    let (m, n) = (a.dims()[0], a.dims()[1]);
+    let k = m.min(n);
     let indices = Tensor::from_vec(order, m, a.device())?;
     let p = eye.index_select(&indices, 0)?.t()?;
     let mut tail = a.index_select(&indices, 0)?;

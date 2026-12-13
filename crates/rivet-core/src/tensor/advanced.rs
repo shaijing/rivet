@@ -187,6 +187,8 @@ impl Tensor {
                 rhs: counts.dims().to_vec(),
             });
         }
+        let host_counts = counts.cpu()?;
+        let counts = &host_counts;
         let data = counts.storage().cpu()?.as_ref();
         let lengths = || {
             counts.strided_index().map(|i| {
@@ -230,6 +232,12 @@ impl Tensor {
         }
         if axes.len() == 1 {
             return self.roll(shifts[0], axes[0]);
+        }
+        if self.device().is_cuda() {
+            return shifts
+                .iter()
+                .zip(axes)
+                .try_fold(self.clone(), |x, (&shift, dim)| x.roll(shift, dim));
         }
         #[cfg(feature = "autograd")]
         if self.requires_grad() && crate::autograd::is_grad_enabled() {
@@ -329,6 +337,19 @@ impl Tensor {
         } else {
             source.flip(&reverse)?
         };
+        if self.device().is_cuda() {
+            let positions = Self::from_exact_try_iter(
+                target
+                    .strided_index()
+                    .map(|p| i64::try_from(p).map_err(|_| Error::ShapeElementCountOverflow)),
+                target.checked_elem_count()?,
+                self.device(),
+            )?;
+            return self
+                .flatten_all()?
+                .scatter(&positions, &source.flatten_all()?, 0)?
+                .reshape(self.shape());
+        }
         let output = self.updated(target.strided_index().map(Ok), &source, false)?;
         #[cfg(feature = "autograd")]
         let output = output.record_advanced_slice(self, &source, target)?;
@@ -383,6 +404,12 @@ impl Tensor {
         let mut shape = self.dims().to_vec();
         shape[dim] = indexes.elem_count();
         let source = source.broadcast_as(&shape[..])?;
+        if self.device().is_cuda() {
+            let mut lane = vec![1; self.rank()];
+            lane[dim] = indexes.elem_count();
+            let ids = indexes.reshape(lane)?.broadcast_as(source.shape())?;
+            return self.scatter(&ids, &source, dim);
+        }
         let plan = Selection::new(
             &Layout::contiguous(self.shape()),
             &[(dim, indexes)],
@@ -516,12 +543,42 @@ impl Tensor {
         Ok((Shape::from(prefix), columns))
     }
 
+    // Coordinate metadata is validated on the host. Tensor values and
+    // additive scatter updates stay on the CUDA device.
+    fn cuda_coordinates(
+        &self,
+        axes: &[(usize, &Tensor)],
+        batch: &Shape,
+        insert: usize,
+        signed: bool,
+        op: &'static str,
+    ) -> Result<(Self, Shape)> {
+        let host = axes
+            .iter()
+            .map(|(axis, t)| Ok((*axis, t.cpu()?)))
+            .collect::<Result<Vec<_>>>()?;
+        let arrays = host.iter().map(|(i, t)| (*i, t)).collect::<Vec<_>>();
+        let plan = Selection::new(&Layout::contiguous(self.shape()), &arrays, batch, insert)?;
+        let shape = plan.base.shape().clone();
+        let ids = Self::from_exact_try_iter(
+            plan.offsets(op, signed)
+                .map(|index| i64::try_from(index?).map_err(|_| Error::ShapeElementCountOverflow)),
+            shape.checked_elem_count()?,
+            self.device(),
+        )?;
+        Ok((ids, shape))
+    }
+
     /// Select tuples of nonnegative leading-axis coordinates. For indexes
     /// shaped `[..., K]`, return `[..., input.dims()[K..]]`.
     pub fn gather_nd(&self, indexes: &Self) -> Result<Self> {
         check_untracked!("gather_nd", indexes);
         let (batch, columns) = self.nd_columns(indexes, "gather_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
+        if self.device().is_cuda() {
+            let (ids, shape) = self.cuda_coordinates(&arrays, &batch, 0, false, "gather_nd")?;
+            return self.flatten_all()?.index_select(&ids, 0)?.reshape(shape);
+        }
         let plan = Selection::new(self.layout(), &arrays, &batch, 0)?;
         let storage = select(self.storage().cpu()?, plan.offsets("gather_nd", false))?;
         let output =
@@ -541,6 +598,17 @@ impl Tensor {
         self.check_update(source)?;
         let (batch, columns) = self.nd_columns(indexes, "scatter_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
+        if self.device().is_cuda() {
+            let (ids, shape) = self.cuda_coordinates(&arrays, &batch, 0, false, "scatter_nd")?;
+            let updates = source.broadcast_as(shape)?.flatten_all()?;
+            let base = self.flatten_all()?;
+            let output = if add {
+                base.index_add(&ids, &updates, 0)?
+            } else {
+                base.scatter(&ids, &updates, 0)?
+            };
+            return output.reshape(self.shape());
+        }
         let plan = Selection::new(&Layout::contiguous(self.shape()), &arrays, &batch, 0)?;
         let source = source.broadcast_as(plan.base.shape())?;
         self.update_selection(&plan, &source, add, "scatter_nd")
@@ -695,6 +763,12 @@ impl Tensor {
             }
         }
         let insert = insert.expect("one or more tensor coordinates");
+        if self.device().is_cuda() {
+            let view = self.slice(&basic)?;
+            let (ids, shape) =
+                view.cuda_coordinates(&array_axes, &batch, insert, true, "advanced_index")?;
+            return view.flatten_all()?.index_select(&ids, 0)?.reshape(shape);
+        }
         let plan = Selection::new(&layout, &array_axes, &batch, insert)?;
         let storage = select(self.storage().cpu()?, plan.offsets("advanced_index", true))?;
         let result =

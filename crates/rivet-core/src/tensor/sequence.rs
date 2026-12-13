@@ -134,6 +134,19 @@ impl Tensor {
             Some(ds) => input.normalize_axes(ds)?,
             None => (0..common.rank()).collect(),
         };
+        if self.device().is_cuda() && self.dtype().is_float() {
+            let dims = axes.iter().map(|&d| d as isize).collect::<Vec<_>>();
+            let zero = Self::zeros((), DType::F64, self.device())?;
+            let values = mask.where_cond(&input.to_dtype(DType::F64)?, &zero)?;
+            let sum = values.sum_dims(&dims, keepdim)?;
+            if !mean {
+                return sum.to_dtype(self.dtype());
+            }
+            let counts = mask
+                .where_cond(&zero.ones_like()?, &zero)?
+                .sum_dims(&dims, keepdim)?;
+            return sum.div(&counts.clamp_min(1f64)?)?.to_dtype(self.dtype());
+        }
         axes.sort_unstable();
         let mut order = Vec::with_capacity(common.rank());
         let mut shape = Vec::new();

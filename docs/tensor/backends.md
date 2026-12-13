@@ -61,6 +61,20 @@ strided inputs. Softmax, masked softmax, log softmax and log-sum-exp use
 existing CUDA tensor operations. Common trigonometric and activation
 functions use cuda-oxide kernels.
 
+CUDA F32 and F64 forward operations also include checked indexing, stable
+sorting, scans, convolutions, pooling, interpolation, and matrix decompositions.
+Convolutions use window views and cuBLAS. Index bounds checks return a
+small status buffer to the host. Advanced indexing can stage index metadata,
+and matrix factorizations use host scalar decisions for pivots and convergence.
+Factories use Rivet's shared host generator or range construction and upload
+the resulting data. The CUDA sparse solve materializes a dense matrix and
+therefore uses quadratic storage.
+
+To audit forward declarations against the CPU registry, run
+`cargo run -p rivet-core --features nvidia-cuda --example cuda_op_coverage`.
+This query counts registered operations. Numerical accuracy, gradient support,
+and performance require independent tests.
+
 CUDA eager arithmetic and automatic differentiation use F32 and F64.
 The Rust and Python APIs
 share the same operator registry. Use `x.supports("exp")` and

@@ -59,6 +59,29 @@ impl Tensor {
     /// All NaNs are grouped in the final bin. Both signs of zero compare equal.
     pub fn unique_with_counts(&self) -> Result<(Self, Self)> {
         check_untracked!("unique_with_counts", self);
+        if self.device().is_cuda() && self.dtype().is_float() {
+            let sorted = self.flatten_all()?.sort(0, false)?;
+            let n = sorted.elem_count();
+            if n == 0 {
+                return Ok((sorted, Self::zeros(0, DType::I64, self.device())?));
+            }
+            let changes = sorted
+                .narrow(0, 0, n - 1)?
+                .is_close(&sorted.narrow(0, 1, n - 1)?, 0., 0., true)?
+                .logical_not()?;
+            let start = Self::cat(&[&Self::ones(1, DType::U8, self.device())?, &changes], 0)?;
+            let ids = start.argwhere()?.flatten_all()?;
+            let values = sorted.index_select(&ids, 0)?;
+            let offsets = ids.to_dtype(DType::F64)?;
+            let end = Self::cat(
+                &[
+                    &offsets.narrow(0, 1, offsets.elem_count() - 1)?,
+                    &Self::full(n as f64, 1, self.device())?,
+                ],
+                0,
+            )?;
+            return Ok((values, end.sub(&offsets)?.to_dtype(DType::I64)?));
+        }
         numeric_type!(self.dtype(), |T| unique::<T>(self))
     }
 
@@ -127,6 +150,74 @@ impl Tensor {
             .checked_add(1)
             .ok_or(Error::ShapeElementCountOverflow)?;
         let input = self.to_dtype(DType::F64)?;
+        if self.device().is_cuda() {
+            if let Some(w) = weights {
+                if !self.device().same_device(w.device()) {
+                    return Err(Error::DeviceMismatch);
+                }
+                if self.shape() != w.shape() {
+                    return Err(Error::ShapeMismatchBinary {
+                        lhs: self.dims().to_vec(),
+                        rhs: w.dims().to_vec(),
+                    });
+                }
+            }
+            let finite = input.is_finite()?;
+            let (lo, hi) = if let Some(range) = range {
+                range
+            } else if input.elem_count() == 0 || !finite.any()?.cpu()?.to_bool()? {
+                (0., 1.)
+            } else {
+                let x = input.mask_select(&finite)?;
+                let lo = x.min_all()?.cpu()?.to_scalar::<f64>()?;
+                let hi = x.max_all()?.cpu()?.to_scalar::<f64>()?;
+                if lo == hi {
+                    (lo - 0.5, hi + 0.5)
+                } else {
+                    (lo, hi)
+                }
+            };
+            if !lo.is_finite() || !hi.is_finite() || lo >= hi {
+                return Err(invalid("histogram", "expected a finite increasing range"));
+            }
+            let edges = Self::linspace(lo, hi, edge_count, true, self.device())?;
+            let left = edges.narrow(0, 0, bins)?;
+            let right = edges.narrow(0, 1, bins)?;
+            if left.ge(&right)?.any()?.cpu()?.to_bool()? {
+                return Err(invalid(
+                    "histogram",
+                    "bin edges must be distinct at float64 precision",
+                ));
+            }
+            let valid = input.ge_scalar(lo)?.logical_and(&input.le_scalar(hi)?)?;
+            let x = input.mask_select(&valid)?;
+            let mut lower = x.zeros_like()?;
+            let mut upper = Self::full(bins as f64, x.shape(), self.device())?;
+            for _ in 0..(usize::BITS - bins.leading_zeros()) {
+                let middle = lower.add(&upper)?.mul_scalar(0.5f64)?.floor()?;
+                let edge = edges.index_select(&middle.to_dtype(DType::I64)?, 0)?;
+                let go_right = x.ge(&edge)?;
+                lower = go_right.where_cond(&middle, &lower)?;
+                upper = go_right.where_cond(&upper, &middle)?;
+            }
+            let values = match weights {
+                Some(w) => w.to_dtype(DType::F64)?.mask_select(&valid)?,
+                None => x.ones_like()?,
+            };
+            let counts = Self::zeros(bins, DType::F64, self.device())?.index_add(
+                &lower.to_dtype(DType::I64)?,
+                &values,
+                0,
+            )?;
+            return Ok((
+                if weights.is_some() {
+                    counts
+                } else {
+                    counts.to_dtype(DType::I64)?
+                },
+                edges,
+            ));
+        }
         input.with_cpu_storage_inner(|data, layout| {
             let data = f64::cpu_storage_ref_as_slice(data)?;
             let (lo, hi) = range.unwrap_or_else(|| {

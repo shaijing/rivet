@@ -118,7 +118,7 @@ impl Storage {
     pub(crate) fn elu(storage: &Self, layout: &Layout, alpha: f64) -> Result<Self> {
         match storage {
             #[cfg(feature = "nvidia-cuda")]
-            Self::Cuda(_) => Err(Error::UnsupportedBackendOperation { op: "elu" }),
+            Self::Cuda(x) => x.numeric_unary(layout, "elu", alpha).map(Self::Cuda),
             Self::Cpu(storage) => Ok(Self::Cpu(storage.elu(layout, alpha)?)),
         }
     }
@@ -126,7 +126,7 @@ impl Storage {
     pub(crate) fn powf(storage: &Self, layout: &Layout, exponent: f64) -> Result<Self> {
         match storage {
             #[cfg(feature = "nvidia-cuda")]
-            Self::Cuda(_) => Err(Error::UnsupportedBackendOperation { op: "powf" }),
+            Self::Cuda(x) => x.numeric_unary(layout, "powf", exponent).map(Self::Cuda),
             Self::Cpu(storage) => Ok(Self::Cpu(storage.powf(layout, exponent)?)),
         }
     }
@@ -142,7 +142,11 @@ impl Storage {
                 Ok(Self::Cpu(lhs.pow(lhs_layout, rhs, rhs_layout)?))
             }
             #[cfg(feature = "nvidia-cuda")]
-            _ => Err(Error::UnsupportedBackendOperation { op: "pow" }),
+            (Self::Cuda(a), Self::Cuda(b)) => a
+                .numeric_pair(lhs_layout, b, rhs_layout, "pow")
+                .map(Self::Cuda),
+            #[cfg(feature = "nvidia-cuda")]
+            _ => Err(Error::DeviceMismatch),
         }
     }
 
@@ -212,7 +216,11 @@ impl Storage {
                 dim,
             )?)),
             #[cfg(feature = "nvidia-cuda")]
-            _ => Err(Error::UnsupportedBackendOperation { op: "gather" }),
+            (Self::Cuda(a), Self::Cuda(ids)) => a
+                .indexed(layout, (ids, indexes_layout), None, dim, "gather")
+                .map(Self::Cuda),
+            #[cfg(feature = "nvidia-cuda")]
+            _ => Err(Error::DeviceMismatch),
         }
     }
 
@@ -231,7 +239,11 @@ impl Storage {
                 dim,
             )?)),
             #[cfg(feature = "nvidia-cuda")]
-            _ => Err(Error::UnsupportedBackendOperation { op: "index_select" }),
+            (Self::Cuda(a), Self::Cuda(ids)) => a
+                .indexed(layout, (ids, indexes_layout), None, dim, "index_select")
+                .map(Self::Cuda),
+            #[cfg(feature = "nvidia-cuda")]
+            _ => Err(Error::DeviceMismatch),
         }
     }
 
@@ -253,7 +265,17 @@ impl Storage {
                 )?))
             }
             #[cfg(feature = "nvidia-cuda")]
-            _ => Err(Error::UnsupportedBackendOperation { op: "scatter" }),
+            (Self::Cuda(a), Self::Cuda(ids), Self::Cuda(src)) => a
+                .indexed(
+                    layout,
+                    (ids, indexes_layout),
+                    Some((src, source_layout)),
+                    dim,
+                    if add { "scatter_add" } else { "scatter" },
+                )
+                .map(Self::Cuda),
+            #[cfg(feature = "nvidia-cuda")]
+            _ => Err(Error::DeviceMismatch),
         }
     }
 
@@ -271,7 +293,17 @@ impl Storage {
                 storage.index_add(layout, indexes, indexes_layout, source, source_layout, dim)?,
             )),
             #[cfg(feature = "nvidia-cuda")]
-            _ => Err(Error::UnsupportedBackendOperation { op: "index_add" }),
+            (Self::Cuda(a), Self::Cuda(ids), Self::Cuda(src)) => a
+                .indexed(
+                    layout,
+                    (ids, indexes_layout),
+                    Some((src, source_layout)),
+                    dim,
+                    "index_add",
+                )
+                .map(Self::Cuda),
+            #[cfg(feature = "nvidia-cuda")]
+            _ => Err(Error::DeviceMismatch),
         }
     }
 

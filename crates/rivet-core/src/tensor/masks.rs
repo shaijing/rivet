@@ -29,18 +29,45 @@ impl Tensor {
 
     /// Return a uint8 mask of NaN locations, or all zeros for integer data.
     pub fn is_nan(&self) -> Result<Self> {
+        if self.device().is_cuda() {
+            #[cfg(feature = "autograd")]
+            let input = self.detach();
+            #[cfg(not(feature = "autograd"))]
+            let input = self;
+            let x = input.to_dtype(DType::F64)?;
+            return x.ne(&x);
+        }
         self.classify(f64::is_nan)
     }
     /// Return a uint8 mask of positive and negative infinities.
     pub fn is_inf(&self) -> Result<Self> {
+        if self.device().is_cuda() {
+            #[cfg(feature = "autograd")]
+            let input = self.detach();
+            #[cfg(not(feature = "autograd"))]
+            let input = self;
+            let x = input.to_dtype(DType::F64)?;
+            return x.abs()?.eq_scalar(f64::INFINITY);
+        }
         self.classify(f64::is_infinite)
     }
     /// Return a uint8 mask of finite values.
     pub fn is_finite(&self) -> Result<Self> {
+        if self.device().is_cuda() {
+            #[cfg(feature = "autograd")]
+            let input = self.detach();
+            #[cfg(not(feature = "autograd"))]
+            let input = self;
+            let x = input.to_dtype(DType::F64)?;
+            return x.abs()?.lt_scalar(f64::INFINITY);
+        }
         self.classify(f64::is_finite)
     }
     /// Stop on the first NaN without materializing a mask.
     pub fn contains_nan(&self) -> Result<bool> {
+        if self.device().is_cuda() {
+            return self.is_nan()?.any()?.cpu()?.to_bool();
+        }
         let (data, layout) = self.mask_input()?;
         Ok(masks::contains_nan(data, layout))
     }
@@ -51,6 +78,21 @@ impl Tensor {
     pub fn nan_to_num(&self, nan: f64, posinf: Option<f64>, neginf: Option<f64>) -> Result<Self> {
         if self.dtype().is_int() {
             return Ok(self.clone());
+        }
+        if self.device().is_cuda() {
+            let max = match self.dtype() {
+                DType::F16 => half::f16::MAX.to_f64(),
+                DType::BF16 => half::bf16::MAX.to_f64(),
+                DType::F32 => f64::from(f32::MAX),
+                _ => f64::MAX,
+            };
+            let scalar = |v| Self::full(v, (), self.device())?.to_dtype(self.dtype());
+            let x = self.to_dtype(DType::F64)?;
+            let positive = x.eq_scalar(f64::INFINITY)?;
+            let negative = x.eq_scalar(f64::NEG_INFINITY)?;
+            let fixed = positive.where_cond(&scalar(posinf.unwrap_or(max))?, self)?;
+            let fixed = negative.where_cond(&scalar(neginf.unwrap_or(-max))?, &fixed)?;
+            return self.is_nan()?.where_cond(&scalar(nan)?, &fixed);
         }
         let (data, layout) = self.mask_input()?;
         let values = masks::nan_to_num(data, layout, nan, posinf, neginf)?;
@@ -74,11 +116,33 @@ impl Tensor {
                 actual: self.dtype(),
             });
         }
+        if self.device().is_cuda() {
+            return self.to_dtype(DType::F32)?.eq_scalar(0f32);
+        }
         self.eq_scalar(0u8)
     }
 
     fn logical(&self, rhs: &Self, op: impl Fn(bool, bool) -> bool) -> Result<Self> {
         let (a, b) = self.mask_pair(rhs)?;
+        if self.device().is_cuda() {
+            for t in [&a, &b] {
+                if t.dtype() != DType::U8 {
+                    return Err(Error::UnexpectedDType {
+                        expected: DType::U8,
+                        actual: t.dtype(),
+                    });
+                }
+            }
+            let left = a.to_dtype(DType::F32)?.ne_scalar(0f32)?;
+            let right = b.to_dtype(DType::F32)?.ne_scalar(0f32)?;
+            let row = |flag| {
+                right.where_cond(
+                    &Self::full(u8::from(op(flag, true)), (), self.device())?,
+                    &Self::full(u8::from(op(flag, false)), (), self.device())?,
+                )
+            };
+            return left.where_cond(&row(true)?, &row(false)?);
+        }
         let output = masks::logical(a.mask_input()?, b.mask_input()?, op)?;
         Self::from_exact_owned_storage(Storage::Cpu(output), a.shape().clone())
     }
@@ -107,6 +171,30 @@ impl Tensor {
         } else {
             Shape::from(())
         };
+        if self.device().is_cuda() {
+            if self.dtype() != DType::U8 {
+                return Err(Error::UnexpectedDType {
+                    expected: DType::U8,
+                    actual: self.dtype(),
+                });
+            }
+            let flags = self.to_dtype(DType::F32)?;
+            let flags = if all {
+                flags.eq_scalar(0f32)?
+            } else {
+                flags.ne_scalar(0f32)?
+            };
+            let flags = flags.to_dtype(DType::F32)?;
+            let count = match dim {
+                Some(d) => flags.sum(d)?.reshape(shape)?,
+                None => flags.sum_all()?,
+            };
+            return if all {
+                count.eq_scalar(0f32)
+            } else {
+                count.ne_scalar(0f32)
+            };
+        }
         let (data, layout) = self.mask_input()?;
         let output = masks::reduce_truth(data, layout, dim, all, &shape)?;
         Self::from_exact_owned_storage(Storage::Cpu(output), shape)
@@ -128,6 +216,16 @@ impl Tensor {
     pub fn mask_select(&self, mask: &Self) -> Result<Self> {
         check_untracked!("mask_select", mask);
         let (x, mask) = self.mask_pair(mask)?;
+        if self.device().is_cuda() {
+            if mask.dtype() != DType::U8 {
+                return Err(Error::UnexpectedDType {
+                    expected: DType::U8,
+                    actual: mask.dtype(),
+                });
+            }
+            let ids = mask.flatten_all()?.argwhere()?.flatten_all()?;
+            return x.flatten_all()?.index_select(&ids, 0);
+        }
         let values = masks::mask_select(x.mask_input()?, mask.mask_input()?)?;
         let shape = Shape::from(values.len());
         let output = Self::from_exact_owned_storage(Storage::Cpu(values), shape)?;
@@ -144,6 +242,37 @@ impl Tensor {
     }
     /// Row-major nonzero coordinates as I64 `[hits, rank]`, including `[hits, 0]` for scalars.
     pub fn argwhere(&self) -> Result<Self> {
+        if self.device().is_cuda() {
+            #[cfg(feature = "autograd")]
+            let x = self.detach();
+            #[cfg(not(feature = "autograd"))]
+            let x = self;
+            let flags = x
+                .flatten_all()?
+                .to_dtype(DType::F64)?
+                .ne_scalar(0f64)?
+                .to_dtype(DType::F64)?;
+            let n = flags.sum_all()?.cpu()?.to_scalar::<f64>()? as usize;
+            if n == 0 || self.rank() == 0 {
+                return Self::zeros([n, self.rank()], DType::I64, self.device());
+            }
+            let linear = flags.argtopk(n, 0, true, false)?.to_dtype(DType::F64)?;
+            let mut coordinates = Vec::with_capacity(self.rank());
+            for (&size, &stride) in self
+                .dims()
+                .iter()
+                .zip(self.shape().stride_contiguous().iter())
+            {
+                coordinates.push(
+                    linear
+                        .div_scalar(stride as f64)?
+                        .floor()?
+                        .fmod_scalar(size as f64)?
+                        .to_dtype(DType::I64)?,
+                );
+            }
+            return Self::stack(&coordinates.iter().collect::<Vec<_>>(), 1);
+        }
         let (data, layout) = self.mask_input()?;
         let (values, shape) = masks::argwhere(data, layout)?;
         Self::from_exact_owned_storage(Storage::Cpu(values), shape)
@@ -275,6 +404,18 @@ impl Tensor {
             let mask = x.equal_nan(a.layout(), y, b.layout())?;
             return Self::from_exact_owned_storage(Storage::Cuda(mask), a.shape().clone());
         }
+        if self.device().is_cuda() && self.dtype().is_float() {
+            let a = a.to_dtype(DType::F64)?;
+            let b = b.to_dtype(DType::F64)?;
+            let limit = b.abs()?.affine(rtol, atol)?;
+            let close = a.sub(&b)?.abs()?.le(&limit)?;
+            let finite = a.is_finite()?.logical_and(&b.is_finite()?)?;
+            let matched = a.eq(&b)?.logical_or(&close.logical_and(&finite)?)?;
+            if equal_nan {
+                return matched.logical_or(&a.is_nan()?.logical_and(&b.is_nan()?)?);
+            }
+            return Ok(matched);
+        }
         Self::from_exact_writer(a.shape().clone(), a.device(), |out| {
             masks::compare_close(a.mask_input()?, b.mask_input()?, tol, Some(out))?;
             Ok(())
@@ -283,6 +424,13 @@ impl Tensor {
 
     /// Stop at the first mismatch. Empty broadcasts compare equal.
     pub fn all_close(&self, other: &Self, rtol: f64, atol: f64, equal_nan: bool) -> Result<bool> {
+        if self.device().is_cuda() && self.dtype().is_float() {
+            return self
+                .is_close(other, rtol, atol, equal_nan)?
+                .all()?
+                .cpu()?
+                .to_bool();
+        }
         let (a, b, tol) = self.close_inputs(other, rtol, atol, equal_nan)?;
         masks::compare_close(a.mask_input()?, b.mask_input()?, tol, None)
     }

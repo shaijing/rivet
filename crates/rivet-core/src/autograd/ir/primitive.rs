@@ -138,6 +138,17 @@ impl Primitive {
             && !matches!(
                 self,
                 Self::Constant(_)
+                    | Self::Special(_)
+                    | Self::Index(_)
+                    | Self::IndexedAdd(_)
+                    | Self::Sin
+                    | Self::Cos
+                    | Self::Tanh
+                    | Self::Sigmoid
+                    | Self::Atan2
+                    | Self::Hypot
+                    | Self::Pow
+                    | Self::Powf(_)
                     | Self::Add
                     | Self::Sub
                     | Self::Mul

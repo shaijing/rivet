@@ -647,6 +647,9 @@ impl Tensor {
             return Ok(self.untracked_alias());
         }
         self.dim(dim)?;
+        if self.device().is_cuda() {
+            return self.cuda_prefix(dim, false);
+        }
         let storage = self.storage();
         let storage = Storage::cumsum(storage, self.layout(), dim)?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
@@ -778,6 +781,13 @@ impl Tensor {
             return Err(Error::InvalidDim { dim: 0, rank: 0 });
         }
         let storage = self.storage();
+        #[cfg(feature = "nvidia-cuda")]
+        if let Storage::Cuda(x) = storage {
+            return Self::from_exact_owned_storage(
+                Storage::Cuda(x.sorted_indices(self.layout(), self.rank() - 1, descending)?),
+                self.shape().clone(),
+            );
+        }
         let storage = Storage::arg_sort_last_dim(storage, self.layout(), descending)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
@@ -789,7 +799,7 @@ impl Tensor {
 
     fn variance_axis(&self, dim: usize, keepdim: bool) -> Result<Self> {
         self.dim(dim)?;
-        if self.dtype() == DType::I64 {
+        if self.dtype() == DType::I64 || self.device().is_cuda() {
             return self.var_dims(&[dim as isize], keepdim, 1);
         }
         let storage = Storage::var_dim(self.storage(), self.layout(), dim, keepdim)?;

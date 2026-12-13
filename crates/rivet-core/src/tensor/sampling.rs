@@ -105,7 +105,7 @@ impl Tensor {
     /// Fisher-Yates permutation of 0..n, matching rivet-data for the same seed.
     pub fn randperm(n: usize, device: &Device, rng: &mut Generator) -> Result<Self> {
         let end = i64::try_from(n).map_err(|_| Error::ShapeElementCountOverflow)?;
-        let mut result = Self::arange(0i64, end, device)?
+        let mut result = Self::arange(0i64, end, &Device::Cpu)?
             .try_into_exclusive()
             .map_err(|_| Error::StorageAliasConflict { op: "randperm" })?;
         let storage = result.storage.cpu_mut()?;
@@ -114,7 +114,7 @@ impl Tensor {
             rng.shuffle(indices);
             Ok(())
         })?;
-        Ok(result.into_tensor())
+        result.into_tensor().to_device(device)
     }
 
     /// Draw one class per final-axis row and remove the class axis.
@@ -154,6 +154,63 @@ impl Tensor {
         let mut shape = batch.to_vec();
         shape.push(samples);
         let mut local = rng.clone();
+        if self.device().is_cuda() && self.dtype().is_float() && samples > 0 && !batch.contains(&0)
+        {
+            let weights = self.to_dtype(DType::F64)?;
+            let axis = self.rank() - 1;
+            if !weights.is_finite()?.all()?.cpu()?.to_bool()?
+                || weights.lt_scalar(0f64)?.any()?.cpu()?.to_bool()?
+            {
+                return Err(Error::InvalidArgument {
+                    op: "multinomial",
+                    reason: "weights must be finite and nonnegative",
+                });
+            }
+            let positive = weights.gt_scalar(0f64)?;
+            let counts = positive.to_dtype(DType::F64)?.sum(axis)?;
+            if counts
+                .lt_scalar(if replacement { 1. } else { samples as f64 })?
+                .any()?
+                .cpu()?
+                .to_bool()?
+            {
+                return Err(Error::InvalidArgument {
+                    op: "multinomial",
+                    reason: "not enough positive weights",
+                });
+            }
+            let selected = if replacement {
+                let scaled = weights.broadcast_div(&weights.max_keepdim(axis)?)?;
+                let cumulative = scaled.cumsum(axis)?;
+                let total = cumulative.narrow(axis, width - 1, 1)?;
+                let draws = Self::from_exact_iter(
+                    (0..crate::shape::checked_element_count(&shape)?).map(|_| local.next_f64()),
+                    shape,
+                    self.device(),
+                )?
+                .broadcast_mul(&total)?;
+                let hits = cumulative
+                    .unsqueeze(axis)?
+                    .gt(&draws.unsqueeze(axis + 1)?)?;
+                hits.to_dtype(DType::F32)?.argmax(axis + 1)?
+            } else {
+                let count = counts.sum_all()?.cpu()?.to_scalar::<f64>()? as usize;
+                let draws = Self::from_exact_iter(
+                    (0..count).map(|_| local.sampled_uniform(52) + f64::EPSILON / 2.),
+                    count,
+                    self.device(),
+                )?;
+                let ids = positive.flatten_all()?.argwhere()?.flatten_all()?;
+                let noise = draws.log()?.neg()?.log()?;
+                let keys = Self::zeros(weights.elem_count(), DType::F64, self.device())?
+                    .scatter(&ids, &noise, 0)?
+                    .reshape(weights.shape())?
+                    .sub(&weights.log()?)?;
+                keys.argtopk(samples, axis, false, true)?
+            };
+            *rng = local;
+            return Ok(selected);
+        }
         let result = Self::from_exact_writer::<i64, _, _>(shape, self.device(), |out| {
             if samples == 0 || batch.contains(&0) {
                 return Ok(());

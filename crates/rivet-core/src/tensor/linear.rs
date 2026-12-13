@@ -62,6 +62,19 @@ impl Tensor {
                 let size = side
                     .checked_mul(side)
                     .ok_or(Error::ShapeElementCountOverflow)?;
+                if self.device().is_cuda() {
+                    let start = if offset < 0 {
+                        offset.unsigned_abs() * side
+                    } else {
+                        offset as usize
+                    };
+                    let positions = Layout::new(self.shape().clone(), vec![side + 1], start)?;
+                    let output = self.fold_layout(&positions, &[side, side])?;
+                    #[cfg(feature = "autograd")]
+                    let output =
+                        output.record_shape(self, || crate::autograd::ShapeRule::Diag(offset))?;
+                    return Ok(output);
+                }
                 let output = self.with_cpu_storage_inner(|storage, layout| {
                     numeric_type!(self.dtype(), |T| {
                         let values = T::cpu_storage_ref_as_slice(storage)?;
@@ -179,6 +192,12 @@ fn triangle(
     let rows = shape.dims()[axis - 1];
     let cols = shape.dims()[axis];
     let count = shape.checked_elem_count()?;
+    if device.is_cuda()
+        && let Some(x) = input
+    {
+        let mask = triangle([rows, cols].into(), diagonal, upper, device, None)?;
+        return mask.where_cond(&Tensor::zeros((), x.dtype(), device)?, x);
+    }
     if let Some(x) = input {
         x.with_cpu_storage_inner(|storage, layout| {
             numeric_type!(x.dtype(), |T| {
@@ -360,6 +379,26 @@ impl ScaledNorm {
 }
 
 impl Tensor {
+    // Normalize in scaled coordinates to avoid squaring the original magnitude.
+    fn scaled_cuda_vector(&self, dim: usize, p: f64) -> Result<(Self, Self, Self)> {
+        let wide = self.to_dtype(DType::F64)?;
+        let magnitude = wide.abs()?;
+        let scale = magnitude.max_keepdim(dim)?;
+        let zero = scale.eq_scalar(0f64)?;
+        let safe = zero.where_cond(&scale.ones_like()?, &scale)?;
+        let unit = wide.broadcast_div(&safe)?;
+        let factor = if p.is_infinite() {
+            scale.ones_like()?
+        } else {
+            let mass = unit.abs()?.powf(p)?.sum_keepdim(dim)?;
+            let trivial = zero.logical_or(&scale.is_inf()?)?;
+            trivial
+                .where_cond(&mass.ones_like()?, &mass)?
+                .powf(1. / p)?
+        };
+        Ok((scale, unit, factor))
+    }
+
     /// Lp norm along one axis. p=0 counts nonzero entries and +inf uses
     /// the largest absolute value. Empty lanes reduce to zero.
     pub fn vector_norm(&self, dim: usize, p: f64, keepdim: bool) -> Result<Self> {
@@ -386,6 +425,18 @@ impl Tensor {
             if p == 1. && matches!(self.dtype(), DType::F32 | DType::F64) {
                 return self.norm_l1()?.view(shape);
             }
+        }
+        if self.device().is_cuda() {
+            let value = if p == 0. {
+                self.to_dtype(DType::F64)?
+                    .ne_scalar(0f64)?
+                    .to_dtype(DType::F64)?
+                    .sum_keepdim(dim)?
+            } else {
+                let (scale, _, factor) = self.scaled_cuda_vector(dim, p)?;
+                scale.mul(&factor)?
+            };
+            return value.to_dtype(self.dtype())?.reshape(shape);
         }
         let layout = lanes(self, dim)?;
         let step = self.stride()[dim];
@@ -424,6 +475,19 @@ impl Tensor {
         }
         if self.elem_count() == 0 {
             return self.force_contiguous();
+        }
+        if self.device().is_cuda() {
+            let (scale, unit, factor) = self.scaled_cuda_vector(dim, p)?;
+            let normalized = unit.broadcast_div(&factor)?;
+            let result = if eps > 0. {
+                let small = scale.mul(&factor)?.lt_scalar(eps)?;
+                small.where_cond(&self.to_dtype(DType::F64)?.div_scalar(eps)?, &normalized)?
+            } else {
+                scale
+                    .eq_scalar(0f64)?
+                    .where_cond(&normalized.zeros_like()?, &normalized)?
+            };
+            return result.to_dtype(self.dtype());
         }
         let layout = lanes(self, dim)?;
         let step = self.stride()[dim];
@@ -475,6 +539,11 @@ impl Tensor {
             let output = output.record_cosine(&a, &b, dim, eps)?;
             return Ok(output);
         }
+        if a.device().is_cuda() {
+            let x = a.to_dtype(DType::F64)?.normalize(dim, 2., eps)?;
+            let y = b.to_dtype(DType::F64)?.normalize(dim, 2., eps)?;
+            return x.mul(&y)?.sum(dim)?.to_dtype(a.dtype());
+        }
         let (la, lb) = (lanes(&a, dim)?, lanes(&b, dim)?);
         let (sa, sb) = (a.stride()[dim], b.stride()[dim]);
         let starts = la
@@ -522,6 +591,14 @@ impl Tensor {
             #[cfg(feature = "autograd")]
             let empty = empty.record_cross(&a, &b, dim)?;
             return Ok(empty);
+        }
+        if a.device().is_cuda() {
+            let term = |i, j| a.get_on_dim(dim, i)?.mul(&b.get_on_dim(dim, j)?);
+            let component = |i, j| term(i, j)?.sub(&term(j, i)?);
+            return Self::stack(
+                &[&component(1, 2)?, &component(2, 0)?, &component(0, 1)?],
+                dim,
+            );
         }
         let (sa, sb) = (a.stride()[dim], b.stride()[dim]);
         let inner = a.dims()[dim + 1..].iter().product::<usize>();

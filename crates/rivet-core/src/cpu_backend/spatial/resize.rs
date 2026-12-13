@@ -1,7 +1,7 @@
 use super::*;
 use crate::{GridPadding, GridSampleOptions, ResizeMode, ResizeOptions};
 
-fn nearest(dst: usize, input: usize, output: usize, exact: bool) -> usize {
+pub(crate) fn nearest(dst: usize, input: usize, output: usize, exact: bool) -> usize {
     // dst < output. The centered numerator still fits in u128 for 64-bit inputs.
     let numerator = dst as u128 * input as u128 + if exact { input as u128 / 2 } else { 0 };
     (numerator / output as u128) as usize
@@ -9,7 +9,7 @@ fn nearest(dst: usize, input: usize, output: usize, exact: bool) -> usize {
 
 // Clip the triangular filter to the input and renormalize. The radius is
 // one input pixel for ordinary linear interpolation and expands on decimation.
-fn taps(
+pub(crate) fn taps(
     index: usize,
     input: usize,
     output: usize,

@@ -87,13 +87,13 @@ impl Axis {
     }
 }
 
-pub(crate) fn conv(
+pub(crate) fn conv_shape(
     x: &Tensor,
     weight: &Tensor,
     bias: Option<&Tensor>,
     options: ConvOptions<2>,
     transpose: bool,
-) -> Result<Tensor> {
+) -> Result<[usize; 4]> {
     let [a, b, kh, kw] = *weight.dims() else {
         return Err(Error::InvalidRank {
             expected: 4,
@@ -137,6 +137,17 @@ pub(crate) fn conv(
         rows.output(transpose, options.output_padding[0])?,
         cols.output(transpose, options.output_padding[1])?,
     ];
+    Ok(shape)
+}
+
+pub(crate) fn conv(
+    x: &Tensor,
+    weight: &Tensor,
+    bias: Option<&Tensor>,
+    options: ConvOptions<2>,
+    transpose: bool,
+) -> Result<Tensor> {
+    let shape = conv_shape(x, weight, bias, options, transpose)?;
     product(x, weight, bias, options, transpose, shape)
 }
 

@@ -332,6 +332,18 @@ impl Tensor {
     /// any NaN chooses the first NaN, consistently across BLAS providers.
     /// Empty tensors are rejected. CPU F32/F64 only.
     pub fn argmax_abs(&self) -> Result<usize> {
+        if self.device().is_cuda() {
+            #[cfg(feature = "autograd")]
+            let data = self.detach();
+            #[cfg(not(feature = "autograd"))]
+            let data = self;
+            return Ok(data
+                .flatten_all()?
+                .abs()?
+                .argmax(0)?
+                .cpu()?
+                .to_scalar::<i64>()? as usize);
+        }
         dispatch!(self, "argmax_abs", argmax_abs, self)
     }
 }
@@ -342,6 +354,51 @@ fn rank<T: ExtendedFloat>(
     b: Option<&Tensor>,
     options: RankOptions,
 ) -> Result<Tensor> {
+    if c.device().is_cuda() {
+        let matrix = |x: &Tensor| -> Result<Tensor> {
+            match (options.kind, x.rank()) {
+                (RankUpdate::One | RankUpdate::Two, 1) => x.unsqueeze(1),
+                (RankUpdate::Gram | RankUpdate::TwoK, 2) => {
+                    if options.transpose {
+                        x.t()
+                    } else {
+                        Ok(x.clone())
+                    }
+                }
+                _ => Err(Error::InvalidArgument {
+                    op: "rank_update",
+                    reason: "invalid matrix or vector rank",
+                }),
+            }
+        };
+        let lhs = matrix(a)?;
+        let rhs = b.map(matrix).transpose()?;
+        if rhs.as_ref().is_some_and(|t| t.shape() != lhs.shape())
+            || c.dims() != [lhs.dims()[0], lhs.dims()[0]]
+        {
+            return Err(Error::MatmulShapeMismatch {
+                lhs: c.dims().to_vec(),
+                rhs: lhs.dims().to_vec(),
+            });
+        }
+        let seed = if options.beta == 0. {
+            c.clone()
+        } else if options.upper {
+            c.triu(0)?.add(&c.triu(1)?.t()?)?
+        } else {
+            c.tril(0)?.add(&c.tril(-1)?.t()?)?
+        };
+        let result = seed.addmm(
+            &lhs,
+            &rhs.as_ref().unwrap_or(&lhs).t()?,
+            options.alpha,
+            options.beta,
+        )?;
+        return match rhs {
+            Some(rhs) => result.addmm(&rhs, &lhs.t()?, options.alpha, 1.),
+            None => Ok(result),
+        };
+    }
     finish(
         kernels::rank_update(
             input::<T>(c, "rank_update")?,
@@ -464,6 +521,27 @@ fn structured<T: ExtendedFloat>(
     solve: bool,
     symmetric: bool,
 ) -> Result<Tensor> {
+    #[cfg(feature = "nvidia-cuda")]
+    if let (Storage::Cuda(lhs), Storage::Cuda(rhs)) = (a.storage(), b.storage()) {
+        if solve
+            && !o.unit_diagonal
+            && a.rank() == 2
+            && a.dims()[0] == a.dims()[1]
+            && a.dims()[0] != 0
+        {
+            let zeros = a
+                .diagonal(0, 0, 1)?
+                .to_dtype(DType::F64)?
+                .eq_scalar(0f64)?
+                .to_dtype(crate::DType::F32)?;
+            if zeros.max_all()?.cpu()?.to_scalar::<f32>()? != 0. {
+                let index = zeros.argmax(0)?.cpu()?.to_scalar::<i64>()? as usize;
+                return Err(Error::SingularMatrix { index });
+            }
+        }
+        let output = lhs.structured(a.layout(), rhs, b.layout(), o, solve, symmetric)?;
+        return Tensor::from_exact_owned_storage(Storage::Cuda(output), b.shape().clone());
+    }
     finish(
         kernels::structured(
             input::<T>(a, "structured")?,
@@ -476,6 +554,19 @@ fn structured<T: ExtendedFloat>(
     )
 }
 fn matrix_copy<T: ExtendedFloat>(x: &Tensor, transpose: bool, alpha: f64) -> Result<Tensor> {
+    if x.device().is_cuda() {
+        if x.rank() != 2 {
+            return Err(Error::InvalidRank {
+                expected: 2,
+                actual: x.rank(),
+            });
+        }
+        let x = if transpose { x.t()? } else { x.clone() };
+        if alpha == 0. {
+            return x.zeros_like();
+        }
+        return x.affine(alpha, 0.);
+    }
     let out = kernels::matrix_copy(input::<T>(x, "matrix_copy")?, transpose, alpha)?;
     let dims = x.dims();
     let shape = if transpose {

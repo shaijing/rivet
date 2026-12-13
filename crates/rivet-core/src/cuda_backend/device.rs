@@ -201,7 +201,36 @@ impl CudaDevice {
             && self.supports(op, dtype)
             && !matches!(
                 op,
-                Floor
+                Quantize
+                    | QuantizeDynamic
+                    | Histogram
+                    | UniqueWithCounts
+                    | Argwhere
+                    | Nonzero
+                    | Categorical
+                    | Multinomial
+                    | RandPerm
+                    | IsNan
+                    | IsInf
+                    | IsFinite
+                    | ContainsNan
+                    | IsClose
+                    | AllClose
+                    | ToMask
+                    | Remainder
+                    | Fmod
+                    | FloorDivide
+                    | Eye
+                    | Linspace
+                    | Arange
+                    | Rand
+                    | Randn
+                    | RandLike
+                    | RandnLike
+                    | Logspace
+                    | TrilMask
+                    | TriuMask
+                    | Floor
                     | Ceil
                     | Sign
                     | Trunc
@@ -223,6 +252,12 @@ impl BackendDevice for CudaDevice {
     type Storage = CudaStorage;
     fn supports(&self, op: BackendOp, dtype: DType) -> bool {
         use BackendOp::*;
+        if matches!(
+            op,
+            Dequantize | LogicalNot | LogicalAnd | LogicalOr | LogicalXor | Any | All
+        ) {
+            return dtype == DType::U8;
+        }
         // Storage and views do not require a numeric compute kernel.
         if matches!(
             op,
@@ -276,12 +311,47 @@ impl BackendDevice for CudaDevice {
                 | Full
                 | FullLike
                 | Stack
+                | IsNan
+                | IsInf
+                | IsFinite
+                | ContainsNan
+                | NanToNum
+                | RandPerm
+                | Argwhere
+                | Nonzero
+                | SqueezeAll
+                | Eye
+                | Linspace
+                | Arange
+                | Meshgrid
+                | CartesianGrid
+                | Diagonal
+                | Tril
+                | Triu
+                | TrilMask
+                | TriuMask
+                | SliceScatter
+                | SliceScatter0
+                | StackPadded
+                | PadSequence
         ) {
             return true;
         }
         if matches!(
             op,
-            Softmax | LogSoftmax | MaskedSoftmax | LogSumExp | LogSumExpDims | LogSumExpKeepdim
+            Softmax
+                | LogSoftmax
+                | MaskedSoftmax
+                | LogSumExp
+                | LogSumExpDims
+                | LogSumExpKeepdim
+                | Rand
+                | Randn
+                | RandLike
+                | RandnLike
+                | Logspace
+                | MaskedSum
+                | MaskedMean
         ) {
             return dtype.is_float();
         }
@@ -290,7 +360,118 @@ impl BackendDevice for CudaDevice {
                 op,
                 Exp | Log
                     | Log1p
+                    | Var
+                    | Std
+                    | VarMean
+                    | StdMean
+                    | Prod
+                    | Cross
+                    | Cov
+                    | LayerNorm
+                    | RmsNorm
+                    | IsClose
+                    | AllClose
+                    | ToMask
+                    | Argsort
+                    | Sort
+                    | SortWithIndices
+                    | TopK
+                    | TopKWithIndices
+                    | ArgTopK
+                    | MinWithIndices
+                    | MaxWithIndices
+                    | Median
+                    | MedianWithIndices
+                    | Quantile
+                    | Percentile
+                    | NanSum
+                    | NanMean
+                    | NanMin
+                    | NanMax
+                    | BatchTriangularSolve
+                    | BatchTriangularSolveVector
+                    | Normalize
+                    | VectorNorm
+                    | CosineSimilarity
+                    | SelectAssign
+                    | Pad
+                    | PadWithSame
+                    | AdaptiveMaxPool2d
+                    | AdaptiveAvgPool2d
+                    | Interpolate1d
+                    | Interpolate2d
+                    | UpsampleNearest1d
+                    | UpsampleNearest2d
+                    | UpsampleBilinear2d
+                    | Conv1d
+                    | Conv2d
+                    | ConvTranspose1d
+                    | ConvTranspose2d
+                    | Fold2d
+                    | AvgPool2d
+                    | MaxPool2d
+                    | RepeatInterleaveCounts
+                    | MaskSelect
+                    | Cumsum
+                    | Cumprod
+                    | Cummin
+                    | Cummax
+                    | SliceAssign
+                    | SliceFill
+                    | GatherNd
+                    | ScatterNd
+                    | AdvancedIndex
+                    | SparseSolve
+                    | Categorical
+                    | Multinomial
+                    | Quantize
+                    | QuantizeDynamic
+                    | Histogram
+                    | UniqueWithCounts
+                    | Powi
+                    | Digamma
+                    | Polygamma
+                    | LogNdtr
+                    | Beta
+                    | Betainc
+                    | BesselJn
+                    | BesselYn
+                    | Zeta
+                    | IndexSelect
+                    | Gather
+                    | Scatter
+                    | ScatterAdd
+                    | IndexAdd
+                    | Embedding
+                    | Take
+                    | RsubScalar
+                    | RdivScalar
+                    | Clamp
+                    | ClampMin
+                    | ClampMax
+                    | Tensordot
+                    | TensordotAxes
+                    | Einsum
+                    | Trace
+                    | Diag
                     | Sin
+                    | Powf
+                    | Pow
+                    | BroadcastPow
+                    | PowiScalar
+                    | Elu
+                    | Gelu
+                    | GeluErf
+                    | Atan2
+                    | Hypot
+                    | Remainder
+                    | Fmod
+                    | FloorDivide
+                    | Erf
+                    | Erfc
+                    | Erfinv
+                    | Gamma
+                    | Lgamma
                     | Cos
                     | Tan
                     | Asin
@@ -362,6 +543,38 @@ impl BackendDevice for CudaDevice {
                     | Outer
                     | Addr
                     | Gram
+                    | GramUpdate
+                    | SymmetricRank1Update
+                    | SymmetricRank2Update
+                    | SymmetricRank2kUpdate
+                    | Qr
+                    | Lu
+                    | Lstsq
+                    | Pinv
+                    | Eig
+                    | GridSample2d
+                    | Eigh
+                    | Eigvalsh
+                    | Svd
+                    | Svdvals
+                    | MatrixExp
+                    | MatrixPower
+                    | Cholesky
+                    | CholeskySolve
+                    | Solve
+                    | SolveWithOptions
+                    | Inverse
+                    | Det
+                    | Slogdet
+                    | MatrixCopy
+                    | SymmetricMatmul
+                    | SymmetricMatmulWithSide
+                    | SymmetricMv
+                    | TriangularMatmul
+                    | TriangularMatmulWithOptions
+                    | TriangularMv
+                    | TriangularSolve
+                    | TriangularSolveWithOptions
                     | Fft
                     | FftComplex
                     | Ifft

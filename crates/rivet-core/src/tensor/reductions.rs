@@ -244,6 +244,58 @@ impl Tensor {
                 actual: width,
             });
         }
+        if self.device().is_cuda()
+            && matches!(
+                op,
+                Aggregate::Variance | Aggregate::Std | Aggregate::Product
+            )
+        {
+            let dtype = self.dtype();
+            let mut rows = self
+                .permute(&[order.as_slice(), axes.as_slice()].concat())?
+                .reshape([count, width])?;
+            if matches!(op, Aggregate::Product) {
+                if width == 0 {
+                    let empty = rows.sum(1)?.add_scalar(1f64)?;
+                    return Ok((empty.reshape(shape)?, None));
+                }
+                // Pairwise reduction keeps zero factors in the differentiation graph.
+                let mut size = width;
+                while size > 1 {
+                    let half = size / 2;
+                    let paired = rows.narrow(1, 0, half)?.mul(&rows.narrow(1, half, half)?)?;
+                    rows = if size % 2 == 0 {
+                        paired
+                    } else {
+                        Self::cat(&[&paired, &rows.narrow(1, size - 1, 1)?], 1)?
+                    };
+                    size = size.div_ceil(2);
+                }
+                return Ok((rows.reshape(shape)?, None));
+            }
+            let rows = rows.to_dtype(crate::DType::F64)?;
+            let origin = rows.narrow(1, 0, 1)?;
+            let shifted = rows.broadcast_sub(&origin)?;
+            let average = shifted.mean_keepdim(1)?;
+            let centered = shifted.broadcast_sub(&average)?;
+            let variance = centered
+                .square()?
+                .sum(1)?
+                .div_scalar((width - correction) as f64)?;
+            let value = if matches!(op, Aggregate::Std) {
+                let zero = variance.eq_scalar(0f64)?;
+                let safe = zero.where_cond(&variance.ones_like()?, &variance)?;
+                zero.where_cond(&variance.zeros_like()?, &safe.sqrt()?)?
+            } else {
+                variance
+            };
+            let means = if include_mean {
+                Some(average.add(&origin)?.to_dtype(dtype)?.reshape(&shape)?)
+            } else {
+                None
+            };
+            return Ok((value.to_dtype(dtype)?.reshape(shape)?, means));
+        }
         // Reorder the layout only. Reading this view in logical order visits
         // the complete group for each output element before advancing.
         order.extend_from_slice(&axes);
@@ -295,6 +347,22 @@ impl Tensor {
         Ok((values, means))
     }
 
+    pub(super) fn cuda_prefix(&self, dim: usize, product: bool) -> Result<Self> {
+        let width = self.dim(dim)?;
+        let mut output = self.force_contiguous()?;
+        let mut step = 1;
+        while step < width && self.elem_count() != 0 {
+            let a = output.narrow(dim, 0, width - step)?;
+            let b = output.narrow(dim, step, width - step)?;
+            let combined = if product { a.mul(&b)? } else { a.add(&b)? };
+            output = Self::cat(&[&output.narrow(dim, 0, step)?, &combined], dim)?;
+            step = step
+                .checked_mul(2)
+                .ok_or(Error::ShapeElementCountOverflow)?;
+        }
+        Ok(output)
+    }
+
     /// Cumulative product along a single axis in the input dtype.
     pub fn cumprod(&self, dim: usize) -> Result<Self> {
         self.scan_dim(dim, Scan::Product).map(|p| p.0)
@@ -314,6 +382,42 @@ impl Tensor {
 
     fn scan_dim(&self, dim: usize, op: Scan) -> Result<(Self, Option<Self>)> {
         self.dim(dim)?;
+        if self.device().is_cuda() {
+            if matches!(op, Scan::Product) {
+                return Ok((self.cuda_prefix(dim, true)?, None));
+            }
+            let width = self.dims()[dim];
+            let mut shape = vec![1; self.rank()];
+            shape[dim] = width;
+            let mut ids = Self::arange(0i64, width as i64, self.device())?
+                .reshape(shape)?
+                .broadcast_as(self.shape())?;
+            let mut values = self.clone();
+            let mut step = 1;
+            while step < width && self.elem_count() != 0 {
+                let earlier = values.narrow(dim, 0, width - step)?;
+                let later = values.narrow(dim, step, width - step)?;
+                let wins = if matches!(op, Scan::Min) {
+                    later.lt(&earlier)?
+                } else {
+                    later.gt(&earlier)?
+                };
+                let wins = wins
+                    .logical_or(&later.is_nan()?)?
+                    .logical_and(&earlier.is_nan()?.logical_not()?)?;
+                let selected = wins.where_cond(&later, &earlier)?;
+                values = Self::cat(&[&values.narrow(dim, 0, step)?, &selected], dim)?;
+                let chosen = wins.where_cond(
+                    &ids.narrow(dim, step, width - step)?,
+                    &ids.narrow(dim, 0, width - step)?,
+                )?;
+                ids = Self::cat(&[&ids.narrow(dim, 0, step)?, &chosen], dim)?;
+                step = step
+                    .checked_mul(2)
+                    .ok_or(Error::ShapeElementCountOverflow)?;
+            }
+            return Ok((values, Some(ids)));
+        }
         let (values, indices) = {
             let storage = self.storage().cpu()?;
             storage.scan(self.layout(), dim, op)?

@@ -53,9 +53,31 @@ impl ArithmeticRule {
                         Source::Input(1) => ctx.input(rhs, 1),
                         _ => unreachable!("polar derivatives read the two inputs"),
                     },
-                    |op, args| op.execute(args),
+                    |op, args| {
+                        let result = op.execute(args)?;
+                        if args.is_empty() && grad.device().is_cuda() {
+                            result.to_device(grad.device())
+                        } else {
+                            Ok(result)
+                        }
+                    },
                 )?;
                 grad.mul(&factor)
+            }
+            Self::Power { base, exponent } if grad.device().is_cuda() => {
+                let x = ctx.input(base, 0)?;
+                let y = ctx.input(exponent, 1)?;
+                let slope = if position == 0 {
+                    let inactive = y.detach().eq_scalar(0f64)?;
+                    let safe = inactive.where_cond(&x.ones_like()?, &x)?;
+                    y.mul(&safe.pow(&y.affine(1., -1.)?)?)?
+                } else {
+                    let zero = x.detach().eq_scalar(0f64)?;
+                    let positive = y.detach().gt_scalar(0f64)?;
+                    let safe = zero.where_cond(&positive.where_cond(&x.ones_like()?, &x)?, &x)?;
+                    x.pow(&y)?.mul(&safe.log()?)?
+                };
+                grad.mul(&slope)
             }
             Self::Power { base, exponent } => weighted(
                 if position == 0 {

@@ -48,6 +48,57 @@ impl Groups {
         }
     }
 
+    fn cuda_parameters(
+        &self,
+        x: &Tensor,
+        scale: &Tensor,
+        zero: &Tensor,
+        axis: Option<isize>,
+    ) -> Result<(Tensor, Tensor)> {
+        if !x.device().same_device(scale.device()) || !x.device().same_device(zero.device()) {
+            return Err(Error::DeviceMismatch);
+        }
+        if !scale.dtype().is_float()
+            || !zero.dtype().is_int()
+            || scale.shape() != &self.shape
+            || (zero.rank() != 0 && zero.shape() != &self.shape)
+        {
+            return Err(invalid(
+                "expected matching floating scales and integer zero points",
+            ));
+        }
+        let scale = scale.to_dtype(DType::F64)?;
+        let zero = zero.to_dtype(DType::F64)?;
+        let valid = scale
+            .is_finite()?
+            .logical_and(&scale.gt_scalar(0f64)?)?
+            .all()?;
+        if !valid.cpu()?.to_bool()? {
+            return Err(invalid("scales must be finite and positive"));
+        }
+        if !zero
+            .ge_scalar(0f64)?
+            .logical_and(&zero.le_scalar(255f64)?)?
+            .all()?
+            .cpu()?
+            .to_bool()?
+        {
+            return Err(invalid("zero points must be in [0, 255]"));
+        }
+        if let Some(axis) = axis {
+            let mut dims = vec![1; x.rank()];
+            dims[x.normalize_axis(axis)?] = self.channels;
+            let zero = if zero.rank() == 0 {
+                zero
+            } else {
+                zero.reshape(&dims[..])?
+            };
+            Ok((scale.reshape(dims)?, zero))
+        } else {
+            Ok((scale, zero))
+        }
+    }
+
     fn parameters(&self, x: &Tensor, scale: &Tensor, zero: &Tensor) -> Result<(Vec<f64>, Vec<u8>)> {
         if !x.device().same_device(scale.device()) || !x.device().same_device(zero.device()) {
             return Err(Error::DeviceMismatch);
@@ -112,6 +163,18 @@ impl Tensor {
             });
         }
         let groups = Groups::new(self, axis)?;
+        if self.device().is_cuda() {
+            let (scale, zero) = groups.cuda_parameters(self, scale, zero_point, axis)?;
+            if !self.is_finite()?.all()?.cpu()?.to_bool()? {
+                return Err(invalid("input must be finite"));
+            }
+            return self
+                .to_dtype(DType::F64)?
+                .broadcast_div(&scale)?
+                .round()?
+                .broadcast_add(&zero)?
+                .to_dtype(DType::U8);
+        }
         let (scales, zeros) = groups.parameters(self, scale, zero_point)?;
         let zero_step = usize::from(zeros.len() > 1);
         self.with_cpu_storage_inner(|data, _| {
@@ -142,6 +205,34 @@ impl Tensor {
             });
         }
         let groups = Groups::new(self, axis)?;
+        if self.device().is_cuda() {
+            let (scale, zero) = if self.elem_count() == 0 {
+                (
+                    Self::ones(&groups.shape, DType::F64, self.device())?,
+                    Self::zeros(&groups.shape, DType::U8, self.device())?,
+                )
+            } else {
+                let x = self.to_dtype(DType::F64)?;
+                let channel = axis.map(|i| self.normalize_axis(i)).transpose()?;
+                let axes = (0..self.rank())
+                    .filter(|&i| Some(i) != channel)
+                    .map(|i| i as isize)
+                    .collect::<Vec<_>>();
+                let lo = x.min_dims(&axes, false)?.clamp_max(0f64)?;
+                let hi = x.max_dims(&axes, false)?.clamp_min(0f64)?;
+                let span = hi.sub(&lo)?;
+                let scale = span.is_inf()?.where_cond(
+                    &hi.div_scalar(255f64)?.sub(&lo.div_scalar(255f64)?)?,
+                    &span.div_scalar(255f64)?.clamp_min(f64::from_bits(1))?,
+                )?;
+                let scale = span
+                    .eq_scalar(0f64)?
+                    .where_cond(&scale.ones_like()?, &scale)?;
+                let zero = lo.neg()?.div(&scale)?.round()?.to_dtype(DType::U8)?;
+                (scale, zero)
+            };
+            return Ok((self.quantize(&scale, &zero, axis)?, scale, zero));
+        }
         let mut ranges = Vec::new();
         ranges
             .try_reserve_exact(groups.channels)
@@ -198,6 +289,14 @@ impl Tensor {
             ));
         }
         let groups = Groups::new(self, axis)?;
+        if self.device().is_cuda() {
+            let (scale, zero) = groups.cuda_parameters(self, scale, zero_point, axis)?;
+            return self
+                .to_dtype(DType::F64)?
+                .broadcast_sub(&zero)?
+                .broadcast_mul(&scale)?
+                .to_dtype(dtype);
+        }
         let (scales, zeros) = groups.parameters(self, scale, zero_point)?;
         let zero_step = usize::from(zeros.len() > 1);
         self.with_cpu_storage_inner(|data, _| {

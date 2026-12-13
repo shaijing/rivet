@@ -219,7 +219,7 @@ impl CudaStorage {
             history: None,
         }
     }
-    fn dense(&self, l: &Layout, d: &CudaDevice) -> Result<CudaTensor> {
+    pub(super) fn dense(&self, l: &Layout, d: &CudaDevice) -> Result<CudaTensor> {
         validate_layout_for_storage(l, self.len())?;
         if l.is_contiguous()
             && l.start_offset() == 0
@@ -341,8 +341,7 @@ impl CudaStorage {
         plan.run_scaled(
             &handle,
             device,
-            &self.dense(left, device)?,
-            &rhs.dense(right, device)?,
+            (&self.dense(left, device)?, &rhs.dense(right, device)?),
             shape,
             seed,
             (alpha, beta),

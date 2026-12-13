@@ -392,13 +392,19 @@ class RandomContext:
     def stream(self, sample: int, op: str, occurrence: int = 0) -> Generator: ...
 
 class Tensor:
-    def __init__(self, data: Any, *, dtype: str | None = None, device: str | None = None) -> None: ...
+    def __init__(
+        self, data: Any, *, dtype: str | None = None, device: str | None = None
+    ) -> None: ...
     @staticmethod
     def from_numpy(array: np.ndarray) -> Tensor: ...
     @staticmethod
-    def zeros(shape: _Shape, *, dtype: str = "float32", device: str = "cpu") -> Tensor: ...
+    def zeros(
+        shape: _Shape, *, dtype: str = "float32", device: str = "cpu"
+    ) -> Tensor: ...
     @staticmethod
-    def ones(shape: _Shape, *, dtype: str = "float32", device: str = "cpu") -> Tensor: ...
+    def ones(
+        shape: _Shape, *, dtype: str = "float32", device: str = "cpu"
+    ) -> Tensor: ...
     @property
     def shape(self) -> tuple[int, ...]: ...
     @property
@@ -486,7 +492,9 @@ class Tensor:
     def argmin(self, dim: int, *, keepdim: bool = False) -> Tensor: ...
     def argmax(self, dim: int, *, keepdim: bool = False) -> Tensor: ...
     @staticmethod
-    def full(shape: _Shape, value: float, *, dtype: str | None = None) -> Tensor: ...
+    def full(
+        shape: _Shape, value: float, *, dtype: str | None = None, device: str = "cpu"
+    ) -> Tensor: ...
     @staticmethod
     def arange(
         start: float,
@@ -494,6 +502,7 @@ class Tensor:
         step: float | None = None,
         *,
         dtype: str | None = None,
+        device: str = "cpu",
     ) -> Tensor: ...
     def zeros_like(self) -> Tensor: ...
     def ones_like(self) -> Tensor: ...
@@ -695,7 +704,12 @@ class Tensor:
     def full_like(self, value: float) -> Tensor: ...
     @staticmethod
     def eye(
-        rows: int, cols: int | None = None, *, diagonal: int = 0, dtype: str = "float32"
+        rows: int,
+        cols: int | None = None,
+        *,
+        diagonal: int = 0,
+        dtype: str = "float32",
+        device: str = "cpu",
     ) -> Tensor: ...
     @staticmethod
     def linspace(
@@ -705,6 +719,7 @@ class Tensor:
         *,
         endpoint: bool = True,
         dtype: str = "float32",
+        device: str = "cpu",
     ) -> Tensor: ...
     @staticmethod
     def logspace(
@@ -715,6 +730,7 @@ class Tensor:
         base: float = 10.0,
         endpoint: bool = True,
         dtype: str = "float32",
+        device: str = "cpu",
     ) -> Tensor: ...
     @staticmethod
     @overload
@@ -753,6 +769,7 @@ class Tensor:
         dtype: str = "float32",
         seed: int | None = None,
         generator: Generator | None = None,
+        device: str = "cpu",
     ) -> Tensor: ...
     @staticmethod
     def randn(
@@ -761,6 +778,7 @@ class Tensor:
         dtype: str = "float32",
         seed: int | None = None,
         generator: Generator | None = None,
+        device: str = "cpu",
     ) -> Tensor: ...
     def rand_like(
         self, *, seed: int | None = None, generator: Generator | None = None
@@ -777,10 +795,15 @@ class Tensor:
         dtype: str = "int64",
         seed: int | None = None,
         generator: Generator | None = None,
+        device: str = "cpu",
     ) -> Tensor: ...
     @staticmethod
     def randperm(
-        n: int, *, seed: int | None = None, generator: Generator | None = None
+        n: int,
+        *,
+        seed: int | None = None,
+        generator: Generator | None = None,
+        device: str = "cpu",
     ) -> Tensor: ...
     def categorical(
         self, *, seed: int | None = None, generator: Generator | None = None
@@ -996,9 +1019,13 @@ class Tensor:
     def tril(self, diagonal: int = 0) -> Tensor: ...
     def triu(self, diagonal: int = 0) -> Tensor: ...
     @staticmethod
-    def tril_mask(shape: _Shape, diagonal: int = 0) -> Tensor: ...
+    def tril_mask(
+        shape: _Shape, diagonal: int = 0, *, device: str = "cpu"
+    ) -> Tensor: ...
     @staticmethod
-    def triu_mask(shape: _Shape, diagonal: int = 0) -> Tensor: ...
+    def triu_mask(
+        shape: _Shape, diagonal: int = 0, *, device: str = "cpu"
+    ) -> Tensor: ...
     def vector_norm(
         self, dim: int = -1, p: float = 2.0, keepdim: bool = False
     ) -> Tensor: ...

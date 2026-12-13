@@ -136,6 +136,112 @@ mod indexing_kernels {
     pub unsafe fn copy_into_f64(out: *mut f64, input: *const f64, src: View, dest: View, n: u64) {
         unsafe { copy_into(out, input, src, dest, n) };
     }
+    // One thread owns each lane. Processing updates in index order preserves
+    // last-writer and repeated-add semantics without racing duplicate ids.
+    #[device]
+    unsafe fn indexed<T: Copy + core::ops::Add<Output = T>>(
+        full: *mut T,
+        selected: *mut T,
+        ids: *const i64,
+        invalid: *mut i64,
+        layout: View,
+        lanes: u64,
+        width: u64,
+        inner: u64,
+        axis: u32,
+        select: u32,
+        mode: u32,
+    ) {
+        let mut lane = thread::index_1d().get() as u64;
+        let stride =
+            u64::from(uniform::grid_dim_x().get()) * u64::from(uniform::block_dim_x().get());
+        while lane < lanes {
+            let start = (lane / inner) * width * inner + lane % inner;
+            let mut j = 0;
+            while j < width {
+                let slot = start + j * inner;
+                unsafe {
+                    let id = *ids.add(if select != 0 {
+                        j as usize
+                    } else {
+                        slot as usize
+                    });
+                    if id < 0 || id as u64 >= layout.dims[axis as usize] {
+                        let previous: u64;
+                        cuda_device::ptx_asm!("atom.global.cas.b64 %0, [%1], 0, %2;", out("=l") previous, in("l") invalid as u64, in("l") 1u64, clobber("memory"));
+                        if previous == 0 {
+                            *invalid.add(1) = id;
+                        }
+                    } else {
+                        let mut pos = layout.offset + id as u64 * layout.strides[axis as usize];
+                        let mut rem = lane;
+                        let mut d = layout.rank as usize;
+                        while d != 0 {
+                            d -= 1;
+                            if d != axis as usize {
+                                let size = *layout.dims.get_unchecked(d);
+                                pos += rem % size * *layout.strides.get_unchecked(d);
+                                rem /= size;
+                            }
+                        }
+                        let value = full.add(pos as usize);
+                        let item = selected.add(slot as usize);
+                        if mode == 0 {
+                            *item = *value;
+                        } else if mode == 1 {
+                            *value = *value + *item;
+                        } else {
+                            *value = *item;
+                        }
+                    }
+                }
+                j += 1;
+            }
+            lane += stride;
+        }
+    }
+
+    #[kernel]
+    pub unsafe fn indexed_f32(
+        full: *mut f32,
+        selected: *mut f32,
+        ids: *const i64,
+        invalid: *mut i64,
+        layout: View,
+        lanes: u64,
+        width: u64,
+        inner: u64,
+        axis: u32,
+        select: u32,
+        mode: u32,
+    ) {
+        unsafe {
+            indexed(
+                full, selected, ids, invalid, layout, lanes, width, inner, axis, select, mode,
+            )
+        };
+    }
+
+    #[kernel]
+    pub unsafe fn indexed_f64(
+        full: *mut f64,
+        selected: *mut f64,
+        ids: *const i64,
+        invalid: *mut i64,
+        layout: View,
+        lanes: u64,
+        width: u64,
+        inner: u64,
+        axis: u32,
+        select: u32,
+        mode: u32,
+    ) {
+        unsafe {
+            indexed(
+                full, selected, ids, invalid, layout, lanes, width, inner, axis, select, mode,
+            )
+        };
+    }
 }
 
 pub use indexing_kernels::*;

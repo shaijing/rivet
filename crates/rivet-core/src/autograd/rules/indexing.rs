@@ -275,6 +275,16 @@ impl Tensor {
 // Only positions in the same lane can collide. Swapping the scatter
 // dimension to the end preserves their relative forward write order.
 fn last_writers(indexes: &Tensor, dim: usize, size: usize) -> Result<Option<Arc<SavedTensor>>> {
+    if indexes.device().is_cuda() {
+        let mask = last_writers(&indexes.cpu()?, dim, size)?;
+        return mask
+            .map(|m| {
+                Tensor::from_saved(&m)?
+                    .to_device(indexes.device())?
+                    .save_value("scatter")
+            })
+            .transpose();
+    }
     let last = indexes.rank() - 1;
     let layout = indexes.layout().transpose(dim, last)?;
     let mut unique = true;

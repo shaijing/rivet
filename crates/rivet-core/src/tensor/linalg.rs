@@ -273,6 +273,9 @@ impl Tensor {
     /// Multiplies the symmetric matrix described by one triangle of `self`
     /// with a rank-2 RHS. Values in the other triangle are ignored.
     pub fn symmetric_matmul(&self, rhs: &Self, upper: bool) -> Result<Self> {
+        if self.device().is_cuda() {
+            return self.symmetric_matmul_with_side(rhs, upper, MatrixSide::Left);
+        }
         self.check_linear_peer(rhs)?;
         let result = dispatch!(self, "symmetric_matmul", symmetric, self, rhs, upper)?;
         #[cfg(feature = "autograd")]
@@ -295,6 +298,16 @@ impl Tensor {
     /// a vector or matrix. Unit diagonal ignores stored diagonal values;
     /// otherwise an exactly zero diagonal is reported before computation.
     pub fn triangular_solve(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
+        if self.device().is_cuda() {
+            return self.triangular_solve_with_options(
+                rhs,
+                TriangularOptions {
+                    upper,
+                    unit_diagonal,
+                    ..Default::default()
+                },
+            );
+        }
         self.check_linear_peer(rhs)?;
         if rhs.rank() == 1 {
             return self

@@ -1,4 +1,4 @@
-//! LAPACKE DGEEV supplies the primal only. The tensor-level
+//! CPU uses LAPACKE DGEEV and CUDA uses shifted QR. The tensor-level
 //! differential uses the eigenvalue equation, independent of QR iteration.
 use super::{dimensions, invalid, matrices, max_abs};
 use crate::{DType, Result, Tensor, WithDType};
@@ -16,6 +16,13 @@ fn factor(a: &Tensor, eps: f64) -> Result<[Tensor; 2]> {
         return Err(invalid("eig", "repeated eigenvalues"));
     }
     let scale = if scale == 0. { 1. } else { scale };
+    if a.device().is_cuda() {
+        #[cfg(feature = "autograd")]
+        let packed = crate::autograd::no_grad(|| cuda_factor(a, eps, scale))?.record_eig(a)?;
+        #[cfg(not(feature = "autograd"))]
+        let packed = cuda_factor(a, eps, scale)?;
+        return Ok([packed.get(0)?, packed.narrow(0, 1, n)?]);
+    }
     let dim = LapackInt::try_from(n).map_err(|_| invalid("eig", "matrix too large for LAPACK"))?;
     let matrix = a.with_cpu_storage_inner(|data, layout| {
         let values = f64::cpu_storage_ref_as_slice(data)?;
@@ -155,4 +162,129 @@ impl Tensor {
         let [w, v] = matrices(self, [&[n], &[n, n]], |a| factor(a, eps))?;
         Ok((w, v))
     }
+}
+
+// Orthogonal similarity iterations on the active leading block. Accumulate
+// the Schur vectors on device and read only scalars for shifts and convergence.
+fn cuda_factor(a: &Tensor, eps: f64, scale: f64) -> Result<Tensor> {
+    let n = a.dims()[0];
+    let eye = Tensor::eye(n, n, 0, DType::F64, a.device())?;
+    let normalized = a.div_scalar(scale)?;
+    let mut form = normalized.clone();
+    let mut basis = eye.clone();
+    let scalar = |v: Tensor| v.cpu()?.to_scalar::<f64>();
+    let tol = 32. * n as f64 * f64::EPSILON;
+    for active in (2..=n).rev() {
+        let last = active - 1;
+        let mut converged = false;
+        for iteration in 0..128 {
+            let block = form.narrow(0, 0, active)?.narrow(1, 0, active)?;
+            let row = block.get(last)?;
+            if max_abs(&row.narrow(0, 0, last)?, "eig")? <= tol {
+                converged = true;
+                break;
+            }
+            let a11 = scalar(block.get(last - 1)?.get(last - 1)?)?;
+            let a12 = scalar(block.get(last - 1)?.get(last)?)?;
+            let a21 = scalar(row.get(last - 1)?)?;
+            let a22 = scalar(row.get(last)?)?;
+            let center = (a11 + a22) * 0.5;
+            let delta = (a11 - a22) * 0.5;
+            let discriminant = delta * delta + a12 * a21;
+            if active == 2 && discriminant < 0. {
+                return Err(invalid(
+                    "eig",
+                    "non-real spectrum requires complex arithmetic",
+                ));
+            }
+            let shift = if iteration % 12 == 11 {
+                a22 + a21.abs()
+            } else if discriminant >= 0. {
+                center + discriminant.sqrt().copysign(a22 - center)
+            } else {
+                a22
+            };
+            // Avoid an exactly singular shifted matrix when the trailing
+            // pair already contains an exact eigenvalue.
+            let id = eye.narrow(0, 0, active)?.narrow(1, 0, active)?;
+            let mut rotation = None;
+            for perturbation in [0., 1e-12, -1e-9, 1e-6] {
+                let shifted = block.sub(&id.mul_scalar(shift + perturbation)?)?;
+                match shifted.qr() {
+                    Ok((q, _)) => {
+                        rotation = Some(q);
+                        break;
+                    }
+                    Err(crate::Error::InvalidArgument { op: "qr", .. }) => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            let q = rotation.ok_or(invalid("eig", "shifted QR factorization failed"))?;
+            let q = if active < n {
+                Tensor::cat(
+                    &[
+                        &q.pad_with_zeros(1, 0, n - active)?,
+                        &eye.narrow(0, active, n - active)?,
+                    ],
+                    0,
+                )?
+            } else {
+                q
+            };
+            form = q.t()?.matmul(&form)?.matmul(&q)?;
+            basis = basis.matmul(&q)?;
+        }
+        if !converged {
+            return Err(invalid("eig", "Schur iteration did not converge"));
+        }
+    }
+    let diagonal = form.diagonal(0, 0, 1)?;
+    let order = diagonal.argsort(0, false)?.cpu()?.to_vec::<i64>()?;
+    let mut columns = Vec::with_capacity(n);
+    let mut values = Vec::with_capacity(n);
+    let mut previous = None;
+    let mut min_gap = f64::INFINITY;
+    for j in order {
+        let j = j as usize;
+        let lambda = diagonal.get(j)?;
+        let key = scalar(lambda.clone())?;
+        if let Some(prev) = previous {
+            min_gap = min_gap.min(key - prev);
+        }
+        previous = Some(key);
+        if min_gap <= eps * n as f64 {
+            return Err(invalid("eig", "repeated eigenvalues"));
+        }
+        let v = if j == 0 {
+            basis.get_on_dim(1, 0)?
+        } else {
+            let block = form.narrow(0, 0, j)?.narrow(1, 0, j)?;
+            let shifted = block.sub(&eye.narrow(0, 0, j)?.narrow(1, 0, j)?.mul_scalar(key)?)?;
+            let right = form.get_on_dim(1, j)?.narrow(0, 0, j)?.neg()?;
+            let coeff = shifted.triangular_solve(&right, true, false)?;
+            basis
+                .narrow(1, 0, j)?
+                .mv(&coeff)?
+                .add(&basis.get_on_dim(1, j)?)?
+        };
+        let v = v.broadcast_div(&v.norm()?)?;
+        let v = if scalar(v.get(v.argmax_abs()?)?)? < 0. {
+            v.neg()?
+        } else {
+            v
+        };
+        if max_abs(&normalized.mv(&v)?.sub(&v.mul_scalar(key)?)?, "eig")?
+            > 256. * n as f64 * f64::EPSILON
+        {
+            return Err(invalid("eig", "eigenvector residual did not converge"));
+        }
+        columns.push(v);
+        values.push(lambda.mul_scalar(scale)?);
+    }
+    let vectors = Tensor::stack(&columns.iter().collect::<Vec<_>>(), 1)?;
+    if min_gap <= 8. * eps * n as f64 * max_abs(&vectors.inverse()?, "eig")? {
+        return Err(invalid("eig", "defective eigenvector basis"));
+    }
+    let values = Tensor::stack(&values.iter().collect::<Vec<_>>(), 0)?;
+    Tensor::cat(&[&values.unsqueeze(0)?, &vectors], 0)
 }

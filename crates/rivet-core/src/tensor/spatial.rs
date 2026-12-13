@@ -187,6 +187,9 @@ impl Tensor {
             "max_pool2d"
         };
         self.image_op(op, options.layout, average.is_some(), |x| {
+            if x.device().is_cuda() {
+                return super::spatial_cuda::pool(x, options, average);
+            }
             let output = cpu::pool(x, options, average)?;
             #[cfg(feature = "autograd")]
             let output = output.record([x], || {
@@ -213,6 +216,9 @@ impl Tensor {
             "adaptive_max_pool2d"
         };
         self.image_op(op, layout, average, |x| {
+            if x.device().is_cuda() {
+                return super::spatial_cuda::adaptive(x, size, layout, average);
+            }
             let output = cpu::adaptive(x, size, layout, average)?;
             #[cfg(feature = "autograd")]
             let output = output.record([x], || {
@@ -256,6 +262,9 @@ impl Tensor {
             options.layout,
             options.mode == ResizeMode::Linear,
             |x| {
+                if x.device().is_cuda() {
+                    return super::spatial_cuda::resize(x, size, options);
+                }
                 let result = cpu::resize(x, size, options)?;
                 #[cfg(feature = "autograd")]
                 let result = result.record([x], || {
@@ -324,6 +333,9 @@ impl Tensor {
             grid.clone()
         };
         self.image_op("grid_sample_2d", options.layout, true, |x| {
+            if x.device().is_cuda() {
+                return super::spatial_cuda::grid(x, &grid, options);
+            }
             let y = cpu::grid(x, &grid, options)?;
             #[cfg(feature = "autograd")]
             let y = y.record([x, &grid], || {
@@ -368,6 +380,9 @@ impl Tensor {
             options.layout,
             true,
             |x| {
+                if x.device().is_cuda() {
+                    return super::spatial_cuda::conv(x, weight, bias, options, transpose);
+                }
                 let output = cpu::conv(x, weight, bias, options, transpose)?;
                 #[cfg(feature = "autograd")]
                 let output = output.record_optional([Some(x), Some(weight), bias], || {
@@ -507,6 +522,14 @@ impl Tensor {
             3 => self.clone(),
             _ => return Err(invalid("fold2d", "expected rank two or three columns")),
         };
+        if x.device().is_cuda() {
+            let y = super::spatial_cuda::fold_image(&x, output_size, kernel_size, options)?;
+            return if self.rank() == 2 {
+                y.squeeze(0)
+            } else {
+                Ok(y)
+            };
+        }
         let y = cpu::fold_image(&x, output_size, kernel_size, options)?;
         #[cfg(feature = "autograd")]
         let y = y.record([&x], || {

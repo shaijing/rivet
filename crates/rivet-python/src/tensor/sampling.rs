@@ -29,31 +29,35 @@ fn draw(
 #[pymethods]
 impl PyTensor {
     #[staticmethod]
-    #[pyo3(signature=(shape,*,dtype="float32",seed=None,generator=None))]
+    #[pyo3(signature=(shape,*,dtype="float32",seed=None,generator=None,device="cpu"))]
     fn rand(
         py: Python<'_>,
         shape: Vec<usize>,
         dtype: &str,
         seed: Option<u64>,
         generator: Option<&PyGenerator>,
+        device: &str,
     ) -> PyResult<Self> {
+        let device = device_from_name(device)?;
         let dtype = dtype_from_name(dtype)?;
         draw(py, seed, generator, |g| {
-            Tensor::rand(shape, dtype, &Device::Cpu, g)
+            Tensor::rand(shape, dtype, &device, g)
         })
     }
     #[staticmethod]
-    #[pyo3(signature=(shape,*,dtype="float32",seed=None,generator=None))]
+    #[pyo3(signature=(shape,*,dtype="float32",seed=None,generator=None,device="cpu"))]
     fn randn(
         py: Python<'_>,
         shape: Vec<usize>,
         dtype: &str,
         seed: Option<u64>,
         generator: Option<&PyGenerator>,
+        device: &str,
     ) -> PyResult<Self> {
+        let device = device_from_name(device)?;
         let dtype = dtype_from_name(dtype)?;
         draw(py, seed, generator, |g| {
-            Tensor::randn(shape, dtype, &Device::Cpu, g)
+            Tensor::randn(shape, dtype, &device, g)
         })
     }
     #[pyo3(signature=(*,seed=None,generator=None))]
@@ -75,7 +79,7 @@ impl PyTensor {
         draw(py, seed, generator, |g| self.inner.randn_like(g))
     }
     #[staticmethod]
-    #[pyo3(signature=(low,high,shape,*,dtype="int64",seed=None,generator=None))]
+    #[pyo3(signature=(low,high,shape,*,dtype="int64",seed=None,generator=None,device="cpu"))]
     fn randint(
         py: Python<'_>,
         low: i128,
@@ -84,23 +88,25 @@ impl PyTensor {
         dtype: &str,
         seed: Option<u64>,
         generator: Option<&PyGenerator>,
+        device: &str,
     ) -> PyResult<Self> {
+        let device = device_from_name(device)?;
         let dtype = dtype_from_name(dtype)?;
         draw(py, seed, generator, |g| {
-            Tensor::randint(low, high, shape, dtype, &Device::Cpu, g)
+            Tensor::randint(low, high, shape, dtype, &device, g)
         })
     }
     #[staticmethod]
-    #[pyo3(signature=(n,*,seed=None,generator=None))]
+    #[pyo3(signature=(n,*,seed=None,generator=None,device="cpu"))]
     fn randperm(
         py: Python<'_>,
         n: usize,
         seed: Option<u64>,
         generator: Option<&PyGenerator>,
+        device: &str,
     ) -> PyResult<Self> {
-        draw(py, seed, generator, |g| {
-            Tensor::randperm(n, &Device::Cpu, g)
-        })
+        let device = device_from_name(device)?;
+        draw(py, seed, generator, |g| Tensor::randperm(n, &device, g))
     }
     #[pyo3(signature=(*,seed=None,generator=None))]
     fn categorical(

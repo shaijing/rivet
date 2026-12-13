@@ -193,6 +193,27 @@ impl Tensor {
         } else {
             checked_element_count(shape)?
         };
+        if self.device().is_cuda() {
+            let dtype = self.dtype();
+            let rows = self
+                .to_dtype(crate::DType::F64)?
+                .reshape([self.elem_count() / width, width])?;
+            let values = if center {
+                let shifted = rows.broadcast_sub(&rows.narrow(1, 0, 1)?)?;
+                shifted.broadcast_sub(&shifted.mean_keepdim(1)?)?
+            } else {
+                rows
+            };
+            let inv = values.square()?.mean_keepdim(1)?.add_scalar(eps)?.rsqrt()?;
+            let mut output = values.broadcast_mul(&inv)?.reshape(self.shape())?;
+            if let Some(w) = weight {
+                output = output.broadcast_mul(&w.to_dtype(crate::DType::F64)?)?;
+            }
+            if let Some(b) = bias {
+                output = output.broadcast_add(&b.to_dtype(crate::DType::F64)?)?;
+            }
+            return output.to_dtype(dtype);
+        }
         let output = if self.elem_count() == 0 {
             Self::zeros(self.shape(), self.dtype(), self.device())?
         } else {

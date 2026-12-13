@@ -40,7 +40,7 @@ impl Tensor {
                 "RHS must have shape [n] or [n, k] for n = len(row_ptr) - 1",
             ));
         }
-        let pointers = row_ptr.to_dtype(DType::I64)?.to_vec::<i64>()?;
+        let pointers = row_ptr.to_dtype(DType::I64)?.cpu()?.to_vec::<i64>()?;
         if pointers[0] != 0
             || usize::try_from(pointers[n]).ok() != Some(self.elem_count())
             || pointers.windows(2).any(|v| v[0] > v[1])
@@ -70,6 +70,13 @@ impl Tensor {
     }
 
     pub(crate) fn solve_coordinates(&self, rows: &Self, cols: &Self, b: &Self) -> Result<Self> {
+        if self.device().is_cuda() {
+            let n = b.dims()[0];
+            let coords = Tensor::stack(&[rows, cols], 1)?;
+            let matrix = Tensor::zeros([n, n], self.dtype(), self.device())?
+                .scatter_nd(&coords, self, true)?;
+            return matrix.solve(b);
+        }
         let output = dispatch!(self, "sparse_solve", solve, self, rows, cols, b)?;
         #[cfg(feature = "autograd")]
         let output = output.record_linear_solve(self, b, Some((rows, cols)))?;

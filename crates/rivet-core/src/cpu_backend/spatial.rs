@@ -55,10 +55,11 @@ pub(crate) use pool_grad::{pool_grad, pool_selected};
 mod resize;
 #[cfg(feature = "autograd")]
 pub(crate) use conv::unfold_image;
-pub(crate) use conv::{conv, fold, fold_image};
+pub(crate) use conv::{conv, conv_shape, fold, fold_image};
 #[cfg(feature = "autograd")]
 pub(crate) use resize::resize_grad;
 pub(crate) use resize::{grid, resize};
+pub(crate) use resize::{nearest, taps};
 
 fn invalid(op: &'static str, reason: &'static str) -> Error {
     Error::InvalidArgument { op, reason }
@@ -188,7 +189,7 @@ fn pool_range(size: usize, options: Pool2dOptions, axis: usize, i: usize) -> Ran
     start.saturating_sub(pad)..end
 }
 
-fn adaptive_range(size: usize, count: usize, i: usize) -> Range<usize> {
+pub(crate) fn adaptive_range(size: usize, count: usize, i: usize) -> Range<usize> {
     let size = size as u128;
     let count = count as u128;
     let start = i as u128 * size / count;

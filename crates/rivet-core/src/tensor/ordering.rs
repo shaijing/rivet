@@ -5,6 +5,127 @@ use crate::cpu_backend::ordering::{Order, Outputs};
 use crate::{Error, Result, Shape, Storage};
 
 impl Tensor {
+    #[cfg(feature = "nvidia-cuda")]
+    fn cuda_ordered(
+        &self,
+        dim: usize,
+        op: Order,
+        outputs: Outputs,
+        shape: Shape,
+    ) -> Result<(Self, Option<Self>)> {
+        use crate::DType;
+        let Storage::Cuda(data) = self.storage() else {
+            return Err(Error::DeviceMismatch);
+        };
+        let width = self.dims()[dim];
+        let indices = |descending| {
+            Self::from_exact_owned_storage(
+                Storage::Cuda(data.sorted_indices(self.layout(), dim, descending)?),
+                self.shape().clone(),
+            )
+        };
+        let finish = |ids: Self| -> Result<(Self, Option<Self>)> {
+            if matches!(outputs, Outputs::Indices) {
+                return Ok((ids.reshape(shape.clone())?, None));
+            }
+            let values = self.gather(&ids, dim)?.reshape(shape.clone())?;
+            Ok((
+                values,
+                if matches!(outputs, Outputs::Both) {
+                    Some(ids.reshape(shape.clone())?)
+                } else {
+                    None
+                },
+            ))
+        };
+        match op {
+            Order::Select {
+                k,
+                descending,
+                sorted,
+            } => {
+                if k == 0 {
+                    let ids = Self::zeros(&shape, DType::I64, self.device())?;
+                    return finish(ids);
+                }
+                let selected = indices(descending)?.narrow(dim, 0, k)?;
+                let ids = if sorted || k <= 1 {
+                    selected.force_contiguous()?
+                } else {
+                    // Sort the selected positions to restore original lane order.
+                    selected
+                        .to_dtype(DType::F64)?
+                        .sort(dim, false)?
+                        .to_dtype(DType::I64)?
+                };
+                finish(ids)
+            }
+            Order::Extreme { min } => {
+                let ids = if min {
+                    self.argmin_keepdim(dim)?
+                } else {
+                    self.argmax_keepdim(dim)?
+                };
+                finish(ids)
+            }
+            Order::Quantile(_) | Order::Median => {
+                let sorted = indices(false)?;
+                let nan = self.is_nan()?.to_dtype(DType::F32)?;
+                let first_nan = nan.argmax_keepdim(dim)?;
+                let any_nan = nan.max_keepdim(dim)?.ne_scalar(0f32)?;
+                let at = |rank| any_nan.where_cond(&first_nan, &sorted.narrow(dim, rank, 1)?);
+                if let Order::Quantile(q) = op {
+                    let rank = q * (width - 1) as f64;
+                    let low = (rank as usize).min(width - 1);
+                    let fraction = rank.fract();
+                    let a = self.gather(&at(low)?, dim)?.to_dtype(DType::F64)?;
+                    let value = if fraction == 0. || low == width - 1 {
+                        a
+                    } else {
+                        let b = self.gather(&at(low + 1)?, dim)?.to_dtype(DType::F64)?;
+                        let weighted =
+                            a.mul_scalar(1. - fraction)?.add(&b.mul_scalar(fraction)?)?;
+                        a.eq(&b)?.where_cond(&a, &weighted)?
+                    };
+                    Ok((value.reshape(shape)?, None))
+                } else {
+                    finish(at((width - 1) / 2)?)
+                }
+            }
+            Order::NanSum | Order::NanMean | Order::NanExtreme { .. } => {
+                let x = self.to_dtype(DType::F64)?;
+                let nan = x.is_nan()?;
+                let valid = nan.logical_not()?;
+                let count = valid.to_dtype(DType::F64)?.sum(dim)?;
+                let zero = count.eq_scalar(0f64)?;
+                let value = if let Order::NanExtreme { min } = op {
+                    let fill = if min {
+                        f64::INFINITY
+                    } else {
+                        f64::NEG_INFINITY
+                    };
+                    let values = nan.where_cond(&Self::full(fill, (), self.device())?, &x)?;
+                    let extreme = if min {
+                        values.min(dim)?
+                    } else {
+                        values.max(dim)?
+                    };
+                    zero.where_cond(&Self::full(f64::NAN, (), self.device())?, &extreme)?
+                } else {
+                    let sum = valid
+                        .where_cond(&x, &Self::zeros((), DType::F64, self.device())?)?
+                        .sum(dim)?;
+                    if matches!(op, Order::NanSum) {
+                        sum
+                    } else {
+                        sum.div(&count)?
+                    }
+                };
+                Ok((value.to_dtype(self.dtype())?.reshape(shape)?, None))
+            }
+        }
+    }
+
     fn ordered(
         &self,
         dim: usize,
@@ -12,6 +133,10 @@ impl Tensor {
         outputs: Outputs,
         shape: Shape,
     ) -> Result<(Self, Option<Self>)> {
+        #[cfg(feature = "nvidia-cuda")]
+        if self.device().is_cuda() {
+            return self.cuda_ordered(dim, op, outputs, shape);
+        }
         let count = shape.checked_elem_count()?;
         #[cfg(feature = "autograd")]
         let track =

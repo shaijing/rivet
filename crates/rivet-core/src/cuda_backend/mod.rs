@@ -88,6 +88,7 @@ mod indexing;
 pub(crate) use indexing::join;
 pub(crate) mod launch;
 mod module;
+mod ordering;
 mod padding;
 mod reductions;
 mod spectral;
