@@ -9,6 +9,7 @@ enum Attribute<'a> {
     None,
     Bits(u64),
     Remat(usize),
+    Loop(usize, rivet_ir::LoopInfo),
     Custom(usize),
     Cast(DType),
     Special(crate::Special),
@@ -31,6 +32,7 @@ impl Primitive {
         match self {
             Remat(p) => Attribute::Remat(std::sync::Arc::as_ptr(p).addr()),
             Custom(c) => Attribute::Custom(c.key()),
+            Loop(l) => Attribute::Loop(l.regions.as_ptr().addr(), l.info),
             Branch(b) => Attribute::Branch(b.key()),
             Constant(t) => Attribute::Bits(t.id().as_u64()),
             Scalar(x, d) => Attribute::Scalar(x.to_bits(), *d),

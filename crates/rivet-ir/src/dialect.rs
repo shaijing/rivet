@@ -119,6 +119,8 @@ tensor_op!(MatmulOp, "rivet.matmul", 2);
     verifier = "succ"
 )]
 pub(crate) struct ReturnOp;
+#[pliron_op(name="rivet.yield",format,interfaces=[IsTerminatorInterface,NResultsInterface<0>],verifier="succ")]
+pub(crate) struct YieldOp;
 
 #[pliron_attr(
     name = "rivet.dims",

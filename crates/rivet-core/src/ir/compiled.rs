@@ -1,5 +1,6 @@
 //! Host code and the exact validated program used to produce it are inseparable.
 mod donation;
+mod regions;
 use super::{
     Primitive, Program, TensorSpec,
     codegen::{self, KernelSource},
@@ -18,11 +19,22 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub struct CompiledProgram(Arc<Executable>);
+enum HostKernel {
+    Flat(Kernel),
+    Regions(regions::Plan),
+}
+impl std::fmt::Debug for CompiledProgram {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompiledProgram")
+            .field("loops", &self.loop_count())
+            .finish_non_exhaustive()
+    }
+}
 struct Executable {
     signature: super::FrozenProgram,
     program: Program,
     lifted: Option<(Program, Vec<super::RandomDraw>)>,
-    kernel: Kernel,
+    kernel: HostKernel,
     pointwise: bool,
     code: KernelSource,
     outputs: Vec<TensorSpec>,
@@ -65,10 +77,21 @@ impl super::FrozenProgram {
         // hidden inputs and save them for the adjoint, never in the cache.
         let lifted = lift_draws(&program)?;
         let native = lifted.as_ref().map_or(&program, |(p, _)| p);
-        let code = codegen::emit(native)?;
-        // SAFETY: only typed program instructions reach emit. The compiler
-        // receives no foreign source, names, paths, or function pointers.
-        let kernel = unsafe { Kernel::compile(&code.source)? };
+        let (kernel, code) = if native
+            .body
+            .steps
+            .iter()
+            .any(|s| matches!(s.op, Primitive::Loop(_)))
+        {
+            let (plan, code) = regions::Plan::compile(native)?;
+            (HostKernel::Regions(plan), code)
+        } else {
+            let code = codegen::emit(native)?;
+            // SAFETY: only typed program instructions reach emit. The compiler
+            // receives no foreign source, names, paths, or function pointers.
+            let kernel = unsafe { Kernel::compile(&code.source)? };
+            (HostKernel::Flat(kernel), code)
+        };
         let paths = native
             .body
             .outputs
@@ -108,6 +131,11 @@ impl CompiledProgram {
     /// Relocatable object for the host ABI. Constants follow the dynamic
     /// inputs in [Program::residuals] order.
     pub fn export_object(&self) -> Result<Vec<u8>> {
+        if matches!(self.0.kernel, HostKernel::Regions(_)) {
+            return Err(Error::Compilation(
+                "loop kernels require host control flow".into(),
+            ));
+        }
         if self.0.lifted.is_some() {
             return Err(Error::Compilation(
                 "random programs require a runtime stream for each invocation".into(),
@@ -153,6 +181,9 @@ impl CompiledProgram {
         inputs: &[Tensor],
         donor: Option<Donation>,
     ) -> Result<Vec<Tensor>> {
+        let HostKernel::Flat(kernel) = &self.0.kernel else {
+            unreachable!("flat kernel required")
+        };
         let mut all = inputs.to_vec();
         all.extend(p.residuals().map(|(_, t)| t.clone()));
         // SAFETY: the executable owns its immutable argument and output
@@ -162,14 +193,13 @@ impl CompiledProgram {
         // Donation can only be constructed after the single-loop access
         // proof and exclusive transfer. Its slot is absent from all and
         // reinserted at the original ABI position by the native runtime.
-        unsafe {
-            self.0
-                .kernel
-                .run(&all, &self.0.outputs, self.scratch_bytes(), donor)
-        }
+        unsafe { kernel.run(&all, &self.0.outputs, self.scratch_bytes(), donor) }
     }
 
     fn run_native(&self, p: &Program, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+        if let HostKernel::Regions(plan) = &self.0.kernel {
+            return plan.run(p, inputs);
+        }
         let values = self.execute_kernel(p, inputs, None)?;
         autograd::checkpoint::check_capture(inputs.iter())?;
         if !autograd::is_grad_enabled() || !inputs.iter().any(Tensor::requires_grad) {
@@ -364,4 +394,15 @@ impl HostRule {
         let local = p.pruned_outputs(&[p.outputs()[self.index]]);
         Ok((local, self.primals(node)?))
     }
+}
+
+pub(super) fn check(p: &Program) -> Result<()> {
+    for s in &p.body.steps {
+        if let Primitive::Loop(l) = &s.op {
+            for region in l.regions.iter() {
+                check(&region.inline_remat()?.optimized()?)?
+            }
+        }
+    }
+    codegen::check(p)
 }

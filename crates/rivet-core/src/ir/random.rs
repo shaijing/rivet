@@ -17,6 +17,18 @@ struct Draw {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct RandomDraw(Arc<Draw>);
 
+thread_local! {
+ static LOOP_LANES:std::cell::RefCell<Vec<usize>>=const{std::cell::RefCell::new(vec![])};
+}
+
+pub(super) fn loop_lane(index: usize) -> impl Drop {
+    LOOP_LANES.with_borrow_mut(|s| s.push(index));
+    std::mem::DropGuard::new((), |_| {
+        LOOP_LANES.with_borrow_mut(|s| {
+            s.pop();
+        })
+    })
+}
 impl RandomDraw {
     /// Draw independent uniform samples in [0, 1).
     pub fn uniform(key: RandomKey, spec: TensorSpec) -> Self {
@@ -109,15 +121,20 @@ impl RandomDraw {
         let mut root = Generator::new(self.key().state());
         // An enclosing eager map or checkpoint selects the parent stream
         // once. All SSA batch coordinates are children of that stream.
-        root.sample(self.name(), |g| match (self.spec().dtype, self.0.normal) {
-            (DType::F32, false) => self.draw(g, |s| s.sampled_uniform(24) as f32),
-            (DType::F64, false) => self.draw(g, |s| s.sampled_uniform(53)),
-            (DType::F32, true) => self.draw(g, |s| s.normal() as f32),
-            (DType::F64, true) => self.draw(g, Generator::normal),
-            (dtype, _) => Err(Error::UnsupportedDTypeForOp {
-                op: self.name(),
-                dtype,
-            }),
+        root.sample(self.name(), |g| {
+            let mut stream =
+                LOOP_LANES.with_borrow(|s| s.iter().fold(g.clone(), |g, &i| g.fork(i as u64)));
+            let g = &mut stream;
+            match (self.spec().dtype, self.0.normal) {
+                (DType::F32, false) => self.draw(g, |s| s.sampled_uniform(24) as f32),
+                (DType::F64, false) => self.draw(g, |s| s.sampled_uniform(53)),
+                (DType::F32, true) => self.draw(g, |s| s.normal() as f32),
+                (DType::F64, true) => self.draw(g, Generator::normal),
+                (dtype, _) => Err(Error::UnsupportedDTypeForOp {
+                    op: self.name(),
+                    dtype,
+                }),
+            }
         })
     }
 }

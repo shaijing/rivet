@@ -9,7 +9,7 @@ mod regions;
 pub use dialect::{IndexData, IndexMap, Op};
 pub use function::{Builder, Function};
 pub use plan::{BoundStep, ExecutionPlan, FrozenBlock, Step};
-pub use regions::RegionKind;
+pub use regions::{LoopInfo, RegionKind};
 
 #[derive(Debug, thiserror::Error)]
 #[error("Pliron: {0}")]

@@ -108,7 +108,7 @@ pub fn dynamic_fori_loop(
     Ok(carry)
 }
 
-/// Run an eager loop with at most `max_steps` body evaluations.
+/// Run an eager loop with an optional step budget. Pass None for an unbounded tape.
 ///
 /// The predicate sees a detached carry with recording disabled. The body
 /// must retain its shape, dtype and device. A true predicate after the
@@ -119,8 +119,9 @@ pub fn while_loop(
     mut cond: impl FnMut(&Tensor) -> Result<bool>,
     mut body: impl FnMut(&Tensor) -> Result<Tensor>,
     init: &Tensor,
-    max_steps: usize,
+    max_steps: impl Into<Option<usize>>,
 ) -> Result<Tensor> {
+    let max_steps = max_steps.into().unwrap_or(usize::MAX);
     eager("while_loop")?;
     let mut carry = init.clone();
     let mut steps = 0;

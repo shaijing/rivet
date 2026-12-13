@@ -200,7 +200,7 @@ pub(super) fn kernel(p: &Program, s: &Definition, i: usize, code: &mut String) -
     let mut table = Vec::new();
     let unsupported = || Error::UnsupportedBackendOperation { op: s.op.name() };
     let body = match &s.op {
-        Random(_) | Branch(_) | LoopIndex | LoopGuard => return Err(unsupported()),
+        Random(_) | Loop(_) | Branch(_) | LoopIndex | LoopGuard => return Err(unsupported()),
         Constant(_) => unreachable!("uploaded during lowering"),
         _ if n == 0 => return Ok(table),
         Matmul => matrix(&spec(0).shape, &spec(1).shape, shape, s.spec.dtype),

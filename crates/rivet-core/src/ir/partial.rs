@@ -109,7 +109,10 @@ impl Program {
             let pure = !step.op.observable()
                 && !matches!(
                     step.op,
-                    Primitive::Branch(_) | Primitive::Custom(_) | Primitive::Remat(_)
+                    Primitive::Loop(_)
+                        | Primitive::Branch(_)
+                        | Primitive::Custom(_)
+                        | Primitive::Remat(_)
                 );
             known.push(pure && step.args.iter().all(|&id| known[id]));
         }

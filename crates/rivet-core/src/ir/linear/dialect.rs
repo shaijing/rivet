@@ -11,6 +11,7 @@ use rivet_ir::{
 pub(super) enum Binding {
     Barrier(CustomDerivative),
     Replay(Arc<LinearizedProgram>),
+    Loop(crate::ir::loops::Loop),
     Branch(Box<branch::Selection>),
     Index(index::IndexAction),
 }
@@ -69,6 +70,12 @@ impl Draft {
             LinearOp::Replay(pair, r, x, reverse) => {
                 b.append(call(Binding::Replay(pair), reverse), &[r.1], &[x.1], result)
             }
+            LinearOp::Loop(l, rs, x) => b.append(
+                call(Binding::Loop(l), false),
+                &rs.iter().map(|r| r.1).collect::<Vec<_>>(),
+                &[x.1],
+                result,
+            ),
             LinearOp::Branch(branch, x) => {
                 let captures = branch.captures.iter().map(|r| r.1).collect::<Vec<_>>();
                 b.append(
@@ -176,6 +183,11 @@ impl Draft {
                     x(0),
                 ),
                 Binding::Replay(pair) => LinearOp::Replay(pair.clone(), r(0), x(0), *transposed),
+                Binding::Loop(l) => {
+                    let mut l = l.clone();
+                    l.info.transpose ^= *transposed;
+                    LinearOp::Loop(l, (0..step.coefficients.len()).map(r).collect(), x(0))
+                }
                 Binding::Branch(branch) => {
                     let mut b = if *transposed {
                         Box::new(branch.adjoint(self)?)
@@ -247,6 +259,7 @@ impl VerifiedLinearProgram {
                         }
                     }
                     Binding::Replay(_) => "checkpoint",
+                    Binding::Loop(l) => l.name(),
                     Binding::Branch(_) => "branch",
                 },
             })

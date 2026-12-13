@@ -161,6 +161,13 @@ impl Expr {
         self.id.1
     }
     pub fn bind(&self, op: Primitive, args: &[&Self]) -> Result<Self> {
+        if let Some(anchor) = loops::lifted(self) {
+            let lifted = args
+                .iter()
+                .map(|x| loops::lifted(x).unwrap_or_else(|| (*x).clone()))
+                .collect::<Vec<_>>();
+            return anchor.bind(op, &lifted.iter().collect::<Vec<_>>());
+        }
         let owner = self
             .trace
             .upgrade()
@@ -169,6 +176,13 @@ impl Expr {
             .iter()
             .any(|x| x.id.0 != self.id.0 || !x.trace.ptr_eq(&self.trace))
         {
+            let lifted = args
+                .iter()
+                .map(|x| loops::lifted(x).unwrap_or_else(|| (*x).clone()))
+                .collect::<Vec<_>>();
+            if lifted.iter().all(|x| x.trace.ptr_eq(&self.trace)) {
+                return self.bind(op, &lifted.iter().collect::<Vec<_>>());
+            }
             return Err(invalid("expression belongs to a different trace"));
         }
         let spec = op.infer(&args.iter().map(|x| x.spec()).collect::<Vec<_>>())?;

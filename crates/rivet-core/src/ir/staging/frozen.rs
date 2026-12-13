@@ -216,12 +216,30 @@ impl FrozenProgram {
         };
         let mut effects = vec![];
         let mut constants = ConstantPool::default();
-        let mut steps = Vec::with_capacity(plan.steps.len());
+        let mut steps: Vec<Step> = Vec::with_capacity(plan.steps.len());
         for (step, instruction) in plan.steps.into_iter().zip(&body.steps) {
-            instruction
-                .op
-                .collect_effects(&mut vec![step.source], &mut effects);
-            let opcode = Opcode::lower(instruction.op.clone(), &step.args, &mut constants)?;
+            let mut opcode = Opcode::lower(instruction.op.clone(), &step.args, &mut constants)?;
+            if let Opcode::Loop(l, _) = &opcode
+                && l.scan()
+                && l.info.history
+                && l.info.input.is_none()
+                && let Some(prev) = steps.last_mut()
+                && let Opcode::Loop(first, ids) = &prev.opcode
+                && (step.result_index == 1
+                    || (Arc::ptr_eq(&l.regions, &first.regions)
+                        && !first.info.history
+                        && first.info.input.is_none()
+                        && first.info.batch_rank == l.info.batch_rank
+                        && *ids == step.args))
+            {
+                prev.opcode = Opcode::ScanPair(first.clone(), ids.clone());
+                opcode = Opcode::ScanHistory;
+            } else {
+                instruction
+                    .op
+                    .collect_effects(&mut vec![step.source], &mut effects);
+            }
+
             steps.push(Step {
                 opcode,
                 source: step.source,

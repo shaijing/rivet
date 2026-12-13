@@ -62,7 +62,7 @@ impl CompilerBackend for Builtin {
         match (self, target) {
             (Self::Interpreter, BackendTarget::Cpu) => Ok(()),
             (Self::Native, BackendTarget::Cpu) => {
-                super::codegen::check(&p.restore()?.inline_remat()?.optimized()?)
+                super::compiled::check(&p.restore()?.inline_remat()?.optimized()?)
             }
             #[cfg(feature = "nvidia-cuda")]
             (Self::Cuda, BackendTarget::Cuda(_)) => {

@@ -363,7 +363,7 @@ pub(super) fn check(program: &Program) -> Result<()> {
     use Primitive::*;
     for step in &program.body.steps {
         match step.op {
-            Random(_) | Branch(_) | LoopIndex | LoopGuard => {
+            Random(_) | Loop(_) | Branch(_) | LoopIndex | LoopGuard => {
                 return Err(Error::UnsupportedBackendOperation { op: step.op.name() });
             }
             Special(op)

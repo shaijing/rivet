@@ -159,11 +159,12 @@ fn bound(anchor: &Expr, x: &Bound<'_, PyAny>) -> PyResult<Expr> {
 
 #[pymethods]
 impl PyExpr {
+    #[pyo3(signature=(cond_fun,body_fun,max_steps))]
     fn _while_loop(
         &self,
         cond_fun: &Bound<'_, PyAny>,
         body_fun: &Bound<'_, PyAny>,
-        max_steps: usize,
+        max_steps: Option<usize>,
     ) -> PyResult<Self> {
         let sig = std::slice::from_ref(self.inner.spec());
         let cond = trace(cond_fun, sig)?;

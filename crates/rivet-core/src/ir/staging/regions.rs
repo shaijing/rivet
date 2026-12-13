@@ -33,6 +33,9 @@ pub(super) fn decode(
         .into_iter()
         .map(restore)
         .collect::<Result<Vec<_>>>()?;
+    if let RegionKind::While(m) | RegionKind::For(m) | RegionKind::Scan(m) = kind {
+        return Ok(Primitive::Loop(crate::ir::loops::Loop::new(m, arms)));
+    }
     if let RegionKind::Cond(rank) | RegionKind::Switch(rank) = kind {
         let mut branch = Branch::new(matches!(kind, RegionKind::Cond(_)), &arms)?;
         branch.rank = rank;

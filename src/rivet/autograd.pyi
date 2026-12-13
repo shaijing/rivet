@@ -1121,9 +1121,9 @@ def scan[T: (Tensor, Expr)](
     output_spec: TensorSpec | None = None,
 ) -> tuple[T, T]: ...
 @overload
-def fori_loop[T: (Tensor, Expr)](
-    lower: int, upper: int, body_fun: Callable[[int, T], T], init_val: T
-) -> T: ...
+def fori_loop(
+    lower: int, upper: int, body_fun: Callable[[int, Tensor], Tensor], init_val: Tensor
+) -> Tensor: ...
 @overload
 def fori_loop(
     lower: int | Tensor,
@@ -1140,7 +1140,7 @@ def fori_loop(
     body_fun: Callable[[Expr, Expr], Expr],
     init_val: Expr,
     *,
-    max_steps: int,
+    max_steps: int = ...,
 ) -> Expr: ...
 @overload
 def while_loop(
@@ -1148,7 +1148,7 @@ def while_loop(
     body_fun: Callable[[Expr], Expr],
     init_val: Expr,
     *,
-    max_steps: int,
+    max_steps: int | None = ...,
 ) -> Expr: ...
 @overload
 def while_loop(
@@ -1156,7 +1156,7 @@ def while_loop(
     body_fun: Callable[[Tensor], Tensor],
     init_val: Tensor,
     *,
-    max_steps: int,
+    max_steps: int | None = ...,
 ) -> Tensor: ...
 
 class ImplicitOperator:

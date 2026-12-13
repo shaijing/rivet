@@ -246,6 +246,32 @@ impl Program {
                         let shape = &step.spec.shape;
                         use Primitive::*;
                         match &step.op {
+                            Loop(l) => {
+                                let mut l = l.clone();
+                                if l.info.batch_rank >= 64 {
+                                    return Err(invalid("too many nested loop batch axes"));
+                                }
+                                if step.op.has_random() {
+                                    match randomness {
+                                        VmapRandomness::Error => {
+                                            return Err(invalid(
+                                                "random operation inside vmap with randomness='error'",
+                                            ));
+                                        }
+                                        VmapRandomness::Different => {
+                                            l.info.streams |= 1 << l.info.batch_rank
+                                        }
+                                        VmapRandomness::Same => {}
+                                    }
+                                }
+                                l.info.batch_rank += 1;
+                                let args = step
+                                    .args
+                                    .iter()
+                                    .map(|&i| values[i].output(size, Some(0)))
+                                    .collect::<Result<Vec<_>>>()?;
+                                anchor.bind(Loop(l), &args.iter().collect::<Vec<_>>())?
+                            }
                             LoopGuard => anchor.bind(
                                 LoopGuard,
                                 &[

@@ -25,13 +25,15 @@ assert carry.item() == 6 and ys.numpy().tolist() == [1., 3., 6.]
 | 接口 | 执行与微分约定 |
 | --- | --- |
 | scan、scan_with | 沿首轴遍历。单步返回新状态和单步输出。反向扫描仍按原索引排列输出。空序列不调用回调，单步规格使用 output_spec 或初值规格。Rust 由 ScanOptions 指定选项。 |
-| fori_loop | 静态整数上下界，左闭右开。Rust 与 Python 均接收 body(index, carry)。静态循环与 scan 在 SSA 中按步展开，支持 JIT 和高阶变换。 |
-| dynamic_fori_loop | Python 用 fori_loop 的整数 Tensor 边界及 max_steps。Rust 用 LoopBound。执行前检查步数，超限拒绝。 |
-| while_loop | 必须给出 max_steps。谓词读取脱离当前记录的状态。条件仍成立且已达上限时报告错误。 |
+| fori_loop | 静态整数区间左闭右开。Python 追踪时和 Rust `Expr::fori_loop` 使用标量 Expr 索引，回调只追踪一次。需要宿主整数索引的 Rust 代码仍可用 `autograd::fori_loop`，该接口对 Expr 按步展开。 |
+| dynamic_fori_loop | Python 用 `fori_loop` 的 Tensor 或 Expr 边界及 `max_steps`。Rust 用 `LoopBound` 或 `Expr::dynamic_fori_loop`。空区间返回初值。 |
+| while_loop | Python 可省略 `max_steps`，Rust 传 `None` 可取消步数限制。给定上限时，最后一次更新后仍会检查条件，条件为真则报错。无界循环需要调用者保证终止。 |
 
-状态的形状、类型和设备必须保持不变。eager 动态循环保存实际执行路径供反向重用，空间随步数增长。不会在反向重跑用户回调。静态 SSA 展开会随步数增加程序大小。
+循环状态是单张量，形状、类型和设备必须保持不变。非空扫描的循环体在 eager 模式下按步运行，在追踪时只运行一次。静态循环可以捕获外层表达式，追踪器将它们作为循环不变量传入。动态循环的条件与循环体是独立的闭合程序。使用 `Expr.lt` 或 `lt_scalar` 产生离散谓词。动态上下界使用与状态同类型的标量，要求是可精确表示的整数，绝对值小于 F32 的 2²⁴ 或 F64 的 2⁵³。
 
-SSA 的有界循环要求单张量状态。Rust 使用 Expr::dynamic_fori_loop 和 Expr::while_loop，传入已追踪的程序。Python 在初值为 Expr 时使用同名函数和 max_steps 选项，条件与循环体各追踪一次。用 Expr.lt 或 lt_scalar 产生数值形式的离散谓词。动态上下界使用与状态同类型的标量，要求是可精确表示的整数，绝对值小于 F32 的 2²⁴ 或 F64 的 2⁵³。JVP 和 VJP 不对边界或条件求导。程序按预算展开为条件区域并在执行时检查是否超限。动态循环可解释和批量执行，暂不支持原生编译。Program.effects 列出显式随机键、流批轴数和运行时循环检查。路径从零计数，交替记录指令序号和区域序号，不记录宿主语言回调的外部副作用。
+`rivet.while` 保存条件和循环体两个区域，`rivet.for` 和 `rivet.scan` 保存循环体区域。区域用 `rivet.yield` 返回结果。扫描可同时返回最终状态和整段输出，两个结果共用一次遍历。主程序和一阶微分程序的指令数与循环长度和步数上限无关。JVP 沿执行路径传播状态切向量。VJP 从循环输入重算实际路径，保存各步需要的残差，再反向累积状态和捕获参数的余切。内存用量随实际步数增长。静态循环的更高阶微分可能展开循环，动态循环的 IR 微分当前支持一阶。
+
+CPU 解释器和原生后端都支持结构化循环。原生后端分别编译条件、循环体和直线代码段，Rust 负责迭代、预算检查和残差栈。这些程序依赖宿主调度，无法导出为单个目标文件。CUDA 暂不支持这些区域。批量执行时每个样本独立终止。`Program.effects` 列出显式随机键、流批轴数和运行时循环检查。路径从零计数，交替记录指令序号和区域序号。
 
 ## 隐式求解
 
@@ -59,15 +61,15 @@ checkpoint 在 SSA 中接受一个参数和一个结果。Rust 用 x.checkpoint(
 
 ## 控制流的微分支持
 
-下表针对 CPU，选择器、循环边界和谓词均按离散决策处理。反向只针对可微操作数及状态。动态循环要求给出有限的 max_steps。
+下表针对 CPU，选择器、循环边界和谓词均按离散决策处理。反向只针对可微操作数及状态。动态 for 要求给出有限的 max_steps。
 
 | 操作 | JVP | VJP | SSA 执行边界 |
 | --- | --- | --- | --- |
 | cond | 支持 | 支持 | 区域解释，按条件选择 |
 | switch | 支持 | 支持 | 区域解释，按受限下标选择 |
-| scan | 支持 | 支持 | 静态步数展开，循环体需支持目标变换 |
-| 静态 fori_loop | 支持 | 支持 | 按整数区间展开 |
-| 动态 fori_loop | 支持 | 有界 | 解释条件区域，检查最大步数 |
-| while_loop | 支持 | 有界 | 按实际终止条件选择路径，超限报错 |
+| scan | 支持 | 支持 | 正向保存残差，反向按相反顺序遍历 |
+| 静态 fori_loop | 支持 | 支持 | 符号索引按步递增 |
+| 动态 fori_loop | 支持 | 有界 | 运行时检查边界和最大步数 |
+| while_loop | 支持 | 支持 | 按实际执行步数保存残差，可选步数上限 |
 
 [动态边界对照](../../tests/autograd/compiler/test_autograd_dynamic_loops.py)将上界作为 JIT 的运行时参数传给 JAX 0.11.2，以免常量折叠改变 fori_loop 的实现。两种动态循环的 JVP 都与 JAX 对齐。相同条件下 JAX 拒绝反向，Rivet 另测有界反向结果。[区域测试](../../tests/autograd/compiler/test_autograd_loop_regions.py)覆盖改写后复用、不同批样本的终止条件及预算错误。此处的支持不代表每个区域都能生成原生代码。

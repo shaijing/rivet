@@ -157,6 +157,7 @@ impl PrimitiveTangent {
             );
             for (pos, &arg) in step.args.iter().enumerate() {
                 let stopped = stopped
+                    || matches!(&step.op, Primitive::Loop(l) if !l.scan() && (pos==1||(!l.info.counted&&pos==2)))
                     || pos == 0
                         && matches!(
                             step.op,

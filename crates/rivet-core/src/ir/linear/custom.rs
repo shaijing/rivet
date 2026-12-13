@@ -80,7 +80,7 @@ pub(super) fn homogeneous(p: &Program, n: usize) -> Result<()> {
             }
             (Mul | Matmul, [Linear, Coefficient | Zero] | [Coefficient | Zero, Linear]) => Linear,
             (Div, [Linear, Coefficient]) => Linear,
-            (Remat(_) | Random(_) | LoopIndex | LoopGuard | Branch(_) | Custom(_), _) => {
+            (Remat(_) | Random(_) | LoopIndex | LoopGuard | Loop(_) | Branch(_) | Custom(_), _) => {
                 return Err(invalid(
                     s.op.name(),
                     i,
@@ -420,6 +420,15 @@ impl Draft {
                         let mut m = *matrix;
                         m.factor = captures[m.factor.1];
                         self.push(LinearOp::Matrix(m, id))
+                    })
+                    .transpose()?,
+                LinearOp::Loop(l, rs, x) => ids[x.1]
+                    .map(|id| {
+                        self.push(LinearOp::Loop(
+                            l.clone(),
+                            rs.iter().map(|r| captures[r.1]).collect(),
+                            id,
+                        ))
                     })
                     .transpose()?,
                 LinearOp::Barrier(..) | LinearOp::Replay(..) | LinearOp::Branch(..) => {

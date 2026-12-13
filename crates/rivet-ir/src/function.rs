@@ -79,6 +79,10 @@ impl Builder {
         let block = self.function.entry();
         let ctx = &mut self.function.ctx;
         let ty = tensor_type(ctx, result);
+        if let Some(y) = crate::regions::pair_scan(ctx, block, &op, &operands, ty, source)? {
+            self.values.push(y);
+            return Ok(self.values.len() - 1);
+        }
         let operation = op.build(ctx, source, operands, ty)?;
         operation.insert_at_back(block, ctx);
         let id = self.values.len();
@@ -117,27 +121,31 @@ impl Builder {
             .map(|(i, v)| (v, i))
             .collect();
         let block = self.function.entry().deref(ctx);
-        block
-            .iter(ctx)
-            .enumerate()
-            .map(|(i, ptr)| {
-                let op = ptr.deref(ctx);
-                let args = op.operands().map(|v| ids[&v]).collect();
-                let source = op
-                    .attributes
-                    .get::<crate::dialect::SourceIndex>(&ident!("source"))
-                    .ok_or_else(|| IrError("missing instruction source".into()))?
-                    .0;
-                Ok(crate::Step {
-                    op: Op::decode(ctx, ptr)?,
-                    result: crate::plan::spec(ctx, op.get_result(0).get_type(ctx))?,
-                    args,
+        let mut steps = vec![];
+        for ptr in block.iter(ctx) {
+            let op = ptr.deref(ctx);
+            let source = op
+                .attributes
+                .get::<crate::dialect::SourceIndex>(&ident!("source"))
+                .ok_or_else(|| IrError("missing instruction source".into()))?
+                .0;
+            for (result_index, (source, op_kind, value)) in
+                crate::regions::projections(ctx, ptr, source)?
+                    .into_iter()
+                    .enumerate()
+            {
+                steps.push(crate::Step {
+                    op: op_kind,
+                    result: crate::plan::spec(ctx, value.get_type(ctx))?,
+                    args: op.operands().map(|v| ids[&v]).collect(),
                     source,
-                    destination: Some(block.get_num_arguments() + i),
+                    result_index,
+                    destination: Some(block.get_num_arguments() + steps.len()),
                     release: vec![],
-                })
-            })
-            .collect()
+                });
+            }
+        }
+        Ok(steps)
     }
 
     /// Finalize a primal whose residual results were discovered during traversal.

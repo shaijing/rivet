@@ -30,10 +30,10 @@ def test_odd_length_scan_transpose_and_reuse(reverse, dtype):
 
     args = Tensor(1, dtype=dtype), Tensor([1, 2, 3, 4, 5], dtype=dtype)
     p = make_ir(run, *args)
-    assert len(calls) == 5
+    assert len(calls) == 1
     (carry, ys), staged = p.linearize()(*args)
     (_, eager_ys), push = linearize(run, *args)
-    assert len(calls) == 10
+    assert len(calls) == 6
     expected = [16, 15, 13, 10, 6] if reverse else [2, 4, 7, 11, 16]
     assert carry.item() == 16
     np.testing.assert_array_equal(ys.numpy(), expected)
@@ -46,7 +46,7 @@ def test_odd_length_scan_transpose_and_reuse(reverse, dtype):
         np.testing.assert_array_equal(
             dx.numpy(), [3, 4, 5, 6, 7] if reverse else [7, 6, 5, 4, 3]
         )
-    assert len(calls) == 10
+    assert len(calls) == 6
 
 
 def test_cubic_prefixes_through_jit_and_third_derivatives():
@@ -115,7 +115,7 @@ def test_counted_loop_negative_bounds_and_capture():
     compiled = jit(loop)
     assert compiled(x).item() == 12
     assert compiled(Tensor(-1.0)).item() == -6
-    assert calls == [-1, 0, 1, 2, 3]
+    assert len(calls) == 1
     assert grad(loop)(x).item() == 6
     assert jit(grad(loop))(x).item() == 6
 

@@ -116,6 +116,7 @@ enum LinearOp {
     Add(TangentId, TangentId),
     Matrix(matrix::Matrix, TangentId),
     Replay(Arc<LinearizedProgram>, ResidualId, TangentId, bool),
+    Loop(crate::ir::loops::Loop, Vec<ResidualId>, TangentId),
     Branch(Box<branch::Selection>, TangentId),
     Apply(Action<ResidualId>, TangentId),
 }
@@ -212,6 +213,19 @@ impl Draft {
                 }
                 Ok(body.output_specs().remove(0))
             }
+            LinearOp::Loop(l, rs, x) => {
+                let mut args = rs
+                    .iter()
+                    .map(|r| {
+                        self.residuals
+                            .get(r.1)
+                            .filter(|_| r.0 == self.arena)
+                            .ok_or_else(|| invalid("loop", limit, "invalid loop residual"))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                args.push(get(*x)?);
+                l.infer(&args)
+            }
             LinearOp::Branch(branch, x) => branch.infer(self, get(*x)?),
             LinearOp::Matrix(m, x) => m.infer(self, get(*x)?),
             LinearOp::Barrier(_, _, x) => Ok(get(*x)?.clone()),
@@ -304,6 +318,10 @@ impl Draft {
                             };
                             return Ok(body.lowered().append_region(&mut trace, actual)?[0]);
                         }
+                        LinearOp::Loop(l, rs, _) => (
+                            Primitive::Loop(l),
+                            rs.iter().map(|r| r.1).chain([direction]).collect(),
+                        ),
                         LinearOp::Branch(branch, x) => branch.lower(self, x, direction)?,
                         LinearOp::Barrier(c, rs, _) => (
                             Primitive::Custom(c),

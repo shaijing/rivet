@@ -113,7 +113,16 @@ fn while_loop(
             .and_then(tensor)
             .map_err(callback_error)
     };
-    autograd::while_loop(cond, body, &init_val.inner, limit(max_steps)?)
-        .map(PyTensor::from)
-        .map_err(failure)
+    autograd::while_loop(
+        cond,
+        body,
+        &init_val.inner,
+        if max_steps.is_none() {
+            None
+        } else {
+            Some(limit(max_steps)?)
+        },
+    )
+    .map(PyTensor::from)
+    .map_err(failure)
 }

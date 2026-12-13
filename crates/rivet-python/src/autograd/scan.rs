@@ -68,7 +68,7 @@ fn run_scan<T: Value>(
     let step = |carry: &T, x: &T| -> PyResult<(T, T)> {
         let pair = f.call1((carry.wrap(py)?, x.wrap(py)?))?;
         let (next, y) = pair.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
-        Ok((init.read(&next)?, init.read(&y)?))
+        Ok((carry.read(&next)?, carry.read(&y)?))
     };
     let (carry, ys) =
         autograd::scan_with(|c, x| step(c, x).map_err(callback_error), init, xs, options)
@@ -143,7 +143,15 @@ fn _static_fori_loop(
         return Err(PyTypeError::new_err("fori_loop expects a callable"));
     }
     if let Ok(expr) = init.cast::<PyExpr>() {
-        run_loop(lower, upper, body, &expr.get().inner)
+        let initial = &expr.get().inner;
+        initial
+            .fori_loop(lower, upper, |i, c| {
+                let py = body.py();
+                let step = || c.read(&body.call1((i.wrap(py)?, c.wrap(py)?))?);
+                step().map_err(callback_error)
+            })
+            .map_err(failure)?
+            .wrap(body.py())
     } else {
         run_loop(lower, upper, body, &init.cast::<PyTensor>()?.get().inner)
     }

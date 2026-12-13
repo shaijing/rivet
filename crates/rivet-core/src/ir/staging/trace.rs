@@ -20,6 +20,7 @@ pub(super) fn requires_binding(op: &Primitive) -> bool {
     match op {
         Primitive::Constant(_) | Primitive::Index(_) | Primitive::IndexedAdd(_) => true,
         Primitive::Remat(p) => captured(p),
+        Primitive::Loop(l) => l.regions.iter().any(captured),
         Primitive::Branch(b) => b.branches().iter().any(captured),
         Primitive::Custom(rule) => captured(rule.region().1),
         _ => false,
@@ -126,6 +127,9 @@ impl Trace {
         Ok(trace)
     }
 
+    pub(in crate::ir) fn specs(&self) -> &[TensorSpec] {
+        &self.specs
+    }
     pub(in crate::ir) fn spec(&self, id: usize) -> &TensorSpec {
         &self.specs[id]
     }

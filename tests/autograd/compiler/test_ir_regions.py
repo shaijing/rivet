@@ -19,7 +19,7 @@ def test_loop_state_commit_and_rollback():
     initial = {"total": scalar(0), "last": scalar(0)}
     p = make_ir(update, scalar(1), initial)
     frozen = p.freeze(cse=True)
-    assert "rivet.loop_guard" in p.pliron_ir()
+    assert "rivet.while" in p.pliron_ir()
     run = frozen.with_state(initial)
     assert run(scalar(1)).item() == 8
     with pytest.raises(ValueError):

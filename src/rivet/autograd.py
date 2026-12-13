@@ -265,7 +265,7 @@ def jit(f=None, *, static_argnums=()):
 
 
 def fori_loop(lower, upper, body_fun, init_val, *, max_steps=None):
-    """Use static unfolding for integer bounds and bounded replay for tensor bounds."""
+    """Trace a symbolic index for Expr carries. Tensor bounds require max_steps."""
     if type(lower) is int and type(upper) is int and max_steps is None:
         return _static_fori_loop(lower, upper, body_fun, init_val)
     if max_steps is None:
@@ -277,8 +277,8 @@ def fori_loop(lower, upper, body_fun, init_val, *, max_steps=None):
     return _dynamic_fori_loop(lower, upper, body_fun, init_val, max_steps=max_steps)
 
 
-def while_loop(cond_fun, body_fun, init_val, *, max_steps):
-    """Evaluate at most max_steps updates, preserving the carry signature."""
+def while_loop(cond_fun, body_fun, init_val, *, max_steps=None):
+    """Run until the predicate is false. Omit max_steps for an unbounded loop."""
     if isinstance(init_val, Expr):
         return init_val._while_loop(cond_fun, body_fun, max_steps)
     return _eager_while_loop(cond_fun, body_fun, init_val, max_steps=max_steps)

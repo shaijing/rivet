@@ -74,3 +74,42 @@ fn mixed_lane_termination_and_nested_stream_metadata() -> Result<()> {
     assert_eq!(effects[0].path.len(), 3);
     Ok(())
 }
+
+#[test]
+fn limits_are_attributes_and_while_records_only_executed_steps() -> Result<()> {
+    let spec = [TensorSpec::of(&t(2.)?)];
+    let cond = make_ir(|x| Ok(vec![x[0].lt_scalar(10.)?]), &spec)?;
+    let body = make_ir(|x| Ok(vec![x[0].square()?]), &spec)?;
+    for limit in [Some(2), Some(1_000_000), None] {
+        let p = make_ir(|x| Ok(vec![x[0].while_loop(&cond, &body, limit)?]), &spec)?;
+        assert_eq!(p.instructions().len(), 1);
+        assert_eq!(p.pliron_ir(false)?.matches("rivet.while").count(), 1);
+        let grad = p.grad()?;
+        assert_eq!(grad.instructions().len(), 3);
+        let x = [t(2.)?];
+        assert_eq!(grad.freeze(true)?.run(&x)?[0].to_scalar::<f64>()?, 32.);
+        assert_eq!(p.jvp()?.run(&[t(2.)?, t(3.)?])?[1].to_scalar::<f64>()?, 96.);
+        #[cfg(target_os = "linux")]
+        if limit == Some(2) {
+            let kernel = p.compile()?;
+            assert_eq!(kernel.run(&x)?[0].to_scalar::<f64>()?, 16.);
+            assert!(kernel.run(&[t(1.)?]).is_err());
+            assert_eq!(grad.compile()?.run(&x)?[0].to_scalar::<f64>()?, 32.);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn symbolic_static_index_and_closed_captures() -> Result<()> {
+    let x = t(2.)?;
+    let p = make_ir(
+        |xs| Ok(vec![xs[0].fori_loop(-1, 4, |i, c| c.add(&i.mul(&xs[0])?))?]),
+        &[TensorSpec::of(&x)],
+    )?;
+    assert_eq!(p.pliron_ir(false)?.matches("rivet.for").count(), 1);
+    assert_eq!(p.grad()?.run(&[x.clone()])?[0].to_scalar::<f64>()?, 6.);
+    #[cfg(target_os = "linux")]
+    assert_eq!(p.compile()?.run(&[x])?[0].to_scalar::<f64>()?, 12.);
+    Ok(())
+}

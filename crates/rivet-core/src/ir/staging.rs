@@ -104,6 +104,10 @@ pub(super) fn encode(op: &Primitive) -> Result<Op> {
         Primitive::Reshape(_) => Op::Reshape,
         Primitive::Broadcast(_) => Op::Broadcast,
         Primitive::Remat(p) => Op::Region(RegionKind::Checkpoint, vec![regions::body(p)?]),
+        Primitive::Loop(l) => Op::Region(
+            l.kind(),
+            l.regions.iter().map(regions::body).collect::<Result<_>>()?,
+        ),
         Primitive::Branch(b) => Op::Region(
             if b.conditional {
                 RegionKind::Cond(b.rank)

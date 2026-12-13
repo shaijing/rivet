@@ -1,5 +1,4 @@
-//! Static loops. An Expr body emits ordinary checked instructions into its
-//! enclosing trace. A Tensor body runs immediately and keeps outer AD edges.
+//! Eager loops run callbacks per step. Staged scans trace one closed region.
 use super::{Expr, IndexAction, Primitive, TensorSpec};
 use crate::{Device, Error, Result, Shape, Tensor};
 
@@ -34,6 +33,16 @@ mod private {
     use super::*;
     pub trait Ops: Clone {
         fn signature(&self) -> TensorSpec;
+        fn staged(
+            &self,
+            _xs: &Self,
+            _lane: &Shape,
+            _n: usize,
+            _options: &ScanOptions,
+            _f: &mut impl FnMut(&Self, &Self) -> Result<(Self, Self)>,
+        ) -> Option<Result<(Self, Self)>> {
+            None
+        }
         fn check_peer(&self, other: &Self) -> Result<()>;
         fn element(&self, index: usize, lane: &Shape) -> Result<Self>;
         fn empty(&self, spec: &TensorSpec) -> Result<Self>;
@@ -91,6 +100,23 @@ mod private {
     }
 
     impl Ops for Expr {
+        fn staged(
+            &self,
+            xs: &Self,
+            lane: &Shape,
+            n: usize,
+            options: &ScanOptions,
+            f: &mut impl FnMut(&Self, &Self) -> Result<(Self, Self)>,
+        ) -> Option<Result<(Self, Self)>> {
+            Some(self.trace_scan(
+                xs,
+                lane,
+                n,
+                options.reverse,
+                options.output_spec.as_ref(),
+                f,
+            ))
+        }
         fn signature(&self) -> TensorSpec {
             self.spec().clone()
         }
@@ -169,6 +195,8 @@ pub(crate) fn stack<T: ScanValue>(mut values: Vec<T>, lane: &Shape, axis: usize)
 
 /// Run body(index, carry) for the half-open integer range lower..upper.
 /// Bounds are static and a reversed or empty range returns init unchanged.
+/// This host-index API unrolls Expr calls. Use [Expr::fori_loop] for a
+/// symbolic scalar index and a single traced region.
 pub fn fori_loop<T: ScanValue>(
     lower: isize,
     upper: isize,
@@ -203,7 +231,7 @@ pub fn scan<T: ScanValue>(
 }
 
 /// Run (carry, output) = f(carry, x) for each leading-axis slice. The body
-/// executes once per step, including during tracing, and never for length zero.
+/// runs per eager step, traces once for Expr, and never runs for length zero.
 pub fn scan_with<T: ScanValue>(
     mut f: impl FnMut(&T, &T) -> Result<(T, T)>,
     init: &T,
@@ -223,12 +251,15 @@ pub fn scan_with<T: ScanValue>(
     }
     let expected = init.signature();
     let mut carry = init.clone();
-    let mut spec = options.output_spec;
+    let mut spec = options.output_spec.clone();
     if n == 0 {
         let empty = init.empty(spec.as_ref().unwrap_or(&expected))?;
         return Ok((carry, empty));
     }
     let lane = Shape::from(dimensions);
+    if let Some(result) = init.staged(xs, &lane, n, &options, &mut f) {
+        return result;
+    }
     let mut outputs = Vec::new();
     outputs
         .try_reserve_exact(n)

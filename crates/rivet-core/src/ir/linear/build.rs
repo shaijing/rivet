@@ -255,6 +255,51 @@ impl Program {
                 directions.push(result);
                 continue;
             }
+            if let Primitive::Loop(l) = &step.op {
+                if l.info.input.is_some() {
+                    let specs = step
+                        .args
+                        .iter()
+                        .map(|&id| self.spec(id).clone())
+                        .collect::<Vec<_>>();
+                    let pair = l.expanded(&specs)?.linearize_selected(
+                        &(0..specs.len()).collect::<Vec<_>>(),
+                        true,
+                        reverse,
+                    )?;
+                    let ids = pair
+                        .primal()
+                        .append_region(&mut primal, step.args.to_vec())?;
+                    let rs = ids[1..]
+                        .iter()
+                        .map(|&id| save(&mut draft, id, primal.spec(id)))
+                        .collect::<Vec<_>>();
+                    directions.push(draft.embed(pair.linear(), &ds, &rs)?.remove(0));
+                    continue;
+                }
+
+                let mut total = None;
+                let rs = step
+                    .args
+                    .iter()
+                    .map(|&id| save(&mut draft, id, self.spec(id)))
+                    .collect::<Vec<_>>();
+                for (i, d) in ds.iter().enumerate() {
+                    if i > 0 && !l.fixed() {
+                        break;
+                    }
+                    if l.info.counted && i == 1 {
+                        continue;
+                    }
+                    if let Some(d) = d {
+                        let call = l.linear_block(i);
+                        let term = draft.push(LinearOp::Loop(call, rs.clone(), *d))?;
+                        draft.add(&mut total, term)?;
+                    }
+                }
+                directions.push(total);
+                continue;
+            }
             if let Primitive::Branch(region) = &step.op {
                 let result = draft.selection(region, step, &mut primal, &ds, save)?;
                 directions.push(result);

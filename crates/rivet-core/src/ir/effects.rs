@@ -19,6 +19,9 @@ impl Program {
     }
     fn walk(&self, path: &mut Vec<usize>, out: &mut Vec<ProgramEffect>) {
         for (i, step) in self.body.steps.iter().enumerate() {
+            if step.result_index == 1 {
+                continue;
+            }
             path.push(i);
             step.op.collect_effects(path, out);
             path.pop();
@@ -38,6 +41,27 @@ impl Primitive {
                 path.push(0);
                 body.walk(path, out);
                 path.pop();
+            }
+            Primitive::Loop(l) => {
+                if !l.fixed() {
+                    out.push(ProgramEffect {
+                        path: path.clone(),
+                        op: "loop_guard",
+                        key: None,
+                        batch_rank: l.info.batch_rank,
+                    });
+                }
+                let start = out.len();
+                for (i, p) in l.regions.iter().enumerate() {
+                    path.push(i);
+                    p.walk(path, out);
+                    path.pop();
+                }
+                for e in &mut out[start..] {
+                    if e.key.is_some() {
+                        e.batch_rank += l.info.streams.count_ones() as usize;
+                    }
+                }
             }
             Primitive::Branch(branch) => {
                 for (index, arm) in branch.branches().iter().enumerate() {
@@ -74,6 +98,7 @@ impl Primitive {
         match self {
             Self::Random(_) => true,
             Self::Remat(p) => draws(p),
+            Self::Loop(l) => l.regions.iter().any(draws),
             Self::Branch(b) => b.branches().iter().any(draws),
             _ => false,
         }
@@ -81,6 +106,12 @@ impl Primitive {
     pub(super) fn observable(&self) -> bool {
         match self {
             Self::LoopIndex | Self::LoopGuard | Self::Random(_) | Self::Remat(_) => true,
+            Self::Loop(l) => {
+                !l.fixed()
+                    || l.regions
+                        .iter()
+                        .any(|p| p.body.steps.iter().any(|s| s.op.observable()))
+            }
             Self::Branch(b) => {
                 !b.conditional
                     || b.branches()

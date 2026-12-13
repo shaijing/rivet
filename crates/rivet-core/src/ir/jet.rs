@@ -305,7 +305,9 @@ impl Expansion<'_> {
                 .map(|d| d.bind(op, &[&d]))
                 .transpose()?,
             LoopGuard => self.term(args[1], n)?,
-            Remat(_) | Branch(_) | Custom(_) => return Err(invalid("missing region series")),
+            Remat(_) | Loop(_) | Branch(_) | Custom(_) => {
+                return Err(invalid("missing region series"));
+            }
             _ if nonlinear::supports(&op) => self.chain(id, n)?,
             _ => return Err(invalid("missing Taylor rule")),
         };

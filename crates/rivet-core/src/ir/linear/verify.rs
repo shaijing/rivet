@@ -44,6 +44,39 @@ impl Program {
             let reject = |why| invalid(step.op.name(), i, why);
             let shape = &step.spec.shape;
             let out = match (&step.op, args.as_slice()) {
+                (Loop(l), [Direction(_), ..]) if l.fixed() && l.info.input.is_none() => {
+                    // Prove the recurrence homogeneous once, with the index
+                    // and shared coefficients before the direction arguments.
+                    let body = &l.regions[0];
+                    let (known, active): (Vec<_>, Vec<_>) = (0..args.len()).partition(|&j| {
+                        matches!(args[j], Coefficient(_)) || (l.info.counted && j == 1)
+                    });
+                    let outputs = &body.outputs()[..if l.info.history { 2 } else { 1 }];
+                    let live = body.live_values(outputs, true, |_| false);
+                    let step_body =
+                        body.subprogram(known.iter().chain(&active).copied(), &live, outputs)?;
+                    super::custom::homogeneous(&step_body, known.len())?;
+                    let mut rs = vec![];
+                    for (&id, role) in step.args.iter().zip(args.iter()) {
+                        let spec = self.spec(id);
+                        saved.push(match role {
+                            Coefficient(t) => t.clone(),
+                            Direction(_) => Tensor::zeros((), spec.dtype, &spec.device)?
+                                .broadcast_as(&spec.shape)?,
+                        });
+                        rs.push(builder.residual(spec.clone()));
+                    }
+                    let mut result = None;
+                    for j in active {
+                        let Direction(x) = args[j] else {
+                            unreachable!()
+                        };
+                        let term =
+                            builder.push(LinearOp::Loop(l.linear_block(j), rs.clone(), *x))?;
+                        builder.add(&mut result, term)?;
+                    }
+                    result.expect("active carry")
+                }
                 (Add | Sub, [Direction(a), Direction(b)]) => {
                     let left = builder.expand(*a, shape)?;
                     let mut right = builder.expand(*b, shape)?;

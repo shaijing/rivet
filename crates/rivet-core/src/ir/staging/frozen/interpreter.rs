@@ -10,9 +10,12 @@ use crate::{
 
 #[derive(Debug)]
 pub(super) enum Opcode {
+    ScanPair(loops::Loop, Vec<usize>),
+    ScanHistory,
     Constant(usize),
     Scalar(f64, crate::DType),
     Checkpoint(FrozenProgram, usize),
+    Loop(loops::Loop, Vec<usize>),
     Branch(Vec<FrozenProgram>, bool, Vec<usize>),
     Custom(crate::ir::linear::FrozenCustom, Vec<usize>),
     Sub(usize, usize),
@@ -70,6 +73,7 @@ impl Opcode {
                 branch.conditional,
                 args.to_vec(),
             ),
+            (Primitive::Loop(l), args) => Self::Loop(l, args.to_vec()),
             (Primitive::Custom(rule), args) => Self::Custom(rule.freeze()?, args.to_vec()),
             (Primitive::Scalar(value, dtype), []) => Self::Scalar(value, dtype),
             (Primitive::Constant(value), []) => {
@@ -160,9 +164,15 @@ impl ExecutionPlan {
             spec.check(input)?;
             *slot = Some(input.clone());
         }
+        let mut history = None;
         for step in &self.steps {
             let read = |slot: usize| slots[slot].as_ref().expect("verified live operand");
             let result = match &step.opcode {
+                Opcode::ScanPair(op, args) => op.paired(
+                    &args.iter().map(|&i| read(i).clone()).collect::<Vec<_>>(),
+                    &mut history,
+                )?,
+                Opcode::ScanHistory => history.take().expect("paired scan"),
                 Opcode::Scalar(value, dtype) => Primitive::Scalar(*value, *dtype).execute(&[])?,
                 Opcode::Checkpoint(body, x) => {
                     let body = body.clone();
@@ -183,6 +193,9 @@ impl ExecutionPlan {
                         &step.result,
                         |i| Ok(arms[i].run(&inputs)?.remove(0)),
                     )?
+                }
+                Opcode::Loop(op, args) => {
+                    op.execute(&args.iter().map(|&i| read(i)).collect::<Vec<_>>())?
                 }
                 Opcode::Custom(op, args) => {
                     op.execute(&args.iter().map(|&slot| read(slot)).collect::<Vec<_>>())?

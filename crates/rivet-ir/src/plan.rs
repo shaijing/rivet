@@ -33,6 +33,7 @@ pub struct Step {
     pub args: Vec<usize>,
     pub result: TensorType,
     pub source: usize,
+    pub result_index: usize,
     pub destination: Option<usize>,
     pub release: Vec<usize>,
 }
@@ -127,7 +128,9 @@ pub(crate) fn block_plan(
     let mut returns = None;
     for ptr in block.iter(ctx) {
         let op = ptr.deref(ctx);
-        if Operation::get_op::<ReturnOp>(ptr, ctx).is_some() {
+        if Operation::get_op::<ReturnOp>(ptr, ctx).is_some()
+            || Operation::get_op::<crate::dialect::YieldOp>(ptr, ctx).is_some()
+        {
             if !op
                 .operands()
                 .map(|v| v.get_type(ctx))
@@ -153,9 +156,7 @@ pub(crate) fn block_plan(
             .get::<SourceIndex>(&ident!("source"))
             .ok_or_else(|| invalid("missing instruction source"))?
             .0;
-        let operation = Op::decode(ctx, ptr)?;
-        let value = op.get_result(0);
-        let result = spec(ctx, value.get_type(ctx))?;
+        let results = crate::regions::projections(ctx, ptr, source)?;
 
         let mut args = Vec::with_capacity(op.get_num_operands());
         let mut release = Vec::new();
@@ -174,28 +175,37 @@ pub(crate) fn block_plan(
         }
         // All operands are read before the result is assigned, so its
         // destination can reuse an operand whose final use is this step.
-        free.extend(release.iter().copied());
-        let remaining = value.num_uses(ctx);
-        let destination = if reuse && remaining == 0 {
-            None
-        } else {
-            let slot = if let Some(slot) = free.pop() {
-                slot
+        for (result_index, (source, operation, value)) in results.into_iter().enumerate() {
+            let result = spec(ctx, value.get_type(ctx))?;
+            let release = if result_index + 1 == op.get_num_results() {
+                std::mem::take(&mut release)
             } else {
-                slot_count += 1;
-                slot_count - 1
+                vec![]
             };
-            bindings.insert(value, Binding { slot, remaining });
-            Some(slot)
-        };
-        steps.push(Step {
-            op: operation,
-            args,
-            source,
-            result,
-            destination,
-            release,
-        });
+            free.extend(release.iter().copied());
+            let remaining = value.num_uses(ctx);
+            let destination = if reuse && remaining == 0 {
+                None
+            } else {
+                let slot = if let Some(slot) = free.pop() {
+                    slot
+                } else {
+                    slot_count += 1;
+                    slot_count - 1
+                };
+                bindings.insert(value, Binding { slot, remaining });
+                Some(slot)
+            };
+            steps.push(Step {
+                op: operation,
+                result_index,
+                args: args.clone(),
+                source,
+                result,
+                destination,
+                release,
+            });
+        }
     }
     Ok(ExecutionPlan {
         inputs,
@@ -301,7 +311,7 @@ impl Function {
             .chain(
                 block
                     .iter(&self.ctx)
-                    .filter_map(|op| op.deref(&self.ctx).results().next()),
+                    .flat_map(|op| op.deref(&self.ctx).results().collect::<Vec<_>>()),
             )
             .map(|v| v.num_uses(&self.ctx))
             .collect();
