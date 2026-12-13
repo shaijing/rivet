@@ -313,7 +313,6 @@ impl Tensor {
     }
 }
 
-#[cfg(feature = "autograd")]
 impl crate::autograd::Expr {
     fn special(&self, function: Special) -> Result<Self> {
         self.bind(crate::autograd::Primitive::Special(function), &[self])

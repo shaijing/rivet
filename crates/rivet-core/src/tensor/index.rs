@@ -1,5 +1,4 @@
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::IndexRule;
 use crate::storage::Storage;
 use crate::{Error, Result, Shape};
@@ -8,7 +7,6 @@ impl Tensor {
     /// Returns an overlapping sliding-window view along `dim`.
     pub fn unfold(&self, dim: usize, size: usize, step: usize) -> Result<Self> {
         let output = self.with_shared_storage(self.layout().unfold(dim, size, step)?)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_index(self, || {
             Ok(IndexRule::Unfold {
                 dim,
@@ -26,7 +24,6 @@ impl Tensor {
         let storage = self.storage();
         let storage = Storage::flip(storage, self.layout(), dims)?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output =
             output.record_shape(self, || crate::autograd::ShapeRule::Flip(dims.to_vec()))?;
         Ok(output)
@@ -61,7 +58,6 @@ impl Tensor {
         let mut dims = self.dims().to_vec();
         dims[dim] = indexes.dims()[0];
         let output = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
-        #[cfg(feature = "autograd")]
         let output = output.record_fixed_read(self, indexes, dim, true)?;
         Ok(output)
     }
@@ -96,7 +92,6 @@ impl Tensor {
             dim,
         )?;
         let output = Self::from_exact_owned_storage(storage, indexes.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record_fixed_read(self, indexes, dim, false)?;
         Ok(output)
     }
@@ -153,7 +148,6 @@ impl Tensor {
 
     // Gather can visit a prefix of each non-index axis. The scatter kernel
     // already addresses the full destination using logical coordinates.
-    #[cfg(feature = "autograd")]
     pub(crate) fn scatter_add_gather(
         &self,
         indexes: &Self,
@@ -173,7 +167,6 @@ impl Tensor {
             add,
         )?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = if add {
             output.record_indexed_add(self, indexes, source, dim, false)?
         } else {
@@ -245,7 +238,6 @@ impl Tensor {
             dim,
         )?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record_indexed_add(self, indexes, source, dim, true)?;
         Ok(output)
     }

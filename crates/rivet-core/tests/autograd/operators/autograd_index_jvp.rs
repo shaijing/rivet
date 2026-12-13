@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     DType, Device, PadMode, PaddingSide, Result, Tensor, TensorIndex,
     autograd::{grad, linearize_many},

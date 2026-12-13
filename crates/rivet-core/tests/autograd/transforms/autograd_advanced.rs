@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     AdvancedIndex::{Basic, Tensor as Array},
     DType, Device, Result, Tensor,

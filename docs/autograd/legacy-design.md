@@ -17,7 +17,7 @@
 
 ## 已提供的诊断
 
-Rust 的可选 feature `autograd` 默认关闭。启用后可匹配 `rivet_core::Error::Autograd(err)`，其中 `err` 为 [AutogradError](../../crates/rivet-core/src/autograd/mod.rs)。Python 扩展已启用该 feature，导出 `rivet.autograd.AutogradError`，继承 `RuntimeError`。两端都保留 `op`、`dtype` 和 `reason`。Python 的 `dtype` 采用 Rust `DType::name()`，`kind` 采用 Rust `AutogradErrorKind::name()`，调用方可以按类别处理错误。
+Rust 可直接匹配 `rivet_core::Error::Autograd(err)`，其中 `err` 为 [AutogradError](../../crates/rivet-core/src/autograd/mod.rs)。Python 扩展导出 `rivet.autograd.AutogradError`，继承 `RuntimeError`。两端都保留 `op`、`dtype` 和 `reason`。Python 的 `dtype` 采用 Rust `DType::name()`，`kind` 采用 Rust `AutogradErrorKind::name()`，调用方可以按类别处理错误。
 
 | 稳定类别名 | 对应情况 |
 | --- | --- |
@@ -194,7 +194,7 @@ Rust 已提供 `value_and_grad_with_aux` 等变换，Python 支持 `has_aux=True
 
 ### 4.1 分开数值、节点和梯度
 
-[Tensor_](../../crates/rivet-core/src/tensor/mod.rs) 通过可选的 `history: Option<Arc<Node>>` 持有[图节点](../../crates/rivet-core/src/autograd/graph.rs)。Rust 使用 `autograd` feature 控制编译，Python 扩展默认启用。普通张量不分配节点。每个节点含逻辑身份、追踪层和可选外层投影。一元、二元边直接内联，多输入边按需分配。可选调试状态按需初始化，详情见[梯度观察](debug.md)。
+[Tensor_](../../crates/rivet-core/src/tensor/mod.rs) 通过可选的 `history: Option<Arc<Node>>` 持有[图节点](../../crates/rivet-core/src/autograd/graph.rs)。普通张量不分配节点。每个节点含逻辑身份、追踪层和可选外层投影。一元、二元边直接内联，多输入边按需分配。可选调试状态按需初始化，详情见[梯度观察](debug.md)。
 
 - 每个被追踪的逻辑输出使用自身 `TensorId` 标识节点。克隆句柄保留身份。真实视图有独立 id，即使共享同一存储。重复操作数在输入边数组中保留重复位置。不得按存储地址合并梯度。
 - `require_grad()` 为普通值创建共享存储、独立 id 的新叶子。函数变换创建无持久槽的临时叶子。`detach()` 创建无历史的共享句柄。保留原句柄及其别名的语义。

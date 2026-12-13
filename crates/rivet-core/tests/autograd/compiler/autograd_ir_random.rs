@@ -1,4 +1,3 @@
-#![cfg(feature = "autograd")]
 use rivet_core::{
     DType, Device, RandomKey, Result, Tensor,
     autograd::{

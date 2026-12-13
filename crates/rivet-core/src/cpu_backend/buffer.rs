@@ -323,7 +323,6 @@ impl<T> AlignedBufferBuilder<T> {
 
     /// Output pointer for native kernels with multiple simultaneous destinations.
     /// Valid only until the builder is dropped or consumed.
-    #[cfg(feature = "autograd")]
     pub(crate) fn as_mut_ptr(&mut self) -> *mut T {
         self.ptr.as_ptr().cast::<T>()
     }
@@ -333,7 +332,6 @@ impl<T> AlignedBufferBuilder<T> {
     /// # Safety
     /// Every element must be initialized with a valid T, and the kernel
     /// must have relinquished all access to the allocation.
-    #[cfg(feature = "autograd")]
     pub(crate) unsafe fn assume_initialized(&mut self)
     where
         T: Copy,

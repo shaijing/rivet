@@ -1,5 +1,4 @@
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::{PaddingRule, VjpRule};
 use crate::{Error, ExactOutput, Result, Shape, WithDType};
 
@@ -115,7 +114,6 @@ impl Tensor {
         }
         let storage = write(&shape, &widths)?;
         let value = Self::from_exact_owned_storage(storage, shape)?;
-        #[cfg(feature = "autograd")]
         let value = value.record([self], || {
             Ok(VjpRule::Padding(PaddingRule::Boundary {
                 mode,
@@ -267,7 +265,6 @@ impl Tensor {
             }
             Ok(())
         })?;
-        #[cfg(feature = "autograd")]
         let batch = batch.record_inputs(tensors.iter().copied().map(Some), |_| {
             Ok(VjpRule::Padding(PaddingRule::batch(tensors, left_sequence)))
         })?;

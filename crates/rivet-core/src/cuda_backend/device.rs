@@ -171,11 +171,9 @@ impl CudaDevice {
                 data,
                 counters: c.clone(),
             }),
-            #[cfg(feature = "autograd")]
             history: None,
         })
     }
-    #[cfg(feature = "autograd")]
     pub(crate) fn upload_indices(&self, ids: Vec<u64>) -> Result<cuda_core::DeviceBuffer<u64>> {
         let buf = self.upload_host(Arc::new(ids), |data| Ok(data.as_slice()))?;
         self.counters
@@ -195,7 +193,6 @@ impl CudaDevice {
 }
 
 impl CudaDevice {
-    #[cfg(feature = "autograd")]
     pub(crate) fn supports_derivative(&self, op: BackendOp, dtype: DType, _order: usize) -> bool {
         use BackendOp::*;
         matches!(dtype, DType::F32 | DType::F64)

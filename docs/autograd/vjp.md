@@ -50,7 +50,7 @@ assert pb(seed).numpy().tolist() == [10.0, 7.0]
 
 ## Rust
 
-开启 `rivet-core/autograd`。单输入单输出仍可调用 `vjp`，返回 `Pullback`。`vjp_many` 使用有序的 Tensor 切片和向量，返回 `MultiPullback`。只含一个输入和一个输出时，可以用 `into_single()` 取得原来的 `Pullback`。
+单输入单输出仍可调用 `vjp`，返回 `Pullback`。`vjp_many` 使用有序的 Tensor 切片和向量，返回 `MultiPullback`。只含一个输入和一个输出时，可以用 `into_single()` 取得原来的 `Pullback`。
 
 ```rust
 use rivet_core::{Device, Result, Tensor, autograd::{vjp_many, vjp_structured}};

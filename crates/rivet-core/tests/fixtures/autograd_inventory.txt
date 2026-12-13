@@ -7,6 +7,7 @@ both discrete requires_grad is_leaf supports_backward zero_grad backward
 rust discrete backward_with supports_backward_order TensorTree::flatten TensorTree::unflatten TensorTree::visit_tensors
 both discrete graph retain_grad register_hook
 both stop gradients
+rust unsupported cuda_sgd_update
 rust stop gradients_with
 both stop require_grad require_grad_f32 grad detach
 rust stop DetachAux::detach_aux

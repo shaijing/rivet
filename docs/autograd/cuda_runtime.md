@@ -7,7 +7,7 @@
 Rust 和 Python 可在构建时开启 `nvidia-cuda`。默认构建仅包含 CPU 后端。构建机需要 CUDA 13 Toolkit 头文件和 libclang。使用非标准安装目录时，设置 `CUDA_TOOLKIT_PATH` 或 `CUDA_HOME`。详见 [NVIDIA cuda-bindings](https://github.com/NVIDIA/cuda-rust/tree/main/cuda-bindings)。
 
 ```bash
-cargo test -j 12 -p rivet-core --features nvidia-cuda,autograd --test cuda_runtime --test autograd_cuda
+cargo test -j 12 -p rivet-core --features nvidia-cuda --test cuda_runtime --test autograd_cuda
 maturin develop -j 12 --features nvidia-cuda
 .venv/bin/python -m pytest -q tests/cuda/
 ```
@@ -130,6 +130,6 @@ upload_complex 接受 ComplexTensor。CudaComplexTensor 使用末维为 2 的 F3
 
 ```bash
 cargo test -j 8 -p rivet-core --features nvidia-cuda --test cuda_runtime
-cargo test -j 8 -p rivet-core --features nvidia-cuda,autograd --test cuda_runtime
+cargo test -j 8 -p rivet-core --features nvidia-cuda --test cuda_runtime
 .venv/bin/python -m pytest -q tests/cuda/test_cuda_runtime.py
 ```

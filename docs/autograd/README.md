@@ -2,6 +2,8 @@
 
 [文档首页](../README.md) · [实施路线图](../todo.md) · [旧版使用指南与实验记录](legacy-README.md)
 
+自动微分是 `rivet-core` 的内置能力，使用 `--no-default-features` 时也可用。已有项目请从 Cargo 依赖的 `features` 列表中移除 `autograd`。普通张量按需建图，推理可使用 Rust 的 `rivet_core::autograd::no_grad` 或 Python 的 `rivet.autograd.no_grad()`。
+
 本目录的设计目标是让即时训练、函数变换和编译执行共享一套求导规则。下面五篇是目标规范。文中的类型、签名和 IR 均为设计示意，交付状态以路线图中的双端验收为准。旧版指南、算子覆盖和性能数据只描述对应版本。
 
 | 阅读问题 | 规范 |

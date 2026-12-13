@@ -1,6 +1,6 @@
 # 计算图检查和导出
 
-Rust 在 `autograd` feature 下提供 `Tensor::graph()` 和 `autograd::graph(&[Tensor])`。Python 使用 `t.graph()` 或 `rivet.autograd.graph(outputs)`。多根调用保留用户给出的顺序和重复项，只遍历一次共享节点。未追踪的根会报告 `NoGraph`。检查本身不会执行反向传播、调用梯度 hook 或修改梯度槽。
+Rust 提供 `Tensor::graph()` 和 `autograd::graph(&[Tensor])`。Python 使用 `t.graph()` 或 `rivet.autograd.graph(outputs)`。多根调用保留用户给出的顺序和重复项，只遍历一次共享节点。未追踪的根会报告 `NoGraph`。检查本身不会执行反向传播、调用梯度 hook 或修改梯度槽。
 
 ```python
 import json

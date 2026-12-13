@@ -148,7 +148,7 @@ M3 的[复现记录](autograd/acceptance.md#m3)包含混合阶数、块轴和可
 
 ```bash
 cargo check -j 12 -p rivet-core --lib
-cargo test -j 12 -p rivet-core --features autograd --test autograd_higher --test autograd_forward --test autograd_jacobian --test autograd_vmap
+cargo test -j 12 -p rivet-core --test autograd_higher --test autograd_forward --test autograd_jacobian --test autograd_vmap
 maturin develop -j 12
 .venv/bin/python -m pytest tests/autograd/
 maturin develop --release -j 12

@@ -1,6 +1,6 @@
 # Jacobian、Hessian 与方向曲率
 
-Rust 开启 `rivet-core/autograd`，Python 从 `rivet.autograd` 导入。支持 CPU F32 和 F64，输入无需预先调用 `require_grad`。这些变换各自只执行一次用户前向，所有基向量复用这一次计算图。
+Python 从 `rivet.autograd` 导入。支持 CPU F32 和 F64，输入无需预先调用 `require_grad`。这些变换各自只执行一次用户前向，所有基向量复用这一次计算图。
 
 ## 选择变换
 

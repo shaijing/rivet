@@ -38,7 +38,6 @@ impl Storage {
 
     // Immutable CUDA allocations can be saved for backward even though
     // external mutable ownership transfer is restricted to CPU storage.
-    #[cfg(feature = "autograd")]
     pub(crate) fn is_rivet_owned(&self) -> bool {
         match self {
             Self::Cpu(_) => true,

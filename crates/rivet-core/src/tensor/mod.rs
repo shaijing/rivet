@@ -26,20 +26,16 @@ macro_rules! numeric_type {
     }};
 }
 
-// Elide argument evaluation entirely in feature-off builds.
+// Reject tracked inputs for operations without a gradient rule.
 macro_rules! check_untracked {
     ($op:expr, $($input:expr),+ $(,)?) => {{
-        #[cfg(feature = "autograd")]
-        {
-            use crate::tensor::tracking::inputs::CheckInput as _;
-            $(($input).check_input($op)?;)+
-        }
+        use crate::tensor::tracking::inputs::CheckInput as _;
+        $(($input).check_input($op)?;)+
     }};
 }
 
 mod access;
 mod advanced;
-#[cfg(feature = "autograd")]
 mod autograd;
 mod axis;
 mod basic;
@@ -53,7 +49,6 @@ mod index;
 mod io;
 mod linalg;
 mod linear;
-#[cfg(feature = "autograd")]
 pub(crate) use linear::ScaledNorm;
 mod masks;
 mod numerics;
@@ -106,7 +101,6 @@ impl TensorId {
 #[derive(Debug)]
 struct Tensor_ {
     id: TensorId,
-    #[cfg(feature = "autograd")]
     history: Option<Arc<crate::autograd::graph::Node>>,
     /// Immutable backing allocation shared by view tensors.
     storage: Arc<Storage>,

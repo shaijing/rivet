@@ -151,7 +151,6 @@ pub(crate) fn solve<T: LinearFloat>(
 pub(crate) struct Determinants<T> {
     pub values: AlignedBuffer<T>,
     pub signs: Option<AlignedBuffer<T>>,
-    #[cfg(feature = "autograd")]
     pub needs_minors: bool,
 }
 
@@ -161,9 +160,7 @@ pub(crate) fn determinants<T: LinearFloat>(a: Input<'_, T>, log: bool) -> Result
     let count = crate::shape::checked_element_count(&a.layout.dims()[..split])?;
     let mut values = AlignedBufferBuilder::new(count)?;
     let mut signs = log.then(|| AlignedBufferBuilder::new(count)).transpose()?;
-    #[cfg(feature = "autograd")]
     let mut needs_minors = false;
-    #[cfg(feature = "autograd")]
     let normal = if size_of::<T>() == size_of::<f32>() {
         f64::from(f32::MIN_POSITIVE)
     } else {
@@ -186,7 +183,6 @@ pub(crate) fn determinants<T: LinearFloat>(a: Input<'_, T>, log: bool) -> Result
                 if log {
                     magnitude += diagonal.abs().ln();
                 } else {
-                    #[cfg(feature = "autograd")]
                     {
                         // A representable cofactor can survive an overflowing
                         // inverse when an individual pivot is subnormal.
@@ -210,7 +206,6 @@ pub(crate) fn determinants<T: LinearFloat>(a: Input<'_, T>, log: bool) -> Result
                 magnitude = sign * libm::scalbn(magnitude, shift);
             }
             let value = T::from_f64(magnitude);
-            #[cfg(feature = "autograd")]
             {
                 needs_minors |=
                     !log && (value.to_f64().abs() < normal || !value.to_f64().is_finite());
@@ -221,7 +216,6 @@ pub(crate) fn determinants<T: LinearFloat>(a: Input<'_, T>, log: bool) -> Result
     Ok(Determinants {
         values: values.finish()?,
         signs: signs.map(AlignedBufferBuilder::finish).transpose()?,
-        #[cfg(feature = "autograd")]
         needs_minors,
     })
 }

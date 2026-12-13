@@ -71,7 +71,6 @@ fn max_abs(x: &Tensor, op: &'static str) -> Result<f64> {
             return Ok(0.);
         }
         let reduced = x.abs()?.max_all()?;
-        #[cfg(feature = "autograd")]
         let reduced = reduced.detach();
         let value = reduced.cpu()?.to_scalar::<f64>()?;
         return if value.is_finite() {
@@ -207,10 +206,7 @@ pub(super) fn cuda_pivots(a: &Tensor) -> Result<(Vec<i64>, f64, Option<usize>)> 
     let (m, n) = (a.dims()[0], a.dims()[1]);
     let mut order = (0..m as i64).collect::<Vec<_>>();
     let mut sign = 1.;
-    #[cfg(feature = "autograd")]
     let mut tail = a.detach();
-    #[cfg(not(feature = "autograd"))]
-    let mut tail = a.clone();
     for k in 0..m.min(n) {
         let column = tail.get_on_dim(1, 0)?.abs()?;
         let pivot = column.argmax(0)?.cpu()?.to_scalar::<i64>()? as usize;
@@ -275,7 +271,6 @@ impl Tensor {
         if exponent == 0 {
             let id =
                 Tensor::eye(n, n, 0, self.dtype(), self.device())?.broadcast_as(self.shape())?;
-            #[cfg(feature = "autograd")]
             if self.requires_grad() && crate::autograd::is_grad_enabled() {
                 return Tensor::ones((), DType::U8, self.device())?.where_cond(&id, self);
             }

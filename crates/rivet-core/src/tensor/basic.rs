@@ -36,7 +36,6 @@ impl Tensor {
     /// Truth of a rank-zero numeric tensor. Higher ranks require an explicit
     /// reduction, even when they happen to contain exactly one element.
     pub fn to_bool(&self) -> Result<bool> {
-        #[cfg(feature = "autograd")]
         self.check_detached("to_bool")?;
         if self.rank() != 0 {
             return Err(Error::InvalidRank {
@@ -62,11 +61,9 @@ impl Tensor {
     pub fn powi_scalar(&self, exponent: u32) -> Result<Self> {
         if exponent == 0 {
             let output = self.ones_like()?;
-            #[cfg(feature = "autograd")]
             let output = output.record([self], || Ok(crate::autograd::VjpRule::Scale(0.)))?;
             return Ok(output);
         }
-        #[cfg(feature = "autograd")]
         if exponent > 1 && self.requires_grad() && crate::autograd::is_grad_enabled() {
             // Preserve forward rounding by squaring, but differentiate the
             // whole power. Intermediate squares can round to zero or infinity.

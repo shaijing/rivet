@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     ConvOptions, Device, GridSampleOptions, Pool2dOptions, Result, SpatialLayout, StftOptions,
     Tensor,

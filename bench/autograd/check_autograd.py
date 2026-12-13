@@ -1,4 +1,4 @@
-"""Compare feature-off, untracked and tracked 4x4 CPU paths in fresh processes."""
+"""Compare no_grad, untracked and tracked 4x4 CPU paths in fresh processes."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def build(features):
+def build():
     result = subprocess.run(
         [
             "cargo",
@@ -23,7 +23,7 @@ def build(features):
             "--bench",
             "autograd_baseline",
             "--features",
-            features,
+            "bench-internals",
             "--no-run",
             "--message-format=json",
         ],
@@ -39,9 +39,13 @@ def build(features):
     raise RuntimeError("Missing autograd_baseline executable")
 
 
-def run(exe, track, chain=False):
+def run(exe, mode, chain=False):
     env = {**os.environ, "RAYON_NUM_THREADS": "1"}
-    for key, active in (("RIVET_BENCH_TRACK", track), ("RIVET_BENCH_CHAIN", chain)):
+    for key, active in (
+        ("RIVET_BENCH_TRACK", mode == "tracked"),
+        ("RIVET_BENCH_NO_GRAD", mode == "no_grad"),
+        ("RIVET_BENCH_CHAIN", chain),
+    ):
         env.pop(key, None)
         if active:
             env[key] = "1"
@@ -63,15 +67,14 @@ def main():
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
-    off = build("bench-internals")
-    on = build("bench-internals,autograd")
+    exe = build()
     if args.cpu is not None:
         os.sched_setaffinity(0, {args.cpu})
-    configs = {"off": off, "untracked": on, "tracked": on}
+    configs = ("no_grad", "untracked", "tracked")
     times = {key: [] for key in configs}
     counts = {}
-    for name, exe in configs.items():
-        chain = run(exe, name == "tracked", True)
+    for name in configs:
+        chain = run(exe, name, True)
         print(
             name,
             *[
@@ -82,8 +85,8 @@ def main():
             sep="\n",
         )
     for _ in range(args.runs):
-        for name, exe in configs.items():
-            output = run(exe, name == "tracked")
+        for name in configs:
+            output = run(exe, name)
             calls = re.findall(
                 r"^(\w+) allocations=(\d+).* tensors=(\d+) global=(\d+)",
                 output,
@@ -115,9 +118,9 @@ def main():
             print(
                 f"{name:<13}{op:<14}{count:>5}{tensors:>8}{rust:>7} {statistics.median(samples):>14.3f}"
             )
-    if counts["off"] != counts["untracked"]:
+    if counts["no_grad"] != counts["untracked"]:
         raise SystemExit(
-            "Untracked tensor allocations differ from the feature-off baseline"
+            "Untracked tensor allocations differ from the no_grad baseline"
         )
 
 

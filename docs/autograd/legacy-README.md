@@ -4,7 +4,7 @@
 
 [文档首页](../README.md) · [Tensor 指南](../tensor/README.md) · [设计说明](legacy-design.md)
 
-Rust 启用 `rivet-core/autograd`，Python 从 `rivet.autograd` 导入。CPU F32/F64 支持[多层函数求导](higher.md)。先读[建图与记录模式](recording.md)，再用[线性回归](training.md)运行一次训练。
+Python 从 `rivet.autograd` 导入。CPU F32/F64 支持[多层函数求导](higher.md)。先读[建图与记录模式](recording.md)，再用[线性回归](training.md)运行一次训练。
 
 ## 选择接口
 

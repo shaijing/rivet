@@ -47,7 +47,7 @@ for step in range(12):
 
 ## Rust
 
-启用 `rivet-core` 的 `autograd` feature。Rust 的 `add` 要求同形，偏置项使用 `broadcast_add`。构造选择器时检查重复和空下标，调用时按指定顺序返回梯度。
+Rust 的 `add` 要求同形，偏置项使用 `broadcast_add`。构造选择器时检查重复和空下标，调用时按指定顺序返回梯度。
 
 ```rust
 use rivet_core::{Device, Result, Tensor, autograd::{no_grad, value_and_grad_wrt}};

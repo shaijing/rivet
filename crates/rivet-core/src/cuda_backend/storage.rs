@@ -215,7 +215,6 @@ impl CudaStorage {
             allocation: self.allocation.clone(),
             device: self.device.as_ref().clone(),
             shape,
-            #[cfg(feature = "autograd")]
             history: None,
         }
     }

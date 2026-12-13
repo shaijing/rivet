@@ -1,5 +1,4 @@
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::ShapeRule;
 use crate::{DType, Device, Result};
 use std::sync::Arc;
@@ -51,7 +50,6 @@ impl Tensor {
     pub fn copy_to(&self, device: &Device) -> Result<Self> {
         let storage = self.storage_handle().to_device(self.layout(), device)?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record_shape(self, || ShapeRule::Copy(self.device().clone()))?;
         Ok(output)
     }
@@ -73,7 +71,6 @@ impl Tensor {
             self.dtype(),
             self.device().clone(),
         )?;
-        #[cfg(feature = "autograd")]
         let output = output.record_shape(self, || ShapeRule::Copy(self.device().clone()))?;
         Ok(output)
     }
@@ -98,7 +95,6 @@ impl Tensor {
     /// Gradients accumulate on the returned leaf in F32. Promotion starts a
     /// new graph and cannot recover precision lost when storing the input.
     /// Use [`Self::require_grad`] directly for F32 or F64 inputs.
-    #[cfg(feature = "autograd")]
     pub fn require_grad_f32(&self) -> Result<Self> {
         if !matches!(self.dtype(), DType::F16 | DType::BF16) {
             return Err(crate::Error::Autograd(crate::autograd::AutogradError {
@@ -124,7 +120,6 @@ impl Tensor {
         }
         let storage = self.storage().to_dtype(self.layout(), dtype)?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || {
             use crate::autograd::{TapeFragment, VjpRule};
             Ok(VjpRule::Direct(TapeFragment::Cast(self.dtype(), dtype)))

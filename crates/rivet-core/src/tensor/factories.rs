@@ -209,7 +209,6 @@ impl Tensor {
                 let mut stride = vec![0; shape.rank()];
                 stride[axis] = x.stride()[0];
                 let offset = x.layout().start_offset();
-                #[cfg(feature = "autograd")]
                 if x.requires_grad() {
                     // Keep zero strides even on length-one coordinate axes.
                     let mut lane = vec![1; shape.rank()];

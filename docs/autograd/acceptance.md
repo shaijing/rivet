@@ -9,19 +9,19 @@
 `f90dfa4` 中的 [JSON](../../crates/rivet-core/tests/fixtures/direct_ad.json) 由 Rust 与 Python 共同读取。对 z = x + b，方向是 dx + db，损失方向是 2 Σ z dz。种子 2 下 x 收到 4z，b 收到按行求和的 4z。直接用标量算术和 NumPy 分别核对 30、22、44，再检查张量结果、重复形参、无贡献输入、种子错误、已有非零梯度和改变偏置后的旧句柄。两轮训练使用两次独立前向。此处只冻结期望值，后续需检查执行路径和残差签名。
 
 ```bash
-cargo test -j 12 -p rivet-core --features autograd --test autograd_direct
+cargo test -j 12 -p rivet-core --test autograd_direct
 .venv/bin/python -m pytest -q tests/autograd/validation/test_autograd_direct.py
 ```
 
-两端各 3 项通过，零跳过。Rust 使用 autograd feature，Python 使用 maturin develop --release -j 12 构建的扩展。
+两端各 3 项通过，零跳过。Python 使用 maturin develop --release -j 12 构建的扩展。
 
 ### 1.2 · 受限线性程序
 
 `0b6e93e` 增加 ValueId、TangentId、ResidualId 和 arena 所属检查。一般程序检查操作数先定义后使用、结果规格和使用计数。受限程序先推断再整体验证，降级成一般程序后再次验证。公开句柄可检查顺序、残差规格和使用位置，实际系数单独绑定。Rust compile_fail 示例验证不能将一般 Program 直接传给 transpose。运行时测试覆盖跨 arena、未定义切向、错误结果规格、非法广播、方向乘方向、仿射偏移和重绑定错误。
 
 ```bash
-cargo test -j 12 -p rivet-core --features autograd --lib --test autograd_linear_ir
-cargo test -j 12 -p rivet-core --features autograd --doc VerifiedLinearProgram
+cargo test -j 12 -p rivet-core --lib --test autograd_linear_ir
+cargo test -j 12 -p rivet-core --doc VerifiedLinearProgram
 maturin develop -j 12
 .venv/bin/python -m pytest -q tests/autograd/linear/test_autograd_linear_ir.py
 ```
@@ -34,7 +34,7 @@ maturin develop -j 12
 
 ### 1.4 · 转置和复用
 
-`899bb1f` 对可调用的线性函数补充结构检查和消费式接口。Rust 用 `cargo test -j 12 -p rivet-core --features autograd --test autograd_direct --test autograd_linear_ir --test autograd_linear_transpose`，Python 用 `.venv/bin/python -m pytest -q tests/autograd/validation/test_autograd_direct.py tests/autograd/linear/test_autograd_linear_ir.py tests/autograd/linear/test_autograd_linear_transpose.py`。验证双转置、重复返回、同一系数两次贡献、未用位置、错误后的重试、一次性调用失败后的全部别名失效。重复调用未再次执行用户函数。库和全部 autograd 集成目标 389 项、Debug Python 2362 项通过。三次函数在 x=2、种子 5 的求值点导数为 60，种子导数为 12。
+`899bb1f` 对可调用的线性函数补充结构检查和消费式接口。Rust 用 `cargo test -j 12 -p rivet-core --test autograd_direct --test autograd_linear_ir --test autograd_linear_transpose`，Python 用 `.venv/bin/python -m pytest -q tests/autograd/validation/test_autograd_direct.py tests/autograd/linear/test_autograd_linear_ir.py tests/autograd/linear/test_autograd_linear_transpose.py`。验证双转置、重复返回、同一系数两次贡献、未用位置、错误后的重试、一次性调用失败后的全部别名失效。重复调用未再次执行用户函数。库和全部 autograd 集成目标 389 项、Debug Python 2362 项通过。三次函数在 x=2、种子 5 的求值点导数为 60，种子导数为 12。
 
 ### 1.5 · 叶子提交和 M1 退出检查
 
@@ -42,7 +42,7 @@ maturin develop -j 12
 
 ```bash
 cargo check -j 12 -p rivet-core --lib
-cargo test -j 12 -p rivet-core --features autograd --test autograd_direct --test autograd_linear_ir --test autograd_consumption
+cargo test -j 12 -p rivet-core --test autograd_direct --test autograd_linear_ir --test autograd_consumption
 maturin develop --release -j 12
 export PYTHONPATH="$PWD/src:$HOME/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages"
 JAX_PLATFORMS=cpu .venv/bin/python bench/validation/check_direct_ad.py
@@ -77,8 +77,8 @@ for file in crates/rivet-core/tests/autograd/*/*.rs; do
     targets+=(--test "$(basename "$file" .rs)")
 done
 cargo check -j 12 -p rivet-core --lib
-cargo test -j 12 -p rivet-core --features autograd --lib "${targets[@]}" --no-fail-fast
-cargo clippy -j 12 -p rivet-core --features autograd --lib "${targets[@]}" -- -D warnings
+cargo test -j 12 -p rivet-core --lib "${targets[@]}" --no-fail-fast
+cargo clippy -j 12 -p rivet-core --lib "${targets[@]}" -- -D warnings
 source .venv/bin/activate
 maturin develop --release -j 12
 JAX_PLATFORMS=cpu python -c 'import sys; sys.path.append("/home/lingyu/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages"); import pytest; sys.exit(pytest.main())' -q -rf tests/autograd/
@@ -148,7 +148,7 @@ export JAX_PLATFORMS=cpu RAYON_NUM_THREADS=1
 M2 所列的限定 Rust 与 Python 回归命令分别通过 484 和 2698 项，关闭功能检查和 Clippy 通过，Python 无跳过，PyTorch 有一条弃用警告。另加的 operator_catalog 用例 Rust 2 项和 Python 3 项通过。新测试 binary_math、cast、coordinate_grids、nan 和 rank_updates 覆盖两个操作数、标量形式、非连续视图、空维、非有限值、符号零和三角形选择。迭代开发时发现网格独立存储和能力清单遗漏，均已修复并复测。decoded CIFAR-10 四 worker 稳态 1,329,232 img/s，对照本轮起点 1,295,351 img/s。
 
 ```bash
-cargo test -j 8 -p rivet-core --features autograd --test autograd_operator_catalog
+cargo test -j 8 -p rivet-core --test autograd_operator_catalog
 .venv/bin/python -m pytest -q tests/autograd/validation/test_autograd_operator_catalog.py
 PYTHONPATH="$PWD/src:$HOME/ws/pyWS/rivet-py/.venv/lib/python3.13/site-packages" JAX_PLATFORMS=cpu .venv/bin/python bench/validation/check_autograd_matrix.py --check
 .venv/bin/python bench/compare_cifar10_torchvision_rivet_decoded.py --offline --batch 128 --workers 4 --epochs 3
@@ -171,11 +171,11 @@ targets=()
 for path in crates/rivet-core/tests/autograd/*/*.rs; do
     targets+=(--test "$(basename "$path" .rs)")
 done
-cargo test -j 6 -p rivet-core --features autograd --lib "${targets[@]}" --no-fail-fast
-cargo clippy -j 6 -p rivet-core --features autograd --lib "${targets[@]}" -- -D warnings
-cargo test -j 6 -p rivet-core --features autograd,nvidia-cuda --test autograd_cuda --test cuda_runtime --test tensor_complex -- --test-threads=1
+cargo test -j 6 -p rivet-core --lib "${targets[@]}" --no-fail-fast
+cargo clippy -j 6 -p rivet-core --lib "${targets[@]}" -- -D warnings
+cargo test -j 6 -p rivet-core --features nvidia-cuda --test autograd_cuda --test cuda_runtime --test tensor_complex -- --test-threads=1
 cargo test -j 6 -p rivet-core --features nvidia-cuda --test cuda_runtime
-cargo test -j 6 -p rivet-core --features autograd --doc VerifiedLinearProgram
+cargo test -j 6 -p rivet-core --doc VerifiedLinearProgram
 maturin develop --release -j 12 --features nvidia-cuda
 export JAX_PLATFORMS=cpu OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1
 python -m pytest -q -rs tests/autograd/ tests/tensor/test_tensor_complex.py tests/api/test_random_key.py

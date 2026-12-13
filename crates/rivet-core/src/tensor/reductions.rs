@@ -1,6 +1,5 @@
 //! Multi-axis reductions, joint statistics and scans.
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::precision;
 use crate::cpu_backend::reductions::{Aggregate, Reduction, Scan};
 use crate::{Error, Result, Shape, Storage};
@@ -183,7 +182,6 @@ impl Tensor {
         correction: usize,
         include_mean: bool,
     ) -> Result<(Self, Option<Self>)> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.aggregate_dims(
                 dims,
@@ -331,7 +329,6 @@ impl Tensor {
             .map(|m| Self::from_exact_owned_storage(m, shape.clone()))
             .transpose()?;
         let values = Self::from_exact_owned_storage(values, shape)?;
-        #[cfg(feature = "autograd")]
         let values = match op {
             Aggregate::Sum => values.record_reduction(self, &axes, None)?,
             Aggregate::Mean => values.record_reduction(self, &axes, Some(width))?,
@@ -340,7 +337,6 @@ impl Tensor {
                 values.record_statistic(self, &axes, op, width, correction)?
             }
         };
-        #[cfg(feature = "autograd")]
         let means = means
             .map(|mean| mean.record_reduction(self, &axes, Some(width)))
             .transpose()?;
@@ -426,7 +422,6 @@ impl Tensor {
             |storage| Self::from_exact_owned_storage(Storage::Cpu(storage), self.shape().clone());
         let values = wrap(values)?;
         let indices = indices.map(wrap).transpose()?;
-        #[cfg(feature = "autograd")]
         let values = match op {
             Scan::Product => values.record_cumprod(self, dim)?,
             Scan::Min | Scan::Max => values.record_index(self, || {

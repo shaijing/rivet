@@ -1,6 +1,5 @@
 //! Label-based contractions lower to existing tensor views, reductions and GEMM.
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::precision;
 use crate::cpu_backend::contractions::feature_norm;
 use crate::shape::checked_element_count;
@@ -149,7 +148,6 @@ impl Tensor {
         eps: f64,
         center: bool,
     ) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self)
             || weight.is_some_and(precision::promote)
             || bias.is_some_and(precision::promote)
@@ -227,7 +225,6 @@ impl Tensor {
             )?;
             Self::from_exact_owned_storage(Storage::Cpu(storage), self.shape().clone())?
         };
-        #[cfg(feature = "autograd")]
         let output = output.record_optional([Some(self), weight, bias], || {
             use crate::autograd::{NormRule, VjpRule};
             Ok(VjpRule::Norm(NormRule::save(
@@ -349,7 +346,6 @@ impl Term {
             let tensor = Tensor::zeros(out, left.dtype(), left.device())?;
             // An empty contracted axis can still yield a nonempty output.
             // Preserve both edges without creating enormous broadcast views.
-            #[cfg(feature = "autograd")]
             let tensor = tensor.record([&left, &right], || {
                 use crate::autograd::{ShapeRule, VjpRule};
                 Ok(VjpRule::Shape(ShapeRule::EmptyProduct(Box::new([

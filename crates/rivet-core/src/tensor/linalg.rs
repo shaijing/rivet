@@ -1,5 +1,4 @@
 use super::{ExclusiveTensor, Tensor, Tensor_, TensorId};
-#[cfg(feature = "autograd")]
 use crate::autograd::precision;
 use crate::cpu_backend::buffer::AlignedBuffer;
 use crate::cpu_backend::linalg::{self, Input, LinearFloat};
@@ -97,7 +96,6 @@ impl Tensor {
     /// The addend must have exactly the output shape; no broadcasting occurs.
     /// A zero beta ignores addend values, and a zero alpha ignores products.
     pub fn addmm(&self, lhs: &Self, rhs: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(lhs, rhs)
             && precision::eligible(self)
         {
@@ -119,7 +117,6 @@ impl Tensor {
         };
         #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(self, "addmm", addmm, self, lhs, rhs, alpha, beta)?;
-        #[cfg(feature = "autograd")]
         let output =
             output.record_affine_product(Some(self), lhs, rhs, (alpha, beta), false, "addmm")?;
         Ok(output)
@@ -127,7 +124,6 @@ impl Tensor {
 
     /// Computes `beta * self + alpha * matrix @ vector` with strict shapes.
     pub fn addmv(&self, matrix: &Self, vector: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(matrix, vector)
             && precision::eligible(self)
         {
@@ -161,7 +157,6 @@ impl Tensor {
         };
         #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(self, "addmv", addmv, self, matrix, vector, alpha, beta)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_affine_product(
             Some(self),
             matrix,
@@ -175,7 +170,6 @@ impl Tensor {
 
     /// Computes the outer product of two F32/F64 rank-1 tensors.
     pub fn outer(&self, rhs: &Self) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(self, rhs) {
             let _guard = crate::autograd::AutocastGuard::new(None);
             return policy.rounded(self)?.outer(&policy.rounded(rhs)?);
@@ -189,14 +183,12 @@ impl Tensor {
         };
         #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(self, "outer", outer, self, rhs, None, 1.0, 0.0)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_affine_product(None, self, rhs, (1., 0.), false, "outer")?;
         Ok(output)
     }
 
     /// Computes `beta * self + alpha * x * y^T` with an exact matrix addend.
     pub fn addr(&self, x: &Self, y: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(x, y)
             && precision::eligible(self)
         {
@@ -218,7 +210,6 @@ impl Tensor {
         };
         #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(self, "addr", outer, x, y, Some(self), alpha, beta)?;
-        #[cfg(feature = "autograd")]
         let output =
             output.record_affine_product(Some(self), x, y, (alpha, beta), false, "addr")?;
         Ok(output)
@@ -226,7 +217,6 @@ impl Tensor {
 
     /// Sum of absolute values of all elements of an F32/F64 tensor.
     pub fn norm_l1(&self) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.norm_l1();
         }
@@ -238,7 +228,6 @@ impl Tensor {
             )?,
             _ => dispatch!(self, "norm_l1", norm_l1, self)?,
         };
-        #[cfg(feature = "autograd")]
         let output = output.record_vector_norm(self, None, 1., "norm_l1")?;
         Ok(output)
     }
@@ -246,7 +235,6 @@ impl Tensor {
     /// Computes `A^T A` when `transpose=true`, otherwise `A A^T`.
     /// The result is a full symmetric matrix, not a triangular representation.
     pub fn gram(&self, transpose: bool) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::current_autocast()
             && precision::eligible(self)
         {
@@ -265,7 +253,6 @@ impl Tensor {
         };
         #[cfg(not(feature = "nvidia-cuda"))]
         let output = dispatch!(self, "gram", gram, self, transpose)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_gram(self, None, transpose, false, (1., 0.))?;
         Ok(output)
     }
@@ -278,7 +265,6 @@ impl Tensor {
         }
         self.check_linear_peer(rhs)?;
         let result = dispatch!(self, "symmetric_matmul", symmetric, self, rhs, upper)?;
-        #[cfg(feature = "autograd")]
         let result = result.record_symmetric(self, rhs, upper, MatrixSide::Left)?;
         Ok(result)
     }
@@ -323,7 +309,6 @@ impl Tensor {
             upper,
             unit_diagonal
         )?;
-        #[cfg(feature = "autograd")]
         let result = result.record_triangular(
             self,
             rhs,
@@ -530,7 +515,6 @@ impl ExclusiveTensor {
     pub fn into_tensor(self) -> Tensor {
         Tensor(Arc::new(Tensor_ {
             id: TensorId::new(),
-            #[cfg(feature = "autograd")]
             history: None,
             storage: Arc::new(self.storage),
             layout: self.layout,

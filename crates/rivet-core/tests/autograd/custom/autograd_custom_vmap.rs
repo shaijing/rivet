@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     DType, Device, Generator, Result, Tensor,
     autograd::{TransformError, custom_vmap, grad, try_custom_vmap, vmap},

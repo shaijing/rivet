@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     Device, Result, Tensor,
     autograd::{grad, hessian, hvp, sgd_step, value_and_grad_wrt, value_and_grad_wrt_with_aux},

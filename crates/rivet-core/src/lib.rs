@@ -1,7 +1,6 @@
 #![deny(clippy::unwrap_used)]
 
 pub mod allocator;
-#[cfg(feature = "autograd")]
 pub mod autograd;
 pub mod backend;
 mod complex;

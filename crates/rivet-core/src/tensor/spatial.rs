@@ -1,9 +1,7 @@
 //! Strided image and signal operations. The CPU kernels receive an NCHW
 //! view and write directly in the requested output order.
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::precision;
-#[cfg(feature = "autograd")]
 use crate::autograd::{SpatialRule, VjpRule};
 use crate::cpu_backend::spatial as cpu;
 use crate::{DType, Error, Result};
@@ -191,7 +189,6 @@ impl Tensor {
                 return super::spatial_cuda::pool(x, options, average);
             }
             let output = cpu::pool(x, options, average)?;
-            #[cfg(feature = "autograd")]
             let output = output.record([x], || {
                 Ok(VjpRule::Spatial(SpatialRule::pool(
                     x,
@@ -220,7 +217,6 @@ impl Tensor {
                 return super::spatial_cuda::adaptive(x, size, layout, average);
             }
             let output = cpu::adaptive(x, size, layout, average)?;
-            #[cfg(feature = "autograd")]
             let output = output.record([x], || {
                 Ok(VjpRule::Spatial(SpatialRule::pool(
                     x,
@@ -266,7 +262,6 @@ impl Tensor {
                     return super::spatial_cuda::resize(x, size, options);
                 }
                 let result = cpu::resize(x, size, options)?;
-                #[cfg(feature = "autograd")]
                 let result = result.record([x], || {
                     Ok(VjpRule::Interpolation(
                         crate::autograd::InterpolationRule::Resize {
@@ -337,7 +332,6 @@ impl Tensor {
                 return super::spatial_cuda::grid(x, &grid, options);
             }
             let y = cpu::grid(x, &grid, options)?;
-            #[cfg(feature = "autograd")]
             let y = y.record([x, &grid], || {
                 Ok(VjpRule::Grid(crate::autograd::GridRule::new(
                     x, &grid, options,
@@ -354,7 +348,6 @@ impl Tensor {
         options: ConvOptions<2>,
         transpose: bool,
     ) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(self, weight)
             && bias.is_none_or(precision::eligible)
         {
@@ -406,7 +399,6 @@ impl Tensor {
                 } else {
                     cpu::conv(x, weight, bias, options, transpose)?
                 };
-                #[cfg(feature = "autograd")]
                 let output = output.record_optional([Some(x), Some(weight), bias], || {
                     Ok(VjpRule::Spatial(SpatialRule::conv(
                         x, weight, options, transpose,
@@ -515,7 +507,6 @@ impl Tensor {
             });
         }
         let value = self.fold_layout(&windows, &shape)?;
-        #[cfg(feature = "autograd")]
         let value = value.record_index(self, || {
             if self.elem_count() == 0 {
                 return Ok(crate::autograd::IndexRule::Empty(self.shape().clone()));
@@ -553,7 +544,6 @@ impl Tensor {
             };
         }
         let y = cpu::fold_image(&x, output_size, kernel_size, options)?;
-        #[cfg(feature = "autograd")]
         let y = y.record([&x], || {
             Ok(VjpRule::Interpolation(
                 crate::autograd::InterpolationRule::fold(output_size, kernel_size, options),

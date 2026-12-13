@@ -1,6 +1,6 @@
 # 从已有计算图查询梯度
 
-在 Rust 中启用 `rivet-core/autograd`。在 Python 中从 `rivet.autograd` 导入 `Gradients`、`gradients` 和 `backward_many`。这些操作使用已记录的图，无需再次运行前向函数。函数变换 `grad(f)`、`value_and_grad(f)`、`vjp(f, ...)` 继续使用临时输入身份。
+在 Python 中从 `rivet.autograd` 导入 `Gradients`、`gradients` 和 `backward_many`。这些操作使用已记录的图，无需再次运行前向函数。函数变换 `grad(f)`、`value_and_grad(f)`、`vjp(f, ...)` 继续使用临时输入身份。
 
 | 用途 | Rust | Python | 对持久梯度槽的影响 |
 | --- | --- | --- | --- |
@@ -126,7 +126,7 @@ assert x.grad.item() == 12
 
 ```bash
 RAYON_NUM_THREADS=1 RIVET_BENCH_TRACK=1 taskset -c 4 cargo bench -j 12 -p rivet-core \
-  --bench autograd_graph --features bench-internals,autograd
+  --bench autograd_graph --features bench-internals
 RAYON_NUM_THREADS=1 .venv/bin/python bench/autograd/autograd_accumulation.py --cpu 4 --runs 7
 ```
 

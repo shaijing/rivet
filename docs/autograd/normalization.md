@@ -1,6 +1,6 @@
 # 特征归一化的梯度
 
-[LayerNorm 与 RMSNorm](../tensor/contractions.md) 支持 CPU F32、F64 输入的反向传播。Rust 需开启 `rivet-core/autograd`，Python 直接调用同一个 Rust 算子。使用 `x.supports_backward("layer_norm")` 或 `x.supports_backward("rms_norm")` 查询能力。
+[LayerNorm 与 RMSNorm](../tensor/contractions.md) 支持 CPU F32、F64 输入的反向传播。Python 直接调用同一个 Rust 算子。使用 `x.supports_backward("layer_norm")` 或 `x.supports_backward("rms_norm")` 查询能力。
 
 ## 分组和参数
 

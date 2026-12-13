@@ -31,7 +31,6 @@ impl Tensor {
                 beta
             }
         )?;
-        #[cfg(feature = "autograd")]
         let output = output.record_gram(x, Some(self), false, upper, (alpha, beta))?;
         Ok(output)
     }
@@ -61,7 +60,6 @@ impl Tensor {
                 beta
             }
         )?;
-        #[cfg(feature = "autograd")]
         let output = output.record_rank_pair(self, x, y, false, upper, (alpha, beta))?;
         Ok(output)
     }
@@ -74,7 +72,6 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(self, a) {
             let _guard = crate::autograd::AutocastGuard::new(None);
             return precision::full(self)?.gram_update(
@@ -101,7 +98,6 @@ impl Tensor {
                 beta
             }
         )?;
-        #[cfg(feature = "autograd")]
         let output = output.record_gram(a, Some(self), transpose, upper, (alpha, beta))?;
         Ok(output)
     }
@@ -133,7 +129,6 @@ impl Tensor {
                 beta
             }
         )?;
-        #[cfg(feature = "autograd")]
         let output = output.record_rank_pair(self, a, b, transpose, upper, (alpha, beta))?;
         Ok(output)
     }
@@ -157,7 +152,6 @@ impl Tensor {
     /// Adds a matrix product per broadcast batch. The addend must exactly
     /// match the resulting batch shape; no addend broadcasting occurs.
     pub fn baddbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(a, b)
             && precision::eligible(self)
         {
@@ -184,7 +178,6 @@ impl Tensor {
         let output = dispatch!(
             self, "baddbmm", batch, self, &a, &b, shape, alpha, beta, false
         )?;
-        #[cfg(feature = "autograd")]
         let output =
             output.record_affine_product(Some(self), &a, &b, (alpha, beta), false, "baddbmm")?;
         Ok(output)
@@ -192,7 +185,6 @@ impl Tensor {
     /// Adds the sum of all products across the broadcast batch dimensions.
     /// Writes every product directly into one matrix allocation.
     pub fn addbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(a, b)
             && precision::eligible(self)
         {
@@ -219,7 +211,6 @@ impl Tensor {
         let output = dispatch!(
             self, "addbmm", batch, self, &a, &b, shape, alpha, beta, true
         )?;
-        #[cfg(feature = "autograd")]
         let output =
             output.record_affine_product(Some(self), &a, &b, (alpha, beta), false, "addbmm")?;
         Ok(output)
@@ -247,7 +238,6 @@ impl Tensor {
             false,
             true
         )?;
-        #[cfg(feature = "autograd")]
         let result = result.record_symmetric(self, rhs, upper, side)?;
         Ok(result)
     }
@@ -278,7 +268,6 @@ impl Tensor {
             false,
             false
         )?;
-        #[cfg(feature = "autograd")]
         let result = result.record_triangular(self, rhs, options, false)?;
         Ok(result)
     }
@@ -316,7 +305,6 @@ impl Tensor {
             true,
             false
         )?;
-        #[cfg(feature = "autograd")]
         let result = result.record_triangular(self, rhs, options, true)?;
         Ok(result)
     }
@@ -324,7 +312,6 @@ impl Tensor {
     /// scaling. A zero coefficient clears the output without reading values.
     pub fn matrix_copy(&self, transpose: bool, alpha: f64) -> Result<Self> {
         let output = dispatch!(self, "matrix_copy", matrix_copy, self, transpose, alpha)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_matrix_copy(self, transpose, alpha)?;
         Ok(output)
     }
@@ -333,10 +320,7 @@ impl Tensor {
     /// Empty tensors are rejected. CPU F32/F64 only.
     pub fn argmax_abs(&self) -> Result<usize> {
         if self.device().is_cuda() {
-            #[cfg(feature = "autograd")]
             let data = self.detach();
-            #[cfg(not(feature = "autograd"))]
-            let data = self;
             return Ok(data
                 .flatten_all()?
                 .abs()?
@@ -487,10 +471,7 @@ fn cuda_addbmm(
             sum.add(&c.affine(beta, 0.)?)
         }
     };
-    #[cfg(feature = "autograd")]
     return crate::autograd::no_grad(run);
-    #[cfg(not(feature = "autograd"))]
-    run()
 }
 
 fn batch<T: ExtendedFloat>(

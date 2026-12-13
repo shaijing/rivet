@@ -22,7 +22,6 @@ impl Tensor {
         };
         let (a, b) = broadcast_matrix_inputs(&matrix, &rhs)?;
         let output = dispatch!(self, "solve", solve, &a, &b)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_linear_solve(&a, &b, None)?;
         if vector {
             output.squeeze(output.rank() - 1)
@@ -87,10 +86,7 @@ fn solve<T: LinearFloat + WithDType>(a: &Tensor, b: &Tensor) -> Result<Tensor> {
                 .contiguous()?
                 .to_dtype(a.dtype())
         };
-        #[cfg(feature = "autograd")]
         return crate::autograd::no_grad(solve);
-        #[cfg(not(feature = "autograd"))]
-        return solve();
     }
     finish(
         dense::solve(input::<T>(a, "solve")?, input::<T>(b, "solve")?)?,
@@ -107,17 +103,14 @@ fn determinant<T: LinearFloat + WithDType>(
         let batch = &a.dims()[..a.rank() - 2];
         let count = crate::shape::checked_element_count(batch)?;
         let matrices = a.to_dtype(DType::F64)?.reshape([count, n, n])?;
-        #[cfg(feature = "autograd")]
         let matrices = matrices.detach();
         let mut signs = Vec::with_capacity(count);
         let mut results = Vec::with_capacity(count);
-        #[cfg(feature = "autograd")]
         let mut singular = false;
         for i in 0..count {
             let matrix = matrices.get(i)?;
             let (order, parity, pivot) = super::decomposition::cuda_pivots(&matrix)?;
             let (sign, value) = if n == 0 || pivot.is_some() {
-                #[cfg(feature = "autograd")]
                 {
                     singular |= pivot.is_some();
                 }
@@ -151,7 +144,6 @@ fn determinant<T: LinearFloat + WithDType>(
                 .to_dtype(a.dtype())
         };
         let value = collect(&results)?;
-        #[cfg(feature = "autograd")]
         let value = value.record_determinant(a, log, singular)?;
         return Ok((value, if log { Some(collect(&signs)?) } else { None }));
     }
@@ -159,7 +151,6 @@ fn determinant<T: LinearFloat + WithDType>(
     let batch = &a.dims()[..a.rank() - 2];
     let value = finish(values.values, batch)?;
     let sign = values.signs.map(|s| finish(s, batch)).transpose()?;
-    #[cfg(feature = "autograd")]
     let value = value.record_determinant(a, log, values.needs_minors)?;
     Ok((value, sign))
 }

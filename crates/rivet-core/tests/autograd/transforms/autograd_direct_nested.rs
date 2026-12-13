@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     Device, Result, Tensor,
     autograd::{LinearMap, TensorSpec, grad_wrt, jvp_many, linearize, make_ir},

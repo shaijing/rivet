@@ -1,4 +1,3 @@
-#![cfg(feature = "autograd")]
 use rivet_core::{
     ConvOptions, DType, Device, Result, Shape, SpatialLayout, Tensor,
     autograd::{TensorSpec, grad_wrt, make_ir},

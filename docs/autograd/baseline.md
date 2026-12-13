@@ -40,26 +40,13 @@ Release 扩展，离线缓存，batch 128，4 workers，3 epochs。每次取第 
 
 ## 复测
 
+上表为历史构建对照。当前版本使用同一二进制比较 `no_grad`、默认模式的未追踪输入和追踪输入。
+
 在仓库根目录执行。微基准使用 Cargo 默认 bench 优化配置。下例把运行进程固定在 CPU 2，可按机器调整。Python 图像基准保持正常多核调度。
 
 ```bash
 source .venv/bin/activate
-for features in bench-internals bench-internals,autograd; do
-  exe=$(cargo bench -j 12 -p rivet-core --bench autograd_baseline \
-    --features "$features" --no-run --message-format=json | python -c '
-import json, sys
-for item in map(json.loads, sys.stdin):
-    if item.get("executable") and item["target"]["name"] == "autograd_baseline":
-        print(item["executable"])
-')
-  for i in 1 2 3; do
-    RAYON_NUM_THREADS=1 python -c '
-import os, sys
-os.sched_setaffinity(0, {2})
-os.execv(sys.argv[1], sys.argv[1:])
-' "$exe" --bench --noplot
-  done
-done
+python bench/autograd/check_autograd.py --runs 3 --cpu 2
 
 maturin develop --release -j 12
 for i in 1 2 3; do
@@ -92,7 +79,7 @@ done
 
 ## 自动微分验收
 
-参考提交 `c262e26`。在上面的机器上执行以下脚本，三个配置分别启动新进程，默认各运行三轮。按机器调整 CPU 编号，省略 `--cpu` 可使用系统调度。脚本使用 Cargo 的 bench 优化配置。在 Linux 读取内存，若启用但不追踪的分配次数与关闭 feature 不同，脚本会以非零状态退出。
+参考提交 `c262e26`。在上面的机器上执行以下脚本，三个配置分别启动新进程，默认各运行三轮。按机器调整 CPU 编号，省略 `--cpu` 可使用系统调度。脚本使用 Cargo 的 bench 优化配置。在 Linux 读取内存，若未追踪输入在默认模式和 `no_grad` 下的分配次数不同，脚本会以非零状态退出。
 
 ```bash
 .venv/bin/python bench/autograd/check_autograd.py --cpu 2

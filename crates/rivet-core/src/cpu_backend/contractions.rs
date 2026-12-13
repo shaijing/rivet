@@ -63,7 +63,6 @@ pub(crate) struct RowStats {
     origin: f64,
     mean: f64,
     denominator: f64,
-    #[cfg(feature = "autograd")]
     inverse: f64,
 }
 
@@ -77,7 +76,6 @@ impl RowStats {
         }
     }
 
-    #[cfg(feature = "autograd")]
     pub(crate) fn inverse(&self) -> f64 {
         self.inverse
     }
@@ -121,7 +119,6 @@ pub(crate) fn row_stats(
         origin,
         mean,
         denominator,
-        #[cfg(feature = "autograd")]
         inverse: if squares == 0. {
             sqrt_eps.recip()
         } else {

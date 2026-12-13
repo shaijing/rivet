@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     DType, Device, Error, Result, Tensor,
     autograd::{dynamic_fori_loop, grad, grad_wrt, is_grad_enabled, jvp, vjp, while_loop},

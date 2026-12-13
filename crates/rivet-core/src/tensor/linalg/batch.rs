@@ -8,7 +8,6 @@ impl Tensor {
     /// dimensions. transpose swaps A's last two axes before multiplication.
     /// F32/F64; the result has shape [...,M].
     pub fn batch_mv(&self, x: &Self, transpose: bool) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(self, x) {
             let _guard = crate::autograd::AutocastGuard::new(None);
             return policy
@@ -29,7 +28,6 @@ impl Tensor {
         beta: f64,
         transpose: bool,
     ) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(a, x)
             && precision::eligible(self)
         {
@@ -232,7 +230,6 @@ fn mv<T: ExtendedFloat>(
     };
     #[cfg(not(feature = "nvidia-cuda"))]
     let output = cpu()?;
-    #[cfg(feature = "autograd")]
     let output = output.record_affine_product(
         seed,
         &a,
@@ -331,9 +328,7 @@ fn solve_result<T: ExtendedFloat>(
         }
         let output = if count == 0 {
             let y = rhs.zeros_like()?;
-            #[cfg(feature = "autograd")]
-            let y = y.record_triangular(&a, &rhs, options, true)?;
-            y
+            y.record_triangular(&a, &rhs, options, true)?
         } else {
             Tensor::stack(&parts.iter().collect::<Vec<_>>(), 0)?.reshape(rhs.shape())?
         };
@@ -345,11 +340,8 @@ fn solve_result<T: ExtendedFloat>(
     }
     // Record matrix-shaped solves. The squeeze view reverses the vector
     // promotion, and the input broadcast views reduce shared batch axes.
-    #[cfg(feature = "autograd")]
     let promote =
         vector && (a.requires_grad() || rhs.requires_grad()) && crate::autograd::is_grad_enabled();
-    #[cfg(not(feature = "autograd"))]
-    let promote = false;
     let shape = if vector && !promote {
         vector_shape(rhs.dims(), options.side)
     } else {
@@ -363,7 +355,6 @@ fn solve_result<T: ExtendedFloat>(
         )?,
         shape,
     )?;
-    #[cfg(feature = "autograd")]
     let result = result.record_triangular(&a, &rhs, options, true)?;
     if promote {
         let axis = result.rank() - 1 - usize::from(options.side == MatrixSide::Right);

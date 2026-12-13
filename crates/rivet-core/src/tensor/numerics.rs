@@ -1,8 +1,6 @@
 //! Probability transforms, elementary functions and integer operators.
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::precision;
-#[cfg(feature = "autograd")]
 use crate::autograd::{ActivationRule, VjpRule};
 use crate::cpu_backend::numerics::{Pair, Unary};
 use crate::{DType, Error, Result, Storage, WithDType};
@@ -12,7 +10,6 @@ macro_rules! unary {
         #[doc = concat!("Apply `", stringify!($name), "` elementwise, preserving the input dtype.")]
         pub fn $name(&self) -> Result<Self> {
             let output = self.numeric_unary(Unary::$op, stringify!($name))?;
-            #[cfg(feature="autograd")]
             let output = output.record_unary(self,crate::autograd::LocalOp::Numeric(Unary::$op),stringify!($name))?;
             Ok(output)
         }
@@ -139,7 +136,6 @@ impl Tensor {
             _ => return Err(Error::UnsupportedBackendOperation { op: name }),
         };
         let output = Self::from_exact_owned_storage(storage, shape)?;
-        #[cfg(feature = "autograd")]
         if matches!(op, Pair::Atan2 | Pair::Hypot) {
             return output.record([&lhs, &rhs], || {
                 Ok(VjpRule::Arithmetic(
@@ -151,7 +147,6 @@ impl Tensor {
                 ))
             });
         }
-        #[cfg(feature = "autograd")]
         if matches!(op, Pair::Powi) {
             use crate::autograd::ArithmeticRule;
             return output.record([&lhs], || {
@@ -183,10 +178,7 @@ impl Tensor {
         #[cfg(feature = "nvidia-cuda")]
         if self.device().is_cuda() {
             let run = || self.cuda_probabilities(dim, mask.as_ref(), log);
-            #[cfg(feature = "autograd")]
             return crate::autograd::no_grad(run);
-            #[cfg(not(feature = "autograd"))]
-            return run();
         }
         let mask = mask
             .as_ref()
@@ -255,12 +247,10 @@ impl Tensor {
     /// Normalize each lane along `dim`. Infinite maxima share the probability
     /// equally. Any NaN makes the full lane NaN.
     pub fn softmax(&self, dim: usize) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.softmax(dim);
         }
         let output = self.normalize_probabilities(dim, None, false)?;
-        #[cfg(feature = "autograd")]
         let output =
             output.record_with_output([self], |y| ActivationRule::softmax(self, y, dim))?;
         Ok(output)
@@ -269,12 +259,10 @@ impl Tensor {
     /// Compute log probabilities directly from centered values, including
     /// logits for which the ordinary softmax would underflow.
     pub fn log_softmax(&self, dim: usize) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.log_softmax(dim);
         }
         let output = self.normalize_probabilities(dim, None, true)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_with_output([self], |y| {
             Ok(VjpRule::Activation(ActivationRule::LogSoftmax {
                 output: y.save_value("log_softmax")?,
@@ -287,13 +275,11 @@ impl Tensor {
     /// U8 nonzero entries participate. Masked positions are always zero,
     /// including in lanes with no enabled positions or with an active NaN.
     pub fn masked_softmax(&self, mask: &Self, dim: usize) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.masked_softmax(mask, dim);
         }
         check_untracked!("masked_softmax", mask);
         let output = self.normalize_probabilities(dim, Some(mask), false)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_with_output([self], |y| {
             Ok(VjpRule::Activation(ActivationRule::MaskedSoftmax {
                 output: y.save_value("masked_softmax")?,
@@ -307,7 +293,6 @@ impl Tensor {
     /// Rectify negative values. The derivative at zero is zero.
     pub fn relu(&self) -> Result<Self> {
         let output = self.numeric_unary(Unary::Relu, "relu")?;
-        #[cfg(feature = "autograd")]
         let output = output.record_with_output([self], |out| {
             Ok(VjpRule::Activation(ActivationRule::Relu(
                 out.save_value("relu")?,
@@ -320,7 +305,6 @@ impl Tensor {
     pub fn leaky_relu(&self, negative_slope: f64) -> Result<Self> {
         let op = Unary::LeakyRelu(negative_slope);
         let output = self.numeric_unary(op, "leaky_relu")?;
-        #[cfg(feature = "autograd")]
         let output =
             output.record_unary(self, crate::autograd::LocalOp::Numeric(op), "leaky_relu")?;
         Ok(output)
@@ -336,7 +320,6 @@ impl Tensor {
     pub(crate) fn special(&self, function: crate::Special) -> Result<Self> {
         let op = Unary::Special(function);
         let output = self.numeric_unary(op, function.name())?;
-        #[cfg(feature = "autograd")]
         let output =
             output.record_unary(self, crate::autograd::LocalOp::Numeric(op), function.name())?;
         Ok(output)

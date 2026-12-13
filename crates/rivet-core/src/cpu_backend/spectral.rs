@@ -64,7 +64,6 @@ impl Mapping {
         }
     }
 
-    #[cfg(feature = "autograd")]
     fn adjoint(self) -> Self {
         Self {
             input: self.output,
@@ -75,7 +74,6 @@ impl Mapping {
     }
 }
 
-#[cfg(feature = "autograd")]
 fn adjoint_norm(norm: FftNorm) -> FftNorm {
     match norm {
         FftNorm::Forward => FftNorm::Backward,
@@ -188,7 +186,6 @@ pub(crate) fn transform(
     transform_impl(x, shape, axis, n, Mapping::new(kind, norm))
 }
 
-#[cfg(feature = "autograd")]
 pub(crate) fn transform_adjoint(
     grad: &Tensor,
     axis: usize,
@@ -355,7 +352,6 @@ fn stft<T: WithDType + FftNum + FloatElement>(
     })
 }
 
-#[cfg(feature = "autograd")]
 pub(crate) fn frames_adjoint(
     grad: &Tensor,
     options: StftOptions,
@@ -371,7 +367,6 @@ pub(crate) fn frames_adjoint(
     }
 }
 
-#[cfg(feature = "autograd")]
 fn overlap_add<T: WithDType + FftNum + FloatElement>(
     grad: &Tensor,
     options: StftOptions,

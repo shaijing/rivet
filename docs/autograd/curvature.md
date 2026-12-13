@@ -65,7 +65,7 @@ assert h.matvec(Tensor([1., 2.])).numpy().tolist() == [12., 36.]
 [Rust 测试](../../crates/rivet-core/tests/autograd/applications/autograd_curvature.rs) 和 [Python 测试](../../tests/autograd/applications/test_autograd_curvature.py) 验证独立稠密参考、三对角和非方形映射、两类 Fisher、外层混合偏导、第三阶导数、空形状、结构及字节预算错误。分类 Fisher 另与固定目标分布的 JAX x64 交叉熵 Hessian 对照。
 
 ```bash
-cargo test -j 8 -p rivet-core --features autograd --test autograd_curvature
+cargo test -j 8 -p rivet-core --test autograd_curvature
 source .venv/bin/activate
 maturin develop --release -j 8
 JAX_PLATFORMS=cpu python -m pytest -q tests/autograd/applications/test_autograd_curvature.py

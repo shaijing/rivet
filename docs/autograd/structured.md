@@ -1,6 +1,6 @@
 # 结构化线性代数、叉积与协方差的梯度
 
-CPU F32 和 F64 支持一阶反传与嵌套二阶求导。Rust 启用 `rivet-core/autograd`，Python 的 `rivet.linalg` 在至少一个参数为 Tensor 时返回 Tensor，直接使用相同的 Rust 实现。
+CPU F32 和 F64 支持一阶反传与嵌套二阶求导。Python 的 `rivet.linalg` 在至少一个参数为 Tensor 时返回 Tensor，直接使用相同的 Rust 实现。
 
 | Rust Tensor 方法 | Python |
 | --- | --- |

@@ -384,7 +384,6 @@ pub(super) fn grid(x: &Tensor, grid: &Tensor, options: crate::GridSampleOptions)
             .logical_and(&ix.ge_scalar(0f64)?)?
             .logical_and(&ix.lt_scalar(w as f64)?)?;
         let ids = iy.mul_scalar(w as f64)?.add(ix)?;
-        #[cfg(feature = "autograd")]
         let ids = ids.detach();
         let ids = valid
             .where_cond(&ids, &ids.zeros_like()?)?
@@ -430,7 +429,6 @@ use crate::{
 
 #[cfg(feature = "nvidia-cuda")]
 fn convolution_value(input: &Tensor) -> Tensor {
-    #[cfg(feature = "autograd")]
     if input.requires_grad() {
         // SpatialRule records this native operation against the original inputs.
         return input.with_history(None);
@@ -564,7 +562,7 @@ pub(super) fn try_native_conv(
     Ok(Some(image_layout(output, options.layout)?))
 }
 
-#[cfg(all(feature = "nvidia-cuda", feature = "autograd"))]
+#[cfg(feature = "nvidia-cuda")]
 pub(crate) fn convolution_adjoint(
     g: &Tensor,
     other: &Tensor,
@@ -654,7 +652,7 @@ pub(crate) fn convolution_adjoint(
     }
 }
 
-#[cfg(all(feature = "nvidia-cuda", feature = "autograd"))]
+#[cfg(feature = "nvidia-cuda")]
 fn weight_gradient(
     g: &Tensor,
     input: &Tensor,

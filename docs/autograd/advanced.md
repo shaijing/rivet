@@ -1,6 +1,6 @@
 # 高级索引和函数式更新的梯度
 
-CPU F32 和 F64 支持以下操作的一阶及二阶求导。Rust 启用 `rivet-core/autograd` 后与 Python 共用[选择和写入规则](../../crates/rivet-core/src/autograd/rules/advanced.rs)。索引和掩码不接收梯度。所有更新均返回新值，原张量和先前读取的梯度快照保持不变。
+CPU F32 和 F64 支持以下操作的一阶及二阶求导。Rust 与 Python 共用[选择和写入规则](../../crates/rivet-core/src/autograd/rules/advanced.rs)。索引和掩码不接收梯度。所有更新均返回新值，原张量和先前读取的梯度快照保持不变。
 
 ## 读取
 

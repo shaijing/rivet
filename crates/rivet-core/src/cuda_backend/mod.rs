@@ -56,7 +56,6 @@ impl Buffer {
     fn context(&self) -> &Arc<cuda_core::Context> {
         with_buffer!(self, |x| x.context())
     }
-    #[cfg(feature = "autograd")]
     pub(crate) fn program_ptr(&self) -> Result<u64> {
         match self {
             Self::F32(_) | Self::F64(_) => Ok(self.ptr()),
@@ -135,7 +134,6 @@ pub struct CudaTensor {
     allocation: Arc<Allocation>,
     shape: Shape,
     device: CudaDevice,
-    #[cfg(feature = "autograd")]
     history: Option<Arc<crate::autograd::graph::Node>>,
 }
 
@@ -170,18 +168,10 @@ impl CudaTensor {
         &self.allocation.data
     }
     pub fn requires_grad(&self) -> bool {
-        #[cfg(feature = "autograd")]
-        {
-            self.history.is_some()
-        }
-        #[cfg(not(feature = "autograd"))]
-        {
-            false
-        }
+        self.history.is_some()
     }
     pub fn detach(&self) -> Self {
         Self {
-            #[cfg(feature = "autograd")]
             history: None,
             ..self.clone()
         }
@@ -189,7 +179,6 @@ impl CudaTensor {
     // Only the graph edge is retained. No CPU allocation is kept by the
     // transfer itself and no device values are copied back to record it.
     pub(crate) fn with_source(self, _t: &Tensor) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if _t.requires_grad() && crate::autograd::is_grad_enabled() {
             let output = Self::placeholder(_t)?
                 .record_shape(_t, || crate::autograd::ShapeRule::Copy(Device::Cpu))?;
@@ -200,11 +189,9 @@ impl CudaTensor {
         }
         Ok(self)
     }
-    #[cfg(feature = "autograd")]
     fn placeholder(t: &Tensor) -> Result<Tensor> {
         Tensor::zeros((), t.dtype(), &Device::Cpu)?.broadcast_as(t.shape())
     }
-    #[cfg(feature = "autograd")]
     // The proxy carries the correct edge and logical shape but no values.
     // Read kernel inputs from buffer(), never from this metadata view.
     pub(crate) fn source(&self) -> Result<Tensor> {
@@ -223,7 +210,6 @@ impl CudaTensor {
             .download_bytes
             .fetch_add(self.storage_bytes(), Relaxed);
         d.counters.synchronizations.fetch_add(1, Relaxed);
-        #[cfg(feature = "autograd")]
         if self.requires_grad() {
             return t.record_shape(&self.source()?, || {
                 crate::autograd::ShapeRule::Copy(Device::Cpu)
@@ -235,7 +221,6 @@ impl CudaTensor {
         let buffer = self.copy_buffer(d)?;
         d.counters.copy_bytes.fetch_add(buffer.bytes(), Relaxed);
         let result = d.wrap(self.shape.clone(), buffer)?;
-        #[cfg(feature = "autograd")]
         if self.requires_grad() {
             return result.with_source(&self.source()?);
         }
@@ -370,7 +355,6 @@ impl CudaComplexTensor {
             d.fft_in_place(&mut buffer, len, inner, inverse, scale)?;
         }
         let packed = d.wrap(shape, buffer)?;
-        #[cfg(feature = "autograd")]
         let packed = if self.packed.requires_grad() && crate::autograd::is_grad_enabled() {
             let proxy =
                 Tensor::zeros((), packed.dtype(), &Device::Cpu)?.broadcast_as(packed.shape())?;
@@ -399,7 +383,6 @@ impl CudaComplexTensor {
 /// A cuFFT transform is linear, requiring no stored device activation.
 /// Its transpose first transforms at the forward FFT length, then undoes
 /// the input crop/padding. Higher orders alternate the same pair of maps.
-#[cfg(feature = "autograd")]
 #[derive(Clone)]
 pub(crate) struct CudaFftRule {
     device: CudaDevice,
@@ -411,7 +394,6 @@ pub(crate) struct CudaFftRule {
     adjoint: bool,
 }
 
-#[cfg(feature = "autograd")]
 impl CudaFftRule {
     fn evaluate(&self, slot: &Tensor, adjoint: bool) -> Result<Tensor> {
         // Only the host interpreter owns the AD slot. Its value is
@@ -453,7 +435,6 @@ impl CudaFftRule {
     }
 }
 
-#[cfg(feature = "autograd")]
 impl CudaTensor {
     /// Callers must arrange ordered access on the allocation's own stream.
     pub(crate) fn exclusive_buffer(&mut self) -> Option<&mut Buffer> {

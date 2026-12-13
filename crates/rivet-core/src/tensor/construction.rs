@@ -116,7 +116,6 @@ impl Tensor {
     ) -> Self {
         Self(Arc::new(Tensor_ {
             id: super::TensorId::new(),
-            #[cfg(feature = "autograd")]
             history: None,
             storage,
             layout,

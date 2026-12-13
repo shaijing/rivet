@@ -1,5 +1,4 @@
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::{IndexRule, OrderingRule, VjpRule, is_grad_enabled};
 use crate::cpu_backend::ordering::{Order, Outputs};
 use crate::{Error, Result, Shape, Storage};
@@ -138,15 +137,12 @@ impl Tensor {
             return self.cuda_ordered(dim, op, outputs, shape);
         }
         let count = shape.checked_elem_count()?;
-        #[cfg(feature = "autograd")]
         let track =
             self.requires_grad() && is_grad_enabled() && !matches!(outputs, Outputs::Indices);
-        #[cfg(feature = "autograd")]
         let masked = matches!(
             op,
             Order::NanExtreme { .. } | Order::NanSum | Order::NanMean
         );
-        #[cfg(feature = "autograd")]
         let outputs = if track && !masked {
             Outputs::Both
         } else {
@@ -157,7 +153,6 @@ impl Tensor {
             data.order(self.layout(), dim, op, outputs, count)?
         };
         let primary = Self::from_exact_owned_storage(Storage::Cpu(primary), shape)?;
-        #[cfg(feature = "autograd")]
         if track && masked {
             // Keep the native primal (including NaN for an empty mean).
             // The derivative is a fixed masked reduction. Exact equality
@@ -176,7 +171,6 @@ impl Tensor {
             let value = primary.record_masked(self, &selected, &[dim], average)?;
             return Ok((value, None));
         }
-        #[cfg(feature = "autograd")]
         if track && let Order::Quantile(q) = op {
             let mut dims = primary.dims().to_vec();
             dims.push(2);
@@ -194,7 +188,6 @@ impl Tensor {
         let indices = indices
             .map(|i| Self::from_exact_owned_storage(Storage::Cpu(i), primary.shape().clone()))
             .transpose()?;
-        #[cfg(feature = "autograd")]
         if track {
             // A value-selecting reduction is a gather of width one followed
             // by an optional squeeze. Its index output is always discrete.

@@ -78,7 +78,6 @@ impl Tensor {
             return matrix.solve(b);
         }
         let output = dispatch!(self, "sparse_solve", solve, self, rows, cols, b)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_linear_solve(self, b, Some((rows, cols)))?;
         Ok(output)
     }

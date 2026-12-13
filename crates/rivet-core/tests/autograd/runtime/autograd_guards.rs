@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     AdvancedIndex, DType, Device, Error, Generator, PaddingSide, Result, StftOptions, Tensor,
     autograd::{AutogradErrorKind, no_grad},

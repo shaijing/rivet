@@ -202,7 +202,6 @@ fn product(
     )))
 }
 
-#[cfg(feature = "autograd")]
 pub(crate) fn conv_input_grad(
     grad: &Tensor,
     weight: &Tensor,
@@ -216,7 +215,6 @@ pub(crate) fn conv_input_grad(
 
 // Reversing a transposed product exchanges x and g in the weight VJP.
 // The same ordinary cross-correlation coordinates then apply to both cases.
-#[cfg(feature = "autograd")]
 pub(crate) fn conv_weight_grad(
     grad: &Tensor,
     x: &Tensor,
@@ -340,7 +338,6 @@ pub(crate) fn fold_image(
 
 /// Transpose of fold_image. The forward validated the window geometry and
 /// column count. Invalid positions in a padded window receive exactly zero.
-#[cfg(feature = "autograd")]
 pub(crate) fn unfold_image(
     grad: &Tensor,
     [kh, kw]: [usize; 2],

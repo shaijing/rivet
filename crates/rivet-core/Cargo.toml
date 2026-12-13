@@ -11,11 +11,11 @@ description = "Core tensor types, storage, layouts, and operations for Rivet"
 cuda-core = { version = "=0.5.1", optional = true }
 cudarc = { workspace = true, optional = true, features = ["nvrtc", "cublas", "cufft", "cudnn"] }
 rivet-kernels = { workspace = true, optional = true, features = ["embedded-ptx"] }
-libloading = { version = "0.9", optional = true }
+libloading = "0.9"
 bytemuck = { version = "1", optional = true }
 py_literal = { version = "0.4", optional = true }
 safetensors = { version = "0.8", optional = true }
-tempfile = { version = "3", optional = true }
+tempfile = "3"
 zip = { version = "9.8", default-features = false, features = ["deflate"], optional = true }
 gemm = { version = "0.19.0", default-features = false, features = ["std", "rayon", "f16"] }
 getrandom = "0.4"
@@ -26,24 +26,21 @@ rayon = "1"
 rustfft = "6.4.1"
 rivet-blas-sys = { version = "0.1.4", features = ["lapacke"] }
 thiserror.workspace = true
-serde_json = { workspace = true, optional = true }
+serde_json.workspace = true
 
 [build-dependencies]
 pkg-config = "0.3"
 
 [dev-dependencies]
 criterion.workspace = true
-serde_json.workspace = true
 syn = { version = "2", features = ["full"] }
-tempfile = "3"
 
 [features]
 # Dynamically loaded extensions cannot assume spare initial-exec TLS.
 extension-tls = ["mimalloc/local_dynamic_tls"]
 default = []
 nvidia-cuda = ["dep:cuda-core", "dep:cudarc", "dep:rivet-kernels"]
-autograd = ["dep:serde_json", "dep:libloading", "dep:tempfile"]
-tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
+tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:zip"]
 
 # Makes narrowly scoped internal measurement helpers available to Criterion
 # targets without committing them to the normal public API.
@@ -103,11 +100,9 @@ required-features = ["bench-internals"]
 
 [[example]]
 name = "curvature_regularization"
-required-features = ["autograd"]
 
 [[example]]
 name = "pinn"
-required-features = ["autograd"]
 
 # Keep each integration test independently runnable by its original target name.
 

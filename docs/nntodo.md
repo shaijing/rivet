@@ -156,7 +156,7 @@ nsys profile --trace=cuda,cudnn,cublas --sample=none --cpuctxsw=none \
   --output rivet-resnet target/release/examples/resnet "${args[@]}"
 nsys stats --report cuda_gpu_kern_sum,cuda_api_sum rivet-resnet.nsys-rep
 
-cargo test -j 12 -p rivet-core --features nvidia-cuda,autograd --test autograd_cuda
+cargo test -j 12 -p rivet-core --features nvidia-cuda --test autograd_cuda
 cargo test -j 12 -p rivet-nn --features nvidia-cuda --tests
 maturin develop -j 12 --features nvidia-cuda
 ```

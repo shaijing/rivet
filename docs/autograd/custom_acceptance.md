@@ -68,7 +68,7 @@ fn checked() -> Result<()> {
 ## 复现
 
 ```bash
-cargo test -j 8 -p rivet-core --features autograd --test autograd_staged_custom --test autograd_custom --test autograd_checked_custom
+cargo test -j 8 -p rivet-core --test autograd_staged_custom --test autograd_custom --test autograd_checked_custom
 source .venv/bin/activate
 maturin develop --release -j 12
 JAX_PLATFORMS=cpu python -m pytest -q \

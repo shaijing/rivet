@@ -121,7 +121,6 @@ fn only_scalar_outputs_have_an_implicit_seed() {
     }
 }
 
-#[cfg(feature = "autograd")]
 #[test]
 fn expected_errors_match_rust_categories() {
     use rivet_core::autograd::AutogradErrorKind::*;

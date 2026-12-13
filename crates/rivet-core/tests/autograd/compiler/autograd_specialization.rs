@@ -1,4 +1,3 @@
-#![cfg(feature = "autograd")]
 use rivet_core::{
     Device, RandomKey, Result, Tensor,
     autograd::{Expr, PrimitiveId, PrimitiveRegistry, TensorSpec, jit_with_static, make_ir},

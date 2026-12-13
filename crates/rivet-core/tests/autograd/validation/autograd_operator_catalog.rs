@@ -1,4 +1,3 @@
-#![cfg(feature = "autograd")]
 use rivet_core::{
     BackendOp, DType, Device, Error, Result, Tensor,
     autograd::{AutogradErrorKind, PrimitiveRegistry, TensorSpec, grad, make_ir},

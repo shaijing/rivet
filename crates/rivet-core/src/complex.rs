@@ -124,7 +124,6 @@ impl ComplexTensor {
     fn component(&self, index: usize) -> Result<Tensor> {
         // A fixed read has a directly transposable tape fragment. Ordinary
         // untracked reads can expose the corresponding strided view.
-        #[cfg(feature = "autograd")]
         if self.packed.requires_grad() {
             let ids = Tensor::from_slice(&[index as u8], 1, self.device())?;
             return self
@@ -266,7 +265,6 @@ impl ComplexTensor {
     }
 }
 
-#[cfg(feature = "autograd")]
 impl ComplexTensor {
     pub fn require_grad(&self) -> Result<Self> {
         Self::from_packed(self.packed.require_grad()?)

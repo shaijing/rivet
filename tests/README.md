@@ -18,7 +18,7 @@
 ```bash
 .venv/bin/python -m pytest -q tests/autograd/
 .venv/bin/python -m pytest -q tests/autograd/transforms/test_autograd_vmap.py
-cargo test -j 12 -p rivet-core --features autograd --test autograd_vmap
+cargo test -j 12 -p rivet-core --test autograd_vmap
 ```
 
 新增嵌套 Rust 集成测试时，在 [Cargo.toml](../crates/rivet-core/Cargo.toml) 中添加对应的 `[[test]]`，沿用文件名作为目标名。pytest 会递归收集 `test_*.py`，文件名应在整个测试树中保持唯一。

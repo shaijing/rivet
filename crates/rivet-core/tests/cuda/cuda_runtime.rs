@@ -115,7 +115,6 @@ fn fft_round_trip_strides_and_normalization() -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "autograd")]
 #[test]
 fn transfer_and_fourier_adjoints() -> Result<()> {
     use rivet_core::autograd::{complex_jvp, complex_vjp, grad};
@@ -146,7 +145,6 @@ fn transfer_and_fourier_adjoints() -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "autograd")]
 #[test]
 fn resized_fourier_rules_dispatch_device_kernels_for_every_sweep() -> Result<()> {
     use rivet_core::autograd::{complex_grad, complex_jvp, complex_linearize};
@@ -277,7 +275,6 @@ fn unified_tensor_execution() -> Result<()> {
 }
 
 #[test]
-#[cfg(feature = "autograd")]
 fn unified_tensor_backward() -> Result<()> {
     let gpu = Device::cuda(0)?;
     let x = Tensor::from_slice(&[1f32, 2., 3., 4.], [2, 2], &Device::Cpu)?.require_grad()?;
@@ -315,7 +312,6 @@ fn unified_streams_share_location_and_preserve_copy_order() -> Result<()> {
 }
 
 #[test]
-#[cfg(feature = "autograd")]
 fn unified_view_backward() -> Result<()> {
     let gpu = Device::cuda(0)?;
     let x = Tensor::from_slice(&[1f64, 2., 3., 4.], 4, &gpu)?.require_grad()?;
@@ -412,7 +408,6 @@ fn eager_extrema_and_unary_dispatch() -> Result<()> {
 }
 
 #[test]
-#[cfg(feature = "autograd")]
 fn eager_extrema_split_tied_gradients_without_host_transfers() -> Result<()> {
     let device = CudaDevice::new(0)?;
     let gpu = Device::Cuda(device.clone());

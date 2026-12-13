@@ -188,7 +188,6 @@ impl Tensor {
                 })
             })?
         };
-        #[cfg(feature = "autograd")]
         let output = output.record_masked(&input, &mask, &axes, mean)?;
         Ok(output)
     }

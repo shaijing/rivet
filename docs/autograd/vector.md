@@ -1,6 +1,6 @@
 # 向量范数、特征归一化和余弦相似度求导
 
-Rust 开启 `rivet-core/autograd` 后，CPU F32、F64 支持以下入口的一阶反传和两层函数变换。Python 的 Tensor 方法和 `rivet.linalg.norm`、`rivet.linalg.norm_l1` 调用相同规则。前向参数见[向量统计](../tensor/linear.md)。
+CPU F32、F64 支持以下入口的一阶反传和两层函数变换。Python 的 Tensor 方法和 `rivet.linalg.norm`、`rivet.linalg.norm_l1` 调用相同规则。前向参数见[向量统计](../tensor/linear.md)。
 
 | 入口 | 输入与形状 | 反传约定 |
 | --- | --- | --- |

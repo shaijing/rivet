@@ -40,7 +40,6 @@ fn logical_children_replay_existing_streams() -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "autograd")]
 #[test]
 fn nested_streams_match_outer_to_inner_folds_and_checkpoint_replay() -> Result<()> {
     use rivet_core::autograd::{

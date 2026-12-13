@@ -65,7 +65,7 @@ Python 的 argnums 以声明位置选择显式传入的参数，包括关键词�
 [Rust 测试](../../crates/rivet-core/tests/autograd/validation/autograd_public_api.rs)与 Python 读取[同一份 CPU F64 用例](../../crates/rivet-core/tests/fixtures/autograd_extensions.json)。在 `x=2`、方向 `d=3` 处，平方函数的梯度为 4，二阶导数为 2，沿方向的二阶 Taylor 系数为 9，二阶方向导数为 18。单样本的 Gauss–Newton 与经验 Fisher 乘积均为 48。稀疏 Jacobian 和 Hessian 复用上述梯度与二阶导数。以 2 为初值，常数斜率 2 在单位时间上积分得到 4。单变量岭回归解为 `x*d/(x*x+x)=1`。
 
 ```bash
-cargo test -j 12 -p rivet-core --features autograd --test autograd_public_api
+cargo test -j 12 -p rivet-core --test autograd_public_api
 maturin develop -j 12
 .venv/bin/python -m pytest -q tests/autograd/validation/test_autograd_public_api.py
 ```

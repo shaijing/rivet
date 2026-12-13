@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     Device, Result, Tensor,
     autograd::{OdeOptions, OdeStrategy, SolveOptions, implicit_ridge, ode_solve, vjp_many},

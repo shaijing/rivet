@@ -11,7 +11,6 @@ impl Tensor {
             return self.t()?.cholesky(false)?.t()?.contiguous();
         }
         let output = dispatch!(self, "cholesky", factor, self)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_cholesky(self)?;
         Ok(output)
     }
@@ -54,7 +53,6 @@ fn factor<T: LinearFloat>(a: &Tensor) -> Result<Tensor> {
         }
         let batches = a.elem_count() / n / n;
         let wide = a.to_dtype(DType::F64)?.reshape([batches, n, n])?;
-        #[cfg(feature = "autograd")]
         let wide = wide.detach();
         let mut result = Vec::with_capacity(batches);
         for batch in 0..batches {

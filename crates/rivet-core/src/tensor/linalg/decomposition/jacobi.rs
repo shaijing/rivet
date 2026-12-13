@@ -6,7 +6,6 @@ use crate::{DType, Result, Tensor, WithDType};
 
 fn scalar(t: &Tensor) -> Result<f64> {
     if t.device().is_cuda() {
-        #[cfg(feature = "autograd")]
         let t = t.detach();
         let value = t.cpu()?.to_scalar::<f64>()?;
         return if value.is_finite() {
@@ -25,15 +24,7 @@ fn scalar(t: &Tensor) -> Result<f64> {
 }
 
 pub(super) fn tracking(t: &Tensor) -> bool {
-    #[cfg(feature = "autograd")]
-    {
-        t.requires_grad() && crate::autograd::is_grad_enabled()
-    }
-    #[cfg(not(feature = "autograd"))]
-    {
-        let _ = t;
-        false
-    }
+    t.requires_grad() && crate::autograd::is_grad_enabled()
 }
 
 fn rotate(columns: &mut [Tensor], i: usize, j: usize, c: &Tensor, s: &Tensor) -> Result<()> {

@@ -26,10 +26,10 @@ fn baseline(c: &mut Criterion) {
         TENSOR_METADATA_BYTES
     );
 
+    let _mode = rivet_core::autograd::GradModeGuard::new(
+        std::env::var_os("RIVET_BENCH_NO_GRAD").is_none(),
+    );
     let tracked = std::env::var_os("RIVET_BENCH_TRACK").is_some();
-    #[cfg(not(feature = "autograd"))]
-    assert!(!tracked, "recording requires the autograd feature");
-    #[cfg(feature = "autograd")]
     let (x, y) = if tracked {
         (x.require_grad().unwrap(), y.require_grad().unwrap())
     } else {
@@ -47,7 +47,6 @@ fn baseline(c: &mut Criterion) {
             out = out.mul(&one).unwrap();
         }
         memory("50k_products");
-        #[cfg(feature = "autograd")]
         if tracked {
             out.sum_all().unwrap().backward().unwrap();
             memory("backward");

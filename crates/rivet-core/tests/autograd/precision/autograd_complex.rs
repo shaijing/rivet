@@ -1,4 +1,3 @@
-#![cfg(feature = "autograd")]
 use rivet_core::{
     ComplexTensor as C, Device, FftNorm, Result, Tensor,
     autograd::{

@@ -1,6 +1,6 @@
 # 数学函数、概率与张量组合的梯度
 
-Rust 使用 `rivet-core/autograd`，Python 扩展默认启用。以下接口沿用原来的前向计算。梯度支持 CPU F32 和 F64。按操作名和 dtype 调用 `supports_backward` 可查询一阶能力。
+以下接口沿用原来的前向计算。梯度支持 CPU F32 和 F64。按操作名和 dtype 调用 `supports_backward` 可查询一阶能力。
 
 ## 数学函数
 

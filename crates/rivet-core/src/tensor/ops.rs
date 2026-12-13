@@ -1,9 +1,6 @@
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::graph::ProductOp;
-#[cfg(feature = "autograd")]
 use crate::autograd::precision;
-#[cfg(feature = "autograd")]
 use crate::autograd::{ActivationRule, ArithmeticRule, LocalOp, VjpRule};
 use crate::ops::{BinaryOp, CmpOp, ElementwiseOp, ReduceOp, UnaryOp};
 use crate::storage::Storage;
@@ -43,7 +40,6 @@ impl Tensor {
         let rhs_storage = rhs.storage();
         let storage = Storage::binary(lhs_storage, self.layout(), rhs_storage, rhs.layout(), op)?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         if matches!(op, BinaryOp::Minimum | BinaryOp::Maximum) {
             return output.record_pair(self, rhs, _split);
         }
@@ -51,7 +47,6 @@ impl Tensor {
     }
 
     fn broadcast_binary(&self, rhs: &Self, op: BinaryOp) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote_pair(self, rhs) {
             return precision::full(self)?.broadcast_binary(&precision::full(rhs)?, op);
         }
@@ -103,45 +98,37 @@ impl Tensor {
     }
 
     pub fn add(&self, rhs: &Self) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote_pair(self, rhs) {
             return precision::full(self)?.add(&precision::full(rhs)?);
         }
         let output = self.binary(rhs, BinaryOp::Add)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_add(self, rhs)?;
         Ok(output)
     }
 
     pub fn sub(&self, rhs: &Self) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote_pair(self, rhs) {
             return precision::full(self)?.sub(&precision::full(rhs)?);
         }
         let output = self.binary(rhs, BinaryOp::Sub)?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self, rhs], || Ok(VjpRule::Arithmetic(ArithmeticRule::Sub)))?;
         Ok(output)
     }
 
     pub fn mul(&self, rhs: &Self) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote_pair(self, rhs) {
             return precision::full(self)?.mul(&precision::full(rhs)?);
         }
         let output = self.binary(rhs, BinaryOp::Mul)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_mul(self, rhs)?;
         Ok(output)
     }
 
     pub fn div(&self, rhs: &Self) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote_pair(self, rhs) {
             return precision::full(self)?.div(&precision::full(rhs)?);
         }
         let output = self.binary(rhs, BinaryOp::Div)?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self, rhs], || {
             let denominator = rhs.save_value("div")?;
             let numerator = if !rhs.requires_grad() {
@@ -189,20 +176,17 @@ impl Tensor {
 
     pub fn add_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
         let output = self.binary_scalar(rhs, BinaryOp::Add)?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || Ok(VjpRule::Add))?;
         Ok(output)
     }
 
     pub fn sub_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
         let output = self.binary_scalar(rhs, BinaryOp::Sub)?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || Ok(VjpRule::Arithmetic(ArithmeticRule::Sub)))?;
         Ok(output)
     }
 
     pub fn mul_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if self.requires_grad() && crate::autograd::is_grad_enabled() {
             return self.broadcast_mul(&Self::full(rhs, (), self.device())?);
         }
@@ -210,7 +194,6 @@ impl Tensor {
     }
 
     pub fn div_scalar<T: WithDType>(&self, rhs: T) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if self.requires_grad() && crate::autograd::is_grad_enabled() {
             return self.broadcast_div(&Self::full(rhs, (), self.device())?);
         }
@@ -219,14 +202,12 @@ impl Tensor {
 
     pub fn neg(&self) -> Result<Self> {
         let output = self.unary(UnaryOp::Neg)?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || Ok(VjpRule::Arithmetic(ArithmeticRule::Neg)))?;
         Ok(output)
     }
 
     pub fn abs(&self) -> Result<Self> {
         let output = self.unary(UnaryOp::Abs)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_unary(self, LocalOp::Abs, "abs")?;
         Ok(output)
     }
@@ -239,7 +220,6 @@ impl Tensor {
         let storage = self.storage();
         let storage = Storage::affine(storage, self.layout(), mul, add)?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || Ok(VjpRule::Scale(mul)))?;
         Ok(output)
     }
@@ -252,7 +232,6 @@ impl Tensor {
         let storage = self.storage();
         let storage = Storage::elu(storage, self.layout(), alpha)?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record_unary(self, LocalOp::Elu(alpha), "elu")?;
         Ok(output)
     }
@@ -265,7 +244,6 @@ impl Tensor {
         let storage = self.storage();
         let storage = Storage::powf(storage, self.layout(), exponent)?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record_unary(self, LocalOp::Power(exponent), "powf")?;
         Ok(output)
     }
@@ -291,7 +269,6 @@ impl Tensor {
             Storage::pow(lhs_storage, self.layout(), rhs_storage, rhs.layout())
         })?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self, rhs], || {
             Ok(VjpRule::Arithmetic(ArithmeticRule::Power {
                 base: self.save_value("pow")?,
@@ -320,7 +297,6 @@ impl Tensor {
 
     /// Computes the dot product of two same-shaped floating-point vectors.
     pub fn dot(&self, rhs: &Self) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(self, rhs) {
             return policy.product(self, rhs, precision::Product::Dot);
         }
@@ -343,21 +319,18 @@ impl Tensor {
             Storage::dot(lhs_storage, self.layout(), rhs_storage, rhs.layout())
         })?;
         let output = Self::from_exact_owned_storage(storage, Shape::from(()))?;
-        #[cfg(feature = "autograd")]
         let output = output.record_product(self, rhs, ProductOp::Dot)?;
         Ok(output)
     }
 
     /// Computes the Frobenius/L2 norm of all elements.
     pub fn norm(&self) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.norm();
         }
         let storage = self.storage();
         let storage = Storage::norm(storage, self.layout())?;
         let output = Self::from_exact_owned_storage(storage, Shape::from(()))?;
-        #[cfg(feature = "autograd")]
         let output = output.record_vector_norm(self, None, 2., "norm")?;
         Ok(output)
     }
@@ -376,7 +349,6 @@ impl Tensor {
             (1, 2) => return self.unsqueeze(0)?.matmul(rhs)?.squeeze(0),
             _ => {}
         }
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(self, rhs) {
             return policy.product(self, rhs, precision::Product::Matrix);
         }
@@ -410,7 +382,6 @@ impl Tensor {
             Storage::matmul(lhs_storage, self.layout(), rhs_storage, rhs.layout())
         })?;
         let output = Self::from_exact_owned_storage(storage, output_shape)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_product(self, rhs, ProductOp::Matmul)?;
         Ok(output)
     }
@@ -441,7 +412,6 @@ impl Tensor {
             let y = self.broadcast_matmul(&rhs.unsqueeze(1)?)?;
             return y.squeeze(y.rank() - 1);
         }
-        #[cfg(feature = "autograd")]
         if let Some(policy) = precision::pair(self, rhs) {
             return policy.product(self, rhs, precision::Product::Batched);
         }
@@ -511,7 +481,6 @@ impl Tensor {
         } else {
             lhs.cpu_broadcast_matmul(&rhs, Shape::from(output_dims))?
         };
-        #[cfg(feature = "autograd")]
         let output = output.record_product(&lhs, &rhs, ProductOp::Matmul)?;
         Ok(output)
     }
@@ -533,7 +502,6 @@ impl Tensor {
             dims.remove(dim);
         }
         let output = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
-        #[cfg(feature = "autograd")]
         if matches!(op, ReduceOp::Min | ReduceOp::Max) {
             return output.record_extreme(self, &[dim]);
         }
@@ -544,7 +512,6 @@ impl Tensor {
         let storage = self.storage();
         let storage = Storage::reduce_all(storage, self.layout(), op)?;
         let output = Self::from_exact_owned_storage(storage, Shape::from(()))?;
-        #[cfg(feature = "autograd")]
         if self.requires_grad()
             && crate::autograd::is_grad_enabled()
             && matches!(op, ReduceOp::Min | ReduceOp::Max)
@@ -555,12 +522,10 @@ impl Tensor {
     }
 
     fn sum_axis(&self, dim: usize, keepdim: bool) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.sum_axis(dim, keepdim);
         }
         let output = self.reduce_dim(dim, keepdim, ReduceOp::Sum)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_reduction(self, &[dim], None)?;
         Ok(output)
     }
@@ -574,11 +539,9 @@ impl Tensor {
     }
 
     pub fn sum_all(&self) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.sum_all();
         }
-        #[cfg(feature = "autograd")]
         if self.requires_grad() {
             // Match Python's sum over all axes, including the identity on a
             // scalar (preserve -0.0) and the single-axis vector fast path.
@@ -593,7 +556,6 @@ impl Tensor {
     }
 
     fn mean_axis(&self, dim: usize, keepdim: bool) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.mean_axis(dim, keepdim);
         }
@@ -609,7 +571,6 @@ impl Tensor {
             dims.remove(dim);
         }
         let output = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
-        #[cfg(feature = "autograd")]
         let output = output.record_reduction(self, &[dim], Some(self.dims()[dim]))?;
         Ok(output)
     }
@@ -623,7 +584,6 @@ impl Tensor {
     }
 
     pub fn mean_all(&self) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.mean_all();
         }
@@ -632,14 +592,12 @@ impl Tensor {
         }
         let storage = Storage::mean_all(self.storage(), self.layout())?;
         let output = Self::from_exact_owned_storage(storage, Shape::from(()))?;
-        #[cfg(feature = "autograd")]
         let output = output.record_reduction(self, &[], Some(self.elem_count()))?;
         Ok(output)
     }
 
     /// Computes cumulative sums along one dimension.
     pub fn cumsum(&self, dim: usize) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.cumsum(dim);
         }
@@ -653,31 +611,23 @@ impl Tensor {
         let storage = self.storage();
         let storage = Storage::cumsum(storage, self.layout(), dim)?;
         let output = Self::from_exact_owned_storage(storage, self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record_shape(self, || crate::autograd::ShapeRule::Cumsum(dim))?;
         Ok(output)
     }
 
     fn log_sum_exp_dim(&self, dim: usize) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.log_sum_exp_dim(dim);
         }
         self.dim(dim)?;
         let output = if self.device().is_cuda() {
-            let run = || self.cuda_log_sum_exp_dim(dim);
-            #[cfg(feature = "autograd")]
-            let value = crate::autograd::no_grad(run)?;
-            #[cfg(not(feature = "autograd"))]
-            let value = run()?;
-            value
+            crate::autograd::no_grad(|| self.cuda_log_sum_exp_dim(dim))?
         } else {
             let storage = Storage::log_sum_exp(self.storage(), self.layout(), dim)?;
             let mut dims = self.dims().to_vec();
             dims.remove(dim);
             Self::from_exact_owned_storage(storage, Shape::from(dims))?
         };
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || {
             Ok(VjpRule::Activation(ActivationRule::LogSumExp {
                 input: self.save_value("log_sum_exp")?,
@@ -810,7 +760,6 @@ impl Tensor {
             dims.remove(dim);
         }
         let value = Self::from_exact_owned_storage(storage, Shape::from(dims))?;
-        #[cfg(feature = "autograd")]
         let value = value.record_statistic(
             self,
             &[dim],
@@ -830,7 +779,6 @@ impl Tensor {
     }
 
     fn cmp_tensor(&self, rhs: &Self, op: CmpOp) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         for t in [self, rhs] {
             if let Some(node) = t.history() {
                 node.layer.mark_opaque();
@@ -855,7 +803,6 @@ impl Tensor {
     }
 
     fn cmp_scalar_tensor<T: WithDType>(&self, scalar: T, op: CmpOp) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if let Some(node) = self.history() {
             node.layer.mark_opaque();
         }
@@ -938,7 +885,6 @@ impl Tensor {
 
     pub fn exp(&self) -> Result<Self> {
         let output = self.elementwise_value(ElementwiseOp::Exp)?;
-        #[cfg(feature = "autograd")]
         let output =
             output.record_with_output([self], |out| crate::autograd::UnaryRule::exp(self, out))?;
         Ok(output)
@@ -946,7 +892,6 @@ impl Tensor {
 
     pub fn log(&self) -> Result<Self> {
         let output = self.elementwise_value(ElementwiseOp::Log)?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || {
             Ok(VjpRule::Activation(ActivationRule::Log(
                 self.save_value("log")?,
@@ -957,35 +902,30 @@ impl Tensor {
 
     pub fn log1p(&self) -> Result<Self> {
         let output = self.elementwise_value(ElementwiseOp::Log1p)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_unary(self, LocalOp::Log1p, "log1p")?;
         Ok(output)
     }
 
     pub fn expm1(&self) -> Result<Self> {
         let output = self.elementwise_value(ElementwiseOp::Expm1)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_unary(self, LocalOp::Expm1, "expm1")?;
         Ok(output)
     }
 
     pub fn sqrt(&self) -> Result<Self> {
         let output = self.elementwise_value(ElementwiseOp::Sqrt)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_unary(self, LocalOp::Sqrt, "sqrt")?;
         Ok(output)
     }
 
     pub fn recip(&self) -> Result<Self> {
         let output = self.elementwise_value(ElementwiseOp::Recip)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_unary(self, LocalOp::Reciprocal, "recip")?;
         Ok(output)
     }
 
     pub fn rsqrt(&self) -> Result<Self> {
         let output = self.elementwise_value(ElementwiseOp::Rsqrt)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_unary(self, LocalOp::Rsqrt, "rsqrt")?;
         Ok(output)
     }
@@ -1023,7 +963,6 @@ impl Tensor {
 
     fn extreme_scalar<T: WithDType>(&self, value: T, op: BinaryOp, _split: bool) -> Result<Self> {
         let output = self.binary_scalar(value, op)?;
-        #[cfg(feature = "autograd")]
         if self.requires_grad() && crate::autograd::is_grad_enabled() {
             let bound = Self::full(value, (), self.device())?;
             return output.record_pair(self, &bound, _split);
@@ -1132,7 +1071,6 @@ impl Tensor {
             on_false.layout(),
         )?;
         let output = Self::from_exact_owned_storage(storage, shape)?;
-        #[cfg(feature = "autograd")]
         let output = output.record([&on_true, &on_false], || {
             Ok(VjpRule::Activation(ActivationRule::Where(
                 condition.save_value("where_cond")?,
@@ -1193,7 +1131,6 @@ impl Tensor {
             Storage::cat(&inputs, &output_shape, dim)?
         };
         let output = Self::from_exact_owned_storage(storage, output_shape)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_inputs(tensors.iter().copied().map(Some), |out| {
             use crate::autograd::ShapeRule;
             if out.rank() != tensors[0].rank() {

@@ -11,7 +11,6 @@ impl BetaShape {
         (f64::from_bits(self.0), f64::from_bits(self.1))
     }
 
-    #[cfg(feature = "autograd")]
     pub(crate) fn lower(self, first: bool) -> Option<Self> {
         let (a, b) = self.parameters();
         if first {
@@ -207,7 +206,6 @@ impl Tensor {
         self.special(Special::BesselYn(order))
     }
 }
-#[cfg(feature = "autograd")]
 impl crate::autograd::Expr {
     /// Euler beta B(x,y) for positive finite real inputs. Both arguments
     /// are differentiable and may broadcast. Invalid entries return NaN.

@@ -22,7 +22,7 @@ Rivet 的目标行为允许直接重复反传。PyTorch 对照首次调用显式
 返回顺序为梯度、值，Rivet 的 `value_and_grad` 约定为值、梯度。
 
 ```bash
-cargo test -j 12 -p rivet-core --features autograd --test autograd_contract --test autograd_backward --test autograd_transforms --test autograd_rules --test autograd_multi --test autograd_training
+cargo test -j 12 -p rivet-core --test autograd_contract --test autograd_backward --test autograd_transforms --test autograd_rules --test autograd_multi --test autograd_training
 .venv/bin/python -m pytest -q tests/autograd/
 ```
 
@@ -33,7 +33,7 @@ cargo test -j 12 -p rivet-core --features autograd --test autograd_contract --te
 [Rust 回归测试](../../crates/rivet-core/tests/autograd/validation/autograd_completion.rs)覆盖空收缩、重复边、整数指数边界、失败种子与 256 步训练后的旧存储释放。三种记录配置的计时、分配和内存结果见[自动微分基线](baseline.md)。
 
 ```bash
-cargo test -j 12 -p rivet-core --features autograd --test autograd_completion
+cargo test -j 12 -p rivet-core --test autograd_completion
 .venv/bin/python -m pytest -q -rs tests/autograd/validation/test_autograd_gradcheck.py
 .venv/bin/python bench/autograd/check_autograd.py --runs 3
 ```

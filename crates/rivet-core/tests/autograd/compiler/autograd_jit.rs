@@ -1,4 +1,4 @@
-#![cfg(all(feature = "autograd", target_os = "linux"))]
+#![cfg(target_os = "linux")]
 use rivet_core::{
     DType, Device, Result, Tensor,
     autograd::{TensorSpec, grad, jit, jit_with_static, make_ir, tracing_ir},

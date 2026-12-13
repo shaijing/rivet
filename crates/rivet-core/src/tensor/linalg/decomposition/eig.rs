@@ -17,10 +17,7 @@ fn factor(a: &Tensor, eps: f64) -> Result<[Tensor; 2]> {
     }
     let scale = if scale == 0. { 1. } else { scale };
     if a.device().is_cuda() {
-        #[cfg(feature = "autograd")]
         let packed = crate::autograd::no_grad(|| cuda_factor(a, eps, scale))?.record_eig(a)?;
-        #[cfg(not(feature = "autograd"))]
-        let packed = cuda_factor(a, eps, scale)?;
         return Ok([packed.get(0)?, packed.narrow(0, 1, n)?]);
     }
     let dim = LapackInt::try_from(n).map_err(|_| invalid("eig", "matrix too large for LAPACK"))?;
@@ -142,7 +139,6 @@ fn factor(a: &Tensor, eps: f64) -> Result<[Tensor; 2]> {
         return Err(invalid("eig", "ill-conditioned eigenvector basis"));
     }
     let packed = Tensor::from_vec(data, [n + 1, n], a.device())?;
-    #[cfg(feature = "autograd")]
     let packed = packed.record_eig(a)?;
     Ok([packed.get(0)?, packed.narrow(0, 1, n)?])
 }

@@ -61,7 +61,7 @@ fn example() -> Result<()> {
 ## 复验
 
 ```bash
-cargo test -j 8 -p rivet-core --features autograd --test autograd_jet
+cargo test -j 8 -p rivet-core --test autograd_jet
 JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q tests/autograd/transforms/test_autograd_jet.py
 ```
 

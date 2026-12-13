@@ -30,10 +30,7 @@ impl Tensor {
     /// Return a uint8 mask of NaN locations, or all zeros for integer data.
     pub fn is_nan(&self) -> Result<Self> {
         if self.device().is_cuda() {
-            #[cfg(feature = "autograd")]
             let input = self.detach();
-            #[cfg(not(feature = "autograd"))]
-            let input = self;
             let x = input.to_dtype(DType::F64)?;
             return x.ne(&x);
         }
@@ -42,10 +39,7 @@ impl Tensor {
     /// Return a uint8 mask of positive and negative infinities.
     pub fn is_inf(&self) -> Result<Self> {
         if self.device().is_cuda() {
-            #[cfg(feature = "autograd")]
             let input = self.detach();
-            #[cfg(not(feature = "autograd"))]
-            let input = self;
             let x = input.to_dtype(DType::F64)?;
             return x.abs()?.eq_scalar(f64::INFINITY);
         }
@@ -54,10 +48,7 @@ impl Tensor {
     /// Return a uint8 mask of finite values.
     pub fn is_finite(&self) -> Result<Self> {
         if self.device().is_cuda() {
-            #[cfg(feature = "autograd")]
             let input = self.detach();
-            #[cfg(not(feature = "autograd"))]
-            let input = self;
             let x = input.to_dtype(DType::F64)?;
             return x.abs()?.lt_scalar(f64::INFINITY);
         }
@@ -97,7 +88,6 @@ impl Tensor {
         let (data, layout) = self.mask_input()?;
         let values = masks::nan_to_num(data, layout, nan, posinf, neginf)?;
         let output = Self::from_exact_owned_storage(Storage::Cpu(values), self.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || {
             use crate::autograd::{ActivationRule, VjpRule};
             // Selection discards NaN/Inf seeds at replaced positions, unlike
@@ -229,7 +219,6 @@ impl Tensor {
         let values = masks::mask_select(x.mask_input()?, mask.mask_input()?)?;
         let shape = Shape::from(values.len());
         let output = Self::from_exact_owned_storage(Storage::Cpu(values), shape)?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || {
             Ok(crate::autograd::VjpRule::Mask(
                 crate::autograd::MaskRule::Select {
@@ -243,10 +232,7 @@ impl Tensor {
     /// Row-major nonzero coordinates as I64 `[hits, rank]`, including `[hits, 0]` for scalars.
     pub fn argwhere(&self) -> Result<Self> {
         if self.device().is_cuda() {
-            #[cfg(feature = "autograd")]
             let x = self.detach();
-            #[cfg(not(feature = "autograd"))]
-            let x = self;
             let flags = x
                 .flatten_all()?
                 .to_dtype(DType::F64)?

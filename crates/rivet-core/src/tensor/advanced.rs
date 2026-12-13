@@ -203,7 +203,6 @@ impl Tensor {
         let mut dims = self.dims().to_vec();
         dims[dim] = length;
         if crate::shape::checked_element_count(&dims)? == 0 {
-            #[cfg(feature = "autograd")]
             if self.requires_grad() && crate::autograd::is_grad_enabled() {
                 return self.narrow(dim, 0, 0)?.reshape(dims);
             }
@@ -239,7 +238,6 @@ impl Tensor {
                 .zip(axes)
                 .try_fold(self.clone(), |x, (&shift, dim)| x.roll(shift, dim));
         }
-        #[cfg(feature = "autograd")]
         if self.requires_grad() && crate::autograd::is_grad_enabled() {
             return shifts
                 .iter()
@@ -324,7 +322,6 @@ impl Tensor {
         let reverse = reverse
             .into_iter()
             .filter(|&dim| {
-                #[cfg(feature = "autograd")]
                 if source.requires_grad() && crate::autograd::is_grad_enabled() {
                     // A zero-stride leaf may still have distinct logical gradients.
                     return source.dims()[dim] > 1;
@@ -351,7 +348,6 @@ impl Tensor {
                 .reshape(self.shape());
         }
         let output = self.updated(target.strided_index().map(Ok), &source, false)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_advanced_slice(self, &source, target)?;
         Ok(output)
     }
@@ -427,7 +423,6 @@ impl Tensor {
         op: &'static str,
     ) -> Result<Self> {
         let output = self.updated(plan.offsets(op, false), source, add)?;
-        #[cfg(feature = "autograd")]
         if (self.requires_grad() || source.requires_grad()) && crate::autograd::is_grad_enabled() {
             return output.record_advanced_update(self, source, add, plan.offsets(op, false));
         }
@@ -583,7 +578,6 @@ impl Tensor {
         let storage = select(self.storage().cpu()?, plan.offsets("gather_nd", false))?;
         let output =
             Self::from_exact_owned_storage(Storage::Cpu(storage), plan.base.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let output = output.record_advanced_read(self, || {
             let logical = Selection::new(&Layout::contiguous(self.shape()), &arrays, &batch, 0)?;
             logical.offsets("gather_nd", false).collect()
@@ -773,7 +767,6 @@ impl Tensor {
         let storage = select(self.storage().cpu()?, plan.offsets("advanced_index", true))?;
         let result =
             Self::from_exact_owned_storage(Storage::Cpu(storage), plan.base.shape().clone())?;
-        #[cfg(feature = "autograd")]
         let result = result.record_advanced_read(self, || {
             let (layout, _) = Layout::contiguous(self.shape()).slice_plan(&basic)?;
             let logical = Selection::new(&layout, &array_axes, &batch, insert)?;

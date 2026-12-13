@@ -1,4 +1,3 @@
-#![cfg(feature = "autograd")]
 //! Public contracts shared with the installed Python extension.
 use rivet_core::{Device, Result, Tensor, autograd::*};
 use std::slice::from_ref;

@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     Device, Error, Result, Tensor,
     autograd::{AutogradErrorKind, grad, is_grad_enabled, no_grad, vjp},

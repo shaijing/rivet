@@ -1,6 +1,6 @@
 # CPU 自动混合精度
 
-Rust 开启 `rivet-core/autograd`。Python 从 `rivet.autograd` 导入 `MixedPrecision`、`autocast` 和 `current_autocast`。支持 F16 和 BF16 两种计算格式，Python 默认 BF16。训练参数和梯度保留 F32。F64 输入沿用原精度。
+Python 从 `rivet.autograd` 导入 `MixedPrecision`、`autocast` 和 `current_autocast`。支持 F16 和 BF16 两种计算格式，Python 默认 BF16。训练参数和梯度保留 F32。F64 输入沿用原精度。
 
 ```python
 from rivet import Tensor

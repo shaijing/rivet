@@ -6,7 +6,6 @@ impl Tensor {
     /// operation return a handle with the original history.
     #[inline]
     pub(super) fn untracked_alias(&self) -> Self {
-        #[cfg(feature = "autograd")]
         if self.requires_grad() && !crate::autograd::is_grad_enabled() {
             return self.detach();
         }
@@ -15,7 +14,6 @@ impl Tensor {
 
     /// Reject graph-bearing values at explicit data export boundaries,
     /// including while recording is disabled.
-    #[cfg(feature = "autograd")]
     pub fn check_detached(&self, op: &'static str) -> crate::Result<()> {
         if self.requires_grad() {
             return Err(unsupported(
@@ -29,13 +27,11 @@ impl Tensor {
 
     /// Reports executable reverse rules. Recording a forward node alone
     /// does not imply that its derivative can already be evaluated.
-    #[cfg(feature = "autograd")]
     pub fn supports_backward(&self, op: crate::BackendOp, dtype: crate::DType) -> bool {
         self.device().supports_backward(op, dtype)
     }
 
     /// Query a reverse derivative order on this tensor's device.
-    #[cfg(feature = "autograd")]
     pub fn supports_backward_order(
         &self,
         op: crate::BackendOp,
@@ -46,7 +42,6 @@ impl Tensor {
     }
 }
 
-#[cfg(feature = "autograd")]
 #[cold]
 fn unsupported(t: &Tensor, op: &'static str, reason: &'static str) -> crate::Error {
     use crate::autograd::{AutogradError, AutogradErrorKind};
@@ -58,7 +53,6 @@ fn unsupported(t: &Tensor, op: &'static str, reason: &'static str) -> crate::Err
     })
 }
 
-#[cfg(feature = "autograd")]
 pub(super) mod inputs {
     use super::{Tensor, unsupported};
     use crate::{AdvancedIndex, Result};

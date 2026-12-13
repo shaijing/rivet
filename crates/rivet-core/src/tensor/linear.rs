@@ -1,6 +1,5 @@
 //! Diagonal views, triangular selection and vector statistics.
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::precision;
 use crate::cpu_backend::utils::{BinaryElement, ReduceElement, ValidatedValues};
 use crate::ops::BinaryOp;
@@ -45,7 +44,6 @@ impl Tensor {
             Layout::new(dims.into(), strides, start)
         };
         let output = self.with_shared_storage(diagonal(self.layout())?)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_selection(self, |layout| Ok((diagonal(layout)?, Vec::new())))?;
         Ok(output)
     }
@@ -70,7 +68,6 @@ impl Tensor {
                     };
                     let positions = Layout::new(self.shape().clone(), vec![side + 1], start)?;
                     let output = self.fold_layout(&positions, &[side, side])?;
-                    #[cfg(feature = "autograd")]
                     let output =
                         output.record_shape(self, || crate::autograd::ShapeRule::Diag(offset))?;
                     return Ok(output);
@@ -94,7 +91,6 @@ impl Tensor {
                         })
                     })
                 })?;
-                #[cfg(feature = "autograd")]
                 let output =
                     output.record_shape(self, || crate::autograd::ShapeRule::Diag(offset))?;
                 Ok(output)
@@ -112,7 +108,6 @@ impl Tensor {
         let axis = view.rank() - 1;
         if view.dims()[axis] == 0 {
             let output = Self::zeros(&view.dims()[..axis], self.dtype(), self.device())?;
-            #[cfg(feature = "autograd")]
             let output = output.record_index(self, || {
                 Ok(crate::autograd::IndexRule::Empty(self.shape().clone()))
             })?;
@@ -130,7 +125,6 @@ impl Tensor {
             self.device(),
             Some(self),
         )?;
-        #[cfg(feature = "autograd")]
         let output = output.record_shape(self, || {
             crate::autograd::ShapeRule::Triangle(diagonal, false)
         })?;
@@ -146,7 +140,6 @@ impl Tensor {
             self.device(),
             Some(self),
         )?;
-        #[cfg(feature = "autograd")]
         let output = output.record_shape(self, || {
             crate::autograd::ShapeRule::Triangle(diagonal, true)
         })?;
@@ -289,7 +282,6 @@ pub(crate) struct ScaledNorm {
     pub(crate) scale: f64,
     pub(crate) factor: f64,
     // The p-th root may round to exactly one for large finite p.
-    #[cfg(feature = "autograd")]
     pub(crate) mass: f64,
 }
 
@@ -312,7 +304,6 @@ impl ScaledNorm {
                     hits as f64
                 },
                 factor: 1.,
-                #[cfg(feature = "autograd")]
                 mass: 1.,
             };
         }
@@ -323,7 +314,6 @@ impl ScaledNorm {
                 return Self {
                     scale: v,
                     factor: 1.,
-                    #[cfg(feature = "autograd")]
                     mass: 1.,
                 };
             }
@@ -333,7 +323,6 @@ impl ScaledNorm {
             return Self {
                 scale,
                 factor: 1.,
-                #[cfg(feature = "autograd")]
                 mass: 1.,
             };
         }
@@ -361,7 +350,6 @@ impl ScaledNorm {
         Self {
             scale,
             factor,
-            #[cfg(feature = "autograd")]
             mass,
         }
     }
@@ -402,7 +390,6 @@ impl Tensor {
     /// Lp norm along one axis. p=0 counts nonzero entries and +inf uses
     /// the largest absolute value. Empty lanes reduce to zero.
     pub fn vector_norm(&self, dim: usize, p: f64, keepdim: bool) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.vector_norm(dim, p, keepdim);
         }
@@ -414,7 +401,6 @@ impl Tensor {
         let shape = reduced_shape(self, dim, keepdim);
         if self.elem_count() == 0 {
             let output = Self::zeros(shape, self.dtype(), self.device())?;
-            #[cfg(feature = "autograd")]
             let output = output.record_vector_norm(self, Some(dim), p, "vector_norm")?;
             return Ok(output);
         }
@@ -453,7 +439,6 @@ impl Tensor {
                 )
             })
         })?;
-        #[cfg(feature = "autograd")]
         let output = output.record_vector_norm(self, Some(dim), p, "vector_norm")?;
         Ok(output)
     }
@@ -461,7 +446,6 @@ impl Tensor {
     /// Divide each vector by max(norm, eps). A zero vector remains zero,
     /// including when eps is zero.
     pub fn normalize(&self, dim: usize, p: f64, eps: f64) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote(self) {
             return precision::full(self)?.normalize(dim, p, eps);
         }
@@ -511,7 +495,6 @@ impl Tensor {
                 Self::from_exact_owned_storage(crate::Storage::Cpu(output), self.shape().clone())
             })
         })?;
-        #[cfg(feature = "autograd")]
         let output = output.record_normalize(self, dim, p, eps)?;
         Ok(output)
     }
@@ -519,7 +502,6 @@ impl Tensor {
     /// Broadcast inputs, normalize each L2 norm separately with eps, and
     /// compute their dot product in F64. The vector axis is removed.
     pub fn cosine_similarity(&self, rhs: &Self, dim: usize, eps: f64) -> Result<Self> {
-        #[cfg(feature = "autograd")]
         if precision::promote_pair(self, rhs) {
             return precision::full(self)?.cosine_similarity(&precision::full(rhs)?, dim, eps);
         }
@@ -535,7 +517,6 @@ impl Tensor {
         let shape = reduced_shape(&a, dim, false);
         if a.elem_count() == 0 {
             let output = Self::zeros(shape, a.dtype(), a.device())?;
-            #[cfg(feature = "autograd")]
             let output = output.record_cosine(&a, &b, dim, eps)?;
             return Ok(output);
         }
@@ -575,7 +556,6 @@ impl Tensor {
                 })
             })
         })?;
-        #[cfg(feature = "autograd")]
         let output = output.record_cosine(&a, &b, dim, eps)?;
         Ok(output)
     }
@@ -588,7 +568,6 @@ impl Tensor {
         }
         if a.elem_count() == 0 {
             let empty = Self::zeros(a.shape(), a.dtype(), a.device())?;
-            #[cfg(feature = "autograd")]
             let empty = empty.record_cross(&a, &b, dim)?;
             return Ok(empty);
         }
@@ -624,7 +603,6 @@ impl Tensor {
                 })
             })
         })?;
-        #[cfg(feature = "autograd")]
         let result = result.record_cross(&a, &b, dim)?;
         Ok(result)
     }
@@ -647,7 +625,6 @@ impl Tensor {
             return self.var_with_correction(dim, correction);
         }
         let cast = |value: Self, dtype| {
-            #[cfg(feature = "autograd")]
             if value.requires_grad() && crate::autograd::is_grad_enabled() {
                 return value.covariance_cast(dtype);
             }

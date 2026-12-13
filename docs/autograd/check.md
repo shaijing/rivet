@@ -37,7 +37,7 @@ assert gradgradcheck(f, (x, y), directions=u, seeds=g, step=1e-5)
 
 ## Rust
 
-`autograd` feature 下，回调接收 `&[Tensor]`，返回 `Result<Vec<Tensor>>`。方向和种子的空切片表示自动生成基向量。`try_gradcheck` 和 `try_gradgradcheck` 可保留外部回调的错误类型。
+回调接收 `&[Tensor]`，返回 `Result<Vec<Tensor>>`。方向和种子的空切片表示自动生成基向量。`try_gradcheck` 和 `try_gradgradcheck` 可保留外部回调的错误类型。
 
 ```rust
 use rivet_core::{Device, Result, Tensor, autograd::{gradcheck, gradgradcheck}};

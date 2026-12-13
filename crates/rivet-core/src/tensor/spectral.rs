@@ -1,7 +1,6 @@
 //! One-dimensional spectral transforms. Complex values are stored as a
 //! trailing axis of length two, ordered [real, imaginary].
 use super::{Tensor, axis::resolve};
-#[cfg(feature = "autograd")]
 use crate::autograd::{SpectralRule, VjpRule};
 use crate::cpu_backend::spectral::{self, Transform};
 use crate::{DType, Error, Result};
@@ -105,7 +104,6 @@ impl Tensor {
             shape.push(2);
         }
         let output = spectral::transform(self, shape, axis, length, norm, kind)?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || {
             Ok(VjpRule::Spectral(SpectralRule::Transform {
                 kind,
@@ -217,7 +215,6 @@ impl Tensor {
                 return spectrum.transpose(axis, axis + 1);
             }
             let output = Self::zeros(shape, self.dtype(), self.device())?;
-            #[cfg(feature = "autograd")]
             let output = output.record_optional([Some(self), window], || {
                 Ok(VjpRule::Spectral(SpectralRule::stft(
                     self, window, options, frames,
@@ -231,7 +228,6 @@ impl Tensor {
             options,
             window.map(|w| (w.storage(), w.layout())),
         )?;
-        #[cfg(feature = "autograd")]
         let output = output.record_optional([Some(self), window], || {
             Ok(VjpRule::Spectral(SpectralRule::stft(
                 self, window, options, frames,

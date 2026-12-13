@@ -31,7 +31,6 @@ fn circular_padding_wraps_arbitrary_widths_and_checks_empty_axes() -> Result<()>
     Ok(())
 }
 
-#[cfg(feature = "autograd")]
 mod tracked {
     use super::*;
     use rivet_core::{

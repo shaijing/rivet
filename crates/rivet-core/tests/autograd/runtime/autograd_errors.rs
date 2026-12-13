@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     DType, Error,
     autograd::{AutogradError, AutogradErrorKind},

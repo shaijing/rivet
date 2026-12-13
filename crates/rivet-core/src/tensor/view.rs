@@ -1,5 +1,4 @@
 use super::Tensor;
-#[cfg(feature = "autograd")]
 use crate::autograd::ShapeRule;
 use crate::{Error, Layout, Result, Shape};
 
@@ -45,7 +44,6 @@ impl Tensor {
             return Ok(self.untracked_alias());
         }
         let output = self.share_layout(self.layout().narrow(dim, start, len)?);
-        #[cfg(feature = "autograd")]
         let output = output.record_selection(self, |layout| {
             Ok((layout.narrow(dim, start, len)?, Vec::new()))
         })?;
@@ -82,7 +80,6 @@ impl Tensor {
             offset,
         )?;
         let output = self.with_shared_storage(layout)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_selection(self, |layout| {
             Ok((layout.narrow(0, index, 1)?.squeeze(0)?, Vec::new()))
         })?;
@@ -96,14 +93,12 @@ impl Tensor {
 
     pub fn transpose(&self, dim1: usize, dim2: usize) -> Result<Self> {
         let output = self.share_layout(self.layout().transpose(dim1, dim2)?);
-        #[cfg(feature = "autograd")]
         let output = output.record_shape(self, || ShapeRule::Transpose(dim1, dim2))?;
         Ok(output)
     }
 
     pub fn permute(&self, dims: &[usize]) -> Result<Self> {
         let output = self.with_shared_storage(self.layout().permute(dims)?)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_shape(self, || {
             let mut inverse = vec![0; dims.len()];
             for (i, &axis) in dims.iter().enumerate() {
@@ -130,7 +125,6 @@ impl Tensor {
         S: Into<Shape>,
     {
         let output = self.with_shared_storage(self.layout().broadcast_as(shape.into())?)?;
-        #[cfg(feature = "autograd")]
         let output = output.record([self], || {
             use crate::autograd::{TapeFragment, VjpRule};
             Ok(VjpRule::Direct(TapeFragment::Broadcast(
@@ -180,7 +174,6 @@ impl Tensor {
     /// Reinterpret the same sequence of logical elements in another shape.
     pub(super) fn reshape_layout(&self, layout: Layout) -> Result<Self> {
         let output = self.with_shared_storage(layout)?;
-        #[cfg(feature = "autograd")]
         let output = output.record_shape(self, || ShapeRule::Reshape(self.shape().clone()))?;
         Ok(output)
     }

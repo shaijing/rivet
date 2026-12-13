@@ -133,14 +133,12 @@ impl Device {
     }
 
     /// Query executable derivative support separately from forward operations.
-    #[cfg(feature = "autograd")]
     pub fn supports_backward(&self, op: BackendOp, dtype: DType) -> bool {
         self.supports_backward_order(op, dtype, 1)
     }
 
     /// Test reverse derivatives of a positive order. Higher orders refer to
     /// nested function transforms. Shapes and options are checked at use.
-    #[cfg(feature = "autograd")]
     pub fn supports_backward_order(&self, op: BackendOp, dtype: DType, order: usize) -> bool {
         if order == 0 {
             return false;

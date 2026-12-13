@@ -1,4 +1,4 @@
-//! Keep the autograd routing plan exhaustive even in a feature-off build.
+//! Keep the autograd routing plan exhaustive.
 //! Parse all source files so cfg-gated methods (notably tensor-io) are included.
 use std::{collections::BTreeSet, fs, path::Path};
 use syn::{

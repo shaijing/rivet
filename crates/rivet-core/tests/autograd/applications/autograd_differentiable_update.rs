@@ -1,4 +1,3 @@
-#![cfg(feature = "autograd")]
 use rivet_core::{
     Device, Result, Tensor,
     autograd::{Tree, grad_tree, hessian_tree, jacfwd_tree, jacrev_tree, tree_flatten},

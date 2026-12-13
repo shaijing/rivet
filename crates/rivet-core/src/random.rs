@@ -33,7 +33,6 @@ impl Generator {
 
     pub fn from_entropy() -> Result<Self> {
         let entropy = || getrandom::u64().map_err(|_| Error::RandomSeedUnavailable);
-        #[cfg(feature = "autograd")]
         if crate::autograd::vmap::randomness::active() {
             use crate::autograd::checkpoint::streams;
             let seed = match streams::next("from_entropy")? {
@@ -66,7 +65,6 @@ impl Generator {
         _op: &'static str,
         f: impl FnOnce(&mut Self) -> Result<R>,
     ) -> Result<R> {
-        #[cfg(feature = "autograd")]
         if crate::autograd::vmap::randomness::active() {
             return crate::autograd::vmap::randomness::sample(self, _op, f);
         }
@@ -75,7 +73,6 @@ impl Generator {
 
     #[inline]
     pub fn next_u64(&mut self) -> u64 {
-        #[cfg(feature = "autograd")]
         if crate::autograd::vmap::randomness::active() {
             return crate::autograd::vmap::randomness::word(self);
         }

@@ -8,7 +8,6 @@ use std::{
     time::Instant,
 };
 
-#[cfg(feature = "autograd")]
 #[path = "autograd_graph/policies.rs"]
 mod policies;
 
@@ -80,7 +79,6 @@ fn measure<T>(label: &str, n: usize, run: impl Fn() -> T) {
 }
 
 fn main() {
-    #[cfg(feature = "autograd")]
     if std::env::var_os("RIVET_BENCH_POLICIES").is_some() {
         policies::run();
         return;
@@ -92,9 +90,6 @@ fn main() {
     let b = Tensor::zeros(4, DType::F32, &Device::Cpu).unwrap();
     let constant = y.clone();
     let tracked = std::env::var_os("RIVET_BENCH_TRACK").is_some();
-    #[cfg(not(feature = "autograd"))]
-    assert!(!tracked);
-    #[cfg(feature = "autograd")]
     let (x, y, w, b) = {
         println!(
             "node, rule, edges, snapshot = {:?}",
@@ -125,7 +120,6 @@ fn main() {
         x.layer_norm(&[4], Some(&w), Some(&b), 1e-5).unwrap()
     });
     measure("cat8", n, || Tensor::cat(&[&x; 8], 0).unwrap());
-    #[cfg(feature = "autograd")]
     if tracked {
         measure("snapshot_2d", n, || {
             rivet_core::bench::snapshot(&x).unwrap()

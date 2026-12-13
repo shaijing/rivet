@@ -54,7 +54,7 @@ JAX 对复数余切使用双线性配对 Re Σ uv。对照时，传给 JAX 的�
 ## 复验
 
 ```bash
-cargo test -j 12 -p rivet-core --features autograd --test tensor_complex --test autograd_complex --test autograd_precision_inputs --test autograd_precision --test autograd_mixed_precision --test autograd_scaler
+cargo test -j 12 -p rivet-core --test tensor_complex --test autograd_complex --test autograd_precision_inputs --test autograd_precision --test autograd_mixed_precision --test autograd_scaler
 maturin develop --release -j 12
 JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q -rs \
   tests/tensor/test_tensor_complex.py \

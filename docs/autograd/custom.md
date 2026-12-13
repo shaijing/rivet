@@ -1,6 +1,6 @@
 # 自定义反向规则与切向规则
 
-CPU F32、F64 支持自定义 VJP 与 JVP。Rust 开启 `autograd`。输入是一个或多个位置 Tensor，输出至少包含一个 Tensor。输入输出可以有不同的形状和浮点 dtype。参数、种子和返回梯度按各自位置检查数量、形状、dtype 和设备。
+CPU F32、F64 支持自定义 VJP 与 JVP。输入是一个或多个位置 Tensor，输出至少包含一个 Tensor。输入输出可以有不同的形状和浮点 dtype。参数、种子和返回梯度按各自位置检查数量、形状、dtype 和设备。
 
 ## 自定义 VJP
 

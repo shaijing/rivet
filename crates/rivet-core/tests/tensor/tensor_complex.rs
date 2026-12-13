@@ -79,7 +79,6 @@ fn fft_uses_logical_axes_and_existing_normalizations() -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "autograd")]
 #[test]
 fn explicit_seed_and_component_histories_remain_differentiable() -> Result<()> {
     use rivet_core::autograd::grad;

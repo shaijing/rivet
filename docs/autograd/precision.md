@@ -2,7 +2,7 @@
 
 ## 范围与数学约定
 
-Rust 开启 `rivet-core/autograd` 后，CPU F16 与 BF16 数据可通过 `x.require_grad_f32()` 显式提升为独立的 F32 叶子。Python 扩展启用同一接口。转换按输入逻辑顺序读取，输出连续、保持形状，包含切片、转置、广播和空轴。普通的 `require_grad()` 仍接受 F32 和 F64。对半精度原值查询 `supports_backward` 仍为 false。
+CPU F16 与 BF16 数据可通过 `x.require_grad_f32()` 显式提升为独立的 F32 叶子。Python 扩展启用同一接口。转换按输入逻辑顺序读取，输出连续、保持形状，包含切片、转置、广播和空轴。普通的 `require_grad()` 仍接受 F32 和 F64。对半精度原值查询 `supports_backward` 仍为 false。
 
 记半精度中实际存下的值为 q，令 `p = float32(q)`。有限的 q 在 F32 中均可精确表示。反传计算 `∂loss(p)/∂p`，即对提升后的实数参数求导。原始 q 不接收梯度。每次显式提升分配独立叶子，重复反传应持有同一个 p。使用函数式求导时，把 p 作为参数传给 `grad`。需要半精度副本时可以在更新后对脱离历史的值显式转换。训练时可组合 [CPU 自动混合精度](mixed-precision.md)和[固定或动态损失缩放](scaler.md)。显式 `require_grad_f32` 仍会创建新叶子，整数或量化数据没有隐式直通梯度。
 

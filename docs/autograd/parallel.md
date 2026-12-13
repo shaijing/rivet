@@ -24,7 +24,7 @@ Python 的 `parallel_backward()` 默认创建 4 个 worker。参数 `workers` �
 
 ## Rust
 
-开启 `rivet-core/autograd`。可用 `parallel_backward` 包裹一个返回 `Result` 的闭包，也可以在当前线程保留 `ParallelGuard::new(options)?` 直到所需作用域结束。`ParallelOptions::default()` 使用 1 个 worker 和确定性累加。
+可用 `parallel_backward` 包裹一个返回 `Result` 的闭包，也可以在当前线程保留 `ParallelGuard::new(options)?` 直到所需作用域结束。`ParallelOptions::default()` 使用 1 个 worker 和确定性累加。
 
 ```rust
 use rivet_core::{Device, Result, Tensor, autograd::{ParallelOptions, backward_many, parallel_backward}};

@@ -1,6 +1,6 @@
 # 融合矩阵乘法、批处理和 Gram 矩阵求导
 
-Rust 启用 `rivet-core/autograd`。CPU F32 和 F64 支持下表各项的一阶与二阶反向求导。Python 使用 `rivet.linalg`，`outer` 也可直接对 Tensor 调用。纯 NumPy 输入仍返回只读数组。混用 NumPy 与 Tensor 时，NumPy 数据作为常量参与计算。
+CPU F32 和 F64 支持下表各项的一阶与二阶反向求导。Python 使用 `rivet.linalg`，`outer` 也可直接对 Tensor 调用。纯 NumPy 输入仍返回只读数组。混用 NumPy 与 Tensor 时，NumPy 数据作为常量参与计算。
 
 | Rust | Python | 计算方式 |
 | --- | --- | --- |

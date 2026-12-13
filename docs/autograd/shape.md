@@ -1,6 +1,6 @@
 # 归约、视图和复制的一阶梯度
 
-Rust 启用 `rivet-core/autograd` 后，CPU F32、F64 的这些既有入口可参与反向传播。Python Tensor 委托同一套 [Rust 规则](../../crates/rivet-core/src/autograd/rules/shape.rs)。
+CPU F32、F64 的这些既有入口可参与反向传播。Python Tensor 委托同一套 [Rust 规则](../../crates/rivet-core/src/autograd/rules/shape.rs)。
 
 ## 归约
 

@@ -27,7 +27,7 @@ assert only_x(x, y, scale=2.).numpy().tolist() == [8., 2.]
 
 ## Rust
 
-启用 `rivet-core` 的 `autograd` feature。`grad_wrt` 和 `value_and_grad_wrt` 接收形如 `Fn(&[Tensor]) -> Result<Tensor>` 的函数及参数位置，返回可重复调用的闭包。Rust 始终用 `Vec<Tensor>` 表示按位置排列的梯度。配置值可以由闭包借用。
+`grad_wrt` 和 `value_and_grad_wrt` 接收形如 `Fn(&[Tensor]) -> Result<Tensor>` 的函数及参数位置，返回可重复调用的闭包。Rust 始终用 `Vec<Tensor>` 表示按位置排列的梯度。配置值可以由闭包借用。
 
 ```rust
 use rivet_core::{Device, Result, Tensor, autograd::{grad_wrt, value_and_grad_wrt}};

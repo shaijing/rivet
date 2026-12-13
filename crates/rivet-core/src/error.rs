@@ -7,15 +7,12 @@ pub enum Error {
     #[error("CUDA operation failed: {0}")]
     Cuda(String),
 
-    #[cfg(feature = "autograd")]
     #[error("native compilation failed: {0}")]
     Compilation(String),
 
-    #[cfg(feature = "autograd")]
     #[error(transparent)]
     Autograd(crate::autograd::AutogradError),
 
-    #[cfg(feature = "autograd")]
     #[error("autograd callback failed: {0}")]
     Callback(#[source] Box<dyn std::error::Error + Send + Sync>),
 

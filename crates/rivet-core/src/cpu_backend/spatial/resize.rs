@@ -163,13 +163,11 @@ pub(crate) fn grid(x: &Tensor, grid: &Tensor, options: GridSampleOptions) -> Res
 // Store the transpose of each one-dimensional sampling table in compressed
 // rows. All batches and channels share the geometry. Each input receives one
 // F64 sum, avoiding atomics and repeated rounding on large upsampling ratios.
-#[cfg(feature = "autograd")]
 struct ReverseAxis {
     starts: Vec<usize>,
     entries: Vec<(usize, f64)>,
 }
 
-#[cfg(feature = "autograd")]
 impl ReverseAxis {
     fn new(grad: &Tensor, input: usize, output: usize, options: ResizeOptions) -> Result<Self> {
         let length = input
@@ -218,7 +216,6 @@ impl ReverseAxis {
     }
 }
 
-#[cfg(feature = "autograd")]
 pub(crate) fn resize_grad(
     grad: &Tensor,
     [h, w]: [usize; 2],

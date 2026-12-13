@@ -1,4 +1,3 @@
-#![cfg(feature = "autograd")]
 use rivet_core::{
     Device, Result, Tensor,
     autograd::{Config, Tree, grad, grad_wrt, no_grad, sgd_step, sgd_step_many, sgd_step_tree},

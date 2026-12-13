@@ -46,7 +46,6 @@ impl Tensor {
         } else {
             view.flip(&reverse)?
         };
-        #[cfg(feature = "autograd")]
         let output = output.record_selection(self, |layout| layout.slice_plan(indices))?;
         Ok(output)
     }

@@ -1,6 +1,6 @@
 # 排序、选择与分位数的反向传播
 
-[排序与分位数](../tensor/ordering.md)的 CPU F32、F64 输入支持一阶反传和两层函数求导。Rust 需开启 `autograd`。Python 使用同一套 Rust 规则。每个输出值沿前向选中的逻辑位置回传，索引为无历史 I64 张量。`argsort`、`argsort_last_dim` 和 `argtopk` 仅返回离散结果。
+[排序与分位数](../tensor/ordering.md)的 CPU F32、F64 输入支持一阶反传和两层函数求导。Python 使用同一套 Rust 规则。每个输出值沿前向选中的逻辑位置回传，索引为无历史 I64 张量。`argsort`、`argsort_last_dim` 和 `argtopk` 仅返回离散结果。
 
 ## 位置和并列值
 

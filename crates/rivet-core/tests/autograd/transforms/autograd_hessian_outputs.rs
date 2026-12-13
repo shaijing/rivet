@@ -1,5 +1,3 @@
-#![cfg(feature = "autograd")]
-
 use rivet_core::{
     DType, Device, Error, Result, Tensor,
     autograd::{Config, Tree, grad, hessian, hessian_outputs, hessian_tree, tree_flatten},

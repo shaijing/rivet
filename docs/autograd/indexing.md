@@ -1,6 +1,6 @@
 # 切片、索引和重叠窗口的梯度
 
-CPU F32 与 F64 可通过以下操作求导。Rust 启用 `rivet-core/autograd`，Python 使用相同的 [Rust 反向规则](../../crates/rivet-core/src/autograd/rules/indexing.rs)。
+CPU F32 与 F64 可通过以下操作求导。Python 使用相同的 [Rust 反向规则](../../crates/rivet-core/src/autograd/rules/indexing.rs)。
 
 | Rust | Python | 梯度如何回到输入 |
 | --- | --- | --- |

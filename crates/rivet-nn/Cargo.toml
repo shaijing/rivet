@@ -10,7 +10,7 @@ description = "Neural network layers and losses for Rivet"
 nvidia-cuda = ["rivet-core/nvidia-cuda"]
 
 [dependencies]
-rivet-core = { workspace = true, features = ["autograd"] }
+rivet-core.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

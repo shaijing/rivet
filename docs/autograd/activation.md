@@ -1,6 +1,6 @@
 # 条件选择、基础函数与激活的一阶梯度
 
-在 Rust 中启用 `rivet-core/autograd`。Python 扩展默认启用。以下[反向规则](../../crates/rivet-core/src/autograd/rules/activation.rs)适用于 CPU F32 和 F64。记输入为 x、输出为 y、上游梯度为 g。
+以下[反向规则](../../crates/rivet-core/src/autograd/rules/activation.rs)适用于 CPU F32 和 F64。记输入为 x、输出为 y、上游梯度为 g。
 
 | 入口 | 保存的前向值 | 返回的梯度 |
 | --- | --- | --- |
