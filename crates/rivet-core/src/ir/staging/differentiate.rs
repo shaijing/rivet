@@ -1,6 +1,7 @@
 //! Portable facade over the same checked linearization used by Program and Expr.
 use super::{FrozenProgram, Program};
-use crate::ir::ResidualSchema;
+use crate::autograd::Tangent;
+use crate::ir::{ResidualSchema, VerifiedLinearProgram};
 use crate::{Error, Result, Tensor};
 /// One reusable, point-independent Pliron transformation. Each evaluation
 /// binds its own residual values, shared only within that call.
@@ -9,6 +10,7 @@ pub struct IrLinearization {
     primal: FrozenProgram,
     forward: FrozenProgram,
     reverse: FrozenProgram,
+    proof: VerifiedLinearProgram,
     residuals: ResidualSchema,
     linear_text: String,
     transpose_text: String,
@@ -30,6 +32,9 @@ impl IrLinearization {
     pub fn transpose_ir(&self) -> &str {
         &self.transpose_text
     }
+    pub fn residual_schema(&self) -> &ResidualSchema {
+        &self.residuals
+    }
     pub fn residual_count(&self) -> usize {
         self.residuals.specs().len()
     }
@@ -37,6 +42,19 @@ impl IrLinearization {
     /// Return primal results and a separate residual prefix for the lowered maps.
     pub fn run(&self, inputs: &[Tensor]) -> Result<(Vec<Tensor>, Vec<Tensor>)> {
         Ok(self.residuals.split(self.primal.run(inputs)?))
+    }
+
+    pub fn jvp_symbolic(
+        &self,
+        inputs: &[Tensor],
+        directions: &[Tangent],
+    ) -> Result<(Vec<Tensor>, Vec<Tangent>)> {
+        let (ys, rs) = self.run(inputs)?;
+        Ok((ys, self.proof.bind(&rs)?.apply_symbolic(directions)?))
+    }
+    pub fn vjp_symbolic(&self, inputs: &[Tensor], seeds: &[Tangent]) -> Result<Vec<Tangent>> {
+        let (_, rs) = self.run(inputs)?;
+        self.proof.bind(&rs)?.transpose()?.apply_symbolic(seeds)
     }
 
     pub fn jvp(
@@ -92,24 +110,31 @@ fn scalar_error() -> Error {
 impl Program {
     /// Freeze a checked primal and its forward and transposed linear maps.
     pub fn linearize_ir(&self) -> Result<IrLinearization> {
+        self.linearize_ir_with_policy(crate::ir::RematPolicy::SaveAll)
+    }
+    pub fn linearize_ir_with_policy(
+        &self,
+        policy: crate::ir::RematPolicy,
+    ) -> Result<IrLinearization> {
         let mut function = self.function()?;
         function
             .eliminate_duplicates()
             .map_err(super::compilation)?;
         let verified =
             Program::bind_function(&function, Default::default(), self.inputs().to_vec())?;
-        let pair = verified.linearize()?;
+        let pair = verified.linearize_with_policy(policy)?;
         let reverse = crate::ir::transpose(pair.linear())?;
         let primal = pair.primal().freeze(true)?;
         let forward = pair.linear().lowered().freeze(true)?;
         let transposed = reverse.lowered().freeze(true)?;
-        let residuals = ResidualSchema::from_producer(&primal, self.outputs().len());
+        let residuals = pair.residual_schema().clone();
         residuals.verify(&forward, self.inputs().len())?;
         residuals.verify(&transposed, self.outputs().len())?;
         Ok(IrLinearization {
             primal,
             forward,
             reverse: transposed,
+            proof: pair.linear().clone(),
             residuals,
             linear_text: pair.linear().text()?,
             transpose_text: reverse.text()?,

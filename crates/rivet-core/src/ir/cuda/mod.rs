@@ -258,6 +258,7 @@ impl CudaProgram {
 /// evaluation point. Rematerialization stores inputs instead of coefficients.
 #[derive(Clone)]
 pub struct CudaLinearizedProgram {
+    schema: Arc<super::ResidualSchema>,
     primal: CudaProgram,
     push: CudaProgram,
     pull: CudaProgram,
@@ -265,9 +266,17 @@ pub struct CudaLinearizedProgram {
 }
 impl Program {
     pub fn linearize_cuda(&self, device: &CudaDevice) -> Result<CudaLinearizedProgram> {
-        let pair = self.linearize()?;
+        self.linearize_cuda_with_policy(device, super::RematPolicy::SaveAll)
+    }
+    pub fn linearize_cuda_with_policy(
+        &self,
+        device: &CudaDevice,
+        policy: super::RematPolicy,
+    ) -> Result<CudaLinearizedProgram> {
+        let pair = self.linearize_with_policy(policy)?;
         let transpose = super::linear::transpose(pair.linear())?;
         Ok(CudaLinearizedProgram {
+            schema: Arc::new(pair.residual_schema().clone()),
             primal: pair.primal().compile_cuda(device)?,
             push: pair.linear().lowered().compile_cuda(device)?,
             pull: transpose.lowered().compile_cuda(device)?,
@@ -287,6 +296,9 @@ pub struct CudaLinearMap {
     reverse: bool,
 }
 impl CudaLinearizedProgram {
+    pub fn residual_schema(&self) -> &super::ResidualSchema {
+        &self.schema
+    }
     pub fn run(&self, xs: &[CudaTensor], remat: bool) -> Result<(Vec<CudaTensor>, CudaLinearMap)> {
         let mut outputs = self.primal.run(xs)?;
         let coefficients = outputs.split_off(self.outputs);
@@ -313,7 +325,7 @@ impl CudaLinearMap {
         }
     }
     pub fn rematerializes(&self) -> bool {
-        matches!(self.capture, Capture::Replay(_))
+        matches!(self.capture, Capture::Replay(_)) || !self.pair.schema.recomputed().is_empty()
     }
     pub fn captured_bytes(&self) -> usize {
         let (Capture::Replay(xs) | Capture::Saved(xs)) = &self.capture;

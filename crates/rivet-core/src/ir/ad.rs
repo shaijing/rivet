@@ -1,7 +1,7 @@
 //! Differentiate the SSA program itself. The generated expressions contain
 //! only ordinary primitives, so every resulting program can be transformed
 //! again. A missing tangent or adjoint denotes the typed additive identity.
-use super::{Expr, Primitive, Program, Trace};
+use super::{Expr, Primitive, Program, RematPolicy, Trace};
 use crate::{Error, Result};
 
 impl Program {
@@ -116,11 +116,20 @@ impl Program {
     /// Return a program taking all primals followed by one cotangent per
     /// output, and returning one gradient per input in declaration order.
     pub fn vjp(&self) -> Result<Self> {
-        self.transpose_program(false)
+        self.vjp_with_policy(RematPolicy::SaveAll)
+    }
+    pub fn vjp_with_policy(&self, policy: RematPolicy) -> Result<Self> {
+        self.differentiate_all(true, false, policy)
+    }
+    pub fn jvp_with_policy(&self, policy: RematPolicy) -> Result<Self> {
+        self.differentiate_all(false, false, policy)
     }
 
     /// Differentiate a program with one rank-zero output in every input.
     pub fn grad(&self) -> Result<Self> {
+        self.grad_with_policy(RematPolicy::SaveAll)
+    }
+    pub fn grad_with_policy(&self, policy: RematPolicy) -> Result<Self> {
         if self.body.outputs.len() != 1
             || self.spec(self.body.outputs[0]).shape.rank() != 0
             || !self.spec(self.body.outputs[0]).dtype.is_float()
@@ -130,17 +139,33 @@ impl Program {
                 reason: "expected exactly one scalar program output",
             });
         }
-        self.transpose_program(true)
+        self.differentiate_all(true, true, policy)
     }
 
-    fn transpose_program(&self, scalar: bool) -> Result<Self> {
-        self.differentiated(&(0..self.inputs().len()).collect::<Vec<_>>(), true, scalar)
+    fn differentiate_all(&self, reverse: bool, scalar: bool, policy: RematPolicy) -> Result<Self> {
+        self.differentiated_with_policy(
+            &(0..self.inputs().len()).collect::<Vec<_>>(),
+            reverse,
+            scalar,
+            policy,
+        )
     }
 
     // Compose the verified primal with either orientation of the same
     // linear function. No numerical seeds enter the transformation.
     fn differentiated(&self, targets: &[usize], reverse: bool, scalar: bool) -> Result<Self> {
-        let pair = self.linearize_selected(targets, true, reverse)?;
+        self.differentiated_with_policy(targets, reverse, scalar, RematPolicy::SaveAll)
+    }
+    fn differentiated_with_policy(
+        &self,
+        targets: &[usize],
+        reverse: bool,
+        scalar: bool,
+        policy: RematPolicy,
+    ) -> Result<Self> {
+        let pair = self
+            .linearize_selected(targets, true, reverse)?
+            .rematerialize(policy)?;
         let transposed;
         let map = if reverse {
             transposed = super::transpose(pair.linear())?;

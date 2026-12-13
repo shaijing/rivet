@@ -312,6 +312,12 @@ impl PrimitiveDefinition {
     pub fn linearize(&self) -> Result<super::LinearizedProgram> {
         self.program.linearize()
     }
+    pub fn linearize_with_policy(
+        &self,
+        policy: super::RematPolicy,
+    ) -> Result<super::LinearizedProgram> {
+        self.program.linearize_with_policy(policy)
+    }
     pub fn vmap(
         &self,
         size: usize,

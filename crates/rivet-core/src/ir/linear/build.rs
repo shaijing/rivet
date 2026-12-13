@@ -32,9 +32,9 @@ fn coefficient_op(op: Primitive, input: &TensorSpec) -> Result<Primitive> {
 /// A point-independent pair P(x) -> (y,r) and L(r,v) -> dy.
 #[derive(Clone, Debug)]
 pub struct LinearizedProgram {
-    primal: Program,
-    outputs: usize,
-    linear: VerifiedLinearProgram,
+    pub(super) primal: Program,
+    pub(super) outputs: usize,
+    pub(super) linear: VerifiedLinearProgram,
 }
 
 impl LinearizedProgram {
@@ -63,6 +63,7 @@ impl LinearizedProgram {
             .collect::<Result<Vec<_>>>()?;
         let mut result = self.primal.run(&args)?;
         let residuals = result.split_off(self.outputs);
+        self.residual_schema();
         Ok((result, self.linear.bind(&residuals)?))
     }
 }

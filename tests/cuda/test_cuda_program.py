@@ -222,3 +222,23 @@ def test_frozen_registry_isolates_streams_and_compiles_transpose(device):
     assert before.download_bytes == after.download_bytes
     assert before.upload_bytes == after.upload_bytes
     np.testing.assert_array_equal(dx.to_cpu().numpy(), [2, 8, 18])
+
+
+def test_budgeted_linearization_recomputes_on_device(device):
+    from rivet.autograd import RematPolicy
+
+    x = Tensor([1.0, 2.0], dtype="float64")
+    p = make_ir(lambda t: t.square().exp().sum(), x)
+    pair = p.linearize_cuda(device, policy=RematPolicy.MemoryBudget(0))
+    assert pair.residual_schema.activation_bytes == 0
+    args = device.upload(x)
+    seed = device.upload(Tensor(1.0, dtype="float64"))
+    before = device.stats()
+    _, push = pair(args)
+    assert push.rematerializes
+    assert push.captured_bytes == 16
+    (dx,) = push.transpose()(seed)
+    after = device.stats()
+    assert before.download_bytes == after.download_bytes
+    assert before.upload_bytes == after.upload_bytes
+    np.testing.assert_allclose(dx.to_cpu().numpy(), p.grad()(x)[0].numpy())

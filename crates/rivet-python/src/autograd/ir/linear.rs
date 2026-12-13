@@ -1,4 +1,5 @@
 //! Opaque checked maps, with one shared consumption state per Python object.
+use super::residual::PySchema;
 use super::{PyProgram, PyTensor, PyTensorSpec, Tree, failure};
 use pyo3::{
     class::{PyTraverseError, PyVisit},
@@ -80,6 +81,28 @@ impl PyLinearMap {
 
 #[pymethods]
 impl PyLinearMap {
+    #[pyo3(signature=(*directions))]
+    fn apply_symbolic(
+        &self,
+        py: Python<'_>,
+        directions: &Bound<'_, PyTuple>,
+    ) -> PyResult<Py<PyAny>> {
+        use super::super::transforms::{symbolic_leaf, symbolic_tree};
+        let map = self.get(false)?;
+        let mut leaves = vec![];
+        if self.positional {
+            self.inputs
+                .seeds_with(directions.as_any(), &mut leaves, symbolic_leaf)?;
+        } else {
+            if directions.len() != 1 {
+                return Err(PyTypeError::new_err("expected one output cotangent tree"));
+            }
+            self.inputs
+                .seeds_with(&directions.get_item(0)?, &mut leaves, symbolic_leaf)?;
+        }
+        let values = py.detach(|| map.apply_symbolic(&leaves)).map_err(failure)?;
+        symbolic_tree(py, &self.outputs, values)
+    }
     #[pyo3(signature=(*args,chunk_size=16))]
     fn batched_with_stats(
         &self,
@@ -117,6 +140,10 @@ impl PyLinearMap {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         self.inputs.traverse(&visit)?;
         self.outputs.traverse(&visit)
+    }
+    #[getter]
+    fn residual_schema(&self) -> PyResult<Option<PySchema>> {
+        Ok(self.get(false)?.residual_schema().cloned().map(PySchema))
     }
     #[getter]
     fn residual_bytes(&self) -> PyResult<usize> {
@@ -220,6 +247,10 @@ pub(super) struct PyLinearizedProgram {
 }
 #[pymethods]
 impl PyLinearizedProgram {
+    #[getter]
+    fn residual_schema(&self) -> PySchema {
+        PySchema(self.pair.residual_schema().clone())
+    }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         self.input.traverse(&visit)?;
         self.output.traverse(&visit)
@@ -277,8 +308,16 @@ impl PyLinearizedProgram {
 
 #[pymethods]
 impl PyProgram {
-    pub(super) fn linearize(&self, py: Python<'_>) -> PyResult<PyLinearizedProgram> {
-        let pair = py.detach(|| self.inner.linearize()).map_err(failure)?;
+    #[pyo3(signature=(*,policy=None))]
+    pub(super) fn linearize(
+        &self,
+        py: Python<'_>,
+        policy: Option<&super::residual::PyPolicy>,
+    ) -> PyResult<PyLinearizedProgram> {
+        let policy = super::residual::policy(policy);
+        let pair = py
+            .detach(|| self.inner.linearize_with_policy(policy))
+            .map_err(failure)?;
         Ok(PyLinearizedProgram {
             pair,
             input: self.input.copy(py, true),

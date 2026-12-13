@@ -1,5 +1,7 @@
 //! Split a verified straight-line block without executing its operations.
-use super::{FrozenProgram, Program, TensorSpec, invalid};
+#[cfg(test)]
+use super::TensorSpec;
+use super::{FrozenProgram, Program, ResidualInfo, ResidualSchema, ResidualSource, invalid};
 use crate::{Result, Tensor};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -16,38 +18,6 @@ pub enum OutputMapping {
     Known(usize),
     Unknown(usize),
     ForwardedInput(usize),
-}
-
-/// Ordered suffix of producer results and matching prefix of consumer inputs.
-#[derive(Debug, Clone)]
-pub struct ResidualSchema {
-    specs: Vec<TensorSpec>,
-    outputs: usize,
-}
-
-impl ResidualSchema {
-    pub fn specs(&self) -> &[TensorSpec] {
-        &self.specs
-    }
-
-    pub(super) fn from_producer(producer: &FrozenProgram, outputs: usize) -> Self {
-        let specs = producer.output_specs().split_off(outputs);
-        Self { specs, outputs }
-    }
-
-    pub(super) fn verify(&self, consumer: &FrozenProgram, arguments: usize) -> Result<()> {
-        if consumer.inputs().len() != self.specs.len() + arguments
-            || !consumer.inputs().starts_with(&self.specs)
-        {
-            return Err(invalid("residual signature mismatch"));
-        }
-        Ok(())
-    }
-
-    pub(super) fn split(&self, mut values: Vec<Tensor>) -> (Vec<Tensor>, Vec<Tensor>) {
-        let residuals = values.split_off(self.outputs);
-        (values, residuals)
-    }
 }
 
 /// Known and unknown input leaves retain their original relative order.
@@ -162,14 +132,51 @@ pub fn partial_eval(
     fixed.extend_from_slice(&residuals);
     let compile = p.live_values(&fixed, false, |_| false);
     let producer = (0..n).filter(|&i| known[i]);
-    let consumer = residuals.into_iter().chain((0..n).filter(|&i| !known[i]));
-    let known = p.subprogram(producer, &compile, &fixed)?.freeze(false)?;
+    let consumer = residuals
+        .iter()
+        .copied()
+        .chain((0..n).filter(|&i| !known[i]));
+    let producer = p.subprogram(producer, &compile, &fixed)?.freeze(false)?;
     let unknown = p.subprogram(consumer, &runtime, &dynamic)?.freeze(false)?;
-    let residuals = ResidualSchema::from_producer(&known, count);
-    residuals.verify(&unknown, n - known.inputs().len())?;
+    // Keep source IDs in the original block and consumer indices in the
+    // unknown block. A multi-result operation contributes one consumer.
+    let mut uses = vec![vec![]; known.len()];
+    let mut replay = vec![false; known.len()];
+    let runtime_ops = p
+        .operations()
+        .enumerate()
+        .filter(|(_, op)| op.results.iter().any(|&id| runtime[id]));
+    let mut replayed = vec![];
+    for (i, (source, op)) in runtime_ops.enumerate() {
+        for &arg in &op.operands {
+            if known[arg] && uses[arg].last() != Some(&i) {
+                uses[arg].push(i)
+            }
+        }
+        for &id in &op.results {
+            if runtime[id] && known[id] {
+                replay[id] = true;
+                replayed.push((source, id));
+            }
+        }
+    }
+    let entries = residuals
+        .into_iter()
+        .map(|id| ResidualInfo::new(p, id, p.outputs(), std::mem::take(&mut uses[id])))
+        .collect();
+    let recomputed = replayed
+        .into_iter()
+        .map(|(source, id)| {
+            let mut info = ResidualInfo::new(p, id, p.outputs(), std::mem::take(&mut uses[id]));
+            info.source = ResidualSource::Recomputed(source);
+            info
+        })
+        .collect();
+    let residuals = ResidualSchema::new(p, count, entries, recomputed).with_replay(p, &replay);
+    residuals.verify(&unknown, n - producer.inputs().len())?;
     Ok(PartialEvalResult {
         residuals,
-        known,
+        known: producer,
         unknown,
         output_mapping,
         mask: known_inputs.to_vec(),

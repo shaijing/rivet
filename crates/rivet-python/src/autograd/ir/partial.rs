@@ -1,3 +1,4 @@
+use super::residual::PySchema;
 use super::{PyProgram, PyTensorSpec, Tree, failure, frozen::PyFrozenProgram};
 use crate::tensor::PyTensor;
 use pyo3::{
@@ -62,6 +63,10 @@ impl PyProgram {
 
 #[pymethods]
 impl PyPartialEvalResult {
+    #[getter]
+    fn residual_schema(&self) -> PySchema {
+        PySchema(self.inner.residuals.clone())
+    }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         self.input.traverse(&visit)?;
         self.output.traverse(&visit)

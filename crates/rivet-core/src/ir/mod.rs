@@ -3,7 +3,7 @@ mod ad;
 pub(crate) mod linear;
 use linear::{ArenaId, ValueId};
 pub use linear::{
-    CustomDerivative, ExprLinearMap, LinearBatchStats, LinearMap, LinearizedProgram,
+    CustomDerivative, ExprLinearMap, LinearBatchStats, LinearMap, LinearizedProgram, RematPolicy,
     VerifiedLinearProgram, hessian_expr, hvp_expr, linear_transpose_expr, linearize_expr,
     transpose,
 };
@@ -33,10 +33,10 @@ pub use branch::{Branch, branch_index, cond, switch};
 mod convolution;
 mod grid;
 mod optimize;
+mod residual;
+pub use residual::{RematCost, ResidualInfo, ResidualSchema, ResidualSource};
 mod partial;
-pub use partial::{
-    OutputMapping, PartialEvalPolicy, PartialEvalResult, ResidualSchema, partial_eval,
-};
+pub use partial::{OutputMapping, PartialEvalPolicy, PartialEvalResult, partial_eval};
 mod staging;
 pub use staging::{
     FrozenBuilder, FrozenProgram, IrLinearization, OpId, OperationInfo, Producer, StatefulProgram,

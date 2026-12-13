@@ -33,29 +33,95 @@ impl FrozenLinear {
         &self,
         mut emit: impl FnMut(usize, Lowered<'_>, &[usize]) -> std::result::Result<usize, E>,
     ) -> std::result::Result<Vec<usize>, E> {
-        let n = self.residuals.len();
-        let mut ids = (n..n + self.inputs.len()).collect::<Vec<_>>();
+        let active = vec![true; self.inputs.len()];
+        let mut ids = self.lower_directions(&active, &mut emit)?;
+        let mut returns = Vec::with_capacity(self.returns.len());
+        for &id in &self.returns {
+            if let Some(value) = ids[id] {
+                returns.push(value);
+                continue;
+            }
+            // A dense caller needs a material result. All symbolic zeros
+            // inside the graph have already disappeared.
+            let i = id - self.inputs.len();
+            let ty = &self.steps[i].result;
+            let scalar = TensorType {
+                element: ty.element,
+                dims: vec![],
+            };
+            let zero = emit(i, Lowered::Tensor(Op::Scalar(0), scalar), &[])?;
+            let value = if ty.dims.is_empty() {
+                zero
+            } else {
+                emit(i, Lowered::Tensor(Op::Broadcast, ty.clone()), &[zero])?
+            };
+            ids[id] = Some(value);
+            returns.push(value);
+        }
+        Ok(returns)
+    }
+
+    /// Compact active directions follow the coefficient prefix. None denotes
+    /// the exact additive identity in the corresponding return type.
+    pub fn lower_symbolic<E>(
+        &self,
+        active: &[bool],
+        error: impl FnOnce(crate::IrError) -> E,
+        mut emit: impl FnMut(usize, Lowered<'_>, &[usize]) -> std::result::Result<usize, E>,
+    ) -> std::result::Result<Vec<Option<usize>>, E> {
+        if active.len() != self.inputs.len() {
+            return Err(error(invalid("wrong direction mask length")));
+        }
+        let ids = self.lower_directions(active, &mut emit)?;
+        Ok(self.returns.iter().map(|&id| ids[id]).collect())
+    }
+
+    fn lower_directions<E>(
+        &self,
+        active: &[bool],
+        emit: &mut impl FnMut(usize, Lowered<'_>, &[usize]) -> std::result::Result<usize, E>,
+    ) -> std::result::Result<Vec<Option<usize>>, E> {
+        let mut next = self.residuals.len();
+        let mut ids = active
+            .iter()
+            .map(|&v| {
+                v.then(|| {
+                    let id = next;
+                    next += 1;
+                    id
+                })
+            })
+            .collect::<Vec<_>>();
         for (i, step) in self.steps.iter().enumerate() {
+            // Every checked rule except addition is homogeneous in a
+            // single direction. Coefficients do not affect activity.
+            if matches!(step.rule, Rule::Zero)
+                || step.directions.iter().any(|&id| ids[id].is_none())
+            {
+                let forwarded = if matches!(step.rule, Rule::Add) {
+                    step.directions.iter().find_map(|&id| ids[id])
+                } else {
+                    None
+                };
+                ids.push(forwarded);
+                continue;
+            }
             let mut args = step
                 .coefficients
                 .iter()
                 .copied()
-                .chain(step.directions.iter().map(|&id| ids[id]))
+                .chain(
+                    step.directions
+                        .iter()
+                        .map(|&id| ids[id].expect("active direction")),
+                )
                 .collect::<Vec<_>>();
             let op = match &step.rule {
                 Rule::Call { .. } => {
-                    ids.push(emit(i, Lowered::Call(step), &args)?);
+                    ids.push(Some(emit(i, Lowered::Call(step), &args)?));
                     continue;
                 }
-                Rule::Zero if step.result.dims.is_empty() => Op::Scalar(0),
-                Rule::Zero => {
-                    let scalar = TensorType {
-                        element: step.result.element,
-                        dims: vec![],
-                    };
-                    args.push(emit(i, Lowered::Tensor(Op::Scalar(0), scalar), &[])?);
-                    Op::Broadcast
-                }
+                Rule::Zero => unreachable!("symbolic zero"),
                 Rule::Add => Op::Add,
                 Rule::Scale => Op::Mul,
                 Rule::Unary(op) => op.clone(),
@@ -81,9 +147,13 @@ impl FrozenLinear {
                     Op::Matmul
                 }
             };
-            ids.push(emit(i, Lowered::Tensor(op, step.result.clone()), &args)?);
+            ids.push(Some(emit(
+                i,
+                Lowered::Tensor(op, step.result.clone()),
+                &args,
+            )?));
         }
-        Ok(self.returns.iter().map(|&id| ids[id]).collect())
+        Ok(ids)
     }
 
     pub fn steps(&self) -> &[LinearStep] {
@@ -334,6 +404,46 @@ mod tests {
         double.lower()?.freeze()?;
         Ok(())
     }
+    #[test]
+    fn symbolic_matrix_and_add_lower_without_emitting_zero_or_product() -> Result<()> {
+        let mut matrix = ty(4096);
+        matrix.dims.push(4096);
+        let mut builder = OpenLinear::new(vec![matrix.clone(), matrix.clone()]);
+        builder.residual(matrix.clone());
+        builder.append(
+            Rule::Matrix {
+                left: true,
+                transposed: false,
+            },
+            &[0],
+            &[0],
+            matrix.clone(),
+        )?;
+        builder.append(Rule::Add, &[], &[2, 1], matrix.clone())?;
+        builder.append(Rule::Zero, &[], &[], matrix.clone())?;
+        builder.append(
+            Rule::Matrix {
+                left: false,
+                transposed: true,
+            },
+            &[0],
+            &[4],
+            matrix,
+        )?;
+        let plan = builder.finish(&[2, 3, 5, 3])?;
+        let ids = plan.lower_symbolic(
+            &[false, true],
+            |e| e,
+            |_, _, _| panic!("inactive operation reached emission"),
+        )?;
+        assert_eq!(ids, [None, Some(1), None, Some(1)]);
+        assert!(
+            plan.lower_symbolic(&[true], |e| e, |_, _, _| panic!("invalid mask"))
+                .is_err()
+        );
+        Ok(())
+    }
+
     #[test]
     fn invalid_append_is_atomic_and_unbound_calls_cannot_execute() -> Result<()> {
         let mut b = OpenLinear::new(vec![ty(2)]);

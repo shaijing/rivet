@@ -32,8 +32,16 @@ impl<R: Clone> Action<R> {
 
 /// Reverse an immutable proof and verify the resulting program again.
 pub fn transpose(program: &VerifiedLinearProgram) -> Result<VerifiedLinearProgram> {
+    let oriented = |map: &VerifiedLinearProgram| {
+        if let Some(schema) = program.0.schema.get() {
+            map.0
+                .schema
+                .get_or_init(|| schema.reorient(map, map.0.recovery.as_ref()));
+        }
+        map.clone()
+    };
     if let Some(existing) = program.0.transpose.get() {
-        return Ok(existing.clone());
+        return Ok(oriented(existing));
     }
     let plan = program
         .0
@@ -56,6 +64,9 @@ pub fn transpose(program: &VerifiedLinearProgram) -> Result<VerifiedLinearProgra
         }
         b.specs.push(spec);
     }
-    let result = b.publish(plan)?;
-    Ok(program.0.transpose.get_or_init(|| result).clone())
+    let mut result = b.publish(plan)?;
+    if let Some(r) = &program.0.recovery {
+        result.recover(r.clone())?;
+    }
+    Ok(oriented(program.0.transpose.get_or_init(|| result)))
 }

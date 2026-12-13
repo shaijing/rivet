@@ -416,8 +416,13 @@ impl PyDefinition {
             .map(super::PyProgramEffect)
             .collect()
     }
-    fn linearize(&self, py: Python<'_>) -> PyResult<super::linear::PyLinearizedProgram> {
-        self.program.get().linearize(py)
+    #[pyo3(signature=(*,policy=None))]
+    fn linearize(
+        &self,
+        py: Python<'_>,
+        policy: Option<&super::residual::PyPolicy>,
+    ) -> PyResult<super::linear::PyLinearizedProgram> {
+        self.program.get().linearize(py, policy)
     }
     #[pyo3(signature=(known_inputs,*,policy="save"))]
     fn partial_eval(

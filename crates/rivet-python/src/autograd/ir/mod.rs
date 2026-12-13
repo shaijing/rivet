@@ -14,6 +14,7 @@ mod mapping;
 mod operations;
 mod partial;
 mod registry;
+mod residual;
 mod types;
 use super::tree::Tree;
 use crate::tensor::PyTensor;
@@ -46,6 +47,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     cuda::register(m)?;
     custom::register(m)?;
     registry::register(m)?;
+    residual::register(m)?;
     jit::register(m)?;
     jet::register(m)?;
     mapping::register(m)?;
@@ -217,14 +219,20 @@ impl PyProgram {
         }
     }
 
-    fn grad(&self, py: Python<'_>) -> PyResult<Self> {
+    #[pyo3(signature=(*,policy=None))]
+    fn grad(&self, py: Python<'_>, policy: Option<&residual::PyPolicy>) -> PyResult<Self> {
+        let policy = residual::policy(policy);
         Ok(Self {
-            inner: py.detach(|| self.inner.grad()).map_err(failure)?,
+            inner: py
+                .detach(|| self.inner.grad_with_policy(policy))
+                .map_err(failure)?,
             input: self.input.copy(py, true),
             output: self.input.copy(py, false),
         })
     }
-    fn vjp(&self, py: Python<'_>) -> PyResult<Self> {
+    #[pyo3(signature=(*,policy=None))]
+    fn vjp(&self, py: Python<'_>, policy: Option<&residual::PyPolicy>) -> PyResult<Self> {
+        let policy = residual::policy(policy);
         let mut args = self
             .params()
             .iter()
@@ -232,18 +240,24 @@ impl PyProgram {
             .collect::<Vec<_>>();
         args.push(self.output.copy(py, false));
         Ok(Self {
-            inner: py.detach(|| self.inner.vjp()).map_err(failure)?,
+            inner: py
+                .detach(|| self.inner.vjp_with_policy(policy))
+                .map_err(failure)?,
             input: Tree::Tuple(args),
             output: self.input.copy(py, false),
         })
     }
-    fn jvp(&self, py: Python<'_>) -> PyResult<Self> {
+    #[pyo3(signature=(*,policy=None))]
+    fn jvp(&self, py: Python<'_>, policy: Option<&residual::PyPolicy>) -> PyResult<Self> {
+        let policy = residual::policy(policy);
         let args = [true, false]
             .into_iter()
             .flat_map(|keep| self.params().iter().map(move |t| t.copy(py, keep)))
             .collect();
         Ok(Self {
-            inner: py.detach(|| self.inner.jvp()).map_err(failure)?,
+            inner: py
+                .detach(|| self.inner.jvp_with_policy(policy))
+                .map_err(failure)?,
             input: Tree::Tuple(args),
             output: Tree::Tuple(vec![
                 self.output.copy(py, true),

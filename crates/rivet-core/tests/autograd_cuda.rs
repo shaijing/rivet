@@ -491,3 +491,24 @@ fn frozen_cuda_schedule_survives_gaps_in_source_locations() -> Result<()> {
     assert_eq!(results[1].to_cpu()?.to_vec::<f64>()?, [1., 4., 9.]);
     Ok(())
 }
+
+#[test]
+fn planned_coefficient_replay_stays_on_device() -> Result<()> {
+    use rivet_core::autograd::RematPolicy;
+    let device = CudaDevice::new(0)?;
+    let x = scalar(1.)?;
+    let p = make_ir(|a| Ok(vec![a[0].square()?.exp()?]), &[TensorSpec::of(&x)])?;
+    let pair = p.linearize_cuda_with_policy(&device, RematPolicy::MemoryBudget(0))?;
+    assert_eq!(pair.residual_schema().activation_bytes(), 0);
+    let args = [device.upload(&x)?];
+    let before = device.stats();
+    let (_, map) = pair.run(&args, false)?;
+    assert!(map.rematerializes());
+    assert_eq!(map.captured_bytes(), 8);
+    let dx = map.transpose().apply(&args)?;
+    let after = device.stats();
+    assert_eq!(before.upload_bytes, after.upload_bytes);
+    assert_eq!(before.download_bytes, after.download_bytes);
+    assert!((dx[0].to_cpu()?.to_scalar::<f64>()? - 2. * 1f64.exp()).abs() < 1e-12);
+    Ok(())
+}

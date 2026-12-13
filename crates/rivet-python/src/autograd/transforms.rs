@@ -438,7 +438,7 @@ pub(super) enum PyTangent {
     Unused,
 }
 
-fn symbolic_leaf(value: &Bound<'_, PyAny>) -> PyResult<Tangent> {
+pub(super) fn symbolic_leaf(value: &Bound<'_, PyAny>) -> PyResult<Tangent> {
     if let Ok(tensor) = value.cast::<PyTensor>() {
         return Ok(Tangent::Value(tensor.get().inner.clone()));
     }
@@ -449,7 +449,11 @@ fn symbolic_leaf(value: &Bound<'_, PyAny>) -> PyResult<Tangent> {
     })
 }
 
-fn symbolic_tree(py: Python<'_>, tree: &Tree, values: Vec<Tangent>) -> PyResult<Py<PyAny>> {
+pub(super) fn symbolic_tree(
+    py: Python<'_>,
+    tree: &Tree,
+    values: Vec<Tangent>,
+) -> PyResult<Py<PyAny>> {
     let mut leaves = values.into_iter();
     let result = tree.map(py, false, &mut || {
         // Return the canonical class attributes so users can pattern-match

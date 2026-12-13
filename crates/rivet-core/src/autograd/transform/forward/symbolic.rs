@@ -16,7 +16,12 @@ pub enum Tangent {
 }
 
 impl Tangent {
-    fn validate(&self, op: &'static str, dtype: DType, position: usize) -> Result<Option<&Tensor>> {
+    pub(crate) fn validate(
+        &self,
+        op: &'static str,
+        dtype: DType,
+        position: usize,
+    ) -> Result<Option<&Tensor>> {
         match (dtype.is_int(), self) {
             (false, Self::Value(x)) => Ok(Some(x)),
             (false, Self::Zero | Self::Unused) | (true, Self::NoTangent) => Ok(None),

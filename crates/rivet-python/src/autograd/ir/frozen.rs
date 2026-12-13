@@ -1,3 +1,4 @@
+use super::residual::PySchema;
 use super::{PyProgram, Tree, failure, specs};
 use crate::tensor::PyTensor;
 use pyo3::{
@@ -86,9 +87,17 @@ pub(super) struct PyIrLinearization {
 #[pymethods]
 impl PyProgram {
     /// Build primal, tangent and transposed tensor programs with the linear dialect.
-    fn linearize_ir(&self, py: Python<'_>) -> PyResult<PyIrLinearization> {
+    #[pyo3(signature=(*,policy=None))]
+    fn linearize_ir(
+        &self,
+        py: Python<'_>,
+        policy: Option<&super::residual::PyPolicy>,
+    ) -> PyResult<PyIrLinearization> {
+        let policy = super::residual::policy(policy);
         Ok(PyIrLinearization {
-            inner: py.detach(|| self.inner.linearize_ir()).map_err(failure)?,
+            inner: py
+                .detach(|| self.inner.linearize_ir_with_policy(policy))
+                .map_err(failure)?,
             input: self.input.copy(py, true),
             output: self.output.copy(py, true),
         })
@@ -120,6 +129,43 @@ impl PyIrLinearization {
         self.output.traverse(&visit)
     }
 
+    #[getter]
+    fn residual_schema(&self) -> PySchema {
+        PySchema(self.inner.residual_schema().clone())
+    }
+    fn jvp_symbolic(
+        &self,
+        py: Python<'_>,
+        inputs: &Bound<'_, PyAny>,
+        directions: &Bound<'_, PyAny>,
+    ) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+        use super::super::transforms::{symbolic_leaf, symbolic_tree};
+        let xs = self.arguments(inputs)?;
+        let mut ds = vec![];
+        self.input.seeds_with(directions, &mut ds, symbolic_leaf)?;
+        let (ys, dy) = py
+            .detach(|| self.inner.jvp_symbolic(&xs, &ds))
+            .map_err(failure)?;
+        Ok((
+            self.output.rebuild(py, &mut ys.into_iter())?,
+            symbolic_tree(py, &self.output, dy)?,
+        ))
+    }
+    fn vjp_symbolic(
+        &self,
+        py: Python<'_>,
+        inputs: &Bound<'_, PyAny>,
+        seeds: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        use super::super::transforms::{symbolic_leaf, symbolic_tree};
+        let xs = self.arguments(inputs)?;
+        let mut ds = vec![];
+        self.output.seeds_with(seeds, &mut ds, symbolic_leaf)?;
+        let dx = py
+            .detach(|| self.inner.vjp_symbolic(&xs, &ds))
+            .map_err(failure)?;
+        symbolic_tree(py, &self.input, dx)
+    }
     #[getter]
     fn residual_count(&self) -> usize {
         self.inner.residual_count()

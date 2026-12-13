@@ -3,7 +3,10 @@
 pub(crate) mod batched;
 pub use batched::LinearBatchStats;
 mod branch;
+mod budget;
 mod build;
+mod remat;
+pub use remat::RematPolicy;
 mod dialect;
 mod expression;
 pub(super) use expression::reverse_expr;
@@ -22,6 +25,7 @@ pub use build::LinearizedProgram;
 pub(crate) use build::{batch_restriction, freeze_tape};
 pub(super) mod fragment;
 pub(crate) use fragment::TapeFragment;
+mod symbolic;
 mod transpose;
 mod verify;
 pub use transpose::transpose;
@@ -140,6 +144,9 @@ struct Code {
     residuals: Vec<TensorSpec>,
     bindings: Vec<dialect::Binding>,
     lowered: Program,
+    recovery: Option<Program>,
+    schema: OnceLock<crate::ir::ResidualSchema>,
+    sparse: std::sync::Mutex<Option<symbolic::Specialization>>,
     transpose: OnceLock<VerifiedLinearProgram>,
 }
 
@@ -294,11 +301,24 @@ impl Draft {
     // Residuals come first; tangent IDs translate through the value table.
     // A typed zero becomes a scalar broadcast only at a material use.
     fn lower(&self, plan: &rivet_ir::linear::FrozenLinear) -> Result<Program> {
+        Ok(self.lower_masked(plan, None)?.0)
+    }
+    fn lower_masked(
+        &self,
+        plan: &rivet_ir::linear::FrozenLinear,
+        mask: Option<&[bool]>,
+    ) -> Result<(Program, Vec<bool>)> {
         let mut inputs = self.residuals.clone();
-        inputs.extend_from_slice(&self.specs[..self.inputs]);
+        inputs.extend(
+            self.specs[..self.inputs]
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask.is_none_or(|m| m[*i]))
+                .map(|(_, s)| s.clone()),
+        );
         use rivet_ir::linear::Lowered;
         let mut trace = Trace::new(&inputs)?;
-        let outputs = plan.lower_into(|i, op, args| -> Result<usize> {
+        let emit = |i: usize, op: Lowered<'_>, args: &[usize]| -> Result<usize> {
             let spec = &self.specs[self.inputs + i];
             match op {
                 Lowered::Tensor(op, ty) => trace.push_tensor(op, args, ty, &spec.device),
@@ -337,8 +357,16 @@ impl Draft {
                     trace.push(op, &operands, spec)
                 }
             }
-        })?;
-        trace.finish(inputs, &outputs)
+        };
+        if let Some(active) = mask {
+            let ids = plan.lower_symbolic(active, crate::ir::staging::compilation, emit)?;
+            let present = ids.iter().map(Option::is_some).collect();
+            let outputs = ids.into_iter().flatten().collect::<Vec<_>>();
+            Ok((trace.finish(inputs, &outputs)?.pruned(), present))
+        } else {
+            let outputs = plan.lower_into(emit)?;
+            Ok((trace.finish(inputs, &outputs)?, vec![]))
+        }
     }
 }
 
@@ -353,7 +381,10 @@ impl VerifiedLinearProgram {
         self.0.lowered.output_specs()
     }
     pub fn residual_specs(&self) -> &[TensorSpec] {
-        &self.0.residuals
+        self.0
+            .recovery
+            .as_ref()
+            .map_or(&self.0.residuals, |p| p.inputs())
     }
     pub fn bind(&self, values: &[Tensor]) -> Result<LinearMap> {
         check_slots(
@@ -423,6 +454,11 @@ impl LinearMap {
             .fold(0, usize::saturating_add)
     }
 
+    /// Available for staged primal/linear pairs. A standalone linear proof
+    /// does not describe the origins of its supplied coefficients.
+    pub fn residual_schema(&self) -> Option<&crate::ir::ResidualSchema> {
+        self.program.0.schema.get()
+    }
     pub fn program(&self) -> &VerifiedLinearProgram {
         &self.program
     }

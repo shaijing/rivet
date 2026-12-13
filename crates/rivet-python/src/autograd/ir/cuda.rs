@@ -74,9 +74,16 @@ impl PyProgram {
             output: self.output.copy(py, true),
         })
     }
-    fn linearize_cuda(&self, py: Python<'_>, device: &PyCudaDevice) -> PyResult<Pair> {
+    #[pyo3(signature=(device,*,policy=None))]
+    fn linearize_cuda(
+        &self,
+        py: Python<'_>,
+        device: &PyCudaDevice,
+        policy: Option<&super::residual::PyPolicy>,
+    ) -> PyResult<Pair> {
+        let policy = super::residual::policy(policy);
         let inner = py
-            .detach(|| self.inner.linearize_cuda(&device.inner))
+            .detach(|| self.inner.linearize_cuda_with_policy(&device.inner, policy))
             .map_err(failure)?;
         Ok(Pair {
             inner,
@@ -117,6 +124,10 @@ impl Executable {
 }
 #[pymethods]
 impl Pair {
+    #[getter]
+    fn residual_schema(&self) -> super::residual::PySchema {
+        super::residual::PySchema(self.inner.residual_schema().clone())
+    }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         self.input.traverse(&visit)?;
         self.output.traverse(&visit)

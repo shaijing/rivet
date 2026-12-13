@@ -126,6 +126,9 @@ impl Draft {
             bindings: self.bindings,
             plan,
             lowered,
+            sparse: Default::default(),
+            recovery: None,
+            schema: Default::default(),
             transpose: OnceLock::new(),
         })))
     }
@@ -212,7 +215,14 @@ impl VerifiedLinearProgram {
             .text())
     }
     pub fn residual_uses(&self) -> Vec<Vec<usize>> {
-        let mut uses = vec![vec![]; self.residual_specs().len()];
+        let uses = self.coefficient_uses();
+        if let Some(recovery) = &self.0.recovery {
+            return super::remat::forwarded_uses(recovery, uses);
+        }
+        uses
+    }
+    pub(in crate::ir) fn coefficient_uses(&self) -> Vec<Vec<usize>> {
+        let mut uses = vec![vec![]; self.0.residuals.len()];
         for (i, s) in self.0.plan.steps().iter().enumerate() {
             for &r in &s.coefficients {
                 uses[r].push(i)
