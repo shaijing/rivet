@@ -100,6 +100,14 @@ name = "autograd_graph"
 harness = false
 required-features = ["bench-internals"]
 
+[[example]]
+name = "curvature_regularization"
+required-features = ["autograd"]
+
+[[example]]
+name = "pinn"
+required-features = ["autograd"]
+
 # Keep each integration test independently runnable by its original target name.
 
 [[test]]
