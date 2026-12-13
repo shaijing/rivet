@@ -1,5 +1,5 @@
 //! Lower the device-independent slot plan into a Rivet tensor interpreter.
-use super::{Primitive, TensorSpec, attributes, compilation};
+use super::{Primitive, TensorSpec, attributes};
 use crate::{DType, Device, Error, Result, Tensor, ir::ProgramEffect};
 use rivet_ir::{Element, Function, Op, TensorType};
 use std::sync::Arc;
@@ -47,19 +47,11 @@ impl FrozenProgram {
 
     /// Reconstruct the portable tensor dialect for backend inspection.
     pub fn pliron_ir(&self) -> Result<String> {
-        let plan = self.definitions()?;
-        let mut builder = rivet_ir::Builder::new(plan.inputs.clone(), plan.outputs.clone());
-        for step in &plan.steps {
-            builder
-                .push(
-                    step.source,
-                    step.op.clone(),
-                    &step.args,
-                    step.result.clone(),
-                )
-                .map_err(compilation)?;
-        }
-        Ok(builder.finish(&plan.returns).map_err(compilation)?.text())
+        Ok(self
+            .definitions()?
+            .thaw()
+            .map_err(super::compilation)?
+            .text())
     }
     pub(super) fn export(&self, program: &crate::ir::Program) -> Result<Self> {
         if self.0.definitions.get().is_none() {
@@ -74,8 +66,17 @@ impl FrozenProgram {
             .get()
             .ok_or_else(|| invalid("live trace has no portable definitions"))
     }
-    pub(in crate::ir) fn projection(&self) -> Result<crate::ir::Program> {
-        super::regions::restore(self.definitions()?.as_ref().clone())
+    pub(in crate::ir) fn restore(&self) -> Result<crate::ir::Program> {
+        let function = self.definitions()?.thaw().map_err(super::compilation)?;
+        let bindings = super::trace::Bindings::default();
+        let body = function.bind(self.inputs().to_vec(), super::compilation, |s, args| {
+            bindings.resolve(s, args)
+        })?;
+        Ok(crate::ir::Program {
+            body: body.into(),
+            execution: self.clone(),
+            inspection: Default::default(),
+        })
     }
 
     pub fn inputs(&self) -> &[TensorSpec] {
@@ -112,7 +113,7 @@ fn invalid(message: &str) -> Error {
     Error::Compilation(format!("Pliron: {message}"))
 }
 
-pub(super) fn spec(ty: TensorType) -> Result<TensorSpec> {
+pub(in crate::ir) fn spec(ty: TensorType) -> Result<TensorSpec> {
     let dtype = match ty.element {
         Element::F32 => DType::F32,
         Element::F64 => DType::F64,
@@ -196,22 +197,29 @@ pub(super) fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
 }
 
 impl FrozenProgram {
-    pub(in crate::ir) fn from_projection(program: &crate::ir::Program) -> Result<Self> {
-        let trace = super::trace::Trace::copy_of(program)?;
-        let (function, _) = trace.finish_function(program.outputs())?;
-        Self::bind_trace(&function, program)
-    }
-
-    pub(super) fn bind_trace(function: &Function, program: &crate::ir::Program) -> Result<Self> {
-        let plan = function.freeze().map_err(compilation)?;
+    pub(super) fn bind_trace(function: &Function, body: &crate::ir::BoundBlock) -> Result<Self> {
+        let plan = function.freeze().map_err(super::compilation)?;
         let signature = ProgramSignature {
-            inputs: program.inputs().to_vec(),
-            outputs: program.output_specs(),
+            inputs: body.inputs.clone(),
+            outputs: body
+                .outputs
+                .iter()
+                .map(|&i| {
+                    if i < body.inputs.len() {
+                        body.inputs[i].clone()
+                    } else {
+                        body.steps[i - body.inputs.len()].spec.clone()
+                    }
+                })
+                .collect(),
         };
+        let mut effects = vec![];
         let mut constants = ConstantPool::default();
         let mut steps = Vec::with_capacity(plan.steps.len());
-        for step in plan.steps {
-            let instruction = &program.instructions()[step.source];
+        for (step, instruction) in plan.steps.into_iter().zip(&body.steps) {
+            instruction
+                .op
+                .collect_effects(&mut vec![step.source], &mut effects);
             let opcode = Opcode::lower(instruction.op.clone(), &step.args, &mut constants)?;
             steps.push(Step {
                 opcode,
@@ -226,7 +234,7 @@ impl FrozenProgram {
             definitions: Default::default(),
             signature,
             constants,
-            effects: program.effects(),
+            effects,
             plan: ExecutionPlan {
                 steps,
                 slot_count: plan.slot_count,
@@ -236,76 +244,20 @@ impl FrozenProgram {
     }
 
     pub(super) fn lower(function: &Function) -> Result<Self> {
-        let plan = function.freeze().map_err(compilation)?;
-        let inputs = plan
+        let definitions = function.definitions().map_err(super::compilation)?;
+        let inputs = definitions
             .inputs
-            .into_iter()
+            .iter()
+            .cloned()
             .map(spec)
-            .collect::<Result<Vec<_>>>()?;
-        let outputs = plan
-            .outputs
-            .into_iter()
-            .map(spec)
-            .collect::<Result<Vec<_>>>()?;
-        let signature = ProgramSignature { inputs, outputs };
-        let mut constants = ConstantPool::default();
-        let mut slots = signature.inputs.clone();
-        let mut steps = Vec::with_capacity(plan.steps.len());
-        let mut effects = Vec::new();
-        for rivet_ir::Step {
-            op,
-            args,
-            result,
-            source,
-            destination,
-            release,
-        } in plan.steps
-        {
-            let result = spec(result)?;
-            let primitive = decode(op, &result)?;
-            let operands = args.iter().map(|&slot| &slots[slot]).collect::<Vec<_>>();
-            let inferred = primitive.infer(&operands).map_err(|error| {
-                Error::Compilation(format!(
-                    "Pliron instruction {source} ({}): {error}",
-                    primitive.name()
-                ))
-            })?;
-            if inferred != result {
-                return Err(Error::Compilation(format!(
-                    "Pliron instruction {source} ({}): expected {inferred:?}, got {result:?}",
-                    primitive.name()
-                )));
-            }
-            primitive.collect_effects(&mut vec![source], &mut effects);
-            let opcode = Opcode::lower(primitive, &args, &mut constants)?;
-            if let Some(slot) = destination {
-                if slot == slots.len() {
-                    slots.push(result.clone());
-                } else {
-                    slots[slot] = result.clone();
-                }
-            }
-            steps.push(Step {
-                opcode,
-                source,
-                result,
-                destination,
-                release,
-            });
-        }
-        let plan = ExecutionPlan {
-            steps,
-            slot_count: plan.slot_count,
-            returns: plan.returns,
-        };
-        Ok(FrozenProgram(Arc::new(Snapshot {
-            fingerprint: Default::default(),
-            definitions: Arc::new(function.definitions().map_err(compilation)?).into(),
-            signature,
-            constants,
-            plan,
-            effects,
-        })))
+            .collect::<Result<_>>()?;
+        let bindings = super::trace::Bindings::default();
+        let body = function.bind(inputs, super::compilation, |s, args| {
+            bindings.resolve(s, args)
+        })?;
+        let frozen = Self::bind_trace(function, &body)?;
+        let _ = frozen.0.definitions.set(Arc::new(definitions));
+        Ok(frozen)
     }
 }
 
@@ -342,7 +294,7 @@ mod tests {
             &[TensorSpec::of(&x)],
         )?;
         let text = program.pliron_ir(true)?;
-        let ir = Function::parse(&text).map_err(compilation)?;
+        let ir = Function::parse(&text).map_err(crate::ir::staging::compilation)?;
         let frozen = FrozenProgram::lower(&ir)?;
         drop(ir);
         assert_eq!(frozen.inputs(), program.inputs());

@@ -34,14 +34,14 @@ impl<'a> BatchRunner<'a> {
                 let mut axes = vec![None; r];
                 axes.resize(r + ds.len(), Some(0));
                 let p = self.map.program.0.lowered.vmap(width, &axes, &[Some(0)])?;
-                p.validate()?;
+
                 self.stats.programs += 1;
                 e.insert(p)
             }
         };
         self.stats.lanes += width;
         self.stats.chunks += 1;
-        self.stats.instructions += p.instructions().len();
+        self.stats.instructions += p.body.steps.len();
         self.map.execute(p, ds)
     }
 }

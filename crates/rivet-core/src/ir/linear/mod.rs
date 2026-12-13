@@ -4,7 +4,9 @@ pub(crate) mod batched;
 pub use batched::LinearBatchStats;
 mod branch;
 mod build;
+mod dialect;
 mod expression;
+pub(super) use expression::reverse_expr;
 pub use expression::{
     ExprLinearMap, hessian_expr, hvp_expr, linear_transpose_expr, linearize_expr,
 };
@@ -24,7 +26,7 @@ mod transpose;
 mod verify;
 pub use transpose::transpose;
 
-use super::{Instruction, Primitive, Program, TensorSpec};
+use super::{Primitive, Program, TensorSpec, Trace};
 use crate::autograd::{AutogradError, AutogradErrorKind, mode};
 use crate::{DType, Error, Result, Shape, Tensor};
 use std::sync::{
@@ -109,6 +111,7 @@ impl<R> Action<R> {
 
 #[derive(Clone, Debug)]
 enum LinearOp {
+    Barrier(CustomDerivative, Vec<ResidualId>, TangentId),
     Zero(TensorSpec),
     Add(TangentId, TangentId),
     Matrix(matrix::Matrix, TangentId),
@@ -117,19 +120,24 @@ enum LinearOp {
     Apply(Action<ResidualId>, TangentId),
 }
 
-#[derive(Debug)]
 struct Draft {
     arena: ArenaId,
     inputs: usize,
     residuals: Vec<TensorSpec>,
     specs: Vec<TensorSpec>,
-    ops: Vec<LinearOp>,
+    builder: Option<rivet_ir::linear::OpenLinear>,
+    bindings: Vec<dialect::Binding>,
+    bound: usize,
+    reverse: bool,
 }
 
 #[derive(Debug)]
 struct Code {
-    body: Draft,
-    outputs: Vec<TangentId>,
+    plan: rivet_ir::linear::FrozenLinear,
+    specs: Vec<TensorSpec>,
+    inputs: usize,
+    residuals: Vec<TensorSpec>,
+    bindings: Vec<dialect::Binding>,
     lowered: Program,
     transpose: OnceLock<VerifiedLinearProgram>,
 }
@@ -159,7 +167,10 @@ impl Draft {
             inputs: inputs.len(),
             residuals: vec![],
             specs: inputs.to_vec(),
-            ops: vec![],
+            builder: None,
+            bindings: vec![],
+            bound: 0,
+            reverse: false,
         }
     }
     fn input(&self, i: usize) -> TangentId {
@@ -203,6 +214,7 @@ impl Draft {
             }
             LinearOp::Branch(branch, x) => branch.infer(self, get(*x)?),
             LinearOp::Matrix(m, x) => m.infer(self, get(*x)?),
+            LinearOp::Barrier(_, _, x) => Ok(get(*x)?.clone()),
             LinearOp::Zero(s) => Ok(s.clone()),
             LinearOp::Add(a, b) => {
                 if get(*a)? != get(*b)? {
@@ -242,8 +254,9 @@ impl Draft {
     }
     fn push(&mut self, op: LinearOp) -> Result<TangentId> {
         let id = TangentId(self.arena, self.specs.len());
-        self.specs.push(self.infer(&op, id.1)?);
-        self.ops.push(op);
+        let spec = self.infer(&op, id.1)?;
+        self.emit(op, &spec)?;
+        self.specs.push(spec);
         Ok(id)
     }
     fn apply(&mut self, action: Action<ResidualId>, v: TangentId) -> Result<TangentId> {
@@ -264,101 +277,50 @@ impl Draft {
         });
         Ok(())
     }
-    fn finish(self, outputs: Vec<TangentId>) -> Result<VerifiedLinearProgram> {
-        if self.inputs.checked_add(self.ops.len()) != Some(self.specs.len()) {
-            return Err(invalid("signature", 0, "invalid definition count"));
-        }
-        for (idx, s) in self.specs.iter().chain(&self.residuals).enumerate() {
-            if !matches!(s.dtype, DType::F32 | DType::F64) {
-                return Err(invalid("signature", idx, "unsupported tangent type"));
-            }
-            TensorSpec::new(&s.shape, s.dtype, s.device.clone())?;
-        }
-        for (i, op) in self.ops.iter().enumerate() {
-            let id = self.inputs + i;
-            if self.infer(op, id)? != self.specs[id] {
-                return Err(invalid(
-                    "result",
-                    id,
-                    "declared result disagrees with inference",
-                ));
-            }
-        }
-        for &id in &outputs {
-            self.spec(id, self.specs.len())?;
-        }
-        let lowered = self.lower(&outputs)?;
-        Ok(VerifiedLinearProgram(Arc::new(Code {
-            body: self,
-            outputs,
-            lowered,
-            transpose: OnceLock::new(),
-        })))
-    }
-
     // Residuals come first; tangent IDs translate through the value table.
     // A typed zero becomes a scalar broadcast only at a material use.
-    fn lower(&self, outputs: &[TangentId]) -> Result<Program> {
+    fn lower(&self, plan: &rivet_ir::linear::FrozenLinear) -> Result<Program> {
         let mut inputs = self.residuals.clone();
         inputs.extend_from_slice(&self.specs[..self.inputs]);
-        let mut ids = (self.residuals.len()..inputs.len()).collect::<Vec<_>>();
-        let mut steps = Vec::new();
-        for (i, op) in self.ops.iter().enumerate() {
-            let spec = self.specs[self.inputs + i].clone();
-            let (op, args) = match op {
-                LinearOp::Replay(pair, r, x, reverse) => {
-                    let coefficients = pair.primal();
-                    let mut args = coefficients
-                        .pruned_outputs(&coefficients.outputs()[1..])
-                        .append_region(inputs.len(), &mut steps, vec![r.1]);
-                    args.push(ids[x.1]);
-                    let body = if *reverse {
-                        transpose(pair.linear())?
-                    } else {
-                        pair.linear().clone()
+        use rivet_ir::linear::Lowered;
+        let mut trace = Trace::new(&inputs)?;
+        let outputs = plan.lower_into(|i, op, args| -> Result<usize> {
+            let spec = &self.specs[self.inputs + i];
+            match op {
+                Lowered::Tensor(op, ty) => trace.push_tensor(op, args, ty, &spec.device),
+                Lowered::Call(step) => {
+                    let direction = *args.last().expect("verified linear call direction");
+                    let (op, operands) = match self.decode(step, spec, &self.bindings)? {
+                        LinearOp::Replay(pair, r, _, reverse) => {
+                            let coefficients = pair.primal();
+                            let mut actual = coefficients
+                                .pruned_outputs(&coefficients.outputs()[1..])
+                                .append_region(&mut trace, vec![r.1])?;
+                            actual.push(direction);
+                            let body = if reverse {
+                                transpose(pair.linear())?
+                            } else {
+                                pair.linear().clone()
+                            };
+                            return Ok(body.lowered().append_region(&mut trace, actual)?[0]);
+                        }
+                        LinearOp::Branch(branch, x) => branch.lower(self, x, direction)?,
+                        LinearOp::Barrier(c, rs, _) => (
+                            Primitive::Custom(c),
+                            std::iter::once(direction)
+                                .chain(rs.iter().map(|r| r.1))
+                                .collect(),
+                        ),
+                        LinearOp::Apply(Action::Index(index), _) => {
+                            (Primitive::Index(index), vec![direction])
+                        }
+                        _ => return Err(invalid("linear.call", i, "invalid binding")),
                     };
-                    ids.push(body.0.lowered.append_region(inputs.len(), &mut steps, args)[0]);
-                    continue;
+                    trace.push(op, &operands, spec)
                 }
-                LinearOp::Branch(branch, x) => branch.lower(self, *x, ids[x.1])?,
-                LinearOp::Matrix(m, x) => {
-                    let mut id = m.factor.1;
-                    let c = &self.residuals[id];
-                    if let Some(op) = m.transform(c) {
-                        let spec = op.infer(&[c])?;
-                        steps.push(Instruction {
-                            op,
-                            args: vec![id],
-                            spec,
-                        });
-                        id = inputs.len() + steps.len() - 1;
-                    }
-                    (Primitive::Matmul, m.operands(ids[x.1], id).to_vec())
-                }
-                LinearOp::Zero(s) => {
-                    let id = inputs.len() + steps.len();
-                    steps.push(Instruction {
-                        op: Primitive::Scalar(0., s.dtype),
-                        args: vec![],
-                        spec: TensorSpec::new((), s.dtype, s.device.clone())?,
-                    });
-                    (Primitive::Broadcast(s.shape.clone()), vec![id])
-                }
-                LinearOp::Add(a, b) => (Primitive::Add, vec![ids[a.1], ids[b.1]]),
-                LinearOp::Apply(action, x) => {
-                    let mut args = vec![ids[x.1]];
-                    if let Action::Scale(r) = action {
-                        args.push(r.1);
-                    }
-                    (action.primitive(), args)
-                }
-            };
-            ids.push(inputs.len() + steps.len());
-            steps.push(Instruction { op, args, spec });
-        }
-        let program = Program::new(inputs, steps, outputs.iter().map(|id| ids[id.1]).collect());
-        program.validate()?;
-        Ok(program)
+            }
+        })?;
+        trace.finish(inputs, &outputs)
     }
 }
 
@@ -367,53 +329,13 @@ impl VerifiedLinearProgram {
         &self.0.lowered
     }
     pub fn inputs(&self) -> &[TensorSpec] {
-        &self.0.body.specs[..self.0.body.inputs]
+        &self.0.specs[..self.0.inputs]
     }
     pub fn output_specs(&self) -> Vec<TensorSpec> {
         self.0.lowered.output_specs()
     }
     pub fn residual_specs(&self) -> &[TensorSpec] {
-        &self.0.body.residuals
-    }
-    /// Consumer instruction positions in residual slot order.
-    pub fn residual_uses(&self) -> Vec<Vec<usize>> {
-        let mut uses = vec![Vec::new(); self.residual_specs().len()];
-        for (i, op) in self.0.body.ops.iter().enumerate() {
-            if let LinearOp::Branch(branch, _) = op {
-                for r in &branch.captures {
-                    uses[r.1].push(i);
-                }
-            }
-            if let LinearOp::Replay(_, r, _, _)
-            | LinearOp::Apply(Action::Scale(r), _)
-            | LinearOp::Matrix(matrix::Matrix { factor: r, .. }, _) = op
-            {
-                uses[r.1].push(i);
-            }
-        }
-        uses
-    }
-    pub fn instructions(&self) -> Vec<&'static str> {
-        self.0
-            .body
-            .ops
-            .iter()
-            .map(|op| match op {
-                LinearOp::Replay(..) => "checkpoint",
-                LinearOp::Branch(_, _) => "branch",
-                LinearOp::Matrix(m, _) => {
-                    if m.left {
-                        "left_matmul"
-                    } else {
-                        "right_matmul"
-                    }
-                }
-                LinearOp::Zero(_) => "zero",
-                LinearOp::Add(..) => "add",
-                LinearOp::Apply(Action::Scale(_), _) => "scale",
-                LinearOp::Apply(a, _) => a.primitive().name(),
-            })
-            .collect()
+        &self.0.residuals
     }
     pub fn bind(&self, values: &[Tensor]) -> Result<LinearMap> {
         check_slots(

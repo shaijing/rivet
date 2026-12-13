@@ -58,8 +58,8 @@ impl Program {
 }
 impl super::FrozenProgram {
     pub fn compile(&self) -> Result<CompiledProgram> {
-        let program = self.projection()?.inline_remat()?.optimized()?;
-        program.validate()?;
+        let program = self.restore()?.inline_remat()?.optimized()?;
+
         // A draw is effect-free for a fixed stream, but enclosing maps or
         // checkpoints choose that stream per invocation. Pass samples as
         // hidden inputs and save them for the adjoint, never in the cache.
@@ -210,12 +210,7 @@ impl CompiledProgram {
         // The lock guards only native lowering, never user callbacks or
         // execution. A failed build leaves the slot empty for a retry.
         let p = self.0.lifted.as_ref().map_or(self.program(), |(p, _)| p);
-        let local = Program::new(
-            p.body.inputs.clone(),
-            p.body.steps.clone(),
-            vec![p.body.outputs[index]],
-        )
-        .pruned();
+        let local = p.pruned_outputs(&[p.outputs()[index]]);
         let differentiated = if let Some(mask) = &active {
             let tangent = local.jvp_active(mask)?;
             tangent.pruned_outputs(&tangent.outputs()[1..])
@@ -294,24 +289,20 @@ fn lift_draws(p: &Program) -> Result<Option<(Program, Vec<super::RandomDraw>)>> 
     input.extend(draws.iter().map(|d| d.spec().clone()));
     let mut next = n;
     let remap = |id: usize| if id < n { id } else { id + draws.len() };
-    let mut steps = p.body.steps.clone();
-    for step in &mut steps {
+    let mut trace = super::Trace::new(&input)?;
+    for step in &p.body.steps {
         if matches!(step.op, Primitive::Random(_)) {
-            step.op = Primitive::StopGradient;
-            step.args = vec![next];
+            trace.push(Primitive::StopGradient, &[next], &step.spec)?;
             next += 1;
         } else {
-            for id in &mut step.args {
-                *id = remap(*id);
-            }
+            let args = step.args.iter().copied().map(remap).collect::<Vec<_>>();
+            trace.push(step.op.clone(), &args, &step.spec)?;
         }
     }
-    let native = Program::new(
+    let native = trace.finish(
         input,
-        steps,
-        p.body.outputs.iter().copied().map(remap).collect(),
-    );
-    native.validate()?;
+        &p.outputs().iter().copied().map(remap).collect::<Vec<_>>(),
+    )?;
     Ok(Some((native, draws)))
 }
 
@@ -370,12 +361,7 @@ impl HostRule {
             .lifted
             .as_ref()
             .map_or(self.kernel.program(), |(p, _)| p);
-        let local = Program::new(
-            p.body.inputs.clone(),
-            p.body.steps.clone(),
-            vec![p.body.outputs[self.index]],
-        )
-        .pruned();
+        let local = p.pruned_outputs(&[p.outputs()[self.index]]);
         Ok((local, self.primals(node)?))
     }
 }

@@ -205,3 +205,153 @@ pub(crate) fn block_plan(
         returns: returns.ok_or_else(|| invalid("missing return"))?,
     })
 }
+
+/// Immutable semantic binding of a Pliron definition. All operand references
+/// and source locations remain those of the verified definition plan.
+#[derive(Debug, Clone)]
+pub struct BoundStep<P, S> {
+    pub op: P,
+    pub spec: S,
+    definition: Step,
+}
+impl<P, S> std::ops::Deref for BoundStep<P, S> {
+    type Target = Step;
+    fn deref(&self) -> &Step {
+        &self.definition
+    }
+}
+impl Step {
+    fn bind<P, S>(self, op: P, spec: S) -> BoundStep<P, S> {
+        BoundStep {
+            definition: self,
+            op,
+            spec,
+        }
+    }
+}
+
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct FrozenBlock<P, S> {
+    pub inputs: Vec<S>,
+    pub steps: Vec<BoundStep<P, S>>,
+    pub outputs: Vec<usize>,
+    pub uses: Vec<usize>,
+}
+impl<P, S> FrozenBlock<P, S> {
+    /// Resolve only runtime-bound payloads, retaining the Pliron definition
+    /// numbers, attributes, result types and original source locations.
+    pub fn export<E>(
+        &self,
+        ty: impl Fn(&S) -> std::result::Result<TensorType, E>,
+        resolve: impl Fn(&P) -> std::result::Result<Op, E>,
+    ) -> std::result::Result<ExecutionPlan, E> {
+        let inputs = self
+            .inputs
+            .iter()
+            .map(&ty)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let outputs = self
+            .outputs
+            .iter()
+            .map(|&id| {
+                if id < self.inputs.len() {
+                    ty(&self.inputs[id])
+                } else {
+                    ty(&self.steps[id - self.inputs.len()].spec)
+                }
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let steps = self
+            .steps
+            .iter()
+            .map(|step| {
+                ty(&step.spec)?;
+                let mut definition = step.definition.clone();
+                if matches!(definition.op, Op::Bound) {
+                    definition.op = resolve(&step.op)?;
+                }
+                Ok(definition)
+            })
+            .collect::<std::result::Result<Vec<_>, E>>()?;
+        Ok(ExecutionPlan {
+            slot_count: inputs.len() + steps.len(),
+            inputs,
+            outputs,
+            steps,
+            returns: self.outputs.clone(),
+        })
+    }
+}
+impl Function {
+    /// Bind device-specific values without recomputing SSA liveness in clients.
+    pub fn bind<P, S, E>(
+        &self,
+        inputs: Vec<S>,
+        error: impl Fn(IrError) -> E,
+        resolve: impl Fn(&Step, &[&S]) -> std::result::Result<(P, S), E>,
+    ) -> std::result::Result<FrozenBlock<P, S>, E> {
+        let plan = self.definitions().map_err(&error)?;
+        if plan.inputs.len() != inputs.len() {
+            return Err(error(invalid("binding arity mismatch")));
+        }
+        let block = self.entry().deref(&self.ctx);
+        let uses = block
+            .arguments()
+            .chain(
+                block
+                    .iter(&self.ctx)
+                    .filter_map(|op| op.deref(&self.ctx).results().next()),
+            )
+            .map(|v| v.num_uses(&self.ctx))
+            .collect();
+        let steps = bind_steps(plan.steps, &inputs, resolve)?;
+        Ok(FrozenBlock {
+            inputs,
+            steps,
+            outputs: plan.returns,
+            uses,
+        })
+    }
+}
+pub(crate) fn bind_steps<P, S, E>(
+    steps: Vec<Step>,
+    inputs: &[S],
+    resolve: impl Fn(&Step, &[&S]) -> std::result::Result<(P, S), E>,
+) -> std::result::Result<Vec<BoundStep<P, S>>, E> {
+    let mut result: Vec<BoundStep<P, S>> = Vec::with_capacity(steps.len());
+    for step in steps {
+        let args = step
+            .args
+            .iter()
+            .map(|&id| {
+                if id < inputs.len() {
+                    &inputs[id]
+                } else {
+                    &result[id - inputs.len()].spec
+                }
+            })
+            .collect::<Vec<_>>();
+        let (op, spec) = resolve(&step, &args)?;
+        result.push(step.bind(op, spec));
+    }
+    Ok(result)
+}
+impl ExecutionPlan {
+    /// Only an unallocated definition plan can be restored as SSA.
+    pub fn thaw(&self) -> Result<Function> {
+        let mut builder = crate::Builder::new(self.inputs.clone(), self.outputs.clone());
+        for step in &self.steps {
+            let id = builder.push(
+                step.source,
+                step.op.clone(),
+                &step.args,
+                step.result.clone(),
+            )?;
+            if step.destination != Some(id) {
+                return Err(invalid("expected definition order"));
+            }
+        }
+        builder.finish(&self.returns)
+    }
+}

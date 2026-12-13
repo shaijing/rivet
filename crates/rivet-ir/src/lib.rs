@@ -8,7 +8,7 @@ mod regions;
 
 pub use dialect::{IndexData, IndexMap, Op};
 pub use function::{Builder, Function};
-pub use plan::{ExecutionPlan, Step};
+pub use plan::{BoundStep, ExecutionPlan, FrozenBlock, Step};
 pub use regions::RegionKind;
 
 #[derive(Debug, thiserror::Error)]

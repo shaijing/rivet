@@ -19,7 +19,7 @@ impl Draft {
         {
             return Err(invalid(
                 "splice",
-                self.ops.len(),
+                self.specs.len() - self.inputs,
                 "inner signature mismatch",
             ));
         }
@@ -74,7 +74,11 @@ impl Draft {
             (input, output)
         };
         if positions.shape() != selected {
-            return Err(invalid("slice", self.ops.len(), "selection shape mismatch"));
+            return Err(invalid(
+                "slice",
+                self.specs.len() - self.inputs,
+                "selection shape mismatch",
+            ));
         }
         if reverse.is_empty() && positions.contiguous_offsets() == Some((0, full.elem_count())) {
             return self.apply(Action::Reshape(output.clone()), d);

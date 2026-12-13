@@ -40,7 +40,6 @@ pub(super) fn guard(pred: &Tensor, value: &Tensor) -> Result<Tensor> {
 }
 
 fn signature(program: &Program, inputs: &[TensorSpec], output: &TensorSpec) -> Result<()> {
-    program.validate()?;
     if program.inputs() != inputs || program.output_specs() != std::slice::from_ref(output) {
         return Err(invalid("loop region signature mismatch"));
     }

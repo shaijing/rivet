@@ -1,6 +1,6 @@
 //! Rematerialization is explicit until the final executable boundary.
 //! Store only the input slot of a pure region in the linear environment.
-use super::{Expr, Instruction, Primitive, Program, TensorSpec, invalid};
+use super::{Expr, Primitive, Program, TensorSpec, Trace, invalid};
 use crate::Result;
 use std::sync::Arc;
 
@@ -17,38 +17,34 @@ impl Program {
                 "checkpoint requires a unary, single-output region with matching input",
             ));
         }
-        self.validate()?;
+
         Ok(self.spec(self.body.outputs[0]).clone())
     }
     /// Copy a region into an enclosing SSA arena using explicitly supplied
     /// value IDs. Only validated private programs reach this routine.
-    pub(super) fn append_region(
+    pub(super) fn append_region(&self, trace: &mut Trace, slots: Vec<usize>) -> Result<Vec<usize>> {
+        self.append_to(trace, slots, true)
+    }
+    pub(super) fn append_to(
         &self,
-        base: usize,
-        steps: &mut Vec<Instruction>,
+        trace: &mut Trace,
         mut slots: Vec<usize>,
-    ) -> Vec<usize> {
+        inline: bool,
+    ) -> Result<Vec<usize>> {
         debug_assert_eq!(slots.len(), self.body.inputs.len());
         for step in &self.body.steps {
             let args = step.args.iter().map(|&i| slots[i]).collect::<Vec<_>>();
-            let id = if let Primitive::Remat(p) = &step.op {
-                p.append_region(base, steps, args)[0]
+            let id = if inline && let Primitive::Remat(p) = &step.op {
+                p.append_region(trace, args)?[0]
             } else {
-                let id = base + steps.len();
-                steps.push(Instruction {
-                    op: step.op.clone(),
-                    spec: step.spec.clone(),
-                    args,
-                });
-                id
+                trace.push(step.op.clone(), &args, &step.spec)?
             };
             slots.push(id);
         }
-        self.body.outputs.iter().map(|&i| slots[i]).collect()
+        Ok(self.body.outputs.iter().map(|&i| slots[i]).collect())
     }
 
     pub(super) fn inline_remat(&self) -> Result<Self> {
-        self.validate()?;
         if !self
             .body
             .steps
@@ -57,14 +53,8 @@ impl Program {
         {
             return Ok(self.clone());
         }
-        let mut steps = Vec::new();
-        let outputs = self.append_region(
-            self.body.inputs.len(),
-            &mut steps,
-            (0..self.body.inputs.len()).collect(),
-        );
-        let p = Self::new(self.body.inputs.clone(), steps, outputs);
-        p.validate()?;
-        Ok(p)
+        let mut trace = Trace::new(self.inputs())?;
+        let outputs = self.append_region(&mut trace, (0..self.inputs().len()).collect())?;
+        trace.finish(self.inputs().to_vec(), &outputs)
     }
 }

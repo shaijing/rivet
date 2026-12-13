@@ -133,7 +133,7 @@ impl Draft {
             Some(v) if self.spec(v, self.specs.len())? == spec => Ok(v),
             Some(_) => Err(invalid(
                 "return",
-                self.ops.len(),
+                self.specs.len() - self.inputs,
                 "result signature mismatch",
             )),
             None => self.push(LinearOp::Zero(spec.clone())),
@@ -153,17 +153,17 @@ impl Program {
             || (0..self.body.inputs.len()).collect::<Vec<_>>(),
             |id| vec![id],
         );
-        self.linearize_selected(&ids, true)
+        self.linearize_selected(&ids, true, false)
     }
 
     // While a trace is live, an intermediate result can be a formal
     // parameter. Keep its original SSA identity through coefficient emission.
-    pub(super) fn linearize_selected(
+    pub(in crate::ir) fn linearize_selected(
         &self,
         targets: &[usize],
         prune: bool,
+        reverse: bool,
     ) -> Result<LinearizedProgram> {
-        self.validate()?;
         let mut selected = vec![None; self.body.uses.len()];
         for (i, &id) in targets.iter().enumerate() {
             let slot = selected
@@ -179,6 +179,7 @@ impl Program {
                 .map(|&id| self.spec(id).clone())
                 .collect::<Vec<_>>(),
         );
+        draft.reverse = reverse;
         let mut directions = selected[..self.body.inputs.len()]
             .iter()
             .map(|v| v.map(|i| draft.input(i)))
@@ -244,7 +245,7 @@ impl Program {
             if let Primitive::Remat(p) = &step.op {
                 let input = step.args[0];
                 let r = save(&mut draft, input, self.spec(input));
-                let pair = Arc::new(p.linearize()?);
+                let pair = Arc::new(p.linearize_selected(&[0], true, reverse)?);
                 let d = ds[0].expect("live unary tangent");
                 directions.push(Some(draft.push(LinearOp::Replay(pair, r, d, false))?));
                 continue;
@@ -315,7 +316,7 @@ impl Program {
         let linear = draft.finish(roots)?;
         let primal = primal.finish(self.body.inputs.clone(), &outputs)?;
         let primal = if prune { primal.pruned() } else { primal };
-        primal.validate()?;
+
         Ok(LinearizedProgram {
             primal,
             outputs: self.body.outputs.len(),

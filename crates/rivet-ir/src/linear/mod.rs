@@ -1,5 +1,18 @@
 //! A closed Pliron dialect for homogeneous maps with read-only coefficients.
 //! The only public constructor for a verified function is the scoped builder.
+mod frozen;
+mod shape;
+pub use frozen::{FrozenLinear, LinearStep, Lowered, OpenLinear};
+pub use shape::{ShapeAction, shape_adjoint};
+pub use transform::Rule;
+#[pliron_op(name="linear.call",format,interfaces=[OneResultInterface],verifier="succ")]
+struct Call;
+#[pliron_attr(name = "linear.binding", format, verifier = "succ")]
+#[derive(Clone, Debug, Hash, PartialEq)]
+struct Binding {
+    binding: usize,
+    transposed: bool,
+}
 mod transform;
 
 use crate::{
@@ -51,6 +64,7 @@ pub struct Residual(u64, Value);
 pub struct LinearBuilder {
     owner: u64,
     builder: Builder,
+    late: bool,
     residuals: Vec<TensorType>,
     inputs: Vec<TensorType>,
     outputs: Vec<TensorType>,
@@ -99,6 +113,7 @@ impl LinearBuilder {
             outputs.clone(),
         );
         Self {
+            late: false,
             owner: NEXT.fetch_add(1, Ordering::Relaxed),
             builder,
             residuals,
@@ -121,7 +136,16 @@ impl LinearBuilder {
         if index >= self.residuals.len() {
             return Err(invalid("undefined residual"));
         }
-        Ok(Residual(self.owner, self.builder.values[index]))
+        let value = if self.late {
+            self.builder
+                .function
+                .entry()
+                .deref(&self.builder.function.ctx)
+                .get_argument(self.inputs.len() + index)
+        } else {
+            self.builder.values[index]
+        };
+        Ok(Residual(self.owner, value))
     }
 
     fn ty(&self, owner: u64, value: Value) -> Result<TensorType> {
@@ -198,6 +222,13 @@ impl LinearBuilder {
         let mut ty = self.direction_type(x)?;
         let mut factor = self.ty(r.0, r.1)?;
         let rank = ty.dims.len();
+        if factor.dims.len() == 1 {
+            if left {
+                factor.dims.insert(0, 1)
+            } else {
+                factor.dims.push(1)
+            }
+        }
         let n = factor.dims.len();
         if rank < 2
             || n < 2

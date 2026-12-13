@@ -88,6 +88,24 @@ impl Builder {
 
     /// Project an unfinished trace for transforms nested inside its callback.
     /// No terminator is inserted and subsequent pushes retain their value IDs.
+    pub fn bind_prefix<P, S, E>(
+        &self,
+        inputs: &[S],
+        error: impl Fn(IrError) -> E,
+        resolve: impl Fn(&crate::Step, &[&S]) -> std::result::Result<(P, S), E>,
+    ) -> std::result::Result<Vec<crate::BoundStep<P, S>>, E> {
+        if inputs.len()
+            != self
+                .function
+                .entry()
+                .deref(&self.function.ctx)
+                .get_num_arguments()
+        {
+            return Err(error(IrError("prefix binding arity mismatch".into())));
+        }
+        crate::plan::bind_steps(self.prefix().map_err(error)?, inputs, resolve)
+    }
+
     pub fn prefix(&self) -> Result<Vec<crate::Step>> {
         use pliron::{linked_list::ContainsLinkedList, r#type::Typed};
         let ctx = &self.function.ctx;

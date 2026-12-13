@@ -60,13 +60,13 @@ impl Opcode {
     ) -> Result<Self> {
         let mean = matches!(op, Primitive::Mean(..));
         Ok(match (op, args) {
-            (Primitive::Remat(body), [x]) => Self::Checkpoint(body.execution()?.clone(), *x),
+            (Primitive::Remat(body), [x]) => Self::Checkpoint(body.execution.clone(), *x),
             (Primitive::Branch(branch), args) => Self::Branch(
                 branch
                     .branches()
                     .iter()
-                    .map(|p| p.execution().cloned())
-                    .collect::<Result<_>>()?,
+                    .map(|p| p.execution.clone())
+                    .collect(),
                 branch.conditional,
                 args.to_vec(),
             ),

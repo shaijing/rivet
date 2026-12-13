@@ -108,7 +108,7 @@ pub(super) fn encode_index(action: &IndexAction) -> Result<IndexData> {
     })
 }
 
-pub(super) fn decode_index(data: IndexData) -> Result<IndexAction> {
+pub(in crate::ir) fn decode_index(data: IndexData) -> Result<IndexAction> {
     let IndexData {
         map,
         full,

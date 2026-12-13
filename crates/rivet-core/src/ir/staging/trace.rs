@@ -5,14 +5,15 @@ use super::{
 };
 use crate::{
     Error, Result,
-    ir::{Instruction, Program},
+    ir::{Definition, Program},
 };
 use std::collections::HashMap;
 
 pub(super) fn requires_binding(op: &Primitive) -> bool {
     let captured = |p: &Program| {
         p.inputs().iter().any(|s| !s.device.is_cpu())
-            || p.instructions()
+            || p.body
+                .steps
                 .iter()
                 .any(|s| !s.spec.device.is_cpu() || requires_binding(&s.op))
     };
@@ -26,49 +27,30 @@ pub(super) fn requires_binding(op: &Primitive) -> bool {
 }
 
 #[derive(Default)]
-pub(super) struct Bindings(HashMap<usize, Primitive>);
+pub(in crate::ir) struct Bindings(HashMap<usize, Primitive>);
 
 impl Bindings {
-    fn project(
+    pub(super) fn resolve(
         &self,
-        steps: Vec<rivet_ir::Step>,
-        inputs: &[TensorSpec],
-    ) -> Result<Vec<Instruction>> {
-        let mut result: Vec<Instruction> = Vec::with_capacity(steps.len());
-        for step in steps {
-            let op = match step.op {
-                Op::Bound => self
-                    .0
-                    .get(&step.source)
-                    .cloned()
-                    .ok_or_else(|| Error::Compilation("missing trace binding".into()))?,
-                op => frozen::decode(op, &frozen::spec(step.result.clone())?)?,
-            };
-            let operands = step
-                .args
-                .iter()
-                .map(|&id| {
-                    if id < inputs.len() {
-                        &inputs[id]
-                    } else {
-                        &result[id - inputs.len()].spec
-                    }
-                })
-                .collect::<Vec<_>>();
-            let spec = op.infer(&operands)?;
-            if logical_type(&spec)? != step.result {
-                return Err(Error::Compilation(format!(
-                    "trace result mismatch at instruction {}",
-                    step.source
-                )));
-            }
-            result.push(Instruction {
-                op,
-                args: step.args,
-                spec,
-            });
+        step: &rivet_ir::Step,
+        operands: &[&TensorSpec],
+    ) -> Result<(Primitive, TensorSpec)> {
+        let op = match step.op.clone() {
+            Op::Bound => self
+                .0
+                .get(&step.source)
+                .cloned()
+                .ok_or_else(|| Error::Compilation("missing trace binding".into()))?,
+            op => frozen::decode(op, &frozen::spec(step.result.clone())?)?,
+        };
+        let spec = op.infer(operands)?;
+        if logical_type(&spec)? != step.result {
+            return Err(Error::Compilation(format!(
+                "trace result mismatch at instruction {}",
+                step.source
+            )));
         }
-        Ok(result)
+        Ok((op, spec))
     }
 }
 
@@ -103,20 +85,42 @@ impl Trace {
         // view. Closed CPU regions can enter the dialect directly.
         let bound = requires_binding(&op);
         let operation = if bound { Op::Bound } else { encode(&op)? };
-        let id = self
-            .builder
-            .push(source, operation, args, logical_type(result)?)
-            .map_err(compilation)?;
+        let id = self.insert(operation, args, logical_type(result)?, result.clone())?;
         if bound {
             self.bindings.0.insert(source, op);
         }
-        self.specs.push(result.clone());
+
         Ok(id)
     }
 
+    pub(in crate::ir) fn push_tensor(
+        &mut self,
+        op: Op,
+        args: &[usize],
+        ty: rivet_ir::TensorType,
+        device: &crate::Device,
+    ) -> Result<usize> {
+        let mut spec = frozen::spec(ty.clone())?;
+        spec.device = device.clone();
+        self.insert(op, args, ty, spec)
+    }
+    fn insert(
+        &mut self,
+        op: Op,
+        args: &[usize],
+        ty: rivet_ir::TensorType,
+        spec: TensorSpec,
+    ) -> Result<usize> {
+        let id = self
+            .builder
+            .push(self.specs.len() - self.inputs, op, args, ty)
+            .map_err(compilation)?;
+        self.specs.push(spec);
+        Ok(id)
+    }
     pub(in crate::ir) fn copy_of(program: &Program) -> Result<Self> {
         let mut trace = Self::new(program.inputs())?;
-        for step in program.instructions() {
+        for step in &program.body.steps {
             trace.push(step.op.clone(), &step.args, &step.spec)?;
         }
         Ok(trace)
@@ -126,12 +130,13 @@ impl Trace {
         &self.specs[id]
     }
 
-    pub(in crate::ir) fn prefix(&self, inputs: &[TensorSpec]) -> Result<Vec<Instruction>> {
-        self.bindings
-            .project(self.builder.prefix().map_err(compilation)?, inputs)
+    pub(in crate::ir) fn prefix(&self, inputs: &[TensorSpec]) -> Result<Vec<Definition>> {
+        self.builder.bind_prefix(inputs, compilation, |s, args| {
+            self.bindings.resolve(s, args)
+        })
     }
 
-    pub(super) fn finish_function(self, outputs: &[usize]) -> Result<(Function, Bindings)> {
+    pub(in crate::ir) fn finish_function(self, outputs: &[usize]) -> Result<(Function, Bindings)> {
         let function = self.builder.finish_inferred(outputs).map_err(compilation)?;
         Ok((function, self.bindings))
     }
@@ -142,13 +147,24 @@ impl Trace {
         outputs: &[usize],
     ) -> Result<Program> {
         let (function, bindings) = self.finish_function(outputs)?;
-        let definitions = function.definitions().map_err(compilation)?;
-        let steps = bindings.project(definitions.steps, &inputs)?;
-        let program = Program::new(inputs, steps, definitions.returns);
-        program.validate()?;
-        let snapshot = super::FrozenProgram::bind_trace(&function, &program)?;
-        let _ = program.body.execution.set(snapshot);
-        Ok(program)
+        Program::bind_function(&function, bindings, inputs)
+    }
+}
+impl Program {
+    pub(super) fn bind_function(
+        function: &Function,
+        bindings: Bindings,
+        inputs: Vec<TensorSpec>,
+    ) -> Result<Self> {
+        let body = function.bind(inputs, super::compilation, |s, args| {
+            bindings.resolve(s, args)
+        })?;
+        let execution = super::FrozenProgram::bind_trace(function, &body)?;
+        Ok(Self {
+            body: body.into(),
+            execution,
+            inspection: Default::default(),
+        })
     }
 }
 
@@ -169,7 +185,7 @@ mod tests {
             &[TensorSpec::of(&x), TensorSpec::of(&x)],
         )?;
         let alias = program.clone();
-        assert!(program.body.execution.get().is_some());
+        assert!(program.inspection.get().is_none());
         assert!(Arc::ptr_eq(&program.body, &alias.body));
         let inputs = [x.clone(), x.clone()];
         let inference = no_grad(|| alias.run(&inputs))?;

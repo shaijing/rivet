@@ -1,11 +1,11 @@
-//! Bridge between Rivet's existing trace and the standalone tensor dialect.
-mod attributes;
+//! Pliron staging, portable tensor attributes and executable snapshots.
+pub(super) mod attributes;
 mod regions;
 use rivet_ir::RegionKind;
 mod differentiate;
 pub(super) mod trace;
 pub use differentiate::IrLinearization;
-mod frozen;
+pub(super) mod frozen;
 #[cfg(test)]
 mod parity;
 
@@ -14,7 +14,7 @@ use crate::{DType, Error, Result};
 pub use frozen::{FrozenProgram, StatefulProgram};
 use rivet_ir::{Builder, Element, Function, Op, TensorType};
 
-fn compilation(error: rivet_ir::IrError) -> Error {
+pub(super) fn compilation(error: rivet_ir::IrError) -> Error {
     Error::Compilation(error.to_string())
 }
 
@@ -27,7 +27,7 @@ fn tensor_type(spec: &TensorSpec) -> Result<TensorType> {
     logical_type(spec)
 }
 
-fn logical_type(spec: &TensorSpec) -> Result<TensorType> {
+pub(super) fn logical_type(spec: &TensorSpec) -> Result<TensorType> {
     let element = match spec.dtype {
         DType::F32 => Element::F32,
         DType::F64 => Element::F64,
@@ -44,7 +44,7 @@ fn logical_type(spec: &TensorSpec) -> Result<TensorType> {
     })
 }
 
-fn encode(op: &Primitive) -> Result<Op> {
+pub(super) fn encode(op: &Primitive) -> Result<Op> {
     Ok(match op {
         Primitive::Add => Op::Add,
         Primitive::Mul => Op::Mul,
@@ -122,61 +122,38 @@ fn encode(op: &Primitive) -> Result<Op> {
     })
 }
 
-pub(super) fn import(program: &Program) -> Result<Function> {
-    program.validate()?;
-    let inputs = program
-        .inputs()
-        .iter()
-        .map(tensor_type)
-        .collect::<Result<_>>()?;
-    let outputs = program
-        .output_specs()
-        .iter()
-        .map(tensor_type)
-        .collect::<Result<_>>()?;
-    let mut builder = Builder::new(inputs, outputs);
-    for (index, step) in program.instructions().iter().enumerate() {
-        builder
-            .push(
-                index,
-                encode(&step.op)?,
-                &step.args,
-                tensor_type(&step.spec)?,
-            )
-            .map_err(compilation)?;
-    }
-    builder.finish(program.outputs()).map_err(compilation)
-}
-
 impl Program {
-    fn prepare_ir(&self, cse: bool) -> Result<(Function, FrozenProgram)> {
-        let mut ir = import(self)?;
-        let mut frozen = FrozenProgram::lower(&ir)?;
+    pub(in crate::ir) fn function(&self) -> Result<Function> {
+        regions::body(self)?.thaw().map_err(compilation)
+    }
+    fn prepare_ir(&self, cse: bool) -> Result<Function> {
+        let mut ir = self.function()?;
         if cse {
-            ir.eliminate_duplicates().map_err(compilation)?;
-            frozen = FrozenProgram::lower(&ir)?;
+            ir.eliminate_duplicates()
+                .map_err(crate::ir::staging::compilation)?;
         }
-        Ok((ir, frozen))
+        Ok(ir)
     }
 
     /// Export the verified static CPU F32/F64 program in Pliron diagnostic syntax.
     pub fn pliron_ir(&self, cse: bool) -> Result<String> {
-        Ok(self.prepare_ir(cse)?.0.text())
+        Ok(self.prepare_ir(cse)?.text())
     }
 
-    /// Import into Pliron and freeze the verified SSA for reference execution.
+    /// Freeze verified SSA, copying runtime captures into portable attributes.
     pub fn freeze(&self, cse: bool) -> Result<FrozenProgram> {
         // Captures need portable copies. Opaque operations must go through
         // the export checks even when an in-process plan already exists.
         if !cse
             && self.inputs().iter().all(|s| s.device.is_cpu())
             && self
-                .instructions()
+                .body
+                .steps
                 .iter()
                 .all(|s| s.spec.device.is_cpu() && !trace::requires_binding(&s.op))
         {
-            return self.execution()?.export(self);
+            return self.execution.export(self);
         }
-        Ok(self.prepare_ir(cse)?.1)
+        FrozenProgram::lower(&self.prepare_ir(cse)?)
     }
 }

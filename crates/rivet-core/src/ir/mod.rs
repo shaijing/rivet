@@ -28,11 +28,11 @@ pub use effects::ProgramEffect;
 mod branch;
 mod loops;
 pub use branch::{Branch, branch_index, cond, switch};
-mod adapter;
 mod convolution;
 mod grid;
 mod optimize;
-pub use adapter::{FrozenProgram, IrLinearization, StatefulProgram};
+mod staging;
+pub use staging::{FrozenProgram, IrLinearization, StatefulProgram};
 mod primitive;
 mod random;
 mod registry;
@@ -47,7 +47,7 @@ pub use registry::{
 
 use crate::autograd::TransformError;
 use crate::{DType, Device, Error, Result, Shape, Tensor};
-use adapter::trace::Trace;
+use staging::trace::Trace;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 fn invalid(reason: &'static str) -> Error {
@@ -115,20 +115,12 @@ pub struct Instruction {
 /// An immutable program independent of its originating closure.
 #[derive(Clone, Debug)]
 pub struct Program {
-    body: Arc<ProgramBody>,
+    body: Arc<BoundBlock>,
+    execution: FrozenProgram,
+    inspection: Arc<OnceLock<Vec<Instruction>>>,
 }
-
-#[derive(Debug)]
-struct ProgramBody {
-    // Direct traces publish this at close. Programs synthesized by older
-    // transforms materialize their plan on the first execution.
-    execution: OnceLock<FrozenProgram>,
-    // Read-only compatibility projection for inspection and staged transforms.
-    inputs: Vec<TensorSpec>,
-    steps: Vec<Instruction>,
-    outputs: Vec<usize>,
-    uses: Vec<usize>,
-}
+type BoundBlock = rivet_ir::FrozenBlock<Primitive, TensorSpec>;
+type Definition = rivet_ir::BoundStep<Primitive, TensorSpec>;
 
 /// A value that can be used only in the invocation that created it.
 #[derive(Clone, Debug)]
@@ -348,21 +340,6 @@ pub fn eval_shape(
 }
 
 impl Program {
-    fn new(inputs: Vec<TensorSpec>, steps: Vec<Instruction>, outputs: Vec<usize>) -> Self {
-        let mut uses = vec![0; inputs.len() + steps.len()];
-        for &id in steps.iter().flat_map(|s| s.args.iter()).chain(&outputs) {
-            uses[id] += 1;
-        }
-        Self {
-            body: Arc::new(ProgramBody {
-                inputs,
-                steps,
-                outputs,
-                uses,
-                execution: OnceLock::new(),
-            }),
-        }
-    }
     /// Constants crossing into this program, indexed by their SSA value.
     pub fn residuals(&self) -> impl Iterator<Item = (usize, &Tensor)> {
         self.body
@@ -378,7 +355,17 @@ impl Program {
         &self.body.inputs
     }
     pub fn instructions(&self) -> &[Instruction] {
-        &self.body.steps
+        self.inspection.get_or_init(|| {
+            self.body
+                .steps
+                .iter()
+                .map(|s| Instruction {
+                    op: s.op.clone(),
+                    args: s.args.clone(),
+                    spec: s.spec.clone(),
+                })
+                .collect()
+        })
     }
     pub fn outputs(&self) -> &[usize] {
         &self.body.outputs
@@ -400,15 +387,7 @@ impl Program {
     /// Execute each operation once on whole tensors. Caller inputs, captured
     /// constants and repeated outputs are shared by handle.
     pub fn run(&self, xs: &[Tensor]) -> Result<Vec<Tensor>> {
-        self.execution()?.run(xs)
-    }
-
-    fn execution(&self) -> Result<&FrozenProgram> {
-        if let Some(execution) = self.body.execution.get() {
-            return Ok(execution);
-        }
-        let execution = FrozenProgram::from_projection(self)?;
-        Ok(self.body.execution.get_or_init(|| execution))
+        self.execution.run(xs)
     }
 
     /// Inline this program in another trace.

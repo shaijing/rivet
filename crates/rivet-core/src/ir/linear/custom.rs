@@ -1,7 +1,7 @@
 //! A custom tangent or cotangent rule is an ordinary array program until
 //! it proves homogeneous in its last argument group. Its coefficients then
 //! live in a primal-only program, with one checked block per argument pair.
-use super::super::{Expr, Instruction};
+use super::super::{Definition as BoundOp, Expr};
 use super::{
     Draft, LinearOp, Primitive, Program, ResidualId, TangentId, TensorSpec, VerifiedLinearProgram,
     invalid, transpose,
@@ -126,18 +126,16 @@ impl Block {
                 id - (p.body.inputs.len() - n)
             }
         };
-        let mut steps = p.instructions().to_vec();
-        for s in &mut steps {
-            for arg in &mut s.args {
-                *arg = remap(*arg)
-            }
+        let inputs = p.inputs()[..n].to_vec();
+        let mut trace = crate::ir::Trace::new(&inputs)?;
+        for s in &p.body.steps {
+            let args = s.args.iter().copied().map(remap).collect::<Vec<_>>();
+            trace.push(s.op.clone(), &args, &s.spec)?;
         }
-        let coefficients = Program::new(
-            p.body.inputs[..n].to_vec(),
-            steps,
-            p.body.outputs.iter().copied().map(remap).collect(),
-        );
-        coefficients.validate()?;
+        let coefficients = trace.finish(
+            inputs,
+            &p.outputs().iter().copied().map(remap).collect::<Vec<_>>(),
+        )?;
         let push = if reverse {
             transpose(pair.linear())?
         } else {
@@ -258,45 +256,17 @@ impl CustomDerivative {
         }
         Ok(())
     }
-    pub(in crate::ir) fn local(
+    pub(in crate::ir) fn jet_term(
         &self,
-        values: &[Expr],
-        step: &Instruction,
+        primals: &[Expr],
         position: usize,
         d: &Expr,
-        reverse: bool,
-    ) -> Result<Option<Expr>> {
-        self.allow(reverse)?;
-        if position == 0 {
-            return Ok(None);
-        }
-        let block = &self.0.blocks[position - 1];
-        let primals = step.args[1..]
-            .iter()
-            .map(|&id| values[id].clone())
-            .collect::<Vec<_>>();
-        let mut args = block.coefficients.replay(&primals)?;
+    ) -> Result<Expr> {
+        self.allow(false)?;
+        let block = &self.0.blocks[position];
+        let mut args = block.coefficients.replay(primals)?;
         args.push(d.clone());
-        let map = if reverse {
-            transpose(&block.push)?
-        } else {
-            block.push.clone()
-        };
-        let mut value = map.0.lowered.replay(&args)?.remove(0);
-        if matches!(self.0.mode, Mode::Vjp { higher: false }) {
-            let barrier = Self::new(
-                Mode::FirstOnly,
-                value.spec().clone(),
-                self.0.source.clone(),
-                0,
-                self.0.inputs,
-            )?;
-            let args = std::iter::once(&value)
-                .chain(primals.iter())
-                .collect::<Vec<_>>();
-            value = value.bind(Primitive::Custom(barrier), &args)?;
-        }
-        Ok(Some(value))
+        Ok(block.push.lowered().replay(&args)?.remove(0))
     }
     pub(in crate::ir) fn execute(&self, args: &[&Tensor]) -> Result<Tensor> {
         let specs = args.iter().map(|t| TensorSpec::of(t)).collect::<Vec<_>>();
@@ -317,8 +287,8 @@ impl CustomDerivative {
                     b.push.clone()
                 };
                 Ok((
-                    b.coefficients.execution()?.clone(),
-                    map.lowered().execution()?.clone(),
+                    b.coefficients.execution.clone(),
+                    map.lowered().execution.clone(),
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -379,8 +349,6 @@ impl Program {
         )
     }
     fn custom(&self, rule: &Program, mode: Mode) -> Result<Self> {
-        self.validate()?;
-        rule.validate()?;
         let n = self.body.inputs.len();
         let outputs = self.output_specs();
         let (directions, results) = if matches!(mode, Mode::Jvp) {
@@ -405,7 +373,7 @@ impl Program {
         }
         let rule = rule.pruned();
         homogeneous(&rule, n)?;
-        let mut trace = crate::ir::adapter::trace::Trace::copy_of(self)?;
+        let mut trace = crate::ir::staging::trace::Trace::copy_of(self)?;
         let mut roots = Vec::new();
         for (index, &root) in self.body.outputs.iter().enumerate() {
             let spec = self.spec(root).clone();
@@ -430,7 +398,11 @@ impl Draft {
             return Err(invalid("custom", 0, "incorrect block signature"));
         }
         let mut ids = inputs.to_vec();
-        for op in &map.0.body.ops {
+        let mut source = Draft::new(map.inputs());
+        source.specs = map.0.specs.clone();
+        for (i, step) in map.0.plan.steps().iter().enumerate() {
+            let decoded = source.decode(step, &map.0.specs[map.0.inputs + i], &map.0.bindings)?;
+            let op = &decoded;
             let value = match op {
                 LinearOp::Zero(_) => None,
                 LinearOp::Add(a, b) => {
@@ -450,13 +422,13 @@ impl Draft {
                         self.push(LinearOp::Matrix(m, id))
                     })
                     .transpose()?,
-                LinearOp::Replay(..) | LinearOp::Branch(..) => {
+                LinearOp::Barrier(..) | LinearOp::Replay(..) | LinearOp::Branch(..) => {
                     return Err(invalid("custom", 0, "branch in custom derivative"));
                 }
             };
             ids.push(value);
         }
-        Ok(map.0.outputs.iter().map(|id| ids[id.1]).collect())
+        Ok(map.0.plan.returns().iter().map(|&id| ids[id]).collect())
     }
 
     pub(super) fn frozen_custom(
@@ -531,15 +503,31 @@ impl Draft {
     pub(super) fn custom(
         &mut self,
         c: &CustomDerivative,
-        step: &Instruction,
+        step: &BoundOp,
         primal: &mut crate::ir::Trace,
         ds: &[Option<TangentId>],
         mut save: impl FnMut(&mut Self, usize, &TensorSpec) -> ResidualId,
     ) -> Result<Option<TangentId>> {
-        c.allow(false)?;
+        c.allow(self.reverse)?;
         let mut total = None;
         for (pos, &d) in ds[1..].iter().enumerate() {
             let Some(d) = d else { continue };
+            let d = if matches!(c.0.mode, Mode::Vjp { higher: false }) {
+                let barrier = CustomDerivative::new(
+                    Mode::FirstOnly,
+                    self.specs[d.1].clone(),
+                    c.0.source.clone(),
+                    0,
+                    c.0.inputs,
+                )?;
+                let rs = step.args[1..]
+                    .iter()
+                    .map(|&id| save(self, id, primal.spec(id)))
+                    .collect();
+                self.push(LinearOp::Barrier(barrier, rs, d))?
+            } else {
+                d
+            };
             let block = &c.0.blocks[pos];
             let mut slots = step.args[1..].to_vec();
             for s in &block.coefficients.body.steps {

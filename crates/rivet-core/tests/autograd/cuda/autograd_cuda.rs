@@ -470,3 +470,24 @@ fn cudnn_conv_half_and_bfloat16_autocast() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn frozen_cuda_schedule_survives_gaps_in_source_locations() -> Result<()> {
+    let device = CudaDevice::new(0)?;
+    let x = Tensor::from_slice(&[1., 2., 3.], 3, &CPU)?;
+    let p = make_ir(
+        |args| {
+            let a = args[0].square()?;
+            let b = args[0].square()?;
+            Ok(vec![a.add(&b)?.sum_all()?, a])
+        },
+        &[TensorSpec::of(&x)],
+    )?;
+    let snapshot = p.freeze(true)?;
+    assert_eq!(snapshot.source_indices(), [0, 2, 3]);
+    let executable = snapshot.compile_cuda(&device)?;
+    let results = executable.run(&[device.upload(&x)?])?;
+    assert_eq!(results[0].to_cpu()?.to_scalar::<f64>()?, 28.);
+    assert_eq!(results[1].to_cpu()?.to_vec::<f64>()?, [1., 4., 9.]);
+    Ok(())
+}

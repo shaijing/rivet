@@ -1,7 +1,7 @@
 //! Bind a verified map to coefficient expressions in the enclosing trace.
 //! A handle holds weak references to the arena and cannot escape it.
 use super::super::{Expr, ValueId};
-use super::{Program, TensorSpec, VerifiedLinearProgram, invalid, transpose};
+use super::{TensorSpec, VerifiedLinearProgram, invalid, transpose};
 use crate::{Error, Result, Shape, Tensor};
 
 #[derive(Clone, Debug)]
@@ -14,6 +14,12 @@ pub struct ExprLinearMap {
 /// Differentiate in independent formal positions. Use a fresh identity
 /// expression per occurrence when the same value fills several arguments.
 pub fn linearize_expr(outputs: &[Expr], targets: &[Expr]) -> Result<ExprLinearMap> {
+    selected_expr(outputs, targets, false)
+}
+pub(in crate::ir) fn reverse_expr(outputs: &[Expr], targets: &[Expr]) -> Result<ExprLinearMap> {
+    selected_expr(outputs, targets, true)?.transpose()
+}
+fn selected_expr(outputs: &[Expr], targets: &[Expr], reverse: bool) -> Result<ExprLinearMap> {
     let ambient = super::super::TRACING.with_borrow(Clone::clone);
     let anchor = targets
         .first()
@@ -34,12 +40,19 @@ pub fn linearize_expr(outputs: &[Expr], targets: &[Expr]) -> Result<ExprLinearMa
         .ok_or_else(|| invalid("linearize", 0, "closed trace"))?
         .prefix(&anchor.inputs)?;
     let n = steps.len();
-    let p = Program::new(
+    let mut trace = crate::ir::Trace::new(&anchor.inputs)?;
+    for s in &steps {
+        trace.push(s.op.clone(), &s.args, &s.spec)?;
+    }
+    let p = trace.finish(
         anchor.inputs.to_vec(),
-        steps,
-        outputs.iter().map(Expr::id).collect(),
-    );
-    let pair = p.linearize_selected(&targets.iter().map(Expr::id).collect::<Vec<_>>(), false)?;
+        &outputs.iter().map(Expr::id).collect::<Vec<_>>(),
+    )?;
+    let pair = p.linearize_selected(
+        &targets.iter().map(Expr::id).collect::<Vec<_>>(),
+        false,
+        reverse,
+    )?;
     let mut values = p
         .body
         .inputs
@@ -260,22 +273,21 @@ pub fn linear_transpose_expr(outputs: &[Expr], targets: &[Expr]) -> Result<ExprL
     let mut slots = (0..n)
         .map(|id| vars.get(&id).copied().unwrap_or(id))
         .collect::<Vec<_>>();
-    let mut steps = vec![];
+    let mut rewritten = crate::ir::Trace::new(&inputs)?;
     for (i, op) in body.iter().enumerate() {
         if let Some(&id) = vars.get(&(n + i)) {
             slots.push(id);
             continue;
         }
-        let args = op.args.iter().map(|&j| slots[j]).collect();
-        slots.push(inputs.len() + steps.len());
-        steps.push(super::Instruction { args, ..op.clone() });
+        let args = op.args.iter().map(|&j| slots[j]).collect::<Vec<_>>();
+        slots.push(rewritten.push(op.op.clone(), &args, &op.spec)?);
     }
-    let p = Program::new(
-        inputs,
-        steps,
-        outputs.iter().map(|x| slots[x.id()]).collect(),
-    )
-    .pruned();
+    let p = rewritten
+        .finish(
+            inputs,
+            &outputs.iter().map(|x| slots[x.id()]).collect::<Vec<_>>(),
+        )?
+        .pruned();
     drop(instructions);
     super::custom::homogeneous(&p, n)?;
     map.transpose()

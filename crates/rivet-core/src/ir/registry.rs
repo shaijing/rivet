@@ -1,7 +1,7 @@
 //! A registry owns immutable, signature-specialized decompositions. Resolution
 //! happens before replay, so emitted programs contain only checked built-ins.
 //! Already lowered programs keep their original semantics across upgrades.
-use super::{Instruction, Primitive, Program, TensorSpec};
+use super::{Primitive, Program, TensorSpec, Trace};
 use crate::{Error, Result};
 use std::{
     collections::HashMap,
@@ -258,7 +258,7 @@ impl PrimitiveRegistry {
         if decomposition.body.inputs.is_empty() || decomposition.body.outputs.is_empty() {
             return Err(invalid("decomposition requires inputs and outputs"));
         }
-        decomposition.validate()?;
+
         let identity = match self.entries.get(name) {
             Some((previous, _)) => {
                 if version <= previous.version {
@@ -308,16 +308,11 @@ impl PrimitiveRegistry {
         let (name, version, program) = match op.into() {
             PrimitiveRef::Builtin(op) => {
                 let args = inputs.iter().collect::<Vec<_>>();
-                builtin = op.infer(&args).map(|spec| {
-                    Program::new(
-                        inputs.to_vec(),
-                        vec![Instruction {
-                            op: op.clone(),
-                            args: (0..inputs.len()).collect(),
-                            spec,
-                        }],
-                        vec![inputs.len()],
-                    )
+                builtin = op.infer(&args).and_then(|spec| {
+                    let mut trace = Trace::new(inputs)?;
+                    let out =
+                        trace.push(op.clone(), &(0..inputs.len()).collect::<Vec<_>>(), &spec)?;
+                    trace.finish(inputs.to_vec(), &[out])
                 });
                 (op.name(), 1, builtin.as_ref().map_err(ToString::to_string))
             }

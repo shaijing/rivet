@@ -2,7 +2,7 @@
 //! image of a checked logical coordinate, never a user-supplied pointer.
 //! Only fixed numeric literals and operation-specific templates enter NVRTC.
 use super::super::{
-    IndexAction, Instruction, Primitive, Program, TensorSpec,
+    Definition, IndexAction, Primitive, Program, TensorSpec,
     codegen::{broadcast, offset},
 };
 use crate::{DType, Error, Result, Shape};
@@ -191,12 +191,7 @@ fn indexed(action: &IndexAction, has_base: bool) -> Result<(String, Vec<u64>)> {
 }
 
 pub(super) const HEADER: &str = "typedef unsigned long long U;\n";
-pub(super) fn kernel(
-    p: &Program,
-    s: &Instruction,
-    i: usize,
-    code: &mut String,
-) -> Result<Vec<u64>> {
+pub(super) fn kernel(p: &Program, s: &Definition, i: usize, code: &mut String) -> Result<Vec<u64>> {
     use Primitive::*;
     let spec = |j: usize| p.spec(s.args[j]);
     let shape = &s.spec.shape;

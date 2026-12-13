@@ -2,7 +2,7 @@
 //! result is ordinary SSA, so all its coefficient slots can be differentiated.
 //! A missing positive-degree term denotes an exact structural zero.
 use super::{
-    Expr, Instruction, Primitive, Program, TensorSpec,
+    Expr, Primitive, Program, TensorSpec,
     linear::nonlinear::{self, Source},
     make_ir,
 };
@@ -365,17 +365,9 @@ impl Expansion<'_> {
         specs.extend_from_within(..);
         let tangent = make_ir(
             |xs| {
-                let step = Instruction {
-                    op: Primitive::Custom(rule.clone()),
-                    // Position zero is the primal result, ignored by local().
-                    args: std::iter::once(0).chain(0..n).collect(),
-                    spec: self.primal(id).spec().clone(),
-                };
                 let mut total = None;
                 for i in 0..n {
-                    if let Some(term) = rule.local(&xs[..n], &step, i + 1, &xs[n + i], false)? {
-                        add(&mut total, term)?
-                    }
+                    add(&mut total, rule.jet_term(&xs[..n], i, &xs[n + i])?)?;
                 }
                 Ok(vec![
                     total.ok_or_else(|| invalid("empty custom derivative"))?,
@@ -432,7 +424,7 @@ impl Program {
         {
             return self.inline_remat()?.jet(order, factorial_scaled);
         }
-        self.validate()?;
+
         if order == 0 {
             return Ok(self.clone());
         }
@@ -494,7 +486,7 @@ impl Program {
             &specs,
         )?
         .pruned();
-        result.validate()?;
+
         Ok(result)
     }
 }

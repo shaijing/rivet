@@ -143,3 +143,37 @@ def test_pruned_residuals_repeated_outputs_and_linear_superposition():
     with pytest.raises((TypeError, ValueError)):
         pair.transposed(residuals, (v,))
     close(pair.transposed(residuals, (v, w, v))[0], dx)
+
+
+def test_shared_primal_after_context_release_matches_finite_differences():
+    from rivet.autograd import grad
+
+    def f(x):
+        a = x * x
+        return (a + a.sin()).sum()
+
+    x = np.linspace(-0.7, 1.1, 11)
+    direction = np.linspace(0.1, 1.5, 11)
+    t = Tensor(x)
+    p = make_ir(f, t)
+    pair = p.linearize_ir()
+    compiled = p.grad().freeze(cse=True).compile()
+    del p
+    expected = 2 * x * (1 + np.cos(x * x))
+    for value in (pair.grad(t)[0], grad(f)(t), compiled(t)[0]):
+        np.testing.assert_allclose(value.numpy(), expected, atol=1e-12, rtol=1e-12)
+    h = 1e-5
+    finite = (
+        f(Tensor(x + h * direction)).item() - f(Tensor(x - h * direction)).item()
+    ) / (2 * h)
+    _, tangent = pair.jvp((t,), (Tensor(direction),))
+    assert tangent.item() == pytest.approx(finite, rel=1e-9)
+
+
+def test_nested_random_transform_order_changes_the_specialization():
+    p = make_ir(lambda t: t.random_normal(RandomKey(5)), Tensor(1.0))
+    rows = p.vmap(3, randomness="same").vmap(3, randomness="different").freeze()
+    cols = p.vmap(3, randomness="different").vmap(3, randomness="same").freeze()
+    assert rows.fingerprint != cols.fingerprint
+    x = Tensor.ones((3, 3), dtype="float64")
+    np.testing.assert_array_equal(rows(x).numpy(), cols(x).numpy().T)

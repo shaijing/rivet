@@ -104,27 +104,3 @@ impl Draft {
         }
     }
 }
-
-pub(in crate::ir) fn expression(
-    input: &TensorSpec,
-    factor: &super::super::Expr,
-    left: bool,
-    output: &Shape,
-    direction: &super::super::Expr,
-    reverse: bool,
-) -> Result<super::super::Expr> {
-    let mut b = Draft::new(std::slice::from_ref(input));
-    let r = b.residual(factor.spec().clone());
-    let root = b.matrix(b.input(0), r, left, output)?;
-    let forward = b.finish(vec![root])?;
-    let map = if reverse {
-        super::transpose(&forward)?
-    } else {
-        forward
-    };
-    Ok(map
-        .0
-        .lowered
-        .replay(&[factor.clone(), direction.clone()])?
-        .remove(0))
-}

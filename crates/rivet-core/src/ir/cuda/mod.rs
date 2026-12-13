@@ -56,8 +56,8 @@ impl Program {
 }
 impl super::FrozenProgram {
     pub fn compile_cuda(&self, device: &CudaDevice) -> Result<CudaProgram> {
-        let program = self.projection()?.inline_remat()?.pruned();
-        program.validate()?;
+        let program = self.restore()?.inline_remat()?.pruned();
+
         check(&program)?;
         let mut code = String::from(emit::HEADER);
         let mut tables = Vec::with_capacity(program.body.steps.len());
@@ -339,15 +339,19 @@ impl CudaLinearMap {
 // Compile use chains to a slot schedule once. Values are read before a
 // last-use slot is released and potentially rebound to the result.
 fn schedule(program: &Program) -> Result<(Vec<Schedule>, Vec<usize>)> {
-    let plan = super::adapter::import(program)?
+    let plan = program
+        .function()?
         .freeze()
         .map_err(|e| Error::Compilation(e.to_string()))?;
+    // Source locations can have gaps after CSE. Pair the plans by verified
+    // definition order and reserve source indices for diagnostics.
     let steps = plan
         .steps
         .into_iter()
-        .map(|step| Schedule {
+        .zip(&program.body.steps)
+        .map(|(step, definition)| Schedule {
             args: step.args,
-            spec: program.instructions()[step.source].spec.clone(),
+            spec: definition.spec.clone(),
             release: step.release,
             destination: step.destination,
         })
@@ -357,7 +361,7 @@ fn schedule(program: &Program) -> Result<(Vec<Schedule>, Vec<usize>)> {
 
 pub(super) fn check(program: &Program) -> Result<()> {
     use Primitive::*;
-    for step in program.instructions() {
+    for step in &program.body.steps {
         match step.op {
             Random(_) | Branch(_) | LoopIndex | LoopGuard => {
                 return Err(Error::UnsupportedBackendOperation { op: step.op.name() });

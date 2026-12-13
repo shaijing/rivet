@@ -1,6 +1,6 @@
 //! Pure program rewrites. No operand reordering or algebraic identities
 //! that would change IEEE signed zeros, infinities or NaN propagation.
-use super::{Instruction, Primitive, Program, invalid};
+use super::{Primitive, Program, Trace, invalid};
 use crate::{DType, Result, Tensor};
 use std::collections::HashMap;
 
@@ -81,22 +81,28 @@ impl Program {
             }
         }
         let mut slots = (0..n).collect::<Vec<_>>();
-        let mut steps = Vec::new();
-        for (i, step) in self.body.steps.iter().enumerate() {
-            slots.push(n + steps.len());
-            if keep[n + i] {
-                steps.push(Instruction {
-                    args: step.args.iter().map(|&j| slots[j]).collect(),
-                    op: step.op.clone(),
-                    spec: step.spec.clone(),
-                });
-            }
+        if keep[n..].iter().all(|v| *v) && outputs == self.outputs() {
+            return self.clone();
         }
-        Self::new(
-            self.body.inputs.clone(),
-            steps,
-            outputs.iter().map(|&i| slots[i]).collect(),
-        )
+        // Restriction preserves dominance and result types of a verified block.
+        let mut trace = Trace::new(self.inputs()).expect("verified inputs");
+        for (i, step) in self.body.steps.iter().enumerate() {
+            let id = if keep[n + i] {
+                let args = step.args.iter().map(|&id| slots[id]).collect::<Vec<_>>();
+                trace
+                    .push(step.op.clone(), &args, &step.spec)
+                    .expect("verified live dependencies")
+            } else {
+                usize::MAX
+            };
+            slots.push(id);
+        }
+        trace
+            .finish(
+                self.inputs().to_vec(),
+                &outputs.iter().map(|&i| slots[i]).collect::<Vec<_>>(),
+            )
+            .expect("verified subgraph")
     }
 
     /// Fix selected inputs and evaluate their entirely known descendants
@@ -122,19 +128,13 @@ impl Program {
             .filter(|(_, x)| x.is_none())
             .map(|(s, _)| s.clone())
             .collect::<Vec<_>>();
-        let n = inputs.len();
         let mut next = 0;
-        let mut steps = Vec::new();
+        let mut trace = Trace::new(&inputs)?;
         let mut constants = known.to_vec();
         let mut slots = Vec::with_capacity(self.body.uses.len());
         for (x, spec) in known.iter().zip(&self.body.inputs) {
             if let Some(t) = x {
-                slots.push(n + steps.len());
-                steps.push(Instruction {
-                    op: Primitive::Constant(t.clone()),
-                    args: vec![],
-                    spec: spec.clone(),
-                });
+                slots.push(trace.push(Primitive::Constant(t.clone()), &[], spec)?);
             } else {
                 slots.push(next);
                 next += 1;
@@ -182,33 +182,26 @@ impl Program {
                 })
                 .map(|xs| step.op.execute(&xs))
                 .transpose()?;
-            let slot = n + steps.len();
+            let slot = match &output {
+                Some(value) => trace.push(Primitive::Constant(value.clone()), &[], &step.spec)?,
+                None => trace.push(step.op.clone(), &args, &step.spec)?,
+            };
             if !observable {
                 seen.insert(key, (slot, slots.len()));
             }
             slots.push(slot);
-            steps.push(match &output {
-                Some(value) => Instruction {
-                    op: Primitive::Constant(value.clone()),
-                    args: vec![],
-                    spec: step.spec.clone(),
-                },
-                None => Instruction {
-                    op: step.op.clone(),
-                    args,
-                    spec: step.spec.clone(),
-                },
-            });
             constants.push(output);
         }
-        let result = Self::new(
-            inputs,
-            steps,
-            source.body.outputs.iter().map(|&i| slots[i]).collect(),
-        )
-        .pruned();
-        result.validate()?;
-        Ok(result)
+        Ok(trace
+            .finish(
+                inputs,
+                &source
+                    .outputs()
+                    .iter()
+                    .map(|&i| slots[i])
+                    .collect::<Vec<_>>(),
+            )?
+            .pruned())
     }
 
     /// Fold closed subexpressions, share identical instructions, and prune.

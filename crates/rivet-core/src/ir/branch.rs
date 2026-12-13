@@ -68,7 +68,6 @@ impl Branch {
             ));
         }
         for p in arms {
-            p.validate()?;
             if p.body.inputs != first.body.inputs || p.output_specs() != first.output_specs() {
                 return Err(invalid("branch signatures differ"));
             }
@@ -115,23 +114,6 @@ impl Branch {
         )?;
         region.rank += 1;
         Ok(region)
-    }
-    pub(super) fn partial(&self, pos: usize, reverse: bool) -> Result<Self> {
-        let arms = self
-            .arms
-            .iter()
-            .map(|p| {
-                let q = if reverse {
-                    p.vjp()?
-                } else {
-                    let mut active = vec![false; p.body.inputs.len()];
-                    active[pos] = true;
-                    p.jvp_active(&active)?
-                };
-                Ok(q.pruned_outputs(&[q.outputs()[if reverse { pos } else { 1 }]]))
-            })
-            .collect::<Result<_>>()?;
-        self.derive(arms)
     }
 }
 

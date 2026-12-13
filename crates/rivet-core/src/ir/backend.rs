@@ -62,11 +62,11 @@ impl CompilerBackend for Builtin {
         match (self, target) {
             (Self::Interpreter, BackendTarget::Cpu) => Ok(()),
             (Self::Native, BackendTarget::Cpu) => {
-                super::codegen::check(&p.projection()?.inline_remat()?.optimized()?)
+                super::codegen::check(&p.restore()?.inline_remat()?.optimized()?)
             }
             #[cfg(feature = "nvidia-cuda")]
             (Self::Cuda, BackendTarget::Cuda(_)) => {
-                super::cuda::check(&p.projection()?.inline_remat()?.pruned())
+                super::cuda::check(&p.restore()?.inline_remat()?.pruned())
             }
             #[allow(unreachable_patterns)]
             _ => Err(mismatch()),

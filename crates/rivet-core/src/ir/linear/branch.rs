@@ -1,6 +1,6 @@
 //! A selected linear map carries one homogeneous input. Each branch owns
 //! a verified body. The selector and residuals are always primal slots.
-use super::super::{Branch, Instruction, make_ir};
+use super::super::{Branch, Definition, make_ir};
 use super::{
     Draft, LinearOp, Primitive, ResidualId, TangentId, TensorSpec, VerifiedLinearProgram, invalid,
     transpose,
@@ -96,7 +96,7 @@ impl Draft {
     pub(super) fn selection(
         &mut self,
         source: &Branch,
-        step: &Instruction,
+        step: &Definition,
         primal: &mut crate::ir::Trace,
         ds: &[Option<TangentId>],
         mut save: impl FnMut(&mut Self, usize, &TensorSpec) -> ResidualId,
@@ -107,20 +107,22 @@ impl Draft {
             let mut captures = vec![save(self, step.args[0], primal.spec(step.args[0]))];
             let mut arms = Vec::new();
             for (chosen, region) in source.arms.iter().enumerate() {
-                let pair = region.linearize_one(Some(pos))?;
+                let pair = region.linearize_selected(&[pos], true, self.reverse)?;
                 // Mapped choices evaluate every arm before selecting the
                 // outputs. Keep each complete residual in that case: a
                 // shared feature vector can look just like a lane vector.
                 if primal.spec(step.args[0]).shape.rank() != 0 {
                     let p = pair.primal().pruned_outputs(&pair.primal().outputs()[1..]);
                     let mut slots = step.args[1..].to_vec();
-                    for mut instruction in p.instructions().iter().cloned() {
-                        for id in &mut instruction.args {
-                            *id = slots[*id];
-                        }
+                    for instruction in &p.body.steps {
+                        let args = instruction
+                            .args
+                            .iter()
+                            .map(|&id| slots[id])
+                            .collect::<Vec<_>>();
                         slots.push(primal.push(
-                            instruction.op,
-                            &instruction.args,
+                            instruction.op.clone(),
+                            &args,
                             &instruction.spec,
                         )?);
                     }

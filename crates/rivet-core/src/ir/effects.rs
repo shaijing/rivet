@@ -70,7 +70,7 @@ impl Primitive {
 
 impl Primitive {
     pub(super) fn has_random(&self) -> bool {
-        let draws = |p: &Program| p.instructions().iter().any(|s| s.op.has_random());
+        let draws = |p: &Program| p.body.steps.iter().any(|s| s.op.has_random());
         match self {
             Self::Random(_) => true,
             Self::Remat(p) => draws(p),
@@ -85,7 +85,7 @@ impl Primitive {
                 !b.conditional
                     || b.branches()
                         .iter()
-                        .any(|p| p.instructions().iter().any(|s| s.op.observable()))
+                        .any(|p| p.body.steps.iter().any(|s| s.op.observable()))
             }
             _ => false,
         }

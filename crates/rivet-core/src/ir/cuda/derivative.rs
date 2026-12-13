@@ -1,7 +1,7 @@
 //! Host autograd sees explicit copies as identity edges. Saved operands
 //! stay on the device. Derivative kernels are built from the same SSA as
 //! the CPU interpreter, with a cache for each active input mask.
-use super::{CudaProgram, CudaTensor, Program};
+use super::{CudaProgram, CudaTensor};
 use crate::{
     Error, Result, Tensor,
     autograd::{
@@ -59,12 +59,7 @@ impl CudaProgram {
             return Ok(p.clone());
         }
         let p = self.program();
-        let local = Program::new(
-            p.body.inputs.clone(),
-            p.body.steps.clone(),
-            vec![p.body.outputs[index]],
-        )
-        .pruned();
+        let local = p.pruned_outputs(&[p.outputs()[index]]);
         let transformed = if let Some(mask) = &key.1 {
             let q = local.jvp_active(mask)?;
             q.pruned_outputs(&q.outputs()[1..])

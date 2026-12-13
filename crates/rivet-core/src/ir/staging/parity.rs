@@ -223,7 +223,7 @@ fn verifier_rejects_inconsistent_operands_without_mutating_source() -> Result<()
         TensorSpec::new([3], DType::F64, Device::Cpu)?,
     ];
     let program = make_ir(|args| Ok(vec![args[0].add(&args[0])?]), &inputs)?;
-    let ir = import(&program)?;
+    let ir = program.function()?;
     let text = ir.text().replace("(v0, v0)", "(v0, v1)");
     let check = Function::parse(&text)
         .map_err(compilation)
@@ -234,7 +234,7 @@ fn verifier_rejects_inconsistent_operands_without_mutating_source() -> Result<()
 }
 
 #[test]
-fn foreign_expression_cannot_enter_import() -> Result<()> {
+fn foreign_expression_cannot_enter_trace() -> Result<()> {
     let inputs = [TensorSpec::new([2], DType::F32, Device::Cpu)?];
     let mut foreign = None;
     make_ir(

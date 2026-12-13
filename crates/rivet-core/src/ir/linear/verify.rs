@@ -9,42 +9,11 @@ enum Role {
 }
 
 impl Program {
-    /// Check every operand before interpreting a general SSA graph.
-    /// The definition index is implicit in the append-only arena.
+    /// Re-verify a fresh Pliron context without inspecting runtime values.
     pub fn validate(&self) -> Result<()> {
-        let n = self.body.inputs.len();
-        let mut uses = vec![0; n + self.body.steps.len()];
-        for (i, step) in self.body.steps.iter().enumerate() {
-            let mut inputs = Vec::with_capacity(step.args.len());
-            for &arg in &step.args {
-                if arg >= n + i {
-                    return Err(invalid(step.op.name(), i, "operand must precede its use"));
-                }
-                uses[arg] += 1;
-                inputs.push(self.spec(arg));
-            }
-            let inferred = step
-                .op
-                .infer(&inputs)
-                .map_err(|e| invalid(step.op.name(), i, e))?;
-            if inferred != step.spec {
-                return Err(invalid(
-                    step.op.name(),
-                    i,
-                    format!("expected {inferred:?}, got {:?}", step.spec),
-                ));
-            }
-        }
-        for &id in &self.body.outputs {
-            let used = uses
-                .get_mut(id)
-                .ok_or_else(|| invalid("return", id, "undefined value"))?;
-            *used += 1;
-        }
-        if uses != self.body.uses {
-            return Err(invalid("uses", 0, "inconsistent liveness table"));
-        }
-        Ok(())
+        crate::ir::Trace::copy_of(self)?
+            .finish_function(self.outputs())
+            .map(drop)
     }
 
     /// Certify a homogeneous function of its inputs. Constants may occur
@@ -52,7 +21,7 @@ impl Program {
     pub fn verify_linear(&self) -> Result<LinearMap> {
         use Primitive::*;
         use Role::*;
-        self.validate()?;
+
         let mut builder = Draft::new(&self.body.inputs);
         let mut values = (0..self.body.inputs.len())
             .map(|i| Direction(builder.input(i)))
