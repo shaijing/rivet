@@ -49,10 +49,10 @@ pub use ir::linear::{
     LinearBatchStats, LinearMap, LinearizedProgram, VerifiedLinearProgram, transpose,
 };
 pub use ir::{
-    Branch, CompiledProgram, Expr, IndexAction, Instruction, Jit, Primitive, PrimitiveCapability,
-    PrimitiveId, PrimitiveRef, PrimitiveRegistry, PrimitiveTangent, PrimitiveTransform, Program,
-    RandomDraw, StaticJit, TensorSpec, branch_index, cond, eval_shape, jit, jit_with_static,
-    make_ir, switch, tracing_ir, try_make_ir,
+    Branch, CompiledProgram, Expr, FrozenProgram, IndexAction, Instruction, Jit, Primitive,
+    PrimitiveCapability, PrimitiveId, PrimitiveRef, PrimitiveRegistry, PrimitiveTangent,
+    PrimitiveTransform, Program, RandomDraw, StaticJit, TensorSpec, branch_index, cond, eval_shape,
+    jit, jit_with_static, make_ir, switch, tracing_ir, try_make_ir,
 };
 #[cfg(feature = "nvidia-cuda")]
 pub use ir::{CudaLinearMap, CudaLinearizedProgram, CudaMesh, CudaMeshProgram, CudaProgram};

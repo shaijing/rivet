@@ -5,6 +5,7 @@ mod cuda;
 mod custom;
 mod expr;
 mod expression;
+mod frozen;
 mod jet;
 mod jit;
 pub(crate) mod linear;
@@ -30,6 +31,7 @@ use rivet_core::{
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     expr::register(m)?;
     expression::register(m)?;
+    m.add_class::<frozen::PyFrozenProgram>()?;
     branch::register(m)?;
     #[cfg(feature = "nvidia-cuda")]
     cuda::register(m)?;

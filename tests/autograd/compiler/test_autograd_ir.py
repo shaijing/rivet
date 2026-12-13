@@ -312,10 +312,68 @@ def test_pliron_export_is_isolated_and_preserves_program():
     assert all(text.count("rivet.mul") == 1 for text in exports)
     assert program.pliron_ir() == original
 
-    unsupported = make_ir(lambda x: x.sin().sum(), spec)
-    with pytest.raises(ValueError, match=r"instruction 1 .*sum"):
+    unsupported = make_ir(lambda x: x.sin().tanh(), spec)
+    with pytest.raises(ValueError, match=r"instruction 1 .*tanh"):
         unsupported.pliron_ir()
-    assert unsupported(Tensor([0.0, 0.0], dtype="float64")).item() == 0.0
+    assert unsupported(Tensor([0.0, 0.0], dtype="float64")).sum().item() == 0.0
     broadcast = make_ir(lambda x, y: x + y, spec, TensorSpec((), dtype="float64"))
-    with pytest.raises(ValueError, match="broadcast"):
-        broadcast.pliron_ir()
+    assert "rivet.add" in broadcast.pliron_ir()
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("cse", [False, True])
+def test_pliron_frozen_reference(dtype, cse):
+    from rivet.autograd import FrozenProgram
+
+    bias = Tensor(np.array([0.25, -0.5, 0.0, 1.0], dtype=dtype))
+
+    def f(pair):
+        x, w = pair["inputs"]
+        a = (x @ w) + x.constant(bias)
+        b = a.sin() * a.cos() + a.scalar(-2.0)
+        total = b.sum(1, keepdim=True)
+        return {
+            "values": (total.broadcast_as((2, 4)), total.reshape((2,))),
+            "sum": b.sum(),
+        }
+
+    inputs = {
+        "inputs": (
+            Tensor(np.arange(6, dtype=dtype).reshape(2, 3)),
+            Tensor(np.arange(12, dtype=dtype).reshape(3, 4) / 8),
+        )
+    }
+    program = make_ir(f, inputs)
+    frozen = program.freeze(cse=cse)
+    assert isinstance(frozen, FrozenProgram)
+    assert frozen.input_specs[0]["inputs"][0].shape == (2, 3)
+    assert frozen.output_specs["sum"].shape == ()
+    assert frozen.output_specs["values"][1].dtype == dtype
+    expected = program(inputs)
+    del program
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for actual in pool.map(frozen, [inputs] * 6):
+            for a, b in zip(actual["values"], expected["values"], strict=True):
+                np.testing.assert_array_equal(a.numpy(), b.numpy())
+            np.testing.assert_array_equal(
+                actual["sum"].numpy(), expected["sum"].numpy()
+            )
+
+
+def test_pliron_frozen_errors_and_shared_uses():
+    spec = TensorSpec((2,), dtype="float64")
+    original = make_ir(lambda x: (x * x, x * x, x), spec)
+    frozen = original.freeze(cse=True)
+    assert frozen.instruction_count == 1
+    x = Tensor([2.0, 3.0], dtype="float64").require_grad()
+    a, b, c = frozen(x)
+    (a + b + c).sum().backward()
+    np.testing.assert_array_equal(x.grad.numpy(), [9.0, 13.0])
+    for args in [(), (x, x), (scalar(1.0),), (Tensor([2.0, 3.0], dtype="float32"),)]:
+        with pytest.raises((TypeError, ValueError)) as error:
+            original(*args)
+        with pytest.raises(type(error.value)) as frozen_error:
+            frozen(*args)
+        assert str(frozen_error.value) == str(error.value)
+    with pytest.raises(ValueError, match="unsupported primitive"):
+        make_ir(lambda x: x.exp(), spec).freeze()

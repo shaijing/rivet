@@ -1,5 +1,5 @@
-//! M0: a task-local Pliron representation for inspecting pure elementwise programs.
-//! The only object crossing the context boundary is verified diagnostic text.
+//! Single-block CPU tensor dialect and task-local Pliron import.
+mod frozen;
 use super::{Primitive, Program, TensorSpec};
 use crate::{DType, Error, Result};
 use ::pliron::{
@@ -12,7 +12,7 @@ use ::pliron::{
         types::{FP32Type, FP64Type, FunctionType},
     },
     context::{Context, Ptr},
-    derive::{pliron_op, pliron_type},
+    derive::{pliron_attr, pliron_op, pliron_type},
     ident,
     op::Op,
     operation::{Operation, verify_operation},
@@ -21,6 +21,7 @@ use ::pliron::{
     r#type::TypeHandle,
     value::Value,
 };
+pub use frozen::FrozenProgram;
 use std::collections::HashMap;
 
 #[pliron_type(
@@ -35,25 +36,56 @@ struct TensorType {
     dims: Vec<usize>,
 }
 
-macro_rules! elementwise {
-    ($operation:ident, $name:literal, $arity:literal) => {
-        #[pliron_op(
-                            name = $name,
-                            format,
-                            interfaces = [
-                                NOpdsInterface<$arity>, OneResultInterface, SameOperandsType,
-                                SameResultsType, SameOperandsAndResultType
-                            ],
-                            verifier = "succ"
-                        )]
+#[pliron_attr(
+    name = "rivet.bits",
+    format = "`[` vec($0, CharSpace(`,`)) `]`",
+    verifier = "succ"
+)]
+#[derive(Clone, PartialEq, Debug, Hash)]
+struct Bits(Vec<u64>);
+
+#[pliron_attr(
+    name = "rivet.axes",
+    format = "`[` vec($dims, CharSpace(`,`)) `]` `:` $keep",
+    verifier = "succ"
+)]
+#[derive(Clone, PartialEq, Debug, Hash)]
+struct Axes {
+    dims: Vec<usize>,
+    keep: bool,
+}
+
+macro_rules! tensor_op {
+    ($operation:ident, $name:literal, $arity:literal $(, $interface:ident)*) => {
+        #[pliron_op(name = $name, format, interfaces = [NOpdsInterface<$arity>, OneResultInterface $(, $interface)*], verifier = "succ")]
         struct $operation;
     };
 }
 
-elementwise!(AddOp, "rivet.add", 2);
-elementwise!(MulOp, "rivet.mul", 2);
-elementwise!(SinOp, "rivet.sin", 1);
-elementwise!(CosOp, "rivet.cos", 1);
+tensor_op!(ConstantOp, "rivet.constant", 0);
+tensor_op!(ScalarOp, "rivet.scalar", 0);
+tensor_op!(AddOp, "rivet.add", 2);
+tensor_op!(MulOp, "rivet.mul", 2);
+tensor_op!(
+    SinOp,
+    "rivet.sin",
+    1,
+    SameOperandsType,
+    SameResultsType,
+    SameOperandsAndResultType
+);
+tensor_op!(
+    CosOp,
+    "rivet.cos",
+    1,
+    SameOperandsType,
+    SameResultsType,
+    SameOperandsAndResultType
+);
+tensor_op!(SumOp, "rivet.sum", 1);
+tensor_op!(ReshapeOp, "rivet.reshape", 1);
+tensor_op!(BroadcastOp, "rivet.broadcast", 1);
+tensor_op!(MatmulOp, "rivet.matmul", 2);
 
 #[pliron_op(
     name = "rivet.return",
@@ -66,7 +98,7 @@ struct ReturnOp;
 fn tensor_type(ctx: &mut Context, spec: &TensorSpec) -> Result<TypeHandle> {
     if !spec.device.is_cpu() {
         return Err(Error::Compilation(
-            "Pliron M0 requires CPU tensor inputs".into(),
+            "Pliron requires CPU tensor inputs".into(),
         ));
     }
     let element = match spec.dtype {
@@ -111,23 +143,58 @@ impl Function {
         for (index, step) in program.instructions().iter().enumerate() {
             let diagnostic = |reason: &str| {
                 Error::Compilation(format!(
-                    "Pliron M0 instruction {index} ({}): {reason}",
+                    "Pliron instruction {index} ({}): {reason}",
                     step.op.name()
                 ))
             };
             let info = match step.op {
+                Primitive::Constant(_) => ConstantOp::get_concrete_op_info(),
+                Primitive::Scalar(..) => ScalarOp::get_concrete_op_info(),
+                Primitive::Sum(..) => SumOp::get_concrete_op_info(),
+                Primitive::Reshape(_) => ReshapeOp::get_concrete_op_info(),
+                Primitive::Broadcast(_) => BroadcastOp::get_concrete_op_info(),
+                Primitive::Matmul => MatmulOp::get_concrete_op_info(),
                 Primitive::Add => AddOp::get_concrete_op_info(),
                 Primitive::Mul => MulOp::get_concrete_op_info(),
                 Primitive::Sin => SinOp::get_concrete_op_info(),
                 Primitive::Cos => CosOp::get_concrete_op_info(),
                 _ => return Err(diagnostic("unsupported primitive")),
             };
-            if step.args.iter().any(|&arg| program.spec(arg) != &step.spec) {
-                return Err(diagnostic("implicit broadcasting is unsupported"));
-            }
             let operands = step.args.iter().map(|&arg| values[arg]).collect();
             let ty = tensor_type(&mut ctx, &step.spec)?;
             let op = Operation::new(&mut ctx, info, vec![ty], operands, vec![], 0);
+            match &step.op {
+                Primitive::Sum(dims, keep) => op.deref_mut(&ctx).attributes.set(
+                    ident!("axes"),
+                    Axes {
+                        dims: dims.clone(),
+                        keep: *keep,
+                    },
+                ),
+                Primitive::Scalar(value, _) => op
+                    .deref_mut(&ctx)
+                    .attributes
+                    .set(ident!("bits"), Bits(vec![value.to_bits()])),
+                Primitive::Constant(value) => {
+                    let bits = match value.dtype() {
+                        DType::F32 => value
+                            .to_vec::<f32>()?
+                            .into_iter()
+                            .map(|x| u64::from(x.to_bits()))
+                            .collect(),
+                        DType::F64 => value
+                            .to_vec::<f64>()?
+                            .into_iter()
+                            .map(f64::to_bits)
+                            .collect(),
+                        _ => return Err(diagnostic("invalid constant type")),
+                    };
+                    op.deref_mut(&ctx)
+                        .attributes
+                        .set(ident!("bits"), Bits(bits));
+                }
+                _ => {}
+            }
             op.insert_at_back(block, &ctx);
             values.push(op.deref(&ctx).get_result(0));
         }
@@ -149,16 +216,16 @@ impl Function {
             ctx,
             root: function.get_operation(),
         };
-        ir.verify()?;
         Ok(ir)
     }
 
-    fn verify(&self) -> Result<()> {
+    fn verify(&self) -> Result<FrozenProgram> {
         verify_operation(self.root, &self.ctx)
-            .map_err(|error| Error::Compilation(error.disp(&self.ctx).to_string()))
+            .map_err(|error| Error::Compilation(error.disp(&self.ctx).to_string()))?;
+        self.freeze()
     }
 
-    fn eliminate_duplicates(&mut self, analyses: &mut AnalysisManager) -> Result<()> {
+    fn eliminate_duplicates(&mut self, analyses: &mut AnalysisManager) -> Result<FrozenProgram> {
         let mut passes = Passes::default();
         passes.add_pass(EliminateDuplicates);
         passes
@@ -215,15 +282,24 @@ impl Pass for EliminateDuplicates {
 }
 
 impl Program {
-    /// Print verified Pliron IR for a static, same-shape CPU F32/F64 program
-    /// containing add, mul, sin and cos. Optionally merge identical expressions.
-    /// This diagnostic format is experimental and does not affect execution.
-    pub fn pliron_ir(&self, cse: bool) -> Result<String> {
+    fn prepare_pliron(&self, cse: bool) -> Result<(Function, FrozenProgram)> {
         let mut ir = Function::import(self)?;
+        let mut frozen = ir.verify()?;
         if cse {
-            ir.eliminate_duplicates(&mut AnalysisManager::default())?;
+            frozen = ir.eliminate_duplicates(&mut AnalysisManager::default())?;
         }
+        Ok((ir, frozen))
+    }
+
+    /// Export the verified static CPU F32/F64 program in Pliron diagnostic syntax.
+    pub fn pliron_ir(&self, cse: bool) -> Result<String> {
+        let (ir, _) = self.prepare_pliron(cse)?;
         Ok(ir.root.deref(&ir.ctx).disp(&ir.ctx).to_string())
+    }
+
+    /// Import into Pliron and freeze the verified SSA for reference execution.
+    pub fn freeze(&self, cse: bool) -> Result<FrozenProgram> {
+        Ok(self.prepare_pliron(cse)?.1)
     }
 }
 
@@ -264,7 +340,7 @@ mod tests {
         let add = block.deref(&ir.ctx).iter(&ir.ctx).next().unwrap();
         let other = block.deref(&ir.ctx).get_argument(1);
         Operation::replace_operand(add, &ir.ctx, 1, other);
-        assert!(matches!(ir.verify(), Err(Error::Compilation(_))));
+        assert!(ir.verify().is_err());
         assert!(program.pliron_ir(false)?.contains("rivet.add"));
         Ok(())
     }

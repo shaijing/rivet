@@ -193,7 +193,7 @@ impl PyLinearMap {
 
 #[pymethods]
 impl PyProgram {
-    /// Export verified Pliron text for same-shape CPU add, mul, sin and cos.
+    /// Export verified Pliron text for static CPU F32 and F64 tensor programs.
     #[pyo3(signature = (*, cse=false))]
     fn pliron_ir(&self, py: Python<'_>, cse: bool) -> PyResult<String> {
         py.detach(|| self.inner.pliron_ir(cse)).map_err(failure)

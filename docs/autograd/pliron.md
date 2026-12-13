@@ -1,24 +1,40 @@
 # Rivet 可微分编译器设计
 
-**状态**　M0 适配原型已接入。下节列出可运行的接口与验证范围。其余章节描述目标架构，后续阶段的解释执行、自动微分变换与外部编译器集成仍待实现。
+**状态**　M0 适配原型和 M1 静态 CPU 计算语言已接入。下节列出可运行的接口与验证范围。Pliron 线性化、转置和外部编译器集成仍属后续设计。
 
 [自动微分目录](README.md) · [线性 IR 与验证器](ir.md) · [执行与资源管理](execution.md) · [公开契约](contract.md)
 
-## M0 实现与复现
+## M0–M1 实现与复现
 
 [适配层](../../crates/rivet-core/src/autograd/ir/pliron.rs) 固定使用 Pliron 0.20.0。Rust 调用 `Program::pliron_ir(false)` 导出原始文本，传入 `true` 在导出前执行公共子表达式消除。Python 通过 PyO3 委托同一入口。
 
 ~~~python
+from rivet import Tensor
 from rivet.autograd import TensorSpec, make_ir
 
 program = make_ir(lambda x: x * x + (x * x).sin(), TensorSpec((2,), dtype="float32"))
 assert program.pliron_ir().count("rivet.mul") == 2
 assert program.pliron_ir(cse=True).count("rivet.mul") == 1
+
+frozen = program.freeze(cse=True)
+del program
+x = Tensor([1.0, 2.0], dtype="float32")
+print(frozen(x).numpy())
 ~~~
 
-- 单个静态 CPU 函数复用 Pliron 的 builtin.func 和入口块。自定义 rivet.tensor 包含 F32/F64 元素类型和维度，支持标量和零长度维。注册 rivet.add、mul、sin、cos 和可多值返回的 rivet.return。首期要求逐元素操作同形，未覆盖的操作或广播会报告指令位置和原因。
+- 单个静态 CPU 函数复用 Pliron 的 builtin.func 和入口块。自定义 rivet.tensor 包含 F32/F64 元素类型和维度，支持标量和零长度维。支持捕获张量常量、标量字面量、add、mul、sin、cos、sum、broadcast、reshape、matmul 和多值 return。add 和 mul 支持隐式广播。未覆盖的操作会报告指令位置和原因。
 - 先执行 Program.validate，再导入 Pliron 并验证 SSA、支配和操作接口。CSE 只合并同操作、同顺序操作数的四种纯操作，使用 Pliron 的使用链替换与删除接口。Passes 依据改写状态使旧分析失效，导出前重新验证。
-- 每次导出独立创建并释放 Context。原始值句柄限制在私有导入函数内，无法通过公开接口传入外部 Context 的值。跨追踪引用在现有 Expr 边界拒绝。测试在新 Context 解析并验证生成的文本，检查重复返回与使用次数、错误类型、失败后原程序可用和并发导出。文本仅用于检查，执行、求导和 JIT 仍使用现有实现。
+- 每次导出独立创建并释放 Context。原始值句柄限制在私有导入函数内，无法通过公开接口传入外部 Context 的值。跨追踪引用在现有 Expr 边界拒绝。测试在新 Context 解析并验证生成的文本，检查重复返回与使用次数、错误类型、失败后原程序可用和并发导出。文本用于诊断和内部往返测试。公开冻结入口读取经过验证的 Pliron 操作。
+
+### M1 冻结与参考执行
+
+Rust 使用 `Program::freeze(cse)`，返回 [FrozenProgram](../../crates/rivet-core/src/autograd/ir/pliron/frozen.rs)。Python 使用 `program.freeze(cse=False)`，保留参数树和输出树。可查询输入输出规格、冻结后指令数，重复执行或跨线程调用。Rust 调用 `frozen.run(&inputs)`，Python 调用 `frozen(*inputs)`。
+
+冻结器遍历 Pliron 的入口块、操作数与返回值，从 SSA 使用关系重新编号。sum 的归约轴和 keepdim 编码为属性，reshape 与 broadcast 的目标形状由结果类型提供。捕获张量按逻辑顺序复制浮点位模式，标量字面量保留 F64 原始位模式及其结果 dtype。常量内联会增加大模型的导出开销。
+
+快照以独立重建的只读 Program 保存，重新推断结果规格并核对函数签名和使用计数。原 Context 和原 Program 都可以释放。参考执行复用现有整张量解释器与 Primitive.execute，具体 Tensor 输入的运行时检查、求导和 no_grad 沿用原有规则。Pliron 层的 AD 变换留给 M2。
+
+### M0 构建记录
 
 构建记录（Linux x86_64，Rust 1.100.1，dev，12 个作业）：原工作区缓存下编译 core 用时 9.07 秒；加入依赖首次构建用时 24.21 秒，含依赖解析与编译；依赖已缓存后编译含适配层的 core 用时 8.89 秒。三次为不同缓存状态的单次观测，不能据此估算稳定增量。锁文件新增 22 个包，直接依赖的 debug 产物 pliron.rlib 约 135.1 MiB、pliron-derive 动态库约 12.6 MiB。发布二进制体积需另测。
 

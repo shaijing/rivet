@@ -25,6 +25,7 @@ mod convolution;
 mod grid;
 mod optimize;
 mod pliron;
+pub use pliron::FrozenProgram;
 mod primitive;
 mod random;
 mod registry;
