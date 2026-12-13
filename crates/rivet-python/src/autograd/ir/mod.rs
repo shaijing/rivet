@@ -11,6 +11,7 @@ mod jet;
 mod jit;
 pub(crate) mod linear;
 mod mapping;
+mod partial;
 mod registry;
 use super::tree::Tree;
 use crate::tensor::PyTensor;
@@ -44,6 +45,8 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     jit::register(m)?;
     jet::register(m)?;
     mapping::register(m)?;
+    m.add_class::<partial::PyPartialEvalResult>()?;
+    m.add_function(wrap_pyfunction!(partial::partial_eval, m)?)?;
     linear::register(m)?;
     m.add_function(wrap_pyfunction!(_tracing_ir, m)?)?;
     m.add_function(wrap_pyfunction!(_expr_value_and_grad, m)?)?;

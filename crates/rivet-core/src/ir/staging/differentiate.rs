@@ -1,5 +1,6 @@
 //! Portable facade over the same checked linearization used by Program and Expr.
 use super::{FrozenProgram, Program};
+use crate::ir::ResidualSchema;
 use crate::{Error, Result, Tensor};
 /// One reusable, point-independent Pliron transformation. Each evaluation
 /// binds its own residual values, shared only within that call.
@@ -8,7 +9,7 @@ pub struct IrLinearization {
     primal: FrozenProgram,
     forward: FrozenProgram,
     reverse: FrozenProgram,
-    outputs: usize,
+    residuals: ResidualSchema,
     linear_text: String,
     transpose_text: String,
 }
@@ -30,14 +31,12 @@ impl IrLinearization {
         &self.transpose_text
     }
     pub fn residual_count(&self) -> usize {
-        self.forward.inputs().len() - self.primal.inputs().len()
+        self.residuals.specs().len()
     }
 
     /// Return primal results and a separate residual prefix for the lowered maps.
     pub fn run(&self, inputs: &[Tensor]) -> Result<(Vec<Tensor>, Vec<Tensor>)> {
-        let mut ys = self.primal.run(inputs)?;
-        let residuals = ys.split_off(self.outputs);
-        Ok((ys, residuals))
+        Ok(self.residuals.split(self.primal.run(inputs)?))
     }
 
     pub fn jvp(
@@ -101,11 +100,17 @@ impl Program {
             Program::bind_function(&function, Default::default(), self.inputs().to_vec())?;
         let pair = verified.linearize()?;
         let reverse = crate::ir::transpose(pair.linear())?;
+        let primal = pair.primal().freeze(true)?;
+        let forward = pair.linear().lowered().freeze(true)?;
+        let transposed = reverse.lowered().freeze(true)?;
+        let residuals = ResidualSchema::from_producer(&primal, self.outputs().len());
+        residuals.verify(&forward, self.inputs().len())?;
+        residuals.verify(&transposed, self.outputs().len())?;
         Ok(IrLinearization {
-            primal: pair.primal().freeze(true)?,
-            forward: pair.linear().lowered().freeze(true)?,
-            reverse: reverse.lowered().freeze(true)?,
-            outputs: self.outputs().len(),
+            primal,
+            forward,
+            reverse: transposed,
+            residuals,
             linear_text: pair.linear().text()?,
             transpose_text: reverse.text()?,
         })

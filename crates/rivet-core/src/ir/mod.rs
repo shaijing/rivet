@@ -32,6 +32,10 @@ pub use branch::{Branch, branch_index, cond, switch};
 mod convolution;
 mod grid;
 mod optimize;
+mod partial;
+pub use partial::{
+    OutputMapping, PartialEvalPolicy, PartialEvalResult, ResidualSchema, partial_eval,
+};
 mod staging;
 pub use staging::{FrozenProgram, IrLinearization, StatefulProgram};
 mod primitive;

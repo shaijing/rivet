@@ -63,46 +63,64 @@ impl Program {
         self.pruned_outputs(&self.body.outputs)
     }
 
-    pub(super) fn pruned_outputs(&self, outputs: &[usize]) -> Self {
-        let n = self.body.inputs.len();
-        let mut keep = vec![false; self.body.uses.len()];
+    /// Reverse reachability from results and optionally effects. A cut
+    /// operand is supplied by another stage, so its producer is not live here.
+    pub(super) fn live_values(
+        &self,
+        outputs: &[usize],
+        effects: bool,
+        mut cut: impl FnMut(usize) -> bool,
+    ) -> Vec<bool> {
+        let n = self.inputs().len();
+        let mut live = vec![false; self.body.uses.len()];
         for &id in outputs {
-            keep[id] = true;
+            live[id] = true;
         }
         for (i, step) in self.body.steps.iter().enumerate().rev() {
-            // A bound violation is observable even if the carry is unused.
-            if step.op.observable() {
-                keep[n + i] = true;
-            }
-            if keep[n + i] {
+            live[n + i] |= effects && step.op.observable();
+            if live[n + i] {
                 for &id in &step.args {
-                    keep[id] = true;
+                    if !cut(id) {
+                        live[id] = true;
+                    }
                 }
             }
         }
-        let mut slots = (0..n).collect::<Vec<_>>();
-        if keep[n..].iter().all(|v| *v) && outputs == self.outputs() {
+        live
+    }
+
+    pub(super) fn pruned_outputs(&self, outputs: &[usize]) -> Self {
+        let n = self.inputs().len();
+        let live = self.live_values(outputs, true, |_| false);
+        if live[n..].iter().all(|v| *v) && outputs == self.outputs() {
             return self.clone();
         }
-        // Restriction preserves dominance and result types of a verified block.
-        let mut trace = Trace::new(self.inputs()).expect("verified inputs");
-        for (i, step) in self.body.steps.iter().enumerate() {
-            let id = if keep[n + i] {
-                let args = step.args.iter().map(|&id| slots[id]).collect::<Vec<_>>();
-                trace
-                    .push(step.op.clone(), &args, &step.spec)
-                    .expect("verified live dependencies")
-            } else {
-                usize::MAX
-            };
-            slots.push(id);
-        }
-        trace
-            .finish(
-                self.inputs().to_vec(),
-                &outputs.iter().map(|&i| slots[i]).collect::<Vec<_>>(),
-            )
+        self.subprogram(0..n, &live, outputs)
             .expect("verified subgraph")
+    }
+
+    pub(super) fn subprogram(
+        &self,
+        inputs: impl IntoIterator<Item = usize>,
+        live: &[bool],
+        outputs: &[usize],
+    ) -> Result<Self> {
+        let mut slots = vec![usize::MAX; live.len()];
+        let mut specs = Vec::new();
+        for id in inputs {
+            slots[id] = specs.len();
+            specs.push(self.spec(id).clone());
+        }
+        let mut trace = Trace::new(&specs)?;
+        for (i, step) in self.body.steps.iter().enumerate() {
+            let id = self.inputs().len() + i;
+            if live[id] {
+                let args = step.args.iter().map(|&i| slots[i]).collect::<Vec<_>>();
+                slots[id] = trace.push(step.op.clone(), &args, &step.spec)?;
+            }
+        }
+        let returns = outputs.iter().map(|&i| slots[i]).collect::<Vec<_>>();
+        trace.finish(specs, &returns)
     }
 
     /// Fix selected inputs and evaluate their entirely known descendants
@@ -120,6 +138,8 @@ impl Program {
             }
         }
         let source = self.pruned();
+        let static_values =
+            source.known_values(&known.iter().map(Option::is_some).collect::<Vec<_>>());
         let inputs = self
             .body
             .inputs
@@ -162,26 +182,16 @@ impl Program {
                 constants.push(reused);
                 continue;
             }
-            let values = step
-                .args
-                .iter()
-                .map(|&id| constants[id].as_ref())
-                .collect::<Option<Vec<_>>>();
-            // A later vmap can still split this draw by logical lane.
-            // Treat the result and its descendants as unknown until run.
-            let output = values
-                .filter(|_| {
-                    !observable
-                        && !matches!(
-                            step.op,
-                            Primitive::Random(_)
-                                | Primitive::Remat(_)
-                                | Primitive::Branch(_)
-                                | Primitive::Custom(_)
-                        )
-                })
-                .map(|xs| step.op.execute(&xs))
-                .transpose()?;
+            let output = if static_values[slots.len()] {
+                let xs = step
+                    .args
+                    .iter()
+                    .map(|&id| constants[id].as_ref().expect("known operand"))
+                    .collect::<Vec<_>>();
+                Some(step.op.execute(&xs)?)
+            } else {
+                None
+            };
             let slot = match &output {
                 Some(value) => trace.push(Primitive::Constant(value.clone()), &[], &step.spec)?,
                 None => trace.push(step.op.clone(), &args, &step.spec)?,
