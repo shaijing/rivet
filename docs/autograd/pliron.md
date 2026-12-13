@@ -1,8 +1,33 @@
 # Rivet 可微分编译器设计
 
-**状态**　架构提案。本文定义 Pliron 迁移边界、JAX 风格自动微分语义和可插拔后端契约。文中接口和 IR 为设计示意，Pliron 依赖、外部编译器适配、构建成本和性能均待原型验证。
+**状态**　M0 适配原型已接入。下节列出可运行的接口与验证范围。其余章节描述目标架构，后续阶段的解释执行、自动微分变换与外部编译器集成仍待实现。
 
 [自动微分目录](README.md) · [线性 IR 与验证器](ir.md) · [执行与资源管理](execution.md) · [公开契约](contract.md)
+
+## M0 实现与复现
+
+[适配层](../../crates/rivet-core/src/autograd/ir/pliron.rs) 固定使用 Pliron 0.20.0。Rust 调用 `Program::pliron_ir(false)` 导出原始文本，传入 `true` 在导出前执行公共子表达式消除。Python 通过 PyO3 委托同一入口。
+
+~~~python
+from rivet.autograd import TensorSpec, make_ir
+
+program = make_ir(lambda x: x * x + (x * x).sin(), TensorSpec((2,), dtype="float32"))
+assert program.pliron_ir().count("rivet.mul") == 2
+assert program.pliron_ir(cse=True).count("rivet.mul") == 1
+~~~
+
+- 单个静态 CPU 函数复用 Pliron 的 builtin.func 和入口块。自定义 rivet.tensor 包含 F32/F64 元素类型和维度，支持标量和零长度维。注册 rivet.add、mul、sin、cos 和可多值返回的 rivet.return。首期要求逐元素操作同形，未覆盖的操作或广播会报告指令位置和原因。
+- 先执行 Program.validate，再导入 Pliron 并验证 SSA、支配和操作接口。CSE 只合并同操作、同顺序操作数的四种纯操作，使用 Pliron 的使用链替换与删除接口。Passes 依据改写状态使旧分析失效，导出前重新验证。
+- 每次导出独立创建并释放 Context。原始值句柄限制在私有导入函数内，无法通过公开接口传入外部 Context 的值。跨追踪引用在现有 Expr 边界拒绝。测试在新 Context 解析并验证生成的文本，检查重复返回与使用次数、错误类型、失败后原程序可用和并发导出。文本仅用于检查，执行、求导和 JIT 仍使用现有实现。
+
+构建记录（Linux x86_64，Rust 1.100.1，dev，12 个作业）：原工作区缓存下编译 core 用时 9.07 秒；加入依赖首次构建用时 24.21 秒，含依赖解析与编译；依赖已缓存后编译含适配层的 core 用时 8.89 秒。三次为不同缓存状态的单次观测，不能据此估算稳定增量。锁文件新增 22 个包，直接依赖的 debug 产物 pliron.rlib 约 135.1 MiB、pliron-derive 动态库约 12.6 MiB。发布二进制体积需另测。
+
+~~~bash
+cargo check --locked -j 12 -p rivet-core --lib
+cargo test --locked -j 12 -p rivet-core --lib autograd::ir::pliron
+maturin develop -j 12
+.venv/bin/python -m pytest -q tests/autograd/compiler/test_autograd_ir.py -k pliron
+~~~
 
 ## 1. 目标与依赖方向
 
@@ -51,9 +76,9 @@ flowchart TD
 
 ### Pliron 适配
 
-以 [Pliron 0.20.0](https://docs.rs/pliron/0.20.0/pliron/) 为原型考察版本。其 [Context](https://docs.rs/pliron/0.20.0/pliron/context/struct.Context.html) 实现 Send，未实现 Sync。每个编译任务独占 Context，跨线程共享冻结结果。禁止为共享 Context 人工声明 unsafe Sync。
+以 [Pliron 0.20.0](https://docs.rs/pliron/0.20.0/pliron/) 为原型固定版本。其 [Context](https://docs.rs/pliron/0.20.0/pliron/context/struct.Context.html) 实现 Send，未实现 Sync。每个编译任务独占 Context，跨线程共享冻结结果。禁止为共享 Context 人工声明 unsafe Sync。
 
-Pliron 管理操作、类型、属性、SSA 值、块、区域、使用关系与来源位置。Rivet 在私有适配层封装注册、构造、遍历、替换与诊断。优先复用 Pliron 的操作接口、验证和 Pass 基础设施。M0 原型需确认注册时机、跨 Context 引用、改写后使用链、解析打印和分析失效机制。调试文本与磁盘缓存分别版本化。
+Pliron 管理操作、类型、属性、SSA 值、块、区域、使用关系与来源位置。Rivet 在私有适配层封装注册、构造、遍历、替换与诊断。优先复用 Pliron 的操作接口、验证和 Pass 基础设施。M0 验证了注册、Context 隔离、改写后使用链、解析打印和分析失效机制。调试文本与磁盘缓存分别版本化。
 
 ## 3. Dialect 与原语接口
 

@@ -193,6 +193,12 @@ impl PyLinearMap {
 
 #[pymethods]
 impl PyProgram {
+    /// Export verified Pliron text for same-shape CPU add, mul, sin and cos.
+    #[pyo3(signature = (*, cse=false))]
+    fn pliron_ir(&self, py: Python<'_>, cse: bool) -> PyResult<String> {
+        py.detach(|| self.inner.pliron_ir(cse)).map_err(failure)
+    }
+
     fn validate(&self) -> PyResult<()> {
         self.inner.validate().map_err(failure)
     }

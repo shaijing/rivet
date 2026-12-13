@@ -298,3 +298,24 @@ def test_stateful_draw_rejection_and_partial_evaluation_residuals():
     ((slot, constant),) = partial.residuals
     assert slot == 1 and constant.item() == 9
     assert partial(x).item() == 27
+
+
+def test_pliron_export_is_isolated_and_preserves_program():
+    spec = TensorSpec((2,), dtype="float64")
+    program = make_ir(lambda x: (x * x + (x * x).sin(), x.cos()), spec)
+    original = program.pliron_ir()
+    assert original.count("rivet.mul") == 2
+    assert "rivet.tensor" in original and "builtin.fp64" in original
+    assert "rivet.cos" in original and "rivet.return" in original
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        exports = list(pool.map(lambda _: program.pliron_ir(cse=True), range(8)))
+    assert all(text.count("rivet.mul") == 1 for text in exports)
+    assert program.pliron_ir() == original
+
+    unsupported = make_ir(lambda x: x.sin().sum(), spec)
+    with pytest.raises(ValueError, match=r"instruction 1 .*sum"):
+        unsupported.pliron_ir()
+    assert unsupported(Tensor([0.0, 0.0], dtype="float64")).item() == 0.0
+    broadcast = make_ir(lambda x, y: x + y, spec, TensorSpec((), dtype="float64"))
+    with pytest.raises(ValueError, match="broadcast"):
+        broadcast.pliron_ir()
