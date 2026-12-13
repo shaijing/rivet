@@ -1,5 +1,7 @@
 //! Immutable execution records. Only lowering needs the primitive registry.
 use super::{ConstantPool, ProgramSignature, invalid};
+use crate::autograd::ir::loops;
+use crate::autograd::{IndexAction, RandomDraw};
 use crate::{
     Result, Tensor,
     autograd::{AutocastGuard, Primitive, TensorSpec},
@@ -8,6 +10,28 @@ use crate::{
 #[derive(Debug)]
 pub(super) enum Opcode {
     Constant(usize),
+    Sub(usize, usize),
+    Div(usize, usize),
+    Pow(usize, usize),
+    Atan2(usize, usize),
+    Hypot(usize, usize),
+    Neg(usize),
+    Exp(usize),
+    Log(usize),
+    Tanh(usize),
+    Sqrt(usize),
+    Sigmoid(usize),
+    Less(usize, usize),
+    LoopGuard(usize, usize),
+    LoopIndex(usize),
+    StopGradient(usize),
+    Index(usize, IndexAction),
+    IndexedAdd(usize, usize, IndexAction),
+    Random(RandomDraw),
+    Special(usize, crate::Special),
+    Powf(usize, f64),
+    Permute(usize, Vec<usize>),
+    Cast(usize),
     Add(usize, usize),
     Mul(usize, usize),
     Matmul(usize, usize),
@@ -15,7 +39,8 @@ pub(super) enum Opcode {
     Cos(usize),
     Reshape(usize),
     Broadcast(usize),
-    Sum {
+    Reduction {
+        mean: bool,
         input: usize,
         axes: Vec<isize>,
         keep: bool,
@@ -28,12 +53,35 @@ impl Opcode {
         args: &[usize],
         constants: &mut ConstantPool,
     ) -> Result<Self> {
+        let mean = matches!(op, Primitive::Mean(..));
         Ok(match (op, args) {
             (op @ (Primitive::Constant(_) | Primitive::Scalar(..)), []) => {
                 let index = constants.0.len();
                 constants.0.push(op.execute(&[])?);
                 Self::Constant(index)
             }
+            (Primitive::Sub, &[a, b]) => Self::Sub(a, b),
+            (Primitive::Div, &[a, b]) => Self::Div(a, b),
+            (Primitive::Pow, &[a, b]) => Self::Pow(a, b),
+            (Primitive::Atan2, &[a, b]) => Self::Atan2(a, b),
+            (Primitive::Hypot, &[a, b]) => Self::Hypot(a, b),
+            (Primitive::LoopGuard, &[a, b]) => Self::LoopGuard(a, b),
+            (Primitive::Less, &[a, b]) => Self::Less(a, b),
+            (Primitive::Neg, &[x]) => Self::Neg(x),
+            (Primitive::Exp, &[x]) => Self::Exp(x),
+            (Primitive::Log, &[x]) => Self::Log(x),
+            (Primitive::Tanh, &[x]) => Self::Tanh(x),
+            (Primitive::Sqrt, &[x]) => Self::Sqrt(x),
+            (Primitive::Sigmoid, &[x]) => Self::Sigmoid(x),
+            (Primitive::LoopIndex, &[x]) => Self::LoopIndex(x),
+            (Primitive::StopGradient, &[x]) => Self::StopGradient(x),
+            (Primitive::Cast(_), &[x]) => Self::Cast(x),
+            (Primitive::Random(draw), []) => Self::Random(draw),
+            (Primitive::Special(op), &[x]) => Self::Special(x, op),
+            (Primitive::Powf(exponent), &[x]) => Self::Powf(x, exponent),
+            (Primitive::Permute(order), &[x]) => Self::Permute(x, order),
+            (Primitive::Index(action), &[x]) => Self::Index(x, action),
+            (Primitive::IndexedAdd(action), &[base, src]) => Self::IndexedAdd(base, src, action),
             (Primitive::Add, &[a, b]) => Self::Add(a, b),
             (Primitive::Mul, &[a, b]) => Self::Mul(a, b),
             (Primitive::Matmul, &[a, b]) => Self::Matmul(a, b),
@@ -41,16 +89,20 @@ impl Opcode {
             (Primitive::Cos, &[x]) => Self::Cos(x),
             (Primitive::Reshape(_), &[x]) => Self::Reshape(x),
             (Primitive::Broadcast(_), &[x]) => Self::Broadcast(x),
-            (Primitive::Sum(axes, keep), &[input]) => Self::Sum {
-                input,
-                axes: axes
-                    .into_iter()
-                    .map(|axis| {
-                        isize::try_from(axis).map_err(|_| invalid("sum axis exceeds isize"))
-                    })
-                    .collect::<Result<_>>()?,
-                keep,
-            },
+            (Primitive::Sum(axes, keep) | Primitive::Mean(axes, keep), &[input]) => {
+                Self::Reduction {
+                    mean,
+                    input,
+                    axes: axes
+                        .into_iter()
+                        .map(|axis| {
+                            isize::try_from(axis)
+                                .map_err(|_| invalid("reduction axis exceeds isize"))
+                        })
+                        .collect::<Result<_>>()?,
+                    keep,
+                }
+            }
             _ => return Err(invalid("unsupported operation or operand count")),
         })
     }
@@ -95,6 +147,34 @@ impl ExecutionPlan {
             let read = |slot: usize| slots[slot].as_ref().expect("verified live operand");
             let result = match &step.opcode {
                 Opcode::Constant(index) => constants.0[*index].clone(),
+                Opcode::Sub(a, b) => read(*a).broadcast_sub(read(*b))?,
+                Opcode::Div(a, b) => read(*a).broadcast_div(read(*b))?,
+                Opcode::Pow(a, b) => read(*a).broadcast_pow(read(*b))?,
+                Opcode::Atan2(a, b) => read(*a).atan2(read(*b))?,
+                Opcode::Hypot(a, b) => read(*a).hypot(read(*b))?,
+                Opcode::Neg(x) => read(*x).neg()?,
+                Opcode::Exp(x) => read(*x).exp()?,
+                Opcode::Log(x) => read(*x).log()?,
+                Opcode::Tanh(x) => read(*x).tanh()?,
+                Opcode::Sqrt(x) => read(*x).sqrt()?,
+                Opcode::Sigmoid(x) => read(*x).sigmoid()?,
+                Opcode::Less(a, b) => {
+                    let a = read(*a).detach().broadcast_as(&step.result.shape)?;
+                    let b = read(*b).detach().broadcast_as(&step.result.shape)?;
+                    a.lt(&b)?.to_dtype(step.result.dtype)?
+                }
+                Opcode::Random(draw) => draw.materialize()?,
+                Opcode::Index(x, action) => action.execute(read(*x))?,
+                Opcode::IndexedAdd(base, src, action) => {
+                    action.execute_add(read(*base), read(*src))?
+                }
+                Opcode::LoopGuard(pred, x) => loops::guard(read(*pred), read(*x))?,
+                Opcode::LoopIndex(x) => loops::check_index(read(*x))?,
+                Opcode::Special(x, op) => read(*x).special(*op)?,
+                Opcode::Powf(x, exponent) => read(*x).powf(*exponent)?,
+                Opcode::Permute(x, order) => read(*x).permute(order)?,
+                Opcode::Cast(x) => read(*x).to_dtype(step.result.dtype)?,
+                Opcode::StopGradient(x) => read(*x).detach(),
                 Opcode::Add(a, b) => read(*a).broadcast_add(read(*b))?,
                 Opcode::Mul(a, b) => read(*a).broadcast_mul(read(*b))?,
                 Opcode::Matmul(a, b) => read(*a).broadcast_matmul(read(*b))?,
@@ -102,7 +182,15 @@ impl ExecutionPlan {
                 Opcode::Cos(x) => read(*x).cos()?,
                 Opcode::Reshape(x) => read(*x).reshape(&step.result.shape)?,
                 Opcode::Broadcast(x) => read(*x).broadcast_as(&step.result.shape)?,
-                Opcode::Sum { input, axes, keep } => match *axes.as_slice() {
+                Opcode::Reduction {
+                    input,
+                    axes,
+                    keep,
+                    mean,
+                } => match *axes.as_slice() {
+                    [axis] if *mean && *keep => read(*input).mean_keepdim(axis as usize)?,
+                    [axis] if *mean => read(*input).mean(axis as usize)?,
+                    _ if *mean => read(*input).mean_dims(axes, *keep)?,
                     [axis] if *keep => read(*input).sum_keepdim(axis as usize)?,
                     [axis] => read(*input).sum(axis as usize)?,
                     _ => read(*input).sum_dims(axes, *keep)?,

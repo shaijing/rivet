@@ -312,10 +312,7 @@ def test_pliron_export_is_isolated_and_preserves_program():
     assert all(text.count("rivet.mul") == 1 for text in exports)
     assert program.pliron_ir() == original
 
-    unsupported = make_ir(lambda x: x.sin().tanh(), spec)
-    with pytest.raises(ValueError, match=r"instruction 1 .*tanh"):
-        unsupported.pliron_ir()
-    assert unsupported(Tensor([0.0, 0.0], dtype="float64")).sum().item() == 0.0
+    assert "rivet.tanh" in make_ir(lambda x: x.sin().tanh(), spec).pliron_ir()
     broadcast = make_ir(lambda x, y: x + y, spec, TensorSpec((), dtype="float64"))
     assert "rivet.add" in broadcast.pliron_ir()
 
@@ -376,5 +373,52 @@ def test_pliron_frozen_errors_and_shared_uses():
         with pytest.raises(type(error.value)) as frozen_error:
             frozen(*args)
         assert str(frozen_error.value) == str(error.value)
-    with pytest.raises(ValueError, match="unsupported primitive"):
-        make_ir(lambda x: x.exp(), spec).freeze()
+    assert "rivet.exp" in make_ir(lambda x: x.exp(), spec).pliron_ir()
+
+
+def test_pliron_region_boundary_and_recovery():
+    from rivet.autograd import cond
+
+    program = make_ir(
+        lambda x: cond(x, lambda a: a.sin(), lambda a: a.cos(), x), scalar(1)
+    )
+    for export in (program.freeze, program.pliron_ir):
+        with pytest.raises(ValueError, match="instruction .*M5"):
+            export()
+    assert program(scalar(0)).item() == 1
+
+
+def test_pliron_effects_and_indexed_execution():
+    from rivet import RandomKey
+
+    indices = Tensor([1, 0, 1], dtype="int64")
+    key = RandomKey(42)
+
+    def f(x):
+        a = x * x
+        b = x * x
+        noise = x.random_uniform(key)
+        y = (a + b + noise).index_select(indices, 0)
+        return y.permute((1, 0)).mean(1), x.random_normal(key)
+
+    x = Tensor([[0.5, 0.25], [0.75, 0.125]], dtype="float64")
+    program = make_ir(f, x)
+    frozen = program.freeze(cse=True)
+    assert frozen.instruction_count < program.instruction_count
+    assert len(frozen.effects) == 2
+    for a, b in zip(frozen.effects, program.effects, strict=True):
+        assert (a.path, a.op, a.batch_rank) == (b.path, b.op, b.batch_rank)
+        assert a.key.state == b.key.state
+    for actual, expected in zip(frozen(x), program(x), strict=True):
+        np.testing.assert_array_equal(actual.numpy(), expected.numpy())
+
+
+def test_pliron_cast_stop_gradient_and_broadcast():
+    x = Tensor([0.25, 0.75], dtype="float32").require_grad()
+    program = make_ir(
+        lambda a: (a.astype("float64").exp() + a.detach().astype("float64")).mean(),
+        TensorSpec((2,), dtype="float32"),
+    )
+    actual = program.freeze()(x)
+    actual.backward()
+    np.testing.assert_allclose(x.grad.numpy(), np.exp([0.25, 0.75]) / 2, rtol=1e-6)

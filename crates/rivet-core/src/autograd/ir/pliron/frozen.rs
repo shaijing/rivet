@@ -1,9 +1,12 @@
 //! Verify and lower Pliron SSA into a context-independent reference plan.
 use super::{
-    AddOp, Axes, Bits, BroadcastOp, ConstantOp, CosOp, Function, MatmulOp, MulOp, Primitive,
-    ReshapeOp, ReturnOp, ScalarOp, SinOp, SourceIndex, SumOp, TensorSpec, TensorType,
+    AddOp, Atan2Op, Axes, Bits, BroadcastOp, CastOp, ConstantOp, CosOp, DivOp, ExpOp, Function,
+    HypotOp, IndexOp, IndexedAddOp, LessOp, LogOp, LoopGuardOp, LoopIndexOp, MatmulOp, MeanOp,
+    MulOp, NegOp, PermuteOp, PowOp, PowfOp, Primitive, RandomOp, ReshapeOp, ReturnOp, ScalarOp,
+    SigmoidOp, SinOp, SourceIndex, SpecialOp, SqrtOp, StopGradientOp, SubOp, SumOp, TanhOp,
+    TensorSpec, TensorType, attributes,
 };
-use crate::{DType, Device, Error, Result, Tensor};
+use crate::{DType, Device, Error, Result, Tensor, autograd::ProgramEffect};
 use ::pliron::{
     builtin::{
         ops::FuncOp,
@@ -36,6 +39,7 @@ struct Snapshot {
     signature: ProgramSignature,
     constants: ConstantPool,
     plan: ExecutionPlan,
+    effects: Vec<ProgramEffect>,
 }
 
 /// A verified CPU execution plan independent of the source graph and Pliron context.
@@ -50,6 +54,11 @@ impl FrozenProgram {
 
     pub fn output_specs(&self) -> Vec<TensorSpec> {
         self.0.signature.outputs.clone()
+    }
+
+    /// Ordered observable operations, using original instruction positions.
+    pub fn effects(&self) -> &[ProgramEffect] {
+        &self.0.effects
     }
 
     pub fn instruction_count(&self) -> usize {
@@ -131,6 +140,86 @@ fn decode(ctx: &Context, op: Ptr<Operation>, result: &TensorSpec) -> Result<Prim
         };
         return Ok(Primitive::Scalar(f64::from_bits(*bits), result.dtype));
     }
+    if Operation::get_op::<SpecialOp>(op, ctx).is_some() {
+        return Ok(Primitive::Special(attributes::decode_special(attributes)?));
+    }
+    if Operation::get_op::<RandomOp>(op, ctx).is_some() {
+        return Ok(Primitive::Random(attributes::decode_draw(
+            attributes, result,
+        )?));
+    }
+    if Operation::get_op::<IndexOp>(op, ctx).is_some() {
+        return Ok(Primitive::Index(attributes::decode_index(attributes)?));
+    }
+    if Operation::get_op::<IndexedAddOp>(op, ctx).is_some() {
+        return Ok(Primitive::IndexedAdd(attributes::decode_index(attributes)?));
+    }
+    if Operation::get_op::<CastOp>(op, ctx).is_some() {
+        return Ok(Primitive::Cast(result.dtype));
+    }
+    if Operation::get_op::<PowfOp>(op, ctx).is_some() {
+        let &[exponent] = attributes::bits(attributes)? else {
+            return Err(invalid("expected one exponent"));
+        };
+        return Ok(Primitive::Powf(f64::from_bits(exponent)));
+    }
+    if Operation::get_op::<PermuteOp>(op, ctx).is_some() {
+        let axes = attributes
+            .get::<Axes>(&ident!("axes"))
+            .ok_or_else(|| invalid("missing permutation"))?;
+        return Ok(Primitive::Permute(axes.dims.clone()));
+    }
+    if Operation::get_op::<MeanOp>(op, ctx).is_some() {
+        let axes = attributes
+            .get::<Axes>(&ident!("axes"))
+            .ok_or_else(|| invalid("missing mean axes"))?;
+        return Ok(Primitive::Mean(axes.dims.clone(), axes.keep));
+    }
+    if Operation::get_op::<SubOp>(op, ctx).is_some() {
+        return Ok(Primitive::Sub);
+    }
+    if Operation::get_op::<DivOp>(op, ctx).is_some() {
+        return Ok(Primitive::Div);
+    }
+    if Operation::get_op::<PowOp>(op, ctx).is_some() {
+        return Ok(Primitive::Pow);
+    }
+    if Operation::get_op::<Atan2Op>(op, ctx).is_some() {
+        return Ok(Primitive::Atan2);
+    }
+    if Operation::get_op::<HypotOp>(op, ctx).is_some() {
+        return Ok(Primitive::Hypot);
+    }
+    if Operation::get_op::<NegOp>(op, ctx).is_some() {
+        return Ok(Primitive::Neg);
+    }
+    if Operation::get_op::<ExpOp>(op, ctx).is_some() {
+        return Ok(Primitive::Exp);
+    }
+    if Operation::get_op::<LogOp>(op, ctx).is_some() {
+        return Ok(Primitive::Log);
+    }
+    if Operation::get_op::<TanhOp>(op, ctx).is_some() {
+        return Ok(Primitive::Tanh);
+    }
+    if Operation::get_op::<SqrtOp>(op, ctx).is_some() {
+        return Ok(Primitive::Sqrt);
+    }
+    if Operation::get_op::<SigmoidOp>(op, ctx).is_some() {
+        return Ok(Primitive::Sigmoid);
+    }
+    if Operation::get_op::<LessOp>(op, ctx).is_some() {
+        return Ok(Primitive::Less);
+    }
+    if Operation::get_op::<LoopGuardOp>(op, ctx).is_some() {
+        return Ok(Primitive::LoopGuard);
+    }
+    if Operation::get_op::<LoopIndexOp>(op, ctx).is_some() {
+        return Ok(Primitive::LoopIndex);
+    }
+    if Operation::get_op::<StopGradientOp>(op, ctx).is_some() {
+        return Ok(Primitive::StopGradient);
+    }
     if Operation::get_op::<SumOp>(op, ctx).is_some() {
         let axes = attributes
             .get::<Axes>(&ident!("axes"))
@@ -207,6 +296,7 @@ impl Function {
             bindings.insert(value, Binding { slot, remaining });
         }
         let mut steps = Vec::new();
+        let mut effects = Vec::new();
         let mut returns = None;
         for ptr in block.iter(ctx) {
             let op = ptr.deref(ctx);
@@ -267,6 +357,9 @@ impl Function {
                     primitive.name()
                 )));
             }
+            if let Some(effect) = primitive.local_effect(&[source]) {
+                effects.push(effect);
+            }
             let opcode = Opcode::lower(primitive, &args, &mut constants)?;
             // All operands are read before the result is assigned, so its
             // destination can reuse an operand whose final use is this step.
@@ -302,6 +395,7 @@ impl Function {
             signature,
             constants,
             plan,
+            effects,
         })))
     }
 }

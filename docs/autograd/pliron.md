@@ -1,10 +1,10 @@
 # Rivet 可微分编译器设计
 
-**状态**　M0 至 M1.5 已接入，静态 CPU 程序可以冻结并独立解释执行。下节列出可运行的接口与验证范围。Pliron 线性化、转置和外部编译器集成仍属后续设计。
+**状态**　M0 至 M2 已接入，静态 CPU 程序可以冻结并独立解释执行。下节列出可运行的接口与验证范围。Pliron 线性化、转置和外部编译器集成仍属后续设计。
 
 [自动微分目录](README.md) · [线性 IR 与验证器](ir.md) · [执行与资源管理](execution.md) · [公开契约](contract.md)
 
-## M0–M1.5 实现与复现
+## M0–M2 实现与复现
 
 [适配层](../../crates/rivet-core/src/autograd/ir/pliron.rs) 固定使用 Pliron 0.20.0。Rust 调用 `Program::pliron_ir(false)` 导出原始文本，传入 `true` 在导出前执行公共子表达式消除。Python 通过 PyO3 委托同一入口。
 
@@ -35,6 +35,31 @@ Rust 使用 `Program::freeze(cse)`，返回 [FrozenProgram](../../crates/rivet-c
 M1.5 从 Pliron 的 def-use 链计算最后使用位置，生成只读签名、常量池和执行计划。Rust 的 `source_indices()` 与 Python 的 `source_indices` 属性返回执行顺序对应的原始指令编号，从零开始。CSE 合并相同表达式时保留首个定义的编号。当前来源粒度为追踪指令，未记录用户源码行号。
 
 [独立解释器](../../crates/rivet-core/src/autograd/ir/pliron/frozen/interpreter.rs) 逐条调用 Tensor 运算。冻结阶段复用 Primitive.infer 检查规格；运行时只读快照，每次调用独立持有执行槽。释放槽位只释放本次调用的句柄，保留输出引用及自动微分边。测试中，含共享中间值和重复输出的 128 层 sin 链只需两个执行槽。
+
+### M2 单块 Tensor Dialect 覆盖范围
+
+以 [Primitive 清单](../../crates/rivet-core/src/autograd/ir/primitive.rs) 为准。导入器穷举匹配 36 个变体，33 个支持静态 CPU F32/F64 的单块冻结。Remat、Branch 和 Custom 需要子程序或自定义导数，导入时带指令编号报告 M5 边界。原 Program 仍可运行。这里的覆盖范围是现有追踪原语，Tensor 上的复合 API 需先降为这些操作。
+
+| 变体 | 属性、推断与执行 | 可观察效果 |
+| --- | --- | --- |
+| Constant、Scalar | 逻辑元素位模式及结果类型，标量保留原始 F64 位模式 | 无 |
+| Add、Sub、Mul、Div、Pow、Atan2、Hypot、Less | 尾轴广播；Less 输出与输入同浮点类型的掩码并断开梯度 | 无 |
+| Matmul | 向量提升、矩阵收缩与批维广播 | 无 |
+| Neg、Sin、Cos、Exp、Log、Tanh、Sqrt、Sigmoid、Powf、Special | 同形计算；Powf 保存指数位模式，Special 保存函数名、阶数或静态实参 | 无 |
+| Sum、Mean | 保存轴及 keepdim，复用空轴、空归约和重复轴校验 | 无 |
+| Reshape、Permute、Broadcast、Cast、StopGradient | 目标形状与 dtype 来自结果类型；排列保留轴顺序；StopGradient 返回分离的值 | 无 |
+| Index、IndexedAdd | 保存完整形状、索引形状、整数类型、逻辑值、轴、选择和转置方向及 placement；恢复时检查范围，重复索引按加法累积 | 无 |
+| Random | 保存分布、key 和批轴数量，按原有子流规则在调用时抽样 | 保留每次抽样的位置、key 和 batch_rank |
+| LoopIndex、LoopGuard | 检查循环边界可精确表示及最大步数；不涉及区域构造 | 即使结果未使用也顺序执行检查 |
+
+[属性编解码](../../crates/rivet-core/src/autograd/ir/pliron/attributes.rs) 保留静态参数。冻结时对解码后的原语调用 Primitive.infer，校验每个 SSA 结果和函数签名。执行计划使用独立操作码。Rust 的 `FrozenProgram::effects()` 和 Python 的 `frozen.effects` 按原指令位置返回效果，CSE 不合并随机抽样和循环检查。
+
+[差分测试](../../crates/rivet-core/src/autograd/ir/pliron/parity.rs) 在新 Context 解析文本，核对冻结结果与原程序的规格、数值、效果及错误。覆盖全部 Special 变体、五种整数索引类型、非连续索引、重复坐标、带批轴抽样、无效载荷及失败后重试。M3 负责在 Pliron 上生成线性化与转置程序。
+
+~~~bash
+cargo test --locked -j 12 -p rivet-core --lib autograd::ir::pliron
+.venv/bin/python -m pytest -q tests/autograd/compiler/test_autograd_ir.py -k pliron
+~~~
 
 ### M1.5 微基准
 
@@ -359,14 +384,14 @@ crates/rivet-core/src/
 
 ## 9. 迁移路线与退出条件
 
-本节采用重构后的编号。M0、M1 已交付，后续阶段按依赖顺序推进。优先级表示对最终切换的必要程度，M7 依赖 M2–M6 通过验收。外部编译器接入与删除旧 IR 解耦。
+本节采用重构后的编号。M0 至 M2 已交付，后续阶段按依赖顺序推进。优先级表示对最终切换的必要程度，M7 依赖 M2–M6 通过验收。外部编译器接入与删除旧 IR 解耦。
 
 | 阶段 | 优先级 | 交付物与退出条件 |
 | --- | --- | --- |
 | M0 适配原型 | 已完成 | `5e2e0b1` 验证类型、操作注册、诊断、改写、分析失效和 Context 隔离 |
 | M1 计算语言 | 已完成 | `492ca35` 静态 CPU F32/F64 单块子集支持导入、验证、冻结和复用解释器执行 |
 | M1.5 独立冻结与解释执行 | 已完成 | FrozenProgram 独立保存签名、常量池和执行计划，按最后使用位置复用槽位 |
-| M2 Tensor Dialect 全覆盖 | P0 | 按现有 Primitive 清单登记语义、推断和效果。所有张量原语通过规格、数值、错误和冻结往返对照；区域与自定义规则列入 M5 |
+| M2 Tensor Dialect 全覆盖 | 已完成 | 按现有 Primitive 清单登记语义、推断和效果。所有张量原语通过规格、数值、错误和冻结往返对照；区域与自定义规则列入 M5 |
 | M3 原生线性化与转置 | P0 | 落地 linear 方言、活动性、Direct Linearize、Transpose、残差优化和降级。通过 JVP、VJP、grad、双转置与非法程序测试 |
 | M4 直接追踪与公开门面 | P0 | make_ir 直接构造 Pliron，Program 持有独立快照。迁移调用者后删除旧 SSA Builder，验证 Rust/Python API、参数树、别名和 no_grad |
 | M5 高级变换与状态 | P1 | 迁移 vmap、remat、分支、循环、custom AD、随机、效果和高阶求导。覆盖嵌套顺序、重算和状态提交 |

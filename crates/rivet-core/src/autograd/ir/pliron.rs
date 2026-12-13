@@ -1,5 +1,8 @@
 //! Single-block CPU tensor dialect and task-local Pliron import.
+mod attributes;
 mod frozen;
+#[cfg(test)]
+mod parity;
 use super::{Primitive, Program, TensorSpec};
 use crate::{DType, Error, Result};
 use ::pliron::{
@@ -86,6 +89,29 @@ tensor_op!(
     SameResultsType,
     SameOperandsAndResultType
 );
+tensor_op!(SubOp, "rivet.sub", 2);
+tensor_op!(DivOp, "rivet.div", 2);
+tensor_op!(PowOp, "rivet.pow", 2);
+tensor_op!(Atan2Op, "rivet.atan2", 2);
+tensor_op!(HypotOp, "rivet.hypot", 2);
+tensor_op!(NegOp, "rivet.neg", 1);
+tensor_op!(ExpOp, "rivet.exp", 1);
+tensor_op!(LogOp, "rivet.log", 1);
+tensor_op!(TanhOp, "rivet.tanh", 1);
+tensor_op!(SqrtOp, "rivet.sqrt", 1);
+tensor_op!(SigmoidOp, "rivet.sigmoid", 1);
+tensor_op!(LessOp, "rivet.lt", 2);
+tensor_op!(LoopGuardOp, "rivet.loop_guard", 2);
+tensor_op!(LoopIndexOp, "rivet.loop_index", 1);
+tensor_op!(StopGradientOp, "rivet.stop_gradient", 1);
+tensor_op!(IndexOp, "rivet.index", 1);
+tensor_op!(IndexedAddOp, "rivet.indexed_add", 2);
+tensor_op!(SpecialOp, "rivet.special", 1);
+tensor_op!(PowfOp, "rivet.powf", 1);
+tensor_op!(MeanOp, "rivet.mean", 1);
+tensor_op!(PermuteOp, "rivet.permute", 1);
+tensor_op!(CastOp, "rivet.cast", 1);
+tensor_op!(RandomOp, "rivet.random", 0);
 tensor_op!(SumOp, "rivet.sum", 1);
 tensor_op!(ReshapeOp, "rivet.reshape", 1);
 tensor_op!(BroadcastOp, "rivet.broadcast", 1);
@@ -162,7 +188,32 @@ impl Function {
                 Primitive::Mul => MulOp::get_concrete_op_info(),
                 Primitive::Sin => SinOp::get_concrete_op_info(),
                 Primitive::Cos => CosOp::get_concrete_op_info(),
-                _ => return Err(diagnostic("unsupported primitive")),
+                Primitive::Sub => SubOp::get_concrete_op_info(),
+                Primitive::Div => DivOp::get_concrete_op_info(),
+                Primitive::Pow => PowOp::get_concrete_op_info(),
+                Primitive::Atan2 => Atan2Op::get_concrete_op_info(),
+                Primitive::Hypot => HypotOp::get_concrete_op_info(),
+                Primitive::Neg => NegOp::get_concrete_op_info(),
+                Primitive::Exp => ExpOp::get_concrete_op_info(),
+                Primitive::Log => LogOp::get_concrete_op_info(),
+                Primitive::Tanh => TanhOp::get_concrete_op_info(),
+                Primitive::Sqrt => SqrtOp::get_concrete_op_info(),
+                Primitive::Sigmoid => SigmoidOp::get_concrete_op_info(),
+                Primitive::Less => LessOp::get_concrete_op_info(),
+                Primitive::LoopGuard => LoopGuardOp::get_concrete_op_info(),
+                Primitive::LoopIndex => LoopIndexOp::get_concrete_op_info(),
+                Primitive::StopGradient => StopGradientOp::get_concrete_op_info(),
+                Primitive::Index(..) => IndexOp::get_concrete_op_info(),
+                Primitive::IndexedAdd(..) => IndexedAddOp::get_concrete_op_info(),
+                Primitive::Special(..) => SpecialOp::get_concrete_op_info(),
+                Primitive::Powf(..) => PowfOp::get_concrete_op_info(),
+                Primitive::Mean(..) => MeanOp::get_concrete_op_info(),
+                Primitive::Permute(..) => PermuteOp::get_concrete_op_info(),
+                Primitive::Cast(..) => CastOp::get_concrete_op_info(),
+                Primitive::Random(..) => RandomOp::get_concrete_op_info(),
+                Primitive::Remat(_) | Primitive::Branch(_) | Primitive::Custom(_) => {
+                    return Err(diagnostic("regions and custom rules require M5"));
+                }
             };
             let operands = step.args.iter().map(|&arg| values[arg]).collect();
             let ty = tensor_type(&mut ctx, &step.spec)?;
@@ -171,17 +222,35 @@ impl Function {
                 .attributes
                 .set(ident!("source"), SourceIndex(index));
             match &step.op {
-                Primitive::Sum(dims, keep) => op.deref_mut(&ctx).attributes.set(
-                    ident!("axes"),
-                    Axes {
-                        dims: dims.clone(),
-                        keep: *keep,
-                    },
-                ),
-                Primitive::Scalar(value, _) => op
+                Primitive::Sum(dims, keep) | Primitive::Mean(dims, keep) => {
+                    op.deref_mut(&ctx).attributes.set(
+                        ident!("axes"),
+                        Axes {
+                            dims: dims.clone(),
+                            keep: *keep,
+                        },
+                    )
+                }
+                Primitive::Scalar(value, _) | Primitive::Powf(value) => op
                     .deref_mut(&ctx)
                     .attributes
                     .set(ident!("bits"), Bits(vec![value.to_bits()])),
+                Primitive::Special(kind) => {
+                    attributes::encode_special(&mut op.deref_mut(&ctx).attributes, *kind)
+                }
+                Primitive::Random(draw) => {
+                    attributes::encode_draw(&mut op.deref_mut(&ctx).attributes, draw)
+                }
+                Primitive::Index(action) | Primitive::IndexedAdd(action) => {
+                    attributes::encode_index(&mut op.deref_mut(&ctx).attributes, action)?
+                }
+                Primitive::Permute(order) => op.deref_mut(&ctx).attributes.set(
+                    ident!("axes"),
+                    Axes {
+                        dims: order.clone(),
+                        keep: false,
+                    },
+                ),
                 Primitive::Constant(value) => {
                     let bits = match value.dtype() {
                         DType::F32 => value

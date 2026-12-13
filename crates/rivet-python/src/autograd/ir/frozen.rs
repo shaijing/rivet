@@ -45,6 +45,16 @@ impl PyFrozenProgram {
     }
 
     #[getter]
+    fn effects(&self) -> Vec<super::PyProgramEffect> {
+        self.inner
+            .effects()
+            .iter()
+            .cloned()
+            .map(super::PyProgramEffect)
+            .collect()
+    }
+
+    #[getter]
     fn source_indices(&self) -> Vec<usize> {
         self.inner.source_indices()
     }
