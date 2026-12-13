@@ -6,7 +6,8 @@ tensors and preserves whether each destination parameter requires gradients.
 Fetch parameters again after loading to get the new autograd leaves.
 """
 
-from ._rivet import _nn
+from .._rivet import _nn
+from . import optim as optim
 
 Activation = _nn.Activation
 AdaptiveAvgPool2d = _nn.AdaptiveAvgPool2d
@@ -53,5 +54,6 @@ __all__ = [
     "l1_loss",
     "linear",
     "mse_loss",
+    "optim",
     "resnet18",
 ]

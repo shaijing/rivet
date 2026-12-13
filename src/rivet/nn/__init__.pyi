@@ -1,7 +1,8 @@
 from collections.abc import Sequence
 from typing import ClassVar, Literal, Self
 
-from ._tensor import RandomKey, Tensor
+from .._tensor import RandomKey, Tensor
+from . import optim as optim
 
 type Reduction = Literal["none", "sum", "mean"]
 

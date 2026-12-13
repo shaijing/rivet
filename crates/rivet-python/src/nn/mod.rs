@@ -8,6 +8,7 @@ mod embedding;
 mod linear;
 mod loss;
 mod normalization;
+mod optim;
 mod pooling;
 mod reshape;
 mod resnet;
@@ -32,5 +33,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     nn.add_class::<container::PyResidual>()?;
     nn.add_function(wrap_pyfunction!(loss::l1_loss, &nn)?)?;
     nn.add_function(wrap_pyfunction!(resnet::resnet18, &nn)?)?;
+    optim::register(&nn)?;
     m.add_submodule(&nn)
 }
