@@ -120,3 +120,39 @@ def test_compile_frozen_gradient_and_donation():
     assert reused and offer.consumed and y.item() == 9
     with pytest.raises((ValueError, RuntimeError)):
         native.run_donated(offer)
+
+
+def test_cse_sources_remain_diagnostic_and_share_native_code():
+    def redundant(x):
+        x.square()
+        return x.square().sin()
+
+    x = scalar(1)
+    a = make_ir(lambda x: x.square().sin(), x).freeze(cse=True)
+    b = make_ir(redundant, x).freeze(cse=True)
+    assert a.source_indices == [0, 1]
+    assert b.source_indices == [0, 2]
+    assert a.fingerprint == b.fingerprint
+    registry = BackendRegistry()
+    for program in (a, b):
+        result = registry.compile("native", program)(scalar(2))
+        assert result.item() == pytest.approx(np.sin(4))
+    assert registry.cache_size == 1
+
+
+def test_semantic_keys_preserve_dependencies_and_repeated_return_order():
+    x = scalar(1)
+    registry = BackendRegistry()
+    programs = [
+        make_ir(fn, x, x).freeze()
+        for fn in (
+            lambda a, b: (a - b, a, a),
+            lambda a, b: (b - a, a, a),
+            lambda a, b: (a, a - b, a),
+            lambda a, b: (a - b, a, b),
+        )
+    ]
+    assert len({p.fingerprint for p in programs}) == len(programs)
+    for p in programs:
+        registry.compile("interpreter", p)
+    assert registry.cache_size == len(programs)

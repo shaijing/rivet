@@ -1,5 +1,5 @@
 //! Compiler selection and bounded, process-local executable specialization.
-//! A fingerprint is diagnostic only. Cache hits compare the full definitions.
+//! A fingerprint is diagnostic only. Cache hits compare all semantic fields.
 use super::{CompiledProgram, FrozenProgram, cache::Entry};
 use crate::{Error, Result};
 use std::{
@@ -89,13 +89,23 @@ fn mismatch() -> Error {
     Error::Compilation("compiler does not support requested target".into())
 }
 
+#[derive(Eq)]
+struct Definitions(Arc<rivet_ir::ExecutionPlan>);
+
+impl PartialEq for Definitions {
+    fn eq(&self, other: &Self) -> bool {
+        use super::semantic::SemanticKey;
+        SemanticKey(&self.0) == SemanticKey(&other.0)
+    }
+}
+
 #[derive(PartialEq, Eq)]
 struct Key {
     compiler: String,
     version: u64,
     stream: Option<(usize, usize)>,
     hash: u64,
-    definitions: Arc<rivet_ir::ExecutionPlan>,
+    definitions: Definitions,
 }
 type Slot = Arc<Entry<BackendExecutable>>;
 
@@ -176,7 +186,7 @@ impl BackendRegistry {
             version: compiler.version(),
             stream,
             hash: p.fingerprint()?,
-            definitions: p.definitions()?.clone(),
+            definitions: Definitions(p.definitions()?.clone()),
         };
         let slot = {
             let mut entries = self.entries.lock().expect("backend cache lock");

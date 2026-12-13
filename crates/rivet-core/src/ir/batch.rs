@@ -274,13 +274,21 @@ impl Program {
                                     )?)?
                             }
                             Branch(b) => {
-                                let args = step
-                                    .args
-                                    .iter()
-                                    .map(|&i| values[i].output(size, Some(0)))
-                                    .collect::<Result<Vec<_>>>()?;
+                                // A scalar selector stays lazy. Existing selector axes
+                                // must remain a prefix of the result across nested maps.
+                                let select_lanes = x.mapped || b.rank != 0;
+                                let mut args = vec![x.output(size, select_lanes.then_some(0))?];
+                                let mut axes = Vec::with_capacity(step.args.len() - 1);
+                                for &id in &step.args[1..] {
+                                    let operand = &values[id];
+                                    // Lane selection must precede reduction of shared
+                                    // operand gradients, so broadcast outside the arms.
+                                    let axis = (select_lanes || operand.mapped).then_some(0);
+                                    args.push(operand.output(size, axis)?);
+                                    axes.push(axis);
+                                }
                                 anchor.bind(
-                                    Branch(b.batched(size, randomness)?),
+                                    Branch(b.batched(size, select_lanes, &axes, randomness)?),
                                     &args.iter().collect::<Vec<_>>(),
                                 )?
                             }

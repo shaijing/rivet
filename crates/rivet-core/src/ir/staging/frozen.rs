@@ -34,13 +34,14 @@ struct Snapshot {
 pub struct FrozenProgram(Arc<Snapshot>);
 
 impl FrozenProgram {
-    /// Process-local structural hash. Cache lookup also compares definitions.
+    /// Process-local semantic hash excluding diagnostic source indices.
+    /// Cache lookup also checks semantic equality to handle collisions.
     pub fn fingerprint(&self) -> Result<u64> {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let definitions = self.definitions()?;
         Ok(*self.0.fingerprint.get_or_init(|| {
             let mut h = DefaultHasher::new();
-            definitions.hash(&mut h);
+            crate::ir::semantic::SemanticKey(definitions).hash(&mut h);
             h.finish()
         }))
     }

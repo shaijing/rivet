@@ -120,3 +120,47 @@ def test_state_signature_and_effect_order():
 
     p = make_ir(draws, a)
     assert len(p.optimized().freeze(cse=True).effects) == 2
+
+
+def test_vmap_shared_cond_skips_loop_and_commits_only_selected_state():
+    def update(pred, x, state):
+        y = cond(
+            pred,
+            lambda t: t.square(),
+            lambda t: while_loop(
+                lambda z: z.lt_scalar(8), lambda z: z * 2, t, max_steps=1
+            ),
+            x,
+        )
+        return y, state + y
+
+    p = make_ir(update, scalar(1), scalar(1), scalar(0)).vmap(2, (None, 0, 0))
+    x = scalar([1, 2])
+    initial = scalar([0, 0])
+    np.testing.assert_array_equal(p(scalar(1), x, initial)[0].numpy(), [1, 4])
+    run = p.freeze(cse=True).with_state(initial)
+    np.testing.assert_array_equal(run(scalar(1), x).numpy(), [1, 4])
+    with pytest.raises(ValueError, match="max_steps"):
+        run(scalar(0), x)
+    np.testing.assert_array_equal(run.state.numpy(), [1, 4])
+
+
+def test_vmap_shared_selector_random_policy_and_nested_cond():
+    def f(flag, inner, x):
+        return cond(
+            flag,
+            lambda i, t: cond(i, lambda a: a.square(), lambda a: -a, t),
+            lambda i, t: t.random_uniform(RandomKey(42)),
+            inner,
+            x,
+        )
+
+    p = make_ir(f, scalar(1), scalar(1), scalar(1))
+    axes = (None, None, 0)
+    with pytest.raises(ValueError, match="random"):
+        p.vmap(4, axes)
+    for policy, unique in [("same", 1), ("different", 4)]:
+        q = p.vmap(4, axes, randomness=policy)
+        x = scalar([1, 2, 3, 4])
+        np.testing.assert_array_equal(q(scalar(1), scalar(1), x).numpy(), [1, 4, 9, 16])
+        assert len(set(q(scalar(0), scalar(1), x).numpy())) == unique

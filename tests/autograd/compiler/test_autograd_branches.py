@@ -206,3 +206,23 @@ def test_branch_bodies_are_independently_validated_programs():
     assert [arm(x).item() for arm in op.branches] == [9, -3]
     for arm in op.branches:
         arm.validate()
+
+
+def test_vmap_shared_switch_skips_nan_and_singular_derivative():
+    t = Tensor(1.0)
+    p = make_ir(lambda i, x: switch(i, [lambda a: -a, lambda a: a.log()], x), t, t)
+    q = p.vmap(2, (None, 0))
+    y, linear = q.linearize()(Tensor(0.0), Tensor([-1.0, 0.0]))
+    np.testing.assert_array_equal(y.numpy(), [1, 0])
+    np.testing.assert_array_equal(
+        linear.transpose()(Tensor([1.0, 1.0]))[1].numpy(), [-1, -1]
+    )
+    assert all(np.isfinite(r.numpy()).all() for r in linear.residuals)
+
+
+def test_vmap_selector_only_then_shared_over_an_outer_axis():
+    t = Tensor(1.0)
+    p = make_ir(lambda i, x: cond(i, lambda a: a.square(), lambda a: -a, x), t, t)
+    q = p.vmap(2, (0, None)).vmap(3, (None, 0))
+    y = q(Tensor([1.0, 0.0]), Tensor([1.0, 2.0, 3.0]))
+    np.testing.assert_array_equal(y.numpy(), [[1, -1], [4, -2], [9, -3]])

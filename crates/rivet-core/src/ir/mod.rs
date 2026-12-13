@@ -9,6 +9,7 @@ pub use linear::{
 };
 mod backend;
 mod cache;
+mod semantic;
 pub use backend::{BackendExecutable, BackendRegistry, BackendTarget, CompilerBackend};
 mod codegen;
 mod compiled;
