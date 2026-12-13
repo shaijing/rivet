@@ -32,7 +32,7 @@ Rust 使用 `Program::freeze(cse)`，返回 [FrozenProgram](../../crates/rivet-c
 
 冻结器遍历 Pliron 的入口块、操作数与返回值，从 SSA 使用关系重新编号。sum 的归约轴和 keepdim 编码为属性，reshape 与 broadcast 的目标形状由结果类型提供。捕获张量按逻辑顺序复制浮点位模式，标量字面量保留 F64 原始位模式及其结果 dtype。常量内联会增加大模型的导出开销。
 
-快照以独立重建的只读 Program 保存，重新推断结果规格并核对函数签名和使用计数。原 Context 和原 Program 都可以释放。参考执行复用现有整张量解释器与 Primitive.execute，具体 Tensor 输入的运行时检查、求导和 no_grad 沿用原有规则。Pliron 层的 AD 变换留给 M2。
+快照以独立重建的只读 Program 保存，重新推断结果规格并核对函数签名和使用计数。原 Context 和原 Program 都可以释放。参考执行复用现有整张量解释器与 Primitive.execute，具体 Tensor 输入的运行时检查、求导和 no_grad 沿用原有规则。M1.5 将解除快照对旧 Program 的依赖，M3 将在 Pliron 中实现线性化与转置。
 
 ### M0 构建记录
 
@@ -75,20 +75,34 @@ flowchart TD
 
 首个设计检验是把同一份梯度程序交给解释器和现有 Native 编译器。两者应复用相同的微分结果，并能独立检查支持范围。后端可以选择专用内核实现已定义的操作，不能自行改变梯度、随机性或状态更新语义。
 
-## 2. 现有实现与迁移边界
+## 2. 重构目标与替换边界
 
-当前 [Program 与 Expr](../../crates/rivet-core/src/autograd/ir/mod.rs) 使用单结果 Instruction、整数操作数和 uses 计数。现有 [Primitive](../../crates/rivet-core/src/autograd/ir/primitive.rs)、[注册表](../../crates/rivet-core/src/autograd/ir/registry.rs)、[线性验证器](../../crates/rivet-core/src/autograd/ir/linear/verify.rs) 和 [VerifiedLinearProgram](../../crates/rivet-core/src/autograd/ir/linear/mod.rs) 提供迁移所需的语义和对照实现。
+**目标是让 Pliron 成为唯一可改写的高层编译器 IR。** 以 `492ca35` 为迁移基线，允许内部表示发生破坏性变化，保持 Rust 和 Python 的公开接口、数值语义及错误行为兼容。集中推进重构，逐模块验收，最后统一切换。第 9 节列出旧路径的删除条件。
 
-| 现有对象 | 迁移方式 | 必须保持 |
+当前 [Program](../../crates/rivet-core/src/autograd/ir/mod.rs) 先构造手写 SSA。调用 freeze 时，[适配层](../../crates/rivet-core/src/autograd/ir/pliron.rs) 将它导入 Pliron，验证并按需执行 CSE。[冻结器](../../crates/rivet-core/src/autograd/ir/pliron/frozen.rs) 随后重建旧 Program，FrozenProgram 内部仍为 `Arc<Program>`，执行仍委托给 `Program::run`。因此 M1 验证了导入、改写和结果一致性，独立执行表示仍待交付。
+
+~~~text
+M1     Expr → 手写 Program → Pliron → 重建 Program → Program::run
+M1.5   Expr → 手写 Program → Pliron → FrozenProgram → 独立解释器
+目标   Expr → Pliron Builder → 验证与程序变换 → FrozenProgram → 解释器 / Native / CUDA
+~~~
+
+| 现有对象 | 替换方式 | 迁移后的约束 |
 | --- | --- | --- |
-| TensorSpec | 分离逻辑 TensorType、放置约束和运行时绑定 | shape、dtype、设备检查与溢出错误 |
-| Expr、Instruction、Program | 先导入旧 Program，验收后由追踪器直接构造 Pliron | 跨追踪引用拒绝、重复输出、结果顺序和位置诊断 |
-| PrimitiveRegistry | 按稳定操作 ID 和版本注册 Dialect 接口 | 推断、数值和错误规则共用 |
-| Draft、LinearOp、LinearMap | 类型化 Builder、线性验证、残差绑定 | bind、apply、apply_once、transpose 和别名失效 |
-| Program.run、compile、CUDA 入口 | 通过适配器消费冻结程序 | 旧 Rust 和 Python 入口及诊断 |
-| eager 节点和反向规则 | 按原语迁移至共享局部模板 | 未追踪开销、梯度槽、嵌套求导和 no_grad |
+| Instruction、Program.steps | Pliron Operation、Block 和 Region | 移除手写可变指令存储。兼容查询按需投影只读指令描述 |
+| Program.uses | Pliron def-use 链 | 冻结时派生执行槽生命周期，改写只维护一套使用关系 |
+| ArenaId、ValueId | 带作用域的 Pliron Value 封装 | 保留跨 Context、跨追踪和嵌套层校验 |
+| Primitive 大枚举、[注册表](../../crates/rivet-core/src/autograd/ir/registry.rs) | Dialect 操作、稳定 ID 和操作接口 | 逐项迁移类型推断、数值、效果和错误规则；公开枚举可保留为兼容描述 |
+| LinearOp、Draft、[线性验证器](../../crates/rivet-core/src/autograd/ir/linear/verify.rs) | linear 方言、类型化 Builder 和领域验证规则 | 仅验证后的线性程序可转置，保留 bind、apply、apply_once 和残差语义 |
+| 手写 SSA 验证、CSE、DCE | Pliron 结构验证和 Pass 管理器 | Rivet 负责张量、线性性和效果约束，改写后重新验证 |
+| FrozenProgram 内嵌旧 Program、旧解释循环 | 独立冻结表示和参考解释器 | 解释执行与编译均可脱离源 Program 和 Context |
+| 旧追踪器、导入器与后端桥接 | 直接构造 Pliron，后端消费冻结契约 | 调用方迁移完成后删除临时转换层 |
 
-迁移期间每个操作指定一个语义权威。新变换只改写 Pliron SSA。旧程序用作兼容输入、差分参照和已有后端的临时适配格式。每个原语完成所有调用路径的验收后，删除相应旧构造和重复规则。
+### 复用范围
+
+保留 Tensor、TensorSpec 的公开行为、布局与存储、CPU BLAS/GEMM、CUDA Kernel、cuBLAS、cuDNN，以及 Device、Stream、Event 和 Buffer 管理。沿用已验证的数学规则、残差与高阶求导语义、轻量 eager Tape、PyO3 参数树转换和数值验收体系。每项原语指定唯一的语义定义，专用内核与该定义做差分。
+
+迁移期间旧实现为未覆盖的调用方提供服务，并作为差分参照。显式请求新路径时，缺失能力必须返回可定位的诊断。验收记录需要说明实际执行路径，防止回退掩盖缺口。
 
 ### Pliron 适配
 
@@ -181,6 +195,12 @@ trait LinearBuilder<'ir> {
 
 验证器依次检查 SSA 归属和支配、规格推断、残差来源、线性操作白名单及转置能力。拒绝方向相乘、方向加常量、方向控制分支和方向写入残差。构造器、外部导入和反序列化使用同一验证入口。
 
+### M3 线性操作清单
+
+首批覆盖 `linear.zero`、`linear.add`、`linear.scale`、`linear.matmul_left`、`linear.matmul_right`、`linear.reduce_sum`、`linear.broadcast`、`linear.reshape`、`linear.transpose`、`linear.gather` 和 `linear.scatter_add`。其中 transpose 操作只表示轴重排，整个线性程序的伴随由 Transpose Pass 构造。
+
+每个操作需登记类型推断、线性性约束、转置规则、批处理规则或明确的能力限制，以及降回 tensor 方言的实现。分别覆盖矩阵左右系数、广播后归约、固定重复索引与空维。缺少转置规则时在验证阶段拒绝发布。
+
 ## 5. 阶段类型与 Pass 管理
 
 ~~~text
@@ -206,6 +226,28 @@ Module<BackendReady> ──freeze──▶ FrozenProgram
 按 IR 修订号缓存 shape、activity、dominance、alias、liveness、effects 和 cost 分析。每次改写声明保留的分析，其余失效。禁止跨效果边界移动读写或重放不可重复的随机与外部操作。默认保持 IEEE 求值顺序、NaN、无穷大和有符号零约定。允许重结合等优化时单独记录数值策略。
 
 ## 6. 冻结程序和后端契约
+
+### M1.5 独立快照与解释器
+
+以下为目标类型关系，字段私有。先让 FrozenProgram 独立，再于 M4 切换 Program 的内部所有权方向，避免两者循环持有。
+
+~~~rust,ignore
+pub struct FrozenProgram {
+    signature: ProgramSignature,
+    constants: ConstantPool,
+    executable: ExecutionPlan,
+}
+
+pub struct Program {
+    inner: Arc<FrozenProgram>,
+}
+~~~
+
+冻结器从已验证的 Pliron 函数提取签名、常量池、操作 ID、类型化属性、输入槽、结果槽和返回顺序。ExecutionPlan 是只读的紧凑执行表示。解释器逐操作调用共享原语实现，每次调用单独分配槽位，按最后使用位置释放临时值。重复返回值、共享中间值和残差引用的存活期必须覆盖全部消费者。
+
+Program 继续提供 run、freeze、instructions、outputs 和变换入口。执行直接读取快照。再次请求变换时，由快照中的无损操作信息在新 Context 恢复 Pliron，验证、变换并重新冻结。目标相关融合、槽位复用和机器码只能作为派生产物，禁止覆盖恢复高层程序所需的信息。往返测试需覆盖操作属性、区域、效果、来源和重复返回。
+
+### 后端输入
 
 FrozenProgram 只保留签名、规范化操作和属性、类型、操作数与返回值引用、常量表、效果顺序、来源映射和版本。允许紧凑编号用于读取，通用改写只发生在 Pliron 中。用编译期断言检查冻结程序和可执行对象的 Send + Sync。
 
@@ -267,35 +309,71 @@ Borrowed 输入只读借用。Owned 允许尝试 donation，复用前检查共�
 
 ## 8. 工程组织与公开 API
 
-首期在 rivet-core 的 autograd/ir 内划分私有模块。接口稳定后再按共同类型、IR、变换、后端契约、运行时和 Tensor 前端拆 crate。先抽出 dtype、逻辑形状、原语 ID 和诊断等共同类型，避免 IR 与 Tensor 实现形成依赖环。外部后端按可选依赖单独拆分。
+M0–M1 适配层位于 `rivet-core/src/autograd/ir/`。正式重构先在同一 crate 内把 IR 与编译器移到顶层，让自动微分、向量化、优化和分布式变换共享基础设施。下面是目标目录，按实际迁移进度建立模块。
 
 ~~~text
-autograd/ir/
-  pliron/       context、builder、verify、freeze、import
-  dialects/     func、tensor、linear
-  transforms/   activity、linearize、transpose、batch、remat
-  compiler/     pipeline、analysis、legalize、cache
-  backends/     registry、interpreter、native_adapter、cuda_adapter
+crates/rivet-core/src/
+├── autograd/             eager、tape、求导规则和公开函数变换
+├── ir/
+│   ├── context.rs        Context 所有权与方言注册
+│   ├── builder.rs        类型化构造与作用域
+│   ├── module.rs         阶段类型和只读访问
+│   ├── value.rs          主值、残差、方向句柄
+│   ├── frozen.rs         冻结、恢复与常量池
+│   ├── verify.rs         领域约束
+│   ├── diagnostics.rs    位置与变换栈
+│   └── dialects/         func、tensor、linear、shape、scf、effect、dist
+├── compiler/
+│   ├── analysis/         活动性、效果、别名与存活性
+│   ├── passes/           linearize、transpose、batching、remat、CSE、DCE
+│   ├── legalization/     分解和目标合法化
+│   ├── backend/          注册表、解释器、Native 和 CUDA 适配
+│   ├── pipeline.rs
+│   └── cache.rs
+├── runtime/              buffer、executable、event
+├── tensor/
+├── cpu_backend/
+└── cuda_backend/
 ~~~
+
+接口稳定后再评估拆 crate。优先抽出 dtype、逻辑形状、原语 ID 和诊断等共同类型，避免 IR 与运行时 Tensor 形成依赖环。外部后端按可选依赖独立接入。
 
 保留 Tensor::require_grad、backward、grad、jvp、vmap、jit 及现有 Program 查询。新增后端选择接口可采用 jit(f).backend("openxla").target(target).compile()。优先覆盖编译前向、编译梯度和嵌套变换。公开功能由 Rust 实现，PyO3 委托相同实现，同步交付类型声明及双端测试。用户无需接触 Context 或自行管理 SSA 引用。
 
 ## 9. 迁移路线与退出条件
 
-首期限定静态形状、CPU F32/F64、单函数单块、纯操作。现有 eager、控制流、CUDA 和高阶能力在新路径通过对应验收前继续走原实现。下列阶段只描述 Pliron 迁移进度。
+本节采用重构后的编号。M0、M1 已交付，后续阶段按依赖顺序推进。优先级表示对最终切换的必要程度，M7 依赖 M2–M6 通过验收。外部编译器接入与删除旧 IR 解耦。
 
-| 阶段 | 交付物 | 退出条件 |
+| 阶段 | 优先级 | 交付物与退出条件 |
 | --- | --- | --- |
-| M0 适配原型 | 固定 Pliron 版本，验证工具链、注册、类型、接口、诊断和 Context 隔离 | 最小示例通过编译和测试，记录编译耗时、依赖体积和线程约束 |
-| M1 计算语言 | func、tensor、旧程序导入、验证、冻结和解释器 | 常量、add、mul、sin、cos、sum、broadcast、reshape、matmul 的主值、规格和错误与旧实现一致 |
-| M2 自动微分 | linear、活动性、直接线性化、转置和降级 | 广播、非方阵通过 JVP、VJP、grad、双转置及非法程序拒绝测试 |
-| M3 编译边界 | Registry、能力协商、现有 Native 适配、StableHLO 与 OpenXLA/PJRT 原型 | 同一冻结程序可经解释器和编译后端执行，缺失能力有诊断 |
-| M4 前端统一 | eager 局部模板、捕获、状态函数式转换、Python 对接 | backward 与函数式求导一致，未追踪开销、图释放和梯度槽通过回归 |
-| M5 第二个外部后端 | IREE 或 CubeCL、运行时和互操作 | 复用语义与 AD 规则，验证跨后端执行、设备错误和同步 |
-| M6 高级变换 | vmap、remat、高阶 AD、scf、shape、effect、dist | 组合顺序、重算、分支、循环、动态形状和集合通信各有差分测试 |
-| M7 原生优化 | Loop/Kernel IR、融合、自动调优、内存规划和异步调度 | 同精度和工作负载下报告吞吐、编译开销和显存峰值 |
+| M0 适配原型 | 已完成 | `5e2e0b1` 验证类型、操作注册、诊断、改写、分析失效和 Context 隔离 |
+| M1 计算语言 | 已完成 | `492ca35` 静态 CPU F32/F64 单块子集支持导入、验证、冻结和复用解释器执行 |
+| M1.5 独立冻结与解释执行 | P0 | 去掉 FrozenProgram 对旧 Program、Instruction 和旧解释循环的依赖，通过下方检查 |
+| M2 Tensor Dialect 全覆盖 | P0 | 按现有 Primitive 清单登记语义、推断和效果。所有张量原语通过规格、数值、错误和冻结往返对照；区域与自定义规则列入 M5 |
+| M3 原生线性化与转置 | P0 | 落地 linear 方言、活动性、Direct Linearize、Transpose、残差优化和降级。通过 JVP、VJP、grad、双转置与非法程序测试 |
+| M4 直接追踪与公开门面 | P0 | make_ir 直接构造 Pliron，Program 持有独立快照。迁移调用者后删除旧 SSA Builder，验证 Rust/Python API、参数树、别名和 no_grad |
+| M5 高级变换与状态 | P1 | 迁移 vmap、remat、分支、循环、custom AD、随机、效果和高阶求导。覆盖嵌套顺序、重算和状态提交 |
+| M6 Native JIT 与 CUDA | P1 | 后端注册、能力协商、编译缓存和执行器消费冻结契约。验证并发特化、跨流、donation 和编译梯度 |
+| M7 清退旧 IR | P0 | 完成下方删除检查，移除旧表示、重复验证、旧变换和临时桥接。生产路径统一使用 Pliron |
+| M8 外部后端与后续优化 | P2 | 优先验证 StableHLO → OpenXLA/PJRT，再选 IREE 或 CubeCL 验证可插拔性。按需求扩展 Cranelift、动态形状、分布式、融合、内存规划与自动调优 |
 
-### 首个端到端验收样例
+### M1.5 首批任务
+
+- [ ] 抽出 ProgramSignature、ConstantPool 和 ExecutionPlan，保留输入输出树、常量位模式与源位置。
+- [ ] 冻结器直接访问验证后的 Pliron 值和操作，生成独立执行槽与最后使用信息。检查冻结结果可跨线程共享。
+- [ ] 实现独立 Reference Interpreter，复用底层张量运算。检查冻结路径不构造旧 Program，执行路径不调用旧 Program.run。
+- [ ] 用 M1 全部算子对照新旧解释器，覆盖标量、空维、广播、非连续常量、非方阵、重复输出、错误输入和失败后重试。
+- [ ] 丢弃源 Program 与 Context 后并发执行快照，验证各次调用的槽位隔离。记录冻结成本、热执行延迟、分配次数和峰值内存。
+
+### M7 删除检查
+
+- [ ] 逐项核对旧 IR 调用方，包括导出、图检查、JVP/VJP、线性映射、jet、批处理、重算、控制流、自定义规则、Native 与 CUDA。所有已支持入口均有替代路径和测试证据。
+- [ ] 对照公开 Rust 签名、Python 类型声明、异常类型和参数树。兼容查询仅提供只读描述，不参与程序变换。
+- [ ] 移除旧构造器、导入适配、旧解释循环和重复规则。确认编译期变换只读写 Pliron，冻结计划仅用于执行、恢复和后端消费。
+- [ ] 删除前保存与基线提交的差分结果；删除后用解析公式、有限差分、独立参考数据及第 10 节测试复验。检查 CPU、CUDA、PyO3、图释放和性能回归。
+- [ ] 清理失效的缓存版本、构建命令和源码链接，记录迁移提交、复现环境及遗留限制。
+
+### M3–M6 贯穿验收样例
 
 - [ ] 导入 f(x) = sum(a + sin(a))，其中 a = x × x。复用共享节点，另测同一值重复返回。
 - [ ] 通过类型化 Builder 生成 P 和 L，验证后转置，导出可打印的原始、线性及转置程序。释放原 Context 后仍可执行冻结结果。
