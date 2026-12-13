@@ -56,6 +56,7 @@ pub struct CudaDevice {
     pub(super) state: Arc<ContextState>,
     pub(super) blas: Arc<Mutex<Option<Arc<super::gemm::Blas>>>>,
     pub(super) blas_device_scalars: Arc<Mutex<Option<Arc<super::gemm::Blas>>>>,
+    pub(super) cudnn: Arc<Mutex<Option<super::cudnn::Handle>>>,
     pub(super) counters: Arc<Counters>,
 }
 
@@ -252,6 +253,9 @@ impl BackendDevice for CudaDevice {
     type Storage = CudaStorage;
     fn supports(&self, op: BackendOp, dtype: DType) -> bool {
         use BackendOp::*;
+        if matches!(op, Conv1d | Conv2d | ConvTranspose1d | ConvTranspose2d) {
+            return dtype.is_float();
+        }
         if matches!(
             op,
             Dequantize | LogicalNot | LogicalAnd | LogicalOr | LogicalXor | Any | All
@@ -403,10 +407,6 @@ impl BackendDevice for CudaDevice {
                     | UpsampleNearest1d
                     | UpsampleNearest2d
                     | UpsampleBilinear2d
-                    | Conv1d
-                    | Conv2d
-                    | ConvTranspose1d
-                    | ConvTranspose2d
                     | Fold2d
                     | AvgPool2d
                     | MaxPool2d

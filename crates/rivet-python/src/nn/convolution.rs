@@ -82,12 +82,16 @@ macro_rules! convolution {
 
 convolution!(PyConv1d, "Conv1d", Conv1d);
 convolution!(PyConv2d, "Conv2d", Conv2d);
+convolution!(PyConv3d, "Conv3d", Conv3d);
 convolution!(PyConvTranspose1d, "ConvTranspose1d", ConvTranspose1d);
 convolution!(PyConvTranspose2d, "ConvTranspose2d", ConvTranspose2d);
+convolution!(PyConvTranspose3d, "ConvTranspose3d", ConvTranspose3d);
 
 pub(super) fn register(nn: &Bound<'_, PyModule>) -> PyResult<()> {
     nn.add_class::<PyConv1d>()?;
     nn.add_class::<PyConv2d>()?;
+    nn.add_class::<PyConv3d>()?;
     nn.add_class::<PyConvTranspose1d>()?;
-    nn.add_class::<PyConvTranspose2d>()
+    nn.add_class::<PyConvTranspose2d>()?;
+    nn.add_class::<PyConvTranspose3d>()
 }

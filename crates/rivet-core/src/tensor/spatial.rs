@@ -6,7 +6,7 @@ use crate::autograd::precision;
 #[cfg(feature = "autograd")]
 use crate::autograd::{SpatialRule, VjpRule};
 use crate::cpu_backend::spatial as cpu;
-use crate::{Error, Result};
+use crate::{DType, Error, Result};
 
 /// Layout of input and output samples. The batch dimension is optional.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -360,13 +360,25 @@ impl Tensor {
         {
             let _guard = crate::autograd::AutocastGuard::new(None);
             let bias = bias.map(precision::full).transpose()?;
-            return policy.rounded(self)?.convolve(
+            return policy.rounded(self)?.convolve_impl(
                 &policy.rounded(weight)?,
                 bias.as_ref(),
                 options,
                 transpose,
+                Some(policy.compute_dtype()),
             );
         }
+        self.convolve_impl(weight, bias, options, transpose, None)
+    }
+
+    fn convolve_impl(
+        &self,
+        weight: &Self,
+        bias: Option<&Self>,
+        options: ConvOptions<2>,
+        transpose: bool,
+        _compute: Option<DType>,
+    ) -> Result<Self> {
         self.spatial_peer(weight)?;
         if let Some(bias) = bias {
             self.spatial_peer(bias)?;
@@ -380,10 +392,20 @@ impl Tensor {
             options.layout,
             true,
             |x| {
-                if x.device().is_cuda() {
-                    return super::spatial_cuda::conv(x, weight, bias, options, transpose);
-                }
-                let output = cpu::conv(x, weight, bias, options, transpose)?;
+                let output = if x.device().is_cuda() {
+                    #[cfg(feature = "nvidia-cuda")]
+                    if let Some(output) = super::spatial_cuda::try_native_conv(
+                        x, weight, bias, options, transpose, _compute,
+                    )? {
+                        output
+                    } else {
+                        return super::spatial_cuda::conv(x, weight, bias, options, transpose);
+                    }
+                    #[cfg(not(feature = "nvidia-cuda"))]
+                    unreachable!("CUDA device without CUDA support")
+                } else {
+                    cpu::conv(x, weight, bias, options, transpose)?
+                };
                 #[cfg(feature = "autograd")]
                 let output = output.record_optional([Some(x), Some(weight), bias], || {
                     Ok(VjpRule::Spatial(SpatialRule::conv(

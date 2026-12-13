@@ -11,11 +11,14 @@ mod module;
 mod normalization;
 mod pooling;
 mod reshape;
+mod volume_convolution;
 
 pub use activation::Activation;
 pub use batch_norm::BatchNorm2d;
 pub use container::{Residual, Sequential};
-pub use convolution::{Conv, Conv1d, Conv2d, ConvTranspose1d, ConvTranspose2d};
+pub use convolution::{
+    Conv, Conv1d, Conv2d, Conv3d, ConvTranspose1d, ConvTranspose2d, ConvTranspose3d,
+};
 pub use dropout::Dropout;
 pub use embedding::Embedding;
 pub use linear::Linear;

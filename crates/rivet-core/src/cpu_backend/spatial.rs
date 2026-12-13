@@ -53,9 +53,11 @@ pub(crate) use conv::{conv_input_grad, conv_weight_grad};
 #[cfg(feature = "autograd")]
 pub(crate) use pool_grad::{pool_grad, pool_selected};
 mod resize;
+#[cfg(feature = "nvidia-cuda")]
+pub(crate) use conv::conv_shape;
 #[cfg(feature = "autograd")]
 pub(crate) use conv::unfold_image;
-pub(crate) use conv::{conv, conv_shape, fold, fold_image};
+pub(crate) use conv::{conv, fold, fold_image};
 #[cfg(feature = "autograd")]
 pub(crate) use resize::resize_grad;
 pub(crate) use resize::{grid, resize};

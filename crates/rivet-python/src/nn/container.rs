@@ -1,4 +1,6 @@
-use super::convolution::{PyConv1d, PyConv2d, PyConvTranspose1d, PyConvTranspose2d};
+use super::convolution::{
+    PyConv1d, PyConv2d, PyConv3d, PyConvTranspose1d, PyConvTranspose2d, PyConvTranspose3d,
+};
 use super::pooling::{PyAdaptiveAvgPool2d, PyAdaptiveMaxPool2d, PyAvgPool2d, PyMaxPool2d};
 use super::{
     activation::PyActivation, dropout::PyDropout, embedding::PyEmbedding, linear::PyLinear,
@@ -34,9 +36,13 @@ impl PySequential {
             self.0.add(name, layer.0.clone())
         } else if let Ok(layer) = layer.extract::<PyRef<'_, PyConv2d>>() {
             self.0.add(name, layer.0.clone())
+        } else if let Ok(layer) = layer.extract::<PyRef<'_, PyConv3d>>() {
+            self.0.add(name, layer.0.clone())
         } else if let Ok(layer) = layer.extract::<PyRef<'_, PyConvTranspose1d>>() {
             self.0.add(name, layer.0.clone())
         } else if let Ok(layer) = layer.extract::<PyRef<'_, PyConvTranspose2d>>() {
+            self.0.add(name, layer.0.clone())
+        } else if let Ok(layer) = layer.extract::<PyRef<'_, PyConvTranspose3d>>() {
             self.0.add(name, layer.0.clone())
         } else if let Ok(layer) = layer.extract::<PyRef<'_, PyMaxPool2d>>() {
             self.0.add(name, layer.0)

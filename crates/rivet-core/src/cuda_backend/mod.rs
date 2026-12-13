@@ -80,6 +80,7 @@ impl Debug for Buffer {
 }
 
 mod comparison;
+pub(crate) mod cudnn;
 mod device;
 mod dispatch;
 mod fft;

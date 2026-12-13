@@ -16,8 +16,10 @@ AvgPool2d = _nn.AvgPool2d
 BatchNorm2d = _nn.BatchNorm2d
 Conv1d = _nn.Conv1d
 Conv2d = _nn.Conv2d
+Conv3d = _nn.Conv3d
 ConvTranspose1d = _nn.ConvTranspose1d
 ConvTranspose2d = _nn.ConvTranspose2d
+ConvTranspose3d = _nn.ConvTranspose3d
 Dropout = _nn.Dropout
 Embedding = _nn.Embedding
 Flatten = _nn.Flatten
@@ -40,8 +42,10 @@ __all__ = [
     "BatchNorm2d",
     "Conv1d",
     "Conv2d",
+    "Conv3d",
     "ConvTranspose1d",
     "ConvTranspose2d",
+    "ConvTranspose3d",
     "Dropout",
     "Embedding",
     "Flatten",

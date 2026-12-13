@@ -1,7 +1,9 @@
 //! Spatial CUDA compositions. The image wrapper presents NCHW views.
 use super::Tensor;
+#[cfg(feature = "nvidia-cuda")]
+use crate::TensorIndex;
 use crate::cpu_backend::spatial;
-use crate::{ConvOptions, DType, Error, Pool2dOptions, Result, SpatialLayout, TensorIndex};
+use crate::{ConvOptions, DType, Error, Pool2dOptions, Result, SpatialLayout};
 
 fn image_layout(x: Tensor, layout: SpatialLayout) -> Result<Tensor> {
     match layout {
@@ -87,6 +89,47 @@ pub(super) fn fold_image(
     image_layout(overlap_add(patches, options, output)?, options.layout)
 }
 
+#[cfg(feature = "nvidia-cuda")]
+fn convolution_columns(
+    x: &Tensor,
+    [kh, kw]: [usize; 2],
+    [oh, ow]: [usize; 2],
+    options: ConvOptions<2>,
+) -> Result<Tensor> {
+    let [batch, channels, _, _] = *x.dims() else {
+        unreachable!("canonical image");
+    };
+    let groups = options.groups;
+    let ci = channels / groups;
+    let [ph, pw] = options.padding;
+    let span = |k: usize, d: usize| {
+        product(k - 1, d)?
+            .checked_add(1)
+            .ok_or(Error::ShapeElementCountOverflow)
+    };
+    let [dy, dx] = options.dilation;
+    let windows = x
+        .pad(&[(ph, ph), (pw, pw)], crate::PadMode::Zero)?
+        .unfold(2, span(kh, dy)?, options.stride[0])?
+        .unfold(3, span(kw, dx)?, options.stride[1])?;
+    let step = |d: usize| TensorIndex::Slice {
+        start: None,
+        stop: None,
+        step: d.min(isize::MAX as usize) as isize,
+    };
+    let features = product(ci, product(kh, kw)?)?;
+    let locations = product(batch, product(oh, ow)?)?;
+    // Put images and positions on the same matrix axis.
+    windows
+        .narrow(2, 0, oh)?
+        .narrow(3, 0, ow)?
+        .slice(&[TensorIndex::Ellipsis, step(dy), step(dx)])?
+        .reshape([batch, groups, ci, oh, ow, kh, kw])?
+        .permute(&[1, 2, 5, 6, 0, 3, 4])?
+        .reshape([groups, features, locations])
+}
+
+#[cfg(feature = "nvidia-cuda")]
 pub(super) fn conv(
     x: &Tensor,
     weight: &Tensor,
@@ -94,6 +137,17 @@ pub(super) fn conv(
     options: ConvOptions<2>,
     transpose: bool,
 ) -> Result<Tensor> {
+    if matches!(x.dtype(), DType::F16 | DType::BF16) {
+        let bias = bias.map(|bias| bias.to_dtype(DType::F32)).transpose()?;
+        return conv(
+            &x.to_dtype(DType::F32)?,
+            &weight.to_dtype(DType::F32)?,
+            bias.as_ref(),
+            options,
+            transpose,
+        )?
+        .to_dtype(x.dtype());
+    }
     let [batch, outputs, oh, ow] = spatial::conv_shape(x, weight, bias, options, transpose)?;
     let [_, channels, h, w] = *x.dims() else {
         unreachable!()
@@ -115,32 +169,8 @@ pub(super) fn conv(
             .permute(&[0, 1, 4, 5, 2, 3])?;
         overlap_add(columns, options, [oh, ow])?
     } else {
-        let [ph, pw] = options.padding;
-        let span = |k: usize, d: usize| {
-            product(k - 1, d)?
-                .checked_add(1)
-                .ok_or(Error::ShapeElementCountOverflow)
-        };
-        let [dy, dx] = options.dilation;
-        let windows = x
-            .pad(&[(ph, ph), (pw, pw)], crate::PadMode::Zero)?
-            .unfold(2, span(kh, dy)?, options.stride[0])?
-            .unfold(3, span(kw, dx)?, options.stride[1])?;
-        let step = |d: usize| TensorIndex::Slice {
-            start: None,
-            stop: None,
-            step: d.min(isize::MAX as usize) as isize,
-        };
         let features = product(ci, area)?;
-        let locations = product(batch, product(oh, ow)?)?;
-        // Put images and output positions on the same matrix axis. One GEMM
-        // per group reuses its weight matrix for every image. In backward,
-        // that axis is contracted directly to produce the weight gradient.
-        let columns = windows
-            .slice(&[TensorIndex::Ellipsis, step(dy), step(dx)])?
-            .reshape([batch, groups, ci, oh, ow, kh, kw])?
-            .permute(&[1, 2, 5, 6, 0, 3, 4])?
-            .reshape([groups, features, locations])?;
+        let columns = convolution_columns(x, [kh, kw], [oh, ow], options)?;
         weight
             .reshape([groups, co, features])?
             .broadcast_matmul(&columns)?
@@ -390,4 +420,255 @@ pub(super) fn grid(x: &Tensor, grid: &Tensor, options: crate::GridSampleOptions)
         result.to_dtype(x.dtype())?
     };
     image_layout(values.reshape([n, c, oh, ow])?, options.layout)
+}
+
+#[cfg(feature = "nvidia-cuda")]
+use crate::{
+    Storage,
+    cuda_backend::cudnn::{self, Direction},
+};
+
+#[cfg(feature = "nvidia-cuda")]
+fn convolution_value(input: &Tensor) -> Tensor {
+    #[cfg(feature = "autograd")]
+    if input.requires_grad() {
+        // SpatialRule records this native operation against the original inputs.
+        return input.with_history(None);
+    }
+    input.clone()
+}
+
+#[cfg(feature = "nvidia-cuda")]
+fn native_convolution(
+    direction: Direction,
+    lhs: &Tensor,
+    rhs: &Tensor,
+    shapes: [[usize; 4]; 3],
+    options: ConvOptions<2>,
+    channels_last: bool,
+) -> Result<Option<Tensor>> {
+    if !cudnn::available() || lhs.elem_count() == 0 || rhs.elem_count() == 0 {
+        return Ok(None);
+    }
+    // The legacy cuDNN filter descriptor uses the same physical order as
+    // its tensor format. In NHWC a canonical OIHW filter is packed as OHWI.
+    let pack = |t: &Tensor| {
+        if channels_last {
+            convolution_value(t).permute(&[0, 2, 3, 1])
+        } else {
+            Ok(convolution_value(t))
+        }
+    };
+    let (lhs, rhs) = (pack(lhs)?, pack(rhs)?);
+    let (Storage::Cuda(a), Storage::Cuda(b)) = (lhs.storage(), rhs.storage()) else {
+        return Err(Error::DeviceMismatch);
+    };
+    let Some((output, shape)) = cudnn::convolution(
+        (a, lhs.layout()),
+        (b, rhs.layout()),
+        direction,
+        shapes,
+        options,
+        channels_last,
+    )?
+    else {
+        return Ok(None);
+    };
+    let output = Tensor::from_exact_owned_storage(Storage::Cuda(output), shape)?;
+    Ok(Some(if channels_last {
+        output.permute(&[0, 3, 1, 2])?
+    } else {
+        output
+    }))
+}
+
+// cuDNN's backward-data represents a transposed convolution only if its
+// ordinary forward descriptor yields the original transpose input size.
+#[cfg(feature = "nvidia-cuda")]
+fn adjoint_shapes_match(x: [usize; 4], w: [usize; 4], y: [usize; 4], o: ConvOptions<2>) -> bool {
+    (0..2).all(|axis| {
+        let padded = x[axis + 2] as u128 + 2 * o.padding[axis] as u128;
+        let kernel = (w[axis + 2] - 1) as u128 * o.dilation[axis] as u128 + 1;
+        padded >= kernel && (padded - kernel) / o.stride[axis] as u128 + 1 == y[axis + 2] as u128
+    })
+}
+
+#[cfg(feature = "nvidia-cuda")]
+pub(super) fn try_native_conv(
+    x: &Tensor,
+    weight: &Tensor,
+    bias: Option<&Tensor>,
+    options: ConvOptions<2>,
+    transpose: bool,
+    compute: Option<DType>,
+) -> Result<Option<Tensor>> {
+    let output_shape = spatial::conv_shape(x, weight, bias, options, transpose)?;
+    let input_shape = x.dims().try_into().expect("canonical convolution input");
+    let weight_shape = weight
+        .dims()
+        .try_into()
+        .expect("validated convolution weight");
+    if !cudnn::available() {
+        return Ok(None);
+    }
+    let rounded;
+    let (x, weight) = if let Some(compute) = compute {
+        rounded = (
+            convolution_value(x).to_dtype(compute)?,
+            convolution_value(weight).to_dtype(compute)?,
+        );
+        (&rounded.0, &rounded.1)
+    } else {
+        (x, weight)
+    };
+    let channels_last = options.layout == SpatialLayout::ChannelsLast;
+    let output = if transpose {
+        if !adjoint_shapes_match(output_shape, weight_shape, input_shape, options) {
+            return Ok(None);
+        }
+        native_convolution(
+            Direction::Input,
+            weight,
+            x,
+            [output_shape, weight_shape, input_shape],
+            options,
+            channels_last,
+        )?
+    } else {
+        native_convolution(
+            Direction::Forward,
+            x,
+            weight,
+            [input_shape, weight_shape, output_shape],
+            options,
+            channels_last,
+        )?
+    };
+    let Some(mut output) = output else {
+        return Ok(None);
+    };
+    if compute.is_some() {
+        output = output.to_dtype(DType::F32)?;
+    }
+    if let Some(bias) = bias {
+        let bias = convolution_value(bias).reshape([1, output_shape[1], 1, 1])?;
+        output = if matches!(output.dtype(), DType::F16 | DType::BF16) {
+            output
+                .to_dtype(DType::F32)?
+                .broadcast_add(&bias.to_dtype(DType::F32)?)?
+                .to_dtype(output.dtype())?
+        } else {
+            output.broadcast_add(&bias)?
+        };
+    }
+    Ok(Some(image_layout(output, options.layout)?))
+}
+
+#[cfg(all(feature = "nvidia-cuda", feature = "autograd"))]
+pub(crate) fn convolution_adjoint(
+    g: &Tensor,
+    other: &Tensor,
+    target: [usize; 4],
+    options: ConvOptions<2>,
+    transpose: bool,
+    input_grad: bool,
+) -> Result<Tensor> {
+    let grad_shape = g.dims().try_into().expect("canonical convolution seed");
+    let factor_shape = other
+        .dims()
+        .try_into()
+        .expect("canonical convolution factor");
+    let channels_last = options.layout == SpatialLayout::ChannelsLast;
+    let native = match (transpose, input_grad) {
+        (false, true) => native_convolution(
+            Direction::Input,
+            other,
+            g,
+            [target, factor_shape, grad_shape],
+            options,
+            channels_last,
+        )?,
+        (false, false) => native_convolution(
+            Direction::Weight,
+            other,
+            g,
+            [factor_shape, target, grad_shape],
+            options,
+            channels_last,
+        )?,
+        (true, true) if adjoint_shapes_match(grad_shape, factor_shape, target, options) => {
+            native_convolution(
+                Direction::Forward,
+                g,
+                other,
+                [grad_shape, factor_shape, target],
+                options,
+                channels_last,
+            )?
+        }
+        (true, false) if adjoint_shapes_match(grad_shape, target, factor_shape, options) => {
+            native_convolution(
+                Direction::Weight,
+                g,
+                other,
+                [grad_shape, target, factor_shape],
+                options,
+                channels_last,
+            )?
+        }
+        _ => None,
+    };
+    if let Some(output) = native {
+        return output.contiguous();
+    }
+    let canonical = ConvOptions {
+        layout: SpatialLayout::ChannelsFirst,
+        output_padding: [0; 2],
+        ..options
+    };
+    match (transpose, input_grad) {
+        (true, true) => conv(g, other, None, canonical, false)?
+            .narrow(2, 0, target[2])?
+            .narrow(3, 0, target[3])?
+            .contiguous(),
+        (true, false) => weight_gradient(other, g, target, canonical),
+        (false, false) => weight_gradient(g, other, target, canonical),
+        (false, true) => {
+            let [batch, channels, h, w] = target;
+            let [_, outputs, oh, ow] = grad_shape;
+            let [_, ci, kh, kw] = factor_shape;
+            let groups = options.groups;
+            let features = product(ci, product(kh, kw)?)?;
+            let locations = product(batch, product(oh, ow)?)?;
+            let seed = g
+                .permute(&[1, 0, 2, 3])?
+                .reshape([groups, outputs / groups, locations])?;
+            let columns = other
+                .reshape([groups, outputs / groups, features])?
+                .t()?
+                .broadcast_matmul(&seed)?
+                .reshape([channels, kh, kw, batch, oh, ow])?
+                .permute(&[3, 0, 4, 5, 1, 2])?;
+            overlap_add(columns, options, [h, w])?.contiguous()
+        }
+    }
+}
+
+#[cfg(all(feature = "nvidia-cuda", feature = "autograd"))]
+fn weight_gradient(
+    g: &Tensor,
+    input: &Tensor,
+    target: [usize; 4],
+    options: ConvOptions<2>,
+) -> Result<Tensor> {
+    let [batch, outputs, oh, ow] = *g.dims() else {
+        unreachable!("canonical convolution seed")
+    };
+    let [_, _, kh, kw] = target;
+    let locations = product(batch, product(oh, ow)?)?;
+    let columns = convolution_columns(input, [kh, kw], [oh, ow], options)?;
+    let seed =
+        g.permute(&[1, 0, 2, 3])?
+            .reshape([options.groups, outputs / options.groups, locations])?;
+    seed.broadcast_matmul(&columns.t()?)?.reshape(target)
 }

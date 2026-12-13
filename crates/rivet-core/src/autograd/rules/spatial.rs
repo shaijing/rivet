@@ -99,7 +99,16 @@ impl SpatialRule {
         transpose: bool,
         input_grad: bool,
     ) -> Result<Tensor> {
-        let result = if input_grad {
+        let result = if g.device().is_cuda() {
+            #[cfg(feature = "nvidia-cuda")]
+            {
+                crate::tensor::spatial_cuda::convolution_adjoint(
+                    g, other, target, options, transpose, input_grad,
+                )?
+            }
+            #[cfg(not(feature = "nvidia-cuda"))]
+            unreachable!("CUDA device without CUDA support")
+        } else if input_grad {
             cpu::conv_input_grad(g, other, target, options, transpose)?
         } else {
             cpu::conv_weight_grad(g, other, target, options, transpose)?
@@ -162,9 +171,26 @@ impl SpatialRule {
                 } else {
                     (&other, d)
                 };
-                cpu::conv(x, w, None, *options, *transpose)?.record([x, w], || {
-                    Ok(VjpRule::Spatial(Self::conv(x, w, *options, *transpose)?))
-                })?
+                if x.device().is_cuda() {
+                    let canonical = ConvOptions {
+                        layout: SpatialLayout::ChannelsFirst,
+                        ..*options
+                    };
+                    let result = if *transpose {
+                        x.conv_transpose2d(w, None, canonical)?
+                    } else {
+                        x.conv2d(w, None, canonical)?
+                    };
+                    if options.layout == SpatialLayout::ChannelsLast {
+                        result.permute(&[0, 2, 3, 1])?.contiguous()?
+                    } else {
+                        result
+                    }
+                } else {
+                    cpu::conv(x, w, None, *options, *transpose)?.record([x, w], || {
+                        Ok(VjpRule::Spatial(Self::conv(x, w, *options, *transpose)?))
+                    })?
+                }
             }
             SpatialOp::ConvAdjoint {
                 input_grad,

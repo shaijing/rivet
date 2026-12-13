@@ -323,3 +323,150 @@ fn cuda_conv_batches_positions_and_contracts_weight_gradients() -> Result<()> {
     assert_eq!(output.dims(), [0, 6, 7, 7]);
     Ok(())
 }
+
+#[test]
+fn cudnn_conv_forward_and_adjoint_paths() -> Result<()> {
+    use rivet_core::{ConvOptions, RandomKey, SpatialLayout, autograd::jvp};
+
+    let gpu = Device::cuda(0)?;
+    let Device::Cuda(handle) = &gpu else {
+        unreachable!()
+    };
+    let key = RandomKey::new(17);
+    let x = key.uniform([3, 4, 7, 9], DType::F32, &CPU)?;
+    let w = key.fold_in(1).uniform([6, 2, 3, 3], DType::F32, &CPU)?;
+    let options = ConvOptions {
+        groups: 2,
+        padding: [1; 2],
+        stride: [2; 2],
+        ..Default::default()
+    };
+    let reference = x.conv2d(&w, None, options)?;
+    let device_x = x.to_device(&gpu)?;
+    let device_w = w.to_device(&gpu)?;
+    let _warmup = device_x.conv2d(&device_w, None, options)?;
+    let start = handle.stats().kernels;
+    let result = device_x.conv2d(&device_w, None, options)?;
+    if std::env::var_os("RIVET_TEST_REQUIRE_CUDNN").is_some() {
+        assert_eq!(
+            handle.stats().kernels - start,
+            1,
+            "expected a cuDNN forward call"
+        );
+    }
+    assert_close(&result, &reference, 1e-4)?;
+
+    let dir = key
+        .fold_in(2)
+        .uniform(x.shape().clone(), DType::F32, &CPU)?;
+    let (_, cpu_jvp) = jvp(|x| x.conv2d(&w, None, options), &x, &dir)?;
+    let (_, gpu_jvp) = jvp(
+        |x| x.conv2d(&device_w, None, options),
+        &device_x,
+        &dir.to_device(&gpu)?,
+    )?;
+    assert_close(&gpu_jvp, &cpu_jvp, 1e-4)?;
+
+    // Compare nested reverse mode through dX and dW separately.
+    let (_, gpu_dw) = jvp(
+        |w| grad(|x| x.conv2d(w, None, options)?.square()?.sum_all())(&device_x),
+        &device_w,
+        &device_w.ones_like()?,
+    )?;
+    let (_, cpu_dw) = jvp(
+        |w| grad(|x| x.conv2d(w, None, options)?.square()?.sum_all())(&x),
+        &w,
+        &w.ones_like()?,
+    )?;
+    assert_close(&gpu_dw, &cpu_dw, 2e-4)?;
+
+    // The same backend handles the transpose as backward-data with the
+    // matching forward signature, including trailing output padding.
+    let transpose = ConvOptions {
+        layout: SpatialLayout::ChannelsLast,
+        output_padding: [0, 1],
+        ..options
+    };
+    let activation = reference.permute(&[0, 2, 3, 1])?;
+    let cpu_x = activation.require_grad()?;
+    let cpu_w = w.require_grad()?;
+    let gpu_x = activation.to_device(&gpu)?.require_grad()?;
+    let gpu_w = device_w.require_grad()?;
+    let expected = cpu_x.conv_transpose2d(&cpu_w, None, transpose)?;
+    let actual = gpu_x.conv_transpose2d(&gpu_w, None, transpose)?;
+    assert_close(&actual, &expected, 1e-4)?;
+    expected.sum_all()?.backward()?;
+    actual.sum_all()?.backward()?;
+    assert_close(
+        &gpu_x.grad()?.expect("input gradient"),
+        &cpu_x.grad()?.expect("input gradient"),
+        1e-4,
+    )?;
+    assert_close(
+        &gpu_w.grad()?.expect("weight gradient"),
+        &cpu_w.grad()?.expect("weight gradient"),
+        1e-4,
+    )?;
+    Ok(())
+}
+
+fn assert_close(actual: &Tensor, expected: &Tensor, atol: f32) -> Result<()> {
+    assert_eq!(actual.shape(), expected.shape());
+    let actual = actual.detach().to_device(&CPU)?.to_dtype(DType::F32)?;
+    let expected = expected.detach().to_device(&CPU)?.to_dtype(DType::F32)?;
+    for (a, b) in actual
+        .to_vec::<f32>()?
+        .into_iter()
+        .zip(expected.to_vec::<f32>()?)
+    {
+        assert!((a - b).abs() <= atol + b.abs() * 1e-5, "{a} != {b}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cudnn_conv_half_and_bfloat16_autocast() -> Result<()> {
+    use rivet_core::{
+        ConvOptions, RandomKey,
+        autograd::{MixedPrecision, autocast},
+    };
+    let device = Device::cuda(0)?;
+    let key = RandomKey::new(8);
+    let x = key.uniform([2, 8, 8, 8], DType::F32, &CPU)?;
+    let w = key.fold_in(1).uniform([8, 8, 3, 3], DType::F32, &CPU)?;
+    let options = ConvOptions {
+        padding: [1; 2],
+        ..Default::default()
+    };
+    for dtype in [DType::F16, DType::BF16] {
+        let policy = MixedPrecision::new(dtype)?;
+        let cpu_x = x.require_grad()?;
+        let cpu_w = w.require_grad()?;
+        let gpu_x = x.to_device(&device)?.require_grad()?;
+        let gpu_w = w.to_device(&device)?.require_grad()?;
+        let expected = autocast(policy, || cpu_x.conv2d(&cpu_w, None, options))?;
+        let actual = autocast(policy, || gpu_x.conv2d(&gpu_w, None, options))?;
+        let atol = if dtype == DType::F16 { 0.01 } else { 0.08 };
+        assert_eq!(actual.dtype(), DType::F32);
+        assert_close(&actual, &expected, atol)?;
+        actual.sum_all()?.backward()?;
+        expected.sum_all()?.backward()?;
+        assert_close(
+            &gpu_x.grad()?.expect("input gradient"),
+            &cpu_x.grad()?.expect("input gradient"),
+            1e-4,
+        )?;
+        assert_close(
+            &gpu_w.grad()?.expect("weight gradient"),
+            &cpu_w.grad()?.expect("weight gradient"),
+            1e-4,
+        )?;
+
+        let low_x = x.to_device(&device)?.to_dtype(dtype)?;
+        let low_w = w.to_device(&device)?.to_dtype(dtype)?;
+        let low_y = low_x.conv2d(&low_w, None, options)?;
+        assert_eq!(low_y.dtype(), dtype);
+        assert_close(&low_y, &expected, atol)?;
+    }
+    Ok(())
+}

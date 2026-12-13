@@ -5,7 +5,9 @@ use crate::error::to_py_err;
 
 use super::super::{
     container::{PyResidual, PySequential},
-    convolution::{PyConv1d, PyConv2d, PyConvTranspose1d, PyConvTranspose2d},
+    convolution::{
+        PyConv1d, PyConv2d, PyConv3d, PyConvTranspose1d, PyConvTranspose2d, PyConvTranspose3d,
+    },
     dropout::PyDropout,
     embedding::PyEmbedding,
     linear::PyLinear,
@@ -82,8 +84,10 @@ fn with_model<T>(
         PyBatchNorm2d,
         PyConv1d,
         PyConv2d,
+        PyConv3d,
         PyConvTranspose1d,
         PyConvTranspose2d,
+        PyConvTranspose3d,
         PyDropout,
         PyFlatten,
         PyAvgPool2d,

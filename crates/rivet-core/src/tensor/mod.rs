@@ -68,7 +68,7 @@ mod sampling;
 mod sequence;
 mod slice;
 mod spatial;
-mod spatial_cuda;
+pub(crate) mod spatial_cuda;
 mod spectral;
 mod tracking;
 mod view;

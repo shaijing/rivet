@@ -25,6 +25,26 @@ cargo +1.99.1 oxide build --features oxide --arch sm_75 --no-fmad
 
 生成文件位于工作区的 `target/cuda-oxide/rivet_kernels.ptx`。随后在工作区根目录用常规工具链构建 Rust 或 Python CUDA 目标。CPU 构建无需生成 PTX。内核 crate 的三个 cuda-oxide 依赖固定到 NVIDIA GitHub 仓库的同一提交。运行时由 `rivet-core` 加载模块，Autograd IR 动态内核仍使用 NVRTC。
 
+## cuDNN 卷积
+
+开启 `nvidia-cuda` 后，Rivet 会从动态库搜索路径尝试加载 cuDNN 9。普通卷积的前向、输入梯度和权重梯度分别查询并缓存 cuDNN 算法。每条流缓存最多 256 个签名，并复用该流的卷积工作区。库不可用、形状不受支持或没有符合工作区上限的算法时，使用现有 CUDA GEMM 实现。
+
+卷积支持 NCHW 和 NHWC、分组、步幅和膨胀。兼容的转置卷积通过 cuDNN backward-data 运行。F16 和 BF16 输入使用 F32 累加。启用 Rivet autocast 时，低精度前向结果转换回 F32，参数和梯度仍为 F32。JVP 和高阶求导使用卷积及其伴随规则。
+
+`rivet-nn` 的 `Conv3d` 和 `ConvTranspose3d` 沿深度轴组合可微的 2D 卷积。各平面的卷积可以使用 cuDNN，深度轴在 Rivet 中展开或累加。
+
+以下环境变量在进程首次使用 cuDNN 时读取。
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `RIVET_CUDNN=0` | 强制使用 GEMM 路径，便于进行同二进制 A/B 测试 |
+| `RIVET_CUDNN_WORKSPACE_MIB` | 每条流的 cuDNN 卷积工作区上限，默认 64 MiB |
+| `RIVET_CUDNN_DETERMINISTIC=1` | 只选择 cuDNN 标记为确定性的算法 |
+| `RIVET_CUDNN_BENCHMARK=1` | 首次遇到一个签名时预热并计时最多三个启发式候选，再缓存最快算法 |
+| `RIVET_CUDNN_ALLOW_TF32=1` | 允许 cuDNN 对 F32 卷积采用 TF32，默认使用 FMA 模式 |
+
+如果 cuDNN 由 Python 的 `nvidia-cudnn` 包提供，可将该包的 `nvidia/cudnn/lib` 目录加入 `LD_LIBRARY_PATH` 后运行 Rust 示例。若系统中安装了多个 CUDA 运行时，将同一套 CUDA Toolkit 的库目录放在前面，使 cuBLAS 和 cuBLASLt 加载匹配的版本。Rivet 的张量显存计数不含 cuDNN 工作区，可使用驱动池计数观察这部分分配。
+
 ## 生命周期
 
 `CudaDevice::new(ordinal)` 或 `CudaDevice(ordinal)` 持有主上下文和独立非阻塞流。count() 查询设备数量。fork() 在同一设备创建流并等待父流已有的工作。record_event() 在当前流中插入事件，另一流的 wait(event) 只提交依赖。事件的 is_complete() 查询完成状态，事件和设备句柄的 synchronize() 会等待当前事件或当前流。

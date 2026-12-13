@@ -14,8 +14,10 @@ pub struct Conv<const D: usize, const TRANSPOSED: bool> {
 
 pub type Conv1d = Conv<1, false>;
 pub type Conv2d = Conv<2, false>;
+pub type Conv3d = Conv<3, false>;
 pub type ConvTranspose1d = Conv<1, true>;
 pub type ConvTranspose2d = Conv<2, true>;
+pub type ConvTranspose3d = Conv<3, true>;
 
 impl<const D: usize, const TRANSPOSED: bool> Conv<D, TRANSPOSED>
 where
@@ -107,3 +109,18 @@ layer_state!(Conv1d, [weight], [bias]);
 layer_state!(Conv2d, [weight], [bias]);
 layer_state!(ConvTranspose1d, [weight], [bias]);
 layer_state!(ConvTranspose2d, [weight], [bias]);
+
+impl<const TRANSPOSED: bool> Module for Conv<3, TRANSPOSED> {
+    fn forward(&self, input: &Tensor) -> Result<Tensor> {
+        super::volume_convolution::convolve(
+            input,
+            &self.weight,
+            self.bias.as_ref(),
+            self.options,
+            TRANSPOSED,
+        )
+    }
+}
+
+layer_state!(Conv3d, [weight], [bias]);
+layer_state!(ConvTranspose3d, [weight], [bias]);

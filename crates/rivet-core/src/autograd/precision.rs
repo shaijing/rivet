@@ -1,4 +1,4 @@
-//! CPU autocast uses low-precision product operands with F32 training
+//! Autocast uses low-precision product operands with F32 training
 //! results and master gradients. Ordinary F64 programs are unaffected.
 use super::{
     VjpRule,
@@ -9,7 +9,7 @@ use crate::{CpuStorageRef, DType, Error, Result, Shape, Tensor};
 use half::{bf16, f16};
 use std::{cell::Cell, marker::PhantomData, rc::Rc, sync::Arc};
 
-/// Select F16 or BF16 operand storage for the current CPU autocast region.
+/// Select F16 or BF16 operand storage for the current autocast region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MixedPrecision(DType);
 
@@ -70,7 +70,8 @@ impl MixedPrecision {
                 dtype: input.dtype(),
             });
         }
-        if let Some((start, end)) = input.layout().contiguous_offsets()
+        if input.device().is_cpu()
+            && let Some((start, end)) = input.layout().contiguous_offsets()
             && input.dtype() == DType::F32
         {
             return input.with_cpu_storage_inner(|storage, _| {
@@ -181,6 +182,9 @@ pub(crate) fn full(t: &Tensor) -> Result<Tensor> {
     if !matches!(t.dtype(), DType::F16 | DType::BF16) {
         return Ok(t.clone());
     }
+    if t.device().is_cuda() {
+        return t.to_dtype(DType::F32);
+    }
     let Some((start, end)) = t.layout().contiguous_offsets() else {
         return t.to_dtype(DType::F32);
     };
@@ -203,7 +207,8 @@ impl MixedPrecision {
     // Fused CPU operators accept only full precision. Use rounded operands
     // in their existing kernels, retaining the derivative of the cast.
     pub(crate) fn rounded(self, t: &Tensor) -> Result<Tensor> {
-        let f32_value = if let Some((start, end)) = t.layout().contiguous_offsets()
+        let f32_value = if t.device().is_cpu()
+            && let Some((start, end)) = t.layout().contiguous_offsets()
             && t.dtype() == DType::F32
         {
             t.with_cpu_storage_inner(|storage, _| {
