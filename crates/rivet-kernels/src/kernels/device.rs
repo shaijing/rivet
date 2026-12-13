@@ -4,10 +4,10 @@ use cuda_device::device;
 #[repr(C)]
 #[derive(Clone, Copy, cuda_core::DeviceCopy)]
 pub struct View {
-    offset: u64,
-    rank: u64,
-    dims: [u64; 32],
-    strides: [u64; 32],
+    pub(super) offset: u64,
+    pub(super) rank: u64,
+    pub(super) dims: [u64; 32],
+    pub(super) strides: [u64; 32],
 }
 
 #[device]

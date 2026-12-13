@@ -46,6 +46,10 @@ uploads, downloads, stream copies and strided views. Rust `to_dtype` and
 Python `astype` convert between these types on the device. For example,
 `x.cuda().astype("float32")` can convert an integer tensor before computation.
 
+CUDA `where_cond` selects between all nine storage types using a U8 mask.
+It supports broadcasting and strided inputs. CUDA `flip` reverses axes for
+all nine types, including strided views with up to 32 axes.
+
 CUDA eager arithmetic and automatic differentiation use F32 and F64.
 The Rust and Python APIs
 share the same operator registry. Use `x.supports("exp")` and

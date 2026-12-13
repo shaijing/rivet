@@ -1,7 +1,7 @@
 //! Comparisons return a U8 mask, including for broadcast and scalar operands.
 use super::storage::Kernel;
 use super::storage::{CudaStorage, scalar_value};
-use crate::{BackendOp, CmpOp, DType, Error, Layout, Result, WithDType, backend::BackendStorage};
+use crate::{BackendOp, CmpOp, DType, Layout, Result, WithDType};
 
 impl CudaStorage {
     pub(crate) fn equal_nan(&self, layout: &Layout, rhs: &Self, other: &Layout) -> Result<Self> {
@@ -27,34 +27,6 @@ impl CudaStorage {
             },
         )
     }
-    pub(crate) fn select(
-        &self,
-        l: &Layout,
-        rhs: &Self,
-        right: &Layout,
-        mask: &Self,
-        condition: &Layout,
-    ) -> Result<Self> {
-        if mask.dtype() != DType::U8
-            || rhs.dtype() != self.dtype()
-            || l.dims() != right.dims()
-            || l.dims() != condition.dims()
-        {
-            return Err(Error::UnsupportedBackendOperation { op: "where_cond" });
-        }
-        self.launch(
-            l,
-            self.dtype(),
-            l.checked_elem_count()?,
-            Kernel::Select {
-                rhs,
-                right,
-                mask,
-                condition,
-            },
-        )
-    }
-
     pub(crate) fn cmp(
         &self,
         lhs_layout: &Layout,

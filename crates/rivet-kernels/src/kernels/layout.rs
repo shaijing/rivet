@@ -286,32 +286,6 @@ mod layout_kernels {
     }
 
     #[kernel]
-    pub unsafe fn select_f32(
-        out: *mut f32,
-        a: *const f32,
-        _b: *const f32,
-        mask: *const u8,
-        x: View,
-        _y: View,
-        m: View,
-        n: u64,
-    ) {
-        unsafe {
-            let mut i = thread::index_1d().get() as u64;
-            let stride =
-                u64::from(uniform::grid_dim_x().get()) * u64::from(uniform::block_dim_x().get());
-            while i < n {
-                *out.add(i as usize) = if *mask.add(position(&m, i)) != 0 {
-                    *a.add(position(&x, i))
-                } else {
-                    *_b.add(position(&_y, i))
-                };
-                i += stride;
-            }
-        }
-    }
-
-    #[kernel]
     pub unsafe fn fold_f32(out: *mut f32, a: *const f32, x: View, y: View, n: u64) {
         unsafe {
             let mut i = thread::index_1d().get() as u64;
@@ -358,32 +332,6 @@ mod layout_kernels {
                 u64::from(uniform::grid_dim_x().get()) * u64::from(uniform::block_dim_x().get());
             while i < n {
                 *out.add(i as usize) = *a.add(position(&x, i));
-                i += stride;
-            }
-        }
-    }
-
-    #[kernel]
-    pub unsafe fn select_f64(
-        out: *mut f64,
-        a: *const f64,
-        _b: *const f64,
-        mask: *const u8,
-        x: View,
-        _y: View,
-        m: View,
-        n: u64,
-    ) {
-        unsafe {
-            let mut i = thread::index_1d().get() as u64;
-            let stride =
-                u64::from(uniform::grid_dim_x().get()) * u64::from(uniform::block_dim_x().get());
-            while i < n {
-                *out.add(i as usize) = if *mask.add(position(&m, i)) != 0 {
-                    *a.add(position(&x, i))
-                } else {
-                    *_b.add(position(&_y, i))
-                };
                 i += stride;
             }
         }

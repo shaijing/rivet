@@ -244,6 +244,8 @@ impl BackendDevice for CudaDevice {
                 | Unsqueeze
                 | Cast
                 | BroadcastLeft
+                | Flip
+                | WhereCond
         ) {
             return true;
         }
@@ -260,7 +262,6 @@ impl BackendDevice for CudaDevice {
                     | Maximum
                     | Min
                     | Max
-                    | WhereCond
                     | SumDims
                     | MeanDims
                     | Add

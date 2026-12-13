@@ -569,3 +569,56 @@ fn ones_initializes_elements_past_the_first_grid_stride() -> Result<()> {
     assert!(values.iter().all(|&value| value == 1));
     Ok(())
 }
+
+#[test]
+fn flip_and_select_match_cpu_for_all_storage_types() -> rivet_core::Result<()> {
+    use rivet_core::BackendOp;
+
+    let cuda = Device::cuda(0)?;
+    let mask = Tensor::from_slice(&[0_u8, 2, 0, 255, 0, 1], [3, 2], &Device::Cpu)?.t()?;
+    let mask_gpu = mask.to_device(&cuda)?;
+    for dtype in [
+        DType::U8,
+        DType::U32,
+        DType::I16,
+        DType::I32,
+        DType::I64,
+        DType::BF16,
+        DType::F16,
+        DType::F32,
+        DType::F64,
+    ] {
+        let cpu = Tensor::arange(0f32, 12., &Device::Cpu)?
+            .to_dtype(dtype)?
+            .reshape([3, 4])?
+            .narrow(1, 1, 2)?
+            .t()?;
+        let gpu = cpu.t()?.to_device(&cuda)?.t()?;
+        assert!(cuda.supports(BackendOp::Flip, dtype));
+        assert!(cuda.supports(BackendOp::WhereCond, dtype));
+        for axes in [&[0, 1][..], &[0, 0, 1], &[]] {
+            let actual = gpu
+                .flip(axes)?
+                .cpu()?
+                .to_dtype(DType::F64)?
+                .to_vec::<f64>()?;
+            let expected = cpu.flip(axes)?.to_dtype(DType::F64)?.to_vec::<f64>()?;
+            assert_eq!(actual, expected);
+        }
+        let alternative = cpu.narrow(0, 0, 1)?;
+        let actual = mask_gpu.where_cond(&gpu, &alternative.to_device(&cuda)?)?;
+        let expected = mask.where_cond(&cpu, &alternative)?;
+        assert_eq!(actual.dtype(), dtype);
+        assert_eq!(
+            actual.cpu()?.to_dtype(DType::F64)?.to_vec::<f64>()?,
+            expected.to_dtype(DType::F64)?.to_vec::<f64>()?
+        );
+        assert!(matches!(
+            gpu.flip(&[2]),
+            Err(rivet_core::Error::InvalidDim { .. })
+        ));
+        let empty = gpu.narrow(0, 0, 0)?.flip(&[1])?;
+        assert_eq!(empty.dims(), &[0, 3]);
+    }
+    Ok(())
+}

@@ -303,3 +303,25 @@ def test_cuda_storage_types(dtype):
     ones = Tensor.ones((2, 3), dtype=dtype, device="cuda")
     assert ones.dtype == dtype
     np.testing.assert_array_equal(ones.cpu().astype("float32").numpy(), np.ones((2, 3)))
+
+
+def test_cuda_flip_and_where_use_views_and_preserve_gradients():
+    data = np.arange(12, dtype=np.float32).reshape(3, 4)
+    x = Tensor(data, device="cuda").require_grad()
+    mask = Tensor([[0, 3, 0, 1]], dtype="uint8", device="cuda")
+    flipped = x.flip([0, 1])
+    result = mask.where_cond(flipped, x)
+    np.testing.assert_array_equal(
+        result.detach().cpu().numpy(),
+        np.where([[False, True, False, True]], data[::-1, ::-1], data),
+    )
+    result.sum().backward()
+    np.testing.assert_array_equal(
+        x.grad.cpu().numpy(), np.broadcast_to([2, 0, 2, 0], data.shape)
+    )
+
+    ints = Tensor([2**54 + 1, -(2**54) - 3], dtype="int64", device="cuda")
+    chosen = Tensor([0, 255], dtype="uint8", device="cuda").where_cond(
+        ints, ints.flip([0])
+    )
+    np.testing.assert_array_equal(chosen.cpu().numpy(), [-(2**54) - 3, -(2**54) - 3])

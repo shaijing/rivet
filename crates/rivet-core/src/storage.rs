@@ -188,7 +188,7 @@ impl Storage {
     pub(crate) fn flip(storage: &Self, layout: &Layout, dims: &[usize]) -> Result<Self> {
         match storage {
             #[cfg(feature = "nvidia-cuda")]
-            Self::Cuda(_) => Err(Error::UnsupportedBackendOperation { op: "flip" }),
+            Self::Cuda(storage) => storage.flip(layout, dims).map(Self::Cuda),
             Self::Cpu(storage) => Ok(Self::Cpu(storage.flip(layout, dims)?)),
         }
     }

@@ -27,7 +27,7 @@ impl CudaStorage {
     }
 }
 
-// Matches View in kernels/layout.cu. All strides and offsets count elements.
+// Matches View in rivet-kernels. All strides and offsets count elements.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 struct View {
@@ -40,12 +40,16 @@ struct View {
 unsafe impl DeviceCopy for View {}
 impl View {
     fn checked(len: usize, l: &Layout) -> Result<Self> {
+        Self::checked_with_axes(len, l, false)
+    }
+
+    fn checked_with_axes(len: usize, l: &Layout, keep_axes: bool) -> Result<Self> {
         validate_layout_for_storage(l, len)?;
         let mut view = Self {
             offset: l.start_offset() as u64,
             ..Self::default()
         };
-        if !l.is_contiguous() {
+        if keep_axes || !l.is_contiguous() {
             if l.dims().len() > 32 {
                 return Err(Error::UnsupportedBackendOperation {
                     op: "CUDA strided rank > 32",
@@ -197,6 +201,7 @@ pub(super) enum Kernel<'a> {
         inner: u64,
         name: &'static str,
     },
+    Flip(u32),
     Fold(&'a Layout),
     Cast,
 }
@@ -309,10 +314,16 @@ impl CudaStorage {
         kernel: Kernel<'_>,
     ) -> Result<Self> {
         let d = self.device();
-        let x = View::checked(self.len(), l)?;
+        let x = View::checked_with_axes(self.len(), l, matches!(kernel, Kernel::Flip(_)))?;
         let output_len = n;
         if !matches!(self.dtype(), DType::F32 | DType::F64)
-            && !matches!(kernel, Kernel::Eval { op: "copy", .. } | Kernel::Cast)
+            && !matches!(
+                kernel,
+                Kernel::Eval { op: "copy", .. }
+                    | Kernel::Cast
+                    | Kernel::Flip(_)
+                    | Kernel::Select { .. }
+            )
         {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "cuda_kernel",
@@ -332,6 +343,7 @@ impl CudaStorage {
         let cast_name;
         let (name, blocks) = match kernel {
             Kernel::Fold(_) => ("fold", n.div_ceil(256)),
+            Kernel::Flip(_) => ("flip", n.div_ceil(256)),
             Kernel::Select { .. } => ("select", n.div_ceil(256)),
             Kernel::Cast => {
                 cast_name = format!("cast_to_{}", kernel_suffix(dtype));
@@ -396,6 +408,9 @@ impl CudaStorage {
             Kernel::Fold(positions) => {
                 y = View::checked(output_len, positions)?;
                 launch.arg(&x).arg(&y).arg(&count);
+            }
+            Kernel::Flip(reverse) => {
+                launch.arg(&x).arg(&count).arg(reverse);
             }
             Kernel::Cast => {
                 // Match half::f16::from_f64 on hosts that use F16C.
