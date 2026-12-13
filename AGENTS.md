@@ -102,9 +102,9 @@ These runs are independent of the four-worker TorchVision comparison.
 cuda-rust: /home/lingyu/ws/gitWS/cuda-rust
 pytorch: /home/lingyu/ws/gitWS/pytorch
 jax: /home/lingyu/ws/gitWS/jax
-candle: /home/lingyu/ws/rustWS/candle
-burn: /home/lingyu/ws/rustWS/burn
-polars: /home/lingyu/ws/rustWS/polars
-tokenizers: /home/lingyu/ws/rustWS/tokenizers
-huggingface_hub: /home/lingyu/ws/pyWS/huggingface_hub
-datasets: /home/lingyu/ws/pyWS/datasets
+candle: /home/lingyu/ws/gitWS/candle
+burn: /home/lingyu/ws/gitWS/burn
+polars: /home/lingyu/ws/gitWS/polars
+tokenizers: /home/lingyu/ws/gitWS/tokenizers
+huggingface_hub: /home/lingyu/ws/gitWS/huggingface_hub
+datasets: /home/lingyu/ws/gitWS/datasets
