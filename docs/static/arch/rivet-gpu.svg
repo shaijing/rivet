@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-397.783 -321.6 795.566 664.3333" width="795.566" height="664.3333" class="lini lini-scope-c588ed0d">
+  <style>
+    @layer lini.defaults {
+      :root, .lini-scope-c588ed0d { color-scheme: light dark; --lini-amber-deep: light-dark(#9f6900, #dba200); --lini-bg: light-dark(white, #1b1b1f); --lini-caption-color: light-dark(rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.55)); --lini-caption-font-weight: 400; --lini-fg: light-dark(black, #e8e8ea); --lini-fill: light-dark(white, #26262b); --lini-font-family: "Google Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; --lini-font-weight: 500; --lini-gray-deep: light-dark(#747474, #acacac); --lini-group-fill: light-dark(rgba(0, 0, 0, 0.03), rgba(255, 255, 255, 0.05)); --lini-group-stroke: light-dark(rgba(0, 0, 0, 0.4), rgba(255, 255, 255, 0.4)); --lini-link-font-weight: 400; --lini-purple-ink: light-dark(#443394, #ded9ff); --lini-purple-wash: light-dark(#eaebff, #282741); --lini-sky: light-dark(#00ace2, #0080b4); --lini-sky-ink: light-dark(#00547e, #5ffdff); --lini-sky-wash: light-dark(#cff6ff, #0a2f3a); --lini-stroke: light-dark(#444, #9aa0a6); --lini-teal: light-dark(#00b8ac, #008b81); --lini-teal-ink: light-dark(#005d56, #4ffffa); --lini-teal-wash: light-dark(#cdf9f4, #07312e); --lini-text-color: var(--lini-fg); }
+      .lini-scope-c588ed0d[data-theme="dark"], [data-theme="dark"] .lini-scope-c588ed0d { color-scheme: dark; }
+      .lini-scope-c588ed0d[data-theme="light"], [data-theme="light"] .lini-scope-c588ed0d { color-scheme: light; }
+    }
+    .lini-scope-c588ed0d, .lini-scope-c588ed0d text { font-family: var(--lini-font-family); }
+    .lini-scope-c588ed0d { font-size: 14px; font-weight: var(--lini-font-weight); color: var(--lini-text-color); }
+    .lini-scope-c588ed0d .lini-canvas { fill: var(--lini-bg); }
+    .lini-scope-c588ed0d .lini-block { fill: none; stroke: none; stroke-width: 2; stroke-dasharray: none; }
+    .lini-scope-c588ed0d .lini-text { fill: currentColor; stroke: none; text-anchor: middle; }
+    .lini-scope-c588ed0d .lini-box { fill: var(--lini-fill); stroke: var(--lini-stroke); stroke-width: 2; }
+    .lini-scope-c588ed0d .lini-group { fill: var(--lini-group-fill); stroke: var(--lini-group-stroke); stroke-width: 1; stroke-dasharray: 5,4; }
+    .lini-scope-c588ed0d .lini-caption { color: var(--lini-caption-color); font-size: 11.2px; font-weight: var(--lini-caption-font-weight); }
+    .lini-scope-c588ed0d .lini-link { fill: none; stroke: var(--lini-gray-deep); stroke-width: 1.5; stroke-dasharray: none; }
+    .lini-scope-c588ed0d .lini-link-dashed { stroke-dasharray: 6,4.75; }
+    .lini-scope-c588ed0d .lini-link-label { fill: currentColor; stroke: none; text-anchor: middle; font-size: 10.2667px; font-weight: var(--lini-link-font-weight); }
+    .lini-scope-c588ed0d .lini-cut-bg { fill: white; stroke: none; }
+    .lini-scope-c588ed0d .lini-cut { fill: black; stroke: none; }
+    .lini-scope-c588ed0d .lini-marker { fill: var(--lini-stroke); stroke: none; }
+    .lini-scope-c588ed0d .lini-link .lini-marker { fill: var(--lini-gray-deep); }
+    .lini-scope-c588ed0d .lini-style-hero { fill: url(#lini-gradient-031efd54); stroke: none; color: white; font-size: 23px; font-weight: bold; }
+    .lini-scope-c588ed0d .lini-style-hero .lini-marker { fill: none; }
+    .lini-scope-c588ed0d .lini-style-host { fill: var(--lini-sky-wash); stroke: var(--lini-sky-ink); color: var(--lini-sky-ink); }
+    .lini-scope-c588ed0d .lini-style-host .lini-marker { fill: var(--lini-sky-ink); }
+    .lini-scope-c588ed0d .lini-style-code { fill: var(--lini-purple-wash); stroke: var(--lini-purple-ink); color: var(--lini-purple-ink); }
+    .lini-scope-c588ed0d .lini-style-code .lini-marker { fill: var(--lini-purple-ink); }
+    .lini-scope-c588ed0d .lini-style-gpu { fill: var(--lini-teal-wash); stroke: var(--lini-teal-ink); color: var(--lini-teal-ink); }
+    .lini-scope-c588ed0d .lini-style-gpu .lini-marker { fill: var(--lini-teal-ink); }
+    .lini-scope-c588ed0d .lini-style-event { stroke: var(--lini-amber-deep); stroke-dasharray: 3,2.5; }
+    .lini-scope-c588ed0d .lini-style-event .lini-marker { fill: var(--lini-amber-deep); }
+  </style>
+  <defs>
+    <linearGradient id="lini-gradient-031efd54" gradientTransform="rotate(45 0.5 0.5)"><stop offset="0%" style="stop-color: var(--lini-sky)"/><stop offset="100%" style="stop-color: var(--lini-teal)"/></linearGradient>
+  </defs>
+  <rect class="lini-canvas" x="-397.783" y="-321.6" width="795.566" height="664.3333"/>
+  <g class="lini-scene">
+    <g class="lini-node lini-box lini-block lini-style-hero" transform="translate(0,-253)">
+      <rect x="-233.179" y="-40.6" width="466.358" height="81.2" rx="8" ry="8"/>
+      <text class="lini-text" x="0" y="0"><tspan x="0" y="-5.566">Rivet GPU architecture</tspan><tspan x="0" dy="27.6">From tensor operation to CUDA threads</tspan></text>
+    </g>
+    <g class="lini-node lini-group lini-block" data-id="host" transform="translate(-186.631,-92.3)">
+      <rect x="-182.652" y="-91.6" width="365.304" height="183.2" rx="10" ry="10"/>
+      <g class="lini-node lini-box lini-block lini-style-host" data-id="api" transform="translate(0,-40.8)">
+        <rect x="-108.921" y="-29.8" width="217.842" height="59.6" rx="8" ry="8"/>
+        <text class="lini-text" x="0" y="0"><tspan x="0" y="-3.388">Rust / Python Tensor API</tspan><tspan x="0" dy="16.8">Tensor.ones(device = cuda:0)</tspan></text>
+      </g>
+      <g class="lini-node lini-box lini-block lini-style-host" data-id="dispatch" transform="translate(0,40.8)">
+        <rect x="-161.652" y="-29.8" width="323.304" height="59.6" rx="8" ry="8"/>
+        <text class="lini-text" x="0" y="0"><tspan x="0" y="-3.388">rivet-core CUDA backend</tspan><tspan x="0" dy="16.8">Select operator, dtype and launch dimensions</tspan></text>
+      </g>
+      <g class="lini-node lini-caption lini-block" transform="translate(-144.7008,-106)">
+        <rect x="-37.9512" y="-5.6" width="75.9024" height="11.2" rx="0" ry="0"/>
+        <text class="lini-text" x="0" y="0" dy="0.358em">Host execution</text>
+      </g>
+    </g>
+    <g class="lini-node lini-group lini-block" data-id="build" transform="translate(197.152,-92.3)">
+      <rect x="-172.131" y="-91.6" width="344.262" height="183.2" rx="10" ry="10"/>
+      <g class="lini-node lini-box lini-block lini-style-code" data-id="source" transform="translate(0,-40.8)">
+        <rect x="-144.173" y="-29.8" width="288.346" height="59.6" rx="8" ry="8"/>
+        <text class="lini-text" x="0" y="0"><tspan x="0" y="-3.388">rivet-kernels</tspan><tspan x="0" dy="16.8">Rust kernels declared with cuda_module</tspan></text>
+      </g>
+      <g class="lini-node lini-box lini-block lini-style-code" data-id="ptx" transform="translate(0,40.8)">
+        <rect x="-151.131" y="-29.8" width="302.262" height="59.6" rx="8" ry="8"/>
+        <text class="lini-text" x="0" y="0"><tspan x="0" y="-3.388">cargo oxide generates PTX</tspan><tspan x="0" dy="16.8">Cargo / Maturin embeds it in the host build</tspan></text>
+      </g>
+      <g class="lini-node lini-caption lini-block" transform="translate(-127.2974,-106)">
+        <rect x="-44.8336" y="-5.6" width="89.6672" height="11.2" rx="0" ry="0"/>
+        <text class="lini-text" x="0" y="0" dy="0.358em">Eager kernel build</text>
+      </g>
+    </g>
+    <g class="lini-node lini-group lini-block" data-id="context" transform="translate(0,160.7)">
+      <rect x="-278.444" y="-132.4" width="556.888" height="264.8" rx="10" ry="10"/>
+      <g class="lini-node lini-box lini-block lini-style-gpu" data-id="stream" transform="translate(-147.123,-81.6)">
+        <rect x="-110.321" y="-29.8" width="220.642" height="59.6" rx="8" ry="8"/>
+        <text class="lini-text" x="0" y="0"><tspan x="0" y="-3.388">Stream A</tspan><tspan x="0" dy="16.8">Allocate, fill ones, then square</tspan></text>
+      </g>
+      <g class="lini-node lini-box lini-block lini-style-code" data-id="module" transform="translate(121.321,-81.6)">
+        <rect x="-136.123" y="-29.8" width="272.246" height="59.6" rx="8" ry="8"/>
+        <text class="lini-text" x="0" y="0"><tspan x="0" y="-3.388">CUDA module</tspan><tspan x="0" dy="16.8">Loaded from PTX and cached by Rivet</tspan></text>
+      </g>
+      <g class="lini-node lini-box lini-block lini-style-gpu" data-id="launch" transform="translate(-147.123,0)">
+        <rect x="-107.143" y="-29.8" width="214.286" height="59.6" rx="8" ry="8"/>
+        <text class="lini-text" x="0" y="0"><tspan x="0" y="-3.388">Kernel launch</tspan><tspan x="0" dy="16.8">Submit ones_f32 to Stream A</tspan></text>
+      </g>
+      <g class="lini-node lini-box lini-block lini-style-code" data-id="kernel" transform="translate(121.321,0)">
+        <rect x="-71.534" y="-29.8" width="143.068" height="59.6" rx="8" ry="8"/>
+        <text class="lini-text" x="0" y="0"><tspan x="0" y="-3.388">Kernel entry point</tspan><tspan x="0" dy="16.8">ones_f32</tspan></text>
+      </g>
+      <g class="lini-node lini-box lini-block lini-style-gpu" data-id="grid" transform="translate(-147.123,81.6)">
+        <rect x="-86.878" y="-29.8" width="173.756" height="59.6" rx="8" ry="8"/>
+        <text class="lini-text" x="0" y="0"><tspan x="0" y="-3.388">Launch grid</tspan><tspan x="0" dy="16.8">Blocks contain threads</tspan></text>
+      </g>
+      <g class="lini-node lini-box lini-block lini-style-gpu" data-id="peer" transform="translate(121.321,81.6)">
+        <rect x="-120.667" y="-29.8" width="241.334" height="59.6" rx="8" ry="8"/>
+        <text class="lini-text" x="0" y="0"><tspan x="0" y="-3.388">Stream B</tspan><tspan x="0" dy="16.8">Wait for A&apos;s event before reading</tspan></text>
+      </g>
+      <g class="lini-node lini-caption lini-block" transform="translate(-201.2984,-146.8)">
+        <rect x="-77.1456" y="-5.6" width="154.2912" height="11.2" rx="0" ry="0"/>
+        <text class="lini-text" x="0" y="0" dy="0.358em">GPU 0 · CUDA primary context</text>
+      </g>
+    </g>
+  </g>
+  <g class="lini-links">
+    <g class="lini-link" data-from="host.dispatch" data-to="context.stream">
+      <path d="M -177.3136 -20.7 L -157.1642 45.9071"/>
+      <polygon class="lini-marker lini-marker-arrow" points="-156.2956,48.7786 -161.6725,43.0919 -154.9724,41.065"/>
+    </g>
+    <g class="lini-link" data-from="build.ptx" data-to="context.module">
+      <path d="M 179.2684 -20.7 L 140.4599 46.138"/>
+      <polygon class="lini-marker lini-marker-arrow" points="138.9535,48.7324 139.4416,40.9214 145.4952,44.4363"/>
+    </g>
+    <g class="lini-link" data-from="host.api" data-to="host.dispatch">
+      <path d="M -186.631 -102.3 L -186.631 -84.8"/>
+      <polygon class="lini-marker lini-marker-arrow" points="-186.631,-81.8 -190.131,-88.8 -183.131,-88.8"/>
+    </g>
+    <g class="lini-link" data-from="build.source" data-to="build.ptx">
+      <path d="M 197.152 -102.3 L 197.152 -84.8"/>
+      <polygon class="lini-marker lini-marker-arrow" points="197.152,-81.8 193.652,-88.8 200.652,-88.8"/>
+    </g>
+    <g class="lini-link" data-from="context.stream" data-to="context.launch">
+      <path d="M -258.444 79.1 L -258.444 79.1 A 16 16 0 0 0 -274.444 95.1 L -274.444 136.7 A 16 16 0 0 0 -258.444 152.7 L -257.766 152.7"/>
+      <polygon class="lini-marker lini-marker-arrow" points="-254.766,152.7 -261.766,156.2 -261.766,149.2"/>
+    </g>
+    <g class="lini-link" data-from="context.module" data-to="context.kernel">
+      <path d="M 258.444 79.1 L 258.444 79.1 A 16 16 0 0 1 274.444 95.1 L 274.444 144.7 A 16 16 0 0 1 258.444 160.7 L 196.355 160.7"/>
+      <polygon class="lini-marker lini-marker-arrow" points="193.355,160.7 200.355,157.2 200.355,164.2"/>
+    </g>
+    <g class="lini-link" data-from="context.kernel" data-to="context.launch">
+      <path d="M 48.787 152.7 L -36.48 152.7"/>
+      <polygon class="lini-marker lini-marker-arrow" points="-39.48,152.7 -32.48,149.2 -32.48,156.2"/>
+    </g>
+    <g class="lini-link" data-from="context.launch" data-to="context.grid">
+      <path d="M -38.98 168.7 L -38.98 168.7 A 16 16 0 0 1 -22.98 184.7 L -22.98 226.3 A 16 16 0 0 1 -38.98 242.3 L -56.745 242.3"/>
+      <polygon class="lini-marker lini-marker-arrow" points="-59.745,242.3 -52.745,238.8 -52.745,245.8"/>
+    </g>
+    <g class="lini-link lini-link-dashed lini-style-event" style="stroke-dasharray: 6,4.75" data-from="context.launch" data-to="context.peer">
+      <mask id="lini-label-cut-bc90992e" maskUnits="userSpaceOnUse" x="-296.694" y="166.95" width="419.765" height="144.4"><rect class="lini-cut-bg" x="-296.694" y="166.95" width="419.765" height="144.4"/><rect class="lini-cut" x="-191.0776" y="302.9267" width="64.4541" height="13.3467"/></mask>
+      <path d="M -255.266 168.7 L -278.944 168.7 A 16 16 0 0 0 -294.944 184.7 L -294.944 293.6 A 16 16 0 0 0 -278.944 309.6 L 105.321 309.6 A 16 16 0 0 0 121.321 293.6 L 121.321 275.6" mask="url(#lini-label-cut-bc90992e)"/>
+      <polygon class="lini-marker lini-marker-arrow" points="121.321,272.6 124.821,279.6 117.821,279.6"/>
+      <text class="lini-link-label" x="-158.8505" y="309.6" dy="0.358em">record / wait</text>
+    </g>
+  </g>
+</svg>
