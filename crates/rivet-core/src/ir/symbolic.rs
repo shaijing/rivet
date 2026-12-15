@@ -22,7 +22,12 @@ fn equal(a: &DimExpr, b: &DimExpr, guards: &mut Vec<ShapeConstraint>) -> Result<
     if a == b {
         return Ok(());
     }
-    if matches!((a, b), (DimExpr::Static(_), DimExpr::Static(_))) {
+    // Static reshape sizes may be products, not just literal dimensions.
+    let bindings = ShapeBindings::new();
+    if let (Ok(x), Ok(y)) = (a.evaluate(&bindings), b.evaluate(&bindings)) {
+        if x == y {
+            return Ok(());
+        }
         return Err(invalid("incompatible static dimensions"));
     }
     guards.push(ShapeConstraint::Equal(a.clone(), b.clone()));

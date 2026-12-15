@@ -13,6 +13,10 @@ def check(primitive, inputs, expected):
     specs = [TensorSpec.of(x) for x in inputs]
     assert primitive.arity == len(inputs)
     inferred = primitive.infer(*specs)
+    abstract = primitive.abstract_eval(*(spec.value_type for spec in specs))
+    for guard in abstract.constraints:
+        guard.check({})
+    assert abstract.value.specialize({}) == inferred
     result = primitive.execute(*inputs)
     assert inferred == TensorSpec.of(result)
     assert inferred.shape == np.shape(expected)
@@ -196,3 +200,12 @@ def test_cross_trace_operands_fail_without_poisoning_the_next_trace():
     with pytest.raises(ValueError, match="different trace"):
         make_ir(invalid, x)
     np.testing.assert_array_equal(make_ir(lambda t: t.square(), x)(x).numpy(), [4, 9])
+
+
+def test_static_reshape_rejects_incompatible_products():
+    spec = TensorSpec((2, 3))
+    op = Primitive("reshape", shape=(5,))
+    with pytest.raises(ValueError):
+        op.infer(spec)
+    with pytest.raises(ValueError):
+        op.abstract_eval(spec.value_type)

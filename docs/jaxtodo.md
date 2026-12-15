@@ -26,7 +26,7 @@
 |---|---|---|---|---|
 | [x] | P0 | 修复 Factor、FactorJvp、FactorVjp 抽象推导 | 极高 | 小至中 |
 | [x] | P0 | 修复 Pow 极小非零底数的梯度 | 极高 | 小至中 |
-| [ ] | P0 | 建立抽象与具体推导一致性测试 | 极高 | 中 |
+| [x] | P0 | 建立抽象与具体推导一致性测试 | 极高 | 中 |
 | [ ] | P0 | 修复分支结果的批维推导 | 高 | 中 |
 | [ ] | P0 | 统一运行时检查与可观察行为描述 | 高 | 小至中 |
 | [ ] | P1 | 共享具体和符号形状规则 | 极高 | 中至大 |
@@ -91,7 +91,9 @@ JAX 为 [QR](https://github.com/jax-ml/jax/blob/907b63dcc5/jax/_src/lax/linalg.p
 - [x] 仅允许显式声明 Preserve 的规则直接返回输入形状。暂不支持的符号维度给出明确错误。
 - [x] 遍历 MatrixFunction，覆盖方阵、长矩阵、宽矩阵、批量前缀、错误方向和非法秩。
 - [x] 对 Factor 家族验证抽象求值的 dtype、shape 与 infer 相同，语义非法输入两边均拒绝。
-- [ ] 将一致性测试扩展到所有 primitive，单独验证设备和存储限制。
+- [x] [一致性测试](../crates/rivet-core/tests/autograd_inference.rs) 按操作种类与参数个数覆盖注册表，验证静态输入的约束、具体化结果和非法输入。单独检查设备不匹配与存储字节数溢出。
+
+静态 reshape 现会立即拒绝元素数不相等的形状（例如 `[2, 3] → [5]`）。仍依赖符号维度的等式在绑定后检查。[Python 测试](../tests/autograd/compiler/test_autograd_ir_primitives.py) 同时对照抽象求值、具体推导和执行结果。
 
 ### P0-2 极小底数的 Pow 梯度
 
