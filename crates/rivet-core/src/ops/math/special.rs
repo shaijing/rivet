@@ -1,38 +1,28 @@
+use crate::Result;
+use crate::ir::Primitive;
 use crate::ops::definitions::*;
-use crate::{
-    Result,
-    ir::{
-        Primitive,
-        linear::nonlinear::{Diagonal, SlopeContext},
-    },
-};
 
-pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Special,
-    abstract_eval: AbstractEvalRule::Preserve,
-    jvp: JvpRule::diagonal::<SpecialSlope>(),
-    batching: BatchingRule::Unary,
-    jet: JetRule::Chain,
-    partial_eval: PartialEvalRule::Fold,
-    effects: EffectRule::Pure,
-};
+pub(crate) struct Rule;
 
-struct SpecialSlope;
+impl PrimitiveRule for Rule {
+    const DEF: PrimitiveDef = PrimitiveDef {
+        family: RuleFamily::Special,
+        abstract_eval: AbstractEvalRule::Preserve,
+        jvp: JvpRule::Diagonal,
+        batching: BatchingRule::Unary,
+        jet: JetRule::Chain,
+        partial_eval: PartialEvalRule::Fold,
+        effects: EffectRule::Pure,
+    };
 
-impl Diagonal for SpecialSlope {
-    fn coefficient<V>(
-        SlopeContext {
-            op,
-            input,
-            read,
-            bind,
-            ..
-        }: SlopeContext<'_, V>,
-    ) -> Result<V> {
+    fn coefficient<T: Trace>(
+        trace: &mut T,
+        Operand { op, input, .. }: Operand<'_>,
+    ) -> Result<T::Value> {
         use Primitive::*;
         let Special(function) = op else {
             unreachable!("registered primitive family")
         };
-        crate::ir::linear::special::slope(*function, input.dtype, read, bind)
+        crate::ir::linear::special::slope(*function, input.dtype, trace)
     }
 }

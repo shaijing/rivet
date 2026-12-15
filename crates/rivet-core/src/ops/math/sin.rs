@@ -1,28 +1,23 @@
+use crate::Result;
+use crate::ir::Primitive;
 use crate::ops::definitions::*;
-use crate::{
-    Result,
-    ir::{
-        Primitive,
-        linear::nonlinear::{Diagonal, SlopeContext, Source},
-    },
-};
 
-pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Sin,
-    abstract_eval: AbstractEvalRule::Preserve,
-    jvp: JvpRule::diagonal::<SinSlope>(),
-    batching: BatchingRule::Unary,
-    jet: JetRule::Chain,
-    partial_eval: PartialEvalRule::Fold,
-    effects: EffectRule::Pure,
-};
+pub(crate) struct Rule;
 
-struct SinSlope;
+impl PrimitiveRule for Rule {
+    const DEF: PrimitiveDef = PrimitiveDef {
+        family: RuleFamily::Sin,
+        abstract_eval: AbstractEvalRule::Preserve,
+        jvp: JvpRule::Diagonal,
+        batching: BatchingRule::Unary,
+        jet: JetRule::Chain,
+        partial_eval: PartialEvalRule::Fold,
+        effects: EffectRule::Pure,
+    };
 
-impl Diagonal for SinSlope {
-    fn coefficient<V>(SlopeContext { read, bind, .. }: SlopeContext<'_, V>) -> Result<V> {
+    fn coefficient<T: Trace>(trace: &mut T, _: Operand<'_>) -> Result<T::Value> {
         use Primitive::*;
         use Source::*;
-        bind(Cos, &[&read(Input(0))?])
+        trace.bind(Cos, &[&trace.read(Input(0))?])
     }
 }

@@ -1,5 +1,5 @@
 use super::jvp::{JvpContext, ResidualBuilder};
-use super::nonlinear::{self, Source};
+use super::nonlinear;
 use super::{
     Action, Draft, LinearMap, LinearOp, Primitive, Program, TangentId, TensorSpec,
     VerifiedLinearProgram, fragment::Fragment, invalid,
@@ -11,6 +11,7 @@ use crate::autograd::{
     mode, rules,
 };
 use crate::ir::CompiledRule;
+use crate::ops::trace::{Partial, Source, Trace};
 use crate::{DType, Result, Shape, Tensor, TensorId};
 use std::{collections::HashMap, sync::Arc};
 
@@ -77,12 +78,11 @@ impl Draft {
         output: &Shape,
         mut coefficient: impl FnMut(&mut Self, usize, &TensorSpec) -> Result<super::ResidualId>,
     ) -> Result<Option<TangentId>> {
-        use nonlinear::Partial;
         let mut total = None;
         for (pos, &d) in ds.iter().enumerate() {
             let Some(d) = d else { continue };
-            if let super::JvpRule::Diagonal { partial, .. } = op.rule().jvp {
-                match partial(op, pos) {
+            if let super::JvpRule::Diagonal = op.rule().jvp {
+                match op.rule().family.partial(op, pos) {
                     Partial::Zero => continue,
                     Partial::Identity => {
                         self.add(&mut total, d)?;
@@ -303,30 +303,48 @@ fn eager_op(rule: &VjpRule, output: &Shape) -> Option<Primitive> {
     })
 }
 
-fn read(node: &Node, rule: &VjpRule, op: &Primitive, src: Source) -> Result<Tensor> {
-    use crate::autograd::{ActivationRule as A, ArithmeticRule as B};
-    let input = |pos| {
-        let saved = match (rule, pos) {
-            (VjpRule::Activation(A::Log(x)), 0) => Some(x),
-            (VjpRule::Unary(u), 0) => u.forward().map(|(_, x)| x),
-            (VjpRule::Arithmetic(B::Div { numerator, .. }), 0) => numerator.as_ref(),
-            (VjpRule::Arithmetic(B::Div { denominator, .. }), 1) => Some(denominator),
-            (VjpRule::Arithmetic(B::Polar { lhs, .. }), 0) => Some(lhs),
-            (VjpRule::Arithmetic(B::Polar { rhs, .. }), 1) => Some(rhs),
-            (VjpRule::Arithmetic(B::Power { base, .. }), 0) => Some(base),
-            (VjpRule::Arithmetic(B::Power { exponent, .. }), 1) => Some(exponent),
-            _ => None,
+/// Project primals lazily from the recorded tape. Literal coefficients
+/// must be created on the same device as the active operand.
+struct TapeTrace<'a> {
+    node: &'a Node,
+    rule: &'a VjpRule,
+    op: &'a Primitive,
+    input: &'a TensorSpec,
+}
+
+impl Trace for TapeTrace<'_> {
+    type Value = Tensor;
+
+    fn bind(&mut self, op: Primitive, args: &[&Tensor]) -> Result<Tensor> {
+        coefficient_op(op, self.input)?.execute(args)
+    }
+
+    fn read(&self, src: Source) -> Result<Tensor> {
+        let (node, rule, op) = (self.node, self.rule, self.op);
+        use crate::autograd::{ActivationRule as A, ArithmeticRule as B};
+        let input = |pos| {
+            let saved = match (rule, pos) {
+                (VjpRule::Activation(A::Log(x)), 0) => Some(x),
+                (VjpRule::Unary(u), 0) => u.forward().map(|(_, x)| x),
+                (VjpRule::Arithmetic(B::Div { numerator, .. }), 0) => numerator.as_ref(),
+                (VjpRule::Arithmetic(B::Div { denominator, .. }), 1) => Some(denominator),
+                (VjpRule::Arithmetic(B::Polar { lhs, .. }), 0) => Some(lhs),
+                (VjpRule::Arithmetic(B::Polar { rhs, .. }), 1) => Some(rhs),
+                (VjpRule::Arithmetic(B::Power { base, .. }), 0) => Some(base),
+                (VjpRule::Arithmetic(B::Power { exponent, .. }), 1) => Some(exponent),
+                _ => None,
+            }
+            .ok_or_else(|| invalid(op.name(), pos, "missing saved operand"))?;
+            rules::project_input(node, saved, pos)
+        };
+        match src {
+            Source::Input(i) => input(i),
+            Source::Output => match rule {
+                VjpRule::Activation(A::Exp(y)) => rules::project_output(node, y),
+                _ if op.arity() == 1 => op.execute(&[&input(0)?]),
+                _ => op.execute(&[&input(0)?, &input(1)?]),
+            },
         }
-        .ok_or_else(|| invalid(op.name(), pos, "missing saved operand"))?;
-        rules::project_input(node, saved, pos)
-    };
-    match src {
-        Source::Input(i) => input(i),
-        Source::Output => match rule {
-            VjpRule::Activation(A::Exp(y)) => rules::project_output(node, y),
-            _ if op.arity() == 1 => op.execute(&[&input(0)?]),
-            _ => op.execute(&[&input(0)?, &input(1)?]),
-        },
     }
 }
 
@@ -431,16 +449,15 @@ pub(crate) fn freeze_tape(
                     let d = ds[0].expect("active unary tangent");
                     Some(draft.wide_scale(d, coefficient, &mut residuals)?)
                 } else if let Some(op) = eager_op(&trace.0, &trace.1) {
-                    if let super::JvpRule::Diagonal { eager, .. } = op.rule().jvp {
+                    if let super::JvpRule::Diagonal = op.rule().jvp {
                         draft.diagonal(&op, &ds, &trace.1, |b, pos, input| {
-                            let value = nonlinear::apply(
-                                eager,
-                                &op,
-                                pos,
+                            let mut tape = TapeTrace {
+                                node,
+                                rule: &trace.0,
+                                op: &op,
                                 input,
-                                |src| read(node, &trace.0, &op, src),
-                                |p, args| coefficient_op(p, input)?.execute(args),
-                            )?;
+                            };
+                            let value = nonlinear::coefficient(&mut tape, &op, pos, input)?;
                             bind(b, value, &mut residuals)
                         })?
                     } else if let Some(&d) = ds.iter().flatten().next() {

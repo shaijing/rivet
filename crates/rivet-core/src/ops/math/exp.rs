@@ -1,24 +1,21 @@
+use crate::Result;
 use crate::ops::definitions::*;
-use crate::{
-    Result,
-    ir::linear::nonlinear::{Diagonal, SlopeContext, Source},
-};
 
-pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Exp,
-    abstract_eval: AbstractEvalRule::Preserve,
-    jvp: JvpRule::diagonal::<ExpSlope>(),
-    batching: BatchingRule::Unary,
-    jet: JetRule::Chain,
-    partial_eval: PartialEvalRule::Fold,
-    effects: EffectRule::Pure,
-};
+pub(crate) struct Rule;
 
-struct ExpSlope;
+impl PrimitiveRule for Rule {
+    const DEF: PrimitiveDef = PrimitiveDef {
+        family: RuleFamily::Exp,
+        abstract_eval: AbstractEvalRule::Preserve,
+        jvp: JvpRule::Diagonal,
+        batching: BatchingRule::Unary,
+        jet: JetRule::Chain,
+        partial_eval: PartialEvalRule::Fold,
+        effects: EffectRule::Pure,
+    };
 
-impl Diagonal for ExpSlope {
-    fn coefficient<V>(SlopeContext { read, .. }: SlopeContext<'_, V>) -> Result<V> {
+    fn coefficient<T: Trace>(trace: &mut T, _: Operand<'_>) -> Result<T::Value> {
         use Source::*;
-        read(Output)
+        trace.read(Output)
     }
 }

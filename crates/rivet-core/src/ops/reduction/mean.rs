@@ -1,30 +1,24 @@
+use crate::Result;
+use crate::ir::Primitive;
 use crate::ops::definitions::*;
-use crate::{
-    Result,
-    ir::{
-        Primitive,
-        linear::nonlinear::{Diagonal, SlopeContext},
-    },
-};
 
-pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Mean,
-    abstract_eval: AbstractEvalRule::Specific,
-    jvp: JvpRule::diagonal::<MeanSlope>(),
-    batching: BatchingRule::Reduce,
-    jet: JetRule::Linear,
-    partial_eval: PartialEvalRule::Fold,
-    effects: EffectRule::Pure,
-};
+pub(crate) struct Rule;
 
-struct MeanSlope;
+impl PrimitiveRule for Rule {
+    const DEF: PrimitiveDef = PrimitiveDef {
+        family: RuleFamily::Mean,
+        abstract_eval: AbstractEvalRule::Specific,
+        jvp: JvpRule::Diagonal,
+        batching: BatchingRule::Reduce,
+        jet: JetRule::Linear,
+        partial_eval: PartialEvalRule::Fold,
+        effects: EffectRule::Pure,
+    };
 
-impl Diagonal for MeanSlope {
-    fn coefficient<V>(
-        SlopeContext {
-            op, input, bind, ..
-        }: SlopeContext<'_, V>,
-    ) -> Result<V> {
+    fn coefficient<T: Trace>(
+        trace: &mut T,
+        Operand { op, input, .. }: Operand<'_>,
+    ) -> Result<T::Value> {
         use Primitive::*;
         let scalar = |n| Scalar(n, input.dtype);
         let Mean(axes, _) = op else {
@@ -34,6 +28,6 @@ impl Diagonal for MeanSlope {
             n.checked_mul(input.shape.dims()[axis])
                 .ok_or(crate::Error::ShapeElementCountOverflow)
         })?;
-        bind(scalar(1. / count as f64), &[])
+        trace.bind(scalar(1. / count as f64), &[])
     }
 }

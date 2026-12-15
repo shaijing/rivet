@@ -1,40 +1,34 @@
+use crate::Result;
+use crate::ir::Primitive;
 use crate::ops::definitions::*;
-use crate::{
-    Result,
-    ir::{
-        Primitive,
-        linear::nonlinear::{Diagonal, SlopeContext, Source},
-    },
-};
 
-pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Abs,
-    abstract_eval: AbstractEvalRule::Preserve,
-    jvp: JvpRule::diagonal::<AbsSlope>(),
-    batching: BatchingRule::Unary,
-    jet: JetRule::Chain,
-    partial_eval: PartialEvalRule::Fold,
-    effects: EffectRule::Pure,
-};
+pub(crate) struct Rule;
 
-struct AbsSlope;
+impl PrimitiveRule for Rule {
+    const DEF: PrimitiveDef = PrimitiveDef {
+        family: RuleFamily::Abs,
+        abstract_eval: AbstractEvalRule::Preserve,
+        jvp: JvpRule::Diagonal,
+        batching: BatchingRule::Unary,
+        jet: JetRule::Chain,
+        partial_eval: PartialEvalRule::Fold,
+        effects: EffectRule::Pure,
+    };
 
-impl Diagonal for AbsSlope {
-    fn coefficient<V>(
-        SlopeContext {
-            input, read, bind, ..
-        }: SlopeContext<'_, V>,
-    ) -> Result<V> {
+    fn coefficient<T: Trace>(
+        trace: &mut T,
+        Operand { input, .. }: Operand<'_>,
+    ) -> Result<T::Value> {
         use Primitive::*;
         use Source::*;
         let scalar = |n| Scalar(n, input.dtype);
-        let x = read(Input(0))?;
-        let zero = bind(scalar(0.), &[])?;
-        let pos = bind(Less, &[&zero, &x])?;
-        let neg = bind(Less, &[&x, &zero])?;
-        let sign = bind(Sub, &[&pos, &neg])?;
+        let x = trace.read(Input(0))?;
+        let zero = trace.bind(scalar(0.), &[])?;
+        let pos = trace.bind(Less, &[&zero, &x])?;
+        let neg = trace.bind(Less, &[&x, &zero])?;
+        let sign = trace.bind(Sub, &[&pos, &neg])?;
         // Preserve a NaN slope without turning +/-infinity into NaN.
-        let ordered = bind(Eq, &[&x, &x])?;
-        bind(Div, &[&sign, &ordered])
+        let ordered = trace.bind(Eq, &[&x, &x])?;
+        trace.bind(Div, &[&sign, &ordered])
     }
 }

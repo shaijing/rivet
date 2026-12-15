@@ -4,19 +4,23 @@ use crate::{
     ir::linear::fragment::{Fragment, FragmentContext},
 };
 
-pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Index,
-    abstract_eval: AbstractEvalRule::Specific,
-    jvp: JvpRule::Direct(jvp),
-    batching: BatchingRule::Index,
-    jet: JetRule::Linear,
-    partial_eval: PartialEvalRule::Fold,
-    effects: EffectRule::Pure,
-};
+pub(crate) struct Rule;
 
-fn jvp(ctx: FragmentContext<'_>) -> Result<Fragment<usize>> {
-    let crate::ir::Primitive::Index(index) = ctx.op else {
-        unreachable!("registered primitive family")
+impl PrimitiveRule for Rule {
+    const DEF: PrimitiveDef = PrimitiveDef {
+        family: RuleFamily::Index,
+        abstract_eval: AbstractEvalRule::Specific,
+        jvp: JvpRule::Direct,
+        batching: BatchingRule::Index,
+        jet: JetRule::Linear,
+        partial_eval: PartialEvalRule::Fold,
+        effects: EffectRule::Pure,
     };
-    Ok(Fragment::Index(index.clone()))
+
+    fn fragment(ctx: FragmentContext<'_>) -> Result<Fragment<usize>> {
+        let crate::ir::Primitive::Index(index) = ctx.op else {
+            unreachable!("registered primitive family")
+        };
+        Ok(Fragment::Index(index.clone()))
+    }
 }

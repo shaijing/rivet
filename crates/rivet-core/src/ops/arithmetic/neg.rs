@@ -4,16 +4,20 @@ use crate::{
     ir::linear::fragment::{Fragment, FragmentContext},
 };
 
-pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Neg,
-    abstract_eval: AbstractEvalRule::Preserve,
-    jvp: JvpRule::Direct(jvp),
-    batching: BatchingRule::Unary,
-    jet: JetRule::Linear,
-    partial_eval: PartialEvalRule::Fold,
-    effects: EffectRule::Pure,
-};
+pub(crate) struct Rule;
 
-fn jvp(_: FragmentContext<'_>) -> Result<Fragment<usize>> {
-    Ok(Fragment::Neg)
+impl PrimitiveRule for Rule {
+    const DEF: PrimitiveDef = PrimitiveDef {
+        family: RuleFamily::Neg,
+        abstract_eval: AbstractEvalRule::Preserve,
+        jvp: JvpRule::Direct,
+        batching: BatchingRule::Unary,
+        jet: JetRule::Linear,
+        partial_eval: PartialEvalRule::Fold,
+        effects: EffectRule::Pure,
+    };
+
+    fn fragment(_: FragmentContext<'_>) -> Result<Fragment<usize>> {
+        Ok(Fragment::Neg)
+    }
 }

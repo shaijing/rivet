@@ -2,11 +2,13 @@
 //! The copied primal trace already contains the original instruction.
 use super::{
     Action, Draft, LinearOp, Primitive, Program, ResidualId, TangentId, TensorSpec,
-    build::coefficient_op,
-    fragment::{Fragment, FragmentContext},
-    nonlinear::{self, Slope, Source},
+    build::coefficient_op, fragment::FragmentContext, nonlinear,
 };
-use crate::{Result, Tensor, ir::LinearizeRule};
+use crate::{
+    Result,
+    ir::LinearizeRule,
+    ops::trace::{Source, Trace},
+};
 use std::{collections::HashMap, sync::Arc};
 
 type JvpResult = Result<Option<TangentId>>;
@@ -47,13 +49,9 @@ pub(crate) enum Bilinear {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum JvpRule {
     Zero,
-    Direct(fn(FragmentContext<'_>) -> Result<Fragment<usize>>),
+    Direct,
     Bilinear(Bilinear),
-    Diagonal {
-        partial: fn(&Primitive, usize) -> nonlinear::Partial,
-        ir: Slope<usize>,
-        eager: Slope<Tensor>,
-    },
+    Diagonal,
     Guard,
     Checkpoint,
     Custom,
@@ -62,18 +60,10 @@ pub(crate) enum JvpRule {
 }
 
 impl JvpRule {
-    pub(crate) const fn diagonal<D: nonlinear::Diagonal>() -> Self {
-        Self::Diagonal {
-            partial: D::partial,
-            ir: D::coefficient::<usize>,
-            eager: D::coefficient::<Tensor>,
-        }
-    }
-
     pub(crate) const fn check_arity(self, arity: Option<usize>) {
         match self {
             Self::Bilinear(_) | Self::Guard => assert!(matches!(arity, Some(2))),
-            Self::Direct(_) | Self::Diagonal { .. } => assert!(matches!(arity, Some(1..))),
+            Self::Direct | Self::Diagonal => assert!(matches!(arity, Some(1..))),
             _ => {}
         }
     }
@@ -83,9 +73,9 @@ impl JvpRule {
     pub(crate) const fn linearize(self) -> LinearizeRule {
         match self {
             Self::Zero => LinearizeRule::Zero,
-            Self::Direct(_) | Self::Bilinear(Bilinear::Mul) => LinearizeRule::Direct,
+            Self::Direct | Self::Bilinear(Bilinear::Mul) => LinearizeRule::Direct,
             Self::Bilinear(Bilinear::Matmul) => LinearizeRule::Matrix,
-            Self::Diagonal { .. } => LinearizeRule::Diagonal,
+            Self::Diagonal => LinearizeRule::Diagonal,
             Self::Guard => LinearizeRule::Guard,
             Self::Checkpoint => LinearizeRule::Checkpoint,
             Self::Custom => LinearizeRule::Custom,
@@ -100,19 +90,19 @@ impl JvpContext<'_> {
         match self.step.op.rule().jvp {
             JvpRule::Zero => Ok(None),
             JvpRule::Bilinear(product) => self.bilinear(product),
-            JvpRule::Diagonal { ir, .. } => self.diagonal(ir),
+            JvpRule::Diagonal => self.diagonal(),
             JvpRule::Guard => Ok(self.ds[1]),
             JvpRule::Checkpoint => self.checkpoint(),
             JvpRule::Custom => self.custom(),
             JvpRule::Loop => self.loop_region(),
             JvpRule::Branch => self.branch(),
-            JvpRule::Direct(build) => {
+            JvpRule::Direct => {
                 let args = &self.step.args;
                 let active = [
                     self.ds[0].is_some(),
                     self.ds.get(1).is_some_and(Option::is_some),
                 ];
-                let fragment = build(FragmentContext {
+                let fragment = self.step.op.rule().family.fragment(FragmentContext {
                     op: &self.step.op,
                     input: self.program.spec(args[0]),
                     active,
@@ -237,33 +227,51 @@ impl JvpContext<'_> {
         Ok(total)
     }
 
-    fn diagonal(self, slope: Slope<usize>) -> JvpResult {
+    fn diagonal(self) -> JvpResult {
         let step = self.step;
         let draft = self.draft;
         let ds = self.ds;
         let mut residuals = self.residuals;
         let primal = self.primal;
         draft.diagonal(&step.op, ds, &step.spec.shape, |b, pos, input| {
-            let id = nonlinear::apply(
-                slope,
-                &step.op,
-                pos,
+            let mut trace = IrTrace {
+                primal,
+                args: &step.args,
+                output: self.output,
                 input,
-                |src| {
-                    Ok(match src {
-                        Source::Input(j) => step.args[j],
-                        Source::Output => self.output,
-                    })
-                },
-                |op, args| {
-                    let op = coefficient_op(op, input)?;
-                    let spec =
-                        op.infer(&args.iter().map(|&&a| primal.spec(a)).collect::<Vec<_>>())?;
-                    let ids = args.iter().map(|&&a| a).collect::<Vec<_>>();
-                    primal.push(op, &ids, &spec)
-                },
-            )?;
+            };
+            let id = nonlinear::coefficient(&mut trace, &step.op, pos, input)?;
             Ok(residuals.save(b, id, primal.spec(id)))
         })
+    }
+}
+
+/// Emit primal-side expressions without evaluating the tensor program.
+struct IrTrace<'a> {
+    primal: &'a mut crate::ir::Trace,
+    args: &'a [usize],
+    output: usize,
+    input: &'a TensorSpec,
+}
+
+impl Trace for IrTrace<'_> {
+    type Value = usize;
+    fn read(&self, source: Source) -> Result<usize> {
+        Ok(match source {
+            Source::Input(j) => self.args[j],
+            Source::Output => self.output,
+        })
+    }
+
+    fn bind(&mut self, op: Primitive, args: &[&usize]) -> Result<usize> {
+        let op = coefficient_op(op, self.input)?;
+        let spec = op.infer(
+            &args
+                .iter()
+                .map(|&&a| self.primal.spec(a))
+                .collect::<Vec<_>>(),
+        )?;
+        let ids = args.iter().map(|&&a| a).collect::<Vec<_>>();
+        self.primal.push(op, &ids, &spec)
     }
 }

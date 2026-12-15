@@ -107,33 +107,52 @@ Rust 对应入口为 `PrimitiveRegistry::register_with_lowerings`。所有后端
 
 ### 维护内置规则
 
-每个内置 Primitive 在独立的 Rust 模块中声明常量 `DEF`。例如 [Sin](../../crates/rivet-core/src/ops/math/sin.rs) 使用同一个系数公式构建 IR 和计算 eager 导数。
+每个内置 Primitive 在独立模块中实现 [`PrimitiveRule`](../../crates/rivet-core/src/ops/definitions.rs)。关联常量 `DEF` 提供静态元数据。以 [Sin](../../crates/rivet-core/src/ops/math/sin.rs) 为例，`coefficient` 描述求导系数 `cos(x)`，具体的执行方式由调用方提供的 [`Trace`](../../crates/rivet-core/src/ops/trace.rs) 决定。
 
 ```rust,ignore
-pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Sin,
-    abstract_eval: AbstractEvalRule::Preserve,
-    jvp: JvpRule::diagonal::<SinSlope>(),
-    batching: BatchingRule::Unary,
-    jet: JetRule::Chain,
-    partial_eval: PartialEvalRule::Fold,
-    effects: EffectRule::Pure,
-};
+pub(crate) struct Rule;
+
+impl PrimitiveRule for Rule {
+    const DEF: PrimitiveDef = PrimitiveDef {
+        family: RuleFamily::Sin,
+        abstract_eval: AbstractEvalRule::Preserve,
+        jvp: JvpRule::Diagonal,
+        batching: BatchingRule::Unary,
+        jet: JetRule::Chain,
+        partial_eval: PartialEvalRule::Fold,
+        effects: EffectRule::Pure,
+    };
+
+    fn coefficient<T: Trace>(trace: &mut T, _: Operand<'_>) -> Result<T::Value> {
+        use Primitive::*;
+        use Source::*;
+        trace.bind(Cos, &[&trace.read(Input(0))?])
+    }
+}
 ```
+
+`Trace::read` 按需获取输入或已有的主值输出，`Trace::bind` 在当前解释器中应用原语。比如 [Exp](../../crates/rivet-core/src/ops/math/exp.rs) 直接读取 `Source::Output`，无需再次计算指数。
+
+| 解释器 | `Trace::Value` | `bind` 的行为 |
+|---|---|---|
+| [IrTrace](../../crates/rivet-core/src/ir/linear/jvp.rs) | SSA 值编号 | 推导类型并向主值程序写入指令 |
+| [JetTrace](../../crates/rivet-core/src/ir/jet.rs) | Taylor 节点编号 | 复用已有节点或构造新表达式 |
+| [TapeTrace](../../crates/rivet-core/src/ir/linear/build.rs) | Tensor | 冻结 eager tape 时计算系数，按活跃输入放置常量 |
+| [EvalTrace](../../crates/rivet-core/src/ir/linear/nonlinear.rs) | Tensor | 在使用共享公式的 eager 反向规则中执行原语 |
 
 [线性化过程](../../crates/rivet-core/src/ir/linear/build.rs)先保留主值指令，再由 [JVP 构建器](../../crates/rivet-core/src/ir/linear/jvp.rs)按输入累加活跃切线的贡献。每条切线都可以是符号零。VJP 通过转置已验证的线性程序得到。
 
 | 声明 | 行为 |
 |---|---|
 | `JvpRule::Zero` | 比较和停止梯度等操作返回符号零 |
-| `JvpRule::Direct(jvp)` | 形状变换、加减等操作构造线性片段 |
+| `JvpRule::Direct` | 形状变换、加减等操作构造线性片段 |
 | `JvpRule::Bilinear(Bilinear::Mul)` | 逐元素乘法累加 `dx * y` 和 `x * dy`，跳过没有切线的项 |
 | `JvpRule::Bilinear(Bilinear::Matmul)` | 矩阵乘法按照同一规则累加，保留左右乘数顺序 |
-| `JvpRule::diagonal::<SinSlope>()` | 系数公式读取输入并构造 `cos(x)`，构建器生成 `cos(x) * dx` |
+| `JvpRule::Diagonal` | 系数公式读取输入并构造 `cos(x)`，构建器生成 `cos(x) * dx` |
 
-[Diagonal](../../crates/rivet-core/src/ir/linear/nonlinear.rs) 的 `coefficient` 只读取主值。`Source::Input(i)` 取第 i 个输入，`Source::Output` 复用当前指令的结果。例如 [Exp](../../crates/rivet-core/src/ops/math/exp.rs) 直接保存输出。编译期将公式分别实例化为 SSA 值和 Tensor 两个版本，JVP 构图及 Jet 使用 SSA 版本。可选的 `partial` 方法在读取主值前识别零导数和恒等映射，例如 `where_cond` 的条件输入和 `powf` 的特殊指数。分支、循环、检查点及自定义导数有各自的区域规则。
+`PrimitiveRule::partial` 在读取主值前识别零导数和恒等映射，例如 `where_cond` 的条件输入和 `powf` 的特殊指数。直接线性规则实现 `fragment`，对角规则实现 `coefficient`。分支、循环、检查点及自定义导数有各自的区域规则。
 
-新增内置原语时，在 [catalog](../../crates/rivet-core/src/ops/catalog) 中声明方言、签名和属性类型，在独立文件中定义规则，再将族名和模块名加入 [`define_primitives!` 清单](../../crates/rivet-core/src/ops/mod.rs)。[宏](../../crates/rivet-core/src/ops/definitions.rs)生成 `RuleFamily` 和静态 `BUILTINS` 数组，编译时核对每个 `DEF` 的归属。Rust 和 Python 查询到的 `linearize` 分类由 JVP 规则在编译期推导。
+新增内置原语时，在 [catalog](../../crates/rivet-core/src/ops/catalog) 中声明方言、签名和属性类型，在独立文件中定义规则，再将族名和模块名加入 [`define_primitives!` 清单](../../crates/rivet-core/src/ops/mod.rs)。[宏](../../crates/rivet-core/src/ops/definitions.rs)生成 `RuleFamily` 和静态 `BUILTINS` 数组，编译时核对每个 `DEF` 的归属。清单同时生成按族分发的穷尽 `match`。编译器根据具体的 `Trace` 类型单态化泛型方法，新增解释器无需在注册表中添加函数指针。Rust 和 Python 查询到的 `linearize` 分类由 JVP 规则在编译期推导。
 
 [能力索引](../../crates/rivet-core/src/ir/registry/catalog.rs)在编译期按 `OpKind` 和方言形式构建，检查重复、缺失和固定参数数量。对于 `index_add` 和 `scatter_add`，一元形式使用 `Index`，二元形式使用 `IndexedAdd`。查询时用规范名称和参数数量定位规则，避免依赖规则表的位置。
 

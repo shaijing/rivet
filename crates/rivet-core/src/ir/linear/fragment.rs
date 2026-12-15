@@ -109,10 +109,13 @@ impl Fragment<usize> {
         input: &super::TensorSpec,
         active: [bool; 2],
     ) -> Result<Option<Self>> {
-        let super::JvpRule::Direct(build) = op.rule().jvp else {
+        let super::JvpRule::Direct = op.rule().jvp else {
             return Ok(None);
         };
-        build(FragmentContext { op, input, active }).map(Some)
+        op.rule()
+            .family
+            .fragment(FragmentContext { op, input, active })
+            .map(Some)
     }
 }
 

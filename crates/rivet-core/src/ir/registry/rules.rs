@@ -169,14 +169,14 @@ impl Primitive {
         }
     }
     pub(in crate::ir) fn stops_input(&self, pos: usize) -> bool {
-        use crate::ir::linear::{JvpRule, nonlinear::Partial};
+        use crate::{ir::linear::JvpRule, ops::trace::Partial};
         match self.rule().jvp {
             JvpRule::Zero => true,
             JvpRule::Guard | JvpRule::Branch | JvpRule::Custom => pos == 0,
             JvpRule::Loop => {
                 matches!(self,Self::Loop(l) if !l.scan() && (pos==1||(!l.info.counted&&pos==2)))
             }
-            JvpRule::Diagonal { partial, .. } => partial(self, pos) == Partial::Zero,
+            JvpRule::Diagonal => self.rule().family.partial(self, pos) == Partial::Zero,
             _ => false,
         }
     }

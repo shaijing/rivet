@@ -40,27 +40,24 @@ impl ArithmeticRule {
             Self::Sub if position == 0 => Ok(grad.clone()),
             Self::Sub | Self::Neg => grad.neg(),
             Self::Polar { angle, lhs, rhs } => {
-                use crate::ir::{
-                    TensorSpec,
-                    linear::nonlinear::{self, Source},
+                use crate::{
+                    ir::{TensorSpec, linear::nonlinear},
+                    ops::trace::Source,
                 };
-                let factor = nonlinear::coefficient(
-                    &nonlinear::polar(*angle),
-                    position,
-                    &TensorSpec::of(grad),
-                    |src| match src {
+                let input = TensorSpec::of(grad);
+                let mut trace = nonlinear::EvalTrace {
+                    input: &input,
+                    read: |src| match src {
                         Source::Input(0) => ctx.input(lhs, 0),
                         Source::Input(1) => ctx.input(rhs, 1),
                         _ => unreachable!("polar derivatives read the two inputs"),
                     },
-                    |op, args| {
-                        let result = op.execute(args)?;
-                        if args.is_empty() && grad.device().is_cuda() {
-                            result.to_device(grad.device())
-                        } else {
-                            Ok(result)
-                        }
-                    },
+                };
+                let factor = nonlinear::coefficient(
+                    &mut trace,
+                    &nonlinear::polar(*angle),
+                    position,
+                    &input,
                 )?;
                 grad.mul(&factor)
             }

@@ -88,26 +88,20 @@ impl UnaryRule {
             return self.op.cuda_product(&x, grad);
         }
         if let LocalOp::Numeric(Unary::Special(op)) = self.op {
-            use crate::ir::linear::nonlinear::{Source, coefficient};
-            use crate::autograd::{Primitive, TensorSpec};
+            use crate::{
+                ir::{Primitive, TensorSpec, linear::nonlinear},
+                ops::trace::Source,
+            };
             let x = cast(&ctx.input(&self.input, 0)?, DType::F64)?;
-            let slope = coefficient(
-                &Primitive::Special(op),
-                0,
-                &TensorSpec::of(&x),
-                |source| match source {
+            let input = TensorSpec::of(&x);
+            let mut trace = nonlinear::EvalTrace {
+                input: &input,
+                read: |source| match source {
                     Source::Input(_) => Ok(x.clone()),
                     Source::Output => x.special(op),
                 },
-                |p, args| {
-                    let result = p.execute(args)?;
-                    if args.is_empty() && grad.device().is_cuda() {
-                        result.to_device(grad.device())
-                    } else {
-                        Ok(result)
-                    }
-                },
-            )?;
+            };
+            let slope = nonlinear::coefficient(&mut trace, &Primitive::Special(op), 0, &input)?;
             return cast(&slope.mul(&cast(grad, DType::F64)?)?, grad.dtype());
         }
         if let LocalOp::Power(n) = self.op {

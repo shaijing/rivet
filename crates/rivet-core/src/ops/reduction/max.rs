@@ -1,12 +1,20 @@
-use crate::ir::linear::nonlinear::ReductionSlope;
+use crate::Result;
 use crate::ops::definitions::*;
 
-pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Max,
-    abstract_eval: AbstractEvalRule::Specific,
-    jvp: JvpRule::diagonal::<ReductionSlope>(),
-    batching: BatchingRule::Reduce,
-    jet: JetRule::Chain,
-    partial_eval: PartialEvalRule::Fold,
-    effects: EffectRule::Pure,
-};
+pub(crate) struct Rule;
+
+impl PrimitiveRule for Rule {
+    const DEF: PrimitiveDef = PrimitiveDef {
+        family: RuleFamily::Max,
+        abstract_eval: AbstractEvalRule::Specific,
+        jvp: JvpRule::Diagonal,
+        batching: BatchingRule::Reduce,
+        jet: JetRule::Chain,
+        partial_eval: PartialEvalRule::Fold,
+        effects: EffectRule::Pure,
+    };
+
+    fn coefficient<T: Trace>(trace: &mut T, operand: Operand<'_>) -> Result<T::Value> {
+        crate::ir::linear::nonlinear::reduction_slope(trace, operand)
+    }
+}

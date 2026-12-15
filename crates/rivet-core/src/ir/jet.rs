@@ -1,11 +1,8 @@
 //! Taylor-mode transform of a pure scalar or array program. The lowered
 //! result is ordinary SSA, so all its coefficient slots can be differentiated.
 //! A missing positive-degree term denotes an exact structural zero.
-use super::{
-    Expr, Primitive, Program, TensorSpec,
-    linear::nonlinear::{self, Source},
-    make_ir,
-};
+use super::{Expr, Primitive, Program, TensorSpec, linear::nonlinear, make_ir};
+use crate::ops::trace::{Source, Trace};
 use crate::{Error, Result, Special, Tensor};
 use std::collections::HashMap;
 
@@ -128,6 +125,26 @@ struct Expansion<'a> {
     shared: HashMap<Shared, usize>,
 }
 
+/// Reuse the Taylor expansion's node cache for coefficient expressions.
+struct JetTrace<'a, 'b> {
+    expansion: &'a mut Expansion<'b>,
+    args: &'a [usize],
+    output: usize,
+}
+
+impl Trace for JetTrace<'_, '_> {
+    type Value = usize;
+    fn read(&self, source: Source) -> Result<usize> {
+        Ok(match source {
+            Source::Input(j) => self.args[j],
+            Source::Output => self.output,
+        })
+    }
+    fn bind(&mut self, op: Primitive, args: &[&usize]) -> Result<usize> {
+        self.expansion.bind(op, args.iter().map(|&&v| v).collect())
+    }
+}
+
 impl Expansion<'_> {
     fn primal(&self, id: usize) -> &Expr {
         self.nodes[id].terms[0].as_ref().expect("primal slot")
@@ -200,22 +217,12 @@ impl Expansion<'_> {
                 self.bind(Primitive::Mul, vec![id, j])?
             }
             _ => {
-                let super::linear::JvpRule::Diagonal { ir, .. } = op.rule().jvp else {
-                    return Err(super::invalid("missing jet coefficient rule"));
+                let mut trace = JetTrace {
+                    expansion: self,
+                    args: &args,
+                    output: id,
                 };
-                nonlinear::apply(
-                    ir,
-                    &op,
-                    pos,
-                    &input,
-                    |source| {
-                        Ok(match source {
-                            Source::Input(i) => args[i],
-                            Source::Output => id,
-                        })
-                    },
-                    |op, values| self.bind(op, values.iter().map(|&&v| v).collect()),
-                )?
+                nonlinear::coefficient(&mut trace, &op, pos, &input)?
             }
         };
         self.nodes[id].slopes[pos] = Some(slope);

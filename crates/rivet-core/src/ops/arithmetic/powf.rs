@@ -1,25 +1,20 @@
+use crate::Result;
+use crate::ir::Primitive;
 use crate::ops::definitions::*;
-use crate::{
-    Result,
-    ir::{
-        Primitive,
-        linear::nonlinear::{Diagonal, Partial, SlopeContext, Source},
-    },
-};
 
-pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Powf,
-    abstract_eval: AbstractEvalRule::Preserve,
-    jvp: JvpRule::diagonal::<PowfSlope>(),
-    batching: BatchingRule::Unary,
-    jet: JetRule::Chain,
-    partial_eval: PartialEvalRule::Fold,
-    effects: EffectRule::Pure,
-};
+pub(crate) struct Rule;
 
-struct PowfSlope;
+impl PrimitiveRule for Rule {
+    const DEF: PrimitiveDef = PrimitiveDef {
+        family: RuleFamily::Powf,
+        abstract_eval: AbstractEvalRule::Preserve,
+        jvp: JvpRule::Diagonal,
+        batching: BatchingRule::Unary,
+        jet: JetRule::Chain,
+        partial_eval: PartialEvalRule::Fold,
+        effects: EffectRule::Pure,
+    };
 
-impl Diagonal for PowfSlope {
     fn partial(op: &Primitive, _: usize) -> Partial {
         match op {
             Primitive::Powf(0.) => Partial::Zero,
@@ -28,15 +23,10 @@ impl Diagonal for PowfSlope {
         }
     }
 
-    fn coefficient<V>(
-        SlopeContext {
-            op,
-            input,
-            read,
-            bind,
-            ..
-        }: SlopeContext<'_, V>,
-    ) -> Result<V> {
+    fn coefficient<T: Trace>(
+        trace: &mut T,
+        Operand { op, input, .. }: Operand<'_>,
+    ) -> Result<T::Value> {
         use Primitive::*;
         use Source::*;
         let scalar = |n| Scalar(n, input.dtype);
@@ -44,10 +34,10 @@ impl Diagonal for PowfSlope {
             unreachable!("registered primitive family")
         };
         if matches!(p, 0. | 1.) {
-            return bind(scalar(*p), &[]);
+            return trace.bind(scalar(*p), &[]);
         }
-        let scale = bind(scalar(*p), &[])?;
-        let power = bind(Powf(*p - 1.), &[&read(Input(0))?])?;
-        bind(Mul, &[&scale, &power])
+        let scale = trace.bind(scalar(*p), &[])?;
+        let power = trace.bind(Powf(*p - 1.), &[&trace.read(Input(0))?])?;
+        trace.bind(Mul, &[&scale, &power])
     }
 }

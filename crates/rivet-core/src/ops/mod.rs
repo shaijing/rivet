@@ -10,6 +10,7 @@ pub use schema::*;
 pub use semantics::*;
 
 mod registry;
+pub(crate) mod trace;
 pub use registry::BackendOp;
 
 #[macro_use]
