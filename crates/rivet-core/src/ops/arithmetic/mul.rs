@@ -1,9 +1,17 @@
+pub(crate) use crate::ir::linear::nonlinear::unsupported as coefficient;
 use crate::ir::linear::{JvpContext, JvpResult};
+use crate::ops::definitions::*;
 
-primitive! {
-    Mul, infer Binary, jvp Direct => emit(jvp),
-    batch Binary, jet Product, partial Fold, effects Pure,
-}
+pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
+    family: RuleFamily::Mul,
+    abstract_eval: AbstractEvalRule::Binary,
+    linearize: LinearizeRule::Direct,
+    jvp: JvpRule::Emit(jvp),
+    batching: BatchingRule::Binary,
+    jet: JetRule::Product,
+    partial_eval: PartialEvalRule::Fold,
+    effects: EffectRule::Pure,
+};
 
 fn jvp(mut ctx: JvpContext<'_>) -> JvpResult {
     let [(x, dx), (y, dy)] = ctx.binary_inputs();

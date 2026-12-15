@@ -107,13 +107,19 @@ Rust 对应入口为 `PrimitiveRegistry::register_with_lowerings`。所有后端
 
 ### 维护内置规则
 
-每个内置 Primitive 有独立的 Rust 模块。以 [乘法](../../crates/rivet-core/src/ops/arithmetic/mul.rs) 为例，`primitive!` 定义该模块的 `DEF`，包括推导规则、JVP 构造函数及其他变换的算法选择。
+每个内置 Primitive 有独立的 Rust 模块。以 [乘法](../../crates/rivet-core/src/ops/arithmetic/mul.rs) 为例，模块用 Rust 常量 `DEF` 声明规则，包括推导规则、JVP 构造函数及其他变换的算法选择。
 
 ```rust,ignore
-primitive! {
-    Mul, infer Binary, jvp Direct => emit(jvp),
-    batch Binary, jet Product, partial Fold, effects Pure,
-}
+pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
+    family: RuleFamily::Mul,
+    abstract_eval: AbstractEvalRule::Binary,
+    linearize: LinearizeRule::Direct,
+    jvp: JvpRule::Emit(jvp),
+    batching: BatchingRule::Binary,
+    jet: JetRule::Product,
+    partial_eval: PartialEvalRule::Fold,
+    effects: EffectRule::Pure,
+};
 
 fn jvp(mut ctx: JvpContext<'_>) -> JvpResult {
     let [(x, dx), (y, dy)] = ctx.binary_inputs();

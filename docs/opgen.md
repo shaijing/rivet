@@ -13,7 +13,7 @@
 | `rivet-core/src/ops/catalog.rs` | `staged_operations!`、方言和分解 | 领域声明分片 |
 | `rivet-core/src/ops/device.rs` | `device_operations!`、设备入口及别名 | 从调用形式生成，保持设备顺序 |
 | `rivet-core/src/ops/semantics.rs` | 属性、形状、类型和内存语义 | 数据归入 DSL，查询算法保留在 Rust |
-| `rivet-core/src/ops/definitions.rs` | `primitive!`、`define_primitives!`、`BUILTINS` | 从规则模板和覆盖项生成 |
+| `rivet-core/src/ops/definitions.rs` | `PrimitiveDef`、`define_primitives!`、`BUILTINS` | 从规则模板和覆盖项生成 |
 | `rivet-core/src/ir/registry/rules.rs` | 方言绑定和规则族映射 | 保留编译期完整性检查 |
 | `rivet-core/src/ir/primitive.rs` | 枚举、推导和执行 | 生成结构与分发，保留算法 |
 | `rivet-core/src/ir/portable/dialect.rs` | Pliron 操作与属性编解码 | 生成普通表示，特殊表示引用 Codec |

@@ -1,6 +1,13 @@
-primitive! {
-    Atan2, infer Binary, jvp Diagonal => emit(|ctx| ctx.diagonal()),
-    batch Binary, jet Chain, partial Fold, effects Pure,
-}
-
 pub(crate) use crate::ir::linear::nonlinear::polar_slope as coefficient;
+use crate::ops::definitions::*;
+
+pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
+    family: RuleFamily::Atan2,
+    abstract_eval: AbstractEvalRule::Binary,
+    linearize: LinearizeRule::Diagonal,
+    jvp: JvpRule::Emit(|ctx| ctx.diagonal()),
+    batching: BatchingRule::Binary,
+    jet: JetRule::Chain,
+    partial_eval: PartialEvalRule::Fold,
+    effects: EffectRule::Pure,
+};

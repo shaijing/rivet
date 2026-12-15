@@ -1,11 +1,18 @@
-primitive! {
-    WhereCond, infer Specific, jvp Diagonal => emit(|ctx| ctx.diagonal()),
-    batch Select, jet Chain, partial Fold, effects Pure,
-}
-
+use crate::ops::definitions::*;
 use crate::{
     Result,
     ir::{Primitive, TensorSpec, linear::nonlinear::Source},
+};
+
+pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
+    family: RuleFamily::WhereCond,
+    abstract_eval: AbstractEvalRule::Specific,
+    linearize: LinearizeRule::Diagonal,
+    jvp: JvpRule::Emit(|ctx| ctx.diagonal()),
+    batching: BatchingRule::Select,
+    jet: JetRule::Chain,
+    partial_eval: PartialEvalRule::Fold,
+    effects: EffectRule::Pure,
 };
 
 pub(crate) fn coefficient<V>(

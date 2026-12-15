@@ -1,11 +1,18 @@
-primitive! {
-    Mean, infer Specific, jvp Diagonal => emit(|ctx| ctx.diagonal()),
-    batch Reduce, jet Linear, partial Fold, effects Pure,
-}
-
+use crate::ops::definitions::*;
 use crate::{
     Result,
     ir::{Primitive, TensorSpec, linear::nonlinear::Source},
+};
+
+pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
+    family: RuleFamily::Mean,
+    abstract_eval: AbstractEvalRule::Specific,
+    linearize: LinearizeRule::Diagonal,
+    jvp: JvpRule::Emit(|ctx| ctx.diagonal()),
+    batching: BatchingRule::Reduce,
+    jet: JetRule::Linear,
+    partial_eval: PartialEvalRule::Fold,
+    effects: EffectRule::Pure,
 };
 
 pub(crate) fn coefficient<V>(
