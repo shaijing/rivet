@@ -24,8 +24,8 @@
 
 | 完成 | 优先级 | 工作项 | 价值 | 工作量 |
 |---|---|---|---|---|
-| [ ] | P0 | 修复 Factor、FactorJvp、FactorVjp 抽象推导 | 极高 | 小至中 |
-| [ ] | P0 | 修复 Pow 极小非零底数的梯度 | 极高 | 小至中 |
+| [x] | P0 | 修复 Factor、FactorJvp、FactorVjp 抽象推导 | 极高 | 小至中 |
+| [x] | P0 | 修复 Pow 极小非零底数的梯度 | 极高 | 小至中 |
 | [ ] | P0 | 建立抽象与具体推导一致性测试 | 极高 | 中 |
 | [ ] | P0 | 修复分支结果的批维推导 | 高 | 中 |
 | [ ] | P0 | 统一运行时检查与可观察行为描述 | 高 | 小至中 |
@@ -75,9 +75,9 @@
 
 ### P0-1 矩阵函数的抽象推导与具体推导分歧
 
-[Primitive::infer](../crates/rivet-core/src/ir/primitive.rs#L148) 对 Factor 调用 [MatrixFunction::output](../crates/rivet-core/src/ir/dense.rs#L73)，并检查 JVP/VJP 方向形状。[infer_symbolic](../crates/rivet-core/src/ir/symbolic.rs#L67) 缺少对应的 Factor 家族规则，默认分支 `_ => a.clone()` 会沿用首个输入的形状。
+[Primitive::infer](../crates/rivet-core/src/ir/primitive.rs#L148) 对 Factor 调用 [MatrixFunction::output](../crates/rivet-core/src/ir/dense.rs#L73)，并检查 JVP/VJP 方向形状。[infer_symbolic](../crates/rivet-core/src/ir/symbolic.rs#L67) 修复前缺少对应的 Factor 家族规则，默认分支 `_ => a.clone()` 会沿用首个输入的形状。
 
-复现时为 `Primitive::Factor(k)` 分别调用 `abstract_eval(&[m.value_type()])` 和 `infer(&[&m])`，其中 `m` 是 CPU 上的 `F64[2, 3]`。即使没有动态维度，结果也不同。
+修复前复现时为 `Primitive::Factor(k)` 分别调用 `abstract_eval(&[m.value_type()])` 和 `infer(&[&m])`，其中 `m` 是 CPU 上的 `F64[2, 3]`。即使没有动态维度，结果也不同。
 
 | k | 抽象求值实测 | 具体推导实测 | 应满足的契约 |
 |---|---|---|---|
@@ -87,27 +87,30 @@
 
 JAX 为 [QR](https://github.com/jax-ml/jax/blob/907b63dcc5/jax/_src/lax/linalg.py#L2096) 和 [SVD](https://github.com/jax-ml/jax/blob/907b63dcc5/jax/_src/lax/linalg.py#L2345) 显式推导输出。Rivet 应保持自己的打包约定，待多结果迁移后再更新表示。
 
-- [ ] 补齐 [Factor](../crates/rivet-core/src/ops/linalg/factor.rs)、FactorJvp、FactorVjp。JVP 方向与原输入同形，VJP 方向与原输出同形，分别验证返回形状。
-- [ ] 仅允许显式声明 Preserve 的规则直接返回输入形状。暂不支持的符号维度给出明确错误。
-- [ ] 遍历 MatrixFunction，覆盖方阵、长矩阵、宽矩阵、批量前缀、错误方向和非法秩，再扩展到所有 primitive。
-- [ ] 对相同可表示的具体输入，验证抽象值具体化后的 dtype、shape 与 infer 相同，语义非法输入两边均拒绝。设备、存储限制单独验证。
+- [x] 补齐 [Factor](../crates/rivet-core/src/ops/linalg/factor.rs)、FactorJvp、FactorVjp。JVP 方向与原输入同形，VJP 方向与原输出同形，分别验证返回形状。
+- [x] 仅允许显式声明 Preserve 的规则直接返回输入形状。暂不支持的符号维度给出明确错误。
+- [x] 遍历 MatrixFunction，覆盖方阵、长矩阵、宽矩阵、批量前缀、错误方向和非法秩。
+- [x] 对 Factor 家族验证抽象求值的 dtype、shape 与 infer 相同，语义非法输入两边均拒绝。
+- [ ] 将一致性测试扩展到所有 primitive，单独验证设备和存储限制。
 
 ### P0-2 极小底数的 Pow 梯度
 
+修复后，非零底数在零指数处使用 `(y / x) * x^0`，零底数使用安全除数 1。下述用例在 eager、线性化转置、IR 和 native 路径均返回 `dx = 0`。
+
 复现函数为 `f(x, y) = x.pow(y)`，输入为 CPU F64 标量 `x = 1e-310`、`y = 0`，VJP 种子为 1。
 
-| 路径 | 实测 dx |
+| 路径 | 修复前实测 dx |
 |---|---|
 | Eager vjp_many | 0 |
 | Program::grad 后解释执行 | NaN |
 | Program::grad 后编译执行 | NaN |
 | 固定零指数时的数学期望 | 0 |
 
-[Pow 的系数规则](../crates/rivet-core/src/ops/arithmetic/pow.rs) 对 `x == 0 && y == 0` 调整指数。极小非零 x 仍会计算 `x^(y-1)`，倒数溢出为无穷后与 0 相乘得到 NaN。对照 [eager 算术规则](../crates/rivet-core/src/autograd/rules/arithmetic.rs)、[native 代码生成](../crates/rivet-core/src/ir/codegen.rs)和 [JAX 的左右操作数 JVP](https://github.com/jax-ml/jax/blob/907b63dcc5/jax/_src/lax/lax.py#L6305)。JAX 区分整数与浮点指数，并未由此证明浮点路径能解决该案例。
+[Pow 的系数规则](../crates/rivet-core/src/ops/arithmetic/pow.rs) 修复前对 `x == 0 && y == 0` 调整指数。极小非零 x 仍会计算 `x^(y-1)`，倒数溢出为无穷后与 0 相乘得到 NaN。对照 [eager 算术规则](../crates/rivet-core/src/autograd/rules/arithmetic.rs)、[native 代码生成](../crates/rivet-core/src/ir/codegen.rs)和 [JAX 的左右操作数 JVP](https://github.com/jax-ml/jax/blob/907b63dcc5/jax/_src/lax/lax.py#L6305)。JAX 区分整数与浮点指数，并未由此证明浮点路径能解决该案例。
 
-- [ ] 在危险中间值产生前处理零指数，同时保留正底数处的混合偏导。对有限正 x，y 为 0 时先对 x 再对 y 求导应为 `1/x`，不能简单把整条导数路径替换为常量零。
-- [ ] 沿用 Rivet 对 ±0、零指数、负底数、NaN 和无穷的既有约定，分别检查 dx 和 dy。用可表示的普通正数验证混合偏导，用次正规数验证一阶稳定性。
-- [ ] 扩展 [autograd_boundaries.rs](../crates/rivet-core/tests/autograd_boundaries.rs)，覆盖 eager、线性化后转置、IR grad、native，以及共享指数广播。
+- [x] 在危险中间值产生前处理零指数，同时保留正底数处的混合偏导。对有限正 x，y 为 0 时先对 x 再对 y 求导应为 `1/x`，不能简单把整条导数路径替换为常量零。
+- [x] 沿用 Rivet 对 ±0、零指数、负底数、NaN 和无穷的既有约定，分别检查 dx 和 dy。用可表示的普通正数验证混合偏导，用次正规数验证一阶稳定性。
+- [x] 扩展 [autograd_boundaries.rs](../crates/rivet-core/tests/autograd_boundaries.rs)，覆盖 eager、线性化后转置、IR grad、native，以及共享指数广播。
 
 ### P0-3 共享选择器导致无关输出被提升为批量结果
 

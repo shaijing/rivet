@@ -132,17 +132,30 @@ impl Primitive {
                 constraints,
             });
         }
-        if matches!(
-            self,
-            Loop(_)
-                | Branch(_)
-                | Remat(_)
-                | Custom(_)
-                | Index(_)
-                | IndexedAdd(_)
-                | LoopGuard
-                | LoopIndex
-        ) {
+        // Packed lengths and derivative directions share the concrete matrix contract.
+        let factor = matches!(self, Factor(_) | FactorJvp(_) | FactorVjp(_));
+        if factor
+            && args
+                .iter()
+                .any(|arg| arg.shape.0.iter().any(|d| !matches!(d, DimExpr::Static(_))))
+        {
+            return Err(invalid(
+                "matrix factorization requires static operand dimensions",
+            ));
+        }
+        if factor
+            || matches!(
+                self,
+                Loop(_)
+                    | Branch(_)
+                    | Remat(_)
+                    | Custom(_)
+                    | Index(_)
+                    | IndexedAdd(_)
+                    | LoopGuard
+                    | LoopIndex
+            )
+        {
             let specs = inputs
                 .iter()
                 .map(|v| TensorSpec::from_abstract(v, &ShapeBindings::new(), Device::Cpu))
@@ -264,7 +277,9 @@ impl Primitive {
                 }
                 out
             }
-            _ => a.clone(),
+            DeviceCopy(_) => first.shape.clone(),
+            _ if self.rule().abstract_eval == super::AbstractEvalRule::Preserve => a.clone(),
+            _ => return Err(invalid("missing symbolic evaluation rule")),
         };
         let value = ValueType::tensor(dtype, shape, weak_type);
         Ok(AbstractEvaluation { value, constraints })

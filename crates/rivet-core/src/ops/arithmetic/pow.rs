@@ -39,14 +39,17 @@ impl PrimitiveRule for Rule {
         };
         let base_zero = is_zero(&x)?;
         if position == 0 {
-            // x^0 is constant, including at zero. Keep the original
-            // exponent elsewhere for higher derivatives.
+            // At y=0 use (y/x) * x^0 instead of y * x^-1. Dividing
+            // before taking a reciprocal avoids overflow for subnormal x
+            // and keeps the mixed derivative 1/x for positive bases.
             let exponent_zero = is_zero(&y)?;
-            let shift = trace.bind(Mul, &[&base_zero, &exponent_zero])?;
             let previous = trace.bind(Sub, &[&y, &one])?;
-            let safe = trace.bind(Add, &[&previous, &shift])?;
+            let safe = trace.bind(Add, &[&previous, &exponent_zero])?;
             let power = trace.bind(Pow, &[&x, &safe])?;
-            trace.bind(Mul, &[&y, &power])
+            let nonzero_base = trace.bind(WhereCond, &[&base_zero, &one, &x])?;
+            let divisor = trace.bind(WhereCond, &[&exponent_zero, &nonzero_base, &one])?;
+            let scale = trace.bind(Div, &[&y, &divisor])?;
+            trace.bind(Mul, &[&scale, &power])
         } else {
             // 0^y is constant for y>0. Mask before log, since
             // multiplying an evaluated log(0) by zero yields NaN.

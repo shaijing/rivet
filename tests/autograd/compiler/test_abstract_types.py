@@ -169,3 +169,26 @@ def test_symbolic_scan_can_specialize_to_empty_with_identity_carry():
         dc, dx = q.vjp()(c, x, (Tensor(1.0), x))
         assert dc.item() == 1 + n
         assert dx.shape == (n,)
+
+
+@pytest.mark.parametrize(("function", "shape"), [("pinv", (3, 2)), ("svd", (12,))])
+def test_factor_abstract_shapes(function, shape):
+    x = ValueType.tensor((2, 3), ElementType.F64)
+    y = ValueType.tensor(shape, ElementType.F64)
+    assert Primitive("factor", value=function).abstract_eval(x).value == y
+    jvp = Primitive("factor_jvp", value=function)
+    vjp = Primitive("factor_vjp", value=function)
+    assert jvp.abstract_eval(x, x).value == y
+    assert vjp.abstract_eval(x, y).value == x
+    with pytest.raises(ValueError, match="direction"):
+        jvp.abstract_eval(x, y)
+    with pytest.raises(ValueError, match="direction"):
+        vjp.abstract_eval(x, x)
+
+
+def test_factor_invalid_shapes():
+    det = Primitive("factor", value="det")
+    with pytest.raises(ValueError, match="square"):
+        det.abstract_eval(ValueType.tensor((2, 3), ElementType.F64))
+    with pytest.raises(ValueError, match="static operand dimensions"):
+        det.abstract_eval(ValueType.tensor(("N", "N"), ElementType.F64))

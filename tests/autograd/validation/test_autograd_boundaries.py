@@ -141,3 +141,16 @@ def test_fixed_base_exponent_derivatives(base):
         exact = 0.0 if base == 0.0 else base**2 * math.log(base) ** order
         for dx in (eager(y), staged(y)[0]):
             assert dx.item() == pytest.approx(exact, rel=1e-13, abs=0.0)
+
+
+def test_pow_subnormal_base_zero_exponent():
+    x = Tensor(1e-310, dtype="float64")
+    y = Tensor(0.0, dtype="float64")
+
+    def loss(a, b):
+        return a.pow(b)
+
+    p = make_ir(loss, x, y)
+    for dx, dy in (grad(loss, (0, 1))(x, y), p.grad()(x, y), p.grad().compile()(x, y)):
+        assert dx.numpy().item() == 0.0
+        assert dy.numpy().item() == pytest.approx(math.log(1e-310))

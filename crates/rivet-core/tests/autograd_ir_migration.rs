@@ -67,3 +67,47 @@ fn factor_calls_are_symbolic_and_check_direction_shapes() -> Result<()> {
     assert_eq!(result[1].to_vec::<f64>()?, [-0.25, 0., 0., -0.0625]);
     Ok(())
 }
+
+#[test]
+fn factor_abstract_contracts() -> Result<()> {
+    use MatrixFunction::*;
+    fn check(op: Primitive, inputs: &[&TensorSpec]) -> Option<TensorSpec> {
+        let types = inputs.iter().map(|x| x.value_type()).collect::<Vec<_>>();
+        let abstract_result = op.abstract_eval(&types).map(|r| r.value).ok();
+        let concrete = op.infer(inputs).ok();
+        assert_eq!(
+            abstract_result,
+            concrete.as_ref().map(TensorSpec::value_type),
+            "{op:?} {types:?}"
+        );
+        concrete
+    }
+    for f in [
+        Inverse, Det, Slogdet, Cholesky, MatrixExp, Solve, Qr, Lu, Eigh, Eig, Svd, Pinv,
+    ] {
+        for dims in [
+            &[][..],
+            &[3],
+            &[2, 2],
+            &[2, 3],
+            &[3, 2],
+            &[4, 5, 2, 3],
+            &[4, 2, 2],
+        ] {
+            let x = TensorSpec::new(dims, DType::F64, CPU)?;
+            let j = Primitive::FactorJvp(f);
+            let v = Primitive::FactorVjp(f);
+            let Some(y) = check(Primitive::Factor(f), &[&x]) else {
+                assert!(check(j, &[&x, &x]).is_none());
+                assert!(check(v, &[&x, &x]).is_none());
+                continue;
+            };
+            assert_eq!(check(j.clone(), &[&x, &x]).unwrap().shape, y.shape);
+            assert_eq!(check(v.clone(), &[&x, &y]).unwrap().shape, x.shape);
+            let bad = TensorSpec::new([99], DType::F64, CPU)?;
+            assert!(check(j, &[&x, &bad]).is_none());
+            assert!(check(v, &[&x, &bad]).is_none());
+        }
+    }
+    Ok(())
+}
