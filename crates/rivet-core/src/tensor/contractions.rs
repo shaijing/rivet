@@ -49,25 +49,7 @@ impl Tensor {
         }
         let a = self.normalize_axes(left)?;
         let b = rhs.normalize_axes(right)?;
-        let mut labels: Vec<_> = (self.rank()..self.rank() + rhs.rank()).collect();
-        for (&i, &j) in a.iter().zip(&b) {
-            if self.dims()[i] != rhs.dims()[j] {
-                return Err(invalid(
-                    "tensordot",
-                    "contracted dimensions must have equal lengths",
-                ));
-            }
-            labels[j] = i;
-        }
-        let lhs = Term {
-            tensor: self.clone(),
-            labels: (0..self.rank()).collect(),
-        };
-        let rhs = Term {
-            tensor: rhs.clone(),
-            labels,
-        };
-        Ok(lhs.contract(rhs, &BTreeSet::new())?.tensor)
+        dot(self, rhs, &a, &b)
     }
 
     /// Contract the final `count` axes of self with the first `count` axes of rhs.
@@ -87,35 +69,10 @@ impl Tensor {
     pub fn einsum(equation: &str, operands: &[&Self]) -> Result<Self> {
         let first = *operands.first().ok_or(Error::EmptyTensorList)?;
         check_float(first, "einsum")?;
-        let (terms, output) = parse(equation, operands)?;
-        let mut remaining = BTreeMap::new();
-        for term in &terms {
-            for label in &term.labels {
-                *remaining.entry(*label).or_insert(0usize) += 1;
-            }
+        for other in operands {
+            check_peer(first, other)?;
         }
-        // Reduce axes as soon as their last use has been reached. Singleton
-        // terms such as "ii->i" remain zero-copy through the final reorder.
-        let mut current: Option<Term> = None;
-        for term in terms {
-            for label in &term.labels {
-                *remaining.get_mut(label).expect("input label counted") -= 1;
-            }
-            let keep: BTreeSet<_> = output
-                .iter()
-                .copied()
-                .chain(remaining.iter().filter_map(|(&k, &v)| (v > 0).then_some(k)))
-                .collect();
-            current = Some(match current {
-                None => term.sum_unused(&keep)?,
-                Some(lhs) => {
-                    let mut required = keep.clone();
-                    required.extend(&lhs.labels);
-                    lhs.contract(term.sum_unused(&required)?, &keep)?
-                }
-            });
-        }
-        current.ok_or(Error::EmptyTensorList)?.reorder(&output)
+        einsum(equation, operands)
     }
 
     /// Normalize trailing features using population variance and optional
@@ -235,12 +192,139 @@ impl Tensor {
     }
 }
 
-struct Term {
-    tensor: Tensor,
+// One contraction planner for eager tensors and traced expressions. Only
+// the leaf operations and the empty-product edge depend on the interpreter.
+pub(crate) trait Operand: Clone {
+    fn alias(&self) -> Self;
+    fn dims(&self) -> &[usize];
+    fn rank(&self) -> usize {
+        self.dims().len()
+    }
+    fn diagonal(&self, offset: isize, i: usize, j: usize) -> Result<Self>;
+    fn sum_dims(&self, axes: &[isize], keep: bool) -> Result<Self>;
+    fn permute(&self, axes: &[usize]) -> Result<Self>;
+    fn unsqueeze(&self, axis: usize) -> Result<Self>;
+    fn broadcast_mul(&self, rhs: &Self) -> Result<Self>;
+    fn broadcast_as(&self, shape: &[usize]) -> Result<Self>;
+    fn reshape(&self, shape: Vec<usize>) -> Result<Self>;
+    fn view(&self, shape: Vec<usize>) -> Result<Self>;
+    fn matmul(&self, rhs: &Self) -> Result<Self>;
+    fn broadcast_matmul(&self, rhs: &Self) -> Result<Self>;
+    fn empty_product(&self, rhs: &Self, out: Vec<usize>) -> Result<Self>;
+}
+
+impl Operand for Tensor {
+    fn alias(&self) -> Self {
+        self.untracked_alias()
+    }
+    fn dims(&self) -> &[usize] {
+        self.dims()
+    }
+    fn diagonal(&self, offset: isize, i: usize, j: usize) -> Result<Self> {
+        self.diagonal(offset, i, j)
+    }
+    fn sum_dims(&self, axes: &[isize], keep: bool) -> Result<Self> {
+        self.sum_dims(axes, keep)
+    }
+    fn permute(&self, axes: &[usize]) -> Result<Self> {
+        self.permute(axes)
+    }
+    fn unsqueeze(&self, axis: usize) -> Result<Self> {
+        self.unsqueeze(axis)
+    }
+    fn broadcast_mul(&self, rhs: &Self) -> Result<Self> {
+        self.broadcast_mul(rhs)
+    }
+    fn broadcast_as(&self, shape: &[usize]) -> Result<Self> {
+        self.broadcast_as(shape)
+    }
+    fn reshape(&self, shape: Vec<usize>) -> Result<Self> {
+        self.reshape(shape)
+    }
+    fn view(&self, shape: Vec<usize>) -> Result<Self> {
+        self.view(shape)
+    }
+    fn matmul(&self, rhs: &Self) -> Result<Self> {
+        self.matmul(rhs)
+    }
+    fn broadcast_matmul(&self, rhs: &Self) -> Result<Self> {
+        self.broadcast_matmul(rhs)
+    }
+    fn empty_product(&self, right: &Self, out: Vec<usize>) -> Result<Self> {
+        let tensor = Tensor::zeros(out, self.dtype(), self.device())?;
+        // An empty contracted axis can still yield a nonempty output.
+        // Preserve both edges without creating enormous broadcast views.
+        let tensor = tensor.record([self, right], || {
+            use crate::autograd::{ShapeRule, VjpRule};
+            Ok(VjpRule::Shape(ShapeRule::EmptyProduct(Box::new([
+                self.shape().clone(),
+                right.shape().clone(),
+            ]))))
+        })?;
+        Ok(tensor)
+    }
+}
+
+pub(crate) fn einsum<T: Operand>(equation: &str, operands: &[&T]) -> Result<T> {
+    let (terms, output) = parse(equation, operands)?;
+    let mut remaining = BTreeMap::new();
+    for term in &terms {
+        for label in &term.labels {
+            *remaining.entry(*label).or_insert(0usize) += 1;
+        }
+    }
+    // Reduce axes as soon as their last use has been reached. Singleton
+    // terms such as "ii->i" remain zero-copy through the final reorder.
+    let mut current: Option<Term<T>> = None;
+    for term in terms {
+        for label in &term.labels {
+            *remaining.get_mut(label).expect("input label counted") -= 1;
+        }
+        let keep: BTreeSet<_> = output
+            .iter()
+            .copied()
+            .chain(remaining.iter().filter_map(|(&k, &v)| (v > 0).then_some(k)))
+            .collect();
+        current = Some(match current {
+            None => term.sum_unused(&keep)?,
+            Some(lhs) => {
+                let mut required = keep.clone();
+                required.extend(&lhs.labels);
+                lhs.contract(term.sum_unused(&required)?, &keep)?
+            }
+        });
+    }
+    current.ok_or(Error::EmptyTensorList)?.reorder(&output)
+}
+
+pub(crate) fn dot<T: Operand>(a: &T, b: &T, left: &[usize], right: &[usize]) -> Result<T> {
+    let mut labels: Vec<_> = (a.rank()..a.rank() + b.rank()).collect();
+    for (&i, &j) in left.iter().zip(right) {
+        if a.dims()[i] != b.dims()[j] {
+            return Err(invalid(
+                "tensordot",
+                "contracted dimensions must have equal lengths",
+            ));
+        }
+        labels[j] = i;
+    }
+    let lhs = Term {
+        tensor: a.clone(),
+        labels: (0..a.rank()).collect(),
+    };
+    let rhs = Term {
+        tensor: b.clone(),
+        labels,
+    };
+    Ok(lhs.contract(rhs, &BTreeSet::new())?.tensor)
+}
+
+struct Term<T> {
+    tensor: T,
     labels: Vec<usize>,
 }
 
-impl Term {
+impl<T: Operand> Term<T> {
     fn diagonalize(mut self) -> Result<Self> {
         let mut i = 0;
         while i < self.labels.len() {
@@ -282,7 +366,7 @@ impl Term {
             .expect("known label")
     }
 
-    fn reorder(&self, order: &[usize]) -> Result<Tensor> {
+    fn reorder(&self, order: &[usize]) -> Result<T> {
         if self.labels == order {
             return Ok(self.tensor.clone());
         }
@@ -343,16 +427,7 @@ impl Term {
             b[rank + i] = size;
         }
         if out.contains(&0) || a[row_end..].contains(&0) {
-            let tensor = Tensor::zeros(out, left.dtype(), left.device())?;
-            // An empty contracted axis can still yield a nonempty output.
-            // Preserve both edges without creating enormous broadcast views.
-            let tensor = tensor.record([&left, &right], || {
-                use crate::autograd::{ShapeRule, VjpRule};
-                Ok(VjpRule::Shape(ShapeRule::EmptyProduct(Box::new([
-                    left.shape().clone(),
-                    right.shape().clone(),
-                ]))))
-            })?;
+            let tensor = left.empty_product(&right, out)?;
             return Ok(Self { tensor, labels });
         }
         let m = checked_element_count(&a[rank..row_end])?;
@@ -417,7 +492,7 @@ fn labels(spec: &str, rank: Option<usize>, ellipsis: usize) -> Result<Vec<usize>
         .collect())
 }
 
-fn parse(equation: &str, operands: &[&Tensor]) -> Result<(Vec<Term>, Vec<usize>)> {
+fn parse<T: Operand>(equation: &str, operands: &[&T]) -> Result<(Vec<Term<T>>, Vec<usize>)> {
     let eq: String = equation
         .chars()
         .filter(|c| !c.is_ascii_whitespace())
@@ -442,7 +517,6 @@ fn parse(equation: &str, operands: &[&Tensor]) -> Result<(Vec<Term>, Vec<usize>)
     let mut counts = BTreeMap::new();
     let mut terms = Vec::with_capacity(operands.len());
     for (piece, &tensor) in pieces.into_iter().zip(operands) {
-        check_peer(operands[0], tensor)?;
         let labels = labels(piece, Some(tensor.rank()), ellipsis)?;
         for (&label, &size) in labels.iter().zip(tensor.dims()) {
             *counts.entry(label).or_insert(0usize) += 1;
@@ -458,7 +532,7 @@ fn parse(equation: &str, operands: &[&Tensor]) -> Result<(Vec<Term>, Vec<usize>)
         }
         terms.push(
             Term {
-                tensor: tensor.untracked_alias(),
+                tensor: tensor.alias(),
                 labels,
             }
             .diagonalize()?,

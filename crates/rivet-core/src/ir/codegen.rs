@@ -372,6 +372,23 @@ impl Emitter<'_> {
                 ),
                 Powf(n) => format!("pow({a}, {})", literal(*n)),
                 Neg => format!("-{a}"),
+                Log1p if step.spec.dtype == DType::F32 => format!("log1pf({a})"),
+                Expm1 if step.spec.dtype == DType::F32 => format!("expm1f({a})"),
+                Log1p => format!("log1p({a})"),
+                Expm1 => format!("expm1({a})"),
+                Asin => format!("asin({a})"),
+                Acos => format!("acos({a})"),
+                Atan => format!("atan({a})"),
+                Sinh => format!("sinh({a})"),
+                Cosh => format!("cosh({a})"),
+                Asinh => format!("asinh({a})"),
+                Acosh => format!("acosh({a})"),
+                Atanh => format!("atanh({a})"),
+                Softplus => format!("fmax({a},0.0) + log1p(exp(-fabs({a})))"),
+                Deg2Rad => format!("{a} * {}", literal(std::f64::consts::PI / 180.)),
+                Rad2Deg => format!("{a} * {}", literal(180. / std::f64::consts::PI)),
+                Copy | Contiguous | ForceContiguous => a,
+                Floor => format!("floor({a})"),
                 Sin => format!("sin({a})"),
                 Cos => format!("cos({a})"),
                 // ElementwiseOp computes these three in storage precision.
@@ -393,6 +410,9 @@ impl Emitter<'_> {
                         }
                         _ => format!("{name}({a})"),
                     }
+                }
+                DeviceCopy(_) | Factor(_) | FactorJvp(_) | FactorVjp(_) => {
+                    unreachable!("matrix factorization requires interpreter")
                 }
                 LoopIndex | LoopGuard => unreachable!("interpreted control flow"),
                 Custom(_) | Cast(_) | Reshape(_) | StopGradient | Permute(_) | Broadcast(_) => a,

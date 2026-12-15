@@ -39,6 +39,8 @@ pub(in crate::ir) fn native(kind: RuleFamily, name: OpKind) -> LoweringRule {
     use LoweringRule::*;
     use RuleFamily::*;
     match kind {
+        DeviceCopy => Unsupported("device transfers require interpreter"),
+        Factor | FactorJvp | FactorVjp => Unsupported("matrix function requires interpreter"),
         Branch | LoopGuard | LoopIndex => Unsupported("requires interpreted control flow"),
         Special if native_symbol(name).is_none() => Unsupported("no native math symbol"),
         Loop | Random => Host,
@@ -46,14 +48,18 @@ pub(in crate::ir) fn native(kind: RuleFamily, name: OpKind) -> LoweringRule {
         Abs | Minimum | Maximum | Eq | Ne | Le | Ge => Kernel,
         Checkpoint | Custom => Inline,
         Constant | Scalar | Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Matmul | Index
-        | IndexedAdd | Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Special | Powf
-        | Sum | Mean | Reshape | Permute | Broadcast | Cast | Less | StopGradient => Kernel,
+        | IndexedAdd | Neg | Floor | Copy | Contiguous | ForceContiguous | Sin | Cos | Log1p
+        | Expm1 | Asin | Acos | Atan | Sinh | Cosh | Asinh | Acosh | Atanh | Deg2Rad | Rad2Deg
+        | Softplus | Exp | Log | Tanh | Sqrt | Sigmoid | Special | Powf | Sum | Mean | Reshape
+        | Permute | Broadcast | Cast | Less | StopGradient => Kernel,
     }
 }
 pub(in crate::ir) fn cuda(kind: RuleFamily, name: OpKind) -> LoweringRule {
     use LoweringRule::*;
     use RuleFamily::*;
     match kind {
+        DeviceCopy => Unsupported("device transfers require interpreter"),
+        Factor | FactorJvp | FactorVjp => Unsupported("matrix function requires interpreter"),
         Branch | Loop | LoopGuard | LoopIndex => Unsupported("no CUDA control-flow lowering"),
         Random => Unsupported("no CUDA random stream lowering"),
         WhereCond | Min | Max => Kernel,
@@ -63,8 +69,10 @@ pub(in crate::ir) fn cuda(kind: RuleFamily, name: OpKind) -> LoweringRule {
         }
         Checkpoint | Custom => Inline,
         Constant | Scalar | Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Matmul | Index
-        | IndexedAdd | Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Special | Powf
-        | Sum | Mean | Reshape | Permute | Broadcast | Cast | Less | StopGradient => Kernel,
+        | IndexedAdd | Neg | Floor | Copy | Contiguous | ForceContiguous | Sin | Cos | Log1p
+        | Expm1 | Asin | Acos | Atan | Sinh | Cosh | Asinh | Acosh | Atanh | Deg2Rad | Rad2Deg
+        | Softplus | Exp | Log | Tanh | Sqrt | Sigmoid | Special | Powf | Sum | Mean | Reshape
+        | Permute | Broadcast | Cast | Less | StopGradient => Kernel,
     }
 }
 impl Primitive {

@@ -214,7 +214,7 @@ fn axis(tensor: &Tensor, dim: isize) -> PyResult<usize> {
     tensor.normalize_axis(dim).map_err(input_error)
 }
 
-mod advanced;
+pub(crate) mod advanced;
 mod autograd;
 mod basic;
 mod contractions;

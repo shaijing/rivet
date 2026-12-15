@@ -10,6 +10,19 @@ use crate::{
 
 pub(crate) fn unary_op(rule: &UnaryRule) -> Option<Primitive> {
     Some(match rule.forward()?.0 {
+        LocalOp::Log1p => Primitive::Log1p,
+        LocalOp::Expm1 => Primitive::Expm1,
+        LocalOp::Numeric(Unary::Asin) => Primitive::Asin,
+        LocalOp::Numeric(Unary::Acos) => Primitive::Acos,
+        LocalOp::Numeric(Unary::Atan) => Primitive::Atan,
+        LocalOp::Numeric(Unary::Sinh) => Primitive::Sinh,
+        LocalOp::Numeric(Unary::Cosh) => Primitive::Cosh,
+        LocalOp::Numeric(Unary::Asinh) => Primitive::Asinh,
+        LocalOp::Numeric(Unary::Acosh) => Primitive::Acosh,
+        LocalOp::Numeric(Unary::Atanh) => Primitive::Atanh,
+        LocalOp::Numeric(Unary::Deg2Rad) => Primitive::Deg2Rad,
+        LocalOp::Numeric(Unary::Rad2Deg) => Primitive::Rad2Deg,
+        LocalOp::Numeric(Unary::Softplus) => Primitive::Softplus,
         LocalOp::Power(p) => Primitive::Powf(p),
         LocalOp::Exp => Primitive::Exp,
         LocalOp::Sqrt => Primitive::Sqrt,

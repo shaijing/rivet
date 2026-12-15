@@ -71,6 +71,10 @@ pub(super) fn encode(op: &Primitive) -> Result<Op> {
             Op::Constant(bits)
         }
         Primitive::Scalar(value, _) => Op::Scalar(value.to_bits()),
+        Primitive::DeviceCopy(d) => Op::DeviceCopy(d.to_string()),
+        Primitive::Factor(fun) => Op::Factor(fun.name().into()),
+        Primitive::FactorJvp(fun) => Op::FactorJvp(fun.name().into()),
+        Primitive::FactorVjp(fun) => Op::FactorVjp(fun.name().into()),
         Primitive::Powf(value) => Op::Powf(value.to_bits()),
         Primitive::Permute(order) => Op::Permute(order.clone()),
         Primitive::Sum(dims, keep) => Op::Sum(dims.clone(), *keep),

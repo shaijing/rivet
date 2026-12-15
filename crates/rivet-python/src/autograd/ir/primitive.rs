@@ -51,6 +51,18 @@ impl PyPrimitive {
             )));
         }
         let inner = match name {
+            "device_copy" => DeviceCopy(super::device_from_name(
+                &value.ok_or_else(|| missing("value"))?.extract::<String>()?,
+            )?),
+            "factor" | "factor_jvp" | "factor_vjp" => {
+                let function = value.ok_or_else(|| missing("value"))?.extract::<String>()?;
+                let f = rivet_core::ir::MatrixFunction::parse(&function).map_err(invalid)?;
+                match name {
+                    "factor" => Factor(f),
+                    "factor_jvp" => FactorJvp(f),
+                    _ => FactorVjp(f),
+                }
+            }
             "random_uniform" | "random_normal" => {
                 let key = key.ok_or_else(|| missing("key"))?.0;
                 let dtype = dtype_from_name(dtype.unwrap_or("float32"))?;
@@ -213,6 +225,22 @@ impl PyPrimitive {
             Some(draw.batch_rank())
         } else {
             None
+        }
+    }
+    #[getter]
+    fn target_device(&self) -> Option<String> {
+        match &self.inner {
+            Primitive::DeviceCopy(d) => Some(d.to_string()),
+            _ => None,
+        }
+    }
+    #[getter]
+    fn matrix_function(&self) -> Option<&'static str> {
+        match &self.inner {
+            Primitive::Factor(f) | Primitive::FactorJvp(f) | Primitive::FactorVjp(f) => {
+                Some(f.name())
+            }
+            _ => None,
         }
     }
     #[getter]

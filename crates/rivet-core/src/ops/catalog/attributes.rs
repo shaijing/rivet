@@ -1,6 +1,11 @@
 macro_rules! attributes {
     ($next:ident $($rest:tt)*) => { $next! { $($rest)* {
         typed {
+            DeviceCopy DeviceCopyOp "device_copy" "rivet.device_copy" 1 Transfer DataMovement Transfer Internal (Device);
+            Factor FactorOp "factor" "rivet.factor" 1 LinearAlgebra LinearAlgebra Pure Internal (super::MatrixFunction);
+            FactorJvp FactorJvpOp "factor_jvp" "rivet.factor_jvp" 2 LinearAlgebra LinearAlgebra Pure Internal (super::MatrixFunction);
+            FactorVjp FactorVjpOp "factor_vjp" "rivet.factor_vjp" 2 LinearAlgebra LinearAlgebra Pure Internal (super::MatrixFunction);
+
             #[doc = "A captured value without history. Pass tracked values as inputs."]
             Constant ConstantOp "constant" "rivet.constant" 0 Creation Creation Pure Internal (Tensor);
             #[doc = "A rank-zero literal with explicit storage precision."]

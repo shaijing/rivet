@@ -55,6 +55,10 @@ def example(row, regions):
     name = row.name
     if row.arity is None or name == "checkpoint":
         return regions[name]
+    if name == "device_copy":
+        return Primitive(name, value="cpu"), [TensorSpec((2,))]
+    if name in ("factor", "factor_jvp", "factor_vjp"):
+        return Primitive(name, value="inverse"), [TensorSpec((2, 2))] * row.arity
     spec = TensorSpec((2,))
     opts = {
         "scalar": {"value": 2.0},

@@ -427,7 +427,14 @@ impl Draft {
                         ))
                     })
                     .transpose()?,
-                LinearOp::Barrier(..) | LinearOp::Replay(..) | LinearOp::Branch(..) => {
+                LinearOp::Mask(r, x) => ids[x.1]
+                    .map(|d| self.push(LinearOp::Mask(captures[r.1], d)))
+                    .transpose()?,
+                LinearOp::DeviceCopy(..)
+                | LinearOp::Factor(..)
+                | LinearOp::Barrier(..)
+                | LinearOp::Replay(..)
+                | LinearOp::Branch(..) => {
                     return Err(invalid("custom", 0, "branch in custom derivative"));
                 }
             };

@@ -33,7 +33,7 @@ pub(crate) fn parse_layout(name: &str, signal: bool) -> PyResult<SpatialLayout> 
     }
 }
 
-fn parse_mode(name: &str, signal: bool) -> PyResult<ResizeMode> {
+pub(crate) fn parse_mode(name: &str, signal: bool) -> PyResult<ResizeMode> {
     match (name, signal) {
         ("nearest", _) => Ok(ResizeMode::Nearest),
         ("nearest-exact", _) => Ok(ResizeMode::NearestExact),

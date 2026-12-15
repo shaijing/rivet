@@ -17,7 +17,7 @@ fn index_error(error: Error) -> PyErr {
     }
 }
 
-fn basic_key(index: &Bound<'_, PyAny>) -> PyResult<Vec<TensorIndex>> {
+pub(crate) fn basic_key(index: &Bound<'_, PyAny>) -> PyResult<Vec<TensorIndex>> {
     if let Ok(tuple) = index.cast::<PyTuple>() {
         tuple.iter().map(|key| parse_index(&key)).collect()
     } else {
@@ -36,6 +36,19 @@ pub(super) fn is_array_key(index: &Bound<'_, PyAny>) -> bool {
 }
 
 pub(super) fn getitem(tensor: &Tensor, index: &Bound<'_, PyAny>) -> PyResult<PyTensor> {
+    with_indices(index, |indices| {
+        index
+            .py()
+            .detach(|| tensor.advanced_index(indices))
+            .map(PyTensor::from)
+            .map_err(index_error)
+    })
+}
+
+pub(crate) fn with_indices<R>(
+    index: &Bound<'_, PyAny>,
+    f: impl FnOnce(&[AdvancedIndex<'_>]) -> PyResult<R>,
+) -> PyResult<R> {
     let parse = |key: &Bound<'_, PyAny>| {
         if let Ok(t) = key.cast::<PyTensor>() {
             Ok(Key::Array(t.get().inner.clone()))
@@ -70,11 +83,7 @@ pub(super) fn getitem(tensor: &Tensor, index: &Bound<'_, PyAny>) -> PyResult<PyT
             Key::Basic(i) => AdvancedIndex::Basic(*i),
         })
         .collect::<Vec<_>>();
-    index
-        .py()
-        .detach(|| tensor.advanced_index(&indices))
-        .map(PyTensor::from)
-        .map_err(index_error)
+    f(&indices)
 }
 
 fn dims(value: &Bound<'_, PyAny>) -> PyResult<Vec<isize>> {

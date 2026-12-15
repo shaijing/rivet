@@ -87,7 +87,7 @@ impl Primitive {
     pub(super) fn local_effect(&self, path: &[usize]) -> Option<ProgramEffect> {
         let (key, batch_rank) = match (self.rule().effects, self) {
             (E::Random, Self::Random(draw)) => (Some(draw.key()), draw.batch_rank()),
-            (E::Guard, _) => (None, 0),
+            (E::Guard | E::Transfer, _) => (None, 0),
             _ => return None,
         };
         Some(ProgramEffect {
@@ -112,7 +112,7 @@ impl Primitive {
     }
     pub(super) fn observable(&self) -> bool {
         match (self.rule().effects, self) {
-            (E::Guard | E::Random | E::Checkpoint, _) => true,
+            (E::Guard | E::Transfer | E::Random | E::Checkpoint, _) => true,
             (E::Loop, Self::Loop(l)) => {
                 !l.fixed()
                     || l.regions

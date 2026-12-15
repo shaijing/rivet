@@ -87,6 +87,10 @@ impl Program {
                     }
                     result.expect("active carry")
                 }
+                (Copy | Contiguous | ForceContiguous, [Direction(x)]) => *x,
+                (DeviceCopy(target), [Direction(x)]) => {
+                    builder.push(LinearOp::DeviceCopy(target.clone(), *x))?
+                }
                 (Add | Sub, [Direction(a), Direction(b)]) => {
                     let left = builder.expand(*a, shape)?;
                     let mut right = builder.expand(*b, shape)?;

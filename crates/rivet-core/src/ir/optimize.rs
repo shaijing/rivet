@@ -7,6 +7,8 @@ use std::collections::HashMap;
 #[derive(Eq, PartialEq, Hash)]
 enum Attribute<'a> {
     None,
+    Function(super::MatrixFunction),
+    Device(crate::DeviceLocation),
     Bits(u64),
     Remat(usize),
     Loop(usize, crate::ir::portable::LoopInfo),
@@ -49,13 +51,17 @@ impl Primitive {
             Index(action) | IndexedAdd(action) => Attribute::Index(action.key()),
             Special(op) => Attribute::Special(*op),
             Cast(dtype) => Attribute::Cast(*dtype),
+            DeviceCopy(d) => Attribute::Device(d.location()),
+            Factor(f) | FactorJvp(f) | FactorVjp(f) => Attribute::Function(*f),
             Powf(x) => Attribute::Bits(x.to_bits()),
             Sum(a, k) | Mean(a, k) | Min(a, k) | Max(a, k) => Attribute::Axes(a, *k),
             Permute(a) => Attribute::Axes(a, false),
             Broadcast(s) | Reshape(s) => Attribute::Axes(s.dims(), false),
             Less | Eq | Ne | Le | Ge | LoopIndex | LoopGuard | Add | Sub | Mul | Div | Pow
-            | Atan2 | Hypot | Abs | WhereCond | Minimum | Maximum | Matmul | Neg | Sin | Cos
-            | Exp | Log | Tanh | Sqrt | Sigmoid | StopGradient => Attribute::None,
+            | Atan2 | Hypot | Abs | WhereCond | Minimum | Maximum | Matmul | Neg | Floor | Copy
+            | Contiguous | ForceContiguous | Sin | Cos | Log1p | Expm1 | Asin | Acos | Atan
+            | Sinh | Cosh | Asinh | Acosh | Atanh | Deg2Rad | Rad2Deg | Softplus | Exp | Log
+            | Tanh | Sqrt | Sigmoid | StopGradient => Attribute::None,
         }
     }
 }
@@ -188,7 +194,8 @@ impl Program {
             }
             let args = step.args.iter().map(|&id| slots[id]).collect::<Vec<_>>();
             let key = (step.op.name(), step.op.attribute(), args.clone());
-            let observable = step.op.observable();
+            let observable = step.op.observable()
+                || matches!(step.op, Primitive::Copy | Primitive::ForceContiguous);
             if !observable && let Some(&(slot, original)) = seen.get(&key) {
                 slots.push(slot);
                 let reused: Option<Tensor> = constants[original].clone();

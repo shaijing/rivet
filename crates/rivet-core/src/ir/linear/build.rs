@@ -104,7 +104,13 @@ impl Draft {
             } else {
                 self.expand(d, output)?
             };
-            let term = self.apply(Action::Scale(factor), d)?;
+            // Selection is self-adjoint. Multiplying by a zero mask
+            // would leak NaN or infinity from an inactive lane.
+            let term = if matches!(op, Primitive::WhereCond) {
+                self.push(LinearOp::Mask(factor, d))?
+            } else {
+                self.apply(Action::Scale(factor), d)?
+            };
             self.add(&mut total, term)?;
         }
         Ok(total)

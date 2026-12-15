@@ -273,6 +273,13 @@ impl Program {
                         use super::BatchingRule as B;
                         use Primitive::*;
                         match (step.op.rule().batching, &step.op) {
+                            (B::Factor, _) => anchor.bind(
+                                step.op.clone(),
+                                &[
+                                    &x.output(size, Some(0))?,
+                                    &values[step.args[1]].output(size, Some(0))?,
+                                ],
+                            )?,
                             (B::Loop, Loop(l)) => {
                                 let mut l = l.clone();
                                 l.map_axis(randomness, step.op.has_random())?;

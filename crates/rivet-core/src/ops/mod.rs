@@ -30,9 +30,24 @@ define_primitives! {
         Neg => neg,
     }
     math {
+        Floor => floor,
         Atan2 => atan2,
         Hypot => hypot,
         Sin => sin,
+        Log1p => log1p,
+        Expm1 => expm1,
+        Asin => asin,
+        Acos => acos,
+        Atan => atan,
+        Sinh => sinh,
+        Cosh => cosh,
+        Asinh => asinh,
+        Acosh => acosh,
+        Atanh => atanh,
+        Deg2Rad => deg2rad,
+        Rad2Deg => rad2deg,
+        Softplus => softplus,
+
         Cos => cos,
         Exp => exp,
         Log => log,
@@ -42,6 +57,9 @@ define_primitives! {
         Special => special,
     }
     linalg {
+        Factor => factor,
+        FactorJvp => factor_jvp,
+        FactorVjp => factor_vjp,
         Matmul => matmul,
     }
     comparison {
@@ -64,6 +82,10 @@ define_primitives! {
         Max => max,
     }
     shape {
+        DeviceCopy => device_copy,
+        ForceContiguous => force_contiguous,
+        Contiguous => contiguous,
+        Copy => copy,
         Reshape => reshape,
         Permute => permute,
         Broadcast => broadcast,

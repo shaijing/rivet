@@ -86,6 +86,7 @@ fn typed_selectors_portable_ops_and_primitive_rules_agree() {
             s.effects,
             match rule.rules.effects {
                 EffectRule::Pure => Effects::Pure,
+                EffectRule::Transfer => Effects::Transfer,
                 EffectRule::Guard => Effects::Guard,
                 EffectRule::Random => Effects::Random,
                 EffectRule::Loop | EffectRule::Branch | EffectRule::Checkpoint => Effects::Nested,

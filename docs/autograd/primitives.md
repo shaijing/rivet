@@ -105,6 +105,32 @@ assert backends.compile_primitive("interpreter", registry.get(key))(x).item() ==
 
 Rust 对应入口为 `PrimitiveRegistry::register_with_lowerings`。所有后端实现通过验证后才更新注册表。分解检查输入输出数量与允许的依赖，数值等价性由作者验证。
 
+### 从 eager 迁移到 IR
+
+以 `dee768d` 的 CPU 反向能力表为基线，原先仅有 eager 路径的 178 个入口已接入 `Expr`。其中 16 个直接对应原语，162 个通过分解接入。设备调用的名字、具体签名与内部原语不一定一一对应。Rust 使用 `rivet_core::ir::Expr`，Python 使用 `rivet.autograd.make_ir` 传给回调的 `Expr`。
+
+```python
+from rivet import Tensor
+from rivet.autograd import TensorSpec, make_ir
+
+program = make_ir(lambda x: x.log1p().flip([0]).cumsum(0), TensorSpec((3,)))
+x = Tensor([0.2, 0.5, 0.8], dtype="float64")
+direction = x.ones_like()
+y, dy = program.jvp()(x, direction)
+(dx,) = program.vjp()(x, direction)
+```
+
+| 路径 | 实现与适用范围 |
+|---|---|
+| 逐元素与归约 | `log1p`、`expm1` 和反三角函数等有独立的数值内核及泛型系数规则。扫描和乘积归约由静态树构造，浮点累加顺序可能与 eager 不同。 |
+| 形状与索引 | [坐标映射](../../crates/rivet-core/src/ir/array.rs)通过固定读取和加法转置处理重复位置。索引、计数、筛选掩码、整数幂指数及 CSR 结构在追踪时固定。修改这些参数需要重新追踪。`view` 表达逻辑形状，IR 不承诺与 eager 相同的存储别名。 |
+| 排序与选择 | [排序网络](../../crates/rivet-core/src/ir/ordering.rs)使用原位置解决并列。整数结果不携带数值方向，混合输出可用 `jvp_compact()` 和 `vjp_compact()`。 |
+| 收缩、空间与频谱 | `einsum` 共享 eager 的标签规划器。[空间算子](../../crates/rivet-core/src/ir/spatial.rs)复用卷积、索引和窗口几何。[频谱变换](../../crates/rivet-core/src/ir/spectral.rs)采用基二蝶形和 Bluestein 分解，复数使用末轴长度为 2 的实数对。 |
+| 矩阵函数 | [矩阵调用](../../crates/rivet-core/src/ir/dense.rs)仅在解释执行时调用 F32/F64 内核。多结果沿尾轴打包再展开。导数程序用 `factor_jvp` 和 `factor_vjp` 调用现有 eager 规则，执行时可能重新分解。支持一阶导数，不支持对这些导数指令继续求导、Taylor 展开或 Native/CUDA 编译。奇异点、重复特征值等限制与具体内核相关。CSR 求解会构建稠密矩阵。 |
+| 设备 | `copy_to` 显式发出 `device_copy`，转置反向复制到源设备。`to_device` 在目标相同时复用原值。设备复制使用解释器执行。 |
+
+大规模高级索引、排序和网格采样可能构造较大的常量表或中间张量。目录覆盖表示存在 IR 路径，不能据此推断所有参数组合、设备和变换都可用。见 [CPU 数值及导数对照](../../tests/autograd/validation/test_operation_catalog.py) 和 [边界测试](../../tests/autograd/validation/test_ir_migration_edges.py)。
+
 ### 维护内置规则
 
 每个内置 Primitive 在独立模块中实现 [`PrimitiveRule`](../../crates/rivet-core/src/ops/definitions.rs)。关联常量 `DEF` 提供静态元数据。以 [Sin](../../crates/rivet-core/src/ops/math/sin.rs) 为例，`coefficient` 描述求导系数 `cos(x)`，具体的执行方式由调用方提供的 [`Trace`](../../crates/rivet-core/src/ops/trace.rs) 决定。
@@ -145,6 +171,8 @@ impl PrimitiveRule for Rule {
 | 声明 | 行为 |
 |---|---|
 | `JvpRule::Zero` | 比较和停止梯度等操作返回符号零 |
+| `JvpRule::Factor` | 保存矩阵输入，向线性 IR 追加可转置的矩阵导数调用 |
+| `JvpRule::DeviceCopy` | 切线复制到目标设备，余切复制回源设备 |
 | `JvpRule::Direct` | 形状变换、加减等操作构造线性片段 |
 | `JvpRule::Bilinear(Bilinear::Mul)` | 逐元素乘法累加 `dx * y` 和 `x * dy`，跳过没有切线的项 |
 | `JvpRule::Bilinear(Bilinear::Matmul)` | 矩阵乘法按照同一规则累加，保留左右乘数顺序 |

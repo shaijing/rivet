@@ -62,6 +62,14 @@ pub fn transpose(program: &VerifiedLinearProgram) -> Result<VerifiedLinearProgra
         } else if let Some(pos) = plan.returns().iter().position(|&id| id == b.inputs + i) {
             spec.device = program.inputs()[pos].device.clone();
         }
+        if let crate::ir::portable::linear::Rule::Call {
+            binding,
+            transposed,
+        } = step.rule
+            && let super::dialect::Binding::DeviceCopy { from, to } = &b.bindings[binding]
+        {
+            spec.device = if transposed { from } else { to }.clone();
+        }
         b.specs.push(spec);
     }
     let mut result = b.publish(plan)?;

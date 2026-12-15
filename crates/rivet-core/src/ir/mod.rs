@@ -32,11 +32,19 @@ pub use effects::ProgramEffect;
 mod branch;
 mod loops;
 pub use branch::{Branch, branch_index, cond, switch};
+mod array;
 mod convolution;
+mod dense;
 mod grid;
+pub use dense::MatrixFunction;
+mod contractions;
 mod optimize;
+mod ordering;
 mod probabilities;
+mod recipes;
 mod residual;
+mod spatial;
+mod spectral;
 mod statistics;
 mod vector;
 pub use residual::{RematCost, ResidualInfo, ResidualSchema, ResidualSource};
@@ -280,7 +288,8 @@ impl Expr {
     pub fn hypot_scalar(&self, value: f64) -> Result<Self> {
         self.hypot(&self.scalar(value)?)
     }
-    unary!(abs=>Abs);
+    unary!(abs=>Abs, floor=>Floor, contiguous=>Contiguous, force_contiguous=>ForceContiguous, copy=>Copy);
+    unary!(log1p=>Log1p,expm1=>Expm1,asin=>Asin,acos=>Acos,atan=>Atan,sinh=>Sinh,cosh=>Cosh,asinh=>Asinh,acosh=>Acosh,atanh=>Atanh,deg2rad=>Deg2Rad,rad2deg=>Rad2Deg,softplus=>Softplus);
     binary!(eq=>Eq,ne=>Ne,le=>Le,ge=>Ge,minimum=>Minimum,maximum=>Maximum);
     pub fn where_cond(&self, yes: &Self, no: &Self) -> Result<Self> {
         let mask = if self.spec.dtype == DType::U8 && yes.spec.dtype != DType::U8 {

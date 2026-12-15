@@ -178,7 +178,12 @@ pub(crate) fn forward_len(
     Ok((padded - span) / stride + 1)
 }
 
-fn pool_range(size: usize, options: Pool2dOptions, axis: usize, i: usize) -> Range<usize> {
+pub(crate) fn pool_range(
+    size: usize,
+    options: Pool2dOptions,
+    axis: usize,
+    i: usize,
+) -> Range<usize> {
     let start = i * options.stride[axis];
     let pad = options.padding[axis];
     let end = (start + options.kernel_size[axis] - pad).min(size);

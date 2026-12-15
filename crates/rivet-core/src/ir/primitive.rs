@@ -62,11 +62,29 @@ impl Primitive {
         if device.is_cuda()
             && !matches!(
                 self,
-                Self::Constant(_)
+                Self::DeviceCopy(_)
+                    | Self::Constant(_)
                     | Self::Special(_)
                     | Self::Index(_)
                     | Self::IndexedAdd(_)
+                    | Self::Floor
+                    | Self::Copy
+                    | Self::Contiguous
+                    | Self::ForceContiguous
                     | Self::Sin
+                    | Self::Log1p
+                    | Self::Expm1
+                    | Self::Asin
+                    | Self::Acos
+                    | Self::Atan
+                    | Self::Sinh
+                    | Self::Cosh
+                    | Self::Asinh
+                    | Self::Acosh
+                    | Self::Atanh
+                    | Self::Deg2Rad
+                    | Self::Rad2Deg
+                    | Self::Softplus
                     | Self::Cos
                     | Self::Tanh
                     | Self::Sigmoid
@@ -152,6 +170,23 @@ impl Primitive {
                 .broadcast_shape_binary_op(&inputs[1].shape)?,
             A::Matrix => matmul_shape(&inputs[0].shape, &inputs[1].shape)?,
             A::Specific => match self {
+                Self::DeviceCopy(d) => {
+                    return TensorSpec::new(&inputs[0].shape, inputs[0].dtype, d.clone());
+                }
+                Self::Factor(f) => f.output(inputs[0])?,
+                Self::FactorJvp(f) | Self::FactorVjp(f) => {
+                    let out = f.output(inputs[0])?;
+                    let reverse = matches!(self, Self::FactorVjp(_));
+                    let (from, to) = if reverse {
+                        (&out, &inputs[0].shape)
+                    } else {
+                        (&inputs[0].shape, &out)
+                    };
+                    if &inputs[1].shape != from {
+                        return Err(super::invalid("invalid matrix derivative direction"));
+                    }
+                    to.clone()
+                }
                 Self::WhereCond => inputs[0]
                     .shape
                     .broadcast_shape_binary_op(&inputs[1].shape)?
@@ -270,6 +305,27 @@ impl Primitive {
             Self::IndexedAdd(action) => action.execute_add(inputs[0], inputs[1]),
             Self::Matmul => inputs[0].broadcast_matmul(inputs[1]),
             Self::Neg => inputs[0].neg(),
+            Self::Log1p => inputs[0].log1p(),
+            Self::Expm1 => inputs[0].expm1(),
+            Self::Asin => inputs[0].asin(),
+            Self::Acos => inputs[0].acos(),
+            Self::Atan => inputs[0].atan(),
+            Self::Sinh => inputs[0].sinh(),
+            Self::Cosh => inputs[0].cosh(),
+            Self::Asinh => inputs[0].asinh(),
+            Self::Acosh => inputs[0].acosh(),
+            Self::Atanh => inputs[0].atanh(),
+            Self::Deg2Rad => inputs[0].deg2rad(),
+            Self::Rad2Deg => inputs[0].rad2deg(),
+            Self::Softplus => inputs[0].softplus(),
+            Self::Floor => inputs[0].floor(),
+            Self::Copy => inputs[0].copy(),
+            Self::Contiguous => inputs[0].contiguous(),
+            Self::ForceContiguous => inputs[0].force_contiguous(),
+            Self::DeviceCopy(d) => inputs[0].copy_to(d),
+            Self::Factor(f) => f.evaluate(inputs[0]),
+            Self::FactorJvp(f) => f.derivative(inputs[0], inputs[1], false),
+            Self::FactorVjp(f) => f.derivative(inputs[0], inputs[1], true),
             Self::Sin => inputs[0].sin(),
             Self::Cos => inputs[0].cos(),
             Self::Exp => inputs[0].exp(),

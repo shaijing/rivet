@@ -30,11 +30,13 @@ jobs:
       - name: Check device declarations and staged execution
         run: |
           cargo test --locked -j 2 -p rivet-core --lib -- ir::portable ops::contract_tests
-          cargo test --locked -j 2 -p rivet-core --test operation_contracts --test operation_catalog --test autograd_operator_catalog --test autograd_inventory --test autograd_public_api --test autograd_boundaries --test autograd_primitive_registry
+          cargo test --locked -j 2 -p rivet-core --test operation_contracts --test autograd_ir_migration --test operation_catalog --test autograd_operator_catalog --test autograd_inventory --test autograd_public_api --test autograd_boundaries --test autograd_primitive_registry
           source .venv/bin/activate
           maturin develop --locked -j 2
           python -m pytest -q --junitxml=matrix-tests.xml \
             tests/autograd/validation/test_operation_catalog.py \
+            tests/autograd/validation/test_ir_migration_edges.py \
+            tests/autograd/validation/test_catalog_selection.py \
             tests/autograd/validation/test_primitive_rules.py \
             tests/autograd/validation/test_autograd_primitive_registry.py \
             tests/autograd/validation/test_autograd_operator_catalog.py \

@@ -48,6 +48,9 @@ pub(crate) enum Bilinear {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum JvpRule {
+    DeviceCopy,
+    Factor,
+    FirstOrder,
     Zero,
     Direct,
     Bilinear(Bilinear),
@@ -72,8 +75,12 @@ impl JvpRule {
     /// independent choice in each primitive descriptor.
     pub(crate) const fn linearize(self) -> LinearizeRule {
         match self {
+            Self::Factor => LinearizeRule::Factor,
+            Self::FirstOrder => LinearizeRule::FirstOrder,
             Self::Zero => LinearizeRule::Zero,
-            Self::Direct | Self::Bilinear(Bilinear::Mul) => LinearizeRule::Direct,
+            Self::DeviceCopy | Self::Direct | Self::Bilinear(Bilinear::Mul) => {
+                LinearizeRule::Direct
+            }
             Self::Bilinear(Bilinear::Matmul) => LinearizeRule::Matrix,
             Self::Diagonal => LinearizeRule::Diagonal,
             Self::Guard => LinearizeRule::Guard,
@@ -88,6 +95,29 @@ impl JvpRule {
 impl JvpContext<'_> {
     pub(super) fn emit(mut self) -> JvpResult {
         match self.step.op.rule().jvp {
+            JvpRule::DeviceCopy => {
+                let d = self.ds[0].expect("active copy");
+                let target = self.step.spec.device.clone();
+                self.draft.push(LinearOp::DeviceCopy(target, d)).map(Some)
+            }
+            JvpRule::Factor => {
+                let Primitive::Factor(f) = self.step.op else {
+                    unreachable!()
+                };
+                let x = self.step.args[0];
+                let r = self.residuals.save(self.draft, x, self.program.spec(x));
+                self.draft
+                    .push(LinearOp::Factor(
+                        f,
+                        r,
+                        self.ds[0].expect("active matrix direction"),
+                        false,
+                    ))
+                    .map(Some)
+            }
+            JvpRule::FirstOrder => Err(crate::ir::invalid(
+                "higher derivatives of matrix kernels are unsupported",
+            )),
             JvpRule::Zero => Ok(None),
             JvpRule::Bilinear(product) => self.bilinear(product),
             JvpRule::Diagonal => self.diagonal(),

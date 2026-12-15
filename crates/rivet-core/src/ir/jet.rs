@@ -110,9 +110,12 @@ fn shared_key(op: &Primitive, args: &[usize]) -> Option<Shared> {
         (Scalar(f, d), []) => Shared::Literal(f.to_bits(), *d),
         (Special(s), [a]) => Shared::Special(*s, *a),
         (Powf(n), [a]) => Shared::Power(n.to_bits(), *a),
-        (Neg | Sin | Cos | Exp | Log | Sqrt | Sigmoid | Tanh | StopGradient, [a]) => {
-            Shared::Unary(op.name(), *a)
-        }
+        (
+            Neg | Sin | Cos | Log1p | Expm1 | Asin | Acos | Atan | Sinh | Cosh | Asinh | Acosh
+            | Atanh | Deg2Rad | Rad2Deg | Softplus | Exp | Log | Sqrt | Sigmoid | Tanh
+            | StopGradient,
+            [a],
+        ) => Shared::Unary(op.name(), *a),
         (Add | Sub | Mul | Div | Pow | Hypot | Atan2, [a, b]) => Shared::Binary(op.name(), *a, *b),
         _ => return None,
     })
@@ -334,6 +337,9 @@ impl Expansion<'_> {
                 self.chain(id, n)?.map(|v| v.sum(&axes, keep)).transpose()?
             }
             J::Chain => self.chain(id, n)?,
+            J::Unsupported if matches!(op, Factor(_) | FactorJvp(_) | FactorVjp(_)) => {
+                return Err(invalid("no matrix series rule"));
+            }
             J::Unsupported => return Err(invalid("Taylor series for loops are unsupported")),
             J::Inline | J::Branch | J::Custom => return Err(invalid("missing region series")),
         };

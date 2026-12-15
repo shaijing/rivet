@@ -225,6 +225,10 @@ pub(super) fn decode(op: Op, result: &TensorSpec) -> Result<Primitive> {
             Primitive::Constant(value)
         }
         Op::Scalar(bits) => Primitive::Scalar(f64::from_bits(bits), result.dtype),
+        Op::DeviceCopy(name) => Primitive::DeviceCopy(name.parse()?),
+        Op::Factor(name) => Primitive::Factor(super::super::MatrixFunction::parse(&name)?),
+        Op::FactorJvp(name) => Primitive::FactorJvp(super::super::MatrixFunction::parse(&name)?),
+        Op::FactorVjp(name) => Primitive::FactorVjp(super::super::MatrixFunction::parse(&name)?),
         Op::Powf(bits) => Primitive::Powf(f64::from_bits(bits)),
         Op::Permute(order) => Primitive::Permute(order),
         Op::Mean(axes, keep) => Primitive::Mean(axes, keep),

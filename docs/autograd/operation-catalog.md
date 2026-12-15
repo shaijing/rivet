@@ -7,23 +7,23 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | API | OpKind | Category | Inputs | Outputs | Effects | Kernel | Route | Dialect | Dependencies | Eager | AD | JVP | VJP | vmap | Jet | Native | CUDA |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `abs` | `abs` | Elementwise | 1 | 1 | Pure | Unary | primitive | rivet.abs |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `affine` | `affine` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `cat` | `cat` | Shape | 1+ | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `stack` | `stack` | Shape | 1+ | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `tensordot_axes` | `tensordot_axes` | Contraction | 2 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `affine` | `affine` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | scalar, mul, add | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `cat` | `cat` | Shape | 1+ | 1 | Pure | DataMovement | composite | — | index_add, add | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `stack` | `stack` | Shape | 1+ | 1 | Pure | DataMovement | composite | — | index_add, add, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `tensordot_axes` | `tensordot_axes` | Contraction | 2 | 1 | Pure | Gemm | composite | — | diagonal, mul, reshape, permute, broadcast, matmul, scalar | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `broadcast_pow` | `pow` | Elementwise | 2 | 1 | Pure | Elementwise | primitive | rivet.pow |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `powi_scalar` | `powi_scalar` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `chunk` | `chunk` | Shape | 1 | 0+ | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `repeat` | `repeat` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `repeat_interleave_counts` | `repeat_interleave_counts` | Shape | 2 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `powi_scalar` | `powi_scalar` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | scalar, broadcast, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `chunk` | `chunk` | Shape | 1 | 0+ | Pure | DataMovement | composite | — | narrow | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `repeat` | `repeat` | Shape | 1 | 1 | Pure | DataMovement | composite | — | reshape, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `repeat_interleave_counts` | `repeat_interleave_counts` | Shape | 1 | 1 | Pure | DataMovement | composite | — | index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `log_sum_exp_dims` | `log_sum_exp_dims` | Reduction | 1 | 1 | Pure | Reduction | composite | — | log_sum_exp | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `log_sum_exp_keepdim` | `log_sum_exp_keepdim` | Reduction | 1 | 1 | Pure | Reduction | composite | — | log_sum_exp | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `narrow` | `narrow` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `get` | `get` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `get_on_dim` | `get_on_dim` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `slice` | `slice` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `unfold` | `unfold` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `flip` | `flip` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `narrow` | `narrow` | Shape | 1 | 1 | Pure | View | composite | — | index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `get` | `get` | Shape | 1 | 1 | Pure | View | composite | — | narrow, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `get_on_dim` | `get_on_dim` | Shape | 1 | 1 | Pure | View | composite | — | narrow, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `slice` | `slice` | Shape | 1 | 1 | Pure | DataMovement | composite | — | reshape, index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `unfold` | `unfold` | Shape | 1 | 1 | Pure | View | composite | — | index_select, reshape, permute | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `flip` | `flip` | Shape | 1 | 1 | Pure | DataMovement | composite | — | index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `add` | `add` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.add |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `sub` | `sub` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.sub |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `div` | `div` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.div |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -39,8 +39,8 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `broadcast_mul` | `mul` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.mul |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `broadcast_div` | `div` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.div |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `broadcast_as` | `broadcast` | Shape | 1 | 1 | Pure | View | primitive | rivet.broadcast |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `broadcast_left` | `broadcast_left` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `expand` | `expand` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `broadcast_left` | `broadcast_left` | Shape | 1 | 1 | Pure | DataMovement | composite | — | broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `expand` | `expand` | Shape | 1 | 1 | Pure | View | composite | — | broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `sum_dims` | `sum` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.sum |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `sum_keepdim` | `sum` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.sum |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `mean_dims` | `mean` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.mean |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -48,22 +48,22 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `mean_keepdim` | `mean` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.mean |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `reshape` | `reshape` | Shape | 1 | 1 | Pure | View | primitive | rivet.reshape |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `reshape_infer` | `reshape` | Shape | 1 | 1 | Pure | View | primitive | rivet.reshape |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `view` | `view` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `view_infer` | `view_infer` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `view` | `view` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `view_infer` | `view_infer` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `transpose` | `permute` | Shape | 1 | 1 | Pure | View | primitive | rivet.permute |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `permute` | `permute` | Shape | 1 | 1 | Pure | View | primitive | rivet.permute |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `t` | `permute` | Shape | 1 | 1 | Pure | View | primitive | rivet.permute |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `flatten` | `flatten` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `flatten_all` | `flatten_all` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `flatten_from` | `flatten_from` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `flatten_to` | `flatten_to` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `squeeze` | `squeeze` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `squeeze_all` | `squeeze_all` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `unsqueeze` | `unsqueeze` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `contiguous` | `contiguous` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `force_contiguous` | `force_contiguous` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `copy_to` | `copy_to` | Transfer | 1 | 1 | Transfer | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `to_device` | `to_device` | Transfer | 1 | 1 | Transfer | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `flatten` | `flatten` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `flatten_all` | `flatten_all` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `flatten_from` | `flatten_from` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `flatten_to` | `flatten_to` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `squeeze` | `squeeze` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `squeeze_all` | `squeeze_all` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `unsqueeze` | `unsqueeze` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `contiguous` | `contiguous` | Shape | 1 | 1 | Pure | DataMovement | primitive | rivet.contiguous |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `force_contiguous` | `force_contiguous` | Shape | 1 | 1 | Pure | DataMovement | primitive | rivet.force_contiguous |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `copy_to` | `copy_to` | Transfer | 1 | 1 | Transfer | DataMovement | composite | — | device_copy | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | × | × |
+| `to_device` | `to_device` | Transfer | 1 | 1 | Transfer | DataMovement | composite | — | device_copy | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | × | × |
 | `broadcast_matmul` | `matmul` | Contraction | 2 | 1 | Pure | Gemm | primitive | rivet.matmul |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `mul` | `mul` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.mul |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `sum_all` | `sum` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.sum |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -71,62 +71,62 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `log_sum_exp` | `log_sum_exp` | Reduction | 1 | 1 | Pure | Reduction | composite | — | cast, max, sub, ne, eq, mul, scalar, where_cond, exp, sum, log, add, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `exp` | `exp` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.exp |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `log` | `log` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.log |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `log1p` | `log1p` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `expm1` | `expm1` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `log1p` | `log1p` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.log1p |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `expm1` | `expm1` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.expm1 |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `sqrt` | `sqrt` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.sqrt |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `recip` | `recip` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | scalar, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `rsqrt` | `rsqrt` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | sqrt, recip | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `norm` | `norm` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `norm` | `norm` | Reduction | 1 | 1 | Pure | Reduction | composite | — | reshape, vector_norm | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `dot` | `matmul` | Contraction | 2 | 1 | Pure | Gemm | primitive | rivet.matmul |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `mv` | `matmul` | Contraction | 2 | 1 | Pure | Gemm | primitive | rivet.matmul |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `pow` | `pow` | Elementwise | 2 | 1 | Pure | Elementwise | primitive | rivet.pow |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `powf` | `powf` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.powf |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `elu` | `elu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `norm_l1` | `norm_l1` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `outer` | `outer` | Contraction | 2 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `addbmm` | `addbmm` | Contraction | 3 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `addmm` | `addmm` | Contraction | 3 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `addmv` | `addmv` | Contraction | 3 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `addr` | `addr` | Contraction | 3 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `baddbmm` | `baddbmm` | Contraction | 3 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `batched_addmm` | `batched_addmm` | Contraction | 3 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `batch_addmv` | `batch_addmv` | Contraction | 3 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `batch_mv` | `batch_mv` | Contraction | 2 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `batch_triangular_solve` | `batch_triangular_solve` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `batch_triangular_solve_vector` | `batch_triangular_solve_vector` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `gram` | `gram` | Contraction | 1 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `gram_update` | `gram_update` | Contraction | 2 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `matrix_exp` | `matrix_exp` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `matrix_power` | `matrix_power` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `qr` | `qr` | LinearAlgebra | 1 | 2 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `lu` | `lu` | LinearAlgebra | 1 | 3 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `lstsq` | `lstsq` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `pinv` | `pinv` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `eigh` | `eigh` | LinearAlgebra | 1 | 2 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `eig` | `eig` | LinearAlgebra | 1 | 2 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `eigvalsh` | `eigvalsh` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `svd` | `svd` | LinearAlgebra | 1 | 3 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `svdvals` | `svdvals` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `cholesky` | `cholesky` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `cholesky_solve` | `cholesky_solve` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `matrix_copy` | `matrix_copy` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `symmetric_rank1_update` | `symmetric_rank1_update` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `symmetric_rank2_update` | `symmetric_rank2_update` | LinearAlgebra | 3 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `symmetric_rank2k_update` | `symmetric_rank2k_update` | LinearAlgebra | 3 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `symmetric_matmul` | `symmetric_matmul` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `symmetric_matmul_with_side` | `symmetric_matmul_with_side` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `symmetric_mv` | `symmetric_mv` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `triangular_matmul` | `triangular_matmul` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `triangular_matmul_with_options` | `triangular_matmul_with_options` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `triangular_mv` | `triangular_mv` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `sparse_solve` | `sparse_solve` | LinearAlgebra | 4 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `solve` | `solve` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `solve_with_options` | `solve_with_options` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `inverse` | `inverse` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `det` | `det` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `slogdet` | `slogdet` | LinearAlgebra | 1 | 2 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `triangular_solve` | `triangular_solve` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `triangular_solve_with_options` | `triangular_solve_with_options` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `elu` | `elu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | scalar, lt, where_cond, expm1, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `norm_l1` | `norm_l1` | Reduction | 1 | 1 | Pure | Reduction | composite | — | abs, sum | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `outer` | `outer` | Contraction | 2 | 1 | Pure | Gemm | composite | — | mul, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `addbmm` | `addbmm` | Contraction | 3 | 1 | Pure | Gemm | composite | — | matmul, sum, add, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `addmm` | `addmm` | Contraction | 3 | 1 | Pure | Gemm | composite | — | matmul, add, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `addmv` | `addmv` | Contraction | 3 | 1 | Pure | Gemm | composite | — | matmul, add, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `addr` | `addr` | Contraction | 3 | 1 | Pure | Gemm | composite | — | outer, add, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `baddbmm` | `baddbmm` | Contraction | 3 | 1 | Pure | Gemm | composite | — | matmul, add, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `batched_addmm` | `batched_addmm` | Contraction | 3 | 1 | Pure | Gemm | composite | — | matmul, sum, add, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `batch_addmv` | `batch_addmv` | Contraction | 3 | 1 | Pure | Gemm | composite | — | batch_mv, add, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `batch_mv` | `batch_mv` | Contraction | 2 | 1 | Pure | Gemm | composite | — | matmul, reshape, permute | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `batch_triangular_solve` | `batch_triangular_solve` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | solve, tril, triu, add, constant, broadcast, permute | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `batch_triangular_solve_vector` | `batch_triangular_solve_vector` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | solve, tril, triu, add, constant, broadcast, permute | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `gram` | `gram` | Contraction | 1 | 1 | Pure | Gemm | composite | — | matmul, permute | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `gram_update` | `gram_update` | Contraction | 2 | 1 | Pure | Gemm | composite | — | tril, triu, permute, add, gram, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `matrix_exp` | `matrix_exp` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | composite | — | factor | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `matrix_power` | `matrix_power` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | composite | — | factor, constant, broadcast, matmul | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `qr` | `qr` | LinearAlgebra | 1 | 2 | Pure | LinearAlgebra | composite | — | factor, narrow, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `lu` | `lu` | LinearAlgebra | 1 | 3 | Pure | LinearAlgebra | composite | — | factor, narrow, reshape, stop_gradient | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `lstsq` | `lstsq` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | pinv, matmul | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `pinv` | `pinv` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | composite | — | factor | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `eigh` | `eigh` | LinearAlgebra | 1 | 2 | Pure | LinearAlgebra | composite | — | factor, narrow, reshape, permute | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `eig` | `eig` | LinearAlgebra | 1 | 2 | Pure | LinearAlgebra | composite | — | factor, narrow, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `eigvalsh` | `eigvalsh` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | composite | — | eigh | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `svd` | `svd` | LinearAlgebra | 1 | 3 | Pure | LinearAlgebra | composite | — | factor, narrow, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `svdvals` | `svdvals` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | composite | — | svd | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `cholesky` | `cholesky` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | composite | — | factor, permute | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `cholesky_solve` | `cholesky_solve` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | triangular_solve_with_options | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `matrix_copy` | `matrix_copy` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | composite | — | permute, scalar, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `symmetric_rank1_update` | `symmetric_rank1_update` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | tril, triu, permute, add, outer, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `symmetric_rank2_update` | `symmetric_rank2_update` | LinearAlgebra | 3 | 1 | Pure | LinearAlgebra | composite | — | tril, triu, permute, add, outer, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `symmetric_rank2k_update` | `symmetric_rank2k_update` | LinearAlgebra | 3 | 1 | Pure | LinearAlgebra | composite | — | tril, triu, permute, add, matmul, mul, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `symmetric_matmul` | `symmetric_matmul` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | tril, triu, permute, add, matmul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `symmetric_matmul_with_side` | `symmetric_matmul_with_side` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | symmetric_matmul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `symmetric_mv` | `symmetric_mv` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | symmetric_matmul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `triangular_matmul` | `triangular_matmul` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | tril, triu, permute, add, matmul, constant, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `triangular_matmul_with_options` | `triangular_matmul_with_options` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | triangular_matmul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `triangular_mv` | `triangular_mv` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | triangular_matmul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `sparse_solve` | `sparse_solve` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | solve, index_add, scalar, broadcast, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `solve` | `solve` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | solve_with_options | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `solve_with_options` | `solve_with_options` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | factor, permute, cat, reshape, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `inverse` | `inverse` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | composite | — | factor | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `det` | `det` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | composite | — | factor | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `slogdet` | `slogdet` | LinearAlgebra | 1 | 2 | Pure | LinearAlgebra | composite | — | factor, narrow, reshape, stop_gradient | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `triangular_solve` | `triangular_solve` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | triangular_solve_with_options | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
+| `triangular_solve_with_options` | `triangular_solve_with_options` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | composite | — | solve, tril, triu, add, constant, broadcast, permute | ✓ | ✓ | ✓ | ✓ | ✓ | × | × | × |
 | `logical_not` | `logical_not` | Comparison | 1 | 1 | Pure | Elementwise | runtime_only | — |  | × | × | — | — | — | — | — | — |
 | `logical_and` | `logical_and` | Comparison | 2 | 1 | Pure | Elementwise | runtime_only | — |  | × | × | — | — | — | — | — | — |
 | `logical_or` | `logical_or` | Comparison | 2 | 1 | Pure | Elementwise | runtime_only | — |  | × | × | — | — | — | — | — | — |
@@ -135,33 +135,33 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `all` | `all` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | × | × | — | — | — | — | — | — |
 | `one_hot` | `one_hot` | Indexing | 1 | 1 | Pure | Index | runtime_only | — |  | × | × | — | — | — | — | — | — |
 | `one_hot_fill` | `one_hot_fill` | Indexing | 1 | 1 | Pure | Index | runtime_only | — |  | × | × | — | — | — | — | — | — |
-| `copy` | `copy` | Transfer | 1 | 1 | Transfer | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `copy` | `copy` | Transfer | 1 | 1 | Pure | DataMovement | primitive | rivet.copy |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `cast` | `cast` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.cast |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `index_select` | `index_select` | Indexing | 1 | 1 | Pure | Index | primitive | rivet.index |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `sum` | `sum` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.sum |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `mask_fill` | `mask_fill` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `pad` | `pad` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `pad_constant` | `pad_constant` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `pad_with_zeros` | `pad_with_zeros` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `pad_with_same` | `pad_with_same` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `stack_padded` | `stack_padded` | Shape | 1+ | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `slice_scatter0` | `slice_scatter0` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `mask_fill` | `mask_fill` | Indexing | 2 | 1 | Pure | Index | composite | — | scalar, cast, where_cond | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `pad` | `pad` | Shape | 1 | 1 | Pure | DataMovement | composite | — | pad_constant, index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `pad_constant` | `pad_constant` | Shape | 1 | 1 | Pure | DataMovement | composite | — | scalar, broadcast, cat | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `pad_with_zeros` | `pad_with_zeros` | Shape | 1 | 1 | Pure | DataMovement | composite | — | pad_constant | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `pad_with_same` | `pad_with_same` | Shape | 1 | 1 | Pure | DataMovement | composite | — | index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `stack_padded` | `stack_padded` | Shape | 1+ | 1 | Pure | DataMovement | composite | — | pad_constant, stack | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `slice_scatter0` | `slice_scatter0` | Indexing | 2 | 1 | Pure | Index | composite | — | slice_scatter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `full` | `full` | Creation | 0 | 1 | Pure | Creation | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `arange` | `arange` | Creation | 0 | 1 | Pure | Creation | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `gather` | `gather` | Indexing | 1 | 1 | Pure | Index | primitive | rivet.index |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `scatter` | `scatter` | Indexing | 3 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `scatter` | `scatter` | Indexing | 2 | 1 | Pure | Index | composite | — | slice_assign | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `scatter_add` | `scatter_add` | Indexing | 1..=2 | 1 | Pure | Index | primitive | rivet.index, rivet.indexed_add |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `index_add` | `index_add` | Indexing | 1..=2 | 1 | Pure | Index | primitive | rivet.index, rivet.indexed_add |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `slice_scatter` | `slice_scatter` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `embedding` | `embedding` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `slice_scatter` | `slice_scatter` | Indexing | 2 | 1 | Pure | Index | composite | — | cat, narrow | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `embedding` | `embedding` | Indexing | 1 | 1 | Pure | Index | composite | — | take | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `where_cond` | `where_cond` | Elementwise | 3 | 1 | Pure | Elementwise | primitive | rivet.where_cond |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `minimum` | `minimum` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.minimum |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `maximum` | `maximum` | Elementwise | 2 | 1 | Pure | Binary | primitive | rivet.maximum |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `clamp` | `clamp` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `clamp_min` | `clamp_min` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `clamp_max` | `clamp_max` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `clamp` | `clamp` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | scalar, constant, ne, ge, le, where_cond | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `clamp_min` | `clamp_min` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | scalar, ne, ge, where_cond | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `clamp_max` | `clamp_max` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | scalar, ne, le, where_cond | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `square` | `square` | Elementwise | 1 | 1 | Pure | Binary (mul) | composite | — | mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `floor` | `floor` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
+| `floor` | `floor` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.floor |  | ✓ | × | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `ceil` | `ceil` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `round` | `round` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `round_to` | `round_to` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
@@ -171,10 +171,10 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `is_inf` | `is_inf` | Comparison | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `is_finite` | `is_finite` | Comparison | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `contains_nan` | `contains_nan` | Comparison | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `mask_select` | `mask_select` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `mask_select` | `mask_select` | Indexing | 1 | 1 | Pure | Index | composite | — | reshape, index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `argwhere` | `argwhere` | Indexing | 1 | 1 | Pure | Index | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `nonzero` | `nonzero` | Indexing | 1 | 0+ | Pure | Index | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `nan_to_num` | `nan_to_num` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `nan_to_num` | `nan_to_num` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | scalar, eq, ne, where_cond | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `is_close` | `is_close` | Comparison | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `all_close` | `all_close` | Comparison | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `mean` | `mean` | Reduction | 1 | 1 | Pure | Reduction | primitive | rivet.mean |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -184,55 +184,55 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `std` | `std` | Reduction | 1 | 1 | Pure | Reduction | composite | — | var, lt, add, sqrt, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `var_mean` | `var_mean` | Reduction | 1 | 2 | Pure | Reduction | composite | — | var, add, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `std_mean` | `std_mean` | Reduction | 1 | 2 | Pure | Reduction | composite | — | std, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `prod` | `prod` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `cumsum` | `cumsum` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `cumprod` | `cumprod` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `cummin` | `cummin` | Reduction | 1 | 2 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `cummax` | `cummax` | Reduction | 1 | 2 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `prod` | `prod` | Reduction | 1 | 1 | Pure | Reduction | composite | — | narrow, scalar, broadcast, cat, mul, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `cumsum` | `cumsum` | Reduction | 1 | 1 | Pure | Reduction | composite | — | narrow, cat, add | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `cumprod` | `cumprod` | Reduction | 1 | 1 | Pure | Reduction | composite | — | narrow, cat, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `cummin` | `cummin` | Reduction | 1 | 2 | Pure | Reduction | composite | — | roll, cast, constant, ne, where_cond, scalar, broadcast, le, ge, reshape, index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `cummax` | `cummax` | Reduction | 1 | 2 | Pure | Reduction | composite | — | roll, cast, constant, ne, where_cond, scalar, broadcast, le, ge, reshape, index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `argsort` | `argsort` | Indexing | 1 | 1 | Pure | Index | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `sort` | `sort` | Indexing | 1 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `sort_with_indices` | `sort_with_indices` | Indexing | 1 | 2 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `topk` | `topk` | Indexing | 1 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `topk_with_indices` | `topk_with_indices` | Indexing | 1 | 2 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `sort` | `sort` | Indexing | 1 | 1 | Pure | Index | composite | — | cast, index_select, broadcast, constant, scalar, ne, eq, lt, where_cond, pad_constant, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `sort_with_indices` | `sort_with_indices` | Indexing | 1 | 2 | Pure | Index | composite | — | sort | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `topk` | `topk` | Indexing | 1 | 1 | Pure | Index | composite | — | cast, index_select, broadcast, constant, scalar, ne, eq, lt, where_cond, pad_constant, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `topk_with_indices` | `topk_with_indices` | Indexing | 1 | 2 | Pure | Index | composite | — | topk | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `argtopk` | `argtopk` | Indexing | 1 | 1 | Pure | Index | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `min_with_indices` | `min_with_indices` | Reduction | 1 | 2 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `max_with_indices` | `max_with_indices` | Reduction | 1 | 2 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `median` | `median` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `median_with_indices` | `median_with_indices` | Reduction | 1 | 2 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `quantile` | `quantile` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `percentile` | `percentile` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `nan_min` | `nan_min` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `nan_max` | `nan_max` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `nan_sum` | `nan_sum` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `nan_mean` | `nan_mean` | Reduction | 1 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `split` | `split` | Shape | 1 | 0+ | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `split_with_sizes` | `split_with_sizes` | Shape | 1 | 0+ | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `movedim` | `movedim` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `movedims` | `movedims` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `swap_dims` | `swap_dims` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `squeeze_dims` | `squeeze_dims` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `unsqueeze_dims` | `unsqueeze_dims` | Shape | 1 | 1 | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `slice_assign` | `slice_assign` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `slice_fill` | `slice_fill` | Indexing | 1 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `take` | `take` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `gather_nd` | `gather_nd` | Indexing | 2 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `scatter_nd` | `scatter_nd` | Indexing | 3 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `select_assign` | `select_assign` | Indexing | 3 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `repeat_dim` | `repeat_dim` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `repeat_interleave` | `repeat_interleave` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `iter_dim` | `iter_dim` | Shape | 1 | 0+ | Pure | View | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `roll` | `roll` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `roll_dims` | `roll_dims` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `advanced_index` | `advanced_index` | Indexing | 1 | 1 | Pure | Index | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `min_with_indices` | `min_with_indices` | Reduction | 1 | 2 | Pure | Reduction | composite | — | roll, cast, constant, ne, where_cond, scalar, broadcast, le, ge, reshape, index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `max_with_indices` | `max_with_indices` | Reduction | 1 | 2 | Pure | Reduction | composite | — | roll, cast, constant, ne, where_cond, scalar, broadcast, le, ge, reshape, index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `median` | `median` | Reduction | 1 | 1 | Pure | Reduction | composite | — | median_with_indices | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `median_with_indices` | `median_with_indices` | Reduction | 1 | 2 | Pure | Reduction | composite | — | roll, cast, constant, ne, where_cond, scalar, broadcast, le, ge, reshape, index_select, sort | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `quantile` | `quantile` | Reduction | 1 | 1 | Pure | Reduction | composite | — | sort, mul, add | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `percentile` | `percentile` | Reduction | 1 | 1 | Pure | Reduction | composite | — | quantile | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `nan_min` | `nan_min` | Reduction | 1 | 1 | Pure | Reduction | composite | — | eq, scalar, where_cond, sum, min | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `nan_max` | `nan_max` | Reduction | 1 | 1 | Pure | Reduction | composite | — | eq, scalar, where_cond, sum, max | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `nan_sum` | `nan_sum` | Reduction | 1 | 1 | Pure | Reduction | composite | — | eq, scalar, where_cond, sum | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `nan_mean` | `nan_mean` | Reduction | 1 | 1 | Pure | Reduction | composite | — | eq, scalar, where_cond, sum, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `split` | `split` | Shape | 1 | 0+ | Pure | DataMovement | composite | — | narrow | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `split_with_sizes` | `split_with_sizes` | Shape | 1 | 0+ | Pure | DataMovement | composite | — | narrow | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `movedim` | `movedim` | Shape | 1 | 1 | Pure | View | composite | — | permute | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `movedims` | `movedims` | Shape | 1 | 1 | Pure | View | composite | — | permute | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `swap_dims` | `swap_dims` | Shape | 1 | 1 | Pure | View | composite | — | permute | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `squeeze_dims` | `squeeze_dims` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `unsqueeze_dims` | `unsqueeze_dims` | Shape | 1 | 1 | Pure | View | composite | — | reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `slice_assign` | `slice_assign` | Indexing | 2 | 1 | Pure | Index | composite | — | cat, index_select, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `slice_fill` | `slice_fill` | Indexing | 1 | 1 | Pure | Index | composite | — | slice_assign, scalar | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `take` | `take` | Indexing | 1 | 1 | Pure | Index | composite | — | index_select, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `gather_nd` | `gather_nd` | Indexing | 1 | 1 | Pure | Index | composite | — | reshape, index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `scatter_nd` | `scatter_nd` | Indexing | 2 | 1 | Pure | Index | composite | — | slice_assign, broadcast, index_add | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `select_assign` | `select_assign` | Indexing | 2 | 1 | Pure | Index | composite | — | slice_assign | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `repeat_dim` | `repeat_dim` | Shape | 1 | 1 | Pure | DataMovement | composite | — | repeat | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `repeat_interleave` | `repeat_interleave` | Shape | 1 | 1 | Pure | DataMovement | composite | — | reshape, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `iter_dim` | `iter_dim` | Shape | 1 | 0+ | Pure | View | composite | — | narrow | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `roll` | `roll` | Shape | 1 | 1 | Pure | DataMovement | composite | — | index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `roll_dims` | `roll_dims` | Shape | 1 | 1 | Pure | DataMovement | composite | — | index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `advanced_index` | `advanced_index` | Indexing | 1 | 1 | Pure | Index | composite | — | index_select, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `full_like` | `full_like` | Creation | 1 | 1 | Pure | Creation | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `eye` | `eye` | Creation | 0 | 1 | Pure | Creation | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `linspace` | `linspace` | Creation | 0 | 1 | Pure | Creation | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `meshgrid` | `meshgrid` | Shape | 1+ | 1+ | Pure | Composite | composite | — | reshape, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `cartesian_grid` | `cartesian_grid` | Shape | 1+ | 1 | Pure | Composite | composite | — | meshgrid, reshape, index_select, index_add | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `randperm` | `randperm` | Random | 0 | 1 | Random | Random | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `pad_sequence` | `pad_sequence` | Shape | 1+ | 2 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `masked_sum` | `masked_sum` | Reduction | 2 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `masked_mean` | `masked_mean` | Reduction | 2 | 1 | Pure | Reduction | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `pad_sequence` | `pad_sequence` | Shape | 1+ | 2 | Pure | DataMovement | composite | — | pad_constant, stack, constant | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `masked_sum` | `masked_sum` | Reduction | 2 | 1 | Pure | Reduction | composite | — | mask_fill, sum | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `masked_mean` | `masked_mean` | Reduction | 2 | 1 | Pure | Reduction | composite | — | masked_sum, broadcast, maximum, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `histogram` | `histogram` | Reduction | 1..=2 | 2 | Pure | Reduction | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `unique_with_counts` | `unique_with_counts` | Reduction | 1 | 2 | Pure | Reduction | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `categorical` | `categorical` | Random | 1 | 1 | Random | Random | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
@@ -241,7 +241,7 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `remainder` | `remainder` | Elementwise | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `fmod` | `fmod` | Elementwise | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `floor_divide` | `floor_divide` | Elementwise | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `powi` | `powi` | Elementwise | 2 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `powi` | `powi` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | scalar, constant, cast, eq, broadcast, mul, div, where_cond | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `randint` | `randint` | Random | 0 | 1 | Random | Random | runtime_only | — |  | × | × | — | — | — | — | — | — |
 | `lengths_to_mask` | `lengths_to_mask` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | × | × | — | — | — | — | — | — |
 | `bincount` | `bincount` | Reduction | 1..=2 | 1 | Pure | Reduction | runtime_only | — |  | × | × | — | — | — | — | — | — |
@@ -263,16 +263,16 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `sin` | `sin` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.sin |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `cos` | `cos` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.cos |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `tan` | `tan` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | sin, cos, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `asin` | `asin` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `acos` | `acos` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `atan` | `atan` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `asin` | `asin` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.asin |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `acos` | `acos` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.acos |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `atan` | `atan` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.atan |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `atan2` | `atan2` | Elementwise | 2 | 1 | Pure | Elementwise | primitive | rivet.atan2 |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `sinh` | `sinh` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `cosh` | `cosh` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `sinh` | `sinh` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.sinh |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `cosh` | `cosh` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.cosh |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `tanh` | `tanh` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.tanh |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `asinh` | `asinh` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `acosh` | `acosh` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `atanh` | `atanh` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `asinh` | `asinh` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.asinh |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `acosh` | `acosh` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.acosh |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `atanh` | `atanh` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.atanh |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `hypot` | `hypot` | Elementwise | 2 | 1 | Pure | Elementwise | primitive | rivet.hypot |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `erf` | `erf` | Special | 1 | 1 | Pure | Elementwise | primitive | rivet.special |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `erfc` | `erfc` | Special | 1 | 1 | Pure | Elementwise | primitive | rivet.special |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -287,55 +287,55 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `bessel_jn` | `bessel_jn` | Special | 1 | 1 | Pure | Elementwise | primitive | rivet.special |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | × |
 | `bessel_yn` | `bessel_yn` | Special | 1 | 1 | Pure | Elementwise | primitive | rivet.special |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | × |
 | `zeta` | `zeta` | Special | 1 | 1 | Pure | Elementwise | primitive | rivet.special |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | × | × |
-| `deg2rad` | `deg2rad` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `rad2deg` | `rad2deg` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `deg2rad` | `deg2rad` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.deg2rad |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `rad2deg` | `rad2deg` | Elementwise | 1 | 1 | Pure | Elementwise | primitive | rivet.rad2deg |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `silu` | `silu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | cast, abs, eq, scalar, lt, where_cond, sigmoid, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `gelu` | `gelu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | cast, abs, eq, scalar, lt, where_cond, mul, add, tanh | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `gelu_erf` | `gelu_erf` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | cast, abs, eq, scalar, lt, where_cond, mul, erfc | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `leaky_relu` | `leaky_relu` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | relu, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `softplus` | `softplus` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `diagonal` | `diagonal` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `diag` | `diag` | Shape | 1 | 1 | Pure | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `trace` | `trace` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `tril` | `tril` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `triu` | `triu` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `softplus` | `softplus` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | primitive | rivet.softplus |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `diagonal` | `diagonal` | Shape | 1 | 1 | Pure | DataMovement | composite | — | index_select, reshape, permute | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `diag` | `diag` | Shape | 1 | 1 | Pure | DataMovement | composite | — | diagonal, index_add | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `trace` | `trace` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | composite | — | diagonal, sum | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `tril` | `tril` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | constant, cast, where_cond, scalar | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `triu` | `triu` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | constant, cast, where_cond, scalar | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `tril_mask` | `tril_mask` | Creation | 0 | 1 | Pure | Creation | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `triu_mask` | `triu_mask` | Creation | 0 | 1 | Pure | Creation | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `cross` | `cross` | Contraction | 2 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `max_pool2d` | `max_pool2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `adaptive_max_pool2d` | `adaptive_max_pool2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `interpolate1d` | `interpolate1d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `interpolate2d` | `interpolate2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `upsample_nearest1d` | `upsample_nearest1d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `upsample_nearest2d` | `upsample_nearest2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `fold` | `fold` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `fold2d` | `fold2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `cross` | `cross` | Contraction | 2 | 1 | Pure | Gemm | composite | — | broadcast, roll, mul, sub | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `max_pool2d` | `max_pool2d` | Spatial | 1 | 1 | Pure | Spatial | composite | — | cast, index_select, constant, ne, ge, where_cond, add, scalar, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `adaptive_max_pool2d` | `adaptive_max_pool2d` | Spatial | 1 | 1 | Pure | Spatial | composite | — | cast, index_select, constant, ne, ge, where_cond, add, scalar, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `interpolate1d` | `interpolate1d` | Spatial | 1 | 1 | Pure | Spatial | composite | — | cast, index_select, constant, add, mul, where_cond, scalar | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `interpolate2d` | `interpolate2d` | Spatial | 1 | 1 | Pure | Spatial | composite | — | cast, index_select, constant, add, mul, where_cond, scalar | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `upsample_nearest1d` | `upsample_nearest1d` | Spatial | 1 | 1 | Pure | Spatial | composite | — | index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `upsample_nearest2d` | `upsample_nearest2d` | Spatial | 1 | 1 | Pure | Spatial | composite | — | index_select | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `fold` | `fold` | Spatial | 1 | 1 | Pure | Spatial | composite | — | index_add, reshape, permute | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `fold2d` | `fold2d` | Spatial | 1 | 1 | Pure | Spatial | composite | — | index_select, index_add, reshape, permute | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `to_mask` | `to_mask` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `copy_many_to` | `copy_many_to` | Transfer | 0+ | 0+ | Transfer | DataMovement | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `copy_many_to` | `copy_many_to` | Transfer | 0+ | 0+ | Transfer | DataMovement | composite | — | copy_to | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | × | × |
 | `vector_norm` | `vector_norm` | Reduction | 1 | 1 | Pure | Reduction | composite | — | cast, ne, sum, scalar, abs, max, eq, where_cond, div, add, powf, mul, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `normalize` | `normalize` | NeuralNetwork | 1 | 1 | Pure | NeuralNetwork | composite | — | cast, abs, max, eq, scalar, where_cond, div, add, powf, sum, mul, lt | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `cosine_similarity` | `cosine_similarity` | NeuralNetwork | 2 | 1 | Pure | NeuralNetwork | composite | — | broadcast, normalize, mul, sum, cast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `cov` | `cov` | Elementwise | 1 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `tensordot` | `tensordot` | Contraction | 2 | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `einsum` | `einsum` | Contraction | 1+ | 1 | Pure | Gemm | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `cov` | `cov` | Elementwise | 1 | 1 | Pure | Elementwise | composite | — | gram, var, cast, narrow, mean, sub, div, scalar, movedim | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `tensordot` | `tensordot` | Contraction | 2 | 1 | Pure | Gemm | composite | — | diagonal, mul, reshape, permute, broadcast, matmul, scalar | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `einsum` | `einsum` | Contraction | 1+ | 1 | Pure | Gemm | composite | — | diagonal, mul, reshape, permute, broadcast, matmul, scalar, sum | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `layer_norm` | `layer_norm` | NeuralNetwork | 1..=3 | 1 | Pure | NeuralNetwork | composite | — | cast, broadcast, index_select, sub, mean, square, scalar, add, rsqrt, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `rms_norm` | `rms_norm` | NeuralNetwork | 1..=2 | 1 | Pure | NeuralNetwork | composite | — | cast, broadcast, mean, square, scalar, add, rsqrt, mul | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `avg_pool2d` | `avg_pool2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `adaptive_avg_pool2d` | `adaptive_avg_pool2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `upsample_bilinear2d` | `upsample_bilinear2d` | Spatial | 1 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `grid_sample_2d` | `grid_sample_2d` | Spatial | 2 | 1 | Pure | Spatial | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `conv1d` | `conv1d` | NeuralNetwork | 2..=3 | 1 | Pure | Convolution | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `avg_pool2d` | `avg_pool2d` | Spatial | 1 | 1 | Pure | Spatial | composite | — | cast, index_select, constant, ne, ge, where_cond, add, scalar, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `adaptive_avg_pool2d` | `adaptive_avg_pool2d` | Spatial | 1 | 1 | Pure | Spatial | composite | — | cast, index_select, constant, ne, ge, where_cond, add, scalar, div | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `upsample_bilinear2d` | `upsample_bilinear2d` | Spatial | 1 | 1 | Pure | Spatial | composite | — | interpolate2d | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `grid_sample_2d` | `grid_sample_2d` | Spatial | 2 | 1 | Pure | Spatial | composite | — | reshape, permute, scalar, index_select, cast, mul, add, sub, ne, eq, where_cond, floor, lt, ge, le, abs, constant, matmul, sum | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `conv1d` | `conv1d` | NeuralNetwork | 2..=3 | 1 | Pure | Convolution | composite | — | conv2d, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `conv2d` | `conv2d` | NeuralNetwork | 2..=3 | 1 | Pure | Convolution | composite | — | reshape, permute, index_select, index_add, matmul, add, scalar, broadcast | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `conv_transpose1d` | `conv_transpose1d` | NeuralNetwork | 2..=3 | 1 | Pure | Convolution | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `conv_transpose2d` | `conv_transpose2d` | NeuralNetwork | 2..=3 | 1 | Pure | Convolution | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `conv_transpose1d` | `conv_transpose1d` | NeuralNetwork | 2..=3 | 1 | Pure | Convolution | composite | — | conv_transpose2d, reshape | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `conv_transpose2d` | `conv_transpose2d` | NeuralNetwork | 2..=3 | 1 | Pure | Convolution | composite | — | fold2d, matmul, add | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `quantize` | `quantize` | Quantization | 3 | 1 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
 | `quantize_dynamic` | `quantize_dynamic` | Quantization | 1 | 3 | Pure | Elementwise | runtime_only | — |  | ✓ | × | — | — | — | — | — | — |
-| `fft` | `fft` | Signal | 1 | 1 | Pure | Signal | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `fft_complex` | `fft_complex` | Signal | 1 | 1 | Pure | Signal | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `ifft` | `ifft` | Signal | 1 | 1 | Pure | Signal | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `rfft` | `rfft` | Signal | 1 | 1 | Pure | Signal | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `irfft` | `irfft` | Signal | 1 | 1 | Pure | Signal | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
-| `stft` | `stft` | Signal | 1..=2 | 1 | Pure | Signal | runtime_only | — |  | ✓ | ✓ | — | — | — | — | — | — |
+| `fft` | `fft` | Signal | 1 | 1 | Pure | Signal | composite | — | cast, index_select, reshape, permute, add, sub, mul, div, neg, constant, stack, pad_with_zeros, scalar, broadcast, where_cond, flip | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `fft_complex` | `fft_complex` | Signal | 1 | 1 | Pure | Signal | composite | — | cast, index_select, reshape, permute, add, sub, mul, div, neg, constant, stack, pad_with_zeros, scalar, broadcast, where_cond, flip | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `ifft` | `ifft` | Signal | 1 | 1 | Pure | Signal | composite | — | cast, index_select, reshape, permute, add, sub, mul, div, neg, constant, stack, pad_with_zeros, scalar, broadcast, where_cond, flip | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `rfft` | `rfft` | Signal | 1 | 1 | Pure | Signal | composite | — | cast, index_select, reshape, permute, add, sub, mul, div, neg, constant, stack, pad_with_zeros, scalar, broadcast, where_cond, flip | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `irfft` | `irfft` | Signal | 1 | 1 | Pure | Signal | composite | — | cast, index_select, reshape, permute, add, sub, mul, div, neg, constant, stack, pad_with_zeros, scalar, broadcast, where_cond, flip | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `stft` | `stft` | Signal | 1..=2 | 1 | Pure | Signal | composite | — | fft, rfft, unfold, pad_with_zeros | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `dequantize` | `dequantize` | Quantization | 3 | 1 | Pure | Elementwise | runtime_only | — |  | × | × | — | — | — | — | — | — |
 | `eq` | `eq` | Comparison | 2 | 1 | Pure | Comparison | primitive | rivet.eq |  | ✓ | × | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `ne` | `ne` | Comparison | 2 | 1 | Pure | Comparison | primitive | rivet.ne |  | ✓ | × | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -348,6 +348,10 @@ Device columns describe API calls. Semantic arity excludes static attributes. Tr
 | `loop_guard` | `loop_guard` | ControlFlow | 2 | 1 | Guard | None | ir_only | rivet.loop_guard |  | — | — | ✓ | ✓ | ✓ | ✓ | × | × |
 | `loop_index` | `loop_index` | ControlFlow | 1 | 1 | Guard | None | ir_only | rivet.loop_index |  | — | — | ✓ | ✓ | ✓ | ✓ | × | × |
 | `stop_gradient` | `stop_gradient` | Autodiff | 1 | 1 | Pure | None | ir_only | rivet.stop_gradient |  | — | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `device_copy` | `device_copy` | Transfer | 1 | 1 | Transfer | DataMovement | ir_only | rivet.device_copy |  | — | — | ✓ | ✓ | ✓ | ✓ | × | × |
+| `factor` | `factor` | LinearAlgebra | 1 | 1 | Pure | LinearAlgebra | ir_only | rivet.factor |  | — | — | ✓ | ✓ | ✓ | × | × | × |
+| `factor_jvp` | `factor_jvp` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | ir_only | rivet.factor_jvp |  | — | — | × | × | ✓ | × | × | × |
+| `factor_vjp` | `factor_vjp` | LinearAlgebra | 2 | 1 | Pure | LinearAlgebra | ir_only | rivet.factor_vjp |  | — | — | × | × | ✓ | × | × | × |
 | `constant` | `constant` | Creation | 0 | 1 | Pure | Creation | ir_only | rivet.constant |  | — | — | ✓ | ✓ | × | × | ✓ | ✓ |
 | `scalar` | `scalar` | Creation | 0 | 1 | Pure | Creation | ir_only | rivet.scalar |  | — | — | ✓ | ✓ | × | × | ✓ | ✓ |
 | `random_uniform` | `random_uniform` | Random | 0 | 1 | Random | Random | ir_only | rivet.random |  | — | — | ✓ | ✓ | × | × | ✓ | × |

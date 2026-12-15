@@ -117,6 +117,9 @@ impl<R> Action<R> {
 
 #[derive(Clone, Debug)]
 enum LinearOp {
+    Mask(ResidualId, TangentId),
+    DeviceCopy(crate::Device, TangentId),
+    Factor(super::MatrixFunction, ResidualId, TangentId, bool),
     Barrier(CustomDerivative, Vec<ResidualId>, TangentId),
     Zero(TensorSpec),
     Add(TangentId, TangentId),
@@ -208,6 +211,17 @@ impl Draft {
         let infer =
             |p: Primitive, xs: &[&TensorSpec]| p.infer(xs).map_err(|e| invalid(p.name(), limit, e));
         match op {
+            LinearOp::DeviceCopy(target, x) => {
+                infer(Primitive::DeviceCopy(target.clone()), &[get(*x)?])
+            }
+            LinearOp::Factor(f, r, x, reverse) => {
+                let a = self
+                    .residuals
+                    .get(r.1)
+                    .filter(|_| r.0 == self.arena)
+                    .ok_or_else(|| invalid("factor", limit, "invalid residual"))?;
+                infer(f.linear(*reverse), &[a, get(*x)?])
+            }
             LinearOp::Replay(pair, r, x, reverse) => {
                 if r.0 != self.arena || self.residuals.get(r.1) != pair.primal().inputs().first() {
                     return Err(invalid("checkpoint", limit, "wrong region residual"));
@@ -236,6 +250,19 @@ impl Draft {
                 l.infer(&args)
             }
             LinearOp::Branch(branch, x) => branch.infer(self, get(*x)?),
+            LinearOp::Mask(r, x) => {
+                let mask = self
+                    .residuals
+                    .get(r.1)
+                    .filter(|_| r.0 == self.arena)
+                    .ok_or_else(|| invalid("mask", limit, "invalid residual"))?;
+                let d = get(*x)?;
+                let out = infer(Primitive::WhereCond, &[mask, d, d])?;
+                if &out != d {
+                    return Err(invalid("mask", limit, "implicit expansion of a direction"));
+                }
+                Ok(out)
+            }
             LinearOp::Matrix(m, x) => m.infer(self, get(*x)?),
             LinearOp::Barrier(_, _, x) => Ok(get(*x)?.clone()),
             LinearOp::Zero(s) => Ok(s.clone()),
@@ -327,6 +354,17 @@ impl Draft {
                 Lowered::Call(step) => {
                     let direction = *args.last().expect("verified linear call direction");
                     let (op, operands) = match self.decode(step, spec, &self.bindings)? {
+                        LinearOp::Mask(r, _) => {
+                            let zero =
+                                build::coefficient_op(Primitive::Scalar(0., spec.dtype), spec)?;
+                            let zero_spec = zero.infer(&[])?;
+                            let id = trace.push(zero, &[], &zero_spec)?;
+                            (Primitive::WhereCond, vec![r.1, direction, id])
+                        }
+                        LinearOp::DeviceCopy(d, _) => (Primitive::DeviceCopy(d), vec![direction]),
+                        LinearOp::Factor(f, r, _, reverse) => {
+                            (f.linear(reverse), vec![r.1, direction])
+                        }
                         LinearOp::Replay(pair, r, _, reverse) => {
                             let coefficients = pair.primal();
                             let mut actual = coefficients

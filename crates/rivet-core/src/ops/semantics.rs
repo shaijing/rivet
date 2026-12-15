@@ -56,6 +56,13 @@ pub struct AttrSchema {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShapeRule {
+    Sequence,
+    Padding,
+    Spectral,
+    Spatial,
+    Contraction,
+    MatrixFunction,
+    Solve,
     Grid,
     Preserve,
     Broadcast,
@@ -164,7 +171,76 @@ impl OpSchema {
             MulScalar => &[Mul],
             LtScalar => &[Less],
             Beta => &[PositiveLgamma, Add, Sub, Exp],
-            _ => possible,
+            // Fixed recipes use every declared dependency. For recipes
+            // with shape- or option-dependent branches, possible is a union.
+            DivScalar
+            | RdivScalar
+            | Recip
+            | Rsqrt
+            | Square
+            | Std
+            | VarMean
+            | StdMean
+            | Meshgrid
+            | Tan
+            | Silu
+            | Gelu
+            | GeluErf
+            | CosineSimilarity
+            | Gt
+            | WeightedSquaredError
+            | Atan2Scalar
+            | HypotScalar
+            | View
+            | ViewInfer
+            | Expand
+            | BroadcastLeft
+            | Squeeze
+            | SqueezeAll
+            | Unsqueeze
+            | SqueezeDims
+            | UnsqueezeDims
+            | SwapDims
+            | MoveDim
+            | MoveDims
+            | Repeat
+            | RepeatDim
+            | RepeatInterleave
+            | RepeatInterleaveCounts
+            | Narrow
+            | Get
+            | GetOnDim
+            | Roll
+            | Unfold
+            | Slice
+            | Take
+            | Embedding
+            | GatherNd
+            | MaskSelect
+            | AdvancedIndex
+            | Affine
+            | Elu
+            | ClampMin
+            | ClampMax
+            | Norm
+            | NormL1
+            | Tril
+            | Triu
+            | Outer
+            | Gram
+            | CopyTo
+            | MatrixExp
+            | Inverse
+            | Det
+            | Qr
+            | Lu
+            | Svd
+            | Eig
+            | Pinv
+            | Slogdet
+            | Svdvals
+            | Lstsq => possible,
+            _ => &[],
         };
         Some(DecompositionSchema {
             name: self.name,
@@ -188,8 +264,16 @@ impl OpSchema {
             return None;
         }
         let operands = match self.kind {
-            IndexSelect | Gather => Arity::Fixed(2),
-            IndexAdd | ScatterAdd => Arity::Fixed(3),
+            SparseSolve => Arity::Fixed(4),
+            RepeatInterleaveCounts
+            | Embedding
+            | Take
+            | GatherNd
+            | MaskSelect
+            | Powi
+            | IndexSelect
+            | Gather => Arity::Fixed(2),
+            Scatter | ScatterNd | SelectAssign | IndexAdd | ScatterAdd => Arity::Fixed(3),
             _ => self.operands,
         };
         Some(Signature {
@@ -221,6 +305,45 @@ impl OpSchema {
             RandomNormal | RandomUniform => {
                 attrs!("key":RandomKey=true,"shape":Shape=true,"dtype":DType=false)
             }
+            DeviceCopy => attrs!("value":Text=true),
+            CopyTo | CopyManyTo | ToDevice => attrs!("device":Text=true),
+            Affine => attrs!("mul":Float=true,"add":Float=true),
+            PowiScalar => attrs!("exponent":UInt=true),
+            Elu => attrs!("alpha":Float=false),
+            Clamp => attrs!("min":Float=false,"max":Float=false),
+            ClampMin | ClampMax | MaskFill => attrs!("value":Literal=true),
+            NanToNum => attrs!("nan":Float=false,"posinf":Float=false,"neginf":Float=false),
+            Narrow => attrs!("dim":Axis=true,"start":UInt=true,"length":UInt=true),
+            Get => attrs!("index":UInt=true),
+            GetOnDim => attrs!("dim":Axis=true,"index":UInt=true),
+            ViewInfer | Expand | BroadcastLeft => attrs!("shape":Shape=true),
+            Take | Scatter | SelectAssign | RepeatInterleaveCounts => {
+                attrs!("indexes":IndexMap=true,"dim":Axis=true)
+            }
+            Powi | AdvancedIndex | Embedding | GatherNd | MaskSelect | ScatterNd => {
+                attrs!("indexes":IndexMap=true)
+            }
+            SparseSolve => {
+                attrs!("columns":IndexMap=true,"row_ptr":IndexMap=true,"transpose":Bool=false)
+            }
+            Sort | SortWithIndices => attrs!("dim":Axis=false,"descending":Bool=false),
+            TopK | TopKWithIndices => {
+                attrs!("k":UInt=true,"dim":Axis=false,"largest":Bool=false,"sorted":Bool=false)
+            }
+            Cumsum | Cumprod | Cummin | Cummax => attrs!("dim":Axis=true),
+            NanMin | NanMax | NanSum | NanMean | MinWithIndices | MaxWithIndices | Median
+            | MedianWithIndices => attrs!("dim":Axis=false,"keepdim":Bool=false),
+            Prod | MaskedSum | MaskedMean => attrs!("axes":Axes=false,"keepdim":Bool=false),
+            Fft | Ifft | Rfft | Irfft | FftComplex => {
+                attrs!("dim":Axis=false,"n":UInt=false,"norm":Text=false)
+            }
+            Stft => {
+                attrs!("n_fft":UInt=true,"hop_length":UInt=false,"center":Bool=false,"onesided":Bool=false,"norm":Text=false)
+            }
+            ConvTranspose1d | ConvTranspose2d => {
+                attrs!("stride":Shape=false,"padding":Shape=false,"output_padding":Shape=false,"dilation":Shape=false,"groups":UInt=false,"layout":Layout=false)
+            }
+            Factor | FactorJvp | FactorVjp => attrs!("value":Text=true),
             Constant => attrs!("value":Literal=true),
             Scalar => attrs!("value":Literal=true,"dtype":DType=false),
             AddScalar | SubScalar | RsubScalar | MulScalar | DivScalar | RdivScalar | LtScalar
@@ -268,7 +391,81 @@ impl OpSchema {
     }
     pub const fn shape_rule(self) -> ShapeRule {
         match self.kind {
-            Tan | RmsNorm | LayerNorm | Abs => ShapeRule::Preserve,
+            View | ViewInfer | Flatten | FlattenAll | FlattenFrom | FlattenTo | Squeeze
+            | SqueezeAll | Unsqueeze | SqueezeDims | UnsqueezeDims => ShapeRule::Reshape,
+            Repeat | RepeatDim | RepeatInterleave | Cat | Stack | Chunk | Split
+            | SplitWithSizes | IterDim => ShapeRule::Sequence,
+            PadConstant | Pad | PadWithZeros | PadWithSame | StackPadded | PadSequence => {
+                ShapeRule::Padding
+            }
+            Fft | Ifft | Rfft | Irfft | FftComplex | Stft => ShapeRule::Spectral,
+            AvgPool2d | AdaptiveAvgPool2d | MaxPool2d | AdaptiveMaxPool2d | Interpolate1d
+            | UpsampleNearest1d | Interpolate2d | UpsampleNearest2d | UpsampleBilinear2d | Fold
+            | Fold2d | GridSample2d => ShapeRule::Spatial,
+            Qr | Lu | Eigh | Eig | Svd | Pinv | Svdvals | Eigvalsh | Factor | FactorJvp
+            | FactorVjp | MatrixCopy | Gram | Cov => ShapeRule::MatrixFunction,
+            DeviceCopy => ShapeRule::Preserve,
+            Expand | BroadcastLeft | MaskFill | Powi => ShapeRule::Broadcast,
+            SwapDims | MoveDim | MoveDims => ShapeRule::Permute,
+            RepeatInterleaveCounts
+            | Flip
+            | Roll
+            | RollDims
+            | Narrow
+            | Get
+            | GetOnDim
+            | Unfold
+            | Slice
+            | Diagonal
+            | Diag
+            | Take
+            | Embedding
+            | GatherNd
+            | MaskSelect
+            | Sort
+            | SortWithIndices
+            | TopK
+            | TopKWithIndices
+            | AdvancedIndex => ShapeRule::Index,
+            Trace | Norm | NormL1 | MaskedSum | MaskedMean | NanMin | NanMax | NanSum | NanMean
+            | Prod | MinWithIndices | MaxWithIndices | MedianWithIndices | Median | Quantile
+            | Percentile | Slogdet | Det => ShapeRule::Reduction,
+            Affine | Elu | PowiScalar | NanToNum | Clamp | ClampMin | ClampMax | Tril | Triu
+            | Cumsum | Cumprod | SliceScatter | SliceScatter0 | SliceAssign | SliceFill
+            | SelectAssign | Scatter | ScatterNd | Cummin | Cummax | CopyTo | ToDevice
+            | CopyManyTo | MatrixExp | Cholesky | Inverse | MatrixPower => ShapeRule::Preserve,
+            TensordotAxes | Tensordot | Einsum | Outer | Cross => ShapeRule::Contraction,
+            BatchMv
+            | Addmm
+            | Addmv
+            | Addr
+            | Baddbmm
+            | Addbmm
+            | BatchedAddmm
+            | BatchAddmv
+            | GramUpdate
+            | SymmetricRank1Update
+            | SymmetricRank2Update
+            | SymmetricRank2kUpdate
+            | SymmetricMatmul
+            | SymmetricMatmulWithSide
+            | SymmetricMv
+            | TriangularMatmul
+            | TriangularMatmulWithOptions
+            | TriangularMv => ShapeRule::Matmul,
+            Lstsq
+            | SolveWithOptions
+            | Solve
+            | SparseSolve
+            | BatchTriangularSolve
+            | BatchTriangularSolveVector
+            | TriangularSolveWithOptions
+            | TriangularSolve
+            | CholeskySolve => ShapeRule::Solve,
+            Conv1d | ConvTranspose1d | ConvTranspose2d => ShapeRule::Convolution,
+            Floor | Copy | ForceContiguous | Contiguous | Tan | RmsNorm | LayerNorm | Abs => {
+                ShapeRule::Preserve
+            }
             Minimum | Maximum => ShapeRule::Broadcast,
             Softmax | LogSoftmax | MaskedSoftmax | Normalize | Gelu | Relu | LeakyRelu => {
                 ShapeRule::Preserve
@@ -284,14 +481,17 @@ impl OpSchema {
             Reshape => ShapeRule::Reshape,
             Permute => ShapeRule::Permute,
             Matmul => ShapeRule::Matmul,
-            Conv1d | Conv2d => ShapeRule::Convolution,
-            Nonzero | Argwhere | MaskSelect | UniqueWithCounts => ShapeRule::DataDependent,
+            Conv2d => ShapeRule::Convolution,
+            Nonzero | Argwhere | UniqueWithCounts => ShapeRule::DataDependent,
             IndexSelect | Gather | ScatterAdd | IndexAdd => ShapeRule::Index,
-            Sum | Mean | Min | Max | Prod | Var | Std => ShapeRule::Reduction,
+            Sum | Mean | Min | Max | Var | Std => ShapeRule::Reduction,
             Broadcast | Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Less | Eq | Ne | Le | Ge
             | Gt | WhereCond => ShapeRule::Broadcast,
-            Neg | Exp | Log | Sqrt | Sin | Cos | Tanh | Sigmoid | Silu | GeluErf | Recip
-            | Rsqrt | Cast | Square | Powf | StopGradient => ShapeRule::Preserve,
+            Neg | Exp | Log | Sqrt | Sin | Cos | Log1p | Expm1 | Asin | Acos | Atan | Sinh
+            | Cosh | Asinh | Acosh | Atanh | Deg2Rad | Rad2Deg | Softplus | Tanh | Sigmoid
+            | Silu | GeluErf | Recip | Rsqrt | Cast | Square | Powf | StopGradient => {
+                ShapeRule::Preserve
+            }
             _ if matches!(self.category, Category::Special) && !matches!(self.kind, Beta) => {
                 ShapeRule::Preserve
             }
@@ -300,6 +500,60 @@ impl OpSchema {
     }
     pub const fn type_rule(self) -> TypeRule {
         match self.kind {
+            Factor | DeviceCopy => TypeRule::Preserve,
+            FactorJvp | FactorVjp => TypeRule::SameType,
+            // Single-operand composites preserve the source dtype unless
+            // their result convention is explicitly handled below.
+            Stft
+            | Cat
+            | Stack
+            | StackPadded
+            | SliceScatter
+            | SliceScatter0
+            | SliceAssign
+            | SelectAssign
+            | Scatter
+            | ScatterNd
+            | TensordotAxes
+            | Tensordot
+            | Einsum
+            | Outer
+            | BatchMv
+            | Cross
+            | Addmm
+            | Addmv
+            | Addr
+            | Baddbmm
+            | Addbmm
+            | BatchedAddmm
+            | BatchAddmv
+            | GramUpdate
+            | SymmetricRank1Update
+            | SymmetricRank2Update
+            | SymmetricRank2kUpdate
+            | SymmetricMatmul
+            | SymmetricMatmulWithSide
+            | SymmetricMv
+            | TriangularMatmul
+            | TriangularMatmulWithOptions
+            | TriangularMv
+            | Conv1d
+            | ConvTranspose1d
+            | ConvTranspose2d
+            | GridSample2d
+            | Lstsq
+            | SolveWithOptions
+            | Solve
+            | SparseSolve
+            | BatchTriangularSolve
+            | BatchTriangularSolveVector
+            | TriangularSolveWithOptions
+            | TriangularSolve
+            | CholeskySolve => TypeRule::SameType,
+            PadSequence | SortWithIndices | TopKWithIndices | Cummin | Cummax | MinWithIndices
+            | MaxWithIndices | MedianWithIndices | CopyManyTo => TypeRule::PerInput,
+            MaskFill | MaskedSum | MaskedMean => TypeRule::BranchValues,
+            Quantile | Percentile => TypeRule::Explicit,
             Less | Eq | Ne | Le | Ge | Gt | LtScalar => TypeRule::Comparison,
             Cast => TypeRule::Cast,
             Scalar | Constant | RandomUniform | RandomNormal => TypeRule::Explicit,
@@ -308,15 +562,24 @@ impl OpSchema {
             Add | Sub | Mul | Div | Pow | Atan2 | Hypot | Matmul | Minimum | Maximum | IndexAdd
             | ScatterAdd | Beta | CartesianGrid | CosineSimilarity | Conv2d | LayerNorm
             | RmsNorm | WeightedSquaredError => TypeRule::SameType,
-            Abs | Neg | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Powf | Min | Max | Mean
-            | Sum | AddScalar | SubScalar | RsubScalar | MulScalar | DivScalar | RdivScalar
-            | Atan2Scalar | HypotScalar | Recip | Rsqrt | Square | Var | Std | VarMean
-            | StdMean | Relu | LeakyRelu | Gelu | GeluErf | Silu | Tan | VectorNorm | Normalize
-            | Softmax | MaskedSoftmax | LogSoftmax | LogSumExp | LogSumExpDims
-            | LogSumExpKeepdim => TypeRule::Preserve,
+            Floor | ForceContiguous | Contiguous | Abs | Neg | Sin | Cos | Log1p | Expm1 | Asin
+            | Acos | Atan | Sinh | Cosh | Asinh | Acosh | Atanh | Deg2Rad | Rad2Deg | Softplus
+            | Exp | Log | Tanh | Sqrt | Sigmoid | Powf | Min | Max | Mean | Sum | AddScalar
+            | SubScalar | RsubScalar | MulScalar | DivScalar | RdivScalar | Atan2Scalar
+            | HypotScalar | Recip | Rsqrt | Square | Var | Std | VarMean | StdMean | Relu
+            | LeakyRelu | Gelu | GeluErf | Silu | Tan | VectorNorm | Normalize | Softmax
+            | MaskedSoftmax | LogSoftmax | LogSumExp | LogSumExpDims | LogSumExpKeepdim => {
+                TypeRule::Preserve
+            }
             _ if matches!(self.category, Category::Special) => TypeRule::Preserve,
-            Permute | Reshape | Broadcast | StopGradient | IndexSelect | Gather | Copy | CopyTo
-            | ToDevice => TypeRule::Preserve,
+            Permute | Reshape | Broadcast | StopGradient | IndexSelect | Gather | Copy => {
+                TypeRule::Preserve
+            }
+            _ if matches!(self.implementation, Implementation::Composite(_))
+                && matches!(self.operands, Arity::Fixed(1)) =>
+            {
+                TypeRule::Preserve
+            }
             _ => TypeRule::Unknown,
         }
     }

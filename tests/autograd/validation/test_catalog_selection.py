@@ -95,3 +95,25 @@ def test_masked_probabilities():
         np.testing.assert_allclose(
             run(x, mask).numpy(), x.masked_softmax(mask).numpy(), atol=1e-12
         )
+
+
+def test_masked_derivatives_do_not_multiply_nonfinite_seeds_by_zero():
+    mask = Tensor([[1.0], [0.0]])
+    a = Tensor([[2.0, 3.0], [4.0, 5.0]])
+    b = Tensor(7.0)
+    p = make_ir(lambda m, x, y: m.where_cond(x, y), mask, a, b)
+    dx = Tensor([[2.0, 3.0], [np.inf, np.nan]])
+    j = p.jvp()
+    for run in (j, j.freeze(), j.compile()):
+        _, tangent = run(mask, a, b, mask, dx, Tensor(6.0))
+        np.testing.assert_array_equal(tangent.numpy(), [[2, 3], [6, 6]])
+    reverse = p.vjp()
+    for run in (reverse, reverse.freeze(), reverse.compile()):
+        _, da, db = run(mask, a, b, Tensor([[np.nan, np.inf], [4.0, 5.0]]))
+        np.testing.assert_array_equal(da.numpy(), [[np.nan, np.inf], [0, 0]])
+        assert db.item() == 9
+
+    x = Tensor([1.0, np.nan, np.inf, -np.inf])
+    clean = make_ir(lambda t: t.nan_to_num(), x)
+    np.testing.assert_array_equal(clean.jvp()(x, x)[1].numpy(), [1, 0, 0, 0])
+    np.testing.assert_array_equal(clean.vjp()(x, x)[0].numpy(), [1, 0, 0, 0])

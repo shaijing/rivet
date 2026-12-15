@@ -127,6 +127,8 @@ macro_rules! tensor_dialect {
                 name: String,
                 parameters: Vec<u64>,
             },
+            DeviceCopy(String),
+            Factor(String),FactorJvp(String),FactorVjp(String),
             Powf(u64),
             Mean(Vec<usize>, bool),
             Min(Vec<usize>, bool),
@@ -230,6 +232,10 @@ impl Op {
             | Self::Min(dims, keep)
             | Self::Max(dims, keep) => attrs.set(ident!("axes"), Axes { dims, keep }),
             Self::Permute(dims) => attrs.set(ident!("axes"), Axes { dims, keep: false }),
+            Self::DeviceCopy(name)
+            | Self::Factor(name)
+            | Self::FactorJvp(name)
+            | Self::FactorVjp(name) => attrs.set(ident!("function"), StringAttr::from(name)),
             Self::Special { name, parameters } => {
                 attrs.set(ident!("function"), StringAttr::from(name));
                 attrs.set(ident!("bits"), Bits(parameters));
@@ -294,6 +300,18 @@ impl Op {
                 .map(String::from)
                 .ok_or_else(|| IrError("missing function name".into()))
         };
+        if Operation::get_op::<DeviceCopyOp>(ptr, ctx).is_some() {
+            return Ok(Self::DeviceCopy(function()?));
+        }
+        if Operation::get_op::<FactorOp>(ptr, ctx).is_some() {
+            return Ok(Self::Factor(function()?));
+        }
+        if Operation::get_op::<FactorJvpOp>(ptr, ctx).is_some() {
+            return Ok(Self::FactorJvp(function()?));
+        }
+        if Operation::get_op::<FactorVjpOp>(ptr, ctx).is_some() {
+            return Ok(Self::FactorVjp(function()?));
+        }
         if Operation::get_op::<RandomOp>(ptr, ctx).is_some() {
             let &[key, rank] = bits()? else {
                 return Err(IrError("invalid random draw".into()));

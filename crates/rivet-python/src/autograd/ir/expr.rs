@@ -1,6 +1,20 @@
 //! Python expressions bind whole-array operations to a Rust trace.
+#[path = "expr/array.rs"]
+mod array;
+#[path = "expr/contractions.rs"]
+mod contractions;
+#[path = "expr/dense.rs"]
+mod dense;
+#[path = "expr/ordering.rs"]
+mod ordering;
 #[path = "primitive.rs"]
 mod primitive;
+#[path = "expr/recipes.rs"]
+mod recipes;
+#[path = "expr/spatial.rs"]
+mod spatial;
+#[path = "expr/spectral.rs"]
+mod spectral;
 pub(crate) use primitive::PyPrimitive;
 
 use crate::tensor::spatial::{Pair, parse_layout};
@@ -205,6 +219,19 @@ macro_rules! unary {
 unary!(
     neg,
     sin,
+    log1p,
+    expm1,
+    asin,
+    acos,
+    atan,
+    sinh,
+    cosh,
+    asinh,
+    acosh,
+    atanh,
+    deg2rad,
+    rad2deg,
+    softplus,
     cos,
     exp,
     log,

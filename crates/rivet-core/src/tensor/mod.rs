@@ -37,10 +37,10 @@ macro_rules! check_untracked {
 mod access;
 mod advanced;
 mod autograd;
-mod axis;
+pub(crate) mod axis;
 mod basic;
 mod construction;
-mod contractions;
+pub(crate) mod contractions;
 mod convert;
 mod counts;
 mod factories;

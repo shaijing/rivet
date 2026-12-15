@@ -26,6 +26,10 @@ impl PrimitiveRule {
         match (t, self.kind) {
             (T::Compile | T::Native, _) => self.native().restriction(),
             (T::Cuda, _) => self.cuda().restriction(),
+            (T::Linearize | T::Jvp | T::Vjp | T::Grad, K::FactorJvp | K::FactorVjp) => {
+                Some("first-order matrix derivative")
+            }
+            (T::Jet, K::Factor | K::FactorJvp | K::FactorVjp) => Some("no matrix series rule"),
             (T::Jet, _) if self.rules.jet == JetRule::Unsupported => Some("no loop series rule"),
             (T::Linearize | T::Jvp | T::Vjp | T::Grad | T::Jet, K::FirstOnly) => {
                 Some("higher derivatives disabled")

@@ -21,7 +21,7 @@ pub enum RematPolicy {
 fn expensive(op: &Primitive) -> bool {
     matches!(
         op.rule().linearize,
-        LinearizeRule::Diagonal | LinearizeRule::Matrix
+        LinearizeRule::Diagonal | LinearizeRule::Matrix | LinearizeRule::Factor
     ) || matches!(op, Primitive::Sum(..) | Primitive::IndexedAdd(_))
 }
 

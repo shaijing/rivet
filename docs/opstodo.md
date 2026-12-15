@@ -2,14 +2,14 @@
 
 本页跟踪 `rivet_core::ops` 及其 Rust、IR、PyO3 消费端尚未完成的工作。已支持的算子和变换以[算子能力矩阵](autograd/operation-catalog.md)和 [Primitive 规则表](autograd/primitive-rules.md)为准，查询接口见[注册表文档](autograd/primitives.md)。
 
-整理时共有 350 个规范算子：50 个 Primitive、39 个 Composite、24 个 IrOnly、237 个 RuntimeOnly。RuntimeOnly 表示尚无已注册的 IR 路径，不代表 Eager 不可用，也不要求为每个算子新增 Primitive。
+目前共有 354 个规范算子，包括 67 个 Primitive、201 个 Composite、28 个 IrOnly 和 58 个 RuntimeOnly。CPU 反向能力表中的 274 个设备入口均有注册的 IR 路径。见[迁移说明](autograd/primitives.md#从-eager-迁移到-ir)。RuntimeOnly 表示尚无已注册的 IR 路径，不代表 Eager 不可用，也不要求为每个算子新增 Primitive。
 
 ## P0：正确性与契约核对
 
 ### 1. 条件选择和非有限值求导
 
 - [ ] 在 `tests/autograd/validation/test_catalog_selection.py` 增加 `where_cond` 的 JVP/VJP 回归用例。让未选分支的方向或余切包含 NaN、±Inf，覆盖标量、广播、重复输入和全真/全假掩码。
-- [ ] 核对 `crates/rivet-core/src/ir/linear/{build,nonlinear}.rs` 中的掩码系数与 `Action::Scale`。乘零不能屏蔽 NaN/Inf；若复现污染，改为真正的条件选择，并同步线性 IR 验证、转置、冻结和执行路径。
+- [x] 线性化时使用可转置的掩码操作，降级为条件选择，屏蔽未选分支方向和余切中的 NaN/Inf。
 - [ ] 对 `masked_softmax`、`softmax`、`log_softmax`、`log_sum_exp` 补充反向数值对照：并列无限最大值、全负无穷、全掩码、被屏蔽的 NaN、有效位置的 NaN 和空维度。区分前向已验证与梯度已验证。
 - [ ] 对 `normalize`、`vector_norm`、`cosine_similarity` 补充零向量、极小/极大幅值、`eps=0`、非整数 p 和无穷范数的梯度对照。
 
@@ -28,7 +28,7 @@
 
 ### 3. 属性、类型、形状及运行时原因
 
-- [ ] 补齐 350 个算子的属性清单，明确区分“无属性”和“尚未登记”。区分语义属性、Device 参数及 IR 编码字段，记录必选性、默认值、枚举范围和互斥约束。
+- [ ] 补齐规范算子的属性清单，明确区分“无属性”和“尚未登记”。区分语义属性、Device 参数及 IR 编码字段，记录必选性、默认值、枚举范围和互斥约束。
 - [ ] 扩展编译期检查：属性默认值与类型一致、共享 Kernel 目标和依赖相容、分解必需项无重复。为非法声明增加编译失败测试。
 - [ ] 审计 RuntimeOnly、IrOnly 的 `ShapeRule`、`TypeRule` 和 `MemoryBehavior`。对 Primitive 与 Composite 已登记的规则增加真实推导对照，不以“非 Unknown”代替正确性验证。
 - [ ] 细化 `RuntimeReason::Unspecified`，区分暂未接入、设备专用、外部库、动态输出和宿主操作。按实际需求选择下一批可组合算子，不强求 RuntimeOnly 清零。

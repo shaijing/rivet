@@ -175,3 +175,7 @@ rust composite StepValue::eval StepValue::plus
 rust primitive solve solve_with_options det slogdet sparse_solve
 rust composite inverse
 linalg composite solve inverse det slogdet sparse_solve
+
+# Shared tensor/IR contraction planner
+rust discrete Operand::dims
+rust composite Operand::alias Operand::diagonal Operand::sum_dims Operand::permute Operand::unsqueeze Operand::broadcast_mul Operand::broadcast_as Operand::reshape Operand::view Operand::matmul Operand::broadcast_matmul Operand::empty_product

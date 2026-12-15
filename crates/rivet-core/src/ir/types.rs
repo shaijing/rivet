@@ -110,9 +110,12 @@ impl Primitive {
 pub(super) fn supports_dtype(kind: crate::OpKind, dtype: DType) -> bool {
     use crate::OpKind::*;
     match kind {
-        RandomNormal | RandomUniform => matches!(dtype, DType::F32 | DType::F64),
-        Div | Pow | Powf | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Atan2 | Hypot
-        | Matmul | Mean => dtype.is_float(),
+        Factor | FactorJvp | FactorVjp | RandomNormal | RandomUniform => {
+            matches!(dtype, DType::F32 | DType::F64)
+        }
+        Div | Pow | Powf | Sin | Cos | Log1p | Expm1 | Asin | Acos | Atan | Sinh | Cosh | Asinh
+        | Acosh | Atanh | Deg2Rad | Rad2Deg | Softplus | Exp | Log | Tanh | Sqrt | Sigmoid
+        | Atan2 | Hypot | Matmul | Mean => dtype.is_float(),
         Neg => !matches!(dtype, DType::U8 | DType::U32),
         _ if kind.schema().category == crate::ops::Category::Special => {
             matches!(dtype, DType::F32 | DType::F64)

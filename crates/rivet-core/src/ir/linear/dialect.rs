@@ -9,6 +9,12 @@ use crate::ir::staging::{encode, logical_type};
 
 #[derive(Debug, Clone)]
 pub(super) enum Binding {
+    Mask,
+    DeviceCopy {
+        from: crate::Device,
+        to: crate::Device,
+    },
+    Factor(crate::ir::MatrixFunction),
     Barrier(CustomDerivative),
     Replay(Arc<LinearizedProgram>),
     Loop(crate::ir::loops::Loop),
@@ -41,6 +47,22 @@ impl Draft {
             }
         };
         match op {
+            LinearOp::Mask(r, x) => b.append(call(Binding::Mask, false), &[r.1], &[x.1], result),
+            LinearOp::DeviceCopy(to, x) => b.append(
+                call(
+                    Binding::DeviceCopy {
+                        from: self.specs[x.1].device.clone(),
+                        to,
+                    },
+                    false,
+                ),
+                &[],
+                &[x.1],
+                result,
+            ),
+            LinearOp::Factor(f, r, x, rev) => {
+                b.append(call(Binding::Factor(f), rev), &[r.1], &[x.1], result)
+            }
             LinearOp::Barrier(c, rs, x) => b.append(
                 call(Binding::Barrier(c), false),
                 &rs.iter().map(|r| r.1).collect::<Vec<_>>(),
@@ -172,6 +194,11 @@ impl Draft {
                 binding,
                 transposed,
             } => match &bindings[*binding] {
+                Binding::DeviceCopy { from, to } => {
+                    LinearOp::DeviceCopy(if *transposed { from } else { to }.clone(), x(0))
+                }
+                Binding::Mask => LinearOp::Mask(r(0), x(0)),
+                Binding::Factor(f) => LinearOp::Factor(*f, r(0), x(0), *transposed),
                 Binding::Barrier(c) => LinearOp::Barrier(
                     c.clone(),
                     (0..step.coefficients.len()).map(r).collect(),
@@ -260,6 +287,9 @@ impl VerifiedLinearProgram {
                     binding,
                     transposed,
                 } => match &self.0.bindings[*binding] {
+                    Binding::DeviceCopy { .. } => "device_copy",
+                    Binding::Mask => "where_cond",
+                    Binding::Factor(f) => f.name(),
                     Binding::Barrier(_) => "first_order_only",
                     Binding::Index(a) => {
                         if *transposed {

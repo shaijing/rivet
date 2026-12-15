@@ -18,6 +18,7 @@ pub(super) fn requires_binding(op: &Primitive) -> bool {
                 .any(|s| !s.spec.device.is_cpu() || requires_binding(&s.op))
     };
     match op {
+        Primitive::DeviceCopy(d) => !d.is_cpu(),
         Primitive::Constant(_) | Primitive::Index(_) | Primitive::IndexedAdd(_) => true,
         Primitive::Remat(p) => captured(p),
         Primitive::Loop(l) => l.regions.iter().any(captured),

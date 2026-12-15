@@ -11,6 +11,8 @@ pub enum AbstractEvalRule {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinearizeRule {
+    Factor,
+    FirstOrder,
     Zero,
     Guard,
     Direct,
@@ -23,6 +25,7 @@ pub enum LinearizeRule {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchingRule {
+    Factor,
     Shared,
     Random,
     Select,
@@ -62,6 +65,7 @@ pub enum PartialEvalRule {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectRule {
+    Transfer,
     Pure,
     Random,
     Guard,

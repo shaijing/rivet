@@ -519,7 +519,7 @@ OpCheck 逐项报告 Schema、构造、Eager、Abstract Eval、IR 往返、Froze
 
 ### Phase 1 · P0：统一目录入口（`macro_rules!`）
 
-- [ ] 固化 350 个规范名、别名、设备顺序、签名、方言、依赖及能力矩阵快照。
+- [ ] 固化当前规范名、别名、设备顺序、签名、方言、依赖及能力矩阵快照。
 - [ ] 以 Add、Sin、Sum、IndexAdd、WhereCond、Softmax、Conv2d、Svd、Scan 试点，覆盖 plain、typed、packed、composite、runtime、region 和多结果。
 - [ ] 建立显式分片聚合入口，先兼容 `staged_operations!` 和 `device_operations!`，逐步合并 `semantics.rs` 中的重复数据。
 
