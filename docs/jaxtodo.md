@@ -27,7 +27,7 @@
 | [x] | P0 | 修复 Factor、FactorJvp、FactorVjp 抽象推导 | 极高 | 小至中 |
 | [x] | P0 | 修复 Pow 极小非零底数的梯度 | 极高 | 小至中 |
 | [x] | P0 | 建立抽象与具体推导一致性测试 | 极高 | 中 |
-| [ ] | P0 | 修复分支结果的批维推导 | 高 | 中 |
+| [x] | P0 | 修复分支结果的批维推导 | 高 | 中 |
 | [ ] | P0 | 统一运行时检查与可观察行为描述 | 高 | 小至中 |
 | [ ] | P1 | 共享具体和符号形状规则 | 极高 | 中至大 |
 | [ ] | P1 | 向量化 vmap(scan) 的循环体 | 极高 | 大 |
@@ -116,6 +116,8 @@ JAX 为 [QR](https://github.com/jax-ml/jax/blob/907b63dcc5/jax/_src/lax/linalg.p
 
 ### P0-3 共享选择器导致无关输出被提升为批量结果
 
+修复后，共享选择器按各臂结果决定是否新增批维。嵌套映射保留内层选择器的前导轴，使转置后的梯度也满足分支签名。
+
 以下是临时 Rust 测试的等价伪代码。
 
 ```python
@@ -125,13 +127,13 @@ def f(pred, x, y):
 vmap(f, in_axes=(None, 0, None), out_axes=None)
 ```
 
-实测 batch size 2 时返回 `out_axes=None requires an unmapped result`。选择器和 y 共享，两臂都不依赖 x，结果应可保持共享。
+修复前实测 batch size 2 时返回 `out_axes=None requires an unmapped result`。选择器和 y 共享，两臂都不依赖 x，结果应可保持共享。
 
-[batch.rs](../crates/rivet-core/src/ir/batch.rs#L236) 按任一输入带批维推导 mapped，[Branch::batched](../crates/rivet-core/src/ir/branch.rs#L115) 又要求各臂输出带前导批维。JAX 的[共享选择器规则](https://github.com/jax-ml/jax/blob/907b63dcc5/jax/_src/lax/control_flow/conditionals.py#L521) 先分析各臂，再按结果合并。另见 [JAX 分支转发测试](https://github.com/jax-ml/jax/blob/907b63dcc5/tests/lax_control_flow_test.py#L3358)。
+修复前 [batch.rs](../crates/rivet-core/src/ir/batch.rs#L236) 按任一输入带批维推导 mapped，[Branch::batched](../crates/rivet-core/src/ir/branch.rs#L115) 又要求各臂输出带前导批维。JAX 的[共享选择器规则](https://github.com/jax-ml/jax/blob/907b63dcc5/jax/_src/lax/control_flow/conditionals.py#L521) 先分析各臂，再按结果合并。另见 [JAX 分支转发测试](https://github.com/jax-ml/jax/blob/907b63dcc5/tests/lax_control_flow_test.py#L3358)。
 
-- [ ] 分离自然批维推导和外部 out_axes 对齐。共享选择器下，各臂对应输出取批维需求的并集，只对必要的臂补广播。
-- [ ] 保留真正依赖 mapped 输入时对 `out_axes=None` 的拒绝。覆盖仅一臂依赖、两臂均不依赖、选择器本身带批维和原样转发共享输入。
-- [ ] 扩展 [autograd_branches.rs](../crates/rivet-core/tests/autograd_branches.rs)，检查嵌套 vmap、零长度批和反向传播。
+- [x] 分离自然批维推导和外部 out_axes 对齐。共享选择器下，各臂对应输出取批维需求的并集，只对必要的臂补广播。
+- [x] 保留真正依赖 mapped 输入时对 `out_axes=None` 的拒绝。覆盖仅一臂依赖、两臂均不依赖、选择器本身带批维和原样转发共享输入。
+- [x] 扩展 [autograd_branches.rs](../crates/rivet-core/tests/autograd_branches.rs)，检查嵌套 vmap、零长度批和反向传播。
 
 ### P0-4 Switch 的运行时检查在公开 effects 中不可见
 

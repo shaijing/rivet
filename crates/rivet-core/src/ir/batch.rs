@@ -185,6 +185,19 @@ impl Program {
         out_axes: &[Option<isize>],
         randomness: VmapRandomness,
     ) -> Result<Self> {
+        let mut outputs = axes(out_axes, self.body.outputs.len())?;
+        self.map_values(size, in_axes, randomness, |v| {
+            v.output(size, outputs.next().expect("validated output axes"))
+        })
+    }
+
+    fn map_values(
+        &self,
+        size: usize,
+        in_axes: &[Option<isize>],
+        randomness: VmapRandomness,
+        mut finish: impl FnMut(&Value) -> Result<Expr>,
+    ) -> Result<Self> {
         let mut specs = Vec::with_capacity(self.body.inputs.len());
         let mut positions = Vec::with_capacity(self.body.inputs.len());
         for (spec, axis) in self
@@ -203,7 +216,6 @@ impl Program {
             specs.push(TensorSpec::new(shape, spec.dtype, spec.device.clone())?);
             positions.push(dim);
         }
-        let outputs = axes(out_axes, self.body.outputs.len())?;
         make_ir(
             |inputs| {
                 let anchor = inputs
@@ -318,23 +330,26 @@ impl Program {
                                     )?)?
                             }
                             (B::Branch, Branch(b)) => {
-                                // A scalar selector stays lazy. Existing selector axes
-                                // must remain a prefix of the result across nested maps.
-                                let select_lanes = x.mapped || b.rank != 0;
+                                let operands = step.args[1..]
+                                    .iter()
+                                    .map(|&id| &values[id])
+                                    .collect::<Vec<_>>();
+                                let (region, result_mapped) =
+                                    b.map_result(size, x.mapped, &operands, randomness)?;
+                                mapped = result_mapped;
+                                // Lane selection must precede reduction of shared
+                                // operand gradients, so broadcast outside the arms.
+                                let select_lanes = region.rank > b.rank;
                                 let mut args = vec![x.output(size, select_lanes.then_some(0))?];
-                                let mut axes = Vec::with_capacity(step.args.len() - 1);
-                                for &id in &step.args[1..] {
-                                    let operand = &values[id];
-                                    // Lane selection must precede reduction of shared
-                                    // operand gradients, so broadcast outside the arms.
-                                    let axis = (select_lanes || operand.mapped).then_some(0);
+                                for operand in operands {
+                                    let axis = if select_lanes {
+                                        Some(0)
+                                    } else {
+                                        operand.mapped.then_some(b.rank as isize)
+                                    };
                                     args.push(operand.output(size, axis)?);
-                                    axes.push(axis);
                                 }
-                                anchor.bind(
-                                    Branch(b.batched(size, select_lanes, &axes, randomness)?),
-                                    &args.iter().collect::<Vec<_>>(),
-                                )?
+                                anchor.bind(Branch(region), &args.iter().collect::<Vec<_>>())?
                             }
                             (B::Select, WhereCond) => {
                                 let mask = x.align(shape.rank())?;
@@ -398,12 +413,63 @@ impl Program {
                 self.body
                     .outputs
                     .iter()
-                    .zip(outputs)
-                    .map(|(&id, axis)| values[id].output(size, axis))
+                    .map(|&id| finish(&values[id]))
                     .collect()
             },
             &specs,
         )
+    }
+}
+
+impl super::Branch {
+    fn map_result(
+        &self,
+        size: usize,
+        selector_mapped: bool,
+        operands: &[&Value],
+        policy: VmapRandomness,
+    ) -> Result<(Self, bool)> {
+        if !selector_mapped {
+            // Each region has one result. Keep the natural axis until all
+            // arms have been traced, including any nested branches.
+            // Keep the selector prefix on operands too. Transposition
+            // makes each operand a result, even for a zero cotangent.
+            let axes = operands
+                .iter()
+                .map(|v| v.mapped.then_some(self.rank as isize))
+                .collect::<Vec<_>>();
+            let mut arms = Vec::new();
+            for arm in self.arms.iter() {
+                let mut mapped = false;
+                let p = arm.map_values(size, &axes, policy, |v| {
+                    mapped = v.mapped;
+                    Ok(v.expr.clone())
+                })?;
+                arms.push((p, mapped));
+            }
+            let mapped = arms.iter().any(|(_, m)| *m);
+            if !mapped || self.rank == 0 {
+                let aligned = arms
+                    .into_iter()
+                    .map(|(p, has_axis)| {
+                        if !mapped || has_axis {
+                            return Ok(p);
+                        }
+                        make_ir(
+                            |xs| {
+                                let y = p.replay(xs)?.remove(0);
+                                Ok(vec![y.broadcast_as(leading(size, &y.spec().shape))?])
+                            },
+                            p.inputs(),
+                        )
+                    })
+                    .collect::<Result<_>>()?;
+                return Ok((self.derive(aligned)?, mapped));
+            }
+        }
+        // A newly mapped selector, or an existing selector prefix under
+        // a new mapped result, needs lane-wise selection and transposition.
+        Ok((self.batched(size, policy)?, true))
     }
 }
 

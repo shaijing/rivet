@@ -102,3 +102,67 @@ fn concrete_callbacks_only_run_selected_arm() -> Result<()> {
     assert_eq!(switch(&scalar(99.)?, choices)?, 7);
     Ok(())
 }
+
+#[test]
+fn shared_selector_keeps_unused_lanes_out_of_results() -> Result<()> {
+    let square = make_ir(|a| Ok(vec![a[1].square()?]), &[spec()?, spec()?])?;
+    let forward = make_ir(|a| Ok(vec![a[1].clone()]), &[spec()?, spec()?])?;
+    let lane = make_ir(
+        |a| Ok(vec![a[0].cond(&square, &forward, &a[1..])?]),
+        &[spec()?, spec()?, spec()?],
+    )?;
+    let axes = [None, Some(0), None];
+    for n in [0, 2] {
+        let p = lane.vmap(n, &axes, &[None])?;
+        let inputs = [
+            scalar(1.)?,
+            Tensor::ones(n, DType::F64, &Device::Cpu)?,
+            scalar(3.)?,
+        ];
+        assert_eq!(p.run(&inputs)?[0].to_scalar::<f64>()?, 9.);
+        let g = p.grad()?.run(&inputs)?;
+        assert_eq!(g[1].to_vec::<f64>()?, vec![0.; n]);
+        assert_eq!(g[2].to_scalar::<f64>()?, 6.);
+        let outer = p.vmap(3, &axes, &[None])?;
+        let args = [
+            scalar(0.)?,
+            Tensor::ones([3, n], DType::F64, &Device::Cpu)?,
+            scalar(3.)?,
+        ];
+        assert_eq!(outer.run(&args)?[0].to_scalar::<f64>()?, 3.);
+        let aligned = lane.vmap(n, &axes, &[Some(0)])?;
+        assert_eq!(aligned.run(&inputs)?[0].to_vec::<f64>()?, vec![9.; n]);
+    }
+    assert!(lane.vmap(2, &[Some(0), None, None], &[None]).is_err());
+    Ok(())
+}
+
+#[test]
+fn shared_switch_unions_arm_axes_and_reduces_shared_cotangents() -> Result<()> {
+    let arms = [
+        make_ir(|a| Ok(vec![a[0].square()?]), &[spec()?, spec()?])?,
+        make_ir(|a| Ok(vec![a[1].clone()]), &[spec()?, spec()?])?,
+    ];
+    let lane = make_ir(
+        |a| Ok(vec![a[0].switch(&arms, &a[1..])?]),
+        &[spec()?, spec()?, spec()?],
+    )?;
+    let axes = [None, Some(0), None];
+    assert!(lane.vmap(2, &axes, &[None]).is_err());
+    let p = lane.vmap(2, &axes, &[Some(0)])?;
+    for (i, expected, dx, dy) in [(0., [4., 9.], [4., 6.], 0.), (1., [5., 5.], [0., 0.], 2.)] {
+        let inputs = [
+            scalar(i)?,
+            Tensor::from_slice(&[2., 3.], 2, &Device::Cpu)?,
+            scalar(5.)?,
+        ];
+        let (y, map) = p.linearize()?.run(&inputs)?;
+        assert_eq!(y[0].to_vec::<f64>()?, expected);
+        let g = map
+            .transpose()?
+            .apply(&[Tensor::ones(2, DType::F64, &Device::Cpu)?])?;
+        assert_eq!(g[1].to_vec::<f64>()?, dx);
+        assert_eq!(g[2].to_scalar::<f64>()?, dy);
+    }
+    Ok(())
+}

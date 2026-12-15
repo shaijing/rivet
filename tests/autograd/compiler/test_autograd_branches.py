@@ -226,3 +226,35 @@ def test_vmap_selector_only_then_shared_over_an_outer_axis():
     q = p.vmap(2, (0, None)).vmap(3, (None, 0))
     y = q(Tensor([1.0, 0.0]), Tensor([1.0, 2.0, 3.0]))
     np.testing.assert_array_equal(y.numpy(), [[1, -1], [4, -2], [9, -3]])
+
+
+@pytest.mark.parametrize("size", [0, 2])
+def test_shared_selector_ignores_unused_mapped_operand(size):
+    def square(x, y):
+        return y.square()
+
+    p = make_ir(
+        lambda flag, x, y: cond(flag, square, square, x, y),
+        *[TensorSpec(())] * 3,
+    )
+    shared = p.vmap(size, (None, 0, None), None)
+    args = Tensor(1.0), Tensor.from_numpy(np.ones(size)), Tensor(3.0)
+    assert shared(*args).item() == 9
+    assert shared.grad()(*args)[2].item() == 6
+    with pytest.raises(ValueError, match="unmapped"):
+        p.vmap(size, (0, None, None), None)
+
+
+def test_outer_map_preserves_inner_selector_axis():
+    p = make_ir(
+        lambda flag, x, y: cond(flag, lambda a, b: b.square(), lambda a, b: b, x, y),
+        *[TensorSpec(())] * 3,
+    )
+    inner = p.vmap(2, (0, None, None), 0)
+    outer = inner.vmap(3, (None, 0, None), None)
+    args = Tensor([1.0, 0.0]), Tensor([1.0, 2.0, 3.0]), Tensor(4.0)
+    np.testing.assert_array_equal(outer(*args).numpy(), [16, 4])
+    loss = make_ir(lambda *xs: outer(*xs).sum(), *args)
+    dx, dy = loss.grad()(*args)[1:]
+    np.testing.assert_array_equal(dx.numpy(), [0, 0, 0])
+    assert dy.item() == 9

@@ -112,20 +112,14 @@ impl Branch {
         let run = |i: usize| Ok::<_, Error>(self.arms[i].run(&inputs)?.remove(0));
         select(args[0], self.arms.len(), self.conditional, &output, run)
     }
-    pub(super) fn batched(
-        &self,
-        size: usize,
-        select_lanes: bool,
-        operand_axes: &[Option<isize>],
-        policy: VmapRandomness,
-    ) -> Result<Self> {
+    pub(super) fn batched(&self, size: usize, policy: VmapRandomness) -> Result<Self> {
         let mut region = self.derive(
             self.arms
                 .iter()
-                .map(|p| p.vmap_with_randomness(size, operand_axes, &[Some(0)], policy))
+                .map(|p| p.vmap_with_randomness(size, &[Some(0)], &[Some(0)], policy))
                 .collect::<Result<_>>()?,
         )?;
-        region.rank += usize::from(select_lanes);
+        region.rank += 1;
         Ok(region)
     }
 }
