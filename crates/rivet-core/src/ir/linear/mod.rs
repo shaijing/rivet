@@ -26,7 +26,7 @@ pub use build::LinearizedProgram;
 pub(crate) use build::{batch_restriction, freeze_tape};
 pub(crate) mod fragment;
 pub(crate) use fragment::TapeFragment;
-pub(crate) use jvp::{JvpContext, JvpResult, JvpRule};
+pub(crate) use jvp::{Bilinear, JvpRule};
 mod symbolic;
 mod transpose;
 mod verify;

@@ -77,17 +77,19 @@ impl Draft {
         output: &Shape,
         mut coefficient: impl FnMut(&mut Self, usize, &TensorSpec) -> Result<super::ResidualId>,
     ) -> Result<Option<TangentId>> {
-        if matches!(op, Primitive::Powf(0.)) {
-            return Ok(None);
-        }
-        if matches!(op, Primitive::Powf(1.)) {
-            return Ok(ds[0]);
-        }
+        use nonlinear::Partial;
         let mut total = None;
         for (pos, &d) in ds.iter().enumerate() {
             let Some(d) = d else { continue };
-            if op.stops_input(pos) {
-                continue;
+            if let super::JvpRule::Diagonal { partial, .. } = op.rule().jvp {
+                match partial(op, pos) {
+                    Partial::Zero => continue,
+                    Partial::Identity => {
+                        self.add(&mut total, d)?;
+                        continue;
+                    }
+                    Partial::Scale => {}
+                }
             }
             let input = self.spec(d, self.specs.len())?.clone();
             let factor = coefficient(self, pos, &input)?;
@@ -429,9 +431,10 @@ pub(crate) fn freeze_tape(
                     let d = ds[0].expect("active unary tangent");
                     Some(draft.wide_scale(d, coefficient, &mut residuals)?)
                 } else if let Some(op) = eager_op(&trace.0, &trace.1) {
-                    if nonlinear::supports(&op) {
+                    if let super::JvpRule::Diagonal { eager, .. } = op.rule().jvp {
                         draft.diagonal(&op, &ds, &trace.1, |b, pos, input| {
-                            let value = nonlinear::coefficient(
+                            let value = nonlinear::apply(
+                                eager,
                                 &op,
                                 pos,
                                 input,

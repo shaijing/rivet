@@ -449,3 +449,36 @@ def test_direct_trace_aliases_and_no_grad_across_tree_calls():
     (partials,) = make_ir(lambda pair: f(pair)["outputs"][0], inputs).grad()(inputs)
     assert partials["a"].detach().item() == 3.0
     assert partials["b"].detach().item() == 3.0
+
+
+@pytest.mark.parametrize("stop", [None, 0, 1])
+def test_jvp_active_terms_match_jax(stop):
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    def f(x, w):
+        a = x.detach() if stop == 0 else x
+        b = w.detach() if stop == 1 else w
+        return (a @ b).sin().exp() * b
+
+    def reference(x, w):
+        a = jax.lax.stop_gradient(x) if stop == 0 else x
+        b = jax.lax.stop_gradient(w) if stop == 1 else w
+        return jnp.exp(jnp.sin(a @ b)) * b
+
+    xs = (
+        Tensor([[0.1], [-0.7]], dtype="float64"),
+        Tensor([[1.5, -2.0, 0.5]], dtype="float64"),
+    )
+    ds = (
+        Tensor([[2.0], [3.0]], dtype="float64"),
+        Tensor([[-0.5, 1.0, 4.0]], dtype="float64"),
+    )
+    actual = make_ir(f, *xs).jvp()(*xs, *ds)
+    x64 = jax.enable_x64 if hasattr(jax, "enable_x64") else jax.experimental.enable_x64
+    with x64():
+        expected = jax.jvp(
+            reference, tuple(t.numpy() for t in xs), tuple(t.numpy() for t in ds)
+        )
+    for got, want in zip(actual, expected, strict=True):
+        np.testing.assert_allclose(got.numpy(), want, rtol=1e-12, atol=1e-12)

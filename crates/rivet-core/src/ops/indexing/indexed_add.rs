@@ -1,4 +1,3 @@
-pub(crate) use crate::ir::linear::nonlinear::unsupported as coefficient;
 use crate::ops::definitions::*;
 use crate::{
     Result,
@@ -8,7 +7,6 @@ use crate::{
 pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
     family: RuleFamily::IndexedAdd,
     abstract_eval: AbstractEvalRule::Specific,
-    linearize: LinearizeRule::Direct,
     jvp: JvpRule::Direct(jvp),
     batching: BatchingRule::IndexedAdd,
     jet: JetRule::Sum,

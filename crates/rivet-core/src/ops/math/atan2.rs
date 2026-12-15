@@ -1,11 +1,10 @@
-pub(crate) use crate::ir::linear::nonlinear::polar_slope as coefficient;
+use crate::ir::linear::nonlinear::PolarSlope;
 use crate::ops::definitions::*;
 
 pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
     family: RuleFamily::Atan2,
     abstract_eval: AbstractEvalRule::Binary,
-    linearize: LinearizeRule::Diagonal,
-    jvp: JvpRule::Emit(|ctx| ctx.diagonal()),
+    jvp: JvpRule::diagonal::<PolarSlope>(),
     batching: BatchingRule::Binary,
     jet: JetRule::Chain,
     partial_eval: PartialEvalRule::Fold,

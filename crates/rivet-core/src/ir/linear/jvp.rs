@@ -4,15 +4,12 @@ use super::{
     Action, Draft, LinearOp, Primitive, Program, ResidualId, TangentId, TensorSpec,
     build::coefficient_op,
     fragment::{Fragment, FragmentContext},
-    nonlinear::{self, Source},
+    nonlinear::{self, Slope, Source},
 };
-use crate::Result;
+use crate::{Result, Tensor, ir::LinearizeRule};
 use std::{collections::HashMap, sync::Arc};
 
-#[derive(Clone, Copy)]
-pub(crate) struct PrimalId(usize);
-
-pub(crate) type JvpResult = Result<Option<TangentId>>;
+type JvpResult = Result<Option<TangentId>>;
 
 /// A primal value used by multiple terms needs only one residual slot.
 pub(super) struct ResidualBuilder<'a> {
@@ -39,16 +36,76 @@ pub(crate) struct JvpContext<'a> {
     pub(super) residuals: ResidualBuilder<'a>,
 }
 
+/// Both products are linear in each operand separately. Their tangent
+/// terms differ in how the saved primal acts on a direction.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Bilinear {
+    Mul,
+    Matmul,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum JvpRule {
+    Zero,
     Direct(fn(FragmentContext<'_>) -> Result<Fragment<usize>>),
-    Emit(fn(JvpContext<'_>) -> JvpResult),
+    Bilinear(Bilinear),
+    Diagonal {
+        partial: fn(&Primitive, usize) -> nonlinear::Partial,
+        ir: Slope<usize>,
+        eager: Slope<Tensor>,
+    },
+    Guard,
+    Checkpoint,
+    Custom,
+    Loop,
+    Branch,
+}
+
+impl JvpRule {
+    pub(crate) const fn diagonal<D: nonlinear::Diagonal>() -> Self {
+        Self::Diagonal {
+            partial: D::partial,
+            ir: D::coefficient::<usize>,
+            eager: D::coefficient::<Tensor>,
+        }
+    }
+
+    pub(crate) const fn check_arity(self, arity: Option<usize>) {
+        match self {
+            Self::Bilinear(_) | Self::Guard => assert!(matches!(arity, Some(2))),
+            Self::Direct(_) | Self::Diagonal { .. } => assert!(matches!(arity, Some(1..))),
+            _ => {}
+        }
+    }
+
+    /// Preserve the public algorithm classification without a second
+    /// independent choice in each primitive descriptor.
+    pub(crate) const fn linearize(self) -> LinearizeRule {
+        match self {
+            Self::Zero => LinearizeRule::Zero,
+            Self::Direct(_) | Self::Bilinear(Bilinear::Mul) => LinearizeRule::Direct,
+            Self::Bilinear(Bilinear::Matmul) => LinearizeRule::Matrix,
+            Self::Diagonal { .. } => LinearizeRule::Diagonal,
+            Self::Guard => LinearizeRule::Guard,
+            Self::Checkpoint => LinearizeRule::Checkpoint,
+            Self::Custom => LinearizeRule::Custom,
+            Self::Loop => LinearizeRule::Loop,
+            Self::Branch => LinearizeRule::Branch,
+        }
+    }
 }
 
 impl JvpContext<'_> {
     pub(super) fn emit(mut self) -> JvpResult {
         match self.step.op.rule().jvp {
-            JvpRule::Emit(build) => build(self),
+            JvpRule::Zero => Ok(None),
+            JvpRule::Bilinear(product) => self.bilinear(product),
+            JvpRule::Diagonal { ir, .. } => self.diagonal(ir),
+            JvpRule::Guard => Ok(self.ds[1]),
+            JvpRule::Checkpoint => self.checkpoint(),
+            JvpRule::Custom => self.custom(),
+            JvpRule::Loop => self.loop_region(),
+            JvpRule::Branch => self.branch(),
             JvpRule::Direct(build) => {
                 let args = &self.step.args;
                 let active = [
@@ -67,10 +124,7 @@ impl JvpContext<'_> {
             }
         }
     }
-    pub(crate) fn guard(self) -> JvpResult {
-        Ok(self.ds[1])
-    }
-    pub(crate) fn checkpoint(self) -> JvpResult {
+    fn checkpoint(self) -> JvpResult {
         let step = self.step;
         let draft = self.draft;
         let ds = self.ds;
@@ -84,7 +138,7 @@ impl JvpContext<'_> {
         let d = ds[0].expect("live unary tangent");
         Ok(Some(draft.push(LinearOp::Replay(pair, r, d, false))?))
     }
-    pub(crate) fn custom(self) -> JvpResult {
+    fn custom(self) -> JvpResult {
         let step = self.step;
         let draft = self.draft;
         let ds = self.ds;
@@ -97,7 +151,7 @@ impl JvpContext<'_> {
             residuals.save(b, id, spec)
         })
     }
-    pub(crate) fn loop_region(self) -> JvpResult {
+    fn loop_region(self) -> JvpResult {
         let step = self.step;
         let draft = self.draft;
         let ds = self.ds;
@@ -146,7 +200,7 @@ impl JvpContext<'_> {
         }
         Ok(total)
     }
-    pub(crate) fn branch(self) -> JvpResult {
+    fn branch(self) -> JvpResult {
         let step = self.step;
         let draft = self.draft;
         let ds = self.ds;
@@ -159,53 +213,39 @@ impl JvpContext<'_> {
             residuals.save(b, id, spec)
         })
     }
-    pub(crate) fn binary_inputs(&self) -> [(PrimalId, Option<TangentId>); 2] {
-        std::array::from_fn(|i| (PrimalId(self.step.args[i]), self.ds[i]))
-    }
 
-    pub(crate) fn mul_tangent(&mut self, d: Option<TangentId>, factor: PrimalId) -> JvpResult {
-        let Some(d) = d else { return Ok(None) };
-        let d = self.draft.expand(d, &self.step.spec.shape)?;
-        let r = self
-            .residuals
-            .save(self.draft, factor.0, self.program.spec(factor.0));
-        self.draft.apply(Action::Scale(r), d).map(Some)
-    }
-
-    pub(crate) fn matmul_tangent(
-        &mut self,
-        d: Option<TangentId>,
-        factor: PrimalId,
-        left: bool,
-    ) -> JvpResult {
-        let Some(d) = d else { return Ok(None) };
-        let r = self
-            .residuals
-            .save(self.draft, factor.0, self.program.spec(factor.0));
-        self.draft
-            .matrix(d, r, left, &self.step.spec.shape)
-            .map(Some)
-    }
-
-    pub(crate) fn add_tangents(
-        &mut self,
-        mut lhs: Option<TangentId>,
-        rhs: Option<TangentId>,
-    ) -> JvpResult {
-        if let Some(rhs) = rhs {
-            self.draft.add(&mut lhs, rhs)?;
+    // As in JAX defbilinear, form one term per active operand. Keep
+    // operand order for contractions, and never save a dead multiplier.
+    fn bilinear(mut self, product: Bilinear) -> JvpResult {
+        let mut total = None;
+        for (pos, &direction) in self.ds.iter().enumerate() {
+            let Some(d) = direction else { continue };
+            let factor = self.step.args[1 - pos];
+            let r = self
+                .residuals
+                .save(self.draft, factor, self.program.spec(factor));
+            let shape = &self.step.spec.shape;
+            let term = match product {
+                Bilinear::Mul => {
+                    let d = self.draft.expand(d, shape)?;
+                    self.draft.apply(Action::Scale(r), d)?
+                }
+                Bilinear::Matmul => self.draft.matrix(d, r, pos == 1, shape)?,
+            };
+            self.draft.add(&mut total, term)?;
         }
-        Ok(lhs)
+        Ok(total)
     }
 
-    pub(crate) fn diagonal(self) -> JvpResult {
+    fn diagonal(self, slope: Slope<usize>) -> JvpResult {
         let step = self.step;
         let draft = self.draft;
         let ds = self.ds;
         let mut residuals = self.residuals;
         let primal = self.primal;
         draft.diagonal(&step.op, ds, &step.spec.shape, |b, pos, input| {
-            let id = nonlinear::coefficient(
+            let id = nonlinear::apply(
+                slope,
                 &step.op,
                 pos,
                 input,

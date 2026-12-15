@@ -107,31 +107,33 @@ Rust 对应入口为 `PrimitiveRegistry::register_with_lowerings`。所有后端
 
 ### 维护内置规则
 
-每个内置 Primitive 有独立的 Rust 模块。以 [乘法](../../crates/rivet-core/src/ops/arithmetic/mul.rs) 为例，模块用 Rust 常量 `DEF` 声明规则，包括推导规则、JVP 构造函数及其他变换的算法选择。
+每个内置 Primitive 在独立的 Rust 模块中声明常量 `DEF`。例如 [Sin](../../crates/rivet-core/src/ops/math/sin.rs) 使用同一个系数公式构建 IR 和计算 eager 导数。
 
 ```rust,ignore
 pub(crate) const DEF: PrimitiveDef = PrimitiveDef {
-    family: RuleFamily::Mul,
-    abstract_eval: AbstractEvalRule::Binary,
-    linearize: LinearizeRule::Direct,
-    jvp: JvpRule::Emit(jvp),
-    batching: BatchingRule::Binary,
-    jet: JetRule::Product,
+    family: RuleFamily::Sin,
+    abstract_eval: AbstractEvalRule::Preserve,
+    jvp: JvpRule::diagonal::<SinSlope>(),
+    batching: BatchingRule::Unary,
+    jet: JetRule::Chain,
     partial_eval: PartialEvalRule::Fold,
     effects: EffectRule::Pure,
 };
-
-fn jvp(mut ctx: JvpContext<'_>) -> JvpResult {
-    let [(x, dx), (y, dy)] = ctx.binary_inputs();
-    let lhs = ctx.mul_tangent(dx, y)?;
-    let rhs = ctx.mul_tangent(dy, x)?;
-    ctx.add_tangents(lhs, rhs)
-}
 ```
 
-[线性化过程](../../crates/rivet-core/src/ir/linear/build.rs)已保留主值指令。[JVP 构建器](../../crates/rivet-core/src/ir/linear/jvp.rs)使用主值 ID 和可选的切线 ID 构造线性 IR。某条切线为符号零时，构建器省去对应的乘法和残差。VJP 转置经过验证的线性程序。形状变换可以返回线性片段，逐元素非线性算子通过 `coefficient` 构造系数表达式。
+[线性化过程](../../crates/rivet-core/src/ir/linear/build.rs)先保留主值指令，再由 [JVP 构建器](../../crates/rivet-core/src/ir/linear/jvp.rs)按输入累加活跃切线的贡献。每条切线都可以是符号零。VJP 通过转置已验证的线性程序得到。
 
-新增内置原语时，在 [catalog](../../crates/rivet-core/src/ops/catalog) 中声明方言、签名和属性类型，在独立文件中定义规则，再将族名和模块名加入 [`define_primitives!` 清单](../../crates/rivet-core/src/ops/mod.rs)。[宏](../../crates/rivet-core/src/ops/definitions.rs)生成 `RuleFamily` 和静态 `BUILTINS` 数组，编译时核对每个 `DEF` 的归属。Rust 和 Python 均通过 `linearize` 查询 JVP 算法。
+| 声明 | 行为 |
+|---|---|
+| `JvpRule::Zero` | 比较和停止梯度等操作返回符号零 |
+| `JvpRule::Direct(jvp)` | 形状变换、加减等操作构造线性片段 |
+| `JvpRule::Bilinear(Bilinear::Mul)` | 逐元素乘法累加 `dx * y` 和 `x * dy`，跳过没有切线的项 |
+| `JvpRule::Bilinear(Bilinear::Matmul)` | 矩阵乘法按照同一规则累加，保留左右乘数顺序 |
+| `JvpRule::diagonal::<SinSlope>()` | 系数公式读取输入并构造 `cos(x)`，构建器生成 `cos(x) * dx` |
+
+[Diagonal](../../crates/rivet-core/src/ir/linear/nonlinear.rs) 的 `coefficient` 只读取主值。`Source::Input(i)` 取第 i 个输入，`Source::Output` 复用当前指令的结果。例如 [Exp](../../crates/rivet-core/src/ops/math/exp.rs) 直接保存输出。编译期将公式分别实例化为 SSA 值和 Tensor 两个版本，JVP 构图及 Jet 使用 SSA 版本。可选的 `partial` 方法在读取主值前识别零导数和恒等映射，例如 `where_cond` 的条件输入和 `powf` 的特殊指数。分支、循环、检查点及自定义导数有各自的区域规则。
+
+新增内置原语时，在 [catalog](../../crates/rivet-core/src/ops/catalog) 中声明方言、签名和属性类型，在独立文件中定义规则，再将族名和模块名加入 [`define_primitives!` 清单](../../crates/rivet-core/src/ops/mod.rs)。[宏](../../crates/rivet-core/src/ops/definitions.rs)生成 `RuleFamily` 和静态 `BUILTINS` 数组，编译时核对每个 `DEF` 的归属。Rust 和 Python 查询到的 `linearize` 分类由 JVP 规则在编译期推导。
 
 [能力索引](../../crates/rivet-core/src/ir/registry/catalog.rs)在编译期按 `OpKind` 和方言形式构建，检查重复、缺失和固定参数数量。对于 `index_add` 和 `scatter_add`，一元形式使用 `Index`，二元形式使用 `IndexedAdd`。查询时用规范名称和参数数量定位规则，避免依赖规则表的位置。
 

@@ -199,18 +199,24 @@ impl Expansion<'_> {
                 });
                 self.bind(Primitive::Mul, vec![id, j])?
             }
-            _ => nonlinear::coefficient(
-                &op,
-                pos,
-                &input,
-                |source| {
-                    Ok(match source {
-                        Source::Input(i) => args[i],
-                        Source::Output => id,
-                    })
-                },
-                |op, values| self.bind(op, values.iter().map(|&&v| v).collect()),
-            )?,
+            _ => {
+                let super::linear::JvpRule::Diagonal { ir, .. } = op.rule().jvp else {
+                    return Err(super::invalid("missing jet coefficient rule"));
+                };
+                nonlinear::apply(
+                    ir,
+                    &op,
+                    pos,
+                    &input,
+                    |source| {
+                        Ok(match source {
+                            Source::Input(i) => args[i],
+                            Source::Output => id,
+                        })
+                    },
+                    |op, values| self.bind(op, values.iter().map(|&&v| v).collect()),
+                )?
+            }
         };
         self.nodes[id].slopes[pos] = Some(slope);
         Ok(slope)

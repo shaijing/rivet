@@ -94,3 +94,26 @@ fn binary_partials_and_mean() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn output_dependent_and_trivial_partials_avoid_recomputation() -> Result<()> {
+    let spec = TensorSpec::new(3, DType::F64, Device::Cpu)?;
+    let exp = make_ir(|x| Ok(vec![x[0].exp()?]), std::slice::from_ref(&spec))?;
+    let pair = exp.linearize()?;
+    let primal = pair.primal();
+    assert_eq!(primal.instructions().len(), 1);
+    assert_eq!(primal.outputs().len(), 2);
+    assert_eq!(primal.outputs()[0], primal.outputs()[1]);
+
+    for power in [0., 1.] {
+        let p = make_ir(|x| Ok(vec![x[0].powf(power)?]), std::slice::from_ref(&spec))?;
+        assert!(p.linearize()?.linear().residual_specs().is_empty());
+        assert!(
+            p.jvp()?
+                .instructions()
+                .iter()
+                .all(|i| !matches!(i.op, Primitive::Mul))
+        );
+    }
+    Ok(())
+}

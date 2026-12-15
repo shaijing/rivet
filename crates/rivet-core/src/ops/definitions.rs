@@ -4,15 +4,13 @@
 pub(super) use super::RuleFamily;
 use crate::ir::BuiltinRule;
 pub(super) use crate::ir::{
-    AbstractEvalRule, BatchingRule, EffectRule, JetRule, LinearizeRule, PartialEvalRule,
-    linear::JvpRule,
+    AbstractEvalRule, BatchingRule, EffectRule, JetRule, PartialEvalRule, linear::JvpRule,
 };
 
 /// Operator-local choices. Names, arity and kinds come from the wire schema.
 pub(crate) struct PrimitiveDef {
     pub family: RuleFamily,
     pub abstract_eval: AbstractEvalRule,
-    pub linearize: LinearizeRule,
     pub jvp: JvpRule,
     pub batching: BatchingRule,
     pub jet: JetRule,
@@ -23,6 +21,7 @@ pub(crate) struct PrimitiveDef {
 impl PrimitiveDef {
     pub(super) const fn builtin(self) -> BuiltinRule {
         let (kinds, names, arity) = self.family.schema();
+        self.jvp.check_arity(arity);
         BuiltinRule {
             family: self.family,
             kinds,
@@ -30,7 +29,7 @@ impl PrimitiveDef {
             arity,
             version: 1,
             abstract_eval: self.abstract_eval,
-            linearize: self.linearize,
+            linearize: self.jvp.linearize(),
             jvp: self.jvp,
             batching: self.batching,
             jet: self.jet,
@@ -54,15 +53,5 @@ macro_rules! define_primitives {
                 def.builtin()
             }, )+)+
         ];
-
-        pub(crate) fn coefficient<V>(
-            op: &crate::ir::Primitive, position: usize, input: &crate::ir::TensorSpec,
-            read: impl FnMut(crate::ir::linear::nonlinear::Source) -> crate::Result<V>,
-            bind: impl FnMut(crate::ir::Primitive, &[&V]) -> crate::Result<V>,
-        ) -> crate::Result<V> {
-            match op.rule().family {
-                $($(RuleFamily::$family => $group::$module::coefficient(op, position, input, read, bind),)+)+
-            }
-        }
     };
 }
