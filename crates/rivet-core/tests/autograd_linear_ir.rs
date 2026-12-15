@@ -141,3 +141,37 @@ fn reject_direction_as_a_detached_coefficient() -> Result<()> {
     assert!(matches!(err,Err(Error::Autograd(e)) if e.kind==AutogradErrorKind::InvalidProgram));
     Ok(())
 }
+
+#[test]
+fn product_jvp_emits_only_live_terms_without_running_a_tensor() -> Result<()> {
+    for stopped in [false, true] {
+        let p = make_ir(
+            |xs| {
+                let y = if stopped {
+                    xs[1].stop_gradient()?
+                } else {
+                    xs[1].clone()
+                };
+                Ok(vec![xs[0].mul(&y)?])
+            },
+            &[spec(3)?, spec(3)?],
+        )?;
+        let pair = p.linearize()?;
+        assert_eq!(
+            pair.linear().residual_specs().len(),
+            if stopped { 1 } else { 2 }
+        );
+        let jvp = p.jvp()?;
+        let count = |name| {
+            jvp.instructions()
+                .iter()
+                .filter(|i| i.op.name() == name)
+                .count()
+        };
+        // One primal multiplication, then dx*y and (only when live) x*dy.
+        assert_eq!(count("mul"), if stopped { 2 } else { 3 });
+        assert_eq!(count("add"), usize::from(!stopped));
+        assert_eq!(count("constant"), 0);
+    }
+    Ok(())
+}

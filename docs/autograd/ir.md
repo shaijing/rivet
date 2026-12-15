@@ -74,7 +74,7 @@ fn example() -> Result<()> {
 }
 ```
 
-底层 `rivet_ir::Builder::push_many` 一次插入整条操作，在分配 ID 前校验结果签名。`ExecutionPlan.steps` 每项为一个 `FrozenOp`，`values` 保留 `ValueInfo` 表。`slots` 单独保存执行时的存储槽，未使用的结果可以没有槽。单结果兼容接口 `Program.instructions` 的规格字段只描述第一个结果，检查所有结果应按 `operations` 中的 ID 查询 `values`。
+底层 `rivet_core::ir::portable::Builder::push_many` 一次插入整条操作，在分配 ID 前校验结果签名。`ExecutionPlan.steps` 每项为一个 `FrozenOp`，`values` 保留 `ValueInfo` 表。`slots` 单独保存执行时的存储槽，未使用的结果可以没有槽。单结果兼容接口 `Program.instructions` 的规格字段只描述第一个结果，检查所有结果应按 `operations` 中的 ID 查询 `values`。
 
 ## 验证顺序
 

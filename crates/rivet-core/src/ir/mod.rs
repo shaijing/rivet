@@ -1,7 +1,8 @@
 //! Functional single-assignment programs over typed array primitives.
-pub use rivet_ops::{OpKind, OpSchema};
+pub use crate::ops::{OpKind, OpSchema};
 mod ad;
 pub(crate) mod linear;
+pub mod portable;
 use linear::{ArenaId, ValueId};
 pub use linear::{
     CustomDerivative, ExprLinearMap, LinearBatchStats, LinearMap, LinearizedProgram, RematPolicy,
@@ -139,8 +140,8 @@ pub struct Program {
     execution: FrozenProgram,
     inspection: Arc<OnceLock<Vec<Instruction>>>,
 }
-type BoundBlock = rivet_ir::FrozenBlock<Primitive, TensorSpec>;
-type Definition = rivet_ir::BoundStep<Primitive, TensorSpec>;
+type BoundBlock = crate::ir::portable::FrozenBlock<Primitive, TensorSpec>;
+type Definition = crate::ir::portable::BoundStep<Primitive, TensorSpec>;
 
 /// A value that can be used only in the invocation that created it.
 #[derive(Clone, Debug)]

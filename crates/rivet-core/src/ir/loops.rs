@@ -115,7 +115,7 @@ impl Expr {
 
 use super::CompiledProgram;
 use crate::autograd::scan::{ScanValue, stack};
-use rivet_ir::{LoopInfo, RegionKind};
+use crate::ir::portable::{LoopInfo, RegionKind};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]

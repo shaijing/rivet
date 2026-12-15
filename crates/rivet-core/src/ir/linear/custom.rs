@@ -6,8 +6,8 @@ use super::{
     Draft, LinearOp, Primitive, Program, ResidualId, TangentId, TensorSpec, VerifiedLinearProgram,
     invalid, transpose,
 };
+use crate::ir::portable::RegionKind;
 use crate::{Result, Tensor};
-use rivet_ir::RegionKind;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]

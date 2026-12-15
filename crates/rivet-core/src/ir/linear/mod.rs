@@ -5,6 +5,7 @@ pub use batched::LinearBatchStats;
 mod branch;
 mod budget;
 mod build;
+mod jvp;
 mod remat;
 pub use remat::RematPolicy;
 mod dialect;
@@ -15,7 +16,7 @@ pub use expression::{
 };
 mod custom;
 mod nested;
-mod special;
+pub(crate) mod special;
 pub use custom::CustomDerivative;
 pub(super) use custom::FrozenCustom;
 pub(super) mod index;
@@ -23,8 +24,9 @@ pub(super) mod matrix;
 pub(crate) mod nonlinear;
 pub use build::LinearizedProgram;
 pub(crate) use build::{batch_restriction, freeze_tape};
-pub(super) mod fragment;
+pub(crate) mod fragment;
 pub(crate) use fragment::TapeFragment;
+pub(crate) use jvp::{JvpContext, JvpResult, JvpRule};
 mod symbolic;
 mod transpose;
 mod verify;
@@ -50,7 +52,7 @@ impl ArenaId {
 macro_rules! ids {
     ($($name:ident),+) => {$(
         #[derive(Copy,Clone,Debug,PartialEq,Eq,Hash)]
-        pub(super) struct $name(pub(super) ArenaId,pub(super) usize);
+        pub(crate) struct $name(pub(super) ArenaId,pub(super) usize);
     )+}
 }
 ids!(ValueId, ResidualId, TangentId);
@@ -130,7 +132,7 @@ struct Draft {
     inputs: usize,
     residuals: Vec<TensorSpec>,
     specs: Vec<TensorSpec>,
-    builder: Option<rivet_ir::linear::OpenLinear>,
+    builder: Option<crate::ir::portable::linear::OpenLinear>,
     bindings: Vec<dialect::Binding>,
     bound: usize,
     reverse: bool,
@@ -138,7 +140,7 @@ struct Draft {
 
 #[derive(Debug)]
 struct Code {
-    plan: rivet_ir::linear::FrozenLinear,
+    plan: crate::ir::portable::linear::FrozenLinear,
     specs: Vec<TensorSpec>,
     inputs: usize,
     residuals: Vec<TensorSpec>,
@@ -300,12 +302,12 @@ impl Draft {
     }
     // Residuals come first; tangent IDs translate through the value table.
     // A typed zero becomes a scalar broadcast only at a material use.
-    fn lower(&self, plan: &rivet_ir::linear::FrozenLinear) -> Result<Program> {
+    fn lower(&self, plan: &crate::ir::portable::linear::FrozenLinear) -> Result<Program> {
         Ok(self.lower_masked(plan, None)?.0)
     }
     fn lower_masked(
         &self,
-        plan: &rivet_ir::linear::FrozenLinear,
+        plan: &crate::ir::portable::linear::FrozenLinear,
         mask: Option<&[bool]>,
     ) -> Result<(Program, Vec<bool>)> {
         let mut inputs = self.residuals.clone();
@@ -316,7 +318,7 @@ impl Draft {
                 .filter(|(i, _)| mask.is_none_or(|m| m[*i]))
                 .map(|(_, s)| s.clone()),
         );
-        use rivet_ir::linear::Lowered;
+        use crate::ir::portable::linear::Lowered;
         let mut trace = Trace::new(&inputs)?;
         let emit = |i: usize, op: Lowered<'_>, args: &[usize]| -> Result<usize> {
             let spec = &self.specs[self.inputs + i];

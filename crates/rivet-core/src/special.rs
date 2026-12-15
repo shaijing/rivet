@@ -41,8 +41,8 @@ macro_rules! special_names {
     (plain $plain:tt typed $typed:tt packed $packed:tt semantic $semantic:tt
      composites $composites:tt special {$( $variant:ident $name:literal $route:ident $form:ident;)*}) => {
         impl Special{
-            pub fn kind(self)->rivet_ops::OpKind{
-                match self {$(Self::$variant{..}=>rivet_ops::OpKind::$variant,)*}
+            pub fn kind(self)->crate::ops::OpKind{
+                match self {$(Self::$variant{..}=>crate::ops::OpKind::$variant,)*}
             }
             pub fn name(self)->&'static str{self.kind().name()}
             pub(crate) fn from_name(name:&str)->Option<Self>{
@@ -53,7 +53,7 @@ macro_rules! special_names {
     (@create unit $v:ident)=>{Some(Self::$v)};
     (@create param $v:ident)=>{None};
 }
-rivet_ops::staged_operations!(special_names);
+crate::ops::staged_operations!(special_names);
 
 impl Special {
     pub(crate) fn evaluate(self, x: f64) -> f64 {

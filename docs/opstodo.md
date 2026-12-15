@@ -1,6 +1,6 @@
 # Rivet 算子体系待办
 
-本页跟踪 `rivet-ops` 及其 Rust、IR、PyO3 消费端尚未完成的工作。已支持的算子和变换以[算子能力矩阵](autograd/operation-catalog.md)和 [Primitive 规则表](autograd/primitive-rules.md)为准，查询接口见[注册表文档](autograd/primitives.md)。
+本页跟踪 `rivet_core::ops` 及其 Rust、IR、PyO3 消费端尚未完成的工作。已支持的算子和变换以[算子能力矩阵](autograd/operation-catalog.md)和 [Primitive 规则表](autograd/primitive-rules.md)为准，查询接口见[注册表文档](autograd/primitives.md)。
 
 整理时共有 350 个规范算子：50 个 Primitive、39 个 Composite、24 个 IrOnly、237 个 RuntimeOnly。RuntimeOnly 表示尚无已注册的 IR 路径，不代表 Eager 不可用，也不要求为每个算子新增 Primitive。
 
@@ -17,7 +17,7 @@
 
 ### 2. 全量签名审计
 
-- [ ] 对照 `crates/rivet-ops/src/{device,catalog}.rs`、`crates/rivet-core/src/tensor/` 及实际 IR trace，逐项核对所有 `Variadic`、`Range`、多输出及可选 Tensor 参数。优先检查 `chunk`、`split*`、`nonzero`、`iter_dim`、`pad_sequence`、`histogram`、`einsum` 和线性代数分解。
+- [ ] 对照 `crates/rivet-core/src/ops/{device,catalog}.rs`、`crates/rivet-core/src/tensor/` 及实际 IR trace，逐项核对所有 `Variadic`、`Range`、多输出及可选 Tensor 参数。优先检查 `chunk`、`split*`、`nonzero`、`iter_dim`、`pad_sequence`、`histogram`、`einsum` 和线性代数分解。
 - [ ] 逐个核对 Device 入口与别名，区分设备 Tensor 参数、IR SSA 输入和静态属性。若同一 `OpKind` 的不同入口签名不同，在调用形式层声明覆盖，不在 `BackendOp` 新增特判。
 - [ ] 检查除 `meshgrid`、`copy_many_to` 外是否还有输入输出数量关联。只有存在真实用例时才扩展 `ArityRelation`；依赖形状或属性的约束交给具体 verifier。
 - [ ] 为每个修正添加真实调用和错误签名测试，覆盖空输入、上下界、越界及可选参数组合，避免只用目录自身验证目录。
@@ -46,7 +46,7 @@
 
 ### 5. 多路径 Composite 分解
 
-- [ ] 在 `DecompositionSchema` 现有必需/可选依赖之上支持多条具名路线，描述适用条件、版本和回退顺序。路线声明留在 `rivet-ops`，选择和执行留在 `rivet-core` / `rivet-ir`。
+- [ ] 在 `DecompositionSchema` 现有必需/可选依赖之上支持多条具名路线，描述适用条件、版本和回退顺序。路线声明留在 `rivet_core::ops`，选择和执行留在 `rivet-core` / `rivet_core::ir::portable`。
 - [ ] 区分目录层的保守能力与具体签名选中路线的能力。报告阻塞的叶算子、缺失规则和限制原因；未选路径不应否决可执行的特化。
 - [ ] 增加实际 trace 分支覆盖：Conv2d 有无 bias、分组、布局、空批次；单/多坐标网格；整数和浮点标量；归一化可选权重与偏置。
 - [ ] 验证优化前的必需依赖及允许的叶节点；冻结、CSE 和常量折叠后允许节点消失。另做数值和梯度对照，不能以依赖集合相同推断数学等价。
@@ -58,7 +58,7 @@
 ### 6. 声明 DSL 和目录组织
 
 - [ ] 将长位置参数逐步迁移到具名字段的 Rust 宏声明，优先迁移签名、编码、共享 Kernel 和分解依赖。保留 Pliron derive 所需的字面量和现有宏消费端兼容性。
-- [ ] 按领域拆分 `device.rs` 和 `catalog.rs`，由统一入口生成目录。先固定 `BackendOp::ALL` 顺序、别名、规范名称和方言映射快照，再拆分文件。
+- [ ] 沿用 `catalog.rs` 的领域分片方式拆分 `device.rs`，由统一入口生成设备目录。先固定 `BackendOp::ALL` 顺序、别名、规范名称和方言映射快照，再拆分文件。
 - [ ] 清理跨 crate 重复规则；将仍使用布尔索引选择器的调用迁移到 `IndexMode` / `IndexDirection`。持久化仅使用规范名称，不使用枚举数值。
 
 **验收**：纯重构不改变名称解析、设备入口顺序、IR 往返结果或生成的能力矩阵。
@@ -80,9 +80,9 @@
 ### 常用回归命令
 
 ```bash
-cargo test -j 12 -p rivet-ops --lib --test contracts
+cargo test -j 12 -p rivet-core --test operation_contracts
 cargo test -j 12 -p rivet-core --lib --test operation_catalog
-cargo test -j 12 -p rivet-ir --lib
+cargo test -j 12 -p rivet-core --lib ir::portable
 cargo check -j 12 -p rivet-core --lib --features nvidia-cuda
 
 maturin develop -j 12

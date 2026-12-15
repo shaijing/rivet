@@ -204,7 +204,7 @@ assert y.is_contiguous() and not y.same_storage(x)
 | `MaskFill`, `Pad` | `mask_fill`, `pad` | All nine scalar types |
 | `Matmul`, `LogSumExp` | `matmul`, `log_sum_exp` | F16, BF16, F32, F64 |
 
-The [device catalogue](../../crates/rivet-ops/src/device.rs) generates the
+The [device catalogue](../../crates/rivet-core/src/ops/device.rs) generates the
 [BackendOp API](../../crates/rivet-core/src/ops/registry.rs). The catalogue and
 [CPU dispatch](../../crates/rivet-core/src/cpu_backend/device.rs) also cover
 the [tensor processing operations](parity.md). Use the lower-case

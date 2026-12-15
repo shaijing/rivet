@@ -1,7 +1,7 @@
 //! Cache identity for portable definitions. These plans (including nested
 //! regions) use input and instruction order for references, never reused
 //! interpreter slots. Keep diagnostics and allocation decisions on the plan.
-use rivet_ir::{ExecutionPlan, Op, RegionKind, TensorType};
+use crate::ir::portable::{ExecutionPlan, Op, RegionKind, TensorType};
 use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy)]
@@ -20,7 +20,7 @@ impl<'a> SemanticKey<'a> {
         &'a [TensorType],
         &'a [TensorType],
         &'a [usize],
-        &'a [rivet_ir::ValueInfo],
+        &'a [crate::ir::portable::ValueInfo],
     ) {
         let p = self.0;
         (&p.inputs, &p.outputs, &p.returns, &p.values)
@@ -59,7 +59,7 @@ impl Hash for SemanticKey<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rivet_ir::{Builder, Element};
+    use crate::ir::portable::{Builder, Element};
     use std::hash::DefaultHasher;
 
     #[test]

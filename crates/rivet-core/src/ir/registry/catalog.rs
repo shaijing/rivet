@@ -63,6 +63,59 @@ impl OperationCapability {
     }
 }
 
+// Each dialect form can select one family. In particular, index updates
+// have both a unary zero-base form and a binary explicit-base form.
+const MAX_FORMS: usize = {
+    let mut max = 0;
+    let mut i = 0;
+    while i < OpKind::ALL.len() {
+        let n = OpKind::ALL[i].dialect_forms().len();
+        if n > max {
+            max = n;
+        }
+        i += 1;
+    }
+    max
+};
+type Families = [Option<&'static super::BuiltinRule>; MAX_FORMS];
+static RULES: [Families; OpKind::ALL.len()] = {
+    let mut table: [Families; OpKind::ALL.len()] = [[None; MAX_FORMS]; OpKind::ALL.len()];
+    let mut i = 0;
+    while i < super::BUILTINS.len() {
+        let rule = &super::BUILTINS[i];
+        let mut j = 0;
+        while j < rule.kinds.len() {
+            let kind = rule.kinds[j];
+            let forms = kind.dialect_forms();
+            let row = &mut table[kind as usize];
+            let mut slot = 0;
+            if let Some(arity) = rule.arity {
+                while slot < forms.len() && !forms[slot].operands.accepts(arity) {
+                    slot += 1;
+                }
+            }
+            assert!(slot < forms.len(), "invalid primitive arity");
+            assert!(row[slot].is_none(), "duplicate primitive family");
+            row[slot] = Some(rule);
+            j += 1;
+        }
+        i += 1;
+    }
+    let mut k = 0;
+    while k < OpKind::ALL.len() {
+        let kind = OpKind::ALL[k];
+        if !matches!(kind.schema().category, crate::Category::Structural) {
+            let mut slot = 0;
+            while slot < kind.dialect_forms().len() {
+                assert!(table[k][slot].is_some(), "missing primitive family");
+                slot += 1;
+            }
+        }
+        k += 1;
+    }
+    table
+};
+
 impl PrimitiveRegistry {
     fn describe(
         &self,
@@ -72,26 +125,19 @@ impl PrimitiveRegistry {
         dtype: DType,
         order: usize,
     ) -> OperationCapability {
-        // Builtins are static and shared across registries. Keep all arities
-        // for a semantic kind, in declaration order, without indexing extensions.
-        static RULES: std::sync::LazyLock<[Vec<PrimitiveRule>; OpKind::ALL.len()]> =
-            std::sync::LazyLock::new(|| {
-                let mut by_kind = std::array::from_fn(|_| Vec::new());
-                for rules in super::BUILTINS {
-                    for &kind in rules.kinds {
-                        by_kind[kind as usize].push(PrimitiveRule {
-                            kind,
-                            name: kind.name(),
-                            rules,
-                        });
-                    }
-                }
-                by_kind
-            });
         let rules = kind
             .leaf_kinds()
             .iter()
-            .flat_map(|&k| RULES[k as usize].iter().copied())
+            .flat_map(|&k| {
+                RULES[k as usize]
+                    .iter()
+                    .flatten()
+                    .map(move |&rules| PrimitiveRule {
+                        kind: k,
+                        name: k.name(),
+                        rules,
+                    })
+            })
             .collect();
         OperationCapability {
             kind,

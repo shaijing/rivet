@@ -4,70 +4,18 @@
 use super::{IndexAction, RandomDraw, TensorSpec};
 use crate::{DType, Device, Error, Layout, Result, Shape, Tensor};
 
-/// Tensor primitives. Binary arithmetic broadcasts from the
-/// right. Reduction axes are zero-based, distinct and unsigned. An empty
-/// axis list retains the input, including for a scalar.
-#[derive(Clone, Debug)]
-pub enum Primitive {
-    /// A captured value without history. Pass tracked values as inputs.
-    Constant(Tensor),
-    /// A rank-zero literal with explicit storage precision.
-    Scalar(f64, DType),
-    /// An explicit key and shape. No draw occurs during tracing.
-    Random(RandomDraw),
-    Remat(std::sync::Arc<super::Program>),
-    Loop(super::loops::Loop),
-    Branch(super::Branch),
-    Custom(super::linear::CustomDerivative),
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Pow,
-    /// Quadrant-aware atan2(y, x). Both partials are NaN at the origin.
-    Atan2,
-    /// Euclidean radius. Both partials are NaN at the origin.
-    Hypot,
-    Minimum,
-    Maximum,
-    Abs,
-    /// Nonzero numeric predicates select the second operand, zero the third.
-    WhereCond,
-    Matmul,
-    /// Fixed gather/index_select or its zero-base additive transpose.
-    Index(IndexAction),
-    /// Add a transposed index map into an explicit base.
-    IndexedAdd(IndexAction),
-    Neg,
-    Sin,
-    Cos,
-    Exp,
-    Log,
-    Tanh,
-    Sqrt,
-    Sigmoid,
-    Special(crate::Special),
-    Powf(f64),
-    /// Sum over the indicated axes, optionally retaining singleton axes.
-    Sum(Vec<usize>, bool),
-    /// Mean over nonempty groups, optionally retaining singleton axes.
-    Mean(Vec<usize>, bool),
-    Min(Vec<usize>, bool),
-    Max(Vec<usize>, bool),
-    Reshape(Shape),
-    Permute(Vec<usize>),
-    Broadcast(Shape),
-    /// Cast between differentiable floating-point formats.
-    Cast(DType),
-    Less,
-    Eq,
-    Ne,
-    Le,
-    Ge,
-    LoopGuard,
-    LoopIndex,
-    StopGradient,
+macro_rules! primitives {
+    ($( $(#[$doc:meta])* $family:ident $variant:ident $(($($field:ty),+))? $(kinds $kinds:tt)? arity $arity:expr; )+) => {
+        /// Tensor primitives. Binary arithmetic broadcasts from the
+        /// right. Reduction axes are zero-based, distinct and unsigned. An empty
+        /// axis list retains the input, including for a scalar.
+        #[derive(Clone, Debug)]
+        pub enum Primitive {
+            $( $(#[$doc])* $variant $(($($field),+))?, )+
+        }
+    }
 }
+crate::ops::primitive_declarations!(primitives);
 
 impl Primitive {
     /// Staged predicates are numeric 0/1 values with stopped tangents.

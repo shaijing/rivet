@@ -134,7 +134,7 @@ impl IndexAction {
         self.plan.indexes.storage_bytes()
     }
 
-    pub(super) fn select(&self) -> bool {
+    pub(crate) fn select(&self) -> bool {
         self.plan.select
     }
 

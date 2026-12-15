@@ -91,7 +91,7 @@ fn mismatch() -> Error {
 }
 
 #[derive(Eq)]
-struct Definitions(Arc<rivet_ir::ExecutionPlan>);
+struct Definitions(Arc<crate::ir::portable::ExecutionPlan>);
 
 impl PartialEq for Definitions {
     fn eq(&self, other: &Self) -> bool {

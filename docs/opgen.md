@@ -1,6 +1,6 @@
 # Rivet 算子统一注册与自动生成：Rust 宏方案
 
-**状态：设计提案，尚未实施。** 本文替代原有的 YAML 主导方案。以 Rust DSL 为内置算子的唯一事实来源，过程宏负责解析、验证和生成，声明式回调宏负责跨 crate 传递声明，元数据导出工具只负责非 Rust 产物。本文中的新宏、类型和命令均为目标设计。
+**状态：部分实现。** Core 已使用 `macro_rules!` 实现每个原语独立定义、显式清单与静态规则表。下文的过程宏和导出工具仍是设计提案。 本文替代原有的 YAML 主导方案。以 Rust DSL 为内置算子的唯一事实来源，过程宏负责解析、验证和生成，声明式回调宏负责跨 crate 传递声明，元数据导出工具只负责非 Rust 产物。
 
 现有能力见[算子矩阵](autograd/operation-catalog.md)、[规则矩阵](autograd/primitive-rules.md)和[注册表文档](autograd/primitives.md)。现有算子的数值正确性、签名审计、性能及 GPU 验证见 [opstodo.md](opstodo.md)。
 
@@ -10,12 +10,13 @@
 
 | 现有入口 | 当前职责 | 目标 |
 |---|---|---|
-| `rivet-ops/src/catalog.rs` | `staged_operations!`、方言和分解 | 领域声明分片 |
-| `rivet-ops/src/device.rs` | `device_operations!`、设备入口及别名 | 从调用形式生成，保持设备顺序 |
-| `rivet-ops/src/semantics.rs` | 属性、形状、类型和内存语义 | 数据归入 DSL，查询算法保留在 Rust |
-| `rivet-core/src/ir/registry/rules.rs` | `bindings!`、`policies!`、`BUILTINS` | 从规则模板和覆盖项生成 |
+| `rivet-core/src/ops/catalog.rs` | `staged_operations!`、方言和分解 | 领域声明分片 |
+| `rivet-core/src/ops/device.rs` | `device_operations!`、设备入口及别名 | 从调用形式生成，保持设备顺序 |
+| `rivet-core/src/ops/semantics.rs` | 属性、形状、类型和内存语义 | 数据归入 DSL，查询算法保留在 Rust |
+| `rivet-core/src/ops/definitions.rs` | `primitive!`、`define_primitives!`、`BUILTINS` | 从规则模板和覆盖项生成 |
+| `rivet-core/src/ir/registry/rules.rs` | 方言绑定和规则族映射 | 保留编译期完整性检查 |
 | `rivet-core/src/ir/primitive.rs` | 枚举、推导和执行 | 生成结构与分发，保留算法 |
-| `rivet-ir/src/dialect.rs` | Pliron 操作与属性编解码 | 生成普通表示，特殊表示引用 Codec |
+| `rivet-core/src/ir/portable/dialect.rs` | Pliron 操作与属性编解码 | 生成普通表示，特殊表示引用 Codec |
 | `rivet-python/src/autograd/ir/` | PyO3 参数解析和调用 | 从公开签名生成常规模板 |
 | `src/rivet/autograd.pyi` | Python 类型声明 | 从公开元数据导出 |
 
@@ -63,9 +64,9 @@ Rivet 用静态规则表表达这种分离，不用运行时 Python 字典。普
                                       │
                  ┌────────────────────┴────────────────────┐
                  │                                         │
-         rivet-ops 静态契约                         导出的回调宏
+         Core 算子契约                            导出的回调宏
                  │                         ┌───────────────┼──────────────┐
-                 │                      rivet-core       rivet-ir     rivet-python
+                 │                      Core ops       IR portable     rivet-python
                  │                      规则与执行       方言与验证      PyO3
                  └───────────────────────公开 Rust 元数据─────────────────┘
                                              │
@@ -82,20 +83,20 @@ crates/rivet-ops-macros/
   src/{parser,model,resolve,validate,diagnostics}.rs
   src/ast/{operation,signature,attribute,rule,derivative,backend}.rs
   src/expand/{kind,schema,registry,callback,autodiff,tests}.rs
-crates/rivet-ops/
-  src/{lib,schema,signature,attribute,effects,traits,semantics}.rs
-  src/{decomposition,registry,query}.rs
-  src/catalog/{mod,arithmetic,comparison,elementwise,reduction}.rs
-  src/catalog/{indexing,shape,creation,random,special,nn,linalg}.rs
-  src/catalog/{spatial,signal,quantization,control_flow,structural}.rs
-  src/rules/{mod,templates,derivative,lowering}.rs
-  tests/{contracts,validation}.rs
+crates/rivet-core/src/ops/
+  {mod,schema,signature,attribute,effects,traits,semantics}.rs
+  {decomposition,registry,query}.rs
+  catalog/{mod,arithmetic,comparison,elementwise,reduction}.rs
+  catalog/{indexing,shape,creation,random,special,nn,linalg}.rs
+  catalog/{spatial,signal,quantization,control_flow,structural}.rs
+  rules/{mod,templates,derivative,lowering}.rs
+crates/rivet-core/tests/{operation_contracts,validation}.rs
 crates/rivet-ops-export/              # 可选，优先复用现有 xtask 设施
 ```
 
-- `rivet-ops-macros` 使用 `syn`、`quote`、`proc-macro2`，只在宿主编译阶段运行。按实际语法开启 `syn` 特性。不要反向依赖 `rivet-ops`，避免依赖环。
-- `rivet-ops` 依赖过程宏，但不新增运行时第三方依赖。不得依赖 Tensor、Device、AD、Pliron、CUDA 或 Python。
-- 消费者在各自 crate 内生成涉及本地类型的代码。`rivet-core` 拥有数学算法和执行规则，`rivet-ir` 拥有方言与验证，`rivet-python` 只做参数适配、错误转换和 Rust 调用。
+- `rivet-ops-macros` 使用 `syn`、`quote`、`proc-macro2`，只在宿主编译阶段运行。按实际语法开启 `syn` 特性。不要反向依赖 `rivet_core::ops`，避免依赖环。
+- `rivet_core::ops` 依赖过程宏，但不新增运行时第三方依赖。不得依赖 Tensor、Device、AD、Pliron、CUDA 或 Python。
+- 消费者在各自 crate 内生成涉及本地类型的代码。`rivet-core` 拥有数学算法和执行规则，`rivet_core::ir::portable` 拥有方言与验证，`rivet-python` 只做参数适配、错误转换和 Rust 调用。
 - 导出工具使用公开 Rust 元数据，不能成为构建上述 crate 的前置条件。Rust 源码不从导出的 JSON/YAML 反向生成。
 
 ## 4. 身份与执行路线
@@ -347,7 +348,7 @@ macro_rules! define_unary_expr {
         }
     };
 }
-rivet_ops::for_each_unary!(define_unary_expr);
+rivet_core::ops::for_each_unary!(define_unary_expr);
 
 // rivet-python
 macro_rules! define_python_unary {
@@ -360,7 +361,7 @@ macro_rules! define_python_unary {
         }
     };
 }
-rivet_ops::for_each_unary!(define_python_unary);
+rivet_core::ops::for_each_unary!(define_python_unary);
 ```
 
 若两端公开集合不同，则分别使用 `for_each_expr_unary!` 和 `for_each_python_unary!`，不得因共享模板误暴露内部方法。`rivet-python` 已启用 PyO3 的 `multiple-pymethods`。通过 `rivet-core` 重新导出所需宏或显式声明直接依赖，不假定间接依赖在消费者中可见。
@@ -472,9 +473,9 @@ op Expm1: UnaryDifferentiable {
 
 | 位置 | 自动生成 | 手写保留 |
 |---|---|---|
-| `rivet-ops` | OpKind、ALL、Schema、别名、属性、Traits、静态索引 | 公共类型、查询算法 |
+| `rivet_core::ops` | OpKind、ALL、Schema、别名、属性、Traits、静态索引 | 公共类型、查询算法 |
 | `rivet-core` | BackendOp、Primitive、规则表、普通分发、Expr API | Tensor 算法、特化推导、复杂分解 |
-| `rivet-ir` | 常规 Pliron 操作、属性 Codec、签名检查 | Region、特殊 packed 及 verifier |
+| `rivet_core::ir::portable` | 常规 Pliron 操作、属性 Codec、签名检查 | Region、特殊 packed 及 verifier |
 | staging / frozen | Payload、Opcode、CSE Key、IR 往返映射 | 特殊执行、生命周期和调度 |
 | AD / batch / Jet | 规则选择、简单导数、残差描述 | Linear IR、转置和复杂规则 |
 | Native / CUDA | 能力表、常规逐元素表达式 | SIMD、卷积、矩阵乘、归约、索引、FFT 和专用 Kernel |
@@ -526,7 +527,7 @@ OpCheck 逐项报告 Schema、构造、Eager、Abstract Eval、IR 往返、Froze
 
 ### Phase 2 · P0：规则注册统一（Callback Macro）
 
-- [ ] 将 `policies!` 和算子声明关联，生成规则族、`BUILTINS`、绑定和规则选择。
+- [x] 使用各原语模块的 `DEF` 和 `define_primitives!` 生成规则族和 `BUILTINS`，关联方言绑定与规则选择。
 - [ ] 区分语义、调用形式、规则族、共享 Kernel，支持同一语义的多种 arity。
 
 验收：标准算子无需维护多套注册表，所有变换有规则或拒绝原因，动态注册测试不回退。
@@ -536,7 +537,7 @@ OpCheck 逐项报告 Schema、构造、Eager、Abstract Eval、IR 往返、Froze
 - [ ] 创建 `rivet-ops-macros`，实现解析模型、默认命名、模板展开、引用解析和 Span 诊断。
 - [ ] 生成兼容回调，按领域迁移全部算子并删除旧位置参数声明。不要同时重写全部消费者。
 
-验收：干净构建和增量构建无需运行外部生成器；同一事实只有一个来源；`rivet-ops` 无新增运行时第三方依赖。
+验收：干净构建和增量构建无需运行外部生成器；同一事实只有一个来源；`rivet_core::ops` 无新增运行时第三方依赖。
 
 ### Phase 4 · P0：静态验证与索引
 
@@ -593,9 +594,9 @@ OpCheck 逐项报告 Schema、构造、Eager、Abstract Eval、IR 往返、Froze
 以下是当前可用的定向检查。创建过程宏 crate 后再加入其单元、展开和 compile-fail 测试，以及 `just ops-check`。
 
 ```bash
-cargo test -j 12 -p rivet-ops --lib --test contracts
+cargo test -j 12 -p rivet-core --test operation_contracts
 cargo test -j 12 -p rivet-core --lib --test operation_catalog
-cargo test -j 12 -p rivet-ir --lib
+cargo test -j 12 -p rivet-core --lib ir::portable
 cargo check -j 12 -p rivet-core --lib --features nvidia-cuda
 maturin develop -j 12
 .venv/bin/python -m pytest -q tests/autograd/validation/test_{operation_catalog,primitive_rules,catalog_composites,catalog_selection}.py

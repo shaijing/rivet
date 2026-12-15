@@ -68,7 +68,7 @@ fn typed_selectors_portable_ops_and_primitive_rules_agree() {
     assert_eq!(BackendOp::Gather.tensor_arity(), Arity::Fixed(2));
     assert_eq!(BackendOp::Gather.schema().operands, Arity::Fixed(1));
     assert_eq!(
-        rivet_ir::Op::Matmul.kind().expect("matmul"),
+        rivet_core::ir::portable::Op::Matmul.kind().expect("matmul"),
         Primitive::Matmul.kind()
     );
     for rule in PrimitiveRegistry::new().capability_matrix() {
@@ -160,5 +160,26 @@ fn lowering_bundle_is_atomic_across_upgrades() -> Result<()> {
         square.freeze(false)?.fingerprint()?
     );
     assert_eq!(d.execute(&[x])?[0].to_scalar::<f64>()?, 9.);
+    Ok(())
+}
+
+#[test]
+fn dialect_forms_resolve_to_the_same_static_rules_as_primitives() -> Result<()> {
+    let registry = PrimitiveRegistry::new();
+    for family in registry.builtins() {
+        for &kind in family.kinds {
+            let operation = registry.operation(kind.name(), &CPU, DType::F32, 1)?;
+            let matches = operation
+                .rules
+                .iter()
+                .filter(|row| row.kind == kind && row.rules.arity == family.arity)
+                .collect::<Vec<_>>();
+            assert_eq!(matches.len(), 1, "{kind:?}");
+            assert!(std::ptr::eq(matches[0].rules, family), "{kind:?}");
+            if let Some(op) = Primitive::from_name(kind.name()) {
+                assert!(std::ptr::eq(op.rule(), family), "{kind:?}");
+            }
+        }
+    }
     Ok(())
 }

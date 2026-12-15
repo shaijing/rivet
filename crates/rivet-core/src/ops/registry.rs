@@ -1,7 +1,7 @@
 //! Preserve the device API spellings and stable iteration order while
 //! sharing semantic identities and schemas with the tensor dialect.
+use crate::ops::{Arity, OpKind, OpSchema};
 use crate::{Error, Result};
-use rivet_ops::{Arity, OpKind, OpSchema};
 
 macro_rules! backend_ops {
     ($($( [$extra:ident,$($metadata:tt)*] )?
@@ -38,7 +38,7 @@ macro_rules! backend_ops {
         }
     };
 }
-rivet_ops::device_operations!(backend_ops);
+crate::ops::device_operations!(backend_ops);
 
 impl BackendOp {
     /// Device calls supply index arrays as tensors. Staged index maps

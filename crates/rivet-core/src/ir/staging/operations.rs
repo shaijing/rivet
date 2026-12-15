@@ -1,9 +1,9 @@
 //! Operation-level access to the same immutable SSA used by the interpreter.
 //! Value IDs are local to a block. They are never physical storage slots.
 use super::{FrozenProgram, Program, TensorSpec, compilation, tensor_type};
+use crate::ir::portable::{Builder, ExecutionPlan, Function, Op, RegionKind};
+pub use crate::ir::portable::{OpId, Producer, ValueId};
 use crate::{Error, Result};
-use rivet_ir::{Builder, ExecutionPlan, Function, Op, RegionKind};
-pub use rivet_ir::{OpId, Producer, ValueId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OperationInfo {

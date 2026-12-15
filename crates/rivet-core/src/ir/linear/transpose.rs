@@ -9,7 +9,7 @@ impl<R: Clone> Action<R> {
         output: &Shape,
         mut emit: impl FnMut(Self) -> Result<()>,
     ) -> Result<()> {
-        use rivet_ir::linear::{ShapeAction, shape_adjoint};
+        use crate::ir::portable::linear::{ShapeAction, shape_adjoint};
         let shape = match self {
             Self::Scale(_) | Self::Neg => return emit(self.clone()),
             Self::Cast(from, to) => return emit(Self::Cast(*to, *from)),

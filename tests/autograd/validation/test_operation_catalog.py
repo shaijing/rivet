@@ -191,3 +191,12 @@ def test_atomic_registration_and_local_extension_names():
 def test_catalogue_documentation_is_current():
     path = Path(__file__).resolve().parents[3] / "docs/autograd/operation-catalog.md"
     assert path.read_text() == PrimitiveRegistry().operation_matrix_markdown()
+
+
+@pytest.mark.parametrize("name", ["index_add", "scatter_add"])
+def test_index_forms_keep_distinct_static_rules(name):
+    rules = PrimitiveRegistry().operation(name).rules
+    assert [(r.arity, r.linearize, r.batching, r.jet) for r in rules] == [
+        (1, "Direct", "Index", "Linear"),
+        (2, "Direct", "IndexedAdd", "Sum"),
+    ]

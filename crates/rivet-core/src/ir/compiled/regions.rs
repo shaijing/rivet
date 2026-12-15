@@ -37,7 +37,7 @@ impl Plan {
             let start = i;
             let stage = if let Primitive::Loop(region) = &steps[i].op {
                 let inputs = steps[i].args.clone();
-                let rivet_ir::Producer::Operation { operation, .. } =
+                let crate::ir::portable::Producer::Operation { operation, .. } =
                     p.body.plan.values[n + i].producer
                 else {
                     unreachable!("verified result")

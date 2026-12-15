@@ -1,8 +1,8 @@
 //! Lower the device-independent slot plan into a Rivet tensor interpreter.
 use super::{OperationInfo, Producer, ValueInfo};
 use super::{Primitive, TensorSpec, attributes};
+use crate::ir::portable::{Function, Op, RegionKind, TensorType};
 use crate::{DType, Device, Error, Result, Tensor, ir::ProgramEffect};
-use rivet_ir::{Function, Op, RegionKind, TensorType};
 use std::sync::Arc;
 
 mod interpreter;
@@ -22,7 +22,7 @@ struct Snapshot {
     // Stable definition numbers survive interpreter slot reuse. Live device
     // traces only need this second view when explicitly exported.
     fingerprint: std::sync::OnceLock<u64>,
-    definitions: std::sync::OnceLock<Arc<rivet_ir::ExecutionPlan>>,
+    definitions: std::sync::OnceLock<Arc<crate::ir::portable::ExecutionPlan>>,
     signature: ProgramSignature,
     constants: ConstantPool,
     plan: ExecutionPlan,
@@ -62,7 +62,7 @@ impl FrozenProgram {
         }
         Ok(self.clone())
     }
-    pub(in crate::ir) fn definitions(&self) -> Result<&Arc<rivet_ir::ExecutionPlan>> {
+    pub(in crate::ir) fn definitions(&self) -> Result<&Arc<crate::ir::portable::ExecutionPlan>> {
         self.0
             .definitions
             .get()
@@ -274,7 +274,7 @@ impl FrozenProgram {
     }
 
     fn lower_plan(
-        plan: rivet_ir::ExecutionPlan,
+        plan: crate::ir::portable::ExecutionPlan,
         signature: ProgramSignature,
         body: Option<&crate::ir::BoundBlock>,
     ) -> Result<Self> {

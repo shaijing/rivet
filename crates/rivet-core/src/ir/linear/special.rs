@@ -4,7 +4,7 @@ use super::{Primitive, nonlinear::Source};
 use crate::{DType, Error, Result, Special};
 use std::f64::consts::FRAC_2_SQRT_PI;
 
-pub(super) fn slope<V>(
+pub(crate) fn slope<V>(
     op: Special,
     dtype: DType,
     mut read: impl FnMut(Source) -> Result<V>,

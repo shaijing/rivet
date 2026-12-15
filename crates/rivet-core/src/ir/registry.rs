@@ -411,7 +411,7 @@ impl PrimitiveRegistry {
         Self::default()
     }
     pub fn builtins(&self) -> &'static [BuiltinRule] {
-        BUILTINS
+        &BUILTINS
     }
 
     /// Device-level declarations. A name in this catalogue need not have

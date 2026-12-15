@@ -1,11 +1,11 @@
 //! Emit linear SSA directly into the Pliron builder. Runtime bindings only
 //! contain closed operators, never operands, use chains or adjoint slots.
 use super::*;
-use crate::ir::staging::{encode, logical_type};
-use rivet_ir::{
+use crate::ir::portable::{
     Op,
     linear::{FrozenLinear, LinearStep, OpenLinear, Rule},
 };
+use crate::ir::staging::{encode, logical_type};
 
 #[derive(Debug, Clone)]
 pub(super) enum Binding {

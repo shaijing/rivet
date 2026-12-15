@@ -95,31 +95,24 @@ impl<R: Clone> Fragment<R> {
     }
 }
 
+/// A direct JVP builds a linear fragment from SSA operand identities.
+/// Eager view recording reuses these same shape-only builders.
+pub(crate) struct FragmentContext<'a> {
+    pub op: &'a Primitive,
+    pub input: &'a super::TensorSpec,
+    pub active: [bool; 2],
+}
+
 impl Fragment<usize> {
     pub(in crate::ir) fn stage(
         op: &Primitive,
-        args: &[usize],
-        spec: &super::TensorSpec,
+        input: &super::TensorSpec,
         active: [bool; 2],
     ) -> Result<Option<Self>> {
-        let input = &spec.shape;
-        Ok(Some(match op {
-            Primitive::Cast(dtype) => Self::Cast(spec.dtype, *dtype),
-            Primitive::Add => Self::Add,
-            Primitive::Sub => Self::Sub,
-            Primitive::Neg => Self::Neg,
-            Primitive::Reshape(_) => Self::Reshape(input.clone()),
-            Primitive::Permute(axes) => Self::Permute(axes.clone()),
-            Primitive::Index(index) => Self::Index(index.clone()),
-            Primitive::IndexedAdd(index) => Self::IndexedAdd {
-                index: active[1].then(|| index.clone()),
-                select: index.select(),
-            },
-            Primitive::Mul => Self::product(active, args[0] == args[1], |i, _| Ok(args[i]))?,
-            Primitive::Sum(axes, keep) => Self::sum(input, axes, *keep),
-            Primitive::Broadcast(_) => Self::Broadcast(input.clone()),
-            _ => return Ok(None),
-        }))
+        let super::JvpRule::Direct(build) = op.rule().jvp else {
+            return Ok(None);
+        };
+        build(FragmentContext { op, input, active }).map(Some)
     }
 }
 

@@ -2,8 +2,8 @@
 pub(super) mod attributes;
 mod operations;
 mod regions;
+use crate::ir::portable::RegionKind;
 pub use operations::*;
-use rivet_ir::RegionKind;
 mod differentiate;
 pub(super) mod trace;
 pub use differentiate::IrLinearization;
@@ -12,11 +12,11 @@ pub(super) mod frozen;
 mod parity;
 
 use super::{Primitive, Program, TensorSpec};
+use crate::ir::portable::{Builder, Function, Op, TensorType};
 use crate::{DType, Error, Result};
 pub use frozen::{FrozenProgram, StatefulProgram};
-use rivet_ir::{Builder, Function, Op, TensorType};
 
-pub(super) fn compilation(error: rivet_ir::IrError) -> Error {
+pub(super) fn compilation(error: crate::ir::portable::IrError) -> Error {
     Error::Compilation(error.to_string())
 }
 

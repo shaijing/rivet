@@ -1,9 +1,9 @@
 //! Translate storage-backed Rivet payloads to portable IR attributes.
+use crate::ir::portable::{IndexData, IndexMap, Op};
 use crate::{
     DType, Device, Error, RandomKey, Result, Shape, Special, Tensor,
     ir::{IndexAction, RandomDraw, TensorSpec},
 };
-use rivet_ir::{IndexData, IndexMap, Op};
 
 fn invalid(message: &str) -> Error {
     Error::Compilation(format!("Pliron: {message}"))

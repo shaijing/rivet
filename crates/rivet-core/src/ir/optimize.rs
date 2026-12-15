@@ -9,7 +9,7 @@ enum Attribute<'a> {
     None,
     Bits(u64),
     Remat(usize),
-    Loop(usize, rivet_ir::LoopInfo),
+    Loop(usize, crate::ir::portable::LoopInfo),
     Custom(usize),
     Cast(DType),
     Special(crate::Special),

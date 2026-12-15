@@ -6,7 +6,7 @@
 
 ## M0–M7 实现与复现
 
-[rivet-ir](../../crates/rivet-ir/src/lib.rs) 固定使用 Pliron 0.20.0。[追踪和冻结入口](../../crates/rivet-core/src/ir/staging.rs) 连接现有追踪程序和独立 IR。Rust 调用 `Program::pliron_ir(false)` 导出原始文本，传入 `true` 在导出前执行公共子表达式消除。Python 通过 PyO3 委托同一入口。
+[rivet_core::ir::portable](../../crates/rivet-core/src/ir/portable/mod.rs) 固定使用 Pliron 0.20.0。[追踪和冻结入口](../../crates/rivet-core/src/ir/staging.rs) 连接现有追踪程序和独立 IR。Rust 调用 `Program::pliron_ir(false)` 导出原始文本，传入 `true` 在导出前执行公共子表达式消除。Python 通过 PyO3 委托同一入口。
 
 ~~~python
 from rivet import Tensor
@@ -93,12 +93,12 @@ print(pair.linear_ir, pair.transpose_ir)
 Rust 的 `pair.run(&xs)` 返回主值列表及残差列表。调用 `pair.linear().run(...)` 和 `pair.transposed().run(...)` 时，按顺序将残差与方向或余切拼接成一个 Tensor 切片。Python 绑定保留输入和输出树，位置参数对应元组。grad 要求单个零维输出。
 
 - [直接线性化](../../crates/rivet-core/src/ir/linear/build.rs) 读取 Pliron 定义序号，先从输出逆向标记需要求导的路径，再从输入正向传播活动性。常量、抽样、比较、stop_gradient 和零次幂截断方向。主值保留随机与检查操作的执行顺序。只为活动操作数生成系数，按主值定义复用残差槽，缺失方向在返回处生成零。
-- [类型化构造](../../crates/rivet-ir/src/linear/mod.rs) 用私有所有者编号和 Pliron Value 区分残差和方向。构造时检查形状、元素类型、索引及收缩维。外部线性函数通过 `Function::verify_linear` 提供残差前缀规格并逐操作复验。跨函数引用、方向乘方向、常量加方向和错误种子都需拒绝。
-- [转置与降级](../../crates/rivet-ir/src/linear/transform.rs) 逆序遍历 Pliron 操作，累加重复返回和共享边的贡献。矩阵乘法显式提升向量并扩展方向批轴，转置时归约广播轴。固定 gather 与 scatter-add 互为伴随。降级后的三份 Tensor 函数分别冻结，执行期间无需持有原始 Context。
+- [类型化构造](../../crates/rivet-core/src/ir/portable/linear/mod.rs) 用私有所有者编号和 Pliron Value 区分残差和方向。构造时检查形状、元素类型、索引及收缩维。外部线性函数通过 `Function::verify_linear` 提供残差前缀规格并逐操作复验。跨函数引用、方向乘方向、常量加方向和错误种子都需拒绝。
+- [转置与降级](../../crates/rivet-core/src/ir/portable/linear/transform.rs) 逆序遍历 Pliron 操作，累加重复返回和共享边的贡献。矩阵乘法显式提升向量并扩展方向批轴，转置时归约广播轴。固定 gather 与 scatter-add 互为伴随。降级后的三份 Tensor 函数分别冻结，执行期间无需持有原始 Context。
 - Rust 测试对照公开 JVP/VJP/grad、伴随内积和双转置，覆盖向量、非方阵、空批、重复索引和广播。[Python 测试](../../tests/autograd/compiler/test_linear_dialect.py) 另查解析梯度、线性叠加、嵌套参数树、并发和失败后重试。
 
 ~~~bash
-cargo test --locked -j 12 -p rivet-ir --lib
+cargo test --locked -j 12 -p rivet-core --lib ir::portable
 cargo test --locked -j 12 -p rivet-core --lib ir::staging::differentiate
 maturin develop -j 12
 .venv/bin/python -m pytest -q tests/autograd/compiler/test_linear_dialect.py
@@ -123,7 +123,7 @@ cargo test --locked -j 12 -p rivet-core --test autograd_ir --test autograd_expr_
 
 ### M5 高级变换与状态
 
-[区域定义](../../crates/rivet-ir/src/regions.rs) 使用 Pliron 的隔离单块区域。每个区域只引用块参数和局部定义。构造及读取均检查参数、返回类型、分支数量和选择器批轴。导出文本可在独立 Context 中解析。冻结后，分支、重算及自定义导数只保留子执行计划，执行无需源 Program。
+[区域定义](../../crates/rivet-core/src/ir/portable/regions.rs) 使用 Pliron 的隔离单块区域。每个区域只引用块参数和局部定义。构造及读取均检查参数、返回类型、分支数量和选择器批轴。导出文本可在独立 Context 中解析。冻结后，分支、重算及自定义导数只保留子执行计划，执行无需源 Program。
 
 - 标量 cond 和 switch 只执行选中的分支。映射选择器按批计算各分支再逐位置选择。有界 while 和动态 for 沿用条件区域展开，保留循环索引与步数检查。循环上限会影响 IR 大小。
 - vmap 在每一层分别处理随机策略。共享参数区域中的随机操作也受 error、same、different 约束。checkpoint 重算复用显式 key。效果路径交替记录指令位置与区域编号，列出可能执行的效果。优化保留重复随机操作和无用结果上的循环检查。
@@ -171,9 +171,9 @@ run = registry.compile("native", gradient)
 
 ### M7 清退旧 IR
 
-- [冻结定义](../../crates/rivet-ir/src/plan.rs) 从已验证的 Pliron 块读取操作、使用链和返回值。Rivet 绑定设备规格、常量及区域。删除 ProgramBody、手工指令构造器和旧解释器入口。公开 Instruction 只在检查时按需生成，JIT、CUDA 和程序变换均无需访问该缓存。
+- [冻结定义](../../crates/rivet-core/src/ir/portable/plan.rs) 从已验证的 Pliron 块读取操作、使用链和返回值。Rivet 绑定设备规格、常量及区域。删除 ProgramBody、手工指令构造器和旧解释器入口。公开 Instruction 只在检查时按需生成，JIT、CUDA 和程序变换均无需访问该缓存。
 - [Tensor 变换](../../crates/rivet-core/src/ir/staging/trace.rs) 通过同一个 Builder 发布新程序。裁剪、特化、随机输入提取、重算展开、参数树和嵌套表达式均保留 SSA 归属检查。已冻结的定义只读，所有写入发生在任务独占的 Pliron Context 中。
-- [AD 组合](../../crates/rivet-core/src/ir/ad.rs) 共享活动性与残差分析。JVP 组合主值与线性程序，VJP 和 grad 组合主值与转置程序。[线性方言](../../crates/rivet-ir/src/linear/frozen.rs) 支持构造过程中追加残差，冻结时分离方向和系数编号。转置先恢复经过验证的线性函数，再由 Pliron 逆序遍历。所有后端共享降级规则。普通 eager 操作仍执行轻量 Tape，形状伴随与 Pliron 共享[同一实现](../../crates/rivet-ir/src/linear/shape.rs)。
+- [AD 组合](../../crates/rivet-core/src/ir/ad.rs) 共享活动性与残差分析。JVP 组合主值与线性程序，VJP 和 grad 组合主值与转置程序。[线性方言](../../crates/rivet-core/src/ir/portable/linear/frozen.rs) 支持构造过程中追加残差，冻结时分离方向和系数编号。转置先恢复经过验证的线性函数，再由 Pliron 逆序遍历。所有后端共享降级规则。普通 eager 操作仍执行轻量 Tape，形状伴随与 Pliron 共享[同一实现](../../crates/rivet-core/src/ir/portable/linear/shape.rs)。
 - linear.call 只能与本次构造的绑定表一起降级。独立解析文本不能凭数字绑定编号取得运行时权限。冻结张量程序仍限定静态 CPU F32/F64，目标设备由编译器选择。缓存仅在进程内存在，无旧磁盘格式需要迁移。
 
 #### M7 验收记录
@@ -190,7 +190,7 @@ run = registry.compile("native", gradient)
 两次冻结均无分配。热执行相差约 0.7%，单次测量不能推断训练吞吐变化。下方命令在仓库根目录运行。本机合并执行 Torch 与 CUDA 测试时，需为 pytest 进程预加载配套的系统 cuBLASLt，避免不同版本的动态库混用。
 
 ~~~bash
-cargo test --locked -j 12 -p rivet-ir --lib
+cargo test --locked -j 12 -p rivet-core --lib ir::portable
 cargo test --locked -j 12 -p rivet-core --features nvidia-cuda --lib --test autograd_ir_ad --test autograd_linear_transpose --test autograd_linear_lifetime --test autograd_jet --test autograd_jit --test autograd_donation --test autograd_cuda
 cargo bench --locked -j 12 -p rivet-core-bench --features bench-internals --bench ir_snapshot
 VIRTUAL_ENV="$PWD/.venv" maturin develop --release -j 12 --features nvidia-cuda
@@ -493,11 +493,11 @@ Borrowed 输入只读借用。Owned 允许尝试 donation，复用前检查共�
 
 Rust 的追踪、冻结、线性映射、JIT 和 CUDA 程序入口集中在 `rivet_core::ir`，与 `rivet_core::autograd` 平级。原有 `rivet_core::autograd` 路径继续重导出公开 IR 接口。
 
-工作区依赖方向为 `rivet-python / rivet-nn → rivet-core → rivet-ir → pliron`。独立的 rivet-ir 不依赖运行时 Tensor、设备句柄或自动微分。所有 Pliron 句柄留在该 crate 内。上层用逻辑类型、操作属性、输入编号和来源位置构造函数。
+工作区依赖方向为 `rivet-python / rivet-nn → rivet-core → pliron`。`rivet_core::ir::portable` 不依赖运行时 Tensor、设备句柄或自动微分。所有 Pliron 句柄留在该模块内。上层用逻辑类型、操作属性、输入编号和来源位置构造函数。
 
 ~~~text
-crates/rivet-ir/src/
-├── lib.rs                逻辑元素类型、张量类型、错误和公开入口
+crates/rivet-core/src/ir/portable/
+├── mod.rs                逻辑元素类型、张量类型、错误和公开入口
 ├── dialect.rs            张量方言、操作注册和静态属性编解码
 ├── linear/               线性方言、类型化构造、验证、转置和降级
 ├── function.rs           Context、Builder、结构验证、文本往返和 CSE
@@ -514,12 +514,12 @@ crates/rivet-core/src/ir/
     └── parity.rs         新旧路径差分测试
 ~~~
 
-[rivet-ir 的冻结计划](../../crates/rivet-ir/src/plan.rs) 只描述静态类型、操作及槽位生命周期。[core 冻结器](../../crates/rivet-core/src/ir/staging/frozen.rs) 在绑定时验证原语推断、设备和索引约束，构造常量池和执行操作码。PyO3 继续通过 Program 与 FrozenProgram 提供同一入口。
+[rivet_core::ir::portable 的冻结计划](../../crates/rivet-core/src/ir/portable/plan.rs) 只描述静态类型、操作及槽位生命周期。[core 冻结器](../../crates/rivet-core/src/ir/staging/frozen.rs) 在绑定时验证原语推断、设备和索引约束，构造常量池和执行操作码。PyO3 继续通过 Program 与 FrozenProgram 提供同一入口。
 
-后续在 rivet-ir 扩展 shape、scf、effect 和 dist 方言。编译器的分析、变换、合法化、后端注册和缓存消费 IR 契约。运行时负责 buffer、executable 和 event。M7 已迁移线性化、追踪、JIT 和 CUDA 路径。
+后续在 rivet_core::ir::portable 扩展 shape、scf、effect 和 dist 方言。编译器的分析、变换、合法化、后端注册和缓存消费 IR 契约。运行时负责 buffer、executable 和 event。M7 已迁移线性化、追踪、JIT 和 CUDA 路径。
 
 ~~~bash
-cargo test --locked -j 12 -p rivet-ir --lib
+cargo test --locked -j 12 -p rivet-core --lib ir::portable
 cargo test --locked -j 12 -p rivet-core --lib ir::staging
 ~~~
 

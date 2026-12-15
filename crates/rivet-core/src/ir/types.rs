@@ -1,10 +1,10 @@
 //! The portable type layer also describes values without Tensor storage.
 use super::{Expr, Primitive, TensorSpec};
-use crate::{DType, Device, Error, Result, Tensor};
-pub use rivet_ir::{
+pub use crate::ir::portable::{
     AbstractTensorType, DimExpr, ElementType, ShapeBindings, ShapeConstraint, ShapeExpr, SymbolId,
     TangentType, ValueType,
 };
+use crate::{DType, Device, Error, Result, Tensor};
 
 impl From<DType> for ElementType {
     fn from(d: DType) -> Self {
@@ -114,7 +114,7 @@ pub(super) fn supports_dtype(kind: crate::OpKind, dtype: DType) -> bool {
         Div | Pow | Powf | Sin | Cos | Exp | Log | Tanh | Sqrt | Sigmoid | Atan2 | Hypot
         | Matmul | Mean => dtype.is_float(),
         Neg => !matches!(dtype, DType::U8 | DType::U32),
-        _ if kind.schema().category == rivet_ops::Category::Special => {
+        _ if kind.schema().category == crate::ops::Category::Special => {
             matches!(dtype, DType::F32 | DType::F64)
         }
         _ => true,

@@ -256,7 +256,8 @@ impl LinearizedProgram {
                 continue;
             }
             let mut info = ResidualInfo::new(p, id, outputs, users);
-            let rivet_ir::Producer::Operation { operation, .. } = p.body.plan.values[id].producer
+            let crate::ir::portable::Producer::Operation { operation, .. } =
+                p.body.plan.values[id].producer
             else {
                 unreachable!("inputs are always forwarded")
             };

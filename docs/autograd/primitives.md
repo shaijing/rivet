@@ -65,7 +65,7 @@ assert compiled(x).item() == 9
 
 ### 跨层算子目录
 
-`rivet-ops` 仅依赖标准库。[语义目录](../../crates/rivet-ops/src/catalog.rs)定义 IR 操作的名称、参数与结果数量、效果、内核类别和方言映射。[设备目录](../../crates/rivet-ops/src/device.rs)维护设备入口、别名和仅在运行时可用的操作。持久化使用规范名称。动态扩展的 `PrimitiveId` 仍由每个注册表独立分配，同名扩展不会自动获得内置身份。
+`rivet_core::ops` 统一提供算子契约与设备选择器。[语义目录](../../crates/rivet-core/src/ops/catalog.rs)定义 IR 操作的名称、参数与结果数量、效果、内核类别和方言映射。[设备目录](../../crates/rivet-core/src/ops/device.rs)维护设备入口、别名和仅在运行时可用的操作。持久化使用规范名称。动态扩展的 `PrimitiveId` 仍由每个注册表独立分配，同名扩展不会自动获得内置身份。
 
 `rivet.ops` 提供不依赖特定设备的只读目录，与 Rust `OpKind::query`、`OpKind::schema_ref` 共用定义：
 
@@ -107,7 +107,29 @@ Rust 对应入口为 `PrimitiveRegistry::register_with_lowerings`。所有后端
 
 ### 维护内置规则
 
-共享目录生成无属性操作的按名构造和双向 IR 编解码。`rivet-ir` 负责方言与带属性的编解码。[内置规则表](../../crates/rivet-core/src/ir/registry/rules.rs)选择形状推断、线性化、批处理、Taylor 展开、部分求值和效果规则。新增算法的数值实现仍放在对应变换或内核模块。[后端规则](../../crates/rivet-core/src/ir/backend/lowering.rs)分别选择 Native 和 CUDA 的实现路径或明确拒绝原因。
+每个内置 Primitive 有独立的 Rust 模块。以 [乘法](../../crates/rivet-core/src/ops/arithmetic/mul.rs) 为例，`primitive!` 定义该模块的 `DEF`，包括推导规则、JVP 构造函数及其他变换的算法选择。
+
+```rust,ignore
+primitive! {
+    Mul, infer Binary, jvp Direct => emit(jvp),
+    batch Binary, jet Product, partial Fold, effects Pure,
+}
+
+fn jvp(mut ctx: JvpContext<'_>) -> JvpResult {
+    let [(x, dx), (y, dy)] = ctx.binary_inputs();
+    let lhs = ctx.mul_tangent(dx, y)?;
+    let rhs = ctx.mul_tangent(dy, x)?;
+    ctx.add_tangents(lhs, rhs)
+}
+```
+
+[线性化过程](../../crates/rivet-core/src/ir/linear/build.rs)已保留主值指令。[JVP 构建器](../../crates/rivet-core/src/ir/linear/jvp.rs)使用主值 ID 和可选的切线 ID 构造线性 IR。某条切线为符号零时，构建器省去对应的乘法和残差。VJP 转置经过验证的线性程序。形状变换可以返回线性片段，逐元素非线性算子通过 `coefficient` 构造系数表达式。
+
+新增内置原语时，在 [catalog](../../crates/rivet-core/src/ops/catalog) 中声明方言、签名和属性类型，在独立文件中定义规则，再将族名和模块名加入 [`define_primitives!` 清单](../../crates/rivet-core/src/ops/mod.rs)。[宏](../../crates/rivet-core/src/ops/definitions.rs)生成 `RuleFamily` 和静态 `BUILTINS` 数组，编译时核对每个 `DEF` 的归属。Rust 和 Python 均通过 `linearize` 查询 JVP 算法。
+
+[能力索引](../../crates/rivet-core/src/ir/registry/catalog.rs)在编译期按 `OpKind` 和方言形式构建，检查重复、缺失和固定参数数量。对于 `index_add` 和 `scatter_add`，一元形式使用 `Index`，二元形式使用 `IndexedAdd`。查询时用规范名称和参数数量定位规则，避免依赖规则表的位置。
+
+共享目录生成无属性操作的按名构造和双向 IR 编解码。`rivet_core::ir::portable` 负责方言与带属性的编解码。[内置规则表](../../crates/rivet-core/src/ir/registry/rules.rs)选择形状推断、线性化、批处理、Taylor 展开、部分求值和效果规则。[后端规则](../../crates/rivet-core/src/ir/backend/lowering.rs)分别选择 Native 和 CUDA 的实现路径或明确拒绝原因。
 
 - `registry.capability_matrix()` 列出内置名称和参数个数对应的规则。零底转置与显式基底的加法操作可能同名。
 - `definition.matrix()` 对具体签名探测各项变换，结果包含不支持的原因。`native` 和 `cuda` 检查默认降级路径，不调用编译器或探测显卡。需要验证实际原生编译时单独查询 `compile`。

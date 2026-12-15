@@ -148,7 +148,7 @@ pub struct BranchBatching {
 
 相关文件：
 
-- [rivet-ir/src/plan.rs](crates/rivet-ir/src/plan.rs)
+- [rivet-core/src/ir/portable/plan.rs](../crates/rivet-core/src/ir/portable/plan.rs)
 - [backend.rs](crates/rivet-core/src/ir/backend.rs)
 - [frozen.rs](crates/rivet-core/src/ir/staging/frozen.rs)
 - JAX `jax/_src/cache_key.py:258`
@@ -384,7 +384,7 @@ pub fn partial_eval(
 
 - [loops.rs](../crates/rivet-core/src/ir/loops.rs)
 - [scan.rs](../crates/rivet-core/src/autograd/scan.rs)
-- [regions.rs](../crates/rivet-ir/src/regions.rs)
+- [regions.rs](../crates/rivet-core/src/ir/portable/regions.rs)
 
 改动前，`while_loop` 和 `dynamic_fori_loop` 会根据 `max_steps` 展开多个条件区域。
 
@@ -606,7 +606,7 @@ pub enum Producer {
 
 **优先级：P0**
 
-当前 [rivet-ir/src/lib.rs](../crates/rivet-ir/src/lib.rs) 的基础类型为：
+当前 [rivet-core/src/ir/portable/mod.rs](../crates/rivet-core/src/ir/portable/mod.rs) 的基础类型为：
 
 ```rust
 pub enum Element {
@@ -865,9 +865,9 @@ Rust 内置算子仍可使用静态分发和宏生成规则表，避免在 Tenso
 以下保留原设计背景。相关模块包括：
 
 - [Direct Linearization](../crates/rivet-core/src/ir/linear/build.rs)
-- [Linear Dialect](../crates/rivet-ir/src/linear/mod.rs)
-- [FrozenLinear](../crates/rivet-ir/src/linear/frozen.rs)
-- [Transpose](../crates/rivet-ir/src/linear/transform.rs)
+- [Linear Dialect](../crates/rivet-core/src/ir/portable/linear/mod.rs)
+- [FrozenLinear](../crates/rivet-core/src/ir/portable/linear/frozen.rs)
+- [Transpose](../crates/rivet-core/src/ir/portable/linear/transform.rs)
 
 这个架构方向可以保留。
 
@@ -1154,10 +1154,10 @@ Pliron Function
 
 例如：
 
-- [plan.rs](crates/rivet-ir/src/plan.rs) 中的 `Function::bind`。
+- [plan.rs](../crates/rivet-core/src/ir/portable/plan.rs) 中的 `Function::bind`。
 - [staging/frozen.rs](crates/rivet-core/src/ir/staging/frozen.rs) 中的 `lower`。
 - [linear/transpose.rs](crates/rivet-core/src/ir/linear/transpose.rs) 中的线性程序恢复。
-- [linear/frozen.rs](crates/rivet-ir/src/linear/frozen.rs) 中的 `thaw`。
+- [linear/frozen.rs](../crates/rivet-core/src/ir/portable/linear/frozen.rs) 中的 `thaw`。
 
 目前 `FrozenProgram::lower` 会分别读取 definitions、执行绑定并生成槽位计划，其中存在重复遍历。
 
@@ -1259,8 +1259,8 @@ rivet.conv_backward_weight
 
 ```text
 crates/
-├── rivet-ir/
-│   └── src/
+├── rivet-core/src/ir/
+│   └── portable/
 │       ├── dialect/
 │       │   ├── tensor/
 │       │   ├── linear/
@@ -1303,14 +1303,14 @@ crates/
 
 | Crate | 职责 |
 |---|---|
-| `rivet-ir` | 类型、方言、SSA、程序分析和变换 |
+| `rivet_core::ir::portable` | 类型、方言、SSA、程序分析和变换 |
 | `rivet-core` | Tensor、Eager、Tracing、运行时绑定 |
 | `rivet-compiler` | 编译调度、缓存、优化 Pipeline |
 | `rivet-backend-native` | Native CPU 代码生成 |
 | `rivet-backend-cuda` | CUDA 代码生成 |
 | `rivet-backend-stablehlo` | StableHLO 导出 |
 
-当前仍有不少程序变换依赖 `rivet-core::TensorSpec`、`Primitive` 和运行时对象。建议先逐步将纯计算语义下沉到 `rivet-ir`，接口稳定后再拆分编译器及后端 crate。
+当前仍有不少程序变换依赖 `rivet-core::TensorSpec`、`Primitive` 和运行时对象。建议先逐步将纯计算语义下沉到 `rivet_core::ir::portable`，接口稳定后再拆分编译器及后端 crate。
 
 ---
 

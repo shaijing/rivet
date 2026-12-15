@@ -375,8 +375,8 @@ impl SymbolicProgram {
             }
         }
         let shapes = inputs.iter().map(|s| s.shape.dims()).collect::<Vec<_>>();
-        let bindings =
-            rivet_ir::bind_shapes(&self.shapes, &shapes, &self.guards).map_err(compilation)?;
+        let bindings = crate::ir::portable::bind_shapes(&self.shapes, &shapes, &self.guards)
+            .map_err(compilation)?;
         for v in &self.values {
             v.as_tensor()
                 .and_then(|t| t.specialize(&bindings))

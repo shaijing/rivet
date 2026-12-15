@@ -1,10 +1,10 @@
 //! Portable regions carry closed definitions, including constants and keys.
 use super::{Primitive, Program, TensorSpec, encode, frozen, tensor_type};
+use crate::ir::portable::{ExecutionPlan, RegionKind};
 use crate::{
     Error, Result,
     ir::{Branch, linear::CustomDerivative},
 };
-use rivet_ir::{ExecutionPlan, RegionKind};
 
 pub(super) fn body(p: &Program) -> Result<ExecutionPlan> {
     p.body.export(tensor_type, encode)

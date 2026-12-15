@@ -33,7 +33,7 @@ pub(in crate::ir) struct Bindings(HashMap<(usize, usize), Primitive>);
 impl Bindings {
     pub(super) fn resolve(
         &self,
-        step: &rivet_ir::Step,
+        step: &crate::ir::portable::Step,
         operands: &[&TensorSpec],
     ) -> Result<(Primitive, TensorSpec)> {
         let op = match step.op.clone() {
@@ -142,7 +142,7 @@ impl Trace {
         &mut self,
         op: Op,
         args: &[usize],
-        ty: rivet_ir::TensorType,
+        ty: crate::ir::portable::TensorType,
         device: &crate::Device,
     ) -> Result<usize> {
         let mut spec = frozen::spec(ty.clone())?;
@@ -153,7 +153,7 @@ impl Trace {
         &mut self,
         op: Op,
         args: &[usize],
-        ty: rivet_ir::TensorType,
+        ty: crate::ir::portable::TensorType,
         spec: TensorSpec,
     ) -> Result<usize> {
         let id = self

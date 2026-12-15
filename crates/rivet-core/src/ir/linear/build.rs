@@ -1,3 +1,4 @@
+use super::jvp::{JvpContext, ResidualBuilder};
 use super::nonlinear::{self, Source};
 use super::{
     Action, Draft, LinearMap, LinearOp, Primitive, Program, TangentId, TensorSpec,
@@ -15,7 +16,7 @@ use std::{collections::HashMap, sync::Arc};
 
 // Scalar primitives default to CPU. A derivative coefficient follows the
 // operand device, including constants introduced while staging a linear map.
-fn coefficient_op(op: Primitive, input: &TensorSpec) -> Result<Primitive> {
+pub(super) fn coefficient_op(op: Primitive, input: &TensorSpec) -> Result<Primitive> {
     if input.device.is_cuda()
         && let Primitive::Scalar(value, dtype) = op
     {
@@ -69,7 +70,7 @@ impl LinearizedProgram {
 }
 
 impl Draft {
-    fn diagonal(
+    pub(super) fn diagonal(
         &mut self,
         op: &Primitive,
         ds: &[Option<TangentId>],
@@ -106,7 +107,7 @@ impl Draft {
         }
         Ok(total)
     }
-    fn append<R: Clone>(
+    pub(super) fn append<R: Clone>(
         &mut self,
         fragment: &Fragment<R>,
         operands: &[Option<TangentId>],
@@ -235,137 +236,23 @@ impl Program {
                 .iter()
                 .map(|&arg| directions[arg])
                 .collect::<Vec<_>>();
-            use crate::ir::LinearizeRule as L;
-            let rule = step.op.rule().linearize;
-            if ds.iter().all(Option::is_none)
-                || rule == L::Zero
-                || matches!(step.op, Primitive::Powf(0.))
-            {
+            if ds.iter().all(Option::is_none) {
                 directions.push(None);
                 continue;
             }
-            if rule == L::Guard {
-                directions.push(ds[1]);
-                continue;
-            }
-            let mut save = |b: &mut Draft, id: usize, spec: &TensorSpec| {
-                *saved.entry(id).or_insert_with(|| {
-                    outputs.push(id);
-                    b.residual(spec.clone())
-                })
+            let ctx = JvpContext {
+                program: self,
+                step,
+                output: self.body.inputs.len() + i,
+                ds: &ds,
+                draft: &mut draft,
+                primal: &mut primal,
+                residuals: ResidualBuilder {
+                    saved: &mut saved,
+                    outputs: &mut outputs,
+                },
             };
-            if let (L::Checkpoint, Primitive::Remat(p)) = (rule, &step.op) {
-                let input = step.args[0];
-                let r = save(&mut draft, input, self.spec(input));
-                let pair = Arc::new(p.linearize_selected(&[0], true, reverse)?);
-                let d = ds[0].expect("live unary tangent");
-                directions.push(Some(draft.push(LinearOp::Replay(pair, r, d, false))?));
-                continue;
-            }
-            if let (L::Custom, Primitive::Custom(c)) = (rule, &step.op) {
-                let result = draft.custom(c, step, &mut primal, &ds, save)?;
-                directions.push(result);
-                continue;
-            }
-            if let (L::Loop, Primitive::Loop(l)) = (rule, &step.op) {
-                if l.info.input.is_some() {
-                    let specs = step
-                        .args
-                        .iter()
-                        .map(|&id| self.spec(id).clone())
-                        .collect::<Vec<_>>();
-                    let pair = l.expanded(&specs)?.linearize_selected(
-                        &(0..specs.len()).collect::<Vec<_>>(),
-                        true,
-                        reverse,
-                    )?;
-                    let ids = pair
-                        .primal()
-                        .append_region(&mut primal, step.args.to_vec())?;
-                    let rs = ids[1..]
-                        .iter()
-                        .map(|&id| save(&mut draft, id, primal.spec(id)))
-                        .collect::<Vec<_>>();
-                    directions.push(draft.embed(pair.linear(), &ds, &rs)?.remove(0));
-                    continue;
-                }
-
-                let mut total = None;
-                let rs = step
-                    .args
-                    .iter()
-                    .map(|&id| save(&mut draft, id, self.spec(id)))
-                    .collect::<Vec<_>>();
-                for (i, d) in ds.iter().enumerate() {
-                    if i > 0 && !l.fixed() {
-                        break;
-                    }
-                    if l.info.counted && i == 1 {
-                        continue;
-                    }
-                    if let Some(d) = d {
-                        let call = l.linear_block(i);
-                        let term = draft.push(LinearOp::Loop(call, rs.clone(), *d))?;
-                        draft.add(&mut total, term)?;
-                    }
-                }
-                directions.push(total);
-                continue;
-            }
-            if let (L::Branch, Primitive::Branch(region)) = (rule, &step.op) {
-                let result = draft.selection(region, step, &mut primal, &ds, save)?;
-                directions.push(result);
-                continue;
-            }
-            if rule == L::Matrix {
-                let mut total = None;
-                for (pos, &d) in ds.iter().enumerate() {
-                    if let Some(d) = d {
-                        let id = step.args[1 - pos];
-                        let r = save(&mut draft, id, self.spec(id));
-                        let value = draft.matrix(d, r, pos == 1, &step.spec.shape)?;
-                        draft.add(&mut total, value)?;
-                    }
-                }
-                directions.push(total);
-                continue;
-            }
-            if rule == L::Diagonal {
-                let result = draft.diagonal(&step.op, &ds, &step.spec.shape, |b, pos, input| {
-                    let id = nonlinear::coefficient(
-                        &step.op,
-                        pos,
-                        input,
-                        |src| {
-                            Ok(match src {
-                                Source::Input(j) => step.args[j],
-                                Source::Output => self.body.inputs.len() + i,
-                            })
-                        },
-                        |op, args| {
-                            let op = coefficient_op(op, input)?;
-                            let spec = op.infer(
-                                &args.iter().map(|&&a| primal.spec(a)).collect::<Vec<_>>(),
-                            )?;
-                            let ids = args.iter().map(|&&a| a).collect::<Vec<_>>();
-                            primal.push(op, &ids, &spec)
-                        },
-                    )?;
-                    Ok(save(b, id, primal.spec(id)))
-                })?;
-                directions.push(result);
-                continue;
-            }
-            if rule != L::Direct {
-                return Err(invalid(step.op.name(), i, "invalid linearization rule"));
-            }
-            let active = [ds[0].is_some(), ds.get(1).is_some_and(Option::is_some)];
-            let fragment = Fragment::stage(&step.op, &step.args, self.spec(step.args[0]), active)?
-                .ok_or_else(|| invalid(step.op.name(), i, "no direct linearization rule"))?;
-            let result = draft.append(&fragment, &ds, &step.spec.shape, |b, _, &id| {
-                Ok(save(b, id, self.spec(id)))
-            })?;
-            directions.push(result);
+            directions.push(ctx.emit()?);
         }
         let roots = self
             .body
@@ -555,7 +442,7 @@ pub(crate) fn freeze_tape(
                         })?
                     } else if let Some(&d) = ds.iter().flatten().next() {
                         let input = draft.spec(d, draft.specs.len())?;
-                        let frag = Fragment::stage(&op, &[], input, [true, true])?
+                        let frag = Fragment::stage(&op, input, [true, true])?
                             .ok_or_else(|| invalid(op.name(), index, "missing view rule"))?;
                         draft.append(&frag, &ds, &trace.1, |_, _, _| unreachable!())?
                     } else {
