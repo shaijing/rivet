@@ -8,7 +8,18 @@ impl PrimitiveRule for Rule {
 }
 
 impl DiagonalRule for Rule {
-    fn coefficient<T: Trace>(trace: &mut T, operand: Operand<'_>) -> Result<T::Value> {
-        crate::ir::linear::nonlinear::sigmoid_slope(trace, operand)
+    fn jet_coefficient(trace: &mut JetTrace<'_, '_>, _: Operand<'_>) -> Result<usize> {
+        use crate::ir::Primitive::{Mul, Neg};
+        // Evaluate the complement as sigmoid(-x) to retain the tail.
+        // Its positive-order coefficients are exactly -sigmoid(x)_k.
+        let complement = trace.primal(0).neg()?.sigmoid()?;
+        let other = trace.seed_unary(Neg, complement);
+        let output = trace.read(Source::Output)?;
+        trace.bind(Mul, &[&output, &other])
+    }
+
+    fn coefficient<T: Trace>(trace: &mut T, _: Operand<'_>) -> Result<T::Value> {
+        let x = trace.read(Source::Input(0))?;
+        crate::ops::slopes::sigmoid_slope(trace, x)
     }
 }

@@ -160,7 +160,8 @@ vmap(f, in_axes=(None, 0, None), out_axes=None)
 | 追踪、序列化和后端降级 | `ir/staging/`、`ir/portable/`、`ir/backend/`、`ir/cuda/` |
 
 - [ ] 按算子逐步迁移，沿用已有 `DiagonalRule::partial`、`DiagonalRule::coefficient<T: Trace>` 和 `FragmentRule::fragment` 的局部实现模式。
-- [ ] 为特殊算子提供 abstract_eval、batch、jet、simplify 钩子。简单算子继续使用 Preserve、Binary、Matrix 等通用规则，按需要补充 Reduce、Reshape、Custom。
+- [x] 通过 `BatchRule`、`BilinearRule` 和 `DiagonalRule` 将批轴调整、双线性乘积及特殊 Jet 递推放入算子模块。
+- [ ] 为特殊算子提供 abstract_eval 和 simplify 钩子。简单算子继续使用 Preserve、Binary、Matrix 等通用规则，按需要补充 Reduce、Reshape、Custom。
 - [ ] 由声明生成或校验分派，缺失特殊规则在构建或契约测试时暴露。保留后端独立选择 kernel 的能力。
 
 ### 代数属性与浮点约束

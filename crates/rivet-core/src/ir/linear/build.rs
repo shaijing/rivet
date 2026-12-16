@@ -81,35 +81,35 @@ impl Draft {
         let mut total = None;
         for (pos, &d) in ds.iter().enumerate() {
             let Some(d) = d else { continue };
-            if let super::JvpRule::Diagonal = op.rule().jvp {
-                match op.rule().family.partial(op, pos) {
-                    Partial::Zero => continue,
-                    Partial::Identity => {
-                        self.add(&mut total, d)?;
-                        continue;
-                    }
-                    Partial::Scale => {}
+            let partial = op.rule().family.partial(op, pos);
+            match partial {
+                Partial::Zero => continue,
+                Partial::Identity => {
+                    self.add(&mut total, d)?;
+                    continue;
                 }
+                _ => {}
             }
             let input = self.spec(d, self.specs.len())?.clone();
             let factor = coefficient(self, pos, &input)?;
-            if let Primitive::Min(axes, keep) | Primitive::Max(axes, keep) = op {
-                let weighted = self.apply(Action::Scale(factor), d)?;
-                let term = self.apply(Action::Sum(axes.clone(), *keep), weighted)?;
-                self.add(&mut total, term)?;
-                continue;
-            }
-            let d = if let Primitive::Mean(axes, keep) = op {
-                self.apply(Action::Sum(axes.clone(), *keep), d)?
-            } else {
-                self.expand(d, output)?
-            };
-            // Selection is self-adjoint. Multiplying by a zero mask
-            // would leak NaN or infinity from an inactive lane.
-            let term = if matches!(op, Primitive::WhereCond) {
-                self.push(LinearOp::Mask(factor, d))?
-            } else {
-                self.apply(Action::Scale(factor), d)?
+            let term = match partial {
+                Partial::ScaleThenSum(axes, keep) => {
+                    let weighted = self.apply(Action::Scale(factor), d)?;
+                    self.apply(Action::Sum(axes.to_vec(), keep), weighted)?
+                }
+                Partial::SumThenScale(axes, keep) => {
+                    let sum = self.apply(Action::Sum(axes.to_vec(), keep), d)?;
+                    self.apply(Action::Scale(factor), sum)?
+                }
+                Partial::Scale | Partial::Mask => {
+                    let d = self.expand(d, output)?;
+                    if partial == Partial::Mask {
+                        self.push(LinearOp::Mask(factor, d))?
+                    } else {
+                        self.apply(Action::Scale(factor), d)?
+                    }
+                }
+                Partial::Zero | Partial::Identity => unreachable!(),
             };
             self.add(&mut total, term)?;
         }

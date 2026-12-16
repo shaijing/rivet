@@ -18,3 +18,15 @@ impl FragmentRule for Rule {
         Ok(Fragment::Permute(axes.clone()))
     }
 }
+
+impl BatchRule for Rule {
+    fn batch(ctx: BatchContext<'_>) -> crate::Result<crate::ir::Expr> {
+        let crate::ir::Primitive::Permute(axes) = ctx.op() else {
+            unreachable!("registered primitive family")
+        };
+        let order = std::iter::once(0)
+            .chain(axes.iter().map(|&a| a + 1))
+            .collect::<Vec<_>>();
+        ctx.input(0).expr.permute(&order)
+    }
+}

@@ -18,3 +18,5 @@ impl FragmentRule for Rule {
         Ok(Fragment::sum(&ctx.input.shape, axes, *keep))
     }
 }
+
+batch_reduction!(Sum);

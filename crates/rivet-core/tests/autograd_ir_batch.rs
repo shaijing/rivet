@@ -195,3 +195,22 @@ fn per_example_gradients_share_one_program_across_lanes() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn mapped_selector_aligns_shared_operands_before_extrema() -> Result<()> {
+    let lane = make_ir(
+        |xs| {
+            let selected = xs[0].where_cond(&xs[1], &xs[2])?;
+            Ok(vec![selected.min(&[0], false)?, selected.max(&[0], true)?])
+        },
+        &[spec(())?, spec(3)?, spec(3)?],
+    )?;
+    let mapped = lane.vmap(2, &[Some(0), Some(1), None], &[Some(0), Some(1)])?;
+    let outputs = mapped.run(&[
+        Tensor::from_slice(&[1., 0.], 2, &CPU)?,
+        sequence([3, 2])?,
+        Tensor::from_slice(&[9., 7., 8.], 3, &CPU)?,
+    ])?;
+    equal(&outputs[0], &Tensor::from_slice(&[1., 7.], 2, &CPU)?)?;
+    equal(&outputs[1], &Tensor::from_slice(&[5., 9.], [1, 2], &CPU)?)
+}

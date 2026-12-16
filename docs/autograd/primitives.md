@@ -170,19 +170,26 @@ impl DiagonalRule for Rule {
 | `JvpRule::Factor` | 保存矩阵输入，向线性 IR 追加可转置的矩阵导数调用 |
 | `JvpRule::DeviceCopy` | 切线复制到目标设备，余切复制回源设备 |
 | `JvpRule::Direct` | 形状变换、加减等操作构造线性片段 |
-| `JvpRule::Bilinear(Bilinear::Mul)` | 逐元素乘法累加 `dx * y` 和 `x * dy`，跳过没有切线的项 |
-| `JvpRule::Bilinear(Bilinear::Matmul)` | 矩阵乘法按照同一规则累加，保留左右乘数顺序 |
+| [`Mul`](../../crates/rivet-core/src/ops/arithmetic/mul.rs) 的 `BilinearRule` | 逐元素乘法累加 `dx * y` 和 `x * dy`，跳过没有切线的项 |
+| [`Matmul`](../../crates/rivet-core/src/ops/linalg/matmul.rs) 的 `BilinearRule` | 矩阵乘法按照同一规则累加，保留左右乘数顺序 |
 | `JvpRule::Diagonal` | 系数公式读取输入并构造 `cos(x)`，构建器生成 `cos(x) * dx` |
 
 `DiagonalRule::partial` 在读取主值前识别零导数和恒等映射，例如 `where_cond` 的条件输入和 `powf` 的特殊指数。直接线性规则实现 `FragmentRule::fragment`，对角规则实现 `DiagonalRule::coefficient`。分支、循环、检查点及自定义导数有各自的区域规则。
+
+### 编写算子特有的变换
+
+- `JvpRule::Bilinear` 由构建器遍历活跃方向并保存另一侧乘数。算子在 `BilinearRule::product_term` 中选择逐元素缩放或矩阵收缩，并指定固定乘数的位置。
+- `DiagonalRule::partial` 还可以描述掩码与归约顺序。[`WhereCond`](../../crates/rivet-core/src/ops/comparison/where_cond.rs) 使用掩码选择切线，防止未选分支的 NaN 参与计算。均值先求和再缩放，最值先按并列数量分配权重再求和。
+- Jet 默认复用 `coefficient` 和链式法则。[`Sigmoid`](../../crates/rivet-core/src/ops/math/sigmoid.rs) 覆盖 `jet_coefficient`，用 `sigmoid(-x)` 计算补值的常数项。[`Div`](../../crates/rivet-core/src/ops/arithmetic/div.rs) 覆盖 `jet_term`，从分母与商的乘积递推下一阶。多项式卷积、阶乘权重和节点缓存仍由 [JetTrace](../../crates/rivet-core/src/ir/jet.rs) 管理。
+- `BatchRule::batch` 处理矩阵乘法、选择、索引和形状变换。归约算子使用 `batch_reduction!(Sum)` 等声明，统一将原有轴号加一。[`BatchContext`](../../crates/rivet-core/src/ir/batch.rs) 按需对齐或展开共享操作数。一般逐元素算子继续使用通用的一元或二元批处理规则。
 
 新增内置原语时，在 [catalog](../../crates/rivet-core/src/ops/catalog) 的同一行声明方言、签名、属性和规则模块，在对应文件中实现 `PrimitiveRule`。例如 `Add` 行末的 `=> 0 "arithmetic/add.rs"` 指定了 `PrimitiveRegistry::builtins()` 的数组索引和相对于 `ops/` 的源码路径。新增规则使用下一个空闲索引，保持已有索引和方言声明顺序。重复或越界的索引会导致编译失败。
 
 [`primitive_modules!`](../../crates/rivet-core/src/ops/catalog.rs) 从 `plain`、`typed`、`packed` 和 `region` 声明中提取注册信息。[`define_primitives!`](../../crates/rivet-core/src/ops/definitions.rs) 据此生成模块、`RuleFamily`、静态 `BUILTINS` 数组和按族分发的穷尽 `match`。编译器根据具体的 `Trace` 类型单态化泛型方法，新增解释器无需在注册表中添加函数指针。Rust 和 Python 查询到的 `linearize` 分类由 JVP 规则在编译期推导。
 
-构造 `BUILTINS` 时，编译器核对抽象求值、JVP、批处理和 Jet 规则所需的参数数量，检查每个语义算子的效果声明，并禁止对有副作用的原语做常量折叠。`JetRule::Chain` 依赖 `JvpRule::Diagonal` 的系数规则。这些元数据检查可用 `cargo check -j 12 -p rivet-core --lib` 触发。
+构造 `BUILTINS` 时，编译器核对抽象求值、JVP、批处理和 Jet 规则所需的参数数量，检查每个语义算子的效果声明，并禁止对有副作用的原语做常量折叠。`JetRule::Chain` 和 `JetRule::Quotient` 依赖 `JvpRule::Diagonal` 的系数规则。这些元数据检查可用 `cargo check -j 12 -p rivet-core --lib` 触发。
 
-注册宏根据每个 `DEF.jvp` 在编译期选择 trait 实现。`JvpRule::Diagonal` 要求实现 `DiagonalRule`，`JvpRule::Direct` 要求实现 `FragmentRule`。算子模块使用默认的泛型参数即可。只有不需要该方法的分发分支才使用 `false` 对应的通用实现。缺少 trait 或必需方法时，`cargo check` 就会报错。
+注册宏根据 `DEF.jvp` 和 `DEF.batching` 在编译期选择 trait 实现。`JvpRule::Diagonal` 要求实现 `DiagonalRule`，`JvpRule::Direct` 要求实现 `FragmentRule`。算子模块使用默认的泛型参数即可。只有不需要该方法的分发分支才使用 `false` 对应的通用实现。缺少 trait 或必需方法时，`cargo check` 就会报错。
 
 [能力索引](../../crates/rivet-core/src/ir/registry/catalog.rs)在编译期按 `OpKind` 和方言形式构建，检查重复、缺失和固定参数数量。对于 `index_add` 和 `scatter_add`，一元形式使用 `Index`，二元形式使用 `IndexedAdd`。查询时用规范名称和参数数量定位规则，避免依赖规则表的位置。
 

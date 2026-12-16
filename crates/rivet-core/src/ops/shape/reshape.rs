@@ -15,3 +15,9 @@ impl FragmentRule for Rule {
         Ok(Fragment::Reshape(ctx.input.shape.clone()))
     }
 }
+
+impl BatchRule for Rule {
+    fn batch(ctx: BatchContext<'_>) -> crate::Result<crate::ir::Expr> {
+        ctx.input(0).expr.reshape(ctx.shape())
+    }
+}

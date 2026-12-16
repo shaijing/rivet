@@ -63,9 +63,9 @@ impl TensorSpec {
 
 // Only mapped values have a leading physical batch axis. In particular,
 // shared parameters remain shared for a whole chain of unmapped operators.
-struct Value {
-    expr: Expr,
-    mapped: bool,
+pub(crate) struct Value {
+    pub(crate) expr: Expr,
+    pub(crate) mapped: bool,
 }
 
 impl Value {
@@ -106,13 +106,13 @@ impl Value {
         result.permute(&order)
     }
 
-    fn lane(&self) -> &[usize] {
+    pub(crate) fn lane(&self) -> &[usize] {
         &self.expr.spec().shape.dims()[usize::from(self.mapped)..]
     }
 
     // Right-aligned broadcasting must never align a mapped scalar (B,)
     // with the last feature of a vector (B, D), even when B happens to be D.
-    fn align(&self, rank: usize) -> Result<Expr> {
+    pub(crate) fn align(&self, rank: usize) -> Result<Expr> {
         let lane = self.lane();
         if !self.mapped || lane.len() == rank {
             return Ok(self.expr.clone());
@@ -122,39 +122,31 @@ impl Value {
         dims[rank + 1 - lane.len()..].copy_from_slice(lane);
         self.expr.reshape(dims)
     }
+}
 
-    fn matrix(&self, rank: usize, left: bool) -> Result<Expr> {
-        let [k] = self.lane() else {
-            return self.align(rank);
-        };
-        // Promote a lane vector before broadcasting the matrix prefixes.
-        // Otherwise the new batch dimension becomes a contraction axis.
-        let mut dims = if self.mapped {
-            let mut dims = vec![1; rank + 1];
-            dims[0] = self.expr.spec().shape.dims()[0];
-            dims
-        } else {
-            vec![1; 2]
-        };
-        let axis = dims.len() - if left { 1 } else { 2 };
-        dims[axis] = *k;
-        self.expr.reshape(dims)
+/// A mapped primitive sees its operands through the original SSA indices.
+/// Shared operands stay unexpanded until an operator asks for lane copies.
+pub(crate) struct BatchContext<'a> {
+    step: &'a super::Definition,
+    values: &'a [Value],
+    pub(crate) size: usize,
+}
+
+impl BatchContext<'_> {
+    pub(crate) fn op(&self) -> &Primitive {
+        &self.step.op
     }
-
-    fn matmul(&self, rhs: &Self, size: usize, output: &Shape) -> Result<Expr> {
-        let l = self.lane().len();
-        let r = rhs.lane().len();
-        // A batch of row vectors times a shared matrix is a single GEMM.
-        if self.mapped && l == 1 && !rhs.mapped && r <= 2 {
-            return self.expr.matmul(&rhs.expr);
-        }
-        let rank = l.max(r).max(2);
-        let value = self.matrix(rank, true)?.matmul(&rhs.matrix(rank, false)?)?;
-        if l == 1 || r == 1 {
-            value.reshape(leading(size, output))
-        } else {
-            Ok(value)
-        }
+    pub(crate) fn input(&self, position: usize) -> &Value {
+        &self.values[self.step.args[position]]
+    }
+    pub(crate) fn aligned(&self, position: usize) -> Result<Expr> {
+        self.input(position).align(self.step.spec.shape.rank())
+    }
+    pub(crate) fn lanes(&self, position: usize) -> Result<Expr> {
+        self.input(position).output(self.size, Some(0))
+    }
+    pub(crate) fn shape(&self) -> Vec<usize> {
+        leading(self.size, &self.step.spec.shape)
     }
 }
 
@@ -351,51 +343,17 @@ impl Program {
                                 }
                                 anchor.bind(Branch(region), &args.iter().collect::<Vec<_>>())?
                             }
-                            (B::Select, WhereCond) => {
-                                let mask = x.align(shape.rank())?;
-                                let yes = values[step.args[1]].align(shape.rank())?;
-                                let no = values[step.args[2]].align(shape.rank())?;
-                                mask.where_cond(&yes, &no)?
-                            }
                             (B::Binary, _) => {
                                 let lhs = x.align(shape.rank())?;
                                 let rhs = values[step.args[1]].align(shape.rank())?;
                                 anchor.bind(step.op.clone(), &[&lhs, &rhs])?
                             }
-                            (B::Index, Index(action)) => {
-                                anchor.bind(Index(action.batched(size)?), &[&x.expr])?
-                            }
-                            (B::IndexedAdd, IndexedAdd(action)) => {
-                                let base = x.output(size, Some(0))?;
-                                let source = values[step.args[1]].output(size, Some(0))?;
-                                anchor.bind(IndexedAdd(action.batched(size)?), &[&base, &source])?
-                            }
-                            (B::Matrix, _) => x.matmul(&values[step.args[1]], size, shape)?,
-                            (B::Reduce, Min(axes, keep) | Max(axes, keep)) => {
-                                let shifted = axes.iter().map(|&a| a + 1).collect::<Vec<_>>();
-                                if matches!(step.op, Min(..)) {
-                                    x.expr.min(&shifted, *keep)?
-                                } else {
-                                    x.expr.max(&shifted, *keep)?
-                                }
-                            }
-                            (B::Reduce, Sum(axes, keep) | Mean(axes, keep)) => {
-                                let shifted = axes.iter().map(|&a| a + 1).collect::<Vec<_>>();
-                                if matches!(step.op, Sum(..)) {
-                                    x.expr.sum(&shifted, *keep)?
-                                } else {
-                                    x.expr.mean(&shifted, *keep)?
-                                }
-                            }
-                            (B::Reshape, _) => x.expr.reshape(leading(size, shape))?,
-                            (B::Broadcast, _) => {
-                                x.align(shape.rank())?.broadcast_as(leading(size, shape))?
-                            }
-                            (B::Permute, Permute(axes)) => {
-                                let order = std::iter::once(0)
-                                    .chain(axes.iter().map(|&a| a + 1))
-                                    .collect::<Vec<_>>();
-                                x.expr.permute(&order)?
+                            (rule, _) if rule.operator_local() => {
+                                step.op.rule().family.batch(BatchContext {
+                                    step,
+                                    values: &values,
+                                    size,
+                                })?
                             }
                             (B::Unary, _) => anchor.bind(step.op.clone(), &[&x.expr])?,
                             _ => return Err(invalid("invalid batching rule")),

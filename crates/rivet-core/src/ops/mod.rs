@@ -15,6 +15,7 @@ pub use registry::BackendOp;
 
 #[macro_use]
 mod definitions;
+mod slopes;
 
 catalog::primitive_modules!(define_primitives);
 

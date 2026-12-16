@@ -15,3 +15,9 @@ impl FragmentRule for Rule {
         Ok(Fragment::Broadcast(ctx.input.shape.clone()))
     }
 }
+
+impl BatchRule for Rule {
+    fn batch(ctx: BatchContext<'_>) -> crate::Result<crate::ir::Expr> {
+        ctx.aligned(0)?.broadcast_as(ctx.shape())
+    }
+}

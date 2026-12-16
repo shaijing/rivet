@@ -170,3 +170,53 @@ fn shared_local_coefficients_avoid_exponential_region_growth() -> Result<()> {
     near(y[38], 1f64.sin());
     Ok(())
 }
+
+#[test]
+fn local_jet_rules_preserve_sigmoid_tails_and_mask_inactive_terms() -> Result<()> {
+    let (_, terms) = jet(
+        |xs| {
+            let ratio = xs[1].div(&xs[2])?;
+            Ok(vec![
+                xs[0].sigmoid()?,
+                xs[1].where_cond(&ratio, &xs[3])?,
+                xs[3].powf(0.)?,
+                xs[2].powf(1.)?,
+            ])
+        },
+        &[t(40.)?, t(1.)?, t(2.)?, t(3.)?],
+        &[
+            vec![t(1.)?, t(0.)?],
+            vec![t(0.)?, t(0.)?],
+            vec![t(1.)?, t(0.)?],
+            vec![t(f64::NAN)?, t(f64::NAN)?],
+        ],
+        true,
+    )?;
+    // sigmoid(40) rounds to one, but both derivatives remain representable.
+    let tail = (-40f64).exp();
+    let slopes = scalars(&terms[0])?;
+    near(slopes[0] / tail, 1.);
+    near(slopes[1] / tail, -1.);
+    assert_eq!(scalars(&terms[1])?, [-0.25, 0.25]);
+    assert_eq!(scalars(&terms[2])?, [0., 0.]);
+    assert_eq!(scalars(&terms[3])?, [1., 0.]);
+    Ok(())
+}
+
+#[test]
+fn extrema_jet_sums_weighted_directions_across_ties() -> Result<()> {
+    let x = Tensor::from_slice(&[1., 1., 3., 3.], [2, 2], &Device::Cpu)?;
+    let dx = Tensor::from_slice(&[1., 3., 5., 9.], [2, 2], &Device::Cpu)?;
+    let (_, terms) = jet(
+        |xs| Ok(vec![xs[0].min(&[1], false)?, xs[0].max(&[1], true)?]),
+        &[x],
+        &[vec![dx]],
+        true,
+    )?;
+    assert_eq!(terms[0][0].shape().dims(), &[2]);
+    assert_eq!(terms[1][0].shape().dims(), &[2, 1]);
+    for output in terms {
+        assert_eq!(output[0].to_vec::<f64>()?, [2., 7.]);
+    }
+    Ok(())
+}

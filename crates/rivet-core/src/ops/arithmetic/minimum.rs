@@ -9,6 +9,6 @@ impl PrimitiveRule for Rule {
 
 impl DiagonalRule for Rule {
     fn coefficient<T: Trace>(trace: &mut T, operand: Operand<'_>) -> Result<T::Value> {
-        crate::ir::linear::nonlinear::extrema_slope(trace, operand)
+        crate::ops::slopes::extrema_slope(trace, operand)
     }
 }

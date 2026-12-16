@@ -18,3 +18,14 @@ impl FragmentRule for Rule {
         Ok(Fragment::Index(index.clone()))
     }
 }
+
+impl BatchRule for Rule {
+    fn batch(ctx: BatchContext<'_>) -> crate::Result<crate::ir::Expr> {
+        use crate::ir::Primitive::Index;
+        let Index(action) = ctx.op() else {
+            unreachable!("registered primitive family")
+        };
+        let x = &ctx.input(0).expr;
+        x.bind(Index(action.batched(ctx.size)?), &[x])
+    }
+}

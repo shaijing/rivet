@@ -162,7 +162,7 @@ impl IndexAction {
         )
     }
 
-    pub(in crate::ir) fn batched(&self, size: usize) -> Result<Self> {
+    pub(crate) fn batched(&self, size: usize) -> Result<Self> {
         let p = &self.plan;
         let leading = |shape: &Shape| {
             let mut dims = shape.dims().to_vec();

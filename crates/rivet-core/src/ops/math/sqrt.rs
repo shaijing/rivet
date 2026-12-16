@@ -9,6 +9,10 @@ impl PrimitiveRule for Rule {
 
 impl DiagonalRule for Rule {
     fn coefficient<T: Trace>(trace: &mut T, operand: Operand<'_>) -> Result<T::Value> {
-        crate::ir::linear::nonlinear::quotient_slope(trace, operand)
+        use crate::ir::Primitive::*;
+        use Source::*;
+        let numerator = trace.bind(Scalar(0.5, operand.input.dtype), &[])?;
+        let denominator = trace.read(Output)?;
+        trace.bind(Div, &[&numerator, &denominator])
     }
 }

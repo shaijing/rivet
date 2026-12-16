@@ -9,6 +9,13 @@ impl PrimitiveRule for Rule {
 }
 
 impl DiagonalRule for Rule {
+    fn partial(op: &crate::ir::Primitive, _: usize) -> Partial<'_> {
+        let crate::ir::Primitive::Mean(axes, keep) = op else {
+            unreachable!("registered primitive family")
+        };
+        Partial::SumThenScale(axes, *keep)
+    }
+
     fn coefficient<T: Trace>(
         trace: &mut T,
         Operand { op, input, .. }: Operand<'_>,
@@ -25,3 +32,5 @@ impl DiagonalRule for Rule {
         trace.bind(scalar(1. / count as f64), &[])
     }
 }
+
+batch_reduction!(Mean);

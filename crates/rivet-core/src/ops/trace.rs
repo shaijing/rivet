@@ -28,10 +28,13 @@ pub(crate) struct Operand<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Partial {
+pub(crate) enum Partial<'a> {
     Zero,
     Identity,
     Scale,
+    Mask,
+    SumThenScale(&'a [usize], bool),
+    ScaleThenSum(&'a [usize], bool),
 }
 
 #[cfg(test)]

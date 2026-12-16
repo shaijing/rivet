@@ -28,3 +28,15 @@ impl FragmentRule for Rule {
         })
     }
 }
+
+impl BatchRule for Rule {
+    fn batch(ctx: BatchContext<'_>) -> crate::Result<crate::ir::Expr> {
+        use crate::ir::Primitive::IndexedAdd;
+        let IndexedAdd(action) = ctx.op() else {
+            unreachable!("registered primitive family")
+        };
+        let base = ctx.lanes(0)?;
+        let source = ctx.lanes(1)?;
+        base.bind(IndexedAdd(action.batched(ctx.size)?), &[&base, &source])
+    }
+}

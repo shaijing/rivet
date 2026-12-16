@@ -9,6 +9,8 @@ impl PrimitiveRule for Rule {
 
 impl DiagonalRule for Rule {
     fn coefficient<T: Trace>(trace: &mut T, operand: Operand<'_>) -> Result<T::Value> {
-        crate::ir::linear::nonlinear::polar_slope(trace, operand)
+        let p = crate::ops::slopes::normalized_polar(trace, operand.input)?;
+        let component = if operand.position == 0 { &p.y } else { &p.x };
+        trace.bind(crate::ir::Primitive::Div, &[component, &p.radius])
     }
 }

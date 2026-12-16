@@ -9,7 +9,7 @@ impl PrimitiveRule for Rule {
 }
 
 impl DiagonalRule for Rule {
-    fn partial(op: &Primitive, _: usize) -> Partial {
+    fn partial(op: &Primitive, _: usize) -> Partial<'_> {
         match op {
             Primitive::Powf(0.) => Partial::Zero,
             Primitive::Powf(1.) => Partial::Identity,

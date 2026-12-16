@@ -38,12 +38,25 @@ pub(crate) struct JvpContext<'a> {
     pub(super) residuals: ResidualBuilder<'a>,
 }
 
-/// Both products are linear in each operand separately. Their tangent
-/// terms differ in how the saved primal acts on a direction.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Bilinear {
-    Mul,
-    Matmul,
+/// One active contribution to a bilinear JVP. The draft and residual
+/// storage remain private to the transform.
+pub(crate) struct ProductTerm<'a> {
+    draft: &'a mut Draft,
+    direction: TangentId,
+    factor: ResidualId,
+    shape: &'a crate::Shape,
+}
+
+impl ProductTerm<'_> {
+    pub(crate) fn scale(self) -> Result<TangentId> {
+        let d = self.draft.expand(self.direction, self.shape)?;
+        self.draft.apply(Action::Scale(self.factor), d)
+    }
+
+    pub(crate) fn contract(self, factor_on_left: bool) -> Result<TangentId> {
+        self.draft
+            .matrix(self.direction, self.factor, factor_on_left, self.shape)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -53,7 +66,7 @@ pub(crate) enum JvpRule {
     FirstOrder,
     Zero,
     Direct,
-    Bilinear(Bilinear),
+    Bilinear,
     Diagonal,
     Guard,
     Checkpoint,
@@ -66,7 +79,7 @@ impl JvpRule {
     pub(crate) const fn check_arity(self, arity: Option<usize>) {
         let valid = match self {
             Self::Factor | Self::DeviceCopy | Self::Checkpoint => matches!(arity, Some(1)),
-            Self::Bilinear(_) | Self::Guard | Self::FirstOrder => matches!(arity, Some(2)),
+            Self::Bilinear | Self::Guard | Self::FirstOrder => matches!(arity, Some(2)),
             Self::Direct | Self::Diagonal => matches!(arity, Some(1..)),
             Self::Loop | Self::Branch | Self::Custom => arity.is_none(),
             Self::Zero => true,
@@ -76,15 +89,15 @@ impl JvpRule {
 
     /// Preserve the public algorithm classification without a second
     /// independent choice in each primitive descriptor.
-    pub(crate) const fn linearize(self) -> LinearizeRule {
+    pub(crate) const fn linearize(self, eval: crate::ir::AbstractEvalRule) -> LinearizeRule {
         match self {
             Self::Factor => LinearizeRule::Factor,
             Self::FirstOrder => LinearizeRule::FirstOrder,
             Self::Zero => LinearizeRule::Zero,
-            Self::DeviceCopy | Self::Direct | Self::Bilinear(Bilinear::Mul) => {
-                LinearizeRule::Direct
+            Self::Bilinear if matches!(eval, crate::ir::AbstractEvalRule::Matrix) => {
+                LinearizeRule::Matrix
             }
-            Self::Bilinear(Bilinear::Matmul) => LinearizeRule::Matrix,
+            Self::DeviceCopy | Self::Direct | Self::Bilinear => LinearizeRule::Direct,
             Self::Diagonal => LinearizeRule::Diagonal,
             Self::Guard => LinearizeRule::Guard,
             Self::Checkpoint => LinearizeRule::Checkpoint,
@@ -122,7 +135,7 @@ impl JvpContext<'_> {
                 "higher derivatives of matrix kernels are unsupported",
             )),
             JvpRule::Zero => Ok(None),
-            JvpRule::Bilinear(product) => self.bilinear(product),
+            JvpRule::Bilinear => self.bilinear(),
             JvpRule::Diagonal => self.diagonal(),
             JvpRule::Guard => Ok(self.ds[1]),
             JvpRule::Checkpoint => self.checkpoint(),
@@ -239,7 +252,7 @@ impl JvpContext<'_> {
 
     // As in JAX defbilinear, form one term per active operand. Keep
     // operand order for contractions, and never save a dead multiplier.
-    fn bilinear(mut self, product: Bilinear) -> JvpResult {
+    fn bilinear(mut self) -> JvpResult {
         let mut total = None;
         for (pos, &direction) in self.ds.iter().enumerate() {
             let Some(d) = direction else { continue };
@@ -247,14 +260,15 @@ impl JvpContext<'_> {
             let r = self
                 .residuals
                 .save(self.draft, factor, self.program.spec(factor));
-            let shape = &self.step.spec.shape;
-            let term = match product {
-                Bilinear::Mul => {
-                    let d = self.draft.expand(d, shape)?;
-                    self.draft.apply(Action::Scale(r), d)?
-                }
-                Bilinear::Matmul => self.draft.matrix(d, r, pos == 1, shape)?,
-            };
+            let term = self.step.op.rule().family.product_term(
+                ProductTerm {
+                    draft: self.draft,
+                    direction: d,
+                    factor: r,
+                    shape: &self.step.spec.shape,
+                },
+                pos,
+            )?;
             self.draft.add(&mut total, term)?;
         }
         Ok(total)

@@ -1,15 +1,15 @@
 //! Taylor-mode transform of a pure scalar or array program. The lowered
 //! result is ordinary SSA, so all its coefficient slots can be differentiated.
 //! A missing positive-degree term denotes an exact structural zero.
-use super::{Expr, Primitive, Program, TensorSpec, linear::nonlinear, make_ir};
-use crate::ops::trace::{Source, Trace};
+use super::{Expr, Primitive, Program, TensorSpec, make_ir};
+use crate::ops::trace::{Operand, Source, Trace};
 use crate::{Error, Result, Special, Tensor};
 use std::collections::HashMap;
 
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidArgument { op: "jet", reason }
 }
-type Term = Option<Expr>;
+pub(crate) type Term = Option<Expr>;
 
 /// Compute a degree-K expansion with one primal trace. Series are grouped
 /// by input, then by increasing order. Outputs follow the same convention.
@@ -74,7 +74,7 @@ fn scaled(value: Expr, factor: f64) -> Result<Expr> {
     let c = value.scalar(factor)?;
     value.mul(&c)
 }
-fn dense(term: Term, primal: &Expr) -> Result<Expr> {
+pub(crate) fn dense(term: Term, primal: &Expr) -> Result<Expr> {
     match term {
         Some(t) if t.spec() == primal.spec() => Ok(t),
         Some(t) => t.broadcast_as(&primal.spec().shape),
@@ -129,10 +129,42 @@ struct Expansion<'a> {
 }
 
 /// Reuse the Taylor expansion's node cache for coefficient expressions.
-struct JetTrace<'a, 'b> {
+pub(crate) struct JetTrace<'a, 'b> {
     expansion: &'a mut Expansion<'b>,
     args: &'a [usize],
     output: usize,
+}
+
+impl JetTrace<'_, '_> {
+    pub(crate) fn primal(&self, input: usize) -> &Expr {
+        self.expansion.primal(self.args[input])
+    }
+
+    pub(crate) fn term(&mut self, input: usize, order: usize) -> Result<Term> {
+        self.expansion.term(self.args[input], order)
+    }
+
+    pub(crate) fn chain(&mut self, order: usize) -> Result<Term> {
+        self.expansion.chain(self.output, order)
+    }
+
+    // Exclude the unknown output coefficient at this order.
+    pub(crate) fn product_tail(&mut self, input: usize, order: usize) -> Result<Term> {
+        self.expansion
+            .product(Primitive::Mul, self.args[input], self.output, order, true)
+    }
+
+    /// Seed a unary recurrence with a separately evaluated constant term.
+    pub(crate) fn seed_unary(&mut self, op: Primitive, primal: Expr) -> usize {
+        let id = self.expansion.nodes.len();
+        self.expansion.nodes.push(Node {
+            op: Some(op),
+            args: vec![self.output],
+            terms: vec![Some(primal)],
+            slopes: vec![None],
+        });
+        id
+    }
 }
 
 impl Trace for JetTrace<'_, '_> {
@@ -204,30 +236,19 @@ impl Expansion<'_> {
         let op = self.nodes[id].op.clone().expect("operator");
         let args = self.nodes[id].args.clone();
         let input = self.primal(args[0]).spec().clone();
-        let slope = match op {
-            Primitive::Exp => id,
-            Primitive::Sigmoid => {
-                // 1 - σ(x) loses its tail in floating point. Use σ(-x)
-                // for the constant and -σ(x)_k for higher coefficients.
-                let complement = self.primal(args[0]).neg()?.sigmoid()?;
-                let j = self.nodes.len();
-                self.nodes.push(Node {
-                    op: Some(Primitive::Neg),
-                    args: vec![id],
-                    terms: vec![Some(complement)],
-                    slopes: vec![None],
-                });
-                self.bind(Primitive::Mul, vec![id, j])?
-            }
-            _ => {
-                let mut trace = JetTrace {
-                    expansion: self,
-                    args: &args,
-                    output: id,
-                };
-                nonlinear::coefficient(&mut trace, &op, pos, &input)?
-            }
+        let mut trace = JetTrace {
+            expansion: self,
+            args: &args,
+            output: id,
         };
+        let slope = op.rule().family.jet_coefficient(
+            &mut trace,
+            Operand {
+                op: &op,
+                position: pos,
+                input: &input,
+            },
+        )?;
         self.nodes[id].slopes[pos] = Some(slope);
         Ok(slope)
     }
@@ -289,18 +310,14 @@ impl Expansion<'_> {
         use super::JetRule as J;
         let val = match op.rule().jet {
             J::Zero => None,
-            J::Chain if matches!(op, WhereCond) => {
-                let yes = self.term(args[1], n)?;
-                let no = self.term(args[2], n)?;
-                if yes.is_none() && no.is_none() {
-                    return Ok(None);
-                }
-                let a = dense(yes, self.primal(args[1]))?;
-                let b = dense(no, self.primal(args[2]))?;
-                Some(self.primal(args[0]).where_cond(&a, &b)?)
+            J::Chain | J::Quotient => {
+                let mut trace = JetTrace {
+                    expansion: self,
+                    args: &args,
+                    output: id,
+                };
+                op.rule().family.jet_term(&mut trace, &op, n)?
             }
-            J::Chain if matches!(op, Powf(0.)) => None,
-            J::Chain if matches!(op, Powf(1.)) => self.term(args[0], n)?,
             J::Sum => {
                 let lhs = self.term(args[0], n)?;
                 let rhs = self.term(args[1], n)?;
@@ -312,31 +329,11 @@ impl Expansion<'_> {
                 Some(a.bind(op, &[&a, &b])?)
             }
             J::Product => self.product(op, args[0], args[1], n, false)?,
-            J::Quotient => {
-                // Recover the unknown order in denominator * quotient.
-                let rest = self.product(Mul, args[1], id, n, true)?;
-                let top = self.term(args[0], n)?;
-                if rest.is_none() && top.is_none() {
-                    return Ok(None);
-                }
-                let mut numerator = dense(top, self.primal(args[0]))?;
-                if let Some(rest) = rest {
-                    numerator = numerator.sub(&rest)?
-                }
-                Some(numerator.div(self.primal(args[1]))?)
-            }
             J::Linear => self
                 .term(args[0], n)?
                 .map(|d| d.bind(op, &[&d]))
                 .transpose()?,
             J::Guard => self.term(args[1], n)?,
-            J::Chain if matches!(op, Min(..) | Max(..)) => {
-                let (Min(axes, keep) | Max(axes, keep)) = op else {
-                    unreachable!()
-                };
-                self.chain(id, n)?.map(|v| v.sum(&axes, keep)).transpose()?
-            }
-            J::Chain => self.chain(id, n)?,
             J::Unsupported if matches!(op, Factor(_) | FactorJvp(_) | FactorVjp(_)) => {
                 return Err(invalid("no matrix series rule"));
             }

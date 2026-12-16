@@ -4,6 +4,9 @@
 use super::RuleFamily;
 pub(super) use super::trace::{Operand, Partial, Source, Trace};
 use crate::ir::BuiltinRule;
+pub(super) use crate::ir::batch::BatchContext;
+pub(super) use crate::ir::jet::{JetTrace, Term};
+pub(super) use crate::ir::linear::{ProductTerm, TangentId};
 pub(super) use crate::ir::{
     AbstractEvalRule, BatchingRule, EffectRule, JetRule, PartialEvalRule, linear::JvpRule,
 };
@@ -110,10 +113,10 @@ impl PrimitiveDef {
             J::Zero | J::Unsupported => true,
         };
         assert!(valid, "jet rule arity mismatch");
-        if matches!(self.jet, J::Chain) {
+        if matches!(self.jet, J::Chain | J::Quotient) {
             assert!(
                 matches!(self.jvp, JvpRule::Diagonal),
-                "jet chain requires a coefficient rule"
+                "nonlinear jet requires a coefficient rule"
             );
         }
     }
@@ -152,7 +155,7 @@ impl PrimitiveDef {
             arity,
             version: 1,
             abstract_eval: self.abstract_eval,
-            linearize: self.jvp.linearize(),
+            linearize: self.jvp.linearize(self.abstract_eval),
             jvp: self.jvp,
             batching: self.batching,
             jet: self.jet,
@@ -172,11 +175,29 @@ pub(crate) trait PrimitiveRule {
 /// Operators implement only the default (true) case. The blanket false
 /// cases keep dispatch exhaustive without supplying a required method.
 pub(crate) trait DiagonalRule<const REQUIRED: bool = true>: PrimitiveRule {
-    fn partial(_op: &Primitive, _position: usize) -> Partial {
+    fn partial(_op: &Primitive, _position: usize) -> Partial<'_> {
         Partial::Scale
     }
 
     fn coefficient<T: Trace>(trace: &mut T, operand: Operand<'_>) -> Result<T::Value>;
+
+    fn jet_coefficient(trace: &mut JetTrace<'_, '_>, operand: Operand<'_>) -> Result<usize> {
+        Self::coefficient(trace, operand)
+    }
+
+    fn jet_term(trace: &mut JetTrace<'_, '_>, op: &Primitive, order: usize) -> Result<Term> {
+        if op.arity() == 1 {
+            match Self::partial(op, 0) {
+                Partial::Zero => return Ok(None),
+                Partial::Identity => return trace.term(0, order),
+                Partial::ScaleThenSum(axes, keep) => {
+                    return trace.chain(order)?.map(|v| v.sum(axes, keep)).transpose();
+                }
+                _ => {}
+            }
+        }
+        trace.chain(order)
+    }
 }
 
 pub(crate) trait FragmentRule<const REQUIRED: bool = true>: PrimitiveRule {
@@ -199,6 +220,55 @@ impl<R: PrimitiveRule> FragmentRule<false> for R {
             reason: "missing linear fragment",
         })
     }
+}
+
+pub(crate) trait BilinearRule<const REQUIRED: bool = true>: PrimitiveRule {
+    fn product_term(term: ProductTerm<'_>, position: usize) -> Result<TangentId>;
+}
+
+impl<R: PrimitiveRule> BilinearRule<false> for R {
+    fn product_term(_: ProductTerm<'_>, _: usize) -> Result<TangentId> {
+        unreachable!("non-bilinear rule")
+    }
+}
+
+impl BatchingRule {
+    pub(crate) const fn operator_local(self) -> bool {
+        use BatchingRule::*;
+        match self {
+            Select | Matrix | Reduce | Reshape | Permute | Broadcast | Index | IndexedAdd => true,
+            Shared | Random | Unary | Binary | Factor | Guard | Loop | Branch | Custom
+            | Checkpoint => false,
+        }
+    }
+}
+
+pub(crate) trait BatchRule<const REQUIRED: bool = true>: PrimitiveRule {
+    fn batch(ctx: BatchContext<'_>) -> Result<crate::ir::Expr>;
+}
+
+impl<R: PrimitiveRule> BatchRule<false> for R {
+    fn batch(_: BatchContext<'_>) -> Result<crate::ir::Expr> {
+        unreachable!("shared batching rule")
+    }
+}
+
+// Reductions preserve the new leading lane dimension and shift every
+// logical reduction axis by one. Keep the constructor statically typed.
+macro_rules! batch_reduction {
+    ($variant:ident) => {
+        impl BatchRule for Rule {
+            fn batch(ctx: BatchContext<'_>) -> crate::Result<crate::ir::Expr> {
+                use crate::ir::Primitive::$variant;
+                let $variant(axes, keep) = ctx.op() else {
+                    unreachable!("registered primitive family")
+                };
+                let shifted = axes.iter().map(|&a| a + 1).collect();
+                let x = &ctx.input(0).expr;
+                x.bind($variant(shifted, *keep), &[x])
+            }
+        }
+    };
 }
 
 macro_rules! define_primitives {
@@ -227,25 +297,53 @@ macro_rules! define_primitives {
             table
         };
 
-        impl RuleFamily {
-            pub(crate) fn partial(self, op: &crate::ir::Primitive, position: usize) -> trace::Partial {
+        // JVP and Jet must use the same operator-local coefficient rule.
+        macro_rules! dispatch_diagonal {
+            ($id:expr, $method:ident $args:tt) => {{
                 use definitions::PrimitiveRule;
-                match self {
+                match $id {
                     $(Self::$family => <$family::Rule as definitions::DiagonalRule<{
                         matches!($family::Rule::DEF.jvp, definitions::JvpRule::Diagonal)
-                    }>>::partial(op, position),)+
+                    }>>::$method $args,)+
                 }
+            }};
+        }
+
+        impl RuleFamily {
+            pub(crate) fn product_term(self, term: definitions::ProductTerm<'_>, position: usize) -> crate::Result<definitions::TangentId> {
+                use definitions::PrimitiveRule;
+                match self {
+                    $(Self::$family => <$family::Rule as definitions::BilinearRule<{
+                        matches!($family::Rule::DEF.jvp, definitions::JvpRule::Bilinear)
+                    }>>::product_term(term, position),)+
+                }
+            }
+
+            pub(crate) fn batch(self, ctx: definitions::BatchContext<'_>) -> crate::Result<crate::ir::Expr> {
+                use definitions::PrimitiveRule;
+                match self {
+                    $(Self::$family => <$family::Rule as definitions::BatchRule<{
+                        $family::Rule::DEF.batching.operator_local()
+                    }>>::batch(ctx),)+
+                }
+            }
+
+            pub(crate) fn partial(self, op: &crate::ir::Primitive, position: usize) -> trace::Partial<'_> {
+                dispatch_diagonal!(self, partial(op, position))
             }
 
             pub(crate) fn coefficient<T: trace::Trace>(
                 self, trace: &mut T, operand: trace::Operand<'_>,
             ) -> crate::Result<T::Value> {
-                use definitions::PrimitiveRule;
-                match self {
-                    $(Self::$family => <$family::Rule as definitions::DiagonalRule<{
-                        matches!($family::Rule::DEF.jvp, definitions::JvpRule::Diagonal)
-                    }>>::coefficient(trace, operand),)+
-                }
+                dispatch_diagonal!(self, coefficient(trace, operand))
+            }
+
+            pub(crate) fn jet_coefficient(self, trace: &mut definitions::JetTrace<'_, '_>, operand: trace::Operand<'_>) -> crate::Result<usize> {
+                dispatch_diagonal!(self, jet_coefficient(trace, operand))
+            }
+
+            pub(crate) fn jet_term(self, trace: &mut definitions::JetTrace<'_, '_>, op: &crate::ir::Primitive, order: usize) -> crate::Result<definitions::Term> {
+                dispatch_diagonal!(self, jet_term(trace, op, order))
             }
 
             pub(crate) fn fragment(self, ctx: crate::ir::linear::fragment::FragmentContext<'_>)
@@ -293,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "jet chain requires a coefficient rule")]
+    #[should_panic(expected = "nonlinear jet requires a coefficient rule")]
     fn chain_requires_diagonal_jvp() {
         PrimitiveDef::unary(JvpRule::Direct, JetRule::Chain).builtin(RuleFamily::Neg);
     }
