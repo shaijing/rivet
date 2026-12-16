@@ -1,20 +1,16 @@
-use super::buffer::AlignedBufferBuilder;
 use super::storage::{CpuStorage, aligned};
 use super::utils::{
-    ValidatedValues, arg_reduce_map, binary_map, binary_scalar_map, cat_map, cmp_map,
-    cmp_scalar_map, mean_all_map, mean_map, reduce_all_map, reduce_map, unary_map, var_map,
-    where_map,
+    arg_reduce_map, binary_map, binary_scalar_map, cmp_map, cmp_scalar_map, mean_all_map, mean_map,
+    reduce_all_map, reduce_map, unary_map, var_map, where_map,
 };
 use crate::OpParams;
 use crate::backend::native::CpuElement;
 use crate::tensor::ops::with_op_scalar;
 use crate::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
-use crate::{DType, Error, Layout, Result, Shape};
+use crate::{DType, Error, Layout, Result};
 
 cpu_kernels! { KERNELS;
     ALL => [
-        Cat: Join(crate::backend::native::dispatch::join),
-        Stack: Join(crate::backend::native::dispatch::join),
         WhereCond: Point(|[(x, l), (y, r), (z, s)], OpParams::None|
             CpuStorage::where_cond(x, l, y, r, z, s)),
         Minimum: Point(|[(x, l), (y, r)], OpParams::None| x.binary(l, y, r, BinaryOp::Minimum)),
@@ -394,51 +390,6 @@ impl CpuStorage {
             };
         }
 
-        match self {
-            Self::U8(_) => dispatch!(U8, u8),
-            Self::U32(_) => dispatch!(U32, u32),
-            Self::I16(_) => dispatch!(I16, i16),
-            Self::I32(_) => dispatch!(I32, i32),
-            Self::I64(_) => dispatch!(I64, i64),
-            Self::BF16(_) => dispatch!(BF16, bf16),
-            Self::F16(_) => dispatch!(F16, f16),
-            Self::F32(_) => dispatch!(F32, f32),
-            Self::F64(_) => dispatch!(F64, f64),
-        }
-    }
-
-    // Both joins append whole logical runs at axis zero. Only interleaved
-    // runs need a temporary list of typed inputs for the repeated passes.
-    pub(crate) fn join<'a>(
-        &self,
-        inputs: impl ExactSizeIterator<Item = crate::backend::native::CpuInput<'a>>,
-        output_shape: &Shape,
-        dim: usize,
-    ) -> Result<Self> {
-        macro_rules! dispatch {
-            ($variant:ident,$ty:ty) => {{
-                let mut builder = AlignedBufferBuilder::new(output_shape.checked_elem_count()?)?;
-                let mut typed = inputs.map(|input| {
-                    let Self::$variant(values) = input.storage else {
-                        return Err(Error::DTypeMismatch {
-                            lhs: self.dtype(),
-                            rhs: input.storage.dtype(),
-                        });
-                    };
-                    Ok((values.as_slice(), input.layout))
-                });
-                if dim == 0 {
-                    typed.try_for_each(|pair| {
-                        let (values, layout) = pair?;
-                        ValidatedValues::new(values, layout)?.append_layout(&mut builder, layout)
-                    })?;
-                } else {
-                    let typed = typed.collect::<Result<Vec<_>>>()?;
-                    cat_map(&typed, output_shape.dims(), dim, &mut builder)?;
-                }
-                Ok(Self::$variant(builder.finish()?))
-            }};
-        }
         match self {
             Self::U8(_) => dispatch!(U8, u8),
             Self::U32(_) => dispatch!(U32, u32),

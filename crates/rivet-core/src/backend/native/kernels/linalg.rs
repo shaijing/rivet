@@ -2,9 +2,11 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use crate::backend::native::IntoCpuStorageBuffer;
 use crate::backend::native::dispatch::linear::broadcast_inputs;
-use crate::backend::native::dispatch::stateful;
+use crate::backend::native::dispatch::linear::linear as linear_update;
 use crate::tensor::ops::{RankOptions, RankUpdate};
-use crate::{Error, Layout, MatrixSide, OpParams, Result, Tensor, TriangularOptions};
+use crate::{
+    Error, ExclusiveOperand, Layout, MatrixSide, OpParams, Result, Tensor, TriangularOptions,
+};
 use std::ops::{Add, Div, Mul, Sub};
 
 macro_rules! linear {
@@ -41,8 +43,10 @@ cpu_kernels! { KERNELS;
             column(xs[1], |rhs| linear!(xs, id, symmetric, xs[0], rhs, *upper))),
         TriangularSolve: Structured(|xs, OpParams::Triangle { upper, unit_diagonal }, _shape, id|
             column(xs[1], |rhs| linear!(xs, id, triangular, xs[0], rhs, *upper, *unit_diagonal))),
-        Axpy: Exclusive(stateful::Axpy),
-        Scale: Exclusive(stateful::Scale),
+        Axpy: Exclusive(|x, ExclusiveOperand::Read(y), OpParams::Alpha(a), id|
+            linear_update!(x.dtype, id.name(), update_axpy, x, *a, y)),
+        Scale: Exclusive(|x, ExclusiveOperand::None, OpParams::Alpha(a), id|
+            linear_update!(x.dtype, id.name(), update_scale, x, *a)),
         SymmetricRank1Update: Structured(|xs, OpParams::RankUpdate { alpha, beta, upper }, _shape, id|
             linear!(xs, id, rank, xs[0], xs[1], None, RankOptions {
                 kind: RankUpdate::One, transpose: false, upper: *upper, alpha: *alpha, beta: *beta,
@@ -90,10 +94,14 @@ cpu_kernels! { KERNELS;
         MatrixCopy: Structured(|xs, OpParams::MatrixCopy { transpose, alpha }, _shape, id|
             linear!(xs, id, matrix_copy, xs[0], *transpose, *alpha)),
         ArgMaxAbs: Structured(|xs, OpParams::None, _shape, id| linear!(xs, id, argmax_abs, xs[0])),
-        Axpby: Exclusive(stateful::Axpby),
-        CopyFrom: Exclusive(stateful::CopyFrom),
-        Rotate: Exclusive(stateful::Rotate),
-        Swap: Exclusive(stateful::Swap),
+        Axpby: Exclusive(|x, ExclusiveOperand::Read(y), OpParams::Coefficients { alpha, beta }, id|
+            linear_update!(x.dtype, id.name(), update_axpby, x, *alpha, y, *beta)),
+        CopyFrom: Exclusive(|x, ExclusiveOperand::Read(y), OpParams::None, id|
+            linear_update!(x.dtype, id.name(), update_copy, x, y)),
+        Rotate: Exclusive(|x, ExclusiveOperand::Write(y), OpParams::Rotation { c, s }, id|
+            linear_update!(x.dtype, id.name(), update_rotate, x, y, *c, *s)),
+        Swap: Exclusive(|x, ExclusiveOperand::Write(y), OpParams::None, id|
+            linear_update!(x.dtype, id.name(), update_swap, x, y)),
         BatchMv: Structured(|xs, OpParams::Transpose(transpose), _shape, id|
             linear!(xs, id, mv, xs[0], xs[1], None, *transpose, 1., 0.)),
         BatchAddmv: Structured(|xs, OpParams::BatchAddmv { alpha, beta, transpose }, _shape, id|

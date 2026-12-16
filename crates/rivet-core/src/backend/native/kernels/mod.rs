@@ -8,7 +8,9 @@ mod blas;
 pub(crate) mod contractions;
 mod dispatch;
 mod elementwise;
+mod factory;
 mod index;
+mod join;
 pub(crate) mod linalg;
 pub(crate) mod masks;
 mod math;
@@ -28,7 +30,9 @@ pub(super) const FAMILIES: &[&[super::registry::Registration]] = &[
     contractions::KERNELS,
     dispatch::KERNELS,
     elementwise::KERNELS,
+    factory::KERNELS,
     index::KERNELS,
+    join::KERNELS,
     linalg::KERNELS,
     masks::KERNELS,
     matmul::KERNELS,

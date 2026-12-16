@@ -295,9 +295,11 @@ def test_kernel_function_bindings():
     assert rows["matmul"]["kernel_signature"] == "structured"
     assert rows["add"]["kernel_signature"] == "point"
     assert rows["sum"]["kernel_signature"] == "reduction"
-    assert rows["cat"]["kernel_signature"] == "join"
-    assert rows["axpy"]["kernel_signature"] == "exclusive"
-    assert rows["full"]["kernel_signature"] == "factory"
+    for row in rows.values():
+        if row["kind"] == "factory":
+            assert row["kernel_signature"] == "factory", row["name"]
+        elif row["kind"] == "in_place":
+            assert row["kernel_signature"] == "exclusive", row["name"]
     assert rows["histogram"]["kernel_signature"] == "typed"
 
 
@@ -318,6 +320,8 @@ def test_structured_kernel_routes():
         assert entry["kind"] == "kernel", name
         assert entry["has_kernel"] and entry["uses_kernel_dispatch"], name
         assert entry["can_apply"], name
+        expected = "join" if name in {"cat", "stack"} else "structured"
+        assert entry["kernel_signature"] == expected, name
 
     x = Tensor.arange(6, dtype="int32").reshape((2, 3)).transpose(0, 1)
     y = Tensor.apply("flip", [x], dims=(0, -2))

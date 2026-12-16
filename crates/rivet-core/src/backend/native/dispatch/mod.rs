@@ -1,6 +1,5 @@
 //! CPU execution for registered operations.
 pub(crate) mod linear;
-pub(super) mod stateful;
 pub(crate) mod typed;
 
 use crate::backend::{KernelArgs, KernelDef, KernelExecutor, Operand};
@@ -140,19 +139,13 @@ impl KernelExecutor for CpuKernel {
         let KernelFn::Join(run) = self.execute else {
             return Err(self.invalid());
         };
-        if !self.supports(inputs[0].dtype()) {
+        let first = inputs.first().ok_or(Error::EmptyTensorList)?;
+        if !self.supports(first.dtype()) {
             return Err(Error::UnsupportedDTypeForOp {
                 op: self.definition.id.name(),
-                dtype: inputs[0].dtype(),
+                dtype: first.dtype(),
             });
         }
         run(inputs, shape, axis)
     }
-}
-
-pub(super) fn join(inputs: &[&Tensor], shape: crate::Shape, axis: usize) -> Result<Tensor> {
-    let first = native_input(inputs[0]);
-    let operands = inputs.iter().map(|x| native_input(x));
-    let output = first.storage.join(operands, &shape, axis)?;
-    native_output((output, shape))
 }

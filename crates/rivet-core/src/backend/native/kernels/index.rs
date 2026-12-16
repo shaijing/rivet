@@ -5,9 +5,9 @@ use crate::backend::native::dispatch::{native_input, native_output};
 use crate::tensor::ops::BinaryOp;
 use crate::{Error, Layout, OpParams, Result, Shape, StridedIndex, Tensor};
 
-fn select(xs: &[&Tensor], shape: Shape, axis: usize) -> Result<Tensor> {
-    let x = native_input(xs[0]);
-    let i = native_input(xs[1]);
+fn select(input: &Tensor, index: &Tensor, shape: Shape, axis: usize) -> Result<Tensor> {
+    let x = native_input(input);
+    let i = native_input(index);
     native_output((
         x.storage
             .index_select(x.layout, i.storage, i.layout, axis)?,
@@ -15,11 +15,18 @@ fn select(xs: &[&Tensor], shape: Shape, axis: usize) -> Result<Tensor> {
     ))
 }
 
-fn scatter(xs: &[&Tensor], shape: Shape, dim: isize, add: bool) -> Result<Tensor> {
-    let x = native_input(xs[0]);
-    let i = native_input(xs[1]);
-    let y = native_input(xs[2]);
-    let axis = xs[0].normalize_axis(dim)?;
+fn scatter(
+    input: &Tensor,
+    index: &Tensor,
+    source: &Tensor,
+    shape: Shape,
+    dim: isize,
+    add: bool,
+) -> Result<Tensor> {
+    let x = native_input(input);
+    let i = native_input(index);
+    let y = native_input(source);
+    let axis = input.normalize_axis(dim)?;
     let output = x.storage.scatter(
         x.layout,
         (i.storage, i.layout),
@@ -32,29 +39,32 @@ fn scatter(xs: &[&Tensor], shape: Shape, dim: isize, add: bool) -> Result<Tensor
 
 cpu_kernels! { KERNELS;
     ALL => [
-        IndexSelect: Structured(|xs, OpParams::Dim(d), shape|
-            select(xs, shape()?, xs[0].normalize_axis(*d)?)),
-        Gather: Structured(|xs, OpParams::Dim(d), shape| {
-            let x = native_input(xs[0]);
-            let i = native_input(xs[1]);
-            let axis = xs[0].normalize_axis(*d)?;
+        IndexSelect: Structured(|[input, index], OpParams::Dim(d), shape|
+            select(input, index, shape()?, input.normalize_axis(*d)?)),
+        Gather: Structured(|[input, index], OpParams::Dim(d), shape| {
+            let x = native_input(input);
+            let i = native_input(index);
+            let axis = input.normalize_axis(*d)?;
             native_output((x.storage.gather(x.layout, i.storage, i.layout, axis)?, shape()?))
         }),
-        Scatter: Structured(|xs, OpParams::Dim(d), shape| scatter(xs, shape()?, *d, false)),
-        ScatterAdd: Structured(|xs, OpParams::Dim(d), shape| scatter(xs, shape()?, *d, true)),
-        IndexAdd: Structured(|xs, OpParams::Dim(d), shape| {
-            let x = native_input(xs[0]);
-            let i = native_input(xs[1]);
-            let y = native_input(xs[2]);
-            let axis = xs[0].normalize_axis(*d)?;
+        Scatter: Structured(|[input, index, source], OpParams::Dim(d), shape|
+            scatter(input, index, source, shape()?, *d, false)),
+        ScatterAdd: Structured(|[input, index, source], OpParams::Dim(d), shape|
+            scatter(input, index, source, shape()?, *d, true)),
+        IndexAdd: Structured(|[input, index, source], OpParams::Dim(d), shape| {
+            let x = native_input(input);
+            let i = native_input(index);
+            let y = native_input(source);
+            let axis = input.normalize_axis(*d)?;
             let output = x.storage.index_add(x.layout, i.storage, i.layout, y.storage, y.layout, axis)?;
             native_output((output, shape()?))
         }),
         SliceScatter,
-        Embedding: Structured(|xs, OpParams::None, shape| select(xs, shape()?, 0)),
-        Flip: Structured(|xs, OpParams::Dims(dims), shape| {
-            let x = native_input(xs[0]);
-            let axes = dims.iter().map(|&d| xs[0].normalize_axis(d)).collect::<Result<Vec<_>>>()?;
+        Embedding: Structured(|[input, index], OpParams::None, shape|
+            select(input, index, shape()?, 0)),
+        Flip: Structured(|[input], OpParams::Dims(dims), shape| {
+            let x = native_input(input);
+            let axes = dims.iter().map(|&d| input.normalize_axis(d)).collect::<Result<Vec<_>>>()?;
             native_output((x.storage.flip(x.layout, &axes)?, shape()?))
         }),
     ],

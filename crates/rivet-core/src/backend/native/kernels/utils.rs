@@ -1032,39 +1032,3 @@ pub(crate) fn copy_logical<T: Copy>(values: &[T], layout: &Layout) -> Result<Ali
     values.append_layout(&mut output, layout)?;
     output.finish()
 }
-
-pub(crate) fn cat_map<T: Copy>(
-    inputs: &[(&[T], &Layout)],
-    output_shape: &[usize],
-    dim: usize,
-    output: &mut AlignedBufferBuilder<T>,
-) -> Result<()> {
-    if dim >= output_shape.len() {
-        return Err(Error::InvalidConcatDim {
-            dim,
-            rank: output_shape.len(),
-        });
-    }
-    if output_shape.contains(&0) {
-        return Ok(());
-    }
-    let outer = crate::tensor::checked_element_count(&output_shape[..dim])?;
-    let mut runs = Vec::with_capacity(inputs.len());
-    for &(values, layout) in inputs {
-        let values = ValidatedValues::new(values, layout)?;
-        if layout.dims().get(dim) == Some(&0) {
-            continue;
-        }
-        // Even a dense input must stop at each prefix of the concat axis.
-        let (split, len, step) = layout.strided_suffix(dim);
-        let offsets = layout.block_offsets(split);
-        let per_prefix = offsets.len() / outer;
-        runs.push((values, offsets, len, step, per_prefix));
-    }
-    for _ in 0..outer {
-        for (values, offsets, len, step, per_prefix) in &mut runs {
-            values.append_blocks(output, offsets.by_ref().take(*per_prefix), *len, *step)?;
-        }
-    }
-    Ok(())
-}

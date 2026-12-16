@@ -1,6 +1,5 @@
 //! CPU capabilities in OpId order. The frontend owns operation identity.
 use super::{
-    device,
     dispatch::{CpuKernel, KernelFn},
     kernels, storage,
 };
@@ -13,11 +12,18 @@ pub(super) const ALL: &[DType] = &[U8, U32, I16, I32, I64, BF16, F16, F32, F64];
 pub(super) const MASK: &[DType] = &[U8];
 pub(super) const F32_F64: &[DType] = &[F32, F64];
 
+pub(super) fn invalid_params(id: OpId) -> crate::Error {
+    crate::Error::InvalidArgument {
+        op: id.name(),
+        reason: "incompatible operation parameters or operand access",
+    }
+}
+
 // Use Op: Signature(function) to bind a typed implementation in its family.
 macro_rules! cpu_kernels {
     // A non-capturing closure coerces to StructuredKernelFn at compile time.
-    (@bind $key:ident Structured(|$xs:ident, $params:pat, $shape:ident $(, $id:ident)?| $body:expr)) => {
-        crate::backend::native::dispatch::KernelFn::Structured(|$xs, params, expected| {
+    (@bind $key:ident Structured(|$xs:pat_param, $params:pat, $shape:ident $(, $id:ident)?| $body:expr)) => {
+        crate::backend::native::dispatch::KernelFn::Structured(|inputs, params, expected| {
             let op = crate::OpId::$key;
             $(let $id = op;)?
             let $shape = || expected.tensors.first()
@@ -27,12 +33,31 @@ macro_rules! cpu_kernels {
                     op: op.name(),
                     reason: "expected a concrete output",
                 });
-            match params {
-                $params => $body.map(Into::into),
+            match (inputs, params) {
+                ($xs, $params) => $body.map(Into::into),
                 _ => Err(crate::Error::InvalidArgument {
                     op: op.name(),
                     reason: "invalid kernel parameters",
                 }),
+            }
+        })
+    };
+    (@bind $key:ident Factory(|$xs:pat_param, $params:pat_param, $stream:pat_param $(, $id:ident)?| $body:expr)) => {
+        crate::backend::native::dispatch::KernelFn::Factory(|inputs, params, stream| {
+            let op = crate::OpId::$key;
+            $(let $id = op;)?
+            match (inputs, params, stream) {
+                ($xs, $params, $stream) => $body,
+                _ => Err(crate::backend::native::registry::invalid_params(op)),
+            }
+        })
+    };
+    (@bind $key:ident Exclusive(|$x:ident, $other:pat_param, $params:pat_param, $id:ident| $body:expr)) => {
+        crate::backend::native::dispatch::KernelFn::Exclusive(|$x, other, params| {
+            let $id = crate::OpId::$key;
+            match (other, params) {
+                ($other, $params) => $body,
+                _ => Err(crate::backend::native::registry::invalid_params($id)),
             }
         })
     };
@@ -75,7 +100,7 @@ macro_rules! cpu_kernels {
 cpu_kernels! { TENSOR_METHODS;
     ALL => [
         PadSequence, MaskedSum, MaskedMean, Histogram, UniqueWithCounts, Tril, Triu,
-        Cross, ToMask,
+        Cross, ToMask, Multinomial,
     ],
     INTEGERS => [
         LengthsToMask, BinCount,
@@ -154,7 +179,6 @@ const REGISTRY: Registry = {
         definitions: [None; COUNT],
         bindings: [KernelFn::Typed; COUNT],
     };
-    register(&mut table, device::KERNELS);
     register(&mut table, storage::KERNELS);
     register(&mut table, TENSOR_METHODS);
     let mut i = 0;
@@ -282,6 +306,59 @@ mod tests {
             .expect("norm")
             .dispatch_structured(&[&x], &OpParams::None, &empty)?;
         Ok(())
+    }
+
+    #[test]
+    fn factories_and_mutations_check_access_before_execution() -> crate::Result<()> {
+        use crate::{Device, Error, ExclusiveOperand, ExclusiveTensor, OpParams, Tensor};
+
+        let x = Tensor::ones(2, F32, &Device::Cpu)?;
+        let like = execution_kernel(OpId::OnesLike).expect("ones_like");
+        assert!(matches!(
+            like.dispatch_factory(&[], &OpParams::None, None),
+            Err(Error::InvalidArgument {
+                op: "ones_like",
+                ..
+            })
+        ));
+        let random = execution_kernel(OpId::RandLike).expect("rand_like");
+        assert!(matches!(
+            random.dispatch_factory(&[&x], &OpParams::None, None),
+            Err(Error::InvalidArgument {
+                op: "rand_like",
+                ..
+            })
+        ));
+        let mut target = ExclusiveTensor::copy_from_tensor(&x)?;
+        let swap = execution_kernel(OpId::Swap).expect("swap");
+        assert!(matches!(
+            swap.dispatch_exclusive(&mut target, ExclusiveOperand::Read(&x), &OpParams::None),
+            Err(Error::InvalidArgument { op: "swap", .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn join_and_index_reject_missing_operands() {
+        use crate::{Error, OpOutput, OpParams, OutputSpec, Shape};
+        let cat = execution_kernel(OpId::Cat).expect("cat");
+        assert!(matches!(
+            cat.dispatch_join(&[], Shape::from(0), 0),
+            Err(Error::EmptyTensorList)
+        ));
+        let scatter = execution_kernel(OpId::Scatter).expect("scatter");
+        let empty = OutputSpec {
+            output: OpOutput::Tensor,
+            tensors: vec![],
+            iterator_len: None,
+        };
+        assert!(matches!(
+            scatter.dispatch_structured(&[], &OpParams::Dim(0), &empty),
+            Err(Error::InvalidArgument {
+                op: "scatter",
+                reason: "invalid kernel parameters"
+            })
+        ));
     }
 
     #[test]

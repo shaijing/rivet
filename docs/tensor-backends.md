@@ -100,7 +100,7 @@ assert y.is_contiguous() and not y.same_storage(x)
 | `Matmul`, `LogSumExp` | `matmul`, `log_sum_exp` | F16, BF16, F32, F64 |
 
 The [operation registry](../crates/rivet-core/src/tensor/ops/registry.rs) and
-[CPU dispatch](../crates/rivet-core/src/backend/native/device.rs) also cover
+[CPU dispatch](../crates/rivet-core/src/backend/native/registry.rs) also cover
 the [tensor processing operations](tensor-parity.md). Use the exact, case-sensitive registry
 names in `supports`. These identify backend operations, including operations
 invoked through Python operators such as `add` for `x + y`. A registered name
@@ -142,7 +142,7 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
 | Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [execution signatures](../crates/rivet-core/src/backend/dispatch.rs) |
-| CPU dispatch | [storage and layouts](../crates/rivet-core/src/backend/native/dispatch/mod.rs), [whole operands](../crates/rivet-core/src/backend/native/kernels/matmul.rs), [factories and mutations](../crates/rivet-core/src/backend/native/dispatch/stateful.rs) |
+| CPU dispatch | [storage and layouts](../crates/rivet-core/src/backend/native/dispatch/mod.rs), [whole operands](../crates/rivet-core/src/backend/native/kernels/matmul.rs), [factories](../crates/rivet-core/src/backend/native/kernels/factory.rs), [mutations](../crates/rivet-core/src/backend/native/kernels/linalg.rs), [joins](../crates/rivet-core/src/backend/native/kernels/join.rs), [indexing](../crates/rivet-core/src/backend/native/kernels/index.rs) |
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
 | Typed methods and scalar specialization | [typed](../crates/rivet-core/src/backend/native/dispatch/typed.rs), [linear](../crates/rivet-core/src/backend/native/dispatch/linear.rs) |
 | Native allocation, typed views and kernels | [backend/native](../crates/rivet-core/src/backend/native/mod.rs) |
@@ -536,6 +536,13 @@ in the owning family. For example, the matrix family registers
 The binding checks parameters before calling the implementation. The `shape`
 closure resolves a concrete output only when needed. A fourth argument can
 provide the operation ID for dtype errors.
+
+Factory bindings match the input slice, parameters and generator together.
+For example, `RandLike` requires one tensor and a generator. Exclusive bindings
+declare whether a second operand is absent, borrowed for reading or borrowed
+for writing. Index kernels match their input slices before accessing storage.
+Cat and stack share a copy kernel after the frontend resolves the output shape
+and normalizes the axis.
 
 Views and composites have empty slots. CPU views support all storage types,
 and composite operations have explicit dtype rules in the CPU registry.
