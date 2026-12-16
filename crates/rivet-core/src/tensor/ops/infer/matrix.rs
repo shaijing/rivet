@@ -1,6 +1,10 @@
 use super::*;
 
-pub(super) fn matmul_shape(a: &[usize], b: &[usize], batched: bool) -> Result<Vec<usize>> {
+pub(in crate::tensor::ops) fn matmul_shape(
+    a: &[usize],
+    b: &[usize],
+    batched: bool,
+) -> Result<Vec<usize>> {
     let ([left @ .., m, k], [right @ .., inner, n]) = (a, b) else {
         return Err(Error::MatmulShapeMismatch {
             lhs: a.to_vec(),
@@ -68,23 +72,39 @@ pub(crate) fn broadcast_matmul(c: &Context) -> Result<Vec<InferredTensor>> {
     c.like(&matmul_shape(c.x().dims(), c.xs[1].dims(), true)?)
 }
 
-fn vectors(c: &Context) -> Result<()> {
-    c.uniform()?;
-    c.require(
-        c.x().dims().len() == 1 && c.xs[1].dims().len() == 1,
-        "expected vectors",
-    )
+pub(in crate::tensor::ops) fn outer_shape(a: &[usize], b: &[usize]) -> Result<[usize; 2]> {
+    match (a, b) {
+        ([m], [n]) => Ok([*m, *n]),
+        _ => Err(Error::InvalidArgument {
+            op: "outer",
+            reason: "expected vectors",
+        }),
+    }
+}
+
+pub(in crate::tensor::ops) fn check_dot(a: &[usize], b: &[usize]) -> Result<()> {
+    if a.len() != 1 || b.len() != 1 {
+        return Err(Error::InvalidArgument {
+            op: "dot",
+            reason: "expected vectors",
+        });
+    }
+    same_shape(a, b)
+}
+
+pub(crate) fn norm(c: &Context) -> Result<Vec<InferredTensor>> {
+    c.like(&[])
 }
 
 pub(crate) fn dot(c: &Context) -> Result<Vec<InferredTensor>> {
-    vectors(c)?;
-    same_shape(c.x().dims(), c.xs[1].dims())?;
+    c.uniform()?;
+    check_dot(c.x().dims(), c.xs[1].dims())?;
     c.like(&[])
 }
 
 pub(crate) fn outer(c: &Context) -> Result<Vec<InferredTensor>> {
-    vectors(c)?;
-    c.like(&[c.x().dims()[0], c.xs[1].dims()[0]])
+    c.uniform()?;
+    c.like(&outer_shape(c.x().dims(), c.xs[1].dims())?)
 }
 
 fn matrix_dims(c: &Context) -> Result<[usize; 2]> {

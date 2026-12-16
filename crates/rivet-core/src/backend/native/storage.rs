@@ -11,7 +11,7 @@ cpu_kernels! { KERNELS;
     ALL => [
         Copy: Structured(unary, copy),
         Cast: Structured(cast, to_dtype),
-        CopyManyTo: Structured(|xs, OpParams::Device(device), _shape|
+        CopyManyTo: Output(|xs, OpParams::Device(device)|
             xs.iter().map(|x| x.copy_to(device)).collect::<crate::Result<Vec<_>>>()),
         Contiguous: Structured(unary, contiguous),
         ForceContiguous: Structured(unary, force_contiguous),

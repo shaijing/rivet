@@ -3,7 +3,7 @@ use super::linalg::{self, Input};
 use super::storage::CpuStorage;
 use crate::backend::native::dispatch::linear::broadcast_matmul;
 use crate::backend::native::dispatch::{native_input, native_output};
-use crate::{DType, Error, Layout, OpParams, Result, Shape, StridedIndex, Tensor};
+use crate::{DType, Error, Layout, Result, Shape, StridedIndex, Tensor};
 use half::f16;
 
 fn norm(x: &Tensor) -> Result<Tensor> {
@@ -32,11 +32,10 @@ fn matmul(x: &Tensor, y: &Tensor, shape: Shape) -> Result<Tensor> {
 
 cpu_kernels! { KERNELS;
     FLOATS => [
-        Matmul: Structured(|xs, OpParams::None, shape| matmul(xs[0], xs[1], shape()?)),
-        BroadcastMatmul: Structured(|xs, OpParams::None, shape|
-            broadcast_matmul(xs[0], xs[1], shape()?)),
-        Norm: Structured(|xs, OpParams::None, _shape| norm(xs[0])),
-        Dot: Structured(|xs, OpParams::None, _shape| dot(xs[0], xs[1])),
+        Matmul: TypedStructured(|[x,y], shape| matmul(x, y, shape)),
+        BroadcastMatmul: TypedStructured(|[x,y], shape| broadcast_matmul(x, y, shape)),
+        Dot: TypedStructured(|[x,y], ()| dot(x, y)),
+        Norm: TypedStructured(|[x], ()| norm(x)),
         Mv: Composite,
     ],
 }

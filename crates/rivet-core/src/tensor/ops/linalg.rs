@@ -1,13 +1,13 @@
+use crate::OpParams;
 use crate::Result;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId};
-use crate::{OpId, OpParams};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Linalg;
     /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
-    15: NormL1 => Tensor::norm_l1, Kernel, Fixed(1) -> Tensor [] => reduce, Structured, auto;
+    15: NormL1 => Tensor::norm_l1, Kernel, Fixed(1) -> Tensor [] => norm, Typed(Structured), auto;
     /// Computes the outer product of two CPU F32/F64 rank-1 tensors.
-    16: Outer => Tensor::outer, Kernel, Fixed(2) -> Tensor [] => outer, Structured, auto;
+    16: Outer => Tensor::outer, Kernel, Fixed(2) -> Tensor [] => outer, Typed(Structured), auto;
     330: Addmm => Tensor::addmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => addmm, Structured;
     331: Addmv => Tensor::addmv, Kernel, Fixed(3) -> Tensor [alpha, beta] => addmv, Structured;
     332: Addr => Tensor::addr, Kernel, Fixed(3) -> Tensor [alpha, beta] => addr, Structured;
@@ -32,8 +32,8 @@ crate::tensor::ops::define_ops! { Linalg;
     351: ArgMaxAbs => Tensor::argmax_abs, Kernel, Fixed(1) -> Index [] => no_tensor, Structured;
     352: Axpby => ExclusiveTensor::axpby, InPlace, Fixed(2) -> Unit [alpha, beta] => no_tensor, exclusive;
     353: CopyFrom => ExclusiveTensor::copy_from, InPlace, Fixed(2) -> Unit [] => no_tensor, exclusive;
-    354: Rotate => ExclusiveTensor::rotate, InPlace, Fixed(2) -> Unit [c, s] => no_tensor, exclusive;
-    355: Swap => ExclusiveTensor::swap, InPlace, Fixed(2) -> Unit [] => no_tensor, exclusive;
+    354: Rotate => ExclusiveTensor::rotate, InPlace, Fixed(2) -> Unit [c, s] => no_tensor, exclusive(write);
+    355: Swap => ExclusiveTensor::swap, InPlace, Fixed(2) -> Unit [] => no_tensor, exclusive(write);
     356: BatchMv => Tensor::batch_mv, Kernel, Fixed(2) -> Tensor [transpose] => batch_mv, Structured;
     357: BatchAddmv => Tensor::batch_addmv, Kernel, Fixed(3) -> Tensor [alpha, beta, transpose] => batch_addmv, Structured;
     358: BatchTriangularSolve => Tensor::batch_triangular_solve, Kernel, Fixed(2) -> Tensor [options] => batch_triangular_solve, Structured;
@@ -66,8 +66,7 @@ impl Tensor {
     /// The addend must have exactly the output shape; no broadcasting occurs.
     /// A zero beta ignores addend values, and a zero alpha ignores products.
     pub fn addmm(&self, lhs: &Self, rhs: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        Self::apply_one(
-            OpId::Addmm,
+        crate::tensor::ops::special::output::<markers::Addmm>(
             &[self, lhs, rhs],
             &OpParams::Coefficients { alpha, beta },
         )
@@ -75,8 +74,7 @@ impl Tensor {
 
     /// Computes `beta * self + alpha * matrix @ vector` with strict shapes.
     pub fn addmv(&self, matrix: &Self, vector: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        Self::apply_one(
-            OpId::Addmv,
+        crate::tensor::ops::special::output::<markers::Addmv>(
             &[self, matrix, vector],
             &OpParams::Coefficients { alpha, beta },
         )
@@ -84,8 +82,7 @@ impl Tensor {
 
     /// Computes `beta * self + alpha * x * y^T` with an exact matrix addend.
     pub fn addr(&self, x: &Self, y: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        Self::apply_one(
-            OpId::Addr,
+        crate::tensor::ops::special::output::<markers::Addr>(
             &[self, x, y],
             &OpParams::Coefficients { alpha, beta },
         )
@@ -94,14 +91,16 @@ impl Tensor {
     /// Computes `A^T A` when `transpose=true`, otherwise `A A^T`.
     /// The result is a full symmetric matrix, not a triangular representation.
     pub fn gram(&self, transpose: bool) -> Result<Self> {
-        Self::apply_one(OpId::Gram, &[self], &OpParams::Transpose(transpose))
+        crate::tensor::ops::special::output::<markers::Gram>(
+            &[self],
+            &OpParams::Transpose(transpose),
+        )
     }
 
     /// Multiplies the symmetric matrix described by one triangle of `self`
     /// with a rank-2 RHS. Values in the other triangle are ignored.
     pub fn symmetric_matmul(&self, rhs: &Self, upper: bool) -> Result<Self> {
-        Self::apply_one(
-            OpId::SymmetricMatmul,
+        crate::tensor::ops::special::output::<markers::SymmetricMatmul>(
             &[self, rhs],
             &OpParams::Upper { upper },
         )
@@ -109,15 +108,17 @@ impl Tensor {
 
     /// Symmetric matrix-vector multiplication, reading only the chosen triangle.
     pub fn symmetric_mv(&self, rhs: &Self, upper: bool) -> Result<Self> {
-        Self::apply_one(OpId::SymmetricMv, &[self, rhs], &OpParams::Upper { upper })
+        crate::tensor::ops::special::output::<markers::SymmetricMv>(
+            &[self, rhs],
+            &OpParams::Upper { upper },
+        )
     }
 
     /// Solves `self @ X = rhs` using the specified triangle. The RHS may be
     /// a vector or matrix. Unit diagonal ignores stored diagonal values;
     /// otherwise an exactly zero diagonal is reported before computation.
     pub fn triangular_solve(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
-        Self::apply_one(
-            OpId::TriangularSolve,
+        crate::tensor::ops::special::output::<markers::TriangularSolve>(
             &[self, rhs],
             &OpParams::Triangle {
                 upper,
@@ -143,20 +144,12 @@ impl ExclusiveTensor {
     /// CPU F32/F64 only, with exact shape and dtype matching.
     /// A coefficient that converts to zero leaves the destination unchanged.
     pub fn axpy(&mut self, alpha: f64, x: &Tensor) -> Result<()> {
-        self.apply(
-            OpId::Axpy,
-            crate::ExclusiveOperand::Read(&[x]),
-            &OpParams::Alpha(alpha),
-        )
+        self.update::<markers::Axpy>([x], &OpParams::Alpha(alpha))
     }
 
     /// Scales the exclusive contiguous CPU F32/F64 view in place.
     /// A coefficient that converts to zero clears the view, including NaNs.
     pub fn scale(&mut self, alpha: f64) -> Result<()> {
-        self.apply(
-            OpId::Scale,
-            crate::ExclusiveOperand::Read(&[]),
-            &OpParams::Alpha(alpha),
-        )
+        self.update::<markers::Scale>([], &OpParams::Alpha(alpha))
     }
 }

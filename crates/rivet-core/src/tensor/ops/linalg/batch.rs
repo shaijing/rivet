@@ -7,7 +7,10 @@ impl Tensor {
     /// dimensions. transpose swaps A's last two axes before multiplication.
     /// CPU F32/F64 only; the result has shape [...,M].
     pub fn batch_mv(&self, x: &Self, transpose: bool) -> Result<Self> {
-        Self::apply_one(OpId::BatchMv, &[self, x], &OpParams::Transpose(transpose))
+        crate::tensor::ops::special::output::<markers::BatchMv>(
+            &[self, x],
+            &OpParams::Transpose(transpose),
+        )
     }
 
     /// Computes beta*self + alpha*op(A)*x per broadcast batch. The addend must
@@ -20,8 +23,7 @@ impl Tensor {
         beta: f64,
         transpose: bool,
     ) -> Result<Self> {
-        Self::apply_one(
-            OpId::BatchAddmv,
+        crate::tensor::ops::special::output::<markers::BatchAddmv>(
             &[self, a, x],
             &OpParams::BatchAddmv {
                 alpha,
@@ -36,8 +38,7 @@ impl Tensor {
     /// Triangle selection precedes transpose; unit diagonal values are ignored.
     /// A zero diagonal reports BatchedSingularMatrix with a flattened batch index.
     pub fn batch_triangular_solve(&self, rhs: &Self, options: TriangularOptions) -> Result<Self> {
-        Self::apply_one(
-            OpId::BatchTriangularSolve,
+        crate::tensor::ops::special::output::<markers::BatchTriangularSolve>(
             &[self, rhs],
             &OpParams::Triangular { options },
         )
@@ -51,8 +52,7 @@ impl Tensor {
         rhs: &Self,
         options: TriangularOptions,
     ) -> Result<Self> {
-        Self::apply_one(
-            OpId::BatchTriangularSolveVector,
+        crate::tensor::ops::special::output::<markers::BatchTriangularSolveVector>(
             &[self, rhs],
             &OpParams::Triangular { options },
         )
@@ -70,9 +70,8 @@ impl ExclusiveTensor {
         beta: f64,
         transpose: bool,
     ) -> Result<()> {
-        self.apply(
-            OpId::BatchAddmvInPlace,
-            crate::ExclusiveOperand::Read(&[a, x]),
+        self.update::<markers::BatchAddmvInPlace>(
+            [a, x],
             &OpParams::BatchAddmv {
                 alpha,
                 beta,
@@ -85,11 +84,7 @@ impl ExclusiveTensor {
     /// the existing batch shape; the destination cannot expand. All diagonals
     /// are checked before writing, including those in later logical batches.
     pub fn batch_triangular_solve(&mut self, a: &Tensor, options: TriangularOptions) -> Result<()> {
-        self.apply(
-            OpId::BatchTriangularSolveInPlace,
-            crate::ExclusiveOperand::Read(&[a]),
-            &OpParams::Triangular { options },
-        )
+        self.update::<markers::BatchTriangularSolveInPlace>([a], &OpParams::Triangular { options })
     }
 
     /// In-place vector RHS solve. self=[...,N]; A broadcasts to its batch axes.
@@ -99,9 +94,8 @@ impl ExclusiveTensor {
         a: &Tensor,
         options: TriangularOptions,
     ) -> Result<()> {
-        self.apply(
-            OpId::BatchTriangularSolveVectorInPlace,
-            crate::ExclusiveOperand::Read(&[a]),
+        self.update::<markers::BatchTriangularSolveVectorInPlace>(
+            [a],
             &OpParams::Triangular { options },
         )
     }

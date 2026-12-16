@@ -1,4 +1,5 @@
-use crate::{Error, OpId, OpParams, Result, Tensor};
+use super::special;
+use crate::{Error, Result, Tensor};
 
 crate::tensor::ops::define_ops! { Join;
     276: Cat => Tensor::cat, Kernel, Variadic(1) -> Tensor [dim] => join, Join;
@@ -7,19 +8,20 @@ crate::tensor::ops::define_ops! { Join;
 
 impl Tensor {
     pub fn cat(tensors: &[&Self], dim: usize) -> Result<Self> {
-        Self::join(OpId::Cat, tensors, dim)
+        check_axis(tensors, dim, false)?;
+        special::join::<markers::Cat>(tensors, dim as isize)
     }
 
     pub fn stack(tensors: &[&Self], dim: usize) -> Result<Self> {
-        Self::join(OpId::Stack, tensors, dim)
+        check_axis(tensors, dim, true)?;
+        special::join::<markers::Stack>(tensors, dim as isize)
     }
+}
 
-    fn join(id: OpId, tensors: &[&Self], dim: usize) -> Result<Self> {
-        let rank =
-            tensors.first().ok_or(Error::EmptyTensorList)?.rank() + usize::from(id == OpId::Stack);
-        if dim >= rank {
-            return Err(Error::InvalidConcatDim { dim, rank });
-        }
-        Self::apply_one(id, tensors, &OpParams::Dim(dim as isize))
+fn check_axis(tensors: &[&Tensor], dim: usize, stack: bool) -> Result<()> {
+    let rank = tensors.first().ok_or(Error::EmptyTensorList)?.rank() + usize::from(stack);
+    if dim >= rank {
+        return Err(Error::InvalidConcatDim { dim, rank });
     }
+    Ok(())
 }

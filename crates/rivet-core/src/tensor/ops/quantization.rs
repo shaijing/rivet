@@ -8,7 +8,7 @@ use crate::{DType, Error, Result, Shape};
 crate::tensor::ops::define_ops! { Quantization;
     183: ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate, Structured;
     201: Quantize => Tensor::quantize, Kernel, Fixed(3) -> Tensor [axis] => special, Structured;
-    202: QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special, Structured;
+    202: QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special, Output;
     209: Dequantize => Tensor::dequantize, Kernel, Fixed(3) -> Tensor [axis, dtype] => special, Structured;
 }
 

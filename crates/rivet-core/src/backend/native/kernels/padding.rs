@@ -14,7 +14,7 @@ cpu_kernels! { KERNELS;
             with_op_scalar!(*value, |v| x.mask_fill(mask, v))),
         Pad: Structured(|[x], OpParams::Pad { padding, mode }, _shape|
             x.pad(padding, *mode)),
-        StackPadded: Structured(|xs, OpParams::StackPadded { sample_shape, fill }, _shape|
+        StackPadded: Output(|xs, OpParams::StackPadded { sample_shape, fill }|
             with_op_scalar!(*fill, |v| crate::Tensor::stack_padded(xs, sample_shape, v))),
         PadConstant: Structured(|[x], OpParams::PadConstant { padding, value }, _shape|
             with_op_scalar!(*value, |v| x.pad_constant(padding, v))),

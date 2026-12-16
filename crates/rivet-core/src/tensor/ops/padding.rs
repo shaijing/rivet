@@ -5,7 +5,7 @@ use crate::{Error, ExactOutput, Result, Shape, TensorElement};
 crate::tensor::ops::define_ops! { Padding;
     29: MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special, Structured;
     30: Pad => Tensor::pad, Kernel, Fixed(1) -> Tensor [padding, mode] => view, Structured;
-    278: StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join, Structured;
+    278: StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join, Output;
     307: PadConstant => Tensor::pad_constant, Kernel, Fixed(1) -> Tensor [padding, value] => view, Structured;
     308: PadWithSame => Tensor::pad_with_same, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured;
     309: PadWithZeros => Tensor::pad_with_zeros, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured;

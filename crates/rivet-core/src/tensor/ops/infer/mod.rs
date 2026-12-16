@@ -28,7 +28,17 @@ impl OpId {
 
 impl OpDef {
     pub fn infer(&self, inputs: &[TensorSpec], options: &InferOptions) -> Result<OutputSpec> {
-        let def = self.id.definition();
+        self.id.definition().infer_registered(inputs, options)
+    }
+
+    // Only call this with a canonical declaration, never a caller-modified copy.
+    #[inline]
+    pub(super) fn infer_registered(
+        &self,
+        inputs: &[TensorSpec],
+        options: &InferOptions,
+    ) -> Result<OutputSpec> {
+        let def = self;
         let c = Context {
             id: self.id,
             xs: inputs,
@@ -87,7 +97,7 @@ pub(super) fn same_dtype(a: DType, b: DType) -> Result<()> {
     }
     Ok(())
 }
-fn require_mask(actual: DType) -> Result<()> {
+pub(super) fn require_mask(actual: DType) -> Result<()> {
     if actual != DType::U8 {
         return Err(Error::UnexpectedDType {
             expected: DType::U8,
@@ -96,7 +106,7 @@ fn require_mask(actual: DType) -> Result<()> {
     }
     Ok(())
 }
-fn same_shape(a: &[usize], b: &[usize]) -> Result<()> {
+pub(super) fn same_shape(a: &[usize], b: &[usize]) -> Result<()> {
     if a != b {
         return Err(Error::ShapeMismatchBinary {
             lhs: a.to_vec(),
@@ -105,6 +115,17 @@ fn same_shape(a: &[usize], b: &[usize]) -> Result<()> {
     }
     Ok(())
 }
+pub(super) fn unsupported_dtype(id: OpId, dtype: DType) -> Error {
+    if id == Matmul {
+        Error::UnsupportedMatmulDType { dtype }
+    } else {
+        Error::UnsupportedDTypeForOp {
+            op: id.name(),
+            dtype,
+        }
+    }
+}
+
 impl Context<'_> {
     fn x(&self) -> &TensorSpec {
         &self.xs[0]
@@ -121,13 +142,8 @@ impl Context<'_> {
     fn supports(&self, dtype: DType) -> Result<()> {
         if self.device.supports(self.id, dtype) {
             Ok(())
-        } else if self.id == Matmul {
-            Err(Error::UnsupportedMatmulDType { dtype })
         } else {
-            Err(Error::UnsupportedDTypeForOp {
-                op: self.id.name(),
-                dtype,
-            })
+            Err(unsupported_dtype(self.id, dtype))
         }
     }
     fn dtype(&self) -> Result<DType> {
@@ -335,6 +351,28 @@ pub(crate) fn factory(c: &Context) -> Result<Vec<InferredTensor>> {
     c.one(&shape, dtype)
 }
 
+pub(super) fn where_shape(
+    mask: &Shape,
+    mask_dtype: DType,
+    a: (&Shape, DType),
+    b: (&Shape, DType),
+) -> Result<Shape> {
+    require_mask(mask_dtype)?;
+    same_dtype(a.1, b.1)?;
+    mask.broadcast_shape_binary_op(a.0)?
+        .broadcast_shape_binary_op(b.0)
+}
+
+pub(super) fn powi_shape(base: &Shape, powers: &Shape, dtype: DType) -> Result<Shape> {
+    if !dtype.is_int() {
+        return Err(Error::InvalidArgument {
+            op: "powi",
+            reason: "expected integer powers",
+        });
+    }
+    base.broadcast_shape_binary_op(powers)
+}
+
 pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
     let x = c.x();
     let d = x.dims();
@@ -343,9 +381,9 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
     match c.id {
         Cast => c.one(d, c.dtype()?),
         WhereCond => {
-            require_mask(x.dtype)?;
-            same_dtype(c.xs[1].dtype, c.xs[2].dtype)?;
-            c.one(c.broadcast()?.dims(), c.xs[1].dtype)
+            let (a, b) = (&c.xs[1], &c.xs[2]);
+            let shape = where_shape(&x.shape, x.dtype, (&a.shape, a.dtype), (&b.shape, b.dtype))?;
+            c.one(shape.dims(), a.dtype)
         }
         MaskFill | MaskSelect | MaskedSoftmax => {
             require_mask(c.xs[1].dtype)?;
@@ -359,10 +397,7 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
             }
             c.like(s.dims())
         }
-        Powi => {
-            c.require(c.xs[1].dtype.is_int(), "expected integer powers")?;
-            c.like(c.broadcast()?.dims())
-        }
+        Powi => c.like(powi_shape(&x.shape, &c.xs[1].shape, c.xs[1].dtype)?.dims()),
         OneHot | OneHotFill | OneHotAs => {
             let mut out = d.to_vec();
             let n = c.n()?;

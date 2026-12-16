@@ -41,6 +41,12 @@ pub struct TensorDimIter {
     range: Range<usize>,
 }
 
+impl super::special::ViewOutput for TensorDimIter {
+    fn shares_inputs(&self, inputs: &[&Tensor]) -> bool {
+        self.input.same_storage(inputs[0])
+    }
+}
+
 impl Iterator for TensorDimIter {
     type Item = Result<Tensor>;
     fn next(&mut self) -> Option<Self::Item> {

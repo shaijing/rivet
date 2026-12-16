@@ -3,38 +3,37 @@ use super::CpuStorage;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::math::FloatElement;
 use super::utils::{ValidatedValues, map_pair, map_single};
-use crate::OpParams;
 use crate::backend::native::CpuElement;
 use crate::tensor::ops::{Pair, Unary};
 use crate::{DType, Error, Layout, Result, StridedIndex};
 
 cpu_kernels! { KERNELS;
     ALL => [
-        Relu: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Relu, id.name())),
-        Remainder: Point(|[(x, l), (y, r)], OpParams::None, id|
+        Relu: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Relu, id.name())),
+        Remainder: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::Remainder, id.name())),
-        Fmod: Point(|[(x, l), (y, r)], OpParams::None, id|
+        Fmod: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::Fmod, id.name())),
-        FloorDivide: Point(|[(x, l), (y, r)], OpParams::None, id|
+        FloorDivide: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::FloorDivide, id.name())),
-        Powi: Point(|[(x, l), (y, r)], OpParams::None, id|
+        Powi: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::Powi, id.name())),
         RemainderScalar: Composite,
         FmodScalar: Composite,
         FloorDivideScalar: Composite,
     ],
     INTEGERS => [
-        BitwiseAnd: Point(|[(x, l), (y, r)], OpParams::None, id|
+        BitwiseAnd: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::BitwiseAnd, id.name())),
-        BitwiseOr: Point(|[(x, l), (y, r)], OpParams::None, id|
+        BitwiseOr: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::BitwiseOr, id.name())),
-        BitwiseXor: Point(|[(x, l), (y, r)], OpParams::None, id|
+        BitwiseXor: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::BitwiseXor, id.name())),
-        BitwiseNot: Point(|[(x, l)], OpParams::None, id|
+        BitwiseNot: Point(|[(x, l)], id|
             x.numeric_unary(l, Unary::BitwiseNot, id.name())),
-        BitwiseLeftShift: Point(|[(x, l), (y, r)], OpParams::None, id|
+        BitwiseLeftShift: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::BitwiseLeftShift, id.name())),
-        BitwiseRightShift: Point(|[(x, l), (y, r)], OpParams::None, id|
+        BitwiseRightShift: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::BitwiseRightShift, id.name())),
         BitwiseAndScalar: Composite,
         BitwiseOrScalar: Composite,
@@ -49,36 +48,36 @@ cpu_kernels! { KERNELS;
             Ok((x.softmax(l, axis, None, true)?, None))),
         MaskedSoftmax: Axis(|[(x, l), (m, r)], axis|
             Ok((x.softmax(l, axis, Some((u8::cpu_storage_as_slice(m)?, r)), false)?, None))),
-        Sigmoid: Point(|[(x, l)], OpParams::None, id|
+        Sigmoid: Point(|[(x, l)], id|
             x.numeric_unary(l, Unary::Sigmoid, id.name())),
-        Sin: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Sin, id.name())),
-        Cos: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Cos, id.name())),
-        Tan: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Tan, id.name())),
-        Asin: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Asin, id.name())),
-        Acos: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Acos, id.name())),
-        Atan: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Atan, id.name())),
-        Atan2: Point(|[(x, l), (y, r)], OpParams::None, id|
+        Sin: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Sin, id.name())),
+        Cos: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Cos, id.name())),
+        Tan: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Tan, id.name())),
+        Asin: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Asin, id.name())),
+        Acos: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Acos, id.name())),
+        Atan: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Atan, id.name())),
+        Atan2: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::Atan2, id.name())),
-        Sinh: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Sinh, id.name())),
-        Cosh: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Cosh, id.name())),
-        Tanh: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Tanh, id.name())),
-        Asinh: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Asinh, id.name())),
-        Acosh: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Acosh, id.name())),
-        Atanh: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Atanh, id.name())),
-        Hypot: Point(|[(x, l), (y, r)], OpParams::None, id|
+        Sinh: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Sinh, id.name())),
+        Cosh: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Cosh, id.name())),
+        Tanh: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Tanh, id.name())),
+        Asinh: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Asinh, id.name())),
+        Acosh: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Acosh, id.name())),
+        Atanh: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Atanh, id.name())),
+        Hypot: Point(|[(x, l), (y, r)], id|
             x.numeric_pair(l, y, r, Pair::Hypot, id.name())),
-        Erf: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Erf, id.name())),
-        Deg2Rad: Point(|[(x, l)], OpParams::None, id|
+        Erf: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Erf, id.name())),
+        Deg2Rad: Point(|[(x, l)], id|
             x.numeric_unary(l, Unary::Deg2Rad, id.name())),
-        Rad2Deg: Point(|[(x, l)], OpParams::None, id|
+        Rad2Deg: Point(|[(x, l)], id|
             x.numeric_unary(l, Unary::Rad2Deg, id.name())),
-        Silu: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Silu, id.name())),
-        Gelu: Point(|[(x, l)], OpParams::None, id| x.numeric_unary(l, Unary::Gelu, id.name())),
-        GeluErf: Point(|[(x, l)], OpParams::None, id|
+        Silu: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Silu, id.name())),
+        Gelu: Point(|[(x, l)], id| x.numeric_unary(l, Unary::Gelu, id.name())),
+        GeluErf: Point(|[(x, l)], id|
             x.numeric_unary(l, Unary::GeluErf, id.name())),
-        LeakyRelu: Point(|[(x, l)], OpParams::NegativeSlope(a), id|
-            x.numeric_unary(l, Unary::LeakyRelu(*a), id.name())),
-        Softplus: Point(|[(x, l)], OpParams::None, id|
+        LeakyRelu: Parameter(|(x, l), a, id|
+            x.numeric_unary(l, Unary::LeakyRelu(a), id.name())),
+        Softplus: Point(|[(x, l)], id|
             x.numeric_unary(l, Unary::Softplus, id.name())),
         Atan2Scalar: Composite,
         HypotScalar: Composite,

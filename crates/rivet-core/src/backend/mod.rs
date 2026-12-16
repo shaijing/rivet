@@ -3,11 +3,9 @@
 //! row-major order and produces independent storage on the destination.
 
 mod definition;
-mod dispatch;
 pub mod native;
 
 pub use definition::{KernelDef, KernelSignature};
-pub(crate) use dispatch::{KernelExecutor, Operand};
 
 use crate::{DType, Error, Layout, OpId, Result, Shape, TensorElement};
 

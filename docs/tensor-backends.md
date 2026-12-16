@@ -141,7 +141,7 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Public operations, parameters, input checks and view construction | [tensor/ops](../crates/rivet-core/src/tensor/ops/mod.rs) |
 | Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
-| Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [execution signatures](../crates/rivet-core/src/backend/dispatch.rs) |
+| Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [fixed-arity kernels](../crates/rivet-core/src/tensor/ops/typed.rs) and [special contracts](../crates/rivet-core/src/tensor/ops/special.rs) |
 | CPU dispatch | [storage and layouts](../crates/rivet-core/src/backend/native/dispatch/mod.rs), [whole operands](../crates/rivet-core/src/backend/native/kernels/matmul.rs), [factories](../crates/rivet-core/src/backend/native/kernels/factory.rs), [mutations](../crates/rivet-core/src/backend/native/kernels/linalg.rs), [joins](../crates/rivet-core/src/backend/native/kernels/join.rs), [indexing](../crates/rivet-core/src/backend/native/kernels/index.rs) |
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
 | Typed methods and scalar specialization | [typed](../crates/rivet-core/src/backend/native/dispatch/typed.rs), [linear](../crates/rivet-core/src/backend/native/dispatch/linear.rs) |
@@ -167,9 +167,9 @@ records the public key, family, primary Rust method, schema and inference rule.
 The method supplies the key by default. For example, the `cast` key
 explicitly points to `Tensor::to_dtype`.
 
-Add the identifier and family to `register_ops!` in
-[registry.rs](../crates/rivet-core/src/tensor/ops/registry.rs). This sets
-the enumeration order for `OpId::all()`, `OP_DEFS` and Python queries.
+Assign the operation a unique numeric slot in its family's `define_ops!`
+declaration. Register new families in [registry.rs](../crates/rivet-core/src/tensor/ops/registry.rs).
+Slots determine the order of `OpId::all()`, `OP_DEFS` and Python queries.
 The compiler checks for missing definitions, unused registrations and
 duplicate keys. Register CPU support separately in the owning backend module.
 For example, the native spatial module includes `Conv2d` in the `FLOATS`
@@ -189,7 +189,7 @@ For example, the spatial family declares the optional bias in the operand
 count and keeps convolution options separate.
 
 ```rust,ignore
-Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured;
+198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured;
 ```
 
 Use `OpId::Conv2d.definition().family.name()` for the family string.
@@ -260,30 +260,23 @@ y = Tensor.apply("add", [x, x])
 values, indices = Tensor.apply("topk_with_indices", [y], k=2, dim=-1)
 ```
 
-`Tensor::apply` delegates to `OpDef::execute`. The executor checks operand
-counts and parameters, infers output metadata and validates the result.
-The final marker in each declaration selects the execution path.
+Named methods call typed Rust implementations directly. For runtime keys,
+`Tensor::apply` delegates to `OpDef::execute`. Its generated adapter checks
+arity and decodes parameters before calling the same implementation.
 
 ```rust,ignore
-Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Native;
-Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, Planned;
-Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Axis(scalar_identity);
+210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
+28: Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto;
+70: Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Typed(Axis);
 ```
 
-`OpDef::execute` calls the appropriate `KernelExecutor` method directly.
-`Native` uses borrowed fixed-arity inference and calls `dispatch_point`.
-`Planned` calls `dispatch_point` or passes a reduction plan and a single
-operand to `dispatch_reduction`. `Axis` passes a normalized axis to
-`dispatch_axis` for scans and softmax.
-
-Declarations can specify when execution returns the original storage.
-`Native(reuse_empty)` covers empty inputs, `Axis(scalar_identity)` covers
-scalar inputs and `Planned(empty_axes_identity)` covers empty reduction
-axis lists.
+For these declarations, `define_ops!` generates a marker implementing
+`TensorOp`. Its associated types specify inputs, parameters, plan and output.
+`execute::<Op>()` selects the device, validates inputs and computes the plan.
+An identity rule can return the original storage, for example for a scalar
+cumulative sum. Otherwise the device runs its `Kernel<Op>` implementation.
 Reduction execution and metadata inference share a plan that resolves
-signed axes, output shape, keepdim and correction. CPU kernels retain
-specialized single-axis and global paths. The CPU registry checks direct
-dispatch registrations against frontend definitions at compile time.
+signed axes, output shape, keepdim and correction.
 
 All elementwise, numerics and reductions operations accept `apply`. For
 example, `Tensor.apply("sum_dims", [x], dims=(-1,), keepdim=True)` retains
@@ -356,8 +349,8 @@ operand in the schema. The second operand has an explicit access mode.
 
 | Operations | Rust operand | Python argument |
 | --- | --- | --- |
-| `scale` | `ExclusiveOperand::None` | Omit `other` |
-| `axpy`, `axpby`, `copy_from` | `ExclusiveOperand::Read(&x)` | A `Tensor` |
+| `scale` | `ExclusiveOperand::Read(&[])` | Omit `other` |
+| `axpy`, `axpby`, `copy_from` | `ExclusiveOperand::Read(&[&x])` | A `Tensor` |
 | `rotate`, `swap` | `ExclusiveOperand::Write(&mut y)` | A distinct `ExclusiveTensor` |
 
 Python's `ExclusiveTensor(source)` copies logical elements once so the
@@ -378,14 +371,11 @@ assert result.numpy().tolist() == [[5.0] * 3] * 2
 
 ### Structured operations
 
-The `Structured` marker selects a backend kernel that receives the original
-operands and the inferred output specification. Each operand retains its
-own shape and strides. For example, matrix multiplication takes inputs of
-shape `[m, k]` and `[k, n]` and allocates a result of shape `[m, n]`.
-The compiler checks that the CPU registry has a compatible execution signature.
-This path also handles broadcast matrix products, indexing kernels and
-flips. Repeated flip axes cancel in pairs, including equivalent signed
-axis numbers.
+`Typed(Structured)` matrix kernels receive fixed-size operand arrays and
+a concrete output shape. Each input retains its own shape and strides.
+Other structured operations use `OutputKernel` with `OpParams` and an
+inferred output specification. The frontend checks the typed result against
+that specification, including each component of multi-output results.
 
 The `Join` marker uses the same borrowed shape plan for metadata inference
 and execution of `cat` and `stack`. A stack axis refers to the output rank.
@@ -536,38 +526,22 @@ assembles the backend modules' declarations into `CPU_KERNELS` at compile
 time. Each `KernelDef` records the operation ID and supported primary data
 types. Its slot is indexed by the same `OpId` as `OP_DEFS`. This includes
 factories, transfers, exclusive operations and operations currently implemented
-by typed tensor methods over CPU storage. The same declarations generate
-private CPU execution bindings. `Device::kernel` exposes capability metadata.
-The internal `Device::execution_kernel` resolves a statically dispatched
-`KernelExecutor` only for direct execution. Both refer to the same metadata.
+by typed tensor methods over CPU storage. The same declarations generate trait
+implementations. `Device::kernel` exposes capability metadata.
 
-In a family’s `cpu_kernels!` declaration, point kernels match storage and
-layout pairs along with their `OpParams` pattern. The `Axis` signature receives
-a normalized axis for scans and softmax. For example,
-`Cumsum: Axis(|[(x, l)], axis| x.scan(l, axis, Scan::Sum))` binds the sum scan.
-Reduction functions receive one storage and layout pair and a validated
-reduction plan. Their registrations select the single-axis, global or grouped
-implementation and specify whether to return a second output.
-The compiler checks the function type and the registry checks compatibility
-with the frontend executor. `KernelDef.signature` describes the calling
-convention. Every entry in `CPU_KERNELS` has `function_bound` set to true,
-including adapters that call typed methods.
-Python exposes these as `kernel_signature` and `function_bound` through
+```rust,ignore
+Add: Point(|[(x, l), (y, r)]| x.binary(l, y, r, BinaryOp::Add)),
+Cumsum: Axis(|[(x, l)], axis| x.scan(l, axis, Scan::Sum)),
+Matmul: TypedStructured(|[x, y], shape| matmul(x, y, shape)),
+```
+
+The compiler checks each implementation against the frontend contract.
+Point kernels receive storage and layout pairs. Axis kernels also receive
+a normalized axis. Reduction kernels use a validated plan to select a
+single-axis, global or grouped implementation. Factory and exclusive
+contracts carry generator state and mutable destinations where required.
+Python exposes `kernel_signature` and `function_bound` through
 `Tensor.op_info()` and `Tensor.op_registry()`.
-
-Structured kernels declare their parameter pattern and implementation together
-in the owning family. For example, the matrix family registers
-`Matmul: Structured(|xs, OpParams::None, shape| matmul(xs[0], xs[1], shape()?))`.
-The binding checks parameters before calling the implementation. The `shape`
-closure resolves a concrete output only when needed. A fourth argument can
-provide the operation ID for dtype errors.
-
-Factory bindings match the input slice, parameters and generator together.
-For example, `RandLike` requires one tensor and a generator. Exclusive bindings
-declare whether a second operand is absent, borrowed for reading or borrowed
-for writing. Index kernels match their input slices before accessing storage.
-Cat and stack share a copy kernel after the frontend resolves the output shape
-and normalizes the axis.
 
 Views and composites have empty kernel slots. CPU views support all storage
 types. Each family declares its composite dtype contracts alongside its
@@ -612,8 +586,8 @@ and every composite has a dtype rule. Views need no CPU registration.
    [BackendDevice](../crates/rivet-core/src/backend/mod.rs). Implement `kernel` for direct
    registrations and `supported_dtypes` to include views and composites.
    Keep bindings and implementations in the backend’s own directory.
-   Implement `KernelExecutor` for its resolved kernels and route them through
-   `Device::execution_kernel` using a common concrete executor type.
+   Implement `Kernel<Op>` and the relevant special contracts for the device.
+   Add the device to the corresponding execution matches.
    The default kernel lookup returns `None`. Synchronization must surface deferred errors.
    CPU completes work synchronously.
 2. Implement [BackendStorage](../crates/rivet-core/src/backend/mod.rs) for

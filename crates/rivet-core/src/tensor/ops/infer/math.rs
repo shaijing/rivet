@@ -56,15 +56,7 @@ pub(crate) fn reduction_plan(id: OpId, d: &[usize], p: &InferOptions) -> Result<
             (0..rank).collect()
         }
         MaskedMean | MaskedSum if p.dims.is_none() && p.dim.is_none() => (0..rank).collect(),
-        LogSumExp | LogSumExpDims | LogSumExpKeepdim => {
-            let mut a = dims()?
-                .iter()
-                .map(|&i| resolve(i, rank))
-                .collect::<Result<Vec<_>>>()?;
-            a.sort_unstable();
-            a.dedup();
-            a
-        }
+        LogSumExp | LogSumExpDims | LogSumExpKeepdim => log_sum_exp_axes(dims()?, rank)?,
         _ if p.dims.is_some() && id.definition().schema.parameters.contains(&"dims") => {
             axes(dims()?, rank)?
         }
@@ -74,6 +66,70 @@ pub(crate) fn reduction_plan(id: OpId, d: &[usize], p: &InferOptions) -> Result<
         )?],
     };
     selected.sort_unstable();
+    let correction = if id.definition().schema.parameters.contains(&"correction") {
+        p.correction.unwrap_or(1)
+    } else {
+        1
+    };
+    let keep = p.keepdim && id.definition().schema.parameters.contains(&"keepdim");
+    finish_reduction(id, d, selected, correction, keep)
+}
+
+// Fixed single-output reductions either select one axis or reduce all axes.
+// Their schema has no correction or keepdim option.
+pub(crate) fn fixed_reduction(id: OpId, d: &[usize], dim: Option<isize>) -> Result<ReductionPlan> {
+    let selected = match dim {
+        Some(axis) => vec![resolve(axis, d.len())?],
+        None => (0..d.len()).collect(),
+    };
+    finish_reduction(id, d, selected, 1, false)
+}
+
+pub(crate) fn dims_plan(
+    id: OpId,
+    d: &[usize],
+    dims: &[isize],
+    keep: bool,
+) -> Result<ReductionPlan> {
+    let selected = if matches!(id, LogSumExp | LogSumExpDims | LogSumExpKeepdim) {
+        log_sum_exp_axes(dims, d.len())?
+    } else {
+        let mut axes = axes(dims, d.len())?;
+        axes.sort_unstable();
+        axes
+    };
+    finish_reduction(id, d, selected, 1, keep)
+}
+
+fn log_sum_exp_axes(dims: &[isize], rank: usize) -> Result<Vec<usize>> {
+    let mut axes = dims
+        .iter()
+        .map(|&i| resolve(i, rank))
+        .collect::<Result<Vec<_>>>()?;
+    axes.sort_unstable();
+    axes.dedup();
+    Ok(axes)
+}
+
+pub(crate) fn stats_plan(
+    id: OpId,
+    d: &[usize],
+    dims: &[isize],
+    keep: bool,
+    correction: usize,
+) -> Result<ReductionPlan> {
+    let mut selected = axes(dims, d.len())?;
+    selected.sort_unstable();
+    finish_reduction(id, d, selected, correction, keep)
+}
+
+fn finish_reduction(
+    id: OpId,
+    d: &[usize],
+    selected: Vec<usize>,
+    correction: usize,
+    keep: bool,
+) -> Result<ReductionPlan> {
     if matches!(
         id,
         Min | Max
@@ -106,11 +162,6 @@ pub(crate) fn reduction_plan(id: OpId, d: &[usize], p: &InferOptions) -> Result<
     {
         return Err(Error::EmptyReduction { op: id.name(), dim });
     }
-    let correction = if id.definition().schema.parameters.contains(&"correction") {
-        p.correction.unwrap_or(1)
-    } else {
-        1
-    };
     if matches!(
         id,
         Var | VarKeepdim
@@ -152,7 +203,7 @@ pub(crate) fn reduction_plan(id: OpId, d: &[usize], p: &InferOptions) -> Result<
             | ArgMinKeepdim
             | ArgMaxKeepdim
             | LogSumExpKeepdim
-    ) || (p.keepdim && id.definition().schema.parameters.contains(&"keepdim"));
+    ) || keep;
     let shape = Shape::from(d).reduced(&selected, keep);
     Ok(ReductionPlan {
         axes: selected,

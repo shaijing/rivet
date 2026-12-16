@@ -1,7 +1,6 @@
 //! Bind calls that need borrowed indices or mutable state.
 use super::execute::invalid_params;
-use crate::backend::KernelExecutor;
-use crate::{AdvancedIndex, ExclusiveTensor, OpId, OpParams, OpResult, Result, Tensor, TensorSpec};
+use crate::{AdvancedIndex, ExclusiveTensor, OpId, OpParams, OpResult, Result, Tensor};
 
 pub(crate) fn advanced(xs: &[&Tensor], p: &OpParams) -> Result<OpResult> {
     let OpParams::Advanced {
@@ -60,47 +59,6 @@ impl ExclusiveTensor {
     ) -> Result<()> {
         let def = id.definition();
         let execute = def.binding.exclusive_fn.ok_or_else(|| invalid_params(id))?;
-        execute(self, id, other, params)
-    }
-
-    pub(super) fn execute_mutation(
-        &mut self,
-        id: OpId,
-        other: ExclusiveOperand<'_>,
-        params: &OpParams,
-    ) -> Result<()> {
-        let def = id.definition();
-        let spec = |x: &Self| TensorSpec::new(x.layout.shape(), x.dtype, x.device.clone());
-        let lhs = spec(self);
-        let opts = params.infer_options();
-        match &other {
-            // Keep the common fixed arities on the stack.
-            ExclusiveOperand::Read([]) => {
-                def.infer(&[lhs], &opts)?;
-            }
-            ExclusiveOperand::Read([x]) => {
-                def.infer(&[lhs, x.spec()], &opts)?;
-            }
-            ExclusiveOperand::Read([x, y]) => {
-                def.infer(&[lhs, x.spec(), y.spec()], &opts)?;
-            }
-            ExclusiveOperand::Read(xs) => {
-                if !def.schema.inputs.accepts(xs.len() + 1) {
-                    return Err(invalid_params(id));
-                }
-                let inputs: Vec<_> = std::iter::once(lhs)
-                    .chain(xs.iter().map(|x| x.spec()))
-                    .collect();
-                def.infer(&inputs, &opts)?;
-            }
-            ExclusiveOperand::Write(x) => {
-                def.infer(&[lhs, spec(x)], &opts)?;
-            }
-        }
-        let kernel = self
-            .device
-            .execution_kernel(id)
-            .ok_or_else(|| invalid_params(id))?;
-        kernel.dispatch_exclusive(self, other, params)
+        execute(self, other, params)
     }
 }

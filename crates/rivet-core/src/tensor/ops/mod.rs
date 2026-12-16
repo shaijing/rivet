@@ -31,12 +31,14 @@ mod reductions;
 mod registry;
 mod sampling;
 pub(crate) mod stateful;
+pub(crate) mod typed;
 pub use stateful::ExclusiveOperand;
 mod schema;
 mod sequence;
 pub(super) mod slice;
 mod spatial;
 mod spec;
+pub(crate) mod special;
 mod spectral;
 mod view;
 

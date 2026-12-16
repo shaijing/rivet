@@ -7,7 +7,7 @@ cpu_kernels! { KERNELS;
     FLOATS => [
         Quantize: Structured(|[x, scale, zero], OpParams::Quantize { axis }, _shape|
             x.quantize(scale, zero, *axis)),
-        QuantizeDynamic: Structured(optional_axis, quantize_dynamic),
+        QuantizeDynamic: Output(optional_axis, quantize_dynamic),
     ],
     MASK => [
         Dequantize: Structured(|[x, scale, zero], OpParams::Dequantize { axis, dtype }, _shape|

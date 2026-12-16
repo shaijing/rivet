@@ -1,6 +1,6 @@
 //! Probability transforms, elementary functions and integer operators.
 use crate::tensor::Tensor;
-use crate::{OpId, OpParams, Result, TensorElement};
+use crate::{Result, TensorElement};
 
 macro_rules! numeric_ops {
     (
@@ -10,24 +10,24 @@ macro_rules! numeric_ops {
         super::define_ops! { Numerics;
             /// Normalize each lane along `dim`. Infinite maxima share the probability
             /// equally. Any NaN makes the full lane NaN.
-            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Axis, auto;
+            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto;
             /// Compute log probabilities directly from centered values, including
             /// logits for which the ordinary softmax would underflow.
-            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Axis, auto;
+            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto;
             /// U8 nonzero entries participate. Masked positions are always zero,
             /// including in lanes with no enabled positions or with an active NaN.
-            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Axis, auto;
-            165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Native;
+            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Typed(Axis), auto;
+            165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Typed(Point);
             /// Raise bases to broadcastable integer exponents. Floating bases accept
             /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
-            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Planned, auto;
+            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Typed(Point), auto;
             $(
                 /// Apply the operation elementwise, preserving the input dtype.
-                $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
+                $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
             )+
             $(
               /// Apply the operation with a broadcastable tensor of the same dtype.
-              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Native, auto;
+              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Typed(Point), auto;
               $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, scalar;)+
         }
 
@@ -89,10 +89,6 @@ numeric_ops! {
 impl Tensor {
     /// Scale negative values by `negative_slope`.
     pub fn leaky_relu(&self, negative_slope: f64) -> Result<Self> {
-        Self::apply_one(
-            OpId::LeakyRelu,
-            &[self],
-            &OpParams::NegativeSlope(negative_slope),
-        )
+        crate::tensor::ops::typed::execute::<markers::LeakyRelu>([self], negative_slope)
     }
 }

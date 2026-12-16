@@ -2,8 +2,8 @@
 //! view and write directly in the requested output order.
 use crate::tensor::Tensor;
 
+use crate::OpParams;
 use crate::{Error, Result};
-use crate::{OpId, OpParams};
 
 crate::tensor::ops::define_ops! { Spatial;
     175: MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op, Structured;
@@ -37,8 +37,7 @@ fn invalid(op: &'static str, reason: &'static str) -> Error {
 impl Tensor {
     /// Mean of each pooling window, optionally counting zero padding.
     pub fn avg_pool2d(&self, options: Pool2dOptions, count_include_pad: bool) -> Result<Self> {
-        Self::apply_one(
-            OpId::AvgPool2d,
+        crate::tensor::ops::special::output::<markers::AvgPool2d>(
             &[self],
             &OpParams::AvgPool {
                 options,
@@ -49,36 +48,35 @@ impl Tensor {
 
     /// Maximum of the in-bounds elements in each pooling window.
     pub fn max_pool2d(&self, options: Pool2dOptions) -> Result<Self> {
-        Self::apply_one(OpId::MaxPool2d, &[self], &OpParams::MaxPool { options })
+        crate::tensor::ops::special::output::<markers::MaxPool2d>(
+            &[self],
+            &OpParams::MaxPool { options },
+        )
     }
 
     pub fn adaptive_avg_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
-        Self::apply_one(
-            OpId::AdaptiveAvgPool2d,
+        crate::tensor::ops::special::output::<markers::AdaptiveAvgPool2d>(
             &[self],
             &OpParams::Size2d { size, layout },
         )
     }
 
     pub fn adaptive_max_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
-        Self::apply_one(
-            OpId::AdaptiveMaxPool2d,
+        crate::tensor::ops::special::output::<markers::AdaptiveMaxPool2d>(
             &[self],
             &OpParams::Size2d { size, layout },
         )
     }
 
     pub fn interpolate1d(&self, size: usize, options: ResizeOptions) -> Result<Self> {
-        Self::apply_one(
-            OpId::Interpolate1d,
+        crate::tensor::ops::special::output::<markers::Interpolate1d>(
             &[self],
             &OpParams::Resize1d { size, options },
         )
     }
 
     pub fn interpolate2d(&self, size: [usize; 2], options: ResizeOptions) -> Result<Self> {
-        Self::apply_one(
-            OpId::Interpolate2d,
+        crate::tensor::ops::special::output::<markers::Interpolate2d>(
             &[self],
             &OpParams::Resize2d { size, options },
         )
@@ -124,8 +122,7 @@ impl Tensor {
     /// Sample normalized (x,y) locations. The grid shape is `[N,H,W,2]` or
     /// `[H,W,2]` for unbatched images, regardless of the image layout.
     pub fn grid_sample_2d(&self, grid: &Self, options: GridSampleOptions) -> Result<Self> {
-        Self::apply_one(
-            OpId::GridSample2d,
+        crate::tensor::ops::special::output::<markers::GridSample2d>(
             &[self, grid],
             &OpParams::Grid { options },
         )
@@ -139,13 +136,15 @@ impl Tensor {
         options: ConvOptions<1>,
     ) -> Result<Self> {
         if let Some(bias) = bias {
-            Self::apply_one(
-                OpId::Conv1d,
+            crate::tensor::ops::special::output::<markers::Conv1d>(
                 &[self, weight, bias],
                 &OpParams::Conv1d { options },
             )
         } else {
-            Self::apply_one(OpId::Conv1d, &[self, weight], &OpParams::Conv1d { options })
+            crate::tensor::ops::special::output::<markers::Conv1d>(
+                &[self, weight],
+                &OpParams::Conv1d { options },
+            )
         }
     }
 
@@ -157,13 +156,15 @@ impl Tensor {
         options: ConvOptions<2>,
     ) -> Result<Self> {
         if let Some(bias) = bias {
-            Self::apply_one(
-                OpId::Conv2d,
+            crate::tensor::ops::special::output::<markers::Conv2d>(
                 &[self, weight, bias],
                 &OpParams::Conv2d { options },
             )
         } else {
-            Self::apply_one(OpId::Conv2d, &[self, weight], &OpParams::Conv2d { options })
+            crate::tensor::ops::special::output::<markers::Conv2d>(
+                &[self, weight],
+                &OpParams::Conv2d { options },
+            )
         }
     }
 
@@ -175,14 +176,12 @@ impl Tensor {
         options: ConvOptions<1>,
     ) -> Result<Self> {
         if let Some(bias) = bias {
-            Self::apply_one(
-                OpId::ConvTranspose1d,
+            crate::tensor::ops::special::output::<markers::ConvTranspose1d>(
                 &[self, weight, bias],
                 &OpParams::Conv1d { options },
             )
         } else {
-            Self::apply_one(
-                OpId::ConvTranspose1d,
+            crate::tensor::ops::special::output::<markers::ConvTranspose1d>(
                 &[self, weight],
                 &OpParams::Conv1d { options },
             )
@@ -197,14 +196,12 @@ impl Tensor {
         options: ConvOptions<2>,
     ) -> Result<Self> {
         if let Some(bias) = bias {
-            Self::apply_one(
-                OpId::ConvTranspose2d,
+            crate::tensor::ops::special::output::<markers::ConvTranspose2d>(
                 &[self, weight, bias],
                 &OpParams::Conv2d { options },
             )
         } else {
-            Self::apply_one(
-                OpId::ConvTranspose2d,
+            crate::tensor::ops::special::output::<markers::ConvTranspose2d>(
                 &[self, weight],
                 &OpParams::Conv2d { options },
             )
@@ -219,8 +216,7 @@ impl Tensor {
                 rank: self.rank().saturating_sub(1),
             });
         }
-        Self::apply_one(
-            OpId::Fold,
+        crate::tensor::ops::special::output::<markers::Fold>(
             &[self],
             &OpParams::Fold {
                 dim: dim as isize,
@@ -238,8 +234,7 @@ impl Tensor {
         kernel_size: [usize; 2],
         options: ConvOptions<2>,
     ) -> Result<Self> {
-        Self::apply_one(
-            OpId::Fold2d,
+        crate::tensor::ops::special::output::<markers::Fold2d>(
             &[self],
             &OpParams::Fold2d {
                 output_size,

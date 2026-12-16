@@ -1,57 +1,56 @@
-use super::{OpId, OpParams, OpScalar};
 use crate::tensor::Tensor;
 use crate::{Error, Result, TensorElement};
 
 crate::tensor::ops::define_ops! { Elementwise;
-    2: Exp => Tensor::exp, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    3: Log => Tensor::log, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    4: Log1p => Tensor::log1p, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    5: Expm1 => Tensor::expm1, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    6: Sqrt => Tensor::sqrt, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    7: Recip => Tensor::recip, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    8: Rsqrt => Tensor::rsqrt, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
+    2: Exp => Tensor::exp, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    3: Log => Tensor::log, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    4: Log1p => Tensor::log1p, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    5: Expm1 => Tensor::expm1, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    6: Sqrt => Tensor::sqrt, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    7: Recip => Tensor::recip, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    8: Rsqrt => Tensor::rsqrt, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
     /// Raises each element of `self` to the matching element of `rhs`.
-    12: Pow => Tensor::pow, Kernel, Fixed(2) -> Tensor [] => strict, Native, auto;
-    13: Powf => Tensor::powf, Kernel, Fixed(1) -> Tensor [exponent] => preserve, Native(reuse_empty);
-    14: Elu => Tensor::elu, Kernel, Fixed(1) -> Tensor [alpha] => preserve, Native(reuse_empty);
-    39: WhereCond => Tensor::where_cond, Kernel, Fixed(3) -> Tensor [] => special, Planned;
-    40: Minimum => Tensor::minimum, Kernel, Fixed(2) -> Tensor [] => strict, Native, auto;
-    41: Maximum => Tensor::maximum, Kernel, Fixed(2) -> Tensor [] => strict, Native, auto;
+    12: Pow => Tensor::pow, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
+    13: Powf => Tensor::powf, Kernel, Fixed(1) -> Tensor [exponent] => preserve, Typed(Point);
+    14: Elu => Tensor::elu, Kernel, Fixed(1) -> Tensor [alpha] => preserve, Typed(Point);
+    39: WhereCond => Tensor::where_cond, Kernel, Fixed(3) -> Tensor [] => special, Typed(Point);
+    40: Minimum => Tensor::minimum, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
+    41: Maximum => Tensor::maximum, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
     42: Clamp => Tensor::clamp, Composite, Fixed(1) -> Tensor [min, max] => preserve, clamp;
     43: ClampMin => Tensor::clamp_min, Composite, Fixed(1) -> Tensor [value] => preserve, scalar;
     44: ClampMax => Tensor::clamp_max, Composite, Fixed(1) -> Tensor [value] => preserve, scalar;
     45: Square => Tensor::square, Composite, Fixed(1) -> Tensor [] => preserve, unary;
-    46: Floor => Tensor::floor, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    47: Ceil => Tensor::ceil, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
+    46: Floor => Tensor::floor, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    47: Ceil => Tensor::ceil, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
     48: Round => Tensor::round, Composite, Fixed(1) -> Tensor [] => preserve, unary;
-    49: RoundTo => Tensor::round_to, Kernel, Fixed(1) -> Tensor [decimals] => preserve, Native;
-    50: Trunc => Tensor::trunc, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    51: Sign => Tensor::sign, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Native, auto;
-    211: Sub => Tensor::sub, Kernel, Fixed(2) -> Tensor [] => strict, Native, auto;
-    212: Mul => Tensor::mul, Kernel, Fixed(2) -> Tensor [] => strict, Native, auto;
-    213: Div => Tensor::div, Kernel, Fixed(2) -> Tensor [] => strict, Native, auto;
-    214: Neg => Tensor::neg, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    215: Abs => Tensor::abs, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
-    216: Affine => Tensor::affine, Kernel, Fixed(1) -> Tensor [mul, add] => preserve, Native(reuse_empty);
-    217: Eq => Tensor::eq, Kernel, Fixed(2) -> Tensor [] => predicate, Native, auto;
-    218: Ne => Tensor::ne, Kernel, Fixed(2) -> Tensor [] => predicate, Native, auto;
-    219: Lt => Tensor::lt, Kernel, Fixed(2) -> Tensor [] => predicate, Native, auto;
-    220: Le => Tensor::le, Kernel, Fixed(2) -> Tensor [] => predicate, Native, auto;
-    221: Gt => Tensor::gt, Kernel, Fixed(2) -> Tensor [] => predicate, Native, auto;
-    222: Ge => Tensor::ge, Kernel, Fixed(2) -> Tensor [] => predicate, Native, auto;
-    225: AddScalar => Tensor::add_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Native, auto;
-    226: SubScalar => Tensor::sub_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Native, auto;
-    227: MulScalar => Tensor::mul_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Native, auto;
-    228: DivScalar => Tensor::div_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Native, auto;
-    231: MinimumScalar => Tensor::minimum_scalar, Kernel, Fixed(1) -> Tensor [value] => preserve, Native, auto;
-    232: MaximumScalar => Tensor::maximum_scalar, Kernel, Fixed(1) -> Tensor [value] => preserve, Native, auto;
-    233: EqScalar => Tensor::eq_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Native, auto;
-    234: NeScalar => Tensor::ne_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Native, auto;
-    235: LtScalar => Tensor::lt_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Native, auto;
-    236: LeScalar => Tensor::le_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Native, auto;
-    237: GtScalar => Tensor::gt_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Native, auto;
-    238: GeScalar => Tensor::ge_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Native, auto;
+    49: RoundTo => Tensor::round_to, Kernel, Fixed(1) -> Tensor [decimals] => preserve, Typed(Point);
+    50: Trunc => Tensor::trunc, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    51: Sign => Tensor::sign, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
+    211: Sub => Tensor::sub, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
+    212: Mul => Tensor::mul, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
+    213: Div => Tensor::div, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
+    214: Neg => Tensor::neg, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    215: Abs => Tensor::abs, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+    216: Affine => Tensor::affine, Kernel, Fixed(1) -> Tensor [mul, add] => preserve, Typed(Point);
+    217: Eq => Tensor::eq, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto;
+    218: Ne => Tensor::ne, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto;
+    219: Lt => Tensor::lt, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto;
+    220: Le => Tensor::le, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto;
+    221: Gt => Tensor::gt, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto;
+    222: Ge => Tensor::ge, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto;
+    225: AddScalar => Tensor::add_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Typed(Point), auto;
+    226: SubScalar => Tensor::sub_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Typed(Point), auto;
+    227: MulScalar => Tensor::mul_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Typed(Point), auto;
+    228: DivScalar => Tensor::div_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Typed(Point), auto;
+    231: MinimumScalar => Tensor::minimum_scalar, Kernel, Fixed(1) -> Tensor [value] => preserve, Typed(Point), auto;
+    232: MaximumScalar => Tensor::maximum_scalar, Kernel, Fixed(1) -> Tensor [value] => preserve, Typed(Point), auto;
+    233: EqScalar => Tensor::eq_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto;
+    234: NeScalar => Tensor::ne_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto;
+    235: LtScalar => Tensor::lt_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto;
+    236: LeScalar => Tensor::le_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto;
+    237: GtScalar => Tensor::gt_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto;
+    238: GeScalar => Tensor::ge_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto;
     243: BroadcastAdd => Tensor::broadcast_add, Composite, Fixed(2) -> Tensor [] => broadcast, binary;
     244: BroadcastSub => Tensor::broadcast_sub, Composite, Fixed(2) -> Tensor [] => broadcast, binary;
     245: BroadcastMul => Tensor::broadcast_mul, Composite, Fixed(2) -> Tensor [] => broadcast, binary;
@@ -97,7 +96,11 @@ super::definition::op_enum! {
 }
 
 impl Tensor {
-    fn broadcast_binary(&self, rhs: &Self, op: OpId) -> Result<Self> {
+    fn broadcast_binary(
+        &self,
+        rhs: &Self,
+        op: impl FnOnce(&Self, &Self) -> Result<Self>,
+    ) -> Result<Self> {
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -110,59 +113,65 @@ impl Tensor {
         let shape = self.shape().broadcast_shape_binary_op(rhs.shape())?;
         let lhs = self.broadcast_as(shape.clone())?;
         let rhs = rhs.broadcast_as(shape)?;
-        Self::apply_tensor(op, &[&lhs, &rhs])
+        op(&lhs, &rhs)
     }
 
     pub fn broadcast_add(&self, rhs: &Self) -> Result<Self> {
-        self.broadcast_binary(rhs, OpId::Add)
+        self.broadcast_binary(rhs, Self::add)
     }
 
     pub fn broadcast_sub(&self, rhs: &Self) -> Result<Self> {
-        self.broadcast_binary(rhs, OpId::Sub)
+        self.broadcast_binary(rhs, Self::sub)
     }
 
     pub fn broadcast_mul(&self, rhs: &Self) -> Result<Self> {
-        self.broadcast_binary(rhs, OpId::Mul)
+        self.broadcast_binary(rhs, Self::mul)
     }
 
     pub fn broadcast_div(&self, rhs: &Self) -> Result<Self> {
-        self.broadcast_binary(rhs, OpId::Div)
+        self.broadcast_binary(rhs, Self::div)
     }
 
     /// Applies `value * mul + add` element-wise in the tensor's dtype.
     pub fn affine(&self, mul: f64, add: f64) -> Result<Self> {
-        Self::apply_one(OpId::Affine, &[self], &OpParams::Affine { mul, add })
+        crate::tensor::ops::typed::execute::<markers::Affine>([self], (mul, add))
     }
 
     /// Applies the Exponential Linear Unit function element-wise.
     pub fn elu(&self, alpha: f64) -> Result<Self> {
-        Self::apply_one(OpId::Elu, &[self], &OpParams::Alpha(alpha))
+        crate::tensor::ops::typed::execute::<markers::Elu>([self], alpha)
     }
 
     /// Raises every element to a scalar floating-point exponent.
     pub fn powf(&self, exponent: f64) -> Result<Self> {
-        Self::apply_one(OpId::Powf, &[self], &OpParams::Exponent(exponent))
+        crate::tensor::ops::typed::execute::<markers::Powf>([self], exponent)
     }
 
     /// Broadcasting version of [`Tensor::pow`].
     pub fn broadcast_pow(&self, rhs: &Self) -> Result<Self> {
-        self.broadcast_binary(rhs, OpId::Pow)
+        self.broadcast_binary(rhs, Self::pow)
     }
 
     pub fn cmp_scalar<T: TensorElement>(&self, scalar: T, op: CmpOp) -> Result<Self> {
-        let id = match op {
-            CmpOp::Eq => OpId::EqScalar,
-            CmpOp::Ne => OpId::NeScalar,
-            CmpOp::Lt => OpId::LtScalar,
-            CmpOp::Le => OpId::LeScalar,
-            CmpOp::Gt => OpId::GtScalar,
-            CmpOp::Ge => OpId::GeScalar,
-        };
-        Self::apply_one(id, &[self], &OpParams::Scalar(OpScalar::new(scalar)?))
+        match op {
+            CmpOp::Eq => self.eq_scalar(scalar),
+            CmpOp::Ne => self.ne_scalar(scalar),
+            CmpOp::Lt => self.lt_scalar(scalar),
+            CmpOp::Le => self.le_scalar(scalar),
+            CmpOp::Gt => self.gt_scalar(scalar),
+            CmpOp::Ge => self.ge_scalar(scalar),
+        }
     }
 
     pub fn cmp(&self, rhs: &Self, op: CmpOp) -> Result<Self> {
-        Self::apply_tensor(op.into(), &[self, rhs])
+        match op {
+            CmpOp::Eq => self.eq(rhs),
+            CmpOp::Ne => self.ne(rhs),
+            CmpOp::Lt => self.lt(rhs),
+            CmpOp::Le => self.le(rhs),
+            CmpOp::Gt => self.gt(rhs),
+            CmpOp::Ge => self.ge(rhs),
+        }
     }
 
     /// Elementwise square with the same wrapping semantics as multiplication.
@@ -177,11 +186,11 @@ impl Tensor {
 
     /// Round to a signed number of decimal places using ties-to-even.
     pub fn round_to(&self, decimals: i32) -> Result<Self> {
-        Self::apply_one(OpId::RoundTo, &[self], &OpParams::Decimals(decimals))
+        crate::tensor::ops::typed::execute::<markers::RoundTo>([self], decimals)
     }
 
     pub fn broadcast_minimum(&self, rhs: &Self) -> Result<Self> {
-        self.broadcast_binary(rhs, OpId::Minimum)
+        self.broadcast_binary(rhs, Self::minimum)
     }
 
     pub fn clamp_max<T: TensorElement>(&self, value: T) -> Result<Self> {
@@ -189,7 +198,7 @@ impl Tensor {
     }
 
     pub fn broadcast_maximum(&self, rhs: &Self) -> Result<Self> {
-        self.broadcast_binary(rhs, OpId::Maximum)
+        self.broadcast_binary(rhs, Self::maximum)
     }
 
     pub fn clamp_min<T: TensorElement>(&self, value: T) -> Result<Self> {
@@ -201,6 +210,6 @@ impl Tensor {
     }
 
     pub fn where_cond(&self, on_true: &Self, on_false: &Self) -> Result<Self> {
-        Self::apply_tensor(OpId::WhereCond, &[self, on_true, on_false])
+        crate::tensor::ops::typed::execute::<markers::WhereCond>([self, on_true, on_false], ())
     }
 }

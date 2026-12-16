@@ -1,9 +1,9 @@
 //! One-dimensional spectral transforms. Complex values are stored as a
 //! trailing axis of length two, ordered [real, imaginary].
 
+use crate::OpParams;
 use crate::tensor::{Tensor, axis::resolve};
 use crate::{Error, Result};
-use crate::{OpId, OpParams};
 
 crate::tensor::ops::define_ops! { Spectral;
     203: Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
@@ -94,37 +94,58 @@ fn invalid(op: &'static str, reason: &'static str) -> Error {
 impl Tensor {
     /// Full complex spectrum of a real signal. Appends a [real, imaginary] axis.
     pub fn fft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        Self::apply_one(OpId::Fft, &[self], &OpParams::Fft { dim, n, norm })
+        crate::tensor::ops::special::output::<markers::Fft>(
+            &[self],
+            &OpParams::Fft { dim, n, norm },
+        )
     }
 
     /// Full complex spectrum of a [real, imaginary] pair tensor. The signed
     /// axis is resolved without counting the trailing pair axis.
     pub fn fft_complex(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        Self::apply_one(OpId::FftComplex, &[self], &OpParams::Fft { dim, n, norm })
+        crate::tensor::ops::special::output::<markers::FftComplex>(
+            &[self],
+            &OpParams::Fft { dim, n, norm },
+        )
     }
 
     /// Invert a full complex spectrum, retaining the trailing pair axis.
     pub fn ifft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        Self::apply_one(OpId::Ifft, &[self], &OpParams::Fft { dim, n, norm })
+        crate::tensor::ops::special::output::<markers::Ifft>(
+            &[self],
+            &OpParams::Fft { dim, n, norm },
+        )
     }
 
     /// One-sided complex spectrum of a real input, keeping n / 2 + 1 bins.
     pub fn rfft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        Self::apply_one(OpId::Rfft, &[self], &OpParams::Fft { dim, n, norm })
+        crate::tensor::ops::special::output::<markers::Rfft>(
+            &[self],
+            &OpParams::Fft { dim, n, norm },
+        )
     }
 
     /// Invert a one-sided spectrum. Set n explicitly for odd original lengths.
     pub fn irfft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        Self::apply_one(OpId::Irfft, &[self], &OpParams::Fft { dim, n, norm })
+        crate::tensor::ops::special::output::<markers::Irfft>(
+            &[self],
+            &OpParams::Fft { dim, n, norm },
+        )
     }
 
     /// Window the last axis and return [..., frequency, frame, 2].
     /// Centering uses zero padding. Short windows are centered in the frame.
     pub fn stft(&self, options: StftOptions, window: Option<&Self>) -> Result<Self> {
         if let Some(window) = window {
-            Self::apply_one(OpId::Stft, &[self, window], &OpParams::Stft { options })
+            crate::tensor::ops::special::output::<markers::Stft>(
+                &[self, window],
+                &OpParams::Stft { options },
+            )
         } else {
-            Self::apply_one(OpId::Stft, &[self], &OpParams::Stft { options })
+            crate::tensor::ops::special::output::<markers::Stft>(
+                &[self],
+                &OpParams::Stft { options },
+            )
         }
     }
 }

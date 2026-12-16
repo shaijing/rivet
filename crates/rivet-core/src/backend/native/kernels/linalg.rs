@@ -4,9 +4,7 @@ use crate::backend::native::IntoCpuStorageBuffer;
 use crate::backend::native::dispatch::linear::broadcast_inputs;
 use crate::backend::native::dispatch::linear::linear as linear_update;
 use crate::tensor::ops::{RankOptions, RankUpdate};
-use crate::{
-    Error, ExclusiveOperand, Layout, MatrixSide, OpParams, Result, Tensor, TriangularOptions,
-};
+use crate::{Error, Layout, MatrixSide, OpParams, Result, Tensor, TriangularOptions};
 use std::ops::{Add, Div, Mul, Sub};
 
 macro_rules! linear {
@@ -26,8 +24,8 @@ fn column(rhs: &Tensor, apply: impl FnOnce(&Tensor) -> Result<Tensor>) -> Result
 
 cpu_kernels! { KERNELS;
     F32_F64 => [
-        NormL1: Structured(|xs, OpParams::None, _shape, id| linear!(xs, id, norm_l1, xs[0])),
-        Outer: Structured(|xs, OpParams::None, _shape, id|
+        NormL1: TypedStructured(|xs, (), id| linear!(xs, id, norm_l1, xs[0])),
+        Outer: TypedStructured(|xs, (), id|
             linear!(xs, id, outer, xs[0], xs[1], None, 1., 0.)),
         Addmm: Structured(|xs, OpParams::Coefficients { alpha, beta }, _shape, id|
             linear!(xs, id, addmm, xs[0], xs[1], xs[2], *alpha, *beta)),
@@ -43,35 +41,35 @@ cpu_kernels! { KERNELS;
             column(xs[1], |rhs| linear!(xs, id, symmetric, xs[0], rhs, *upper))),
         TriangularSolve: Structured(|xs, OpParams::Triangle { upper, unit_diagonal }, _shape, id|
             column(xs[1], |rhs| linear!(xs, id, triangular, xs[0], rhs, *upper, *unit_diagonal))),
-        BaddbmmInPlace: Exclusive(|dst, ExclusiveOperand::Read([a, b]), OpParams::Coefficients { alpha, beta }, id|
+        BaddbmmInPlace: Exclusive(|dst, [a, b], OpParams::Coefficients { alpha, beta }, id|
             linear_update!(dst.dtype, id.name(), update_batch, dst, a, b, *alpha, *beta, false)),
-        AddbmmInPlace: Exclusive(|dst, ExclusiveOperand::Read([a, b]), OpParams::Coefficients { alpha, beta }, id|
+        AddbmmInPlace: Exclusive(|dst, [a, b], OpParams::Coefficients { alpha, beta }, id|
             linear_update!(dst.dtype, id.name(), update_batch, dst, a, b, *alpha, *beta, true)),
-        GramInPlace: Exclusive(|dst, ExclusiveOperand::Read([a]), OpParams::Transpose(transpose), id|
+        GramInPlace: Exclusive(|dst, [a], OpParams::Transpose(transpose), id|
             linear_update!(dst.dtype, id.name(), update_gram, dst, a, *transpose)),
-        GramUpdateInPlace: Exclusive(|dst, ExclusiveOperand::Read([a]), OpParams::GramUpdate { transpose, alpha, beta, upper }, id|
+        GramUpdateInPlace: Exclusive(|dst, [a], OpParams::GramUpdate { transpose, alpha, beta, upper }, id|
             linear_update!(dst.dtype, id.name(), update_rank, dst, a, None, RankOptions { kind: RankUpdate::Gram, transpose: *transpose, upper: *upper, alpha: *alpha, beta: *beta })),
-        SymmetricRank1UpdateInPlace: Exclusive(|dst, ExclusiveOperand::Read([x]), OpParams::RankUpdate { alpha, beta, upper }, id|
+        SymmetricRank1UpdateInPlace: Exclusive(|dst, [x], OpParams::RankUpdate { alpha, beta, upper }, id|
             linear_update!(dst.dtype, id.name(), update_rank, dst, x, None, RankOptions { kind: RankUpdate::One, transpose: false, upper: *upper, alpha: *alpha, beta: *beta })),
-        SymmetricRank2UpdateInPlace: Exclusive(|dst, ExclusiveOperand::Read([x, y]), OpParams::RankUpdate { alpha, beta, upper }, id|
+        SymmetricRank2UpdateInPlace: Exclusive(|dst, [x, y], OpParams::RankUpdate { alpha, beta, upper }, id|
             linear_update!(dst.dtype, id.name(), update_rank, dst, x, Some(y), RankOptions { kind: RankUpdate::Two, transpose: false, upper: *upper, alpha: *alpha, beta: *beta })),
-        SymmetricRank2kUpdateInPlace: Exclusive(|dst, ExclusiveOperand::Read([a, b]), OpParams::GramUpdate { transpose, alpha, beta, upper }, id|
+        SymmetricRank2kUpdateInPlace: Exclusive(|dst, [a, b], OpParams::GramUpdate { transpose, alpha, beta, upper }, id|
             linear_update!(dst.dtype, id.name(), update_rank, dst, a, Some(b), RankOptions { kind: RankUpdate::TwoK, transpose: *transpose, upper: *upper, alpha: *alpha, beta: *beta })),
-        AddmmInPlace: Exclusive(|dst, ExclusiveOperand::Read([a, b]), OpParams::Coefficients { alpha, beta }, id|
+        AddmmInPlace: Exclusive(|dst, [a, b], OpParams::Coefficients { alpha, beta }, id|
             linear_update!(dst.dtype, id.name(), update_mm, dst, a, b, *alpha, *beta)),
-        AddmvInPlace: Exclusive(|dst, ExclusiveOperand::Read([a, x]), OpParams::Coefficients { alpha, beta }, id|
+        AddmvInPlace: Exclusive(|dst, [a, x], OpParams::Coefficients { alpha, beta }, id|
             linear_update!(dst.dtype, id.name(), update_mv, dst, a, x, *alpha, *beta)),
-        AddrInPlace: Exclusive(|dst, ExclusiveOperand::Read([x, y]), OpParams::Coefficients { alpha, beta }, id|
+        AddrInPlace: Exclusive(|dst, [x, y], OpParams::Coefficients { alpha, beta }, id|
             linear_update!(dst.dtype, id.name(), update_outer, dst, x, y, *alpha, *beta)),
-        BatchAddmvInPlace: Exclusive(|dst, ExclusiveOperand::Read([a, x]), OpParams::BatchAddmv { alpha, beta, transpose }, id|
+        BatchAddmvInPlace: Exclusive(|dst, [a, x], OpParams::BatchAddmv { alpha, beta, transpose }, id|
             linear_update!(dst.dtype, id.name(), mv_into, dst, a, x, *alpha, *beta, *transpose)),
-        BatchTriangularSolveInPlace: Exclusive(|dst, ExclusiveOperand::Read([a]), OpParams::Triangular { options }, id|
+        BatchTriangularSolveInPlace: Exclusive(|dst, [a], OpParams::Triangular { options }, id|
             linear_update!(dst.dtype, id.name(), solve_owned, dst, a, *options, false)),
-        BatchTriangularSolveVectorInPlace: Exclusive(|dst, ExclusiveOperand::Read([a]), OpParams::Triangular { options }, id|
+        BatchTriangularSolveVectorInPlace: Exclusive(|dst, [a], OpParams::Triangular { options }, id|
             linear_update!(dst.dtype, id.name(), solve_owned, dst, a, *options, true)),
-        Axpy: Exclusive(|x, ExclusiveOperand::Read([y]), OpParams::Alpha(a), id|
+        Axpy: Exclusive(|x, [y], OpParams::Alpha(a), id|
             linear_update!(x.dtype, id.name(), update_axpy, x, *a, y)),
-        Scale: Exclusive(|x, ExclusiveOperand::Read([]), OpParams::Alpha(a), id|
+        Scale: Exclusive(|x, [], OpParams::Alpha(a), id|
             linear_update!(x.dtype, id.name(), update_scale, x, *a)),
         SymmetricRank1Update: Structured(|xs, OpParams::RankUpdate { alpha, beta, upper }, _shape, id|
             linear!(xs, id, rank, xs[0], xs[1], None, RankOptions {
@@ -120,13 +118,13 @@ cpu_kernels! { KERNELS;
         MatrixCopy: Structured(|xs, OpParams::MatrixCopy { transpose, alpha }, _shape, id|
             linear!(xs, id, matrix_copy, xs[0], *transpose, *alpha)),
         ArgMaxAbs: Structured(|xs, OpParams::None, _shape, id| linear!(xs, id, argmax_abs, xs[0])),
-        Axpby: Exclusive(|x, ExclusiveOperand::Read([y]), OpParams::Coefficients { alpha, beta }, id|
+        Axpby: Exclusive(|x, [y], OpParams::Coefficients { alpha, beta }, id|
             linear_update!(x.dtype, id.name(), update_axpby, x, *alpha, y, *beta)),
-        CopyFrom: Exclusive(|x, ExclusiveOperand::Read([y]), OpParams::None, id|
+        CopyFrom: Exclusive(|x, [y], OpParams::None, id|
             linear_update!(x.dtype, id.name(), update_copy, x, y)),
-        Rotate: Exclusive(|x, ExclusiveOperand::Write(y), OpParams::Rotation { c, s }, id|
+        Rotate: Exclusive(|x, y, OpParams::Rotation { c, s }, id|
             linear_update!(x.dtype, id.name(), update_rotate, x, y, *c, *s)),
-        Swap: Exclusive(|x, ExclusiveOperand::Write(y), OpParams::None, id|
+        Swap: Exclusive(|x, y, OpParams::None, id|
             linear_update!(x.dtype, id.name(), update_swap, x, y)),
         BatchMv: Structured(|xs, OpParams::Transpose(transpose), _shape, id|
             linear!(xs, id, mv, xs[0], xs[1], None, *transpose, 1., 0.)),

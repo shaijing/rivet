@@ -5,7 +5,7 @@ use std::sync::Arc;
 crate::tensor::ops::define_ops! { Convert;
     25: Copy => Tensor::copy, Transfer, Fixed(1) -> Tensor [] => preserve, Structured;
     26: Cast => Tensor::to_dtype as "cast" aliases ["to_dtype", "astype"], Transfer, Fixed(1) -> Tensor [dtype] => special, Structured;
-    184: CopyManyTo => Tensor::copy_many_to, Transfer, Variadic(0) -> List [device] => join, Structured;
+    184: CopyManyTo => Tensor::copy_many_to, Transfer, Variadic(0) -> List [device] => join, Output;
     305: Contiguous => Tensor::contiguous, Transfer, Fixed(1) -> Tensor [] => preserve, Structured;
     306: ForceContiguous => Tensor::force_contiguous, Transfer, Fixed(1) -> Tensor [] => preserve, Structured;
     312: ToDevice => Tensor::to_device, Transfer, Fixed(1) -> Tensor [device] => preserve, Structured;

@@ -1,7 +1,6 @@
 //! Dtype dispatch for unary math. Half formats use f32 and round once on store.
 use super::CpuStorage;
 use super::utils::map_single;
-use crate::OpParams;
 use crate::{DType, Error, Layout, Result};
 use half::{bf16, f16};
 
@@ -27,26 +26,26 @@ unary_math!(
 
 cpu_kernels! { KERNELS;
     FLOATS => [
-        Exp: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Exp)),
-        Log: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Log)),
-        Log1p: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Log1p)),
-        Expm1: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Expm1)),
-        Sqrt: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Sqrt)),
-        Recip: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Recip)),
-        Rsqrt: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Rsqrt)),
-        Pow: Point(|[(x, l), (y, r)], OpParams::None| x.pow(l, y, r)),
-        Powf: Point(|[(x, l)], OpParams::Exponent(e)| x.powf(l, *e)),
-        Elu: Point(|[(x, l)], OpParams::Alpha(a)| x.elu(l, *a)),
+        Exp: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Exp)),
+        Log: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Log)),
+        Log1p: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Log1p)),
+        Expm1: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Expm1)),
+        Sqrt: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Sqrt)),
+        Recip: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Recip)),
+        Rsqrt: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Rsqrt)),
+        Pow: Point(|[(x, l), (y, r)]| x.pow(l, y, r)),
+        Powf: Parameter(|(x, l), e| x.powf(l, e)),
+        Elu: Parameter(|(x, l), a| x.elu(l, a)),
         BroadcastPow: Composite,
     ],
     ALL => [
-        Floor: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Floor)),
-        Ceil: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Ceil)),
-        RoundTo: Point(|[(x, l)], OpParams::Decimals(n)|
-            x.elementwise(l, ElementwiseOp::RoundTo(*n))),
-        Trunc: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Trunc)),
-        Sign: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Sign)),
-        Affine: Point(|[(x, l)], OpParams::Affine { mul, add }| x.affine(l, *mul, *add)),
+        Floor: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Floor)),
+        Ceil: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Ceil)),
+        RoundTo: Parameter(|(x, l), n|
+            x.elementwise(l, ElementwiseOp::RoundTo(n))),
+        Trunc: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Trunc)),
+        Sign: Point(|[(x, l)]| x.elementwise(l, ElementwiseOp::Sign)),
+        Affine: Parameter(|(x, l), (mul, add)| x.affine(l, mul, add)),
         Clamp: Composite,
         ClampMin: Composite,
         ClampMax: Composite,

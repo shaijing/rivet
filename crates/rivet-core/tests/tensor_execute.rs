@@ -519,3 +519,161 @@ fn exclusive_matrix_apply_checks_every_input_before_writing() -> Result<()> {
     assert_eq!(dst.into_tensor().to_vec::<f64>()?, [9., 27., 27., 99.]);
     Ok(())
 }
+
+#[test]
+fn typed_products_match_apply_and_metadata() -> Result<()> {
+    fn check(id: OpId, xs: &[&Tensor], direct: Tensor) -> Result<()> {
+        let OpResult::Tensor(dynamic) = Tensor::apply(id, xs, &OpParams::None)? else {
+            panic!("expected tensor for {id}")
+        };
+        let specs = xs.iter().map(|x| x.spec()).collect::<Vec<_>>();
+        let expected = id.infer(&specs, &Default::default())?;
+        assert_eq!(expected.tensors[0].concrete(), Some(direct.spec()));
+        assert_eq!(dynamic.spec(), direct.spec());
+        assert_eq!(dynamic.to_vec::<f32>()?, direct.to_vec::<f32>()?);
+        assert!(matches!(
+            Tensor::apply(id, xs, &OpParams::Dim(0)),
+            Err(Error::InvalidArgument {
+                reason: "invalid kernel parameters",
+                ..
+            })
+        ));
+        Ok(())
+    }
+
+    let x = Tensor::arange(0f32, 6., &Device::Cpu)?;
+    let a = x.reshape((2, 3))?;
+    let b = a.t()?;
+    let batch = a.unsqueeze(0)?;
+    check(OpId::Matmul, &[&a, &b], a.matmul(&b)?)?;
+    check(
+        OpId::BroadcastMatmul,
+        &[&batch, &b],
+        batch.broadcast_matmul(&b)?,
+    )?;
+    check(OpId::Dot, &[&x, &x], x.dot(&x)?)?;
+    check(OpId::Norm, &[&b], b.norm()?)
+}
+
+#[test]
+fn typed_products_preserve_validation_errors() -> Result<()> {
+    let a = Tensor::ones((2, 3), DType::F32, &Device::Cpu)?;
+    let b = Tensor::ones((3, 2), DType::F64, &Device::Cpu)?;
+    let i = Tensor::ones((2, 2), DType::I32, &Device::Cpu)?;
+    for (id, xs, direct) in [
+        (OpId::Matmul, vec![&i, &i], i.matmul(&i)),
+        (OpId::Matmul, vec![&a, &a], a.matmul(&a)),
+        (OpId::BroadcastMatmul, vec![&a, &b], a.broadcast_matmul(&b)),
+        (OpId::Dot, vec![&a, &a], a.dot(&a)),
+        (OpId::Norm, vec![&i], i.norm()),
+    ] {
+        let specs = xs.iter().map(|x| x.spec()).collect::<Vec<_>>();
+        let expected = id.infer(&specs, &Default::default()).unwrap_err();
+        let dynamic = Tensor::apply(id, &xs, &OpParams::None).unwrap_err();
+        assert_eq!(
+            format!("{:?}", direct.unwrap_err()),
+            format!("{expected:?}")
+        );
+        assert_eq!(format!("{dynamic:?}"), format!("{expected:?}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn generated_kernels_match_apply_on_strided_inputs() -> Result<()> {
+    fn check(id: OpId, xs: &[&Tensor], params: OpParams, named: Tensor) -> Result<()> {
+        let OpResult::Tensor(dynamic) = Tensor::apply(id, xs, &params)? else {
+            panic!("expected tensor for {id}");
+        };
+        let specs = xs.iter().map(|x| x.spec()).collect::<Vec<_>>();
+        let inferred = id.infer(&specs, &params.infer_options())?;
+        assert_eq!(inferred.tensors[0].concrete(), Some(named.spec()), "{id}");
+        assert_eq!(dynamic.spec(), named.spec(), "{id}");
+        assert_eq!(
+            dynamic.to_dtype(DType::F64)?.to_vec::<f64>()?,
+            named.to_dtype(DType::F64)?.to_vec::<f64>()?,
+            "{id}"
+        );
+        Ok(())
+    }
+
+    let v = Tensor::arange(1f32, 7., &Device::Cpu)?;
+    let x = v.reshape((2, 3))?.t()?;
+    let row = Tensor::arange(1f32, 3., &Device::Cpu)?;
+    let col = Tensor::arange(1f32, 4., &Device::Cpu)?.unsqueeze(1)?;
+    check(OpId::Exp, &[&x], OpParams::None, x.exp()?)?;
+    check(OpId::Add, &[&x, &x], OpParams::None, x.add(&x)?)?;
+    check(OpId::Hypot, &[&col, &row], OpParams::None, col.hypot(&row)?)?;
+    check(OpId::Gt, &[&col, &row], OpParams::None, col.gt(&row)?)?;
+    check(OpId::SumAll, &[&x], OpParams::None, x.sum_all()?)?;
+    check(
+        OpId::ArgMaxKeepdim,
+        &[&x],
+        OpParams::Dim(-1),
+        x.argmax_keepdim(1)?,
+    )?;
+    check(OpId::NormL1, &[&x], OpParams::None, x.norm_l1()?)?;
+    check(OpId::Outer, &[&v, &row], OpParams::None, v.outer(&row)?)?;
+    Ok(())
+}
+
+#[test]
+fn generated_adapters_reject_invalid_calls_before_execution() -> Result<()> {
+    let x = Tensor::ones((2, 3), DType::F32, &Device::Cpu)?;
+    let y = Tensor::ones(3, DType::I32, &Device::Cpu)?;
+    assert!(matches!(x.add(&y), Err(Error::ShapeMismatchBinary { .. })));
+    assert!(matches!(x.gt(&y), Err(Error::DTypeMismatch { .. })));
+    assert!(matches!(y.exp(), Err(Error::UnsupportedDTypeForOp { .. })));
+    assert!(matches!(
+        x.outer(&x),
+        Err(Error::InvalidArgument { op: "outer", .. })
+    ));
+    for (id, params) in [
+        (OpId::Exp, OpParams::Dim(0)),
+        (OpId::Sum, OpParams::None),
+        (OpId::SumAll, OpParams::Dim(0)),
+    ] {
+        assert!(matches!(
+            Tensor::apply(id, &[&x], &params),
+            Err(Error::InvalidArgument {
+                reason: "incompatible operation parameters",
+                ..
+            })
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn typed_axis_and_reduction_match_dynamic_execution() -> Result<()> {
+    let x = Tensor::arange(1f32, 7., &Device::Cpu)?
+        .reshape((2, 3))?
+        .t()?;
+    let mask = Tensor::ones((3, 2), DType::U8, &Device::Cpu)?;
+    let OpResult::Tensor(dynamic) =
+        Tensor::apply(OpId::MaskedSoftmax, &[&x, &mask], &OpParams::Dim(-1))?
+    else {
+        panic!("expected tensor")
+    };
+    assert_eq!(
+        dynamic.to_vec::<f32>()?,
+        x.masked_softmax(&mask, 1)?.to_vec::<f32>()?
+    );
+    let dims = [-1, -1];
+    let OpResult::Tensor(dynamic) = Tensor::apply(
+        OpId::LogSumExpDims,
+        &[&x],
+        &OpParams::DimsKeep {
+            dims: dims.to_vec(),
+            keepdim: true,
+        },
+    )?
+    else {
+        panic!("expected tensor")
+    };
+    let named = x.log_sum_exp_dims(&dims, true)?;
+    assert_eq!(dynamic.dims(), named.dims());
+    assert_eq!(dynamic.to_vec::<f32>()?, named.to_vec::<f32>()?);
+    assert!(Tensor::apply(OpId::MaskedSoftmax, &[&x, &mask], &OpParams::None).is_err());
+    Ok(())
+}
