@@ -27,6 +27,7 @@ macro_rules! numeric_type {
 
 mod access;
 mod axis;
+pub(crate) use axis::resolve as resolve_axis;
 mod construction;
 mod convert;
 mod device;
@@ -40,6 +41,7 @@ mod output;
 mod shape;
 mod slice;
 mod storage;
+pub(crate) use storage::{native_input, native_output};
 mod strided_index;
 mod view;
 

@@ -7,11 +7,13 @@ use std::ops::Range;
 
 cpu_kernels! { KERNELS;
     ALL => [
-        MaxPool2d, AdaptiveMaxPool2d, Interpolate1d, Interpolate2d, Fold, Fold2d,
+        MaxPool2d: Structured, AdaptiveMaxPool2d: Structured, Interpolate1d: Structured,
+        Interpolate2d: Structured, Fold: Structured, Fold2d: Structured,
     ],
     FLOATS => [
-        AvgPool2d, AdaptiveAvgPool2d, GridSample2d, Conv1d, Conv2d, ConvTranspose1d,
-        ConvTranspose2d,
+        AvgPool2d: Structured, AdaptiveAvgPool2d: Structured, GridSample2d: Structured,
+        Conv1d: Structured, Conv2d: Structured, ConvTranspose1d: Structured,
+        ConvTranspose2d: Structured,
     ],
 }
 

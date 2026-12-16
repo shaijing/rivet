@@ -126,6 +126,48 @@ fn parameters(op: OpId, dtype: Option<DType>, kwargs: &Bound<'_, PyDict>) -> PyR
                 .collect::<PyResult<_>>()?,
         ),
         ["equation"] => OpParams::Equation(arg!("equation")),
+        ["alpha", "beta"] => OpParams::Coefficients {
+            alpha: arg!("alpha", 1.),
+            beta: arg!("beta", 1.),
+        },
+        ["alpha", "beta", "transpose"] => OpParams::BatchAddmv {
+            alpha: arg!("alpha", 1.),
+            beta: arg!("beta", 1.),
+            transpose: arg!("transpose", false),
+        },
+        ["upper"] => OpParams::Upper {
+            upper: arg!("upper", false),
+        },
+        ["upper", "unit_diagonal"] => OpParams::Triangle {
+            upper: arg!("upper", false),
+            unit_diagonal: arg!("unit_diagonal", false),
+        },
+        ["alpha", "beta", "upper"] => OpParams::RankUpdate {
+            alpha: arg!("alpha", 1.),
+            beta: arg!("beta", 1.),
+            upper: arg!("upper", false),
+        },
+        ["transpose", "alpha", "beta", "upper"] => OpParams::GramUpdate {
+            transpose: arg!("transpose", false),
+            alpha: arg!("alpha", 1.),
+            beta: arg!("beta", 1.),
+            upper: arg!("upper", false),
+        },
+        ["upper", "side"] => OpParams::Symmetric {
+            upper: arg!("upper", false),
+            side: side(&arg!("side", String::from("left")))?,
+        },
+        ["transpose", "alpha"] => OpParams::MatrixCopy {
+            transpose: arg!("transpose", false),
+            alpha: arg!("alpha", 1.),
+        },
+        ["dim", "output_size", "step"] => OpParams::Fold {
+            dim: arg!("dim"),
+            output_size: arg!("output_size"),
+            step: arg!("step"),
+        },
+        ["size", "layout"] | ["size", "align_corners", "layout"] => structured(op, kwargs)?,
+        _ if fields.contains(&"options") => structured(op, kwargs)?,
         ["transpose"] => OpParams::Transpose(arg!("transpose", false)),
         _ => {
             return Err(PyValueError::new_err(format!(
@@ -184,4 +226,203 @@ impl PyTensor {
             _ => Err(PyValueError::new_err("unsupported apply output")),
         }
     }
+}
+
+fn side(name: &str) -> PyResult<rivet_core::MatrixSide> {
+    match name {
+        "left" => Ok(rivet_core::MatrixSide::Left),
+        "right" => Ok(rivet_core::MatrixSide::Right),
+        _ => Err(PyValueError::new_err("expected left or right")),
+    }
+}
+
+fn structured(op: OpId, kwargs: &Bound<'_, PyDict>) -> PyResult<OpParams> {
+    use rivet_core::{
+        ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeOptions, StftOptions,
+        TriangularOptions,
+    };
+    use spatial::{Pair, parse_layout, parse_mode};
+    let options = match kwargs.get_item("options")? {
+        Some(o) => o.cast_into::<PyDict>()?,
+        None => PyDict::new(kwargs.py()),
+    };
+    let allowed: &[&str] = match op {
+        OpId::Stft => &["n_fft", "hop_length", "center", "onesided", "norm"],
+        OpId::AvgPool2d | OpId::MaxPool2d => &["kernel_size", "stride", "padding", "layout"],
+        OpId::Interpolate1d | OpId::Interpolate2d => {
+            &["mode", "align_corners", "antialias", "layout"]
+        }
+        OpId::GridSample2d => &["mode", "padding_mode", "align_corners", "layout"],
+        OpId::Conv1d | OpId::Conv2d => &["stride", "padding", "dilation", "groups", "layout"],
+        OpId::ConvTranspose1d | OpId::ConvTranspose2d => &[
+            "stride",
+            "padding",
+            "dilation",
+            "groups",
+            "layout",
+            "output_padding",
+        ],
+        OpId::Fold2d => &["stride", "padding", "dilation", "layout"],
+        _ => &["upper", "unit_diagonal", "transpose", "side"],
+    };
+    for k in options.keys() {
+        let name = k.extract::<String>()?;
+        if !allowed.contains(&name.as_str()) {
+            return Err(PyValueError::new_err(format!(
+                "unknown option {name} for {op}"
+            )));
+        }
+    }
+    macro_rules! read {
+        ($d:expr,$k:literal) => {
+            $d.get_item($k)?
+                .ok_or_else(|| PyValueError::new_err(concat!("missing ", $k)))?
+                .extract()?
+        };
+        ($d:expr,$k:literal,$v:expr) => {
+            $d.get_item($k)?
+                .map(|v| v.extract())
+                .transpose()?
+                .unwrap_or($v)
+        };
+    }
+    macro_rules! opt{($($t:tt)*)=>{read!(options,$($t)*)}}
+    let string = |k: &str, default: &str| -> PyResult<String> {
+        Ok(options
+            .get_item(k)?
+            .map(|v| v.extract())
+            .transpose()?
+            .unwrap_or_else(|| default.to_owned()))
+    };
+    let pair = |d: &Bound<'_, PyDict>, k: &str| -> PyResult<[usize; 2]> {
+        Ok(d.get_item(k)?
+            .ok_or_else(|| PyValueError::new_err(format!("missing {k}")))?
+            .extract::<Pair>()?
+            .values())
+    };
+    let signal = matches!(
+        op,
+        OpId::Conv1d | OpId::ConvTranspose1d | OpId::Interpolate1d | OpId::UpsampleNearest1d
+    );
+    let layout = parse_layout(
+        &kwargs
+            .get_item("layout")?
+            .map(|v| v.extract::<String>())
+            .transpose()?
+            .unwrap_or(string("layout", "channels_first")?),
+        signal,
+    )?;
+    Ok(match op {
+        OpId::Stft => {
+            let mut o = StftOptions::new(opt!("n_fft"));
+            o.hop_length = opt!("hop_length", None::<usize>).unwrap_or(o.hop_length);
+            o.center = opt!("center", o.center);
+            o.onesided = opt!("onesided", o.onesided);
+            o.norm = spectral::parse_norm(&string("norm", "backward")?)?;
+            OpParams::Stft { options: o }
+        }
+        OpId::MaxPool2d | OpId::AvgPool2d => {
+            let kernel_size = pair(&options, "kernel_size")?;
+            let options = Pool2dOptions {
+                kernel_size,
+                stride: opt!("stride", None::<Pair>)
+                    .map(Pair::values)
+                    .unwrap_or(kernel_size),
+                padding: opt!("padding", Pair::One(0)).values(),
+                layout,
+            };
+            if op == OpId::AvgPool2d {
+                OpParams::AvgPool {
+                    options,
+                    count_include_pad: read!(kwargs, "count_include_pad", true),
+                }
+            } else {
+                OpParams::MaxPool { options }
+            }
+        }
+        OpId::AdaptiveAvgPool2d | OpId::AdaptiveMaxPool2d | OpId::UpsampleNearest2d => {
+            OpParams::Size2d {
+                size: pair(kwargs, "size")?,
+                layout,
+            }
+        }
+        OpId::UpsampleNearest1d => OpParams::Size1d {
+            size: read!(kwargs, "size"),
+            layout,
+        },
+        OpId::UpsampleBilinear2d => OpParams::Bilinear {
+            size: pair(kwargs, "size")?,
+            align_corners: read!(kwargs, "align_corners", false),
+            layout,
+        },
+        OpId::Interpolate1d | OpId::Interpolate2d => {
+            let options = ResizeOptions {
+                mode: parse_mode(&string("mode", "nearest")?, signal)?,
+                align_corners: opt!("align_corners", false),
+                antialias: opt!("antialias", false),
+                layout,
+            };
+            if signal {
+                OpParams::Resize1d {
+                    size: read!(kwargs, "size"),
+                    options,
+                }
+            } else {
+                OpParams::Resize2d {
+                    size: pair(kwargs, "size")?,
+                    options,
+                }
+            }
+        }
+        OpId::GridSample2d => OpParams::Grid {
+            options: GridSampleOptions {
+                mode: parse_mode(&string("mode", "bilinear")?, false)?,
+                align_corners: opt!("align_corners", false),
+                layout,
+                padding: match string("padding_mode", "zeros")?.as_str() {
+                    "zeros" => GridPadding::Zeros,
+                    "reflection" => GridPadding::Reflection,
+                    "border" => GridPadding::Border,
+                    _ => return Err(PyValueError::new_err("invalid padding mode")),
+                },
+            },
+        },
+        OpId::Conv1d | OpId::ConvTranspose1d => OpParams::Conv1d {
+            options: ConvOptions {
+                stride: [opt!("stride", 1)],
+                padding: [opt!("padding", 0)],
+                dilation: [opt!("dilation", 1)],
+                output_padding: [opt!("output_padding", 0)],
+                groups: opt!("groups", 1),
+                layout,
+            },
+        },
+        OpId::Conv2d | OpId::ConvTranspose2d | OpId::Fold2d => {
+            let options = ConvOptions {
+                stride: opt!("stride", Pair::One(1)).values(),
+                padding: opt!("padding", Pair::One(0)).values(),
+                dilation: opt!("dilation", Pair::One(1)).values(),
+                output_padding: opt!("output_padding", Pair::One(0)).values(),
+                groups: opt!("groups", 1),
+                layout,
+            };
+            if op == OpId::Fold2d {
+                OpParams::Fold2d {
+                    options,
+                    output_size: pair(kwargs, "output_size")?,
+                    kernel_size: pair(kwargs, "kernel_size")?,
+                }
+            } else {
+                OpParams::Conv2d { options }
+            }
+        }
+        _ => OpParams::Triangular {
+            options: TriangularOptions {
+                upper: opt!("upper", false),
+                unit_diagonal: opt!("unit_diagonal", false),
+                transpose: opt!("transpose", false),
+                side: side(&string("side", "left")?)?,
+            },
+        },
+    })
 }

@@ -5,11 +5,10 @@ mod index;
 mod join;
 pub(super) mod linalg;
 pub(super) mod masks;
-mod matmul;
+
 mod ordering;
 mod padding;
 pub(super) mod spatial;
-pub(super) mod spectral;
 mod transfer;
 
 use crate::backend::{BackendStorage, CpuStorage};
@@ -108,7 +107,7 @@ impl Storage {
     }
 }
 
-fn native_input(tensor: &crate::Tensor) -> crate::backend::native::CpuInput<'_> {
+pub(crate) fn native_input(tensor: &crate::Tensor) -> crate::backend::native::CpuInput<'_> {
     match tensor.storage() {
         Storage::Cpu(storage) => crate::backend::native::CpuInput {
             storage,
@@ -117,7 +116,9 @@ fn native_input(tensor: &crate::Tensor) -> crate::backend::native::CpuInput<'_> 
     }
 }
 
-fn native_output((storage, shape): crate::backend::native::CpuOutput) -> Result<crate::Tensor> {
+pub(crate) fn native_output(
+    (storage, shape): crate::backend::native::CpuOutput,
+) -> Result<crate::Tensor> {
     crate::Tensor::from_exact_owned_storage(Storage::Cpu(storage), shape)
 }
 

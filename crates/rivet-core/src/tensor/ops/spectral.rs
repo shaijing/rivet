@@ -1,16 +1,17 @@
 //! One-dimensional spectral transforms. Complex values are stored as a
 //! trailing axis of length two, ordered [real, imaginary].
-use crate::tensor::storage::spectral;
+
 use crate::tensor::{Tensor, axis::resolve};
-use crate::{DType, Error, Result};
+use crate::{Error, Result};
+use crate::{OpId, OpParams};
 
 crate::tensor::ops::define_ops! { Spectral;
-    Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, fft;
-    FftComplex => Tensor::fft_complex, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, fft;
-    Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, fft;
-    Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, fft;
-    Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, fft;
-    Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op;
+    Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
+    FftComplex => Tensor::fft_complex, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
+    Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
+    Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
+    Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
+    Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op, Structured;
 }
 
 /// Scaling of a forward or inverse transform of length n.
@@ -58,6 +59,17 @@ pub(crate) enum Transform {
 }
 
 impl Transform {
+    pub(crate) fn for_op(id: crate::OpId) -> Option<Self> {
+        use crate::OpId::*;
+        Some(match id {
+            Fft => Self::Real,
+            FftComplex => Self::Complex,
+            Ifft => Self::Inverse,
+            Rfft => Self::OneSided,
+            Irfft => Self::InverseReal,
+            _ => return None,
+        })
+    }
     pub(crate) fn name(self) -> &'static str {
         use crate::OpId;
         match self {
@@ -82,91 +94,38 @@ fn invalid(op: &'static str, reason: &'static str) -> Error {
 impl Tensor {
     /// Full complex spectrum of a real signal. Appends a [real, imaginary] axis.
     pub fn fft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        self.spectrum(dim, n, norm, Transform::Real)
+        Self::apply_one(OpId::Fft, &[self], &OpParams::Fft { dim, n, norm })
     }
+
     /// Full complex spectrum of a [real, imaginary] pair tensor. The signed
     /// axis is resolved without counting the trailing pair axis.
     pub fn fft_complex(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        self.spectrum(dim, n, norm, Transform::Complex)
+        Self::apply_one(OpId::FftComplex, &[self], &OpParams::Fft { dim, n, norm })
     }
+
     /// Invert a full complex spectrum, retaining the trailing pair axis.
     pub fn ifft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        self.spectrum(dim, n, norm, Transform::Inverse)
+        Self::apply_one(OpId::Ifft, &[self], &OpParams::Fft { dim, n, norm })
     }
+
     /// One-sided complex spectrum of a real input, keeping n / 2 + 1 bins.
     pub fn rfft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        self.spectrum(dim, n, norm, Transform::OneSided)
+        Self::apply_one(OpId::Rfft, &[self], &OpParams::Fft { dim, n, norm })
     }
+
     /// Invert a one-sided spectrum. Set n explicitly for odd original lengths.
     pub fn irfft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        self.spectrum(dim, n, norm, Transform::InverseReal)
-    }
-
-    fn spectrum(
-        &self,
-        dim: isize,
-        n: Option<usize>,
-        norm: FftNorm,
-        kind: Transform,
-    ) -> Result<Self> {
-        let op = kind.name();
-        self.check_spectral_dtype(op)?;
-        let (shape, axis, length) = spectrum_shape(self.dims(), dim, n, kind)?;
-        spectral::transform(self, shape, axis, length, norm, kind)
-    }
-
-    fn check_spectral_dtype(&self, op: &'static str) -> Result<()> {
-        if !matches!(self.dtype(), DType::F32 | DType::F64) {
-            return Err(Error::UnsupportedDTypeForOp {
-                op,
-                dtype: self.dtype(),
-            });
-        }
-        Ok(())
+        Self::apply_one(OpId::Irfft, &[self], &OpParams::Fft { dim, n, norm })
     }
 
     /// Window the last axis and return [..., frequency, frame, 2].
     /// Centering uses zero padding. Short windows are centered in the frame.
     pub fn stft(&self, options: StftOptions, window: Option<&Self>) -> Result<Self> {
-        self.check_spectral_dtype("stft")?;
-        let (&length, leading) = self.dims().split_last().ok_or(Error::InvalidRank {
-            expected: 1,
-            actual: 0,
-        })?;
-        let n = options.n_fft;
-        if n == 0 || options.hop_length == 0 {
-            return Err(invalid("stft", "n_fft and hop_length must be positive"));
-        }
-        if let Some(w) = window {
-            if !self.device().same_device(w.device()) {
-                return Err(Error::DeviceMismatch);
-            }
-            if self.dtype() != w.dtype() {
-                return Err(Error::DTypeMismatch {
-                    lhs: self.dtype(),
-                    rhs: w.dtype(),
-                });
-            }
-            if w.rank() != 1 || w.elem_count() == 0 || w.elem_count() > n {
-                return Err(invalid(
-                    "stft",
-                    "expected a window of length 1 through n_fft",
-                ));
-            }
-        }
-        let pad = if options.center { n / 2 } else { 0 };
-        let padded = length
-            .checked_add(2 * pad)
-            .ok_or(Error::ShapeElementCountOverflow)?;
-        let frames = if padded < n {
-            0
+        if let Some(window) = window {
+            Self::apply_one(OpId::Stft, &[self, window], &OpParams::Stft { options })
         } else {
-            1 + (padded - n) / options.hop_length
-        };
-        let bins = if options.onesided { n / 2 + 1 } else { n };
-        let mut shape = leading.to_vec();
-        shape.extend([bins, frames, 2]);
-        spectral::frames(self, shape, options, window)
+            Self::apply_one(OpId::Stft, &[self], &OpParams::Stft { options })
+        }
     }
 }
 

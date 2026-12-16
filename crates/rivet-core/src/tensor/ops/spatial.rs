@@ -3,24 +3,25 @@
 use crate::tensor::Tensor;
 use crate::tensor::storage::spatial;
 use crate::{Error, Result};
+use crate::{OpId, OpParams};
 
 crate::tensor::ops::define_ops! { Spatial;
-    MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op;
-    AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op;
-    Interpolate1d => Tensor::interpolate1d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op;
-    Interpolate2d => Tensor::interpolate2d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op;
-    UpsampleNearest1d => Tensor::upsample_nearest1d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op;
-    UpsampleNearest2d => Tensor::upsample_nearest2d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op;
-    Fold => Tensor::fold, Kernel, Fixed(1) -> Tensor [dim, output_size, step] => spatial_op;
-    Fold2d => Tensor::fold2d, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options] => spatial_op;
-    AvgPool2d => Tensor::avg_pool2d, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op;
-    AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op;
-    UpsampleBilinear2d => Tensor::upsample_bilinear2d, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op;
-    GridSample2d => Tensor::grid_sample_2d, Kernel, Fixed(2) -> Tensor [options] => spatial_op;
-    Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
-    Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
-    ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
-    ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
+    MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op, Structured;
+    AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured;
+    Interpolate1d => Tensor::interpolate1d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op, Structured;
+    Interpolate2d => Tensor::interpolate2d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op, Structured;
+    UpsampleNearest1d => Tensor::upsample_nearest1d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op, size1;
+    UpsampleNearest2d => Tensor::upsample_nearest2d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op, size2;
+    Fold => Tensor::fold, Kernel, Fixed(1) -> Tensor [dim, output_size, step] => spatial_op, Structured;
+    Fold2d => Tensor::fold2d, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options] => spatial_op, Structured;
+    AvgPool2d => Tensor::avg_pool2d, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op, Structured;
+    AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured;
+    UpsampleBilinear2d => Tensor::upsample_bilinear2d, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op, bilinear;
+    GridSample2d => Tensor::grid_sample_2d, Kernel, Fixed(2) -> Tensor [options] => spatial_op, Structured;
+    Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured;
+    Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured;
+    ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured;
+    ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured;
 }
 
 mod options;
@@ -104,6 +105,21 @@ impl Tensor {
 
     /// Mean of each pooling window, optionally counting zero padding.
     pub fn avg_pool2d(&self, options: Pool2dOptions, count_include_pad: bool) -> Result<Self> {
+        Self::apply_one(
+            OpId::AvgPool2d,
+            &[self],
+            &OpParams::AvgPool {
+                options,
+                count_include_pad,
+            },
+        )
+    }
+
+    pub(crate) fn run_avg_pool2d(
+        &self,
+        options: Pool2dOptions,
+        count_include_pad: bool,
+    ) -> Result<Self> {
         self.image_op("avg_pool2d", options.layout, true, |x| {
             spatial::pool(x, options, Some(count_include_pad))
         })
@@ -111,29 +127,77 @@ impl Tensor {
 
     /// Maximum of the in-bounds elements in each pooling window.
     pub fn max_pool2d(&self, options: Pool2dOptions) -> Result<Self> {
+        Self::apply_one(OpId::MaxPool2d, &[self], &OpParams::MaxPool { options })
+    }
+
+    pub(crate) fn run_max_pool2d(&self, options: Pool2dOptions) -> Result<Self> {
         self.image_op("max_pool2d", options.layout, false, |x| {
             spatial::pool(x, options, None)
         })
     }
 
     pub fn adaptive_avg_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
+        Self::apply_one(
+            OpId::AdaptiveAvgPool2d,
+            &[self],
+            &OpParams::Size2d { size, layout },
+        )
+    }
+
+    pub(crate) fn run_adaptive_avg_pool2d(
+        &self,
+        size: [usize; 2],
+        layout: SpatialLayout,
+    ) -> Result<Self> {
         self.image_op("adaptive_avg_pool2d", layout, true, |x| {
             spatial::adaptive(x, size, layout, true)
         })
     }
 
     pub fn adaptive_max_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
+        Self::apply_one(
+            OpId::AdaptiveMaxPool2d,
+            &[self],
+            &OpParams::Size2d { size, layout },
+        )
+    }
+
+    pub(crate) fn run_adaptive_max_pool2d(
+        &self,
+        size: [usize; 2],
+        layout: SpatialLayout,
+    ) -> Result<Self> {
         self.image_op("adaptive_max_pool2d", layout, false, |x| {
             spatial::adaptive(x, size, layout, false)
         })
     }
 
     pub fn interpolate1d(&self, size: usize, options: ResizeOptions) -> Result<Self> {
+        Self::apply_one(
+            OpId::Interpolate1d,
+            &[self],
+            &OpParams::Resize1d { size, options },
+        )
+    }
+
+    pub(crate) fn run_interpolate1d(&self, size: usize, options: ResizeOptions) -> Result<Self> {
         let (x, axis) = self.signal_as_image(options.layout)?;
         x.interpolate2d([1, size], options)?.squeeze(axis)
     }
 
     pub fn interpolate2d(&self, size: [usize; 2], options: ResizeOptions) -> Result<Self> {
+        Self::apply_one(
+            OpId::Interpolate2d,
+            &[self],
+            &OpParams::Resize2d { size, options },
+        )
+    }
+
+    pub(crate) fn run_interpolate2d(
+        &self,
+        size: [usize; 2],
+        options: ResizeOptions,
+    ) -> Result<Self> {
         self.image_op(
             "interpolate2d",
             options.layout,
@@ -182,6 +246,18 @@ impl Tensor {
     /// Sample normalized (x,y) locations. The grid shape is `[N,H,W,2]` or
     /// `[H,W,2]` for unbatched images, regardless of the image layout.
     pub fn grid_sample_2d(&self, grid: &Self, options: GridSampleOptions) -> Result<Self> {
+        Self::apply_one(
+            OpId::GridSample2d,
+            &[self, grid],
+            &OpParams::Grid { options },
+        )
+    }
+
+    pub(crate) fn run_grid_sample_2d(
+        &self,
+        grid: &Self,
+        options: GridSampleOptions,
+    ) -> Result<Self> {
         self.spatial_peer(grid)?;
         if grid.rank() != self.rank() {
             return Err(invalid(
@@ -255,11 +331,45 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<1>,
     ) -> Result<Self> {
+        if let Some(bias) = bias {
+            Self::apply_one(
+                OpId::Conv1d,
+                &[self, weight, bias],
+                &OpParams::Conv1d { options },
+            )
+        } else {
+            Self::apply_one(OpId::Conv1d, &[self, weight], &OpParams::Conv1d { options })
+        }
+    }
+
+    pub(crate) fn run_conv1d(
+        &self,
+        weight: &Self,
+        bias: Option<&Self>,
+        options: ConvOptions<1>,
+    ) -> Result<Self> {
         self.convolve_signal(weight, bias, options, false)
     }
 
     /// Cross-correlate images with [out, in/groups, height, width] weights.
     pub fn conv2d(
+        &self,
+        weight: &Self,
+        bias: Option<&Self>,
+        options: ConvOptions<2>,
+    ) -> Result<Self> {
+        if let Some(bias) = bias {
+            Self::apply_one(
+                OpId::Conv2d,
+                &[self, weight, bias],
+                &OpParams::Conv2d { options },
+            )
+        } else {
+            Self::apply_one(OpId::Conv2d, &[self, weight], &OpParams::Conv2d { options })
+        }
+    }
+
+    pub(crate) fn run_conv2d(
         &self,
         weight: &Self,
         bias: Option<&Self>,
@@ -275,6 +385,27 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<1>,
     ) -> Result<Self> {
+        if let Some(bias) = bias {
+            Self::apply_one(
+                OpId::ConvTranspose1d,
+                &[self, weight, bias],
+                &OpParams::Conv1d { options },
+            )
+        } else {
+            Self::apply_one(
+                OpId::ConvTranspose1d,
+                &[self, weight],
+                &OpParams::Conv1d { options },
+            )
+        }
+    }
+
+    pub(crate) fn run_conv_transpose1d(
+        &self,
+        weight: &Self,
+        bias: Option<&Self>,
+        options: ConvOptions<1>,
+    ) -> Result<Self> {
         self.convolve_signal(weight, bias, options, true)
     }
 
@@ -285,11 +416,50 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<2>,
     ) -> Result<Self> {
+        if let Some(bias) = bias {
+            Self::apply_one(
+                OpId::ConvTranspose2d,
+                &[self, weight, bias],
+                &OpParams::Conv2d { options },
+            )
+        } else {
+            Self::apply_one(
+                OpId::ConvTranspose2d,
+                &[self, weight],
+                &OpParams::Conv2d { options },
+            )
+        }
+    }
+
+    pub(crate) fn run_conv_transpose2d(
+        &self,
+        weight: &Self,
+        bias: Option<&Self>,
+        options: ConvOptions<2>,
+    ) -> Result<Self> {
         self.convolve(weight, bias, options, true)
     }
 
     /// Sum windows produced by unfold, leaving uncovered elements zero.
     pub fn fold(&self, dim: usize, output_size: usize, step: usize) -> Result<Self> {
+        if dim >= self.rank().saturating_sub(1) {
+            return Err(Error::InvalidDim {
+                dim,
+                rank: self.rank().saturating_sub(1),
+            });
+        }
+        Self::apply_one(
+            OpId::Fold,
+            &[self],
+            &OpParams::Fold {
+                dim: dim as isize,
+                output_size,
+                step,
+            },
+        )
+    }
+
+    pub(crate) fn run_fold(&self, dim: usize, output_size: usize, step: usize) -> Result<Self> {
         let (size, dims) = self.dims().split_last().ok_or(Error::InvalidRank {
             expected: 2,
             actual: self.rank(),
@@ -315,6 +485,23 @@ impl Tensor {
     /// Sum image patches in [N, C*KH*KW, L] or [C*KH*KW, L] column order.
     /// Options select output layout, window stride, symmetric padding and dilation.
     pub fn fold2d(
+        &self,
+        output_size: [usize; 2],
+        kernel_size: [usize; 2],
+        options: ConvOptions<2>,
+    ) -> Result<Self> {
+        Self::apply_one(
+            OpId::Fold2d,
+            &[self],
+            &OpParams::Fold2d {
+                output_size,
+                kernel_size,
+                options,
+            },
+        )
+    }
+
+    pub(crate) fn run_fold2d(
         &self,
         output_size: [usize; 2],
         kernel_size: [usize; 2],

@@ -139,3 +139,74 @@ fn registered_reduction_uses_signed_axes_and_preserves_empty_selection() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn structured_dispatch_preserves_matrix_layout_and_parameters() -> Result<()> {
+    let x = Tensor::arange(0f32, 6., &Device::Cpu)?.reshape((2, 3))?;
+    let t = x.t()?;
+    let seed = Tensor::ones((2, 2), DType::F32, &Device::Cpu)?;
+    let OpResult::Tensor(out) = Tensor::apply(
+        OpId::Addmm,
+        &[&seed, &x, &t],
+        &OpParams::Coefficients {
+            alpha: 2.,
+            beta: -1.,
+        },
+    )?
+    else {
+        panic!("expected matrix")
+    };
+    assert_eq!(out.to_vec::<f32>()?, [9., 27., 27., 99.]);
+    assert!(
+        Tensor::apply(
+            OpId::Addmm,
+            &[&seed, &x, &t],
+            &OpParams::Affine { mul: 2., add: -1. }
+        )
+        .is_err()
+    );
+    assert!(
+        Tensor::apply(
+            OpId::Addmm,
+            &[&x, &t],
+            &OpParams::Coefficients {
+                alpha: 2.,
+                beta: -1.
+            }
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn structured_dispatch_infers_odd_real_fft_and_pooling() -> Result<()> {
+    use rivet_core::{FftNorm, Pool2dOptions};
+    let x = Tensor::ones((2, 5), DType::F32, &Device::Cpu)?;
+    let p = OpParams::Fft {
+        dim: -1,
+        n: Some(5),
+        norm: FftNorm::Backward,
+    };
+    let OpResult::Tensor(y) = Tensor::apply(OpId::Rfft, &[&x], &p)? else {
+        panic!("expected spectrum")
+    };
+    assert_eq!(y.dims(), [2, 3, 2]);
+    let OpResult::Tensor(z) = Tensor::apply(OpId::Irfft, &[&y], &p)? else {
+        panic!("expected signal")
+    };
+    assert!(z.to_vec::<f32>()?.iter().all(|v| (v - 1.).abs() < 1e-5));
+    let image = x.unsqueeze(0)?;
+    let OpResult::Tensor(pool) = Tensor::apply(
+        OpId::MaxPool2d,
+        &[&image],
+        &OpParams::MaxPool {
+            options: Pool2dOptions::new([2, 2]),
+        },
+    )?
+    else {
+        panic!("expected image")
+    };
+    assert_eq!(pool.dims(), [1, 1, 2]);
+    Ok(())
+}

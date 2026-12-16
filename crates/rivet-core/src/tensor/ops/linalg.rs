@@ -1,41 +1,42 @@
 use crate::tensor::storage::linalg::{dispatch, dispatch_exclusive};
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId};
 use crate::{Error, Result};
+use crate::{OpId, OpParams};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Linalg;
-    NormL1 => Tensor::norm_l1, Kernel, Fixed(1) -> Tensor [] => reduce, unary;
-    Outer => Tensor::outer, Kernel, Fixed(2) -> Tensor [] => matrix, binary;
-    Addmm => Tensor::addmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix;
-    Addmv => Tensor::addmv, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix;
-    Addr => Tensor::addr, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix;
-    Gram => Tensor::gram, Kernel, Fixed(1) -> Tensor [transpose] => matrix, transpose;
-    SymmetricMatmul => Tensor::symmetric_matmul, Kernel, Fixed(2) -> Tensor [upper] => matrix;
-    SymmetricMv => Tensor::symmetric_mv, Kernel, Fixed(2) -> Tensor [upper] => matrix;
-    TriangularSolve => Tensor::triangular_solve, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix;
+    NormL1 => Tensor::norm_l1, Kernel, Fixed(1) -> Tensor [] => reduce, Structured;
+    Outer => Tensor::outer, Kernel, Fixed(2) -> Tensor [] => matrix, Structured;
+    Addmm => Tensor::addmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
+    Addmv => Tensor::addmv, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
+    Addr => Tensor::addr, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
+    Gram => Tensor::gram, Kernel, Fixed(1) -> Tensor [transpose] => matrix, Structured;
+    SymmetricMatmul => Tensor::symmetric_matmul, Kernel, Fixed(2) -> Tensor [upper] => matrix, Structured;
+    SymmetricMv => Tensor::symmetric_mv, Kernel, Fixed(2) -> Tensor [upper] => matrix, Structured;
+    TriangularSolve => Tensor::triangular_solve, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix, Structured;
     Axpy => ExclusiveTensor::axpy, InPlace, Fixed(2) -> Unit [alpha] => no_tensor;
     Scale => ExclusiveTensor::scale, InPlace, Fixed(1) -> Unit [alpha] => no_tensor;
-    SymmetricRank1Update => Tensor::symmetric_rank1_update, Kernel, Fixed(2) -> Tensor [alpha, beta, upper] => matrix;
-    SymmetricRank2Update => Tensor::symmetric_rank2_update, Kernel, Fixed(3) -> Tensor [alpha, beta, upper] => matrix;
-    GramUpdate => Tensor::gram_update, Kernel, Fixed(2) -> Tensor [transpose, alpha, beta, upper] => matrix;
-    SymmetricRank2kUpdate => Tensor::symmetric_rank2k_update, Kernel, Fixed(3) -> Tensor [transpose, alpha, beta, upper] => matrix;
-    Baddbmm => Tensor::baddbmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix;
-    Addbmm => Tensor::addbmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix;
-    SymmetricMatmulWithSide => Tensor::symmetric_matmul_with_side, Kernel, Fixed(2) -> Tensor [upper, side] => matrix;
-    TriangularMatmul => Tensor::triangular_matmul, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix;
-    TriangularMatmulWithOptions => Tensor::triangular_matmul_with_options, Kernel, Fixed(2) -> Tensor [options] => matrix;
-    TriangularMv => Tensor::triangular_mv, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix;
-    TriangularSolveWithOptions => Tensor::triangular_solve_with_options, Kernel, Fixed(2) -> Tensor [options] => matrix;
-    MatrixCopy => Tensor::matrix_copy, Kernel, Fixed(1) -> Tensor [transpose, alpha] => matrix;
-    ArgMaxAbs => Tensor::argmax_abs, Kernel, Fixed(1) -> Index [] => no_tensor, unary;
+    SymmetricRank1Update => Tensor::symmetric_rank1_update, Kernel, Fixed(2) -> Tensor [alpha, beta, upper] => matrix, Structured;
+    SymmetricRank2Update => Tensor::symmetric_rank2_update, Kernel, Fixed(3) -> Tensor [alpha, beta, upper] => matrix, Structured;
+    GramUpdate => Tensor::gram_update, Kernel, Fixed(2) -> Tensor [transpose, alpha, beta, upper] => matrix, Structured;
+    SymmetricRank2kUpdate => Tensor::symmetric_rank2k_update, Kernel, Fixed(3) -> Tensor [transpose, alpha, beta, upper] => matrix, Structured;
+    Baddbmm => Tensor::baddbmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
+    Addbmm => Tensor::addbmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
+    SymmetricMatmulWithSide => Tensor::symmetric_matmul_with_side, Kernel, Fixed(2) -> Tensor [upper, side] => matrix, Structured;
+    TriangularMatmul => Tensor::triangular_matmul, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix, Structured;
+    TriangularMatmulWithOptions => Tensor::triangular_matmul_with_options, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
+    TriangularMv => Tensor::triangular_mv, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix, Structured;
+    TriangularSolveWithOptions => Tensor::triangular_solve_with_options, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
+    MatrixCopy => Tensor::matrix_copy, Kernel, Fixed(1) -> Tensor [transpose, alpha] => matrix, Structured;
+    ArgMaxAbs => Tensor::argmax_abs, Kernel, Fixed(1) -> Index [] => no_tensor, Structured;
     Axpby => ExclusiveTensor::axpby, InPlace, Fixed(2) -> Unit [alpha, beta] => no_tensor;
     CopyFrom => ExclusiveTensor::copy_from, InPlace, Fixed(2) -> Unit [] => no_tensor;
     Rotate => ExclusiveTensor::rotate, InPlace, Fixed(2) -> Unit [c, s] => no_tensor;
     Swap => ExclusiveTensor::swap, InPlace, Fixed(2) -> Unit [] => no_tensor;
-    BatchMv => Tensor::batch_mv, Kernel, Fixed(2) -> Tensor [transpose] => matrix, pair_transpose;
-    BatchAddmv => Tensor::batch_addmv, Kernel, Fixed(3) -> Tensor [alpha, beta, transpose] => matrix;
-    BatchTriangularSolve => Tensor::batch_triangular_solve, Kernel, Fixed(2) -> Tensor [options] => matrix;
-    BatchTriangularSolveVector => Tensor::batch_triangular_solve_vector, Kernel, Fixed(2) -> Tensor [options] => matrix;
+    BatchMv => Tensor::batch_mv, Kernel, Fixed(2) -> Tensor [transpose] => matrix, Structured;
+    BatchAddmv => Tensor::batch_addmv, Kernel, Fixed(3) -> Tensor [alpha, beta, transpose] => matrix, Structured;
+    BatchTriangularSolve => Tensor::batch_triangular_solve, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
+    BatchTriangularSolveVector => Tensor::batch_triangular_solve_vector, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
 }
 
 mod batch;
@@ -64,6 +65,14 @@ impl Tensor {
     /// The addend must have exactly the output shape; no broadcasting occurs.
     /// A zero beta ignores addend values, and a zero alpha ignores products.
     pub fn addmm(&self, lhs: &Self, rhs: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        Self::apply_one(
+            OpId::Addmm,
+            &[self, lhs, rhs],
+            &OpParams::Coefficients { alpha, beta },
+        )
+    }
+
+    pub(crate) fn run_addmm(&self, lhs: &Self, rhs: &Self, alpha: f64, beta: f64) -> Result<Self> {
         self.check_linear_peer(lhs)?;
         self.check_linear_peer(rhs)?;
         dispatch!(self, "addmm", addmm, self, lhs, rhs, alpha, beta)
@@ -71,6 +80,20 @@ impl Tensor {
 
     /// Computes `beta * self + alpha * matrix @ vector` with strict shapes.
     pub fn addmv(&self, matrix: &Self, vector: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        Self::apply_one(
+            OpId::Addmv,
+            &[self, matrix, vector],
+            &OpParams::Coefficients { alpha, beta },
+        )
+    }
+
+    pub(crate) fn run_addmv(
+        &self,
+        matrix: &Self,
+        vector: &Self,
+        alpha: f64,
+        beta: f64,
+    ) -> Result<Self> {
         if self.rank() != 1 || matrix.rank() != 2 || vector.rank() != 1 {
             return Err(Error::MatmulShapeMismatch {
                 lhs: matrix.dims().to_vec(),
@@ -84,12 +107,24 @@ impl Tensor {
 
     /// Computes the outer product of two CPU F32/F64 rank-1 tensors.
     pub fn outer(&self, rhs: &Self) -> Result<Self> {
+        Self::apply_one(OpId::Outer, &[self, rhs], &OpParams::None)
+    }
+
+    pub(crate) fn run_outer(&self, rhs: &Self) -> Result<Self> {
         self.check_linear_peer(rhs)?;
         dispatch!(self, "outer", outer, self, rhs, None, 1.0, 0.0)
     }
 
     /// Computes `beta * self + alpha * x * y^T` with an exact matrix addend.
     pub fn addr(&self, x: &Self, y: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        Self::apply_one(
+            OpId::Addr,
+            &[self, x, y],
+            &OpParams::Coefficients { alpha, beta },
+        )
+    }
+
+    pub(crate) fn run_addr(&self, x: &Self, y: &Self, alpha: f64, beta: f64) -> Result<Self> {
         self.check_linear_peer(x)?;
         self.check_linear_peer(y)?;
         dispatch!(self, "addr", outer, x, y, Some(self), alpha, beta)
@@ -97,24 +132,44 @@ impl Tensor {
 
     /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
     pub fn norm_l1(&self) -> Result<Self> {
+        Self::apply_one(OpId::NormL1, &[self], &OpParams::None)
+    }
+
+    pub(crate) fn run_norm_l1(&self) -> Result<Self> {
         dispatch!(self, "norm_l1", norm_l1, self)
     }
 
     /// Computes `A^T A` when `transpose=true`, otherwise `A A^T`.
     /// The result is a full symmetric matrix, not a triangular representation.
     pub fn gram(&self, transpose: bool) -> Result<Self> {
+        Self::apply_one(OpId::Gram, &[self], &OpParams::Transpose(transpose))
+    }
+
+    pub(crate) fn run_gram(&self, transpose: bool) -> Result<Self> {
         dispatch!(self, "gram", gram, self, transpose)
     }
 
     /// Multiplies the symmetric matrix described by one triangle of `self`
     /// with a rank-2 RHS. Values in the other triangle are ignored.
     pub fn symmetric_matmul(&self, rhs: &Self, upper: bool) -> Result<Self> {
+        Self::apply_one(
+            OpId::SymmetricMatmul,
+            &[self, rhs],
+            &OpParams::Upper { upper },
+        )
+    }
+
+    pub(crate) fn run_symmetric_matmul(&self, rhs: &Self, upper: bool) -> Result<Self> {
         self.check_linear_peer(rhs)?;
         dispatch!(self, "symmetric_matmul", symmetric, self, rhs, upper)
     }
 
     /// Symmetric matrix-vector multiplication, reading only the chosen triangle.
     pub fn symmetric_mv(&self, rhs: &Self, upper: bool) -> Result<Self> {
+        Self::apply_one(OpId::SymmetricMv, &[self, rhs], &OpParams::Upper { upper })
+    }
+
+    pub(crate) fn run_symmetric_mv(&self, rhs: &Self, upper: bool) -> Result<Self> {
         if rhs.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -128,6 +183,22 @@ impl Tensor {
     /// a vector or matrix. Unit diagonal ignores stored diagonal values;
     /// otherwise an exactly zero diagonal is reported before computation.
     pub fn triangular_solve(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
+        Self::apply_one(
+            OpId::TriangularSolve,
+            &[self, rhs],
+            &OpParams::Triangle {
+                upper,
+                unit_diagonal,
+            },
+        )
+    }
+
+    pub(crate) fn run_triangular_solve(
+        &self,
+        rhs: &Self,
+        upper: bool,
+        unit_diagonal: bool,
+    ) -> Result<Self> {
         self.check_linear_peer(rhs)?;
         if rhs.rank() == 1 {
             return self

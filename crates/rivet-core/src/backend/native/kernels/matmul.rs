@@ -7,7 +7,7 @@ use half::f16;
 
 cpu_kernels! { KERNELS;
     FLOATS => [
-        Matmul, Norm, Dot,
+        Matmul: Structured, Norm: Structured, Dot: Structured,
     ],
 }
 
@@ -17,6 +17,11 @@ cpu_kernels! { KERNELS;
 pub(crate) const F16_FULL_ACCUMULATION_DEPTH: usize = 512;
 
 impl CpuStorage {
+    pub(crate) fn matmul_requires_f32(&self, depth: usize) -> bool {
+        self.dtype() == crate::DType::BF16
+            || (self.dtype() == crate::DType::F16 && depth > F16_FULL_ACCUMULATION_DEPTH)
+    }
+
     pub(crate) fn matmul(
         &self,
         lhs_layout: &Layout,

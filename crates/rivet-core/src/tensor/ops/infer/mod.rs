@@ -119,6 +119,8 @@ impl Context<'_> {
     fn supports(&self, dtype: DType) -> Result<()> {
         if self.device.supports(self.id, dtype) {
             Ok(())
+        } else if self.id == Matmul {
+            Err(Error::UnsupportedMatmulDType { dtype })
         } else {
             Err(Error::UnsupportedDTypeForOp {
                 op: self.id.name(),

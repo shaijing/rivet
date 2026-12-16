@@ -5,13 +5,13 @@ use rivet_core::{
 };
 
 #[derive(FromPyObject)]
-enum Pair {
+pub(super) enum Pair {
     One(usize),
     Both([usize; 2]),
 }
 
 impl Pair {
-    fn values(self) -> [usize; 2] {
+    pub(super) fn values(self) -> [usize; 2] {
         match self {
             Self::One(v) => [v; 2],
             Self::Both(v) => v,
@@ -19,7 +19,7 @@ impl Pair {
     }
 }
 
-fn parse_layout(name: &str, signal: bool) -> PyResult<SpatialLayout> {
+pub(super) fn parse_layout(name: &str, signal: bool) -> PyResult<SpatialLayout> {
     match (name, signal) {
         ("channels_first", _) | ("chw" | "nchw", false) | ("cw" | "ncw", true) => {
             Ok(SpatialLayout::ChannelsFirst)
@@ -33,7 +33,7 @@ fn parse_layout(name: &str, signal: bool) -> PyResult<SpatialLayout> {
     }
 }
 
-fn parse_mode(name: &str, signal: bool) -> PyResult<ResizeMode> {
+pub(super) fn parse_mode(name: &str, signal: bool) -> PyResult<ResizeMode> {
     match (name, signal) {
         ("nearest", _) => Ok(ResizeMode::Nearest),
         ("nearest-exact", _) => Ok(ResizeMode::NearestExact),

@@ -265,7 +265,6 @@ pub(crate) fn matrix(c: &Context) -> Result<Vec<InferredTensor>> {
         Addmm | Addbmm | Baddbmm => {
             let mut s = matmul_shape(b, c.xs[2].dims(), c.id != Addmm)?;
             if c.id == Addbmm {
-                c.require(s.len() >= 3, "expected batched matrices")?;
                 s.drain(..s.len() - 2);
             }
             same_shape(a, &s)?;

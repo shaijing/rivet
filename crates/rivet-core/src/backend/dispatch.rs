@@ -6,6 +6,7 @@ use crate::{BinaryOp, CmpOp, CpuStorage, Error, Layout, OpId, OpParams, Result, 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KernelDispatch {
     Typed,
+    Structured(super::structured::StructuredKernel),
     UnaryOp(UnaryOp),
     BinaryOp(BinaryOp),
     CmpOp(CmpOp),

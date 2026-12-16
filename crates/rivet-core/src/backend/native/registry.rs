@@ -10,6 +10,7 @@ pub(super) const MASK: &[DType] = &[U8];
 pub(super) const F32_F64: &[DType] = &[F32, F64];
 
 macro_rules! cpu_kernels {
+    (@dispatch $id:ident Structured) => {crate::backend::KernelDispatch::Structured(crate::backend::structured::StructuredKernel::$id)};
     (@dispatch $id:ident) => { crate::backend::KernelDispatch::Typed };
     (@dispatch $id:ident BinaryScalar($op:ident)) => { crate::backend::KernelDispatch::BinaryScalar(crate::BinaryOp::$op) };
     (@dispatch $id:ident CompareScalar($op:ident)) => { crate::backend::KernelDispatch::CompareScalar(crate::CmpOp::$op) };
@@ -104,8 +105,15 @@ pub static CPU_KERNELS: [Option<KernelDef>; OpId::ALL.len()] = {
         use crate::OpFamily;
         if matches!(
             id.definition().family,
-            OpFamily::Elementwise | OpFamily::Numerics | OpFamily::Reductions
-        ) {
+            OpFamily::Elementwise
+                | OpFamily::Numerics
+                | OpFamily::Reductions
+                | OpFamily::Spectral
+                | OpFamily::Spatial
+                | OpFamily::Matmul
+                | OpFamily::Linalg
+        ) && !matches!(kind, OpKind::InPlace)
+        {
             assert!(
                 id.definition().can_apply(),
                 "missing math execution signature"

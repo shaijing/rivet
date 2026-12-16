@@ -5,48 +5,41 @@ pub(crate) fn spectral_op(c: &Context) -> Result<Vec<InferredTensor>> {
     c.uniform()?;
     let p = c.p;
     let d = c.x().dims();
-    let kind = match c.id {
-        Fft => Transform::Real,
-        FftComplex => Transform::Complex,
-        Ifft => Transform::Inverse,
-        Rfft => Transform::OneSided,
-        Irfft => Transform::InverseReal,
-        Stft => {
-            let n = c.n()?;
-            let step = p.step.unwrap_or((n / 4).max(1));
-            c.require(n > 0 && step > 0, "invalid FFT or hop length")?;
-            if c.xs.len() == 2 {
-                let w = c.xs[1].dims();
-                c.require(w.len() == 1 && w[0] > 0 && w[0] <= n, "invalid window")?;
-            }
-            let (&len, leading) = d.split_last().ok_or(c.err("expected signal"))?;
-            let padded = add(
-                len,
-                if p.center.unwrap_or(true) {
-                    n / 2 * 2
-                } else {
-                    0
-                },
-            )?;
-            let frames = if padded < n {
-                0
-            } else {
-                1 + (padded - n) / step
-            };
-            let mut out = leading.to_vec();
-            out.extend([
-                if p.onesided.unwrap_or(true) {
-                    n / 2 + 1
-                } else {
-                    n
-                },
-                frames,
-                2,
-            ]);
-            return c.like(&out);
+    if c.id == Stft {
+        let n = c.n()?;
+        let step = p.step.unwrap_or((n / 4).max(1));
+        c.require(n > 0 && step > 0, "invalid FFT or hop length")?;
+        if c.xs.len() == 2 {
+            let w = c.xs[1].dims();
+            c.require(w.len() == 1 && w[0] > 0 && w[0] <= n, "invalid window")?;
         }
-        _ => return Err(c.err("unexpected spectral rule")),
-    };
+        let (&len, leading) = d.split_last().ok_or(c.err("expected signal"))?;
+        let padded = add(
+            len,
+            if p.center.unwrap_or(true) {
+                n / 2 * 2
+            } else {
+                0
+            },
+        )?;
+        let frames = if padded < n {
+            0
+        } else {
+            1 + (padded - n) / step
+        };
+        let mut out = leading.to_vec();
+        out.extend([
+            if p.onesided.unwrap_or(true) {
+                n / 2 + 1
+            } else {
+                n
+            },
+            frames,
+            2,
+        ]);
+        return c.like(&out);
+    }
+    let kind = Transform::for_op(c.id).ok_or(c.err("unexpected spectral rule"))?;
     let (out, _, _) = spectrum_shape(d, p.dim.unwrap_or(-1), p.n, kind)?;
     c.like(&out)
 }

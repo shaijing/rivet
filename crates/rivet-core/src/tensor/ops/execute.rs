@@ -3,7 +3,7 @@
 //! a vector of metadata.
 use super::{OpDef, OpId, OpOutput, OpParams, OutputSpec};
 use crate::backend::KernelArgs;
-use crate::{DType, Device, Error, FftNorm, Result, Shape, Tensor, TensorIndex};
+use crate::{DType, Device, Error, Result, Shape, Tensor, TensorIndex};
 
 #[derive(Debug)]
 #[non_exhaustive]
@@ -75,6 +75,7 @@ impl OpResult {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Executor {
+    Structured,
     Planned,
     Reduction,
     Native(fn(&[&Tensor]) -> Result<(Shape, DType)>),
@@ -90,7 +91,12 @@ impl OpDef {
     pub(crate) const fn uses_kernel_dispatch(&self) -> bool {
         matches!(
             self.executor,
-            Some(Executor::Native(_) | Executor::Planned | Executor::Reduction)
+            Some(
+                Executor::Structured
+                    | Executor::Native(_)
+                    | Executor::Planned
+                    | Executor::Reduction
+            )
         )
     }
 
@@ -107,7 +113,7 @@ impl OpDef {
         if !def.schema.inputs.accepts(inputs.len()) {
             return Err(invalid("wrong number of tensor operands"));
         }
-        let method = match executor {
+        match executor {
             Executor::Native(infer) => {
                 def.check_params(params, inputs[0])?;
                 let (shape, dtype) = infer(inputs)?;
@@ -157,11 +163,19 @@ impl OpDef {
                 }
                 return Ok(result);
             }
-            Executor::Method(method) => method,
-        };
+            Executor::Structured | Executor::Method(_) => {}
+        }
         let specs: Vec<_> = inputs.iter().map(|t| t.spec()).collect();
         let expected = def.infer(&specs, &params.options())?;
-        let result = method(inputs, params)?;
+        let result = if let Executor::Method(method) = executor {
+            method(inputs, params)?
+        } else {
+            let kernel = inputs[0]
+                .device()
+                .kernel(def.id)
+                .ok_or_else(|| invalid("missing kernel"))?;
+            kernel.dispatch_structured(inputs, params, &expected)?
+        };
         if !result.matches(&expected) {
             return Err(invalid("execution result disagrees with inferred output"));
         }
@@ -354,6 +368,9 @@ fn axis_at(id: OpId, x: &Tensor, dims: &[isize], i: usize) -> Result<usize> {
 }
 
 adapters! {
+    size1(&Tensor,usize,crate::SpatialLayout) |id,x,OpParams::Size1d{size,layout}| => (x[0],*size,*layout);
+    size2(&Tensor,[usize;2],crate::SpatialLayout) |id,x,OpParams::Size2d{size,layout}| => (x[0],*size,*layout);
+    bilinear(&Tensor,[usize;2],bool,crate::SpatialLayout) |id,x,OpParams::Bilinear{size,align_corners,layout}| => (x[0],*size,*align_corners,*layout);
     unary(&Tensor) |id, x, OpParams::None| => (x[0]);
     binary(&Tensor, &Tensor) |id, x, OpParams::None| => (x[0], x[1]);
     axis(&Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], normalize_dim(id, x[0], *d)?);
@@ -374,9 +391,6 @@ adapters! {
     cast(&Tensor, DType) |id, x, OpParams::DType(t)| => (x[0], *t);
     factory(Shape, DType, &Device) |id, _xs, OpParams::Factory{shape, dtype, device}| => (shape.clone(), *dtype, device);
     slice(&Tensor, &[TensorIndex]) |id, x, OpParams::Slice(s)| => (x[0], s);
-    fft(&Tensor, isize, Option<usize>, FftNorm) |id, x, OpParams::Fft{dim, n, norm}| => (x[0], *dim, *n, *norm);
-    transpose(&Tensor, bool) |id, x, OpParams::Transpose(t)| => (x[0], *t);
-    pair_transpose(&Tensor, &Tensor, bool) |id, x, OpParams::Transpose(t)| => (x[0], x[1], *t);
     einsum(&str, &[&Tensor]) |id, x, OpParams::Equation(e)| => (e, x);
 }
 
@@ -397,6 +411,9 @@ pub(crate) fn optional_axis<R: Into<OpResult>>(
 macro_rules! executor {
     ($id:ident,$method:ident,$rule:ident) => {
         None
+    };
+    ($id:ident,$method:ident,$rule:ident,Structured) => {
+        Some($crate::tensor::ops::execute::Executor::Structured)
     };
     ($id:ident,$method:ident,reduce,Planned) => {
         Some($crate::tensor::ops::execute::Executor::Reduction)

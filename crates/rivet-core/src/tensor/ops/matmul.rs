@@ -1,9 +1,10 @@
-use crate::{DType, Error, Result, Shape, Storage, Tensor};
+use crate::{DType, Error, Result, Shape, Tensor};
+use crate::{OpId, OpParams};
 
 crate::tensor::ops::define_ops! { Matmul;
-    Matmul => Tensor::matmul, Kernel, Fixed(2) -> Tensor [] => matrix, binary;
-    Norm => Tensor::norm, Kernel, Fixed(1) -> Tensor [] => reduce, unary;
-    Dot => Tensor::dot, Kernel, Fixed(2) -> Tensor [] => matrix, binary;
+    Matmul => Tensor::matmul, Kernel, Fixed(2) -> Tensor [] => matrix, Structured;
+    Norm => Tensor::norm, Kernel, Fixed(1) -> Tensor [] => reduce, Structured;
+    Dot => Tensor::dot, Kernel, Fixed(2) -> Tensor [] => matrix, Structured;
     Mv => Tensor::mv, Composite, Fixed(2) -> Tensor [] => matrix, binary;
     BroadcastMatmul => Tensor::broadcast_matmul, Composite, Fixed(2) -> Tensor [] => matrix, binary;
 }
@@ -11,30 +12,12 @@ crate::tensor::ops::define_ops! { Matmul;
 impl Tensor {
     /// Computes the dot product of two same-shaped floating-point vectors.
     pub fn dot(&self, rhs: &Self) -> Result<Self> {
-        if self.rank() != 1 || rhs.rank() != 1 || self.shape() != rhs.shape() {
-            return Err(Error::ShapeMismatchBinary {
-                lhs: self.dims().to_vec(),
-                rhs: rhs.dims().to_vec(),
-            });
-        }
-        if self.dtype() != rhs.dtype() {
-            return Err(Error::DTypeMismatch {
-                lhs: self.dtype(),
-                rhs: rhs.dtype(),
-            });
-        }
-        if !self.device().same_device(rhs.device()) {
-            return Err(Error::DeviceMismatch);
-        }
-        let storage = Storage::dot(self.storage(), self.layout(), rhs.storage(), rhs.layout())?;
-        Self::from_exact_owned_storage(storage, Shape::from(()))
+        Self::apply_one(OpId::Dot, &[self, rhs], &OpParams::None)
     }
 
     /// Computes the Frobenius/L2 norm of all elements.
     pub fn norm(&self) -> Result<Self> {
-        let storage = self.storage();
-        let storage = Storage::norm(storage, self.layout())?;
-        Self::from_exact_owned_storage(storage, Shape::from(()))
+        Self::apply_one(OpId::Norm, &[self], &OpParams::None)
     }
 
     /// Computes a rank-2 matrix product using the CPU GEMM backend.
@@ -43,28 +26,7 @@ impl Tensor {
     /// native kernels for supported layouts. The output is always a fresh
     /// row-major contiguous tensor.
     pub fn matmul(&self, rhs: &Self) -> Result<Self> {
-        if self.dtype() != rhs.dtype() {
-            return Err(Error::DTypeMismatch {
-                lhs: self.dtype(),
-                rhs: rhs.dtype(),
-            });
-        }
-        if !self.device().same_device(rhs.device()) {
-            return Err(Error::DeviceMismatch);
-        }
-        let output_shape = super::infer::matrix_shape(self.dims(), rhs.dims())?;
-
-        if self.storage().matmul_requires_f32(self.dims()[1]) {
-            if self.dims()[0] == 0 || rhs.dims()[1] == 0 || self.dims()[1] == 0 {
-                return Self::zeros([self.dims()[0], rhs.dims()[1]], self.dtype(), self.device());
-            }
-            return self
-                .to_dtype(DType::F32)?
-                .matmul(&rhs.to_dtype(DType::F32)?)?
-                .to_dtype(self.dtype());
-        }
-        let storage = Storage::matmul(self.storage(), self.layout(), rhs.storage(), rhs.layout())?;
-        Self::from_exact_owned_storage(storage, Shape::from(output_shape))
+        Self::apply_one(OpId::Matmul, &[self, rhs], &OpParams::None)
     }
 
     /// Performs strict matrix-vector multiplication: `[m, n] * [n] = [m]`.
@@ -111,7 +73,10 @@ impl Tensor {
         let lhs_batch = Shape::from(lhs_dims[..lhs_dims.len() - 2].to_vec());
         let rhs_batch = Shape::from(rhs_dims[..rhs_dims.len() - 2].to_vec());
         let batch = lhs_batch.broadcast_shape_binary_op(&rhs_batch)?;
-        if self.storage().matmul_requires_f32(lhs_matrix[1]) {
+        if crate::tensor::native_input(self)
+            .storage
+            .matmul_requires_f32(lhs_matrix[1])
+        {
             if batch.dims().contains(&0) || lhs_matrix.contains(&0) || rhs_matrix[1] == 0 {
                 let mut dims = batch.dims().to_vec();
                 dims.extend_from_slice(&[lhs_matrix[0], rhs_matrix[1]]);

@@ -28,6 +28,45 @@ def test_apply_all_registered_signatures():
         "where_cond": [mask, matrix, matrix],
         "cross": [Tensor.ones((3, 2))] * 2,
     }
+    image = Tensor.ones((1, 2, 2))
+    batch = Tensor.ones((2, 2, 2))
+    inputs.update(
+        {
+            "addmv": [vector, matrix, vector],
+            "addr": [matrix, vector, vector],
+            "symmetric_mv": [matrix, vector],
+            "triangular_mv": [matrix, vector],
+            "symmetric_rank1_update": [matrix, vector],
+            "symmetric_rank2_update": [matrix, vector, vector],
+            "baddbmm": [batch, batch, batch],
+            "addbmm": [matrix, batch, batch],
+            "batch_addmv": [vector, matrix, vector],
+            "batch_triangular_solve_vector": [matrix, vector],
+            "grid_sample_2d": [image, Tensor.ones((2, 2, 2))],
+            "fold2d": [Tensor.ones((1, 4))],
+        }
+    )
+    for name in ("conv1d", "conv_transpose1d"):
+        inputs[name] = [matrix, Tensor.ones((2, 2, 1))]
+    for name in ("conv2d", "conv_transpose2d"):
+        inputs[name] = [image, Tensor.ones((1, 1, 1, 1))]
+    for name in (
+        "avg_pool2d",
+        "max_pool2d",
+        "adaptive_avg_pool2d",
+        "adaptive_max_pool2d",
+        "interpolate2d",
+        "upsample_bilinear2d",
+        "upsample_nearest2d",
+    ):
+        inputs[name] = [image]
+    extra = {
+        "stft": {"options": {"n_fft": 2}},
+        "avg_pool2d": {"options": {"kernel_size": 2}},
+        "max_pool2d": {"options": {"kernel_size": 2}},
+        "fold": {"output_size": 3, "step": 1},
+        "fold2d": {"output_size": 2, "kernel_size": 1},
+    }
     ints = Tensor.ones((2, 2), dtype="int64")
     for name in ("powi", "gather"):
         inputs[name] = [matrix, ints]
@@ -74,6 +113,7 @@ def test_apply_all_registered_signatures():
         kwargs = {k: args[k] for k in schema["parameters"] if k in args}
         if op == "permute":
             kwargs["dims"] = (1, 0)
+        kwargs.update(extra.get(op, {}))
         result = Tensor.apply(op, xs, **kwargs)
         assert isinstance(
             result,
@@ -151,3 +191,48 @@ def test_apply_strided_stats_and_numeric_parameters():
     )
     np.testing.assert_allclose(var.numpy(), x.numpy().var(axis=-1, keepdims=True))
     np.testing.assert_allclose(mean.numpy(), x.numpy().mean(axis=-1, keepdims=True))
+
+
+def test_apply_structured_coverage_and_matrix_options():
+    registered = set(Tensor.apply_ops())
+    for name, family, _ in Tensor.op_definitions():
+        if family in {"matmul", "linalg", "spectral", "spatial"}:
+            assert (name in registered) == (
+                Tensor.op_schema(name)["kind"] != "in_place"
+            )
+    x = Tensor.arange(6, dtype="float64").reshape((2, 3))
+    t = Tensor.arange(9, dtype="float64").reshape((3, 3))
+    result = Tensor.apply(
+        "triangular_matmul_with_options",
+        [t, x],
+        options={"side": "right", "upper": True, "transpose": True},
+    )
+    np.testing.assert_allclose(result.numpy(), x.numpy() @ np.triu(t.numpy()).T)
+    y = Tensor.apply("matrix_copy", [x], transpose=True, alpha=0.5)
+    np.testing.assert_allclose(y.numpy(), x.numpy().T * 0.5)
+    with pytest.raises(ValueError):
+        Tensor.apply(
+            "triangular_matmul_with_options", [t, x], options={"side": "invalid"}
+        )
+
+
+def test_apply_optional_window_bias_and_layout():
+    x = Tensor.arange(8, dtype="float32")
+    w = Tensor.ones((4,))
+    got = Tensor.apply(
+        "stft",
+        [x, w],
+        options={"n_fft": 4, "hop_length": 2, "norm": "ortho", "center": False},
+    )
+    np.testing.assert_allclose(
+        got.numpy(), x.stft(4, 2, w, center=False, norm="ortho").numpy()
+    )
+    image = x.reshape((2, 2, 2))
+    weight = Tensor.ones((1, 2, 1, 1))
+    bias = Tensor.ones((1,))
+    out = Tensor.apply("conv2d", [image, weight, bias], options={"layout": "hwc"})
+    np.testing.assert_allclose(
+        out.numpy(), image.numpy().sum(axis=-1, keepdims=True) + 1
+    )
+    with pytest.raises(ValueError):
+        Tensor.apply("conv2d", [image, weight], options={"strides": 2})

@@ -141,7 +141,8 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Public operations, parameters, input checks and view construction | [tensor/ops](../crates/rivet-core/src/tensor/ops/mod.rs) |
 | Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
-| Backend selection for each operation family | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
+| Registered kernel dispatch | [storage and layouts](../crates/rivet-core/src/backend/dispatch.rs), [whole operands](../crates/rivet-core/src/backend/structured.rs) |
+| Typed storage adapters | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
 | Native allocation, typed views and kernels | [backend/native](../crates/rivet-core/src/backend/native/mod.rs) |
 
 Use `rivet_core::tensor::ops` for operation identifiers and options. Each
@@ -182,7 +183,7 @@ For example, the spatial family declares the optional bias in the operand
 count and keeps convolution options separate.
 
 ```rust,ignore
-Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
+Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured;
 ```
 
 Use `OpId::Conv2d.definition().family.name()` for the family string.
@@ -264,6 +265,40 @@ Method adapters such as `binary` bind the declared typed method. That
 method must execute independently to avoid recursion. Omitting the marker leaves
 the operation out of `Tensor.apply_ops()` and calling it through `apply`
 returns an error.
+
+### Matrix, spectral and spatial operations
+
+The `Structured` marker selects a backend kernel that receives the original
+operands and the inferred output specification. Each operand retains its
+own shape and strides. For example, matrix multiplication takes inputs of
+shape `[m, k]` and `[k, n]` and allocates a result of shape `[m, n]`.
+The compiler checks that the CPU registry has a corresponding selector.
+
+In Rust, use `OpParams::Coefficients { alpha, beta }` for `Addmm` and
+`OpParams::Conv2d { options }` for 2D convolution. In Python, pass parameters
+named by the schema as keywords. When the schema includes `options`, pass
+a dictionary of settings. An optional convolution bias or STFT window goes
+at the end of the operand list.
+
+```python
+from rivet import Tensor
+
+a = Tensor.ones((2, 3))
+b = Tensor.ones((3, 4))
+seed = Tensor.ones((2, 4))
+out = Tensor.apply("addmm", [seed, a, b], alpha=2.0, beta=0.5)
+
+image = Tensor.ones((8, 8, 3))
+weight = Tensor.ones((4, 3, 3, 3))
+bias = Tensor.ones((4,))
+conv = Tensor.apply("conv2d", [image, weight, bias],
+                    options={"layout": "hwc", "padding": 1})
+frames = Tensor.apply("stft", [Tensor.ones((32,)), Tensor.ones((8,))],
+                      options={"n_fft": 8, "hop_length": 4, "norm": "ortho"})
+```
+
+Shared-input execution covers these four families except for operations
+registered as `InPlace`, which require an exclusive tensor.
 
 ### Inferring shape and dtype
 

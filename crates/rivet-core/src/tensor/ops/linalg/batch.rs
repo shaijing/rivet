@@ -7,6 +7,10 @@ impl Tensor {
     /// dimensions. transpose swaps A's last two axes before multiplication.
     /// CPU F32/F64 only; the result has shape [...,M].
     pub fn batch_mv(&self, x: &Self, transpose: bool) -> Result<Self> {
+        Self::apply_one(OpId::BatchMv, &[self, x], &OpParams::Transpose(transpose))
+    }
+
+    pub(crate) fn run_batch_mv(&self, x: &Self, transpose: bool) -> Result<Self> {
         self.check_linear_peer(x)?;
         dispatch!(self, "batch_mv", mv, self, x, None, transpose, 1.0, 0.0)
     }
@@ -14,6 +18,25 @@ impl Tensor {
     /// Computes beta*self + alpha*op(A)*x per broadcast batch. The addend must
     /// have the exact [...,M] result shape. Zero coefficients ignore NaNs.
     pub fn batch_addmv(
+        &self,
+        a: &Self,
+        x: &Self,
+        alpha: f64,
+        beta: f64,
+        transpose: bool,
+    ) -> Result<Self> {
+        Self::apply_one(
+            OpId::BatchAddmv,
+            &[self, a, x],
+            &OpParams::BatchAddmv {
+                alpha,
+                beta,
+                transpose,
+            },
+        )
+    }
+
+    pub(crate) fn run_batch_addmv(
         &self,
         a: &Self,
         x: &Self,
@@ -41,6 +64,18 @@ impl Tensor {
     /// Triangle selection precedes transpose; unit diagonal values are ignored.
     /// A zero diagonal reports BatchedSingularMatrix with a flattened batch index.
     pub fn batch_triangular_solve(&self, rhs: &Self, options: TriangularOptions) -> Result<Self> {
+        Self::apply_one(
+            OpId::BatchTriangularSolve,
+            &[self, rhs],
+            &OpParams::Triangular { options },
+        )
+    }
+
+    pub(crate) fn run_batch_triangular_solve(
+        &self,
+        rhs: &Self,
+        options: TriangularOptions,
+    ) -> Result<Self> {
         self.check_linear_peer(rhs)?;
         dispatch!(
             self,
@@ -57,6 +92,18 @@ impl Tensor {
     /// Right-side solves interpret these as row vectors. This explicit method
     /// avoids ambiguity between a matrix RHS and a batch of vectors.
     pub fn batch_triangular_solve_vector(
+        &self,
+        rhs: &Self,
+        options: TriangularOptions,
+    ) -> Result<Self> {
+        Self::apply_one(
+            OpId::BatchTriangularSolveVector,
+            &[self, rhs],
+            &OpParams::Triangular { options },
+        )
+    }
+
+    pub(crate) fn run_batch_triangular_solve_vector(
         &self,
         rhs: &Self,
         options: TriangularOptions,

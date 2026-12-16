@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 cpu_kernels! { KERNELS;
     F32_F64 => [
-        Fft, FftComplex, Ifft, Rfft, Irfft, Stft,
+        Fft: Structured, FftComplex: Structured, Ifft: Structured, Rfft: Structured,
+        Irfft: Structured, Stft: Structured,
     ],
 }
 
