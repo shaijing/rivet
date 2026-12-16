@@ -1,6 +1,30 @@
 use super::Tensor;
 use crate::{Error, Layout, Result, Shape};
 
+crate::tensor::ops::define_ops! { view;
+    Roll => Tensor::roll, Any;
+    Chunk => Tensor::chunk, Any;
+    Repeat => Tensor::repeat, Any;
+    Narrow => Tensor::narrow, Any;
+    Get => Tensor::get, Any;
+    GetOnDim => Tensor::get_on_dim, Any;
+    Squeeze => Tensor::squeeze, Any;
+    Unsqueeze => Tensor::unsqueeze, Any;
+    Transpose => Tensor::transpose, Any;
+    Permute => Tensor::permute, Any;
+    T => Tensor::t, Any;
+    BroadcastAs => Tensor::broadcast_as, Any;
+    BroadcastLeft => Tensor::broadcast_left, Any;
+    Expand => Tensor::expand, Any;
+    Flatten => Tensor::flatten, Any;
+    FlattenFrom => Tensor::flatten_from, Any;
+    FlattenTo => Tensor::flatten_to, Any;
+    View => Tensor::view, Any;
+    ViewInfer => Tensor::view_infer, Any;
+    Reshape => Tensor::reshape, Any;
+    ReshapeInfer => Tensor::reshape_infer, Any;
+}
+
 /// Match output dimensions against runs of input axes whose logical elements
 /// are evenly spaced. A run may be split or merged, including at stride zero,
 /// but an output axis cannot cross a gap between runs. Both shapes have the

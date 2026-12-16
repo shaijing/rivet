@@ -4,6 +4,25 @@ use crate::tensor::Tensor;
 use crate::tensor::storage::spatial;
 use crate::{Error, Result};
 
+crate::tensor::ops::define_ops! { spatial;
+    MaxPool2d => Tensor::max_pool2d, Any;
+    AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Any;
+    Interpolate1d => Tensor::interpolate1d, Any;
+    Interpolate2d => Tensor::interpolate2d, Any;
+    UpsampleNearest1d => Tensor::upsample_nearest1d, Any;
+    UpsampleNearest2d => Tensor::upsample_nearest2d, Any;
+    Fold => Tensor::fold, Any;
+    Fold2d => Tensor::fold2d, Any;
+    AvgPool2d => Tensor::avg_pool2d, Float;
+    AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Float;
+    UpsampleBilinear2d => Tensor::upsample_bilinear2d, Float;
+    GridSample2d => Tensor::grid_sample_2d, Float;
+    Conv1d => Tensor::conv1d, Float;
+    Conv2d => Tensor::conv2d, Float;
+    ConvTranspose1d => Tensor::conv_transpose1d, Float;
+    ConvTranspose2d => Tensor::conv_transpose2d, Float;
+}
+
 mod options;
 pub use options::{
     ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,

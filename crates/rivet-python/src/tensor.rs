@@ -555,6 +555,15 @@ impl PyTensor {
         OpId::all().iter().map(|op| op.name()).collect()
     }
 
+    /// Return (operation key, family, primary Rust method) in registry order.
+    #[staticmethod]
+    fn op_definitions() -> Vec<(&'static str, &'static str, &'static str)> {
+        rivet_core::OP_DEFS
+            .iter()
+            .map(|op| (op.name, op.family, op.method))
+            .collect()
+    }
+
     /// Registered operations supported on this device for the given or current dtype.
     #[pyo3(signature = (dtype=None))]
     fn supported_ops(&self, dtype: Option<&str>) -> PyResult<Vec<&'static str>> {

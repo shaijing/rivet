@@ -2,6 +2,19 @@ use super::Tensor;
 use crate::Storage;
 use crate::{Error, Result, Shape};
 
+crate::tensor::ops::define_ops! { index;
+    IndexSelect => Tensor::index_select, Any;
+    Gather => Tensor::gather, Any;
+    Scatter => Tensor::scatter, Any;
+    ScatterAdd => Tensor::scatter_add, Any;
+    IndexAdd => Tensor::index_add, Any;
+    SliceScatter => Tensor::slice_scatter, Any;
+    Embedding => Tensor::embedding, Any;
+    Flip => Tensor::flip, Any;
+    Unfold => Tensor::unfold, Any;
+    SliceScatter0 => Tensor::slice_scatter0, Any;
+}
+
 impl Tensor {
     /// Returns an overlapping sliding-window view along `dim`.
     pub fn unfold(&self, dim: usize, size: usize, step: usize) -> Result<Self> {

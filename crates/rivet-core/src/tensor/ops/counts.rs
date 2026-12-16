@@ -6,6 +6,12 @@ use crate::tensor::storage::advanced::coordinate;
 use crate::{DType, Error, Result};
 use std::{cmp::Ordering, collections::BTreeMap};
 
+crate::tensor::ops::define_ops! { counts;
+    Histogram => Tensor::histogram, Any;
+    UniqueWithCounts => Tensor::unique_with_counts, Any;
+    BinCount => Tensor::bincount, Int;
+}
+
 #[derive(Clone, Copy)]
 struct Key<T>(T);
 impl<T: Number + PartialOrd> Ord for Key<T> {

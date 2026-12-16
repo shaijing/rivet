@@ -3,6 +3,13 @@ use crate::tensor::Tensor;
 use crate::tensor::storage::advanced::coordinate;
 use crate::{DType, Error, Result, Shape, TensorElement};
 
+crate::tensor::ops::define_ops! { sequence;
+    PadSequence => Tensor::pad_sequence, Any;
+    MaskedSum => Tensor::masked_sum, Any;
+    MaskedMean => Tensor::masked_mean, Any;
+    LengthsToMask => Tensor::lengths_to_mask, Int;
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PaddingSide {
     Left,

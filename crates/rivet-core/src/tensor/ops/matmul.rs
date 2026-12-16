@@ -1,5 +1,13 @@
 use crate::{DType, Error, Result, Shape, Storage, Tensor};
 
+crate::tensor::ops::define_ops! { matmul;
+    Matmul => Tensor::matmul, Float;
+    Norm => Tensor::norm, Float;
+    Dot => Tensor::dot, Float;
+    Mv => Tensor::mv, Float;
+    BroadcastMatmul => Tensor::broadcast_matmul, Float;
+}
+
 impl Tensor {
     /// Computes the dot product of two same-shaped floating-point vectors.
     pub fn dot(&self, rhs: &Self) -> Result<Self> {

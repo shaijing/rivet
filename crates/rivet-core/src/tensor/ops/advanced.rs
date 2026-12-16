@@ -3,6 +3,28 @@ use crate::tensor::{Tensor, TensorIndex, axis::resolve};
 use crate::{DType, Error, Layout, Result, Shape, Storage, TensorElement};
 use std::ops::Range;
 
+crate::tensor::ops::define_ops! { advanced;
+    Split => Tensor::split, Any;
+    SplitWithSizes => Tensor::split_with_sizes, Any;
+    MoveDim => Tensor::movedim, Any;
+    MoveDims => Tensor::movedims, Any;
+    SwapDims => Tensor::swap_dims, Any;
+    SqueezeDims => Tensor::squeeze_dims, Any;
+    UnsqueezeDims => Tensor::unsqueeze_dims, Any;
+    SliceAssign => Tensor::slice_assign, Any;
+    SliceFill => Tensor::slice_fill, Any;
+    Take => Tensor::take, Any;
+    GatherNd => Tensor::gather_nd, Any;
+    ScatterNd => Tensor::scatter_nd, Any;
+    SelectAssign => Tensor::select_assign, Any;
+    RepeatDim => Tensor::repeat_dim, Any;
+    RepeatInterleave => Tensor::repeat_interleave, Any;
+    IterDim => Tensor::iter_dim, Any;
+    RollDims => Tensor::roll_dims, Any;
+    AdvancedIndex => Tensor::advanced_index, Any;
+    RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Any;
+}
+
 /// Mix basic slice components with broadcastable integer tensor coordinates.
 /// A single U8 tensor is a mask, as in [`Tensor::mask_select`].
 #[derive(Clone, Copy, Debug)]

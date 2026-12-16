@@ -22,6 +22,10 @@ DTYPES = [
 def test_operation_registry_matches_type_stub():
     names = Tensor.op_names()
     assert len(names) == len(set(names))
+    definitions = Tensor.op_definitions()
+    assert [name for name, _, _ in definitions] == names
+    assert ("cast", "convert", "Tensor::to_dtype") in definitions
+    assert ("axpy", "linalg", "ExclusiveTensor::axpy") in definitions
     stub = Path(__file__).resolve().parents[1] / "src/rivet/_tensor.pyi"
     module = ast.parse(stub.read_text())
     alias = next(

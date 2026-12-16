@@ -2,6 +2,64 @@ use crate::Storage;
 use crate::tensor::Tensor;
 use crate::{DType, Error, Result, TensorElement};
 
+crate::tensor::ops::define_ops! { elementwise;
+    Exp => Tensor::exp, Float;
+    Log => Tensor::log, Float;
+    Log1p => Tensor::log1p, Float;
+    Expm1 => Tensor::expm1, Float;
+    Sqrt => Tensor::sqrt, Float;
+    Recip => Tensor::recip, Float;
+    Rsqrt => Tensor::rsqrt, Float;
+    Pow => Tensor::pow, Float;
+    Powf => Tensor::powf, Float;
+    Elu => Tensor::elu, Float;
+    WhereCond => Tensor::where_cond, Any;
+    Minimum => Tensor::minimum, Any;
+    Maximum => Tensor::maximum, Any;
+    Clamp => Tensor::clamp, Any;
+    ClampMin => Tensor::clamp_min, Any;
+    ClampMax => Tensor::clamp_max, Any;
+    Square => Tensor::square, Any;
+    Floor => Tensor::floor, Any;
+    Ceil => Tensor::ceil, Any;
+    Round => Tensor::round, Any;
+    RoundTo => Tensor::round_to, Any;
+    Trunc => Tensor::trunc, Any;
+    Sign => Tensor::sign, Any;
+    Add => Tensor::add, Any;
+    Sub => Tensor::sub, Any;
+    Mul => Tensor::mul, Any;
+    Div => Tensor::div, Any;
+    Neg => Tensor::neg, Any;
+    Abs => Tensor::abs, Any;
+    Affine => Tensor::affine, Any;
+    Eq => Tensor::eq, Any;
+    Ne => Tensor::ne, Any;
+    Lt => Tensor::lt, Any;
+    Le => Tensor::le, Any;
+    Gt => Tensor::gt, Any;
+    Ge => Tensor::ge, Any;
+    AddScalar => Tensor::add_scalar, Any;
+    SubScalar => Tensor::sub_scalar, Any;
+    MulScalar => Tensor::mul_scalar, Any;
+    DivScalar => Tensor::div_scalar, Any;
+    MinimumScalar => Tensor::minimum_scalar, Any;
+    MaximumScalar => Tensor::maximum_scalar, Any;
+    EqScalar => Tensor::eq_scalar, Any;
+    NeScalar => Tensor::ne_scalar, Any;
+    LtScalar => Tensor::lt_scalar, Any;
+    LeScalar => Tensor::le_scalar, Any;
+    GtScalar => Tensor::gt_scalar, Any;
+    GeScalar => Tensor::ge_scalar, Any;
+    BroadcastAdd => Tensor::broadcast_add, Any;
+    BroadcastSub => Tensor::broadcast_sub, Any;
+    BroadcastMul => Tensor::broadcast_mul, Any;
+    BroadcastDiv => Tensor::broadcast_div, Any;
+    BroadcastMinimum => Tensor::broadcast_minimum, Any;
+    BroadcastMaximum => Tensor::broadcast_maximum, Any;
+    BroadcastPow => Tensor::broadcast_pow, Float;
+}
+
 /// Element-wise binary operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOp {

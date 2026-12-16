@@ -1,5 +1,10 @@
 use crate::{Error, Result, Shape, Storage, Tensor};
 
+crate::tensor::ops::define_ops! { join;
+    Cat => Tensor::cat, Any;
+    Stack => Tensor::stack, Any;
+}
+
 impl Tensor {
     pub fn cat(tensors: &[&Self], dim: usize) -> Result<Self> {
         let first = tensors.first().ok_or(Error::EmptyTensorList)?;

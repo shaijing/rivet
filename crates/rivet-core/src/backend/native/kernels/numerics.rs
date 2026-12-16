@@ -122,10 +122,10 @@ impl Pair {
                 }
             }
             Powi => unreachable!("integer exponents have a separate dispatch"),
-            And => a & b,
-            Or => a | b,
-            Xor => a ^ b,
-            LeftShift | RightShift => {
+            BitwiseAnd => a & b,
+            BitwiseOr => a | b,
+            BitwiseXor => a ^ b,
+            BitwiseLeftShift | BitwiseRightShift => {
                 if !(0..(dtype.size_in_bytes() * 8) as i64).contains(&b) {
                     return Err(Error::InvalidIntegerOperand {
                         op: name,
@@ -133,7 +133,7 @@ impl Pair {
                         reason: "shift count must be nonnegative and less than the element width",
                     });
                 }
-                if matches!(self, LeftShift) {
+                if matches!(self, BitwiseLeftShift) {
                     a << b
                 } else {
                     a >> b

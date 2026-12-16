@@ -2,6 +2,26 @@ use crate::Storage;
 use crate::tensor::Tensor;
 use crate::{Error, Result, Shape};
 
+crate::tensor::ops::define_ops! { ordering;
+    Argsort => Tensor::argsort, Any;
+    Sort => Tensor::sort, Any;
+    SortWithIndices => Tensor::sort_with_indices, Any;
+    TopK => Tensor::topk, Any;
+    TopKWithIndices => Tensor::topk_with_indices, Any;
+    ArgTopK => Tensor::argtopk, Any;
+    MinWithIndices => Tensor::min_with_indices, Any;
+    MaxWithIndices => Tensor::max_with_indices, Any;
+    Median => Tensor::median, Any;
+    MedianWithIndices => Tensor::median_with_indices, Any;
+    Quantile => Tensor::quantile, Any;
+    Percentile => Tensor::percentile, Any;
+    NanMin => Tensor::nan_min, Any;
+    NanMax => Tensor::nan_max, Any;
+    NanSum => Tensor::nan_sum, Any;
+    NanMean => Tensor::nan_mean, Any;
+    ArgsortLastDim => Tensor::argsort_last_dim, Any;
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Outputs {
     Values,

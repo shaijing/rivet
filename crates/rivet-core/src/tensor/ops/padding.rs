@@ -2,6 +2,15 @@ use crate::tensor::Tensor;
 use crate::tensor::ValidatedValues;
 use crate::{Error, ExactOutput, Result, Shape, TensorElement};
 
+crate::tensor::ops::define_ops! { padding;
+    MaskFill => Tensor::mask_fill, Any;
+    Pad => Tensor::pad, Any;
+    StackPadded => Tensor::stack_padded, Any;
+    PadConstant => Tensor::pad_constant, Any;
+    PadWithSame => Tensor::pad_with_same, Any;
+    PadWithZeros => Tensor::pad_with_zeros, Any;
+}
+
 /// Boundary rules for [`crate::Tensor::pad`]. For a typed nonzero fill use
 /// [`crate::Tensor::pad_constant`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,6 +3,17 @@ use super::element::ReduceElement;
 use crate::tensor::Tensor;
 use crate::{DType, Device, Error, Generator, Result, Shape};
 
+crate::tensor::ops::define_ops! { sampling;
+    RandPerm => Tensor::randperm, Any;
+    Categorical => Tensor::categorical, Any;
+    Multinomial => Tensor::multinomial, Any;
+    RandInt => Tensor::randint, Int;
+    Rand => Tensor::rand, Float;
+    Randn => Tensor::randn, Float;
+    RandLike => Tensor::rand_like, Float;
+    RandnLike => Tensor::randn_like, Float;
+}
+
 impl Tensor {
     /// Uniform values in [0, 1). Use no more bits than the output precision
     /// so that rounding a half-precision result cannot produce one.

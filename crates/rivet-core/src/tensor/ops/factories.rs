@@ -2,6 +2,15 @@ use super::element::ReduceElement;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Device, Error, Result, TensorElement};
 
+crate::tensor::ops::define_ops! { factories;
+    FullLike => Tensor::full_like, Any;
+    Eye => Tensor::eye, Any;
+    Linspace => Tensor::linspace, Any;
+    Meshgrid => Tensor::meshgrid, Any;
+    CartesianGrid => Tensor::cartesian_grid, Any;
+    Logspace => Tensor::logspace, Float;
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GridIndexing {
     /// Matrix indexing, preserving input axis order.

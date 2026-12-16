@@ -3,6 +3,49 @@ use crate::tensor::Tensor;
 use crate::{DType, Storage};
 use crate::{Error, Result, Shape};
 
+crate::tensor::ops::define_ops! { reductions;
+    LogSumExp => Tensor::log_sum_exp, Float;
+    Sum => Tensor::sum, Any;
+    Mean => Tensor::mean, Any;
+    Min => Tensor::min, Any;
+    Max => Tensor::max, Any;
+    Var => Tensor::var, Any;
+    Std => Tensor::std, Any;
+    VarMean => Tensor::var_mean, Any;
+    StdMean => Tensor::std_mean, Any;
+    Prod => Tensor::prod, Any;
+    Cumsum => Tensor::cumsum, Any;
+    Cumprod => Tensor::cumprod, Any;
+    Cummin => Tensor::cummin, Any;
+    Cummax => Tensor::cummax, Any;
+    ArgMin => Tensor::argmin, Any;
+    ArgMax => Tensor::argmax, Any;
+    SumAll => Tensor::sum_all, Any;
+    SumKeepdim => Tensor::sum_keepdim, Any;
+    MinAll => Tensor::min_all, Any;
+    MinKeepdim => Tensor::min_keepdim, Any;
+    MaxAll => Tensor::max_all, Any;
+    MaxKeepdim => Tensor::max_keepdim, Any;
+    MeanAll => Tensor::mean_all, Any;
+    MeanKeepdim => Tensor::mean_keepdim, Any;
+    MeanDims => Tensor::mean_dims, Any;
+    ArgMinKeepdim => Tensor::argmin_keepdim, Any;
+    ArgMaxKeepdim => Tensor::argmax_keepdim, Any;
+    ProdAll => Tensor::prod_all, Any;
+    ProdDims => Tensor::prod_dims, Any;
+    ProdKeepdim => Tensor::prod_keepdim, Any;
+    StdDims => Tensor::std_dims, Any;
+    StdKeepdim => Tensor::std_keepdim, Any;
+    StdMeanDims => Tensor::std_mean_dims, Any;
+    StdWithCorrection => Tensor::std_with_correction, Any;
+    VarDims => Tensor::var_dims, Any;
+    VarKeepdim => Tensor::var_keepdim, Any;
+    VarMeanDims => Tensor::var_mean_dims, Any;
+    VarWithCorrection => Tensor::var_with_correction, Any;
+    LogSumExpDims => Tensor::log_sum_exp_dims, Float;
+    LogSumExpKeepdim => Tensor::log_sum_exp_keepdim, Float;
+}
+
 /// Reduction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReduceOp {

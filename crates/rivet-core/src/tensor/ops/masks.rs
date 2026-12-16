@@ -2,6 +2,30 @@ use crate::tensor::Tensor;
 use crate::tensor::storage::masks;
 use crate::{DType, Error, Layout, Result, Shape, Storage, TensorElement};
 
+crate::tensor::ops::define_ops! { masks;
+    LogicalNot => Tensor::logical_not, U8;
+    LogicalAnd => Tensor::logical_and, U8;
+    LogicalOr => Tensor::logical_or, U8;
+    LogicalXor => Tensor::logical_xor, U8;
+    Any => Tensor::any, U8;
+    All => Tensor::all, U8;
+    OneHot => Tensor::one_hot, Int;
+    OneHotFill => Tensor::one_hot_fill, Int;
+    IsNan => Tensor::is_nan, Any;
+    IsInf => Tensor::is_inf, Any;
+    IsFinite => Tensor::is_finite, Any;
+    ContainsNan => Tensor::contains_nan, Any;
+    MaskSelect => Tensor::mask_select, Any;
+    Argwhere => Tensor::argwhere, Any;
+    Nonzero => Tensor::nonzero, Any;
+    NanToNum => Tensor::nan_to_num, Any;
+    IsClose => Tensor::is_close, Any;
+    AllClose => Tensor::all_close, Any;
+    OneHotAs => Tensor::one_hot_as, Int;
+    AnyDim => Tensor::any_dim, U8;
+    AllDim => Tensor::all_dim, U8;
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Tolerance {
     pub rtol: f64,

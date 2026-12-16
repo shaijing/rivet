@@ -5,6 +5,21 @@ use crate::tensor::Tensor;
 use crate::tensor::ValidatedValues;
 use crate::{DType, Device, Error, Layout, Result, Shape};
 
+crate::tensor::ops::define_ops! { linear;
+    Diagonal => Tensor::diagonal, Any;
+    Diag => Tensor::diag, Any;
+    Trace => Tensor::trace, Any;
+    Tril => Tensor::tril, Any;
+    Triu => Tensor::triu, Any;
+    TrilMask => Tensor::tril_mask, Any;
+    TriuMask => Tensor::triu_mask, Any;
+    Cross => Tensor::cross, Any;
+    VectorNorm => Tensor::vector_norm, Float;
+    Normalize => Tensor::normalize, Float;
+    CosineSimilarity => Tensor::cosine_similarity, Float;
+    Cov => Tensor::cov, Float;
+}
+
 impl Tensor {
     /// Keep all other axes in order and append a shared diagonal axis.
     /// Positive offsets advance on dim2. Negative offsets advance on dim1.

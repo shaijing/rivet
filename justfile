@@ -41,3 +41,17 @@ retag $tag_name $target_ref="HEAD":
         fi
         exit 1
     fi
+
+# Refresh the operation literal from the locally built Python extension.
+[script("python")]
+tensor-op-stub:
+    from pathlib import Path
+    from rivet import Tensor
+
+    stub = Path("src/rivet/_tensor.pyi")
+    source = stub.read_text()
+    marker = "type _OpId = Literal[\n"
+    start = source.index(marker) + len(marker)
+    end = source.index("\n]", start)
+    keys = "\n".join(f'    "{name}",' for name in Tensor.op_names())
+    stub.write_text(source[:start] + keys + source[end:])

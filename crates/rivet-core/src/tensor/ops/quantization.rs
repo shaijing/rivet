@@ -5,6 +5,13 @@ use crate::tensor::storage::advanced::coordinate;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Error, Result, Shape};
 
+crate::tensor::ops::define_ops! { quantization;
+    ToMask => Tensor::to_mask, Any;
+    Quantize => Tensor::quantize, Float;
+    QuantizeDynamic => Tensor::quantize_dynamic, Float;
+    Dequantize => Tensor::dequantize, U8;
+}
+
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidArgument {
         op: "quantization",

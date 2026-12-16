@@ -4,6 +4,16 @@ use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElem
 use std::ops::Add;
 use std::sync::Arc;
 
+crate::tensor::ops::define_ops! { construction;
+    Full => Tensor::full, Any;
+    Arange => Tensor::arange, Any;
+    Zeros => Tensor::zeros, Any;
+    Ones => Tensor::ones, Any;
+    ZerosLike => Tensor::zeros_like, Any;
+    OnesLike => Tensor::ones_like, Any;
+    ArangeStep => Tensor::arange_step, Any;
+}
+
 /// Numeric element contract used by [`Tensor::arange`] and
 /// [`Tensor::arange_step`].
 ///

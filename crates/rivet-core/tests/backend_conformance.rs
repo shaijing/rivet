@@ -261,7 +261,11 @@ fn cpu_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Resu
 fn operation_registry_round_trips() -> Result<()> {
     use rivet_core::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
     let mut names = std::collections::HashSet::new();
-    for &op in OpId::all() {
+    for (&op, def) in OpId::all().iter().zip(&rivet_core::OP_DEFS) {
+        assert_eq!(op, def.id);
+        assert!(std::ptr::eq(op.definition(), def));
+        assert!(!def.family.is_empty());
+        assert!(!def.method.is_empty());
         assert!(names.insert(op.name()), "duplicate {op}");
         assert_eq!(op.name().parse::<OpId>()?, op);
         assert_eq!(op.to_string(), op.name());

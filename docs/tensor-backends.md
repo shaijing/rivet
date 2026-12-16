@@ -152,6 +152,28 @@ passes borrowed storage and layout to the native kernel. The kernel returns
 owned storage and a shape. Dispatch wraps the result in a tensor. Keep
 backend selection outside element loops when adding a kernel.
 
+### Registering an operation
+
+Each family declares its operations with `define_ops!` beside the Rust
+methods. The [definition](../crates/rivet-core/src/tensor/ops/definition.rs)
+records the public key, family, primary Rust method and CPU dtype support.
+The method supplies the key by default. For example, the `cast` key
+explicitly points to `Tensor::to_dtype`.
+
+Add the identifier and family to `register_ops!` in
+[registry.rs](../crates/rivet-core/src/tensor/ops/registry.rs). This sets
+the enumeration order for `OpId::all()`, `OP_DEFS` and Python queries.
+The compiler checks for missing definitions, unused registrations and
+duplicate keys. CPU capability queries read the definition directly.
+Execution still uses typed Rust methods and storage dispatch.
+
+Use `OpId::Matmul.definition()` to inspect a single entry or iterate over
+`rivet_core::OP_DEFS`. Python exposes the same metadata through
+`Tensor.op_definitions()` as ordered triples of key, family and Rust method.
+After rebuilding the Python extension, run `just tensor-op-stub` in the
+active virtual environment to update the Python literal type. The backend
+tests check the generated names and their order.
+
 ### Scalar and storage traits
 
 Use `T: WithDType` for the scalar-to-dtype mapping. Generic functions that

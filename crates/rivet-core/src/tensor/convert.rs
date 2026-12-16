@@ -2,6 +2,17 @@ use super::Tensor;
 use crate::{DType, Device, Result};
 use std::sync::Arc;
 
+crate::tensor::ops::define_ops! { convert;
+    Copy => Tensor::copy, Any;
+    Cast => Tensor::to_dtype as "cast", Any;
+    CopyManyTo => Tensor::copy_many_to, Any;
+    Contiguous => Tensor::contiguous, Any;
+    ForceContiguous => Tensor::force_contiguous, Any;
+    ToDevice => Tensor::to_device, Any;
+    CopyTo => Tensor::copy_to, Any;
+    ToDType => Tensor::to_dtype, Any;
+}
+
 impl Tensor {
     /// Waits for all asynchronous work associated with this tensor's device.
     /// CPU tensors are already complete, so this is a no-op on CPU.

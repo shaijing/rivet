@@ -4,6 +4,7 @@ mod advanced;
 mod basic;
 mod contractions;
 mod counts;
+mod definition;
 pub mod element;
 mod elementwise;
 mod factories;
@@ -24,12 +25,14 @@ mod spatial;
 mod spectral;
 
 pub use advanced::{AdvancedIndex, TensorDimIter};
+pub use definition::OpDef;
+pub(crate) use definition::{CpuDTypes, define_ops};
 pub use elementwise::{BinaryOp, CmpOp, UnaryOp};
 pub use factories::{GridIndexing, LinspaceElement};
 pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
 pub use padding::PadMode;
 pub use reductions::ReduceOp;
-pub use registry::OpId;
+pub use registry::{OP_DEFS, OpId};
 pub use sequence::PaddingSide;
 pub use spatial::{
     ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,

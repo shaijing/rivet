@@ -2,69 +2,87 @@
 use crate::tensor::Tensor;
 use crate::{DType, Error, Result, TensorElement};
 
-#[derive(Clone, Copy)]
-pub(crate) enum Unary {
-    Sigmoid,
-    Sin,
-    Cos,
-    Tan,
-    Asin,
-    Acos,
-    Atan,
-    Sinh,
-    Cosh,
-    Tanh,
-    Asinh,
-    Acosh,
-    Atanh,
-    Erf,
-    Deg2Rad,
-    Rad2Deg,
-    Relu,
-    Silu,
-    Gelu,
-    GeluErf,
-    LeakyRelu(f64),
-    Softplus,
-    BitwiseNot,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Pair {
-    Atan2,
-    Hypot,
-    Remainder,
-    Fmod,
-    FloorDivide,
-    Powi,
-    And,
-    Or,
-    Xor,
-    LeftShift,
-    RightShift,
-}
-
-macro_rules! unary {
-    ($($name:ident => $op:ident),* $(,)?) => {$(
-        #[doc = concat!("Apply `", stringify!($name), "` elementwise, preserving the input dtype.")]
-        pub fn $name(&self) -> Result<Self> {
-            self.numeric_unary(Unary::$op, stringify!($name))
-        }
-    )*};
-}
-
-macro_rules! pair {
-    ($($name:ident, $scalar:ident => $op:ident),* $(,)?) => {$(
-        #[doc = concat!("Elementwise `", stringify!($name), "` with a broadcastable tensor of the same dtype.")]
-        pub fn $name(&self, other: &Self) -> Result<Self> {
-            self.numeric_pair(other, Pair::$op, stringify!($name))
+macro_rules! numeric_ops {
+    (
+        unary { $($u:ident => $name:ident, $ut:ident;)+ }
+        pair { $($p:ident, $ps:ident => $pair:ident, $scalar:ident, $pt:ident;)+ }
+    ) => {
+        super::define_ops! { numerics;
+            Softmax => Tensor::softmax, Float;
+            LogSoftmax => Tensor::log_softmax, Float;
+            MaskedSoftmax => Tensor::masked_softmax, Float;
+            LeakyRelu => Tensor::leaky_relu, Float;
+            Powi => Tensor::powi, Any;
+            $($u => Tensor::$name, $ut;)+
+            $($p => Tensor::$pair, $pt;
+              $ps => Tensor::$scalar, $pt;)+
         }
 
-        #[doc = concat!("Apply [`Self::", stringify!($name), "`] with a scalar in the input dtype.")]
-        pub fn $scalar<T: TensorElement>(&self, value: T) -> Result<Self> {
-            self.$name(&Self::full(value, (), self.device())?)
+        #[derive(Clone, Copy)]
+        pub(crate) enum Unary { LeakyRelu(f64), $($u,)+ }
+
+        #[derive(Clone, Copy)]
+        pub(crate) enum Pair { Powi, $($p,)+ }
+
+        impl Tensor {
+            $(
+                /// Apply the operation elementwise, preserving the input dtype.
+                pub fn $name(&self) -> Result<Self> {
+                    self.numeric_unary(Unary::$u, defs::$u.name)
+                }
+            )+
+            $(
+                /// Apply the operation with a broadcastable tensor of the same dtype.
+                pub fn $pair(&self, other: &Self) -> Result<Self> {
+                    self.numeric_pair(other, Pair::$p, defs::$p.name)
+                }
+
+                #[doc = concat!("Apply [`Self::", stringify!($pair), "`] with a scalar in the input dtype.")]
+                pub fn $scalar<T: TensorElement>(&self, value: T) -> Result<Self> {
+                    self.$pair(&Self::full(value, (), self.device())?)
+                }
+            )+
         }
-    )*};
+    };
+}
+
+numeric_ops! {
+    unary {
+        Sigmoid => sigmoid, Float;
+        Sin => sin, Float;
+        Cos => cos, Float;
+        Tan => tan, Float;
+        Asin => asin, Float;
+        Acos => acos, Float;
+        Atan => atan, Float;
+        Sinh => sinh, Float;
+        Cosh => cosh, Float;
+        Tanh => tanh, Float;
+        Asinh => asinh, Float;
+        Acosh => acosh, Float;
+        Atanh => atanh, Float;
+        Erf => erf, Float;
+        Deg2Rad => deg2rad, Float;
+        Rad2Deg => rad2deg, Float;
+        Relu => relu, Any;
+        Silu => silu, Float;
+        Gelu => gelu, Float;
+        GeluErf => gelu_erf, Float;
+        Softplus => softplus, Float;
+        BitwiseNot => bitwise_not, Int;
+    }
+    pair {
+        Atan2, Atan2Scalar => atan2, atan2_scalar, Float;
+        Hypot, HypotScalar => hypot, hypot_scalar, Float;
+        Remainder, RemainderScalar => remainder, remainder_scalar, Any;
+        Fmod, FmodScalar => fmod, fmod_scalar, Any;
+        FloorDivide, FloorDivideScalar => floor_divide, floor_divide_scalar, Any;
+        BitwiseAnd, BitwiseAndScalar => bitwise_and, bitwise_and_scalar, Int;
+        BitwiseOr, BitwiseOrScalar => bitwise_or, bitwise_or_scalar, Int;
+        BitwiseXor, BitwiseXorScalar => bitwise_xor, bitwise_xor_scalar, Int;
+        BitwiseLeftShift, BitwiseLeftShiftScalar => bitwise_left_shift, bitwise_left_shift_scalar, Int;
+        BitwiseRightShift, BitwiseRightShiftScalar => bitwise_right_shift, bitwise_right_shift_scalar, Int;
+    }
 }
 
 impl Tensor {
@@ -141,36 +159,12 @@ impl Tensor {
 
     /// Scale negative values by `negative_slope`.
     pub fn leaky_relu(&self, negative_slope: f64) -> Result<Self> {
-        self.numeric_unary(Unary::LeakyRelu(negative_slope), "leaky_relu")
+        self.numeric_unary(Unary::LeakyRelu(negative_slope), defs::LeakyRelu.name)
     }
 
     /// Raise bases to broadcastable integer exponents. Floating bases accept
     /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
     pub fn powi(&self, exponents: &Self) -> Result<Self> {
-        self.numeric_pair(exponents, Pair::Powi, "powi")
-    }
-
-    unary! {
-        sigmoid => Sigmoid,
-        sin => Sin, cos => Cos, tan => Tan,
-        asin => Asin, acos => Acos, atan => Atan,
-        sinh => Sinh, cosh => Cosh, tanh => Tanh,
-        asinh => Asinh, acosh => Acosh, atanh => Atanh,
-        erf => Erf, deg2rad => Deg2Rad, rad2deg => Rad2Deg,
-        relu => Relu, silu => Silu, gelu => Gelu, gelu_erf => GeluErf,
-        softplus => Softplus, bitwise_not => BitwiseNot,
-    }
-
-    pair! {
-        atan2, atan2_scalar => Atan2,
-        hypot, hypot_scalar => Hypot,
-        remainder, remainder_scalar => Remainder,
-        fmod, fmod_scalar => Fmod,
-        floor_divide, floor_divide_scalar => FloorDivide,
-        bitwise_and, bitwise_and_scalar => And,
-        bitwise_or, bitwise_or_scalar => Or,
-        bitwise_xor, bitwise_xor_scalar => Xor,
-        bitwise_left_shift, bitwise_left_shift_scalar => LeftShift,
-        bitwise_right_shift, bitwise_right_shift_scalar => RightShift,
+        self.numeric_pair(exponents, Pair::Powi, defs::Powi.name)
     }
 }

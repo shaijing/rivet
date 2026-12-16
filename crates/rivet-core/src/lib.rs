@@ -12,7 +12,7 @@ pub use allocator::TensorAllocator;
 pub use backend::{CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef};
 pub use error::{Error, Result};
 pub use random::Generator;
-pub use tensor::ops::{BinaryOp, CmpOp, OpId, ReduceOp, UnaryOp};
+pub use tensor::ops::{BinaryOp, CmpOp, OP_DEFS, OpDef, OpId, ReduceOp, UnaryOp};
 pub use tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, DeviceLocation, ExactOutput,
     ExclusiveTensor, FftNorm, GridIndexing, GridPadding, GridSampleOptions, Layout,
