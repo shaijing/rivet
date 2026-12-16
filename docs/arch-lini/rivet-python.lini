@@ -42,7 +42,7 @@
 ]
 
 |group#bindings| "PyO3 classes & functions" { cell: 2 2; } [
-  |box#dataset| "PyArrowDataset / PyLanceDataset\nPyImageFolderDataset" .binding
+  |box#dataset| "PyArrowDataset / PyDataset\nPyImageFolderDataset" .binding
   |box#pipeline| "PyImagePipeline / PyTransform\nclone-on-write builder" .binding
   |box#loader| "PyDataLoader\niterator and next batch" .binding
 

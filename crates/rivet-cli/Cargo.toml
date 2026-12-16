@@ -10,9 +10,6 @@ description = "Command-line access to Rivet datasets"
 name = "rivet"
 path = "src/main.rs"
 
-[features]
-lance = ["rivet-data/lance"]
-
 [dependencies]
 anyhow.workspace = true
 anstyle = "1"

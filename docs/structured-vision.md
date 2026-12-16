@@ -117,7 +117,7 @@ and keypoint visibility triplets are not supported.
 reusable `Transform` directly and returns another `AnnotatedSample`.
 `sample.to_dict()` exports read-only arrays plus layout/canvas/format metadata.
 A `StructuredPipeline` is a lazy pipeline over decoded in-memory samples;
-Arrow/Lance annotation-column ingestion is not added by this change.
+Arrow annotation-column ingestion is not added by this change.
 
 Batches stack only images; variable instance fields remain a list of target
 dictionaries. Targets include `canvas_size` (height, width), `box_format`, and

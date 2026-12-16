@@ -12,7 +12,7 @@ from .common import _peak_rss_mb
 
 
 def _rivet_pipeline(
-    dataset: rivet.LanceDataset,
+    dataset: rivet.Dataset,
     mode: str,
     resize: int,
     batch: int,
@@ -47,7 +47,7 @@ def _rivet_checks(batch: dict[str, object], mode: str) -> None:
 
 
 def bench_rivet(
-    dataset: rivet.LanceDataset,
+    dataset: rivet.Dataset,
     mode: str,
     resize: int,
     batch: int,
@@ -72,7 +72,7 @@ def bench_rivet(
 
 
 def bench_rivet_cache(
-    dataset: rivet.LanceDataset,
+    dataset: rivet.Dataset,
     mode: str,
     resize: int,
     batch: int,
@@ -129,7 +129,7 @@ def bench_rivet_cache(
 
 
 def bench_rivet_encoded_cache(
-    dataset: rivet.LanceDataset,
+    dataset: rivet.Dataset,
     mode: str,
     resize: int,
     batch: int,

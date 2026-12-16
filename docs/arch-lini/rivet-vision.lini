@@ -35,7 +35,7 @@
 }
 
 |group#api| "Public image API" { cell: 1 2; } [
-  |box#source| "ImageSource\nArrow, ImageFolder & Lance sources" .api
+  |box#source| "ImageSource\nArrow and ImageFolder sources" .api
   |box#image_pipeline| "ImagePipeline\nfluent transform builder" .api
   |box#loader_api| "ImageDataLoader\nnext_batch interface" .api
 
@@ -46,10 +46,8 @@
 |group#datasets| "Image datasets" { cell: 2 2; } [
   |box#arrow| "ArrowImageDataset\nencoded image rows" .data
   |box#folder| "ImageFolderDatasetCore\nclasses and file samples" .data
-  |box#lance| "LanceImageDataset\nlazy dataset access" .data
 
   arrow -> folder "shared sample shape"
-  folder -> lance "common source contract"
 ]
 
 |group#pipeline| "Pipeline & transforms" { cell: 3 2; } [

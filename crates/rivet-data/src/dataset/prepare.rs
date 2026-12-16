@@ -1,4 +1,4 @@
-//! Convert local tabular files into Arrow IPC File or Lance split bundles.
+//! Convert local tabular files into Arrow IPC file or stream bundles.
 
 use crate::dataset::MANIFEST_FILE_NAME;
 use crate::errors::{DataResult, invalid_argument};
@@ -13,10 +13,6 @@ use arrow::json::ReaderBuilder as JsonReaderBuilder;
 use arrow::json::reader::{infer_json_schema_from_iterator, infer_json_schema_from_seekable};
 use arrow::record_batch::{RecordBatch, RecordBatchIterator, RecordBatchReader};
 use arrow_array::RecordBatchWriter;
-#[cfg(feature = "lance")]
-use lance::Dataset;
-#[cfg(feature = "lance")]
-use lance::dataset::WriteParams;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -24,8 +20,6 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-#[cfg(feature = "lance")]
-use tokio::runtime::{Builder, Runtime};
 
 const BATCH_SIZE: usize = 4096;
 type BatchReader = Box<dyn RecordBatchReader + Send>;
@@ -35,7 +29,6 @@ type BatchReader = Box<dyn RecordBatchReader + Send>;
 pub enum PreparedFormat {
     ArrowIpcFile,
     ArrowIpcStream,
-    Lance,
 }
 
 impl PreparedFormat {
@@ -43,24 +36,12 @@ impl PreparedFormat {
         match self {
             Self::ArrowIpcFile => "arrow-ipc-file",
             Self::ArrowIpcStream => "arrow-ipc-stream",
-            Self::Lance => "lance",
         }
-    }
-
-    /// Check that this build can write the requested storage format.
-    pub fn ensure_available(self) -> DataResult<()> {
-        if self == Self::Lance && !cfg!(feature = "lance") {
-            return Err(invalid_argument(
-                "Lance support requires the lance feature (maturin develop --features lance)",
-            ));
-        }
-        Ok(())
     }
 
     pub fn extension(self) -> &'static str {
         match self {
             Self::ArrowIpcFile | Self::ArrowIpcStream => "arrow",
-            Self::Lance => "lance",
         }
     }
 }
@@ -72,32 +53,11 @@ impl std::str::FromStr for PreparedFormat {
         match value {
             "arrow" | "arrow-ipc-file" => Ok(Self::ArrowIpcFile),
             "arrow-ipc-stream" => Ok(Self::ArrowIpcStream),
-            "lance" => Ok(Self::Lance),
             _ => Err(invalid_argument(
-                "format must be 'arrow-ipc-file', 'arrow-ipc-stream', or 'lance'",
+                "format must be 'arrow-ipc-file' or 'arrow-ipc-stream'",
             )),
         }
     }
-}
-
-/// Convert selected local files and write a manifest to a fresh output directory.
-/// The caller owns publication of the directory upon success.
-#[cfg(feature = "lance")]
-pub fn convert_files_to_lance(
-    output: &Path,
-    name: &str,
-    files: BTreeMap<String, Vec<PathBuf>>,
-    json_columns: Option<&[String]>,
-    detect_json_splits: bool,
-) -> DataResult<()> {
-    convert_files(
-        output,
-        name,
-        files,
-        json_columns,
-        detect_json_splits,
-        PreparedFormat::Lance,
-    )
 }
 
 /// Convert selected inputs into one prepared dataset bundle.
@@ -193,27 +153,11 @@ pub fn convert_files(
 /// Reuse the same writer configuration for all splits in a bundle.
 pub struct PreparedWriter {
     format: PreparedFormat,
-    #[cfg(feature = "lance")]
-    runtime: Option<Runtime>,
 }
 
 impl PreparedWriter {
     pub fn new(format: PreparedFormat) -> DataResult<Self> {
-        format.ensure_available()?;
-        #[cfg(feature = "lance")]
-        let runtime = (format == PreparedFormat::Lance)
-            .then(|| {
-                Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .build()
-            })
-            .transpose()?;
-        Ok(Self {
-            format,
-            #[cfg(feature = "lance")]
-            runtime,
-        })
+        Ok(Self { format })
     }
 
     pub fn write_split(
@@ -231,25 +175,6 @@ impl PreparedWriter {
                 let file = BufWriter::new(File::create(path)?);
                 write_ipc(StreamWriter::try_new(file, &schema)?, batches)
             }
-            #[cfg(not(feature = "lance"))]
-            PreparedFormat::Lance => unreachable!("validated writer format"),
-            #[cfg(feature = "lance")]
-            PreparedFormat::Lance => {
-                let uri = path
-                    .to_str()
-                    .ok_or_else(|| invalid_argument("Lance output path must be UTF-8"))?;
-                let params = WriteParams::with_storage_version("2.1".parse()?);
-                let runtime = self.runtime.as_ref().expect("Lance writer runtime");
-                Ok(runtime.block_on(async {
-                    let dataset = Dataset::write(
-                        RecordBatchIterator::new(batches, schema),
-                        uri,
-                        Some(params),
-                    )
-                    .await?;
-                    dataset.count_rows(None).await
-                })?)
-            }
         }
     }
 }
@@ -266,39 +191,6 @@ fn write_ipc(
     }
     writer.close()?;
     Ok(rows)
-}
-
-/// Convert a Lance split in bounded batches, preserving its Arrow schema.
-#[cfg(feature = "lance")]
-pub(crate) fn convert_lance_split(
-    input: &Path,
-    output: &Path,
-    writer: &PreparedWriter,
-) -> DataResult<usize> {
-    let table = Arc::new(super::lance::LanceTable::open(input)?);
-    let reader = Arc::clone(&table);
-    let schema = table.schema().clone();
-    let writing_lance = writer.format == PreparedFormat::Lance;
-    let batches = (0..table.len()).step_by(BATCH_SIZE).map(move |start| {
-        let end = start.saturating_add(BATCH_SIZE).min(reader.len());
-        let indices: Vec<_> = (start..end).collect();
-        let columns: Vec<_> = reader
-            .schema()
-            .fields()
-            .iter()
-            .map(|f| f.name().as_str())
-            .collect();
-        let take = || reader.take(&indices, &columns);
-        // Lance polls the reader in Tokio. Allow the synchronous table reader
-        // to block on its own runtime when it shares that worker thread.
-        let batch = if writing_lance && tokio::runtime::Handle::try_current().is_ok() {
-            tokio::task::block_in_place(take)
-        } else {
-            take()
-        };
-        batch.map_err(|err| ArrowError::ExternalError(Box::new(err)))
-    });
-    writer.write_split(output, schema, batches)
 }
 
 fn extension(path: &Path) -> String {

@@ -1,4 +1,4 @@
-"""Command-line orchestration for the CIFAR-10 Lance benchmark."""
+"""Command-line orchestration for the CIFAR-10 Arrow benchmark."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from .torch_backend import bench_torch
 
 
 def sweep_rivet(
-    dataset: rivet.LanceDataset,
+    dataset: rivet.Dataset,
     batch: int,
     epochs: int,
     resize: int,
@@ -55,9 +55,9 @@ def sweep_rivet(
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Benchmark PyTorch and Rivet on a shared CIFAR-10 Lance split"
+        description="Benchmark PyTorch and Rivet on a shared CIFAR-10 Arrow split"
     )
-    add_dataset_args(parser, "--lance-root")
+    add_dataset_args(parser, "--rivet-root")
     parser.add_argument("--modes", default="A,B,C")
     parser.add_argument("--batch", type=int, default=64)
     parser.add_argument(
@@ -70,7 +70,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--cache-compare",
         action="store_true",
-        help="compare lazy Lance access with an in-memory cache",
+        help="compare lazy Arrow access with an in-memory cache",
     )
     parser.add_argument(
         "--cache-level",
@@ -82,7 +82,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--cache-chunk",
         type=int,
         default=4096,
-        help="rows fetched per Lance request while constructing the cache",
+        help="rows fetched per Arrow request while constructing the cache",
     )
     parser.add_argument(
         "--sweep", action="store_true", help="print a Rivet worker scaling table"
@@ -96,9 +96,9 @@ def main() -> None:
     train_dataset = load_train_dataset(args.dataset, offline=args.offline)
     train_path = train_dataset.path
     if train_path is None:
-        raise RuntimeError("the shared benchmark requires a physical Lance split")
+        raise RuntimeError("the shared benchmark requires a physical Arrow split")
     encoding = detect_encoding(train_dataset)
-    print(f"shared Lance dataset     : {train_path}")
+    print(f"shared Arrow dataset     : {train_path}")
     print(f"encoded rows detected    : {encoding}")
     print(f"rows                     : {len(train_dataset)}")
     print(

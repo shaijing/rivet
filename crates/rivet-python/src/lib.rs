@@ -32,9 +32,8 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<random::PyRandomContext>()?;
     m.add_function(wrap_pyfunction!(tensor::tensor_allocator, m)?)?;
     m.add_class::<dataset::PyArrowDataset>()?;
-    m.add("_HAS_LANCE", cfg!(feature = "lance"))?;
-    m.add_class::<dataset::PyLanceDataset>()?;
-    m.add_class::<dataset::PyLanceDatasetDict>()?;
+    m.add_class::<dataset::PyDataset>()?;
+    m.add_class::<dataset::PyDatasetDict>()?;
     m.add_class::<dataset::PyImageFolderDataset>()?;
     m.add_class::<loader::PyDataLoader>()?;
     m.add_class::<pipeline::PyTransform>()?;
@@ -50,7 +49,6 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(structured::temporal_subsample, m)?)?;
     m.add_function(wrap_pyfunction!(loader::read_image_batch, m)?)?;
     m.add_function(wrap_pyfunction!(dataset::load_dataset, m)?)?;
-    m.add_function(wrap_pyfunction!(dataset::_convert_imagefolder_lance, m)?)?;
     m.add_function(wrap_pyfunction!(dataset::_convert_torch_images, m)?)?;
     m.add_function(wrap_pyfunction!(dataset::_list_datasets, m)?)?;
     m.add_function(wrap_pyfunction!(download::download_dataset, m)?)?;

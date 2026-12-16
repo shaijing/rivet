@@ -1,7 +1,7 @@
 //! Dataset-level semantic metadata stored in `dataset.json`.
 //!
 //! The manifest describes dataset identity, semantic feature-to-column
-//! bindings, and split locations. Arrow/Lance remains the source of truth for
+//! bindings, and split locations. Arrow remains the source of truth for
 //! physical schemas and storage layout.
 
 use crate::errors::{DataResult, invalid_argument};
@@ -267,7 +267,7 @@ mod tests {
                 "input":{"type":"image","column":"jpeg","representation":"encoded","encoding":"jpeg"},
                 "target":{"type":"class_label","column":"target","dtype":"int64","num_classes":2}
               },
-              "splits":{"train":{"uri":"train.lance","num_rows":2}},
+              "splits":{"train":{"uri":"train.arrow","num_rows":2}},
               "extensions":{"example.vendor":{"enabled":true}}
             }"#,
         )

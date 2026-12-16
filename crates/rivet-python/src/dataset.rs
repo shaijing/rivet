@@ -12,7 +12,7 @@ use rivet_vision::api::{
 };
 use rivet_vision::api::{
     CacheConfig, CacheLevel, DEFAULT_ENCODED_CHUNK_SIZE, DatasetLocation, ImageSource,
-    LoadDatasetOptions, load_dataset_with_torch, load_lance_image_dataset,
+    LoadDatasetOptions, load_dataset_with_torch,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -84,41 +84,19 @@ impl PyArrowDataset {
     }
 }
 
-#[pyclass(name = "_LanceDataset")]
-pub(crate) struct PyLanceDataset {
+#[pyclass(name = "_Dataset")]
+pub(crate) struct PyDataset {
     pub(crate) inner: ImageSource,
 }
 
-impl PyLanceDataset {
+impl PyDataset {
     pub(crate) fn from_inner(inner: ImageSource) -> Self {
         Self { inner }
     }
 }
 
 #[pymethods]
-impl PyLanceDataset {
-    #[new]
-    #[pyo3(signature = (path, image_column="image", label_column="label"))]
-    fn new(path: PathBuf, image_column: &str, label_column: &str) -> PyResult<Self> {
-        #[cfg(feature = "lance")]
-        {
-            Ok(Self {
-                inner: ImageSource::from_encoded(Arc::new(
-                    rivet_vision::api::LanceImageDataset::open(path, image_column, label_column)
-                        .map_err(to_py_err)?,
-                )),
-            })
-        }
-        #[cfg(not(feature = "lance"))]
-        {
-            let _ = (path, image_column, label_column);
-            rivet_data::dataset::PreparedFormat::Lance
-                .ensure_available()
-                .map_err(to_py_err)?;
-            unreachable!("Lance feature check")
-        }
-    }
-
+impl PyDataset {
     fn __len__(&self) -> usize {
         self.inner.len()
     }
@@ -185,24 +163,13 @@ impl PyLanceDataset {
     }
 }
 
-#[pyclass(name = "_LanceDatasetDict")]
-pub(crate) struct PyLanceDatasetDict {
+#[pyclass(name = "_DatasetDict")]
+pub(crate) struct PyDatasetDict {
     inner: DatasetBundle<ImageSource>,
 }
 
 #[pymethods]
-impl PyLanceDatasetDict {
-    #[new]
-    #[pyo3(signature = (path, image_column="image", label_column="label"))]
-    fn new(path: PathBuf, image_column: &str, label_column: &str) -> PyResult<Self> {
-        match load_lance_image_dataset(path, image_column, label_column).map_err(to_py_err)? {
-            DatasetLoadResult::Bundle(bundle) => Ok(Self { inner: bundle }),
-            DatasetLoadResult::Single(_) => Err(pyo3::exceptions::PyValueError::new_err(
-                "a .lance path is a single dataset; use LanceDataset for physical datasets",
-            )),
-        }
-    }
-
+impl PyDatasetDict {
     fn __len__(&self) -> usize {
         self.inner.len()
     }
@@ -215,14 +182,14 @@ impl PyLanceDatasetDict {
         self.inner.split_names().map(str::to_owned).collect()
     }
 
-    fn __getitem__(&self, name: &str) -> PyResult<PyLanceDataset> {
+    fn __getitem__(&self, name: &str) -> PyResult<PyDataset> {
         let Some(dataset) = self.inner.split(name) else {
             let available = self.inner.split_names().collect::<Vec<_>>().join(", ");
             return Err(PyKeyError::new_err(format!(
                 "split '{name}' not found; available splits: {available}"
             )));
         };
-        Ok(PyLanceDataset::from_inner(dataset))
+        Ok(PyDataset::from_inner(dataset))
     }
 }
 
@@ -298,13 +265,12 @@ pub(crate) fn load_dataset<'py>(
     })?;
     let wrappers = py.import("rivet._datasets")?;
     match loaded {
-        DatasetLoadResult::Single(dataset) => wrappers.getattr("LanceDataset")?.call_method1(
-            "_from_inner",
-            (Py::new(py, PyLanceDataset::from_inner(dataset))?,),
-        ),
+        DatasetLoadResult::Single(dataset) => wrappers
+            .getattr("Dataset")?
+            .call1((Py::new(py, PyDataset::from_inner(dataset))?,)),
         DatasetLoadResult::Bundle(inner) => wrappers
             .getattr("DatasetDict")?
-            .call1((Py::new(py, PyLanceDatasetDict { inner })?,)),
+            .call1((Py::new(py, PyDatasetDict { inner })?,)),
     }
 }
 
@@ -379,38 +345,6 @@ fn encoded_sample_to_py(py: Python<'_>, image: Buffer, label: i64) -> PyResult<P
     out.set_item("image", PyBytes::new(py, image.as_slice()))?;
     out.set_item("label", label)?;
     Ok(out.into())
-}
-
-#[pyfunction]
-#[pyo3(signature = (root, output, *, split=None, overwrite=false))]
-pub(crate) fn _convert_imagefolder_lance(
-    py: Python<'_>,
-    root: PathBuf,
-    output: PathBuf,
-    split: Option<String>,
-    overwrite: bool,
-) -> PyResult<PathBuf> {
-    #[cfg(feature = "lance")]
-    {
-        py.detach(move || {
-            rivet_vision::api::convert_imagefolder_dataset(
-                root,
-                output,
-                split.as_deref(),
-                overwrite,
-            )
-            .map(|report| report.output_root)
-        })
-        .map_err(to_py_err)
-    }
-    #[cfg(not(feature = "lance"))]
-    {
-        let _ = (py, root, output, split, overwrite);
-        rivet_data::dataset::PreparedFormat::Lance
-            .ensure_available()
-            .map_err(to_py_err)?;
-        unreachable!("Lance feature check")
-    }
 }
 
 #[pyfunction]

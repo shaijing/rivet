@@ -180,7 +180,7 @@ def _load_decoded_cache(
     *,
     offline: bool,
     storage: str = "disk",
-) -> tuple[rivet.LanceDataset, dict[str, Any]]:
+) -> tuple[rivet.Dataset, dict[str, Any]]:
     start = time.perf_counter()
     if storage == "memory":
         dataset = rivet.load_dataset(source, split="train", storage="memory")
@@ -198,7 +198,7 @@ def _load_decoded_cache(
 
 
 def _bench_cached_rivet(
-    cached: rivet.LanceDataset,
+    cached: rivet.Dataset,
     batch_size: int,
     workers: int,
     epochs: int,

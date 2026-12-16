@@ -14,7 +14,7 @@
 | Rust | rustc 1.98.1 / cargo 1.98.0 |
 | Python | CPython 3.13.12 (.venv) |
 | PyTorch / torchvision | 2.14.0+cu130 / 0.29.0+cu130 |
-| CIFAR data（当前路径） | `~/.cache/rivet/datasets/cifar10/train.lance` (50,000 rows, PNG); PyTorch CIFAR-10 cache at `~/.data/pytorch` |
+| CIFAR data | CIFAR-10 (50,000 rows, PNG); PyTorch CIFAR-10 cache at `~/.data/pytorch` |
 | Criterion | 0.8.2；Rust microbench sample size 20，warmup 0.5s，measurement 1.5s |
 
 CIFAR pipeline matrix 使用 release build、256 synthetic encoded samples、batch 32、8 batches、workers 0/1/4/24、prefetch 0/1/2；完整矩阵连续测量 4 次。CIFAR decoded comparison 使用 AGENTS.md 的命令，完整训练 split、batch 128、workers 4、3 epochs，独立运行 5 次。operator/dtype/normalize/fusion 各运行 3 次。pipeline matrix 重复 4 次；latency probe 重复 5 次。
@@ -46,10 +46,6 @@ CIFAR pipeline matrix 使用 release build、256 synthetic encoded samples、bat
 | benchmark | 配置 | Rivet img/s | Torch img/s | ratio / 其他 |
 | --- | --- | ---: | ---: | --- |
 | decoded cache vs torchvision | batch 128, workers 4, 3 epochs, 5 runs | 723,429 mean (σ 9,020) | 51,859 mean | mean ratio 13.95× |
-| Lance lazy mode A (decode) | batch 128, resize 64, workers 4, 3 epochs | 84,224 | 29,710 | 2.83× |
-| Lance lazy mode B (decode + resize) | same | 84,761 | 46,696 | 1.82× |
-| Lance lazy mode C (+ float CHW) | same | 68,264 | 32,547 | 2.10× |
-| Lance scaling, decoded cache, mode A/B/C | batch 128, 2 epochs | see extended raw output | — | cache later throughput A 101,430 / B 102,339 / C 88,646 img/s; peak RSS ≈1,261 MiB |
 
 ### 单算子 / batch 路径 benchmark
 

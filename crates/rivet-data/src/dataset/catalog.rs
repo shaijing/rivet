@@ -252,8 +252,6 @@ fn prepared_entry(
         };
         if split_path.is_file() {
             formats.insert(file_format(&split_path));
-        } else if split_path.is_dir() && split_path.extension().is_some_and(|ext| ext == "lance") {
-            formats.insert("lance".to_owned());
         } else {
             return Ok(None);
         }
@@ -395,18 +393,15 @@ fn raw_formats(path: &Path) -> io::Result<Vec<String>> {
         return Ok(vec![file_format(path)]);
     }
     let mut formats = std::collections::BTreeSet::new();
-    let mut entries = walkdir::WalkDir::new(path)
+    let entries = walkdir::WalkDir::new(path)
         .into_iter()
         .filter_entry(|entry| {
             entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
         });
-    while let Some(entry) = entries.next() {
+    for entry in entries {
         let entry = entry.map_err(io::Error::from)?;
         let candidate = entry.path();
-        if entry.file_type().is_dir() && candidate.extension().is_some_and(|ext| ext == "lance") {
-            formats.insert("lance".to_owned());
-            entries.skip_current_dir();
-        } else if entry.file_type().is_file()
+        if entry.file_type().is_file()
             && (super::selection::is_tabular_file(candidate)
                 || candidate
                     .extension()

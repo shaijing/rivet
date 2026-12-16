@@ -57,7 +57,6 @@ pub struct DownloadOptions {
 pub enum DownloadFormat {
     #[default]
     Raw,
-    Lance,
     Arrow,
     ArrowStream,
 }
@@ -68,7 +67,6 @@ impl DownloadFormat {
             Self::Raw => None,
             Self::Arrow => Some(PreparedFormat::ArrowIpcFile),
             Self::ArrowStream => Some(PreparedFormat::ArrowIpcStream),
-            Self::Lance => Some(PreparedFormat::Lance),
         }
     }
 }
@@ -83,7 +81,6 @@ impl std::str::FromStr for DownloadFormat {
         Ok(match value.parse::<PreparedFormat>()? {
             PreparedFormat::ArrowIpcFile => Self::Arrow,
             PreparedFormat::ArrowIpcStream => Self::ArrowStream,
-            PreparedFormat::Lance => Self::Lance,
         })
     }
 }
@@ -92,14 +89,6 @@ impl std::str::FromStr for DownloadFormat {
 pub trait TorchDatasetProvider {
     fn download(&self, location: &str, destination: &Path) -> DataResult<()>;
 
-    /// Write a Lance bundle to the supplied staging path.
-    fn convert(&self, location: &str, raw: &Path, destination: &Path) -> DataResult<()>;
-
-    /// Write an Arrow IPC File bundle to the supplied staging path.
-    fn convert_arrow(&self, location: &str, raw: &Path, destination: &Path) -> DataResult<()> {
-        self.convert_via_lance(location, raw, destination, PreparedFormat::ArrowIpcFile)
-    }
-
     /// Write a bundle in the selected format.
     fn convert_prepared(
         &self,
@@ -107,30 +96,7 @@ pub trait TorchDatasetProvider {
         raw: &Path,
         destination: &Path,
         format: PreparedFormat,
-    ) -> DataResult<()> {
-        match format {
-            PreparedFormat::Lance => self.convert(location, raw, destination),
-            PreparedFormat::ArrowIpcFile => self.convert_arrow(location, raw, destination),
-            PreparedFormat::ArrowIpcStream => {
-                self.convert_via_lance(location, raw, destination, format)
-            }
-        }
-    }
-
-    #[doc(hidden)]
-    fn convert_via_lance(
-        &self,
-        location: &str,
-        raw: &Path,
-        destination: &Path,
-        format: PreparedFormat,
-    ) -> DataResult<()> {
-        PreparedFormat::Lance.ensure_available()?;
-        let native = tempfile::tempdir_in(parent_dir(destination)?)?;
-        let bundle = native.path().join("bundle");
-        self.convert(location, raw, &bundle)?;
-        tabular::convert_bundle(&bundle, destination, "torchvision", format, true)
-    }
+    ) -> DataResult<()>;
 }
 
 fn parent_dir(path: &Path) -> std::io::Result<&Path> {
@@ -350,8 +316,7 @@ fn download_source_with_preparation(
             "data_files and json_columns require a prepared format",
         ));
     }
-    if let Some(format) = options.format.prepared() {
-        format.ensure_available()?;
+    if options.format.prepared().is_some() {
         tabular::validate_options(options)?;
     }
     let revision = options.revision.as_deref();
@@ -455,7 +420,6 @@ pub fn prepare_downloaded_path(
         .format
         .prepared()
         .unwrap_or(PreparedFormat::ArrowIpcFile);
-    format.ensure_available()?;
     let path = match path.canonicalize() {
         Ok(path) => path,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -531,7 +495,6 @@ pub fn prepare_local_dataset(path: &Path, options: &DownloadOptions) -> DataResu
         .format
         .prepared()
         .ok_or_else(|| invalid_argument("a prepared format is required to load a dataset"))?;
-    format.ensure_available()?;
     let path = path.canonicalize()?;
     let manifest = if options.data_files.is_none() {
         manifest_path(&path)
@@ -559,9 +522,7 @@ pub fn prepare_local_dataset(path: &Path, options: &DownloadOptions) -> DataResu
             if matches {
                 return Ok(path);
             }
-        } else if tabular::matches_format(&path, format)?
-            || (format == PreparedFormat::Lance && tabular::is_lance_split_root(&path)?)
-        {
+        } else if tabular::matches_format(&path, format)? {
             return Ok(path);
         }
     }

@@ -319,7 +319,7 @@ pub(in crate::dataset) fn prepared_manifest(entry: &Path) -> DataResult<Option<D
             if split.size_bytes.is_some_and(|size| size != metadata.len()) {
                 return Err(corrupt(entry, "prepared split size differs from manifest"));
             }
-        } else if !(metadata.is_dir() && path.extension().is_some_and(|ext| ext == "lance")) {
+        } else {
             return Err(corrupt(entry, "unsupported prepared split type"));
         }
     }

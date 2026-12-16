@@ -12,7 +12,7 @@
 
 Rivet is a Rust and Python image data pipeline for loading, transforming, and
 batching datasets. It provides zero-copy tensor views where possible, bounded
-multi-worker loading, deterministic sampling, and optional Lance-backed dataset support.
+multi-worker loading, deterministic sampling, and Arrow IPC dataset support.
 
 The Rust [pipeline IR](docs/pipeline-ir.md) supports executable DAGs with shared
 inputs and image branch joins, while retaining the CPU linear fast path.
@@ -165,7 +165,7 @@ object independently. Rust callers can use `publish_to_s3` with
 Rust callers can pass a populated OpenDAL `Memory` operator to
 `rivet_data::dataset::download_memory_dataset(name, &operator, &options)`.
 Rivet snapshots its files into the same disk cache and can prepare the snapshot
-as Arrow or Lance. Use a distinct name for each dataset within a cache and set
+as Arrow IPC. Use a distinct name for each dataset within a cache and set
 `refresh` to capture changes under an existing name.
 
 Original downloads go to `$XDG_CACHE_HOME/rivet/downloads`, and prepared
@@ -212,14 +212,14 @@ data as Arrow IPC File, then opens the prepared image split with mmap. A local
 path returned by a Rivet download can trigger the same preparation. Prepared
 bundles are cached under `datasets/<dataset>/<cache-key>` and reused on later
 loads.
-Source readers accept Parquet, Arrow IPC File or Stream, CSV, TSV, JSON, JSONL,
-and, with the optional `lance` feature, Lance bundles. Rivet also supports ZIP
+Source readers accept Parquet, Arrow IPC File or Stream, CSV, TSV, JSON and JSONL.
+Rivet also supports ZIP
 and TAR downloads plus standalone compressed tabular files. Supported torchvision sources also prepare Arrow IPC File.
 Use `data_files` for ambiguous downloads or to select a subset of files.
 To prepare a tabular dataset without opening it as an image dataset, call
 `download_dataset(source, format="arrow")`. Text readers can open its split
 files with `rivet.text.TextDataset.from_arrow()`. The preparation formats are
-`arrow-ipc-file` (`arrow` is an alias), `arrow-ipc-stream`, and `lance`.
+`arrow-ipc-file` (`arrow` is an alias) and `arrow-ipc-stream`.
 Each format has its own cache key in the same dataset directory.
 
 ### Download from Rust
@@ -245,10 +245,8 @@ torchvision as that provider.
 
 Use `rivet_vision::api::load_dataset` to open a local or remote image dataset.
 `LoadDatasetOptions::format` defaults to `PreparedFormat::ArrowIpcFile`.
-Select `PreparedFormat::ArrowIpcStream` or `PreparedFormat::Lance` to use a
-different storage format. Rivet prepares and caches a conversion when needed.
-The Python API accepts `format="arrow-ipc-file"`, `format="arrow-ipc-stream"`,
-or `format="lance"`. Lance requires a build with the `lance` feature.
+Select `PreparedFormat::ArrowIpcStream` for a stream. Rivet caches each conversion.
+Python accepts `format="arrow-ipc-file"`, `format="arrow"` and `format="arrow-ipc-stream"`.
 The result is `DatasetLoadResult::Single` for a physical dataset or a selected
 split, and `DatasetLoadResult::Bundle` for a collection of named splits.
 
@@ -272,7 +270,7 @@ Rivet identify local datasets regardless of their physical storage format.
 ### List cached datasets
 
 `rivet.list_datasets()` inventories completed downloads, prepared bundles,
-and local Lance datasets under the XDG cache. Pass `cache_dir`
+and local Arrow datasets under the XDG cache. Pass `cache_dir`
 to scan a different root. The scan reads cache metadata and works offline.
 
 ```python
@@ -294,7 +292,7 @@ Install the [native dependencies](#native-build-requirements), then build the st
 cargo install --path crates/rivet-cli --locked -j 12
 ```
 
-Add `--features lance` to enable Lance preparation. The Python wheel also
+The Python wheel also
 installs a `rivet` entry point that uses the same Rust commands and provides
 the torchvision bridge for downloading or converting uncached `torch:`
 datasets. The standalone binary can reuse completed `torch:` cache entries.
@@ -344,8 +342,8 @@ that would be removed. The Python API is
 number of cache entries removed.
 
 ```bash
-rivet delete cifar10 --format lance --dry-run
-rivet delete cifar10 --format lance
+rivet delete cifar10 --format arrow --dry-run
+rivet delete cifar10 --format arrow
 rivet delete uoft-cs/cifar10
 ```
 
@@ -372,23 +370,19 @@ case-insensitive and query options select constructor arguments, for
 example `torch:CIFAR10?split=test`. Classes with a boolean `train`
 argument use both splits unless a split is specified.
 
-### Convert downloads to Lance
+### Convert downloads to Arrow IPC
 
-Build with `--features lance` and pass `format="lance"` to convert supported tabular files.
-Conversion runs in the Rivet Rust extension. The example uses `pylance` to
-read the resulting text table.
+Pass `format="arrow"` to prepare tabular files with the Rust extension.
 
 ```python
-import lance
 import rivet
 
-root = rivet.download_dataset("hf:SetFit/sst5", format="lance")
-print(lance.dataset(root / "train.lance").count_rows())
+root = rivet.download_dataset("hf:SetFit/sst5", format="arrow")
 
 root = rivet.download_dataset(
     "git:clinc/oos-eval",
     revision="828f8093932c8fe6ca7936c3d2e52903b1c523de",
-    format="lance",
+    format="arrow",
     data_files="data/data_full.json",
     json_columns=("text", "label"),
 )
@@ -403,37 +397,17 @@ arrays. For repositories with multiple variants, pass a mapping such as
 Files selected for the same split are combined. Use `json_columns` to name
 the fields of positional JSON records.
 
-The returned directory contains `dataset.json` and one `<split>.lance`
-directory per split. Text and other tabular datasets can be read with
-`lance.dataset()`. Image tables with encoded image bytes and an integer
-class label can also be opened through `rivet.load_dataset()` with the
-appropriate column names.
+The returned directory contains `dataset.json` and one `<split>.arrow` file per split.
+Image tables with encoded image bytes and an integer
+class label can be opened through `rivet.load_dataset()` with the
+appropriate column names. A single split returns a `rivet.Dataset`. A bundle
+returns a `rivet.DatasetDict` keyed by split name.
 
 Raw downloads stay in the provider directories. Converted datasets are
 stored under `datasets/<dataset>/<cache-key>` in the same XDG cache
 and reused for the same source, revision, and conversion options.
 With `offline=True`, Rivet can open a completed conversion or build one
 from a cached raw download.
-
-### Convert an ImageFolder to Lance
-
-With the `lance` feature, use `rivet.vision.convert_imagefolder_lance()` with a torchvision-style
-`root/<split>/<class>/<image>` directory tree. For a single
-`root/<class>/<image>` tree, provide a split name.
-
-```python
-from rivet.vision import convert_imagefolder_lance, load_dataset
-
-bundle = convert_imagefolder_lance("images", "images.lance")
-train = load_dataset(bundle, split="train")
-
-bundle = convert_imagefolder_lance("images/train", "train-only.lance", split="train")
-```
-
-The Rust converter copies encoded JPEG, PNG, BMP, and WebP files into
-Lance splits and records the sorted class names in `dataset.json`.
-Nonempty splits must use the same class names. Pass `overwrite=True` to
-replace an existing output directory after conversion succeeds.
 
 ## Image result compatibility
 
@@ -490,11 +464,6 @@ cargo build -j 12 -p rivet-vision --lib
 maturin develop --release -j 12
 maturin build --release -j 12
 ```
-
-Arrow IPC is available in the default build. Enable the optional Lance backend
-with `maturin develop --release -j 12 --features lance` or
-`maturin build --release -j 12 --features lance`. Rust callers can enable the
-`lance` feature on `rivet-data` or `rivet-vision` as appropriate.
 
 `rivet-core` requires Rust 1.100 or newer for the standard `Allocator` trait.
 Its `TensorAllocator` uses the application's Rust global allocator by default.
@@ -917,26 +886,6 @@ while let Some(batch) = loader.next_batch()? {
 
 More complete examples are available in `crates/rivet-vision/examples`.
 
-To convert a local Hugging Face Arrow cache into Rivet-native Lance splits:
-
-```bash
-cargo run -j 12 -p rivet-vision \
-  --features lance --example convert_hf_lance -- \
-  /path/to/huggingface/dataset-revision /path/to/output
-```
-
-The converter discovers common `train`, `validation`, and `test` shard names,
-writes encoded images and integer labels to one `.lance` directory per split,
-and preserves Hugging Face class names in the Rivet `dataset.json` manifest
-when available. Without an explicit output path, the bundle is written under
-`$XDG_CACHE_HOME/rivet/datasets/<dataset-name>/lance`, with `~/.cache`
-as the fallback cache root. Each physical Lance data file targets a maximum of 2
-GiB and 1,048,576 rows by default; Lance checks the byte limit at row-group
-boundaries, so the final file can be slightly larger. Override these settings
-with `--max-bytes-per-file <bytes>` and `--max-rows-per-file <rows>`. Pass an
-output path to override the default. Use `--image-column`, `--label-column`,
-`--keep-path`, or `--overwrite` when needed.
-
 The fixed operator decomposition benchmark uses the local CIFAR-10 Arrow
 cache with `batch=128` and `workers=4`:
 
@@ -1040,9 +989,6 @@ remain consecutive. `batch["views_per_sample"]` and
 per view; `drop_last` counts source samples. Put `skip`/`take`/`shuffle` before
 the crop. See the [multi-view guide](docs/torchvision-coverage.md#multi-view-pipelines)
 for crop order, layouts, random streams and grouping examples.
-
-With the `lance` feature, the Lance backend uses the native image schema (`image` plus
-`label`) or the supported Hugging Face-compatible image struct.
 
 ## License
 

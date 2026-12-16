@@ -69,7 +69,7 @@
 ]
 
 |group#contracts| "Errors & verification" { cell: 3 3; } [
-  |box#errors| "DataError + DataResult\nI/O, Arrow, Lance, index errors" .contract
+  |box#errors| "DataError + DataResult\nI/O, Arrow, index errors" .contract
   |box#tests| "dataset / runtime tests\nordering and cache coverage" .contract
 
   tests --- errors "asserts behavior" .test

@@ -10,9 +10,8 @@ from ._io import hf_arrow_files
 from ._pipeline import Pipeline
 from ._rivet import (
     _ArrowDataset,
-    _convert_imagefolder_lance,
+    _Dataset,
     _ImageFolderDataset,
-    _LanceDataset,
 )
 from ._utils import _maybe_numpy_batch, _normalize_arrow_files, _validate_hf_dataset
 
@@ -94,7 +93,7 @@ class ImageFolder:
 
 
 class DatasetDict:
-    """Lightweight collection of named Lance dataset splits."""
+    """Lightweight collection of named dataset splits."""
 
     def __init__(self, inner: Any) -> None:
         self._inner = inner
@@ -102,8 +101,8 @@ class DatasetDict:
     def __len__(self) -> int:
         return len(self._inner)
 
-    def __getitem__(self, split: str) -> LanceDataset:
-        return LanceDataset._from_inner(self._inner[split])
+    def __getitem__(self, split: str) -> Dataset:
+        return Dataset(self._inner[split])
 
     def __contains__(self, split: object) -> bool:
         return isinstance(split, str) and split in self._inner
@@ -111,10 +110,10 @@ class DatasetDict:
     def keys(self) -> list[str]:
         return self._inner.keys()
 
-    def values(self) -> list[LanceDataset]:
+    def values(self) -> list[Dataset]:
         return [self[split] for split in self.keys()]
 
-    def items(self) -> list[tuple[str, LanceDataset]]:
+    def items(self) -> list[tuple[str, Dataset]]:
         return [(split, self[split]) for split in self.keys()]
 
     def __iter__(self):
@@ -128,36 +127,15 @@ class DatasetDict:
         return f"DatasetDict({{{entries}}})"
 
 
-class LanceDataset:
-    """Lance-backed encoded image dataset.
+class Dataset:
+    """An image dataset returned by load_dataset or selected from a DatasetDict.
 
-    Dataset access is lazy by default. Use :meth:`cache` to explicitly
-    materialize encoded or decoded image payloads in memory.
-
-    The native Rivet schema is ``image: binary`` and ``label: int32`` or
-    ``int64``. A configured Hugging Face-compatible ``img.bytes`` struct is
-    also accepted for compatibility. Only the configured image and label
-    columns are projected from Lance during training.
+    Access is lazy by default. Use cache() to materialize encoded or decoded
+    images in memory.
     """
 
-    def __init__(
-        self,
-        path: str | Path,
-        *,
-        image_column: str = "image",
-        label_column: str = "label",
-    ) -> None:
-        self._inner = _LanceDataset(
-            str(path),
-            image_column,
-            label_column,
-        )
-
-    @classmethod
-    def _from_inner(cls, inner: Any) -> LanceDataset:
-        dataset = cls.__new__(cls)
-        dataset._inner = inner
-        return dataset
+    def __init__(self, inner: _Dataset) -> None:
+        self._inner = inner
 
     def __len__(self) -> int:
         return len(self._inner)
@@ -179,7 +157,7 @@ class LanceDataset:
         *,
         chunk_size: int = 4096,
         max_bytes: int | None = None,
-    ) -> LanceDataset:
+    ) -> Dataset:
         """Return a new dataset materialized at the requested cache level.
 
         ``encoded`` stores compressed image bytes and still decodes in the
@@ -193,7 +171,7 @@ class LanceDataset:
             raise ValueError("cache chunk_size must be greater than 0")
         if max_bytes is not None and max_bytes < 0:
             raise ValueError("cache max_bytes must not be negative")
-        return LanceDataset._from_inner(self._inner.cache(level, chunk_size, max_bytes))
+        return Dataset(self._inner.cache(level, chunk_size, max_bytes))
 
     def pipeline(self) -> Pipeline:
         return Pipeline(self._inner.pipeline())
@@ -229,46 +207,3 @@ def scan_hf(
 
 def scan_image_folder(root: str | Path) -> Pipeline:
     return ImageFolder(root).pipeline()
-
-
-def scan_lance(
-    path: str | Path,
-    *,
-    image_column: str = "image",
-    label_column: str = "label",
-) -> Pipeline:
-    return LanceDataset(
-        path,
-        image_column=image_column,
-        label_column=label_column,
-    ).pipeline()
-
-
-def convert_imagefolder_lance(
-    root: str | Path,
-    output: str | Path,
-    *,
-    split: str | None = None,
-    overwrite: bool = False,
-) -> Path:
-    """Convert an ImageFolder to a Lance bundle and return its path.
-
-    By default, each immediate directory under root is a split containing
-    class directories. For a single ImageFolder, pass its split name.
-    Nonempty splits must have the same class names. Images stay encoded.
-    """
-    return _convert_imagefolder_lance(root, output, split=split, overwrite=overwrite)
-
-
-def dataset(
-    path: str | Path,
-    *,
-    image_column: str = "image",
-    label_column: str = "label",
-) -> LanceDataset:
-    """Open a native Lance image dataset."""
-    return LanceDataset(
-        path,
-        image_column=image_column,
-        label_column=label_column,
-    )

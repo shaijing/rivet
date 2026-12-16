@@ -1,4 +1,4 @@
-"""Simple CIFAR-10 Lance example: load the dataset and iterate numpy batches.
+"""Simple CIFAR-10 Arrow example: load the dataset and iterate numpy batches.
 
 A tiny self-test in the ``__main__`` block: every batch from the ``for``
 loop must be plain numpy (``dtype=uint8``, ``NHWC`` images plus labels),
@@ -6,7 +6,7 @@ the loader must reach a sticky ``StopIteration``, and worker mode must
 agree with the inline path.
 
 The default source is torch:CIFAR10. Set RIVET_CIFAR10_ROOT to use a
-local Lance bundle instead.
+local Arrow bundle instead.
 """
 
 from __future__ import annotations
@@ -54,9 +54,9 @@ def run(loader: object, max_batches: int | None) -> list[dict[str, object]]:
 
 def main() -> int:
     override = os.environ.get("RIVET_CIFAR10_ROOT")
-    lance_root = Path(override).expanduser() if override else "torch:CIFAR10"
-    dataset = rivet.load_dataset(lance_root)
-    print(f"lance dataset: {lance_root}")
+    dataset_root = Path(override).expanduser() if override else "torch:CIFAR10"
+    dataset = rivet.load_dataset(dataset_root)
+    print(f"Arrow dataset: {dataset_root}")
     print(f"splits: {dataset.keys()}")
     train = dataset["train"]
     print(f"train rows: {len(train)}")

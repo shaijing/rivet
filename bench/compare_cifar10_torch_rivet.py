@@ -1,4 +1,4 @@
-"""Benchmark PyTorch and Rivet on a shared CIFAR-10 Lance split.
+"""Benchmark PyTorch and Rivet on a shared CIFAR-10 Arrow split.
 
 The implementation is organized under :mod:`cifar10_benchmark`; this file is
 kept as the stable executable entry point.
@@ -10,12 +10,12 @@ Usage, after building the release extension:
         --batch 64 --batches 0 --resize 64
         --rivet-workers 4 --torch-workers 4 --epochs 2
 
-Add ``--cache-compare`` to report Lance lazy versus an in-memory Rivet cache
+Add ``--cache-compare`` to report Arrow lazy versus an in-memory Rivet cache
 (decoded by default), including cache construction and per-epoch timings. Use
 ``--cache-level encoded`` to benchmark the compressed representation instead.
 
 The default dataset is ``torch:CIFAR10``. Use ``--dataset`` to select another
-source or a local Lance path. Add ``--sweep`` for a Rivet worker scaling table.
+source or a local Arrow path. Add ``--sweep`` for a Rivet worker scaling table.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from pathlib import Path
 if __package__:
     from .cifar10_benchmark import (
         DEFAULT_DATASET,
-        TorchLanceDataset,
+        TorchArrowDataset,
         _peak_rss_mb,
         _rivet_checks,
         _rivet_pipeline,
@@ -44,7 +44,7 @@ else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from cifar10_benchmark import (
         DEFAULT_DATASET,
-        TorchLanceDataset,
+        TorchArrowDataset,
         _peak_rss_mb,
         _rivet_checks,
         _rivet_pipeline,
@@ -59,7 +59,7 @@ else:
 
 __all__ = [
     "DEFAULT_DATASET",
-    "TorchLanceDataset",
+    "TorchArrowDataset",
     "_peak_rss_mb",
     "_rivet_checks",
     "_rivet_pipeline",

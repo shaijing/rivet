@@ -2,7 +2,7 @@
 
 The model, optimizer, training loop, and epoch timing mirror
 ``jax/train-torch.py``.  Only dataset loading and preprocessing are changed
-to use Rivet's native Lance pipeline.
+to use Rivet's native Arrow pipeline.
 """
 
 from __future__ import annotations

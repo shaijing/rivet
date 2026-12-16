@@ -50,14 +50,6 @@ impl TorchDatasetProvider for Torchvision {
         self.call("_download_torch", location, destination, None)
     }
 
-    fn convert(&self, location: &str, root: &Path, destination: &Path) -> DataResult<()> {
-        self.convert_prepared(location, root, destination, PreparedFormat::Lance)
-    }
-
-    fn convert_arrow(&self, location: &str, root: &Path, destination: &Path) -> DataResult<()> {
-        self.convert_prepared(location, root, destination, PreparedFormat::ArrowIpcFile)
-    }
-
     fn convert_prepared(
         &self,
         location: &str,

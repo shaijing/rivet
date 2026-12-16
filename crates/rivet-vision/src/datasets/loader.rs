@@ -1,11 +1,7 @@
-#[cfg(feature = "lance")]
-use super::LanceImageDataset;
 use crate::datasets::ArrowImageDataset;
 use crate::errors::{RivetResult, invalid_argument as vision_invalid_argument};
 use crate::source::ImageSource;
 use arrow::datatypes::DataType;
-#[cfg(feature = "lance")]
-use rivet_data::dataset::MANIFEST_FILE_NAME;
 use rivet_data::dataset::source::Dataset;
 use rivet_data::dataset::{
     DataFiles, DatasetBundle, DatasetLoadResult, DatasetManifest, DownloadFormat, DownloadOptions,
@@ -13,8 +9,6 @@ use rivet_data::dataset::{
     load_remote_arrow_into_memory, manifest_path, prepare_downloaded_path, prepare_local_dataset,
     prepare_remote_dataset,
 };
-#[cfg(feature = "lance")]
-use rivet_data::errors::DataResult;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -103,10 +97,7 @@ pub fn load_dataset_with_torch<'a>(
                 "memory storage requires a remote source",
             ));
         };
-        if options.offline
-            || options.json_columns.is_some()
-            || options.format == PreparedFormat::Lance
-        {
+        if options.offline || options.json_columns.is_some() {
             return Err(vision_invalid_argument(
                 "memory storage requires online Arrow or Parquet loading",
             ));
@@ -141,7 +132,6 @@ pub fn load_dataset_with_torch<'a>(
             None => DatasetLoadResult::Bundle(DatasetBundle::from_splits(splits)),
         });
     }
-    options.format.ensure_available()?;
     let download_options = DownloadOptions {
         revision: options.revision.clone(),
         cache_dir: options.cache_dir.clone(),
@@ -149,26 +139,10 @@ pub fn load_dataset_with_torch<'a>(
         format: match options.format {
             PreparedFormat::ArrowIpcFile => DownloadFormat::Arrow,
             PreparedFormat::ArrowIpcStream => DownloadFormat::ArrowStream,
-            PreparedFormat::Lance => DownloadFormat::Lance,
         },
         data_files: options.data_files.clone(),
         json_columns: options.json_columns.clone(),
         ..DownloadOptions::default()
-    };
-    let open_bundle = |path: &Path, confined: bool| match options.format {
-        PreparedFormat::ArrowIpcFile | PreparedFormat::ArrowIpcStream => {
-            open_arrow_bundle(path, options)
-        }
-        PreparedFormat::Lance => open_lance_image_dataset(
-            path,
-            &options.image_column,
-            &options.label_column,
-            confined
-                .then(|| path.canonicalize())
-                .transpose()
-                .map_err(rivet_data::DataError::from)?
-                .as_deref(),
-        ),
     };
     let loaded = match location {
         DatasetLocation::Local(path) => {
@@ -178,12 +152,8 @@ pub fn load_dataset_with_torch<'a>(
                 ));
             }
             if let Some(prepared) = prepare_downloaded_path(path, &download_options, torch)? {
-                open_bundle(&prepared, true)?
+                open_arrow_bundle(&prepared, options)?
             } else {
-                let lance = is_lance_path(path) && manifest_path(path).is_none();
-                if lance {
-                    PreparedFormat::Lance.ensure_available()?;
-                }
                 let arrow = path.is_file()
                     && path.extension().and_then(OsStr::to_str).is_some_and(|ext| {
                         matches!(
@@ -191,33 +161,23 @@ pub fn load_dataset_with_torch<'a>(
                             "arrow" | "ipc" | "feather"
                         )
                     });
-                if options.split.is_some() && (lance || arrow) {
-                    let kind = if lance { ".lance dataset" } else { "Arrow IPC" };
-                    return Err(vision_invalid_argument(format!(
-                        "split cannot be specified when loading a single {kind} path"
-                    )));
+                if options.split.is_some() && arrow {
+                    return Err(vision_invalid_argument(
+                        "split cannot be specified when loading a single Arrow IPC path",
+                    ));
                 }
                 let prepared = prepare_local_dataset(path, &download_options)?;
-                if (lance || arrow) && manifest_path(&prepared).is_none() {
-                    match options.format {
-                        PreparedFormat::Lance => load_lance_image_dataset(
-                            prepared,
-                            &options.image_column,
-                            &options.label_column,
-                        )?,
-                        PreparedFormat::ArrowIpcFile | PreparedFormat::ArrowIpcStream => {
-                            let dataset = Arc::new(ArrowImageDataset::new_with_image_alias(
-                                vec![prepared],
-                                options.image_column.clone(),
-                                options.label_column.clone(),
-                                true,
-                            )?);
-                            DatasetLoadResult::Single(ImageSource::from_encoded(dataset))
-                        }
-                    }
+                if arrow && manifest_path(&prepared).is_none() {
+                    let dataset = Arc::new(ArrowImageDataset::new_with_image_alias(
+                        vec![prepared],
+                        options.image_column.clone(),
+                        options.label_column.clone(),
+                        true,
+                    )?);
+                    DatasetLoadResult::Single(ImageSource::from_encoded(dataset))
                 } else {
-                    let loaded = open_bundle(&prepared, false)?;
-                    if (lance || arrow) && options.data_files.is_none() {
+                    let loaded = open_arrow_bundle(&prepared, options)?;
+                    if arrow && options.data_files.is_none() {
                         let DatasetLoadResult::Bundle(bundle) = loaded else {
                             unreachable!("converted single paths are stored in a bundle");
                         };
@@ -232,7 +192,7 @@ pub fn load_dataset_with_torch<'a>(
         }
         DatasetLocation::Remote(source) => {
             let payload = prepare_remote_dataset(source, &download_options, torch)?;
-            open_bundle(&payload, true)?
+            open_arrow_bundle(&payload, options)?
         }
     };
     match (loaded, options.split.as_deref()) {
@@ -294,153 +254,6 @@ fn validate_cached_path(path: &Path, cache_root: Option<&Path>) -> RivetResult<(
         )));
     }
     Ok(())
-}
-
-/// Open a physical Lance dataset or a logical root containing split datasets.
-pub fn load_lance_image_dataset(
-    path: impl AsRef<Path>,
-    image_column: impl Into<String>,
-    label_column: impl Into<String>,
-) -> RivetResult<DatasetLoadResult<ImageSource>> {
-    open_lance_image_dataset(
-        path.as_ref(),
-        &image_column.into(),
-        &label_column.into(),
-        None,
-    )
-}
-
-#[cfg(feature = "lance")]
-fn open_lance_image_dataset(
-    path: &Path,
-    image_column: &str,
-    label_column: &str,
-    cache_root: Option<&Path>,
-) -> RivetResult<DatasetLoadResult<ImageSource>> {
-    let manifest = manifest_path(path);
-    if is_lance_path(path) && manifest.is_none() {
-        validate_cached_path(path, cache_root)?;
-        let dataset = Arc::new(LanceImageDataset::open(path, image_column, label_column)?);
-        return Ok(DatasetLoadResult::Single(ImageSource::from_encoded(
-            dataset,
-        )));
-    }
-    if !path.exists() {
-        return Err(vision_invalid_argument(format!(
-            "dataset root does not exist: {}",
-            path.display()
-        )));
-    }
-    if !path.is_dir() {
-        return Err(vision_invalid_argument(format!(
-            "dataset root is not a directory: {}",
-            path.display()
-        )));
-    }
-
-    let split_paths = if let Some(manifest) = manifest {
-        validate_cached_path(&manifest, cache_root)?;
-        manifest_split_paths(path, &manifest, image_column, label_column)?
-    } else {
-        discover_split_paths(path)?
-            .into_iter()
-            .map(|(name, path, num_rows)| ManifestSplitPath {
-                name,
-                path,
-                num_rows,
-                image_column: image_column.to_owned(),
-                label_column: label_column.to_owned(),
-                label_dtype: None,
-                allow_img: false,
-            })
-            .collect()
-    };
-
-    let mut splits = BTreeMap::new();
-    for split in &split_paths {
-        validate_cached_path(&split.path, cache_root)?;
-    }
-    for split in split_paths {
-        let label_column = split.label_column.clone();
-        let dataset = Arc::new(LanceImageDataset::open_with_image_alias(
-            &split.path,
-            split.image_column,
-            split.label_column,
-            split.allow_img,
-        )?);
-        validate_label_dtype(
-            dataset.schema(),
-            &label_column,
-            split.label_dtype.as_deref(),
-        )?;
-        if let Some(expected_rows) = split.num_rows {
-            if dataset.len() != expected_rows {
-                return Err(vision_invalid_argument(format!(
-                    "manifest row count for split '{}' is {expected_rows}, but Lance reports {}",
-                    split.name,
-                    dataset.len()
-                )));
-            }
-        }
-        splits.insert(split.name, ImageSource::from_encoded(dataset));
-    }
-
-    Ok(DatasetLoadResult::Bundle(DatasetBundle::from_splits(
-        splits,
-    )))
-}
-
-#[cfg(not(feature = "lance"))]
-fn open_lance_image_dataset(
-    _path: &Path,
-    _image_column: &str,
-    _label_column: &str,
-    _cache_root: Option<&Path>,
-) -> RivetResult<DatasetLoadResult<ImageSource>> {
-    rivet_data::dataset::PreparedFormat::Lance.ensure_available()?;
-    unreachable!("Lance feature check")
-}
-
-fn is_lance_path(path: &Path) -> bool {
-    path.extension() == Some(OsStr::new("lance"))
-}
-
-#[cfg(feature = "lance")]
-struct ManifestSplitPath {
-    name: String,
-    path: PathBuf,
-    num_rows: Option<usize>,
-    image_column: String,
-    label_column: String,
-    label_dtype: Option<String>,
-    allow_img: bool,
-}
-
-#[cfg(feature = "lance")]
-fn manifest_split_paths(
-    root: &Path,
-    path: &Path,
-    fallback_image_column: &str,
-    fallback_label_column: &str,
-) -> RivetResult<Vec<ManifestSplitPath>> {
-    let manifest = DatasetManifest::load(path)?;
-    let (image_column, label_column, label_dtype) =
-        manifest_columns(&manifest, fallback_image_column, fallback_label_column)?;
-    manifest
-        .splits
-        .iter()
-        .map(|(name, split)| {
-            Ok(ManifestSplitPath {
-                name: name.clone(),
-                path: manifest.split_path(root, name, split)?,
-                num_rows: split.num_rows,
-                image_column: image_column.clone(),
-                label_column: label_column.clone(),
-                label_dtype: label_dtype.clone(),
-                allow_img: manifest.features.is_empty(),
-            })
-        })
-        .collect()
 }
 
 fn manifest_columns(
@@ -522,30 +335,4 @@ fn validate_label_dtype(
             "class_label feature '{column}' expects {expected}, but the stored schema has {actual:?}"
         )))
     }
-}
-
-#[cfg(feature = "lance")]
-fn discover_split_paths(root: &Path) -> DataResult<Vec<(String, PathBuf, Option<usize>)>> {
-    let mut paths = Vec::new();
-    for entry in std::fs::read_dir(root)? {
-        let entry = entry?;
-        let path = entry.path();
-        if !path.is_dir() || !is_lance_path(&path) {
-            continue;
-        }
-        let Some(name) = path.file_stem().and_then(OsStr::to_str) else {
-            continue;
-        };
-        paths.push((name.to_owned(), path, None));
-    }
-    paths.sort_by(|left, right| left.0.cmp(&right.0));
-
-    if paths.is_empty() {
-        return Err(rivet_data::errors::invalid_argument(format!(
-            "dataset root '{}' contains no .lance split directories and no {}",
-            root.display(),
-            MANIFEST_FILE_NAME
-        )));
-    }
-    Ok(paths)
 }

@@ -6,7 +6,7 @@
 //! ```
 //!
 //! Set RIVET_TEST_ARROW_FILE to an Arrow IPC stream. The optional argument
-//! limits the number of batches. For cached Lance data, use lance_cifar.
+//! limits the number of batches.
 
 use rivet_data::dataset::Dataset;
 use rivet_vision::datasets::ArrowImageDataset;

@@ -7,14 +7,8 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 from PIL import Image
-from rivet._rivet import _HAS_LANCE
 
 import rivet
-
-if not _HAS_LANCE:
-    pytest.skip("Rivet built without Lance", allow_module_level=True)
-
-lance = pytest.importorskip("lance")
 
 PNG_1X1 = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"
 
@@ -35,12 +29,8 @@ def _write_split(path: Path, labels: list[int], image: bytes = b"encoded") -> No
         ]
     )
     rows = [{"image": image, "label": label} for label in labels]
-    lance.write_dataset(
-        pa.RecordBatch.from_pylist(rows, schema=schema),
-        str(path),
-        schema=schema,
-        mode="overwrite",
-    )
+    with pa.ipc.new_file(str(path), schema) as writer:
+        writer.write_batch(pa.RecordBatch.from_pylist(rows, schema=schema))
 
 
 def _write_custom_split(path: Path, labels: list[int]) -> None:
@@ -50,21 +40,24 @@ def _write_custom_split(path: Path, labels: list[int]) -> None:
             pa.field("target", pa.int64(), nullable=False),
         ]
     )
-    lance.write_dataset(
-        pa.RecordBatch.from_pylist(
-            [{"jpeg_bytes": PNG_1X1, "target": label} for label in labels],
-            schema=schema,
-        ),
-        str(path),
-        schema=schema,
-        mode="overwrite",
-    )
+    rows = [{"jpeg_bytes": PNG_1X1, "target": label} for label in labels]
+    with pa.ipc.new_file(str(path), schema) as writer:
+        writer.write_batch(pa.RecordBatch.from_pylist(rows, schema=schema))
 
 
 def test_load_dataset_discovers_and_selects_splits(tmp_path: Path) -> None:
-    _write_split(tmp_path / "train.lance", [0, 1])
-    _write_split(tmp_path / "test.lance", [2])
+    _write_split(tmp_path / "train.arrow", [0, 1])
+    _write_split(tmp_path / "test.arrow", [2])
 
+    (tmp_path / "dataset.json").write_text(
+        json.dumps(
+            {
+                "format_version": 2,
+                "dataset": {"name": "fixture"},
+                "splits": {key: {"uri": f"{key}.arrow"} for key in ("train", "test")},
+            }
+        )
+    )
     dataset = rivet.load_dataset(tmp_path)
 
     assert isinstance(dataset, rivet.DatasetDict)
@@ -75,7 +68,7 @@ def test_load_dataset_discovers_and_selects_splits(tmp_path: Path) -> None:
     assert dataset["train"].get_encoded(1)["label"] == 1
     cached_train = dataset["train"].cache("encoded", chunk_size=1)
     assert [cached_train.get_encoded(index)["label"] for index in [1, 0]] == [1, 0]
-    assert isinstance(rivet.load_dataset(tmp_path, split="test"), rivet.LanceDataset)
+    assert isinstance(rivet.load_dataset(tmp_path, split="test"), rivet.Dataset)
 
     with pytest.raises(KeyError, match="available splits: test, train"):
         dataset["dev"]
@@ -86,35 +79,35 @@ def test_load_dataset_discovers_and_selects_splits(tmp_path: Path) -> None:
 def test_manifest_is_authoritative_and_physical_paths_stay_single(
     tmp_path: Path,
 ) -> None:
-    _write_split(tmp_path / "payload.lance", [0, 1])
-    _write_split(tmp_path / "ignored.lance", [2, 3])
+    _write_split(tmp_path / "payload.arrow", [0, 1])
+    _write_split(tmp_path / "ignored.arrow", [2, 3])
     (tmp_path / "dataset.json").write_text(
         json.dumps(
             {
                 "format_version": 2,
                 "dataset": {"name": "fixture"},
                 "splits": {
-                    "train": {"uri": "payload.lance", "num_rows": 2},
+                    "train": {"uri": "payload.arrow", "num_rows": 2},
                 },
             }
         )
     )
 
-    dataset = rivet.load_dataset(tmp_path, format="lance")
+    dataset = rivet.load_dataset(tmp_path)
     assert dataset.keys() == ["train"]
-    physical_path = tmp_path / "payload.lance"
+    physical_path = tmp_path / "payload.arrow"
     assert dataset["train"].path == physical_path
-    assert rivet.load_dataset(tmp_path, split="train", format="lance").path == physical_path
-    physical = rivet.load_dataset(physical_path, format="lance")
+    assert rivet.load_dataset(tmp_path, split="train").path == physical_path
+    physical = rivet.load_dataset(physical_path)
     assert physical.path == physical_path
     assert len(physical) == 2
 
-    with pytest.raises(ValueError, match="single .lance"):
-        rivet.load_dataset(tmp_path / "payload.lance", split="train")
+    with pytest.raises(ValueError, match="single Arrow IPC"):
+        rivet.load_dataset(tmp_path / "payload.arrow", split="train")
 
 
-def test_v2_manifest_binds_semantic_features_to_lance_columns(tmp_path: Path) -> None:
-    _write_custom_split(tmp_path / "train.lance", [4, 7])
+def test_v2_manifest_binds_semantic_features_to_arrow_columns(tmp_path: Path) -> None:
+    _write_custom_split(tmp_path / "train.arrow", [4, 7])
     (tmp_path / "dataset.json").write_text(
         json.dumps(
             {
@@ -138,7 +131,7 @@ def test_v2_manifest_binds_semantic_features_to_lance_columns(tmp_path: Path) ->
                         "num_classes": 10,
                     },
                 },
-                "splits": {"train": {"uri": "train.lance", "num_rows": 2}},
+                "splits": {"train": {"uri": "train.arrow", "num_rows": 2}},
                 "created_by": {"tool": "rivet", "version": "0.1.0"},
                 "extensions": {"example.vendor": {"enabled": True}},
             }
@@ -153,7 +146,7 @@ def test_v2_manifest_binds_semantic_features_to_lance_columns(tmp_path: Path) ->
 
 
 def test_v2_manifest_rejects_missing_semantic_binding(tmp_path: Path) -> None:
-    _write_split(tmp_path / "train.lance", [0])
+    _write_split(tmp_path / "train.arrow", [0])
     (tmp_path / "dataset.json").write_text(
         json.dumps(
             {
@@ -166,7 +159,7 @@ def test_v2_manifest_rejects_missing_semantic_binding(tmp_path: Path) -> None:
                         "representation": "encoded",
                     }
                 },
-                "splits": {"train": {"uri": "train.lance", "num_rows": 1}},
+                "splits": {"train": {"uri": "train.arrow", "num_rows": 1}},
             }
         )
     )
@@ -176,7 +169,7 @@ def test_v2_manifest_rejects_missing_semantic_binding(tmp_path: Path) -> None:
 
 
 def test_v2_manifest_validates_class_label_dtype(tmp_path: Path) -> None:
-    _write_split(tmp_path / "train.lance", [0])
+    _write_split(tmp_path / "train.arrow", [0])
     (tmp_path / "dataset.json").write_text(
         json.dumps(
             {
@@ -194,7 +187,7 @@ def test_v2_manifest_validates_class_label_dtype(tmp_path: Path) -> None:
                         "dtype": "int64",
                     },
                 },
-                "splits": {"train": {"uri": "train.lance", "num_rows": 1}},
+                "splits": {"train": {"uri": "train.arrow", "num_rows": 1}},
             }
         )
     )
@@ -206,20 +199,20 @@ def test_v2_manifest_validates_class_label_dtype(tmp_path: Path) -> None:
 def test_encoded_cache_is_explicit_and_keeps_original_lazy_dataset(
     tmp_path: Path,
 ) -> None:
-    _write_split(tmp_path / "train.lance", [0, 1, 2], image=PNG_1X1)
+    _write_split(tmp_path / "train.arrow", [0, 1, 2], image=PNG_1X1)
 
-    lazy = rivet.load_dataset(tmp_path / "train.lance", format="lance")
+    lazy = rivet.load_dataset(tmp_path / "train.arrow")
     cached = lazy.cache("encoded", chunk_size=1)
 
     assert cached is not lazy
-    assert cached.path is None
-    assert lazy.path == tmp_path / "train.lance"
+    assert cached.path == lazy.path
+    assert lazy.path == tmp_path / "train.arrow"
     assert len(cached) == len(lazy) == 3
     assert [cached.get_encoded(index)["label"] for index in [2, 0, 2]] == [2, 0, 2]
     assert [lazy.get_encoded(index)["label"] for index in [2, 0, 2]] == [2, 0, 2]
 
     decoded = lazy.cache("decoded", chunk_size=1)
-    assert decoded.path is None
+    assert decoded.path == lazy.path
     assert [decoded.get_decoded(index)["labels"].tolist() for index in [2, 0]] == [
         [2],
         [0],
@@ -243,12 +236,12 @@ def test_encoded_cache_is_explicit_and_keeps_original_lazy_dataset(
 def test_decoded_cache_skips_decode_and_preserves_random_pipeline(
     tmp_path: Path,
 ) -> None:
-    _write_split(tmp_path / "train.lance", [0], image=_png_2x1())
+    _write_split(tmp_path / "train.arrow", [0], image=_png_2x1())
 
-    lazy = rivet.load_dataset(tmp_path / "train.lance")
+    lazy = rivet.load_dataset(tmp_path / "train.arrow")
     decoded = lazy.cache("decoded")
 
-    def run(dataset: rivet.LanceDataset, seed: int, decode: bool) -> bytes:
+    def run(dataset: rivet.Dataset, seed: int, decode: bool) -> bytes:
         pipeline = dataset.pipeline()
         if decode:
             pipeline = pipeline.decode_image()

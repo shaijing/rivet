@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ._datasets import ArrowDataset, ImageFolder, LanceDataset
+from ._datasets import ArrowDataset, Dataset, ImageFolder
 from ._pipeline import Pipeline
 from ._utils import _maybe_numpy_batch
 
@@ -38,7 +38,7 @@ class DataLoader:
 
     def __init__(
         self,
-        source: ArrowDataset | LanceDataset | ImageFolder | Pipeline,
+        source: ArrowDataset | Dataset | ImageFolder | Pipeline,
         *,
         batch_size: int | None = None,
         as_numpy: bool = True,

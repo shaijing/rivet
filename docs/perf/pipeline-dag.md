@@ -34,7 +34,7 @@ Validation passed:
 
 - `cargo test -j 12 -p rivet-plan --lib`: 12 tests.
 - `cargo test -j 12 -p rivet-exec --lib --no-default-features`: 26 tests.
-- `cargo test -j 12 -p rivet-vision --lib`: 169 tests, including Lance.
+- `cargo test -j 12 -p rivet-vision --lib`: 169 tests.
 - `.venv/bin/pytest -q tests/test_arrow_pipeline.py`: 33 tests on the final release extension.
 - The updated `pipeline_regression_bench` example passed its scoped check.
 - `git diff --check` passed.

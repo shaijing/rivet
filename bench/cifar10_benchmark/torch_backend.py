@@ -1,4 +1,4 @@
-"""Torch-side Lance dataset and benchmark implementation."""
+"""Torch-side Arrow dataset and benchmark implementation."""
 
 from __future__ import annotations
 
@@ -7,23 +7,34 @@ import time
 from pathlib import Path
 
 
-class TorchLanceDataset:
-    """Map-style Torch dataset that fetches one Lance batch per DataLoader batch."""
+class TorchArrowDataset:
+    """Map-style Torch dataset that fetches one Arrow batch per DataLoader batch."""
 
     def __init__(self, path: Path, transform: object) -> None:
-        import lance
-
         self.path = path
         self.transform = transform
-        source = lance.dataset(str(path))
-        self.length = source.count_rows()
+        self.length = self._read().num_rows
         self._source = None
+
+    def _read(self):
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        with pa.memory_map(str(self.path), "r") as source:
+            if source.read(6) == b"ARROW1":
+                reader = pa.ipc.open_file
+            else:
+                reader = pa.ipc.open_stream
+            source.seek(0)
+            table = reader(source).read_all()
+        images = table["image" if "image" in table.column_names else "img"]
+        if pa.types.is_struct(images.type):
+            images = pc.struct_field(images, "bytes")
+        return pa.table({"image": images, "label": table["label"]})
 
     def _open(self):
         if self._source is None:
-            import lance
-
-            self._source = lance.dataset(str(self.path))
+            self._source = self._read()
         return self._source
 
     def __len__(self) -> int:
@@ -32,7 +43,7 @@ class TorchLanceDataset:
     def __getitems__(self, indices: list[int]) -> list[dict[str, object]]:
         from PIL import Image
 
-        table = self._open().take(indices, columns=["image", "label"])
+        table = self._open().take(indices)
         images = table.column("image").to_pylist()
         labels = table.column("label").to_pylist()
         return [
@@ -48,7 +59,7 @@ class TorchLanceDataset:
 
 
 def bench_torch(
-    lance_path: Path,
+    arrow_path: Path,
     mode: str,
     resize: int,
     batch: int,
@@ -72,7 +83,7 @@ def bench_torch(
         ]
     )
 
-    dataset = TorchLanceDataset(lance_path, transform)
+    dataset = TorchArrowDataset(arrow_path, transform)
     total = 0
     elapsed = 0.0
     for _ in range(epochs):

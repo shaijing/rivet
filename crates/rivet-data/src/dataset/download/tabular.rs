@@ -10,8 +10,6 @@ use super::{
     DataFiles, DownloadOptions, cache_key, lock_preparation, publish_derived, relative_path,
     write_raw_link,
 };
-#[cfg(feature = "lance")]
-use crate::dataset::prepare::convert_lance_split;
 use crate::dataset::selection::{is_tabular_file, select_files};
 use crate::dataset::{DatasetManifest, PreparedFormat, convert_files, manifest_path};
 use crate::errors::{DataResult, invalid_argument};
@@ -125,7 +123,6 @@ pub(super) fn derive(
             convert_bundle(
                 &root,
                 staging,
-                name,
                 format,
                 !matches!(source, PreparationSource::Local(_)),
             )?;
@@ -320,19 +317,6 @@ fn arrow_rows(path: &Path, format: PreparedFormat) -> DataResult<usize> {
     Ok(rows)
 }
 
-pub(super) fn is_lance_split_root(path: &Path) -> DataResult<bool> {
-    if !path.is_dir() {
-        return Ok(false);
-    }
-    for child in fs::read_dir(path)? {
-        let child = child?.path();
-        if child.extension().is_some_and(|ext| ext == "lance") && child.join("_versions").is_dir() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn find_bundle_root(payload: &Path) -> DataResult<Option<PathBuf>> {
     if !payload.is_dir() {
         return Ok(None);
@@ -351,10 +335,7 @@ fn find_bundle_root(payload: &Path) -> DataResult<Option<PathBuf>> {
         }
         let has_manifest =
             manifest_path(path).is_some_and(|manifest| DatasetManifest::load(manifest).is_ok());
-        if path.extension().is_some_and(|ext| ext == "lance")
-            || is_lance_split_root(path)?
-            || has_manifest
-        {
+        if has_manifest {
             if found.replace(path.to_owned()).is_some() {
                 return Err(invalid_argument("download contains multiple dataset roots"));
             }
@@ -364,112 +345,55 @@ fn find_bundle_root(payload: &Path) -> DataResult<Option<PathBuf>> {
     Ok(found)
 }
 
-pub(super) fn convert_bundle(
+fn convert_bundle(
     root: &Path,
     output: &Path,
-    name: &str,
     format: PreparedFormat,
     confined: bool,
 ) -> DataResult<()> {
-    let manifest = manifest_path(root)
-        .map(|manifest| {
-            if confined && !manifest.canonicalize()?.starts_with(root.canonicalize()?) {
-                return Err(invalid_argument("dataset manifest leaves the cache"));
-            }
-            DatasetManifest::load(manifest)
-        })
-        .transpose()?;
-    let paths = if let Some(manifest) = &manifest {
-        manifest
-            .splits
-            .iter()
-            .map(|(name, split)| {
-                Ok((
-                    name.clone(),
-                    manifest.split_path(root, name, split)?,
-                    split.num_rows,
-                ))
-            })
-            .collect::<DataResult<Vec<_>>>()?
-    } else if root.extension().is_some_and(|ext| ext == "lance") {
-        vec![("train".to_owned(), root.to_owned(), None)]
-    } else {
-        let mut paths = Vec::new();
-        for entry in fs::read_dir(root)? {
-            let path = entry?.path();
-            if path.is_dir() && path.extension().is_some_and(|ext| ext == "lance") {
-                paths.push((
-                    path.file_stem()
-                        .ok_or_else(|| {
-                            invalid_argument(format!(
-                                "Lance split path has no filename: {}",
-                                path.display()
-                            ))
-                        })?
-                        .to_string_lossy()
-                        .into_owned(),
-                    path,
-                    None,
-                ));
-            }
-        }
-        paths
-    };
-
-    fs::create_dir_all(output)?;
+    let manifest_path =
+        manifest_path(root).ok_or_else(|| invalid_argument("missing dataset manifest"))?;
     let root = root.canonicalize()?;
+    if confined && !manifest_path.canonicalize()?.starts_with(&root) {
+        return Err(invalid_argument("dataset manifest leaves the cache"));
+    }
+    let manifest = DatasetManifest::load(manifest_path)?;
+    fs::create_dir_all(output)?;
     let mut splits = BTreeMap::new();
     let writer = crate::dataset::PreparedWriter::new(format)?;
-    for (split, path, expected) in paths {
+    for (split, source) in &manifest.splits {
+        let path = manifest.split_path(&root, split, source)?;
+        let expected = source.num_rows;
+
         if confined && !path.canonicalize()?.starts_with(&root) {
             return Err(invalid_argument(format!(
                 "downloaded dataset path leaves the cache: {}",
                 path.display()
             )));
         }
-        if !super::archive::safe_component(&split) {
+        if !super::archive::safe_component(split) {
             return Err(invalid_argument(format!("invalid split name: {split:?}")));
         }
         let file = format!("{split}.{}", format.extension());
         let target = output.join(&file);
-        let rows = if path.extension().is_some_and(|ext| ext == "lance") {
-            PreparedFormat::Lance.ensure_available()?;
-            #[cfg(feature = "lance")]
-            {
-                convert_lance_split(&path, &target, &writer)?
-            }
-            #[cfg(not(feature = "lance"))]
-            unreachable!("validated Lance support")
-        } else {
-            let reader = crate::dataset::prepare::open_file(&path, None)?;
-            writer.write_split(&target, reader.schema(), reader)?
-        };
+        let reader = crate::dataset::prepare::open_file(&path, None)?;
+        let rows = writer.write_split(&target, reader.schema(), reader)?;
         if expected.is_some_and(|expected| rows != expected) {
             return Err(invalid_argument(format!(
                 "manifest row count for split {split:?} does not match the source"
             )));
         }
-        splits.insert(split, json!({"uri": file, "num_rows": rows}));
+        splits.insert(split.clone(), json!({"uri": file, "num_rows": rows}));
     }
-    let value = if let Some(manifest) = manifest {
-        let mut value = serde_json::to_value(manifest).map_err(io::Error::other)?;
-        value["splits"] = json!(splits);
-        value
-    } else {
-        json!({"format_version": 2, "dataset": {"name": name}, "splits": splits})
-    };
+    let mut value = serde_json::to_value(manifest).map_err(io::Error::other)?;
+    value["splits"] = json!(splits);
     serde_json::to_writer_pretty(fs::File::create(output.join("dataset.json"))?, &value)
         .map_err(io::Error::other)?;
     Ok(())
 }
 
 pub(super) fn matches_format(path: &Path, format: PreparedFormat) -> DataResult<bool> {
-    if path.is_dir() {
-        return Ok(
-            format == PreparedFormat::Lance && path.extension().is_some_and(|ext| ext == "lance")
-        );
-    }
-    if format == PreparedFormat::Lance
+    if !path.is_file()
         || !path
             .extension()
             .and_then(|ext| ext.to_str())

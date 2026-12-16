@@ -98,7 +98,7 @@ jobs:
           uv pip install --only-binary=:all: dist/*.whl
           cd "$RUNNER_TEMP"
           rivet --version
-          python -c 'import rivet; from rivet._rivet import _LanceDataset; assert rivet.vision.Pipeline is rivet.Pipeline'
+          python -c 'import rivet; from rivet._rivet import _Dataset; assert rivet.vision.Pipeline is rivet.Pipeline'
           python - <<'PY'
           from pathlib import Path
           import numpy

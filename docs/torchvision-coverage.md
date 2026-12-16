@@ -81,7 +81,7 @@ configurations, but this is not a full clone of torchvision's Python API.
   do not add arbitrary PIL objects, Tensor batches, structured annotations or
   torchvision dispatch by Python object type.
 - Structured samples and temporal sampling now have explicit native entry
-  points (see the P3 section below). Structured Arrow/Lance column ingestion,
+  points (see the P3 section below). Structured Arrow column ingestion,
   rotated boxes, keypoint visibility triplets, video codecs and GPU/autograd
   remain outside the current model. Structured ElasticTransform, learned
   augmentation policies and multi-view expansion are explicitly rejected.

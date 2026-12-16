@@ -68,7 +68,7 @@ CIFAR10_STD = (
 
 
 def load_cifar10_split(split: str):
-    """Load and materialize one Rivet-native CIFAR-10 Lance split.
+    """Load and materialize one Rivet-native CIFAR-10 Arrow split.
 
     Decoded caching is done once before the training loop. The returned
     dataset's pipeline therefore starts with uint8 HWC images and must not
@@ -93,9 +93,9 @@ def build_loader(
     drop_last: bool = True,
     augment: bool = False,
 ):
-    """Create a Rivet DataLoader over a decoded CIFAR-10 Lance split.
+    """Create a Rivet DataLoader over a decoded CIFAR-10 Arrow split.
 
-    The decoded Lance cache supplies uint8 HWC images. Augmentation,
+    The decoded Arrow cache supplies uint8 HWC images. Augmentation,
     normalization and the optional deterministic shuffle are Rivet pipeline
     ops running on its Rust worker pool. With ``augment``, each image is
     random-cropped (4 px zero padding) and random-horizontally-flipped
@@ -175,7 +175,7 @@ def main():
     # --------------------------------------------------------
     # Dataset
     #
-    # Rivet reads the native CIFAR-10 Lance splits and materializes decoded
+    # Rivet reads the native CIFAR-10 Arrow splits and materializes decoded
     # uint8 images once. Augmentation (train), normalization and shuffle are
     # Rivet pipeline ops on its Rust workers. Loaders are rebuilt per epoch so
     # the epoch seed is deterministic without repeating cache construction.
@@ -358,7 +358,7 @@ def main():
             # CPU / GPU boundary
             #
             # Worker side (Rivet Rust pool):
-            #   decoded Lance cache -> random crop/flip ->
+            #   decoded Arrow cache -> random crop/flip ->
             #   normalize -> float32 numpy batch
             #
             # Main process from here:

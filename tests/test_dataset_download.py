@@ -13,12 +13,9 @@ from pathlib import Path
 from threading import Thread
 
 import pytest
-from rivet._rivet import _HAS_LANCE
 
 import rivet
 from rivet.vision import download_dataset
-
-requires_lance = pytest.mark.skipif(not _HAS_LANCE, reason="Rivet built without Lance")
 
 
 @pytest.fixture
@@ -623,21 +620,19 @@ def test_git_download_at_revision(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("extension", ["zip", "tar", "tar.gz", "tar.bz2", "tar.xz"])
-@requires_lance
-def test_remote_lance_archive_reads_canonical_manifest(
+def test_remote_arrow_archive_reads_canonical_manifest(
     tmp_path: Path, extension: str, server
 ) -> None:
     import pyarrow as pa
 
-    lance = pytest.importorskip("lance")
-    bundle = tmp_path / ("bundle.lance" if extension == "zip" else "bundle")
-    train = bundle / "train.lance"
-    lance.write_dataset(
-        pa.table({"image": [b"encoded"], "label": pa.array([7], type=pa.int32())}),
-        str(train),
-    )
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    train = bundle / "train.arrow"
+    table = pa.table({"image": [b"encoded"], "label": pa.array([7], type=pa.int32())})
+    with pa.ipc.new_file(str(train), table.schema) as writer:
+        writer.write_table(table)
     (bundle / "dataset.json").write_text(
-        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.lance"}}})
+        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.arrow"}}})
     )
     data = io.BytesIO()
     if extension == "zip":
@@ -650,22 +645,21 @@ def test_remote_lance_archive_reads_canonical_manifest(
         with tarfile.open(fileobj=data, mode=f"w:{compression}") as archive:
             archive.add(bundle, arcname="bundle")
     endpoint, routes, _ = server
-    routes[f"/lance.{extension}"] = (200, {}, data.getvalue())
-    source = f"{endpoint}/lance.{extension}"
+    routes[f"/arrow.{extension}"] = (200, {}, data.getvalue())
+    source = f"{endpoint}/arrow.{extension}"
     cache = tmp_path / "cache"
     dataset = rivet.load_dataset(source, split="train", cache_dir=cache)
     assert dataset.get_encoded(0)["label"] == 7
     assert rivet.load_dataset(source, cache_dir=cache, offline=True).keys() == ["train"]
     if extension == "zip":
-        prepared = download_dataset(source, format="lance", cache_dir=cache, offline=True)
-        assert lance.dataset(prepared / "train.lance").to_table()["label"].to_pylist() == [7]
+        prepared = download_dataset(source, format="arrow", cache_dir=cache, offline=True)
+        assert pa.ipc.open_file(prepared / "train.arrow").read_all()["label"].to_pylist() == [7]
 
 
-@requires_lance
-def test_remote_lance_manifest_cannot_open_split_outside_cache(tmp_path: Path, server):
+def test_remote_arrow_manifest_cannot_open_split_outside_cache(tmp_path: Path, server):
     endpoint, routes, _ = server
-    external_split = tmp_path / "outside.lance"
-    external_split.mkdir()
+    external_split = tmp_path / "outside.arrow"
+    external_split.touch()
     content = io.BytesIO()
     with zipfile.ZipFile(content, "w") as archive:
         archive.writestr(
@@ -684,14 +678,12 @@ def test_remote_lance_manifest_cannot_open_split_outside_cache(tmp_path: Path, s
         rivet.load_dataset(f"{endpoint}/bundle.zip", cache_dir=tmp_path / "cache")
 
 
-@requires_lance
-def test_download_parquet_as_lance_and_reuse(
+def test_download_parquet_as_arrow_and_reuse(
     monkeypatch, tmp_path: Path, server
 ) -> None:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    lance = pytest.importorskip("lance")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     buffer = io.BytesIO()
     table = pa.table({"image": [b"encoded"], "label": pa.array([7], type=pa.int32())})
@@ -700,14 +692,12 @@ def test_download_parquet_as_lance_and_reuse(
     routes["/train.parquet"] = (200, {}, buffer.getvalue())
     source = endpoint + "/train.parquet"
 
-    with monkeypatch.context() as no_pylance:
-        no_pylance.setitem(sys.modules, "lance", None)
-        derived = download_dataset(source, format="lance")
+    derived = download_dataset(source, format="arrow")
     raw_key = hashlib.sha256(json.dumps([source, None, True]).encode()).hexdigest()
     source_key = hashlib.sha256(json.dumps([source, True]).encode()).hexdigest()
     digest = hashlib.sha256(buffer.getvalue()).hexdigest()
     derived_key = hashlib.sha256(
-        json.dumps([2, f"http/{source_key}/{digest}", None, None, "lance"]).encode()
+        json.dumps([2, f"http/{source_key}/{digest}", None, None, "arrow-ipc-file"]).encode()
     ).hexdigest()
     assert derived == (
         tmp_path
@@ -716,29 +706,28 @@ def test_download_parquet_as_lance_and_reuse(
         / "train-parquet"
         / derived_key
     )
-    assert lance.dataset(derived / "train.lance").to_table().equals(table)
+    assert pa.ipc.open_file(derived / "train.arrow").read_all().equals(table)
     assert rivet.load_dataset(derived, split="train").get_encoded(0)["label"] == 7
     raw = download_dataset(source, offline=True)
     assert raw == tmp_path / "rivet" / "downloads" / "http" / raw_key / "data" / "train.parquet"
     prepared = next(entry for entry in rivet.list_datasets() if entry["path"] == derived)
     assert prepared["raw_path"] == raw
     assert rivet.load_dataset(raw, split="train").get_encoded(0)["label"] == 7
-    assert download_dataset(source, format="lance", offline=True) == derived
+    assert download_dataset(source, format="arrow", offline=True) == derived
     previous = derived.parents[1] / "derived" / derived.parent.name / derived.name
     previous.parent.mkdir(parents=True)
     derived.rename(previous)
     assert all(entry["path"] != previous for entry in rivet.list_datasets())
-    assert download_dataset(source, format="lance", offline=True) == derived
+    assert download_dataset(source, format="arrow", offline=True) == derived
     assert requests == ["/train.parquet"]
 
 
-@requires_lance
 def test_download_grouped_json_preserves_splits(tmp_path: Path, server) -> None:
-    lance = pytest.importorskip("lance")
+    import pyarrow as pa
     endpoint, routes, requests = server
     routes["/records.json"] = (200, {}, b'{"train":[["hello","greeting"]],"test":[]}')
     source = endpoint + "/records.json"
-    options = {"format": "lance", "cache_dir": tmp_path, "data_files": "records.json"}
+    options = {"format": "arrow", "cache_dir": tmp_path, "data_files": "records.json"}
     with pytest.raises(ValueError, match="match json_columns"):
         download_dataset(source, json_columns=("text",), **options)
     assert not list(tmp_path.rglob("dataset.json"))
@@ -746,17 +735,16 @@ def test_download_grouped_json_preserves_splits(tmp_path: Path, server) -> None:
     derived = download_dataset(
         source, json_columns=("text", "label"), offline=True, **options
     )
-    train = lance.dataset(derived / "train.lance").to_table()
-    test = lance.dataset(derived / "test.lance").to_table()
+    train = pa.ipc.open_file(derived / "train.arrow").read_all()
+    test = pa.ipc.open_file(derived / "test.arrow").read_all()
     assert train.to_pylist() == [{"text": "hello", "label": "greeting"}]
     assert test.num_rows == 0
     assert test.schema == train.schema
     assert requests == ["/records.json"]
 
 
-@requires_lance
-def test_download_lance_merges_selected_shards(tmp_path: Path, server) -> None:
-    lance = pytest.importorskip("lance")
+def test_download_arrow_merges_selected_shards(tmp_path: Path, server) -> None:
+    import pyarrow as pa
     endpoint, routes, _ = server
     source = endpoint + "/shards.zip"
     data = io.BytesIO()
@@ -766,9 +754,9 @@ def test_download_lance_merges_selected_shards(tmp_path: Path, server) -> None:
     routes["/shards.zip"] = (200, {}, data.getvalue())
 
     derived = download_dataset(
-        source, format="lance", cache_dir=tmp_path, data_files={"train": "*.jsonl"}
+        source, format="arrow", cache_dir=tmp_path, data_files={"train": "*.jsonl"}
     )
-    assert lance.dataset(derived / "train.lance").to_table().to_pylist() == [
+    assert pa.ipc.open_file(derived / "train.arrow").read_all().to_pylist() == [
         {"value": 1.0, "text": "first"},
         {"value": 2.5, "text": None},
     ]
@@ -832,9 +820,6 @@ def test_torchvision_download_preserves_native_root(
         bundle["test"].get_decoded(0)["images"][0].tolist() == [[[75, 75, 75]] * 3] * 2
     )
     expected_parent = tmp_path / "rivet" / "datasets" / "cifar10"
-    if _HAS_LANCE:
-        derived = download_dataset("torch:CIFAR10", format="lance", offline=True)
-        assert derived.parent == expected_parent
     stream = download_dataset("torch:CIFAR10", format="arrow-ipc-stream", offline=True)
     assert stream.parent == expected_parent
     assert rivet.load_dataset(stream, split="test").get_encoded(0)["label"] == 1
@@ -854,13 +839,11 @@ def test_torchvision_download_preserves_native_root(
         (True, False),
         (False, False),
     ]
-    if _HAS_LANCE:
-        expected += [(True, False), (False, False)]
     expected += [(True, False), (False, False), (False, False), (False, True)]
     assert calls == expected
 
 
-def test_list_datasets_includes_completed_downloads_and_lance(
+def test_list_datasets_includes_completed_downloads_and_arrow(
     monkeypatch, tmp_path: Path, server
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
@@ -877,17 +860,19 @@ def test_list_datasets_includes_completed_downloads_and_lance(
         json.dumps({"datasets": {"named": {"path": str(raw), "source": source}}})
     )
     derived = cache / "converted" / ("a" * 64)
-    (derived / "train.lance").mkdir(parents=True)
+    derived.mkdir(parents=True)
+    (derived / "train.arrow").write_bytes(b"ARROW1")
     (derived / "dataset.json").write_text(
-        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.lance"}}})
+        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.arrow"}}})
     )
-    local = cache / "single" / "lance"
-    (local / "train.lance").mkdir(parents=True)
+    local = cache / "single" / "arrow"
+    local.mkdir(parents=True)
+    (local / "train.arrow").write_bytes(b"ARROW1")
     (local / "dataset.json").write_text(json.dumps({
         "format_version": 2,
         "dataset": {"name": "single"},
         "features": {"value": {"type": "scalar", "column": "value"}},
-        "splits": {"train": {"uri": "train.lance", "num_rows": 1}},
+        "splits": {"train": {"uri": "train.arrow", "num_rows": 1}},
         "extensions": {"rivet.origin": "local"},
     }))
     pending = cache.with_name("downloads") / "hf" / ".download-in-progress"
@@ -1022,8 +1007,6 @@ def test_prepared_formats_share_dataset_directory(tmp_path: Path, server, capsys
     source = endpoint + route
     raw = download_dataset(source, cache_dir=tmp_path)
     formats = ("arrow-ipc-file", "arrow-ipc-stream")
-    if _HAS_LANCE:
-        formats += ("lance",)
     outputs = {
         format: download_dataset(source, format=format, cache_dir=tmp_path, offline=True)
         for format in formats
@@ -1035,9 +1018,6 @@ def test_prepared_formats_share_dataset_directory(tmp_path: Path, server, capsys
         ipc_file = reader.read_all()
     with pa.ipc.open_stream(str(outputs["arrow-ipc-stream"] / "train.arrow")) as reader:
         assert reader.read_all().equals(ipc_file)
-    if _HAS_LANCE:
-        lance = pytest.importorskip("lance")
-        assert lance.dataset(outputs["lance"] / "train.lance").to_table().equals(ipc_file)
     assert download_dataset(source, format="arrow", cache_dir=tmp_path, offline=True) == (
         outputs["arrow-ipc-file"]
     )
@@ -1087,7 +1067,7 @@ def test_prepared_formats_share_dataset_directory(tmp_path: Path, server, capsys
     assert "\x1b[" not in capsys.readouterr().out
     for format, path in outputs.items():
         assert f"Prepared ({format}): {path}" in info
-        assert f"  train: {path / ('train.lance' if format == 'lance' else 'train.arrow')}" in info
+        assert f"  train: {path / 'train.arrow'}" in info
 
 
 def test_cli_list_merges_variants_by_dataset_name(tmp_path: Path, capsys) -> None:
@@ -1107,9 +1087,10 @@ def test_cli_list_merges_variants_by_dataset_name(tmp_path: Path, capsys) -> Non
         }))
 
     prepared = tmp_path / "reviews" / ("a" * 64)
-    (prepared / "train.lance").mkdir(parents=True)
+    prepared.mkdir(parents=True)
+    (prepared / "train.arrow").write_bytes(b"ARROW1")
     (prepared / "dataset.json").write_text(
-        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.lance"}}})
+        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.arrow"}}})
     )
     args = ["list", "--json", "--cache-dir", str(tmp_path)]
     assert main(args) == 0
@@ -1129,7 +1110,7 @@ def test_cli_list_merges_variants_by_dataset_name(tmp_path: Path, capsys) -> Non
     query = ["path", "reviews", "--cache-dir", str(tmp_path)]
     assert main(query) == 0
     assert capsys.readouterr().out.splitlines() == [str(prepared)]
-    assert main([*query, "--format", "lance"]) == 0
+    assert main([*query, "--format", "arrow"]) == 0
     assert capsys.readouterr().out.splitlines() == [str(prepared)]
     assert main([*query, "--format", "raw"]) == 0
     assert capsys.readouterr().out.splitlines() == [
@@ -1140,7 +1121,7 @@ def test_cli_list_merges_variants_by_dataset_name(tmp_path: Path, capsys) -> Non
     ambiguous = capsys.readouterr()
     assert ambiguous.out == ""
     assert "found 2" in ambiguous.err
-    assert main([*query, "--format", "arrow"]) == 1
+    assert main([*query, "--format", "arrow-ipc-stream"]) == 1
     missing = capsys.readouterr()
     assert missing.out == ""
     assert "no matching cached dataset" in missing.err
@@ -1294,25 +1275,6 @@ def test_cli_color_modes(tmp_path: Path, capsys, monkeypatch) -> None:
     assert capsys.readouterr().out == "[]\n"
 
 
-@pytest.mark.skipif(_HAS_LANCE, reason="Rivet built with Lance")
-def test_lance_requires_explicit_build_feature(tmp_path, server) -> None:
-    endpoint, _, requests = server
-    source = endpoint + "/train.parquet"
-    with pytest.raises(ValueError, match="requires the lance feature"):
-        download_dataset(source, cache_dir=tmp_path, format="lance")
-    assert not requests
-    assert not list(tmp_path.iterdir())
-
-    local = tmp_path / "train.lance"
-    local.mkdir()
-    with pytest.raises(ValueError, match="requires the lance feature"):
-        rivet.load_dataset(local)
-    with pytest.raises(ValueError, match="requires the lance feature"):
-        rivet.LanceDataset(local)
-    with pytest.raises(ValueError, match="requires the lance feature"):
-        rivet.convert_imagefolder_lance(tmp_path, local)
-
-
 def test_delete_cached_dataset_by_name_and_format(tmp_path: Path, server, capsys) -> None:
     from rivet._cli import main
 
@@ -1351,14 +1313,14 @@ def test_delete_cached_dataset_by_name_and_format(tmp_path: Path, server, capsys
     unrelated = tmp_path / "unrelated"
     unrelated.mkdir()
     (unrelated / "keep").write_text("outside the bundle")
-    (native / "train.lance").symlink_to(unrelated, target_is_directory=True)
+    (native / "train.arrow").symlink_to(unrelated, target_is_directory=True)
     (native / "dataset.json").write_text(
-        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.lance"}}})
+        json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.arrow"}}})
     )
     (native / "download-artifact").write_text(str(raw.relative_to(tmp_path / "downloads")))
     assert all(entry["path"] != native for entry in rivet.list_datasets(tmp_path))
     with pytest.raises(FileNotFoundError):
-        rivet.delete_dataset("reviews-jsonl", cache_dir=tmp_path, format="lance")
+        rivet.delete_dataset("reviews-jsonl", cache_dir=tmp_path, format="arrow-ipc-stream")
     assert native.exists() and raw.is_file()
     assert (unrelated / "keep").read_text() == "outside the bundle"
 
@@ -1412,8 +1374,7 @@ def test_load_dataset_selects_and_converts_ipc_formats(tmp_path: Path, server) -
         assert reader.read_all().equals(table)
 
 
-@requires_lance
-def test_load_dataset_converts_arrow_file_to_lance(tmp_path: Path) -> None:
+def test_load_dataset_converts_arrow_file_to_stream(tmp_path: Path) -> None:
     import pyarrow as pa
 
     source = tmp_path / "images.arrow"
@@ -1422,12 +1383,12 @@ def test_load_dataset_converts_arrow_file_to_lance(tmp_path: Path) -> None:
         writer.write_table(table)
 
     cache = tmp_path / "cache"
-    dataset = rivet.load_dataset(source, format="lance", cache_dir=cache)
-    assert dataset.path.suffix == ".lance"
+    dataset = rivet.load_dataset(source, format="arrow-ipc-stream", cache_dir=cache)
+    assert dataset.path.suffix == ".arrow"
     assert dataset.get_encoded(0)["label"] == 7
     assert rivet.load_dataset(dataset.path, cache_dir=cache).get_encoded(0)["label"] == 7
-    (converted,) = cache.rglob("train.arrow")
-    with pa.ipc.open_file(str(converted)) as reader:
+    converted = dataset.path
+    with pa.ipc.open_stream(str(converted)) as reader:
         assert reader.read_all().equals(table)
 
 def test_same_format_ipc_file_preserves_bytes_and_counts_batches(tmp_path, server):

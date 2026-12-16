@@ -8,13 +8,9 @@ pub use crate::cache::{
     CacheConfig, CacheLevel, CachePolicy, DEFAULT_DECODED_CHUNK_SIZE, DEFAULT_DECODED_SLAB_BYTES,
     DEFAULT_ENCODED_CHUNK_SIZE,
 };
-#[cfg(feature = "lance")]
-pub use crate::datasets::lance::{
-    LanceConversionReport, LanceImageDataset, convert_imagefolder_dataset,
-};
 pub use crate::datasets::{
     ArrowImageDataset, DatasetLocation, ImageFolderDatasetCore, ImageFolderSample,
-    LoadDatasetOptions, load_dataset, load_dataset_with_torch, load_lance_image_dataset,
+    LoadDatasetOptions, load_dataset, load_dataset_with_torch,
 };
 pub use crate::errors::{
     RivetError, RivetResult, VisionError, VisionResult, invalid_argument, invalid_pipeline,

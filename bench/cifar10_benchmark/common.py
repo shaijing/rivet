@@ -23,7 +23,7 @@ def add_dataset_args(parser: argparse.ArgumentParser, legacy_flag: str) -> None:
         "--dataset",
         legacy_flag,
         default=DEFAULT_DATASET,
-        help="Rivet dataset source or local Lance path (default: %(default)s)",
+        help="Rivet dataset source or local Arrow path (default: %(default)s)",
     )
     parser.add_argument(
         "--offline",
@@ -34,7 +34,7 @@ def add_dataset_args(parser: argparse.ArgumentParser, legacy_flag: str) -> None:
 
 def load_train_dataset(
     source: str | Path, *, offline: bool = False
-) -> rivet.LanceDataset:
+) -> rivet.Dataset:
     loaded = rivet.load_dataset(source, offline=offline)
     return loaded["train"] if isinstance(loaded, rivet.DatasetDict) else loaded
 

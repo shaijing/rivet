@@ -13,9 +13,6 @@ mod selection;
 pub mod source;
 mod storage;
 
-#[cfg(feature = "lance")]
-pub mod lance;
-
 pub use prepare::{PreparedFormat, PreparedWriter, convert_files};
 
 pub use bundle::{DatasetBundle, DatasetLoadResult};

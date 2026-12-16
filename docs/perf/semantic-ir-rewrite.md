@@ -46,7 +46,7 @@ and NHWC-to-NCHW kernels remain unchanged.
 
 - `cargo test -j 12 -p rivet-plan -p rivet-exec -p rivet-data --lib
   --no-default-features`: 13 plan, 29 execution and 22 data tests passed.
-- `cargo test -j 12 -p rivet-vision --lib`: 187 tests passed, including Lance.
+- `cargo test -j 12 -p rivet-vision --lib`: 187 tests passed.
 - `.venv/bin/pytest -q tests/test_arrow_pipeline.py`: 37 tests passed with the
   rebuilt release extension.
 - Scoped library Clippy completed; repository warnings remain in existing

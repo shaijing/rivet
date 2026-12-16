@@ -16,15 +16,6 @@ use std::sync::Arc;
 
 pub type TorchImageSplit = (PathBuf, PathBuf, usize, u32, u32, u8);
 
-#[cfg(feature = "lance")]
-pub fn convert_torch_images(
-    output: &Path,
-    splits: BTreeMap<String, TorchImageSplit>,
-    classes: Option<&[String]>,
-) -> RivetResult<()> {
-    convert_torch_bundle(output, splits, classes, PreparedFormat::Lance)
-}
-
 pub fn convert_torch_bundle(
     output: &Path,
     splits: BTreeMap<String, TorchImageSplit>,
@@ -34,7 +25,7 @@ pub fn convert_torch_bundle(
     let writer = PreparedWriter::new(format)?;
     let extension = format.extension();
     fs::create_dir(output).map_err(DataError::from)?;
-    let schema = native_schema(false);
+    let schema = native_schema();
     let mut rows_by_split = BTreeMap::new();
     for (split, (images, labels, rows, width, height, channels)) in splits {
         validate_split_name(&split)?;
@@ -75,13 +66,5 @@ pub fn convert_torch_bundle(
         writer.write_split(&path, schema.clone(), batches)?;
         rows_by_split.insert(split, rows);
     }
-    write_image_manifest(
-        output,
-        &rows_by_split,
-        false,
-        "torchvision",
-        classes,
-        extension,
-        None,
-    )
+    write_image_manifest(output, &rows_by_split, classes, extension)
 }
