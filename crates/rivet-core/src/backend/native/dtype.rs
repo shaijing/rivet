@@ -145,7 +145,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(u8::cpu_storage_as_slice(&storage).unwrap(), [1, 2, 3, 4, 5]);
-        assert_eq!(storage.base_ptr() as usize % 256, 0);
+        assert_eq!(
+            storage.base_ptr() as usize % crate::CPU_STORAGE_ALIGNMENT,
+            0
+        );
     }
 
     #[test]

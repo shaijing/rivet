@@ -137,7 +137,7 @@ def test_jax_dlpack_is_shared_and_repeatable(tmp_path: Path) -> None:
     cpu = jax.devices("cpu")[0]
 
     # This is a materialized contiguous tensor with byte_offset == 0 and a
-    # 256-byte aligned backing allocation, so JAX must accept copy=False.
+    # 64-byte aligned backing allocation, so JAX must accept copy=False.
     first = jax.dlpack.from_dlpack(producer, device=cpu, copy=False)
     second = jax.dlpack.from_dlpack(producer, device=cpu, copy=False)
     expected = pixels[None, ...]

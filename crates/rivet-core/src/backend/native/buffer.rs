@@ -5,7 +5,7 @@ use std::ops::Deref;
 use std::ptr::{self, NonNull};
 
 /// Alignment guaranteed for every non-empty Rivet-owned CPU allocation.
-pub const CPU_STORAGE_ALIGNMENT: usize = 256;
+pub const CPU_STORAGE_ALIGNMENT: usize = 64;
 
 /// A fixed-length, fully initialized, immutable-after-publication allocation.
 ///
