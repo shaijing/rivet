@@ -8,9 +8,9 @@ macro_rules! numeric_ops {
         pair { $($p:ident, $ps:ident => $pair:ident, $scalar:ident;)+ }
     ) => {
         super::define_ops! { Numerics;
-            Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Planned;
-            LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Planned;
-            MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Planned;
+            Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Axis;
+            LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Axis;
+            MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Axis;
             LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Native;
             Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Planned;
             $($u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Native;)+

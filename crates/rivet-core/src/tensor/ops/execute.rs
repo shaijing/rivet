@@ -88,6 +88,7 @@ pub(crate) enum Executor {
     Structured,
     Join,
     Planned,
+    Axis,
     Reduction,
     Native(fn(&[&Tensor]) -> Result<(Shape, DType)>),
     Method(fn(&[&Tensor], &OpParams) -> Result<OpResult>),
@@ -108,7 +109,8 @@ impl OpDef {
         use crate::KernelSignature as S;
         match self.executor {
             Some(Executor::Native(_)) => matches!(signature, S::Point),
-            Some(Executor::Planned) => matches!(signature, S::Point | S::Axis),
+            Some(Executor::Planned) => matches!(signature, S::Point),
+            Some(Executor::Axis) => matches!(signature, S::Axis),
             Some(Executor::Reduction) => matches!(signature, S::Reduction),
             Some(Executor::Structured) => matches!(signature, S::Structured),
             Some(Executor::Join) => matches!(signature, S::Join),
@@ -129,6 +131,7 @@ impl OpDef {
                     | Executor::Join
                     | Executor::Structured
                     | Executor::Planned
+                    | Executor::Axis
                     | Executor::Reduction
                     | Executor::Exclusive
                     | Executor::Factory
@@ -210,7 +213,7 @@ impl OpDef {
                 let dtype = super::infer::reduction_dtype(def.id, x.dtype());
                 return def.dispatch(inputs, plan.shape.clone(), dtype, KernelArgs::Reduce(&plan));
             }
-            Executor::Planned => {
+            Executor::Planned | Executor::Axis => {
                 let x = inputs[0];
                 def.check_params(params, x)?;
                 let specs: Vec<_> = inputs.iter().map(|t| t.spec()).collect();
@@ -221,8 +224,9 @@ impl OpDef {
                 if def.id == OpId::Cumsum && x.rank() == 0 {
                     return Ok(x.clone().into());
                 }
-                let args = match params {
-                    OpParams::Dim(i) => KernelArgs::Axis(x.normalize_axis(*i)?),
+                let args = match (executor, params) {
+                    (Executor::Axis, OpParams::Dim(i)) => KernelArgs::Axis(x.normalize_axis(*i)?),
+                    (Executor::Axis, _) => return Err(invalid_params(def.id)),
                     _ => KernelArgs::Point(params),
                 };
                 let result = def.dispatch(inputs, output.shape, output.dtype, args)?;
@@ -553,6 +557,9 @@ macro_rules! executor {
     };
     ($id:ident,$method:ident,$rule:ident,Structured) => {
         Some($crate::tensor::ops::execute::Executor::Structured)
+    };
+    ($id:ident,$method:ident,$rule:ident,Axis) => {
+        Some($crate::tensor::ops::execute::Executor::Axis)
     };
     ($id:ident,$method:ident,reduce,Planned) => {
         Some($crate::tensor::ops::execute::Executor::Reduction)

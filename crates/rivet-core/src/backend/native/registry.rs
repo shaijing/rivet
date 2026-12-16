@@ -36,12 +36,30 @@ macro_rules! cpu_kernels {
             }
         })
     };
+    (@bind $key:ident Point(|[$(($x:ident, $l:ident)),+], $params:pat_param $(, $id:ident)?| $body:expr)) => {
+        crate::backend::native::dispatch::KernelFn::Point(|inputs, params| {
+            let op = crate::OpId::$key;
+            $(let $id = op;)?
+            let ([$((crate::Storage::Cpu($x), $l)),+], $params) = (inputs, params) else {
+                return Err(crate::Error::UnsupportedBackendOperation { op: op.name() });
+            };
+            $body
+        })
+    };
+    (@bind $key:ident Axis(|[$(($x:ident, $l:ident)),+], $axis:ident| $body:expr)) => {
+        crate::backend::native::dispatch::KernelFn::Axis(|inputs, $axis| {
+            let [$((crate::Storage::Cpu($x), $l)),+] = inputs else {
+                return Err(crate::Error::UnsupportedBackendOperation { op: crate::OpId::$key.name() });
+            };
+            $body
+        })
+    };
+    (@bind $key:ident Reduction($fun:path, $($arg:expr),+)) => {
+        crate::backend::native::dispatch::KernelFn::Reduction(|x, layout, plan| $fun(x, layout, plan, $($arg),+))
+    };
     (@bind $key:ident) => { crate::backend::native::dispatch::KernelFn::Typed };
     (@bind $key:ident $kind:ident($fun:path)) => {
         crate::backend::native::dispatch::KernelFn::$kind($fun)
-    };
-    (@bind $key:ident $kind:ident($fun:path, $arg:expr)) => {
-        crate::backend::native::dispatch::KernelFn::$kind(|id, inputs, args| $fun(id, inputs, args, $arg))
     };
     ($name:ident; $($types:ident => [$($id:ident $(: $kind:ident($($args:tt)*))?),+ $(,)?]),+ $(,)?) => {
         pub(super) const $name: &[crate::backend::native::registry::Registration] = &[
@@ -263,6 +281,33 @@ mod tests {
         execution_kernel(OpId::Norm)
             .expect("norm")
             .dispatch_structured(&[&x], &OpParams::None, &empty)?;
+        Ok(())
+    }
+
+    #[test]
+    fn storage_bindings_validate_operands_and_parameters() -> crate::Result<()> {
+        use crate::backend::KernelArgs;
+        use crate::{Device, Error, OpParams, Tensor};
+
+        let x = Tensor::ones((2, 2), F32, &Device::Cpu)?;
+        let operand = (x.storage(), x.layout());
+        let softmax = execution_kernel(OpId::Softmax).expect("softmax");
+        let masked = execution_kernel(OpId::MaskedSoftmax).expect("masked_softmax");
+        assert!(matches!(
+            softmax.dispatch(&[operand, operand], KernelArgs::Axis(0)),
+            Err(Error::UnsupportedBackendOperation { op: "softmax" })
+        ));
+        assert!(matches!(
+            masked.dispatch(&[operand], KernelArgs::Axis(0)),
+            Err(Error::UnsupportedBackendOperation {
+                op: "masked_softmax"
+            })
+        ));
+        let add = execution_kernel(OpId::Add).expect("add");
+        assert!(matches!(
+            add.dispatch(&[operand, operand], KernelArgs::Point(&OpParams::Dim(0))),
+            Err(Error::UnsupportedBackendOperation { op: "add" })
+        ));
         Ok(())
     }
 

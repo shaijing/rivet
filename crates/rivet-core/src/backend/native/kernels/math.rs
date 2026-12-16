@@ -316,30 +316,6 @@ impl CpuStorage {
         }
     }
 
-    pub(crate) fn cumsum(&self, layout: &Layout, dim: usize) -> Result<Self> {
-        macro_rules! dispatch {
-            ($variant:ident, $ty:ty) => {
-                if let Self::$variant(values) = self {
-                    Ok(Self::$variant(aligned(cumsum_map(values, layout, dim)?)?))
-                } else {
-                    unreachable!()
-                }
-            };
-        }
-
-        match self {
-            Self::U8(_) => dispatch!(U8, u8),
-            Self::U32(_) => dispatch!(U32, u32),
-            Self::I16(_) => dispatch!(I16, i16),
-            Self::I32(_) => dispatch!(I32, i32),
-            Self::I64(_) => dispatch!(I64, i64),
-            Self::BF16(_) => dispatch!(BF16, bf16),
-            Self::F16(_) => dispatch!(F16, f16),
-            Self::F32(_) => dispatch!(F32, f32),
-            Self::F64(_) => dispatch!(F64, f64),
-        }
-    }
-
     pub(crate) fn log_sum_exp(&self, layout: &Layout, dim: usize) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty) => {
@@ -525,15 +501,6 @@ pub(crate) fn norm_map<T: FloatElement>(values: &[T], layout: &Layout) -> Result
         }
     }
     aligned_one(T::from_f64(scale * sum.sqrt()))
-}
-
-pub(crate) fn cumsum_map<T: crate::tensor::ops::element::Number>(
-    values: &[T],
-    layout: &Layout,
-    dim: usize,
-) -> Result<AlignedBuffer<T>> {
-    super::reductions::scan_map(values, layout, dim, crate::tensor::ops::Scan::Sum)
-        .map(|(values, _)| values)
 }
 
 pub fn log_sum_exp_map<T: FloatElement>(

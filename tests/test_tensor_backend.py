@@ -278,7 +278,20 @@ def test_kernel_function_bindings():
         assert (row["kernel_signature"] is not None) == row["has_kernel"]
         assert row["function_bound"] == row["uses_kernel_dispatch"]
     assert rows["cumsum"]["function_bound"]
-    assert rows["cumsum"]["kernel_signature"] == "axis"
+    for name in (
+        "cumsum",
+        "cumprod",
+        "cummin",
+        "cummax",
+        "softmax",
+        "log_softmax",
+        "masked_softmax",
+    ):
+        assert rows[name]["kernel_signature"] == "axis", name
+    for name in ("where_cond", "powi", "leaky_relu", "add_scalar"):
+        assert rows[name]["kernel_signature"] == "point", name
+    for name in ("mean_all", "sum_dims", "var_mean_dims", "argmin", "log_sum_exp"):
+        assert rows[name]["kernel_signature"] == "reduction", name
     assert rows["matmul"]["kernel_signature"] == "structured"
     assert rows["add"]["kernel_signature"] == "point"
     assert rows["sum"]["kernel_signature"] == "reduction"

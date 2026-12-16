@@ -266,11 +266,13 @@ The final marker in each declaration selects the execution path.
 ```rust,ignore
 Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Native;
 Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, Planned;
+Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Axis;
 ```
 
-Both `Native` and `Planned` route typed calls through `OpDef::execute` and
-`KernelExecutor::dispatch`. The former uses borrowed fixed-arity inference. The
-latter supports axis normalization, multi-output kernels and reductions.
+These markers route typed calls through `OpDef::execute` and
+`KernelExecutor::dispatch`. `Native` uses borrowed fixed-arity inference.
+`Planned` supports point operations and reductions. `Axis` passes a
+normalized axis to scans and softmax.
 Reduction execution and metadata inference share a plan that resolves
 signed axes, output shape, keepdim and correction. CPU kernels retain
 specialized single-axis and global paths. The CPU registry checks direct
@@ -515,9 +517,14 @@ private CPU execution bindings. `Device::kernel` exposes capability metadata.
 The internal `Device::execution_kernel` resolves a statically dispatched
 `KernelExecutor` only for direct execution. Both refer to the same metadata.
 
-In a family’s `cpu_kernels!` declaration, `Cumsum: Axis(cumsum)` binds a
-function pointer with a normalized axis argument. The compiler checks the
-function type and the registry checks compatibility with the frontend executor.
+In a family’s `cpu_kernels!` declaration, point kernels match storage and
+layout pairs along with their `OpParams` pattern. The `Axis` signature receives
+a normalized axis for scans and softmax. For example,
+`Cumsum: Axis(|[(x, l)], axis| x.scan(l, axis, Scan::Sum))` binds the sum scan.
+Reduction functions receive one storage and layout pair and a validated
+reduction plan. Their registrations select the single-axis, global or grouped
+implementation and specify whether to return a second output.
+The compiler checks the function type and the registry checks compatibility with the frontend executor.
 `KernelDef.signature` describes the calling convention and `function_bound`
 distinguishes direct functions from typed methods.
 Python exposes these as `kernel_signature` and `function_bound` through

@@ -5,43 +5,56 @@ use super::utils::{
     cmp_scalar_map, mean_all_map, mean_map, reduce_all_map, reduce_map, unary_map, var_map,
     where_map,
 };
+use crate::OpParams;
 use crate::backend::native::CpuElement;
+use crate::tensor::ops::with_op_scalar;
 use crate::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 use crate::{DType, Error, Layout, Result, Shape};
-
-use crate::backend::native::dispatch::point;
 
 cpu_kernels! { KERNELS;
     ALL => [
         Cat: Join(crate::backend::native::dispatch::join),
         Stack: Join(crate::backend::native::dispatch::join),
-        WhereCond: Point(point::where_cond),
-        Minimum: Point(point::binary, BinaryOp::Minimum),
-        Maximum: Point(point::binary, BinaryOp::Maximum),
-        Add: Point(point::binary, BinaryOp::Add),
-        Sub: Point(point::binary, BinaryOp::Sub),
-        Mul: Point(point::binary, BinaryOp::Mul),
-        Div: Point(point::binary, BinaryOp::Div),
-        Neg: Point(point::unary, UnaryOp::Neg),
-        Abs: Point(point::unary, UnaryOp::Abs),
-        Eq: Point(point::compare, CmpOp::Eq),
-        Ne: Point(point::compare, CmpOp::Ne),
-        Lt: Point(point::compare, CmpOp::Lt),
-        Le: Point(point::compare, CmpOp::Le),
-        Gt: Point(point::compare, CmpOp::Gt),
-        Ge: Point(point::compare, CmpOp::Ge),
-        AddScalar: Point(point::binary_scalar, BinaryOp::Add),
-        SubScalar: Point(point::binary_scalar, BinaryOp::Sub),
-        MulScalar: Point(point::binary_scalar, BinaryOp::Mul),
-        DivScalar: Point(point::binary_scalar, BinaryOp::Div),
-        MinimumScalar: Point(point::binary_scalar, BinaryOp::Minimum),
-        MaximumScalar: Point(point::binary_scalar, BinaryOp::Maximum),
-        EqScalar: Point(point::compare_scalar, CmpOp::Eq),
-        NeScalar: Point(point::compare_scalar, CmpOp::Ne),
-        LtScalar: Point(point::compare_scalar, CmpOp::Lt),
-        LeScalar: Point(point::compare_scalar, CmpOp::Le),
-        GtScalar: Point(point::compare_scalar, CmpOp::Gt),
-        GeScalar: Point(point::compare_scalar, CmpOp::Ge),
+        WhereCond: Point(|[(x, l), (y, r), (z, s)], OpParams::None|
+            CpuStorage::where_cond(x, l, y, r, z, s)),
+        Minimum: Point(|[(x, l), (y, r)], OpParams::None| x.binary(l, y, r, BinaryOp::Minimum)),
+        Maximum: Point(|[(x, l), (y, r)], OpParams::None| x.binary(l, y, r, BinaryOp::Maximum)),
+        Add: Point(|[(x, l), (y, r)], OpParams::None| x.binary(l, y, r, BinaryOp::Add)),
+        Sub: Point(|[(x, l), (y, r)], OpParams::None| x.binary(l, y, r, BinaryOp::Sub)),
+        Mul: Point(|[(x, l), (y, r)], OpParams::None| x.binary(l, y, r, BinaryOp::Mul)),
+        Div: Point(|[(x, l), (y, r)], OpParams::None| x.binary(l, y, r, BinaryOp::Div)),
+        Neg: Point(|[(x, l)], OpParams::None| x.unary(l, UnaryOp::Neg)),
+        Abs: Point(|[(x, l)], OpParams::None| x.unary(l, UnaryOp::Abs)),
+        Eq: Point(|[(x, l), (y, r)], OpParams::None| x.cmp(l, y, r, CmpOp::Eq)),
+        Ne: Point(|[(x, l), (y, r)], OpParams::None| x.cmp(l, y, r, CmpOp::Ne)),
+        Lt: Point(|[(x, l), (y, r)], OpParams::None| x.cmp(l, y, r, CmpOp::Lt)),
+        Le: Point(|[(x, l), (y, r)], OpParams::None| x.cmp(l, y, r, CmpOp::Le)),
+        Gt: Point(|[(x, l), (y, r)], OpParams::None| x.cmp(l, y, r, CmpOp::Gt)),
+        Ge: Point(|[(x, l), (y, r)], OpParams::None| x.cmp(l, y, r, CmpOp::Ge)),
+        AddScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.binary_scalar(l, v, BinaryOp::Add))),
+        SubScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.binary_scalar(l, v, BinaryOp::Sub))),
+        MulScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.binary_scalar(l, v, BinaryOp::Mul))),
+        DivScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.binary_scalar(l, v, BinaryOp::Div))),
+        MinimumScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.binary_scalar(l, v, BinaryOp::Minimum))),
+        MaximumScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.binary_scalar(l, v, BinaryOp::Maximum))),
+        EqScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.cmp_scalar(l, v, CmpOp::Eq))),
+        NeScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.cmp_scalar(l, v, CmpOp::Ne))),
+        LtScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.cmp_scalar(l, v, CmpOp::Lt))),
+        LeScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.cmp_scalar(l, v, CmpOp::Le))),
+        GtScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.cmp_scalar(l, v, CmpOp::Gt))),
+        GeScalar: Point(|[(x, l)], OpParams::Scalar(s)|
+            with_op_scalar!(*s, |v| x.cmp_scalar(l, v, CmpOp::Ge))),
     ],
 }
 

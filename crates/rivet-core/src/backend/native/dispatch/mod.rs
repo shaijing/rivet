@@ -1,13 +1,12 @@
 //! CPU execution for registered operations.
 pub(crate) mod linear;
-pub(super) mod point;
 pub(super) mod stateful;
 pub(crate) mod typed;
 
 use crate::backend::{KernelArgs, KernelDef, KernelExecutor, Operand};
 use crate::{
-    DType, Error, ExclusiveOperand, ExclusiveTensor, Generator, OpId, OpParams, OpResult,
-    OutputSpec, Result, Storage, Tensor,
+    CpuStorage, DType, Error, ExclusiveOperand, ExclusiveTensor, Generator, Layout, OpParams,
+    OpResult, OutputSpec, Result, Storage, Tensor,
 };
 
 pub(crate) struct CpuKernel {
@@ -28,11 +27,11 @@ pub(super) fn native_output((storage, shape): super::CpuOutput) -> Result<Tensor
     Tensor::from_exact_owned_storage(Storage::Cpu(storage), shape)
 }
 
-pub(super) type StorageResult = Result<(Storage, Option<Storage>)>;
-type PointKernelFn = fn(OpId, &[Operand<'_>], &OpParams) -> StorageResult;
-type AxisKernelFn = fn(OpId, &[Operand<'_>], usize) -> StorageResult;
+pub(super) type StorageResult = Result<(CpuStorage, Option<CpuStorage>)>;
+type PointKernelFn = fn(&[Operand<'_>], &OpParams) -> Result<CpuStorage>;
+type AxisKernelFn = fn(&[Operand<'_>], usize) -> StorageResult;
 type ReductionKernelFn =
-    fn(OpId, &[Operand<'_>], &crate::tensor::ops::infer::ReductionPlan) -> StorageResult;
+    fn(&CpuStorage, &Layout, &crate::tensor::ops::infer::ReductionPlan) -> StorageResult;
 type StructuredKernelFn = fn(&[&Tensor], &OpParams, &OutputSpec) -> Result<OpResult>;
 type FactoryKernelFn = fn(&[&Tensor], &OpParams, Option<&mut Generator>) -> Result<Tensor>;
 type ExclusiveKernelFn = fn(&mut ExclusiveTensor, ExclusiveOperand<'_>, &OpParams) -> Result<()>;
@@ -117,13 +116,19 @@ impl KernelExecutor for CpuKernel {
         operands: &[Operand<'_>],
         args: KernelArgs<'_>,
     ) -> Result<(Storage, Option<Storage>)> {
-        let id = self.definition.id;
-        match (self.execute, args) {
-            (KernelFn::Point(run), KernelArgs::Point(params)) => run(id, operands, params),
-            (KernelFn::Axis(run), KernelArgs::Axis(axis)) => run(id, operands, axis),
-            (KernelFn::Reduction(run), KernelArgs::Reduce(plan)) => run(id, operands, plan),
-            _ => Err(self.invalid()),
-        }
+        use Storage::Cpu;
+        let (values, aux) = match (self.execute, args) {
+            (KernelFn::Point(run), KernelArgs::Point(params)) => (run(operands, params)?, None),
+            (KernelFn::Axis(run), KernelArgs::Axis(axis)) => run(operands, axis)?,
+            (KernelFn::Reduction(run), KernelArgs::Reduce(plan)) => {
+                let [(Cpu(x), layout)] = operands else {
+                    return Err(self.invalid());
+                };
+                run(x, layout, plan)?
+            }
+            _ => return Err(self.invalid()),
+        };
+        Ok((Cpu(values), aux.map(Cpu)))
     }
 
     fn dispatch_join(
