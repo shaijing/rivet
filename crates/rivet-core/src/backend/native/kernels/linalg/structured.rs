@@ -62,11 +62,7 @@ fn gram_product<T: LinearFloat>(
         output.fill(T::from_f64(0.0));
         return Ok(());
     }
-    #[cfg(feature = "blas")]
-    let native = T::native_gram(input, output, transpose);
-    #[cfg(not(feature = "blas"))]
-    let native = false;
-    if !native {
+    if !T::native_gram(input, output, transpose) {
         let transposed = input.layout.transpose(0, 1)?;
         let transposed = Input::new(input.values, &transposed)?;
         let (lhs, rhs) = if transpose {
@@ -133,7 +129,6 @@ pub(crate) fn symmetric<T: LinearFloat>(
     if n == 0 || cols == 0 {
         return Ok(output);
     }
-    #[cfg(feature = "blas")]
     if T::native_symmetric(matrix, rhs, output.as_mut_slice(), upper) {
         return Ok(output);
     }
@@ -176,7 +171,6 @@ pub(crate) fn triangular<T: LinearFloat>(
     if n == 0 || cols == 0 {
         return Ok(output);
     }
-    #[cfg(feature = "blas")]
     if T::native_triangular(matrix, output.as_mut_slice(), cols, upper, unit) {
         return Ok(output);
     }

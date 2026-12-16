@@ -1,6 +1,5 @@
-//! Compare with identical native thread settings:
-//! `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core --bench blas_ops -- --save-baseline default`
-//! `FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core --bench blas_ops --features blas -- --baseline default`
+//! Run with fixed native thread counts.
+//! `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core --bench blas_ops`
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use rivet_core::{DType, Device, Tensor};
 use std::hint::black_box;

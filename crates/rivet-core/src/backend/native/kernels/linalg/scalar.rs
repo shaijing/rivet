@@ -1,6 +1,5 @@
-//! Scalar implementations and optional BLAS entry points.
+//! Scalar implementations and BLAS entry points.
 use super::*;
-#[cfg(feature = "blas")]
 pub(super) fn matrix(layout: &Layout) -> Option<(CBlasTranspose, CBlasInt)> {
     let [rows, cols] = *layout.dims() else {
         return None;
@@ -11,7 +10,6 @@ pub(super) fn matrix(layout: &Layout) -> Option<(CBlasTranspose, CBlasInt)> {
     matrix_strides(rows, cols, rs, cs)
 }
 
-#[cfg(feature = "blas")]
 pub(super) fn matrix_strides(
     rows: usize,
     cols: usize,
@@ -49,66 +47,60 @@ macro_rules! impl_float {
                 alpha: Self,
                 beta: Self,
             ) -> bool {
-                #[cfg(not(feature = "blas"))]
-                return unsafe { batch.gemm(output, alpha, beta) };
-                #[cfg(feature = "blas")]
-                {
-                    let Some(p) = batch.native_parameters() else {
-                        return unsafe { batch.gemm(output, alpha, beta) };
-                    };
-                    let a = batch.lhs.values.as_ptr();
-                    let b = batch.rhs.values.as_ptr();
-                    let c = output;
-                    // SAFETY: Input::new checked the complete input spans.
-                    // StridedBatch maps indices into the validated batch prefix. The caller
-                    // validated the exact, non-empty output. All native matrix
-                    // dimensions/increments were checked once above. Inputs
-                    // can alias each other, but never the exclusive output. A
-                    // reduction deliberately accumulates serially into C.
-                    unsafe {
-                        if batch.n == 1 {
-                            for index in 0..batch.count {
-                                $gemv(
-                                    CBlasLayout::CBlasRowMajor,
-                                    p.ta,
-                                    p.vector_rows,
-                                    p.vector_cols,
-                                    alpha,
-                                    a.add(batch.lhs_offset(index)),
-                                    p.lda,
-                                    b.add(batch.rhs_offset(index)),
-                                    p.vector_step,
-                                    batch.beta(index, beta),
-                                    c.add(batch.output_offset(index)),
-                                    1,
-                                );
-                            }
-                        } else {
-                            for index in 0..batch.count {
-                                $gemm(
-                                    CBlasLayout::CBlasRowMajor,
-                                    p.ta,
-                                    p.tb,
-                                    p.m,
-                                    p.n,
-                                    p.k,
-                                    alpha,
-                                    a.add(batch.lhs_offset(index)),
-                                    p.lda,
-                                    b.add(batch.rhs_offset(index)),
-                                    p.ldb,
-                                    batch.beta(index, beta),
-                                    c.add(batch.output_offset(index)),
-                                    p.n,
-                                );
-                            }
+                let Some(p) = batch.native_parameters() else {
+                    return unsafe { batch.gemm(output, alpha, beta) };
+                };
+                let a = batch.lhs.values.as_ptr();
+                let b = batch.rhs.values.as_ptr();
+                let c = output;
+                // SAFETY: Input::new checked the complete input spans.
+                // StridedBatch maps indices into the validated batch prefix. The caller
+                // validated the exact, non-empty output. All native matrix
+                // dimensions/increments were checked once above. Inputs
+                // can alias each other, but never the exclusive output. A
+                // reduction deliberately accumulates serially into C.
+                unsafe {
+                    if batch.n == 1 {
+                        for index in 0..batch.count {
+                            $gemv(
+                                CBlasLayout::CBlasRowMajor,
+                                p.ta,
+                                p.vector_rows,
+                                p.vector_cols,
+                                alpha,
+                                a.add(batch.lhs_offset(index)),
+                                p.lda,
+                                b.add(batch.rhs_offset(index)),
+                                p.vector_step,
+                                batch.beta(index, beta),
+                                c.add(batch.output_offset(index)),
+                                1,
+                            );
+                        }
+                    } else {
+                        for index in 0..batch.count {
+                            $gemm(
+                                CBlasLayout::CBlasRowMajor,
+                                p.ta,
+                                p.tb,
+                                p.m,
+                                p.n,
+                                p.k,
+                                alpha,
+                                a.add(batch.lhs_offset(index)),
+                                p.lda,
+                                b.add(batch.rhs_offset(index)),
+                                p.ldb,
+                                batch.beta(index, beta),
+                                c.add(batch.output_offset(index)),
+                                p.n,
+                            );
                         }
                     }
-                    true
                 }
+                true
             }
 
-            #[cfg(feature = "blas")]
             fn native_asum(input: Input<'_, Self>) -> Option<Self> {
                 let len = input.layout.checked_elem_count().ok()?;
                 if len == 0 {
@@ -130,7 +122,6 @@ macro_rules! impl_float {
                 Some(unsafe { $asum(len, input.ptr(), step) })
             }
 
-            #[cfg(feature = "blas")]
             fn native_gram(input: Input<'_, Self>, output: &mut [Self], transpose: bool) -> bool {
                 let Some((stored_transpose, lda)) = matrix(input.layout) else {
                     return false;
@@ -171,7 +162,6 @@ macro_rules! impl_float {
                 true
             }
 
-            #[cfg(feature = "blas")]
             fn native_symmetric(
                 a: Input<'_, Self>,
                 b: Input<'_, Self>,
@@ -246,7 +236,6 @@ macro_rules! impl_float {
                 true
             }
 
-            #[cfg(feature = "blas")]
             fn native_triangular(
                 a: Input<'_, Self>,
                 output: &mut [Self],
@@ -312,7 +301,6 @@ macro_rules! impl_float {
                 true
             }
 
-            #[cfg(feature = "blas")]
             unsafe fn native_product(
                 product: &Product<'_, Self>,
                 output: *mut Self,
@@ -385,7 +373,6 @@ macro_rules! impl_float {
                 true
             }
 
-            #[cfg(feature = "blas")]
             fn native_outer(
                 x: Input<'_, Self>,
                 y: Input<'_, Self>,
@@ -426,7 +413,6 @@ macro_rules! impl_float {
                 true
             }
 
-            #[cfg(feature = "blas")]
             fn native_axpy(output: &mut [Self], x: Input<'_, Self>, alpha: Self) -> bool {
                 let Some((n, inc)) = extensions::vector(x) else {
                     return false;
@@ -438,7 +424,6 @@ macro_rules! impl_float {
                 true
             }
 
-            #[cfg(feature = "blas")]
             fn native_scale(output: &mut [Self], alpha: Self) -> bool {
                 let Ok(n) = CBlasInt::try_from(output.len()) else {
                     return false;

@@ -1,5 +1,4 @@
-//! Run with matched Rayon and native BLAS thread counts, with or without
-//! `--features blas`, to compare fused operations and the old batch strategy.
+//! Use matching Rayon and OpenBLAS thread counts to compare fused and composed operations.
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use rivet_core::{DType, Device, Tensor};
 use std::hint::black_box;

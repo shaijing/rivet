@@ -1,10 +1,9 @@
-//! Optional BLAS acceleration for structured operations and updates.
+//! BLAS acceleration for structured operations and updates.
 use super::*;
 
 macro_rules! native {
     ($ty:ty,$syr:ident,$syr2:ident,$syrk:ident,$syr2k:ident,$trmm:ident,$trmv:ident,$trsm:ident,$trsv:ident,$symm:ident,$axpby:ident,$copy:ident,$omatcopy:ident,$iamax:ident,$rot:ident,$swap:ident) => {
         impl ExtendedFloat for $ty {
-            #[cfg(feature = "blas")]
             fn native_solve_matrix(
                 out: &mut [Self],
                 a: Input<'_, Self>,
@@ -77,7 +76,6 @@ macro_rules! native {
                 }
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_rank(
                 out: &mut [Self],
                 a: Input<'_, Self>,
@@ -191,7 +189,6 @@ macro_rules! native {
                 }
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_structured(
                 out: &mut [Self],
                 a: Input<'_, Self>,
@@ -308,7 +305,6 @@ macro_rules! native {
                 }
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_axpby(out: &mut [Self], x: Input<'_, Self>, alpha: Self, beta: Self) -> bool {
                 let Some((n, inc)) = vector(x) else {
                     return false;
@@ -317,7 +313,6 @@ macro_rules! native {
                 unsafe { $axpby(n, alpha, x.ptr(), inc, beta, out.as_mut_ptr(), 1) };
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_copy(
                 out: &mut [Self],
                 x: Input<'_, Self>,
@@ -375,14 +370,12 @@ macro_rules! native {
                 };
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_argmax(x: Input<'_, Self>) -> Option<usize> {
                 let (n, inc) = vector(x)?;
                 // SAFETY: nonempty validated positive-stride vector.
                 let index = unsafe { $iamax(n, x.ptr(), inc) };
                 usize::try_from(index).ok().filter(|&i| i < n as usize)
             }
-            #[cfg(feature = "blas")]
             fn native_rotate(x: &mut [Self], y: &mut [Self], c: Self, s: Self) -> bool {
                 let Ok(n) = CBlasInt::try_from(x.len()) else {
                     return false;
@@ -391,7 +384,6 @@ macro_rules! native {
                 unsafe { $rot(n, x.as_mut_ptr(), 1, y.as_mut_ptr(), 1, c, s) };
                 true
             }
-            #[cfg(feature = "blas")]
             fn native_swap(x: &mut [Self], y: &mut [Self]) -> bool {
                 let Ok(n) = CBlasInt::try_from(x.len()) else {
                     return false;

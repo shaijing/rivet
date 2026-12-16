@@ -5,7 +5,6 @@ mod batch_product;
 mod batch_solve;
 mod batched;
 pub(super) mod bindings;
-#[cfg(feature = "blas")]
 mod blas;
 pub(super) mod contractions;
 mod extensions;
@@ -25,12 +24,10 @@ pub(crate) use product::addmm;
 #[cfg(feature = "bench-internals")]
 pub(crate) use product::matmul_gemm;
 use product::{addmv, axpy, multiply, multiply_scaled, norm_l1, outer, scale};
-#[cfg(feature = "blas")]
 use scalar::{matrix, matrix_strides};
 use std::ops::{Add, Div, Mul, Sub};
 use structured::{gram, gram_into, symmetric, triangular};
 
-#[cfg(feature = "blas")]
 use rivet_blas_sys::cblas::prelude::*;
 
 pub(crate) trait LinearFloat:
@@ -53,18 +50,14 @@ pub(crate) trait LinearFloat:
         alpha: Self,
         beta: Self,
     ) -> bool;
-    #[cfg(feature = "blas")]
     fn native_asum(input: Input<'_, Self>) -> Option<Self>;
-    #[cfg(feature = "blas")]
     fn native_gram(input: Input<'_, Self>, output: &mut [Self], transpose: bool) -> bool;
-    #[cfg(feature = "blas")]
     fn native_symmetric(
         matrix: Input<'_, Self>,
         rhs: Input<'_, Self>,
         output: &mut [Self],
         upper: bool,
     ) -> bool;
-    #[cfg(feature = "blas")]
     fn native_triangular(
         matrix: Input<'_, Self>,
         output: &mut [Self],
@@ -72,23 +65,19 @@ pub(crate) trait LinearFloat:
         upper: bool,
         unit: bool,
     ) -> bool;
-    #[cfg(feature = "blas")]
     unsafe fn native_product(
         product: &Product<'_, Self>,
         output: *mut Self,
         alpha: Self,
         beta: Self,
     ) -> bool;
-    #[cfg(feature = "blas")]
     fn native_outer(
         x: Input<'_, Self>,
         y: Input<'_, Self>,
         output: &mut [Self],
         alpha: Self,
     ) -> bool;
-    #[cfg(feature = "blas")]
     fn native_axpy(output: &mut [Self], x: Input<'_, Self>, alpha: Self) -> bool;
-    #[cfg(feature = "blas")]
     fn native_scale(output: &mut [Self], alpha: Self) -> bool;
 }
 
@@ -110,7 +99,6 @@ impl<'a, T: Copy> Input<'a, T> {
             + col * self.layout.stride()[1]]
     }
 
-    #[cfg(feature = "blas")]
     fn ptr(&self) -> *const T {
         // Only called after non-empty dimensions and complete spans are checked.
         unsafe { self.values.as_ptr().add(self.layout.start_offset()) }

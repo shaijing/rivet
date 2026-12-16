@@ -179,11 +179,10 @@ unsafe fn try_product<T: LinearFloat>(
     output: *mut T,
     alpha: T,
     beta: T,
-    _prefer_blas: bool,
+    prefer_blas: bool,
     parallelism: gemm::Parallelism,
 ) -> bool {
-    #[cfg(feature = "blas")]
-    if _prefer_blas && unsafe { T::native_product(product, output, alpha, beta) } {
+    if prefer_blas && unsafe { T::native_product(product, output, alpha, beta) } {
         return true;
     }
     let Product { lhs, rhs, m, n, k } = *product;
@@ -264,7 +263,6 @@ pub(crate) fn outer<T: LinearFloat>(
     if alpha == T::from_f64(0.0) {
         return Ok(output);
     }
-    #[cfg(feature = "blas")]
     if T::native_outer(x, y, output.as_mut_slice(), alpha) {
         return Ok(output);
     }
@@ -287,7 +285,6 @@ pub(crate) fn axpy<T: LinearFloat>(output: &mut [T], x: Input<'_, T>, alpha: f64
     if alpha == T::from_f64(0.0) {
         return;
     }
-    #[cfg(feature = "blas")]
     if T::native_axpy(output, x, alpha) {
         return;
     }
@@ -308,7 +305,6 @@ pub(crate) fn scale<T: LinearFloat>(output: &mut [T], alpha: f64) {
         output.fill(T::from_f64(0.0));
         return;
     }
-    #[cfg(feature = "blas")]
     if T::native_scale(output, alpha) {
         return;
     }
@@ -318,7 +314,6 @@ pub(crate) fn scale<T: LinearFloat>(output: &mut [T], alpha: f64) {
 }
 
 pub(crate) fn norm_l1<T: LinearFloat>(input: Input<'_, T>) -> Result<AlignedBuffer<T>> {
-    #[cfg(feature = "blas")]
     if let Some(value) = T::native_asum(input) {
         return AlignedBuffer::from_slice(&[value]);
     }

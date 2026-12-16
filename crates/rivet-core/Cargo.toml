@@ -20,7 +20,7 @@ libm = "0.2"
 mimalloc = { version = "0.1", optional = true }
 rayon = "1"
 rustfft = "6.4.1"
-rivet-blas-sys = { version = "0.1.2", optional = true }
+rivet-blas-sys = "0.1.4"
 thiserror.workspace = true
 
 [dev-dependencies]
@@ -31,10 +31,6 @@ tempfile = "3"
 default = []
 tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
 mimalloc = ["dep:mimalloc"]
-
-# Use native CBLAS for CPU F32/F64 linear algebra. The binding defaults to
-# dynamic LP64 OpenBLAS and requires its development libraries at build time.
-blas = ["dep:rivet-blas-sys"]
 
 # Makes narrowly scoped internal measurement helpers available to Criterion
 # targets without committing them to the normal public API.
@@ -52,7 +48,7 @@ harness = false
 [[bench]]
 name = "matmul_backends"
 harness = false
-required-features = ["blas", "bench-internals"]
+required-features = ["bench-internals"]
 
 [[bench]]
 name = "linalg_ops"

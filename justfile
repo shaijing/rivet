@@ -1,9 +1,9 @@
 wheel jobs="24" features="":
     @maturin build --release -j {{jobs}} --zig --manylinux 2_28 --features "{{features}}"
 
-# Build the Linux wheel with the same Maturin options as CI.
+# Build the Linux wheel with the CI target and repair settings.
 [script("bash")]
-wheel-ci $jobs="24" $features="blas":
+wheel-ci $jobs="24" $features="":
     feature_args=()
     if [[ -n "$features" ]]; then
         feature_args=(--features "$features")

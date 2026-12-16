@@ -288,7 +288,7 @@ revision information from an import manifest.
 
 ### Use the command line
 
-Install the standalone Rust CLI from the repository root.
+Install the [native dependencies](#native-build-requirements), then build the standalone Rust CLI from the repository root.
 
 ```bash
 cargo install --path crates/rivet-cli --locked -j 12
@@ -457,25 +457,26 @@ operators, migrated augmentation policies and remaining interface gaps.
 
 ## Rust
 
-CPU F32/F64 matrix multiplication uses the Rust `gemm` crate by default. Enable
-the `rivet-core` feature `blas` to use native CBLAS instead:
+### Native build requirements
 
-```toml
-rivet-core = { version = "0.1.1", features = ["blas"] }
-```
+`rivet-core` requires `rivet-blas-sys` 0.1.4 and dynamically links LP64
+OpenBLAS. This applies to Rust, CLI and Python source builds even with
+`--no-default-features`. Remove `blas` from existing Cargo feature lists
+and build commands. Prebuilt Python wheels bundle the runtime libraries.
 
-The optional `rivet-blas-sys` binding defaults to dynamic LP64 OpenBLAS.
-On Linux, install the OpenBLAS development package so `pkg-config --libs openblas`
-works. On Windows x64 with MSVC, set `VCPKG_ROOT` to your vcpkg installation and
-run `vcpkg install openblas:x64-windows`. For a local build, register the
-vcpkg `installed/x64-windows/bin` directory with `os.add_dll_directory()`
-before importing Rivet and keep the returned handle open.
-The Windows wheel workflow bundles the required DLLs with `delvewheel`.
+- On Debian or Ubuntu, install `pkg-config` and `libopenblas-dev`.
+  Check discovery with `pkg-config --libs openblas`.
+- On macOS, run `brew install openblas pkgconf` and set
+  `export PKG_CONFIG_PATH="$(brew --prefix openblas)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"`.
+- On Windows x64 with MSVC, set `VCPKG_ROOT` to your vcpkg installation and
+  run `vcpkg install openblas:x64-windows`. For local Python builds, register
+  the vcpkg `installed/x64-windows/bin` directory with `os.add_dll_directory()`
+  before importing Rivet and keep the returned handle open.
 
 The Rust and BLAS paths both support CPU F32/F64 matrices,
 including offset, transposed, and padded views. Regular layouts use native
 kernels directly; other layouts use typed fallback loops without input copies.
-With `blas`, a single output column (including `mv`) uses `sgemv`/`dgemv`. F32/F64
+A single output column (including `mv`) uses `sgemv`/`dgemv`. F32/F64
 `dot` and `norm` use native vector reductions for supported layouts: `dot`
 accepts positive-stride vectors, while `norm` also accepts contiguous tensors
 of any rank. F32 `dot` uses `dsdot` to retain double-precision accumulation.
@@ -484,23 +485,16 @@ existing kernels. BLAS reductions can differ in rounding; `nrm2` also avoids
 some overflow/underflow cases of a direct sum of squares.
 
 ```bash
-cargo build -j 12 -p rivet-core --lib --features blas
-```
-
-`rivet-vision` and the Python extension forward their `blas` feature to
-`rivet-core`. Enable it for a Rust vision build or a Python extension build:
-
-```bash
-cargo build -j 12 -p rivet-vision --lib --features blas
-maturin develop --release -j 12 --features blas
-maturin build --release -j 12 --features blas
+cargo build -j 12 -p rivet-core --lib
+cargo build -j 12 -p rivet-vision --lib
+maturin develop --release -j 12
+maturin build --release -j 12
 ```
 
 Arrow IPC is available in the default build. Enable the optional Lance backend
 with `maturin develop --release -j 12 --features lance` or
 `maturin build --release -j 12 --features lance`. Rust callers can enable the
 `lance` feature on `rivet-data` or `rivet-vision` as appropriate.
-BLAS is selected at compile time.
 
 `rivet-core` requires Rust 1.100 or newer for the standard `Allocator` trait.
 Its `TensorAllocator` uses the application's Rust global allocator by default.
@@ -517,26 +511,21 @@ Compare vector reductions and matrix-vector multiplication in release mode:
 
 ```bash
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core \
-  --bench blas_ops -- --save-baseline default
-FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core \
-  --bench blas_ops --features blas -- --baseline default
+  --bench blas_ops
 ```
-
-The BLAS comparison selects FlexiBLAS's `OPENBLAS-SERIAL` backend explicitly;
-use an installed backend name from `flexiblas list` on other systems.
 
 Compare the original GEMM kernel and the BLAS kernel side by side in one
 process, including identical checks and aligned output allocation:
 
 ```bash
-RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench matmul_backends --features blas,bench-internals
+RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  cargo bench -j 12 -p rivet-core --bench matmul_backends --features bench-internals
 ```
 
 The benchmark checks matching results before timing square, rectangular, and
 matrix-vector shapes. `gemm` uses the original Rayon policy; the command fixes
-Rayon and BLAS to one thread. For a parallel comparison, select a threaded
-FlexiBLAS backend and set both thread counts to the same value. Inputs are
+Rayon and BLAS to one thread. For a parallel comparison, set both thread
+counts to the same value. Inputs are
 allocated once; every measured call allocates a fresh output. Criterion's
 elements/s here represents FLOP/s using the conventional `2*m*k*n` count.
 
@@ -548,7 +537,7 @@ half GEMM kernel for inner depths up to 512, where the sums fit one FP32
 accumulation panel. Deeper F16 and all BF16 products accumulate through FP32
 GEMM and round to the input dtype after the product.
 
-BLAS builds try CBLAS for representable layouts, then use the strided GEMM
+F32/F64 products try CBLAS for representable layouts, then use the strided GEMM
 kernel before the scalar fallback. Regular batches of small independent GEMM
 products can parallelize across batch entries. Wide RHS triangular solves use
 GEMM updates between diagonal panels when native triangular solve is unavailable.
@@ -624,7 +613,7 @@ dtype, and zero coefficients ignore the corresponding operand values.
 `upper=true` selects the upper triangle; the other triangle is ignored. A unit
 diagonal ignores stored diagonal values. Otherwise triangular solve reports an
 exactly zero diagonal as `SingularMatrix`. Gram returns a full symmetric matrix.
-BLAS reductions may have different rounding from the default kernels.
+BLAS reductions may round differently from the Rust fallback kernels.
 
 Immutable tensors retain their shared-storage semantics. In-place
 updates require exclusive contiguous CPU storage and support offset views:
@@ -646,15 +635,13 @@ Compare fused vs. composed operations and direct vs. legacy batch output:
 
 ```bash
 RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench linalg_ops -- --save-baseline default
-RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench linalg_ops --features blas -- --baseline default
+  cargo bench -j 12 -p rivet-core --bench linalg_ops
 ```
 
 ### Additional CPU BLAS operations
 
-The following APIs support CPU F32/F64. The default path uses Rust kernels
-and `gemm`; `blas` enables native kernels for supported layouts.
+The following APIs use native BLAS for supported CPU F32/F64 layouts and
+fall back to Rust kernels for other layouts.
 
 | API | Formula or purpose | Native path |
 | --- | --- | --- |
@@ -689,14 +676,13 @@ other; destination aliases prevent `try_into_exclusive` from succeeding.
 Compare fresh output allocations with a destination reused across calls:
 
 ```bash
-RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench exclusive_linalg --features blas \
+RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  cargo bench -j 12 -p rivet-core --bench exclusive_linalg \
   -- --save-baseline exclusive-blas
 ```
 
 The benchmark checks results before timing and reports Rust allocations,
-excluding native BLAS workspaces. Omit `--features blas` and use a separate
-baseline name to measure the default kernels.
+excluding native BLAS workspaces.
 
 ### Batched vectors and triangular solves
 
@@ -727,13 +713,13 @@ supported, and singular/shape/layout errors preserve the original RHS.
 
 Regular GEMV batches reuse GEMV or the typed fallback. Solves write directly
 into one final allocation through standard TRSV/TRSM or typed substitution.
-With `blas`, shared A can combine right-side RHS rows or left-side vector RHS
+A shared A matrix can combine right-side RHS rows or left-side vector RHS
 into one TRSM without packing. Unsupported native layouts retain per-matrix
 fallback traversal. No vendor-specific batch symbol is required.
 
 ```bash
-RAYON_NUM_THREADS=1 FLEXIBLAS=OPENBLAS-SERIAL OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  cargo bench -j 12 -p rivet-core --bench batch_vector_solve --features blas \
+RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  cargo bench -j 12 -p rivet-core --bench batch_vector_solve \
   -- --save-baseline batch-vector-blas
 ```
 
@@ -773,8 +759,8 @@ updates and scaled copies; zero rotation coefficients likewise skip terms.
 empty tensors. `givens_rotation(a, b)` returns `Some((c, s, r))` for finite F64
 inputs, with `c*a+s*b=r` and `c*b-s*a=0`; nonfinite inputs return `None`.
 Scaling avoids intermediate overflow, although an unrepresentable `r` may
-still be infinite. AXPBY and OMATCOPY use the existing OpenBLAS/FlexiBLAS
-extension bindings; general layouts and non-BLAS builds retain Rust paths.
+still be infinite. AXPBY and OMATCOPY use OpenBLAS extensions for
+supported layouts. General layouts retain Rust paths.
 
 The `linalg_extensions` group in the `linalg_ops` benchmark compares fused
 batch operations with compositions, and allocated `addmm` with exclusive
@@ -880,7 +866,7 @@ Rust namespace migration:
 
 ## Python
 
-The Python package is built with Maturin. From a virtual environment:
+Install the [native dependencies](#native-build-requirements), then run Maturin in a virtual environment.
 
 ```bash
 python -m pip install maturin

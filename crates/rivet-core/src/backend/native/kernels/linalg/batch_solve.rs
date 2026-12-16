@@ -136,7 +136,6 @@ fn solve<T: ExtendedFloat>(
     }
     let rank = a.layout.dims().len();
     let layout = Layout::new((s.n, s.n).into(), a.layout.stride()[rank - 2..].to_vec(), 0)?;
-    #[cfg(feature = "blas")]
     if shared_matrix(a) && (o.side == MatrixSide::Right || s.cols == 1) {
         // Shared right-side solves can stack RHS rows into one TRSM. Left
         // vectors are equivalent to right-side row solves with op(A)^T.
@@ -179,12 +178,10 @@ fn solve<T: ExtendedFloat>(
         // Input::new already validated the complete batched span. Slicing the
         // backing storage reuses one zero-offset matrix layout for every batch,
         // including partial broadcasts, padded matrices, and batch permutations.
-        #[cfg(feature = "blas")]
         let input = Input {
             values: &a.values[offset..],
             layout: &layout,
         };
-        #[cfg(feature = "blas")]
         if T::native_solve_matrix(matrix, input, s.rows, s.cols, o) {
             continue;
         }

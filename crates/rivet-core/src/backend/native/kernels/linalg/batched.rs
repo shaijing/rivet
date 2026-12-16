@@ -226,7 +226,6 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
         true
     }
 
-    #[cfg(feature = "blas")]
     pub(super) fn native_parameters(&self) -> Option<NativeParameters> {
         let rank = self.lhs.layout.dims().len();
         let (ta, lda) = matrix_strides(
@@ -274,7 +273,6 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
     }
 }
 
-#[cfg(feature = "blas")]
 pub(super) struct NativeParameters {
     pub(super) ta: CBlasTranspose,
     pub(super) tb: CBlasTranspose,
@@ -358,7 +356,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "blas")]
     #[test]
     fn native_dimensions_that_exceed_the_abi_keep_the_fallback() {
         // No allocation is necessary to check descriptor metadata. This test
