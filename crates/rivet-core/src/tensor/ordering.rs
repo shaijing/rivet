@@ -1,5 +1,5 @@
 use super::Tensor;
-use crate::cpu_backend::ordering::{Order, Outputs};
+use crate::backend::native::kernels::ordering::{Order, Outputs};
 use crate::{Error, Result, Shape, Storage};
 
 impl Tensor {

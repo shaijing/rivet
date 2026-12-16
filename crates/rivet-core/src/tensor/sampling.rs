@@ -1,6 +1,6 @@
 //! Tensor distributions consume the shared core generator in logical order.
 use super::Tensor;
-use crate::cpu_backend::utils::ReduceElement;
+use crate::backend::native::ReduceElement;
 use crate::{DType, Device, Error, Generator, Result, Shape, WithDType};
 
 impl Tensor {

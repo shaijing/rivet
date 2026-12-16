@@ -3,9 +3,9 @@
 //! This module is feature-gated so the low-level paths being compared do not
 //! become part of Rivet's supported public API.
 
-use crate::cpu_backend::buffer::{AlignedBuffer, AlignedBufferBuilder};
-use crate::cpu_backend::linalg::{self, Input};
-use crate::cpu_backend::utils::ValidatedValues;
+use crate::backend::native::buffer::{AlignedBuffer, AlignedBufferBuilder};
+use crate::backend::native::kernels::linalg::{self, Input};
+use crate::backend::native::kernels::utils::ValidatedValues;
 use crate::storage::validate_layout_for_storage;
 use crate::{Error, Layout, Result};
 

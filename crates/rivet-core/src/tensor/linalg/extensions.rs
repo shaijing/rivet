@@ -1,7 +1,7 @@
 //! Public CPU F32/F64 extensions over the typed linear algebra kernels.
 use super::*;
 use crate::Layout;
-use crate::cpu_backend::linalg::extensions::{
+use crate::backend::native::kernels::linalg::extensions::{
     self as kernels, ExtendedFloat, RankOptions, RankUpdate,
 };
 

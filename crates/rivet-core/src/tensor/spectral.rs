@@ -1,7 +1,7 @@
 //! One-dimensional spectral transforms. Complex values are stored as a
 //! trailing axis of length two, ordered [real, imaginary].
 use super::{Tensor, axis::resolve};
-use crate::cpu_backend::spectral::{self, Transform};
+use crate::backend::native::kernels::spectral::{self, Transform};
 use crate::{DType, Error, Result};
 
 /// Scaling of a forward or inverse transform of length n.

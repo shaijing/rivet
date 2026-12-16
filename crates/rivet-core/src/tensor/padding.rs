@@ -1,4 +1,5 @@
 use super::Tensor;
+use crate::backend::native::kernels::utils::ValidatedValues;
 use crate::{Error, ExactOutput, Result, Shape, WithDType};
 
 /// Boundary rules for [`Tensor::pad`]. For a typed nonzero fill use
@@ -187,7 +188,7 @@ impl Tensor {
                         if left_sequence {
                             out.extend_repeated(fill, gap)?;
                         }
-                        crate::cpu_backend::utils::ValidatedValues::new(values, layout)?
+                        ValidatedValues::new(values, layout)?
                             .append_layout(&mut out.builder, layout)?;
                         if !left_sequence {
                             out.extend_repeated(fill, gap)?;

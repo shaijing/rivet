@@ -100,7 +100,7 @@ assert y.is_contiguous() and not y.same_storage(x)
 | `Matmul`, `LogSumExp` | `matmul`, `log_sum_exp` | F16, BF16, F32, F64 |
 
 The [operation registry](../crates/rivet-core/src/ops/registry.rs) and
-[CPU dispatch](../crates/rivet-core/src/cpu_backend/device.rs) also cover
+[CPU dispatch](../crates/rivet-core/src/backend/native/device.rs) also cover
 the [tensor processing operations](tensor-parity.md). Use the exact, case-sensitive registry
 names in `supports`. These identify backend operations, including operations
 invoked through Python operators such as `add` for `x + y`. A registered name
@@ -130,13 +130,26 @@ Unknown names return `Error::UnknownOpId` in Rust parsing and
 A failed operation returns its own typed error, such as
 `UnsupportedMatmulDType`, `UnsupportedDTypeForOp` or `DeviceMismatch`.
 
+## Native CPU backend
+
+Import the CPU device and storage types from `rivet_core::backend`.
+The [native backend](../crates/rivet-core/src/backend/native/mod.rs)
+exports the element traits directly, for example
+`rivet_core::backend::native::BinaryElement`. Its
+[device](../crates/rivet-core/src/backend/native/device.rs) handles
+allocation and capability queries. Its
+[storage](../crates/rivet-core/src/backend/native/storage.rs) implements
+layout-aware copying and casting. The
+[kernels](../crates/rivet-core/src/backend/native/kernels/mod.rs)
+are internal to the crate.
+
 ## Adding a backend
 
 1. Implement allocation, capability queries and synchronization on
-   [BackendDevice](../crates/rivet-core/src/backend.rs). The default query
+   [BackendDevice](../crates/rivet-core/src/backend/mod.rs). The default query
    reports no capabilities. Synchronization must surface deferred errors.
    CPU completes work synchronously.
-2. Implement [BackendStorage](../crates/rivet-core/src/backend.rs) for
+2. Implement [BackendStorage](../crates/rivet-core/src/backend/mod.rs) for
    the concrete allocation. `try_clone` preserves the entire allocation for
    `Tensor::copy`. A successful `copy_to` copies only the logical view in
    row-major order, with independent destination storage. Explicitly

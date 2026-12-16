@@ -1,6 +1,6 @@
 //! Label-based contractions lower to existing tensor views, reductions and GEMM.
 use super::Tensor;
-use crate::cpu_backend::contractions::feature_norm;
+use crate::backend::native::kernels::contractions::feature_norm;
 use crate::shape::checked_element_count;
 use crate::{CpuStorage, Error, Layout, Result, Storage};
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,5 +1,5 @@
 use super::Tensor;
-use crate::cpu_backend::masks::{self, Tolerance};
+use crate::backend::native::kernels::masks::{self, Tolerance};
 use crate::{CpuStorage, DType, Error, Layout, Result, Shape, Storage, WithDType};
 
 impl Tensor {

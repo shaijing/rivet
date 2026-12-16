@@ -1,6 +1,7 @@
 use super::{ExclusiveTensor, Tensor, Tensor_, TensorId};
-use crate::cpu_backend::buffer::AlignedBuffer;
-use crate::cpu_backend::linalg::{self, Input, LinearFloat};
+use crate::backend::native::buffer::AlignedBuffer;
+use crate::backend::native::kernels::linalg::{self, Input, LinearFloat};
+use crate::backend::native::kernels::matmul::f16_batched;
 use crate::storage::{Storage, validate_layout_for_storage};
 use crate::{CpuStorage, DType, Error, Result, Shape, WithDType};
 use std::sync::Arc;
@@ -177,12 +178,7 @@ impl Tensor {
     pub(super) fn cpu_broadcast_matmul(&self, rhs: &Self, shape: Shape) -> Result<Self> {
         match (self.storage(), rhs.storage()) {
             (Storage::Cpu(CpuStorage::F16(lhs)), Storage::Cpu(CpuStorage::F16(rhs_values))) => {
-                let output = crate::cpu_backend::matmul::f16_batched(
-                    lhs,
-                    self.layout(),
-                    rhs_values,
-                    rhs.layout(),
-                )?;
+                let output = f16_batched(lhs, self.layout(), rhs_values, rhs.layout())?;
                 Self::from_exact_owned_storage(Storage::Cpu(CpuStorage::F16(output)), shape)
             }
             (Storage::Cpu(_), Storage::Cpu(_)) => {

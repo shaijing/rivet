@@ -1,7 +1,7 @@
 //! Strided image and signal operations. The CPU kernels receive an NCHW
 //! view and write directly in the requested output order.
 use super::Tensor;
-use crate::cpu_backend::spatial as cpu;
+use crate::backend::native::kernels::spatial as cpu;
 use crate::{Error, Result};
 
 /// Layout of input and output samples. The batch dimension is optional.

@@ -1,6 +1,6 @@
-use crate::cpu_backend::buffer::{AlignedBuffer, AlignedBufferBuilder};
-use crate::cpu_backend::linalg::{self, Input};
-use crate::cpu_backend::storage::CpuStorage;
+use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
+use super::linalg::{self, Input};
+use super::storage::CpuStorage;
 use crate::storage::validate_layout_for_storage;
 use crate::{Error, Layout, Result, StridedIndex};
 use half::f16;

@@ -1,6 +1,6 @@
 //! Multi-axis reductions, joint statistics and scans.
 use super::Tensor;
-use crate::cpu_backend::reductions::{Aggregate, Reduction, Scan};
+use crate::backend::native::kernels::reductions::{Aggregate, Reduction, Scan};
 use crate::{Error, Result, Shape, Storage};
 
 // Preserve the contiguous single-axis and global fast paths. A general

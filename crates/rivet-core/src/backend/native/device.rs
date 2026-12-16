@@ -1,49 +1,11 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::storage::CpuStorage;
-use crate::OpId;
-use crate::backend::{BackendDevice, BackendStorage};
-use crate::{DType, Layout, Result, Shape};
+use crate::backend::BackendDevice;
+use crate::{DType, OpId, Result, Shape};
 use half::{bf16, f16};
 
 #[derive(Clone, Debug, Default)]
 pub struct CpuDevice;
-
-static CPU_DEVICE: CpuDevice = CpuDevice;
-
-impl BackendStorage for CpuStorage {
-    type Device = CpuDevice;
-
-    fn dtype(&self) -> DType {
-        self.dtype()
-    }
-
-    fn device(&self) -> &Self::Device {
-        &CPU_DEVICE
-    }
-
-    fn copy_to(&self, layout: &Layout, _target: &CpuDevice) -> Result<Self> {
-        self.copy_logical(layout)
-    }
-
-    fn try_clone(&self, layout: &Layout) -> Result<Self> {
-        crate::storage::validate_layout_for_storage(layout, self.len())?;
-        Ok(match self {
-            Self::U8(v) => Self::U8(v.try_clone()?),
-            Self::U32(v) => Self::U32(v.try_clone()?),
-            Self::I16(v) => Self::I16(v.try_clone()?),
-            Self::I32(v) => Self::I32(v.try_clone()?),
-            Self::I64(v) => Self::I64(v.try_clone()?),
-            Self::BF16(v) => Self::BF16(v.try_clone()?),
-            Self::F16(v) => Self::F16(v.try_clone()?),
-            Self::F32(v) => Self::F32(v.try_clone()?),
-            Self::F64(v) => Self::F64(v.try_clone()?),
-        })
-    }
-
-    fn to_dtype(&self, layout: &Layout, dtype: DType) -> Result<Self> {
-        self.to_dtype(layout, dtype)
-    }
-}
 
 fn filled<T: Copy>(value: T, count: usize) -> Result<AlignedBuffer<T>> {
     let mut builder = AlignedBufferBuilder::new(count)?;

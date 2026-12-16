@@ -1,5 +1,5 @@
-use crate::backend::BackendStorage;
-use crate::cpu_backend::CpuStorage;
+use crate::backend::native::kernels::padding::pad_constant;
+use crate::backend::{BackendStorage, CpuStorage};
 use crate::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 use crate::{DType, Device, Error, Layout, Result, Shape, WithDType};
 
@@ -264,7 +264,7 @@ impl Storage {
         value: T,
     ) -> Result<Self> {
         match self {
-            Self::Cpu(storage) => Ok(Self::Cpu(crate::cpu_backend::padding::pad_constant(
+            Self::Cpu(storage) => Ok(Self::Cpu(pad_constant(
                 T::cpu_storage_as_slice(storage)?,
                 layout,
                 shape,
@@ -457,8 +457,7 @@ pub(crate) fn validate_layout_for_storage(layout: &Layout, storage_len: usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::BackendDevice;
-    use crate::cpu_backend::CpuDevice;
+    use crate::backend::{BackendDevice, CpuDevice};
 
     #[test]
     fn storage_keeps_the_cpu_payload_size() {

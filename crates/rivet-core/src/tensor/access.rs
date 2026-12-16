@@ -1,5 +1,5 @@
 use super::{ExclusiveTensor, Tensor, Tensor_, TensorId};
-use crate::cpu_backend::CpuStorageRef;
+use crate::backend::CpuStorageRef;
 use crate::storage::Storage;
 use crate::{DType, Error, Layout, Result, WithDType};
 use std::sync::Arc;

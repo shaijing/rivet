@@ -2,6 +2,10 @@
 //! Storage owns the allocation. A transfer reads only logical elements in
 //! row-major order and produces independent storage on the destination.
 
+pub mod native;
+
+pub use native::{CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef};
+
 use crate::{DType, Error, Layout, OpId, Result, Shape, WithDType};
 
 /// Backend-owned allocations and layout-aware storage operations.

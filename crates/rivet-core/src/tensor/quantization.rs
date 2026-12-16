@@ -1,8 +1,8 @@
 //! Affine U8 cache encoding. Parameters are ordinary tensors so callers can
 //! store them alongside codes and choose how to name an archive's entries.
 use super::{RangeElement, Tensor};
-use crate::cpu_backend::advanced::coordinate;
-use crate::cpu_backend::utils::ReduceElement;
+use crate::backend::native::ReduceElement;
+use crate::backend::native::kernels::advanced::coordinate;
 use crate::{DType, Error, Result, Shape, WithDType};
 
 fn invalid(reason: &'static str) -> Error {

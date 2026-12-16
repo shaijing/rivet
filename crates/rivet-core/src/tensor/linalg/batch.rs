@@ -1,7 +1,7 @@
 //! Explicit vector/matrix RHS APIs over the existing typed batch boundaries.
 use super::extensions::broadcast_matrix_inputs;
 use super::*;
-use crate::cpu_backend::linalg::extensions::ExtendedFloat;
+use crate::backend::native::kernels::linalg::extensions::ExtendedFloat;
 
 impl Tensor {
     /// Computes op(A)*x for op(A)=[...,M,K] and x=[...,K], broadcasting leading

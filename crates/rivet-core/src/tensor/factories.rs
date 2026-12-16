@@ -1,5 +1,5 @@
 use super::{RangeElement, Tensor};
-use crate::cpu_backend::utils::ReduceElement;
+use crate::backend::native::ReduceElement;
 use crate::{DType, Device, Error, Result, WithDType};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

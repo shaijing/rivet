@@ -1,36 +1,19 @@
-pub(crate) mod advanced;
-#[cfg(feature = "blas")]
-mod blas;
+//! Native CPU allocation, storage and typed kernels.
+
 pub(crate) mod buffer;
-pub(crate) mod contractions;
-pub(crate) mod device;
-pub(crate) mod dispatch;
-mod elementwise;
-pub(crate) mod index;
-pub(crate) mod linalg;
-pub(crate) mod masks;
-pub(crate) mod math;
-pub(crate) mod matmul;
-pub(crate) mod numerics;
-pub(crate) mod ordering;
-pub(crate) mod padding;
-#[cfg(target_arch = "x86_64")]
-mod reduce_simd;
-pub(crate) mod reductions;
-pub(crate) mod spatial;
-pub(crate) mod spectral;
-pub(crate) mod storage;
-pub mod utils;
+mod device;
+pub(crate) mod kernels;
+mod storage;
 
 pub use buffer::CPU_STORAGE_ALIGNMENT;
 pub use device::CpuDevice;
+pub use kernels::utils::{BinaryElement, CmpElement, ReduceElement, UnaryElement};
 pub use storage::{CpuStorage, CpuStorageMutRef, CpuStorageRef};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::BackendDevice;
-    use crate::cpu_backend::buffer::CPU_STORAGE_ALIGNMENT;
     use crate::{DType, Shape};
 
     fn assert_aligned(storage: &CpuStorage) {

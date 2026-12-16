@@ -1,4 +1,4 @@
-use crate::cpu_backend::{
+use crate::backend::native::{
     CpuStorage, CpuStorageRef,
     buffer::{AlignedBuffer, AlignedBufferBuilder},
 };
@@ -167,7 +167,7 @@ macro_rules! impl_with_dtype {
             const DTYPE: DType = DType::$variant;
 
             fn into_cpu_storage(data: Vec<Self>) -> Result<CpuStorage> {
-                crate::cpu_backend::buffer::AlignedBuffer::from_vec(data).map(CpuStorage::$variant)
+                AlignedBuffer::from_vec(data).map(CpuStorage::$variant)
             }
 
             fn into_cpu_storage_iter<I>(data: I) -> Result<CpuStorage>

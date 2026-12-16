@@ -1,4 +1,5 @@
 use super::Tensor;
+use crate::backend::native::kernels::matmul::F16_FULL_ACCUMULATION_DEPTH;
 use crate::ops::{BinaryOp, CmpOp, ElementwiseOp, ReduceOp, UnaryOp};
 use crate::storage::Storage;
 use crate::{DType, Error, Result, Shape, WithDType};
@@ -342,8 +343,7 @@ impl Tensor {
 
     fn matmul_requires_f32(&self, depth: usize) -> bool {
         self.dtype() == DType::BF16
-            || (self.dtype() == DType::F16
-                && depth > crate::cpu_backend::matmul::F16_FULL_ACCUMULATION_DEPTH)
+            || (self.dtype() == DType::F16 && depth > F16_FULL_ACCUMULATION_DEPTH)
     }
 
     fn reduce_dim(&self, dim: usize, keepdim: bool, op: ReduceOp) -> Result<Self> {

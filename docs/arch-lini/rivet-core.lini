@@ -51,7 +51,7 @@
 |group#ops| "Operations & backends" { cell: 1 3; } [
   |box#ops_api| "ops::{Unary, Binary, Reduce, Cmp}\noperation definitions" .compute
   |box#backend| "Backend traits\noperation dispatch" .compute
-  |box#cpu_math| "cpu_backend\nindexing, math, matmul" .compute
+  |box#cpu_math| "backend::native\nindexing, math, matmul" .compute
 
   ops_api -> backend "dispatches"
   backend -> cpu_math "CPU implementation"

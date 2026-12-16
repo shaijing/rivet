@@ -1,5 +1,5 @@
 use super::{Tensor, Tensor_};
-use crate::cpu_backend::buffer::AlignedBuffer;
+use crate::backend::native::buffer::AlignedBuffer;
 use crate::dtype::IntoCpuStorageBuffer;
 use crate::storage::{Storage, validate_layout_for_storage};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, WithDType};

@@ -1,8 +1,8 @@
 use std::hash::{Hash, Hasher};
 
 use crate::OpId;
-use crate::backend::BackendDevice;
-use crate::cpu_backend::{CpuDevice, buffer::AlignedBuffer};
+use crate::backend::native::buffer::AlignedBuffer;
+use crate::backend::{BackendDevice, CpuDevice, CpuStorage};
 use crate::dtype::{ExactOutput, IntoCpuStorageBuffer};
 use crate::{DType, Result, Shape, Storage, WithDType};
 
@@ -106,9 +106,7 @@ impl Device {
         buffer: AlignedBuffer<T>,
     ) -> Result<Storage> {
         match self {
-            Self::Cpu => Ok(Storage::Cpu(
-                crate::cpu_backend::CpuStorage::from_aligned_buffer(buffer),
-            )),
+            Self::Cpu => Ok(Storage::Cpu(CpuStorage::from_aligned_buffer(buffer))),
         }
     }
 

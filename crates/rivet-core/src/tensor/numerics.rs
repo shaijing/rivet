@@ -1,6 +1,6 @@
 //! Probability transforms, elementary functions and integer operators.
 use super::Tensor;
-use crate::cpu_backend::numerics::{Pair, Unary};
+use crate::backend::native::kernels::numerics::{Pair, Unary};
 use crate::{DType, Error, Result, Storage, WithDType};
 
 macro_rules! unary {

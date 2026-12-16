@@ -4,7 +4,6 @@ pub mod allocator;
 pub mod backend;
 #[cfg(feature = "bench-internals")]
 pub mod bench;
-pub mod cpu_backend;
 pub mod device;
 pub mod dtype;
 pub mod error;
@@ -17,8 +16,7 @@ pub mod strided_index;
 pub mod tensor;
 
 pub use allocator::TensorAllocator;
-pub use cpu_backend::CPU_STORAGE_ALIGNMENT;
-pub use cpu_backend::{CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef};
+pub use backend::{CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef};
 pub use device::{Device, DeviceLocation};
 pub use dtype::{DType, ExactOutput, WithDType};
 pub use error::{Error, Result};

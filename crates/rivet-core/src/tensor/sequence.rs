@@ -1,6 +1,6 @@
 use super::Tensor;
-use crate::cpu_backend::advanced::coordinate;
-use crate::cpu_backend::reductions::Number;
+use crate::backend::native::kernels::advanced::coordinate;
+use crate::backend::native::kernels::reductions::Number;
 use crate::{DType, Error, Result, Shape, WithDType};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
