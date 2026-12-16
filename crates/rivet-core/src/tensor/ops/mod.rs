@@ -26,6 +26,8 @@ mod quantization;
 mod reductions;
 mod registry;
 mod sampling;
+pub(crate) mod stateful;
+pub use stateful::ExclusiveOperand;
 mod schema;
 mod sequence;
 mod spatial;

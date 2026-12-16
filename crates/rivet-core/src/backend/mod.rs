@@ -4,6 +4,7 @@
 
 mod definition;
 mod dispatch;
+mod stateful;
 pub(crate) mod structured;
 pub(crate) use dispatch::{KernelArgs, KernelDispatch};
 pub mod native;

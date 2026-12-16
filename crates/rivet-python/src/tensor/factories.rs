@@ -1,7 +1,7 @@
 use super::*;
 use rivet_core::GridIndexing;
 
-fn indexing(name: &str) -> PyResult<GridIndexing> {
+pub(super) fn indexing(name: &str) -> PyResult<GridIndexing> {
     match name {
         "ij" => Ok(GridIndexing::IJ),
         "xy" => Ok(GridIndexing::XY),

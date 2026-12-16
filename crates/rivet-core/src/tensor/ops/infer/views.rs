@@ -266,6 +266,10 @@ pub(crate) fn indexing(c: &Context) -> Result<Vec<InferredTensor>> {
     let mut d = c.x().dims().to_vec();
     if c.id == AdvancedIndex {
         if c.xs.len() == 2 && c.xs[1].dtype == DType::U8 && c.p.indices.is_empty() {
+            c.require(
+                c.p.array_positions.is_empty() || c.p.array_positions == [0],
+                "invalid mask position",
+            )?;
             c.broadcast()?;
             return Ok(vec![c.dynamic(vec![None], c.x().dtype)]);
         }

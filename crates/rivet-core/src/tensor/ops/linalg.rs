@@ -14,8 +14,8 @@ crate::tensor::ops::define_ops! { Linalg;
     SymmetricMatmul => Tensor::symmetric_matmul, Kernel, Fixed(2) -> Tensor [upper] => matrix, Structured;
     SymmetricMv => Tensor::symmetric_mv, Kernel, Fixed(2) -> Tensor [upper] => matrix, Structured;
     TriangularSolve => Tensor::triangular_solve, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix, Structured;
-    Axpy => ExclusiveTensor::axpy, InPlace, Fixed(2) -> Unit [alpha] => no_tensor;
-    Scale => ExclusiveTensor::scale, InPlace, Fixed(1) -> Unit [alpha] => no_tensor;
+    Axpy => ExclusiveTensor::axpy, InPlace, Fixed(2) -> Unit [alpha] => no_tensor, exclusive;
+    Scale => ExclusiveTensor::scale, InPlace, Fixed(1) -> Unit [alpha] => no_tensor, exclusive;
     SymmetricRank1Update => Tensor::symmetric_rank1_update, Kernel, Fixed(2) -> Tensor [alpha, beta, upper] => matrix, Structured;
     SymmetricRank2Update => Tensor::symmetric_rank2_update, Kernel, Fixed(3) -> Tensor [alpha, beta, upper] => matrix, Structured;
     GramUpdate => Tensor::gram_update, Kernel, Fixed(2) -> Tensor [transpose, alpha, beta, upper] => matrix, Structured;
@@ -29,10 +29,10 @@ crate::tensor::ops::define_ops! { Linalg;
     TriangularSolveWithOptions => Tensor::triangular_solve_with_options, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
     MatrixCopy => Tensor::matrix_copy, Kernel, Fixed(1) -> Tensor [transpose, alpha] => matrix, Structured;
     ArgMaxAbs => Tensor::argmax_abs, Kernel, Fixed(1) -> Index [] => no_tensor, Structured;
-    Axpby => ExclusiveTensor::axpby, InPlace, Fixed(2) -> Unit [alpha, beta] => no_tensor;
-    CopyFrom => ExclusiveTensor::copy_from, InPlace, Fixed(2) -> Unit [] => no_tensor;
-    Rotate => ExclusiveTensor::rotate, InPlace, Fixed(2) -> Unit [c, s] => no_tensor;
-    Swap => ExclusiveTensor::swap, InPlace, Fixed(2) -> Unit [] => no_tensor;
+    Axpby => ExclusiveTensor::axpby, InPlace, Fixed(2) -> Unit [alpha, beta] => no_tensor, exclusive;
+    CopyFrom => ExclusiveTensor::copy_from, InPlace, Fixed(2) -> Unit [] => no_tensor, exclusive;
+    Rotate => ExclusiveTensor::rotate, InPlace, Fixed(2) -> Unit [c, s] => no_tensor, exclusive;
+    Swap => ExclusiveTensor::swap, InPlace, Fixed(2) -> Unit [] => no_tensor, exclusive;
     BatchMv => Tensor::batch_mv, Kernel, Fixed(2) -> Tensor [transpose] => matrix, Structured;
     BatchAddmv => Tensor::batch_addmv, Kernel, Fixed(3) -> Tensor [alpha, beta, transpose] => matrix, Structured;
     BatchTriangularSolve => Tensor::batch_triangular_solve, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
@@ -233,6 +233,14 @@ impl ExclusiveTensor {
     /// CPU F32/F64 only, with exact shape and dtype matching.
     /// A coefficient that converts to zero leaves the destination unchanged.
     pub fn axpy(&mut self, alpha: f64, x: &Tensor) -> Result<()> {
+        self.apply(
+            OpId::Axpy,
+            crate::ExclusiveOperand::Read(x),
+            &OpParams::Alpha(alpha),
+        )
+    }
+
+    pub(crate) fn run_axpy(&mut self, alpha: f64, x: &Tensor) -> Result<()> {
         if self.dtype != x.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype,
@@ -254,6 +262,14 @@ impl ExclusiveTensor {
     /// Scales the exclusive contiguous CPU F32/F64 view in place.
     /// A coefficient that converts to zero clears the view, including NaNs.
     pub fn scale(&mut self, alpha: f64) -> Result<()> {
+        self.apply(
+            OpId::Scale,
+            crate::ExclusiveOperand::None,
+            &OpParams::Alpha(alpha),
+        )
+    }
+
+    pub(crate) fn run_scale(&mut self, alpha: f64) -> Result<()> {
         dispatch_exclusive!(self, "scale", update_scale, self, alpha)
     }
 }

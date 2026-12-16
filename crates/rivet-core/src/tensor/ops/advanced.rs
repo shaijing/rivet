@@ -5,9 +5,9 @@ use std::ops::Range;
 
 crate::tensor::ops::define_ops! { Advanced;
     Split => Tensor::split, View, Fixed(1) -> List [size, dim] => view, split;
-    SplitWithSizes => Tensor::split_with_sizes, View, Fixed(1) -> List [sizes, dim] => view;
-    MoveDim => Tensor::movedim, View, Fixed(1) -> Tensor [source, destination] => view;
-    MoveDims => Tensor::movedims, View, Fixed(1) -> Tensor [source, destination] => view;
+    SplitWithSizes => Tensor::split_with_sizes, View, Fixed(1) -> List [sizes, dim] => view, split_sizes;
+    MoveDim => Tensor::movedim, View, Fixed(1) -> Tensor [source, destination] => view, move_axis;
+    MoveDims => Tensor::movedims, View, Fixed(1) -> Tensor [source, destination] => view, move_axes;
     SwapDims => Tensor::swap_dims, View, Fixed(1) -> Tensor [a, b] => view, two_axes;
     SqueezeDims => Tensor::squeeze_dims, View, Fixed(1) -> Tensor [dims] => view, signed_axes;
     UnsqueezeDims => Tensor::unsqueeze_dims, View, Fixed(1) -> Tensor [dims] => view, signed_axes;
@@ -18,10 +18,10 @@ crate::tensor::ops::define_ops! { Advanced;
     ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing;
     SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing, triple_axis;
     RepeatDim => Tensor::repeat_dim, Composite, Fixed(1) -> Tensor [dim, times] => view, repeat;
-    RepeatInterleave => Tensor::repeat_interleave, Composite, Fixed(1) -> Tensor [repeats, dim] => view;
-    IterDim => Tensor::iter_dim, View, Fixed(1) -> Iterator [dim] => view;
-    RollDims => Tensor::roll_dims, Composite, Fixed(1) -> Tensor [shifts, dims] => preserve;
-    AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing;
+    RepeatInterleave => Tensor::repeat_interleave, Composite, Fixed(1) -> Tensor [repeats, dim] => view, split;
+    IterDim => Tensor::iter_dim, View, Fixed(1) -> Iterator [dim] => view, axis;
+    RollDims => Tensor::roll_dims, Composite, Fixed(1) -> Tensor [shifts, dims] => preserve, roll_axes;
+    AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing, advanced;
     RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view, pair_axis;
 }
 
@@ -34,6 +34,7 @@ pub enum AdvancedIndex<'a> {
 }
 
 /// Lazy length-one views along one dimension.
+#[derive(Debug)]
 pub struct TensorDimIter {
     input: Tensor,
     dim: usize,

@@ -80,6 +80,109 @@ pub enum OpParams {
     Alpha(f64),
     NegativeSlope(f64),
     Decimals(i32),
+    SplitSizes {
+        sizes: Vec<usize>,
+        dim: isize,
+    },
+    MoveDim {
+        source: isize,
+        destination: isize,
+    },
+    MoveDims {
+        source: Vec<isize>,
+        destination: Vec<isize>,
+    },
+    Roll {
+        shift: i32,
+        dim: isize,
+    },
+    RollDims {
+        shifts: Vec<i32>,
+        dims: Vec<isize>,
+    },
+    Advanced {
+        indices: Vec<TensorIndex>,
+        array_positions: Vec<usize>,
+    },
+    Repeats(Vec<usize>),
+    Narrow {
+        dim: isize,
+        start: usize,
+        len: usize,
+    },
+    Index(usize),
+    GetOnDim {
+        dim: isize,
+        index: usize,
+    },
+    Unfold {
+        dim: isize,
+        size: usize,
+        step: usize,
+    },
+    Count(usize),
+    Power(u32),
+    Offset(isize),
+    Diagonal {
+        offset: isize,
+        dim1: isize,
+        dim2: isize,
+    },
+    GridIndexing(super::GridIndexing),
+    Full {
+        value: OpScalar,
+        shape: Shape,
+        device: Device,
+    },
+    Arange {
+        start: OpScalar,
+        end: OpScalar,
+        step: Option<OpScalar>,
+        device: Device,
+    },
+    Eye {
+        rows: usize,
+        cols: usize,
+        diagonal: isize,
+        dtype: DType,
+        device: Device,
+    },
+    Linspace {
+        start: OpScalar,
+        end: OpScalar,
+        steps: usize,
+        endpoint: bool,
+        device: Device,
+    },
+    Logspace {
+        start: f64,
+        end: f64,
+        steps: usize,
+        base: f64,
+        endpoint: bool,
+        dtype: DType,
+        device: Device,
+    },
+    TriangleMask {
+        shape: Shape,
+        diagonal: isize,
+        device: Device,
+    },
+    RandPerm {
+        n: usize,
+        device: Device,
+    },
+    RandInt {
+        low: i128,
+        high: i128,
+        shape: Shape,
+        dtype: DType,
+        device: Device,
+    },
+    Rotation {
+        c: f64,
+        s: f64,
+    },
     Dim(isize),
     Dims(Vec<isize>),
     Shape(Vec<i128>),
@@ -231,11 +334,84 @@ impl OpParams {
             | Alpha(_)
             | NegativeSlope(_)
             | Decimals(_) => (),
+            SplitSizes { sizes, dim } => {
+                p.size = sizes.clone();
+                p.dim = Some(*dim);
+            }
+            MoveDim {
+                source,
+                destination,
+            } => {
+                p.source = vec![*source];
+                p.destination = vec![*destination];
+            }
+            MoveDims {
+                source,
+                destination,
+            } => {
+                p.source = source.clone();
+                p.destination = destination.clone();
+            }
+            Roll { dim, .. } => p.dim = Some(*dim),
+            RollDims { dims, .. } => p.dims = Some(dims.clone()),
+            Advanced {
+                indices,
+                array_positions,
+            } => {
+                p.indices = indices.clone();
+                p.array_positions = array_positions.clone();
+            }
+            Repeats(sizes) => p.size = sizes.clone(),
+            Narrow { dim, start, len } => {
+                p.dim = Some(*dim);
+                p.start = *start;
+                p.size = vec![*len];
+            }
+            Index(index) => p.start = *index,
+            GetOnDim { dim, index } => {
+                p.dim = Some(*dim);
+                p.start = *index;
+            }
+            Unfold { dim, size, step } => {
+                p.dim = Some(*dim);
+                p.size = vec![*size];
+                p.step = Some(*step);
+            }
+            Count(n) | RandPerm { n, .. } => p.n = Some(*n),
+            Offset(offset) => p.offset = *offset,
+            Diagonal { offset, dim1, dim2 } => {
+                p.offset = *offset;
+                p.dims = Some(vec![*dim1, *dim2]);
+            }
+            GridIndexing(indexing) => p.xy = *indexing == super::GridIndexing::XY,
+            Power(_) | Rotation { .. } => (),
+            Eye {
+                rows, cols, dtype, ..
+            } => {
+                p.size = vec![*rows, *cols];
+                p.dtype = Some(*dtype);
+            }
+            Arange { start, .. } => p.dtype = Some(start.dtype()),
+            Linspace { start, steps, .. } => {
+                p.dtype = Some(start.dtype());
+                p.n = Some(*steps);
+            }
+            Logspace { dtype, steps, .. } => {
+                p.dtype = Some(*dtype);
+                p.n = Some(*steps);
+            }
+            Full { shape, value, .. } => {
+                p.shape = Some(shape.dims().iter().map(|&n| n as i128).collect());
+                p.dtype = Some(value.dtype());
+            }
+            TriangleMask { shape, .. } => {
+                p.shape = Some(shape.dims().iter().map(|&n| n as i128).collect())
+            }
             Dim(i) => p.dim = Some(*i),
             Dims(a) => p.dims = Some(a.clone()),
             Shape(s) => p.shape = Some(s.clone()),
             DType(t) => p.dtype = Some(*t),
-            Factory { shape, dtype, .. } => {
+            RandInt { shape, dtype, .. } | Factory { shape, dtype, .. } => {
                 p.shape = Some(shape.dims().iter().map(|&n| n as i128).collect());
                 p.dtype = Some(*dtype);
             }

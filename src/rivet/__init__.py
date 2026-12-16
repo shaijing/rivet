@@ -55,9 +55,9 @@ from ._transforms import Compose, Transform
 from ._volume import VolumeSample
 
 if TYPE_CHECKING:
-    from ._tensor import Generator, RandomContext, Tensor
+    from ._tensor import ExclusiveTensor, Generator, RandomContext, Tensor
 else:
-    from ._rivet import Generator, RandomContext, Tensor
+    from ._rivet import ExclusiveTensor, Generator, RandomContext, Tensor
 
 __all__ = [
     "AnnotatedSample",
@@ -66,6 +66,7 @@ __all__ = [
     "CutMix",
     "DataLoader",
     "DatasetDict",
+    "ExclusiveTensor",
     "Generator",
     "ImageFolder",
     "LanceDataset",

@@ -2,7 +2,12 @@ use super::*;
 use pyo3::IntoPyObjectExt;
 use rivet_core::{OpParams, OpResult, OpScalar};
 
-fn parameters(op: OpId, dtype: Option<DType>, kwargs: &Bound<'_, PyDict>) -> PyResult<OpParams> {
+fn parameters(
+    op: OpId,
+    dtype: Option<DType>,
+    kwargs: &Bound<'_, PyDict>,
+    arrays: &mut Vec<Tensor>,
+) -> PyResult<OpParams> {
     let def = op.definition();
     let fields = def.schema.parameters;
     for key in kwargs.keys() {
@@ -30,13 +35,177 @@ fn parameters(op: OpId, dtype: Option<DType>, kwargs: &Bound<'_, PyDict>) -> PyR
                 .unwrap_or($default)
         };
     }
+    let device = || -> PyResult<Device> {
+        if let Some(d) = kwargs.get_item("device")? {
+            device_from_name(d.extract()?)
+        } else {
+            Ok(Device::Cpu)
+        }
+    };
+    let requested_dtype = |default: DType| -> PyResult<DType> {
+        if let Some(v) = kwargs.get_item("dtype")? {
+            dtype_from_name(v.extract()?)
+        } else {
+            Ok(default)
+        }
+    };
+    let dtype = if matches!(
+        op,
+        OpId::Full | OpId::Arange | OpId::ArangeStep | OpId::Linspace
+    ) {
+        let mut default = DType::I64;
+        for &name in fields {
+            if matches!(name, "value" | "start" | "end" | "step")
+                && !required(name)?.hasattr("__index__")?
+            {
+                default = DType::F32;
+            }
+        }
+        Some(requested_dtype(if op == OpId::Linspace {
+            DType::F32
+        } else {
+            default
+        })?)
+    } else {
+        dtype
+    };
     let scalar = |name: &str| -> PyResult<OpScalar> {
         let value = required(name)?;
         let dtype = dtype.ok_or_else(|| PyValueError::new_err("expected a tensor operand"))?;
         with_scalar!(dtype, &value, |v| OpScalar::new(v)).map_err(input_error)
     };
     Ok(match fields {
-        ["value" | "rhs" | "scalar"] => OpParams::Scalar(scalar(fields[0])?),
+        ["sizes", "dim"] => OpParams::SplitSizes {
+            sizes: arg!("sizes"),
+            dim: arg!("dim", 0),
+        },
+        ["source", "destination"] if op == OpId::MoveDim => OpParams::MoveDim {
+            source: arg!("source"),
+            destination: arg!("destination"),
+        },
+        ["source", "destination"] => OpParams::MoveDims {
+            source: arg!("source"),
+            destination: arg!("destination"),
+        },
+        ["repeats", "dim"] => OpParams::Split {
+            size: arg!("repeats"),
+            dim: arg!("dim"),
+        },
+        ["shift", "dim"] => OpParams::Roll {
+            shift: arg!("shift"),
+            dim: arg!("dim"),
+        },
+        ["shifts", "dims"] => OpParams::RollDims {
+            shifts: arg!("shifts"),
+            dims: arg!("dims"),
+        },
+        ["repeats"] => OpParams::Repeats(arg!("repeats")),
+        ["dim", "start", "len"] => OpParams::Narrow {
+            dim: arg!("dim"),
+            start: arg!("start"),
+            len: arg!("len"),
+        },
+        ["dim", "size", "step"] => OpParams::Unfold {
+            dim: arg!("dim"),
+            size: arg!("size"),
+            step: arg!("step"),
+        },
+        ["index"] | ["start"] => OpParams::Index(arg!(fields[0])),
+        ["dim", "index"] => OpParams::GetOnDim {
+            dim: arg!("dim"),
+            index: arg!("index"),
+        },
+        ["left_shape"] => OpParams::Shape(arg!("left_shape")),
+        ["start_dim"] | ["end_dim"] => OpParams::Dim(arg!(fields[0])),
+        ["count"] => OpParams::Count(arg!("count")),
+        ["offset"] => OpParams::Offset(arg!("offset", 0)),
+        ["offset", "dim1", "dim2"] => OpParams::Diagonal {
+            offset: arg!("offset", 0),
+            dim1: arg!("dim1", 0),
+            dim2: arg!("dim2", 1),
+        },
+        ["indexing"] => {
+            OpParams::GridIndexing(factories::indexing(&arg!("indexing", String::from("ij")))?)
+        }
+        ["exponent"] if op == OpId::PowiScalar => OpParams::Power(arg!("exponent")),
+        ["value", "shape", "dtype", "device"] => OpParams::Full {
+            value: scalar("value")?,
+            shape: required("shape")?.extract::<Vec<usize>>()?.into(),
+            device: device()?,
+        },
+        ["start", "end", "dtype", "device"] | ["start", "end", "step", "dtype", "device"] => {
+            OpParams::Arange {
+                start: scalar("start")?,
+                end: scalar("end")?,
+                step: if op == OpId::ArangeStep {
+                    Some(scalar("step")?)
+                } else {
+                    None
+                },
+                device: device()?,
+            }
+        }
+        ["start", "end", "steps", "endpoint", "dtype", "device"] => OpParams::Linspace {
+            start: scalar("start")?,
+            end: scalar("end")?,
+            steps: arg!("steps"),
+            endpoint: arg!("endpoint", true),
+            device: device()?,
+        },
+        [
+            "start",
+            "end",
+            "steps",
+            "base",
+            "endpoint",
+            "dtype",
+            "device",
+        ] => OpParams::Logspace {
+            start: arg!("start"),
+            end: arg!("end"),
+            steps: arg!("steps"),
+            base: arg!("base", 10.),
+            endpoint: arg!("endpoint", true),
+            dtype: requested_dtype(DType::F32)?,
+            device: device()?,
+        },
+        ["rows", "cols", "diagonal", "dtype", "device"] => {
+            let rows = arg!("rows");
+            OpParams::Eye {
+                rows,
+                cols: arg!("cols", rows),
+                diagonal: arg!("diagonal", 0),
+                dtype: requested_dtype(DType::F32)?,
+                device: device()?,
+            }
+        }
+        ["shape", "diagonal", "device"] => OpParams::TriangleMask {
+            shape: required("shape")?.extract::<Vec<usize>>()?.into(),
+            diagonal: arg!("diagonal", 0),
+            device: device()?,
+        },
+        ["rng"] => OpParams::None,
+        ["n", "device", "rng"] => OpParams::RandPerm {
+            n: arg!("n"),
+            device: device()?,
+        },
+        ["low", "high", "shape", "dtype", "device", "rng"] => OpParams::RandInt {
+            low: arg!("low"),
+            high: arg!("high"),
+            shape: required("shape")?.extract::<Vec<usize>>()?.into(),
+            dtype: requested_dtype(DType::I64)?,
+            device: device()?,
+        },
+        ["shape", "dtype", "device", "rng"] => OpParams::Factory {
+            shape: required("shape")?.extract::<Vec<usize>>()?.into(),
+            dtype: requested_dtype(DType::F32)?,
+            device: device()?,
+        },
+        ["c", "s"] => OpParams::Rotation {
+            c: arg!("c"),
+            s: arg!("s"),
+        },
+        ["value" | "rhs" | "scalar" | "lhs"] => OpParams::Scalar(scalar(fields[0])?),
         ["min", "max"] => OpParams::Clamp {
             min: scalar("min")?,
             max: scalar("max")?,
@@ -119,6 +288,23 @@ fn parameters(op: OpId, dtype: Option<DType>, kwargs: &Bound<'_, PyDict>) -> PyR
                 rivet_core::FftNorm::Backward
             },
         },
+        ["indices"] if op == OpId::AdvancedIndex => {
+            let mut indices = Vec::new();
+            let mut array_positions = Vec::new();
+            for (i, key) in required("indices")?.try_iter()?.enumerate() {
+                let key = key?;
+                if let Ok(x) = key.extract::<PyRef<'_, PyTensor>>() {
+                    array_positions.push(i);
+                    arrays.push(x.inner.clone())
+                } else {
+                    indices.push(parse_index(&key)?)
+                }
+            }
+            OpParams::Advanced {
+                indices,
+                array_positions,
+            }
+        }
         ["indices"] => OpParams::Slice(
             required("indices")?
                 .try_iter()?
@@ -201,16 +387,30 @@ impl PyTensor {
             )));
         }
         let dtype = inputs.first().map(|x| x.inner.dtype());
+        let mut arrays = Vec::new();
         let params = match kwargs {
             None if id.definition().schema.parameters.is_empty() => OpParams::None,
-            Some(args) => parameters(id, dtype, args)?,
-            None => parameters(id, dtype, &PyDict::new(py))?,
+            Some(args) => parameters(id, dtype, args, &mut arrays)?,
+            None => parameters(id, dtype, &PyDict::new(py), &mut arrays)?,
         };
-        let xs: Vec<_> = inputs.iter().map(|t| &t.inner).collect();
-        let output = py
-            .detach(|| Tensor::apply(id, &xs, &params))
-            .map_err(input_error)?;
+        let xs: Vec<_> = inputs
+            .iter()
+            .map(|t| &t.inner)
+            .chain(arrays.iter())
+            .collect();
+        let generator = kwargs.map(|k| k.get_item("rng")).transpose()?.flatten();
+        let output = if let Some(g) = generator.filter(|g| !g.is_none()) {
+            let g = g.cast::<crate::random::PyGenerator>()?.get();
+            py.detach(|| {
+                let mut stream = g.lock()?;
+                Tensor::apply_with_rng(id, &xs, &params, &mut stream).map_err(input_error)
+            })?
+        } else {
+            py.detach(|| Tensor::apply(id, &xs, &params))
+                .map_err(input_error)?
+        };
         match output {
+            OpResult::Iterator(iter) => advanced::PyDimIter { iter }.into_py_any(py),
             OpResult::Tensor(t) => Self::from(t).into_py_any(py),
             OpResult::Pair(a, b) => (Self::from(a), Self::from(b)).into_py_any(py),
             OpResult::Triple(a, b, c) => {
@@ -425,4 +625,61 @@ fn structured(op: OpId, kwargs: &Bound<'_, PyDict>) -> PyResult<OpParams> {
             },
         },
     })
+}
+
+/// A private contiguous copy for exclusive updates. into_tensor consumes it.
+#[pyclass(name = "ExclusiveTensor", module = "rivet")]
+pub(crate) struct PyExclusiveTensor(Option<rivet_core::ExclusiveTensor>);
+
+fn consumed() -> PyErr {
+    PyValueError::new_err("exclusive tensor was already consumed")
+}
+
+#[pymethods]
+impl PyExclusiveTensor {
+    #[new]
+    fn new(py: Python<'_>, source: &PyTensor) -> PyResult<Self> {
+        py.detach(|| rivet_core::ExclusiveTensor::copy_from_tensor(&source.inner))
+            .map(|x| Self(Some(x)))
+            .map_err(input_error)
+    }
+    #[staticmethod]
+    fn apply_ops() -> Vec<&'static str> {
+        rivet_core::ExclusiveTensor::apply_ops()
+            .map(OpId::name)
+            .collect()
+    }
+    #[pyo3(signature=(op,other=None,**kwargs))]
+    fn apply(
+        &mut self,
+        py: Python<'_>,
+        op: &str,
+        other: Option<&Bound<'_, PyAny>>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        use rivet_core::ExclusiveOperand;
+        let id = op.parse::<OpId>().map_err(input_error)?;
+        if !id.definition().can_apply_exclusive() {
+            return Err(PyValueError::new_err("expected an in-place operation"));
+        }
+        let empty = PyDict::new(py);
+        let params = parameters(id, None, kwargs.unwrap_or(&empty), &mut Vec::new())?;
+        let dest = self.0.as_mut().ok_or_else(consumed)?;
+        let mut apply = |operand| dest.apply(id, operand, &params).map_err(input_error);
+        match other {
+            None => py.detach(|| apply(ExclusiveOperand::None)),
+            Some(y) if y.is_instance_of::<Self>() => {
+                let mut peer = y.extract::<PyRefMut<'_, Self>>()?;
+                let peer = peer.0.as_mut().ok_or_else(consumed)?;
+                py.detach(|| apply(ExclusiveOperand::Write(peer)))
+            }
+            Some(x) => {
+                let x = x.cast::<PyTensor>()?.get();
+                py.detach(|| apply(ExclusiveOperand::Read(&x.inner)))
+            }
+        }
+    }
+    fn into_tensor(&mut self) -> PyResult<PyTensor> {
+        Ok(self.0.take().ok_or_else(consumed)?.into_tensor().into())
+    }
 }

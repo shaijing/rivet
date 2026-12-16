@@ -3,7 +3,7 @@
 //! a vector of metadata.
 use super::{OpDef, OpId, OpOutput, OpParams, OutputSpec};
 use crate::backend::KernelArgs;
-use crate::{DType, Device, Error, Result, Shape, Tensor, TensorIndex};
+use crate::{DType, Error, Result, Shape, Tensor, TensorIndex};
 
 #[derive(Debug)]
 #[non_exhaustive]
@@ -14,8 +14,14 @@ pub enum OpResult {
     List(Vec<Tensor>),
     Bool(bool),
     Index(usize),
+    Iterator(crate::TensorDimIter),
 }
 
+impl From<crate::TensorDimIter> for OpResult {
+    fn from(iter: crate::TensorDimIter) -> Self {
+        Self::Iterator(iter)
+    }
+}
 impl From<Tensor> for OpResult {
     fn from(t: Tensor) -> Self {
         Self::Tensor(t)
@@ -61,6 +67,7 @@ impl OpResult {
             })
         };
         match (self, spec.output) {
+            (Self::Iterator(it), OpOutput::Iterator) => Some(it.len()) == spec.iterator_len,
             (Self::Tensor(t), OpOutput::Tensor) => check(0, t),
             (Self::Pair(a, b), OpOutput::Pair) => check(0, a) && check(1, b),
             (Self::Triple(a, b, c), OpOutput::Triple) => check(0, a) && check(1, b) && check(2, c),
@@ -75,6 +82,9 @@ impl OpResult {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Executor {
+    Factory,
+    Random,
+    Exclusive,
     Structured,
     Planned,
     Reduction,
@@ -85,23 +95,42 @@ pub(crate) enum Executor {
 impl OpDef {
     /// Whether this operation has a shared-input apply signature.
     pub const fn can_apply(&self) -> bool {
-        self.executor.is_some()
+        !matches!(self.executor, None | Some(Executor::Exclusive))
+    }
+
+    /// Whether this operation requires exclusive storage access.
+    pub const fn can_apply_exclusive(&self) -> bool {
+        matches!(self.executor, Some(Executor::Exclusive))
     }
 
     pub(crate) const fn uses_kernel_dispatch(&self) -> bool {
         matches!(
             self.executor,
             Some(
-                Executor::Structured
-                    | Executor::Native(_)
+                Executor::Native(_)
+                    | Executor::Structured
                     | Executor::Planned
                     | Executor::Reduction
+                    | Executor::Exclusive
+                    | Executor::Factory
             )
+        ) || matches!(
+            (self.executor, self.kind),
+            (Some(Executor::Random), super::OpKind::Factory)
         )
     }
 
     /// Validate the registered call, infer its result and execute the bound implementation.
     pub fn execute(&self, inputs: &[&Tensor], params: &OpParams) -> Result<OpResult> {
+        self.execute_with_stream(inputs, params, None)
+    }
+
+    fn execute_with_stream(
+        &self,
+        inputs: &[&Tensor],
+        params: &OpParams,
+        rng: Option<&mut crate::Generator>,
+    ) -> Result<OpResult> {
         let def = self.id.definition();
         let invalid = |reason| Error::InvalidArgument {
             op: def.name,
@@ -113,7 +142,12 @@ impl OpDef {
         if !def.schema.inputs.accepts(inputs.len()) {
             return Err(invalid("wrong number of tensor operands"));
         }
+        if rng.is_some() && !matches!(executor, Executor::Random) {
+            return Err(invalid("unexpected generator"));
+        }
         match executor {
+            Executor::Exclusive => return Err(invalid("requires exclusive tensor access")),
+            Executor::Factory | Executor::Random => {}
             Executor::Native(infer) => {
                 def.check_params(params, inputs[0])?;
                 let (shape, dtype) = infer(inputs)?;
@@ -167,7 +201,29 @@ impl OpDef {
         }
         let specs: Vec<_> = inputs.iter().map(|t| t.spec()).collect();
         let expected = def.infer(&specs, &params.options())?;
-        let result = if let Executor::Method(method) = executor {
+        let result = if matches!(executor, Executor::Factory | Executor::Random) {
+            let mut local;
+            let stream = if matches!(executor, Executor::Random) && rng.is_none() {
+                local = crate::Generator::from_entropy()?;
+                Some(&mut local)
+            } else {
+                rng
+            };
+            if def.id == OpId::Categorical {
+                if !matches!(params, OpParams::None) {
+                    return Err(invalid_params(def.id));
+                }
+                inputs[0]
+                    .categorical(stream.ok_or_else(|| invalid("missing generator"))?)?
+                    .into()
+            } else {
+                let device = &expected.tensors[0].device;
+                let kernel = device
+                    .kernel(def.id)
+                    .ok_or_else(|| invalid("missing factory kernel"))?;
+                kernel.dispatch_factory(inputs, params, stream)?.into()
+            }
+        } else if let Executor::Method(method) = executor {
             method(inputs, params)?
         } else {
             let kernel = inputs[0]
@@ -292,6 +348,17 @@ impl Tensor {
         op.definition().execute(inputs, params)
     }
 
+    /// Draw from a caller-owned stream without reseeding it.
+    pub fn apply_with_rng(
+        op: OpId,
+        inputs: &[&Tensor],
+        params: &OpParams,
+        rng: &mut crate::Generator,
+    ) -> Result<OpResult> {
+        op.definition()
+            .execute_with_stream(inputs, params, Some(rng))
+    }
+
     pub(super) fn apply_tensor(id: OpId, inputs: &[&Tensor]) -> Result<Self> {
         Self::apply_one(id, inputs, &OpParams::None)
     }
@@ -339,6 +406,9 @@ pub(super) fn invalid_params(id: OpId) -> Error {
 }
 
 fn normalize_dim(id: OpId, x: &Tensor, dim: isize) -> Result<usize> {
+    if x.rank() == 0 && matches!(id, OpId::FlattenFrom | OpId::FlattenTo) {
+        return Ok(0);
+    }
     if matches!(id, OpId::Unsqueeze | OpId::Stack) {
         x.normalize_insert_axis(dim)
     } else {
@@ -371,6 +441,22 @@ adapters! {
     size1(&Tensor,usize,crate::SpatialLayout) |id,x,OpParams::Size1d{size,layout}| => (x[0],*size,*layout);
     size2(&Tensor,[usize;2],crate::SpatialLayout) |id,x,OpParams::Size2d{size,layout}| => (x[0],*size,*layout);
     bilinear(&Tensor,[usize;2],bool,crate::SpatialLayout) |id,x,OpParams::Bilinear{size,align_corners,layout}| => (x[0],*size,*align_corners,*layout);
+    split_sizes(&Tensor, &[usize], usize) |id, x, OpParams::SplitSizes{sizes, dim}| => (x[0], sizes, x[0].normalize_axis(*dim)?);
+    move_axis(&Tensor, isize, isize) |id, x, OpParams::MoveDim{source, destination}| => (x[0], *source, *destination);
+    move_axes(&Tensor, &[isize], &[isize]) |id, x, OpParams::MoveDims{source, destination}| => (x[0], source, destination);
+    roll(&Tensor, i32, usize) |id, x, OpParams::Roll{shift, dim}| => (x[0], *shift, x[0].normalize_axis(*dim)?);
+    roll_axes(&Tensor, &[i32], &[isize]) |id, x, OpParams::RollDims{shifts, dims}| => (x[0], shifts, dims);
+    repeat_sizes(&Tensor, Shape) |id, x, OpParams::Repeats(s)| => (x[0], Shape::from(s.as_slice()));
+    narrow(&Tensor, usize, usize, usize) |id, x, OpParams::Narrow{dim, start, len}| => (x[0], x[0].normalize_axis(*dim)?, *start, *len);
+    unfold(&Tensor, usize, usize, usize) |id, x, OpParams::Unfold{dim, size, step}| => (x[0], x[0].normalize_axis(*dim)?, *size, *step);
+    index(&Tensor, usize) |id, x, OpParams::Index(i)| => (x[0], *i);
+    index_axis(&Tensor, usize, usize) |id, x, OpParams::GetOnDim{dim, index}| => (x[0], x[0].normalize_axis(*dim)?, *index);
+    pair_index(&Tensor, &Tensor, usize) |id, x, OpParams::Index(i)| => (x[0], x[1], *i);
+    count(&Tensor, &Tensor, usize) |id, x, OpParams::Count(n)| => (x[0], x[1], *n);
+    power(&Tensor, u32) |id, x, OpParams::Power(n)| => (x[0], *n);
+    offset(&Tensor, isize) |id, x, OpParams::Offset(i)| => (x[0], *i);
+    diagonal(&Tensor, isize, usize, usize) |id, x, OpParams::Diagonal{offset, dim1, dim2}| => (x[0], *offset, x[0].normalize_axis(*dim1)?, x[0].normalize_axis(*dim2)?);
+    grid(&[&Tensor], crate::GridIndexing) |id, x, OpParams::GridIndexing(g)| => (x, *g);
     unary(&Tensor) |id, x, OpParams::None| => (x[0]);
     binary(&Tensor, &Tensor) |id, x, OpParams::None| => (x[0], x[1]);
     axis(&Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], normalize_dim(id, x[0], *d)?);
@@ -389,7 +475,6 @@ adapters! {
     infer_shape(&Tensor, &[i128]) |id, x, OpParams::Shape(s)| => (x[0], s);
     shape(&Tensor, Vec<usize>) |id, x, OpParams::Shape(s)| => (x[0], concrete_dims(id, s)?);
     cast(&Tensor, DType) |id, x, OpParams::DType(t)| => (x[0], *t);
-    factory(Shape, DType, &Device) |id, _xs, OpParams::Factory{shape, dtype, device}| => (shape.clone(), *dtype, device);
     slice(&Tensor, &[TensorIndex]) |id, x, OpParams::Slice(s)| => (x[0], s);
     einsum(&str, &[&Tensor]) |id, x, OpParams::Equation(e)| => (e, x);
 }
@@ -409,6 +494,20 @@ pub(crate) fn optional_axis<R: Into<OpResult>>(
 }
 
 macro_rules! executor {
+    ($id:ident,$method:ident,$rule:ident,random) => {
+        Some($crate::tensor::ops::execute::Executor::Random)
+    };
+    ($id:ident,$method:ident,$rule:ident,exclusive) => {
+        Some($crate::tensor::ops::execute::Executor::Exclusive)
+    };
+    ($id:ident,$method:ident,$rule:ident,Factory) => {
+        Some($crate::tensor::ops::execute::Executor::Factory)
+    };
+    ($id:ident,$method:ident,$rule:ident,advanced) => {
+        Some($crate::tensor::ops::execute::Executor::Method(
+            $crate::tensor::ops::stateful::advanced,
+        ))
+    };
     ($id:ident,$method:ident,$rule:ident) => {
         None
     };

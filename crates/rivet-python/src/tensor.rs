@@ -220,6 +220,7 @@ mod contractions;
 mod counts;
 mod elementwise;
 mod execute;
+pub(crate) use execute::PyExclusiveTensor;
 mod factories;
 mod inference;
 mod io;

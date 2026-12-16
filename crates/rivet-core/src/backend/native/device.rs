@@ -6,14 +6,15 @@ use half::{bf16, f16};
 
 cpu_kernels! { KERNELS;
     ALL => [
-        Full, Arange, FullLike, Eye, Linspace, RandPerm, Multinomial, TrilMask, TriuMask,
-        Zeros, Ones, ZerosLike, OnesLike, ArangeStep,
+        Full: Factory, Arange: Factory, FullLike: Factory, Eye: Factory, Linspace: Factory,
+        RandPerm: Factory, Multinomial, TrilMask: Factory, TriuMask: Factory,
+        Zeros: Factory, Ones: Factory, ZerosLike: Factory, OnesLike: Factory, ArangeStep: Factory,
     ],
     INTEGERS => [
-        RandInt,
+        RandInt: Factory,
     ],
     FLOATS => [
-        Rand, Randn, RandLike, RandnLike, Logspace,
+        Rand: Factory, Randn: Factory, RandLike: Factory, RandnLike: Factory, Logspace: Factory,
     ],
 }
 

@@ -594,20 +594,52 @@ impl ExclusiveTensor {
     /// Fused self <- alpha*x + beta*self. Zero coefficients ignore their
     /// operand values, including NaNs. Exact peer shapes are required.
     pub fn axpby(&mut self, alpha: f64, x: &Tensor, beta: f64) -> Result<()> {
+        self.apply(
+            OpId::Axpby,
+            crate::ExclusiveOperand::Read(x),
+            &OpParams::Coefficients { alpha, beta },
+        )
+    }
+
+    pub(crate) fn run_axpby(&mut self, alpha: f64, x: &Tensor, beta: f64) -> Result<()> {
         self.check_shape_peer(x)?;
         dispatch_exclusive!(self, "axpby", update_axpby, self, alpha, x, beta)
     }
     /// Copies a matching tensor's logical values into the existing view.
     pub fn copy_from(&mut self, x: &Tensor) -> Result<()> {
+        self.apply(
+            OpId::CopyFrom,
+            crate::ExclusiveOperand::Read(x),
+            &OpParams::None,
+        )
+    }
+
+    pub(crate) fn run_copy_from(&mut self, x: &Tensor) -> Result<()> {
         self.check_shape_peer(x)?;
         dispatch_exclusive!(self, "copy_from", update_copy, self, x)
     }
     /// Applies x'=c*x+s*y and y'=c*y-s*x to two separate exclusive views.
     pub fn rotate(&mut self, y: &mut Self, c: f64, s: f64) -> Result<()> {
+        self.apply(
+            OpId::Rotate,
+            crate::ExclusiveOperand::Write(y),
+            &OpParams::Rotation { c, s },
+        )
+    }
+
+    pub(crate) fn run_rotate(&mut self, y: &mut Self, c: f64, s: f64) -> Result<()> {
         self.check_exclusive_peer(y)?;
         dispatch_exclusive!(self, "rotate", update_rotate, self, y, c, s)
     }
     pub fn swap(&mut self, y: &mut Self) -> Result<()> {
+        self.apply(
+            OpId::Swap,
+            crate::ExclusiveOperand::Write(y),
+            &OpParams::None,
+        )
+    }
+
+    pub(crate) fn run_swap(&mut self, y: &mut Self) -> Result<()> {
         self.check_exclusive_peer(y)?;
         dispatch_exclusive!(self, "swap", update_swap, self, y)
     }

@@ -25,6 +25,7 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;
     m.add_class::<tensor::PyTensor>()?;
+    m.add_class::<tensor::PyExclusiveTensor>()?;
     m.add_class::<random::PyGenerator>()?;
     m.add_class::<random::PyRandomContext>()?;
     m.add_function(wrap_pyfunction!(tensor::tensor_allocator, m)?)?;

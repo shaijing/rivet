@@ -5,13 +5,13 @@ use std::ops::Add;
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Construction;
-    Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, device] => factory;
-    Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, device] => factory;
-    Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, factory;
-    Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, factory;
-    ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve, unary;
-    OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve, unary;
-    ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, device] => factory;
+    Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory, Factory;
+    Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory, Factory;
+    Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory;
+    Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory;
+    ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory;
+    OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory;
+    ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory, Factory;
 }
 
 /// Numeric element contract used by [`Tensor::arange`] and

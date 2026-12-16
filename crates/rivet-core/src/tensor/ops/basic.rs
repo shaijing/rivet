@@ -3,9 +3,9 @@ use crate::{DType, Error, Layout, Result, Shape, TensorElement};
 use half::{bf16, f16};
 
 crate::tensor::ops::define_ops! { Basic;
-    RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve;
-    RsubScalar => Tensor::rsub_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve;
-    PowiScalar => Tensor::powi_scalar, Composite, Fixed(1) -> Tensor [exponent] => preserve;
+    RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, scalar;
+    RsubScalar => Tensor::rsub_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, scalar;
+    PowiScalar => Tensor::powi_scalar, Composite, Fixed(1) -> Tensor [exponent] => preserve, power;
     SqueezeAll => Tensor::squeeze_all, View, Fixed(1) -> Tensor [] => view, unary;
 }
 

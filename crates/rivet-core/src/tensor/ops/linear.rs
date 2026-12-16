@@ -6,13 +6,13 @@ use crate::tensor::ValidatedValues;
 use crate::{DType, Device, Error, Layout, Result, Shape};
 
 crate::tensor::ops::define_ops! { Linear;
-    Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear;
-    Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear;
-    Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear;
+    Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
+    Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear, offset;
+    Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
     Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear;
     Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear;
-    TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory;
-    TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory;
+    TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;
+    TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;
     Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, pair_axis;
     VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce;
     Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve;

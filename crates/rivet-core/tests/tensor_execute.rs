@@ -210,3 +210,102 @@ fn structured_dispatch_infers_odd_real_fft_and_pooling() -> Result<()> {
     assert_eq!(pool.dims(), [1, 1, 2]);
     Ok(())
 }
+
+#[test]
+fn view_factory_and_composite_signatures_are_complete() {
+    use rivet_core::{ExclusiveTensor, OpKind};
+    for id in OpId::all().iter().copied() {
+        let def = id.definition();
+        match def.kind {
+            OpKind::View | OpKind::Factory | OpKind::Composite => assert!(def.can_apply(), "{id}"),
+            OpKind::InPlace => {
+                assert!(!def.can_apply());
+                assert!(ExclusiveTensor::apply_ops().any(|op| op == id), "{id}");
+            }
+            _ => (),
+        }
+    }
+}
+
+#[test]
+fn lazy_views_and_invalid_advanced_indices() -> Result<()> {
+    let x = Tensor::arange(0i64, 6, &Device::Cpu)?.reshape((2, 3))?;
+    let OpResult::Iterator(mut iter) = Tensor::apply(OpId::IterDim, &[&x], &OpParams::Dim(-1))?
+    else {
+        panic!("iterator")
+    };
+    assert_eq!(iter.len(), 3);
+    let first = iter.next().unwrap()?;
+    assert!(first.same_storage(&x));
+    assert_eq!(first.to_vec::<i64>()?, [0, 3]);
+    let mask = Tensor::ones((2, 3), DType::U8, &Device::Cpu)?;
+    assert!(
+        Tensor::apply(
+            OpId::AdvancedIndex,
+            &[&x, &mask],
+            &OpParams::Advanced {
+                indices: vec![],
+                array_positions: vec![1]
+            }
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn factory_endpoints_and_generator_state_are_exact() -> Result<()> {
+    use rivet_core::{Generator, OpScalar};
+    let start = (1_i64 << 54) + 1;
+    let OpResult::Tensor(y) = Tensor::apply(
+        OpId::ArangeStep,
+        &[],
+        &OpParams::Arange {
+            start: OpScalar::I64(start),
+            end: OpScalar::I64(start + 6),
+            step: Some(OpScalar::I64(2)),
+            device: Device::Cpu,
+        },
+    )?
+    else {
+        panic!("range")
+    };
+    assert_eq!(y.to_vec::<i64>()?, [start, start + 2, start + 4]);
+    let mut a = Generator::new(91);
+    let mut b = a.clone();
+    let args = OpParams::Factory {
+        shape: [2, 3].into(),
+        dtype: DType::F32,
+        device: Device::Cpu,
+    };
+    assert!(Tensor::apply_with_rng(OpId::Ones, &[], &args, &mut a).is_err());
+    let OpResult::Tensor(x) = Tensor::apply_with_rng(OpId::Randn, &[], &args, &mut a)? else {
+        panic!("random")
+    };
+    let expected = Tensor::randn([2, 3], DType::F32, &Device::Cpu, &mut b)?;
+    assert_eq!(x.to_vec::<f32>()?, expected.to_vec::<f32>()?);
+    assert_eq!(a.next_u64(), b.next_u64());
+    Ok(())
+}
+
+#[test]
+fn exclusive_registry_distinguishes_read_and_write_operands() -> Result<()> {
+    use rivet_core::ExclusiveOperand::{Read, Write};
+    let x = Tensor::ones(3, DType::F64, &Device::Cpu)?;
+    let mut a = Tensor::zeros(3, DType::F64, &Device::Cpu)?
+        .try_into_exclusive()
+        .unwrap();
+    let mut b = Tensor::full(4f64, 3, &Device::Cpu)?
+        .try_into_exclusive()
+        .unwrap();
+    assert!(a.apply(OpId::Swap, Read(&x), &OpParams::None).is_err());
+    assert!(
+        a.apply(OpId::Axpy, Write(&mut b), &OpParams::Alpha(1.))
+            .is_err()
+    );
+    a.apply(OpId::Axpy, Read(&x), &OpParams::Alpha(2.))?;
+    a.apply(OpId::Swap, Write(&mut b), &OpParams::None)?;
+    assert_eq!(a.into_tensor().to_vec::<f64>()?, [4.; 3]);
+    assert_eq!(b.into_tensor().to_vec::<f64>()?, [2.; 3]);
+    Ok(())
+}

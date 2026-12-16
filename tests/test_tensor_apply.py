@@ -1,7 +1,9 @@
+from collections.abc import Iterator
+
 import numpy as np
 import pytest
 
-from rivet import Tensor
+from rivet import ExclusiveTensor, Generator, Tensor
 
 
 def test_apply_all_registered_signatures():
@@ -10,6 +12,8 @@ def test_apply_all_registered_signatures():
     mask = Tensor.ones((2, 2), dtype="uint8")
     indices = Tensor.ones((2,), dtype="int64")
     inputs = {
+        "meshgrid": [vector, vector],
+        "cartesian_grid": [vector, vector],
         "dot": [vector, vector],
         "outer": [vector, vector],
         "mv": [matrix, vector],
@@ -61,6 +65,10 @@ def test_apply_all_registered_signatures():
     ):
         inputs[name] = [image]
     extra = {
+        "randint": {"dtype": "int64", "low": 0, "high": 8},
+        "randperm": {"n": 4},
+        "movedims": {"source": [0], "destination": [1]},
+        "repeat_interleave": {"repeats": 2},
         "stft": {"options": {"n_fft": 2}},
         "avg_pool2d": {"options": {"kernel_size": 2}},
         "max_pool2d": {"options": {"kernel_size": 2}},
@@ -73,6 +81,23 @@ def test_apply_all_registered_signatures():
     for name in ("scatter", "scatter_add"):
         inputs[name] = [matrix, ints, matrix]
     args = {
+        "sizes": [1, 1],
+        "source": 0,
+        "destination": 1,
+        "repeats": [1, 2],
+        "shift": 1,
+        "shifts": [1],
+        "start": 0,
+        "step": 1,
+        "end": 3,
+        "steps": 4,
+        "rows": 2,
+        "cols": 2,
+        "index": 0,
+        "left_shape": [1],
+        "len": 1,
+        "count": 1,
+        "lhs": 2,
         "min": 0,
         "max": 2,
         "rhs": 2,
@@ -122,6 +147,7 @@ def test_apply_all_registered_signatures():
                 "pair": tuple,
                 "triple": tuple,
                 "list": list,
+                "iterator": Iterator,
                 "bool": bool,
                 "index": int,
             }[schema["output"]],
@@ -236,3 +262,68 @@ def test_apply_optional_window_bias_and_layout():
     )
     with pytest.raises(ValueError):
         Tensor.apply("conv2d", [image, weight], options={"strides": 2})
+
+
+def test_shared_views_and_mixed_advanced_indices():
+    x = Tensor.arange(6, dtype="int64").reshape((2, 3))
+    views = Tensor.apply("iter_dim", [x], dim=-1)
+    assert iter(views) is views
+    parts = list(views)
+    assert len(parts) == 3 and all(part.same_storage(x) for part in parts)
+    indices = Tensor([2, 0], dtype="int64")
+    y = Tensor.apply("advanced_index", [x], indices=(slice(None), indices))
+    np.testing.assert_array_equal(y.numpy(), [[2, 0], [5, 3]])
+    left, right = Tensor.apply("split_with_sizes", [x], sizes=[1, 2], dim=-1)
+    assert left.same_storage(x) and right.same_storage(x)
+
+
+def test_factory_scalars_and_stateful_sampling():
+    n = 2**54 + 1
+    y = Tensor.apply("linspace", [], start=n, end=n + 4, steps=3, dtype="int64")
+    np.testing.assert_array_equal(y.numpy(), [n, n + 2, n + 4])
+    a, b = Generator(17), Generator(17)
+    with pytest.raises(RuntimeError, match="unsupported dtype"):
+        Tensor.apply("rand", [], shape=(3,), dtype="int64", rng=a)
+    assert a.state == b.state
+    for op in ("rand", "randn"):
+        actual = Tensor.apply(op, [], shape=(3, 4), rng=a)
+        expected = getattr(Tensor, op)((3, 4), generator=b)
+        np.testing.assert_array_equal(actual.numpy(), expected.numpy())
+        assert a.state == b.state
+    weights = Tensor.ones((3, 5))
+    np.testing.assert_array_equal(
+        Tensor.apply("categorical", [weights], rng=a).numpy(),
+        weights.categorical(generator=b).numpy(),
+    )
+    assert a.state == b.state
+
+
+def test_exclusive_apply_and_consumption():
+    assert set(ExclusiveTensor.apply_ops()) == {
+        "axpy",
+        "scale",
+        "axpby",
+        "copy_from",
+        "rotate",
+        "swap",
+    }
+    x = Tensor.arange(6, dtype="float64").reshape((2, 3)).transpose(0, 1)
+    a, b = ExclusiveTensor(x), ExclusiveTensor(x)
+    with pytest.raises(ValueError):
+        a.apply("swap", x)
+    with pytest.raises(RuntimeError, match="shape mismatch"):
+        a.apply("axpy", Tensor.ones((3,), dtype="float64"), alpha=2)
+    a.apply("scale", alpha=2)
+    a.apply("axpy", x, alpha=1)
+    a.apply("axpby", x, alpha=2, beta=2)
+    b.apply("copy_from", x)
+    a.apply("rotate", b, c=0, s=1)
+    a.apply("swap", b)
+    original = np.arange(6).reshape(2, 3).T
+    np.testing.assert_array_equal(a.into_tensor().numpy(), -8 * original)
+    np.testing.assert_array_equal(b.into_tensor().numpy(), original)
+    np.testing.assert_array_equal(x.numpy(), original)
+    with pytest.raises(ValueError):
+        a.into_tensor()
+    with pytest.raises(ValueError):
+        a.apply("scale", alpha=1)

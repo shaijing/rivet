@@ -4,14 +4,14 @@ use crate::tensor::Tensor;
 use crate::{DType, Device, Error, Generator, Result, Shape};
 
 crate::tensor::ops::define_ops! { Sampling;
-    RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory;
-    Categorical => Tensor::categorical, Composite, Fixed(1) -> Tensor [rng] => special;
+    RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory, random;
+    Categorical => Tensor::categorical, Composite, Fixed(1) -> Tensor [rng] => special, random;
     Multinomial => Tensor::multinomial, Kernel, Fixed(1) -> Tensor [samples, replacement, rng] => special;
-    RandInt => Tensor::randint, Factory, Fixed(0) -> Tensor [low, high, shape, dtype, device, rng] => factory;
-    Rand => Tensor::rand, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng] => factory;
-    Randn => Tensor::randn, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng] => factory;
-    RandLike => Tensor::rand_like, Factory, Fixed(1) -> Tensor [rng] => preserve;
-    RandnLike => Tensor::randn_like, Factory, Fixed(1) -> Tensor [rng] => preserve;
+    RandInt => Tensor::randint, Factory, Fixed(0) -> Tensor [low, high, shape, dtype, device, rng] => factory, random;
+    Rand => Tensor::rand, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng] => factory, random;
+    Randn => Tensor::randn, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng] => factory, random;
+    RandLike => Tensor::rand_like, Factory, Fixed(1) -> Tensor [rng] => preserve, random;
+    RandnLike => Tensor::randn_like, Factory, Fixed(1) -> Tensor [rng] => preserve, random;
 }
 
 impl Tensor {

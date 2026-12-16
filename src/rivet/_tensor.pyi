@@ -457,8 +457,19 @@ class _OpSchema(TypedDict):
     method: str
     min_inputs: int
     max_inputs: int | None
-    output: Literal["tensor", "pair", "triple", "list", "iterator", "bool", "index", "unit"]
+    output: Literal[
+        "tensor", "pair", "triple", "list", "iterator", "bool", "index", "unit"
+    ]
     parameters: list[str]
+
+class ExclusiveTensor:
+    def __init__(self, source: Tensor) -> None: ...
+    @staticmethod
+    def apply_ops() -> list[_OpId]: ...
+    def apply(
+        self, op: _OpId, other: Tensor | ExclusiveTensor | None = None, **kwargs: Any
+    ) -> None: ...
+    def into_tensor(self) -> Tensor: ...
 
 class Tensor:
     def __init__(self, data: Any, *, dtype: str | None = None) -> None: ...
@@ -521,7 +532,15 @@ class Tensor:
     @staticmethod
     def apply(
         op: _OpId, inputs: Sequence[Tensor], **kwargs: Any
-    ) -> Tensor | tuple[Tensor, Tensor] | tuple[Tensor, Tensor, Tensor] | list[Tensor] | bool | int: ...
+    ) -> (
+        Tensor
+        | tuple[Tensor, Tensor]
+        | tuple[Tensor, Tensor, Tensor]
+        | list[Tensor]
+        | Iterator[Tensor]
+        | bool
+        | int
+    ): ...
     @staticmethod
     def infer(
         op: _OpId,

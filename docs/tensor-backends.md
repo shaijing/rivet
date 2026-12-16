@@ -227,7 +227,7 @@ if let OpResult::Tensor(y) = result {
 
 Python accepts the operand sequence and keyword arguments named in
 `Tensor.op_schema(op)["parameters"]`. The binding calls the Rust executor
-and returns a tensor, tuple, list, boolean or index according to the result.
+and returns a tensor, tuple, list, lazy iterator, boolean or index according to the result.
 
 ```python
 from rivet import Tensor
@@ -265,6 +265,68 @@ Method adapters such as `binary` bind the declared typed method. That
 method must execute independently to avoid recursion. Omitting the marker leaves
 the operation out of `Tensor.apply_ops()` and calling it through `apply`
 returns an error.
+
+### Views, factories and composite operations
+
+Every registered view, factory and composite accepts the shared-input
+interface. Views retain the allocation of their source. For example,
+`iter_dim` returns `OpResult::Iterator` in Rust and a lazy iterator of
+length-one views in Python. For mixed advanced indexing, put the index
+tensors after the source tensor in Rust. Use `OpParams::Advanced` to
+specify basic indices and the positions of the index tensors in the combined
+sequence. In Python, pass the combined sequence as `indices`.
+
+Factories without a source take an empty operand sequence. For `full`,
+`arange`, `arange_step` and `linspace`, Rust derives the dtype from the
+`OpScalar` values. All endpoints and the step must have the same dtype.
+Python accepts an optional `dtype` and converts values directly to that type.
+The CPU registry binds each factory to a typed implementation.
+
+Pass a mutable `Generator` to `Tensor::apply_with_rng` in Rust or use
+`rng=` in Python to continue an existing random stream. Without a generator,
+a random operation creates a local stream seeded from system entropy.
+
+```python
+from rivet import Generator, Tensor
+
+rng = Generator(17)
+x = Tensor.apply("rand", [], shape=(2, 3), rng=rng)
+columns = Tensor.apply("iter_dim", [x], dim=-1)
+assert next(columns).same_storage(x)
+indices = Tensor([2, 0], dtype="int64")
+selected = Tensor.apply("advanced_index", [x], indices=(slice(None), indices))
+assert selected.shape == (2, 2)
+```
+
+### Exclusive updates
+
+Use `ExclusiveTensor::apply_ops()` or `OpDef::can_apply_exclusive()` to
+discover mutations. Rust callers can transfer a unique tensor with
+`try_into_exclusive()` or create a private contiguous copy with
+`ExclusiveTensor::copy_from_tensor`. The receiver counts as the first
+operand in the schema. The second operand has an explicit access mode.
+
+| Operations | Rust operand | Python argument |
+| --- | --- | --- |
+| `scale` | `ExclusiveOperand::None` | Omit `other` |
+| `axpy`, `axpby`, `copy_from` | `ExclusiveOperand::Read(&x)` | A `Tensor` |
+| `rotate`, `swap` | `ExclusiveOperand::Write(&mut y)` | A distinct `ExclusiveTensor` |
+
+Python's `ExclusiveTensor(source)` copies logical elements once so the
+source and its existing views stay immutable. Updates mutate that private
+allocation. Calling `into_tensor()` transfers it to an immutable tensor
+without another copy and consumes the exclusive handle.
+
+```python
+from rivet import ExclusiveTensor, Tensor
+
+x = Tensor.ones((2, 3))
+dest = ExclusiveTensor(x)
+dest.apply("scale", alpha=2.0)
+dest.apply("axpy", x, alpha=3.0)
+result = dest.into_tensor()
+assert result.numpy().tolist() == [[5.0] * 3] * 2
+```
 
 ### Matrix, spectral and spatial operations
 

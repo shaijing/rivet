@@ -9,14 +9,15 @@ cpu_kernels! { KERNELS;
     F32_F64 => [
         NormL1: Structured, Outer: Structured, Addmm: Structured, Addmv: Structured,
         Addr: Structured, Gram: Structured, SymmetricMatmul: Structured, SymmetricMv: Structured,
-        TriangularSolve: Structured, Axpy, Scale, SymmetricRank1Update: Structured,
-        SymmetricRank2Update: Structured, GramUpdate: Structured,
-        SymmetricRank2kUpdate: Structured, Baddbmm: Structured, Addbmm: Structured,
-        SymmetricMatmulWithSide: Structured, TriangularMatmul: Structured,
+        TriangularSolve: Structured, Axpy: Exclusive, Scale: Exclusive,
+        SymmetricRank1Update: Structured, SymmetricRank2Update: Structured,
+        GramUpdate: Structured, SymmetricRank2kUpdate: Structured, Baddbmm: Structured,
+        Addbmm: Structured, SymmetricMatmulWithSide: Structured, TriangularMatmul: Structured,
         TriangularMatmulWithOptions: Structured, TriangularMv: Structured,
         TriangularSolveWithOptions: Structured, MatrixCopy: Structured, ArgMaxAbs: Structured,
-        Axpby, CopyFrom, Rotate, Swap, BatchMv: Structured, BatchAddmv: Structured,
-        BatchTriangularSolve: Structured, BatchTriangularSolveVector: Structured,
+        Axpby: Exclusive, CopyFrom: Exclusive, Rotate: Exclusive, Swap: Exclusive,
+        BatchMv: Structured, BatchAddmv: Structured, BatchTriangularSolve: Structured,
+        BatchTriangularSolveVector: Structured,
     ],
 }
 

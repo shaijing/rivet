@@ -95,8 +95,8 @@ pub(super) fn roll(
 }
 
 #[pyclass(module = "rivet", name = "_TensorDimIter")]
-struct PyDimIter {
-    iter: TensorDimIter,
+pub(super) struct PyDimIter {
+    pub(super) iter: TensorDimIter,
 }
 
 #[pymethods]

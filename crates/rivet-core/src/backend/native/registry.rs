@@ -10,6 +10,8 @@ pub(super) const MASK: &[DType] = &[U8];
 pub(super) const F32_F64: &[DType] = &[F32, F64];
 
 macro_rules! cpu_kernels {
+    (@dispatch $id:ident Factory) => {crate::backend::KernelDispatch::Factory(crate::backend::stateful::FactoryKernel::$id)};
+    (@dispatch $id:ident Exclusive) => {crate::backend::KernelDispatch::Exclusive(crate::backend::stateful::ExclusiveKernel::$id)};
     (@dispatch $id:ident Structured) => {crate::backend::KernelDispatch::Structured(crate::backend::structured::StructuredKernel::$id)};
     (@dispatch $id:ident) => { crate::backend::KernelDispatch::Typed };
     (@dispatch $id:ident BinaryScalar($op:ident)) => { crate::backend::KernelDispatch::BinaryScalar(crate::BinaryOp::$op) };
@@ -103,6 +105,29 @@ pub static CPU_KERNELS: [Option<KernelDef>; OpId::ALL.len()] = {
         let kind = id.definition().kind;
         let direct = id.definition().uses_kernel_dispatch();
         use crate::OpFamily;
+        assert!(
+            matches!(kind, OpKind::InPlace) == id.definition().can_apply_exclusive(),
+            "invalid exclusive signature"
+        );
+        if matches!(kind, OpKind::View | OpKind::Composite | OpKind::Factory) {
+            assert!(
+                id.definition().can_apply(),
+                "missing shared execution signature"
+            );
+        }
+        if let Some(kernel) = table[i] {
+            assert!(
+                matches!(kind, OpKind::Factory)
+                    == matches!(kernel.dispatch, crate::backend::KernelDispatch::Factory(_))
+            );
+            assert!(
+                matches!(kind, OpKind::InPlace)
+                    == matches!(
+                        kernel.dispatch,
+                        crate::backend::KernelDispatch::Exclusive(_)
+                    )
+            );
+        }
         if matches!(
             id.definition().family,
             OpFamily::Elementwise
