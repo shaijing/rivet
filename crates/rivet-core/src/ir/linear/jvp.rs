@@ -59,8 +59,7 @@ impl ProductTerm<'_> {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum JvpRule {
+crate::ops::classification! { pub(crate) JvpRule {
     DeviceCopy,
     Factor,
     FirstOrder,
@@ -73,7 +72,7 @@ pub(crate) enum JvpRule {
     Custom,
     Loop,
     Branch,
-}
+}}
 
 impl JvpRule {
     pub(crate) const fn check_arity(self, arity: Option<usize>) {

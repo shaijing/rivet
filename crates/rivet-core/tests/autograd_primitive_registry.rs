@@ -244,3 +244,46 @@ fn declaration_matrix_is_complete_and_current() {
         include_str!("../../../docs/autograd/primitive-rules.md")
     );
 }
+
+#[test]
+fn coverage_and_documentation_follow_the_probe_catalog() -> Result<()> {
+    use rivet_core::ir::PrimitiveTransform as T;
+    let registry = PrimitiveRegistry::new();
+    let reference = registry.matrix_markdown();
+    let mut names = std::collections::HashSet::new();
+    for &t in T::ALL {
+        assert!(names.insert(t.name()));
+        assert_eq!(t.name().parse::<T>()?, t);
+        assert_eq!(T::MATRIX.contains(&t), t != T::Compile);
+        assert!(reference.contains(&format!("| `{}` | {} |", t.name(), t.description())));
+    }
+    let columns = T::MATRIX
+        .iter()
+        .map(|t| t.name())
+        .collect::<Vec<_>>()
+        .join(" | ");
+    assert!(reference.contains(&format!("| {columns} |")));
+    let operations = registry.operation_matrix_markdown(&Device::Cpu, DType::F32, 1)?;
+    assert!(operations.contains(&format!("| API | {columns} |")));
+    assert_eq!(
+        operations,
+        include_str!("../../../docs/autograd/operation-catalog.md")
+    );
+    for row in registry.capability_matrix() {
+        assert!(
+            row.coverage()
+                .eq(T::MATRIX.iter().map(|&t| (t, row.restriction(t))))
+        );
+        if row.name == "mul" {
+            assert_eq!(row.algorithm(T::Jvp), Some("Bilinear"));
+            assert_eq!(row.algorithm(T::Linearize), Some("Direct"));
+        }
+    }
+    for row in registry.operation_catalog(&Device::Cpu, DType::F16, 1)? {
+        assert!(
+            row.coverage()
+                .eq(T::MATRIX.iter().map(|&t| (t, row.restriction(t))))
+        );
+    }
+    Ok(())
+}

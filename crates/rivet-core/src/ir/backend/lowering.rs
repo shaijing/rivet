@@ -11,6 +11,15 @@ pub enum LoweringRule {
     Unsupported(&'static str),
 }
 impl LoweringRule {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Kernel => "kernel",
+            Self::Inline => "inline",
+            Self::Host => "host",
+            Self::Unsupported(_) => "unsupported",
+        }
+    }
+
     pub fn restriction(self) -> Option<&'static str> {
         if let Self::Unsupported(reason) = self {
             Some(reason)

@@ -2,15 +2,13 @@
 //! missing registration a build error. No global map is read by execution.
 use super::Primitive;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AbstractEvalRule {
+crate::ops::classification! { pub AbstractEvalRule {
     Preserve,
     Binary,
     Matrix,
     Specific,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinearizeRule {
+}}
+crate::ops::classification! { pub LinearizeRule {
     Factor,
     FirstOrder,
     Zero,
@@ -22,9 +20,8 @@ pub enum LinearizeRule {
     Checkpoint,
     Custom,
     Loop,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BatchingRule {
+}}
+crate::ops::classification! { pub BatchingRule {
     Factor,
     Shared,
     Random,
@@ -43,9 +40,8 @@ pub enum BatchingRule {
     Branch,
     Custom,
     Checkpoint,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JetRule {
+}}
+crate::ops::classification! { pub JetRule {
     Zero,
     Linear,
     Sum,
@@ -57,14 +53,12 @@ pub enum JetRule {
     Branch,
     Custom,
     Unsupported,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PartialEvalRule {
+}}
+crate::ops::classification! { pub PartialEvalRule {
     Fold,
     Runtime,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EffectRule {
+}}
+crate::ops::classification! { pub EffectRule {
     Transfer,
     Pure,
     Random,
@@ -72,7 +66,7 @@ pub enum EffectRule {
     Loop,
     Branch,
     Checkpoint,
-}
+}}
 
 /// A family can have several attribute-dependent spellings. Index maps
 /// have both unary (zero base) and binary (explicit base) forms.

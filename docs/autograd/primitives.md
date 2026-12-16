@@ -195,9 +195,26 @@ impl DiagonalRule for Rule {
 
 共享目录生成无属性操作的按名构造和双向 IR 编解码。`rivet_core::ir::portable` 负责方言与带属性的编解码。[内置规则表](../../crates/rivet-core/src/ir/registry/rules.rs)选择形状推断、线性化、批处理、Taylor 展开、部分求值和效果规则。[后端规则](../../crates/rivet-core/src/ir/backend/lowering.rs)分别选择 Native 和 CUDA 的实现路径或明确拒绝原因。
 
+### 查询能力与生成文档
+
+Rust 的 `PrimitiveTransform::ALL` 提供全部变换，`MATRIX` 指定自动探测顺序。`name()` 与 `description()` 来自[同一份声明](../../crates/rivet-core/src/ir/registry.rs)。Python 使用 `PrimitiveRegistry.transform_descriptions()` 取得名称与说明。
+
 - `registry.capability_matrix()` 列出内置名称和参数个数对应的规则。零底转置与显式基底的加法操作可能同名。
 - `definition.matrix()` 对具体签名探测各项变换，结果包含不支持的原因。`native` 和 `cuda` 检查默认降级路径，不调用编译器或探测显卡。需要验证实际原生编译时单独查询 `compile`。
-- [生成的能力矩阵](primitive-rules.md)由 `python bench/validation/check_primitive_rules.py` 更新。CI 核对文档，并对每行运行[代表性签名测试](../../tests/autograd/validation/test_primitive_rules.py)。提交前可用 `python bench/validation/check_primitive_rules.py --check` 检查同步状态。
+- `PrimitiveRule.coverage()` 和 `OperationCapability.coverage()` 按相同顺序列出声明级限制。Python 返回字典，Rust 返回迭代器。`None` 表示声明层未发现限制。操作目录还考虑设备调用形式、数据类型和分解依赖。
+- `PrimitiveRule.algorithm()` 返回该变换的规则名称。没有独立选择器的变换返回 `None`，例如 VJP 通过转置线性程序生成。
+
+```python
+from rivet.autograd import Primitive, PrimitiveRegistry
+
+registry = PrimitiveRegistry()
+rule = Primitive("mul").rule
+assert rule.algorithm("jvp") == "Bilinear"
+assert rule.coverage()["jvp"] is None
+assert registry.operation("add", "float16").coverage()["native"] is not None
+```
+
+修改 Rust 声明后，先用 `maturin develop -j 12` 重建扩展，再运行 `python bench/validation/check_primitive_rules.py`。脚本同步更新[原语规则](primitive-rules.md)、[操作目录](operation-catalog.md)和 Python 类型声明中的 `_PrimitiveTransform`。提交前运行 `python bench/validation/check_primitive_rules.py --check` 检查漂移。[代表性签名测试](../../tests/autograd/validation/test_primitive_rules.py)逐行核对实际变换结果。
 
 ## 用分解注册二次函数
 

@@ -182,3 +182,30 @@ def test_backend_lowering_is_local_and_checked_before_caching():
     assert backends.lower("interpreter", new).fingerprint == before.fingerprint
     other = r.definition(Primitive("add"), [s, s])
     assert backends.compile_primitive("native", other)(x, x).item() == 6
+
+
+def test_declaration_coverage_and_descriptions_share_probe_order():
+    registry = PrimitiveRegistry()
+    descriptions = registry.transform_descriptions()
+    assert all(descriptions.values())
+    assert "compile" in descriptions
+    automatic = [name for name in descriptions if name != "compile"]
+    for rule in registry.capability_matrix():
+        assert list(rule.coverage()) == automatic
+        assert rule.coverage() == {t: rule.restriction(t) for t in automatic}
+        assert rule.algorithm("infer") == rule.abstract_eval
+        assert rule.algorithm("linearize") == rule.linearize
+        assert rule.algorithm("jvp") == rule.jvp
+        assert rule.algorithm("vmap") == rule.batching
+        assert rule.algorithm("jet") == rule.jet
+        assert rule.algorithm("partial_eval") == rule.partial_eval
+        assert rule.algorithm("effects") == rule.effects
+        assert rule.algorithm("native") == rule.native
+        assert rule.algorithm("cuda") == rule.cuda
+        assert rule.algorithm("execute") is None
+    assert Primitive("mul").rule.jvp == "Bilinear"
+    with pytest.raises(ValueError):
+        Primitive("mul").rule.algorithm("unknown")
+    for row in registry.operation_catalog("float16"):
+        assert list(row.coverage()) == automatic
+        assert row.coverage() == {t: row.restriction(t) for t in automatic}

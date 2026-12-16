@@ -61,61 +61,51 @@ impl<'a> From<&'a PrimitiveId> for PrimitiveRef<'a> {
     }
 }
 
-/// Transform probes are applied to the exact input signature and attributes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PrimitiveTransform {
-    Infer,
-    Execute,
-    Linearize,
-    Jvp,
-    Vjp,
-    Grad,
-    /// Leading batch axis of size two on all inputs and outputs.
-    Vmap,
-    Jet,
-    PartialEval,
-    Effects,
-    /// Structural lowering checks, without running a compiler or device.
-    Native,
-    Cuda,
-    /// Invokes the native compiler, including its host toolchain checks.
-    Compile,
+// One declaration drives query spellings, automatic probe order and the
+// reference tables. Compilation always requires an explicit request.
+macro_rules! transforms {
+    ($($variant:ident $name:literal $description:literal;)+
+     @explicit $manual:ident $manual_name:literal $manual_description:literal;) => {
+        /// Transform probes are applied to the exact input signature and attributes.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum PrimitiveTransform {
+            $(#[doc = $description] $variant,)+
+            #[doc = $manual_description] $manual,
+        }
+
+        impl PrimitiveTransform {
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+ Self::$manual];
+            pub const MATRIX: &'static [Self] = &[$(Self::$variant,)+];
+            pub const fn name(self) -> &'static str {
+                match self { $(Self::$variant => $name,)+ Self::$manual => $manual_name }
+            }
+            pub const fn description(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $description,)+
+                    Self::$manual => $manual_description,
+                }
+            }
+        }
+    };
+}
+
+transforms! {
+    Infer "infer" "Validate the inferred input and output specifications.";
+    Execute "execute" "Validate the executable program without running tensor kernels.";
+    Linearize "linearize" "Build a linear map at the supplied primal signature.";
+    Jvp "jvp" "Construct and validate a forward derivative program.";
+    Vjp "vjp" "Construct and validate a reverse derivative program.";
+    Grad "grad" "Differentiate a single scalar result.";
+    Vmap "vmap" "Map a leading axis of size two with implicit randomness disabled.";
+    Jet "jet" "Build a second-order Taylor program with factorial scaling.";
+    PartialEval "partial_eval" "Partition alternating known inputs with both save and recompute policies.";
+    Effects "effects" "Collect program effects, including nested regions.";
+    Native "native" "Check native lowering without invoking a compiler.";
+    Cuda "cuda" "Check CUDA lowering without requiring a driver or device.";
+    @explicit Compile "compile" "Invoke the native compiler, including host toolchain checks.";
 }
 
 impl PrimitiveTransform {
-    /// Matrix probes never invoke a compiler. Compile is an explicit opt-in.
-    pub const MATRIX: &[Self] = &[
-        Self::Infer,
-        Self::Execute,
-        Self::Linearize,
-        Self::Jvp,
-        Self::Vjp,
-        Self::Grad,
-        Self::Vmap,
-        Self::Jet,
-        Self::PartialEval,
-        Self::Effects,
-        Self::Native,
-        Self::Cuda,
-    ];
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Infer => "infer",
-            Self::Execute => "execute",
-            Self::Linearize => "linearize",
-            Self::Jvp => "jvp",
-            Self::Vjp => "vjp",
-            Self::Grad => "grad",
-            Self::Vmap => "vmap",
-            Self::Jet => "jet",
-            Self::PartialEval => "partial_eval",
-            Self::Effects => "effects",
-            Self::Native => "native",
-            Self::Cuda => "cuda",
-            Self::Compile => "compile",
-        }
-    }
-
     fn check(self, definition: &PrimitiveDefinition) -> Result<()> {
         let program = definition.program();
         match self {
@@ -167,10 +157,9 @@ impl PrimitiveTransform {
 impl std::str::FromStr for PrimitiveTransform {
     type Err = Error;
     fn from_str(s: &str) -> Result<Self> {
-        Self::MATRIX
+        Self::ALL
             .iter()
             .copied()
-            .chain([Self::Compile])
             .find(|t| t.name() == s)
             .ok_or_else(|| invalid("unknown primitive transform"))
     }

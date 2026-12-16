@@ -171,18 +171,17 @@ impl PyPrimitiveRegistry {
 
 use super::Tree;
 use pyo3::types::PyTuple;
-use rivet_core::ir::{LoweringRule, PrimitiveDefinition, PrimitiveRule};
+use pyo3::types::{IntoPyDict, PyDict};
+use rivet_core::ir::{PrimitiveDefinition, PrimitiveRule, PrimitiveTransform};
 
 /// Static rule coverage. Restrictions describe the family, not a particular signature.
 #[pyclass(name = "PrimitiveRule", module = "rivet.autograd", frozen)]
 pub(super) struct PyRule(pub(super) PrimitiveRule);
-fn lowering(rule: LoweringRule) -> &'static str {
-    match rule {
-        LoweringRule::Kernel => "kernel",
-        LoweringRule::Inline => "inline",
-        LoweringRule::Host => "host",
-        LoweringRule::Unsupported(_) => "unsupported",
-    }
+pub(super) fn coverage_dict(
+    py: Python<'_>,
+    rows: impl Iterator<Item = (PrimitiveTransform, Option<&'static str>)>,
+) -> PyResult<Bound<'_, PyDict>> {
+    rows.map(|(t, reason)| (t.name(), reason)).into_py_dict(py)
 }
 #[pymethods]
 impl PyRule {
@@ -199,36 +198,48 @@ impl PyRule {
         self.0.rules.version
     }
     #[getter]
-    fn abstract_eval(&self) -> String {
-        format!("{:?}", self.0.rules.abstract_eval)
+    fn abstract_eval(&self) -> &'static str {
+        self.0.rules.abstract_eval.name()
     }
     #[getter]
-    fn linearize(&self) -> String {
-        format!("{:?}", self.0.rules.linearize)
+    fn linearize(&self) -> &'static str {
+        self.0.rules.linearize.name()
     }
     #[getter]
-    fn batching(&self) -> String {
-        format!("{:?}", self.0.rules.batching)
+    fn batching(&self) -> &'static str {
+        self.0.rules.batching.name()
     }
     #[getter]
-    fn partial_eval(&self) -> String {
-        format!("{:?}", self.0.rules.partial_eval)
+    fn partial_eval(&self) -> &'static str {
+        self.0.rules.partial_eval.name()
     }
     #[getter]
-    fn effects(&self) -> String {
-        format!("{:?}", self.0.rules.effects)
+    fn effects(&self) -> &'static str {
+        self.0.rules.effects.name()
     }
     #[getter]
-    fn jet(&self) -> String {
-        format!("{:?}", self.0.rules.jet)
+    fn jet(&self) -> &'static str {
+        self.0.rules.jet.name()
     }
     #[getter]
     fn native(&self) -> &'static str {
-        lowering(self.0.native())
+        self.0.native().name()
     }
     #[getter]
     fn cuda(&self) -> &'static str {
-        lowering(self.0.cuda())
+        self.0.cuda().name()
+    }
+    #[getter]
+    fn jvp(&self) -> &'static str {
+        self.0
+            .algorithm(PrimitiveTransform::Jvp)
+            .expect("JVP selector")
+    }
+    fn algorithm(&self, transform: &str) -> PyResult<Option<&'static str>> {
+        Ok(self.0.algorithm(transform.parse().map_err(failure)?))
+    }
+    fn coverage<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        coverage_dict(py, self.0.coverage())
     }
     fn restriction(&self, transform: &str) -> PyResult<Option<&'static str>> {
         Ok(self.0.restriction(transform.parse().map_err(failure)?))
@@ -316,6 +327,13 @@ impl PyDefinition {
 
 #[pymethods]
 impl PyPrimitiveRegistry {
+    #[staticmethod]
+    fn transform_descriptions(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+        PrimitiveTransform::ALL
+            .iter()
+            .map(|t| (t.name(), t.description()))
+            .into_py_dict(py)
+    }
     fn capability_matrix(&self) -> Vec<PyRule> {
         self.inner
             .capability_matrix()

@@ -93,8 +93,8 @@ impl PySchema {
         self.0.category.name()
     }
     #[getter]
-    fn effects(&self) -> String {
-        format!("{:?}", self.0.effects)
+    fn effects(&self) -> &'static str {
+        self.0.effects.name()
     }
     #[getter]
     fn kernel(&self) -> &'static str {
@@ -158,6 +158,9 @@ impl PyCapability {
     #[getter]
     fn rules(&self) -> Vec<PyRule> {
         self.0.rules.iter().copied().map(PyRule).collect()
+    }
+    fn coverage<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        super::registry::coverage_dict(py, self.0.coverage())
     }
     fn restriction(&self, transform: &str) -> PyResult<Option<&'static str>> {
         Ok(self.0.restriction(transform.parse().map_err(failure)?))

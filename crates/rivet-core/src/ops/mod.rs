@@ -6,6 +6,7 @@ mod device;
 pub(crate) use device::device_operations;
 mod schema;
 mod semantics;
+pub(crate) use schema::classification;
 pub use schema::*;
 pub use semantics::*;
 

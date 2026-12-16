@@ -38,9 +38,9 @@ impl std::fmt::Display for Arity {
 }
 
 macro_rules! classification {
-    ($name:ident { $($variant:ident,)* }) => {
+    ($vis:vis $name:ident { $($variant:ident,)* }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum $name { $($variant,)* }
+        $vis enum $name { $($variant,)* }
         impl $name {
             pub const fn name(self)->&'static str {
                 match self {$(Self::$variant=>stringify!($variant),)*}
@@ -48,7 +48,8 @@ macro_rules! classification {
         }
     };
 }
-classification! { Category {
+pub(crate) use classification;
+classification! { pub Category {
     Elementwise,
     Comparison,
     Reduction,
@@ -68,7 +69,7 @@ classification! { Category {
     Structural,
     Quantization,
 }}
-classification! { KernelFamily {
+classification! { pub KernelFamily {
     Unary,
     Binary,
     Comparison,
@@ -89,14 +90,13 @@ classification! { KernelFamily {
     Composite,
     None,
 }}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Effects {
+classification! { pub Effects {
     Pure,
     Random,
     Guard,
     Nested,
     Transfer,
-}
+}}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Implementation {
     Primitive(OpKind),
