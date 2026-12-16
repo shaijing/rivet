@@ -4,18 +4,31 @@ use crate::{OpId, OpParams, Result, TensorElement};
 
 macro_rules! numeric_ops {
     (
-        unary { $($u:ident => $name:ident;)+ }
-        pair { $($p:ident, $ps:ident => $pair:ident, $scalar:ident;)+ }
+        unary { $($u_id:literal: $u:ident => $name:ident;)+ }
+        pair { $($p_id:literal: $p:ident, $ps_id:literal: $ps:ident => $pair:ident, $scalar:ident;)+ }
     ) => {
         super::define_ops! { Numerics;
-            Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Axis;
-            LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Axis;
-            MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Axis;
-            LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Native;
-            Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Planned;
-            $($u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Native;)+
-            $($p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Native;
-              $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, scalar;)+
+            /// Normalize each lane along `dim`. Infinite maxima share the probability
+            /// equally. Any NaN makes the full lane NaN.
+            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Axis, auto;
+            /// Compute log probabilities directly from centered values, including
+            /// logits for which the ordinary softmax would underflow.
+            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Axis, auto;
+            /// U8 nonzero entries participate. Masked positions are always zero,
+            /// including in lanes with no enabled positions or with an active NaN.
+            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Axis, auto;
+            165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Native;
+            /// Raise bases to broadcastable integer exponents. Floating bases accept
+            /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
+            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Planned, auto;
+            $(
+                /// Apply the operation elementwise, preserving the input dtype.
+                $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Native, auto;
+            )+
+            $(
+              /// Apply the operation with a broadcastable tensor of the same dtype.
+              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Native, auto;
+              $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, scalar;)+
         }
 
         #[derive(Clone, Copy)]
@@ -25,17 +38,6 @@ macro_rules! numeric_ops {
 
         impl Tensor {
             $(
-                /// Apply the operation elementwise, preserving the input dtype.
-                pub fn $name(&self) -> Result<Self> {
-                    Self::apply_tensor(OpId::$u,&[self])
-                }
-            )+
-            $(
-                /// Apply the operation with a broadcastable tensor of the same dtype.
-                pub fn $pair(&self, other: &Self) -> Result<Self> {
-                    Self::apply_tensor(OpId::$p,&[self,other])
-                }
-
                 #[doc = concat!("Apply [`Self::", stringify!($pair), "`] with a scalar in the input dtype.")]
                 pub fn $scalar<T: TensorElement>(&self, value: T) -> Result<Self> {
                     self.$pair(&Self::full(value, (), self.device())?)
@@ -47,69 +49,44 @@ macro_rules! numeric_ops {
 
 numeric_ops! {
     unary {
-        Sigmoid => sigmoid;
-        Sin => sin;
-        Cos => cos;
-        Tan => tan;
-        Asin => asin;
-        Acos => acos;
-        Atan => atan;
-        Sinh => sinh;
-        Cosh => cosh;
-        Tanh => tanh;
-        Asinh => asinh;
-        Acosh => acosh;
-        Atanh => atanh;
-        Erf => erf;
-        Deg2Rad => deg2rad;
-        Rad2Deg => rad2deg;
-        Relu => relu;
-        Silu => silu;
-        Gelu => gelu;
-        GeluErf => gelu_erf;
-        Softplus => softplus;
-        BitwiseNot => bitwise_not;
+        144: Sigmoid => sigmoid;
+        145: Sin => sin;
+        146: Cos => cos;
+        147: Tan => tan;
+        148: Asin => asin;
+        149: Acos => acos;
+        150: Atan => atan;
+        152: Sinh => sinh;
+        153: Cosh => cosh;
+        154: Tanh => tanh;
+        155: Asinh => asinh;
+        156: Acosh => acosh;
+        157: Atanh => atanh;
+        159: Erf => erf;
+        160: Deg2Rad => deg2rad;
+        161: Rad2Deg => rad2deg;
+        122: Relu => relu;
+        162: Silu => silu;
+        163: Gelu => gelu;
+        164: GeluErf => gelu_erf;
+        166: Softplus => softplus;
+        133: BitwiseNot => bitwise_not;
     }
     pair {
-        Atan2, Atan2Scalar => atan2, atan2_scalar;
-        Hypot, HypotScalar => hypot, hypot_scalar;
-        Remainder, RemainderScalar => remainder, remainder_scalar;
-        Fmod, FmodScalar => fmod, fmod_scalar;
-        FloorDivide, FloorDivideScalar => floor_divide, floor_divide_scalar;
-        BitwiseAnd, BitwiseAndScalar => bitwise_and, bitwise_and_scalar;
-        BitwiseOr, BitwiseOrScalar => bitwise_or, bitwise_or_scalar;
-        BitwiseXor, BitwiseXorScalar => bitwise_xor, bitwise_xor_scalar;
-        BitwiseLeftShift, BitwiseLeftShiftScalar => bitwise_left_shift, bitwise_left_shift_scalar;
-        BitwiseRightShift, BitwiseRightShiftScalar => bitwise_right_shift, bitwise_right_shift_scalar;
+        151: Atan2, 317: Atan2Scalar => atan2, atan2_scalar;
+        158: Hypot, 318: HypotScalar => hypot, hypot_scalar;
+        123: Remainder, 240: RemainderScalar => remainder, remainder_scalar;
+        124: Fmod, 241: FmodScalar => fmod, fmod_scalar;
+        125: FloorDivide, 242: FloorDivideScalar => floor_divide, floor_divide_scalar;
+        130: BitwiseAnd, 322: BitwiseAndScalar => bitwise_and, bitwise_and_scalar;
+        131: BitwiseOr, 323: BitwiseOrScalar => bitwise_or, bitwise_or_scalar;
+        132: BitwiseXor, 324: BitwiseXorScalar => bitwise_xor, bitwise_xor_scalar;
+        134: BitwiseLeftShift, 325: BitwiseLeftShiftScalar => bitwise_left_shift, bitwise_left_shift_scalar;
+        135: BitwiseRightShift, 326: BitwiseRightShiftScalar => bitwise_right_shift, bitwise_right_shift_scalar;
     }
 }
 
 impl Tensor {
-    /// Normalize each lane along `dim`. Infinite maxima share the probability
-    /// equally. Any NaN makes the full lane NaN.
-    pub fn softmax(&self, dim: usize) -> Result<Self> {
-        self.dim(dim)?;
-        Self::apply_one(OpId::Softmax, &[self], &OpParams::Dim(dim as isize))
-    }
-
-    /// Compute log probabilities directly from centered values, including
-    /// logits for which the ordinary softmax would underflow.
-    pub fn log_softmax(&self, dim: usize) -> Result<Self> {
-        self.dim(dim)?;
-        Self::apply_one(OpId::LogSoftmax, &[self], &OpParams::Dim(dim as isize))
-    }
-
-    /// U8 nonzero entries participate. Masked positions are always zero,
-    /// including in lanes with no enabled positions or with an active NaN.
-    pub fn masked_softmax(&self, mask: &Self, dim: usize) -> Result<Self> {
-        self.dim(dim)?;
-        Self::apply_one(
-            OpId::MaskedSoftmax,
-            &[self, mask],
-            &OpParams::Dim(dim as isize),
-        )
-    }
-
     /// Scale negative values by `negative_slope`.
     pub fn leaky_relu(&self, negative_slope: f64) -> Result<Self> {
         Self::apply_one(
@@ -117,11 +94,5 @@ impl Tensor {
             &[self],
             &OpParams::NegativeSlope(negative_slope),
         )
-    }
-
-    /// Raise bases to broadcastable integer exponents. Floating bases accept
-    /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
-    pub fn powi(&self, exponents: &Self) -> Result<Self> {
-        Self::apply_one(OpId::Powi, &[self, exponents], &OpParams::None)
     }
 }

@@ -1,8 +1,8 @@
 use crate::{Error, OpId, OpParams, Result, Tensor};
 
 crate::tensor::ops::define_ops! { Join;
-    Cat => Tensor::cat, Kernel, Variadic(1) -> Tensor [dim] => join, Join;
-    Stack => Tensor::stack, Kernel, Variadic(1) -> Tensor [dim] => join, Join;
+    276: Cat => Tensor::cat, Kernel, Variadic(1) -> Tensor [dim] => join, Join;
+    277: Stack => Tensor::stack, Kernel, Variadic(1) -> Tensor [dim] => join, Join;
 }
 
 impl Tensor {

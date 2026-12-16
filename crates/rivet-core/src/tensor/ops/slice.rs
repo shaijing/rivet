@@ -1,8 +1,8 @@
-use super::Tensor;
+use crate::tensor::Tensor;
 use crate::{Error, Layout, Result, Shape};
 
 crate::tensor::ops::define_ops! { Slice;
-    Slice => Tensor::slice, Composite, Fixed(1) -> Tensor [indices] => view, slice;
+    285: Slice => Tensor::slice, Composite, Fixed(1) -> Tensor [indices] => view, slice;
 }
 
 /// One component of a basic multidimensional [`Tensor::slice`] selection.
@@ -56,7 +56,10 @@ impl Tensor {
 impl Layout {
     // Select the smallest forward view first. Each reversed axis is recorded
     // in output coordinates so inserted and removed axes need no later remap.
-    pub(super) fn slice_plan(&self, indices: &[TensorIndex]) -> Result<(Self, Vec<usize>)> {
+    pub(in crate::tensor) fn slice_plan(
+        &self,
+        indices: &[TensorIndex],
+    ) -> Result<(Self, Vec<usize>)> {
         use TensorIndex::*;
         let mut consumed = 0;
         let mut inserted = 0;

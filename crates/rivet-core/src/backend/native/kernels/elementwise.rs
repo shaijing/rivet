@@ -2,9 +2,28 @@
 use super::CpuStorage;
 use super::utils::map_single;
 use crate::OpParams;
-use crate::tensor::ops::ElementwiseOp;
 use crate::{DType, Error, Layout, Result};
 use half::{bf16, f16};
+
+// This selector is internal to the CPU arithmetic loop.
+macro_rules! unary_math {
+    ($($op:ident),+) => {
+        #[derive(Clone, Copy)]
+        enum ElementwiseOp { $($op,)+ RoundTo(i32) }
+
+        impl ElementwiseOp {
+            fn name(self) -> &'static str {
+                match self {
+                    $(Self::$op => crate::OpId::$op.name(),)+
+                    Self::RoundTo(_) => crate::OpId::RoundTo.name(),
+                }
+            }
+        }
+    };
+}
+unary_math!(
+    Exp, Log, Log1p, Expm1, Sqrt, Recip, Rsqrt, Floor, Ceil, Trunc, Sign
+);
 
 cpu_kernels! { KERNELS;
     FLOATS => [
@@ -50,7 +69,7 @@ fn round_integer(value: i128, scale: i128) -> i128 {
 }
 
 impl CpuStorage {
-    pub(crate) fn elementwise(&self, layout: &Layout, op: ElementwiseOp) -> Result<Self> {
+    fn elementwise(&self, layout: &Layout, op: ElementwiseOp) -> Result<Self> {
         use ElementwiseOp::*;
         // Every supported integer fits in 19 decimal digits. A coarser
         // rounding unit than 10^19 always produces zero.

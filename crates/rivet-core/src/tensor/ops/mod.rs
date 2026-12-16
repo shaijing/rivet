@@ -1,10 +1,13 @@
 //! Tensor operations, their parameters and the shared operation registry.
 
+pub(super) mod access;
 mod advanced;
 mod basic;
+pub(super) mod construction;
 mod contractions;
+mod convert;
 mod counts;
-mod definition;
+pub(crate) mod definition;
 pub mod element;
 mod elementwise;
 pub(crate) mod execute;
@@ -12,6 +15,7 @@ pub use execute::OpResult;
 pub(crate) use params::with_op_scalar;
 pub use params::{OpParams, OpScalar};
 mod factories;
+mod index;
 pub(crate) mod infer;
 mod join;
 mod linalg;
@@ -30,9 +34,11 @@ pub(crate) mod stateful;
 pub use stateful::ExclusiveOperand;
 mod schema;
 mod sequence;
+pub(super) mod slice;
 mod spatial;
 mod spec;
 mod spectral;
+mod view;
 
 pub use advanced::{AdvancedIndex, TensorDimIter};
 pub(crate) use definition::define_ops;
@@ -52,7 +58,6 @@ pub use spatial::{
 pub use spec::{InferOptions, InferredTensor, OutputSpec, TensorSpec};
 pub use spectral::{FftNorm, StftOptions};
 
-pub(crate) use elementwise::ElementwiseOp;
 pub(crate) use linalg::{RankOptions, RankUpdate};
 pub(crate) use masks::Tolerance;
 pub(crate) use numerics::{Pair, Unary};

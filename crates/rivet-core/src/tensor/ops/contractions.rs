@@ -6,11 +6,11 @@ use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 crate::tensor::ops::define_ops! { Contractions;
-    Tensordot => Tensor::tensordot, Kernel, Fixed(2) -> Tensor [left, right] => contraction, Structured;
-    Einsum => Tensor::einsum, Composite, Variadic(1) -> Tensor [equation] => contraction, einsum;
-    LayerNorm => Tensor::layer_norm, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps] => contraction, Structured;
-    RmsNorm => Tensor::rms_norm, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps] => contraction, Structured;
-    TensordotAxes => Tensor::tensordot_axes, Composite, Fixed(2) -> Tensor [count] => contraction, count;
+    189: Tensordot => Tensor::tensordot, Kernel, Fixed(2) -> Tensor [left, right] => contraction, Structured;
+    190: Einsum => Tensor::einsum, Composite, Variadic(1) -> Tensor [equation] => contraction, einsum;
+    191: LayerNorm => Tensor::layer_norm, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps] => contraction, Structured;
+    192: RmsNorm => Tensor::rms_norm, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps] => contraction, Structured;
+    321: TensordotAxes => Tensor::tensordot_axes, Composite, Fixed(2) -> Tensor [count] => contraction, count;
 }
 
 fn invalid(op: &'static str, reason: &'static str) -> Error {

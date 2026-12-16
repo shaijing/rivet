@@ -449,3 +449,45 @@ fn bound_methods_validate_streams_and_preserve_draw_order() -> Result<()> {
     assert_eq!(stream.next_u64(), reference.next_u64());
     Ok(())
 }
+
+#[test]
+fn registered_clamp_matches_typed_calls_on_strided_inputs() -> Result<()> {
+    use rivet_core::OpScalar;
+    let x = Tensor::arange(-3i32, 3, &Device::Cpu)?
+        .reshape((2, 3))?
+        .t()?;
+    for (min, max) in [(-1, 1), (1, -1)] {
+        let params = OpParams::Clamp {
+            min: OpScalar::I32(min),
+            max: OpScalar::I32(max),
+        };
+        let OpResult::Tensor(result) = Tensor::apply(OpId::Clamp, &[&x], &params)? else {
+            panic!("expected tensor")
+        };
+        assert_eq!(result.to_vec::<i32>()?, x.clamp(min, max)?.to_vec::<i32>()?);
+    }
+    let mixed = OpParams::Clamp {
+        min: OpScalar::I32(0),
+        max: OpScalar::F32(1.),
+    };
+    assert!(matches!(
+        Tensor::apply(OpId::Clamp, &[&x], &mixed),
+        Err(Error::DTypeMismatch {
+            lhs: DType::I32,
+            rhs: DType::F32
+        })
+    ));
+    Ok(())
+}
+
+#[test]
+fn declaration_slots_preserve_public_order_and_name_lookup() {
+    for (slot, &id) in OpId::all().iter().enumerate() {
+        assert_eq!(id as usize, slot);
+        assert_eq!(id.definition().id, id);
+        assert_eq!(id.name().parse::<OpId>().unwrap(), id);
+    }
+    assert_eq!(OpId::Matmul as u16, 0);
+    assert_eq!(OpId::LogSumExp as u16, 1);
+    assert_eq!(OpId::MaxDims as u16, 362);
+}

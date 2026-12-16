@@ -3,23 +3,23 @@ use crate::tensor::Tensor;
 use crate::{Error, Result};
 
 crate::tensor::ops::define_ops! { Ordering;
-    Argsort => Tensor::argsort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured;
-    Sort => Tensor::sort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured;
-    SortWithIndices => Tensor::sort_with_indices, Kernel, Fixed(1) -> Pair [dim, descending] => order, Structured;
-    TopK => Tensor::topk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured;
-    TopKWithIndices => Tensor::topk_with_indices, Kernel, Fixed(1) -> Pair [k, dim, largest, sorted] => order, Structured;
-    ArgTopK => Tensor::argtopk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured;
-    MinWithIndices => Tensor::min_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Structured;
-    MaxWithIndices => Tensor::max_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Structured;
-    Median => Tensor::median, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured;
-    MedianWithIndices => Tensor::median_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Structured;
-    Quantile => Tensor::quantile, Kernel, Fixed(1) -> Tensor [q, dim, keepdim] => reduce, Structured;
-    Percentile => Tensor::percentile, Kernel, Fixed(1) -> Tensor [p, dim, keepdim] => reduce, Structured;
-    NanMin => Tensor::nan_min, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured;
-    NanMax => Tensor::nan_max, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured;
-    NanSum => Tensor::nan_sum, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured;
-    NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured;
-    ArgsortLastDim => Tensor::argsort_last_dim, Kernel, Fixed(1) -> Tensor [descending] => order, Structured;
+    74: Argsort => Tensor::argsort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured;
+    75: Sort => Tensor::sort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured;
+    76: SortWithIndices => Tensor::sort_with_indices, Kernel, Fixed(1) -> Pair [dim, descending] => order, Structured;
+    77: TopK => Tensor::topk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured;
+    78: TopKWithIndices => Tensor::topk_with_indices, Kernel, Fixed(1) -> Pair [k, dim, largest, sorted] => order, Structured;
+    79: ArgTopK => Tensor::argtopk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured;
+    80: MinWithIndices => Tensor::min_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Structured;
+    81: MaxWithIndices => Tensor::max_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Structured;
+    82: Median => Tensor::median, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured;
+    83: MedianWithIndices => Tensor::median_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Structured;
+    84: Quantile => Tensor::quantile, Kernel, Fixed(1) -> Tensor [q, dim, keepdim] => reduce, Structured;
+    85: Percentile => Tensor::percentile, Kernel, Fixed(1) -> Tensor [p, dim, keepdim] => reduce, Structured;
+    86: NanMin => Tensor::nan_min, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured;
+    87: NanMax => Tensor::nan_max, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured;
+    88: NanSum => Tensor::nan_sum, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured;
+    89: NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured;
+    311: ArgsortLastDim => Tensor::argsort_last_dim, Kernel, Fixed(1) -> Tensor [descending] => order, Structured;
 }
 
 #[derive(Clone, Copy)]

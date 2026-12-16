@@ -6,12 +6,12 @@ use crate::{Error, Result};
 use crate::{OpId, OpParams};
 
 crate::tensor::ops::define_ops! { Spectral;
-    Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
-    FftComplex => Tensor::fft_complex, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
-    Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
-    Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
-    Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
-    Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op, Structured;
+    203: Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
+    204: FftComplex => Tensor::fft_complex, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
+    205: Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
+    206: Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
+    207: Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
+    208: Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op, Structured;
 }
 
 /// Scaling of a forward or inverse transform of length n.

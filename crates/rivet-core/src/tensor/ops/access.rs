@@ -1,11 +1,11 @@
-use super::{ExclusiveTensor, Tensor, Tensor_, TensorId};
 use crate::Storage;
 use crate::backend::native::CpuStorageRef;
+use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId};
 use crate::{DType, Error, Layout, Result, TensorElement};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Access;
-    FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view, unary;
+    298: FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view, unary;
 }
 
 /// Validated, read-only CPU tensor metadata. The pointer is valid only while
@@ -360,7 +360,7 @@ impl Tensor {
         self.reshape(vec![self.elem_count()])
     }
 
-    pub(super) fn with_storage<R>(
+    pub(in crate::tensor) fn with_storage<R>(
         &self,
         f: impl FnOnce(&Storage, &Layout) -> Result<R>,
     ) -> Result<R> {

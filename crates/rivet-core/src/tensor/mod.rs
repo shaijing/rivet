@@ -25,24 +25,18 @@ macro_rules! numeric_type {
     }};
 }
 
-mod access;
 mod axis;
 pub(crate) use axis::resolve as resolve_axis;
-mod construction;
-mod convert;
 mod device;
 mod dtype;
-mod index;
 #[cfg(feature = "tensor-io")]
 mod io;
 mod layout;
 pub mod ops;
 mod output;
 mod shape;
-mod slice;
 mod storage;
 mod strided_index;
-mod view;
 
 pub use device::{Device, DeviceLocation};
 pub use dtype::{DType, TensorElement, WithDType};
@@ -57,9 +51,9 @@ pub use shape::Shape;
 pub use storage::Storage;
 pub use strided_index::StridedIndex;
 
-pub use access::CpuTensorView;
-pub use construction::RangeElement;
-pub use slice::TensorIndex;
+pub use ops::access::CpuTensorView;
+pub use ops::construction::RangeElement;
+pub use ops::slice::TensorIndex;
 
 pub(crate) use dtype::for_each_dtype;
 pub(crate) use layout::ValidatedValues;

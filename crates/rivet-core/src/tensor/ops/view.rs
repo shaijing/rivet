@@ -1,28 +1,28 @@
-use super::Tensor;
+use crate::tensor::Tensor;
 use crate::{Error, Layout, Result, Shape};
 
 crate::tensor::ops::define_ops! { View;
-    Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, roll;
-    Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view, split;
-    Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view, repeat_sizes;
-    Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, narrow;
-    Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, index;
-    GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, index_axis;
-    Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, axis;
-    Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view, insert_axis;
-    Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view, two_axes;
-    Permute => Tensor::permute, View, Fixed(1) -> Tensor [dims] => view, axes;
-    T => Tensor::t, View, Fixed(1) -> Tensor [] => view, unary;
-    BroadcastAs => Tensor::broadcast_as, View, Fixed(1) -> Tensor [shape] => view, shape;
-    BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view, shape;
-    Expand => Tensor::expand, View, Fixed(1) -> Tensor [shape] => view, shape;
-    Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view, flatten_axes;
-    FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view, flatten_axis;
-    FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view, flatten_axis;
-    View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view, shape;
-    ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view, infer_shape;
-    Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view, shape;
-    ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view, infer_shape;
+    106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, roll;
+    279: Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view, split;
+    280: Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view, repeat_sizes;
+    284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, narrow;
+    286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, index;
+    287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, index_axis;
+    288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, axis;
+    290: Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view, insert_axis;
+    291: Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view, two_axes;
+    292: Permute => Tensor::permute, View, Fixed(1) -> Tensor [dims] => view, axes;
+    293: T => Tensor::t, View, Fixed(1) -> Tensor [] => view, unary;
+    294: BroadcastAs => Tensor::broadcast_as, View, Fixed(1) -> Tensor [shape] => view, shape;
+    295: BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view, shape;
+    296: Expand => Tensor::expand, View, Fixed(1) -> Tensor [shape] => view, shape;
+    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view, flatten_axes;
+    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view, flatten_axis;
+    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view, flatten_axis;
+    301: View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view, shape;
+    302: ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view, infer_shape;
+    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view, shape;
+    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view, infer_shape;
 }
 
 /// Match output dimensions against runs of input axes whose logical elements

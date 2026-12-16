@@ -1,17 +1,17 @@
-use super::{Tensor, Tensor_};
 use crate::Storage;
+use crate::tensor::{Tensor, Tensor_};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
 use std::ops::Add;
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Construction;
-    Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory, Factory;
-    Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory, Factory;
-    Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory;
-    Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory;
-    ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory;
-    OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory;
-    ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory, Factory;
+    31: Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory, Factory;
+    32: Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory, Factory;
+    271: Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory;
+    272: Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory;
+    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory;
+    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory;
+    275: ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory, Factory;
 }
 
 /// Numeric element contract used by [`Tensor::arange`] and
@@ -123,7 +123,7 @@ impl Tensor {
         device: Device,
     ) -> Self {
         Self(Arc::new(Tensor_ {
-            id: super::TensorId::new(),
+            id: crate::tensor::TensorId::new(),
             storage,
             layout,
             dtype,
@@ -131,7 +131,7 @@ impl Tensor {
         }))
     }
 
-    pub(super) fn from_parts_checked(
+    pub(in crate::tensor) fn from_parts_checked(
         storage: Arc<Storage>,
         layout: Layout,
         dtype: DType,
@@ -153,7 +153,7 @@ impl Tensor {
     /// Creates a view from a layout derived from this tensor's already-valid
     /// layout. Callers must only pass layouts produced by checked view
     /// transformations such as narrow, permute, or reshape.
-    pub(super) fn with_shared_storage(&self, layout: Layout) -> Result<Self> {
+    pub(in crate::tensor) fn with_shared_storage(&self, layout: Layout) -> Result<Self> {
         // A broadcast can overflow the logical byte count even when its
         // entire backing allocation is a single element.
         layout

@@ -6,18 +6,18 @@ use crate::tensor::ValidatedValues;
 use crate::{DType, Device, Error, Layout, Result, Shape};
 
 crate::tensor::ops::define_ops! { Linear;
-    Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
-    Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear, offset;
-    Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
-    Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured;
-    Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured;
-    TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;
-    TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;
-    Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, Structured;
-    VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce, Structured;
-    Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve, Structured;
-    CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce, Structured;
-    Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured;
+    167: Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
+    168: Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear, offset;
+    169: Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
+    170: Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured;
+    171: Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured;
+    172: TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;
+    173: TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;
+    174: Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, Structured;
+    185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce, Structured;
+    186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve, Structured;
+    187: CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce, Structured;
+    188: Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured;
 }
 
 impl Tensor {

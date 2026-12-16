@@ -4,25 +4,25 @@ use crate::{DType, Error, Layout, Result, Shape, Storage, TensorElement};
 use std::ops::Range;
 
 crate::tensor::ops::define_ops! { Advanced;
-    Split => Tensor::split, View, Fixed(1) -> List [size, dim] => view, split;
-    SplitWithSizes => Tensor::split_with_sizes, View, Fixed(1) -> List [sizes, dim] => view, split_sizes;
-    MoveDim => Tensor::movedim, View, Fixed(1) -> Tensor [source, destination] => view, move_axis;
-    MoveDims => Tensor::movedims, View, Fixed(1) -> Tensor [source, destination] => view, move_axes;
-    SwapDims => Tensor::swap_dims, View, Fixed(1) -> Tensor [a, b] => view, two_axes;
-    SqueezeDims => Tensor::squeeze_dims, View, Fixed(1) -> Tensor [dims] => view, signed_axes;
-    UnsqueezeDims => Tensor::unsqueeze_dims, View, Fixed(1) -> Tensor [dims] => view, signed_axes;
-    SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve, Structured;
-    SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve, Structured;
-    Take => Tensor::take, Composite, Fixed(2) -> Tensor [dim] => indexing, pair_axis;
-    GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing, Structured;
-    ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing, Structured;
-    SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured;
-    RepeatDim => Tensor::repeat_dim, Composite, Fixed(1) -> Tensor [dim, times] => view, repeat;
-    RepeatInterleave => Tensor::repeat_interleave, Composite, Fixed(1) -> Tensor [repeats, dim] => view, split;
-    IterDim => Tensor::iter_dim, View, Fixed(1) -> Iterator [dim] => view, axis;
-    RollDims => Tensor::roll_dims, Composite, Fixed(1) -> Tensor [shifts, dims] => preserve, roll_axes;
-    AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing, advanced;
-    RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view, Structured;
+    90: Split => Tensor::split, View, Fixed(1) -> List [size, dim] => view, split;
+    91: SplitWithSizes => Tensor::split_with_sizes, View, Fixed(1) -> List [sizes, dim] => view, split_sizes;
+    92: MoveDim => Tensor::movedim, View, Fixed(1) -> Tensor [source, destination] => view, move_axis;
+    93: MoveDims => Tensor::movedims, View, Fixed(1) -> Tensor [source, destination] => view, move_axes;
+    94: SwapDims => Tensor::swap_dims, View, Fixed(1) -> Tensor [a, b] => view, two_axes;
+    95: SqueezeDims => Tensor::squeeze_dims, View, Fixed(1) -> Tensor [dims] => view, signed_axes;
+    96: UnsqueezeDims => Tensor::unsqueeze_dims, View, Fixed(1) -> Tensor [dims] => view, signed_axes;
+    97: SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve, Structured;
+    98: SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve, Structured;
+    99: Take => Tensor::take, Composite, Fixed(2) -> Tensor [dim] => indexing, pair_axis;
+    100: GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing, Structured;
+    101: ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing, Structured;
+    102: SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured;
+    103: RepeatDim => Tensor::repeat_dim, Composite, Fixed(1) -> Tensor [dim, times] => view, repeat;
+    104: RepeatInterleave => Tensor::repeat_interleave, Composite, Fixed(1) -> Tensor [repeats, dim] => view, split;
+    105: IterDim => Tensor::iter_dim, View, Fixed(1) -> Iterator [dim] => view, axis;
+    107: RollDims => Tensor::roll_dims, Composite, Fixed(1) -> Tensor [shifts, dims] => preserve, roll_axes;
+    108: AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing, advanced;
+    281: RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view, Structured;
 }
 
 /// Mix basic slice components with broadcastable integer tensor coordinates.

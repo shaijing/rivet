@@ -5,38 +5,40 @@ use crate::{OpId, OpParams};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Linalg;
-    NormL1 => Tensor::norm_l1, Kernel, Fixed(1) -> Tensor [] => reduce, Structured;
-    Outer => Tensor::outer, Kernel, Fixed(2) -> Tensor [] => matrix, Structured;
-    Addmm => Tensor::addmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
-    Addmv => Tensor::addmv, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
-    Addr => Tensor::addr, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
-    Gram => Tensor::gram, Kernel, Fixed(1) -> Tensor [transpose] => matrix, Structured;
-    SymmetricMatmul => Tensor::symmetric_matmul, Kernel, Fixed(2) -> Tensor [upper] => matrix, Structured;
-    SymmetricMv => Tensor::symmetric_mv, Kernel, Fixed(2) -> Tensor [upper] => matrix, Structured;
-    TriangularSolve => Tensor::triangular_solve, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix, Structured;
-    Axpy => ExclusiveTensor::axpy, InPlace, Fixed(2) -> Unit [alpha] => no_tensor, exclusive;
-    Scale => ExclusiveTensor::scale, InPlace, Fixed(1) -> Unit [alpha] => no_tensor, exclusive;
-    SymmetricRank1Update => Tensor::symmetric_rank1_update, Kernel, Fixed(2) -> Tensor [alpha, beta, upper] => matrix, Structured;
-    SymmetricRank2Update => Tensor::symmetric_rank2_update, Kernel, Fixed(3) -> Tensor [alpha, beta, upper] => matrix, Structured;
-    GramUpdate => Tensor::gram_update, Kernel, Fixed(2) -> Tensor [transpose, alpha, beta, upper] => matrix, Structured;
-    SymmetricRank2kUpdate => Tensor::symmetric_rank2k_update, Kernel, Fixed(3) -> Tensor [transpose, alpha, beta, upper] => matrix, Structured;
-    Baddbmm => Tensor::baddbmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
-    Addbmm => Tensor::addbmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
-    SymmetricMatmulWithSide => Tensor::symmetric_matmul_with_side, Kernel, Fixed(2) -> Tensor [upper, side] => matrix, Structured;
-    TriangularMatmul => Tensor::triangular_matmul, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix, Structured;
-    TriangularMatmulWithOptions => Tensor::triangular_matmul_with_options, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
-    TriangularMv => Tensor::triangular_mv, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix, Structured;
-    TriangularSolveWithOptions => Tensor::triangular_solve_with_options, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
-    MatrixCopy => Tensor::matrix_copy, Kernel, Fixed(1) -> Tensor [transpose, alpha] => matrix, Structured;
-    ArgMaxAbs => Tensor::argmax_abs, Kernel, Fixed(1) -> Index [] => no_tensor, Structured;
-    Axpby => ExclusiveTensor::axpby, InPlace, Fixed(2) -> Unit [alpha, beta] => no_tensor, exclusive;
-    CopyFrom => ExclusiveTensor::copy_from, InPlace, Fixed(2) -> Unit [] => no_tensor, exclusive;
-    Rotate => ExclusiveTensor::rotate, InPlace, Fixed(2) -> Unit [c, s] => no_tensor, exclusive;
-    Swap => ExclusiveTensor::swap, InPlace, Fixed(2) -> Unit [] => no_tensor, exclusive;
-    BatchMv => Tensor::batch_mv, Kernel, Fixed(2) -> Tensor [transpose] => matrix, Structured;
-    BatchAddmv => Tensor::batch_addmv, Kernel, Fixed(3) -> Tensor [alpha, beta, transpose] => matrix, Structured;
-    BatchTriangularSolve => Tensor::batch_triangular_solve, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
-    BatchTriangularSolveVector => Tensor::batch_triangular_solve_vector, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
+    /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
+    15: NormL1 => Tensor::norm_l1, Kernel, Fixed(1) -> Tensor [] => reduce, Structured, auto;
+    /// Computes the outer product of two CPU F32/F64 rank-1 tensors.
+    16: Outer => Tensor::outer, Kernel, Fixed(2) -> Tensor [] => matrix, Structured, auto;
+    330: Addmm => Tensor::addmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
+    331: Addmv => Tensor::addmv, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
+    332: Addr => Tensor::addr, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
+    333: Gram => Tensor::gram, Kernel, Fixed(1) -> Tensor [transpose] => matrix, Structured;
+    334: SymmetricMatmul => Tensor::symmetric_matmul, Kernel, Fixed(2) -> Tensor [upper] => matrix, Structured;
+    335: SymmetricMv => Tensor::symmetric_mv, Kernel, Fixed(2) -> Tensor [upper] => matrix, Structured;
+    336: TriangularSolve => Tensor::triangular_solve, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix, Structured;
+    337: Axpy => ExclusiveTensor::axpy, InPlace, Fixed(2) -> Unit [alpha] => no_tensor, exclusive;
+    338: Scale => ExclusiveTensor::scale, InPlace, Fixed(1) -> Unit [alpha] => no_tensor, exclusive;
+    339: SymmetricRank1Update => Tensor::symmetric_rank1_update, Kernel, Fixed(2) -> Tensor [alpha, beta, upper] => matrix, Structured;
+    340: SymmetricRank2Update => Tensor::symmetric_rank2_update, Kernel, Fixed(3) -> Tensor [alpha, beta, upper] => matrix, Structured;
+    341: GramUpdate => Tensor::gram_update, Kernel, Fixed(2) -> Tensor [transpose, alpha, beta, upper] => matrix, Structured;
+    342: SymmetricRank2kUpdate => Tensor::symmetric_rank2k_update, Kernel, Fixed(3) -> Tensor [transpose, alpha, beta, upper] => matrix, Structured;
+    343: Baddbmm => Tensor::baddbmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
+    344: Addbmm => Tensor::addbmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => matrix, Structured;
+    345: SymmetricMatmulWithSide => Tensor::symmetric_matmul_with_side, Kernel, Fixed(2) -> Tensor [upper, side] => matrix, Structured;
+    346: TriangularMatmul => Tensor::triangular_matmul, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix, Structured;
+    347: TriangularMatmulWithOptions => Tensor::triangular_matmul_with_options, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
+    348: TriangularMv => Tensor::triangular_mv, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => matrix, Structured;
+    349: TriangularSolveWithOptions => Tensor::triangular_solve_with_options, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
+    350: MatrixCopy => Tensor::matrix_copy, Kernel, Fixed(1) -> Tensor [transpose, alpha] => matrix, Structured;
+    351: ArgMaxAbs => Tensor::argmax_abs, Kernel, Fixed(1) -> Index [] => no_tensor, Structured;
+    352: Axpby => ExclusiveTensor::axpby, InPlace, Fixed(2) -> Unit [alpha, beta] => no_tensor, exclusive;
+    353: CopyFrom => ExclusiveTensor::copy_from, InPlace, Fixed(2) -> Unit [] => no_tensor, exclusive;
+    354: Rotate => ExclusiveTensor::rotate, InPlace, Fixed(2) -> Unit [c, s] => no_tensor, exclusive;
+    355: Swap => ExclusiveTensor::swap, InPlace, Fixed(2) -> Unit [] => no_tensor, exclusive;
+    356: BatchMv => Tensor::batch_mv, Kernel, Fixed(2) -> Tensor [transpose] => matrix, Structured;
+    357: BatchAddmv => Tensor::batch_addmv, Kernel, Fixed(3) -> Tensor [alpha, beta, transpose] => matrix, Structured;
+    358: BatchTriangularSolve => Tensor::batch_triangular_solve, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
+    359: BatchTriangularSolveVector => Tensor::batch_triangular_solve_vector, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
 }
 
 mod batch;
@@ -68,11 +70,6 @@ impl Tensor {
         )
     }
 
-    /// Computes the outer product of two CPU F32/F64 rank-1 tensors.
-    pub fn outer(&self, rhs: &Self) -> Result<Self> {
-        Self::apply_one(OpId::Outer, &[self, rhs], &OpParams::None)
-    }
-
     /// Computes `beta * self + alpha * x * y^T` with an exact matrix addend.
     pub fn addr(&self, x: &Self, y: &Self, alpha: f64, beta: f64) -> Result<Self> {
         Self::apply_one(
@@ -80,11 +77,6 @@ impl Tensor {
             &[self, x, y],
             &OpParams::Coefficients { alpha, beta },
         )
-    }
-
-    /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
-    pub fn norm_l1(&self) -> Result<Self> {
-        Self::apply_one(OpId::NormL1, &[self], &OpParams::None)
     }
 
     /// Computes `A^T A` when `transpose=true`, otherwise `A A^T`.

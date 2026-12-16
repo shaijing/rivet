@@ -455,7 +455,7 @@ impl Tensor {
             .execute_with_stream(inputs, params, Some(rng))
     }
 
-    pub(super) fn apply_tensor(id: OpId, inputs: &[&Tensor]) -> Result<Self> {
+    pub(in crate::tensor) fn apply_tensor(id: OpId, inputs: &[&Tensor]) -> Result<Self> {
         Self::apply_one(id, inputs, &OpParams::None)
     }
     pub(super) fn apply_pair(
@@ -670,17 +670,18 @@ macro_rules! bind {
                     $crate::OpId::$id,
                 ));
             };
-            let lo = $crate::Tensor::apply_one(
-                $crate::OpId::MaximumScalar,
-                xs,
-                &$crate::OpParams::Scalar(*min),
-            )?;
-            $crate::Tensor::apply_one(
-                $crate::OpId::MinimumScalar,
-                &[&lo],
-                &$crate::OpParams::Scalar(*max),
-            )
-            .map(Into::into)
+            // Both bounds must have the input dtype before calling the typed method.
+            $crate::tensor::ops::infer::same_dtype(xs[0].dtype(), min.dtype())?;
+            $crate::tensor::ops::infer::same_dtype(xs[0].dtype(), max.dtype())?;
+            macro_rules! bounds {
+                ($ty:ty, $variant:ident) => {
+                    if let ($crate::OpScalar::$variant(lo), $crate::OpScalar::$variant(hi)) = (*min, *max) {
+                        return xs[0].$method(lo, hi).map(Into::into);
+                    }
+                };
+            }
+            $crate::tensor::for_each_dtype!(bounds);
+            Err($crate::tensor::ops::execute::invalid_params($crate::OpId::$id))
         })
     };
     ($id:ident,$method:ident,$rule:ident,$sig:ident) => {
