@@ -141,6 +141,12 @@ fn transforms(criterion: &mut Criterion) {
             };
         }
         run!(
+            "gaussian_blur_k7",
+            GaussianBlurConfig::new(1.0)
+                .apply(black_box(sample(&input)))
+                .unwrap()
+        );
+        run!(
             "brightness",
             BrightnessConfig::new(1.3)
                 .apply(black_box(sample(&input)))

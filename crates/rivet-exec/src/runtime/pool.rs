@@ -4,6 +4,17 @@ use crossbeam_channel::{Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+thread_local! {
+    static WORKER_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Size of the current sample worker pool, or zero outside its threads.
+/// Kernels can use this hint to avoid nested parallelism.
+#[doc(hidden)]
+pub fn current_worker_count() -> usize {
+    WORKER_COUNT.get()
+}
+
 /// Persistent generic worker pool.
 ///
 /// The pool owns only dispatch and channel lifecycle. The `execute` callback
@@ -67,7 +78,10 @@ where
             let panic_error = Arc::clone(&panic_error);
             let handle = std::thread::Builder::new()
                 .name(format!("rivet-worker-{worker_id}"))
-                .spawn(move || worker_loop(worker_id, work_rx, result_tx, execute, panic_error))
+                .spawn(move || {
+                    WORKER_COUNT.set(num_workers);
+                    worker_loop(worker_id, work_rx, result_tx, execute, panic_error)
+                })
                 .map_err(|err| runtime_error(format!("failed to spawn worker: {err}")))?;
             handles.push(handle);
         }
@@ -129,7 +143,9 @@ mod tests {
         let pool = WorkerPool::new(
             2,
             4,
-            |payload: usize, index| Ok::<_, String>(payload + index),
+            |payload: usize, index| {
+                Ok::<_, String>((payload + index, super::current_worker_count()))
+            },
             |worker, index| format!("worker {worker} panicked at {index}"),
         )
         .unwrap();
@@ -145,7 +161,8 @@ mod tests {
         let result = pool.recv().unwrap();
         assert_eq!(result.batch_id, 7);
         assert_eq!(result.position, 3);
-        assert_eq!(result.result.unwrap(), 15);
+        assert_eq!(result.result.unwrap(), (15, 2));
+        assert_eq!(super::current_worker_count(), 0);
     }
 
     #[test]

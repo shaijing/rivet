@@ -2,6 +2,46 @@ use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageSample;
 use crate::transforms::with_rgb_pixels;
 
+// Both filters validate nonempty HWC inputs before dispatch. Each task writes
+// disjoint rows of the final aligned allocation. Random weights are sampled
+// before dispatch and each pixel retains its original accumulation order.
+fn filter_rows<T: rivet_core::TensorElement>(
+    input: &rivet_core::Tensor,
+    taps: usize,
+    write_row: impl Fn(usize, &mut [T]) + Sync,
+) -> rivet_core::Result<rivet_core::Tensor> {
+    use rayon::prelude::*;
+    use rivet_core::{CpuDevice, Storage, Tensor, backend::BackendDevice};
+
+    let height = input.dims()[0];
+    let row_stride = input.dims()[1] * input.dims()[2];
+    let mut storage = CpuDevice.zeros(input.shape(), T::DTYPE)?;
+    let output = T::cpu_storage_as_mut_slice(&mut storage)?;
+    // Budget work in multiply-adds. Small images bypass Rayon entirely.
+    const MIN_TASK: usize = 256 * 1024;
+    let rows_per_task = MIN_TASK.div_ceil(row_stride.saturating_mul(taps));
+    // A full sample worker pool already provides image-level parallelism.
+    if height >= 2 * rows_per_task
+        && rayon::current_num_threads() > rivet_exec::runtime::current_worker_count().max(1)
+    {
+        output
+            .par_chunks_exact_mut(row_stride)
+            .enumerate()
+            .with_min_len(rows_per_task)
+            .for_each(|(y, row)| write_row(y, row));
+    } else {
+        output
+            .chunks_exact_mut(row_stride)
+            .enumerate()
+            .for_each(|(y, row)| write_row(y, row));
+    }
+    Tensor::from_storage(
+        Storage::Cpu(storage),
+        input.shape(),
+        &rivet_core::Device::Cpu,
+    )
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AdvancedBlurConfig {
     pub kernel_range: (u32, u32),
@@ -132,34 +172,28 @@ impl GaussianBlurConfig {
                     i as usize
                 }
             };
-            let image = rivet_core::Tensor::from_exact_writer::<u8, _, _>(
-                [height, width, 3],
-                &rivet_core::Device::Cpu,
-                |out| {
-                    for y in 0..height {
-                        for x in 0..width {
-                            let mut sums = [0.0f32; 3];
-                            for (ky, wy) in weights_y.iter().enumerate() {
-                                let sy =
-                                    reflect(y as isize + ky as isize - radius_y as isize, height);
-                                for (kx, wx) in weights_x.iter().enumerate() {
-                                    let sx = reflect(
-                                        x as isize + kx as isize - radius_x as isize,
-                                        width,
-                                    );
-                                    let offset = (sy * width + sx) * 3;
-                                    let weight = wy * wx;
-                                    sums[0] += f32::from(pixels[offset]) * weight;
-                                    sums[1] += f32::from(pixels[offset + 1]) * weight;
-                                    sums[2] += f32::from(pixels[offset + 2]) * weight;
-                                }
+            let image = filter_rows::<u8>(
+                &sample.image,
+                kernel_x.saturating_mul(kernel_y),
+                |y, row| {
+                    for (x, pixel) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                        let mut sums = [0.0f32; 3];
+                        for (ky, wy) in weights_y.iter().enumerate() {
+                            let sy = reflect(y as isize + ky as isize - radius_y as isize, height);
+                            for (kx, wx) in weights_x.iter().enumerate() {
+                                let sx =
+                                    reflect(x as isize + kx as isize - radius_x as isize, width);
+                                let offset = (sy * width + sx) * 3;
+                                let weight = wy * wx;
+                                sums[0] += f32::from(pixels[offset]) * weight;
+                                sums[1] += f32::from(pixels[offset + 1]) * weight;
+                                sums[2] += f32::from(pixels[offset + 2]) * weight;
                             }
-                            out.write_next(sums[0].round_ties_even().clamp(0.0, 255.0) as u8)?;
-                            out.write_next(sums[1].round_ties_even().clamp(0.0, 255.0) as u8)?;
-                            out.write_next(sums[2].round_ties_even().clamp(0.0, 255.0) as u8)?;
                         }
+                        pixel[0] = sums[0].round_ties_even().clamp(0.0, 255.0) as u8;
+                        pixel[1] = sums[1].round_ties_even().clamp(0.0, 255.0) as u8;
+                        pixel[2] = sums[2].round_ties_even().clamp(0.0, 255.0) as u8;
                     }
-                    Ok(())
                 },
             )?;
             Ok(image)
@@ -733,15 +767,18 @@ struct SquareKernel<'a> {
 impl SquareKernel<'_> {
     fn write_edge<T: rivet_core::TensorElement + Into<f64>>(
         &self,
-        out: &mut rivet_core::ExactOutput<T>,
+        out: &mut [T],
         pixels: &[T],
         ys: &[Option<usize>],
         cols: &[Option<usize>],
         finish: &impl Fn(f64) -> T,
-    ) -> rivet_core::Result<()> {
+    ) {
         let area = self.size * self.size;
-        for xs in cols.chunks_exact(self.size) {
-            for channel in 0..self.channels {
+        for (pixel, xs) in out
+            .chunks_exact_mut(self.channels)
+            .zip(cols.chunks_exact(self.size))
+        {
+            for (channel, dst) in pixel.iter_mut().enumerate() {
                 let mut sum = 0.0;
                 let start = channel * self.channel_stride;
                 for (&y, weights) in ys
@@ -756,25 +793,24 @@ impl SquareKernel<'_> {
                         }
                     }
                 }
-                out.write_next(finish(sum))?;
+                *dst = finish(sum);
             }
         }
-        Ok(())
     }
 
     fn write_interior<T: rivet_core::TensorElement + Into<f64>>(
         &self,
-        out: &mut rivet_core::ExactOutput<T>,
+        out: &mut [T],
         pixels: &[T],
         row_stride: usize,
-        count: usize,
         finish: &impl Fn(f64) -> T,
-    ) -> rivet_core::Result<()> {
+    ) {
         let block_len = CONVOLUTION_BLOCK / self.channels * self.channels;
         let area = self.size * self.size;
         let mut sums = [0.0; CONVOLUTION_BLOCK];
-        for start in (0..count).step_by(block_len) {
-            let sums = &mut sums[..block_len.min(count - start)];
+        for (block, dst) in out.chunks_mut(block_len).enumerate() {
+            let start = block * block_len;
+            let sums = &mut sums[..dst.len()];
             sums.fill(0.0);
             // Visit taps in the same order as the edge kernel. Each tap
             // loads a contiguous span of input pixels for the output block.
@@ -792,9 +828,10 @@ impl SquareKernel<'_> {
                     }
                 }
             }
-            out.extend_exact(sums.iter().copied().map(finish))?;
+            for (value, &sum) in dst.iter_mut().zip(sums.iter()) {
+                *value = finish(sum);
+            }
         }
-        Ok(())
     }
 
     #[inline]
@@ -841,7 +878,7 @@ fn write_square<T: rivet_core::TensorElement + Into<f64>>(
     channels: usize,
     size: usize,
     weights: &[f64],
-    finish: impl Fn(f64) -> T,
+    finish: impl Fn(f64) -> T + Sync,
 ) -> rivet_core::Result<rivet_core::Tensor> {
     let area = size * size;
     let kernel = SquareKernel {
@@ -855,24 +892,23 @@ fn write_square<T: rivet_core::TensorElement + Into<f64>>(
     let row_stride = width * channels;
     let radius = size / 2;
     let has_interior = height >= size && width >= size && channels <= CONVOLUTION_BLOCK;
-    rivet_core::Tensor::from_exact_writer(input.dims(), input.device(), |out| {
-        for (y, ys) in rows.chunks_exact(size).enumerate() {
-            if has_interior && (radius..height - radius).contains(&y) {
-                let interior_end = width - radius;
-                kernel.write_edge(out, pixels, ys, &cols[..radius * size], &finish)?;
-                kernel.write_interior(
-                    out,
-                    &pixels[(y - radius) * row_stride..],
-                    row_stride,
-                    (interior_end - radius) * channels,
-                    &finish,
-                )?;
-                kernel.write_edge(out, pixels, ys, &cols[interior_end * size..], &finish)?;
-            } else {
-                kernel.write_edge(out, pixels, ys, cols, &finish)?;
-            }
+    filter_rows(input, area, |y, dst| {
+        let ys = &rows[y * size..(y + 1) * size];
+        if has_interior && (radius..height - radius).contains(&y) {
+            let interior_end = width - radius;
+            let (left, rest) = dst.split_at_mut(radius * channels);
+            let (center, right) = rest.split_at_mut((interior_end - radius) * channels);
+            kernel.write_edge(left, pixels, ys, &cols[..radius * size], &finish);
+            kernel.write_interior(
+                center,
+                &pixels[(y - radius) * row_stride..],
+                row_stride,
+                &finish,
+            );
+            kernel.write_edge(right, pixels, ys, &cols[interior_end * size..], &finish);
+        } else {
+            kernel.write_edge(dst, pixels, ys, cols, &finish);
         }
-        Ok(())
     })
 }
 
@@ -881,6 +917,67 @@ mod convolution_tests {
     use super::*;
     use crate::transforms::PaddingMode;
     use rivet_core::{Device, Tensor};
+
+    #[test]
+    fn parallel_filters_replay_serial_pixels_and_random_state() {
+        use crate::sample::image::DecodedSample;
+        let shape = [73, 81, 3];
+        let image = Tensor::from_exact_iter(
+            (0..73 * 81 * 3).map(|i| (i * 73) as u8),
+            shape,
+            &Device::Cpu,
+        )
+        .unwrap();
+        let float = image
+            .to_dtype(rivet_core::DType::F32)
+            .unwrap()
+            .div_scalar(255.0f32)
+            .unwrap();
+        let run = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| {
+                    let mut rng = rivet_core::Generator::new(91);
+                    let gaussian = GaussianBlurConfig::new(1.5)
+                        .with_kernel_dimensions([7, 9])
+                        .apply(ImageSample::Decoded(DecodedSample {
+                            image: image.clone(),
+                            label: 0,
+                        }))
+                        .unwrap()
+                        .into_decoded()
+                        .unwrap()
+                        .image;
+                    let shared = stochastic_convolution(
+                        &image,
+                        7,
+                        0.3,
+                        false,
+                        PaddingMode::Reflect,
+                        &mut rng,
+                    )
+                    .unwrap();
+                    let channel = stochastic_convolution(
+                        &float,
+                        7,
+                        0.3,
+                        true,
+                        PaddingMode::Constant,
+                        &mut rng,
+                    )
+                    .unwrap();
+                    (
+                        gaussian.to_vec::<u8>().unwrap(),
+                        shared.to_vec::<u8>().unwrap(),
+                        channel.to_vec::<f32>().unwrap(),
+                        rng.state(),
+                    )
+                })
+        };
+        assert_eq!(run(1), run(4));
+    }
 
     fn direct(
         pixels: &[f64],
