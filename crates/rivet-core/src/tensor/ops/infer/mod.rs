@@ -79,9 +79,18 @@ fn mul(a: usize, b: usize) -> Result<usize> {
     a.checked_mul(b).ok_or(Error::ShapeElementCountOverflow)
 }
 use crate::tensor::axis::resolve_axes as axes;
-fn same_dtype(a: DType, b: DType) -> Result<()> {
+pub(super) fn same_dtype(a: DType, b: DType) -> Result<()> {
     if a != b {
         return Err(Error::DTypeMismatch { lhs: a, rhs: b });
+    }
+    Ok(())
+}
+fn require_mask(actual: DType) -> Result<()> {
+    if actual != DType::U8 {
+        return Err(Error::UnexpectedDType {
+            expected: DType::U8,
+            actual,
+        });
     }
     Ok(())
 }
@@ -244,15 +253,23 @@ pub(crate) mod fixed {
         }
         preserve(xs)
     }
-    pub(crate) fn predicate(xs: &[&Tensor]) -> Result<(Shape, DType)> {
+    pub(crate) fn broadcast(xs: &[&Tensor]) -> Result<(Shape, DType)> {
         let (x, y) = (xs[0], xs[1]);
         if !x.device().same_device(y.device()) {
             return Err(Error::DeviceMismatch);
         }
         Ok((
             predicate_shape(x.shape(), y.shape(), x.dtype(), y.dtype())?,
-            DType::U8,
+            x.dtype(),
         ))
+    }
+    pub(crate) fn predicate(xs: &[&Tensor]) -> Result<(Shape, DType)> {
+        let shape = if xs.len() == 1 {
+            xs[0].shape().clone()
+        } else {
+            broadcast(xs)?.0
+        };
+        Ok((shape, DType::U8))
     }
 }
 
@@ -316,12 +333,12 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
     match c.id {
         Cast | ToDType => c.one(d, c.dtype()?),
         WhereCond => {
-            same_dtype(x.dtype, DType::U8)?;
+            require_mask(x.dtype)?;
             same_dtype(c.xs[1].dtype, c.xs[2].dtype)?;
             c.one(c.broadcast()?.dims(), c.xs[1].dtype)
         }
         MaskFill | MaskSelect | MaskedSoftmax => {
-            same_dtype(c.xs[1].dtype, DType::U8)?;
+            require_mask(c.xs[1].dtype)?;
             let s = c.broadcast()?;
             if c.id == MaskSelect {
                 return Ok(vec![c.dynamic(vec![None], x.dtype)]);

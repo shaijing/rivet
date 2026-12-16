@@ -7,10 +7,13 @@ use half::{bf16, f16};
 
 cpu_kernels! { KERNELS;
     FLOATS => [
-        Exp, Log, Log1p, Expm1, Sqrt, Recip, Rsqrt, Pow, Powf, Elu,
+        Exp: Elementwise, Log: Elementwise, Log1p: Elementwise, Expm1: Elementwise,
+        Sqrt: Elementwise, Recip: Elementwise, Rsqrt: Elementwise, Pow: Pow, Powf: Powf,
+        Elu: Elu,
     ],
     ALL => [
-        Floor, Ceil, RoundTo, Trunc, Sign, Affine,
+        Floor: Elementwise, Ceil: Elementwise, RoundTo: RoundTo, Trunc: Elementwise,
+        Sign: Elementwise, Affine: Affine,
     ],
 }
 

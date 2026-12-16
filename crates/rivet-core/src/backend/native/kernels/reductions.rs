@@ -10,14 +10,20 @@ use crate::tensor::ops::element::Number;
 
 cpu_kernels! { KERNELS;
     FLOATS => [
-        LogSumExp, LogSumExpDims, LogSumExpKeepdim,
+        LogSumExp: Reduction, LogSumExpDims: Reduction, LogSumExpKeepdim: Reduction,
     ],
     ALL => [
-        Sum, Mean, Min, Max, Var, Std, VarMean, StdMean, Prod, Cumsum, Cumprod, Cummin,
-        Cummax, ArgMin, ArgMax, SumAll, SumKeepdim, MinAll, MinKeepdim, MaxAll,
-        MaxKeepdim, MeanAll, MeanKeepdim, MeanDims, ArgMinKeepdim, ArgMaxKeepdim, ProdAll,
-        ProdDims, ProdKeepdim, StdDims, StdKeepdim, StdMeanDims, StdWithCorrection,
-        VarDims, VarKeepdim, VarMeanDims, VarWithCorrection,
+        Sum: Reduction, Mean: Reduction, Min: Reduction, Max: Reduction, Var: Reduction,
+        Std: Reduction, VarMean: Reduction, StdMean: Reduction, Prod: Reduction,
+        Cumsum: Cumsum, Cumprod: Scan(Product), Cummin: Scan(Min), Cummax: Scan(Max),
+        ArgMin: Reduction, ArgMax: Reduction, SumAll: Reduction, SumDims: Reduction,
+        MinDims: Reduction, MaxDims: Reduction, SumKeepdim: Reduction, MinAll: Reduction,
+        MinKeepdim: Reduction, MaxAll: Reduction, MaxKeepdim: Reduction, MeanAll: Reduction,
+        MeanKeepdim: Reduction, MeanDims: Reduction, ArgMinKeepdim: Reduction,
+        ArgMaxKeepdim: Reduction, ProdAll: Reduction, ProdDims: Reduction,
+        ProdKeepdim: Reduction, StdDims: Reduction, StdKeepdim: Reduction,
+        StdMeanDims: Reduction, StdWithCorrection: Reduction, VarDims: Reduction,
+        VarKeepdim: Reduction, VarMeanDims: Reduction, VarWithCorrection: Reduction,
     ],
 }
 
@@ -274,4 +280,103 @@ pub(crate) fn scan_map<T: Number>(
         builder.finish()?,
         indices.map(AlignedBufferBuilder::finish).transpose()?,
     ))
+}
+
+impl CpuStorage {
+    /// Keep the specialized single-axis and global kernels. Other reductions
+    /// read groups in logical order through a permuted layout without copying.
+    pub(crate) fn execute_reduction(
+        &self,
+        layout: &Layout,
+        id: crate::OpId,
+        plan: &crate::tensor::ops::infer::ReductionPlan,
+    ) -> Result<(Self, Option<Self>)> {
+        use crate::{DType, OpId::*, ReduceOp};
+        let axes = plan.axes.as_slice();
+        let keep = plan.keep;
+        let single = |result: Result<Self>| result.map(|v| (v, None));
+        let op = match id {
+            Sum | SumKeepdim | SumAll | SumDims => Aggregate::Sum,
+            Max | MaxKeepdim | MaxAll | MaxDims => Aggregate::Max,
+            Min | MinKeepdim | MinAll | MinDims => Aggregate::Min,
+            Mean | MeanKeepdim | MeanAll | MeanDims => Aggregate::Mean,
+            Prod | ProdAll | ProdDims | ProdKeepdim => Aggregate::Product,
+            Var | VarKeepdim | VarMean | VarDims | VarMeanDims | VarWithCorrection => {
+                Aggregate::Variance
+            }
+            Std | StdKeepdim | StdMean | StdDims | StdMeanDims | StdWithCorrection => {
+                Aggregate::Std
+            }
+            ArgMin | ArgMinKeepdim => {
+                return single(self.reduce_dim(layout, axes[0], keep, ReduceOp::ArgMin));
+            }
+            ArgMax | ArgMaxKeepdim => {
+                return single(self.reduce_dim(layout, axes[0], keep, ReduceOp::ArgMax));
+            }
+            LogSumExp | LogSumExpDims | LogSumExpKeepdim => {
+                let Some((&last, rest)) = axes.split_last() else {
+                    return Err(Error::InvalidArgument {
+                        op: id.name(),
+                        reason: "missing axis",
+                    });
+                };
+                let mut values = self.log_sum_exp(layout, last)?;
+                let mut shape = layout.shape().clone().reduced(&[last], false);
+                for &axis in rest.iter().rev() {
+                    values = values.log_sum_exp(&Layout::contiguous(&shape), axis)?;
+                    shape = shape.reduced(&[axis], false);
+                }
+                return Ok((values, None));
+            }
+            _ => return Err(Error::UnsupportedBackendOperation { op: id.name() }),
+        };
+        let simple = match op {
+            Aggregate::Sum => Some(ReduceOp::Sum),
+            Aggregate::Min => Some(ReduceOp::Min),
+            Aggregate::Max => Some(ReduceOp::Max),
+            _ => None,
+        };
+        if let Some(kind) = simple {
+            if let [axis] = axes
+                && !matches!(id, SumAll | MinAll | MaxAll)
+            {
+                return single(self.reduce_dim(layout, *axis, keep, kind));
+            }
+            if axes.len() == layout.dims().len() {
+                return single(self.reduce_all(layout, kind));
+            }
+        }
+        if self.dtype() != DType::I64 {
+            match (id, axes) {
+                (MeanAll, _) => return single(self.mean_all(layout)),
+                (Mean | MeanKeepdim, [i]) => return single(self.mean_dim(layout, *i, keep)),
+                (MeanDims, [i]) if self.dtype().is_float() => {
+                    return single(self.mean_dim(layout, *i, keep));
+                }
+                (Var | VarKeepdim, [i]) => return single(self.var_dim(layout, *i, keep)),
+                _ => (),
+            }
+        }
+        let count = plan.shape.checked_elem_count()?;
+        let reduced: Vec<_> = axes.iter().map(|&i| layout.dims()[i]).collect();
+        let width = match crate::tensor::checked_element_count(&reduced) {
+            Err(Error::ShapeElementCountOverflow) if count == 0 => usize::MAX,
+            result => result?,
+        };
+        let order: Vec<_> = (0..layout.dims().len())
+            .filter(|i| axes.binary_search(i).is_err())
+            .chain(axes.iter().copied())
+            .collect();
+        let layout = layout.permute(&order)?;
+        self.aggregate(
+            &layout,
+            &Reduction {
+                op,
+                width,
+                count,
+                correction: plan.correction,
+                include_mean: matches!(id, VarMean | StdMean | VarMeanDims | StdMeanDims),
+            },
+        )
+    }
 }

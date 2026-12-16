@@ -1,8 +1,8 @@
 use super::*;
 use pyo3::IntoPyObjectExt;
-use rivet_core::{OpParams, OpResult};
+use rivet_core::{OpParams, OpResult, OpScalar};
 
-fn parameters(op: OpId, kwargs: &Bound<'_, PyDict>) -> PyResult<OpParams> {
+fn parameters(op: OpId, dtype: Option<DType>, kwargs: &Bound<'_, PyDict>) -> PyResult<OpParams> {
     let def = op.definition();
     let fields = def.schema.parameters;
     for key in kwargs.keys() {
@@ -30,7 +30,25 @@ fn parameters(op: OpId, kwargs: &Bound<'_, PyDict>) -> PyResult<OpParams> {
                 .unwrap_or($default)
         };
     }
+    let scalar = |name: &str| -> PyResult<OpScalar> {
+        let value = required(name)?;
+        let dtype = dtype.ok_or_else(|| PyValueError::new_err("expected a tensor operand"))?;
+        with_scalar!(dtype, &value, |v| OpScalar::new(v)).map_err(input_error)
+    };
     Ok(match fields {
+        ["value" | "rhs" | "scalar"] => OpParams::Scalar(scalar(fields[0])?),
+        ["min", "max"] => OpParams::Clamp {
+            min: scalar("min")?,
+            max: scalar("max")?,
+        },
+        ["mul", "add"] => OpParams::Affine {
+            mul: arg!("mul"),
+            add: arg!("add"),
+        },
+        ["exponent"] => OpParams::Exponent(arg!("exponent")),
+        ["alpha"] => OpParams::Alpha(arg!("alpha")),
+        ["negative_slope"] => OpParams::NegativeSlope(arg!("negative_slope")),
+        ["decimals"] => OpParams::Decimals(arg!("decimals")),
         [] => OpParams::None,
         ["dim"] => OpParams::Dim(arg!("dim")),
         ["dims"] => OpParams::Dims(arg!("dims")),
@@ -140,10 +158,11 @@ impl PyTensor {
                 "{op} has no apply signature"
             )));
         }
+        let dtype = inputs.first().map(|x| x.inner.dtype());
         let params = match kwargs {
             None if id.definition().schema.parameters.is_empty() => OpParams::None,
-            Some(args) => parameters(id, args)?,
-            None => parameters(id, &PyDict::new(py))?,
+            Some(args) => parameters(id, dtype, args)?,
+            None => parameters(id, dtype, &PyDict::new(py))?,
         };
         let xs: Vec<_> = inputs.iter().map(|t| &t.inner).collect();
         let output = py

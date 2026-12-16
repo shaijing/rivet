@@ -1,6 +1,6 @@
 //! Probability transforms, elementary functions and integer operators.
 use crate::tensor::Tensor;
-use crate::{DType, Error, Result, TensorElement};
+use crate::{OpId, OpParams, Result, TensorElement};
 
 macro_rules! numeric_ops {
     (
@@ -8,33 +8,38 @@ macro_rules! numeric_ops {
         pair { $($p:ident, $ps:ident => $pair:ident, $scalar:ident;)+ }
     ) => {
         super::define_ops! { Numerics;
-            Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, axis;
-            LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, axis;
-            MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, pair_axis;
-            LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve;
-            Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, binary;
-            $($u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, unary;)+
-            $($p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, binary;
-              $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve;)+
+            Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Planned;
+            LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Planned;
+            MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Planned;
+            LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Native;
+            Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Planned;
+            $($u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Native;)+
+            $($p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Native;
+              $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, scalar;)+
         }
 
         #[derive(Clone, Copy)]
         pub(crate) enum Unary { LeakyRelu(f64), $($u,)+ }
+        impl Unary {
+            pub(crate) fn from_id(id:OpId)->Option<Self>{
+                match id { $(OpId::$u=>Some(Self::$u),)+ _=>None }
+            }
+        }
 
-        #[derive(Clone, Copy)]
+        #[derive(Clone, Copy,Debug,PartialEq,Eq)]
         pub(crate) enum Pair { Powi, $($p,)+ }
 
         impl Tensor {
             $(
                 /// Apply the operation elementwise, preserving the input dtype.
                 pub fn $name(&self) -> Result<Self> {
-                    self.numeric_unary(Unary::$u, defs::$u.name)
+                    Self::apply_tensor(OpId::$u,&[self])
                 }
             )+
             $(
                 /// Apply the operation with a broadcastable tensor of the same dtype.
                 pub fn $pair(&self, other: &Self) -> Result<Self> {
-                    self.numeric_pair(other, Pair::$p, defs::$p.name)
+                    Self::apply_tensor(OpId::$p,&[self,other])
                 }
 
                 #[doc = concat!("Apply [`Self::", stringify!($pair), "`] with a scalar in the input dtype.")]
@@ -86,85 +91,43 @@ numeric_ops! {
 }
 
 impl Tensor {
-    fn numeric_unary(&self, op: Unary, name: &'static str) -> Result<Self> {
-        let storage = self.storage().numeric_unary(self.layout(), op, name)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
-    }
-
-    fn numeric_pair(&self, other: &Self, op: Pair, name: &'static str) -> Result<Self> {
-        if !matches!(op, Pair::Powi) && self.dtype() != other.dtype() {
-            return Err(Error::DTypeMismatch {
-                lhs: self.dtype(),
-                rhs: other.dtype(),
-            });
-        }
-        if !self.device().same_device(other.device()) {
-            return Err(Error::DeviceMismatch);
-        }
-        let shape = self.shape().broadcast_shape_binary_op(other.shape())?;
-        let expand = |x: &Self| {
-            if x.shape() == &shape {
-                Ok(x.clone())
-            } else {
-                x.broadcast_as(&shape)
-            }
-        };
-        let lhs = expand(self)?;
-        let rhs = expand(other)?;
-        let storage =
-            lhs.storage()
-                .numeric_pair(lhs.layout(), rhs.storage(), rhs.layout(), op, name)?;
-        Self::from_exact_owned_storage(storage, shape)
-    }
-
-    fn normalize_probabilities(&self, dim: usize, mask: Option<&Self>, log: bool) -> Result<Self> {
-        self.dim(dim)?;
-        let mask = if let Some(mask) = mask {
-            if !self.device().same_device(mask.device()) {
-                return Err(Error::DeviceMismatch);
-            }
-            if mask.dtype() != DType::U8 {
-                return Err(Error::UnexpectedDType {
-                    expected: DType::U8,
-                    actual: mask.dtype(),
-                });
-            }
-            Some(mask.broadcast_as(self.shape())?)
-        } else {
-            None
-        };
-        let storage = self
-            .storage()
-            .softmax(self.layout(), dim, mask.as_ref(), log)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
-    }
-
     /// Normalize each lane along `dim`. Infinite maxima share the probability
     /// equally. Any NaN makes the full lane NaN.
     pub fn softmax(&self, dim: usize) -> Result<Self> {
-        self.normalize_probabilities(dim, None, false)
+        self.dim(dim)?;
+        Self::apply_one(OpId::Softmax, &[self], &OpParams::Dim(dim as isize))
     }
 
     /// Compute log probabilities directly from centered values, including
     /// logits for which the ordinary softmax would underflow.
     pub fn log_softmax(&self, dim: usize) -> Result<Self> {
-        self.normalize_probabilities(dim, None, true)
+        self.dim(dim)?;
+        Self::apply_one(OpId::LogSoftmax, &[self], &OpParams::Dim(dim as isize))
     }
 
     /// U8 nonzero entries participate. Masked positions are always zero,
     /// including in lanes with no enabled positions or with an active NaN.
     pub fn masked_softmax(&self, mask: &Self, dim: usize) -> Result<Self> {
-        self.normalize_probabilities(dim, Some(mask), false)
+        self.dim(dim)?;
+        Self::apply_one(
+            OpId::MaskedSoftmax,
+            &[self, mask],
+            &OpParams::Dim(dim as isize),
+        )
     }
 
     /// Scale negative values by `negative_slope`.
     pub fn leaky_relu(&self, negative_slope: f64) -> Result<Self> {
-        self.numeric_unary(Unary::LeakyRelu(negative_slope), defs::LeakyRelu.name)
+        Self::apply_one(
+            OpId::LeakyRelu,
+            &[self],
+            &OpParams::NegativeSlope(negative_slope),
+        )
     }
 
     /// Raise bases to broadcastable integer exponents. Floating bases accept
     /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
     pub fn powi(&self, exponents: &Self) -> Result<Self> {
-        self.numeric_pair(exponents, Pair::Powi, defs::Powi.name)
+        Self::apply_one(OpId::Powi, &[self, exponents], &OpParams::None)
     }
 }

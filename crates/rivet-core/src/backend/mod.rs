@@ -4,7 +4,7 @@
 
 mod definition;
 mod dispatch;
-pub(crate) use dispatch::KernelDispatch;
+pub(crate) use dispatch::{KernelArgs, KernelDispatch};
 pub mod native;
 
 pub use definition::KernelDef;

@@ -83,3 +83,59 @@ fn reject_missing_signatures_and_malformed_calls() -> Result<()> {
     assert!(Tensor::apply(OpId::Transpose, &[&x], &OpParams::Dims(vec![])).is_err());
     Ok(())
 }
+
+#[test]
+fn scalar_calls_preserve_integer_precision_and_check_dtype() -> Result<()> {
+    use rivet_core::OpScalar;
+    let n = (1i64 << 54) + 1;
+    let x = Tensor::full(n, (2,), &Device::Cpu)?;
+    let OpResult::Tensor(mask) =
+        Tensor::apply(OpId::EqScalar, &[&x], &OpParams::Scalar(OpScalar::I64(n)))?
+    else {
+        panic!("expected mask")
+    };
+    assert_eq!(mask.to_vec::<u8>()?, [1, 1]);
+    assert!(matches!(
+        Tensor::apply(OpId::AddScalar, &[&x], &OpParams::Scalar(OpScalar::I32(1))),
+        Err(Error::DTypeMismatch { .. })
+    ));
+    assert!(Tensor::apply(OpId::Powf, &[&x], &OpParams::Alpha(1.)).is_err());
+    Ok(())
+}
+
+#[test]
+fn registered_reduction_uses_signed_axes_and_preserves_empty_selection() -> Result<()> {
+    let x = Tensor::arange(0i32, 24, &Device::Cpu)?
+        .reshape([2, 3, 4])?
+        .permute(&[1, 0, 2])?;
+    let reduce = |id, dims| {
+        Tensor::apply(
+            id,
+            &[&x],
+            &OpParams::DimsKeep {
+                dims,
+                keepdim: true,
+            },
+        )
+    };
+    for (id, expected) in [
+        (OpId::SumDims, [66, 210]),
+        (OpId::MinDims, [0, 12]),
+        (OpId::MaxDims, [11, 23]),
+    ] {
+        let OpResult::Tensor(y) = reduce(id, vec![-1, 0])? else {
+            panic!("expected tensor")
+        };
+        assert_eq!(y.dims(), [1, 2, 1]);
+        assert_eq!(y.to_vec::<i32>()?, expected);
+        let OpResult::Tensor(alias) = reduce(id, vec![])? else {
+            panic!("expected alias")
+        };
+        assert!(x.same_storage(&alias));
+        assert!(matches!(
+            reduce(id, vec![0, -3]),
+            Err(Error::DuplicateAxis { .. })
+        ));
+    }
+    Ok(())
+}

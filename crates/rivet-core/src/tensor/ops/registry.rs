@@ -416,6 +416,9 @@ register_ops! {
     BatchAddmv => linalg,
     BatchTriangularSolve => linalg,
     BatchTriangularSolveVector => linalg,
+    SumDims => reductions,
+    MinDims => reductions,
+    MaxDims => reductions,
 }
 
 macro_rules! op_ids {

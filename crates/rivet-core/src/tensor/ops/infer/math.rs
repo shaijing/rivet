@@ -16,15 +16,48 @@ pub(crate) fn reduce(c: &Context) -> Result<Vec<InferredTensor>> {
     } else {
         x.dims().to_vec()
     };
+    let d = reduction_plan(c.id, &d, p)?.shape.into_dims();
+    let dtype = reduction_dtype(c.id, x.dtype);
+    let mut out = vec![c.tensor(&d, dtype)];
+    if c.id.definition().schema.output == OpOutput::Pair {
+        let other = if matches!(c.id, VarMean | VarMeanDims | StdMean | StdMeanDims) {
+            dtype
+        } else {
+            DType::I64
+        };
+        out.push(c.tensor(&d, other));
+    }
+    Ok(out)
+}
+
+pub(crate) fn reduction_dtype(id: OpId, input: DType) -> DType {
+    match id {
+        ArgMin | ArgMax | ArgMinKeepdim | ArgMaxKeepdim => DType::I64,
+        Quantile | Percentile => DType::F64,
+        _ => input,
+    }
+}
+pub(crate) struct ReductionPlan {
+    pub axes: Vec<usize>,
+    pub keep: bool,
+    pub shape: Shape,
+    pub correction: usize,
+}
+
+pub(crate) fn reduction_plan(id: OpId, d: &[usize], p: &InferOptions) -> Result<ReductionPlan> {
+    let missing = |reason| Error::InvalidArgument {
+        op: id.name(),
+        reason,
+    };
+    let dims = || p.dims.as_deref().ok_or_else(|| missing("expected dims"));
     let rank = d.len();
-    let mut selected = match c.id {
+    let mut selected = match id {
         SumAll | MeanAll | MaxAll | MinAll | ProdAll | Any | All | Norm | NormL1 => {
             (0..rank).collect()
         }
         MaskedMean | MaskedSum if p.dims.is_none() && p.dim.is_none() => (0..rank).collect(),
         LogSumExp | LogSumExpDims | LogSumExpKeepdim => {
-            let mut a = c
-                .dims()?
+            let mut a = dims()?
                 .iter()
                 .map(|&i| resolve(i, rank))
                 .collect::<Result<Vec<_>>>()?;
@@ -32,15 +65,20 @@ pub(crate) fn reduce(c: &Context) -> Result<Vec<InferredTensor>> {
             a.dedup();
             a
         }
-        _ if p.dims.is_some() && c.id.definition().schema.parameters.contains(&"dims") => {
-            axes(c.dims()?, rank)?
+        _ if p.dims.is_some() && id.definition().schema.parameters.contains(&"dims") => {
+            axes(dims()?, rank)?
         }
-        _ => vec![resolve(c.dim()?, rank)?],
+        _ => vec![resolve(
+            p.dim.ok_or_else(|| missing("expected dim"))?,
+            rank,
+        )?],
     };
     selected.sort_unstable();
     if matches!(
-        c.id,
+        id,
         Min | Max
+            | MinDims
+            | MaxDims
             | Mean
             | MinAll
             | MaxAll
@@ -66,13 +104,15 @@ pub(crate) fn reduce(c: &Context) -> Result<Vec<InferredTensor>> {
             | LogSumExpKeepdim
     ) && let Some(&dim) = selected.iter().find(|&&i| d[i] == 0)
     {
-        return Err(Error::EmptyReduction {
-            op: c.id.name(),
-            dim,
-        });
+        return Err(Error::EmptyReduction { op: id.name(), dim });
     }
+    let correction = if id.definition().schema.parameters.contains(&"correction") {
+        p.correction.unwrap_or(1)
+    } else {
+        1
+    };
     if matches!(
-        c.id,
+        id,
         Var | VarKeepdim
             | VarWithCorrection
             | VarDims
@@ -85,17 +125,15 @@ pub(crate) fn reduce(c: &Context) -> Result<Vec<InferredTensor>> {
             | StdMean
             | StdMeanDims
     ) {
-        let correction = if c.id.definition().schema.parameters.contains(&"correction") {
-            p.correction.unwrap_or(1)
-        } else {
-            1
-        };
+        if let Some(&dim) = selected.iter().find(|&&i| d[i] == 0) {
+            return Err(Error::EmptyReduction { op: id.name(), dim });
+        }
         let width = selected
             .iter()
             .fold(1usize, |width, &i| width.saturating_mul(d[i]));
         if width <= correction {
             return Err(Error::InvalidReduction {
-                op: c.id.name(),
+                op: id.name(),
                 dim: selected.first().copied().unwrap_or(0),
                 minimum: correction.saturating_add(1),
                 actual: width,
@@ -103,7 +141,7 @@ pub(crate) fn reduce(c: &Context) -> Result<Vec<InferredTensor>> {
         }
     }
     let keep = matches!(
-        c.id,
+        id,
         SumKeepdim
             | MeanKeepdim
             | MinKeepdim
@@ -114,23 +152,14 @@ pub(crate) fn reduce(c: &Context) -> Result<Vec<InferredTensor>> {
             | ArgMinKeepdim
             | ArgMaxKeepdim
             | LogSumExpKeepdim
-    ) || (p.keepdim && c.id.definition().schema.parameters.contains(&"keepdim"));
-    let d = Shape::from(d).reduced(&selected, keep).into_dims();
-    let dtype = match c.id {
-        ArgMin | ArgMax | ArgMinKeepdim | ArgMaxKeepdim => DType::I64,
-        Quantile | Percentile => DType::F64,
-        _ => x.dtype,
-    };
-    let mut out = vec![c.tensor(&d, dtype)];
-    if c.id.definition().schema.output == OpOutput::Pair {
-        let other = if matches!(c.id, VarMean | VarMeanDims | StdMean | StdMeanDims) {
-            dtype
-        } else {
-            DType::I64
-        };
-        out.push(c.tensor(&d, other));
-    }
-    Ok(out)
+    ) || (p.keepdim && id.definition().schema.parameters.contains(&"keepdim"));
+    let shape = Shape::from(d).reduced(&selected, keep);
+    Ok(ReductionPlan {
+        axes: selected,
+        keep,
+        shape,
+        correction,
+    })
 }
 
 pub(crate) fn order(c: &Context) -> Result<Vec<InferredTensor>> {

@@ -242,14 +242,26 @@ The final marker in each declaration selects the execution path.
 
 ```rust,ignore
 Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Native;
-Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, axis;
+Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, Planned;
 ```
 
-For `Native`, the typed method also calls the shared executor, which passes
-borrowed storage and layouts to `KernelDef::dispatch`. The CPU registry
-checks native registrations against the frontend at compile time. A marker
-such as `axis` binds an adapter to the declared typed method. That method
-must execute independently to avoid recursion. Omitting the marker leaves
+Both `Native` and `Planned` route typed calls through `OpDef::execute` and
+`KernelDef::dispatch`. The former uses borrowed fixed-arity inference. The
+latter supports axis normalization, multi-output kernels and reductions.
+Reduction execution and metadata inference share a plan that resolves
+signed axes, output shape, keepdim and correction. CPU kernels retain
+specialized single-axis and global paths. The CPU registry checks direct
+dispatch registrations against frontend definitions at compile time.
+
+All elementwise, numerics and reductions operations accept `apply`. For
+example, `Tensor.apply("sum_dims", [x], dims=(-1,), keepdim=True)` retains
+the last axis at length one. An empty axis list for `sum_dims`, `min_dims`
+or `max_dims` preserves the input storage. For scalar arithmetic use the
+input dtype, such as `OpParams::Scalar(OpScalar::I64(3))` with an I64 tensor.
+Python reads the keyword value using the input tensor's dtype.
+
+Method adapters such as `binary` bind the declared typed method. That
+method must execute independently to avoid recursion. Omitting the marker leaves
 the operation out of `Tensor.apply_ops()` and calling it through `apply`
 returns an error.
 

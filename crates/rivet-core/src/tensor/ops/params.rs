@@ -1,12 +1,82 @@
 use super::InferOptions;
 use crate::{DType, Device, FftNorm, Shape, TensorIndex};
 
+/// A scalar in its exact storage dtype. No integer-to-float conversion.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OpScalar {
+    U8(u8),
+    U32(u32),
+    I16(i16),
+    I32(i32),
+    I64(i64),
+    BF16(half::bf16),
+    F16(half::f16),
+    F32(f32),
+    F64(f64),
+}
+
+macro_rules! with_op_scalar {
+    ($scalar:expr, |$v:ident| $body:expr) => {{
+        use crate::OpScalar::*;
+        match $scalar {
+            U8($v) => $body,
+            U32($v) => $body,
+            I16($v) => $body,
+            I32($v) => $body,
+            I64($v) => $body,
+            BF16($v) => $body,
+            F16($v) => $body,
+            F32($v) => $body,
+            F64($v) => $body,
+        }
+    }};
+}
+pub(crate) use with_op_scalar;
+
+impl OpScalar {
+    pub fn new<T: crate::TensorElement>(value: T) -> crate::Result<Self> {
+        use half::{bf16, f16};
+        let value = &value as &dyn std::any::Any;
+        macro_rules! convert {
+            ($ty:ty,$variant:ident) => {
+                if let Some(v) = value.downcast_ref::<$ty>() {
+                    return Ok(Self::$variant(*v));
+                }
+            };
+        }
+        crate::tensor::for_each_dtype!(convert);
+        Err(crate::Error::InvalidArgument {
+            op: "scalar",
+            reason: "unsupported scalar type",
+        })
+    }
+    pub fn dtype(self) -> DType {
+        fn dtype_of<T: crate::TensorElement>(_: T) -> DType {
+            T::DTYPE
+        }
+        with_op_scalar!(self, |v| dtype_of(v))
+    }
+}
+
 /// Typed parameters for the shared-input execution interface.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub enum OpParams {
     #[default]
     None,
+    Scalar(OpScalar),
+    Clamp {
+        min: OpScalar,
+        max: OpScalar,
+    },
+    Affine {
+        mul: f64,
+        add: f64,
+    },
+    Exponent(f64),
+    Alpha(f64),
+    NegativeSlope(f64),
+    Decimals(i32),
     Dim(isize),
     Dims(Vec<isize>),
     Shape(Vec<i128>),
@@ -62,7 +132,14 @@ impl OpParams {
         use OpParams::*;
         let mut p = InferOptions::default();
         match self {
-            None => (),
+            None
+            | Scalar(_)
+            | Clamp { .. }
+            | Affine { .. }
+            | Exponent(_)
+            | Alpha(_)
+            | NegativeSlope(_)
+            | Decimals(_) => (),
             Dim(i) => p.dim = Some(*i),
             Dims(a) => p.dims = Some(a.clone()),
             Shape(s) => p.shape = Some(s.clone()),

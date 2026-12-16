@@ -8,16 +8,19 @@ use crate::{DType, Error, Layout, Result, StridedIndex};
 
 cpu_kernels! { KERNELS;
     ALL => [
-        Relu, Remainder, Fmod, FloorDivide, Powi,
+        Relu: Numeric, Remainder: Pair, Fmod: Pair, FloorDivide: Pair, Powi: Pair,
     ],
     INTEGERS => [
-        BitwiseAnd, BitwiseOr, BitwiseXor, BitwiseNot, BitwiseLeftShift,
-        BitwiseRightShift,
+        BitwiseAnd: Pair, BitwiseOr: Pair, BitwiseXor: Pair, BitwiseNot: Numeric,
+        BitwiseLeftShift: Pair, BitwiseRightShift: Pair,
     ],
     FLOATS => [
-        Softmax, LogSoftmax, MaskedSoftmax, Sigmoid, Sin, Cos, Tan, Asin, Acos, Atan,
-        Atan2, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh, Hypot, Erf, Deg2Rad, Rad2Deg, Silu,
-        Gelu, GeluErf, LeakyRelu, Softplus,
+        Softmax: Softmax, LogSoftmax: Softmax, MaskedSoftmax: Softmax, Sigmoid: Numeric,
+        Sin: Numeric, Cos: Numeric, Tan: Numeric, Asin: Numeric, Acos: Numeric, Atan: Numeric,
+        Atan2: Pair, Sinh: Numeric, Cosh: Numeric, Tanh: Numeric, Asinh: Numeric,
+        Acosh: Numeric, Atanh: Numeric, Hypot: Pair, Erf: Numeric, Deg2Rad: Numeric,
+        Rad2Deg: Numeric, Silu: Numeric, Gelu: Numeric, GeluErf: Numeric, LeakyRelu: Numeric,
+        Softplus: Numeric,
     ],
 }
 

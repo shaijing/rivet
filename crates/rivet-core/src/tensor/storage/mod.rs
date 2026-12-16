@@ -1,16 +1,13 @@
 //! Logical storage and exhaustive dispatch to concrete backend implementations.
 pub(super) mod advanced;
 pub(super) mod contractions;
-mod elementwise;
 mod index;
 mod join;
 pub(super) mod linalg;
 pub(super) mod masks;
 mod matmul;
-mod numerics;
 mod ordering;
 mod padding;
-mod reductions;
 pub(super) mod spatial;
 pub(super) mod spectral;
 mod transfer;

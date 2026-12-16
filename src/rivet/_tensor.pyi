@@ -370,6 +370,9 @@ type _OpId = Literal[
     "batch_addmv",
     "batch_triangular_solve",
     "batch_triangular_solve_vector",
+    "sum_dims",
+    "min_dims",
+    "max_dims",
 ]
 type _GridIndexing = Literal["ij", "xy"]
 type _Side = Literal["left", "right"]

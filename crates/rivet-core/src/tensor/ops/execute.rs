@@ -2,6 +2,7 @@
 //! dynamic call. Direct typed calls can use the same kernel without building
 //! a vector of metadata.
 use super::{OpDef, OpId, OpOutput, OpParams, OutputSpec};
+use crate::backend::KernelArgs;
 use crate::{DType, Device, Error, FftNorm, Result, Shape, Tensor, TensorIndex};
 
 #[derive(Debug)]
@@ -74,6 +75,8 @@ impl OpResult {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Executor {
+    Planned,
+    Reduction,
     Native(fn(&[&Tensor]) -> Result<(Shape, DType)>),
     Method(fn(&[&Tensor], &OpParams) -> Result<OpResult>),
 }
@@ -85,7 +88,10 @@ impl OpDef {
     }
 
     pub(crate) const fn uses_kernel_dispatch(&self) -> bool {
-        matches!(self.executor, Some(Executor::Native(_)))
+        matches!(
+            self.executor,
+            Some(Executor::Native(_) | Executor::Planned | Executor::Reduction)
+        )
     }
 
     /// Validate the registered call, infer its result and execute the bound implementation.
@@ -103,11 +109,53 @@ impl OpDef {
         }
         let method = match executor {
             Executor::Native(infer) => {
-                if !matches!(params, OpParams::None) {
-                    return Err(invalid("unexpected parameters"));
-                }
+                def.check_params(params, inputs[0])?;
                 let (shape, dtype) = infer(inputs)?;
-                return def.dispatch(inputs, shape, dtype).map(OpResult::Tensor);
+                return def.dispatch(inputs, shape, dtype, KernelArgs::Point(params));
+            }
+            Executor::Reduction => {
+                let x = inputs[0];
+                def.check_params(params, x)?;
+                let plan = super::infer::reduction_plan(def.id, x.dims(), &params.options())?;
+                if plan.axes.is_empty()
+                    && matches!(
+                        def.id,
+                        OpId::SumDims
+                            | OpId::MinDims
+                            | OpId::MaxDims
+                            | OpId::ProdDims
+                            | OpId::ProdAll
+                            | OpId::MeanDims
+                            | OpId::LogSumExp
+                            | OpId::LogSumExpDims
+                            | OpId::LogSumExpKeepdim
+                    )
+                {
+                    return Ok(x.clone().into());
+                }
+                let dtype = super::infer::reduction_dtype(def.id, x.dtype());
+                return def.dispatch(inputs, plan.shape.clone(), dtype, KernelArgs::Reduce(&plan));
+            }
+            Executor::Planned => {
+                let x = inputs[0];
+                def.check_params(params, x)?;
+                let specs: Vec<_> = inputs.iter().map(|t| t.spec()).collect();
+                let expected = def.infer(&specs, &params.options())?;
+                let output = expected.tensors[0]
+                    .concrete()
+                    .ok_or_else(|| invalid("expected concrete shape"))?;
+                if def.id == OpId::Cumsum && x.rank() == 0 {
+                    return Ok(x.clone().into());
+                }
+                let args = match params {
+                    OpParams::Dim(i) => KernelArgs::Axis(x.normalize_axis(*i)?),
+                    _ => KernelArgs::Point(params),
+                };
+                let result = def.dispatch(inputs, output.shape, output.dtype, args)?;
+                if !result.matches(&expected) {
+                    return Err(invalid("execution result disagrees with inferred output"));
+                }
+                return Ok(result);
             }
             Executor::Method(method) => method,
         };
@@ -120,11 +168,38 @@ impl OpDef {
         Ok(result)
     }
 
-    // The fixed-arity path borrows storage and layout. Only a broadcast
-    // needs temporary layouts, and no element data is copied.
-    fn dispatch(&self, inputs: &[&Tensor], shape: Shape, dtype: DType) -> Result<Tensor> {
+    fn check_params(&self, params: &OpParams, x: &Tensor) -> Result<()> {
+        use OpParams::*;
+        match (self.schema.parameters, params) {
+            ([], None)
+            | (["dim"], Dim(_))
+            | (["dims"], Dims(_))
+            | (["dim", "correction"], Correction { .. })
+            | (["dims", "keepdim"], DimsKeep { .. })
+            | (["dims", "keepdim", "correction"], Stats { .. })
+            | (["mul", "add"], Affine { .. })
+            | (["alpha"], Alpha(_))
+            | (["exponent"], Exponent(_))
+            | (["negative_slope"], NegativeSlope(_))
+            | (["decimals"], Decimals(_)) => Ok(()),
+            (["rhs" | "scalar" | "value"], Scalar(value)) => {
+                super::infer::same_dtype(x.dtype(), value.dtype())
+            }
+            _ => Err(invalid_params(self.id)),
+        }
+    }
+
+    // Only broadcasting needs temporary layouts. Reduction operands retain
+    // their input layout even when the output has a different rank.
+    fn dispatch(
+        &self,
+        inputs: &[&Tensor],
+        shape: Shape,
+        dtype: DType,
+        args: KernelArgs<'_>,
+    ) -> Result<OpResult> {
         let invalid = || Error::UnsupportedBackendOperation { op: self.name };
-        let x = inputs.first().ok_or_else(invalid)?;
+        let x = inputs[0];
         let kernel = x.device().kernel(self.id).ok_or_else(invalid)?;
         if !kernel.supports(x.dtype()) {
             return Err(Error::UnsupportedDTypeForOp {
@@ -132,25 +207,60 @@ impl OpDef {
                 dtype: x.dtype(),
             });
         }
-        let storage = match inputs {
-            [x] => kernel.dispatch(&[(x.storage(), x.layout())])?,
-            [x, y] if x.shape() == y.shape() => {
-                kernel.dispatch(&[(x.storage(), x.layout()), (y.storage(), y.layout())])?
-            }
+        if x.elem_count() == 0 && matches!(self.id, OpId::Affine | OpId::Elu | OpId::Powf) {
+            return Ok(x.clone().into());
+        }
+        let (values, other) = match inputs {
+            [x] => kernel.dispatch(&[(x.storage(), x.layout())], args)?,
+            [x, y] if x.shape() == y.shape() => kernel.dispatch(
+                &[(x.storage(), x.layout()), (y.storage(), y.layout())],
+                args,
+            )?,
             [x, y] => {
                 let left = x.layout().broadcast_as(&shape)?;
                 let right = y.layout().broadcast_as(&shape)?;
-                kernel.dispatch(&[(x.storage(), &left), (y.storage(), &right)])?
+                kernel.dispatch(&[(x.storage(), &left), (y.storage(), &right)], args)?
+            }
+            [x, y, z] => {
+                let a = x.layout().broadcast_as(&shape)?;
+                let b = y.layout().broadcast_as(&shape)?;
+                let c = z.layout().broadcast_as(&shape)?;
+                kernel.dispatch(
+                    &[(x.storage(), &a), (y.storage(), &b), (z.storage(), &c)],
+                    args,
+                )?
             }
             _ => return Err(invalid()),
         };
-        if storage.dtype() != dtype {
+        if values.dtype() != dtype {
             return Err(Error::UnexpectedDType {
                 expected: dtype,
-                actual: storage.dtype(),
+                actual: values.dtype(),
             });
         }
-        Tensor::from_exact_owned_storage(storage, shape)
+        match (self.schema.output, other) {
+            (OpOutput::Tensor, None) => {
+                Tensor::from_exact_owned_storage(values, shape).map(Into::into)
+            }
+            (OpOutput::Pair, Some(second)) => {
+                let expected = if matches!(self.id, OpId::Cummin | OpId::Cummax) {
+                    DType::I64
+                } else {
+                    dtype
+                };
+                if second.dtype() != expected {
+                    return Err(Error::UnexpectedDType {
+                        expected,
+                        actual: second.dtype(),
+                    });
+                }
+                Ok(OpResult::Pair(
+                    Tensor::from_exact_owned_storage(values, shape.clone())?,
+                    Tensor::from_exact_owned_storage(second, shape)?,
+                ))
+            }
+            _ => Err(invalid()),
+        }
     }
 }
 
@@ -169,7 +279,20 @@ impl Tensor {
     }
 
     pub(super) fn apply_tensor(id: OpId, inputs: &[&Tensor]) -> Result<Self> {
-        match Self::apply(id, inputs, &OpParams::None)? {
+        Self::apply_one(id, inputs, &OpParams::None)
+    }
+    pub(super) fn apply_pair(
+        id: OpId,
+        inputs: &[&Tensor],
+        params: &OpParams,
+    ) -> Result<(Self, Self)> {
+        match Self::apply(id, inputs, params)? {
+            OpResult::Pair(a, b) => Ok((a, b)),
+            _ => Err(invalid_params(id)),
+        }
+    }
+    pub(super) fn apply_one(id: OpId, inputs: &[&Tensor], params: &OpParams) -> Result<Self> {
+        match Self::apply(id, inputs, params)? {
             OpResult::Tensor(t) => Ok(t),
             _ => Err(invalid_params(id)),
         }
@@ -194,7 +317,7 @@ macro_rules! adapters {
     };
 }
 
-fn invalid_params(id: OpId) -> Error {
+pub(super) fn invalid_params(id: OpId) -> Error {
     Error::InvalidArgument {
         op: id.name(),
         reason: "incompatible operation parameters",
@@ -233,14 +356,11 @@ fn axis_at(id: OpId, x: &Tensor, dims: &[isize], i: usize) -> Result<usize> {
 adapters! {
     unary(&Tensor) |id, x, OpParams::None| => (x[0]);
     binary(&Tensor, &Tensor) |id, x, OpParams::None| => (x[0], x[1]);
-    ternary(&Tensor, &Tensor, &Tensor) |id, x, OpParams::None| => (x[0], x[1], x[2]);
     axis(&Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], normalize_dim(id, x[0], *d)?);
     pair_axis(&Tensor, &Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], x[1], normalize_dim(id, x[0], *d)?);
     triple_axis(&Tensor, &Tensor, &Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], x[1], x[2], normalize_dim(id, x[0], *d)?);
     join(&[&Tensor], usize) |id, x, OpParams::Dim(d)| => (x, normalize_dim(id, x[0], *d)?);
     axis_keep(&Tensor, usize, bool) |id, x, OpParams::DimKeep{dim, keepdim}| => (x[0], normalize_dim(id, x[0], *dim)?, *keepdim);
-    axes_keep(&Tensor, &[isize], bool) |id, x, OpParams::DimsKeep{dims, keepdim}| => (x[0], dims, *keepdim);
-    stats(&Tensor, &[isize], bool, usize) |id, x, OpParams::Stats{dims, keepdim, correction}| => (x[0], dims, *keepdim, *correction);
     correction(&Tensor, usize, usize) |id, x, OpParams::Correction{dim, correction}| => (x[0], normalize_dim(id, x[0], *dim)?, *correction);
     split(&Tensor, usize, usize) |id, x, OpParams::Split{dim, size}| => (x[0], *size, normalize_dim(id, x[0], *dim)?);
     repeat(&Tensor, usize, usize) |id, x, OpParams::Split{dim, size}| => (x[0], normalize_dim(id, x[0], *dim)?, *size);
@@ -277,6 +397,42 @@ pub(crate) fn optional_axis<R: Into<OpResult>>(
 macro_rules! executor {
     ($id:ident,$method:ident,$rule:ident) => {
         None
+    };
+    ($id:ident,$method:ident,reduce,Planned) => {
+        Some($crate::tensor::ops::execute::Executor::Reduction)
+    };
+    ($id:ident,$method:ident,$rule:ident,Planned) => {
+        Some($crate::tensor::ops::execute::Executor::Planned)
+    };
+    ($id:ident,$method:ident,$rule:ident,scalar) => {
+        Some($crate::tensor::ops::execute::Executor::Method(|xs, p| {
+            let $crate::OpParams::Scalar(s) = p else {
+                return Err($crate::tensor::ops::execute::invalid_params(
+                    $crate::OpId::$id,
+                ));
+            };
+            $crate::tensor::ops::with_op_scalar!(*s, |v| xs[0].$method(v)).map(Into::into)
+        }))
+    };
+    ($id:ident,$method:ident,$rule:ident,clamp) => {
+        Some($crate::tensor::ops::execute::Executor::Method(|xs, p| {
+            let $crate::OpParams::Clamp { min, max } = p else {
+                return Err($crate::tensor::ops::execute::invalid_params(
+                    $crate::OpId::$id,
+                ));
+            };
+            let lo = $crate::Tensor::apply_one(
+                $crate::OpId::MaximumScalar,
+                xs,
+                &$crate::OpParams::Scalar(*min),
+            )?;
+            $crate::Tensor::apply_one(
+                $crate::OpId::MinimumScalar,
+                &[&lo],
+                &$crate::OpParams::Scalar(*max),
+            )
+            .map(Into::into)
+        }))
     };
     ($id:ident,$method:ident,$rule:ident,Native) => {
         Some($crate::tensor::ops::execute::Executor::Native(

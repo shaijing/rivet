@@ -11,13 +11,21 @@ pub(super) const F32_F64: &[DType] = &[F32, F64];
 
 macro_rules! cpu_kernels {
     (@dispatch $id:ident) => { crate::backend::KernelDispatch::Typed };
-    (@dispatch $id:ident $kind:ident) => { crate::backend::KernelDispatch::$kind(crate::$kind::$id) };
-    ($name:ident; $($types:ident => [$($id:ident $(: $kind:ident)?),+ $(,)?]),+ $(,)?) => {
+    (@dispatch $id:ident BinaryScalar($op:ident)) => { crate::backend::KernelDispatch::BinaryScalar(crate::BinaryOp::$op) };
+    (@dispatch $id:ident CompareScalar($op:ident)) => { crate::backend::KernelDispatch::CompareScalar(crate::CmpOp::$op) };
+    (@dispatch $id:ident Scan($op:ident)) => { crate::backend::KernelDispatch::Scan(crate::tensor::ops::Scan::$op) };
+    (@dispatch $id:ident Elementwise) => {crate::backend::KernelDispatch::Elementwise(crate::tensor::ops::ElementwiseOp::$id)};
+    (@dispatch $id:ident Pair) => {crate::backend::KernelDispatch::Pair(crate::tensor::ops::Pair::$id)};
+    (@dispatch $id:ident BinaryOp) => {crate::backend::KernelDispatch::BinaryOp(crate::BinaryOp::$id)};
+    (@dispatch $id:ident UnaryOp) => {crate::backend::KernelDispatch::UnaryOp(crate::UnaryOp::$id)};
+    (@dispatch $id:ident CmpOp) => {crate::backend::KernelDispatch::CmpOp(crate::CmpOp::$id)};
+    (@dispatch $id:ident $kind:ident) => { crate::backend::KernelDispatch::$kind };
+    ($name:ident; $($types:ident => [$($id:ident $(: $kind:ident $(($op:ident))?)?),+ $(,)?]),+ $(,)?) => {
         pub(super) const $name: &[crate::backend::KernelDef] = &[
             $($(crate::backend::KernelDef {
                 id: crate::OpId::$id,
                 dtypes: crate::backend::native::registry::$types,
-                dispatch: cpu_kernels!(@dispatch $id $($kind)?),
+                dispatch: cpu_kernels!(@dispatch $id $($kind $(($op))?)?),
             },)+)+
         ];
     };
@@ -93,6 +101,20 @@ pub static CPU_KERNELS: [Option<KernelDef>; OpId::ALL.len()] = {
         let id = OpId::ALL[i];
         let kind = id.definition().kind;
         let direct = id.definition().uses_kernel_dispatch();
+        use crate::OpFamily;
+        if matches!(
+            id.definition().family,
+            OpFamily::Elementwise | OpFamily::Numerics | OpFamily::Reductions
+        ) {
+            assert!(
+                id.definition().can_apply(),
+                "missing math execution signature"
+            );
+            assert!(
+                direct || matches!(kind, OpKind::Composite),
+                "math kernel bypasses dispatch"
+            );
+        }
         if let Some(kernel) = table[i] {
             assert!(
                 direct != matches!(kernel.dispatch, crate::backend::KernelDispatch::Typed),

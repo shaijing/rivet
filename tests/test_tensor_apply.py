@@ -34,6 +34,17 @@ def test_apply_all_registered_signatures():
     for name in ("scatter", "scatter_add"):
         inputs[name] = [matrix, ints, matrix]
     args = {
+        "min": 0,
+        "max": 2,
+        "rhs": 2,
+        "value": 1,
+        "scalar": 1,
+        "mul": 2,
+        "add": 1,
+        "alpha": 0.2,
+        "decimals": -1,
+        "exponent": 2,
+        "negative_slope": 0.1,
         "dim": 0,
         "dims": (0,),
         "shape": (2, 2),
@@ -109,3 +120,34 @@ def test_apply_rejects_invalid_calls():
     assert "swap" not in Tensor.apply_ops()
     with pytest.raises(ValueError):
         Tensor.apply("swap", [x, x])
+
+
+def test_apply_math_families_and_exact_scalars():
+    families = {"elementwise", "numerics", "reductions"}
+    expected = {op for op, family, _ in Tensor.op_definitions() if family in families}
+    assert {"sum_dims", "min_dims", "max_dims", "leaky_relu", "eq_scalar"} <= expected
+    assert expected <= set(Tensor.apply_ops())
+    n = (1 << 54) + 1
+    x = Tensor.ones((2,), dtype="int64")
+    y = Tensor.apply("add_scalar", [x], rhs=n)
+    np.testing.assert_array_equal(y.numpy(), [n + 1, n + 1])
+    np.testing.assert_array_equal(
+        Tensor.apply("clamp", [y], min=0, max=n).numpy(), [n, n]
+    )
+    with pytest.raises(ValueError):
+        Tensor.apply("add_scalar", [x], scalar=n)
+
+
+def test_apply_strided_stats_and_numeric_parameters():
+    x = Tensor.arange(6, dtype="float32").reshape((2, 3)).transpose(0, 1)
+    y = Tensor.apply("affine", [x], mul=2, add=-4)
+    z = Tensor.apply("leaky_relu", [y], negative_slope=0.25)
+    expected = x.numpy() * 2 - 4
+    np.testing.assert_array_equal(
+        z.numpy(), np.where(expected < 0, expected * 0.25, expected)
+    )
+    var, mean = Tensor.apply(
+        "var_mean_dims", [x], dims=(-1,), correction=0, keepdim=True
+    )
+    np.testing.assert_allclose(var.numpy(), x.numpy().var(axis=-1, keepdims=True))
+    np.testing.assert_allclose(mean.numpy(), x.numpy().mean(axis=-1, keepdims=True))
