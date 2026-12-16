@@ -220,6 +220,7 @@ mod contractions;
 mod counts;
 mod elementwise;
 mod factories;
+mod inference;
 mod io;
 mod linear;
 mod masks;

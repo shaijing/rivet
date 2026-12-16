@@ -156,7 +156,7 @@ backend selection outside element loops when adding a kernel.
 
 Each family declares its operations with `define_ops!` beside the Rust
 methods. The [definition](../crates/rivet-core/src/tensor/ops/definition.rs)
-records the public key, family, primary Rust method and CPU dtype support.
+records the public key, family, primary Rust method, schema, inference rule and CPU dtype support.
 The method supplies the key by default. For example, the `cast` key
 explicitly points to `Tensor::to_dtype`.
 
@@ -181,7 +181,7 @@ For example, the spatial family declares the optional bias in the operand
 count and keeps convolution options separate.
 
 ```rust,ignore
-Conv2d => Tensor::conv2d, Float, Kernel, Range(2, 3) -> Tensor [options];
+Conv2d => Tensor::conv2d, Float, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
 ```
 
 Use `OpId::Conv2d.definition().family.name()` for the family string.
@@ -204,6 +204,64 @@ assert Tensor.op_accepts_inputs("conv2d", 2)
 assert Tensor.op_accepts_inputs("conv2d", 3)
 assert Tensor.op_schema("cat")["max_inputs"] is None
 ```
+
+### Inferring shape and dtype
+
+Every entry in `OP_DEFS` supplies a Rust inference function. The registry
+checks tensor arity, device, dtype support and shape overflow. The selected
+rule resolves the output metadata without reading or allocating tensor data.
+Use `tensor.spec()` for an existing input, or describe a hypothetical input
+with `TensorSpec::new`.
+
+```rust
+use rivet_core::{DType, Device, InferOptions, OpId, TensorSpec};
+
+let a = TensorSpec::new((2, 3), DType::F32, Device::Cpu);
+let b = TensorSpec::new((3, 4), DType::F32, Device::Cpu);
+let out = OpId::Matmul.infer(&[a, b], &InferOptions::default())?;
+assert_eq!(out.tensors[0].shape, [Some(2), Some(4)]);
+# Ok::<(), rivet_core::Error>(())
+```
+
+Python accepts tensors, dictionaries returned by `spec()` and
+`(shape, dtype)` pairs. Use the registered key corresponding to the intended
+Rust operation, including distinct keys for strict and broadcasting operations.
+
+```python
+from rivet import Tensor
+
+x = ((2, 3), "float32")
+out = Tensor.infer("topk_with_indices", [x], dim=-1, k=2)
+assert out["tensors"][1] == {"shape": (2, 2), "dtype": "int64", "device": "cpu"}
+assert Tensor.infer("argwhere", [x])["tensors"][0]["shape"] == (None, 2)
+```
+
+`OutputSpec.output` identifies the return form. Tensor results appear in
+return order. A data-dependent extent is `None`. Known empty dimensions
+remain zero. Rust callers can use `InferredTensor::concrete()` to obtain a
+`TensorSpec` when every extent is known. Iterators describe one item and
+`iterator_len`. Scalar booleans, indices and unit results have no tensor entries.
+
+Use the same [InferOptions](../crates/rivet-core/src/tensor/ops/spec.rs)
+field names as keyword arguments in Python. Only metadata arguments are
+needed. Common mappings include the following.
+
+| Option | Meaning |
+| --- | --- |
+| `dim`, `dims` | Signed axis or axis list. Use two axes for transpose, diagonal, trace and flatten. Quantization uses `dim` for its optional channel axis. |
+| `shape`, `dtype` | Target or factory shape and dtype, normalized shape, or padded sample shape. Use `reshape_infer` or `view_infer` for a single inferred axis. |
+| `keepdim`, `correction` | Reduction parameters where the registered method accepts them. Fixed keepdim variants always retain selected axes. |
+| `n`, `k` | Count for classes, samples, histogram bins, steps, contraction axes or FFT length. Top-k uses `k`. |
+| `range` | Integer start, exclusive end and step. Floating ranges use repeated addition and have unknown length unless supplied via `n`. |
+| `size`, `start`, `step` | Size vector for splits, repeats, resizing or windows. Python also accepts one integer. Use `start` for get or narrow and `step` for unfold, fold or STFT hop length. |
+| `source`, `destination` | Axis lists for movedim or left and right contraction axes. Einsum uses `equation`. |
+| `indices`, `array_positions` | Basic slice components and positions of extra tensor operands within an advanced index. |
+| `padding`, `kernel`, `stride`, `dilation`, `output_padding`, `groups` | Spatial vectors in axis order. Padding uses pairs with equal sides for convolution and pooling. Set `channels_last` for channel-last layouts. |
+
+Successful inference describes output metadata. Execution still validates
+storage strides, aliasing, parameter values and tensor contents such as
+index bounds. A view can therefore have an inferable shape and still
+require a contiguous copy or fail its layout check.
 
 ### Scalar and storage traits
 

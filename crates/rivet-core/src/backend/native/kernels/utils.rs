@@ -590,16 +590,7 @@ fn output_coordinates(dims: &[usize], mut index: usize) -> Vec<usize> {
 }
 
 fn output_dims_for_dim(dims: &[usize], dim: usize, keepdim: bool) -> Vec<usize> {
-    if keepdim {
-        let mut output = dims.to_vec();
-        output[dim] = 1;
-        output
-    } else {
-        dims.iter()
-            .enumerate()
-            .filter_map(|(axis, &size)| (axis != dim).then_some(size))
-            .collect()
-    }
+    Shape::from(dims).reduced(&[dim], keepdim).into_dims()
 }
 
 fn input_base_index(

@@ -5,22 +5,22 @@ use crate::tensor::storage::spatial;
 use crate::{Error, Result};
 
 crate::tensor::ops::define_ops! { Spatial;
-    MaxPool2d => Tensor::max_pool2d, Any, Kernel, Fixed(1) -> Tensor [options];
-    AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Any, Kernel, Fixed(1) -> Tensor [size, layout];
-    Interpolate1d => Tensor::interpolate1d, Any, Kernel, Fixed(1) -> Tensor [size, options];
-    Interpolate2d => Tensor::interpolate2d, Any, Kernel, Fixed(1) -> Tensor [size, options];
-    UpsampleNearest1d => Tensor::upsample_nearest1d, Any, Composite, Fixed(1) -> Tensor [size, layout];
-    UpsampleNearest2d => Tensor::upsample_nearest2d, Any, Composite, Fixed(1) -> Tensor [size, layout];
-    Fold => Tensor::fold, Any, Kernel, Fixed(1) -> Tensor [dim, output_size, step];
-    Fold2d => Tensor::fold2d, Any, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options];
-    AvgPool2d => Tensor::avg_pool2d, Float, Kernel, Fixed(1) -> Tensor [options, count_include_pad];
-    AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Float, Kernel, Fixed(1) -> Tensor [size, layout];
-    UpsampleBilinear2d => Tensor::upsample_bilinear2d, Float, Composite, Fixed(1) -> Tensor [size, align_corners, layout];
-    GridSample2d => Tensor::grid_sample_2d, Float, Kernel, Fixed(2) -> Tensor [options];
-    Conv1d => Tensor::conv1d, Float, Kernel, Range(2, 3) -> Tensor [options];
-    Conv2d => Tensor::conv2d, Float, Kernel, Range(2, 3) -> Tensor [options];
-    ConvTranspose1d => Tensor::conv_transpose1d, Float, Kernel, Range(2, 3) -> Tensor [options];
-    ConvTranspose2d => Tensor::conv_transpose2d, Float, Kernel, Range(2, 3) -> Tensor [options];
+    MaxPool2d => Tensor::max_pool2d, Any, Kernel, Fixed(1) -> Tensor [options] => spatial_op;
+    AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Any, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op;
+    Interpolate1d => Tensor::interpolate1d, Any, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op;
+    Interpolate2d => Tensor::interpolate2d, Any, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op;
+    UpsampleNearest1d => Tensor::upsample_nearest1d, Any, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op;
+    UpsampleNearest2d => Tensor::upsample_nearest2d, Any, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op;
+    Fold => Tensor::fold, Any, Kernel, Fixed(1) -> Tensor [dim, output_size, step] => spatial_op;
+    Fold2d => Tensor::fold2d, Any, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options] => spatial_op;
+    AvgPool2d => Tensor::avg_pool2d, Float, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op;
+    AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Float, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op;
+    UpsampleBilinear2d => Tensor::upsample_bilinear2d, Float, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op;
+    GridSample2d => Tensor::grid_sample_2d, Float, Kernel, Fixed(2) -> Tensor [options] => spatial_op;
+    Conv1d => Tensor::conv1d, Float, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
+    Conv2d => Tensor::conv2d, Float, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
+    ConvTranspose1d => Tensor::conv_transpose1d, Float, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
+    ConvTranspose2d => Tensor::conv_transpose2d, Float, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
 }
 
 mod options;
@@ -332,4 +332,74 @@ impl Tensor {
             Ok(y)
         }
     }
+}
+
+pub(crate) fn forward_len(
+    input: usize,
+    kernel: usize,
+    stride: usize,
+    padding: usize,
+    dilation: usize,
+) -> Result<usize> {
+    if kernel == 0 || stride == 0 || dilation == 0 {
+        return Err(invalid(
+            "window",
+            "kernel, stride and dilation must be positive",
+        ));
+    }
+    let padded = padding
+        .checked_mul(2)
+        .and_then(|p| input.checked_add(p))
+        .ok_or(Error::ShapeElementCountOverflow)?;
+    let span = (kernel - 1)
+        .checked_mul(dilation)
+        .and_then(|s| s.checked_add(1))
+        .ok_or(Error::ShapeElementCountOverflow)?;
+    if span > padded {
+        return Err(invalid("window", "kernel exceeds the padded input"));
+    }
+    Ok((padded - span) / stride + 1)
+}
+
+pub(crate) fn window_len(
+    input: usize,
+    kernel: usize,
+    stride: usize,
+    padding: usize,
+    dilation: usize,
+    transpose: bool,
+    extra: usize,
+) -> Result<usize> {
+    if !transpose {
+        if extra != 0 {
+            return Err(invalid(
+                "conv",
+                "output_padding requires a transposed convolution",
+            ));
+        }
+        return forward_len(input, kernel, stride, padding, dilation);
+    }
+    if kernel == 0 || stride == 0 || dilation == 0 || extra >= stride.max(dilation) {
+        return Err(invalid(
+            "conv_transpose",
+            "invalid kernel, stride, dilation or output padding",
+        ));
+    }
+    let span = (kernel - 1)
+        .checked_mul(dilation)
+        .ok_or(Error::ShapeElementCountOverflow)?;
+    let padded = (input - 1)
+        .checked_mul(stride)
+        .and_then(|n| n.checked_add(span))
+        .and_then(|n| n.checked_add(1))
+        .and_then(|n| n.checked_add(extra))
+        .ok_or(Error::ShapeElementCountOverflow)?;
+    padded
+        .checked_sub(
+            padding
+                .checked_mul(2)
+                .ok_or(Error::ShapeElementCountOverflow)?,
+        )
+        .filter(|&n| n > 0)
+        .ok_or(invalid("conv_transpose", "padding leaves no output"))
 }

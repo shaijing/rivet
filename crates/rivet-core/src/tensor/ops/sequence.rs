@@ -4,10 +4,10 @@ use crate::tensor::storage::advanced::coordinate;
 use crate::{DType, Error, Result, Shape, TensorElement};
 
 crate::tensor::ops::define_ops! { Sequence;
-    PadSequence => Tensor::pad_sequence, Any, Kernel, Variadic(1) -> Pair [fill, side];
-    MaskedSum => Tensor::masked_sum, Any, Kernel, Fixed(2) -> Tensor [dims, keepdim];
-    MaskedMean => Tensor::masked_mean, Any, Kernel, Fixed(2) -> Tensor [dims, keepdim];
-    LengthsToMask => Tensor::lengths_to_mask, Int, Kernel, Fixed(1) -> Tensor [max_len, side];
+    PadSequence => Tensor::pad_sequence, Any, Kernel, Variadic(1) -> Pair [fill, side] => join;
+    MaskedSum => Tensor::masked_sum, Any, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce;
+    MaskedMean => Tensor::masked_mean, Any, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce;
+    LengthsToMask => Tensor::lengths_to_mask, Int, Kernel, Fixed(1) -> Tensor [max_len, side] => special;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

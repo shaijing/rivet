@@ -13,8 +13,8 @@ pub use backend::{CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef
 pub use error::{Error, Result};
 pub use random::Generator;
 pub use tensor::ops::{
-    BinaryOp, CmpOp, OP_DEFS, OpArity, OpDef, OpFamily, OpId, OpKind, OpOutput, OpSchema, ReduceOp,
-    UnaryOp,
+    BinaryOp, CmpOp, InferOptions, InferredTensor, OP_DEFS, OpArity, OpDef, OpFamily, OpId, OpKind,
+    OpOutput, OpSchema, OutputSpec, ReduceOp, TensorSpec, UnaryOp,
 };
 pub use tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, DeviceLocation, ExactOutput,

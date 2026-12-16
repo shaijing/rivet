@@ -1,11 +1,11 @@
 use crate::{DType, Error, Result, Shape, Storage, Tensor};
 
 crate::tensor::ops::define_ops! { Matmul;
-    Matmul => Tensor::matmul, Float, Kernel, Fixed(2) -> Tensor [];
-    Norm => Tensor::norm, Float, Kernel, Fixed(1) -> Tensor [];
-    Dot => Tensor::dot, Float, Kernel, Fixed(2) -> Tensor [];
-    Mv => Tensor::mv, Float, Composite, Fixed(2) -> Tensor [];
-    BroadcastMatmul => Tensor::broadcast_matmul, Float, Composite, Fixed(2) -> Tensor [];
+    Matmul => Tensor::matmul, Float, Kernel, Fixed(2) -> Tensor [] => matrix;
+    Norm => Tensor::norm, Float, Kernel, Fixed(1) -> Tensor [] => reduce;
+    Dot => Tensor::dot, Float, Kernel, Fixed(2) -> Tensor [] => matrix;
+    Mv => Tensor::mv, Float, Composite, Fixed(2) -> Tensor [] => matrix;
+    BroadcastMatmul => Tensor::broadcast_matmul, Float, Composite, Fixed(2) -> Tensor [] => matrix;
 }
 
 impl Tensor {
@@ -52,12 +52,7 @@ impl Tensor {
         if !self.device().same_device(rhs.device()) {
             return Err(Error::DeviceMismatch);
         }
-        if self.rank() != 2 || rhs.rank() != 2 || self.dims()[1] != rhs.dims()[0] {
-            return Err(Error::MatmulShapeMismatch {
-                lhs: self.dims().to_vec(),
-                rhs: rhs.dims().to_vec(),
-            });
-        }
+        let output_shape = super::infer::matrix_shape(self.dims(), rhs.dims())?;
 
         if self.storage().matmul_requires_f32(self.dims()[1]) {
             if self.dims()[0] == 0 || rhs.dims()[1] == 0 || self.dims()[1] == 0 {
@@ -68,9 +63,8 @@ impl Tensor {
                 .matmul(&rhs.to_dtype(DType::F32)?)?
                 .to_dtype(self.dtype());
         }
-        let output_shape = Shape::from([self.dims()[0], rhs.dims()[1]]);
         let storage = Storage::matmul(self.storage(), self.layout(), rhs.storage(), rhs.layout())?;
-        Self::from_exact_owned_storage(storage, output_shape)
+        Self::from_exact_owned_storage(storage, Shape::from(output_shape))
     }
 
     /// Performs strict matrix-vector multiplication: `[m, n] * [n] = [m]`.

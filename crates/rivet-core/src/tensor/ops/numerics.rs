@@ -8,14 +8,14 @@ macro_rules! numeric_ops {
         pair { $($p:ident, $ps:ident => $pair:ident, $scalar:ident, $pt:ident;)+ }
     ) => {
         super::define_ops! { Numerics;
-            Softmax => Tensor::softmax, Float, Kernel, Fixed(1) -> Tensor [dim];
-            LogSoftmax => Tensor::log_softmax, Float, Kernel, Fixed(1) -> Tensor [dim];
-            MaskedSoftmax => Tensor::masked_softmax, Float, Kernel, Fixed(2) -> Tensor [dim];
-            LeakyRelu => Tensor::leaky_relu, Float, Kernel, Fixed(1) -> Tensor [negative_slope];
-            Powi => Tensor::powi, Any, Kernel, Fixed(2) -> Tensor [];
-            $($u => Tensor::$name, $ut, Kernel, Fixed(1) -> Tensor [];)+
-            $($p => Tensor::$pair, $pt, Kernel, Fixed(2) -> Tensor [];
-              $ps => Tensor::$scalar, $pt, Composite, Fixed(1) -> Tensor [value];)+
+            Softmax => Tensor::softmax, Float, Kernel, Fixed(1) -> Tensor [dim] => preserve;
+            LogSoftmax => Tensor::log_softmax, Float, Kernel, Fixed(1) -> Tensor [dim] => preserve;
+            MaskedSoftmax => Tensor::masked_softmax, Float, Kernel, Fixed(2) -> Tensor [dim] => special;
+            LeakyRelu => Tensor::leaky_relu, Float, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve;
+            Powi => Tensor::powi, Any, Kernel, Fixed(2) -> Tensor [] => special;
+            $($u => Tensor::$name, $ut, Kernel, Fixed(1) -> Tensor [] => preserve;)+
+            $($p => Tensor::$pair, $pt, Kernel, Fixed(2) -> Tensor [] => broadcast;
+              $ps => Tensor::$scalar, $pt, Composite, Fixed(1) -> Tensor [value] => preserve;)+
         }
 
         #[derive(Clone, Copy)]

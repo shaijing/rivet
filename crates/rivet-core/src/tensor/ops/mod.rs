@@ -8,6 +8,7 @@ mod definition;
 pub mod element;
 mod elementwise;
 mod factories;
+pub(crate) mod infer;
 mod join;
 mod linalg;
 mod linear;
@@ -23,6 +24,7 @@ mod sampling;
 mod schema;
 mod sequence;
 mod spatial;
+mod spec;
 mod spectral;
 
 pub use advanced::{AdvancedIndex, TensorDimIter};
@@ -40,6 +42,7 @@ pub use spatial::{
     ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,
     SpatialLayout,
 };
+pub use spec::{InferOptions, InferredTensor, OutputSpec, TensorSpec};
 pub use spectral::{FftNorm, StftOptions};
 
 pub(crate) use elementwise::ElementwiseOp;
@@ -49,3 +52,5 @@ pub(crate) use numerics::{Pair, Unary};
 pub(crate) use ordering::{Order, Outputs};
 pub(crate) use reductions::{Aggregate, Reduction, Scan};
 pub(crate) use spectral::Transform;
+
+pub(crate) use spatial::{forward_len, window_len};

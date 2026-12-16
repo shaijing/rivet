@@ -1,0 +1,380 @@
+//! Shape and dtype rules. No storage access or tensor data allocation.
+use super::{InferOptions, InferredTensor, OpDef, OpId, OpOutput, OutputSpec, TensorSpec};
+use crate::{DType, Device, Error, Layout, Result, Shape, tensor::axis::resolve};
+use OpId::*;
+
+mod math;
+mod spatial;
+mod views;
+pub(crate) use math::*;
+pub(crate) use spatial::*;
+pub(crate) use views::*;
+
+pub(crate) type InferFn = fn(&Context<'_>) -> Result<Vec<InferredTensor>>;
+pub(crate) struct Context<'a> {
+    id: OpId,
+    xs: &'a [TensorSpec],
+    p: &'a InferOptions,
+    device: Device,
+}
+
+impl OpId {
+    pub fn infer(self, inputs: &[TensorSpec], options: &InferOptions) -> Result<OutputSpec> {
+        self.definition().infer(inputs, options)
+    }
+}
+
+impl OpDef {
+    pub fn infer(&self, inputs: &[TensorSpec], options: &InferOptions) -> Result<OutputSpec> {
+        let def = self.id.definition();
+        let c = Context {
+            id: self.id,
+            xs: inputs,
+            p: options,
+            device: inputs.first().map(|x| x.device.clone()).unwrap_or_default(),
+        };
+        c.require(
+            def.schema.inputs.accepts(inputs.len()),
+            "wrong number of tensor operands",
+        )?;
+        for x in inputs {
+            x.shape.checked_elem_count()?;
+            if x.device != c.device {
+                return Err(Error::DeviceMismatch);
+            }
+        }
+        if let Some(x) = inputs.first() {
+            c.supports(x.dtype)?;
+        }
+        let tensors = (def.infer_fn)(&c)?;
+        debug_assert!(match def.schema.output {
+            OpOutput::Tensor | OpOutput::Iterator => tensors.len() == 1,
+            OpOutput::Pair => tensors.len() == 2,
+            OpOutput::Triple => tensors.len() == 3,
+            OpOutput::List => true,
+            OpOutput::Bool | OpOutput::Unit | OpOutput::Index => tensors.is_empty(),
+        });
+        for t in &tensors {
+            if t.shape.iter().all(Option::is_some) && !t.shape.contains(&Some(0)) {
+                t.shape.iter().flatten().copied().try_fold(1, mul)?;
+            }
+        }
+        let iterator_len = if def.schema.output == OpOutput::Iterator {
+            Some(c.x().dims()[c.axis()?])
+        } else {
+            None
+        };
+        Ok(OutputSpec {
+            output: def.schema.output,
+            tensors,
+            iterator_len,
+        })
+    }
+}
+
+fn add(a: usize, b: usize) -> Result<usize> {
+    a.checked_add(b).ok_or(Error::ShapeElementCountOverflow)
+}
+fn mul(a: usize, b: usize) -> Result<usize> {
+    a.checked_mul(b).ok_or(Error::ShapeElementCountOverflow)
+}
+use crate::tensor::axis::resolve_axes as axes;
+fn same_dtype(a: DType, b: DType) -> Result<()> {
+    if a != b {
+        return Err(Error::DTypeMismatch { lhs: a, rhs: b });
+    }
+    Ok(())
+}
+fn same_shape(a: &[usize], b: &[usize]) -> Result<()> {
+    if a != b {
+        return Err(Error::ShapeMismatchBinary {
+            lhs: a.to_vec(),
+            rhs: b.to_vec(),
+        });
+    }
+    Ok(())
+}
+impl Context<'_> {
+    fn x(&self) -> &TensorSpec {
+        &self.xs[0]
+    }
+    fn err(&self, reason: &'static str) -> Error {
+        Error::InvalidArgument {
+            op: self.id.name(),
+            reason,
+        }
+    }
+    fn require(&self, ok: bool, msg: &'static str) -> Result<()> {
+        if ok { Ok(()) } else { Err(self.err(msg)) }
+    }
+    fn supports(&self, dtype: DType) -> Result<()> {
+        if self.device.supports(self.id, dtype) {
+            Ok(())
+        } else {
+            Err(Error::UnsupportedDTypeForOp {
+                op: self.id.name(),
+                dtype,
+            })
+        }
+    }
+    fn dtype(&self) -> Result<DType> {
+        self.p.dtype.ok_or(self.err("expected dtype"))
+    }
+    fn n(&self) -> Result<usize> {
+        self.p.n.ok_or(self.err("expected a length"))
+    }
+    fn size(&self) -> Result<usize> {
+        match self.p.size.as_slice() {
+            [s] => Ok(*s),
+            _ => Err(self.err("expected one size")),
+        }
+    }
+    fn dim(&self) -> Result<isize> {
+        self.p.dim.ok_or(self.err("expected dim"))
+    }
+    fn axis(&self) -> Result<usize> {
+        resolve(self.dim()?, self.x().shape.rank())
+    }
+    fn dims(&self) -> Result<&[isize]> {
+        self.p.dims.as_deref().ok_or(self.err("expected dims"))
+    }
+    fn shape(&self) -> Result<&[i128]> {
+        self.p.shape.as_deref().ok_or(self.err("expected shape"))
+    }
+    fn sizes(&self) -> Result<Vec<usize>> {
+        self.shape()?
+            .iter()
+            .map(|&n| usize::try_from(n).map_err(|_| self.err("invalid shape")))
+            .collect()
+    }
+    fn uniform(&self) -> Result<()> {
+        for x in &self.xs[1..] {
+            same_dtype(self.x().dtype, x.dtype)?;
+        }
+        Ok(())
+    }
+    fn broadcast(&self) -> Result<Shape> {
+        self.xs[1..]
+            .iter()
+            .try_fold(self.x().shape.clone(), |s, x| {
+                s.broadcast_shape_binary_op(&x.shape)
+            })
+    }
+    fn dynamic(&self, shape: Vec<Option<usize>>, dtype: DType) -> InferredTensor {
+        InferredTensor {
+            shape,
+            dtype,
+            device: self.device.clone(),
+        }
+    }
+    fn tensor(&self, shape: &[usize], dtype: DType) -> InferredTensor {
+        self.dynamic(shape.iter().copied().map(Some).collect(), dtype)
+    }
+    fn one(&self, shape: &[usize], dtype: DType) -> Result<Vec<InferredTensor>> {
+        Ok(vec![self.tensor(shape, dtype)])
+    }
+    fn like(&self, shape: &[usize]) -> Result<Vec<InferredTensor>> {
+        self.one(shape, self.x().dtype)
+    }
+}
+
+pub(crate) fn preserve(c: &Context) -> Result<Vec<InferredTensor>> {
+    c.uniform()?;
+    match c.id {
+        SliceAssign | SliceFill => {
+            let target = Layout::contiguous(&c.x().shape).slice_plan(&c.p.indices)?.0;
+            if c.id == SliceAssign {
+                Layout::contiguous(&c.xs[1].shape).broadcast_as(target.shape())?;
+            }
+        }
+        SliceScatter | SliceScatter0 => {
+            let i = if c.id == SliceScatter0 {
+                resolve(0, c.x().shape.rank())?
+            } else {
+                c.axis()?
+            };
+            let src = c.xs[1].dims();
+            c.require(src.len() == c.x().shape.rank(), "invalid source rank")?;
+            let target = Layout::contiguous(&c.x().shape).narrow(i, c.p.start, src[i])?;
+            same_shape(target.dims(), src)?;
+        }
+        RollDims | Flip => {
+            axes(c.dims()?, c.x().shape.rank())?;
+        }
+        Roll | Softmax | LogSoftmax | Normalize => {
+            c.axis()?;
+        }
+        _ => (),
+    }
+    c.like(c.x().dims())
+}
+pub(crate) fn strict(c: &Context) -> Result<Vec<InferredTensor>> {
+    c.uniform()?;
+    same_shape(c.x().dims(), c.xs[1].dims())?;
+    c.like(c.x().dims())
+}
+pub(crate) fn broadcast(c: &Context) -> Result<Vec<InferredTensor>> {
+    c.uniform()?;
+    c.like(c.broadcast()?.dims())
+}
+pub(crate) fn predicate(c: &Context) -> Result<Vec<InferredTensor>> {
+    c.uniform()?;
+    let shape = c.broadcast()?;
+    if c.id == AllClose {
+        return Ok(vec![]);
+    }
+    c.one(shape.dims(), DType::U8)
+}
+pub(crate) fn no_tensor(c: &Context) -> Result<Vec<InferredTensor>> {
+    c.uniform()?;
+    if c.xs.len() == 2 {
+        same_shape(c.x().dims(), c.xs[1].dims())?;
+    }
+    Ok(vec![])
+}
+
+pub(crate) fn factory(c: &Context) -> Result<Vec<InferredTensor>> {
+    let dtype = match c.id {
+        TrilMask | TriuMask => DType::U8,
+        RandPerm => DType::I64,
+        _ => c.dtype()?,
+    };
+    c.supports(dtype)?;
+    let shape = match c.id {
+        Arange | ArangeStep if c.p.range.is_some() => {
+            let (start, end, step) = c.p.range.ok_or(c.err("expected range"))?;
+            c.require(
+                dtype.is_int() && (c.id == ArangeStep || step == 1),
+                "expected integer range with valid step",
+            )?;
+            let n = <i64 as crate::RangeElement>::range_len(start, end, step)?
+                .ok_or(Error::RangeOverflow)?;
+            vec![n]
+        }
+        Arange | ArangeStep if c.p.n.is_none() => return Ok(vec![c.dynamic(vec![None], dtype)]),
+        Arange | ArangeStep | RandPerm | Linspace | Logspace => vec![c.n()?],
+        Eye => {
+            c.require(c.p.size.len() == 2, "expected rows and columns")?;
+            c.p.size.clone()
+        }
+        _ => c.sizes()?,
+    };
+    c.one(&shape, dtype)
+}
+
+pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
+    let x = c.x();
+    let d = x.dims();
+    let p = c.p;
+    let hits = d.contains(&0).then_some(0);
+    match c.id {
+        Cast | ToDType => c.one(d, c.dtype()?),
+        WhereCond => {
+            same_dtype(x.dtype, DType::U8)?;
+            same_dtype(c.xs[1].dtype, c.xs[2].dtype)?;
+            c.one(c.broadcast()?.dims(), c.xs[1].dtype)
+        }
+        MaskFill | MaskSelect | MaskedSoftmax => {
+            same_dtype(c.xs[1].dtype, DType::U8)?;
+            let s = c.broadcast()?;
+            if c.id == MaskSelect {
+                return Ok(vec![c.dynamic(vec![None], x.dtype)]);
+            }
+            if c.id == MaskedSoftmax {
+                c.axis()?;
+                same_shape(s.dims(), d)?;
+            }
+            c.like(s.dims())
+        }
+        Powi => {
+            c.require(c.xs[1].dtype.is_int(), "expected integer powers")?;
+            c.like(c.broadcast()?.dims())
+        }
+        OneHot | OneHotFill | OneHotAs => {
+            let mut out = d.to_vec();
+            let n = c.n()?;
+            c.require(n > 0, "expected a positive class count")?;
+            out.insert(
+                if c.id == OneHot {
+                    d.len()
+                } else {
+                    resolve(c.dim()?, d.len() + 1)?
+                },
+                n,
+            );
+            c.one(
+                &out,
+                if c.id == OneHot {
+                    DType::F32
+                } else {
+                    c.dtype()?
+                },
+            )
+        }
+        Argwhere => Ok(vec![c.dynamic(vec![hits, Some(d.len())], DType::I64)]),
+        Nonzero => Ok(vec![c.dynamic(vec![hits], DType::I64); d.len()]),
+        LengthsToMask => {
+            c.require(d.len() == 1, "expected a vector")?;
+            Ok(vec![c.dynamic(vec![Some(d[0]), p.n], DType::U8)])
+        }
+        BinCount | Histogram => {
+            let dtype = if c.xs.len() == 2 {
+                same_shape(d, c.xs[1].dims())?;
+                DType::F64
+            } else {
+                DType::I64
+            };
+            if c.id == BinCount {
+                c.require(d.len() == 1, "expected a vector")?;
+                return Ok(vec![c.dynamic(vec![None], dtype)]);
+            }
+            let n = c.n()?;
+            c.require(n > 0, "expected positive bins")?;
+            Ok(vec![
+                c.tensor(&[n], dtype),
+                c.tensor(&[add(n, 1)?], DType::F64),
+            ])
+        }
+        UniqueWithCounts => Ok(vec![
+            c.dynamic(vec![hits], x.dtype),
+            c.dynamic(vec![hits], DType::I64),
+        ]),
+        Categorical | Multinomial => {
+            let mut out = d.to_vec();
+            out.pop().ok_or(c.err("expected a class axis"))?;
+            if c.id == Multinomial {
+                out.push(c.n()?);
+            }
+            c.one(&out, DType::I64)
+        }
+        Quantize | QuantizeDynamic | Dequantize => {
+            let s = match p.dim {
+                Some(a) => vec![d[resolve(a, d.len())?]],
+                None => vec![],
+            };
+            if c.id == QuantizeDynamic {
+                return Ok(vec![
+                    c.tensor(d, DType::U8),
+                    c.tensor(&s, DType::F64),
+                    c.tensor(&s, DType::U8),
+                ]);
+            }
+            same_shape(c.xs[1].dims(), &s)?;
+            c.require(
+                c.xs[1].dtype.is_float()
+                    && c.xs[2].dtype.is_int()
+                    && (c.xs[2].dims().is_empty() || c.xs[2].dims() == s),
+                "invalid quantization parameters",
+            )?;
+            let dtype = if c.id == Quantize {
+                DType::U8
+            } else {
+                let t = c.dtype()?;
+                c.require(t.is_float(), "expected floating output")?;
+                t
+            };
+            c.one(d, dtype)
+        }
+        _ => Err(c.err("unexpected inference rule")),
+    }
+}

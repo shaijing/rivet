@@ -4,46 +4,46 @@ use crate::{DType, Storage};
 use crate::{Error, Result, Shape};
 
 crate::tensor::ops::define_ops! { Reductions;
-    LogSumExp => Tensor::log_sum_exp, Float, Kernel, Fixed(1) -> Tensor [dims];
-    Sum => Tensor::sum, Any, Kernel, Fixed(1) -> Tensor [dim];
-    Mean => Tensor::mean, Any, Kernel, Fixed(1) -> Tensor [dim];
-    Min => Tensor::min, Any, Kernel, Fixed(1) -> Tensor [dim];
-    Max => Tensor::max, Any, Kernel, Fixed(1) -> Tensor [dim];
-    Var => Tensor::var, Any, Kernel, Fixed(1) -> Tensor [dim];
-    Std => Tensor::std, Any, Kernel, Fixed(1) -> Tensor [dim];
-    VarMean => Tensor::var_mean, Any, Kernel, Fixed(1) -> Pair [dim];
-    StdMean => Tensor::std_mean, Any, Kernel, Fixed(1) -> Pair [dim];
-    Prod => Tensor::prod, Any, Kernel, Fixed(1) -> Tensor [dim];
-    Cumsum => Tensor::cumsum, Any, Kernel, Fixed(1) -> Tensor [dim];
-    Cumprod => Tensor::cumprod, Any, Kernel, Fixed(1) -> Tensor [dim];
-    Cummin => Tensor::cummin, Any, Kernel, Fixed(1) -> Pair [dim];
-    Cummax => Tensor::cummax, Any, Kernel, Fixed(1) -> Pair [dim];
-    ArgMin => Tensor::argmin, Any, Kernel, Fixed(1) -> Tensor [dim];
-    ArgMax => Tensor::argmax, Any, Kernel, Fixed(1) -> Tensor [dim];
-    SumAll => Tensor::sum_all, Any, Kernel, Fixed(1) -> Tensor [];
-    SumKeepdim => Tensor::sum_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim];
-    MinAll => Tensor::min_all, Any, Kernel, Fixed(1) -> Tensor [];
-    MinKeepdim => Tensor::min_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim];
-    MaxAll => Tensor::max_all, Any, Kernel, Fixed(1) -> Tensor [];
-    MaxKeepdim => Tensor::max_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim];
-    MeanAll => Tensor::mean_all, Any, Kernel, Fixed(1) -> Tensor [];
-    MeanKeepdim => Tensor::mean_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim];
-    MeanDims => Tensor::mean_dims, Any, Kernel, Fixed(1) -> Tensor [dims, keepdim];
-    ArgMinKeepdim => Tensor::argmin_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim];
-    ArgMaxKeepdim => Tensor::argmax_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim];
-    ProdAll => Tensor::prod_all, Any, Kernel, Fixed(1) -> Tensor [];
-    ProdDims => Tensor::prod_dims, Any, Kernel, Fixed(1) -> Tensor [dims, keepdim];
-    ProdKeepdim => Tensor::prod_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim];
-    StdDims => Tensor::std_dims, Any, Kernel, Fixed(1) -> Tensor [dims, keepdim, correction];
-    StdKeepdim => Tensor::std_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim];
-    StdMeanDims => Tensor::std_mean_dims, Any, Kernel, Fixed(1) -> Pair [dims, keepdim, correction];
-    StdWithCorrection => Tensor::std_with_correction, Any, Kernel, Fixed(1) -> Tensor [dim, correction];
-    VarDims => Tensor::var_dims, Any, Kernel, Fixed(1) -> Tensor [dims, keepdim, correction];
-    VarKeepdim => Tensor::var_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim];
-    VarMeanDims => Tensor::var_mean_dims, Any, Kernel, Fixed(1) -> Pair [dims, keepdim, correction];
-    VarWithCorrection => Tensor::var_with_correction, Any, Kernel, Fixed(1) -> Tensor [dim, correction];
-    LogSumExpDims => Tensor::log_sum_exp_dims, Float, Kernel, Fixed(1) -> Tensor [dims, keepdim];
-    LogSumExpKeepdim => Tensor::log_sum_exp_keepdim, Float, Kernel, Fixed(1) -> Tensor [dims];
+    LogSumExp => Tensor::log_sum_exp, Float, Kernel, Fixed(1) -> Tensor [dims] => reduce;
+    Sum => Tensor::sum, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    Mean => Tensor::mean, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    Min => Tensor::min, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    Max => Tensor::max, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    Var => Tensor::var, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    Std => Tensor::std, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    VarMean => Tensor::var_mean, Any, Kernel, Fixed(1) -> Pair [dim] => reduce;
+    StdMean => Tensor::std_mean, Any, Kernel, Fixed(1) -> Pair [dim] => reduce;
+    Prod => Tensor::prod, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    Cumsum => Tensor::cumsum, Any, Kernel, Fixed(1) -> Tensor [dim] => order;
+    Cumprod => Tensor::cumprod, Any, Kernel, Fixed(1) -> Tensor [dim] => order;
+    Cummin => Tensor::cummin, Any, Kernel, Fixed(1) -> Pair [dim] => order;
+    Cummax => Tensor::cummax, Any, Kernel, Fixed(1) -> Pair [dim] => order;
+    ArgMin => Tensor::argmin, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    ArgMax => Tensor::argmax, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    SumAll => Tensor::sum_all, Any, Kernel, Fixed(1) -> Tensor [] => reduce;
+    SumKeepdim => Tensor::sum_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    MinAll => Tensor::min_all, Any, Kernel, Fixed(1) -> Tensor [] => reduce;
+    MinKeepdim => Tensor::min_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    MaxAll => Tensor::max_all, Any, Kernel, Fixed(1) -> Tensor [] => reduce;
+    MaxKeepdim => Tensor::max_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    MeanAll => Tensor::mean_all, Any, Kernel, Fixed(1) -> Tensor [] => reduce;
+    MeanKeepdim => Tensor::mean_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    MeanDims => Tensor::mean_dims, Any, Kernel, Fixed(1) -> Tensor [dims, keepdim] => reduce;
+    ArgMinKeepdim => Tensor::argmin_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    ArgMaxKeepdim => Tensor::argmax_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    ProdAll => Tensor::prod_all, Any, Kernel, Fixed(1) -> Tensor [] => reduce;
+    ProdDims => Tensor::prod_dims, Any, Kernel, Fixed(1) -> Tensor [dims, keepdim] => reduce;
+    ProdKeepdim => Tensor::prod_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    StdDims => Tensor::std_dims, Any, Kernel, Fixed(1) -> Tensor [dims, keepdim, correction] => reduce;
+    StdKeepdim => Tensor::std_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    StdMeanDims => Tensor::std_mean_dims, Any, Kernel, Fixed(1) -> Pair [dims, keepdim, correction] => reduce;
+    StdWithCorrection => Tensor::std_with_correction, Any, Kernel, Fixed(1) -> Tensor [dim, correction] => reduce;
+    VarDims => Tensor::var_dims, Any, Kernel, Fixed(1) -> Tensor [dims, keepdim, correction] => reduce;
+    VarKeepdim => Tensor::var_keepdim, Any, Kernel, Fixed(1) -> Tensor [dim] => reduce;
+    VarMeanDims => Tensor::var_mean_dims, Any, Kernel, Fixed(1) -> Pair [dims, keepdim, correction] => reduce;
+    VarWithCorrection => Tensor::var_with_correction, Any, Kernel, Fixed(1) -> Tensor [dim, correction] => reduce;
+    LogSumExpDims => Tensor::log_sum_exp_dims, Float, Kernel, Fixed(1) -> Tensor [dims, keepdim] => reduce;
+    LogSumExpKeepdim => Tensor::log_sum_exp_keepdim, Float, Kernel, Fixed(1) -> Tensor [dims] => reduce;
 }
 
 /// Reduction.
@@ -351,13 +351,7 @@ impl Tensor {
         self.dim(dim)?;
         let storage = self.storage();
         let storage = Storage::reduce_dim(storage, self.layout(), dim, keepdim, op)?;
-        let mut dims = self.dims().to_vec();
-        if keepdim {
-            dims[dim] = 1;
-        } else {
-            dims.remove(dim);
-        }
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        Self::from_exact_owned_storage(storage, self.shape().clone().reduced(&[dim], keepdim))
     }
 
     fn reduce_all(&self, op: ReduceOp) -> Result<Self> {
@@ -385,9 +379,7 @@ impl Tensor {
         }
         let storage = self.storage();
         let storage = Storage::mean_dim(storage, self.layout(), dim, true)?;
-        let mut dims = self.dims().to_vec();
-        dims[dim] = 1;
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        Self::from_exact_owned_storage(storage, self.shape().clone().reduced(&[dim], true))
     }
 
     pub fn mean(&self, dim: usize) -> Result<Self> {
@@ -397,9 +389,7 @@ impl Tensor {
         }
         let storage = self.storage();
         let storage = Storage::mean_dim(storage, self.layout(), dim, false)?;
-        let mut dims = self.dims().to_vec();
-        dims.remove(dim);
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        Self::from_exact_owned_storage(storage, self.shape().clone().reduced(&[dim], false))
     }
 
     pub fn mean_all(&self) -> Result<Self> {
@@ -426,9 +416,7 @@ impl Tensor {
         self.dim(dim)?;
         let storage = self.storage();
         let storage = Storage::log_sum_exp(storage, self.layout(), dim)?;
-        let mut dims = self.dims().to_vec();
-        dims.remove(dim);
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        Self::from_exact_owned_storage(storage, self.shape().clone().reduced(&[dim], false))
     }
 
     /// Computes a numerically stable log-sum-exp over the listed dimensions.
@@ -497,9 +485,7 @@ impl Tensor {
         }
         let storage = self.storage();
         let storage = Storage::var_dim(storage, self.layout(), dim, true)?;
-        let mut dims = self.dims().to_vec();
-        dims[dim] = 1;
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        Self::from_exact_owned_storage(storage, self.shape().clone().reduced(&[dim], true))
     }
 
     pub fn var(&self, dim: usize) -> Result<Self> {
@@ -509,8 +495,6 @@ impl Tensor {
         }
         let storage = self.storage();
         let storage = Storage::var_dim(storage, self.layout(), dim, false)?;
-        let mut dims = self.dims().to_vec();
-        dims.remove(dim);
-        Self::from_exact_owned_storage(storage, Shape::from(dims))
+        Self::from_exact_owned_storage(storage, self.shape().clone().reduced(&[dim], false))
     }
 }

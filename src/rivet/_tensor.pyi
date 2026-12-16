@@ -1,7 +1,7 @@
 from collections.abc import Iterator, Sequence
 from os import PathLike
 from types import EllipsisType
-from typing import Any, Literal, SupportsIndex, TypedDict, overload
+from typing import Any, Literal, SupportsIndex, TypedDict, Unpack, overload
 
 import numpy as np
 
@@ -401,6 +401,53 @@ class RandomContext:
     def tensor_stream(self) -> Generator: ...
     def stream(self, sample: int, op: str, occurrence: int = 0) -> Generator: ...
 
+class _TensorSpec(TypedDict):
+    shape: tuple[int, ...]
+    dtype: str
+    device: str
+
+class _InferredTensor(TypedDict):
+    shape: tuple[int | None, ...]
+    dtype: str
+    device: str
+
+class _InferOptions(TypedDict, total=False):
+    dtype: str
+    shape: Sequence[int]
+    dim: int
+    dims: Sequence[int]
+    keepdim: bool
+    correction: int
+    transpose: bool
+    right_side: bool
+    offset: int
+    size: int | Sequence[int]
+    start: int
+    step: int
+    k: int
+    n: int
+    range: tuple[int, int, int]
+    padding: _Padding
+    indices: Sequence[_Index]
+    array_positions: Sequence[int]
+    source: Sequence[int]
+    destination: Sequence[int]
+    equation: str
+    xy: bool
+    channels_last: bool
+    kernel: Sequence[int]
+    stride: Sequence[int]
+    dilation: Sequence[int]
+    output_padding: Sequence[int]
+    groups: int
+    center: bool
+    onesided: bool
+
+class _OutputSpec(TypedDict):
+    output: str
+    iterator_len: int | None
+    tensors: list[_InferredTensor]
+
 class _OpSchema(TypedDict):
     family: str
     kind: Literal["kernel", "view", "composite", "factory", "in_place", "transfer"]
@@ -466,6 +513,13 @@ class Tensor:
     def op_names() -> list[_OpId]: ...
     @staticmethod
     def op_definitions() -> list[tuple[_OpId, str, str]]: ...
+    @staticmethod
+    def infer(
+        op: _OpId,
+        inputs: Sequence[Tensor | _TensorSpec | tuple[_Shape, str]],
+        **kwargs: Unpack[_InferOptions],
+    ) -> _OutputSpec: ...
+    def spec(self) -> _TensorSpec: ...
     @staticmethod
     def op_schema(op: _OpId) -> _OpSchema: ...
     @staticmethod

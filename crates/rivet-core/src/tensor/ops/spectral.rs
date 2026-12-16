@@ -5,12 +5,12 @@ use crate::tensor::{Tensor, axis::resolve};
 use crate::{DType, Error, Result};
 
 crate::tensor::ops::define_ops! { Spectral;
-    Fft => Tensor::fft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm];
-    FftComplex => Tensor::fft_complex, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm];
-    Ifft => Tensor::ifft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm];
-    Rfft => Tensor::rfft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm];
-    Irfft => Tensor::irfft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm];
-    Stft => Tensor::stft, F32F64, Kernel, Range(1, 2) -> Tensor [options];
+    Fft => Tensor::fft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op;
+    FftComplex => Tensor::fft_complex, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op;
+    Ifft => Tensor::ifft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op;
+    Rfft => Tensor::rfft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op;
+    Irfft => Tensor::irfft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op;
+    Stft => Tensor::stft, F32F64, Kernel, Range(1, 2) -> Tensor [options] => spectral_op;
 }
 
 /// Scaling of a forward or inverse transform of length n.
@@ -111,33 +111,7 @@ impl Tensor {
     ) -> Result<Self> {
         let op = kind.name();
         self.check_spectral_dtype(op)?;
-        let mut shape = self.dims().to_vec();
-        if kind.complex_input() && shape.pop() != Some(2) {
-            return Err(invalid(
-                op,
-                "expected a trailing [real, imaginary] axis of length 2",
-            ));
-        }
-        let axis = resolve(dim, shape.len())?;
-        let length = match n {
-            Some(n) => n,
-            None if kind == Transform::InverseReal => shape[axis]
-                .saturating_sub(1)
-                .checked_mul(2)
-                .ok_or(Error::ShapeElementCountOverflow)?,
-            None => shape[axis],
-        };
-        if length == 0 {
-            return Err(invalid(op, "transform length must be positive"));
-        }
-        shape[axis] = if kind == Transform::OneSided {
-            length / 2 + 1
-        } else {
-            length
-        };
-        if kind != Transform::InverseReal {
-            shape.push(2);
-        }
+        let (shape, axis, length) = spectrum_shape(self.dims(), dim, n, kind)?;
         spectral::transform(self, shape, axis, length, norm, kind)
     }
 
@@ -194,4 +168,41 @@ impl Tensor {
         shape.extend([bins, frames, 2]);
         spectral::frames(self, shape, options, window)
     }
+}
+
+pub(super) fn spectrum_shape(
+    dims: &[usize],
+    dim: isize,
+    n: Option<usize>,
+    kind: Transform,
+) -> Result<(Vec<usize>, usize, usize)> {
+    let op = kind.name();
+    let mut shape = dims.to_vec();
+    if kind.complex_input() && shape.pop() != Some(2) {
+        return Err(invalid(
+            op,
+            "expected a trailing [real, imaginary] axis of length 2",
+        ));
+    }
+    let axis = resolve(dim, shape.len())?;
+    let length = match n {
+        Some(n) => n,
+        None if kind == Transform::InverseReal => shape[axis]
+            .saturating_sub(1)
+            .checked_mul(2)
+            .ok_or(Error::ShapeElementCountOverflow)?,
+        None => shape[axis],
+    };
+    if length == 0 {
+        return Err(invalid(op, "transform length must be positive"));
+    }
+    shape[axis] = if kind == Transform::OneSided {
+        length / 2 + 1
+    } else {
+        length
+    };
+    if kind != Transform::InverseReal {
+        shape.push(2);
+    }
+    Ok((shape, axis, length))
 }

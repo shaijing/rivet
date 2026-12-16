@@ -29,38 +29,7 @@ impl Axis {
             padding,
             dilation,
         } = self;
-        if !transpose {
-            if extra != 0 {
-                return Err(invalid(
-                    "conv",
-                    "output_padding requires a transposed convolution",
-                ));
-            }
-            return forward_len(input, kernel, stride, padding, dilation);
-        }
-        if kernel == 0 || stride == 0 || dilation == 0 || extra >= stride.max(dilation) {
-            return Err(invalid(
-                "conv_transpose",
-                "invalid kernel, stride, dilation or output padding",
-            ));
-        }
-        let span = (kernel - 1)
-            .checked_mul(dilation)
-            .ok_or(Error::ShapeElementCountOverflow)?;
-        let padded = (input - 1)
-            .checked_mul(stride)
-            .and_then(|n| n.checked_add(span))
-            .and_then(|n| n.checked_add(1))
-            .and_then(|n| n.checked_add(extra))
-            .ok_or(Error::ShapeElementCountOverflow)?;
-        padded
-            .checked_sub(
-                padding
-                    .checked_mul(2)
-                    .ok_or(Error::ShapeElementCountOverflow)?,
-            )
-            .filter(|&n| n > 0)
-            .ok_or(invalid("conv_transpose", "padding leaves no output"))
+        crate::tensor::ops::window_len(input, kernel, stride, padding, dilation, transpose, extra)
     }
 
     // Visit only in-bounds pairs (kernel position, input coordinate).

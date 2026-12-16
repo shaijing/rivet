@@ -3,12 +3,12 @@ use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Device, Error, Result, TensorElement};
 
 crate::tensor::ops::define_ops! { Factories;
-    FullLike => Tensor::full_like, Any, Factory, Fixed(1) -> Tensor [value];
-    Eye => Tensor::eye, Any, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device];
-    Linspace => Tensor::linspace, Any, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, device];
-    Meshgrid => Tensor::meshgrid, Any, View, Variadic(1) -> List [indexing];
-    CartesianGrid => Tensor::cartesian_grid, Any, Composite, Variadic(1) -> Tensor [indexing];
-    Logspace => Tensor::logspace, Float, Factory, Fixed(0) -> Tensor [start, end, steps, base, endpoint, dtype, device];
+    FullLike => Tensor::full_like, Any, Factory, Fixed(1) -> Tensor [value] => preserve;
+    Eye => Tensor::eye, Any, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device] => factory;
+    Linspace => Tensor::linspace, Any, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, device] => factory;
+    Meshgrid => Tensor::meshgrid, Any, View, Variadic(1) -> List [indexing] => join;
+    CartesianGrid => Tensor::cartesian_grid, Any, Composite, Variadic(1) -> Tensor [indexing] => join;
+    Logspace => Tensor::logspace, Float, Factory, Fixed(0) -> Tensor [start, end, steps, base, endpoint, dtype, device] => factory;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

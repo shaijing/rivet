@@ -147,32 +147,7 @@ fn write<T: CpuElement>(
     Ok((storage, shape))
 }
 
-fn forward_len(
-    input: usize,
-    kernel: usize,
-    stride: usize,
-    padding: usize,
-    dilation: usize,
-) -> Result<usize> {
-    if kernel == 0 || stride == 0 || dilation == 0 {
-        return Err(invalid(
-            "window",
-            "kernel, stride and dilation must be positive",
-        ));
-    }
-    let padded = padding
-        .checked_mul(2)
-        .and_then(|p| input.checked_add(p))
-        .ok_or(Error::ShapeElementCountOverflow)?;
-    let span = (kernel - 1)
-        .checked_mul(dilation)
-        .and_then(|s| s.checked_add(1))
-        .ok_or(Error::ShapeElementCountOverflow)?;
-    if span > padded {
-        return Err(invalid("window", "kernel exceeds the padded input"));
-    }
-    Ok((padded - span) / stride + 1)
-}
+use crate::tensor::ops::forward_len;
 
 pub(crate) fn pool(
     x: CpuInput<'_>,

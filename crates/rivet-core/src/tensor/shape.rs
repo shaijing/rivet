@@ -19,6 +19,18 @@ pub struct Shape {
 }
 
 impl Shape {
+    /// Remove validated axes in descending order, or keep them as singleton axes.
+    pub(crate) fn reduced(mut self, sorted_axes: &[usize], keepdim: bool) -> Self {
+        for &dim in sorted_axes.iter().rev() {
+            if keepdim {
+                self.dims[dim] = 1;
+            } else {
+                self.dims.remove(dim);
+            }
+        }
+        self
+    }
+
     /// Resolve a reshape specification. Zero is a literal size, so a
     /// product containing zero cannot determine an inferred dimension.
     pub(crate) fn infer(dims: &[i128], elements: usize) -> Result<Self> {

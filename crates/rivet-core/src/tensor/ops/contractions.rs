@@ -6,11 +6,11 @@ use crate::{Error, Layout, Result, Storage};
 use std::collections::{BTreeMap, BTreeSet};
 
 crate::tensor::ops::define_ops! { Contractions;
-    Tensordot => Tensor::tensordot, Float, Kernel, Fixed(2) -> Tensor [left, right];
-    Einsum => Tensor::einsum, Float, Composite, Variadic(1) -> Tensor [equation];
-    LayerNorm => Tensor::layer_norm, Float, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps];
-    RmsNorm => Tensor::rms_norm, Float, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps];
-    TensordotAxes => Tensor::tensordot_axes, Float, Composite, Fixed(2) -> Tensor [count];
+    Tensordot => Tensor::tensordot, Float, Kernel, Fixed(2) -> Tensor [left, right] => contraction;
+    Einsum => Tensor::einsum, Float, Composite, Variadic(1) -> Tensor [equation] => contraction;
+    LayerNorm => Tensor::layer_norm, Float, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps] => contraction;
+    RmsNorm => Tensor::rms_norm, Float, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps] => contraction;
+    TensordotAxes => Tensor::tensordot_axes, Float, Composite, Fixed(2) -> Tensor [count] => contraction;
 }
 
 fn invalid(op: &'static str, reason: &'static str) -> Error {
@@ -362,6 +362,51 @@ fn labels(spec: &str, rank: Option<usize>, ellipsis: usize) -> Result<Vec<usize>
 }
 
 fn parse(equation: &str, operands: &[&Tensor]) -> Result<(Vec<Term>, Vec<usize>)> {
+    let mut terms = Vec::with_capacity(operands.len());
+    let (output, _) = parse_labels(
+        equation,
+        operands,
+        |x| x.dims(),
+        |tensor, labels| {
+            check_peer(operands[0], tensor)?;
+            terms.push(
+                Term {
+                    tensor: (*tensor).clone(),
+                    labels,
+                }
+                .diagonalize()?,
+            );
+            Ok(())
+        },
+    )?;
+    Ok((terms, output))
+}
+
+pub(super) fn einsum_shape(equation: &str, shapes: &[&[usize]]) -> Result<Vec<usize>> {
+    let (output, sizes) = parse_labels(
+        equation,
+        shapes,
+        |x| *x,
+        |s, labels| {
+            for (i, label) in labels.iter().enumerate() {
+                if let Some(j) = labels[..i].iter().position(|k| k == label)
+                    && s[i] != s[j]
+                {
+                    return Err(invalid("einsum", "repeated labels must have equal lengths"));
+                }
+            }
+            Ok(())
+        },
+    )?;
+    Ok(output.iter().map(|k| sizes[k]).collect())
+}
+
+fn parse_labels<T>(
+    equation: &str,
+    operands: &[T],
+    shape: impl Fn(&T) -> &[usize],
+    mut visit: impl FnMut(&T, Vec<usize>) -> Result<()>,
+) -> Result<(Vec<usize>, BTreeMap<usize, usize>)> {
     let eq: String = equation
         .chars()
         .filter(|c| !c.is_ascii_whitespace())
@@ -377,18 +422,17 @@ fn parse(equation: &str, operands: &[&Tensor]) -> Result<(Vec<Term>, Vec<usize>)
         .iter()
         .zip(operands)
         .map(|(p, t)| {
-            t.rank()
+            shape(t)
+                .len()
                 .saturating_sub(p.bytes().filter(u8::is_ascii_alphabetic).count())
         })
         .max()
         .unwrap_or(0);
     let mut sizes = BTreeMap::new();
     let mut counts = BTreeMap::new();
-    let mut terms = Vec::with_capacity(operands.len());
-    for (piece, &tensor) in pieces.into_iter().zip(operands) {
-        check_peer(operands[0], tensor)?;
-        let labels = labels(piece, Some(tensor.rank()), ellipsis)?;
-        for (&label, &size) in labels.iter().zip(tensor.dims()) {
+    for (piece, tensor) in pieces.into_iter().zip(operands) {
+        let labels = labels(piece, Some(shape(tensor).len()), ellipsis)?;
+        for (&label, &size) in labels.iter().zip(shape(tensor)) {
             *counts.entry(label).or_insert(0usize) += 1;
             let previous = sizes.entry(label).or_insert(1);
             if *previous == 1 {
@@ -400,13 +444,7 @@ fn parse(equation: &str, operands: &[&Tensor]) -> Result<(Vec<Term>, Vec<usize>)
                 ));
             }
         }
-        terms.push(
-            Term {
-                tensor: tensor.clone(),
-                labels,
-            }
-            .diagonalize()?,
-        );
+        visit(tensor, labels)?;
     }
     let output = if let Some(spec) = explicit {
         let labels = labels(spec, None, ellipsis)?;
@@ -429,5 +467,5 @@ fn parse(equation: &str, operands: &[&Tensor]) -> Result<(Vec<Term>, Vec<usize>)
             )
             .collect()
     };
-    Ok((terms, output))
+    Ok((output, sizes))
 }
