@@ -4,8 +4,8 @@ use crate::backend::CpuStorageRef;
 use crate::{DType, Error, Layout, Result, TensorElement};
 use std::sync::Arc;
 
-crate::tensor::ops::define_ops! { access;
-    FlattenAll => Tensor::flatten_all, Any;
+crate::tensor::ops::define_ops! { Access;
+    FlattenAll => Tensor::flatten_all, Any, Composite, Fixed(1) -> Tensor [];
 }
 
 /// Validated, read-only CPU tensor metadata. The pointer is valid only while

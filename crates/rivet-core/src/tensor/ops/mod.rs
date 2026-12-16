@@ -20,6 +20,7 @@ mod quantization;
 mod reductions;
 mod registry;
 mod sampling;
+mod schema;
 mod sequence;
 mod spatial;
 mod spectral;
@@ -33,6 +34,7 @@ pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
 pub use padding::PadMode;
 pub use reductions::ReduceOp;
 pub use registry::{OP_DEFS, OpId};
+pub use schema::{OpArity, OpFamily, OpKind, OpOutput, OpSchema};
 pub use sequence::PaddingSide;
 pub use spatial::{
     ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,

@@ -4,13 +4,13 @@ use crate::tensor::storage::spectral;
 use crate::tensor::{Tensor, axis::resolve};
 use crate::{DType, Error, Result};
 
-crate::tensor::ops::define_ops! { spectral;
-    Fft => Tensor::fft, F32F64;
-    FftComplex => Tensor::fft_complex, F32F64;
-    Ifft => Tensor::ifft, F32F64;
-    Rfft => Tensor::rfft, F32F64;
-    Irfft => Tensor::irfft, F32F64;
-    Stft => Tensor::stft, F32F64;
+crate::tensor::ops::define_ops! { Spectral;
+    Fft => Tensor::fft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm];
+    FftComplex => Tensor::fft_complex, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm];
+    Ifft => Tensor::ifft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm];
+    Rfft => Tensor::rfft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm];
+    Irfft => Tensor::irfft, F32F64, Kernel, Fixed(1) -> Tensor [dim, n, norm];
+    Stft => Tensor::stft, F32F64, Kernel, Range(1, 2) -> Tensor [options];
 }
 
 /// Scaling of a forward or inverse transform of length n.

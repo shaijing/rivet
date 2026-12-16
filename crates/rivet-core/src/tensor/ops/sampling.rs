@@ -3,15 +3,15 @@ use super::element::ReduceElement;
 use crate::tensor::Tensor;
 use crate::{DType, Device, Error, Generator, Result, Shape};
 
-crate::tensor::ops::define_ops! { sampling;
-    RandPerm => Tensor::randperm, Any;
-    Categorical => Tensor::categorical, Any;
-    Multinomial => Tensor::multinomial, Any;
-    RandInt => Tensor::randint, Int;
-    Rand => Tensor::rand, Float;
-    Randn => Tensor::randn, Float;
-    RandLike => Tensor::rand_like, Float;
-    RandnLike => Tensor::randn_like, Float;
+crate::tensor::ops::define_ops! { Sampling;
+    RandPerm => Tensor::randperm, Any, Factory, Fixed(0) -> Tensor [n, device, rng];
+    Categorical => Tensor::categorical, Any, Composite, Fixed(1) -> Tensor [rng];
+    Multinomial => Tensor::multinomial, Any, Kernel, Fixed(1) -> Tensor [samples, replacement, rng];
+    RandInt => Tensor::randint, Int, Factory, Fixed(0) -> Tensor [low, high, shape, dtype, device, rng];
+    Rand => Tensor::rand, Float, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng];
+    Randn => Tensor::randn, Float, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng];
+    RandLike => Tensor::rand_like, Float, Factory, Fixed(1) -> Tensor [rng];
+    RandnLike => Tensor::randn_like, Float, Factory, Fixed(1) -> Tensor [rng];
 }
 
 impl Tensor {

@@ -560,8 +560,31 @@ impl PyTensor {
     fn op_definitions() -> Vec<(&'static str, &'static str, &'static str)> {
         rivet_core::OP_DEFS
             .iter()
-            .map(|op| (op.name, op.family, op.method))
+            .map(|op| (op.name, op.family.name(), op.method))
             .collect()
+    }
+
+    /// Inspect the primary Rust signature without allocating a tensor.
+    #[staticmethod]
+    fn op_schema<'py>(py: Python<'py>, op: &str) -> PyResult<Bound<'py, PyDict>> {
+        let def = op.parse::<OpId>().map_err(input_error)?.definition();
+        let (min, max) = def.schema.inputs.bounds();
+        let schema = PyDict::new(py);
+        schema.set_item("family", def.family.name())?;
+        schema.set_item("kind", def.kind.name())?;
+        schema.set_item("method", def.method)?;
+        schema.set_item("min_inputs", min)?;
+        schema.set_item("max_inputs", max)?;
+        schema.set_item("output", def.schema.output.name())?;
+        schema.set_item("parameters", def.schema.parameters.to_vec())?;
+        Ok(schema)
+    }
+
+    /// Check the tensor operand count, including the receiver.
+    #[staticmethod]
+    fn op_accepts_inputs(op: &str, count: usize) -> PyResult<bool> {
+        let def = op.parse::<OpId>().map_err(input_error)?.definition();
+        Ok(def.schema.inputs.accepts(count))
     }
 
     /// Registered operations supported on this device for the given or current dtype.

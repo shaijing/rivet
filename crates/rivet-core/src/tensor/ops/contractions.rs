@@ -5,12 +5,12 @@ use crate::tensor::storage::contractions::feature_norm;
 use crate::{Error, Layout, Result, Storage};
 use std::collections::{BTreeMap, BTreeSet};
 
-crate::tensor::ops::define_ops! { contractions;
-    Tensordot => Tensor::tensordot, Float;
-    Einsum => Tensor::einsum, Float;
-    LayerNorm => Tensor::layer_norm, Float;
-    RmsNorm => Tensor::rms_norm, Float;
-    TensordotAxes => Tensor::tensordot_axes, Float;
+crate::tensor::ops::define_ops! { Contractions;
+    Tensordot => Tensor::tensordot, Float, Kernel, Fixed(2) -> Tensor [left, right];
+    Einsum => Tensor::einsum, Float, Composite, Variadic(1) -> Tensor [equation];
+    LayerNorm => Tensor::layer_norm, Float, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps];
+    RmsNorm => Tensor::rms_norm, Float, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps];
+    TensordotAxes => Tensor::tensordot_axes, Float, Composite, Fixed(2) -> Tensor [count];
 }
 
 fn invalid(op: &'static str, reason: &'static str) -> Error {

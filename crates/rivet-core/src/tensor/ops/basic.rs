@@ -2,11 +2,11 @@ use crate::tensor::Tensor;
 use crate::{DType, Error, Layout, Result, Shape, TensorElement};
 use half::{bf16, f16};
 
-crate::tensor::ops::define_ops! { basic;
-    RdivScalar => Tensor::rdiv_scalar, Any;
-    RsubScalar => Tensor::rsub_scalar, Any;
-    PowiScalar => Tensor::powi_scalar, Any;
-    SqueezeAll => Tensor::squeeze_all, Any;
+crate::tensor::ops::define_ops! { Basic;
+    RdivScalar => Tensor::rdiv_scalar, Any, Composite, Fixed(1) -> Tensor [lhs];
+    RsubScalar => Tensor::rsub_scalar, Any, Composite, Fixed(1) -> Tensor [lhs];
+    PowiScalar => Tensor::powi_scalar, Any, Composite, Fixed(1) -> Tensor [exponent];
+    SqueezeAll => Tensor::squeeze_all, Any, View, Fixed(1) -> Tensor [];
 }
 
 impl Tensor {

@@ -258,13 +258,49 @@ fn cpu_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Resu
 }
 
 #[test]
+fn operation_schemas_cover_primary_signatures() {
+    use rivet_core::{OpArity, OpFamily, OpKind, OpOutput};
+    let add = OpId::Add.definition();
+    assert_eq!(add.family, OpFamily::Elementwise);
+    assert_eq!(add.kind, OpKind::Kernel);
+    assert_eq!(add.schema.inputs, OpArity::Fixed(2));
+    assert_eq!(OpId::Zeros.definition().schema.inputs, OpArity::Fixed(0));
+    assert_eq!(
+        OpId::LayerNorm.definition().schema.inputs,
+        OpArity::Range(1, 3)
+    );
+    assert_eq!(OpId::Cat.definition().schema.inputs, OpArity::Variadic(1));
+    assert_eq!(
+        OpId::QuantizeDynamic.definition().schema.output,
+        OpOutput::Triple
+    );
+    assert_eq!(OpId::Swap.definition().schema.inputs, OpArity::Fixed(2));
+    assert_eq!(OpId::Transpose.definition().kind, OpKind::View);
+    assert_eq!(OpId::Square.definition().kind, OpKind::Composite);
+    assert_eq!(OpId::ToDevice.definition().kind, OpKind::Transfer);
+    assert_eq!(OpId::Zeros.definition().kind, OpKind::Factory);
+    assert_eq!(OpId::Conv2d.definition().schema.parameters, &["options"]);
+}
+
+#[test]
 fn operation_registry_round_trips() -> Result<()> {
     use rivet_core::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
     let mut names = std::collections::HashSet::new();
     for (&op, def) in OpId::all().iter().zip(&rivet_core::OP_DEFS) {
         assert_eq!(op, def.id);
         assert!(std::ptr::eq(op.definition(), def));
-        assert!(!def.family.is_empty());
+        assert!(!def.family.name().is_empty());
+        let (min, max) = def.schema.inputs.bounds();
+        assert!(def.schema.inputs.accepts(min), "{op}");
+        assert_eq!(
+            def.kind == rivet_core::OpKind::InPlace,
+            def.schema.output == rivet_core::OpOutput::Unit,
+            "{op}"
+        );
+        if let Some(max) = max {
+            assert!(def.schema.inputs.accepts(max), "{op}");
+            assert!(!def.schema.inputs.accepts(max + 1), "{op}");
+        }
         assert!(!def.method.is_empty());
         assert!(names.insert(op.name()), "duplicate {op}");
         assert_eq!(op.name().parse::<OpId>()?, op);

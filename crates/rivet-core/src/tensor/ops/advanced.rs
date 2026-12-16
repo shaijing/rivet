@@ -3,26 +3,26 @@ use crate::tensor::{Tensor, TensorIndex, axis::resolve};
 use crate::{DType, Error, Layout, Result, Shape, Storage, TensorElement};
 use std::ops::Range;
 
-crate::tensor::ops::define_ops! { advanced;
-    Split => Tensor::split, Any;
-    SplitWithSizes => Tensor::split_with_sizes, Any;
-    MoveDim => Tensor::movedim, Any;
-    MoveDims => Tensor::movedims, Any;
-    SwapDims => Tensor::swap_dims, Any;
-    SqueezeDims => Tensor::squeeze_dims, Any;
-    UnsqueezeDims => Tensor::unsqueeze_dims, Any;
-    SliceAssign => Tensor::slice_assign, Any;
-    SliceFill => Tensor::slice_fill, Any;
-    Take => Tensor::take, Any;
-    GatherNd => Tensor::gather_nd, Any;
-    ScatterNd => Tensor::scatter_nd, Any;
-    SelectAssign => Tensor::select_assign, Any;
-    RepeatDim => Tensor::repeat_dim, Any;
-    RepeatInterleave => Tensor::repeat_interleave, Any;
-    IterDim => Tensor::iter_dim, Any;
-    RollDims => Tensor::roll_dims, Any;
-    AdvancedIndex => Tensor::advanced_index, Any;
-    RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Any;
+crate::tensor::ops::define_ops! { Advanced;
+    Split => Tensor::split, Any, View, Fixed(1) -> List [size, dim];
+    SplitWithSizes => Tensor::split_with_sizes, Any, View, Fixed(1) -> List [sizes, dim];
+    MoveDim => Tensor::movedim, Any, View, Fixed(1) -> Tensor [source, destination];
+    MoveDims => Tensor::movedims, Any, View, Fixed(1) -> Tensor [source, destination];
+    SwapDims => Tensor::swap_dims, Any, View, Fixed(1) -> Tensor [a, b];
+    SqueezeDims => Tensor::squeeze_dims, Any, View, Fixed(1) -> Tensor [dims];
+    UnsqueezeDims => Tensor::unsqueeze_dims, Any, View, Fixed(1) -> Tensor [dims];
+    SliceAssign => Tensor::slice_assign, Any, Kernel, Fixed(2) -> Tensor [indices];
+    SliceFill => Tensor::slice_fill, Any, Kernel, Fixed(1) -> Tensor [indices, value];
+    Take => Tensor::take, Any, Composite, Fixed(2) -> Tensor [dim];
+    GatherNd => Tensor::gather_nd, Any, Kernel, Fixed(2) -> Tensor [];
+    ScatterNd => Tensor::scatter_nd, Any, Kernel, Fixed(3) -> Tensor [add];
+    SelectAssign => Tensor::select_assign, Any, Kernel, Fixed(3) -> Tensor [dim];
+    RepeatDim => Tensor::repeat_dim, Any, Composite, Fixed(1) -> Tensor [dim, times];
+    RepeatInterleave => Tensor::repeat_interleave, Any, Composite, Fixed(1) -> Tensor [repeats, dim];
+    IterDim => Tensor::iter_dim, Any, View, Fixed(1) -> Iterator [dim];
+    RollDims => Tensor::roll_dims, Any, Composite, Fixed(1) -> Tensor [shifts, dims];
+    AdvancedIndex => Tensor::advanced_index, Any, Composite, Variadic(1) -> Tensor [indices];
+    RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Any, Kernel, Fixed(2) -> Tensor [dim];
 }
 
 /// Mix basic slice components with broadcastable integer tensor coordinates.

@@ -2,24 +2,24 @@ use crate::Storage;
 use crate::tensor::Tensor;
 use crate::{Error, Result, Shape};
 
-crate::tensor::ops::define_ops! { ordering;
-    Argsort => Tensor::argsort, Any;
-    Sort => Tensor::sort, Any;
-    SortWithIndices => Tensor::sort_with_indices, Any;
-    TopK => Tensor::topk, Any;
-    TopKWithIndices => Tensor::topk_with_indices, Any;
-    ArgTopK => Tensor::argtopk, Any;
-    MinWithIndices => Tensor::min_with_indices, Any;
-    MaxWithIndices => Tensor::max_with_indices, Any;
-    Median => Tensor::median, Any;
-    MedianWithIndices => Tensor::median_with_indices, Any;
-    Quantile => Tensor::quantile, Any;
-    Percentile => Tensor::percentile, Any;
-    NanMin => Tensor::nan_min, Any;
-    NanMax => Tensor::nan_max, Any;
-    NanSum => Tensor::nan_sum, Any;
-    NanMean => Tensor::nan_mean, Any;
-    ArgsortLastDim => Tensor::argsort_last_dim, Any;
+crate::tensor::ops::define_ops! { Ordering;
+    Argsort => Tensor::argsort, Any, Kernel, Fixed(1) -> Tensor [dim, descending];
+    Sort => Tensor::sort, Any, Kernel, Fixed(1) -> Tensor [dim, descending];
+    SortWithIndices => Tensor::sort_with_indices, Any, Kernel, Fixed(1) -> Pair [dim, descending];
+    TopK => Tensor::topk, Any, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted];
+    TopKWithIndices => Tensor::topk_with_indices, Any, Kernel, Fixed(1) -> Pair [k, dim, largest, sorted];
+    ArgTopK => Tensor::argtopk, Any, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted];
+    MinWithIndices => Tensor::min_with_indices, Any, Kernel, Fixed(1) -> Pair [dim, keepdim];
+    MaxWithIndices => Tensor::max_with_indices, Any, Kernel, Fixed(1) -> Pair [dim, keepdim];
+    Median => Tensor::median, Any, Kernel, Fixed(1) -> Tensor [dim, keepdim];
+    MedianWithIndices => Tensor::median_with_indices, Any, Kernel, Fixed(1) -> Pair [dim, keepdim];
+    Quantile => Tensor::quantile, Any, Kernel, Fixed(1) -> Tensor [q, dim, keepdim];
+    Percentile => Tensor::percentile, Any, Kernel, Fixed(1) -> Tensor [p, dim, keepdim];
+    NanMin => Tensor::nan_min, Any, Kernel, Fixed(1) -> Tensor [dim, keepdim];
+    NanMax => Tensor::nan_max, Any, Kernel, Fixed(1) -> Tensor [dim, keepdim];
+    NanSum => Tensor::nan_sum, Any, Kernel, Fixed(1) -> Tensor [dim, keepdim];
+    NanMean => Tensor::nan_mean, Any, Kernel, Fixed(1) -> Tensor [dim, keepdim];
+    ArgsortLastDim => Tensor::argsort_last_dim, Any, Kernel, Fixed(1) -> Tensor [descending];
 }
 
 #[derive(Clone, Copy)]

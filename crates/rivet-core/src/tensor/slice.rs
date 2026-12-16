@@ -1,8 +1,8 @@
 use super::Tensor;
 use crate::{Error, Layout, Result, Shape};
 
-crate::tensor::ops::define_ops! { slice;
-    Slice => Tensor::slice, Any;
+crate::tensor::ops::define_ops! { Slice;
+    Slice => Tensor::slice, Any, Composite, Fixed(1) -> Tensor [indices];
 }
 
 /// One component of a basic multidimensional [`Tensor::slice`] selection.

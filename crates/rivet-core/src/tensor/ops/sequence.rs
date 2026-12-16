@@ -3,11 +3,11 @@ use crate::tensor::Tensor;
 use crate::tensor::storage::advanced::coordinate;
 use crate::{DType, Error, Result, Shape, TensorElement};
 
-crate::tensor::ops::define_ops! { sequence;
-    PadSequence => Tensor::pad_sequence, Any;
-    MaskedSum => Tensor::masked_sum, Any;
-    MaskedMean => Tensor::masked_mean, Any;
-    LengthsToMask => Tensor::lengths_to_mask, Int;
+crate::tensor::ops::define_ops! { Sequence;
+    PadSequence => Tensor::pad_sequence, Any, Kernel, Variadic(1) -> Pair [fill, side];
+    MaskedSum => Tensor::masked_sum, Any, Kernel, Fixed(2) -> Tensor [dims, keepdim];
+    MaskedMean => Tensor::masked_mean, Any, Kernel, Fixed(2) -> Tensor [dims, keepdim];
+    LengthsToMask => Tensor::lengths_to_mask, Int, Kernel, Fixed(1) -> Tensor [max_len, side];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

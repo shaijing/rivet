@@ -1,4 +1,4 @@
-use super::OpId;
+use super::{OpFamily, OpId, OpKind, OpSchema};
 use crate::DType;
 
 /// A registered operation and its primary Rust entry point.
@@ -6,7 +6,9 @@ use crate::DType;
 pub struct OpDef {
     pub id: OpId,
     pub name: &'static str,
-    pub family: &'static str,
+    pub family: OpFamily,
+    pub kind: OpKind,
+    pub schema: OpSchema,
     pub method: &'static str,
     pub(crate) cpu_dtypes: CpuDTypes,
 }
@@ -36,17 +38,24 @@ impl CpuDTypes {
 macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
-    ($family:ident; $($id:ident => $owner:ident::$method:ident $(as $key:literal)?, $types:ident;)+) => {
+    ($family:ident; $($id:ident => $owner:ident::$method:ident $(as $key:literal)?, $types:ident,
+        $kind:ident, $arity:ident($($count:literal),+) -> $output:ident [$($param:ident),*];)+) => {
         #[allow(non_upper_case_globals)]
         #[deny(dead_code)]
         pub(crate) mod defs {
-            use $crate::tensor::ops::{CpuDTypes, OpDef, OpId, define_ops};
+            use $crate::tensor::ops::{CpuDTypes, OpArity, OpDef, OpFamily, OpId, OpKind, OpOutput, OpSchema, define_ops};
             $(
                 #[doc = concat!("See [`crate::", stringify!($owner), "::", stringify!($method), "`].")]
                 pub(crate) const $id: OpDef = OpDef {
                     id: OpId::$id,
                     name: define_ops!(@key $method $($key)?),
-                    family: stringify!($family),
+                    family: OpFamily::$family,
+                    kind: OpKind::$kind,
+                    schema: OpSchema {
+                        inputs: OpArity::$arity($($count),+),
+                        output: OpOutput::$output,
+                        parameters: &[$(stringify!($param)),*],
+                    },
                     method: concat!(stringify!($owner), "::", stringify!($method)),
                     cpu_dtypes: CpuDTypes::$types,
                 };

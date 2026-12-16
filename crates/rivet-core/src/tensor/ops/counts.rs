@@ -6,10 +6,10 @@ use crate::tensor::storage::advanced::coordinate;
 use crate::{DType, Error, Result};
 use std::{cmp::Ordering, collections::BTreeMap};
 
-crate::tensor::ops::define_ops! { counts;
-    Histogram => Tensor::histogram, Any;
-    UniqueWithCounts => Tensor::unique_with_counts, Any;
-    BinCount => Tensor::bincount, Int;
+crate::tensor::ops::define_ops! { Counts;
+    Histogram => Tensor::histogram, Any, Kernel, Range(1, 2) -> Pair [bins, range];
+    UniqueWithCounts => Tensor::unique_with_counts, Any, Kernel, Fixed(1) -> Pair [];
+    BinCount => Tensor::bincount, Int, Kernel, Range(1, 2) -> Tensor [minlength, max_bins];
 }
 
 #[derive(Clone, Copy)]

@@ -2,13 +2,13 @@ use super::element::ReduceElement;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Device, Error, Result, TensorElement};
 
-crate::tensor::ops::define_ops! { factories;
-    FullLike => Tensor::full_like, Any;
-    Eye => Tensor::eye, Any;
-    Linspace => Tensor::linspace, Any;
-    Meshgrid => Tensor::meshgrid, Any;
-    CartesianGrid => Tensor::cartesian_grid, Any;
-    Logspace => Tensor::logspace, Float;
+crate::tensor::ops::define_ops! { Factories;
+    FullLike => Tensor::full_like, Any, Factory, Fixed(1) -> Tensor [value];
+    Eye => Tensor::eye, Any, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device];
+    Linspace => Tensor::linspace, Any, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, device];
+    Meshgrid => Tensor::meshgrid, Any, View, Variadic(1) -> List [indexing];
+    CartesianGrid => Tensor::cartesian_grid, Any, Composite, Variadic(1) -> Tensor [indexing];
+    Logspace => Tensor::logspace, Float, Factory, Fixed(0) -> Tensor [start, end, steps, base, endpoint, dtype, device];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

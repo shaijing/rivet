@@ -1,7 +1,7 @@
 from collections.abc import Iterator, Sequence
 from os import PathLike
 from types import EllipsisType
-from typing import Any, Literal, SupportsIndex, overload
+from typing import Any, Literal, SupportsIndex, TypedDict, overload
 
 import numpy as np
 
@@ -401,6 +401,15 @@ class RandomContext:
     def tensor_stream(self) -> Generator: ...
     def stream(self, sample: int, op: str, occurrence: int = 0) -> Generator: ...
 
+class _OpSchema(TypedDict):
+    family: str
+    kind: Literal["kernel", "view", "composite", "factory", "in_place", "transfer"]
+    method: str
+    min_inputs: int
+    max_inputs: int | None
+    output: Literal["tensor", "pair", "triple", "list", "iterator", "bool", "index", "unit"]
+    parameters: list[str]
+
 class Tensor:
     def __init__(self, data: Any, *, dtype: str | None = None) -> None: ...
     @staticmethod
@@ -457,6 +466,10 @@ class Tensor:
     def op_names() -> list[_OpId]: ...
     @staticmethod
     def op_definitions() -> list[tuple[_OpId, str, str]]: ...
+    @staticmethod
+    def op_schema(op: _OpId) -> _OpSchema: ...
+    @staticmethod
+    def op_accepts_inputs(op: _OpId, count: int) -> bool: ...
     def supported_ops(self, dtype: str | None = None) -> list[_OpId]: ...
     def supports(self, op: _OpId, dtype: str | None = None) -> bool: ...
     def synchronize(self) -> None: ...

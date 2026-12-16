@@ -7,15 +7,15 @@ macro_rules! numeric_ops {
         unary { $($u:ident => $name:ident, $ut:ident;)+ }
         pair { $($p:ident, $ps:ident => $pair:ident, $scalar:ident, $pt:ident;)+ }
     ) => {
-        super::define_ops! { numerics;
-            Softmax => Tensor::softmax, Float;
-            LogSoftmax => Tensor::log_softmax, Float;
-            MaskedSoftmax => Tensor::masked_softmax, Float;
-            LeakyRelu => Tensor::leaky_relu, Float;
-            Powi => Tensor::powi, Any;
-            $($u => Tensor::$name, $ut;)+
-            $($p => Tensor::$pair, $pt;
-              $ps => Tensor::$scalar, $pt;)+
+        super::define_ops! { Numerics;
+            Softmax => Tensor::softmax, Float, Kernel, Fixed(1) -> Tensor [dim];
+            LogSoftmax => Tensor::log_softmax, Float, Kernel, Fixed(1) -> Tensor [dim];
+            MaskedSoftmax => Tensor::masked_softmax, Float, Kernel, Fixed(2) -> Tensor [dim];
+            LeakyRelu => Tensor::leaky_relu, Float, Kernel, Fixed(1) -> Tensor [negative_slope];
+            Powi => Tensor::powi, Any, Kernel, Fixed(2) -> Tensor [];
+            $($u => Tensor::$name, $ut, Kernel, Fixed(1) -> Tensor [];)+
+            $($p => Tensor::$pair, $pt, Kernel, Fixed(2) -> Tensor [];
+              $ps => Tensor::$scalar, $pt, Composite, Fixed(1) -> Tensor [value];)+
         }
 
         #[derive(Clone, Copy)]

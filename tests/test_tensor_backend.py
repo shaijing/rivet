@@ -174,3 +174,38 @@ def test_validate_for_storage_uses_element_offsets():
     with pytest.raises(ValueError, match="out of bounds"):
         view.validate_for_storage(10)
     assert x[:0].validate_for_storage(0) is None
+
+
+def test_operation_schema_registry():
+    for name, family, method in Tensor.op_definitions():
+        schema = Tensor.op_schema(name)
+        assert (schema["family"], schema["method"]) == (family, method)
+        low, high = schema["min_inputs"], schema["max_inputs"]
+        assert Tensor.op_accepts_inputs(name, low)
+        if low:
+            assert not Tensor.op_accepts_inputs(name, low - 1)
+        if high is None:
+            assert Tensor.op_accepts_inputs(name, low + 100)
+        else:
+            assert Tensor.op_accepts_inputs(name, high)
+            assert not Tensor.op_accepts_inputs(name, high + 1)
+    with pytest.raises(ValueError):
+        Tensor.op_schema("unknown_op")
+
+
+def test_operation_schema_signatures():
+    assert Tensor.op_schema("conv2d") == {
+        "family": "spatial",
+        "method": "Tensor::conv2d",
+        "kind": "kernel",
+        "min_inputs": 2,
+        "max_inputs": 3,
+        "output": "tensor",
+        "parameters": ["options"],
+    }
+    assert Tensor.op_schema("cat")["max_inputs"] is None
+    assert Tensor.op_schema("zeros")["max_inputs"] == 0
+    assert Tensor.op_schema("quantize_dynamic")["output"] == "triple"
+    assert Tensor.op_schema("swap")["kind"] == "in_place"
+    assert Tensor.op_schema("add_scalar")["kind"] == "kernel"
+    assert Tensor.op_schema("atan2_scalar")["kind"] == "composite"

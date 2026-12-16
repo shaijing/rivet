@@ -2,17 +2,17 @@ use super::Tensor;
 use crate::Storage;
 use crate::{Error, Result, Shape};
 
-crate::tensor::ops::define_ops! { index;
-    IndexSelect => Tensor::index_select, Any;
-    Gather => Tensor::gather, Any;
-    Scatter => Tensor::scatter, Any;
-    ScatterAdd => Tensor::scatter_add, Any;
-    IndexAdd => Tensor::index_add, Any;
-    SliceScatter => Tensor::slice_scatter, Any;
-    Embedding => Tensor::embedding, Any;
-    Flip => Tensor::flip, Any;
-    Unfold => Tensor::unfold, Any;
-    SliceScatter0 => Tensor::slice_scatter0, Any;
+crate::tensor::ops::define_ops! { Index;
+    IndexSelect => Tensor::index_select, Any, Kernel, Fixed(2) -> Tensor [dim];
+    Gather => Tensor::gather, Any, Kernel, Fixed(2) -> Tensor [dim];
+    Scatter => Tensor::scatter, Any, Kernel, Fixed(3) -> Tensor [dim];
+    ScatterAdd => Tensor::scatter_add, Any, Kernel, Fixed(3) -> Tensor [dim];
+    IndexAdd => Tensor::index_add, Any, Kernel, Fixed(3) -> Tensor [dim];
+    SliceScatter => Tensor::slice_scatter, Any, Kernel, Fixed(2) -> Tensor [dim, start];
+    Embedding => Tensor::embedding, Any, Kernel, Fixed(2) -> Tensor [];
+    Flip => Tensor::flip, Any, Kernel, Fixed(1) -> Tensor [dims];
+    Unfold => Tensor::unfold, Any, View, Fixed(1) -> Tensor [dim, size, step];
+    SliceScatter0 => Tensor::slice_scatter0, Any, Composite, Fixed(2) -> Tensor [start];
 }
 
 impl Tensor {

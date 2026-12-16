@@ -5,11 +5,11 @@ use crate::tensor::storage::advanced::coordinate;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Error, Result, Shape};
 
-crate::tensor::ops::define_ops! { quantization;
-    ToMask => Tensor::to_mask, Any;
-    Quantize => Tensor::quantize, Float;
-    QuantizeDynamic => Tensor::quantize_dynamic, Float;
-    Dequantize => Tensor::dequantize, U8;
+crate::tensor::ops::define_ops! { Quantization;
+    ToMask => Tensor::to_mask, Any, Kernel, Fixed(1) -> Tensor [];
+    Quantize => Tensor::quantize, Float, Kernel, Fixed(3) -> Tensor [axis];
+    QuantizeDynamic => Tensor::quantize_dynamic, Float, Kernel, Fixed(1) -> Triple [axis];
+    Dequantize => Tensor::dequantize, U8, Kernel, Fixed(3) -> Tensor [axis, dtype];
 }
 
 fn invalid(reason: &'static str) -> Error {

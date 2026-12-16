@@ -5,19 +5,19 @@ use crate::tensor::Tensor;
 use crate::tensor::ValidatedValues;
 use crate::{DType, Device, Error, Layout, Result, Shape};
 
-crate::tensor::ops::define_ops! { linear;
-    Diagonal => Tensor::diagonal, Any;
-    Diag => Tensor::diag, Any;
-    Trace => Tensor::trace, Any;
-    Tril => Tensor::tril, Any;
-    Triu => Tensor::triu, Any;
-    TrilMask => Tensor::tril_mask, Any;
-    TriuMask => Tensor::triu_mask, Any;
-    Cross => Tensor::cross, Any;
-    VectorNorm => Tensor::vector_norm, Float;
-    Normalize => Tensor::normalize, Float;
-    CosineSimilarity => Tensor::cosine_similarity, Float;
-    Cov => Tensor::cov, Float;
+crate::tensor::ops::define_ops! { Linear;
+    Diagonal => Tensor::diagonal, Any, View, Fixed(1) -> Tensor [offset, dim1, dim2];
+    Diag => Tensor::diag, Any, Composite, Fixed(1) -> Tensor [offset];
+    Trace => Tensor::trace, Any, Composite, Fixed(1) -> Tensor [offset, dim1, dim2];
+    Tril => Tensor::tril, Any, Kernel, Fixed(1) -> Tensor [diagonal];
+    Triu => Tensor::triu, Any, Kernel, Fixed(1) -> Tensor [diagonal];
+    TrilMask => Tensor::tril_mask, Any, Factory, Fixed(0) -> Tensor [shape, diagonal, device];
+    TriuMask => Tensor::triu_mask, Any, Factory, Fixed(0) -> Tensor [shape, diagonal, device];
+    Cross => Tensor::cross, Any, Kernel, Fixed(2) -> Tensor [dim];
+    VectorNorm => Tensor::vector_norm, Float, Kernel, Fixed(1) -> Tensor [dim, p, keepdim];
+    Normalize => Tensor::normalize, Float, Kernel, Fixed(1) -> Tensor [dim, p, eps];
+    CosineSimilarity => Tensor::cosine_similarity, Float, Kernel, Fixed(2) -> Tensor [dim, eps];
+    Cov => Tensor::cov, Float, Kernel, Fixed(1) -> Tensor [dim, correction];
 }
 
 impl Tensor {

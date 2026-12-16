@@ -1,28 +1,28 @@
 use super::Tensor;
 use crate::{Error, Layout, Result, Shape};
 
-crate::tensor::ops::define_ops! { view;
-    Roll => Tensor::roll, Any;
-    Chunk => Tensor::chunk, Any;
-    Repeat => Tensor::repeat, Any;
-    Narrow => Tensor::narrow, Any;
-    Get => Tensor::get, Any;
-    GetOnDim => Tensor::get_on_dim, Any;
-    Squeeze => Tensor::squeeze, Any;
-    Unsqueeze => Tensor::unsqueeze, Any;
-    Transpose => Tensor::transpose, Any;
-    Permute => Tensor::permute, Any;
-    T => Tensor::t, Any;
-    BroadcastAs => Tensor::broadcast_as, Any;
-    BroadcastLeft => Tensor::broadcast_left, Any;
-    Expand => Tensor::expand, Any;
-    Flatten => Tensor::flatten, Any;
-    FlattenFrom => Tensor::flatten_from, Any;
-    FlattenTo => Tensor::flatten_to, Any;
-    View => Tensor::view, Any;
-    ViewInfer => Tensor::view_infer, Any;
-    Reshape => Tensor::reshape, Any;
-    ReshapeInfer => Tensor::reshape_infer, Any;
+crate::tensor::ops::define_ops! { View;
+    Roll => Tensor::roll, Any, Composite, Fixed(1) -> Tensor [shift, dim];
+    Chunk => Tensor::chunk, Any, View, Fixed(1) -> List [chunks, dim];
+    Repeat => Tensor::repeat, Any, Composite, Fixed(1) -> Tensor [repeats];
+    Narrow => Tensor::narrow, Any, View, Fixed(1) -> Tensor [dim, start, len];
+    Get => Tensor::get, Any, View, Fixed(1) -> Tensor [index];
+    GetOnDim => Tensor::get_on_dim, Any, View, Fixed(1) -> Tensor [dim, index];
+    Squeeze => Tensor::squeeze, Any, View, Fixed(1) -> Tensor [dim];
+    Unsqueeze => Tensor::unsqueeze, Any, View, Fixed(1) -> Tensor [dim];
+    Transpose => Tensor::transpose, Any, View, Fixed(1) -> Tensor [dim1, dim2];
+    Permute => Tensor::permute, Any, View, Fixed(1) -> Tensor [dims];
+    T => Tensor::t, Any, View, Fixed(1) -> Tensor [];
+    BroadcastAs => Tensor::broadcast_as, Any, View, Fixed(1) -> Tensor [shape];
+    BroadcastLeft => Tensor::broadcast_left, Any, View, Fixed(1) -> Tensor [left_shape];
+    Expand => Tensor::expand, Any, View, Fixed(1) -> Tensor [shape];
+    Flatten => Tensor::flatten, Any, Composite, Fixed(1) -> Tensor [start_dim, end_dim];
+    FlattenFrom => Tensor::flatten_from, Any, Composite, Fixed(1) -> Tensor [start_dim];
+    FlattenTo => Tensor::flatten_to, Any, Composite, Fixed(1) -> Tensor [end_dim];
+    View => Tensor::view, Any, View, Fixed(1) -> Tensor [shape];
+    ViewInfer => Tensor::view_infer, Any, View, Fixed(1) -> Tensor [shape];
+    Reshape => Tensor::reshape, Any, Composite, Fixed(1) -> Tensor [shape];
+    ReshapeInfer => Tensor::reshape_infer, Any, Composite, Fixed(1) -> Tensor [shape];
 }
 
 /// Match output dimensions against runs of input axes whose logical elements

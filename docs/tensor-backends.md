@@ -174,6 +174,37 @@ After rebuilding the Python extension, run `just tensor-op-stub` in the
 active virtual environment to update the Python literal type. The backend
 tests check the generated names and their order.
 
+### Inspecting a registered signature
+
+Every registration supplies a typed family, execution kind and schema.
+For example, the spatial family declares the optional bias in the operand
+count and keeps convolution options separate.
+
+```rust,ignore
+Conv2d => Tensor::conv2d, Float, Kernel, Range(2, 3) -> Tensor [options];
+```
+
+Use `OpId::Conv2d.definition().family.name()` for the family string.
+The Rust `family` field now holds an `OpFamily` enum. The six `OpKind`
+variants distinguish kernel operations, shared-storage views, composites,
+factories, exclusive mutations and transfers. These labels describe the
+primary Rust entry point. Execution still uses the existing methods.
+
+`OpSchema::inputs` counts tensor operands, including the receiver and
+supplied optional tensors. List operands count individually. A missing
+upper bound means the list is variadic. The output describes the successful
+Rust return value, including lists, iterators, booleans, indices and unit.
+Parameters list the other argument names in signature order. Input count
+checks leave shape, dtype and parameter value checks to the operation.
+
+```python
+schema = Tensor.op_schema("conv2d")
+assert schema["parameters"] == ["options"]
+assert Tensor.op_accepts_inputs("conv2d", 2)
+assert Tensor.op_accepts_inputs("conv2d", 3)
+assert Tensor.op_schema("cat")["max_inputs"] is None
+```
+
 ### Scalar and storage traits
 
 Use `T: WithDType` for the scalar-to-dtype mapping. Generic functions that
