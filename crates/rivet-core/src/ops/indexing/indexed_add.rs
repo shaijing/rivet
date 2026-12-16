@@ -15,7 +15,9 @@ impl PrimitiveRule for Rule {
         partial_eval: PartialEvalRule::Fold,
         effects: EffectRule::Pure,
     };
+}
 
+impl FragmentRule for Rule {
     fn fragment(ctx: FragmentContext<'_>) -> Result<Fragment<usize>> {
         let crate::ir::Primitive::IndexedAdd(index) = ctx.op else {
             unreachable!("registered primitive family")

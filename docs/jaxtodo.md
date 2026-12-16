@@ -67,7 +67,7 @@
 
 ### 建议保留的基础
 
-1. **静态 PrimitiveRule**。JAX 分别注册 abstract eval、JVP、batching 和 lowering。Rivet 的 `PrimitiveDef` 已集中声明 family、abstract_eval、jvp、batching、jet、partial_eval、effects。利用枚举穷举、编译期检查和单态化，避免在执行热路径引入大量动态注册与分派。
+1. **静态 PrimitiveRule**。JAX 分别注册 abstract eval、JVP、batching 和 lowering。Rivet 的 catalog 提供规则族，`PrimitiveDef` 集中声明 abstract_eval、jvp、batching、jet、partial_eval、effects。利用枚举穷举、编译期检查和单态化，避免在执行热路径引入大量动态注册与分派。
 2. **独立 Linear IR**。`LinearizedProgram`、`LinearOp`、残差、转置、重算、自定义导数和 portable linear dialect 已有明确表示，可继续用于稀疏方向、高阶导数和残差优化。
 3. **不可变 FrozenProgram**。[frozen.rs](../crates/rivet-core/src/ir/staging/frozen.rs) 已有常量池、执行计划、指纹、SSA 值信息、槽位复用和 portable IR 恢复。将这些能力复用于编译、缓存、导出和变换前后验证。
 
@@ -159,7 +159,7 @@ vmap(f, in_axes=(None, 0, None), out_axes=None)
 | 活跃性、依赖、优化和残差规划 | `ir/analysis/`、`ir/passes/`、`ir/linear/` |
 | 追踪、序列化和后端降级 | `ir/staging/`、`ir/portable/`、`ir/backend/`、`ir/cuda/` |
 
-- [ ] 按算子逐步迁移，沿用已有 `PrimitiveRule::partial`、`coefficient<T: Trace>` 和 `fragment` 的局部实现模式。
+- [ ] 按算子逐步迁移，沿用已有 `DiagonalRule::partial`、`DiagonalRule::coefficient<T: Trace>` 和 `FragmentRule::fragment` 的局部实现模式。
 - [ ] 为特殊算子提供 abstract_eval、batch、jet、simplify 钩子。简单算子继续使用 Preserve、Binary、Matrix 等通用规则，按需要补充 Reduce、Reshape、Custom。
 - [ ] 由声明生成或校验分派，缺失特殊规则在构建或契约测试时暴露。保留后端独立选择 kernel 的能力。
 

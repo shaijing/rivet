@@ -13,7 +13,9 @@ impl PrimitiveRule for Rule {
         partial_eval: PartialEvalRule::Fold,
         effects: EffectRule::Pure,
     };
+}
 
+impl DiagonalRule for Rule {
     fn partial(_: &Primitive, position: usize) -> Partial {
         if position == 0 {
             Partial::Zero

@@ -8,7 +8,9 @@ pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
     const DEF: PrimitiveDef = PrimitiveDef::linear_map(BatchingRule::Index);
+}
 
+impl FragmentRule for Rule {
     fn fragment(ctx: FragmentContext<'_>) -> Result<Fragment<usize>> {
         let crate::ir::Primitive::Index(index) = ctx.op else {
             unreachable!("registered primitive family")

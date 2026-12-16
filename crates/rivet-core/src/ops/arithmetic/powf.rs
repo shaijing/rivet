@@ -6,7 +6,9 @@ pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
     const DEF: PrimitiveDef = PrimitiveDef::unary(JvpRule::Diagonal, JetRule::Chain);
+}
 
+impl DiagonalRule for Rule {
     fn partial(op: &Primitive, _: usize) -> Partial {
         match op {
             Primitive::Powf(0.) => Partial::Zero,

@@ -166,33 +166,34 @@ impl PrimitiveDef {
 /// by family so a new trace needs no additional registry entries.
 pub(crate) trait PrimitiveRule {
     const DEF: PrimitiveDef;
+}
 
+/// The catalog dispatches with REQUIRED derived from each concrete DEF.
+/// Operators implement only the default (true) case. The blanket false
+/// cases keep dispatch exhaustive without supplying a required method.
+pub(crate) trait DiagonalRule<const REQUIRED: bool = true>: PrimitiveRule {
     fn partial(_op: &Primitive, _position: usize) -> Partial {
         Partial::Scale
     }
 
-    // Dispatch instantiates these defaults for families without overrides.
-    // Reject a required but missing hook at monomorphization, before execution.
+    fn coefficient<T: Trace>(trace: &mut T, operand: Operand<'_>) -> Result<T::Value>;
+}
+
+pub(crate) trait FragmentRule<const REQUIRED: bool = true>: PrimitiveRule {
+    fn fragment(ctx: FragmentContext<'_>) -> Result<Fragment<usize>>;
+}
+
+impl<R: PrimitiveRule> DiagonalRule<false> for R {
     fn coefficient<T: Trace>(_trace: &mut T, operand: Operand<'_>) -> Result<T::Value> {
-        const {
-            assert!(
-                !matches!(Self::DEF.jvp, JvpRule::Diagonal),
-                "missing coefficient implementation"
-            );
-        }
         Err(crate::Error::InvalidArgument {
             op: operand.op.name(),
             reason: "missing coefficient rule",
         })
     }
+}
 
+impl<R: PrimitiveRule> FragmentRule<false> for R {
     fn fragment(ctx: FragmentContext<'_>) -> Result<Fragment<usize>> {
-        const {
-            assert!(
-                !matches!(Self::DEF.jvp, JvpRule::Direct),
-                "missing fragment implementation"
-            );
-        }
         Err(crate::Error::InvalidArgument {
             op: ctx.op.name(),
             reason: "missing linear fragment",
@@ -230,7 +231,9 @@ macro_rules! define_primitives {
             pub(crate) fn partial(self, op: &crate::ir::Primitive, position: usize) -> trace::Partial {
                 use definitions::PrimitiveRule;
                 match self {
-                    $(Self::$family => $family::Rule::partial(op, position),)+
+                    $(Self::$family => <$family::Rule as definitions::DiagonalRule<{
+                        matches!($family::Rule::DEF.jvp, definitions::JvpRule::Diagonal)
+                    }>>::partial(op, position),)+
                 }
             }
 
@@ -239,7 +242,9 @@ macro_rules! define_primitives {
             ) -> crate::Result<T::Value> {
                 use definitions::PrimitiveRule;
                 match self {
-                    $(Self::$family => $family::Rule::coefficient(trace, operand),)+
+                    $(Self::$family => <$family::Rule as definitions::DiagonalRule<{
+                        matches!($family::Rule::DEF.jvp, definitions::JvpRule::Diagonal)
+                    }>>::coefficient(trace, operand),)+
                 }
             }
 
@@ -248,7 +253,9 @@ macro_rules! define_primitives {
             {
                 use definitions::PrimitiveRule;
                 match self {
-                    $(Self::$family => $family::Rule::fragment(ctx),)+
+                    $(Self::$family => <$family::Rule as definitions::FragmentRule<{
+                        matches!($family::Rule::DEF.jvp, definitions::JvpRule::Direct)
+                    }>>::fragment(ctx),)+
                 }
             }
         }

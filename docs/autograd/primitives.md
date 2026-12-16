@@ -140,7 +140,9 @@ pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
     const DEF: PrimitiveDef = PrimitiveDef::unary(JvpRule::Diagonal, JetRule::Chain);
+}
 
+impl DiagonalRule for Rule {
     fn coefficient<T: Trace>(trace: &mut T, _: Operand<'_>) -> Result<T::Value> {
         use Primitive::*;
         use Source::*;
@@ -172,7 +174,7 @@ impl PrimitiveRule for Rule {
 | `JvpRule::Bilinear(Bilinear::Matmul)` | 矩阵乘法按照同一规则累加，保留左右乘数顺序 |
 | `JvpRule::Diagonal` | 系数公式读取输入并构造 `cos(x)`，构建器生成 `cos(x) * dx` |
 
-`PrimitiveRule::partial` 在读取主值前识别零导数和恒等映射，例如 `where_cond` 的条件输入和 `powf` 的特殊指数。直接线性规则实现 `fragment`，对角规则实现 `coefficient`。分支、循环、检查点及自定义导数有各自的区域规则。
+`DiagonalRule::partial` 在读取主值前识别零导数和恒等映射，例如 `where_cond` 的条件输入和 `powf` 的特殊指数。直接线性规则实现 `FragmentRule::fragment`，对角规则实现 `DiagonalRule::coefficient`。分支、循环、检查点及自定义导数有各自的区域规则。
 
 新增内置原语时，在 [catalog](../../crates/rivet-core/src/ops/catalog) 的同一行声明方言、签名、属性和规则模块，在对应文件中实现 `PrimitiveRule`。例如 `Add` 行末的 `=> 0 "arithmetic/add.rs"` 指定了 `PrimitiveRegistry::builtins()` 的数组索引和相对于 `ops/` 的源码路径。新增规则使用下一个空闲索引，保持已有索引和方言声明顺序。重复或越界的索引会导致编译失败。
 
@@ -180,7 +182,7 @@ impl PrimitiveRule for Rule {
 
 构造 `BUILTINS` 时，编译器核对抽象求值、JVP、批处理和 Jet 规则所需的参数数量，检查每个语义算子的效果声明，并禁止对有副作用的原语做常量折叠。`JetRule::Chain` 依赖 `JvpRule::Diagonal` 的系数规则。这些元数据检查可用 `cargo check -j 12 -p rivet-core --lib` 触发。
 
-`JvpRule::Diagonal` 必须实现 `coefficient`，`JvpRule::Direct` 必须实现 `fragment`。默认方法中的常量断言在编译具体分发代码时求值。修改规则后运行 `cargo test -j 12 -p rivet-core --lib`，仅运行 `cargo check` 可能漏掉缺失的方法。
+注册宏根据每个 `DEF.jvp` 在编译期选择 trait 实现。`JvpRule::Diagonal` 要求实现 `DiagonalRule`，`JvpRule::Direct` 要求实现 `FragmentRule`。算子模块使用默认的泛型参数即可。只有不需要该方法的分发分支才使用 `false` 对应的通用实现。缺少 trait 或必需方法时，`cargo check` 就会报错。
 
 [能力索引](../../crates/rivet-core/src/ir/registry/catalog.rs)在编译期按 `OpKind` 和方言形式构建，检查重复、缺失和固定参数数量。对于 `index_add` 和 `scatter_add`，一元形式使用 `Index`，二元形式使用 `IndexedAdd`。查询时用规范名称和参数数量定位规则，避免依赖规则表的位置。
 

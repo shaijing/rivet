@@ -6,7 +6,9 @@ pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
     const DEF: PrimitiveDef = PrimitiveDef::reduction(JvpRule::Diagonal, JetRule::Linear);
+}
 
+impl DiagonalRule for Rule {
     fn coefficient<T: Trace>(
         trace: &mut T,
         Operand { op, input, .. }: Operand<'_>,
