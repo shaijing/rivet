@@ -298,6 +298,14 @@ fn exclusive_registry_distinguishes_read_and_write_operands() -> Result<()> {
     let mut b = Tensor::full(4f64, 3, &Device::Cpu)?
         .try_into_exclusive()
         .unwrap();
+    assert!(a.apply(OpId::Add, Read(&x), &OpParams::None).is_err());
+    assert!(matches!(
+        Tensor::apply(OpId::Swap, &[&x, &x], &OpParams::None),
+        Err(Error::InvalidArgument {
+            reason: "requires exclusive tensor access",
+            ..
+        })
+    ));
     assert!(a.apply(OpId::Swap, Read(&x), &OpParams::None).is_err());
     assert!(
         a.apply(OpId::Axpy, Write(&mut b), &OpParams::Alpha(1.))
@@ -414,5 +422,30 @@ fn declared_identity_cases_preserve_storage() -> Result<()> {
         assert!(input.same_storage(&result), "{id}");
         assert_eq!(input.dims(), result.dims(), "{id}");
     }
+    Ok(())
+}
+
+#[test]
+fn bound_methods_validate_streams_and_preserve_draw_order() -> Result<()> {
+    let weights = Tensor::ones([4, 3], DType::F32, &Device::Cpu)?;
+    let mut stream = rivet_core::Generator::new(76);
+    let mut reference = stream.clone();
+    for id in [OpId::Square, OpId::Exp] {
+        assert!(matches!(
+            Tensor::apply_with_rng(id, &[&weights], &OpParams::None, &mut stream),
+            Err(Error::InvalidArgument {
+                reason: "unexpected generator",
+                ..
+            })
+        ));
+    }
+    let OpResult::Tensor(samples) =
+        Tensor::apply_with_rng(OpId::Categorical, &[&weights], &OpParams::None, &mut stream)?
+    else {
+        panic!("expected samples")
+    };
+    let expected = weights.categorical(&mut reference)?;
+    assert_eq!(samples.to_vec::<i64>()?, expected.to_vec::<i64>()?);
+    assert_eq!(stream.next_u64(), reference.next_u64());
     Ok(())
 }

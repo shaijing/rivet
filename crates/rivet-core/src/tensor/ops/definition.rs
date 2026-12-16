@@ -9,7 +9,7 @@ pub struct OpDef {
     pub kind: OpKind,
     pub schema: OpSchema,
     pub method: &'static str,
-    pub(crate) executor: super::execute::Executor,
+    pub(crate) binding: super::execute::Binding,
     pub(crate) infer_fn: super::infer::InferFn,
 }
 
@@ -44,7 +44,7 @@ macro_rules! define_ops {
                         parameters: &[$(stringify!($param)),*],
                     },
                     method: concat!(stringify!($owner), "::", stringify!($method)),
-                    executor: $crate::tensor::ops::execute::executor!($id, $method, $rule, $exec $(($policy))?),
+                    binding: $crate::tensor::ops::execute::bind!($id, $method, $rule, $exec $(($policy))?),
                     infer_fn: $crate::tensor::ops::infer::$rule,
                 };
             )+

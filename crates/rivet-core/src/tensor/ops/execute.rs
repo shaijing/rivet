@@ -5,6 +5,8 @@ use super::{OpDef, OpId, OpOutput, OpParams, OutputSpec};
 use crate::backend::{KernelExecutor, Operand};
 use crate::{DType, Error, Result, Shape, Storage, Tensor, TensorIndex};
 
+use crate::{ExclusiveOperand, ExclusiveTensor, Generator, KernelSignature};
+
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum OpResult {
@@ -80,26 +82,35 @@ impl OpResult {
     }
 }
 
+type ExecuteFn = fn(&OpDef, &[&Tensor], &OpParams, Option<&mut Generator>) -> Result<OpResult>;
+type ExclusiveFn = fn(&mut ExclusiveTensor, OpId, ExclusiveOperand<'_>, &OpParams) -> Result<()>;
+
+/// The declaration supplies the callable and its backend contract together.
+/// Shared and exclusive calls have different borrowing requirements.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Executor {
-    Factory,
-    Random,
-    RandomMethod(fn(&Tensor, &mut crate::Generator) -> Result<Tensor>),
-    Exclusive,
-    Structured,
-    Join,
-    Planned,
-    Axis {
-        scalar_identity: bool,
-    },
-    Reduction {
-        empty_axes_identity: bool,
-    },
-    Native {
-        infer: fn(&[&Tensor]) -> Result<(Shape, DType)>,
-        reuse_empty: bool,
-    },
-    Method(fn(&[&Tensor], &OpParams) -> Result<OpResult>),
+pub(crate) struct Binding {
+    execute_fn: ExecuteFn,
+    pub(super) exclusive_fn: Option<ExclusiveFn>,
+    signature: Option<KernelSignature>,
+}
+
+impl Binding {
+    pub(crate) const fn shared(signature: Option<KernelSignature>, execute_fn: ExecuteFn) -> Self {
+        Self {
+            execute_fn,
+            exclusive_fn: None,
+            signature,
+        }
+    }
+
+    pub(crate) const EXCLUSIVE: Self = Self {
+        execute_fn: |def, _, _, rng| {
+            def.reject_generator(rng)?;
+            Err(def.invalid("requires exclusive tensor access"))
+        },
+        exclusive_fn: Some(ExclusiveTensor::execute_mutation),
+        signature: Some(KernelSignature::Exclusive),
+    };
 }
 
 impl OpDef {
@@ -110,29 +121,19 @@ impl OpDef {
 
     /// Whether this operation requires exclusive storage access.
     pub const fn can_apply_exclusive(&self) -> bool {
-        matches!(self.executor, Executor::Exclusive)
+        self.binding.exclusive_fn.is_some()
     }
 
-    pub(crate) const fn accepts_signature(&self, signature: crate::KernelSignature) -> bool {
-        use crate::KernelSignature as S;
-        match self.executor {
-            Executor::Native { .. } | Executor::Planned => matches!(signature, S::Point),
-            Executor::Axis { .. } => matches!(signature, S::Axis),
-            Executor::Reduction { .. } => matches!(signature, S::Reduction),
-            Executor::Structured => matches!(signature, S::Structured),
-            Executor::Join => matches!(signature, S::Join),
-            Executor::Exclusive => matches!(signature, S::Exclusive),
-            Executor::Factory | Executor::Random => matches!(signature, S::Factory),
-            Executor::Method(_) | Executor::RandomMethod(_) => false,
+    pub(crate) const fn accepts_signature(&self, signature: KernelSignature) -> bool {
+        match self.binding.signature {
+            Some(expected) => expected as usize == signature as usize,
+            None => false,
         }
     }
 
     /// Whether generic execution dispatches directly to a backend kernel.
     pub const fn uses_kernel_dispatch(&self) -> bool {
-        !matches!(
-            self.executor,
-            Executor::Method(_) | Executor::RandomMethod(_)
-        )
+        self.binding.signature.is_some()
     }
 
     /// Validate the registered call, infer its result and execute the bound implementation.
@@ -147,129 +148,173 @@ impl OpDef {
         rng: Option<&mut crate::Generator>,
     ) -> Result<OpResult> {
         let def = self.id.definition();
-        let invalid = |reason| Error::InvalidArgument {
-            op: def.name,
-            reason,
-        };
-        let executor = def.executor;
         if !def.schema.inputs.accepts(inputs.len()) {
-            return Err(invalid("wrong number of tensor operands"));
+            return Err(def.invalid("wrong number of tensor operands"));
         }
-        let random = matches!(executor, Executor::Random | Executor::RandomMethod(_));
-        if rng.is_some() && !random {
-            return Err(invalid("unexpected generator"));
+        (def.binding.execute_fn)(def, inputs, params, rng)
+    }
+
+    fn invalid(&self, reason: &'static str) -> Error {
+        Error::InvalidArgument {
+            op: self.name,
+            reason,
         }
-        match executor {
-            Executor::Join => {
-                let OpParams::Dim(dim) = params else {
-                    return Err(invalid_params(def.id));
-                };
-                let (shape, axis) = super::infer::join_plan(
-                    def.id,
-                    *dim,
-                    inputs.iter().map(|x| (x.dims(), x.dtype(), x.device())),
-                )?;
-                let kernel = inputs[0]
-                    .device()
-                    .execution_kernel(def.id)
-                    .ok_or_else(|| invalid("missing join kernel"))?;
-                return kernel.dispatch_join(inputs, shape, axis).map(Into::into);
-            }
-            Executor::Exclusive => return Err(invalid("requires exclusive tensor access")),
-            Executor::Factory | Executor::Random | Executor::RandomMethod(_) => {}
-            Executor::Native { infer, .. } => {
-                def.check_params(params, inputs[0])?;
-                let (shape, dtype) = infer(inputs)?;
-                return def.point(inputs, shape, dtype, params);
-            }
-            Executor::Reduction {
-                empty_axes_identity,
-            } => {
-                let x = inputs[0];
-                def.check_params(params, x)?;
-                let plan = super::infer::reduction_plan(def.id, x.dims(), &params.infer_options())?;
-                if empty_axes_identity && plan.axes.is_empty() {
-                    return Ok(x.clone().into());
-                }
-                let dtype = super::infer::reduction_dtype(def.id, x.dtype());
-                let kernel = def.storage_kernel(x)?;
-                let result = kernel.dispatch_reduction((x.storage(), x.layout()), &plan)?;
-                return def.finish_storage(plan.shape, dtype, dtype, result);
-            }
-            Executor::Planned | Executor::Axis { .. } => {
-                let x = inputs[0];
-                def.check_params(params, x)?;
-                let specs: Vec<_> = inputs.iter().map(|t| t.spec()).collect();
-                let expected = def.infer(&specs, &params.infer_options())?;
-                let output = expected.tensors[0]
-                    .concrete()
-                    .ok_or_else(|| invalid("expected concrete shape"))?;
-                let result = if let Executor::Axis { scalar_identity } = executor {
-                    if scalar_identity && x.rank() == 0 {
-                        return Ok(x.clone().into());
-                    }
-                    let OpParams::Dim(i) = params else {
-                        return Err(invalid_params(def.id));
-                    };
-                    let axis = x.normalize_axis(*i)?;
-                    let kernel = def.storage_kernel(x)?;
-                    let values = def.with_operands(inputs, &output.shape, |ops| {
-                        kernel.dispatch_axis(ops, axis)
-                    })?;
-                    let aux_dtype = expected.tensors.get(1).map_or(output.dtype, |t| t.dtype);
-                    def.finish_storage(output.shape, output.dtype, aux_dtype, values)?
-                } else {
-                    def.point(inputs, output.shape, output.dtype, params)?
-                };
-                if !result.matches(&expected) {
-                    return Err(invalid("execution result disagrees with inferred output"));
-                }
-                return Ok(result);
-            }
-            Executor::Structured | Executor::Method(_) => {}
+    }
+
+    pub(crate) fn reject_generator(&self, rng: Option<&mut Generator>) -> Result<()> {
+        if rng.is_some() {
+            return Err(self.invalid("unexpected generator"));
         }
+        Ok(())
+    }
+
+    pub(crate) fn checked(
+        &self,
+        inputs: &[&Tensor],
+        params: &OpParams,
+        run: impl FnOnce(&OutputSpec) -> Result<OpResult>,
+    ) -> Result<OpResult> {
         let specs: Vec<_> = inputs.iter().map(|t| t.spec()).collect();
-        let expected = def.infer(&specs, &params.infer_options())?;
-        let result = if random || matches!(executor, Executor::Factory) {
+        let expected = self.infer(&specs, &params.infer_options())?;
+        let result = run(&expected)?;
+        if !result.matches(&expected) {
+            return Err(self.invalid("execution result disagrees with inferred output"));
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn run_random(
+        &self,
+        inputs: &[&Tensor],
+        params: &OpParams,
+        rng: Option<&mut Generator>,
+        run: impl FnOnce(&OutputSpec, &mut Generator) -> Result<OpResult>,
+    ) -> Result<OpResult> {
+        self.checked(inputs, params, |expected| {
             let mut local;
-            let stream = if random && rng.is_none() {
-                local = crate::Generator::from_entropy()?;
-                Some(&mut local)
-            } else {
-                rng
-            };
-            if let Executor::RandomMethod(method) = executor {
-                if !matches!(params, OpParams::None) {
-                    return Err(invalid_params(def.id));
+            let stream = match rng {
+                Some(stream) => stream,
+                None => {
+                    local = Generator::from_entropy()?;
+                    &mut local
                 }
-                method(
-                    inputs[0],
-                    stream.ok_or_else(|| invalid("missing generator"))?,
-                )?
-                .into()
-            } else {
-                let device = &expected.tensors[0].device;
-                let kernel = device
-                    .execution_kernel(def.id)
-                    .ok_or_else(|| invalid("missing factory kernel"))?;
-                kernel.dispatch_factory(inputs, params, stream)?.into()
-            }
-        } else if let Executor::Method(method) = executor {
-            method(inputs, params)?
-        } else {
+            };
+            run(expected, stream)
+        })
+    }
+
+    pub(crate) fn run_factory(
+        &self,
+        inputs: &[&Tensor],
+        params: &OpParams,
+        expected: &OutputSpec,
+        rng: Option<&mut Generator>,
+    ) -> Result<OpResult> {
+        let kernel = expected.tensors[0]
+            .device
+            .execution_kernel(self.id)
+            .ok_or_else(|| self.invalid("missing factory kernel"))?;
+        kernel.dispatch_factory(inputs, params, rng).map(Into::into)
+    }
+
+    pub(crate) fn run_structured(&self, inputs: &[&Tensor], params: &OpParams) -> Result<OpResult> {
+        self.checked(inputs, params, |expected| {
             let device = inputs
                 .first()
                 .map(|x| x.device())
                 .unwrap_or(&crate::Device::Cpu);
             let kernel = device
-                .execution_kernel(def.id)
-                .ok_or_else(|| invalid("missing kernel"))?;
-            kernel.dispatch_structured(inputs, params, &expected)?
+                .execution_kernel(self.id)
+                .ok_or_else(|| self.invalid("missing kernel"))?;
+            kernel.dispatch_structured(inputs, params, expected)
+        })
+    }
+
+    pub(crate) fn run_join(&self, inputs: &[&Tensor], params: &OpParams) -> Result<OpResult> {
+        let OpParams::Dim(dim) = params else {
+            return Err(invalid_params(self.id));
         };
-        if !result.matches(&expected) {
-            return Err(invalid("execution result disagrees with inferred output"));
+        let (shape, axis) = super::infer::join_plan(
+            self.id,
+            *dim,
+            inputs.iter().map(|x| (x.dims(), x.dtype(), x.device())),
+        )?;
+        let kernel = inputs[0]
+            .device()
+            .execution_kernel(self.id)
+            .ok_or_else(|| self.invalid("missing join kernel"))?;
+        kernel.dispatch_join(inputs, shape, axis).map(Into::into)
+    }
+
+    pub(crate) fn run_native<const REUSE_EMPTY: bool>(
+        &self,
+        inputs: &[&Tensor],
+        params: &OpParams,
+        infer: impl FnOnce(&[&Tensor]) -> Result<(Shape, DType)>,
+    ) -> Result<OpResult> {
+        self.check_params(params, inputs[0])?;
+        let (shape, dtype) = infer(inputs)?;
+        self.point::<REUSE_EMPTY>(inputs, shape, dtype, params)
+    }
+
+    pub(crate) fn run_reduction<const EMPTY_AXES_IDENTITY: bool>(
+        &self,
+        inputs: &[&Tensor],
+        params: &OpParams,
+    ) -> Result<OpResult> {
+        let x = inputs[0];
+        self.check_params(params, x)?;
+        let plan = super::infer::reduction_plan(self.id, x.dims(), &params.infer_options())?;
+        if EMPTY_AXES_IDENTITY && plan.axes.is_empty() {
+            return Ok(x.clone().into());
         }
-        Ok(result)
+        let dtype = super::infer::reduction_dtype(self.id, x.dtype());
+        let kernel = self.storage_kernel(x)?;
+        let result = kernel.dispatch_reduction((x.storage(), x.layout()), &plan)?;
+        self.finish_storage(plan.shape, dtype, dtype, result)
+    }
+
+    fn with_output(
+        &self,
+        inputs: &[&Tensor],
+        params: &OpParams,
+        run: impl FnOnce(crate::TensorSpec, &OutputSpec) -> Result<OpResult>,
+    ) -> Result<OpResult> {
+        self.check_params(params, inputs[0])?;
+        self.checked(inputs, params, |expected| {
+            let output = expected.tensors[0]
+                .concrete()
+                .ok_or_else(|| self.invalid("expected concrete shape"))?;
+            run(output, expected)
+        })
+    }
+
+    pub(crate) fn run_planned(&self, inputs: &[&Tensor], params: &OpParams) -> Result<OpResult> {
+        self.with_output(inputs, params, |output, _| {
+            self.point::<false>(inputs, output.shape, output.dtype, params)
+        })
+    }
+
+    pub(crate) fn run_axis<const SCALAR_IDENTITY: bool>(
+        &self,
+        inputs: &[&Tensor],
+        params: &OpParams,
+    ) -> Result<OpResult> {
+        self.with_output(inputs, params, |output, expected| {
+            let x = inputs[0];
+            if SCALAR_IDENTITY && x.rank() == 0 {
+                return Ok(x.clone().into());
+            }
+            let OpParams::Dim(i) = params else {
+                return Err(invalid_params(self.id));
+            };
+            let axis = x.normalize_axis(*i)?;
+            let kernel = self.storage_kernel(x)?;
+            let values =
+                self.with_operands(inputs, &output.shape, |ops| kernel.dispatch_axis(ops, axis))?;
+            let aux_dtype = expected.tensors.get(1).map_or(output.dtype, |t| t.dtype);
+            self.finish_storage(output.shape, output.dtype, aux_dtype, values)
+        })
     }
 
     fn check_params(&self, params: &OpParams, x: &Tensor) -> Result<()> {
@@ -307,7 +352,7 @@ impl OpDef {
         Ok(kernel)
     }
 
-    fn point(
+    fn point<const REUSE_EMPTY: bool>(
         &self,
         inputs: &[&Tensor],
         shape: Shape,
@@ -316,15 +361,7 @@ impl OpDef {
     ) -> Result<OpResult> {
         let x = inputs[0];
         let kernel = self.storage_kernel(x)?;
-        if x.elem_count() == 0
-            && matches!(
-                self.executor,
-                Executor::Native {
-                    reuse_empty: true,
-                    ..
-                }
-            )
-        {
+        if REUSE_EMPTY && x.elem_count() == 0 {
             return Ok(x.clone().into());
         }
         let values =
@@ -552,53 +589,72 @@ pub(crate) fn optional_axis<R: Into<OpResult>>(
     method(x[0], dim).map(Into::into)
 }
 
-macro_rules! executor {
+macro_rules! bind {
+    (@kernel $signature:ident, |$def:ident, $xs:ident, $p:ident| $body:expr) => {
+        $crate::tensor::ops::execute::Binding::shared(Some($crate::KernelSignature::$signature), |$def, $xs, $p, rng| {
+            $def.reject_generator(rng)?;
+            $body
+        })
+    };
+    (@method |$xs:ident, $p:ident| $body:expr) => {
+        $crate::tensor::ops::execute::Binding::shared(None, |def, $xs, $p, rng| {
+            def.reject_generator(rng)?;
+            def.checked($xs, $p, |_| $body)
+        })
+    };
     ($id:ident,$method:ident,$rule:ident,random_method) => {
-        $crate::tensor::ops::execute::Executor::RandomMethod($crate::Tensor::$method)
+        $crate::tensor::ops::execute::Binding::shared(None, |def, xs, p, rng| {
+            def.run_random(xs, p, rng, |_, stream| {
+                if !matches!(p, $crate::OpParams::None) {
+                    return Err($crate::tensor::ops::execute::invalid_params(def.id));
+                }
+                $crate::Tensor::$method(xs[0], stream).map(Into::into)
+            })
+        })
     };
     ($id:ident,$method:ident,$rule:ident,random) => {
-        $crate::tensor::ops::execute::Executor::Random
+        $crate::tensor::ops::execute::Binding::shared(Some($crate::KernelSignature::Factory), |def, xs, p, rng| {
+            def.run_random(xs, p, rng, |expected, stream| def.run_factory(xs, p, expected, Some(stream)))
+        })
     };
     ($id:ident,$method:ident,$rule:ident,exclusive) => {
-        $crate::tensor::ops::execute::Executor::Exclusive
+        $crate::tensor::ops::execute::Binding::EXCLUSIVE
     };
     ($id:ident,$method:ident,$rule:ident,Factory) => {
-        $crate::tensor::ops::execute::Executor::Factory
+        $crate::tensor::ops::execute::bind!(@kernel Factory, |def, xs, p| def.checked(xs, p, |expected| def.run_factory(xs, p, expected, None)))
     };
     ($id:ident,$method:ident,$rule:ident,advanced) => {
-        $crate::tensor::ops::execute::Executor::Method($crate::tensor::ops::stateful::advanced)
+        $crate::tensor::ops::execute::bind!(@method |xs, p| $crate::tensor::ops::stateful::advanced(xs, p))
     };
     ($id:ident,$method:ident,join,Join) => {
-        $crate::tensor::ops::execute::Executor::Join
+        $crate::tensor::ops::execute::bind!(@kernel Join, |def, xs, p| def.run_join(xs, p))
     };
     ($id:ident,$method:ident,$rule:ident,Structured) => {
-        $crate::tensor::ops::execute::Executor::Structured
+        $crate::tensor::ops::execute::bind!(@kernel Structured, |def, xs, p| def.run_structured(xs, p))
     };
     ($id:ident,$method:ident,$rule:ident,Axis) => {
-        $crate::tensor::ops::execute::Executor::Axis {
-            scalar_identity: false,
-        }
+        $crate::tensor::ops::execute::bind!(@kernel Axis, |def, xs, p| def.run_axis::<false>(xs, p))
     };
     ($id:ident,$method:ident,$rule:ident,Axis(scalar_identity)) => {
-        $crate::tensor::ops::execute::Executor::Axis {
-            scalar_identity: true,
-        }
+        $crate::tensor::ops::execute::bind!(@kernel Axis, |def, xs, p| def.run_axis::<true>(xs, p))
     };
     ($id:ident,$method:ident,reduce,Planned) => {
-        $crate::tensor::ops::execute::Executor::Reduction {
-            empty_axes_identity: false,
-        }
+        $crate::tensor::ops::execute::bind!(@kernel Reduction, |def, xs, p| def.run_reduction::<false>(xs, p))
     };
     ($id:ident,$method:ident,reduce,Planned(empty_axes_identity)) => {
-        $crate::tensor::ops::execute::Executor::Reduction {
-            empty_axes_identity: true,
-        }
+        $crate::tensor::ops::execute::bind!(@kernel Reduction, |def, xs, p| def.run_reduction::<true>(xs, p))
     };
     ($id:ident,$method:ident,$rule:ident,Planned) => {
-        $crate::tensor::ops::execute::Executor::Planned
+        $crate::tensor::ops::execute::bind!(@kernel Point, |def, xs, p| def.run_planned(xs, p))
+    };
+    ($id:ident,$method:ident,$rule:ident,Native) => {
+        $crate::tensor::ops::execute::bind!(@kernel Point, |def, xs, p| def.run_native::<false>(xs, p, $crate::tensor::ops::infer::fixed::$rule))
+    };
+    ($id:ident,$method:ident,$rule:ident,Native(reuse_empty)) => {
+        $crate::tensor::ops::execute::bind!(@kernel Point, |def, xs, p| def.run_native::<true>(xs, p, $crate::tensor::ops::infer::fixed::$rule))
     };
     ($id:ident,$method:ident,$rule:ident,scalar) => {
-        $crate::tensor::ops::execute::Executor::Method(|xs, p| {
+        $crate::tensor::ops::execute::bind!(@method |xs, p| {
             let $crate::OpParams::Scalar(s) = p else {
                 return Err($crate::tensor::ops::execute::invalid_params(
                     $crate::OpId::$id,
@@ -608,7 +664,7 @@ macro_rules! executor {
         })
     };
     ($id:ident,$method:ident,$rule:ident,clamp) => {
-        $crate::tensor::ops::execute::Executor::Method(|xs, p| {
+        $crate::tensor::ops::execute::bind!(@method |xs, p| {
             let $crate::OpParams::Clamp { min, max } = p else {
                 return Err($crate::tensor::ops::execute::invalid_params(
                     $crate::OpId::$id,
@@ -627,20 +683,8 @@ macro_rules! executor {
             .map(Into::into)
         })
     };
-    ($id:ident,$method:ident,$rule:ident,Native) => {
-        $crate::tensor::ops::execute::Executor::Native {
-            infer: $crate::tensor::ops::infer::fixed::$rule,
-            reuse_empty: false,
-        }
-    };
-    ($id:ident,$method:ident,$rule:ident,Native(reuse_empty)) => {
-        $crate::tensor::ops::execute::Executor::Native {
-            infer: $crate::tensor::ops::infer::fixed::$rule,
-            reuse_empty: true,
-        }
-    };
     ($id:ident,$method:ident,$rule:ident,$sig:ident) => {
-        $crate::tensor::ops::execute::Executor::Method(|inputs, params| {
+        $crate::tensor::ops::execute::bind!(@method |inputs, params| {
             $crate::tensor::ops::execute::$sig(
                 $crate::OpId::$id,
                 inputs,
@@ -650,4 +694,4 @@ macro_rules! executor {
         })
     };
 }
-pub(crate) use executor;
+pub(crate) use bind;

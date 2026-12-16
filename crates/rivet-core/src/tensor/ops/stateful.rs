@@ -58,9 +58,17 @@ impl ExclusiveTensor {
         params: &OpParams,
     ) -> Result<()> {
         let def = id.definition();
-        if !def.can_apply_exclusive() {
-            return Err(invalid_params(id));
-        }
+        let execute = def.binding.exclusive_fn.ok_or_else(|| invalid_params(id))?;
+        execute(self, id, other, params)
+    }
+
+    pub(super) fn execute_mutation(
+        &mut self,
+        id: OpId,
+        other: ExclusiveOperand<'_>,
+        params: &OpParams,
+    ) -> Result<()> {
+        let def = id.definition();
         let spec = |x: &Self| TensorSpec::new(x.layout.shape(), x.dtype, x.device.clone());
         let lhs = spec(self);
         let opts = params.infer_options();
