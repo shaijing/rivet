@@ -7,9 +7,20 @@ use super::{
 use crate::backend::native::CpuElement;
 use crate::{BinaryOp, Error, Layout, Result};
 
+use crate::OpParams;
+use crate::tensor::ops::with_op_scalar;
+
 cpu_kernels! { KERNELS;
     ALL => [
-        SliceAssign, SliceFill, GatherNd, ScatterNd, SelectAssign, RepeatInterleaveCounts,
+        SliceAssign: Structured(|[x, src], OpParams::Slice(indices), _shape|
+            x.slice_assign(indices, src)),
+        SliceFill: Structured(|[x], OpParams::SliceFill { indices, value }, _shape|
+            with_op_scalar!(*value, |v| x.slice_fill(indices, v))),
+        GatherNd: Structured(binary, gather_nd),
+        ScatterNd: Structured(|[x, indices, src], OpParams::ScatterNd { add }, _shape|
+            x.scatter_nd(indices, src, *add)),
+        SelectAssign: Structured(triple_axis, select_assign),
+        RepeatInterleaveCounts: Structured(pair_axis, repeat_interleave_counts),
     ],
 }
 

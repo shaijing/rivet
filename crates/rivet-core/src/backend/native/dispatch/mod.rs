@@ -38,7 +38,6 @@ type JoinKernelFn = fn(&[&Tensor], crate::Shape, usize) -> Result<Tensor>;
 
 #[derive(Clone, Copy)]
 pub(super) enum KernelFn {
-    Typed,
     Point(PointKernelFn),
     Axis(AxisKernelFn),
     Reduction(ReductionKernelFn),
@@ -60,7 +59,6 @@ impl KernelFn {
             Self::Factory(_) => S::Factory,
             Self::Exclusive(_) => S::Exclusive,
             Self::Join(_) => S::Join,
-            Self::Typed => S::Typed,
         }
     }
 }

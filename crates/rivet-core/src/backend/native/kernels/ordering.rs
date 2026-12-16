@@ -7,11 +7,30 @@ use crate::tensor::ops::{Order, Outputs};
 use crate::{Error, Layout, Result, StridedIndex};
 use std::cmp::Ordering;
 
+use crate::OpParams;
+
 cpu_kernels! { KERNELS;
     ALL => [
-        Argsort, Sort, SortWithIndices, TopK, TopKWithIndices, ArgTopK, MinWithIndices,
-        MaxWithIndices, Median, MedianWithIndices, Quantile, Percentile, NanMin, NanMax,
-        NanSum, NanMean, ArgsortLastDim,
+        Argsort: Structured(sort, argsort),
+        Sort: Structured(sort, sort),
+        SortWithIndices: Structured(sort, sort_with_indices),
+        TopK: Structured(top_k, topk),
+        TopKWithIndices: Structured(top_k, topk_with_indices),
+        ArgTopK: Structured(top_k, argtopk),
+        MinWithIndices: Structured(axis_keep, min_with_indices),
+        MaxWithIndices: Structured(axis_keep, max_with_indices),
+        Median: Structured(axis_keep, median),
+        MedianWithIndices: Structured(axis_keep, median_with_indices),
+        Quantile: Structured(|[x], OpParams::Quantile { q, dim, keepdim }, _shape|
+            x.quantile(*q, x.normalize_axis(*dim)?, *keepdim)),
+        Percentile: Structured(|[x], OpParams::Percentile { p, dim, keepdim }, _shape|
+            x.percentile(*p, x.normalize_axis(*dim)?, *keepdim)),
+        NanMin: Structured(axis_keep, nan_min),
+        NanMax: Structured(axis_keep, nan_max),
+        NanSum: Structured(axis_keep, nan_sum),
+        NanMean: Structured(axis_keep, nan_mean),
+        ArgsortLastDim: Structured(|[x], OpParams::Descending(descending), _shape|
+            x.argsort_last_dim(*descending)),
     ],
 }
 

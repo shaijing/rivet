@@ -82,35 +82,22 @@ macro_rules! cpu_kernels {
     (@bind $key:ident Reduction($fun:path, $($arg:expr),+)) => {
         crate::backend::native::dispatch::KernelFn::Reduction(|x, layout, plan| $fun(x, layout, plan, $($arg),+))
     };
-    (@bind $key:ident) => { crate::backend::native::dispatch::KernelFn::Typed };
+    (@bind $key:ident Structured($adapter:ident, $method:ident)) => {
+        crate::backend::native::dispatch::KernelFn::Structured(|inputs, params, _| {
+            crate::tensor::ops::execute::$adapter(crate::OpId::$key, inputs, params, crate::Tensor::$method)
+        })
+    };
     (@bind $key:ident $kind:ident($fun:path)) => {
         crate::backend::native::dispatch::KernelFn::$kind($fun)
     };
-    ($name:ident; $($types:ident => [$($id:ident $(: $kind:ident($($args:tt)*))?),+ $(,)?]),+ $(,)?) => {
+    ($name:ident; $($types:ident => [$($id:ident: $kind:ident($($args:tt)*)),+ $(,)?]),+ $(,)?) => {
         pub(super) const $name: &[crate::backend::native::registry::Registration] = &[
             $($(crate::backend::native::registry::Registration::new(
                 crate::OpId::$id, crate::backend::native::registry::$types,
-                cpu_kernels!(@bind $id $($kind($($args)*))?)
+                cpu_kernels!(@bind $id $kind($($args)*))
             ),)+)+
         ];
     };
-}
-
-// These operations currently use typed tensor methods over native storage.
-cpu_kernels! { TENSOR_METHODS;
-    ALL => [
-        PadSequence, MaskedSum, MaskedMean, Histogram, UniqueWithCounts, Tril, Triu,
-        Cross, ToMask, Multinomial,
-    ],
-    INTEGERS => [
-        LengthsToMask, BinCount,
-    ],
-    FLOATS => [
-        VectorNorm, Normalize, CosineSimilarity, Cov, Quantize, QuantizeDynamic,
-    ],
-    MASK => [
-        Dequantize,
-    ],
 }
 
 // Composites have a data dtype contract but no standalone CPU kernel.
@@ -145,9 +132,10 @@ impl Registration {
     pub(super) const fn new(id: OpId, dtypes: &'static [DType], execute: KernelFn) -> Self {
         Self {
             definition: KernelDef {
+                id,
+                dtypes,
                 signature: execute.signature(),
-                function_bound: !matches!(execute, KernelFn::Typed),
-                ..KernelDef::new(id, dtypes)
+                function_bound: true,
             },
             execute,
         }
@@ -159,7 +147,7 @@ const COUNT: usize = OpId::ALL.len();
 // Both projections are populated together and checked against OP_DEFS at compile time.
 struct Registry {
     definitions: [Option<KernelDef>; COUNT],
-    bindings: [KernelFn; COUNT],
+    bindings: [Option<KernelFn>; COUNT],
 }
 
 const fn register(table: &mut Registry, group: &[Registration]) {
@@ -169,7 +157,7 @@ const fn register(table: &mut Registry, group: &[Registration]) {
         let slot = entry.definition.id as usize;
         assert!(table.definitions[slot].is_none(), "duplicate CPU kernel");
         table.definitions[slot] = Some(entry.definition);
-        table.bindings[slot] = entry.execute;
+        table.bindings[slot] = Some(entry.execute);
         i += 1;
     }
 }
@@ -177,10 +165,9 @@ const fn register(table: &mut Registry, group: &[Registration]) {
 const REGISTRY: Registry = {
     let mut table = Registry {
         definitions: [None; COUNT],
-        bindings: [KernelFn::Typed; COUNT],
+        bindings: [None; COUNT],
     };
     register(&mut table, storage::KERNELS);
-    register(&mut table, TENSOR_METHODS);
     let mut i = 0;
     while i < kernels::FAMILIES.len() {
         register(&mut table, kernels::FAMILIES[i]);
@@ -191,47 +178,20 @@ const REGISTRY: Registry = {
         let id = OpId::ALL[i];
         let kind = id.definition().kind;
         let direct = id.definition().uses_kernel_dispatch();
-        use crate::OpFamily;
         assert!(
             matches!(kind, OpKind::InPlace) == id.definition().can_apply_exclusive(),
             "invalid exclusive signature"
         );
-        if matches!(kind, OpKind::View | OpKind::Composite | OpKind::Factory) {
+        assert!(
+            direct == table.bindings[i].is_some(),
+            "missing or misplaced CPU binding"
+        );
+        if let Some(binding) = table.bindings[i] {
             assert!(
-                id.definition().can_apply(),
-                "missing shared execution signature"
+                id.definition().accepts_signature(binding.signature()),
+                "invalid CPU kernel signature"
             );
         }
-        assert!(
-            id.definition()
-                .accepts_signature(table.bindings[i].signature()),
-            "invalid CPU kernel signature"
-        );
-        if matches!(
-            id.definition().family,
-            OpFamily::Elementwise
-                | OpFamily::Numerics
-                | OpFamily::Reductions
-                | OpFamily::Spectral
-                | OpFamily::Spatial
-                | OpFamily::Join
-                | OpFamily::Matmul
-                | OpFamily::Linalg
-        ) && !matches!(kind, OpKind::InPlace)
-        {
-            assert!(
-                id.definition().can_apply(),
-                "missing math execution signature"
-            );
-            assert!(
-                direct || matches!(kind, OpKind::Composite),
-                "math kernel bypasses dispatch"
-            );
-        }
-        assert!(
-            direct != matches!(table.bindings[i], KernelFn::Typed),
-            "mismatched CPU execution signature"
-        );
         assert!(
             table.definitions[i].is_some() != matches!(kind, OpKind::View | OpKind::Composite),
             "missing or misplaced CPU kernel"
@@ -247,13 +207,10 @@ const REGISTRY: Registry = {
 
 /// Direct CPU capabilities in OpId order. Views and composites have no entry.
 pub static CPU_KERNELS: [Option<KernelDef>; COUNT] = REGISTRY.definitions;
-static BINDINGS: [KernelFn; COUNT] = REGISTRY.bindings;
+static BINDINGS: [Option<KernelFn>; COUNT] = REGISTRY.bindings;
 
 pub(crate) fn execution_kernel(id: OpId) -> Option<CpuKernel> {
-    let execute = BINDINGS[id as usize];
-    if matches!(execute, KernelFn::Typed) {
-        return None;
-    }
+    let execute = BINDINGS[id as usize]?;
     let definition = CPU_KERNELS[id as usize].as_ref()?;
     Some(CpuKernel {
         definition,

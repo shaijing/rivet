@@ -3,14 +3,14 @@ use crate::{DType, Device, Result};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Convert;
-    Copy => Tensor::copy, Transfer, Fixed(1) -> Tensor [] => preserve, unary;
-    Cast => Tensor::to_dtype as "cast", Transfer, Fixed(1) -> Tensor [dtype] => special, cast;
-    CopyManyTo => Tensor::copy_many_to, Transfer, Variadic(0) -> List [device] => join;
-    Contiguous => Tensor::contiguous, Transfer, Fixed(1) -> Tensor [] => preserve, unary;
-    ForceContiguous => Tensor::force_contiguous, Transfer, Fixed(1) -> Tensor [] => preserve, unary;
-    ToDevice => Tensor::to_device, Transfer, Fixed(1) -> Tensor [device] => preserve;
-    CopyTo => Tensor::copy_to, Transfer, Fixed(1) -> Tensor [device] => preserve;
-    ToDType => Tensor::to_dtype, Transfer, Fixed(1) -> Tensor [dtype] => special, cast;
+    Copy => Tensor::copy, Transfer, Fixed(1) -> Tensor [] => preserve, Structured;
+    Cast => Tensor::to_dtype as "cast", Transfer, Fixed(1) -> Tensor [dtype] => special, Structured;
+    CopyManyTo => Tensor::copy_many_to, Transfer, Variadic(0) -> List [device] => join, Structured;
+    Contiguous => Tensor::contiguous, Transfer, Fixed(1) -> Tensor [] => preserve, Structured;
+    ForceContiguous => Tensor::force_contiguous, Transfer, Fixed(1) -> Tensor [] => preserve, Structured;
+    ToDevice => Tensor::to_device, Transfer, Fixed(1) -> Tensor [device] => preserve, Structured;
+    CopyTo => Tensor::copy_to, Transfer, Fixed(1) -> Tensor [device] => preserve, Structured;
+    ToDType => Tensor::to_dtype, Transfer, Fixed(1) -> Tensor [dtype] => special, Structured;
 }
 
 impl Tensor {

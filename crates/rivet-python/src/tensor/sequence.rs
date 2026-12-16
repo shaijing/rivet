@@ -2,7 +2,7 @@ use super::*;
 use pyo3::IntoPyObjectExt;
 use rivet_core::PaddingSide;
 
-fn side(name: &str) -> PyResult<PaddingSide> {
+pub(super) fn side(name: &str) -> PyResult<PaddingSide> {
     match name {
         "left" => Ok(PaddingSide::Left),
         "right" => Ok(PaddingSide::Right),

@@ -11,18 +11,18 @@ crate::tensor::ops::define_ops! { Advanced;
     SwapDims => Tensor::swap_dims, View, Fixed(1) -> Tensor [a, b] => view, two_axes;
     SqueezeDims => Tensor::squeeze_dims, View, Fixed(1) -> Tensor [dims] => view, signed_axes;
     UnsqueezeDims => Tensor::unsqueeze_dims, View, Fixed(1) -> Tensor [dims] => view, signed_axes;
-    SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve;
-    SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve;
+    SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve, Structured;
+    SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve, Structured;
     Take => Tensor::take, Composite, Fixed(2) -> Tensor [dim] => indexing, pair_axis;
-    GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing, binary;
-    ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing;
-    SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing, triple_axis;
+    GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing, Structured;
+    ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing, Structured;
+    SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured;
     RepeatDim => Tensor::repeat_dim, Composite, Fixed(1) -> Tensor [dim, times] => view, repeat;
     RepeatInterleave => Tensor::repeat_interleave, Composite, Fixed(1) -> Tensor [repeats, dim] => view, split;
     IterDim => Tensor::iter_dim, View, Fixed(1) -> Iterator [dim] => view, axis;
     RollDims => Tensor::roll_dims, Composite, Fixed(1) -> Tensor [shifts, dims] => preserve, roll_axes;
     AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing, advanced;
-    RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view, pair_axis;
+    RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view, Structured;
 }
 
 /// Mix basic slice components with broadcastable integer tensor coordinates.

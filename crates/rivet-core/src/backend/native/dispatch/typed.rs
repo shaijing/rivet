@@ -1,5 +1,5 @@
-//! Backend entry points for typed methods with callbacks, scalar types or
-//! iterator arguments that cannot be represented by a borrowed OpParams.
+//! Internal helpers for bound tensor methods. Iterator and callback arguments
+//! are constructed by the method after validating its public parameters.
 use super::{
     super::kernels::{advanced, contractions, masks, padding},
     native_input, native_output,

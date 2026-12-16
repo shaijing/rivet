@@ -345,3 +345,44 @@ fn registered_index_and_join_kernels_preserve_layout_and_axis_semantics() -> Res
     assert!(Tensor::apply(OpId::Gather, &[&x, &x], &OpParams::Dims(vec![0])).is_err());
     Ok(())
 }
+
+#[test]
+fn registered_fills_preserve_exact_values_and_validate_scalar_types() -> Result<()> {
+    use rivet_core::OpScalar;
+    let indices = Tensor::arange(0i64, 2, &Device::Cpu)?;
+    let fill = |off_value| OpParams::OneHotFill {
+        num_classes: 2,
+        dim: -1,
+        on_value: OpScalar::I64(i64::MAX),
+        off_value,
+        ignore_index: None,
+    };
+    let OpResult::Tensor(encoded) =
+        Tensor::apply(OpId::OneHotFill, &[&indices], &fill(OpScalar::I64(-1)))?
+    else {
+        panic!("expected encoded tensor")
+    };
+    assert_eq!(encoded.to_vec::<i64>()?, [i64::MAX, -1, -1, i64::MAX]);
+    assert!(matches!(
+        Tensor::apply(OpId::OneHotFill, &[&indices], &fill(OpScalar::I32(-1))),
+        Err(Error::DTypeMismatch { .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn registered_transfers_support_empty_batches_and_preserve_alias_contracts() -> Result<()> {
+    let params = OpParams::Device(Device::Cpu);
+    let OpResult::List(empty) = Tensor::apply(OpId::CopyManyTo, &[], &params)? else {
+        panic!("expected a list")
+    };
+    assert!(empty.is_empty());
+    let x = Tensor::ones(3, DType::F32, &Device::Cpu)?;
+    for (id, shared) in [(OpId::ToDevice, true), (OpId::CopyTo, false)] {
+        let OpResult::Tensor(y) = Tensor::apply(id, &[&x], &params)? else {
+            panic!("expected a tensor")
+        };
+        assert_eq!(x.same_storage(&y), shared);
+    }
+    Ok(())
+}

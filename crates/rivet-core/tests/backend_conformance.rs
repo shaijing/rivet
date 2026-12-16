@@ -305,7 +305,7 @@ fn operation_registry_round_trips() -> Result<()> {
         for &key in def.schema.parameters {
             assert!(!key.is_empty() && parameters.insert(key), "{op}: {key}");
         }
-        assert!(!(def.can_apply() && def.can_apply_exclusive()), "{op}");
+        assert_ne!(def.can_apply(), def.can_apply_exclusive(), "{op}");
         assert_eq!(
             def.can_apply_exclusive(),
             def.kind == rivet_core::OpKind::InPlace,
@@ -331,11 +331,20 @@ fn cpu_registry_matches_execution() -> Result<()> {
     for (entry, def) in entries.iter().zip(&rivet_core::OP_DEFS) {
         assert!(std::ptr::eq(entry.definition, def));
         assert_eq!(entry.supported_dtypes, device.supported_dtypes(def.id));
-        if def.uses_kernel_dispatch() {
-            assert!(def.can_apply() || def.can_apply_exclusive(), "{}", def.name);
-            assert!(entry.kernel.is_some(), "{}", def.name);
-        }
+        assert_eq!(
+            def.uses_kernel_dispatch(),
+            entry.kernel.is_some(),
+            "{}",
+            def.name
+        );
         if let Some(kernel) = entry.kernel {
+            assert!(kernel.function_bound, "{}", def.name);
+            assert_ne!(
+                kernel.signature,
+                rivet_core::KernelSignature::Typed,
+                "{}",
+                def.name
+            );
             assert_eq!(kernel.id, def.id);
             assert_eq!(kernel.dtypes, entry.supported_dtypes);
         }

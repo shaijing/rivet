@@ -6,10 +6,10 @@ use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Error, Result, Shape};
 
 crate::tensor::ops::define_ops! { Quantization;
-    ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate, unary;
-    Quantize => Tensor::quantize, Kernel, Fixed(3) -> Tensor [axis] => special;
-    QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special, optional_axis;
-    Dequantize => Tensor::dequantize, Kernel, Fixed(3) -> Tensor [axis, dtype] => special;
+    ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate, Structured;
+    Quantize => Tensor::quantize, Kernel, Fixed(3) -> Tensor [axis] => special, Structured;
+    QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special, Structured;
+    Dequantize => Tensor::dequantize, Kernel, Fixed(3) -> Tensor [axis, dtype] => special, Structured;
 }
 
 fn invalid(reason: &'static str) -> Error {

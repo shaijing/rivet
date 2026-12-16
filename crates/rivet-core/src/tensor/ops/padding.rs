@@ -3,12 +3,12 @@ use crate::tensor::ValidatedValues;
 use crate::{Error, ExactOutput, Result, Shape, TensorElement};
 
 crate::tensor::ops::define_ops! { Padding;
-    MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special;
-    Pad => Tensor::pad, Kernel, Fixed(1) -> Tensor [padding, mode] => view;
-    StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join;
-    PadConstant => Tensor::pad_constant, Kernel, Fixed(1) -> Tensor [padding, value] => view;
-    PadWithSame => Tensor::pad_with_same, Kernel, Fixed(1) -> Tensor [dim, left, right] => view;
-    PadWithZeros => Tensor::pad_with_zeros, Kernel, Fixed(1) -> Tensor [dim, left, right] => view;
+    MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special, Structured;
+    Pad => Tensor::pad, Kernel, Fixed(1) -> Tensor [padding, mode] => view, Structured;
+    StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join, Structured;
+    PadConstant => Tensor::pad_constant, Kernel, Fixed(1) -> Tensor [padding, value] => view, Structured;
+    PadWithSame => Tensor::pad_with_same, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured;
+    PadWithZeros => Tensor::pad_with_zeros, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured;
 }
 
 /// Boundary rules for [`crate::Tensor::pad`]. For a typed nonzero fill use

@@ -48,11 +48,17 @@ fn uses_signature(id: OpId, kwargs: &Bound<'_, PyDict>) -> PyResult<bool> {
         }
     }
     match id {
-        OpId::Full => kwargs.contains("value"),
+        OpId::Full | OpId::PadConstant | OpId::SliceFill => kwargs.contains("value"),
+        OpId::OneHotFill => Ok(kwargs.contains("on_value")? && kwargs.contains("off_value")?),
+        OpId::Quantile => kwargs.contains("q"),
+        OpId::Percentile => kwargs.contains("p"),
         OpId::RandInt => Ok(kwargs.contains("low")? || kwargs.contains("high")?),
         OpId::Arange | OpId::ArangeStep | OpId::Linspace | OpId::Logspace => kwargs.contains("end"),
         _ => Ok(!kwargs.is_empty()
-            || matches!(fields, ["offset", "dim1", "dim2"] | ["dim", "n", "norm"])),
+            || matches!(
+                fields,
+                ["offset", "dim1", "dim2"] | ["dim", "n", "norm"] | ["bins", "range"]
+            )),
     }
 }
 
@@ -63,8 +69,7 @@ fn options(
 ) -> PyResult<InferOptions> {
     let def = id.definition();
     let fields = def.schema.parameters;
-    let callable = def.can_apply() || def.can_apply_exclusive();
-    if callable && uses_signature(id, kwargs)? {
+    if uses_signature(id, kwargs)? {
         if let Some(rng) = kwargs.get_item("rng")?.filter(|v| !v.is_none()) {
             rng.cast::<crate::random::PyGenerator>()?;
         }
@@ -142,7 +147,6 @@ fn options(
                     "dtype"=>p.dtype=Some(dtype_from_name(v.extract()?)?),
                     "size"=>p.size=if let Ok(n)=v.extract::<usize>(){vec![n]}else{v.extract()?},
                     "indices"=>p.indices=v.try_iter()?.map(|item|parse_index(&item?)).collect::<PyResult<_>>()?,
-                    _ if !callable && fields.contains(&key.as_str()) => (),
                     _=>return Err(PyValueError::new_err(format!("unknown inference option: {key}")))
                 }
             };

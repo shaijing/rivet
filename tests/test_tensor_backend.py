@@ -276,7 +276,7 @@ def test_kernel_function_bindings():
     rows = {row["name"]: row for row in Tensor.op_registry()}
     for row in rows.values():
         assert (row["kernel_signature"] is not None) == row["has_kernel"]
-        assert row["function_bound"] == row["uses_kernel_dispatch"]
+        assert row["function_bound"] == row["uses_kernel_dispatch"] == row["has_kernel"]
     assert rows["cumsum"]["function_bound"]
     for name in (
         "cumsum",
@@ -300,7 +300,7 @@ def test_kernel_function_bindings():
             assert row["kernel_signature"] == "factory", row["name"]
         elif row["kind"] == "in_place":
             assert row["kernel_signature"] == "exclusive", row["name"]
-    assert rows["histogram"]["kernel_signature"] == "typed"
+    assert rows["histogram"]["kernel_signature"] == "structured"
 
 
 def test_structured_kernel_routes():

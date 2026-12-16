@@ -4,9 +4,16 @@ use super::math::FloatElement;
 use crate::backend::native::CpuElement;
 use crate::{CpuStorage, DType, Layout, Result};
 
+use crate::OpParams;
+
 cpu_kernels! { KERNELS;
     FLOATS => [
-        Tensordot, LayerNorm, RmsNorm,
+        Tensordot: Structured(|[x, y], OpParams::Tensordot { left, right }, _shape|
+            x.tensordot(y, left, right)),
+        LayerNorm: Structured(|xs, OpParams::FeatureNorm { normalized_shape, eps }, _shape|
+            xs[0].layer_norm(normalized_shape, xs.get(1).copied(), xs.get(2).copied(), *eps)),
+        RmsNorm: Structured(|xs, OpParams::FeatureNorm { normalized_shape, eps }, _shape|
+            xs[0].rms_norm(normalized_shape, xs.get(1).copied(), *eps)),
     ],
 }
 

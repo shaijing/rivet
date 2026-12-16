@@ -226,8 +226,9 @@ names = [r["name"] for r in Tensor.op_registry(dtype="float32") if r["can_apply"
 ```
 
 `has_kernel` reports a backend registration. `uses_kernel_dispatch` indicates
-that the generic executor dispatches directly to that kernel. Operations
-with both apply flags false use their dedicated methods.
+that the generic executor dispatches directly to that kernel. Every CPU
+registration has an execution binding. Every operation supports exactly one
+of shared execution and exclusive execution.
 
 ### Executing a registered operation
 
@@ -285,10 +286,27 @@ or `max_dims` preserves the input storage. For scalar arithmetic use the
 input dtype, such as `OpParams::Scalar(OpScalar::I64(3))` with an I64 tensor.
 Python reads the keyword value using the input tensor's dtype.
 
-Method adapters such as `binary` bind the declared typed method. That
-method must execute independently to avoid recursion. Omitting the marker leaves
-the operation out of `Tensor.apply_ops()` and calling it through `apply`
-returns an error.
+Both the frontend execution marker and the CPU function binding are required
+for each direct kernel. For example, `MaskSelect: Structured(binary, mask_select)`
+binds the two-input adapter to `Tensor::mask_select`. A method used as a
+kernel must execute independently to avoid recursion.
+
+For padding, supply a scalar in the input dtype and a padding side. One-hot
+fills use the output dtype. In Rust the two `OpScalar` values must have the
+same dtype. Python accepts an explicit `dtype` and defaults to `float32`.
+
+```python
+labels = Tensor([0, 1], dtype="int64")
+encoded = Tensor.apply("one_hot_fill", [labels], num_classes=2,
+                       on_value=7, off_value=-1, dtype="int64")
+batch, lengths = Tensor.apply("pad_sequence", [labels, labels[:1]],
+                              fill=-1, side="left")
+```
+
+The `multinomial` kernel uses the same generator argument as random
+factories. Supply `OpParams::Multinomial { samples, replacement }` with
+`Tensor::apply_with_rng` in Rust or pass `samples`, `replacement` and
+`rng` to `Tensor.apply` in Python.
 
 ### Views, factories and composite operations
 
@@ -524,9 +542,10 @@ a normalized axis for scans and softmax. For example,
 Reduction functions receive one storage and layout pair and a validated
 reduction plan. Their registrations select the single-axis, global or grouped
 implementation and specify whether to return a second output.
-The compiler checks the function type and the registry checks compatibility with the frontend executor.
-`KernelDef.signature` describes the calling convention and `function_bound`
-distinguishes direct functions from typed methods.
+The compiler checks the function type and the registry checks compatibility
+with the frontend executor. `KernelDef.signature` describes the calling
+convention. Every entry in `CPU_KERNELS` has `function_bound` set to true,
+including adapters that call typed methods.
 Python exposes these as `kernel_signature` and `function_bound` through
 `Tensor.op_info()` and `Tensor.op_registry()`.
 

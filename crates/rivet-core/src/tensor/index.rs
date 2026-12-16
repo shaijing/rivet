@@ -8,7 +8,7 @@ crate::tensor::ops::define_ops! { Index;
     Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured;
     ScatterAdd => Tensor::scatter_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured;
     IndexAdd => Tensor::index_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured;
-    SliceScatter => Tensor::slice_scatter, Kernel, Fixed(2) -> Tensor [dim, start] => preserve;
+    SliceScatter => Tensor::slice_scatter, Kernel, Fixed(2) -> Tensor [dim, start] => preserve, Structured;
     Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing, Structured;
     Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve, Structured;
     Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view, unfold;

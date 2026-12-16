@@ -97,49 +97,35 @@ pub(crate) enum Executor {
 impl OpDef {
     /// Whether this operation has a shared-input apply signature.
     pub const fn can_apply(&self) -> bool {
-        !matches!(self.executor, None | Some(Executor::Exclusive))
+        !self.can_apply_exclusive()
     }
 
     /// Whether this operation requires exclusive storage access.
     pub const fn can_apply_exclusive(&self) -> bool {
-        matches!(self.executor, Some(Executor::Exclusive))
+        matches!(self.executor, Executor::Exclusive)
     }
 
     pub(crate) const fn accepts_signature(&self, signature: crate::KernelSignature) -> bool {
         use crate::KernelSignature as S;
         match self.executor {
-            Some(Executor::Native(_)) => matches!(signature, S::Point),
-            Some(Executor::Planned) => matches!(signature, S::Point),
-            Some(Executor::Axis) => matches!(signature, S::Axis),
-            Some(Executor::Reduction) => matches!(signature, S::Reduction),
-            Some(Executor::Structured) => matches!(signature, S::Structured),
-            Some(Executor::Join) => matches!(signature, S::Join),
-            Some(Executor::Exclusive) => matches!(signature, S::Exclusive),
-            Some(Executor::Factory | Executor::Random) if self.uses_kernel_dispatch() => {
-                matches!(signature, S::Factory)
-            }
-            _ => matches!(signature, S::Typed),
+            Executor::Native(_) | Executor::Planned => matches!(signature, S::Point),
+            Executor::Axis => matches!(signature, S::Axis),
+            Executor::Reduction => matches!(signature, S::Reduction),
+            Executor::Structured => matches!(signature, S::Structured),
+            Executor::Join => matches!(signature, S::Join),
+            Executor::Exclusive => matches!(signature, S::Exclusive),
+            Executor::Factory | Executor::Random => matches!(signature, S::Factory),
+            Executor::Method(_) => false,
         }
     }
 
     /// Whether generic execution dispatches directly to a backend kernel.
     pub const fn uses_kernel_dispatch(&self) -> bool {
-        matches!(
-            self.executor,
-            Some(
-                Executor::Native(_)
-                    | Executor::Join
-                    | Executor::Structured
-                    | Executor::Planned
-                    | Executor::Axis
-                    | Executor::Reduction
-                    | Executor::Exclusive
-                    | Executor::Factory
-            )
-        ) || matches!(
-            (self.executor, self.kind),
-            (Some(Executor::Random), super::OpKind::Factory)
-        )
+        match self.executor {
+            Executor::Method(_) => false,
+            Executor::Random => !matches!(self.kind, super::OpKind::Composite),
+            _ => true,
+        }
     }
 
     /// Validate the registered call, infer its result and execute the bound implementation.
@@ -158,9 +144,7 @@ impl OpDef {
             op: def.name,
             reason,
         };
-        let executor = def
-            .executor
-            .ok_or_else(|| invalid("operation has no apply signature"))?;
+        let executor = def.executor;
         if !def.schema.inputs.accepts(inputs.len()) {
             return Err(invalid("wrong number of tensor operands"));
         }
@@ -264,8 +248,11 @@ impl OpDef {
         } else if let Executor::Method(method) = executor {
             method(inputs, params)?
         } else {
-            let kernel = inputs[0]
-                .device()
+            let device = inputs
+                .first()
+                .map(|x| x.device())
+                .unwrap_or(&crate::Device::Cpu);
+            let kernel = device
                 .execution_kernel(def.id)
                 .ok_or_else(|| invalid("missing kernel"))?;
             kernel.dispatch_structured(inputs, params, &expected)?
@@ -536,49 +523,44 @@ pub(crate) fn optional_axis<R: Into<OpResult>>(
 
 macro_rules! executor {
     ($id:ident,$method:ident,$rule:ident,random) => {
-        Some($crate::tensor::ops::execute::Executor::Random)
+        $crate::tensor::ops::execute::Executor::Random
     };
     ($id:ident,$method:ident,$rule:ident,exclusive) => {
-        Some($crate::tensor::ops::execute::Executor::Exclusive)
+        $crate::tensor::ops::execute::Executor::Exclusive
     };
     ($id:ident,$method:ident,$rule:ident,Factory) => {
-        Some($crate::tensor::ops::execute::Executor::Factory)
+        $crate::tensor::ops::execute::Executor::Factory
     };
     ($id:ident,$method:ident,$rule:ident,advanced) => {
-        Some($crate::tensor::ops::execute::Executor::Method(
-            $crate::tensor::ops::stateful::advanced,
-        ))
-    };
-    ($id:ident,$method:ident,$rule:ident) => {
-        None
+        $crate::tensor::ops::execute::Executor::Method($crate::tensor::ops::stateful::advanced)
     };
     ($id:ident,$method:ident,join,Join) => {
-        Some($crate::tensor::ops::execute::Executor::Join)
+        $crate::tensor::ops::execute::Executor::Join
     };
     ($id:ident,$method:ident,$rule:ident,Structured) => {
-        Some($crate::tensor::ops::execute::Executor::Structured)
+        $crate::tensor::ops::execute::Executor::Structured
     };
     ($id:ident,$method:ident,$rule:ident,Axis) => {
-        Some($crate::tensor::ops::execute::Executor::Axis)
+        $crate::tensor::ops::execute::Executor::Axis
     };
     ($id:ident,$method:ident,reduce,Planned) => {
-        Some($crate::tensor::ops::execute::Executor::Reduction)
+        $crate::tensor::ops::execute::Executor::Reduction
     };
     ($id:ident,$method:ident,$rule:ident,Planned) => {
-        Some($crate::tensor::ops::execute::Executor::Planned)
+        $crate::tensor::ops::execute::Executor::Planned
     };
     ($id:ident,$method:ident,$rule:ident,scalar) => {
-        Some($crate::tensor::ops::execute::Executor::Method(|xs, p| {
+        $crate::tensor::ops::execute::Executor::Method(|xs, p| {
             let $crate::OpParams::Scalar(s) = p else {
                 return Err($crate::tensor::ops::execute::invalid_params(
                     $crate::OpId::$id,
                 ));
             };
             $crate::tensor::ops::with_op_scalar!(*s, |v| xs[0].$method(v)).map(Into::into)
-        }))
+        })
     };
     ($id:ident,$method:ident,$rule:ident,clamp) => {
-        Some($crate::tensor::ops::execute::Executor::Method(|xs, p| {
+        $crate::tensor::ops::execute::Executor::Method(|xs, p| {
             let $crate::OpParams::Clamp { min, max } = p else {
                 return Err($crate::tensor::ops::execute::invalid_params(
                     $crate::OpId::$id,
@@ -595,24 +577,20 @@ macro_rules! executor {
                 &$crate::OpParams::Scalar(*max),
             )
             .map(Into::into)
-        }))
+        })
     };
     ($id:ident,$method:ident,$rule:ident,Native) => {
-        Some($crate::tensor::ops::execute::Executor::Native(
-            $crate::tensor::ops::infer::fixed::$rule,
-        ))
+        $crate::tensor::ops::execute::Executor::Native($crate::tensor::ops::infer::fixed::$rule)
     };
     ($id:ident,$method:ident,$rule:ident,$sig:ident) => {
-        Some($crate::tensor::ops::execute::Executor::Method(
-            |inputs, params| {
-                $crate::tensor::ops::execute::$sig(
-                    $crate::OpId::$id,
-                    inputs,
-                    params,
-                    $crate::Tensor::$method,
-                )
-            },
-        ))
+        $crate::tensor::ops::execute::Executor::Method(|inputs, params| {
+            $crate::tensor::ops::execute::$sig(
+                $crate::OpId::$id,
+                inputs,
+                params,
+                $crate::Tensor::$method,
+            )
+        })
     };
 }
 pub(crate) use executor;

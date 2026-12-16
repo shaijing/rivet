@@ -5,9 +5,23 @@ use super::utils::ValidatedValues;
 use crate::backend::native::CpuElement;
 use crate::{Layout, PadMode, Result, Shape};
 
+use crate::OpParams;
+use crate::tensor::ops::with_op_scalar;
+
 cpu_kernels! { KERNELS;
     ALL => [
-        MaskFill, Pad, StackPadded, PadConstant, PadWithSame, PadWithZeros,
+        MaskFill: Structured(|[x, mask], OpParams::Scalar(value), _shape|
+            with_op_scalar!(*value, |v| x.mask_fill(mask, v))),
+        Pad: Structured(|[x], OpParams::Pad { padding, mode }, _shape|
+            x.pad(padding, *mode)),
+        StackPadded: Structured(|xs, OpParams::StackPadded { sample_shape, fill }, _shape|
+            with_op_scalar!(*fill, |v| crate::Tensor::stack_padded(xs, sample_shape, v))),
+        PadConstant: Structured(|[x], OpParams::PadConstant { padding, value }, _shape|
+            with_op_scalar!(*value, |v| x.pad_constant(padding, v))),
+        PadWithSame: Structured(|[x], OpParams::PadAxis { dim, left, right }, _shape|
+            x.pad_with_same(x.normalize_axis(*dim)?, *left, *right)),
+        PadWithZeros: Structured(|[x], OpParams::PadAxis { dim, left, right }, _shape|
+            x.pad_with_zeros(x.normalize_axis(*dim)?, *left, *right)),
     ],
 }
 

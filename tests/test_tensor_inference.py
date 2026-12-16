@@ -1,6 +1,6 @@
 import pytest
 
-from rivet import Tensor
+from rivet import ExclusiveTensor, Tensor
 
 
 def check(op, inputs, actual, **options):
@@ -104,7 +104,7 @@ def test_empty_and_scalar_outputs():
     check("var_dims", [x], x.var(0, correction=0), dims=[0], correction=0)
 
 
-def test_inference_covers_every_non_shared_definition():
+def test_inference_for_typed_and_exclusive_operations():
     x = ((2, 2), "float32")
     i = ((2,), "int64")
     mask = ((2, 2), "uint8")
@@ -146,7 +146,10 @@ def test_inference_covers_every_non_shared_definition():
     register("axpby", [x, x], alpha=2.0, beta=1.0)
     register("copy_from swap", [x, x])
     register("rotate", [x, x], c=1.0, s=0.0)
-    assert set(cases) == set(Tensor.op_names()) - set(Tensor.apply_ops())
+    assert set(Tensor.op_names()) - set(Tensor.apply_ops()) == set(
+        ExclusiveTensor.apply_ops()
+    )
+    assert set(ExclusiveTensor.apply_ops()) <= set(cases)
     for name, (inputs, kwargs) in cases.items():
         out = Tensor.infer(name, inputs, **kwargs)
         assert out["output"] == Tensor.op_info(name)["output"], name

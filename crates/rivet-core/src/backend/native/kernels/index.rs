@@ -59,7 +59,8 @@ cpu_kernels! { KERNELS;
             let output = x.storage.index_add(x.layout, i.storage, i.layout, y.storage, y.layout, axis)?;
             native_output((output, shape()?))
         }),
-        SliceScatter,
+        SliceScatter: Structured(|[x, src], OpParams::SliceScatter { dim, start }, _shape|
+            x.slice_scatter(src, x.normalize_axis(*dim)?, *start)),
         Embedding: Structured(|[input, index], OpParams::None, shape|
             select(input, index, shape()?, 0)),
         Flip: Structured(|[input], OpParams::Dims(dims), shape| {

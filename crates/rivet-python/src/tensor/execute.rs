@@ -74,7 +74,163 @@ pub(super) fn parameters(
         let dtype = dtype.ok_or_else(|| PyValueError::new_err("expected a tensor operand"))?;
         with_scalar!(dtype, &value, |v| OpScalar::new(v)).map_err(input_error)
     };
+    let fill = || -> PyResult<OpScalar> {
+        let zero = 0i64.into_pyobject(kwargs.py())?.into_any();
+        let value = kwargs
+            .get_item("fill")?
+            .filter(|v| !v.is_none())
+            .unwrap_or(zero);
+        let dtype = dtype.ok_or_else(|| PyValueError::new_err("expected a tensor operand"))?;
+        with_scalar!(dtype, &value, |v| OpScalar::new(v)).map_err(input_error)
+    };
+    let padding_side = || sequence::side(&arg!("side", String::from("right")));
+    let indices = || {
+        required("indices")?
+            .try_iter()?
+            .map(|v| parse_index(&v?))
+            .collect::<PyResult<Vec<_>>>()
+    };
     Ok(match fields {
+        ["num_classes"] => OpParams::Count(arg!("num_classes")),
+        ["num_classes", "dim", "dtype", "ignore_index"] => OpParams::OneHotAs {
+            num_classes: arg!("num_classes"),
+            dim: arg!("dim", -1),
+            dtype: requested_dtype(DType::F32)?,
+            ignore_index: arg!("ignore_index", None),
+        },
+        [
+            "num_classes",
+            "dim",
+            "on_value",
+            "off_value",
+            "dtype",
+            "ignore_index",
+        ] => {
+            let dtype = requested_dtype(DType::F32)?;
+            let value = |name| -> PyResult<OpScalar> {
+                let v = required(name)?;
+                with_scalar!(dtype, &v, |x| OpScalar::new(x)).map_err(input_error)
+            };
+            OpParams::OneHotFill {
+                num_classes: arg!("num_classes"),
+                dim: arg!("dim", -1),
+                on_value: value("on_value")?,
+                off_value: value("off_value")?,
+                ignore_index: arg!("ignore_index", None),
+            }
+        }
+        ["nan", "posinf", "neginf"] => OpParams::NanToNum {
+            nan: arg!("nan", 0.),
+            posinf: arg!("posinf", None),
+            neginf: arg!("neginf", None),
+        },
+        ["rtol", "atol", "equal_nan"] => OpParams::Close {
+            rtol: arg!("rtol", 1e-5),
+            atol: arg!("atol", 1e-8),
+            equal_nan: arg!("equal_nan", false),
+        },
+        ["padding", "mode"] => OpParams::Pad {
+            padding: arg!("padding"),
+            mode: match arg!("mode", String::from("zero")).as_str() {
+                "zero" | "constant" => PadMode::Zero,
+                "reflect" => PadMode::Reflect,
+                "edge" => PadMode::Edge,
+                _ => return Err(PyValueError::new_err("invalid padding mode")),
+            },
+        },
+        ["padding", "value"] => OpParams::PadConstant {
+            padding: arg!("padding"),
+            value: scalar("value")?,
+        },
+        ["dim", "left", "right"] => OpParams::PadAxis {
+            dim: arg!("dim"),
+            left: arg!("left"),
+            right: arg!("right"),
+        },
+        ["sample_shape", "fill"] => OpParams::StackPadded {
+            sample_shape: arg!("sample_shape"),
+            fill: fill()?,
+        },
+        ["dim", "start"] => OpParams::SliceScatter {
+            dim: arg!("dim"),
+            start: arg!("start"),
+        },
+        ["indices", "value"] => OpParams::SliceFill {
+            indices: indices()?,
+            value: scalar("value")?,
+        },
+        ["add"] => OpParams::ScatterNd {
+            add: arg!("add", false),
+        },
+        ["q", "dim", "keepdim"] => OpParams::Quantile {
+            q: arg!("q"),
+            dim: arg!("dim", -1),
+            keepdim: arg!("keepdim", false),
+        },
+        ["p", "dim", "keepdim"] => OpParams::Percentile {
+            p: arg!("p"),
+            dim: arg!("dim", -1),
+            keepdim: arg!("keepdim", false),
+        },
+        ["descending"] => OpParams::Descending(arg!("descending", false)),
+        ["fill", "side"] => OpParams::PadSequence {
+            fill: fill()?,
+            side: padding_side()?,
+        },
+        ["max_len", "side"] => OpParams::LengthsToMask {
+            max_len: arg!("max_len", None),
+            side: padding_side()?,
+        },
+        ["dims", "keepdim"] if matches!(op, OpId::MaskedSum | OpId::MaskedMean) => {
+            OpParams::MaskedReduction {
+                dims: arg!("dims", None),
+                keepdim: arg!("keepdim", false),
+            }
+        }
+        ["bins", "range"] => OpParams::Histogram {
+            bins: arg!("bins", 10),
+            range: arg!("range", None),
+        },
+        ["minlength", "max_bins"] => OpParams::BinCount {
+            minlength: arg!("minlength", 0),
+            max_bins: arg!("max_bins", 16_777_216),
+        },
+        ["samples", "replacement", "rng"] => OpParams::Multinomial {
+            samples: arg!("samples"),
+            replacement: arg!("replacement", false),
+        },
+        ["diagonal"] => OpParams::Offset(arg!("diagonal", 0)),
+        ["dim", "p", "keepdim"] => OpParams::VectorNorm {
+            dim: arg!("dim", -1),
+            p: arg!("p", 2.),
+            keepdim: arg!("keepdim", false),
+        },
+        ["dim", "p", "eps"] => OpParams::Normalize {
+            dim: arg!("dim", -1),
+            p: arg!("p", 2.),
+            eps: arg!("eps", 1e-12),
+        },
+        ["dim", "eps"] => OpParams::CosineSimilarity {
+            dim: arg!("dim", -1),
+            eps: arg!("eps", 1e-8),
+        },
+        ["left", "right"] => OpParams::Tensordot {
+            left: arg!("left"),
+            right: arg!("right"),
+        },
+        ["normalized_shape", "eps"] => OpParams::FeatureNorm {
+            normalized_shape: arg!("normalized_shape"),
+            eps: arg!("eps", 1e-5),
+        },
+        ["axis"] if op == OpId::Quantize => OpParams::Quantize {
+            axis: arg!("axis", None),
+        },
+        ["axis", "dtype"] => OpParams::Dequantize {
+            axis: arg!("axis", None),
+            dtype: requested_dtype(DType::F32)?,
+        },
+        ["device"] => OpParams::Device(device()?),
+
         ["sizes", "dim"] => OpParams::SplitSizes {
             sizes: arg!("sizes"),
             dim: arg!("dim", 0),
@@ -305,12 +461,7 @@ pub(super) fn parameters(
                 array_positions,
             }
         }
-        ["indices"] => OpParams::Slice(
-            required("indices")?
-                .try_iter()?
-                .map(|v| parse_index(&v?))
-                .collect::<PyResult<_>>()?,
-        ),
+        ["indices"] => OpParams::Slice(indices()?),
         ["equation"] => OpParams::Equation(arg!("equation")),
         ["alpha", "beta"] => OpParams::Coefficients {
             alpha: arg!("alpha", 1.),

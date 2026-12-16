@@ -5,9 +5,21 @@ use crate::backend::native::IntoCpuStorageBuffer;
 use crate::{DType, Error, Layout, Result};
 use half::{bf16, f16};
 
+use crate::OpParams;
+
 cpu_kernels! { KERNELS;
     ALL => [
-        Copy, Cast, CopyManyTo, Contiguous, ForceContiguous, ToDevice, CopyTo, ToDType,
+        Copy: Structured(unary, copy),
+        Cast: Structured(cast, to_dtype),
+        CopyManyTo: Structured(|xs, OpParams::Device(device), _shape|
+            xs.iter().map(|x| x.copy_to(device)).collect::<crate::Result<Vec<_>>>()),
+        Contiguous: Structured(unary, contiguous),
+        ForceContiguous: Structured(unary, force_contiguous),
+        ToDevice: Structured(|[x], OpParams::Device(device), _shape|
+            x.to_device(device)),
+        CopyTo: Structured(|[x], OpParams::Device(device), _shape|
+            x.copy_to(device)),
+        ToDType: Structured(cast, to_dtype),
     ],
 }
 

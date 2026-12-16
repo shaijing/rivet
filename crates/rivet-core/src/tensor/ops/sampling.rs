@@ -6,7 +6,7 @@ use crate::{DType, Device, Error, Generator, Result, Shape};
 crate::tensor::ops::define_ops! { Sampling;
     RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory, random;
     Categorical => Tensor::categorical, Composite, Fixed(1) -> Tensor [rng] => special, random;
-    Multinomial => Tensor::multinomial, Kernel, Fixed(1) -> Tensor [samples, replacement, rng] => special;
+    Multinomial => Tensor::multinomial, Kernel, Fixed(1) -> Tensor [samples, replacement, rng] => special, random;
     RandInt => Tensor::randint, Factory, Fixed(0) -> Tensor [low, high, shape, dtype, device, rng] => factory, random;
     Rand => Tensor::rand, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng] => factory, random;
     Randn => Tensor::randn, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng] => factory, random;

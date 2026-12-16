@@ -80,6 +80,40 @@ def test_apply_all_registered_signatures():
         inputs[name] = [matrix, ints]
     for name in ("scatter", "scatter_add"):
         inputs[name] = [matrix, ints, matrix]
+    scale = Tensor.ones(())
+    zero = Tensor.zeros((), dtype="uint8")
+    inputs.update(
+        {
+            "mask_fill": [matrix, mask],
+            "masked_sum": [matrix, mask],
+            "masked_mean": [matrix, mask],
+            "lengths_to_mask": [indices],
+            "bincount": [indices],
+            "scatter_nd": [matrix, indices, Tensor.ones(())],
+            "copy_many_to": [matrix, indices],
+            "quantize": [matrix, scale, zero],
+            "dequantize": [mask, scale, zero],
+        }
+    )
+    extra.update(
+        {
+            "one_hot": {"num_classes": 3},
+            "one_hot_as": {"num_classes": 3},
+            "one_hot_fill": {"num_classes": 3, "on_value": 1, "off_value": 0},
+            "pad": {"padding": [(1, 1)]},
+            "pad_constant": {"padding": [(1, 1)]},
+            "pad_with_same": {"left": 1, "right": 2},
+            "pad_with_zeros": {"left": 1, "right": 2},
+            "stack_padded": {"sample_shape": (3, 2)},
+            "scatter_nd": {"add": False},
+            "quantile": {"q": 0.5},
+            "percentile": {"p": 50.0},
+            "multinomial": {"samples": 1},
+            "tensordot": {"left": [0], "right": [1]},
+            "layer_norm": {"normalized_shape": (2,)},
+            "rms_norm": {"normalized_shape": (2,)},
+        }
+    )
     args = {
         "sizes": [1, 1],
         "source": 0,
@@ -130,7 +164,9 @@ def test_apply_all_registered_signatures():
     ops = Tensor.apply_ops()
     registered = set(ops)
     assert {"add", "sum", "reshape", "matmul", "quantize_dynamic", "ones"} <= registered
-    assert ops == [op for op in Tensor.op_names() if op in registered]
+    assert ops == [
+        op for op in Tensor.op_names() if op not in ExclusiveTensor.apply_ops()
+    ]
     for op in ops:
         schema = Tensor.op_schema(op)
         x = next(t for t in (matrix, ints, mask) if t.supports(op))
@@ -358,3 +394,38 @@ def test_exclusive_apply_and_consumption():
         a.into_tensor()
     with pytest.raises(ValueError):
         a.apply("scale", alpha=1)
+
+
+def test_registered_typed_methods_preserve_values_and_broadcast_axes():
+    x = Tensor.arange(3, dtype="float32")
+    y = Tensor.ones((2, 3))
+    for name in ("cross", "cosine_similarity"):
+        actual = Tensor.apply(name, [x, y], dim=-1)
+        np.testing.assert_allclose(actual.numpy(), getattr(x, name)(y, dim=-1).numpy())
+
+    n = 2**63 - 1
+    labels = Tensor([0, 1], dtype="int64")
+    encoded = Tensor.apply(
+        "one_hot_fill", [labels], num_classes=2, on_value=n, off_value=-1, dtype="int64"
+    )
+    assert encoded.numpy().tolist() == [[n, -1], [-1, n]]
+    padded, lengths = Tensor.apply(
+        "pad_sequence", [labels, labels[:1]], side="left", fill=n
+    )
+    assert padded.numpy().tolist() == [[0, 1], [n, 0]]
+    assert lengths.numpy().tolist() == [2, 1]
+    assert Tensor.apply("copy_many_to", [], device="cpu") == []
+
+
+def test_multinomial_apply_uses_the_supplied_stream():
+    weights = Tensor.ones((3, 5))
+    a, b = Generator(23), Generator(23)
+    for replacement in (False, True):
+        kwargs = {"samples": 3, "replacement": replacement, "rng": a}
+        predicted = Tensor.infer("multinomial", [weights], **kwargs)
+        assert a.state == b.state
+        actual = Tensor.apply("multinomial", [weights], **kwargs)
+        expected = weights.multinomial(3, replacement=replacement, generator=b)
+        assert predicted["tensors"] == [actual.spec()]
+        np.testing.assert_array_equal(actual.numpy(), expected.numpy())
+        assert a.state == b.state

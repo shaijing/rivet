@@ -9,15 +9,15 @@ crate::tensor::ops::define_ops! { Linear;
     Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
     Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear, offset;
     Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
-    Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear;
-    Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear;
+    Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured;
+    Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured;
     TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;
     TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;
-    Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, pair_axis;
-    VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce;
-    Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve;
-    CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce;
-    Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, correction;
+    Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, Structured;
+    VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce, Structured;
+    Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve, Structured;
+    CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce, Structured;
+    Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured;
 }
 
 impl Tensor {

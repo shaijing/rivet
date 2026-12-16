@@ -79,6 +79,122 @@ pub enum OpParams {
     #[default]
     None,
     Scalar(OpScalar),
+    OneHotAs {
+        num_classes: usize,
+        dim: isize,
+        dtype: DType,
+        ignore_index: Option<i64>,
+    },
+    OneHotFill {
+        num_classes: usize,
+        dim: isize,
+        on_value: OpScalar,
+        off_value: OpScalar,
+        ignore_index: Option<i64>,
+    },
+    NanToNum {
+        nan: f64,
+        posinf: Option<f64>,
+        neginf: Option<f64>,
+    },
+    Close {
+        rtol: f64,
+        atol: f64,
+        equal_nan: bool,
+    },
+    Pad {
+        padding: Vec<(usize, usize)>,
+        mode: crate::PadMode,
+    },
+    PadConstant {
+        padding: Vec<(usize, usize)>,
+        value: OpScalar,
+    },
+    PadAxis {
+        dim: isize,
+        left: usize,
+        right: usize,
+    },
+    StackPadded {
+        sample_shape: Vec<usize>,
+        fill: OpScalar,
+    },
+    SliceScatter {
+        dim: isize,
+        start: usize,
+    },
+    SliceFill {
+        indices: Vec<TensorIndex>,
+        value: OpScalar,
+    },
+    ScatterNd {
+        add: bool,
+    },
+    Quantile {
+        q: f64,
+        dim: isize,
+        keepdim: bool,
+    },
+    Percentile {
+        p: f64,
+        dim: isize,
+        keepdim: bool,
+    },
+    Descending(bool),
+    PadSequence {
+        fill: OpScalar,
+        side: crate::PaddingSide,
+    },
+    LengthsToMask {
+        max_len: Option<usize>,
+        side: crate::PaddingSide,
+    },
+    MaskedReduction {
+        dims: Option<Vec<isize>>,
+        keepdim: bool,
+    },
+    Histogram {
+        bins: usize,
+        range: Option<(f64, f64)>,
+    },
+    BinCount {
+        minlength: usize,
+        max_bins: usize,
+    },
+    Multinomial {
+        samples: usize,
+        replacement: bool,
+    },
+    VectorNorm {
+        dim: isize,
+        p: f64,
+        keepdim: bool,
+    },
+    Normalize {
+        dim: isize,
+        p: f64,
+        eps: f64,
+    },
+    CosineSimilarity {
+        dim: isize,
+        eps: f64,
+    },
+    Tensordot {
+        left: Vec<isize>,
+        right: Vec<isize>,
+    },
+    FeatureNorm {
+        normalized_shape: Vec<usize>,
+        eps: f64,
+    },
+    Quantize {
+        axis: Option<isize>,
+    },
+    Dequantize {
+        axis: Option<isize>,
+        dtype: DType,
+    },
+    Device(Device),
     Clamp {
         min: OpScalar,
         max: OpScalar,
@@ -345,7 +461,77 @@ impl OpParams {
             | Exponent(_)
             | Alpha(_)
             | NegativeSlope(_)
-            | Decimals(_) => (),
+            | Decimals(_)
+            | NanToNum { .. }
+            | Close { .. }
+            | ScatterNd { .. }
+            | Descending(_)
+            | PadSequence { .. }
+            | BinCount { .. }
+            | Device(_) => (),
+            OneHotAs {
+                num_classes,
+                dim,
+                dtype,
+                ..
+            } => {
+                p.n = Some(*num_classes);
+                p.dim = Some(*dim);
+                p.dtype = Some(*dtype);
+            }
+            OneHotFill {
+                num_classes,
+                dim,
+                on_value,
+                ..
+            } => {
+                p.n = Some(*num_classes);
+                p.dim = Some(*dim);
+                p.dtype = Some(on_value.dtype());
+            }
+            Pad { padding, .. } | PadConstant { padding, .. } => p.padding = padding.clone(),
+            PadAxis { dim, left, right } => {
+                p.dim = Some(*dim);
+                p.padding.push((*left, *right));
+            }
+            StackPadded {
+                sample_shape: sizes,
+                ..
+            }
+            | FeatureNorm {
+                normalized_shape: sizes,
+                ..
+            } => {
+                p.shape = Some(sizes.iter().map(|&n| n as i128).collect());
+            }
+            SliceScatter { dim, start } => {
+                p.dim = Some(*dim);
+                p.start = *start;
+            }
+            SliceFill { indices, .. } => p.indices = indices.clone(),
+            Quantile { dim, keepdim, .. }
+            | Percentile { dim, keepdim, .. }
+            | VectorNorm { dim, keepdim, .. } => {
+                p.dim = Some(*dim);
+                p.keepdim = *keepdim;
+            }
+            Normalize { dim, .. } | CosineSimilarity { dim, .. } => p.dim = Some(*dim),
+            MaskedReduction { dims, keepdim } => {
+                p.dims = dims.clone();
+                p.keepdim = *keepdim;
+            }
+            Histogram { bins, .. } => p.n = Some(*bins),
+            Multinomial { samples, .. } => p.n = Some(*samples),
+            LengthsToMask { max_len, .. } => p.n = *max_len,
+            Tensordot { left, right } => {
+                p.source = left.clone();
+                p.destination = right.clone();
+            }
+            Quantize { axis } => p.dim = *axis,
+            Dequantize { axis, dtype } => {
+                p.dim = *axis;
+                p.dtype = Some(*dtype);
+            }
             SplitSizes { sizes, dim } => {
                 p.size = sizes.clone();
                 p.dim = Some(*dim);

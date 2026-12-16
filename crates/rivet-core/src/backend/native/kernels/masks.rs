@@ -6,16 +6,40 @@ use crate::tensor::ops::Tolerance;
 use crate::{Error, Layout, Result, Shape, StridedIndex};
 use half::{bf16, f16};
 
+use crate::OpParams;
+
 cpu_kernels! { KERNELS;
     MASK => [
-        LogicalNot, LogicalAnd, LogicalOr, LogicalXor, Any, All, AnyDim, AllDim,
+        LogicalNot: Structured(unary, logical_not),
+        LogicalAnd: Structured(binary, logical_and),
+        LogicalOr: Structured(binary, logical_or),
+        LogicalXor: Structured(binary, logical_xor),
+        Any: Structured(unary, any),
+        All: Structured(unary, all),
+        AnyDim: Structured(axis_keep, any_dim),
+        AllDim: Structured(axis_keep, all_dim),
     ],
     INTEGERS => [
-        OneHot, OneHotFill, OneHotAs,
+        OneHot: Structured(|[x], OpParams::Count(n), _shape|
+            x.one_hot(*n)),
+        OneHotFill: Structured(|[x], OpParams::OneHotFill { num_classes, dim, on_value, off_value, ignore_index }, _shape|
+            one_hot_fill(x, *num_classes, *dim, *on_value, *off_value, *ignore_index)),
+        OneHotAs: Structured(|[x], OpParams::OneHotAs { num_classes, dim, dtype, ignore_index }, _shape|
+            x.one_hot_as(*num_classes, *dim, *dtype, *ignore_index)),
     ],
     ALL => [
-        IsNan, IsInf, IsFinite, ContainsNan, MaskSelect, Argwhere, NanToNum, IsClose,
-        AllClose,
+        IsNan: Structured(unary, is_nan),
+        IsInf: Structured(unary, is_inf),
+        IsFinite: Structured(unary, is_finite),
+        ContainsNan: Structured(unary, contains_nan),
+        MaskSelect: Structured(binary, mask_select),
+        Argwhere: Structured(unary, argwhere),
+        NanToNum: Structured(|[x], OpParams::NanToNum { nan, posinf, neginf }, _shape|
+            x.nan_to_num(*nan, *posinf, *neginf)),
+        IsClose: Structured(|[x, y], OpParams::Close { rtol, atol, equal_nan }, _shape|
+            x.is_close(y, *rtol, *atol, *equal_nan)),
+        AllClose: Structured(|[x, y], OpParams::Close { rtol, atol, equal_nan }, _shape|
+            x.all_close(y, *rtol, *atol, *equal_nan)),
     ],
 }
 
@@ -439,4 +463,27 @@ pub(crate) fn compare_close(
         tol,
         &mut output
     ))
+}
+
+fn one_hot_fill(
+    x: &crate::Tensor,
+    classes: usize,
+    dim: isize,
+    on: crate::OpScalar,
+    off: crate::OpScalar,
+    ignore: Option<i64>,
+) -> crate::Result<crate::Tensor> {
+    use crate::OpScalar;
+    macro_rules! pair {
+        ($ty:ty,$v:ident) => {
+            if let (OpScalar::$v(a), OpScalar::$v(b)) = (on, off) {
+                return x.one_hot_fill(classes, dim, a, b, ignore);
+            }
+        };
+    }
+    crate::tensor::for_each_dtype!(pair);
+    Err(crate::Error::DTypeMismatch {
+        lhs: on.dtype(),
+        rhs: off.dtype(),
+    })
 }
