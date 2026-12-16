@@ -68,7 +68,7 @@ one validation byte per row before advancing the generator.
 
 ## A single generator for all consumers
 
-[`rivet_core::Generator`](../crates/rivet-core/src/random.rs) owns the
+[`rivet_core::Generator`](../crates/rivet-core/src/tensor/random.rs) owns the
 SplitMix64 state. The Rust and Python APIs expose `next_u64`, `next_u32`,
 `next_f32`, `next_f64`, `gen_bool`, `gen_range_usize` and `shuffle`.
 Uniform floats lie in [0, 1). The integer range excludes the end. Invalid

@@ -34,6 +34,7 @@ mod io;
 mod layout;
 pub mod ops;
 mod output;
+pub mod random;
 mod shape;
 mod storage;
 mod strided_index;
@@ -47,6 +48,7 @@ pub use ops::{
     SpatialLayout, StftOptions, TensorDimIter, TriangularOptions, givens_rotation,
 };
 pub use output::ExactOutput;
+pub use random::Generator;
 pub use shape::Shape;
 pub use storage::Storage;
 pub use strided_index::StridedIndex;
