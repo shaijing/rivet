@@ -16,97 +16,7 @@ pub use registry::BackendOp;
 #[macro_use]
 mod definitions;
 
-define_primitives! {
-    arithmetic {
-        Add => add,
-        Sub => sub,
-        Mul => mul,
-        Div => div,
-        Pow => pow,
-        Powf => powf,
-        Minimum => minimum,
-        Maximum => maximum,
-        Abs => abs,
-        Neg => neg,
-    }
-    math {
-        Floor => floor,
-        Atan2 => atan2,
-        Hypot => hypot,
-        Sin => sin,
-        Log1p => log1p,
-        Expm1 => expm1,
-        Asin => asin,
-        Acos => acos,
-        Atan => atan,
-        Sinh => sinh,
-        Cosh => cosh,
-        Asinh => asinh,
-        Acosh => acosh,
-        Atanh => atanh,
-        Deg2Rad => deg2rad,
-        Rad2Deg => rad2deg,
-        Softplus => softplus,
-
-        Cos => cos,
-        Exp => exp,
-        Log => log,
-        Tanh => tanh,
-        Sqrt => sqrt,
-        Sigmoid => sigmoid,
-        Special => special,
-    }
-    linalg {
-        Factor => factor,
-        FactorJvp => factor_jvp,
-        FactorVjp => factor_vjp,
-        Matmul => matmul,
-    }
-    comparison {
-        WhereCond => where_cond,
-        Less => less,
-        Eq => eq,
-        Ne => ne,
-        Le => le,
-        Ge => ge,
-    }
-    creation {
-        Constant => constant,
-        Scalar => scalar,
-        Random => random,
-    }
-    reduction {
-        Sum => sum,
-        Mean => mean,
-        Min => min,
-        Max => max,
-    }
-    shape {
-        DeviceCopy => device_copy,
-        ForceContiguous => force_contiguous,
-        Contiguous => contiguous,
-        Copy => copy,
-        Reshape => reshape,
-        Permute => permute,
-        Broadcast => broadcast,
-        Cast => cast,
-    }
-    indexing {
-        Index => index,
-        IndexedAdd => indexed_add,
-    }
-    control {
-        LoopGuard => loop_guard,
-        LoopIndex => loop_index,
-        Loop => loop_region,
-        Branch => branch,
-    }
-    autodiff {
-        StopGradient => stop_gradient,
-        Checkpoint => checkpoint,
-        Custom => custom,
-    }
-}
+catalog::primitive_modules!(define_primitives);
 
 use Arity::{Fixed as N, Range, Variadic as V};
 
@@ -253,6 +163,13 @@ impl OpKind {
 mod contract_tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn builtin_slots_match_family_discriminants() {
+        for (slot, rule) in BUILTINS.iter().enumerate() {
+            assert_eq!(rule.family as usize, slot, "{:?}", rule.family);
+        }
+    }
 
     #[test]
     fn canonical_names_roundtrip_and_dependencies_are_staged() {

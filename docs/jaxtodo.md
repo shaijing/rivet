@@ -148,7 +148,7 @@ vmap(f, in_axes=(None, 0, None), out_axes=None)
 
 ### 收敛算子语义
 
-当前新增算子可能同时改动 `ops/mod.rs`、catalog、semantics、算子模块，以及 IR 的 primitive、symbolic、batch、jet、optimize、codegen 和 portable。矩阵函数遗漏说明了重复维护的风险。
+内置原语的模块注册已合并到 catalog。当前新增算子可能同时改动 catalog、semantics、算子模块，以及 IR 的 primitive、symbolic、batch、jet、optimize、codegen 和 portable。矩阵函数遗漏说明了重复维护的风险。
 
 | 责任 | 建议归属 |
 |---|---|

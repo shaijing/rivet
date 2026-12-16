@@ -4,11 +4,11 @@
 // Pass a literal dollar through to the generated callback macros.
 macro_rules! project {
     ($d:tt $({
-        $(plain { $( $(#[$ud:meta])* $u:ident $pl:ident $un:literal $uw:literal $ua:literal $uc:ident $uk:ident $ue:ident $ui:ident $iface:tt;)* })?
-        $(typed { $( $(#[$td:meta])* $t:ident $tpl:ident $tn:literal $tw:literal $ta:literal $tc:ident $tk:ident $te:ident $ti:ident $fields:tt;)* })?
-        $(packed { $( $(#[$fd:meta])* $f:ident $fpl:ident $fw:literal $fa:literal $payload:tt kinds $kinds:tt;)* })?
+        $(plain { $( $(#[$ud:meta])* $u:ident $pl:ident $un:literal $uw:literal $ua:literal $uc:ident $uk:ident $ue:ident $ui:ident $iface:tt => $uslot:literal $upath:literal;)* })?
+        $(typed { $( $(#[$td:meta])* $t:ident $tpl:ident $tn:literal $tw:literal $ta:literal $tc:ident $tk:ident $te:ident $ti:ident $fields:tt => $tslot:literal $tpath:literal;)* })?
+        $(packed { $( $(#[$fd:meta])* $f:ident $fpl:ident $fw:literal $fa:literal $payload:tt kinds $kinds:tt => $fslot:literal $fpath:literal;)* })?
         $(semantic { $($semantic:tt)* })?
-        $(region { $( $family:ident $v:ident $arg:tt $(kinds $members:tt)? arity $arity:expr;)* })?
+        $(region { $( $family:ident $v:ident $arg:tt $(kinds $members:tt)? arity $arity:expr => $rslot:literal $rpath:literal;)* })?
         $(composites $composites:tt)?
         $(special $special:tt)?
     })+) => {
@@ -21,6 +21,18 @@ macro_rules! project {
                 semantic { $($($($semantic)*)?)+ }
                 $($(composites $composites)?)+
                 $($(special $special)?)+
+            } };
+        }
+        // Project only rule-bearing rows. Semantic aliases and composites
+        // share existing rules and do not declare implementation modules.
+        macro_rules! primitive_modules {
+            ($d apply:ident) => { $d apply! {
+                $(
+                    $($( $u => $uslot $upath; )*)?
+                    $($( $t => $tslot $tpath; )*)?
+                    $($( $f => $fslot $fpath; )*)?
+                    $($( $family => $rslot $rpath; )*)?
+                )+
             } };
         }
         macro_rules! primitive_declarations {
@@ -53,4 +65,4 @@ domains!(
     arithmetic, unary, predicates, attributes, packed, regions, composites, special
 );
 
-pub(crate) use {primitive_declarations, staged_operations};
+pub(crate) use {primitive_declarations, primitive_modules, staged_operations};

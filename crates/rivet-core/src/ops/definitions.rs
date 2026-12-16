@@ -1,4 +1,4 @@
-//! The manifest supplies only module paths and family identifiers. Each
+//! The catalog supplies each rule family, table slot and module path. Each
 //! module owns its descriptor and the builder used to emit its derivative.
 
 use super::RuleFamily;
@@ -117,24 +117,36 @@ pub(crate) trait PrimitiveRule {
 }
 
 macro_rules! define_primitives {
-    ($($group:ident { $($family:ident => $module:ident),+ $(,)? })+) => {
-        $(pub(crate) mod $group { $(pub(crate) mod $module;)+ })+
+    ($($family:ident => $slot:literal $path:literal;)+) => {
+        $(
+            #[allow(non_snake_case)]
+            #[path = $path]
+            mod $family;
+        )+
 
+        // Wire order and public builtins() order differ. Discriminants reject
+        // duplicate slots and const indexing rejects out-of-range slots.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub(crate) enum RuleFamily { $($($family,)+)+ }
+        pub(crate) enum RuleFamily { $($family = $slot,)+ }
 
-        pub(crate) static BUILTINS: [crate::ir::BuiltinRule; [ $($(RuleFamily::$family,)+)+ ].len()] = [
-            $($( {
-                let def = <$group::$module::Rule as definitions::PrimitiveRule>::DEF;
-                def.builtin(RuleFamily::$family)
-            }, )+)+
-        ];
+        pub(crate) static BUILTINS: [crate::ir::BuiltinRule; [$(RuleFamily::$family,)+].len()] = {
+            let rows = [$(
+                <$family::Rule as definitions::PrimitiveRule>::DEF.builtin(RuleFamily::$family),
+            )+];
+            let mut table = rows;
+            let mut i = 0;
+            while i < rows.len() {
+                table[rows[i].family as usize] = rows[i];
+                i += 1;
+            }
+            table
+        };
 
         impl RuleFamily {
             pub(crate) fn partial(self, op: &crate::ir::Primitive, position: usize) -> trace::Partial {
                 use definitions::PrimitiveRule;
                 match self {
-                    $($(Self::$family => $group::$module::Rule::partial(op, position),)+)+
+                    $(Self::$family => $family::Rule::partial(op, position),)+
                 }
             }
 
@@ -143,7 +155,7 @@ macro_rules! define_primitives {
             ) -> crate::Result<T::Value> {
                 use definitions::PrimitiveRule;
                 match self {
-                    $($(Self::$family => $group::$module::Rule::coefficient(trace, operand),)+)+
+                    $(Self::$family => $family::Rule::coefficient(trace, operand),)+
                 }
             }
 
@@ -152,7 +164,7 @@ macro_rules! define_primitives {
             {
                 use definitions::PrimitiveRule;
                 match self {
-                    $($(Self::$family => $group::$module::Rule::fragment(ctx),)+)+
+                    $(Self::$family => $family::Rule::fragment(ctx),)+
                 }
             }
         }

@@ -16,10 +16,10 @@ macro_rules! regions {
             Yield "yield" "rivet.yield" Structural None Pure Internal, V(0), N(0);
         }
         region {
-            Checkpoint Remat(std::sync::Arc<super::Program>) arity Some(1);
-            Loop Loop(super::loops::Loop) kinds [Scan, While, For] arity None;
-            Branch Branch(super::Branch) kinds [Cond, Switch] arity None;
-            Custom Custom(super::linear::CustomDerivative) kinds [CustomJvp, CustomVjp, FirstOnly] arity None;
+            Checkpoint Remat(std::sync::Arc<super::Program>) arity Some(1) => 66 "autodiff/checkpoint.rs";
+            Loop Loop(super::loops::Loop) kinds [Scan, While, For] arity None => 63 "control/loop_region.rs";
+            Branch Branch(super::Branch) kinds [Cond, Switch] arity None => 64 "control/branch.rs";
+            Custom Custom(super::linear::CustomDerivative) kinds [CustomJvp, CustomVjp, FirstOnly] arity None => 67 "autodiff/custom.rs";
         }
     } } };
 }
