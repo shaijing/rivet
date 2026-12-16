@@ -2,7 +2,7 @@ use super::*;
 use pyo3::IntoPyObjectExt;
 use rivet_core::{OpParams, OpResult, OpScalar};
 
-fn parameters(
+pub(super) fn parameters(
     op: OpId,
     dtype: Option<DType>,
     kwargs: &Bound<'_, PyDict>,

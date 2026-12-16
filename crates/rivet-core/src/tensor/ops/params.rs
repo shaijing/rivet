@@ -53,6 +53,17 @@ impl OpScalar {
             reason: "unsupported scalar type",
         })
     }
+    fn integer(self) -> Option<i64> {
+        Some(match self {
+            Self::U8(x) => x.into(),
+            Self::U32(x) => x.into(),
+            Self::I16(x) => x.into(),
+            Self::I32(x) => x.into(),
+            Self::I64(x) => x,
+            _ => return None,
+        })
+    }
+
     pub fn dtype(self) -> DType {
         fn dtype_of<T: crate::TensorElement>(_: T) -> DType {
             T::DTYPE
@@ -322,7 +333,8 @@ pub enum OpParams {
 }
 
 impl OpParams {
-    pub(super) fn options(&self) -> InferOptions {
+    /// Project execution arguments onto the metadata used by OpDef::infer.
+    pub fn infer_options(&self) -> InferOptions {
         use OpParams::*;
         let mut p = InferOptions::default();
         match self {
@@ -391,7 +403,18 @@ impl OpParams {
                 p.size = vec![*rows, *cols];
                 p.dtype = Some(*dtype);
             }
-            Arange { start, .. } => p.dtype = Some(start.dtype()),
+            Arange {
+                start, end, step, ..
+            } => {
+                p.dtype = Some(start.dtype());
+                if let (Some(a), Some(b), Some(s)) = (
+                    start.integer(),
+                    end.integer(),
+                    step.unwrap_or(OpScalar::I64(1)).integer(),
+                ) {
+                    p.range = Some((a, b, s));
+                }
+            }
             Linspace { start, steps, .. } => {
                 p.dtype = Some(start.dtype());
                 p.n = Some(*steps);

@@ -35,8 +35,8 @@ mod spec;
 mod spectral;
 
 pub use advanced::{AdvancedIndex, TensorDimIter};
-pub use definition::OpDef;
 pub(crate) use definition::define_ops;
+pub use definition::{OpDef, OpInfo};
 pub use elementwise::{BinaryOp, CmpOp, UnaryOp};
 pub use factories::{GridIndexing, LinspaceElement};
 pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};

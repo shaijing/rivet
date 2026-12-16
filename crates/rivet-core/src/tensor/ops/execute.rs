@@ -103,7 +103,8 @@ impl OpDef {
         matches!(self.executor, Some(Executor::Exclusive))
     }
 
-    pub(crate) const fn uses_kernel_dispatch(&self) -> bool {
+    /// Whether generic execution dispatches directly to a backend kernel.
+    pub const fn uses_kernel_dispatch(&self) -> bool {
         matches!(
             self.executor,
             Some(
@@ -156,7 +157,7 @@ impl OpDef {
             Executor::Reduction => {
                 let x = inputs[0];
                 def.check_params(params, x)?;
-                let plan = super::infer::reduction_plan(def.id, x.dims(), &params.options())?;
+                let plan = super::infer::reduction_plan(def.id, x.dims(), &params.infer_options())?;
                 if plan.axes.is_empty()
                     && matches!(
                         def.id,
@@ -180,7 +181,7 @@ impl OpDef {
                 let x = inputs[0];
                 def.check_params(params, x)?;
                 let specs: Vec<_> = inputs.iter().map(|t| t.spec()).collect();
-                let expected = def.infer(&specs, &params.options())?;
+                let expected = def.infer(&specs, &params.infer_options())?;
                 let output = expected.tensors[0]
                     .concrete()
                     .ok_or_else(|| invalid("expected concrete shape"))?;
@@ -200,7 +201,7 @@ impl OpDef {
             Executor::Structured | Executor::Method(_) => {}
         }
         let specs: Vec<_> = inputs.iter().map(|t| t.spec()).collect();
-        let expected = def.infer(&specs, &params.options())?;
+        let expected = def.infer(&specs, &params.infer_options())?;
         let result = if matches!(executor, Executor::Factory | Executor::Random) {
             let mut local;
             let stream = if matches!(executor, Executor::Random) && rng.is_none() {

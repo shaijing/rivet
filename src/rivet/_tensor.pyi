@@ -425,16 +425,16 @@ class _InferOptions(TypedDict, total=False):
     right_side: bool
     offset: int
     size: int | Sequence[int]
-    start: int
-    step: int
+    start: int | float
+    step: int | float
     k: int
-    n: int
-    range: tuple[int, int, int]
+    n: int | None
+    range: tuple[int, int, int] | tuple[float, float] | None
     padding: _Padding
-    indices: Sequence[_Index]
+    indices: Sequence[_Index | Tensor]
     array_positions: Sequence[int]
-    source: Sequence[int]
-    destination: Sequence[int]
+    source: int | Sequence[int]
+    destination: int | Sequence[int]
     equation: str
     xy: bool
     channels_last: bool
@@ -445,6 +445,88 @@ class _InferOptions(TypedDict, total=False):
     groups: int
     center: bool
     onesided: bool
+    a: int
+    add: bool | float
+    align_corners: bool
+    alpha: float
+    atol: float
+    axis: int | None
+    b: int
+    base: float
+    beta: float
+    bins: int
+    c: float
+    chunks: int
+    cols: int
+    count: int
+    count_include_pad: bool
+    decimals: int
+    descending: bool
+    device: str
+    diagonal: int
+    dim1: int
+    dim2: int
+    end: int | float
+    end_dim: int
+    endpoint: bool
+    eps: float
+    equal_nan: bool
+    exponent: int | float
+    fill: int | float
+    high: int | float
+    ignore_index: int | None
+    index: int
+    indexing: str
+    kernel_size: int | Sequence[int]
+    largest: bool
+    layout: str
+    left: int | Sequence[int]
+    left_shape: Sequence[int]
+    len: int
+    lhs: int | float
+    low: int | float
+    max: int | float
+    max_bins: int | None
+    max_len: int | None
+    min: int | float
+    minlength: int
+    mode: str
+    mul: float
+    nan: float
+    negative_slope: float
+    neginf: float
+    norm: str
+    normalized_shape: Sequence[int]
+    num_classes: int
+    off_value: int | float
+    on_value: int | float
+    options: dict[str, Any]
+    output_size: int | Sequence[int]
+    p: float
+    posinf: float
+    q: float
+    repeats: int | Sequence[int]
+    replacement: bool
+    rhs: int | float
+    right: int | Sequence[int]
+    rng: Generator | None
+    rows: int
+    rtol: float
+    s: float
+    sample_shape: Sequence[int]
+    samples: int
+    scalar: int | float
+    shift: int
+    shifts: Sequence[int]
+    side: str
+    sizes: Sequence[int]
+    sorted: bool
+    start_dim: int
+    steps: int
+    times: int
+    unit_diagonal: bool
+    upper: bool
+    value: int | float
 
 class _OutputSpec(TypedDict):
     output: str
@@ -461,6 +543,14 @@ class _OpSchema(TypedDict):
         "tensor", "pair", "triple", "list", "iterator", "bool", "index", "unit"
     ]
     parameters: list[str]
+
+class _OpInfo(_OpSchema):
+    name: _OpId
+    supported_dtypes: list[str]
+    has_kernel: bool
+    uses_kernel_dispatch: bool
+    can_apply: bool
+    can_apply_exclusive: bool
 
 class ExclusiveTensor:
     def __init__(self, source: Tensor) -> None: ...
@@ -548,6 +638,12 @@ class Tensor:
         **kwargs: Unpack[_InferOptions],
     ) -> _OutputSpec: ...
     def spec(self) -> _TensorSpec: ...
+    @staticmethod
+    def op_info(op: _OpId, *, device: str = "cpu") -> _OpInfo: ...
+    @staticmethod
+    def op_registry(
+        *, device: str = "cpu", dtype: str | None = None
+    ) -> list[_OpInfo]: ...
     @staticmethod
     def op_schema(op: _OpId) -> _OpSchema: ...
     @staticmethod

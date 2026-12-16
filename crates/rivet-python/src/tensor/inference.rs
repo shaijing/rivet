@@ -31,11 +31,110 @@ fn operand(value: &Bound<'_, PyAny>) -> PyResult<TensorSpec> {
     ))
 }
 
-fn options(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<InferOptions> {
+// Prefer the execution signature, including its defaults. InferOptions also
+// allows omitted data values and normalized vectors in place of scalar axes.
+fn uses_signature(id: OpId, kwargs: &Bound<'_, PyDict>) -> PyResult<bool> {
+    let fields = id.definition().schema.parameters;
+    for (key, value) in kwargs.iter() {
+        let name = key.extract::<String>()?;
+        if !fields.contains(&name.as_str()) {
+            return Ok(false);
+        }
+        if ((id == OpId::MoveDim && name == "source")
+            || (name == "size" && !fields.contains(&"layout") && !fields.contains(&"options")))
+            && value.extract::<Vec<isize>>().is_ok()
+        {
+            return Ok(false);
+        }
+    }
+    match id {
+        OpId::Full => kwargs.contains("value"),
+        OpId::RandInt => Ok(kwargs.contains("low")? || kwargs.contains("high")?),
+        OpId::Arange | OpId::ArangeStep | OpId::Linspace | OpId::Logspace => kwargs.contains("end"),
+        _ => Ok(!kwargs.is_empty()
+            || matches!(fields, ["offset", "dim1", "dim2"] | ["dim", "n", "norm"])),
+    }
+}
+
+fn options(
+    id: OpId,
+    xs: &mut Vec<TensorSpec>,
+    kwargs: &Bound<'_, PyDict>,
+) -> PyResult<InferOptions> {
+    let def = id.definition();
+    let fields = def.schema.parameters;
+    let callable = def.can_apply() || def.can_apply_exclusive();
+    if callable && uses_signature(id, kwargs)? {
+        if let Some(rng) = kwargs.get_item("rng")?.filter(|v| !v.is_none()) {
+            rng.cast::<crate::random::PyGenerator>()?;
+        }
+        let mut arrays = Vec::new();
+        let params = execute::parameters(id, xs.first().map(|x| x.dtype), kwargs, &mut arrays)?;
+        xs.extend(arrays.iter().map(Tensor::spec));
+        return Ok(params.infer_options());
+    }
     let mut p = InferOptions::default();
-    let Some(kwargs) = kwargs else { return Ok(p) };
+    if matches!(id, OpId::OneHotFill | OpId::OneHotAs | OpId::Dequantize) {
+        p.dtype = Some(DType::F32);
+    }
+    if matches!(
+        id,
+        OpId::OneHotFill
+            | OpId::OneHotAs
+            | OpId::Quantile
+            | OpId::Percentile
+            | OpId::VectorNorm
+            | OpId::Normalize
+            | OpId::CosineSimilarity
+    ) {
+        p.dim = Some(-1);
+    }
+    if matches!(id, OpId::PadWithSame | OpId::PadWithZeros)
+        && (kwargs.contains("left")? || kwargs.contains("right")?)
+    {
+        p.padding.push((
+            kwargs
+                .get_item("left")?
+                .ok_or_else(|| PyValueError::new_err("expected left"))?
+                .extract()?,
+            kwargs
+                .get_item("right")?
+                .ok_or_else(|| PyValueError::new_err("expected right"))?
+                .extract()?,
+        ));
+    }
     for (key, v) in kwargs.iter() {
         let key = key.extract::<String>()?;
+        if fields.contains(&key.as_str()) {
+            match key.as_str() {
+                "device" => {
+                    device_from_name(v.extract()?)?;
+                    continue;
+                }
+                "num_classes" | "samples" | "bins" | "max_len" | "steps" => {
+                    p.n = v.extract()?;
+                    continue;
+                }
+                "normalized_shape" | "sample_shape" => {
+                    p.shape = v.extract()?;
+                    continue;
+                }
+                "axis" => {
+                    p.dim = v.extract()?;
+                    continue;
+                }
+                "left" | "right" if id == OpId::Tensordot => {
+                    if key == "left" {
+                        p.source = v.extract()?;
+                    } else {
+                        p.destination = v.extract()?;
+                    }
+                    continue;
+                }
+                "range" if id == OpId::Histogram => continue,
+                _ => {}
+            }
+        }
         macro_rules! fields {
             ($($field:ident),+) => {
                 match key.as_str(){
@@ -43,6 +142,7 @@ fn options(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<InferOptions> {
                     "dtype"=>p.dtype=Some(dtype_from_name(v.extract()?)?),
                     "size"=>p.size=if let Ok(n)=v.extract::<usize>(){vec![n]}else{v.extract()?},
                     "indices"=>p.indices=v.try_iter()?.map(|item|parse_index(&item?)).collect::<PyResult<_>>()?,
+                    _ if !callable && fields.contains(&key.as_str()) => (),
                     _=>return Err(PyValueError::new_err(format!("unknown inference option: {key}")))
                 }
             };
@@ -120,11 +220,12 @@ impl PyTensor {
         kwargs: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let id = op.parse::<OpId>().map_err(input_error)?;
-        let xs = inputs
+        let mut xs = inputs
             .try_iter()?
             .map(|value| operand(&value?))
             .collect::<PyResult<Vec<_>>>()?;
-        let out = id.infer(&xs, &options(kwargs)?).map_err(input_error)?;
+        let args = options(id, &mut xs, kwargs.unwrap_or(&PyDict::new(py)))?;
+        let out = id.infer(&xs, &args).map_err(input_error)?;
         let result = PyDict::new(py);
         result.set_item("output", out.output.name())?;
         result.set_item("iterator_len", out.iterator_len)?;

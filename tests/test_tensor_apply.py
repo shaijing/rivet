@@ -139,7 +139,30 @@ def test_apply_all_registered_signatures():
         if op == "permute":
             kwargs["dims"] = (1, 0)
         kwargs.update(extra.get(op, {}))
+        inferred = Tensor.infer(op, [t.spec() for t in xs], **kwargs)
         result = Tensor.apply(op, xs, **kwargs)
+        assert inferred["output"] == schema["output"], op
+        outputs = inferred["tensors"]
+        if isinstance(result, Iterator):
+            items = list(result)
+            assert inferred["iterator_len"] == len(items), op
+            assert len(outputs) == 1, op
+            outputs *= len(items)
+        elif isinstance(result, Tensor):
+            items = [result]
+        elif isinstance(result, (bool, int)):
+            items = []
+        else:
+            items = result
+        assert len(outputs) == len(items), op
+        for spec, item in zip(outputs, items, strict=True):
+            actual = item.spec()
+            assert spec["device"] == actual["device"], op
+            assert spec["dtype"] == actual["dtype"], op
+            assert all(
+                a is None or a == b
+                for a, b in zip(spec["shape"], actual["shape"], strict=True)
+            ), op
         assert isinstance(
             result,
             {
@@ -272,6 +295,9 @@ def test_shared_views_and_mixed_advanced_indices():
     assert len(parts) == 3 and all(part.same_storage(x) for part in parts)
     indices = Tensor([2, 0], dtype="int64")
     y = Tensor.apply("advanced_index", [x], indices=(slice(None), indices))
+    assert Tensor.infer("advanced_index", [x.spec()], indices=(slice(None), indices))[
+        "tensors"
+    ] == [y.spec()]
     np.testing.assert_array_equal(y.numpy(), [[2, 0], [5, 3]])
     left, right = Tensor.apply("split_with_sizes", [x], sizes=[1, 2], dim=-1)
     assert left.same_storage(x) and right.same_storage(x)
@@ -286,7 +312,10 @@ def test_factory_scalars_and_stateful_sampling():
         Tensor.apply("rand", [], shape=(3,), dtype="int64", rng=a)
     assert a.state == b.state
     for op in ("rand", "randn"):
+        predicted = Tensor.infer(op, [], shape=(3, 4), rng=a)
+        assert a.state == b.state
         actual = Tensor.apply(op, [], shape=(3, 4), rng=a)
+        assert predicted["tensors"] == [actual.spec()]
         expected = getattr(Tensor, op)((3, 4), generator=b)
         np.testing.assert_array_equal(actual.numpy(), expected.numpy())
         assert a.state == b.state

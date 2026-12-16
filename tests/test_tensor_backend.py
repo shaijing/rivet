@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rivet import Tensor
+from rivet import ExclusiveTensor, Tensor
 
 DTYPES = [
     "uint8",
@@ -34,6 +34,16 @@ def test_operation_registry_matches_type_stub():
         if isinstance(node, ast.TypeAlias) and node.name.id == "_OpId"
     )
     assert list(ast.literal_eval(alias.value.slice)) == names
+    options = next(
+        node
+        for node in module.body
+        if isinstance(node, ast.ClassDef) and node.name == "_InferOptions"
+    )
+    keys = {
+        field.target.id for field in options.body if isinstance(field, ast.AnnAssign)
+    }
+    for entry in Tensor.op_registry():
+        assert set(entry["parameters"]) <= keys, entry["name"]
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
@@ -215,7 +225,8 @@ def test_kernel_definitions_and_inverse_capabilities():
     x = Tensor.ones((1,))
     kernels = dict(x.kernel_definitions())
     assert list(kernels) == [
-        op for op in Tensor.op_names()
+        op
+        for op in Tensor.op_names()
         if Tensor.op_schema(op)["kind"] not in {"view", "composite"}
     ]
     assert kernels["matmul"] == ["bfloat16", "float16", "float32", "float64"]
@@ -231,3 +242,31 @@ def test_kernel_definitions_and_inverse_capabilities():
             assert kernels[op] == types
     with pytest.raises(ValueError):
         x.supported_dtypes("unknown_op")
+
+
+def test_registry_capabilities_and_signatures():
+    rows = Tensor.op_registry()
+    assert [row["name"] for row in rows] == Tensor.op_names()
+    assert [r["name"] for r in rows if r["can_apply"]] == Tensor.apply_ops()
+    assert [
+        r["name"] for r in rows if r["can_apply_exclusive"]
+    ] == ExclusiveTensor.apply_ops()
+    x = Tensor.ones((1,))
+    kernels = dict(x.kernel_definitions())
+    for row in rows:
+        name = row["name"]
+        assert row == Tensor.op_info(name, device="cpu")
+        schema = Tensor.op_schema(name)
+        assert {k: row[k] for k in schema} == schema
+        assert row["has_kernel"] == (name in kernels)
+        assert row["supported_dtypes"] == x.supported_dtypes(name)
+    for dtype in DTYPES:
+        assert [r["name"] for r in Tensor.op_registry(dtype=dtype)] == x.supported_ops(
+            dtype
+        )
+    with pytest.raises(ValueError):
+        Tensor.op_info("missing")
+    with pytest.raises(ValueError):
+        Tensor.op_registry(device="missing")
+    with pytest.raises(ValueError):
+        Tensor.op_registry(dtype="missing")

@@ -207,6 +207,22 @@ assert Tensor.op_accepts_inputs("conv2d", 3)
 assert Tensor.op_schema("cat")["max_inputs"] is None
 ```
 
+Use `Device::op_info(id)` or `Device::op_registry(Some(dtype))` to look up
+the definition, optional kernel and supported dtypes together. With `None`,
+the iterator includes every definition in registration order. The Python
+queries require no tensor allocation and default to CPU.
+
+```python
+entry = Tensor.op_info("transpose")
+assert entry["can_apply"] and not entry["has_kernel"]
+assert Tensor.op_info("scale")["can_apply_exclusive"]
+names = [r["name"] for r in Tensor.op_registry(dtype="float32") if r["can_apply"]]
+```
+
+`has_kernel` reports a backend registration. `uses_kernel_dispatch` indicates
+that the generic executor dispatches directly to that kernel. Operations
+with both apply flags false use their dedicated methods.
+
 ### Executing a registered operation
 
 Use `Tensor::apply_ops()` to iterate over callable IDs in registry order.
@@ -399,9 +415,19 @@ remain zero. Rust callers can use `InferredTensor::concrete()` to obtain a
 `TensorSpec` when every extent is known. Iterators describe one item and
 `iterator_len`. Scalar booleans, indices and unit results have no tensor entries.
 
-Use the same [InferOptions](../crates/rivet-core/src/tensor/ops/spec.rs)
-field names as keyword arguments in Python. Only metadata arguments are
-needed. Common mappings include the following.
+For shared and exclusive operations, `Tensor.infer` accepts the same
+keyword arguments as `apply`. Both use the same parameter parser and
+Rust `OpParams::infer_options()`. Inference never advances a generator.
+
+```python
+args = {"dim1": 0, "dim2": 1}
+assert Tensor.infer("transpose", [x], **args)["tensors"][0]["shape"] == (3, 2)
+```
+
+For metadata-only calls, use the fields of
+[InferOptions](../crates/rivet-core/src/tensor/ops/spec.rs) directly.
+For example, `full` can infer from `shape` and `dtype` without a fill value.
+Common mappings include the following.
 
 | Option | Meaning |
 | --- | --- |

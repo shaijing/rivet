@@ -62,7 +62,7 @@ impl ExclusiveTensor {
         }
         let spec = |x: &Self| TensorSpec::new(x.layout.shape(), x.dtype, x.device.clone());
         let lhs = spec(self);
-        let opts = params.options();
+        let opts = params.infer_options();
         match &other {
             ExclusiveOperand::None => def.infer(&[lhs], &opts)?,
             ExclusiveOperand::Read(x) => def.infer(&[lhs, x.spec()], &opts)?,

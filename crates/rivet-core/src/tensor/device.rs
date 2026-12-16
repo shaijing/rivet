@@ -30,6 +30,23 @@ impl Hash for Device {
 }
 
 impl Device {
+    /// Query an operation without allocating tensor storage.
+    pub fn op_info(&self, id: OpId) -> crate::OpInfo {
+        crate::OpInfo {
+            definition: id.definition(),
+            kernel: self.kernel(id),
+            supported_dtypes: self.supported_dtypes(id),
+        }
+    }
+
+    /// Iterate in registration order, optionally filtering by primary dtype.
+    pub fn op_registry(&self, dtype: Option<DType>) -> impl Iterator<Item = crate::OpInfo> + '_ {
+        crate::OP_DEFS
+            .iter()
+            .filter(move |def| dtype.is_none_or(|t| self.supports(def.id, t)))
+            .map(move |def| self.op_info(def.id))
+    }
+
     pub fn location(&self) -> DeviceLocation {
         match self {
             Self::Cpu => DeviceLocation::Cpu,

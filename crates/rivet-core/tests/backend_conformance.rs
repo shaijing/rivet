@@ -301,6 +301,16 @@ fn operation_registry_round_trips() -> Result<()> {
             assert!(def.schema.inputs.accepts(max), "{op}");
             assert!(!def.schema.inputs.accepts(max + 1), "{op}");
         }
+        let mut parameters = std::collections::HashSet::new();
+        for &key in def.schema.parameters {
+            assert!(!key.is_empty() && parameters.insert(key), "{op}: {key}");
+        }
+        assert!(!(def.can_apply() && def.can_apply_exclusive()), "{op}");
+        assert_eq!(
+            def.can_apply_exclusive(),
+            def.kind == rivet_core::OpKind::InPlace,
+            "{op}"
+        );
         assert!(!def.method.is_empty());
         assert!(names.insert(op.name()), "duplicate {op}");
         assert_eq!(op.name().parse::<OpId>()?, op);
@@ -316,7 +326,27 @@ fn operation_registry_round_trips() -> Result<()> {
 #[test]
 fn cpu_registry_matches_execution() -> Result<()> {
     let device = Device::Cpu;
+    let entries: Vec<_> = device.op_registry(None).collect();
+    assert_eq!(entries.len(), rivet_core::OP_DEFS.len());
+    for (entry, def) in entries.iter().zip(&rivet_core::OP_DEFS) {
+        assert!(std::ptr::eq(entry.definition, def));
+        assert_eq!(entry.supported_dtypes, device.supported_dtypes(def.id));
+        if def.uses_kernel_dispatch() {
+            assert!(def.can_apply() || def.can_apply_exclusive(), "{}", def.name);
+            assert!(entry.kernel.is_some(), "{}", def.name);
+        }
+        if let Some(kernel) = entry.kernel {
+            assert_eq!(kernel.id, def.id);
+            assert_eq!(kernel.dtypes, entry.supported_dtypes);
+        }
+    }
     for dtype in DTYPES {
+        assert!(
+            device
+                .op_registry(Some(dtype))
+                .map(|info| info.definition.id)
+                .eq(device.supported_ops(dtype))
+        );
         let x = Tensor::ones((2, 2), dtype, &device)?;
         let supported: Vec<_> = device.supported_ops(dtype).collect();
         for (op, result) in [

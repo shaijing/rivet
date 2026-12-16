@@ -230,6 +230,7 @@ mod numerics;
 mod ordering;
 mod quantization;
 mod reductions;
+mod registry;
 mod sampling;
 mod sequence;
 mod spatial;
@@ -550,97 +551,6 @@ impl PyTensor {
         py.detach(|| self.inner.pad_with_same(dim, left, right))
             .map(Self::from)
             .map_err(input_error)
-    }
-
-    /// All registered operation names, independent of device and dtype.
-    #[staticmethod]
-    fn op_names() -> Vec<&'static str> {
-        OpId::all().iter().map(|op| op.name()).collect()
-    }
-
-    /// Return (operation key, family, primary Rust method) in registry order.
-    #[staticmethod]
-    fn op_definitions() -> Vec<(&'static str, &'static str, &'static str)> {
-        rivet_core::OP_DEFS
-            .iter()
-            .map(|op| (op.name, op.family.name(), op.method))
-            .collect()
-    }
-
-    /// Inspect the primary Rust signature without allocating a tensor.
-    #[staticmethod]
-    fn op_schema<'py>(py: Python<'py>, op: &str) -> PyResult<Bound<'py, PyDict>> {
-        let def = op.parse::<OpId>().map_err(input_error)?.definition();
-        let (min, max) = def.schema.inputs.bounds();
-        let schema = PyDict::new(py);
-        schema.set_item("family", def.family.name())?;
-        schema.set_item("kind", def.kind.name())?;
-        schema.set_item("method", def.method)?;
-        schema.set_item("min_inputs", min)?;
-        schema.set_item("max_inputs", max)?;
-        schema.set_item("output", def.schema.output.name())?;
-        schema.set_item("parameters", def.schema.parameters.to_vec())?;
-        Ok(schema)
-    }
-
-    /// Check the tensor operand count, including the receiver.
-    #[staticmethod]
-    fn op_accepts_inputs(op: &str, count: usize) -> PyResult<bool> {
-        let def = op.parse::<OpId>().map_err(input_error)?.definition();
-        Ok(def.schema.inputs.accepts(count))
-    }
-
-    /// Direct backend implementations in registry order, with their data dtypes.
-    fn kernel_definitions(&self) -> Vec<(&'static str, Vec<&'static str>)> {
-        self.inner
-            .device()
-            .kernels()
-            .map(|k| {
-                (
-                    k.id.name(),
-                    k.dtypes.iter().copied().map(DType::name).collect(),
-                )
-            })
-            .collect()
-    }
-
-    /// Supported primary data types, including views and composites.
-    fn supported_dtypes(&self, op: &str) -> PyResult<Vec<&'static str>> {
-        let id = op.parse::<OpId>().map_err(input_error)?;
-        Ok(self
-            .inner
-            .device()
-            .supported_dtypes(id)
-            .iter()
-            .copied()
-            .map(DType::name)
-            .collect())
-    }
-
-    /// Registered operations supported on this device for the given or current dtype.
-    #[pyo3(signature = (dtype=None))]
-    fn supported_ops(&self, dtype: Option<&str>) -> PyResult<Vec<&'static str>> {
-        let dtype = dtype
-            .map(dtype_from_name)
-            .transpose()?
-            .unwrap_or_else(|| self.inner.dtype());
-        Ok(self
-            .inner
-            .device()
-            .supported_ops(dtype)
-            .map(OpId::name)
-            .collect())
-    }
-
-    /// Check operation support on this device for the specified or current data dtype.
-    #[pyo3(signature = (op, dtype=None))]
-    fn supports(&self, op: &str, dtype: Option<&str>) -> PyResult<bool> {
-        let op = op.parse::<OpId>().map_err(input_error)?;
-        let dtype = dtype
-            .map(dtype_from_name)
-            .transpose()?
-            .unwrap_or_else(|| self.inner.dtype());
-        Ok(self.inner.device().supports(op, dtype))
     }
 
     /// Wait for outstanding work on the tensor's device.

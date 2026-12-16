@@ -13,6 +13,14 @@ pub struct OpDef {
     pub(crate) infer_fn: super::infer::InferFn,
 }
 
+/// Device-specific capabilities paired with the canonical definition.
+#[derive(Clone, Copy, Debug)]
+pub struct OpInfo {
+    pub definition: &'static OpDef,
+    pub kernel: Option<&'static crate::KernelDef>,
+    pub supported_dtypes: &'static [crate::DType],
+}
+
 // Keep the public key tied to the method unless an explicit alias is supplied.
 macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
