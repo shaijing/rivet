@@ -4,9 +4,11 @@ use crate::{DType, Device, Error, Layout, Result, Shape, tensor::axis::resolve};
 use OpId::*;
 
 mod math;
+mod matrix;
 mod spatial;
 mod views;
 pub(crate) use math::*;
+pub(crate) use matrix::*;
 pub(crate) use spatial::*;
 pub(crate) use views::*;
 

@@ -119,3 +119,49 @@ fn triangular_solve_accepts_a_vector_rhs() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn matrix_rules_distinguish_batch_reduction_and_rhs_rank() -> Result<()> {
+    let options = InferOptions::default();
+    let reduced = [spec((2, 5)), spec((4, 2, 3)), spec((4, 3, 5))];
+    assert_eq!(
+        OpId::Addbmm.infer(&reduced, &options)?.tensors[0].concrete(),
+        Some(spec((2, 5)))
+    );
+    assert!(OpId::Baddbmm.infer(&reduced, &options).is_err());
+    assert!(OpId::Addmm.infer(&reduced, &options).is_err());
+
+    let inputs = [spec((4, 3, 3)), spec((4, 3))];
+    assert_eq!(
+        OpId::BatchTriangularSolveVector
+            .infer(&inputs, &options)?
+            .tensors[0]
+            .concrete(),
+        Some(spec((4, 3)))
+    );
+    assert!(OpId::BatchTriangularSolve.infer(&inputs, &options).is_err());
+    Ok(())
+}
+
+#[test]
+fn matrix_rules_apply_transpose_to_the_correct_dimensions() -> Result<()> {
+    let options = InferOptions {
+        transpose: true,
+        ..Default::default()
+    };
+    let matrix = [spec((2, 3))];
+    assert_eq!(
+        OpId::Gram.infer(&matrix, &options)?.tensors[0].concrete(),
+        Some(spec((3, 3)))
+    );
+    assert_eq!(
+        OpId::MatrixCopy.infer(&matrix, &options)?.tensors[0].concrete(),
+        Some(spec((3, 2)))
+    );
+    let inputs = [spec((4, 2, 3)), spec((1, 2))];
+    assert_eq!(
+        OpId::BatchMv.infer(&inputs, &options)?.tensors[0].concrete(),
+        Some(spec((4, 3)))
+    );
+    Ok(())
+}
