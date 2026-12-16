@@ -1,23 +1,7 @@
 //! Additional typed kernels; inputs are borrowed and outputs stay aligned.
 use super::*;
+use crate::ops::attributes::{RankOptions, RankUpdate};
 use crate::{MatrixSide, TriangularOptions};
-
-#[derive(Clone, Copy)]
-pub(crate) enum RankUpdate {
-    One,
-    Two,
-    Gram,
-    TwoK,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct RankOptions {
-    pub kind: RankUpdate,
-    pub transpose: bool,
-    pub upper: bool,
-    pub alpha: f64,
-    pub beta: f64,
-}
 
 pub(crate) trait ExtendedFloat: LinearFloat {
     #[cfg(feature = "blas")]

@@ -1,7 +1,9 @@
 //! Typed mask kernels. Inputs are borrowed from validated tensor layouts.
 use super::CpuStorage;
 use super::utils::ReduceElement;
-use crate::{Error, Layout, Result, Shape, StridedIndex, WithDType};
+use crate::backend::native::CpuElement;
+use crate::ops::attributes::Tolerance;
+use crate::{Error, Layout, Result, Shape, StridedIndex};
 use half::{bf16, f16};
 
 macro_rules! dispatch {
@@ -24,7 +26,7 @@ fn u8_values(storage: &CpuStorage) -> Result<&[u8]> {
     u8::cpu_storage_as_slice(storage)
 }
 
-fn map<T: Copy, U: WithDType>(
+fn map<T: Copy, U: CpuElement>(
     values: &[T],
     layout: &Layout,
     f: impl Fn(T) -> U,
@@ -218,7 +220,7 @@ pub(crate) fn mask_select(
     input: (&CpuStorage, &Layout),
     mask: (&CpuStorage, &Layout),
 ) -> Result<CpuStorage> {
-    fn select<T: WithDType>(
+    fn select<T: CpuElement>(
         values: &[T],
         layout: &Layout,
         flags: &[u8],
@@ -345,14 +347,7 @@ pub(crate) fn visit_labels(
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Tolerance {
-    pub rtol: f64,
-    pub atol: f64,
-    pub equal_nan: bool,
-}
-
-trait Close: WithDType {
+trait Close: CpuElement {
     fn close(self, rhs: Self, tol: Tolerance) -> bool;
 }
 

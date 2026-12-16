@@ -485,8 +485,8 @@ fn sliding_box<T, Sum>(
     finish: impl Fn(Sum) -> T,
 ) -> rivet_core::Result<rivet_core::Tensor>
 where
-    T: rivet_core::WithDType,
-    Sum: rivet_core::WithDType
+    T: rivet_core::TensorElement,
+    Sum: rivet_core::TensorElement
         + Default
         + From<T>
         + From<u32>
@@ -731,7 +731,7 @@ struct SquareKernel<'a> {
 }
 
 impl SquareKernel<'_> {
-    fn write_edge<T: rivet_core::WithDType + Into<f64>>(
+    fn write_edge<T: rivet_core::TensorElement + Into<f64>>(
         &self,
         out: &mut rivet_core::ExactOutput<T>,
         pixels: &[T],
@@ -762,7 +762,7 @@ impl SquareKernel<'_> {
         Ok(())
     }
 
-    fn write_interior<T: rivet_core::WithDType + Into<f64>>(
+    fn write_interior<T: rivet_core::TensorElement + Into<f64>>(
         &self,
         out: &mut rivet_core::ExactOutput<T>,
         pixels: &[T],
@@ -833,7 +833,7 @@ impl SquareKernel<'_> {
     }
 }
 
-fn write_square<T: rivet_core::WithDType + Into<f64>>(
+fn write_square<T: rivet_core::TensorElement + Into<f64>>(
     input: &rivet_core::Tensor,
     pixels: &[T],
     rows: &[Option<usize>],
@@ -1140,7 +1140,7 @@ pub(in crate::transforms) fn zoom_blur(
     })?)
 }
 
-fn write_zoom<T: rivet_core::WithDType + Into<f64>>(
+fn write_zoom<T: rivet_core::TensorElement + Into<f64>>(
     input: &rivet_core::Tensor,
     pixels: &[T],
     rows: &[(usize, usize, f64)],

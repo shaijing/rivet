@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
 
 pub(crate) fn apply(
     input: &Tensor,
@@ -33,7 +33,7 @@ pub(crate) fn apply(
             return Err(rivet_core::Error::StorageOutOfBounds);
         };
         let start = layout.start_offset();
-        fn write<T: WithDType>(
+        fn write<T: TensorElement>(
             input: &Tensor,
             values: &[T],
             axis: ImageAxisOrder,

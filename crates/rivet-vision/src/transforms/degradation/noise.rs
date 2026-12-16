@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Generator, Layout, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Generator, Layout, Tensor, TensorElement};
 
 pub(in crate::transforms) fn validate_gaussian_noise(mean: f64, sigma: f64) -> RivetResult<()> {
     if !mean.is_finite() || !sigma.is_finite() || sigma < 0.0 {
@@ -20,7 +20,7 @@ fn standard_normal(rng: &mut Generator) -> f32 {
     (radius * (std::f64::consts::TAU * rng.next_f64()).cos()) as f32
 }
 
-fn map_pixels<T: WithDType>(
+fn map_pixels<T: TensorElement>(
     input: &Tensor,
     layout: &Layout,
     values: &[T],

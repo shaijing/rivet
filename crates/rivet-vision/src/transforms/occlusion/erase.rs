@@ -96,7 +96,7 @@ impl EraseConfig {
         }))
     }
 }
-fn erase_values<T: rivet_core::WithDType>(
+fn erase_values<T: rivet_core::TensorElement>(
     values: &[T],
     layout: &rivet_core::Layout,
     device: &rivet_core::Device,
@@ -398,7 +398,7 @@ impl RandomErasingConfig {
     }
 }
 
-fn erase_random_values<T: rivet_core::WithDType, F: FnMut(usize, usize, usize) -> T>(
+fn erase_random_values<T: rivet_core::TensorElement, F: FnMut(usize, usize, usize) -> T>(
     values: &[T],
     layout: &rivet_core::Layout,
     device: &rivet_core::Device,

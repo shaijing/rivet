@@ -1,6 +1,6 @@
 use super::{VolumeSample, volume_axis_mask};
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{CpuStorageRef, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VolumeInterpolation {
@@ -82,7 +82,7 @@ fn resample(
     })?)
 }
 
-fn write<T: WithDType + IntoVolumeFloat>(
+fn write<T: TensorElement + IntoVolumeFloat>(
     input: &Tensor,
     shape: &[usize],
     [zs, ys, xs]: [&[AxisSample]; 3],

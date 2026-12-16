@@ -130,6 +130,56 @@ Unknown names return `Error::UnknownOpId` in Rust parsing and
 A failed operation returns its own typed error, such as
 `UnsupportedMatmulDType`, `UnsupportedDTypeForOp` or `DeviceMismatch`.
 
+## Tensor frontend and dispatch
+
+Import logical types from `rivet_core::tensor` or the crate root. The former
+top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
+`strided_index` have moved under the tensor frontend.
+
+| Responsibility | Source |
+| --- | --- |
+| Public operations, input checks and view construction | [tensor/ops](../crates/rivet-core/src/tensor/ops/mod.rs) |
+| Operation identities, parameters and scalar contracts | [ops](../crates/rivet-core/src/ops/mod.rs) |
+| Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
+| Backend selection for each operation family | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
+| Native allocation, typed views and kernels | [backend/native](../crates/rivet-core/src/backend/native/mod.rs) |
+
+For example, [the frontend pooling methods](../crates/rivet-core/src/tensor/ops/spatial.rs)
+validate dimensions and prepare a canonical view. The
+[spatial dispatch layer](../crates/rivet-core/src/tensor/storage/spatial.rs)
+passes borrowed storage and layout to the native kernel. The kernel returns
+owned storage and a shape. Dispatch wraps the result in a tensor. Keep
+backend selection outside element loops when adding a kernel.
+
+### Scalar and storage traits
+
+Use `T: WithDType` for the scalar-to-dtype mapping. Generic functions that
+construct or read tensors now require `T: TensorElement`. Move direct CPU
+storage conversions to `rivet_core::backend::native::CpuElement`.
+The built-in scalar types implement all three traits.
+
+```rust
+use rivet_core::tensor::{Device, Tensor, TensorElement};
+
+fn first_pair<T: TensorElement>(values: [T; 2]) -> rivet_core::Result<Tensor> {
+    Tensor::from_slice(&values, [2], &Device::Cpu)
+}
+```
+
+### Layout bounds
+
+Rust callers can check `layout.validate_for_storage(storage_len)`. Python
+exposes the same check on a tensor. Pass the length of the backing storage
+in elements. Offsets and strides count toward the required length.
+Empty views never address storage.
+
+```python
+from rivet import Tensor
+
+view = Tensor.ones((3, 4), dtype="float64")[1:, 1:3]
+view.validate_for_storage(11)  # The last element is at offset 10.
+```
+
 ## Native CPU backend
 
 Import the CPU device and storage types from `rivet_core::backend`.
@@ -155,8 +205,8 @@ are internal to the crate.
    row-major order, with independent destination storage. Explicitly
    unsupported copy and synchronization hooks return
    `UnsupportedBackendOperation`.
-3. Add explicit variants and dispatch in [Device](../crates/rivet-core/src/device.rs)
-   and [Storage](../crates/rivet-core/src/storage.rs). Each source and target
+3. Add explicit variants and dispatch in [Device](../crates/rivet-core/src/tensor/device.rs)
+   and [Storage](../crates/rivet-core/src/tensor/storage/mod.rs). Each source and target
    combination needs a transport or an explicit unsupported-operation error.
    Same-device `to_device` retains the handle. Cross-device `to_device` and
    every `copy_to` use the transfer path. Keep CPU dispatch statically typed.

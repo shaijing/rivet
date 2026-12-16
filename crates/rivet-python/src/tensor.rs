@@ -342,6 +342,14 @@ impl PyTensor {
         )
     }
 
+    /// Check that this view fits a storage of storage_len elements, including its offset.
+    fn validate_for_storage(&self, storage_len: usize) -> PyResult<()> {
+        self.inner
+            .layout()
+            .validate_for_storage(storage_len)
+            .map_err(|err| PyValueError::new_err(err.to_string()))
+    }
+
     fn is_contiguous(&self) -> bool {
         self.inner.is_contiguous()
     }

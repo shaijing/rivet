@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArtifactElement {
@@ -272,7 +272,7 @@ impl AnnotationArtifactsConfig {
     }
 }
 
-fn write<T: WithDType>(
+fn write<T: TensorElement>(
     input: &Tensor,
     pixels: &[T],
     marks: &[Option<Mark>],

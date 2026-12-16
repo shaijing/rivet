@@ -2,58 +2,11 @@
 use super::CpuStorage;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::utils::{ReduceElement, ValidatedValues};
-use crate::dtype::IntoCpuStorageBuffer;
+use crate::backend::native::IntoCpuStorageBuffer;
+use crate::ops::attributes::{Aggregate, Reduction, Scan};
 use crate::{Error, Layout, Result, StridedIndex};
 
-#[derive(Clone, Copy)]
-pub(crate) enum Aggregate {
-    Sum,
-    Min,
-    Max,
-    Product,
-    Mean,
-    Variance,
-    Std,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Scan {
-    Sum,
-    Product,
-    Min,
-    Max,
-}
-
-pub(crate) trait Number: ReduceElement + IntoCpuStorageBuffer {
-    fn mul(self, other: Self) -> Self;
-    fn integer(self) -> i128 {
-        unreachable!("integer conversion on a floating-point kernel")
-    }
-    fn from_integer(_: i128) -> Self {
-        unreachable!("integer conversion on a floating-point kernel")
-    }
-}
-
-macro_rules! integers {
-    ($($t:ty),*) => {$(
-        impl Number for $t {
-            fn mul(self, other: Self) -> Self { self.wrapping_mul(other) }
-            fn integer(self) -> i128 { self as i128 }
-            fn from_integer(v: i128) -> Self { v as Self }
-        }
-    )*};
-}
-integers!(u8, u32, i16, i32, i64);
-
-macro_rules! floats {
-    ($($t:ty),*) => {$(
-        impl Number for $t {
-            fn mul(self, other: Self) -> Self { self * other }
-        }
-    )*};
-}
-floats!(half::f16, half::bf16, f32, f64);
-
+use crate::ops::element::Number;
 // Dispatch once per operation, with no scalar type checks in the inner loop.
 macro_rules! dispatch {
     ($input:expr, $kernel:ident, $($args:expr),*) => {
@@ -69,14 +22,6 @@ macro_rules! dispatch {
             CpuStorage::F64(v) => $kernel(v.as_slice(), $($args),*),
         }
     };
-}
-
-pub(crate) struct Reduction {
-    pub op: Aggregate,
-    pub width: usize,
-    pub count: usize,
-    pub correction: usize,
-    pub include_mean: bool,
 }
 
 impl CpuStorage {
@@ -98,7 +43,7 @@ impl CpuStorage {
     }
 }
 
-fn aggregate<T: Number>(
+fn aggregate<T: Number + IntoCpuStorageBuffer>(
     input: &[T],
     layout: &Layout,
     plan: &Reduction,
@@ -228,7 +173,7 @@ fn emit<T: Number>(
     }))
 }
 
-fn scan_storage<T: Number>(
+fn scan_storage<T: Number + IntoCpuStorageBuffer>(
     values: &[T],
     layout: &Layout,
     dim: usize,

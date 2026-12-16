@@ -1,7 +1,11 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use crate::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
-use crate::storage::validate_layout_for_storage;
+
 use crate::{DType, Error, Layout, Result, Shape, StridedIndex};
+
+use crate::ops::element::select_extreme;
+pub use crate::ops::element::{BinaryElement, CmpElement, ReduceElement, UnaryElement};
+pub(crate) use crate::tensor::ValidatedValues;
 
 fn aligned_try_iter<T, I>(iter: I) -> Result<AlignedBuffer<T>>
 where
@@ -18,71 +22,6 @@ fn aligned_one<T>(value: T) -> Result<AlignedBuffer<T>> {
     let mut builder = AlignedBufferBuilder::new(1)?;
     builder.write_next(value)?;
     builder.finish()
-}
-
-/// A typed view over storage whose layout has been checked once.
-///
-/// The backend iterators only produce offsets addressed by the validated
-/// layout. Keeping the unchecked read here prevents bounds-check branches from
-/// being repeated in every element of strided kernels.
-pub(crate) struct ValidatedValues<'a, T> {
-    values: &'a [T],
-}
-
-impl<'a, T: Copy> ValidatedValues<'a, T> {
-    pub(crate) fn new(values: &'a [T], layout: &Layout) -> Result<Self> {
-        validate_layout_for_storage(layout, values.len())?;
-        Ok(Self { values })
-    }
-
-    #[inline]
-    pub(crate) fn as_slice(&self) -> &[T] {
-        self.values
-    }
-
-    #[inline]
-    pub(crate) fn block(&self, start: usize, len: usize) -> Result<&[T]> {
-        let end = start.checked_add(len).ok_or(Error::StorageOutOfBounds)?;
-        checked_slice(self.values, start, end)
-    }
-
-    #[inline]
-    pub(crate) fn read(&self, index: usize) -> T {
-        debug_assert!(index < self.values.len());
-        // SAFETY: construction validates that every offset addressable by the
-        // corresponding layout is within `values`. Callers pass offsets from
-        // that layout's strided iterator or coordinate calculations.
-        unsafe { *self.values.get_unchecked(index) }
-    }
-}
-
-pub trait BinaryElement: Copy + Send + Sync + 'static {
-    fn apply(op: BinaryOp, lhs: Self, rhs: Self) -> Result<Self>;
-}
-
-pub trait CmpElement: Copy + Send + Sync + 'static {
-    fn compare(op: CmpOp, lhs: Self, rhs: Self) -> u8;
-}
-
-pub trait ReduceElement: Copy + Send + Sync + 'static {
-    fn zero() -> Self;
-    fn add(self, rhs: Self) -> Self;
-    fn less(self, rhs: Self) -> bool;
-    fn greater(self, rhs: Self) -> bool;
-    fn to_f64(self) -> f64;
-    fn from_f64(value: f64) -> Self;
-    fn is_nan(self) -> bool {
-        false
-    }
-
-    #[doc(hidden)]
-    fn contiguous_extreme(first: Self, rest: &[Self], use_min: bool) -> Self {
-        extreme_slice(first, rest, use_min)
-    }
-}
-
-pub trait UnaryElement: Copy + Send + Sync + 'static {
-    fn apply(op: UnaryOp, value: Self) -> Self;
 }
 
 macro_rules! impl_unsigned_element {
@@ -693,23 +632,6 @@ fn input_base_index(
     Ok(index)
 }
 
-fn select_extreme<T: ReduceElement>(current: T, candidate: T, use_min: bool) -> T {
-    // NaN is sticky and the first NaN wins. This keeps min/max and argmin/argmax
-    // deterministic while making accidental NaNs visible to callers.
-    if current.is_nan() {
-        return current;
-    }
-    if candidate.is_nan() {
-        return candidate;
-    }
-    let better = if use_min {
-        candidate.less(current)
-    } else {
-        candidate.greater(current)
-    };
-    if better { candidate } else { current }
-}
-
 fn reduce_contiguous_axis<T: Copy, U>(
     values: &ValidatedValues<'_, T>,
     layout: &Layout,
@@ -741,12 +663,6 @@ fn reduce_contiguous_axis<T: Copy, U>(
         }
     }
     output.finish().map(Some)
-}
-
-#[inline]
-pub(super) fn extreme_slice<T: ReduceElement>(first: T, rest: &[T], use_min: bool) -> T {
-    rest.iter()
-        .fold(first, |best, &item| select_extreme(best, item, use_min))
 }
 
 #[inline]
@@ -1109,7 +1025,7 @@ impl<T: Copy> ValidatedValues<'_, T> {
         layout: &Layout,
     ) -> Result<()> {
         if let Some((start, end)) = layout.contiguous_offsets() {
-            return output.extend_from_slice(checked_slice(self.values, start, end)?);
+            return output.extend_from_slice(checked_slice(self.as_slice(), start, end)?);
         }
         if layout.elem_count() == 0 {
             return Ok(());
@@ -1141,7 +1057,7 @@ pub(crate) fn cat_map<T: Copy>(
     if output_shape.contains(&0) {
         return Ok(());
     }
-    let outer = crate::shape::checked_element_count(&output_shape[..dim])?;
+    let outer = crate::tensor::checked_element_count(&output_shape[..dim])?;
     let mut runs = Vec::with_capacity(inputs.len());
     for &(values, layout) in inputs {
         let values = ValidatedValues::new(values, layout)?;

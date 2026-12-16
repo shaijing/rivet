@@ -1,7 +1,7 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::linalg::{self, Input};
 use super::storage::CpuStorage;
-use crate::storage::validate_layout_for_storage;
+
 use crate::{Error, Layout, Result, StridedIndex};
 use half::f16;
 
@@ -70,8 +70,8 @@ pub(crate) fn f16_batched(
         return Err(mismatch());
     }
     debug_assert!(k <= F16_FULL_ACCUMULATION_DEPTH);
-    validate_layout_for_storage(lhs_layout, lhs.len())?;
-    validate_layout_for_storage(rhs_layout, rhs.len())?;
+    lhs_layout.validate_for_storage(lhs.len())?;
+    rhs_layout.validate_for_storage(rhs.len())?;
     let batch = &lhs_dims[..split];
     let count = crate::Shape::from(batch).checked_elem_count()?;
     let matrix_size = m.checked_mul(n).ok_or(Error::StorageOutOfBounds)?;

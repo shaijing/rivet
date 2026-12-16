@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values, degradation::frequency::Fft2};
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
 use rustfft::num_complex::Complex64;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -137,7 +137,7 @@ fn adapt<T: Copy + Into<f64>>(
     })?)
 }
 
-fn write<T: WithDType + Into<f64>>(
+fn write<T: TensorElement + Into<f64>>(
     input: &Tensor,
     pixels: &[T],
     scale: f64,

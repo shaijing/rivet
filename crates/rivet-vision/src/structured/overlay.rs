@@ -1,7 +1,7 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
 
 #[derive(Clone, Debug)]
 pub struct OverlayElement {
@@ -209,7 +209,7 @@ impl StructuredSample {
     }
 }
 
-pub(super) fn compose<T: WithDType>(
+pub(super) fn compose<T: TensorElement>(
     base: &Tensor,
     original: &[T],
     elements: &[OverlayElement],

@@ -1,5 +1,4 @@
-use crate::storage::Storage;
-use crate::{DType, Device, Layout};
+//! Tensor API, logical devices, views and storage dispatch.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -27,46 +26,44 @@ macro_rules! numeric_type {
 }
 
 mod access;
-mod advanced;
 mod axis;
-mod basic;
 mod construction;
-mod contractions;
 mod convert;
-mod counts;
-mod factories;
+mod device;
+mod dtype;
 mod index;
 #[cfg(feature = "tensor-io")]
 mod io;
-mod linalg;
-mod linear;
-mod masks;
-mod numerics;
+mod layout;
 mod ops;
-mod ordering;
-mod padding;
-mod quantization;
-mod reductions;
-mod sampling;
-mod sequence;
+mod output;
+mod shape;
 mod slice;
-mod spatial;
-mod spectral;
+mod storage;
+mod strided_index;
 mod view;
 
-pub use access::CpuTensorView;
-pub use advanced::{AdvancedIndex, TensorDimIter};
-pub use construction::RangeElement;
-pub use factories::{GridIndexing, LinspaceElement};
-pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
-pub use padding::PadMode;
-pub use sequence::PaddingSide;
-pub use slice::TensorIndex;
-pub use spatial::{
-    ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,
-    SpatialLayout,
+pub use crate::ops::attributes::{
+    ConvOptions, FftNorm, GridIndexing, GridPadding, GridSampleOptions, MatrixSide, PadMode,
+    PaddingSide, Pool2dOptions, ResizeMode, ResizeOptions, SpatialLayout, StftOptions,
+    TriangularOptions,
 };
-pub use spectral::{FftNorm, StftOptions};
+pub use device::{Device, DeviceLocation};
+pub use dtype::{DType, TensorElement, WithDType};
+pub use layout::Layout;
+pub use ops::{AdvancedIndex, LinspaceElement, TensorDimIter, givens_rotation};
+pub use output::ExactOutput;
+pub use shape::Shape;
+pub use storage::Storage;
+pub use strided_index::StridedIndex;
+
+pub use access::CpuTensorView;
+pub use construction::RangeElement;
+pub use slice::TensorIndex;
+
+pub(crate) use dtype::for_each_dtype;
+pub(crate) use layout::ValidatedValues;
+pub(crate) use shape::checked_element_count;
 
 /// Unique identifier for a logical tensor node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -101,7 +98,7 @@ pub struct Tensor(Arc<Tensor_>);
 /// export. Dropping it releases the backing allocation.
 #[derive(Debug)]
 pub struct ExclusiveTensor {
-    pub(crate) storage: crate::storage::Storage,
+    pub(crate) storage: Storage,
     pub(crate) layout: Layout,
     pub(crate) dtype: DType,
     pub(crate) device: Device,
@@ -109,7 +106,7 @@ pub struct ExclusiveTensor {
 
 impl ExclusiveTensor {
     /// Consumes the exclusive tensor and returns its owned storage metadata.
-    pub fn into_parts(self) -> (crate::storage::Storage, Layout, DType, Device) {
+    pub fn into_parts(self) -> (Storage, Layout, DType, Device) {
         let Self {
             storage,
             layout,

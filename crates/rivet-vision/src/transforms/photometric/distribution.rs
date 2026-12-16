@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values};
-use rivet_core::{CpuStorageRef, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, Generator, Tensor, TensorElement};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,7 +228,7 @@ fn affine(
     (gain, centers.0, centers.1)
 }
 
-fn write<T: WithDType + Into<f64>>(
+fn write<T: TensorElement + Into<f64>>(
     input: &Tensor,
     data: &[T],
     gain: [[f64; 3]; 3],

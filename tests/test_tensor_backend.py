@@ -161,3 +161,12 @@ def test_invalid_arguments():
         x.supports("invalid")
     with pytest.raises(ValueError, match="device"):
         x.copy_to("cuda")
+
+
+def test_validate_for_storage_uses_element_offsets():
+    x = Tensor.ones((3, 4), dtype="float64")
+    view = x[1:, 1:3]
+    assert view.validate_for_storage(11) is None
+    with pytest.raises(ValueError, match="out of bounds"):
+        view.validate_for_storage(10)
+    assert x[:0].validate_for_storage(0) is None

@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, Generator, Tensor, TensorElement};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -211,7 +211,7 @@ fn build_table(source: &[u64], reference: &[u64]) -> Vec<f64> {
         .collect()
 }
 
-fn write<T: WithDType + Into<f64>>(
+fn write<T: TensorElement + Into<f64>>(
     input: &Tensor,
     values: &[T],
     tables: &[Vec<f64>],

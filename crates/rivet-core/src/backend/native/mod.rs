@@ -2,12 +2,16 @@
 
 pub(crate) mod buffer;
 mod device;
+mod dtype;
 pub(crate) mod kernels;
 mod storage;
 
 pub use buffer::CPU_STORAGE_ALIGNMENT;
 pub use device::CpuDevice;
+pub use dtype::CpuElement;
+pub(crate) use dtype::IntoCpuStorageBuffer;
 pub use kernels::utils::{BinaryElement, CmpElement, ReduceElement, UnaryElement};
+pub(crate) use storage::{CpuInput, CpuOutput};
 pub use storage::{CpuStorage, CpuStorageMutRef, CpuStorageRef};
 
 #[cfg(test)]

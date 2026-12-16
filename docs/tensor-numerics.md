@@ -1,6 +1,6 @@
 # Tensor probability, special functions and integer math
 
-The [Rust API](../crates/rivet-core/src/tensor/numerics.rs) and
+The [Rust API](../crates/rivet-core/src/tensor/ops/numerics.rs) and
 [Python methods](../crates/rivet-python/src/tensor/numerics.rs) use the same
 [CPU kernels](../crates/rivet-core/src/backend/native/kernels/numerics.rs). Operations
 preserve the left operand's dtype and return fresh contiguous storage. They

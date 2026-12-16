@@ -4,7 +4,8 @@ use super::{
     CpuStorage, CpuStorageRef,
     utils::{BinaryElement, copy_logical},
 };
-use crate::{BinaryOp, Error, Layout, Result, WithDType};
+use crate::backend::native::CpuElement;
+use crate::{BinaryOp, Error, Layout, Result};
 
 /// Read integer coordinates exactly, including large signed labels.
 pub(crate) fn coordinate(values: CpuStorageRef<'_>, offset: usize) -> Result<i64> {
@@ -49,7 +50,7 @@ pub(crate) fn select(
     source: &CpuStorage,
     offsets: impl ExactSizeIterator<Item = Result<usize>>,
 ) -> Result<CpuStorage> {
-    fn gather<T: WithDType>(
+    fn gather<T: CpuElement>(
         data: &[T],
         offsets: impl ExactSizeIterator<Item = Result<usize>>,
     ) -> Result<CpuStorage> {
@@ -70,7 +71,7 @@ pub(crate) fn update(
     source_layout: &Layout,
     add: bool,
 ) -> Result<CpuStorage> {
-    fn write<T: crate::dtype::IntoCpuStorageBuffer + BinaryElement>(
+    fn write<T: crate::backend::native::IntoCpuStorageBuffer + BinaryElement>(
         values: &[T],
         layout: &Layout,
         offsets: impl Iterator<Item = Result<usize>>,

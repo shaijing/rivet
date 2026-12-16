@@ -1,7 +1,10 @@
+//! Shared operation identities, parameters and scalar contracts.
+pub mod attributes;
+pub mod element;
 mod registry;
 pub use registry::OpId;
 
-/// Runtime operation selected by the small CPU kernels.
+/// Element-wise binary operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOp {
     Add,
@@ -12,7 +15,7 @@ pub enum BinaryOp {
     Maximum,
 }
 
-/// Element-wise comparison selected by the CPU backend.
+/// Element-wise comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CmpOp {
     Eq,
@@ -23,7 +26,7 @@ pub enum CmpOp {
     Ge,
 }
 
-/// Reduction selected by the CPU backend.
+/// Reduction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReduceOp {
     Sum,

@@ -1,33 +1,12 @@
 //! One RustFFT plan and one reusable workspace per operation. Signal lanes
 //! can be arbitrarily strided, including zero-stride and overlapping views.
 use super::math::FloatElement;
-use crate::{DType, Error, FftNorm, Result, StftOptions, Storage, StridedIndex, Tensor, WithDType};
+use crate::Shape;
+use crate::backend::native::{CpuElement, CpuInput, CpuOutput};
+use crate::ops::attributes::Transform;
+use crate::{DType, Error, FftNorm, Result, StftOptions, StridedIndex};
 use rustfft::{Fft, FftNum, FftPlanner, num_complex::Complex};
 use std::sync::Arc;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Transform {
-    Real,
-    Complex,
-    Inverse,
-    OneSided,
-    InverseReal,
-}
-
-impl Transform {
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Real => "fft",
-            Self::Complex => "fft_complex",
-            Self::Inverse => "ifft",
-            Self::OneSided => "rfft",
-            Self::InverseReal => "irfft",
-        }
-    }
-    pub(crate) fn complex_input(self) -> bool {
-        matches!(self, Self::Complex | Self::Inverse | Self::InverseReal)
-    }
-}
 
 fn workspace<T: FftNum>(len: usize) -> Result<Vec<Complex<T>>> {
     let mut values = Vec::new();
@@ -86,32 +65,28 @@ impl<T: FftNum + FloatElement> Runner<T> {
     }
 }
 
-fn output<T: WithDType>(
-    x: &Tensor,
+fn output<T: CpuElement>(
+    x: CpuInput<'_>,
     shape: Vec<usize>,
     f: impl FnOnce(&[T], &mut [T]) -> Result<()>,
-) -> Result<Tensor> {
-    let result = Tensor::zeros(shape, x.dtype(), x.device())?;
-    if result.elem_count() == 0 {
-        return Ok(result);
+) -> Result<CpuOutput> {
+    use crate::backend::{BackendDevice, CpuDevice};
+    let shape = Shape::from(shape);
+    let mut storage = CpuDevice.zeros(&shape, x.dtype())?;
+    if !storage.is_empty() {
+        f(x.values::<T>()?, T::cpu_storage_as_mut_slice(&mut storage)?)?;
     }
-    let mut result = result
-        .try_into_exclusive()
-        .map_err(|_| Error::StorageAliasConflict { op: "fft" })?;
-    let Storage::Cpu(storage) = &mut result.storage;
-    let out = T::cpu_storage_as_mut_slice(storage)?;
-    x.with_cpu_storage(|data, _| f(T::cpu_storage_ref_as_slice(data)?, out))?;
-    Ok(result.into_tensor())
+    Ok((storage, shape))
 }
 
 pub(crate) fn transform(
-    x: &Tensor,
+    x: CpuInput<'_>,
     shape: Vec<usize>,
     axis: usize,
     n: usize,
     norm: FftNorm,
     kind: Transform,
-) -> Result<Tensor> {
+) -> Result<CpuOutput> {
     match x.dtype() {
         DType::F32 => signal::<f32>(x, shape, axis, n, norm, kind),
         DType::F64 => signal::<f64>(x, shape, axis, n, norm, kind),
@@ -119,19 +94,19 @@ pub(crate) fn transform(
     }
 }
 
-fn signal<T: WithDType + FftNum + FloatElement>(
-    x: &Tensor,
+fn signal<T: CpuElement + FftNum + FloatElement>(
+    x: CpuInput<'_>,
     shape: Vec<usize>,
     axis: usize,
     n: usize,
     norm: FftNorm,
     kind: Transform,
-) -> Result<Tensor> {
+) -> Result<CpuOutput> {
     let bins = shape[axis];
     let real = kind == Transform::InverseReal;
-    let rank = x.rank() - usize::from(kind.complex_input());
-    let mut dims = x.dims()[..rank].to_vec();
-    let mut strides = x.stride()[..rank].to_vec();
+    let rank = x.layout.dims().len() - usize::from(kind.complex_input());
+    let mut dims = x.layout.dims()[..rank].to_vec();
+    let mut strides = x.layout.stride()[..rank].to_vec();
     let width = dims.remove(axis);
     let step = strides.remove(axis);
     let usable = width.min(if real { n / 2 + 1 } else { n });
@@ -147,14 +122,14 @@ fn signal<T: WithDType + FftNum + FloatElement>(
             matches!(kind, Transform::Inverse | Transform::InverseReal),
         )?;
         let inner = dims[axis..].iter().product::<usize>();
-        let lanes = StridedIndex::new(&dims, &strides, x.layout().start_offset());
+        let lanes = StridedIndex::new(&dims, &strides, x.layout.start_offset());
         for (lane, source) in lanes.enumerate() {
             runner.data.fill(Complex::new(T::zero(), T::zero()));
             for (i, v) in runner.data[..usable].iter_mut().enumerate() {
                 let pos = source + i * step;
                 v.re = values[pos];
                 if kind.complex_input() {
-                    v.im = values[pos + x.stride()[rank]];
+                    v.im = values[pos + x.layout.stride()[rank]];
                 }
             }
             if real {
@@ -180,11 +155,11 @@ fn signal<T: WithDType + FftNum + FloatElement>(
 }
 
 pub(crate) fn frames(
-    x: &Tensor,
+    x: CpuInput<'_>,
     shape: Vec<usize>,
     options: StftOptions,
-    window: Option<&Tensor>,
-) -> Result<Tensor> {
+    window: Option<CpuInput<'_>>,
+) -> Result<CpuOutput> {
     match x.dtype() {
         DType::F32 => stft::<f32>(x, shape, options, window),
         DType::F64 => stft::<f64>(x, shape, options, window),
@@ -192,27 +167,32 @@ pub(crate) fn frames(
     }
 }
 
-fn stft<T: WithDType + FftNum + FloatElement>(
-    x: &Tensor,
+fn stft<T: CpuElement + FftNum + FloatElement>(
+    x: CpuInput<'_>,
     shape: Vec<usize>,
     options: StftOptions,
-    window: Option<&Tensor>,
-) -> Result<Tensor> {
-    let axis = x.rank() - 1;
+    window: Option<CpuInput<'_>>,
+) -> Result<CpuOutput> {
+    let axis = x.layout.dims().len() - 1;
     let (bins, frames) = (shape[axis], shape[axis + 1]);
     let n = options.n_fft;
     let padding = if options.center { n / 2 } else { 0 };
-    let length = x.dims()[axis];
-    let step = x.stride()[axis];
+    let length = x.layout.dims()[axis];
+    let step = x.layout.stride()[axis];
     output::<T>(x, shape, |values, out| {
         if length == 0 {
             return Ok(());
         }
-        let window = window.map(|w| w.to_vec::<T>()).transpose()?;
-        let width = window.as_ref().map_or(n, Vec::len);
+        let width = window.map_or(n, |w| w.layout.elem_count());
+        let window = window
+            .map(|w| {
+                w.values::<T>()
+                    .map(|values| (values, w.layout.start_offset(), w.layout.stride()[0]))
+            })
+            .transpose()?;
         let offset = (n - width) / 2;
         let mut runner = Runner::new(n, options.norm, false)?;
-        for (row, base) in x.layout().block_offsets(axis).enumerate() {
+        for (row, base) in x.layout.block_offsets(axis).enumerate() {
             for frame in 0..frames {
                 let start = frame * options.hop_length;
                 runner.data.fill(Complex::new(T::zero(), T::zero()));
@@ -220,7 +200,8 @@ fn stft<T: WithDType + FftNum + FloatElement>(
                     let index = start + offset + i;
                     if index >= padding && index - padding < length {
                         let x = values[base + (index - padding) * step];
-                        runner.data[offset + i].re = window.as_ref().map_or(x, |w| x * w[i]);
+                        runner.data[offset + i].re =
+                            window.map_or(x, |(w, start, step)| x * w[start + i * step]);
                     }
                 }
                 runner.run(out, row * bins * frames + frame, frames, bins, false);

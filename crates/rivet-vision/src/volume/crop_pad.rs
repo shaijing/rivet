@@ -1,6 +1,6 @@
 use super::{Resize3DConfig, VolumeSample};
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Tensor, TensorElement};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pad3DConfig {
@@ -159,7 +159,7 @@ fn pad_tensor(
     })?)
 }
 
-fn write_pad<T: WithDType>(
+fn write_pad<T: TensorElement>(
     shape: &[usize],
     device: &rivet_core::Device,
     pixels: &[T],

@@ -1,7 +1,8 @@
 //! Feature reductions read each strided row in logical order and apply the
 //! affine parameters immediately before the single output cast.
 use super::math::FloatElement;
-use crate::{CpuStorage, DType, Layout, Result, WithDType};
+use crate::backend::native::CpuElement;
+use crate::{CpuStorage, DType, Layout, Result};
 
 type Input<'a> = (&'a CpuStorage, &'a Layout);
 
@@ -22,14 +23,14 @@ pub(crate) fn feature_norm(
     }
 }
 
-fn elements<T: WithDType + FloatElement>(
+fn elements<T: CpuElement + FloatElement>(
     (storage, x): Input<'_>,
 ) -> Result<impl Iterator<Item = f64> + '_> {
     let data = T::cpu_storage_as_slice(storage)?;
     Ok(x.strided_index().map(|i| data[i].to_f64()))
 }
 
-fn normalize<T: WithDType + FloatElement>(
+fn normalize<T: CpuElement + FloatElement>(
     x: Input<'_>,
     width: usize,
     weight: Option<Input<'_>>,

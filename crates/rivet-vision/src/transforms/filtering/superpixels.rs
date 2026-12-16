@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SuperpixelsConfig {
@@ -181,7 +181,7 @@ fn segment(colors: &[[f64; 3]], h: usize, w: usize, target: usize) -> (Vec<usize
     (connected, count)
 }
 
-fn write<T: WithDType + Into<f64>>(
+fn write<T: TensorElement + Into<f64>>(
     input: &Tensor,
     pixels: &[T],
     scale: f64,

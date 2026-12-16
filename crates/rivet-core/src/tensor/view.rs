@@ -236,7 +236,7 @@ impl Tensor {
                 .checked_mul(repeat)
                 .ok_or(Error::ShapeElementCountOverflow)?;
         }
-        let count = crate::shape::checked_element_count(&dims)?;
+        let count = crate::tensor::checked_element_count(&dims)?;
         if count == 0 {
             let empty = match repeats.iter().position(|&n| n == 0) {
                 Some(dim) => input.narrow(dim, 0, 0)?,
@@ -296,7 +296,7 @@ impl Tensor {
         }
 
         let mut dims = self.dims()[..start].to_vec();
-        let flattened = crate::shape::checked_element_count(&self.dims()[start..=end])?;
+        let flattened = crate::tensor::checked_element_count(&self.dims()[start..=end])?;
         dims.push(flattened);
         dims.extend_from_slice(&self.dims()[end + 1..]);
         self.reshape(dims)

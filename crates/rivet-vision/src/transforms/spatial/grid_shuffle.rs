@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, Generator, Tensor, TensorElement};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +151,7 @@ impl GridShuffleMap {
                 "RandomGridShuffle spatial axes do not match the grid",
             ));
         }
-        fn write<T: WithDType>(
+        fn write<T: TensorElement>(
             input: &Tensor,
             pixels: &[T],
             map: &GridShuffleMap,

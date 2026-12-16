@@ -3,34 +3,8 @@ use super::CpuStorage;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::math::FloatElement;
 use super::utils::{ValidatedValues, map_pair, map_single};
+use crate::ops::attributes::{Pair, Unary};
 use crate::{DType, Error, Layout, Result, StridedIndex};
-
-#[derive(Clone, Copy)]
-pub(crate) enum Unary {
-    Sigmoid,
-    Sin,
-    Cos,
-    Tan,
-    Asin,
-    Acos,
-    Atan,
-    Sinh,
-    Cosh,
-    Tanh,
-    Asinh,
-    Acosh,
-    Atanh,
-    Erf,
-    Deg2Rad,
-    Rad2Deg,
-    Relu,
-    Silu,
-    Gelu,
-    GeluErf,
-    LeakyRelu(f64),
-    Softplus,
-    BitwiseNot,
-}
 
 fn sigmoid(x: f64) -> f64 {
     if x >= 0.0 {
@@ -89,21 +63,6 @@ impl Unary {
             BitwiseNot => unreachable!("integer-only operation"),
         }
     }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Pair {
-    Atan2,
-    Hypot,
-    Remainder,
-    Fmod,
-    FloorDivide,
-    Powi,
-    And,
-    Or,
-    Xor,
-    LeftShift,
-    RightShift,
 }
 
 impl Pair {

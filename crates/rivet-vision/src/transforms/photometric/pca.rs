@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
 
 pub(in crate::transforms) fn fancy_pca(
     input: &Tensor,
@@ -46,7 +46,7 @@ pub(in crate::transforms) fn fancy_pca(
     })?)
 }
 
-fn apply<T: WithDType + Into<f64>>(
+fn apply<T: TensorElement + Into<f64>>(
     input: &Tensor,
     pixels: &[T],
     channels: usize,

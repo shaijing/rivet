@@ -35,8 +35,12 @@ fn taps(
     })
 }
 
-pub(crate) fn resize(x: &Tensor, [oh, ow]: [usize; 2], options: ResizeOptions) -> Result<Tensor> {
-    let [n, c, h, w] = *x.dims() else {
+pub(crate) fn resize(
+    x: CpuInput<'_>,
+    [oh, ow]: [usize; 2],
+    options: ResizeOptions,
+) -> Result<CpuOutput> {
+    let [n, c, h, w] = *x.layout.dims() else {
         unreachable!("canonical image")
     };
     if oh == 0 || ow == 0 {
@@ -60,7 +64,6 @@ pub(crate) fn resize(x: &Tensor, [oh, ow]: [usize; 2], options: ResizeOptions) -
         let rows = axis_table(x, oh, |y| nearest(y, h, oh, exact))?;
         let cols = axis_table(x, ow, |col| nearest(col, w, ow, exact))?;
         return dispatch!(x, |T| image::<T, _>(x, |src| write(
-            x,
             shape,
             options.layout,
             |b, ch, y, col| { src.at(b, ch, rows[y], cols[col]) }
@@ -69,7 +72,6 @@ pub(crate) fn resize(x: &Tensor, [oh, ow]: [usize; 2], options: ResizeOptions) -
     let rows = axis_table(x, oh, |y| taps(y, h, oh, options))?;
     let cols = axis_table(x, ow, |col| taps(col, w, ow, options))?;
     floats!(x, |T| image::<T, _>(x, |src| write(
-        x,
         shape,
         options.layout,
         |b, ch, y, col| {
@@ -110,11 +112,15 @@ fn position(mut coordinate: f64, size: usize, options: GridSampleOptions) -> f64
     }
 }
 
-pub(crate) fn grid(x: &Tensor, grid: &Tensor, options: GridSampleOptions) -> Result<Tensor> {
-    let [n, c, h, w] = *x.dims() else {
+pub(crate) fn grid(
+    x: CpuInput<'_>,
+    grid: CpuInput<'_>,
+    options: GridSampleOptions,
+) -> Result<CpuOutput> {
+    let [n, c, h, w] = *x.layout.dims() else {
         unreachable!("canonical image")
     };
-    let [batches, oh, ow, components] = *grid.dims() else {
+    let [batches, oh, ow, components] = *grid.layout.dims() else {
         unreachable!("canonical grid")
     };
     if n != batches || components != 2 {
@@ -128,7 +134,7 @@ pub(crate) fn grid(x: &Tensor, grid: &Tensor, options: GridSampleOptions) -> Res
     }
     floats!(x, |T| image::<T, _>(x, |src| image::<T, _>(
         grid,
-        |coords| write(x, [n, c, oh, ow], options.layout, |b, ch, y, col| {
+        |coords| write([n, c, oh, ow], options.layout, |b, ch, y, col| {
             let sx = position(ReduceElement::to_f64(coords.at(b, y, col, 0)), w, options);
             let sy = position(ReduceElement::to_f64(coords.at(b, y, col, 1)), h, options);
             let zero = <T as ReduceElement>::zero();

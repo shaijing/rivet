@@ -1,17 +1,15 @@
 use super::{Tensor, Tensor_};
-use crate::backend::native::buffer::AlignedBuffer;
-use crate::dtype::IntoCpuStorageBuffer;
-use crate::storage::{Storage, validate_layout_for_storage};
-use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, WithDType};
+use crate::Storage;
+use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
 use std::ops::Add;
 use std::sync::Arc;
 
 /// Numeric element contract used by [`Tensor::arange`] and
 /// [`Tensor::arange_step`].
 ///
-/// This is deliberately separate from `WithDType`: dtype conversion and
+/// This is deliberately separate from `TensorElement`: dtype conversion and
 /// storage access do not require ordering or arithmetic semantics.
-pub trait RangeElement: WithDType + PartialEq + PartialOrd + Add<Output = Self> {
+pub trait RangeElement: TensorElement + PartialEq + PartialOrd + Add<Output = Self> {
     fn zero() -> Self;
     fn one() -> Self;
     fn checked_add(self, rhs: Self) -> Option<Self>;
@@ -129,19 +127,16 @@ impl Tensor {
         dtype: DType,
         device: Device,
     ) -> Result<Self> {
-        {
-            if storage.dtype() != dtype || !storage.device().same_device(&device) {
-                return Err(if storage.dtype() != dtype {
-                    Error::UnexpectedDType {
-                        expected: dtype,
-                        actual: storage.dtype(),
-                    }
-                } else {
-                    Error::DeviceMismatch
-                });
-            }
-            validate_layout_for_storage(&layout, storage.len())?;
+        if storage.dtype() != dtype {
+            return Err(Error::UnexpectedDType {
+                expected: dtype,
+                actual: storage.dtype(),
+            });
         }
+        if !storage.device().same_device(&device) {
+            return Err(Error::DeviceMismatch);
+        }
+        layout.validate_for_storage(storage.len())?;
         Ok(Self::from_validated_parts(storage, layout, dtype, device))
     }
 
@@ -209,26 +204,9 @@ impl Tensor {
         ))
     }
 
-    /// Creates a CPU tensor from an already aligned, exactly-sized buffer.
-    #[allow(dead_code)]
-    pub(crate) fn from_aligned_buffer<T, S>(
-        buffer: AlignedBuffer<T>,
-        shape: S,
-        device: &Device,
-    ) -> Result<Self>
-    where
-        T: IntoCpuStorageBuffer,
-        S: Into<Shape>,
-    {
-        let shape = shape.into();
-        shape.checked_elem_count()?;
-        let storage = device.storage_from_aligned_buffer(buffer)?;
-        Self::from_exact_owned_storage(storage, shape)
-    }
-
     pub fn from_vec<T, S>(data: Vec<T>, shape: S, device: &Device) -> Result<Self>
     where
-        T: WithDType,
+        T: TensorElement,
         S: Into<Shape>,
     {
         let shape = shape.into();
@@ -239,7 +217,7 @@ impl Tensor {
 
     pub fn from_slice<T, S>(data: &[T], shape: S, device: &Device) -> Result<Self>
     where
-        T: WithDType,
+        T: TensorElement,
         S: Into<Shape>,
     {
         let shape = shape.into();
@@ -271,7 +249,7 @@ impl Tensor {
     /// Creates a tensor filled with one scalar value.
     pub fn full<D, S>(value: D, shape: S, device: &Device) -> Result<Self>
     where
-        D: WithDType,
+        D: TensorElement,
         S: Into<Shape>,
     {
         let shape = shape.into();
@@ -282,7 +260,7 @@ impl Tensor {
     /// Creates a one-dimensional tensor from an iterator.
     pub fn from_iter<D>(iter: impl IntoIterator<Item = D>, device: &Device) -> Result<Self>
     where
-        D: WithDType,
+        D: TensorElement,
     {
         let values = iter.into_iter().collect::<Vec<_>>();
         let len = values.len();
@@ -295,7 +273,7 @@ impl Tensor {
     /// materialize an intermediate `Vec`.
     pub fn from_exact_iter<T, I, S>(iter: I, shape: S, device: &Device) -> Result<Self>
     where
-        T: WithDType,
+        T: TensorElement,
         I: IntoIterator<Item = T>,
         I::IntoIter: ExactSizeIterator,
         S: Into<Shape>,
@@ -314,7 +292,7 @@ impl Tensor {
     /// Creates a tensor directly from an exact-size fallible iterator.
     pub fn from_exact_try_iter<T, I, S>(iter: I, shape: S, device: &Device) -> Result<Self>
     where
-        T: WithDType,
+        T: TensorElement,
         I: IntoIterator<Item = Result<T>>,
         I::IntoIter: ExactSizeIterator,
         S: Into<Shape>,
@@ -335,7 +313,7 @@ impl Tensor {
     /// The callback writes directly into the final aligned allocation.
     pub fn from_exact_fn<T, S, F>(shape: S, device: &Device, fill: F) -> Result<Self>
     where
-        T: WithDType,
+        T: TensorElement,
         S: Into<Shape>,
         F: FnOnce(&mut dyn FnMut(T) -> Result<()>) -> Result<()>,
     {
@@ -349,7 +327,7 @@ impl Tensor {
     /// aligned CPU allocation.
     pub fn from_exact_writer<T, S, F>(shape: S, device: &Device, fill: F) -> Result<Self>
     where
-        T: WithDType,
+        T: TensorElement,
         S: Into<Shape>,
         F: FnOnce(&mut ExactOutput<T>) -> Result<()>,
     {

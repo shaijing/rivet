@@ -1,7 +1,7 @@
 use crate::TextEncoding;
 use crate::errors::{TextResult, invalid};
 use crate::{PaddingDirection, PaddingParams, PaddingStrategy};
-use rivet_core::{DType, Device, Error, ExactOutput, Tensor, WithDType};
+use rivet_core::{DType, Device, Error, ExactOutput, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LabelMode {
@@ -241,7 +241,7 @@ impl PaddedRows<'_> {
         }
     }
 
-    fn fill<T: WithDType + TryFrom<i64>>(
+    fn fill<T: TensorElement + TryFrom<i64>>(
         &self,
         out: &mut ExactOutput<T>,
         pad: i64,
@@ -264,7 +264,7 @@ impl PaddedRows<'_> {
     }
 }
 
-fn cast<T: WithDType + TryFrom<i64>>(value: i64) -> rivet_core::Result<T> {
+fn cast<T: TensorElement + TryFrom<i64>>(value: i64) -> rivet_core::Result<T> {
     T::try_from(value).map_err(|_| Error::IntegerOutOfRange {
         value,
         dtype: T::DTYPE,

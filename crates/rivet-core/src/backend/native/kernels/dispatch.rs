@@ -5,8 +5,9 @@ use super::utils::{
     cmp_scalar_map, mean_all_map, mean_map, reduce_all_map, reduce_map, unary_map, var_map,
     where_map,
 };
+use crate::backend::native::CpuElement;
 use crate::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
-use crate::{DType, Error, Layout, Result, Shape, WithDType};
+use crate::{DType, Error, Layout, Result, Shape};
 
 impl CpuStorage {
     pub(crate) fn binary(
@@ -43,7 +44,7 @@ impl CpuStorage {
         }
     }
 
-    pub(crate) fn binary_scalar<T: WithDType>(
+    pub(crate) fn binary_scalar<T: CpuElement>(
         &self,
         layout: &Layout,
         scalar: T,
@@ -111,7 +112,7 @@ impl CpuStorage {
         }
     }
 
-    pub(crate) fn cmp_scalar<T: WithDType>(
+    pub(crate) fn cmp_scalar<T: CpuElement>(
         &self,
         layout: &Layout,
         scalar: T,

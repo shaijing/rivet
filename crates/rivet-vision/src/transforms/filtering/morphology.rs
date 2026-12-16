@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MorphologicalOperation {
@@ -147,7 +147,7 @@ fn copy_row<T: Copy>(src: &[T], dst: &mut [T], rows: Rows) {
 
 /// A monotone queue over the clipped horizontal window. Strict comparison
 /// keeps the first equal extremum, including the sign of floating-point zero.
-fn horizontal<T: WithDType + PartialOrd, const DILATE: bool>(
+fn horizontal<T: TensorElement + PartialOrd, const DILATE: bool>(
     src: &[T],
     dst: &mut [T],
     shape: Rows,
@@ -198,7 +198,7 @@ fn horizontal<T: WithDType + PartialOrd, const DILATE: bool>(
     }
 }
 
-fn write_sliding<T: WithDType + PartialOrd, const DILATE: bool>(
+fn write_sliding<T: TensorElement + PartialOrd, const DILATE: bool>(
     input: &Tensor,
     values: &[T],
     offset: usize,

@@ -1,7 +1,7 @@
 use super::{VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat};
 use crate::Generator;
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VolumeBorder {
@@ -212,7 +212,7 @@ fn warp_with_rows<Row: Fn(usize) -> [f64; 3]>(
     })?)
 }
 
-fn write_warp<T: WithDType + IntoVolumeFloat, Row: Fn(usize) -> [f64; 3]>(
+fn write_warp<T: TensorElement + IntoVolumeFloat, Row: Fn(usize) -> [f64; 3]>(
     input: &Tensor,
     values: &[T],
     fill: &[T],
@@ -242,7 +242,7 @@ struct WarpGrid<'a, T> {
     border: VolumeBorder,
 }
 
-impl<T: WithDType + IntoVolumeFloat> WarpGrid<'_, T> {
+impl<T: TensorElement + IntoVolumeFloat> WarpGrid<'_, T> {
     fn write_rows<Row: Fn(usize) -> [f64; 3]>(
         &self,
         out: &mut rivet_core::ExactOutput<T>,

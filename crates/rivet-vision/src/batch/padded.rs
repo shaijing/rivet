@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
-use rivet_core::{Device, Error, Tensor, WithDType};
+use rivet_core::{Device, Error, Tensor, TensorElement};
 
 #[derive(Clone, Debug)]
 pub struct PaddedImageBatch {
@@ -11,7 +11,7 @@ pub struct PaddedImageBatch {
 
 /// Collate differently sized images by padding at the bottom and right.
 /// `multiple` rounds the output height and width up independently.
-pub fn pad_image_batch<T: WithDType>(
+pub fn pad_image_batch<T: TensorElement>(
     samples: &[DecodedSample],
     axis_order: ImageAxisOrder,
     multiple: usize,

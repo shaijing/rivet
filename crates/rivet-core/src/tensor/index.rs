@@ -1,5 +1,5 @@
 use super::Tensor;
-use crate::storage::Storage;
+use crate::Storage;
 use crate::{Error, Result, Shape};
 
 impl Tensor {

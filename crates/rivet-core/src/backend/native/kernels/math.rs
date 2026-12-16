@@ -527,12 +527,12 @@ pub(crate) fn norm_map<T: FloatElement>(values: &[T], layout: &Layout) -> Result
     aligned_one(T::from_f64(scale * sum.sqrt()))
 }
 
-pub(crate) fn cumsum_map<T: super::reductions::Number>(
+pub(crate) fn cumsum_map<T: crate::ops::element::Number>(
     values: &[T],
     layout: &Layout,
     dim: usize,
 ) -> Result<AlignedBuffer<T>> {
-    super::reductions::scan_map(values, layout, dim, super::reductions::Scan::Sum)
+    super::reductions::scan_map(values, layout, dim, crate::ops::attributes::Scan::Sum)
         .map(|(values, _)| values)
 }
 

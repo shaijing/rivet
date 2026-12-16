@@ -165,11 +165,17 @@ impl BackendDevice for CpuDevice {
         })
     }
 
-    fn storage_from_vec<T: crate::WithDType>(&self, data: Vec<T>) -> Result<Self::Storage> {
+    fn storage_from_vec<T: crate::backend::native::CpuElement>(
+        &self,
+        data: Vec<T>,
+    ) -> Result<Self::Storage> {
         T::into_cpu_storage(data)
     }
 
-    fn storage_from_slice<T: crate::WithDType>(&self, data: &[T]) -> Result<Self::Storage> {
+    fn storage_from_slice<T: crate::backend::native::CpuElement>(
+        &self,
+        data: &[T],
+    ) -> Result<Self::Storage> {
         T::into_cpu_storage(data.to_vec())
     }
 }

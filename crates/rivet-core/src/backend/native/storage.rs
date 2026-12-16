@@ -1,7 +1,7 @@
 use super::CpuDevice;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use crate::backend::BackendStorage;
-use crate::dtype::IntoCpuStorageBuffer;
+use crate::backend::native::IntoCpuStorageBuffer;
 use crate::{DType, Error, Layout, Result};
 use half::{bf16, f16};
 
@@ -101,7 +101,7 @@ impl BackendStorage for CpuStorage {
     }
 
     fn try_clone(&self, layout: &Layout) -> Result<Self> {
-        crate::storage::validate_layout_for_storage(layout, self.len())?;
+        layout.validate_for_storage(self.len())?;
         Ok(match self {
             Self::U8(v) => Self::U8(v.try_clone()?),
             Self::U32(v) => Self::U32(v.try_clone()?),
@@ -196,7 +196,7 @@ impl CpuStorage {
     /// view. This can be lower than [`Self::base_alignment`] when the view has
     /// a non-zero element offset.
     pub fn effective_alignment(&self, layout: &Layout) -> Result<usize> {
-        crate::storage::validate_layout_for_storage(layout, self.len())?;
+        layout.validate_for_storage(self.len())?;
         if layout.checked_elem_count()? == 0 {
             return Ok(self.base_alignment());
         }
@@ -258,7 +258,7 @@ impl CpuStorage {
         if dtype == self.dtype() {
             return self.copy_logical(layout);
         }
-        crate::storage::validate_layout_for_storage(layout, self.len())?;
+        layout.validate_for_storage(self.len())?;
         macro_rules! convert {
             ($variant:ident, $ty:ty, $convert:expr) => {{
                 let mut builder = AlignedBufferBuilder::new(layout.checked_elem_count()?)?;
@@ -311,3 +311,22 @@ impl CpuValue {
         }
     }
 }
+
+/// Borrowed input to a native kernel. Layout offsets are relative to the whole allocation.
+#[derive(Clone, Copy)]
+pub(crate) struct CpuInput<'a> {
+    pub storage: &'a CpuStorage,
+    pub layout: &'a Layout,
+}
+
+impl<'a> CpuInput<'a> {
+    pub(crate) fn dtype(self) -> DType {
+        self.storage.dtype()
+    }
+    pub(crate) fn values<T: super::CpuElement>(self) -> Result<&'a [T]> {
+        T::cpu_storage_as_slice(self.storage)
+    }
+}
+
+/// A newly allocated contiguous output and its logical shape.
+pub(crate) type CpuOutput = (CpuStorage, crate::Shape);

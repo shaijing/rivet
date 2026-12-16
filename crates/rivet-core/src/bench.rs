@@ -6,7 +6,7 @@
 use crate::backend::native::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use crate::backend::native::kernels::linalg::{self, Input};
 use crate::backend::native::kernels::utils::ValidatedValues;
-use crate::storage::validate_layout_for_storage;
+
 use crate::{Error, Layout, Result};
 
 /// Builds an aligned buffer by writing one byte at a time.
@@ -35,7 +35,7 @@ pub fn builder_extend_from_slice(values: &[u8]) -> Result<usize> {
 
 /// Sums a strided view using a checked slice lookup for every element.
 pub fn sum_per_element_get(values: &[u8], layout: &Layout) -> Result<u64> {
-    validate_layout_for_storage(layout, values.len())?;
+    layout.validate_for_storage(values.len())?;
     let mut sum = 0u64;
     for offset in layout.strided_index() {
         sum += u64::from(*values.get(offset).ok_or(Error::StorageOutOfBounds)?);

@@ -6,7 +6,7 @@ pub mod native;
 
 pub use native::{CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef};
 
-use crate::{DType, Error, Layout, OpId, Result, Shape, WithDType};
+use crate::{DType, Error, Layout, OpId, Result, Shape, TensorElement};
 
 /// Backend-owned allocations and layout-aware storage operations.
 pub trait BackendStorage: Send + Sync + Sized + 'static {
@@ -45,7 +45,7 @@ pub trait BackendDevice: Clone + Send + Sync + 'static {
 
     fn ones(&self, shape: &Shape, dtype: DType) -> Result<Self::Storage>;
 
-    fn storage_from_vec<T: WithDType>(&self, data: Vec<T>) -> Result<Self::Storage>;
+    fn storage_from_vec<T: TensorElement>(&self, data: Vec<T>) -> Result<Self::Storage>;
 
-    fn storage_from_slice<T: WithDType>(&self, data: &[T]) -> Result<Self::Storage>;
+    fn storage_from_slice<T: TensorElement>(&self, data: &[T]) -> Result<Self::Storage>;
 }

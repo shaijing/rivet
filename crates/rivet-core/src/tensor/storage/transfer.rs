@@ -1,0 +1,15 @@
+use crate::{Device, backend::BackendStorage};
+use crate::{Layout, Result, Storage};
+
+impl Storage {
+    /// Copies a logical view to a target device as a new contiguous storage.
+    pub(crate) fn to_device(&self, layout: &Layout, device: &Device) -> Result<Self> {
+        // Explicit pairs force each new cross-backend route to choose a
+        // transport or return UnsupportedBackendOperation.
+        match (self, device) {
+            (Self::Cpu(storage), Device::Cpu) => {
+                Ok(Self::Cpu(storage.copy_to(layout, &crate::CpuDevice)?))
+            }
+        }
+    }
+}

@@ -2,7 +2,8 @@
 //! remapping. Each unaffected inner run keeps its original element stride.
 use super::CpuStorage;
 use super::utils::ValidatedValues;
-use crate::{Layout, PadMode, Result, Shape, WithDType};
+use crate::backend::native::CpuElement;
+use crate::{Layout, PadMode, Result, Shape};
 
 #[derive(Clone, Copy)]
 enum Mode<T> {
@@ -66,7 +67,7 @@ impl CpuStorage {
     }
 }
 
-pub(crate) fn pad_constant<T: WithDType>(
+pub(crate) fn pad_constant<T: CpuElement>(
     values: &[T],
     layout: &Layout,
     shape: &Shape,
@@ -76,7 +77,7 @@ pub(crate) fn pad_constant<T: WithDType>(
     pad(values, layout, shape, widths, Mode::Constant(fill))
 }
 
-fn pad<T: WithDType>(
+fn pad<T: CpuElement>(
     values: &[T],
     layout: &Layout,
     shape: &Shape,

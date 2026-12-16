@@ -2,35 +2,10 @@
 use super::CpuStorage;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::utils::{ReduceElement, ValidatedValues};
-use crate::dtype::IntoCpuStorageBuffer;
+use crate::backend::native::IntoCpuStorageBuffer;
+use crate::ops::attributes::{Order, Outputs};
 use crate::{Error, Layout, Result, StridedIndex};
 use std::cmp::Ordering;
-
-#[derive(Clone, Copy)]
-pub(crate) enum Outputs {
-    Values,
-    Indices,
-    Both,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Order {
-    Select {
-        k: usize,
-        descending: bool,
-        sorted: bool,
-    },
-    Extreme {
-        min: bool,
-    },
-    Median,
-    Quantile(f64),
-    NanExtreme {
-        min: bool,
-    },
-    NanSum,
-    NanMean,
-}
 
 impl CpuStorage {
     pub(crate) fn order(

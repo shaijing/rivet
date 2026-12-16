@@ -88,19 +88,19 @@ impl Axis {
 }
 
 pub(crate) fn conv(
-    x: &Tensor,
-    weight: &Tensor,
-    bias: Option<&Tensor>,
+    x: CpuInput<'_>,
+    weight: CpuInput<'_>,
+    bias: Option<CpuInput<'_>>,
     options: ConvOptions<2>,
     transpose: bool,
-) -> Result<Tensor> {
-    let [a, b, kh, kw] = *weight.dims() else {
+) -> Result<CpuOutput> {
+    let [a, b, kh, kw] = *weight.layout.dims() else {
         return Err(Error::InvalidRank {
             expected: 4,
-            actual: weight.rank(),
+            actual: weight.layout.dims().len(),
         });
     };
-    let [batch, channels, h, w] = *x.dims() else {
+    let [batch, channels, h, w] = *x.layout.dims() else {
         unreachable!("canonical image")
     };
     let groups = options.groups;
@@ -124,7 +124,7 @@ pub(crate) fn conv(
         a
     };
     let per_output = outputs / groups;
-    if bias.is_some_and(|b| b.dims() != [outputs]) {
+    if bias.is_some_and(|b| b.layout.dims() != [outputs]) {
         return Err(invalid(
             "conv",
             "bias must contain one value per output channel",
@@ -142,7 +142,7 @@ pub(crate) fn conv(
         weight,
         |weights| {
             let run = |bias: Option<(&[T], &Layout)>| {
-                write(x, shape, options.layout, |n, oc, y, column| {
+                write(shape, options.layout, |n, oc, y, column| {
                     let mut sum = bias.map_or(0., |(v, l)| {
                         ReduceElement::to_f64(v[l.start_offset() + oc * l.stride()[0]])
                     });
@@ -166,39 +166,33 @@ pub(crate) fn conv(
                 })
             };
             match bias {
-                Some(b) => b.with_cpu_storage(|storage, l| {
-                    run(Some((T::cpu_storage_ref_as_slice(storage)?, l)))
-                }),
+                Some(b) => run(Some((b.values::<T>()?, b.layout))),
                 None => run(None),
             }
         }
     )))
 }
 
-pub(crate) fn fold(x: &Tensor, windows: &Layout, shape: &[usize]) -> Result<Tensor> {
-    let mut output = Tensor::zeros(shape, x.dtype(), x.device())?
-        .try_into_exclusive()
-        .map_err(|_| Error::StorageAliasConflict { op: "fold" })?;
-    let crate::Storage::Cpu(storage) = &mut output.storage;
-    x.with_cpu_storage(|input, layout| {
-        dispatch!(x, |T| {
-            let values = T::cpu_storage_ref_as_slice(input)?;
-            let dst = T::cpu_storage_as_mut_slice(storage)?;
-            for (i, j) in layout.strided_index().zip(windows.strided_index()) {
-                dst[j] = dst[j].add(values[i]);
-            }
-            Ok(())
-        })
-    })?;
-    Ok(output.into_tensor())
+pub(crate) fn fold(x: CpuInput<'_>, windows: &Layout, shape: &[usize]) -> Result<CpuOutput> {
+    use crate::backend::{BackendDevice, CpuDevice};
+    let shape = Shape::from(shape);
+    let mut output = CpuDevice.zeros(&shape, x.dtype())?;
+    dispatch!(x, |T| {
+        let values = x.values::<T>()?;
+        let dst = T::cpu_storage_as_mut_slice(&mut output)?;
+        for (i, j) in x.layout.strided_index().zip(windows.strided_index()) {
+            dst[j] = dst[j].add(values[i]);
+        }
+    });
+    Ok((output, shape))
 }
 
 pub(crate) fn fold_image(
-    x: &Tensor,
+    x: CpuInput<'_>,
     [h, w]: [usize; 2],
     [kh, kw]: [usize; 2],
     options: ConvOptions<2>,
-) -> Result<Tensor> {
+) -> Result<CpuOutput> {
     if options.groups != 1 || options.output_padding != [0, 0] {
         return Err(invalid(
             "fold2d",
@@ -208,7 +202,7 @@ pub(crate) fn fold_image(
     if h == 0 || w == 0 {
         return Err(invalid("fold2d", "output size must be positive"));
     }
-    let [n, depth, locations] = *x.dims() else {
+    let [n, depth, locations] = *x.layout.dims() else {
         unreachable!("canonical columns")
     };
     let oh = Axis::new(h, kh, options, 0).output(false, 0)?;
@@ -223,29 +217,22 @@ pub(crate) fn fold_image(
     let c = depth / area;
     let rows = Axis::new(oh, kh, options, 0);
     let cols = Axis::new(ow, kw, options, 1);
-    x.with_cpu_storage(|storage, l| {
-        let [sn, sc, sl] = *l.stride() else {
-            unreachable!("canonical columns")
-        };
-        dispatch!(x, |T| {
-            let values = T::cpu_storage_ref_as_slice(storage)?;
-            write(
-                x,
-                [n, c, h, w],
-                options.layout,
-                |batch, channel, y, column| {
-                    let mut sum = <T as ReduceElement>::zero();
-                    for (ky, iy) in rows.taps(y, true) {
-                        for (kx, ix) in cols.taps(column, true) {
-                            let row = (channel * kh + ky) * kw + kx;
-                            let index =
-                                l.start_offset() + batch * sn + row * sc + (iy * ow + ix) * sl;
-                            sum = sum.add(values[index]);
-                        }
-                    }
-                    sum
-                },
-            )
+    let l = x.layout;
+    let [sn, sc, sl] = *l.stride() else {
+        unreachable!("canonical columns")
+    };
+    dispatch!(x, |T| {
+        let values = x.values::<T>()?;
+        write([n, c, h, w], options.layout, |batch, channel, y, column| {
+            let mut sum = <T as ReduceElement>::zero();
+            for (ky, iy) in rows.taps(y, true) {
+                for (kx, ix) in cols.taps(column, true) {
+                    let row = (channel * kh + ky) * kw + kx;
+                    let index = l.start_offset() + batch * sn + row * sc + (iy * ow + ix) * sl;
+                    sum = sum.add(values[index]);
+                }
+            }
+            sum
         })
     })
 }

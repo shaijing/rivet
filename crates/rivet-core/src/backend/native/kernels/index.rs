@@ -233,7 +233,7 @@ pub fn index_select_map<T: Copy, I: IndexElement>(
     output_dims[dim] = indexes_layout.dims()[0];
     let values = ValidatedValues::new(values, values_layout)?;
     let indexes = ValidatedValues::new(indexes, indexes_layout)?;
-    let output_len = crate::shape::checked_element_count(&output_dims)?;
+    let output_len = crate::tensor::checked_element_count(&output_dims)?;
     let axis_size = values_layout.dims()[dim];
     if output_len != 0 && axis_size == 0 {
         // A nonempty result implies at least one requested index.

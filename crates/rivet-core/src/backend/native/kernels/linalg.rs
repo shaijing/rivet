@@ -1,7 +1,7 @@
 //! Typed fused linear algebra. All writes target final aligned storage.
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
-use crate::dtype::IntoCpuStorageBuffer;
-use crate::storage::validate_layout_for_storage;
+use crate::backend::native::IntoCpuStorageBuffer;
+
 use crate::{Error, Layout, Result};
 use std::ops::{Add, Div, Mul, Sub};
 
@@ -81,7 +81,7 @@ pub(crate) struct Input<'a, T> {
 
 impl<'a, T: Copy> Input<'a, T> {
     pub(crate) fn new(values: &'a [T], layout: &'a Layout) -> Result<Self> {
-        validate_layout_for_storage(layout, values.len())?;
+        layout.validate_for_storage(values.len())?;
         Ok(Self { values, layout })
     }
 
@@ -1390,7 +1390,8 @@ impl_float!(
 #[cfg(test)]
 mod output_bounds_tests {
     use super::*;
-    use extensions::{RankOptions, RankUpdate, rank_update_into};
+    use crate::ops::attributes::{RankOptions, RankUpdate};
+    use extensions::rank_update_into;
 
     #[test]
     fn output_span_and_shape_errors_precede_any_writes() {

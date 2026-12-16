@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffusionAlgorithm {
@@ -170,7 +170,7 @@ impl DitheringConfig {
         })?)
     }
 
-    fn write<T: WithDType + Into<f64>>(
+    fn write<T: TensorElement + Into<f64>>(
         &self,
         input: &Tensor,
         pixels: &[T],
@@ -330,7 +330,7 @@ pub(in crate::transforms) fn halftone(
     })?)
 }
 
-fn write_halftone<T: WithDType + Into<f64>>(
+fn write_halftone<T: TensorElement + Into<f64>>(
     input: &Tensor,
     pixels: &[T],
     size: usize,

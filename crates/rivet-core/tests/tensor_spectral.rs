@@ -47,6 +47,19 @@ fn stft_window_and_short_signal() -> Result<()> {
     let w = Tensor::from_slice(&[1f32, 2.], [2], &CPU)?;
     let output = x.stft(options, Some(&w))?;
     assert_eq!(output.dims(), [2, 3, 2]);
+    let strided = Tensor::from_slice(&[0f32, 1., 0., 2.], (2, 2), &CPU)?
+        .narrow(1, 1, 1)?
+        .squeeze(1)?;
+    assert_eq!(
+        x.stft(options, Some(&strided))?.to_vec::<f32>()?,
+        output.to_vec::<f32>()?
+    );
+    let repeated = w.narrow(0, 0, 1)?.broadcast_as([2])?;
+    let ones = Tensor::ones([2], x.dtype(), &CPU)?;
+    assert_eq!(
+        x.stft(options, Some(&repeated))?.to_vec::<f32>()?,
+        x.stft(options, Some(&ones))?.to_vec::<f32>()?
+    );
     assert_eq!(
         output.to_vec::<f32>()?,
         [5., 0., 8., 0., 11., 0., -3., 0., -4., 0., -5., 0.]

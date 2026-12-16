@@ -1,7 +1,7 @@
 use super::{VolumeSample, resample::IntoVolumeFloat};
 use crate::errors::{RivetResult, invalid_argument};
 use crate::{Generator, transforms::degradation::frequency::Fft3};
-use rivet_core::{CpuStorageRef, DType, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Tensor, TensorElement};
 use rustfft::num_complex::Complex64;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,7 +103,7 @@ fn spectral_filter(
     })?
 }
 
-fn reconstruct<T: WithDType + IntoVolumeFloat>(
+fn reconstruct<T: TensorElement + IntoVolumeFloat>(
     input: &Tensor,
     pixels: &[T],
     shape: [usize; 3],
@@ -214,7 +214,7 @@ impl VolumeSample {
     }
 }
 
-fn ghost_lines<T: WithDType + IntoVolumeFloat>(
+fn ghost_lines<T: TensorElement + IntoVolumeFloat>(
     input: &Tensor,
     pixels: &[T],
     length: usize,

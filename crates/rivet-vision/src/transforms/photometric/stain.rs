@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{contiguous_values, photometric::pca::diagonalize};
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, WithDType};
+use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
 
 type Vector = [f64; 3];
 
@@ -216,7 +216,7 @@ impl HEStainConfig {
         })?)
     }
 
-    fn write<T: WithDType + Into<f64>>(
+    fn write<T: TensorElement + Into<f64>>(
         self,
         input: &Tensor,
         pixels: &[T],

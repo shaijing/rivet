@@ -1,4 +1,4 @@
-use crate::dtype::DType;
+use crate::DType;
 
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]

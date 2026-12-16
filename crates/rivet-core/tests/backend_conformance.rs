@@ -296,3 +296,24 @@ fn cpu_registry_matches_execution() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn frontend_layout_validates_element_offsets() -> Result<()> {
+    use rivet_core::tensor::{Layout, Shape, TensorElement, WithDType};
+    fn dtype_of<T: WithDType>() -> DType {
+        T::DTYPE
+    }
+    fn round_trip<T: TensorElement>(value: T) -> Result<T> {
+        Tensor::from_slice(&[value], (), &Device::Cpu)?.to_scalar()
+    }
+    assert_eq!(dtype_of::<i64>(), DType::I64);
+    assert_eq!(round_trip(i64::MAX)?, i64::MAX);
+    let view = Layout::new(Shape::from([2, 3]), vec![4, 0], 2)?;
+    view.validate_for_storage(7)?;
+    assert!(matches!(
+        view.validate_for_storage(6),
+        Err(Error::StorageOutOfBounds)
+    ));
+    Layout::new(Shape::from([0]), vec![1], 99)?.validate_for_storage(0)?;
+    Ok(())
+}

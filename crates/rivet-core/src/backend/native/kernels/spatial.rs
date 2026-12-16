@@ -1,6 +1,8 @@
 //! Direct CPU kernels over strided image and signal views.
 use super::utils::ReduceElement;
-use crate::{DType, Error, Layout, Pool2dOptions, Result, SpatialLayout, Tensor, WithDType};
+use crate::Shape;
+use crate::backend::native::{CpuElement, CpuInput, CpuOutput};
+use crate::{DType, Error, Layout, Pool2dOptions, Result, SpatialLayout};
 use std::ops::Range;
 
 macro_rules! dispatch {
@@ -54,8 +56,8 @@ fn invalid(op: &'static str, reason: &'static str) -> Error {
 
 // Compute geometry once per axis, shared by every batch, channel and
 // orthogonal coordinate. The table contains no image samples.
-fn axis_table<T>(x: &Tensor, size: usize, compute: impl Fn(usize) -> T) -> Result<Vec<T>> {
-    if x.elem_count() == 0 {
+fn axis_table<T>(x: CpuInput<'_>, size: usize, compute: impl Fn(usize) -> T) -> Result<Vec<T>> {
+    if x.layout.elem_count() == 0 {
         return Ok(Vec::new());
     }
     let layout =
@@ -86,32 +88,34 @@ impl<T: Copy> Image<'_, T> {
     }
 }
 
-fn image<T: WithDType, R>(x: &Tensor, f: impl FnOnce(Image<'_, T>) -> Result<R>) -> Result<R> {
-    x.with_cpu_storage(|storage, layout| {
-        let strides = layout.stride().try_into().map_err(|_| Error::InvalidRank {
-            expected: 4,
-            actual: x.rank(),
-        })?;
-        f(Image {
-            data: T::cpu_storage_ref_as_slice(storage)?,
-            offset: layout.start_offset(),
-            strides,
-        })
+fn image<T: CpuElement, R>(
+    x: CpuInput<'_>,
+    f: impl FnOnce(Image<'_, T>) -> Result<R>,
+) -> Result<R> {
+    let layout = x.layout;
+    let strides = layout.stride().try_into().map_err(|_| Error::InvalidRank {
+        expected: 4,
+        actual: x.layout.dims().len(),
+    })?;
+    f(Image {
+        data: x.values::<T>()?,
+        offset: layout.start_offset(),
+        strides,
     })
 }
 
-fn write<T: WithDType>(
-    x: &Tensor,
+fn write<T: CpuElement>(
     [n, c, h, w]: [usize; 4],
     layout: SpatialLayout,
     mut value: impl FnMut(usize, usize, usize, usize) -> T,
-) -> Result<Tensor> {
+) -> Result<CpuOutput> {
     let shape = match layout {
         SpatialLayout::ChannelsFirst => [n, c, h, w],
         SpatialLayout::ChannelsLast => [n, h, w, c],
     };
-    Tensor::from_exact_writer(shape, x.device(), |out| {
-        if shape.contains(&0) {
+    let shape = Shape::from(shape);
+    let storage = T::into_cpu_storage_writer(shape.checked_elem_count()?, |out| {
+        if shape.dims().contains(&0) {
             return Ok(());
         }
         match layout {
@@ -139,7 +143,8 @@ fn write<T: WithDType>(
             }
         }
         Ok(())
-    })
+    })?;
+    Ok((storage, shape))
 }
 
 fn forward_len(
@@ -169,14 +174,18 @@ fn forward_len(
     Ok((padded - span) / stride + 1)
 }
 
-pub(crate) fn pool(x: &Tensor, options: Pool2dOptions, average: Option<bool>) -> Result<Tensor> {
+pub(crate) fn pool(
+    x: CpuInput<'_>,
+    options: Pool2dOptions,
+    average: Option<bool>,
+) -> Result<CpuOutput> {
     let mut output = [0; 2];
     for (i, n) in output.iter_mut().enumerate() {
         if options.padding[i] > options.kernel_size[i] / 2 {
             return Err(invalid("pool2d", "padding exceeds half the kernel"));
         }
         *n = forward_len(
-            x.dims()[2 + i],
+            x.layout.dims()[2 + i],
             options.kernel_size[i],
             options.stride[i],
             options.padding[i],
@@ -191,23 +200,23 @@ pub(crate) fn pool(x: &Tensor, options: Pool2dOptions, average: Option<bool>) ->
     let range = |axis: usize, i: usize| {
         let start = i * options.stride[axis];
         let pad = options.padding[axis];
-        let end = (start + options.kernel_size[axis] - pad).min(x.dims()[axis + 2]);
+        let end = (start + options.kernel_size[axis] - pad).min(x.layout.dims()[axis + 2]);
         start.saturating_sub(pad)..end
     };
     pool_windows(x, output, options.layout, average.is_some(), divisor, range)
 }
 
 pub(crate) fn adaptive(
-    x: &Tensor,
+    x: CpuInput<'_>,
     output: [usize; 2],
     layout: SpatialLayout,
     avg: bool,
-) -> Result<Tensor> {
+) -> Result<CpuOutput> {
     if output.contains(&0) {
         return Err(invalid("adaptive_pool2d", "output size must be positive"));
     }
     let range = |axis: usize, i: usize| {
-        let size = x.dims()[axis + 2] as u128;
+        let size = x.layout.dims()[axis + 2] as u128;
         let count = output[axis] as u128;
         let start = i as u128 * size / count;
         let end = ((i as u128 + 1) * size).div_ceil(count);
@@ -223,16 +232,15 @@ pub(crate) fn adaptive(
 }
 
 fn pool_windows(
-    x: &Tensor,
+    x: CpuInput<'_>,
     [h, w]: [usize; 2],
     layout: SpatialLayout,
     avg: bool,
     divisor: Option<f64>,
     range: impl Fn(usize, usize) -> Range<usize>,
-) -> Result<Tensor> {
-    let dims = [x.dims()[0], x.dims()[1], h, w];
+) -> Result<CpuOutput> {
+    let dims = [x.layout.dims()[0], x.layout.dims()[1], h, w];
     dispatch!(x, |T| image::<T, _>(x, |img| write(
-        x,
         dims,
         layout,
         |n, c, y, column| {

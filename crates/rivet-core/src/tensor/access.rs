@@ -1,7 +1,7 @@
 use super::{ExclusiveTensor, Tensor, Tensor_, TensorId};
+use crate::Storage;
 use crate::backend::CpuStorageRef;
-use crate::storage::Storage;
-use crate::{DType, Error, Layout, Result, WithDType};
+use crate::{DType, Error, Layout, Result, TensorElement};
 use std::sync::Arc;
 
 /// Validated, read-only CPU tensor metadata. The pointer is valid only while
@@ -185,25 +185,19 @@ impl Tensor {
     /// The pointer is valid only while this tensor keeps the backing storage
     /// alive. For an empty storage it is dangling and must not be dereferenced.
     pub fn storage_base_ptr(&self) -> *const u8 {
-        match self.storage() {
-            Storage::Cpu(storage) => storage.base_ptr(),
-        }
+        self.storage().base_ptr()
     }
 
     /// Returns the alignment guaranteed for the backing allocation.
     pub fn storage_alignment(&self) -> usize {
-        match self.storage() {
-            Storage::Cpu(storage) => storage.base_alignment(),
-        }
+        self.storage().base_alignment()
     }
 
     /// Returns the guaranteed alignment of this view's first logical element.
     /// A non-zero view offset can reduce alignment even when its backing
     /// allocation remains highly aligned.
     pub fn effective_alignment(&self) -> Result<usize> {
-        match self.storage() {
-            Storage::Cpu(storage) => storage.effective_alignment(self.layout()),
-        }
+        self.storage().effective_alignment(self.layout())
     }
 
     /// Returns whether two tensor handles refer to the same backing storage.
@@ -225,14 +219,8 @@ impl Tensor {
 
     /// Extracts values in logical row-major order, independent of the view's
     /// physical storage order.
-    pub fn to_vec<T: WithDType>(&self) -> Result<Vec<T>> {
-        let storage = self.storage();
-        match storage {
-            Storage::Cpu(storage) => {
-                let values = T::cpu_storage_ref_as_slice(storage.as_ref())?;
-                logical_values(values, self.layout())
-            }
-        }
+    pub fn to_vec<T: TensorElement>(&self) -> Result<Vec<T>> {
+        logical_values(self.storage().as_slice::<T>()?, self.layout())
     }
 
     /// Visits values in logical row-major order without allocating a second
@@ -240,16 +228,11 @@ impl Tensor {
     /// cannot mutate or retain a reference to tensor storage.
     pub fn for_each<T, F>(&self, mut f: F) -> Result<()>
     where
-        T: WithDType,
+        T: TensorElement,
         F: FnMut(T),
     {
-        match self.storage() {
-            Storage::Cpu(storage) => {
-                let values = T::cpu_storage_ref_as_slice(storage.as_ref())?;
-                for value in logical_values(values, self.layout())? {
-                    f(value);
-                }
-            }
+        for value in self.to_vec::<T>()? {
+            f(value);
         }
         Ok(())
     }
@@ -267,7 +250,7 @@ impl Tensor {
 
     /// Reads one element from a rank-1 tensor without constructing a scalar
     /// view or allocating a temporary vector.
-    pub fn read_scalar_at<T: WithDType>(&self, index: usize) -> Result<T> {
+    pub fn read_scalar_at<T: TensorElement>(&self, index: usize) -> Result<T> {
         if self.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -286,20 +269,19 @@ impl Tensor {
                     .ok_or(Error::StorageOutOfBounds)?,
             )
             .ok_or(Error::StorageOutOfBounds)?;
-        self.with_cpu_storage(|storage, _| {
-            T::cpu_storage_ref_as_slice(storage)?
-                .get(physical_index)
-                .copied()
-                .ok_or(Error::StorageOutOfBounds)
-        })
+        self.storage()
+            .as_slice::<T>()?
+            .get(physical_index)
+            .copied()
+            .ok_or(Error::StorageOutOfBounds)
     }
 
-    pub fn to_vec0<T: WithDType>(&self) -> Result<T> {
+    pub fn to_vec0<T: TensorElement>(&self) -> Result<T> {
         self.to_scalar()
     }
 
     /// Extracts the only value from a rank-0 tensor.
-    pub fn to_scalar<T: WithDType>(&self) -> Result<T> {
+    pub fn to_scalar<T: TensorElement>(&self) -> Result<T> {
         if self.rank() != 0 {
             return Err(Error::InvalidRank {
                 expected: 0,
@@ -312,7 +294,7 @@ impl Tensor {
             .ok_or(Error::StorageOutOfBounds)
     }
 
-    pub fn to_vec1<T: WithDType>(&self) -> Result<Vec<T>> {
+    pub fn to_vec1<T: TensorElement>(&self) -> Result<Vec<T>> {
         if self.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -322,7 +304,7 @@ impl Tensor {
         self.to_vec()
     }
 
-    pub fn to_vec2<T: WithDType>(&self) -> Result<Vec<Vec<T>>> {
+    pub fn to_vec2<T: TensorElement>(&self) -> Result<Vec<Vec<T>>> {
         if self.rank() != 2 {
             return Err(Error::InvalidRank {
                 expected: 2,
@@ -340,7 +322,7 @@ impl Tensor {
         Ok(rows)
     }
 
-    pub fn to_vec3<T: WithDType>(&self) -> Result<Vec<Vec<Vec<T>>>> {
+    pub fn to_vec3<T: TensorElement>(&self) -> Result<Vec<Vec<Vec<T>>>> {
         if self.rank() != 3 {
             return Err(Error::InvalidRank {
                 expected: 3,
@@ -372,6 +354,13 @@ impl Tensor {
 
     pub fn flatten_all(&self) -> Result<Self> {
         self.reshape(vec![self.elem_count()])
+    }
+
+    pub(super) fn with_storage<R>(
+        &self,
+        f: impl FnOnce(&Storage, &Layout) -> Result<R>,
+    ) -> Result<R> {
+        f(self.storage(), self.layout())
     }
 
     pub(super) fn storage(&self) -> &Storage {

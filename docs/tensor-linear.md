@@ -1,6 +1,6 @@
 # Tensor diagonals, vector statistics and linear algebra
 
-The [Rust Tensor API](../crates/rivet-core/src/tensor/linear.rs) implements
+The [Rust Tensor API](../crates/rivet-core/src/tensor/ops/linear.rs) implements
 the [Python Tensor methods](../crates/rivet-python/src/tensor/linear.rs).
 Rust methods take zero-based axes. Python accepts negative axes.
 
