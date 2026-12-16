@@ -1,7 +1,7 @@
 //! CPU capabilities in OpId order. The frontend owns operation identity.
 use super::{
     device,
-    dispatch::{CpuKernel, KernelDispatch},
+    dispatch::{CpuKernel, KernelFn},
     kernels, storage,
 };
 use crate::backend::KernelDef;
@@ -13,31 +13,21 @@ pub(super) const ALL: &[DType] = &[U8, U32, I16, I32, I64, BF16, F16, F32, F64];
 pub(super) const MASK: &[DType] = &[U8];
 pub(super) const F32_F64: &[DType] = &[F32, F64];
 
+// Use Op: Signature(function) to bind a typed implementation in its family.
 macro_rules! cpu_kernels {
-    (@dispatch $id:ident Factory) => {K::Factory(crate::backend::native::dispatch::stateful::FactoryKernel::$id)};
-    (@dispatch $id:ident Exclusive) => {K::Exclusive(crate::backend::native::dispatch::stateful::ExclusiveKernel::$id)};
-    (@dispatch $id:ident Structured) => {K::Structured(crate::backend::native::dispatch::structured::StructuredKernel::$id)};
-    (@dispatch $id:ident) => { K::Typed };
-    (@dispatch $id:ident BinaryScalar($op:ident)) => { K::BinaryScalar(crate::BinaryOp::$op) };
-    (@dispatch $id:ident CompareScalar($op:ident)) => { K::CompareScalar(crate::CmpOp::$op) };
-    (@dispatch $id:ident Scan($op:ident)) => { K::Scan(crate::tensor::ops::Scan::$op) };
-    (@dispatch $id:ident Elementwise) => {K::Elementwise(crate::tensor::ops::ElementwiseOp::$id)};
-    (@dispatch $id:ident Pair) => {K::Pair(crate::tensor::ops::Pair::$id)};
-    (@dispatch $id:ident BinaryOp) => {K::BinaryOp(crate::BinaryOp::$id)};
-    (@dispatch $id:ident UnaryOp) => {K::UnaryOp(crate::UnaryOp::$id)};
-    (@dispatch $id:ident CmpOp) => {K::CmpOp(crate::CmpOp::$id)};
-    (@dispatch $id:ident $kind:ident) => { K::$kind };
-    ($name:ident; $($types:ident => [$($id:ident $(: $kind:ident $(($op:ident))?)?),+ $(,)?]),+ $(,)?) => {
+    (@bind) => { crate::backend::native::dispatch::KernelFn::Typed };
+    (@bind $kind:ident($fun:path)) => {
+        crate::backend::native::dispatch::KernelFn::$kind($fun)
+    };
+    (@bind $kind:ident($fun:path, $arg:expr)) => {
+        crate::backend::native::dispatch::KernelFn::$kind(|id, inputs, args| $fun(id, inputs, args, $arg))
+    };
+    ($name:ident; $($types:ident => [$($id:ident $(: $kind:ident($fun:path $(, $arg:expr)?))?),+ $(,)?]),+ $(,)?) => {
         pub(super) const $name: &[crate::backend::native::registry::Registration] = &[
-            $($(crate::backend::native::registry::Registration {
-                definition: crate::backend::KernelDef::new(
-                    crate::OpId::$id, crate::backend::native::registry::$types,
-                ),
-                dispatch: {
-                    use crate::backend::native::dispatch::KernelDispatch as K;
-                    cpu_kernels!(@dispatch $id $($kind $(($op))?)?)
-                },
-            },)+)+
+            $($(crate::backend::native::registry::Registration::new(
+                crate::OpId::$id, crate::backend::native::registry::$types,
+                cpu_kernels!(@bind $($kind($fun $(, $arg)?))?)
+            ),)+)+
         ];
     };
 }
@@ -84,7 +74,20 @@ const fn composite_dtypes(op: OpId) -> Option<&'static [DType]> {
 
 pub(super) struct Registration {
     pub(super) definition: KernelDef,
-    pub(super) dispatch: KernelDispatch,
+    pub(super) execute: KernelFn,
+}
+
+impl Registration {
+    pub(super) const fn new(id: OpId, dtypes: &'static [DType], execute: KernelFn) -> Self {
+        Self {
+            definition: KernelDef {
+                signature: execute.signature(),
+                function_bound: !matches!(execute, KernelFn::Typed),
+                ..KernelDef::new(id, dtypes)
+            },
+            execute,
+        }
+    }
 }
 
 const COUNT: usize = OpId::ALL.len();
@@ -92,7 +95,7 @@ const COUNT: usize = OpId::ALL.len();
 // Both projections are populated together and checked against OP_DEFS at compile time.
 struct Registry {
     definitions: [Option<KernelDef>; COUNT],
-    selectors: [KernelDispatch; COUNT],
+    bindings: [KernelFn; COUNT],
 }
 
 const fn register(table: &mut Registry, group: &[Registration]) {
@@ -102,7 +105,7 @@ const fn register(table: &mut Registry, group: &[Registration]) {
         let slot = entry.definition.id as usize;
         assert!(table.definitions[slot].is_none(), "duplicate CPU kernel");
         table.definitions[slot] = Some(entry.definition);
-        table.selectors[slot] = entry.dispatch;
+        table.bindings[slot] = entry.execute;
         i += 1;
     }
 }
@@ -110,7 +113,7 @@ const fn register(table: &mut Registry, group: &[Registration]) {
 const REGISTRY: Registry = {
     let mut table = Registry {
         definitions: [None; COUNT],
-        selectors: [KernelDispatch::Typed; COUNT],
+        bindings: [KernelFn::Typed; COUNT],
     };
     register(&mut table, device::KERNELS);
     register(&mut table, storage::KERNELS);
@@ -136,16 +139,11 @@ const REGISTRY: Registry = {
                 "missing shared execution signature"
             );
         }
-        if table.definitions[i].is_some() {
-            assert!(
-                matches!(kind, OpKind::Factory)
-                    == matches!(table.selectors[i], KernelDispatch::Factory(_))
-            );
-            assert!(
-                matches!(kind, OpKind::InPlace)
-                    == matches!(table.selectors[i], KernelDispatch::Exclusive(_))
-            );
-        }
+        assert!(
+            id.definition()
+                .accepts_signature(table.bindings[i].signature()),
+            "invalid CPU kernel signature"
+        );
         if matches!(
             id.definition().family,
             OpFamily::Elementwise
@@ -168,7 +166,7 @@ const REGISTRY: Registry = {
             );
         }
         assert!(
-            direct != matches!(table.selectors[i], KernelDispatch::Typed),
+            direct != matches!(table.bindings[i], KernelFn::Typed),
             "mismatched CPU execution signature"
         );
         assert!(
@@ -186,17 +184,17 @@ const REGISTRY: Registry = {
 
 /// Direct CPU capabilities in OpId order. Views and composites have no entry.
 pub static CPU_KERNELS: [Option<KernelDef>; COUNT] = REGISTRY.definitions;
-static SELECTORS: [KernelDispatch; COUNT] = REGISTRY.selectors;
+static BINDINGS: [KernelFn; COUNT] = REGISTRY.bindings;
 
 pub(crate) fn execution_kernel(id: OpId) -> Option<CpuKernel> {
-    let dispatch = SELECTORS[id as usize];
-    if matches!(dispatch, KernelDispatch::Typed) {
+    let execute = BINDINGS[id as usize];
+    if matches!(execute, KernelFn::Typed) {
         return None;
     }
     let definition = CPU_KERNELS[id as usize].as_ref()?;
     Some(CpuKernel {
         definition,
-        dispatch,
+        execute,
     })
 }
 
@@ -215,6 +213,20 @@ pub(super) fn supported_dtypes(op: OpId) -> &'static [DType] {
 mod tests {
     use super::*;
     use crate::backend::KernelExecutor;
+
+    #[test]
+    fn axis_binding_rejects_point_arguments() {
+        let kernel = execution_kernel(OpId::Cumsum).expect("cumsum");
+        assert_eq!(kernel.definition.signature, crate::KernelSignature::Axis);
+        assert!(kernel.definition.function_bound);
+        assert!(matches!(
+            kernel.dispatch(
+                &[],
+                crate::backend::KernelArgs::Point(&crate::OpParams::None)
+            ),
+            Err(crate::Error::UnsupportedBackendOperation { op: "cumsum" })
+        ));
+    }
 
     #[test]
     fn direct_executors_use_the_published_definitions() {

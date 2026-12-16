@@ -4,17 +4,32 @@ use crate::backend::BackendDevice;
 use crate::{DType, OpId, Result, Shape};
 use half::{bf16, f16};
 
+use crate::backend::native::dispatch::stateful;
+
 cpu_kernels! { KERNELS;
     ALL => [
-        Full: Factory, Arange: Factory, FullLike: Factory, Eye: Factory, Linspace: Factory,
-        RandPerm: Factory, Multinomial, TrilMask: Factory, TriuMask: Factory,
-        Zeros: Factory, Ones: Factory, ZerosLike: Factory, OnesLike: Factory, ArangeStep: Factory,
+        Full: Factory(stateful::Full),
+        Arange: Factory(stateful::Arange),
+        FullLike: Factory(stateful::FullLike),
+        Eye: Factory(stateful::Eye),
+        Linspace: Factory(stateful::Linspace),
+        RandPerm: Factory(stateful::RandPerm), Multinomial, TrilMask: Factory(stateful::TrilMask),
+        TriuMask: Factory(stateful::TriuMask),
+        Zeros: Factory(stateful::Zeros),
+        Ones: Factory(stateful::Ones),
+        ZerosLike: Factory(stateful::ZerosLike),
+        OnesLike: Factory(stateful::OnesLike),
+        ArangeStep: Factory(stateful::ArangeStep),
     ],
     INTEGERS => [
-        RandInt: Factory,
+        RandInt: Factory(stateful::RandInt),
     ],
     FLOATS => [
-        Rand: Factory, Randn: Factory, RandLike: Factory, RandnLike: Factory, Logspace: Factory,
+        Rand: Factory(stateful::Rand),
+        Randn: Factory(stateful::Randn),
+        RandLike: Factory(stateful::RandLike),
+        RandnLike: Factory(stateful::RandnLike),
+        Logspace: Factory(stateful::Logspace),
     ],
 }
 

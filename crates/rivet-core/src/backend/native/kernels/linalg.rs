@@ -5,19 +5,43 @@ use crate::backend::native::IntoCpuStorageBuffer;
 use crate::{Error, Layout, Result};
 use std::ops::{Add, Div, Mul, Sub};
 
+use crate::backend::native::dispatch::stateful;
+use crate::backend::native::dispatch::structured;
+
 cpu_kernels! { KERNELS;
     F32_F64 => [
-        NormL1: Structured, Outer: Structured, Addmm: Structured, Addmv: Structured,
-        Addr: Structured, Gram: Structured, SymmetricMatmul: Structured, SymmetricMv: Structured,
-        TriangularSolve: Structured, Axpy: Exclusive, Scale: Exclusive,
-        SymmetricRank1Update: Structured, SymmetricRank2Update: Structured,
-        GramUpdate: Structured, SymmetricRank2kUpdate: Structured, Baddbmm: Structured,
-        Addbmm: Structured, SymmetricMatmulWithSide: Structured, TriangularMatmul: Structured,
-        TriangularMatmulWithOptions: Structured, TriangularMv: Structured,
-        TriangularSolveWithOptions: Structured, MatrixCopy: Structured, ArgMaxAbs: Structured,
-        Axpby: Exclusive, CopyFrom: Exclusive, Rotate: Exclusive, Swap: Exclusive,
-        BatchMv: Structured, BatchAddmv: Structured, BatchTriangularSolve: Structured,
-        BatchTriangularSolveVector: Structured,
+        NormL1: Structured(structured::NormL1),
+        Outer: Structured(structured::Outer),
+        Addmm: Structured(structured::Addmm),
+        Addmv: Structured(structured::Addmv),
+        Addr: Structured(structured::Addr),
+        Gram: Structured(structured::Gram),
+        SymmetricMatmul: Structured(structured::SymmetricMatmul),
+        SymmetricMv: Structured(structured::SymmetricMv),
+        TriangularSolve: Structured(structured::TriangularSolve),
+        Axpy: Exclusive(stateful::Axpy),
+        Scale: Exclusive(stateful::Scale),
+        SymmetricRank1Update: Structured(structured::SymmetricRank1Update),
+        SymmetricRank2Update: Structured(structured::SymmetricRank2Update),
+        GramUpdate: Structured(structured::GramUpdate),
+        SymmetricRank2kUpdate: Structured(structured::SymmetricRank2kUpdate),
+        Baddbmm: Structured(structured::Baddbmm),
+        Addbmm: Structured(structured::Addbmm),
+        SymmetricMatmulWithSide: Structured(structured::SymmetricMatmulWithSide),
+        TriangularMatmul: Structured(structured::TriangularMatmul),
+        TriangularMatmulWithOptions: Structured(structured::TriangularMatmulWithOptions),
+        TriangularMv: Structured(structured::TriangularMv),
+        TriangularSolveWithOptions: Structured(structured::TriangularSolveWithOptions),
+        MatrixCopy: Structured(structured::MatrixCopy),
+        ArgMaxAbs: Structured(structured::ArgMaxAbs),
+        Axpby: Exclusive(stateful::Axpby),
+        CopyFrom: Exclusive(stateful::CopyFrom),
+        Rotate: Exclusive(stateful::Rotate),
+        Swap: Exclusive(stateful::Swap),
+        BatchMv: Structured(structured::BatchMv),
+        BatchAddmv: Structured(structured::BatchAddmv),
+        BatchTriangularSolve: Structured(structured::BatchTriangularSolve),
+        BatchTriangularSolveVector: Structured(structured::BatchTriangularSolveVector),
     ],
 }
 

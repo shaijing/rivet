@@ -8,22 +8,112 @@ use crate::{Error, Layout, Result, StridedIndex};
 
 use crate::tensor::ops::element::Number;
 
+use crate::Storage::Cpu;
+use crate::backend::Operand;
+use crate::backend::native::dispatch::StorageResult;
+use crate::tensor::ops::infer::ReductionPlan;
+use crate::{OpId, ReduceOp};
+
+fn operand<'a>(id: OpId, inputs: &[Operand<'a>]) -> Result<(&'a CpuStorage, &'a Layout)> {
+    let &[(Cpu(x), layout)] = inputs else {
+        return Err(Error::UnsupportedBackendOperation { op: id.name() });
+    };
+    Ok((x, layout))
+}
+
+fn reduce(id: OpId, inputs: &[Operand<'_>], plan: &ReductionPlan, op: Aggregate) -> StorageResult {
+    let (x, layout) = operand(id, inputs)?;
+    x.execute_reduction(layout, id, plan, op)
+        .map(|(a, b)| (Cpu(a), b.map(Cpu)))
+}
+
+fn arg_reduce(
+    id: OpId,
+    inputs: &[Operand<'_>],
+    plan: &ReductionPlan,
+    op: ReduceOp,
+) -> StorageResult {
+    let (x, layout) = operand(id, inputs)?;
+    Ok((
+        Cpu(x.reduce_dim(layout, plan.axes[0], plan.keep, op)?),
+        None,
+    ))
+}
+
+fn log_sum_exp(id: OpId, inputs: &[Operand<'_>], plan: &ReductionPlan) -> StorageResult {
+    let (x, layout) = operand(id, inputs)?;
+    let Some((&last, rest)) = plan.axes.split_last() else {
+        return Err(Error::InvalidArgument {
+            op: id.name(),
+            reason: "missing axis",
+        });
+    };
+    let mut values = x.log_sum_exp(layout, last)?;
+    let mut shape = layout.shape().clone().reduced(&[last], false);
+    for &axis in rest.iter().rev() {
+        values = values.log_sum_exp(&Layout::contiguous(&shape), axis)?;
+        shape = shape.reduced(&[axis], false);
+    }
+    Ok((Cpu(values), None))
+}
+
+fn scan(id: OpId, inputs: &[Operand<'_>], axis: usize, op: Scan) -> StorageResult {
+    let (x, layout) = operand(id, inputs)?;
+    x.scan(layout, axis, op).map(|(a, b)| (Cpu(a), b.map(Cpu)))
+}
+
+fn cumsum(id: OpId, inputs: &[Operand<'_>], axis: usize) -> StorageResult {
+    let (x, layout) = operand(id, inputs)?;
+    Ok((Cpu(x.cumsum(layout, axis)?), None))
+}
+
 cpu_kernels! { KERNELS;
     FLOATS => [
-        LogSumExp: Reduction, LogSumExpDims: Reduction, LogSumExpKeepdim: Reduction,
+        LogSumExp: Reduction(log_sum_exp),
+        LogSumExpDims: Reduction(log_sum_exp),
+        LogSumExpKeepdim: Reduction(log_sum_exp),
     ],
     ALL => [
-        Sum: Reduction, Mean: Reduction, Min: Reduction, Max: Reduction, Var: Reduction,
-        Std: Reduction, VarMean: Reduction, StdMean: Reduction, Prod: Reduction,
-        Cumsum: Cumsum, Cumprod: Scan(Product), Cummin: Scan(Min), Cummax: Scan(Max),
-        ArgMin: Reduction, ArgMax: Reduction, SumAll: Reduction, SumDims: Reduction,
-        MinDims: Reduction, MaxDims: Reduction, SumKeepdim: Reduction, MinAll: Reduction,
-        MinKeepdim: Reduction, MaxAll: Reduction, MaxKeepdim: Reduction, MeanAll: Reduction,
-        MeanKeepdim: Reduction, MeanDims: Reduction, ArgMinKeepdim: Reduction,
-        ArgMaxKeepdim: Reduction, ProdAll: Reduction, ProdDims: Reduction,
-        ProdKeepdim: Reduction, StdDims: Reduction, StdKeepdim: Reduction,
-        StdMeanDims: Reduction, StdWithCorrection: Reduction, VarDims: Reduction,
-        VarKeepdim: Reduction, VarMeanDims: Reduction, VarWithCorrection: Reduction,
+        Sum: Reduction(reduce, Aggregate::Sum),
+        Mean: Reduction(reduce, Aggregate::Mean),
+        Min: Reduction(reduce, Aggregate::Min),
+        Max: Reduction(reduce, Aggregate::Max),
+        Var: Reduction(reduce, Aggregate::Variance),
+        Std: Reduction(reduce, Aggregate::Std),
+        VarMean: Reduction(reduce, Aggregate::Variance),
+        StdMean: Reduction(reduce, Aggregate::Std),
+        Prod: Reduction(reduce, Aggregate::Product),
+        Cumsum: Axis(cumsum),
+        Cumprod: Axis(scan, Scan::Product),
+        Cummin: Axis(scan, Scan::Min),
+        Cummax: Axis(scan, Scan::Max),
+        ArgMin: Reduction(arg_reduce, ReduceOp::ArgMin),
+        ArgMax: Reduction(arg_reduce, ReduceOp::ArgMax),
+        SumAll: Reduction(reduce, Aggregate::Sum),
+        SumDims: Reduction(reduce, Aggregate::Sum),
+        MinDims: Reduction(reduce, Aggregate::Min),
+        MaxDims: Reduction(reduce, Aggregate::Max),
+        SumKeepdim: Reduction(reduce, Aggregate::Sum),
+        MinAll: Reduction(reduce, Aggregate::Min),
+        MinKeepdim: Reduction(reduce, Aggregate::Min),
+        MaxAll: Reduction(reduce, Aggregate::Max),
+        MaxKeepdim: Reduction(reduce, Aggregate::Max),
+        MeanAll: Reduction(reduce, Aggregate::Mean),
+        MeanKeepdim: Reduction(reduce, Aggregate::Mean),
+        MeanDims: Reduction(reduce, Aggregate::Mean),
+        ArgMinKeepdim: Reduction(arg_reduce, ReduceOp::ArgMin),
+        ArgMaxKeepdim: Reduction(arg_reduce, ReduceOp::ArgMax),
+        ProdAll: Reduction(reduce, Aggregate::Product),
+        ProdDims: Reduction(reduce, Aggregate::Product),
+        ProdKeepdim: Reduction(reduce, Aggregate::Product),
+        StdDims: Reduction(reduce, Aggregate::Std),
+        StdKeepdim: Reduction(reduce, Aggregate::Std),
+        StdMeanDims: Reduction(reduce, Aggregate::Std),
+        StdWithCorrection: Reduction(reduce, Aggregate::Std),
+        VarDims: Reduction(reduce, Aggregate::Variance),
+        VarKeepdim: Reduction(reduce, Aggregate::Variance),
+        VarMeanDims: Reduction(reduce, Aggregate::Variance),
+        VarWithCorrection: Reduction(reduce, Aggregate::Variance),
     ],
 }
 
@@ -285,51 +375,17 @@ pub(crate) fn scan_map<T: Number>(
 impl CpuStorage {
     /// Keep the specialized single-axis and global kernels. Other reductions
     /// read groups in logical order through a permuted layout without copying.
-    pub(crate) fn execute_reduction(
+    fn execute_reduction(
         &self,
         layout: &Layout,
         id: crate::OpId,
-        plan: &crate::tensor::ops::infer::ReductionPlan,
+        plan: &ReductionPlan,
+        op: Aggregate,
     ) -> Result<(Self, Option<Self>)> {
         use crate::{DType, OpId::*, ReduceOp};
         let axes = plan.axes.as_slice();
         let keep = plan.keep;
         let single = |result: Result<Self>| result.map(|v| (v, None));
-        let op = match id {
-            Sum | SumKeepdim | SumAll | SumDims => Aggregate::Sum,
-            Max | MaxKeepdim | MaxAll | MaxDims => Aggregate::Max,
-            Min | MinKeepdim | MinAll | MinDims => Aggregate::Min,
-            Mean | MeanKeepdim | MeanAll | MeanDims => Aggregate::Mean,
-            Prod | ProdAll | ProdDims | ProdKeepdim => Aggregate::Product,
-            Var | VarKeepdim | VarMean | VarDims | VarMeanDims | VarWithCorrection => {
-                Aggregate::Variance
-            }
-            Std | StdKeepdim | StdMean | StdDims | StdMeanDims | StdWithCorrection => {
-                Aggregate::Std
-            }
-            ArgMin | ArgMinKeepdim => {
-                return single(self.reduce_dim(layout, axes[0], keep, ReduceOp::ArgMin));
-            }
-            ArgMax | ArgMaxKeepdim => {
-                return single(self.reduce_dim(layout, axes[0], keep, ReduceOp::ArgMax));
-            }
-            LogSumExp | LogSumExpDims | LogSumExpKeepdim => {
-                let Some((&last, rest)) = axes.split_last() else {
-                    return Err(Error::InvalidArgument {
-                        op: id.name(),
-                        reason: "missing axis",
-                    });
-                };
-                let mut values = self.log_sum_exp(layout, last)?;
-                let mut shape = layout.shape().clone().reduced(&[last], false);
-                for &axis in rest.iter().rev() {
-                    values = values.log_sum_exp(&Layout::contiguous(&shape), axis)?;
-                    shape = shape.reduced(&[axis], false);
-                }
-                return Ok((values, None));
-            }
-            _ => return Err(Error::UnsupportedBackendOperation { op: id.name() }),
-        };
         let simple = match op {
             Aggregate::Sum => Some(ReduceOp::Sum),
             Aggregate::Min => Some(ReduceOp::Min),

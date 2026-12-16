@@ -356,7 +356,7 @@ The `Structured` marker selects a backend kernel that receives the original
 operands and the inferred output specification. Each operand retains its
 own shape and strides. For example, matrix multiplication takes inputs of
 shape `[m, k]` and `[k, n]` and allocates a result of shape `[m, n]`.
-The compiler checks that the CPU registry has a corresponding selector.
+The compiler checks that the CPU registry has a compatible execution signature.
 This path also handles broadcast matrix products, indexing kernels and
 flips. Repeated flip axes cancel in pairs, including equivalent signed
 axis numbers.
@@ -511,9 +511,17 @@ time. Each `KernelDef` records the operation ID and supported primary data
 types. Its slot is indexed by the same `OpId` as `OP_DEFS`. This includes
 factories, transfers, exclusive operations and operations currently implemented
 by typed tensor methods over CPU storage. The same declarations generate
-private CPU execution selectors. `Device::kernel` exposes capability metadata.
+private CPU execution bindings. `Device::kernel` exposes capability metadata.
 The internal `Device::execution_kernel` resolves a statically dispatched
 `KernelExecutor` only for direct execution. Both refer to the same metadata.
+
+In a family’s `cpu_kernels!` declaration, `Cumsum: Axis(cumsum)` binds a
+function pointer with a normalized axis argument. The compiler checks the
+function type and the registry checks compatibility with the frontend executor.
+`KernelDef.signature` describes the calling convention and `function_bound`
+distinguishes direct functions from typed methods.
+Python exposes these as `kernel_signature` and `function_bound` through
+`Tensor.op_info()` and `Tensor.op_registry()`.
 
 Views and composites have empty slots. CPU views support all storage types,
 and composite operations have explicit dtype rules in the CPU registry.
@@ -551,7 +559,7 @@ and every composite has a dtype rule. Views need no CPU registration.
 1. Implement allocation, capability queries and synchronization on
    [BackendDevice](../crates/rivet-core/src/backend/mod.rs). Implement `kernel` for direct
    registrations and `supported_dtypes` to include views and composites.
-   Keep selectors and implementations in the backend’s own directory.
+   Keep bindings and implementations in the backend’s own directory.
    Implement `KernelExecutor` for its resolved kernels and route them through
    `Device::execution_kernel` using a common concrete executor type.
    The default kernel lookup returns `None`. Synchronization must surface deferred errors.

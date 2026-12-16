@@ -5,15 +5,25 @@ use crate::backend::native::{CpuElement, CpuInput, CpuOutput};
 use crate::{DType, Error, Layout, Pool2dOptions, Result, SpatialLayout};
 use std::ops::Range;
 
+use crate::backend::native::dispatch::structured;
+
 cpu_kernels! { KERNELS;
     ALL => [
-        MaxPool2d: Structured, AdaptiveMaxPool2d: Structured, Interpolate1d: Structured,
-        Interpolate2d: Structured, Fold: Structured, Fold2d: Structured,
+        MaxPool2d: Structured(structured::MaxPool2d),
+        AdaptiveMaxPool2d: Structured(structured::AdaptiveMaxPool2d),
+        Interpolate1d: Structured(structured::Interpolate1d),
+        Interpolate2d: Structured(structured::Interpolate2d),
+        Fold: Structured(structured::Fold),
+        Fold2d: Structured(structured::Fold2d),
     ],
     FLOATS => [
-        AvgPool2d: Structured, AdaptiveAvgPool2d: Structured, GridSample2d: Structured,
-        Conv1d: Structured, Conv2d: Structured, ConvTranspose1d: Structured,
-        ConvTranspose2d: Structured,
+        AvgPool2d: Structured(structured::AvgPool2d),
+        AdaptiveAvgPool2d: Structured(structured::AdaptiveAvgPool2d),
+        GridSample2d: Structured(structured::GridSample2d),
+        Conv1d: Structured(structured::Conv1d),
+        Conv2d: Structured(structured::Conv2d),
+        ConvTranspose1d: Structured(structured::ConvTranspose1d),
+        ConvTranspose2d: Structured(structured::ConvTranspose2d),
     ],
 }
 

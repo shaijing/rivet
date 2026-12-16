@@ -20,12 +20,6 @@ macro_rules! numeric_ops {
 
         #[derive(Clone, Copy)]
         pub(crate) enum Unary { LeakyRelu(f64), $($u,)+ }
-        impl Unary {
-            pub(crate) fn from_id(id:OpId)->Option<Self>{
-                match id { $(OpId::$u=>Some(Self::$u),)+ _=>None }
-            }
-        }
-
         #[derive(Clone, Copy,Debug,PartialEq,Eq)]
         pub(crate) enum Pair { Powi, $($p,)+ }
 

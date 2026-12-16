@@ -1,4 +1,4 @@
-//! Shared execution signatures. Backends own their dispatch selectors.
+//! Shared execution signatures. Backends own their function bindings.
 use crate::tensor::ops::infer::ReductionPlan;
 use crate::{
     DType, ExclusiveOperand, ExclusiveTensor, Generator, Layout, OpParams, OpResult, OutputSpec,

@@ -5,15 +5,28 @@ use crate::tensor::ops::ElementwiseOp;
 use crate::{DType, Error, Layout, Result};
 use half::{bf16, f16};
 
+use crate::backend::native::dispatch::point;
+
 cpu_kernels! { KERNELS;
     FLOATS => [
-        Exp: Elementwise, Log: Elementwise, Log1p: Elementwise, Expm1: Elementwise,
-        Sqrt: Elementwise, Recip: Elementwise, Rsqrt: Elementwise, Pow: Pow, Powf: Powf,
-        Elu: Elu,
+        Exp: Point(point::elementwise, ElementwiseOp::Exp),
+        Log: Point(point::elementwise, ElementwiseOp::Log),
+        Log1p: Point(point::elementwise, ElementwiseOp::Log1p),
+        Expm1: Point(point::elementwise, ElementwiseOp::Expm1),
+        Sqrt: Point(point::elementwise, ElementwiseOp::Sqrt),
+        Recip: Point(point::elementwise, ElementwiseOp::Recip),
+        Rsqrt: Point(point::elementwise, ElementwiseOp::Rsqrt),
+        Pow: Point(point::pow),
+        Powf: Point(point::powf),
+        Elu: Point(point::elu),
     ],
     ALL => [
-        Floor: Elementwise, Ceil: Elementwise, RoundTo: RoundTo, Trunc: Elementwise,
-        Sign: Elementwise, Affine: Affine,
+        Floor: Point(point::elementwise, ElementwiseOp::Floor),
+        Ceil: Point(point::elementwise, ElementwiseOp::Ceil),
+        RoundTo: Point(point::round_to),
+        Trunc: Point(point::elementwise, ElementwiseOp::Trunc),
+        Sign: Point(point::elementwise, ElementwiseOp::Sign),
+        Affine: Point(point::affine),
     ],
 }
 

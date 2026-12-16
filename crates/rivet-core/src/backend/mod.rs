@@ -6,7 +6,7 @@ mod definition;
 mod dispatch;
 pub mod native;
 
-pub use definition::KernelDef;
+pub use definition::{KernelDef, KernelSignature};
 pub(crate) use dispatch::{KernelArgs, KernelExecutor, Operand};
 
 use crate::{DType, Error, Layout, OpId, Result, Shape, TensorElement};

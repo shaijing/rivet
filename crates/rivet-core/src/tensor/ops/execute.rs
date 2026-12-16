@@ -104,6 +104,22 @@ impl OpDef {
         matches!(self.executor, Some(Executor::Exclusive))
     }
 
+    pub(crate) const fn accepts_signature(&self, signature: crate::KernelSignature) -> bool {
+        use crate::KernelSignature as S;
+        match self.executor {
+            Some(Executor::Native(_)) => matches!(signature, S::Point),
+            Some(Executor::Planned) => matches!(signature, S::Point | S::Axis),
+            Some(Executor::Reduction) => matches!(signature, S::Reduction),
+            Some(Executor::Structured) => matches!(signature, S::Structured),
+            Some(Executor::Join) => matches!(signature, S::Join),
+            Some(Executor::Exclusive) => matches!(signature, S::Exclusive),
+            Some(Executor::Factory | Executor::Random) if self.uses_kernel_dispatch() => {
+                matches!(signature, S::Factory)
+            }
+            _ => matches!(signature, S::Typed),
+        }
+    }
+
     /// Whether generic execution dispatches directly to a backend kernel.
     pub const fn uses_kernel_dispatch(&self) -> bool {
         matches!(

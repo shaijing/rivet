@@ -1,20 +1,20 @@
 //! CPU execution for registered operations.
 pub(crate) mod linear;
+pub(super) mod point;
 mod spatial;
 pub(super) mod stateful;
 pub(super) mod structured;
 pub(crate) mod typed;
 
 use crate::backend::{KernelArgs, KernelDef, KernelExecutor, Operand};
-use crate::tensor::ops::{ElementwiseOp, Pair, Unary, with_op_scalar};
 use crate::{
-    BinaryOp, CmpOp, CpuStorage, DType, Error, ExclusiveOperand, ExclusiveTensor, Generator, OpId,
-    OpParams, OpResult, OutputSpec, Result, Storage, Tensor, UnaryOp,
+    DType, Error, ExclusiveOperand, ExclusiveTensor, Generator, OpId, OpParams, OpResult,
+    OutputSpec, Result, Storage, Tensor,
 };
 
 pub(crate) struct CpuKernel {
     pub(super) definition: &'static KernelDef,
-    pub(super) dispatch: KernelDispatch,
+    pub(super) execute: KernelFn,
 }
 
 fn native_input(tensor: &Tensor) -> super::CpuInput<'_> {
@@ -30,31 +30,51 @@ fn native_output((storage, shape): super::CpuOutput) -> Result<Tensor> {
     Tensor::from_exact_owned_storage(Storage::Cpu(storage), shape)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KernelDispatch {
+pub(super) type StorageResult = Result<(Storage, Option<Storage>)>;
+type PointKernelFn = fn(OpId, &[Operand<'_>], &OpParams) -> StorageResult;
+type AxisKernelFn = fn(OpId, &[Operand<'_>], usize) -> StorageResult;
+type ReductionKernelFn =
+    fn(OpId, &[Operand<'_>], &crate::tensor::ops::infer::ReductionPlan) -> StorageResult;
+type StructuredKernelFn = fn(&[&Tensor], &OpParams, &OutputSpec) -> Result<OpResult>;
+type FactoryKernelFn = fn(&[&Tensor], &OpParams, Option<&mut Generator>) -> Result<Tensor>;
+type ExclusiveKernelFn = fn(&mut ExclusiveTensor, ExclusiveOperand<'_>, &OpParams) -> Result<()>;
+type JoinKernelFn = fn(&[&Tensor], crate::Shape, usize) -> Result<Tensor>;
+
+#[derive(Clone, Copy)]
+pub(super) enum KernelFn {
     Typed,
-    Join,
-    Factory(stateful::FactoryKernel),
-    Exclusive(stateful::ExclusiveKernel),
-    Structured(structured::StructuredKernel),
-    UnaryOp(UnaryOp),
-    BinaryOp(BinaryOp),
-    CmpOp(CmpOp),
-    Elementwise(ElementwiseOp),
-    Pair(Pair),
-    Numeric,
-    Affine,
-    Elu,
-    Pow,
-    Powf,
-    RoundTo,
-    Where,
-    BinaryScalar(BinaryOp),
-    CompareScalar(CmpOp),
-    Softmax,
-    Reduction,
-    Cumsum,
-    Scan(crate::tensor::ops::Scan),
+    Point(PointKernelFn),
+    Axis(AxisKernelFn),
+    Reduction(ReductionKernelFn),
+    Structured(StructuredKernelFn),
+    Factory(FactoryKernelFn),
+    Exclusive(ExclusiveKernelFn),
+    Join(JoinKernelFn),
+}
+
+impl KernelFn {
+    pub(super) const fn signature(self) -> crate::KernelSignature {
+        use crate::KernelSignature as S;
+
+        match self {
+            Self::Point(_) => S::Point,
+            Self::Axis(_) => S::Axis,
+            Self::Reduction(_) => S::Reduction,
+            Self::Structured(_) => S::Structured,
+            Self::Factory(_) => S::Factory,
+            Self::Exclusive(_) => S::Exclusive,
+            Self::Join(_) => S::Join,
+            Self::Typed => S::Typed,
+        }
+    }
+}
+
+impl CpuKernel {
+    fn invalid(&self) -> Error {
+        Error::UnsupportedBackendOperation {
+            op: self.definition.id.name(),
+        }
+    }
 }
 
 impl KernelExecutor for CpuKernel {
@@ -67,7 +87,10 @@ impl KernelExecutor for CpuKernel {
         params: &OpParams,
         expected: &OutputSpec,
     ) -> Result<OpResult> {
-        self.structured(inputs, params, expected)
+        if let KernelFn::Structured(run) = self.execute {
+            return run(inputs, params, expected);
+        }
+        Err(self.invalid())
     }
     fn dispatch_factory(
         &self,
@@ -75,7 +98,10 @@ impl KernelExecutor for CpuKernel {
         params: &OpParams,
         stream: Option<&mut Generator>,
     ) -> Result<Tensor> {
-        self.factory(inputs, params, stream)
+        if let KernelFn::Factory(run) = self.execute {
+            return run(inputs, params, stream);
+        }
+        Err(self.invalid())
     }
     fn dispatch_exclusive(
         &self,
@@ -83,85 +109,23 @@ impl KernelExecutor for CpuKernel {
         other: ExclusiveOperand<'_>,
         params: &OpParams,
     ) -> Result<()> {
-        self.exclusive(x, other, params)
+        if let KernelFn::Exclusive(run) = self.execute {
+            return run(x, other, params);
+        }
+        Err(self.invalid())
     }
     fn dispatch(
         &self,
         operands: &[Operand<'_>],
         args: KernelArgs<'_>,
     ) -> Result<(Storage, Option<Storage>)> {
-        use KernelArgs::*;
-        use KernelDispatch::*;
-        let invalid = || Error::UnsupportedBackendOperation {
-            op: self.definition.id.name(),
-        };
-        let wrap =
-            |(a, b): (CpuStorage, Option<CpuStorage>)| (Storage::Cpu(a), b.map(Storage::Cpu));
-        let output = match (self.dispatch, operands, args) {
-            (UnaryOp(op), [(Storage::Cpu(x), l)], Point(OpParams::None)) => x.unary(l, op)?,
-            (BinaryOp(op), [(Storage::Cpu(x), l), (Storage::Cpu(y), r)], Point(OpParams::None)) => {
-                x.binary(l, y, r, op)?
-            }
-            (CmpOp(op), [(Storage::Cpu(x), l), (Storage::Cpu(y), r)], Point(OpParams::None)) => {
-                x.cmp(l, y, r, op)?
-            }
-            (Elementwise(op), [(Storage::Cpu(x), l)], Point(OpParams::None)) => {
-                x.elementwise(l, op)?
-            }
-            (RoundTo, [(Storage::Cpu(x), l)], Point(OpParams::Decimals(n))) => {
-                x.elementwise(l, ElementwiseOp::RoundTo(*n))?
-            }
-            (Affine, [(Storage::Cpu(x), l)], Point(OpParams::Affine { mul, add })) => {
-                x.affine(l, *mul, *add)?
-            }
-            (Elu, [(Storage::Cpu(x), l)], Point(OpParams::Alpha(a))) => x.elu(l, *a)?,
-            (Powf, [(Storage::Cpu(x), l)], Point(OpParams::Exponent(e))) => x.powf(l, *e)?,
-            (Pow, [(Storage::Cpu(x), l), (Storage::Cpu(y), r)], Point(OpParams::None)) => {
-                x.pow(l, y, r)?
-            }
-            (
-                Where,
-                [
-                    (Storage::Cpu(x), l),
-                    (Storage::Cpu(y), r),
-                    (Storage::Cpu(z), s),
-                ],
-                Point(OpParams::None),
-            ) => CpuStorage::where_cond(x, l, y, r, z, s)?,
-            (Numeric, [(Storage::Cpu(x), l)], Point(p)) => {
-                let op = match p {
-                    OpParams::NegativeSlope(a) if self.definition.id == OpId::LeakyRelu => {
-                        Unary::LeakyRelu(*a)
-                    }
-                    OpParams::None => Unary::from_id(self.definition.id).ok_or_else(invalid)?,
-                    _ => return Err(invalid()),
-                };
-                x.numeric_unary(l, op, self.definition.id.name())?
-            }
-            (Pair(op), [(Storage::Cpu(x), l), (Storage::Cpu(y), r)], Point(OpParams::None)) => {
-                x.numeric_pair(l, y, r, op, self.definition.id.name())?
-            }
-            (BinaryScalar(op), [(Storage::Cpu(x), l)], Point(OpParams::Scalar(s))) => {
-                with_op_scalar!(*s, |v| x.binary_scalar(l, v, op))?
-            }
-            (CompareScalar(op), [(Storage::Cpu(x), l)], Point(OpParams::Scalar(s))) => {
-                with_op_scalar!(*s, |v| x.cmp_scalar(l, v, op))?
-            }
-            (Softmax, [(Storage::Cpu(x), l)], Axis(i)) => {
-                x.softmax(l, i, None, self.definition.id == OpId::LogSoftmax)?
-            }
-            (Softmax, [(Storage::Cpu(x), l), (Storage::Cpu(m), r)], Axis(i)) => {
-                use crate::backend::native::CpuElement;
-                x.softmax(l, i, Some((u8::cpu_storage_as_slice(m)?, r)), false)?
-            }
-            (Reduction, [(Storage::Cpu(x), l)], Reduce(plan)) => {
-                return x.execute_reduction(l, self.definition.id, plan).map(wrap);
-            }
-            (Cumsum, [(Storage::Cpu(x), l)], Axis(i)) => x.cumsum(l, i)?,
-            (Scan(op), [(Storage::Cpu(x), l)], Axis(i)) => return x.scan(l, i, op).map(wrap),
-            _ => return Err(invalid()),
-        };
-        Ok((Storage::Cpu(output), None))
+        let id = self.definition.id;
+        match (self.execute, args) {
+            (KernelFn::Point(run), KernelArgs::Point(params)) => run(id, operands, params),
+            (KernelFn::Axis(run), KernelArgs::Axis(axis)) => run(id, operands, axis),
+            (KernelFn::Reduction(run), KernelArgs::Reduce(plan)) => run(id, operands, plan),
+            _ => Err(self.invalid()),
+        }
     }
 
     fn dispatch_join(
@@ -170,20 +134,22 @@ impl KernelExecutor for CpuKernel {
         shape: crate::Shape,
         axis: usize,
     ) -> Result<Tensor> {
-        if !matches!(self.dispatch, KernelDispatch::Join) {
-            return Err(Error::UnsupportedBackendOperation {
-                op: self.definition.id.name(),
-            });
-        }
-        let first = native_input(inputs[0]);
+        let KernelFn::Join(run) = self.execute else {
+            return Err(self.invalid());
+        };
         if !self.supports(inputs[0].dtype()) {
             return Err(Error::UnsupportedDTypeForOp {
                 op: self.definition.id.name(),
                 dtype: inputs[0].dtype(),
             });
         }
-        let operands = inputs.iter().map(|x| native_input(x));
-        let output = first.storage.join(operands, &shape, axis)?;
-        native_output((output, shape))
+        run(inputs, shape, axis)
     }
+}
+
+pub(super) fn join(inputs: &[&Tensor], shape: crate::Shape, axis: usize) -> Result<Tensor> {
+    let first = native_input(inputs[0]);
+    let operands = inputs.iter().map(|x| native_input(x));
+    let output = first.storage.join(operands, &shape, axis)?;
+    native_output((output, shape))
 }

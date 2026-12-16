@@ -8,10 +8,16 @@ use crate::{DType, Error, FftNorm, Result, StftOptions, StridedIndex};
 use rustfft::{Fft, FftNum, FftPlanner, num_complex::Complex};
 use std::sync::Arc;
 
+use crate::backend::native::dispatch::structured;
+
 cpu_kernels! { KERNELS;
     F32_F64 => [
-        Fft: Structured, FftComplex: Structured, Ifft: Structured, Rfft: Structured,
-        Irfft: Structured, Stft: Structured,
+        Fft: Structured(structured::Fft),
+        FftComplex: Structured(structured::FftComplex),
+        Ifft: Structured(structured::Ifft),
+        Rfft: Structured(structured::Rfft),
+        Irfft: Structured(structured::Irfft),
+        Stft: Structured(structured::Stft),
     ],
 }
 

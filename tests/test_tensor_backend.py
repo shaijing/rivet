@@ -272,6 +272,22 @@ def test_registry_capabilities_and_signatures():
         Tensor.op_registry(dtype="missing")
 
 
+def test_kernel_function_bindings():
+    rows = {row["name"]: row for row in Tensor.op_registry()}
+    for row in rows.values():
+        assert (row["kernel_signature"] is not None) == row["has_kernel"]
+        assert row["function_bound"] == row["uses_kernel_dispatch"]
+    assert rows["cumsum"]["function_bound"]
+    assert rows["cumsum"]["kernel_signature"] == "axis"
+    assert rows["matmul"]["kernel_signature"] == "structured"
+    assert rows["add"]["kernel_signature"] == "point"
+    assert rows["sum"]["kernel_signature"] == "reduction"
+    assert rows["cat"]["kernel_signature"] == "join"
+    assert rows["axpy"]["kernel_signature"] == "exclusive"
+    assert rows["full"]["kernel_signature"] == "factory"
+    assert rows["histogram"]["kernel_signature"] == "typed"
+
+
 def test_structured_kernel_routes():
     for name in (
         "broadcast_matmul",

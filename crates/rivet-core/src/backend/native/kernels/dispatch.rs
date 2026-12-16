@@ -9,16 +9,39 @@ use crate::backend::native::CpuElement;
 use crate::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 use crate::{DType, Error, Layout, Result, Shape};
 
+use crate::backend::native::dispatch::point;
+
 cpu_kernels! { KERNELS;
     ALL => [
-        Cat: Join, Stack: Join, WhereCond: Where, Minimum: BinaryOp, Maximum: BinaryOp, Add: BinaryOp, Sub: BinaryOp,
-        Mul: BinaryOp, Div: BinaryOp, Neg: UnaryOp, Abs: UnaryOp, Eq: CmpOp, Ne: CmpOp,
-        Lt: CmpOp, Le: CmpOp, Gt: CmpOp, Ge: CmpOp, AddScalar: BinaryScalar(Add),
-        SubScalar: BinaryScalar(Sub), MulScalar: BinaryScalar(Mul),
-        DivScalar: BinaryScalar(Div), MinimumScalar: BinaryScalar(Minimum),
-        MaximumScalar: BinaryScalar(Maximum), EqScalar: CompareScalar(Eq),
-        NeScalar: CompareScalar(Ne), LtScalar: CompareScalar(Lt), LeScalar: CompareScalar(Le),
-        GtScalar: CompareScalar(Gt), GeScalar: CompareScalar(Ge),
+        Cat: Join(crate::backend::native::dispatch::join),
+        Stack: Join(crate::backend::native::dispatch::join),
+        WhereCond: Point(point::where_cond),
+        Minimum: Point(point::binary, BinaryOp::Minimum),
+        Maximum: Point(point::binary, BinaryOp::Maximum),
+        Add: Point(point::binary, BinaryOp::Add),
+        Sub: Point(point::binary, BinaryOp::Sub),
+        Mul: Point(point::binary, BinaryOp::Mul),
+        Div: Point(point::binary, BinaryOp::Div),
+        Neg: Point(point::unary, UnaryOp::Neg),
+        Abs: Point(point::unary, UnaryOp::Abs),
+        Eq: Point(point::compare, CmpOp::Eq),
+        Ne: Point(point::compare, CmpOp::Ne),
+        Lt: Point(point::compare, CmpOp::Lt),
+        Le: Point(point::compare, CmpOp::Le),
+        Gt: Point(point::compare, CmpOp::Gt),
+        Ge: Point(point::compare, CmpOp::Ge),
+        AddScalar: Point(point::binary_scalar, BinaryOp::Add),
+        SubScalar: Point(point::binary_scalar, BinaryOp::Sub),
+        MulScalar: Point(point::binary_scalar, BinaryOp::Mul),
+        DivScalar: Point(point::binary_scalar, BinaryOp::Div),
+        MinimumScalar: Point(point::binary_scalar, BinaryOp::Minimum),
+        MaximumScalar: Point(point::binary_scalar, BinaryOp::Maximum),
+        EqScalar: Point(point::compare_scalar, CmpOp::Eq),
+        NeScalar: Point(point::compare_scalar, CmpOp::Ne),
+        LtScalar: Point(point::compare_scalar, CmpOp::Lt),
+        LeScalar: Point(point::compare_scalar, CmpOp::Le),
+        GtScalar: Point(point::compare_scalar, CmpOp::Gt),
+        GeScalar: Point(point::compare_scalar, CmpOp::Ge),
     ],
 }
 

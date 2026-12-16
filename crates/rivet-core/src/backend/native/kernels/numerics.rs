@@ -6,21 +6,51 @@ use super::utils::{ValidatedValues, map_pair, map_single};
 use crate::tensor::ops::{Pair, Unary};
 use crate::{DType, Error, Layout, Result, StridedIndex};
 
+use crate::backend::native::dispatch::point;
+
 cpu_kernels! { KERNELS;
     ALL => [
-        Relu: Numeric, Remainder: Pair, Fmod: Pair, FloorDivide: Pair, Powi: Pair,
+        Relu: Point(point::numeric, Unary::Relu),
+        Remainder: Point(point::pair, Pair::Remainder),
+        Fmod: Point(point::pair, Pair::Fmod),
+        FloorDivide: Point(point::pair, Pair::FloorDivide),
+        Powi: Point(point::pair, Pair::Powi),
     ],
     INTEGERS => [
-        BitwiseAnd: Pair, BitwiseOr: Pair, BitwiseXor: Pair, BitwiseNot: Numeric,
-        BitwiseLeftShift: Pair, BitwiseRightShift: Pair,
+        BitwiseAnd: Point(point::pair, Pair::BitwiseAnd),
+        BitwiseOr: Point(point::pair, Pair::BitwiseOr),
+        BitwiseXor: Point(point::pair, Pair::BitwiseXor),
+        BitwiseNot: Point(point::numeric, Unary::BitwiseNot),
+        BitwiseLeftShift: Point(point::pair, Pair::BitwiseLeftShift),
+        BitwiseRightShift: Point(point::pair, Pair::BitwiseRightShift),
     ],
     FLOATS => [
-        Softmax: Softmax, LogSoftmax: Softmax, MaskedSoftmax: Softmax, Sigmoid: Numeric,
-        Sin: Numeric, Cos: Numeric, Tan: Numeric, Asin: Numeric, Acos: Numeric, Atan: Numeric,
-        Atan2: Pair, Sinh: Numeric, Cosh: Numeric, Tanh: Numeric, Asinh: Numeric,
-        Acosh: Numeric, Atanh: Numeric, Hypot: Pair, Erf: Numeric, Deg2Rad: Numeric,
-        Rad2Deg: Numeric, Silu: Numeric, Gelu: Numeric, GeluErf: Numeric, LeakyRelu: Numeric,
-        Softplus: Numeric,
+        Softmax: Axis(point::softmax, false),
+        LogSoftmax: Axis(point::softmax, true),
+        MaskedSoftmax: Axis(point::softmax, false),
+        Sigmoid: Point(point::numeric, Unary::Sigmoid),
+        Sin: Point(point::numeric, Unary::Sin),
+        Cos: Point(point::numeric, Unary::Cos),
+        Tan: Point(point::numeric, Unary::Tan),
+        Asin: Point(point::numeric, Unary::Asin),
+        Acos: Point(point::numeric, Unary::Acos),
+        Atan: Point(point::numeric, Unary::Atan),
+        Atan2: Point(point::pair, Pair::Atan2),
+        Sinh: Point(point::numeric, Unary::Sinh),
+        Cosh: Point(point::numeric, Unary::Cosh),
+        Tanh: Point(point::numeric, Unary::Tanh),
+        Asinh: Point(point::numeric, Unary::Asinh),
+        Acosh: Point(point::numeric, Unary::Acosh),
+        Atanh: Point(point::numeric, Unary::Atanh),
+        Hypot: Point(point::pair, Pair::Hypot),
+        Erf: Point(point::numeric, Unary::Erf),
+        Deg2Rad: Point(point::numeric, Unary::Deg2Rad),
+        Rad2Deg: Point(point::numeric, Unary::Rad2Deg),
+        Silu: Point(point::numeric, Unary::Silu),
+        Gelu: Point(point::numeric, Unary::Gelu),
+        GeluErf: Point(point::numeric, Unary::GeluErf),
+        LeakyRelu: Point(point::leaky_relu),
+        Softplus: Point(point::numeric, Unary::Softplus),
     ],
 }
 

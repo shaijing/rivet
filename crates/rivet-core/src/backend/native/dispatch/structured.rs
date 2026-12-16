@@ -1,7 +1,6 @@
 //! Whole-operand kernels preserve individual layouts and optional operands.
 use super::{
-    super::kernels::spectral, CpuKernel, KernelDispatch, linear::broadcast_inputs, native_input,
-    native_output, spatial,
+    super::kernels::spectral, linear::broadcast_inputs, native_input, native_output, spatial,
 };
 use crate::tensor::ops::{RankOptions, RankUpdate, Transform};
 use crate::{
@@ -92,24 +91,16 @@ fn scatter(xs: &[&Tensor], shape: Shape, dim: isize, add: bool) -> Result<Tensor
     native_output((output, shape))
 }
 
-// The CPU table names one selector per operation. A missing binding fails
+// The CPU table binds one function per operation. A missing binding fails
 // compilation, and each pattern accepts only its declared parameter type.
 macro_rules! structured_kernels {
     (|$xs:ident, $shape:ident, $id:ident| $($key:ident, $params:pat => $body:expr;)+) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub(crate) enum StructuredKernel { $($key,)+ }
-
-        impl CpuKernel {
-            pub(super) fn structured(
-                &self,
-                $xs: &[&Tensor],
-                params: &OpParams,
-                expected: &OutputSpec,
+        $(
+            #[allow(non_snake_case, unused_variables)]
+            pub(in crate::backend::native) fn $key(
+                $xs: &[&Tensor], params: &OpParams, expected: &OutputSpec,
             ) -> Result<OpResult> {
-                let $id = self.definition.id;
-                let KernelDispatch::Structured(kernel) = self.dispatch else {
-                    return Err(Error::UnsupportedBackendOperation { op: $id.name() });
-                };
+                let $id = OpId::$key;
                 let $shape = || expected.tensors.first()
                     .and_then(|t| t.concrete())
                     .map(|t| t.shape)
@@ -117,15 +108,15 @@ macro_rules! structured_kernels {
                         op: $id.name(),
                         reason: "expected a concrete output",
                     });
-                match (kernel, params) {
-                    $((StructuredKernel::$key, $params) => $body.map(Into::into),)+
+                match params {
+                    $params => $body.map(Into::into),
                     _ => Err(Error::InvalidArgument {
                         op: $id.name(),
                         reason: "invalid kernel parameters",
                     }),
                 }
             }
-        }
+        )+
     }
 }
 

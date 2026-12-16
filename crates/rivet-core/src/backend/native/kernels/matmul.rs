@@ -5,9 +5,14 @@ use super::storage::CpuStorage;
 use crate::{Error, Layout, Result, StridedIndex};
 use half::f16;
 
+use crate::backend::native::dispatch::structured;
+
 cpu_kernels! { KERNELS;
     FLOATS => [
-        Matmul: Structured, BroadcastMatmul: Structured, Norm: Structured, Dot: Structured,
+        Matmul: Structured(structured::Matmul),
+        BroadcastMatmul: Structured(structured::BroadcastMatmul),
+        Norm: Structured(structured::Norm),
+        Dot: Structured(structured::Dot),
     ],
 }
 

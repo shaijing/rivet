@@ -548,6 +548,8 @@ class _OpInfo(_OpSchema):
     name: _OpId
     supported_dtypes: list[str]
     has_kernel: bool
+    kernel_signature: Literal["typed", "point", "axis", "reduction", "structured", "factory", "exclusive", "join"] | None
+    function_bound: bool
     uses_kernel_dispatch: bool
     can_apply: bool
     can_apply_exclusive: bool

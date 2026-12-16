@@ -4,10 +4,16 @@ use super::utils::{BinaryElement, ValidatedValues, copy_logical};
 use crate::tensor::ops::BinaryOp;
 use crate::{Error, Layout, Result, StridedIndex};
 
+use crate::backend::native::dispatch::structured;
+
 cpu_kernels! { KERNELS;
     ALL => [
-        IndexSelect: Structured, Gather: Structured, Scatter: Structured, ScatterAdd: Structured,
-        IndexAdd: Structured, SliceScatter, Embedding: Structured, Flip: Structured,
+        IndexSelect: Structured(structured::IndexSelect),
+        Gather: Structured(structured::Gather),
+        Scatter: Structured(structured::Scatter),
+        ScatterAdd: Structured(structured::ScatterAdd),
+        IndexAdd: Structured(structured::IndexAdd), SliceScatter, Embedding: Structured(structured::Embedding),
+        Flip: Structured(structured::Flip),
     ],
 }
 
