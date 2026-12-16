@@ -50,8 +50,13 @@ tensor-op-stub:
 
     stub = Path("src/rivet/_tensor.pyi")
     source = stub.read_text()
-    marker = "type _OpId = Literal[\n"
-    start = source.index(marker) + len(marker)
-    end = source.index("\n]", start)
-    keys = "\n".join(f'    "{name}",' for name in Tensor.op_names())
-    stub.write_text(source[:start] + keys + source[end:])
+    rows = Tensor.op_registry()
+    for marker, names in [
+        ("type _OpId = Literal[\n", [row["name"] for row in rows]),
+        ("type _OpAlias = Literal[\n", [alias for row in rows for alias in row["aliases"]]),
+    ]:
+        start = source.index(marker) + len(marker)
+        end = source.index("\n]", start)
+        keys = "\n".join(f'    "{name}",' for name in names)
+        source = source[:start] + keys + source[end:]
+    stub.write_text(source)

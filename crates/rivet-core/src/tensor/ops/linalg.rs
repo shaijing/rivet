@@ -1,6 +1,5 @@
-use crate::backend::native::dispatch::linear::dispatch_exclusive;
+use crate::Result;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId};
-use crate::{Error, Result};
 use crate::{OpId, OpParams};
 use std::sync::Arc;
 
@@ -39,6 +38,19 @@ crate::tensor::ops::define_ops! { Linalg;
     357: BatchAddmv => Tensor::batch_addmv, Kernel, Fixed(3) -> Tensor [alpha, beta, transpose] => matrix, Structured;
     358: BatchTriangularSolve => Tensor::batch_triangular_solve, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
     359: BatchTriangularSolveVector => Tensor::batch_triangular_solve_vector, Kernel, Fixed(2) -> Tensor [options] => matrix, Structured;
+    296: BaddbmmInPlace => ExclusiveTensor::baddbmm as "baddbmm_", InPlace, Fixed(3) -> Unit [alpha, beta] => matrix_update(Baddbmm), exclusive;
+    314: AddbmmInPlace => ExclusiveTensor::addbmm as "addbmm_", InPlace, Fixed(3) -> Unit [alpha, beta] => matrix_update(Addbmm), exclusive;
+    363: GramInPlace => ExclusiveTensor::gram as "gram_", InPlace, Fixed(2) -> Unit [transpose] => matrix_overwrite(Gram), exclusive;
+    364: GramUpdateInPlace => ExclusiveTensor::gram_update as "gram_update_", InPlace, Fixed(2) -> Unit [transpose, alpha, beta, upper] => matrix_update(GramUpdate), exclusive;
+    365: SymmetricRank1UpdateInPlace => ExclusiveTensor::symmetric_rank1_update as "symmetric_rank1_update_", InPlace, Fixed(2) -> Unit [alpha, beta, upper] => matrix_update(SymmetricRank1Update), exclusive;
+    366: SymmetricRank2UpdateInPlace => ExclusiveTensor::symmetric_rank2_update as "symmetric_rank2_update_", InPlace, Fixed(3) -> Unit [alpha, beta, upper] => matrix_update(SymmetricRank2Update), exclusive;
+    367: SymmetricRank2kUpdateInPlace => ExclusiveTensor::symmetric_rank2k_update as "symmetric_rank2k_update_", InPlace, Fixed(3) -> Unit [transpose, alpha, beta, upper] => matrix_update(SymmetricRank2kUpdate), exclusive;
+    368: AddmmInPlace => ExclusiveTensor::addmm as "addmm_", InPlace, Fixed(3) -> Unit [alpha, beta] => matrix_update(Addmm), exclusive;
+    369: AddmvInPlace => ExclusiveTensor::addmv as "addmv_", InPlace, Fixed(3) -> Unit [alpha, beta] => matrix_update(Addmv), exclusive;
+    370: AddrInPlace => ExclusiveTensor::addr as "addr_", InPlace, Fixed(3) -> Unit [alpha, beta] => matrix_update(Addr), exclusive;
+    371: BatchAddmvInPlace => ExclusiveTensor::batch_addmv as "batch_addmv_", InPlace, Fixed(3) -> Unit [alpha, beta, transpose] => matrix_update(BatchAddmv), exclusive;
+    372: BatchTriangularSolveInPlace => ExclusiveTensor::batch_triangular_solve as "batch_triangular_solve_", InPlace, Fixed(2) -> Unit [options] => solve_into(BatchTriangularSolve), exclusive;
+    373: BatchTriangularSolveVectorInPlace => ExclusiveTensor::batch_triangular_solve_vector as "batch_triangular_solve_vector_", InPlace, Fixed(2) -> Unit [options] => solve_into(BatchTriangularSolveVector), exclusive;
 }
 
 mod batch;
@@ -133,7 +145,7 @@ impl ExclusiveTensor {
     pub fn axpy(&mut self, alpha: f64, x: &Tensor) -> Result<()> {
         self.apply(
             OpId::Axpy,
-            crate::ExclusiveOperand::Read(x),
+            crate::ExclusiveOperand::Read(&[x]),
             &OpParams::Alpha(alpha),
         )
     }
@@ -143,7 +155,7 @@ impl ExclusiveTensor {
     pub fn scale(&mut self, alpha: f64) -> Result<()> {
         self.apply(
             OpId::Scale,
-            crate::ExclusiveOperand::None,
+            crate::ExclusiveOperand::Read(&[]),
             &OpParams::Alpha(alpha),
         )
     }

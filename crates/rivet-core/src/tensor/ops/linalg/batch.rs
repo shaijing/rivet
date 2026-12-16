@@ -70,18 +70,14 @@ impl ExclusiveTensor {
         beta: f64,
         transpose: bool,
     ) -> Result<()> {
-        self.check_peer(a)?;
-        self.check_peer(x)?;
-        dispatch_exclusive!(
-            self,
-            "batch_addmv",
-            mv_into,
-            self,
-            a,
-            x,
-            alpha,
-            beta,
-            transpose
+        self.apply(
+            OpId::BatchAddmvInPlace,
+            crate::ExclusiveOperand::Read(&[a, x]),
+            &OpParams::BatchAddmv {
+                alpha,
+                beta,
+                transpose,
+            },
         )
     }
 
@@ -89,15 +85,10 @@ impl ExclusiveTensor {
     /// the existing batch shape; the destination cannot expand. All diagonals
     /// are checked before writing, including those in later logical batches.
     pub fn batch_triangular_solve(&mut self, a: &Tensor, options: TriangularOptions) -> Result<()> {
-        self.check_peer(a)?;
-        dispatch_exclusive!(
-            self,
-            "batch_triangular_solve",
-            solve_owned,
-            self,
-            a,
-            options,
-            false
+        self.apply(
+            OpId::BatchTriangularSolveInPlace,
+            crate::ExclusiveOperand::Read(&[a]),
+            &OpParams::Triangular { options },
         )
     }
 
@@ -108,15 +99,10 @@ impl ExclusiveTensor {
         a: &Tensor,
         options: TriangularOptions,
     ) -> Result<()> {
-        self.check_peer(a)?;
-        dispatch_exclusive!(
-            self,
-            "batch_triangular_solve_vector",
-            solve_owned,
-            self,
-            a,
-            options,
-            true
+        self.apply(
+            OpId::BatchTriangularSolveVectorInPlace,
+            crate::ExclusiveOperand::Read(&[a]),
+            &OpParams::Triangular { options },
         )
     }
 }

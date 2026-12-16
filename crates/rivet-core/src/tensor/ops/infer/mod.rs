@@ -339,7 +339,7 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
     let p = c.p;
     let hits = d.contains(&0).then_some(0);
     match c.id {
-        Cast | ToDType => c.one(d, c.dtype()?),
+        Cast => c.one(d, c.dtype()?),
         WhereCond => {
             require_mask(x.dtype)?;
             same_dtype(c.xs[1].dtype, c.xs[2].dtype)?;

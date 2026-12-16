@@ -5,6 +5,8 @@ use super::{OpFamily, OpId, OpKind, OpSchema};
 pub struct OpDef {
     pub id: OpId,
     pub name: &'static str,
+    /// Alternate lookup keys sharing this definition and execution binding.
+    pub aliases: &'static [&'static str],
     pub family: OpFamily,
     pub kind: OpKind,
     pub schema: OpSchema,
@@ -21,12 +23,16 @@ pub struct OpInfo {
     pub supported_dtypes: &'static [crate::DType],
 }
 
-// Keep the public key tied to the method unless an explicit alias is supplied.
+// "as" selects the canonical registry key. Aliases only affect name lookup.
 macro_rules! define_ops {
+    (@infer $rule:ident) => { $crate::tensor::ops::infer::$rule };
+    (@infer $rule:ident $source:ident) => {
+        |ctx| $crate::tensor::ops::infer::$rule(ctx, $crate::OpId::$source)
+    };
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
-    ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)?,
-        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident, $exec:ident $(($policy:ident))? $(, $forward:ident)?;)+) => {
+    ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
+        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)?;)+) => {
         $(
             $crate::tensor::ops::definition::forward! {
                 [$($forward)?] $kind $(#[$doc])* $id $method $arity($($count),+) $output [$($param),*] $exec $(($policy))?
@@ -39,7 +45,7 @@ macro_rules! define_ops {
             // Pass the local declarations to the registry without a second list of IDs.
             macro_rules! collect {
                 ($next:ident, $state:tt) => {
-                    $next! { $state $( $slot: $id, )+ }
+                    $next! { $state $( $slot: $id [$($($alias),+)?], )+ }
                 };
             }
             pub(crate) use collect;
@@ -48,6 +54,7 @@ macro_rules! define_ops {
                 pub(crate) const $id: OpDef = OpDef {
                     id: OpId::$id,
                     name: define_ops!(@key $method $($key)?),
+                    aliases: &[$($($alias),+)?],
                     family: OpFamily::$family,
                     kind: OpKind::$kind,
                     schema: OpSchema {
@@ -57,7 +64,7 @@ macro_rules! define_ops {
                     },
                     method: concat!(stringify!($owner), "::", stringify!($method)),
                     binding: $crate::tensor::ops::execute::bind!($id, $method, $rule, $exec $(($policy))?),
-                    infer_fn: $crate::tensor::ops::infer::$rule,
+                    infer_fn: define_ops!(@infer $rule $($source)?),
                 };
             )+
         }

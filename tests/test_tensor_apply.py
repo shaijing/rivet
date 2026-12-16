@@ -373,6 +373,19 @@ def test_exclusive_apply_and_consumption():
         "copy_from",
         "rotate",
         "swap",
+        "addmm_",
+        "addmv_",
+        "addr_",
+        "baddbmm_",
+        "addbmm_",
+        "gram_",
+        "gram_update_",
+        "symmetric_rank1_update_",
+        "symmetric_rank2_update_",
+        "symmetric_rank2k_update_",
+        "batch_addmv_",
+        "batch_triangular_solve_",
+        "batch_triangular_solve_vector_",
     }
     x = Tensor.arange(6, dtype="float64").reshape((2, 3)).transpose(0, 1)
     a, b = ExclusiveTensor(x), ExclusiveTensor(x)
@@ -429,3 +442,54 @@ def test_multinomial_apply_uses_the_supplied_stream():
         assert predicted["tensors"] == [actual.spec()]
         np.testing.assert_array_equal(actual.numpy(), expected.numpy())
         assert a.state == b.state
+
+
+def test_exclusive_matrix_bindings_match_functional_ops():
+    a = Tensor.from_numpy(np.array([[3.0, 0.0], [2.0, 4.0]]))
+    b = Tensor.arange(4, dtype="float64").reshape((2, 2)).transpose(0, 1)
+    x = Tensor.arange(2, dtype="float64")
+    y = Tensor.ones((2,), dtype="float64")
+    batch = a.unsqueeze(0).broadcast_to((3, 2, 2))
+    coeff = {"alpha": 0.5, "beta": -2.0}
+    rank = dict(coeff, upper=True)
+    opts = {"options": {"upper": False}}
+    cases = {
+        "addmm": (b, [a, b], coeff),
+        "addmv": (y, [a, x], coeff),
+        "addr": (a, [x, y], coeff),
+        "baddbmm": (batch, [batch, b], coeff),
+        "addbmm": (a, [batch, b], coeff),
+        "gram": (b, [a], {"transpose": True}),
+        "gram_update": (b, [a], dict(rank, transpose=True)),
+        "symmetric_rank1_update": (b, [x], rank),
+        "symmetric_rank2_update": (a, [x, y], rank),
+        "symmetric_rank2k_update": (a, [a, b], dict(rank, transpose=True)),
+        "batch_addmv": (y, [b, x], dict(coeff, transpose=True)),
+        "batch_triangular_solve": (b, [a], opts),
+        "batch_triangular_solve_vector": (y, [a], opts),
+    }
+    for name, (seed, inputs, kwargs) in cases.items():
+        if name == "gram":
+            args = inputs
+        elif name.startswith("batch_triangular"):
+            args = [*inputs, seed]
+        else:
+            args = [seed, *inputs]
+        expected = Tensor.apply(name, args, **kwargs)
+        dest = ExclusiveTensor(seed)
+        dest.apply(name + "_", *inputs, **kwargs)
+        np.testing.assert_allclose(
+            dest.into_tensor().numpy(), expected.numpy(), err_msg=name
+        )
+
+
+def test_exclusive_checks_all_operands_before_writing():
+    a = Tensor.ones((2, 2))
+    dest = ExclusiveTensor(a)
+    for inputs in ([a], [a, a, a], [a, a.astype("float64")], [a, a.unsqueeze(0)]):
+        with pytest.raises((ValueError, RuntimeError)):
+            dest.apply("addmm_", inputs)
+    with pytest.raises((ValueError, RuntimeError)):
+        dest.apply("batch_triangular_solve_", a.unsqueeze(0).broadcast_to((3, 2, 2)))
+    dest.apply("addmm_", [a, a])
+    np.testing.assert_array_equal(dest.into_tensor().numpy(), np.full((2, 2), 3))

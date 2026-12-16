@@ -34,6 +34,14 @@ def test_operation_registry_matches_type_stub():
         if isinstance(node, ast.TypeAlias) and node.name.id == "_OpId"
     )
     assert list(ast.literal_eval(alias.value.slice)) == names
+    aliases = next(
+        node
+        for node in module.body
+        if isinstance(node, ast.TypeAlias) and node.name.id == "_OpAlias"
+    )
+    assert list(ast.literal_eval(aliases.value.slice)) == [
+        alias for row in Tensor.op_registry() for alias in row["aliases"]
+    ]
     options = next(
         node
         for node in module.body
@@ -337,3 +345,24 @@ def test_structured_kernel_routes():
     np.testing.assert_array_equal(y.numpy(), x.numpy())
     assert not y.same_storage(x)
     assert Tensor.infer("flip", [x.spec()], dims=(0, -2))["tensors"] == [y.spec()]
+
+
+def test_op_aliases_share_one_definition_and_binding():
+    x = Tensor.ones((1, 2))
+    for name, aliases, kwargs in [
+        ("cast", ["to_dtype", "astype"], {"dtype": "float64"}),
+        ("broadcast_as", ["expand", "broadcast_to"], {"shape": (3, 2)}),
+    ]:
+        info = Tensor.op_info(name)
+        assert info["aliases"] == aliases
+        expected = Tensor.apply(name, [x], **kwargs)
+        for alias in aliases:
+            assert alias not in Tensor.op_names()
+            assert Tensor.op_info(alias) == info
+            assert x.supports(alias)
+            assert Tensor.infer(alias, [x.spec()], **kwargs) == Tensor.infer(
+                name, [x.spec()], **kwargs
+            )
+            actual = Tensor.apply(alias, [x], **kwargs)
+            assert actual.dtype == expected.dtype
+            np.testing.assert_array_equal(actual.numpy(), expected.numpy())

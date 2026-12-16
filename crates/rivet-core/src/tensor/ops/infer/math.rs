@@ -423,3 +423,31 @@ pub(in crate::tensor::ops) fn matrix_shape(a: &[usize], b: &[usize]) -> Result<[
         }),
     }
 }
+
+// Reuse the corresponding functional operation's matrix rules. An in-place
+// destination may never expand, including when a solve broadcasts its batches.
+fn exact_destination(
+    c: &Context,
+    source: OpId,
+    inputs: &[TensorSpec],
+) -> Result<Vec<InferredTensor>> {
+    c.uniform()?;
+    let expected = source.infer(inputs, c.p)?;
+    let shape = expected.tensors[0]
+        .concrete()
+        .ok_or_else(|| c.err("expected concrete matrix shape"))?;
+    same_shape(c.x().dims(), shape.dims())?;
+    Ok(vec![])
+}
+
+pub(crate) fn matrix_update(c: &Context, source: OpId) -> Result<Vec<InferredTensor>> {
+    exact_destination(c, source, c.xs)
+}
+
+pub(crate) fn matrix_overwrite(c: &Context, source: OpId) -> Result<Vec<InferredTensor>> {
+    exact_destination(c, source, &c.xs[1..])
+}
+
+pub(crate) fn solve_into(c: &Context, source: OpId) -> Result<Vec<InferredTensor>> {
+    exact_destination(c, source, &[c.xs[1].clone(), c.xs[0].clone()])
+}

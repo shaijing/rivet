@@ -800,12 +800,15 @@ impl PyExclusiveTensor {
             .map(OpId::name)
             .collect()
     }
-    #[pyo3(signature=(op,other=None,**kwargs))]
+    /// Mutate this destination using positional read inputs, a sequence of
+    /// read inputs, or one exclusive peer for swap and rotate.
+    #[pyo3(signature=(op, other=None, *others, **kwargs))]
     fn apply(
         &mut self,
         py: Python<'_>,
         op: &str,
         other: Option<&Bound<'_, PyAny>>,
+        others: &Bound<'_, PyTuple>,
         kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<()> {
         use rivet_core::ExclusiveOperand;
@@ -817,18 +820,28 @@ impl PyExclusiveTensor {
         let params = parameters(id, None, kwargs.unwrap_or(&empty), &mut Vec::new())?;
         let dest = self.0.as_mut().ok_or_else(consumed)?;
         let mut apply = |operand| dest.apply(id, operand, &params).map_err(input_error);
-        match other {
-            None => py.detach(|| apply(ExclusiveOperand::None)),
-            Some(y) if y.is_instance_of::<Self>() => {
-                let mut peer = y.extract::<PyRefMut<'_, Self>>()?;
-                let peer = peer.0.as_mut().ok_or_else(consumed)?;
-                py.detach(|| apply(ExclusiveOperand::Write(peer)))
+        if let Some(y) = other.filter(|x| x.is_instance_of::<Self>()) {
+            if !others.is_empty() {
+                return Err(PyValueError::new_err("expected one writable peer"));
             }
-            Some(x) => {
-                let x = x.cast::<PyTensor>()?.get();
-                py.detach(|| apply(ExclusiveOperand::Read(&x.inner)))
-            }
+            let mut peer = y.extract::<PyRefMut<'_, Self>>()?;
+            let peer = peer.0.as_mut().ok_or_else(consumed)?;
+            return py.detach(|| apply(ExclusiveOperand::Write(peer)));
         }
+        let inputs = match other {
+            Some(x) if x.is_instance_of::<PyTensor>() => {
+                let mut inputs = vec![x.extract::<PyRef<'_, PyTensor>>()?];
+                for arg in others.iter() {
+                    inputs.push(arg.extract()?);
+                }
+                inputs
+            }
+            Some(xs) if others.is_empty() => xs.extract::<Vec<PyRef<'_, PyTensor>>>()?,
+            None if others.is_empty() => Vec::new(),
+            _ => return Err(PyValueError::new_err("expected tensor operands")),
+        };
+        let refs: Vec<_> = inputs.iter().map(|x| &x.inner).collect();
+        py.detach(|| apply(ExclusiveOperand::Read(&refs)))
     }
     fn into_tensor(&mut self) -> PyResult<PyTensor> {
         Ok(self.0.take().ok_or_else(consumed)?.into_tensor().into())

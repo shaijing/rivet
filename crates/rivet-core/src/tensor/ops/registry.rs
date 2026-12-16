@@ -7,10 +7,10 @@ macro_rules! register_ops {
     ([$family:ident $(, $rest:ident)*] $rows:tt) => {
         $family::defs::collect!(register_ops, ($family [$($rest),*] $rows));
     };
-    (($family:ident $rest:tt [$($rows:tt)*]) $($slot:literal: $id:ident,)+) => {
-        register_ops! { $rest [$($rows)* $($slot: $id => $family,)+] }
+    (($family:ident $rest:tt [$($rows:tt)*]) $($slot:literal: $id:ident [$($alias:literal),*],)+) => {
+        register_ops! { $rest [$($rows)* $($slot: $id => $family [$($alias),*],)+] }
     };
-    ([] [$($slot:literal: $id:ident => $family:ident,)+]) => {
+    ([] [$($slot:literal: $id:ident => $family:ident [$($alias:literal),*],)+]) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[non_exhaustive]
         #[repr(u16)]
@@ -65,7 +65,7 @@ macro_rules! register_ops {
                     $(pub(super) const $id: &str = $family::defs::$id.name;)+
                 }
                 match name {
-                    $(keys::$id => Ok(Self::$id),)+
+                    $(keys::$id $(| $alias)* => Ok(Self::$id),)+
                     _ => Err(Error::UnknownOpId(name.to_owned())),
                 }
             }

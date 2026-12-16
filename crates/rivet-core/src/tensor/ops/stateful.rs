@@ -22,10 +22,11 @@ pub(crate) fn advanced(xs: &[&Tensor], p: &OpParams) -> Result<OpResult> {
     xs[0].advanced_index(&keys).map(Into::into)
 }
 
-/// Access required for the second operand of an exclusive operation.
+/// Additional operands borrowed for a single exclusive call.
 pub enum ExclusiveOperand<'a> {
-    None,
-    Read(&'a Tensor),
+    /// Zero or more immutable inputs in schema order, after the destination.
+    Read(&'a [&'a Tensor]),
+    /// A second mutable destination for pairwise operations.
     Write(&'a mut ExclusiveTensor),
 }
 
@@ -50,7 +51,7 @@ impl ExclusiveTensor {
             .filter(|id| id.definition().can_apply_exclusive())
     }
 
-    /// Validate both operands before mutating either allocation.
+    /// Validate every operand before writing to any allocation.
     pub fn apply(
         &mut self,
         id: OpId,
@@ -73,10 +74,29 @@ impl ExclusiveTensor {
         let lhs = spec(self);
         let opts = params.infer_options();
         match &other {
-            ExclusiveOperand::None => def.infer(&[lhs], &opts)?,
-            ExclusiveOperand::Read(x) => def.infer(&[lhs, x.spec()], &opts)?,
-            ExclusiveOperand::Write(x) => def.infer(&[lhs, spec(x)], &opts)?,
-        };
+            // Keep the common fixed arities on the stack.
+            ExclusiveOperand::Read([]) => {
+                def.infer(&[lhs], &opts)?;
+            }
+            ExclusiveOperand::Read([x]) => {
+                def.infer(&[lhs, x.spec()], &opts)?;
+            }
+            ExclusiveOperand::Read([x, y]) => {
+                def.infer(&[lhs, x.spec(), y.spec()], &opts)?;
+            }
+            ExclusiveOperand::Read(xs) => {
+                if !def.schema.inputs.accepts(xs.len() + 1) {
+                    return Err(invalid_params(id));
+                }
+                let inputs: Vec<_> = std::iter::once(lhs)
+                    .chain(xs.iter().map(|x| x.spec()))
+                    .collect();
+                def.infer(&inputs, &opts)?;
+            }
+            ExclusiveOperand::Write(x) => {
+                def.infer(&[lhs, spec(x)], &opts)?;
+            }
+        }
         let kernel = self
             .device
             .execution_kernel(id)

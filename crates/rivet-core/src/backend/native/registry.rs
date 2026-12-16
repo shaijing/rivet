@@ -263,7 +263,7 @@ mod tests {
         let mut target = ExclusiveTensor::copy_from_tensor(&x)?;
         let swap = execution_kernel(OpId::Swap).expect("swap");
         assert!(matches!(
-            swap.dispatch_exclusive(&mut target, ExclusiveOperand::Read(&x), &OpParams::None),
+            swap.dispatch_exclusive(&mut target, ExclusiveOperand::Read(&[&x]), &OpParams::None),
             Err(Error::InvalidArgument { op: "swap", .. })
         ));
         Ok(())

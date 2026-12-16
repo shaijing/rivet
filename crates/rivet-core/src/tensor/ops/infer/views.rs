@@ -22,7 +22,7 @@ pub(crate) fn view(c: &Context) -> Result<Vec<InferredTensor>> {
             }
             return c.like(s.dims());
         }
-        BroadcastAs | Expand => return c.like(layout().broadcast_as(c.sizes()?)?.dims()),
+        BroadcastAs => return c.like(layout().broadcast_as(c.sizes()?)?.dims()),
         BroadcastLeft => {
             let mut left = c.sizes()?;
             left.extend(d);

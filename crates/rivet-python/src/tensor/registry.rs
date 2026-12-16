@@ -17,6 +17,7 @@ fn info<'py>(py: Python<'py>, entry: rivet_core::OpInfo) -> PyResult<Bound<'py, 
     let def = entry.definition;
     let row = schema(py, def)?;
     row.set_item("name", def.name)?;
+    row.set_item("aliases", def.aliases.to_vec())?;
     row.set_item(
         "supported_dtypes",
         entry

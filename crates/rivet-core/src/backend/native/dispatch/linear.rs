@@ -17,13 +17,7 @@ macro_rules! linear {
     }
 }
 
-// Typed destination-writing APIs also use the same scalar specialization.
-macro_rules! dispatch_exclusive {
-    ($tensor:expr, $op:literal, $fun:ident $(, $arg:expr)*) => {
-        $crate::backend::native::dispatch::linear::linear!($tensor.dtype, $op, $fun $(, $arg)*)
-    }
-}
-pub(crate) use {dispatch_exclusive, linear};
+pub(crate) use linear;
 
 fn input<T: TensorElement>(tensor: &Tensor) -> Result<Input<'_, T>> {
     Input::new(tensor.storage().as_slice()?, tensor.layout())

@@ -298,7 +298,7 @@ fn exclusive_registry_distinguishes_read_and_write_operands() -> Result<()> {
     let mut b = Tensor::full(4f64, 3, &Device::Cpu)?
         .try_into_exclusive()
         .unwrap();
-    assert!(a.apply(OpId::Add, Read(&x), &OpParams::None).is_err());
+    assert!(a.apply(OpId::Add, Read(&[&x]), &OpParams::None).is_err());
     assert!(matches!(
         Tensor::apply(OpId::Swap, &[&x, &x], &OpParams::None),
         Err(Error::InvalidArgument {
@@ -306,12 +306,12 @@ fn exclusive_registry_distinguishes_read_and_write_operands() -> Result<()> {
             ..
         })
     ));
-    assert!(a.apply(OpId::Swap, Read(&x), &OpParams::None).is_err());
+    assert!(a.apply(OpId::Swap, Read(&[&x]), &OpParams::None).is_err());
     assert!(
         a.apply(OpId::Axpy, Write(&mut b), &OpParams::Alpha(1.))
             .is_err()
     );
-    a.apply(OpId::Axpy, Read(&x), &OpParams::Alpha(2.))?;
+    a.apply(OpId::Axpy, Read(&[&x]), &OpParams::Alpha(2.))?;
     a.apply(OpId::Swap, Write(&mut b), &OpParams::None)?;
     assert_eq!(a.into_tensor().to_vec::<f64>()?, [4.; 3]);
     assert_eq!(b.into_tensor().to_vec::<f64>()?, [2.; 3]);
@@ -486,8 +486,36 @@ fn declaration_slots_preserve_public_order_and_name_lookup() {
         assert_eq!(id as usize, slot);
         assert_eq!(id.definition().id, id);
         assert_eq!(id.name().parse::<OpId>().unwrap(), id);
+        for &alias in id.definition().aliases {
+            assert_eq!(alias.parse::<OpId>().unwrap(), id);
+            assert_ne!(alias, id.name());
+        }
     }
     assert_eq!(OpId::Matmul as u16, 0);
     assert_eq!(OpId::LogSumExp as u16, 1);
     assert_eq!(OpId::MaxDims as u16, 362);
+}
+
+#[test]
+fn exclusive_matrix_apply_checks_every_input_before_writing() -> Result<()> {
+    use rivet_core::{ExclusiveOperand::Read, ExclusiveTensor};
+    let a = Tensor::arange(0f64, 6., &Device::Cpu)?.reshape((2, 3))?;
+    let b = a.t()?;
+    let seed = Tensor::ones((2, 2), DType::F64, &Device::Cpu)?;
+    let mut dst = ExclusiveTensor::copy_from_tensor(&seed)?;
+    let params = OpParams::Coefficients {
+        alpha: 2.,
+        beta: -1.,
+    };
+    let id = OpId::AddmmInPlace;
+    assert!(dst.apply(id, Read(&[&a]), &params).is_err());
+    assert!(dst.apply(id, Read(&[&a, &a]), &params).is_err());
+    assert!(dst.apply(id, Read(&[&a, &b]), &OpParams::None).is_err());
+    assert!(matches!(
+        dst.apply(id, Read(&[&a, &b.to_dtype(DType::F32)?]), &params),
+        Err(Error::DTypeMismatch { .. })
+    ));
+    dst.apply(id, Read(&[&a, &b]), &params)?;
+    assert_eq!(dst.into_tensor().to_vec::<f64>()?, [9., 27., 27., 99.]);
+    Ok(())
 }

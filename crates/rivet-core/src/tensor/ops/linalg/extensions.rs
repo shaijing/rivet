@@ -184,50 +184,35 @@ impl Tensor {
 }
 
 impl ExclusiveTensor {
-    pub(super) fn check_peer(&self, x: &Tensor) -> Result<()> {
-        if self.dtype != x.dtype() {
-            return Err(Error::DTypeMismatch {
-                lhs: self.dtype,
-                rhs: x.dtype(),
-            });
-        }
-        if !self.device.same_device(x.device()) {
-            return Err(Error::DeviceMismatch);
-        }
-        Ok(())
-    }
     /// Computes beta*self + alpha*A*B per broadcast batch in the existing
     /// contiguous CPU F32/F64 view. Its shape must exactly match the result.
     /// Zero coefficients ignore operand values, including NaNs.
     pub fn baddbmm(&mut self, a: &Tensor, b: &Tensor, alpha: f64, beta: f64) -> Result<()> {
-        self.check_peer(a)?;
-        self.check_peer(b)?;
-        dispatch_exclusive!(
-            self,
-            "baddbmm",
-            update_batch,
-            self,
-            a,
-            b,
-            alpha,
-            beta,
-            false
+        self.apply(
+            OpId::BaddbmmInPlace,
+            crate::ExclusiveOperand::Read(&[a, b]),
+            &OpParams::Coefficients { alpha, beta },
         )
     }
 
     /// Adds the ordered sum of broadcast batch products into this contiguous
     /// matrix. beta scales the destination once, before any products are added.
     pub fn addbmm(&mut self, a: &Tensor, b: &Tensor, alpha: f64, beta: f64) -> Result<()> {
-        self.check_peer(a)?;
-        self.check_peer(b)?;
-        dispatch_exclusive!(self, "addbmm", update_batch, self, a, b, alpha, beta, true)
+        self.apply(
+            OpId::AddbmmInPlace,
+            crate::ExclusiveOperand::Read(&[a, b]),
+            &OpParams::Coefficients { alpha, beta },
+        )
     }
 
     /// Overwrites this contiguous matrix with A*A^T, or A^T*A when transpose
     /// is true. Existing destination values are ignored, including NaNs.
     pub fn gram(&mut self, a: &Tensor, transpose: bool) -> Result<()> {
-        self.check_peer(a)?;
-        dispatch_exclusive!(self, "gram", update_gram, self, a, transpose)
+        self.apply(
+            OpId::GramInPlace,
+            crate::ExclusiveOperand::Read(&[a]),
+            &OpParams::Transpose(transpose),
+        )
     }
 
     /// Computes beta*self + alpha*A*A^T (A^T*A when transpose=true), reading
@@ -240,21 +225,15 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
-        self.check_peer(a)?;
-        dispatch_exclusive!(
-            self,
-            "gram_update",
-            update_rank,
-            self,
-            a,
-            None,
-            RankOptions {
-                kind: RankUpdate::Gram,
+        self.apply(
+            OpId::GramUpdateInPlace,
+            crate::ExclusiveOperand::Read(&[a]),
+            &OpParams::GramUpdate {
                 transpose,
-                upper,
                 alpha,
-                beta
-            }
+                beta,
+                upper,
+            },
         )
     }
 
@@ -267,21 +246,10 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
-        self.check_peer(x)?;
-        dispatch_exclusive!(
-            self,
-            "symmetric_rank1_update",
-            update_rank,
-            self,
-            x,
-            None,
-            RankOptions {
-                kind: RankUpdate::One,
-                transpose: false,
-                upper,
-                alpha,
-                beta
-            }
+        self.apply(
+            OpId::SymmetricRank1UpdateInPlace,
+            crate::ExclusiveOperand::Read(&[x]),
+            &OpParams::RankUpdate { alpha, beta, upper },
         )
     }
 
@@ -295,22 +263,10 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
-        self.check_peer(x)?;
-        self.check_peer(y)?;
-        dispatch_exclusive!(
-            self,
-            "symmetric_rank2_update",
-            update_rank,
-            self,
-            x,
-            Some(y),
-            RankOptions {
-                kind: RankUpdate::Two,
-                transpose: false,
-                upper,
-                alpha,
-                beta
-            }
+        self.apply(
+            OpId::SymmetricRank2UpdateInPlace,
+            crate::ExclusiveOperand::Read(&[x, y]),
+            &OpParams::RankUpdate { alpha, beta, upper },
         )
     }
 
@@ -325,49 +281,48 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
-        self.check_peer(a)?;
-        self.check_peer(b)?;
-        dispatch_exclusive!(
-            self,
-            "symmetric_rank2k_update",
-            update_rank,
-            self,
-            a,
-            Some(b),
-            RankOptions {
-                kind: RankUpdate::TwoK,
+        self.apply(
+            OpId::SymmetricRank2kUpdateInPlace,
+            crate::ExclusiveOperand::Read(&[a, b]),
+            &OpParams::GramUpdate {
                 transpose,
-                upper,
                 alpha,
-                beta
-            }
+                beta,
+                upper,
+            },
         )
     }
 
     /// Updates an exclusive contiguous matrix without allocating an output.
     pub fn addmm(&mut self, a: &Tensor, b: &Tensor, alpha: f64, beta: f64) -> Result<()> {
-        self.check_peer(a)?;
-        self.check_peer(b)?;
-        dispatch_exclusive!(self, "addmm", update_mm, self, a, b, alpha, beta)
+        self.apply(
+            OpId::AddmmInPlace,
+            crate::ExclusiveOperand::Read(&[a, b]),
+            &OpParams::Coefficients { alpha, beta },
+        )
     }
     /// Updates an exclusive contiguous vector without allocating an output.
     pub fn addmv(&mut self, a: &Tensor, x: &Tensor, alpha: f64, beta: f64) -> Result<()> {
-        self.check_peer(a)?;
-        self.check_peer(x)?;
-        dispatch_exclusive!(self, "addmv", update_mv, self, a, x, alpha, beta)
+        self.apply(
+            OpId::AddmvInPlace,
+            crate::ExclusiveOperand::Read(&[a, x]),
+            &OpParams::Coefficients { alpha, beta },
+        )
     }
     /// Computes beta*self + alpha*x*y^T in the existing allocation.
     pub fn addr(&mut self, x: &Tensor, y: &Tensor, alpha: f64, beta: f64) -> Result<()> {
-        self.check_peer(x)?;
-        self.check_peer(y)?;
-        dispatch_exclusive!(self, "addr", update_outer, self, x, y, alpha, beta)
+        self.apply(
+            OpId::AddrInPlace,
+            crate::ExclusiveOperand::Read(&[x, y]),
+            &OpParams::Coefficients { alpha, beta },
+        )
     }
     /// Fused self <- alpha*x + beta*self. Zero coefficients ignore their
     /// operand values, including NaNs. Exact peer shapes are required.
     pub fn axpby(&mut self, alpha: f64, x: &Tensor, beta: f64) -> Result<()> {
         self.apply(
             OpId::Axpby,
-            crate::ExclusiveOperand::Read(x),
+            crate::ExclusiveOperand::Read(&[x]),
             &OpParams::Coefficients { alpha, beta },
         )
     }
@@ -376,7 +331,7 @@ impl ExclusiveTensor {
     pub fn copy_from(&mut self, x: &Tensor) -> Result<()> {
         self.apply(
             OpId::CopyFrom,
-            crate::ExclusiveOperand::Read(x),
+            crate::ExclusiveOperand::Read(&[x]),
             &OpParams::None,
         )
     }
