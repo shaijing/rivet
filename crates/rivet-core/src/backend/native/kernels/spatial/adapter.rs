@@ -1,8 +1,6 @@
 //! Adapt validated tensors to the native batched NCHW kernel interface.
-use super::{
-    super::{CpuInput, CpuOutput, kernels::spatial},
-    native_input, native_output,
-};
+use super::{CpuInput, CpuOutput};
+use crate::backend::native::dispatch::{native_input, native_output};
 use crate::{
     ConvOptions, Error, GridSampleOptions, Layout, Pool2dOptions, ResizeMode, ResizeOptions,
     Result, Shape, SpatialLayout, Tensor,
@@ -52,7 +50,7 @@ fn signal(
 
 pub(super) fn pool(x: &Tensor, options: Pool2dOptions, average: Option<bool>) -> Result<Tensor> {
     image(x, options.layout, |input| {
-        spatial::pool(input, options, average)
+        super::pool(input, options, average)
     })
 }
 
@@ -63,7 +61,7 @@ pub(super) fn adaptive(
     average: bool,
 ) -> Result<Tensor> {
     image(x, layout, |input| {
-        spatial::adaptive(input, size, layout, average)
+        super::adaptive(input, size, layout, average)
     })
 }
 
@@ -79,7 +77,7 @@ pub(super) fn resize(x: &Tensor, size: [usize; 2], options: ResizeOptions) -> Re
         });
     }
     image(x, options.layout, |input| {
-        spatial::resize(input, size, options)
+        super::resize(input, size, options)
     })
 }
 
@@ -92,7 +90,7 @@ pub(super) fn grid(x: &Tensor, grid: &Tensor, options: GridSampleOptions) -> Res
         grid
     };
     image(x, options.layout, |input| {
-        spatial::grid(input, native_input(grid), options)
+        super::grid(input, native_input(grid), options)
     })
 }
 
@@ -104,7 +102,7 @@ pub(super) fn conv(
     transpose: bool,
 ) -> Result<Tensor> {
     image(x, options.layout, |input| {
-        spatial::conv(
+        super::conv(
             input,
             native_input(weight),
             bias.map(native_input),
@@ -137,7 +135,7 @@ pub(super) fn conv1d(
 pub(super) fn fold(x: &Tensor, dim: isize, shape: Shape, step: usize) -> Result<Tensor> {
     let dim = crate::tensor::resolve_axis(dim, shape.rank())?;
     let windows = Layout::contiguous(&shape).unfold(dim, x.dims()[shape.rank()], step)?;
-    spatial::fold(native_input(x), &windows, shape.dims()).and_then(native_output)
+    super::fold(native_input(x), &windows, shape.dims()).and_then(native_output)
 }
 
 pub(super) fn fold2d(
@@ -147,7 +145,7 @@ pub(super) fn fold2d(
     options: ConvOptions<2>,
 ) -> Result<Tensor> {
     let apply = |x: &Tensor| {
-        spatial::fold_image(native_input(x), size, kernel, options).and_then(native_output)
+        super::fold_image(native_input(x), size, kernel, options).and_then(native_output)
     };
     if x.rank() == 2 {
         apply(&x.unsqueeze(0)?)?.squeeze(0)

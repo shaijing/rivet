@@ -246,9 +246,11 @@ def test_apply_structured_coverage_and_matrix_options():
     registered = set(Tensor.apply_ops())
     for name, family, _ in Tensor.op_definitions():
         if family in {"matmul", "linalg", "spectral", "spatial"}:
-            assert (name in registered) == (
-                Tensor.op_schema(name)["kind"] != "in_place"
-            )
+            info = Tensor.op_info(name)
+            assert (name in registered) == (info["kind"] != "in_place")
+            if info["kind"] == "kernel":
+                assert info["kernel_signature"] == "structured", name
+                assert info["function_bound"], name
     x = Tensor.arange(6, dtype="float64").reshape((2, 3))
     t = Tensor.arange(9, dtype="float64").reshape((3, 3))
     result = Tensor.apply(

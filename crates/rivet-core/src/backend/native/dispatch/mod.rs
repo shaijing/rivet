@@ -1,9 +1,7 @@
 //! CPU execution for registered operations.
 pub(crate) mod linear;
 pub(super) mod point;
-mod spatial;
 pub(super) mod stateful;
-pub(super) mod structured;
 pub(crate) mod typed;
 
 use crate::backend::{KernelArgs, KernelDef, KernelExecutor, Operand};
@@ -17,7 +15,7 @@ pub(crate) struct CpuKernel {
     pub(super) execute: KernelFn,
 }
 
-fn native_input(tensor: &Tensor) -> super::CpuInput<'_> {
+pub(super) fn native_input(tensor: &Tensor) -> super::CpuInput<'_> {
     match tensor.storage() {
         Storage::Cpu(storage) => super::CpuInput {
             storage,
@@ -26,7 +24,7 @@ fn native_input(tensor: &Tensor) -> super::CpuInput<'_> {
     }
 }
 
-fn native_output((storage, shape): super::CpuOutput) -> Result<Tensor> {
+pub(super) fn native_output((storage, shape): super::CpuOutput) -> Result<Tensor> {
     Tensor::from_exact_owned_storage(Storage::Cpu(storage), shape)
 }
 

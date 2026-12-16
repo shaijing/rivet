@@ -1,29 +1,41 @@
 //! Direct CPU kernels over strided image and signal views.
 use super::utils::ReduceElement;
-use crate::Shape;
 use crate::backend::native::{CpuElement, CpuInput, CpuOutput};
-use crate::{DType, Error, Layout, Pool2dOptions, Result, SpatialLayout};
+use crate::{DType, Error, Layout, OpParams, Pool2dOptions, Result, Shape, SpatialLayout};
 use std::ops::Range;
 
-use crate::backend::native::dispatch::structured;
+mod adapter;
 
 cpu_kernels! { KERNELS;
     ALL => [
-        MaxPool2d: Structured(structured::MaxPool2d),
-        AdaptiveMaxPool2d: Structured(structured::AdaptiveMaxPool2d),
-        Interpolate1d: Structured(structured::Interpolate1d),
-        Interpolate2d: Structured(structured::Interpolate2d),
-        Fold: Structured(structured::Fold),
-        Fold2d: Structured(structured::Fold2d),
+        MaxPool2d: Structured(|xs, OpParams::MaxPool { options }, _shape|
+            adapter::pool(xs[0], *options, None)),
+        AdaptiveMaxPool2d: Structured(|xs, OpParams::Size2d { size, layout }, _shape|
+            adapter::adaptive(xs[0], *size, *layout, false)),
+        Interpolate1d: Structured(|xs, OpParams::Resize1d { size, options }, _shape|
+            adapter::resize1d(xs[0], *size, *options)),
+        Interpolate2d: Structured(|xs, OpParams::Resize2d { size, options }, _shape|
+            adapter::resize(xs[0], *size, *options)),
+        Fold: Structured(|xs, OpParams::Fold { dim, step, .. }, shape|
+            adapter::fold(xs[0], *dim, shape()?, *step)),
+        Fold2d: Structured(|xs, OpParams::Fold2d { output_size, kernel_size, options }, _shape|
+            adapter::fold2d(xs[0], *output_size, *kernel_size, *options)),
     ],
     FLOATS => [
-        AvgPool2d: Structured(structured::AvgPool2d),
-        AdaptiveAvgPool2d: Structured(structured::AdaptiveAvgPool2d),
-        GridSample2d: Structured(structured::GridSample2d),
-        Conv1d: Structured(structured::Conv1d),
-        Conv2d: Structured(structured::Conv2d),
-        ConvTranspose1d: Structured(structured::ConvTranspose1d),
-        ConvTranspose2d: Structured(structured::ConvTranspose2d),
+        AvgPool2d: Structured(|xs, OpParams::AvgPool { options, count_include_pad }, _shape|
+            adapter::pool(xs[0], *options, Some(*count_include_pad))),
+        AdaptiveAvgPool2d: Structured(|xs, OpParams::Size2d { size, layout }, _shape|
+            adapter::adaptive(xs[0], *size, *layout, true)),
+        GridSample2d: Structured(|xs, OpParams::Grid { options }, _shape|
+            adapter::grid(xs[0], xs[1], *options)),
+        Conv1d: Structured(|xs, OpParams::Conv1d { options }, _shape|
+            adapter::conv1d(xs[0], xs[1], xs.get(2).copied(), *options, false)),
+        Conv2d: Structured(|xs, OpParams::Conv2d { options }, _shape|
+            adapter::conv(xs[0], xs[1], xs.get(2).copied(), *options, false)),
+        ConvTranspose1d: Structured(|xs, OpParams::Conv1d { options }, _shape|
+            adapter::conv1d(xs[0], xs[1], xs.get(2).copied(), *options, true)),
+        ConvTranspose2d: Structured(|xs, OpParams::Conv2d { options }, _shape|
+            adapter::conv(xs[0], xs[1], xs.get(2).copied(), *options, true)),
     ],
 }
 

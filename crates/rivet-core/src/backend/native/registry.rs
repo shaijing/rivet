@@ -15,18 +15,39 @@ pub(super) const F32_F64: &[DType] = &[F32, F64];
 
 // Use Op: Signature(function) to bind a typed implementation in its family.
 macro_rules! cpu_kernels {
-    (@bind) => { crate::backend::native::dispatch::KernelFn::Typed };
-    (@bind $kind:ident($fun:path)) => {
+    // A non-capturing closure coerces to StructuredKernelFn at compile time.
+    (@bind $key:ident Structured(|$xs:ident, $params:pat, $shape:ident $(, $id:ident)?| $body:expr)) => {
+        crate::backend::native::dispatch::KernelFn::Structured(|$xs, params, expected| {
+            let op = crate::OpId::$key;
+            $(let $id = op;)?
+            let $shape = || expected.tensors.first()
+                .and_then(|t| t.concrete())
+                .map(|t| t.shape)
+                .ok_or(crate::Error::InvalidArgument {
+                    op: op.name(),
+                    reason: "expected a concrete output",
+                });
+            match params {
+                $params => $body.map(Into::into),
+                _ => Err(crate::Error::InvalidArgument {
+                    op: op.name(),
+                    reason: "invalid kernel parameters",
+                }),
+            }
+        })
+    };
+    (@bind $key:ident) => { crate::backend::native::dispatch::KernelFn::Typed };
+    (@bind $key:ident $kind:ident($fun:path)) => {
         crate::backend::native::dispatch::KernelFn::$kind($fun)
     };
-    (@bind $kind:ident($fun:path, $arg:expr)) => {
+    (@bind $key:ident $kind:ident($fun:path, $arg:expr)) => {
         crate::backend::native::dispatch::KernelFn::$kind(|id, inputs, args| $fun(id, inputs, args, $arg))
     };
-    ($name:ident; $($types:ident => [$($id:ident $(: $kind:ident($fun:path $(, $arg:expr)?))?),+ $(,)?]),+ $(,)?) => {
+    ($name:ident; $($types:ident => [$($id:ident $(: $kind:ident($($args:tt)*))?),+ $(,)?]),+ $(,)?) => {
         pub(super) const $name: &[crate::backend::native::registry::Registration] = &[
             $($(crate::backend::native::registry::Registration::new(
                 crate::OpId::$id, crate::backend::native::registry::$types,
-                cpu_kernels!(@bind $($kind($fun $(, $arg)?))?)
+                cpu_kernels!(@bind $id $($kind($($args)*))?)
             ),)+)+
         ];
     };
@@ -213,6 +234,37 @@ pub(super) fn supported_dtypes(op: OpId) -> &'static [DType] {
 mod tests {
     use super::*;
     use crate::backend::KernelExecutor;
+
+    #[test]
+    fn structured_binding_checks_params_and_requires_shape_only_when_used() -> crate::Result<()> {
+        use crate::{Device, Error, OpOutput, OpParams, OutputSpec, Tensor};
+
+        let x = Tensor::ones((2, 2), F32, &Device::Cpu)?;
+        let empty = OutputSpec {
+            output: OpOutput::Tensor,
+            tensors: vec![],
+            iterator_len: None,
+        };
+        let kernel = execution_kernel(OpId::Matmul).expect("matmul");
+        assert!(matches!(
+            kernel.dispatch_structured(&[&x, &x], &OpParams::Dim(0), &empty),
+            Err(Error::InvalidArgument {
+                op: "matmul",
+                reason: "invalid kernel parameters"
+            })
+        ));
+        assert!(matches!(
+            kernel.dispatch_structured(&[&x, &x], &OpParams::None, &empty),
+            Err(Error::InvalidArgument {
+                op: "matmul",
+                reason: "expected a concrete output"
+            })
+        ));
+        execution_kernel(OpId::Norm)
+            .expect("norm")
+            .dispatch_structured(&[&x], &OpParams::None, &empty)?;
+        Ok(())
+    }
 
     #[test]
     fn axis_binding_rejects_point_arguments() {

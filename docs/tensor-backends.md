@@ -142,7 +142,7 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
 | Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [execution signatures](../crates/rivet-core/src/backend/dispatch.rs) |
-| CPU dispatch | [storage and layouts](../crates/rivet-core/src/backend/native/dispatch/mod.rs), [whole operands](../crates/rivet-core/src/backend/native/dispatch/structured.rs), [factories and mutations](../crates/rivet-core/src/backend/native/dispatch/stateful.rs) |
+| CPU dispatch | [storage and layouts](../crates/rivet-core/src/backend/native/dispatch/mod.rs), [whole operands](../crates/rivet-core/src/backend/native/kernels/matmul.rs), [factories and mutations](../crates/rivet-core/src/backend/native/dispatch/stateful.rs) |
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
 | Typed methods and scalar specialization | [typed](../crates/rivet-core/src/backend/native/dispatch/typed.rs), [linear](../crates/rivet-core/src/backend/native/dispatch/linear.rs) |
 | Native allocation, typed views and kernels | [backend/native](../crates/rivet-core/src/backend/native/mod.rs) |
@@ -154,7 +154,7 @@ are exported by `rivet_core::backend::native` and the crate root.
 Use `rivet_core::tensor::ops` for operation identifiers and options. Each
 operation family owns its parameters. The [spatial inference rules](../crates/rivet-core/src/tensor/ops/infer/spatial.rs)
 validate ranks, channels and output dimensions before dispatch. The
-[spatial backend](../crates/rivet-core/src/backend/native/dispatch/spatial.rs) creates
+[spatial backend](../crates/rivet-core/src/backend/native/kernels/spatial/adapter.rs) creates
 batched NCHW views, calls the selected kernel and restores unbatched outputs.
 Keep operation dispatch in the backend and outside element loops. Use
 `Storage` for allocation access, materialization and transfers.
@@ -522,6 +522,13 @@ function type and the registry checks compatibility with the frontend executor.
 distinguishes direct functions from typed methods.
 Python exposes these as `kernel_signature` and `function_bound` through
 `Tensor.op_info()` and `Tensor.op_registry()`.
+
+Structured kernels declare their parameter pattern and implementation together
+in the owning family. For example, the matrix family registers
+`Matmul: Structured(|xs, OpParams::None, shape| matmul(xs[0], xs[1], shape()?))`.
+The binding checks parameters before calling the implementation. The `shape`
+closure resolves a concrete output only when needed. A fourth argument can
+provide the operation ID for dtype errors.
 
 Views and composites have empty slots. CPU views support all storage types,
 and composite operations have explicit dtype rules in the CPU registry.

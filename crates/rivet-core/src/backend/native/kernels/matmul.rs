@@ -1,18 +1,42 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::linalg::{self, Input};
 use super::storage::CpuStorage;
-
-use crate::{Error, Layout, Result, StridedIndex};
+use crate::backend::native::dispatch::linear::broadcast_matmul;
+use crate::backend::native::dispatch::{native_input, native_output};
+use crate::{DType, Error, Layout, OpParams, Result, Shape, StridedIndex, Tensor};
 use half::f16;
 
-use crate::backend::native::dispatch::structured;
+fn norm(x: &Tensor) -> Result<Tensor> {
+    let a = native_input(x);
+    native_output((a.storage.norm(a.layout)?, Shape::from(())))
+}
+
+fn dot(x: &Tensor, y: &Tensor) -> Result<Tensor> {
+    let (a, b) = (native_input(x), native_input(y));
+    let values = a.storage.dot(a.layout, b.storage, b.layout)?;
+    native_output((values, Shape::from(())))
+}
+
+fn matmul(x: &Tensor, y: &Tensor, shape: Shape) -> Result<Tensor> {
+    if native_input(x).storage.matmul_requires_f32(x.dims()[1]) {
+        if shape.dims().contains(&0) || x.dims()[1] == 0 {
+            return Tensor::zeros(shape, x.dtype(), x.device());
+        }
+        return matmul(&x.to_dtype(DType::F32)?, &y.to_dtype(DType::F32)?, shape)?
+            .to_dtype(x.dtype());
+    }
+    let (a, b) = (native_input(x), native_input(y));
+    let values = a.storage.matmul(a.layout, b.storage, b.layout)?;
+    native_output((values, shape))
+}
 
 cpu_kernels! { KERNELS;
     FLOATS => [
-        Matmul: Structured(structured::Matmul),
-        BroadcastMatmul: Structured(structured::BroadcastMatmul),
-        Norm: Structured(structured::Norm),
-        Dot: Structured(structured::Dot),
+        Matmul: Structured(|xs, OpParams::None, shape| matmul(xs[0], xs[1], shape()?)),
+        BroadcastMatmul: Structured(|xs, OpParams::None, shape|
+            broadcast_matmul(xs[0], xs[1], shape()?)),
+        Norm: Structured(|xs, OpParams::None, _shape| norm(xs[0])),
+        Dot: Structured(|xs, OpParams::None, _shape| dot(xs[0], xs[1])),
     ],
 }
 

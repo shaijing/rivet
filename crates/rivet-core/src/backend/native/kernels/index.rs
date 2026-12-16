@@ -1,19 +1,62 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::storage::{CpuStorage, aligned};
 use super::utils::{BinaryElement, ValidatedValues, copy_logical};
+use crate::backend::native::dispatch::{native_input, native_output};
 use crate::tensor::ops::BinaryOp;
-use crate::{Error, Layout, Result, StridedIndex};
+use crate::{Error, Layout, OpParams, Result, Shape, StridedIndex, Tensor};
 
-use crate::backend::native::dispatch::structured;
+fn select(xs: &[&Tensor], shape: Shape, axis: usize) -> Result<Tensor> {
+    let x = native_input(xs[0]);
+    let i = native_input(xs[1]);
+    native_output((
+        x.storage
+            .index_select(x.layout, i.storage, i.layout, axis)?,
+        shape,
+    ))
+}
+
+fn scatter(xs: &[&Tensor], shape: Shape, dim: isize, add: bool) -> Result<Tensor> {
+    let x = native_input(xs[0]);
+    let i = native_input(xs[1]);
+    let y = native_input(xs[2]);
+    let axis = xs[0].normalize_axis(dim)?;
+    let output = x.storage.scatter(
+        x.layout,
+        (i.storage, i.layout),
+        (y.storage, y.layout),
+        axis,
+        add,
+    )?;
+    native_output((output, shape))
+}
 
 cpu_kernels! { KERNELS;
     ALL => [
-        IndexSelect: Structured(structured::IndexSelect),
-        Gather: Structured(structured::Gather),
-        Scatter: Structured(structured::Scatter),
-        ScatterAdd: Structured(structured::ScatterAdd),
-        IndexAdd: Structured(structured::IndexAdd), SliceScatter, Embedding: Structured(structured::Embedding),
-        Flip: Structured(structured::Flip),
+        IndexSelect: Structured(|xs, OpParams::Dim(d), shape|
+            select(xs, shape()?, xs[0].normalize_axis(*d)?)),
+        Gather: Structured(|xs, OpParams::Dim(d), shape| {
+            let x = native_input(xs[0]);
+            let i = native_input(xs[1]);
+            let axis = xs[0].normalize_axis(*d)?;
+            native_output((x.storage.gather(x.layout, i.storage, i.layout, axis)?, shape()?))
+        }),
+        Scatter: Structured(|xs, OpParams::Dim(d), shape| scatter(xs, shape()?, *d, false)),
+        ScatterAdd: Structured(|xs, OpParams::Dim(d), shape| scatter(xs, shape()?, *d, true)),
+        IndexAdd: Structured(|xs, OpParams::Dim(d), shape| {
+            let x = native_input(xs[0]);
+            let i = native_input(xs[1]);
+            let y = native_input(xs[2]);
+            let axis = xs[0].normalize_axis(*d)?;
+            let output = x.storage.index_add(x.layout, i.storage, i.layout, y.storage, y.layout, axis)?;
+            native_output((output, shape()?))
+        }),
+        SliceScatter,
+        Embedding: Structured(|xs, OpParams::None, shape| select(xs, shape()?, 0)),
+        Flip: Structured(|xs, OpParams::Dims(dims), shape| {
+            let x = native_input(xs[0]);
+            let axes = dims.iter().map(|&d| xs[0].normalize_axis(d)).collect::<Result<Vec<_>>>()?;
+            native_output((x.storage.flip(x.layout, &axes)?, shape()?))
+        }),
     ],
 }
 

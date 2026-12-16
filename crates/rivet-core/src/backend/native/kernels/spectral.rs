@@ -1,23 +1,44 @@
 //! One RustFFT plan and one reusable workspace per operation. Signal lanes
 //! can be arbitrarily strided, including zero-stride and overlapping views.
 use super::math::FloatElement;
-use crate::Shape;
+use crate::backend::native::dispatch::{native_input, native_output};
 use crate::backend::native::{CpuElement, CpuInput, CpuOutput};
 use crate::tensor::ops::Transform;
-use crate::{DType, Error, FftNorm, Result, StftOptions, StridedIndex};
+use crate::{DType, Error, FftNorm, OpParams, Result, Shape, StftOptions, StridedIndex, Tensor};
 use rustfft::{Fft, FftNum, FftPlanner, num_complex::Complex};
 use std::sync::Arc;
 
-use crate::backend::native::dispatch::structured;
+fn transform_tensor(
+    x: &Tensor,
+    kind: Transform,
+    dim: isize,
+    n: Option<usize>,
+    norm: FftNorm,
+    shape: Shape,
+) -> Result<Tensor> {
+    let axis = crate::tensor::resolve_axis(dim, x.rank() - usize::from(kind.complex_input()))?;
+    let length = if kind == Transform::OneSided {
+        n.unwrap_or(x.dims()[axis])
+    } else {
+        shape.dims()[axis]
+    };
+    transform(native_input(x), shape.into_dims(), axis, length, norm, kind).and_then(native_output)
+}
 
 cpu_kernels! { KERNELS;
     F32_F64 => [
-        Fft: Structured(structured::Fft),
-        FftComplex: Structured(structured::FftComplex),
-        Ifft: Structured(structured::Ifft),
-        Rfft: Structured(structured::Rfft),
-        Irfft: Structured(structured::Irfft),
-        Stft: Structured(structured::Stft),
+        Fft: Structured(|xs, OpParams::Fft { dim, n, norm }, shape|
+            transform_tensor(xs[0], Transform::Real, *dim, *n, *norm, shape()?)),
+        FftComplex: Structured(|xs, OpParams::Fft { dim, n, norm }, shape|
+            transform_tensor(xs[0], Transform::Complex, *dim, *n, *norm, shape()?)),
+        Ifft: Structured(|xs, OpParams::Fft { dim, n, norm }, shape|
+            transform_tensor(xs[0], Transform::Inverse, *dim, *n, *norm, shape()?)),
+        Rfft: Structured(|xs, OpParams::Fft { dim, n, norm }, shape|
+            transform_tensor(xs[0], Transform::OneSided, *dim, *n, *norm, shape()?)),
+        Irfft: Structured(|xs, OpParams::Fft { dim, n, norm }, shape|
+            transform_tensor(xs[0], Transform::InverseReal, *dim, *n, *norm, shape()?)),
+        Stft: Structured(|xs, OpParams::Stft { options }, shape|
+            frames(native_input(xs[0]), shape()?.into_dims(), *options, xs.get(1).map(|x| native_input(x))).and_then(native_output)),
     ],
 }
 
