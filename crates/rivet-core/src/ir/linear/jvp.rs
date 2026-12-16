@@ -64,11 +64,14 @@ pub(crate) enum JvpRule {
 
 impl JvpRule {
     pub(crate) const fn check_arity(self, arity: Option<usize>) {
-        match self {
-            Self::Bilinear(_) | Self::Guard => assert!(matches!(arity, Some(2))),
-            Self::Direct | Self::Diagonal => assert!(matches!(arity, Some(1..))),
-            _ => {}
-        }
+        let valid = match self {
+            Self::Factor | Self::DeviceCopy | Self::Checkpoint => matches!(arity, Some(1)),
+            Self::Bilinear(_) | Self::Guard | Self::FirstOrder => matches!(arity, Some(2)),
+            Self::Direct | Self::Diagonal => matches!(arity, Some(1..)),
+            Self::Loop | Self::Branch | Self::Custom => arity.is_none(),
+            Self::Zero => true,
+        };
+        assert!(valid, "JVP rule arity mismatch");
     }
 
     /// Preserve the public algorithm classification without a second

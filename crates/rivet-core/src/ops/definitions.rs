@@ -72,9 +72,79 @@ impl PrimitiveDef {
         )
     }
 
+    const fn check_rules(&self, arity: Option<usize>) {
+        use AbstractEvalRule as A;
+        use BatchingRule as B;
+        use JetRule as J;
+
+        self.jvp.check_arity(arity);
+        let valid = match self.abstract_eval {
+            A::Preserve => matches!(arity, Some(1)),
+            A::Binary | A::Matrix => matches!(arity, Some(2)),
+            A::Specific => true,
+        };
+        assert!(valid, "abstract evaluation rule arity mismatch");
+
+        let valid = match self.batching {
+            B::Shared | B::Random => matches!(arity, Some(0)),
+            B::Unary
+            | B::Reduce
+            | B::Reshape
+            | B::Permute
+            | B::Broadcast
+            | B::Index
+            | B::Checkpoint => matches!(arity, Some(1)),
+            B::Binary | B::Matrix | B::IndexedAdd | B::Guard | B::Factor => {
+                matches!(arity, Some(2))
+            }
+            B::Select => matches!(arity, Some(3)),
+            B::Loop | B::Branch | B::Custom => arity.is_none(),
+        };
+        assert!(valid, "batching rule arity mismatch");
+
+        let valid = match self.jet {
+            J::Linear | J::Inline => matches!(arity, Some(1)),
+            J::Sum | J::Product | J::Quotient | J::Guard => matches!(arity, Some(2)),
+            J::Chain => matches!(arity, Some(1..)),
+            J::Branch | J::Custom => arity.is_none(),
+            J::Zero | J::Unsupported => true,
+        };
+        assert!(valid, "jet rule arity mismatch");
+        if matches!(self.jet, J::Chain) {
+            assert!(
+                matches!(self.jvp, JvpRule::Diagonal),
+                "jet chain requires a coefficient rule"
+            );
+        }
+    }
+
+    const fn check_effects(&self, schema: crate::Effects) {
+        use crate::Effects as E;
+        use EffectRule as R;
+        let valid = match self.effects {
+            R::Pure => matches!(schema, E::Pure),
+            R::Random => matches!(schema, E::Random),
+            R::Transfer => matches!(schema, E::Transfer),
+            R::Guard => matches!(schema, E::Guard),
+            R::Loop | R::Branch | R::Checkpoint => matches!(schema, E::Nested),
+        };
+        assert!(valid, "primitive effects disagree with schema");
+        if matches!(self.partial_eval, PartialEvalRule::Fold) {
+            assert!(
+                matches!(self.effects, R::Pure),
+                "cannot fold an effectful primitive"
+            );
+        }
+    }
+
     pub(super) const fn builtin(self, family: RuleFamily) -> BuiltinRule {
         let (kinds, names, arity) = family.schema();
-        self.jvp.check_arity(arity);
+        self.check_rules(arity);
+        let mut i = 0;
+        while i < kinds.len() {
+            self.check_effects(kinds[i].schema().effects);
+            i += 1;
+        }
         BuiltinRule {
             family,
             kinds,
@@ -101,7 +171,15 @@ pub(crate) trait PrimitiveRule {
         Partial::Scale
     }
 
+    // Dispatch instantiates these defaults for families without overrides.
+    // Reject a required but missing hook at monomorphization, before execution.
     fn coefficient<T: Trace>(_trace: &mut T, operand: Operand<'_>) -> Result<T::Value> {
+        const {
+            assert!(
+                !matches!(Self::DEF.jvp, JvpRule::Diagonal),
+                "missing coefficient implementation"
+            );
+        }
         Err(crate::Error::InvalidArgument {
             op: operand.op.name(),
             reason: "missing coefficient rule",
@@ -109,6 +187,12 @@ pub(crate) trait PrimitiveRule {
     }
 
     fn fragment(ctx: FragmentContext<'_>) -> Result<Fragment<usize>> {
+        const {
+            assert!(
+                !matches!(Self::DEF.jvp, JvpRule::Direct),
+                "missing fragment implementation"
+            );
+        }
         Err(crate::Error::InvalidArgument {
             op: ctx.op.name(),
             reason: "missing linear fragment",
@@ -169,4 +253,58 @@ macro_rules! define_primitives {
             }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "JVP rule arity mismatch")]
+    fn first_order_requires_two_operands() {
+        JvpRule::FirstOrder.check_arity(Some(1));
+    }
+
+    #[test]
+    #[should_panic(expected = "abstract evaluation rule arity mismatch")]
+    fn preserve_requires_one_operand() {
+        PrimitiveDef::unary(JvpRule::Zero, JetRule::Zero).builtin(RuleFamily::Add);
+    }
+
+    #[test]
+    #[should_panic(expected = "batching rule arity mismatch")]
+    fn select_requires_three_operands() {
+        let mut def = PrimitiveDef::binary(JvpRule::Zero, JetRule::Zero);
+        def.batching = BatchingRule::Select;
+        def.builtin(RuleFamily::Add);
+    }
+
+    #[test]
+    #[should_panic(expected = "jet rule arity mismatch")]
+    fn product_requires_two_operands() {
+        PrimitiveDef::unary(JvpRule::Diagonal, JetRule::Product).builtin(RuleFamily::Sin);
+    }
+
+    #[test]
+    #[should_panic(expected = "jet chain requires a coefficient rule")]
+    fn chain_requires_diagonal_jvp() {
+        PrimitiveDef::unary(JvpRule::Direct, JetRule::Chain).builtin(RuleFamily::Neg);
+    }
+
+    #[test]
+    #[should_panic(expected = "primitive effects disagree with schema")]
+    fn random_draw_cannot_be_pure() {
+        let mut def = PrimitiveDef::constant();
+        def.batching = BatchingRule::Random;
+        def.builtin(RuleFamily::Random);
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot fold an effectful primitive")]
+    fn random_draw_cannot_be_folded() {
+        let mut def = PrimitiveDef::constant();
+        def.batching = BatchingRule::Random;
+        def.effects = EffectRule::Random;
+        def.builtin(RuleFamily::Random);
+    }
 }

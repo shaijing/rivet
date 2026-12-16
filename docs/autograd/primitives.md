@@ -178,6 +178,10 @@ impl PrimitiveRule for Rule {
 
 [`primitive_modules!`](../../crates/rivet-core/src/ops/catalog.rs) 从 `plain`、`typed`、`packed` 和 `region` 声明中提取注册信息。[`define_primitives!`](../../crates/rivet-core/src/ops/definitions.rs) 据此生成模块、`RuleFamily`、静态 `BUILTINS` 数组和按族分发的穷尽 `match`。编译器根据具体的 `Trace` 类型单态化泛型方法，新增解释器无需在注册表中添加函数指针。Rust 和 Python 查询到的 `linearize` 分类由 JVP 规则在编译期推导。
 
+构造 `BUILTINS` 时，编译器核对抽象求值、JVP、批处理和 Jet 规则所需的参数数量，检查每个语义算子的效果声明，并禁止对有副作用的原语做常量折叠。`JetRule::Chain` 依赖 `JvpRule::Diagonal` 的系数规则。这些元数据检查可用 `cargo check -j 12 -p rivet-core --lib` 触发。
+
+`JvpRule::Diagonal` 必须实现 `coefficient`，`JvpRule::Direct` 必须实现 `fragment`。默认方法中的常量断言在编译具体分发代码时求值。修改规则后运行 `cargo test -j 12 -p rivet-core --lib`，仅运行 `cargo check` 可能漏掉缺失的方法。
+
 [能力索引](../../crates/rivet-core/src/ir/registry/catalog.rs)在编译期按 `OpKind` 和方言形式构建，检查重复、缺失和固定参数数量。对于 `index_add` 和 `scatter_add`，一元形式使用 `Index`，二元形式使用 `IndexedAdd`。查询时用规范名称和参数数量定位规则，避免依赖规则表的位置。
 
 共享目录生成无属性操作的按名构造和双向 IR 编解码。`rivet_core::ir::portable` 负责方言与带属性的编解码。[内置规则表](../../crates/rivet-core/src/ir/registry/rules.rs)选择形状推断、线性化、批处理、Taylor 展开、部分求值和效果规则。[后端规则](../../crates/rivet-core/src/ir/backend/lowering.rs)分别选择 Native 和 CUDA 的实现路径或明确拒绝原因。
