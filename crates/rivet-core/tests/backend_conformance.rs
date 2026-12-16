@@ -1,7 +1,7 @@
 //! Shared public Tensor contract. Add a device fixture at the bottom to run
 //! the same value, layout and error checks on a new backend.
 use rivet_core::backend::{BackendDevice, BackendStorage};
-use rivet_core::{BackendOp, DType, Device, Error, Layout, PadMode, Result, Tensor};
+use rivet_core::{DType, Device, Error, Layout, OpId, PadMode, Result, Tensor};
 
 const DTYPES: [DType; 9] = [
     DType::U8,
@@ -41,12 +41,12 @@ fn close(actual: &Tensor, expected: &[f64]) -> Result<()> {
 fn views_and_copies(device: &Device) -> Result<()> {
     for dtype in DTYPES {
         for op in [
-            BackendOp::Copy,
-            BackendOp::Cast,
-            BackendOp::IndexSelect,
-            BackendOp::Sum,
-            BackendOp::Pad,
-            BackendOp::MaskFill,
+            OpId::Copy,
+            OpId::Cast,
+            OpId::IndexSelect,
+            OpId::Sum,
+            OpId::Pad,
+            OpId::MaskFill,
         ] {
             assert!(device.supports(op, dtype), "{op:?} {dtype:?}");
         }
@@ -84,8 +84,8 @@ fn products_and_capabilities(device: &Device) -> Result<()> {
         let x = Tensor::from_slice(&[1u8, 2, 3, 4, 5, 6], (2, 3), device)?.to_dtype(dtype)?;
         let product = x.matmul(&x.t()?);
         let logs = x.log_sum_exp(&[1]);
-        assert_eq!(device.supports(BackendOp::Matmul, dtype), product.is_ok());
-        assert_eq!(device.supports(BackendOp::LogSumExp, dtype), logs.is_ok());
+        assert_eq!(device.supports(OpId::Matmul, dtype), product.is_ok());
+        assert_eq!(device.supports(OpId::LogSumExp, dtype), logs.is_ok());
         if dtype.is_float() {
             close(&product?, &[14., 32., 32., 77.])?;
             let base = (1f64.exp() + 2f64.exp() + 3f64.exp()).ln();
@@ -141,12 +141,9 @@ fn preprocessing(device: &Device) -> Result<()> {
             .reshape([2, 3])?
             .to_dtype(dtype)?
             .t()?;
-        assert_eq!(device.supports(BackendOp::Log1p, dtype), x.log1p().is_ok());
-        assert_eq!(
-            device.supports(BackendOp::OneHot, dtype),
-            x.one_hot(6).is_ok()
-        );
-        assert_eq!(device.supports(BackendOp::Any, dtype), x.any().is_ok());
+        assert_eq!(device.supports(OpId::Log1p, dtype), x.log1p().is_ok());
+        assert_eq!(device.supports(OpId::OneHot, dtype), x.one_hot(6).is_ok());
+        assert_eq!(device.supports(OpId::Any, dtype), x.any().is_ok());
         let mask = x.gt(&x.zeros_like()?)?;
         assert_eq!(mask.dtype(), DType::U8);
         assert!(mask.any()?.to_bool()?);
@@ -173,7 +170,7 @@ fn selection_and_sampling(device: &Device) -> Result<()> {
     for dtype in DTYPES {
         let x = Tensor::from_slice(&[1u8, 3, 3, 2, 0, 1], [2, 3], device)?.to_dtype(dtype)?;
         let (values, indices) = x.topk_with_indices(2, 1, true, true)?;
-        assert!(device.supports(BackendOp::TopK, dtype));
+        assert!(device.supports(OpId::TopK, dtype));
         assert_eq!(indices.to_vec::<i64>()?, [1, 2, 0, 2]);
         close(&values, &[3., 3., 2., 1.])?;
         close(&x.gather(&indices, 1)?, &[3., 3., 2., 1.])?;
@@ -183,16 +180,13 @@ fn selection_and_sampling(device: &Device) -> Result<()> {
         let mask = lengths.lengths_to_mask(Some(3), PaddingSide::Right)?;
         close(&x.masked_sum(&mask, Some(&[-1]), false)?, &[4., 0.])?;
         let mut rng = Generator::new(100);
+        assert_eq!(device.supports(OpId::Softmax, dtype), x.softmax(1).is_ok());
         assert_eq!(
-            device.supports(BackendOp::Softmax, dtype),
-            x.softmax(1).is_ok()
-        );
-        assert_eq!(
-            device.supports(BackendOp::Rand, dtype),
+            device.supports(OpId::Rand, dtype),
             x.rand_like(&mut rng).is_ok()
         );
         assert_eq!(
-            device.supports(BackendOp::BitwiseNot, dtype),
+            device.supports(OpId::BitwiseNot, dtype),
             x.bitwise_not().is_ok()
         );
         if dtype.is_float() {
@@ -256,8 +250,49 @@ fn cpu_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Resu
         Err(Error::StorageOutOfBounds)
     ));
     assert!(matches!(
-        "unknown".parse::<BackendOp>(),
-        Err(Error::UnknownBackendOp(_))
+        "unknown".parse::<OpId>(),
+        Err(Error::UnknownOpId(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn operation_registry_round_trips() -> Result<()> {
+    use rivet_core::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
+    let mut names = std::collections::HashSet::new();
+    for &op in OpId::all() {
+        assert!(names.insert(op.name()), "duplicate {op}");
+        assert_eq!(op.name().parse::<OpId>()?, op);
+        assert_eq!(op.to_string(), op.name());
+    }
+    assert_eq!(OpId::from(BinaryOp::Add), OpId::Add);
+    assert_eq!(OpId::from(CmpOp::Eq), OpId::Eq);
+    assert_eq!(OpId::from(UnaryOp::Abs), OpId::Abs);
+    assert_eq!(OpId::from(ReduceOp::ArgMax), OpId::ArgMax);
+    Ok(())
+}
+
+#[test]
+fn cpu_registry_matches_execution() -> Result<()> {
+    let device = Device::Cpu;
+    for dtype in DTYPES {
+        let x = Tensor::ones((2, 2), dtype, &device)?;
+        let supported: Vec<_> = device.supported_ops(dtype).collect();
+        for (op, result) in [
+            (OpId::Add, x.add(&x)),
+            (OpId::Sub, x.sub(&x)),
+            (OpId::Mul, x.mul(&x)),
+            (OpId::Div, x.div(&x)),
+            (OpId::Neg, x.neg()),
+            (OpId::Abs, x.abs()),
+            (OpId::Eq, x.eq(&x)),
+            (OpId::ArgMax, x.argmax(1)),
+            (OpId::ArgMin, x.argmin(1)),
+            (OpId::Addmm, x.addmm(&x, &x, 1., 1.)),
+            (OpId::BroadcastMatmul, x.broadcast_matmul(&x)),
+        ] {
+            assert_eq!(supported.contains(&op), result.is_ok(), "{op} {dtype:?}");
+        }
+    }
     Ok(())
 }

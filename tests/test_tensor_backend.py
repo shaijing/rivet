@@ -1,3 +1,6 @@
+import ast
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -14,6 +17,33 @@ DTYPES = [
     "float32",
     "float64",
 ]
+
+
+def test_operation_registry_matches_type_stub():
+    names = Tensor.op_names()
+    assert len(names) == len(set(names))
+    stub = Path(__file__).resolve().parents[1] / "src/rivet/_tensor.pyi"
+    module = ast.parse(stub.read_text())
+    alias = next(
+        node
+        for node in module.body
+        if isinstance(node, ast.TypeAlias) and node.name.id == "_OpId"
+    )
+    assert list(ast.literal_eval(alias.value.slice)) == names
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_supported_ops(dtype):
+    x = Tensor.ones((2, 2), dtype=dtype)
+    names = x.supported_ops()
+    assert names == [op for op in Tensor.op_names() if x.supports(op)]
+    assert {"add", "sub", "mul", "div", "neg", "abs", "argmax", "eq"} <= set(names)
+    assert ("addmm" in names) == (dtype in ("float32", "float64"))
+    assert x.supported_ops("int32") == [
+        op for op in Tensor.op_names() if x.supports(op, "int32")
+    ]
+    with pytest.raises(ValueError):
+        x.supports("Add")
 
 
 @pytest.mark.parametrize("dtype", DTYPES)

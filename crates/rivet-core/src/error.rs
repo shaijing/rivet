@@ -33,7 +33,7 @@ pub enum Error {
     RoundingOverflow { dtype: DType },
 
     #[error("unknown backend operation {0:?}")]
-    UnknownBackendOp(String),
+    UnknownOpId(String),
 
     #[error("backend does not support {op}")]
     UnsupportedBackendOperation { op: &'static str },

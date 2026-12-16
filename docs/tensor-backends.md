@@ -18,7 +18,7 @@ assert y.numpy().tolist() == [[1, 2, 3], [-1, -1, -1]]
 ```
 
 ```rust
-use rivet_core::{BackendOp, DType, Device, PadMode, Tensor};
+use rivet_core::{OpId, DType, Device, PadMode, Tensor};
 
 let cpu = Device::Cpu;
 let x = Tensor::from_slice(&[1i64, 2, 3], (1, 3), &cpu)?;
@@ -29,7 +29,7 @@ let mirrored = x.pad(&[(1, 2)], PadMode::Reflect)?;
 assert_eq!(mirrored.to_vec::<i64>()?, [2, 1, 2, 3, 2, 1]);
 let filled = x.pad_constant(&[(1, 1)], -4i64)?;
 assert_eq!(filled.to_vec::<i64>()?, [-4, 1, 2, 3, -4]);
-assert!(cpu.supports(BackendOp::Matmul, DType::F32));
+assert!(cpu.supports(OpId::Matmul, DType::F32));
 let copy = y.copy_to(&cpu)?;
 copy.synchronize()?;
 assert!(!copy.same_storage(&y));
@@ -80,6 +80,9 @@ limits are checked by the operation itself.
 from rivet import Tensor
 
 x = Tensor.ones((2, 3), dtype="int32").transpose(0, 1)
+assert "add" in Tensor.op_names()
+assert "add" in x.supported_ops()
+assert "matmul" in x.supported_ops("float32")
 assert x.supports("pad")
 assert not x.supports("matmul")
 assert x.supports("matmul", dtype="float32")
@@ -89,17 +92,25 @@ y.synchronize()
 assert y.is_contiguous() and not y.same_storage(x)
 ```
 
-| Rust `BackendOp` | Python operation key | CPU data types |
+| Rust `OpId` | Python operation key | CPU data types |
 | --- | --- | --- |
 | `Copy`, `Cast` | `copy`, `cast` | All nine scalar types |
 | `IndexSelect`, `Sum` | `index_select`, `sum` | All nine scalar types |
 | `MaskFill`, `Pad` | `mask_fill`, `pad` | All nine scalar types |
 | `Matmul`, `LogSumExp` | `matmul`, `log_sum_exp` | F16, BF16, F32, F64 |
 
-The [operation registry](../crates/rivet-core/src/backend.rs) and
+The [operation registry](../crates/rivet-core/src/ops/registry.rs) and
 [CPU dispatch](../crates/rivet-core/src/cpu_backend/device.rs) also cover
-the [tensor processing operations](tensor-parity.md). Use the lower-case
-Python method names in `supports`. The logical operators and `any/all`
+the [tensor processing operations](tensor-parity.md). Use the exact, case-sensitive registry
+names in `supports`. These identify backend operations, including operations
+invoked through Python operators such as `add` for `x + y`. A registered name
+does not imply a Python method with that name.
+
+In Rust, `OpId::all()` lists the registry. Each identifier round-trips
+through `op.name().parse::<OpId>()`. Use `device.supported_ops(dtype)` to
+iterate over the subset supported by the device.
+
+The logical operators and `any/all`
 require U8 inputs. One-hot queries check the integer label dtype. Floating
 math such as `sqrt` accepts all four floating dtypes, while `outer` and
 `norm_l1` support F32 and F64. Queries for `mask_select` and `where_cond`
@@ -114,7 +125,7 @@ category labels](tensor-data.md) must be integers. For
 floating data dtype. Bitwise operations require integers.
 
 A known operation with an unsupported dtype returns `false` from the query.
-Unknown names return `Error::UnknownBackendOp` in Rust parsing and
+Unknown names return `Error::UnknownOpId` in Rust parsing and
 `ValueError` in Python. Python also rejects unavailable device names.
 A failed operation returns its own typed error, such as
 `UnsupportedMatmulDType`, `UnsupportedDTypeForOp` or `DeviceMismatch`.

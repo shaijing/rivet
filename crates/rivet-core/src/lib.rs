@@ -17,14 +17,13 @@ pub mod strided_index;
 pub mod tensor;
 
 pub use allocator::TensorAllocator;
-pub use backend::BackendOp;
 pub use cpu_backend::CPU_STORAGE_ALIGNMENT;
 pub use cpu_backend::{CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef};
 pub use device::{Device, DeviceLocation};
 pub use dtype::{DType, ExactOutput, WithDType};
 pub use error::{Error, Result};
 pub use layout::Layout;
-pub use ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
+pub use ops::{BinaryOp, CmpOp, OpId, ReduceOp, UnaryOp};
 pub use random::Generator;
 pub use shape::Shape;
 pub use storage::Storage;

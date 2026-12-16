@@ -4,7 +4,7 @@ use pyo3::{
     types::{PyBool, PyDict, PyEllipsis, PySlice, PyTuple},
 };
 use rivet_core::{
-    BackendOp, DType, Device, Error, PadMode, RangeElement, Tensor, TensorAllocator, TensorIndex,
+    DType, Device, Error, OpId, PadMode, RangeElement, Tensor, TensorAllocator, TensorIndex,
 };
 
 use crate::{
@@ -205,7 +205,7 @@ fn input_error(error: Error) -> PyErr {
         | Error::UnexpectedDType { .. }
         | Error::EmptyTensorForOp { .. }
         | Error::InvalidDim { .. }
-        | Error::UnknownBackendOp(_) => PyValueError::new_err(error.to_string()),
+        | Error::UnknownOpId(_) => PyValueError::new_err(error.to_string()),
         _ => shape_error(error),
     }
 }
@@ -541,10 +541,31 @@ impl PyTensor {
             .map_err(input_error)
     }
 
+    /// All registered operation names, independent of device and dtype.
+    #[staticmethod]
+    fn op_names() -> Vec<&'static str> {
+        OpId::all().iter().map(|op| op.name()).collect()
+    }
+
+    /// Registered operations supported on this device for the given or current dtype.
+    #[pyo3(signature = (dtype=None))]
+    fn supported_ops(&self, dtype: Option<&str>) -> PyResult<Vec<&'static str>> {
+        let dtype = dtype
+            .map(dtype_from_name)
+            .transpose()?
+            .unwrap_or_else(|| self.inner.dtype());
+        Ok(self
+            .inner
+            .device()
+            .supported_ops(dtype)
+            .map(OpId::name)
+            .collect())
+    }
+
     /// Check operation support on this device for the specified or current data dtype.
     #[pyo3(signature = (op, dtype=None))]
     fn supports(&self, op: &str, dtype: Option<&str>) -> PyResult<bool> {
-        let op = op.parse::<BackendOp>().map_err(input_error)?;
+        let op = op.parse::<OpId>().map_err(input_error)?;
         let dtype = dtype
             .map(dtype_from_name)
             .transpose()?

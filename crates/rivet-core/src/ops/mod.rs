@@ -1,3 +1,6 @@
+mod registry;
+pub use registry::OpId;
+
 /// Runtime operation selected by the small CPU kernels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOp {
@@ -53,21 +56,43 @@ pub(crate) enum ElementwiseOp {
     RoundTo(i32),
 }
 
+macro_rules! op_ids {
+    ($kind:ident, $($variant:ident),+) => {
+        impl From<$kind> for OpId {
+            fn from(op: $kind) -> Self {
+                match op { $($kind::$variant => Self::$variant,)+ }
+            }
+        }
+    };
+}
+
+op_ids!(BinaryOp, Add, Sub, Mul, Div, Minimum, Maximum);
+op_ids!(UnaryOp, Neg, Abs);
+op_ids!(CmpOp, Eq, Ne, Lt, Le, Gt, Ge);
+op_ids!(ReduceOp, Sum, Min, Max, ArgMin, ArgMax);
+
+impl From<ElementwiseOp> for OpId {
+    fn from(op: ElementwiseOp) -> Self {
+        use ElementwiseOp::*;
+        match op {
+            Exp => Self::Exp,
+            Log => Self::Log,
+            Log1p => Self::Log1p,
+            Expm1 => Self::Expm1,
+            Sqrt => Self::Sqrt,
+            Recip => Self::Recip,
+            Rsqrt => Self::Rsqrt,
+            Floor => Self::Floor,
+            Ceil => Self::Ceil,
+            Trunc => Self::Trunc,
+            Sign => Self::Sign,
+            RoundTo(_) => Self::RoundTo,
+        }
+    }
+}
+
 impl ElementwiseOp {
     pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Exp => "exp",
-            Self::Log => "log",
-            Self::Log1p => "log1p",
-            Self::Expm1 => "expm1",
-            Self::Sqrt => "sqrt",
-            Self::Recip => "recip",
-            Self::Rsqrt => "rsqrt",
-            Self::Floor => "floor",
-            Self::Ceil => "ceil",
-            Self::Trunc => "trunc",
-            Self::Sign => "sign",
-            Self::RoundTo(_) => "round_to",
-        }
+        OpId::from(self).name()
     }
 }

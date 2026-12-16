@@ -1,6 +1,7 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::storage::CpuStorage;
-use crate::backend::{BackendDevice, BackendOp, BackendStorage};
+use crate::OpId;
+use crate::backend::{BackendDevice, BackendStorage};
 use crate::{DType, Layout, Result, Shape};
 use half::{bf16, f16};
 
@@ -53,9 +54,80 @@ fn filled<T: Copy>(value: T, count: usize) -> Result<AlignedBuffer<T>> {
 impl BackendDevice for CpuDevice {
     type Storage = CpuStorage;
 
-    fn supports(&self, op: BackendOp, dtype: DType) -> bool {
-        use BackendOp::*;
+    fn supports(&self, op: OpId, dtype: DType) -> bool {
+        use OpId::*;
         match op {
+            Add | Sub | Mul | Div | Neg | Abs | Affine | Eq | Ne | Lt | Le | Gt | Ge | ArgMin
+            | ArgMax | AddScalar | SubScalar | MulScalar | DivScalar | RdivScalar | RsubScalar
+            | MinimumScalar | MaximumScalar | EqScalar | NeScalar | LtScalar | LeScalar
+            | GtScalar | GeScalar | PowiScalar | RemainderScalar | FmodScalar
+            | FloorDivideScalar | BroadcastAdd | BroadcastSub | BroadcastMul | BroadcastDiv
+            | BroadcastMinimum | BroadcastMaximum => true,
+            SumAll | SumKeepdim | MinAll | MinKeepdim | MaxAll | MaxKeepdim | MeanAll
+            | MeanKeepdim | MeanDims | ArgMinKeepdim | ArgMaxKeepdim | ProdAll | ProdDims
+            | ProdKeepdim | StdDims | StdKeepdim | StdMeanDims | StdWithCorrection | VarDims
+            | VarKeepdim | VarMeanDims | VarWithCorrection => true,
+            Zeros
+            | Ones
+            | ZerosLike
+            | OnesLike
+            | ArangeStep
+            | Cat
+            | Stack
+            | StackPadded
+            | Chunk
+            | Repeat
+            | RepeatInterleaveCounts
+            | Flip
+            | Unfold
+            | Narrow
+            | Slice
+            | Get
+            | GetOnDim => true,
+            Squeeze | SqueezeAll | Unsqueeze | Transpose | Permute | T | BroadcastAs
+            | BroadcastLeft | Expand | Flatten | FlattenAll | FlattenFrom | FlattenTo | View
+            | ViewInfer | Reshape | ReshapeInfer | Contiguous | ForceContiguous => true,
+            PadConstant | PadWithSame | PadWithZeros | SliceScatter0 | ArgsortLastDim
+            | ToDevice | CopyTo | ToDType => true,
+            BroadcastPow | BroadcastMatmul | Atan2Scalar | HypotScalar | LogSumExpDims
+            | LogSumExpKeepdim | TensordotAxes => dtype.is_float(),
+            BitwiseAndScalar
+            | BitwiseOrScalar
+            | BitwiseXorScalar
+            | BitwiseLeftShiftScalar
+            | BitwiseRightShiftScalar
+            | OneHotAs => dtype.is_int(),
+            AnyDim | AllDim => dtype == DType::U8,
+            Addmm
+            | Addmv
+            | Addr
+            | Gram
+            | SymmetricMatmul
+            | SymmetricMv
+            | TriangularSolve
+            | Axpy
+            | Scale
+            | SymmetricRank1Update
+            | SymmetricRank2Update
+            | GramUpdate
+            | SymmetricRank2kUpdate
+            | Baddbmm
+            | Addbmm => matches!(dtype, DType::F32 | DType::F64),
+            SymmetricMatmulWithSide
+            | TriangularMatmul
+            | TriangularMatmulWithOptions
+            | TriangularMv
+            | TriangularSolveWithOptions
+            | MatrixCopy
+            | ArgMaxAbs
+            | Axpby
+            | CopyFrom
+            | Rotate
+            | Swap
+            | BatchMv
+            | BatchAddmv
+            | BatchTriangularSolve
+            | BatchTriangularSolveVector => matches!(dtype, DType::F32 | DType::F64),
             Diagonal | Diag | Trace | Tril | Triu | TrilMask | TriuMask | Cross | MaxPool2d
             | AdaptiveMaxPool2d | Interpolate1d | Interpolate2d | UpsampleNearest1d
             | UpsampleNearest2d | Fold | Fold2d | ToMask | CopyManyTo => true,
