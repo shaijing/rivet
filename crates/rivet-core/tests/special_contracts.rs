@@ -128,3 +128,27 @@ fn views_alias_their_source_and_composites_may_allocate() -> Result<()> {
     assert_eq!(sum.to_vec::<i32>()?, [1, 2, 3, 2, 3, 4]);
     Ok(())
 }
+
+#[test]
+fn pointwise_scalar_kernels_preserve_strides_and_arithmetic_edges() -> Result<()> {
+    let x = Tensor::from_slice(&[i16::MIN, -1, 0, i16::MAX], (2, 2), &Device::Cpu)?.t()?;
+    assert_eq!(
+        x.add_scalar(1i16)?.to_vec::<i16>()?,
+        [i16::MIN + 1, 1, 0, i16::MIN]
+    );
+    assert_eq!(
+        x.div_scalar(-1i16)?.to_vec::<i16>()?,
+        [i16::MIN, 0, 1, -i16::MAX]
+    );
+    assert_eq!(x.lt_scalar(0i16)?.to_vec::<u8>()?, [1, 0, 1, 0]);
+    assert!(matches!(
+        x.div_scalar(0i16),
+        Err(rivet_core::Error::DivisionByZero { dtype: DType::I16 })
+    ));
+    let y = Tensor::from_slice(&[f32::NAN, 0., -0.], 3, &Device::Cpu)?;
+    let min = y.minimum_scalar(-0f32)?.to_vec::<f32>()?;
+    let max = y.maximum_scalar(0f32)?.to_vec::<f32>()?;
+    assert!(min.iter().all(|v| v.to_bits() == (-0f32).to_bits()));
+    assert!(max.iter().all(|v| v.to_bits() == 0));
+    Ok(())
+}

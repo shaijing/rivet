@@ -1,4 +1,4 @@
-use crate::backend::native::dispatch::typed;
+use super::primitive;
 use crate::tensor::Tensor;
 use crate::{Error, Result};
 
@@ -82,7 +82,7 @@ impl Tensor {
         }
         let mut shape = self.dims().to_vec();
         shape[dim] = k;
-        typed::order(
+        primitive::order(
             self,
             dim,
             Order::Select {
@@ -143,13 +143,13 @@ impl Tensor {
                 Order::NanExtreme { min: true } => "nan_min",
                 Order::NanExtreme { min: false } => "nan_max",
                 Order::NanSum | Order::NanMean => {
-                    return typed::order(self, dim, op, outputs, dims.into());
+                    return primitive::order(self, dim, op, outputs, dims.into());
                 }
                 Order::Select { .. } => unreachable!("selection is not a reduction"),
             };
             return Err(Error::EmptyReduction { op, dim });
         }
-        typed::order(self, dim, op, outputs, dims.into())
+        primitive::order(self, dim, op, outputs, dims.into())
     }
 
     fn order_pair(&self, dim: usize, keepdim: bool, op: Order) -> Result<(Self, Self)> {
@@ -260,6 +260,6 @@ impl Tensor {
         if self.rank() == 0 {
             return Err(Error::InvalidDim { dim: 0, rank: 0 });
         }
-        typed::argsort_last_dim(self, descending)
+        primitive::argsort_last_dim(self, descending)
     }
 }

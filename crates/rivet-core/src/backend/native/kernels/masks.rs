@@ -2,6 +2,7 @@
 use super::CpuStorage;
 use super::utils::ReduceElement;
 use crate::backend::native::CpuElement;
+use crate::backend::native::adapter::{native_output, parts};
 use crate::tensor::ops::Tolerance;
 use crate::{Error, Layout, Result, Shape, StridedIndex};
 use half::{bf16, f16};
@@ -82,7 +83,7 @@ fn map<T: Copy, U: CpuElement>(
     })
 }
 
-pub(crate) fn classify(
+fn classify(
     storage: &CpuStorage,
     layout: &Layout,
     predicate: impl Fn(f64) -> bool,
@@ -104,7 +105,7 @@ pub(crate) fn classify(
     }
 }
 
-pub(crate) fn contains_nan(storage: &CpuStorage, layout: &Layout) -> bool {
+fn contains_nan(storage: &CpuStorage, layout: &Layout) -> bool {
     fn has_nan<T: ReduceElement>(values: &[T], layout: &Layout) -> bool {
         let (split, len, stride) = layout.strided_suffix(0);
         layout.block_offsets(split).any(|start| match stride {
@@ -122,7 +123,7 @@ pub(crate) fn contains_nan(storage: &CpuStorage, layout: &Layout) -> bool {
     }
 }
 
-pub(crate) fn nan_to_num(
+fn nan_to_num(
     storage: &CpuStorage,
     layout: &Layout,
     nan: f64,
@@ -163,7 +164,7 @@ pub(crate) fn nan_to_num(
     }
 }
 
-pub(crate) fn logical(
+fn logical(
     lhs: (&CpuStorage, &Layout),
     rhs: (&CpuStorage, &Layout),
     op: impl Fn(bool, bool) -> bool,
@@ -178,7 +179,7 @@ pub(crate) fn logical(
     )
 }
 
-pub(crate) fn reduce_truth(
+fn reduce_truth(
     storage: &CpuStorage,
     layout: &Layout,
     dim: Option<usize>,
@@ -254,10 +255,7 @@ fn count_hits<T: Default + PartialEq>(values: &[T], layout: &Layout) -> usize {
         .sum()
 }
 
-pub(crate) fn mask_select(
-    input: (&CpuStorage, &Layout),
-    mask: (&CpuStorage, &Layout),
-) -> Result<CpuStorage> {
+fn mask_select(input: (&CpuStorage, &Layout), mask: (&CpuStorage, &Layout)) -> Result<CpuStorage> {
     fn select<T: CpuElement>(
         values: &[T],
         layout: &Layout,
@@ -313,7 +311,7 @@ pub(crate) fn mask_select(
     ))
 }
 
-pub(crate) fn argwhere(storage: &CpuStorage, layout: &Layout) -> Result<(CpuStorage, Shape)> {
+fn argwhere(storage: &CpuStorage, layout: &Layout) -> Result<(CpuStorage, Shape)> {
     fn coordinates<T: Default + PartialEq>(
         values: &[T],
         layout: &Layout,
@@ -345,7 +343,7 @@ pub(crate) fn argwhere(storage: &CpuStorage, layout: &Layout) -> Result<(CpuStor
 }
 
 /// Dispatch once per label tensor. No floating-point conversion is involved.
-pub(crate) fn visit_labels(
+fn visit_labels(
     storage: &CpuStorage,
     layout: &Layout,
     classes: usize,
@@ -432,7 +430,7 @@ macro_rules! float_close {
 }
 float_close!(f16, bf16, f32, f64);
 
-pub(crate) fn compare_close(
+fn compare_close(
     lhs: (&CpuStorage, &Layout),
     rhs: (&CpuStorage, &Layout),
     tol: Tolerance,
@@ -488,3 +486,50 @@ fn one_hot_fill(
         rhs: off.dtype(),
     })
 }
+
+cpu_kernels!(@bind primitive Classify<F: Fn(f64) -> bool> (x, predicate) {
+    let (a, l) = parts(x);
+    native_output((classify(a, l, predicate)?, x.shape().clone()))
+});
+
+cpu_kernels!(@bind primitive ContainsNan (x) {
+    let (a, l) = parts(x);
+    contains_nan(a, l)
+});
+
+cpu_kernels!(@bind primitive NanToNum (x, nan, posinf, neginf) {
+    let (a, l) = parts(x);
+    native_output((
+        nan_to_num(a, l, nan, posinf, neginf)?,
+        x.shape().clone(),
+    ))
+});
+
+cpu_kernels!(@bind primitive Logical<F: Fn(bool, bool) -> bool> (x, y, op) {
+    native_output((logical(parts(x), parts(y), op)?, x.shape().clone()))
+});
+
+cpu_kernels!(@bind primitive ReduceTruth (x, dim, all, shape) {
+    let (a, l) = parts(x);
+    native_output((reduce_truth(a, l, dim, all, &shape)?, shape))
+});
+
+cpu_kernels!(@bind primitive MaskSelect (x, y) {
+    let values = mask_select(parts(x), parts(y))?;
+    let shape = Shape::from(values.len());
+    native_output((values, shape))
+});
+
+cpu_kernels!(@bind primitive Argwhere (x) {
+    let (a, l) = parts(x);
+    argwhere(a, l).and_then(native_output)
+});
+
+cpu_kernels!(@bind primitive VisitLabels<F: FnMut(usize, usize)> (x, classes, ignore, visit) {
+    let (a, l) = parts(x);
+    visit_labels(a, l, classes, ignore, visit)
+});
+
+cpu_kernels!(@bind primitive CompareClose (x, y, tol, out) {
+    compare_close(parts(x), parts(y), tol, out)
+});

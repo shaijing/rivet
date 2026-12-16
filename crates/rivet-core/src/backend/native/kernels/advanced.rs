@@ -4,7 +4,9 @@ use super::{
     CpuStorage, CpuStorageRef,
     utils::{BinaryElement, copy_logical},
 };
+use crate::Storage;
 use crate::backend::native::CpuElement;
+use crate::backend::native::adapter::{native_input, native_output, parts};
 use crate::{BinaryOp, Error, Layout, Result};
 
 use crate::OpParams;
@@ -30,7 +32,7 @@ cpu_kernels! { KERNELS;
 }
 
 /// Read integer coordinates exactly, including large signed labels.
-pub(crate) fn coordinate(values: CpuStorageRef<'_>, offset: usize) -> Result<i64> {
+fn coordinate(values: CpuStorageRef<'_>, offset: usize) -> Result<i64> {
     macro_rules! read {
         ($v:expr) => {
             $v.get(offset)
@@ -68,7 +70,7 @@ macro_rules! dispatch {
     };
 }
 
-pub(crate) fn select(
+fn select(
     source: &CpuStorage,
     offsets: impl ExactSizeIterator<Item = Result<usize>>,
 ) -> Result<CpuStorage> {
@@ -85,7 +87,7 @@ pub(crate) fn select(
 
 /// The destination offsets address a compact logical copy. Aliased and
 /// overlapping input layouts remain read-only throughout the operation.
-pub(crate) fn update(
+fn update(
     target: &CpuStorage,
     layout: &Layout,
     offsets: impl Iterator<Item = Result<usize>>,
@@ -126,3 +128,21 @@ pub(crate) fn update(
         add
     ))
 }
+
+cpu_kernels!(@bind primitive Coordinate (data, offset) {
+    let Storage::Cpu(s) = data;
+    coordinate(s.as_ref(), offset)
+});
+
+cpu_kernels!(@bind primitive Select<F: ExactSizeIterator<Item = Result<usize>>> (x, offsets, shape) {
+    native_output((select(native_input(x).storage, offsets)?, shape))
+});
+
+cpu_kernels!(@bind primitive Update<F: Iterator<Item = Result<usize>>> (x, offsets, source, add) {
+    let (a, l) = parts(x);
+    let (b, r) = parts(source);
+    native_output((
+        update(a, l, offsets, b, r, add)?,
+        x.shape().clone(),
+    ))
+});

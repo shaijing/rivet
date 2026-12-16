@@ -4,9 +4,9 @@
 mod registry;
 pub use registry::CPU_KERNELS;
 
+mod adapter;
 pub(crate) mod buffer;
 mod device;
-pub(crate) mod dispatch;
 mod dtype;
 pub(crate) mod kernels;
 mod storage;

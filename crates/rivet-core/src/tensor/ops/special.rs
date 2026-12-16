@@ -1,8 +1,8 @@
 //! Contracts for operations whose inputs do not fit a nonempty tensor array.
+use super::typed::{Kernel, KernelSpec, run};
 use super::{ExclusiveOperand, OpParams, execute::invalid_params, infer};
 use crate::{
-    Device, ExclusiveTensor, Generator, OpId, Result, Shape, Tensor, TensorSpec,
-    backend::native::CpuDevice,
+    CpuDevice, Device, ExclusiveTensor, Generator, OpId, Result, Shape, Tensor, TensorSpec,
 };
 
 pub(crate) use super::{
@@ -23,40 +23,32 @@ pub(crate) trait SpecialOp {
 pub(crate) trait FactoryOp: SpecialOp {
     type Inputs<'a>: TryFrom<&'a [&'a Tensor]>;
 }
-pub(crate) trait FactoryKernel<Op: FactoryOp> {
-    fn create(xs: Op::Inputs<'_>, params: &OpParams) -> Result<Tensor>;
-}
-pub(crate) trait RandomKernel<Op: FactoryOp> {
-    fn draw(xs: Op::Inputs<'_>, params: &OpParams, stream: &mut Generator) -> Result<Tensor>;
-}
-
-pub(crate) fn factory<Op: FactoryOp>(
-    device: &Device,
-    xs: &[&Tensor],
-    params: &OpParams,
-) -> Result<Tensor>
+pub(crate) fn factory<Op>(device: &Device, xs: &[&Tensor], params: &OpParams) -> Result<Tensor>
 where
-    CpuDevice: FactoryKernel<Op>,
+    Op: FactoryOp
+        + for<'a> KernelSpec<Args<'a> = (Op::Inputs<'a>, &'a OpParams), Return = Result<Tensor>>,
+    CpuDevice: Kernel<Op>,
 {
     let xs = xs.try_into().map_err(|_| invalid_params(Op::ID))?;
-    match device {
-        Device::Cpu => <CpuDevice as FactoryKernel<Op>>::create(xs, params),
-    }
+    run::<Op>(device, (xs, params))
 }
 
-pub(crate) fn random<Op: FactoryOp>(
+pub(crate) fn random<Op>(
     device: &Device,
     xs: &[&Tensor],
     params: &OpParams,
     stream: &mut Generator,
 ) -> Result<Tensor>
 where
-    CpuDevice: RandomKernel<Op>,
+    Op: FactoryOp
+        + for<'a> KernelSpec<
+            Args<'a> = (Op::Inputs<'a>, &'a OpParams, &'a mut Generator),
+            Return = Result<Tensor>,
+        >,
+    CpuDevice: Kernel<Op>,
 {
     let xs = xs.try_into().map_err(|_| invalid_params(Op::ID))?;
-    match device {
-        Device::Cpu => <CpuDevice as RandomKernel<Op>>::draw(xs, params, stream),
-    }
+    run::<Op>(device, (xs, params, stream))
 }
 
 // Structured operations bind the Rust return type before dynamic erasure.
@@ -64,50 +56,44 @@ pub(crate) trait OutputOp: SpecialOp {
     type Output: super::execute::CheckedOutput + Into<crate::OpResult>;
 }
 
-pub(crate) trait OutputKernel<Op: OutputOp> {
-    fn run(
-        inputs: &[&Tensor],
-        params: &OpParams,
-        expected: &crate::OutputSpec,
-    ) -> Result<Op::Output>;
-}
-
-pub(crate) fn output<Op: OutputOp>(xs: &[&Tensor], params: &OpParams) -> Result<Op::Output>
+pub(crate) fn output<Op>(xs: &[&Tensor], params: &OpParams) -> Result<Op::Output>
 where
-    CpuDevice: OutputKernel<Op>,
+    Op: OutputOp
+        + for<'a> KernelSpec<
+            Args<'a> = (&'a [&'a Tensor], &'a OpParams, &'a crate::OutputSpec),
+            Return = Result<Op::Output>,
+        >,
+    CpuDevice: Kernel<Op>,
 {
     Op::DEF.checked_output(xs, params, |expected| {
         // An empty copy_many_to has neither inputs nor output specs.
-        match xs.first().map(|x| x.device()).unwrap_or(&Device::Cpu) {
-            Device::Cpu => <CpuDevice as OutputKernel<Op>>::run(xs, params, expected),
-        }
+        let device = xs.first().map(|x| x.device()).unwrap_or(&Device::Cpu);
+        run::<Op>(device, (xs, params, expected))
     })
 }
 
-pub(crate) trait JoinKernel<Op> {
-    fn join(xs: &[&Tensor], shape: Shape, axis: usize) -> Result<Tensor>;
-}
-
-pub(crate) fn join<Op: SpecialOp>(xs: &[&Tensor], dim: isize) -> Result<Tensor>
+pub(crate) fn join<Op>(xs: &[&Tensor], dim: isize) -> Result<Tensor>
 where
-    CpuDevice: JoinKernel<Op>,
+    Op: SpecialOp
+        + for<'a> KernelSpec<Args<'a> = (&'a [&'a Tensor], Shape, usize), Return = Result<Tensor>>,
+    CpuDevice: Kernel<Op>,
 {
     let (shape, axis) = infer::join_plan(
         Op::ID,
         dim,
         xs.iter().map(|x| (x.dims(), x.dtype(), x.device())),
     )?;
-    match xs[0].device() {
-        Device::Cpu => <CpuDevice as JoinKernel<Op>>::join(xs, shape, axis),
-    }
+    run::<Op>(xs[0].device(), (xs, shape, axis))
 }
 
-pub(crate) trait Mutation: SpecialOp {
+pub(crate) trait Mutation:
+    SpecialOp
+    + for<'a> KernelSpec<
+        Args<'a> = (&'a mut ExclusiveTensor, Self::Other<'a>, &'a OpParams),
+        Return = Result<()>,
+    >
+{
     type Other<'a>: MutationInputs<'a>;
-}
-
-pub(crate) trait ExclusiveKernel<Op: Mutation> {
-    fn update(dst: &mut ExclusiveTensor, other: Op::Other<'_>, params: &OpParams) -> Result<()>;
 }
 
 pub(crate) trait MutationInputs<'a>: Sized {
@@ -171,25 +157,25 @@ impl ExclusiveTensor {
         Ok(())
     }
 
-    pub(super) fn update<Op: Mutation>(
-        &mut self,
-        mut other: Op::Other<'_>,
-        params: &OpParams,
+    pub(super) fn update<'a, Op: Mutation>(
+        &'a mut self,
+        mut other: Op::Other<'a>,
+        params: &'a OpParams,
     ) -> Result<()>
     where
-        CpuDevice: ExclusiveKernel<Op>,
+        CpuDevice: Kernel<Op>,
     {
         self.validate_mutation(Op::ID, &other.reborrow(), params)?;
         self.run_validated::<Op>(other, params)
     }
 
-    pub(super) fn execute_mutation<Op: Mutation>(
-        &mut self,
-        other: ExclusiveOperand<'_>,
-        params: &OpParams,
+    pub(super) fn execute_mutation<'a, Op: Mutation>(
+        &'a mut self,
+        other: ExclusiveOperand<'a>,
+        params: &'a OpParams,
     ) -> Result<()>
     where
-        CpuDevice: ExclusiveKernel<Op>,
+        CpuDevice: Kernel<Op>,
     {
         self.validate_mutation(Op::ID, &other, params)?;
         let other = Op::Other::decode(other).ok_or_else(|| crate::Error::InvalidArgument {
@@ -199,17 +185,26 @@ impl ExclusiveTensor {
         self.run_validated::<Op>(other, params)
     }
 
-    fn run_validated<Op: Mutation>(&mut self, other: Op::Other<'_>, params: &OpParams) -> Result<()>
+    fn run_validated<'a, Op: Mutation>(
+        &'a mut self,
+        other: Op::Other<'a>,
+        params: &'a OpParams,
+    ) -> Result<()>
     where
-        CpuDevice: ExclusiveKernel<Op>,
+        CpuDevice: Kernel<Op>,
     {
-        match self.device {
-            Device::Cpu => <CpuDevice as ExclusiveKernel<Op>>::update(self, other, params),
-        }
+        let device = self.device.clone();
+        run::<Op>(&device, (self, other, params))
     }
 }
 
 macro_rules! declare {
+    (@spec $id:ident, $args:ty, $out:ty) => {
+        impl $crate::tensor::ops::typed::KernelSpec for $id {
+            type Args<'a> = $args;
+            type Return = $crate::Result<$out>;
+        }
+    };
     (@output Bool) => { bool };
     (@output Index) => { usize };
     (@output Tensor) => { $crate::Tensor };
@@ -221,6 +216,7 @@ macro_rules! declare {
     };
     ($output:ident $id:ident $arity:ident $count:tt Output) => {
         $crate::tensor::ops::special::declare!(@marker $id);
+        $crate::tensor::ops::special::declare!(@spec $id, (&'a [&'a $crate::Tensor], &'a $crate::OpParams, &'a $crate::OutputSpec), <Self as $crate::tensor::ops::special::OutputOp>::Output);
         impl $crate::tensor::ops::special::OutputOp for $id {
             type Output = $crate::tensor::ops::special::declare!(@output $output);
         }
@@ -236,24 +232,36 @@ macro_rules! declare {
     };
     (@contract $id:ident Fixed($n:literal) exclusive) => {
         $crate::tensor::ops::special::declare!(@marker $id);
+        $crate::tensor::ops::special::declare!(@spec $id, (&'a mut $crate::ExclusiveTensor, <Self as $crate::tensor::ops::special::Mutation>::Other<'a>, &'a $crate::OpParams), ());
         impl $crate::tensor::ops::special::Mutation for $id {
             type Other<'a> = [&'a $crate::Tensor; $n - 1];
         }
     };
     (@contract $id:ident Fixed(2) exclusive(write)) => {
         $crate::tensor::ops::special::declare!(@marker $id);
+        $crate::tensor::ops::special::declare!(@spec $id, (&'a mut $crate::ExclusiveTensor, <Self as $crate::tensor::ops::special::Mutation>::Other<'a>, &'a $crate::OpParams), ());
         impl $crate::tensor::ops::special::Mutation for $id {
             type Other<'a> = &'a mut $crate::ExclusiveTensor;
         }
     };
-    (@contract $id:ident Variadic(1) Join) => { $crate::tensor::ops::special::declare!(@marker $id); };
-    (@contract $id:ident Fixed($n:literal) Factory) => {
+    (@contract $id:ident Variadic(1) Join) => {
+        $crate::tensor::ops::special::declare!(@marker $id);
+        $crate::tensor::ops::special::declare!(@spec $id, (&'a [&'a $crate::Tensor], $crate::Shape, usize), $crate::Tensor);
+    };
+    (@factory $id:ident $n:literal) => {
         $crate::tensor::ops::special::declare!(@marker $id);
         impl $crate::tensor::ops::special::FactoryOp for $id {
             type Inputs<'a> = [&'a $crate::Tensor; $n];
         }
     };
-    (@contract $id:ident Fixed($n:literal) random) => { $crate::tensor::ops::special::declare!(@contract $id Fixed($n) Factory); };
+    (@contract $id:ident Fixed($n:literal) Factory) => {
+        $crate::tensor::ops::special::declare!(@factory $id $n);
+        $crate::tensor::ops::special::declare!(@spec $id, ([&'a $crate::Tensor; $n], &'a $crate::OpParams), $crate::Tensor);
+    };
+    (@contract $id:ident Fixed($n:literal) random) => {
+        $crate::tensor::ops::special::declare!(@factory $id $n);
+        $crate::tensor::ops::special::declare!(@spec $id, ([&'a $crate::Tensor; $n], &'a $crate::OpParams, &'a mut $crate::Generator), $crate::Tensor);
+    };
     (@contract $id:ident $arity:ident $count:tt $exec:ident $(($policy:ident))?) => {};
 }
 pub(crate) use declare;

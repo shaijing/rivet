@@ -1,14 +1,16 @@
 //! Typed reductions over layouts with the selected axes permuted to the end.
 use super::CpuStorage;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
+use super::storage::aligned;
 use super::utils::{ReduceElement, ValidatedValues};
+use super::utils::{arg_reduce_map, mean_all_map, mean_map, reduce_all_map, reduce_map, var_map};
 use crate::backend::native::IntoCpuStorageBuffer;
 use crate::tensor::ops::{Aggregate, Reduction, Scan};
 use crate::{Error, Layout, Result, StridedIndex};
 
 use crate::tensor::ops::element::Number;
 
-use crate::backend::native::dispatch::StorageResult;
+use crate::backend::native::adapter::StorageResult;
 use crate::tensor::ops::infer::ReductionPlan;
 use crate::{DType, OpId, ReduceOp};
 
@@ -421,5 +423,146 @@ impl CpuStorage {
                 include_mean,
             },
         )
+    }
+}
+
+impl CpuStorage {
+    pub(crate) fn reduce_dim(
+        &self,
+        layout: &Layout,
+        dim: usize,
+        keepdim: bool,
+        op: ReduceOp,
+    ) -> Result<Self> {
+        macro_rules! dispatch {
+            ($variant:ident, $ty:ty) => {
+                if let Self::$variant(values) = self {
+                    match op {
+                        ReduceOp::ArgMin | ReduceOp::ArgMax => Ok(Self::I64(aligned(
+                            arg_reduce_map(values, layout, dim, keepdim, op)?,
+                        )?)),
+                        ReduceOp::Sum | ReduceOp::Min | ReduceOp::Max => Ok(Self::$variant(
+                            aligned(reduce_map(values, layout, dim, keepdim, op)?)?,
+                        )),
+                    }
+                } else {
+                    unreachable!()
+                }
+            };
+        }
+
+        match self {
+            Self::U8(_) => dispatch!(U8, u8),
+            Self::U32(_) => dispatch!(U32, u32),
+            Self::I16(_) => dispatch!(I16, i16),
+            Self::I32(_) => dispatch!(I32, i32),
+            Self::I64(_) => dispatch!(I64, i64),
+            Self::BF16(_) => dispatch!(BF16, bf16),
+            Self::F16(_) => dispatch!(F16, f16),
+            Self::F32(_) => dispatch!(F32, f32),
+            Self::F64(_) => dispatch!(F64, f64),
+        }
+    }
+
+    pub(crate) fn reduce_all(&self, layout: &Layout, op: ReduceOp) -> Result<Self> {
+        macro_rules! dispatch {
+            ($variant:ident, $ty:ty) => {
+                if let Self::$variant(values) = self {
+                    Ok(Self::$variant(aligned(reduce_all_map(
+                        values, layout, op,
+                    )?)?))
+                } else {
+                    unreachable!()
+                }
+            };
+        }
+
+        match self {
+            Self::U8(_) => dispatch!(U8, u8),
+            Self::U32(_) => dispatch!(U32, u32),
+            Self::I16(_) => dispatch!(I16, i16),
+            Self::I32(_) => dispatch!(I32, i32),
+            Self::I64(_) => dispatch!(I64, i64),
+            Self::BF16(_) => dispatch!(BF16, bf16),
+            Self::F16(_) => dispatch!(F16, f16),
+            Self::F32(_) => dispatch!(F32, f32),
+            Self::F64(_) => dispatch!(F64, f64),
+        }
+    }
+
+    pub(crate) fn mean_dim(&self, layout: &Layout, dim: usize, keepdim: bool) -> Result<Self> {
+        macro_rules! dispatch {
+            ($variant:ident, $ty:ty) => {
+                if let Self::$variant(values) = self {
+                    Ok(Self::$variant(aligned(mean_map(
+                        values, layout, dim, keepdim,
+                    )?)?))
+                } else {
+                    unreachable!()
+                }
+            };
+        }
+
+        match self {
+            Self::U8(_) => dispatch!(U8, u8),
+            Self::U32(_) => dispatch!(U32, u32),
+            Self::I16(_) => dispatch!(I16, i16),
+            Self::I32(_) => dispatch!(I32, i32),
+            Self::I64(_) => dispatch!(I64, i64),
+            Self::BF16(_) => dispatch!(BF16, bf16),
+            Self::F16(_) => dispatch!(F16, f16),
+            Self::F32(_) => dispatch!(F32, f32),
+            Self::F64(_) => dispatch!(F64, f64),
+        }
+    }
+
+    pub(crate) fn mean_all(&self, layout: &Layout) -> Result<Self> {
+        macro_rules! dispatch {
+            ($variant:ident, $ty:ty) => {
+                if let Self::$variant(values) = self {
+                    Ok(Self::$variant(aligned(mean_all_map(values, layout)?)?))
+                } else {
+                    unreachable!()
+                }
+            };
+        }
+
+        match self {
+            Self::U8(_) => dispatch!(U8, u8),
+            Self::U32(_) => dispatch!(U32, u32),
+            Self::I16(_) => dispatch!(I16, i16),
+            Self::I32(_) => dispatch!(I32, i32),
+            Self::I64(_) => dispatch!(I64, i64),
+            Self::BF16(_) => dispatch!(BF16, bf16),
+            Self::F16(_) => dispatch!(F16, f16),
+            Self::F32(_) => dispatch!(F32, f32),
+            Self::F64(_) => dispatch!(F64, f64),
+        }
+    }
+
+    pub(crate) fn var_dim(&self, layout: &Layout, dim: usize, keepdim: bool) -> Result<Self> {
+        macro_rules! dispatch {
+            ($variant:ident, $ty:ty) => {
+                if let Self::$variant(values) = self {
+                    Ok(Self::$variant(aligned(var_map(
+                        values, layout, dim, keepdim,
+                    )?)?))
+                } else {
+                    unreachable!()
+                }
+            };
+        }
+
+        match self {
+            Self::U8(_) => dispatch!(U8, u8),
+            Self::U32(_) => dispatch!(U32, u32),
+            Self::I16(_) => dispatch!(I16, i16),
+            Self::I32(_) => dispatch!(I32, i32),
+            Self::I64(_) => dispatch!(I64, i64),
+            Self::BF16(_) => dispatch!(BF16, bf16),
+            Self::F16(_) => dispatch!(F16, f16),
+            Self::F32(_) => dispatch!(F32, f32),
+            Self::F64(_) => dispatch!(F64, f64),
+        }
     }
 }

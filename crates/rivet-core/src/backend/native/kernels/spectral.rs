@@ -1,7 +1,7 @@
 //! One RustFFT plan and one reusable workspace per operation. Signal lanes
 //! can be arbitrarily strided, including zero-stride and overlapping views.
 use super::math::FloatElement;
-use crate::backend::native::dispatch::{native_input, native_output};
+use crate::backend::native::adapter::{native_input, native_output};
 use crate::backend::native::{CpuElement, CpuInput, CpuOutput};
 use crate::tensor::ops::Transform;
 use crate::{DType, Error, FftNorm, OpParams, Result, Shape, StftOptions, StridedIndex, Tensor};

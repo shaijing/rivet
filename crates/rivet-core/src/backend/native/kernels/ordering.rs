@@ -3,6 +3,7 @@ use super::CpuStorage;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::utils::{ReduceElement, ValidatedValues};
 use crate::backend::native::IntoCpuStorageBuffer;
+use crate::backend::native::adapter::{native_output, parts};
 use crate::tensor::ops::{Order, Outputs};
 use crate::{Error, Layout, Result, StridedIndex};
 use std::cmp::Ordering;
@@ -353,3 +354,17 @@ fn order<T: ReduceElement + IntoCpuStorageBuffer + PartialOrd>(
             .transpose()?,
     ))
 }
+
+cpu_kernels!(@bind primitive OrderRows (x, dim, op, outputs, shape) {
+    let (a, l) = parts(x);
+    let (primary, indices) = a.order(l, dim, op, outputs, shape.checked_elem_count()?)?;
+    let indices = indices
+        .map(|i| native_output((i, shape.clone())))
+        .transpose()?;
+    Ok((native_output((primary, shape))?, indices))
+});
+
+cpu_kernels!(@bind primitive ArgsortLastDim (x, descending) {
+    let (a, l) = parts(x);
+    native_output((a.argsort_last_dim(l, descending)?, x.shape().clone()))
+});

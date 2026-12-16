@@ -2,7 +2,9 @@
 //! remapping. Each unaffected inner run keeps its original element stride.
 use super::CpuStorage;
 use super::utils::ValidatedValues;
+use crate::TensorElement;
 use crate::backend::native::CpuElement;
+use crate::backend::native::adapter::{native_output, parts};
 use crate::{Layout, PadMode, Result, Shape};
 
 use crate::OpParams;
@@ -178,3 +180,16 @@ fn pad<T: CpuElement>(
         Ok(())
     })
 }
+
+cpu_kernels!(@bind primitive Pad (x, shape, widths, mode) {
+    let (a, l) = parts(x);
+    native_output((a.pad_boundary(l, &shape, widths, mode)?, shape))
+});
+
+cpu_kernels!(@bind primitive PadConstant<T: TensorElement> (x, shape, widths, value) {
+    let (a, l) = parts(x);
+    native_output((
+        pad_constant(T::cpu_storage_as_slice(a)?, l, &shape, widths, value)?,
+        shape,
+    ))
+});

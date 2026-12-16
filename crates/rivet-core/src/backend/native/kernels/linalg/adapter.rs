@@ -6,12 +6,12 @@ use crate::{
     TriangularOptions,
 };
 
-// KernelDef selects the implementation. Specialize the scalar once outside the hot loop.
+// Specialize the scalar once outside the hot loop.
 macro_rules! linear {
     ($dtype:expr, $op:expr, $fun:ident $(, $arg:expr)* $(,)?) => {
         match $dtype {
-            $crate::DType::F32 => $crate::backend::native::dispatch::linear::$fun::<f32>($($arg),*),
-            $crate::DType::F64 => $crate::backend::native::dispatch::linear::$fun::<f64>($($arg),*),
+            $crate::DType::F32 => $crate::backend::native::kernels::linalg::adapter::$fun::<f32>($($arg),*),
+            $crate::DType::F64 => $crate::backend::native::kernels::linalg::adapter::$fun::<f64>($($arg),*),
             dtype => Err($crate::Error::UnsupportedDTypeForOp { op: $op, dtype }),
         }
     }
@@ -24,7 +24,10 @@ fn input<T: TensorElement>(tensor: &Tensor) -> Result<Input<'_, T>> {
 }
 
 fn finish<T: LinearFloat>(output: AlignedBuffer<T>, shape: impl Into<Shape>) -> Result<Tensor> {
-    super::native_output((CpuStorage::from_aligned_buffer(output), shape.into()))
+    crate::backend::native::adapter::native_output((
+        CpuStorage::from_aligned_buffer(output),
+        shape.into(),
+    ))
 }
 
 pub(crate) fn broadcast_matmul(lhs_tensor: &Tensor, rhs: &Tensor, shape: Shape) -> Result<Tensor> {
@@ -32,7 +35,7 @@ pub(crate) fn broadcast_matmul(lhs_tensor: &Tensor, rhs: &Tensor, shape: Shape) 
     if shape.dims().contains(&0) || depth == 0 {
         return Tensor::zeros(shape, lhs_tensor.dtype(), lhs_tensor.device());
     }
-    if super::native_input(lhs_tensor)
+    if crate::backend::native::adapter::native_input(lhs_tensor)
         .storage
         .matmul_requires_f32(depth)
     {
@@ -50,7 +53,7 @@ pub(crate) fn broadcast_matmul(lhs_tensor: &Tensor, rhs: &Tensor, shape: Shape) 
         (lhs.storage(), rhs.storage())
     {
         let output = f16_batched(a, lhs.layout(), b, rhs.layout())?;
-        return super::native_output((CpuStorage::F16(output), shape));
+        return crate::backend::native::adapter::native_output((CpuStorage::F16(output), shape));
     }
     linear!(lhs.dtype(), "broadcast_matmul", batched, &lhs, &rhs, shape)
 }

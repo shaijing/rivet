@@ -1,15 +1,16 @@
 //! Typed fused linear algebra. All writes target final aligned storage.
+pub(super) mod adapter;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use crate::backend::native::IntoCpuStorageBuffer;
-use crate::backend::native::dispatch::linear::broadcast_inputs;
-use crate::backend::native::dispatch::linear::linear as linear_update;
+use crate::backend::native::kernels::linalg::adapter::broadcast_inputs;
+use crate::backend::native::kernels::linalg::adapter::linear as linear_update;
 use crate::tensor::ops::{RankOptions, RankUpdate};
 use crate::{Error, Layout, MatrixSide, OpParams, Result, Tensor, TriangularOptions};
 use std::ops::{Add, Div, Mul, Sub};
 
 macro_rules! linear {
     ($xs:ident, $id:ident, $fun:ident, $($arg:expr),+) => {
-        crate::backend::native::dispatch::linear::linear!($xs[0].dtype(), $id.name(), $fun, $($arg),+)
+        crate::backend::native::kernels::linalg::adapter::linear!($xs[0].dtype(), $id.name(), $fun, $($arg),+)
     }
 }
 
@@ -1548,3 +1549,7 @@ mod output_bounds_tests {
         assert_eq!(wrong_shape, [7.0; 4]);
     }
 }
+
+cpu_kernels!(@bind primitive Givens (a, b) {
+    extensions::givens(a,b)
+});

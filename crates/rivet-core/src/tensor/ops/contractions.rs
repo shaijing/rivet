@@ -1,7 +1,7 @@
 //! Label-based contractions lower to existing tensor views, reductions and GEMM.
-use crate::backend::native::dispatch::typed::feature_norm;
 use crate::tensor::Tensor;
 use crate::tensor::checked_element_count;
+use crate::tensor::ops::primitive::feature_norm;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 

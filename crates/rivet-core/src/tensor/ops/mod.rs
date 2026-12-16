@@ -26,6 +26,7 @@ mod numerics;
 mod ordering;
 mod padding;
 mod params;
+pub(crate) mod primitive;
 mod quantization;
 mod reductions;
 mod registry;

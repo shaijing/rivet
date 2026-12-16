@@ -1,7 +1,7 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::storage::{CpuStorage, aligned};
 use super::utils::{BinaryElement, ValidatedValues, copy_logical};
-use crate::backend::native::dispatch::{native_input, native_output};
+use crate::backend::native::adapter::{native_input, native_output};
 use crate::tensor::ops::BinaryOp;
 use crate::{Error, Layout, OpParams, Result, Shape, StridedIndex, Tensor};
 

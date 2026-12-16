@@ -301,5 +301,5 @@ pub fn givens_rotation(a: f64, b: f64) -> Option<(f64, f64, f64)> {
     if !a.is_finite() || !b.is_finite() {
         return None;
     }
-    Some(crate::backend::native::dispatch::linear::givens(a, b))
+    Some(crate::tensor::ops::primitive::givens(a, b))
 }

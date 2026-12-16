@@ -1,4 +1,4 @@
-use crate::backend::native::dispatch::typed;
+use super::primitive;
 use crate::tensor::Tensor;
 use crate::{DType, Error, Result, Shape, TensorElement};
 
@@ -49,7 +49,7 @@ impl Tensor {
     }
 
     fn classify(&self, predicate: impl Fn(f64) -> bool) -> Result<Self> {
-        typed::classify(self, predicate)
+        primitive::classify(self, predicate)
     }
 
     /// Return a uint8 mask of NaN locations, or all zeros for integer data.
@@ -66,7 +66,7 @@ impl Tensor {
     }
     /// Stop on the first NaN without materializing a mask.
     pub fn contains_nan(&self) -> Result<bool> {
-        Ok(typed::contains_nan(self))
+        Ok(primitive::contains_nan(self))
     }
 
     /// Replace nonfinite values. Missing infinity replacements default to
@@ -75,7 +75,7 @@ impl Tensor {
         if self.dtype().is_int() {
             return Ok(self.clone());
         }
-        typed::nan_to_num(self, nan, posinf, neginf)
+        primitive::nan_to_num(self, nan, posinf, neginf)
     }
 
     /// Invert a U8 mask, treating every nonzero byte as true.
@@ -91,7 +91,7 @@ impl Tensor {
 
     fn logical(&self, rhs: &Self, op: impl Fn(bool, bool) -> bool) -> Result<Self> {
         let (a, b) = self.mask_pair(rhs)?;
-        typed::logical(&a, &b, op)
+        primitive::logical(&a, &b, op)
     }
 
     pub fn logical_and(&self, rhs: &Self) -> Result<Self> {
@@ -118,7 +118,7 @@ impl Tensor {
         } else {
             Shape::from(())
         };
-        typed::reduce_truth(self, dim, all, shape)
+        primitive::reduce_truth(self, dim, all, shape)
     }
     pub fn any(&self) -> Result<Self> {
         self.reduce_truth(None, false, false)
@@ -136,11 +136,11 @@ impl Tensor {
     /// Flatten selected values in logical row-major order after broadcasting.
     pub fn mask_select(&self, mask: &Self) -> Result<Self> {
         let (x, mask) = self.mask_pair(mask)?;
-        typed::mask_select(&x, &mask)
+        primitive::mask_select(&x, &mask)
     }
     /// Row-major nonzero coordinates as I64 `[hits, rank]`, including `[hits, 0]` for scalars.
     pub fn argwhere(&self) -> Result<Self> {
-        typed::argwhere(self)
+        primitive::argwhere(self)
     }
 
     /// One I64 index vector per axis. A scalar has no axes.
@@ -222,7 +222,7 @@ impl Tensor {
             let stride = crate::tensor::checked_element_count(&self.dims()[axis..])?;
             let outer_stride = num_classes * stride;
             let values = output.as_mut_slice::<T>()?;
-            typed::visit_labels(self, num_classes, ignore_index, |i, label| {
+            primitive::visit_labels(self, num_classes, ignore_index, |i, label| {
                 let outer = i / stride;
                 let inner = i % stride;
                 values[outer * outer_stride + label * stride + inner] = on_value;
@@ -263,7 +263,7 @@ impl Tensor {
     pub fn is_close(&self, other: &Self, rtol: f64, atol: f64, equal_nan: bool) -> Result<Self> {
         let (a, b, tol) = self.close_inputs(other, rtol, atol, equal_nan)?;
         Self::from_exact_writer(a.shape().clone(), a.device(), |out| {
-            typed::compare_close(&a, &b, tol, Some(out))?;
+            primitive::compare_close(&a, &b, tol, Some(out))?;
             Ok(())
         })
     }
@@ -271,6 +271,6 @@ impl Tensor {
     /// Stop at the first mismatch. Empty broadcasts compare equal.
     pub fn all_close(&self, other: &Self, rtol: f64, atol: f64, equal_nan: bool) -> Result<bool> {
         let (a, b, tol) = self.close_inputs(other, rtol, atol, equal_nan)?;
-        typed::compare_close(&a, &b, tol, None)
+        primitive::compare_close(&a, &b, tol, None)
     }
 }

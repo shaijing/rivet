@@ -265,5 +265,3 @@ pub(crate) fn update_swap<T: ExtendedFloat>(
     );
     Ok(())
 }
-
-pub(crate) use kernels::givens;

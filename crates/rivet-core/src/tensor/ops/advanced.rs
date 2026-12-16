@@ -1,4 +1,4 @@
-use crate::backend::native::dispatch::typed::{coordinate, select, update};
+use crate::tensor::ops::primitive::{coordinate, select, update};
 use crate::tensor::{Tensor, TensorIndex, axis::resolve};
 use crate::{DType, Error, Layout, Result, Shape, Storage, TensorElement};
 use std::ops::Range;

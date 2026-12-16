@@ -1,6 +1,4 @@
-//! CPU execution for registered operations.
-pub(crate) mod linear;
-pub(crate) mod typed;
+//! Borrow CPU storage and publish finished allocations.
 
 use crate::{CpuStorage, Result, Storage, Tensor};
 
@@ -18,3 +16,8 @@ pub(super) fn native_output((storage, shape): super::CpuOutput) -> Result<Tensor
 }
 
 pub(super) type StorageResult = Result<(CpuStorage, Option<CpuStorage>)>;
+
+pub(super) fn parts(x: &Tensor) -> (&CpuStorage, &crate::Layout) {
+    let input = native_input(x);
+    (input.storage, input.layout)
+}

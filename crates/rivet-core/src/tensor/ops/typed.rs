@@ -1,6 +1,6 @@
 //! Static contracts for operations with a fixed number of borrowed inputs.
 use super::infer;
-use crate::{DType, Device, Error, OpId, Result, Tensor, backend::native::CpuDevice};
+use crate::{CpuDevice, DType, Device, Error, OpId, Result, Tensor};
 
 pub(crate) trait TensorOp {
     const ID: OpId;
@@ -19,62 +19,85 @@ pub(crate) trait TensorOp {
     fn infer(inputs: &Self::Inputs<'_>, params: &Self::Params<'_>) -> Result<Self::Plan>;
 }
 
-pub(crate) trait Kernel<Op: TensorOp> {
-    const DTYPES: &'static [DType];
+/// A backend call may borrow layouts, iterators or an output writer for one call.
+pub(crate) trait KernelSpec {
+    type Args<'a>;
+    type Return;
+}
 
-    fn run(inputs: Op::Inputs<'_>, params: Op::Params<'_>, plan: Op::Plan) -> Result<Op::Output>;
+impl<Op: TensorOp> KernelSpec for Op {
+    type Args<'a> = (Op::Inputs<'a>, Op::Params<'a>, Op::Plan);
+    type Return = Result<Op::Output>;
+}
+
+pub(crate) trait Kernel<Op: KernelSpec> {
+    fn run(args: Op::Args<'_>) -> Op::Return;
+}
+
+pub(crate) trait SupportedDTypes<Op: TensorOp> {
+    const DTYPES: &'static [DType];
+}
+
+#[inline]
+pub(crate) fn run<Op: KernelSpec>(device: &Device, args: Op::Args<'_>) -> Op::Return
+where
+    CpuDevice: Kernel<Op>,
+{
+    match device {
+        Device::Cpu => <CpuDevice as Kernel<Op>>::run(args),
+    }
 }
 
 /// The marker selects the validation order and concrete backend implementation.
 #[inline]
-pub(crate) fn execute<Op: TensorOp>(
-    inputs: Op::Inputs<'_>,
-    params: Op::Params<'_>,
+pub(crate) fn execute<'a, Op: TensorOp>(
+    inputs: Op::Inputs<'a>,
+    params: Op::Params<'a>,
 ) -> Result<Op::Output>
 where
-    CpuDevice: Kernel<Op>,
+    CpuDevice: Kernel<Op> + SupportedDTypes<Op>,
 {
     let xs = inputs.as_ref();
     let first = xs[0];
-    match first.device() {
-        Device::Cpu => {
-            let check_dtype = || {
-                if <CpuDevice as Kernel<Op>>::DTYPES.contains(&first.dtype()) {
-                    Ok(())
-                } else {
-                    Err(infer::unsupported_dtype(Op::ID, first.dtype()))
-                }
-            };
-            // Structured inference checks support first. Point and reduction
-            // rules report operand or axis errors before backend support.
-            let check_first = Op::MIXED_INPUTS
-                || matches!(
-                    Op::SIGNATURE,
-                    crate::KernelSignature::Structured | crate::KernelSignature::Axis
-                );
-            if check_first {
-                for x in &xs[1..] {
-                    if x.device() != first.device() {
-                        return Err(Error::DeviceMismatch);
-                    }
-                }
-                check_dtype()?;
-                if !Op::MIXED_INPUTS {
-                    for x in &xs[1..] {
-                        infer::same_dtype(first.dtype(), x.dtype())?;
-                    }
-                }
+    let device = first.device().clone();
+    let check_dtype = || {
+        let dtypes = match device {
+            Device::Cpu => <CpuDevice as SupportedDTypes<Op>>::DTYPES,
+        };
+        if dtypes.contains(&first.dtype()) {
+            Ok(())
+        } else {
+            Err(infer::unsupported_dtype(Op::ID, first.dtype()))
+        }
+    };
+    // Structured inference checks support first. Point and reduction
+    // rules report operand or axis errors before backend support.
+    let check_first = Op::MIXED_INPUTS
+        || matches!(
+            Op::SIGNATURE,
+            crate::KernelSignature::Structured | crate::KernelSignature::Axis
+        );
+    if check_first {
+        for x in &xs[1..] {
+            if x.device() != first.device() {
+                return Err(Error::DeviceMismatch);
             }
-            let plan = Op::infer(&inputs, &params)?;
-            if let Some(output) = Op::identity(&inputs, &plan) {
-                return Ok(output);
+        }
+        check_dtype()?;
+        if !Op::MIXED_INPUTS {
+            for x in &xs[1..] {
+                infer::same_dtype(first.dtype(), x.dtype())?;
             }
-            if !check_first {
-                check_dtype()?;
-            }
-            <CpuDevice as Kernel<Op>>::run(inputs, params, plan)
         }
     }
+    let plan = Op::infer(&inputs, &params)?;
+    if let Some(output) = Op::identity(&inputs, &plan) {
+        return Ok(output);
+    }
+    if !check_first {
+        check_dtype()?;
+    }
+    run::<Op>(&device, (inputs, params, plan))
 }
 
 // Backend macros need only the operation name, independent of its frontend family.

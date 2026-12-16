@@ -1,6 +1,6 @@
 //! Adapt validated tensors to the native batched NCHW kernel interface.
 use super::{CpuInput, CpuOutput};
-use crate::backend::native::dispatch::{native_input, native_output};
+use crate::backend::native::adapter::{native_input, native_output};
 use crate::{
     ConvOptions, Error, GridSampleOptions, Layout, Pool2dOptions, ResizeMode, ResizeOptions,
     Result, Shape, SpatialLayout, Tensor,

@@ -1,8 +1,8 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::linalg::{self, Input};
 use super::storage::CpuStorage;
-use crate::backend::native::dispatch::linear::broadcast_matmul;
-use crate::backend::native::dispatch::{native_input, native_output};
+use crate::backend::native::adapter::{native_input, native_output};
+use crate::backend::native::kernels::linalg::adapter::broadcast_matmul;
 use crate::{DType, Error, Layout, Result, Shape, StridedIndex, Tensor};
 use half::f16;
 

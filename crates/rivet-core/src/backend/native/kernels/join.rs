@@ -1,7 +1,7 @@
 //! Cat and stack share the same copy plan after output shape inference.
 use super::buffer::AlignedBufferBuilder;
 use super::utils::ValidatedValues;
-use crate::backend::native::dispatch::{native_input, native_output};
+use crate::backend::native::adapter::{native_input, native_output};
 use crate::{CpuStorage, Error, Layout, Result, Shape, Tensor};
 
 cpu_kernels! { KERNELS;

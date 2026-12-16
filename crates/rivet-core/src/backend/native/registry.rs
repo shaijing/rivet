@@ -27,7 +27,7 @@ pub(super) fn finish(
             actual: values.dtype(),
         });
     }
-    super::dispatch::native_output((values, shape))
+    super::adapter::native_output((values, shape))
 }
 
 pub(super) fn finish_pair(
@@ -46,23 +46,26 @@ pub(super) fn finish_pair(
 
 // Use Op: Signature(function) to bind a typed implementation in its family.
 macro_rules! cpu_kernels {
+    (@bind $group:ident $op:ident $(<$ty:ident: $bound:path>)? ($($arg:pat_param),+) $body:block) => {
+        impl $(<$ty: $bound>)? crate::tensor::ops::typed::Kernel<crate::tensor::ops::$group::$op $(<$ty>)?>
+            for crate::CpuDevice
+        {
+            fn run(
+                ($($arg,)+): <crate::tensor::ops::$group::$op $(<$ty>)? as crate::tensor::ops::typed::KernelSpec>::Args<'_>,
+            ) -> <crate::tensor::ops::$group::$op $(<$ty>)? as crate::tensor::ops::typed::KernelSpec>::Return
+            $body
+        }
+    };
     (@impl $types:ident $op:ident |$xs:pat_param, $plan:pat_param| $body:expr) => {
         cpu_kernels!(@impl $types $op |$xs, _, $plan| $body);
     };
     (@impl $types:ident $op:ident |$xs:pat_param, $params:pat_param, $plan:pat_param| $body:expr) => {
-        impl crate::tensor::ops::typed::Kernel<crate::tensor::ops::typed::$op>
+        impl crate::tensor::ops::typed::SupportedDTypes<crate::tensor::ops::typed::$op>
             for crate::backend::native::CpuDevice
         {
             const DTYPES: &'static [crate::DType] = crate::backend::native::registry::$types;
-
-            fn run(
-                $xs: <crate::tensor::ops::typed::$op as crate::tensor::ops::typed::TensorOp>::Inputs<'_>,
-                $params: <crate::tensor::ops::typed::$op as crate::tensor::ops::typed::TensorOp>::Params<'_>,
-                $plan: <crate::tensor::ops::typed::$op as crate::tensor::ops::typed::TensorOp>::Plan,
-            ) -> crate::Result<<crate::tensor::ops::typed::$op as crate::tensor::ops::typed::TensorOp>::Output> {
-                $body
-            }
         }
+        cpu_kernels!(@bind typed $op ($xs, $params, $plan) { $body });
     };
     (@typed $types:ident $op:ident Parameter(|($x:ident, $l:ident), $param:pat_param $(, $id:ident)?| $body:expr)) => {
         cpu_kernels!(@impl $types $op |[input], $param, (shape, dtype)| {
@@ -70,7 +73,7 @@ macro_rules! cpu_kernels {
                 return Ok(input.clone());
             }
             let crate::backend::native::CpuInput { storage: $x, layout: $l } =
-                crate::backend::native::dispatch::native_input(input);
+                crate::backend::native::adapter::native_input(input);
             $(let $id = crate::OpId::$op;)?
             crate::backend::native::registry::finish(($body)?, shape, dtype)
         });
@@ -79,7 +82,7 @@ macro_rules! cpu_kernels {
         cpu_kernels!(@impl $types $op |inputs, $axis| {
             let first = inputs[0];
             let [$(crate::backend::native::CpuInput {storage: $x, layout: $l}),+] =
-                inputs.map(crate::backend::native::dispatch::native_input);
+                inputs.map(crate::backend::native::adapter::native_input);
             $(
                 let expanded;
                 let $l = if $l.shape() == first.shape() { $l } else {
@@ -87,7 +90,7 @@ macro_rules! cpu_kernels {
                     &expanded
                 };
             )+
-            let result: crate::backend::native::dispatch::StorageResult = $body;
+            let result: crate::backend::native::adapter::StorageResult = $body;
             let (values, other) = result?;
             if other.is_some() {
                 return Err(crate::Error::UnsupportedBackendOperation { op: crate::OpId::$op.name() });
@@ -98,7 +101,7 @@ macro_rules! cpu_kernels {
     (@typed $types:ident $op:ident Point(|[$(($x:ident, $l:ident)),+] $(, $id:ident)?| $body:expr)) => {
         cpu_kernels!(@impl $types $op |inputs, (shape, dtype)| {
             let [$(crate::backend::native::CpuInput {storage: $x, layout: $l}),+] =
-                inputs.map(crate::backend::native::dispatch::native_input);
+                inputs.map(crate::backend::native::adapter::native_input);
             $(
                 let expanded;
                 let $l = if <crate::tensor::ops::typed::$op as crate::tensor::ops::typed::TensorOp>::BROADCAST
@@ -113,7 +116,7 @@ macro_rules! cpu_kernels {
     };
     (@typed $types:ident $op:ident Reduction($fun:path $(, $arg:expr)*)) => {
         cpu_kernels!(@impl $types $op |[x], plan| {
-            let a = crate::backend::native::dispatch::native_input(x);
+            let a = crate::backend::native::adapter::native_input(x);
             let (values, other) = $fun(a.storage, a.layout, &plan $(, $arg)*)?;
             if other.is_some() {
                 return Err(crate::Error::UnsupportedBackendOperation { op: crate::OpId::$op.name() });
@@ -124,7 +127,7 @@ macro_rules! cpu_kernels {
     };
     (@typed $types:ident $op:ident TypedPairReduction($fun:path $(, $arg:expr)*)) => {
         cpu_kernels!(@impl $types $op |[x], plan| {
-            let a = crate::backend::native::dispatch::native_input(x);
+            let a = crate::backend::native::adapter::native_input(x);
             let values = $fun(a.storage, a.layout, &plan $(, $arg)*)?;
             crate::backend::native::registry::finish_pair(crate::OpId::$op, values, plan.shape, x.dtype(), x.dtype())
         });
@@ -132,7 +135,7 @@ macro_rules! cpu_kernels {
     (@typed $types:ident $op:ident TypedPairAxis(|[($x:ident, $l:ident)], $axis:ident| $body:expr)) => {
         cpu_kernels!(@impl $types $op |[input], $axis| {
             let crate::backend::native::CpuInput { storage: $x, layout: $l } =
-                crate::backend::native::dispatch::native_input(input);
+                crate::backend::native::adapter::native_input(input);
             crate::backend::native::registry::finish_pair(crate::OpId::$op, $body?, input.shape().clone(), input.dtype(), crate::DType::I64)
         });
     };
@@ -143,50 +146,30 @@ macro_rules! cpu_kernels {
         });
     };
     (@typed $types:ident $op:ident Factory(|$xs:pat_param, $params:pat_param, None $(, $id:ident)?| $body:expr)) => {
-        impl crate::tensor::ops::special::FactoryKernel<crate::tensor::ops::special::$op>
-            for crate::backend::native::CpuDevice {
-            fn create(
-                $xs: <crate::tensor::ops::special::$op as crate::tensor::ops::special::FactoryOp>::Inputs<'_>,
-                params: &crate::OpParams,
-            ) -> crate::Result<crate::Tensor> {
-                $(let $id = crate::OpId::$op;)?
-                match params {
-                    $params => $body,
-                    _ => Err(crate::backend::native::registry::invalid_params(crate::OpId::$op)),
-                }
+        cpu_kernels!(@bind special $op ($xs, params) {
+            $(let $id = crate::OpId::$op;)?
+            match params {
+                $params => $body,
+                _ => Err(crate::backend::native::registry::invalid_params(crate::OpId::$op)),
             }
-        }
+        });
     };
     (@typed $types:ident $op:ident Factory(|$xs:pat_param, $params:pat_param, Some($rng:ident)| $body:expr)) => {
-        impl crate::tensor::ops::special::RandomKernel<crate::tensor::ops::special::$op>
-            for crate::backend::native::CpuDevice {
-            fn draw(
-                $xs: <crate::tensor::ops::special::$op as crate::tensor::ops::special::FactoryOp>::Inputs<'_>,
-                params: &crate::OpParams,
-                $rng: &mut crate::Generator,
-            ) -> crate::Result<crate::Tensor> {
-                match params {
-                    $params => $body,
-                    _ => Err(crate::backend::native::registry::invalid_params(crate::OpId::$op)),
-                }
+        cpu_kernels!(@bind special $op ($xs, params, $rng) {
+            match params {
+                $params => $body,
+                _ => Err(crate::backend::native::registry::invalid_params(crate::OpId::$op)),
             }
-        }
+        });
     };
     (@typed $types:ident $op:ident Exclusive(|$dst:ident, $other:pat_param, $params:pat_param, $id:ident| $body:expr)) => {
-        impl crate::tensor::ops::special::ExclusiveKernel<crate::tensor::ops::special::$op>
-            for crate::backend::native::CpuDevice {
-            fn update(
-                $dst: &mut crate::ExclusiveTensor,
-                $other: <crate::tensor::ops::special::$op as crate::tensor::ops::special::Mutation>::Other<'_>,
-                params: &crate::OpParams,
-            ) -> crate::Result<()> {
-                let $id = crate::OpId::$op;
-                let $params = params else {
-                    return Err(crate::backend::native::registry::invalid_params($id));
-                };
-                $body
-            }
-        }
+        cpu_kernels!(@bind special $op ($dst, $other, params) {
+            let $id = crate::OpId::$op;
+            let $params = params else {
+                return Err(crate::backend::native::registry::invalid_params($id));
+            };
+            $body
+        });
     };
     (@typed $types:ident $op:ident Structured($adapter:ident, $method:ident)) => {
         cpu_kernels!(@typed $types $op Output($adapter, $method));
@@ -225,24 +208,17 @@ macro_rules! cpu_kernels {
         });
     };
     (@output $op:ident |$xs:ident, $params:ident, $expected:ident| $body:expr) => {
-        impl crate::tensor::ops::special::OutputKernel<crate::tensor::ops::special::$op>
-            for crate::backend::native::CpuDevice {
-            fn run($xs: &[&crate::Tensor], $params: &crate::OpParams, $expected: &crate::OutputSpec)
-                -> crate::Result<<crate::tensor::ops::special::$op as crate::tensor::ops::special::OutputOp>::Output> {
-                $body
-            }
-        }
+        cpu_kernels!(@bind special $op ($xs, $params, $expected) {
+            $body
+        });
     };
     (@typed $types:ident $op:ident Join($fun:path)) => {
-        impl crate::tensor::ops::special::JoinKernel<crate::tensor::ops::special::$op>
-            for crate::backend::native::CpuDevice {
-            fn join(xs: &[&crate::Tensor], shape: crate::Shape, axis: usize) -> crate::Result<crate::Tensor> {
-                if !crate::backend::native::registry::$types.contains(&xs[0].dtype()) {
-                    return Err(crate::Error::UnsupportedDTypeForOp { op: crate::OpId::$op.name(), dtype: xs[0].dtype() });
-                }
-                $fun(xs, shape, axis)
+        cpu_kernels!(@bind special $op (xs, shape, axis) {
+            if !crate::backend::native::registry::$types.contains(&xs[0].dtype()) {
+                return Err(crate::Error::UnsupportedDTypeForOp { op: crate::OpId::$op.name(), dtype: xs[0].dtype() });
             }
-        }
+            $fun(xs, shape, axis)
+        });
     };
     (@typed $types:ident $op:ident Composite) => {};
     (@signature Composite) => { None };
@@ -363,22 +339,26 @@ mod tests {
             tensors: vec![],
             iterator_len: None,
         };
-        let select = <CpuDevice as special::OutputKernel<special::IndexSelect>>::run;
+        let select = <CpuDevice as crate::tensor::ops::typed::Kernel<special::IndexSelect>>::run;
         assert!(matches!(
-            select(&[&x, &indices], &OpParams::None, &empty),
+            select((&[&x, &indices], &OpParams::None, &empty)),
             Err(Error::InvalidArgument {
                 op: "index_select",
                 reason: "invalid kernel parameters"
             })
         ));
         assert!(matches!(
-            select(&[&x, &indices], &OpParams::Dim(0), &empty),
+            select((&[&x, &indices], &OpParams::Dim(0), &empty)),
             Err(Error::InvalidArgument {
                 op: "index_select",
                 reason: "expected a concrete output"
             })
         ));
-        <CpuDevice as special::OutputKernel<special::IsNan>>::run(&[&x], &OpParams::None, &empty)?;
+        <CpuDevice as crate::tensor::ops::typed::Kernel<special::IsNan>>::run((
+            &[&x],
+            &OpParams::None,
+            &empty,
+        ))?;
         Ok(())
     }
 
@@ -414,14 +394,14 @@ mod tests {
     fn join_and_index_reject_missing_operands() {
         use crate::{Error, OpOutput, OpParams, OutputSpec, Tensor};
         assert!(matches!(Tensor::cat(&[], 0), Err(Error::EmptyTensorList)));
-        let scatter = <CpuDevice as special::OutputKernel<special::Scatter>>::run;
+        let scatter = <CpuDevice as crate::tensor::ops::typed::Kernel<special::Scatter>>::run;
         let empty = OutputSpec {
             output: OpOutput::Tensor,
             tensors: vec![],
             iterator_len: None,
         };
         assert!(matches!(
-            scatter(&[], &OpParams::Dim(0), &empty),
+            scatter((&[], &OpParams::Dim(0), &empty)),
             Err(Error::InvalidArgument {
                 op: "scatter",
                 reason: "invalid kernel parameters"

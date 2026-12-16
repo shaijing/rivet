@@ -1,7 +1,7 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
-use crate::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
+use crate::tensor::ops::ReduceOp;
 
-use crate::{DType, Error, Layout, Result, Shape, StridedIndex};
+use crate::{Error, Layout, Result, Shape, StridedIndex};
 
 pub(crate) use crate::tensor::ValidatedValues;
 use crate::tensor::ops::element::select_extreme;
@@ -22,140 +22,6 @@ fn aligned_one<T>(value: T) -> Result<AlignedBuffer<T>> {
     let mut builder = AlignedBufferBuilder::new(1)?;
     builder.write_next(value)?;
     builder.finish()
-}
-
-macro_rules! impl_unsigned_element {
-    ($ty:ty, $dtype:ident) => {
-        impl BinaryElement for $ty {
-            fn apply(op: BinaryOp, lhs: Self, rhs: Self) -> Result<Self> {
-                Ok(match op {
-                    BinaryOp::Add => lhs.wrapping_add(rhs),
-                    BinaryOp::Sub => lhs.wrapping_sub(rhs),
-                    BinaryOp::Mul => lhs.wrapping_mul(rhs),
-                    BinaryOp::Div => {
-                        if rhs == 0 {
-                            return Err(Error::DivisionByZero {
-                                dtype: DType::$dtype,
-                            });
-                        }
-                        lhs.wrapping_div(rhs)
-                    }
-                    BinaryOp::Minimum => lhs.min(rhs),
-                    BinaryOp::Maximum => lhs.max(rhs),
-                })
-            }
-        }
-
-        impl UnaryElement for $ty {
-            fn apply(op: UnaryOp, value: Self) -> Self {
-                match op {
-                    UnaryOp::Neg => value.wrapping_neg(),
-                    UnaryOp::Abs => value,
-                }
-            }
-        }
-    };
-}
-
-macro_rules! impl_signed_element {
-    ($ty:ty, $dtype:ident) => {
-        impl BinaryElement for $ty {
-            fn apply(op: BinaryOp, lhs: Self, rhs: Self) -> Result<Self> {
-                Ok(match op {
-                    BinaryOp::Add => lhs.wrapping_add(rhs),
-                    BinaryOp::Sub => lhs.wrapping_sub(rhs),
-                    BinaryOp::Mul => lhs.wrapping_mul(rhs),
-                    BinaryOp::Div => {
-                        if rhs == 0 {
-                            return Err(Error::DivisionByZero {
-                                dtype: DType::$dtype,
-                            });
-                        }
-                        lhs.wrapping_div(rhs)
-                    }
-                    BinaryOp::Minimum => lhs.min(rhs),
-                    BinaryOp::Maximum => lhs.max(rhs),
-                })
-            }
-        }
-
-        impl UnaryElement for $ty {
-            fn apply(op: UnaryOp, value: Self) -> Self {
-                match op {
-                    UnaryOp::Neg => value.wrapping_neg(),
-                    UnaryOp::Abs => value.wrapping_abs(),
-                }
-            }
-        }
-    };
-}
-
-// Prefer the numeric operand over a single NaN. Use a deterministic
-// signed-zero tie break on every floating storage type.
-macro_rules! float_extreme {
-    ($lhs:expr, $rhs:expr, $min:expr) => {{
-        if $lhs.is_nan() {
-            $rhs
-        } else if $rhs.is_nan()
-            || (if $min { $lhs < $rhs } else { $lhs > $rhs })
-            || ($lhs == $rhs && $lhs.is_sign_negative() == $min)
-        {
-            $lhs
-        } else {
-            $rhs
-        }
-    }};
-}
-
-macro_rules! impl_float_element {
-    ($ty:ty, $dtype:ident) => {
-        impl BinaryElement for $ty {
-            fn apply(op: BinaryOp, lhs: Self, rhs: Self) -> Result<Self> {
-                Ok(match op {
-                    BinaryOp::Add => lhs + rhs,
-                    BinaryOp::Sub => lhs - rhs,
-                    BinaryOp::Mul => lhs * rhs,
-                    BinaryOp::Div => lhs / rhs,
-                    BinaryOp::Minimum => float_extreme!(lhs, rhs, true),
-                    BinaryOp::Maximum => float_extreme!(lhs, rhs, false),
-                })
-            }
-        }
-
-        impl UnaryElement for $ty {
-            fn apply(op: UnaryOp, value: Self) -> Self {
-                match op {
-                    UnaryOp::Neg => -value,
-                    UnaryOp::Abs => value.abs(),
-                }
-            }
-        }
-    };
-}
-
-impl_unsigned_element!(u8, U8);
-impl_unsigned_element!(u32, U32);
-impl_signed_element!(i16, I16);
-impl_signed_element!(i32, I32);
-impl_signed_element!(i64, I64);
-impl_float_element!(f32, F32);
-impl_float_element!(f64, F64);
-
-macro_rules! impl_cmp_element {
-    ($ty:ty) => {
-        impl CmpElement for $ty {
-            fn compare(op: CmpOp, lhs: Self, rhs: Self) -> u8 {
-                match op {
-                    CmpOp::Eq => u8::from(lhs == rhs),
-                    CmpOp::Ne => u8::from(lhs != rhs),
-                    CmpOp::Lt => u8::from(lhs < rhs),
-                    CmpOp::Le => u8::from(lhs <= rhs),
-                    CmpOp::Gt => u8::from(lhs > rhs),
-                    CmpOp::Ge => u8::from(lhs >= rhs),
-                }
-            }
-        }
-    };
 }
 
 macro_rules! impl_reduce_int {
@@ -229,13 +95,6 @@ macro_rules! impl_reduce_float {
     };
 }
 
-impl_cmp_element!(u8);
-impl_cmp_element!(u32);
-impl_cmp_element!(i16);
-impl_cmp_element!(i32);
-impl_cmp_element!(i64);
-impl_cmp_element!(f32);
-impl_cmp_element!(f64);
 impl_reduce_int!(u8);
 impl_reduce_int!(u32);
 impl_reduce_int!(i16);
@@ -243,32 +102,6 @@ impl_reduce_int!(i32);
 impl_reduce_int!(i64);
 impl_reduce_float!(f32, super::reduce_simd::f32_extreme);
 impl_reduce_float!(f64);
-
-impl BinaryElement for half::f16 {
-    fn apply(op: BinaryOp, lhs: Self, rhs: Self) -> Result<Self> {
-        Ok(match op {
-            BinaryOp::Add => lhs + rhs,
-            BinaryOp::Sub => lhs - rhs,
-            BinaryOp::Mul => lhs * rhs,
-            BinaryOp::Div => lhs / rhs,
-            BinaryOp::Minimum => float_extreme!(lhs, rhs, true),
-            BinaryOp::Maximum => float_extreme!(lhs, rhs, false),
-        })
-    }
-}
-
-impl CmpElement for half::f16 {
-    fn compare(op: CmpOp, lhs: Self, rhs: Self) -> u8 {
-        match op {
-            CmpOp::Eq => u8::from(lhs == rhs),
-            CmpOp::Ne => u8::from(lhs != rhs),
-            CmpOp::Lt => u8::from(lhs < rhs),
-            CmpOp::Le => u8::from(lhs <= rhs),
-            CmpOp::Gt => u8::from(lhs > rhs),
-            CmpOp::Ge => u8::from(lhs >= rhs),
-        }
-    }
-}
 
 impl ReduceElement for half::f16 {
     fn zero() -> Self {
@@ -300,41 +133,6 @@ impl ReduceElement for half::f16 {
     }
 }
 
-impl UnaryElement for half::f16 {
-    fn apply(op: UnaryOp, value: Self) -> Self {
-        match op {
-            UnaryOp::Neg => -value,
-            UnaryOp::Abs => half::f16::from_f32(value.to_f32().abs()),
-        }
-    }
-}
-
-impl BinaryElement for half::bf16 {
-    fn apply(op: BinaryOp, lhs: Self, rhs: Self) -> Result<Self> {
-        Ok(match op {
-            BinaryOp::Add => lhs + rhs,
-            BinaryOp::Sub => lhs - rhs,
-            BinaryOp::Mul => lhs * rhs,
-            BinaryOp::Div => lhs / rhs,
-            BinaryOp::Minimum => float_extreme!(lhs, rhs, true),
-            BinaryOp::Maximum => float_extreme!(lhs, rhs, false),
-        })
-    }
-}
-
-impl CmpElement for half::bf16 {
-    fn compare(op: CmpOp, lhs: Self, rhs: Self) -> u8 {
-        match op {
-            CmpOp::Eq => u8::from(lhs == rhs),
-            CmpOp::Ne => u8::from(lhs != rhs),
-            CmpOp::Lt => u8::from(lhs < rhs),
-            CmpOp::Le => u8::from(lhs <= rhs),
-            CmpOp::Gt => u8::from(lhs > rhs),
-            CmpOp::Ge => u8::from(lhs >= rhs),
-        }
-    }
-}
-
 impl ReduceElement for half::bf16 {
     fn zero() -> Self {
         Self::from_f32(0.0)
@@ -362,15 +160,6 @@ impl ReduceElement for half::bf16 {
 
     fn is_nan(self) -> bool {
         self.is_nan()
-    }
-}
-
-impl UnaryElement for half::bf16 {
-    fn apply(op: UnaryOp, value: Self) -> Self {
-        match op {
-            UnaryOp::Neg => -value,
-            UnaryOp::Abs => half::bf16::from_f32(value.to_f32().abs()),
-        }
     }
 }
 
@@ -451,29 +240,6 @@ pub(super) fn map_pair<T: Copy, R: Copy, U: Copy>(
     out.finish()
 }
 
-pub(crate) fn binary_map<T: BinaryElement>(
-    lhs: &[T],
-    lhs_layout: &Layout,
-    rhs: &[T],
-    rhs_layout: &Layout,
-    op: BinaryOp,
-) -> Result<AlignedBuffer<T>> {
-    // Keep the operation outside the inner loop for the common arithmetic
-    // kernels. The division path retains dtype-specific error handling.
-    match op {
-        BinaryOp::Add => map_pair(lhs, lhs_layout, rhs, rhs_layout, |a, b| {
-            T::apply(BinaryOp::Add, a, b)
-        }),
-        BinaryOp::Sub => map_pair(lhs, lhs_layout, rhs, rhs_layout, |a, b| {
-            T::apply(BinaryOp::Sub, a, b)
-        }),
-        BinaryOp::Mul => map_pair(lhs, lhs_layout, rhs, rhs_layout, |a, b| {
-            T::apply(BinaryOp::Mul, a, b)
-        }),
-        _ => map_pair(lhs, lhs_layout, rhs, rhs_layout, |a, b| T::apply(op, a, b)),
-    }
-}
-
 pub(super) fn map_single<T: Copy, U: Copy>(
     values: &[T],
     layout: &Layout,
@@ -496,44 +262,6 @@ pub(super) fn map_single<T: Copy, U: Copy>(
         }
     }
     out.finish()
-}
-
-pub(crate) fn binary_scalar_map<T: BinaryElement>(
-    values: &[T],
-    layout: &Layout,
-    scalar: T,
-    op: BinaryOp,
-) -> Result<AlignedBuffer<T>> {
-    map_single(values, layout, |v| T::apply(op, v, scalar))
-}
-
-pub(crate) fn unary_map<T: UnaryElement>(
-    values: &[T],
-    layout: &Layout,
-    op: UnaryOp,
-) -> Result<AlignedBuffer<T>> {
-    map_single(values, layout, |v| Ok(T::apply(op, v)))
-}
-
-pub(crate) fn cmp_map<T: CmpElement>(
-    lhs: &[T],
-    lhs_layout: &Layout,
-    rhs: &[T],
-    rhs_layout: &Layout,
-    op: CmpOp,
-) -> Result<AlignedBuffer<u8>> {
-    map_pair(lhs, lhs_layout, rhs, rhs_layout, |a, b| {
-        Ok(T::compare(op, a, b))
-    })
-}
-
-pub(crate) fn cmp_scalar_map<T: CmpElement>(
-    values: &[T],
-    layout: &Layout,
-    scalar: T,
-    op: CmpOp,
-) -> Result<AlignedBuffer<u8>> {
-    map_single(values, layout, |v| Ok(T::compare(op, v, scalar)))
 }
 
 pub(crate) fn where_map<T: Copy>(

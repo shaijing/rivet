@@ -1,4 +1,4 @@
-//! Typed CPU kernels and dtype dispatch.
+//! Typed CPU kernels and dtype pointwise.
 
 use super::{CpuStorage, CpuStorageRef, buffer, storage};
 
@@ -7,7 +7,6 @@ pub(crate) mod advanced;
 mod blas;
 pub(crate) mod contractions;
 mod counts;
-mod dispatch;
 mod elementwise;
 mod factory;
 mod index;
@@ -20,6 +19,7 @@ pub(crate) mod matmul;
 pub(crate) mod numerics;
 pub(crate) mod ordering;
 pub(crate) mod padding;
+mod pointwise;
 mod quantization;
 #[cfg(target_arch = "x86_64")]
 mod reduce_simd;
@@ -34,7 +34,7 @@ pub(super) const FAMILIES: &[&[super::registry::Registration]] = &[
     advanced::KERNELS,
     contractions::KERNELS,
     counts::KERNELS,
-    dispatch::KERNELS,
+    pointwise::KERNELS,
     elementwise::KERNELS,
     factory::KERNELS,
     index::KERNELS,

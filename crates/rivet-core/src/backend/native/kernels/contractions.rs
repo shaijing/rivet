@@ -2,6 +2,7 @@
 //! affine parameters immediately before the single output cast.
 use super::math::FloatElement;
 use crate::backend::native::CpuElement;
+use crate::backend::native::adapter::{native_output, parts};
 use crate::{CpuStorage, DType, Layout, Result};
 
 use crate::OpParams;
@@ -21,7 +22,7 @@ cpu_kernels! { KERNELS;
 
 type Input<'a> = (&'a CpuStorage, &'a Layout);
 
-pub(crate) fn feature_norm(
+fn feature_norm(
     x: Input<'_>,
     width: usize,
     weight: Option<Input<'_>>,
@@ -102,3 +103,15 @@ fn normalize<T: CpuElement + FloatElement>(
         Ok(())
     })
 }
+
+cpu_kernels!(@bind primitive FeatureNorm (x, width, weight, bias, eps, center) {
+    let output = feature_norm(
+        parts(x),
+        width,
+        weight.map(parts),
+        bias.map(parts),
+        eps,
+        center,
+    )?;
+    native_output((output, x.shape().clone()))
+});

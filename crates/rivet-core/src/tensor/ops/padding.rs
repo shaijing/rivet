@@ -27,7 +27,7 @@ impl Tensor {
     /// Reflect widths must be strictly smaller than the padded dimension.
     pub fn pad(&self, padding: &[(usize, usize)], mode: PadMode) -> Result<Self> {
         self.pad_impl(padding, mode, |shape, widths| {
-            crate::backend::native::dispatch::typed::pad(self, shape, widths, mode)
+            crate::tensor::ops::primitive::pad(self, shape, widths, mode)
         })
     }
 
@@ -44,7 +44,7 @@ impl Tensor {
             });
         }
         self.pad_impl(padding, PadMode::Zero, |shape, widths| {
-            crate::backend::native::dispatch::typed::pad_constant(self, shape, widths, value)
+            crate::tensor::ops::primitive::pad_constant(self, shape, widths, value)
         })
     }
 

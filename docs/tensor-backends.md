@@ -142,9 +142,9 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
 | Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [fixed-arity kernels](../crates/rivet-core/src/tensor/ops/typed.rs) and [special contracts](../crates/rivet-core/src/tensor/ops/special.rs) |
-| CPU dispatch | [storage and layouts](../crates/rivet-core/src/backend/native/dispatch/mod.rs), [whole operands](../crates/rivet-core/src/backend/native/kernels/matmul.rs), [factories](../crates/rivet-core/src/backend/native/kernels/factory.rs), [mutations](../crates/rivet-core/src/backend/native/kernels/linalg.rs), [joins](../crates/rivet-core/src/backend/native/kernels/join.rs), [indexing](../crates/rivet-core/src/backend/native/kernels/index.rs) |
+| CPU adapters | [storage and layouts](../crates/rivet-core/src/backend/native/adapter.rs), [whole operands](../crates/rivet-core/src/backend/native/kernels/matmul.rs), [factories](../crates/rivet-core/src/backend/native/kernels/factory.rs), [mutations](../crates/rivet-core/src/backend/native/kernels/linalg.rs), [joins](../crates/rivet-core/src/backend/native/kernels/join.rs), [indexing](../crates/rivet-core/src/backend/native/kernels/index.rs) |
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
-| Typed methods and scalar specialization | [typed](../crates/rivet-core/src/backend/native/dispatch/typed.rs), [linear](../crates/rivet-core/src/backend/native/dispatch/linear.rs) |
+| Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/primitive.rs), [linear](../crates/rivet-core/src/backend/native/kernels/linalg/adapter.rs) |
 | Native allocation, typed views and kernels | [backend/native](../crates/rivet-core/src/backend/native/mod.rs) |
 
 Import `BackendDevice`, `BackendStorage` and `KernelDef` from `rivet_core::backend`.
@@ -270,6 +270,12 @@ arity and decodes parameters before calling the same implementation.
 70: Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Typed(Axis);
 ```
 
+Every direct implementation uses `Kernel<Op>::run`. The operation's
+`KernelSpec` defines the borrowed argument tuple and return type. Random
+operations include a mutable generator and mutations borrow exclusive
+destinations. Internal primitives use the same contract for validated
+iterators, predicates and writers without adding public operation IDs.
+
 For these declarations, `define_ops!` generates a marker implementing
 `TensorOp`. Its associated types specify inputs, parameters, plan and output.
 `execute::<Op>()` selects the device, validates inputs and computes the plan.
@@ -373,7 +379,7 @@ assert result.numpy().tolist() == [[5.0] * 3] * 2
 
 `Typed(Structured)` matrix kernels receive fixed-size operand arrays and
 a concrete output shape. Each input retains its own shape and strides.
-Other structured operations use `OutputKernel` with `OpParams` and an
+Other structured operations use `Kernel<Op>` with `OpParams` and an
 inferred output specification. The frontend checks the typed result against
 that specification, including each component of multi-output results.
 
@@ -530,7 +536,7 @@ by typed tensor methods over CPU storage. The same declarations generate trait
 implementations. `Device::kernel` exposes capability metadata.
 
 ```rust,ignore
-Add: Point(|[(x, l), (y, r)]| x.binary(l, y, r, BinaryOp::Add)),
+Add: Point(|[(x, l), (y, r)]| pair!(x, l, y, r, Arithmetic::add)),
 Cumsum: Axis(|[(x, l)], axis| x.scan(l, axis, Scan::Sum)),
 Matmul: TypedStructured(|[x, y], shape| matmul(x, y, shape)),
 ```
@@ -586,7 +592,7 @@ and every composite has a dtype rule. Views need no CPU registration.
    [BackendDevice](../crates/rivet-core/src/backend/mod.rs). Implement `kernel` for direct
    registrations and `supported_dtypes` to include views and composites.
    Keep bindings and implementations in the backend’s own directory.
-   Implement `Kernel<Op>` and the relevant special contracts for the device.
+   Implement `Kernel<Op>` for each supported operation and internal primitive.
    Add the device to the corresponding execution matches.
    The default kernel lookup returns `None`. Synchronization must surface deferred errors.
    CPU completes work synchronously.
