@@ -1,5 +1,5 @@
 use crate::Result;
-use crate::backend::native::buffer::{AlignedBuffer, AlignedBufferBuilder};
+use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
 
 /// A statically dispatched writer for a fixed-size tensor output.
 ///

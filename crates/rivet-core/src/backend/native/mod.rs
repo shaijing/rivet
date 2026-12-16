@@ -1,23 +1,20 @@
 //! Native CPU allocation, storage and typed kernels.
 
 #[macro_use]
-mod registry;
-pub use registry::CPU_KERNELS;
-
+mod bindings;
 mod adapter;
-pub(crate) mod buffer;
 mod device;
-mod dtype;
 pub(crate) mod kernels;
+mod registry;
 mod storage;
 
-pub use buffer::CPU_STORAGE_ALIGNMENT;
+use adapter::{CpuInput, CpuOutput};
+pub(crate) use storage::{AlignedBuffer, AlignedBufferBuilder, IntoCpuStorageBuffer};
+
+pub use crate::tensor::ops::element::{BinaryElement, CmpElement, ReduceElement, UnaryElement};
 pub use device::CpuDevice;
-pub use dtype::CpuElement;
-pub(crate) use dtype::IntoCpuStorageBuffer;
-pub use kernels::utils::{BinaryElement, CmpElement, ReduceElement, UnaryElement};
-pub(crate) use storage::{CpuInput, CpuOutput};
-pub use storage::{CpuStorage, CpuStorageMutRef, CpuStorageRef};
+pub use registry::CPU_KERNELS;
+pub use storage::{CPU_STORAGE_ALIGNMENT, CpuElement, CpuStorage, CpuStorageMutRef, CpuStorageRef};
 
 #[cfg(test)]
 mod tests {

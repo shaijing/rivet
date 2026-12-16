@@ -1,5 +1,5 @@
-use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::storage::CpuStorage;
+use super::{AlignedBuffer, AlignedBufferBuilder};
 use crate::backend::BackendDevice;
 use crate::{DType, OpId, Result, Shape};
 use half::{bf16, f16};

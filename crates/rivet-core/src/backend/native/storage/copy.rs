@@ -1,0 +1,99 @@
+//! Copy logical runs from validated layouts into the final allocation.
+use crate::backend::native::storage::buffer::{AlignedBuffer, AlignedBufferBuilder};
+use crate::backend::native::storage::{CpuStorage, aligned};
+use crate::tensor::ValidatedValues;
+use crate::{Error, Layout, Result};
+pub(in crate::backend::native) fn checked_slice<T>(
+    data: &[T],
+    start: usize,
+    end: usize,
+) -> Result<&[T]> {
+    data.get(start..end).ok_or(Error::StorageOutOfBounds)
+}
+
+impl<T: Copy> ValidatedValues<'_, T> {
+    #[inline]
+    pub(crate) fn append_run(
+        &self,
+        output: &mut AlignedBufferBuilder<T>,
+        start: usize,
+        len: usize,
+        step: usize,
+    ) -> Result<()> {
+        match step {
+            1 => output.extend_from_slice(self.block(start, len)?),
+            0 => output.extend_repeated(self.read(start), len),
+            _ => output.extend_exact((0..len).map(|i| self.read(start + i * step))),
+        }
+    }
+
+    /// Append a sequence of runs in logical order. Offsets must
+    /// come from the validated layout, possibly restricted to a subview.
+    pub(crate) fn append_blocks(
+        &self,
+        output: &mut AlignedBufferBuilder<T>,
+        starts: impl ExactSizeIterator<Item = usize>,
+        len: usize,
+        step: usize,
+    ) -> Result<()> {
+        if len == 1 {
+            output.extend_exact(starts.map(|offset| self.read(offset)))
+        } else {
+            for start in starts {
+                self.append_run(output, start, len, step)?;
+            }
+            Ok(())
+        }
+    }
+
+    pub(crate) fn append_layout(
+        &self,
+        output: &mut AlignedBufferBuilder<T>,
+        layout: &Layout,
+    ) -> Result<()> {
+        if let Some((start, end)) = layout.contiguous_offsets() {
+            return output.extend_from_slice(checked_slice(self.as_slice(), start, end)?);
+        }
+        if layout.elem_count() == 0 {
+            return Ok(());
+        }
+        let (split, len, step) = layout.strided_suffix(0);
+        self.append_blocks(output, layout.block_offsets(split), len, step)
+    }
+}
+
+pub(in crate::backend::native) fn copy_logical<T: Copy>(
+    values: &[T],
+    layout: &Layout,
+) -> Result<AlignedBuffer<T>> {
+    let values = ValidatedValues::new(values, layout)?;
+    let mut output = AlignedBufferBuilder::new(layout.elem_count())?;
+    values.append_layout(&mut output, layout)?;
+    output.finish()
+}
+
+impl CpuStorage {
+    pub(crate) fn copy_logical(&self, layout: &Layout) -> Result<Self> {
+        macro_rules! dispatch {
+            ($variant:ident, $ty:ty) => {
+                if let Self::$variant(values) = self {
+                    Ok(Self::$variant(aligned(copy_logical(values, layout)?)?))
+                } else {
+                    unreachable!()
+                }
+            };
+        }
+
+        match self {
+            Self::U8(_) => dispatch!(U8, u8),
+            Self::U32(_) => dispatch!(U32, u32),
+            Self::I16(_) => dispatch!(I16, i16),
+            Self::I32(_) => dispatch!(I32, i32),
+            Self::I64(_) => dispatch!(I64, i64),
+            Self::BF16(_) => dispatch!(BF16, bf16),
+            Self::F16(_) => dispatch!(F16, f16),
+            Self::F32(_) => dispatch!(F32, f32),
+            Self::F64(_) => dispatch!(F64, f64),
+        }
+    }
+}

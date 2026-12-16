@@ -1,55 +1,37 @@
-//! Typed CPU kernels and dtype pointwise.
+//! CPU implementations grouped by operator family.
+use super::registry::Registration;
 
-use super::{CpuStorage, CpuStorageRef, buffer, storage};
-
-pub(crate) mod advanced;
-#[cfg(feature = "blas")]
-mod blas;
-pub(crate) mod contractions;
-mod counts;
+mod creation;
 mod elementwise;
-mod factory;
-mod index;
-mod join;
+mod float;
+mod indexing;
+mod layout;
 pub(crate) mod linalg;
-mod linear;
-pub(crate) mod masks;
-mod math;
-pub(crate) mod matmul;
-pub(crate) mod numerics;
-pub(crate) mod ordering;
-pub(crate) mod padding;
-mod pointwise;
-mod quantization;
-#[cfg(target_arch = "x86_64")]
-mod reduce_simd;
-pub(crate) mod reductions;
-mod sampling;
-mod sequence;
-pub(crate) mod spatial;
-pub(crate) mod spectral;
-pub(crate) mod utils;
+mod reduction;
+mod spatial;
+mod spectral;
 
-pub(super) const FAMILIES: &[&[super::registry::Registration]] = &[
-    advanced::KERNELS,
-    contractions::KERNELS,
-    counts::KERNELS,
-    pointwise::KERNELS,
-    elementwise::KERNELS,
-    factory::KERNELS,
-    index::KERNELS,
-    join::KERNELS,
-    linalg::KERNELS,
-    linear::KERNELS,
-    masks::KERNELS,
-    matmul::KERNELS,
-    numerics::KERNELS,
-    ordering::KERNELS,
-    padding::KERNELS,
-    quantization::KERNELS,
-    reductions::KERNELS,
-    sampling::KERNELS,
-    sequence::KERNELS,
+pub(super) const FAMILIES: &[&[Registration]] = &[
+    creation::factory::KERNELS,
+    creation::sampling::KERNELS,
+    elementwise::pointwise::KERNELS,
+    elementwise::unary::KERNELS,
+    elementwise::numerics::KERNELS,
+    elementwise::quantization::KERNELS,
+    indexing::advanced::KERNELS,
+    indexing::gather_scatter::KERNELS,
+    indexing::masks::KERNELS,
+    layout::join::KERNELS,
+    layout::padding::KERNELS,
+    layout::sequence::KERNELS,
+    layout::transfer::KERNELS,
+    linalg::bindings::KERNELS,
+    linalg::basic::KERNELS,
+    linalg::matmul::KERNELS,
+    linalg::contractions::KERNELS,
+    reduction::counts::KERNELS,
+    reduction::ordering::KERNELS,
+    reduction::reduce::KERNELS,
     spatial::KERNELS,
     spectral::KERNELS,
 ];

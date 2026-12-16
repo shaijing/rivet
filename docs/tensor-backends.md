@@ -100,7 +100,7 @@ assert y.is_contiguous() and not y.same_storage(x)
 | `Matmul`, `LogSumExp` | `matmul`, `log_sum_exp` | F16, BF16, F32, F64 |
 
 The [operation registry](../crates/rivet-core/src/tensor/ops/registry.rs) and
-[CPU dispatch](../crates/rivet-core/src/backend/native/registry.rs) also cover
+[CPU registry](../crates/rivet-core/src/backend/native/registry/mod.rs) also cover
 the [tensor processing operations](tensor-parity.md). Use the exact, case-sensitive registry
 names in `supports`. These identify backend operations, including operations
 invoked through Python operators such as `add` for `x + y`. A registered name
@@ -142,9 +142,9 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
 | Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [fixed-arity kernels](../crates/rivet-core/src/tensor/ops/typed.rs) and [special contracts](../crates/rivet-core/src/tensor/ops/special.rs) |
-| CPU adapters | [storage and layouts](../crates/rivet-core/src/backend/native/adapter.rs), [whole operands](../crates/rivet-core/src/backend/native/kernels/matmul.rs), [factories](../crates/rivet-core/src/backend/native/kernels/factory.rs), [mutations](../crates/rivet-core/src/backend/native/kernels/linalg.rs), [joins](../crates/rivet-core/src/backend/native/kernels/join.rs), [indexing](../crates/rivet-core/src/backend/native/kernels/index.rs) |
+| CPU adapters | [storage and layouts](../crates/rivet-core/src/backend/native/adapter.rs), [whole operands](../crates/rivet-core/src/backend/native/kernels/linalg/matmul.rs), [factories](../crates/rivet-core/src/backend/native/kernels/creation/factory.rs), [mutations](../crates/rivet-core/src/backend/native/kernels/linalg/bindings.rs), [joins](../crates/rivet-core/src/backend/native/kernels/layout/join.rs), [indexing](../crates/rivet-core/src/backend/native/kernels/indexing/gather_scatter.rs) |
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
-| Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/primitive.rs), [linear](../crates/rivet-core/src/backend/native/kernels/linalg/adapter.rs) |
+| Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/primitive.rs), [linear](../crates/rivet-core/src/backend/native/kernels/linalg/adapter/mod.rs) |
 | Native allocation, typed views and kernels | [backend/native](../crates/rivet-core/src/backend/native/mod.rs) |
 
 Import `BackendDevice`, `BackendStorage` and `KernelDef` from `rivet_core::backend`.
@@ -520,14 +520,26 @@ exports the element traits directly, for example
 `rivet_core::backend::native::BinaryElement`. Its
 [device](../crates/rivet-core/src/backend/native/device.rs) handles
 allocation and capability queries. Its
-[storage](../crates/rivet-core/src/backend/native/storage.rs) implements
+[storage](../crates/rivet-core/src/backend/native/storage/mod.rs) implements
 layout-aware copying and casting. The
 [kernels](../crates/rivet-core/src/backend/native/kernels/mod.rs)
 are internal to the crate.
 
 ### Kernel registrations and capabilities
 
-The [CPU registry](../crates/rivet-core/src/backend/native/registry.rs)
+The native backend separates storage, binding and computation.
+
+- [Storage](../crates/rivet-core/src/backend/native/storage/mod.rs) owns aligned
+  allocation, typed access and logical copies.
+- [Adapters](../crates/rivet-core/src/backend/native/adapter.rs) borrow tensor
+  inputs and validate finished outputs.
+- [Bindings](../crates/rivet-core/src/backend/native/bindings.rs) generate
+  `Kernel<Op>` implementations and metadata from `cpu_kernels!`.
+- [Kernel families](../crates/rivet-core/src/backend/native/kernels/mod.rs)
+  group implementations by operation. Add a new registration table to
+  `FAMILIES` here. A helper used only by one family stays in its directory.
+
+The [CPU registry](../crates/rivet-core/src/backend/native/registry/mod.rs)
 assembles the backend modules' declarations into `CPU_KERNELS` at compile
 time. Each `KernelDef` records the operation ID and supported primary data
 types. Its slot is indexed by the same `OpId` as `OP_DEFS`. This includes
