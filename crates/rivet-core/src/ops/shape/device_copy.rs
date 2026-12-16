@@ -4,7 +4,6 @@ pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
     const DEF: PrimitiveDef = PrimitiveDef {
-        family: RuleFamily::DeviceCopy,
         abstract_eval: AbstractEvalRule::Specific,
         jvp: JvpRule::DeviceCopy,
         batching: BatchingRule::Unary,

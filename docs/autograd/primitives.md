@@ -140,7 +140,6 @@ pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
     const DEF: PrimitiveDef = PrimitiveDef {
-        family: RuleFamily::Sin,
         abstract_eval: AbstractEvalRule::Preserve,
         jvp: JvpRule::Diagonal,
         batching: BatchingRule::Unary,
@@ -180,7 +179,7 @@ impl PrimitiveRule for Rule {
 
 `PrimitiveRule::partial` 在读取主值前识别零导数和恒等映射，例如 `where_cond` 的条件输入和 `powf` 的特殊指数。直接线性规则实现 `fragment`，对角规则实现 `coefficient`。分支、循环、检查点及自定义导数有各自的区域规则。
 
-新增内置原语时，在 [catalog](../../crates/rivet-core/src/ops/catalog) 中声明方言、签名和属性类型，在独立文件中定义规则，再将族名和模块名加入 [`define_primitives!` 清单](../../crates/rivet-core/src/ops/mod.rs)。[宏](../../crates/rivet-core/src/ops/definitions.rs)生成 `RuleFamily` 和静态 `BUILTINS` 数组，编译时核对每个 `DEF` 的归属。清单同时生成按族分发的穷尽 `match`。编译器根据具体的 `Trace` 类型单态化泛型方法，新增解释器无需在注册表中添加函数指针。Rust 和 Python 查询到的 `linearize` 分类由 JVP 规则在编译期推导。
+新增内置原语时，在 [catalog](../../crates/rivet-core/src/ops/catalog) 中声明方言、签名和属性类型，在独立文件中定义规则，再将族名和模块名加入 [`define_primitives!` 清单](../../crates/rivet-core/src/ops/mod.rs)。[宏](../../crates/rivet-core/src/ops/definitions.rs)生成 `RuleFamily` 和静态 `BUILTINS` 数组，并在编译期用清单中的族名将每个 `DEF` 转换为 `BuiltinRule`。清单同时生成按族分发的穷尽 `match`。编译器根据具体的 `Trace` 类型单态化泛型方法，新增解释器无需在注册表中添加函数指针。Rust 和 Python 查询到的 `linearize` 分类由 JVP 规则在编译期推导。
 
 [能力索引](../../crates/rivet-core/src/ir/registry/catalog.rs)在编译期按 `OpKind` 和方言形式构建，检查重复、缺失和固定参数数量。对于 `index_add` 和 `scatter_add`，一元形式使用 `Index`，二元形式使用 `IndexedAdd`。查询时用规范名称和参数数量定位规则，避免依赖规则表的位置。
 

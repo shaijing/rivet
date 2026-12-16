@@ -4,7 +4,6 @@ pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
     const DEF: PrimitiveDef = PrimitiveDef {
-        family: RuleFamily::LoopGuard,
         abstract_eval: AbstractEvalRule::Specific,
         jvp: JvpRule::Guard,
         batching: BatchingRule::Guard,

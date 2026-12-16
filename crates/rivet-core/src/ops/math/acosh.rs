@@ -6,7 +6,6 @@ pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
     const DEF: PrimitiveDef = PrimitiveDef {
-        family: RuleFamily::Acosh,
         abstract_eval: AbstractEvalRule::Preserve,
         jvp: JvpRule::Diagonal,
         batching: BatchingRule::Unary,

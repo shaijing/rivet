@@ -5,7 +5,6 @@ pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
     const DEF: PrimitiveDef = PrimitiveDef {
-        family: RuleFamily::Mul,
         abstract_eval: AbstractEvalRule::Binary,
         jvp: JvpRule::Bilinear(Bilinear::Mul),
         batching: BatchingRule::Binary,

@@ -8,7 +8,6 @@ pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
     const DEF: PrimitiveDef = PrimitiveDef {
-        family: RuleFamily::Sum,
         abstract_eval: AbstractEvalRule::Specific,
         jvp: JvpRule::Direct,
         batching: BatchingRule::Reduce,

@@ -1,10 +1,8 @@
 //! The manifest supplies only module paths and family identifiers. Each
 //! module owns its descriptor and the builder used to emit its derivative.
 
-pub(super) use super::{
-    RuleFamily,
-    trace::{Operand, Partial, Source, Trace},
-};
+use super::RuleFamily;
+pub(super) use super::trace::{Operand, Partial, Source, Trace};
 use crate::ir::BuiltinRule;
 pub(super) use crate::ir::{
     AbstractEvalRule, BatchingRule, EffectRule, JetRule, PartialEvalRule, linear::JvpRule,
@@ -19,7 +17,6 @@ use crate::{
 
 /// Operator-local choices. Names, arity and kinds come from the wire schema.
 pub(crate) struct PrimitiveDef {
-    pub family: RuleFamily,
     pub abstract_eval: AbstractEvalRule,
     pub jvp: JvpRule,
     pub batching: BatchingRule,
@@ -29,11 +26,11 @@ pub(crate) struct PrimitiveDef {
 }
 
 impl PrimitiveDef {
-    pub(super) const fn builtin(self) -> BuiltinRule {
-        let (kinds, names, arity) = self.family.schema();
+    pub(super) const fn builtin(self, family: RuleFamily) -> BuiltinRule {
+        let (kinds, names, arity) = family.schema();
         self.jvp.check_arity(arity);
         BuiltinRule {
-            family: self.family,
+            family,
             kinds,
             names,
             arity,
@@ -83,8 +80,7 @@ macro_rules! define_primitives {
         pub(crate) static BUILTINS: [crate::ir::BuiltinRule; [ $($(RuleFamily::$family,)+)+ ].len()] = [
             $($( {
                 let def = <$group::$module::Rule as definitions::PrimitiveRule>::DEF;
-                assert!(def.family as usize == RuleFamily::$family as usize);
-                def.builtin()
+                def.builtin(RuleFamily::$family)
             }, )+)+
         ];
 
