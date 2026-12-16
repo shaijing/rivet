@@ -70,9 +70,7 @@ impl OpDef {
             && let Some(device) = &options.device
         {
             for t in &mut tensors {
-                if !device.supports(self.id, t.dtype) {
-                    return Err(unsupported_dtype(self.id, t.dtype));
-                }
+                check_dtype(self.id, t.dtype, device.supported_dtypes(self.id))?;
                 t.device = device.clone();
             }
         }
@@ -132,7 +130,18 @@ pub(super) fn same_shape(a: &[usize], b: &[usize]) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn unsupported_dtype(id: OpId, dtype: DType) -> Error {
+#[inline]
+pub(super) fn check_dtype(id: OpId, dtype: DType, supported: &[DType]) -> Result<()> {
+    if supported.is_empty() {
+        return Err(Error::UnsupportedBackendOperation { op: id.name() });
+    }
+    if supported.contains(&dtype) {
+        return Ok(());
+    }
+    Err(unsupported_dtype(id, dtype))
+}
+
+fn unsupported_dtype(id: OpId, dtype: DType) -> Error {
     if id == Matmul {
         Error::UnsupportedMatmulDType { dtype }
     } else {
@@ -157,11 +166,7 @@ impl Context<'_> {
         if ok { Ok(()) } else { Err(self.err(msg)) }
     }
     fn supports(&self, dtype: DType) -> Result<()> {
-        if self.device.supports(self.id, dtype) {
-            Ok(())
-        } else {
-            Err(unsupported_dtype(self.id, dtype))
-        }
+        check_dtype(self.id, dtype, self.device.supported_dtypes(self.id))
     }
     fn dtype(&self) -> Result<DType> {
         self.p.dtype.ok_or(self.err("expected dtype"))

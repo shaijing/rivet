@@ -1,8 +1,9 @@
 //! Static contracts for operations with a fixed number of borrowed inputs.
 use super::infer;
-use crate::{CpuDevice, DType, Device, Error, OpId, Result, Tensor};
+pub(crate) use crate::backend::dispatch::execute;
+use crate::{DType, Error, OpId, Result, Tensor};
 
-pub(crate) trait TensorOp: Sized {
+pub(crate) trait TensorOp {
     const ID: OpId;
     const SIGNATURE: crate::KernelSignature;
     const BROADCAST: bool = false;
@@ -15,12 +16,6 @@ pub(crate) trait TensorOp: Sized {
     type Params<'a>;
     type Plan;
     type Output;
-    #[cfg(feature = "cuda")]
-    const CUDA_DTYPES: &'static [DType] = &[];
-    #[cfg(feature = "cuda")]
-    fn cuda(_: <Self as KernelSpec>::Args<'_>) -> Option<Result<Self::Output>> {
-        None
-    }
 
     fn infer(inputs: &Self::Inputs<'_>, params: &Self::Params<'_>) -> Result<Self::Plan>;
 }
@@ -29,78 +24,33 @@ pub(crate) trait TensorOp: Sized {
 pub(crate) trait KernelSpec {
     type Args<'a>;
     type Return;
-    #[cfg(feature = "cuda")]
-    fn run_cuda(_: Self::Args<'_>) -> Option<Self::Return> {
-        None
-    }
 }
 
 impl<Op: TensorOp> KernelSpec for Op {
     type Args<'a> = (Op::Inputs<'a>, Op::Params<'a>, Op::Plan);
     type Return = Result<Op::Output>;
-    #[cfg(feature = "cuda")]
-    fn run_cuda(args: Self::Args<'_>) -> Option<Self::Return> {
-        Op::cuda(args)
-    }
 }
 
 pub(crate) trait Kernel<Op: KernelSpec> {
     fn run(args: Op::Args<'_>) -> Op::Return;
 }
 
-pub(crate) trait SupportedDTypes<Op: TensorOp> {
+pub(crate) trait SupportedDTypes<Op: KernelSpec> {
     const DTYPES: &'static [DType];
-}
-
-#[inline]
-pub(crate) fn run<Op: KernelSpec<Return = Result<T>>, T>(
-    device: &Device,
-    args: Op::Args<'_>,
-) -> Result<T>
-where
-    CpuDevice: Kernel<Op>,
-{
-    match device {
-        Device::Cpu => <CpuDevice as Kernel<Op>>::run(args),
-        #[cfg(feature = "cuda")]
-        Device::Cuda(_) => Op::run_cuda(args).unwrap_or_else(|| {
-            Err(Error::UnsupportedBackendOperation {
-                op: std::any::type_name::<Op>(),
-            })
-        }),
-    }
 }
 
 /// The marker selects the validation order and concrete backend implementation.
 #[inline]
-pub(crate) fn execute<'a, Op: TensorOp>(
+pub(crate) fn execute_on<'a, Op: TensorOp, Backend>(
     inputs: Op::Inputs<'a>,
     params: Op::Params<'a>,
 ) -> Result<Op::Output>
 where
-    CpuDevice: Kernel<Op> + SupportedDTypes<Op>,
+    Backend: Kernel<Op> + SupportedDTypes<Op>,
 {
     let xs = inputs.as_ref();
     let first = xs[0];
-    let device = first.device().clone();
-    let check_dtype = || {
-        let dtypes = match device {
-            Device::Cpu => <CpuDevice as SupportedDTypes<Op>>::DTYPES,
-            #[cfg(feature = "cuda")]
-            Device::Cuda(_) => {
-                let dtypes = Op::CUDA_DTYPES;
-                if dtypes.is_empty() {
-                    return Err(Error::UnsupportedBackendOperation { op: Op::ID.name() });
-                }
-                dtypes
-            }
-        };
-        if dtypes.contains(&first.dtype()) {
-            Ok(())
-        } else {
-            Err(infer::unsupported_dtype(Op::ID, first.dtype()))
-        }
-    };
+    let check_dtype = || infer::check_dtype(Op::ID, first.dtype(), Backend::DTYPES);
     // Structured inference checks support first. Point and reduction
     // rules report operand or axis errors before backend support.
     let check_first = Op::MIXED_INPUTS
@@ -122,13 +72,16 @@ where
         }
     }
     let plan = Op::infer(&inputs, &params)?;
-    if let Some(output) = Op::identity(&inputs, &plan) {
+    // An identity shortcut must not expose an operation absent from the registry.
+    if !Backend::DTYPES.is_empty()
+        && let Some(output) = Op::identity(&inputs, &plan)
+    {
         return Ok(output);
     }
     if !check_first {
         check_dtype()?;
     }
-    run::<Op, _>(&device, (inputs, params, plan))
+    <Backend as Kernel<Op>>::run((inputs, params, plan))
 }
 
 // Backend macros need only the operation name, independent of its frontend family.
@@ -272,9 +225,8 @@ macro_rules! declare {
     (@plan $rule:ident) => { () };
     (@op $out:ident $kind:ident $id:ident $n:literal [$($rule:ident)?] $params:ty, $plan:ty |$xs:ident, $p:pat_param| $body:expr $(; $extra:item)?) => {
         pub(crate) struct $id;
+        $crate::backend::dispatch::bind!($id);
         impl $crate::tensor::ops::typed::TensorOp for $id {
-            #[cfg(feature="cuda")]
-            $crate::backend::cuda::bind!($id, cuda);
             const ID: $crate::OpId = $crate::OpId::$id;
             const SIGNATURE: $crate::KernelSignature = $crate::KernelSignature::$kind;
             $(const BROADCAST: bool = $crate::tensor::ops::typed::declare!(@broadcast $rule);)?

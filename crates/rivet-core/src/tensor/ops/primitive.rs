@@ -1,9 +1,7 @@
 //! Internal kernel contracts for validated operands. Keep iterators and
 //! callbacks generic so offsets and output buffers can be consumed directly.
-use super::{
-    Order, Outputs, Tolerance,
-    typed::{KernelSpec, run},
-};
+use super::{Order, Outputs, Tolerance, typed::KernelSpec};
+use crate::backend::dispatch::Dispatch;
 use crate::{ExactOutput, PadMode, Result, Shape, Storage, Tensor, TensorElement};
 
 macro_rules! primitive {
@@ -13,9 +11,10 @@ macro_rules! primitive {
             type Args<$lt> = ($($type,)+);
             type Return = $out;
         }
+        crate::backend::dispatch::bind!(@primitive $op [$($ty: $bound)?], $name);
         #[inline]
         pub(super) fn $name<$lt $(, $ty: $bound)?>($($arg:$type),+) -> $out {
-            run::<$op $(<$ty>)?,_>($device, ($($arg,)+))
+            <$op $(<$ty>)? as Dispatch>::run($device, ($($arg,)+))
         }
     };
 }

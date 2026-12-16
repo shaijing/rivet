@@ -87,6 +87,14 @@ const REGISTRY: Registry = {
 pub static CPU_KERNELS: [Option<KernelDef>; COUNT] = REGISTRY.definitions;
 static DTYPES: [&[DType]; COUNT] = REGISTRY.dtypes;
 
+// Special kernels already publish their dtype set through cpu_kernels!.
+// Reuse the same compile-time table for their static contracts.
+impl<Op: crate::tensor::ops::special::SpecialOp> crate::tensor::ops::typed::SupportedDTypes<Op>
+    for super::CpuDevice
+{
+    const DTYPES: &'static [DType] = DTYPES[Op::ID as usize];
+}
+
 pub(super) fn supported_dtypes(op: OpId) -> &'static [DType] {
     DTYPES[op as usize]
 }

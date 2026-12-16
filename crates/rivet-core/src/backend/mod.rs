@@ -5,6 +5,7 @@
 #[cfg(feature = "cuda")]
 pub mod cuda;
 mod definition;
+pub(crate) mod dispatch;
 pub mod native;
 
 pub use definition::{KernelDef, KernelSignature};

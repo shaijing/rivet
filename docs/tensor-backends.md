@@ -276,6 +276,15 @@ operations include a mutable generator and mutations borrow exclusive
 destinations. Internal primitives use the same contract for validated
 iterators, predicates and writers without adding public operation IDs.
 
+The [shared dispatch module](../crates/rivet-core/src/backend/dispatch.rs)
+selects the device at runtime. Each branch calls a statically bound
+`Kernel<Op>`. For public direct operations, `SupportedDTypes<Op>::DTYPES`
+describes the backend's dtype support. The CUDA registry generates both
+these lists and the metadata used by capability queries. Missing CUDA
+kernels get typed implementations that return `UnsupportedBackendOperation`
+and stay out of the capability table. Special operations and internal
+primitives pass borrowed arguments through `Dispatch` unchanged.
+
 For these declarations, `define_ops!` generates a marker implementing
 `TensorOp`. Its associated types specify inputs, parameters, plan and output.
 `execute::<Op>()` selects the device, validates inputs and computes the plan.
@@ -605,7 +614,9 @@ and every composite has a dtype rule. Views need no CPU registration.
    registrations and `supported_dtypes` to include views and composites.
    Keep bindings and implementations in the backend’s own directory.
    Implement `Kernel<Op>` for each supported operation and internal primitive.
-   Add the device to the corresponding execution matches.
+   Implement `SupportedDTypes<Op>` for direct public operations and add
+   the device to the enabled backend list in
+   [dispatch.rs](../crates/rivet-core/src/backend/dispatch.rs).
    The default kernel lookup returns `None`. Synchronization must surface deferred errors.
    CPU completes work synchronously.
 2. Implement [BackendStorage](../crates/rivet-core/src/backend/mod.rs) for

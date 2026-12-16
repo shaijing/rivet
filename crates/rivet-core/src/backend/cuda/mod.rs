@@ -30,7 +30,7 @@ use crate::{
 };
 pub use cubecl::cuda::CudaDevice;
 use cubecl::{cuda::CudaRuntime, prelude::*, server::Handle};
-pub(crate) use registry::{FLOAT, bind};
+pub(crate) use registry::{FLOAT, bind, dtypes, unsupported};
 use registry::{kernel, supported_dtypes};
 
 /// Number of CUDA devices visible to CubeCL.

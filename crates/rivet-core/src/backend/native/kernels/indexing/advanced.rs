@@ -129,12 +129,11 @@ fn update(
 }
 
 cpu_kernels!(@bind primitive Coordinate (data, offset) {
-    let s = match data {
-        Storage::Cpu(s)=>s,
-        #[cfg(feature="cuda")]
-        Storage::Cuda(_)=>return Err(crate::Error::DeviceMismatch),
-    };
-    coordinate(s.as_ref(), offset)
+    match data {
+        Storage::Cpu(s) => coordinate(s.as_ref(), offset),
+        #[cfg(feature = "cuda")]
+        Storage::Cuda(_) => Err(crate::Error::DeviceMismatch),
+    }
 });
 
 cpu_kernels!(@bind primitive Select<F: ExactSizeIterator<Item = Result<usize>>> (x, offsets, shape) {

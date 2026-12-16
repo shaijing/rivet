@@ -1,11 +1,11 @@
 #![cfg(feature = "cuda")]
-use rivet_core::{DType, Device, Result, Tensor, cuda_device_count};
+use rivet_core::{DType, Device, Error, OpId, OpParams, Result, Tensor, cuda_device_count};
 
 #[test]
 fn cuda_checks_inputs() -> Result<()> {
     let a = Tensor::ones((2, 2), DType::F32, &Device::Cpu)?;
     assert!(a.cuda(cuda_device_count()).is_err());
-    assert!(!Device::Cuda(0).supports(rivet_core::OpId::Matmul, DType::I64));
+    assert!(!Device::Cuda(0).supports(OpId::Matmul, DType::I64));
     Ok(())
 }
 
@@ -46,16 +46,38 @@ fn cuda_tensor_views_and_transfers() -> Result<()> {
         return Ok(());
     }
     let gpu = Device::Cuda(0);
-    assert!(gpu.supports(rivet_core::OpId::Add, DType::F32));
-    assert!(gpu.supports(rivet_core::OpId::Add, DType::F64));
+    assert!(gpu.supports(OpId::Add, DType::F32));
+    assert!(gpu.supports(OpId::Add, DType::F64));
     let x = Tensor::from_slice(&[1f32, 2., 3., 4., 5., 6.], (2, 3), &gpu)?;
     assert_eq!(x.device(), &gpu);
     let t = x.t()?;
     assert!(x.same_storage(&t));
     assert!(x.cpu_view().is_err());
     assert!(x.clone().try_into_exclusive().is_err());
-    assert!(x.contains_nan().is_err());
-    assert!(x.neg().is_err());
+    assert!(matches!(
+        x.contains_nan(),
+        Err(Error::UnsupportedBackendOperation { op: "contains_nan" })
+    ));
+    assert!(matches!(
+        x.neg(),
+        Err(Error::UnsupportedBackendOperation { op: "neg" })
+    ));
+    assert!(matches!(
+        x.sum_dims(&[], false),
+        Err(Error::UnsupportedBackendOperation { op: "sum_dims" })
+    ));
+    assert!(matches!(
+        Tensor::apply(OpId::Svd, &[&x], &OpParams::None),
+        Err(Error::UnsupportedBackendOperation { op: "svd" })
+    ));
+    let ints = x.to_dtype(DType::I32)?;
+    assert!(matches!(
+        ints.div(&ints),
+        Err(Error::UnsupportedDTypeForOp {
+            op: "div",
+            dtype: DType::I32
+        })
+    ));
     assert!(x.add(&x.cpu()?).is_err());
     let c = t.contiguous()?;
     assert!(!t.same_storage(&c));

@@ -1,9 +1,8 @@
 //! Contracts for operations whose inputs do not fit a nonempty tensor array.
-use super::typed::{Kernel, KernelSpec, run};
+use super::typed::KernelSpec;
 use super::{ExclusiveOperand, OpParams, execute::invalid_params, infer};
-use crate::{
-    CpuDevice, Device, ExclusiveTensor, Generator, OpId, Result, Shape, Tensor, TensorSpec,
-};
+use crate::backend::dispatch::Dispatch;
+use crate::{Device, ExclusiveTensor, Generator, OpId, Result, Shape, Tensor, TensorSpec};
 
 pub(crate) use super::{
     advanced::markers::*, construction::markers::*, contractions::markers::*, convert::markers::*,
@@ -13,7 +12,7 @@ pub(crate) use super::{
     spatial::markers::*, spectral::markers::*,
 };
 
-pub(crate) trait SpecialOp {
+pub(crate) trait SpecialOp: Dispatch {
     const DEF: &'static crate::OpDef;
     const ID: OpId = Self::DEF.id;
 }
@@ -27,10 +26,9 @@ pub(crate) fn factory<Op>(device: &Device, xs: &[&Tensor], params: &OpParams) ->
 where
     Op: FactoryOp
         + for<'a> KernelSpec<Args<'a> = (Op::Inputs<'a>, &'a OpParams), Return = Result<Tensor>>,
-    CpuDevice: Kernel<Op>,
 {
     let xs = xs.try_into().map_err(|_| invalid_params(Op::ID))?;
-    run::<Op, _>(device, (xs, params))
+    Op::run(device, (xs, params))
 }
 
 pub(crate) fn random<Op>(
@@ -45,10 +43,9 @@ where
             Args<'a> = (Op::Inputs<'a>, &'a OpParams, &'a mut Generator),
             Return = Result<Tensor>,
         >,
-    CpuDevice: Kernel<Op>,
 {
     let xs = xs.try_into().map_err(|_| invalid_params(Op::ID))?;
-    run::<Op, _>(device, (xs, params, stream))
+    Op::run(device, (xs, params, stream))
 }
 
 // Structured operations bind the Rust return type before dynamic erasure.
@@ -63,12 +60,11 @@ where
             Args<'a> = (&'a [&'a Tensor], &'a OpParams, &'a crate::OutputSpec),
             Return = Result<Op::Output>,
         >,
-    CpuDevice: Kernel<Op>,
 {
     Op::DEF.checked_output(xs, params, |expected| {
         // An empty copy_many_to has neither inputs nor output specs.
         let device = xs.first().map(|x| x.device()).unwrap_or(&Device::Cpu);
-        run::<Op, _>(device, (xs, params, expected))
+        Op::run(device, (xs, params, expected))
     })
 }
 
@@ -76,14 +72,13 @@ pub(crate) fn join<Op>(xs: &[&Tensor], dim: isize) -> Result<Tensor>
 where
     Op: SpecialOp
         + for<'a> KernelSpec<Args<'a> = (&'a [&'a Tensor], Shape, usize), Return = Result<Tensor>>,
-    CpuDevice: Kernel<Op>,
 {
     let (shape, axis) = infer::join_plan(
         Op::ID,
         dim,
         xs.iter().map(|x| (x.dims(), x.dtype(), x.device())),
     )?;
-    run::<Op, _>(xs[0].device(), (xs, shape, axis))
+    Op::run(xs[0].device(), (xs, shape, axis))
 }
 
 pub(crate) trait Mutation:
@@ -161,10 +156,7 @@ impl ExclusiveTensor {
         &'a mut self,
         mut other: Op::Other<'a>,
         params: &'a OpParams,
-    ) -> Result<()>
-    where
-        CpuDevice: Kernel<Op>,
-    {
+    ) -> Result<()> {
         self.validate_mutation(Op::ID, &other.reborrow(), params)?;
         self.run_validated::<Op>(other, params)
     }
@@ -173,10 +165,7 @@ impl ExclusiveTensor {
         &'a mut self,
         other: ExclusiveOperand<'a>,
         params: &'a OpParams,
-    ) -> Result<()>
-    where
-        CpuDevice: Kernel<Op>,
-    {
+    ) -> Result<()> {
         self.validate_mutation(Op::ID, &other, params)?;
         let other = Op::Other::decode(other).ok_or_else(|| crate::Error::InvalidArgument {
             op: Op::ID.name(),
@@ -189,12 +178,9 @@ impl ExclusiveTensor {
         &'a mut self,
         other: Op::Other<'a>,
         params: &'a OpParams,
-    ) -> Result<()>
-    where
-        CpuDevice: Kernel<Op>,
-    {
+    ) -> Result<()> {
         let device = self.device.clone();
-        run::<Op, _>(&device, (self, other, params))
+        Op::run(&device, (self, other, params))
     }
 }
 
@@ -203,9 +189,8 @@ macro_rules! declare {
         impl $crate::tensor::ops::typed::KernelSpec for $id {
             type Args<'a> = $args;
             type Return = $crate::Result<$out>;
-            #[cfg(feature="cuda")]
-            $crate::backend::cuda::bind!($id, run_cuda);
         }
+        $crate::backend::dispatch::bind!($id);
     };
     (@output Bool) => { bool };
     (@output Index) => { usize };
