@@ -82,6 +82,7 @@ __all__ = [
     "VideoSample",
     "VolumeSample",
     "convert_imagefolder_lance",
+    "cuda",
     "dataset",
     "delete_dataset",
     "download_dataset",
@@ -109,7 +110,7 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    if name in {"linalg", "text", "vision"}:
+    if name in {"cuda", "linalg", "text", "vision"}:
         import importlib
 
         module = importlib.import_module(f".{name}", __name__)

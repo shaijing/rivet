@@ -30,7 +30,7 @@ where
     CpuDevice: Kernel<Op>,
 {
     let xs = xs.try_into().map_err(|_| invalid_params(Op::ID))?;
-    run::<Op>(device, (xs, params))
+    run::<Op, _>(device, (xs, params))
 }
 
 pub(crate) fn random<Op>(
@@ -48,7 +48,7 @@ where
     CpuDevice: Kernel<Op>,
 {
     let xs = xs.try_into().map_err(|_| invalid_params(Op::ID))?;
-    run::<Op>(device, (xs, params, stream))
+    run::<Op, _>(device, (xs, params, stream))
 }
 
 // Structured operations bind the Rust return type before dynamic erasure.
@@ -68,7 +68,7 @@ where
     Op::DEF.checked_output(xs, params, |expected| {
         // An empty copy_many_to has neither inputs nor output specs.
         let device = xs.first().map(|x| x.device()).unwrap_or(&Device::Cpu);
-        run::<Op>(device, (xs, params, expected))
+        run::<Op, _>(device, (xs, params, expected))
     })
 }
 
@@ -83,7 +83,7 @@ where
         dim,
         xs.iter().map(|x| (x.dims(), x.dtype(), x.device())),
     )?;
-    run::<Op>(xs[0].device(), (xs, shape, axis))
+    run::<Op, _>(xs[0].device(), (xs, shape, axis))
 }
 
 pub(crate) trait Mutation:
@@ -194,7 +194,7 @@ impl ExclusiveTensor {
         CpuDevice: Kernel<Op>,
     {
         let device = self.device.clone();
-        run::<Op>(&device, (self, other, params))
+        run::<Op, _>(&device, (self, other, params))
     }
 }
 
@@ -203,6 +203,8 @@ macro_rules! declare {
         impl $crate::tensor::ops::typed::KernelSpec for $id {
             type Args<'a> = $args;
             type Return = $crate::Result<$out>;
+            #[cfg(feature="cuda")]
+            $crate::backend::cuda::bind!($id, run_cuda);
         }
     };
     (@output Bool) => { bool };

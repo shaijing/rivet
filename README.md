@@ -503,10 +503,6 @@ tensor buffers. To enable it in Python, build with
 `maturin develop --release -j 12 --features mimalloc`. Call
 `rivet.tensor_allocator()` to check the selected backend.
 
-The native runtime on `main` supports CPU execution. CUDA development lives on
-the `cuda/cuda13.3` branch. The tensor device and storage boundaries remain in
-place so accelerator backends can be integrated without changing tensor layouts.
-
 Compare vector reductions and matrix-vector multiplication in release mode:
 
 ```bash
@@ -528,6 +524,69 @@ Rayon and BLAS to one thread. For a parallel comparison, set both thread
 counts to the same value. Inputs are
 allocated once; every measured call allocates a fresh output. Criterion's
 elements/s here represents FLOP/s using the conventional `2*m*k*n` count.
+
+### Experimental CUDA backend
+
+The optional `cuda` feature uses CubeCL 0.10 and CubeK on NVIDIA GPUs.
+Install the native CPU prerequisites above, a compatible NVIDIA driver and
+the CUDA toolkit including NVRTC. Default builds keep CUDA disabled.
+
+```sh
+cargo test --locked -j 12 -p rivet-core --features cuda --test cuda
+maturin develop --locked -j 12 --features cuda
+```
+
+CPU and CUDA use the same `Tensor` API and layout rules. Pass
+`Device::Cuda(index)` in Rust or `device="cuda:0"` in Python to select the
+GPU. Use `cuda(index)` to upload an existing tensor and `cpu()` to copy
+logical values back to the host. Transfers to the same device share storage,
+while `copy_to` always allocates an independent copy.
+
+```rust
+use rivet_core::{Device, Result, Tensor, cuda_device_count};
+
+fn example() -> Result<()> {
+    if cuda_device_count() > 0 {
+        let gpu = Device::Cuda(0);
+        let a = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), &gpu)?;
+        let y = a.matmul(&a.t()?)?.add(&a)?;
+        assert_eq!(y.device(), &gpu);
+        assert_eq!(y.cpu()?.to_vec::<f32>()?, [6., 13., 14., 29.]);
+    }
+    Ok(())
+}
+```
+
+```python
+from rivet import Tensor, cuda
+
+if cuda.is_available():
+    a = Tensor([[1, 2], [3, 4]], dtype="float32", device="cuda:0")
+    bias = Tensor.ones((2,), device="cuda")
+    y = (a @ a.t()) + bias
+    assert y.device == "cuda:0"
+    print(y.cpu().numpy())
+```
+
+CUDA storage supports all nine Rivet dtypes. Transfers, zeros, ones,
+views, copies and on-device casts preserve the requested dtype. Use
+`x.to_dtype(DType::F16)?` in Rust or `x.astype("float16")` in Python.
+Conversion to integers follows CPU saturation and maps NaN to zero.
+
+| CUDA operations | Supported dtypes |
+| --- | --- |
+| Storage, casts, broadcast addition, subtraction and multiplication | U8, U32, I16, I32, I64, BF16, F16, F32, F64 |
+| Broadcast division and rank-two matrix multiplication | BF16, F16, F32, F64 |
+
+Binary operands must have matching dtypes. Strided GPU views share storage. Kernels
+materialize dense inputs on the GPU when required. Use
+`Tensor.op_info("matmul", device="cuda")` or `Device::supports` to check
+capabilities. Use `synchronize()` to wait for queued work.
+
+Each allocation must be smaller than 4 GiB. Cross-GPU copies, exclusive
+mutation and CUDA DLPack export are unavailable. Transfer tensors to CPU
+before NumPy conversion or CPU-only operations such as LAPACK.
+The default Python build reports `cuda.is_available() == False`.
 
 ### Dense LAPACK operations
 

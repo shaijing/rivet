@@ -2,6 +2,7 @@
 
 use pyo3::prelude::*;
 
+mod cuda;
 mod dataset;
 mod dlpack;
 mod download;
@@ -21,6 +22,7 @@ mod volume;
 
 #[pymodule]
 fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(cuda::cuda_device_count, m)?)?;
     text::register(m)?;
     linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;

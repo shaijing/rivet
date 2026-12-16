@@ -68,19 +68,24 @@ macro_rules! impl_with_dtype {
     };
 }
 
-// Keep scalar-to-variant mappings identical in the frontend and native storage.
+// Share the complete list between per-type implementations and backends
+// that need to generate an exhaustive match over the same variants.
 macro_rules! for_each_dtype {
     ($apply:ident) => {
-        $apply!(u8, U8);
-        $apply!(u32, U32);
-        $apply!(i16, I16);
-        $apply!(i32, I32);
-        $apply!(i64, I64);
-        $apply!(bf16, BF16);
-        $apply!(f16, F16);
-        $apply!(f32, F32);
-        $apply!(f64, F64);
+        $crate::tensor::for_each_dtype!(@list $crate::tensor::apply_each_dtype, $apply);
+    };
+    (@list $callback:path $(, $apply:ident)?) => {
+        $callback! {
+            $($apply;)?
+            u8: U8, u32: U32, i16: I16, i32: I32, i64: I64,
+            bf16: BF16, f16: F16, f32: F32, f64: F64,
+        }
     };
 }
-pub(crate) use for_each_dtype;
+macro_rules! apply_each_dtype {
+    ($apply:ident; $($ty:ident: $variant:ident),+ $(,)?) => {
+        $($apply!($ty, $variant);)+
+    };
+}
+pub(crate) use {apply_each_dtype, for_each_dtype};
 for_each_dtype!(impl_with_dtype);

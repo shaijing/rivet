@@ -494,7 +494,7 @@ cpu_kernels!(@bind primitive Classify<F: Fn(f64) -> bool> (x, predicate) {
 
 cpu_kernels!(@bind primitive ContainsNan (x) {
     let (a, l) = parts(x);
-    contains_nan(a, l)
+    Ok(contains_nan(a, l))
 });
 
 cpu_kernels!(@bind primitive NanToNum (x, nan, posinf, neginf) {

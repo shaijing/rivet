@@ -5,6 +5,8 @@ use crate::{CpuStorage, DType, Layout, OpId, Result, Storage, Tensor};
 
 pub(super) fn native_input(tensor: &Tensor) -> CpuInput<'_> {
     match tensor.storage() {
+        #[cfg(feature = "cuda")]
+        Storage::Cuda(_) => unreachable!("CPU kernel received CUDA storage"),
         Storage::Cpu(storage) => CpuInput {
             storage,
             layout: tensor.layout(),

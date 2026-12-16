@@ -9,6 +9,8 @@ pub mod random;
 pub mod tensor;
 
 pub use allocator::TensorAllocator;
+#[cfg(feature = "cuda")]
+pub use backend::cuda::{CudaDevice, CudaStorage, cuda_device_count};
 pub use backend::native::{
     CPU_KERNELS, CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef,
 };

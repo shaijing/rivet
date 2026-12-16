@@ -23,6 +23,9 @@ pub struct CpuTensorView<'a> {
 
 impl Tensor {
     pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
+        if !self.device().is_cpu() {
+            return Err(Error::UnsupportedBackendOperation { op: "cpu_view" });
+        }
         let layout = self.layout();
         let elements = layout.checked_elem_count()?;
         let byte_offset = if elements == 0 {
@@ -184,7 +187,7 @@ impl Tensor {
         Arc::downgrade(&self.0.storage)
     }
 
-    /// Returns the backing allocation base address.
+    /// Returns the host allocation base address, or null for CUDA storage.
     ///
     /// The pointer is valid only while this tensor keeps the backing storage
     /// alive. For an empty storage it is dangling and must not be dereferenced.
@@ -249,6 +252,10 @@ impl Tensor {
         let storage = self.storage();
         match storage {
             Storage::Cpu(storage) => f(storage.as_ref(), self.layout()),
+            #[cfg(feature = "cuda")]
+            Storage::Cuda(_) => Err(Error::UnsupportedBackendOperation {
+                op: "with_cpu_storage",
+            }),
         }
     }
 

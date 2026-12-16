@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [features]
+cuda = ["rivet-core/cuda"]
 lance = ["rivet-data/lance", "rivet-vision/lance"]
 mimalloc = ["rivet-core/mimalloc"]
 

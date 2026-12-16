@@ -55,7 +55,7 @@ pub use ops::access::CpuTensorView;
 pub use ops::construction::RangeElement;
 pub use ops::slice::TensorIndex;
 
-pub(crate) use dtype::for_each_dtype;
+pub(crate) use dtype::{apply_each_dtype, for_each_dtype};
 pub(crate) use layout::ValidatedValues;
 pub(crate) use shape::checked_element_count;
 

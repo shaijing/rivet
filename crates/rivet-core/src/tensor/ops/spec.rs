@@ -60,6 +60,8 @@ pub struct OutputSpec {
 /// or the output rank for insertions. Size vectors follow spatial axis order.
 #[derive(Clone, Debug, Default)]
 pub struct InferOptions {
+    /// Explicit destination for factories and device transfers.
+    pub device: Option<Device>,
     pub dtype: Option<DType>,
     pub shape: Option<Vec<i128>>,
     pub dim: Option<isize>,

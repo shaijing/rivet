@@ -453,6 +453,19 @@ impl OpParams {
     pub fn infer_options(&self) -> InferOptions {
         use OpParams::*;
         let mut p = InferOptions::default();
+        if let Device(device)
+        | Factory { device, .. }
+        | Full { device, .. }
+        | Arange { device, .. }
+        | Eye { device, .. }
+        | Linspace { device, .. }
+        | Logspace { device, .. }
+        | TriangleMask { device, .. }
+        | RandPerm { device, .. }
+        | RandInt { device, .. } = self
+        {
+            p.device = Some(device.clone());
+        }
         match self {
             None
             | Scalar(_)

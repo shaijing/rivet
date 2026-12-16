@@ -2,6 +2,8 @@
 //! Storage owns the allocation. A transfer reads only logical elements in
 //! row-major order and produces independent storage on the destination.
 
+#[cfg(feature = "cuda")]
+pub mod cuda;
 mod definition;
 pub mod native;
 

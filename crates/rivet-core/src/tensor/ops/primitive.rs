@@ -4,7 +4,7 @@ use super::{
     Order, Outputs, Tolerance,
     typed::{KernelSpec, run},
 };
-use crate::{Device, ExactOutput, PadMode, Result, Shape, Storage, Tensor, TensorElement};
+use crate::{ExactOutput, PadMode, Result, Shape, Storage, Tensor, TensorElement};
 
 macro_rules! primitive {
     ($op:ident, $device:expr, fn $name:ident <$lt:lifetime $(, $ty:ident : $bound:path)?> ($($arg:ident: $type:ty),+) -> $out:ty) => {
@@ -15,7 +15,7 @@ macro_rules! primitive {
         }
         #[inline]
         pub(super) fn $name<$lt $(, $ty: $bound)?>($($arg:$type),+) -> $out {
-            run::<$op $(<$ty>)?>($device, ($($arg,)+))
+            run::<$op $(<$ty>)?,_>($device, ($($arg,)+))
         }
     };
 }
@@ -60,7 +60,7 @@ primitive!(Classify, x.device(),
     fn classify<'a, F: Fn(f64) -> bool>(x: &'a Tensor, predicate: F) -> Result<Tensor>
 );
 primitive!(ContainsNan, x.device(),
-    fn contains_nan<'a>(x: &'a Tensor) -> bool
+    fn contains_nan<'a>(x: &'a Tensor) -> Result<bool>
 );
 primitive!(NanToNum, x.device(),
     fn nan_to_num<'a>(
@@ -97,5 +97,5 @@ impl KernelSpec for Givens {
     type Return = (f64, f64, f64);
 }
 pub(super) fn givens(a: f64, b: f64) -> (f64, f64, f64) {
-    run::<Givens>(&Device::Cpu, (a, b))
+    <crate::CpuDevice as super::typed::Kernel<Givens>>::run((a, b))
 }

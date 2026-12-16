@@ -13,6 +13,17 @@ crate::tensor::ops::define_ops! { Convert;
 }
 
 impl Tensor {
+    /// Transfer to the selected GPU, preserving same-device views.
+    #[cfg(feature = "cuda")]
+    pub fn cuda(&self, index: usize) -> Result<Self> {
+        self.to_device(&Device::Cuda(index))
+    }
+
+    /// Transfer logical values to CPU storage, synchronizing as needed.
+    pub fn cpu(&self) -> Result<Self> {
+        self.to_device(&Device::Cpu)
+    }
+
     /// Waits for all asynchronous work associated with this tensor's device.
     /// CPU tensors are already complete, so this is a no-op on CPU.
     pub fn synchronize(&self) -> Result<()> {

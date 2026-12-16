@@ -240,6 +240,30 @@ impl PyTensor {
         self.abs(py)
     }
 
+    fn add(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
+        py.detach(|| self.inner.add(&rhs.inner))
+            .map(Self::from)
+            .map_err(basic_error)
+    }
+
+    fn sub(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
+        py.detach(|| self.inner.sub(&rhs.inner))
+            .map(Self::from)
+            .map_err(basic_error)
+    }
+
+    fn mul(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
+        py.detach(|| self.inner.mul(&rhs.inner))
+            .map(Self::from)
+            .map_err(basic_error)
+    }
+
+    fn div(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
+        py.detach(|| self.inner.div(&rhs.inner))
+            .map(Self::from)
+            .map_err(basic_error)
+    }
+
     fn __add__(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
         binary_op!(self.inner, rhs, broadcast_add, add_scalar)
     }

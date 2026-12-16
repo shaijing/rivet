@@ -1,3 +1,5 @@
+#[cfg(feature = "cuda")]
+use crate::backend::cuda;
 use std::hash::{Hash, Hasher};
 
 use crate::backend::{BackendDevice, native::CpuDevice};
@@ -7,12 +9,16 @@ use crate::{DType, ExactOutput, OpId, Result, Shape, Storage, TensorElement};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeviceLocation {
     Cpu,
+    #[cfg(feature = "cuda")]
+    Cuda(usize),
 }
 
 #[derive(Debug, Clone, Default)]
 pub enum Device {
     #[default]
     Cpu,
+    #[cfg(feature = "cuda")]
+    Cuda(usize),
 }
 
 impl PartialEq for Device {
@@ -50,6 +56,8 @@ impl Device {
     pub fn location(&self) -> DeviceLocation {
         match self {
             Self::Cpu => DeviceLocation::Cpu,
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => DeviceLocation::Cuda(*index),
         }
     }
 
@@ -60,6 +68,10 @@ impl Device {
     pub fn same_device(&self, rhs: &Self) -> bool {
         match (self, rhs) {
             (Self::Cpu, Self::Cpu) => true,
+            #[cfg(feature = "cuda")]
+            (Self::Cuda(a), Self::Cuda(b)) => a == b,
+            #[cfg(feature = "cuda")]
+            _ => false,
         }
     }
 
@@ -67,6 +79,8 @@ impl Device {
     pub fn kernel(&self, op: OpId) -> Option<&'static crate::backend::KernelDef> {
         match self {
             Self::Cpu => CpuDevice.kernel(op),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => cuda::CudaDevice::new(*index).kernel(op),
         }
     }
 
@@ -79,6 +93,8 @@ impl Device {
     pub fn supported_dtypes(&self, op: OpId) -> &'static [DType] {
         match self {
             Self::Cpu => CpuDevice.supported_dtypes(op),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => cuda::CudaDevice::new(*index).supported_dtypes(op),
         }
     }
 
@@ -87,6 +103,8 @@ impl Device {
     pub fn supports(&self, op: OpId, dtype: DType) -> bool {
         match self {
             Self::Cpu => CpuDevice.supports(op, dtype),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => cuda::CudaDevice::new(*index).supports(op, dtype),
         }
     }
 
@@ -102,6 +120,8 @@ impl Device {
     pub fn synchronize(&self) -> Result<()> {
         match self {
             Self::Cpu => CpuDevice.synchronize(),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => cuda::CudaDevice::new(*index).synchronize(),
         }
     }
 
@@ -113,24 +133,36 @@ impl Device {
     pub(crate) fn zeros(&self, shape: &Shape, dtype: DType) -> Result<Storage> {
         match self {
             Self::Cpu => Ok(Storage::Cpu(CpuDevice.zeros(shape, dtype)?)),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => Ok(cuda::CudaDevice::new(*index).zeros(shape, dtype)?.storage()),
         }
     }
 
     pub(crate) fn ones(&self, shape: &Shape, dtype: DType) -> Result<Storage> {
         match self {
             Self::Cpu => Ok(Storage::Cpu(CpuDevice.ones(shape, dtype)?)),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => Ok(cuda::CudaDevice::new(*index).ones(shape, dtype)?.storage()),
         }
     }
 
     pub(crate) fn storage_from_vec<T: TensorElement>(&self, data: Vec<T>) -> Result<Storage> {
         match self {
             Self::Cpu => Ok(Storage::Cpu(CpuDevice.storage_from_vec(data)?)),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => Ok(cuda::CudaDevice::new(*index)
+                .storage_from_vec(data)?
+                .storage()),
         }
     }
 
     pub(crate) fn storage_from_slice<T: TensorElement>(&self, data: &[T]) -> Result<Storage> {
         match self {
             Self::Cpu => Ok(Storage::Cpu(CpuDevice.storage_from_slice(data)?)),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => Ok(cuda::CudaDevice::new(*index)
+                .storage_from_slice(data)?
+                .storage()),
         }
     }
 
@@ -141,6 +173,8 @@ impl Device {
     {
         match self {
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_iter(data)?)),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => cuda::from_host(*index, T::into_cpu_storage_iter(data)?),
         }
     }
 
@@ -151,6 +185,8 @@ impl Device {
     {
         match self {
             Self::Cpu => Ok(Storage::Cpu(T::try_into_cpu_storage_iter(data)?)),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => cuda::from_host(*index, T::try_into_cpu_storage_iter(data)?),
         }
     }
 
@@ -161,6 +197,8 @@ impl Device {
     {
         match self {
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_with(len, fill)?)),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => cuda::from_host(*index, T::into_cpu_storage_with(len, fill)?),
         }
     }
 
@@ -171,6 +209,8 @@ impl Device {
     {
         match self {
             Self::Cpu => Ok(Storage::Cpu(T::into_cpu_storage_writer(len, fill)?)),
+            #[cfg(feature = "cuda")]
+            Self::Cuda(index) => cuda::from_host(*index, T::into_cpu_storage_writer(len, fill)?),
         }
     }
 }

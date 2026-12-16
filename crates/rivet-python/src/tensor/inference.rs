@@ -193,12 +193,7 @@ fn metadata<'py>(
     let obj = PyDict::new(py);
     obj.set_item("shape", PyTuple::new(py, shape)?)?;
     obj.set_item("dtype", dtype.name())?;
-    obj.set_item(
-        "device",
-        match device {
-            Device::Cpu => "cpu",
-        },
-    )?;
+    obj.set_item("device", device_name(device))?;
     Ok(obj)
 }
 

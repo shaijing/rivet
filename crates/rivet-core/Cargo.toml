@@ -8,6 +8,9 @@ repository.workspace = true
 description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
+cubecl = { version = "0.10", features = ["cuda"], optional = true }
+cubek-matmul = { version = "0.2", optional = true }
+cubek-std = { version = "0.2", optional = true }
 bytemuck = { version = "1", optional = true }
 py_literal = { version = "0.4", optional = true }
 safetensors = { version = "0.8", optional = true }
@@ -31,6 +34,7 @@ criterion.workspace = true
 tempfile = "3"
 
 [features]
+cuda = ["dep:cubecl", "dep:cubek-matmul", "dep:cubek-std"]
 default = []
 tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
 mimalloc = ["dep:mimalloc"]

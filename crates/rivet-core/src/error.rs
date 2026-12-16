@@ -3,6 +3,9 @@ use crate::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[cfg(feature = "cuda")]
+    #[error("CUDA: {0}")]
+    Cuda(String),
     #[cfg(feature = "tensor-io")]
     #[error("invalid tensor file: {0}")]
     TensorFormat(String),

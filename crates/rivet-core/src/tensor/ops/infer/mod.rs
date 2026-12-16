@@ -45,7 +45,12 @@ impl OpDef {
             id: self.id,
             xs: inputs,
             p: options,
-            device: inputs.first().map(|x| x.device.clone()).unwrap_or_default(),
+            device: inputs
+                .first()
+                .map(|x| &x.device)
+                .or(options.device.as_ref())
+                .cloned()
+                .unwrap_or_default(),
         };
         c.require(
             def.schema.inputs.accepts(inputs.len()),
@@ -60,7 +65,17 @@ impl OpDef {
         if let Some(x) = inputs.first() {
             c.supports(x.dtype)?;
         }
-        let tensors = (def.infer_fn)(&c)?;
+        let mut tensors = (def.infer_fn)(&c)?;
+        if matches!(self.id, ToDevice | CopyTo | CopyManyTo)
+            && let Some(device) = &options.device
+        {
+            for t in &mut tensors {
+                if !device.supports(self.id, t.dtype) {
+                    return Err(unsupported_dtype(self.id, t.dtype));
+                }
+                t.device = device.clone();
+            }
+        }
         debug_assert!(match def.schema.output {
             OpOutput::Tensor | OpOutput::Iterator => tensors.len() == 1,
             OpOutput::Pair => tensors.len() == 2,

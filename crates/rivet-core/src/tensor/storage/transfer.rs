@@ -7,6 +7,16 @@ impl Storage {
         // Explicit pairs force each new cross-backend route to choose a
         // transport or return UnsupportedBackendOperation.
         match (self, device) {
+            #[cfg(feature = "cuda")]
+            (Self::Cpu(_), Device::Cuda(index)) => {
+                crate::backend::cuda::upload(*index, self, layout)
+            }
+            #[cfg(feature = "cuda")]
+            (Self::Cuda(gpu), Device::Cpu) => gpu.download(layout),
+            #[cfg(feature = "cuda")]
+            (Self::Cuda(gpu), Device::Cuda(index)) => Ok(gpu
+                .copy_to(layout, &crate::CudaDevice::new(*index))?
+                .storage()),
             (Self::Cpu(storage), Device::Cpu) => {
                 Ok(Self::Cpu(storage.copy_to(layout, &crate::CpuDevice)?))
             }

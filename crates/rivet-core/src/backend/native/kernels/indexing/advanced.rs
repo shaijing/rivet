@@ -129,7 +129,11 @@ fn update(
 }
 
 cpu_kernels!(@bind primitive Coordinate (data, offset) {
-    let Storage::Cpu(s) = data;
+    let s = match data {
+        Storage::Cpu(s)=>s,
+        #[cfg(feature="cuda")]
+        Storage::Cuda(_)=>return Err(crate::Error::DeviceMismatch),
+    };
     coordinate(s.as_ref(), offset)
 });
 

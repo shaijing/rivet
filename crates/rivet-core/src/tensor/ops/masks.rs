@@ -66,7 +66,7 @@ impl Tensor {
     }
     /// Stop on the first NaN without materializing a mask.
     pub fn contains_nan(&self) -> Result<bool> {
-        Ok(primitive::contains_nan(self))
+        primitive::contains_nan(self)
     }
 
     /// Replace nonfinite values. Missing infinity replacements default to
