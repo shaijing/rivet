@@ -54,18 +54,12 @@ fn cuda_tensor_views_and_transfers() -> Result<()> {
     assert!(x.same_storage(&t));
     assert!(x.cpu_view().is_err());
     assert!(x.clone().try_into_exclusive().is_err());
-    assert!(matches!(
-        x.contains_nan(),
-        Err(Error::UnsupportedBackendOperation { op: "contains_nan" })
-    ));
-    assert!(matches!(
-        x.neg(),
-        Err(Error::UnsupportedBackendOperation { op: "neg" })
-    ));
-    assert!(matches!(
-        x.sum_dims(&[], false),
-        Err(Error::UnsupportedBackendOperation { op: "sum_dims" })
-    ));
+    assert!(!x.contains_nan()?);
+    assert_eq!(
+        x.neg()?.cpu()?.to_vec::<f32>()?,
+        [-1., -2., -3., -4., -5., -6.]
+    );
+    assert!(x.sum_dims(&[], false)?.same_storage(&x));
     assert!(matches!(
         Tensor::apply(OpId::Svd, &[&x], &OpParams::None),
         Err(Error::UnsupportedBackendOperation { op: "svd" })
@@ -168,6 +162,282 @@ fn cuda_storage_preserves_bits_and_element_offsets() -> Result<()> {
             f64::from_bits(0x7ff8000000001234),
             f64::INFINITY
         ]
+    );
+    Ok(())
+}
+
+#[test]
+fn cuda_unary_parity() -> Result<()> {
+    if cuda_device_count() == 0 {
+        return Ok(());
+    }
+    let x = Tensor::from_slice(
+        &[-1.25f32, -0.5, 0., 0.25, 0.875, 1.5],
+        (2, 3),
+        &Device::Cpu,
+    )?;
+    let y = x.cuda(0)?.t()?;
+    let x = x.t()?;
+    for id in [
+        OpId::Neg,
+        OpId::Abs,
+        OpId::Relu,
+        OpId::Sign,
+        OpId::Floor,
+        OpId::Ceil,
+        OpId::Trunc,
+        OpId::Exp,
+        OpId::Log,
+        OpId::Log1p,
+        OpId::Sqrt,
+        OpId::Recip,
+        OpId::Rsqrt,
+        OpId::Sin,
+        OpId::Cos,
+        OpId::Tan,
+        OpId::Asin,
+        OpId::Acos,
+        OpId::Atan,
+        OpId::Sinh,
+        OpId::Cosh,
+        OpId::Tanh,
+        OpId::Asinh,
+        OpId::Acosh,
+        OpId::Atanh,
+        OpId::Erf,
+        OpId::Deg2Rad,
+        OpId::Rad2Deg,
+        OpId::Sigmoid,
+        OpId::Silu,
+        OpId::Gelu,
+        OpId::GeluErf,
+        OpId::Softplus,
+    ] {
+        let run = |v: &Tensor| -> Result<Vec<f32>> {
+            let rivet_core::OpResult::Tensor(t) = Tensor::apply(id, &[v], &OpParams::None)? else {
+                panic!()
+            };
+            t.cpu()?.to_vec::<f32>()
+        };
+        for (a, b) in run(&x)?.into_iter().zip(run(&y)?) {
+            assert!(
+                a == b || a.is_nan() && b.is_nan() || (a - b).abs() < 1e-5,
+                "{id} {a} {b}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cuda_comparison_masks() -> Result<()> {
+    if cuda_device_count() == 0 {
+        return Ok(());
+    }
+    let d = &Device::Cuda(0);
+    let x = Tensor::from_slice(&[-3i64, 0, 7], (3, 1), d)?;
+    let y = Tensor::from_slice(&[-1i64, 2], (1, 2), d)?;
+    let mask = x.lt(&y)?;
+    assert_eq!(mask.cpu()?.to_vec::<u8>()?, [1, 1, 0, 1, 0, 0]);
+    assert_eq!(
+        mask.where_cond(&x, &y)?.cpu()?.to_vec::<i64>()?,
+        [-3, -3, -1, 0, -1, 2]
+    );
+    assert_eq!(x.ge_scalar(0i64)?.cpu()?.to_vec::<u8>()?, [0, 1, 1]);
+    let f = Tensor::from_slice(&[-0f32, 0., f32::NAN], 3, d)?;
+    let m = f.minimum_scalar(0f32)?.cpu()?.to_vec::<f32>()?;
+    assert_eq!(m[0].to_bits(), (-0f32).to_bits());
+    assert_eq!(m[2], 0.);
+    Ok(())
+}
+
+#[test]
+fn cuda_reduction_parity() -> Result<()> {
+    if cuda_device_count() == 0 {
+        return Ok(());
+    }
+    let x = Tensor::from_slice(&[1f32, 2., 3., 4., 5., 6., 7., 8.], (2, 2, 2), &Device::Cpu)?;
+    let y = x.cuda(0)?;
+    for (a, b) in [
+        (x.sum_dims(&[0, -1], true)?, y.sum_dims(&[0, -1], true)?),
+        (x.prod_all()?, y.prod_all()?),
+        (x.max(1)?, y.max(1)?),
+        (x.min_all()?, y.min_all()?),
+        (x.mean(2)?, y.mean(2)?),
+        (x.std(0)?, y.std(0)?),
+    ] {
+        assert_eq!(a.dims(), b.dims());
+        assert_eq!(a.to_vec::<f32>()?, b.cpu()?.to_vec::<f32>()?);
+    }
+    let (v, m) = y.var_mean(1)?;
+    assert_eq!(v.cpu()?.to_vec::<f32>()?, [2.; 4]);
+    assert_eq!(m.cpu()?.to_vec::<f32>()?, [2., 3., 6., 7.]);
+    assert_eq!(y.argmax(2)?.cpu()?.to_vec::<i64>()?, [1; 4]);
+    let z = Tensor::zeros((2, 0), DType::F32, y.device())?;
+    assert_eq!(z.sum(1)?.cpu()?.to_vec::<f32>()?, [0.; 2]);
+    assert_eq!(z.prod(1)?.cpu()?.to_vec::<f32>()?, [1.; 2]);
+    assert!(z.min(1).is_err());
+    Ok(())
+}
+
+#[test]
+fn cuda_batched_matrix_and_vectors() -> Result<()> {
+    if cuda_device_count() == 0 {
+        return Ok(());
+    }
+    let d = &Device::Cuda(0);
+    let x = Tensor::from_slice(&[3f32, -4.], 2, d)?;
+    assert_eq!(x.dot(&x)?.cpu()?.to_vec::<f32>()?, [25.]);
+    assert_eq!(x.norm()?.cpu()?.to_vec::<f32>()?, [5.]);
+    assert_eq!(x.norm_l1()?.cpu()?.to_vec::<f32>()?, [7.]);
+    assert_eq!(x.outer(&x)?.cpu()?.to_vec::<f32>()?, [9., -12., -12., 16.]);
+    let a = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 1, 1, 2), d)?;
+    let b = Tensor::ones((3, 2, 1), DType::F32, d)?;
+    let c = a.broadcast_matmul(&b)?;
+    assert_eq!(c.dims(), [2, 3, 1, 1]);
+    assert_eq!(c.cpu()?.to_vec::<f32>()?, [3., 3., 3., 7., 7., 7.]);
+    Ok(())
+}
+
+#[test]
+fn cuda_normalization_and_scans() -> Result<()> {
+    if cuda_device_count() == 0 {
+        return Ok(());
+    }
+    let d = &Device::Cuda(0);
+    let x = Tensor::from_slice(
+        &[f32::INFINITY, 1., f32::INFINITY, f32::NAN, 3., 4.],
+        (2, 3),
+        d,
+    )?;
+    let mask = Tensor::from_slice(&[1u8, 0], (2, 1), d)?;
+    let p = x.masked_softmax(&mask, 1)?;
+    assert_eq!(p.cpu()?.to_vec::<f32>()?, [0.5, 0., 0.5, 0., 0., 0.]);
+    let p = x.softmax(1)?.cpu()?.to_vec::<f32>()?;
+    assert!(p[3..].iter().all(|v| v.is_nan()));
+    let x = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), d)?;
+    assert_eq!(x.cumsum(0)?.cpu()?.to_vec::<f32>()?, [1., 2., 4., 6.]);
+    assert_eq!(x.cumprod(1)?.cpu()?.to_vec::<f32>()?, [1., 2., 3., 12.]);
+    assert_eq!(
+        x.powf(2.)?.add_scalar(1f32)?.cpu()?.to_vec::<f32>()?,
+        [2., 5., 10., 17.]
+    );
+    assert_eq!(
+        x.hypot(&x.zeros_like()?)?.cpu()?.to_vec::<f32>()?,
+        [1., 2., 3., 4.]
+    );
+    Ok(())
+}
+
+#[test]
+fn cuda_classification_truth_and_join() -> Result<()> {
+    if cuda_device_count() == 0 {
+        return Ok(());
+    }
+    let d = &Device::Cuda(0);
+    let x = Tensor::from_slice(&[1f64, f64::NAN, f64::INFINITY, 2.], (2, 2), d)?;
+    assert!(x.contains_nan()?);
+    let mask = x.is_nan()?.logical_or(&x.is_inf()?)?;
+    assert_eq!(
+        mask.logical_not()?.cpu()?.to_vec::<u8>()?,
+        x.is_finite()?.cpu()?.to_vec::<u8>()?
+    );
+    assert_eq!(mask.any_dim(0, true)?.cpu()?.to_vec::<u8>()?, [1, 1]);
+    assert_eq!(mask.all()?.cpu()?.to_vec::<u8>()?, [0]);
+    let e = Tensor::zeros((2, 0), DType::U8, d)?;
+    assert_eq!(e.all_dim(1, false)?.cpu()?.to_vec::<u8>()?, [1, 1]);
+    assert_eq!(
+        Tensor::cat(&[&mask, &e, &mask], 1)?.cpu()?.to_vec::<u8>()?,
+        [0, 1, 0, 1, 1, 0, 1, 0]
+    );
+    let v = Tensor::stack(&[&mask, &mask.logical_not()?], 2)?;
+    assert_eq!(v.dims(), [2, 2, 2]);
+    assert_eq!(v.cpu()?.to_vec::<u8>()?, [0, 1, 1, 0, 1, 0, 0, 1]);
+    Ok(())
+}
+
+#[test]
+fn cuda_numeric_edges() -> Result<()> {
+    if cuda_device_count() == 0 {
+        return Ok(());
+    }
+    let d = &Device::Cuda(0);
+    let a = Tensor::from_slice(&[i32::MIN, -1, 0, 7], (2, 2), d)?;
+    let b = Tensor::from_slice(&[1i32, 7], 2, d)?;
+    assert!(matches!(
+        a.logical_or(&a),
+        Err(Error::UnexpectedDType { .. })
+    ));
+    assert_eq!(a.bitwise_and(&b)?.cpu()?.to_vec::<i32>()?, [0, 7, 0, 7]);
+    assert_eq!(
+        a.bitwise_not()?.cpu()?.to_vec::<i32>()?,
+        [i32::MAX, 0, -1, -8]
+    );
+    assert_eq!(a.neg()?.cpu()?.to_vec::<i32>()?, [i32::MIN, 1, 0, -7]);
+    assert_eq!(a.affine(2., 1.)?.cpu()?.to_vec::<i32>()?, [1, -1, 1, 15]);
+    let x = Tensor::from_slice(
+        &[1000f64, 1000., f64::NEG_INFINITY, f64::NEG_INFINITY],
+        (2, 2),
+        d,
+    )?;
+    let v = x.log_sum_exp_dims(&[-1], false)?.cpu()?.to_vec::<f64>()?;
+    assert!((v[0] - 1000. - std::f64::consts::LN_2).abs() < 1e-12);
+    assert_eq!(v[1], f64::NEG_INFINITY);
+    let x = Tensor::from_slice(&[1e-12f64, -1e-12, 0.], 3, d)?;
+    for (a, b) in x
+        .expm1()?
+        .cpu()?
+        .to_vec::<f64>()?
+        .into_iter()
+        .zip(x.cpu()?.expm1()?.to_vec::<f64>()?)
+    {
+        assert!((a - b).abs() < 1e-24);
+    }
+    Ok(())
+}
+
+#[test]
+fn cuda_matrix_updates_ignore_zero_weighted_inputs() -> Result<()> {
+    if cuda_device_count() == 0 {
+        return Ok(());
+    }
+    let d = &Device::Cuda(0);
+    let base = Tensor::from_slice(&[f32::NAN; 4], (2, 2), d)?;
+    let a = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), d)?;
+    let b = Tensor::ones((2, 2), DType::F32, d)?;
+    assert_eq!(
+        base.addmm(&a, &b, 2., 0.)?.cpu()?.to_vec::<f32>()?,
+        [6., 6., 14., 14.]
+    );
+    assert_eq!(b.addmm(&base, &a, 0., 2.)?.cpu()?.to_vec::<f32>()?, [2.; 4]);
+    assert_eq!(a.gram(true)?.cpu()?.to_vec::<f32>()?, [10., 14., 14., 20.]);
+    let v = Tensor::ones((3, 2), DType::F32, d)?;
+    assert_eq!(
+        a.batch_mv(&v, true)?.cpu()?.to_vec::<f32>()?,
+        [4., 6., 4., 6., 4., 6.]
+    );
+    let m = Tensor::ones((3, 2, 2), DType::F32, d)?;
+    assert_eq!(
+        base.addbmm(&a, &m, 1., 0.)?.cpu()?.to_vec::<f32>()?,
+        [9., 9., 21., 21.]
+    );
+    Ok(())
+}
+
+#[test]
+fn cuda_angle_factors_preserve_double_precision() -> Result<()> {
+    if cuda_device_count() == 0 {
+        return Ok(());
+    }
+    let values = [0.5f64, 1.25, 2.75, 0.125, 1.75, 3.125];
+    let x = Tensor::from_slice(&values, (2, 3), &Device::Cuda(0))?;
+    assert_eq!(
+        x.rad2deg()?.cpu()?.to_vec::<f64>()?,
+        values.map(f64::to_degrees)
+    );
+    assert_eq!(
+        x.deg2rad()?.cpu()?.to_vec::<f64>()?,
+        values.map(f64::to_radians)
     );
     Ok(())
 }

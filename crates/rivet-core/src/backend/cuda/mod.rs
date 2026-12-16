@@ -20,7 +20,31 @@ macro_rules! storage_types {
 }
 crate::tensor::for_each_dtype!(@list storage_types);
 
+// Signed arithmetic wraps in the corresponding unsigned type. Half inputs
+// accumulate in f32 for scans and reductions.
+macro_rules! accumulate {
+    ($dtype:expr, $launch:ident) => {
+        match $dtype {
+            DType::U8 => $launch!(u8, u8),
+            DType::I16 => $launch!(i16, u16),
+            DType::U32 => $launch!(u32, u32),
+            DType::I32 => $launch!(i32, u32),
+            DType::I64 => $launch!(i64, u64),
+            DType::F16 => $launch!(f16, f32),
+            DType::BF16 => $launch!(bf16, f32),
+            DType::F32 => $launch!(f32, f32),
+            DType::F64 => $launch!(f64, f64),
+        }
+    };
+}
+
+mod axis;
+mod join;
 mod kernels;
+mod masks;
+mod matrix;
+mod point;
+mod reduction;
 mod registry;
 
 use crate::backend::{BackendDevice, BackendStorage};
@@ -30,7 +54,7 @@ use crate::{
 };
 pub use cubecl::cuda::CudaDevice;
 use cubecl::{cuda::CudaRuntime, prelude::*, server::Handle};
-pub(crate) use registry::{FLOAT, bind, dtypes, unsupported};
+pub(crate) use registry::{FLOAT, INT, MASK, bind, dtypes, unsupported};
 use registry::{kernel, supported_dtypes};
 
 /// Number of CUDA devices visible to CubeCL.
@@ -243,13 +267,14 @@ impl CudaStorage {
         CubeCount::Static(self.len.div_ceil(256) as u32, 1, 1)
     }
     fn matrix(&self, m: usize, n: usize) -> TensorBinding<CudaRuntime> {
-        // SAFETY: both operands and output are packed, validated rank-two buffers.
-        assert_eq!(self.len, m * n);
+        // SAFETY: both operands and output are packed batches with a nonempty matrix shape.
+        let batch = self.len / (m * n);
+        assert_eq!(self.len, batch * m * n);
         unsafe {
             TensorBinding::from_raw_parts(
                 self.handle.clone(),
                 cubecl::zspace::Strides::new(&[m * n, n, 1]),
-                cubecl::zspace::Shape::new([1, m, n]),
+                cubecl::zspace::Shape::new([batch, m, n]),
             )
         }
     }

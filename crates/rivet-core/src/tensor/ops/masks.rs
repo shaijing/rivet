@@ -1,4 +1,4 @@
-use super::primitive;
+use super::primitive::{self, Classification, Logic};
 use crate::tensor::Tensor;
 use crate::{DType, Error, Result, Shape, TensorElement};
 
@@ -48,23 +48,19 @@ impl Tensor {
         ))
     }
 
-    fn classify(&self, predicate: impl Fn(f64) -> bool) -> Result<Self> {
-        primitive::classify(self, predicate)
-    }
-
     /// Return a uint8 mask of NaN locations, or all zeros for integer data.
     pub fn is_nan(&self) -> Result<Self> {
-        self.classify(f64::is_nan)
+        primitive::classify(self, Classification::Nan)
     }
     /// Return a uint8 mask of positive and negative infinities.
     pub fn is_inf(&self) -> Result<Self> {
-        self.classify(f64::is_infinite)
+        primitive::classify(self, Classification::Infinite)
     }
     /// Return a uint8 mask of finite values.
     pub fn is_finite(&self) -> Result<Self> {
-        self.classify(f64::is_finite)
+        primitive::classify(self, Classification::Finite)
     }
-    /// Stop on the first NaN without materializing a mask.
+    /// Return whether any element is NaN.
     pub fn contains_nan(&self) -> Result<bool> {
         primitive::contains_nan(self)
     }
@@ -89,19 +85,19 @@ impl Tensor {
         self.eq_scalar(0u8)
     }
 
-    fn logical(&self, rhs: &Self, op: impl Fn(bool, bool) -> bool) -> Result<Self> {
+    fn logical(&self, rhs: &Self, op: Logic) -> Result<Self> {
         let (a, b) = self.mask_pair(rhs)?;
         primitive::logical(&a, &b, op)
     }
 
     pub fn logical_and(&self, rhs: &Self) -> Result<Self> {
-        self.logical(rhs, |x, y| x && y)
+        self.logical(rhs, Logic::And)
     }
     pub fn logical_or(&self, rhs: &Self) -> Result<Self> {
-        self.logical(rhs, |x, y| x || y)
+        self.logical(rhs, Logic::Or)
     }
     pub fn logical_xor(&self, rhs: &Self) -> Result<Self> {
-        self.logical(rhs, |x, y| x ^ y)
+        self.logical(rhs, Logic::Xor)
     }
 
     /// Reduce one axis or the entire mask. Empty OR is false, empty AND is true.

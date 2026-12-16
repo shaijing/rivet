@@ -487,9 +487,15 @@ fn one_hot_fill(
     })
 }
 
-cpu_kernels!(@bind primitive Classify<F: Fn(f64) -> bool> (x, predicate) {
+cpu_kernels!(@bind primitive Classify (x, kind) {
+    use crate::tensor::ops::primitive::Classification::*;
     let (a, l) = parts(x);
-    native_output((classify(a, l, predicate)?, x.shape().clone()))
+    let mask = match kind {
+        Nan => classify(a, l, f64::is_nan),
+        Infinite => classify(a, l, f64::is_infinite),
+        Finite => classify(a, l, f64::is_finite),
+    }?;
+    native_output((mask, x.shape().clone()))
 });
 
 cpu_kernels!(@bind primitive ContainsNan (x) {
@@ -505,8 +511,15 @@ cpu_kernels!(@bind primitive NanToNum (x, nan, posinf, neginf) {
     ))
 });
 
-cpu_kernels!(@bind primitive Logical<F: Fn(bool, bool) -> bool> (x, y, op) {
-    native_output((logical(parts(x), parts(y), op)?, x.shape().clone()))
+cpu_kernels!(@bind primitive Logical (x, y, kind) {
+    use crate::tensor::ops::primitive::Logic::*;
+    let (a, b) = (parts(x), parts(y));
+    let mask = match kind {
+        And => logical(a, b, |x, y| x && y),
+        Or => logical(a, b, |x, y| x || y),
+        Xor => logical(a, b, |x, y| x ^ y),
+    }?;
+    native_output((mask, x.shape().clone()))
 });
 
 cpu_kernels!(@bind primitive ReduceTruth (x, dim, all, shape) {

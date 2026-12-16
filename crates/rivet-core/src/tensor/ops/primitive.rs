@@ -55,8 +55,21 @@ primitive!(OrderRows, x.device(),
 primitive!(ArgsortLastDim, x.device(),
     fn argsort_last_dim<'a>(x: &'a Tensor, descending: bool) -> Result<Tensor>
 );
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum Classification {
+    Nan,
+    Infinite,
+    Finite,
+}
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum Logic {
+    And,
+    Or,
+    Xor,
+}
+
 primitive!(Classify, x.device(),
-    fn classify<'a, F: Fn(f64) -> bool>(x: &'a Tensor, predicate: F) -> Result<Tensor>
+    fn classify<'a>(x: &'a Tensor, predicate: Classification) -> Result<Tensor>
 );
 primitive!(ContainsNan, x.device(),
     fn contains_nan<'a>(x: &'a Tensor) -> Result<bool>
@@ -67,7 +80,7 @@ primitive!(NanToNum, x.device(),
     ) -> Result<Tensor>
 );
 primitive!(Logical, x.device(),
-    fn logical<'a, F: Fn(bool, bool) -> bool>(x: &'a Tensor, y: &'a Tensor, op: F) -> Result<Tensor>
+    fn logical<'a>(x: &'a Tensor, y: &'a Tensor, op: Logic) -> Result<Tensor>
 );
 primitive!(ReduceTruth, x.device(),
     fn reduce_truth<'a>(x: &'a Tensor, dim: Option<usize>, all: bool, shape: Shape) -> Result<Tensor>

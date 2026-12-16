@@ -117,3 +117,28 @@ def test_cuda_cast_matches_cpu(dtype):
         assert result.device == x.device and result.dtype == target
         assert result.spec() == Tensor.infer("cast", [x], dtype=target)["tensors"][0]
         np.testing.assert_array_equal(as_numpy(result), as_numpy(host.t().astype(target)))
+
+
+@pytest.mark.skipif(not cuda.is_available(), reason="requires CubeCL CUDA")
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_cuda_point_reduce_and_join(dtype):
+    data = np.arange(1, 7).reshape(2, 3)
+    x = Tensor(data, dtype=dtype, device="cuda")
+    for op, inputs, options, expected in [
+        ("abs", [x], {}, data),
+        ("lt", [x, x], {}, np.zeros_like(data)),
+        ("sum_dims", [x], {"dims": [-1], "keepdim": True}, [[6], [15]]),
+        ("argmax", [x], {"dim": 0}, [1, 1, 1]),
+        ("cumsum", [x], {"dim": 1}, data.cumsum(1)),
+        ("is_finite", [x], {}, np.ones_like(data)),
+        ("stack", [x, x], {"dim": 1}, np.stack([data, data], axis=1)),
+    ]:
+        result = Tensor.apply(op, inputs, **options)
+        assert result.device == x.device
+        assert Tensor.infer(op, inputs, **options)["tensors"] == [result.spec()]
+        np.testing.assert_array_equal(as_numpy(result), expected)
+    if dtype in FLOATS:
+        for op in ("softmax", "log_softmax"):
+            result = Tensor.apply(op, [x], dim=-1)
+            expected = Tensor.apply(op, [x.cpu()], dim=-1)
+            np.testing.assert_allclose(as_numpy(result), as_numpy(expected), rtol=0.01)

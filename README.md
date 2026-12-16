@@ -575,8 +575,18 @@ Conversion to integers follows CPU saturation and maps NaN to zero.
 
 | CUDA operations | Supported dtypes |
 | --- | --- |
-| Storage, casts, broadcast addition, subtraction and multiplication | U8, U32, I16, I32, I64, BF16, F16, F32, F64 |
-| Broadcast division and rank-two matrix multiplication | BF16, F16, F32, F64 |
+| Storage, casts, concatenation, stacking, comparisons, min/max, selection, addition, subtraction, multiplication, affine, ReLU, sign, absolute value, negation | All nine |
+| Sum, product, extrema and their indices, cumulative sum and cumulative product | All nine |
+| Division, powers, elementary math, activations, softmax, log-softmax and masked softmax | BF16, F16, F32, F64 |
+| Mean, variance, standard deviation, joint statistics and log-sum-exp | BF16, F16, F32, F64 |
+| Matrix and broadcast matrix products, matrix-vector products, dot, outer, Gram matrices, L1 and L2 norms | BF16, F16, F32, F64 |
+| Bitwise AND, OR, XOR and NOT | U8, U32, I16, I32, I64 |
+| Logical operations, any, all and mask operands | U8 |
+
+For the complete list of direct kernels, call `x.kernel_definitions()` on
+a CUDA tensor. Operations missing a CUDA implementation report an error.
+Tensor results stay on the device. A host boolean such as `contains_nan()`
+requires reading the reduced result.
 
 Binary operands must have matching dtypes. Strided GPU views share storage. Kernels
 materialize dense inputs on the GPU when required. Use

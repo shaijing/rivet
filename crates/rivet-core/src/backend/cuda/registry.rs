@@ -3,9 +3,11 @@ use crate::{DType, KernelDef, KernelSignature, OpId, OpKind};
 
 use super::ALL;
 use DType::*;
+pub(crate) const INT: &[DType] = &[U8, U32, I16, I32, I64];
+pub(crate) const MASK: &[DType] = &[U8];
 pub(crate) const FLOAT: &[DType] = &[BF16, F16, F32, F64];
 
-// Registered kernels are implemented in kernels.rs. Every other operation
+// Registered operations have a concrete CUDA implementation. Every other operation
 // gets a typed error implementation and stays out of the capability table.
 macro_rules! cuda_kernels {
     ($($id:ident: $kind:ident($types:ident)),+ $(,)?) => {
@@ -29,6 +31,10 @@ macro_rules! cuda_kernels {
                 $crate::backend::cuda::dtypes!($other, &[]);
                 $crate::backend::cuda::unsupported!($other [], $crate::OpId::$other.name());
             };
+            (@primitive Classify [], classify) => {};
+            (@primitive Logical [], logical) => {};
+            (@primitive ContainsNan [], contains_nan) => {};
+            (@primitive ReduceTruth [], reduce_truth) => {};
             (@primitive $op:ident $generic:tt, $name:ident) => {
                 $crate::backend::cuda::unsupported!($op $generic, stringify!($name));
             };
@@ -62,18 +68,69 @@ pub(super) fn kernel(op: OpId) -> Option<&'static KernelDef> {
 }
 
 cuda_kernels! {
-    Matmul: Structured(FLOAT),
-    Add: Point(ALL), Sub: Point(ALL), Mul: Point(ALL), Div: Point(FLOAT),
+    // Point
+    Neg: Point(ALL), Abs: Point(ALL), Sign: Point(ALL), Floor: Point(ALL), Ceil: Point(ALL),
+    Trunc: Point(ALL), Relu: Point(ALL), WhereCond: Point(ALL), Eq: Point(ALL),
+    EqScalar: Point(ALL), Ne: Point(ALL), NeScalar: Point(ALL), Lt: Point(ALL),
+    LtScalar: Point(ALL), Gt: Point(ALL), GtScalar: Point(ALL), Le: Point(ALL),
+    LeScalar: Point(ALL), Ge: Point(ALL), GeScalar: Point(ALL), Minimum: Point(ALL),
+    MinimumScalar: Point(ALL), Maximum: Point(ALL), MaximumScalar: Point(ALL),
+    AddScalar: Point(ALL), SubScalar: Point(ALL), MulScalar: Point(ALL), Affine: Point(ALL),
+    Add: Point(ALL), Sub: Point(ALL), Mul: Point(ALL),
+    Exp: Point(FLOAT), Log: Point(FLOAT), Log1p: Point(FLOAT), Sqrt: Point(FLOAT),
+    Recip: Point(FLOAT), Rsqrt: Point(FLOAT), Sin: Point(FLOAT), Cos: Point(FLOAT),
+    Tan: Point(FLOAT), Asin: Point(FLOAT), Acos: Point(FLOAT), Atan: Point(FLOAT),
+    Sinh: Point(FLOAT), Cosh: Point(FLOAT), Tanh: Point(FLOAT), Asinh: Point(FLOAT),
+    Acosh: Point(FLOAT), Atanh: Point(FLOAT), Erf: Point(FLOAT), Deg2Rad: Point(FLOAT),
+    Rad2Deg: Point(FLOAT), Sigmoid: Point(FLOAT), Silu: Point(FLOAT), Gelu: Point(FLOAT),
+    GeluErf: Point(FLOAT), Softplus: Point(FLOAT), DivScalar: Point(FLOAT), Pow: Point(FLOAT),
+    Hypot: Point(FLOAT), Atan2: Point(FLOAT), Powf: Point(FLOAT), LeakyRelu: Point(FLOAT),
+    Elu: Point(FLOAT), Expm1: Point(FLOAT), Div: Point(FLOAT),
+    BitwiseAnd: Point(INT), BitwiseOr: Point(INT), BitwiseXor: Point(INT),
+    BitwiseNot: Point(INT),
+    // Axis
+    Cumsum: Axis(ALL), Cumprod: Axis(ALL),
+    Softmax: Axis(FLOAT), LogSoftmax: Axis(FLOAT), MaskedSoftmax: Axis(FLOAT),
+    // Reduction
+    Sum: Reduction(ALL), SumKeepdim: Reduction(ALL), SumDims: Reduction(ALL),
+    SumAll: Reduction(ALL), Prod: Reduction(ALL), ProdKeepdim: Reduction(ALL),
+    ProdDims: Reduction(ALL), ProdAll: Reduction(ALL), Min: Reduction(ALL),
+    MinKeepdim: Reduction(ALL), MinDims: Reduction(ALL), MinAll: Reduction(ALL),
+    Max: Reduction(ALL), MaxKeepdim: Reduction(ALL), MaxDims: Reduction(ALL),
+    MaxAll: Reduction(ALL), ArgMin: Reduction(ALL), ArgMinKeepdim: Reduction(ALL),
+    ArgMax: Reduction(ALL), ArgMaxKeepdim: Reduction(ALL),
+    Mean: Reduction(FLOAT), MeanKeepdim: Reduction(FLOAT), MeanDims: Reduction(FLOAT),
+    MeanAll: Reduction(FLOAT), Var: Reduction(FLOAT), VarKeepdim: Reduction(FLOAT),
+    VarDims: Reduction(FLOAT), VarWithCorrection: Reduction(FLOAT), VarMean: Reduction(FLOAT),
+    VarMeanDims: Reduction(FLOAT), Std: Reduction(FLOAT), StdKeepdim: Reduction(FLOAT),
+    StdDims: Reduction(FLOAT), StdWithCorrection: Reduction(FLOAT), StdMean: Reduction(FLOAT),
+    StdMeanDims: Reduction(FLOAT), LogSumExp: Reduction(FLOAT), LogSumExpDims: Reduction(FLOAT),
+    LogSumExpKeepdim: Reduction(FLOAT),
+    // Structured
+    IsNan: Structured(ALL), IsInf: Structured(ALL), IsFinite: Structured(ALL),
+    ContainsNan: Structured(ALL), Copy: Structured(ALL), Cast: Structured(ALL),
+    CopyManyTo: Structured(ALL), Contiguous: Structured(ALL), ForceContiguous: Structured(ALL),
+    ToDevice: Structured(ALL), CopyTo: Structured(ALL),
+    BroadcastMatmul: Structured(FLOAT), Norm: Structured(FLOAT), NormL1: Structured(FLOAT),
+    Dot: Structured(FLOAT), Outer: Structured(FLOAT), Addmm: Structured(FLOAT),
+    Addmv: Structured(FLOAT), Addr: Structured(FLOAT), Gram: Structured(FLOAT),
+    MatrixCopy: Structured(FLOAT), Baddbmm: Structured(FLOAT), Addbmm: Structured(FLOAT),
+    BatchMv: Structured(FLOAT), BatchAddmv: Structured(FLOAT), Matmul: Structured(FLOAT),
+    LogicalNot: Structured(MASK), LogicalAnd: Structured(MASK), LogicalOr: Structured(MASK),
+    LogicalXor: Structured(MASK), Any: Structured(MASK), All: Structured(MASK),
+    AnyDim: Structured(MASK), AllDim: Structured(MASK),
+    // Join
+    Cat: Join(ALL), Stack: Join(ALL),
+    // Factory
     Zeros: Factory(ALL), Ones: Factory(ALL), ZerosLike: Factory(ALL), OnesLike: Factory(ALL),
-    Copy: Structured(ALL), Cast: Structured(ALL), CopyManyTo: Structured(ALL),
-    Contiguous: Structured(ALL), ForceContiguous: Structured(ALL), ToDevice: Structured(ALL), CopyTo: Structured(ALL),
 }
 
 pub(super) fn supported_dtypes(op: OpId) -> &'static [DType] {
     use OpId::*;
     match op {
-        BroadcastDiv => FLOAT,
-        BroadcastAdd | BroadcastSub | BroadcastMul | Reshape | ReshapeInfer | Flatten
+        Mv | BroadcastPow | BroadcastDiv => FLOAT,
+        Square | Clamp | ClampMin | ClampMax | BroadcastMinimum | BroadcastMaximum
+        | BroadcastAdd | BroadcastSub | BroadcastMul | Reshape | ReshapeInfer | Flatten
         | FlattenAll | FlattenFrom | FlattenTo => ALL,
         _ if matches!(op.definition().kind, OpKind::View) => ALL,
         _ => kernel(op).map_or(&[], |k| k.dtypes),
@@ -107,7 +164,7 @@ mod tests {
     fn device_contracts_match_capabilities() {
         check_contract::<typed::Matmul>(OpId::Matmul);
         check_contract::<typed::Add>(OpId::Add);
-        check_contract::<typed::Neg>(OpId::Neg);
+        check_contract::<typed::RoundTo>(OpId::RoundTo);
         check_contract::<special::Ones>(OpId::Ones);
         check_contract::<special::CopyManyTo>(OpId::CopyManyTo);
         check_contract::<special::Svd>(OpId::Svd);
@@ -142,8 +199,8 @@ mod tests {
         ));
         assert_eq!(before, rng.state());
         assert!(matches!(
-            <CudaDevice as Kernel<typed::Neg>>::run(([&x], (), (x.shape().clone(), F32))),
-            Err(Error::UnsupportedBackendOperation { op: "neg" })
+            <CudaDevice as Kernel<typed::RoundTo>>::run(([&x], 0, (x.shape().clone(), F32))),
+            Err(Error::UnsupportedBackendOperation { op: "round_to" })
         ));
         let offsets =
             std::iter::once_with(|| -> Result<usize> { panic!("unexpected iterator access") });
