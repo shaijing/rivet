@@ -9,6 +9,14 @@ use crate::backend::native::CpuElement;
 use crate::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 use crate::{DType, Error, Layout, Result, Shape};
 
+cpu_kernels! { KERNELS;
+    ALL => [
+        WhereCond, Minimum, Maximum, Add, Sub, Mul, Div, Neg, Abs, Eq, Ne, Lt, Le, Gt, Ge,
+        AddScalar, SubScalar, MulScalar, DivScalar, MinimumScalar, MaximumScalar,
+        EqScalar, NeScalar, LtScalar, LeScalar, GtScalar, GeScalar,
+    ],
+}
+
 impl CpuStorage {
     pub(crate) fn binary(
         &self,

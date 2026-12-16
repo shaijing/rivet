@@ -4,6 +4,12 @@ use super::utils::{BinaryElement, ValidatedValues, copy_logical};
 use crate::tensor::ops::BinaryOp;
 use crate::{Error, Layout, Result, StridedIndex};
 
+cpu_kernels! { KERNELS;
+    ALL => [
+        IndexSelect, Gather, Scatter, ScatterAdd, IndexAdd, SliceScatter, Embedding, Flip,
+    ],
+}
+
 fn aligned_from_iter<T, I>(iter: I) -> Result<AlignedBuffer<T>>
 where
     I: ExactSizeIterator<Item = Result<T>>,

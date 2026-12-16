@@ -6,6 +6,21 @@ use super::utils::{ValidatedValues, map_pair, map_single};
 use crate::tensor::ops::{Pair, Unary};
 use crate::{DType, Error, Layout, Result, StridedIndex};
 
+cpu_kernels! { KERNELS;
+    ALL => [
+        Relu, Remainder, Fmod, FloorDivide, Powi,
+    ],
+    INTEGERS => [
+        BitwiseAnd, BitwiseOr, BitwiseXor, BitwiseNot, BitwiseLeftShift,
+        BitwiseRightShift,
+    ],
+    FLOATS => [
+        Softmax, LogSoftmax, MaskedSoftmax, Sigmoid, Sin, Cos, Tan, Asin, Acos, Atan,
+        Atan2, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh, Hypot, Erf, Deg2Rad, Rad2Deg, Silu,
+        Gelu, GeluErf, LeakyRelu, Softplus,
+    ],
+}
+
 fn sigmoid(x: f64) -> f64 {
     if x >= 0.0 {
         1.0 / (1.0 + (-x).exp())

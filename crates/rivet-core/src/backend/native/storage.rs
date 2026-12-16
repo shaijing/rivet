@@ -5,6 +5,12 @@ use crate::backend::native::IntoCpuStorageBuffer;
 use crate::{DType, Error, Layout, Result};
 use half::{bf16, f16};
 
+cpu_kernels! { KERNELS;
+    ALL => [
+        Copy, Cast, CopyManyTo, Contiguous, ForceContiguous, ToDevice, CopyTo, ToDType,
+    ],
+}
+
 pub(crate) trait IntoAlignedBuffer<T> {
     fn into_aligned(self) -> Result<AlignedBuffer<T>>;
 }

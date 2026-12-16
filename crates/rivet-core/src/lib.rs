@@ -9,7 +9,10 @@ pub mod random;
 pub mod tensor;
 
 pub use allocator::TensorAllocator;
-pub use backend::{CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef};
+pub use backend::{
+    CPU_KERNELS, CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef,
+    KernelDef,
+};
 pub use error::{Error, Result};
 pub use random::Generator;
 pub use tensor::ops::{

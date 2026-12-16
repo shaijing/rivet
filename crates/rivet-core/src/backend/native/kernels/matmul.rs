@@ -5,6 +5,12 @@ use super::storage::CpuStorage;
 use crate::{Error, Layout, Result, StridedIndex};
 use half::f16;
 
+cpu_kernels! { KERNELS;
+    FLOATS => [
+        Matmul, Norm, Dot,
+    ],
+}
+
 // gemm 0.19 accumulates in f32 within each depth panel and converts the
 // result to f16 between panels. Its minimum panel depth is 512. Wider
 // products are promoted to f32 by Tensor before dispatch.

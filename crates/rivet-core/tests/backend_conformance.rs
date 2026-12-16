@@ -358,3 +358,47 @@ fn frontend_layout_validates_element_offsets() -> Result<()> {
     Layout::new(Shape::from([0]), vec![1], 99)?.validate_for_storage(0)?;
     Ok(())
 }
+
+#[test]
+fn native_kernel_registry_and_capabilities_agree() {
+    use rivet_core::{CPU_KERNELS, CpuDevice, OpKind};
+
+    let cpu = Device::Cpu;
+    assert!(cpu.kernels().eq(CPU_KERNELS.iter().flatten()));
+    for &id in OpId::ALL {
+        let kernel = cpu.kernel(id);
+        assert_eq!(kernel, CpuDevice.kernel(id));
+        assert_eq!(
+            kernel.is_none(),
+            matches!(id.definition().kind, OpKind::View | OpKind::Composite),
+            "{id}"
+        );
+        let types = cpu.supported_dtypes(id);
+        assert!(!types.is_empty(), "{id}");
+        assert_eq!(types, CpuDevice.supported_dtypes(id));
+        if let Some(k) = kernel {
+            assert_eq!(k.id, id);
+            assert_eq!(k.dtypes, types);
+            assert!(std::ptr::eq(
+                k,
+                CPU_KERNELS[id as usize].as_ref().expect("registered")
+            ));
+        }
+        for dtype in DTYPES {
+            let enabled = types.contains(&dtype);
+            assert_eq!(cpu.supports(id, dtype), enabled, "{id} {dtype:?}");
+            assert_eq!(CpuDevice.supports(id, dtype), enabled);
+            if let Some(k) = kernel {
+                assert_eq!(k.supports(dtype), enabled);
+            }
+        }
+    }
+    assert_eq!(cpu.supported_dtypes(OpId::Swap), &[DType::F32, DType::F64]);
+    assert_eq!(cpu.supported_dtypes(OpId::LogicalAnd), &[DType::U8]);
+    assert_eq!(
+        cpu.supported_dtypes(OpId::BroadcastMatmul),
+        cpu.supported_dtypes(OpId::Matmul)
+    );
+    assert!(cpu.kernel(OpId::Transpose).is_none());
+    assert!(cpu.supports(OpId::Transpose, DType::I64));
+}

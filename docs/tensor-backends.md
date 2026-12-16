@@ -156,7 +156,7 @@ backend selection outside element loops when adding a kernel.
 
 Each family declares its operations with `define_ops!` beside the Rust
 methods. The [definition](../crates/rivet-core/src/tensor/ops/definition.rs)
-records the public key, family, primary Rust method, schema, inference rule and CPU dtype support.
+records the public key, family, primary Rust method, schema and inference rule.
 The method supplies the key by default. For example, the `cast` key
 explicitly points to `Tensor::to_dtype`.
 
@@ -164,7 +164,9 @@ Add the identifier and family to `register_ops!` in
 [registry.rs](../crates/rivet-core/src/tensor/ops/registry.rs). This sets
 the enumeration order for `OpId::all()`, `OP_DEFS` and Python queries.
 The compiler checks for missing definitions, unused registrations and
-duplicate keys. CPU capability queries read the definition directly.
+duplicate keys. Register CPU support separately in the owning backend module.
+For example, the native spatial module includes `Conv2d` in the `FLOATS`
+group of its `cpu_kernels!` declaration.
 Execution still uses typed Rust methods and storage dispatch.
 
 Use `OpId::Matmul.definition()` to inspect a single entry or iterate over
@@ -181,7 +183,7 @@ For example, the spatial family declares the optional bias in the operand
 count and keeps convolution options separate.
 
 ```rust,ignore
-Conv2d => Tensor::conv2d, Float, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
+Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
 ```
 
 Use `OpId::Conv2d.definition().family.name()` for the family string.
@@ -305,11 +307,53 @@ layout-aware copying and casting. The
 [kernels](../crates/rivet-core/src/backend/native/kernels/mod.rs)
 are internal to the crate.
 
+### Kernel registrations and capabilities
+
+The [CPU registry](../crates/rivet-core/src/backend/native/registry.rs)
+assembles the backend modules' declarations into `CPU_KERNELS` at compile
+time. Each `KernelDef` records the operation ID and supported primary data
+types. Its slot is indexed by the same `OpId` as `OP_DEFS`. This includes
+factories, transfers, exclusive operations and operations currently implemented
+by typed tensor methods over CPU storage. The table describes capabilities.
+Execution continues through the typed methods and storage dispatch.
+
+Views and composites have empty slots. CPU views support all storage types,
+and composite operations have explicit dtype rules in the CPU registry.
+Use `supports` or `supported_dtypes` to check whether an operation is available.
+Use `kernel` and `kernels` to inspect direct registrations.
+
+```rust
+use rivet_core::{CPU_KERNELS, DType, Device, OpId};
+
+let cpu = Device::Cpu;
+let kernel = cpu.kernel(OpId::Matmul).expect("registered CPU matrix product");
+assert_eq!(Some(kernel), CPU_KERNELS[OpId::Matmul as usize].as_ref());
+assert!(kernel.supports(DType::F32));
+assert!(cpu.kernel(OpId::Transpose).is_none());
+assert!(cpu.supported_dtypes(OpId::Transpose).contains(&DType::I64));
+```
+
+```python
+from rivet import Tensor
+
+x = Tensor.ones((1,))
+kernels = dict(x.kernel_definitions())
+assert "transpose" not in kernels
+assert "int64" in x.supported_dtypes("transpose")
+assert x.supported_dtypes("broadcast_matmul") == kernels["matmul"]
+```
+
+When adding a new kernel family, include its declaration in
+[`kernels::FAMILIES`](../crates/rivet-core/src/backend/native/kernels/mod.rs).
+Compilation checks that every direct CPU registration appears exactly once
+and every composite has a dtype rule. Views need no CPU registration.
+
 ## Adding a backend
 
 1. Implement allocation, capability queries and synchronization on
-   [BackendDevice](../crates/rivet-core/src/backend/mod.rs). The default query
-   reports no capabilities. Synchronization must surface deferred errors.
+   [BackendDevice](../crates/rivet-core/src/backend/mod.rs). Implement `kernel` for direct
+   registrations and `supported_dtypes` to include views and composites.
+   The default kernel lookup returns `None`. Synchronization must surface deferred errors.
    CPU completes work synchronously.
 2. Implement [BackendStorage](../crates/rivet-core/src/backend/mod.rs) for
    the concrete allocation. `try_clone` preserves the entire allocation for

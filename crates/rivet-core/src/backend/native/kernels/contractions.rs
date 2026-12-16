@@ -4,6 +4,12 @@ use super::math::FloatElement;
 use crate::backend::native::CpuElement;
 use crate::{CpuStorage, DType, Layout, Result};
 
+cpu_kernels! { KERNELS;
+    FLOATS => [
+        Tensordot, LayerNorm, RmsNorm,
+    ],
+}
+
 type Input<'a> = (&'a CpuStorage, &'a Layout);
 
 pub(crate) fn feature_norm(

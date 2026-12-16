@@ -7,6 +7,12 @@ use super::{
 use crate::backend::native::CpuElement;
 use crate::{BinaryOp, Error, Layout, Result};
 
+cpu_kernels! { KERNELS;
+    ALL => [
+        SliceAssign, SliceFill, GatherNd, ScatterNd, SelectAssign, RepeatInterleaveCounts,
+    ],
+}
+
 /// Read integer coordinates exactly, including large signed labels.
 pub(crate) fn coordinate(values: CpuStorageRef<'_>, offset: usize) -> Result<i64> {
     macro_rules! read {

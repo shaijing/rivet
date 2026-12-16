@@ -7,6 +7,20 @@ use crate::tensor::ops::{Aggregate, Reduction, Scan};
 use crate::{Error, Layout, Result, StridedIndex};
 
 use crate::tensor::ops::element::Number;
+
+cpu_kernels! { KERNELS;
+    FLOATS => [
+        LogSumExp, LogSumExpDims, LogSumExpKeepdim,
+    ],
+    ALL => [
+        Sum, Mean, Min, Max, Var, Std, VarMean, StdMean, Prod, Cumsum, Cumprod, Cummin,
+        Cummax, ArgMin, ArgMax, SumAll, SumKeepdim, MinAll, MinKeepdim, MaxAll,
+        MaxKeepdim, MeanAll, MeanKeepdim, MeanDims, ArgMinKeepdim, ArgMaxKeepdim, ProdAll,
+        ProdDims, ProdKeepdim, StdDims, StdKeepdim, StdMeanDims, StdWithCorrection,
+        VarDims, VarKeepdim, VarMeanDims, VarWithCorrection,
+    ],
+}
+
 // Dispatch once per operation, with no scalar type checks in the inner loop.
 macro_rules! dispatch {
     ($input:expr, $kernel:ident, $($args:expr),*) => {

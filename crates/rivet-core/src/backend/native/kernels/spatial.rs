@@ -5,6 +5,16 @@ use crate::backend::native::{CpuElement, CpuInput, CpuOutput};
 use crate::{DType, Error, Layout, Pool2dOptions, Result, SpatialLayout};
 use std::ops::Range;
 
+cpu_kernels! { KERNELS;
+    ALL => [
+        MaxPool2d, AdaptiveMaxPool2d, Interpolate1d, Interpolate2d, Fold, Fold2d,
+    ],
+    FLOATS => [
+        AvgPool2d, AdaptiveAvgPool2d, GridSample2d, Conv1d, Conv2d, ConvTranspose1d,
+        ConvTranspose2d,
+    ],
+}
+
 macro_rules! dispatch {
     ($tensor:expr, |$t:ident| $body:expr) => {{
         macro_rules! run {

@@ -5,6 +5,12 @@ use super::utils::ValidatedValues;
 use crate::backend::native::CpuElement;
 use crate::{Layout, PadMode, Result, Shape};
 
+cpu_kernels! { KERNELS;
+    ALL => [
+        MaskFill, Pad, StackPadded, PadConstant, PadWithSame, PadWithZeros,
+    ],
+}
+
 #[derive(Clone, Copy)]
 enum Mode<T> {
     Constant(T),

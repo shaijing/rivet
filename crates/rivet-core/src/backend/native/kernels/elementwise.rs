@@ -5,6 +5,15 @@ use crate::tensor::ops::ElementwiseOp;
 use crate::{DType, Error, Layout, Result};
 use half::{bf16, f16};
 
+cpu_kernels! { KERNELS;
+    FLOATS => [
+        Exp, Log, Log1p, Expm1, Sqrt, Recip, Rsqrt, Pow, Powf, Elu,
+    ],
+    ALL => [
+        Floor, Ceil, RoundTo, Trunc, Sign, Affine,
+    ],
+}
+
 fn round_integer(value: i128, scale: i128) -> i128 {
     let quotient = value / scale;
     let twice = 2 * (value % scale).abs();

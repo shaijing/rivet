@@ -8,6 +8,12 @@ use crate::{DType, Error, FftNorm, Result, StftOptions, StridedIndex};
 use rustfft::{Fft, FftNum, FftPlanner, num_complex::Complex};
 use std::sync::Arc;
 
+cpu_kernels! { KERNELS;
+    F32_F64 => [
+        Fft, FftComplex, Ifft, Rfft, Irfft, Stft,
+    ],
+}
+
 fn workspace<T: FftNum>(len: usize) -> Result<Vec<Complex<T>>> {
     let mut values = Vec::new();
     values

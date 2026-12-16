@@ -6,6 +6,19 @@ use crate::tensor::ops::Tolerance;
 use crate::{Error, Layout, Result, Shape, StridedIndex};
 use half::{bf16, f16};
 
+cpu_kernels! { KERNELS;
+    MASK => [
+        LogicalNot, LogicalAnd, LogicalOr, LogicalXor, Any, All, AnyDim, AllDim,
+    ],
+    INTEGERS => [
+        OneHot, OneHotFill, OneHotAs,
+    ],
+    ALL => [
+        IsNan, IsInf, IsFinite, ContainsNan, MaskSelect, Argwhere, NanToNum, IsClose,
+        AllClose,
+    ],
+}
+
 macro_rules! dispatch {
     ($storage:expr, |$values:ident| $body:expr) => {
         match $storage {

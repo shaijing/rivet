@@ -588,6 +588,33 @@ impl PyTensor {
         Ok(def.schema.inputs.accepts(count))
     }
 
+    /// Direct backend implementations in registry order, with their data dtypes.
+    fn kernel_definitions(&self) -> Vec<(&'static str, Vec<&'static str>)> {
+        self.inner
+            .device()
+            .kernels()
+            .map(|k| {
+                (
+                    k.id.name(),
+                    k.dtypes.iter().copied().map(DType::name).collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// Supported primary data types, including views and composites.
+    fn supported_dtypes(&self, op: &str) -> PyResult<Vec<&'static str>> {
+        let id = op.parse::<OpId>().map_err(input_error)?;
+        Ok(self
+            .inner
+            .device()
+            .supported_dtypes(id)
+            .iter()
+            .copied()
+            .map(DType::name)
+            .collect())
+    }
+
     /// Registered operations supported on this device for the given or current dtype.
     #[pyo3(signature = (dtype=None))]
     fn supported_ops(&self, dtype: Option<&str>) -> PyResult<Vec<&'static str>> {

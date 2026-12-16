@@ -1,5 +1,9 @@
 //! Native CPU allocation, storage and typed kernels.
 
+#[macro_use]
+mod registry;
+pub use registry::CPU_KERNELS;
+
 pub(crate) mod buffer;
 mod device;
 mod dtype;

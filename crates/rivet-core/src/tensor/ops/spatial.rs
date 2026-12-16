@@ -5,22 +5,22 @@ use crate::tensor::storage::spatial;
 use crate::{Error, Result};
 
 crate::tensor::ops::define_ops! { Spatial;
-    MaxPool2d => Tensor::max_pool2d, Any, Kernel, Fixed(1) -> Tensor [options] => spatial_op;
-    AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Any, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op;
-    Interpolate1d => Tensor::interpolate1d, Any, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op;
-    Interpolate2d => Tensor::interpolate2d, Any, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op;
-    UpsampleNearest1d => Tensor::upsample_nearest1d, Any, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op;
-    UpsampleNearest2d => Tensor::upsample_nearest2d, Any, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op;
-    Fold => Tensor::fold, Any, Kernel, Fixed(1) -> Tensor [dim, output_size, step] => spatial_op;
-    Fold2d => Tensor::fold2d, Any, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options] => spatial_op;
-    AvgPool2d => Tensor::avg_pool2d, Float, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op;
-    AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Float, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op;
-    UpsampleBilinear2d => Tensor::upsample_bilinear2d, Float, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op;
-    GridSample2d => Tensor::grid_sample_2d, Float, Kernel, Fixed(2) -> Tensor [options] => spatial_op;
-    Conv1d => Tensor::conv1d, Float, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
-    Conv2d => Tensor::conv2d, Float, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
-    ConvTranspose1d => Tensor::conv_transpose1d, Float, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
-    ConvTranspose2d => Tensor::conv_transpose2d, Float, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
+    MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op;
+    AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op;
+    Interpolate1d => Tensor::interpolate1d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op;
+    Interpolate2d => Tensor::interpolate2d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op;
+    UpsampleNearest1d => Tensor::upsample_nearest1d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op;
+    UpsampleNearest2d => Tensor::upsample_nearest2d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op;
+    Fold => Tensor::fold, Kernel, Fixed(1) -> Tensor [dim, output_size, step] => spatial_op;
+    Fold2d => Tensor::fold2d, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options] => spatial_op;
+    AvgPool2d => Tensor::avg_pool2d, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op;
+    AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op;
+    UpsampleBilinear2d => Tensor::upsample_bilinear2d, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op;
+    GridSample2d => Tensor::grid_sample_2d, Kernel, Fixed(2) -> Tensor [options] => spatial_op;
+    Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
+    Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
+    ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
+    ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op;
 }
 
 mod options;

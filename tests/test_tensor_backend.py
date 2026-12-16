@@ -209,3 +209,25 @@ def test_operation_schema_signatures():
     assert Tensor.op_schema("swap")["kind"] == "in_place"
     assert Tensor.op_schema("add_scalar")["kind"] == "kernel"
     assert Tensor.op_schema("atan2_scalar")["kind"] == "composite"
+
+
+def test_kernel_definitions_and_inverse_capabilities():
+    x = Tensor.ones((1,))
+    kernels = dict(x.kernel_definitions())
+    assert list(kernels) == [
+        op for op in Tensor.op_names()
+        if Tensor.op_schema(op)["kind"] not in {"view", "composite"}
+    ]
+    assert kernels["matmul"] == ["bfloat16", "float16", "float32", "float64"]
+    assert kernels["axpy"] == ["float32", "float64"]
+    assert kernels["logical_and"] == ["uint8"]
+    assert x.supported_dtypes("broadcast_matmul") == kernels["matmul"]
+    assert set(x.supported_dtypes("transpose")) == set(DTYPES)
+    for op in Tensor.op_names():
+        types = x.supported_dtypes(op)
+        assert len(types) == len(set(types))
+        assert set(types) == {dtype for dtype in DTYPES if x.supports(op, dtype)}
+        if op in kernels:
+            assert kernels[op] == types
+    with pytest.raises(ValueError):
+        x.supported_dtypes("unknown_op")

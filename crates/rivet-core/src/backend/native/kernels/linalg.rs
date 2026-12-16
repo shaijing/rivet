@@ -5,6 +5,17 @@ use crate::backend::native::IntoCpuStorageBuffer;
 use crate::{Error, Layout, Result};
 use std::ops::{Add, Div, Mul, Sub};
 
+cpu_kernels! { KERNELS;
+    F32_F64 => [
+        NormL1, Outer, Addmm, Addmv, Addr, Gram, SymmetricMatmul, SymmetricMv,
+        TriangularSolve, Axpy, Scale, SymmetricRank1Update, SymmetricRank2Update,
+        GramUpdate, SymmetricRank2kUpdate, Baddbmm, Addbmm, SymmetricMatmulWithSide,
+        TriangularMatmul, TriangularMatmulWithOptions, TriangularMv,
+        TriangularSolveWithOptions, MatrixCopy, ArgMaxAbs, Axpby, CopyFrom, Rotate, Swap,
+        BatchMv, BatchAddmv, BatchTriangularSolve, BatchTriangularSolveVector,
+    ],
+}
+
 mod batch_solve;
 mod batched;
 pub(crate) use batch_solve::{triangular_batch, triangular_batch_into};

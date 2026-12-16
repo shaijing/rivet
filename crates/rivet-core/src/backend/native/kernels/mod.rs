@@ -22,3 +22,20 @@ pub(crate) mod reductions;
 pub(crate) mod spatial;
 pub(crate) mod spectral;
 pub(crate) mod utils;
+
+pub(super) const FAMILIES: &[&[crate::backend::KernelDef]] = &[
+    advanced::KERNELS,
+    contractions::KERNELS,
+    dispatch::KERNELS,
+    elementwise::KERNELS,
+    index::KERNELS,
+    linalg::KERNELS,
+    masks::KERNELS,
+    matmul::KERNELS,
+    numerics::KERNELS,
+    ordering::KERNELS,
+    padding::KERNELS,
+    reductions::KERNELS,
+    spatial::KERNELS,
+    spectral::KERNELS,
+];

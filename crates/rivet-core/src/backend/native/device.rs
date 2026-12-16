@@ -4,6 +4,19 @@ use crate::backend::BackendDevice;
 use crate::{DType, OpId, Result, Shape};
 use half::{bf16, f16};
 
+cpu_kernels! { KERNELS;
+    ALL => [
+        Full, Arange, FullLike, Eye, Linspace, RandPerm, Multinomial, TrilMask, TriuMask,
+        Zeros, Ones, ZerosLike, OnesLike, ArangeStep,
+    ],
+    INTEGERS => [
+        RandInt,
+    ],
+    FLOATS => [
+        Rand, Randn, RandLike, RandnLike, Logspace,
+    ],
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CpuDevice;
 
@@ -16,8 +29,12 @@ fn filled<T: Copy>(value: T, count: usize) -> Result<AlignedBuffer<T>> {
 impl BackendDevice for CpuDevice {
     type Storage = CpuStorage;
 
-    fn supports(&self, op: OpId, dtype: DType) -> bool {
-        op.definition().cpu_dtypes.supports(dtype)
+    fn kernel(&self, op: OpId) -> Option<&'static crate::backend::KernelDef> {
+        super::CPU_KERNELS[op as usize].as_ref()
+    }
+
+    fn supported_dtypes(&self, op: OpId) -> &'static [DType] {
+        super::registry::supported_dtypes(op)
     }
 
     fn synchronize(&self) -> Result<()> {

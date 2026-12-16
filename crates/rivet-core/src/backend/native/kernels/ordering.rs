@@ -7,6 +7,14 @@ use crate::tensor::ops::{Order, Outputs};
 use crate::{Error, Layout, Result, StridedIndex};
 use std::cmp::Ordering;
 
+cpu_kernels! { KERNELS;
+    ALL => [
+        Argsort, Sort, SortWithIndices, TopK, TopKWithIndices, ArgTopK, MinWithIndices,
+        MaxWithIndices, Median, MedianWithIndices, Quantile, Percentile, NanMin, NanMax,
+        NanSum, NanMean, ArgsortLastDim,
+    ],
+}
+
 impl CpuStorage {
     pub(crate) fn order(
         &self,

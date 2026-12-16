@@ -3,10 +3,10 @@ use crate::{DType, Error, Layout, Result, Shape, TensorElement};
 use half::{bf16, f16};
 
 crate::tensor::ops::define_ops! { Basic;
-    RdivScalar => Tensor::rdiv_scalar, Any, Composite, Fixed(1) -> Tensor [lhs] => preserve;
-    RsubScalar => Tensor::rsub_scalar, Any, Composite, Fixed(1) -> Tensor [lhs] => preserve;
-    PowiScalar => Tensor::powi_scalar, Any, Composite, Fixed(1) -> Tensor [exponent] => preserve;
-    SqueezeAll => Tensor::squeeze_all, Any, View, Fixed(1) -> Tensor [] => view;
+    RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve;
+    RsubScalar => Tensor::rsub_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve;
+    PowiScalar => Tensor::powi_scalar, Composite, Fixed(1) -> Tensor [exponent] => preserve;
+    SqueezeAll => Tensor::squeeze_all, View, Fixed(1) -> Tensor [] => view;
 }
 
 impl Tensor {

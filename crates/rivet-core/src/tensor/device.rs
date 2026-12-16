@@ -46,6 +46,25 @@ impl Device {
         }
     }
 
+    /// Look up a direct backend implementation. Views and composites have none.
+    pub fn kernel(&self, op: OpId) -> Option<&'static crate::backend::KernelDef> {
+        match self {
+            Self::Cpu => CpuDevice.kernel(op),
+        }
+    }
+
+    /// Direct backend implementations in the public operation order.
+    pub fn kernels(&self) -> impl Iterator<Item = &'static crate::backend::KernelDef> + '_ {
+        OpId::ALL.iter().filter_map(|&id| self.kernel(id))
+    }
+
+    /// All supported primary data types, including views and composites.
+    pub fn supported_dtypes(&self, op: OpId) -> &'static [DType] {
+        match self {
+            Self::Cpu => CpuDevice.supported_dtypes(op),
+        }
+    }
+
     /// Query support for a data dtype. Shapes and auxiliary inputs are
     /// validated separately when the operation runs.
     pub fn supports(&self, op: OpId, dtype: DType) -> bool {

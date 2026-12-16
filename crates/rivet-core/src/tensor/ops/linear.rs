@@ -6,18 +6,18 @@ use crate::tensor::ValidatedValues;
 use crate::{DType, Device, Error, Layout, Result, Shape};
 
 crate::tensor::ops::define_ops! { Linear;
-    Diagonal => Tensor::diagonal, Any, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear;
-    Diag => Tensor::diag, Any, Composite, Fixed(1) -> Tensor [offset] => linear;
-    Trace => Tensor::trace, Any, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear;
-    Tril => Tensor::tril, Any, Kernel, Fixed(1) -> Tensor [diagonal] => linear;
-    Triu => Tensor::triu, Any, Kernel, Fixed(1) -> Tensor [diagonal] => linear;
-    TrilMask => Tensor::tril_mask, Any, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory;
-    TriuMask => Tensor::triu_mask, Any, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory;
-    Cross => Tensor::cross, Any, Kernel, Fixed(2) -> Tensor [dim] => linear;
-    VectorNorm => Tensor::vector_norm, Float, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce;
-    Normalize => Tensor::normalize, Float, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve;
-    CosineSimilarity => Tensor::cosine_similarity, Float, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce;
-    Cov => Tensor::cov, Float, Kernel, Fixed(1) -> Tensor [dim, correction] => linear;
+    Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear;
+    Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear;
+    Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear;
+    Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear;
+    Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear;
+    TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory;
+    TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory;
+    Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear;
+    VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce;
+    Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve;
+    CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce;
+    Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear;
 }
 
 impl Tensor {

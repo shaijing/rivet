@@ -4,18 +4,18 @@ use crate::{DType, Error, Result, TensorElement};
 
 macro_rules! numeric_ops {
     (
-        unary { $($u:ident => $name:ident, $ut:ident;)+ }
-        pair { $($p:ident, $ps:ident => $pair:ident, $scalar:ident, $pt:ident;)+ }
+        unary { $($u:ident => $name:ident;)+ }
+        pair { $($p:ident, $ps:ident => $pair:ident, $scalar:ident;)+ }
     ) => {
         super::define_ops! { Numerics;
-            Softmax => Tensor::softmax, Float, Kernel, Fixed(1) -> Tensor [dim] => preserve;
-            LogSoftmax => Tensor::log_softmax, Float, Kernel, Fixed(1) -> Tensor [dim] => preserve;
-            MaskedSoftmax => Tensor::masked_softmax, Float, Kernel, Fixed(2) -> Tensor [dim] => special;
-            LeakyRelu => Tensor::leaky_relu, Float, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve;
-            Powi => Tensor::powi, Any, Kernel, Fixed(2) -> Tensor [] => special;
-            $($u => Tensor::$name, $ut, Kernel, Fixed(1) -> Tensor [] => preserve;)+
-            $($p => Tensor::$pair, $pt, Kernel, Fixed(2) -> Tensor [] => broadcast;
-              $ps => Tensor::$scalar, $pt, Composite, Fixed(1) -> Tensor [value] => preserve;)+
+            Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve;
+            LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve;
+            MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special;
+            LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve;
+            Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special;
+            $($u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve;)+
+            $($p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast;
+              $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve;)+
         }
 
         #[derive(Clone, Copy)]
@@ -48,40 +48,40 @@ macro_rules! numeric_ops {
 
 numeric_ops! {
     unary {
-        Sigmoid => sigmoid, Float;
-        Sin => sin, Float;
-        Cos => cos, Float;
-        Tan => tan, Float;
-        Asin => asin, Float;
-        Acos => acos, Float;
-        Atan => atan, Float;
-        Sinh => sinh, Float;
-        Cosh => cosh, Float;
-        Tanh => tanh, Float;
-        Asinh => asinh, Float;
-        Acosh => acosh, Float;
-        Atanh => atanh, Float;
-        Erf => erf, Float;
-        Deg2Rad => deg2rad, Float;
-        Rad2Deg => rad2deg, Float;
-        Relu => relu, Any;
-        Silu => silu, Float;
-        Gelu => gelu, Float;
-        GeluErf => gelu_erf, Float;
-        Softplus => softplus, Float;
-        BitwiseNot => bitwise_not, Int;
+        Sigmoid => sigmoid;
+        Sin => sin;
+        Cos => cos;
+        Tan => tan;
+        Asin => asin;
+        Acos => acos;
+        Atan => atan;
+        Sinh => sinh;
+        Cosh => cosh;
+        Tanh => tanh;
+        Asinh => asinh;
+        Acosh => acosh;
+        Atanh => atanh;
+        Erf => erf;
+        Deg2Rad => deg2rad;
+        Rad2Deg => rad2deg;
+        Relu => relu;
+        Silu => silu;
+        Gelu => gelu;
+        GeluErf => gelu_erf;
+        Softplus => softplus;
+        BitwiseNot => bitwise_not;
     }
     pair {
-        Atan2, Atan2Scalar => atan2, atan2_scalar, Float;
-        Hypot, HypotScalar => hypot, hypot_scalar, Float;
-        Remainder, RemainderScalar => remainder, remainder_scalar, Any;
-        Fmod, FmodScalar => fmod, fmod_scalar, Any;
-        FloorDivide, FloorDivideScalar => floor_divide, floor_divide_scalar, Any;
-        BitwiseAnd, BitwiseAndScalar => bitwise_and, bitwise_and_scalar, Int;
-        BitwiseOr, BitwiseOrScalar => bitwise_or, bitwise_or_scalar, Int;
-        BitwiseXor, BitwiseXorScalar => bitwise_xor, bitwise_xor_scalar, Int;
-        BitwiseLeftShift, BitwiseLeftShiftScalar => bitwise_left_shift, bitwise_left_shift_scalar, Int;
-        BitwiseRightShift, BitwiseRightShiftScalar => bitwise_right_shift, bitwise_right_shift_scalar, Int;
+        Atan2, Atan2Scalar => atan2, atan2_scalar;
+        Hypot, HypotScalar => hypot, hypot_scalar;
+        Remainder, RemainderScalar => remainder, remainder_scalar;
+        Fmod, FmodScalar => fmod, fmod_scalar;
+        FloorDivide, FloorDivideScalar => floor_divide, floor_divide_scalar;
+        BitwiseAnd, BitwiseAndScalar => bitwise_and, bitwise_and_scalar;
+        BitwiseOr, BitwiseOrScalar => bitwise_or, bitwise_or_scalar;
+        BitwiseXor, BitwiseXorScalar => bitwise_xor, bitwise_xor_scalar;
+        BitwiseLeftShift, BitwiseLeftShiftScalar => bitwise_left_shift, bitwise_left_shift_scalar;
+        BitwiseRightShift, BitwiseRightShiftScalar => bitwise_right_shift, bitwise_right_shift_scalar;
     }
 }
 

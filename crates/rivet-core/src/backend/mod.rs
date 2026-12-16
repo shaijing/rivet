@@ -2,9 +2,14 @@
 //! Storage owns the allocation. A transfer reads only logical elements in
 //! row-major order and produces independent storage on the destination.
 
+mod definition;
 pub mod native;
 
-pub use native::{CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef};
+pub use definition::KernelDef;
+
+pub use native::{
+    CPU_KERNELS, CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef,
+};
 
 use crate::{DType, Error, Layout, OpId, Result, Shape, TensorElement};
 
@@ -31,9 +36,18 @@ pub trait BackendStorage: Send + Sync + Sized + 'static {
 pub trait BackendDevice: Clone + Send + Sync + 'static {
     type Storage: BackendStorage<Device = Self>;
 
-    /// Return false unless the backend implements the operation for this dtype.
-    fn supports(&self, _op: OpId, _dtype: DType) -> bool {
-        false
+    /// A direct implementation, if registered on this device.
+    fn kernel(&self, _op: OpId) -> Option<&'static KernelDef> {
+        None
+    }
+
+    /// Backends can also advertise views and composite operations.
+    fn supported_dtypes(&self, op: OpId) -> &'static [DType] {
+        self.kernel(op).map_or(&[], |kernel| kernel.dtypes)
+    }
+
+    fn supports(&self, op: OpId, dtype: DType) -> bool {
+        self.supported_dtypes(op).contains(&dtype)
     }
 
     /// Wait for work on this device, propagating deferred errors.
