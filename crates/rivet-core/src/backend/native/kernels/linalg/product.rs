@@ -1,6 +1,42 @@
 //! Matrix products and vector updates.
 use super::*;
 
+// Production uses BLAS only for matrix-vector products. Benchmarks can
+// force either implementation independently of the production policy.
+#[derive(Clone, Copy)]
+enum ProductKernel {
+    Auto,
+    #[cfg(feature = "bench-internals")]
+    Gemm,
+    #[cfg(feature = "bench-internals")]
+    Blas,
+}
+
+impl ProductKernel {
+    fn use_blas(self, columns: usize) -> bool {
+        match self {
+            Self::Auto => columns == 1,
+            #[cfg(feature = "bench-internals")]
+            Self::Gemm => false,
+            #[cfg(feature = "bench-internals")]
+            Self::Blas => true,
+        }
+    }
+}
+
+#[test]
+fn default_blas_dispatch_is_limited_to_gemv() {
+    assert!(ProductKernel::Auto.use_blas(1));
+    for columns in [2, 128, 1024] {
+        assert!(!ProductKernel::Auto.use_blas(columns));
+    }
+    #[cfg(feature = "bench-internals")]
+    {
+        assert!(ProductKernel::Blas.use_blas(128));
+        assert!(!ProductKernel::Gemm.use_blas(1));
+    }
+}
+
 pub(crate) fn addmm<T: LinearFloat>(
     lhs: Input<'_, T>,
     rhs: Input<'_, T>,
@@ -8,7 +44,7 @@ pub(crate) fn addmm<T: LinearFloat>(
     alpha: f64,
     beta: f64,
 ) -> Result<AlignedBuffer<T>> {
-    addmm_impl(lhs, rhs, add, alpha, beta, true)
+    addmm_impl(lhs, rhs, add, alpha, beta, ProductKernel::Auto)
 }
 
 #[cfg(feature = "bench-internals")]
@@ -16,7 +52,15 @@ pub(crate) fn matmul_gemm<T: LinearFloat>(
     lhs: Input<'_, T>,
     rhs: Input<'_, T>,
 ) -> Result<AlignedBuffer<T>> {
-    addmm_impl(lhs, rhs, None, 1.0, 0.0, false)
+    addmm_impl(lhs, rhs, None, 1.0, 0.0, ProductKernel::Gemm)
+}
+
+#[cfg(feature = "bench-internals")]
+pub(crate) fn matmul_blas<T: LinearFloat>(
+    lhs: Input<'_, T>,
+    rhs: Input<'_, T>,
+) -> Result<AlignedBuffer<T>> {
+    addmm_impl(lhs, rhs, None, 1.0, 0.0, ProductKernel::Blas)
 }
 
 fn addmm_impl<T: LinearFloat>(
@@ -25,7 +69,7 @@ fn addmm_impl<T: LinearFloat>(
     add: Option<Input<'_, T>>,
     alpha: f64,
     beta: f64,
-    prefer_blas: bool,
+    kernel: ProductKernel,
 ) -> Result<AlignedBuffer<T>> {
     let [m, k] = *lhs.layout.dims() else {
         return Err(Error::InvalidRank {
@@ -64,7 +108,7 @@ fn addmm_impl<T: LinearFloat>(
                     ptr,
                     alpha,
                     zero,
-                    prefer_blas,
+                    kernel,
                     gemm::Parallelism::Rayon(0),
                 )
             })
@@ -145,7 +189,7 @@ pub(super) fn multiply_scaled<T: LinearFloat>(
             output.as_mut_ptr(),
             alpha,
             beta,
-            true,
+            ProductKernel::Auto,
             gemm::Parallelism::Rayon(0),
         )
     } {
@@ -179,10 +223,10 @@ unsafe fn try_product<T: LinearFloat>(
     output: *mut T,
     alpha: T,
     beta: T,
-    prefer_blas: bool,
+    kernel: ProductKernel,
     parallelism: gemm::Parallelism,
 ) -> bool {
-    if prefer_blas && unsafe { T::native_product(product, output, alpha, beta) } {
+    if kernel.use_blas(product.n) && unsafe { T::native_product(product, output, alpha, beta) } {
         return true;
     }
     let Product { lhs, rhs, m, n, k } = *product;

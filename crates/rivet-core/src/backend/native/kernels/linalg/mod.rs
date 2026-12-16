@@ -22,9 +22,9 @@ use batch_product::{batched, batched_fused, batched_into};
 use batch_solve::{triangular_batch, triangular_batch_into};
 use batched::StridedBatch;
 pub(crate) use product::addmm;
-#[cfg(feature = "bench-internals")]
-pub(crate) use product::matmul_gemm;
 use product::{addmv, axpy, multiply, multiply_scaled, norm_l1, outer, scale};
+#[cfg(feature = "bench-internals")]
+pub(crate) use product::{matmul_blas, matmul_gemm};
 use scalar::{matrix, matrix_strides};
 use std::ops::{Add, Div, Mul, Sub};
 use structured::{gram, gram_into, symmetric, triangular};

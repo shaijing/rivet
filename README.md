@@ -447,10 +447,9 @@ and build commands. Prebuilt Python wheels bundle the runtime libraries.
   the vcpkg `installed/x64-windows/bin` directory with `os.add_dll_directory()`
   before importing Rivet and keep the returned handle open.
 
-The Rust and BLAS paths both support CPU F32/F64 matrices,
-including offset, transposed, and padded views. Regular layouts use native
-kernels directly; other layouts use typed fallback loops without input copies.
-A single output column (including `mv`) uses `sgemv`/`dgemv`. F32/F64
+Rust `gemm` handles CPU F32/F64 matrix multiplication, including offset,
+transposed, and padded views. A single output column (including `mv`)
+uses `sgemv`/`dgemv` when the layout permits it. F32/F64
 `dot` and `norm` use native vector reductions for supported layouts: `dot`
 accepts positive-stride vectors, while `norm` also accepts contiguous tensors
 of any rank. F32 `dot` uses `dsdot` to retain double-precision accumulation.
@@ -479,7 +478,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core \
   --bench blas_ops
 ```
 
-Compare the original GEMM kernel and the BLAS kernel side by side in one
+Compare the Rust GEMM kernel and the BLAS kernel side by side in one
 process, including identical checks and aligned output allocation:
 
 ```bash
@@ -488,7 +487,7 @@ RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 ```
 
 The benchmark checks matching results before timing square, rectangular, and
-matrix-vector shapes. `gemm` uses the original Rayon policy; the command fixes
+matrix-vector shapes. `gemm` uses Rayon. The command fixes
 Rayon and BLAS to one thread. For a parallel comparison, set both thread
 counts to the same value. Inputs are
 allocated once; every measured call allocates a fresh output. Criterion's
@@ -609,8 +608,10 @@ half GEMM kernel for inner depths up to 512, where the sums fit one FP32
 accumulation panel. Deeper F16 and all BF16 products accumulate through FP32
 GEMM and round to the input dtype after the product.
 
-F32/F64 products try CBLAS for representable layouts, then use the strided GEMM
-kernel before the scalar fallback. Regular batches of small independent GEMM
+CPU F32/F64 matrix products use the Rust `gemm` crate by default, including
+batched products and in-place updates. Single-column products use CBLAS GEMV
+when the layout permits it and otherwise use Rust `gemm`. A scalar fallback
+handles strides outside the kernel range. Regular batches of small independent GEMM
 products can parallelize across batch entries. Wide RHS triangular solves use
 GEMM updates between diagonal panels when native triangular solve is unavailable.
 

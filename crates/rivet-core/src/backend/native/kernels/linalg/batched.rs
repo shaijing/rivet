@@ -1,6 +1,4 @@
-//! Allocation-free traversal of matrix batches. This uses the linked BLAS
-//! provider's ordinary GEMM/GEMV entry points, so it also works through
-//! FlexiBLAS and does not require vendor-specific batch symbols.
+//! Batched Rust GEMM with BLAS GEMV for compatible single-column products.
 use super::*;
 use rayon::prelude::*;
 
@@ -226,7 +224,10 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
         true
     }
 
-    pub(super) fn native_parameters(&self) -> Option<NativeParameters> {
+    pub(super) fn gemv_parameters(&self) -> Option<GemvParameters> {
+        if self.n != 1 {
+            return None;
+        }
         let rank = self.lhs.layout.dims().len();
         let (ta, lda) = matrix_strides(
             self.m,
@@ -234,18 +235,9 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
             self.lhs.layout.stride()[rank - 2],
             self.lhs.layout.stride()[rank - 1],
         )?;
-        let (tb, ldb) = matrix_strides(
-            self.k,
-            self.n,
-            self.rhs.layout.stride()[rank - 2],
-            self.rhs.layout.stride()[rank - 1],
-        )?;
-        let (m, n, k) = (
-            CBlasInt::try_from(self.m).ok()?,
-            CBlasInt::try_from(self.n).ok()?,
-            CBlasInt::try_from(self.k).ok()?,
-        );
-        let vector_step = if self.n == 1 && self.k > 1 {
+        let m = CBlasInt::try_from(self.m).ok()?;
+        let k = CBlasInt::try_from(self.k).ok()?;
+        let vector_step = if self.k > 1 {
             CBlasInt::try_from(self.rhs.layout.stride()[rank - 2]).ok()?
         } else {
             1
@@ -258,14 +250,9 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
         } else {
             (k, m)
         };
-        Some(NativeParameters {
+        Some(GemvParameters {
             ta,
-            tb,
             lda,
-            ldb,
-            m,
-            n,
-            k,
             vector_rows,
             vector_cols,
             vector_step,
@@ -273,14 +260,9 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
     }
 }
 
-pub(super) struct NativeParameters {
+pub(super) struct GemvParameters {
     pub(super) ta: CBlasTranspose,
-    pub(super) tb: CBlasTranspose,
     pub(super) lda: CBlasInt,
-    pub(super) ldb: CBlasInt,
-    pub(super) m: CBlasInt,
-    pub(super) n: CBlasInt,
-    pub(super) k: CBlasInt,
     pub(super) vector_rows: CBlasInt,
     pub(super) vector_cols: CBlasInt,
     pub(super) vector_step: CBlasInt,
@@ -338,13 +320,19 @@ mod tests {
             .build()
             .unwrap();
         for (count, m, k, n) in [(64, 16, 16, 19), (512, 8, 8, 8), (8, 64, 64, 64)] {
-            // The RHS has two stepped axes, which makes both builds use GEMM.
+            // Exercise stepped RHS strides as well as contiguous batches.
             let left = Layout::contiguous((count, m, k));
-            let right = Layout::new((count, k, n).into(), vec![k * n * 2, n * 2, 2], 0).unwrap();
+            let right = if n == 19 {
+                Layout::new((count, k, n).into(), vec![k * n * 2, n * 2, 2], 0).unwrap()
+            } else {
+                Layout::contiguous((count, k, n))
+            };
             let a = vec![2.0f32; count * m * k];
             let b = vec![3.0f32; count * k * n * 2];
             let lhs = Input::new(&a, &left).unwrap();
             let rhs = Input::new(&b, &right).unwrap();
+            let batch = StridedBatch::new(lhs, rhs, count, false).unwrap();
+            assert!(batch.gemv_parameters().is_none());
             let product = 3.0 * k as f32;
             let fresh = pool.install(|| batched_fused(lhs, rhs, None, 0.5, 0.0, false).unwrap());
             assert!(fresh.iter().all(|v| *v == product));
@@ -376,6 +364,6 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(batch.native_parameters().is_none());
+        assert!(batch.gemv_parameters().is_none());
     }
 }

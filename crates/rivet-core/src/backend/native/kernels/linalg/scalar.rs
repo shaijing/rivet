@@ -47,7 +47,7 @@ macro_rules! impl_float {
                 alpha: Self,
                 beta: Self,
             ) -> bool {
-                let Some(p) = batch.native_parameters() else {
+                let Some(p) = batch.gemv_parameters() else {
                     return unsafe { batch.gemm(output, alpha, beta) };
                 };
                 let a = batch.lhs.values.as_ptr();
@@ -60,42 +60,21 @@ macro_rules! impl_float {
                 // can alias each other, but never the exclusive output. A
                 // reduction deliberately accumulates serially into C.
                 unsafe {
-                    if batch.n == 1 {
-                        for index in 0..batch.count {
-                            $gemv(
-                                CBlasLayout::CBlasRowMajor,
-                                p.ta,
-                                p.vector_rows,
-                                p.vector_cols,
-                                alpha,
-                                a.add(batch.lhs_offset(index)),
-                                p.lda,
-                                b.add(batch.rhs_offset(index)),
-                                p.vector_step,
-                                batch.beta(index, beta),
-                                c.add(batch.output_offset(index)),
-                                1,
-                            );
-                        }
-                    } else {
-                        for index in 0..batch.count {
-                            $gemm(
-                                CBlasLayout::CBlasRowMajor,
-                                p.ta,
-                                p.tb,
-                                p.m,
-                                p.n,
-                                p.k,
-                                alpha,
-                                a.add(batch.lhs_offset(index)),
-                                p.lda,
-                                b.add(batch.rhs_offset(index)),
-                                p.ldb,
-                                batch.beta(index, beta),
-                                c.add(batch.output_offset(index)),
-                                p.n,
-                            );
-                        }
+                    for index in 0..batch.count {
+                        $gemv(
+                            CBlasLayout::CBlasRowMajor,
+                            p.ta,
+                            p.vector_rows,
+                            p.vector_cols,
+                            alpha,
+                            a.add(batch.lhs_offset(index)),
+                            p.lda,
+                            b.add(batch.rhs_offset(index)),
+                            p.vector_step,
+                            batch.beta(index, beta),
+                            c.add(batch.output_offset(index)),
+                            1,
+                        );
                     }
                 }
                 true

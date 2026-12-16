@@ -100,7 +100,7 @@ impl MatmulCase {
         })
     }
 
-    /// Original Rivet GEMM path, including its Rayon parallelism policy.
+    /// Rust GEMM path, including its Rayon parallelism policy.
     pub fn gemm(&self) -> Result<impl AsRef<[f32]>> {
         linalg::matmul_gemm(
             Input::new(&self.lhs, &self.lhs_layout)?,
@@ -123,14 +123,11 @@ impl MatmulCase {
         )
     }
 
-    /// Production BLAS path, including GEMV for a single output column.
+    /// Explicit BLAS comparison path, including GEMV for a single output column.
     pub fn blas(&self) -> Result<impl AsRef<[f32]>> {
-        linalg::addmm(
+        linalg::matmul_blas(
             Input::new(&self.lhs, &self.lhs_layout)?,
             Input::new(&self.rhs, &self.rhs_layout)?,
-            None,
-            1.0,
-            0.0,
         )
     }
 }
