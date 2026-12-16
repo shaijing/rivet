@@ -1,6 +1,6 @@
 //! Diagonal views, triangular selection and vector statistics.
-use crate::ops::BinaryOp;
-use crate::ops::element::{BinaryElement, ReduceElement};
+use super::BinaryOp;
+use super::element::{BinaryElement, ReduceElement};
 use crate::tensor::Tensor;
 use crate::tensor::ValidatedValues;
 use crate::{DType, Device, Error, Layout, Result, Shape};

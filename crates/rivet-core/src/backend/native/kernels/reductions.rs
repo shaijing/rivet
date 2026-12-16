@@ -3,10 +3,10 @@ use super::CpuStorage;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::utils::{ReduceElement, ValidatedValues};
 use crate::backend::native::IntoCpuStorageBuffer;
-use crate::ops::attributes::{Aggregate, Reduction, Scan};
+use crate::tensor::ops::{Aggregate, Reduction, Scan};
 use crate::{Error, Layout, Result, StridedIndex};
 
-use crate::ops::element::Number;
+use crate::tensor::ops::element::Number;
 // Dispatch once per operation, with no scalar type checks in the inner loop.
 macro_rules! dispatch {
     ($input:expr, $kernel:ident, $($args:expr),*) => {

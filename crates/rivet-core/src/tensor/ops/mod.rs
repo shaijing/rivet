@@ -1,8 +1,10 @@
-//! Public tensor operations grouped by kernel family.
+//! Tensor operations, their parameters and the shared operation registry.
+
 mod advanced;
 mod basic;
 mod contractions;
 mod counts;
+pub mod element;
 mod elementwise;
 mod factories;
 mod join;
@@ -15,11 +17,30 @@ mod ordering;
 mod padding;
 mod quantization;
 mod reductions;
+mod registry;
 mod sampling;
 mod sequence;
 mod spatial;
 mod spectral;
 
 pub use advanced::{AdvancedIndex, TensorDimIter};
-pub use factories::LinspaceElement;
-pub use linalg::givens_rotation;
+pub use elementwise::{BinaryOp, CmpOp, UnaryOp};
+pub use factories::{GridIndexing, LinspaceElement};
+pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
+pub use padding::PadMode;
+pub use reductions::ReduceOp;
+pub use registry::OpId;
+pub use sequence::PaddingSide;
+pub use spatial::{
+    ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,
+    SpatialLayout,
+};
+pub use spectral::{FftNorm, StftOptions};
+
+pub(crate) use elementwise::ElementwiseOp;
+pub(crate) use linalg::{RankOptions, RankUpdate};
+pub(crate) use masks::Tolerance;
+pub(crate) use numerics::{Pair, Unary};
+pub(crate) use ordering::{Order, Outputs};
+pub(crate) use reductions::{Aggregate, Reduction, Scan};
+pub(crate) use spectral::Transform;

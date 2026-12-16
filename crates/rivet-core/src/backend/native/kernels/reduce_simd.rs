@@ -1,4 +1,4 @@
-use crate::ops::element::extreme_slice;
+use crate::tensor::ops::element::extreme_slice;
 use std::arch::x86_64::{
     __m256, _CMP_UNORD_Q, _mm256_cmp_ps, _mm256_loadu_ps, _mm256_max_ps, _mm256_min_ps,
     _mm256_movemask_ps, _mm256_set1_ps, _mm256_storeu_ps,

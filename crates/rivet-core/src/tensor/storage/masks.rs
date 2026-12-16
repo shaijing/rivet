@@ -1,5 +1,5 @@
 use crate::backend::native::kernels::masks;
-use crate::ops::attributes::Tolerance;
+use crate::tensor::ops::Tolerance;
 use crate::{Layout, Result, Shape, Storage};
 
 type Input<'a> = (&'a Storage, &'a Layout);

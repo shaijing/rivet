@@ -1,11 +1,11 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
-use crate::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
+use crate::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 
 use crate::{DType, Error, Layout, Result, Shape, StridedIndex};
 
-use crate::ops::element::select_extreme;
-pub use crate::ops::element::{BinaryElement, CmpElement, ReduceElement, UnaryElement};
 pub(crate) use crate::tensor::ValidatedValues;
+use crate::tensor::ops::element::select_extreme;
+pub use crate::tensor::ops::element::{BinaryElement, CmpElement, ReduceElement, UnaryElement};
 
 fn aligned_try_iter<T, I>(iter: I) -> Result<AlignedBuffer<T>>
 where

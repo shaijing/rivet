@@ -1,7 +1,13 @@
-use crate::ops::attributes::Tolerance;
 use crate::tensor::Tensor;
 use crate::tensor::storage::masks;
 use crate::{DType, Error, Layout, Result, Shape, Storage, TensorElement};
+
+#[derive(Clone, Copy)]
+pub(crate) struct Tolerance {
+    pub rtol: f64,
+    pub atol: f64,
+    pub equal_nan: bool,
+}
 
 impl Tensor {
     fn mask_input(&self) -> (&Storage, &Layout) {

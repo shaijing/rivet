@@ -25,3 +25,20 @@ impl Default for TriangularOptions {
         }
     }
 }
+
+#[derive(Clone, Copy)]
+pub(crate) enum RankUpdate {
+    One,
+    Two,
+    Gram,
+    TwoK,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RankOptions {
+    pub kind: RankUpdate,
+    pub transpose: bool,
+    pub upper: bool,
+    pub alpha: f64,
+    pub beta: f64,
+}

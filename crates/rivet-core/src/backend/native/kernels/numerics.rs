@@ -3,7 +3,7 @@ use super::CpuStorage;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::math::FloatElement;
 use super::utils::{ValidatedValues, map_pair, map_single};
-use crate::ops::attributes::{Pair, Unary};
+use crate::tensor::ops::{Pair, Unary};
 use crate::{DType, Error, Layout, Result, StridedIndex};
 
 fn sigmoid(x: f64) -> f64 {

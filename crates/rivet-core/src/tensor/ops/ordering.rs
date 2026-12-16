@@ -1,7 +1,32 @@
 use crate::Storage;
-use crate::ops::attributes::{Order, Outputs};
 use crate::tensor::Tensor;
 use crate::{Error, Result, Shape};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Outputs {
+    Values,
+    Indices,
+    Both,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Order {
+    Select {
+        k: usize,
+        descending: bool,
+        sorted: bool,
+    },
+    Extreme {
+        min: bool,
+    },
+    Median,
+    Quantile(f64),
+    NanExtreme {
+        min: bool,
+    },
+    NanSum,
+    NanMean,
+}
 
 impl Tensor {
     fn ordered(

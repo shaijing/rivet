@@ -5,15 +5,14 @@ pub mod backend;
 #[cfg(feature = "bench-internals")]
 pub mod bench;
 pub mod error;
-pub mod ops;
 pub mod random;
 pub mod tensor;
 
 pub use allocator::TensorAllocator;
 pub use backend::{CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef};
 pub use error::{Error, Result};
-pub use ops::{BinaryOp, CmpOp, OpId, ReduceOp, UnaryOp};
 pub use random::Generator;
+pub use tensor::ops::{BinaryOp, CmpOp, OpId, ReduceOp, UnaryOp};
 pub use tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, DeviceLocation, ExactOutput,
     ExclusiveTensor, FftNorm, GridIndexing, GridPadding, GridSampleOptions, Layout,

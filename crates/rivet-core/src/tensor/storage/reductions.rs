@@ -1,5 +1,5 @@
 use crate::ReduceOp;
-use crate::ops::attributes::{Reduction, Scan};
+use crate::tensor::ops::{Reduction, Scan};
 use crate::{Layout, Result, Storage};
 
 impl Storage {

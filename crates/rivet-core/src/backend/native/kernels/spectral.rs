@@ -3,7 +3,7 @@
 use super::math::FloatElement;
 use crate::Shape;
 use crate::backend::native::{CpuElement, CpuInput, CpuOutput};
-use crate::ops::attributes::Transform;
+use crate::tensor::ops::Transform;
 use crate::{DType, Error, FftNorm, Result, StftOptions, StridedIndex};
 use rustfft::{Fft, FftNum, FftPlanner, num_complex::Complex};
 use std::sync::Arc;

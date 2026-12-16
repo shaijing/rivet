@@ -1,7 +1,7 @@
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::storage::{CpuStorage, aligned};
 use super::utils::{BinaryElement, ValidatedValues, copy_logical};
-use crate::ops::BinaryOp;
+use crate::tensor::ops::BinaryOp;
 use crate::{Error, Layout, Result, StridedIndex};
 
 fn aligned_from_iter<T, I>(iter: I) -> Result<AlignedBuffer<T>>

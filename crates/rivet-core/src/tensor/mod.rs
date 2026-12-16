@@ -35,7 +35,7 @@ mod index;
 #[cfg(feature = "tensor-io")]
 mod io;
 mod layout;
-mod ops;
+pub mod ops;
 mod output;
 mod shape;
 mod slice;
@@ -43,15 +43,14 @@ mod storage;
 mod strided_index;
 mod view;
 
-pub use crate::ops::attributes::{
-    ConvOptions, FftNorm, GridIndexing, GridPadding, GridSampleOptions, MatrixSide, PadMode,
-    PaddingSide, Pool2dOptions, ResizeMode, ResizeOptions, SpatialLayout, StftOptions,
-    TriangularOptions,
-};
 pub use device::{Device, DeviceLocation};
 pub use dtype::{DType, TensorElement, WithDType};
 pub use layout::Layout;
-pub use ops::{AdvancedIndex, LinspaceElement, TensorDimIter, givens_rotation};
+pub use ops::{
+    AdvancedIndex, ConvOptions, FftNorm, GridIndexing, GridPadding, GridSampleOptions,
+    LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions, ResizeMode, ResizeOptions,
+    SpatialLayout, StftOptions, TensorDimIter, TriangularOptions, givens_rotation,
+};
 pub use output::ExactOutput;
 pub use shape::Shape;
 pub use storage::Storage;

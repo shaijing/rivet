@@ -1,6 +1,6 @@
 //! Affine U8 cache encoding. Parameters are ordinary tensors so callers can
 //! store them alongside codes and choose how to name an archive's entries.
-use crate::ops::element::ReduceElement;
+use super::element::ReduceElement;
 use crate::tensor::storage::advanced::coordinate;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Error, Result, Shape};

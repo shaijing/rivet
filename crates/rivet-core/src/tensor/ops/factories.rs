@@ -1,7 +1,15 @@
-use crate::ops::attributes::GridIndexing;
-use crate::ops::element::ReduceElement;
+use super::element::ReduceElement;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Device, Error, Result, TensorElement};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GridIndexing {
+    /// Matrix indexing, preserving input axis order.
+    #[default]
+    IJ,
+    /// Cartesian indexing exchanges the first two output axes.
+    XY,
+}
 
 /// A numeric endpoint that can be interpolated without converting integer
 /// endpoints to floating point.

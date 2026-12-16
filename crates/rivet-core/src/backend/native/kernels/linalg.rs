@@ -1390,7 +1390,7 @@ impl_float!(
 #[cfg(test)]
 mod output_bounds_tests {
     use super::*;
-    use crate::ops::attributes::{RankOptions, RankUpdate};
+    use crate::tensor::ops::{RankOptions, RankUpdate};
     use extensions::rank_update_into;
 
     #[test]

@@ -1,11 +1,14 @@
 //! Strided image and signal operations. The CPU kernels receive an NCHW
 //! view and write directly in the requested output order.
-use crate::ops::attributes::{
-    ConvOptions, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions, SpatialLayout,
-};
 use crate::tensor::Tensor;
 use crate::tensor::storage::spatial;
 use crate::{Error, Result};
+
+mod options;
+pub use options::{
+    ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,
+    SpatialLayout,
+};
 
 fn invalid(op: &'static str, reason: &'static str) -> Error {
     Error::InvalidArgument { op, reason }

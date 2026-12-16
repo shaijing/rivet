@@ -1,7 +1,57 @@
 use crate::Storage;
-use crate::ops::{BinaryOp, CmpOp, ElementwiseOp, UnaryOp};
 use crate::tensor::Tensor;
 use crate::{DType, Error, Result, TensorElement};
+
+/// Element-wise binary operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Minimum,
+    Maximum,
+}
+
+/// Element-wise comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// Element-wise unary operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryOp {
+    Neg,
+    Abs,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ElementwiseOp {
+    Exp,
+    Log,
+    Log1p,
+    Expm1,
+    Sqrt,
+    Recip,
+    Rsqrt,
+    Floor,
+    Ceil,
+    Trunc,
+    Sign,
+    RoundTo(i32),
+}
+
+impl ElementwiseOp {
+    pub(crate) fn name(self) -> &'static str {
+        super::OpId::from(self).name()
+    }
+}
 
 impl Tensor {
     fn binary(&self, rhs: &Self, op: BinaryOp) -> Result<Self> {

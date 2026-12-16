@@ -6,7 +6,7 @@ use super::utils::{
     where_map,
 };
 use crate::backend::native::CpuElement;
-use crate::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
+use crate::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 use crate::{DType, Error, Layout, Result, Shape};
 
 impl CpuStorage {

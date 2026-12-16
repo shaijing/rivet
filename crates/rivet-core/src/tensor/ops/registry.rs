@@ -1,3 +1,4 @@
+use super::{BinaryOp, CmpOp, ElementwiseOp, ReduceOp, UnaryOp};
 use crate::{Error, Result};
 
 macro_rules! operations {
@@ -398,4 +399,39 @@ operations! {
     BatchAddmv => "batch_addmv",
     BatchTriangularSolve => "batch_triangular_solve",
     BatchTriangularSolveVector => "batch_triangular_solve_vector",
+}
+
+macro_rules! op_ids {
+    ($kind:ident, $($variant:ident),+) => {
+        impl From<$kind> for OpId {
+            fn from(op: $kind) -> Self {
+                match op { $($kind::$variant => Self::$variant,)+ }
+            }
+        }
+    };
+}
+
+op_ids!(BinaryOp, Add, Sub, Mul, Div, Minimum, Maximum);
+op_ids!(UnaryOp, Neg, Abs);
+op_ids!(CmpOp, Eq, Ne, Lt, Le, Gt, Ge);
+op_ids!(ReduceOp, Sum, Min, Max, ArgMin, ArgMax);
+
+impl From<ElementwiseOp> for OpId {
+    fn from(op: ElementwiseOp) -> Self {
+        use ElementwiseOp::*;
+        match op {
+            Exp => Self::Exp,
+            Log => Self::Log,
+            Log1p => Self::Log1p,
+            Expm1 => Self::Expm1,
+            Sqrt => Self::Sqrt,
+            Recip => Self::Recip,
+            Rsqrt => Self::Rsqrt,
+            Floor => Self::Floor,
+            Ceil => Self::Ceil,
+            Trunc => Self::Trunc,
+            Sign => Self::Sign,
+            RoundTo(_) => Self::RoundTo,
+        }
+    }
 }

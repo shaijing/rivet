@@ -99,7 +99,7 @@ assert y.is_contiguous() and not y.same_storage(x)
 | `MaskFill`, `Pad` | `mask_fill`, `pad` | All nine scalar types |
 | `Matmul`, `LogSumExp` | `matmul`, `log_sum_exp` | F16, BF16, F32, F64 |
 
-The [operation registry](../crates/rivet-core/src/ops/registry.rs) and
+The [operation registry](../crates/rivet-core/src/tensor/ops/registry.rs) and
 [CPU dispatch](../crates/rivet-core/src/backend/native/device.rs) also cover
 the [tensor processing operations](tensor-parity.md). Use the exact, case-sensitive registry
 names in `supports`. These identify backend operations, including operations
@@ -138,13 +138,14 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 
 | Responsibility | Source |
 | --- | --- |
-| Public operations, input checks and view construction | [tensor/ops](../crates/rivet-core/src/tensor/ops/mod.rs) |
-| Operation identities, parameters and scalar contracts | [ops](../crates/rivet-core/src/ops/mod.rs) |
+| Public operations, parameters, input checks and view construction | [tensor/ops](../crates/rivet-core/src/tensor/ops/mod.rs) |
+| Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
 | Backend selection for each operation family | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
 | Native allocation, typed views and kernels | [backend/native](../crates/rivet-core/src/backend/native/mod.rs) |
 
-For example, [the frontend pooling methods](../crates/rivet-core/src/tensor/ops/spatial.rs)
+Use `rivet_core::tensor::ops` for operation identifiers and options. Each
+operation family owns its parameters. For example, [the frontend pooling methods](../crates/rivet-core/src/tensor/ops/spatial.rs)
 validate dimensions and prepare a canonical view. The
 [spatial dispatch layer](../crates/rivet-core/src/tensor/storage/spatial.rs)
 passes borrowed storage and layout to the native kernel. The kernel returns

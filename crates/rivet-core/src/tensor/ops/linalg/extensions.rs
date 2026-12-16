@@ -1,7 +1,6 @@
 //! Public CPU F32/F64 extensions over the typed linear algebra kernels.
 use super::*;
 
-use crate::ops::attributes::{RankOptions, RankUpdate};
 use crate::tensor::storage::linalg::broadcast_inputs;
 
 impl Tensor {

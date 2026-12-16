@@ -1,7 +1,7 @@
 //! Dtype dispatch for unary math. Half formats use f32 and round once on store.
 use super::CpuStorage;
 use super::utils::map_single;
-use crate::ops::ElementwiseOp;
+use crate::tensor::ops::ElementwiseOp;
 use crate::{DType, Error, Layout, Result};
 use half::{bf16, f16};
 

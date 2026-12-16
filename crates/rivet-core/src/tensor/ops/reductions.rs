@@ -1,8 +1,44 @@
 //! Multi-axis reductions, joint statistics and scans.
-use crate::ops::attributes::{Aggregate, Reduction, Scan};
 use crate::tensor::Tensor;
-use crate::{DType, ReduceOp, Storage};
+use crate::{DType, Storage};
 use crate::{Error, Result, Shape};
+
+/// Reduction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReduceOp {
+    Sum,
+    Min,
+    Max,
+    ArgMin,
+    ArgMax,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Aggregate {
+    Sum,
+    Min,
+    Max,
+    Product,
+    Mean,
+    Variance,
+    Std,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Scan {
+    Sum,
+    Product,
+    Min,
+    Max,
+}
+
+pub(crate) struct Reduction {
+    pub op: Aggregate,
+    pub width: usize,
+    pub count: usize,
+    pub correction: usize,
+    pub include_mean: bool,
+}
 
 // Preserve the contiguous single-axis and global fast paths. A general
 // selection streams the complete group directly to its final destination.

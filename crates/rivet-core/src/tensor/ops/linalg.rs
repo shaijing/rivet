@@ -1,13 +1,15 @@
-use crate::ops::attributes::{MatrixSide, TriangularOptions};
 use crate::tensor::storage::linalg::{dispatch, dispatch_exclusive};
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId};
 use crate::{Error, Result};
 use std::sync::Arc;
 
-pub use extensions::givens_rotation;
-
 mod batch;
 mod extensions;
+mod options;
+
+pub use extensions::givens_rotation;
+pub use options::{MatrixSide, TriangularOptions};
+pub(crate) use options::{RankOptions, RankUpdate};
 
 impl Tensor {
     fn check_linear_peer(&self, rhs: &Self) -> Result<()> {

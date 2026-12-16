@@ -1,8 +1,14 @@
-use crate::ops::attributes::PaddingSide;
-use crate::ops::element::Number;
+use super::element::Number;
 use crate::tensor::Tensor;
 use crate::tensor::storage::advanced::coordinate;
 use crate::{DType, Error, Result, Shape, TensorElement};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaddingSide {
+    Left,
+    #[default]
+    Right,
+}
 
 impl Tensor {
     /// Stack [length, ...] samples as [batch, longest, ...] and return their

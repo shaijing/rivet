@@ -2,7 +2,7 @@
 use super::CpuStorage;
 use super::utils::ReduceElement;
 use crate::backend::native::CpuElement;
-use crate::ops::attributes::Tolerance;
+use crate::tensor::ops::Tolerance;
 use crate::{Error, Layout, Result, Shape, StridedIndex};
 use half::{bf16, f16};
 

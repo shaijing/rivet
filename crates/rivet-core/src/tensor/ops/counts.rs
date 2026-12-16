@@ -1,6 +1,6 @@
 //! Dense counts have an explicit bin limit. Sparse category counts scale
 //! with the number of distinct labels rather than the largest label.
-use crate::ops::element::Number;
+use super::element::Number;
 use crate::tensor::Tensor;
 use crate::tensor::storage::advanced::coordinate;
 use crate::{DType, Error, Result};

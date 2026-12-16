@@ -1,7 +1,8 @@
 //! Shared public Tensor contract. Add a device fixture at the bottom to run
 //! the same value, layout and error checks on a new backend.
 use rivet_core::backend::{BackendDevice, BackendStorage};
-use rivet_core::{DType, Device, Error, Layout, OpId, PadMode, Result, Tensor};
+use rivet_core::tensor::ops::{OpId, PadMode};
+use rivet_core::{DType, Device, Error, Layout, Result, Tensor};
 
 const DTYPES: [DType; 9] = [
     DType::U8,
@@ -258,7 +259,7 @@ fn cpu_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Resu
 
 #[test]
 fn operation_registry_round_trips() -> Result<()> {
-    use rivet_core::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
+    use rivet_core::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
     let mut names = std::collections::HashSet::new();
     for &op in OpId::all() {
         assert!(names.insert(op.name()), "duplicate {op}");

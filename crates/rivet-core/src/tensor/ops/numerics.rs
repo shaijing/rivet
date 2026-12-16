@@ -1,7 +1,48 @@
 //! Probability transforms, elementary functions and integer operators.
-use crate::ops::attributes::{Pair, Unary};
 use crate::tensor::Tensor;
 use crate::{DType, Error, Result, TensorElement};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Unary {
+    Sigmoid,
+    Sin,
+    Cos,
+    Tan,
+    Asin,
+    Acos,
+    Atan,
+    Sinh,
+    Cosh,
+    Tanh,
+    Asinh,
+    Acosh,
+    Atanh,
+    Erf,
+    Deg2Rad,
+    Rad2Deg,
+    Relu,
+    Silu,
+    Gelu,
+    GeluErf,
+    LeakyRelu(f64),
+    Softplus,
+    BitwiseNot,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Pair {
+    Atan2,
+    Hypot,
+    Remainder,
+    Fmod,
+    FloorDivide,
+    Powi,
+    And,
+    Or,
+    Xor,
+    LeftShift,
+    RightShift,
+}
 
 macro_rules! unary {
     ($($name:ident => $op:ident),* $(,)?) => {$(

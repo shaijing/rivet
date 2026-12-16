@@ -1,6 +1,6 @@
 use super::{native_input, native_output};
 use crate::backend::native::kernels::spectral;
-use crate::ops::attributes::Transform;
+use crate::tensor::ops::Transform;
 use crate::{FftNorm, Result, StftOptions, Storage, Tensor};
 
 pub(in crate::tensor) fn transform(

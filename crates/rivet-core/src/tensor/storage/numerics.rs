@@ -1,4 +1,4 @@
-use crate::ops::attributes::{Pair, Unary};
+use crate::tensor::ops::{Pair, Unary};
 use crate::{Layout, Result, Storage, Tensor};
 
 impl Storage {

@@ -1,6 +1,6 @@
 //! Additional typed kernels; inputs are borrowed and outputs stay aligned.
 use super::*;
-use crate::ops::attributes::{RankOptions, RankUpdate};
+use crate::tensor::ops::{RankOptions, RankUpdate};
 use crate::{MatrixSide, TriangularOptions};
 
 pub(crate) trait ExtendedFloat: LinearFloat {

@@ -1,7 +1,17 @@
-use crate::ops::attributes::PadMode;
 use crate::tensor::Tensor;
 use crate::tensor::ValidatedValues;
 use crate::{Error, ExactOutput, Result, Shape, TensorElement};
+
+/// Boundary rules for [`crate::Tensor::pad`]. For a typed nonzero fill use
+/// [`crate::Tensor::pad_constant`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadMode {
+    Zero,
+    /// Repeat the nearest boundary element.
+    Edge,
+    /// Mirror the interior without repeating the boundary element.
+    Reflect,
+}
 
 impl Tensor {
     /// Pad trailing dimensions in axis order. Each pair is (before, after).

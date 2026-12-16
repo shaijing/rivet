@@ -1,5 +1,5 @@
 //! Tensor distributions consume the shared core generator in logical order.
-use crate::ops::element::ReduceElement;
+use super::element::ReduceElement;
 use crate::tensor::Tensor;
 use crate::{DType, Device, Error, Generator, Result, Shape};
 

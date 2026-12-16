@@ -1,7 +1,7 @@
 use super::*;
 use crate::Layout;
 use crate::backend::native::kernels::linalg::extensions::{self as kernels, ExtendedFloat};
-use crate::ops::attributes::RankOptions;
+use crate::tensor::ops::RankOptions;
 
 pub(in crate::tensor) fn rank<T: ExtendedFloat>(
     c: &Tensor,

@@ -1,4 +1,4 @@
-use crate::ops::attributes::{Order, Outputs};
+use crate::tensor::ops::{Order, Outputs};
 use crate::{Layout, Result, Storage};
 
 impl Storage {

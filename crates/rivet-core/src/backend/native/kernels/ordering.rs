@@ -3,7 +3,7 @@ use super::CpuStorage;
 use super::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use super::utils::{ReduceElement, ValidatedValues};
 use crate::backend::native::IntoCpuStorageBuffer;
-use crate::ops::attributes::{Order, Outputs};
+use crate::tensor::ops::{Order, Outputs};
 use crate::{Error, Layout, Result, StridedIndex};
 use std::cmp::Ordering;
 
