@@ -208,18 +208,64 @@ pub(crate) fn preserve(c: &Context) -> Result<Vec<InferredTensor>> {
     }
     c.like(c.x().dims())
 }
-pub(crate) fn strict(c: &Context) -> Result<Vec<InferredTensor>> {
-    c.uniform()?;
-    same_shape(c.x().dims(), c.xs[1].dims())?;
-    c.like(c.x().dims())
+fn strict_inputs(a: &Shape, b: &Shape, lhs: DType, rhs: DType) -> Result<()> {
+    same_shape(a.dims(), b.dims())?;
+    same_dtype(lhs, rhs)
 }
+
+fn predicate_shape(a: &Shape, b: &Shape, lhs: DType, rhs: DType) -> Result<Shape> {
+    same_dtype(lhs, rhs)?;
+    if a == b {
+        Ok(a.clone())
+    } else {
+        a.broadcast_shape_binary_op(b)
+    }
+}
+
+pub(crate) fn strict(c: &Context) -> Result<Vec<InferredTensor>> {
+    let (x, y) = (c.x(), &c.xs[1]);
+    strict_inputs(&x.shape, &y.shape, x.dtype, y.dtype)?;
+    c.like(x.dims())
+}
+
+/// Borrowed forms of the registered rules used on the fixed-arity path.
+/// The executor verifies the schema before entering these functions.
+pub(crate) mod fixed {
+    use super::*;
+    use crate::Tensor;
+    pub(crate) fn preserve(xs: &[&Tensor]) -> Result<(Shape, DType)> {
+        Ok((xs[0].shape().clone(), xs[0].dtype()))
+    }
+    pub(crate) fn strict(xs: &[&Tensor]) -> Result<(Shape, DType)> {
+        let (x, y) = (xs[0], xs[1]);
+        strict_inputs(x.shape(), y.shape(), x.dtype(), y.dtype())?;
+        if !x.device().same_device(y.device()) {
+            return Err(Error::DeviceMismatch);
+        }
+        preserve(xs)
+    }
+    pub(crate) fn predicate(xs: &[&Tensor]) -> Result<(Shape, DType)> {
+        let (x, y) = (xs[0], xs[1]);
+        if !x.device().same_device(y.device()) {
+            return Err(Error::DeviceMismatch);
+        }
+        Ok((
+            predicate_shape(x.shape(), y.shape(), x.dtype(), y.dtype())?,
+            DType::U8,
+        ))
+    }
+}
+
 pub(crate) fn broadcast(c: &Context) -> Result<Vec<InferredTensor>> {
     c.uniform()?;
     c.like(c.broadcast()?.dims())
 }
 pub(crate) fn predicate(c: &Context) -> Result<Vec<InferredTensor>> {
-    c.uniform()?;
-    let shape = c.broadcast()?;
+    let shape = match c.xs {
+        [x] => x.shape.clone(),
+        [x, y] => predicate_shape(&x.shape, &y.shape, x.dtype, y.dtype)?,
+        _ => return Err(c.err("invalid predicate arity")),
+    };
     if c.id == AllClose {
         return Ok(vec![]);
     }

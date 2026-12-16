@@ -3,6 +3,8 @@
 //! row-major order and produces independent storage on the destination.
 
 mod definition;
+mod dispatch;
+pub(crate) use dispatch::KernelDispatch;
 pub mod native;
 
 pub use definition::KernelDef;

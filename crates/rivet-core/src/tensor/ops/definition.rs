@@ -9,6 +9,7 @@ pub struct OpDef {
     pub kind: OpKind,
     pub schema: OpSchema,
     pub method: &'static str,
+    pub(crate) executor: Option<super::execute::Executor>,
     pub(crate) infer_fn: super::infer::InferFn,
 }
 
@@ -17,7 +18,7 @@ macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($id:ident => $owner:ident::$method:ident $(as $key:literal)?,
-        $kind:ident, $arity:ident($($count:literal),+) -> $output:ident [$($param:ident),*] => $rule:ident;)+) => {
+        $kind:ident, $arity:ident($($count:literal),+) -> $output:ident [$($param:ident),*] => $rule:ident $(, $exec:ident)?;)+) => {
         #[allow(non_upper_case_globals)]
         #[deny(dead_code)]
         pub(crate) mod defs {
@@ -35,6 +36,7 @@ macro_rules! define_ops {
                         parameters: &[$(stringify!($param)),*],
                     },
                     method: concat!(stringify!($owner), "::", stringify!($method)),
+                    executor: $crate::tensor::ops::execute::executor!($id, $method, $rule $(, $exec)?),
                     infer_fn: $crate::tensor::ops::infer::$rule,
                 };
             )+

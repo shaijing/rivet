@@ -6,9 +6,19 @@ use crate::{DType, OpId};
 pub struct KernelDef {
     pub id: OpId,
     pub dtypes: &'static [DType],
+    pub(crate) dispatch: super::KernelDispatch,
 }
 
 impl KernelDef {
+    /// Register an operation that owns its typed storage call.
+    pub const fn new(id: OpId, dtypes: &'static [DType]) -> Self {
+        Self {
+            id,
+            dtypes,
+            dispatch: super::KernelDispatch::Typed,
+        }
+    }
+
     pub fn supports(&self, dtype: DType) -> bool {
         self.dtypes.contains(&dtype)
     }

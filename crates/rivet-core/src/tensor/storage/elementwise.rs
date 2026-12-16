@@ -1,21 +1,7 @@
-use crate::{BinaryOp, CmpOp, CpuStorage, TensorElement, UnaryOp};
+use crate::{BinaryOp, CmpOp, CpuStorage, TensorElement};
 use crate::{Layout, Result, Storage};
 
 impl Storage {
-    pub(crate) fn binary(
-        lhs: &Self,
-        lhs_layout: &Layout,
-        rhs: &Self,
-        rhs_layout: &Layout,
-        op: BinaryOp,
-    ) -> Result<Self> {
-        match (lhs, rhs) {
-            (Self::Cpu(lhs), Self::Cpu(rhs)) => {
-                Ok(Self::Cpu(lhs.binary(lhs_layout, rhs, rhs_layout, op)?))
-            }
-        }
-    }
-
     pub(crate) fn binary_scalar<T: TensorElement>(
         storage: &Self,
         layout: &Layout,
@@ -65,26 +51,6 @@ impl Storage {
     ) -> Result<Self> {
         match self {
             Self::Cpu(storage) => Ok(Self::Cpu(storage.elementwise(layout, op)?)),
-        }
-    }
-
-    pub(crate) fn unary(storage: &Self, layout: &Layout, op: UnaryOp) -> Result<Self> {
-        match storage {
-            Self::Cpu(storage) => Ok(Self::Cpu(storage.unary(layout, op)?)),
-        }
-    }
-
-    pub(crate) fn cmp(
-        lhs: &Self,
-        lhs_layout: &Layout,
-        rhs: &Self,
-        rhs_layout: &Layout,
-        op: CmpOp,
-    ) -> Result<Self> {
-        match (lhs, rhs) {
-            (Self::Cpu(lhs), Self::Cpu(rhs)) => {
-                Ok(Self::Cpu(lhs.cmp(lhs_layout, rhs, rhs_layout, op)?))
-            }
         }
     }
 

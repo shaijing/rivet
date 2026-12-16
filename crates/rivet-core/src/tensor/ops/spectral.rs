@@ -5,11 +5,11 @@ use crate::tensor::{Tensor, axis::resolve};
 use crate::{DType, Error, Result};
 
 crate::tensor::ops::define_ops! { Spectral;
-    Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op;
-    FftComplex => Tensor::fft_complex, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op;
-    Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op;
-    Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op;
-    Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op;
+    Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, fft;
+    FftComplex => Tensor::fft_complex, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, fft;
+    Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, fft;
+    Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, fft;
+    Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, fft;
     Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op;
 }
 

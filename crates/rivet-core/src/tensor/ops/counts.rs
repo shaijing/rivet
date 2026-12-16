@@ -8,7 +8,7 @@ use std::{cmp::Ordering, collections::BTreeMap};
 
 crate::tensor::ops::define_ops! { Counts;
     Histogram => Tensor::histogram, Kernel, Range(1, 2) -> Pair [bins, range] => special;
-    UniqueWithCounts => Tensor::unique_with_counts, Kernel, Fixed(1) -> Pair [] => special;
+    UniqueWithCounts => Tensor::unique_with_counts, Kernel, Fixed(1) -> Pair [] => special, unary;
     BinCount => Tensor::bincount, Kernel, Range(1, 2) -> Tensor [minlength, max_bins] => special;
 }
 

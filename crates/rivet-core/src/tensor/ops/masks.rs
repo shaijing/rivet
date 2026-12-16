@@ -3,27 +3,27 @@ use crate::tensor::storage::masks;
 use crate::{DType, Error, Layout, Result, Shape, Storage, TensorElement};
 
 crate::tensor::ops::define_ops! { Masks;
-    LogicalNot => Tensor::logical_not, Kernel, Fixed(1) -> Tensor [] => predicate;
-    LogicalAnd => Tensor::logical_and, Kernel, Fixed(2) -> Tensor [] => predicate;
-    LogicalOr => Tensor::logical_or, Kernel, Fixed(2) -> Tensor [] => predicate;
-    LogicalXor => Tensor::logical_xor, Kernel, Fixed(2) -> Tensor [] => predicate;
-    Any => Tensor::any, Kernel, Fixed(1) -> Tensor [] => reduce;
-    All => Tensor::all, Kernel, Fixed(1) -> Tensor [] => reduce;
+    LogicalNot => Tensor::logical_not, Kernel, Fixed(1) -> Tensor [] => predicate, unary;
+    LogicalAnd => Tensor::logical_and, Kernel, Fixed(2) -> Tensor [] => predicate, binary;
+    LogicalOr => Tensor::logical_or, Kernel, Fixed(2) -> Tensor [] => predicate, binary;
+    LogicalXor => Tensor::logical_xor, Kernel, Fixed(2) -> Tensor [] => predicate, binary;
+    Any => Tensor::any, Kernel, Fixed(1) -> Tensor [] => reduce, unary;
+    All => Tensor::all, Kernel, Fixed(1) -> Tensor [] => reduce, unary;
     OneHot => Tensor::one_hot, Kernel, Fixed(1) -> Tensor [num_classes] => special;
     OneHotFill => Tensor::one_hot_fill, Kernel, Fixed(1) -> Tensor [num_classes, dim, on_value, off_value, ignore_index] => special;
-    IsNan => Tensor::is_nan, Kernel, Fixed(1) -> Tensor [] => predicate;
-    IsInf => Tensor::is_inf, Kernel, Fixed(1) -> Tensor [] => predicate;
-    IsFinite => Tensor::is_finite, Kernel, Fixed(1) -> Tensor [] => predicate;
-    ContainsNan => Tensor::contains_nan, Kernel, Fixed(1) -> Bool [] => no_tensor;
-    MaskSelect => Tensor::mask_select, Kernel, Fixed(2) -> Tensor [] => special;
-    Argwhere => Tensor::argwhere, Kernel, Fixed(1) -> Tensor [] => special;
-    Nonzero => Tensor::nonzero, Composite, Fixed(1) -> List [] => special;
+    IsNan => Tensor::is_nan, Kernel, Fixed(1) -> Tensor [] => predicate, unary;
+    IsInf => Tensor::is_inf, Kernel, Fixed(1) -> Tensor [] => predicate, unary;
+    IsFinite => Tensor::is_finite, Kernel, Fixed(1) -> Tensor [] => predicate, unary;
+    ContainsNan => Tensor::contains_nan, Kernel, Fixed(1) -> Bool [] => no_tensor, unary;
+    MaskSelect => Tensor::mask_select, Kernel, Fixed(2) -> Tensor [] => special, binary;
+    Argwhere => Tensor::argwhere, Kernel, Fixed(1) -> Tensor [] => special, unary;
+    Nonzero => Tensor::nonzero, Composite, Fixed(1) -> List [] => special, unary;
     NanToNum => Tensor::nan_to_num, Kernel, Fixed(1) -> Tensor [nan, posinf, neginf] => preserve;
     IsClose => Tensor::is_close, Kernel, Fixed(2) -> Tensor [rtol, atol, equal_nan] => predicate;
     AllClose => Tensor::all_close, Kernel, Fixed(2) -> Bool [rtol, atol, equal_nan] => predicate;
     OneHotAs => Tensor::one_hot_as, Kernel, Fixed(1) -> Tensor [num_classes, dim, dtype, ignore_index] => special;
-    AnyDim => Tensor::any_dim, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce;
-    AllDim => Tensor::all_dim, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce;
+    AnyDim => Tensor::any_dim, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, axis_keep;
+    AllDim => Tensor::all_dim, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, axis_keep;
 }
 
 #[derive(Clone, Copy)]

@@ -167,7 +167,6 @@ The compiler checks for missing definitions, unused registrations and
 duplicate keys. Register CPU support separately in the owning backend module.
 For example, the native spatial module includes `Conv2d` in the `FLOATS`
 group of its `cpu_kernels!` declaration.
-Execution still uses typed Rust methods and storage dispatch.
 
 Use `OpId::Matmul.definition()` to inspect a single entry or iterate over
 `rivet_core::OP_DEFS`. Python exposes the same metadata through
@@ -190,7 +189,7 @@ Use `OpId::Conv2d.definition().family.name()` for the family string.
 The Rust `family` field now holds an `OpFamily` enum. The six `OpKind`
 variants distinguish kernel operations, shared-storage views, composites,
 factories, exclusive mutations and transfers. These labels describe the
-primary Rust entry point. Execution still uses the existing methods.
+primary Rust entry point.
 
 `OpSchema::inputs` counts tensor operands, including the receiver and
 supplied optional tensors. List operands count individually. A missing
@@ -206,6 +205,53 @@ assert Tensor.op_accepts_inputs("conv2d", 2)
 assert Tensor.op_accepts_inputs("conv2d", 3)
 assert Tensor.op_schema("cat")["max_inputs"] is None
 ```
+
+### Executing a registered operation
+
+Use `Tensor::apply_ops()` to iterate over callable IDs in registry order.
+For a single ID, check `id.definition().can_apply()`. This is separate from
+`Device::supports`, which reports backend dtype support even for operations
+that require a specialized API, such as exclusive mutations.
+
+```rust
+use rivet_core::{DType, Device, OpId, OpParams, OpResult, Tensor};
+
+let x = Tensor::ones((2, 3), DType::F32, &Device::Cpu)?;
+let result = Tensor::apply(OpId::Sum, &[&x], &OpParams::Dim(-1))?;
+if let OpResult::Tensor(y) = result {
+    assert_eq!(y.dims(), &[2]);
+}
+# Ok::<(), rivet_core::Error>(())
+```
+
+Python accepts the operand sequence and keyword arguments named in
+`Tensor.op_schema(op)["parameters"]`. The binding calls the Rust executor
+and returns a tensor, tuple, list, boolean or index according to the result.
+
+```python
+from rivet import Tensor
+
+x = Tensor.ones((2, 3))
+y = Tensor.apply("add", [x, x])
+values, indices = Tensor.apply("topk_with_indices", [y], k=2, dim=-1)
+```
+
+`Tensor::apply` delegates to `OpDef::execute`. The executor checks operand
+counts and parameters, infers output metadata and validates the result.
+The final marker in each declaration selects the execution path.
+
+```rust,ignore
+Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Native;
+Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, axis;
+```
+
+For `Native`, the typed method also calls the shared executor, which passes
+borrowed storage and layouts to `KernelDef::dispatch`. The CPU registry
+checks native registrations against the frontend at compile time. A marker
+such as `axis` binds an adapter to the declared typed method. That method
+must execute independently to avoid recursion. Omitting the marker leaves
+the operation out of `Tensor.apply_ops()` and calling it through `apply`
+returns an error.
 
 ### Inferring shape and dtype
 
@@ -314,8 +360,9 @@ assembles the backend modules' declarations into `CPU_KERNELS` at compile
 time. Each `KernelDef` records the operation ID and supported primary data
 types. Its slot is indexed by the same `OpId` as `OP_DEFS`. This includes
 factories, transfers, exclusive operations and operations currently implemented
-by typed tensor methods over CPU storage. The table describes capabilities.
-Execution continues through the typed methods and storage dispatch.
+by typed tensor methods over CPU storage. For direct dispatch, the entry
+also selects the storage kernel. Use `KernelDef::new(id, dtypes)` to construct
+a definition for a typed implementation. The dispatch field is private.
 
 Views and composites have empty slots. CPU views support all storage types,
 and composite operations have explicit dtype rules in the CPU registry.

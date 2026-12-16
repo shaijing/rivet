@@ -1,0 +1,299 @@
+//! Registry-driven execution. Inference and result checking happen once per
+//! dynamic call. Direct typed calls can use the same kernel without building
+//! a vector of metadata.
+use super::{OpDef, OpId, OpOutput, OpParams, OutputSpec};
+use crate::{DType, Device, Error, FftNorm, Result, Shape, Tensor, TensorIndex};
+
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum OpResult {
+    Tensor(Tensor),
+    Pair(Tensor, Tensor),
+    Triple(Tensor, Tensor, Tensor),
+    List(Vec<Tensor>),
+    Bool(bool),
+    Index(usize),
+}
+
+impl From<Tensor> for OpResult {
+    fn from(t: Tensor) -> Self {
+        Self::Tensor(t)
+    }
+}
+impl From<(Tensor, Tensor)> for OpResult {
+    fn from((a, b): (Tensor, Tensor)) -> Self {
+        Self::Pair(a, b)
+    }
+}
+impl From<(Tensor, Tensor, Tensor)> for OpResult {
+    fn from((a, b, c): (Tensor, Tensor, Tensor)) -> Self {
+        Self::Triple(a, b, c)
+    }
+}
+impl From<Vec<Tensor>> for OpResult {
+    fn from(ts: Vec<Tensor>) -> Self {
+        Self::List(ts)
+    }
+}
+impl From<bool> for OpResult {
+    fn from(v: bool) -> Self {
+        Self::Bool(v)
+    }
+}
+impl From<usize> for OpResult {
+    fn from(v: usize) -> Self {
+        Self::Index(v)
+    }
+}
+
+impl OpResult {
+    fn matches(&self, spec: &OutputSpec) -> bool {
+        let check = |i: usize, t: &Tensor| {
+            spec.tensors.get(i).is_some_and(|s| {
+                s.dtype == t.dtype()
+                    && &s.device == t.device()
+                    && s.shape.len() == t.rank()
+                    && s.shape
+                        .iter()
+                        .zip(t.dims())
+                        .all(|(a, &b)| a.is_none_or(|n| n == b))
+            })
+        };
+        match (self, spec.output) {
+            (Self::Tensor(t), OpOutput::Tensor) => check(0, t),
+            (Self::Pair(a, b), OpOutput::Pair) => check(0, a) && check(1, b),
+            (Self::Triple(a, b, c), OpOutput::Triple) => check(0, a) && check(1, b) && check(2, c),
+            (Self::List(ts), OpOutput::List) => {
+                spec.tensors.len() == ts.len() && ts.iter().enumerate().all(|(i, t)| check(i, t))
+            }
+            (Self::Bool(_), OpOutput::Bool) | (Self::Index(_), OpOutput::Index) => true,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Executor {
+    Native(fn(&[&Tensor]) -> Result<(Shape, DType)>),
+    Method(fn(&[&Tensor], &OpParams) -> Result<OpResult>),
+}
+
+impl OpDef {
+    /// Whether this operation has a shared-input apply signature.
+    pub const fn can_apply(&self) -> bool {
+        self.executor.is_some()
+    }
+
+    pub(crate) const fn uses_kernel_dispatch(&self) -> bool {
+        matches!(self.executor, Some(Executor::Native(_)))
+    }
+
+    /// Validate the registered call, infer its result and execute the bound implementation.
+    pub fn execute(&self, inputs: &[&Tensor], params: &OpParams) -> Result<OpResult> {
+        let def = self.id.definition();
+        let invalid = |reason| Error::InvalidArgument {
+            op: def.name,
+            reason,
+        };
+        let executor = def
+            .executor
+            .ok_or_else(|| invalid("operation has no apply signature"))?;
+        if !def.schema.inputs.accepts(inputs.len()) {
+            return Err(invalid("wrong number of tensor operands"));
+        }
+        let method = match executor {
+            Executor::Native(infer) => {
+                if !matches!(params, OpParams::None) {
+                    return Err(invalid("unexpected parameters"));
+                }
+                let (shape, dtype) = infer(inputs)?;
+                return def.dispatch(inputs, shape, dtype).map(OpResult::Tensor);
+            }
+            Executor::Method(method) => method,
+        };
+        let specs: Vec<_> = inputs.iter().map(|t| t.spec()).collect();
+        let expected = def.infer(&specs, &params.options())?;
+        let result = method(inputs, params)?;
+        if !result.matches(&expected) {
+            return Err(invalid("execution result disagrees with inferred output"));
+        }
+        Ok(result)
+    }
+
+    // The fixed-arity path borrows storage and layout. Only a broadcast
+    // needs temporary layouts, and no element data is copied.
+    fn dispatch(&self, inputs: &[&Tensor], shape: Shape, dtype: DType) -> Result<Tensor> {
+        let invalid = || Error::UnsupportedBackendOperation { op: self.name };
+        let x = inputs.first().ok_or_else(invalid)?;
+        let kernel = x.device().kernel(self.id).ok_or_else(invalid)?;
+        if !kernel.supports(x.dtype()) {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: self.name,
+                dtype: x.dtype(),
+            });
+        }
+        let storage = match inputs {
+            [x] => kernel.dispatch(&[(x.storage(), x.layout())])?,
+            [x, y] if x.shape() == y.shape() => {
+                kernel.dispatch(&[(x.storage(), x.layout()), (y.storage(), y.layout())])?
+            }
+            [x, y] => {
+                let left = x.layout().broadcast_as(&shape)?;
+                let right = y.layout().broadcast_as(&shape)?;
+                kernel.dispatch(&[(x.storage(), &left), (y.storage(), &right)])?
+            }
+            _ => return Err(invalid()),
+        };
+        if storage.dtype() != dtype {
+            return Err(Error::UnexpectedDType {
+                expected: dtype,
+                actual: storage.dtype(),
+            });
+        }
+        Tensor::from_exact_owned_storage(storage, shape)
+    }
+}
+
+impl Tensor {
+    /// Operations with a shared-input execution signature, in registry order.
+    pub fn apply_ops() -> impl Iterator<Item = OpId> {
+        OpId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.definition().can_apply())
+    }
+
+    /// Apply a registered operation to borrowed inputs without implicit casts.
+    pub fn apply(op: OpId, inputs: &[&Tensor], params: &OpParams) -> Result<OpResult> {
+        op.definition().execute(inputs, params)
+    }
+
+    pub(super) fn apply_tensor(id: OpId, inputs: &[&Tensor]) -> Result<Self> {
+        match Self::apply(id, inputs, &OpParams::None)? {
+            OpResult::Tensor(t) => Ok(t),
+            _ => Err(invalid_params(id)),
+        }
+    }
+}
+
+// Each adapter binds a real Rust method at compile time. Arity and metadata
+// have already been checked by OpDef::execute.
+macro_rules! adapters {
+    ($($sig:ident($($arg:ty),*) |$id:ident, $xs:ident, $params:pat_param| => ($($value:expr),*);)+) => {
+        $(
+            pub(crate) fn $sig<R: Into<OpResult>>(
+                $id: OpId,
+                $xs: &[&Tensor],
+                params: &OpParams,
+                method: impl FnOnce($($arg),*) -> Result<R>,
+            ) -> Result<OpResult> {
+                let $params = params else { return Err(invalid_params($id)) };
+                method($($value),*).map(Into::into)
+            }
+        )+
+    };
+}
+
+fn invalid_params(id: OpId) -> Error {
+    Error::InvalidArgument {
+        op: id.name(),
+        reason: "incompatible operation parameters",
+    }
+}
+
+fn normalize_dim(id: OpId, x: &Tensor, dim: isize) -> Result<usize> {
+    if matches!(id, OpId::Unsqueeze | OpId::Stack) {
+        x.normalize_insert_axis(dim)
+    } else {
+        x.normalize_axis(dim)
+    }
+}
+
+fn normalized_axes(x: &Tensor, dims: &[isize]) -> Result<Vec<usize>> {
+    dims.iter().map(|&i| x.normalize_axis(i)).collect()
+}
+
+fn concrete_dims(id: OpId, shape: &[i128]) -> Result<Vec<usize>> {
+    shape
+        .iter()
+        .map(|&n| usize::try_from(n).map_err(|_| invalid_params(id)))
+        .collect()
+}
+
+fn axis_at(id: OpId, x: &Tensor, dims: &[isize], i: usize) -> Result<usize> {
+    let [a, b] = dims else {
+        return Err(invalid_params(id));
+    };
+    if id == OpId::Flatten && x.rank() == 0 {
+        return Ok(0);
+    }
+    x.normalize_axis(if i == 0 { *a } else { *b })
+}
+
+adapters! {
+    unary(&Tensor) |id, x, OpParams::None| => (x[0]);
+    binary(&Tensor, &Tensor) |id, x, OpParams::None| => (x[0], x[1]);
+    ternary(&Tensor, &Tensor, &Tensor) |id, x, OpParams::None| => (x[0], x[1], x[2]);
+    axis(&Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], normalize_dim(id, x[0], *d)?);
+    pair_axis(&Tensor, &Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], x[1], normalize_dim(id, x[0], *d)?);
+    triple_axis(&Tensor, &Tensor, &Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], x[1], x[2], normalize_dim(id, x[0], *d)?);
+    join(&[&Tensor], usize) |id, x, OpParams::Dim(d)| => (x, normalize_dim(id, x[0], *d)?);
+    axis_keep(&Tensor, usize, bool) |id, x, OpParams::DimKeep{dim, keepdim}| => (x[0], normalize_dim(id, x[0], *dim)?, *keepdim);
+    axes_keep(&Tensor, &[isize], bool) |id, x, OpParams::DimsKeep{dims, keepdim}| => (x[0], dims, *keepdim);
+    stats(&Tensor, &[isize], bool, usize) |id, x, OpParams::Stats{dims, keepdim, correction}| => (x[0], dims, *keepdim, *correction);
+    correction(&Tensor, usize, usize) |id, x, OpParams::Correction{dim, correction}| => (x[0], normalize_dim(id, x[0], *dim)?, *correction);
+    split(&Tensor, usize, usize) |id, x, OpParams::Split{dim, size}| => (x[0], *size, normalize_dim(id, x[0], *dim)?);
+    repeat(&Tensor, usize, usize) |id, x, OpParams::Split{dim, size}| => (x[0], normalize_dim(id, x[0], *dim)?, *size);
+    sort(&Tensor, usize, bool) |id, x, OpParams::Sort{dim, descending}| => (x[0], normalize_dim(id, x[0], *dim)?, *descending);
+    top_k(&Tensor, usize, usize, bool, bool) |id, x, OpParams::TopK{k, dim, largest, sorted}| => (x[0], *k, normalize_dim(id, x[0], *dim)?, *largest, *sorted);
+    axes(&Tensor, &[usize]) |id, x, OpParams::Dims(d)| => (x[0], &normalized_axes(x[0], d)?);
+    signed_axes(&Tensor, &[isize]) |id, x, OpParams::Dims(d)| => (x[0], d);
+    two_axes(&Tensor, usize, usize) |id, x, OpParams::Dims(d)| => (x[0], axis_at(id, x[0], d, 0)?, axis_at(id, x[0], d, 1)?);
+    infer_shape(&Tensor, &[i128]) |id, x, OpParams::Shape(s)| => (x[0], s);
+    shape(&Tensor, Vec<usize>) |id, x, OpParams::Shape(s)| => (x[0], concrete_dims(id, s)?);
+    cast(&Tensor, DType) |id, x, OpParams::DType(t)| => (x[0], *t);
+    factory(Shape, DType, &Device) |id, _xs, OpParams::Factory{shape, dtype, device}| => (shape.clone(), *dtype, device);
+    slice(&Tensor, &[TensorIndex]) |id, x, OpParams::Slice(s)| => (x[0], s);
+    fft(&Tensor, isize, Option<usize>, FftNorm) |id, x, OpParams::Fft{dim, n, norm}| => (x[0], *dim, *n, *norm);
+    transpose(&Tensor, bool) |id, x, OpParams::Transpose(t)| => (x[0], *t);
+    pair_transpose(&Tensor, &Tensor, bool) |id, x, OpParams::Transpose(t)| => (x[0], x[1], *t);
+    einsum(&str, &[&Tensor]) |id, x, OpParams::Equation(e)| => (e, x);
+}
+
+pub(crate) fn optional_axis<R: Into<OpResult>>(
+    id: OpId,
+    x: &[&Tensor],
+    p: &OpParams,
+    method: fn(&Tensor, Option<isize>) -> Result<R>,
+) -> Result<OpResult> {
+    let dim = match p {
+        OpParams::None => None,
+        OpParams::Dim(d) => Some(*d),
+        _ => return Err(invalid_params(id)),
+    };
+    method(x[0], dim).map(Into::into)
+}
+
+macro_rules! executor {
+    ($id:ident,$method:ident,$rule:ident) => {
+        None
+    };
+    ($id:ident,$method:ident,$rule:ident,Native) => {
+        Some($crate::tensor::ops::execute::Executor::Native(
+            $crate::tensor::ops::infer::fixed::$rule,
+        ))
+    };
+    ($id:ident,$method:ident,$rule:ident,$sig:ident) => {
+        Some($crate::tensor::ops::execute::Executor::Method(
+            |inputs, params| {
+                $crate::tensor::ops::execute::$sig(
+                    $crate::OpId::$id,
+                    inputs,
+                    params,
+                    $crate::Tensor::$method,
+                )
+            },
+        ))
+    };
+}
+pub(crate) use executor;

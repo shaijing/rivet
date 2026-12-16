@@ -10,11 +10,14 @@ pub(super) const MASK: &[DType] = &[U8];
 pub(super) const F32_F64: &[DType] = &[F32, F64];
 
 macro_rules! cpu_kernels {
-    ($name:ident; $($types:ident => [$($id:ident),+ $(,)?]),+ $(,)?) => {
+    (@dispatch $id:ident) => { crate::backend::KernelDispatch::Typed };
+    (@dispatch $id:ident $kind:ident) => { crate::backend::KernelDispatch::$kind(crate::$kind::$id) };
+    ($name:ident; $($types:ident => [$($id:ident $(: $kind:ident)?),+ $(,)?]),+ $(,)?) => {
         pub(super) const $name: &[crate::backend::KernelDef] = &[
             $($(crate::backend::KernelDef {
                 id: crate::OpId::$id,
                 dtypes: crate::backend::native::registry::$types,
+                dispatch: cpu_kernels!(@dispatch $id $($kind)?),
             },)+)+
         ];
     };
@@ -89,6 +92,15 @@ pub static CPU_KERNELS: [Option<KernelDef>; OpId::ALL.len()] = {
     while i < table.len() {
         let id = OpId::ALL[i];
         let kind = id.definition().kind;
+        let direct = id.definition().uses_kernel_dispatch();
+        if let Some(kernel) = table[i] {
+            assert!(
+                direct != matches!(kernel.dispatch, crate::backend::KernelDispatch::Typed),
+                "mismatched CPU execution signature"
+            );
+        } else {
+            assert!(!direct, "missing CPU dispatch target");
+        }
         assert!(
             table[i].is_some() != matches!(kind, OpKind::View | OpKind::Composite),
             "missing or misplaced CPU kernel"

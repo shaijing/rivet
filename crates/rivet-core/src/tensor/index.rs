@@ -3,14 +3,14 @@ use crate::Storage;
 use crate::{Error, Result, Shape};
 
 crate::tensor::ops::define_ops! { Index;
-    IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing;
-    Gather => Tensor::gather, Kernel, Fixed(2) -> Tensor [dim] => indexing;
-    Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing;
-    ScatterAdd => Tensor::scatter_add, Kernel, Fixed(3) -> Tensor [dim] => indexing;
-    IndexAdd => Tensor::index_add, Kernel, Fixed(3) -> Tensor [dim] => indexing;
+    IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, pair_axis;
+    Gather => Tensor::gather, Kernel, Fixed(2) -> Tensor [dim] => indexing, pair_axis;
+    Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing, triple_axis;
+    ScatterAdd => Tensor::scatter_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, triple_axis;
+    IndexAdd => Tensor::index_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, triple_axis;
     SliceScatter => Tensor::slice_scatter, Kernel, Fixed(2) -> Tensor [dim, start] => preserve;
-    Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing;
-    Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve;
+    Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing, binary;
+    Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve, axes;
     Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view;
     SliceScatter0 => Tensor::slice_scatter0, Composite, Fixed(2) -> Tensor [start] => preserve;
 }

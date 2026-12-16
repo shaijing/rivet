@@ -219,6 +219,7 @@ mod basic;
 mod contractions;
 mod counts;
 mod elementwise;
+mod execute;
 mod factories;
 mod inference;
 mod io;

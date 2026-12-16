@@ -17,7 +17,7 @@ pub use error::{Error, Result};
 pub use random::Generator;
 pub use tensor::ops::{
     BinaryOp, CmpOp, InferOptions, InferredTensor, OP_DEFS, OpArity, OpDef, OpFamily, OpId, OpKind,
-    OpOutput, OpSchema, OutputSpec, ReduceOp, TensorSpec, UnaryOp,
+    OpOutput, OpParams, OpResult, OpSchema, OutputSpec, ReduceOp, TensorSpec, UnaryOp,
 };
 pub use tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, DeviceLocation, ExactOutput,

@@ -7,10 +7,10 @@ use std::sync::Arc;
 crate::tensor::ops::define_ops! { Construction;
     Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, device] => factory;
     Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, device] => factory;
-    Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory;
-    Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory;
-    ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve;
-    OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve;
+    Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, factory;
+    Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, factory;
+    ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve, unary;
+    OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve, unary;
     ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, device] => factory;
 }
 

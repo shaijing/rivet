@@ -11,7 +11,10 @@ use crate::{DType, Error, Layout, Result, Shape};
 
 cpu_kernels! { KERNELS;
     ALL => [
-        WhereCond, Minimum, Maximum, Add, Sub, Mul, Div, Neg, Abs, Eq, Ne, Lt, Le, Gt, Ge,
+        WhereCond, Minimum: BinaryOp, Maximum: BinaryOp,
+        Add: BinaryOp, Sub: BinaryOp, Mul: BinaryOp, Div: BinaryOp,
+        Neg: UnaryOp, Abs: UnaryOp,
+        Eq: CmpOp, Ne: CmpOp, Lt: CmpOp, Le: CmpOp, Gt: CmpOp, Ge: CmpOp,
         AddScalar, SubScalar, MulScalar, DivScalar, MinimumScalar, MaximumScalar,
         EqScalar, NeScalar, LtScalar, LeScalar, GtScalar, GeScalar,
     ],

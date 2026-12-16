@@ -514,6 +514,12 @@ class Tensor:
     @staticmethod
     def op_definitions() -> list[tuple[_OpId, str, str]]: ...
     @staticmethod
+    def apply_ops() -> list[_OpId]: ...
+    @staticmethod
+    def apply(
+        op: _OpId, inputs: Sequence[Tensor], **kwargs: Any
+    ) -> Tensor | tuple[Tensor, Tensor] | tuple[Tensor, Tensor, Tensor] | list[Tensor] | bool | int: ...
+    @staticmethod
     def infer(
         op: _OpId,
         inputs: Sequence[Tensor | _TensorSpec | tuple[_Shape, str]],

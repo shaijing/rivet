@@ -6,7 +6,7 @@ crate::tensor::ops::define_ops! { Basic;
     RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve;
     RsubScalar => Tensor::rsub_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve;
     PowiScalar => Tensor::powi_scalar, Composite, Fixed(1) -> Tensor [exponent] => preserve;
-    SqueezeAll => Tensor::squeeze_all, View, Fixed(1) -> Tensor [] => view;
+    SqueezeAll => Tensor::squeeze_all, View, Fixed(1) -> Tensor [] => view, unary;
 }
 
 impl Tensor {

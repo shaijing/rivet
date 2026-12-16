@@ -8,13 +8,13 @@ macro_rules! numeric_ops {
         pair { $($p:ident, $ps:ident => $pair:ident, $scalar:ident;)+ }
     ) => {
         super::define_ops! { Numerics;
-            Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve;
-            LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve;
-            MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special;
+            Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, axis;
+            LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, axis;
+            MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, pair_axis;
             LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve;
-            Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special;
-            $($u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve;)+
-            $($p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast;
+            Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, binary;
+            $($u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, unary;)+
+            $($p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, binary;
               $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve;)+
         }
 

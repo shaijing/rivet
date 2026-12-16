@@ -13,11 +13,11 @@ crate::tensor::ops::define_ops! { Linear;
     Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear;
     TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory;
     TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory;
-    Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear;
+    Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, pair_axis;
     VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce;
     Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve;
     CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce;
-    Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear;
+    Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, correction;
 }
 
 impl Tensor {

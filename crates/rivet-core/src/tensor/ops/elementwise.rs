@@ -3,42 +3,42 @@ use crate::tensor::Tensor;
 use crate::{DType, Error, Result, TensorElement};
 
 crate::tensor::ops::define_ops! { Elementwise;
-    Exp => Tensor::exp, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Log => Tensor::log, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Log1p => Tensor::log1p, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Expm1 => Tensor::expm1, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Sqrt => Tensor::sqrt, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Recip => Tensor::recip, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Rsqrt => Tensor::rsqrt, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Pow => Tensor::pow, Kernel, Fixed(2) -> Tensor [] => strict;
+    Exp => Tensor::exp, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Log => Tensor::log, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Log1p => Tensor::log1p, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Expm1 => Tensor::expm1, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Sqrt => Tensor::sqrt, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Recip => Tensor::recip, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Rsqrt => Tensor::rsqrt, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Pow => Tensor::pow, Kernel, Fixed(2) -> Tensor [] => strict, binary;
     Powf => Tensor::powf, Kernel, Fixed(1) -> Tensor [exponent] => preserve;
     Elu => Tensor::elu, Kernel, Fixed(1) -> Tensor [alpha] => preserve;
-    WhereCond => Tensor::where_cond, Kernel, Fixed(3) -> Tensor [] => special;
-    Minimum => Tensor::minimum, Kernel, Fixed(2) -> Tensor [] => strict;
-    Maximum => Tensor::maximum, Kernel, Fixed(2) -> Tensor [] => strict;
+    WhereCond => Tensor::where_cond, Kernel, Fixed(3) -> Tensor [] => special, ternary;
+    Minimum => Tensor::minimum, Kernel, Fixed(2) -> Tensor [] => strict, Native;
+    Maximum => Tensor::maximum, Kernel, Fixed(2) -> Tensor [] => strict, Native;
     Clamp => Tensor::clamp, Composite, Fixed(1) -> Tensor [min, max] => preserve;
     ClampMin => Tensor::clamp_min, Composite, Fixed(1) -> Tensor [value] => preserve;
     ClampMax => Tensor::clamp_max, Composite, Fixed(1) -> Tensor [value] => preserve;
-    Square => Tensor::square, Composite, Fixed(1) -> Tensor [] => preserve;
-    Floor => Tensor::floor, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Ceil => Tensor::ceil, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Round => Tensor::round, Composite, Fixed(1) -> Tensor [] => preserve;
+    Square => Tensor::square, Composite, Fixed(1) -> Tensor [] => preserve, unary;
+    Floor => Tensor::floor, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Ceil => Tensor::ceil, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Round => Tensor::round, Composite, Fixed(1) -> Tensor [] => preserve, unary;
     RoundTo => Tensor::round_to, Kernel, Fixed(1) -> Tensor [decimals] => preserve;
-    Trunc => Tensor::trunc, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Sign => Tensor::sign, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict;
-    Sub => Tensor::sub, Kernel, Fixed(2) -> Tensor [] => strict;
-    Mul => Tensor::mul, Kernel, Fixed(2) -> Tensor [] => strict;
-    Div => Tensor::div, Kernel, Fixed(2) -> Tensor [] => strict;
-    Neg => Tensor::neg, Kernel, Fixed(1) -> Tensor [] => preserve;
-    Abs => Tensor::abs, Kernel, Fixed(1) -> Tensor [] => preserve;
+    Trunc => Tensor::trunc, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Sign => Tensor::sign, Kernel, Fixed(1) -> Tensor [] => preserve, unary;
+    Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Native;
+    Sub => Tensor::sub, Kernel, Fixed(2) -> Tensor [] => strict, Native;
+    Mul => Tensor::mul, Kernel, Fixed(2) -> Tensor [] => strict, Native;
+    Div => Tensor::div, Kernel, Fixed(2) -> Tensor [] => strict, Native;
+    Neg => Tensor::neg, Kernel, Fixed(1) -> Tensor [] => preserve, Native;
+    Abs => Tensor::abs, Kernel, Fixed(1) -> Tensor [] => preserve, Native;
     Affine => Tensor::affine, Kernel, Fixed(1) -> Tensor [mul, add] => preserve;
-    Eq => Tensor::eq, Kernel, Fixed(2) -> Tensor [] => predicate;
-    Ne => Tensor::ne, Kernel, Fixed(2) -> Tensor [] => predicate;
-    Lt => Tensor::lt, Kernel, Fixed(2) -> Tensor [] => predicate;
-    Le => Tensor::le, Kernel, Fixed(2) -> Tensor [] => predicate;
-    Gt => Tensor::gt, Kernel, Fixed(2) -> Tensor [] => predicate;
-    Ge => Tensor::ge, Kernel, Fixed(2) -> Tensor [] => predicate;
+    Eq => Tensor::eq, Kernel, Fixed(2) -> Tensor [] => predicate, Native;
+    Ne => Tensor::ne, Kernel, Fixed(2) -> Tensor [] => predicate, Native;
+    Lt => Tensor::lt, Kernel, Fixed(2) -> Tensor [] => predicate, Native;
+    Le => Tensor::le, Kernel, Fixed(2) -> Tensor [] => predicate, Native;
+    Gt => Tensor::gt, Kernel, Fixed(2) -> Tensor [] => predicate, Native;
+    Ge => Tensor::ge, Kernel, Fixed(2) -> Tensor [] => predicate, Native;
     AddScalar => Tensor::add_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve;
     SubScalar => Tensor::sub_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve;
     MulScalar => Tensor::mul_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve;
@@ -51,13 +51,13 @@ crate::tensor::ops::define_ops! { Elementwise;
     LeScalar => Tensor::le_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate;
     GtScalar => Tensor::gt_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate;
     GeScalar => Tensor::ge_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate;
-    BroadcastAdd => Tensor::broadcast_add, Composite, Fixed(2) -> Tensor [] => broadcast;
-    BroadcastSub => Tensor::broadcast_sub, Composite, Fixed(2) -> Tensor [] => broadcast;
-    BroadcastMul => Tensor::broadcast_mul, Composite, Fixed(2) -> Tensor [] => broadcast;
-    BroadcastDiv => Tensor::broadcast_div, Composite, Fixed(2) -> Tensor [] => broadcast;
-    BroadcastMinimum => Tensor::broadcast_minimum, Composite, Fixed(2) -> Tensor [] => broadcast;
-    BroadcastMaximum => Tensor::broadcast_maximum, Composite, Fixed(2) -> Tensor [] => broadcast;
-    BroadcastPow => Tensor::broadcast_pow, Composite, Fixed(2) -> Tensor [] => broadcast;
+    BroadcastAdd => Tensor::broadcast_add, Composite, Fixed(2) -> Tensor [] => broadcast, binary;
+    BroadcastSub => Tensor::broadcast_sub, Composite, Fixed(2) -> Tensor [] => broadcast, binary;
+    BroadcastMul => Tensor::broadcast_mul, Composite, Fixed(2) -> Tensor [] => broadcast, binary;
+    BroadcastDiv => Tensor::broadcast_div, Composite, Fixed(2) -> Tensor [] => broadcast, binary;
+    BroadcastMinimum => Tensor::broadcast_minimum, Composite, Fixed(2) -> Tensor [] => broadcast, binary;
+    BroadcastMaximum => Tensor::broadcast_maximum, Composite, Fixed(2) -> Tensor [] => broadcast, binary;
+    BroadcastPow => Tensor::broadcast_pow, Composite, Fixed(2) -> Tensor [] => broadcast, binary;
 }
 
 /// Element-wise binary operation.
@@ -113,26 +113,7 @@ impl ElementwiseOp {
 
 impl Tensor {
     fn binary(&self, rhs: &Self, op: BinaryOp) -> Result<Self> {
-        if self.shape() != rhs.shape() {
-            return Err(Error::ShapeMismatchBinary {
-                lhs: self.dims().to_vec(),
-                rhs: rhs.dims().to_vec(),
-            });
-        }
-        if self.dtype() != rhs.dtype() {
-            return Err(Error::DTypeMismatch {
-                lhs: self.dtype(),
-                rhs: rhs.dtype(),
-            });
-        }
-        if !self.device().same_device(rhs.device()) {
-            return Err(Error::DeviceMismatch);
-        }
-
-        let lhs_storage = self.storage();
-        let rhs_storage = rhs.storage();
-        let storage = Storage::binary(lhs_storage, self.layout(), rhs_storage, rhs.layout(), op)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        Self::apply_tensor(op.into(), &[self, rhs])
     }
 
     fn broadcast_binary(&self, rhs: &Self, op: BinaryOp) -> Result<Self> {
@@ -152,9 +133,7 @@ impl Tensor {
     }
 
     fn unary(&self, op: UnaryOp) -> Result<Self> {
-        let storage = self.storage();
-        let storage = Storage::unary(storage, self.layout(), op)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        Self::apply_tensor(op.into(), &[self])
     }
 
     fn binary_scalar<T: TensorElement>(&self, scalar: T, op: BinaryOp) -> Result<Self> {
@@ -294,22 +273,7 @@ impl Tensor {
     }
 
     fn cmp_tensor(&self, rhs: &Self, op: CmpOp) -> Result<Self> {
-        if self.dtype() != rhs.dtype() {
-            return Err(Error::DTypeMismatch {
-                lhs: self.dtype(),
-                rhs: rhs.dtype(),
-            });
-        }
-        if !self.device().same_device(rhs.device()) {
-            return Err(Error::DeviceMismatch);
-        }
-        let shape = self.shape().broadcast_shape_binary_op(rhs.shape())?;
-        let lhs = self.broadcast_as(shape.clone())?;
-        let rhs = rhs.broadcast_as(shape.clone())?;
-        let lhs_storage = lhs.storage();
-        let rhs_storage = rhs.storage();
-        let storage = Storage::cmp(lhs_storage, lhs.layout(), rhs_storage, rhs.layout(), op)?;
-        Self::from_exact_owned_storage(storage, shape)
+        Self::apply_tensor(op.into(), &[self, rhs])
     }
 
     fn cmp_scalar_tensor<T: TensorElement>(&self, scalar: T, op: CmpOp) -> Result<Self> {

@@ -5,7 +5,7 @@ use crate::{DType, Error, Layout, Result, TensorElement};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Access;
-    FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view;
+    FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view, unary;
 }
 
 /// Validated, read-only CPU tensor metadata. The pointer is valid only while

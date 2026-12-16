@@ -1,11 +1,11 @@
 use crate::{DType, Error, Result, Shape, Storage, Tensor};
 
 crate::tensor::ops::define_ops! { Matmul;
-    Matmul => Tensor::matmul, Kernel, Fixed(2) -> Tensor [] => matrix;
-    Norm => Tensor::norm, Kernel, Fixed(1) -> Tensor [] => reduce;
-    Dot => Tensor::dot, Kernel, Fixed(2) -> Tensor [] => matrix;
-    Mv => Tensor::mv, Composite, Fixed(2) -> Tensor [] => matrix;
-    BroadcastMatmul => Tensor::broadcast_matmul, Composite, Fixed(2) -> Tensor [] => matrix;
+    Matmul => Tensor::matmul, Kernel, Fixed(2) -> Tensor [] => matrix, binary;
+    Norm => Tensor::norm, Kernel, Fixed(1) -> Tensor [] => reduce, unary;
+    Dot => Tensor::dot, Kernel, Fixed(2) -> Tensor [] => matrix, binary;
+    Mv => Tensor::mv, Composite, Fixed(2) -> Tensor [] => matrix, binary;
+    BroadcastMatmul => Tensor::broadcast_matmul, Composite, Fixed(2) -> Tensor [] => matrix, binary;
 }
 
 impl Tensor {
