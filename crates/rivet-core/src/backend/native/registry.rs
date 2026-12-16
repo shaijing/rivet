@@ -50,6 +50,7 @@ macro_rules! cpu_kernels {
         impl $(<$ty: $bound>)? crate::tensor::ops::typed::Kernel<crate::tensor::ops::$group::$op $(<$ty>)?>
             for crate::CpuDevice
         {
+            #[inline]
             fn run(
                 ($($arg,)+): <crate::tensor::ops::$group::$op $(<$ty>)? as crate::tensor::ops::typed::KernelSpec>::Args<'_>,
             ) -> <crate::tensor::ops::$group::$op $(<$ty>)? as crate::tensor::ops::typed::KernelSpec>::Return
