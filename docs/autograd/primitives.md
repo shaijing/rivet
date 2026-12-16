@@ -139,14 +139,7 @@ y, dy = program.jvp()(x, direction)
 pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
-    const DEF: PrimitiveDef = PrimitiveDef {
-        abstract_eval: AbstractEvalRule::Preserve,
-        jvp: JvpRule::Diagonal,
-        batching: BatchingRule::Unary,
-        jet: JetRule::Chain,
-        partial_eval: PartialEvalRule::Fold,
-        effects: EffectRule::Pure,
-    };
+    const DEF: PrimitiveDef = PrimitiveDef::unary(JvpRule::Diagonal, JetRule::Chain);
 
     fn coefficient<T: Trace>(trace: &mut T, _: Operand<'_>) -> Result<T::Value> {
         use Primitive::*;
@@ -155,6 +148,8 @@ impl PrimitiveRule for Rule {
     }
 }
 ```
+
+`unary`、`binary` 和 `reduction` 构造器为可常量折叠的纯算子设置抽象求值和批处理规则，调用处显式指定 JVP 和 Jet 规则。`linear_map` 接受批处理规则，`constant` 用于常量和标量。具有运行时效果的算子仍显式填写各字段。
 
 `Trace::read` 按需获取输入或已有的主值输出，`Trace::bind` 在当前解释器中应用原语。比如 [Exp](../../crates/rivet-core/src/ops/math/exp.rs) 直接读取 `Source::Output`，无需再次计算指数。
 

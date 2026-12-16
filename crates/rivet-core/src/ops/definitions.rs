@@ -26,6 +26,52 @@ pub(crate) struct PrimitiveDef {
 }
 
 impl PrimitiveDef {
+    const fn foldable(
+        abstract_eval: AbstractEvalRule,
+        batching: BatchingRule,
+        jvp: JvpRule,
+        jet: JetRule,
+    ) -> Self {
+        Self {
+            abstract_eval,
+            jvp,
+            batching,
+            jet,
+            partial_eval: PartialEvalRule::Fold,
+            effects: EffectRule::Pure,
+        }
+    }
+
+    pub(super) const fn unary(jvp: JvpRule, jet: JetRule) -> Self {
+        Self::foldable(AbstractEvalRule::Preserve, BatchingRule::Unary, jvp, jet)
+    }
+
+    pub(super) const fn binary(jvp: JvpRule, jet: JetRule) -> Self {
+        Self::foldable(AbstractEvalRule::Binary, BatchingRule::Binary, jvp, jet)
+    }
+
+    pub(super) const fn reduction(jvp: JvpRule, jet: JetRule) -> Self {
+        Self::foldable(AbstractEvalRule::Specific, BatchingRule::Reduce, jvp, jet)
+    }
+
+    pub(super) const fn linear_map(batching: BatchingRule) -> Self {
+        Self::foldable(
+            AbstractEvalRule::Specific,
+            batching,
+            JvpRule::Direct,
+            JetRule::Linear,
+        )
+    }
+
+    pub(super) const fn constant() -> Self {
+        Self::foldable(
+            AbstractEvalRule::Specific,
+            BatchingRule::Shared,
+            JvpRule::Zero,
+            JetRule::Zero,
+        )
+    }
+
     pub(super) const fn builtin(self, family: RuleFamily) -> BuiltinRule {
         let (kinds, names, arity) = family.schema();
         self.jvp.check_arity(arity);

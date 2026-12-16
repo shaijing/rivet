@@ -7,14 +7,7 @@ use crate::{
 pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
-    const DEF: PrimitiveDef = PrimitiveDef {
-        abstract_eval: AbstractEvalRule::Specific,
-        jvp: JvpRule::Direct,
-        batching: BatchingRule::Permute,
-        jet: JetRule::Linear,
-        partial_eval: PartialEvalRule::Fold,
-        effects: EffectRule::Pure,
-    };
+    const DEF: PrimitiveDef = PrimitiveDef::linear_map(BatchingRule::Permute);
 
     fn fragment(ctx: FragmentContext<'_>) -> Result<Fragment<usize>> {
         let crate::ir::Primitive::Permute(axes) = ctx.op else {

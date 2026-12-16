@@ -7,14 +7,7 @@ use crate::{
 pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
-    const DEF: PrimitiveDef = PrimitiveDef {
-        abstract_eval: AbstractEvalRule::Preserve,
-        jvp: JvpRule::Direct,
-        batching: BatchingRule::Unary,
-        jet: JetRule::Linear,
-        partial_eval: PartialEvalRule::Fold,
-        effects: EffectRule::Pure,
-    };
+    const DEF: PrimitiveDef = PrimitiveDef::unary(JvpRule::Direct, JetRule::Linear);
 
     fn fragment(_: FragmentContext<'_>) -> Result<Fragment<usize>> {
         Ok(Fragment::Add)

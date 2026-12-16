@@ -7,14 +7,7 @@ use crate::{
 pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
-    const DEF: PrimitiveDef = PrimitiveDef {
-        abstract_eval: AbstractEvalRule::Specific,
-        jvp: JvpRule::Direct,
-        batching: BatchingRule::Reshape,
-        jet: JetRule::Linear,
-        partial_eval: PartialEvalRule::Fold,
-        effects: EffectRule::Pure,
-    };
+    const DEF: PrimitiveDef = PrimitiveDef::linear_map(BatchingRule::Reshape);
 
     fn fragment(ctx: FragmentContext<'_>) -> Result<Fragment<usize>> {
         Ok(Fragment::Reshape(ctx.input.shape.clone()))

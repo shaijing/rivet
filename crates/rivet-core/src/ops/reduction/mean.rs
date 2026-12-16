@@ -5,14 +5,7 @@ use crate::ops::definitions::*;
 pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
-    const DEF: PrimitiveDef = PrimitiveDef {
-        abstract_eval: AbstractEvalRule::Specific,
-        jvp: JvpRule::Diagonal,
-        batching: BatchingRule::Reduce,
-        jet: JetRule::Linear,
-        partial_eval: PartialEvalRule::Fold,
-        effects: EffectRule::Pure,
-    };
+    const DEF: PrimitiveDef = PrimitiveDef::reduction(JvpRule::Diagonal, JetRule::Linear);
 
     fn coefficient<T: Trace>(
         trace: &mut T,

@@ -5,14 +5,7 @@ use crate::ops::definitions::*;
 pub(crate) struct Rule;
 
 impl PrimitiveRule for Rule {
-    const DEF: PrimitiveDef = PrimitiveDef {
-        abstract_eval: AbstractEvalRule::Preserve,
-        jvp: JvpRule::Diagonal,
-        batching: BatchingRule::Unary,
-        jet: JetRule::Chain,
-        partial_eval: PartialEvalRule::Fold,
-        effects: EffectRule::Pure,
-    };
+    const DEF: PrimitiveDef = PrimitiveDef::unary(JvpRule::Diagonal, JetRule::Chain);
 
     fn partial(op: &Primitive, _: usize) -> Partial {
         match op {
