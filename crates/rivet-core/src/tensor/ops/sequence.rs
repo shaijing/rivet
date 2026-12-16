@@ -1,6 +1,6 @@
 use super::element::Number;
+use crate::backend::native::dispatch::typed::coordinate;
 use crate::tensor::Tensor;
-use crate::tensor::storage::advanced::coordinate;
 use crate::{DType, Error, Result, Shape, TensorElement};
 
 crate::tensor::ops::define_ops! { Sequence;

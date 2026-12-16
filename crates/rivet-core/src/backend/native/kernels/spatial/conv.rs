@@ -143,7 +143,7 @@ pub(crate) fn conv(
 }
 
 pub(crate) fn fold(x: CpuInput<'_>, windows: &Layout, shape: &[usize]) -> Result<CpuOutput> {
-    use crate::backend::{BackendDevice, CpuDevice};
+    use crate::backend::{BackendDevice, native::CpuDevice};
     let shape = Shape::from(shape);
     let mut output = CpuDevice.zeros(&shape, x.dtype())?;
     dispatch!(x, |T| {

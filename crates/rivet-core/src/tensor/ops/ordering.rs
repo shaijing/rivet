@@ -1,6 +1,6 @@
-use crate::Storage;
+use crate::backend::native::dispatch::typed;
 use crate::tensor::Tensor;
-use crate::{Error, Result, Shape};
+use crate::{Error, Result};
 
 crate::tensor::ops::define_ops! { Ordering;
     Argsort => Tensor::argsort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, sort;
@@ -49,23 +49,6 @@ pub(crate) enum Order {
 }
 
 impl Tensor {
-    fn ordered(
-        &self,
-        dim: usize,
-        op: Order,
-        outputs: Outputs,
-        shape: Shape,
-    ) -> Result<(Self, Option<Self>)> {
-        let count = shape.checked_elem_count()?;
-        let (primary, indices) = self
-            .storage()
-            .order(self.layout(), dim, op, outputs, count)?;
-        let indices = indices
-            .map(|i| Self::from_exact_owned_storage(i, shape.clone()))
-            .transpose()?;
-        Ok((Self::from_exact_owned_storage(primary, shape)?, indices))
-    }
-
     /// Stable I64 sort indices along one dimension. NaNs always come last.
     pub fn argsort(&self, dim: usize, descending: bool) -> Result<Self> {
         let width = self.dim(dim)?;
@@ -99,7 +82,8 @@ impl Tensor {
         }
         let mut shape = self.dims().to_vec();
         shape[dim] = k;
-        self.ordered(
+        typed::order(
+            self,
             dim,
             Order::Select {
                 k,
@@ -159,13 +143,13 @@ impl Tensor {
                 Order::NanExtreme { min: true } => "nan_min",
                 Order::NanExtreme { min: false } => "nan_max",
                 Order::NanSum | Order::NanMean => {
-                    return self.ordered(dim, op, outputs, dims.into());
+                    return typed::order(self, dim, op, outputs, dims.into());
                 }
                 Order::Select { .. } => unreachable!("selection is not a reduction"),
             };
             return Err(Error::EmptyReduction { op, dim });
         }
-        self.ordered(dim, op, outputs, dims.into())
+        typed::order(self, dim, op, outputs, dims.into())
     }
 
     fn order_pair(&self, dim: usize, keepdim: bool, op: Order) -> Result<(Self, Self)> {
@@ -272,17 +256,10 @@ impl Tensor {
 impl Tensor {
     /// Returns I64 indices that sort each row along the last dimension.
     /// Equal elements keep their input order. NaNs sort last in either direction.
-    pub fn arg_sort_last_dim(&self, descending: bool) -> Result<Self> {
+    pub fn argsort_last_dim(&self, descending: bool) -> Result<Self> {
         if self.rank() == 0 {
             return Err(Error::InvalidDim { dim: 0, rank: 0 });
         }
-        let storage = self.storage();
-        let storage = Storage::arg_sort_last_dim(storage, self.layout(), descending)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
-    }
-
-    /// Alias for [`Tensor::arg_sort_last_dim`].
-    pub fn argsort_last_dim(&self, descending: bool) -> Result<Self> {
-        self.arg_sort_last_dim(descending)
+        typed::argsort_last_dim(self, descending)
     }
 }

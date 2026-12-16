@@ -7,7 +7,7 @@ use half::f16;
 
 cpu_kernels! { KERNELS;
     FLOATS => [
-        Matmul: Structured, Norm: Structured, Dot: Structured,
+        Matmul: Structured, BroadcastMatmul: Structured, Norm: Structured, Dot: Structured,
     ],
 }
 

@@ -27,7 +27,7 @@ impl Tensor {
     /// Reflect widths must be strictly smaller than the padded dimension.
     pub fn pad(&self, padding: &[(usize, usize)], mode: PadMode) -> Result<Self> {
         self.pad_impl(padding, mode, |shape, widths| {
-            self.storage().pad(self.layout(), shape, widths, mode)
+            crate::backend::native::dispatch::typed::pad(self, shape, widths, mode)
         })
     }
 
@@ -44,8 +44,7 @@ impl Tensor {
             });
         }
         self.pad_impl(padding, PadMode::Zero, |shape, widths| {
-            self.storage()
-                .pad_constant(self.layout(), shape, widths, value)
+            crate::backend::native::dispatch::typed::pad_constant(self, shape, widths, value)
         })
     }
 
@@ -53,7 +52,7 @@ impl Tensor {
         &self,
         padding: &[(usize, usize)],
         mode: PadMode,
-        write: impl FnOnce(&Shape, &[(usize, usize)]) -> Result<crate::Storage>,
+        write: impl FnOnce(Shape, &[(usize, usize)]) -> Result<Self>,
     ) -> Result<Self> {
         let leading = self
             .rank()
@@ -98,8 +97,7 @@ impl Tensor {
         let mut widths = vec![(0, 0); leading];
         widths.extend_from_slice(padding);
         let shape = Shape::from(dims);
-        let storage = write(&shape, &widths)?;
-        Self::from_exact_owned_storage(storage, shape)
+        write(shape, &widths)
     }
 
     fn pad_axis(&self, dim: usize, left: usize, right: usize, mode: PadMode) -> Result<Self> {

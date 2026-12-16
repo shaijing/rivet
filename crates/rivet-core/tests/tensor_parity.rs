@@ -43,7 +43,7 @@ fn argsort_orders_strided_rows_stably_and_keeps_nans_last() -> Result<()> {
     assert!(ascending.is_contiguous());
     assert_eq!(ascending.to_vec::<i64>()?, [2, 3, 1, 0, 0, 1, 2, 3]);
     assert_eq!(
-        x.arg_sort_last_dim(true)?.to_vec::<i64>()?,
+        x.argsort_last_dim(true)?.to_vec::<i64>()?,
         [1, 2, 3, 0, 0, 1, 2, 3]
     );
     let repeated = x.narrow(1, 0, 1)?.broadcast_as([2, 3])?;

@@ -270,3 +270,28 @@ def test_registry_capabilities_and_signatures():
         Tensor.op_registry(device="missing")
     with pytest.raises(ValueError):
         Tensor.op_registry(dtype="missing")
+
+
+def test_structured_kernel_routes():
+    for name in (
+        "broadcast_matmul",
+        "cat",
+        "stack",
+        "index_select",
+        "embedding",
+        "gather",
+        "scatter",
+        "scatter_add",
+        "index_add",
+        "flip",
+    ):
+        entry = Tensor.op_info(name)
+        assert entry["kind"] == "kernel", name
+        assert entry["has_kernel"] and entry["uses_kernel_dispatch"], name
+        assert entry["can_apply"], name
+
+    x = Tensor.arange(6, dtype="int32").reshape((2, 3)).transpose(0, 1)
+    y = Tensor.apply("flip", [x], dims=(0, -2))
+    np.testing.assert_array_equal(y.numpy(), x.numpy())
+    assert not y.same_storage(x)
+    assert Tensor.infer("flip", [x.spec()], dims=(0, -2))["tensors"] == [y.spec()]

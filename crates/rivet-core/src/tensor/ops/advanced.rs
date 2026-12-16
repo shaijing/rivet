@@ -1,4 +1,4 @@
-use crate::tensor::storage::advanced::{coordinate, select, update};
+use crate::backend::native::dispatch::typed::{coordinate, select, update};
 use crate::tensor::{Tensor, TensorIndex, axis::resolve};
 use crate::{DType, Error, Layout, Result, Shape, Storage, TensorElement};
 use std::ops::Range;
@@ -286,8 +286,7 @@ impl Tensor {
             }
             Ok(value)
         });
-        let storage = select(self.storage(), offsets)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        select(self, offsets, self.shape().clone())
     }
 
     fn check_indices(&self, indices: &Self, op: &'static str) -> Result<()> {
@@ -348,15 +347,7 @@ impl Tensor {
         source: &Self,
         add: bool,
     ) -> Result<Self> {
-        let storage = update(
-            self.storage(),
-            self.layout(),
-            offsets,
-            source.storage(),
-            source.layout(),
-            add,
-        )?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        update(self, offsets, source, add)
     }
 
     /// Replace one axis with all dimensions of a nonnegative integer index tensor.
@@ -507,8 +498,11 @@ impl Tensor {
         let (batch, columns) = self.nd_columns(indexes, "gather_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
         let plan = Selection::new(self.layout(), &arrays, &batch, 0)?;
-        let storage = select(self.storage(), plan.offsets("gather_nd", false))?;
-        Self::from_exact_owned_storage(storage, plan.base.shape().clone())
+        select(
+            self,
+            plan.offsets("gather_nd", false),
+            plan.base.shape().clone(),
+        )
     }
 
     /// Update the regions read by `gather_nd`, broadcasting the source to
@@ -594,8 +588,11 @@ impl Tensor {
         }
         let insert = insert.expect("one or more tensor coordinates");
         let plan = Selection::new(&layout, &array_axes, &batch, insert)?;
-        let storage = select(self.storage(), plan.offsets("advanced_index", true))?;
-        let result = Self::from_exact_owned_storage(storage, plan.base.shape().clone())?;
+        let result = select(
+            self,
+            plan.offsets("advanced_index", true),
+            plan.base.shape().clone(),
+        )?;
         if reverse.is_empty() {
             return Ok(result);
         }

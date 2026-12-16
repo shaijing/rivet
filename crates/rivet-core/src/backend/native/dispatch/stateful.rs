@@ -1,5 +1,5 @@
 //! Device-selected factory and exclusive kernels.
-use super::{KernelDef, KernelDispatch};
+use super::{CpuKernel, KernelDispatch};
 use crate::tensor::ops::with_op_scalar;
 use crate::{
     Error, ExclusiveOperand, ExclusiveTensor, Generator, OpId, OpParams, OpScalar, Result, Tensor,
@@ -36,11 +36,11 @@ macro_rules! factories {
     (|$xs:ident,$id:ident,$rng:ident| $($key:ident, $params:pat => $body:expr;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub(crate) enum FactoryKernel { $($key,)+ }
-        impl KernelDef {
-            pub(crate) fn dispatch_factory(
+        impl CpuKernel {
+            pub(super) fn factory(
                 &self, $xs: &[&Tensor], params: &OpParams, stream: Option<&mut Generator>
             ) -> Result<Tensor> {
-                let $id = self.id;
+                let $id = self.definition.id;
                 let KernelDispatch::Factory(kernel) = self.dispatch else {
                     return Err(Error::UnsupportedBackendOperation { op: $id.name() });
                 };
@@ -94,8 +94,8 @@ pub(crate) enum ExclusiveKernel {
     Swap,
 }
 
-impl KernelDef {
-    pub(crate) fn dispatch_exclusive(
+impl CpuKernel {
+    pub(super) fn exclusive(
         &self,
         x: &mut ExclusiveTensor,
         other: ExclusiveOperand<'_>,
@@ -103,20 +103,45 @@ impl KernelDef {
     ) -> Result<()> {
         use ExclusiveKernel::*;
         let KernelDispatch::Exclusive(kernel) = self.dispatch else {
-            return Err(invalid_params(self.id));
+            return Err(invalid_params(self.definition.id));
         };
+        use super::linear::linear;
         match (kernel, other, params) {
-            (Scale, ExclusiveOperand::None, OpParams::Alpha(a)) => x.run_scale(*a),
-            (Axpy, ExclusiveOperand::Read(y), OpParams::Alpha(a)) => x.run_axpy(*a, y),
+            (Scale, ExclusiveOperand::None, OpParams::Alpha(a)) => {
+                linear!(x.dtype, self.definition.id.name(), update_scale, x, *a)
+            }
+            (Axpy, ExclusiveOperand::Read(y), OpParams::Alpha(a)) => {
+                linear!(x.dtype, self.definition.id.name(), update_axpy, x, *a, y)
+            }
             (Axpby, ExclusiveOperand::Read(y), OpParams::Coefficients { alpha, beta }) => {
-                x.run_axpby(*alpha, y, *beta)
+                linear!(
+                    x.dtype,
+                    self.definition.id.name(),
+                    update_axpby,
+                    x,
+                    *alpha,
+                    y,
+                    *beta
+                )
             }
-            (CopyFrom, ExclusiveOperand::Read(y), OpParams::None) => x.run_copy_from(y),
+            (CopyFrom, ExclusiveOperand::Read(y), OpParams::None) => {
+                linear!(x.dtype, self.definition.id.name(), update_copy, x, y)
+            }
             (Rotate, ExclusiveOperand::Write(y), OpParams::Rotation { c, s }) => {
-                x.run_rotate(y, *c, *s)
+                linear!(
+                    x.dtype,
+                    self.definition.id.name(),
+                    update_rotate,
+                    x,
+                    y,
+                    *c,
+                    *s
+                )
             }
-            (Swap, ExclusiveOperand::Write(y), OpParams::None) => x.run_swap(y),
-            _ => Err(invalid_params(self.id)),
+            (Swap, ExclusiveOperand::Write(y), OpParams::None) => {
+                linear!(x.dtype, self.definition.id.name(), update_swap, x, y)
+            }
+            _ => Err(invalid_params(self.definition.id)),
         }
     }
 }

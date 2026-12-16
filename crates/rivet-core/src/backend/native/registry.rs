@@ -1,5 +1,9 @@
 //! CPU capabilities in OpId order. The frontend owns operation identity.
-use super::{device, kernels, storage};
+use super::{
+    device,
+    dispatch::{CpuKernel, KernelDispatch},
+    kernels, storage,
+};
 use crate::backend::KernelDef;
 use crate::{DType, DType::*, OpId, OpKind};
 
@@ -10,25 +14,29 @@ pub(super) const MASK: &[DType] = &[U8];
 pub(super) const F32_F64: &[DType] = &[F32, F64];
 
 macro_rules! cpu_kernels {
-    (@dispatch $id:ident Factory) => {crate::backend::KernelDispatch::Factory(crate::backend::stateful::FactoryKernel::$id)};
-    (@dispatch $id:ident Exclusive) => {crate::backend::KernelDispatch::Exclusive(crate::backend::stateful::ExclusiveKernel::$id)};
-    (@dispatch $id:ident Structured) => {crate::backend::KernelDispatch::Structured(crate::backend::structured::StructuredKernel::$id)};
-    (@dispatch $id:ident) => { crate::backend::KernelDispatch::Typed };
-    (@dispatch $id:ident BinaryScalar($op:ident)) => { crate::backend::KernelDispatch::BinaryScalar(crate::BinaryOp::$op) };
-    (@dispatch $id:ident CompareScalar($op:ident)) => { crate::backend::KernelDispatch::CompareScalar(crate::CmpOp::$op) };
-    (@dispatch $id:ident Scan($op:ident)) => { crate::backend::KernelDispatch::Scan(crate::tensor::ops::Scan::$op) };
-    (@dispatch $id:ident Elementwise) => {crate::backend::KernelDispatch::Elementwise(crate::tensor::ops::ElementwiseOp::$id)};
-    (@dispatch $id:ident Pair) => {crate::backend::KernelDispatch::Pair(crate::tensor::ops::Pair::$id)};
-    (@dispatch $id:ident BinaryOp) => {crate::backend::KernelDispatch::BinaryOp(crate::BinaryOp::$id)};
-    (@dispatch $id:ident UnaryOp) => {crate::backend::KernelDispatch::UnaryOp(crate::UnaryOp::$id)};
-    (@dispatch $id:ident CmpOp) => {crate::backend::KernelDispatch::CmpOp(crate::CmpOp::$id)};
-    (@dispatch $id:ident $kind:ident) => { crate::backend::KernelDispatch::$kind };
+    (@dispatch $id:ident Factory) => {K::Factory(crate::backend::native::dispatch::stateful::FactoryKernel::$id)};
+    (@dispatch $id:ident Exclusive) => {K::Exclusive(crate::backend::native::dispatch::stateful::ExclusiveKernel::$id)};
+    (@dispatch $id:ident Structured) => {K::Structured(crate::backend::native::dispatch::structured::StructuredKernel::$id)};
+    (@dispatch $id:ident) => { K::Typed };
+    (@dispatch $id:ident BinaryScalar($op:ident)) => { K::BinaryScalar(crate::BinaryOp::$op) };
+    (@dispatch $id:ident CompareScalar($op:ident)) => { K::CompareScalar(crate::CmpOp::$op) };
+    (@dispatch $id:ident Scan($op:ident)) => { K::Scan(crate::tensor::ops::Scan::$op) };
+    (@dispatch $id:ident Elementwise) => {K::Elementwise(crate::tensor::ops::ElementwiseOp::$id)};
+    (@dispatch $id:ident Pair) => {K::Pair(crate::tensor::ops::Pair::$id)};
+    (@dispatch $id:ident BinaryOp) => {K::BinaryOp(crate::BinaryOp::$id)};
+    (@dispatch $id:ident UnaryOp) => {K::UnaryOp(crate::UnaryOp::$id)};
+    (@dispatch $id:ident CmpOp) => {K::CmpOp(crate::CmpOp::$id)};
+    (@dispatch $id:ident $kind:ident) => { K::$kind };
     ($name:ident; $($types:ident => [$($id:ident $(: $kind:ident $(($op:ident))?)?),+ $(,)?]),+ $(,)?) => {
-        pub(super) const $name: &[crate::backend::KernelDef] = &[
-            $($(crate::backend::KernelDef {
-                id: crate::OpId::$id,
-                dtypes: crate::backend::native::registry::$types,
-                dispatch: cpu_kernels!(@dispatch $id $($kind $(($op))?)?),
+        pub(super) const $name: &[crate::backend::native::registry::Registration] = &[
+            $($(crate::backend::native::registry::Registration {
+                definition: crate::backend::KernelDef::new(
+                    crate::OpId::$id, crate::backend::native::registry::$types,
+                ),
+                dispatch: {
+                    use crate::backend::native::dispatch::KernelDispatch as K;
+                    cpu_kernels!(@dispatch $id $($kind $(($op))?)?)
+                },
             },)+)+
         ];
     };
@@ -38,7 +46,7 @@ macro_rules! cpu_kernels {
 cpu_kernels! { TENSOR_METHODS;
     ALL => [
         PadSequence, MaskedSum, MaskedMean, Histogram, UniqueWithCounts, Tril, Triu,
-        Cross, ToMask, Cat, Stack,
+        Cross, ToMask,
     ],
     INTEGERS => [
         LengthsToMask, BinCount,
@@ -56,8 +64,8 @@ cpu_kernels! { TENSOR_METHODS;
 const fn composite_dtypes(op: OpId) -> Option<&'static [DType]> {
     use OpId::*;
     match op {
-        Mv | Einsum | UpsampleBilinear2d | BroadcastPow | BroadcastMatmul | Atan2Scalar
-        | HypotScalar | TensordotAxes => Some(FLOATS),
+        Mv | Einsum | UpsampleBilinear2d | BroadcastPow | Atan2Scalar | HypotScalar
+        | TensordotAxes => Some(FLOATS),
         Clamp | ClampMin | ClampMax | Square | Round | Nonzero | Take | RepeatDim
         | RepeatInterleave | Roll | RollDims | AdvancedIndex | CartesianGrid | Categorical
         | Diag | Trace | UpsampleNearest1d | UpsampleNearest2d | RdivScalar | RsubScalar
@@ -74,23 +82,36 @@ const fn composite_dtypes(op: OpId) -> Option<&'static [DType]> {
     }
 }
 
-type Table = [Option<KernelDef>; OpId::ALL.len()];
+pub(super) struct Registration {
+    pub(super) definition: KernelDef,
+    pub(super) dispatch: KernelDispatch,
+}
 
-const fn register(table: &mut Table, group: &[KernelDef]) {
+const COUNT: usize = OpId::ALL.len();
+
+// Both projections are populated together and checked against OP_DEFS at compile time.
+struct Registry {
+    definitions: [Option<KernelDef>; COUNT],
+    selectors: [KernelDispatch; COUNT],
+}
+
+const fn register(table: &mut Registry, group: &[Registration]) {
     let mut i = 0;
     while i < group.len() {
-        let kernel = group[i];
-        let slot = &mut table[kernel.id as usize];
-        assert!(slot.is_none(), "duplicate CPU kernel");
-        *slot = Some(kernel);
+        let entry = &group[i];
+        let slot = entry.definition.id as usize;
+        assert!(table.definitions[slot].is_none(), "duplicate CPU kernel");
+        table.definitions[slot] = Some(entry.definition);
+        table.selectors[slot] = entry.dispatch;
         i += 1;
     }
 }
 
-/// Direct CPU implementations indexed by OpId. An empty slot can still
-/// describe a supported view or composite. Use Device::supports for those.
-pub static CPU_KERNELS: [Option<KernelDef>; OpId::ALL.len()] = {
-    let mut table = [None; OpId::ALL.len()];
+const REGISTRY: Registry = {
+    let mut table = Registry {
+        definitions: [None; COUNT],
+        selectors: [KernelDispatch::Typed; COUNT],
+    };
     register(&mut table, device::KERNELS);
     register(&mut table, storage::KERNELS);
     register(&mut table, TENSOR_METHODS);
@@ -100,7 +121,7 @@ pub static CPU_KERNELS: [Option<KernelDef>; OpId::ALL.len()] = {
         i += 1;
     }
     let mut i = 0;
-    while i < table.len() {
+    while i < COUNT {
         let id = OpId::ALL[i];
         let kind = id.definition().kind;
         let direct = id.definition().uses_kernel_dispatch();
@@ -115,17 +136,14 @@ pub static CPU_KERNELS: [Option<KernelDef>; OpId::ALL.len()] = {
                 "missing shared execution signature"
             );
         }
-        if let Some(kernel) = table[i] {
+        if table.definitions[i].is_some() {
             assert!(
                 matches!(kind, OpKind::Factory)
-                    == matches!(kernel.dispatch, crate::backend::KernelDispatch::Factory(_))
+                    == matches!(table.selectors[i], KernelDispatch::Factory(_))
             );
             assert!(
                 matches!(kind, OpKind::InPlace)
-                    == matches!(
-                        kernel.dispatch,
-                        crate::backend::KernelDispatch::Exclusive(_)
-                    )
+                    == matches!(table.selectors[i], KernelDispatch::Exclusive(_))
             );
         }
         if matches!(
@@ -135,6 +153,7 @@ pub static CPU_KERNELS: [Option<KernelDef>; OpId::ALL.len()] = {
                 | OpFamily::Reductions
                 | OpFamily::Spectral
                 | OpFamily::Spatial
+                | OpFamily::Join
                 | OpFamily::Matmul
                 | OpFamily::Linalg
         ) && !matches!(kind, OpKind::InPlace)
@@ -148,16 +167,12 @@ pub static CPU_KERNELS: [Option<KernelDef>; OpId::ALL.len()] = {
                 "math kernel bypasses dispatch"
             );
         }
-        if let Some(kernel) = table[i] {
-            assert!(
-                direct != matches!(kernel.dispatch, crate::backend::KernelDispatch::Typed),
-                "mismatched CPU execution signature"
-            );
-        } else {
-            assert!(!direct, "missing CPU dispatch target");
-        }
         assert!(
-            table[i].is_some() != matches!(kind, OpKind::View | OpKind::Composite),
+            direct != matches!(table.selectors[i], KernelDispatch::Typed),
+            "mismatched CPU execution signature"
+        );
+        assert!(
+            table.definitions[i].is_some() != matches!(kind, OpKind::View | OpKind::Composite),
             "missing or misplaced CPU kernel"
         );
         assert!(
@@ -169,6 +184,22 @@ pub static CPU_KERNELS: [Option<KernelDef>; OpId::ALL.len()] = {
     table
 };
 
+/// Direct CPU capabilities in OpId order. Views and composites have no entry.
+pub static CPU_KERNELS: [Option<KernelDef>; COUNT] = REGISTRY.definitions;
+static SELECTORS: [KernelDispatch; COUNT] = REGISTRY.selectors;
+
+pub(crate) fn execution_kernel(id: OpId) -> Option<CpuKernel> {
+    let dispatch = SELECTORS[id as usize];
+    if matches!(dispatch, KernelDispatch::Typed) {
+        return None;
+    }
+    let definition = CPU_KERNELS[id as usize].as_ref()?;
+    Some(CpuKernel {
+        definition,
+        dispatch,
+    })
+}
+
 pub(super) fn supported_dtypes(op: OpId) -> &'static [DType] {
     if let Some(kernel) = &CPU_KERNELS[op as usize] {
         return kernel.dtypes;
@@ -177,5 +208,32 @@ pub(super) fn supported_dtypes(op: OpId) -> &'static [DType] {
         OpKind::View => ALL,
         OpKind::Composite => composite_dtypes(op).unwrap_or_default(),
         _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::KernelExecutor;
+
+    #[test]
+    fn direct_executors_use_the_published_definitions() {
+        for &id in OpId::ALL {
+            let executor = execution_kernel(id);
+            assert_eq!(
+                executor.is_some(),
+                id.definition().uses_kernel_dispatch(),
+                "{id}"
+            );
+            if let Some(kernel) = executor {
+                let definition = CPU_KERNELS[id as usize]
+                    .as_ref()
+                    .expect("missing definition");
+                assert!(std::ptr::eq(kernel.definition, definition), "{id}");
+                for &dtype in ALL {
+                    assert_eq!(kernel.supports(dtype), definition.supports(dtype), "{id}");
+                }
+            }
+        }
     }
 }

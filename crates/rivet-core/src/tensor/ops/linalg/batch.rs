@@ -10,11 +10,6 @@ impl Tensor {
         Self::apply_one(OpId::BatchMv, &[self, x], &OpParams::Transpose(transpose))
     }
 
-    pub(crate) fn run_batch_mv(&self, x: &Self, transpose: bool) -> Result<Self> {
-        self.check_linear_peer(x)?;
-        dispatch!(self, "batch_mv", mv, self, x, None, transpose, 1.0, 0.0)
-    }
-
     /// Computes beta*self + alpha*op(A)*x per broadcast batch. The addend must
     /// have the exact [...,M] result shape. Zero coefficients ignore NaNs.
     pub fn batch_addmv(
@@ -36,29 +31,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_batch_addmv(
-        &self,
-        a: &Self,
-        x: &Self,
-        alpha: f64,
-        beta: f64,
-        transpose: bool,
-    ) -> Result<Self> {
-        self.check_linear_peer(a)?;
-        self.check_linear_peer(x)?;
-        dispatch!(
-            self,
-            "batch_addmv",
-            mv,
-            a,
-            x,
-            Some(self),
-            transpose,
-            alpha,
-            beta
-        )
-    }
-
     /// Solves op(A)*X=B (Left) or X*op(A)=B (Right) with broadcast batch axes.
     /// A=[...,N,N]; matrix B=[...,N,R] on the left or [...,R,N] on the right.
     /// Triangle selection precedes transpose; unit diagonal values are ignored.
@@ -68,23 +40,6 @@ impl Tensor {
             OpId::BatchTriangularSolve,
             &[self, rhs],
             &OpParams::Triangular { options },
-        )
-    }
-
-    pub(crate) fn run_batch_triangular_solve(
-        &self,
-        rhs: &Self,
-        options: TriangularOptions,
-    ) -> Result<Self> {
-        self.check_linear_peer(rhs)?;
-        dispatch!(
-            self,
-            "batch_triangular_solve",
-            solve_result,
-            self,
-            rhs,
-            options,
-            false
         )
     }
 
@@ -100,23 +55,6 @@ impl Tensor {
             OpId::BatchTriangularSolveVector,
             &[self, rhs],
             &OpParams::Triangular { options },
-        )
-    }
-
-    pub(crate) fn run_batch_triangular_solve_vector(
-        &self,
-        rhs: &Self,
-        options: TriangularOptions,
-    ) -> Result<Self> {
-        self.check_linear_peer(rhs)?;
-        dispatch!(
-            self,
-            "batch_triangular_solve_vector",
-            solve_result,
-            self,
-            rhs,
-            options,
-            true
         )
     }
 }

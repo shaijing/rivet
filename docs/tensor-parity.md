@@ -62,6 +62,6 @@ scores = x.astype("float32")
 - `stack` requires equal input shapes. `stack_padded` accepts different sizes within the requested sample shape and fills the end of each axis. All tensors must have the same rank and dtype. Python converts the fill value to that dtype, preserving integer precision and rejecting out-of-range integers.
 - `roll` takes a signed 32-bit shift. Empty tensors and whole rotations reuse the original storage. Other shifts allocate a new result.
 - `log_sum_exp` reduces floating-point tensors over each distinct axis once. An empty axis list returns the original view. Reducing a zero-length axis raises an error.
-- `argsort_last_dim` and its Rust alias `arg_sort_last_dim` return the permutation for every row. `argmin` and `argmax` each return a single index per reduction. Sorting keeps equal values in input order and places NaNs last in both directions. A scalar has no sortable dimension.
+- `argsort_last_dim` returns the permutation for every row. `argmin` and `argmax` each return a single index per reduction. Sorting keeps equal values in input order and places NaNs last in both directions. A scalar has no sortable dimension.
 
 See [Rust tests](../crates/rivet-core/tests/tensor_parity.rs) and [Python tests](../tests/test_tensor_parity.py) for matching values, stride cases and errors.

@@ -6,7 +6,8 @@ use crate::{Error, Layout, Result, StridedIndex};
 
 cpu_kernels! { KERNELS;
     ALL => [
-        IndexSelect, Gather, Scatter, ScatterAdd, IndexAdd, SliceScatter, Embedding, Flip,
+        IndexSelect: Structured, Gather: Structured, Scatter: Structured, ScatterAdd: Structured,
+        IndexAdd: Structured, SliceScatter, Embedding: Structured, Flip: Structured,
     ],
 }
 

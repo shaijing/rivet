@@ -77,7 +77,7 @@ fn output<T: CpuElement>(
     shape: Vec<usize>,
     f: impl FnOnce(&[T], &mut [T]) -> Result<()>,
 ) -> Result<CpuOutput> {
-    use crate::backend::{BackendDevice, CpuDevice};
+    use crate::backend::{BackendDevice, native::CpuDevice};
     let shape = Shape::from(shape);
     let mut storage = CpuDevice.zeros(&shape, x.dtype())?;
     if !storage.is_empty() {

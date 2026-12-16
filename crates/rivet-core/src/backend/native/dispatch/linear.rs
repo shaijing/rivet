@@ -6,71 +6,73 @@ use crate::{
     TriangularOptions,
 };
 
-// Choose the backend and scalar type once per operation, before entering the kernel.
-macro_rules! dispatch {
-    ($tensor:expr, $op:literal, $fun:ident $(, $arg:expr)*) => {
-        $crate::tensor::storage::linalg::dispatch_typed!(
-            $tensor.storage(), $tensor.dtype(), $op, $fun $(, $arg)*
-        )
-    }
-}
-
-macro_rules! dispatch_exclusive {
-    ($tensor:expr, $op:literal, $fun:ident $(, $arg:expr)*) => {
-        $crate::tensor::storage::linalg::dispatch_typed!(
-            &$tensor.storage, $tensor.dtype, $op, $fun $(, $arg)*
-        )
-    }
-}
-
-macro_rules! dispatch_typed {
-    ($storage:expr, $dtype:expr, $op:literal, $fun:ident $(, $arg:expr)*) => {
-        match $storage {
-            $crate::Storage::Cpu(_) => match $dtype {
-                $crate::DType::F32 => $crate::tensor::storage::linalg::$fun::<f32>($($arg),*),
-                $crate::DType::F64 => $crate::tensor::storage::linalg::$fun::<f64>($($arg),*),
-                dtype => Err($crate::Error::UnsupportedDTypeForOp { op: $op, dtype }),
-            }
+// KernelDef selects the implementation. Specialize the scalar once outside the hot loop.
+macro_rules! linear {
+    ($dtype:expr, $op:expr, $fun:ident $(, $arg:expr)* $(,)?) => {
+        match $dtype {
+            $crate::DType::F32 => $crate::backend::native::dispatch::linear::$fun::<f32>($($arg),*),
+            $crate::DType::F64 => $crate::backend::native::dispatch::linear::$fun::<f64>($($arg),*),
+            dtype => Err($crate::Error::UnsupportedDTypeForOp { op: $op, dtype }),
         }
     }
 }
-pub(in crate::tensor) use {dispatch, dispatch_exclusive, dispatch_typed};
+
+// Typed destination-writing APIs also use the same scalar specialization.
+macro_rules! dispatch_exclusive {
+    ($tensor:expr, $op:literal, $fun:ident $(, $arg:expr)*) => {
+        $crate::backend::native::dispatch::linear::linear!($tensor.dtype, $op, $fun $(, $arg)*)
+    }
+}
+pub(crate) use {dispatch_exclusive, linear};
 
 fn input<T: TensorElement>(tensor: &Tensor) -> Result<Input<'_, T>> {
     Input::new(tensor.storage().as_slice()?, tensor.layout())
 }
 
 fn finish<T: LinearFloat>(output: AlignedBuffer<T>, shape: impl Into<Shape>) -> Result<Tensor> {
-    Tensor::from_exact_owned_storage(
-        Storage::Cpu(CpuStorage::from_aligned_buffer(output)),
-        shape.into(),
-    )
+    super::native_output((CpuStorage::from_aligned_buffer(output), shape.into()))
 }
 
-pub(in crate::tensor) fn broadcast_matmul(
-    lhs_tensor: &Tensor,
-    rhs: &Tensor,
-    shape: Shape,
-) -> Result<Tensor> {
-    match (lhs_tensor.storage(), rhs.storage()) {
-        (Storage::Cpu(CpuStorage::F16(lhs)), Storage::Cpu(CpuStorage::F16(rhs_values))) => {
-            let output = f16_batched(lhs, lhs_tensor.layout(), rhs_values, rhs.layout())?;
-            Tensor::from_exact_owned_storage(Storage::Cpu(CpuStorage::F16(output)), shape)
-        }
-        (Storage::Cpu(_), Storage::Cpu(_)) => {
-            dispatch!(
-                lhs_tensor,
-                "broadcast_matmul",
-                batched,
-                lhs_tensor,
-                rhs,
-                shape
-            )
-        }
+pub(crate) fn broadcast_matmul(lhs_tensor: &Tensor, rhs: &Tensor, shape: Shape) -> Result<Tensor> {
+    let depth = lhs_tensor.dims()[lhs_tensor.rank() - 1];
+    if shape.dims().contains(&0) || depth == 0 {
+        return Tensor::zeros(shape, lhs_tensor.dtype(), lhs_tensor.device());
     }
+    if super::native_input(lhs_tensor)
+        .storage
+        .matmul_requires_f32(depth)
+    {
+        return broadcast_matmul(
+            &lhs_tensor.to_dtype(crate::DType::F32)?,
+            &rhs.to_dtype(crate::DType::F32)?,
+            shape,
+        )?
+        .to_dtype(lhs_tensor.dtype());
+    }
+    let batch = &shape.dims()[..shape.rank() - 2];
+    let lhs = expand_matrix(lhs_tensor, batch)?;
+    let rhs = expand_matrix(rhs, batch)?;
+    if let (Storage::Cpu(CpuStorage::F16(a)), Storage::Cpu(CpuStorage::F16(b))) =
+        (lhs.storage(), rhs.storage())
+    {
+        let output = f16_batched(a, lhs.layout(), b, rhs.layout())?;
+        return super::native_output((CpuStorage::F16(output), shape));
+    }
+    linear!(lhs.dtype(), "broadcast_matmul", batched, &lhs, &rhs, shape)
 }
 
-pub(in crate::tensor) fn addmm<T: LinearFloat>(
+fn expand_matrix(input: &Tensor, batch: &[usize]) -> Result<Tensor> {
+    let split = input.rank() - 2;
+    if input.dims()[..split] == *batch {
+        return Ok(input.clone());
+    }
+    let mut dims = Vec::with_capacity(batch.len() + 2);
+    dims.extend_from_slice(batch);
+    dims.extend_from_slice(&input.dims()[split..]);
+    input.broadcast_as(dims)
+}
+
+pub(crate) fn addmm<T: LinearFloat>(
     add: &Tensor,
     lhs: &Tensor,
     rhs: &Tensor,
@@ -81,7 +83,7 @@ pub(in crate::tensor) fn addmm<T: LinearFloat>(
     finish(output, (lhs.dims()[0], rhs.dims()[1]))
 }
 
-pub(in crate::tensor) fn addmv<T: LinearFloat>(
+pub(crate) fn addmv<T: LinearFloat>(
     add: &Tensor,
     matrix: &Tensor,
     vector: &Tensor,
@@ -92,7 +94,7 @@ pub(in crate::tensor) fn addmv<T: LinearFloat>(
     finish(output, add.dims()[0])
 }
 
-pub(in crate::tensor) fn outer<T: LinearFloat>(
+pub(crate) fn outer<T: LinearFloat>(
     x: &Tensor,
     y: &Tensor,
     add: Option<&Tensor>,
@@ -109,17 +111,17 @@ pub(in crate::tensor) fn outer<T: LinearFloat>(
     finish(output, (x.dims()[0], y.dims()[0]))
 }
 
-pub(in crate::tensor) fn norm_l1<T: LinearFloat>(tensor: &Tensor) -> Result<Tensor> {
+pub(crate) fn norm_l1<T: LinearFloat>(tensor: &Tensor) -> Result<Tensor> {
     finish(linalg::norm_l1::<T>(input(tensor)?)?, ())
 }
 
-pub(in crate::tensor) fn gram<T: LinearFloat>(tensor: &Tensor, transpose: bool) -> Result<Tensor> {
+pub(crate) fn gram<T: LinearFloat>(tensor: &Tensor, transpose: bool) -> Result<Tensor> {
     let output = linalg::gram::<T>(input(tensor)?, transpose)?;
     let size = tensor.dims()[usize::from(transpose)];
     finish(output, (size, size))
 }
 
-pub(in crate::tensor) fn symmetric<T: LinearFloat>(
+pub(crate) fn symmetric<T: LinearFloat>(
     matrix: &Tensor,
     rhs: &Tensor,
     upper: bool,
@@ -128,7 +130,7 @@ pub(in crate::tensor) fn symmetric<T: LinearFloat>(
     finish(output, (matrix.dims()[0], rhs.dims()[1]))
 }
 
-pub(in crate::tensor) fn triangular<T: LinearFloat>(
+pub(crate) fn triangular<T: LinearFloat>(
     matrix: &Tensor,
     rhs: &Tensor,
     upper: bool,
@@ -138,11 +140,7 @@ pub(in crate::tensor) fn triangular<T: LinearFloat>(
     finish(output, (matrix.dims()[0], rhs.dims()[1]))
 }
 
-pub(in crate::tensor) fn batched<T: LinearFloat>(
-    lhs: &Tensor,
-    rhs: &Tensor,
-    shape: Shape,
-) -> Result<Tensor> {
+pub(crate) fn batched<T: LinearFloat>(lhs: &Tensor, rhs: &Tensor, shape: Shape) -> Result<Tensor> {
     finish(linalg::batched::<T>(input(lhs)?, input(rhs)?)?, shape)
 }
 
@@ -164,7 +162,7 @@ fn mutable_values<'a, T: TensorElement>(
     Ok(&mut values[start..start + count])
 }
 
-pub(in crate::tensor) fn update_axpy<T: LinearFloat>(
+pub(crate) fn update_axpy<T: LinearFloat>(
     tensor: &mut ExclusiveTensor,
     alpha: f64,
     x: &Tensor,
@@ -174,15 +172,12 @@ pub(in crate::tensor) fn update_axpy<T: LinearFloat>(
     Ok(())
 }
 
-pub(in crate::tensor) fn update_scale<T: LinearFloat>(
-    tensor: &mut ExclusiveTensor,
-    alpha: f64,
-) -> Result<()> {
+pub(crate) fn update_scale<T: LinearFloat>(tensor: &mut ExclusiveTensor, alpha: f64) -> Result<()> {
     linalg::scale(mutable_values::<T>(tensor, "scale")?, alpha);
     Ok(())
 }
 
 mod batch;
 mod extensions;
-pub(in crate::tensor) use batch::*;
-pub(in crate::tensor) use extensions::*;
+pub(crate) use batch::*;
+pub(crate) use extensions::*;

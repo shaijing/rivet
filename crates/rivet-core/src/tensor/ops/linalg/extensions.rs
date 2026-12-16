@@ -1,8 +1,6 @@
 //! Public CPU F32/F64 extensions over the typed linear algebra kernels.
 use super::*;
 
-use crate::tensor::storage::linalg::broadcast_inputs;
-
 impl Tensor {
     /// Computes beta*C + alpha*x*x^T. Reads only C's selected triangle
     /// and returns a complete symmetric matrix.
@@ -20,30 +18,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_symmetric_rank1_update(
-        &self,
-        x: &Self,
-        alpha: f64,
-        beta: f64,
-        upper: bool,
-    ) -> Result<Self> {
-        self.check_linear_peer(x)?;
-        dispatch!(
-            self,
-            "symmetric_rank1_update",
-            rank,
-            self,
-            x,
-            None,
-            RankOptions {
-                kind: RankUpdate::One,
-                transpose: false,
-                upper,
-                alpha,
-                beta
-            }
-        )
-    }
     /// Computes beta*C + alpha*(x*y^T + y*x^T), returning full symmetry.
     pub fn symmetric_rank2_update(
         &self,
@@ -60,32 +34,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_symmetric_rank2_update(
-        &self,
-        x: &Self,
-        y: &Self,
-        alpha: f64,
-        beta: f64,
-        upper: bool,
-    ) -> Result<Self> {
-        self.check_linear_peer(x)?;
-        self.check_linear_peer(y)?;
-        dispatch!(
-            self,
-            "symmetric_rank2_update",
-            rank,
-            self,
-            x,
-            Some(y),
-            RankOptions {
-                kind: RankUpdate::Two,
-                transpose: false,
-                upper,
-                alpha,
-                beta
-            }
-        )
-    }
     /// Computes beta*C + alpha*A*A^T, or alpha*A^T*A when transpose=true.
     pub fn gram_update(
         &self,
@@ -107,31 +55,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_gram_update(
-        &self,
-        a: &Self,
-        transpose: bool,
-        alpha: f64,
-        beta: f64,
-        upper: bool,
-    ) -> Result<Self> {
-        self.check_linear_peer(a)?;
-        dispatch!(
-            self,
-            "gram_update",
-            rank,
-            self,
-            a,
-            None,
-            RankOptions {
-                kind: RankUpdate::Gram,
-                transpose,
-                upper,
-                alpha,
-                beta
-            }
-        )
-    }
     /// Computes beta*C + alpha*(A*B^T+B*A^T); transpose=true instead
     /// uses A^T*B+B^T*A. A and B must have the same shape.
     pub fn symmetric_rank2k_update(
@@ -155,33 +78,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_symmetric_rank2k_update(
-        &self,
-        a: &Self,
-        b: &Self,
-        transpose: bool,
-        alpha: f64,
-        beta: f64,
-        upper: bool,
-    ) -> Result<Self> {
-        self.check_linear_peer(a)?;
-        self.check_linear_peer(b)?;
-        dispatch!(
-            self,
-            "symmetric_rank2k_update",
-            rank,
-            self,
-            a,
-            Some(b),
-            RankOptions {
-                kind: RankUpdate::TwoK,
-                transpose,
-                upper,
-                alpha,
-                beta
-            }
-        )
-    }
     /// Adds a matrix product per broadcast batch. The addend must exactly
     /// match the resulting batch shape; no addend broadcasting occurs.
     pub fn baddbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
@@ -192,14 +88,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_baddbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        self.check_linear_peer(a)?;
-        self.check_linear_peer(b)?;
-        let (a, b, shape) = broadcast_inputs(a, b, false)?;
-        dispatch!(
-            self, "baddbmm", batch, self, &a, &b, shape, alpha, beta, false
-        )
-    }
     /// Adds the sum of all products across the broadcast batch dimensions.
     /// Writes every product directly into one matrix allocation.
     pub fn addbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
@@ -210,14 +98,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_addbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        self.check_linear_peer(a)?;
-        self.check_linear_peer(b)?;
-        let (a, b, shape) = broadcast_inputs(a, b, true)?;
-        dispatch!(
-            self, "addbmm", batch, self, &a, &b, shape, alpha, beta, true
-        )
-    }
     /// Computes A*B or B*A using the chosen triangle of symmetric A=self.
     pub fn symmetric_matmul_with_side(
         &self,
@@ -232,29 +112,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_symmetric_matmul_with_side(
-        &self,
-        rhs: &Self,
-        upper: bool,
-        side: MatrixSide,
-    ) -> Result<Self> {
-        self.check_linear_peer(rhs)?;
-        let options = TriangularOptions {
-            upper,
-            side,
-            ..Default::default()
-        };
-        dispatch!(
-            self,
-            "symmetric_matmul_with_side",
-            structured,
-            self,
-            rhs,
-            options,
-            false,
-            true
-        )
-    }
     /// Left-side triangular multiplication; unused triangle is ignored.
     pub fn triangular_matmul(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
         Self::apply_one(
@@ -267,21 +124,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_triangular_matmul(
-        &self,
-        rhs: &Self,
-        upper: bool,
-        unit_diagonal: bool,
-    ) -> Result<Self> {
-        self.triangular_matmul_with_options(
-            rhs,
-            TriangularOptions {
-                upper,
-                unit_diagonal,
-                ..Default::default()
-            },
-        )
-    }
     pub fn triangular_matmul_with_options(
         &self,
         rhs: &Self,
@@ -294,23 +136,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_triangular_matmul_with_options(
-        &self,
-        rhs: &Self,
-        options: TriangularOptions,
-    ) -> Result<Self> {
-        self.check_linear_peer(rhs)?;
-        dispatch!(
-            self,
-            "triangular_matmul",
-            structured,
-            self,
-            rhs,
-            options,
-            false,
-            false
-        )
-    }
     /// Left-side triangular matrix-vector product, using TRMV when possible.
     pub fn triangular_mv(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
         Self::apply_one(
@@ -323,21 +148,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_triangular_mv(
-        &self,
-        rhs: &Self,
-        upper: bool,
-        unit_diagonal: bool,
-    ) -> Result<Self> {
-        if rhs.rank() != 1 {
-            return Err(Error::InvalidRank {
-                expected: 1,
-                actual: rhs.rank(),
-            });
-        }
-        self.triangular_matmul(&rhs.unsqueeze(1)?, upper, unit_diagonal)?
-            .squeeze(1)
-    }
     /// Solves op(A)*X=B or X*op(A)=B. Triangle refers to A before
     /// transposition. A vector RHS is supported for left-side solves.
     pub fn triangular_solve_with_options(
@@ -352,28 +162,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_triangular_solve_with_options(
-        &self,
-        rhs: &Self,
-        options: TriangularOptions,
-    ) -> Result<Self> {
-        self.check_linear_peer(rhs)?;
-        if rhs.rank() == 1 && options.side == MatrixSide::Left {
-            return self
-                .triangular_solve_with_options(&rhs.unsqueeze(1)?, options)?
-                .squeeze(1);
-        }
-        dispatch!(
-            self,
-            "triangular_solve",
-            structured,
-            self,
-            rhs,
-            options,
-            true,
-            false
-        )
-    }
     /// Makes an independent contiguous copy, optionally transposing and
     /// scaling. A zero coefficient clears the output without reading values.
     pub fn matrix_copy(&self, transpose: bool, alpha: f64) -> Result<Self> {
@@ -384,9 +172,6 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn run_matrix_copy(&self, transpose: bool, alpha: f64) -> Result<Self> {
-        dispatch!(self, "matrix_copy", matrix_copy, self, transpose, alpha)
-    }
     /// Returns a flattened logical index. Ties choose the first index;
     /// any NaN chooses the first NaN, consistently across BLAS providers.
     /// Empty tensors are rejected. CPU F32/F64 only.
@@ -395,10 +180,6 @@ impl Tensor {
             crate::OpResult::Index(i) => Ok(i),
             _ => Err(crate::Error::UnsupportedBackendOperation { op: "argmax_abs" }),
         }
-    }
-
-    pub(crate) fn run_argmax_abs(&self) -> Result<usize> {
-        dispatch!(self, "argmax_abs", argmax_abs, self)
     }
 }
 
@@ -412,16 +193,6 @@ impl ExclusiveTensor {
         }
         if !self.device.same_device(x.device()) {
             return Err(Error::DeviceMismatch);
-        }
-        Ok(())
-    }
-    fn check_shape_peer(&self, x: &Tensor) -> Result<()> {
-        self.check_peer(x)?;
-        if self.layout.shape() != x.shape() {
-            return Err(Error::ShapeMismatchBinary {
-                lhs: self.layout.dims().to_vec(),
-                rhs: x.dims().to_vec(),
-            });
         }
         Ok(())
     }
@@ -601,10 +372,6 @@ impl ExclusiveTensor {
         )
     }
 
-    pub(crate) fn run_axpby(&mut self, alpha: f64, x: &Tensor, beta: f64) -> Result<()> {
-        self.check_shape_peer(x)?;
-        dispatch_exclusive!(self, "axpby", update_axpby, self, alpha, x, beta)
-    }
     /// Copies a matching tensor's logical values into the existing view.
     pub fn copy_from(&mut self, x: &Tensor) -> Result<()> {
         self.apply(
@@ -614,10 +381,6 @@ impl ExclusiveTensor {
         )
     }
 
-    pub(crate) fn run_copy_from(&mut self, x: &Tensor) -> Result<()> {
-        self.check_shape_peer(x)?;
-        dispatch_exclusive!(self, "copy_from", update_copy, self, x)
-    }
     /// Applies x'=c*x+s*y and y'=c*y-s*x to two separate exclusive views.
     pub fn rotate(&mut self, y: &mut Self, c: f64, s: f64) -> Result<()> {
         self.apply(
@@ -627,39 +390,12 @@ impl ExclusiveTensor {
         )
     }
 
-    pub(crate) fn run_rotate(&mut self, y: &mut Self, c: f64, s: f64) -> Result<()> {
-        self.check_exclusive_peer(y)?;
-        dispatch_exclusive!(self, "rotate", update_rotate, self, y, c, s)
-    }
     pub fn swap(&mut self, y: &mut Self) -> Result<()> {
         self.apply(
             OpId::Swap,
             crate::ExclusiveOperand::Write(y),
             &OpParams::None,
         )
-    }
-
-    pub(crate) fn run_swap(&mut self, y: &mut Self) -> Result<()> {
-        self.check_exclusive_peer(y)?;
-        dispatch_exclusive!(self, "swap", update_swap, self, y)
-    }
-    fn check_exclusive_peer(&self, y: &Self) -> Result<()> {
-        if self.dtype != y.dtype {
-            return Err(Error::DTypeMismatch {
-                lhs: self.dtype,
-                rhs: y.dtype,
-            });
-        }
-        if !self.device.same_device(&y.device) {
-            return Err(Error::DeviceMismatch);
-        }
-        if self.layout.shape() != y.layout.shape() {
-            return Err(Error::ShapeMismatchBinary {
-                lhs: self.layout.dims().to_vec(),
-                rhs: y.layout.dims().to_vec(),
-            });
-        }
-        Ok(())
     }
 }
 
@@ -669,5 +405,5 @@ pub fn givens_rotation(a: f64, b: f64) -> Option<(f64, f64, f64)> {
     if !a.is_finite() || !b.is_finite() {
         return None;
     }
-    Some(crate::tensor::storage::linalg::givens(a, b))
+    Some(crate::backend::native::dispatch::linear::givens(a, b))
 }

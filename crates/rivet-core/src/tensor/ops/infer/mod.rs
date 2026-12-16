@@ -209,7 +209,13 @@ pub(crate) fn preserve(c: &Context) -> Result<Vec<InferredTensor>> {
             let target = Layout::contiguous(&c.x().shape).narrow(i, c.p.start, src[i])?;
             same_shape(target.dims(), src)?;
         }
-        RollDims | Flip => {
+        Flip => {
+            // Reversing an axis twice cancels the first reversal.
+            for &dim in c.dims()? {
+                resolve(dim, c.x().shape.rank())?;
+            }
+        }
+        RollDims => {
             axes(c.dims()?, c.x().shape.rank())?;
         }
         Roll | Softmax | LogSoftmax | Normalize => {

@@ -1,17 +1,7 @@
-//! Logical storage and exhaustive dispatch to concrete backend implementations.
-pub(super) mod advanced;
-pub(super) mod contractions;
-mod index;
-mod join;
-pub(super) mod linalg;
-pub(super) mod masks;
-
-mod ordering;
-mod padding;
-pub(super) mod spatial;
+//! Logical allocation, layout access and device transfers.
 mod transfer;
 
-use crate::backend::{BackendStorage, CpuStorage};
+use crate::backend::{BackendStorage, native::CpuStorage};
 use crate::{DType, Device, Layout, Result, TensorElement};
 
 /// Backend storage. Storage itself is deliberately not `Clone`; cloning an
@@ -40,13 +30,13 @@ impl Storage {
         }
     }
 
-    pub(in crate::tensor) fn as_slice<T: TensorElement>(&self) -> Result<&[T]> {
+    pub(crate) fn as_slice<T: TensorElement>(&self) -> Result<&[T]> {
         match self {
             Self::Cpu(data) => T::cpu_storage_as_slice(data),
         }
     }
 
-    pub(in crate::tensor) fn as_mut_slice<T: TensorElement>(&mut self) -> Result<&mut [T]> {
+    pub(crate) fn as_mut_slice<T: TensorElement>(&mut self) -> Result<&mut [T]> {
         match self {
             Self::Cpu(data) => T::cpu_storage_as_mut_slice(data),
         }
@@ -107,26 +97,11 @@ impl Storage {
     }
 }
 
-pub(crate) fn native_input(tensor: &crate::Tensor) -> crate::backend::native::CpuInput<'_> {
-    match tensor.storage() {
-        Storage::Cpu(storage) => crate::backend::native::CpuInput {
-            storage,
-            layout: tensor.layout(),
-        },
-    }
-}
-
-pub(crate) fn native_output(
-    (storage, shape): crate::backend::native::CpuOutput,
-) -> Result<crate::Tensor> {
-    crate::Tensor::from_exact_owned_storage(Storage::Cpu(storage), shape)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Shape;
-    use crate::backend::{BackendDevice, CpuDevice};
+    use crate::backend::{BackendDevice, native::CpuDevice};
 
     #[test]
     fn storage_keeps_the_cpu_payload_size() {

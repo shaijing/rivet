@@ -3,7 +3,7 @@ use crate::Layout;
 use crate::backend::native::kernels::linalg::extensions::{self as kernels, ExtendedFloat};
 use crate::tensor::ops::RankOptions;
 
-pub(in crate::tensor) fn rank<T: ExtendedFloat>(
+pub(crate) fn rank<T: ExtendedFloat>(
     c: &Tensor,
     a: &Tensor,
     b: Option<&Tensor>,
@@ -31,14 +31,13 @@ pub(super) fn broadcast_matrix_inputs(a: &Tensor, b: &Tensor) -> Result<(Tensor,
     let bd = b.dims();
     let batch = Shape::from(ad[..ad.len() - 2].to_vec())
         .broadcast_shape_binary_op(&Shape::from(bd[..bd.len() - 2].to_vec()))?;
-    let mut ashape = batch.dims().to_vec();
-    ashape.extend_from_slice(&ad[ad.len() - 2..]);
-    let mut bshape = batch.dims().to_vec();
-    bshape.extend_from_slice(&bd[bd.len() - 2..]);
-    Ok((a.broadcast_as(ashape)?, b.broadcast_as(bshape)?))
+    Ok((
+        expand_matrix(a, batch.dims())?,
+        expand_matrix(b, batch.dims())?,
+    ))
 }
 
-pub(in crate::tensor) fn broadcast_inputs(
+pub(crate) fn broadcast_inputs(
     a: &Tensor,
     b: &Tensor,
     reduce: bool,
@@ -54,7 +53,7 @@ pub(in crate::tensor) fn broadcast_inputs(
     Ok((a, b, shape.into()))
 }
 
-pub(in crate::tensor) fn batch<T: ExtendedFloat>(
+pub(crate) fn batch<T: ExtendedFloat>(
     c: &Tensor,
     a: &Tensor,
     b: &Tensor,
@@ -76,7 +75,7 @@ pub(in crate::tensor) fn batch<T: ExtendedFloat>(
     )
 }
 
-pub(in crate::tensor) fn structured<T: ExtendedFloat>(
+pub(crate) fn structured<T: ExtendedFloat>(
     a: &Tensor,
     b: &Tensor,
     o: TriangularOptions,
@@ -89,7 +88,7 @@ pub(in crate::tensor) fn structured<T: ExtendedFloat>(
     )
 }
 
-pub(in crate::tensor) fn matrix_copy<T: ExtendedFloat>(
+pub(crate) fn matrix_copy<T: ExtendedFloat>(
     x: &Tensor,
     transpose: bool,
     alpha: f64,
@@ -104,7 +103,7 @@ pub(in crate::tensor) fn matrix_copy<T: ExtendedFloat>(
     finish(out, shape)
 }
 
-pub(in crate::tensor) fn argmax_abs<T: ExtendedFloat>(x: &Tensor) -> Result<usize> {
+pub(crate) fn argmax_abs<T: ExtendedFloat>(x: &Tensor) -> Result<usize> {
     kernels::argmax_abs(input::<T>(x)?)
 }
 
@@ -118,7 +117,7 @@ fn matrix_dims(t: &ExclusiveTensor) -> Result<[usize; 2]> {
     Ok([m, n])
 }
 
-pub(in crate::tensor) fn update_batch<T: ExtendedFloat>(
+pub(crate) fn update_batch<T: ExtendedFloat>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     b: &Tensor,
@@ -147,7 +146,7 @@ pub(in crate::tensor) fn update_batch<T: ExtendedFloat>(
     )
 }
 
-pub(in crate::tensor) fn update_gram<T: ExtendedFloat>(
+pub(crate) fn update_gram<T: ExtendedFloat>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     transpose: bool,
@@ -157,7 +156,7 @@ pub(in crate::tensor) fn update_gram<T: ExtendedFloat>(
     linalg::gram_into(mutable_values::<T>(t, "gram")?, &dims, a, transpose)
 }
 
-pub(in crate::tensor) fn update_rank<T: ExtendedFloat>(
+pub(crate) fn update_rank<T: ExtendedFloat>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     b: Option<&Tensor>,
@@ -169,7 +168,7 @@ pub(in crate::tensor) fn update_rank<T: ExtendedFloat>(
     kernels::rank_update_into(mutable_values::<T>(t, "rank_update")?, &dims, a, b, options)
 }
 
-pub(in crate::tensor) fn update_mm<T: ExtendedFloat>(
+pub(crate) fn update_mm<T: ExtendedFloat>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     b: &Tensor,
@@ -182,7 +181,7 @@ pub(in crate::tensor) fn update_mm<T: ExtendedFloat>(
     kernels::matmul_into(mutable_values::<T>(t, "addmm")?, &dims, a, b, alpha, beta)
 }
 
-pub(in crate::tensor) fn update_mv<T: ExtendedFloat>(
+pub(crate) fn update_mv<T: ExtendedFloat>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     x: &Tensor,
@@ -211,7 +210,7 @@ pub(in crate::tensor) fn update_mv<T: ExtendedFloat>(
     kernels::matmul_into(mutable_values::<T>(t, "addmv")?, &[m, 1], a, x, alpha, beta)
 }
 
-pub(in crate::tensor) fn update_outer<T: ExtendedFloat>(
+pub(crate) fn update_outer<T: ExtendedFloat>(
     t: &mut ExclusiveTensor,
     x: &Tensor,
     y: &Tensor,
@@ -224,7 +223,7 @@ pub(in crate::tensor) fn update_outer<T: ExtendedFloat>(
     kernels::outer_into(mutable_values::<T>(t, "addr")?, &dims, x, y, alpha, beta)
 }
 
-pub(in crate::tensor) fn update_axpby<T: ExtendedFloat>(
+pub(crate) fn update_axpby<T: ExtendedFloat>(
     t: &mut ExclusiveTensor,
     alpha: f64,
     x: &Tensor,
@@ -235,16 +234,13 @@ pub(in crate::tensor) fn update_axpby<T: ExtendedFloat>(
     Ok(())
 }
 
-pub(in crate::tensor) fn update_copy<T: ExtendedFloat>(
-    t: &mut ExclusiveTensor,
-    x: &Tensor,
-) -> Result<()> {
+pub(crate) fn update_copy<T: ExtendedFloat>(t: &mut ExclusiveTensor, x: &Tensor) -> Result<()> {
     let x = input::<T>(x)?;
     kernels::copy_into(mutable_values::<T>(t, "copy_from")?, x, false, 1.0);
     Ok(())
 }
 
-pub(in crate::tensor) fn update_rotate<T: ExtendedFloat>(
+pub(crate) fn update_rotate<T: ExtendedFloat>(
     x: &mut ExclusiveTensor,
     y: &mut ExclusiveTensor,
     c: f64,
@@ -259,7 +255,7 @@ pub(in crate::tensor) fn update_rotate<T: ExtendedFloat>(
     Ok(())
 }
 
-pub(in crate::tensor) fn update_swap<T: ExtendedFloat>(
+pub(crate) fn update_swap<T: ExtendedFloat>(
     x: &mut ExclusiveTensor,
     y: &mut ExclusiveTensor,
 ) -> Result<()> {
@@ -270,4 +266,4 @@ pub(in crate::tensor) fn update_swap<T: ExtendedFloat>(
     Ok(())
 }
 
-pub(in crate::tensor) use kernels::givens;
+pub(crate) use kernels::givens;

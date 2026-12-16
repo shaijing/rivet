@@ -112,7 +112,7 @@ fn input_base_index(layout: &Layout, dim: usize, output_coordinates: &[usize]) -
 }
 
 impl CpuStorage {
-    pub(crate) fn arg_sort_last_dim(&self, layout: &Layout, descending: bool) -> Result<Self> {
+    pub(crate) fn argsort_last_dim(&self, layout: &Layout, descending: bool) -> Result<Self> {
         let indices = match self {
             Self::U8(values) => argsort_rows(values, layout, descending),
             Self::U32(values) => argsort_rows(values, layout, descending),

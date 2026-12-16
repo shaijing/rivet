@@ -2,7 +2,7 @@
 //! dynamic call. Direct typed calls can use the same kernel without building
 //! a vector of metadata.
 use super::{OpDef, OpId, OpOutput, OpParams, OutputSpec};
-use crate::backend::KernelArgs;
+use crate::backend::{KernelArgs, KernelExecutor};
 use crate::{DType, Error, Result, Shape, Tensor, TensorIndex};
 
 #[derive(Debug)]
@@ -86,6 +86,7 @@ pub(crate) enum Executor {
     Random,
     Exclusive,
     Structured,
+    Join,
     Planned,
     Reduction,
     Native(fn(&[&Tensor]) -> Result<(Shape, DType)>),
@@ -109,6 +110,7 @@ impl OpDef {
             self.executor,
             Some(
                 Executor::Native(_)
+                    | Executor::Join
                     | Executor::Structured
                     | Executor::Planned
                     | Executor::Reduction
@@ -147,6 +149,21 @@ impl OpDef {
             return Err(invalid("unexpected generator"));
         }
         match executor {
+            Executor::Join => {
+                let OpParams::Dim(dim) = params else {
+                    return Err(invalid_params(def.id));
+                };
+                let (shape, axis) = super::infer::join_plan(
+                    def.id,
+                    *dim,
+                    inputs.iter().map(|x| (x.dims(), x.dtype(), x.device())),
+                )?;
+                let kernel = inputs[0]
+                    .device()
+                    .execution_kernel(def.id)
+                    .ok_or_else(|| invalid("missing join kernel"))?;
+                return kernel.dispatch_join(inputs, shape, axis).map(Into::into);
+            }
             Executor::Exclusive => return Err(invalid("requires exclusive tensor access")),
             Executor::Factory | Executor::Random => {}
             Executor::Native(infer) => {
@@ -220,7 +237,7 @@ impl OpDef {
             } else {
                 let device = &expected.tensors[0].device;
                 let kernel = device
-                    .kernel(def.id)
+                    .execution_kernel(def.id)
                     .ok_or_else(|| invalid("missing factory kernel"))?;
                 kernel.dispatch_factory(inputs, params, stream)?.into()
             }
@@ -229,7 +246,7 @@ impl OpDef {
         } else {
             let kernel = inputs[0]
                 .device()
-                .kernel(def.id)
+                .execution_kernel(def.id)
                 .ok_or_else(|| invalid("missing kernel"))?;
             kernel.dispatch_structured(inputs, params, &expected)?
         };
@@ -271,7 +288,7 @@ impl OpDef {
     ) -> Result<OpResult> {
         let invalid = || Error::UnsupportedBackendOperation { op: self.name };
         let x = inputs[0];
-        let kernel = x.device().kernel(self.id).ok_or_else(invalid)?;
+        let kernel = x.device().execution_kernel(self.id).ok_or_else(invalid)?;
         if !kernel.supports(x.dtype()) {
             return Err(Error::UnsupportedDTypeForOp {
                 op: self.name,
@@ -373,7 +390,11 @@ impl Tensor {
             _ => Err(invalid_params(id)),
         }
     }
-    pub(super) fn apply_one(id: OpId, inputs: &[&Tensor], params: &OpParams) -> Result<Self> {
+    pub(in crate::tensor) fn apply_one(
+        id: OpId,
+        inputs: &[&Tensor],
+        params: &OpParams,
+    ) -> Result<Self> {
         match Self::apply(id, inputs, params)? {
             OpResult::Tensor(t) => Ok(t),
             _ => Err(invalid_params(id)),
@@ -410,7 +431,7 @@ fn normalize_dim(id: OpId, x: &Tensor, dim: isize) -> Result<usize> {
     if x.rank() == 0 && matches!(id, OpId::FlattenFrom | OpId::FlattenTo) {
         return Ok(0);
     }
-    if matches!(id, OpId::Unsqueeze | OpId::Stack) {
+    if id == OpId::Unsqueeze {
         x.normalize_insert_axis(dim)
     } else {
         x.normalize_axis(dim)
@@ -463,7 +484,6 @@ adapters! {
     axis(&Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], normalize_dim(id, x[0], *d)?);
     pair_axis(&Tensor, &Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], x[1], normalize_dim(id, x[0], *d)?);
     triple_axis(&Tensor, &Tensor, &Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], x[1], x[2], normalize_dim(id, x[0], *d)?);
-    join(&[&Tensor], usize) |id, x, OpParams::Dim(d)| => (x, normalize_dim(id, x[0], *d)?);
     axis_keep(&Tensor, usize, bool) |id, x, OpParams::DimKeep{dim, keepdim}| => (x[0], normalize_dim(id, x[0], *dim)?, *keepdim);
     correction(&Tensor, usize, usize) |id, x, OpParams::Correction{dim, correction}| => (x[0], normalize_dim(id, x[0], *dim)?, *correction);
     split(&Tensor, usize, usize) |id, x, OpParams::Split{dim, size}| => (x[0], *size, normalize_dim(id, x[0], *dim)?);
@@ -511,6 +531,9 @@ macro_rules! executor {
     };
     ($id:ident,$method:ident,$rule:ident) => {
         None
+    };
+    ($id:ident,$method:ident,join,Join) => {
+        Some($crate::tensor::ops::execute::Executor::Join)
     };
     ($id:ident,$method:ident,$rule:ident,Structured) => {
         Some($crate::tensor::ops::execute::Executor::Structured)

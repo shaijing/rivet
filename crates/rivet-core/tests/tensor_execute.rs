@@ -309,3 +309,39 @@ fn exclusive_registry_distinguishes_read_and_write_operands() -> Result<()> {
     assert_eq!(b.into_tensor().to_vec::<f64>()?, [2.; 3]);
     Ok(())
 }
+
+#[test]
+fn registered_index_and_join_kernels_preserve_layout_and_axis_semantics() -> Result<()> {
+    let x = Tensor::arange(0i32, 6, &Device::Cpu)?
+        .reshape((2, 3))?
+        .t()?;
+    let indices = Tensor::arange(0i64, 2, &Device::Cpu)?.flip(&[0])?;
+    let OpResult::Tensor(selected) =
+        Tensor::apply(OpId::IndexSelect, &[&x, &indices], &OpParams::Dim(-1))?
+    else {
+        panic!("expected tensor")
+    };
+    assert_eq!(selected.to_vec::<i32>()?, [3, 0, 4, 1, 5, 2]);
+    let OpResult::Tensor(repeated) =
+        Tensor::apply(OpId::Flip, &[&x], &OpParams::Dims(vec![1, -1]))?
+    else {
+        panic!("expected tensor")
+    };
+    assert_eq!(repeated.to_vec::<i32>()?, x.to_vec::<i32>()?);
+    assert!(!repeated.same_storage(&x));
+    let OpResult::Tensor(stacked) =
+        Tensor::apply(OpId::Stack, &[&x, &selected], &OpParams::Dim(-1))?
+    else {
+        panic!("expected tensor")
+    };
+    assert_eq!(stacked.dims(), &[3, 2, 2]);
+    assert_eq!(
+        stacked.to_vec::<i32>()?,
+        [0, 3, 3, 0, 1, 4, 4, 1, 2, 5, 5, 2]
+    );
+    assert!(x.index_select(&indices, usize::MAX).is_err());
+    assert!(Tensor::cat(&[&x, &x.t()?], 0).is_err());
+    assert!(Tensor::apply(OpId::Scatter, &[&x, &indices, &x], &OpParams::Dim(0)).is_err());
+    assert!(Tensor::apply(OpId::Gather, &[&x, &x], &OpParams::Dims(vec![0])).is_err());
+    Ok(())
+}

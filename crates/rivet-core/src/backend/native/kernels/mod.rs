@@ -23,7 +23,7 @@ pub(crate) mod spatial;
 pub(crate) mod spectral;
 pub(crate) mod utils;
 
-pub(super) const FAMILIES: &[&[crate::backend::KernelDef]] = &[
+pub(super) const FAMILIES: &[&[super::registry::Registration]] = &[
     advanced::KERNELS,
     contractions::KERNELS,
     dispatch::KERNELS,

@@ -191,7 +191,55 @@ pub(crate) fn view(c: &Context) -> Result<Vec<InferredTensor>> {
     c.like(&d)
 }
 
+/// Borrow input metadata so stacking a batch does not clone each sample's shape.
+pub(in crate::tensor::ops) fn join_plan<'a>(
+    id: OpId,
+    dim: isize,
+    mut inputs: impl ExactSizeIterator<Item = (&'a [usize], DType, &'a Device)>,
+) -> Result<(Shape, usize)> {
+    let count = inputs.len();
+    let (first, dtype, device) = inputs.next().ok_or(Error::EmptyTensorList)?;
+    let stack = id == Stack;
+    let axis = resolve(dim, first.len() + usize::from(stack))?;
+    let mut dims = Vec::with_capacity(first.len() + usize::from(stack));
+    dims.extend_from_slice(first);
+    for (other, t, dev) in inputs {
+        if dev != device {
+            return Err(Error::DeviceMismatch);
+        }
+        same_dtype(dtype, t)?;
+        if stack {
+            same_shape(first, other)?;
+        } else {
+            if first.len() != other.len()
+                || first[..axis] != other[..axis]
+                || first[axis + 1..] != other[axis + 1..]
+            {
+                return Err(Error::ShapeMismatchBinary {
+                    lhs: first.to_vec(),
+                    rhs: other.to_vec(),
+                });
+            }
+            dims[axis] = add(dims[axis], other[axis])?;
+        }
+    }
+    if stack {
+        dims.insert(axis, count);
+    }
+    let shape = Shape::from(dims);
+    shape.checked_elem_count()?;
+    Ok((shape, axis))
+}
+
 pub(crate) fn join(c: &Context) -> Result<Vec<InferredTensor>> {
+    if matches!(c.id, Cat | Stack) {
+        let (shape, _) = join_plan(
+            c.id,
+            c.dim()?,
+            c.xs.iter().map(|x| (x.dims(), x.dtype, &x.device)),
+        )?;
+        return c.like(shape.dims());
+    }
     if c.id == CopyManyTo {
         return Ok(c.xs.iter().map(|x| c.tensor(x.dims(), x.dtype)).collect());
     }
@@ -199,25 +247,6 @@ pub(crate) fn join(c: &Context) -> Result<Vec<InferredTensor>> {
     let mut d = c.x().dims().to_vec();
     let count = c.xs.len();
     match c.id {
-        Cat | Stack => {
-            let i = resolve(c.dim()?, d.len() + usize::from(c.id == Stack))?;
-            if c.id == Stack {
-                for x in c.xs {
-                    same_shape(&d, x.dims())?;
-                }
-                d.insert(i, count);
-            } else {
-                for x in &c.xs[1..] {
-                    c.require(
-                        x.dims().len() == d.len()
-                            && d[..i] == x.dims()[..i]
-                            && d[i + 1..] == x.dims()[i + 1..],
-                        "incompatible concatenation shapes",
-                    )?;
-                    d[i] = add(d[i], x.dims()[i])?;
-                }
-            }
-        }
         Meshgrid | CartesianGrid => {
             d.clear();
             for x in c.xs {

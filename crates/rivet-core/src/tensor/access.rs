@@ -1,6 +1,6 @@
 use super::{ExclusiveTensor, Tensor, Tensor_, TensorId};
 use crate::Storage;
-use crate::backend::CpuStorageRef;
+use crate::backend::native::CpuStorageRef;
 use crate::{DType, Error, Layout, Result, TensorElement};
 use std::sync::Arc;
 
@@ -367,7 +367,7 @@ impl Tensor {
         f(self.storage(), self.layout())
     }
 
-    pub(super) fn storage(&self) -> &Storage {
+    pub(crate) fn storage(&self) -> &Storage {
         &self.0.storage
     }
 }

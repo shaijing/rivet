@@ -174,7 +174,7 @@ impl Tensor {
     /// output whose length is the checked element count of `shape`. This
     /// constructor derives dtype/device from storage and avoids rechecking
     /// those invariants at every Tensor operation boundary.
-    pub(super) fn from_exact_owned_storage(storage: Storage, shape: Shape) -> Result<Self> {
+    pub(crate) fn from_exact_owned_storage(storage: Storage, shape: Shape) -> Result<Self> {
         let expected = shape.checked_elem_count()?;
         let actual = storage.len();
         if expected != actual {

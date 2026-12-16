@@ -29,7 +29,7 @@ fn prepare_mv(a: &Tensor, x: &Tensor, transpose: bool) -> Result<(Tensor, Tensor
     Ok((a, x, dims.into()))
 }
 
-pub(in crate::tensor) fn mv<T: ExtendedFloat>(
+pub(crate) fn mv<T: ExtendedFloat>(
     a: &Tensor,
     x: &Tensor,
     seed: Option<&Tensor>,
@@ -55,7 +55,7 @@ pub(in crate::tensor) fn mv<T: ExtendedFloat>(
     )
 }
 
-pub(in crate::tensor) fn mv_into<T: ExtendedFloat>(
+pub(crate) fn mv_into<T: ExtendedFloat>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     x: &Tensor,
@@ -99,7 +99,7 @@ fn matrix_rhs(rhs: &Tensor, side: MatrixSide, vector: bool) -> Result<Tensor> {
     }
 }
 
-pub(in crate::tensor) fn solve_result<T: ExtendedFloat>(
+pub(crate) fn solve_result<T: ExtendedFloat>(
     a: &Tensor,
     rhs: &Tensor,
     options: TriangularOptions,
@@ -118,7 +118,7 @@ pub(in crate::tensor) fn solve_result<T: ExtendedFloat>(
     )
 }
 
-pub(in crate::tensor) fn solve_owned<T: ExtendedFloat>(
+pub(crate) fn solve_owned<T: ExtendedFloat>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     options: TriangularOptions,

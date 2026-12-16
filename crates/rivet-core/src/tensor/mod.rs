@@ -41,7 +41,6 @@ mod output;
 mod shape;
 mod slice;
 mod storage;
-pub(crate) use storage::{native_input, native_output};
 mod strided_index;
 mod view;
 

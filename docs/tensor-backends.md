@@ -141,17 +141,23 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Public operations, parameters, input checks and view construction | [tensor/ops](../crates/rivet-core/src/tensor/ops/mod.rs) |
 | Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
-| Registered kernel dispatch | [storage and layouts](../crates/rivet-core/src/backend/dispatch.rs), [whole operands](../crates/rivet-core/src/backend/structured.rs) |
-| Typed storage adapters | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
+| Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [execution signatures](../crates/rivet-core/src/backend/dispatch.rs) |
+| CPU dispatch | [storage and layouts](../crates/rivet-core/src/backend/native/dispatch/mod.rs), [whole operands](../crates/rivet-core/src/backend/native/dispatch/structured.rs), [factories and mutations](../crates/rivet-core/src/backend/native/dispatch/stateful.rs) |
+| Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
+| Typed methods and scalar specialization | [typed](../crates/rivet-core/src/backend/native/dispatch/typed.rs), [linear](../crates/rivet-core/src/backend/native/dispatch/linear.rs) |
 | Native allocation, typed views and kernels | [backend/native](../crates/rivet-core/src/backend/native/mod.rs) |
 
+Import `BackendDevice`, `BackendStorage` and `KernelDef` from `rivet_core::backend`.
+CPU types and constants such as `CpuDevice`, `CpuStorage` and `CPU_KERNELS`
+are exported by `rivet_core::backend::native` and the crate root.
+
 Use `rivet_core::tensor::ops` for operation identifiers and options. Each
-operation family owns its parameters. For example, [the frontend pooling methods](../crates/rivet-core/src/tensor/ops/spatial.rs)
-validate dimensions and prepare a canonical view. The
-[spatial dispatch layer](../crates/rivet-core/src/tensor/storage/spatial.rs)
-passes borrowed storage and layout to the native kernel. The kernel returns
-owned storage and a shape. Dispatch wraps the result in a tensor. Keep
-backend selection outside element loops when adding a kernel.
+operation family owns its parameters. The [spatial inference rules](../crates/rivet-core/src/tensor/ops/infer/spatial.rs)
+validate ranks, channels and output dimensions before dispatch. The
+[spatial backend](../crates/rivet-core/src/backend/native/dispatch/spatial.rs) creates
+batched NCHW views, calls the selected kernel and restores unbatched outputs.
+Keep operation dispatch in the backend and outside element loops. Use
+`Storage` for allocation access, materialization and transfers.
 
 ### Registering an operation
 
@@ -263,7 +269,7 @@ Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, Planned;
 ```
 
 Both `Native` and `Planned` route typed calls through `OpDef::execute` and
-`KernelDef::dispatch`. The former uses borrowed fixed-arity inference. The
+`KernelExecutor::dispatch`. The former uses borrowed fixed-arity inference. The
 latter supports axis normalization, multi-output kernels and reductions.
 Reduction execution and metadata inference share a plan that resolves
 signed axes, output shape, keepdim and correction. CPU kernels retain
@@ -344,13 +350,22 @@ result = dest.into_tensor()
 assert result.numpy().tolist() == [[5.0] * 3] * 2
 ```
 
-### Matrix, spectral and spatial operations
+### Structured operations
 
 The `Structured` marker selects a backend kernel that receives the original
 operands and the inferred output specification. Each operand retains its
 own shape and strides. For example, matrix multiplication takes inputs of
 shape `[m, k]` and `[k, n]` and allocates a result of shape `[m, n]`.
 The compiler checks that the CPU registry has a corresponding selector.
+This path also handles broadcast matrix products, indexing kernels and
+flips. Repeated flip axes cancel in pairs, including equivalent signed
+axis numbers.
+
+The `Join` marker uses the same borrowed shape plan for metadata inference
+and execution of `cat` and `stack`. A stack axis refers to the output rank.
+At axis zero the CPU kernel appends each logical input directly to the
+aligned output buffer. Other axes use a list of typed views to interleave
+the inputs.
 
 In Rust, use `OpParams::Coefficients { alpha, beta }` for `Addmm` and
 `OpParams::Conv2d { options }` for 2D convolution. In Python, pass parameters
@@ -495,9 +510,10 @@ assembles the backend modules' declarations into `CPU_KERNELS` at compile
 time. Each `KernelDef` records the operation ID and supported primary data
 types. Its slot is indexed by the same `OpId` as `OP_DEFS`. This includes
 factories, transfers, exclusive operations and operations currently implemented
-by typed tensor methods over CPU storage. For direct dispatch, the entry
-also selects the storage kernel. Use `KernelDef::new(id, dtypes)` to construct
-a definition for a typed implementation. The dispatch field is private.
+by typed tensor methods over CPU storage. The same declarations generate
+private CPU execution selectors. `Device::kernel` exposes capability metadata.
+The internal `Device::execution_kernel` resolves a statically dispatched
+`KernelExecutor` only for direct execution. Both refer to the same metadata.
 
 Views and composites have empty slots. CPU views support all storage types,
 and composite operations have explicit dtype rules in the CPU registry.
@@ -535,6 +551,9 @@ and every composite has a dtype rule. Views need no CPU registration.
 1. Implement allocation, capability queries and synchronization on
    [BackendDevice](../crates/rivet-core/src/backend/mod.rs). Implement `kernel` for direct
    registrations and `supported_dtypes` to include views and composites.
+   Keep selectors and implementations in the backend’s own directory.
+   Implement `KernelExecutor` for its resolved kernels and route them through
+   `Device::execution_kernel` using a common concrete executor type.
    The default kernel lookup returns `None`. Synchronization must surface deferred errors.
    CPU completes work synchronously.
 2. Implement [BackendStorage](../crates/rivet-core/src/backend/mod.rs) for

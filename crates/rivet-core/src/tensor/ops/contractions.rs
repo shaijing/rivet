@@ -1,8 +1,8 @@
 //! Label-based contractions lower to existing tensor views, reductions and GEMM.
+use crate::backend::native::dispatch::typed::feature_norm;
 use crate::tensor::Tensor;
 use crate::tensor::checked_element_count;
-use crate::tensor::storage::contractions::feature_norm;
-use crate::{Error, Layout, Result, Storage};
+use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 crate::tensor::ops::define_ops! { Contractions;
@@ -15,10 +15,6 @@ crate::tensor::ops::define_ops! { Contractions;
 
 fn invalid(op: &'static str, reason: &'static str) -> Error {
     Error::InvalidArgument { op, reason }
-}
-
-fn input(tensor: &Tensor) -> (&Storage, &Layout) {
-    (tensor.storage(), tensor.layout())
 }
 
 fn check_float(tensor: &Tensor, op: &'static str) -> Result<()> {
@@ -174,15 +170,14 @@ impl Tensor {
         if self.elem_count() == 0 {
             return self.force_contiguous();
         }
-        let storage = feature_norm(
-            input(self),
+        feature_norm(
+            self,
             checked_element_count(shape)?,
-            weight.as_ref().map(input),
-            bias.as_ref().map(input),
+            weight.as_ref(),
+            bias.as_ref(),
             eps,
             center,
-        )?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        )
     }
 }
 

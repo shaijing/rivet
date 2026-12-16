@@ -4,16 +4,10 @@
 
 mod definition;
 mod dispatch;
-mod stateful;
-pub(crate) mod structured;
-pub(crate) use dispatch::{KernelArgs, KernelDispatch};
 pub mod native;
 
 pub use definition::KernelDef;
-
-pub use native::{
-    CPU_KERNELS, CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef,
-};
+pub(crate) use dispatch::{KernelArgs, KernelExecutor, Operand};
 
 use crate::{DType, Error, Layout, OpId, Result, Shape, TensorElement};
 

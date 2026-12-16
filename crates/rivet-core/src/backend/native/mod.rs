@@ -3,9 +3,11 @@
 #[macro_use]
 mod registry;
 pub use registry::CPU_KERNELS;
+pub(crate) use registry::execution_kernel;
 
 pub(crate) mod buffer;
 mod device;
+pub(crate) mod dispatch;
 mod dtype;
 pub(crate) mod kernels;
 mod storage;

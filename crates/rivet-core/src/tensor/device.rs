@@ -1,6 +1,6 @@
 use std::hash::{Hash, Hasher};
 
-use crate::backend::{BackendDevice, CpuDevice};
+use crate::backend::{BackendDevice, native::CpuDevice};
 use crate::{DType, ExactOutput, OpId, Result, Shape, Storage, TensorElement};
 
 /// Logical device locations, separate from backend runtime handles.
@@ -30,6 +30,15 @@ impl Hash for Device {
 }
 
 impl Device {
+    pub(crate) fn execution_kernel(
+        &self,
+        id: OpId,
+    ) -> Option<impl crate::backend::KernelExecutor + 'static> {
+        match self {
+            Self::Cpu => crate::backend::native::execution_kernel(id),
+        }
+    }
+
     /// Query an operation without allocating tensor storage.
     pub fn op_info(&self, id: OpId) -> crate::OpInfo {
         crate::OpInfo {

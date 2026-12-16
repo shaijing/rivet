@@ -1,5 +1,6 @@
 //! Bind calls that need borrowed indices or mutable state.
 use super::execute::invalid_params;
+use crate::backend::KernelExecutor;
 use crate::{AdvancedIndex, ExclusiveTensor, OpId, OpParams, OpResult, Result, Tensor, TensorSpec};
 
 pub(crate) fn advanced(xs: &[&Tensor], p: &OpParams) -> Result<OpResult> {
@@ -68,7 +69,10 @@ impl ExclusiveTensor {
             ExclusiveOperand::Read(x) => def.infer(&[lhs, x.spec()], &opts)?,
             ExclusiveOperand::Write(x) => def.infer(&[lhs, spec(x)], &opts)?,
         };
-        let kernel = self.device.kernel(id).ok_or_else(|| invalid_params(id))?;
+        let kernel = self
+            .device
+            .execution_kernel(id)
+            .ok_or_else(|| invalid_params(id))?;
         kernel.dispatch_exclusive(self, other, params)
     }
 }

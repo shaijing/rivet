@@ -11,7 +11,7 @@ use crate::{DType, Error, Layout, Result, Shape};
 
 cpu_kernels! { KERNELS;
     ALL => [
-        WhereCond: Where, Minimum: BinaryOp, Maximum: BinaryOp, Add: BinaryOp, Sub: BinaryOp,
+        Cat: Join, Stack: Join, WhereCond: Where, Minimum: BinaryOp, Maximum: BinaryOp, Add: BinaryOp, Sub: BinaryOp,
         Mul: BinaryOp, Div: BinaryOp, Neg: UnaryOp, Abs: UnaryOp, Eq: CmpOp, Ne: CmpOp,
         Lt: CmpOp, Le: CmpOp, Gt: CmpOp, Ge: CmpOp, AddScalar: BinaryScalar(Add),
         SubScalar: BinaryScalar(Sub), MulScalar: BinaryScalar(Mul),
@@ -371,71 +371,39 @@ impl CpuStorage {
         }
     }
 
-    pub(crate) fn cat(
-        inputs: &[(&Self, &Layout)],
+    // Both joins append whole logical runs at axis zero. Only interleaved
+    // runs need a temporary list of typed inputs for the repeated passes.
+    pub(crate) fn join<'a>(
+        &self,
+        inputs: impl ExactSizeIterator<Item = crate::backend::native::CpuInput<'a>>,
         output_shape: &Shape,
         dim: usize,
     ) -> Result<Self> {
-        if inputs.is_empty() {
-            return Err(Error::EmptyTensorList);
-        }
-
         macro_rules! dispatch {
-            ($variant:ident, $ty:ty) => {{
-                let mut typed = Vec::with_capacity(inputs.len());
-                for (storage, layout) in inputs {
-                    match storage {
-                        Self::$variant(values) => typed.push((values.as_slice(), *layout)),
-                        _ => {
-                            return Err(Error::DTypeMismatch {
-                                lhs: inputs[0].0.dtype(),
-                                rhs: storage.dtype(),
-                            });
-                        }
-                    }
-                }
+            ($variant:ident,$ty:ty) => {{
                 let mut builder = AlignedBufferBuilder::new(output_shape.checked_elem_count()?)?;
-                cat_map(&typed, output_shape.dims(), dim, &mut builder)?;
-                Ok(Self::$variant(builder.finish()?))
-            }};
-        }
-
-        match inputs[0].0 {
-            Self::U8(_) => dispatch!(U8, u8),
-            Self::U32(_) => dispatch!(U32, u32),
-            Self::I16(_) => dispatch!(I16, i16),
-            Self::I32(_) => dispatch!(I32, i32),
-            Self::I64(_) => dispatch!(I64, i64),
-            Self::BF16(_) => dispatch!(BF16, bf16),
-            Self::F16(_) => dispatch!(F16, f16),
-            Self::F32(_) => dispatch!(F32, f32),
-            Self::F64(_) => dispatch!(F64, f64),
-        }
-    }
-
-    pub(crate) fn stack_dim0(inputs: &[(&Self, &Layout)], output_shape: &Shape) -> Result<Self> {
-        if inputs.is_empty() {
-            return Err(Error::EmptyTensorList);
-        }
-
-        macro_rules! dispatch {
-            ($variant:ident, $ty:ty) => {{
-                let mut builder = AlignedBufferBuilder::new(output_shape.checked_elem_count()?)?;
-                for (storage, layout) in inputs {
-                    let Self::$variant(values) = storage else {
+                let mut typed = inputs.map(|input| {
+                    let Self::$variant(values) = input.storage else {
                         return Err(Error::DTypeMismatch {
-                            lhs: inputs[0].0.dtype(),
-                            rhs: storage.dtype(),
+                            lhs: self.dtype(),
+                            rhs: input.storage.dtype(),
                         });
                     };
-                    let values = ValidatedValues::new(values.as_slice(), layout)?;
-                    values.append_layout(&mut builder, layout)?;
+                    Ok((values.as_slice(), input.layout))
+                });
+                if dim == 0 {
+                    typed.try_for_each(|pair| {
+                        let (values, layout) = pair?;
+                        ValidatedValues::new(values, layout)?.append_layout(&mut builder, layout)
+                    })?;
+                } else {
+                    let typed = typed.collect::<Result<Vec<_>>>()?;
+                    cat_map(&typed, output_shape.dims(), dim, &mut builder)?;
                 }
                 Ok(Self::$variant(builder.finish()?))
             }};
         }
-
-        match inputs[0].0 {
+        match self {
             Self::U8(_) => dispatch!(U8, u8),
             Self::U32(_) => dispatch!(U32, u32),
             Self::I16(_) => dispatch!(I16, i16),
