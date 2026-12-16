@@ -12,6 +12,9 @@ def test_apply_all_registered_signatures():
     mask = Tensor.ones((2, 2), dtype="uint8")
     indices = Tensor.ones((2,), dtype="int64")
     inputs = {
+        "solve": [Tensor.eye(2), vector],
+        "inv": [Tensor.eye(2)],
+        "cholesky": [Tensor.eye(2)],
         "meshgrid": [vector, vector],
         "cartesian_grid": [vector, vector],
         "dot": [vector, vector],

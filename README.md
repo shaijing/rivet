@@ -460,16 +460,16 @@ operators, migrated augmentation policies and remaining interface gaps.
 ### Native build requirements
 
 `rivet-core` requires `rivet-blas-sys` 0.1.4 and dynamically links LP64
-OpenBLAS. This applies to Rust, CLI and Python source builds even with
+OpenBLAS with LAPACKE support. This applies to Rust, CLI and Python source builds even with
 `--no-default-features`. Remove `blas` from existing Cargo feature lists
 and build commands. Prebuilt Python wheels bundle the runtime libraries.
 
-- On Debian or Ubuntu, install `pkg-config` and `libopenblas-dev`.
+- On Debian or Ubuntu, install `pkg-config`, `libopenblas-dev` and `liblapacke-dev`.
   Check discovery with `pkg-config --libs openblas`.
 - On macOS, run `brew install openblas pkgconf` and set
   `export PKG_CONFIG_PATH="$(brew --prefix openblas)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"`.
 - On Windows x64 with MSVC, set `VCPKG_ROOT` to your vcpkg installation and
-  run `vcpkg install openblas:x64-windows`. For local Python builds, register
+  run `./.github/scripts/install-openblas.ps1` in PowerShell to enable LAPACKE. For local Python builds, register
   the vcpkg `installed/x64-windows/bin` directory with `os.add_dll_directory()`
   before importing Rivet and keep the returned handle open.
 
@@ -528,6 +528,40 @@ Rayon and BLAS to one thread. For a parallel comparison, set both thread
 counts to the same value. Inputs are
 allocated once; every measured call allocates a fresh output. Criterion's
 elements/s here represents FLOP/s using the conventional `2*m*k*n` count.
+
+### Dense LAPACK operations
+
+Rust and Python provide the same methods on CPU F32/F64 tensors. Python also
+exposes them as functions in `rivet.linalg`. Inputs can be strided and are
+preserved. Each call operates on one matrix, with no batch dimensions.
+
+| Tensor method | Result |
+| --- | --- |
+| `a.solve(b)` | Solution of AX = B, with the same shape as B, either (n,) or (n, nrhs). Both inputs must have the same dtype. |
+| `a.inv()` | Inverse of a square matrix. |
+| `a.det()` | Scalar determinant, zero for a singular matrix and one for a 0 × 0 matrix. |
+| `a.cholesky()` | Lower triangular L for a symmetric positive definite matrix A = LLᵀ. |
+| `a.qr()` | Reduced Q (m, k) and R (k, n). |
+| `a.svd()` | Reduced U (m, k), descending singular values (k,) and Vᵀ (k, n). |
+| `a.eigh()` | Ascending eigenvalues and corresponding eigenvectors as columns for a real symmetric matrix. |
+
+For an m × n matrix, k = min(m, n). Cholesky and eigh read the lower
+triangle. Solve and inverse report a zero pivot as an error.
+
+```rust
+let x = a.solve(&b)?;
+let (u, s, vt) = a.svd()?;
+```
+
+```python
+import numpy as np
+from rivet import linalg
+
+a = np.array([[3., 1.], [1., 2.]])
+x = linalg.solve(a, np.array([9., 8.]))  # [2., 3.]
+u, s, vt = linalg.svd(a)
+np.testing.assert_allclose((u * s) @ vt, a)
+```
 
 ### CPU linear algebra
 

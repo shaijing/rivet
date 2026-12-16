@@ -37,3 +37,76 @@ def test_fused_matrix_products_and_triangular_solve():
         1.5 + 2.0 * (batch @ rhs).sum(axis=0),
     )
     np.testing.assert_allclose(mat @ linalg.triangular_solve(mat, rhs), rhs)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_lapack_solve_and_symmetric_factors(dtype):
+    from rivet import Tensor
+
+    a = np.array([[4, 1], [1, 3]], dtype=dtype)
+    saved = a.copy()
+    b = np.arange(8, dtype=dtype).reshape(2, 4)[:, ::2]
+    tol = 1e-5 if dtype == np.float32 else 1e-12
+    for rhs in (b, b[:, 0]):
+        got = linalg.solve(a, rhs)
+        assert got.dtype == dtype
+        np.testing.assert_allclose(got, np.linalg.solve(a, rhs), atol=tol)
+        mixed = linalg.solve(Tensor.from_numpy(a), rhs)
+        assert isinstance(mixed, Tensor)
+        np.testing.assert_allclose(mixed.numpy(), got, atol=tol)
+    t = Tensor.from_numpy(a)
+    np.testing.assert_allclose(t.solve(t).numpy(), np.eye(2), atol=tol)
+    np.testing.assert_allclose(t.inv().numpy(), np.linalg.inv(a), atol=tol)
+    np.testing.assert_allclose(linalg.inv(a), np.linalg.inv(a), atol=tol)
+    np.testing.assert_allclose(linalg.det(a), np.linalg.det(a), atol=tol)
+    assert t.det().numpy().shape == ()
+    lower = linalg.cholesky(a)
+    np.testing.assert_allclose(lower, np.linalg.cholesky(a), atol=tol)
+    np.testing.assert_allclose(t.cholesky().numpy(), lower, atol=tol)
+    w, v = linalg.eigh(a)
+    np.testing.assert_allclose(w, np.linalg.eigvalsh(a), atol=tol)
+    np.testing.assert_allclose((v * w) @ v.T, a, atol=tol)
+    assert all(isinstance(y, Tensor) for y in t.eigh())
+    np.testing.assert_array_equal(t.numpy(), saved)
+    np.testing.assert_array_equal(a, saved)
+
+
+@pytest.mark.parametrize("shape", [(5, 3), (3, 5), (1, 4), (4, 1)])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_lapack_reduced_factors_of_strided_matrices(shape, dtype):
+    from rivet import Tensor
+
+    a = np.random.default_rng(19).normal(size=shape).astype(dtype)
+    t = Tensor.from_numpy(a.T.copy()).t()
+    tol = 1e-5 if dtype == np.float32 else 1e-12
+    k = min(shape)
+    q, r = linalg.qr(a)
+    np.testing.assert_allclose(q.T @ q, np.eye(k), atol=tol)
+    np.testing.assert_allclose(q @ r, a, atol=tol)
+    np.testing.assert_array_equal(r, np.triu(r))
+    u, s, vt = linalg.svd(a)
+    np.testing.assert_allclose(s, np.linalg.svd(a, compute_uv=False), atol=tol)
+    np.testing.assert_allclose((u * s) @ vt, a, atol=tol)
+    tq, tr = t.qr()
+    tu, ts, tvt = t.svd()
+    np.testing.assert_allclose(tq.numpy() @ tr.numpy(), a, atol=tol)
+    np.testing.assert_allclose((tu.numpy() * ts.numpy()) @ tvt.numpy(), a, atol=tol)
+    np.testing.assert_array_equal(t.numpy(), a)
+
+
+def test_lapack_errors_preserve_inputs():
+    from rivet import Tensor
+
+    a = Tensor.from_numpy(np.array([[1., 2.], [2., 4.]]))
+    b = Tensor.eye(2, dtype="float64")
+    with pytest.raises(RuntimeError, match="zero pivot"):
+        a.solve(b)
+    with pytest.raises(RuntimeError, match="zero pivot"):
+        a.inv()
+    with pytest.raises(RuntimeError, match="positive definite"):
+        a.cholesky()
+    with pytest.raises(ValueError, match="RHS shape"):
+        a.solve(Tensor.eye(3, dtype="float64"))
+    assert a.det().numpy() == 0
+    np.testing.assert_array_equal(a.numpy(), [[1, 2], [2, 4]])
+    np.testing.assert_array_equal(b.numpy(), np.eye(2))

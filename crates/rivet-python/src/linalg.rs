@@ -7,6 +7,13 @@ use crate::{
 };
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(solve, module)?)?;
+    module.add_function(wrap_pyfunction!(inv, module)?)?;
+    module.add_function(wrap_pyfunction!(det, module)?)?;
+    module.add_function(wrap_pyfunction!(cholesky, module)?)?;
+    module.add_function(wrap_pyfunction!(qr, module)?)?;
+    module.add_function(wrap_pyfunction!(svd, module)?)?;
+    module.add_function(wrap_pyfunction!(eigh, module)?)?;
     module.add_function(wrap_pyfunction!(addmm, module)?)?;
     module.add_function(wrap_pyfunction!(addmv, module)?)?;
     module.add_function(wrap_pyfunction!(addr, module)?)?;
@@ -278,3 +285,48 @@ fn argmax_abs(py: Python<'_>, x: &Bound<'_, PyAny>) -> PyResult<usize> {
 fn givens_rotation(a: f64, b: f64) -> Option<(f64, f64, f64)> {
     rivet_core::givens_rotation(a, b)
 }
+
+linear_op!(
+    /// Solve A X = B with a vector or matrix right-hand side.
+    solve(a,b) => a.solve(&b));
+linear_op!(
+    /// Invert a real square matrix.
+    inv(a) => a.inv());
+linear_op!(
+    /// Compute the determinant as a zero-dimensional array or tensor.
+    det(a) => a.det());
+linear_op!(
+    /// Return the lower Cholesky factor, using the lower triangle of A.
+    cholesky(a) => a.cholesky());
+
+macro_rules! decomposition {
+    ($(#[$doc:meta])* $name:ident, $($value:ident),+) => {
+        $(#[$doc])*
+        #[pyfunction]
+        fn $name(py: Python<'_>, a: &Bound<'_,PyAny>) -> PyResult<Py<PyAny>> {
+            let native=is_tensor(a);
+            let a=tensor_input(a)?;
+            let ($($value,)+)=py.detach(move || a.$name()).map_err(to_py_err)?;
+            Ok(pyo3::types::PyTuple::new(py, [$(tensor_output(py,$value,native)?),+])?.unbind().into_any())
+        }
+    };
+}
+decomposition!(
+    /// Reduced QR factorization (Q, R).
+    qr,
+    q,
+    r
+);
+decomposition!(
+    /// Reduced SVD (U, S, Vt) with descending singular values.
+    svd,
+    u,
+    s,
+    vt
+);
+decomposition!(
+    /// Ascending eigenvalues and column eigenvectors using the lower triangle.
+    eigh,
+    w,
+    v
+);

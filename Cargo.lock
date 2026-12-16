@@ -6790,6 +6790,7 @@ dependencies = [
  "half",
  "libm",
  "mimalloc",
+ "pkg-config",
  "py_literal",
  "rayon",
  "rivet-blas-sys",

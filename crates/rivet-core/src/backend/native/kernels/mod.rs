@@ -27,6 +27,7 @@ pub(super) const FAMILIES: &[&[Registration]] = &[
     layout::transfer::KERNELS,
     linalg::bindings::KERNELS,
     linalg::basic::KERNELS,
+    linalg::lapack::KERNELS,
     linalg::matmul::KERNELS,
     linalg::contractions::KERNELS,
     reduction::counts::KERNELS,

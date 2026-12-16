@@ -480,6 +480,48 @@ impl PyTensor {
             .map_err(basic_error)
     }
 
+    fn solve(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
+        py.detach(|| self.inner.solve(&rhs.inner))
+            .map(Self::from)
+            .map_err(basic_error)
+    }
+
+    fn inv(&self, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| self.inner.inv())
+            .map(Self::from)
+            .map_err(basic_error)
+    }
+
+    fn det(&self, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| self.inner.det())
+            .map(Self::from)
+            .map_err(basic_error)
+    }
+
+    fn cholesky(&self, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| self.inner.cholesky())
+            .map(Self::from)
+            .map_err(basic_error)
+    }
+
+    fn qr(&self, py: Python<'_>) -> PyResult<(Self, Self)> {
+        py.detach(|| self.inner.qr())
+            .map(|(a, b)| (a.into(), b.into()))
+            .map_err(basic_error)
+    }
+
+    fn svd(&self, py: Python<'_>) -> PyResult<(Self, Self, Self)> {
+        py.detach(|| self.inner.svd())
+            .map(|(a, b, c)| (a.into(), b.into(), c.into()))
+            .map_err(basic_error)
+    }
+
+    fn eigh(&self, py: Python<'_>) -> PyResult<(Self, Self)> {
+        py.detach(|| self.inner.eigh())
+            .map(|(a, b)| (a.into(), b.into()))
+            .map_err(basic_error)
+    }
+
     fn norm_l1(&self, py: Python<'_>) -> PyResult<Self> {
         py.detach(|| self.inner.norm_l1())
             .map(Self::from)

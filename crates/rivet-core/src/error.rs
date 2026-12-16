@@ -180,6 +180,15 @@ pub enum Error {
     #[error("unsupported layout for {op}: expected contiguous storage")]
     UnsupportedLayoutForOp { op: &'static str },
 
+    #[error("{routine} failed with LAPACK info={info}")]
+    Lapack { routine: &'static str, info: i32 },
+
+    #[error("matrix is not positive definite at leading minor {minor}")]
+    NotPositiveDefinite { minor: usize },
+
+    #[error("matrix has a zero pivot at index {index}")]
+    SingularPivot { index: usize },
+
     #[error("triangular matrix has a zero diagonal at index {index}")]
     SingularMatrix { index: usize },
 

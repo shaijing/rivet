@@ -51,6 +51,20 @@ crate::tensor::ops::define_ops! { Linalg;
     371: BatchAddmvInPlace => ExclusiveTensor::batch_addmv as "batch_addmv_", InPlace, Fixed(3) -> Unit [alpha, beta, transpose] => matrix_update(BatchAddmv), exclusive;
     372: BatchTriangularSolveInPlace => ExclusiveTensor::batch_triangular_solve as "batch_triangular_solve_", InPlace, Fixed(2) -> Unit [options] => solve_into(BatchTriangularSolve), exclusive;
     373: BatchTriangularSolveVectorInPlace => ExclusiveTensor::batch_triangular_solve_vector as "batch_triangular_solve_vector_", InPlace, Fixed(2) -> Unit [options] => solve_into(BatchTriangularSolveVector), exclusive;
+    /// Solve A X = B for a square matrix and a vector or matrix right-hand side.
+    374: Solve => Tensor::solve, Kernel, Fixed(2) -> Tensor [] => solve, Structured, auto;
+    /// Invert a square F32 or F64 matrix.
+    375: Inv => Tensor::inv, Kernel, Fixed(1) -> Tensor [] => lapack_square, Structured, auto;
+    /// Return the determinant as a scalar tensor.
+    376: Det => Tensor::det, Kernel, Fixed(1) -> Tensor [] => determinant, Structured, auto;
+    /// Lower Cholesky factor of a positive definite matrix, using the lower triangle.
+    377: Cholesky => Tensor::cholesky, Kernel, Fixed(1) -> Tensor [] => lapack_square, Structured, auto;
+    /// Reduced QR factorization (Q, R).
+    378: Qr => Tensor::qr, Kernel, Fixed(1) -> Pair [] => qr, Structured, auto;
+    /// Reduced singular value decomposition (U, S, Vt), in descending order.
+    379: Svd => Tensor::svd, Kernel, Fixed(1) -> Triple [] => svd, Structured, auto;
+    /// Ascending eigenvalues and column eigenvectors of a symmetric matrix, using its lower triangle.
+    380: Eigh => Tensor::eigh, Kernel, Fixed(1) -> Pair [] => eigh, Structured, auto;
 }
 
 mod batch;

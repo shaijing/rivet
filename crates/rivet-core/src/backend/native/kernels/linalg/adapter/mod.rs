@@ -24,7 +24,10 @@ fn input<T: TensorElement>(tensor: &Tensor) -> Result<Input<'_, T>> {
     Input::new(tensor.storage().as_slice()?, tensor.layout())
 }
 
-fn finish<T: LinearFloat>(output: AlignedBuffer<T>, shape: impl Into<Shape>) -> Result<Tensor> {
+pub(super) fn finish<T: LinearFloat>(
+    output: AlignedBuffer<T>,
+    shape: impl Into<Shape>,
+) -> Result<Tensor> {
     crate::backend::native::adapter::native_output((
         CpuStorage::from_aligned_buffer(output),
         shape.into(),

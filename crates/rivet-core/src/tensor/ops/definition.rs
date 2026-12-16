@@ -125,9 +125,9 @@ macro_rules! forward {
             $crate::tensor::ops::typed::execute::<markers::$id>([self], (dims, keepdim, correction))
         }
     };
-    (@method [$($doc:tt)*] $id:ident $method:ident 1 Tensor [] Structured) => {
+    (@method [$($doc:tt)*] $id:ident $method:ident 1 $out:ident [] Structured) => {
         $($doc)*
-        pub fn $method(&self) -> $crate::Result<Self> {
+        pub fn $method(&self) -> $crate::Result<$crate::tensor::ops::special::declare!(@output $out)> {
             $crate::tensor::ops::special::output::<markers::$id>(&[self], &$crate::OpParams::None)
         }
     };

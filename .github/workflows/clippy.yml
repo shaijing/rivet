@@ -22,7 +22,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake mold pkg-config protobuf-compiler libopenblas-pthread-dev
+            build-essential cmake mold pkg-config protobuf-compiler libopenblas-pthread-dev liblapacke-dev
 
       - name: Lint libraries and CLI
         run: |

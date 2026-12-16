@@ -43,7 +43,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake mold ninja-build pkg-config \
-            protobuf-compiler libprotobuf-dev libopenblas-pthread-dev
+            protobuf-compiler libprotobuf-dev libopenblas-pthread-dev liblapacke-dev
 
       - name: Install wheel repair tools
         run: |
@@ -103,6 +103,10 @@ jobs:
           from pathlib import Path
           import numpy
           import rivet._rivet
+          from rivet import Tensor
+
+          identity = Tensor.eye(2, dtype="float64")
+          assert identity.solve(identity).numpy().tolist() == [[1.0, 0.0], [0.0, 1.0]]
 
           # Importing the extension must resolve BLAS through the bundled libraries.
           mappings = Path("/proc/self/maps").read_text().splitlines()
@@ -168,7 +172,7 @@ jobs:
           "VCPKGRS_TRIPLET=x64-windows" >> $env:GITHUB_ENV
           "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> $env:GITHUB_ENV
           "cache-path=$cache" >> $env:GITHUB_OUTPUT
-          "cache-key=vcpkg-openblas-x64-windows-v1-$revision-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          "cache-key=vcpkg-openblas-lapacke-x64-windows-v2-$revision-$env:ImageVersion" >> $env:GITHUB_OUTPUT
 
       - name: Restore OpenBLAS binary packages
         id: openblas-cache
@@ -176,11 +180,11 @@ jobs:
         with:
           path: ${{ steps.vcpkg.outputs.cache-path }}
           key: ${{ steps.vcpkg.outputs.cache-key }}
-          restore-keys: vcpkg-openblas-x64-windows-v1-
+          restore-keys: vcpkg-openblas-lapacke-x64-windows-v2-
 
       - name: Install x64 OpenBLAS
         run: |
-          & (Join-Path $env:VCPKG_ROOT "vcpkg.exe") install openblas:x64-windows --classic
+          ./.github/scripts/install-openblas.ps1
 
       - name: Save OpenBLAS binary packages
         if: steps.openblas-cache.outputs.cache-hit != 'true'
@@ -235,6 +239,10 @@ jobs:
           from importlib.metadata import distribution
 
           import rivet._rivet
+          from rivet import Tensor
+
+          identity = Tensor.eye(2, dtype="float64")
+          assert identity.solve(identity).numpy().tolist() == [[1.0, 0.0], [0.0, 1.0]]
 
           assert os.environ["WHEEL_ABI"] == f"cp{sys.version_info.major}{sys.version_info.minor}"
           installed = distribution("rivetml")
@@ -404,6 +412,10 @@ jobs:
           import pyarrow as pa
           import pyarrow.ipc as ipc
           import rivet._rivet
+          from rivet import Tensor
+
+          identity = Tensor.eye(2, dtype="float64")
+          assert identity.solve(identity).numpy().tolist() == [[1.0, 0.0], [0.0, 1.0]]
 
           dyld = ctypes.CDLL(None)
           image_count = dyld._dyld_image_count

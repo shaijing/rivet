@@ -3,10 +3,12 @@ use super::{InferOptions, InferredTensor, OpDef, OpId, OpOutput, OutputSpec, Ten
 use crate::{DType, Device, Error, Layout, Result, Shape, tensor::axis::resolve};
 use OpId::*;
 
+mod lapack;
 mod math;
 mod matrix;
 mod spatial;
 mod views;
+pub(crate) use lapack::*;
 pub(crate) use math::*;
 pub(crate) use matrix::*;
 pub(crate) use spatial::*;

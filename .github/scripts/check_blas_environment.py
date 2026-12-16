@@ -17,13 +17,21 @@ def main():
     print(run('cc', '--version').splitlines()[0])
     print('OpenBLAS version:', run('pkg-config', '--modversion', 'openblas'))
     flags = run('pkg-config', '--cflags', '--libs', 'openblas')
-    print('OpenBLAS flags:', flags, flush=True)
+    lapacke = subprocess.run(['pkg-config', '--libs', 'lapacke'], capture_output=True, text=True)
+    if lapacke.returncode == 0 and '-llapacke' in shlex.split(lapacke.stdout):
+        flags += ' ' + lapacke.stdout.strip()
+    print('OpenBLAS and LAPACKE flags:', flags, flush=True)
     with tempfile.TemporaryDirectory() as temporary:
         source = Path(temporary) / 'probe.c'
         binary = Path(temporary) / 'probe'
         source.write_text('''#include <cblas.h>
 #include <stdio.h>
+extern int LAPACKE_dgesv(int, int, int, double *, int, int *, double *, int);
 int main(void) {
+    int pivot;
+    double lhs = 2, rhs = 6;
+    if (LAPACKE_dgesv(101, 1, 1, &lhs, 1, &pivot, &rhs, 1) || rhs != 3) return 1;
+    puts("DGESV passed");
     float a[] = {1, 2, 3, 4}, b[] = {5, 6, 7, 8}, c[4] = {0};
     cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
                 2, 2, 2, 1, a, 2, b, 2, 0, c, 2);

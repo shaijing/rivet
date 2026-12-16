@@ -20,8 +20,11 @@ libm = "0.2"
 mimalloc = { version = "0.1", optional = true }
 rayon = "1"
 rustfft = "6.4.1"
-rivet-blas-sys = "0.1.4"
+rivet-blas-sys = { version = "0.1.4", features = ["lapacke"] }
 thiserror.workspace = true
+
+[build-dependencies]
+pkg-config = "0.3"
 
 [dev-dependencies]
 criterion.workspace = true
