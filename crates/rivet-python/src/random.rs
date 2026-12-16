@@ -47,7 +47,7 @@ impl PyGenerator {
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    /// Shuffle a Python list in place using the same draws as Tensor.randperm.
+    /// Shuffle a Python list in place using the same draws as Tensor.randperm on CPU.
     fn shuffle(&self, items: &Bound<'_, PyList>) -> PyResult<()> {
         let mut values: Vec<_> = items.iter().collect();
         self.lock()?.shuffle(&mut values);

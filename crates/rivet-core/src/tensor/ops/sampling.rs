@@ -1,5 +1,6 @@
 //! Tensor distributions consume the shared core generator in logical order.
 use super::element::ReduceElement;
+use super::{OpParams, special};
 use crate::tensor::Tensor;
 use crate::{DType, Device, Error, Generator, Result, Shape};
 
@@ -15,6 +16,39 @@ crate::tensor::ops::define_ops! { Sampling;
 }
 
 impl Tensor {
+    pub(crate) fn uniform_bits(dtype: DType, op: &'static str) -> Result<u32> {
+        Ok(match dtype {
+            DType::BF16 => 8,
+            DType::F16 => 11,
+            DType::F32 => 24,
+            DType::F64 => 53,
+            _ => return Err(Error::UnsupportedDTypeForOp { op, dtype }),
+        })
+    }
+
+    pub(crate) fn randint_width(low: i128, high: i128, dtype: DType) -> Result<u64> {
+        let (min, max) = match dtype {
+            DType::U8 => (0, u8::MAX as i128),
+            DType::U32 => (0, u32::MAX as i128),
+            DType::I16 => (i16::MIN as i128, i16::MAX as i128),
+            DType::I32 => (i32::MIN as i128, i32::MAX as i128),
+            DType::I64 => (i64::MIN as i128, i64::MAX as i128),
+            _ => {
+                return Err(Error::UnsupportedDTypeForOp {
+                    op: "randint",
+                    dtype,
+                });
+            }
+        };
+        if low >= high || low < min || high - 1 > max {
+            return Err(Error::InvalidArgument {
+                op: "randint",
+                reason: "expected a nonempty range within the integer dtype",
+            });
+        }
+        Ok((high - low) as u64)
+    }
+
     /// Uniform values in [0, 1). Use no more bits than the output precision
     /// so that rounding a half-precision result cannot produce one.
     pub fn rand(
@@ -23,17 +57,47 @@ impl Tensor {
         device: &Device,
         rng: &mut Generator,
     ) -> Result<Self> {
-        let bits = match dtype {
-            DType::BF16 => 8,
-            DType::F16 => 11,
-            DType::F32 => 24,
-            DType::F64 => 53,
-            _ => return Err(Error::UnsupportedDTypeForOp { op: "rand", dtype }),
-        };
+        special::random::<special::Rand>(
+            device,
+            &[],
+            &OpParams::Factory {
+                shape: shape.into(),
+                dtype,
+                device: device.clone(),
+            },
+            rng,
+        )
+    }
+
+    pub(crate) fn cpu_rand(
+        shape: impl Into<Shape>,
+        dtype: DType,
+        device: &Device,
+        rng: &mut Generator,
+    ) -> Result<Self> {
+        let bits = Self::uniform_bits(dtype, "rand")?;
         Self::generate_float(shape.into(), dtype, device, || rng.uniform(bits))
     }
 
     pub fn randn(
+        shape: impl Into<Shape>,
+        dtype: DType,
+        device: &Device,
+        rng: &mut Generator,
+    ) -> Result<Self> {
+        special::random::<special::Randn>(
+            device,
+            &[],
+            &OpParams::Factory {
+                shape: shape.into(),
+                dtype,
+                device: device.clone(),
+            },
+            rng,
+        )
+    }
+
+    pub(crate) fn cpu_randn(
         shape: impl Into<Shape>,
         dtype: DType,
         device: &Device,
@@ -60,11 +124,11 @@ impl Tensor {
     }
 
     pub fn rand_like(&self, rng: &mut Generator) -> Result<Self> {
-        Self::rand(self.shape(), self.dtype(), self.device(), rng)
+        special::random::<special::RandLike>(self.device(), &[self], &OpParams::None, rng)
     }
 
     pub fn randn_like(&self, rng: &mut Generator) -> Result<Self> {
-        Self::randn(self.shape(), self.dtype(), self.device(), rng)
+        special::random::<special::RandnLike>(self.device(), &[self], &OpParams::None, rng)
     }
 
     /// Uniform integers from the half-open interval [low, high).
@@ -76,17 +140,33 @@ impl Tensor {
         device: &Device,
         rng: &mut Generator,
     ) -> Result<Self> {
+        special::random::<special::RandInt>(
+            device,
+            &[],
+            &OpParams::RandInt {
+                low,
+                high,
+                shape: shape.into(),
+                dtype,
+                device: device.clone(),
+            },
+            rng,
+        )
+    }
+
+    pub(crate) fn cpu_randint(
+        low: i128,
+        high: i128,
+        shape: impl Into<Shape>,
+        dtype: DType,
+        device: &Device,
+        rng: &mut Generator,
+    ) -> Result<Self> {
         let shape = shape.into();
         let len = shape.checked_elem_count()?;
+        let width = Self::randint_width(low, high, dtype)?;
         macro_rules! generate {
             ($t:ty) => {{
-                if low >= high || low < <$t>::MIN as i128 || high - 1 > <$t>::MAX as i128 {
-                    return Err(Error::InvalidArgument {
-                        op: "randint",
-                        reason: "expected a nonempty range within the integer dtype",
-                    });
-                }
-                let width = (high - low) as u64;
                 Self::from_exact_iter(
                     (0..len).map(|_| (low + i128::from(rng.below(width))) as $t),
                     shape,
@@ -107,8 +187,20 @@ impl Tensor {
         }
     }
 
-    /// Fisher-Yates permutation of 0..n, matching rivet-data for the same seed.
+    /// Fisher-Yates permutation of 0..n, on CPU matching rivet-data for the same seed.
     pub fn randperm(n: usize, device: &Device, rng: &mut Generator) -> Result<Self> {
+        special::random::<special::RandPerm>(
+            device,
+            &[],
+            &OpParams::RandPerm {
+                n,
+                device: device.clone(),
+            },
+            rng,
+        )
+    }
+
+    pub(crate) fn cpu_randperm(n: usize, device: &Device, rng: &mut Generator) -> Result<Self> {
         let end = i64::try_from(n).map_err(|_| Error::ShapeElementCountOverflow)?;
         let mut result = Self::arange(0i64, end, device)?
             .try_into_exclusive()
@@ -124,14 +216,7 @@ impl Tensor {
         self.multinomial(1, true, rng)?.squeeze(self.rank() - 1)
     }
 
-    /// Sample indices from finite nonnegative weights along the last axis.
-    /// Each successful draw advances the supplied stream. Errors leave it unchanged.
-    pub fn multinomial(
-        &self,
-        samples: usize,
-        replacement: bool,
-        rng: &mut Generator,
-    ) -> Result<Self> {
+    pub(crate) fn multinomial_shape(&self, samples: usize, replacement: bool) -> Result<Shape> {
         let (&width, batch) = self.dims().split_last().ok_or(Error::InvalidRank {
             expected: 1,
             actual: 0,
@@ -144,6 +229,36 @@ impl Tensor {
         }
         let mut shape = batch.to_vec();
         shape.push(samples);
+        Ok(shape.into())
+    }
+
+    /// Sample indices from finite nonnegative weights along the last axis.
+    /// Each successful draw advances the supplied stream. Errors leave it unchanged.
+    pub fn multinomial(
+        &self,
+        samples: usize,
+        replacement: bool,
+        rng: &mut Generator,
+    ) -> Result<Self> {
+        special::random::<special::Multinomial>(
+            self.device(),
+            &[self],
+            &OpParams::Multinomial {
+                samples,
+                replacement,
+            },
+            rng,
+        )
+    }
+
+    pub(crate) fn cpu_multinomial(
+        &self,
+        samples: usize,
+        replacement: bool,
+        rng: &mut Generator,
+    ) -> Result<Self> {
+        let shape = self.multinomial_shape(samples, replacement)?;
+        let (&width, batch) = self.dims().split_last().expect("validated rank");
         let mut local = rng.clone();
         let result = Self::from_exact_writer::<i64, _, _>(shape, self.device(), |out| {
             if samples == 0 || batch.contains(&0) {

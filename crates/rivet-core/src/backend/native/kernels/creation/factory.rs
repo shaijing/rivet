@@ -39,7 +39,7 @@ cpu_kernels! { KERNELS;
             endpoints!(id, *start, *end, None::<OpScalar>, |a, b, _s|
                 Tensor::linspace(a, b, *steps, *endpoint, device))),
         RandPerm: Factory(|[], OpParams::RandPerm { n, device }, Some(rng)|
-            Tensor::randperm(*n, device, rng)),
+            Tensor::cpu_randperm(*n, device, rng)),
         TrilMask: Factory(|[], OpParams::TriangleMask { shape, diagonal, device }, None|
             Tensor::tril_mask(shape, *diagonal, device)),
         TriuMask: Factory(|[], OpParams::TriangleMask { shape, diagonal, device }, None|
@@ -59,17 +59,17 @@ cpu_kernels! { KERNELS;
     ],
     INTEGERS => [
         RandInt: Factory(|[], OpParams::RandInt { low, high, shape, dtype, device }, Some(rng)|
-            Tensor::randint(*low, *high, shape, *dtype, device, rng)),
+            Tensor::cpu_randint(*low, *high, shape, *dtype, device, rng)),
     ],
     FLOATS => [
         Rand: Factory(|[], OpParams::Factory { shape, dtype, device }, Some(rng)|
-            Tensor::rand(shape, *dtype, device, rng)),
+            Tensor::cpu_rand(shape, *dtype, device, rng)),
         Randn: Factory(|[], OpParams::Factory { shape, dtype, device }, Some(rng)|
-            Tensor::randn(shape, *dtype, device, rng)),
+            Tensor::cpu_randn(shape, *dtype, device, rng)),
         RandLike: Factory(|[x], OpParams::None, Some(rng)|
-            x.rand_like(rng)),
+            Tensor::cpu_rand(x.shape(), x.dtype(), x.device(), rng)),
         RandnLike: Factory(|[x], OpParams::None, Some(rng)|
-            x.randn_like(rng)),
+            Tensor::cpu_randn(x.shape(), x.dtype(), x.device(), rng)),
         Logspace: Factory(|[], OpParams::Logspace { start, end, steps, base, endpoint, dtype, device }, None|
             Tensor::logspace(*start, *end, *steps, *base, *endpoint, *dtype, device)),
     ],

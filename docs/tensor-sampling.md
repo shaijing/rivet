@@ -34,10 +34,37 @@ assert_eq!(ids.dims(), &[16]);
 | Python call | Output |
 | --- | --- |
 | `Tensor.rand(shape, dtype="float32")` | Uniform floating values in [0, 1). The random bit count matches each storage precision, including F16 and BF16. |
-| `Tensor.randn(shape, dtype="float32")` | Standard normal draws. The Box–Muller transform consumes two words per element and keeps no hidden spare sample. |
+| `Tensor.randn(shape, dtype="float32")` | Standard normal draws. Box–Muller uses two uniform values per element and keeps no hidden spare sample. |
 | `x.rand_like()`, `x.randn_like()` | Match the input shape, floating dtype and device. |
 | `Tensor.randint(low, high, shape, dtype="int64")` | Uniform integer samples from the half-open interval. The entire interval must fit the chosen dtype. Rejection sampling avoids modulo bias. |
-| `Tensor.randperm(n)` | Fisher–Yates permutation of 0 through n−1 with I64 output and the same order as the Rivet data sampler for the same seed. |
+| `Tensor.randperm(n)` | Fisher–Yates permutation of 0 through n−1 with I64 output. On CPU, the order matches the Rivet data sampler for the same seed. |
+
+## Device selection and replay
+
+Python factories `rand`, `randn`, `randint` and `randperm` default to
+`device="cpu"`. CUDA builds accept `device="cuda"` or an explicit index
+such as `device="cuda:1"`. In Rust pass `&Device::Cuda(1)`. Like operations
+and weighted sampling inherit the input device. Direct calls and
+`Tensor.apply` use the same kernels.
+
+```python
+from rivet import Tensor
+
+x = Tensor.rand((1024,), device="cuda", seed=42)
+y = x.randn_like(seed=7)
+ids = Tensor.randint(0, 100, (32,), device="cuda", seed=9)
+```
+
+Replay a saved state on the same backend. CPU uses SplitMix64 and CUDA uses
+Philox4x32-10, so identical seeds produce different sequences across backends.
+CUDA reserves one generator step per output for uniform, normal, integer and
+weighted draws with replacement. Integer retries use a separate counter.
+A permutation reserves one step per swap. Nonempty sampling without
+replacement reserves one step per input weight, including zeros.
+
+CUDA generates values directly in device memory. Permutations use a serial
+Fisher–Yates loop. Weighted sampling parallelizes across rows and reads back
+one validation byte per row before advancing the generator.
 
 ## A single generator for all consumers
 

@@ -68,6 +68,8 @@ pub(super) fn kernel(op: OpId) -> Option<&'static KernelDef> {
 }
 
 cuda_kernels! {
+    Rand: Factory(FLOAT), Randn: Factory(FLOAT), RandLike: Factory(FLOAT), RandnLike: Factory(FLOAT),
+    RandInt: Factory(INT), RandPerm: Factory(ALL), Multinomial: Factory(ALL),
     // Point
     Neg: Point(ALL), Abs: Point(ALL), Sign: Point(ALL), Floor: Point(ALL), Ceil: Point(ALL),
     Trunc: Point(ALL), Relu: Point(ALL), WhereCond: Point(ALL), Eq: Point(ALL),
@@ -128,6 +130,7 @@ cuda_kernels! {
 pub(super) fn supported_dtypes(op: OpId) -> &'static [DType] {
     use OpId::*;
     match op {
+        Categorical => ALL,
         Mv | BroadcastPow | BroadcastDiv => FLOAT,
         Square | Clamp | ClampMin | ClampMax | BroadcastMinimum | BroadcastMaximum
         | BroadcastAdd | BroadcastSub | BroadcastMul | Reshape | ReshapeInfer | Flatten
@@ -142,7 +145,7 @@ mod tests {
     use super::*;
     use crate::tensor::ops::typed::{Kernel, KernelSpec, SupportedDTypes};
     use crate::tensor::ops::{primitive, special, typed};
-    use crate::{CpuDevice, CudaDevice, Device, Error, Generator, OpParams, Result, Tensor};
+    use crate::{CpuDevice, CudaDevice, Device, Error, Result, Tensor};
 
     // These checks need the CUDA feature, but no CUDA context or allocation.
     fn check_contract<Op: KernelSpec>(id: OpId)
@@ -186,18 +189,6 @@ mod tests {
     #[test]
     fn missing_bindings_reject_calls_without_consuming_inputs() -> Result<()> {
         let x = Tensor::ones(2, F32, &Device::Cpu)?;
-        let mut rng = Generator::new(13);
-        let before = rng.state();
-        assert!(matches!(
-            special::random::<special::RandLike>(
-                &Device::Cuda(0),
-                &[&x],
-                &OpParams::None,
-                &mut rng
-            ),
-            Err(Error::UnsupportedBackendOperation { op: "rand_like" })
-        ));
-        assert_eq!(before, rng.state());
         assert!(matches!(
             <CudaDevice as Kernel<typed::RoundTo>>::run(([&x], 0, (x.shape().clone(), F32))),
             Err(Error::UnsupportedBackendOperation { op: "round_to" })

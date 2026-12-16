@@ -46,6 +46,7 @@ mod matrix;
 mod point;
 mod reduction;
 mod registry;
+mod sampling;
 
 use crate::backend::{BackendDevice, BackendStorage};
 use crate::{

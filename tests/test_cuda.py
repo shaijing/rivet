@@ -142,3 +142,69 @@ def test_cuda_point_reduce_and_join(dtype):
             result = Tensor.apply(op, [x], dim=-1)
             expected = Tensor.apply(op, [x.cpu()], dim=-1)
             np.testing.assert_allclose(as_numpy(result), as_numpy(expected), rtol=0.01)
+
+
+@pytest.mark.skipif(not cuda.is_available(), reason="requires CubeCL CUDA")
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_cuda_sampling(dtype):
+    from rivet import Generator
+
+    g = Generator(137)
+    if dtype in FLOATS:
+        for name in ("rand", "randn"):
+            g = Generator(137)
+            x = getattr(Tensor, name)((513,), dtype=dtype, device="cuda", generator=g)
+            assert x.device == "cuda:0" and x.dtype == dtype
+            values = as_numpy(x)
+            assert np.isfinite(values).all()
+            if name == "rand":
+                assert np.all((0 <= values) & (values < 1))
+            else:
+                assert 0.8 < values.std() < 1.2
+            replay = Generator(137)
+            y = Tensor.apply(
+                name, [], shape=(513,), dtype=dtype, device="cuda:0", rng=replay
+            )
+            np.testing.assert_array_equal(as_numpy(y), values)
+            assert replay.state == g.state
+            np.testing.assert_array_equal(
+                as_numpy(getattr(x, name + "_like")(seed=137)), values
+            )
+    else:
+        x = Tensor.randint(1, 7, (513,), dtype=dtype, device="cuda", generator=g)
+        assert x.device == "cuda:0" and x.dtype == dtype
+        assert set(as_numpy(x)) == set(range(1, 7))
+    w = Tensor([[1, 0], [0, 2], [3, 0]], dtype=dtype, device="cuda").t()
+    draws = as_numpy(w.multinomial(4096, True, seed=13))
+    assert np.all(draws[1] == 1)
+    assert np.mean(draws[0] == 2) == pytest.approx(0.75, abs=0.035)
+    assert set(as_numpy(w[0].multinomial(2, seed=42))) == {0, 2}
+    assert w.categorical(seed=1).device == "cuda:0"
+
+
+@pytest.mark.skipif(not cuda.is_available(), reason="requires CubeCL CUDA")
+def test_cuda_sampling_state():
+    from rivet import Generator
+
+    g = Generator(24)
+    for bad in [0.0, -1.0, np.inf, np.nan]:
+        with pytest.raises(ValueError):
+            Tensor([[1.0, 1.0], [0.0, bad]], device="cuda").categorical(generator=g)
+        assert g.state == 24
+    Tensor.randperm(0, device="cuda", generator=g)
+    assert g.state == 24
+    p = Tensor.randperm(257, device="cuda", generator=g)
+    np.testing.assert_array_equal(np.sort(as_numpy(p)), np.arange(257))
+    args = {"device": "cuda", "generator": Generator(24)}
+    pieces = [Tensor.randint(-(2**63), 2**63, (n,), **args) for n in (5, 12)]
+    whole = Tensor.randint(-(2**63), 2**63, (17,), device="cuda", seed=24)
+    np.testing.assert_array_equal(
+        np.concatenate(list(map(as_numpy, pieces))), as_numpy(whole)
+    )
+
+    # This width rejects about half of the initial Philox words.
+    wide = Tensor.randint(-(2**63), 1, (4096,), device="cuda", seed=24)
+    assert np.all(as_numpy(wide) <= 0)
+    assert np.mean(as_numpy(wide) < -(2**62)) == pytest.approx(0.5, abs=0.035)
+    exact = Tensor.randint(2**53 + 1, 2**53 + 2, (), device="cuda", seed=1)
+    assert exact.cpu().item() == 2**53 + 1

@@ -441,3 +441,53 @@ fn cuda_angle_factors_preserve_double_precision() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn cuda_sampling() -> Result<()> {
+    use rivet_core::{Generator, OpResult};
+    if cuda_device_count() == 0 {
+        return Ok(());
+    }
+    let d = Device::Cuda(0);
+    let mut rng = Generator::new(0);
+    let mut replay = rng.clone();
+    let x = Tensor::rand(513, DType::F64, &d, &mut rng)?;
+    let values = x.cpu()?.to_vec::<f64>()?;
+    // Published Philox4x32-10 zero counter, zero key vector.
+    assert_eq!(
+        values[0],
+        (0x6627e8d5e169c58du64 >> 11) as f64 / (1u64 << 53) as f64
+    );
+    assert!(values.iter().all(|v| (0.0..1.0).contains(v)));
+    let OpResult::Tensor(y) =
+        Tensor::apply_with_rng(OpId::RandLike, &[&x], &OpParams::None, &mut replay)?
+    else {
+        panic!()
+    };
+    assert_eq!(values, y.cpu()?.to_vec::<f64>()?);
+    assert_eq!(rng.state(), replay.state());
+    let normal = x.randn_like(&mut rng)?.cpu()?.to_vec::<f64>()?;
+    assert!(normal.iter().all(|v| v.is_finite()));
+    assert!(normal.iter().sum::<f64>().abs() < 80.);
+    let ints = Tensor::randint(-7, 5, 513, DType::I64, &d, &mut rng)?
+        .cpu()?
+        .to_vec::<i64>()?;
+    assert!(ints.iter().all(|v| (-7..5).contains(v)));
+    let mut ids = Tensor::randperm(513, &d, &mut rng)?
+        .cpu()?
+        .to_vec::<i64>()?;
+    ids.sort_unstable();
+    assert_eq!(ids, (0..513).collect::<Vec<_>>());
+    let w = Tensor::from_slice(&[0f32, 2., 1., 0., 0., 0.], (3, 2), &d)?.t()?;
+    assert_eq!(w.categorical(&mut rng)?.cpu()?.to_vec::<i64>()?, [1, 0]);
+    assert_eq!(
+        w.multinomial(1, false, &mut rng)?.cpu()?.to_vec::<i64>()?,
+        [1, 0]
+    );
+    let state = rng.state();
+    assert!(w.multinomial(2, false, &mut rng).is_err());
+    assert!(Tensor::randint(0, 257, 1, DType::U8, &d, &mut rng).is_err());
+    Tensor::rand(0, DType::F32, &d, &mut rng)?;
+    assert_eq!(rng.state(), state);
+    Ok(())
+}

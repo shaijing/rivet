@@ -965,6 +965,7 @@ class Tensor:
         shape: _Shape,
         *,
         dtype: str = "float32",
+        device: str = "cpu",
         seed: int | None = None,
         generator: Generator | None = None,
     ) -> Tensor: ...
@@ -973,6 +974,7 @@ class Tensor:
         shape: _Shape,
         *,
         dtype: str = "float32",
+        device: str = "cpu",
         seed: int | None = None,
         generator: Generator | None = None,
     ) -> Tensor: ...
@@ -989,12 +991,17 @@ class Tensor:
         shape: _Shape,
         *,
         dtype: str = "int64",
+        device: str = "cpu",
         seed: int | None = None,
         generator: Generator | None = None,
     ) -> Tensor: ...
     @staticmethod
     def randperm(
-        n: int, *, seed: int | None = None, generator: Generator | None = None
+        n: int,
+        *,
+        device: str = "cpu",
+        seed: int | None = None,
+        generator: Generator | None = None,
     ) -> Tensor: ...
     def categorical(
         self, *, seed: int | None = None, generator: Generator | None = None
