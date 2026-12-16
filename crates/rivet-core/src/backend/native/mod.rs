@@ -3,6 +3,7 @@
 #[macro_use]
 mod bindings;
 mod adapter;
+pub mod allocator;
 mod device;
 pub(crate) mod kernels;
 mod registry;
@@ -12,6 +13,7 @@ use adapter::{CpuInput, CpuOutput};
 pub(crate) use storage::{AlignedBuffer, AlignedBufferBuilder, IntoCpuStorageBuffer};
 
 pub use crate::tensor::ops::element::{BinaryElement, CmpElement, ReduceElement, UnaryElement};
+pub use allocator::TensorAllocator;
 pub use device::CpuDevice;
 pub use registry::CPU_KERNELS;
 pub use storage::{CPU_STORAGE_ALIGNMENT, CpuElement, CpuStorage, CpuStorageMutRef, CpuStorageRef};

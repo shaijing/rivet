@@ -1,4 +1,5 @@
-use crate::{Error, Result, TensorAllocator};
+use crate::backend::native::TensorAllocator;
+use crate::{Error, Result};
 use std::alloc::{Allocator, Layout};
 use std::mem::{self, ManuallyDrop, MaybeUninit};
 use std::ops::Deref;

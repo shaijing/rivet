@@ -1,6 +1,5 @@
 #![deny(clippy::unwrap_used)]
 
-pub mod allocator;
 pub mod backend;
 #[cfg(feature = "bench-internals")]
 pub mod bench;
@@ -8,11 +7,11 @@ pub mod error;
 pub mod random;
 pub mod tensor;
 
-pub use allocator::TensorAllocator;
 #[cfg(feature = "cuda")]
 pub use backend::cuda::{CudaDevice, CudaStorage, cuda_device_count};
 pub use backend::native::{
     CPU_KERNELS, CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef,
+    TensorAllocator, allocator,
 };
 pub use backend::{KernelDef, KernelSignature};
 pub use error::{Error, Result};

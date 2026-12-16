@@ -3,7 +3,7 @@ use std::alloc::GlobalAlloc;
 use std::alloc::{AllocError, Allocator, Global, Layout};
 use std::ptr::NonNull;
 
-/// Allocator for Rivet-owned tensor buffers. By default it delegates to the
+/// Allocator for Rivet-owned CPU tensor buffers. By default it delegates to the
 /// application's Rust global allocator. The `mimalloc` feature selects
 /// mimalloc for these allocations.
 #[derive(Clone, Copy, Debug, Default)]
