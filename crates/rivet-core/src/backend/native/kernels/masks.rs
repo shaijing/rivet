@@ -40,6 +40,7 @@ cpu_kernels! { KERNELS;
             x.is_close(y, *rtol, *atol, *equal_nan)),
         AllClose: Structured(|[x, y], OpParams::Close { rtol, atol, equal_nan }, _shape|
             x.all_close(y, *rtol, *atol, *equal_nan)),
+        Nonzero: Composite,
     ],
 }
 

@@ -339,11 +339,9 @@ fn cpu_registry_matches_execution() -> Result<()> {
         );
         if let Some(kernel) = entry.kernel {
             assert!(kernel.function_bound, "{}", def.name);
-            assert_ne!(
-                kernel.signature,
-                rivet_core::KernelSignature::Typed,
-                "{}",
-                def.name
+            assert_eq!(
+                *kernel,
+                rivet_core::KernelDef::new(def.id, entry.supported_dtypes, kernel.signature)
             );
             assert_eq!(kernel.id, def.id);
             assert_eq!(kernel.dtypes, entry.supported_dtypes);

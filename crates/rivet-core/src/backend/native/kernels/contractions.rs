@@ -14,6 +14,8 @@ cpu_kernels! { KERNELS;
             xs[0].layer_norm(normalized_shape, xs.get(1).copied(), xs.get(2).copied(), *eps)),
         RmsNorm: Structured(|xs, OpParams::FeatureNorm { normalized_shape, eps }, _shape|
             xs[0].rms_norm(normalized_shape, xs.get(1).copied(), *eps)),
+        Einsum: Composite,
+        TensordotAxes: Composite,
     ],
 }
 

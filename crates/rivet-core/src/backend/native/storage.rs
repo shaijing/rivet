@@ -20,6 +20,14 @@ cpu_kernels! { KERNELS;
         CopyTo: Structured(|[x], OpParams::Device(device), _shape|
             x.copy_to(device)),
         ToDType: Structured(cast, to_dtype),
+        Roll: Composite,
+        Repeat: Composite,
+        Flatten: Composite,
+        FlattenAll: Composite,
+        FlattenFrom: Composite,
+        FlattenTo: Composite,
+        Reshape: Composite,
+        ReshapeInfer: Composite,
     ],
 }
 

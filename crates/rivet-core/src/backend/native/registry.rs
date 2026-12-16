@@ -90,74 +90,48 @@ macro_rules! cpu_kernels {
     (@bind $key:ident $kind:ident($fun:path)) => {
         crate::backend::native::dispatch::KernelFn::$kind($fun)
     };
-    ($name:ident; $($types:ident => [$($id:ident: $kind:ident($($args:tt)*)),+ $(,)?]),+ $(,)?) => {
+    // Composites only declare dtype support. Every direct kernel requires a function.
+    (@entry $id:ident Composite) => { None };
+    (@entry $id:ident $kind:ident($($args:tt)*)) => {
+        Some(cpu_kernels!(@bind $id $kind($($args)*)))
+    };
+    ($name:ident; $($types:ident => [$($id:ident: $kind:ident $(($($args:tt)*))?),+ $(,)?]),+ $(,)?) => {
         pub(super) const $name: &[crate::backend::native::registry::Registration] = &[
-            $($(crate::backend::native::registry::Registration::new(
-                crate::OpId::$id, crate::backend::native::registry::$types,
-                cpu_kernels!(@bind $id $kind($($args)*))
-            ),)+)+
+            $($(crate::backend::native::registry::Registration {
+                id: crate::OpId::$id,
+                dtypes: crate::backend::native::registry::$types,
+                execute: cpu_kernels!(@entry $id $kind $(($($args)*))?),
+            },)+)+
         ];
     };
 }
 
-// Composites have a data dtype contract but no standalone CPU kernel.
-#[deny(unreachable_patterns)]
-const fn composite_dtypes(op: OpId) -> Option<&'static [DType]> {
-    use OpId::*;
-    match op {
-        Mv | Einsum | UpsampleBilinear2d | BroadcastPow | Atan2Scalar | HypotScalar
-        | TensordotAxes => Some(FLOATS),
-        Clamp | ClampMin | ClampMax | Square | Round | Nonzero | Take | RepeatDim
-        | RepeatInterleave | Roll | RollDims | AdvancedIndex | CartesianGrid | Categorical
-        | Diag | Trace | UpsampleNearest1d | UpsampleNearest2d | RdivScalar | RsubScalar
-        | PowiScalar | RemainderScalar | FmodScalar | FloorDivideScalar | BroadcastAdd
-        | BroadcastSub | BroadcastMul | BroadcastDiv | BroadcastMinimum | BroadcastMaximum
-        | Repeat | Slice | Flatten | FlattenAll | FlattenFrom | FlattenTo | Reshape
-        | ReshapeInfer | SliceScatter0 => Some(ALL),
-        BitwiseAndScalar
-        | BitwiseOrScalar
-        | BitwiseXorScalar
-        | BitwiseLeftShiftScalar
-        | BitwiseRightShiftScalar => Some(INTEGERS),
-        _ => None,
-    }
-}
-
 pub(super) struct Registration {
-    pub(super) definition: KernelDef,
-    pub(super) execute: KernelFn,
-}
-
-impl Registration {
-    pub(super) const fn new(id: OpId, dtypes: &'static [DType], execute: KernelFn) -> Self {
-        Self {
-            definition: KernelDef {
-                id,
-                dtypes,
-                signature: execute.signature(),
-                function_bound: true,
-            },
-            execute,
-        }
-    }
+    pub(super) id: OpId,
+    pub(super) dtypes: &'static [DType],
+    pub(super) execute: Option<KernelFn>,
 }
 
 const COUNT: usize = OpId::ALL.len();
 
-// Both projections are populated together and checked against OP_DEFS at compile time.
 struct Registry {
     definitions: [Option<KernelDef>; COUNT],
     bindings: [Option<KernelFn>; COUNT],
+    dtypes: [&'static [DType]; COUNT],
 }
 
 const fn register(table: &mut Registry, group: &[Registration]) {
     let mut i = 0;
     while i < group.len() {
         let entry = &group[i];
-        let slot = entry.definition.id as usize;
-        assert!(table.definitions[slot].is_none(), "duplicate CPU kernel");
-        table.definitions[slot] = Some(entry.definition);
-        table.bindings[slot] = Some(entry.execute);
+        let slot = entry.id as usize;
+        assert!(table.dtypes[slot].is_empty(), "duplicate CPU registration");
+        assert!(!entry.dtypes.is_empty(), "empty CPU dtype contract");
+        table.dtypes[slot] = entry.dtypes;
+        if let Some(run) = entry.execute {
+            table.definitions[slot] = Some(KernelDef::new(entry.id, entry.dtypes, run.signature()));
+            table.bindings[slot] = Some(run);
+        }
         i += 1;
     }
 }
@@ -166,6 +140,7 @@ const REGISTRY: Registry = {
     let mut table = Registry {
         definitions: [None; COUNT],
         bindings: [None; COUNT],
+        dtypes: [&[]; COUNT],
     };
     register(&mut table, storage::KERNELS);
     let mut i = 0;
@@ -196,10 +171,14 @@ const REGISTRY: Registry = {
             table.definitions[i].is_some() != matches!(kind, OpKind::View | OpKind::Composite),
             "missing or misplaced CPU kernel"
         );
-        assert!(
-            composite_dtypes(id).is_some() == matches!(kind, OpKind::Composite),
-            "missing or misplaced CPU composite"
-        );
+        if matches!(kind, OpKind::View) {
+            assert!(
+                table.dtypes[i].is_empty(),
+                "views cannot register CPU kernels"
+            );
+            table.dtypes[i] = ALL;
+        }
+        assert!(!table.dtypes[i].is_empty(), "missing CPU dtype contract");
         i += 1;
     }
     table
@@ -218,15 +197,10 @@ pub(crate) fn execution_kernel(id: OpId) -> Option<CpuKernel> {
     })
 }
 
+static DTYPES: [&[DType]; COUNT] = REGISTRY.dtypes;
+
 pub(super) fn supported_dtypes(op: OpId) -> &'static [DType] {
-    if let Some(kernel) = &CPU_KERNELS[op as usize] {
-        return kernel.dtypes;
-    }
-    match op.definition().kind {
-        OpKind::View => ALL,
-        OpKind::Composite => composite_dtypes(op).unwrap_or_default(),
-        _ => &[],
-    }
+    DTYPES[op as usize]
 }
 
 #[cfg(test)]
@@ -320,7 +294,6 @@ mod tests {
 
     #[test]
     fn storage_bindings_validate_operands_and_parameters() -> crate::Result<()> {
-        use crate::backend::KernelArgs;
         use crate::{Device, Error, OpParams, Tensor};
 
         let x = Tensor::ones((2, 2), F32, &Device::Cpu)?;
@@ -328,18 +301,18 @@ mod tests {
         let softmax = execution_kernel(OpId::Softmax).expect("softmax");
         let masked = execution_kernel(OpId::MaskedSoftmax).expect("masked_softmax");
         assert!(matches!(
-            softmax.dispatch(&[operand, operand], KernelArgs::Axis(0)),
+            softmax.dispatch_axis(&[operand, operand], 0),
             Err(Error::UnsupportedBackendOperation { op: "softmax" })
         ));
         assert!(matches!(
-            masked.dispatch(&[operand], KernelArgs::Axis(0)),
+            masked.dispatch_axis(&[operand], 0),
             Err(Error::UnsupportedBackendOperation {
                 op: "masked_softmax"
             })
         ));
         let add = execution_kernel(OpId::Add).expect("add");
         assert!(matches!(
-            add.dispatch(&[operand, operand], KernelArgs::Point(&OpParams::Dim(0))),
+            add.dispatch_point(&[operand, operand], &OpParams::Dim(0)),
             Err(Error::UnsupportedBackendOperation { op: "add" })
         ));
         Ok(())
@@ -351,10 +324,7 @@ mod tests {
         assert_eq!(kernel.definition.signature, crate::KernelSignature::Axis);
         assert!(kernel.definition.function_bound);
         assert!(matches!(
-            kernel.dispatch(
-                &[],
-                crate::backend::KernelArgs::Point(&crate::OpParams::None)
-            ),
+            kernel.dispatch_point(&[], &crate::OpParams::None),
             Err(crate::Error::UnsupportedBackendOperation { op: "cumsum" })
         ));
     }

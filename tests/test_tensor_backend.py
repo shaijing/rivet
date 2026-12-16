@@ -277,6 +277,15 @@ def test_kernel_function_bindings():
     for row in rows.values():
         assert (row["kernel_signature"] is not None) == row["has_kernel"]
         assert row["function_bound"] == row["uses_kernel_dispatch"] == row["has_kernel"]
+    assert {r["kernel_signature"] for r in rows.values() if r["has_kernel"]} == {
+        "point",
+        "axis",
+        "reduction",
+        "structured",
+        "factory",
+        "exclusive",
+        "join",
+    }
     assert rows["cumsum"]["function_bound"]
     for name in (
         "cumsum",

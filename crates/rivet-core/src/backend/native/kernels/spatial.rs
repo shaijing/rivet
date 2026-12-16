@@ -20,6 +20,8 @@ cpu_kernels! { KERNELS;
             adapter::fold(xs[0], *dim, shape()?, *step)),
         Fold2d: Structured(|xs, OpParams::Fold2d { output_size, kernel_size, options }, _shape|
             adapter::fold2d(xs[0], *output_size, *kernel_size, *options)),
+        UpsampleNearest1d: Composite,
+        UpsampleNearest2d: Composite,
     ],
     FLOATS => [
         AvgPool2d: Structured(|xs, OpParams::AvgPool { options, count_include_pad }, _shape|
@@ -36,6 +38,7 @@ cpu_kernels! { KERNELS;
             adapter::conv1d(xs[0], xs[1], xs.get(2).copied(), *options, true)),
         ConvTranspose2d: Structured(|xs, OpParams::Conv2d { options }, _shape|
             adapter::conv(xs[0], xs[1], xs.get(2).copied(), *options, true)),
+        UpsampleBilinear2d: Composite,
     ],
 }
 

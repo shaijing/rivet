@@ -267,13 +267,19 @@ The final marker in each declaration selects the execution path.
 ```rust,ignore
 Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Native;
 Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, Planned;
-Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Axis;
+Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Axis(scalar_identity);
 ```
 
-These markers route typed calls through `OpDef::execute` and
-`KernelExecutor::dispatch`. `Native` uses borrowed fixed-arity inference.
-`Planned` supports point operations and reductions. `Axis` passes a
-normalized axis to scans and softmax.
+`OpDef::execute` calls the appropriate `KernelExecutor` method directly.
+`Native` uses borrowed fixed-arity inference and calls `dispatch_point`.
+`Planned` calls `dispatch_point` or passes a reduction plan and a single
+operand to `dispatch_reduction`. `Axis` passes a normalized axis to
+`dispatch_axis` for scans and softmax.
+
+Declarations can specify when execution returns the original storage.
+`Native(reuse_empty)` covers empty inputs, `Axis(scalar_identity)` covers
+scalar inputs and `Planned(empty_axes_identity)` covers empty reduction
+axis lists.
 Reduction execution and metadata inference share a plan that resolves
 signed axes, output shape, keepdim and correction. CPU kernels retain
 specialized single-axis and global paths. The CPU registry checks direct
@@ -563,8 +569,14 @@ for writing. Index kernels match their input slices before accessing storage.
 Cat and stack share a copy kernel after the frontend resolves the output shape
 and normalizes the axis.
 
-Views and composites have empty slots. CPU views support all storage types,
-and composite operations have explicit dtype rules in the CPU registry.
+Views and composites have empty kernel slots. CPU views support all storage
+types. Each family declares its composite dtype contracts alongside its
+kernels, for example `Mv: Composite` in the `FLOATS` group. The registry
+checks coverage at compile time and indexes dtype support by `OpId`.
+
+Rust callers constructing kernel metadata must pass the actual signature
+to `KernelDef::new(id, dtypes, signature)`. The former `Typed` placeholder
+has been removed. Python reports `None` for views and composites.
 Use `supports` or `supported_dtypes` to check whether an operation is available.
 Use `kernel` and `kernels` to inspect direct registrations.
 

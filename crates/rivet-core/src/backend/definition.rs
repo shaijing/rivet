@@ -1,9 +1,8 @@
 use crate::{DType, OpId};
 
-/// Calling convention used by a backend kernel. Typed kernels use dedicated methods.
+/// Calling convention used by a backend kernel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KernelSignature {
-    Typed,
     Point,
     Axis,
     Reduction,
@@ -16,7 +15,6 @@ pub enum KernelSignature {
 impl KernelSignature {
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Typed => "typed",
             Self::Point => "point",
             Self::Axis => "axis",
             Self::Reduction => "reduction",
@@ -40,13 +38,13 @@ pub struct KernelDef {
 }
 
 impl KernelDef {
-    /// Describe support for an operation on a backend.
-    pub const fn new(id: OpId, dtypes: &'static [DType]) -> Self {
+    /// Describe a bound implementation with its actual calling convention.
+    pub const fn new(id: OpId, dtypes: &'static [DType], signature: KernelSignature) -> Self {
         Self {
             id,
             dtypes,
-            signature: KernelSignature::Typed,
-            function_bound: false,
+            signature,
+            function_bound: true,
         }
     }
 

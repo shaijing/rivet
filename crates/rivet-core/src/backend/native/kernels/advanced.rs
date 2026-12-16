@@ -21,6 +21,11 @@ cpu_kernels! { KERNELS;
             x.scatter_nd(indices, src, *add)),
         SelectAssign: Structured(triple_axis, select_assign),
         RepeatInterleaveCounts: Structured(pair_axis, repeat_interleave_counts),
+        Take: Composite,
+        RepeatDim: Composite,
+        RepeatInterleave: Composite,
+        RollDims: Composite,
+        AdvancedIndex: Composite,
     ],
 }
 

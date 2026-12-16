@@ -18,6 +18,7 @@ cpu_kernels! { KERNELS;
         Pow: Point(|[(x, l), (y, r)], OpParams::None| x.pow(l, y, r)),
         Powf: Point(|[(x, l)], OpParams::Exponent(e)| x.powf(l, *e)),
         Elu: Point(|[(x, l)], OpParams::Alpha(a)| x.elu(l, *a)),
+        BroadcastPow: Composite,
     ],
     ALL => [
         Floor: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Floor)),
@@ -27,6 +28,17 @@ cpu_kernels! { KERNELS;
         Trunc: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Trunc)),
         Sign: Point(|[(x, l)], OpParams::None| x.elementwise(l, ElementwiseOp::Sign)),
         Affine: Point(|[(x, l)], OpParams::Affine { mul, add }| x.affine(l, *mul, *add)),
+        Clamp: Composite,
+        ClampMin: Composite,
+        ClampMax: Composite,
+        Square: Composite,
+        Round: Composite,
+        BroadcastAdd: Composite,
+        BroadcastSub: Composite,
+        BroadcastMul: Composite,
+        BroadcastDiv: Composite,
+        BroadcastMinimum: Composite,
+        BroadcastMaximum: Composite,
     ],
 }
 

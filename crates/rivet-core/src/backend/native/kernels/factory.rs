@@ -55,6 +55,7 @@ cpu_kernels! { KERNELS;
         ArangeStep: Factory(|[], OpParams::Arange { start, end, step: Some(step), device }, None, id|
             endpoints!(id, *start, *end, Some(*step), |a, b, s|
                 Tensor::arange_step(a, b, s.ok_or_else(|| invalid_params(id))?, device))),
+        CartesianGrid: Composite,
     ],
     INTEGERS => [
         RandInt: Factory(|[], OpParams::RandInt { low, high, shape, dtype, device }, Some(rng)|

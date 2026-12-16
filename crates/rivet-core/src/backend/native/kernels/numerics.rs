@@ -19,6 +19,9 @@ cpu_kernels! { KERNELS;
             x.numeric_pair(l, y, r, Pair::FloorDivide, id.name())),
         Powi: Point(|[(x, l), (y, r)], OpParams::None, id|
             x.numeric_pair(l, y, r, Pair::Powi, id.name())),
+        RemainderScalar: Composite,
+        FmodScalar: Composite,
+        FloorDivideScalar: Composite,
     ],
     INTEGERS => [
         BitwiseAnd: Point(|[(x, l), (y, r)], OpParams::None, id|
@@ -33,6 +36,11 @@ cpu_kernels! { KERNELS;
             x.numeric_pair(l, y, r, Pair::BitwiseLeftShift, id.name())),
         BitwiseRightShift: Point(|[(x, l), (y, r)], OpParams::None, id|
             x.numeric_pair(l, y, r, Pair::BitwiseRightShift, id.name())),
+        BitwiseAndScalar: Composite,
+        BitwiseOrScalar: Composite,
+        BitwiseXorScalar: Composite,
+        BitwiseLeftShiftScalar: Composite,
+        BitwiseRightShiftScalar: Composite,
     ],
     FLOATS => [
         Softmax: Axis(|[(x, l)], axis|
@@ -72,6 +80,8 @@ cpu_kernels! { KERNELS;
             x.numeric_unary(l, Unary::LeakyRelu(*a), id.name())),
         Softplus: Point(|[(x, l)], OpParams::None, id|
             x.numeric_unary(l, Unary::Softplus, id.name())),
+        Atan2Scalar: Composite,
+        HypotScalar: Composite,
     ],
 }
 

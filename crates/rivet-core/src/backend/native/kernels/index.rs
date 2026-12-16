@@ -68,6 +68,8 @@ cpu_kernels! { KERNELS;
             let axes = dims.iter().map(|&d| input.normalize_axis(d)).collect::<Result<Vec<_>>>()?;
             native_output((x.storage.flip(x.layout, &axes)?, shape()?))
         }),
+        SliceScatter0: Composite,
+        Slice: Composite,
     ],
 }
 

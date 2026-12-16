@@ -37,6 +37,7 @@ cpu_kernels! { KERNELS;
             broadcast_matmul(xs[0], xs[1], shape()?)),
         Norm: Structured(|xs, OpParams::None, _shape| norm(xs[0])),
         Dot: Structured(|xs, OpParams::None, _shape| dot(xs[0], xs[1])),
+        Mv: Composite,
     ],
 }
 

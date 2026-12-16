@@ -51,6 +51,9 @@ cpu_kernels! { KERNELS;
             with_op_scalar!(*s, |v| x.cmp_scalar(l, v, CmpOp::Gt))),
         GeScalar: Point(|[(x, l)], OpParams::Scalar(s)|
             with_op_scalar!(*s, |v| x.cmp_scalar(l, v, CmpOp::Ge))),
+        RdivScalar: Composite,
+        RsubScalar: Composite,
+        PowiScalar: Composite,
     ],
 }
 

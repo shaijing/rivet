@@ -386,3 +386,33 @@ fn registered_transfers_support_empty_batches_and_preserve_alias_contracts() -> 
     }
     Ok(())
 }
+
+#[test]
+fn declared_identity_cases_preserve_storage() -> Result<()> {
+    let empty = Tensor::zeros((0, 3), DType::F32, &Device::Cpu)?;
+    let scalar = Tensor::ones((), DType::F32, &Device::Cpu)?;
+    let vector = Tensor::ones(2, DType::F32, &Device::Cpu)?;
+    for (id, input, params) in [
+        (OpId::Affine, &empty, OpParams::Affine { mul: 3., add: 1. }),
+        (OpId::Powf, &empty, OpParams::Exponent(2.)),
+        (OpId::Elu, &empty, OpParams::Alpha(1.)),
+        (OpId::Cumsum, &scalar, OpParams::Dim(-1)),
+        (OpId::ProdAll, &scalar, OpParams::None),
+        (OpId::LogSumExp, &vector, OpParams::Dims(vec![])),
+        (
+            OpId::MeanDims,
+            &vector,
+            OpParams::DimsKeep {
+                dims: vec![],
+                keepdim: true,
+            },
+        ),
+    ] {
+        let OpResult::Tensor(result) = Tensor::apply(id, &[input], &params)? else {
+            panic!("expected tensor for {id}");
+        };
+        assert!(input.same_storage(&result), "{id}");
+        assert_eq!(input.dims(), result.dims(), "{id}");
+    }
+    Ok(())
+}

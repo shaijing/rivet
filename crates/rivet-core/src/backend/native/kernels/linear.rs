@@ -8,6 +8,8 @@ cpu_kernels! { KERNELS;
             x.triu(*d)),
         Cross: Structured(|[x, y], OpParams::Dim(dim), _shape|
             x.cross(y, crate::tensor::resolve_axis(*dim, x.rank().max(y.rank()))?)),
+        Diag: Composite,
+        Trace: Composite,
     ],
     FLOATS => [
         VectorNorm: Structured(|[x], OpParams::VectorNorm { dim, p, keepdim }, _shape|

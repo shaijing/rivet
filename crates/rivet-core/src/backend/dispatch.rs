@@ -5,21 +5,21 @@ use crate::{
     Result, Shape, Storage, Tensor,
 };
 
-pub(crate) enum KernelArgs<'a> {
-    Point(&'a OpParams),
-    Axis(usize),
-    Reduce(&'a ReductionPlan),
-}
-
 pub(crate) type Operand<'a> = (&'a Storage, &'a Layout);
 
 /// A resolved implementation for one operation on the selected device.
 pub(crate) trait KernelExecutor {
     fn supports(&self, dtype: DType) -> bool;
-    fn dispatch(
+    fn dispatch_point(&self, operands: &[Operand<'_>], params: &OpParams) -> Result<Storage>;
+    fn dispatch_axis(
         &self,
         operands: &[Operand<'_>],
-        args: KernelArgs<'_>,
+        axis: usize,
+    ) -> Result<(Storage, Option<Storage>)>;
+    fn dispatch_reduction(
+        &self,
+        input: Operand<'_>,
+        plan: &ReductionPlan,
     ) -> Result<(Storage, Option<Storage>)>;
     fn dispatch_join(&self, inputs: &[&Tensor], shape: Shape, axis: usize) -> Result<Tensor>;
     fn dispatch_structured(
