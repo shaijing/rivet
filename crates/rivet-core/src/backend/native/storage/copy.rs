@@ -46,14 +46,11 @@ impl<T: Copy> ValidatedValues<'_, T> {
         }
     }
 
-    pub(crate) fn append_layout(
+    fn append_strided(
         &self,
         output: &mut AlignedBufferBuilder<T>,
         layout: LayoutRef<'_>,
     ) -> Result<()> {
-        if let Some((start, end)) = layout.contiguous_offsets() {
-            return output.extend_from_slice(checked_slice(self.as_slice(), start, end)?);
-        }
         if layout.elem_count() == 0 {
             return Ok(());
         }
@@ -62,13 +59,27 @@ impl<T: Copy> ValidatedValues<'_, T> {
     }
 }
 
+impl<T: Copy> AlignedBufferBuilder<T> {
+    /// A checked slice covers the entire dense view. Only strided iteration
+    /// needs a separate bounds proof before performing unchecked reads.
+    pub(crate) fn append_layout(&mut self, values: &[T], layout: LayoutRef<'_>) -> Result<()> {
+        if let Some((start, end)) = layout.contiguous_offsets() {
+            return self.extend_from_slice(checked_slice(values, start, end)?);
+        }
+        ValidatedValues::new(values, layout)?.append_strided(self, layout)
+    }
+}
+
 pub(in crate::backend::native) fn copy_logical<T: Copy>(
     values: &[T],
     layout: LayoutRef<'_>,
 ) -> Result<AlignedBuffer<T>> {
+    if let Some((start, end)) = layout.contiguous_offsets() {
+        return AlignedBuffer::from_slice(checked_slice(values, start, end)?);
+    }
     let values = ValidatedValues::new(values, layout)?;
     let mut output = AlignedBufferBuilder::new(layout.elem_count())?;
-    values.append_layout(&mut output, layout)?;
+    values.append_strided(&mut output, layout)?;
     output.finish()
 }
 

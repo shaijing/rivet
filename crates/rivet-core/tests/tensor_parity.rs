@@ -111,3 +111,25 @@ fn log_sum_exp_handles_infinities_and_nan() -> Result<()> {
     assert!(x.log_sum_exp(&[])?.same_storage(&x));
     Ok(())
 }
+
+#[test]
+fn leading_axis_copies_mix_offset_dense_and_strided_views() -> Result<()> {
+    let source = Tensor::arange(0i32, 12, &Device::Cpu)?.reshape((3, 4))?;
+    let row = source.get(1)?.narrow(0, 1, 3)?;
+    let column = source.get_on_dim(1, 2)?;
+    let empty = row.narrow(0, 3, 0)?;
+    assert_eq!(row.force_contiguous()?.to_vec::<i32>()?, [5, 6, 7]);
+    assert_eq!(
+        Tensor::stack(&[&row, &column], 0)?.to_vec::<i32>()?,
+        [5, 6, 7, 2, 6, 10]
+    );
+    assert_eq!(
+        Tensor::cat(&[&empty, &column, &row], 0)?.to_vec::<i32>()?,
+        [2, 6, 10, 5, 6, 7]
+    );
+    assert_eq!(
+        Tensor::stack_padded(&[&row, &column], &[4], -1i32)?.to_vec::<i32>()?,
+        [5, 6, 7, -1, 2, 6, 10, -1]
+    );
+    Ok(())
+}

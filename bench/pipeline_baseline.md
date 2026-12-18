@@ -54,6 +54,23 @@ throughput excludes the first epoch. Each pipeline's speedup is relative to
 the first worker count passed to `--worker-sweep`. Omit `--worker-sweep` for
 the usual torchvision comparison at one selected worker count.
 
+### Diagnosing allocator effects on Linux
+
+If the standalone sweep runs much slower than the torchvision comparison
+at the same worker count, check minor page faults. With glibc's allocator,
+repeat the sweep with a higher heap trim threshold for this process only.
+
+```bash
+MALLOC_TRIM_THRESHOLD_=16777216 \
+  .venv/bin/python bench/compare_cifar10_torchvision_rivet_decoded.py \
+  --offline --batch 128 --worker-sweep --epochs 3
+```
+
+This can reduce repeated page faults at the cost of retaining more memory.
+Compare both revisions with identical allocator settings and report the
+default and tuned runs separately. The single-worker-count comparison runs
+torchvision first, so its allocation history differs from the standalone sweep.
+
 ## Rust transform pipeline worker sweep
 
 ```bash

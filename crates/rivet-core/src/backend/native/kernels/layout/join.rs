@@ -39,7 +39,7 @@ impl CpuStorage {
                 if dim == 0 {
                     typed.try_for_each(|pair| {
                         let (values, layout) = pair?;
-                        ValidatedValues::new(values, layout)?.append_layout(&mut builder, layout)
+                        builder.append_layout(values, layout)
                     })?;
                 } else {
                     let typed = typed.collect::<Result<Vec<_>>>()?;

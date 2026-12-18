@@ -148,3 +148,16 @@ fn empty_tensor_past_storage_can_be_read_copied_and_exported() -> Result<()> {
     assert_eq!(empty.copy()?.elem_count(), 0);
     Ok(())
 }
+
+#[test]
+fn contiguous_strides_are_products_of_trailing_dimensions() {
+    for (dims, expected) in [
+        (vec![], vec![]),
+        (vec![usize::MAX], vec![1]),
+        (vec![2, 3, 4, 5], vec![60, 20, 5, 1]),
+        (vec![4, 0, 7], vec![0, 7, 1]),
+        (vec![0, usize::MAX, 2], vec![usize::MAX, 2, 1]),
+    ] {
+        assert_eq!(Shape::from(dims).stride_contiguous(), expected);
+    }
+}

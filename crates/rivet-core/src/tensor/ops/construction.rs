@@ -184,6 +184,12 @@ impl Tensor {
     /// those invariants at every Tensor operation boundary.
     pub(crate) fn from_exact_owned_storage(storage: Storage, shape: Shape) -> Result<Self> {
         let expected = shape.checked_elem_count()?;
+        Self::from_counted_storage(storage, shape, expected)
+    }
+
+    // Constructors that already checked the shape before allocating can
+    // reuse that count while still validating the backend's output length.
+    fn from_counted_storage(storage: Storage, shape: Shape, expected: usize) -> Result<Self> {
         let actual = storage.len();
         if expected != actual {
             return Err(Error::ShapeMismatch { expected, actual });
@@ -228,9 +234,9 @@ impl Tensor {
         S: Into<Shape>,
     {
         let shape = shape.into();
-        shape.checked_elem_count()?;
+        let expected = shape.checked_elem_count()?;
         let storage = device.storage_from_vec(data)?;
-        Self::from_exact_owned_storage(storage, shape)
+        Self::from_counted_storage(storage, shape, expected)
     }
 
     pub fn from_slice<T, S>(data: &[T], shape: S, device: &Device) -> Result<Self>
@@ -239,9 +245,9 @@ impl Tensor {
         S: Into<Shape>,
     {
         let shape = shape.into();
-        shape.checked_elem_count()?;
+        let expected = shape.checked_elem_count()?;
         let storage = device.storage_from_slice(data)?;
-        Self::from_exact_owned_storage(storage, shape)
+        Self::from_counted_storage(storage, shape, expected)
     }
 
     pub fn zeros<S>(shape: S, dtype: DType, device: &Device) -> Result<Self>
@@ -249,9 +255,9 @@ impl Tensor {
         S: Into<Shape>,
     {
         let shape = shape.into();
-        shape.checked_elem_count()?;
+        let expected = shape.checked_elem_count()?;
         let storage = device.zeros(&shape, dtype)?;
-        Self::from_exact_owned_storage(storage, shape)
+        Self::from_counted_storage(storage, shape, expected)
     }
 
     pub fn ones<S>(shape: S, dtype: DType, device: &Device) -> Result<Self>
@@ -259,9 +265,9 @@ impl Tensor {
         S: Into<Shape>,
     {
         let shape = shape.into();
-        shape.checked_elem_count()?;
+        let expected = shape.checked_elem_count()?;
         let storage = device.ones(&shape, dtype)?;
-        Self::from_exact_owned_storage(storage, shape)
+        Self::from_counted_storage(storage, shape, expected)
     }
 
     /// Creates a tensor filled with one scalar value.
@@ -272,7 +278,9 @@ impl Tensor {
     {
         let shape = shape.into();
         let count = shape.checked_elem_count()?;
-        Self::from_exact_writer(shape, device, |out| out.extend_repeated(value, count))
+        let storage =
+            device.storage_from_exact_writer(count, |out| out.extend_repeated(value, count))?;
+        Self::from_counted_storage(storage, shape, count)
     }
 
     /// Creates a one-dimensional tensor from an iterator.
@@ -304,7 +312,7 @@ impl Tensor {
             return Err(Error::ShapeMismatch { expected, actual });
         }
         let storage = device.storage_from_exact_iter(iter)?;
-        Self::from_exact_owned_storage(storage, shape)
+        Self::from_counted_storage(storage, shape, expected)
     }
 
     /// Creates a tensor directly from an exact-size fallible iterator.
@@ -323,7 +331,7 @@ impl Tensor {
             return Err(Error::ShapeMismatch { expected, actual });
         }
         let storage = device.storage_from_exact_try_iter(iter)?;
-        Self::from_exact_owned_storage(storage, shape)
+        Self::from_counted_storage(storage, shape, expected)
     }
 
     /// Creates a tensor by writing exactly one value per shape element.
@@ -338,7 +346,7 @@ impl Tensor {
         let shape = shape.into();
         let count = shape.checked_elem_count()?;
         let storage = device.storage_from_exact_fn(count, fill)?;
-        Self::from_exact_owned_storage(storage, shape)
+        Self::from_counted_storage(storage, shape, count)
     }
 
     /// Creates a tensor through a statically dispatched writer into the final
@@ -352,7 +360,7 @@ impl Tensor {
         let shape = shape.into();
         let count = shape.checked_elem_count()?;
         let storage = device.storage_from_exact_writer(count, fill)?;
-        Self::from_exact_owned_storage(storage, shape)
+        Self::from_counted_storage(storage, shape, count)
     }
 
     /// Creates values in the half-open interval `[start, end)` with step one.

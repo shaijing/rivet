@@ -1,5 +1,4 @@
 use crate::tensor::Tensor;
-use crate::tensor::ValidatedValues;
 use crate::{Error, ExactOutput, Result, Shape, TensorElement};
 
 crate::tensor::ops::define_ops! { Padding;
@@ -199,8 +198,7 @@ impl Tensor {
                         if left_sequence {
                             out.extend_repeated(fill, gap)?;
                         }
-                        ValidatedValues::new(values, layout)?
-                            .append_layout(&mut out.builder, layout)?;
+                        out.builder.append_layout(values, layout)?;
                         if !left_sequence {
                             out.extend_repeated(fill, gap)?;
                         }

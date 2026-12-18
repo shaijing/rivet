@@ -101,13 +101,13 @@ impl Shape {
     /// Row-major element strides for this shape. An unrepresentable suffix
     /// product saturates at `usize::MAX`. Empty shapes never use it for access.
     pub fn stride_contiguous(&self) -> Vec<usize> {
-        let mut strides = Vec::with_capacity(self.rank());
+        let mut strides = vec![1; self.rank()];
+        // The leading dimension never contributes to any stride.
         let mut stride = 1usize;
-        for &dim in self.dims.iter().rev() {
-            strides.push(stride);
+        for (slot, &dim) in strides.iter_mut().zip(self.dims.iter().skip(1)).rev() {
             stride = stride.saturating_mul(dim);
+            *slot = stride;
         }
-        strides.reverse();
         strides
     }
 
