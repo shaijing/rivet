@@ -429,6 +429,8 @@ registered as `InPlace`, which require an exclusive tensor.
 Every entry in `OP_DEFS` supplies a Rust inference function. The registry
 checks tensor arity, device, dtype support and shape overflow. The selected
 rule resolves the output metadata without reading or allocating tensor data.
+[`rivet_core::tensor::TensorSpec`](../crates/rivet-core/src/tensor/spec.rs)
+describes shape, dtype and device independently of storage and strides.
 Use `tensor.spec()` for an existing input, or describe a hypothetical input
 with `TensorSpec::new`.
 

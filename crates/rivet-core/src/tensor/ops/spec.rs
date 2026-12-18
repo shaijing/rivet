@@ -1,33 +1,6 @@
-//! Storage-independent metadata for registered operation inference.
+//! Metadata for registered operation inference.
 use super::OpOutput;
-use crate::{DType, Device, Shape, Tensor, TensorIndex};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TensorSpec {
-    pub shape: Shape,
-    pub dtype: DType,
-    pub device: Device,
-}
-
-impl TensorSpec {
-    pub fn new(shape: impl Into<Shape>, dtype: DType, device: Device) -> Self {
-        Self {
-            shape: shape.into(),
-            dtype,
-            device,
-        }
-    }
-
-    pub fn dims(&self) -> &[usize] {
-        self.shape.dims()
-    }
-}
-
-impl Tensor {
-    pub fn spec(&self) -> TensorSpec {
-        TensorSpec::new(self.shape(), self.dtype(), self.device().clone())
-    }
-}
+use crate::{DType, Device, TensorIndex, TensorSpec};
 
 /// Unknown dimensions depend on input values. Known zeroes are preserved.
 #[derive(Clone, Debug, PartialEq, Eq)]

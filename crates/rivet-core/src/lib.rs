@@ -17,12 +17,13 @@ pub use error::{Error, Result};
 pub use tensor::ops::{
     BinaryOp, CmpOp, ExclusiveOperand, InferOptions, InferredTensor, OP_DEFS, OpArity, OpDef,
     OpFamily, OpId, OpInfo, OpKind, OpOutput, OpParams, OpResult, OpScalar, OpSchema, OutputSpec,
-    ReduceOp, TensorSpec, UnaryOp,
+    ReduceOp, UnaryOp,
 };
 pub use tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, DeviceLocation, ExactOutput,
     ExclusiveTensor, FftNorm, Generator, GridIndexing, GridPadding, GridSampleOptions, Layout,
     LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions, RangeElement, ResizeMode,
     ResizeOptions, Shape, SpatialLayout, StftOptions, Storage, StridedIndex, Tensor, TensorDimIter,
-    TensorElement, TensorId, TensorIndex, TriangularOptions, WithDType, givens_rotation, random,
+    TensorElement, TensorId, TensorIndex, TensorSpec, TriangularOptions, WithDType,
+    givens_rotation, random,
 };

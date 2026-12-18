@@ -1,6 +1,6 @@
 //! Shape and dtype rules. No storage access or tensor data allocation.
-use super::{InferOptions, InferredTensor, OpDef, OpId, OpOutput, OutputSpec, TensorSpec};
-use crate::{DType, Device, Error, Layout, Result, Shape, tensor::axis::resolve};
+use super::{InferOptions, InferredTensor, OpDef, OpId, OpOutput, OutputSpec};
+use crate::{DType, Device, Error, Layout, Result, Shape, TensorSpec, tensor::axis::resolve};
 use OpId::*;
 
 mod lapack;

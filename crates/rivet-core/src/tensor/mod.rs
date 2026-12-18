@@ -36,6 +36,7 @@ pub mod ops;
 mod output;
 pub mod random;
 mod shape;
+mod spec;
 mod storage;
 mod strided_index;
 
@@ -50,6 +51,7 @@ pub use ops::{
 pub use output::ExactOutput;
 pub use random::Generator;
 pub use shape::Shape;
+pub use spec::TensorSpec;
 pub use storage::Storage;
 pub use strided_index::StridedIndex;
 

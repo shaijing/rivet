@@ -1,6 +1,6 @@
 use rivet_core::{DType, Device, Error, InferOptions, OpId, OpOutput, Result, Tensor, TensorSpec};
 
-fn spec(shape: impl Into<rivet_core::Shape>) -> TensorSpec {
+fn spec(shape: impl Into<rivet_core::Shape>) -> rivet_core::tensor::TensorSpec {
     TensorSpec::new(shape, DType::F32, Device::Cpu)
 }
 
