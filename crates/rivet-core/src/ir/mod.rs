@@ -109,9 +109,7 @@ pub(crate) fn primitive_hlo(id: OpId, inputs: &[TensorSpec], params: OpParams) -
         return Err(invalid("expected a registered tensor primitive"));
     }
     let outputs = infer(id, inputs, &params)?;
-    if outputs.len() != 1 {
-        return Err(invalid("expected one StableHLO primitive result"));
-    }
+    let count = outputs.len();
     let n = inputs.len();
     let mut specs = inputs.to_vec();
     specs.extend(outputs);
@@ -123,10 +121,10 @@ pub(crate) fn primitive_hlo(id: OpId, inputs: &[TensorSpec], params: OpParams) -
             op: id,
             inputs: (0..n).collect(),
             params,
-            results: n..n + 1,
+            results: n..n + count,
             release: vec![],
         }],
-        outputs: vec![n],
+        outputs: (n..n + count).collect(),
     }
     .stablehlo_ir()
 }

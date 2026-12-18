@@ -115,7 +115,7 @@ fn check_primitives(x: &Tensor) -> Result<()> {
     assert!(x.device().supports(OpId::Mul, DType::F32));
     assert!(x.device().supports(OpId::Transpose, DType::F32));
     assert!(!x.device().supports(OpId::Exp, DType::I64));
-    assert!(!x.device().supports(OpId::Cumsum, DType::F32));
+    assert!(x.device().supports(OpId::Cumsum, DType::F32));
     for result in [
         bind(primitives::Mul, [x, x], ())?,
         PrimitiveOp::eager(primitives::Mul, [x, x], ())?,
@@ -141,8 +141,8 @@ fn check_primitives(x: &Tensor) -> Result<()> {
     ));
     assert!(x.add(&x.t()?).is_err());
     assert!(matches!(
-        x.cumsum(0),
-        Err(rivet_core::Error::UnsupportedBackendOperation { op: "cumsum" })
+        x.flip(&[0]),
+        Err(rivet_core::Error::UnsupportedBackendOperation { op: "flip" })
     ));
     let one = Tensor::full(1i64, (), x.device())?;
     for offset in [1i64 << 54, (1i64 << 54) + 1] {

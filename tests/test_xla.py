@@ -89,8 +89,9 @@ def test_input_validation_and_empty_tensors():
         exe(rv.Tensor.ones((3, 0)))
     with pytest.raises(ValueError, match="concrete"):
         rv.make_ir(exe, x)
-    with pytest.raises(RuntimeError, match="rivet.erf"):
-        client.compile(rv.make_ir(lambda t: t.erf(), x))
+    ints = x.astype("int32")
+    with pytest.raises(RuntimeError, match="rivet.floor_divide"):
+        client.compile(rv.make_ir(lambda t: t.floor_divide(t), ints))
 
 
 def test_constant_only_program():
@@ -455,7 +456,7 @@ def test_xla_primitive_dispatch(platform):
     x = rv.Tensor.from_numpy(a).to_device(client.device)
     assert x.supports("matmul") and x.supports("sum_dims")
     assert not x.supports("exp", "int32")
-    assert not x.supports("cumsum")
+    assert x.supports("cumsum")
     assert x.t().same_storage(x)
     for y, expected in [
         (x @ x.t(), a @ a.T),
@@ -470,8 +471,8 @@ def test_xla_primitive_dispatch(platform):
     ]:
         assert y.device == x.device
         np.testing.assert_allclose(y.cpu().numpy(), expected, rtol=1e-5)
-    with pytest.raises(RuntimeError, match="cumsum"):
-        x.cumsum(0)
+    with pytest.raises(RuntimeError, match="flip"):
+        x.flip([0])
     with pytest.raises((RuntimeError, ValueError), match="device"):
         x + x.cpu()
 
@@ -556,3 +557,85 @@ def test_jit_rejects_conflicting_resident_targets_before_trace():
         with pytest.raises(ValueError, match="device"):
             f(*args)
         assert f.cache_info().misses == 0
+
+
+def test_xla_direct_primitive_coverage():
+    x = rv.Tensor(1.0, device="xla:cpu")
+    missing = [
+        name
+        for name in x.op_names()
+        if rv.Primitive(name).ir_kind == "direct" and not x.supported_dtypes(name)
+    ]
+    assert not missing
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_xla_extended_lowerings(platform):
+    import math
+
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+
+    def compare(fn, *inputs):
+        host = tuple(rv.Tensor.from_numpy(x) for x in inputs)
+        xs = tuple(x.to_device(client.device) for x in host)
+        expected = fn(*host)
+        for results in (fn(*xs), client.jit(fn)(*xs)):
+            for y, ref in zip(results, expected, strict=True):
+                assert y.device == client.device
+                assert y.dtype == ref.dtype
+                np.testing.assert_allclose(
+                    y.cpu().numpy(), ref.numpy(), rtol=1e-12, atol=1e-14
+                )
+
+    compare(
+        lambda t: (*t.cummax(1), *t.cummin(1), t.argmax(1), t.argmin(1)),
+        np.array([[3.0, 3.0, -1.0, 4.0, 4.0], [1.0, np.nan, 5.0, np.nan, 2.0]]),
+    )
+    compare(
+        lambda t: (
+            *t.var_mean(1, correction=0, keepdim=True),
+            *t.var_mean(1, correction=1, keepdim=True),
+            *t.std_mean(0),
+        ),
+        np.arange(15, dtype=np.float64).reshape(3, 5),
+    )
+    compare(
+        lambda t, m: (t.masked_softmax(m, 1), t.softmax(1), t.log_softmax(1)),
+        np.array([[np.inf, 1.0, np.inf], [-np.inf] * 3, [np.nan, 2.0, 3.0]]),
+        np.array([[1, 0, 2], [0, 0, 0], [0, 1, 1]], dtype=np.uint8),
+    )
+    compare(lambda t: (t.cumsum(1), *t.cummax(1)), np.empty((3, 0), dtype=np.float32))
+    for dtype in (np.int32, np.uint32):
+        compare(
+            lambda t: (t.bitwise_right_shift(2), t.cumsum(0), t > 5),
+            np.array([np.iinfo(dtype).max, np.iinfo(dtype).min, 4], dtype=dtype),
+        )
+
+    compare(
+        lambda t, p: (t.powi(p),),
+        np.array([-1.0, -1.0], dtype=np.float32),
+        np.array([16777217, -16777217], dtype=np.int32),
+    )
+    compare(
+        lambda t: (
+            t.zeros_like(),
+            t.ones_like(),
+            t.full_like(2.5),
+            rv.grad(lambda x: x.relu().sum(), t),
+            rv.grad(lambda x: x.erf().sum(), t),
+            rv.grad(lambda x: x.var(0), t),
+        ),
+        np.array([-1.0, 0.25, 2.0]),
+    )
+
+    data = np.array([-10.0, -6.0, -2.0, -0.01, 0.0, 1.0, 4.0, 10.0])
+    x = rv.Tensor.from_numpy(data).to_device(client.device)
+    erf, gelu = client.jit(lambda t: (t.erf(), t.gelu_erf()))(x)
+    np.testing.assert_allclose(
+        erf.cpu().numpy(), [math.erf(v) for v in data], rtol=1e-12
+    )
+    np.testing.assert_allclose(
+        gelu.cpu().numpy(),
+        [v * 0.5 * math.erfc(-v / math.sqrt(2)) for v in data],
+        rtol=1e-12,
+    )

@@ -10,21 +10,40 @@ use DType::*;
 const FLOAT: &[DType] = &[BF16, F16, F32, F64];
 const ALL: &[DType] = &[U8, U32, I16, I32, I64, BF16, F16, F32, F64];
 
-// Only advertise verified single-result lowerings. An IR declaration alone
+// Only advertise supported lowerings. An IR declaration alone
 // does not guarantee StableHLO support for the operation or element type.
 fn compiled_dtypes(id: OpId) -> &'static [DType] {
     use OpId::*;
     match id {
         Add | AddScalar | BroadcastAdd | Sub | SubScalar | BroadcastSub | Mul | MulScalar
         | BroadcastMul | Square | Minimum | MinimumScalar | BroadcastMinimum | Maximum
-        | MaximumScalar | BroadcastMaximum => ALL,
+        | MaximumScalar | BroadcastMaximum | Sum | SumDims | SumKeepdim | SumAll | Prod
+        | ProdDims | ProdKeepdim | ProdAll | Max | MaxAll | MaxDims | MaxKeepdim | Min | MinAll
+        | MinDims | MinKeepdim | Eq | Ne | Lt | Le | Gt | Ge | EqScalar | NeScalar | LtScalar
+        | LeScalar | GtScalar | GeScalar | Cumsum | Cumprod | Cummin | Cummax | ArgMin | ArgMax
+        | ArgMinKeepdim | ArgMaxKeepdim => ALL,
+        WhereCond => &[U8],
+        BitwiseNot
+        | BitwiseAnd
+        | BitwiseOr
+        | BitwiseXor
+        | BitwiseLeftShift
+        | BitwiseRightShift
+        | BitwiseAndScalar
+        | BitwiseOrScalar
+        | BitwiseXorScalar
+        | BitwiseLeftShiftScalar
+        | BitwiseRightShiftScalar => &[U8, U32, I16, I32, I64],
         Neg | Abs => &[I16, I32, I64, BF16, F16, F32, F64],
         Matmul | BroadcastMatmul | Dot | Mv | Sin | Cos | Tan | Tanh | Sigmoid | Exp | Log
         | Log1p | Expm1 | Sqrt | Rsqrt | Ceil | Floor | Relu | Recip | Silu | Gelu | Affine
         | Div | DivScalar | BroadcastDiv | Pow | Powf | BroadcastPow | Atan2 | Atan2Scalar
-        | Softmax | LogSoftmax | Sum | SumDims | SumKeepdim | SumAll | Prod | ProdDims
-        | ProdKeepdim | ProdAll | Mean | MeanDims | MeanKeepdim | MeanAll | Max | MaxAll
-        | MaxDims | MaxKeepdim | Min | MinAll | MinDims | MinKeepdim => FLOAT,
+        | Softmax | LogSoftmax | Mean | MeanDims | MeanKeepdim | MeanAll | Round | Trunc | Sign
+        | Elu | LeakyRelu | Softplus | Asin | Acos | Atan | Sinh | Cosh | Asinh | Acosh | Atanh
+        | Deg2Rad | Rad2Deg | Erf | GeluErf | Hypot | HypotScalar | LogSumExp | LogSumExpDims
+        | LogSumExpKeepdim | Norm | Var | Std | VarMean | StdMean | VarDims | VarKeepdim
+        | VarMeanDims | StdDims | StdKeepdim | StdMeanDims | MaskedSoftmax | Remainder
+        | RemainderScalar | Fmod | FmodScalar | FloorDivide | FloorDivideScalar | Powi => FLOAT,
         _ => &[],
     }
 }
@@ -57,6 +76,7 @@ enum Params {
     Scalar(DType, u64),
     Affine(u64, u64),
     Axes(Vec<isize>, bool),
+    Stats(Vec<isize>, bool, usize),
 }
 
 impl Params {
@@ -65,6 +85,11 @@ impl Params {
             OpParams::None => Self::None,
             OpParams::Scalar(s) => Self::Scalar(s.dtype(), crate::ir::scalar_bits(*s)),
             OpParams::Affine { mul, add } => Self::Affine(mul.to_bits(), add.to_bits()),
+            OpParams::Stats {
+                dims,
+                keepdim,
+                correction,
+            } => Self::Stats(dims.clone(), *keepdim, *correction),
             OpParams::Dim(axis) => Self::Axes(vec![*axis], false),
             OpParams::Dims(dims) => Self::Axes(dims.clone(), false),
             OpParams::DimsKeep { dims, keepdim } => Self::Axes(dims.clone(), *keepdim),
@@ -133,7 +158,7 @@ fn execute(
     }
     check_dtype(id, x.dtype(), compiled_dtypes(id))?;
     if let OpParams::Scalar(s) = params
-        && !matches!(id, OpId::Powf)
+        && !matches!(id, OpId::Powf | OpId::Elu | OpId::LeakyRelu)
         && s.dtype() != x.dtype()
     {
         return Err(Error::DTypeMismatch {
@@ -183,20 +208,42 @@ mod tests {
         for &id in OpId::all().iter().filter(|&&id| compiles(id)) {
             let op = id.primitive();
             assert_eq!(op.ir_kind, IrKind::Direct, "{id}");
+            let integer = !compiled_dtypes(id).contains(&F32) && id != WhereCond;
             let params = match id {
-                Sum | Prod | Min | Max | Mean | SumKeepdim | ProdKeepdim | MinKeepdim
-                | MaxKeepdim | MeanKeepdim | Softmax | LogSoftmax => OpParams::Dim(1),
-                SumDims | MeanDims | ProdDims | MaxDims | MinDims => OpParams::DimsKeep {
+                Norm => OpParams::None,
+                LogSumExp | LogSumExpKeepdim => OpParams::Dims(vec![1]),
+                VarDims | VarMeanDims | StdDims | StdMeanDims => OpParams::Stats {
                     dims: vec![1],
                     keepdim: false,
+                    correction: 1,
                 },
+                Var | VarMean | Std | StdMean | VarKeepdim | StdKeepdim | MaskedSoftmax
+                | ArgMin | ArgMax | ArgMinKeepdim | ArgMaxKeepdim | Cumsum | Cumprod | Cummin
+                | Cummax => OpParams::Dim(1),
+                BitwiseAndScalar
+                | BitwiseOrScalar
+                | BitwiseXorScalar
+                | BitwiseLeftShiftScalar
+                | BitwiseRightShiftScalar => OpParams::Scalar(OpScalar::I32(1)),
+
+                Sum | Prod | Min | Max | Mean | SumKeepdim | ProdKeepdim | MinKeepdim
+                | MaxKeepdim | MeanKeepdim | Softmax | LogSoftmax => OpParams::Dim(1),
+                SumDims | MeanDims | ProdDims | MaxDims | MinDims | LogSumExpDims => {
+                    OpParams::DimsKeep {
+                        dims: vec![1],
+                        keepdim: false,
+                    }
+                }
                 AddScalar | SubScalar | MulScalar | DivScalar | MinimumScalar | MaximumScalar
-                | Atan2Scalar => OpParams::Scalar(OpScalar::F32(2.)),
-                Powf => OpParams::Scalar(OpScalar::F64(2.)),
+                | Atan2Scalar | EqScalar | NeScalar | LtScalar | LeScalar | GtScalar | GeScalar
+                | RemainderScalar | FmodScalar | FloorDivideScalar | HypotScalar => {
+                    OpParams::Scalar(OpScalar::F32(2.))
+                }
+                Elu | LeakyRelu | Powf => OpParams::Scalar(OpScalar::F64(2.)),
                 Affine => OpParams::Affine { mul: 2., add: 1. },
                 _ => OpParams::None,
             };
-            let run = |target: &Device| -> Result<Tensor> {
+            let run = |target: &Device| -> Result<Vec<Tensor>> {
                 let xs = (0..op.schema.inputs.bounds().0)
                     .map(|i| {
                         let dims = if id == Dot || (id == Mv && i == 1) {
@@ -204,27 +251,46 @@ mod tests {
                         } else {
                             vec![2, 2]
                         };
-                        let data = [0.25f32, 0.5, 0.75, 1.0];
+                        if (id == WhereCond && i == 0) || (id == MaskedSoftmax && i == 1) {
+                            return Tensor::from_slice(&[0u8, 1, 2, 0], dims, target);
+                        }
+                        if integer || (id == Powi && i == 1) {
+                            return Tensor::from_slice(&[1i32, 2, 3, 4], dims, target);
+                        }
+                        let data = if id == Acosh {
+                            [1.25f32, 1.5, 1.75, 2.]
+                        } else {
+                            [0.25f32, 0.5, 0.75, 0.875]
+                        };
                         let len = dims.iter().product::<usize>();
                         Tensor::from_slice(&data[..len], dims, target)
                     })
                     .collect::<Result<Vec<_>>>()?;
                 let replay = op.ir.expect("direct IR rule").replay;
-                let mut ys = replay(&xs.iter().collect::<Vec<_>>(), &params)?;
-                assert_eq!(ys.len(), 1, "{id}");
-                Ok(ys.remove(0))
+                replay(&xs.iter().collect::<Vec<_>>(), &params)
             };
             let expected = run(&Device::Cpu).map_err(|e| Error::Ir(format!("native {id}: {e}")))?;
             let actual = run(&device).map_err(|e| Error::Ir(format!("PJRT {id}: {e}")))?;
-            assert_eq!(actual.device(), &device);
-            let actual = actual.cpu()?;
-            assert_eq!(actual.spec(), expected.spec(), "{id}");
-            for (a, b) in actual
-                .to_vec::<f32>()?
-                .into_iter()
-                .zip(expected.to_vec::<f32>()?)
-            {
-                assert!((a - b).abs() < 1e-5, "{id}: {a} vs {b}");
+            assert_eq!(actual.len(), expected.len(), "{id}");
+            for (actual, expected) in actual.into_iter().zip(expected) {
+                assert_eq!(actual.device(), &device);
+                let actual = actual.cpu()?;
+                assert_eq!(actual.spec(), expected.spec(), "{id}");
+                if actual.dtype().is_int() {
+                    assert_eq!(
+                        actual.to_dtype(I64)?.to_vec::<i64>()?,
+                        expected.to_dtype(I64)?.to_vec::<i64>()?,
+                        "{id}"
+                    );
+                } else {
+                    for (a, b) in actual
+                        .to_vec::<f32>()?
+                        .into_iter()
+                        .zip(expected.to_vec::<f32>()?)
+                    {
+                        assert!((a - b).abs() < 1e-5, "{id}: {a} vs {b}");
+                    }
+                }
             }
         }
         Ok(())

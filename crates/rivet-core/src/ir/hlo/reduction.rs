@@ -1,0 +1,259 @@
+//! Group reductions and inclusive prefix scans over statically known axes.
+use super::*;
+use OpId::*;
+
+impl Lower<'_> {
+    pub(super) fn identity(&mut self, ty: TypeHandle, d: DType, op: OpId) -> Value {
+        if op == Prod {
+            return self.number(ty, d, 1.);
+        }
+        if !matches!(op, Min | Max) {
+            return self.splat(ty, 0);
+        }
+        if d.is_float() {
+            return self.number(
+                ty,
+                d,
+                if op == Min {
+                    f64::INFINITY
+                } else {
+                    f64::NEG_INFINITY
+                },
+            );
+        }
+        let bits = d.size_in_bytes() * 8;
+        let high = 1u64 << (bits - 1);
+        let unsigned = matches!(d, DType::U8 | DType::U32);
+        self.splat(
+            ty,
+            match (op, unsigned) {
+                (Min, true) => high * 2 - 1,
+                (Min, false) => high - 1,
+                (_, true) => 0,
+                (_, false) => high,
+            },
+        )
+    }
+
+    fn expand_group(&mut self, x: Value, axes: &[usize], shape: &[i64], ty: TypeHandle) -> Value {
+        let dims = (0..shape.len()).filter(|i| !axes.contains(i)).collect();
+        emit!(self, BroadcastInDimOp, x, ty, dims)
+    }
+
+    pub(super) fn softmax(
+        &mut self,
+        x: Value,
+        shape: &[i64],
+        d: DType,
+        axis: usize,
+        mask: Option<Value>,
+        log: bool,
+    ) -> Result<Value> {
+        let ty = x.get_type(self.ctx);
+        let zero = self.splat(ty, 0);
+        let neg_inf = self.number(ty, d, f64::NEG_INFINITY);
+        let x = if let Some(m) = mask {
+            emit!(self, SelectOp, m, x, neg_inf, ty)
+        } else {
+            x
+        };
+        let max = self.reduce(x, shape, d, &[axis], Max)?;
+        let max = self.expand_group(max, &[axis], shape, ty);
+        let centered = emit!(self, SubtractOp, x, max, ty);
+        // Share probability equally among infinite maxima, including all -inf.
+        let abs = emit!(self, AbsOp, max, ty);
+        let inf = self.number(ty, d, f64::INFINITY);
+        let infinite = self.cmp(abs, inf, d, Dir::Eq)?;
+        let winner = self.cmp(x, max, d, Dir::Eq)?;
+        let special = emit!(self, SelectOp, winner, zero, neg_inf, ty);
+        let centered = emit!(self, SelectOp, infinite, special, centered, ty);
+        let exp = emit!(self, ExponentialOp, centered, ty);
+        let exp = if let Some(m) = mask {
+            emit!(self, SelectOp, m, exp, zero, ty)
+        } else {
+            exp
+        };
+        let sum = self.reduce(exp, shape, d, &[axis], Sum)?;
+        if log {
+            let log = emit!(self, LogOp, sum, sum.get_type(self.ctx));
+            let log = self.expand_group(log, &[axis], shape, ty);
+            return Ok(emit!(self, SubtractOp, centered, log, ty));
+        }
+        let sum = self.expand_group(sum, &[axis], shape, ty);
+        let y = emit!(self, DivideOp, exp, sum, ty);
+        Ok(if let Some(m) = mask {
+            emit!(self, SelectOp, m, y, zero, ty)
+        } else {
+            y
+        })
+    }
+
+    pub(super) fn statistics(
+        &mut self,
+        s: &Step,
+        x: Value,
+        spec: &TensorSpec,
+        shape: &[i64],
+        out: TypeHandle,
+    ) -> Result<(Value, Option<Value>)> {
+        let plan = crate::tensor::ops::infer::reduction_plan(
+            s.op,
+            spec.dims(),
+            &s.params.infer_options(),
+        )?;
+        let axes = &plan.axes;
+        let d = spec.dtype;
+        let ty = x.get_type(self.ctx);
+        let mut second = None;
+        let y = match s.op {
+            ArgMin | ArgMax | ArgMinKeepdim | ArgMaxKeepdim => {
+                let kind = if matches!(s.op, ArgMin | ArgMinKeepdim) {
+                    Min
+                } else {
+                    Max
+                };
+                let extreme = self.reduce(x, shape, d, axes, kind)?;
+                let extreme = self.expand_group(extreme, axes, shape, ty);
+                let mut matches = self.cmp(x, extreme, d, Dir::Eq)?;
+                if d.is_float() {
+                    let nan = self.cmp(x, x, d, Dir::Ne)?;
+                    matches = emit!(self, OrOp, matches, nan, nan.get_type(self.ctx));
+                }
+                let indices = tensor(self.ctx, shape, ElementType::I64);
+                let iota = emit!(self, IotaOp, indices, axes[0]);
+                let end = self.splat(indices, shape[axes[0]] as u64);
+                let candidates = emit!(self, SelectOp, matches, iota, end, indices);
+                self.reduce(candidates, shape, DType::I64, axes, Min)?
+            }
+            Norm if d.is_float() => {
+                if shape.contains(&0) {
+                    return Ok((self.splat(out, 0), None));
+                }
+                let abs = emit!(self, AbsOp, x, ty);
+                let scale = self.reduce(abs, shape, d, axes, Max)?;
+                let expanded = self.expand_group(scale, axes, shape, ty);
+                let normalized = emit!(self, DivideOp, x, expanded, ty);
+                let squares = emit!(self, MultiplyOp, normalized, normalized, ty);
+                let sum = self.reduce(squares, shape, d, axes, Sum)?;
+                let root = emit!(self, SqrtOp, sum, out);
+                let value = emit!(self, MultiplyOp, scale, root, out);
+                let zero = self.splat(out, 0);
+                let inf = self.number(out, d, f64::INFINITY);
+                let empty = self.cmp(scale, zero, d, Dir::Eq)?;
+                let infinite = self.cmp(scale, inf, d, Dir::Eq)?;
+                let special = emit!(self, OrOp, empty, infinite, empty.get_type(self.ctx));
+                emit!(self, SelectOp, special, scale, value, out)
+            }
+            LogSumExp | LogSumExpKeepdim | LogSumExpDims if d.is_float() => {
+                if axes.is_empty() {
+                    return Ok((x, None));
+                }
+                let max = self.reduce(x, shape, d, axes, Max)?;
+                let reduced = max.get_type(self.ctx);
+                let expanded = self.expand_group(max, axes, shape, ty);
+                let centered = emit!(self, SubtractOp, x, expanded, ty);
+                let exp = emit!(self, ExponentialOp, centered, ty);
+                let sum = self.reduce(exp, shape, d, axes, Sum)?;
+                let log = emit!(self, LogOp, sum, reduced);
+                let value = emit!(self, AddOp, max, log, reduced);
+                let abs = emit!(self, AbsOp, max, reduced);
+                let inf = self.number(reduced, d, f64::INFINITY);
+                let infinite = self.cmp(abs, inf, d, Dir::Eq)?;
+                emit!(self, SelectOp, infinite, max, value, reduced)
+            }
+            _ if d.is_float() => {
+                let count = axes.iter().map(|&i| shape[i] as f64).product::<f64>();
+                let sum = self.reduce(x, shape, d, axes, Sum)?;
+                let reduced = sum.get_type(self.ctx);
+                let n = self.number(reduced, d, count);
+                let mean = emit!(self, DivideOp, sum, n, reduced);
+                let expanded = self.expand_group(mean, axes, shape, ty);
+                let centered = emit!(self, SubtractOp, x, expanded, ty);
+                let squares = emit!(self, MultiplyOp, centered, centered, ty);
+                let total = self.reduce(squares, shape, d, axes, Sum)?;
+                let denom = self.number(reduced, d, count - plan.correction as f64);
+                let var = emit!(self, DivideOp, total, denom, reduced);
+                if matches!(s.op, VarMean | VarMeanDims | StdMean | StdMeanDims) {
+                    second = Some(emit!(self, ReshapeOp, mean, out));
+                }
+                if matches!(s.op, Std | StdKeepdim | StdDims | StdMean | StdMeanDims) {
+                    emit!(self, SqrtOp, var, reduced)
+                } else {
+                    var
+                }
+            }
+            _ => return Err(Error::Ir(format!("unsupported rivet.{} for {d:?}", s.op))),
+        };
+        Ok((emit!(self, ReshapeOp, y, out), second))
+    }
+
+    fn range(
+        &mut self,
+        x: Value,
+        shape: &[i64],
+        axis: usize,
+        start: i64,
+        end: i64,
+        d: DType,
+    ) -> Value {
+        let mut dims = shape.to_vec();
+        dims[axis] = end - start;
+        let ty = tensor(self.ctx, &dims, element(d));
+        let mut starts = vec![0; shape.len()];
+        let mut ends: Vec<_> = shape.iter().map(|&v| v as u64).collect();
+        starts[axis] = start as u64;
+        ends[axis] = end as u64;
+        emit!(self, SliceOp, x, ty, starts, ends, vec![1; shape.len()])
+    }
+
+    // Combine adjacent partial prefixes in log2(width) stages. Each stage
+    // carries the original index of the first winning element along with it.
+    pub(super) fn scan(
+        &mut self,
+        s: &Step,
+        mut x: Value,
+        spec: &TensorSpec,
+        shape: &[i64],
+    ) -> Result<(Value, Option<Value>)> {
+        if shape.is_empty() && s.op == Cumsum {
+            return Ok((x, None));
+        }
+        let OpParams::Dim(dim) = s.params else {
+            return Err(invalid("missing scan axis"));
+        };
+        let axis = crate::tensor::resolve_axis(dim, shape.len())?;
+        let d = spec.dtype;
+        let ty = x.get_type(self.ctx);
+        let idx = tensor(self.ctx, shape, ElementType::I64);
+        let mut index = matches!(s.op, Cummin | Cummax).then(|| emit!(self, IotaOp, idx, axis));
+        let n = shape[axis];
+        let mut step = 1;
+        while step < n {
+            let head = self.range(x, shape, axis, 0, step, d);
+            let a = self.range(x, shape, axis, 0, n - step, d);
+            let b = self.range(x, shape, axis, step, n, d);
+            let slice = a.get_type(self.ctx);
+            let tail = if let Some(previous) = index {
+                let dir = if s.op == Cummin { Dir::Le } else { Dir::Ge };
+                let mut left = self.cmp(a, b, d, dir)?;
+                if d.is_float() {
+                    let nan = self.cmp(a, a, d, Dir::Ne)?;
+                    left = emit!(self, OrOp, left, nan, nan.get_type(self.ctx));
+                }
+                let start = self.range(previous, shape, axis, 0, step, DType::I64);
+                let ia = self.range(previous, shape, axis, 0, n - step, DType::I64);
+                let ib = self.range(previous, shape, axis, step, n, DType::I64);
+                let winner = emit!(self, SelectOp, left, ia, ib, ia.get_type(self.ctx));
+                index = Some(emit!(self, ConcatenateOp, vec![start, winner], idx, axis));
+                emit!(self, SelectOp, left, a, b, slice)
+            } else if s.op == Cumsum {
+                emit!(self, AddOp, a, b, slice)
+            } else {
+                emit!(self, MultiplyOp, a, b, slice)
+            };
+            x = emit!(self, ConcatenateOp, vec![head, tail], ty, axis);
+            step = step.saturating_mul(2);
+        }
+        Ok((x, index))
+    }
+}

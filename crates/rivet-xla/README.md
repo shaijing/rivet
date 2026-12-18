@@ -251,9 +251,21 @@ can run directly. On a cache miss, Rivet infers the output and builds a
 one-step plan without opening a JIT trace. It uses the same StableHLO
 lowering and verification as JIT, then compiles and runs through PJRT.
 
+The shared lowering handles comparisons and uint8 masks, integer bitwise
+operations, floating-point math and activations, statistical reductions
+and inclusive scans. For example, `var_mean` returns two tensors and
+`cummax` returns values and int64 indices. Ties select the first index,
+including the first NaN. JIT also lowers `zeros_like`, `ones_like` and
+`full_like` to typed constants, including inside derivative traces.
+
+Support depends on the operand types. For example, `floor_divide`,
+`remainder` and `fmod` currently require floating-point inputs on XLA.
+Use valid shift counts in the range from zero to the integer bit width
+exclusive. Compiled programs do not check dynamic counts on the host.
+
 The process-wide primitive cache holds up to 64 ready executables. Keys
 include the operation, ordered input shapes, dtypes, devices and exact
-parameters, including scalar bits and reduction axes. Different tensor
+parameters, including scalar bits, reduction axes and variance correction. Different tensor
 values and strides reuse the same executable. The cache retains no input
 or result buffers. Concurrent requests for a key share compilation.
 Failed builds can be retried without displacing a ready executable.

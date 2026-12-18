@@ -11,7 +11,7 @@ use pliron::{
     value::Value,
 };
 use stablehlo::{
-    attributes::DotDimensionNumbersAttr,
+    attributes::{ComparisonDirection as Dir, ComparisonKind, DotDimensionNumbersAttr},
     ops::*,
     types::{ElementType, TensorType, function_type, tensor},
     verification::verify_module_fast,
@@ -104,14 +104,49 @@ impl FrozenProgram {
                 .map(|&i| read(values[i]))
                 .collect::<Result<Vec<_>>>()?;
             let i = step.results.start;
-            let result = b.lower(step, &args, &shapes, types[i], &self.specs[step.inputs[0]])?;
-            if result.get_type(b.ctx) != types[i] || step.results.len() != 1 {
-                return Err(Error::Ir(format!(
-                    "StableHLO result mismatch for {}",
-                    step.op
-                )));
+            let spec = &self.specs[step.inputs[0]];
+            let (first, second) = match step.op {
+                OpId::Cummin | OpId::Cummax | OpId::Cumsum | OpId::Cumprod => {
+                    b.scan(step, args[0], spec, &shapes[step.inputs[0]])?
+                }
+                OpId::Var
+                | OpId::Std
+                | OpId::VarMean
+                | OpId::StdMean
+                | OpId::VarDims
+                | OpId::StdDims
+                | OpId::StdKeepdim
+                | OpId::VarKeepdim
+                | OpId::VarMeanDims
+                | OpId::StdMeanDims
+                | OpId::LogSumExp
+                | OpId::LogSumExpDims
+                | OpId::LogSumExpKeepdim
+                | OpId::ArgMax
+                | OpId::ArgMin
+                | OpId::ArgMaxKeepdim
+                | OpId::ArgMinKeepdim
+                | OpId::Norm => {
+                    b.statistics(step, args[0], spec, &shapes[step.inputs[0]], types[i])?
+                }
+                _ => (b.lower(step, &args, &shapes, types[i], &self.specs)?, None),
+            };
+            if step.results.len() != 1 + usize::from(second.is_some()) {
+                return Err(invalid("StableHLO result arity mismatch"));
             }
-            values[i] = Some(result);
+            for (slot, value) in step
+                .results
+                .clone()
+                .zip(std::iter::once(first).chain(second))
+            {
+                if value.get_type(b.ctx) != types[slot] {
+                    return Err(Error::Ir(format!(
+                        "StableHLO result mismatch for {}",
+                        step.op
+                    )));
+                }
+                values[slot] = Some(value);
+            }
         }
         let outputs = self
             .outputs
@@ -213,9 +248,10 @@ impl Lower<'_> {
         args: &[Value],
         shapes: &[Vec<i64>],
         ty: TypeHandle,
-        spec: &TensorSpec,
+        specs: &[TensorSpec],
     ) -> Result<Value> {
         use OpId::*;
+        let spec = &specs[s.inputs[0]];
         let d = spec.dtype;
         let shape = |n: usize| shapes[s.inputs[n]].as_slice();
         let input = shape(0);
@@ -275,6 +311,17 @@ impl Lower<'_> {
                     rhs_contracting_dimensions: vec![batch as i64],
                 };
                 emit!(self, DotGeneralOp, pair[0], pair[1], ty, dims)
+            }
+            ZerosLike => self.splat(ty, 0),
+            OnesLike => self.number(ty, d, 1.),
+            FullLike => {
+                let OpParams::Scalar(value) = s.params else {
+                    return Err(unsupported());
+                };
+                if value.dtype() != d {
+                    return Err(unsupported());
+                }
+                self.splat(ty, scalar_bits(value))
             }
             Sin => emit!(self, SineOp, x, ty),
             Cos => emit!(self, CosineOp, x, ty),
@@ -351,31 +398,87 @@ impl Lower<'_> {
                     _ => return Err(unsupported()),
                 }
             }
-            Softmax | LogSoftmax if float => {
+            Softmax | LogSoftmax | MaskedSoftmax if float => {
                 let OpParams::Dim(axis) = s.params else {
                     return Err(unsupported());
                 };
                 let axis = crate::tensor::resolve_axis(axis, rank)?;
-                let dims = || (0..rank).filter(|&i| i != axis).collect();
-                let max = self.reduce(x, input, d, &[axis], Max)?;
-                let max = emit!(self, BroadcastInDimOp, max, ty, dims());
-                let centered = emit!(self, SubtractOp, x, max, ty);
-                let exp = emit!(self, ExponentialOp, centered, ty);
-                let sum = self.reduce(exp, input, d, &[axis], Sum)?;
-                if s.op == Softmax {
-                    let sum = emit!(self, BroadcastInDimOp, sum, ty, dims());
-                    emit!(self, DivideOp, exp, sum, ty)
+                let mask = if s.op == MaskedSoftmax {
+                    Some(self.mask(args[1], shape(1), out)?)
                 } else {
-                    let reduced_ty = sum.get_type(self.ctx);
-                    let log = emit!(self, LogOp, sum, reduced_ty);
-                    let log = emit!(self, BroadcastInDimOp, log, ty, dims());
-                    emit!(self, SubtractOp, centered, log, ty)
-                }
+                    None
+                };
+                self.softmax(x, input, d, axis, mask, s.op == LogSoftmax)?
+            }
+            WhereCond => {
+                let mask = self.mask(x, input, out)?;
+                let dtype = specs[s.results.start].dtype;
+                let a = self.broadcast(args[1], shape(1), out, dtype)?;
+                let b = self.broadcast(args[2], shape(2), out, dtype)?;
+                emit!(self, SelectOp, mask, a, b, ty)
+            }
+            Eq
+            | Ne
+            | Gt
+            | Ge
+            | Lt
+            | Le
+            | EqScalar
+            | NeScalar
+            | GtScalar
+            | GeScalar
+            | LtScalar
+            | LeScalar
+            | BitwiseAnd
+            | BitwiseOr
+            | BitwiseXor
+            | BitwiseLeftShift
+            | BitwiseRightShift
+            | BitwiseAndScalar
+            | BitwiseOrScalar
+            | BitwiseXorScalar
+            | BitwiseLeftShiftScalar
+            | BitwiseRightShiftScalar
+            | Remainder
+            | RemainderScalar
+            | Fmod
+            | FmodScalar
+            | FloorDivide
+            | FloorDivideScalar
+            | Hypot
+            | HypotScalar
+            | Powi => {
+                let lhs = self.broadcast(x, input, out, d)?;
+                let rhs = match s.params {
+                    OpParams::Scalar(v) if v.dtype() == d => {
+                        let bits = scalar_bits(v);
+                        if matches!(s.op, BitwiseLeftShiftScalar | BitwiseRightShiftScalar)
+                            && bits >= (d.size_in_bytes() * 8) as u64
+                        {
+                            return Err(invalid(
+                                "shift count must be nonnegative and less than the element width",
+                            ));
+                        }
+                        self.splat(lhs.get_type(self.ctx), bits)
+                    }
+                    OpParams::None => {
+                        self.broadcast(args[1], shape(1), out, specs[s.inputs[1]].dtype)?
+                    }
+                    _ => return Err(unsupported()),
+                };
+                self.binary(s.op, lhs, rhs, d, ty)?
+            }
+            BitwiseNot if d.is_int() => emit!(self, NotOp, x, ty),
+            Round | Trunc | Sign | Elu | LeakyRelu | Softplus | Asin | Acos | Atan | Sinh
+            | Cosh | Asinh | Acosh | Atanh | Deg2Rad | Rad2Deg | Erf | GeluErf
+                if float =>
+            {
+                self.math(s, x, d, ty)?
             }
             Sum | SumDims | SumKeepdim | SumAll | Prod | ProdDims | ProdKeepdim | ProdAll
             | Mean | MeanDims | MeanKeepdim | MeanAll | Max | MaxAll | MaxDims | MaxKeepdim
             | Min | MinAll | MinDims | MinKeepdim
-                if float =>
+                if float || !matches!(s.op, Mean | MeanAll | MeanDims | MeanKeepdim) =>
             {
                 let axes = crate::tensor::ops::infer::reduction_plan(
                     s.op,
@@ -414,16 +517,7 @@ impl Lower<'_> {
             return Ok(x);
         }
         let scalar = tensor(self.ctx, &[], element(d));
-        let init = self.number(
-            scalar,
-            d,
-            match kind {
-                OpId::Prod => 1.,
-                OpId::Max => f64::NEG_INFINITY,
-                OpId::Min => f64::INFINITY,
-                _ => 0.,
-            },
-        );
+        let init = self.identity(scalar, d, kind);
         let reduced: Vec<_> = input
             .iter()
             .enumerate()
@@ -441,7 +535,7 @@ impl Lower<'_> {
         block.insert_at_back(op.reducer_region(self.ctx), self.ctx);
         let a = block.deref(self.ctx).get_argument(0);
         let b = block.deref(self.ctx).get_argument(1);
-        let inner = Lower {
+        let mut inner = Lower {
             ctx: self.ctx,
             block,
         };
@@ -450,6 +544,16 @@ impl Lower<'_> {
             OpId::Min => emit!(inner, MinimumOp, a, b, scalar),
             OpId::Max => emit!(inner, MaximumOp, a, b, scalar),
             _ => emit!(inner, AddOp, a, b, scalar),
+        };
+        // Some CPU vector reductions discard NaNs in min/max. Preserve them
+        // explicitly so argmin/argmax can choose the first NaN on every device.
+        let y = if d.is_float() && matches!(kind, OpId::Min | OpId::Max) {
+            let a_nan = inner.cmp(a, a, d, Dir::Ne)?;
+            let b_nan = inner.cmp(b, b, d, Dir::Ne)?;
+            let y = emit!(inner, SelectOp, b_nan, b, y, scalar);
+            emit!(inner, SelectOp, a_nan, a, y, scalar)
+        } else {
+            y
         };
         ReturnOp::new(self.ctx, y)
             .get_operation()
@@ -462,3 +566,6 @@ impl Lower<'_> {
 mod view;
 #[cfg(feature = "xla")]
 pub(crate) use view::view_module;
+
+mod math;
+mod reduction;

@@ -134,10 +134,13 @@ fn stablehlo_exports_verified_ssa_and_frozen_captures() -> Result<()> {
 
 #[test]
 fn unsupported_stablehlo_does_not_disable_replay() -> Result<()> {
-    let p = make_ir(|xs| xs[0].erf(), &[spec(&[2])])?;
+    let x = Tensor::ones(2, DType::I32, &Device::Cpu)?;
+    let p = make_ir(
+        |xs| xs[0].floor_divide(&xs[0]),
+        std::slice::from_ref(x.spec()),
+    )?;
     let error = p.stablehlo_ir().unwrap_err().to_string();
-    assert!(error.contains("rivet.erf"), "{error}");
-    let x = Tensor::ones(2, DType::F32, &Device::Cpu)?;
+    assert!(error.contains("rivet.floor_divide"), "{error}");
     assert_eq!(p.eval(&[x])?[0].dims(), &[2]);
     Ok(())
 }

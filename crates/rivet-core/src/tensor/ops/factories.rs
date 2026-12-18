@@ -5,7 +5,7 @@ use crate::{DType, Device, Error, Result, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Factories;
-    109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve, Factory jvp(Zero);
+    109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve, Factory jvp(Zero) ir(Scalar "rivet.full_like");
     110: Eye => Tensor::eye, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device] => factory, Factory jvp(Independent);
     111: Linspace => Tensor::linspace, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, dtype, device] => factory, Factory jvp(Independent);
     112: Meshgrid => Tensor::meshgrid, View, Variadic(1) -> List [indexing] => join, NoKernel jvp(Custom) jet(Recurrence);

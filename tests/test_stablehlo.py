@@ -14,8 +14,12 @@ def test_stablehlo_export():
     assert "stablehlo.sine" in module
     assert "stablehlo.multiply" in module
     assert "rivet." not in module
-    with pytest.raises(RuntimeError, match="rivet.erf"):
-        rv.make_ir(lambda t: t.erf(), x).stablehlo_ir()
+    ints = x.astype("int32")
+    with pytest.raises(RuntimeError, match="rivet.floor_divide"):
+        rv.make_ir(lambda t: t.floor_divide(t), ints).stablehlo_ir()
+    for count in (-1, 32):
+        with pytest.raises(RuntimeError, match="shift count"):
+            rv.make_ir(lambda t, n=count: t.bitwise_left_shift(n), ints).stablehlo_ir()
 
 
 def test_stablehlo_xla_cpu():
@@ -54,6 +58,19 @@ def test_stablehlo_xla_cpu():
         y = (x @ w + bias).gelu()
         return y, y.sum(-1, keepdim=True), bias, y
 
+    compare(
+        lambda x: (
+            x.erf(),
+            x.gelu_erf(),
+            x.softplus(),
+            x.sinh(),
+            x.cumsum(1),
+            *x.cummax(1),
+            x.argmax(1),
+            *x.var_mean(1, correction=0),
+        ),
+        values(2, 5),
+    )
     compare(forward, values(2, 3), values(3, 4))
     compare(lambda x, y: (x @ y,), values(2, 1, 3, 4), values(5, 4, 2))
     compare(
