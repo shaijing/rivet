@@ -121,13 +121,13 @@ def test_axis_rules(method):
     )
 
 
-@pytest.mark.parametrize("method", ["cholesky", "qr", "svd", "eigh", "inv", "det"])
+@pytest.mark.parametrize("method", ["cholesky", "lu", "qr", "svd", "eigh", "inv", "det"])
 def test_factorization(method):
     check_rule(lambda x: getattr(x, method)(), np.array([[3.7, 0.2], [0.2, 1.8]]))
 
 
 @pytest.mark.parametrize("shape", [(2, 3), (3, 2)])
-@pytest.mark.parametrize("method", ["svd", "qr"])
+@pytest.mark.parametrize("method", ["svd", "qr", "lu"])
 def test_rectangular_factorization(method, shape):
     # The wider Taylor stencil crosses a sign change of the factor vectors
     # on the random fixture. Keep its local JVP/VJP check and use a stable

@@ -42,6 +42,17 @@ pub(crate) fn determinant(c: &Context) -> Result<Vec<InferredTensor>> {
     c.like(&[])
 }
 
+pub(crate) fn lu(c: &Context) -> Result<Vec<InferredTensor>> {
+    let (m, n) = matrix(c)?;
+    let k = m.min(n);
+    let dt = c.x().dtype;
+    Ok(vec![
+        c.tensor(&[m, m], dt),
+        c.tensor(&[m, k], dt),
+        c.tensor(&[k, n], dt),
+    ])
+}
+
 pub(crate) fn qr(c: &Context) -> Result<Vec<InferredTensor>> {
     let (m, n) = matrix(c)?;
     let k = m.min(n);

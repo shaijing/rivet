@@ -1,13 +1,14 @@
 //! PJRT owns the physical layout. Rivet strides address the logical row-major
 //! sequence returned by a host transfer, never a device pointer.
 pub mod cache;
+mod lapack;
 mod primitive;
 mod trsm;
 use super::native::CpuElement;
+use once_cell::sync::OnceCell;
 pub(crate) use primitive::{CompileRule, compiles, supported_dtypes};
 pub use primitive::{clear_primitive_cache, primitive_cache_info};
 use std::sync::LazyLock;
-pub use trsm::cpu_client;
 
 use crate::{
     CpuStorage, CpuStorageRef, DType, Device, DeviceLocation, Error, LayoutRef, Result, Storage,
@@ -15,6 +16,20 @@ use crate::{
 };
 use half::{bf16, f16};
 use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice};
+
+/// Shared CPU runtime for both JIT and eager primitives, including standalone
+/// modules exported with the CPU lowering target.
+pub fn cpu_client() -> rivet_pjrt::Result<PjrtClient> {
+    static CLIENT: OnceCell<PjrtClient> = OnceCell::new();
+    CLIENT
+        .get_or_try_init(|| -> rivet_pjrt::Result<_> {
+            let client = PjrtClient::cpu()?;
+            client.register_cpu_handler::<trsm::Trsm>()?;
+            lapack::register(&client)?;
+            Ok(client)
+        })
+        .cloned()
+}
 
 // Cache programs only. Aliases, inputs and execution results stay out of the cache.
 #[derive(Clone, PartialEq, Eq)]

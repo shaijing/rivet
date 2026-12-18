@@ -534,6 +534,12 @@ impl PyTensor {
             .map_err(basic_error)
     }
 
+    fn lu(&self, py: Python<'_>) -> PyResult<(Self, Self, Self)> {
+        py.detach(|| self.inner.lu())
+            .map(|(a, b, c)| (a.into(), b.into(), c.into()))
+            .map_err(basic_error)
+    }
+
     fn svd(&self, py: Python<'_>) -> PyResult<(Self, Self, Self)> {
         py.detach(|| self.inner.svd())
             .map(|(a, b, c)| (a.into(), b.into(), c.into()))

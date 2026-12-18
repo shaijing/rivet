@@ -59,13 +59,15 @@ crate::tensor::ops::define_ops! { Linalg;
     /// Return the determinant as a scalar tensor.
     376: Det => Tensor::det, Kernel, Fixed(1) -> Tensor [] => determinant, Structured, auto jvp(Custom) jet(Recurrence);
     /// Lower Cholesky factor of a positive definite matrix, using the lower triangle.
-    377: Cholesky => Tensor::cholesky, Kernel, Fixed(1) -> Tensor [] => lapack_square, Structured, auto jvp(Custom) jet(Recurrence);
+    377: Cholesky => Tensor::cholesky, Kernel, Fixed(1) -> Tensor [] => lapack_square, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.cholesky");
     /// Reduced QR factorization (Q, R).
-    378: Qr => Tensor::qr, Kernel, Fixed(1) -> Pair [] => qr, Structured, auto jvp(Custom) jet(Recurrence);
+    378: Qr => Tensor::qr, Kernel, Fixed(1) -> Pair [] => qr, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.qr");
     /// Reduced singular value decomposition (U, S, Vt), in descending order.
-    379: Svd => Tensor::svd, Kernel, Fixed(1) -> Triple [] => svd, Structured, auto jvp(Custom) jet(Recurrence);
+    379: Svd => Tensor::svd, Kernel, Fixed(1) -> Triple [] => svd, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.svd");
     /// Ascending eigenvalues and column eigenvectors of a symmetric matrix, using its lower triangle.
-    380: Eigh => Tensor::eigh, Kernel, Fixed(1) -> Pair [] => eigh, Structured, auto jvp(Custom) jet(Recurrence);
+    380: Eigh => Tensor::eigh, Kernel, Fixed(1) -> Pair [] => eigh, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.eigh");
+    /// Partial pivoting LU with A = P @ L @ U.
+    381: Lu => Tensor::lu, Kernel, Fixed(1) -> Triple [] => lu, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.lu");
 }
 
 mod batch;

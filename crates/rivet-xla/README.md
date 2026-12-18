@@ -192,6 +192,67 @@ in an unnamed capsule or a capsule named `xla._CUSTOM_CALL_TARGET`. Rivet
 retains the capsule for the life of the process. Keep the supplying shared
 library loaded as well. See [rivet-pjrt](../rivet-pjrt) for the Rust API.
 
+### Dense factorizations
+
+Native CPU and PJRT CPU accept rank-two float32 and float64 inputs.
+The CPU target emits typed custom calls with row-major results. For an
+`m × n` input, let `k = min(m, n)`.
+
+| Tensor method | CPU routine | Outputs |
+| --- | --- | --- |
+| `cholesky()` | POTRF | Lower triangular factor of a positive definite matrix |
+| `lu()` | GETRF | P (m × m), L (m × k), U (k × n) with A = P L U |
+| `qr()` | GEQRF and ORGQR | Q (m × k), R (k × n) |
+| `svd()` | GESVD | U (m × k), descending singular values (k), Vt (k × n) |
+| `eigh()` | SYEV | Ascending eigenvalues and column eigenvectors |
+
+Cholesky and Eigh read the lower triangle. Portable and CUDA targets
+support Cholesky via `stablehlo.cholesky`. The other four decompositions
+require CPU lowering. Explicit text export uses
+`program.stablehlo_ir(target="cpu")` in Python.
+
+```python
+import rivet as rv
+
+a = rv.Tensor([[0., 1.], [2., 3.]], dtype="float64", device="xla:cpu")
+p, lower, upper = rv.jit(rv.linalg.lu)(a)
+reconstructed = p @ lower @ upper
+```
+
+JVP, VJP and Jet use local derivatives. LU treats the permutation as
+constant and requires stable pivots and a nonsingular leading U block.
+QR assumes full column rank in the leading k columns. SVD assumes distinct
+positive singular values and Eigh assumes distinct eigenvalues. Changes of
+basis, sign or pivot selection can make derivatives discontinuous.
+
+### CPU GEMM benchmark
+
+```sh
+cargo bench -j 12 -p rivet-core --features xla --bench xla_gemm
+taskset -c 2 cargo bench -j 12 -p rivet-core --features xla --bench xla_gemm
+```
+
+The benchmark compares a benchmark-only CBLAS SGEMM custom call with
+`stablehlo.dot_general`. Both use the same resident PJRT buffers. Each
+process checks output equality, warms up both paths five times and takes
+31 synchronized samples per path with alternating order. Timing includes
+launch and completion and excludes compilation and transfers.
+
+Median latency in microseconds across three runs on an Intel Core Ultra 7
+270K Plus with single-threaded OpenBLAS. The single-core run pins the
+process to logical CPU 2. The default run allows XLA to use all 24 cores.
+
+| M × K × N | Pinned BLAS | Pinned Dot | Default BLAS | Default Dot |
+| --- | ---: | ---: | ---: | ---: |
+| 64 × 64 × 64 | 5.78 | 9.07 | 10.09 | 13.17 |
+| 256 × 256 × 256 | 222.95 | 346.66 | 360.69 | 114.08 |
+| 512 × 512 × 512 | 1740.62 | 1875.37 | 1727.54 | 167.43 |
+| 1024 × 1024 × 1024 | 13647.35 | 13973.62 | 13593.81 | 896.17 |
+| 128 × 768 × 3072 | 4062.07 | 4361.67 | 3970.31 | 310.10 |
+
+XLA Dot remains the default. The crossover depends on the matrix shape,
+CPU affinity and BLAS threading configuration.
+
 ## CUDA 13 on Linux
 
 The PJRT CUDA features build without CubeCL or CubeK. Choose the combined

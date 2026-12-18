@@ -48,6 +48,16 @@ fn capture(x: &Tensor) -> Result<Vec<u64>> {
     Err(invalid("unsupported StableHLO constant dtype"))
 }
 
+pub(crate) const fn factor_target(id: OpId) -> Option<&'static str> {
+    Some(match id {
+        OpId::Cholesky => "rivet_cpu_potrf_v1",
+        OpId::Lu => "rivet_cpu_getrf_v1",
+        OpId::Qr => "rivet_cpu_geqrf_v1",
+        OpId::Svd => "rivet_cpu_gesvd_v1",
+        OpId::Eigh => "rivet_cpu_syev_v1",
+        _ => return None,
+    })
+}
 pub(crate) const TRSM_TARGET: &str = "rivet_cpu_trsm_v1";
 
 /// Selects which platform-specific operations may appear in exported StableHLO.
@@ -137,6 +147,26 @@ impl FrozenProgram {
                 .collect::<Result<Vec<_>>>()?;
             let i = step.results.start;
             let spec = &self.specs[step.inputs[0]];
+            if let Some(target) = factor_target(step.op) {
+                if lowering.target == LoweringTarget::Cpu {
+                    if !matches!(spec.dtype, DType::F32 | DType::F64) {
+                        return Err(invalid("LAPACK requires f32 or f64"));
+                    }
+                    let slots = step.results.clone();
+                    let ranks = shapes[slots.clone()]
+                        .iter()
+                        .map(Vec::len)
+                        .collect::<Vec<_>>();
+                    let results = b.cpu_call(target, args, &[2], &types[slots.clone()], &ranks);
+                    for (slot, result) in slots.zip(results) {
+                        values[slot] = Some(result);
+                    }
+                    continue;
+                }
+                if step.op != OpId::Cholesky {
+                    return Err(Error::Ir(format!("{} requires CPU lowering", step.op)));
+                }
+            }
             let (first, second) = match step.op {
                 OpId::TriangularSolve
                 | OpId::TriangularSolveWithOptions
@@ -305,6 +335,46 @@ impl Lower<'_> {
         };
         let float = d.is_float();
         Ok(match s.op {
+            Cholesky => emit!(self, CholeskyOp, x, ty, true),
+            Tril | Triu => {
+                let OpParams::Offset(offset) = s.params else {
+                    return Err(unsupported());
+                };
+                let idx = tensor(self.ctx, input, ElementType::I64);
+                let row = emit!(self, IotaOp, idx, rank - 2);
+                let col = emit!(self, IotaOp, idx, rank - 1);
+                let delta = emit!(self, SubtractOp, col, row, idx);
+                let limit = self.splat(idx, offset as u64);
+                let keep = self.cmp(
+                    delta,
+                    limit,
+                    DType::I64,
+                    if s.op == Tril { Dir::Le } else { Dir::Ge },
+                )?;
+                let zero = self.splat(ty, 0);
+                emit!(self, SelectOp, keep, x, zero, ty)
+            }
+            Narrow => {
+                let OpParams::Narrow { dim, start, len } = s.params else {
+                    return Err(unsupported());
+                };
+                let mut starts = vec![0; rank];
+                let mut limits = input.iter().map(|&n| n as u64).collect::<Vec<_>>();
+                starts[dim as usize] = start as u64;
+                limits[dim as usize] = (start + len) as u64;
+                emit!(self, SliceOp, x, ty, starts, limits, vec![1; rank])
+            }
+            PadWithZeros => {
+                let OpParams::PadAxis { dim, left, right } = s.params else {
+                    return Err(unsupported());
+                };
+                let (mut low, mut high) = (vec![0; rank], vec![0; rank]);
+                low[dim as usize] = left as i64;
+                high[dim as usize] = right as i64;
+                let scalar = tensor(self.ctx, &[], element(d));
+                let zero = self.splat(scalar, 0);
+                emit!(self, PadOp, x, zero, ty, low, high, vec![0; rank])
+            }
             Copy | Contiguous | ForceContiguous => x,
             Cast => emit!(self, ConvertOp, x, ty),
             Flatten | FlattenAll | FlattenFrom | FlattenTo | View | ViewInfer | Reshape

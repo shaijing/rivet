@@ -7,7 +7,7 @@ crate::tensor::ops::define_ops! { View;
     106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, NoKernel jvp(Linear);
     279: Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view, NoKernel jvp(Linear);
     280: Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view, NoKernel jvp(Composite);
-    284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, NoKernel jvp(Linear);
+    284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, NoKernel jvp(Linear) ir(Narrow "rivet.narrow");
     286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, NoKernel jvp(Linear);
     287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, NoKernel jvp(Linear);
     288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.squeeze");

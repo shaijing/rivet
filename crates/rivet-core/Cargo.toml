@@ -95,3 +95,8 @@ harness = false
 [[bench]]
 name = "topk"
 harness = false
+
+[[bench]]
+name = "xla_gemm"
+harness = false
+required-features = ["xla"]

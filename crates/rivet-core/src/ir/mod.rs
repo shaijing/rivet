@@ -3,10 +3,10 @@
 mod dialect;
 mod hlo;
 #[cfg(feature = "xla")]
-pub(crate) use hlo::TRSM_TARGET;
-#[cfg(feature = "xla")]
 pub(crate) use hlo::view_module;
 pub use hlo::{LoweringContext, LoweringTarget};
+#[cfg(feature = "xla")]
+pub(crate) use hlo::{TRSM_TARGET, factor_target};
 pub(crate) mod rules;
 use crate::{
     DiffValue, Error, OpId, OpParams, Result, Tensor, TensorId, TensorSpec,

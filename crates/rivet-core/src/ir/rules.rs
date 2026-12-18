@@ -56,6 +56,17 @@ macro_rules! codec {
         }
     };
 }
+codec!(Offset, isize, |p| OpParams::Offset(p));
+codec!(Narrow, (usize, usize, usize), |p| OpParams::Narrow {
+    dim: axis(p.0)?,
+    start: p.1,
+    len: p.2
+});
+codec!(PadAxis, (usize, usize, usize), |p| OpParams::PadAxis {
+    dim: axis(p.0)?,
+    left: p.1,
+    right: p.2
+});
 codec!(Triangle, (bool, bool), |p| OpParams::Triangular {
     options: crate::TriangularOptions {
         upper: p.0,
@@ -142,6 +153,24 @@ macro_rules! replay {
         };
         let dims: Vec<_> = v.iter().map(|&n| n as usize).collect();
         crate::bind($op, $xs, dims.as_slice())
+    }};
+    (Offset,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::Offset(d) = $p else {
+            return Err(crate::ir::invalid("expected offset"));
+        };
+        crate::bind($op, $xs, *d)
+    }};
+    (Narrow,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::Narrow { dim, start, len } = $p else {
+            return Err(crate::ir::invalid("expected narrow"));
+        };
+        crate::bind($op, $xs, (*dim as usize, *start, *len))
+    }};
+    (PadAxis,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::PadAxis { dim, left, right } = $p else {
+            return Err(crate::ir::invalid("expected padding"));
+        };
+        crate::bind($op, $xs, (*dim as usize, *left, *right))
     }};
     (Triangle,$op:expr,$xs:expr,$p:expr) => {{
         let crate::OpParams::Triangular { options } = $p else {

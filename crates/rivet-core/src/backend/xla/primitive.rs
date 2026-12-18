@@ -15,14 +15,19 @@ const ALL: &[DType] = &[U8, U32, I16, I32, I64, BF16, F16, F32, F64];
 fn compiled_dtypes(id: OpId) -> &'static [DType] {
     use OpId::*;
     match id {
-        Add | AddScalar | BroadcastAdd | Sub | SubScalar | BroadcastSub | Mul | MulScalar
-        | BroadcastMul | Square | Minimum | MinimumScalar | BroadcastMinimum | Maximum
-        | MaximumScalar | BroadcastMaximum | Sum | SumDims | SumKeepdim | SumAll | Prod
-        | ProdDims | ProdKeepdim | ProdAll | Max | MaxAll | MaxDims | MaxKeepdim | Min | MinAll
-        | MinDims | MinKeepdim | Eq | Ne | Lt | Le | Gt | Ge | EqScalar | NeScalar | LtScalar
-        | LeScalar | GtScalar | GeScalar | Cumsum | Cumprod | Cummin | Cummax | ArgMin | ArgMax
-        | ArgMinKeepdim | ArgMaxKeepdim => ALL,
-        TriangularSolve
+        Tril | Triu | PadWithZeros | Add | AddScalar | BroadcastAdd | Sub | SubScalar
+        | BroadcastSub | Mul | MulScalar | BroadcastMul | Square | Minimum | MinimumScalar
+        | BroadcastMinimum | Maximum | MaximumScalar | BroadcastMaximum | Sum | SumDims
+        | SumKeepdim | SumAll | Prod | ProdDims | ProdKeepdim | ProdAll | Max | MaxAll
+        | MaxDims | MaxKeepdim | Min | MinAll | MinDims | MinKeepdim | Eq | Ne | Lt | Le | Gt
+        | Ge | EqScalar | NeScalar | LtScalar | LeScalar | GtScalar | GeScalar | Cumsum
+        | Cumprod | Cummin | Cummax | ArgMin | ArgMax | ArgMinKeepdim | ArgMaxKeepdim => ALL,
+        Cholesky
+        | Lu
+        | Qr
+        | Svd
+        | Eigh
+        | TriangularSolve
         | TriangularSolveWithOptions
         | BatchTriangularSolve
         | BatchTriangularSolveVector => &[F32, F64],
@@ -52,17 +57,23 @@ fn compiled_dtypes(id: OpId) -> &'static [DType] {
     }
 }
 
-pub(crate) fn compiles(id: OpId) -> bool {
+pub(crate) fn compiles(id: OpId, location: DeviceLocation) -> bool {
+    if matches!(location, DeviceLocation::Cuda(_))
+        && matches!(id, OpId::Lu | OpId::Qr | OpId::Svd | OpId::Eigh)
+    {
+        return false;
+    }
     !compiled_dtypes(id).is_empty()
 }
 
-pub(crate) fn supported_dtypes(id: OpId) -> &'static [DType] {
+pub(crate) fn supported_dtypes(id: OpId, location: DeviceLocation) -> &'static [DType] {
     use OpId::*;
     match id {
         Arange | ArangeStep | Zeros | Ones | Full | ZerosLike | OnesLike | FullLike | Slice
         | Flatten | FlattenAll | FlattenFrom | FlattenTo | Reshape | ReshapeInfer => ALL,
         _ if matches!(id.primitive().kind, OpKind::View | OpKind::Transfer) => ALL,
-        _ => compiled_dtypes(id),
+        _ if compiles(id, location) => compiled_dtypes(id),
+        _ => &[],
     }
 }
 
@@ -80,6 +91,7 @@ enum Params {
     Scalar(DType, u64),
     Affine(u64, u64),
     Axes(Vec<isize>, bool),
+    Pad(isize, usize, usize),
     Triangular(crate::TriangularOptions),
     Stats(Vec<isize>, bool, usize),
 }
@@ -96,6 +108,8 @@ impl Params {
                 keepdim,
                 correction,
             } => Self::Stats(dims.clone(), *keepdim, *correction),
+            OpParams::Offset(axis) => Self::Axes(vec![*axis], false),
+            OpParams::PadAxis { dim, left, right } => Self::Pad(*dim, *left, *right),
             OpParams::Dim(axis) => Self::Axes(vec![*axis], false),
             OpParams::Dims(dims) => Self::Axes(dims.clone(), false),
             OpParams::DimsKeep { dims, keepdim } => Self::Axes(dims.clone(), *keepdim),
@@ -211,7 +225,10 @@ mod tests {
 
     fn check_device(device: Device) -> Result<()> {
         use OpId::*;
-        for &id in OpId::all().iter().filter(|&&id| compiles(id)) {
+        for &id in OpId::all()
+            .iter()
+            .filter(|&&id| compiles(id, device.location()))
+        {
             let op = id.primitive();
             assert_eq!(op.ir_kind, IrKind::Direct, "{id}");
             let integer = !compiled_dtypes(id).contains(&F32) && id != WhereCond;
@@ -221,6 +238,12 @@ mod tests {
                 | BatchTriangularSolve
                 | BatchTriangularSolveVector => OpParams::Triangular {
                     options: Default::default(),
+                },
+                Tril | Triu => OpParams::Offset(0),
+                PadWithZeros => OpParams::PadAxis {
+                    dim: 1,
+                    left: 1,
+                    right: 2,
                 },
                 Norm => OpParams::None,
                 LogSumExp | LogSumExpKeepdim => OpParams::Dims(vec![1]),
@@ -271,7 +294,9 @@ mod tests {
                         if integer || (id == Powi && i == 1) {
                             return Tensor::from_slice(&[1i32, 2, 3, 4], dims, target);
                         }
-                        let data = if id == Acosh {
+                        let data = if id == Cholesky {
+                            [4., 1., 1., 3.]
+                        } else if id == Acosh {
                             [1.25f32, 1.5, 1.75, 2.]
                         } else {
                             [0.25f32, 0.5, 0.75, 0.875]

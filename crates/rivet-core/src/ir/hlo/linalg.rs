@@ -25,6 +25,36 @@ impl TriangularOptions {
 }
 
 impl Lower<'_> {
+    pub(super) fn cpu_call(
+        &mut self,
+        target: &str,
+        args: Vec<Value>,
+        inputs: &[usize],
+        types: &[TypeHandle],
+        outputs: &[usize],
+    ) -> Vec<Value> {
+        let layouts = |ranks: &[usize]| ArrayOfLayoutAttr {
+            layouts: ranks
+                .iter()
+                .map(|&rank| LayoutAttr {
+                    minor_to_major: (0..rank as i64).rev().collect(),
+                })
+                .collect(),
+        };
+        let op = CustomCallOp::new(self.ctx, target.into(), args, types.to_vec(), 4);
+        op.set_backend_config(
+            self.ctx,
+            Box::new(pliron::builtin::attributes::DictAttr::new(vec![])),
+        );
+        op.set_attr_stablehlo_custom_call_operand_layouts(self.ctx, layouts(inputs));
+        op.set_attr_stablehlo_custom_call_result_layouts(self.ctx, layouts(outputs));
+        let ptr = op.get_operation();
+        ptr.insert_at_back(self.block, self.ctx);
+        (0..types.len())
+            .map(|i| ptr.deref(self.ctx).get_result(i))
+            .collect()
+    }
+
     pub(super) fn triangular_solve(
         &mut self,
         s: &Step,
@@ -61,34 +91,13 @@ impl Lower<'_> {
         let z = if lowering.target == LoweringTarget::Cpu {
             let scalar = tensor(self.ctx, &[], ElementType::I32);
             let flags = self.splat(scalar, o.flags().into());
-            let layout = LayoutAttr {
-                minor_to_major: (0..rank as i64).rev().collect(),
-            };
-            let op =
-                CustomCallOp::new(self.ctx, TRSM_TARGET.into(), vec![x, y, flags], vec![ty], 4);
-            op.set_backend_config(
-                self.ctx,
-                Box::new(pliron::builtin::attributes::DictAttr::new(vec![])),
-            );
-            op.set_attr_stablehlo_custom_call_operand_layouts(
-                self.ctx,
-                ArrayOfLayoutAttr {
-                    layouts: vec![
-                        layout.clone(),
-                        layout.clone(),
-                        LayoutAttr {
-                            minor_to_major: vec![],
-                        },
-                    ],
-                },
-            );
-            op.set_attr_stablehlo_custom_call_result_layouts(
-                self.ctx,
-                ArrayOfLayoutAttr {
-                    layouts: vec![layout],
-                },
-            );
-            self.push(op)
+            self.cpu_call(
+                TRSM_TARGET,
+                vec![x, y, flags],
+                &[rank, rank, 0],
+                &[ty],
+                &[rank],
+            )[0]
         } else {
             emit!(
                 self,

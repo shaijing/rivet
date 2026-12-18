@@ -322,7 +322,7 @@ pub(super) fn zero_pad(x: &Tensor, axis: usize, left: usize, right: usize) -> Re
     if left == 0 && right == 0 {
         return Ok(x.clone());
     }
-    if x.device().is_native_cpu() {
+    if x.device().is_native_cpu() || x.device().backend() == crate::BackendKind::Xla {
         return x.pad_with_zeros(axis, left, right);
     }
     let pad = |width| {
@@ -511,6 +511,7 @@ type Action = dyn Fn(&Tensor) -> Result<Tensor> + Send + Sync;
 pub(super) struct Kernel {
     input: TensorSpec,
     forward: Box<Action>,
+    adjoint: Option<Box<Action>>,
 }
 impl std::fmt::Debug for Kernel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -521,6 +522,9 @@ impl Kernel {
     fn run(&self, x: &Tensor, transpose: bool) -> Result<Tensor> {
         if !transpose {
             return (self.forward)(x);
+        }
+        if let Some(pull) = &self.adjoint {
+            return pull(x);
         }
         let s = &self.input;
         let n = s.shape.elem_count();
@@ -543,6 +547,26 @@ impl Kernel {
     }
 }
 impl Tangent {
+    /// Record both actions of a linear map so pullback can avoid basis expansion.
+    pub(super) fn paired(
+        self,
+        input: &Tensor,
+        f: impl Fn(&Tensor, bool) -> Result<Tensor> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        match self {
+            Self::Zero => Ok(Self::Zero),
+            Self::Value(x) => f(&x, false).map(Self::Value),
+            Self::Linear(_) => {
+                let action = std::sync::Arc::new(f);
+                let pull = action.clone();
+                self.map(Op::Kernel(Kernel {
+                    input: input.spec().clone(),
+                    forward: Box::new(move |d| action(d, false)),
+                    adjoint: Some(Box::new(move |g| pull(g, true))),
+                }))
+            }
+        }
+    }
     pub(super) fn through(
         self,
         input: &Tensor,
@@ -553,6 +577,7 @@ impl Tangent {
             Self::Value(x) => f(&x).map(Self::Value),
             Self::Linear(_) => self.map(Op::Kernel(Kernel {
                 input: input.spec().clone(),
+                adjoint: None,
                 forward: Box::new(f),
             })),
         }
@@ -571,6 +596,7 @@ mod tests {
         let track = storage.clone();
         let producer = Kernel {
             input: spec.clone(),
+            adjoint: None,
             forward: Box::new(move |t| {
                 let v = t.affine(2., 0.)?;
                 *track.lock().expect("storage lock") = v.weak_storage();
@@ -579,6 +605,7 @@ mod tests {
         };
         let check = Kernel {
             input: spec.clone(),
+            adjoint: None,
             forward: Box::new(move |t| {
                 assert!(storage.lock().expect("storage lock").upgrade().is_none());
                 Ok(t.clone())

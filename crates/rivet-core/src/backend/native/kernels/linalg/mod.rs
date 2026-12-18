@@ -8,7 +8,7 @@ pub(super) mod bindings;
 mod blas;
 pub(super) mod contractions;
 mod extensions;
-pub(super) mod lapack;
+pub(crate) mod lapack;
 pub(super) mod matmul;
 mod product;
 mod scalar;

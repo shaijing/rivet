@@ -83,7 +83,7 @@ where
         use super::xla::CompileRule;
         if let Some(Device::Xla(location)) = inputs.primary_device() {
             let id = self.id();
-            if super::xla::compiles(id) {
+            if super::xla::compiles(id, *location) {
                 return Op::Ir::compile_and_run(*location, self, inputs, params);
             }
             if id.primitive().kind == crate::OpKind::Kernel {

@@ -255,14 +255,53 @@ rule!(Custom, Det(1, ()), |[x], [dx], a, z| {
         Ok(out)
     })
 });
+// Keep the projections in traceable matrix primitives. Selecting both
+// triangles also prevents NaNs in discarded entries from leaking into sums.
+fn on_diagonal(x: &Tensor) -> Result<Tensor> {
+    x.tril(0)?.triu(0)
+}
+fn diagonal_matrix(x: &Tensor) -> Result<Tensor> {
+    let n = x.dim(0)?;
+    on_diagonal(&x.broadcast_as([n, n])?)
+}
+fn symmetric_pull(x: &Tensor) -> Result<Tensor> {
+    x.tril(0)?.add(&x.t()?.tril(-1)?)
+}
+fn left_trans(l: &Tensor, x: &Tensor, unit: bool) -> Result<Tensor> {
+    l.triangular_solve_with_options(
+        x,
+        TriangularOptions {
+            transpose: true,
+            unit_diagonal: unit,
+            ..Default::default()
+        },
+    )
+}
+fn right_trans(r: &Tensor, x: &Tensor) -> Result<Tensor> {
+    r.triangular_solve_with_options(
+        x,
+        TriangularOptions {
+            transpose: true,
+            upper: true,
+            side: MatrixSide::Right,
+            ..Default::default()
+        },
+    )
+}
+fn phi(x: &Tensor) -> Result<Tensor> {
+    x.tril(-1)?.add(&on_diagonal(x)?.affine(0.5, 0.)?)
+}
 rule!(Custom, Cholesky(1, ()), |[x], [dx], a, z| {
     let l = z.clone();
-    dx.through(x, move |d| {
+    dx.paired(x, move |d, pull| {
+        if pull {
+            let g = phi(&l.t()?.matmul(d)?)?;
+            let y = left_trans(&l, &g, false)?;
+            return symmetric_pull(&left_trans(&l, &y.t()?, false)?.t()?);
+        }
         let left = l.triangular_solve(&symmetric(d, false)?, false, false)?;
         let inner = l.triangular_solve(&left.t()?, false, false)?.t()?;
-        let phi = inner
-            .tril(-1)?
-            .add(&inner.diagonal(0, 0, 1)?.diag(0)?.affine(0.5, 0.)?)?;
+        let phi = phi(&inner)?;
         l.matmul(&phi)
     })
 });
@@ -288,16 +327,45 @@ fn qr(d: &Tensor, q: &Tensor, r: &Tensor) -> Result<(Tensor, Tensor)> {
 }
 fn gaps(s: &Tensor) -> Result<Tensor> {
     let n = s.dim(0)?;
-    let eye = Tensor::eye(n, n, 0, s.dtype(), s.device())?;
+    let eye = on_diagonal(&Tensor::ones([n, n], s.dtype(), s.device())?)?;
     let diff = s.unsqueeze(0)?.broadcast_sub(&s.unsqueeze(1)?)?;
     diff.add(&eye)?.recip()?.sub(&eye)
 }
 fn eigh(d: &Tensor, s: &Tensor, v: &Tensor) -> Result<(Tensor, Tensor)> {
     let b = v.t()?.matmul(&symmetric(d, false)?)?.matmul(v)?;
-    Ok((b.diagonal(0, 0, 1)?, v.matmul(&b.mul(&gaps(s)?)?)?))
+    Ok((on_diagonal(&b)?.sum(0)?, v.matmul(&b.mul(&gaps(s)?)?)?))
+}
+fn qr_pull(g: &Tensor, q: &Tensor, r: &Tensor, first: bool) -> Result<Tensor> {
+    let (k, n) = (r.dim(0)?, r.dim(1)?);
+    let h = if first {
+        q.t()?.matmul(g)?
+    } else {
+        g.matmul(&r.t()?)?.neg()?
+    };
+    let rot = h.sub(&h.t()?)?.tril(-1)?;
+    let dy = if first {
+        g.add(&q.matmul(&rot.sub(&h)?)?)?
+    } else {
+        q.matmul(&rot)?
+    };
+    let dx = right_trans(&r.narrow(1, 0, k)?, &dy)?;
+    let dx = if n == k {
+        dx
+    } else {
+        dx.pad_with_zeros(1, 0, n - k)?
+    };
+    if first { Ok(dx) } else { dx.add(&q.matmul(g)?) }
+}
+fn eigh_pull(g: &Tensor, s: &Tensor, v: &Tensor, first: bool) -> Result<Tensor> {
+    let inner = if first {
+        diagonal_matrix(g)?
+    } else {
+        v.t()?.matmul(g)?.mul(&gaps(s)?)?
+    };
+    symmetric_pull(&v.matmul(&inner)?.matmul(&v.t()?)?)
 }
 macro_rules! pair {
-    ($id:ident,$fun:ident) => {
+    ($id:ident,$fun:ident,$pull:ident) => {
         impl JvpRule<p::$id, [&Tensor; 1], ()> for Custom {
             fn apply(
                 op: p::$id,
@@ -309,17 +377,29 @@ macro_rules! pair {
                 Context::with_parent(|| {
                     let (u, v) = bind(op, [x], ())?;
                     let (a, b) = (u.clone(), v.clone());
-                    let du = dx.clone().through(x, move |d| Ok($fun(d, &a, &b)?.0))?;
+                    let du = dx.clone().paired(x, move |d, pull| {
+                        if pull {
+                            $pull(d, &a, &b, true)
+                        } else {
+                            Ok($fun(d, &a, &b)?.0)
+                        }
+                    })?;
                     let (a, b) = (u.clone(), v.clone());
-                    let dv = dx.through(x, move |d| Ok($fun(d, &a, &b)?.1))?;
+                    let dv = dx.paired(x, move |d, pull| {
+                        if pull {
+                            $pull(d, &a, &b, false)
+                        } else {
+                            Ok($fun(d, &a, &b)?.1)
+                        }
+                    })?;
                     Ok((u.lift_ad(frame, du)?, v.lift_ad(frame, dv)?))
                 })
             }
         }
     };
 }
-pair!(Qr, qr);
-pair!(Eigh, eigh);
+pair!(Qr, qr, qr_pull);
+pair!(Eigh, eigh, eigh_pull);
 
 fn svd_component(d: &Tensor, u: &Tensor, s: &Tensor, vt: &Tensor, part: usize) -> Result<Tensor> {
     let (a, b, g) = if part == 2 {
@@ -330,7 +410,7 @@ fn svd_component(d: &Tensor, u: &Tensor, s: &Tensor, vt: &Tensor, part: usize) -
     let y = g.matmul(&b)?;
     let f = a.t()?.matmul(&y)?;
     if part == 1 {
-        return f.diagonal(0, 0, 1);
+        return on_diagonal(&f)?.sum(0);
     }
     let fs = f.broadcast_mul(s)?;
     let rot = fs.add(&fs.t()?)?.mul(&gaps(&s.square()?)?)?;
@@ -340,6 +420,24 @@ fn svd_component(d: &Tensor, u: &Tensor, s: &Tensor, vt: &Tensor, part: usize) -
         da = da.add(&perp)?;
     }
     if part == 2 { da.t() } else { Ok(da) }
+}
+fn svd_pull(g: &Tensor, u: &Tensor, s: &Tensor, vt: &Tensor, part: usize) -> Result<Tensor> {
+    if part == 1 {
+        return u.broadcast_mul(g)?.matmul(vt);
+    }
+    let (a, bt, g) = if part == 2 {
+        (vt.t()?, u.t()?, g.t()?)
+    } else {
+        (u.clone(), vt.clone(), g.clone())
+    };
+    let proj = a.t()?.matmul(&g)?;
+    let h = proj.mul(&gaps(&s.square()?)?)?;
+    let mut y = a.matmul(&h.add(&h.t()?)?.broadcast_mul(s)?)?;
+    if a.dim(0)? > a.dim(1)? {
+        y = y.add(&g.sub(&a.matmul(&proj)?)?.broadcast_div(s)?)?;
+    }
+    let dx = y.matmul(&bt)?;
+    if part == 2 { dx.t() } else { Ok(dx) }
 }
 impl JvpRule<p::Svd, [&Tensor; 1], ()> for Custom {
     fn apply(
@@ -353,8 +451,13 @@ impl JvpRule<p::Svd, [&Tensor; 1], ()> for Custom {
             let (u, s, vt) = bind(op, [x], ())?;
             let part = |i| {
                 let (a, b, c) = (u.clone(), s.clone(), vt.clone());
-                dx.clone()
-                    .through(x, move |d| svd_component(d, &a, &b, &c, i))
+                dx.clone().paired(x, move |d, pull| {
+                    if pull {
+                        svd_pull(d, &a, &b, &c, i)
+                    } else {
+                        svd_component(d, &a, &b, &c, i)
+                    }
+                })
             };
             let (du, ds, dv) = (part(0)?, part(1)?, part(2)?);
             Ok((
@@ -492,9 +595,7 @@ impl JetRule<p::Cholesky, [&Tensor; 1], ()> for Recurrence {
                 };
                 let left = l.base.triangular_solve(&residual, false, false)?;
                 let inner = l.base.triangular_solve(&left.t()?, false, false)?.t()?;
-                let phi = inner
-                    .tril(-1)?
-                    .add(&inner.diagonal(0, 0, 1)?.diag(0)?.affine(0.5, 0.)?)?;
+                let phi = phi(&inner)?;
                 l.put(n, Some(l.base.matmul(&phi)?));
             }
             l.finish(f)
@@ -572,9 +673,9 @@ impl JetRule<p::Eigh, [&Tensor; 1], ()> for Recurrence {
                     let b = v.base.t()?.matmul(&rhs)?;
                     let mut rot = b.mul(&inv_gap)?;
                     if let Some(d) = product_at(n, 1..n, &v, &v, |l, r| l.mul(r)?.sum(0))? {
-                        rot = rot.add(&d.affine(-0.5, 0.)?.diag(0)?)?;
+                        rot = rot.add(&diagonal_matrix(&d.affine(-0.5, 0.)?)?)?;
                     }
-                    s.put(n, Some(b.diagonal(0, 0, 1)?));
+                    s.put(n, Some(on_diagonal(&b)?.sum(0)?));
                     v.put(n, Some(v.base.matmul(&rot)?));
                 }
             }
@@ -636,6 +737,135 @@ impl JetRule<p::Svd, [&Tensor; 1], ()> for Recurrence {
                 vt.put(n, Some(dv));
             }
             Ok((u.finish(f)?, s.finish(f)?, vt.finish(f)?))
+        })
+    }
+}
+
+// With fixed pivots, P^T dA = dL U + L dU. The leading k by k
+// blocks determine the strict lower and upper parts independently.
+fn lu_delta(d: &Tensor, l: &Tensor, u: &Tensor) -> Result<(Tensor, Tensor)> {
+    let k = u.dim(0)?;
+    let top = |x: &Tensor| {
+        if x.dim(0)? == k {
+            Ok(x.clone())
+        } else {
+            x.narrow(0, 0, k)
+        }
+    };
+    let left = |x: &Tensor| {
+        if x.dim(1)? == k {
+            Ok(x.clone())
+        } else {
+            x.narrow(1, 0, k)
+        }
+    };
+    let y = top(l)?.triangular_solve(&top(d)?, false, true)?;
+    let right = |x: &Tensor| {
+        left(u)?.triangular_solve_with_options(
+            x,
+            TriangularOptions {
+                upper: true,
+                side: MatrixSide::Right,
+                ..Default::default()
+            },
+        )
+    };
+    let strict = right(&left(&y)?)?.tril(-1)?;
+    let du = y.sub(&strict.matmul(u)?)?;
+    let dl = if l.dim(0)? == k {
+        l.matmul(&strict)?
+    } else {
+        right(&d.sub(&l.matmul(&du)?)?)?
+    };
+    Ok((dl, du))
+}
+fn lu_pull(g: &Tensor, l: &Tensor, u: &Tensor, lower: bool) -> Result<Tensor> {
+    let (m, k, n) = (l.dim(0)?, u.dim(0)?, u.dim(1)?);
+    let lead = u.narrow(1, 0, k)?;
+    let direct = if lower && m > k {
+        Some(right_trans(&lead, g)?)
+    } else {
+        None
+    };
+    let dy = if let Some(v) = &direct {
+        Some(l.t()?.matmul(v)?.neg()?)
+    } else if lower {
+        None
+    } else {
+        Some(g.clone())
+    };
+    let ds = if let Some(y) = &dy {
+        y.matmul(&u.t()?)?.neg()?
+    } else {
+        l.t()?.matmul(g)?
+    };
+    let dz = right_trans(&lead, &ds.tril(-1)?)?;
+    let dz = if n > k {
+        dz.pad_with_zeros(1, 0, n - k)?
+    } else {
+        dz
+    };
+    let y = if let Some(v) = dy { dz.add(&v)? } else { dz };
+    let dx = left_trans(&l.narrow(0, 0, k)?, &y, true)?;
+    let dx = if m > k {
+        dx.pad_with_zeros(0, 0, m - k)?
+    } else {
+        dx
+    };
+    if let Some(v) = direct {
+        dx.add(&v)
+    } else {
+        Ok(dx)
+    }
+}
+impl JvpRule<p::Lu, [&Tensor; 1], ()> for Custom {
+    fn apply(
+        op: p::Lu,
+        [input]: [&Tensor; 1],
+        (): (),
+        frame: TransformFrame,
+    ) -> Result<(Tensor, Tensor, Tensor)> {
+        let (x, dx) = input.split_ad(frame);
+        Context::with_parent(|| {
+            let (p, l, u) = bind(op, [x], ())?;
+            let part = |lower: bool| {
+                let (pt, l, u) = (p.t()?, l.clone(), u.clone());
+                dx.clone().paired(x, move |d, pull| {
+                    if pull {
+                        return pt.t()?.matmul(&lu_pull(d, &l, &u, lower)?);
+                    }
+                    let (dl, du) = lu_delta(&pt.matmul(d)?, &l, &u)?;
+                    Ok(if lower { dl } else { du })
+                })
+            };
+            let (dl, du) = (part(true)?, part(false)?);
+            Ok((p, l.lift_ad(frame, dl)?, u.lift_ad(frame, du)?))
+        })
+    }
+}
+impl JetRule<p::Lu, [&Tensor; 1], ()> for Recurrence {
+    fn apply_jet(
+        _: p::Lu,
+        [x]: [&Tensor; 1],
+        (): (),
+        f: TransformFrame,
+        k: usize,
+    ) -> Result<(Tensor, Tensor, Tensor)> {
+        Context::with_parent(|| {
+            let a = Polynomial::read(x, f, k);
+            let (p, l, u) = a.base.lu()?;
+            let (mut l, mut u) = (Polynomial::new(l, k), Polynomial::new(u, k));
+            let pt = p.t()?;
+            for n in reachable(&a) {
+                let input = a.get(n).map(|d| pt.matmul(d)).transpose()?;
+                let cross = product_at(n, 1..n, &l, &u, Tensor::matmul)?;
+                if let Some(residual) = difference(input.as_ref(), cross)? {
+                    let (dl, du) = lu_delta(&residual, &l.base, &u.base)?;
+                    l.put(n, Some(dl));
+                    u.put(n, Some(du));
+                }
+            }
+            Ok((p, l.finish(f)?, u.finish(f)?))
         })
     }
 }

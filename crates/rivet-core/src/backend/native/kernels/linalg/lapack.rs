@@ -21,6 +21,7 @@ cpu_kernels! { KERNELS;
         Inv: Output(|[a], OpParams::None| real!(a, inv)),
         Det: Output(|[a], OpParams::None| real!(a, det)),
         Cholesky: Output(|[a], OpParams::None| real!(a, cholesky)),
+        Lu: Output(|[a], OpParams::None| real!(a, factors)),
         Qr: Output(|[a], OpParams::None| real!(a, qr)),
         Svd: Output(|[a], OpParams::None| real!(a, svd)),
         Eigh: Output(|[a], OpParams::None| real!(a, eigh)),
@@ -85,6 +86,39 @@ impl<T: LinearFloat> Matrix<T> {
             .try_into()
             .map_err(|_| Error::ShapeElementCountOverflow)
     }
+}
+
+fn dimensions<T>(m: usize, n: usize, a: &[T]) -> Result<()> {
+    if m > LapackInt::MAX as usize
+        || n > LapackInt::MAX as usize
+        || m.checked_mul(n) != Some(a.len())
+    {
+        return Err(Error::ShapeElementCountOverflow);
+    }
+    Ok(())
+}
+
+/// Dense row-major routines shared by the native kernels and PJRT CPU handlers.
+pub(crate) trait Factor: Sized {
+    fn potrf(n: usize, a: &mut [Self]) -> Result<()>;
+    fn syev(n: usize, a: &mut [Self], w: &mut [Self]) -> Result<()>;
+    fn getrf(
+        m: usize,
+        n: usize,
+        a: &mut [Self],
+        p: &mut [Self],
+        l: &mut [Self],
+        u: &mut [Self],
+    ) -> Result<()>;
+    fn geqrf(m: usize, n: usize, a: &mut [Self], r: &mut [Self]) -> Result<()>;
+    fn gesvd(
+        m: usize,
+        n: usize,
+        a: &mut [Self],
+        u: &mut [Self],
+        s: &mut [Self],
+        vt: &mut [Self],
+    ) -> Result<()>;
 }
 
 macro_rules! lapack {
@@ -183,135 +217,229 @@ macro_rules! lapack {
             }
 
             fn cholesky(mut self) -> Result<Tensor> {
-                let n = self.square()?;
-                if n > 0 {
-                    // SAFETY: data owns the entire n by n matrix with row stride n.
-                    let info = unsafe {
-                        $potrf(
-                            LAPACK_ROW_MAJOR,
-                            b'L' as _,
-                            n,
-                            self.data.as_mut_slice().as_mut_ptr(),
-                            n,
-                        )
-                    };
-                    if info > 0 {
-                        return Err(Error::NotPositiveDefinite {
-                            minor: info as usize,
-                        });
-                    }
-                    check(stringify!($potrf), info)?;
-                    for (i, row) in self
-                        .data
-                        .as_mut_slice()
-                        .chunks_exact_mut(self.n)
-                        .enumerate()
-                    {
-                        row[i + 1..].fill(0.);
-                    }
-                }
+                self.square()?;
+                <$t>::potrf(self.n, self.data.as_mut_slice())?;
                 finish(self.data, [self.n, self.n])
             }
-
+            fn factors(mut self) -> Result<(Tensor, Tensor, Tensor)> {
+                let (m, n) = (self.m, self.n);
+                let k = m.min(n);
+                let mut p = zeros(m.checked_mul(m).ok_or(Error::ShapeElementCountOverflow)?)?;
+                let mut l = zeros(m * k)?;
+                let mut u = zeros(k * n)?;
+                <$t>::getrf(
+                    m,
+                    n,
+                    self.data.as_mut_slice(),
+                    p.as_mut_slice(),
+                    l.as_mut_slice(),
+                    u.as_mut_slice(),
+                )?;
+                Ok((finish(p, [m, m])?, finish(l, [m, k])?, finish(u, [k, n])?))
+            }
             fn eigh(mut self) -> Result<(Tensor, Tensor)> {
-                let n = self.square()?;
+                self.square()?;
                 let mut w = zeros(self.n)?;
-                if n > 0 {
-                    // SAFETY: the matrix has n rows of n values, w has n entries.
-                    check(stringify!($syev), unsafe {
-                        $syev(
-                            LAPACK_ROW_MAJOR,
-                            b'V' as _,
-                            b'L' as _,
-                            n,
-                            self.data.as_mut_slice().as_mut_ptr(),
-                            n,
-                            w.as_mut_slice().as_mut_ptr(),
-                        )
-                    })?;
-                }
+                <$t>::syev(self.n, self.data.as_mut_slice(), w.as_mut_slice())?;
                 Ok((finish(w, [self.n])?, finish(self.data, [self.n, self.n])?))
             }
-
             fn qr(mut self) -> Result<(Tensor, Tensor)> {
                 let (m, n) = (self.m, self.n);
                 let k = m.min(n);
                 let mut r = zeros(k * n)?;
-                if k > 0 {
-                    let mut tau = zeros(k)?;
-                    let a = self.data.as_mut_slice();
-                    // SAFETY: inference checked LP64 dimensions. A has m rows of
-                    // n elements, tau holds k reflectors and R has k rows.
-                    check(stringify!($geqrf), unsafe {
-                        $geqrf(
-                            LAPACK_ROW_MAJOR,
-                            m as _,
-                            n as _,
-                            a.as_mut_ptr(),
-                            n as _,
-                            tau.as_mut_slice().as_mut_ptr(),
-                        )
-                    })?;
-                    for i in 0..k {
-                        let upper = i * n + i..(i + 1) * n;
-                        r.as_mut_slice()[upper.clone()].copy_from_slice(&a[upper]);
-                    }
-                    // SAFETY: orgqr uses the first k columns and the original
-                    // row stride n. The reflector array is unchanged.
-                    check(stringify!($orgqr), unsafe {
-                        $orgqr(
-                            LAPACK_ROW_MAJOR,
-                            m as _,
-                            k as _,
-                            k as _,
-                            a.as_mut_ptr(),
-                            n as _,
-                            tau.as_ptr(),
-                        )
-                    })?;
-                }
+                <$t>::geqrf(m, n, self.data.as_mut_slice(), r.as_mut_slice())?;
                 let q = if k == n || k == 0 {
                     self.data
                 } else {
-                    let mut q = AlignedBufferBuilder::new(m * k)?;
-                    for row in self.data.chunks_exact(n) {
-                        q.extend_from_slice(&row[..k])?;
-                    }
-                    q.finish()?
+                    AlignedBuffer::from_slice(&self.data[..m * k])?
                 };
                 Ok((finish(q, [m, k])?, finish(r, [k, n])?))
             }
-
             fn svd(mut self) -> Result<(Tensor, Tensor, Tensor)> {
                 let (m, n) = (self.m, self.n);
                 let k = m.min(n);
                 let mut u = zeros(m * k)?;
                 let mut s = zeros(k)?;
                 let mut vt = zeros(k * n)?;
+                <$t>::gesvd(
+                    m,
+                    n,
+                    self.data.as_mut_slice(),
+                    u.as_mut_slice(),
+                    s.as_mut_slice(),
+                    vt.as_mut_slice(),
+                )?;
+                Ok((finish(u, [m, k])?, finish(s, [k])?, finish(vt, [k, n])?))
+            }
+        }
+
+        impl Factor for $t {
+            fn potrf(n: usize, a: &mut [Self]) -> Result<()> {
+                dimensions(n, n, a)?;
+                if n == 0 {
+                    return Ok(());
+                }
+                // SAFETY: a is an owned writable n by n row-major matrix.
+                let info =
+                    unsafe { $potrf(LAPACK_ROW_MAJOR, b'L' as _, n as _, a.as_mut_ptr(), n as _) };
+                if info > 0 {
+                    return Err(Error::NotPositiveDefinite {
+                        minor: info as usize,
+                    });
+                }
+                check(stringify!($potrf), info)?;
+                for (i, row) in a.chunks_exact_mut(n).enumerate() {
+                    row[i + 1..].fill(0.);
+                }
+                Ok(())
+            }
+            fn syev(n: usize, a: &mut [Self], w: &mut [Self]) -> Result<()> {
+                dimensions(n, n, a)?;
+                assert_eq!(w.len(), n);
+                if n == 0 {
+                    return Ok(());
+                }
+                // SAFETY: the square matrix and eigenvalue vector have checked lengths.
+                check(stringify!($syev), unsafe {
+                    $syev(
+                        LAPACK_ROW_MAJOR,
+                        b'V' as _,
+                        b'L' as _,
+                        n as _,
+                        a.as_mut_ptr(),
+                        n as _,
+                        w.as_mut_ptr(),
+                    )
+                })
+            }
+            fn getrf(
+                m: usize,
+                n: usize,
+                a: &mut [Self],
+                p: &mut [Self],
+                l: &mut [Self],
+                u: &mut [Self],
+            ) -> Result<()> {
+                dimensions(m, n, a)?;
+                let k = m.min(n);
+                dimensions(m, m, p)?;
+                assert_eq!((l.len(), u.len()), (m * k, k * n));
+                let mut piv = zeros::<LapackInt>(k)?;
                 if k > 0 {
-                    let mut superb = zeros(k)?;
-                    // SAFETY: reduced SVD writes m by k U, k singular values,
-                    // k by n Vt and at most k-1 superdiagonal values. Each
-                    // allocation is distinct and uses its row width as stride.
-                    check(stringify!($gesvd), unsafe {
-                        $gesvd(
+                    // SAFETY: a contains m rows of width n and piv has k entries.
+                    let info = unsafe {
+                        $getrf(
                             LAPACK_ROW_MAJOR,
-                            b'S' as _,
-                            b'S' as _,
                             m as _,
                             n as _,
-                            self.data.as_mut_slice().as_mut_ptr(),
+                            a.as_mut_ptr(),
                             n as _,
-                            s.as_mut_slice().as_mut_ptr(),
-                            u.as_mut_slice().as_mut_ptr(),
-                            k as _,
-                            vt.as_mut_slice().as_mut_ptr(),
-                            n as _,
-                            superb.as_mut_slice().as_mut_ptr(),
+                            piv.as_mut_slice().as_mut_ptr(),
                         )
-                    })?;
+                    };
+                    // A zero pivot still gives a valid factorization of a singular matrix.
+                    if info < 0 {
+                        check(stringify!($getrf), info)?;
+                    }
                 }
-                Ok((finish(u, [m, k])?, finish(s, [k])?, finish(vt, [k, n])?))
+                let mut perm: Vec<_> = (0..m).collect();
+                for (i, &j) in piv.iter().enumerate() {
+                    perm.swap(i, j as usize - 1);
+                }
+                p.fill(0.);
+                for (i, &j) in perm.iter().enumerate() {
+                    p[j * m + i] = 1.;
+                    for col in 0..k {
+                        l[i * k + col] = if i > col {
+                            a[i * n + col]
+                        } else if i == col {
+                            1.
+                        } else {
+                            0.
+                        };
+                    }
+                }
+                for i in 0..k {
+                    u[i * n..i * n + i].fill(0.);
+                    u[i * n + i..(i + 1) * n].copy_from_slice(&a[i * n + i..(i + 1) * n]);
+                }
+                Ok(())
+            }
+            fn geqrf(m: usize, n: usize, a: &mut [Self], r: &mut [Self]) -> Result<()> {
+                dimensions(m, n, a)?;
+                let k = m.min(n);
+                assert_eq!(r.len(), k * n);
+                if k == 0 {
+                    return Ok(());
+                }
+                let mut tau = zeros(k)?;
+                // SAFETY: a contains m rows of width n and tau holds k reflectors.
+                check(stringify!($geqrf), unsafe {
+                    $geqrf(
+                        LAPACK_ROW_MAJOR,
+                        m as _,
+                        n as _,
+                        a.as_mut_ptr(),
+                        n as _,
+                        tau.as_mut_slice().as_mut_ptr(),
+                    )
+                })?;
+                for i in 0..k {
+                    r[i * n..i * n + i].fill(0.);
+                    r[i * n + i..(i + 1) * n].copy_from_slice(&a[i * n + i..(i + 1) * n]);
+                }
+                // SAFETY: orgqr reads the first k columns with the original stride n.
+                check(stringify!($orgqr), unsafe {
+                    $orgqr(
+                        LAPACK_ROW_MAJOR,
+                        m as _,
+                        k as _,
+                        k as _,
+                        a.as_mut_ptr(),
+                        n as _,
+                        tau.as_ptr(),
+                    )
+                })?;
+                if k < n {
+                    for i in 1..m {
+                        a.copy_within(i * n..i * n + k, i * k);
+                    }
+                }
+                Ok(())
+            }
+            fn gesvd(
+                m: usize,
+                n: usize,
+                a: &mut [Self],
+                u: &mut [Self],
+                s: &mut [Self],
+                vt: &mut [Self],
+            ) -> Result<()> {
+                dimensions(m, n, a)?;
+                let k = m.min(n);
+                assert_eq!((u.len(), s.len(), vt.len()), (m * k, k, k * n));
+                if k == 0 {
+                    return Ok(());
+                }
+                let mut superb = zeros(k)?;
+                // SAFETY: checked reduced outputs and k entries of scratch storage.
+                check(stringify!($gesvd), unsafe {
+                    $gesvd(
+                        LAPACK_ROW_MAJOR,
+                        b'S' as _,
+                        b'S' as _,
+                        m as _,
+                        n as _,
+                        a.as_mut_ptr(),
+                        n as _,
+                        s.as_mut_ptr(),
+                        u.as_mut_ptr(),
+                        k as _,
+                        vt.as_mut_ptr(),
+                        n as _,
+                        superb.as_mut_slice().as_mut_ptr(),
+                    )
+                })
             }
         }
     };

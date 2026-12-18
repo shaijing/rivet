@@ -11,6 +11,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(inv, module)?)?;
     module.add_function(wrap_pyfunction!(det, module)?)?;
     module.add_function(wrap_pyfunction!(cholesky, module)?)?;
+    module.add_function(wrap_pyfunction!(lu, module)?)?;
     module.add_function(wrap_pyfunction!(qr, module)?)?;
     module.add_function(wrap_pyfunction!(svd, module)?)?;
     module.add_function(wrap_pyfunction!(eigh, module)?)?;
@@ -311,6 +312,13 @@ macro_rules! decomposition {
         }
     };
 }
+decomposition!(
+    /// Partial pivoting LU with A = P @ L @ U.
+    lu,
+    p,
+    l,
+    u
+);
 decomposition!(
     /// Reduced QR factorization (Q, R).
     qr,

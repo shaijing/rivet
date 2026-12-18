@@ -1,24 +1,10 @@
 //! Row-major CPU FFI for left/right triangular solves, with broadcast
 //! and vector reshaping handled by StableHLO before the call.
 use crate::{MatrixSide, TriangularOptions};
-use once_cell::sync::OnceCell;
 use rivet_blas_sys::cblas::prelude::*;
-use rivet_pjrt::{PjrtClient, ffi::*};
+use rivet_pjrt::ffi::*;
 
-/// Shared CPU runtime for both JIT and eager primitives, including standalone
-/// modules exported with the CPU lowering target.
-pub fn cpu_client() -> rivet_pjrt::Result<PjrtClient> {
-    static CLIENT: OnceCell<PjrtClient> = OnceCell::new();
-    CLIENT
-        .get_or_try_init(|| -> rivet_pjrt::Result<_> {
-            let client = PjrtClient::cpu()?;
-            client.register_cpu_handler::<Trsm>()?;
-            Ok(client)
-        })
-        .cloned()
-}
-
-struct Trsm;
+pub(super) struct Trsm;
 impl CpuHandler for Trsm {
     const NAME: &'static str = crate::ir::TRSM_TARGET;
     fn execute(frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {

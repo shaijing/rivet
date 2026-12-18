@@ -114,6 +114,17 @@ pub(super) fn attributes(params: &OpParams) -> Result<AttributeDict> {
         keep,
     };
     match params {
+        OpParams::Offset(v) => a.set(ident!("offset"), axes(&[*v], false)),
+        OpParams::Narrow { dim, start, len } => {
+            a.set(ident!("dim"), axes(&[*dim], false));
+            a.set(ident!("start"), Count(*start));
+            a.set(ident!("len"), Count(*len));
+        }
+        OpParams::PadAxis { dim, left, right } => {
+            a.set(ident!("dim"), axes(&[*dim], false));
+            a.set(ident!("left"), Count(*left));
+            a.set(ident!("right"), Count(*right));
+        }
         OpParams::Triangular { options } => {
             a.set(ident!("triangular"), Count(options.flags() as usize))
         }
@@ -161,11 +172,37 @@ pub(super) fn decode(a: &AttributeDict) -> Result<OpParams> {
             .and_then(crate::TriangularOptions::from_flags)
             .ok_or_else(|| invalid("invalid triangular options"))?;
         OpParams::Triangular { options }
+    } else if let Some(d) = a.get::<Axes>(&ident!("offset")) {
+        let [v] = d.dims[..] else {
+            return Err(invalid("expected offset"));
+        };
+        OpParams::Offset(v as isize)
     } else if let Some(d) = a.get::<Axes>(&ident!("dim")) {
         let [n] = d.dims[..] else {
             return Err(invalid("expected a single axis"));
         };
-        OpParams::Dim(n as isize)
+        let dim = n as isize;
+        if let Some(start) = a.get::<Count>(&ident!("start")) {
+            OpParams::Narrow {
+                dim,
+                start: start.0,
+                len: a
+                    .get::<Count>(&ident!("len"))
+                    .ok_or_else(|| invalid("expected len"))?
+                    .0,
+            }
+        } else if let Some(left) = a.get::<Count>(&ident!("left")) {
+            OpParams::PadAxis {
+                dim,
+                left: left.0,
+                right: a
+                    .get::<Count>(&ident!("right"))
+                    .ok_or_else(|| invalid("expected right"))?
+                    .0,
+            }
+        } else {
+            OpParams::Dim(dim)
+        }
     } else if let Some(d) = a.get::<Axes>(&ident!("dims")) {
         OpParams::Dims(dims(d))
     } else if let Some(d) = a.get::<Axes>(&ident!("reduce")) {

@@ -111,7 +111,7 @@ impl Device {
         match self {
             Self::Cpu => CpuDevice.supported_dtypes(op),
             #[cfg(feature = "xla")]
-            Self::Xla(_) => crate::backend::xla::supported_dtypes(op),
+            Self::Xla(location) => crate::backend::xla::supported_dtypes(op, *location),
             #[cfg(feature = "cuda")]
             Self::Cuda(index) => cuda::CudaDevice::new(*index).supported_dtypes(op),
         }
