@@ -138,9 +138,7 @@ impl Storage {
         match self {
             Self::Cpu(storage) => Ok(Self::Cpu(BackendStorage::to_dtype(storage, layout, dtype)?)),
             #[cfg(feature = "xla")]
-            Self::Xla(_) => Err(crate::Error::UnsupportedBackendOperation {
-                op: "XLA cast (use JIT)",
-            }),
+            Self::Xla(x) => x.copy_view(layout, dtype),
             #[cfg(feature = "cuda")]
             Self::Cuda(gpu) => Ok(gpu.to_dtype(layout, dtype)?.storage()),
         }

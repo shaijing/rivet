@@ -235,12 +235,24 @@ fn main() -> Result<()> {
 }
 ```
 
-PJRT owns the physical layout. Tensor views describe logical row-major
-elements and can be downloaded with `cpu()`. A sliced, transposed or reshaped
-view that no longer matches the complete buffer must be materialized with
-`force_contiguous()` before execution. Explicit materialization and independent
-copies currently stage through host memory. Use `cpu()` for NumPy access.
-Exclusive mutable access is unavailable for PJRT allocations.
+PJRT controls the physical layout. Rust reports `StorageLayout::Opaque`
+and Python reports `tensor.storage_layout == "opaque"`. Strides and offsets
+index the logical row-major sequence. They cannot be used for pointer access.
+
+JIT calls, executables and `client.put` share matching complete buffers.
+For other views they automatically run a cached StableHLO program on the
+same device. Dense ranges and permutations use reshape, slice and transpose.
+General strides, including broadcasts and overlapping windows, use gather.
+Rust's `pjrt_buffer()` borrows only an exact buffer. Use `to_pjrt_buffer()`
+to share or materialize a view.
+
+On the same PJRT device, `copy()` preserves the backing shape and view,
+`force_contiguous()` packs logical elements and dtype conversion can pack
+and convert together. These operations keep tensor data on the device.
+Use `cpu()` for NumPy or native mutable access. Rust's
+`try_into_exclusive()` requires unique native CPU storage and provably
+non-overlapping elements. `supports_exclusive()` checks only the backend
+and layout. Python's `ExclusiveTensor(t.cpu())` creates a private dense copy.
 
 ## Device-resident PJRT buffers
 

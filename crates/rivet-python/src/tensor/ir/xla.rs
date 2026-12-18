@@ -24,6 +24,17 @@ fn error(err: xla::Error) -> PyErr {
 struct XlaBuffer(xla::XlaBuffer);
 
 #[pymethods]
+impl PyTensor {
+    /// Share an exact PJRT allocation or pack the view on its current XLA device.
+    fn to_pjrt_buffer(&self, py: Python<'_>) -> PyResult<XlaBuffer> {
+        let buffer = py
+            .detach(|| self.inner.to_pjrt_buffer())
+            .map_err(input_error)?;
+        Ok(XlaBuffer(buffer.into()))
+    }
+}
+
+#[pymethods]
 impl XlaBuffer {
     fn spec<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         spec_dict(py, self.0.spec())

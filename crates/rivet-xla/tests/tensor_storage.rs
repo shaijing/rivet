@@ -15,6 +15,9 @@ fn check(client: XlaClient, location: DeviceLocation) -> Result<()> {
     assert!(x.cpu_view().is_err());
     assert!(x.to_vec::<f32>().is_err());
     assert!(x.is_uniquely_owned());
+    assert_eq!(x.storage_layout()?, rivet_core::StorageLayout::Opaque);
+    assert!(!x.supports_exclusive());
+    assert!(rivet_core::ExclusiveTensor::copy_from_tensor(&x).is_err());
     let buf = client.put(&x)?;
     assert!(!x.is_uniquely_owned());
     let alias = buf.to_device_tensor()?;
@@ -30,6 +33,34 @@ fn check(client: XlaClient, location: DeviceLocation) -> Result<()> {
     let copy = y.copy()?;
     assert!(!copy.same_storage(&y));
     assert_eq!(copy.cpu()?.to_vec::<f32>()?, [2., 5., 3., 6.]);
+    let square = client.jit(|xs| xs[0].square());
+    for view in [
+        x.t()?,
+        x.narrow(0, 1, 1)?,
+        x.reshape(6)?,
+        y.clone(),
+        x.narrow(0, 0, 1)?.broadcast_as((4, 3))?,
+        x.reshape(6)?.unfold(0, 3, 1)?,
+        x.narrow(0, 0, 0)?,
+        x.get(0)?.get(1)?,
+    ] {
+        let host = view.cpu()?;
+        let packed = client.put(&view)?.to_device_tensor()?;
+        assert_eq!(packed.spec(), view.spec());
+        assert_eq!(packed.cpu()?.to_vec::<f32>()?, host.to_vec::<f32>()?);
+        let cast = view.to_dtype(DType::F64)?;
+        assert_eq!(cast.device(), d);
+        assert_eq!(
+            cast.cpu()?.to_vec::<f64>()?,
+            host.to_dtype(DType::F64)?.to_vec::<f64>()?
+        );
+        let result = square.call(std::slice::from_ref(&view))?;
+        assert_eq!(result.spec(), view.spec());
+        assert_eq!(
+            result.cpu()?.to_vec::<f32>()?,
+            host.square()?.to_vec::<f32>()?
+        );
+    }
     let exe = client.compile(&make_ir(
         |xs| xs[0].square(),
         std::slice::from_ref(x.spec()),

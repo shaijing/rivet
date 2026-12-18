@@ -399,9 +399,21 @@ def test_xla_tensor_storage(platform):
     assert x.device_index == (None if platform == "cpu" else 0)
     assert x.same_device(x.to_device(device))
     assert x.same_storage(client.put(x).to_device_tensor())
+    assert x.same_storage(x.to_pjrt_buffer().to_device_tensor())
     assert not x.same_storage(x.copy_to(device))
     host = x.cpu()
     assert host.backend == "native"
+    assert x.storage_layout == "opaque"
+    assert x.is_provably_non_overlapping()
+    assert not x.supports_exclusive()
+    with pytest.raises(ValueError, match="native CPU"):
+        rv.ExclusiveTensor(x)
+    assert host.storage_layout == "strided"
+    assert host.supports_exclusive()
+    assert rv.ExclusiveTensor(host).storage_layout == "strided"
+    repeated = host.narrow(0, 0, 1).broadcast_to((3, 2))
+    assert not repeated.is_provably_non_overlapping()
+    assert not repeated.supports_exclusive()
     assert not x.same_device(host)
     assert x.same_location(host) == (platform == "cpu")
     if platform == "cuda" and rv.cuda.is_available():
@@ -419,8 +431,18 @@ def test_xla_tensor_storage(platform):
     assert (y.device, z.device) == (device, device)
     assert square.cache_info().hits == 1
     np.testing.assert_array_equal(z.cpu().numpy(), host.numpy() ** 4)
-    np.testing.assert_array_equal(
-        square(x.t().force_contiguous()).cpu().numpy(), host.numpy().T ** 2
-    )
+    np.testing.assert_array_equal(square(x.t()).cpu().numpy(), host.numpy().T ** 2)
     assert square(host).device == "cpu"
     assert square.cache_info().size == 2
+    view = x.narrow(0, 1, 1).broadcast_to((3, 2))
+    expected = np.tile(host.numpy()[1], (3, 1))
+    for packed in [
+        client.put(view).to_device_tensor(),
+        view.to_pjrt_buffer().to_device_tensor(),
+        view.force_contiguous(),
+        view.astype("float64"),
+    ]:
+        assert packed.device == device
+        assert packed.is_contiguous()
+        np.testing.assert_array_equal(packed.cpu().numpy(), expected)
+    np.testing.assert_array_equal(square(view).cpu().numpy(), expected**2)

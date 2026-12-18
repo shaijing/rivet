@@ -2,6 +2,8 @@
 //! Context-bound handles never enter tensors or the frozen execution plan.
 mod dialect;
 mod hlo;
+#[cfg(feature = "xla")]
+pub(crate) use hlo::view_module;
 pub(crate) mod rules;
 use crate::{
     DiffValue, Error, OpId, OpParams, Result, Tensor, TensorId, TensorSpec,

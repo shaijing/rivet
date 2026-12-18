@@ -40,6 +40,11 @@ impl PyExclusiveTensor {
     }
 
     #[getter]
+    fn storage_layout(&self) -> PyResult<&'static str> {
+        Ok(self.inner()?.storage_layout().name())
+    }
+
+    #[getter]
     fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.inner()?.stride().iter().copied())
     }

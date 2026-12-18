@@ -86,3 +86,37 @@ fn layout_borrows_the_spec_and_preserves_offsets_across_ownership_changes() -> R
     assert_eq!(spec.device, Device::Cpu);
     Ok(())
 }
+
+#[test]
+fn exclusive_access_requires_non_overlapping_native_storage() -> Result<()> {
+    use rivet_core::{ExclusiveTensor, StorageLayout};
+    let views = [
+        Tensor::arange(0i32, 3, &Device::Cpu)?.broadcast_as((2, 3))?,
+        Tensor::arange(0i32, 6, &Device::Cpu)?.unfold(0, 3, 1)?,
+    ];
+    for view in views {
+        assert!(view.is_uniquely_owned());
+        assert_eq!(
+            view.storage_layout()?,
+            StorageLayout::Strided(view.layout()?)
+        );
+        assert!(!view.supports_exclusive());
+        let view = view.try_into_exclusive().expect_err("overlapping elements");
+        let private = ExclusiveTensor::copy_from_tensor(&view)?;
+        assert_eq!(
+            private.storage_layout(),
+            StorageLayout::Strided(private.layout())
+        );
+        assert!(private.layout().is_contiguous());
+    }
+    let views = [
+        Tensor::arange(0i32, 6, &Device::Cpu)?.unfold(0, 2, 3)?,
+        Tensor::arange(0i32, 6, &Device::Cpu)?.narrow(0, 0, 0)?,
+    ];
+    for view in views {
+        assert!(view.supports_exclusive());
+        view.try_into_exclusive()
+            .expect("unique non-overlapping view");
+    }
+    Ok(())
+}

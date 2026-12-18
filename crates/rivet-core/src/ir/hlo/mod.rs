@@ -82,15 +82,7 @@ impl FrozenProgram {
             types[..self.inputs].to_vec(),
             self.outputs.iter().map(|&i| types[i]).collect(),
         );
-        let func = FuncOp::new(&mut ctx, "main".into(), signature)
-            .map_err(|e| Error::Ir(e.disp(&ctx).to_string()))?;
-        let block = func
-            .entry_block(&ctx)
-            .ok_or_else(|| invalid("missing StableHLO entry"))?;
-        let body = module
-            .body_block(&ctx)
-            .ok_or_else(|| invalid("missing StableHLO module body"))?;
-        func.get_operation().insert_at_back(body, &ctx);
+        let (func, block) = main_func(&mut ctx, &module, signature)?;
         let mut values = vec![None; types.len()];
         for (slot, arg) in values.iter_mut().zip(func.arguments(&ctx)) {
             *slot = Some(arg)
@@ -126,14 +118,39 @@ impl FrozenProgram {
             .iter()
             .map(|&i| read(values[i]))
             .collect::<Result<_>>()?;
-        ReturnOp::new_many(&mut ctx, outputs)
-            .get_operation()
-            .insert_at_back(block, &ctx);
-        verify_module_fast(&ctx, module.get_operation())
-            .map_err(|e| Error::Ir(format!("StableHLO verification: {}", e.disp(&ctx))))?;
-        stablehlo::mlir::export(&ctx, &module)
-            .map_err(|e| Error::Ir(format!("StableHLO export: {e}")))
+        export(&mut ctx, &module, block, outputs)
     }
+}
+
+fn main_func(
+    ctx: &mut Context,
+    module: &ModuleOp,
+    signature: TypeHandle,
+) -> Result<(FuncOp, Ptr<BasicBlock>)> {
+    let func = FuncOp::new(ctx, "main".into(), signature)
+        .map_err(|e| Error::Ir(e.disp(ctx).to_string()))?;
+    let block = func
+        .entry_block(ctx)
+        .ok_or_else(|| invalid("missing StableHLO entry"))?;
+    let body = module
+        .body_block(ctx)
+        .ok_or_else(|| invalid("missing StableHLO module body"))?;
+    func.get_operation().insert_at_back(body, ctx);
+    Ok((func, block))
+}
+
+fn export(
+    ctx: &mut Context,
+    module: &ModuleOp,
+    block: Ptr<BasicBlock>,
+    outputs: Vec<Value>,
+) -> Result<String> {
+    ReturnOp::new_many(ctx, outputs)
+        .get_operation()
+        .insert_at_back(block, ctx);
+    verify_module_fast(ctx, module.get_operation())
+        .map_err(|e| Error::Ir(format!("StableHLO verification: {}", e.disp(ctx))))?;
+    stablehlo::mlir::export(ctx, module).map_err(|e| Error::Ir(format!("StableHLO export: {e}")))
 }
 
 struct Lower<'a> {
@@ -440,3 +457,8 @@ impl Lower<'_> {
         Ok(self.push(op))
     }
 }
+
+#[cfg(feature = "xla")]
+mod view;
+#[cfg(feature = "xla")]
+pub(crate) use view::view_module;

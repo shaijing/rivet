@@ -47,7 +47,7 @@ pub use transform::{TraceId, TransformContext, TransformFrame, TransformKind};
 
 pub use device::{BackendKind, Device, DeviceLocation};
 pub use dtype::{DType, TensorElement, WithDType};
-pub use layout::{Layout, LayoutRef, StridedLayout};
+pub use layout::{Layout, LayoutRef, StorageLayout, StridedLayout};
 pub use ops::{
     AdvancedIndex, ConvOptions, FftNorm, GridIndexing, GridPadding, GridSampleOptions,
     LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions, ResizeMode, ResizeOptions,
@@ -158,9 +158,16 @@ pub struct ExclusiveTensor {
 }
 
 impl ExclusiveTensor {
-    /// Copy logical elements into a private contiguous allocation. Call
+    /// Copy native CPU elements into a private contiguous allocation. Call
     /// Tensor::try_into_exclusive to transfer unique storage without copying.
     pub fn copy_from_tensor(source: &Tensor) -> crate::Result<Self> {
+        source.require_concrete()?;
+        if !source.storage()?.can_transfer_exclusively() {
+            return Err(crate::Error::InvalidArgument {
+                op: "copy_from_tensor",
+                reason: "exclusive access requires native CPU storage (call cpu() first)",
+            });
+        }
         source
             .copy_to(source.device())?
             .try_into_exclusive()
@@ -192,6 +199,11 @@ impl ExclusiveTensor {
 
     pub fn layout(&self) -> LayoutRef<'_> {
         self.value.layout(&self.spec)
+    }
+
+    /// Exclusive values always have writable, non-overlapping strided storage.
+    pub fn storage_layout(&self) -> StorageLayout<'_> {
+        StorageLayout::Strided(self.layout())
     }
 
     pub fn stride(&self) -> &[usize] {

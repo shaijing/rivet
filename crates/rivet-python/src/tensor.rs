@@ -371,7 +371,22 @@ impl PyTensor {
         PyTuple::new(py, self.inner.dims().iter().copied())
     }
 
-    /// Strides in elements.
+    #[getter]
+    fn storage_layout(&self) -> PyResult<&'static str> {
+        Ok(self.inner.storage_layout().map_err(input_error)?.name())
+    }
+    fn supports_exclusive(&self) -> bool {
+        self.inner.supports_exclusive()
+    }
+    fn is_provably_non_overlapping(&self) -> PyResult<bool> {
+        Ok(self
+            .inner
+            .layout()
+            .map_err(input_error)?
+            .is_provably_non_overlapping())
+    }
+
+    /// Logical strides in elements.
     #[getter]
     fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(

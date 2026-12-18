@@ -1,7 +1,24 @@
 use crate::error::{Error, Result};
 use crate::{Shape, StridedIndex};
 
-/// Element strides and offset relative to the backing allocation.
+/// Physical addressing exposed by a backend. Opaque allocations still have
+/// a logical LayoutRef for views, but it cannot address device memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageLayout<'a> {
+    Strided(LayoutRef<'a>),
+    Opaque,
+}
+
+impl StorageLayout<'_> {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Strided(_) => "strided",
+            Self::Opaque => "opaque",
+        }
+    }
+}
+
+/// Element strides and offset relative to the logical backing sequence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StridedLayout {
     stride: Vec<usize>,
@@ -154,6 +171,37 @@ impl<'a> LayoutRef<'a> {
 
     pub fn is_fortran_contiguous(self) -> bool {
         self.shape.is_fortran_contiguous(self.stride())
+    }
+
+    /// Prove that different logical indices address different elements.
+    /// Accept holes and permutations. Reject ambiguous interleaved strides
+    /// conservatively when the next stride cannot separate the inner spans.
+    pub fn is_provably_non_overlapping(self) -> bool {
+        if self.dims().contains(&0) || self.is_contiguous() || self.is_fortran_contiguous() {
+            return true;
+        }
+        let mut axes: Vec<_> = self
+            .stride()
+            .iter()
+            .copied()
+            .zip(self.dims().iter().copied())
+            .filter(|&(_, n)| n > 1)
+            .collect();
+        axes.sort_unstable();
+        let mut span = 0usize;
+        for (stride, n) in axes {
+            if stride <= span {
+                return false;
+            }
+            let Some(next) = stride
+                .checked_mul(n - 1)
+                .and_then(|delta| span.checked_add(delta))
+            else {
+                return false;
+            };
+            span = next;
+        }
+        true
     }
 
     /// Half-open storage range for a contiguous view, if representable.

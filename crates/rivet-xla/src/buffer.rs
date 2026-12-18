@@ -37,7 +37,7 @@ impl XlaBuffer {
 impl Target {
     pub(super) fn put(&self, x: &Tensor) -> Result<XlaBuffer> {
         let tensor = x.to_device(&self.device)?;
-        Ok(self.wrap(tensor.pjrt_buffer()?.clone()))
+        Ok(tensor.to_pjrt_buffer()?.into())
     }
 
     pub(super) fn put_bytes(&self, data: &[u8], dims: &[usize], dtype: DType) -> Result<XlaBuffer> {
@@ -45,14 +45,16 @@ impl Target {
             dims: dims.to_vec(),
             dtype: dtype.into(),
         };
-        Ok(self.wrap(self.client.put_bytes(data, spec)?))
+        Ok(self.client.put_bytes(data, spec)?.into())
     }
+}
 
-    pub(super) fn wrap(&self, inner: PjrtBuffer) -> XlaBuffer {
+impl From<PjrtBuffer> for XlaBuffer {
+    fn from(inner: PjrtBuffer) -> Self {
         let spec = TensorSpec::new(
             inner.spec().dims.clone(),
             inner.spec().dtype.into(),
-            self.device.clone(),
+            inner.device().into(),
         );
         XlaBuffer { inner, spec }
     }

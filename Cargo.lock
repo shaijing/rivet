@@ -6304,6 +6304,7 @@ dependencies = [
  "half",
  "libm",
  "mimalloc",
+ "once_cell",
  "pkg-config",
  "pliron",
  "py_literal",

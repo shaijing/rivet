@@ -12,6 +12,11 @@ impl Storage {
         #[cfg(feature = "xla")]
         if let Device::Xla(location) = device {
             use crate::backend::xla::XlaStorage;
+            if let Self::Xla(x) = self
+                && x.device() == *device
+            {
+                return x.copy_view(layout, x.dtype());
+            }
             if let Self::Cpu(cpu) = self {
                 return XlaStorage::upload(*location, cpu, layout);
             }

@@ -1,12 +1,27 @@
 //! PJRT owns the physical layout. Rivet strides address the logical row-major
 //! sequence returned by a host transfer, never a device pointer.
+pub mod cache;
 use super::native::CpuElement;
+use std::sync::LazyLock;
+
 use crate::{
     CpuStorage, CpuStorageRef, DType, Device, DeviceLocation, Error, LayoutRef, Result, Storage,
     Tensor,
 };
 use half::{bf16, f16};
 use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice};
+
+// Cache programs only. Aliases, inputs and execution results stay out of the cache.
+#[derive(Clone, PartialEq, Eq)]
+struct ViewKey {
+    device: PjrtDevice,
+    source: BufferSpec,
+    layout: crate::Layout,
+    dtype: DType,
+}
+
+static VIEWS: LazyLock<cache::Cache<ViewKey, rivet_pjrt::PjrtExecutable>> =
+    LazyLock::new(cache::Cache::new);
 
 macro_rules! buffer_types {
     ($($ty:ident: $variant:ident),+ $(,)?) => {
@@ -127,14 +142,40 @@ impl XlaStorage {
         Ok(Storage::Cpu(host))
     }
 
+    fn matches(&self, layout: LayoutRef<'_>) -> bool {
+        layout.dims() == self.buffer.spec().dims
+            && layout.contiguous_offsets() == Some((0, self.len))
+    }
+
+    fn materialize(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<PjrtBuffer> {
+        let key = ViewKey {
+            device: self.buffer.device(),
+            source: self.buffer.spec().clone(),
+            layout: layout.to_owned(),
+            dtype,
+        };
+        let program = VIEWS.get(&key, || -> Result<_> {
+            let text = crate::ir::view_module(&key.source.dims, self.dtype(), layout, dtype)?;
+            client(self.device().location())?
+                .compile_stablehlo(&text)
+                .map_err(Error::Pjrt)
+        })?;
+        let mut outputs = program
+            .run_buffers(std::slice::from_ref(&self.buffer))
+            .map_err(Error::Pjrt)?;
+        outputs
+            .pop()
+            .ok_or_else(|| Error::Ir("missing PJRT view result".into()))
+    }
+
+    pub(crate) fn copy_view(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Storage> {
+        Self::wrap(self.materialize(layout, dtype)?)
+    }
+
     pub(crate) fn copy_all(&self, layout: LayoutRef<'_>) -> Result<Storage> {
         layout.validate_for_storage(self.len)?;
-        let bytes = self.buffer.to_bytes().map_err(Error::Pjrt)?;
-        Self::wrap(
-            client(self.device().location())?
-                .put_bytes(&bytes, self.buffer.spec().clone())
-                .map_err(Error::Pjrt)?,
-        )
+        let full = crate::Layout::contiguous(self.buffer.spec().dims.as_slice());
+        self.copy_view(full.as_ref(), self.dtype())
     }
 }
 
@@ -145,20 +186,33 @@ impl Tensor {
         Self::from_exact_owned_storage(XlaStorage::wrap(buffer)?, shape)
     }
 
-    /// Borrow a complete, shape-matched buffer. Explicitly materialize views
-    /// with force_contiguous before handing them to a PJRT executable.
+    /// Borrow a PJRT handle only if it exactly represents the logical tensor.
     pub fn pjrt_buffer(&self) -> Result<&PjrtBuffer> {
+        let x = self.xla_storage()?;
+        if !x.matches(self.layout()?) {
+            return Err(Error::UnsupportedBackendOperation {
+                op: "borrow PJRT view (use to_pjrt_buffer)",
+            });
+        }
+        Ok(&x.buffer)
+    }
+
+    /// Share a complete buffer or materialize the logical view on its device.
+    pub fn to_pjrt_buffer(&self) -> Result<PjrtBuffer> {
+        let x = self.xla_storage()?;
+        let layout = self.layout()?;
+        if x.matches(layout) {
+            Ok(x.buffer.clone())
+        } else {
+            x.materialize(layout, x.dtype())
+        }
+    }
+
+    fn xla_storage(&self) -> Result<&XlaStorage> {
         self.require_concrete()?;
         let Storage::Xla(x) = self.storage()? else {
             return Err(Error::DeviceMismatch);
         };
-        if self.dims() != x.buffer.spec().dims
-            || self.layout()?.contiguous_offsets() != Some((0, x.len))
-        {
-            return Err(Error::UnsupportedBackendOperation {
-                op: "PJRT view input (call force_contiguous first)",
-            });
-        }
-        Ok(&x.buffer)
+        Ok(x)
     }
 }

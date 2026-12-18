@@ -1,8 +1,8 @@
 use crate::CpuStorageRef;
-use crate::Storage;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId, TensorRepr};
 use crate::{DType, Error, LayoutRef, Result, TensorElement};
+use crate::{Storage, StorageLayout};
 use crate::{bind, primitives};
 use std::sync::Arc;
 
@@ -90,13 +90,23 @@ impl Tensor {
         self.is_handle_unique() && self.is_storage_unique()
     }
 
+    /// Whether this view is eligible for exclusive access, independent of
+    /// outstanding aliases. Only try_into_exclusive proves unique ownership.
+    pub fn supports_exclusive(&self) -> bool {
+        let TensorRepr::Concrete(value) = &self.0.repr else {
+            return false;
+        };
+        value.storage.can_transfer_exclusively()
+            && value.layout(self.spec()).is_provably_non_overlapping()
+    }
+
     /// Atomically takes exclusive ownership of this tensor's backing storage.
     ///
     /// The operation uses `Arc::try_unwrap` for both reference-counted layers,
     /// so a concurrent clone or a view alias cannot pass a check-then-transfer
     /// race. Read-only or otherwise non-transferable storage is also rejected.
     pub fn try_into_exclusive(self) -> std::result::Result<ExclusiveTensor, Self> {
-        if !matches!(&self.0.repr,TensorRepr::Concrete(v) if v.storage.can_transfer_exclusively()) {
+        if !self.supports_exclusive() {
             return Err(self);
         }
 
@@ -123,7 +133,20 @@ impl Tensor {
         &self.spec().device
     }
 
-    /// The physical view is undefined for abstract inputs, even under nested transforms.
+    /// The physical addressing contract. Abstract tensors have no storage.
+    pub fn storage_layout(&self) -> Result<StorageLayout<'_>> {
+        let value = self.backing()?;
+        match &*value.storage {
+            Storage::Cpu(_) => Ok(StorageLayout::Strided(value.layout(self.spec()))),
+            #[cfg(feature = "cuda")]
+            Storage::Cuda(_) => Ok(StorageLayout::Strided(value.layout(self.spec()))),
+            #[cfg(feature = "xla")]
+            Storage::Xla(_) => Ok(StorageLayout::Opaque),
+        }
+    }
+
+    /// Logical element addressing. For opaque storage the strides refer to
+    /// the row-major value sequence, never to the physical device allocation.
     pub fn layout(&self) -> Result<LayoutRef<'_>> {
         self.backing().map(|value| value.layout(self.spec()))
     }

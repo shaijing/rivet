@@ -1,11 +1,11 @@
 //! Synchronous, single-device execution of static Rivet programs on OpenXLA CPU or CUDA 13.
+use rivet_core::backend::xla::cache;
 use rivet_core::{DType, Device, FrozenProgram, Program, Tensor, TensorSpec};
 use rivet_pjrt::{PjrtClient, PjrtExecutable};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 mod buffer;
-mod cache;
 mod jit;
 
 pub use buffer::XlaBuffer;
@@ -234,7 +234,7 @@ impl XlaExecutable {
             .executable
             .run_refs(inputs.iter().map(|x| &x.inner))?
             .into_iter()
-            .map(|b| self.target.wrap(b))
+            .map(XlaBuffer::from)
             .collect())
     }
 }

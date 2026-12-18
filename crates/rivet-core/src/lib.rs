@@ -30,7 +30,7 @@ pub use tensor::{
     ExactOutput, ExclusiveTensor, FftNorm, Generator, GridIndexing, GridPadding, GridSampleOptions,
     InferredTensor, Layout, LayoutRef, LinspaceElement, MatrixSide, PadMode, PaddingSide,
     Pool2dOptions, RangeElement, ResizeMode, ResizeOptions, Shape, SpatialLayout, StftOptions,
-    Storage, StridedIndex, StridedLayout, Tensor, TensorDimIter, TensorElement, TensorId,
-    TensorIndex, TensorSpec, TraceId, TransformContext, TransformFrame, TransformKind,
+    Storage, StorageLayout, StridedIndex, StridedLayout, Tensor, TensorDimIter, TensorElement,
+    TensorId, TensorIndex, TensorSpec, TraceId, TransformContext, TransformFrame, TransformKind,
     TriangularOptions, WithDType, givens_rotation, random,
 };
