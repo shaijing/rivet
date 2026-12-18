@@ -536,6 +536,30 @@ The optional `--threads` setting controls BLAS, OpenMP, Rayon and PyTorch
 on CUDA. Rivet uses its backend defaults. Inputs are exactly representable
 in TF32, but the frameworks may choose different internal precision.
 
+### MLP forward and backward
+
+Use the same release build and Python environment as the matmul benchmark.
+The following command runs all CPU and CUDA cases in separate processes.
+
+```bash
+python bench/compare_mlp.py --shape 256x512x1024x128 --csv mlp.csv
+```
+
+The dimensions specify batch size, input width, hidden width and output
+width. Each step evaluates two affine layers with a tanh hidden activation
+and mean squared error. It returns the loss and gradients of both weights
+and both biases. Inputs and parameters stay on the device with no optimizer
+updates. A NumPy float64 analytical backward pass checks each result with a
+relative L2 tolerance of 0.005.
+
+For a CUDA comparison, pass `--backends rivet_xla_cuda rivet_jit_cuda
+torch_cuda torch_compile_cuda jax_cuda`. Rivet JIT and JAX JIT compile the
+loss and reverse pass together. PyTorch uses `torch.func.grad_and_value`
+in eager and full-graph compiled modes. The first synchronized call includes
+any lazy compilation. The steady-state report uses the median of five
+samples of 30 synchronized steps after five warmups. Override these counts
+with `--repeats`, `--iters` and `--warmup`.
+
 ### Experimental CUDA backend
 
 The optional `cuda` feature uses CubeCL 0.10 and CubeK on NVIDIA GPUs.
