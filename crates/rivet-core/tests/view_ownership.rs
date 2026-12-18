@@ -33,3 +33,56 @@ fn small_slices_retain_the_source_until_the_last_alias_is_released() -> Result<(
     assert_eq!(compact.to_vec::<i32>()?, [8, 10]);
     Ok(())
 }
+
+#[test]
+fn layout_borrows_the_spec_and_preserves_offsets_across_ownership_changes() -> Result<()> {
+    let source = Tensor::arange(0i32, 12, &Device::Cpu)?.reshape((3, 4))?;
+    let view = source.narrow(0, 1, 2)?.transpose(0, 1)?;
+    let layout: rivet_core::LayoutRef<'_> = view.layout();
+    assert!(std::ptr::eq(layout.shape(), &view.spec().shape));
+    assert!(std::ptr::eq(layout.stride(), view.stride()));
+    assert_eq!(layout.dims(), &[4, 2]);
+    assert_eq!(layout.stride(), &[1, 4]);
+    assert_eq!(layout.start_offset(), 4);
+    assert_eq!(
+        layout.strided_index().collect::<Vec<_>>(),
+        [4, 8, 5, 9, 6, 10, 7, 11]
+    );
+    let owned = layout.to_owned();
+    assert_eq!(owned.as_ref(), layout);
+    let id = view.id();
+    let view = view
+        .try_into_exclusive()
+        .expect_err("source aliases the view");
+    assert_eq!(view.id(), id);
+    assert_eq!(view.layout(), owned.as_ref());
+    drop(source);
+    let shape_ptr = view.dims().as_ptr();
+    let stride_ptr = view.stride().as_ptr();
+    let storage_ptr = view.storage_base_ptr();
+    let exclusive = view.try_into_exclusive().expect("sole owner");
+    assert_eq!(exclusive.layout(), owned.as_ref());
+    assert!(std::ptr::eq(
+        exclusive.layout().shape(),
+        &exclusive.spec().shape
+    ));
+    assert_eq!(exclusive.dims().as_ptr(), shape_ptr);
+    assert_eq!(exclusive.stride().as_ptr(), stride_ptr);
+    let restored = exclusive.into_tensor();
+    assert_ne!(restored.id(), id);
+    assert_eq!(restored.storage_base_ptr(), storage_ptr);
+    assert_eq!(restored.dims().as_ptr(), shape_ptr);
+    assert_eq!(restored.stride().as_ptr(), stride_ptr);
+    assert_eq!(restored.layout(), owned.as_ref());
+    assert_eq!(restored.to_vec::<i32>()?, [4, 8, 5, 9, 6, 10, 7, 11]);
+    let (storage, physical, spec) = restored
+        .try_into_exclusive()
+        .expect("sole owner")
+        .into_parts();
+    assert_eq!(storage.len(), 12);
+    assert_eq!(physical, *owned.as_ref().strided_layout());
+    assert_eq!(spec.dims(), &[4, 2]);
+    assert_eq!(spec.dtype, rivet_core::DType::I32);
+    assert_eq!(spec.device, Device::Cpu);
+    Ok(())
+}

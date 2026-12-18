@@ -12,7 +12,7 @@ use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
 use crate::tensor::ValidatedValues;
 use crate::tensor::ops::element::ReduceElement;
 use crate::tensor::ops::{Aggregate, Reduction, Scan};
-use crate::{Error, Layout, Result, StridedIndex};
+use crate::{Error, Layout, LayoutRef, Result, StridedIndex};
 
 use crate::tensor::ops::element::Number;
 
@@ -26,7 +26,7 @@ fn single(value: CpuStorage) -> (CpuStorage, Option<CpuStorage>) {
 
 fn reduce_axis(
     x: &CpuStorage,
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     plan: &ReductionPlan,
     op: ReduceOp,
 ) -> StorageResult {
@@ -34,13 +34,18 @@ fn reduce_axis(
         .map(single)
 }
 
-fn reduce_all(x: &CpuStorage, layout: &Layout, _: &ReductionPlan, op: ReduceOp) -> StorageResult {
+fn reduce_all(
+    x: &CpuStorage,
+    layout: LayoutRef<'_>,
+    _: &ReductionPlan,
+    op: ReduceOp,
+) -> StorageResult {
     x.reduce_all(layout, op).map(single)
 }
 
 fn reduce_dims(
     x: &CpuStorage,
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     plan: &ReductionPlan,
     op: ReduceOp,
     aggregate: Aggregate,
@@ -54,35 +59,40 @@ fn reduce_dims(
     }
 }
 
-fn mean_all(x: &CpuStorage, layout: &Layout, plan: &ReductionPlan) -> StorageResult {
+fn mean_all(x: &CpuStorage, layout: LayoutRef<'_>, plan: &ReductionPlan) -> StorageResult {
     if x.dtype() == DType::I64 {
         return x.reduce_groups(layout, plan, Aggregate::Mean, false);
     }
     x.mean_all(layout).map(single)
 }
 
-fn mean_axis(x: &CpuStorage, layout: &Layout, plan: &ReductionPlan) -> StorageResult {
+fn mean_axis(x: &CpuStorage, layout: LayoutRef<'_>, plan: &ReductionPlan) -> StorageResult {
     if x.dtype() == DType::I64 {
         return x.reduce_groups(layout, plan, Aggregate::Mean, false);
     }
     x.mean_dim(layout, plan.axes[0], plan.keep).map(single)
 }
 
-fn mean_dims(x: &CpuStorage, layout: &Layout, plan: &ReductionPlan) -> StorageResult {
+fn mean_dims(x: &CpuStorage, layout: LayoutRef<'_>, plan: &ReductionPlan) -> StorageResult {
     if x.dtype().is_float() && plan.axes.len() == 1 {
         return mean_axis(x, layout, plan);
     }
     x.reduce_groups(layout, plan, Aggregate::Mean, false)
 }
 
-fn variance_axis(x: &CpuStorage, layout: &Layout, plan: &ReductionPlan) -> StorageResult {
+fn variance_axis(x: &CpuStorage, layout: LayoutRef<'_>, plan: &ReductionPlan) -> StorageResult {
     if x.dtype() == DType::I64 {
         return x.reduce_groups(layout, plan, Aggregate::Variance, false);
     }
     x.var_dim(layout, plan.axes[0], plan.keep).map(single)
 }
 
-fn log_sum_exp(x: &CpuStorage, layout: &Layout, plan: &ReductionPlan, id: OpId) -> StorageResult {
+fn log_sum_exp(
+    x: &CpuStorage,
+    layout: LayoutRef<'_>,
+    plan: &ReductionPlan,
+    id: OpId,
+) -> StorageResult {
     let Some((&last, rest)) = plan.axes.split_last() else {
         return Err(Error::InvalidArgument {
             op: id.name(),
@@ -92,7 +102,7 @@ fn log_sum_exp(x: &CpuStorage, layout: &Layout, plan: &ReductionPlan, id: OpId) 
     let mut values = x.log_sum_exp(layout, last)?;
     let mut shape = layout.shape().clone().reduced(&[last], false);
     for &axis in rest.iter().rev() {
-        values = values.log_sum_exp(&Layout::contiguous(&shape), axis)?;
+        values = values.log_sum_exp(Layout::contiguous(&shape).as_ref(), axis)?;
         shape = shape.reduced(&[axis], false);
     }
     Ok(single(values))
@@ -168,20 +178,20 @@ macro_rules! dispatch {
 impl CpuStorage {
     pub(super) fn aggregate(
         &self,
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         plan: &Reduction,
     ) -> Result<(Self, Option<Self>)> {
         dispatch!(self, aggregate, layout, plan)
     }
 
-    fn scan(&self, layout: &Layout, dim: usize, op: Scan) -> Result<(Self, Option<Self>)> {
+    fn scan(&self, layout: LayoutRef<'_>, dim: usize, op: Scan) -> Result<(Self, Option<Self>)> {
         dispatch!(self, scan_storage, layout, dim, op)
     }
 }
 
 fn aggregate<T: Number + IntoCpuStorageBuffer>(
     input: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     plan: &Reduction,
 ) -> Result<(CpuStorage, Option<CpuStorage>)> {
     let input = ValidatedValues::new(input, layout)?;
@@ -311,7 +321,7 @@ fn emit<T: Number>(
 
 fn scan_storage<T: Number + IntoCpuStorageBuffer>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
     op: Scan,
 ) -> Result<(CpuStorage, Option<CpuStorage>)> {
@@ -324,7 +334,7 @@ fn scan_storage<T: Number + IntoCpuStorageBuffer>(
 
 fn scan_map<T: Number>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
     op: Scan,
 ) -> Result<(AlignedBuffer<T>, Option<AlignedBuffer<i64>>)> {
@@ -402,7 +412,7 @@ impl CpuStorage {
     /// Read groups through a permuted layout without copying.
     fn reduce_groups(
         &self,
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         plan: &ReductionPlan,
         op: Aggregate,
         include_mean: bool,
@@ -420,7 +430,7 @@ impl CpuStorage {
             .collect();
         let layout = layout.permute(&order)?;
         self.aggregate(
-            &layout,
+            layout.as_ref(),
             &Reduction {
                 op,
                 width,
@@ -435,7 +445,7 @@ impl CpuStorage {
 impl CpuStorage {
     pub(super) fn reduce_dim(
         &self,
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         dim: usize,
         keepdim: bool,
         op: ReduceOp,
@@ -470,7 +480,7 @@ impl CpuStorage {
         }
     }
 
-    pub(super) fn reduce_all(&self, layout: &Layout, op: ReduceOp) -> Result<Self> {
+    pub(super) fn reduce_all(&self, layout: LayoutRef<'_>, op: ReduceOp) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty) => {
                 if let Self::$variant(values) = self {
@@ -496,7 +506,12 @@ impl CpuStorage {
         }
     }
 
-    pub(super) fn mean_dim(&self, layout: &Layout, dim: usize, keepdim: bool) -> Result<Self> {
+    pub(super) fn mean_dim(
+        &self,
+        layout: LayoutRef<'_>,
+        dim: usize,
+        keepdim: bool,
+    ) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty) => {
                 if let Self::$variant(values) = self {
@@ -522,7 +537,7 @@ impl CpuStorage {
         }
     }
 
-    pub(super) fn mean_all(&self, layout: &Layout) -> Result<Self> {
+    pub(super) fn mean_all(&self, layout: LayoutRef<'_>) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty) => {
                 if let Self::$variant(values) = self {
@@ -546,7 +561,7 @@ impl CpuStorage {
         }
     }
 
-    pub(super) fn var_dim(&self, layout: &Layout, dim: usize, keepdim: bool) -> Result<Self> {
+    pub(super) fn var_dim(&self, layout: LayoutRef<'_>, dim: usize, keepdim: bool) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty) => {
                 if let Self::$variant(values) = self {

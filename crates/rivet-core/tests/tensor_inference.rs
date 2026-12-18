@@ -30,20 +30,25 @@ fn registry_checks_arity_before_reading_inputs() {
 fn binary_and_reduction_metadata_matches_eager_execution() -> Result<()> {
     let a = Tensor::ones((2, 1, 3, 4), DType::F32, &Device::Cpu)?;
     let b = Tensor::ones((1, 5, 4, 6), DType::F32, &Device::Cpu)?;
-    let result = OpId::BroadcastMatmul.infer(&[a.spec(), b.spec()], &InferOptions::default())?;
+    let result = OpId::BroadcastMatmul.infer(
+        &[a.spec().clone(), b.spec().clone()],
+        &InferOptions::default(),
+    )?;
     assert_eq!(
         result.tensors[0].concrete(),
-        Some(a.broadcast_matmul(&b)?.spec())
+        Some(a.broadcast_matmul(&b)?.spec().clone())
     );
     let options = InferOptions {
         dim: Some(-1),
         ..Default::default()
     };
-    let out = OpId::Cummax.definition().infer(&[a.spec()], &options)?;
+    let out = OpId::Cummax
+        .definition()
+        .infer(std::slice::from_ref(a.spec()), &options)?;
     let (values, indices) = a.cummax(3)?;
     assert_eq!(out.output, OpOutput::Pair);
-    assert_eq!(out.tensors[0].concrete(), Some(values.spec()));
-    assert_eq!(out.tensors[1].concrete(), Some(indices.spec()));
+    assert_eq!(out.tensors[0].concrete(), Some(values.spec().clone()));
+    assert_eq!(out.tensors[1].concrete(), Some(indices.spec().clone()));
     Ok(())
 }
 
@@ -65,7 +70,11 @@ fn infer_without_storage_and_preserve_dynamic_axes() -> Result<()> {
     let out = OpId::ArangeStep.infer(&[], &opts)?;
     assert_eq!(
         out.tensors[0].concrete(),
-        Some(Tensor::arange_step(9i64, -1, -2, &Device::Cpu)?.spec())
+        Some(
+            Tensor::arange_step(9i64, -1, -2, &Device::Cpu)?
+                .spec()
+                .clone()
+        )
     );
     Ok(())
 }
@@ -103,11 +112,11 @@ fn reject_shape_dtype_and_overflow_errors() {
 fn triangular_solve_accepts_a_vector_rhs() -> Result<()> {
     let a = Tensor::ones((3, 3), DType::F32, &Device::Cpu)?;
     let b = Tensor::ones(3, DType::F32, &Device::Cpu)?;
-    let args = [a.spec(), b.spec()];
+    let args = [a.spec().clone(), b.spec().clone()];
     let output = OpId::TriangularSolve.infer(&args, &InferOptions::default())?;
     assert_eq!(
         output.tensors[0].concrete(),
-        Some(a.triangular_solve(&b, false, true)?.spec())
+        Some(a.triangular_solve(&b, false, true)?.spec().clone())
     );
     let right = InferOptions {
         right_side: true,

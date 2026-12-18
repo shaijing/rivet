@@ -4,10 +4,15 @@ use crate::backend::native::kernels::float::FloatElement;
 use crate::backend::native::storage::aligned_one;
 use crate::backend::native::storage::{CpuStorage, aligned};
 use crate::tensor::ValidatedValues;
-use crate::{Error, Layout, Result};
+use crate::{Error, LayoutRef, Result};
 
 impl CpuStorage {
-    pub(crate) fn dot(&self, lhs_layout: &Layout, rhs: &Self, rhs_layout: &Layout) -> Result<Self> {
+    pub(crate) fn dot(
+        &self,
+        lhs_layout: LayoutRef<'_>,
+        rhs: &Self,
+        rhs_layout: LayoutRef<'_>,
+    ) -> Result<Self> {
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -49,7 +54,7 @@ impl CpuStorage {
         }
     }
 
-    pub(crate) fn norm(&self, layout: &Layout) -> Result<Self> {
+    pub(crate) fn norm(&self, layout: LayoutRef<'_>) -> Result<Self> {
         if let Some(output) = self.blas_norm(layout)? {
             return Ok(output);
         }
@@ -77,9 +82,9 @@ impl CpuStorage {
 }
 fn dot_map<T: FloatElement>(
     lhs: &[T],
-    lhs_layout: &Layout,
+    lhs_layout: LayoutRef<'_>,
     rhs: &[T],
-    rhs_layout: &Layout,
+    rhs_layout: LayoutRef<'_>,
 ) -> Result<AlignedBuffer<T>> {
     if lhs_layout.dims().len() != 1
         || rhs_layout.dims().len() != 1
@@ -99,7 +104,7 @@ fn dot_map<T: FloatElement>(
     aligned_one(T::from_f64(sum))
 }
 
-fn norm_map<T: FloatElement>(values: &[T], layout: &Layout) -> Result<AlignedBuffer<T>> {
+fn norm_map<T: FloatElement>(values: &[T], layout: LayoutRef<'_>) -> Result<AlignedBuffer<T>> {
     let values = ValidatedValues::new(values, layout)?;
     // Squared F16/BF16/F32 values fit in the F64 accumulator. Only F64
     // needs a running scale to avoid overflow or underflow before sqrt.

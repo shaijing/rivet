@@ -6,7 +6,7 @@
 //! measure real non-contiguous traversal; the contiguous case measures the
 //! dedicated slice fast path over the same logical byte count.
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use rivet_core::bench::{
     builder_extend_from_slice, builder_sequential, sum_contiguous, sum_per_element_get,
     sum_validated_strided,
@@ -86,19 +86,19 @@ fn bench_access(criterion: &mut Criterion) {
         group.throughput(Throughput::Bytes(len as u64));
         group.bench_with_input(
             BenchmarkId::new("per_element_get", label),
-            &(&strided, &layout),
+            &(&strided, layout.as_ref()),
             |bench, (values, layout)| {
                 bench.iter(|| {
-                    black_box(sum_per_element_get(black_box(values), black_box(layout)).unwrap())
+                    black_box(sum_per_element_get(black_box(values), black_box(*layout)).unwrap())
                 });
             },
         );
         group.bench_with_input(
             BenchmarkId::new("validated_strided", label),
-            &(&strided, &layout),
+            &(&strided, layout.as_ref()),
             |bench, (values, layout)| {
                 bench.iter(|| {
-                    black_box(sum_validated_strided(black_box(values), black_box(layout)).unwrap())
+                    black_box(sum_validated_strided(black_box(values), black_box(*layout)).unwrap())
                 });
             },
         );

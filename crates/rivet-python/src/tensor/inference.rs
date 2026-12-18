@@ -3,7 +3,7 @@ use rivet_core::{InferOptions, TensorSpec};
 
 fn operand(value: &Bound<'_, PyAny>) -> PyResult<TensorSpec> {
     if let Ok(tensor) = value.extract::<PyRef<'_, PyTensor>>() {
-        return Ok(tensor.inner.spec());
+        return Ok(tensor.inner.spec().clone());
     }
     if let Ok(dict) = value.cast::<PyDict>() {
         let device = dict
@@ -75,7 +75,7 @@ fn options(
         }
         let mut arrays = Vec::new();
         let params = execute::parameters(id, xs.first().map(|x| x.dtype), kwargs, &mut arrays)?;
-        xs.extend(arrays.iter().map(Tensor::spec));
+        xs.extend(arrays.iter().map(Tensor::spec).cloned());
         return Ok(params.infer_options());
     }
     let mut p = InferOptions::default();
@@ -197,16 +197,20 @@ fn metadata<'py>(
     Ok(obj)
 }
 
+pub(super) fn spec_dict<'py>(py: Python<'py>, spec: &TensorSpec) -> PyResult<Bound<'py, PyDict>> {
+    metadata(
+        py,
+        spec.dims().iter().copied().map(Some),
+        spec.dtype,
+        &spec.device,
+    )
+}
+
 #[pymethods]
 impl PyTensor {
     /// Return shape, dtype and device without reading tensor data.
     fn spec<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        metadata(
-            py,
-            self.inner.dims().iter().copied().map(Some),
-            self.inner.dtype(),
-            self.inner.device(),
-        )
+        spec_dict(py, self.inner.spec())
     }
 
     /// Infer output metadata from tensors or (shape, dtype) pairs. Unknown extents are None.

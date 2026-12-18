@@ -110,7 +110,7 @@ pub(crate) fn conv(
     floats!(x, |T| image::<T, _>(x, |src| image::<T, _>(
         weight,
         |weights| {
-            let run = |bias: Option<(&[T], &Layout)>| {
+            let run = |bias: Option<(&[T], LayoutRef<'_>)>| {
                 write(shape, options.layout, |n, oc, y, column| {
                     let mut sum = bias.map_or(0., |(v, l)| {
                         ReduceElement::to_f64(v[l.start_offset() + oc * l.stride()[0]])
@@ -142,7 +142,7 @@ pub(crate) fn conv(
     )))
 }
 
-pub(crate) fn fold(x: CpuInput<'_>, windows: &Layout, shape: &[usize]) -> Result<CpuOutput> {
+pub(crate) fn fold(x: CpuInput<'_>, windows: LayoutRef<'_>, shape: &[usize]) -> Result<CpuOutput> {
     use crate::backend::{BackendDevice, native::CpuDevice};
     let shape = Shape::from(shape);
     let mut output = CpuDevice.zeros(&shape, x.dtype())?;

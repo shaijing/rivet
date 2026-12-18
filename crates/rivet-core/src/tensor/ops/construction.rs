@@ -1,5 +1,5 @@
 use crate::Storage;
-use crate::tensor::{Tensor, Tensor_};
+use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorSpec};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
 use std::ops::Add;
 use std::sync::Arc;
@@ -122,12 +122,19 @@ impl Tensor {
         dtype: DType,
         device: Device,
     ) -> Self {
+        let (shape, layout) = layout.into_parts();
+        Self::from_concrete(
+            TensorSpec::new(shape, dtype, device),
+            ConcreteTensor { storage, layout },
+        )
+    }
+
+    pub(in crate::tensor) fn from_concrete(spec: TensorSpec, value: ConcreteTensor) -> Self {
+        debug_assert_eq!(spec.shape.rank(), value.layout.stride().len());
         Self(Arc::new(Tensor_ {
-            id: crate::tensor::TensorId::new(),
-            storage,
-            layout,
-            dtype,
-            device,
+            id: TensorId::new(),
+            spec,
+            value,
         }))
     }
 
@@ -146,7 +153,7 @@ impl Tensor {
         if !storage.device().same_device(&device) {
             return Err(Error::DeviceMismatch);
         }
-        layout.validate_for_storage(storage.len())?;
+        layout.as_ref().validate_for_storage(storage.len())?;
         Ok(Self::from_validated_parts(storage, layout, dtype, device))
     }
 
@@ -157,14 +164,15 @@ impl Tensor {
         // A broadcast can overflow the logical byte count even when its
         // entire backing allocation is a single element.
         layout
+            .as_ref()
             .checked_elem_count()?
             .checked_mul(self.dtype().size_in_bytes())
             .ok_or(Error::StorageOutOfBounds)?;
         Ok(Self::from_validated_parts(
-            Arc::clone(&self.0.storage),
+            Arc::clone(&self.0.value.storage),
             layout,
-            self.0.dtype,
-            self.0.device.clone(),
+            self.dtype(),
+            self.device().clone(),
         ))
     }
 

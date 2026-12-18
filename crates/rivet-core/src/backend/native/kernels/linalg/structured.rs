@@ -64,7 +64,7 @@ fn gram_product<T: LinearFloat>(
     }
     if !T::native_gram(input, output, transpose) {
         let transposed = input.layout.transpose(0, 1)?;
-        let transposed = Input::new(input.values, &transposed)?;
+        let transposed = Input::new(input.values, transposed.as_ref())?;
         let (lhs, rhs) = if transpose {
             (transposed, input)
         } else {

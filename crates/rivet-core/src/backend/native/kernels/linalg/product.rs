@@ -156,8 +156,8 @@ pub(crate) fn addmv<T: LinearFloat>(
     )?;
     addmm(
         matrix,
-        Input::new(vector.values, &rhs_layout)?,
-        Some(Input::new(add.values, &add_layout)?),
+        Input::new(vector.values, rhs_layout.as_ref())?,
+        Some(Input::new(add.values, add_layout.as_ref())?),
         alpha,
         beta,
     )

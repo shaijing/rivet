@@ -230,7 +230,7 @@ impl OpDef {
         params: &OpParams,
         run: impl FnOnce(&OutputSpec) -> Result<R>,
     ) -> Result<R> {
-        let specs: Vec<_> = inputs.iter().map(|t| t.spec()).collect();
+        let specs: Vec<_> = inputs.iter().map(|t| t.spec().clone()).collect();
         let expected = self.infer_registered(&specs, &params.infer_options())?;
         let result = run(&expected)?;
         if !result.matches(&expected) {

@@ -98,7 +98,7 @@ impl EraseConfig {
 }
 fn erase_values<T: rivet_core::TensorElement>(
     values: &[T],
-    layout: &rivet_core::Layout,
+    layout: rivet_core::LayoutRef<'_>,
     device: &rivet_core::Device,
     axis: ImageAxisOrder,
     (h, w, c): (usize, usize, usize),
@@ -400,7 +400,7 @@ impl RandomErasingConfig {
 
 fn erase_random_values<T: rivet_core::TensorElement, F: FnMut(usize, usize, usize) -> T>(
     values: &[T],
-    layout: &rivet_core::Layout,
+    layout: rivet_core::LayoutRef<'_>,
     device: &rivet_core::Device,
     dims: &[usize],
     axis_order: ImageAxisOrder,

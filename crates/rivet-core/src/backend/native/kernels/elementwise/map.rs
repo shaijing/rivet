@@ -3,14 +3,14 @@ use crate::backend::native::storage::aligned_try_iter;
 use crate::backend::native::storage::checked_slice;
 use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
 use crate::tensor::ValidatedValues;
-use crate::{Error, Layout, Result, StridedIndex};
+use crate::{Error, LayoutRef, Result, StridedIndex};
 
 /// Find the longest suffix with a constant increment for every operand.
 /// A zero increment repeats one value. Each outer offset is computed once
 /// per run, even when the operands have different broadcast axes.
 /// Callers validate equal shapes and storage bounds before traversal.
 fn elementwise_runs<const N: usize>(
-    layouts: [&Layout; N],
+    layouts: [LayoutRef<'_>; N],
 ) -> (usize, [usize; N], [StridedIndex<'_>; N]) {
     let runs = layouts.map(|layout| layout.strided_suffix(0));
     // Equal shapes make the shortest compatible run a suffix of all others.
@@ -25,9 +25,9 @@ fn elementwise_runs<const N: usize>(
 
 pub(super) fn map_pair<T: Copy, R: Copy, U: Copy>(
     lhs: &[T],
-    lhs_layout: &Layout,
+    lhs_layout: LayoutRef<'_>,
     rhs: &[R],
-    rhs_layout: &Layout,
+    rhs_layout: LayoutRef<'_>,
     apply: impl Fn(T, R) -> Result<U>,
 ) -> Result<AlignedBuffer<U>> {
     if lhs_layout.shape() != rhs_layout.shape() {
@@ -80,7 +80,7 @@ pub(super) fn map_pair<T: Copy, R: Copy, U: Copy>(
 
 pub(super) fn map_single<T: Copy, U: Copy>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     apply: impl Fn(T) -> Result<U>,
 ) -> Result<AlignedBuffer<U>> {
     let values = ValidatedValues::new(values, layout)?;
@@ -104,11 +104,11 @@ pub(super) fn map_single<T: Copy, U: Copy>(
 
 pub(super) fn where_map<T: Copy>(
     condition: &[u8],
-    condition_layout: &Layout,
+    condition_layout: LayoutRef<'_>,
     on_true: &[T],
-    true_layout: &Layout,
+    true_layout: LayoutRef<'_>,
     on_false: &[T],
-    false_layout: &Layout,
+    false_layout: LayoutRef<'_>,
 ) -> Result<AlignedBuffer<T>> {
     for layout in [true_layout, false_layout] {
         if condition_layout.shape() != layout.shape() {

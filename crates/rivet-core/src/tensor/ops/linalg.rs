@@ -1,7 +1,6 @@
 use crate::OpParams;
 use crate::Result;
-use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId};
-use std::sync::Arc;
+use crate::tensor::{ExclusiveTensor, Tensor};
 
 crate::tensor::ops::define_ops! { Linalg;
     /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
@@ -143,17 +142,6 @@ impl Tensor {
 }
 
 impl ExclusiveTensor {
-    /// Restores an ordinary immutable tensor without copying its allocation.
-    pub fn into_tensor(self) -> Tensor {
-        Tensor(Arc::new(Tensor_ {
-            id: TensorId::new(),
-            storage: Arc::new(self.storage),
-            layout: self.layout,
-            dtype: self.dtype,
-            device: self.device,
-        }))
-    }
-
     /// Updates the exclusive contiguous view: `self <- self + alpha * x`.
     /// CPU F32/F64 only, with exact shape and dtype matching.
     /// A coefficient that converts to zero leaves the destination unchanged.

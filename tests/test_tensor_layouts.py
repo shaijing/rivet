@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from rivet import Tensor
+from rivet import ExclusiveTensor, Tensor
 
 
 @pytest.mark.parametrize("dtype", ["uint8", "int32", "float16", "float32", "float64"])
@@ -55,3 +55,41 @@ def test_parallel_irregular_matrix_batches_match_numpy():
     rhs = Tensor.from_numpy(b).transpose(3, 4)
     expected = a[1:].swapaxes(0, 1) @ b.swapaxes(3, 4)
     np.testing.assert_allclose((lhs @ rhs).numpy(), expected, rtol=1e-5, atol=1e-5)
+
+
+def test_view_layout_and_logical_spec():
+    view = Tensor.ones((3, 4))[1:, 1:3].transpose(0, 1)
+    assert view.spec()["shape"] == (2, 2)
+    assert view.strides == (1, 4)
+    assert view.storage_offset == 5
+    assert view.storage_bounds() == (5, 10)
+    view.validate_for_storage(11)
+    with pytest.raises(ValueError):
+        view.validate_for_storage(10)
+    assert view[:0].storage_bounds() is None
+
+
+def test_exclusive_layout_describes_private_copy_until_consumed():
+    source = Tensor.ones((3, 4))[1:, 1:3].transpose(0, 1)
+    dest = ExclusiveTensor(source)
+    assert dest.spec() == source.spec()
+    assert (dest.shape, dest.dtype, dest.device) == (
+        source.shape,
+        source.dtype,
+        source.device,
+    )
+    assert dest.strides == (2, 1)
+    assert dest.is_contiguous()
+    assert dest.storage_offset == 0
+    assert dest.storage_bounds() == (0, 3)
+    dest.validate_for_storage(4)
+    with pytest.raises(ValueError):
+        dest.validate_for_storage(3)
+    dest.apply("scale", alpha=2.0)
+    result = dest.into_tensor()
+    assert result.spec() == source.spec()
+    np.testing.assert_array_equal(result.numpy(), 2 * source.numpy())
+    with pytest.raises(ValueError, match="already consumed"):
+        dest.spec()
+    with pytest.raises(ValueError, match="already consumed"):
+        dest.storage_bounds()

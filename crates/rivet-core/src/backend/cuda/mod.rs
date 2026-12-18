@@ -50,8 +50,8 @@ mod sampling;
 
 use crate::backend::{BackendDevice, BackendStorage};
 use crate::{
-    CpuStorage, DType, Device, Error, KernelDef, Layout, OpId, Result, Shape, Storage, Tensor,
-    TensorElement,
+    CpuStorage, DType, Device, Error, KernelDef, Layout, LayoutRef, OpId, Result, Shape, Storage,
+    Tensor, TensorElement,
 };
 pub use cubecl::cuda::CudaDevice;
 use cubecl::{cuda::CudaRuntime, prelude::*, server::Handle};
@@ -129,10 +129,14 @@ fn bytes(len: usize, dtype: DType) -> Result<usize> {
 
 pub(crate) fn from_host(index: usize, storage: CpuStorage) -> Result<Storage> {
     let len = storage.len();
-    upload(index, &Storage::Cpu(storage), &Layout::contiguous(len))
+    upload(
+        index,
+        &Storage::Cpu(storage),
+        Layout::contiguous(len).as_ref(),
+    )
 }
 
-pub(crate) fn upload(index: usize, storage: &Storage, layout: &Layout) -> Result<Storage> {
+pub(crate) fn upload(index: usize, storage: &Storage, layout: LayoutRef<'_>) -> Result<Storage> {
     let device = device(index)?;
     bytes(layout.checked_elem_count()?, storage.dtype())?;
     let packed;
@@ -279,7 +283,7 @@ impl CudaStorage {
             )
         }
     }
-    fn pack(&self, layout: &Layout) -> Result<Self> {
+    fn pack(&self, layout: LayoutRef<'_>) -> Result<Self> {
         layout.validate_for_storage(self.len)?;
         let out = Self::empty(
             self.device.clone(),
@@ -328,7 +332,7 @@ impl CudaStorage {
         };
         gpu.logical(x.layout())
     }
-    fn logical(&self, layout: &Layout) -> Result<Self> {
+    fn logical(&self, layout: LayoutRef<'_>) -> Result<Self> {
         if layout.contiguous_offsets() == Some((0, self.len)) {
             Ok(Self {
                 device: self.device.clone(),
@@ -340,7 +344,7 @@ impl CudaStorage {
             self.pack(layout)
         }
     }
-    pub(crate) fn download(&self, layout: &Layout) -> Result<Storage> {
+    pub(crate) fn download(&self, layout: LayoutRef<'_>) -> Result<Storage> {
         let src = self.logical(layout)?;
         if src.len == 0 {
             return Device::Cpu.zeros(&Shape::from(0), src.dtype);
@@ -363,11 +367,11 @@ impl BackendStorage for CudaStorage {
         &self.device
     }
 
-    fn try_clone(&self, layout: &Layout) -> Result<Self> {
+    fn try_clone(&self, layout: LayoutRef<'_>) -> Result<Self> {
         layout.validate_for_storage(self.len)?;
-        self.pack(&Layout::contiguous(self.len))
+        self.pack(Layout::contiguous(self.len).as_ref())
     }
-    fn to_dtype(&self, layout: &Layout, dtype: DType) -> Result<Self> {
+    fn to_dtype(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
         if dtype == self.dtype {
             return self.pack(layout);
         }
@@ -388,7 +392,7 @@ impl BackendStorage for CudaStorage {
         }
         Ok(out)
     }
-    fn copy_to(&self, layout: &Layout, target: &CudaDevice) -> Result<Self> {
+    fn copy_to(&self, layout: LayoutRef<'_>, target: &CudaDevice) -> Result<Self> {
         if target != &self.device {
             return Err(Error::UnsupportedBackendOperation {
                 op: "CUDA peer copy",

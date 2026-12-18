@@ -233,8 +233,8 @@ fn cpu_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Resu
     let storage = CpuDevice.storage_from_slice(&[0, value, 2, i64::MAX])?;
     let layout = Layout::new(2.into(), vec![2], 1)?;
     for copy in [
-        storage.copy_to(&layout, &CpuDevice)?,
-        BackendStorage::to_dtype(&storage, &layout, DType::I64)?,
+        storage.copy_to(layout.as_ref(), &CpuDevice)?,
+        BackendStorage::to_dtype(&storage, layout.as_ref(), DType::I64)?,
     ] {
         let CpuStorageRef::I64(values) = copy.as_ref() else {
             panic!("wrong dtype")
@@ -243,11 +243,11 @@ fn cpu_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Resu
     }
     let bad = Layout::contiguous_with_offset(2, 3);
     assert!(matches!(
-        storage.copy_to(&bad, &CpuDevice),
+        storage.copy_to(bad.as_ref(), &CpuDevice),
         Err(Error::StorageOutOfBounds)
     ));
     assert!(matches!(
-        storage.try_clone(&bad),
+        storage.try_clone(bad.as_ref()),
         Err(Error::StorageOutOfBounds)
     ));
     assert!(matches!(
@@ -387,12 +387,14 @@ fn frontend_layout_validates_element_offsets() -> Result<()> {
     assert_eq!(dtype_of::<i64>(), DType::I64);
     assert_eq!(round_trip(i64::MAX)?, i64::MAX);
     let view = Layout::new(Shape::from([2, 3]), vec![4, 0], 2)?;
-    view.validate_for_storage(7)?;
+    view.as_ref().validate_for_storage(7)?;
     assert!(matches!(
-        view.validate_for_storage(6),
+        view.as_ref().validate_for_storage(6),
         Err(Error::StorageOutOfBounds)
     ));
-    Layout::new(Shape::from([0]), vec![1], 99)?.validate_for_storage(0)?;
+    Layout::new(Shape::from([0]), vec![1], 99)?
+        .as_ref()
+        .validate_for_storage(0)?;
     Ok(())
 }
 

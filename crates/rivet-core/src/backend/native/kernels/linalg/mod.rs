@@ -17,7 +17,7 @@ mod vector;
 
 use crate::backend::native::IntoCpuStorageBuffer;
 use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
-use crate::{Error, Layout, Result};
+use crate::{Error, Layout, LayoutRef, Result};
 use batch_product::{batched, batched_fused, batched_into};
 use batch_solve::{triangular_batch, triangular_batch_into};
 use batched::StridedBatch;
@@ -85,11 +85,11 @@ pub(crate) trait LinearFloat:
 #[derive(Clone, Copy)]
 pub(crate) struct Input<'a, T> {
     values: &'a [T],
-    layout: &'a Layout,
+    layout: LayoutRef<'a>,
 }
 
 impl<'a, T: Copy> Input<'a, T> {
-    pub(crate) fn new(values: &'a [T], layout: &'a Layout) -> Result<Self> {
+    pub(crate) fn new(values: &'a [T], layout: LayoutRef<'a>) -> Result<Self> {
         layout.validate_for_storage(values.len())?;
         Ok(Self { values, layout })
     }
@@ -154,7 +154,7 @@ mod output_bounds_tests {
     #[test]
     fn output_span_and_shape_errors_precede_any_writes() {
         let layout = Layout::contiguous((2, 2));
-        let input = Input::new(&[1.0f64, 2.0, 3.0, 4.0], &layout).unwrap();
+        let input = Input::new(&[1.0f64, 2.0, 3.0, 4.0], layout.as_ref()).unwrap();
         let options = RankOptions {
             kind: RankUpdate::Gram,
             transpose: false,

@@ -2,7 +2,7 @@
 use crate::backend::native::storage::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use crate::backend::native::storage::{CpuStorage, aligned};
 use crate::tensor::ValidatedValues;
-use crate::{Error, Layout, Result};
+use crate::{Error, LayoutRef, Result};
 pub(in crate::backend::native) fn checked_slice<T>(
     data: &[T],
     start: usize,
@@ -49,7 +49,7 @@ impl<T: Copy> ValidatedValues<'_, T> {
     pub(crate) fn append_layout(
         &self,
         output: &mut AlignedBufferBuilder<T>,
-        layout: &Layout,
+        layout: LayoutRef<'_>,
     ) -> Result<()> {
         if let Some((start, end)) = layout.contiguous_offsets() {
             return output.extend_from_slice(checked_slice(self.as_slice(), start, end)?);
@@ -64,7 +64,7 @@ impl<T: Copy> ValidatedValues<'_, T> {
 
 pub(in crate::backend::native) fn copy_logical<T: Copy>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
 ) -> Result<AlignedBuffer<T>> {
     let values = ValidatedValues::new(values, layout)?;
     let mut output = AlignedBufferBuilder::new(layout.elem_count())?;
@@ -73,7 +73,7 @@ pub(in crate::backend::native) fn copy_logical<T: Copy>(
 }
 
 impl CpuStorage {
-    pub(crate) fn copy_logical(&self, layout: &Layout) -> Result<Self> {
+    pub(crate) fn copy_logical(&self, layout: LayoutRef<'_>) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty) => {
                 if let Self::$variant(values) = self {

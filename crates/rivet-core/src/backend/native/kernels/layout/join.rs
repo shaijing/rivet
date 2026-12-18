@@ -2,7 +2,7 @@
 use crate::backend::native::AlignedBufferBuilder;
 use crate::backend::native::adapter::{native_input, native_output};
 use crate::tensor::ValidatedValues;
-use crate::{CpuStorage, Error, Layout, Result, Shape, Tensor};
+use crate::{CpuStorage, Error, LayoutRef, Result, Shape, Tensor};
 
 cpu_kernels! { KERNELS;
     ALL => [Cat: Join(join), Stack: Join(join)],
@@ -63,7 +63,7 @@ impl CpuStorage {
 }
 
 fn cat_map<T: Copy>(
-    inputs: &[(&[T], &Layout)],
+    inputs: &[(&[T], LayoutRef<'_>)],
     output_shape: &[usize],
     dim: usize,
     output: &mut AlignedBufferBuilder<T>,

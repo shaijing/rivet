@@ -108,10 +108,10 @@ pub(crate) fn argmax_abs<T: ExtendedFloat>(x: &Tensor) -> Result<usize> {
 }
 
 fn matrix_dims(t: &ExclusiveTensor) -> Result<[usize; 2]> {
-    let [m, n] = *t.layout.dims() else {
+    let [m, n] = *t.dims() else {
         return Err(Error::InvalidRank {
             expected: 2,
-            actual: t.layout.dims().len(),
+            actual: t.dims().len(),
         });
     };
     Ok([m, n])
@@ -127,9 +127,9 @@ pub(crate) fn update_batch<T: ExtendedFloat>(
 ) -> Result<()> {
     let op = if reduce { "addbmm" } else { "baddbmm" };
     let (a, b, shape) = broadcast_inputs(a, b, reduce)?;
-    if t.layout.shape() != &shape {
+    if t.shape() != &shape {
         return Err(Error::ShapeMismatchBinary {
-            lhs: t.layout.dims().to_vec(),
+            lhs: t.dims().to_vec(),
             rhs: shape.dims().to_vec(),
         });
     }
@@ -188,10 +188,10 @@ pub(crate) fn update_mv<T: ExtendedFloat>(
     alpha: f64,
     beta: f64,
 ) -> Result<()> {
-    let [m] = *t.layout.dims() else {
+    let [m] = *t.dims() else {
         return Err(Error::InvalidRank {
             expected: 1,
-            actual: t.layout.dims().len(),
+            actual: t.dims().len(),
         });
     };
     let [k] = *x.dims() else {
@@ -205,7 +205,7 @@ pub(crate) fn update_mv<T: ExtendedFloat>(
         vec![x.stride()[0], 1],
         x.layout().start_offset(),
     )?;
-    let x = Input::new(x.storage().as_slice::<T>()?, &layout)?;
+    let x = Input::new(x.storage().as_slice::<T>()?, layout.as_ref())?;
     let a = input::<T>(a)?;
     kernels::matmul_into(mutable_values::<T>(t, "addmv")?, &[m, 1], a, x, alpha, beta)
 }

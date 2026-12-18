@@ -7,7 +7,7 @@ use crate::backend::native::kernels::linalg::{self, Input};
 use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
 use crate::tensor::ValidatedValues;
 
-use crate::{Error, Layout, Result};
+use crate::{Error, Layout, LayoutRef, Result};
 
 /// Builds an aligned buffer by writing one byte at a time.
 pub fn builder_sequential(values: &[u8]) -> Result<usize> {
@@ -34,7 +34,7 @@ pub fn builder_extend_from_slice(values: &[u8]) -> Result<usize> {
 }
 
 /// Sums a strided view using a checked slice lookup for every element.
-pub fn sum_per_element_get(values: &[u8], layout: &Layout) -> Result<u64> {
+pub fn sum_per_element_get(values: &[u8], layout: LayoutRef<'_>) -> Result<u64> {
     layout.validate_for_storage(values.len())?;
     let mut sum = 0u64;
     for offset in layout.strided_index() {
@@ -44,7 +44,7 @@ pub fn sum_per_element_get(values: &[u8], layout: &Layout) -> Result<u64> {
 }
 
 /// Sums a strided view after its layout has been validated once.
-pub fn sum_validated_strided(values: &[u8], layout: &Layout) -> Result<u64> {
+pub fn sum_validated_strided(values: &[u8], layout: LayoutRef<'_>) -> Result<u64> {
     let values = ValidatedValues::new(values, layout)?;
     let mut sum = 0u64;
     for offset in layout.strided_index() {
@@ -73,7 +73,7 @@ impl MatmulCase {
     }
 
     pub fn with_layouts(lhs_layout: Layout, rhs_layout: Layout) -> Result<Self> {
-        let storage_len = |layout: &Layout| {
+        let storage_len = |layout: LayoutRef<'_>| {
             if layout.checked_elem_count()? == 0 {
                 return Ok(0);
             }
@@ -82,8 +82,8 @@ impl MatmulCase {
                 .and_then(|(_, last)| last.checked_add(1))
                 .ok_or(Error::StorageOutOfBounds)
         };
-        let lhs_len = storage_len(&lhs_layout)?;
-        let rhs_len = storage_len(&rhs_layout)?;
+        let lhs_len = storage_len(lhs_layout.as_ref())?;
+        let rhs_len = storage_len(rhs_layout.as_ref())?;
         let mut lhs = AlignedBufferBuilder::new(lhs_len)?;
         let mut rhs = AlignedBufferBuilder::new(rhs_len)?;
         for index in 0..lhs_len {
@@ -103,31 +103,31 @@ impl MatmulCase {
     /// Rust GEMM path, including its Rayon parallelism policy.
     pub fn gemm(&self) -> Result<impl AsRef<[f32]>> {
         linalg::matmul_gemm(
-            Input::new(&self.lhs, &self.lhs_layout)?,
-            Input::new(&self.rhs, &self.rhs_layout)?,
+            Input::new(&self.lhs, self.lhs_layout.as_ref())?,
+            Input::new(&self.rhs, self.rhs_layout.as_ref())?,
         )
     }
 
     /// Compare the strided path with packing both operands on each call.
     pub fn packed_gemm(&self) -> Result<impl AsRef<[f32]>> {
-        fn pack(buffer: &[f32], layout: &Layout) -> Result<AlignedBuffer<f32>> {
+        fn pack(buffer: &[f32], layout: LayoutRef<'_>) -> Result<AlignedBuffer<f32>> {
             let mut out = AlignedBufferBuilder::new(layout.checked_elem_count()?)?;
             out.extend_exact(layout.strided_index().map(|index| buffer[index]))?;
             out.finish()
         }
-        let lhs = pack(&self.lhs, &self.lhs_layout)?;
-        let rhs = pack(&self.rhs, &self.rhs_layout)?;
+        let lhs = pack(&self.lhs, self.lhs_layout.as_ref())?;
+        let rhs = pack(&self.rhs, self.rhs_layout.as_ref())?;
         linalg::matmul_gemm(
-            Input::new(&lhs, &Layout::contiguous(self.lhs_layout.shape()))?,
-            Input::new(&rhs, &Layout::contiguous(self.rhs_layout.shape()))?,
+            Input::new(&lhs, Layout::contiguous(self.lhs_layout.shape()).as_ref())?,
+            Input::new(&rhs, Layout::contiguous(self.rhs_layout.shape()).as_ref())?,
         )
     }
 
     /// Explicit BLAS comparison path, including GEMV for a single output column.
     pub fn blas(&self) -> Result<impl AsRef<[f32]>> {
         linalg::matmul_blas(
-            Input::new(&self.lhs, &self.lhs_layout)?,
-            Input::new(&self.rhs, &self.rhs_layout)?,
+            Input::new(&self.lhs, self.lhs_layout.as_ref())?,
+            Input::new(&self.rhs, self.rhs_layout.as_ref())?,
         )
     }
 }

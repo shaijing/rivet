@@ -65,9 +65,9 @@ pub(crate) fn mv_into<T: ExtendedFloat>(
 ) -> Result<()> {
     let (a, x, matrix_shape) = prepare_mv(a, x, transpose)?;
     let shape = vector_shape(matrix_shape.dims(), MatrixSide::Left);
-    if t.layout.shape() != &shape {
+    if t.shape() != &shape {
         return Err(Error::ShapeMismatchBinary {
-            lhs: t.layout.dims().to_vec(),
+            lhs: t.dims().to_vec(),
             rhs: shape.dims().to_vec(),
         });
     }
@@ -125,13 +125,13 @@ pub(crate) fn solve_owned<T: ExtendedFloat>(
     vector: bool,
 ) -> Result<()> {
     let minimum_rank = if vector { 1 } else { 2 };
-    if t.layout.dims().len() < minimum_rank || a.rank() < 2 {
+    if t.dims().len() < minimum_rank || a.rank() < 2 {
         return Err(Error::MatmulShapeMismatch {
             lhs: a.dims().to_vec(),
-            rhs: t.layout.dims().to_vec(),
+            rhs: t.dims().to_vec(),
         });
     }
-    let mut dims = t.layout.dims().to_vec();
+    let mut dims = t.dims().to_vec();
     if vector {
         let axis = dims.len() - usize::from(options.side == MatrixSide::Right);
         dims.insert(axis, 1);
@@ -148,7 +148,7 @@ pub(crate) fn solve_owned<T: ExtendedFloat>(
             expanded.into()
         };
         return Err(Error::ShapeMismatchBinary {
-            lhs: t.layout.dims().to_vec(),
+            lhs: t.dims().to_vec(),
             rhs: shape.dims().to_vec(),
         });
     }

@@ -42,7 +42,7 @@ mod strided_index;
 
 pub use device::{Device, DeviceLocation};
 pub use dtype::{DType, TensorElement, WithDType};
-pub use layout::Layout;
+pub use layout::{Layout, LayoutRef, StridedLayout};
 pub use ops::{
     AdvancedIndex, ConvOptions, FftNorm, GridIndexing, GridPadding, GridSampleOptions,
     LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions, ResizeMode, ResizeOptions,
@@ -74,14 +74,44 @@ impl TensorId {
     }
 }
 
+/// The allocation and element addressing for one concrete view.
+/// Views share an allocation but keep independent strides and offsets.
+#[derive(Debug)]
+struct ConcreteTensor<S = Arc<Storage>> {
+    storage: S,
+    layout: StridedLayout,
+}
+
+impl<S> ConcreteTensor<S> {
+    fn layout<'a>(&'a self, spec: &'a TensorSpec) -> LayoutRef<'a> {
+        LayoutRef::from_parts(&spec.shape, &self.layout)
+    }
+}
+
+impl ConcreteTensor {
+    fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor<Storage>, Self> {
+        let Self { storage, layout } = self;
+        match Arc::try_unwrap(storage) {
+            Ok(storage) => Ok(ConcreteTensor { storage, layout }),
+            Err(storage) => Err(Self { storage, layout }),
+        }
+    }
+}
+
+impl ConcreteTensor<Storage> {
+    fn into_shared(self) -> ConcreteTensor {
+        ConcreteTensor {
+            storage: Arc::new(self.storage),
+            layout: self.layout,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Tensor_ {
     id: TensorId,
-    /// Immutable backing allocation shared by view tensors.
-    storage: Arc<Storage>,
-    layout: Layout,
-    dtype: DType,
-    device: Device,
+    spec: TensorSpec,
+    value: ConcreteTensor,
 }
 
 /// A cheap, reference-counted tensor handle.
@@ -96,21 +126,54 @@ pub struct Tensor(Arc<Tensor_>);
 /// export. Dropping it releases the backing allocation.
 #[derive(Debug)]
 pub struct ExclusiveTensor {
-    pub(crate) storage: Storage,
-    pub(crate) layout: Layout,
-    pub(crate) dtype: DType,
-    pub(crate) device: Device,
+    spec: TensorSpec,
+    value: ConcreteTensor<Storage>,
 }
 
 impl ExclusiveTensor {
-    /// Consumes the exclusive tensor and returns its owned storage metadata.
-    pub fn into_parts(self) -> (Storage, Layout, DType, Device) {
-        let Self {
-            storage,
-            layout,
-            dtype,
-            device,
-        } = self;
-        (storage, layout, dtype, device)
+    pub fn spec(&self) -> &TensorSpec {
+        &self.spec
+    }
+
+    pub fn shape(&self) -> &Shape {
+        &self.spec.shape
+    }
+
+    pub fn dims(&self) -> &[usize] {
+        self.spec.dims()
+    }
+
+    pub fn dtype(&self) -> DType {
+        self.spec.dtype
+    }
+
+    pub fn device(&self) -> &Device {
+        &self.spec.device
+    }
+
+    pub fn layout(&self) -> LayoutRef<'_> {
+        self.value.layout(&self.spec)
+    }
+
+    pub fn stride(&self) -> &[usize] {
+        self.value.layout.stride()
+    }
+
+    /// Borrow the addressing metadata independently from the writable allocation.
+    pub(crate) fn storage_and_layout_mut(&mut self) -> (&mut Storage, LayoutRef<'_>) {
+        (
+            &mut self.value.storage,
+            LayoutRef::from_parts(&self.spec.shape, &self.value.layout),
+        )
+    }
+
+    /// Transfers the allocation, physical layout and logical specification.
+    pub fn into_parts(self) -> (Storage, StridedLayout, TensorSpec) {
+        (self.value.storage, self.value.layout, self.spec)
+    }
+
+    /// Restores an immutable tensor with a fresh identity, moving all metadata.
+    pub fn into_tensor(self) -> Tensor {
+        Tensor::from_concrete(self.spec, self.value.into_shared())
     }
 }

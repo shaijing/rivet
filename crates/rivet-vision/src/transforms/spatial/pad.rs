@@ -322,7 +322,7 @@ impl PadConfig {
 
 fn mapped_padding<T: rivet_core::TensorElement + Copy>(
     values: &[T],
-    layout: &rivet_core::Layout,
+    layout: rivet_core::LayoutRef<'_>,
     device: &rivet_core::Device,
     order: ImageAxisOrder,
     xs: &[usize],

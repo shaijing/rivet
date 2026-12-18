@@ -22,7 +22,7 @@ pub(crate) fn view(c: &Context) -> Result<Vec<InferredTensor>> {
             }
             return c.like(s.dims());
         }
-        BroadcastAs => return c.like(layout().broadcast_as(c.sizes()?)?.dims()),
+        BroadcastAs => return c.like(layout().as_ref().broadcast_as(c.sizes()?)?.dims()),
         BroadcastLeft => {
             let mut left = c.sizes()?;
             left.extend(d);
@@ -57,7 +57,7 @@ pub(crate) fn view(c: &Context) -> Result<Vec<InferredTensor>> {
             }
             d = out;
         }
-        Permute => return c.like(layout().permute(&axes(c.dims()?, r)?)?.dims()),
+        Permute => return c.like(layout().as_ref().permute(&axes(c.dims()?, r)?)?.dims()),
         SqueezeAll => d.retain(|&n| n != 1),
         Squeeze | SqueezeDims => {
             let mut a = if c.id == Squeeze {
@@ -103,18 +103,26 @@ pub(crate) fn view(c: &Context) -> Result<Vec<InferredTensor>> {
         Unfold => {
             return c.like(
                 layout()
+                    .as_ref()
                     .unfold(c.axis()?, c.size()?, p.step.unwrap_or(1))?
                     .dims(),
             );
         }
-        Narrow => return c.like(layout().narrow(c.axis()?, p.start, c.size()?)?.dims()),
+        Narrow => {
+            return c.like(
+                layout()
+                    .as_ref()
+                    .narrow(c.axis()?, p.start, c.size()?)?
+                    .dims(),
+            );
+        }
         Get if r == 0 => (),
         Get | GetOnDim => {
             let i = if c.id == Get { 0 } else { c.axis()? };
-            layout().narrow(i, p.start, 1)?;
+            layout().as_ref().narrow(i, p.start, 1)?;
             d.remove(i);
         }
-        Slice => return c.like(layout().slice_plan(&p.indices)?.0.dims()),
+        Slice => return c.like(layout().as_ref().slice_plan(&p.indices)?.0.dims()),
         IterDim => d[c.axis()?] = 1,
         Chunk | Split | SplitWithSizes => {
             let i = c.axis()?;
@@ -335,7 +343,9 @@ pub(crate) fn indexing(c: &Context) -> Result<Vec<InferredTensor>> {
                 return c.like(&result);
             }
             same_dtype(c.x().dtype, c.xs[2].dtype)?;
-            Layout::contiguous(&c.xs[2].shape).broadcast_as(result)?;
+            Layout::contiguous(&c.xs[2].shape)
+                .as_ref()
+                .broadcast_as(result)?;
         }
         Scatter | ScatterAdd | IndexAdd | SelectAssign => {
             let axis = c.axis()?;
@@ -388,6 +398,7 @@ fn advanced(c: &Context) -> Result<Vec<InferredTensor>> {
         batch = batch.broadcast_shape_binary_op(&x.shape)?;
     }
     let mut d = Layout::contiguous(&c.x().shape)
+        .as_ref()
         .slice_plan(&indices)?
         .0
         .dims()

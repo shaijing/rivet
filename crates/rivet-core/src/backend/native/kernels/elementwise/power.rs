@@ -4,11 +4,11 @@ use crate::backend::native::kernels::float::FloatElement;
 use crate::backend::native::storage::aligned_try_iter;
 use crate::backend::native::storage::{CpuStorage, aligned};
 use crate::tensor::ValidatedValues;
-use crate::{Error, Layout, Result};
+use crate::{Error, LayoutRef, Result};
 use half::{bf16, f16};
 
 impl CpuStorage {
-    pub(super) fn affine(&self, layout: &Layout, mul: f64, add: f64) -> Result<Self> {
+    pub(super) fn affine(&self, layout: LayoutRef<'_>, mul: f64, add: f64) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty, $convert:expr) => {
                 if let Self::$variant(values) = self {
@@ -48,7 +48,7 @@ impl CpuStorage {
         }
     }
 
-    pub(super) fn elu(&self, layout: &Layout, alpha: f64) -> Result<Self> {
+    pub(super) fn elu(&self, layout: LayoutRef<'_>, alpha: f64) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty) => {
                 if let Self::$variant(values) = self {
@@ -71,7 +71,7 @@ impl CpuStorage {
         }
     }
 
-    pub(super) fn powf(&self, layout: &Layout, exponent: f64) -> Result<Self> {
+    pub(super) fn powf(&self, layout: LayoutRef<'_>, exponent: f64) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty) => {
                 if let Self::$variant(values) = self {
@@ -96,7 +96,12 @@ impl CpuStorage {
         }
     }
 
-    pub(super) fn pow(&self, lhs_layout: &Layout, rhs: &Self, rhs_layout: &Layout) -> Result<Self> {
+    pub(super) fn pow(
+        &self,
+        lhs_layout: LayoutRef<'_>,
+        rhs: &Self,
+        rhs_layout: LayoutRef<'_>,
+    ) -> Result<Self> {
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
                 lhs: self.dtype(),
@@ -128,7 +133,7 @@ impl CpuStorage {
 }
 fn affine_map<T: Copy>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     map: impl Fn(T) -> T,
 ) -> Result<AlignedBuffer<T>> {
     let values = ValidatedValues::new(values, layout)?;
@@ -139,7 +144,11 @@ fn affine_map<T: Copy>(
     )
 }
 
-fn elu_map<T: FloatElement>(values: &[T], layout: &Layout, alpha: f64) -> Result<AlignedBuffer<T>> {
+fn elu_map<T: FloatElement>(
+    values: &[T],
+    layout: LayoutRef<'_>,
+    alpha: f64,
+) -> Result<AlignedBuffer<T>> {
     let values = ValidatedValues::new(values, layout)?;
     aligned_try_iter(layout.strided_index().map(|index| {
         let value = values.read(index).to_f64();
@@ -154,7 +163,7 @@ fn elu_map<T: FloatElement>(values: &[T], layout: &Layout, alpha: f64) -> Result
 
 fn powf_map<T: FloatElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     exponent: f64,
 ) -> Result<AlignedBuffer<T>> {
     let values = ValidatedValues::new(values, layout)?;
@@ -167,9 +176,9 @@ fn powf_map<T: FloatElement>(
 
 fn pow_map<T: FloatElement>(
     lhs: &[T],
-    lhs_layout: &Layout,
+    lhs_layout: LayoutRef<'_>,
     rhs: &[T],
-    rhs_layout: &Layout,
+    rhs_layout: LayoutRef<'_>,
 ) -> Result<AlignedBuffer<T>> {
     if lhs_layout.shape() != rhs_layout.shape() {
         return Err(Error::ShapeMismatchBinary {

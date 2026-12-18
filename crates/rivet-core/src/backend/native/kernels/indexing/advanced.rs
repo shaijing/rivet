@@ -5,7 +5,7 @@ use crate::backend::native::CpuElement;
 use crate::backend::native::adapter::{native_input, native_output, parts};
 use crate::backend::native::storage::copy_logical;
 use crate::tensor::ops::element::BinaryElement;
-use crate::{BinaryOp, Error, Layout, Result};
+use crate::{BinaryOp, Error, LayoutRef, Result};
 use crate::{CpuStorage, CpuStorageRef};
 
 use crate::OpParams;
@@ -88,18 +88,18 @@ fn select(
 /// overlapping input layouts remain read-only throughout the operation.
 fn update(
     target: &CpuStorage,
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     offsets: impl Iterator<Item = Result<usize>>,
     source: &CpuStorage,
-    source_layout: &Layout,
+    source_layout: LayoutRef<'_>,
     add: bool,
 ) -> Result<CpuStorage> {
     fn write<T: crate::backend::native::IntoCpuStorageBuffer + BinaryElement>(
         values: &[T],
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         offsets: impl Iterator<Item = Result<usize>>,
         source: &CpuStorage,
-        source_layout: &Layout,
+        source_layout: LayoutRef<'_>,
         add: bool,
     ) -> Result<CpuStorage> {
         let source = T::cpu_storage_as_slice(source)?;

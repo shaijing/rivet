@@ -1,7 +1,7 @@
 //! Direct CPU kernels over strided image and signal views.
 use crate::backend::native::{CpuElement, CpuInput, CpuOutput};
 use crate::tensor::ops::element::ReduceElement;
-use crate::{DType, Error, Layout, OpParams, Pool2dOptions, Result, Shape, SpatialLayout};
+use crate::{DType, Error, LayoutRef, OpParams, Pool2dOptions, Result, Shape, SpatialLayout};
 use std::ops::Range;
 
 mod adapter;

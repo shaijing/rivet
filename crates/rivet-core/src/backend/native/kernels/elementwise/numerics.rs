@@ -7,7 +7,7 @@ use crate::backend::native::kernels::float::FloatElement;
 use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
 use crate::tensor::ValidatedValues;
 use crate::tensor::ops::{Pair, Unary};
-use crate::{DType, Error, Layout, Result, StridedIndex};
+use crate::{DType, Error, LayoutRef, Result, StridedIndex};
 
 cpu_kernels! { KERNELS;
     ALL => [
@@ -248,9 +248,9 @@ fn power_integer(a: i64, b: i64) -> Result<i64> {
 
 fn power<E: Copy + Into<i64>>(
     bases: &CpuStorage,
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     exponents: &[E],
-    rhs: &Layout,
+    rhs: LayoutRef<'_>,
 ) -> Result<CpuStorage> {
     macro_rules! int {
         ($variant:ident, $x:expr) => {
@@ -261,9 +261,9 @@ fn power<E: Copy + Into<i64>>(
     }
     fn float<T: FloatElement, E: Copy + Into<i64>>(
         bases: &[T],
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         exponents: &[E],
-        rhs: &Layout,
+        rhs: LayoutRef<'_>,
     ) -> Result<AlignedBuffer<T>> {
         map_pair(bases, layout, exponents, rhs, |a, b| {
             let b = b.into();
@@ -302,7 +302,7 @@ fn power<E: Copy + Into<i64>>(
 impl CpuStorage {
     pub(super) fn numeric_unary(
         &self,
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         op: Unary,
         name: &'static str,
     ) -> Result<Self> {
@@ -321,7 +321,7 @@ impl CpuStorage {
         }
         fn float<T: FloatElement>(
             values: &[T],
-            layout: &Layout,
+            layout: LayoutRef<'_>,
             op: Unary,
         ) -> Result<AlignedBuffer<T>> {
             map_single(values, layout, |x| Ok(T::from_f64(op.apply(x.to_f64()))))
@@ -342,9 +342,9 @@ impl CpuStorage {
 
     pub(super) fn numeric_pair(
         &self,
-        lhs_layout: &Layout,
+        lhs_layout: LayoutRef<'_>,
         rhs: &Self,
-        rhs_layout: &Layout,
+        rhs_layout: LayoutRef<'_>,
         op: Pair,
         name: &'static str,
     ) -> Result<Self> {
@@ -379,9 +379,9 @@ impl CpuStorage {
         }
         fn float<T: FloatElement>(
             lhs: &[T],
-            lhs_layout: &Layout,
+            lhs_layout: LayoutRef<'_>,
             rhs: &[T],
-            rhs_layout: &Layout,
+            rhs_layout: LayoutRef<'_>,
             op: Pair,
         ) -> Result<AlignedBuffer<T>> {
             map_pair(lhs, lhs_layout, rhs, rhs_layout, |x, y| {
@@ -409,9 +409,9 @@ impl CpuStorage {
 
     pub(super) fn softmax(
         &self,
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         dim: usize,
-        mask: Option<(&[u8], &Layout)>,
+        mask: Option<(&[u8], LayoutRef<'_>)>,
         log: bool,
     ) -> Result<Self> {
         Ok(match self {
@@ -437,9 +437,9 @@ impl CpuStorage {
 
 fn normalize<T: FloatElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
-    mask: Option<(&[u8], &Layout)>,
+    mask: Option<(&[u8], LayoutRef<'_>)>,
     log: bool,
 ) -> Result<AlignedBuffer<T>> {
     if dim >= layout.dims().len() {

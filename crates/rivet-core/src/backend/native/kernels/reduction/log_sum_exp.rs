@@ -5,10 +5,10 @@ use crate::backend::native::kernels::float::FloatElement;
 use crate::backend::native::storage::{CpuStorage, aligned};
 use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
 use crate::tensor::ValidatedValues;
-use crate::{Error, Layout, Result};
+use crate::{Error, LayoutRef, Result};
 
 impl CpuStorage {
-    pub(super) fn log_sum_exp(&self, layout: &Layout, dim: usize) -> Result<Self> {
+    pub(super) fn log_sum_exp(&self, layout: LayoutRef<'_>, dim: usize) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty) => {
                 if let Self::$variant(values) = self {
@@ -35,7 +35,7 @@ impl CpuStorage {
 }
 fn log_sum_exp_map<T: FloatElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
 ) -> Result<AlignedBuffer<T>> {
     if dim >= layout.dims().len() {

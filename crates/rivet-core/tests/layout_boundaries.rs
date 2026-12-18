@@ -4,12 +4,12 @@ use rivet_core::{Error, Layout, Result, Shape};
 fn zero_axis_makes_even_an_overflowing_prefix_empty() -> Result<()> {
     for dims in [[usize::MAX, 2, 0], [usize::MAX, 0, 2], [0, usize::MAX, 2]] {
         let layout = Layout::contiguous(dims);
-        assert_eq!(layout.elem_count(), 0);
-        assert_eq!(layout.checked_elem_count()?, 0);
-        assert_eq!(layout.contiguous_offsets(), Some((0, 0)));
-        assert_eq!(layout.storage_bounds(), None);
-        assert_eq!(layout.strided_index().len(), 0);
-        assert_eq!(layout.strided_index().next(), None);
+        assert_eq!(layout.as_ref().elem_count(), 0);
+        assert_eq!(layout.as_ref().checked_elem_count()?, 0);
+        assert_eq!(layout.as_ref().contiguous_offsets(), Some((0, 0)));
+        assert_eq!(layout.as_ref().storage_bounds(), None);
+        assert_eq!(layout.as_ref().strided_index().len(), 0);
+        assert_eq!(layout.as_ref().strided_index().next(), None);
     }
     Ok(())
 }
@@ -17,31 +17,36 @@ fn zero_axis_makes_even_an_overflowing_prefix_empty() -> Result<()> {
 #[test]
 fn contiguous_ranges_require_representable_lengths_and_end_offsets() {
     let oversized = Layout::contiguous([usize::MAX, 2]);
-    assert_eq!(oversized.elem_count(), usize::MAX);
+    assert_eq!(oversized.as_ref().elem_count(), usize::MAX);
     assert!(matches!(
-        oversized.checked_elem_count(),
+        oversized.as_ref().checked_elem_count(),
         Err(Error::ShapeElementCountOverflow)
     ));
-    assert_eq!(oversized.contiguous_offsets(), None);
+    assert_eq!(oversized.as_ref().contiguous_offsets(), None);
 
     let last = Layout::contiguous_with_offset((), usize::MAX);
-    assert_eq!(last.storage_bounds(), Some((usize::MAX, usize::MAX)));
-    assert_eq!(last.contiguous_offsets(), None);
+    assert_eq!(
+        last.as_ref().storage_bounds(),
+        Some((usize::MAX, usize::MAX))
+    );
+    assert_eq!(last.as_ref().contiguous_offsets(), None);
 }
 
 #[test]
 fn empty_contiguous_ranges_are_safe_to_slice_even_after_narrow() -> Result<()> {
     let tail = Layout::contiguous((2, 3))
+        .as_ref()
         .narrow(0, 2, 0)?
+        .as_ref()
         .narrow(1, 2, 1)?;
     assert_eq!(tail.start_offset(), 8);
-    assert_eq!(tail.contiguous_offsets(), Some((0, 0)));
-    assert_eq!(tail.storage_bounds(), None);
+    assert_eq!(tail.as_ref().contiguous_offsets(), Some((0, 0)));
+    assert_eq!(tail.as_ref().storage_bounds(), None);
 
     let empty = Layout::new(Shape::from((0, 3)), vec![6, 2], usize::MAX)?;
-    assert_eq!(empty.contiguous_offsets(), None);
+    assert_eq!(empty.as_ref().contiguous_offsets(), None);
     assert!(matches!(
-        empty.narrow(1, 1, 1),
+        empty.as_ref().narrow(1, 1, 1),
         Err(Error::StorageOutOfBounds)
     ));
     Ok(())
@@ -49,32 +54,43 @@ fn empty_contiguous_ranges_are_safe_to_slice_even_after_narrow() -> Result<()> {
 
 #[test]
 fn zero_stride_views_preserve_the_nonzero_origin() -> Result<()> {
-    let repeated = Layout::contiguous_with_offset((), 5).broadcast_as([usize::MAX])?;
+    let repeated = Layout::contiguous_with_offset((), 5)
+        .as_ref()
+        .broadcast_as([usize::MAX])?;
     assert_eq!(repeated.stride(), &[0]);
-    assert_eq!(repeated.storage_bounds(), Some((5, 5)));
-    let last_pair = repeated.narrow(0, usize::MAX - 2, 2)?;
-    assert_eq!(last_pair.strided_index().collect::<Vec<_>>(), [5, 5]);
+    assert_eq!(repeated.as_ref().storage_bounds(), Some((5, 5)));
+    let last_pair = repeated.as_ref().narrow(0, usize::MAX - 2, 2)?;
+    assert_eq!(
+        last_pair.as_ref().strided_index().collect::<Vec<_>>(),
+        [5, 5]
+    );
     Ok(())
 }
 
 #[test]
 fn zero_size_unfold_checks_the_number_of_empty_windows() -> Result<()> {
-    let windows = Layout::contiguous(4).unfold(0, 0, 2)?;
+    let windows = Layout::contiguous(4).as_ref().unfold(0, 0, 2)?;
     assert_eq!(windows.dims(), &[3, 0]);
     assert_eq!(windows.stride(), &[2, 1]);
-    assert_eq!(windows.storage_bounds(), None);
-    assert_eq!(Layout::contiguous(0).unfold(0, 0, 1)?.dims(), &[1, 0]);
+    assert_eq!(windows.as_ref().storage_bounds(), None);
+    assert_eq!(
+        Layout::contiguous(0).as_ref().unfold(0, 0, 1)?.dims(),
+        &[1, 0]
+    );
 
     let huge = Layout::contiguous(usize::MAX);
     assert!(matches!(
-        huge.unfold(0, 0, 1),
+        huge.as_ref().unfold(0, 0, 1),
         Err(Error::ShapeElementCountOverflow)
     ));
-    assert_eq!(huge.unfold(0, 0, 2)?.dims(), &[usize::MAX / 2 + 1, 0]);
-    assert_eq!(huge.unfold(0, 1, 1)?.dims(), &[usize::MAX, 1]);
+    assert_eq!(
+        huge.as_ref().unfold(0, 0, 2)?.dims(),
+        &[usize::MAX / 2 + 1, 0]
+    );
+    assert_eq!(huge.as_ref().unfold(0, 1, 1)?.dims(), &[usize::MAX, 1]);
     let strided = Layout::new(Shape::from(2), vec![usize::MAX], 0)?;
     assert!(matches!(
-        strided.unfold(0, 1, 2),
+        strided.as_ref().unfold(0, 1, 2),
         Err(Error::StorageOutOfBounds)
     ));
     Ok(())

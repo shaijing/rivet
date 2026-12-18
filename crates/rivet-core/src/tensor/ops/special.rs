@@ -2,7 +2,7 @@
 use super::typed::KernelSpec;
 use super::{ExclusiveOperand, OpParams, execute::invalid_params, infer};
 use crate::backend::dispatch::Dispatch;
-use crate::{Device, ExclusiveTensor, Generator, OpId, Result, Shape, Tensor, TensorSpec};
+use crate::{Device, ExclusiveTensor, Generator, OpId, Result, Shape, Tensor};
 
 pub(crate) use super::{
     advanced::markers::*, construction::markers::*, contractions::markers::*, convert::markers::*,
@@ -131,23 +131,24 @@ impl ExclusiveTensor {
         other: &ExclusiveOperand<'_>,
         params: &OpParams,
     ) -> Result<()> {
-        let spec = |x: &Self| TensorSpec::new(x.layout.shape(), x.dtype, x.device.clone());
-        let dst = spec(self);
+        let dst = self.spec();
         let opts = params.infer_options();
         match other {
-            ExclusiveOperand::Read([]) => id.infer(&[dst], &opts)?,
-            ExclusiveOperand::Read([x]) => id.infer(&[dst, x.spec()], &opts)?,
-            ExclusiveOperand::Read([x, y]) => id.infer(&[dst, x.spec(), y.spec()], &opts)?,
+            ExclusiveOperand::Read([]) => id.infer(std::slice::from_ref(dst), &opts)?,
+            ExclusiveOperand::Read([x]) => id.infer(&[dst.clone(), x.spec().clone()], &opts)?,
+            ExclusiveOperand::Read([x, y]) => {
+                id.infer(&[dst.clone(), x.spec().clone(), y.spec().clone()], &opts)?
+            }
             ExclusiveOperand::Read(xs) => {
                 if !id.definition().schema.inputs.accepts(xs.len() + 1) {
                     return Err(invalid_params(id));
                 }
-                let specs = std::iter::once(dst)
-                    .chain(xs.iter().map(|x| x.spec()))
+                let specs = std::iter::once(dst.clone())
+                    .chain(xs.iter().map(|x| x.spec().clone()))
                     .collect::<Vec<_>>();
                 id.infer(&specs, &opts)?
             }
-            ExclusiveOperand::Write(x) => id.infer(&[dst, spec(x)], &opts)?,
+            ExclusiveOperand::Write(x) => id.infer(&[dst.clone(), x.spec().clone()], &opts)?,
         };
         Ok(())
     }
@@ -179,7 +180,7 @@ impl ExclusiveTensor {
         other: Op::Other<'a>,
         params: &'a OpParams,
     ) -> Result<()> {
-        let device = self.device.clone();
+        let device = self.device().clone();
         Op::run(&device, (self, other, params))
     }
 }

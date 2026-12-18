@@ -2,7 +2,7 @@
 use super::map::{flip_map, gather_map, index_add_map, index_select_map, scatter_map};
 use crate::backend::native::adapter::{native_input, native_output};
 use crate::backend::native::storage::{CpuStorage, aligned};
-use crate::{Error, Layout, OpParams, Result, Shape, Tensor};
+use crate::{Error, LayoutRef, OpParams, Result, Shape, Tensor};
 
 fn select(input: &Tensor, index: &Tensor, shape: Shape, axis: usize) -> Result<Tensor> {
     let x = native_input(input);
@@ -73,7 +73,7 @@ cpu_kernels! { KERNELS;
 }
 
 impl CpuStorage {
-    pub(super) fn flip(&self, layout: &Layout, dims: &[usize]) -> Result<Self> {
+    pub(super) fn flip(&self, layout: LayoutRef<'_>, dims: &[usize]) -> Result<Self> {
         macro_rules! dispatch {
             ($variant:ident, $ty:ty) => {
                 if let Self::$variant(values) = self {
@@ -99,9 +99,9 @@ impl CpuStorage {
 
     pub(super) fn gather(
         &self,
-        values_layout: &Layout,
+        values_layout: LayoutRef<'_>,
         indexes: &Self,
-        indexes_layout: &Layout,
+        indexes_layout: LayoutRef<'_>,
         dim: usize,
     ) -> Result<Self> {
         macro_rules! dispatch_indexes {
@@ -165,9 +165,9 @@ impl CpuStorage {
 
     pub(super) fn index_select(
         &self,
-        values_layout: &Layout,
+        values_layout: LayoutRef<'_>,
         indexes: &Self,
-        indexes_layout: &Layout,
+        indexes_layout: LayoutRef<'_>,
         dim: usize,
     ) -> Result<Self> {
         macro_rules! dispatch_indexes {
@@ -231,9 +231,9 @@ impl CpuStorage {
 
     pub(super) fn scatter(
         &self,
-        values_layout: &Layout,
-        (indexes, indexes_layout): (&Self, &Layout),
-        (source, source_layout): (&Self, &Layout),
+        values_layout: LayoutRef<'_>,
+        (indexes, indexes_layout): (&Self, LayoutRef<'_>),
+        (source, source_layout): (&Self, LayoutRef<'_>),
         dim: usize,
         add: bool,
     ) -> Result<Self> {
@@ -305,11 +305,11 @@ impl CpuStorage {
 
     pub(super) fn index_add(
         &self,
-        values_layout: &Layout,
+        values_layout: LayoutRef<'_>,
         indexes: &Self,
-        indexes_layout: &Layout,
+        indexes_layout: LayoutRef<'_>,
         source: &Self,
-        source_layout: &Layout,
+        source_layout: LayoutRef<'_>,
         dim: usize,
     ) -> Result<Self> {
         if self.dtype() != source.dtype() {

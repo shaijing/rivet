@@ -9,7 +9,7 @@ use crate::tensor::ops::element::BinaryElement;
 use crate::tensor::ops::element::CmpElement;
 use crate::tensor::ops::element::UnaryElement;
 use crate::tensor::ops::{BinaryOp, CmpOp, UnaryOp, with_op_scalar};
-use crate::{DType, Error, Layout, Result};
+use crate::{DType, Error, LayoutRef, Result};
 use half::{bf16, f16};
 
 trait Arithmetic: CpuElement + Copy {
@@ -192,9 +192,9 @@ macro_rules! with_values {
 }
 fn pair<T: CpuElement + Copy, U: IntoCpuStorageBuffer>(
     a: &[T],
-    l: &Layout,
+    l: LayoutRef<'_>,
     y: &CpuStorage,
-    r: &Layout,
+    r: LayoutRef<'_>,
     op: impl Fn(T, T) -> Result<U>,
 ) -> Result<CpuStorage> {
     let b = T::cpu_storage_as_slice(y)?;
@@ -216,7 +216,7 @@ macro_rules! single {
 }
 fn scalar<T: CpuElement + Copy, U: IntoCpuStorageBuffer>(
     x: &CpuStorage,
-    l: &Layout,
+    l: LayoutRef<'_>,
     value: T,
     op: impl Fn(T, T) -> Result<U>,
 ) -> Result<CpuStorage> {
@@ -270,11 +270,11 @@ cpu_kernels! { KERNELS;
 impl CpuStorage {
     pub(super) fn where_cond(
         condition: &Self,
-        condition_layout: &Layout,
+        condition_layout: LayoutRef<'_>,
         on_true: &Self,
-        true_layout: &Layout,
+        true_layout: LayoutRef<'_>,
         on_false: &Self,
-        false_layout: &Layout,
+        false_layout: LayoutRef<'_>,
     ) -> Result<Self> {
         let Self::U8(condition) = condition else {
             return Err(Error::UnexpectedDType {

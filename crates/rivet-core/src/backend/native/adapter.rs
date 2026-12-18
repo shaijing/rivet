@@ -1,7 +1,7 @@
 //! Borrow CPU storage and publish finished allocations.
 
 use super::CpuElement;
-use crate::{CpuStorage, DType, Layout, OpId, Result, Storage, Tensor};
+use crate::{CpuStorage, DType, LayoutRef, OpId, Result, Storage, Tensor};
 
 pub(super) fn native_input(tensor: &Tensor) -> CpuInput<'_> {
     match tensor.storage() {
@@ -20,7 +20,7 @@ pub(super) fn native_output((storage, shape): CpuOutput) -> Result<Tensor> {
 
 pub(super) type StorageResult = Result<(CpuStorage, Option<CpuStorage>)>;
 
-pub(super) fn parts(x: &Tensor) -> (&CpuStorage, &crate::Layout) {
+pub(super) fn parts(x: &Tensor) -> (&CpuStorage, LayoutRef<'_>) {
     let input = native_input(x);
     (input.storage, input.layout)
 }
@@ -60,7 +60,7 @@ pub(super) fn finish_pair(
 #[derive(Clone, Copy)]
 pub(super) struct CpuInput<'a> {
     pub storage: &'a CpuStorage,
-    pub layout: &'a Layout,
+    pub layout: LayoutRef<'a>,
 }
 
 impl<'a> CpuInput<'a> {

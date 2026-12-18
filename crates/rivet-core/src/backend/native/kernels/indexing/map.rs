@@ -3,7 +3,7 @@ use crate::backend::native::storage::copy_logical;
 use crate::backend::native::storage::{AlignedBuffer, AlignedBufferBuilder, aligned_try_iter};
 use crate::tensor::ValidatedValues;
 use crate::tensor::ops::{BinaryOp, element::BinaryElement};
-use crate::{Error, Layout, Result, StridedIndex};
+use crate::{Error, LayoutRef, Result, StridedIndex};
 
 /// Integer values accepted by indexing operations. Negative values are
 /// rejected rather than being interpreted as Python-style offsets.
@@ -72,7 +72,7 @@ fn row_major_index(coordinates: &[usize], dims: &[usize]) -> Result<usize> {
         })
 }
 
-fn physical_index(layout: &Layout, coordinates: &[usize]) -> Result<usize> {
+fn physical_index(layout: LayoutRef<'_>, coordinates: &[usize]) -> Result<usize> {
     let mut index = layout.start_offset();
     for ((&coordinate, &dim), &stride) in coordinates.iter().zip(layout.dims()).zip(layout.stride())
     {
@@ -92,7 +92,7 @@ fn physical_index(layout: &Layout, coordinates: &[usize]) -> Result<usize> {
 
 fn read_index<I: IndexElement>(
     indexes: &ValidatedValues<'_, I>,
-    indexes_layout: &Layout,
+    indexes_layout: LayoutRef<'_>,
     coordinates: &[usize],
     size: usize,
     op: &'static str,
@@ -108,7 +108,7 @@ fn read_index<I: IndexElement>(
 
 pub(super) fn flip_map<T: Copy>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dims: &[usize],
 ) -> Result<AlignedBuffer<T>> {
     let values = ValidatedValues::new(values, layout)?;
@@ -172,9 +172,9 @@ pub(super) fn flip_map<T: Copy>(
 
 pub(super) fn gather_map<T: Copy, I: IndexElement>(
     values: &[T],
-    values_layout: &Layout,
+    values_layout: LayoutRef<'_>,
     indexes: &[I],
-    indexes_layout: &Layout,
+    indexes_layout: LayoutRef<'_>,
     dim: usize,
 ) -> Result<AlignedBuffer<T>> {
     if values_layout.dims().len() != indexes_layout.dims().len()
@@ -208,9 +208,9 @@ pub(super) fn gather_map<T: Copy, I: IndexElement>(
 
 pub(super) fn index_select_map<T: Copy, I: IndexElement>(
     values: &[T],
-    values_layout: &Layout,
+    values_layout: LayoutRef<'_>,
     indexes: &[I],
-    indexes_layout: &Layout,
+    indexes_layout: LayoutRef<'_>,
     dim: usize,
 ) -> Result<AlignedBuffer<T>> {
     if indexes_layout.dims().len() != 1 || dim >= values_layout.dims().len() {
@@ -268,9 +268,9 @@ pub(super) fn index_select_map<T: Copy, I: IndexElement>(
 }
 
 pub(super) fn scatter_map<T: Copy + BinaryElement, I: IndexElement>(
-    (values, values_layout): (&[T], &Layout),
-    (indexes, indexes_layout): (&[I], &Layout),
-    (source, source_layout): (&[T], &Layout),
+    (values, values_layout): (&[T], LayoutRef<'_>),
+    (indexes, indexes_layout): (&[I], LayoutRef<'_>),
+    (source, source_layout): (&[T], LayoutRef<'_>),
     dim: usize,
     add: bool,
 ) -> Result<AlignedBuffer<T>> {
@@ -313,11 +313,11 @@ pub(super) fn scatter_map<T: Copy + BinaryElement, I: IndexElement>(
 
 pub(super) fn index_add_map<T: Copy + BinaryElement, I: IndexElement>(
     values: &[T],
-    values_layout: &Layout,
+    values_layout: LayoutRef<'_>,
     indexes: &[I],
-    indexes_layout: &Layout,
+    indexes_layout: LayoutRef<'_>,
     source: &[T],
-    source_layout: &Layout,
+    source_layout: LayoutRef<'_>,
     dim: usize,
 ) -> Result<AlignedBuffer<T>> {
     if indexes_layout.dims().len() != 1

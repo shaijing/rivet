@@ -53,13 +53,13 @@ impl Tensor {
     }
 }
 
-impl Layout {
+impl crate::LayoutRef<'_> {
     // Select the smallest forward view first. Each reversed axis is recorded
     // in output coordinates so inserted and removed axes need no later remap.
     pub(in crate::tensor) fn slice_plan(
         &self,
         indices: &[TensorIndex],
-    ) -> Result<(Self, Vec<usize>)> {
+    ) -> Result<(Layout, Vec<usize>)> {
         use TensorIndex::*;
         let mut consumed = 0;
         let mut inserted = 0;
@@ -126,7 +126,7 @@ impl Layout {
         }
         dims.extend_from_slice(&self.dims()[axis..]);
         strides.extend_from_slice(&self.stride()[axis..]);
-        Ok((Self::new(Shape::from(dims), strides, offset)?, reverse))
+        Ok((Layout::new(Shape::from(dims), strides, offset)?, reverse))
     }
 }
 

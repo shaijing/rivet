@@ -1,5 +1,5 @@
 use crate::tensor::Tensor;
-use crate::{Error, Layout, Result, Shape};
+use crate::{Error, Layout, LayoutRef, Result, Shape};
 
 crate::tensor::ops::define_ops! { View;
     106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, roll;
@@ -28,7 +28,7 @@ crate::tensor::ops::define_ops! { View;
 /// are evenly spaced. A run may be split or merged, including at stride zero,
 /// but an output axis cannot cross a gap between runs. Both shapes have the
 /// same checked, nonzero element count. Singleton axes do not constrain strides.
-fn reshape_strides(layout: &Layout, shape: &Shape) -> Option<Vec<usize>> {
+fn reshape_strides(layout: LayoutRef<'_>, shape: &Shape) -> Option<Vec<usize>> {
     let mut axes = layout
         .dims()
         .iter()
@@ -151,7 +151,7 @@ impl Tensor {
 
     pub fn squeeze(&self, dim: usize) -> Result<Self> {
         let layout = self.layout().squeeze(dim)?;
-        if layout == *self.layout() {
+        if layout.as_ref() == self.layout() {
             Ok(self.clone())
         } else {
             self.with_shared_storage(layout)

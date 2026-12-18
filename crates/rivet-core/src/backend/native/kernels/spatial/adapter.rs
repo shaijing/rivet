@@ -134,8 +134,10 @@ pub(super) fn conv1d(
 
 pub(super) fn fold(x: &Tensor, dim: isize, shape: Shape, step: usize) -> Result<Tensor> {
     let dim = crate::tensor::resolve_axis(dim, shape.rank())?;
-    let windows = Layout::contiguous(&shape).unfold(dim, x.dims()[shape.rank()], step)?;
-    super::fold(native_input(x), &windows, shape.dims()).and_then(native_output)
+    let windows = Layout::contiguous(&shape)
+        .as_ref()
+        .unfold(dim, x.dims()[shape.rank()], step)?;
+    super::fold(native_input(x), windows.as_ref(), shape.dims()).and_then(native_output)
 }
 
 pub(super) fn fold2d(

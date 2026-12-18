@@ -359,8 +359,13 @@ assert selected.shape == (2, 2)
 Use `ExclusiveTensor::apply_ops()` or `OpDef::can_apply_exclusive()` to
 discover mutations. Rust callers can transfer a unique tensor with
 `try_into_exclusive()` or create a private contiguous copy with
-`ExclusiveTensor::copy_from_tensor`. The receiver counts as the first
-operand in the schema. The second operand has an explicit access mode.
+`ExclusiveTensor::copy_from_tensor`. Both types expose borrowed metadata
+through `spec()` and `layout()`. Transferring ownership preserves the shape,
+strides and element offset. Rust's `ExclusiveTensor::into_parts()` returns
+`(Storage, StridedLayout, TensorSpec)` and consumes the handle.
+
+The receiver counts as the first operand in the schema. The second operand
+has an explicit access mode.
 
 | Operations | Rust operand | Python argument |
 | --- | --- | --- |
@@ -369,9 +374,10 @@ operand in the schema. The second operand has an explicit access mode.
 | `rotate`, `swap` | `ExclusiveOperand::Write(&mut y)` | A distinct `ExclusiveTensor` |
 
 Python's `ExclusiveTensor(source)` copies logical elements once so the
-source and its existing views stay immutable. Updates mutate that private
-allocation. Calling `into_tensor()` transfers it to an immutable tensor
-without another copy and consumes the exclusive handle.
+source and its existing views stay immutable. Its `spec()`, `strides`,
+`storage_offset` and `storage_bounds()` describe the contiguous copy.
+Calling `into_tensor()` consumes the exclusive handle and transfers the
+updated allocation to an immutable tensor without another copy.
 
 ```python
 from rivet import ExclusiveTensor, Tensor
@@ -513,7 +519,18 @@ fn first_pair<T: TensorElement>(values: [T; 2]) -> rivet_core::Result<Tensor> {
 
 ### Layout bounds
 
-Rust callers can check `layout.validate_for_storage(storage_len)`. Python
+`Tensor::spec()` borrows the tensor's logical shape, dtype and device.
+Use `tensor.spec().clone()` if an owned specification is needed.
+`Tensor::layout()` returns a copyable `LayoutRef` that borrows that same shape
+and the tensor's `StridedLayout` (element strides and start offset).
+Internally, `ConcreteTensor<S>` pairs the physical layout with shared
+storage (`Arc<Storage>`) or exclusive storage (`Storage`). The logical
+specification remains separate from this allocation.
+View transformations return an owned `Layout`. Call `layout.as_ref()` to
+pass it to a kernel or `tensor.layout().to_owned()` to retain a layout
+independently of the tensor.
+
+Rust callers can check `tensor.layout().validate_for_storage(storage_len)`. Python
 exposes the same check on a tensor. Pass the length of the backing storage
 in elements. Offsets and strides count toward the required length.
 Empty views never address storage.
@@ -522,6 +539,8 @@ Empty views never address storage.
 from rivet import Tensor
 
 view = Tensor.ones((3, 4), dtype="float64")[1:, 1:3]
+assert view.storage_offset == 5
+assert view.storage_bounds() == (5, 10)
 view.validate_for_storage(11)  # The last element is at offset 10.
 ```
 

@@ -230,9 +230,9 @@ fn rank_accumulate<T: ExtendedFloat>(
             let at = a.layout.transpose(0, 1)?;
             let bt = other.layout.transpose(0, 1)?;
             let (lhs, rhs) = if transpose {
-                (Input::new(a.values, &at)?, other)
+                (Input::new(a.values, at.as_ref())?, other)
             } else {
-                (a, Input::new(other.values, &bt)?)
+                (a, Input::new(other.values, bt.as_ref())?)
             };
             multiply(
                 &Product {
@@ -247,9 +247,9 @@ fn rank_accumulate<T: ExtendedFloat>(
             )?;
             if matches!(kind, RankUpdate::TwoK) {
                 let (lhs, rhs) = if transpose {
-                    (Input::new(other.values, &bt)?, a)
+                    (Input::new(other.values, bt.as_ref())?, a)
                 } else {
-                    (other, Input::new(a.values, &at)?)
+                    (other, Input::new(a.values, at.as_ref())?)
                 };
                 multiply(
                     &Product {
@@ -304,13 +304,15 @@ pub(crate) fn structured<T: ExtendedFloat>(
         }
     }
     if solve && options.side == MatrixSide::Left {
+        let transposed;
         let layout = if options.transpose {
-            a.layout.transpose(0, 1)?
+            transposed = a.layout.transpose(0, 1)?;
+            transposed.as_ref()
         } else {
-            a.layout.clone()
+            a.layout
         };
         return triangular(
-            Input::new(a.values, &layout)?,
+            Input::new(a.values, layout)?,
             b,
             options.upper ^ options.transpose,
             options.unit_diagonal,
@@ -332,14 +334,16 @@ pub(crate) fn structured<T: ExtendedFloat>(
         }
     };
     if solve {
+        let transposed;
         let layout = if options.transpose {
-            a.layout.transpose(0, 1)?
+            transposed = a.layout.transpose(0, 1)?;
+            transposed.as_ref()
         } else {
-            a.layout.clone()
+            a.layout
         };
         super::batch_solve::solve_triangular_blocks(
             out.as_mut_slice(),
-            Input::new(a.values, &layout)?,
+            Input::new(a.values, layout)?,
             rows,
             cols,
             MatrixSide::Right,

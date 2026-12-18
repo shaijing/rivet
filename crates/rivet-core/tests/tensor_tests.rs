@@ -16,12 +16,13 @@ fn shape_and_layout_metadata_match_candle_semantics() {
     assert!(!Shape::from([2, 3]).is_contiguous(&[1, 2]));
 
     let offset = Layout::new(Shape::from((2, 3)), vec![3, 1], 7).unwrap();
-    assert!(offset.is_contiguous());
-    assert_eq!(offset.contiguous_offsets(), Some((7, 13)));
-    assert_eq!(offset.storage_bounds(), Some((7, 12)));
-    assert_eq!(offset.max_storage_offset(), Some(12));
+    assert!(offset.as_ref().is_contiguous());
+    assert_eq!(offset.as_ref().contiguous_offsets(), Some((7, 13)));
+    assert_eq!(offset.as_ref().storage_bounds(), Some((7, 12)));
+    assert_eq!(offset.as_ref().max_storage_offset(), Some(12));
 
     let narrow = Layout::contiguous(Shape::from((2, 3, 4)))
+        .as_ref()
         .narrow(1, 1, 1)
         .unwrap();
     assert_eq!(narrow.dims(), &[2, 1, 4]);
@@ -29,10 +30,11 @@ fn shape_and_layout_metadata_match_candle_semantics() {
     assert_eq!(narrow.start_offset(), 4);
 
     let broadcast = Layout::contiguous(Shape::from((1, 3)))
+        .as_ref()
         .broadcast_as(Shape::from((4, 3)))
         .unwrap();
     assert_eq!(broadcast.stride(), &[0, 1]);
-    assert_eq!(broadcast.storage_bounds(), Some((0, 2)));
+    assert_eq!(broadcast.as_ref().storage_bounds(), Some((0, 2)));
 
     let scalar = Tensor::from_vec(vec![1u8], (), &Device::Cpu).unwrap();
     assert!(matches!(
@@ -68,31 +70,31 @@ fn cpu_constructor_metadata_matches_the_requested_device_and_dtype() {
 #[test]
 fn layout_storage_bounds_handle_empty_and_overflowing_views() {
     let empty = Layout::new(Shape::from((0, 3)), vec![3, 1], usize::MAX).unwrap();
-    assert_eq!(empty.storage_bounds(), None);
-    assert_eq!(empty.max_storage_offset(), None);
+    assert_eq!(empty.as_ref().storage_bounds(), None);
+    assert_eq!(empty.as_ref().max_storage_offset(), None);
 
     let overflowing = Layout::new(Shape::from((2, 2)), vec![usize::MAX, 1], 0).unwrap();
-    assert_eq!(overflowing.storage_bounds(), None);
-    assert_eq!(overflowing.max_storage_offset(), None);
+    assert_eq!(overflowing.as_ref().storage_bounds(), None);
+    assert_eq!(overflowing.as_ref().max_storage_offset(), None);
 }
 
 #[test]
 fn strided_index_handles_transpose_and_broadcast() {
     let layout = Layout::new(Shape::from((2, 3)), vec![4, 1], 10).unwrap();
     assert_eq!(
-        layout.strided_index().collect::<Vec<_>>(),
+        layout.as_ref().strided_index().collect::<Vec<_>>(),
         vec![10, 11, 12, 14, 15, 16]
     );
 
     let empty = Layout::contiguous(Shape::from((0, 3)));
     assert_eq!(
-        empty.strided_index().collect::<Vec<_>>(),
+        empty.as_ref().strided_index().collect::<Vec<_>>(),
         Vec::<usize>::new()
     );
 
     let broadcast = Layout::new(Shape::from((4, 3)), vec![0, 1], 2).unwrap();
     assert_eq!(
-        broadcast.strided_index().collect::<Vec<_>>(),
+        broadcast.as_ref().strided_index().collect::<Vec<_>>(),
         vec![2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3, 4]
     );
 }

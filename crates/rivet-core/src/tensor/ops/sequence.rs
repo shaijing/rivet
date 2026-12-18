@@ -165,7 +165,7 @@ impl Tensor {
                 numeric_type!(self.dtype(), |T| {
                     let data = data.as_slice::<T>()?;
                     Self::from_exact_writer(shape, self.device(), |out| {
-                        let mut pairs = a.strided_index().zip(b.strided_index());
+                        let mut pairs = a.as_ref().strided_index().zip(b.as_ref().strided_index());
                         for _ in 0..count {
                             let selected = pairs
                                 .by_ref()

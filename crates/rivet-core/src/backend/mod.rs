@@ -10,7 +10,7 @@ pub mod native;
 
 pub use definition::{KernelDef, KernelSignature};
 
-use crate::{DType, Error, Layout, OpId, Result, Shape, TensorElement};
+use crate::{DType, Error, LayoutRef, OpId, Result, Shape, TensorElement};
 
 /// Backend-owned allocations and layout-aware storage operations.
 pub trait BackendStorage: Send + Sync + Sized + 'static {
@@ -20,13 +20,13 @@ pub trait BackendStorage: Send + Sync + Sized + 'static {
 
     fn device(&self) -> &Self::Device;
 
-    fn try_clone(&self, layout: &Layout) -> Result<Self>;
+    fn try_clone(&self, layout: LayoutRef<'_>) -> Result<Self>;
 
-    fn to_dtype(&self, layout: &Layout, dtype: DType) -> Result<Self>;
+    fn to_dtype(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self>;
 
     /// Copy a logical view between devices of this backend. A backend must
     /// explicitly opt in, even if it only implements local copies.
-    fn copy_to(&self, _layout: &Layout, _target: &Self::Device) -> Result<Self> {
+    fn copy_to(&self, _layout: LayoutRef<'_>, _target: &Self::Device) -> Result<Self> {
         Err(Error::UnsupportedBackendOperation { op: "copy" })
     }
 }

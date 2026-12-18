@@ -5,7 +5,7 @@ use crate::TensorElement;
 use crate::backend::native::CpuElement;
 use crate::backend::native::adapter::{native_output, parts};
 use crate::tensor::ValidatedValues;
-use crate::{Layout, PadMode, Result, Shape};
+use crate::{LayoutRef, PadMode, Result, Shape};
 
 use crate::OpParams;
 use crate::tensor::ops::with_op_scalar;
@@ -60,7 +60,7 @@ impl<T> Mode<T> {
 impl CpuStorage {
     pub(super) fn pad_boundary(
         &self,
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         shape: &Shape,
         widths: &[(usize, usize)],
         boundary: PadMode,
@@ -91,7 +91,7 @@ impl CpuStorage {
 
 pub(super) fn pad_constant<T: CpuElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     shape: &Shape,
     widths: &[(usize, usize)],
     fill: T,
@@ -101,7 +101,7 @@ pub(super) fn pad_constant<T: CpuElement>(
 
 fn pad<T: CpuElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     shape: &Shape,
     widths: &[(usize, usize)],
     mode: Mode<T>,

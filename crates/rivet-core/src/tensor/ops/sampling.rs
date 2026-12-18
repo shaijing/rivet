@@ -205,7 +205,7 @@ impl Tensor {
         let mut result = Self::arange(0i64, end, device)?
             .try_into_exclusive()
             .map_err(|_| Error::StorageAliasConflict { op: "randperm" })?;
-        let storage = &mut result.storage;
+        let (storage, _) = result.storage_and_layout_mut();
         let indices = storage.as_mut_slice::<i64>()?;
         rng.shuffle(indices);
         Ok(result.into_tensor())

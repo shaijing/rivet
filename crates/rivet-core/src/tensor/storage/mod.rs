@@ -2,7 +2,7 @@
 mod transfer;
 
 use crate::backend::{BackendStorage, native::CpuStorage};
-use crate::{DType, Device, Layout, Result, TensorElement};
+use crate::{DType, Device, LayoutRef, Result, TensorElement};
 
 /// Backend storage. Storage itself is deliberately not `Clone`; cloning an
 /// allocation is explicit through `try_clone`.
@@ -30,7 +30,7 @@ impl Storage {
         }
     }
 
-    pub(super) fn effective_alignment(&self, layout: &Layout) -> Result<usize> {
+    pub(super) fn effective_alignment(&self, layout: LayoutRef<'_>) -> Result<usize> {
         match self {
             Storage::Cpu(storage) => storage.effective_alignment(layout),
             #[cfg(feature = "cuda")]
@@ -103,7 +103,7 @@ impl Storage {
         self.len() == 0
     }
 
-    pub fn try_clone(&self, layout: &Layout) -> Result<Self> {
+    pub fn try_clone(&self, layout: LayoutRef<'_>) -> Result<Self> {
         match self {
             Self::Cpu(storage) => Ok(Self::Cpu(storage.try_clone(layout)?)),
             #[cfg(feature = "cuda")]
@@ -112,7 +112,7 @@ impl Storage {
     }
 
     /// Convert/materialize a logical layout into contiguous storage.
-    pub fn to_dtype(&self, layout: &Layout, dtype: DType) -> Result<Self> {
+    pub fn to_dtype(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
         match self {
             Self::Cpu(storage) => Ok(Self::Cpu(BackendStorage::to_dtype(storage, layout, dtype)?)),
             #[cfg(feature = "cuda")]

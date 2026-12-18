@@ -73,8 +73,9 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
                 batch_rank -= 1;
             }
         }
-        let step =
-            |layout: &Layout| batch_step(&batch_dims[..batch_rank], &layout.stride()[..batch_rank]);
+        let step = |layout: LayoutRef<'_>| {
+            batch_step(&batch_dims[..batch_rank], &layout.stride()[..batch_rank])
+        };
         let lhs_step = step(lhs.layout);
         let rhs_step = step(rhs.layout);
         if reduce && (lhs_step.is_none() || rhs_step.is_none()) {
@@ -96,7 +97,7 @@ impl<'a, T: LinearFloat> StridedBatch<'a, T> {
 
     // The product index ranges over the unmerged prefix. Decode it only
     // for irregular layouts, once per matrix rather than per element.
-    fn offset(&self, layout: &Layout, mut index: usize, step: Option<usize>) -> usize {
+    fn offset(&self, layout: LayoutRef<'_>, mut index: usize, step: Option<usize>) -> usize {
         let mut offset = layout.start_offset();
         if let Some(step) = step {
             return offset + index * step;
@@ -276,8 +277,8 @@ mod tests {
     fn overflowing_output_is_rejected_before_allocating_or_entering_blas() {
         let lhs_layout = Layout::new((1, usize::MAX, 1).into(), vec![0, 0, 0], 0).unwrap();
         let rhs_layout = Layout::new((1, 1, 2).into(), vec![0, 0, 0], 0).unwrap();
-        let lhs = Input::new(&[0.0f32], &lhs_layout).unwrap();
-        let rhs = Input::new(&[0.0f32], &rhs_layout).unwrap();
+        let lhs = Input::new(&[0.0f32], lhs_layout.as_ref()).unwrap();
+        let rhs = Input::new(&[0.0f32], rhs_layout.as_ref()).unwrap();
         assert!(matches!(
             batched_fused(lhs, rhs, None, 1.0, 0.0, false),
             Err(Error::StorageOutOfBounds)
@@ -302,8 +303,8 @@ mod tests {
         let right = Layout::new((4, 5).into(), vec![13, 2], 1).unwrap();
         let a: Vec<f32> = (0..32).map(|i| i as f32 - 8.0).collect();
         let b: Vec<f32> = (0..52).map(|i| 0.25 * (i as f32 - 8.0)).collect();
-        let lhs = Input::new(&a, &left).unwrap();
-        let rhs = Input::new(&b, &right).unwrap();
+        let lhs = Input::new(&a, left.as_ref()).unwrap();
+        let rhs = Input::new(&b, right.as_ref()).unwrap();
         let out = addmm(lhs, rhs, None, 1.0, 0.0).unwrap();
         for i in 0..3 {
             for j in 0..5 {
@@ -329,8 +330,8 @@ mod tests {
             };
             let a = vec![2.0f32; count * m * k];
             let b = vec![3.0f32; count * k * n * 2];
-            let lhs = Input::new(&a, &left).unwrap();
-            let rhs = Input::new(&b, &right).unwrap();
+            let lhs = Input::new(&a, left.as_ref()).unwrap();
+            let rhs = Input::new(&b, right.as_ref()).unwrap();
             let batch = StridedBatch::new(lhs, rhs, count, false).unwrap();
             assert!(batch.gemv_parameters().is_none());
             let product = 3.0 * k as f32;
@@ -354,11 +355,11 @@ mod tests {
         let batch = StridedBatch::new(
             Input {
                 values: &[0.0f32],
-                layout: &layout,
+                layout: layout.as_ref(),
             },
             Input {
                 values: &[0.0f32],
-                layout: &rhs_layout,
+                layout: rhs_layout.as_ref(),
             },
             1,
             false,

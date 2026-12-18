@@ -1,4 +1,4 @@
-use crate::Layout;
+use crate::LayoutRef;
 
 /// Iterates logical row-major positions as offsets into the backing storage.
 #[derive(Debug)]
@@ -22,7 +22,7 @@ impl<'a> StridedIndex<'a> {
         }
     }
 
-    pub fn from_layout(layout: &'a Layout) -> Self {
+    pub fn from_layout(layout: LayoutRef<'a>) -> Self {
         Self::new(layout.dims(), layout.stride(), layout.start_offset())
     }
 }

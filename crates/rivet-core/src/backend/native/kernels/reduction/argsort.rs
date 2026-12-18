@@ -3,10 +3,10 @@ use crate::StridedIndex;
 use crate::backend::native::storage::CpuStorage;
 use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
 use crate::tensor::ValidatedValues;
-use crate::{Error, Layout, Result};
+use crate::{Error, LayoutRef, Result};
 
 impl CpuStorage {
-    pub(super) fn argsort_last_dim(&self, layout: &Layout, descending: bool) -> Result<Self> {
+    pub(super) fn argsort_last_dim(&self, layout: LayoutRef<'_>, descending: bool) -> Result<Self> {
         let indices = match self {
             Self::U8(values) => argsort_rows(values, layout, descending),
             Self::U32(values) => argsort_rows(values, layout, descending),
@@ -23,7 +23,7 @@ impl CpuStorage {
 }
 fn argsort_rows<T: Copy + PartialOrd>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     descending: bool,
 ) -> Result<AlignedBuffer<i64>> {
     let (&width, outer) = layout

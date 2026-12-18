@@ -149,17 +149,17 @@ fn mutable_values<'a, T: TensorElement>(
     tensor: &'a mut ExclusiveTensor,
     op: &'static str,
 ) -> Result<&'a mut [T]> {
-    if !tensor.layout.is_contiguous() {
+    let (storage, layout) = tensor.storage_and_layout_mut();
+    if !layout.is_contiguous() {
         return Err(Error::UnsupportedLayoutForOp { op });
     }
-    let storage = &mut tensor.storage;
     let values = storage.as_mut_slice::<T>()?;
-    tensor.layout.validate_for_storage(values.len())?;
-    let count = tensor.layout.checked_elem_count()?;
+    layout.validate_for_storage(values.len())?;
+    let count = layout.checked_elem_count()?;
     if count == 0 {
         return Ok(&mut values[..0]);
     }
-    let start = tensor.layout.start_offset();
+    let start = layout.start_offset();
     Ok(&mut values[start..start + count])
 }
 

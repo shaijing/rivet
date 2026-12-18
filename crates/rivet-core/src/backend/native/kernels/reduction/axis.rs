@@ -5,7 +5,7 @@ use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
 use crate::tensor::ValidatedValues;
 use crate::tensor::ops::element::ReduceElement;
 use crate::tensor::ops::element::select_extreme;
-use crate::{Error, Layout, Result, StridedIndex};
+use crate::{Error, LayoutRef, Result, StridedIndex};
 use crate::{ReduceOp, Shape};
 
 pub(super) fn output_coordinates(dims: &[usize], mut index: usize) -> Vec<usize> {
@@ -22,7 +22,7 @@ pub(super) fn output_dims_for_dim(dims: &[usize], dim: usize, keepdim: bool) -> 
 }
 
 pub(super) fn input_base_index(
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
     output_coordinates: &[usize],
     keepdim: bool,
@@ -53,7 +53,7 @@ pub(super) fn input_base_index(
 
 fn reduce_contiguous_axis<T: Copy, U>(
     values: &ValidatedValues<'_, T>,
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
     output_len: usize,
     mut reduce: impl FnMut(&[T]) -> U,
@@ -99,7 +99,7 @@ fn better_index_candidate<T: ReduceElement>(best: T, candidate: T, use_min: bool
 
 pub(super) fn reduce_map<T: ReduceElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
     keepdim: bool,
     op: ReduceOp,
@@ -179,7 +179,7 @@ pub(super) fn reduce_map<T: ReduceElement>(
 
 pub(super) fn arg_reduce_map<T: ReduceElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
     keepdim: bool,
     op: ReduceOp,
@@ -245,7 +245,7 @@ pub(super) fn arg_reduce_map<T: ReduceElement>(
 
 pub(super) fn reduce_all_map<T: ReduceElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     op: ReduceOp,
 ) -> Result<AlignedBuffer<T>> {
     let values = ValidatedValues::new(values, layout)?;
@@ -282,7 +282,7 @@ pub(super) fn reduce_all_map<T: ReduceElement>(
 
 pub(super) fn mean_map<T: ReduceElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
     keepdim: bool,
 ) -> Result<AlignedBuffer<T>> {
@@ -291,7 +291,7 @@ pub(super) fn mean_map<T: ReduceElement>(
 
 pub(super) fn var_map<T: ReduceElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
     keepdim: bool,
 ) -> Result<AlignedBuffer<T>> {
@@ -300,7 +300,7 @@ pub(super) fn var_map<T: ReduceElement>(
 
 fn reduce_f64_map<T: ReduceElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
     keepdim: bool,
     variance: bool,
@@ -385,7 +385,7 @@ fn reduce_f64_map<T: ReduceElement>(
 
 pub(super) fn mean_all_map<T: ReduceElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
 ) -> Result<AlignedBuffer<T>> {
     let values = ValidatedValues::new(values, layout)?;
     let mut count = 0usize;

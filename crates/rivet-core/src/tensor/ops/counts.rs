@@ -203,7 +203,7 @@ impl Tensor {
         let mut output = Self::zeros(bins, dtype, self.device())?
             .try_into_exclusive()
             .map_err(|_| Error::StorageAliasConflict { op: "count_bins" })?;
-        let storage = &mut output.storage;
+        let (storage, _) = output.storage_and_layout_mut();
         if let Some(weights) = weights {
             let dst = storage.as_mut_slice::<f64>()?;
             weights.to_dtype(DType::F64)?.with_storage(|w, layout| {

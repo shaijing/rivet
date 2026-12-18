@@ -4,7 +4,7 @@ use rivet_blas_sys::cblas::prelude::{CBlasInt, cblas_ddot, cblas_dnrm2, cblas_ds
 
 use crate::backend::native::AlignedBuffer;
 use crate::backend::native::storage::{CpuStorage, aligned};
-use crate::{Error, Layout, Result};
+use crate::{Error, LayoutRef, Result};
 
 struct Vector<'a, T> {
     values: &'a [T],
@@ -14,7 +14,7 @@ struct Vector<'a, T> {
 
 /// Only a contiguous flattening or a positive-stride rank-1 view can be
 /// represented by one BLAS vector. Zero-stride broadcasts use the fallback.
-fn vector<'a, T>(values: &'a [T], layout: &Layout) -> Result<Option<Vector<'a, T>>> {
+fn vector<'a, T>(values: &'a [T], layout: LayoutRef<'_>) -> Result<Option<Vector<'a, T>>> {
     let count = layout.checked_elem_count()?;
     if count == 0 {
         // Empty views may have arbitrary offsets; do not form offset pointers.
@@ -48,9 +48,9 @@ macro_rules! reductions {
     ($dot:ident, $norm:ident, $ty:ty, $dot_ffi:ident, $norm_ffi:ident) => {
         fn $dot(
             lhs: &[$ty],
-            lhs_layout: &Layout,
+            lhs_layout: LayoutRef<'_>,
             rhs: &[$ty],
-            rhs_layout: &Layout,
+            rhs_layout: LayoutRef<'_>,
         ) -> Result<Option<AlignedBuffer<$ty>>> {
             let (Some(lhs), Some(rhs)) = (vector(lhs, lhs_layout)?, vector(rhs, rhs_layout)?)
             else {
@@ -76,7 +76,7 @@ macro_rules! reductions {
             Ok(Some(AlignedBuffer::from_slice(&[value])?))
         }
 
-        fn $norm(values: &[$ty], layout: &Layout) -> Result<Option<AlignedBuffer<$ty>>> {
+        fn $norm(values: &[$ty], layout: LayoutRef<'_>) -> Result<Option<AlignedBuffer<$ty>>> {
             let Some(vector) = vector(values, layout)? else {
                 return Ok(None);
             };
@@ -98,9 +98,9 @@ reductions!(dot_f64, norm_f64, f64, cblas_ddot, cblas_dnrm2);
 impl CpuStorage {
     pub(super) fn blas_dot(
         &self,
-        lhs_layout: &Layout,
+        lhs_layout: LayoutRef<'_>,
         rhs: &Self,
-        rhs_layout: &Layout,
+        rhs_layout: LayoutRef<'_>,
     ) -> Result<Option<Self>> {
         match (self, rhs) {
             (Self::F32(lhs), Self::F32(rhs)) => dot_f32(lhs, lhs_layout, rhs, rhs_layout)?
@@ -113,7 +113,7 @@ impl CpuStorage {
         }
     }
 
-    pub(super) fn blas_norm(&self, layout: &Layout) -> Result<Option<Self>> {
+    pub(super) fn blas_norm(&self, layout: LayoutRef<'_>) -> Result<Option<Self>> {
         match self {
             Self::F32(values) => norm_f32(values, layout)?
                 .map(|output| Ok(Self::F32(aligned(output)?)))
@@ -129,22 +129,23 @@ impl CpuStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Layout;
 
     #[test]
     fn vector_checks_bounds_and_abi_without_forming_invalid_pointers() {
         assert!(matches!(
-            vector(&[1.0f32], &Layout::contiguous_with_offset(2, 1)),
+            vector(&[1.0f32], Layout::contiguous_with_offset(2, 1).as_ref()),
             Err(Error::StorageOutOfBounds)
         ));
         let empty = Layout::contiguous_with_offset(0, usize::MAX);
-        assert_eq!(vector::<f32>(&[], &empty).unwrap().unwrap().len, 0);
+        assert_eq!(vector::<f32>(&[], empty.as_ref()).unwrap().unwrap().len, 0);
         let broadcast = Layout::new(3.into(), vec![0], 0).unwrap();
-        assert!(vector(&[1.0f32], &broadcast).unwrap().is_none());
+        assert!(vector(&[1.0f32], broadcast.as_ref()).unwrap().is_none());
         let oversized = Layout::contiguous(CBlasInt::MAX as usize + 1);
-        assert!(vector::<f32>(&[], &oversized).unwrap().is_none());
+        assert!(vector::<f32>(&[], oversized.as_ref()).unwrap().is_none());
         let overflow = Layout::contiguous_with_offset(1, usize::MAX);
         assert!(matches!(
-            vector::<f32>(&[], &overflow),
+            vector::<f32>(&[], overflow.as_ref()),
             Err(Error::StorageOutOfBounds)
         ));
     }

@@ -349,7 +349,7 @@ impl Tensor {
             numeric_type!(self.dtype(), |T| {
                 let data = storage.as_slice::<T>()?;
                 Self::from_exact_iter(
-                    layout.block_offsets(self.rank() - 1).map(|base| {
+                    layout.as_ref().block_offsets(self.rank() - 1).map(|base| {
                         let n = ScaledNorm::compute(data, base, width, step, p);
                         <T as ReduceElement>::from_f64(n.scale * n.factor)
                     }),
@@ -387,7 +387,7 @@ impl Tensor {
                         out.extend_repeated(T::default(), count)
                     })?;
                 let values = output.as_mut_slice::<T>()?;
-                for (lane, base) in layout.block_offsets(self.rank() - 1).enumerate() {
+                for (lane, base) in layout.as_ref().block_offsets(self.rank() - 1).enumerate() {
                     let n = ScaledNorm::compute(data, base, width, step, p);
                     let dst = (lane / inner) * width * inner + lane % inner;
                     for i in 0..width {
@@ -419,8 +419,9 @@ impl Tensor {
         let (la, lb) = (lanes(&a, dim)?, lanes(&b, dim)?);
         let (sa, sb) = (a.stride()[dim], b.stride()[dim]);
         let starts = la
+            .as_ref()
             .block_offsets(a.rank() - 1)
-            .zip(lb.block_offsets(b.rank() - 1));
+            .zip(lb.as_ref().block_offsets(b.rank() - 1));
         a.with_storage(|left, _| {
             b.with_storage(|right, _| {
                 numeric_type!(a.dtype(), |T| {

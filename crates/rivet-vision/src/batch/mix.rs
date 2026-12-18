@@ -1,7 +1,7 @@
 //! Terminal batch augmentation. Randomness is keyed by output batch ordinal.
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageBatch};
-use rivet_core::{CpuStorageRef, DType, Device, Generator, Layout, Tensor, TensorElement};
+use rivet_core::{CpuStorageRef, DType, Device, Generator, LayoutRef, Tensor, TensorElement};
 
 #[derive(Clone, Debug)]
 pub struct BatchMixConfig {
@@ -127,7 +127,7 @@ fn previous(index: usize, len: usize) -> usize {
     if index == 0 { len - 1 } else { index - 1 }
 }
 
-fn mix_images(values: &[f32], layout: &Layout, lambda: f32) -> rivet_core::Result<Tensor> {
+fn mix_images(values: &[f32], layout: LayoutRef<'_>, lambda: f32) -> rivet_core::Result<Tensor> {
     let [n, d1, d2, d3] = *layout.dims() else {
         unreachable!("validated rank-4 batch")
     };
@@ -164,7 +164,7 @@ fn mix_images(values: &[f32], layout: &Layout, lambda: f32) -> rivet_core::Resul
 
 fn cut_images<T: TensorElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     axis_order: ImageAxisOrder,
     [x1, y1, x2, y2]: [usize; 4],
     images: &Tensor,

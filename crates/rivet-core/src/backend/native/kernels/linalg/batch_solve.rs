@@ -154,7 +154,7 @@ fn solve<T: ExtendedFloat>(
         };
         let input = Input {
             values: &a.values[a.layout.start_offset()..],
-            layout: &layout,
+            layout: layout.as_ref(),
         };
         if T::native_solve_matrix(out, input, rows, s.n, options) {
             return Ok(());
@@ -164,7 +164,7 @@ fn solve<T: ExtendedFloat>(
     // coefficient in the typed fallback. Keep its cache-friendly per-matrix
     // traversal when native grouping is unavailable or unsupported.
     let transposed = if o.transpose {
-        Some(layout.transpose(0, 1)?)
+        Some(layout.as_ref().transpose(0, 1)?)
     } else {
         None
     };
@@ -180,14 +180,14 @@ fn solve<T: ExtendedFloat>(
         // including partial broadcasts, padded matrices, and batch permutations.
         let input = Input {
             values: &a.values[offset..],
-            layout: &layout,
+            layout: layout.as_ref(),
         };
         if T::native_solve_matrix(matrix, input, s.rows, s.cols, o) {
             continue;
         }
         let input = Input {
             values: &a.values[offset..],
-            layout: fallback_layout,
+            layout: fallback_layout.as_ref(),
         };
         solve_triangular_blocks(
             matrix,
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn invalid_output_spans_are_rejected_before_mutation() {
         let layout = Layout::contiguous((1, 2, 2));
-        let a = Input::new(&[2.0f64, 0.0, 0.5, 3.0], &layout).unwrap();
+        let a = Input::new(&[2.0f64, 0.0, 0.5, 3.0], layout.as_ref()).unwrap();
         let mut out = [7.0; 3];
         assert!(matches!(
             triangular_batch_into(&mut out, &[1, 2, 2], a, Default::default()),
@@ -302,10 +302,10 @@ mod tests {
     #[test]
     fn empty_batches_do_not_inspect_inactive_diagonal_strides() {
         let layout = Layout::new((0, 2, 2).into(), vec![0, usize::MAX, usize::MAX], 0).unwrap();
-        let a = Input::new(&[] as &[f32], &layout).unwrap();
+        let a = Input::new(&[] as &[f32], layout.as_ref()).unwrap();
         triangular_batch_into(&mut [], &[0, 2, 1], a, Default::default()).unwrap();
         let layout = Layout::new((0, usize::MAX, usize::MAX).into(), vec![0, 0, 0], 0).unwrap();
-        let a = Input::new(&[] as &[f32], &layout).unwrap();
+        let a = Input::new(&[] as &[f32], layout.as_ref()).unwrap();
         assert!(matches!(
             triangular_batch_into(&mut [], &[0, usize::MAX, 2], a, Default::default()),
             Err(Error::StorageOutOfBounds)

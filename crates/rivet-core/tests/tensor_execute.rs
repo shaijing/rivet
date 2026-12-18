@@ -526,9 +526,9 @@ fn typed_products_match_apply_and_metadata() -> Result<()> {
         let OpResult::Tensor(dynamic) = Tensor::apply(id, xs, &OpParams::None)? else {
             panic!("expected tensor for {id}")
         };
-        let specs = xs.iter().map(|x| x.spec()).collect::<Vec<_>>();
+        let specs = xs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>();
         let expected = id.infer(&specs, &Default::default())?;
-        assert_eq!(expected.tensors[0].concrete(), Some(direct.spec()));
+        assert_eq!(expected.tensors[0].concrete(), Some(direct.spec().clone()));
         assert_eq!(dynamic.spec(), direct.spec());
         assert_eq!(dynamic.to_vec::<f32>()?, direct.to_vec::<f32>()?);
         assert!(matches!(
@@ -567,7 +567,7 @@ fn typed_products_preserve_validation_errors() -> Result<()> {
         (OpId::Dot, vec![&a, &a], a.dot(&a)),
         (OpId::Norm, vec![&i], i.norm()),
     ] {
-        let specs = xs.iter().map(|x| x.spec()).collect::<Vec<_>>();
+        let specs = xs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>();
         let expected = id.infer(&specs, &Default::default()).unwrap_err();
         let dynamic = Tensor::apply(id, &xs, &OpParams::None).unwrap_err();
         assert_eq!(
@@ -585,9 +585,13 @@ fn generated_kernels_match_apply_on_strided_inputs() -> Result<()> {
         let OpResult::Tensor(dynamic) = Tensor::apply(id, xs, &params)? else {
             panic!("expected tensor for {id}");
         };
-        let specs = xs.iter().map(|x| x.spec()).collect::<Vec<_>>();
+        let specs = xs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>();
         let inferred = id.infer(&specs, &params.infer_options())?;
-        assert_eq!(inferred.tensors[0].concrete(), Some(named.spec()), "{id}");
+        assert_eq!(
+            inferred.tensors[0].concrete(),
+            Some(named.spec().clone()),
+            "{id}"
+        );
         assert_eq!(dynamic.spec(), named.spec(), "{id}");
         assert_eq!(
             dynamic.to_dtype(DType::F64)?.to_vec::<f64>()?,

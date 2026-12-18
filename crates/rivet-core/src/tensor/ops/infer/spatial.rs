@@ -82,6 +82,7 @@ pub(crate) fn spatial_op(c: &Context) -> Result<Vec<InferredTensor>> {
         Shape::from(d.as_slice()).checked_elem_count()?;
         same_shape(
             Layout::contiguous(d.as_slice())
+                .as_ref()
                 .unfold(axis, k, p.step.unwrap_or(1))?
                 .dims(),
             c.x().dims(),

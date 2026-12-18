@@ -353,6 +353,17 @@ impl PyTensor {
         PyTuple::new(py, self.inner.stride().iter().copied())
     }
 
+    /// Offset of this view from the start of storage, in elements.
+    #[getter]
+    fn storage_offset(&self) -> usize {
+        self.inner.layout().start_offset()
+    }
+
+    /// Inclusive element offsets touched by this view, or None for an empty view.
+    fn storage_bounds(&self) -> Option<(usize, usize)> {
+        self.inner.layout().storage_bounds()
+    }
+
     #[getter]
     fn dtype(&self) -> &'static str {
         self.inner.dtype().name()

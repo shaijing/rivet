@@ -1,6 +1,6 @@
 use crate::tensor::ops::primitive::{coordinate, select, update};
 use crate::tensor::{Tensor, TensorIndex, axis::resolve};
-use crate::{DType, Error, Layout, Result, Shape, Storage, TensorElement};
+use crate::{DType, Error, Layout, LayoutRef, Result, Shape, Storage, TensorElement};
 use std::ops::Range;
 
 crate::tensor::ops::define_ops! { Advanced;
@@ -325,9 +325,11 @@ impl Tensor {
     /// row-major copy. Destination offsets refer to the copy's layout.
     pub fn slice_assign(&self, indices: &[TensorIndex], source: &Self) -> Result<Self> {
         self.check_update(source)?;
-        let (target, reverse) = Layout::contiguous(self.shape()).slice_plan(indices)?;
+        let (target, reverse) = Layout::contiguous(self.shape())
+            .as_ref()
+            .slice_plan(indices)?;
         let source = source.broadcast_as(target.shape())?;
-        if target.checked_elem_count()? == 0 {
+        if target.as_ref().checked_elem_count()? == 0 {
             return self.force_contiguous();
         }
         let reverse = reverse
@@ -339,7 +341,7 @@ impl Tensor {
         } else {
             source.flip(&reverse)?
         };
-        self.updated(target.strided_index().map(Ok), &source, false)
+        self.updated(target.as_ref().strided_index().map(Ok), &source, false)
     }
 
     /// Fill a basic slice without modifying the original allocation.
@@ -381,7 +383,7 @@ impl Tensor {
         shape[dim] = indexes.elem_count();
         let source = source.broadcast_as(&shape[..])?;
         let plan = Selection::new(
-            &Layout::contiguous(self.shape()),
+            Layout::contiguous(self.shape()).as_ref(),
             &[(dim, indexes)],
             indexes.shape(),
             dim,
@@ -407,7 +409,7 @@ struct Selection<'a> {
 
 impl<'a> Selection<'a> {
     fn new(
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         arrays: &[(usize, &'a Tensor)],
         batch: &Shape,
         insert: usize,
@@ -421,7 +423,7 @@ impl<'a> Selection<'a> {
         dims.splice(insert..insert, batch.dims().iter().copied());
         strides.splice(insert..insert, std::iter::repeat_n(0, batch.rank()));
         let base = Layout::new(Shape::from(dims), strides, layout.start_offset())?;
-        let len = base.checked_elem_count()?;
+        let len = base.as_ref().checked_elem_count()?;
         let mut columns = Vec::with_capacity(arrays.len());
         for &(axis, tensor) in arrays {
             let size = layout.dims()[axis];
@@ -449,9 +451,9 @@ impl<'a> Selection<'a> {
         let mut columns = self
             .columns
             .iter()
-            .map(|column| (column, column.layout.strided_index()))
+            .map(|column| (column, column.layout.as_ref().strided_index()))
             .collect::<Vec<_>>();
-        self.base.strided_index().map(move |base| {
+        self.base.as_ref().strided_index().map(move |base| {
             let mut offset = base;
             for (column, positions) in &mut columns {
                 let pos = positions.next().ok_or(Error::StorageOutOfBounds)?;
@@ -517,7 +519,12 @@ impl Tensor {
         self.check_update(source)?;
         let (batch, columns) = self.nd_columns(indexes, "scatter_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
-        let plan = Selection::new(&Layout::contiguous(self.shape()), &arrays, &batch, 0)?;
+        let plan = Selection::new(
+            Layout::contiguous(self.shape()).as_ref(),
+            &arrays,
+            &batch,
+            0,
+        )?;
         let source = source.broadcast_as(plan.base.shape())?;
         self.updated(plan.offsets("scatter_nd", false), &source, add)
     }
@@ -593,7 +600,7 @@ impl Tensor {
             }
         }
         let insert = insert.expect("one or more tensor coordinates");
-        let plan = Selection::new(&layout, &array_axes, &batch, insert)?;
+        let plan = Selection::new(layout.as_ref(), &array_axes, &batch, insert)?;
         let result = select(
             self,
             plan.offsets("advanced_index", true),

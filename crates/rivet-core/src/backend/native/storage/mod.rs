@@ -11,7 +11,7 @@ pub use buffer::CPU_STORAGE_ALIGNMENT;
 pub use dtype::CpuElement;
 pub(crate) use dtype::IntoCpuStorageBuffer;
 
-use crate::{DType, Error, Layout, Result};
+use crate::{DType, Error, LayoutRef, Result};
 use half::{bf16, f16};
 
 pub(crate) trait IntoAlignedBuffer<T> {
@@ -105,11 +105,11 @@ impl BackendStorage for CpuStorage {
         &CPU_DEVICE
     }
 
-    fn copy_to(&self, layout: &Layout, _target: &CpuDevice) -> Result<Self> {
+    fn copy_to(&self, layout: LayoutRef<'_>, _target: &CpuDevice) -> Result<Self> {
         self.copy_logical(layout)
     }
 
-    fn try_clone(&self, layout: &Layout) -> Result<Self> {
+    fn try_clone(&self, layout: LayoutRef<'_>) -> Result<Self> {
         layout.validate_for_storage(self.len())?;
         Ok(match self {
             Self::U8(v) => Self::U8(v.try_clone()?),
@@ -124,7 +124,7 @@ impl BackendStorage for CpuStorage {
         })
     }
 
-    fn to_dtype(&self, layout: &Layout, dtype: DType) -> Result<Self> {
+    fn to_dtype(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
         self.to_dtype(layout, dtype)
     }
 }
@@ -204,7 +204,7 @@ impl CpuStorage {
     /// Returns the guaranteed alignment of the first logical element in a
     /// view. This can be lower than [`Self::base_alignment`] when the view has
     /// a non-zero element offset.
-    pub fn effective_alignment(&self, layout: &Layout) -> Result<usize> {
+    pub fn effective_alignment(&self, layout: LayoutRef<'_>) -> Result<usize> {
         layout.validate_for_storage(self.len())?;
         if layout.checked_elem_count()? == 0 {
             return Ok(self.base_alignment());
@@ -263,7 +263,7 @@ impl CpuStorage {
     }
 
     /// Materializes a logical layout into a new contiguous storage.
-    pub fn to_dtype(&self, layout: &Layout, dtype: DType) -> Result<Self> {
+    pub fn to_dtype(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
         if dtype == self.dtype() {
             return self.copy_logical(layout);
         }

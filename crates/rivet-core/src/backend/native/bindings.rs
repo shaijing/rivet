@@ -43,7 +43,7 @@ macro_rules! cpu_kernels {
                 let expanded;
                 let $l = if $l.shape() == first.shape() { $l } else {
                     expanded = $l.broadcast_as(first.shape())?;
-                    &expanded
+                    expanded.as_ref()
                 };
             )+
             let result: crate::backend::native::adapter::StorageResult = $body;
@@ -63,7 +63,7 @@ macro_rules! cpu_kernels {
                 let $l = if <crate::tensor::ops::typed::$op as crate::tensor::ops::typed::TensorOp>::BROADCAST
                     && $l.shape() != &shape {
                     expanded = $l.broadcast_as(&shape)?;
-                    &expanded
+                    expanded.as_ref()
                 } else { $l };
             )+
             $(let $id = crate::OpId::$op;)?

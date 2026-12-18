@@ -1,9 +1,9 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::DecodedSample;
 use image::RgbImage;
-use rivet_core::{CpuStorageRef, DType, Device, Layout, Tensor};
+use rivet_core::{CpuStorageRef, DType, Device, LayoutRef, Tensor};
 
-pub(crate) fn logical_offset(layout: &Layout, coords: &[usize]) -> rivet_core::Result<usize> {
+pub(crate) fn logical_offset(layout: LayoutRef<'_>, coords: &[usize]) -> rivet_core::Result<usize> {
     if coords.len() != layout.dims().len() {
         return Err(rivet_core::Error::InvalidRank {
             expected: layout.dims().len(),
@@ -40,7 +40,7 @@ pub(crate) fn require_u8_hwc(sample: DecodedSample, op_name: &str) -> RivetResul
 /// Callers retain their strided fallback rather than treating a view as dense.
 pub(crate) fn contiguous_values<'a, T>(
     values: &'a [T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
 ) -> rivet_core::Result<&'a [T]> {
     let end = layout
         .start_offset()

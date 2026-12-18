@@ -3,7 +3,7 @@ use crate::backend::native::adapter::{native_input, native_output};
 use crate::backend::native::kernels::linalg::{self, Input};
 use crate::backend::native::storage::CpuStorage;
 use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
-use crate::{DType, Error, Layout, Result, Shape, StridedIndex, Tensor};
+use crate::{DType, Error, LayoutRef, Result, Shape, StridedIndex, Tensor};
 use half::f16;
 
 fn norm(x: &Tensor) -> Result<Tensor> {
@@ -53,9 +53,9 @@ impl CpuStorage {
 
     pub(crate) fn matmul(
         &self,
-        lhs_layout: &Layout,
+        lhs_layout: LayoutRef<'_>,
         rhs: &Self,
-        rhs_layout: &Layout,
+        rhs_layout: LayoutRef<'_>,
     ) -> Result<Self> {
         if self.dtype() != rhs.dtype() {
             return Err(Error::DTypeMismatch {
@@ -90,9 +90,9 @@ impl CpuStorage {
 
 pub(crate) fn f16_batched(
     lhs: &[f16],
-    lhs_layout: &Layout,
+    lhs_layout: LayoutRef<'_>,
     rhs: &[f16],
-    rhs_layout: &Layout,
+    rhs_layout: LayoutRef<'_>,
 ) -> Result<AlignedBuffer<f16>> {
     let lhs_dims = lhs_layout.dims();
     let rhs_dims = rhs_layout.dims();

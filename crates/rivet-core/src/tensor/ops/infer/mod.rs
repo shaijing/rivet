@@ -235,9 +235,14 @@ pub(crate) fn preserve(c: &Context) -> Result<Vec<InferredTensor>> {
     c.uniform()?;
     match c.id {
         SliceAssign | SliceFill => {
-            let target = Layout::contiguous(&c.x().shape).slice_plan(&c.p.indices)?.0;
+            let target = Layout::contiguous(&c.x().shape)
+                .as_ref()
+                .slice_plan(&c.p.indices)?
+                .0;
             if c.id == SliceAssign {
-                Layout::contiguous(&c.xs[1].shape).broadcast_as(target.shape())?;
+                Layout::contiguous(&c.xs[1].shape)
+                    .as_ref()
+                    .broadcast_as(target.shape())?;
             }
         }
         SliceScatter | SliceScatter0 => {
@@ -248,7 +253,9 @@ pub(crate) fn preserve(c: &Context) -> Result<Vec<InferredTensor>> {
             };
             let src = c.xs[1].dims();
             c.require(src.len() == c.x().shape.rank(), "invalid source rank")?;
-            let target = Layout::contiguous(&c.x().shape).narrow(i, c.p.start, src[i])?;
+            let target = Layout::contiguous(&c.x().shape)
+                .as_ref()
+                .narrow(i, c.p.start, src[i])?;
             same_shape(target.dims(), src)?;
         }
         Flip => {

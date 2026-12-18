@@ -6,7 +6,7 @@ use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
 use crate::tensor::ValidatedValues;
 use crate::tensor::ops::element::ReduceElement;
 use crate::tensor::ops::{Order, Outputs};
-use crate::{Error, Layout, Result, StridedIndex};
+use crate::{Error, LayoutRef, Result, StridedIndex};
 use std::cmp::Ordering;
 
 use crate::OpParams;
@@ -39,7 +39,7 @@ cpu_kernels! { KERNELS;
 impl CpuStorage {
     pub(super) fn order(
         &self,
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         dim: usize,
         op: Order,
         outputs: Outputs,
@@ -198,7 +198,7 @@ fn extreme<T: ReduceElement>(
 
 fn order<T: ReduceElement + IntoCpuStorageBuffer + PartialOrd>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: usize,
     op: Order,
     outputs: Outputs,

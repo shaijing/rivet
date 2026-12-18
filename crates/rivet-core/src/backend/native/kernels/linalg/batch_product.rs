@@ -227,11 +227,11 @@ fn batched_accumulate<T: LinearFloat>(
         // descriptors are reused against each logical group's subslice.
         let lhs = Input {
             values: &lhs.values[lhs_offset..],
-            layout,
+            layout: layout.as_ref(),
         };
         let rhs = Input {
             values: &rhs.values[rhs_offset..],
-            layout: &rhs_layout,
+            layout: rhs_layout.as_ref(),
         };
         let start = if reduce { 0 } else { batch * matrix_len };
         let beta = if reduce && batch != 0 {

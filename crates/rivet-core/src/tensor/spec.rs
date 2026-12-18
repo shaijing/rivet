@@ -38,8 +38,8 @@ impl InferredTensor {
 }
 
 impl Tensor {
-    /// Returns an owned description of this tensor without copying its data.
-    pub fn spec(&self) -> TensorSpec {
-        TensorSpec::new(self.shape(), self.dtype(), self.device().clone())
+    /// Borrows the logical metadata without copying the shape.
+    pub fn spec(&self) -> &TensorSpec {
+        &self.0.spec
     }
 }

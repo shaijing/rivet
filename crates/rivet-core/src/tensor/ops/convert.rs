@@ -61,7 +61,7 @@ impl Tensor {
         let storage = self.storage().try_clone(self.layout())?;
         Self::from_parts_checked(
             Arc::new(storage),
-            self.layout().clone(),
+            self.layout().to_owned(),
             self.dtype(),
             self.device().clone(),
         )

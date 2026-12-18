@@ -1,7 +1,7 @@
 use crate::CpuStorageRef;
 use crate::Storage;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId};
-use crate::{DType, Error, Layout, Result, TensorElement};
+use crate::{DType, Error, LayoutRef, Result, TensorElement};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Access;
@@ -66,7 +66,7 @@ impl Tensor {
     /// This does not rule out `Tensor::clone()` aliases of this same handle;
     /// use [`Self::is_uniquely_owned`] for the complete ownership predicate.
     pub fn is_storage_unique(&self) -> bool {
-        Arc::strong_count(&self.0.storage) == 1
+        Arc::strong_count(&self.0.value.storage) == 1
     }
 
     /// Returns whether this handle and its backing storage are both unique.
@@ -84,7 +84,7 @@ impl Tensor {
     /// so a concurrent clone or a view alias cannot pass a check-then-transfer
     /// race. Read-only or otherwise non-transferable storage is also rejected.
     pub fn try_into_exclusive(self) -> std::result::Result<ExclusiveTensor, Self> {
-        if !self.0.storage.can_transfer_exclusively() {
+        if !self.storage().can_transfer_exclusively() {
             return Err(self);
         }
 
@@ -92,28 +92,10 @@ impl Tensor {
             Ok(tensor) => tensor,
             Err(inner) => return Err(Self(inner)),
         };
-        let Tensor_ {
-            id,
-            storage,
-            layout,
-            dtype,
-            device,
-        } = tensor;
-
-        match Arc::try_unwrap(storage) {
-            Ok(storage) => Ok(ExclusiveTensor {
-                storage,
-                layout,
-                dtype,
-                device,
-            }),
-            Err(storage) => Err(Self(Arc::new(Tensor_ {
-                id,
-                storage,
-                layout,
-                dtype,
-                device,
-            }))),
+        let Tensor_ { id, spec, value } = tensor;
+        match value.try_into_exclusive() {
+            Ok(value) => Ok(ExclusiveTensor { spec, value }),
+            Err(value) => Err(Self(Arc::new(Tensor_ { id, spec, value }))),
         }
     }
 
@@ -122,23 +104,23 @@ impl Tensor {
     }
 
     pub fn dtype(&self) -> DType {
-        self.0.dtype
+        self.spec().dtype
     }
 
     pub fn device(&self) -> &crate::Device {
-        &self.0.device
+        &self.spec().device
     }
 
-    pub fn layout(&self) -> &Layout {
-        &self.0.layout
+    pub fn layout(&self) -> LayoutRef<'_> {
+        self.0.value.layout(self.spec())
     }
 
     pub fn shape(&self) -> &crate::Shape {
-        self.layout().shape()
+        &self.spec().shape
     }
 
     pub fn dims(&self) -> &[usize] {
-        self.layout().dims()
+        self.spec().dims()
     }
 
     /// Returns the size of one dimension.
@@ -184,7 +166,7 @@ impl Tensor {
     /// Observe backing identity and liveness without retaining the allocation.
     /// Views of this tensor return a weak reference to the same storage.
     pub fn weak_storage(&self) -> std::sync::Weak<Storage> {
-        Arc::downgrade(&self.0.storage)
+        Arc::downgrade(&self.0.value.storage)
     }
 
     /// Returns the host allocation base address, or null for CUDA storage.
@@ -209,7 +191,7 @@ impl Tensor {
 
     /// Returns whether two tensor handles refer to the same backing storage.
     pub fn same_storage(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0.storage, &other.0.storage)
+        Arc::ptr_eq(&self.0.value.storage, &other.0.value.storage)
     }
 
     pub fn is_contiguous(&self) -> bool {
@@ -247,7 +229,7 @@ impl Tensor {
     /// Borrows CPU storage and the tensor layout for the duration of a callback.
     pub fn with_cpu_storage<R>(
         &self,
-        f: impl FnOnce(CpuStorageRef<'_>, &Layout) -> Result<R>,
+        f: impl FnOnce(CpuStorageRef<'_>, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
         let storage = self.storage();
         match storage {
@@ -369,13 +351,13 @@ impl Tensor {
 
     pub(in crate::tensor) fn with_storage<R>(
         &self,
-        f: impl FnOnce(&Storage, &Layout) -> Result<R>,
+        f: impl FnOnce(&Storage, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
         f(self.storage(), self.layout())
     }
 
     pub(crate) fn storage(&self) -> &Storage {
-        &self.0.storage
+        &self.0.value.storage
     }
 }
 
@@ -392,7 +374,7 @@ fn output_vec<T>(len: usize) -> Result<Vec<T>> {
     Ok(output)
 }
 
-fn logical_values<T: Copy>(values: &[T], layout: &Layout) -> Result<Vec<T>> {
+fn logical_values<T: Copy>(values: &[T], layout: LayoutRef<'_>) -> Result<Vec<T>> {
     if let Some((start, end)) = layout.contiguous_offsets() {
         return values
             .get(start..end)

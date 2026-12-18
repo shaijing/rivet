@@ -3,7 +3,7 @@
 use crate::backend::native::CpuElement;
 use crate::backend::native::adapter::{native_output, parts};
 use crate::backend::native::kernels::float::FloatElement;
-use crate::{CpuStorage, DType, Layout, Result};
+use crate::{CpuStorage, DType, LayoutRef, Result};
 
 use crate::OpParams;
 
@@ -20,7 +20,7 @@ cpu_kernels! { KERNELS;
     ],
 }
 
-type Input<'a> = (&'a CpuStorage, &'a Layout);
+type Input<'a> = (&'a CpuStorage, LayoutRef<'a>);
 
 fn feature_norm(
     x: Input<'_>,

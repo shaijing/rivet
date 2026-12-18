@@ -786,8 +786,58 @@ fn consumed() -> PyErr {
     PyValueError::new_err("exclusive tensor was already consumed")
 }
 
+impl PyExclusiveTensor {
+    fn inner(&self) -> PyResult<&rivet_core::ExclusiveTensor> {
+        self.0.as_ref().ok_or_else(consumed)
+    }
+}
+
 #[pymethods]
 impl PyExclusiveTensor {
+    fn spec<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        super::inference::spec_dict(py, self.inner()?.spec())
+    }
+
+    #[getter]
+    fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.inner()?.dims().iter().copied())
+    }
+
+    #[getter]
+    fn dtype(&self) -> PyResult<&'static str> {
+        Ok(self.inner()?.dtype().name())
+    }
+
+    #[getter]
+    fn device(&self) -> PyResult<String> {
+        Ok(device_name(self.inner()?.device()))
+    }
+
+    #[getter]
+    fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.inner()?.stride().iter().copied())
+    }
+
+    #[getter]
+    fn storage_offset(&self) -> PyResult<usize> {
+        Ok(self.inner()?.layout().start_offset())
+    }
+
+    fn storage_bounds(&self) -> PyResult<Option<(usize, usize)>> {
+        Ok(self.inner()?.layout().storage_bounds())
+    }
+
+    fn is_contiguous(&self) -> PyResult<bool> {
+        Ok(self.inner()?.layout().is_contiguous())
+    }
+
+    fn validate_for_storage(&self, storage_len: usize) -> PyResult<()> {
+        self.inner()?
+            .layout()
+            .validate_for_storage(storage_len)
+            .map_err(|err| PyValueError::new_err(err.to_string()))
+    }
+
     #[new]
     fn new(py: Python<'_>, source: &PyTensor) -> PyResult<Self> {
         py.detach(|| rivet_core::ExclusiveTensor::copy_from_tensor(&source.inner))

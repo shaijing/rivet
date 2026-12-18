@@ -1,7 +1,7 @@
 //! Dtype dispatch for unary math. Half formats use f32 and round once on store.
 use super::map::map_single;
 use crate::CpuStorage;
-use crate::{DType, Error, Layout, Result};
+use crate::{DType, Error, LayoutRef, Result};
 use half::{bf16, f16};
 
 // This selector is internal to the CPU arithmetic loop.
@@ -68,7 +68,7 @@ fn round_integer(value: i128, scale: i128) -> i128 {
 }
 
 impl CpuStorage {
-    fn elementwise(&self, layout: &Layout, op: ElementwiseOp) -> Result<Self> {
+    fn elementwise(&self, layout: LayoutRef<'_>, op: ElementwiseOp) -> Result<Self> {
         use ElementwiseOp::*;
         // Every supported integer fits in 19 decimal digits. A coarser
         // rounding unit than 10^19 always produces zero.

@@ -4,7 +4,7 @@ use crate::backend::native::CpuElement;
 use crate::backend::native::adapter::{native_output, parts};
 use crate::tensor::ops::Tolerance;
 use crate::tensor::ops::element::ReduceElement;
-use crate::{Error, Layout, Result, Shape, StridedIndex};
+use crate::{Error, LayoutRef, Result, Shape, StridedIndex};
 use half::{bf16, f16};
 
 use crate::OpParams;
@@ -67,7 +67,7 @@ fn u8_values(storage: &CpuStorage) -> Result<&[u8]> {
 
 fn map<T: Copy, U: CpuElement>(
     values: &[T],
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     f: impl Fn(T) -> U,
 ) -> Result<CpuStorage> {
     U::into_cpu_storage_writer(layout.checked_elem_count()?, |out| {
@@ -85,7 +85,7 @@ fn map<T: Copy, U: CpuElement>(
 
 fn classify(
     storage: &CpuStorage,
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     predicate: impl Fn(f64) -> bool,
 ) -> Result<CpuStorage> {
     macro_rules! float {
@@ -105,8 +105,8 @@ fn classify(
     }
 }
 
-fn contains_nan(storage: &CpuStorage, layout: &Layout) -> bool {
-    fn has_nan<T: ReduceElement>(values: &[T], layout: &Layout) -> bool {
+fn contains_nan(storage: &CpuStorage, layout: LayoutRef<'_>) -> bool {
+    fn has_nan<T: ReduceElement>(values: &[T], layout: LayoutRef<'_>) -> bool {
         let (split, len, stride) = layout.strided_suffix(0);
         layout.block_offsets(split).any(|start| match stride {
             0 => values[start].is_nan(),
@@ -125,7 +125,7 @@ fn contains_nan(storage: &CpuStorage, layout: &Layout) -> bool {
 
 fn nan_to_num(
     storage: &CpuStorage,
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     nan: f64,
     posinf: Option<f64>,
     neginf: Option<f64>,
@@ -165,8 +165,8 @@ fn nan_to_num(
 }
 
 fn logical(
-    lhs: (&CpuStorage, &Layout),
-    rhs: (&CpuStorage, &Layout),
+    lhs: (&CpuStorage, LayoutRef<'_>),
+    rhs: (&CpuStorage, LayoutRef<'_>),
     op: impl Fn(bool, bool) -> bool,
 ) -> Result<CpuStorage> {
     let a = u8_values(lhs.0)?;
@@ -181,7 +181,7 @@ fn logical(
 
 fn reduce_truth(
     storage: &CpuStorage,
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     dim: Option<usize>,
     all: bool,
     shape: &Shape,
@@ -225,7 +225,7 @@ fn reduce_truth(
 }
 
 // Count first so compaction writes directly to an exact-size aligned allocation.
-fn count_hits<T: Default + PartialEq>(values: &[T], layout: &Layout) -> usize {
+fn count_hits<T: Default + PartialEq>(values: &[T], layout: LayoutRef<'_>) -> usize {
     let (split, len, stride) = layout.strided_suffix(0);
     layout
         .block_offsets(split)
@@ -255,12 +255,15 @@ fn count_hits<T: Default + PartialEq>(values: &[T], layout: &Layout) -> usize {
         .sum()
 }
 
-fn mask_select(input: (&CpuStorage, &Layout), mask: (&CpuStorage, &Layout)) -> Result<CpuStorage> {
+fn mask_select(
+    input: (&CpuStorage, LayoutRef<'_>),
+    mask: (&CpuStorage, LayoutRef<'_>),
+) -> Result<CpuStorage> {
     fn select<T: CpuElement>(
         values: &[T],
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         flags: &[u8],
-        mask: &Layout,
+        mask: LayoutRef<'_>,
         count: usize,
     ) -> Result<CpuStorage> {
         T::into_cpu_storage_writer(count, |out| {
@@ -311,10 +314,10 @@ fn mask_select(input: (&CpuStorage, &Layout), mask: (&CpuStorage, &Layout)) -> R
     ))
 }
 
-fn argwhere(storage: &CpuStorage, layout: &Layout) -> Result<(CpuStorage, Shape)> {
+fn argwhere(storage: &CpuStorage, layout: LayoutRef<'_>) -> Result<(CpuStorage, Shape)> {
     fn coordinates<T: Default + PartialEq>(
         values: &[T],
-        layout: &Layout,
+        layout: LayoutRef<'_>,
     ) -> Result<(CpuStorage, Shape)> {
         let count = count_hits(values, layout);
         let shape = Shape::from([count, layout.dims().len()]);
@@ -345,14 +348,14 @@ fn argwhere(storage: &CpuStorage, layout: &Layout) -> Result<(CpuStorage, Shape)
 /// Dispatch once per label tensor. No floating-point conversion is involved.
 fn visit_labels(
     storage: &CpuStorage,
-    layout: &Layout,
+    layout: LayoutRef<'_>,
     classes: usize,
     ignore: Option<i64>,
     mut visit: impl FnMut(usize, usize),
 ) -> Result<()> {
     fn run<T: Into<i64> + Copy>(
         labels: &[T],
-        layout: &Layout,
+        layout: LayoutRef<'_>,
         num_classes: usize,
         ignore: Option<i64>,
         visit: &mut impl FnMut(usize, usize),
@@ -431,15 +434,15 @@ macro_rules! float_close {
 float_close!(f16, bf16, f32, f64);
 
 fn compare_close(
-    lhs: (&CpuStorage, &Layout),
-    rhs: (&CpuStorage, &Layout),
+    lhs: (&CpuStorage, LayoutRef<'_>),
+    rhs: (&CpuStorage, LayoutRef<'_>),
     tol: Tolerance,
     mut output: Option<&mut crate::ExactOutput<u8>>,
 ) -> Result<bool> {
     fn compare<T: Close>(
         a: &[T],
-        lhs: &Layout,
-        rhs: (&CpuStorage, &Layout),
+        lhs: LayoutRef<'_>,
+        rhs: (&CpuStorage, LayoutRef<'_>),
         tol: Tolerance,
         out: &mut Option<&mut crate::ExactOutput<u8>>,
     ) -> Result<bool> {
