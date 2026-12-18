@@ -515,6 +515,27 @@ allocation and synchronization. Upload, compilation and readback are
 outside the timed region. Append a Criterion filter such as
 `latency/.*1024x1024x1024` to run one shape across all four backends.
 
+For the Python frontend, `bench/compare_matmul.py` compares the four
+Rivet backends above with PyTorch and JAX on CPU and CUDA. Install the
+`torch` and `jax` dependency groups and build the release extension.
+
+```bash
+source .venv/bin/activate
+source crates/rivet-xla/cuda-env.sh
+maturin develop --release -j 12 --features cuda,xla-cuda-13
+python bench/compare_matmul.py --csv matmul.csv
+```
+
+The benchmark runs each backend in a fresh process and checks all output
+elements against NumPy before measuring `a @ b`. The default report gives
+the median time per product and TFLOP/s over five samples for both modes.
+Use `--shapes 1024 128x768x3072 --modes latency` to select cases, or
+`--backends rivet_native_cpu rivet_xla_cpu torch_cpu jax_cpu` for CPU only.
+The optional `--threads` setting controls BLAS, OpenMP, Rayon and PyTorch
+(default 12). XLA manages its own worker pools. PyTorch and JAX allow TF32
+on CUDA. Rivet uses its backend defaults. Inputs are exactly representable
+in TF32, but the frameworks may choose different internal precision.
+
 ### Experimental CUDA backend
 
 The optional `cuda` feature uses CubeCL 0.10 and CubeK on NVIDIA GPUs.
