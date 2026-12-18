@@ -305,12 +305,6 @@ fn operation_registry_round_trips() -> Result<()> {
         for &key in def.schema.parameters {
             assert!(!key.is_empty() && parameters.insert(key), "{op}: {key}");
         }
-        assert_ne!(def.can_apply(), def.can_apply_exclusive(), "{op}");
-        assert_eq!(
-            def.can_apply_exclusive(),
-            def.kind == rivet_core::OpKind::InPlace,
-            "{op}"
-        );
         assert!(!def.method.is_empty());
         assert!(names.insert(op.name()), "duplicate {op}");
         assert_eq!(op.name().parse::<OpId>()?, op);

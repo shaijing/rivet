@@ -1,6 +1,5 @@
 use super::*;
-use pyo3::IntoPyObjectExt;
-use rivet_core::{OpParams, OpResult, OpScalar};
+use rivet_core::{OpParams, OpScalar};
 
 pub(super) fn parameters(
     op: OpId,
@@ -508,90 +507,13 @@ pub(super) fn parameters(
         ["transpose"] => OpParams::Transpose(arg!("transpose", false)),
         _ => {
             return Err(PyValueError::new_err(format!(
-                "unsupported apply signature for {op}"
+                "unsupported inference parameters for {op}"
             )));
         }
     })
 }
 
-#[pymethods]
-impl PyTensor {
-    /// Registered operations that accept the shared Tensor.apply calling convention.
-    #[staticmethod]
-    fn apply_ops() -> Vec<&'static str> {
-        Tensor::apply_ops().map(OpId::name).collect()
-    }
-
-    /// Apply an operation using the parameter names from op_schema.
-    #[staticmethod]
-    #[pyo3(signature=(op, inputs, **kwargs))]
-    fn apply(
-        py: Python<'_>,
-        op: &str,
-        inputs: Vec<PyRef<'_, Self>>,
-        kwargs: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<Py<PyAny>> {
-        Self::bind(py, op.parse().map_err(input_error)?, inputs, kwargs)
-    }
-}
-
-impl PyTensor {
-    pub(super) fn bind(
-        py: Python<'_>,
-        id: OpId,
-        inputs: Vec<PyRef<'_, Self>>,
-        kwargs: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<Py<PyAny>> {
-        if !id.primitive().can_apply() {
-            return Err(PyValueError::new_err(format!(
-                "{id} has no apply signature"
-            )));
-        }
-        let dtype = inputs.first().map(|x| x.inner.dtype());
-        let mut arrays = Vec::new();
-        let params = match kwargs {
-            None if id.primitive().schema.parameters.is_empty() => OpParams::None,
-            Some(args) => parameters(id, dtype, args, &mut arrays)?,
-            None => parameters(id, dtype, &PyDict::new(py), &mut arrays)?,
-        };
-        let xs: Vec<_> = inputs
-            .iter()
-            .map(|t| &t.inner)
-            .chain(arrays.iter())
-            .collect();
-        let generator = kwargs.map(|k| k.get_item("rng")).transpose()?.flatten();
-        let output = if let Some(g) = generator.filter(|g| !g.is_none()) {
-            let g = g.cast::<crate::random::PyGenerator>()?.get();
-            py.detach(|| {
-                let mut stream = g.lock()?;
-                id.primitive()
-                    .bind_with_rng(&xs, &params, &mut stream)
-                    .map_err(input_error)
-            })?
-        } else {
-            py.detach(|| id.primitive().bind(&xs, &params))
-                .map_err(input_error)?
-        };
-        match output {
-            OpResult::Iterator(iter) => advanced::PyDimIter { iter }.into_py_any(py),
-            OpResult::Tensor(t) => Self::from(t).into_py_any(py),
-            OpResult::Pair(a, b) => (Self::from(a), Self::from(b)).into_py_any(py),
-            OpResult::Triple(a, b, c) => {
-                (Self::from(a), Self::from(b), Self::from(c)).into_py_any(py)
-            }
-            OpResult::List(ts) => ts
-                .into_iter()
-                .map(Self::from)
-                .collect::<Vec<_>>()
-                .into_py_any(py),
-            OpResult::Bool(b) => b.into_py_any(py),
-            OpResult::Index(i) => i.into_py_any(py),
-            _ => Err(PyValueError::new_err("unsupported apply output")),
-        }
-    }
-}
-
-fn side(name: &str) -> PyResult<rivet_core::MatrixSide> {
+pub(super) fn side(name: &str) -> PyResult<rivet_core::MatrixSide> {
     match name {
         "left" => Ok(rivet_core::MatrixSide::Left),
         "right" => Ok(rivet_core::MatrixSide::Right),
@@ -788,140 +710,4 @@ fn structured(op: OpId, kwargs: &Bound<'_, PyDict>) -> PyResult<OpParams> {
             },
         },
     })
-}
-
-/// A private contiguous copy for exclusive updates. into_tensor consumes it.
-#[pyclass(name = "ExclusiveTensor", module = "rivet")]
-pub(crate) struct PyExclusiveTensor(Option<rivet_core::ExclusiveTensor>);
-
-fn consumed() -> PyErr {
-    PyValueError::new_err("exclusive tensor was already consumed")
-}
-
-impl PyExclusiveTensor {
-    fn inner(&self) -> PyResult<&rivet_core::ExclusiveTensor> {
-        self.0.as_ref().ok_or_else(consumed)
-    }
-}
-
-#[pymethods]
-impl PyExclusiveTensor {
-    fn spec<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        super::inference::spec_dict(py, self.inner()?.spec())
-    }
-
-    #[getter]
-    fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(py, self.inner()?.dims().iter().copied())
-    }
-
-    #[getter]
-    fn dtype(&self) -> PyResult<&'static str> {
-        Ok(self.inner()?.dtype().name())
-    }
-
-    #[getter]
-    fn device(&self) -> PyResult<String> {
-        Ok(device_name(self.inner()?.device()))
-    }
-
-    #[getter]
-    fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(py, self.inner()?.stride().iter().copied())
-    }
-
-    #[getter]
-    fn storage_offset(&self) -> PyResult<usize> {
-        Ok(self.inner()?.layout().start_offset())
-    }
-
-    fn storage_bounds(&self) -> PyResult<Option<(usize, usize)>> {
-        Ok(self.inner()?.layout().storage_bounds())
-    }
-
-    fn is_contiguous(&self) -> PyResult<bool> {
-        Ok(self.inner()?.layout().is_contiguous())
-    }
-
-    fn validate_for_storage(&self, storage_len: usize) -> PyResult<()> {
-        self.inner()?
-            .layout()
-            .validate_for_storage(storage_len)
-            .map_err(|err| PyValueError::new_err(err.to_string()))
-    }
-
-    #[new]
-    fn new(py: Python<'_>, source: &PyTensor) -> PyResult<Self> {
-        py.detach(|| rivet_core::ExclusiveTensor::copy_from_tensor(&source.inner))
-            .map(|x| Self(Some(x)))
-            .map_err(input_error)
-    }
-    #[staticmethod]
-    fn apply_ops() -> Vec<&'static str> {
-        rivet_core::ExclusiveTensor::apply_ops()
-            .map(OpId::name)
-            .collect()
-    }
-    /// Mutate this destination using positional read inputs, a sequence of
-    /// read inputs, or one exclusive peer for swap and rotate.
-    #[pyo3(signature=(op, other=None, *others, **kwargs))]
-    fn apply(
-        &mut self,
-        py: Python<'_>,
-        op: &str,
-        other: Option<&Bound<'_, PyAny>>,
-        others: &Bound<'_, PyTuple>,
-        kwargs: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<()> {
-        self.bind(py, op.parse().map_err(input_error)?, other, others, kwargs)
-    }
-    fn into_tensor(&mut self) -> PyResult<PyTensor> {
-        Ok(self.0.take().ok_or_else(consumed)?.into_tensor().into())
-    }
-}
-
-impl PyExclusiveTensor {
-    pub(super) fn bind(
-        &mut self,
-        py: Python<'_>,
-        id: OpId,
-        other: Option<&Bound<'_, PyAny>>,
-        others: &Bound<'_, PyTuple>,
-        kwargs: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<()> {
-        use rivet_core::ExclusiveOperand;
-        if !id.primitive().can_apply_exclusive() {
-            return Err(PyValueError::new_err("expected an in-place operation"));
-        }
-        let empty = PyDict::new(py);
-        let params = parameters(id, None, kwargs.unwrap_or(&empty), &mut Vec::new())?;
-        let dest = self.0.as_mut().ok_or_else(consumed)?;
-        let mut apply = |operand| {
-            id.primitive()
-                .bind_exclusive(dest, operand, &params)
-                .map_err(input_error)
-        };
-        if let Some(y) = other.filter(|x| x.is_instance_of::<Self>()) {
-            if !others.is_empty() {
-                return Err(PyValueError::new_err("expected one writable peer"));
-            }
-            let mut peer = y.extract::<PyRefMut<'_, Self>>()?;
-            let peer = peer.0.as_mut().ok_or_else(consumed)?;
-            return py.detach(|| apply(ExclusiveOperand::Write(peer)));
-        }
-        let inputs = match other {
-            Some(x) if x.is_instance_of::<PyTensor>() => {
-                let mut inputs = vec![x.extract::<PyRef<'_, PyTensor>>()?];
-                for arg in others.iter() {
-                    inputs.push(arg.extract()?);
-                }
-                inputs
-            }
-            Some(xs) if others.is_empty() => xs.extract::<Vec<PyRef<'_, PyTensor>>>()?,
-            None if others.is_empty() => Vec::new(),
-            _ => return Err(PyValueError::new_err("expected tensor operands")),
-        };
-        let refs: Vec<_> = inputs.iter().map(|x| &x.inner).collect();
-        py.detach(|| apply(ExclusiveOperand::Read(&refs)))
-    }
 }

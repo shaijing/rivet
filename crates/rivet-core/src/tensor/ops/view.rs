@@ -3,26 +3,26 @@ use crate::{Error, Layout, LayoutRef, Result, Shape};
 use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { View;
-    106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, roll;
-    279: Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view, split;
-    280: Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view, repeat_sizes;
-    284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, narrow;
-    286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, index;
-    287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, index_axis;
-    288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, axis;
-    290: Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view, insert_axis;
-    291: Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view, two_axes;
-    292: Permute => Tensor::permute, View, Fixed(1) -> Tensor [dims] => view, axes;
-    293: T => Tensor::t, View, Fixed(1) -> Tensor [] => view, unary;
-    294: BroadcastAs => Tensor::broadcast_as aliases ["expand", "broadcast_to"], View, Fixed(1) -> Tensor [shape] => view, shape;
-    295: BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view, shape;
-    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view, flatten_axes;
-    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view, flatten_axis;
-    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view, flatten_axis;
-    301: View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view, shape;
-    302: ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view, infer_shape;
-    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view, shape;
-    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view, infer_shape;
+    106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, NoKernel;
+    279: Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view, NoKernel;
+    280: Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view, NoKernel;
+    284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, NoKernel;
+    286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, NoKernel;
+    287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, NoKernel;
+    288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel;
+    290: Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel;
+    291: Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view, NoKernel;
+    292: Permute => Tensor::permute, View, Fixed(1) -> Tensor [dims] => view, NoKernel;
+    293: T => Tensor::t, View, Fixed(1) -> Tensor [] => view, NoKernel;
+    294: BroadcastAs => Tensor::broadcast_as aliases ["expand", "broadcast_to"], View, Fixed(1) -> Tensor [shape] => view, NoKernel;
+    295: BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view, NoKernel;
+    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view, NoKernel;
+    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view, NoKernel;
+    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view, NoKernel;
+    301: View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view, NoKernel;
+    302: ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view, NoKernel;
+    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel;
+    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel;
 }
 
 /// Match output dimensions against runs of input axes whose logical elements

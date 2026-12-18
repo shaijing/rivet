@@ -28,7 +28,7 @@ macro_rules! numeric_ops {
             $(
               /// Apply the operation with a broadcastable tensor of the same dtype.
               $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Typed(Point), auto;
-              $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, scalar;)+
+              $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, NoKernel;)+
         }
 
         #[derive(Clone, Copy)]

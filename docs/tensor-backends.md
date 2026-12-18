@@ -162,16 +162,16 @@ Keep operation dispatch in the backend and outside element loops. Use
 ### Logical primitives
 
 Each `define_ops!` row generates a [Primitive](../crates/rivet-core/src/tensor/ops/primitive.rs)
-and a separate execution adapter indexed by the same `OpId`. The primitive
-owns the schema and inference rule. `abstract_eval` applies the rule without
+indexed by `OpId`. It describes the schema, inference rule and optional
+backend kernel signature. `abstract_eval` applies the rule without
 looking up device capabilities. Use `infer` to also check backend support.
 
 ```python
 from rivet import Primitive, Tensor
 
 x = Tensor.ones((2, 3))
-square = Primitive("square")
-y, calls = Primitive.record(lambda: square.bind([x.transpose(0, 1)]))
+assert Primitive("square").infer([x])["tensors"][0] == x.spec()
+y, calls = Primitive.record(lambda: x.transpose(0, 1).square())
 assert calls == ["transpose", "square"]
 assert y.shape == (3, 2)
 ```
@@ -181,7 +181,7 @@ top-level calls on the current thread. Python returns the canonical names.
 A composite contributes one entry. Nested recordings collect their own calls.
 The recording retains no operands, outputs, parameters or RNG state.
 
-Both named calls and dynamic calls go through `rivet_core::bind` before
+Named operations go through `rivet_core::bind` before
 backend selection. Each `define_ops!` entry has a zero-sized marker in
 `rivet_core::primitives`. Its `PrimitiveOp<I, P>` implementation accepts typed
 inputs and parameters and defines the output type.
@@ -262,52 +262,30 @@ queries require no tensor allocation and default to CPU.
 
 ```python
 entry = Tensor.op_info("transpose")
-assert entry["can_apply"] and not entry["has_kernel"]
-assert Tensor.op_info("scale")["can_apply_exclusive"]
-names = [r["name"] for r in Tensor.op_registry(dtype="float32") if r["can_apply"]]
+assert entry["kind"] == "view" and not entry["has_kernel"]
+assert Tensor.op_info("scale")["kind"] == "in_place"
 ```
 
-`has_kernel` reports a backend registration. `uses_kernel_dispatch` indicates
-that the generic executor dispatches directly to that kernel. Every CPU
-registration has an execution binding. Every operation supports exactly one
-of shared execution and exclusive execution.
+`has_kernel` reports a backend registration. `uses_kernel_dispatch` reports
+whether the declaration has a kernel signature. Views and composites use
+`NoKernel`. Their implementations may call other operations.
 
-### Executing a registered operation
+### Calling an operation
 
-Use `Tensor::apply_ops()` to iterate over callable IDs in registry order.
-For a single ID, check `id.primitive().can_apply()`. This is separate from
-`Device::supports`, which reports backend dtype support even for operations
-that require a specialized API, such as exclusive mutations.
-
-```rust
-use rivet_core::{DType, Device, OpId, OpParams, OpResult, Tensor};
-
-let x = Tensor::ones((2, 3), DType::F32, &Device::Cpu)?;
-let result = Tensor::apply(OpId::Sum, &[&x], &OpParams::Dim(-1))?;
-if let OpResult::Tensor(y) = result {
-    assert_eq!(y.dims(), &[2]);
-}
-# Ok::<(), rivet_core::Error>(())
-```
-
-Python accepts the operand sequence and keyword arguments named in
-`Tensor.op_schema(op)["parameters"]`. The binding calls the Rust executor
-and returns a tensor, tuple, list, lazy iterator, boolean or index according to the result.
+Use named methods in Rust and Python. Rust also exposes `bind` with a
+concrete marker from `rivet_core::primitives`. The marker determines the
+input, parameter and result types at compile time. Runtime names support
+metadata lookup and inference only.
 
 ```python
 from rivet import Tensor
 
 x = Tensor.ones((2, 3))
-y = Tensor.apply("add", [x, x])
-values, indices = Tensor.apply("topk_with_indices", [y], k=2, dim=-1)
+y = x.add(x)
+values, indices = y.topk_with_indices(k=2, dim=-1)
 ```
 
-For runtime keys, `Tensor::apply` delegates to `Primitive::bind`. The generated
-adapter checks arity and decodes `OpParams` before entering the generic
-`bind` with the concrete marker and typed arguments used by the named method.
-Random draws pass the generator by mutable reference. Exclusive calls preserve
-the access mode of each operand. Only the dynamic API converts the typed
-result to `OpResult`. Recording includes failed decoding attempts once.
+These declarations select static kernel contracts.
 
 ```rust,ignore
 210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
@@ -338,86 +316,42 @@ cumulative sum. Otherwise the device runs its `Kernel<Op>` implementation.
 Reduction execution and metadata inference share a plan that resolves
 signed axes, output shape, keepdim and correction.
 
-All elementwise, numerics and reductions operations accept `apply`. For
-example, `Tensor.apply("sum_dims", [x], dims=(-1,), keepdim=True)` retains
-the last axis at length one. An empty axis list for `sum_dims`, `min_dims`
-or `max_dims` preserves the input storage. For scalar arithmetic use the
-input dtype, such as `OpParams::Scalar(OpScalar::I64(3))` with an I64 tensor.
-Python reads the keyword value using the input tensor's dtype.
+Backend kernels that delegate to a typed eager implementation use
+`Forward`. The operation is fixed by the kernel type. For example,
+`MaskSelect: Structured(Forward)` passes the input and mask directly to
+`primitives::MaskSelect.eager` without entering the transform stack twice.
 
-Both the frontend execution marker and the CPU function binding are required
-for each direct kernel. For example, `MaskSelect: Structured(Forward)`
-reuses the decoder after binding and calls `primitives::MaskSelect.eager([x, mask], ())`.
-An eager implementation used by a kernel must execute independently to
-avoid recursion through the same backend adapter.
+### Views and random factories
 
-For padding, supply a scalar in the input dtype and a padding side. One-hot
-fills use the output dtype. In Rust the two `OpScalar` values must have the
-same dtype. Python accepts an explicit `dtype` and defaults to `float32`.
-
-```python
-labels = Tensor([0, 1], dtype="int64")
-encoded = Tensor.apply("one_hot_fill", [labels], num_classes=2,
-                       on_value=7, off_value=-1, dtype="int64")
-batch, lengths = Tensor.apply("pad_sequence", [labels, labels[:1]],
-                              fill=-1, side="left")
-```
-
-The `multinomial` kernel uses the same generator argument as random
-factories. Supply `OpParams::Multinomial { samples, replacement }` with
-`Tensor::apply_with_rng` in Rust or pass `samples`, `replacement` and
-`rng` to `Tensor.apply` in Python.
-
-### Views, factories and composite operations
-
-Every registered view, factory and composite accepts the shared-input
-interface. Views retain the allocation of their source. For example,
-`iter_dim` returns `OpResult::Iterator` in Rust and a lazy iterator of
-length-one views in Python. For mixed advanced indexing, put the index
-tensors after the source tensor in Rust. Use `OpParams::Advanced` to
-specify basic indices and the positions of the index tensors in the combined
-sequence. In Python, pass the combined sequence as `indices`.
-
-Factories without a source take an empty operand sequence. For `full`,
-`arange`, `arange_step` and `linspace`, Rust derives the dtype from the
-`OpScalar` values. All endpoints and the step must have the same dtype.
-Python accepts an optional `dtype` and converts values directly to that type.
-The CPU registry binds each factory to a typed implementation.
-
-Pass a mutable `Generator` to `Tensor::apply_with_rng` in Rust or use
-`rng=` in Python to continue an existing random stream. Without a generator,
-a random operation creates a local stream seeded from system entropy.
+Views share storage with their source. `iter_dim` yields views lazily.
+Pass a mutable generator to Rust random methods. In Python, use the
+`generator` keyword to draw from a caller-owned stream.
 
 ```python
 from rivet import Generator, Tensor
 
-rng = Generator(17)
-x = Tensor.apply("rand", [], shape=(2, 3), rng=rng)
-columns = Tensor.apply("iter_dim", [x], dim=-1)
+rng = Generator(7)
+x = Tensor.rand((2, 3), generator=rng)
+columns = x.iter_dim(-1)
 assert next(columns).same_storage(x)
 indices = Tensor([2, 0], dtype="int64")
-selected = Tensor.apply("advanced_index", [x], indices=(slice(None), indices))
+selected = x[:, indices]
 assert selected.shape == (2, 2)
 ```
 
 ### Exclusive updates
 
-Use `ExclusiveTensor::apply_ops()` or `Primitive::can_apply_exclusive()` to
-discover mutations. Rust callers can transfer a unique tensor with
+The registry identifies mutations with `OpKind::InPlace`. Rust callers can transfer a unique tensor with
 `try_into_exclusive()` or create a private contiguous copy with
 `ExclusiveTensor::copy_from_tensor`. Both types expose borrowed metadata
 through `spec()` and `layout()`. Transferring ownership preserves the shape,
 strides and element offset. Rust's `ExclusiveTensor::into_parts()` returns
 `(Storage, StridedLayout, TensorSpec)` and consumes the handle.
 
-The receiver counts as the first operand in the schema. The second operand
-has an explicit access mode.
-
-| Operations | Rust operand | Python argument |
-| --- | --- | --- |
-| `scale` | `ExclusiveOperand::Read(&[])` | Omit `other` |
-| `axpy`, `axpby`, `copy_from` | `ExclusiveOperand::Read(&[&x])` | A `Tensor` |
-| `rotate`, `swap` | `ExclusiveOperand::Write(&mut y)` | A distinct `ExclusiveTensor` |
+The destination counts as the first operand in the schema. Named updates
+such as `axpy` borrow immutable tensors. `rotate` and `swap` require a
+distinct exclusive peer. Rust checks the access mode at compile time.
+Python checks the operand types and borrowing rules before mutation.
 
 Python's `ExclusiveTensor(source)` copies logical elements once so the
 source and its existing views stay immutable. Its `spec()`, `strides`,
@@ -430,8 +364,8 @@ from rivet import ExclusiveTensor, Tensor
 
 x = Tensor.ones((2, 3))
 dest = ExclusiveTensor(x)
-dest.apply("scale", alpha=2.0)
-dest.apply("axpy", x, alpha=3.0)
+dest.scale(alpha=2.0)
+dest.axpy(x, alpha=3.0)
 result = dest.into_tensor()
 assert result.numpy().tolist() == [[5.0] * 3] * 2
 ```
@@ -450,31 +384,24 @@ At axis zero the CPU kernel appends each logical input directly to the
 aligned output buffer. Other axes use a list of typed views to interleave
 the inputs.
 
-In Rust, use `OpParams::Coefficients { alpha, beta }` for `Addmm` and
-`OpParams::Conv2d { options }` for 2D convolution. In Python, pass parameters
-named by the schema as keywords. When the schema includes `options`, pass
-a dictionary of settings. An optional convolution bias or STFT window goes
-at the end of the operand list.
+Python exposes matrix operations in `rivet.linalg` and mutable updates on
+`ExclusiveTensor`. Convolution and STFT accept optional tensor operands
+directly.
 
 ```python
-from rivet import Tensor
+from rivet import Tensor, linalg
 
 a = Tensor.ones((2, 3))
 b = Tensor.ones((3, 4))
 seed = Tensor.ones((2, 4))
-out = Tensor.apply("addmm", [seed, a, b], alpha=2.0, beta=0.5)
+out = linalg.addmm(seed, a, b, alpha=2.0, beta=0.5)
 
 image = Tensor.ones((8, 8, 3))
 weight = Tensor.ones((4, 3, 3, 3))
 bias = Tensor.ones((4,))
-conv = Tensor.apply("conv2d", [image, weight, bias],
-                    options={"layout": "hwc", "padding": 1})
-frames = Tensor.apply("stft", [Tensor.ones((32,)), Tensor.ones((8,))],
-                      options={"n_fft": 8, "hop_length": 4, "norm": "ortho"})
+conv = image.conv2d(weight, bias, layout="hwc", padding=1)
+frames = Tensor.ones((32,)).stft(8, hop_length=4, window=Tensor.ones((8,)), norm="ortho")
 ```
-
-Shared-input execution covers these four families except for operations
-registered as `InPlace`, which require an exclusive tensor.
 
 ### Inferring shape and dtype
 
@@ -517,9 +444,9 @@ Rust callers can use `InferredTensor::concrete()` to obtain a
 `TensorSpec` when every extent is known. Iterators describe one item and
 `iterator_len`. Scalar booleans, indices and unit results have no tensor entries.
 
-For shared and exclusive operations, `Tensor.infer` accepts the same
-keyword arguments as `apply`. Both use the same parameter parser and
-Rust `OpParams::infer_options()`. Inference never advances a generator.
+For shared and exclusive operations, `Tensor.infer` accepts keywords from
+the operation schema. The parser projects them onto the Rust inference
+options. Inference never advances a generator.
 
 ```python
 args = {"dim1": 0, "dim2": 1}

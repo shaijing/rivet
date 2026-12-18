@@ -44,8 +44,7 @@ assert_eq!(ids.dims(), &[16]);
 Python factories `rand`, `randn`, `randint` and `randperm` default to
 `device="cpu"`. CUDA builds accept `device="cuda"` or an explicit index
 such as `device="cuda:1"`. In Rust pass `&Device::Cuda(1)`. Like operations
-and weighted sampling inherit the input device. Direct calls and
-`Tensor.apply` use the same kernels.
+and weighted sampling inherit the input device. Pass `generator=` to reuse a random stream across named calls.
 
 ```python
 from rivet import Tensor

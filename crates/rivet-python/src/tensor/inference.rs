@@ -74,7 +74,7 @@ fn options(
             rng.cast::<crate::random::PyGenerator>()?;
         }
         let mut arrays = Vec::new();
-        let params = execute::parameters(id, xs.first().map(|x| x.dtype), kwargs, &mut arrays)?;
+        let params = parameters::parameters(id, xs.first().map(|x| x.dtype), kwargs, &mut arrays)?;
         xs.extend(arrays.iter().map(Tensor::spec).cloned());
         return Ok(params.infer_options());
     }

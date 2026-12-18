@@ -37,8 +37,6 @@ fn info<'py>(py: Python<'py>, entry: rivet_core::OpInfo) -> PyResult<Bound<'py, 
         entry.kernel.is_some_and(|k| k.function_bound),
     )?;
     row.set_item("uses_kernel_dispatch", def.uses_kernel_dispatch())?;
-    row.set_item("can_apply", def.can_apply())?;
-    row.set_item("can_apply_exclusive", def.can_apply_exclusive())?;
     Ok(row)
 }
 

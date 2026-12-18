@@ -7,9 +7,9 @@ use crate::{DType, Device, Error, Layout, Result, Shape};
 use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Linear;
-    167: Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
-    168: Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear, offset;
-    169: Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
+    167: Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel;
+    168: Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear, NoKernel;
+    169: Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel;
     170: Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured;
     171: Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured;
     172: TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;

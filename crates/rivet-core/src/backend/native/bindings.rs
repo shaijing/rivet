@@ -103,7 +103,7 @@ macro_rules! cpu_kernels {
     };
     (@typed $types:ident $op:ident Factory(Forward)) => {
         cpu_kernels!(@bind special $op (xs, params) {
-            crate::tensor::ops::decode::Decode::decode::<false>(crate::primitives::$op, &xs, params)
+            crate::tensor::ops::forward::Forward::forward(crate::primitives::$op, &xs, params)
         });
     };
     (@typed $types:ident $op:ident Factory(|$xs:pat_param, $params:pat_param, Some($rng:ident)| $body:expr)) => {
@@ -146,7 +146,7 @@ macro_rules! cpu_kernels {
     };
     (@typed $types:ident $op:ident Output(Forward)) => {
         cpu_kernels!(@output $op |inputs, params, _expected| {
-            crate::tensor::ops::decode::Decode::decode::<false>(crate::primitives::$op, inputs, params)
+            crate::tensor::ops::forward::Forward::forward(crate::primitives::$op, inputs, params)
         });
     };
     (@typed $types:ident $op:ident Output(|$xs:pat_param, $params:pat_param| $body:expr)) => {

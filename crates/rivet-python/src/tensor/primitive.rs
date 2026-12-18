@@ -42,28 +42,6 @@ impl PyPrimitive {
         PyTensor::evaluate(py, self.0, inputs, kwargs, true)
     }
 
-    #[pyo3(signature=(inputs, **kwargs))]
-    fn bind(
-        &self,
-        py: Python<'_>,
-        inputs: Vec<PyRef<'_, PyTensor>>,
-        kwargs: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<Py<PyAny>> {
-        PyTensor::bind(py, self.0, inputs, kwargs)
-    }
-
-    #[pyo3(signature=(dest, other=None, *others, **kwargs))]
-    fn bind_exclusive(
-        &self,
-        py: Python<'_>,
-        mut dest: PyRefMut<'_, PyExclusiveTensor>,
-        other: Option<&Bound<'_, PyAny>>,
-        others: &Bound<'_, PyTuple>,
-        kwargs: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<()> {
-        dest.bind(py, self.0, other, others, kwargs)
-    }
-
     /// Execute run() eagerly and return its result and top-level operation names.
     #[staticmethod]
     fn record(run: &Bound<'_, PyAny>) -> PyResult<(Py<PyAny>, Vec<&'static str>)> {

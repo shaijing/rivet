@@ -40,18 +40,7 @@ macro_rules! register_ops {
             ordered
         };
 
-        // Execution adapters live outside the logical primitive table.
-        static BINDINGS: [execute::Binding; COUNT] = {
-            let mut ordered = [$($family::bindings::$id),+];
-            $(ordered[$slot] = $family::bindings::$id;)+
-            ordered
-        };
-
         impl OpId {
-            pub(super) const fn binding(self) -> &'static execute::Binding {
-                &BINDINGS[self as usize]
-            }
-
             pub const ALL: &'static [Self] = &{
                 let mut ids = [$(Self::$id),+];
                 let mut i = 0;

@@ -1,6 +1,6 @@
 //! Contracts for operations whose inputs do not fit a nonempty tensor array.
 use super::typed::KernelSpec;
-use super::{ExclusiveOperand, OpParams, execute::invalid_params, infer};
+use super::{OpParams, infer, output::invalid_params};
 use crate::backend::dispatch::Dispatch;
 use crate::{Device, ExclusiveTensor, Generator, OpId, Result, Shape, Tensor};
 
@@ -39,9 +39,9 @@ where
     Op::run(device, (xs, params, stream))
 }
 
-// Structured operations bind the Rust return type before dynamic erasure.
+// Structured operations bind the Rust return type at compile time.
 pub(crate) trait OutputOp: SpecialOp {
-    type Output: super::execute::CheckedOutput + Into<crate::OpResult>;
+    type Output: super::output::CheckedOutput;
 }
 
 pub(crate) fn output<Op>(xs: &[&Tensor], params: &OpParams) -> Result<Op::Output>
@@ -79,62 +79,61 @@ pub(crate) trait Mutation:
         Return = Result<()>,
     >
 {
-    type Other<'a>: MutationInputs<'a>;
+    type Other<'a>: MutationInputs;
 }
 
-pub(crate) trait MutationInputs<'a>: Sized {
-    fn reborrow(&mut self) -> ExclusiveOperand<'_>;
+pub(crate) trait MutationInputs {
+    fn validate(&self, dest: &ExclusiveTensor, id: OpId, params: &OpParams) -> Result<()>;
 }
 
-impl<'a, const N: usize> MutationInputs<'a> for [&'a Tensor; N] {
-    fn reborrow(&mut self) -> ExclusiveOperand<'_> {
-        ExclusiveOperand::Read(self)
+impl MutationInputs for [&Tensor; 0] {
+    fn validate(&self, dest: &ExclusiveTensor, id: OpId, params: &OpParams) -> Result<()> {
+        id.infer(std::slice::from_ref(dest.spec()), &params.infer_options())?;
+        Ok(())
     }
 }
 
-impl<'a> MutationInputs<'a> for &'a mut ExclusiveTensor {
-    fn reborrow(&mut self) -> ExclusiveOperand<'_> {
-        ExclusiveOperand::Write(self)
+impl MutationInputs for [&Tensor; 1] {
+    fn validate(&self, dest: &ExclusiveTensor, id: OpId, params: &OpParams) -> Result<()> {
+        id.infer(
+            &[dest.spec().clone(), self[0].spec().clone()],
+            &params.infer_options(),
+        )?;
+        Ok(())
+    }
+}
+
+impl MutationInputs for [&Tensor; 2] {
+    fn validate(&self, dest: &ExclusiveTensor, id: OpId, params: &OpParams) -> Result<()> {
+        id.infer(
+            &[
+                dest.spec().clone(),
+                self[0].spec().clone(),
+                self[1].spec().clone(),
+            ],
+            &params.infer_options(),
+        )?;
+        Ok(())
+    }
+}
+
+impl MutationInputs for &mut ExclusiveTensor {
+    fn validate(&self, dest: &ExclusiveTensor, id: OpId, params: &OpParams) -> Result<()> {
+        id.infer(
+            &[dest.spec().clone(), self.spec().clone()],
+            &params.infer_options(),
+        )?;
+        Ok(())
     }
 }
 
 impl ExclusiveTensor {
-    // Validate metadata before decoding access, just as for other dynamic calls.
-    // The temporary borrow ends before either destination is written.
-    pub(super) fn validate_mutation(
-        &self,
-        id: OpId,
-        other: &ExclusiveOperand<'_>,
-        params: &OpParams,
-    ) -> Result<()> {
-        let dst = self.spec();
-        let opts = params.infer_options();
-        match other {
-            ExclusiveOperand::Read([]) => id.infer(std::slice::from_ref(dst), &opts)?,
-            ExclusiveOperand::Read([x]) => id.infer(&[dst.clone(), x.spec().clone()], &opts)?,
-            ExclusiveOperand::Read([x, y]) => {
-                id.infer(&[dst.clone(), x.spec().clone(), y.spec().clone()], &opts)?
-            }
-            ExclusiveOperand::Read(xs) => {
-                if !id.primitive().schema.inputs.accepts(xs.len() + 1) {
-                    return Err(invalid_params(id));
-                }
-                let specs = std::iter::once(dst.clone())
-                    .chain(xs.iter().map(|x| x.spec().clone()))
-                    .collect::<Vec<_>>();
-                id.infer(&specs, &opts)?
-            }
-            ExclusiveOperand::Write(x) => id.infer(&[dst.clone(), x.spec().clone()], &opts)?,
-        };
-        Ok(())
-    }
-
     pub(super) fn update<'a, Op: Mutation>(
         &'a mut self,
-        mut other: Op::Other<'a>,
+        other: Op::Other<'a>,
         params: &'a OpParams,
     ) -> Result<()> {
-        self.validate_mutation(Op::ID, &other.reborrow(), params)?;
+        other.validate(self, Op::ID, params)?;
         let device = self.device().clone();
         Op::run(&device, (self, other, params))
     }
@@ -208,44 +207,3 @@ macro_rules! declare {
     (@contract $id:ident $arity:ident $count:tt $exec:ident $(($policy:ident))?) => {};
 }
 pub(crate) use declare;
-
-// A view may change shape, offset and strides, but never owns a new allocation.
-// Composite operations have no such restriction.
-pub(crate) trait ViewOutput: Into<crate::OpResult> {
-    fn shares_inputs(&self, inputs: &[&Tensor]) -> bool;
-}
-
-impl ViewOutput for Tensor {
-    fn shares_inputs(&self, inputs: &[&Tensor]) -> bool {
-        self.same_storage(inputs[0])
-    }
-}
-
-impl ViewOutput for Vec<Tensor> {
-    fn shares_inputs(&self, inputs: &[&Tensor]) -> bool {
-        match inputs {
-            [source] => self.iter().all(|view| view.same_storage(source)),
-            sources => {
-                self.len() == sources.len()
-                    && self
-                        .iter()
-                        .zip(sources)
-                        .all(|(view, source)| view.same_storage(source))
-            }
-        }
-    }
-}
-
-pub(crate) fn view(
-    id: OpId,
-    inputs: &[&Tensor],
-    output: impl ViewOutput,
-) -> Result<crate::OpResult> {
-    if !output.shares_inputs(inputs) {
-        return Err(crate::Error::InvalidArgument {
-            op: id.name(),
-            reason: "view must share input storage",
-        });
-    }
-    Ok(output.into())
-}

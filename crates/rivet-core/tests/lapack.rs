@@ -1,4 +1,4 @@
-use rivet_core::{DType, Device, Error, OpId, OpParams, OpResult, Result, Tensor};
+use rivet_core::{DType, Device, Error, Result, Tensor};
 
 #[test]
 fn lapack_solves_strided_inputs_and_preserves_storage() -> Result<()> {
@@ -34,7 +34,6 @@ fn lapack_reports_invalid_inputs_and_singularities() -> Result<()> {
     assert!(a.solve(&a.to_dtype(DType::F64)?).is_err());
     assert!(a.to_dtype(DType::I32)?.qr().is_err());
     assert!(a.flatten_all()?.svd().is_err());
-    assert!(Tensor::apply(OpId::Inv, &[&a], &OpParams::Dim(0)).is_err());
     Ok(())
 }
 
@@ -46,9 +45,7 @@ fn lapack_shapes_and_empty_matrices() -> Result<()> {
         let (q, r) = a.qr()?;
         assert_eq!(q.dims(), [m, k]);
         assert_eq!(r.dims(), [k, n]);
-        let OpResult::Triple(u, s, vt) = Tensor::apply(OpId::Svd, &[&a], &OpParams::None)? else {
-            panic!("expected SVD factors")
-        };
+        let (u, s, vt) = a.svd()?;
         assert_eq!(u.dims(), [m, k]);
         assert_eq!(s.dims(), [k]);
         assert_eq!(vt.dims(), [k, n]);

@@ -1,5 +1,5 @@
 #![cfg(feature = "cuda")]
-use rivet_core::{DType, Device, Error, OpId, OpParams, Result, Tensor, cuda_device_count};
+use rivet_core::{DType, Device, Error, OpId, Result, Tensor, cuda_device_count};
 
 #[test]
 fn cuda_checks_inputs() -> Result<()> {
@@ -61,7 +61,7 @@ fn cuda_tensor_views_and_transfers() -> Result<()> {
     );
     assert!(x.sum_dims(&[], false)?.same_storage(&x));
     assert!(matches!(
-        Tensor::apply(OpId::Svd, &[&x], &OpParams::None),
+        x.svd(),
         Err(Error::UnsupportedBackendOperation { op: "svd" })
     ));
     let ints = x.to_dtype(DType::I32)?;
@@ -178,54 +178,28 @@ fn cuda_unary_parity() -> Result<()> {
     )?;
     let y = x.cuda(0)?.t()?;
     let x = x.t()?;
-    for id in [
-        OpId::Neg,
-        OpId::Abs,
-        OpId::Relu,
-        OpId::Sign,
-        OpId::Floor,
-        OpId::Ceil,
-        OpId::Trunc,
-        OpId::Exp,
-        OpId::Log,
-        OpId::Log1p,
-        OpId::Sqrt,
-        OpId::Recip,
-        OpId::Rsqrt,
-        OpId::Sin,
-        OpId::Cos,
-        OpId::Tan,
-        OpId::Asin,
-        OpId::Acos,
-        OpId::Atan,
-        OpId::Sinh,
-        OpId::Cosh,
-        OpId::Tanh,
-        OpId::Asinh,
-        OpId::Acosh,
-        OpId::Atanh,
-        OpId::Erf,
-        OpId::Deg2Rad,
-        OpId::Rad2Deg,
-        OpId::Sigmoid,
-        OpId::Silu,
-        OpId::Gelu,
-        OpId::GeluErf,
-        OpId::Softplus,
-    ] {
-        let run = |v: &Tensor| -> Result<Vec<f32>> {
-            let rivet_core::OpResult::Tensor(t) = Tensor::apply(id, &[v], &OpParams::None)? else {
-                panic!()
-            };
-            t.cpu()?.to_vec::<f32>()
-        };
-        for (a, b) in run(&x)?.into_iter().zip(run(&y)?) {
+    fn compare<Op>(op: Op, x: &Tensor, y: &Tensor) -> Result<()>
+    where
+        Op: Copy + for<'a> rivet_core::PrimitiveOp<[&'a Tensor; 1], (), Output = Tensor>,
+    {
+        let run = |v: &Tensor| rivet_core::bind(op, [v], ())?.cpu()?.to_vec::<f32>();
+        for (a, b) in run(x)?.into_iter().zip(run(y)?) {
             assert!(
                 a == b || a.is_nan() && b.is_nan() || (a - b).abs() < 1e-5,
-                "{id} {a} {b}"
+                "{} {a} {b}",
+                op.id()
             );
         }
+        Ok(())
     }
+    macro_rules! check {
+        ($($id:ident),+) => { $(compare(rivet_core::primitives::$id, &x, &y)?;)+ };
+    }
+    check!(
+        Neg, Abs, Relu, Sign, Floor, Ceil, Trunc, Exp, Log, Log1p, Sqrt, Recip, Rsqrt, Sin, Cos,
+        Tan, Asin, Acos, Atan, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh, Erf, Deg2Rad, Rad2Deg,
+        Sigmoid, Silu, Gelu, GeluErf, Softplus
+    );
     Ok(())
 }
 
@@ -444,7 +418,7 @@ fn cuda_angle_factors_preserve_double_precision() -> Result<()> {
 
 #[test]
 fn cuda_sampling() -> Result<()> {
-    use rivet_core::{Generator, OpResult};
+    use rivet_core::Generator;
     if cuda_device_count() == 0 {
         return Ok(());
     }
@@ -459,11 +433,7 @@ fn cuda_sampling() -> Result<()> {
         (0x6627e8d5e169c58du64 >> 11) as f64 / (1u64 << 53) as f64
     );
     assert!(values.iter().all(|v| (0.0..1.0).contains(v)));
-    let OpResult::Tensor(y) =
-        Tensor::apply_with_rng(OpId::RandLike, &[&x], &OpParams::None, &mut replay)?
-    else {
-        panic!()
-    };
+    let y = x.rand_like(&mut replay)?;
     assert_eq!(values, y.cpu()?.to_vec::<f64>()?);
     assert_eq!(rng.state(), replay.state());
     let normal = x.randn_like(&mut rng)?.cpu()?.to_vec::<f64>()?;

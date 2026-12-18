@@ -18,7 +18,7 @@ crate::tensor::ops::define_ops! { Masks;
     55: ContainsNan => Tensor::contains_nan, Kernel, Fixed(1) -> Bool [] => no_tensor, Structured;
     56: MaskSelect => Tensor::mask_select, Kernel, Fixed(2) -> Tensor [] => special, Structured;
     57: Argwhere => Tensor::argwhere, Kernel, Fixed(1) -> Tensor [] => special, Structured;
-    58: Nonzero => Tensor::nonzero, Composite, Fixed(1) -> List [] => special, unary;
+    58: Nonzero => Tensor::nonzero, Composite, Fixed(1) -> List [] => special, NoKernel;
     59: NanToNum => Tensor::nan_to_num, Kernel, Fixed(1) -> Tensor [nan, posinf, neginf] => preserve, Structured;
     60: IsClose => Tensor::is_close, Kernel, Fixed(2) -> Tensor [rtol, atol, equal_nan] => predicate, Structured;
     61: AllClose => Tensor::all_close, Kernel, Fixed(2) -> Bool [rtol, atol, equal_nan] => predicate, Structured;

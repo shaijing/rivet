@@ -72,7 +72,7 @@ impl OpScalar {
     }
 }
 
-/// Typed parameters for the shared-input execution interface.
+/// Parameters shared by metadata inference and specialized kernel contracts.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub enum OpParams {

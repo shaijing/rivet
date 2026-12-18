@@ -53,10 +53,6 @@ const REGISTRY: Registry = {
         let kind = id.primitive().kind;
         let direct = id.primitive().uses_kernel_dispatch();
         assert!(
-            matches!(kind, OpKind::InPlace) == id.primitive().can_apply_exclusive(),
-            "invalid exclusive signature"
-        );
-        assert!(
             direct == table.definitions[i].is_some(),
             "missing or misplaced CPU binding"
         );

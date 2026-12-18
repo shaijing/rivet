@@ -1,6 +1,6 @@
 import pytest
 
-from rivet import ExclusiveTensor, Tensor
+from rivet import Tensor
 
 
 def check(op, inputs, actual, **options):
@@ -153,10 +153,9 @@ def test_inference_for_typed_and_exclusive_operations():
     register("axpby", [x, x], alpha=2.0, beta=1.0)
     register("copy_from swap", [x, x])
     register("rotate", [x, x], c=1.0, s=0.0)
-    assert set(Tensor.op_names()) - set(Tensor.apply_ops()) == set(
-        ExclusiveTensor.apply_ops()
-    )
-    assert set(ExclusiveTensor.apply_ops()) <= set(cases)
+    assert {
+        row["name"] for row in Tensor.op_registry() if row["kind"] == "in_place"
+    } <= set(cases)
     for name, (inputs, kwargs) in cases.items():
         out = Tensor.infer(name, inputs, **kwargs)
         assert out["output"] == Tensor.op_info(name)["output"], name

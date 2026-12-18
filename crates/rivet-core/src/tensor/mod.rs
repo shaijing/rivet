@@ -144,6 +144,18 @@ pub struct ExclusiveTensor {
 }
 
 impl ExclusiveTensor {
+    /// Copy logical elements into a private contiguous allocation. Call
+    /// Tensor::try_into_exclusive to transfer unique storage without copying.
+    pub fn copy_from_tensor(source: &Tensor) -> crate::Result<Self> {
+        source
+            .copy_to(source.device())?
+            .try_into_exclusive()
+            .map_err(|_| crate::Error::InvalidArgument {
+                op: "copy_from_tensor",
+                reason: "cannot obtain exclusive storage",
+            })
+    }
+
     pub fn spec(&self) -> &TensorSpec {
         &self.spec
     }

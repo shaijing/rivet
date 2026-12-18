@@ -85,7 +85,7 @@ def test_exclusive_layout_describes_private_copy_until_consumed():
     dest.validate_for_storage(4)
     with pytest.raises(ValueError):
         dest.validate_for_storage(3)
-    dest.apply("scale", alpha=2.0)
+    dest.scale(alpha=2.0)
     result = dest.into_tensor()
     assert result.spec() == source.spec()
     np.testing.assert_array_equal(result.numpy(), 2 * source.numpy())

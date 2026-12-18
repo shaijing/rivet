@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rivet import ExclusiveTensor, Tensor
+from rivet import Primitive, Tensor
 
 DTYPES = [
     "uint8",
@@ -255,10 +255,9 @@ def test_kernel_definitions_and_inverse_capabilities():
 def test_registry_capabilities_and_signatures():
     rows = Tensor.op_registry()
     assert [row["name"] for row in rows] == Tensor.op_names()
-    assert [r["name"] for r in rows if r["can_apply"]] == Tensor.apply_ops()
-    assert [
-        r["name"] for r in rows if r["can_apply_exclusive"]
-    ] == ExclusiveTensor.apply_ops()
+    assert all(
+        "can_apply" not in row and "can_apply_exclusive" not in row for row in rows
+    )
     x = Tensor.ones((1,))
     kernels = dict(x.kernel_definitions())
     for row in rows:
@@ -336,18 +335,19 @@ def test_structured_kernel_routes():
         entry = Tensor.op_info(name)
         assert entry["kind"] == "kernel", name
         assert entry["has_kernel"] and entry["uses_kernel_dispatch"], name
-        assert entry["can_apply"], name
         expected = "join" if name in {"cat", "stack"} else "structured"
         assert entry["kernel_signature"] == expected, name
 
     x = Tensor.arange(6, dtype="int32").reshape((2, 3)).transpose(0, 1)
-    y = Tensor.apply("flip", [x], dims=(0, -2))
+    with pytest.raises(ValueError, match="duplicate axis"):
+        x.flip((0, -2))
+    y = x.flip((0,)).flip((-2,))
     np.testing.assert_array_equal(y.numpy(), x.numpy())
     assert not y.same_storage(x)
     assert Tensor.infer("flip", [x.spec()], dims=(0, -2))["tensors"] == [y.spec()]
 
 
-def test_op_aliases_share_one_definition_and_binding():
+def test_op_aliases_share_one_definition():
     x = Tensor.ones((1, 2))
     for name, aliases, kwargs in [
         ("cast", ["to_dtype", "astype"], {"dtype": "float64"}),
@@ -355,7 +355,6 @@ def test_op_aliases_share_one_definition_and_binding():
     ]:
         info = Tensor.op_info(name)
         assert info["aliases"] == aliases
-        expected = Tensor.apply(name, [x], **kwargs)
         for alias in aliases:
             assert alias not in Tensor.op_names()
             assert Tensor.op_info(alias) == info
@@ -363,6 +362,4 @@ def test_op_aliases_share_one_definition_and_binding():
             assert Tensor.infer(alias, [x.spec()], **kwargs) == Tensor.infer(
                 name, [x.spec()], **kwargs
             )
-            actual = Tensor.apply(alias, [x], **kwargs)
-            assert actual.dtype == expected.dtype
-            np.testing.assert_array_equal(actual.numpy(), expected.numpy())
+            assert Primitive(alias).name == name

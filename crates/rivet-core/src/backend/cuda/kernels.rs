@@ -1,7 +1,7 @@
 //! Typed CUDA kernels and adapters for the public operation registry.
 use super::{CudaDevice, CudaRuntime, CudaStorage};
 use crate::primitives;
-use crate::tensor::ops::decode::Decode;
+use crate::tensor::ops::forward::Forward;
 use crate::tensor::ops::typed::{Kernel, KernelSpec};
 use crate::tensor::ops::{special, typed};
 use crate::{DType, Result, Tensor};
@@ -32,7 +32,7 @@ macro_rules! forward {
         $(
             impl Kernel<special::$id> for CudaDevice {
                 fn run($args: <special::$id as KernelSpec>::Args<'_>) -> <special::$id as KernelSpec>::Return {
-                    Decode::decode::<false>(primitives::$id, $xs, $params)
+                    Forward::forward(primitives::$id, $xs, $params)
                 }
             }
         )+

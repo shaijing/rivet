@@ -12,8 +12,8 @@ crate::tensor::ops::define_ops! { Index;
     38: Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing, Structured, auto;
     /// Reverses values along the selected dimensions into a fresh contiguous tensor.
     282: Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve, Structured, auto;
-    283: Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view, unfold;
-    310: SliceScatter0 => Tensor::slice_scatter0, Composite, Fixed(2) -> Tensor [start] => preserve, pair_index;
+    283: Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view, NoKernel;
+    310: SliceScatter0 => Tensor::slice_scatter0, Composite, Fixed(2) -> Tensor [start] => preserve, NoKernel;
 }
 
 impl Tensor {

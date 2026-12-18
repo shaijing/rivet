@@ -48,17 +48,28 @@ def test_cuda_tensor_views_and_dispatch():
     np.testing.assert_array_equal(y.contiguous().cpu().numpy(), host[:, 1:].T)
     bias = Tensor.ones((3,), device="cuda:0")
     np.testing.assert_array_equal((y + bias).cpu().numpy(), host[:, 1:].T + 1)
-    assert set(Tensor.op_info("matmul", device="cuda")["supported_dtypes"]) == set(FLOATS)
+    assert set(Tensor.op_info("matmul", device="cuda")["supported_dtypes"]) == set(
+        FLOATS
+    )
     assert not x.supports("svd")
     for op, inputs, options, device in [
         ("add", [x, x], {}, "cuda:0"),
         ("matmul", [x, x.t()], {}, "cuda:0"),
         ("to_device", [x], {"device": "cpu"}, "cpu"),
         ("copy_to", [x.cpu()], {"device": "cuda"}, "cuda:0"),
-        ("zeros", [], {"device": "cuda", "shape": (2, 3), "dtype": "float32"}, "cuda:0"),
+        (
+            "zeros",
+            [],
+            {"device": "cuda", "shape": (2, 3), "dtype": "float32"},
+            "cuda:0",
+        ),
         ("ones_like", [x], {}, "cuda:0"),
     ]:
-        result = Tensor.apply(op, inputs, **options)
+        result = (
+            Tensor.zeros(**options)
+            if op == "zeros"
+            else getattr(inputs[0], op)(*inputs[1:], **options)
+        )
         assert result.device == device
         assert Tensor.infer(op, inputs, **options)["tensors"] == [result.spec()]
     with pytest.raises((ValueError, RuntimeError)):
@@ -113,10 +124,12 @@ def test_cuda_cast_matches_cpu(dtype):
     host = Tensor.from_numpy(values).astype(dtype)
     x = host.cuda().t()
     for target in DTYPES:
-        result = Tensor.apply("cast", [x], dtype=target)
+        result = x.astype(target)
         assert result.device == x.device and result.dtype == target
         assert result.spec() == Tensor.infer("cast", [x], dtype=target)["tensors"][0]
-        np.testing.assert_array_equal(as_numpy(result), as_numpy(host.t().astype(target)))
+        np.testing.assert_array_equal(
+            as_numpy(result), as_numpy(host.t().astype(target))
+        )
 
 
 @pytest.mark.skipif(not cuda.is_available(), reason="requires CubeCL CUDA")
@@ -133,14 +146,19 @@ def test_cuda_point_reduce_and_join(dtype):
         ("is_finite", [x], {}, np.ones_like(data)),
         ("stack", [x, x], {"dim": 1}, np.stack([data, data], axis=1)),
     ]:
-        result = Tensor.apply(op, inputs, **options)
+        if op == "stack":
+            result = Tensor.stack(inputs, **options)
+        elif op == "sum_dims":
+            result = x.sum(dim=-1, keepdim=True)
+        else:
+            result = getattr(x, op)(*inputs[1:], **options)
         assert result.device == x.device
         assert Tensor.infer(op, inputs, **options)["tensors"] == [result.spec()]
         np.testing.assert_array_equal(as_numpy(result), expected)
     if dtype in FLOATS:
         for op in ("softmax", "log_softmax"):
-            result = Tensor.apply(op, [x], dim=-1)
-            expected = Tensor.apply(op, [x.cpu()], dim=-1)
+            result = getattr(x, op)(dim=-1)
+            expected = getattr(x.cpu(), op)(dim=-1)
             np.testing.assert_allclose(as_numpy(result), as_numpy(expected), rtol=0.01)
 
 
@@ -162,8 +180,8 @@ def test_cuda_sampling(dtype):
             else:
                 assert 0.8 < values.std() < 1.2
             replay = Generator(137)
-            y = Tensor.apply(
-                name, [], shape=(513,), dtype=dtype, device="cuda:0", rng=replay
+            y = getattr(Tensor, name)(
+                (513,), dtype=dtype, device="cuda:0", generator=replay
             )
             np.testing.assert_array_equal(as_numpy(y), values)
             assert replay.state == g.state

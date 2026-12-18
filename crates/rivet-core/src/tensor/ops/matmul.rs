@@ -12,7 +12,7 @@ crate::tensor::ops::define_ops! { Matmul;
     9: Norm => Tensor::norm, Kernel, Fixed(1) -> Tensor [] => norm, Typed(Structured), auto;
     /// Computes the dot product of two same-shaped floating-point vectors.
     10: Dot => Tensor::dot, Kernel, Fixed(2) -> Tensor [] => dot, Typed(Structured), auto;
-    11: Mv => Tensor::mv, Composite, Fixed(2) -> Tensor [] => mv, binary;
+    11: Mv => Tensor::mv, Composite, Fixed(2) -> Tensor [] => mv, NoKernel;
     /// Performs matrix multiplication after broadcasting leading batch
     /// dimensions. Matrix dimensions remain strict: `[... , m, k]` times
     /// `[... , k, n]` produces `[broadcast(...), m, n]`.

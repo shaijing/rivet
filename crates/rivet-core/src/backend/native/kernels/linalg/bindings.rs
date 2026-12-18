@@ -11,7 +11,7 @@ macro_rules! linear {
     }
 }
 
-// Vector operands share the matrix kernel without re-entering Tensor::apply.
+// Vector operands share the matrix kernel without binding the operation again.
 fn column(rhs: &Tensor, apply: impl FnOnce(&Tensor) -> Result<Tensor>) -> Result<Tensor> {
     if rhs.rank() == 1 {
         apply(&rhs.unsqueeze(1)?)?.squeeze(1)

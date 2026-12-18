@@ -4,10 +4,10 @@ use crate::{PrimitiveOp, bind, primitives};
 use half::{bf16, f16};
 
 crate::tensor::ops::define_ops! { Basic;
-    229: RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, scalar;
-    230: RsubScalar => Tensor::rsub_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, scalar;
-    239: PowiScalar => Tensor::powi_scalar, Composite, Fixed(1) -> Tensor [exponent] => preserve, power;
-    289: SqueezeAll => Tensor::squeeze_all, View, Fixed(1) -> Tensor [] => view, unary;
+    229: RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, NoKernel;
+    230: RsubScalar => Tensor::rsub_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, NoKernel;
+    239: PowiScalar => Tensor::powi_scalar, Composite, Fixed(1) -> Tensor [exponent] => preserve, NoKernel;
+    289: SqueezeAll => Tensor::squeeze_all, View, Fixed(1) -> Tensor [] => view, NoKernel;
 }
 
 impl Tensor {

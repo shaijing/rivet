@@ -10,18 +10,12 @@ pub struct OpInfo {
 
 // "as" selects the canonical registry key. Aliases only affect name lookup.
 macro_rules! define_ops {
-    (@binding Kernel $output:ident $id:ident $rule:ident [$($param:ident),*] Typed($kind:ident)) => {
-        $crate::tensor::ops::execute::adapter!($id, $rule, Typed($kind) [$($param),*])
-    };
-    (@binding View $output:ident $id:ident $rule:ident $params:tt $sig:ident) => {
-        $crate::tensor::ops::execute::adapter!(@view $output $id $sig)
-    };
-    (@binding Composite $output:ident $id:ident $rule:ident $params:tt $sig:ident) => {
-        $crate::tensor::ops::execute::adapter!(@composite $output $id $sig)
-    };
-    (@binding $kind:ident $output:ident $id:ident $rule:ident $params:tt $($exec:tt)+) => {
-        $crate::tensor::ops::execute::adapter!($id, $rule, $($exec)+)
-    };
+    (@signature Typed($kind:ident)) => { Some($crate::KernelSignature::$kind) };
+    (@signature NoKernel) => { None };
+    (@signature random) => { Some($crate::KernelSignature::Factory) };
+    (@signature exclusive $(($policy:ident))?) => { Some($crate::KernelSignature::Exclusive) };
+    (@signature Output) => { Some($crate::KernelSignature::Structured) };
+    (@signature $kind:ident) => { Some($crate::KernelSignature::$kind) };
     (@infer $rule:ident) => { $crate::tensor::ops::infer::$rule };
     (@infer $rule:ident $source:ident) => {
         |ctx| $crate::tensor::ops::infer::$rule(ctx, $crate::OpId::$source)
@@ -66,16 +60,9 @@ macro_rules! define_ops {
                         parameters: &[$(stringify!($param)),*],
                     },
                     method: concat!(stringify!($owner), "::", stringify!($method)),
+                    signature: define_ops!(@signature $exec $(($policy))?),
                     infer_fn: define_ops!(@infer $rule $($source)?),
                 };
-            )+
-        }
-        #[allow(non_upper_case_globals)]
-        pub(crate) mod bindings {
-            use $crate::tensor::ops::define_ops;
-            $(
-                pub(crate) const $id: $crate::tensor::ops::execute::Binding =
-                    define_ops!(@binding $kind $output $id $rule [$($param),*] $exec $(($policy))?);
             )+
         }
     };
