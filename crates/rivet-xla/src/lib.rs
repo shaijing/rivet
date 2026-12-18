@@ -8,13 +8,21 @@ use ryft_pjrt::{
         ExecutableCompilationOptions,
     },
 };
-use std::sync::LazyLock;
+use sha2::{Digest, Sha256};
+use std::sync::{Arc, LazyLock};
 
 mod buffer;
+mod cache;
+mod jit;
 mod signature;
+
+pub use cache::CacheInfo;
+pub use jit::{Jit, JitCache, jit};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("recursive invocation of a JIT function while tracing")]
+    RecursiveJit,
     #[error(transparent)]
     Tensor(#[from] rivet_core::Error),
     #[error("PJRT: {0}")]
@@ -66,8 +74,9 @@ static CUDA: LazyLock<std::result::Result<Client<'static>, ryft_pjrt::Error>> =
     });
 
 /// A single-device target on a shared PJRT client.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct XlaClient {
+    cache: Arc<cache::Cache<[u8; 32], LoadedExecutable<'static>>>,
     client: &'static Client<'static>,
     #[cfg(feature = "cuda-13")]
     cuda_index: Option<usize>,
@@ -77,6 +86,7 @@ pub struct XlaClient {
 impl XlaClient {
     pub fn cpu() -> Result<Self> {
         Ok(Self {
+            cache: Arc::new(cache::Cache::new()),
             client: CPU.as_ref().map_err(Clone::clone)?,
             #[cfg(feature = "cuda-13")]
             cuda_index: None,
@@ -98,6 +108,7 @@ impl XlaClient {
                 if device.local_hardware_id()? == Some(index) {
                     return Ok(Self {
                         client,
+                        cache: Arc::new(cache::Cache::new()),
                         cuda_index: Some(index),
                         assignment: Some(device.id()?),
                     });
@@ -113,6 +124,14 @@ impl XlaClient {
             return spec.device.is_cpu() || spec.device == rivet_core::Device::Cuda(index);
         }
         spec.device.is_cpu()
+    }
+
+    /// Native compilations shared by clones of this client.
+    pub fn cache_info(&self) -> CacheInfo {
+        self.cache.info()
+    }
+    pub fn clear_cache(&self) {
+        self.cache.clear()
     }
 
     pub fn platform_name(&self) -> Result<String> {
@@ -155,32 +174,37 @@ impl XlaClient {
         })
     }
 
-    fn compile_module(&self, bytecode: Vec<u8>) -> Result<LoadedExecutable<'static>> {
-        let module = PjrtProgram::Mlir { bytecode };
-        let options = CompilationOptions {
-            executable_build_options: Some(ExecutableCompilationOptions {
-                device_ordinal: -1,
-                replica_count: 1,
-                partition_count: 1,
-                device_assignment: self.assignment.map(|id| DeviceAssignment {
+    fn compile_module(&self, bytecode: Vec<u8>) -> Result<Arc<LoadedExecutable<'static>>> {
+        // The client fixes platform, device assignment and compilation options.
+        // Hash the entire module, including the payload of captured constants.
+        let key = Sha256::digest(&bytecode).into();
+        self.cache.get(&key, || {
+            let module = PjrtProgram::Mlir { bytecode };
+            let options = CompilationOptions {
+                executable_build_options: Some(ExecutableCompilationOptions {
+                    device_ordinal: -1,
                     replica_count: 1,
-                    computation_count: 1,
-                    computation_devices: vec![ComputationDeviceAssignment {
-                        replica_device_ids: vec![id as i64],
-                    }],
+                    partition_count: 1,
+                    device_assignment: self.assignment.map(|id| DeviceAssignment {
+                        replica_count: 1,
+                        computation_count: 1,
+                        computation_devices: vec![ComputationDeviceAssignment {
+                            replica_device_ids: vec![id as i64],
+                        }],
+                    }),
+                    ..Default::default()
                 }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        };
-        Ok(self.client.compile(&module, &options)?)
+            };
+            Ok(self.client.compile(&module, &options)?)
+        })
     }
 }
 
 /// A reusable compiled executable with a fixed, flat tensor signature.
 pub struct XlaExecutable {
     client: &'static Client<'static>,
-    executable: LoadedExecutable<'static>,
+    executable: Arc<LoadedExecutable<'static>>,
     inputs: Vec<TensorSpec>,
     outputs: Vec<TensorSpec>,
 }

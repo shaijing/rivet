@@ -5,7 +5,7 @@ pub mod backend;
 pub mod bench;
 pub mod error;
 pub mod ir;
-pub use ir::{FrozenProgram, IrKind, Program, make_ir};
+pub use ir::{FrozenProgram, IrKind, Program, make_ir, trace_jit};
 pub mod tensor;
 
 #[cfg(feature = "cuda")]

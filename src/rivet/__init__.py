@@ -75,6 +75,7 @@ if TYPE_CHECKING:
         jvp,
         linearize,
         make_ir,
+        trace_jit,
         value_and_grad,
         vjp,
     )
@@ -101,6 +102,7 @@ else:
         jvp,
         linearize,
         make_ir,
+        trace_jit,
         value_and_grad,
         vjp,
     )
@@ -163,6 +165,7 @@ __all__ = [
     "scan_image_folder",
     "tensor_allocator",
     "text",
+    "trace_jit",
     "uniform_temporal_subsample",
     "upload_dataset",
     "value_and_grad",
@@ -173,11 +176,11 @@ __all__ = [
 
 if TYPE_CHECKING or hasattr(_rivet, "XlaClient"):
     if TYPE_CHECKING:
-        from ._tensor import XlaClient, XlaExecutable
+        from ._tensor import CacheInfo, Jit, XlaClient, XlaExecutable, jit
     else:
-        from ._rivet import XlaClient, XlaExecutable
+        from ._rivet import CacheInfo, Jit, XlaClient, XlaExecutable, jit
 
-    __all__ += ["XlaClient", "XlaExecutable"]
+    __all__ += ["CacheInfo", "Jit", "XlaClient", "XlaExecutable", "jit"]
 
 
 def __getattr__(name: str) -> Any:

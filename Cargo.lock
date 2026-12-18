@@ -6445,9 +6445,11 @@ version = "0.1.2"
 dependencies = [
  "bytemuck",
  "half",
+ "once_cell",
  "prost",
  "rivet-core",
  "ryft-pjrt",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
 ]
 

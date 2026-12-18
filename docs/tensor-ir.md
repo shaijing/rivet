@@ -89,6 +89,14 @@ differentiability requirement. Both execution APIs return `Vec<Tensor>`.
   through `bind`. This supports outer differentiation and nested staging.
   Execution still requires a backend for the selected dtype and device.
 
+## JIT staging
+
+`rivet_core::trace_jit` and `rv.trace_jit` accept the same callback and
+input specs as `make_ir`. They enter a `TransformKind::Jit` frame, dispatch
+through the registered IR rules and return a verified `FrozenProgram`.
+This works without XLA. For lazy compilation and signature caching use
+[the XLA JIT API](../crates/rivet-xla/README.md#jit-and-compilation-caches).
+
 ## StableHLO export
 
 Both `Program` and `FrozenProgram` expose `stablehlo_ir()`. Rust returns

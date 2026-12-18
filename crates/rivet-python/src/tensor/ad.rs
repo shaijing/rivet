@@ -83,6 +83,10 @@ impl<'a, 'py> Callback<'a, 'py> {
         self.output = kind;
         Ok(values)
     }
+    #[cfg(feature = "xla")]
+    pub(super) fn take_error(&mut self) -> Option<PyErr> {
+        self.error.take()
+    }
     pub(super) fn finish<T>(&mut self, result: core::Result<T>) -> PyResult<T> {
         result.map_err(|e| self.error.take().unwrap_or_else(|| input_error(e)))
     }

@@ -276,8 +276,8 @@ tensors. Metadata inference accepts a tracer without reading its data.
 
 ### Abstract inputs without a primal
 
-`Tensor::abstract_tracer(spec)` creates a tensor in a `TransformKind::Ir`
-frame using only the shape, dtype and device. Each IR scope numbers its own
+`Tensor::abstract_tracer(spec)` creates a tensor in an IR or JIT
+frame using only the shape, dtype and device. Each staging scope numbers its own
 inputs from zero. Pair `ir_value_id()` with the owning frame ID to distinguish
 nested or repeated traces. Wrapping an abstract tensor in a different
 transformation preserves `is_abstract()`. Its outer layer can unwrap to the
@@ -299,8 +299,8 @@ Python accepts the same spec dictionary, shape and dtype pair, or tensor
 metadata as primitive inference. A spec provides no physical strides or
 alignment. Rust callers use `?` on `layout()`, `stride()`, `strided_index()`
 and `storage_alignment()`. Storage length and bytes are zero, and storage
-sharing and contiguity predicates are false. A manual IR scope supports
-metadata inference only. Use [make_ir](tensor-ir.md) to install a Pliron
+sharing and contiguity predicates are false. A manual IR or JIT scope supports
+metadata inference only. Use [make_ir or trace_jit](tensor-ir.md) to install a Pliron
 builder for the lifetime of the callback. Data export rejects abstract inputs.
 
 ### Automatic differentiation

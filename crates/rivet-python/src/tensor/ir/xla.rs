@@ -1,4 +1,4 @@
-use super::{FrozenProgram, Program, Structure, args, input_error, spec_dict};
+use super::{Callback, FrozenProgram, Program, Structure, args, input_error, spec_dict};
 use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
@@ -40,6 +40,25 @@ impl XlaClient {
         py.detach(|| xla::XlaClient::cuda(index))
             .map(Self)
             .map_err(error)
+    }
+
+    fn jit(&self, f: &Bound<'_, PyAny>) -> PyResult<Jit> {
+        if !f.is_callable() {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "jit expects a callable",
+            ));
+        }
+        Ok(Jit {
+            f: f.clone().unbind(),
+            cache: xla::JitCache::new(self.0.clone()),
+        })
+    }
+
+    fn cache_info(&self) -> CacheInfo {
+        CacheInfo(self.0.cache_info())
+    }
+    fn clear_cache(&self) {
+        self.0.clear_cache()
     }
 
     #[getter]
@@ -111,7 +130,85 @@ impl XlaExecutable {
     }
 }
 
+#[pyclass(module = "rivet", frozen)]
+struct CacheInfo(xla::CacheInfo);
+
+#[pymethods]
+impl CacheInfo {
+    #[getter]
+    fn hits(&self) -> usize {
+        self.0.hits
+    }
+    #[getter]
+    fn misses(&self) -> usize {
+        self.0.misses
+    }
+    #[getter]
+    fn size(&self) -> usize {
+        self.0.size
+    }
+    #[getter]
+    fn capacity(&self) -> usize {
+        self.0.capacity
+    }
+    fn __repr__(&self) -> String {
+        format!("{:?}", self.0)
+    }
+}
+
+#[pyclass(module = "rivet", frozen)]
+struct Jit {
+    f: Py<PyAny>,
+    cache: xla::JitCache<Structure>,
+}
+
+#[pymethods]
+impl Jit {
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        visit.call(&self.f)
+    }
+
+    fn cache_info(&self) -> CacheInfo {
+        CacheInfo(self.cache.cache_info())
+    }
+    fn clear_cache(&self) {
+        self.cache.clear_cache()
+    }
+
+    #[pyo3(signature=(*inputs))]
+    fn __call__(&self, inputs: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        let xs = args(inputs)?;
+        // Waiting on another trace must release the GIL. Reattach only on a
+        // miss, on this same thread so the Rust transform stack is preserved.
+        let mut callback_error = None;
+        let result = inputs.py().detach(|| {
+            self.cache.run(&xs, |ts| {
+                Python::attach(|py| {
+                    let mut cb = Callback::new(self.f.bind(py));
+                    match cb.call(ts) {
+                        Ok(values) => Ok((values, cb.output)),
+                        Err(e) => {
+                            callback_error = cb.take_error();
+                            Err(e)
+                        }
+                    }
+                })
+            })
+        });
+        let (ys, output) = result.map_err(|e| callback_error.unwrap_or_else(|| error(e)))?;
+        output.pack(inputs.py(), ys)
+    }
+}
+
+#[pyfunction]
+fn jit(f: &Bound<'_, PyAny>) -> PyResult<Jit> {
+    XlaClient::cpu(f.py())?.jit(f)
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(jit, m)?)?;
+    m.add_class::<Jit>()?;
+    m.add_class::<CacheInfo>()?;
     m.add_class::<XlaClient>()?;
     m.add_class::<XlaExecutable>()
 }

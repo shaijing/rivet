@@ -141,3 +141,22 @@ fn unsupported_stablehlo_does_not_disable_replay() -> Result<()> {
     assert_eq!(p.eval(&[x])?[0].dims(), &[2]);
     Ok(())
 }
+
+#[test]
+fn jit_has_a_distinct_staging_frame() -> Result<()> {
+    let p = rivet_core::trace_jit(
+        |xs| {
+            let frame = xs[0].trace_frame().unwrap();
+            assert_eq!(frame.kind, TransformKind::Jit);
+            assert_eq!(Some(frame), TransformContext::current());
+            let y = xs[0].square()?;
+            assert!(y.is_abstract());
+            assert_eq!(y.trace_frame(), Some(frame));
+            Ok(y)
+        },
+        &[spec(&[2])],
+    )?;
+    assert_eq!(TransformContext::depth(), 0);
+    assert!(p.stablehlo_ir()?.contains("stablehlo.multiply"));
+    Ok(())
+}

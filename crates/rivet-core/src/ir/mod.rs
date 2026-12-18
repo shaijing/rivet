@@ -5,7 +5,7 @@ mod hlo;
 pub(crate) mod rules;
 use crate::{
     DiffValue, Error, OpId, OpParams, Result, Tensor, TensorId, TensorSpec,
-    TransformContext as Trace, TransformFrame,
+    TransformContext as Trace, TransformFrame, TransformKind,
 };
 use dialect::{Capture, Return, Slot, tensor_type};
 use pliron::{
@@ -84,11 +84,28 @@ pub fn make_ir<O: DiffValue>(
     f: impl FnOnce(&[Tensor]) -> Result<O>,
     inputs: &[TensorSpec],
 ) -> Result<Program> {
+    trace(TransformKind::Ir, f, inputs)
+}
+
+/// Stage one specialization under a JIT frame. The frozen plan is independent
+/// of the tracing thread and can replay inside another transform.
+pub fn trace_jit<O: DiffValue>(
+    f: impl FnOnce(&[Tensor]) -> Result<O>,
+    inputs: &[TensorSpec],
+) -> Result<FrozenProgram> {
+    trace(TransformKind::Jit, f, inputs)?.freeze()
+}
+
+fn trace<O: DiffValue>(
+    kind: TransformKind,
+    f: impl FnOnce(&[Tensor]) -> Result<O>,
+    inputs: &[TensorSpec],
+) -> Result<Program> {
     for x in inputs {
         x.shape.checked_elem_count()?;
     }
     let builder = Builder::new(inputs);
-    let ((frame, results), builder) = Trace::build_ir(builder, |frame| {
+    let ((frame, results), builder) = Trace::build_ir(kind, builder, |frame| {
         let args = inputs
             .iter()
             .cloned()

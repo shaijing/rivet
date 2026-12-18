@@ -147,3 +147,16 @@ def test_ir_registry_and_constants():
     assert str(p).count("rivet.capture") == 1
     a, b = p.freeze()()
     assert a.same_storage(b)
+
+
+def test_jit_trace_without_runtime():
+    def f(t):
+        assert t.is_abstract and t.trace_frame.kind == "jit"
+        return t.sin().square()
+
+    x = Tensor.ones((2, 3))
+    plan = rv.trace_jit(f, x)
+    assert isinstance(plan, rv.FrozenProgram)
+    assert "stablehlo.sine" in plan.stablehlo_ir()
+    np.testing.assert_allclose(plan(x).numpy(), x.sin().square().numpy())
+    assert TransformContext.depth() == 0

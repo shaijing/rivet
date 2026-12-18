@@ -28,22 +28,34 @@ struct FrozenProgram {
 
 #[pyfunction]
 fn make_ir(f: &Bound<'_, PyAny>, inputs: &Bound<'_, PyAny>) -> PyResult<Program> {
+    let specs = input_specs(inputs)?;
+    let mut cb = Callback::new(f);
+    let result = core::make_ir(|xs| cb.call(xs), &specs);
+    Ok(Program {
+        inner: cb.finish(result)?,
+        output: cb.output,
+    })
+}
+
+fn input_specs(inputs: &Bound<'_, PyAny>) -> PyResult<Vec<core::TensorSpec>> {
     let single = inputs.is_instance_of::<PyTensor>()
         || inputs.is_instance_of::<PyDict>()
         || (inputs.is_instance_of::<PyTuple>()
             && inputs.len()? == 2
             && inputs.get_item(1)?.is_instance_of::<PyString>());
-    let specs = if single {
-        vec![operand(inputs)?]
+    if single {
+        Ok(vec![operand(inputs)?])
     } else {
-        inputs
-            .try_iter()?
-            .map(|x| operand(&x?))
-            .collect::<PyResult<Vec<_>>>()?
-    };
+        inputs.try_iter()?.map(|x| operand(&x?)).collect()
+    }
+}
+
+#[pyfunction]
+fn trace_jit(f: &Bound<'_, PyAny>, inputs: &Bound<'_, PyAny>) -> PyResult<FrozenProgram> {
+    let specs = input_specs(inputs)?;
     let mut cb = Callback::new(f);
-    let result = core::make_ir(|xs| cb.call(xs), &specs);
-    Ok(Program {
+    let result = core::ir::trace_jit(|xs| cb.call(xs), &specs);
+    Ok(FrozenProgram {
         inner: cb.finish(result)?,
         output: cb.output,
     })
@@ -138,5 +150,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     xla::register(m)?;
     m.add_class::<Program>()?;
     m.add_class::<FrozenProgram>()?;
+    m.add_function(wrap_pyfunction!(trace_jit, m)?)?;
     m.add_function(wrap_pyfunction!(make_ir, m)?)
 }

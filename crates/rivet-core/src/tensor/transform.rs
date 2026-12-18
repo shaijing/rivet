@@ -107,10 +107,12 @@ impl TransformContext {
     }
 
     pub(crate) fn build_ir<R>(
+        kind: TransformKind,
         builder: Builder,
         run: impl FnOnce(TransformFrame) -> Result<R>,
     ) -> Result<(R, Builder)> {
-        Self::enter(TransformKind::Ir, 0, |frame| {
+        debug_assert!(matches!(kind, TransformKind::Ir | TransformKind::Jit));
+        Self::enter(kind, 0, |frame| {
             STACK.with_borrow_mut(|s| {
                 s.last_mut().expect("active IR").builder = Some(Box::new(builder))
             });
@@ -148,10 +150,10 @@ impl TransformContext {
     pub(super) fn new_ir_value() -> crate::Result<(TransformFrame, usize)> {
         STACK.with_borrow_mut(|stack| {
             let entry = stack.last_mut().ok_or(crate::Error::NoTransformScope)?;
-            if entry.frame.kind != TransformKind::Ir {
+            if !matches!(entry.frame.kind, TransformKind::Ir | TransformKind::Jit) {
                 return Err(crate::Error::InvalidArgument {
                     op: "abstract_tracer",
-                    reason: "expected an active IR scope",
+                    reason: "expected an active IR scope or JIT scope",
                 });
             }
             let value = entry.next_ir_value;
@@ -177,7 +179,10 @@ impl TransformContext {
         STACK.with_borrow(|s| {
             s.iter()
                 .rev()
-                .find(|e| !matches!(e.frame.kind, TransformKind::Vmap | TransformKind::Jit))
+                .find(|e| {
+                    e.builder.is_some()
+                        || !matches!(e.frame.kind, TransformKind::Vmap | TransformKind::Jit)
+                })
                 .filter(|e| e.order > 0)
                 .map(|e| (e.frame, e.order))
         })
@@ -242,10 +247,10 @@ where
         match frame.kind {
             Jet => Op::Jet::apply_jet(op, inputs, params, frame, TransformContext::jet_order()),
             Jvp | Vjp => Op::Rule::apply(op, inputs, params, frame),
-            // A manual IR scope provides abstract metadata but owns no builder.
-            Ir if !TransformContext::has_builder() => Err(Error::UnresolvedTracer(frame.id)),
-            Ir => op.stage(inputs, params, frame),
-            Jit | Vmap => Err(Error::InvalidArgument {
+            // A manual staging scope provides abstract metadata but owns no builder.
+            Ir | Jit if !TransformContext::has_builder() => Err(Error::UnresolvedTracer(frame.id)),
+            Ir | Jit => op.stage(inputs, params, frame),
+            Vmap => Err(Error::InvalidArgument {
                 op: op.id().name(),
                 reason: "no execution rule for this transform",
             }),

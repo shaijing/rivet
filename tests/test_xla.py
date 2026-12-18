@@ -201,3 +201,127 @@ def test_compiled_loss_and_gradient(platform):
             for y, ref in zip(actual, expected, strict=True):
                 assert y.numpy().dtype == ref.dtype
                 np.testing.assert_array_equal(y.numpy(), ref)
+
+
+def test_jit_specialization_and_cache_clear():
+    client = rv.XlaClient.cpu()
+    traces = []
+
+    @client.jit
+    def f(x):
+        assert x.is_abstract and x.trace_frame.kind == "jit"
+        traces.append(x.spec())
+        return x.square() if x.shape == (2, 2) else [x.sin()]
+
+    x = rv.Tensor([[1, 2], [3, 4]], dtype="float32")
+    for t in [x, x.t(), x + 1, x.astype("float64")]:
+        np.testing.assert_array_equal(f(t).numpy(), np.square(t.numpy()))
+    for t in [x.reshape((4,)), x.reshape((4,))]:
+        (y,) = f(t)
+        np.testing.assert_allclose(y.numpy(), np.sin(t.numpy()), atol=1e-6)
+    info = f.cache_info()
+    assert (info.hits, info.misses, info.size) == (3, 3, 3)
+    assert len(traces) == client.cache_info().misses == 3
+    f.clear_cache()
+    assert f.cache_info().size == 0
+    f(x)
+    assert client.cache_info().hits == 1 and len(traces) == 4
+    client.clear_cache()
+    assert client.cache_info().size == 0
+    f(x)
+    assert client.cache_info().misses == 0
+
+
+def test_jit_nested_transforms():
+    x = rv.Tensor(2.0, dtype="float64")
+    v = rv.Tensor(1.0, dtype="float64")
+
+    @rv.jit
+    def square(t):
+        return t.square()
+
+    @rv.jit
+    def derivative(t):
+        return rv.grad(square, t)
+
+    assert rv.grad(square, x).numpy() == 4
+    assert rv.jvp(square, x, v)[1].numpy() == 4
+    assert rv.jet(square, x, [v, None])[1][1].numpy() == 2
+    assert derivative(x).numpy() == 4
+    assert rv.grad(derivative, x).numpy() == 2
+    assert rv.make_ir(square, x)(x).numpy() == 4
+    assert square(x).numpy() == 4
+    assert square.cache_info().misses == 1
+
+
+def test_jit_concurrent_and_errors():
+    import time
+
+    seen = []
+
+    @rv.jit
+    def f(x):
+        seen.append(x.shape)
+        if len(seen) == 1:
+            raise LookupError("trace failed")
+        time.sleep(0.03)
+        return x.square()
+
+    x = rv.Tensor.ones((3,))
+    with pytest.raises(LookupError, match="trace failed"):
+        f(x)
+    assert f.cache_info().size == rv.TransformContext.depth() == 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(f, [x * i for i in range(4)]))
+    for i, y in enumerate(results):
+        np.testing.assert_array_equal(y.numpy(), np.full(3, i * i))
+    assert len(seen) == 2 and f.cache_info().hits == 3
+
+    @rv.jit
+    def recur(t):
+        return recur(t)
+
+    with pytest.raises(RuntimeError, match="recursive"):
+        recur(x)
+    with pytest.raises(RuntimeError, match="side effects"):
+        rv.jit(lambda t: t.rand_like())(x)
+    assert rv.TransformContext.depth() == 0
+
+
+def test_jit_cuda():
+    client = cuda_client()
+
+    @client.jit
+    def f(x):
+        return x.square().sum()
+
+    x = rv.Tensor.ones((4,))
+    for t in (x, x.cuda(), (x * 2).cuda()):
+        y = f(t)
+        assert y.device == t.device
+        assert y.cpu().numpy() == t.cpu().square().sum().numpy()
+    assert f.cache_info().size == 2
+    assert client.cache_info().misses == 1
+    assert client.cache_info().hits == 1
+
+
+def test_jit_captures_and_compilation_failure():
+    client = rv.XlaClient.cpu()
+    x = rv.Tensor.ones((2,))
+    bias = x
+
+    @client.jit
+    def add(t):
+        return t + bias
+
+    np.testing.assert_array_equal(add(x).numpy(), [2, 2])
+    bias = x * 3
+    np.testing.assert_array_equal(add(x).numpy(), [2, 2])
+    add.clear_cache()
+    np.testing.assert_array_equal(add(x).numpy(), [4, 4])
+    assert client.cache_info().misses == 2
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="PJRT"):
+            client.compile_stablehlo("invalid mlir")
+    info = client.cache_info()
+    assert (info.size, info.misses, info.hits) == (2, 4, 0)

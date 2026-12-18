@@ -44,6 +44,65 @@ y = exe(x, w)
 assert y.shape == (2, 4)
 ```
 
+## JIT and compilation caches
+
+Use `@rv.jit` for a fresh CPU client, or `@client.jit` to select a device
+and share compiled code across functions. Inputs are positional tensors.
+
+```python
+import rivet as rv
+
+client = rv.XlaClient.cpu()
+
+@client.jit
+def energy(x):
+    return x.square().sum()
+
+x = rv.Tensor.ones((2, 3))
+assert energy(x).numpy() == 6
+assert energy(x * 2).numpy() == 24
+assert energy.cache_info().hits == 1
+assert client.cache_info().misses == 1
+assert rv.grad(energy, x).shape == x.shape
+```
+
+```rust
+use rivet_core::{Device, Tensor};
+use rivet_xla::{Result, XlaClient};
+
+fn main() -> Result<()> {
+    let client = XlaClient::cpu()?;
+    let energy = client.jit(|xs| xs[0].square()?.sum_all());
+    let x = Tensor::from_vec(vec![2f32, 3.], 2, &Device::Cpu)?;
+    assert_eq!(energy.call(&[x])?.to_vec0::<f32>()?, 13.);
+    assert_eq!(client.cache_info().misses, 1);
+    Ok(())
+}
+```
+
+Each JIT function caches a frozen program and its executable by ordered
+input shapes, dtypes and devices. Changing values or strides reuses the
+same specialization. Pass changing parameters as inputs. Captured tensors
+and host decisions are fixed at trace time. After changing a capture, call
+`energy.clear_cache()` to force tracing again.
+
+Each client caches PJRT executables by SHA-256 of the complete StableHLO
+module, including constants. The target and compilation options are fixed
+by the client. Rust clones share this cache. Explicit compilation also
+uses it. Calling `client.clear_cache()` drops the client's references.
+Previously returned executables and existing JIT specializations stay valid.
+Clear both caches to force fresh tracing and native compilation.
+
+Both caches live in memory and evict the least recently used entry after
+64 keys. `cache_info()` reports hits, misses, ready entries (`size`) and
+capacity. A lookup that joins an in-flight build counts as a hit. Failures
+can be retried. Clearing resets the corresponding counters.
+
+Calling a JIT function on tracers replays the frozen primitives into the
+outer transform. This allows `grad`, `jvp`, `jet`, `make_ir` and other JIT
+functions to see the computation. Native compilation is deferred until
+concrete execution. Recursive calls while tracing are unsupported.
+
 ## Standalone StableHLO
 
 Use `client.compile_stablehlo(&text)?` in Rust or the following Python
