@@ -8,10 +8,10 @@ use crate::{DType, Error, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Quantization;
-    183: ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero);
-    201: Quantize => Tensor::quantize, Kernel, Fixed(3) -> Tensor [axis] => special, Structured jvp(Zero);
-    202: QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special, Output jvp(Custom) jet(Recurrence);
-    209: Dequantize => Tensor::dequantize, Kernel, Fixed(3) -> Tensor [axis, dtype] => special, Structured jvp(Custom) jet(Linear);
+    183: ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.to_mask");
+    201: Quantize => Tensor::quantize, Kernel, Fixed(3) -> Tensor [axis] => special, Structured jvp(Zero) ir(Quantize "rivet.quantize");
+    202: QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special, Output jvp(Custom) jet(Recurrence) ir(Quantize "rivet.quantize_dynamic");
+    209: Dequantize => Tensor::dequantize, Kernel, Fixed(3) -> Tensor [axis, dtype] => special, Structured jvp(Custom) jet(Linear) ir(Dequantize "rivet.dequantize");
 }
 
 fn invalid(reason: &'static str) -> Error {

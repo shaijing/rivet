@@ -1,5 +1,6 @@
 //! Trace typed primitive calls into Pliron and replay verified single-block functions.
 //! Context-bound handles never enter tensors or the frozen execution plan.
+mod captures;
 mod dialect;
 mod hlo;
 #[cfg(feature = "xla-cuda-13")]
@@ -38,6 +39,10 @@ pub(crate) fn invalid(s: &str) -> Error {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IrKind {
     Direct,
+    /// A deterministic factory has no traced operands. Its result is captured on use.
+    Capture,
+    /// Metadata-only execution stages the tensor operations it produces.
+    Composite,
     Unsupported,
     Effectful,
 }
@@ -45,6 +50,8 @@ impl IrKind {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Direct => "direct",
+            Self::Capture => "capture",
+            Self::Composite => "composite",
             Self::Unsupported => "unsupported",
             Self::Effectful => "effectful",
         }
@@ -73,13 +80,21 @@ pub(crate) struct Builder {
     captures: HashMap<TensorId, Value>,
 }
 
-fn infer(id: OpId, specs: &[TensorSpec], params: &OpParams) -> Result<Vec<TensorSpec>> {
+fn infer<'a>(
+    id: OpId,
+    specs: &[TensorSpec],
+    params: &OpParams,
+    capture: impl Fn(usize) -> Option<&'a Tensor>,
+) -> Result<Vec<TensorSpec>> {
     let out = id
         .primitive()
         .abstract_eval(specs, &params.infer_options())?;
     out.tensors
         .into_iter()
-        .map(|v| {
+        .map(|mut v| {
+            if v.shape.contains(&None) {
+                captures::specialize(id, specs, params, &mut v, &capture)?;
+            }
             v.concrete()
                 .ok_or_else(|| Error::Ir(format!("{id}: data-dependent shape")))
         })
@@ -113,7 +128,7 @@ pub(crate) fn primitive_hlo(id: OpId, inputs: &[TensorSpec], params: OpParams) -
     if inputs.is_empty() || id.primitive().ir.is_none() {
         return Err(invalid("expected a registered tensor primitive"));
     }
-    let outputs = infer(id, inputs, &params)?;
+    let outputs = infer(id, inputs, &params, |_| None)?;
     let count = outputs.len();
     let n = inputs.len();
     let mut specs = inputs.to_vec();
@@ -233,7 +248,7 @@ impl Builder {
             .ok_or_else(|| invalid("missing dialect declaration"))?;
         let specs: Vec<_> = xs.iter().map(|x| x.spec().clone()).collect();
         let attrs = dialect::attributes(&params)?;
-        let results = infer(id, &specs, &params)?
+        let results = infer(id, &specs, &params, |i| xs.get(i).copied())?
             .into_iter()
             .map(Tensor::abstract_tracer)
             .collect::<Result<Vec<_>>>()?;
@@ -399,7 +414,13 @@ impl Program {
                 }
                 let params = dialect::decode(&op.attributes)?;
                 let specs: Vec<_> = args.iter().map(|&i| plan.specs[i].clone()).collect();
-                let results = infer(id, &specs, &params)?;
+                let results = infer(id, &specs, &params, |i| {
+                    let slot = *args.get(i)?;
+                    plan.constants
+                        .iter()
+                        .find(|(index, _)| *index == slot)
+                        .map(|(_, x)| x)
+                })?;
                 plan.steps.push(Step {
                     op: id,
                     inputs: args,
@@ -504,6 +525,8 @@ mod tests {
             |xs| {
                 xs[0]
                     .reshape_infer(&[-1, 2])?
+                    .roll(-1, 1)?
+                    .clamp(-1.0f32, 1.0)?
                     .affine(-2., 0.25)?
                     .sum_dims(&[-1], true)
             },

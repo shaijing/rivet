@@ -4,11 +4,11 @@ use crate::{Error, ExactOutput, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Padding;
-    29: MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special, Structured jvp(Custom) jet(Linear);
-    30: Pad => Tensor::pad, Kernel, Fixed(1) -> Tensor [padding, mode] => view, Structured jvp(Linear);
-    278: StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join, Output jvp(Custom) jet(Recurrence);
-    307: PadConstant => Tensor::pad_constant, Kernel, Fixed(1) -> Tensor [padding, value] => view, Structured jvp(Linear);
-    308: PadWithSame => Tensor::pad_with_same, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured jvp(Linear);
+    29: MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special, Structured jvp(Custom) jet(Linear) ir(Scalar "rivet.mask_fill");
+    30: Pad => Tensor::pad, Kernel, Fixed(1) -> Tensor [padding, mode] => view, Structured jvp(Linear) ir(Pad "rivet.pad");
+    278: StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join, Output jvp(Custom) jet(Recurrence) ir(StackPadded "rivet.stack_padded");
+    307: PadConstant => Tensor::pad_constant, Kernel, Fixed(1) -> Tensor [padding, value] => view, Structured jvp(Linear) ir(PadConstant "rivet.pad_constant");
+    308: PadWithSame => Tensor::pad_with_same, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured jvp(Linear) ir(PadAxis "rivet.pad_with_same");
     309: PadWithZeros => Tensor::pad_with_zeros, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured jvp(Linear) ir(PadAxis "rivet.pad_with_zeros");
 }
 

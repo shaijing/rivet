@@ -5,27 +5,27 @@ use crate::{DType, Error, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Masks;
-    17: LogicalNot => Tensor::logical_not, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero);
-    18: LogicalAnd => Tensor::logical_and, Kernel, Fixed(2) -> Tensor [] => predicate, Structured jvp(Zero);
-    19: LogicalOr => Tensor::logical_or, Kernel, Fixed(2) -> Tensor [] => predicate, Structured jvp(Zero);
-    20: LogicalXor => Tensor::logical_xor, Kernel, Fixed(2) -> Tensor [] => predicate, Structured jvp(Zero);
-    21: Any => Tensor::any, Kernel, Fixed(1) -> Tensor [] => reduce, Structured jvp(Zero);
-    22: All => Tensor::all, Kernel, Fixed(1) -> Tensor [] => reduce, Structured jvp(Zero);
-    23: OneHot => Tensor::one_hot, Kernel, Fixed(1) -> Tensor [num_classes] => special, Structured jvp(Zero);
-    24: OneHotFill => Tensor::one_hot_fill, Kernel, Fixed(1) -> Tensor [num_classes, dim, on_value, off_value, dtype, ignore_index] => special, Structured jvp(Zero);
-    52: IsNan => Tensor::is_nan, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero);
-    53: IsInf => Tensor::is_inf, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero);
-    54: IsFinite => Tensor::is_finite, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero);
+    17: LogicalNot => Tensor::logical_not, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.logical_not");
+    18: LogicalAnd => Tensor::logical_and, Kernel, Fixed(2) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.logical_and");
+    19: LogicalOr => Tensor::logical_or, Kernel, Fixed(2) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.logical_or");
+    20: LogicalXor => Tensor::logical_xor, Kernel, Fixed(2) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.logical_xor");
+    21: Any => Tensor::any, Kernel, Fixed(1) -> Tensor [] => reduce, Structured jvp(Zero) ir(Plain "rivet.any");
+    22: All => Tensor::all, Kernel, Fixed(1) -> Tensor [] => reduce, Structured jvp(Zero) ir(Plain "rivet.all");
+    23: OneHot => Tensor::one_hot, Kernel, Fixed(1) -> Tensor [num_classes] => special, Structured jvp(Zero) ir(Count "rivet.one_hot");
+    24: OneHotFill => Tensor::one_hot_fill, Kernel, Fixed(1) -> Tensor [num_classes, dim, on_value, off_value, dtype, ignore_index] => special, Structured jvp(Zero) ir(OneHotFill "rivet.one_hot_fill");
+    52: IsNan => Tensor::is_nan, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.is_nan");
+    53: IsInf => Tensor::is_inf, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.is_inf");
+    54: IsFinite => Tensor::is_finite, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.is_finite");
     55: ContainsNan => Tensor::contains_nan, Kernel, Fixed(1) -> Bool [] => no_tensor, Structured jvp(Zero);
-    56: MaskSelect => Tensor::mask_select, Kernel, Fixed(2) -> Tensor [] => special, Structured jvp(Custom) jet(Linear);
-    57: Argwhere => Tensor::argwhere, Kernel, Fixed(1) -> Tensor [] => special, Structured jvp(Zero);
-    58: Nonzero => Tensor::nonzero, Composite, Fixed(1) -> List [] => special, NoKernel jvp(Zero);
-    59: NanToNum => Tensor::nan_to_num, Kernel, Fixed(1) -> Tensor [nan, posinf, neginf] => preserve, Structured jvp(Custom) jet(Linear);
-    60: IsClose => Tensor::is_close, Kernel, Fixed(2) -> Tensor [rtol, atol, equal_nan] => predicate, Structured jvp(Zero);
+    56: MaskSelect => Tensor::mask_select, Kernel, Fixed(2) -> Tensor [] => special, Structured jvp(Custom) jet(Linear) ir(Plain "rivet.mask_select");
+    57: Argwhere => Tensor::argwhere, Kernel, Fixed(1) -> Tensor [] => special, Structured jvp(Zero) ir(Plain "rivet.argwhere");
+    58: Nonzero => Tensor::nonzero, Composite, Fixed(1) -> List [] => special, NoKernel jvp(Zero) ir(Plain "rivet.nonzero");
+    59: NanToNum => Tensor::nan_to_num, Kernel, Fixed(1) -> Tensor [nan, posinf, neginf] => preserve, Structured jvp(Custom) jet(Linear) ir(NanToNum "rivet.nan_to_num");
+    60: IsClose => Tensor::is_close, Kernel, Fixed(2) -> Tensor [rtol, atol, equal_nan] => predicate, Structured jvp(Zero) ir(Close "rivet.is_close");
     61: AllClose => Tensor::all_close, Kernel, Fixed(2) -> Bool [rtol, atol, equal_nan] => predicate, Structured jvp(Zero);
-    327: OneHotAs => Tensor::one_hot_as, Kernel, Fixed(1) -> Tensor [num_classes, dim, dtype, ignore_index] => special, Structured jvp(Zero);
-    328: AnyDim => Tensor::any_dim, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Zero);
-    329: AllDim => Tensor::all_dim, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Zero);
+    327: OneHotAs => Tensor::one_hot_as, Kernel, Fixed(1) -> Tensor [num_classes, dim, dtype, ignore_index] => special, Structured jvp(Zero) ir(OneHotAs "rivet.one_hot_as");
+    328: AnyDim => Tensor::any_dim, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Zero) ir(DimKeep "rivet.any_dim");
+    329: AllDim => Tensor::all_dim, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Zero) ir(DimKeep "rivet.all_dim");
 }
 
 #[derive(Clone, Copy)]

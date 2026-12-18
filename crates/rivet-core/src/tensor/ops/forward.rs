@@ -93,9 +93,9 @@ forward! {
         op.eager((), (a, b, s.ok_or_else(|| invalid_params(op.id()))?, device)));
     Tensordot => Tensor, |op, &[x, y], OpParams::Tensordot { left, right }|
         op.eager([x, y], (left, right));
-    LayerNorm => Tensor, |op, xs @ [_, ..], OpParams::FeatureNorm { normalized_shape, eps }|
-        op.eager((xs[0], xs.get(1).copied(), xs.get(2).copied()), (normalized_shape, *eps));
-    RmsNorm => Tensor, |op, xs @ [_, ..], OpParams::FeatureNorm { normalized_shape, eps }|
+    LayerNorm => Tensor, |op, xs @ [_, ..], OpParams::FeatureNorm { normalized_shape, eps, bias_only }|
+        if *bias_only { op.eager((xs[0], None, xs.get(1).copied()), (normalized_shape, *eps)) } else { op.eager((xs[0], xs.get(1).copied(), xs.get(2).copied()), (normalized_shape, *eps)) };
+    RmsNorm => Tensor, |op, xs @ [_, ..], OpParams::FeatureNorm { normalized_shape, eps, .. }|
         op.eager((xs[0], xs.get(1).copied()), (normalized_shape, *eps));
     Copy | Contiguous | ForceContiguous | LogicalNot | Any | All | IsNan | IsInf | IsFinite | Argwhere | ToMask => Tensor, |op, x @ [_], OpParams::None|
         op.eager([x[0]], ());

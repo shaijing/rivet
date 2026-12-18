@@ -54,12 +54,12 @@ crate::tensor::ops::define_ops! { Reductions;
     263: StdDims => Tensor::std_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.std_dims");
     264: StdKeepdim => Tensor::std_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.std_keepdim");
     265: StdMeanDims => Tensor::std_mean_dims, Kernel, Fixed(1) -> Pair [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.std_mean_dims");
-    266: StdWithCorrection => Tensor::std_with_correction, Kernel, Fixed(1) -> Tensor [dim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence);
+    266: StdWithCorrection => Tensor::std_with_correction, Kernel, Fixed(1) -> Tensor [dim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Correction "rivet.std_with_correction");
     267: VarDims => Tensor::var_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.var_dims");
     268: VarKeepdim => Tensor::var_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.var_keepdim");
     269: VarMeanDims => Tensor::var_mean_dims, Kernel, Fixed(1) -> Pair [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.var_mean_dims");
     /// Variance with denominator `group_size - correction`.
-    270: VarWithCorrection => Tensor::var_with_correction, Kernel, Fixed(1) -> Tensor [dim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence);
+    270: VarWithCorrection => Tensor::var_with_correction, Kernel, Fixed(1) -> Tensor [dim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Correction "rivet.var_with_correction");
     /// Signed axes for log-sum-exp. Repeated axes are coalesced.
     319: LogSumExpDims => Tensor::log_sum_exp_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Reduce "rivet.log_sum_exp_dims");
     /// Like [`Tensor::log_sum_exp`] but retain the reduced axes at length one.

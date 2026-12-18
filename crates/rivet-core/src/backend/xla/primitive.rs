@@ -140,27 +140,34 @@ pub(crate) trait CompileRule<Op: Eager<I, P>, I, P> {
     ) -> Result<Op::Output>;
 }
 
+impl<Op: Eager<I, P>, I, P> CompileRule<Op, I, P> for crate::ir::rules::Composite {
+    fn compile_and_run(_: DeviceLocation, op: Op, inputs: I, p: P) -> Result<Op::Output> {
+        op.eager(inputs, p)
+    }
+}
+
 impl<Op: Eager<I, P>, I, P> CompileRule<Op, I, P> for crate::ir::rules::Unsupported {
     fn compile_and_run(_: DeviceLocation, op: Op, _: I, _: P) -> Result<Op::Output> {
         Err(Error::UnsupportedBackendOperation { op: op.id().name() })
     }
 }
 
-impl<'a, Op, P, C, const N: usize> CompileRule<Op, [&'a Tensor; N], P>
-    for crate::ir::rules::Direct<C>
+impl<Op, P, C, I: crate::ir::rules::Operands> CompileRule<Op, I, P> for crate::ir::rules::Direct<C>
 where
-    Op: Eager<[&'a Tensor; N], P>,
+    Op: Eager<I, P>,
     Op::Output: crate::DiffValue,
     C: crate::ir::rules::Encode<P>,
 {
     fn compile_and_run(
         location: DeviceLocation,
         op: Op,
-        inputs: [&'a Tensor; N],
+        inputs: I,
         params: P,
     ) -> Result<Op::Output> {
         use crate::DiffValue;
-        Op::Output::from_tensors(execute(location, op.id(), &inputs, C::encode(params)?)?)
+        Op::Output::from_tensors(inputs.with_args(C::encode(params)?, |xs, p| {
+            execute(location, op.id(), xs, p)
+        })?)
     }
 }
 

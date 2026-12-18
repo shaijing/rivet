@@ -8,8 +8,8 @@ crate::tensor::ops::define_ops! { Factories;
     109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve, Factory jvp(Zero) ir(Scalar "rivet.full_like");
     110: Eye => Tensor::eye, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device] => factory, Factory jvp(Independent);
     111: Linspace => Tensor::linspace, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, dtype, device] => factory, Factory jvp(Independent);
-    112: Meshgrid => Tensor::meshgrid, View, Variadic(1) -> List [indexing] => join, NoKernel jvp(Custom) jet(Recurrence);
-    113: CartesianGrid => Tensor::cartesian_grid, Composite, Variadic(1) -> Tensor [indexing] => join, NoKernel jvp(Composite);
+    112: Meshgrid => Tensor::meshgrid, View, Variadic(1) -> List [indexing] => join, NoKernel jvp(Custom) jet(Recurrence) ir(GridIndexing "rivet.meshgrid");
+    113: CartesianGrid => Tensor::cartesian_grid, Composite, Variadic(1) -> Tensor [indexing] => join, NoKernel jvp(Composite) ir(GridIndexing "rivet.cartesian_grid");
     140: Logspace => Tensor::logspace, Factory, Fixed(0) -> Tensor [start, end, steps, base, endpoint, dtype, device] => factory, Factory jvp(Independent);
 }
 

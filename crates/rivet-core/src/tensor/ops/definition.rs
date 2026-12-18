@@ -13,8 +13,13 @@ macro_rules! define_ops {
     (@ir_kind InPlace $args:tt) => { $crate::IrKind::Effectful };
     (@ir_kind $kind:ident [rng $(,$arg:ident)*]) => { $crate::IrKind::Effectful };
     (@ir_kind $kind:ident [$first:ident $(,$arg:ident)*]) => { $crate::tensor::ops::define_ops!(@ir_kind $kind [$($arg),*]) };
+    (@ir_kind Factory []) => { $crate::IrKind::Capture };
     (@ir_kind $kind:ident []) => { $crate::IrKind::Unsupported };
     (@ir_kind $kind:ident $args:tt $codec:ident) => { $crate::IrKind::Direct };
+    (@staging Iterator $kind:ident $args:tt) => { $crate::IrKind::Composite };
+    (@staging $out:ident $kind:ident $args:tt $($codec:ident)?) => {
+        $crate::tensor::ops::define_ops!(@ir_kind $kind $args $($codec)?)
+    };
     (@jet $strategy:ident $override:ident) => { $crate::tensor::ad::$override };
     (@jet Custom) => { compile_error!("custom JVP requires a static jet strategy") };
     (@jet $strategy:ident) => { $crate::tensor::ad::$strategy };
@@ -77,7 +82,7 @@ macro_rules! define_ops {
                     kind: OpKind::$kind,
                     jet_kind: <$crate::primitives::$id as $crate::tensor::ad::JetRegistration>::JET_KIND,
                     jvp_kind: $crate::JvpKind::$strategy,
-                    ir_kind: $crate::tensor::ops::define_ops!(@ir_kind $kind [$($param),*] $($codec)?),
+                    ir_kind: $crate::tensor::ops::define_ops!(@staging $output $kind [$($param),*] $($codec)?),
                     ir: <$crate::primitives::$id as $crate::ir::IrRegistration>::DEFINITION,
                     schema: OpSchema {
                         inputs: OpArity::$arity($($count),+),

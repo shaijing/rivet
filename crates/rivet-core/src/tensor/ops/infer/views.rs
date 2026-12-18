@@ -179,7 +179,7 @@ pub(crate) fn view(c: &Context) -> Result<Vec<InferredTensor>> {
             same_shape(&[d[i]], c.xs[1].dims())?;
             c.require(c.xs[1].dtype.is_int(), "expected integer counts")?;
             let mut t = c.tensor(&d, x.dtype);
-            t.shape[i] = None;
+            t.shape[i] = (d[i] == 0).then_some(0);
             return Ok(vec![t]);
         }
         Pad | PadConstant | PadWithZeros | PadWithSame => {
@@ -307,8 +307,10 @@ pub(crate) fn indexing(c: &Context) -> Result<Vec<InferredTensor>> {
                 c.p.array_positions.is_empty() || c.p.array_positions == [0],
                 "invalid mask position",
             )?;
-            c.broadcast()?;
-            return Ok(vec![c.dynamic(vec![None], c.x().dtype)]);
+            let s = c.broadcast()?;
+            return Ok(vec![
+                c.dynamic(vec![s.dims().contains(&0).then_some(0)], c.x().dtype),
+            ]);
         }
         return advanced(c);
     }

@@ -84,8 +84,10 @@ def test_ir_rejects_invalid_inputs_and_effects():
             rv.make_ir(f, x)
     assert state == rng.state
     np.testing.assert_array_equal(dst.into_tensor().numpy(), [1, 1])
-    with pytest.raises(RuntimeError, match="unsupported primitive"):
+    with pytest.raises(RuntimeError, match="data-dependent shape"):
         rv.make_ir(lambda t: t.nonzero(), x)
+    with pytest.raises(RuntimeError, match="unsupported primitive"):
+        rv.make_ir(lambda t: t.contains_nan(), x)
     with pytest.raises(RuntimeError, match="another frame"):
         rv.make_ir(lambda t: rv.make_ir(lambda y: y + t, x)(x), x)
     with pytest.raises(RuntimeError, match="unbound IR input"):
@@ -141,7 +143,7 @@ def test_ir_multi_result_stats_and_zero_derivative_rule():
 def test_ir_registry_and_constants():
     assert rv.Primitive("sin").ir_kind == "direct"
     assert rv.Primitive("rand").ir_kind == "effectful"
-    assert rv.Primitive("nonzero").ir_kind == "unsupported"
+    assert rv.Primitive("nonzero").ir_kind == "direct"
     x = scalar(2)
     p = rv.make_ir(lambda: (x, x), [])
     assert str(p).count("rivet.capture") == 1
@@ -160,3 +162,127 @@ def test_jit_trace_without_runtime():
     assert "stablehlo.sine" in plan.stablehlo_ir()
     np.testing.assert_allclose(plan(x).numpy(), x.sin().square().numpy())
     assert TransformContext.depth() == 0
+
+
+def test_ir_registry_staging_policies():
+    names = [op["name"] for op in Tensor.op_registry()]
+    kinds = {name: rv.Primitive(name).ir_kind for name in names}
+    assert kinds["iter_dim"] == "composite"
+    assert kinds["ones"] == "capture"
+    assert {name for name in names if kinds[name] == "unsupported"} == {
+        "contains_nan",
+        "all_close",
+        "argmax_abs",
+    }
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        lambda x: x.roll_dims([-1, 2], [0, -1]).repeat_dim(1, 2),
+        lambda x: x.unsqueeze_dims([0, 2]).squeeze_dims([2, 0]),
+        lambda x: x.nan_to_num(2.0, posinf=3.0).clamp(-0.5, 2.0),
+        lambda x: x.pad_constant([(1, 2)], -3.25).flip([1]),
+        lambda x: x[:, ::-1].split_with_sizes([1, 0, 2], 1),
+        lambda x: Tensor.cat(list(x.iter_dim()), 0).chunk(2, 1),
+        lambda x: Tensor.stack(x.split(1), 1),
+        lambda x: Tensor.einsum("ij,kj->ik", [x, x]),
+        lambda x: x.quantize_dynamic(0),
+        lambda x: x.topk_with_indices(2),
+        lambda x: x.histogram(4, weights=x),
+        lambda x: x.stft(2, 1),
+        lambda x: x.var(1, correction=0),
+        lambda x: Tensor.meshgrid([x[0], x[1]], indexing="xy"),
+        lambda x: Tensor.copy_many_to([x[0], x[1]]),
+        lambda x: x.is_finite().logical_not().any(1),
+        lambda x: x.reshape((1, 1, 2, 3)).avg_pool2d((2, 2)),
+    ],
+)
+def test_structured_ir_replay(f):
+    x = Tensor([[1.2, 0.9, 2.5], [1.7, 0.35, 0.83]], dtype="float64")
+    plan = rv.make_ir(f, x).freeze()
+    expected = f(x)
+    actual = plan(x)
+    if isinstance(expected, Tensor):
+        expected, actual = [expected], [actual]
+    for a, b in zip(actual, expected, strict=True):
+        assert a.spec() == b.spec()
+        np.testing.assert_array_equal(a.numpy(), b.numpy())
+
+
+def test_ir_optional_operands_and_advanced_indices():
+    x = Tensor([[1.0, 2.0, 4.0], [5.0, -1.0, 0.0]])
+    b = Tensor([0.2, 0.4, 0.6])
+    i = Tensor([2, 0], dtype="int64")
+
+    def f(t, bias, idx):
+        return t.layer_norm(3, bias=bias)[:, idx]
+
+    p = rv.make_ir(f, (x, b, i))
+    assert "rivet.layer_norm" in str(p)
+    assert "rivet.advanced_index" in str(p)
+    plan = p.freeze()
+    for idx in (i, i.flip([0])):
+        np.testing.assert_array_equal(plan(x, b, idx).numpy(), f(x, b, idx).numpy())
+
+
+def test_ir_static_lengths_and_differentiable_replay():
+    lengths = Tensor([2, 1], dtype="int64")
+    with pytest.raises(RuntimeError, match="data-dependent shape"):
+        rv.make_ir(lambda t: t.lengths_to_mask(), lengths)
+    p = rv.make_ir(lambda t: t.lengths_to_mask(3, padding_side="left"), lengths)
+    np.testing.assert_array_equal(p(lengths).numpy(), [[0, 1, 1], [0, 0, 1]])
+    x = Tensor([1.0, 2.0, 3.0], dtype="float64")
+
+    def f(t):
+        return Tensor.cat(t.split(2)).roll(1, 0).square().sum()
+
+    plan = rv.trace_jit(f, x)
+    np.testing.assert_array_equal(rv.grad(plan, x).numpy(), rv.grad(f, x).numpy())
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        lambda t: t.argwhere(),
+        lambda t: t.nonzero()[0],
+        lambda t: t.mask_select(t.to_mask()),
+        lambda t: t.unique_with_counts()[1],
+        lambda t: t.repeat_interleave(t, 0),
+        lambda t: t.bincount(2),
+    ],
+)
+def test_ir_data_dependent_ops_require_a_known_output_shape(f):
+    x = Tensor.zeros((0,), dtype="int64")
+    p = rv.make_ir(f, x)
+    np.testing.assert_array_equal(p.freeze()(x).numpy(), f(x).numpy())
+    with pytest.raises(RuntimeError, match="data-dependent shape"):
+        rv.make_ir(f, Tensor([0, 1], dtype="int64"))
+
+
+def test_ir_bincount_fixed_bounds():
+    x = Tensor([1, 0, 1], dtype="int64")
+    p = rv.make_ir(lambda t: t.bincount(3, max_bins=3), x)
+    assert p.outputs[0]["shape"] == (3,)
+    np.testing.assert_array_equal(p.freeze()(x).numpy(), [1, 2, 0])
+
+
+def test_ir_infers_lengths_from_immutable_cpu_captures():
+    mask = Tensor([[1, 0, 1]], dtype="uint8")
+    counts = Tensor([2, 0, 1], dtype="int64")
+    labels = Tensor([0, 3, 0], dtype="int64")
+
+    def f(t):
+        return (
+            t.mask_select(mask),
+            t.repeat_interleave(counts, 1),
+            labels.bincount(weights=t[0]),
+        )
+
+    x = Tensor([[1.0, 2.0, 4.0], [5.0, -1.0, 0.0]], dtype="float64")
+    p = rv.make_ir(f, x)
+    assert [spec["shape"] for spec in p.outputs] == [(4,), (2, 3), (4,)]
+    plan = p.freeze()
+    for value in (x, x.flip([1])):
+        for actual, expected in zip(plan(value), f(value), strict=True):
+            np.testing.assert_array_equal(actual.numpy(), expected.numpy())

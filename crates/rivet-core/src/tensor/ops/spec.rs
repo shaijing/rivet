@@ -31,6 +31,8 @@ pub struct InferOptions {
     pub step: Option<usize>,
     pub k: Option<usize>,
     pub n: Option<usize>,
+    /// Inclusive lower and upper limits for the dense bincount output.
+    pub bin_bounds: Option<(usize, usize)>,
     /// Integer range bounds and signed step, for arange and arange_step.
     pub range: Option<(i64, i64, i64)>,
     pub padding: Vec<(usize, usize)>,

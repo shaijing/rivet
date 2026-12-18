@@ -5,23 +5,23 @@ use crate::{Error, Result};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Ordering;
-    74: Argsort => Tensor::argsort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured jvp(Zero);
-    75: Sort => Tensor::sort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured jvp(Custom) jet(Linear);
-    76: SortWithIndices => Tensor::sort_with_indices, Kernel, Fixed(1) -> Pair [dim, descending] => order, Output jvp(Custom) jet(Linear);
-    77: TopK => Tensor::topk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured jvp(Custom) jet(Linear);
-    78: TopKWithIndices => Tensor::topk_with_indices, Kernel, Fixed(1) -> Pair [k, dim, largest, sorted] => order, Output jvp(Custom) jet(Linear);
-    79: ArgTopK => Tensor::argtopk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured jvp(Zero);
-    80: MinWithIndices => Tensor::min_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear);
-    81: MaxWithIndices => Tensor::max_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear);
-    82: Median => Tensor::median, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear);
-    83: MedianWithIndices => Tensor::median_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear);
-    84: Quantile => Tensor::quantile, Kernel, Fixed(1) -> Tensor [q, dim, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence);
-    85: Percentile => Tensor::percentile, Kernel, Fixed(1) -> Tensor [p, dim, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence);
-    86: NanMin => Tensor::nan_min, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear);
-    87: NanMax => Tensor::nan_max, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear);
-    88: NanSum => Tensor::nan_sum, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear);
-    89: NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear);
-    311: ArgsortLastDim => Tensor::argsort_last_dim, Kernel, Fixed(1) -> Tensor [descending] => order, Structured jvp(Zero);
+    74: Argsort => Tensor::argsort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured jvp(Zero) ir(Sort "rivet.argsort");
+    75: Sort => Tensor::sort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured jvp(Custom) jet(Linear) ir(Sort "rivet.sort");
+    76: SortWithIndices => Tensor::sort_with_indices, Kernel, Fixed(1) -> Pair [dim, descending] => order, Output jvp(Custom) jet(Linear) ir(Sort "rivet.sort_with_indices");
+    77: TopK => Tensor::topk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured jvp(Custom) jet(Linear) ir(TopK "rivet.topk");
+    78: TopKWithIndices => Tensor::topk_with_indices, Kernel, Fixed(1) -> Pair [k, dim, largest, sorted] => order, Output jvp(Custom) jet(Linear) ir(TopK "rivet.topk_with_indices");
+    79: ArgTopK => Tensor::argtopk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured jvp(Zero) ir(TopK "rivet.argtopk");
+    80: MinWithIndices => Tensor::min_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear) ir(DimKeep "rivet.min_with_indices");
+    81: MaxWithIndices => Tensor::max_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear) ir(DimKeep "rivet.max_with_indices");
+    82: Median => Tensor::median, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.median");
+    83: MedianWithIndices => Tensor::median_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear) ir(DimKeep "rivet.median_with_indices");
+    84: Quantile => Tensor::quantile, Kernel, Fixed(1) -> Tensor [q, dim, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(Quantile "rivet.quantile");
+    85: Percentile => Tensor::percentile, Kernel, Fixed(1) -> Tensor [p, dim, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(Percentile "rivet.percentile");
+    86: NanMin => Tensor::nan_min, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_min");
+    87: NanMax => Tensor::nan_max, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_max");
+    88: NanSum => Tensor::nan_sum, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_sum");
+    89: NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_mean");
+    311: ArgsortLastDim => Tensor::argsort_last_dim, Kernel, Fixed(1) -> Tensor [descending] => order, Structured jvp(Zero) ir(Descending "rivet.argsort_last_dim");
 }
 
 #[derive(Clone, Copy)]

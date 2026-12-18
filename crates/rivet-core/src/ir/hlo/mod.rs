@@ -146,6 +146,10 @@ impl FrozenProgram {
         }
         let read = |v: Option<Value>| v.ok_or_else(|| invalid("unbound StableHLO value"));
         for step in &self.steps {
+            // A split of an empty axis can have no result slots.
+            if step.results.is_empty() {
+                continue;
+            }
             let args = step
                 .inputs
                 .iter()

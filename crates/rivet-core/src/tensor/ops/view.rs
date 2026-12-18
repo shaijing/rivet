@@ -4,12 +4,12 @@ use crate::{Error, Layout, LayoutRef, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { View;
-    106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, NoKernel jvp(Linear);
-    279: Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view, NoKernel jvp(Linear);
-    280: Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view, NoKernel jvp(Composite);
+    106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, NoKernel jvp(Linear) ir(Roll "rivet.roll");
+    279: Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view, NoKernel jvp(Linear) ir(Split "rivet.chunk");
+    280: Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view, NoKernel jvp(Composite) ir(Repeats "rivet.repeat");
     284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, NoKernel jvp(Linear) ir(Narrow "rivet.narrow");
-    286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, NoKernel jvp(Linear);
-    287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, NoKernel jvp(Linear);
+    286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, NoKernel jvp(Linear) ir(Index "rivet.get");
+    287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, NoKernel jvp(Linear) ir(GetOnDim "rivet.get_on_dim");
     288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.squeeze");
     290: Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.unsqueeze");
     291: Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view, NoKernel jvp(Linear) ir(TwoAxes "rivet.transpose");

@@ -218,6 +218,7 @@ pub(super) fn parameters(
             right: arg!("right"),
         },
         ["normalized_shape", "eps"] => OpParams::FeatureNorm {
+            bias_only: false,
             normalized_shape: arg!("normalized_shape"),
             eps: arg!("eps", 1e-5),
         },

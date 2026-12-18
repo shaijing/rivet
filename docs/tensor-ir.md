@@ -133,11 +133,28 @@ For explicit native compilation and execution on CPU or CUDA 13, see the
 ## Coverage and limits
 
 Inspect `OpId::Sin.primitive().ir_kind` or `rv.Primitive("sin").ir_kind`.
-Direct operations include matrix products, elementwise functions, scalar
-arithmetic, casts, views, softmax and reductions including multi-result
-statistics. Unsupported primitives fail when they consume IR values.
-Random draws and exclusive updates are rejected during recording even
-when they have no traced inputs.
+
+- `direct` emits a dialect operation when an operand is traced. This includes
+  variadic inputs (`cat`, `einsum`), optional inputs (`layer_norm`, `conv2d`)
+  and variable result lists (`split`, `meshgrid`). Replay preserves tensor
+  indices as SSA operands and stores basic slices as attributes.
+- `capture` evaluates deterministic factories such as `ones` at trace time.
+  The builder captures the result on first use.
+- `composite` stages the operations produced by a metadata-only call.
+  Consuming `iter_dim` emits one `narrow` per requested item.
+- `unsupported` covers `contains_nan`, `all_close` and `argmax_abs`, whose
+  host scalar results cannot carry a tensor tracer.
+- `effectful` rejects random draws and exclusive updates during recording,
+  including calls without traced inputs.
+
+Direct staging requires statically known result shapes. For example,
+`lengths_to_mask(8)` specifies its width, and `bincount(8, max_bins=8)`
+fixes its bin count. An empty input fixes the result length of `nonzero`.
+A captured native CPU mask, repeat-count vector or label vector can
+also determine a result length. Tracing never downloads a device buffer
+for this purpose. If inference still depends on runtime values, tracing reports
+`data-dependent shape`. StableHLO export separately requires a lowering
+for every operation and dtype in the program.
 
 Pure calls with only concrete operands may run during tracing. Host
 language side effects run once during the callback. Keep callbacks pure.

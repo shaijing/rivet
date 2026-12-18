@@ -1,4 +1,5 @@
 //! Rivet's logical tensor dialect. Device placement belongs to the signature.
+mod options;
 use crate::{DType, TensorSpec};
 use pliron::{
     builtin::{
@@ -159,12 +160,15 @@ pub(super) fn attributes(params: &OpParams) -> Result<AttributeDict> {
         OpParams::Affine { mul, add } => {
             a.set(ident!("affine"), Bits(vec![mul.to_bits(), add.to_bits()]))
         }
-        _ => return Err(invalid("unsupported IR parameters")),
+        _ => options::encode(&mut a, params)?,
     }
     Ok(a)
 }
 
 pub(super) fn decode(a: &AttributeDict) -> Result<OpParams> {
+    if let Some(kind) = a.get::<StringAttr>(&ident!("params")) {
+        return options::decode(a, kind.as_str());
+    }
     let dims = |axes: &Axes| axes.dims.iter().map(|&n| n as isize).collect();
     Ok(if let Some(flags) = a.get::<Count>(&ident!("triangular")) {
         let options = u8::try_from(flags.0)

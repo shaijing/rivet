@@ -163,3 +163,50 @@ fn jit_has_a_distinct_staging_frame() -> Result<()> {
     assert!(p.stablehlo_ir()?.contains("stablehlo.multiply"));
     Ok(())
 }
+
+#[test]
+fn variable_results_and_captured_factory_values() -> Result<()> {
+    let p = make_ir(
+        |xs| {
+            let parts = xs[0].split_with_sizes(&[1, 0, 2], 1)?;
+            let joined = Tensor::cat(&[&parts[2], &parts[1], &parts[0]], 1)?;
+            let rows = joined.iter_dim(0)?.collect::<Result<Vec<_>>>()?;
+            let bias = Tensor::ones((1, 3), DType::F32, &Device::Cpu)?;
+            rows[0].add(&bias)
+        },
+        &[spec(&[2, 3])],
+    )?;
+    let text = p.pliron_ir();
+    for op in [
+        "rivet.split_with_sizes",
+        "rivet.cat",
+        "rivet.narrow",
+        "rivet.capture",
+    ] {
+        assert!(text.contains(op), "{text}");
+    }
+    let x = Tensor::arange(0f32, 6., &Device::Cpu)?.reshape((2, 3))?;
+    assert_eq!(p.freeze()?.eval(&[x])?[0].to_vec::<f32>()?, [2., 3., 1.]);
+    Ok(())
+}
+
+#[test]
+fn structured_parameters_keep_integer_precision() -> Result<()> {
+    let lo = (1i64 << 54) + 1;
+    let x = Tensor::from_vec(vec![0i64, lo + 5, i64::MAX], 3, &Device::Cpu)?;
+    let p = make_ir(
+        |xs| xs[0].clamp(lo, lo + 7)?.topk_with_indices(2, 0, true, true),
+        std::slice::from_ref(x.spec()),
+    )?;
+    let plan = p.freeze()?;
+    let out = plan.eval(&[x])?;
+    assert_eq!(out[0].to_vec::<i64>()?, [lo + 7, lo + 5]);
+    assert_eq!(out[1].to_vec::<i64>()?, [2, 1]);
+    assert!(
+        plan.stablehlo_ir()
+            .unwrap_err()
+            .to_string()
+            .contains("rivet.clamp")
+    );
+    Ok(())
+}

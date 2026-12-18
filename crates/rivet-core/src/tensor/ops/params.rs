@@ -184,6 +184,7 @@ pub enum OpParams {
         right: Vec<isize>,
     },
     FeatureNorm {
+        bias_only: bool,
         normalized_shape: Vec<usize>,
         eps: f64,
     },
@@ -480,8 +481,11 @@ impl OpParams {
             | ScatterNd { .. }
             | Descending(_)
             | PadSequence { .. }
-            | BinCount { .. }
             | Device(_) => (),
+            BinCount {
+                minlength,
+                max_bins,
+            } => p.bin_bounds = Some((*minlength, *max_bins)),
             OneHotAs {
                 num_classes,
                 dim,

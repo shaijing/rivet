@@ -445,7 +445,9 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
             require_mask(c.xs[1].dtype)?;
             let s = c.broadcast()?;
             if c.id == MaskSelect {
-                return Ok(vec![c.dynamic(vec![None], x.dtype)]);
+                return Ok(vec![
+                    c.dynamic(vec![s.dims().contains(&0).then_some(0)], x.dtype),
+                ]);
             }
             if c.id == MaskedSoftmax {
                 c.axis()?;
@@ -490,7 +492,11 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
             };
             if c.id == BinCount {
                 c.require(d.len() == 1, "expected a vector")?;
-                return Ok(vec![c.dynamic(vec![None], dtype)]);
+                let (min, max) = p.bin_bounds.unwrap_or((0, usize::MAX));
+                let lower = min.max(usize::from(d[0] != 0));
+                c.require(lower <= max, "invalid bin count bounds")?;
+                let bins = (d[0] == 0 || lower == max).then_some(lower);
+                return Ok(vec![c.dynamic(vec![bins], dtype)]);
             }
             let n = c.n()?;
             c.require(n > 0, "expected positive bins")?;
@@ -499,10 +505,13 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
                 c.tensor(&[add(n, 1)?], DType::F64),
             ])
         }
-        UniqueWithCounts => Ok(vec![
-            c.dynamic(vec![hits], x.dtype),
-            c.dynamic(vec![hits], DType::I64),
-        ]),
+        UniqueWithCounts => {
+            let count = hits.or_else(|| d.iter().all(|&n| n == 1).then_some(1));
+            Ok(vec![
+                c.dynamic(vec![count], x.dtype),
+                c.dynamic(vec![count], DType::I64),
+            ])
+        }
         Categorical | Multinomial => {
             let mut out = d.to_vec();
             out.pop().ok_or(c.err("expected a class axis"))?;

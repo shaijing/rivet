@@ -12,6 +12,13 @@ pub(crate) trait IrRule<Op: Eager<I, P>, I, P> {
     fn apply_ir(op: Op, inputs: I, params: P, frame: TransformFrame) -> Result<Op::Output>;
 }
 
+pub(crate) struct Composite;
+impl<Op: Eager<I, P>, I, P> IrRule<Op, I, P> for Composite {
+    fn apply_ir(op: Op, inputs: I, p: P, _: TransformFrame) -> Result<Op::Output> {
+        op.eager(inputs, p)
+    }
+}
+
 pub(crate) struct Unsupported;
 impl<Op: Eager<I, P>, I, P> IrRule<Op, I, P> for Unsupported {
     fn apply_ir(op: Op, _: I, _: P, _: TransformFrame) -> Result<Op::Output> {
@@ -26,19 +33,15 @@ pub(crate) trait Encode<P> {
     fn encode(p: P) -> Result<OpParams>;
 }
 pub(crate) struct Direct<C>(std::marker::PhantomData<C>);
-impl<'a, Op, P, C, const N: usize> IrRule<Op, [&'a Tensor; N], P> for Direct<C>
+impl<Op, P, C, I: crate::ir::rules::Operands> IrRule<Op, I, P> for Direct<C>
 where
-    Op: Eager<[&'a Tensor; N], P>,
+    Op: Eager<I, P>,
     Op::Output: DiffValue,
     C: Encode<P>,
 {
-    fn apply_ir(
-        op: Op,
-        inputs: [&'a Tensor; N],
-        p: P,
-        frame: TransformFrame,
-    ) -> Result<Op::Output> {
-        let result = Builder::emit(frame, op.id(), &inputs, C::encode(p)?)?;
+    fn apply_ir(op: Op, inputs: I, p: P, frame: TransformFrame) -> Result<Op::Output> {
+        let result =
+            inputs.with_args(C::encode(p)?, |xs, p| Builder::emit(frame, op.id(), xs, p))?;
         Op::Output::from_tensors(result)
     }
 }
@@ -116,6 +119,11 @@ impl<S: TensorElement> Encode<S> for Scalar {
         Ok(OpParams::Scalar(OpScalar::new(p)?))
     }
 }
+
+mod operands;
+pub(crate) use operands::{Operands, advanced};
+mod codecs;
+pub(crate) use codecs::*;
 
 // Emit the replay call with its original Rust types. In particular scalar
 // integers never travel through f64, and replay always re-enters bind.
@@ -228,22 +236,88 @@ macro_rules! replay {
         };
         crate::bind($op, $xs, *t)
     }};
+    (Advanced,$op:expr,$xs:expr,$p:expr) => {{
+        let indices = crate::ir::rules::advanced(&$xs[1..],$p)?;
+        crate::bind($op, ($xs[0],indices.as_slice()), ())
+    }};
+    (LayerNorm,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::FeatureNorm { bias_only, .. } = $p else {return Err(crate::ir::invalid("expected layer norm parameters"))};
+        let (w,b) = if *bias_only { (None,$xs.get(1).copied()) } else { ($xs.get(1).copied(),$xs.get(2).copied()) };
+        crate::bind($op, ($xs[0],w,b), crate::ir::rules::FeatureNorm::decode($p)?)
+    }};
+    (Conv1d,$op:expr,$xs:expr,$p:expr) => {crate::ir::rules::replay!(@conv Conv1d,$op,$xs,$p)};
+    (Conv2d,$op:expr,$xs:expr,$p:expr) => {crate::ir::rules::replay!(@conv Conv2d,$op,$xs,$p)};
+    (@conv $c:ident,$op:expr,$xs:expr,$p:expr) => {
+        crate::bind($op, ($xs[0],$xs[1],$xs.get(2).copied()), crate::ir::rules::$c::decode($p)?)
+    };
+    (BinCount,$op:expr,$xs:expr,$p:expr) => {crate::ir::rules::replay!(@optional BinCount,$op,$xs,$p)};
+    (Histogram,$op:expr,$xs:expr,$p:expr) => {crate::ir::rules::replay!(@optional Histogram,$op,$xs,$p)};
+    (FeatureNorm,$op:expr,$xs:expr,$p:expr) => {crate::ir::rules::replay!(@optional FeatureNorm,$op,$xs,$p)};
+    (Stft,$op:expr,$xs:expr,$p:expr) => {crate::ir::rules::replay!(@optional Stft,$op,$xs,$p)};
+    (@optional $c:ident,$op:expr,$xs:expr,$p:expr) => {
+        crate::bind($op, ($xs[0],$xs.get(1).copied()), crate::ir::rules::$c::decode($p)?)
+    };
+    (Clamp,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::Clamp{min,max}=$p else {return Err(crate::ir::invalid("expected clamp bounds"))};
+        crate::ir::rules::pair!(*min,*max,|a,b| crate::bind($op,$xs,(a,b)))
+    }};
+    (OneHotFill,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::OneHotFill{num_classes,dim,on_value,off_value,ignore_index}=$p else {return Err(crate::ir::invalid("expected one-hot values"))};
+        crate::ir::rules::pair!(*on_value,*off_value,|a,b| crate::bind($op,$xs,(*num_classes,*dim,a,b,*ignore_index)))
+    }};
+    (SliceFill,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::SliceFill{indices,value}=$p else {return Err(crate::ir::invalid("expected slice fill"))};
+        crate::tensor::ops::with_op_scalar!(*value,|v| crate::bind($op,$xs,(indices.as_slice(),v)))
+    }};
+    (PadConstant,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::PadConstant{padding,value}=$p else {return Err(crate::ir::invalid("expected constant padding"))};
+        crate::tensor::ops::with_op_scalar!(*value,|v| crate::bind($op,$xs,(padding.as_slice(),v)))
+    }};
+    (PadSequence,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::PadSequence{fill,side}=$p else {return Err(crate::ir::invalid("expected sequence padding"))};
+        crate::tensor::ops::with_op_scalar!(*fill,|v| crate::bind($op,$xs,(v,*side)))
+    }};
+    (StackPadded,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::StackPadded{sample_shape,fill}=$p else {return Err(crate::ir::invalid("expected stack padding"))};
+        crate::tensor::ops::with_op_scalar!(*fill,|v| crate::bind($op,$xs,(sample_shape.as_slice(),v)))
+    }};
+    ($codec:ident,$op:expr,$xs:expr,$p:expr) => {
+        crate::bind($op,$xs,crate::ir::rules::$codec::decode($p)?)
+    };
 }
 pub(crate) use replay;
 
 // The same declaration provides a Pliron operation, a typed tracing rule
 // and a typed replay entry. Unsupported signatures still bind in eager mode.
 macro_rules! declare {
+    ($id:ident $arity:ident $n:tt Iterator []) => {
+        impl crate::ir::IrRegistration for crate::primitives::$id {
+            type Ir = crate::ir::rules::Composite;
+            const DEFINITION: Option<crate::ir::Definition> = None;
+        }
+    };
     ($id:ident $arity:ident $n:tt $out:ident []) => {
         impl crate::ir::IrRegistration for crate::primitives::$id {
             type Ir = crate::ir::rules::Unsupported;
             const DEFINITION: Option<crate::ir::Definition> = None;
         }
     };
-    ($id:ident Fixed($n:literal) $out:ident [$codec:ident $wire:literal]) => {
+    ($id:ident Fixed($n:literal) List $codec:tt) => {
+        crate::ir::declare!(@op $id ($n) $codec [NOpdsInterface<$n>]);
+    };
+    ($id:ident Fixed($n:literal) $out:ident $codec:tt) => {
+        crate::ir::declare!(@op $id ($n) $codec [NOpdsInterface<$n>, NResultsInterface<{crate::ir::declare!(@count $out)}>]);
+    };
+    ($id:ident $arity:ident $n:tt List $codec:tt) => {
+        crate::ir::declare!(@op $id () $codec []);
+    };
+    ($id:ident $arity:ident $n:tt $out:ident $codec:tt) => {
+        crate::ir::declare!(@op $id () $codec [NResultsInterface<{crate::ir::declare!(@count $out)}>]);
+    };
+    (@op $id:ident ($($n:literal)?) [$codec:ident $wire:literal] $interfaces:tt) => {
         #[pliron::derive::pliron_op(
             name = $wire, format,
-            interfaces = [NOpdsInterface<$n>, NResultsInterface<{crate::ir::declare!(@count $out)}>],
+            interfaces = $interfaces,
             verifier = "succ"
         )]
         pub(crate) struct $id;
@@ -259,8 +333,9 @@ macro_rules! declare {
                     )
                 },
                 replay: |args, _params| {
-                    let xs: [&crate::Tensor; $n] = args.try_into()
-                        .map_err(|_| crate::ir::invalid("wrong operand count"))?;
+                    let xs = args;
+                    $(let xs: [&crate::Tensor; $n] = xs.try_into()
+                        .map_err(|_| crate::ir::invalid("wrong operand count"))?;)?
                     let out = crate::ir::rules::replay!($codec, crate::primitives::$id, xs, _params)?;
                     Ok(crate::DiffValue::tensors(&out))
                 },

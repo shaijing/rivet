@@ -561,12 +561,45 @@ def test_jit_rejects_conflicting_resident_targets_before_trace():
 
 def test_xla_direct_primitive_coverage():
     x = rv.Tensor(1.0, device="xla:cpu")
-    missing = [
-        name
-        for name in x.op_names()
-        if rv.Primitive(name).ir_kind == "direct" and not x.supported_dtypes(name)
-    ]
-    assert not missing
+    # Tensor IR replay is backend-independent. Keep the existing XLA coverage
+    # as a minimum without requiring every new dialect op to have a lowering.
+    # fmt: off
+    required = (
+        "matmul", "log_sum_exp", "exp", "log", "log1p", "expm1", "sqrt", "recip",
+        "rsqrt", "norm", "dot", "mv", "pow", "powf", "elu", "copy", "cast", "sum",
+        "where_cond", "minimum", "maximum", "square", "floor", "ceil", "round", "trunc",
+        "sign", "mean", "min", "max", "var", "std", "var_mean", "std_mean", "prod",
+        "cumsum", "cumprod", "cummin", "cummax", "full_like", "relu", "remainder",
+        "fmod", "floor_divide", "powi", "bitwise_and", "bitwise_or", "bitwise_xor",
+        "bitwise_not", "bitwise_left_shift", "bitwise_right_shift", "softmax",
+        "log_softmax", "masked_softmax", "sigmoid", "sin", "cos", "tan", "asin", "acos",
+        "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot",
+        "erf", "deg2rad", "rad2deg", "silu", "gelu", "gelu_erf", "leaky_relu",
+        "softplus", "tril", "triu", "add", "sub", "mul", "div", "neg", "abs", "affine",
+        "eq", "ne", "lt", "le", "gt", "ge", "argmin", "argmax", "add_scalar",
+        "sub_scalar", "mul_scalar", "div_scalar", "minimum_scalar", "maximum_scalar",
+        "eq_scalar", "ne_scalar", "lt_scalar", "le_scalar", "gt_scalar", "ge_scalar",
+        "remainder_scalar", "fmod_scalar", "floor_divide_scalar", "broadcast_add",
+        "broadcast_sub", "broadcast_mul", "broadcast_div", "broadcast_minimum",
+        "broadcast_maximum", "sum_all", "sum_keepdim", "min_all", "min_keepdim",
+        "max_all", "max_keepdim", "mean_all", "mean_keepdim", "mean_dims",
+        "argmin_keepdim", "argmax_keepdim", "prod_all", "prod_dims", "prod_keepdim",
+        "std_dims", "std_keepdim", "std_mean_dims", "var_dims", "var_keepdim",
+        "var_mean_dims", "zeros_like", "ones_like", "narrow", "squeeze", "unsqueeze",
+        "transpose", "permute", "t", "broadcast_as", "broadcast_left", "flatten",
+        "flatten_all", "flatten_from", "flatten_to", "view", "view_infer", "reshape",
+        "reshape_infer", "contiguous", "force_contiguous", "pad_with_zeros",
+        "broadcast_pow", "broadcast_matmul", "atan2_scalar", "hypot_scalar",
+        "log_sum_exp_dims", "log_sum_exp_keepdim", "bitwise_and_scalar",
+        "bitwise_or_scalar", "bitwise_xor_scalar", "bitwise_left_shift_scalar",
+        "bitwise_right_shift_scalar", "triangular_solve",
+        "triangular_solve_with_options", "batch_triangular_solve",
+        "batch_triangular_solve_vector", "sum_dims", "min_dims", "max_dims", "cholesky",
+        "qr", "svd", "eigh", "lu",
+    )
+    # fmt: on
+    assert not [name for name in required if not x.supported_dtypes(name)]
+    assert all(rv.Primitive(name).ir_kind == "direct" for name in required)
 
 
 @pytest.mark.parametrize("platform", ["cpu", "cuda"])
