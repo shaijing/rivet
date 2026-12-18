@@ -35,6 +35,20 @@ impl Tracer {
 }
 
 impl Tensor {
+    #[inline]
+    pub(crate) fn check_operand(&self, frame: Option<TransformFrame>) -> Result<bool> {
+        let TensorRepr::Tracer(t) = &self.0.repr else {
+            return Ok(false);
+        };
+        if frame.is_none()
+            || matches!(t.value, TraceValue::Unresolved(_))
+            || !TransformContext::contains(t.frame.id)
+        {
+            self.require_concrete()?;
+        }
+        Ok(frame == Some(t.frame))
+    }
+
     /// Lift this value into the current scope. Lifting twice in the same scope
     /// preserves identity. A nested scope wraps the previous tracer.
     pub fn as_tracer(&self) -> Result<Self> {

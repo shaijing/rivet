@@ -245,6 +245,7 @@ mod contractions;
 mod counts;
 mod elementwise;
 mod exclusive;
+pub(crate) mod ir;
 mod parameters;
 pub(crate) use exclusive::PyExclusiveTensor;
 mod factories;

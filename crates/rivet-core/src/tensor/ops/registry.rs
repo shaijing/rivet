@@ -27,6 +27,7 @@ macro_rules! register_ops {
                 impl<I, P> crate::PrimitiveOp<I, P> for $id
                 where
                     I: super::PrimitiveInputs,
+                    Self: crate::tensor::transform::Stage<I, P>,
                     Self: super::Eager<I, P>,
                     <Self as crate::tensor::ad::JetRegistration>::Jet: crate::tensor::ad::JetRule<Self, I, P>,
                     <Self as crate::tensor::ad::JvpRegistration>::Rule: crate::tensor::ad::JvpRule<Self, I, P>,
@@ -41,10 +42,16 @@ macro_rules! register_ops {
 
                     #[inline]
                     fn dispatch(self, inputs: I, params: P) -> crate::Result<Self::Output> {
+                        // Stateful calls may have no traced operand (notably RNG factories).
+                        if crate::OpId::$id.primitive().ir_kind == crate::IrKind::Effectful
+                            && crate::TransformContext::recording()
+                        {
+                            return Err(crate::Error::Ir(format!("{} has side effects", crate::OpId::$id.name())));
+                        }
                         match inputs.check(None) {
                             Ok(_) => super::Eager::eager(self, inputs, params),
                             Err(crate::Error::UnresolvedTracer(_)) => {
-                                crate::tensor::ad::dispatch(self, inputs, params)
+                                crate::tensor::transform::dispatch(self, inputs, params)
                             }
                             Err(error) => Err(error),
                         }

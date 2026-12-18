@@ -41,7 +41,7 @@ mod spec;
 mod storage;
 mod strided_index;
 mod tracer;
-mod transform;
+pub(crate) mod transform;
 
 pub use transform::{TraceId, TransformContext, TransformFrame, TransformKind};
 

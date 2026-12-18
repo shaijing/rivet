@@ -10,20 +10,20 @@ crate::tensor::ops::define_ops! { View;
     284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, NoKernel jvp(Linear);
     286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, NoKernel jvp(Linear);
     287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, NoKernel jvp(Linear);
-    288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear);
-    290: Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear);
-    291: Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view, NoKernel jvp(Linear);
-    292: Permute => Tensor::permute, View, Fixed(1) -> Tensor [dims] => view, NoKernel jvp(Linear);
-    293: T => Tensor::t, View, Fixed(1) -> Tensor [] => view, NoKernel jvp(Linear);
-    294: BroadcastAs => Tensor::broadcast_as aliases ["expand", "broadcast_to"], View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear);
-    295: BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view, NoKernel jvp(Linear);
-    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view, NoKernel jvp(Linear);
-    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view, NoKernel jvp(Linear);
-    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view, NoKernel jvp(Linear);
-    301: View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear);
-    302: ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear);
-    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear);
-    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear);
+    288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.squeeze");
+    290: Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.unsqueeze");
+    291: Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view, NoKernel jvp(Linear) ir(TwoAxes "rivet.transpose");
+    292: Permute => Tensor::permute, View, Fixed(1) -> Tensor [dims] => view, NoKernel jvp(Linear) ir(Dims "rivet.permute");
+    293: T => Tensor::t, View, Fixed(1) -> Tensor [] => view, NoKernel jvp(Linear) ir(Plain "rivet.t");
+    294: BroadcastAs => Tensor::broadcast_as aliases ["expand", "broadcast_to"], View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear) ir(ShapeArg "rivet.broadcast_as");
+    295: BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view, NoKernel jvp(Linear) ir(ShapeArg "rivet.broadcast_left");
+    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view, NoKernel jvp(Linear) ir(TwoAxes "rivet.flatten");
+    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.flatten_from");
+    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.flatten_to");
+    301: View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear) ir(ShapeArg "rivet.view");
+    302: ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear) ir(InferShape "rivet.view_infer");
+    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear) ir(ShapeArg "rivet.reshape");
+    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear) ir(InferShape "rivet.reshape_infer");
 }
 
 /// Match output dimensions against runs of input axes whose logical elements

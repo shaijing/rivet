@@ -74,6 +74,8 @@ pub struct Primitive {
     pub family: OpFamily,
     pub kind: OpKind,
     pub jet_kind: JetKind,
+    pub ir_kind: crate::IrKind,
+    pub(crate) ir: Option<crate::ir::Definition>,
     pub jvp_kind: JvpKind,
     pub schema: OpSchema,
     pub method: &'static str,

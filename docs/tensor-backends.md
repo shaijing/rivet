@@ -162,7 +162,7 @@ Keep operation dispatch in the backend and outside element loops. Use
 ### Logical primitives
 
 Each `define_ops!` row generates a [Primitive](../crates/rivet-core/src/tensor/ops/primitive.rs)
-indexed by `OpId`. It describes the schema, inference rule, JVP strategy and optional
+indexed by `OpId`. It describes the schema, inference rule, JVP, Jet and IR strategies and optional
 backend kernel signature. `abstract_eval` applies the rule without
 looking up device capabilities. Use `infer` to also check backend support.
 
@@ -299,8 +299,9 @@ Python accepts the same spec dictionary, shape and dtype pair, or tensor
 metadata as primitive inference. A spec provides no physical strides or
 alignment. Rust callers use `?` on `layout()`, `stride()`, `strided_index()`
 and `storage_alignment()`. Storage length and bytes are zero, and storage
-sharing and contiguity predicates are false. The IR scope currently supports
-metadata inference only. Execution and data export reject abstract inputs.
+sharing and contiguity predicates are false. A manual IR scope supports
+metadata inference only. Use [make_ir](tensor-ir.md) to install a Pliron
+builder for the lifetime of the callback. Data export rejects abstract inputs.
 
 ### Automatic differentiation
 

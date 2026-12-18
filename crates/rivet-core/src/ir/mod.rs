@@ -1,0 +1,466 @@
+//! Trace typed primitive calls into Pliron and replay verified single-block functions.
+//! Context-bound handles never enter tensors or the frozen execution plan.
+mod dialect;
+pub(crate) mod rules;
+use crate::{
+    DiffValue, Error, OpId, OpParams, Result, Tensor, TensorId, TensorSpec,
+    TransformContext as Trace, TransformFrame,
+};
+use dialect::{Capture, Return, Slot, tensor_type};
+use pliron::{
+    builtin::{attributes::TypeAttr, ops::FuncOp, types::FunctionType},
+    context::{Context, Ptr},
+    ident,
+    linked_list::ContainsLinkedList,
+    op::Op,
+    operation::{Operation, verify_operation},
+    printable::Printable,
+    r#type::{TypeHandle, Typed},
+    value::Value,
+};
+use std::collections::HashMap;
+
+pub(crate) use rules::{IrRegistration, IrRule, declare};
+
+pub(crate) fn invalid(s: &str) -> Error {
+    Error::Ir(s.into())
+}
+
+/// Static staging policy for a registered primitive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IrKind {
+    Direct,
+    Unsupported,
+    Effectful,
+}
+impl IrKind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Unsupported => "unsupported",
+            Self::Effectful => "effectful",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Definition {
+    pub(crate) name: &'static str,
+    pub(crate) build: fn(&mut Context, Vec<TypeHandle>, Vec<Value>) -> Ptr<Operation>,
+    pub(crate) replay: fn(&[&Tensor], &OpParams) -> Result<Vec<Tensor>>,
+}
+
+/// A task-local Pliron function. Freeze it to share across threads.
+pub struct Program {
+    ctx: Context,
+    root: Ptr<Operation>,
+    inputs: Vec<TensorSpec>,
+    outputs: Vec<TensorSpec>,
+    constants: Vec<Tensor>,
+}
+
+pub(crate) struct Builder {
+    program: Program,
+    values: HashMap<usize, Value>,
+    captures: HashMap<TensorId, Value>,
+}
+
+fn infer(id: OpId, specs: &[TensorSpec], params: &OpParams) -> Result<Vec<TensorSpec>> {
+    let out = id
+        .primitive()
+        .abstract_eval(specs, &params.infer_options())?;
+    out.tensors
+        .into_iter()
+        .map(|v| {
+            v.concrete()
+                .ok_or_else(|| Error::Ir(format!("{id}: data-dependent shape")))
+        })
+        .collect()
+}
+
+/// Trace a callback once over storage-free inputs. Returned leaves retain their order.
+pub fn make_ir<O: DiffValue>(
+    f: impl FnOnce(&[Tensor]) -> Result<O>,
+    inputs: &[TensorSpec],
+) -> Result<Program> {
+    for x in inputs {
+        x.shape.checked_elem_count()?;
+    }
+    let builder = Builder::new(inputs);
+    let ((frame, results), builder) = Trace::build_ir(builder, |frame| {
+        let args = inputs
+            .iter()
+            .cloned()
+            .map(Tensor::abstract_tracer)
+            .collect::<Result<Vec<_>>>()?;
+        Trace::with_builder(frame, |b| {
+            let ctx = &b.program.ctx;
+            let block = b.program.entry();
+            b.values.extend(
+                args.iter()
+                    .map(|x| x.ir_value_id().expect("fresh IR value"))
+                    .zip(block.deref(ctx).arguments()),
+            );
+            Ok(())
+        })?;
+        Ok((frame, f(&args)?.tensors()))
+    })?;
+    builder.finish(frame, &results)
+}
+
+impl Builder {
+    fn new(specs: &[TensorSpec]) -> Self {
+        let mut ctx = Context::new();
+        let ty = FunctionType::get(
+            &ctx,
+            specs.iter().map(|s| tensor_type(&ctx, s)).collect(),
+            vec![],
+        );
+        let root = FuncOp::new(&mut ctx, ident!("main"), ty).get_operation();
+        Self {
+            program: Program {
+                ctx,
+                root,
+                inputs: specs.to_vec(),
+                outputs: vec![],
+                constants: vec![],
+            },
+            values: HashMap::new(),
+            captures: HashMap::new(),
+        }
+    }
+
+    fn resolve(&mut self, x: &Tensor, frame: TransformFrame) -> Result<Value> {
+        if let Some(owner) = x.trace_frame() {
+            if owner != frame {
+                return Err(invalid("cannot capture a tracer from another frame"));
+            }
+            return x
+                .ir_value_id()
+                .and_then(|i| self.values.get(&i))
+                .copied()
+                .ok_or_else(|| invalid("unbound IR input"));
+        }
+        if let Some(v) = self.captures.get(&x.id()) {
+            return Ok(*v);
+        }
+        let block = self.program.entry();
+        let ctx = &mut self.program.ctx;
+        let ty = tensor_type(ctx, x.spec());
+        let ptr = Operation::new(
+            ctx,
+            Capture::get_concrete_op_info(),
+            vec![ty],
+            vec![],
+            vec![],
+            0,
+        );
+        ptr.deref_mut(ctx)
+            .attributes
+            .set(ident!("slot"), Slot(self.program.constants.len()));
+        self.program.constants.push(x.clone());
+        ptr.insert_at_back(block, ctx);
+        let v = ptr.deref(ctx).get_result(0);
+        self.captures.insert(x.id(), v);
+        Ok(v)
+    }
+
+    fn emit(
+        frame: TransformFrame,
+        id: OpId,
+        xs: &[&Tensor],
+        params: OpParams,
+    ) -> Result<Vec<Tensor>> {
+        let def = id
+            .primitive()
+            .ir
+            .ok_or_else(|| invalid("missing dialect declaration"))?;
+        let specs: Vec<_> = xs.iter().map(|x| x.spec().clone()).collect();
+        let attrs = dialect::attributes(&params)?;
+        let results = infer(id, &specs, &params)?
+            .into_iter()
+            .map(Tensor::abstract_tracer)
+            .collect::<Result<Vec<_>>>()?;
+        Trace::with_builder(frame, |b| {
+            let args = xs
+                .iter()
+                .map(|x| b.resolve(x, frame))
+                .collect::<Result<_>>()?;
+            let block = b.program.entry();
+            let ctx = &mut b.program.ctx;
+            let types = results.iter().map(|x| tensor_type(ctx, x.spec())).collect();
+            let ptr = (def.build)(ctx, types, args);
+            ptr.deref_mut(ctx).attributes = attrs;
+            ptr.insert_at_back(block, ctx);
+            b.values.extend(
+                results
+                    .iter()
+                    .map(|x| x.ir_value_id().expect("fresh IR value"))
+                    .zip(ptr.deref(ctx).results()),
+            );
+            Ok(results)
+        })
+    }
+
+    fn finish(mut self, frame: TransformFrame, results: &[Tensor]) -> Result<Program> {
+        let values = results
+            .iter()
+            .map(|x| self.resolve(x, frame))
+            .collect::<Result<Vec<_>>>()?;
+        let block = self.program.entry();
+        let p = &mut self.program;
+        let ctx = &mut p.ctx;
+        let args = block
+            .deref(ctx)
+            .arguments()
+            .map(|v| v.get_type(ctx))
+            .collect();
+        let returns = values.iter().map(|v| v.get_type(ctx)).collect();
+        let ty = FunctionType::get(ctx, args, returns);
+        let func =
+            Operation::get_op::<FuncOp>(p.root, ctx).ok_or_else(|| invalid("expected function"))?;
+        func.set_attr_builtin_func_type(ctx, TypeAttr::new(ty.into()));
+        Operation::new(
+            ctx,
+            Return::get_concrete_op_info(),
+            vec![],
+            values,
+            vec![],
+            0,
+        )
+        .insert_at_back(block, ctx);
+        p.outputs = results.iter().map(|x| x.spec().clone()).collect();
+        p.verify()?;
+        Ok(self.program)
+    }
+}
+
+struct Step {
+    op: OpId,
+    inputs: Vec<usize>,
+    params: OpParams,
+    results: std::ops::Range<usize>,
+    release: Vec<usize>,
+}
+/// A verified, context-independent plan with immutable captured tensors.
+pub struct FrozenProgram {
+    inputs: usize,
+    specs: Vec<TensorSpec>,
+    constants: Vec<(usize, Tensor)>,
+    steps: Vec<Step>,
+    outputs: Vec<usize>,
+}
+
+impl Program {
+    fn entry(&self) -> Ptr<pliron::basic_block::BasicBlock> {
+        Operation::get_op::<FuncOp>(self.root, &self.ctx)
+            .expect("constructed function")
+            .get_entry_block(&self.ctx)
+    }
+    pub fn inputs(&self) -> &[TensorSpec] {
+        &self.inputs
+    }
+    pub fn outputs(&self) -> &[TensorSpec] {
+        &self.outputs
+    }
+    /// Diagnostic Pliron text. Captures reference slots in this program.
+    pub fn pliron_ir(&self) -> String {
+        self.root.deref(&self.ctx).disp(&self.ctx).to_string()
+    }
+    /// Check Pliron structural invariants and re-infer operation result types.
+    pub fn verify(&self) -> Result<()> {
+        self.freeze().map(drop)
+    }
+    /// Replay through typed primitive binding, preserving enclosing transforms.
+    pub fn eval(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+        self.freeze()?.eval(inputs)
+    }
+
+    /// Validate SSA and reconstruct the executable from Pliron's use-def chains.
+    pub fn freeze(&self) -> Result<FrozenProgram> {
+        let ctx = &self.ctx;
+        verify_operation(self.root, ctx).map_err(|e| Error::Ir(e.disp(ctx).to_string()))?;
+        let block = self.entry().deref(ctx);
+        let mut ids: HashMap<Value, usize> =
+            block.arguments().enumerate().map(|(i, v)| (v, i)).collect();
+        let mut plan = FrozenProgram {
+            inputs: self.inputs.len(),
+            specs: self.inputs.clone(),
+            constants: vec![],
+            steps: vec![],
+            outputs: vec![],
+        };
+        for ptr in block.iter(ctx) {
+            let op = ptr.deref(ctx);
+            let args = op
+                .operands()
+                .map(|v| {
+                    ids.get(&v)
+                        .copied()
+                        .ok_or_else(|| invalid("undefined operand"))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if Operation::get_op::<Return>(ptr, ctx).is_some() {
+                if !args.iter().map(|&i| &plan.specs[i]).eq(&self.outputs) {
+                    return Err(invalid("return signature mismatch"));
+                }
+                // Keep returned values alive even when returned repeatedly.
+                let mut live = vec![false; plan.specs.len()];
+                for &i in &args {
+                    live[i] = true;
+                }
+                for step in plan.steps.iter_mut().rev() {
+                    for i in step.results.clone().chain(step.inputs.iter().copied()) {
+                        if !std::mem::replace(&mut live[i], true) {
+                            step.release.push(i);
+                        }
+                    }
+                }
+                plan.outputs = args;
+                return Ok(plan);
+            }
+            let start = plan.specs.len();
+            let results = if Operation::get_op::<Capture>(ptr, ctx).is_some() {
+                let slot = op
+                    .attributes
+                    .get::<Slot>(&ident!("slot"))
+                    .ok_or_else(|| invalid("missing capture slot"))?;
+                let x = self
+                    .constants
+                    .get(slot.0)
+                    .ok_or_else(|| invalid("missing capture"))?;
+                plan.constants.push((start, x.clone()));
+                vec![x.spec().clone()]
+            } else {
+                let name = Operation::get_opid(ptr, ctx);
+                let id = name.name.to_string().parse::<OpId>()?;
+                let def = id
+                    .primitive()
+                    .ir
+                    .ok_or_else(|| invalid("unsupported IR operation"))?;
+                if name.to_string() != def.name {
+                    return Err(invalid("unexpected operation name"));
+                }
+                let params = dialect::decode(&op.attributes)?;
+                let specs: Vec<_> = args.iter().map(|&i| plan.specs[i].clone()).collect();
+                let results = infer(id, &specs, &params)?;
+                plan.steps.push(Step {
+                    op: id,
+                    inputs: args,
+                    params,
+                    results: start..start + results.len(),
+                    release: vec![],
+                });
+                results
+            };
+            if !op
+                .results()
+                .map(|v| v.get_type(ctx))
+                .eq(results.iter().map(|s| tensor_type(ctx, s)))
+            {
+                return Err(invalid("IR result type mismatch"));
+            }
+            ids.extend(op.results().enumerate().map(|(i, v)| (v, start + i)));
+            plan.specs.extend(results);
+        }
+        Err(invalid("missing return"))
+    }
+}
+
+impl FrozenProgram {
+    pub fn inputs(&self) -> &[TensorSpec] {
+        &self.specs[..self.inputs]
+    }
+    pub fn outputs(&self) -> impl Iterator<Item = &TensorSpec> {
+        self.outputs.iter().map(|&i| &self.specs[i])
+    }
+    /// Replay through typed primitive binding, preserving enclosing transforms.
+    pub fn eval(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+        if !inputs.iter().map(Tensor::spec).eq(self.inputs()) {
+            return Err(invalid("input shape, dtype or device mismatch"));
+        }
+        for x in inputs {
+            x.check_operand(Trace::current())?;
+        }
+        let mut env = vec![None; self.specs.len()];
+        for (v, x) in env.iter_mut().zip(inputs) {
+            *v = Some(x.clone())
+        }
+        for (i, x) in &self.constants {
+            env[*i] = Some(x.clone());
+        }
+        fn read(t: &Option<Tensor>) -> Result<&Tensor> {
+            t.as_ref().ok_or_else(|| invalid("unbound value"))
+        }
+        for step in &self.steps {
+            let args = step
+                .inputs
+                .iter()
+                .map(|&i| read(&env[i]))
+                .collect::<Result<Vec<_>>>()?;
+            let def = step
+                .op
+                .primitive()
+                .ir
+                .ok_or_else(|| invalid("missing replay rule"))?;
+            let result = (def.replay)(&args, &step.params)?;
+            if !result
+                .iter()
+                .map(Tensor::spec)
+                .eq(&self.specs[step.results.clone()])
+            {
+                return Err(invalid("replay result mismatch"));
+            }
+            for (i, t) in step.results.clone().zip(result) {
+                env[i] = Some(t);
+            }
+            for &i in &step.release {
+                env[i] = None;
+            }
+        }
+        self.outputs
+            .iter()
+            .map(|&i| read(&env[i]).cloned())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DType, Device, PRIMITIVES};
+    use pliron::{irfmt::parsers::spaced, parsable::parse_from_str};
+
+    #[test]
+    fn directly_staged_names_identify_the_registered_primitive() {
+        for p in &PRIMITIVES {
+            assert_eq!(p.ir.is_some(), p.ir_kind == IrKind::Direct);
+            if let Some(def) = p.ir {
+                assert_eq!(def.name, format!("rivet.{}", p.name));
+            }
+        }
+    }
+
+    #[test]
+    fn tensor_dialect_roundtrips_in_a_fresh_context() -> Result<()> {
+        let spec = TensorSpec::new((2, 3), DType::F32, Device::Cpu);
+        let p = make_ir(
+            |xs| {
+                xs[0]
+                    .reshape_infer(&[-1, 2])?
+                    .affine(-2., 0.25)?
+                    .sum_dims(&[-1], true)
+            },
+            &[spec],
+        )?;
+        let text = p.pliron_ir();
+        let mut ctx = Context::new();
+        let root = parse_from_str(spaced(Operation::top_level_parser()), &mut ctx, &text)
+            .map_err(|e| Error::Ir(e.disp(&ctx).to_string()))?;
+        let parsed = Program { ctx, root, ..p };
+        parsed.verify()?;
+        let x = Tensor::ones((2, 3), DType::F32, &Device::Cpu)?;
+        assert_eq!(parsed.eval(&[x])?[0].to_vec::<f32>()?, [-3.5; 3]);
+        Ok(())
+    }
+}

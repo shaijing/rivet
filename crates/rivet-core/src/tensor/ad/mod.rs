@@ -11,7 +11,7 @@ mod rules;
 
 use super::{
     TensorRepr,
-    ops::{Eager, PrimitiveInputs},
+    ops::Eager,
     tracer::{TraceValue, Tracer},
 };
 use crate::{Error, Result, Tensor, TransformContext as Context, TransformFrame};
@@ -34,20 +34,6 @@ pub(super) enum Tangent {
 }
 
 impl Tensor {
-    #[inline]
-    pub(in crate::tensor) fn check_operand(&self, frame: Option<TransformFrame>) -> Result<bool> {
-        let TensorRepr::Tracer(t) = &self.0.repr else {
-            return Ok(false);
-        };
-        if frame.is_none()
-            || matches!(t.value, TraceValue::Unresolved(_))
-            || !Context::contains(t.frame.id)
-        {
-            self.require_concrete()?;
-        }
-        Ok(frame == Some(t.frame))
-    }
-
     fn split_ad(&self, frame: TransformFrame) -> (&Self, Tangent) {
         match &self.0.repr {
             TensorRepr::Tracer(Tracer {
@@ -128,22 +114,29 @@ impl<Op: Eager<(), P>, P> PrimalRule<Op, (), P> for Independent {
 }
 impl<'a, Op, P, const N: usize> PrimalRule<Op, [&'a Tensor; N], P> for Zero
 where
-    Op: Eager<[&'a Tensor; N], P>,
+    Op: super::transform::Stage<[&'a Tensor; N], P>,
 {
     fn primal(
         op: Op,
         xs: [&'a Tensor; N],
         p: P,
     ) -> Result<<Op as Eager<[&'a Tensor; N], P>>::Output> {
+        // Strip only the current AD layer. An enclosing staging transform
+        // still needs the primal operation, even when the derivative is zero.
+        let frame = Context::current().ok_or(Error::NoTransformScope)?;
         let mut xs = xs;
+        let mut local = false;
+        for x in &xs {
+            local |= x.check_operand(Some(frame))?;
+        }
+        if local && Context::has_builder() {
+            return op.stage(xs, p, frame);
+        }
         for x in &mut xs {
-            while let Some(f) = x.trace_frame() {
-                x.check_operand(Some(f))?;
-                *x = match &x.0.repr {
-                    TensorRepr::Tracer(t) => t.primal().ok_or(Error::AbstractTracer(f.id))?,
-                    _ => unreachable!(),
-                };
-            }
+            *x = x.primal()?;
+        }
+        if xs.iter().any(|x| x.is_tracer()) {
+            return Context::with_parent(|| Self::primal(op, xs, p));
         }
         op.eager(xs, p)
     }
@@ -160,28 +153,5 @@ impl<Op: Eager<I, P>, I, P> PrimalRule<Op, I, P> for Composite {
     fn primal(op: Op, x: I, p: P) -> Result<Op::Output> {
         // Only audited decompositions can run with traced inputs.
         op.eager(x, p)
-    }
-}
-
-#[cold]
-pub(crate) fn dispatch<Op, I, P>(op: Op, inputs: I, params: P) -> Result<Op::Output>
-where
-    Op: Eager<I, P> + JvpRegistration + JetRegistration,
-    Op::Jet: JetRule<Op, I, P>,
-    Op::Rule: JvpRule<Op, I, P>,
-    I: PrimitiveInputs,
-{
-    let frame = Context::current().ok_or(Error::NoTransformScope)?;
-    if inputs.check(Some(frame))? {
-        use crate::TransformKind::*;
-        match frame.kind {
-            Jet => Op::Jet::apply_jet(op, inputs, params, frame, Context::jet_order()),
-            Jvp | Vjp => Op::Rule::apply(op, inputs, params, frame),
-            Ir => Err(Error::UnresolvedTracer(frame.id)),
-            Jit | Vmap => Err(invalid("no execution rule for this transform")),
-        }
-    } else {
-        // A closure may capture an outer tracer without using an inner input.
-        Context::with_parent(|| dispatch(op, inputs, params))
     }
 }

@@ -5,11 +5,11 @@ use crate::{bind, primitives};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Convert;
-    25: Copy => Tensor::copy, Transfer, Fixed(1) -> Tensor [] => preserve, Structured jvp(Linear);
-    26: Cast => Tensor::to_dtype as "cast" aliases ["to_dtype", "astype"], Transfer, Fixed(1) -> Tensor [dtype] => special, Structured jvp(Linear);
+    25: Copy => Tensor::copy, Transfer, Fixed(1) -> Tensor [] => preserve, Structured jvp(Linear) ir(Plain "rivet.copy");
+    26: Cast => Tensor::to_dtype as "cast" aliases ["to_dtype", "astype"], Transfer, Fixed(1) -> Tensor [dtype] => special, Structured jvp(Linear) ir(Cast "rivet.cast");
     184: CopyManyTo => Tensor::copy_many_to, Transfer, Variadic(0) -> List [device] => join, Output jvp(Custom) jet(Linear);
-    305: Contiguous => Tensor::contiguous, Transfer, Fixed(1) -> Tensor [] => preserve, Structured jvp(Linear);
-    306: ForceContiguous => Tensor::force_contiguous, Transfer, Fixed(1) -> Tensor [] => preserve, Structured jvp(Linear);
+    305: Contiguous => Tensor::contiguous, Transfer, Fixed(1) -> Tensor [] => preserve, Structured jvp(Linear) ir(Plain "rivet.contiguous");
+    306: ForceContiguous => Tensor::force_contiguous, Transfer, Fixed(1) -> Tensor [] => preserve, Structured jvp(Linear) ir(Plain "rivet.force_contiguous");
     312: ToDevice => Tensor::to_device, Transfer, Fixed(1) -> Tensor [device] => preserve, Structured jvp(Linear);
     313: CopyTo => Tensor::copy_to, Transfer, Fixed(1) -> Tensor [device] => preserve, Structured jvp(Linear);
 }

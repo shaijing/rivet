@@ -10,6 +10,11 @@ pub struct OpInfo {
 
 // "as" selects the canonical registry key. Aliases only affect name lookup.
 macro_rules! define_ops {
+    (@ir_kind InPlace $args:tt) => { $crate::IrKind::Effectful };
+    (@ir_kind $kind:ident [rng $(,$arg:ident)*]) => { $crate::IrKind::Effectful };
+    (@ir_kind $kind:ident [$first:ident $(,$arg:ident)*]) => { $crate::tensor::ops::define_ops!(@ir_kind $kind [$($arg),*]) };
+    (@ir_kind $kind:ident []) => { $crate::IrKind::Unsupported };
+    (@ir_kind $kind:ident $args:tt $codec:ident) => { $crate::IrKind::Direct };
     (@jet $strategy:ident $override:ident) => { $crate::tensor::ad::$override };
     (@jet Custom) => { compile_error!("custom JVP requires a static jet strategy") };
     (@jet $strategy:ident) => { $crate::tensor::ad::$strategy };
@@ -26,7 +31,14 @@ macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
-        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident) $(jet($jet:ident))?;)+) => {
+        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident) $(jet($jet:ident))? $(ir($codec:ident $wire:literal))?;)+) => {
+        mod ir_ops {
+            #[allow(unused_imports)]
+            use pliron::builtin::op_interfaces::{NOpdsInterface, NResultsInterface};
+            $(
+                $crate::ir::declare!($id $arity($($count),+) $output [$($codec $wire)?]);
+            )+
+        }
         $(
             impl $crate::tensor::ad::JetRegistration for $crate::primitives::$id {
                 type Jet = $crate::tensor::ops::define_ops!(@jet $strategy $($jet)?);
@@ -65,6 +77,8 @@ macro_rules! define_ops {
                     kind: OpKind::$kind,
                     jet_kind: <$crate::primitives::$id as $crate::tensor::ad::JetRegistration>::JET_KIND,
                     jvp_kind: $crate::JvpKind::$strategy,
+                    ir_kind: $crate::tensor::ops::define_ops!(@ir_kind $kind [$($param),*] $($codec)?),
+                    ir: <$crate::primitives::$id as $crate::ir::IrRegistration>::DEFINITION,
                     schema: OpSchema {
                         inputs: OpArity::$arity($($count),+),
                         output: OpOutput::$output,

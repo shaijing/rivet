@@ -8,13 +8,13 @@ use pyo3::{
 use rivet_core::{self as core, Tensor};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Structure {
+pub(super) enum Structure {
     Single,
     Tuple,
     List,
 }
 
-fn unpack(value: &Bound<'_, PyAny>) -> PyResult<(Structure, Vec<Tensor>)> {
+pub(super) fn unpack(value: &Bound<'_, PyAny>) -> PyResult<(Structure, Vec<Tensor>)> {
     if let Ok(t) = value.extract::<PyRef<'_, PyTensor>>() {
         return Ok((Structure::Single, vec![t.inner.clone()]));
     }
@@ -43,7 +43,7 @@ impl Structure {
         }
         Ok(values)
     }
-    fn pack(self, py: Python<'_>, values: Vec<Tensor>) -> PyResult<Py<PyAny>> {
+    pub(super) fn pack(self, py: Python<'_>, values: Vec<Tensor>) -> PyResult<Py<PyAny>> {
         let mut items = values.into_iter().map(PyTensor::from);
         match self {
             Self::Single => items
@@ -56,20 +56,20 @@ impl Structure {
     }
 }
 
-struct Callback<'a, 'py> {
+pub(super) struct Callback<'a, 'py> {
     f: &'a Bound<'py, PyAny>,
-    output: Structure,
+    pub(super) output: Structure,
     error: Option<PyErr>,
 }
 impl<'a, 'py> Callback<'a, 'py> {
-    fn new(f: &'a Bound<'py, PyAny>) -> Self {
+    pub(super) fn new(f: &'a Bound<'py, PyAny>) -> Self {
         Self {
             f,
             output: Structure::Single,
             error: None,
         }
     }
-    fn call(&mut self, xs: &[Tensor]) -> core::Result<Vec<Tensor>> {
+    pub(super) fn call(&mut self, xs: &[Tensor]) -> core::Result<Vec<Tensor>> {
         let result = PyTuple::new(self.f.py(), xs.iter().cloned().map(PyTensor::from))
             .and_then(|args| self.f.call1(args))
             .and_then(|y| unpack(&y));
@@ -83,7 +83,7 @@ impl<'a, 'py> Callback<'a, 'py> {
         self.output = kind;
         Ok(values)
     }
-    fn finish<T>(&mut self, result: core::Result<T>) -> PyResult<T> {
+    pub(super) fn finish<T>(&mut self, result: core::Result<T>) -> PyResult<T> {
         result.map_err(|e| self.error.take().unwrap_or_else(|| input_error(e)))
     }
 }

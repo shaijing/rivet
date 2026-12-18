@@ -1,0 +1,102 @@
+# Rivet Tensor Dialect
+
+`make_ir` runs a function once with storage-free inputs. It produces a
+single-block Pliron function with static tensor shapes. Use `verify()`
+to check SSA structure and re-infer result types. Use `freeze()` to get
+an immutable, thread-safe interpreter plan for repeated execution.
+
+## Python
+
+```python
+import rivet as rv
+
+bias = rv.Tensor.ones((4,))
+
+def forward(x, w):
+    y = (x @ w + bias).gelu()
+    return y, y.sum(-1, keepdim=True)
+
+p = rv.make_ir(forward, [((2, 3), "float32"), ((3, 4), "float32")])
+print(p.pliron_ir())
+p.verify()
+
+plan = p.freeze()
+x = rv.Tensor.ones((2, 3))
+w = rv.Tensor.ones((3, 4))
+y, total = plan(x, w)
+assert total.shape == (2, 1)
+```
+
+An input can be a tensor, its `spec()` dictionary, or a pair of shape and
+dtype. A tensor supplies only metadata. A list or tuple of specs becomes
+positional arguments. A callback can return one tensor or a flat list or
+tuple of tensors. Repeated results preserve their identity. Both program
+classes expose `inputs` and `outputs` as flat lists of specs and support
+`eval(*inputs)` and `__call__(*inputs)`.
+
+A live Python `Program` belongs to the tracing thread. Share the
+`FrozenProgram` across threads. It owns the captured tensors and can
+outlive the original function and Pliron context.
+
+## Rust
+
+```rust
+use rivet_core::{DType, Device, Result, Tensor, TensorSpec, make_ir};
+
+fn example() -> Result<()> {
+    let spec = TensorSpec::new((2, 3), DType::F32, Device::Cpu);
+    let program = make_ir(|xs| xs[0].sin()?.square(), &[spec])?;
+    program.verify()?;
+    let plan = program.freeze()?;
+    drop(program);
+
+    let x = Tensor::ones((2, 3), DType::F32, &Device::Cpu)?;
+    let ys = plan.eval(&[x])?;
+    assert_eq!(ys[0].dims(), &[2, 3]);
+    Ok(())
+}
+```
+
+The Rust callback accepts a tensor slice and returns a `Result<O>` where
+`O: DiffValue`. This trait flattens tensor results and imposes no
+differentiability requirement. Both execution APIs return `Vec<Tensor>`.
+
+## Dispatch and representation
+
+- `bind` keeps concrete calls on the eager path. For a traced operand,
+  `tensor::transform::dispatch` selects the owning frame. It temporarily
+  hides unrelated inner frames and restores them on return or unwind.
+- Each `make_ir` frame owns its builder. Inputs are block arguments.
+  An IR tracer holds a frame-local value number. Pliron handles stay in
+  the builder and program. Cross-frame captures and unbound abstract
+  inputs are rejected.
+- An `ir(Plain "rivet.sin")` declaration in `define_ops!` generates the
+  dialect operation, typed staging rule and typed replay call. Other
+  parameter codecs preserve axes, shapes, reduction settings, scalar
+  dtypes and exact bit patterns. The operation's `abstract_eval` produces
+  its SSA result types without selecting a backend.
+- `rivet.tensor` represents shape and element type. Device constraints are
+  checked against the program signature. Concrete tensors used with
+  traced operands are captured by identity. A `rivet.capture` slot refers
+  to the program's constant pool. The printed text alone cannot restore
+  captured data.
+- Freezing walks Pliron operands and results, validates their types,
+  numbers values, and determines when each temporary can be released.
+  Each evaluation allocates a fresh environment and replays typed calls
+  through `bind`. This supports outer differentiation and nested staging.
+  Execution still requires a backend for the selected dtype and device.
+
+## Coverage and limits
+
+Inspect `OpId::Sin.primitive().ir_kind` or `rv.Primitive("sin").ir_kind`.
+Direct operations include matrix products, elementwise functions, scalar
+arithmetic, casts, views, softmax and reductions including multi-result
+statistics. Unsupported primitives fail when they consume IR values.
+Random draws and exclusive updates are rejected during recording even
+when they have no traced inputs.
+
+Pure calls with only concrete operands may run during tracing. Host
+language side effects run once during the callback. Keep callbacks pure.
+A manual `TransformContext.scope("ir", ...)` has no builder. The current
+dialect provides no dynamic shapes, control-flow regions, StableHLO
+export or native code generation.

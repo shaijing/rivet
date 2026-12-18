@@ -4,6 +4,8 @@ pub mod backend;
 #[cfg(feature = "bench-internals")]
 pub mod bench;
 pub mod error;
+pub mod ir;
+pub use ir::{FrozenProgram, IrKind, Program, make_ir};
 pub mod tensor;
 
 #[cfg(feature = "cuda")]

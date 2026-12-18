@@ -3,6 +3,8 @@ use crate::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("IR: {0}")]
+    Ir(String),
     #[error("creating a tracer requires an active transform scope")]
     NoTransformScope,
     #[error("abstract tracer {0:?} has no primal or physical layout")]

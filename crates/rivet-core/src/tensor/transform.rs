@@ -1,4 +1,12 @@
 //! Scoped, thread-local state for composing tensor transformations.
+use super::{
+    ad::{JetRegistration, JetRule, JvpRegistration, JvpRule},
+    ops::{Eager, PrimitiveInputs},
+};
+use crate::{
+    Error, Result,
+    ir::{Builder, IrRegistration, IrRule},
+};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -38,12 +46,12 @@ pub struct TransformFrame {
     pub kind: TransformKind,
 }
 
-#[derive(Clone, Copy)]
 struct Entry {
     frame: TransformFrame,
     // Nonzero only during Taylor propagation.
     order: usize,
     next_ir_value: usize,
+    builder: Option<Box<Builder>>,
 }
 
 thread_local! {
@@ -91,10 +99,49 @@ impl TransformContext {
                 frame,
                 order,
                 next_ir_value: 0,
+                builder: None,
             })
         });
         let _restore = Restore::Pop;
         run(frame)
+    }
+
+    pub(crate) fn build_ir<R>(
+        builder: Builder,
+        run: impl FnOnce(TransformFrame) -> Result<R>,
+    ) -> Result<(R, Builder)> {
+        Self::enter(TransformKind::Ir, 0, |frame| {
+            STACK.with_borrow_mut(|s| {
+                s.last_mut().expect("active IR").builder = Some(Box::new(builder))
+            });
+            let result = run(frame)?;
+            let builder = STACK
+                .with_borrow_mut(|s| s.last_mut().and_then(|e| e.builder.take()))
+                .ok_or(Error::UnresolvedTracer(frame.id))?;
+            Ok((result, *builder))
+        })
+    }
+
+    pub(crate) fn with_builder<R>(
+        frame: TransformFrame,
+        run: impl FnOnce(&mut Builder) -> Result<R>,
+    ) -> Result<R> {
+        STACK.with_borrow_mut(|s| {
+            let b = s
+                .last_mut()
+                .filter(|e| e.frame == frame)
+                .and_then(|e| e.builder.as_deref_mut())
+                .ok_or(Error::UnresolvedTracer(frame.id))?;
+            run(b)
+        })
+    }
+
+    pub(super) fn has_builder() -> bool {
+        STACK.with_borrow(|s| s.last().is_some_and(|e| e.builder.is_some()))
+    }
+
+    pub(crate) fn recording() -> bool {
+        STACK.with_borrow(|s| s.iter().any(|e| e.builder.is_some()))
     }
 
     // Values are local to a single invocation. A nested trace has its own numbering.
@@ -143,7 +190,9 @@ impl TransformContext {
     /// Temporarily hide the innermost frame, for example while evaluating a
     /// rule's constituent operations. At the top level this simply runs the callback.
     pub fn with_parent<R>(run: impl FnOnce() -> R) -> R {
-        let _restore = STACK.with_borrow_mut(Vec::pop).map(Restore::Push);
+        let _restore = STACK
+            .with_borrow_mut(Vec::pop)
+            .map(|entry| Restore::Push(Some(entry)));
         run()
     }
 }
@@ -151,7 +200,7 @@ impl TransformContext {
 // Guards never escape the synchronous callback boundary, so restoration is LIFO.
 enum Restore {
     Pop,
-    Push(Entry),
+    Push(Option<Entry>),
 }
 
 impl Drop for Restore {
@@ -160,7 +209,49 @@ impl Drop for Restore {
             Self::Pop => {
                 stack.pop();
             }
-            Self::Push(frame) => stack.push(*frame),
+            Self::Push(frame) => stack.push(frame.take().expect("hidden frame")),
         });
+    }
+}
+/// A typed operation can also be staged while computing a primal whose
+/// derivative is zero. Keep the IR contract independent of differentiation.
+pub(crate) trait Stage<I, P>: Eager<I, P> {
+    fn stage(self, inputs: I, params: P, frame: TransformFrame) -> Result<Self::Output>;
+}
+impl<Op, I, P> Stage<I, P> for Op
+where
+    Op: Eager<I, P> + IrRegistration,
+    Op::Ir: IrRule<Op, I, P>,
+{
+    fn stage(self, inputs: I, params: P, frame: TransformFrame) -> Result<Self::Output> {
+        Op::Ir::apply_ir(self, inputs, params, frame)
+    }
+}
+
+#[cold]
+pub(crate) fn dispatch<Op, I, P>(op: Op, inputs: I, params: P) -> Result<Op::Output>
+where
+    Op: Stage<I, P> + JvpRegistration + JetRegistration,
+    Op::Jet: JetRule<Op, I, P>,
+    Op::Rule: JvpRule<Op, I, P>,
+    I: PrimitiveInputs,
+{
+    let frame = TransformContext::current().ok_or(Error::NoTransformScope)?;
+    if inputs.check(Some(frame))? {
+        use crate::TransformKind::*;
+        match frame.kind {
+            Jet => Op::Jet::apply_jet(op, inputs, params, frame, TransformContext::jet_order()),
+            Jvp | Vjp => Op::Rule::apply(op, inputs, params, frame),
+            // A manual IR scope provides abstract metadata but owns no builder.
+            Ir if !TransformContext::has_builder() => Err(Error::UnresolvedTracer(frame.id)),
+            Ir => op.stage(inputs, params, frame),
+            Jit | Vmap => Err(Error::InvalidArgument {
+                op: op.id().name(),
+                reason: "no execution rule for this transform",
+            }),
+        }
+    } else {
+        // A closure may capture an outer tracer without using an inner input.
+        TransformContext::with_parent(|| dispatch(op, inputs, params))
     }
 }
