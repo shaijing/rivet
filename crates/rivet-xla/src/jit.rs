@@ -118,7 +118,35 @@ impl<M: Clone> JitCache<M> {
         inputs: &[XlaBuffer],
         trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
     ) -> Result<(Vec<XlaBuffer>, M)> {
+        let entry = self.buffer_entry(inputs, trace)?;
+        let values = entry
+            .executable
+            .get_or_try_init(|| self.clients.compile(&entry.plan))?
+            .run_buffers(inputs)?;
+        Ok((values, entry.output.clone()))
+    }
+
+    pub fn run_buffers_donating(
+        &self,
+        inputs: &mut [XlaBuffer],
+        donate_argnums: &[usize],
+        trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
+    ) -> Result<(Vec<XlaBuffer>, M)> {
+        let entry = self.buffer_entry(inputs, trace)?;
+        let values = entry
+            .executable
+            .get_or_try_init(|| self.clients.compile(&entry.plan))?
+            .run_buffers_donating(inputs, donate_argnums)?;
+        Ok((values, entry.output.clone()))
+    }
+
+    fn buffer_entry(
+        &self,
+        inputs: &[XlaBuffer],
+        trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
+    ) -> Result<Arc<Specialization<M>>> {
         for (i, x) in inputs.iter().enumerate() {
+            x.buffer()?;
             let valid = match &self.clients {
                 Clients::Fixed(client) => x.matches(&client.target),
                 Clients::Automatic(_) => x.spec().device == inputs[0].spec().device,
@@ -128,12 +156,7 @@ impl<M: Clone> JitCache<M> {
             }
         }
         let specs = inputs.iter().map(|x| x.spec().clone()).collect();
-        let entry = self.specialize(specs, false, trace)?;
-        let values = entry
-            .executable
-            .get_or_try_init(|| self.clients.compile(&entry.plan))?
-            .run_buffers(inputs)?;
-        Ok((values, entry.output.clone()))
+        self.specialize(specs, false, trace)
     }
 
     fn specialize(
@@ -226,6 +249,21 @@ impl<F> Jit<F> {
         let (ys, ()) = self
             .cache
             .run_buffers(inputs, |xs| Ok(((self.f)(xs)?.tensors(), ())))?;
+        Ok(ys)
+    }
+    pub fn run_buffers_donating<O: DiffValue>(
+        &self,
+        inputs: &mut [XlaBuffer],
+        donate_argnums: &[usize],
+    ) -> Result<Vec<XlaBuffer>>
+    where
+        F: Fn(&[Tensor]) -> rivet_core::Result<O>,
+    {
+        let (ys, ()) = self
+            .cache
+            .run_buffers_donating(inputs, donate_argnums, |xs| {
+                Ok(((self.f)(xs)?.tensors(), ()))
+            })?;
         Ok(ys)
     }
     pub fn cache_info(&self) -> CacheInfo {

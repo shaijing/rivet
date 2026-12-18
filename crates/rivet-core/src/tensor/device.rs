@@ -144,12 +144,11 @@ impl Device {
         }
     }
 
-    /// Waits for work submitted to this device. CPU is already synchronous.
+    /// Waits for work submitted to this device. Native CPU is already synchronous.
     pub fn synchronize(&self) -> Result<()> {
-        // PJRT executions and uploads complete synchronously in this runtime.
         #[cfg(feature = "xla")]
-        if matches!(self, Self::Xla(_)) {
-            return Ok(());
+        if let Self::Xla(location) = self {
+            return crate::backend::xla::synchronize(*location);
         }
         match self.eager()? {
             EagerDevice::Cpu => CpuDevice.synchronize(),

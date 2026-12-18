@@ -51,3 +51,29 @@ fn cuda_resident_chain() -> Result<()> {
     assert_eq!(f.cache_info().misses, 0);
     chain(client, Device::xla_cuda(0))
 }
+
+#[test]
+fn donation_is_explicit_and_checks_ownership_before_launch() -> Result<()> {
+    let client = XlaClient::cpu()?;
+    let host = Tensor::from_slice(&[2f32, 3.], 2, &Device::Cpu)?;
+    let jit = client.jit(|xs| xs[0].add(&xs[1]));
+    let mut xs = [client.put(&host)?, client.put(&host)?];
+    let alias = xs[0].to_device_tensor()?;
+    assert!(matches!(
+        jit.run_buffers_donating(&mut xs, &[0]),
+        Err(Error::Donation(0, _))
+    ));
+    drop(alias);
+    assert!(!xs[0].is_donated());
+    let ys = jit.run_buffers_donating(&mut xs, &[0])?;
+    assert!(xs[0].is_donated());
+    assert!(matches!(xs[0].to_bytes(), Err(Error::Donated)));
+    assert_eq!(xs[1].to_tensor()?.to_vec::<f32>()?, [2., 3.]);
+    let pending = ys[0].to_device_tensor()?.square()?;
+    pending.block_until_ready()?;
+    assert!(pending.is_ready()?);
+    client.synchronize()?;
+    assert!(ys[0].is_ready()?);
+    assert_eq!(pending.cpu()?.to_vec::<f32>()?, [16., 36.]);
+    Ok(())
+}

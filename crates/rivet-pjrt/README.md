@@ -3,7 +3,7 @@
 Run static StableHLO modules on one CPU or CUDA 13 device through
 `ryft-pjrt`. The crate builds independently of Rivet tensors and CubeCL.
 It handles PJRT initialization, device selection, signature validation,
-byte transfers and synchronous execution. Use [rivet-xla](../rivet-xla)
+byte transfers and asynchronous execution. Use [rivet-xla](../rivet-xla)
 for Rivet Tensor conversion, tracing, JIT and compilation caches.
 
 ```rust
@@ -31,7 +31,15 @@ Host payloads use dense row-major layout and native byte order.
 `BufferSpec` describes the dimensions and element type. Scalars have
 empty dimensions. Buffers are immutable and share their allocation on clone.
 Pass results directly into another executable on the same PJRT device.
-`to_bytes()` copies the contents to the host.
+`is_ready()` polls the producer and `block_until_ready()` waits for completion.
+`to_bytes()` waits before copying the contents to the host. Use
+`client.device().synchronize()` for a barrier across earlier device work.
+
+`run_buffers_donating(inputs, &[0])` moves the vector into the launch and
+allows PJRT to reuse the first allocation. Donated buffers must be uniquely
+owned. Clone any non-donated buffers you want to keep. The module must
+declare compatible aliases such as `%x: tensor<i32> {tf.aliasing_output = 0 : i32}`.
+The higher-level `rivet-xla` API builds these aliases automatically.
 
 Run CPU tests from the workspace root with
 `cargo test -p rivet-pjrt -j 12 --lib --tests`. For CUDA, follow the

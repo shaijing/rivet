@@ -10,6 +10,7 @@ fn error(err: xla::Error) -> PyErr {
     match err {
         xla::Error::Tensor(e) => input_error(e),
         xla::Error::Signature(_)
+        | xla::Error::Donation(..)
         | xla::Error::BufferInput(_)
         | xla::Error::Input(_)
         | xla::Error::ByteLength { .. }
@@ -20,11 +21,24 @@ fn error(err: xla::Error) -> PyErr {
     }
 }
 
-#[pyclass(module = "rivet", frozen)]
+#[pyclass(module = "rivet")]
 struct XlaBuffer(xla::XlaBuffer);
 
 #[pymethods]
 impl PyTensor {
+    fn is_ready(&self, py: Python<'_>) -> PyResult<bool> {
+        py.detach(|| self.inner.is_ready()).map_err(input_error)
+    }
+
+    fn block_until_ready<'py>(
+        slf: PyRef<'py, Self>,
+        py: Python<'py>,
+    ) -> PyResult<PyRef<'py, Self>> {
+        let x = slf.inner.clone();
+        py.detach(|| x.block_until_ready()).map_err(input_error)?;
+        Ok(slf)
+    }
+
     /// Share an exact PJRT allocation or pack the view on its current XLA device.
     fn to_pjrt_buffer(&self, py: Python<'_>) -> PyResult<XlaBuffer> {
         let buffer = py
@@ -36,6 +50,21 @@ impl PyTensor {
 
 #[pymethods]
 impl XlaBuffer {
+    fn is_donated(&self) -> bool {
+        self.0.is_donated()
+    }
+    fn is_ready(&self) -> PyResult<bool> {
+        self.0.is_ready().map_err(error)
+    }
+    fn block_until_ready<'py>(
+        slf: PyRef<'py, Self>,
+        py: Python<'py>,
+    ) -> PyResult<PyRef<'py, Self>> {
+        let x = &slf.0;
+        py.detach(|| x.block_until_ready()).map_err(error)?;
+        Ok(slf)
+    }
+
     fn spec<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         spec_dict(py, self.0.spec())
     }
@@ -68,7 +97,13 @@ impl XlaBuffer {
     }
 }
 
-fn buffer_args(inputs: &Bound<'_, PyTuple>) -> PyResult<Vec<xla::XlaBuffer>> {
+// Keep an exclusive Python borrow on each donor while the GIL is released.
+// Validation and tracing failures restore handles that Rust did not consume.
+fn with_buffers<T>(
+    inputs: &Bound<'_, PyTuple>,
+    indices: &[usize],
+    run: impl FnOnce(&mut [xla::XlaBuffer]) -> PyResult<T>,
+) -> PyResult<T> {
     let mut values = inputs.clone().into_any();
     if inputs.len() == 1 {
         let first = inputs.get_item(0)?;
@@ -76,10 +111,45 @@ fn buffer_args(inputs: &Bound<'_, PyTuple>) -> PyResult<Vec<xla::XlaBuffer>> {
             values = first;
         }
     }
-    values
+    let handles = values
         .try_iter()?
-        .map(|v| Ok(v?.extract::<PyRef<'_, XlaBuffer>>()?.0.clone()))
-        .collect()
+        .map(|v| v?.cast_into::<XlaBuffer>().map_err(PyErr::from))
+        .collect::<PyResult<Vec<_>>>()?;
+    let mut donors = Vec::with_capacity(indices.len());
+    for &i in indices {
+        let h = handles
+            .get(i)
+            .ok_or_else(|| PyValueError::new_err("invalid donation index"))?;
+        if handles.iter().filter(|other| other.is(h)).count() != 1
+            || donors.iter().any(|(j, _)| *j == i)
+        {
+            return Err(PyValueError::new_err("duplicate donation input"));
+        }
+        let donor = h.try_borrow_mut()?;
+        if donor.0.is_donated() {
+            return Err(error(xla::Error::Donated));
+        }
+        donors.push((i, donor));
+    }
+    let mut buffers = handles
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            if let Some((_, donor)) = donors.iter().find(|(j, _)| *j == i) {
+                Ok(donor.0.clone())
+            } else {
+                Ok(h.try_borrow()?.0.clone())
+            }
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    for (i, donor) in &mut donors {
+        buffers[*i] = donor.0.take().map_err(error)?;
+    }
+    let result = run(&mut buffers);
+    for (i, mut donor) in donors {
+        std::mem::swap(&mut buffers[i], &mut donor.0);
+    }
+    result
 }
 
 #[pyclass(module = "rivet", frozen)]
@@ -93,6 +163,10 @@ struct XlaExecutable {
 
 #[pymethods]
 impl XlaClient {
+    fn synchronize(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| self.0.synchronize()).map_err(error)
+    }
+
     #[staticmethod]
     fn cpu(py: Python<'_>) -> PyResult<Self> {
         py.detach(xla::XlaClient::cpu).map(Self).map_err(error)
@@ -215,15 +289,19 @@ impl XlaExecutable {
             .map(|s| spec_dict(py, s))
             .collect()
     }
-    #[pyo3(signature=(*inputs))]
-    fn run_buffers(&self, inputs: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
-        let xs = buffer_args(inputs)?;
-        let ys = inputs
-            .py()
-            .detach(|| self.inner.run_buffers(&xs))
-            .map_err(error)?;
-        self.output
-            .pack_items(inputs.py(), ys.into_iter().map(XlaBuffer))
+    #[pyo3(signature=(*inputs, donate_argnums=None))]
+    fn run_buffers(
+        &self,
+        inputs: &Bound<'_, PyTuple>,
+        donate_argnums: Option<Vec<usize>>,
+    ) -> PyResult<Py<PyAny>> {
+        let indices = donate_argnums.as_deref().unwrap_or_default();
+        let py = inputs.py();
+        let ys = with_buffers(inputs, indices, |xs| {
+            py.detach(|| self.inner.run_buffers_donating(xs, indices))
+                .map_err(error)
+        })?;
+        self.output.pack_items(py, ys.into_iter().map(XlaBuffer))
     }
 
     #[pyo3(signature=(*inputs))]
@@ -295,16 +373,23 @@ impl Jit {
         output.pack(inputs.py(), ys)
     }
 
-    #[pyo3(signature=(*inputs))]
-    fn run_buffers(&self, inputs: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
-        let xs = buffer_args(inputs)?;
-        let mut callback_error = None;
-        let result = inputs.py().detach(|| {
-            self.cache
-                .run_buffers(&xs, |ts| self.trace(ts, &mut callback_error))
-        });
-        let (ys, output) = result.map_err(|e| callback_error.unwrap_or_else(|| error(e)))?;
-        output.pack_items(inputs.py(), ys.into_iter().map(XlaBuffer))
+    #[pyo3(signature=(*inputs, donate_argnums=None))]
+    fn run_buffers(
+        &self,
+        inputs: &Bound<'_, PyTuple>,
+        donate_argnums: Option<Vec<usize>>,
+    ) -> PyResult<Py<PyAny>> {
+        let indices = donate_argnums.as_deref().unwrap_or_default();
+        let py = inputs.py();
+        let (ys, output) = with_buffers(inputs, indices, |xs| {
+            let mut callback_error = None;
+            let result = py.detach(|| {
+                self.cache
+                    .run_buffers_donating(xs, indices, |ts| self.trace(ts, &mut callback_error))
+            });
+            result.map_err(|e| callback_error.unwrap_or_else(|| error(e)))
+        })?;
+        output.pack_items(py, ys.into_iter().map(XlaBuffer))
     }
 }
 

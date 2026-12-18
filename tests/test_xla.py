@@ -639,3 +639,69 @@ def test_xla_extended_lowerings(platform):
         [v * 0.5 * math.erfc(-v / math.sqrt(2)) for v in data],
         rtol=1e-12,
     )
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_async_buffer_donation(platform):
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    host = rv.Tensor([1.0, 2.0, 3.0, 4.0], dtype="float32")
+    step = client.jit(lambda x, y: x + y)
+    x, y = client.put(host), client.put(host)
+    for i in range(16):
+        old = x
+        x = step.run_buffers(old, y, donate_argnums=(0,))
+        assert old.is_donated()
+        assert not y.is_donated()
+        if i == 0:
+            misses = client.cache_info().misses
+            with pytest.raises(RuntimeError, match="donated"):
+                old.to_bytes()
+            with pytest.raises(RuntimeError, match="donated"):
+                step.run_buffers(old, y)
+    assert client.cache_info().misses == misses
+    assert step.cache_info().misses == 1
+    assert isinstance(x.is_ready(), bool)
+    view = x.to_device_tensor().reshape((2, 2)).t()
+    assert view.block_until_ready() is view
+    assert view.is_ready()
+    assert x.block_until_ready() is x
+    assert x.is_ready()
+    np.testing.assert_array_equal(x.to_tensor().numpy(), host.numpy() * 17)
+    z = step.run_buffers([x, y])
+    client.synchronize()
+    assert z.is_ready()
+    np.testing.assert_array_equal(z.to_tensor().numpy(), host.numpy() * 18)
+    np.testing.assert_array_equal(y.to_tensor().numpy(), host.numpy())
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_donation_validation_and_multiple_outputs(platform):
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    host = rv.Tensor([1.0, 2.0, 3.0], dtype="float32")
+    exe = client.compile(rv.make_ir(lambda a, b: (a.sum(), a + b, a - b), [host, host]))
+    x, y = client.put(host), client.put(host)
+    for indices in ((0, 0), (0, 2)):
+        with pytest.raises(ValueError):
+            exe.run_buffers(x, y, donate_argnums=indices)
+    with pytest.raises(ValueError, match="duplicate"):
+        exe.run_buffers(x, x, donate_argnums=[0])
+    alias = y.to_device_tensor()
+    with pytest.raises(ValueError, match="shared"):
+        exe.run_buffers(x, y, donate_argnums=[0, 1])
+    assert not x.is_donated() and not y.is_donated()
+    np.testing.assert_array_equal(alias.cpu().numpy(), host.numpy())
+    del alias
+    with pytest.raises(ValueError, match="no matching output"):
+        client.jit(lambda a: a.sum()).run_buffers(x, donate_argnums=[0])
+
+    def bad_trace(a):
+        raise LookupError("test tracing failure")
+
+    with pytest.raises(LookupError, match="test tracing failure"):
+        client.jit(bad_trace).run_buffers(x, donate_argnums=[0])
+    assert not x.is_donated()
+    total, add, sub = exe.run_buffers(x, y, donate_argnums=[1, 0])
+    assert x.is_donated() and y.is_donated()
+    assert total.to_tensor().item() == 6
+    np.testing.assert_array_equal(add.to_tensor().numpy(), host.numpy() * 2)
+    np.testing.assert_array_equal(sub.to_tensor().numpy(), np.zeros(3))

@@ -1,14 +1,17 @@
-//! Synchronous CPU and CUDA execution of static StableHLO modules.
+//! Asynchronous CPU and CUDA execution of static StableHLO modules.
 //! No dependency on Rivet tensors, tracing, or kernel backends.
 use ryft_pjrt::{
-    Client, ClientOptions, ExecutionDeviceInputs, ExecutionInput, LoadedExecutable,
+    Client, ClientOptions, ExecutionDeviceInputs, ExecutionFence, ExecutionInput, LoadedExecutable,
     Program as PjrtProgram, load_cpu_plugin,
     protos::{
         CompilationOptions, ComputationDeviceAssignment, DeviceAssignment,
         ExecutableCompilationOptions,
     },
 };
-use std::sync::LazyLock;
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+};
 mod buffer;
 mod signature;
 pub use buffer::{BufferSpec, PjrtBuffer, PjrtDType};
@@ -33,6 +36,8 @@ pub enum Error {
     Arity { expected: usize, actual: usize },
     #[error("buffer input {0} must match the PJRT target, shape and dtype")]
     BufferInput(usize),
+    #[error("input {0} must be a unique, unrepeated buffer for donation")]
+    Donation(usize),
     #[error("invalid StableHLO signature: {0}")]
     Signature(&'static str),
     #[error("unexpected PJRT result: {0}")]
@@ -68,6 +73,57 @@ static CUDA: LazyLock<std::result::Result<Client<'static>, ryft_pjrt::Error>> =
             ..Default::default()
         }))
     });
+
+// Device barriers include work from other clients and dropped outputs.
+// Keep only completion events, never input/output buffers or executables.
+#[derive(Default)]
+struct Pending {
+    sequence: u64,
+    work: Vec<(u64, ExecutionFence)>,
+}
+static PENDING: LazyLock<Mutex<HashMap<PjrtDevice, Pending>>> = LazyLock::new(Default::default);
+
+impl PjrtDevice {
+    fn track(self, fence: &ExecutionFence) {
+        if matches!(fence.is_ready(), Ok(true)) {
+            return;
+        }
+        let mut devices = PENDING.lock().unwrap();
+        let pending = devices.entry(self).or_default();
+        pending.sequence += 1;
+        if pending.sequence.is_multiple_of(32) {
+            pending
+                .work
+                .retain(|(_, f)| !matches!(f.is_ready(), Ok(true)));
+        }
+        pending.work.push((pending.sequence, fence.clone()));
+    }
+
+    /// Wait for previously submitted operations, including dropped results.
+    pub fn synchronize(self) -> Result<()> {
+        // Concurrent barriers must see each other's unfinished work. Snapshot
+        // under the lock, then retire only this generation, even on failure.
+        let (sequence, fences) = {
+            let devices = PENDING.lock().unwrap();
+            let Some(pending) = devices.get(&self) else {
+                return Ok(());
+            };
+            (
+                pending.sequence,
+                pending
+                    .work
+                    .iter()
+                    .map(|(_, f)| f.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let result = ExecutionFence::join(fences).block_until_ready();
+        if let Some(queue) = PENDING.lock().unwrap().get_mut(&self) {
+            queue.work.retain(|(id, _)| *id > sequence);
+        }
+        result.map_err(Error::Runtime)
+    }
+}
 
 /// A single-device target on a shared PJRT client.
 #[derive(Clone)]
@@ -171,7 +227,7 @@ impl PjrtClient {
     }
 }
 
-/// Single-device program. Inputs remain valid after execution.
+/// Single-device program. Dispatch returns buffers without waiting for completion.
 pub struct PjrtExecutable {
     target: PjrtClient,
     executable: LoadedExecutable<'static>,
@@ -211,6 +267,43 @@ impl PjrtExecutable {
             }
             args.push(ExecutionInput::from(x.inner.clone()));
         }
+        self.dispatch(args)
+    }
+
+    /// Transfer ownership of selected, unique buffers to PJRT. The compiled
+    /// module must declare matching input/output aliases to enable reuse.
+    pub fn run_buffers_donating(
+        &self,
+        inputs: Vec<PjrtBuffer>,
+        donate_argnums: &[usize],
+    ) -> Result<Vec<PjrtBuffer>> {
+        if inputs.len() != self.inputs.len() {
+            return Err(Error::Arity {
+                expected: self.inputs.len(),
+                actual: inputs.len(),
+            });
+        }
+        let mut flags = vec![false; inputs.len()];
+        for &i in donate_argnums {
+            if i >= inputs.len() || flags[i] || !inputs[i].is_unique() {
+                return Err(Error::Donation(i));
+            }
+            flags[i] = true;
+        }
+        let mut args = Vec::with_capacity(inputs.len());
+        for (i, (x, donatable)) in inputs.into_iter().zip(flags).enumerate() {
+            if !x.belongs_to(&self.target) || x.spec() != &self.inputs[i] {
+                return Err(Error::BufferInput(i));
+            }
+            args.push(ExecutionInput {
+                buffer: x.inner,
+                donatable,
+            });
+        }
+        self.dispatch(args)
+    }
+
+    fn dispatch(&self, args: Vec<ExecutionInput<'static>>) -> Result<Vec<PjrtBuffer>> {
         let execution = self.executable.execute(
             vec![ExecutionDeviceInputs::from(args.as_slice())],
             vec![],
@@ -221,7 +314,11 @@ impl PjrtExecutable {
             None,
             &[],
         )?;
-        let results = execution.block_until_ready()?;
+        let (results, fence) = execution.into_parts();
+        self.device().track(&fence);
+        if self.outputs.is_empty() {
+            fence.block_until_ready()?;
+        }
         let Ok([result]) = <[_; 1]>::try_from(results) else {
             return Err(Error::Output("expected one device result"));
         };
@@ -232,7 +329,99 @@ impl PjrtExecutable {
             .outputs
             .into_iter()
             .zip(&self.outputs)
-            .map(|(b, s)| self.target.wrap(b, s.clone()))
+            .map(|(b, s)| self.target.wrap(b, s.clone(), fence.clone()))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_returns_before_a_control_dependency_is_released() -> Result<()> {
+        use std::{
+            sync::{Arc, mpsc},
+            time::Duration,
+        };
+        let client = PjrtClient::cpu()?;
+        let exe = client.compile_stablehlo(
+            r#"module {
+            func.func @main(%x: tensor<65536xi32>) -> tensor<65536xi32> {
+                %y = stablehlo.add %x, %x : tensor<65536xi32>
+                return %y : tensor<65536xi32>
+            }
+        }"#,
+        )?;
+        let spec = exe.inputs()[0].clone();
+        let x = client.put_bytes(&1i32.to_ne_bytes().repeat(65536), spec.clone())?;
+        let (buffer, release) = Arc::try_unwrap(x.inner)
+            .ok()
+            .unwrap()
+            .donate_with_control_dependency()?;
+        let fence = ExecutionFence::new(vec![buffer.ready()?]);
+        let x = client.wrap(buffer, spec.clone(), fence)?;
+        assert!(!x.is_ready()?);
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            tx.send(exe.run_buffers(&[x])).unwrap();
+        });
+        let result = rx.recv_timeout(Duration::from_secs(5));
+        let pending = result
+            .as_ref()
+            .is_ok_and(|r| r.as_ref().is_ok_and(|ys| !ys[0].is_ready().unwrap()));
+        release(None);
+        worker.join().unwrap();
+        let ys = result.expect("launch blocked on its input")?;
+        assert!(pending);
+        client.device().synchronize()?;
+        assert!(ys[0].is_ready()?);
+        assert_eq!(ys[0].to_bytes()?, 2i32.to_ne_bytes().repeat(65536));
+
+        // A failed pending buffer must report the same error to every
+        // observer. A device barrier retires that failure exactly once.
+        let raw = Arc::try_unwrap(ys.into_iter().next().unwrap().inner)
+            .ok()
+            .unwrap();
+        let (failed, release) = raw.donate_with_control_dependency()?;
+        let fence = ExecutionFence::new(vec![failed.ready()?]);
+        client.device().track(&fence);
+        let failed = client.wrap(failed, spec, fence)?;
+        release(Some(ryft_pjrt::Error::aborted("injected failure")));
+        assert!(failed.block_until_ready().is_err());
+        assert!(failed.to_bytes().is_err());
+        assert!(client.device().synchronize().is_err());
+        client.device().synchronize()?;
+        Ok(())
+    }
+
+    #[test]
+    fn donation_reuses_an_aliased_allocation() -> Result<()> {
+        let mut clients = vec![PjrtClient::cpu()?];
+        if PjrtClient::cuda_device_count()? > 0 {
+            clients.push(PjrtClient::cuda(0)?);
+        }
+        for client in clients {
+            let exe = client.compile_stablehlo(r#"module {
+                func.func @main(%x: tensor<1024xi32> {tf.aliasing_output = 0 : i32}) -> tensor<1024xi32> {
+                    %y = stablehlo.add %x, %x : tensor<1024xi32>
+                    return %y : tensor<1024xi32>
+                }
+            }"#)?;
+            let x = client.put_bytes(&3i32.to_ne_bytes().repeat(1024), exe.inputs()[0].clone())?;
+            assert!(matches!(
+                exe.run_buffers_donating(vec![x.clone()], &[0]),
+                Err(Error::Donation(0))
+            ));
+            x.block_until_ready()?;
+            // SAFETY: compare synchronized device addresses only, never dereference.
+            let address = unsafe { x.inner.unsafe_pointer()? };
+            let ys = exe.run_buffers_donating(vec![x], &[0])?;
+            ys[0].block_until_ready()?;
+            // SAFETY: the output is ready and remains alive during the query.
+            assert_eq!(unsafe { ys[0].inner.unsafe_pointer()? }, address);
+            assert_eq!(ys[0].to_bytes()?, 6i32.to_ne_bytes().repeat(1024));
+        }
+        Ok(())
     }
 }

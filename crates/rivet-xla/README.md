@@ -333,9 +333,9 @@ and layout. Python's `ExclusiveTensor(t.cpu())` creates a private dense copy.
 ## Device-resident PJRT buffers
 
 Use `put` once and pass the returned immutable `XlaBuffer` to
-`run_buffers` on a compiled executable or a JIT function. Each call waits
-for completion and leaves the results on the selected PJRT device. Only
-`to_tensor()` downloads the result to a CPU tensor.
+`run_buffers` on a compiled executable or a JIT function. Calls return device buffers as soon as PJRT
+accepts the work. You can immediately feed these buffers to the next call.
+`to_tensor()` waits and downloads the result to a CPU tensor.
 
 ```python
 import rivet as rv
@@ -381,6 +381,44 @@ These methods can be combined with `compile_stablehlo` and `run_buffers`
 without constructing a Rivet Tensor. The client device is available as
 `client.device` in Python and `client.device()` in Rust.
 
+### Readiness and donation
+
+`is_ready()` polls an XLA tensor or buffer. `block_until_ready()` waits for
+its producer and reports deferred errors without copying data to the host.
+In Python it returns the same object. Use `client.synchronize()` to wait for
+all earlier launches on that PJRT device, including results already dropped.
+For timing, wait on the last output before stopping the clock.
+
+By default all inputs remain usable. To let XLA overwrite a buffer, pass
+its zero-based index in `donate_argnums` on a JIT or compiled executable.
+
+```python
+import rivet as rv
+
+client = rv.XlaClient.cpu()
+step = client.jit(lambda state, delta: state + delta)
+host = rv.Tensor([1.0, 2.0], dtype="float32")
+state, delta = client.put(host), client.put(host)
+for _ in range(10):
+    state = step.run_buffers(state, delta, donate_argnums=(0,))
+state.block_until_ready()
+assert state.to_tensor().numpy().tolist() == [11.0, 22.0]
+```
+
+The equivalent Rust call is `step.run_buffers_donating(&mut inputs, &[0])?`.
+Check `inputs[0].is_donated()` after the call. Both APIs require unique
+ownership of each donor. A live tensor view, buffer clone or repeated
+argument prevents donation. Each donor must have a distinct output with
+the same shape and dtype. Rivet matches these in input and output order.
+Validation and compilation failures preserve the inputs. At launch the
+donor handle becomes unusable even if execution later fails. The compiler
+decides whether the allocation can be reused. Other inputs stay valid.
+
+Each donation set has a separate cached executable with input/output
+aliases. Standalone MLIR requires a plain `func.func @main(...)` signature
+with flat tensor arguments and no existing argument attributes. Donation
+is explicit on `XlaBuffer` calls. Ordinary tensor calls preserve their inputs.
+
 ## Execution contract
 
 - Compilation verifies the static signature and lowers through StableHLO.
@@ -388,9 +426,10 @@ without constructing a Rivet Tensor. The client device is available as
 - Calls require concrete tensors matching the input shape, dtype and device.
   Trace differentiation before compilation. Python preserves single, tuple
   and list results. Rust returns flat vectors in signature order.
-- Calls are synchronous. Matching XLA tensor signatures reuse PJRT buffers
-  directly. Native CPU inputs are packed as needed. Transfers between CubeCL
-  and PJRT currently stage through host memory.
+- Matching XLA tensor signatures reuse PJRT buffers directly and may
+  return pending results. Host outputs wait for the download. Native CPU
+  inputs are packed as needed. Transfers between CubeCL and PJRT currently
+  stage through host memory.
 - Each platform initializes a shared client once per process. GPU allocation
   grows on demand with a BFC memory fraction of 0.75. A failed initialization
   is cached for that process. Restart after correcting plugin paths.

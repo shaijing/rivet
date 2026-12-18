@@ -1,4 +1,4 @@
-use super::{Result, Target};
+use super::{Error, Result, Target};
 use rivet_core::{DType, Device, Tensor, TensorSpec};
 use rivet_pjrt::{BufferSpec, PjrtBuffer};
 use std::borrow::Cow;
@@ -10,7 +10,7 @@ pub(super) fn host_spec(spec: &BufferSpec) -> TensorSpec {
 /// Immutable, reusable PJRT storage.
 #[derive(Clone)]
 pub struct XlaBuffer {
-    pub(super) inner: PjrtBuffer,
+    pub(super) inner: Option<PjrtBuffer>,
     spec: TensorSpec,
 }
 
@@ -18,12 +18,32 @@ impl XlaBuffer {
     pub fn spec(&self) -> &TensorSpec {
         &self.spec
     }
+    pub(super) fn buffer(&self) -> Result<&PjrtBuffer> {
+        self.inner.as_ref().ok_or(Error::Donated)
+    }
+    pub fn is_donated(&self) -> bool {
+        self.inner.is_none()
+    }
+    pub fn is_ready(&self) -> Result<bool> {
+        Ok(self.buffer()?.is_ready()?)
+    }
+    pub fn block_until_ready(&self) -> Result<()> {
+        Ok(self.buffer()?.block_until_ready()?)
+    }
+
+    /// Move this handle, leaving only metadata behind.
+    pub fn take(&mut self) -> Result<Self> {
+        Ok(Self {
+            spec: self.spec.clone(),
+            inner: Some(self.inner.take().ok_or(Error::Donated)?),
+        })
+    }
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        Ok(self.inner.to_bytes()?)
+        Ok(self.buffer()?.to_bytes()?)
     }
     /// Borrow the same allocation through an ordinary Rivet tensor.
     pub fn to_device_tensor(&self) -> Result<Tensor> {
-        Ok(Tensor::from_pjrt_buffer(self.inner.clone())?)
+        Ok(Tensor::from_pjrt_buffer(self.buffer()?.clone())?)
     }
     /// Materialize an independent native CPU tensor.
     pub fn to_tensor(&self) -> Result<Tensor> {
@@ -31,12 +51,14 @@ impl XlaBuffer {
     }
 
     pub(super) fn matches(&self, target: &Target) -> bool {
-        self.inner.belongs_to(&target.client)
+        self.inner
+            .as_ref()
+            .is_some_and(|b| b.belongs_to(&target.client))
     }
 }
 
 impl Target {
-    /// Borrow complete device inputs for the duration of a synchronous call.
+    /// Borrow complete device inputs until PJRT accepts the launch.
     /// Only uploads and packed views need an owned temporary buffer.
     pub(super) fn input<'a>(&self, x: &'a Tensor) -> Result<Cow<'a, PjrtBuffer>> {
         if x.device() == &self.device {
@@ -68,7 +90,10 @@ impl From<PjrtBuffer> for XlaBuffer {
             inner.spec().dtype.into(),
             inner.device().into(),
         );
-        XlaBuffer { inner, spec }
+        XlaBuffer {
+            inner: Some(inner),
+            spec,
+        }
     }
 }
 

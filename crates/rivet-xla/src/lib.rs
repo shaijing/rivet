@@ -1,4 +1,4 @@
-//! Synchronous, single-device execution of static Rivet programs on OpenXLA CPU or CUDA 13.
+//! Asynchronous, single-device execution of static Rivet programs on OpenXLA CPU or CUDA 13.
 use rivet_core::backend::xla::cache;
 use rivet_core::{DType, Device, FrozenProgram, Program, Tensor, TensorSpec};
 use rivet_pjrt::{PjrtClient, PjrtExecutable};
@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 mod buffer;
+mod donation;
 mod jit;
 
 pub use buffer::XlaBuffer;
@@ -34,6 +35,10 @@ pub enum Error {
     Input(usize),
     #[error("buffer input {0} must match the PJRT target, shape and dtype")]
     BufferInput(usize),
+    #[error("buffer has already been donated")]
+    Donated,
+    #[error("invalid buffer donation for input {0}: {1}")]
+    Donation(usize, &'static str),
     #[error("invalid StableHLO signature: {0}")]
     Signature(&'static str),
     #[error("unexpected PJRT result: {0}")]
@@ -53,6 +58,7 @@ impl From<rivet_pjrt::Error> for Error {
             E::Signature(msg) => Self::Signature(msg),
             E::Output(msg) => Self::Output(msg),
             E::ByteLength { expected, actual } => Self::ByteLength { expected, actual },
+            E::Donation(i) => Self::Donation(i, "buffer is shared or repeated"),
             E::Runtime(_) => Self::Pjrt(e),
         }
     }
@@ -107,6 +113,10 @@ impl XlaClient {
     }
     pub fn device(&self) -> &Device {
         &self.target.device
+    }
+
+    pub fn synchronize(&self) -> Result<()> {
+        Ok(self.target.client.device().synchronize()?)
     }
 
     /// Upload dense row-major bytes in native byte order.
@@ -165,9 +175,13 @@ impl XlaClient {
         {
             return Err(Error::DeviceMismatch);
         }
+        let text = program.stablehlo_ir()?;
+        let (module_key, executable) = self.compile_module(&text)?;
         Ok(XlaExecutable {
-            target: self.target.clone(),
-            executable: self.compile_module(&program.stablehlo_ir()?)?,
+            client: self.clone(),
+            executable,
+            module_key,
+            module: text,
             inputs: program.inputs().to_vec(),
             outputs: program.outputs().cloned().collect(),
         })
@@ -177,27 +191,33 @@ impl XlaClient {
     /// Unlike a Rivet program, MLIR text has no Rivet device or container
     /// metadata. Its input and output tensors use CPU storage on either target.
     pub fn compile_stablehlo(&self, text: &str) -> Result<XlaExecutable> {
-        let executable = self.compile_module(text)?;
+        let (module_key, executable) = self.compile_module(text)?;
         let inputs = executable.inputs().iter().map(buffer::host_spec).collect();
         let outputs = executable.outputs().iter().map(buffer::host_spec).collect();
         Ok(XlaExecutable {
-            target: self.target.clone(),
+            client: self.clone(),
+            module_key,
+            module: text.into(),
             executable,
             inputs,
             outputs,
         })
     }
 
-    fn compile_module(&self, text: &str) -> Result<Arc<PjrtExecutable>> {
+    fn compile_module(&self, text: &str) -> Result<([u8; 32], Arc<PjrtExecutable>)> {
         let key = Sha256::digest(text.as_bytes()).into();
-        self.cache
-            .get(&key, || Ok(self.target.client.compile_stablehlo(text)?))
+        let executable = self
+            .cache
+            .get(&key, || self.target.client.compile_stablehlo(text))?;
+        Ok((key, executable))
     }
 }
 
 /// A reusable compiled executable with a fixed, flat tensor signature.
 pub struct XlaExecutable {
-    target: Target,
+    client: XlaClient,
+    module_key: [u8; 32],
+    module: String,
     executable: Arc<PjrtExecutable>,
     inputs: Vec<TensorSpec>,
     outputs: Vec<TensorSpec>,
@@ -211,7 +231,7 @@ impl XlaExecutable {
         &self.outputs
     }
 
-    /// Execute synchronously and return results on the declared devices.
+    /// Enqueue execution. Device results may still be pending on return.
     /// XLA tensors share their PJRT buffers. CubeCL transfers stage through host memory.
     pub fn run(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
         if inputs.len() != self.inputs.len() {
@@ -227,7 +247,7 @@ impl XlaExecutable {
         }
         let buffers = inputs
             .iter()
-            .map(|x| self.target.input(x))
+            .map(|x| self.client.target.input(x))
             .collect::<Result<Vec<_>>>()?;
         self.executable
             .run_refs(buffers.iter().map(|b| b.as_ref()))?
@@ -247,9 +267,13 @@ impl XlaExecutable {
     /// Reuse PJRT allocations directly. Only shape and dtype come from the
     /// tensor signature. Buffer placement must match the compilation target.
     pub fn run_buffers(&self, inputs: &[XlaBuffer]) -> Result<Vec<XlaBuffer>> {
+        let buffers = inputs
+            .iter()
+            .map(XlaBuffer::buffer)
+            .collect::<Result<Vec<_>>>()?;
         Ok(self
             .executable
-            .run_refs(inputs.iter().map(|x| &x.inner))?
+            .run_refs(buffers.into_iter())?
             .into_iter()
             .map(XlaBuffer::from)
             .collect())

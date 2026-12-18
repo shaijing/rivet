@@ -1,5 +1,5 @@
 use crate::{Error, PjrtClient, PjrtDevice, Result};
-use ryft_pjrt::{Buffer, BufferType, Layout, TiledLayout};
+use ryft_pjrt::{Buffer, BufferType, ExecutionFence, Layout, TiledLayout};
 use std::sync::Arc;
 
 macro_rules! types {
@@ -59,6 +59,7 @@ impl BufferSpec {
 #[derive(Clone)]
 pub struct PjrtBuffer {
     pub(super) inner: Arc<Buffer<'static>>,
+    fence: ExecutionFence,
     target: PjrtClient,
     spec: BufferSpec,
 }
@@ -80,8 +81,17 @@ impl PjrtBuffer {
         std::ptr::eq(self.target.client, target.client) && self.target.id == target.id
     }
 
+    pub fn is_ready(&self) -> Result<bool> {
+        Ok(self.fence.is_ready()?)
+    }
+
+    pub fn block_until_ready(&self) -> Result<()> {
+        Ok(self.fence.block_until_ready()?)
+    }
+
     /// Download dense row-major bytes in native byte order.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        self.block_until_ready()?;
         let order = (0..self.spec.dims.len() as u64).rev().collect();
         let layout = Layout::Tiled(TiledLayout::new(order, vec![]));
         let bytes = self.inner.copy_to_host(Some(layout))?.r#await()?;
@@ -111,10 +121,17 @@ impl PjrtClient {
             device,
             None,
         )?;
-        self.wrap(buffer, spec)
+        let fence = ExecutionFence::new(vec![buffer.ready()?]);
+        self.device().track(&fence);
+        self.wrap(buffer, spec, fence)
     }
 
-    pub(super) fn wrap(&self, buffer: Buffer<'static>, spec: BufferSpec) -> Result<PjrtBuffer> {
+    pub(super) fn wrap(
+        &self,
+        buffer: Buffer<'static>,
+        spec: BufferSpec,
+        fence: ExecutionFence,
+    ) -> Result<PjrtBuffer> {
         if buffer.device()?.id()? != self.id {
             return Err(Error::Output("wrong device"));
         }
@@ -125,6 +142,7 @@ impl PjrtClient {
         }
         Ok(PjrtBuffer {
             inner: Arc::new(buffer),
+            fence,
             target: self.clone(),
             spec,
         })

@@ -66,6 +66,13 @@ impl From<PjrtDevice> for Device {
     }
 }
 
+pub(crate) fn synchronize(location: DeviceLocation) -> Result<()> {
+    client(location)?
+        .device()
+        .synchronize()
+        .map_err(Error::Pjrt)
+}
+
 fn client(location: DeviceLocation) -> Result<PjrtClient> {
     Ok(match location {
         DeviceLocation::Cpu => PjrtClient::cpu().map_err(Error::Pjrt)?,
@@ -183,6 +190,30 @@ impl XlaStorage {
 }
 
 impl Tensor {
+    /// Query just the producer of this XLA tensor, including through views.
+    pub fn is_ready(&self) -> Result<bool> {
+        if matches!(self.device(), Device::Xla(_)) {
+            return self.xla_storage()?.buffer.is_ready().map_err(Error::Pjrt);
+        }
+        self.require_concrete()?;
+        if !self.device().is_native_cpu() {
+            return Err(Error::UnsupportedBackendOperation { op: "is_ready" });
+        }
+        Ok(true)
+    }
+
+    pub fn block_until_ready(&self) -> Result<()> {
+        if matches!(self.device(), Device::Xla(_)) {
+            return self
+                .xla_storage()?
+                .buffer
+                .block_until_ready()
+                .map_err(Error::Pjrt);
+        }
+        self.require_concrete()?;
+        self.synchronize()
+    }
+
     /// Share a PJRT allocation without downloading it.
     pub fn from_pjrt_buffer(buffer: PjrtBuffer) -> Result<Self> {
         let shape = buffer.spec().dims.clone().into();
