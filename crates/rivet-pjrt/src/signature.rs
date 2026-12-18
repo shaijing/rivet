@@ -1,8 +1,8 @@
 //! PJRT exposes output metadata, but not the input shapes. Read the compiled
 //! host signature without parsing MLIR or decoding the HLO instruction graph.
 use super::{Error, Result, buffer};
+use crate::BufferSpec;
 use prost::Message;
-use rivet_core::{Device, TensorSpec};
 use ryft_pjrt::{
     LoadedExecutable, Program,
     protos::{BufferType, Shape},
@@ -28,7 +28,7 @@ struct Signature {
     result: Option<Shape>,
 }
 
-fn spec(shape: &Shape) -> Result<TensorSpec> {
+fn spec(shape: &Shape) -> Result<BufferSpec> {
     if shape.is_dynamic_dimension.iter().any(|&v| v) {
         return Err(Error::Signature("dynamic dimensions are unsupported"));
     }
@@ -38,17 +38,14 @@ fn spec(shape: &Shape) -> Result<TensorSpec> {
         .iter()
         .map(|&d| usize::try_from(d).map_err(|_| Error::Signature("invalid dimension")))
         .collect::<Result<Vec<_>>>()?;
-    let spec = TensorSpec::new(dims, dtype, Device::Cpu);
-    spec.shape
-        .checked_elem_count()?
-        .checked_mul(dtype.size_in_bytes())
-        .ok_or(Error::Signature("tensor size overflow"))?;
+    let spec = BufferSpec { dims, dtype };
+    spec.byte_len()?;
     Ok(spec)
 }
 
 pub(super) fn read(
     executable: &LoadedExecutable<'_>,
-) -> Result<(Vec<TensorSpec>, Vec<TensorSpec>)> {
+) -> Result<(Vec<BufferSpec>, Vec<BufferSpec>)> {
     let compiled = executable.executable()?;
     let module = match compiled.optimized_program()? {
         Program::HloWithConfig { proto } => WithConfig::decode(proto.as_slice()).map(|m| m.module),

@@ -34,13 +34,13 @@ fn chain(client: XlaClient, device: Device) -> Result<()> {
 
 #[test]
 fn cpu_resident_chain() -> Result<()> {
-    chain(XlaClient::cpu()?, Device::Cpu)
+    chain(XlaClient::cpu()?, Device::xla_cpu())
 }
 
 #[cfg(feature = "cuda-13")]
 #[test]
 fn cuda_resident_chain() -> Result<()> {
-    if rivet_core::cuda_device_count() == 0 {
+    if XlaClient::cuda_device_count()? == 0 {
         return Ok(());
     }
     let client = XlaClient::cuda(0)?;
@@ -49,5 +49,5 @@ fn cuda_resident_chain() -> Result<()> {
     let f = client.jit(|xs| xs[0].square());
     assert!(matches!(f.run_buffers(&[cpu]), Err(Error::BufferInput(0))));
     assert_eq!(f.cache_info().misses, 0);
-    chain(client, Device::Cuda(0))
+    chain(client, Device::xla_cuda(0))
 }

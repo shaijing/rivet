@@ -100,14 +100,9 @@ def test_constant_only_program():
 
 
 def cuda_client():
-    if not rv.cuda.is_available():
-        pytest.skip("requires a CUDA device")
-    try:
-        client = rv.XlaClient.cuda()
-    except RuntimeError as exc:
-        if "requires rivet-xla/cuda-13" in str(exc):
-            pytest.skip("requires xla-cuda-13")
-        raise
+    if not rv.XlaClient.cuda_device_count():
+        pytest.skip("requires a PJRT CUDA device")
+    client = rv.XlaClient.cuda()
     assert client.platform_name.lower() == "cuda"
     return client
 
@@ -128,7 +123,7 @@ def test_cuda_13():
     text = rv.make_ir(f, [x, w]).stablehlo_ir()
     for result, ref in zip(client.compile_stablehlo(text)(x, w), expected, strict=True):
         np.testing.assert_allclose(result.numpy(), ref.numpy(), atol=2e-5)
-    for on_gpu in (False, True):
+    for on_gpu in (False, True) if rv.cuda.is_available() else (False,):
         if on_gpu:
             x, w, bias = x.cuda(), w.cuda(), bias.cuda()
         program = rv.make_ir(f, [x, w])
@@ -296,13 +291,19 @@ def test_jit_cuda():
         return x.square().sum()
 
     x = rv.Tensor.ones((4,))
-    for t in (x, x.cuda(), (x * 2).cuda()):
+    inputs = [x]
+    if rv.cuda.is_available():
+        inputs.extend([x.cuda(), (x * 2).cuda()])
+    for t in inputs:
         y = f(t)
         assert y.device == t.device
         assert y.cpu().numpy() == t.cpu().square().sum().numpy()
-    assert f.cache_info().size == 2
+    buf = f.run_buffers(client.put(x))
+    assert buf.device == "xla:cuda:0"
+    assert buf.to_tensor().numpy() == 4
+    assert f.cache_info().size == len({t.device for t in inputs}) + 1
     assert client.cache_info().misses == 1
-    assert client.cache_info().hits == 1
+    assert client.cache_info().hits == f.cache_info().size - 1
 
 
 def test_jit_captures_and_compilation_failure():
@@ -330,7 +331,7 @@ def test_jit_captures_and_compilation_failure():
 @pytest.mark.parametrize("platform", ["cpu", "cuda"])
 def test_resident_buffers(platform):
     client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
-    device = "cpu" if platform == "cpu" else "cuda:0"
+    device = "xla:cpu" if platform == "cpu" else "xla:cuda:0"
     x = rv.Tensor.from_numpy(np.arange(6, dtype=np.float32).reshape(3, 2)).t()
     pair = client.compile(rv.make_ir(lambda a, b: (a + b, a.square()), [x, x]))
     buf = client.put(x)
@@ -352,9 +353,10 @@ def test_resident_buffers(platform):
     if platform == "cuda":
         with pytest.raises(ValueError, match="buffer input 0"):
             pair.run_buffers(rv.XlaClient.cpu().put(x), buf)
-        np.testing.assert_array_equal(
-            client.put(x.cuda()).to_tensor().numpy(), x.numpy()
-        )
+        if rv.cuda.is_available():
+            np.testing.assert_array_equal(
+                client.put(x.cuda()).to_tensor().numpy(), x.numpy()
+            )
     del client, pair, f, a, b
     np.testing.assert_array_equal(buf.to_tensor().numpy(), x.numpy())
     for y, expected in zip(
@@ -364,3 +366,61 @@ def test_resident_buffers(platform):
     ):
         assert y.to_tensor().device == "cpu"
         np.testing.assert_array_equal(y.to_tensor().numpy(), expected)
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_pjrt_bytes(platform):
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    x = np.array([-2, 3], dtype=np.int32)
+    exe = client.compile_stablehlo("""
+        module {
+          func.func @main(%x: tensor<2xi32>) -> tensor<2xi32> {
+            %y = stablehlo.add %x, %x : tensor<2xi32>
+            return %y : tensor<2xi32>
+          }
+        }
+    """)
+    buf = client.put_bytes(x.tobytes(), x.shape, "int32")
+    assert buf.device == client.device
+    assert exe.run_buffers(buf).to_bytes() == (2 * x).tobytes()
+    assert buf.to_bytes() == x.tobytes()
+    with pytest.raises(ValueError, match="expected 8 host bytes"):
+        client.put_bytes(b"abc", x.shape, "int32")
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_xla_tensor_storage(platform):
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    location = "cpu" if platform == "cpu" else "cuda:0"
+    device = f"xla:{location}"
+    x = rv.Tensor([[1, 2], [3, 4]], dtype="float32", device=device)
+    assert (x.device, x.backend, x.location) == (device, "xla", location)
+    assert client.device == x.device
+    assert x.device_index == (None if platform == "cpu" else 0)
+    assert x.same_device(x.to_device(device))
+    assert x.same_storage(client.put(x).to_device_tensor())
+    assert not x.same_storage(x.copy_to(device))
+    host = x.cpu()
+    assert host.backend == "native"
+    assert not x.same_device(host)
+    assert x.same_location(host) == (platform == "cpu")
+    if platform == "cuda" and rv.cuda.is_available():
+        eager = x.to_device("cuda:0")
+        assert eager.backend == "cubecl"
+        assert eager.same_location(x) and not eager.same_device(x)
+        np.testing.assert_array_equal(eager.cpu().numpy(), host.numpy())
+    np.testing.assert_array_equal(x.t().cpu().numpy(), host.numpy().T)
+    with pytest.raises(ValueError):
+        x.__dlpack_device__()
+
+    square = client.jit(lambda t: t.square())
+    y = square(x)
+    z = square(y)
+    assert (y.device, z.device) == (device, device)
+    assert square.cache_info().hits == 1
+    np.testing.assert_array_equal(z.cpu().numpy(), host.numpy() ** 4)
+    np.testing.assert_array_equal(
+        square(x.t().force_contiguous()).cpu().numpy(), host.numpy().T ** 2
+    )
+    assert square(host).device == "cpu"
+    assert square.cache_info().size == 2

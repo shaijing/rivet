@@ -1,4 +1,7 @@
-use crate::{Device, backend::BackendStorage};
+use crate::{
+    Device,
+    backend::{BackendStorage, EagerDevice},
+};
 use crate::{LayoutRef, Result, Storage};
 
 impl Storage {
@@ -6,18 +9,39 @@ impl Storage {
     pub(crate) fn to_device(&self, layout: LayoutRef<'_>, device: &Device) -> Result<Self> {
         // Explicit pairs force each new cross-backend route to choose a
         // transport or return UnsupportedBackendOperation.
-        match (self, device) {
-            #[cfg(feature = "cuda")]
-            (Self::Cpu(_), Device::Cuda(index)) => {
-                crate::backend::cuda::upload(*index, self, layout)
+        #[cfg(feature = "xla")]
+        if let Device::Xla(location) = device {
+            use crate::backend::xla::XlaStorage;
+            if let Self::Cpu(cpu) = self {
+                return XlaStorage::upload(*location, cpu, layout);
+            }
+            let Self::Cpu(cpu) = self.to_device(layout, &Device::Cpu)? else {
+                return Err(crate::Error::DeviceMismatch);
+            };
+            let dense = crate::Layout::contiguous(layout.dims());
+            return XlaStorage::upload(*location, &cpu, dense.as_ref());
+        }
+        match (self, device.eager()?) {
+            #[cfg(feature = "xla")]
+            (Self::Xla(x), EagerDevice::Cpu) => x.download(layout),
+            #[cfg(all(feature = "xla", feature = "cuda"))]
+            (Self::Xla(x), EagerDevice::Cuda(index)) => {
+                let Self::Cpu(cpu) = x.download(layout)? else {
+                    return Err(crate::Error::DeviceMismatch);
+                };
+                crate::backend::cuda::from_host(index, cpu)
             }
             #[cfg(feature = "cuda")]
-            (Self::Cuda(gpu), Device::Cpu) => gpu.download(layout),
+            (Self::Cpu(_), EagerDevice::Cuda(index)) => {
+                crate::backend::cuda::upload(index, self, layout)
+            }
             #[cfg(feature = "cuda")]
-            (Self::Cuda(gpu), Device::Cuda(index)) => Ok(gpu
-                .copy_to(layout, &crate::CudaDevice::new(*index))?
+            (Self::Cuda(gpu), EagerDevice::Cpu) => gpu.download(layout),
+            #[cfg(feature = "cuda")]
+            (Self::Cuda(gpu), EagerDevice::Cuda(index)) => Ok(gpu
+                .copy_to(layout, &crate::CudaDevice::new(index))?
                 .storage()),
-            (Self::Cpu(storage), Device::Cpu) => {
+            (Self::Cpu(storage), EagerDevice::Cpu) => {
                 Ok(Self::Cpu(storage.copy_to(layout, &crate::CpuDevice)?))
             }
         }

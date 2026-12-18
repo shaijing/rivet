@@ -9,6 +9,8 @@ use crate::{DType, Device, LayoutRef, Result, TensorElement};
 #[derive(Debug)]
 pub enum Storage {
     Cpu(CpuStorage),
+    #[cfg(feature = "xla")]
+    Xla(Box<crate::backend::xla::XlaStorage>),
     #[cfg(feature = "cuda")]
     Cuda(Box<crate::CudaStorage>),
 }
@@ -17,6 +19,8 @@ impl Storage {
     pub(super) fn base_ptr(&self) -> *const u8 {
         match self {
             Storage::Cpu(storage) => storage.base_ptr(),
+            #[cfg(feature = "xla")]
+            Self::Xla(_) => std::ptr::null(),
             #[cfg(feature = "cuda")]
             Self::Cuda(_) => std::ptr::null(),
         }
@@ -25,6 +29,8 @@ impl Storage {
     pub(super) fn base_alignment(&self) -> usize {
         match self {
             Storage::Cpu(storage) => storage.base_alignment(),
+            #[cfg(feature = "xla")]
+            Self::Xla(_) => 1,
             #[cfg(feature = "cuda")]
             Self::Cuda(_) => 1,
         }
@@ -33,6 +39,8 @@ impl Storage {
     pub(super) fn effective_alignment(&self, layout: LayoutRef<'_>) -> Result<usize> {
         match self {
             Storage::Cpu(storage) => storage.effective_alignment(layout),
+            #[cfg(feature = "xla")]
+            Self::Xla(_) => Ok(1),
             #[cfg(feature = "cuda")]
             Self::Cuda(_) => Ok(1),
         }
@@ -41,6 +49,8 @@ impl Storage {
     pub(crate) fn as_slice<T: TensorElement>(&self) -> Result<&[T]> {
         match self {
             Self::Cpu(data) => T::cpu_storage_as_slice(data),
+            #[cfg(feature = "xla")]
+            Self::Xla(_) => Err(crate::Error::UnsupportedBackendOperation { op: "CPU slice" }),
             #[cfg(feature = "cuda")]
             Self::Cuda(_) => Err(crate::Error::UnsupportedBackendOperation { op: "CPU slice" }),
         }
@@ -49,6 +59,10 @@ impl Storage {
     pub(crate) fn as_mut_slice<T: TensorElement>(&mut self) -> Result<&mut [T]> {
         match self {
             Self::Cpu(data) => T::cpu_storage_as_mut_slice(data),
+            #[cfg(feature = "xla")]
+            Self::Xla(_) => Err(crate::Error::UnsupportedBackendOperation {
+                op: "mutable CPU slice",
+            }),
             #[cfg(feature = "cuda")]
             Self::Cuda(_) => Err(crate::Error::UnsupportedBackendOperation {
                 op: "mutable CPU slice",
@@ -73,6 +87,8 @@ impl Storage {
     pub fn dtype(&self) -> DType {
         match self {
             Self::Cpu(storage) => storage.dtype(),
+            #[cfg(feature = "xla")]
+            Self::Xla(x) => x.dtype(),
             #[cfg(feature = "cuda")]
             Self::Cuda(gpu) => gpu.dtype(),
         }
@@ -81,6 +97,8 @@ impl Storage {
     pub fn device(&self) -> Device {
         match self {
             Self::Cpu(_) => Device::Cpu,
+            #[cfg(feature = "xla")]
+            Self::Xla(x) => x.device(),
             #[cfg(feature = "cuda")]
             Self::Cuda(gpu) => Device::Cuda(gpu.device().index),
         }
@@ -93,6 +111,8 @@ impl Storage {
     pub fn len(&self) -> usize {
         match self {
             Self::Cpu(storage) => storage.len(),
+            #[cfg(feature = "xla")]
+            Self::Xla(x) => x.len(),
             #[cfg(feature = "cuda")]
             Self::Cuda(gpu) => gpu.len,
         }
@@ -106,6 +126,8 @@ impl Storage {
     pub fn try_clone(&self, layout: LayoutRef<'_>) -> Result<Self> {
         match self {
             Self::Cpu(storage) => Ok(Self::Cpu(storage.try_clone(layout)?)),
+            #[cfg(feature = "xla")]
+            Self::Xla(x) => x.copy_all(layout),
             #[cfg(feature = "cuda")]
             Self::Cuda(gpu) => Ok(gpu.try_clone(layout)?.storage()),
         }
@@ -115,6 +137,10 @@ impl Storage {
     pub fn to_dtype(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
         match self {
             Self::Cpu(storage) => Ok(Self::Cpu(BackendStorage::to_dtype(storage, layout, dtype)?)),
+            #[cfg(feature = "xla")]
+            Self::Xla(_) => Err(crate::Error::UnsupportedBackendOperation {
+                op: "XLA cast (use JIT)",
+            }),
             #[cfg(feature = "cuda")]
             Self::Cuda(gpu) => Ok(gpu.to_dtype(layout, dtype)?.storage()),
         }

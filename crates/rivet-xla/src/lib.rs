@@ -1,20 +1,12 @@
 //! Synchronous, single-device execution of static Rivet programs on OpenXLA CPU or CUDA 13.
-use rivet_core::{Device, FrozenProgram, Program, Tensor, TensorSpec};
-use ryft_pjrt::{
-    Client, ClientOptions, ExecutionDeviceInputs, ExecutionInput, LoadedExecutable,
-    Program as PjrtProgram, load_cpu_plugin,
-    protos::{
-        CompilationOptions, ComputationDeviceAssignment, DeviceAssignment,
-        ExecutableCompilationOptions,
-    },
-};
+use rivet_core::{DType, Device, FrozenProgram, Program, Tensor, TensorSpec};
+use rivet_pjrt::{PjrtClient, PjrtExecutable};
 use sha2::{Digest, Sha256};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 mod buffer;
 mod cache;
 mod jit;
-mod signature;
 
 pub use buffer::XlaBuffer;
 pub use cache::CacheInfo;
@@ -26,8 +18,10 @@ pub enum Error {
     RecursiveJit,
     #[error(transparent)]
     Tensor(#[from] rivet_core::Error),
-    #[error("PJRT: {0}")]
-    Pjrt(#[from] ryft_pjrt::Error),
+    #[error(transparent)]
+    Pjrt(rivet_pjrt::Error),
+    #[error("expected {expected} host bytes, got {actual}")]
+    ByteLength { expected: usize, actual: usize },
     #[error("compiled tensor specs must be on CPU or on the selected CUDA device")]
     DeviceMismatch,
     #[error("CUDA 13 support requires rivet-xla/cuda-13 (Python feature xla-cuda-13)")]
@@ -48,94 +42,80 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-// LoadedExecutable borrows its PJRT client. Keep one worker pool per platform
-// and let compiled functions outlive the handles that created them.
-static CPU: LazyLock<std::result::Result<Client<'static>, ryft_pjrt::Error>> =
-    LazyLock::new(|| {
-        let plugin = load_cpu_plugin()?;
-        plugin.initialize()?;
-        plugin.client(ClientOptions::default())
-    });
-
-#[cfg(feature = "cuda-13")]
-static CUDA: LazyLock<std::result::Result<Client<'static>, ryft_pjrt::Error>> =
-    LazyLock::new(|| {
-        use ryft_pjrt::{GpuClientOptions, GpuMemoryAllocator};
-        let plugin = match std::env::var_os("PJRT_PLUGIN_CUDA_13_LIB") {
-            Some(path) => ryft_pjrt::load_plugin(std::path::Path::new(&path))?,
-            None => ryft_pjrt::load_cuda_13_plugin()?,
-        };
-        plugin.initialize()?;
-        // Leave memory available to Rivet's independent CUDA allocator.
-        plugin.client(ClientOptions::GPU(GpuClientOptions {
-            allocator: GpuMemoryAllocator::BFC {
-                memory_fraction: 0.75,
-                preallocate: false,
-            },
-            ..Default::default()
-        }))
-    });
+impl From<rivet_pjrt::Error> for Error {
+    fn from(e: rivet_pjrt::Error) -> Self {
+        use rivet_pjrt::Error as E;
+        match e {
+            E::CudaDisabled => Self::CudaDisabled,
+            E::InvalidDevice(i) => Self::InvalidDevice(i),
+            E::Arity { expected, actual } => Self::Arity { expected, actual },
+            E::BufferInput(i) => Self::BufferInput(i),
+            E::Signature(msg) => Self::Signature(msg),
+            E::Output(msg) => Self::Output(msg),
+            E::ByteLength { expected, actual } => Self::ByteLength { expected, actual },
+            E::Runtime(_) => Self::Pjrt(e),
+        }
+    }
+}
 
 /// A single-device target on a shared PJRT client.
 #[derive(Clone)]
 pub struct XlaClient {
-    cache: Arc<cache::Cache<[u8; 32], LoadedExecutable<'static>>>,
+    cache: Arc<cache::Cache<[u8; 32], PjrtExecutable>>,
     target: Target,
 }
 
 #[derive(Clone)]
 struct Target {
-    client: &'static Client<'static>,
-    id: usize,
+    client: PjrtClient,
     device: Device,
 }
 
 impl XlaClient {
     pub fn cpu() -> Result<Self> {
-        let client = CPU.as_ref().map_err(Clone::clone)?;
-        let id = client
-            .addressable_devices()?
-            .first()
-            .ok_or(Error::InvalidDevice(0))?
-            .id()?;
-        Ok(Self {
+        Ok(Self::new(PjrtClient::cpu()?))
+    }
+    fn new(client: PjrtClient) -> Self {
+        let device = client.device().into();
+        Self {
             cache: Arc::new(cache::Cache::new()),
-            target: Target {
-                client,
-                id,
-                device: Device::Cpu,
-            },
-        })
+            target: Target { client, device },
+        }
+    }
+    /// Query CUDA availability independently of the eager tensor backend.
+    pub fn cuda_device_count() -> Result<usize> {
+        #[cfg(feature = "cuda-13")]
+        {
+            Ok(PjrtClient::cuda_device_count()?)
+        }
+        #[cfg(not(feature = "cuda-13"))]
+        {
+            Ok(0)
+        }
     }
 
-    /// Select a local CUDA ordinal. Compilation uses its global PJRT device ID.
     pub fn cuda(index: usize) -> Result<Self> {
+        #[cfg(feature = "cuda-13")]
+        {
+            Ok(Self::new(PjrtClient::cuda(index)?))
+        }
         #[cfg(not(feature = "cuda-13"))]
         {
             let _ = index;
             Err(Error::CudaDisabled)
         }
-        #[cfg(feature = "cuda-13")]
-        {
-            let client = CUDA.as_ref().map_err(Clone::clone)?;
-            for device in client.addressable_devices()? {
-                if device.local_hardware_id()? == Some(index) {
-                    return Ok(Self {
-                        cache: Arc::new(cache::Cache::new()),
-                        target: Target {
-                            client,
-                            id: device.id()?,
-                            device: Device::Cuda(index),
-                        },
-                    });
-                }
-            }
-            Err(Error::InvalidDevice(index))
-        }
+    }
+    pub fn device(&self) -> &Device {
+        &self.target.device
+    }
+
+    /// Upload dense row-major bytes in native byte order.
+    pub fn put_bytes(&self, data: &[u8], dims: &[usize], dtype: DType) -> Result<XlaBuffer> {
+        self.target.put_bytes(data, dims, dtype)
     }
 
     fn accepts(&self, spec: &TensorSpec) -> bool {
-        spec.device.is_cpu() || spec.device == self.target.device
+        spec.device.is_native_cpu() || spec.device.same_location(&self.target.device)
     }
 
     /// Upload a concrete Rivet tensor once to this PJRT device.
@@ -158,7 +138,7 @@ impl XlaClient {
     }
 
     pub fn platform_name(&self) -> Result<String> {
-        Ok(self.target.client.platform_name()?.into_owned())
+        Ok(self.target.client.platform_name()?)
     }
 
     pub fn compile(&self, program: &Program) -> Result<XlaExecutable> {
@@ -177,7 +157,7 @@ impl XlaClient {
         }
         Ok(XlaExecutable {
             target: self.target.clone(),
-            executable: self.compile_module(program.stablehlo_ir()?.into_bytes())?,
+            executable: self.compile_module(&program.stablehlo_ir()?)?,
             inputs: program.inputs().to_vec(),
             outputs: program.outputs().cloned().collect(),
         })
@@ -187,8 +167,9 @@ impl XlaClient {
     /// Unlike a Rivet program, MLIR text has no Rivet device or container
     /// metadata. Its input and output tensors use CPU storage on either target.
     pub fn compile_stablehlo(&self, text: &str) -> Result<XlaExecutable> {
-        let executable = self.compile_module(text.as_bytes().to_vec())?;
-        let (inputs, outputs) = signature::read(&executable)?;
+        let executable = self.compile_module(text)?;
+        let inputs = executable.inputs().iter().map(buffer::host_spec).collect();
+        let outputs = executable.outputs().iter().map(buffer::host_spec).collect();
         Ok(XlaExecutable {
             target: self.target.clone(),
             executable,
@@ -197,37 +178,17 @@ impl XlaClient {
         })
     }
 
-    fn compile_module(&self, bytecode: Vec<u8>) -> Result<Arc<LoadedExecutable<'static>>> {
-        // The client fixes platform, device assignment and compilation options.
-        // Hash the entire module, including the payload of captured constants.
-        let key = Sha256::digest(&bytecode).into();
-        self.cache.get(&key, || {
-            let module = PjrtProgram::Mlir { bytecode };
-            let options = CompilationOptions {
-                executable_build_options: Some(ExecutableCompilationOptions {
-                    device_ordinal: -1,
-                    replica_count: 1,
-                    partition_count: 1,
-                    device_assignment: Some(DeviceAssignment {
-                        replica_count: 1,
-                        computation_count: 1,
-                        computation_devices: vec![ComputationDeviceAssignment {
-                            replica_device_ids: vec![self.target.id as i64],
-                        }],
-                    }),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-            Ok(self.target.client.compile(&module, &options)?)
-        })
+    fn compile_module(&self, text: &str) -> Result<Arc<PjrtExecutable>> {
+        let key = Sha256::digest(text.as_bytes()).into();
+        self.cache
+            .get(&key, || Ok(self.target.client.compile_stablehlo(text)?))
     }
 }
 
 /// A reusable compiled executable with a fixed, flat tensor signature.
 pub struct XlaExecutable {
     target: Target,
-    executable: Arc<LoadedExecutable<'static>>,
+    executable: Arc<PjrtExecutable>,
     inputs: Vec<TensorSpec>,
     outputs: Vec<TensorSpec>,
 }
@@ -241,7 +202,7 @@ impl XlaExecutable {
     }
 
     /// Execute synchronously and return results on the declared devices.
-    /// CUDA storage crosses the Rivet/PJRT boundary through host memory.
+    /// XLA tensors share their PJRT buffers. CubeCL transfers stage through host memory.
     pub fn run(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
         if inputs.len() != self.inputs.len() {
             return Err(Error::Arity {
@@ -258,57 +219,22 @@ impl XlaExecutable {
             .iter()
             .map(|x| self.target.put(x))
             .collect::<Result<Vec<_>>>()?;
-        self.execute(&buffers)?
-            .iter()
+        self.executable
+            .run_refs(buffers.iter().map(|b| &b.inner))?
+            .into_iter()
             .zip(&self.outputs)
-            .map(|(b, s)| buffer::download(&b.inner, s))
+            .map(|(b, s)| Ok(Tensor::from_pjrt_buffer(b)?.to_device(&s.device)?))
             .collect()
     }
 
     /// Reuse PJRT allocations directly. Only shape and dtype come from the
     /// tensor signature. Buffer placement must match the compilation target.
     pub fn run_buffers(&self, inputs: &[XlaBuffer]) -> Result<Vec<XlaBuffer>> {
-        if inputs.len() != self.inputs.len() {
-            return Err(Error::Arity {
-                expected: self.inputs.len(),
-                actual: inputs.len(),
-            });
-        }
-        for (i, (x, s)) in inputs.iter().zip(&self.inputs).enumerate() {
-            if !x.matches(&self.target) || x.spec().shape != s.shape || x.spec().dtype != s.dtype {
-                return Err(Error::BufferInput(i));
-            }
-        }
-        self.execute(inputs)
-    }
-
-    fn execute(&self, inputs: &[XlaBuffer]) -> Result<Vec<XlaBuffer>> {
-        let args: Vec<_> = inputs
-            .iter()
-            .map(|x| ExecutionInput::from(x.inner.clone()))
-            .collect();
-        let execution = self.executable.execute(
-            vec![ExecutionDeviceInputs::from(args.as_slice())],
-            vec![],
-            0,
-            None,
-            None,
-            None,
-            None,
-            &[],
-        )?;
-        let results = execution.block_until_ready()?;
-        let Ok([result]) = <[_; 1]>::try_from(results) else {
-            return Err(Error::Output("expected one device result"));
-        };
-        if result.outputs.len() != self.outputs.len() {
-            return Err(Error::Output("wrong output count"));
-        }
-        result
-            .outputs
+        Ok(self
+            .executable
+            .run_refs(inputs.iter().map(|x| &x.inner))?
             .into_iter()
-            .zip(&self.outputs)
-            .map(|(b, s)| self.target.wrap(b, s))
-            .collect()
+            .map(|b| self.target.wrap(b))
+            .collect())
     }
 }

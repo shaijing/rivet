@@ -230,6 +230,35 @@ impl Tensor {
         ))
     }
 
+    #[inline]
+    fn allocate(
+        device: &Device,
+        shape: Shape,
+        count: usize,
+        build: impl FnOnce(&Device, &Shape) -> Result<Storage>,
+    ) -> Result<Self> {
+        #[cfg(feature = "xla")]
+        if matches!(device, Device::Xla(_)) {
+            let host = build(&Device::Cpu, &shape)?;
+            let actual = host.len();
+            if actual != count {
+                return Err(Error::ShapeMismatch {
+                    expected: count,
+                    actual,
+                });
+            }
+            let layout = Layout::contiguous(shape);
+            let storage = host.to_device(layout.as_ref(), device)?;
+            return Ok(Self::from_validated_parts(
+                Arc::new(storage),
+                layout,
+                host.dtype(),
+                device.clone(),
+            ));
+        }
+        Self::from_counted_storage(build(device, &shape)?, shape, count)
+    }
+
     pub fn from_vec<T, S>(data: Vec<T>, shape: S, device: &Device) -> Result<Self>
     where
         T: TensorElement,
@@ -237,8 +266,9 @@ impl Tensor {
     {
         let shape = shape.into();
         let expected = shape.checked_elem_count()?;
-        let storage = device.storage_from_vec(data)?;
-        Self::from_counted_storage(storage, shape, expected)
+        Tensor::allocate(device, shape, expected, |device, _| {
+            device.storage_from_vec(data)
+        })
     }
 
     pub fn from_slice<T, S>(data: &[T], shape: S, device: &Device) -> Result<Self>
@@ -248,8 +278,9 @@ impl Tensor {
     {
         let shape = shape.into();
         let expected = shape.checked_elem_count()?;
-        let storage = device.storage_from_slice(data)?;
-        Self::from_counted_storage(storage, shape, expected)
+        Tensor::allocate(device, shape, expected, |device, _| {
+            device.storage_from_slice(data)
+        })
     }
 
     pub fn zeros<S>(shape: S, dtype: DType, device: &Device) -> Result<Self>
@@ -303,8 +334,9 @@ impl Tensor {
         if expected != actual {
             return Err(Error::ShapeMismatch { expected, actual });
         }
-        let storage = device.storage_from_exact_iter(iter)?;
-        Self::from_counted_storage(storage, shape, expected)
+        Tensor::allocate(device, shape, expected, |device, _| {
+            device.storage_from_exact_iter(iter)
+        })
     }
 
     /// Creates a tensor directly from an exact-size fallible iterator.
@@ -322,8 +354,9 @@ impl Tensor {
         if expected != actual {
             return Err(Error::ShapeMismatch { expected, actual });
         }
-        let storage = device.storage_from_exact_try_iter(iter)?;
-        Self::from_counted_storage(storage, shape, expected)
+        Tensor::allocate(device, shape, expected, |device, _| {
+            device.storage_from_exact_try_iter(iter)
+        })
     }
 
     /// Creates a tensor by writing exactly one value per shape element.
@@ -337,8 +370,9 @@ impl Tensor {
     {
         let shape = shape.into();
         let count = shape.checked_elem_count()?;
-        let storage = device.storage_from_exact_fn(count, fill)?;
-        Self::from_counted_storage(storage, shape, count)
+        Tensor::allocate(device, shape, count, |device, _| {
+            device.storage_from_exact_fn(count, fill)
+        })
     }
 
     /// Creates a tensor through a statically dispatched writer into the final
@@ -351,8 +385,9 @@ impl Tensor {
     {
         let shape = shape.into();
         let count = shape.checked_elem_count()?;
-        let storage = device.storage_from_exact_writer(count, fill)?;
-        Self::from_counted_storage(storage, shape, count)
+        Tensor::allocate(device, shape, count, |device, _| {
+            device.storage_from_exact_writer(count, fill)
+        })
     }
 
     /// Creates values in the half-open interval `[start, end)` with step one.
@@ -390,8 +425,9 @@ impl<S: Into<Shape>> Eager<(), (S, DType, &Device)> for primitives::Zeros {
     fn eager(self, (): (), (shape, dtype, device): (S, DType, &Device)) -> Result<Self::Output> {
         let shape = shape.into();
         let expected = shape.checked_elem_count()?;
-        let storage = device.zeros(&shape, dtype)?;
-        Tensor::from_counted_storage(storage, shape, expected)
+        Tensor::allocate(device, shape, expected, |device, shape| {
+            device.zeros(shape, dtype)
+        })
     }
 }
 
@@ -401,8 +437,9 @@ impl<S: Into<Shape>> Eager<(), (S, DType, &Device)> for primitives::Ones {
     fn eager(self, (): (), (shape, dtype, device): (S, DType, &Device)) -> Result<Self::Output> {
         let shape = shape.into();
         let expected = shape.checked_elem_count()?;
-        let storage = device.ones(&shape, dtype)?;
-        Tensor::from_counted_storage(storage, shape, expected)
+        Tensor::allocate(device, shape, expected, |device, shape| {
+            device.ones(shape, dtype)
+        })
     }
 }
 
@@ -412,9 +449,9 @@ impl<D: TensorElement, S: Into<Shape>> Eager<(), (D, S, &Device)> for primitives
     fn eager(self, (): (), (value, shape, device): (D, S, &Device)) -> Result<Self::Output> {
         let shape = shape.into();
         let count = shape.checked_elem_count()?;
-        let storage =
-            device.storage_from_exact_writer(count, |out| out.extend_repeated(value, count))?;
-        Tensor::from_counted_storage(storage, shape, count)
+        Tensor::allocate(device, shape, count, |device, _| {
+            device.storage_from_exact_writer(count, |out| out.extend_repeated(value, count))
+        })
     }
 }
 

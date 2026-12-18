@@ -1,0 +1,79 @@
+use rivet_core::{BackendKind, DType, Device, DeviceLocation, Storage, Tensor, make_ir};
+use rivet_xla::{Result, XlaClient};
+
+fn check(client: XlaClient, location: DeviceLocation) -> Result<()> {
+    let d = client.device();
+    assert_eq!(d.backend(), BackendKind::Xla);
+    assert_eq!(d.location(), location);
+    assert!(!d.same_device(&Device::Cpu));
+    let x = Tensor::from_vec(vec![1f32, 2., 3., 4., 5., 6.], (2, 3), d)?;
+    assert!(matches!(
+        x.weak_storage().upgrade().as_deref(),
+        Some(Storage::Xla(_))
+    ));
+    assert!(x.storage_base_ptr().is_null());
+    assert!(x.cpu_view().is_err());
+    assert!(x.to_vec::<f32>().is_err());
+    assert!(x.is_uniquely_owned());
+    let buf = client.put(&x)?;
+    assert!(!x.is_uniquely_owned());
+    let alias = buf.to_device_tensor()?;
+    assert!(alias.same_storage(&x));
+    assert!(x.pjrt_buffer()?.same_allocation(alias.pjrt_buffer()?));
+    drop((alias, buf));
+    assert!(x.is_uniquely_owned());
+    let y = x.t()?.narrow(0, 1, 2)?;
+    assert!(x.same_storage(&y));
+    assert!(y.pjrt_buffer().is_err());
+    assert_eq!(y.cpu()?.to_vec::<f32>()?, [2., 5., 3., 6.]);
+    assert_eq!(y.force_contiguous()?.pjrt_buffer()?.spec().dims, [2, 2]);
+    let copy = y.copy()?;
+    assert!(!copy.same_storage(&y));
+    assert_eq!(copy.cpu()?.to_vec::<f32>()?, [2., 5., 3., 6.]);
+    let exe = client.compile(&make_ir(
+        |xs| xs[0].square(),
+        std::slice::from_ref(x.spec()),
+    )?)?;
+    let ys = exe.run(std::slice::from_ref(&x))?;
+    assert_eq!(ys[0].device(), d);
+    let f = client.jit(|xs| xs[0].sum_all());
+    let sum = f.call(&ys)?;
+    assert_eq!(sum.device(), d);
+    assert_eq!(sum.cpu()?.to_vec0::<f32>()?, 91.);
+    assert!(sum.try_into_exclusive().is_err());
+    assert_eq!(
+        Tensor::ones((2, 2), DType::I32, d)?
+            .cpu()?
+            .to_vec::<i32>()?,
+        [1; 4]
+    );
+    assert_eq!(Tensor::zeros((0, 3), DType::F32, d)?.cpu()?.dims(), [0, 3]);
+    assert_eq!(Tensor::full(2i64, (), d)?.cpu()?.to_vec0::<i64>()?, 2);
+    Ok(())
+}
+
+#[test]
+fn xla_cpu_storage() -> Result<()> {
+    assert!(Device::Cpu.same_location(&Device::xla_cpu()));
+    assert_eq!(Device::Cpu.backend(), BackendKind::Native);
+    check(XlaClient::cpu()?, DeviceLocation::Cpu)
+}
+
+#[cfg(feature = "cuda-13")]
+#[test]
+fn xla_cuda_storage() -> Result<()> {
+    if XlaClient::cuda_device_count()? == 0 {
+        return Ok(());
+    }
+    #[cfg(feature = "cubecl-cuda")]
+    {
+        let d = Device::Cuda(0);
+        assert!(d.same_location(&Device::xla_cuda(0)));
+        assert!(!d.same_device(&Device::xla_cuda(0)));
+        assert_eq!(d.backend(), BackendKind::CubeCl);
+        let x = Tensor::from_slice(&[2i32, 4], 2, &d)?;
+        let y = x.to_device(&Device::xla_cuda(0))?;
+        assert_eq!(y.to_device(&d)?.cpu()?.to_vec::<i32>()?, [2, 4]);
+    }
+    check(XlaClient::cuda(0)?, DeviceLocation::Cuda(0))
+}

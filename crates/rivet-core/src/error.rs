@@ -3,6 +3,9 @@ use crate::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[cfg(feature = "xla")]
+    #[error(transparent)]
+    Pjrt(rivet_pjrt::Error),
     #[error("IR: {0}")]
     Ir(String),
     #[error("creating a tracer requires an active transform scope")]

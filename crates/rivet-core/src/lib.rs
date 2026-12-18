@@ -26,8 +26,8 @@ pub use tensor::ops::{
     PrimitiveOp, ReduceOp, UnaryOp, bind, primitives,
 };
 pub use tensor::{
-    AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, DeviceLocation, ExactOutput,
-    ExclusiveTensor, FftNorm, Generator, GridIndexing, GridPadding, GridSampleOptions,
+    AdvancedIndex, BackendKind, ConvOptions, CpuTensorView, DType, Device, DeviceLocation,
+    ExactOutput, ExclusiveTensor, FftNorm, Generator, GridIndexing, GridPadding, GridSampleOptions,
     InferredTensor, Layout, LayoutRef, LinspaceElement, MatrixSide, PadMode, PaddingSide,
     Pool2dOptions, RangeElement, ResizeMode, ResizeOptions, Shape, SpatialLayout, StftOptions,
     Storage, StridedIndex, StridedLayout, Tensor, TensorDimIter, TensorElement, TensorId,

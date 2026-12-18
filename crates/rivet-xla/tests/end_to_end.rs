@@ -43,7 +43,7 @@ fn cpu_loss_and_gradient() -> Result<()> {
 #[cfg(feature = "cuda-13")]
 #[test]
 fn cuda_loss_and_gradient() -> Result<()> {
-    if rivet_core::cuda_device_count() == 0 {
+    if XlaClient::cuda_device_count()? == 0 {
         return Ok(());
     }
     check_loss_and_gradient(XlaClient::cuda(0)?)

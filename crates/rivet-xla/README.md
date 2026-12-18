@@ -1,7 +1,8 @@
 # rivet-xla
 
 Compile a Rivet `Program` or `FrozenProgram` into a reusable, single-device
-OpenXLA executable. The native runtime uses `ryft-pjrt` 0.0.3. Neither the
+OpenXLA executable. The native runtime lives in
+[rivet-pjrt](../rivet-pjrt) and uses `ryft-pjrt` 0.0.3. Neither the
 Rust crate nor the Python extension needs JAX. See the
 [Tensor IR guide](../../docs/tensor-ir.md) for tracing and lowering coverage.
 
@@ -131,8 +132,21 @@ with a Rivet program to preserve device and container information.
 
 ## CUDA 13 on Linux
 
-Use the Rust feature `cuda-13` or the Python feature `xla-cuda-13`, which
-also enables Rivet CUDA tensors. The plugin is loaded lazily. Ryft records
+The PJRT CUDA features build without CubeCL or CubeK. Choose the combined
+configuration if you also need eager CUDA tensors via `Tensor.cuda()`.
+
+| Execution | rivet-xla features | maturin features |
+| --- | --- | --- |
+| PJRT CPU | default | `xla` |
+| PJRT CPU and CUDA | `cuda-13` | `xla-cuda-13` |
+| PJRT CPU and CUDA with CubeCL | `cuda-13,cubecl-cuda` | `xla-cuda-13,cuda` |
+
+Use `XlaClient::cuda_device_count()?` or `rv.XlaClient.cuda_device_count()`
+to query PJRT. The result is zero when CUDA support is disabled. Plugin
+initialization failures propagate to the caller. Python's
+`rv.cuda.is_available()` checks the separate CubeCL eager backend.
+
+The plugin is loaded lazily. Ryft records
 the plugin path at build time. If the build cache is unavailable on the
 target host, set `PJRT_PLUGIN_CUDA_13_LIB` to the matching plugin shared
 library before starting the process.
@@ -143,7 +157,7 @@ listed in the [Ryft native build guide](https://docs.rs/crate/ryft-xla-sys/0.0.3
 Ensure the dynamic loader can find them. On a machine with CUDA 13.5
 and Python NVIDIA wheels, the following setup adds NVRTC 13.4 in an
 isolated directory without replacing the environment's existing NVRTC.
-The helper adds library paths and selects the 13.4 bindings for cudarc.
+The helper adds library paths and selects the 13.4 bindings for optional CubeCL builds.
 Source it in each new shell before starting Rust or Python.
 
 ```sh
@@ -159,16 +173,74 @@ python -m pytest -q tests/test_xla.py
 import rivet as rv
 
 client = rv.XlaClient.cuda(0)
-x = rv.Tensor.ones((2, 3)).cuda(0)
+x = rv.Tensor.ones((2, 3))
 program = rv.make_ir(lambda x: x.sin().square(), x)
 exe = client.compile_frozen(program.freeze())
-y = exe.run(x)
-assert y.device == x.device
+y = exe.run_buffers(client.put(x))
+assert y.device == "xla:cuda:0"
+assert y.to_tensor().device == "cpu"
 ```
 
 In Rust use `XlaClient::cuda(0)?`. The index is the local CUDA ordinal.
-The CUDA client also accepts CPU signatures, in which case computation
-runs on the selected GPU and results return to CPU.
+With CPU signatures, `run` executes on the GPU and returns CPU tensors.
+Use XLA tensors or `run_buffers` to keep results on the GPU.
+
+## Tensor devices and storage
+
+`DeviceLocation` identifies a physical CPU or CUDA ordinal. `BackendKind`
+selects the runtime managing the allocation. Device equality, input validation
+and JIT specialization include both. Use `same_location` when comparing
+hardware alone. A native CPU tensor and a PJRT CPU tensor share a location
+but use different storage.
+
+| Python device | Rust device | Backend | Location |
+| --- | --- | --- | --- |
+| `cpu` | `Device::Cpu` | `Native` | `Cpu` |
+| `cuda:0` | `Device::Cuda(0)` | `CubeCl` | `Cuda(0)` |
+| `xla:cpu` | `Device::xla_cpu()` | `Xla` | `Cpu` |
+| `xla:cuda:0` | `Device::xla_cuda(0)` | `Xla` | `Cuda(0)` |
+
+The core features `xla` and `xla-cuda-13` enable PJRT storage. Each
+`Storage::Xla` holds an immutable buffer. Construct tensors on the target
+device, or transfer them explicitly with `to_device`. Use a matching client
+for JIT or compiled execution. Ordinary arithmetic on XLA tensors outside
+a trace still requires an eager implementation.
+
+```python
+import rivet as rv
+
+client = rv.XlaClient.cuda(0)
+x = rv.Tensor([2.0, 3.0], dtype="float32", device=client.device)
+square = client.jit(lambda t: t.square())
+y = square(square(x))
+assert y.backend == "xla" and y.location == "cuda:0"
+assert y.same_storage(client.put(y).to_device_tensor())
+assert y.cpu().numpy().tolist() == [16.0, 81.0]
+```
+
+```rust
+use rivet_core::{BackendKind, Device, Tensor};
+use rivet_xla::{Result, XlaClient};
+
+fn main() -> Result<()> {
+    let client = XlaClient::cpu()?;
+    let x = Tensor::from_slice(&[2f32, 3.], 2, &Device::xla_cpu())?;
+    let square = client.jit(|xs| xs[0].square());
+    let y = square.call(&[x])?;
+    assert_eq!(y.device().backend(), BackendKind::Xla);
+    let alias = Tensor::from_pjrt_buffer(y.pjrt_buffer()?.clone())?;
+    assert!(alias.same_storage(&y));
+    assert_eq!(y.cpu()?.to_vec::<f32>()?, [4., 9.]);
+    Ok(())
+}
+```
+
+PJRT owns the physical layout. Tensor views describe logical row-major
+elements and can be downloaded with `cpu()`. A sliced, transposed or reshaped
+view that no longer matches the complete buffer must be materialized with
+`force_contiguous()` before execution. Explicit materialization and independent
+copies currently stage through host memory. Use `cpu()` for NumPy access.
+Exclusive mutable access is unavailable for PJRT allocations.
 
 ## Device-resident PJRT buffers
 
@@ -188,7 +260,7 @@ reduce_sum = client.jit(lambda t: t.sum())
 buf = client.put(x)
 squares = square.run_buffers(buf)
 total = reduce_sum.run_buffers(squares)
-assert total.device == "cuda:0"
+assert total.device == "xla:cuda:0"
 assert total.to_tensor().numpy() == 13
 ```
 
@@ -215,6 +287,12 @@ original tensor signature uses CPU storage. JIT traces using the buffer's
 device, so a CUDA buffer and a CPU tensor have separate specializations.
 Inputs can be reused across calls and survive cache eviction.
 
+For raw native-endian, row-major host data, use
+`client.put_bytes(data, shape, dtype)` and `buffer.to_bytes()`.
+These methods can be combined with `compile_stablehlo` and `run_buffers`
+without constructing a Rivet Tensor. The client device is available as
+`client.device` in Python and `client.device()` in Rust.
+
 ## Execution contract
 
 - Compilation verifies the static signature and lowers through StableHLO.
@@ -222,9 +300,9 @@ Inputs can be reused across calls and survive cache eviction.
 - Calls require concrete tensors matching the input shape, dtype and device.
   Trace differentiation before compilation. Python preserves single, tuple
   and list results. Rust returns flat vectors in signature order.
-- The Tensor API waits for completion and copies results into Rivet storage.
-  Non-contiguous inputs are packed. CUDA transfers between Rivet and PJRT
-  currently stage through host memory on both sides.
+- Calls are synchronous. Matching XLA tensor signatures reuse PJRT buffers
+  directly. Native CPU inputs are packed as needed. Transfers between CubeCL
+  and PJRT currently stage through host memory.
 - Each platform initializes a shared client once per process. GPU allocation
   grows on demand with a BFC memory fraction of 0.75. A failed initialization
   is cached for that process. Restart after correcting plugin paths.

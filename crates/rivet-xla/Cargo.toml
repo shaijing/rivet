@@ -7,14 +7,12 @@ repository.workspace = true
 description = "OpenXLA execution of Rivet StableHLO programs via PJRT"
 
 [features]
-cuda-13 = ["ryft-pjrt/cuda-13", "rivet-core/cuda"]
+cuda-13 = ["rivet-pjrt/cuda-13", "rivet-core/xla-cuda-13"]
+cubecl-cuda = ["rivet-core/cuda"]
 
 [dependencies]
-rivet-core.workspace = true
-ryft-pjrt = "=0.0.3"
+rivet-core = { workspace = true, features = ["xla"] }
+rivet-pjrt.workspace = true
 once_cell = "1"
 sha2 = "0.11"
-prost = "0.14"
-half = { workspace = true, features = ["bytemuck"] }
-bytemuck = "1"
 thiserror.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "rivet-pjrt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Standalone single-device PJRT runtime for StableHLO"
+
+[features]
+cuda-13 = ["ryft-pjrt/cuda-13"]
+
+[dependencies]
+ryft-pjrt = "=0.0.3"
+prost = "0.14"
+thiserror.workspace = true

@@ -26,7 +26,7 @@ pub struct CpuTensorView<'a> {
 impl Tensor {
     pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
         self.require_concrete()?;
-        if !self.device().is_cpu() {
+        if !self.device().is_native_cpu() {
             return Err(Error::UnsupportedBackendOperation { op: "cpu_view" });
         }
         let layout = self.layout()?;
@@ -69,7 +69,16 @@ impl Tensor {
     /// This does not rule out `Tensor::clone()` aliases of this same handle;
     /// use [`Self::is_uniquely_owned`] for the complete ownership predicate.
     pub fn is_storage_unique(&self) -> bool {
-        matches!(&self.0.repr,TensorRepr::Concrete(v) if Arc::strong_count(&v.storage)==1)
+        let TensorRepr::Concrete(v) = &self.0.repr else {
+            return false;
+        };
+        #[cfg(feature = "xla")]
+        if let Storage::Xla(x) = &*v.storage
+            && !x.buffer().is_unique()
+        {
+            return false;
+        }
+        Arc::strong_count(&v.storage) == 1
     }
 
     /// Returns whether this handle and its backing storage are both unique.
@@ -175,7 +184,7 @@ impl Tensor {
         }
     }
 
-    /// Returns the host allocation base address, or null for CUDA storage or tracers.
+    /// Returns the host allocation base address, or null for opaque storage or tracers.
     ///
     /// The pointer is valid only while this tensor keeps the backing storage
     /// alive. For an empty storage it is dangling and must not be dereferenced.
@@ -201,7 +210,14 @@ impl Tensor {
 
     /// Returns whether two tensor handles refer to the same backing storage.
     pub fn same_storage(&self, other: &Self) -> bool {
-        matches!((self.0.repr.backing(),other.0.repr.backing()),(Ok(a),Ok(b)) if Arc::ptr_eq(&a.storage,&b.storage))
+        let (Ok(a), Ok(b)) = (self.0.repr.backing(), other.0.repr.backing()) else {
+            return false;
+        };
+        #[cfg(feature = "xla")]
+        if let (Storage::Xla(x), Storage::Xla(y)) = (&*a.storage, &*b.storage) {
+            return x.buffer().same_allocation(y.buffer());
+        }
+        Arc::ptr_eq(&a.storage, &b.storage)
     }
 
     pub fn is_contiguous(&self) -> bool {
@@ -252,6 +268,10 @@ impl Tensor {
         let storage = self.storage()?;
         match storage {
             Storage::Cpu(storage) => f(storage.as_ref(), self.layout()?),
+            #[cfg(feature = "xla")]
+            Storage::Xla(_) => Err(crate::Error::UnsupportedBackendOperation {
+                op: "with_cpu_storage",
+            }),
             #[cfg(feature = "cuda")]
             Storage::Cuda(_) => Err(Error::UnsupportedBackendOperation {
                 op: "with_cpu_storage",

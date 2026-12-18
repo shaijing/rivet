@@ -5,6 +5,8 @@ use crate::{CpuStorage, DType, LayoutRef, OpId, Result, Storage, Tensor};
 
 pub(super) fn native_input(tensor: &Tensor) -> Result<CpuInput<'_>> {
     Ok(match tensor.storage()? {
+        #[cfg(feature = "xla")]
+        Storage::Xla(_) => return Err(crate::Error::DeviceMismatch),
         #[cfg(feature = "cuda")]
         Storage::Cuda(_) => unreachable!("CPU kernel received CUDA storage"),
         Storage::Cpu(storage) => CpuInput {

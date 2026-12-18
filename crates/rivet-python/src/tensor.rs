@@ -4,7 +4,8 @@ use pyo3::{
     types::{PyBool, PyDict, PyEllipsis, PySlice, PyTuple},
 };
 use rivet_core::{
-    DType, Device, Error, OpId, PadMode, RangeElement, Tensor, TensorAllocator, TensorIndex,
+    BackendKind, DType, Device, DeviceLocation, Error, OpId, PadMode, RangeElement, Tensor,
+    TensorAllocator, TensorIndex,
 };
 
 use crate::{
@@ -30,11 +31,19 @@ impl From<Tensor> for PyTensor {
     }
 }
 
+fn location_name(device: &Device) -> String {
+    match device.location() {
+        DeviceLocation::Cpu => "cpu".to_owned(),
+        DeviceLocation::Cuda(i) => format!("cuda:{i}"),
+    }
+}
+
 fn device_name(device: &Device) -> String {
-    match device {
-        Device::Cpu => "cpu".to_owned(),
-        #[cfg(feature = "cuda")]
-        Device::Cuda(index) => format!("cuda:{index}"),
+    let location = location_name(device);
+    if device.backend() == BackendKind::Xla {
+        format!("xla:{location}")
+    } else {
+        location
     }
 }
 
@@ -50,6 +59,15 @@ pub(crate) fn transfer_error(error: Error) -> PyErr {
 fn device_from_name(name: &str) -> PyResult<Device> {
     match name {
         "cpu" => Ok(Device::Cpu),
+        #[cfg(feature = "xla")]
+        "xla:cpu" => Ok(Device::xla_cpu()),
+        #[cfg(feature = "xla-cuda-13")]
+        "xla:cuda" => Ok(Device::xla_cuda(0)),
+        #[cfg(feature = "xla-cuda-13")]
+        s if s.starts_with("xla:cuda:") => s[9..]
+            .parse::<usize>()
+            .map(Device::xla_cuda)
+            .map_err(|_| PyValueError::new_err("invalid XLA CUDA device index")),
         #[cfg(feature = "cuda")]
         "cuda" => Ok(Device::Cuda(0)),
         #[cfg(feature = "cuda")]
@@ -286,7 +304,7 @@ impl PyTensor {
                 .detach(move || {
                     let target = target.as_ref().unwrap_or(source.device());
                     // Convert on the CPU side when crossing the device boundary.
-                    if target.is_cpu() {
+                    if target.is_native_cpu() {
                         let host = source.to_device(target)?;
                         return host.to_dtype(dtype.unwrap_or(host.dtype()));
                     }
@@ -311,16 +329,15 @@ impl PyTensor {
             .getattr("asarray")?
             .call((data,), Some(&kwargs))?;
         let mut tensor = Self::from_numpy(&array)?;
+        if cast_bf16 {
+            tensor = tensor.astype(py, "bfloat16")?;
+        }
         if let Some(d) = target {
             tensor.inner = py
                 .detach(|| tensor.inner.to_device(&d))
                 .map_err(transfer_error)?;
         }
-        if cast_bf16 {
-            tensor.astype(py, "bfloat16")
-        } else {
-            Ok(tensor)
-        }
+        Ok(tensor)
     }
 
     /// Copy a NumPy array into aligned, Rust-owned CPU storage.
@@ -386,11 +403,29 @@ impl PyTensor {
 
     #[getter]
     fn device_index(&self) -> Option<usize> {
-        match self.inner.device() {
-            Device::Cpu => None,
-            #[cfg(feature = "cuda")]
-            Device::Cuda(index) => Some(*index),
+        match self.inner.device().location() {
+            DeviceLocation::Cpu => None,
+            DeviceLocation::Cuda(i) => Some(i),
         }
+    }
+
+    #[getter]
+    fn backend(&self) -> &'static str {
+        match self.inner.device().backend() {
+            BackendKind::Native => "native",
+            BackendKind::CubeCl => "cubecl",
+            BackendKind::Xla => "xla",
+        }
+    }
+    #[getter]
+    fn location(&self) -> String {
+        location_name(self.inner.device())
+    }
+    fn same_location(&self, other: &Self) -> bool {
+        self.inner.device().same_location(other.inner.device())
+    }
+    fn same_device(&self, other: &Self) -> bool {
+        self.inner.device().same_device(other.inner.device())
     }
 
     #[getter]
@@ -859,9 +894,9 @@ impl PyTensor {
     }
 
     fn __dlpack_device__(&self) -> PyResult<(i32, i32)> {
-        if !self.inner.device().is_cpu() {
+        if !self.inner.device().is_native_cpu() {
             return Err(PyValueError::new_err(
-                "CUDA DLPack export is unavailable. Call cpu() first.",
+                "DLPack export requires native CPU storage. Call cpu() first.",
             ));
         }
         Ok((crate::dlpack::DL_DEVICE_CPU, 0))

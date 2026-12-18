@@ -125,6 +125,8 @@ fn update(
 cpu_kernels!(@bind internal_kernel Coordinate (data, offset) {
     match data {
         Storage::Cpu(s) => coordinate(s.as_ref(), offset),
+        #[cfg(feature = "xla")]
+        Storage::Xla(_) => Err(crate::Error::DeviceMismatch),
         #[cfg(feature = "cuda")]
         Storage::Cuda(_) => Err(crate::Error::DeviceMismatch),
     }

@@ -221,7 +221,7 @@ pub fn jet_sparse<I: DiffValue, O: DiffValue>(
 // Only inspect concrete CPU seeds, once at entry. An outer tracer with
 // zero primal may have a nonzero derivative. Never synchronize a GPU.
 fn known_zero(t: &Tensor) -> Result<bool> {
-    if Context::staging() || t.is_tracer() || !t.device().is_cpu() {
+    if Context::staging() || t.is_tracer() || !t.device().is_native_cpu() {
         return Ok(false);
     }
     let Some((start, end)) = t.layout()?.contiguous_offsets() else {

@@ -13,7 +13,7 @@ path = "src/lib.rs"
 
 [features]
 xla = ["dep:rivet-xla"]
-xla-cuda-13 = ["xla", "cuda", "rivet-xla/cuda-13"]
+xla-cuda-13 = ["xla", "rivet-xla/cuda-13"]
 cuda = ["rivet-core/cuda"]
 mimalloc = ["rivet-core/mimalloc"]
 

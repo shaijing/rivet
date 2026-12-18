@@ -7,10 +7,19 @@ pub mod cuda;
 mod definition;
 pub(crate) mod dispatch;
 pub mod native;
+#[cfg(feature = "xla")]
+pub mod xla;
 
 pub use definition::{KernelDef, KernelSignature};
 
 use crate::{DType, Error, LayoutRef, OpId, Result, Shape, TensorElement};
+
+/// Only devices with a compiled eager implementation can reach kernel dispatch.
+pub(crate) enum EagerDevice {
+    Cpu,
+    #[cfg(feature = "cuda")]
+    Cuda(usize),
+}
 
 /// Backend-owned allocations and layout-aware storage operations.
 pub trait BackendStorage: Send + Sync + Sized + 'static {

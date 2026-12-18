@@ -2,7 +2,7 @@ use super::{Callback, FrozenProgram, Program, PyTensor, Structure, args, input_e
 use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
-    types::{PyDict, PyList, PyTuple},
+    types::{PyBytes, PyDict, PyList, PyTuple},
 };
 use rivet_xla as xla;
 
@@ -12,6 +12,7 @@ fn error(err: xla::Error) -> PyErr {
         xla::Error::Signature(_)
         | xla::Error::BufferInput(_)
         | xla::Error::Input(_)
+        | xla::Error::ByteLength { .. }
         | xla::Error::Arity { .. }
         | xla::Error::DeviceMismatch
         | xla::Error::InvalidDevice(_) => PyValueError::new_err(err.to_string()),
@@ -38,6 +39,16 @@ impl XlaBuffer {
     #[getter]
     fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.0.spec().dims())
+    }
+    /// Download native-endian, row-major bytes.
+    fn to_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let data = py.detach(|| self.0.to_bytes()).map_err(error)?;
+        Ok(PyBytes::new(py, &data))
+    }
+
+    /// Share this PJRT allocation with a Rivet Tensor.
+    fn to_device_tensor(&self) -> PyResult<PyTensor> {
+        self.0.to_device_tensor().map(PyTensor::from).map_err(error)
     }
     fn to_tensor(&self, py: Python<'_>) -> PyResult<PyTensor> {
         py.detach(|| self.0.to_tensor())
@@ -77,10 +88,34 @@ impl XlaClient {
     }
 
     #[staticmethod]
+    fn cuda_device_count(py: Python<'_>) -> PyResult<usize> {
+        py.detach(xla::XlaClient::cuda_device_count).map_err(error)
+    }
+
+    #[staticmethod]
     #[pyo3(signature=(index=0))]
     fn cuda(py: Python<'_>, index: usize) -> PyResult<Self> {
         py.detach(|| xla::XlaClient::cuda(index))
             .map(Self)
+            .map_err(error)
+    }
+
+    #[getter]
+    fn device(&self) -> String {
+        super::super::device_name(self.0.device())
+    }
+
+    /// Upload native-endian, row-major bytes without constructing a Tensor.
+    fn put_bytes(
+        &self,
+        py: Python<'_>,
+        data: &[u8],
+        shape: Vec<usize>,
+        dtype: &str,
+    ) -> PyResult<XlaBuffer> {
+        let dtype = super::super::dtype_from_name(dtype)?;
+        py.detach(|| self.0.put_bytes(data, &shape, dtype))
+            .map(XlaBuffer)
             .map_err(error)
     }
 

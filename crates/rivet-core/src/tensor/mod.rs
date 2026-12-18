@@ -45,7 +45,7 @@ pub(crate) mod transform;
 
 pub use transform::{TraceId, TransformContext, TransformFrame, TransformKind};
 
-pub use device::{Device, DeviceLocation};
+pub use device::{BackendKind, Device, DeviceLocation};
 pub use dtype::{DType, TensorElement, WithDType};
 pub use layout::{Layout, LayoutRef, StridedLayout};
 pub use ops::{

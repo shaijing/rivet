@@ -322,7 +322,7 @@ pub(super) fn zero_pad(x: &Tensor, axis: usize, left: usize, right: usize) -> Re
     if left == 0 && right == 0 {
         return Ok(x.clone());
     }
-    if x.device().is_cpu() {
+    if x.device().is_native_cpu() {
         return x.pad_with_zeros(axis, left, right);
     }
     let pad = |width| {
