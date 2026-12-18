@@ -232,6 +232,40 @@ impl XlaClient {
         self.0.clear_cache()
     }
 
+    /// Register a trusted native XLA FFI v4 capsule. Keep its library loaded for process lifetime.
+    fn register_cpu_handler(
+        &self,
+        name: &str,
+        handler: &Bound<'_, pyo3::types::PyCapsule>,
+    ) -> PyResult<()> {
+        use pyo3::ffi;
+        let capsule = handler.as_ptr();
+        // SAFETY: the capsule is live. Accept the XLA name and the unnamed
+        // capsules produced by jax.ffi.pycapsule. The user supplies trusted
+        // native code with the XLA FFI ABI, just as for loading a PJRT plugin.
+        unsafe {
+            let key = c"xla._CUSTOM_CALL_TARGET".as_ptr();
+            let key = if ffi::PyCapsule_IsValid(capsule, key) != 0 {
+                key
+            } else if ffi::PyCapsule_IsValid(capsule, std::ptr::null()) != 0 {
+                std::ptr::null()
+            } else {
+                return Err(PyValueError::new_err("expected an XLA FFI capsule"));
+            };
+            let ptr = ffi::PyCapsule_GetPointer(capsule, key);
+            if ptr.is_null() {
+                return Err(PyErr::fetch(handler.py()));
+            }
+            let callback = std::mem::transmute::<*mut std::ffi::c_void, xla::ffi::CpuCallback>(ptr);
+            self.0
+                .register_cpu_callback(name, callback)
+                .map_err(error)?;
+        }
+        // PJRT has no unregister operation. Keep the capsule alive with the target.
+        std::mem::forget(handler.clone().unbind());
+        Ok(())
+    }
+
     #[getter]
     fn platform_name(&self) -> PyResult<String> {
         self.0.platform_name().map_err(error)

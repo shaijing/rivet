@@ -56,6 +56,16 @@ macro_rules! codec {
         }
     };
 }
+codec!(Triangle, (bool, bool), |p| OpParams::Triangular {
+    options: crate::TriangularOptions {
+        upper: p.0,
+        unit_diagonal: p.1,
+        ..Default::default()
+    }
+});
+codec!(Triangular, crate::TriangularOptions, |p| {
+    OpParams::Triangular { options: p }
+});
 codec!(Plain, (), |_p| OpParams::None);
 codec!(Axis, usize, |p| OpParams::Dim(axis(p)?));
 codec!(Dims, &[usize], |p| OpParams::Dims(
@@ -132,6 +142,18 @@ macro_rules! replay {
         };
         let dims: Vec<_> = v.iter().map(|&n| n as usize).collect();
         crate::bind($op, $xs, dims.as_slice())
+    }};
+    (Triangle,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::Triangular { options } = $p else {
+            return Err(crate::ir::invalid("expected triangle options"));
+        };
+        crate::bind($op, $xs, (options.upper, options.unit_diagonal))
+    }};
+    (Triangular,$op:expr,$xs:expr,$p:expr) => {{
+        let crate::OpParams::Triangular { options } = $p else {
+            return Err(crate::ir::invalid("expected triangular options"));
+        };
+        crate::bind($op, $xs, *options)
     }};
     (Stats,$op:expr,$xs:expr,$p:expr) => {{
         let crate::OpParams::Stats {

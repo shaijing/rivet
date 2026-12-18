@@ -22,6 +22,10 @@ fn compiled_dtypes(id: OpId) -> &'static [DType] {
         | MinDims | MinKeepdim | Eq | Ne | Lt | Le | Gt | Ge | EqScalar | NeScalar | LtScalar
         | LeScalar | GtScalar | GeScalar | Cumsum | Cumprod | Cummin | Cummax | ArgMin | ArgMax
         | ArgMinKeepdim | ArgMaxKeepdim => ALL,
+        TriangularSolve
+        | TriangularSolveWithOptions
+        | BatchTriangularSolve
+        | BatchTriangularSolveVector => &[F32, F64],
         WhereCond => &[U8],
         BitwiseNot
         | BitwiseAnd
@@ -76,6 +80,7 @@ enum Params {
     Scalar(DType, u64),
     Affine(u64, u64),
     Axes(Vec<isize>, bool),
+    Triangular(crate::TriangularOptions),
     Stats(Vec<isize>, bool, usize),
 }
 
@@ -85,6 +90,7 @@ impl Params {
             OpParams::None => Self::None,
             OpParams::Scalar(s) => Self::Scalar(s.dtype(), crate::ir::scalar_bits(*s)),
             OpParams::Affine { mul, add } => Self::Affine(mul.to_bits(), add.to_bits()),
+            OpParams::Triangular { options } => Self::Triangular(*options),
             OpParams::Stats {
                 dims,
                 keepdim,
@@ -210,6 +216,12 @@ mod tests {
             assert_eq!(op.ir_kind, IrKind::Direct, "{id}");
             let integer = !compiled_dtypes(id).contains(&F32) && id != WhereCond;
             let params = match id {
+                TriangularSolve
+                | TriangularSolveWithOptions
+                | BatchTriangularSolve
+                | BatchTriangularSolveVector => OpParams::Triangular {
+                    options: Default::default(),
+                },
                 Norm => OpParams::None,
                 LogSumExp | LogSumExpKeepdim => OpParams::Dims(vec![1]),
                 VarDims | VarMeanDims | StdDims | StdMeanDims => OpParams::Stats {
@@ -246,7 +258,9 @@ mod tests {
             let run = |target: &Device| -> Result<Vec<Tensor>> {
                 let xs = (0..op.schema.inputs.bounds().0)
                     .map(|i| {
-                        let dims = if id == Dot || (id == Mv && i == 1) {
+                        let dims = if id == Dot
+                            || (matches!(id, Mv | BatchTriangularSolveVector) && i == 1)
+                        {
                             vec![2]
                         } else {
                             vec![2, 2]

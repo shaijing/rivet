@@ -48,15 +48,47 @@ fn capture(x: &Tensor) -> Result<Vec<u64>> {
     Err(invalid("unsupported StableHLO constant dtype"))
 }
 
+pub(crate) const TRSM_TARGET: &str = "rivet_cpu_trsm_v1";
+
+/// Selects which platform-specific operations may appear in exported StableHLO.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LoweringTarget {
+    #[default]
+    Portable,
+    Cpu,
+    Cuda,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LoweringContext {
+    pub target: LoweringTarget,
+}
+impl LoweringContext {
+    pub fn for_location(location: crate::DeviceLocation) -> Self {
+        Self {
+            target: match location {
+                crate::DeviceLocation::Cpu => LoweringTarget::Cpu,
+                crate::DeviceLocation::Cuda(_) => LoweringTarget::Cuda,
+            },
+        }
+    }
+}
+
 impl Program {
     /// Verify and lower this function to self-contained StableHLO MLIR text.
     pub fn stablehlo_ir(&self) -> Result<String> {
-        self.freeze()?.stablehlo_ir()
+        self.stablehlo_ir_with(Default::default())
+    }
+    pub fn stablehlo_ir_with(&self, lowering: LoweringContext) -> Result<String> {
+        self.freeze()?.stablehlo_ir_with(lowering)
     }
 }
 impl FrozenProgram {
     /// Export the static function with captured values embedded as dense constants.
     pub fn stablehlo_ir(&self) -> Result<String> {
+        self.stablehlo_ir_with(Default::default())
+    }
+    pub fn stablehlo_ir_with(&self, lowering: LoweringContext) -> Result<String> {
         let mut ctx = Context::new();
         let module = ModuleOp::new(&mut ctx);
         let shapes = self
@@ -106,6 +138,13 @@ impl FrozenProgram {
             let i = step.results.start;
             let spec = &self.specs[step.inputs[0]];
             let (first, second) = match step.op {
+                OpId::TriangularSolve
+                | OpId::TriangularSolveWithOptions
+                | OpId::BatchTriangularSolve
+                | OpId::BatchTriangularSolveVector => (
+                    b.triangular_solve(step, &args, &shapes, spec.dtype, lowering)?,
+                    None,
+                ),
                 OpId::Cummin | OpId::Cummax | OpId::Cumsum | OpId::Cumprod => {
                     b.scan(step, args[0], spec, &shapes[step.inputs[0]])?
                 }
@@ -567,5 +606,6 @@ mod view;
 #[cfg(feature = "xla")]
 pub(crate) use view::view_module;
 
+mod linalg;
 mod math;
 mod reduction;

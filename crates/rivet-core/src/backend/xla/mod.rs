@@ -2,10 +2,12 @@
 //! sequence returned by a host transfer, never a device pointer.
 pub mod cache;
 mod primitive;
+mod trsm;
 use super::native::CpuElement;
 pub(crate) use primitive::{CompileRule, compiles, supported_dtypes};
 pub use primitive::{clear_primitive_cache, primitive_cache_info};
 use std::sync::LazyLock;
+pub use trsm::cpu_client;
 
 use crate::{
     CpuStorage, CpuStorageRef, DType, Device, DeviceLocation, Error, LayoutRef, Result, Storage,
@@ -75,7 +77,7 @@ pub(crate) fn synchronize(location: DeviceLocation) -> Result<()> {
 
 fn client(location: DeviceLocation) -> Result<PjrtClient> {
     Ok(match location {
-        DeviceLocation::Cpu => PjrtClient::cpu().map_err(Error::Pjrt)?,
+        DeviceLocation::Cpu => cpu_client().map_err(Error::Pjrt)?,
         DeviceLocation::Cuda(index) => PjrtClient::cuda(index).map_err(Error::Pjrt)?,
     })
 }

@@ -705,3 +705,76 @@ def test_donation_validation_and_multiple_outputs(platform):
     assert total.to_tensor().item() == 6
     np.testing.assert_array_equal(add.to_tensor().numpy(), host.numpy() * 2)
     np.testing.assert_array_equal(sub.to_tensor().numpy(), np.zeros(3))
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_xla_triangular_solve(platform, dtype):
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    matrix = np.array([[2, 1, -2], [4, 3, 1], [1, -1, 4]], dtype=dtype)
+    rhs = np.arange(1, 7, dtype=dtype).reshape(3, 2)
+
+    def check(a, b, **options):
+        def solve(x, y):
+            return rv.linalg.triangular_solve(x, y, **options)
+
+        host = [rv.Tensor.from_numpy(np.ascontiguousarray(t)) for t in (a, b)]
+        expected = solve(*host).numpy()
+        xs = [x.to_device(client.device) for x in host]
+        for result in (solve(*xs), client.jit(solve)(*xs)):
+            assert result.device == client.device
+            np.testing.assert_allclose(
+                result.cpu().numpy(), expected, rtol=1e-5, atol=1e-6
+            )
+        np.testing.assert_array_equal(xs[1].cpu().numpy(), b)
+
+    check(matrix, rhs)
+    check(matrix, rhs, upper=True, transpose=True, unit_diagonal=True)
+    check(matrix, rhs.T, side="right", transpose=True)
+    check(matrix, rhs[:, 0], upper=True)
+    batch = np.stack([matrix, 2 * matrix])
+    check(batch, rhs)
+    check(batch, rhs.T, vector=True, upper=True, unit_diagonal=True)
+    check(matrix, np.empty((3, 0), dtype=dtype))
+
+
+def test_cpu_trsm_diagonal():
+    a = rv.Tensor([[0.0, 0.0], [2.0, 0.0]], device="xla:cpu")
+    b = rv.Tensor([1.0, 4.0], device="xla:cpu")
+    np.testing.assert_array_equal(
+        rv.linalg.triangular_solve(a, b, unit_diagonal=True).cpu().numpy(), [1.0, 2.0]
+    )
+    with pytest.raises((RuntimeError, ValueError), match="zero diagonal"):
+        rv.linalg.triangular_solve(a, b).block_until_ready()
+
+
+def test_cpu_ffi_native_capsule():
+    client = rv.XlaClient.cpu()
+    with pytest.raises(TypeError):
+        client.register_cpu_handler("invalid", object())
+
+    lapack = pytest.importorskip("jaxlib.cpu._lapack")
+    lapack.initialize()
+    handler = lapack.registrations().get("lapack_strsm_ffi")
+    if handler is None:
+        pytest.skip("jaxlib has no typed STRSM handler")
+    client.register_cpu_handler("rivet_test_strsm", handler)
+    # JAX's handler takes column-major operands and ASCII BLAS flags.
+    solve = client.compile_stablehlo("""
+      module {
+        func.func @main(%a: tensor<2x2xf32>, %b: tensor<2x1xf32>) -> tensor<2x1xf32> {
+          %x = stablehlo.custom_call @rivet_test_strsm(%a, %b) {
+            api_version = 4 : i32,
+            backend_config = {diag = 78 : ui8, side = 76 : ui8,
+                              trans_x = 78 : ui8, uplo = 76 : ui8},
+            operand_layouts = [dense<[0, 1]> : tensor<2xindex>,
+                               dense<[0, 1]> : tensor<2xindex>],
+            result_layouts = [dense<[0, 1]> : tensor<2xindex>]
+          } : (tensor<2x2xf32>, tensor<2x1xf32>) -> tensor<2x1xf32>
+          return %x : tensor<2x1xf32>
+        }
+      }
+    """)
+    a = rv.Tensor([[2, 0], [3, 4]], dtype="float32")
+    b = rv.Tensor([[8], [20]], dtype="float32")
+    np.testing.assert_allclose(solve(a, b).numpy(), [[4], [2]])

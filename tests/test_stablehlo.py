@@ -90,3 +90,16 @@ def test_stablehlo_xla_cpu():
         return rv.jvp(f, t, v)[1], rv.grad(f, t), rv.jet(f, t, [v, None])[1][1]
 
     compare(derivatives, rv.Tensor(0.4, dtype="float32"))
+
+
+def test_triangular_lowering_targets():
+    a = rv.Tensor.ones((3, 3))
+    b = rv.Tensor.ones((3, 2))
+    plan = rv.make_ir(lambda x, y: rv.linalg.triangular_solve(x, y, upper=True), [a, b])
+    for p in (plan, plan.freeze()):
+        assert "stablehlo.triangular_solve" in p.stablehlo_ir()
+        assert p.stablehlo_ir(target="cuda") == p.stablehlo_ir(target="portable")
+        cpu = p.stablehlo_ir(target="cpu")
+        assert "stablehlo.custom_call" in cpu and "rivet_cpu_trsm_v1" in cpu
+        with pytest.raises(ValueError, match="target"):
+            p.stablehlo_ir(target="unknown")

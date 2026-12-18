@@ -168,6 +168,30 @@ point uses CPU tensors even when execution targets CUDA. Python returns
 one tensor for a single result and a flat tuple otherwise. Use `compile`
 with a Rivet program to preserve device and container information.
 
+## Lowering targets and CPU FFI
+
+Both traced and frozen programs export portable StableHLO by default.
+Select a target explicitly in Rust with
+`program.stablehlo_ir_with(LoweringContext { target: LoweringTarget::Cpu })?`.
+In Python, `program.stablehlo_ir(target="cpu")` accepts `"cpu"`, `"cuda"`
+or `"portable"`. Eager PJRT operations and JIT choose the execution target
+automatically. Compiling exported text preserves its original lowering.
+
+For float32 and float64 triangular solves, CPU lowering emits
+`stablehlo.custom_call @rivet_cpu_trsm_v1`. Rivet registers this handler
+on CPU client initialization. It calls BLAS STRSM or DTRSM once per
+batch with row-major inputs. StableHLO handles broadcasting and vector
+reshaping. A zero diagonal in a non-unit, nonempty solve raises an error
+that may surface when waiting for the result. CUDA and portable exports
+use `stablehlo.triangular_solve` and follow the runtime's singularity behavior.
+Use portable export for runtimes without the Rivet CPU handler.
+
+For additional native targets, use `client.register_cpu_handler(name, capsule)`
+in Python before compiling a module. Supply a trusted XLA FFI v4 entry point
+in an unnamed capsule or a capsule named `xla._CUSTOM_CALL_TARGET`. Rivet
+retains the capsule for the life of the process. Keep the supplying shared
+library loaded as well. See [rivet-pjrt](../rivet-pjrt) for the Rust API.
+
 ## CUDA 13 on Linux
 
 The PJRT CUDA features build without CubeCL or CubeK. Choose the combined

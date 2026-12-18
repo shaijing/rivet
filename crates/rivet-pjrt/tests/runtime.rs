@@ -53,3 +53,31 @@ fn rejects_overflow() {
 fn cuda() -> Result<()> {
     check(PjrtClient::cuda(0)?, PjrtDevice::Cuda(0))
 }
+
+#[test]
+fn typed_cpu_custom_call() -> Result<()> {
+    use rivet_pjrt::ffi::*;
+    struct Answer;
+    impl CpuHandler for Answer {
+        const NAME: &'static str = "rivet_test_answer";
+        fn execute(frame: &FfiCallFrame<'_>) -> std::result::Result<(), FfiError> {
+            let FfiOutput::Buffer { buffer } = frame.output(0)?;
+            if buffer.element_type() != FfiBufferType::I32 || buffer.rank() != 0 {
+                return Err(FfiError::invalid_argument("expected scalar i32"));
+            }
+            // SAFETY: PJRT provided one writable CPU i32 result.
+            unsafe { buffer.data().cast::<i32>().write(42) };
+            Ok(())
+        }
+    }
+    let client = PjrtClient::cpu()?;
+    client.register_cpu_handler::<Answer>()?;
+    let exe=client.compile_stablehlo(r#"module {
+      func.func @main() -> tensor<i32> {
+        %x = stablehlo.custom_call @rivet_test_answer() {api_version = 4 : i32, backend_config = {}} : () -> tensor<i32>
+        return %x : tensor<i32>
+      }
+    }"#)?;
+    assert_eq!(exe.run_buffers(&[])?[0].to_bytes()?, 42i32.to_ne_bytes());
+    Ok(())
+}

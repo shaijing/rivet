@@ -12,6 +12,7 @@ mod jit;
 pub use buffer::XlaBuffer;
 pub use cache::CacheInfo;
 pub use jit::{Jit, JitCache, jit};
+pub use rivet_pjrt::ffi;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -79,7 +80,7 @@ struct Target {
 
 impl XlaClient {
     pub fn cpu() -> Result<Self> {
-        Ok(Self::new(PjrtClient::cpu()?))
+        Ok(Self::new(rivet_core::backend::xla::cpu_client()?))
     }
     fn new(client: PjrtClient) -> Self {
         let device = client.device().into();
@@ -157,6 +158,21 @@ impl XlaClient {
         self.cache.clear()
     }
 
+    /// Register a trusted native CPU handler before compilation.
+    ///
+    /// # Safety
+    /// The callback must satisfy the process lifetime and XLA ABI requirements
+    /// of [PjrtClient::register_cpu_callback].
+    pub unsafe fn register_cpu_callback(
+        &self,
+        name: &str,
+        callback: ffi::CpuCallback,
+    ) -> Result<()> {
+        // SAFETY: the caller guarantees the underlying PJRT contract.
+        unsafe { self.target.client.register_cpu_callback(name, callback)? };
+        Ok(())
+    }
+
     pub fn platform_name(&self) -> Result<String> {
         Ok(self.target.client.platform_name()?)
     }
@@ -175,7 +191,9 @@ impl XlaClient {
         {
             return Err(Error::DeviceMismatch);
         }
-        let text = program.stablehlo_ir()?;
+        let text = program.stablehlo_ir_with(rivet_core::LoweringContext::for_location(
+            self.device().location(),
+        ))?;
         let (module_key, executable) = self.compile_module(&text)?;
         Ok(XlaExecutable {
             client: self.clone(),

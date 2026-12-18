@@ -63,3 +63,39 @@ fn standalone_stablehlo() -> Result<()> {
     assert_eq!(ys[1].to_vec0::<f32>()?, 8.);
     Ok(())
 }
+
+#[test]
+fn cpu_trsm_and_portable_solve() -> Result<()> {
+    use rivet_core::{LoweringContext, LoweringTarget};
+    let client = XlaClient::cpu()?;
+    let a = Tensor::from_slice(&[2f64, 99., 3., 4.], (2, 2), &Device::Cpu)?;
+    let b = Tensor::from_slice(&[8f64, 20.], 2, &Device::Cpu)?;
+    let plan = make_ir(
+        |xs| xs[0].triangular_solve(&xs[1], false, false),
+        &[a.spec().clone(), b.spec().clone()],
+    )?;
+    plan.verify()?;
+    let portable = plan.stablehlo_ir()?;
+    let cpu = plan.stablehlo_ir_with(LoweringContext {
+        target: LoweringTarget::Cpu,
+    })?;
+    assert!(
+        portable.contains("stablehlo.triangular_solve"),
+        "{portable}"
+    );
+    assert!(
+        cpu.contains("stablehlo.custom_call") && cpu.contains("rivet_cpu_trsm_v1"),
+        "{cpu}"
+    );
+    let inputs = [a, b];
+    for y in [
+        plan.eval(&inputs)?,
+        client.compile(&plan)?.run(&inputs)?,
+        client.compile_stablehlo(&cpu)?.run(&inputs)?,
+        client.compile_stablehlo(&portable)?.run(&inputs)?,
+    ] {
+        assert_eq!(y[0].to_vec::<f64>()?, [4., 2.]);
+    }
+    assert_eq!(inputs[1].to_vec::<f64>()?, [8., 20.]);
+    Ok(())
+}

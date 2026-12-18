@@ -51,3 +51,17 @@ cargo test -p rivet-pjrt -j 12 --features cuda-13 --test runtime -- --include-ig
 
 Use `PjrtClient::cuda(0)?` for the first local GPU. Set
 `PJRT_PLUGIN_CUDA_13_LIB` before client creation to select a plugin file.
+
+## Typed CPU custom calls
+
+Implement `rivet_pjrt::ffi::CpuHandler` with a unique static target name and
+register it once with `client.register_cpu_handler::<MyHandler>()?` before
+compilation. The [scalar example](tests/runtime.rs) uses a StableHLO
+`custom_call` with API version 4 and an empty dictionary for backend config.
+The trampoline handles XLA metadata queries and dispatches execution to Rust.
+Check argument counts, types and dimensions before accessing buffer pointers.
+Pointers are valid only during execution. Handlers can run concurrently.
+
+For a trusted native XLA FFI function, use the unsafe
+`register_cpu_callback` API. The library must remain loaded for the process
+lifetime. Registration belongs to the CPU plugin and survives client drops.

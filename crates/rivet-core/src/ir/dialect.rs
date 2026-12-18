@@ -114,6 +114,9 @@ pub(super) fn attributes(params: &OpParams) -> Result<AttributeDict> {
         keep,
     };
     match params {
+        OpParams::Triangular { options } => {
+            a.set(ident!("triangular"), Count(options.flags() as usize))
+        }
         OpParams::None => (),
         OpParams::Dim(v) => a.set(ident!("dim"), axes(&[*v], false)),
         OpParams::Dims(d) => a.set(ident!("dims"), axes(d, false)),
@@ -152,7 +155,13 @@ pub(super) fn attributes(params: &OpParams) -> Result<AttributeDict> {
 
 pub(super) fn decode(a: &AttributeDict) -> Result<OpParams> {
     let dims = |axes: &Axes| axes.dims.iter().map(|&n| n as isize).collect();
-    Ok(if let Some(d) = a.get::<Axes>(&ident!("dim")) {
+    Ok(if let Some(flags) = a.get::<Count>(&ident!("triangular")) {
+        let options = u8::try_from(flags.0)
+            .ok()
+            .and_then(crate::TriangularOptions::from_flags)
+            .ok_or_else(|| invalid("invalid triangular options"))?;
+        OpParams::Triangular { options }
+    } else if let Some(d) = a.get::<Axes>(&ident!("dim")) {
         let [n] = d.dims[..] else {
             return Err(invalid("expected a single axis"));
         };

@@ -68,10 +68,29 @@ fn args(inputs: &Bound<'_, PyTuple>) -> PyResult<Vec<core::Tensor>> {
     Ok(unpack(inputs.as_any())?.1)
 }
 
+fn lowering(target: &str) -> PyResult<core::LoweringContext> {
+    use core::LoweringTarget::*;
+    Ok(core::LoweringContext {
+        target: match target {
+            "portable" => Portable,
+            "cpu" => Cpu,
+            "cuda" => Cuda,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "expected portable, cpu or cuda lowering target",
+                ));
+            }
+        },
+    })
+}
+
 #[pymethods]
 impl Program {
-    fn stablehlo_ir(&self) -> PyResult<String> {
-        self.inner.stablehlo_ir().map_err(input_error)
+    #[pyo3(signature=(*,target="portable"))]
+    fn stablehlo_ir(&self, target: &str) -> PyResult<String> {
+        self.inner
+            .stablehlo_ir_with(lowering(target)?)
+            .map_err(input_error)
     }
     fn __str__(&self) -> String {
         self.inner.pliron_ir()
@@ -115,8 +134,11 @@ impl Program {
 }
 #[pymethods]
 impl FrozenProgram {
-    fn stablehlo_ir(&self) -> PyResult<String> {
-        self.inner.stablehlo_ir().map_err(input_error)
+    #[pyo3(signature=(*,target="portable"))]
+    fn stablehlo_ir(&self, target: &str) -> PyResult<String> {
+        self.inner
+            .stablehlo_ir_with(lowering(target)?)
+            .map_err(input_error)
     }
     #[getter]
     fn inputs<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {

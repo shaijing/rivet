@@ -13,6 +13,7 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 mod buffer;
+pub mod ffi;
 mod signature;
 pub use buffer::{BufferSpec, PjrtBuffer, PjrtDType};
 

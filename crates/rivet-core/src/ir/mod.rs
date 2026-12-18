@@ -3,7 +3,10 @@
 mod dialect;
 mod hlo;
 #[cfg(feature = "xla")]
+pub(crate) use hlo::TRSM_TARGET;
+#[cfg(feature = "xla")]
 pub(crate) use hlo::view_module;
+pub use hlo::{LoweringContext, LoweringTarget};
 pub(crate) mod rules;
 use crate::{
     DiffValue, Error, OpId, OpParams, Result, Tensor, TensorId, TensorSpec,
@@ -126,7 +129,7 @@ pub(crate) fn primitive_hlo(id: OpId, inputs: &[TensorSpec], params: OpParams) -
         }],
         outputs: (n..n + count).collect(),
     }
-    .stablehlo_ir()
+    .stablehlo_ir_with(LoweringContext::for_location(inputs[0].device.location()))
 }
 
 fn trace<O: DiffValue>(
