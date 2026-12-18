@@ -2,9 +2,10 @@
 //! trailing axis of length two, ordered [real, imaginary].
 
 use crate::OpParams;
+use crate::tensor::ops::Eager;
 use crate::tensor::{Tensor, axis::resolve};
 use crate::{Error, Result};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Spectral;
     203: Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
@@ -163,7 +164,7 @@ pub(super) fn spectrum_shape(
     Ok((shape, axis, length))
 }
 
-impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Fft {
+impl Eager<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Fft {
     type Output = Tensor;
 
     fn eager(
@@ -178,7 +179,7 @@ impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::FftComplex {
+impl Eager<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::FftComplex {
     type Output = Tensor;
 
     fn eager(
@@ -193,7 +194,7 @@ impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Ifft {
+impl Eager<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Ifft {
     type Output = Tensor;
 
     fn eager(
@@ -208,7 +209,7 @@ impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Rfft {
+impl Eager<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Rfft {
     type Output = Tensor;
 
     fn eager(
@@ -223,7 +224,7 @@ impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Irfft {
+impl Eager<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Irfft {
     type Output = Tensor;
 
     fn eager(
@@ -238,7 +239,7 @@ impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::
     }
 }
 
-impl PrimitiveOp<(&Tensor, Option<&Tensor>), StftOptions> for primitives::Stft {
+impl Eager<(&Tensor, Option<&Tensor>), StftOptions> for primitives::Stft {
     type Output = Tensor;
 
     fn eager(

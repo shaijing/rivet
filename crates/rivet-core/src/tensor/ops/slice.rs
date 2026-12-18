@@ -1,6 +1,7 @@
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::{Error, Layout, Result, Shape};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Slice;
     285: Slice => Tensor::slice, Composite, Fixed(1) -> Tensor [indices] => view, NoKernel;
@@ -170,7 +171,7 @@ fn normalize_slice(
     Ok((first, count))
 }
 
-impl PrimitiveOp<[&Tensor; 1], &[TensorIndex]> for primitives::Slice {
+impl Eager<[&Tensor; 1], &[TensorIndex]> for primitives::Slice {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], indices: &[TensorIndex]) -> Result<Self::Output> {

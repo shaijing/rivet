@@ -1,6 +1,7 @@
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::{Error, Result};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Index;
     27: IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, Structured, auto;
@@ -31,7 +32,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::Unfold {
+impl Eager<[&Tensor; 1], (usize, usize, usize)> for primitives::Unfold {
     type Output = Tensor;
 
     fn eager(
@@ -43,7 +44,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::Unfold {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], (usize, usize)> for primitives::SliceScatter {
+impl Eager<[&Tensor; 2], (usize, usize)> for primitives::SliceScatter {
     type Output = Tensor;
 
     fn eager(
@@ -94,7 +95,7 @@ impl PrimitiveOp<[&Tensor; 2], (usize, usize)> for primitives::SliceScatter {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], usize> for primitives::SliceScatter0 {
+impl Eager<[&Tensor; 2], usize> for primitives::SliceScatter0 {
     type Output = Tensor;
 
     fn eager(self, [this, source]: [&Tensor; 2], start: usize) -> Result<Self::Output> {

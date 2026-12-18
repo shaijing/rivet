@@ -190,9 +190,86 @@ assert!(z.same_storage(&y));
 ```
 
 For handwritten operations, keep the public method as a forwarding call to
-`bind`. Put validation and execution in `PrimitiveOp::eager`. The `auto`
-declarations generate both parts. `bind` passes the typed inputs and parameters
-directly to `eager`.
+`bind`. For built-in markers, the registry generates `PrimitiveOp::eager`
+and validates all tensor operands before calling the private `Eager`
+implementation. The `auto` declarations generate the named method and
+implementation together. Custom primitives implement `PrimitiveOp` directly
+and are responsible for their own input validation.
+
+### Transformation scopes
+
+`TransformContext` tracks nested calls on the current thread. Each invocation
+of `scope` pushes a fresh `TransformFrame` with a unique `TraceId`, including
+when consecutive frames have the same `TransformKind`. `current()` returns a
+snapshot of the top frame or `None`. `depth()` counts visible frames.
+
+```rust
+use rivet_core::{TransformContext as Context, TransformKind};
+
+Context::scope(TransformKind::Vmap, || {
+    let outer = Context::current();
+    Context::scope(TransformKind::Jvp, || {
+        assert_eq!(Context::depth(), 2);
+        assert_eq!(Context::with_parent(Context::current), outer);
+        assert_eq!(Context::depth(), 2);
+    });
+});
+assert_eq!(Context::current(), None);
+```
+
+`with_parent` temporarily hides one frame. It runs the callback unchanged
+when the stack is empty. Both operations restore the stack on return, error,
+Python exception or Rust panic unwinding. Callbacks must run synchronously.
+A child thread starts with an empty stack. Returning a coroutine or future
+ends the scope before that work runs.
+
+```python
+from rivet import TransformContext
+
+frame = TransformContext.scope("jvp", TransformContext.current)
+assert frame.kind == "jvp"
+assert TransformContext.current() is None
+```
+
+The labels `jvp`, `vjp` and `vmap` identify scopes for future transformation
+rules. Tensor operations still execute eagerly. A scope alone computes
+neither derivatives nor batched outputs.
+
+### Traced tensor values
+
+`Tensor::as_tracer` wraps a primal tensor in the current transformation
+frame. The wrapper has its own tensor ID and preserves the primal's spec,
+strides, offset and backing allocation. This representation requires a
+primal and does not allocate a new data buffer. Use `is_tracer` and
+`trace_frame` to inspect it.
+
+Lifting the same tracer again in its own frame preserves identity. A nested
+scope adds a new layer. `primal()` unwraps only the current layer and passes
+through concrete tensors and tracers from active outer frames. Obtain the
+primal before leaving its scope. Escaped tracers retain their metadata but
+cannot be used as values in a later scope or on another thread.
+
+```python
+from rivet import Tensor, TransformContext
+
+x = Tensor.ones((2, 3)).t()
+
+def inspect():
+    traced = x.as_tracer()
+    assert traced.is_tracer
+    assert traced.trace_frame == TransformContext.current()
+    assert traced.same_storage(x)
+    return traced.primal()
+
+assert TransformContext.scope("jvp", inspect).strides == x.strides
+```
+
+Built-in operations reject unresolved tracers before running kernels,
+drawing random numbers or writing an exclusive destination. Data reads,
+NumPy and DLPack exports and ownership transfer also require concrete
+tensors. Metadata inference accepts a tracer without reading its data.
+The transformation scope and tracer representation do not implement
+derivative rules.
 
 ### Registering an operation
 

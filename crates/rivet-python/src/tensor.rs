@@ -254,6 +254,8 @@ mod masks;
 mod numerics;
 mod ordering;
 mod primitive;
+mod transform;
+pub(crate) use transform::{PyTransformContext, PyTransformFrame};
 mod quantization;
 mod reductions;
 mod registry;
@@ -405,6 +407,16 @@ impl PyTensor {
     }
 
     fn __repr__(&self) -> String {
+        if let Some(frame) = self.inner.trace_frame() {
+            return format!(
+                "Tracer(id={}, kind={:?}, shape={:?}, dtype='{}', device='{}')",
+                frame.id.get(),
+                frame.kind,
+                self.inner.dims(),
+                self.dtype(),
+                self.device()
+            );
+        }
         format!(
             "Tensor(shape={:?}, dtype='{}', device='{}')",
             self.inner.dims(),

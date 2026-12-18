@@ -1,9 +1,10 @@
 //! Label-based contractions lower to existing tensor views, reductions and GEMM.
 use crate::tensor::Tensor;
 use crate::tensor::checked_element_count;
+use crate::tensor::ops::Eager;
 use crate::tensor::ops::internal_kernel::feature_norm;
 use crate::{Error, Result};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 use std::collections::{BTreeMap, BTreeSet};
 
 crate::tensor::ops::define_ops! { Contractions;
@@ -408,7 +409,7 @@ fn parse_labels<T>(
     Ok((output, sizes))
 }
 
-impl PrimitiveOp<[&Tensor; 2], (&[isize], &[isize])> for primitives::Tensordot {
+impl Eager<[&Tensor; 2], (&[isize], &[isize])> for primitives::Tensordot {
     type Output = Tensor;
 
     fn eager(
@@ -445,7 +446,7 @@ impl PrimitiveOp<[&Tensor; 2], (&[isize], &[isize])> for primitives::Tensordot {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], usize> for primitives::TensordotAxes {
+impl Eager<[&Tensor; 2], usize> for primitives::TensordotAxes {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], count: usize) -> Result<Self::Output> {
@@ -460,7 +461,7 @@ impl PrimitiveOp<[&Tensor; 2], usize> for primitives::TensordotAxes {
     }
 }
 
-impl PrimitiveOp<&[&Tensor], &str> for primitives::Einsum {
+impl Eager<&[&Tensor], &str> for primitives::Einsum {
     type Output = Tensor;
 
     fn eager(self, operands: &[&Tensor], equation: &str) -> Result<Self::Output> {
@@ -498,9 +499,7 @@ impl PrimitiveOp<&[&Tensor], &str> for primitives::Einsum {
     }
 }
 
-impl PrimitiveOp<(&Tensor, Option<&Tensor>, Option<&Tensor>), (&[usize], f64)>
-    for primitives::LayerNorm
-{
+impl Eager<(&Tensor, Option<&Tensor>, Option<&Tensor>), (&[usize], f64)> for primitives::LayerNorm {
     type Output = Tensor;
 
     fn eager(
@@ -512,7 +511,7 @@ impl PrimitiveOp<(&Tensor, Option<&Tensor>, Option<&Tensor>), (&[usize], f64)>
     }
 }
 
-impl PrimitiveOp<(&Tensor, Option<&Tensor>), (&[usize], f64)> for primitives::RmsNorm {
+impl Eager<(&Tensor, Option<&Tensor>), (&[usize], f64)> for primitives::RmsNorm {
     type Output = Tensor;
 
     fn eager(

@@ -87,7 +87,7 @@ impl ExclusiveTensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], bool> for primitives::BatchMv {
+impl Eager<[&Tensor; 2], bool> for primitives::BatchMv {
     type Output = Tensor;
 
     fn eager(self, [this, x]: [&Tensor; 2], transpose: bool) -> Result<Self::Output> {
@@ -98,7 +98,7 @@ impl PrimitiveOp<[&Tensor; 2], bool> for primitives::BatchMv {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 3], (f64, f64, bool)> for primitives::BatchAddmv {
+impl Eager<[&Tensor; 3], (f64, f64, bool)> for primitives::BatchAddmv {
     type Output = Tensor;
 
     fn eager(
@@ -117,7 +117,7 @@ impl PrimitiveOp<[&Tensor; 3], (f64, f64, bool)> for primitives::BatchAddmv {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], TriangularOptions> for primitives::BatchTriangularSolve {
+impl Eager<[&Tensor; 2], TriangularOptions> for primitives::BatchTriangularSolve {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], options: TriangularOptions) -> Result<Self::Output> {
@@ -128,7 +128,7 @@ impl PrimitiveOp<[&Tensor; 2], TriangularOptions> for primitives::BatchTriangula
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], TriangularOptions> for primitives::BatchTriangularSolveVector {
+impl Eager<[&Tensor; 2], TriangularOptions> for primitives::BatchTriangularSolveVector {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], options: TriangularOptions) -> Result<Self::Output> {
@@ -139,7 +139,7 @@ impl PrimitiveOp<[&Tensor; 2], TriangularOptions> for primitives::BatchTriangula
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64, bool)>
+impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64, bool)>
     for primitives::BatchAddmvInPlace
 {
     type Output = ();
@@ -160,7 +160,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64, bool)>
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), TriangularOptions>
+impl Eager<(&mut ExclusiveTensor, &Tensor), TriangularOptions>
     for primitives::BatchTriangularSolveInPlace
 {
     type Output = ();
@@ -174,7 +174,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), TriangularOptions>
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), TriangularOptions>
+impl Eager<(&mut ExclusiveTensor, &Tensor), TriangularOptions>
     for primitives::BatchTriangularSolveVectorInPlace
 {
     type Output = ();

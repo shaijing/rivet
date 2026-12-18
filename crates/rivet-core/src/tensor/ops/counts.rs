@@ -2,9 +2,10 @@
 //! with the number of distinct labels rather than the largest label.
 use super::element::Number;
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::tensor::ops::internal_kernel::coordinate;
 use crate::{DType, Error, Result};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 use std::{cmp::Ordering, collections::BTreeMap};
 
 crate::tensor::ops::define_ops! { Counts;
@@ -150,7 +151,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::UniqueWithCounts {
+impl Eager<[&Tensor; 1], ()> for primitives::UniqueWithCounts {
     type Output = (Tensor, Tensor);
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -158,7 +159,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::UniqueWithCounts {
     }
 }
 
-impl PrimitiveOp<(&Tensor, Option<&Tensor>), (usize, usize)> for primitives::BinCount {
+impl Eager<(&Tensor, Option<&Tensor>), (usize, usize)> for primitives::BinCount {
     type Output = Tensor;
 
     fn eager(
@@ -207,9 +208,7 @@ impl PrimitiveOp<(&Tensor, Option<&Tensor>), (usize, usize)> for primitives::Bin
     }
 }
 
-impl PrimitiveOp<(&Tensor, Option<&Tensor>), (usize, Option<(f64, f64)>)>
-    for primitives::Histogram
-{
+impl Eager<(&Tensor, Option<&Tensor>), (usize, Option<(f64, f64)>)> for primitives::Histogram {
     type Output = (Tensor, Tensor);
 
     fn eager(

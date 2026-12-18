@@ -52,9 +52,25 @@ from ._transforms import Compose, Transform
 from ._volume import VolumeSample
 
 if TYPE_CHECKING:
-    from ._tensor import ExclusiveTensor, Generator, Primitive, RandomContext, Tensor
+    from ._tensor import (
+        ExclusiveTensor,
+        Generator,
+        Primitive,
+        RandomContext,
+        Tensor,
+        TransformContext,
+        TransformFrame,
+    )
 else:
-    from ._rivet import ExclusiveTensor, Generator, Primitive, RandomContext, Tensor
+    from ._rivet import (
+        ExclusiveTensor,
+        Generator,
+        Primitive,
+        RandomContext,
+        Tensor,
+        TransformContext,
+        TransformFrame,
+    )
 
 __all__ = [
     "AnnotatedSample",
@@ -76,6 +92,8 @@ __all__ = [
     "StructuredPipeline",
     "Tensor",
     "Transform",
+    "TransformContext",
+    "TransformFrame",
     "UniformTemporalSubsample",
     "VideoSample",
     "VolumeSample",

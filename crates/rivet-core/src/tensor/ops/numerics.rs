@@ -45,7 +45,7 @@ macro_rules! numeric_ops {
             )+
         }
         $(
-            impl<T: TensorElement> $crate::PrimitiveOp<[&Tensor; 1], T> for $crate::primitives::$ps {
+            impl<T: TensorElement> $crate::tensor::ops::Eager<[&Tensor; 1], T> for $crate::primitives::$ps {
                 type Output = Tensor;
 
                 #[inline]
@@ -103,7 +103,7 @@ impl Tensor {
     }
 }
 
-impl crate::PrimitiveOp<[&crate::Tensor; 1], f64> for crate::primitives::LeakyRelu {
+impl crate::tensor::ops::Eager<[&crate::Tensor; 1], f64> for crate::primitives::LeakyRelu {
     type Output = crate::Tensor;
 
     #[inline]

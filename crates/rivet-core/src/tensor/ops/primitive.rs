@@ -31,6 +31,13 @@ pub trait PrimitiveOp<I, P>: PrimitiveId {
     fn eager(self, inputs: I, params: P) -> Result<Self::Output>;
 }
 
+// Built-in implementations are private. The registry generates their public
+// PrimitiveOp entry points so even direct eager calls validate traced inputs.
+pub trait Eager<I, P>: PrimitiveId {
+    type Output;
+    fn eager(self, inputs: I, params: P) -> Result<Self::Output>;
+}
+
 /// Single dispatch point for typed primitive calls.
 #[inline]
 pub fn bind<I, P, Op: PrimitiveOp<I, P>>(op: Op, inputs: I, params: P) -> Result<Op::Output> {

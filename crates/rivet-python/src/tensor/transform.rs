@@ -1,0 +1,89 @@
+use pyo3::{exceptions::PyValueError, prelude::*};
+use rivet_core::{TransformContext, TransformFrame, TransformKind};
+
+/// Immutable snapshot of a transformation invocation.
+#[pyclass(name = "TransformFrame", module = "rivet", frozen, eq)]
+#[derive(PartialEq)]
+pub(crate) struct PyTransformFrame(TransformFrame);
+
+#[pymethods]
+impl PyTransformFrame {
+    #[getter]
+    fn id(&self) -> u64 {
+        self.0.id.get()
+    }
+
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.0.kind {
+            TransformKind::Jvp => "jvp",
+            TransformKind::Vjp => "vjp",
+            TransformKind::Vmap => "vmap",
+        }
+    }
+}
+
+/// Synchronous, thread-local transformation scopes. A scope alone does not compute derivatives.
+#[pyclass(name = "TransformContext", module = "rivet", frozen)]
+pub(crate) struct PyTransformContext;
+
+#[pymethods]
+impl PyTransformContext {
+    #[staticmethod]
+    fn current() -> Option<PyTransformFrame> {
+        TransformContext::current().map(PyTransformFrame)
+    }
+
+    #[staticmethod]
+    fn depth() -> usize {
+        TransformContext::depth()
+    }
+
+    /// Run the callback with a fresh frame and restore the previous context on exit.
+    #[staticmethod]
+    fn scope(kind: &str, run: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let kind = match kind {
+            "jvp" => TransformKind::Jvp,
+            "vjp" => TransformKind::Vjp,
+            "vmap" => TransformKind::Vmap,
+            _ => return Err(PyValueError::new_err("expected 'jvp', 'vjp' or 'vmap'")),
+        };
+        TransformContext::scope(kind, || run.call0().map(Bound::unbind))
+    }
+
+    /// Run the callback with the innermost frame temporarily hidden.
+    #[staticmethod]
+    fn with_parent(run: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        TransformContext::with_parent(|| run.call0().map(Bound::unbind))
+    }
+}
+
+#[pymethods]
+impl super::PyTensor {
+    /// Wrap this tensor in the current transform frame, preserving its view.
+    fn as_tracer(&self) -> PyResult<Self> {
+        self.inner
+            .as_tracer()
+            .map(Self::from)
+            .map_err(super::input_error)
+    }
+
+    #[getter]
+    fn is_tracer(&self) -> bool {
+        self.inner.is_tracer()
+    }
+
+    #[getter]
+    fn trace_frame(&self) -> Option<PyTransformFrame> {
+        self.inner.trace_frame().map(PyTransformFrame)
+    }
+
+    /// Remove one current trace layer, preserving outer values.
+    fn primal(&self) -> PyResult<Self> {
+        self.inner
+            .primal()
+            .cloned()
+            .map(Self::from)
+            .map_err(super::input_error)
+    }
+}

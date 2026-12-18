@@ -1,8 +1,9 @@
 use crate::CpuStorageRef;
 use crate::Storage;
+use crate::tensor::ops::Eager;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId};
 use crate::{DType, Error, LayoutRef, Result, TensorElement};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Access;
@@ -24,6 +25,7 @@ pub struct CpuTensorView<'a> {
 
 impl Tensor {
     pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
+        self.require_concrete()?;
         if !self.device().is_cpu() {
             return Err(Error::UnsupportedBackendOperation { op: "cpu_view" });
         }
@@ -67,7 +69,7 @@ impl Tensor {
     /// This does not rule out `Tensor::clone()` aliases of this same handle;
     /// use [`Self::is_uniquely_owned`] for the complete ownership predicate.
     pub fn is_storage_unique(&self) -> bool {
-        Arc::strong_count(self.storage_arc()) == 1
+        !self.is_tracer() && Arc::strong_count(self.storage_arc()) == 1
     }
 
     /// Returns whether this handle and its backing storage are both unique.
@@ -85,7 +87,7 @@ impl Tensor {
     /// so a concurrent clone or a view alias cannot pass a check-then-transfer
     /// race. Read-only or otherwise non-transferable storage is also rejected.
     pub fn try_into_exclusive(self) -> std::result::Result<ExclusiveTensor, Self> {
-        if !self.storage().can_transfer_exclusively() {
+        if self.is_tracer() || !self.storage().can_transfer_exclusively() {
             return Err(self);
         }
 
@@ -113,7 +115,7 @@ impl Tensor {
     }
 
     pub fn layout(&self) -> LayoutRef<'_> {
-        self.0.repr.as_concrete().layout(self.spec())
+        self.0.repr.backing().layout(self.spec())
     }
 
     pub fn shape(&self) -> &crate::Shape {
@@ -165,16 +167,22 @@ impl Tensor {
     }
 
     /// Observe backing identity and liveness without retaining the allocation.
-    /// Views of this tensor return a weak reference to the same storage.
+    /// Views return a weak reference to the same storage. Tracers return an empty weak reference.
     pub fn weak_storage(&self) -> std::sync::Weak<Storage> {
+        if self.is_tracer() {
+            return std::sync::Weak::new();
+        }
         Arc::downgrade(self.storage_arc())
     }
 
-    /// Returns the host allocation base address, or null for CUDA storage.
+    /// Returns the host allocation base address, or null for CUDA storage or tracers.
     ///
     /// The pointer is valid only while this tensor keeps the backing storage
     /// alive. For an empty storage it is dangling and must not be dereferenced.
     pub fn storage_base_ptr(&self) -> *const u8 {
+        if self.is_tracer() {
+            return std::ptr::null();
+        }
         self.storage().base_ptr()
     }
 
@@ -210,6 +218,7 @@ impl Tensor {
     /// Extracts values in logical row-major order, independent of the view's
     /// physical storage order.
     pub fn to_vec<T: TensorElement>(&self) -> Result<Vec<T>> {
+        self.require_concrete()?;
         logical_values(self.storage().as_slice::<T>()?, self.layout())
     }
 
@@ -232,6 +241,7 @@ impl Tensor {
         &self,
         f: impl FnOnce(CpuStorageRef<'_>, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
+        self.require_concrete()?;
         let storage = self.storage();
         match storage {
             Storage::Cpu(storage) => f(storage.as_ref(), self.layout()),
@@ -245,6 +255,7 @@ impl Tensor {
     /// Reads one element from a rank-1 tensor without constructing a scalar
     /// view or allocating a temporary vector.
     pub fn read_scalar_at<T: TensorElement>(&self, index: usize) -> Result<T> {
+        self.require_concrete()?;
         if self.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -354,11 +365,12 @@ impl Tensor {
         &self,
         f: impl FnOnce(&Storage, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
+        self.require_concrete()?;
         f(self.storage(), self.layout())
     }
 
     pub(super) fn storage_arc(&self) -> &Arc<Storage> {
-        &self.0.repr.as_concrete().storage
+        &self.0.repr.backing().storage
     }
 
     pub(crate) fn storage(&self) -> &Storage {
@@ -394,7 +406,7 @@ fn logical_values<T: Copy>(values: &[T], layout: LayoutRef<'_>) -> Result<Vec<T>
     Ok(output)
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::FlattenAll {
+impl Eager<[&Tensor; 1], ()> for primitives::FlattenAll {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {

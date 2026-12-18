@@ -39,6 +39,10 @@ mod shape;
 mod spec;
 mod storage;
 mod strided_index;
+mod tracer;
+mod transform;
+
+pub use transform::{TraceId, TransformContext, TransformFrame, TransformKind};
 
 pub use device::{Device, DeviceLocation};
 pub use dtype::{DType, TensorElement, WithDType};
@@ -102,17 +106,26 @@ impl ConcreteTensor<Storage> {
 #[derive(Debug)]
 enum TensorRepr {
     Concrete(ConcreteTensor),
+    Tracer(tracer::Tracer),
 }
 
 impl TensorRepr {
-    fn as_concrete(&self) -> &ConcreteTensor {
-        match self {
-            Self::Concrete(value) => value,
+    // A tracer preserves its primal's physical layout for metadata queries.
+    // Data access and primitive binding check the logical representation first.
+    fn backing(&self) -> &ConcreteTensor {
+        let mut repr = self;
+        loop {
+            match repr {
+                Self::Concrete(value) => return value,
+                Self::Tracer(t) => repr = &t.primal.0.repr,
+            }
         }
     }
 
     fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor<Storage>, Self> {
-        let Self::Concrete(ConcreteTensor { storage, layout }) = self;
+        let Self::Concrete(ConcreteTensor { storage, layout }) = self else {
+            return Err(self);
+        };
         match Arc::try_unwrap(storage) {
             Ok(storage) => Ok(ConcreteTensor { storage, layout }),
             Err(storage) => Err(Self::Concrete(ConcreteTensor { storage, layout })),

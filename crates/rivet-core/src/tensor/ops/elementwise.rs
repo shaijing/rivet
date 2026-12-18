@@ -1,6 +1,7 @@
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::{Error, Result, TensorElement};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Elementwise;
     2: Exp => Tensor::exp, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
@@ -215,7 +216,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastAdd {
+impl Eager<[&Tensor; 2], ()> for primitives::BroadcastAdd {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -223,7 +224,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastAdd {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastSub {
+impl Eager<[&Tensor; 2], ()> for primitives::BroadcastSub {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -231,7 +232,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastSub {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastMul {
+impl Eager<[&Tensor; 2], ()> for primitives::BroadcastMul {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -239,7 +240,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastMul {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastDiv {
+impl Eager<[&Tensor; 2], ()> for primitives::BroadcastDiv {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -247,7 +248,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastDiv {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (f64, f64)> for primitives::Affine {
+impl Eager<[&Tensor; 1], (f64, f64)> for primitives::Affine {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (mul, add): (f64, f64)) -> Result<Self::Output> {
@@ -255,7 +256,7 @@ impl PrimitiveOp<[&Tensor; 1], (f64, f64)> for primitives::Affine {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], f64> for primitives::Elu {
+impl Eager<[&Tensor; 1], f64> for primitives::Elu {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], alpha: f64) -> Result<Self::Output> {
@@ -263,7 +264,7 @@ impl PrimitiveOp<[&Tensor; 1], f64> for primitives::Elu {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], f64> for primitives::Powf {
+impl Eager<[&Tensor; 1], f64> for primitives::Powf {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], exponent: f64) -> Result<Self::Output> {
@@ -271,7 +272,7 @@ impl PrimitiveOp<[&Tensor; 1], f64> for primitives::Powf {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastPow {
+impl Eager<[&Tensor; 2], ()> for primitives::BroadcastPow {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -279,7 +280,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastPow {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Square {
+impl Eager<[&Tensor; 1], ()> for primitives::Square {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -287,7 +288,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Square {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Round {
+impl Eager<[&Tensor; 1], ()> for primitives::Round {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -295,7 +296,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Round {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], i32> for primitives::RoundTo {
+impl Eager<[&Tensor; 1], i32> for primitives::RoundTo {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], decimals: i32) -> Result<Self::Output> {
@@ -303,7 +304,7 @@ impl PrimitiveOp<[&Tensor; 1], i32> for primitives::RoundTo {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastMinimum {
+impl Eager<[&Tensor; 2], ()> for primitives::BroadcastMinimum {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -311,7 +312,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastMinimum {
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::ClampMax {
+impl<T: TensorElement> Eager<[&Tensor; 1], T> for primitives::ClampMax {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], value: T) -> Result<Self::Output> {
@@ -319,7 +320,7 @@ impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::ClampMax {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastMaximum {
+impl Eager<[&Tensor; 2], ()> for primitives::BroadcastMaximum {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -327,7 +328,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastMaximum {
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::ClampMin {
+impl<T: TensorElement> Eager<[&Tensor; 1], T> for primitives::ClampMin {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], value: T) -> Result<Self::Output> {
@@ -335,7 +336,7 @@ impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::ClampMin {
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], (T, T)> for primitives::Clamp {
+impl<T: TensorElement> Eager<[&Tensor; 1], (T, T)> for primitives::Clamp {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (min, max): (T, T)) -> Result<Self::Output> {
@@ -343,7 +344,7 @@ impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], (T, T)> for primitives::Clamp {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 3], ()> for primitives::WhereCond {
+impl Eager<[&Tensor; 3], ()> for primitives::WhereCond {
     type Output = Tensor;
 
     fn eager(self, [this, on_true, on_false]: [&Tensor; 3], (): ()) -> Result<Self::Output> {

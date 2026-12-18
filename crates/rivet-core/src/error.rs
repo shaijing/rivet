@@ -3,6 +3,13 @@ use crate::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("creating a tracer requires an active transform scope")]
+    NoTransformScope,
+    #[error("tracer {0:?} belongs to an inactive transform scope")]
+    InactiveTracer(crate::TraceId),
+    #[error("unresolved tracer {0:?} cannot enter eager execution or expose data")]
+    UnresolvedTracer(crate::TraceId),
+
     #[cfg(feature = "cuda")]
     #[error("CUDA: {0}")]
     Cuda(String),

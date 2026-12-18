@@ -278,7 +278,7 @@ pub fn givens_rotation(a: f64, b: f64) -> Option<(f64, f64, f64)> {
     Some(crate::tensor::ops::internal_kernel::givens(a, b))
 }
 
-impl PrimitiveOp<[&Tensor; 2], (f64, f64, bool)> for primitives::SymmetricRank1Update {
+impl Eager<[&Tensor; 2], (f64, f64, bool)> for primitives::SymmetricRank1Update {
     type Output = Tensor;
 
     fn eager(
@@ -293,7 +293,7 @@ impl PrimitiveOp<[&Tensor; 2], (f64, f64, bool)> for primitives::SymmetricRank1U
     }
 }
 
-impl PrimitiveOp<[&Tensor; 3], (f64, f64, bool)> for primitives::SymmetricRank2Update {
+impl Eager<[&Tensor; 3], (f64, f64, bool)> for primitives::SymmetricRank2Update {
     type Output = Tensor;
 
     fn eager(
@@ -308,7 +308,7 @@ impl PrimitiveOp<[&Tensor; 3], (f64, f64, bool)> for primitives::SymmetricRank2U
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], (bool, f64, f64, bool)> for primitives::GramUpdate {
+impl Eager<[&Tensor; 2], (bool, f64, f64, bool)> for primitives::GramUpdate {
     type Output = Tensor;
 
     fn eager(
@@ -328,7 +328,7 @@ impl PrimitiveOp<[&Tensor; 2], (bool, f64, f64, bool)> for primitives::GramUpdat
     }
 }
 
-impl PrimitiveOp<[&Tensor; 3], (bool, f64, f64, bool)> for primitives::SymmetricRank2kUpdate {
+impl Eager<[&Tensor; 3], (bool, f64, f64, bool)> for primitives::SymmetricRank2kUpdate {
     type Output = Tensor;
 
     fn eager(
@@ -348,7 +348,7 @@ impl PrimitiveOp<[&Tensor; 3], (bool, f64, f64, bool)> for primitives::Symmetric
     }
 }
 
-impl PrimitiveOp<[&Tensor; 3], (f64, f64)> for primitives::Baddbmm {
+impl Eager<[&Tensor; 3], (f64, f64)> for primitives::Baddbmm {
     type Output = Tensor;
 
     fn eager(self, [this, a, b]: [&Tensor; 3], (alpha, beta): (f64, f64)) -> Result<Self::Output> {
@@ -359,7 +359,7 @@ impl PrimitiveOp<[&Tensor; 3], (f64, f64)> for primitives::Baddbmm {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 3], (f64, f64)> for primitives::Addbmm {
+impl Eager<[&Tensor; 3], (f64, f64)> for primitives::Addbmm {
     type Output = Tensor;
 
     fn eager(self, [this, a, b]: [&Tensor; 3], (alpha, beta): (f64, f64)) -> Result<Self::Output> {
@@ -370,7 +370,7 @@ impl PrimitiveOp<[&Tensor; 3], (f64, f64)> for primitives::Addbmm {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], (bool, MatrixSide)> for primitives::SymmetricMatmulWithSide {
+impl Eager<[&Tensor; 2], (bool, MatrixSide)> for primitives::SymmetricMatmulWithSide {
     type Output = Tensor;
 
     fn eager(
@@ -385,7 +385,7 @@ impl PrimitiveOp<[&Tensor; 2], (bool, MatrixSide)> for primitives::SymmetricMatm
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], (bool, bool)> for primitives::TriangularMatmul {
+impl Eager<[&Tensor; 2], (bool, bool)> for primitives::TriangularMatmul {
     type Output = Tensor;
 
     fn eager(
@@ -403,7 +403,7 @@ impl PrimitiveOp<[&Tensor; 2], (bool, bool)> for primitives::TriangularMatmul {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], TriangularOptions> for primitives::TriangularMatmulWithOptions {
+impl Eager<[&Tensor; 2], TriangularOptions> for primitives::TriangularMatmulWithOptions {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], options: TriangularOptions) -> Result<Self::Output> {
@@ -414,7 +414,7 @@ impl PrimitiveOp<[&Tensor; 2], TriangularOptions> for primitives::TriangularMatm
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], (bool, bool)> for primitives::TriangularMv {
+impl Eager<[&Tensor; 2], (bool, bool)> for primitives::TriangularMv {
     type Output = Tensor;
 
     fn eager(
@@ -432,7 +432,7 @@ impl PrimitiveOp<[&Tensor; 2], (bool, bool)> for primitives::TriangularMv {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], TriangularOptions> for primitives::TriangularSolveWithOptions {
+impl Eager<[&Tensor; 2], TriangularOptions> for primitives::TriangularSolveWithOptions {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], options: TriangularOptions) -> Result<Self::Output> {
@@ -443,7 +443,7 @@ impl PrimitiveOp<[&Tensor; 2], TriangularOptions> for primitives::TriangularSolv
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (bool, f64)> for primitives::MatrixCopy {
+impl Eager<[&Tensor; 1], (bool, f64)> for primitives::MatrixCopy {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (transpose, alpha): (bool, f64)) -> Result<Self::Output> {
@@ -454,7 +454,7 @@ impl PrimitiveOp<[&Tensor; 1], (bool, f64)> for primitives::MatrixCopy {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ArgMaxAbs {
+impl Eager<[&Tensor; 1], ()> for primitives::ArgMaxAbs {
     type Output = usize;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -462,9 +462,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ArgMaxAbs {
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
-    for primitives::BaddbmmInPlace
-{
+impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives::BaddbmmInPlace {
     type Output = ();
 
     fn eager(
@@ -476,9 +474,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
-    for primitives::AddbmmInPlace
-{
+impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives::AddbmmInPlace {
     type Output = ();
 
     fn eager(
@@ -490,7 +486,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), bool> for primitives::GramInPlace {
+impl Eager<(&mut ExclusiveTensor, &Tensor), bool> for primitives::GramInPlace {
     type Output = ();
 
     fn eager(
@@ -502,7 +498,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), bool> for primitives::GramInPl
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), (bool, f64, f64, bool)>
+impl Eager<(&mut ExclusiveTensor, &Tensor), (bool, f64, f64, bool)>
     for primitives::GramUpdateInPlace
 {
     type Output = ();
@@ -524,7 +520,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), (bool, f64, f64, bool)>
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), (f64, f64, bool)>
+impl Eager<(&mut ExclusiveTensor, &Tensor), (f64, f64, bool)>
     for primitives::SymmetricRank1UpdateInPlace
 {
     type Output = ();
@@ -541,7 +537,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), (f64, f64, bool)>
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64, bool)>
+impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64, bool)>
     for primitives::SymmetricRank2UpdateInPlace
 {
     type Output = ();
@@ -558,7 +554,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64, bool)>
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (bool, f64, f64, bool)>
+impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (bool, f64, f64, bool)>
     for primitives::SymmetricRank2kUpdateInPlace
 {
     type Output = ();
@@ -580,9 +576,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (bool, f64, f64, bool
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
-    for primitives::AddmmInPlace
-{
+impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives::AddmmInPlace {
     type Output = ();
 
     fn eager(
@@ -594,9 +588,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
-    for primitives::AddmvInPlace
-{
+impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives::AddmvInPlace {
     type Output = ();
 
     fn eager(
@@ -608,7 +600,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives::AddrInPlace {
+impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives::AddrInPlace {
     type Output = ();
 
     fn eager(
@@ -620,7 +612,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primi
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), (f64, f64)> for primitives::Axpby {
+impl Eager<(&mut ExclusiveTensor, &Tensor), (f64, f64)> for primitives::Axpby {
     type Output = ();
 
     fn eager(
@@ -632,7 +624,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), (f64, f64)> for primitives::Ax
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), ()> for primitives::CopyFrom {
+impl Eager<(&mut ExclusiveTensor, &Tensor), ()> for primitives::CopyFrom {
     type Output = ();
 
     fn eager(self, (this, x): (&mut ExclusiveTensor, &Tensor), (): ()) -> Result<Self::Output> {
@@ -640,7 +632,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), ()> for primitives::CopyFrom {
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &mut ExclusiveTensor), (f64, f64)> for primitives::Rotate {
+impl Eager<(&mut ExclusiveTensor, &mut ExclusiveTensor), (f64, f64)> for primitives::Rotate {
     type Output = ();
 
     fn eager(
@@ -652,7 +644,7 @@ impl PrimitiveOp<(&mut ExclusiveTensor, &mut ExclusiveTensor), (f64, f64)> for p
     }
 }
 
-impl PrimitiveOp<(&mut ExclusiveTensor, &mut ExclusiveTensor), ()> for primitives::Swap {
+impl Eager<(&mut ExclusiveTensor, &mut ExclusiveTensor), ()> for primitives::Swap {
     type Output = ();
 
     fn eager(

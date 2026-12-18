@@ -3,8 +3,9 @@ use super::BinaryOp;
 use super::element::{BinaryElement, ReduceElement};
 use crate::tensor::Tensor;
 use crate::tensor::ValidatedValues;
+use crate::tensor::ops::Eager;
 use crate::{DType, Device, Error, Layout, Result, Shape};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Linear;
     167: Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel;
@@ -274,7 +275,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (isize, usize, usize)> for primitives::Diagonal {
+impl Eager<[&Tensor; 1], (isize, usize, usize)> for primitives::Diagonal {
     type Output = Tensor;
 
     fn eager(
@@ -317,7 +318,7 @@ impl PrimitiveOp<[&Tensor; 1], (isize, usize, usize)> for primitives::Diagonal {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], isize> for primitives::Diag {
+impl Eager<[&Tensor; 1], isize> for primitives::Diag {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], offset: isize) -> Result<Self::Output> {
@@ -358,7 +359,7 @@ impl PrimitiveOp<[&Tensor; 1], isize> for primitives::Diag {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (isize, usize, usize)> for primitives::Trace {
+impl Eager<[&Tensor; 1], (isize, usize, usize)> for primitives::Trace {
     type Output = Tensor;
 
     fn eager(
@@ -375,7 +376,7 @@ impl PrimitiveOp<[&Tensor; 1], (isize, usize, usize)> for primitives::Trace {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], isize> for primitives::Tril {
+impl Eager<[&Tensor; 1], isize> for primitives::Tril {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], diagonal: isize) -> Result<Self::Output> {
@@ -389,7 +390,7 @@ impl PrimitiveOp<[&Tensor; 1], isize> for primitives::Tril {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], isize> for primitives::Triu {
+impl Eager<[&Tensor; 1], isize> for primitives::Triu {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], diagonal: isize) -> Result<Self::Output> {
@@ -403,7 +404,7 @@ impl PrimitiveOp<[&Tensor; 1], isize> for primitives::Triu {
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<(), (S, isize, &Device)> for primitives::TrilMask {
+impl<S: Into<Shape>> Eager<(), (S, isize, &Device)> for primitives::TrilMask {
     type Output = Tensor;
 
     fn eager(self, (): (), (shape, diagonal, device): (S, isize, &Device)) -> Result<Self::Output> {
@@ -411,7 +412,7 @@ impl<S: Into<Shape>> PrimitiveOp<(), (S, isize, &Device)> for primitives::TrilMa
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<(), (S, isize, &Device)> for primitives::TriuMask {
+impl<S: Into<Shape>> Eager<(), (S, isize, &Device)> for primitives::TriuMask {
     type Output = Tensor;
 
     fn eager(self, (): (), (shape, diagonal, device): (S, isize, &Device)) -> Result<Self::Output> {
@@ -419,7 +420,7 @@ impl<S: Into<Shape>> PrimitiveOp<(), (S, isize, &Device)> for primitives::TriuMa
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, f64, bool)> for primitives::VectorNorm {
+impl Eager<[&Tensor; 1], (usize, f64, bool)> for primitives::VectorNorm {
     type Output = Tensor;
 
     fn eager(
@@ -462,7 +463,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, f64, bool)> for primitives::VectorNorm {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, f64, f64)> for primitives::Normalize {
+impl Eager<[&Tensor; 1], (usize, f64, f64)> for primitives::Normalize {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, p, eps): (usize, f64, f64)) -> Result<Self::Output> {
@@ -504,7 +505,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, f64, f64)> for primitives::Normalize {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], (usize, f64)> for primitives::CosineSimilarity {
+impl Eager<[&Tensor; 2], (usize, f64)> for primitives::CosineSimilarity {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (dim, eps): (usize, f64)) -> Result<Self::Output> {
@@ -556,7 +557,7 @@ impl PrimitiveOp<[&Tensor; 2], (usize, f64)> for primitives::CosineSimilarity {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], usize> for primitives::Cross {
+impl Eager<[&Tensor; 2], usize> for primitives::Cross {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], dim: usize) -> Result<Self::Output> {
@@ -594,7 +595,7 @@ impl PrimitiveOp<[&Tensor; 2], usize> for primitives::Cross {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize)> for primitives::Cov {
+impl Eager<[&Tensor; 1], (usize, usize)> for primitives::Cov {
     type Output = Tensor;
 
     fn eager(

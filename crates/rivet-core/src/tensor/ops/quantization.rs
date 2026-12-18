@@ -1,10 +1,11 @@
 //! Affine U8 cache encoding. Parameters are ordinary tensors so callers can
 //! store them alongside codes and choose how to name an archive's entries.
 use super::element::ReduceElement;
+use crate::tensor::ops::Eager;
 use crate::tensor::ops::internal_kernel::coordinate;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Error, Result, Shape};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Quantization;
     183: ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate, Structured;
@@ -136,7 +137,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ToMask {
+impl Eager<[&Tensor; 1], ()> for primitives::ToMask {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -145,7 +146,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ToMask {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 3], Option<isize>> for primitives::Quantize {
+impl Eager<[&Tensor; 3], Option<isize>> for primitives::Quantize {
     type Output = Tensor;
 
     fn eager(
@@ -180,7 +181,7 @@ impl PrimitiveOp<[&Tensor; 3], Option<isize>> for primitives::Quantize {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], Option<isize>> for primitives::QuantizeDynamic {
+impl Eager<[&Tensor; 1], Option<isize>> for primitives::QuantizeDynamic {
     type Output = (Tensor, Tensor, Tensor);
 
     fn eager(self, [this]: [&Tensor; 1], axis: Option<isize>) -> Result<Self::Output> {
@@ -233,7 +234,7 @@ impl PrimitiveOp<[&Tensor; 1], Option<isize>> for primitives::QuantizeDynamic {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 3], (Option<isize>, DType)> for primitives::Dequantize {
+impl Eager<[&Tensor; 3], (Option<isize>, DType)> for primitives::Dequantize {
     type Output = Tensor;
 
     fn eager(

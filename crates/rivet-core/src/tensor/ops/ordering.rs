@@ -1,7 +1,8 @@
 use super::internal_kernel;
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::{Error, Result};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Ordering;
     74: Argsort => Tensor::argsort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured;
@@ -215,7 +216,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::Argsort {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::Argsort {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, descending): (usize, bool)) -> Result<Self::Output> {
@@ -227,7 +228,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::Argsort {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::Sort {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::Sort {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, descending): (usize, bool)) -> Result<Self::Output> {
@@ -235,7 +236,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::Sort {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::SortWithIndices {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::SortWithIndices {
     type Output = (Tensor, Tensor);
 
     fn eager(self, [this]: [&Tensor; 1], (dim, descending): (usize, bool)) -> Result<Self::Output> {
@@ -243,7 +244,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::SortWithIndices {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::TopK {
+impl Eager<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::TopK {
     type Output = Tensor;
 
     fn eager(
@@ -256,7 +257,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::TopK 
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::TopKWithIndices {
+impl Eager<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::TopKWithIndices {
     type Output = (Tensor, Tensor);
 
     fn eager(
@@ -269,7 +270,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::TopKW
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::ArgTopK {
+impl Eager<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::ArgTopK {
     type Output = Tensor;
 
     fn eager(
@@ -282,7 +283,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::ArgTo
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::MinWithIndices {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::MinWithIndices {
     type Output = (Tensor, Tensor);
 
     fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
@@ -290,7 +291,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::MinWithIndices {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::MaxWithIndices {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::MaxWithIndices {
     type Output = (Tensor, Tensor);
 
     fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
@@ -298,7 +299,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::MaxWithIndices {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::Median {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::Median {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
@@ -307,7 +308,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::Median {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::MedianWithIndices {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::MedianWithIndices {
     type Output = (Tensor, Tensor);
 
     fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
@@ -315,7 +316,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::MedianWithIndices 
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (f64, usize, bool)> for primitives::Quantile {
+impl Eager<[&Tensor; 1], (f64, usize, bool)> for primitives::Quantile {
     type Output = Tensor;
 
     fn eager(
@@ -335,7 +336,7 @@ impl PrimitiveOp<[&Tensor; 1], (f64, usize, bool)> for primitives::Quantile {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (f64, usize, bool)> for primitives::Percentile {
+impl Eager<[&Tensor; 1], (f64, usize, bool)> for primitives::Percentile {
     type Output = Tensor;
 
     fn eager(
@@ -354,7 +355,7 @@ impl PrimitiveOp<[&Tensor; 1], (f64, usize, bool)> for primitives::Percentile {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::NanMin {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::NanMin {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
@@ -368,7 +369,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::NanMin {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::NanMax {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::NanMax {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
@@ -382,7 +383,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::NanMax {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::NanSum {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::NanSum {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
@@ -398,7 +399,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::NanSum {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::NanMean {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::NanMean {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
@@ -414,7 +415,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::NanMean {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], bool> for primitives::ArgsortLastDim {
+impl Eager<[&Tensor; 1], bool> for primitives::ArgsortLastDim {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], descending: bool) -> Result<Self::Output> {

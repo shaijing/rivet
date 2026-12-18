@@ -91,7 +91,7 @@ macro_rules! forward {
             }
         }
         impl $(<$generic: $crate::TensorElement>)?
-            $crate::PrimitiveOp<[&$crate::Tensor; $n], $crate::tensor::ops::definition::forward!(@pack $($ty),*)> for $crate::primitives::$id
+            $crate::tensor::ops::Eager<[&$crate::Tensor; $n], $crate::tensor::ops::definition::forward!(@pack $($ty),*)> for $crate::primitives::$id
         {
             type Output = $crate::tensor::ops::special::declare!(@output $out);
 

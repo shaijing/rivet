@@ -1,7 +1,8 @@
 //! Strided image and signal operations. The CPU kernels receive an NCHW
 //! view and write directly in the requested output order.
 use crate::tensor::Tensor;
-use crate::{PrimitiveOp, bind, primitives};
+use crate::tensor::ops::Eager;
+use crate::{bind, primitives};
 
 use crate::OpParams;
 use crate::{Error, Result};
@@ -220,7 +221,7 @@ pub(crate) fn window_len(
         .ok_or(invalid("conv_transpose", "padding leaves no output"))
 }
 
-impl PrimitiveOp<[&Tensor; 1], (Pool2dOptions, bool)> for primitives::AvgPool2d {
+impl Eager<[&Tensor; 1], (Pool2dOptions, bool)> for primitives::AvgPool2d {
     type Output = Tensor;
 
     fn eager(
@@ -238,7 +239,7 @@ impl PrimitiveOp<[&Tensor; 1], (Pool2dOptions, bool)> for primitives::AvgPool2d 
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], Pool2dOptions> for primitives::MaxPool2d {
+impl Eager<[&Tensor; 1], Pool2dOptions> for primitives::MaxPool2d {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], options: Pool2dOptions) -> Result<Self::Output> {
@@ -249,7 +250,7 @@ impl PrimitiveOp<[&Tensor; 1], Pool2dOptions> for primitives::MaxPool2d {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::AdaptiveAvgPool2d {
+impl Eager<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::AdaptiveAvgPool2d {
     type Output = Tensor;
 
     fn eager(
@@ -264,7 +265,7 @@ impl PrimitiveOp<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::Adap
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::AdaptiveMaxPool2d {
+impl Eager<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::AdaptiveMaxPool2d {
     type Output = Tensor;
 
     fn eager(
@@ -279,7 +280,7 @@ impl PrimitiveOp<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::Adap
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, ResizeOptions)> for primitives::Interpolate1d {
+impl Eager<[&Tensor; 1], (usize, ResizeOptions)> for primitives::Interpolate1d {
     type Output = Tensor;
 
     fn eager(
@@ -294,7 +295,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, ResizeOptions)> for primitives::Interpola
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ([usize; 2], ResizeOptions)> for primitives::Interpolate2d {
+impl Eager<[&Tensor; 1], ([usize; 2], ResizeOptions)> for primitives::Interpolate2d {
     type Output = Tensor;
 
     fn eager(
@@ -309,7 +310,7 @@ impl PrimitiveOp<[&Tensor; 1], ([usize; 2], ResizeOptions)> for primitives::Inte
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, SpatialLayout)> for primitives::UpsampleNearest1d {
+impl Eager<[&Tensor; 1], (usize, SpatialLayout)> for primitives::UpsampleNearest1d {
     type Output = Tensor;
 
     fn eager(
@@ -327,7 +328,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, SpatialLayout)> for primitives::UpsampleN
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::UpsampleNearest2d {
+impl Eager<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::UpsampleNearest2d {
     type Output = Tensor;
 
     fn eager(
@@ -345,9 +346,7 @@ impl PrimitiveOp<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::Upsa
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ([usize; 2], bool, SpatialLayout)>
-    for primitives::UpsampleBilinear2d
-{
+impl Eager<[&Tensor; 1], ([usize; 2], bool, SpatialLayout)> for primitives::UpsampleBilinear2d {
     type Output = Tensor;
 
     fn eager(
@@ -367,7 +366,7 @@ impl PrimitiveOp<[&Tensor; 1], ([usize; 2], bool, SpatialLayout)>
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], GridSampleOptions> for primitives::GridSample2d {
+impl Eager<[&Tensor; 2], GridSampleOptions> for primitives::GridSample2d {
     type Output = Tensor;
 
     fn eager(self, [this, grid]: [&Tensor; 2], options: GridSampleOptions) -> Result<Self::Output> {
@@ -378,7 +377,7 @@ impl PrimitiveOp<[&Tensor; 2], GridSampleOptions> for primitives::GridSample2d {
     }
 }
 
-impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<1>> for primitives::Conv1d {
+impl Eager<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<1>> for primitives::Conv1d {
     type Output = Tensor;
 
     fn eager(
@@ -400,7 +399,7 @@ impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<1>> for primit
     }
 }
 
-impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<2>> for primitives::Conv2d {
+impl Eager<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<2>> for primitives::Conv2d {
     type Output = Tensor;
 
     fn eager(
@@ -422,9 +421,7 @@ impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<2>> for primit
     }
 }
 
-impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<1>>
-    for primitives::ConvTranspose1d
-{
+impl Eager<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<1>> for primitives::ConvTranspose1d {
     type Output = Tensor;
 
     fn eager(
@@ -446,9 +443,7 @@ impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<1>>
     }
 }
 
-impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<2>>
-    for primitives::ConvTranspose2d
-{
+impl Eager<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<2>> for primitives::ConvTranspose2d {
     type Output = Tensor;
 
     fn eager(
@@ -470,7 +465,7 @@ impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<2>>
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::Fold {
+impl Eager<[&Tensor; 1], (usize, usize, usize)> for primitives::Fold {
     type Output = Tensor;
 
     fn eager(
@@ -495,7 +490,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::Fold {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ([usize; 2], [usize; 2], ConvOptions<2>)> for primitives::Fold2d {
+impl Eager<[&Tensor; 1], ([usize; 2], [usize; 2], ConvOptions<2>)> for primitives::Fold2d {
     type Output = Tensor;
 
     fn eager(

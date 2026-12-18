@@ -1,7 +1,8 @@
 //! Multi-axis reductions, joint statistics and scans.
 use crate::Result;
 use crate::tensor::Tensor;
-use crate::{PrimitiveOp, bind, primitives};
+use crate::tensor::ops::Eager;
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Reductions;
     /// Computes a numerically stable log-sum-exp over the listed dimensions.
@@ -111,7 +112,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], usize> for primitives::Cumsum {
+impl Eager<[&Tensor; 1], usize> for primitives::Cumsum {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], dim: usize) -> Result<Self::Output> {

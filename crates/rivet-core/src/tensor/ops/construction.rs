@@ -1,7 +1,8 @@
 use crate::Storage;
+use crate::tensor::ops::Eager;
 use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorRepr, TensorSpec};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 use std::ops::Add;
 use std::sync::Arc;
 
@@ -383,7 +384,7 @@ impl Tensor {
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device)> for primitives::Zeros {
+impl<S: Into<Shape>> Eager<(), (S, DType, &Device)> for primitives::Zeros {
     type Output = Tensor;
 
     fn eager(self, (): (), (shape, dtype, device): (S, DType, &Device)) -> Result<Self::Output> {
@@ -394,7 +395,7 @@ impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device)> for primitives::Zeros 
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device)> for primitives::Ones {
+impl<S: Into<Shape>> Eager<(), (S, DType, &Device)> for primitives::Ones {
     type Output = Tensor;
 
     fn eager(self, (): (), (shape, dtype, device): (S, DType, &Device)) -> Result<Self::Output> {
@@ -405,7 +406,7 @@ impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device)> for primitives::Ones {
     }
 }
 
-impl<D: TensorElement, S: Into<Shape>> PrimitiveOp<(), (D, S, &Device)> for primitives::Full {
+impl<D: TensorElement, S: Into<Shape>> Eager<(), (D, S, &Device)> for primitives::Full {
     type Output = Tensor;
 
     fn eager(self, (): (), (value, shape, device): (D, S, &Device)) -> Result<Self::Output> {
@@ -417,7 +418,7 @@ impl<D: TensorElement, S: Into<Shape>> PrimitiveOp<(), (D, S, &Device)> for prim
     }
 }
 
-impl<D: RangeElement> PrimitiveOp<(), (D, D, &Device)> for primitives::Arange {
+impl<D: RangeElement> Eager<(), (D, D, &Device)> for primitives::Arange {
     type Output = Tensor;
 
     fn eager(self, (): (), (start, end, device): (D, D, &Device)) -> Result<Self::Output> {
@@ -425,7 +426,7 @@ impl<D: RangeElement> PrimitiveOp<(), (D, D, &Device)> for primitives::Arange {
     }
 }
 
-impl<D: RangeElement> PrimitiveOp<(), (D, D, D, &Device)> for primitives::ArangeStep {
+impl<D: RangeElement> Eager<(), (D, D, D, &Device)> for primitives::ArangeStep {
     type Output = Tensor;
 
     fn eager(self, (): (), (start, end, step, device): (D, D, D, &Device)) -> Result<Self::Output> {
@@ -464,7 +465,7 @@ impl<D: RangeElement> PrimitiveOp<(), (D, D, D, &Device)> for primitives::Arange
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ZerosLike {
+impl Eager<[&Tensor; 1], ()> for primitives::ZerosLike {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -472,7 +473,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ZerosLike {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::OnesLike {
+impl Eager<[&Tensor; 1], ()> for primitives::OnesLike {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {

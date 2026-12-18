@@ -1,6 +1,7 @@
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::{DType, Error, Layout, Result, Shape, TensorElement};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 use half::{bf16, f16};
 
 crate::tensor::ops::define_ops! { Basic;
@@ -57,7 +58,7 @@ impl Tensor {
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::RsubScalar {
+impl<T: TensorElement> Eager<[&Tensor; 1], T> for primitives::RsubScalar {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], lhs: T) -> Result<Self::Output> {
@@ -65,7 +66,7 @@ impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::RsubScalar {
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::RdivScalar {
+impl<T: TensorElement> Eager<[&Tensor; 1], T> for primitives::RdivScalar {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], lhs: T) -> Result<Self::Output> {
@@ -73,7 +74,7 @@ impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::RdivScalar {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::SqueezeAll {
+impl Eager<[&Tensor; 1], ()> for primitives::SqueezeAll {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -94,7 +95,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::SqueezeAll {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], u32> for primitives::PowiScalar {
+impl Eager<[&Tensor; 1], u32> for primitives::PowiScalar {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], exponent: u32) -> Result<Self::Output> {

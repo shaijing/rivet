@@ -1,7 +1,8 @@
 use super::internal_kernel::{self, Classification, Logic};
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::{DType, Error, Result, Shape, TensorElement};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Masks;
     17: LogicalNot => Tensor::logical_not, Kernel, Fixed(1) -> Tensor [] => predicate, Structured;
@@ -210,7 +211,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::IsNan {
+impl Eager<[&Tensor; 1], ()> for primitives::IsNan {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -218,7 +219,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::IsNan {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::IsInf {
+impl Eager<[&Tensor; 1], ()> for primitives::IsInf {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -226,7 +227,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::IsInf {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::IsFinite {
+impl Eager<[&Tensor; 1], ()> for primitives::IsFinite {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -234,7 +235,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::IsFinite {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ContainsNan {
+impl Eager<[&Tensor; 1], ()> for primitives::ContainsNan {
     type Output = bool;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -242,7 +243,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ContainsNan {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (f64, Option<f64>, Option<f64>)> for primitives::NanToNum {
+impl Eager<[&Tensor; 1], (f64, Option<f64>, Option<f64>)> for primitives::NanToNum {
     type Output = Tensor;
 
     fn eager(
@@ -257,7 +258,7 @@ impl PrimitiveOp<[&Tensor; 1], (f64, Option<f64>, Option<f64>)> for primitives::
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::LogicalNot {
+impl Eager<[&Tensor; 1], ()> for primitives::LogicalNot {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -271,7 +272,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::LogicalNot {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::LogicalAnd {
+impl Eager<[&Tensor; 2], ()> for primitives::LogicalAnd {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -279,7 +280,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::LogicalAnd {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::LogicalOr {
+impl Eager<[&Tensor; 2], ()> for primitives::LogicalOr {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -287,7 +288,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::LogicalOr {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::LogicalXor {
+impl Eager<[&Tensor; 2], ()> for primitives::LogicalXor {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -295,7 +296,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::LogicalXor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Any {
+impl Eager<[&Tensor; 1], ()> for primitives::Any {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -303,7 +304,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Any {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::All {
+impl Eager<[&Tensor; 1], ()> for primitives::All {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -311,7 +312,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::All {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::AnyDim {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::AnyDim {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
@@ -319,7 +320,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::AnyDim {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::AllDim {
+impl Eager<[&Tensor; 1], (usize, bool)> for primitives::AllDim {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
@@ -327,7 +328,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::AllDim {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::MaskSelect {
+impl Eager<[&Tensor; 2], ()> for primitives::MaskSelect {
     type Output = Tensor;
 
     fn eager(self, [this, mask]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
@@ -336,7 +337,7 @@ impl PrimitiveOp<[&Tensor; 2], ()> for primitives::MaskSelect {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Argwhere {
+impl Eager<[&Tensor; 1], ()> for primitives::Argwhere {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -344,7 +345,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Argwhere {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Nonzero {
+impl Eager<[&Tensor; 1], ()> for primitives::Nonzero {
     type Output = Vec<Tensor>;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -355,7 +356,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Nonzero {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], usize> for primitives::OneHot {
+impl Eager<[&Tensor; 1], usize> for primitives::OneHot {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], num_classes: usize) -> Result<Self::Output> {
@@ -363,7 +364,7 @@ impl PrimitiveOp<[&Tensor; 1], usize> for primitives::OneHot {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, isize, DType, Option<i64>)> for primitives::OneHotAs {
+impl Eager<[&Tensor; 1], (usize, isize, DType, Option<i64>)> for primitives::OneHotAs {
     type Output = Tensor;
 
     fn eager(
@@ -396,7 +397,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, isize, DType, Option<i64>)> for primitive
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], (usize, isize, T, T, Option<i64>)>
+impl<T: TensorElement> Eager<[&Tensor; 1], (usize, isize, T, T, Option<i64>)>
     for primitives::OneHotFill
 {
     type Output = Tensor;
@@ -441,7 +442,7 @@ impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], (usize, isize, T, T, Option<i64
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], (f64, f64, bool)> for primitives::IsClose {
+impl Eager<[&Tensor; 2], (f64, f64, bool)> for primitives::IsClose {
     type Output = Tensor;
 
     fn eager(
@@ -457,7 +458,7 @@ impl PrimitiveOp<[&Tensor; 2], (f64, f64, bool)> for primitives::IsClose {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], (f64, f64, bool)> for primitives::AllClose {
+impl Eager<[&Tensor; 2], (f64, f64, bool)> for primitives::AllClose {
     type Output = bool;
 
     fn eager(

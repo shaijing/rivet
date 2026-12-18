@@ -1,7 +1,8 @@
 use super::element::ReduceElement;
+use crate::tensor::ops::Eager;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Device, Error, Result, TensorElement};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Factories;
     109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve, Factory;
@@ -128,7 +129,7 @@ impl Tensor {
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::FullLike {
+impl<T: TensorElement> Eager<[&Tensor; 1], T> for primitives::FullLike {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], value: T) -> Result<Self::Output> {
@@ -142,7 +143,7 @@ impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::FullLike {
     }
 }
 
-impl PrimitiveOp<(), (usize, usize, isize, DType, &Device)> for primitives::Eye {
+impl Eager<(), (usize, usize, isize, DType, &Device)> for primitives::Eye {
     type Output = Tensor;
 
     fn eager(
@@ -176,7 +177,7 @@ impl PrimitiveOp<(), (usize, usize, isize, DType, &Device)> for primitives::Eye 
     }
 }
 
-impl<T: LinspaceElement> PrimitiveOp<(), (T, T, usize, bool, &Device)> for primitives::Linspace {
+impl<T: LinspaceElement> Eager<(), (T, T, usize, bool, &Device)> for primitives::Linspace {
     type Output = Tensor;
 
     fn eager(
@@ -197,7 +198,7 @@ impl<T: LinspaceElement> PrimitiveOp<(), (T, T, usize, bool, &Device)> for primi
     }
 }
 
-impl PrimitiveOp<(), (f64, f64, usize, f64, bool, DType, &Device)> for primitives::Logspace {
+impl Eager<(), (f64, f64, usize, f64, bool, DType, &Device)> for primitives::Logspace {
     type Output = Tensor;
 
     fn eager(
@@ -240,7 +241,7 @@ impl PrimitiveOp<(), (f64, f64, usize, f64, bool, DType, &Device)> for primitive
     }
 }
 
-impl PrimitiveOp<&[&Tensor], GridIndexing> for primitives::Meshgrid {
+impl Eager<&[&Tensor], GridIndexing> for primitives::Meshgrid {
     type Output = Vec<Tensor>;
 
     fn eager(self, inputs: &[&Tensor], indexing: GridIndexing) -> Result<Self::Output> {
@@ -279,7 +280,7 @@ impl PrimitiveOp<&[&Tensor], GridIndexing> for primitives::Meshgrid {
     }
 }
 
-impl PrimitiveOp<&[&Tensor], GridIndexing> for primitives::CartesianGrid {
+impl Eager<&[&Tensor], GridIndexing> for primitives::CartesianGrid {
     type Output = Tensor;
 
     fn eager(self, inputs: &[&Tensor], indexing: GridIndexing) -> Result<Self::Output> {

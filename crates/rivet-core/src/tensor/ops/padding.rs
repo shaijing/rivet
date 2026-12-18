@@ -1,6 +1,7 @@
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::{Error, ExactOutput, Result, Shape, TensorElement};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Padding;
     29: MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special, Structured;
@@ -239,7 +240,7 @@ impl<T: Copy> PadCopy<'_, T> {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (&[(usize, usize)], PadMode)> for primitives::Pad {
+impl Eager<[&Tensor; 1], (&[(usize, usize)], PadMode)> for primitives::Pad {
     type Output = Tensor;
 
     fn eager(
@@ -253,9 +254,7 @@ impl PrimitiveOp<[&Tensor; 1], (&[(usize, usize)], PadMode)> for primitives::Pad
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], (&[(usize, usize)], T)>
-    for primitives::PadConstant
-{
+impl<T: TensorElement> Eager<[&Tensor; 1], (&[(usize, usize)], T)> for primitives::PadConstant {
     type Output = Tensor;
 
     fn eager(
@@ -275,7 +274,7 @@ impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], (&[(usize, usize)], T)>
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::PadWithZeros {
+impl Eager<[&Tensor; 1], (usize, usize, usize)> for primitives::PadWithZeros {
     type Output = Tensor;
 
     fn eager(
@@ -287,7 +286,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::PadWithZer
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::PadWithSame {
+impl Eager<[&Tensor; 1], (usize, usize, usize)> for primitives::PadWithSame {
     type Output = Tensor;
 
     fn eager(
@@ -299,7 +298,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::PadWithSam
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<[&Tensor; 2], T> for primitives::MaskFill {
+impl<T: TensorElement> Eager<[&Tensor; 2], T> for primitives::MaskFill {
     type Output = Tensor;
 
     fn eager(self, [this, mask]: [&Tensor; 2], value: T) -> Result<Self::Output> {
@@ -313,7 +312,7 @@ impl<T: TensorElement> PrimitiveOp<[&Tensor; 2], T> for primitives::MaskFill {
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<&[&Tensor], (&[usize], T)> for primitives::StackPadded {
+impl<T: TensorElement> Eager<&[&Tensor], (&[usize], T)> for primitives::StackPadded {
     type Output = Tensor;
 
     fn eager(

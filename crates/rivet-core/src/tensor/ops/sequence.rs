@@ -1,8 +1,9 @@
 use super::element::Number;
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::tensor::ops::internal_kernel::coordinate;
 use crate::{DType, Error, Result, Shape, TensorElement};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sequence;
     115: PadSequence => Tensor::pad_sequence, Kernel, Variadic(1) -> Pair [fill, side] => join, Output;
@@ -124,7 +125,7 @@ fn reduce<T: Number>(values: impl Iterator<Item = T>, mean: bool) -> T {
     }
 }
 
-impl<T: TensorElement> PrimitiveOp<&[&Tensor], (T, PaddingSide)> for primitives::PadSequence {
+impl<T: TensorElement> Eager<&[&Tensor], (T, PaddingSide)> for primitives::PadSequence {
     type Output = (Tensor, Tensor);
 
     fn eager(self, tensors: &[&Tensor], (fill, side): (T, PaddingSide)) -> Result<Self::Output> {
@@ -152,7 +153,7 @@ impl<T: TensorElement> PrimitiveOp<&[&Tensor], (T, PaddingSide)> for primitives:
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (Option<usize>, PaddingSide)> for primitives::LengthsToMask {
+impl Eager<[&Tensor; 1], (Option<usize>, PaddingSide)> for primitives::LengthsToMask {
     type Output = Tensor;
 
     fn eager(
@@ -216,7 +217,7 @@ impl PrimitiveOp<[&Tensor; 1], (Option<usize>, PaddingSide)> for primitives::Len
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], (Option<&[isize]>, bool)> for primitives::MaskedSum {
+impl Eager<[&Tensor; 2], (Option<&[isize]>, bool)> for primitives::MaskedSum {
     type Output = Tensor;
 
     fn eager(
@@ -228,7 +229,7 @@ impl PrimitiveOp<[&Tensor; 2], (Option<&[isize]>, bool)> for primitives::MaskedS
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], (Option<&[isize]>, bool)> for primitives::MaskedMean {
+impl Eager<[&Tensor; 2], (Option<&[isize]>, bool)> for primitives::MaskedMean {
     type Output = Tensor;
 
     fn eager(

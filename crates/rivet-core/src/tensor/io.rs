@@ -19,6 +19,7 @@ fn format_error(message: impl std::fmt::Display) -> Error {
 
 // The caller holds the contiguous tensor alive for the entire write.
 fn bytes(x: &Tensor) -> Result<Cow<'_, [u8]>> {
+    x.require_concrete()?;
     let (start, end) = x
         .layout()
         .contiguous_offsets()

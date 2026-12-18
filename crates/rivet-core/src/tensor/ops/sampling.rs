@@ -2,8 +2,9 @@
 use super::element::ReduceElement;
 use super::{OpParams, special};
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::{DType, Device, Error, Generator, Result, Shape};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sampling;
     114: RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory, random;
@@ -303,7 +304,7 @@ fn sample_row(
     Ok(())
 }
 
-impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device, &mut Generator)> for primitives::Rand {
+impl<S: Into<Shape>> Eager<(), (S, DType, &Device, &mut Generator)> for primitives::Rand {
     type Output = Tensor;
 
     fn eager(
@@ -324,7 +325,7 @@ impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device, &mut Generator)> for pr
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device, &mut Generator)> for primitives::Randn {
+impl<S: Into<Shape>> Eager<(), (S, DType, &Device, &mut Generator)> for primitives::Randn {
     type Output = Tensor;
 
     fn eager(
@@ -345,7 +346,7 @@ impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device, &mut Generator)> for pr
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], &mut Generator> for primitives::RandLike {
+impl Eager<[&Tensor; 1], &mut Generator> for primitives::RandLike {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], rng: &mut Generator) -> Result<Self::Output> {
@@ -353,7 +354,7 @@ impl PrimitiveOp<[&Tensor; 1], &mut Generator> for primitives::RandLike {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], &mut Generator> for primitives::RandnLike {
+impl Eager<[&Tensor; 1], &mut Generator> for primitives::RandnLike {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], rng: &mut Generator) -> Result<Self::Output> {
@@ -361,7 +362,7 @@ impl PrimitiveOp<[&Tensor; 1], &mut Generator> for primitives::RandnLike {
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<(), (i128, i128, S, DType, &Device, &mut Generator)>
+impl<S: Into<Shape>> Eager<(), (i128, i128, S, DType, &Device, &mut Generator)>
     for primitives::RandInt
 {
     type Output = Tensor;
@@ -386,7 +387,7 @@ impl<S: Into<Shape>> PrimitiveOp<(), (i128, i128, S, DType, &Device, &mut Genera
     }
 }
 
-impl PrimitiveOp<(), (usize, &Device, &mut Generator)> for primitives::RandPerm {
+impl Eager<(), (usize, &Device, &mut Generator)> for primitives::RandPerm {
     type Output = Tensor;
 
     fn eager(
@@ -406,7 +407,7 @@ impl PrimitiveOp<(), (usize, &Device, &mut Generator)> for primitives::RandPerm 
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], &mut Generator> for primitives::Categorical {
+impl Eager<[&Tensor; 1], &mut Generator> for primitives::Categorical {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], rng: &mut Generator) -> Result<Self::Output> {
@@ -414,7 +415,7 @@ impl PrimitiveOp<[&Tensor; 1], &mut Generator> for primitives::Categorical {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, bool, &mut Generator)> for primitives::Multinomial {
+impl Eager<[&Tensor; 1], (usize, bool, &mut Generator)> for primitives::Multinomial {
     type Output = Tensor;
 
     fn eager(

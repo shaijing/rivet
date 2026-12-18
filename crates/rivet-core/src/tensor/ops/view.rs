@@ -1,6 +1,7 @@
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::{Error, Layout, LayoutRef, Result, Shape};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { View;
     106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, NoKernel;
@@ -227,7 +228,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::Narrow {
+impl Eager<[&Tensor; 1], (usize, usize, usize)> for primitives::Narrow {
     type Output = Tensor;
 
     fn eager(
@@ -242,7 +243,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::Narrow {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], usize> for primitives::Get {
+impl Eager<[&Tensor; 1], usize> for primitives::Get {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], index: usize) -> Result<Self::Output> {
@@ -276,7 +277,7 @@ impl PrimitiveOp<[&Tensor; 1], usize> for primitives::Get {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize)> for primitives::GetOnDim {
+impl Eager<[&Tensor; 1], (usize, usize)> for primitives::GetOnDim {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim, index): (usize, usize)) -> Result<Self::Output> {
@@ -284,7 +285,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize)> for primitives::GetOnDim {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize)> for primitives::Transpose {
+impl Eager<[&Tensor; 1], (usize, usize)> for primitives::Transpose {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim1, dim2): (usize, usize)) -> Result<Self::Output> {
@@ -292,7 +293,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize)> for primitives::Transpose {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], &[usize]> for primitives::Permute {
+impl Eager<[&Tensor; 1], &[usize]> for primitives::Permute {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], dims: &[usize]) -> Result<Self::Output> {
@@ -300,7 +301,7 @@ impl PrimitiveOp<[&Tensor; 1], &[usize]> for primitives::Permute {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::T {
+impl Eager<[&Tensor; 1], ()> for primitives::T {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -314,7 +315,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::T {
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<[&Tensor; 1], S> for primitives::BroadcastAs {
+impl<S: Into<Shape>> Eager<[&Tensor; 1], S> for primitives::BroadcastAs {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], shape: S) -> Result<Self::Output> {
@@ -322,7 +323,7 @@ impl<S: Into<Shape>> PrimitiveOp<[&Tensor; 1], S> for primitives::BroadcastAs {
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<[&Tensor; 1], S> for primitives::BroadcastLeft {
+impl<S: Into<Shape>> Eager<[&Tensor; 1], S> for primitives::BroadcastLeft {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], left_shape: S) -> Result<Self::Output> {
@@ -332,7 +333,7 @@ impl<S: Into<Shape>> PrimitiveOp<[&Tensor; 1], S> for primitives::BroadcastLeft 
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], usize> for primitives::Squeeze {
+impl Eager<[&Tensor; 1], usize> for primitives::Squeeze {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], dim: usize) -> Result<Self::Output> {
@@ -345,7 +346,7 @@ impl PrimitiveOp<[&Tensor; 1], usize> for primitives::Squeeze {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], usize> for primitives::Unsqueeze {
+impl Eager<[&Tensor; 1], usize> for primitives::Unsqueeze {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], dim: usize) -> Result<Self::Output> {
@@ -353,7 +354,7 @@ impl PrimitiveOp<[&Tensor; 1], usize> for primitives::Unsqueeze {
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<[&Tensor; 1], S> for primitives::Reshape {
+impl<S: Into<Shape>> Eager<[&Tensor; 1], S> for primitives::Reshape {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], shape: S) -> Result<Self::Output> {
@@ -361,7 +362,7 @@ impl<S: Into<Shape>> PrimitiveOp<[&Tensor; 1], S> for primitives::Reshape {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], &[i128]> for primitives::ReshapeInfer {
+impl Eager<[&Tensor; 1], &[i128]> for primitives::ReshapeInfer {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], shape: &[i128]) -> Result<Self::Output> {
@@ -369,7 +370,7 @@ impl PrimitiveOp<[&Tensor; 1], &[i128]> for primitives::ReshapeInfer {
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<[&Tensor; 1], S> for primitives::View {
+impl<S: Into<Shape>> Eager<[&Tensor; 1], S> for primitives::View {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], shape: S) -> Result<Self::Output> {
@@ -377,7 +378,7 @@ impl<S: Into<Shape>> PrimitiveOp<[&Tensor; 1], S> for primitives::View {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], &[i128]> for primitives::ViewInfer {
+impl Eager<[&Tensor; 1], &[i128]> for primitives::ViewInfer {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], shape: &[i128]) -> Result<Self::Output> {
@@ -385,7 +386,7 @@ impl PrimitiveOp<[&Tensor; 1], &[i128]> for primitives::ViewInfer {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize)> for primitives::Chunk {
+impl Eager<[&Tensor; 1], (usize, usize)> for primitives::Chunk {
     type Output = Vec<Tensor>;
 
     fn eager(self, [this]: [&Tensor; 1], (chunks, dim): (usize, usize)) -> Result<Self::Output> {
@@ -409,7 +410,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize)> for primitives::Chunk {
     }
 }
 
-impl<S: Into<Shape>> PrimitiveOp<[&Tensor; 1], S> for primitives::Repeat {
+impl<S: Into<Shape>> Eager<[&Tensor; 1], S> for primitives::Repeat {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], repeats: S) -> Result<Self::Output> {
@@ -463,7 +464,7 @@ impl<S: Into<Shape>> PrimitiveOp<[&Tensor; 1], S> for primitives::Repeat {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (i32, usize)> for primitives::Roll {
+impl Eager<[&Tensor; 1], (i32, usize)> for primitives::Roll {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (shift, dim): (i32, usize)) -> Result<Self::Output> {
@@ -482,7 +483,7 @@ impl PrimitiveOp<[&Tensor; 1], (i32, usize)> for primitives::Roll {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], (usize, usize)> for primitives::Flatten {
+impl Eager<[&Tensor; 1], (usize, usize)> for primitives::Flatten {
     type Output = Tensor;
 
     fn eager(
@@ -494,7 +495,7 @@ impl PrimitiveOp<[&Tensor; 1], (usize, usize)> for primitives::Flatten {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], usize> for primitives::FlattenTo {
+impl Eager<[&Tensor; 1], usize> for primitives::FlattenTo {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], end_dim: usize) -> Result<Self::Output> {
@@ -502,7 +503,7 @@ impl PrimitiveOp<[&Tensor; 1], usize> for primitives::FlattenTo {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], usize> for primitives::FlattenFrom {
+impl Eager<[&Tensor; 1], usize> for primitives::FlattenFrom {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], start_dim: usize) -> Result<Self::Output> {

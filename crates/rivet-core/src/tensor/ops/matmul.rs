@@ -1,5 +1,6 @@
+use crate::tensor::ops::Eager;
 use crate::{Error, Result, Tensor};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Matmul;
     /// Computes a rank-2 matrix product using the CPU GEMM backend.
@@ -26,7 +27,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 2], ()> for primitives::Mv {
+impl Eager<[&Tensor; 2], ()> for primitives::Mv {
     type Output = Tensor;
 
     fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {

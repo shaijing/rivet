@@ -1,6 +1,7 @@
 use super::special;
+use crate::tensor::ops::Eager;
 use crate::{Error, Result, Tensor};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Join;
     276: Cat => Tensor::cat, Kernel, Variadic(1) -> Tensor [dim] => join, Join;
@@ -25,7 +26,7 @@ fn check_axis(tensors: &[&Tensor], dim: usize, stack: bool) -> Result<()> {
     Ok(())
 }
 
-impl PrimitiveOp<&[&Tensor], usize> for primitives::Cat {
+impl Eager<&[&Tensor], usize> for primitives::Cat {
     type Output = Tensor;
 
     fn eager(self, tensors: &[&Tensor], dim: usize) -> Result<Self::Output> {
@@ -34,7 +35,7 @@ impl PrimitiveOp<&[&Tensor], usize> for primitives::Cat {
     }
 }
 
-impl PrimitiveOp<&[&Tensor], usize> for primitives::Stack {
+impl Eager<&[&Tensor], usize> for primitives::Stack {
     type Output = Tensor;
 
     fn eager(self, tensors: &[&Tensor], dim: usize) -> Result<Self::Output> {

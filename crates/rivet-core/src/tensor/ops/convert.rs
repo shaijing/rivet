@@ -1,6 +1,7 @@
 use crate::tensor::Tensor;
+use crate::tensor::ops::Eager;
 use crate::{DType, Device, Result};
-use crate::{PrimitiveOp, bind, primitives};
+use crate::{bind, primitives};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Convert;
@@ -71,7 +72,7 @@ impl Tensor {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], &Device> for primitives::ToDevice {
+impl Eager<[&Tensor; 1], &Device> for primitives::ToDevice {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], device: &Device) -> Result<Self::Output> {
@@ -83,7 +84,7 @@ impl PrimitiveOp<[&Tensor; 1], &Device> for primitives::ToDevice {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], &Device> for primitives::CopyTo {
+impl Eager<[&Tensor; 1], &Device> for primitives::CopyTo {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], device: &Device) -> Result<Self::Output> {
@@ -92,7 +93,7 @@ impl PrimitiveOp<[&Tensor; 1], &Device> for primitives::CopyTo {
     }
 }
 
-impl<T: std::borrow::Borrow<Tensor>> PrimitiveOp<&[T], &Device> for primitives::CopyManyTo {
+impl<T: std::borrow::Borrow<Tensor>> Eager<&[T], &Device> for primitives::CopyManyTo {
     type Output = Vec<Tensor>;
 
     fn eager(self, tensors: &[T], device: &Device) -> Result<Self::Output> {
@@ -103,7 +104,7 @@ impl<T: std::borrow::Borrow<Tensor>> PrimitiveOp<&[T], &Device> for primitives::
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Copy {
+impl Eager<[&Tensor; 1], ()> for primitives::Copy {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -117,7 +118,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Copy {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Contiguous {
+impl Eager<[&Tensor; 1], ()> for primitives::Contiguous {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -128,7 +129,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Contiguous {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ForceContiguous {
+impl Eager<[&Tensor; 1], ()> for primitives::ForceContiguous {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
@@ -136,7 +137,7 @@ impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ForceContiguous {
     }
 }
 
-impl PrimitiveOp<[&Tensor; 1], DType> for primitives::Cast {
+impl Eager<[&Tensor; 1], DType> for primitives::Cast {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], dtype: DType) -> Result<Self::Output> {

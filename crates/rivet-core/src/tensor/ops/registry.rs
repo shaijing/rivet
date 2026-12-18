@@ -24,6 +24,19 @@ macro_rules! register_ops {
                 impl crate::PrimitiveId for $id {
                     fn id(&self) -> crate::OpId { crate::OpId::$id }
                 }
+                impl<I, P> crate::PrimitiveOp<I, P> for $id
+                where
+                    I: super::PrimitiveInputs,
+                    Self: super::Eager<I, P>,
+                {
+                    type Output = <Self as super::Eager<I, P>>::Output;
+
+                    #[inline]
+                    fn eager(self, inputs: I, params: P) -> crate::Result<Self::Output> {
+                        inputs.check_eager()?;
+                        super::Eager::eager(self, inputs, params)
+                    }
+                }
             )+
         }
 
