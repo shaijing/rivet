@@ -98,7 +98,7 @@ def test_triangular_lowering_targets():
     plan = rv.make_ir(lambda x, y: rv.linalg.triangular_solve(x, y, upper=True), [a, b])
     for p in (plan, plan.freeze()):
         assert "stablehlo.triangular_solve" in p.stablehlo_ir()
-        assert p.stablehlo_ir(target="cuda") == p.stablehlo_ir(target="portable")
+        assert "rivet_cuda_trsm_v1" in p.stablehlo_ir(target="cuda")
         cpu = p.stablehlo_ir(target="cpu")
         assert "stablehlo.custom_call" in cpu and "rivet_cpu_trsm_v1" in cpu
         with pytest.raises(ValueError, match="target"):

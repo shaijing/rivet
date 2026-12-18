@@ -2,7 +2,7 @@ use super::*;
 use crate::{MatrixSide, TriangularOptions};
 use stablehlo::attributes::{ArrayOfLayoutAttr, LayoutAttr};
 
-// Shared encoding for Pliron attributes and the v1 CPU call's scalar operand.
+// Shared encoding for Pliron, the CPU scalar operand and the CUDA FFI attribute.
 impl TriangularOptions {
     pub(crate) fn flags(self) -> u8 {
         self.upper as u8
@@ -24,28 +24,50 @@ impl TriangularOptions {
     }
 }
 
+pub(super) enum CallLayout {
+    Matrix { column_major: bool },
+    CudaTrsm(TriangularOptions),
+}
+
 impl Lower<'_> {
-    pub(super) fn cpu_call(
+    pub(super) fn ffi_call(
         &mut self,
         target: &str,
         args: Vec<Value>,
         inputs: &[usize],
         types: &[TypeHandle],
         outputs: &[usize],
+        layout: CallLayout,
     ) -> Vec<Value> {
         let layouts = |ranks: &[usize]| ArrayOfLayoutAttr {
             layouts: ranks
                 .iter()
                 .map(|&rank| LayoutAttr {
-                    minor_to_major: (0..rank as i64).rev().collect(),
+                    minor_to_major: {
+                        let mut dims: Vec<_> = (0..rank as i64).rev().collect();
+                        if rank >= 2
+                            && matches!(
+                                layout,
+                                CallLayout::Matrix { column_major: true } | CallLayout::CudaTrsm(_)
+                            )
+                        {
+                            dims.swap(0, 1);
+                        }
+                        dims
+                    },
                 })
                 .collect(),
         };
         let op = CustomCallOp::new(self.ctx, target.into(), args, types.to_vec(), 4);
-        op.set_backend_config(
-            self.ctx,
-            Box::new(pliron::builtin::attributes::DictAttr::new(vec![])),
-        );
+        use pliron::builtin::attributes::{DictAttr, StringAttr};
+        let config = match layout {
+            CallLayout::CudaTrsm(o) => DictAttr::new(vec![(
+                pliron::ident!("flags"),
+                Box::new(StringAttr::new(o.flags().to_string())),
+            )]),
+            _ => DictAttr::new(vec![]),
+        };
+        op.set_backend_config(self.ctx, Box::new(config));
         op.set_attr_stablehlo_custom_call_operand_layouts(self.ctx, layouts(inputs));
         op.set_attr_stablehlo_custom_call_result_layouts(self.ctx, layouts(outputs));
         let ptr = op.get_operation();
@@ -91,12 +113,24 @@ impl Lower<'_> {
         let z = if lowering.target == LoweringTarget::Cpu {
             let scalar = tensor(self.ctx, &[], ElementType::I32);
             let flags = self.splat(scalar, o.flags().into());
-            self.cpu_call(
+            self.ffi_call(
                 TRSM_TARGET,
                 vec![x, y, flags],
                 &[rank, rank, 0],
                 &[ty],
                 &[rank],
+                CallLayout::Matrix {
+                    column_major: false,
+                },
+            )[0]
+        } else if lowering.target == LoweringTarget::Cuda {
+            self.ffi_call(
+                CUDA_TRSM_TARGET,
+                vec![x, y],
+                &[rank, rank],
+                &[ty],
+                &[rank],
+                CallLayout::CudaTrsm(o),
             )[0]
         } else {
             emit!(

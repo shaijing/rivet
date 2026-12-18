@@ -65,3 +65,16 @@ Pointers are valid only during execution. Handlers can run concurrently.
 For a trusted native XLA FFI function, use the unsafe
 `register_cpu_callback` API. The library must remain loaded for the process
 lifetime. Registration belongs to the CPU plugin and survives client drops.
+
+## Typed CUDA custom calls
+
+With the `cuda-13` feature, implement `rivet_pjrt::ffi::CudaHandler` and
+call `client.register_cuda_handler::<MyHandler>()?` on a CUDA client before
+compiling the first module. Register each name once across local ordinals.
+The trampoline passes the execution frame and its CUDA stream to `execute`.
+The [stream probe](tests/runtime.rs) exercises this path on a real GPU.
+
+Enqueue all device work on that stream and keep temporary allocations
+alive until their last queued use. Buffer pointers refer to device memory.
+Use the unsafe `register_cuda_callback` for trusted native FFI v4 callbacks
+whose library remains loaded for the lifetime of the process.

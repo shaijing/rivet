@@ -1,7 +1,10 @@
 //! PJRT owns the physical layout. Rivet strides address the logical row-major
 //! sequence returned by a host transfer, never a device pointer.
 pub mod cache;
+#[cfg(feature = "xla-cuda-13")]
+mod cuda;
 mod lapack;
+
 mod primitive;
 mod trsm;
 use super::native::CpuElement;
@@ -16,6 +19,17 @@ use crate::{
 };
 use half::{bf16, f16};
 use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice};
+
+/// CUDA registrations belong to the plugin shared across device ordinals.
+pub fn cuda_client(index: usize) -> rivet_pjrt::Result<PjrtClient> {
+    let client = PjrtClient::cuda(index)?;
+    #[cfg(feature = "xla-cuda-13")]
+    {
+        static REGISTERED: OnceCell<()> = OnceCell::new();
+        REGISTERED.get_or_try_init(|| cuda::register(&client))?;
+    }
+    Ok(client)
+}
 
 /// Shared CPU runtime for both JIT and eager primitives, including standalone
 /// modules exported with the CPU lowering target.
@@ -93,7 +107,7 @@ pub(crate) fn synchronize(location: DeviceLocation) -> Result<()> {
 fn client(location: DeviceLocation) -> Result<PjrtClient> {
     Ok(match location {
         DeviceLocation::Cpu => cpu_client().map_err(Error::Pjrt)?,
-        DeviceLocation::Cuda(index) => PjrtClient::cuda(index).map_err(Error::Pjrt)?,
+        DeviceLocation::Cuda(index) => cuda_client(index).map_err(Error::Pjrt)?,
     })
 }
 

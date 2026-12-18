@@ -1,4 +1,4 @@
-"""CPU custom calls and differentiable matrix factorizations."""
+"""CPU and CUDA custom calls and differentiable matrix factorizations."""
 
 import numpy as np
 import pytest
@@ -15,8 +15,12 @@ ROUTINES = {
 }
 
 
-def tensor(a):
-    return rv.Tensor.from_numpy(np.ascontiguousarray(a)).to_device("xla:cpu")
+@pytest.fixture(params=["cpu", "cuda"])
+def tensor(request):
+    if request.param == "cuda" and not rv.XlaClient.cuda_device_count():
+        pytest.skip("requires CUDA PJRT")
+    device = "xla:cpu" if request.param == "cpu" else "xla:cuda:0"
+    return lambda a: rv.Tensor.from_numpy(np.ascontiguousarray(a)).to_device(device)
 
 
 def factors(x, op):
@@ -26,7 +30,7 @@ def factors(x, op):
 
 @pytest.mark.parametrize("op", ROUTINES)
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-def test_factorization(op, dtype):
+def test_factorization(op, dtype, tensor):
     def f(x):
         return factors(x, op)
 
@@ -43,11 +47,9 @@ def test_factorization(op, dtype):
         assert f"rivet_cpu_{ROUTINES[op]}_v1" in ir.stablehlo_ir(target="cpu")
         if op == "cholesky":
             assert "stablehlo.cholesky" in ir.stablehlo_ir()
-        else:
-            with pytest.raises(RuntimeError, match="requires CPU"):
-                ir.stablehlo_ir(target="cuda")
+        assert f"rivet_cuda_{ROUTINES[op]}_v1" in ir.stablehlo_ir(target="cuda")
         for ys in (f(x), compiled(x)):
-            assert all(t.device == "xla:cpu" for t in ys)
+            assert all(t.device == x.device for t in ys)
             out = [t.cpu().numpy() for t in ys]
             if op == "lu":
                 p, l, u = out
@@ -69,7 +71,7 @@ def test_factorization(op, dtype):
 
 
 @pytest.mark.parametrize("op", ROUTINES)
-def test_factor_derivatives(op):
+def test_factor_derivatives(op, tensor):
     rng = np.random.default_rng(4)
     shapes = [(3, 3)] if op in ("eigh", "cholesky") else [(3, 3), (4, 2), (2, 4)]
     for m, n in shapes:
@@ -84,10 +86,14 @@ def test_factor_derivatives(op):
             terms = [(t * w).sum() for t, w in zip(factors(x, op), seeds)]
             return sum(terms[1:], terms[0])
 
-        def reference(x, weights=weights):
+        # GPU decompositions may use opposite signs for individual vectors.
+        # Finite differences must follow the same local branch as the primal.
+        oracle = rv.Tensor.from_numpy if seeds[0].device == "xla:cpu" else tensor
+
+        def reference(x, weights=weights, oracle=oracle):
             return sum(
-                (t.numpy() * w).sum()
-                for t, w in zip(factors(rv.Tensor.from_numpy(x), op), weights)
+                (t.cpu().numpy() * w).sum()
+                for t, w in zip(factors(oracle(x), op), weights)
             )
 
         @rv.jit
@@ -121,7 +127,7 @@ def test_factor_derivatives(op):
 
 
 @pytest.mark.parametrize("op", ROUTINES)
-def test_nested_transforms(op):
+def test_nested_transforms(op, tensor):
     x = tensor(np.array([[4.0, 1.0], [1.0, 2.0]]))
     d = tensor(np.array([[0.1, 0.5], [0.4, -0.2]]))
 
@@ -156,7 +162,7 @@ def test_nested_transforms(op):
     np.testing.assert_allclose(nested.cpu().item(), direct.cpu().item(), atol=1e-9)
 
 
-def test_potrf_failure():
+def test_potrf_failure(tensor):
     x = tensor(np.array([[1.0, 0.0], [2.0, 1.0]]))
     with pytest.raises(RuntimeError, match="positive definite"):
         x.cholesky().block_until_ready()

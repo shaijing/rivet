@@ -6299,6 +6299,7 @@ dependencies = [
  "cubecl",
  "cubek-matmul",
  "cubek-std",
+ "cudarc",
  "gemm",
  "getrandom 0.4.3",
  "half",

@@ -2,6 +2,8 @@
 //! Context-bound handles never enter tensors or the frozen execution plan.
 mod dialect;
 mod hlo;
+#[cfg(feature = "xla-cuda-13")]
+pub(crate) use hlo::CUDA_TRSM_TARGET;
 #[cfg(feature = "xla")]
 pub(crate) use hlo::view_module;
 pub use hlo::{LoweringContext, LoweringTarget};

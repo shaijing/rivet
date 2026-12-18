@@ -10,7 +10,7 @@ macro_rules! handlers {
             $(
                 struct $op;
                 impl CpuHandler for $op {
-                    const NAME: &'static str = crate::ir::factor_target(OpId::$op).unwrap();
+                    const NAME: &'static str = crate::ir::factor_target(OpId::$op,crate::LoweringTarget::Cpu).unwrap();
                     fn execute(frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
                         run(OpId::$op, frame)
                     }
@@ -24,10 +24,13 @@ macro_rules! handlers {
 handlers!(Cholesky, Lu, Qr, Svd, Eigh);
 
 fn invalid() -> FfiError {
-    FfiError::invalid_argument("invalid CPU LAPACK signature")
+    FfiError::invalid_argument("invalid matrix factorization signature")
 }
 
-fn run(op: OpId, frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
+pub(super) fn buffers<'a>(
+    op: OpId,
+    frame: &FfiCallFrame<'a>,
+) -> Result<(FfiBuffer<'a>, Vec<FfiBuffer<'a>>), FfiError> {
     if frame.input_count() != 1 {
         return Err(invalid());
     }
@@ -58,6 +61,14 @@ fn run(op: OpId, frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
         }
         outputs.push(buffer);
     }
+    Ok((a, outputs))
+}
+
+fn run(op: OpId, frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
+    let (a, outputs) = buffers(op, frame)?;
+    let &[m, n] = a.dimensions() else {
+        return Err(invalid());
+    };
     // SAFETY: we verified the complete output signature above. T matches
     // every buffer and is a real type for which zero bytes are a valid value.
     unsafe {

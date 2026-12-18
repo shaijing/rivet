@@ -81,3 +81,39 @@ fn typed_cpu_custom_call() -> Result<()> {
     assert_eq!(exe.run_buffers(&[])?[0].to_bytes()?, 42i32.to_ne_bytes());
     Ok(())
 }
+
+#[cfg(feature = "cuda-13")]
+#[test]
+#[ignore = "requires CUDA PJRT"]
+fn typed_cuda_custom_call() -> Result<()> {
+    use rivet_pjrt::ffi::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RAN: AtomicBool = AtomicBool::new(false);
+    struct Probe;
+    impl CudaHandler for Probe {
+        const NAME: &'static str = "rivet_test_stream";
+        fn execute(_f: &FfiCallFrame<'_>, stream: FfiStream) -> std::result::Result<(), FfiError> {
+            if stream.is_null() {
+                return Err(FfiError::invalid_argument("missing CUDA stream"));
+            }
+            RAN.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+    let client = PjrtClient::cuda(0)?;
+    assert!(matches!(
+        PjrtClient::cpu()?.register_cuda_handler::<Probe>(),
+        Err(Error::Signature(_))
+    ));
+    client.register_cuda_handler::<Probe>()?;
+    let exe=client.compile_stablehlo(r#"module {
+        func.func @main(%x: tensor<i32>) -> tensor<i32> {
+            stablehlo.custom_call @rivet_test_stream() {api_version = 4 : i32, backend_config = {}, has_side_effect = true} : () -> ()
+            return %x : tensor<i32>
+        }
+    }"#)?;
+    let x = client.put_bytes(&42i32.to_ne_bytes(), exe.inputs()[0].clone())?;
+    assert_eq!(exe.run_buffers(&[x])?[0].to_bytes()?, 42i32.to_ne_bytes());
+    assert!(RAN.load(Ordering::Relaxed));
+    Ok(())
+}

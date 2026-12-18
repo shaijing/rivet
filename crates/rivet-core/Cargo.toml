@@ -12,6 +12,7 @@ once_cell = { version = "1", optional = true }
 rivet-pjrt = { workspace = true, optional = true }
 pliron = "=0.20.0"
 stablehlo = { version = "=0.4.0", features = ["mlir-interop"] }
+cudarc = { version = "0.19.10", default-features = false, features = ["std", "cusolver", "nvrtc", "cuda-13040", "fallback-dynamic-loading"], optional = true }
 cubecl = { version = "0.10", features = ["cuda"], optional = true }
 cubek-matmul = { version = "0.2", optional = true }
 cubek-std = { version = "0.2", optional = true }
@@ -39,7 +40,7 @@ tempfile = "3"
 
 [features]
 xla = ["dep:once_cell", "dep:rivet-pjrt", "dep:bytemuck", "half/bytemuck"]
-xla-cuda-13 = ["xla", "rivet-pjrt/cuda-13"]
+xla-cuda-13 = ["xla", "rivet-pjrt/cuda-13", "dep:cudarc"]
 cuda = ["dep:cubecl", "dep:cubek-matmul", "dep:cubek-std"]
 default = []
 tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]

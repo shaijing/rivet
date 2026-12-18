@@ -168,7 +168,7 @@ point uses CPU tensors even when execution targets CUDA. Python returns
 one tensor for a single result and a flat tuple otherwise. Use `compile`
 with a Rivet program to preserve device and container information.
 
-## Lowering targets and CPU FFI
+## Lowering targets and native FFI
 
 Both traced and frozen programs export portable StableHLO by default.
 Select a target explicitly in Rust with
@@ -182,11 +182,21 @@ For float32 and float64 triangular solves, CPU lowering emits
 on CPU client initialization. It calls BLAS STRSM or DTRSM once per
 batch with row-major inputs. StableHLO handles broadcasting and vector
 reshaping. A zero diagonal in a non-unit, nonempty solve raises an error
-that may surface when waiting for the result. CUDA and portable exports
-use `stablehlo.triangular_solve` and follow the runtime's singularity behavior.
-Use portable export for runtimes without the Rivet CPU handler.
+that may surface when waiting for the result.
+
+CUDA lowering emits `rivet_cuda_trsm_v1` for cuBLAS STRSM or DTRSM.
+The FFI attribute carries the solve options without a device-to-host
+transfer. Matrices are column-major within each batch. cuBLAS assumes
+a nonsingular triangular factor. Portable exports use
+`stablehlo.triangular_solve`.
+
+Matmul continues to use XLA Dot. Standalone CUDA modules can explicitly
+call `rivet_cuda_gemm_v1` (FFI v4) with two row-major rank-two matrices
+of the same float32 or float64 dtype and a row-major result. See the
+[executable GEMM example](../../tests/test_xla.py) for layout attributes.
 
 For additional native targets, use `client.register_cpu_handler(name, capsule)`
+or `client.register_cuda_handler(name, capsule)`
 in Python before compiling a module. Supply a trusted XLA FFI v4 entry point
 in an unnamed capsule or a capsule named `xla._CUSTOM_CALL_TARGET`. Rivet
 retains the capsule for the life of the process. Keep the supplying shared
@@ -194,7 +204,7 @@ library loaded as well. See [rivet-pjrt](../rivet-pjrt) for the Rust API.
 
 ### Dense factorizations
 
-Native CPU and PJRT CPU accept rank-two float32 and float64 inputs.
+Native CPU, PJRT CPU and PJRT CUDA accept rank-two float32 and float64 inputs.
 The CPU target emits typed custom calls with row-major results. For an
 `m × n` input, let `k = min(m, n)`.
 
@@ -206,10 +216,17 @@ The CPU target emits typed custom calls with row-major results. For an
 | `svd()` | GESVD | U (m × k), descending singular values (k), Vt (k × n) |
 | `eigh()` | SYEV | Ascending eigenvalues and column eigenvectors |
 
-Cholesky and Eigh read the lower triangle. Portable and CUDA targets
-support Cholesky via `stablehlo.cholesky`. The other four decompositions
-require CPU lowering. Explicit text export uses
-`program.stablehlo_ir(target="cpu")` in Python.
+Cholesky and Eigh read the lower triangle. CUDA uses cuSOLVER POTRF,
+GETRF, GEQRF with ORGQR, GESVD and SYEVD. Wide SVD operates on the
+transpose and swaps the vector outputs. The CUDA handlers run on the
+PJRT stream with per-thread, per-context library handles. A small NVRTC
+kernel packs triangular factors and permutations on the device. Each
+nonempty factorization waits on its stream to check one or two cuSOLVER
+status integers. Factor matrices remain resident on the GPU.
+
+Portable export supports Cholesky via `stablehlo.cholesky`. Select
+`program.stablehlo_ir(target="cpu")` or `program.stablehlo_ir(target="cuda")`
+for all five factorizations. Compile the resulting text on the matching client.
 
 ```python
 import rivet as rv
@@ -274,6 +291,7 @@ the plugin path at build time. If the build cache is unavailable on the
 target host, set `PJRT_PLUGIN_CUDA_13_LIB` to the matching plugin shared
 library before starting the process.
 
+The linear algebra handlers dynamically load cuBLAS, cuSOLVER and NVRTC.
 The plugin requires the CUDA 13.4 runtime libraries including
 `libnvrtc-builtins.so.13.4`, cuDNN 9, NCCL 2 and the other dependencies
 listed in the [Ryft native build guide](https://docs.rs/crate/ryft-xla-sys/0.0.3).

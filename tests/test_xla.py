@@ -778,3 +778,75 @@ def test_cpu_ffi_native_capsule():
     a = rv.Tensor([[2, 0], [3, 4]], dtype="float32")
     b = rv.Tensor([[8], [20]], dtype="float32")
     np.testing.assert_allclose(solve(a, b).numpy(), [[4], [2]])
+
+
+@pytest.mark.parametrize("dtype,ty", [(np.float32, "f32"), (np.float64, "f64")])
+@pytest.mark.parametrize("k", [0, 7])
+def test_cuda_ffi_gemm(dtype, ty, k):
+    client = cuda_client()
+    exe = client.compile_stablehlo(f"""
+      module {{
+        func.func @main(%a: tensor<5x{k}x{ty}>, %b: tensor<{k}x3x{ty}>) -> tensor<5x3x{ty}> {{
+          %x = stablehlo.custom_call @rivet_cuda_gemm_v1(%a, %b) {{
+            api_version = 4 : i32, backend_config = {{}},
+            operand_layouts = [dense<[1, 0]> : tensor<2xindex>,
+                               dense<[1, 0]> : tensor<2xindex>],
+            result_layouts = [dense<[1, 0]> : tensor<2xindex>]
+          }} : (tensor<5x{k}x{ty}>, tensor<{k}x3x{ty}>) -> tensor<5x3x{ty}>
+          return %x : tensor<5x3x{ty}>
+        }}
+      }}
+    """)
+    a = np.arange(5 * k, dtype=dtype).reshape(5, k)
+    b = np.arange(3 * k, dtype=dtype).reshape(k, 3)
+    result = exe(rv.Tensor.from_numpy(a), rv.Tensor.from_numpy(b))
+    np.testing.assert_array_equal(result.numpy(), a @ b)
+
+
+def test_cuda_concurrent_cholesky_solve():
+    client = cuda_client()
+    rng = np.random.default_rng(23)
+    a = rng.normal(size=(37, 37))
+    a = a @ a.T + np.eye(37)
+    b = rng.normal(size=(37, 5))
+
+    def solve(a, b):
+        l = a.cholesky()
+        y = rv.linalg.triangular_solve(l, b)
+        return rv.linalg.triangular_solve(l, y, transpose=True)
+
+    x, y = rv.Tensor.from_numpy(a), rv.Tensor.from_numpy(b)
+    exe = client.compile(rv.make_ir(solve, [x, y]))
+    expected = np.linalg.solve(a, b)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = [pool.submit(exe, x, y * scale) for scale in range(1, 9)]
+        for scale, job in enumerate(jobs, 1):
+            np.testing.assert_allclose(
+                job.result().numpy(), scale * expected, atol=1e-10
+            )
+
+
+def test_cuda_ffi_native_capsule():
+    client = cuda_client()
+    solver = pytest.importorskip("jax_cuda13_plugin._solver")
+    handler = solver.registrations().get("cusolver_potrf_ffi")
+    if handler is None:
+        pytest.skip("JAX CUDA plugin has no typed POTRF handler")
+    client.register_cuda_handler("rivet_test_cuda_potrf", handler)
+    exe = client.compile_stablehlo("""
+      module {
+        func.func @main(%a: tensor<2x2xf32>) -> (tensor<2x2xf32>, tensor<i32>) {
+          %x:2 = stablehlo.custom_call @rivet_test_cuda_potrf(%a) {
+            api_version = 4 : i32, backend_config = {lower = true},
+            operand_layouts = [dense<[0, 1]> : tensor<2xindex>],
+            output_operand_aliases = [#stablehlo.output_operand_alias<
+              output_tuple_indices = [0], operand_index = 0, operand_tuple_indices = []>],
+            result_layouts = [dense<[0, 1]> : tensor<2xindex>, dense<> : tensor<0xindex>]
+          } : (tensor<2x2xf32>) -> (tensor<2x2xf32>, tensor<i32>)
+          return %x#0, %x#1 : tensor<2x2xf32>, tensor<i32>
+        }
+      }
+    """)
+    lower, info = exe(rv.Tensor([[4.0, 2.0], [2.0, 5.0]], dtype="float32"))
+    assert info.item() == 0
+    np.testing.assert_allclose(np.tril(lower.numpy()), [[2.0, 0.0], [1.0, 2.0]])

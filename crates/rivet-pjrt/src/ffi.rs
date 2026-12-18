@@ -1,37 +1,54 @@
-//! Stateless typed CPU custom calls. Device pointers are valid only during the call.
+//! Stateless typed CPU and CUDA custom calls. Device pointers are valid only during the call.
 use crate::{Error, PjrtClient, PjrtDevice, Result};
 pub use ryft_pjrt::extensions::ffi::{
-    FfiBuffer, FfiBufferType, FfiCallFrame, FfiError, FfiInput, FfiOutput,
-    XLA_FFI_Handler as CpuCallback,
+    FfiAttribute, FfiBuffer, FfiBufferType, FfiCallFrame, FfiError, FfiExecutionContext, FfiInput,
+    FfiOutput, FfiStream, XLA_FFI_Handler as CpuCallback,
 };
 use ryft_pjrt::extensions::ffi::{
     FfiExecutionStage, FfiHandler, FfiHandlerTraits, FfiTypeId, XLA_FFI_CallFrame, XLA_FFI_Error,
 };
+
+pub use CpuCallback as CudaCallback;
 
 pub trait CpuHandler {
     const NAME: &'static str;
     fn execute(frame: &FfiCallFrame<'_>) -> std::result::Result<(), FfiError>;
 }
 
-unsafe extern "C" fn dispatch<H: CpuHandler>(raw: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Error {
-    // SAFETY: only registered with PJRT, which supplies a live frame. Ryft
-    // handles metadata requests, panic containment and native error ownership.
-    unsafe {
-        FfiHandler::dispatch(raw, FfiTypeId::UNKNOWN, |frame| {
-            if frame.stage() == FfiExecutionStage::Execution {
-                H::execute(frame)
-            } else {
-                Ok(())
-            }
-        })
-    }
+/// CUDA buffers are device addresses. Enqueue work on the provided stream.
+pub trait CudaHandler {
+    const NAME: &'static str;
+    fn execute(frame: &FfiCallFrame<'_>, stream: FfiStream) -> std::result::Result<(), FfiError>;
 }
+
+macro_rules! trampoline {
+    ($name:ident, $handler:ident, |$f:ident| $execute:expr) => {
+        unsafe extern "C" fn $name<H: $handler>(raw: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Error {
+            // SAFETY: PJRT supplies a live frame. Ryft handles metadata,
+            // panic containment and native error ownership.
+            unsafe {
+                FfiHandler::dispatch(raw, FfiTypeId::UNKNOWN, |$f| {
+                    if $f.stage() == FfiExecutionStage::Execution {
+                        $execute
+                    } else {
+                        Ok(())
+                    }
+                })
+            }
+        }
+    };
+}
+trampoline!(cpu, CpuHandler, |frame| H::execute(frame));
+trampoline!(cuda, CudaHandler, |frame| H::execute(
+    frame,
+    frame.context()?.stream()?
+));
 
 impl PjrtClient {
     /// Register once per process before compiling modules that use this target.
     pub fn register_cpu_handler<H: CpuHandler>(&self) -> Result<()> {
-        // SAFETY: dispatch is a static typed XLA FFI trampoline.
-        unsafe { self.register_cpu_callback(H::NAME, dispatch::<H>) }
+        // SAFETY: this is a static typed XLA FFI trampoline.
+        unsafe { self.register_cpu_callback(H::NAME, cpu::<H>) }
     }
 
     /// Register a native typed FFI entry point with the CPU plugin.
@@ -50,6 +67,33 @@ impl PjrtClient {
         self.client.register_ffi_handler(
             name,
             self.platform_name()?,
+            FfiHandler::from(callback),
+            FfiHandlerTraits::NONE,
+        )?;
+        Ok(())
+    }
+    /// Register once per process before compiling modules that use this target.
+    pub fn register_cuda_handler<H: CudaHandler>(&self) -> Result<()> {
+        // SAFETY: this is a static typed XLA FFI trampoline.
+        unsafe { self.register_cuda_callback(H::NAME, cuda::<H>) }
+    }
+
+    /// Register a native typed FFI entry point with the CUDA plugin.
+    ///
+    /// # Safety
+    /// The callback must implement the XLA FFI ABI, handle metadata queries,
+    /// be thread safe and remain loaded for the lifetime of the process.
+    pub unsafe fn register_cuda_callback(&self, name: &str, callback: CudaCallback) -> Result<()> {
+        if name.is_empty() || name.contains('\0') {
+            return Err(Error::Signature("invalid CUDA FFI handler name"));
+        }
+        if !matches!(self.device(), PjrtDevice::Cuda(_)) {
+            return Err(Error::Signature("CUDA FFI requires the CUDA plugin"));
+        }
+
+        self.client.register_ffi_handler(
+            name,
+            "CUDA",
             FfiHandler::from(callback),
             FfiHandlerTraits::NONE,
         )?;

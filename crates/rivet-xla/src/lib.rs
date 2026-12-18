@@ -104,7 +104,7 @@ impl XlaClient {
     pub fn cuda(index: usize) -> Result<Self> {
         #[cfg(feature = "cuda-13")]
         {
-            Ok(Self::new(PjrtClient::cuda(index)?))
+            Ok(Self::new(rivet_core::backend::xla::cuda_client(index)?))
         }
         #[cfg(not(feature = "cuda-13"))]
         {
@@ -170,6 +170,21 @@ impl XlaClient {
     ) -> Result<()> {
         // SAFETY: the caller guarantees the underlying PJRT contract.
         unsafe { self.target.client.register_cpu_callback(name, callback)? };
+        Ok(())
+    }
+
+    /// Register a trusted native CUDA handler before compilation.
+    ///
+    /// # Safety
+    /// The callback must satisfy the process lifetime and XLA ABI requirements
+    /// of [PjrtClient::register_cuda_callback].
+    pub unsafe fn register_cuda_callback(
+        &self,
+        name: &str,
+        callback: ffi::CudaCallback,
+    ) -> Result<()> {
+        // SAFETY: the caller guarantees the underlying PJRT contract.
+        unsafe { self.target.client.register_cuda_callback(name, callback)? };
         Ok(())
     }
 

@@ -58,9 +58,7 @@ fn compiled_dtypes(id: OpId) -> &'static [DType] {
 }
 
 pub(crate) fn compiles(id: OpId, location: DeviceLocation) -> bool {
-    if matches!(location, DeviceLocation::Cuda(_))
-        && matches!(id, OpId::Lu | OpId::Qr | OpId::Svd | OpId::Eigh)
-    {
+    if matches!(location, DeviceLocation::Cuda(_)) && !cfg!(feature = "xla-cuda-13") {
         return false;
     }
     !compiled_dtypes(id).is_empty()
@@ -311,7 +309,11 @@ mod tests {
             let expected = run(&Device::Cpu).map_err(|e| Error::Ir(format!("native {id}: {e}")))?;
             let actual = run(&device).map_err(|e| Error::Ir(format!("PJRT {id}: {e}")))?;
             assert_eq!(actual.len(), expected.len(), "{id}");
-            for (actual, expected) in actual.into_iter().zip(expected) {
+            // Eigenvectors and singular vectors are unique up to sign for
+            // this nondegenerate 2x2 fixture. QR admits the same ambiguity.
+            // Use one sign per column and apply it to the paired row too.
+            let mut signs = [1.0f32; 2];
+            for (part, (actual, expected)) in actual.into_iter().zip(expected).enumerate() {
                 assert_eq!(actual.device(), &device);
                 let actual = actual.cpu()?;
                 assert_eq!(actual.spec(), expected.spec(), "{id}");
@@ -322,11 +324,23 @@ mod tests {
                         "{id}"
                     );
                 } else {
-                    for (a, b) in actual
-                        .to_vec::<f32>()?
-                        .into_iter()
-                        .zip(expected.to_vec::<f32>()?)
-                    {
+                    let mut values = actual.to_vec::<f32>()?;
+                    let reference = expected.to_vec::<f32>()?;
+                    if matches!((id, part), (Eigh, 1) | (Svd | Qr, 0)) {
+                        for (j, sign) in signs.iter_mut().enumerate() {
+                            let dot = values[j] * reference[j] + values[2 + j] * reference[2 + j];
+                            *sign = dot.signum();
+                            values[j] *= *sign;
+                            values[2 + j] *= *sign;
+                        }
+                    } else if matches!((id, part), (Svd, 2) | (Qr, 1)) {
+                        for (row, sign) in values.chunks_exact_mut(2).zip(signs) {
+                            for x in row {
+                                *x *= sign;
+                            }
+                        }
+                    }
+                    for (a, b) in values.into_iter().zip(reference) {
                         assert!((a - b).abs() < 1e-5, "{id}: {a} vs {b}");
                     }
                 }

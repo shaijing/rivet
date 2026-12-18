@@ -48,17 +48,23 @@ fn capture(x: &Tensor) -> Result<Vec<u64>> {
     Err(invalid("unsupported StableHLO constant dtype"))
 }
 
-pub(crate) const fn factor_target(id: OpId) -> Option<&'static str> {
-    Some(match id {
-        OpId::Cholesky => "rivet_cpu_potrf_v1",
-        OpId::Lu => "rivet_cpu_getrf_v1",
-        OpId::Qr => "rivet_cpu_geqrf_v1",
-        OpId::Svd => "rivet_cpu_gesvd_v1",
-        OpId::Eigh => "rivet_cpu_syev_v1",
+pub(crate) const fn factor_target(id: OpId, target: LoweringTarget) -> Option<&'static str> {
+    Some(match (id, target) {
+        (OpId::Cholesky, LoweringTarget::Cpu) => "rivet_cpu_potrf_v1",
+        (OpId::Cholesky, LoweringTarget::Cuda) => "rivet_cuda_potrf_v1",
+        (OpId::Lu, LoweringTarget::Cpu) => "rivet_cpu_getrf_v1",
+        (OpId::Lu, LoweringTarget::Cuda) => "rivet_cuda_getrf_v1",
+        (OpId::Qr, LoweringTarget::Cpu) => "rivet_cpu_geqrf_v1",
+        (OpId::Qr, LoweringTarget::Cuda) => "rivet_cuda_geqrf_v1",
+        (OpId::Svd, LoweringTarget::Cpu) => "rivet_cpu_gesvd_v1",
+        (OpId::Svd, LoweringTarget::Cuda) => "rivet_cuda_gesvd_v1",
+        (OpId::Eigh, LoweringTarget::Cpu) => "rivet_cpu_syev_v1",
+        (OpId::Eigh, LoweringTarget::Cuda) => "rivet_cuda_syev_v1",
         _ => return None,
     })
 }
 pub(crate) const TRSM_TARGET: &str = "rivet_cpu_trsm_v1";
+pub(crate) const CUDA_TRSM_TARGET: &str = "rivet_cuda_trsm_v1";
 
 /// Selects which platform-specific operations may appear in exported StableHLO.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -147,25 +153,32 @@ impl FrozenProgram {
                 .collect::<Result<Vec<_>>>()?;
             let i = step.results.start;
             let spec = &self.specs[step.inputs[0]];
-            if let Some(target) = factor_target(step.op) {
-                if lowering.target == LoweringTarget::Cpu {
-                    if !matches!(spec.dtype, DType::F32 | DType::F64) {
-                        return Err(invalid("LAPACK requires f32 or f64"));
-                    }
-                    let slots = step.results.clone();
-                    let ranks = shapes[slots.clone()]
-                        .iter()
-                        .map(Vec::len)
-                        .collect::<Vec<_>>();
-                    let results = b.cpu_call(target, args, &[2], &types[slots.clone()], &ranks);
-                    for (slot, result) in slots.zip(results) {
-                        values[slot] = Some(result);
-                    }
-                    continue;
+            if let Some(target) = factor_target(step.op, lowering.target) {
+                if !matches!(spec.dtype, DType::F32 | DType::F64) {
+                    return Err(invalid("factorization requires f32 or f64"));
                 }
-                if step.op != OpId::Cholesky {
-                    return Err(Error::Ir(format!("{} requires CPU lowering", step.op)));
+                let slots = step.results.clone();
+                let ranks = shapes[slots.clone()]
+                    .iter()
+                    .map(Vec::len)
+                    .collect::<Vec<_>>();
+                // cuSOLVER is column-major. For wide SVD, solve A^T in
+                // column-major order, swapping the two vector outputs.
+                let input = &shapes[step.inputs[0]];
+                let column_major = lowering.target == LoweringTarget::Cuda
+                    && !(step.op == OpId::Svd && input[0] < input[1]);
+                let results = b.ffi_call(
+                    target,
+                    args,
+                    &[2],
+                    &types[slots.clone()],
+                    &ranks,
+                    linalg::CallLayout::Matrix { column_major },
+                );
+                for (slot, result) in slots.zip(results) {
+                    values[slot] = Some(result);
                 }
+                continue;
             }
             let (first, second) = match step.op {
                 OpId::TriangularSolve
