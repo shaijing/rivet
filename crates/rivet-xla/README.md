@@ -15,7 +15,7 @@ The Python extension keeps XLA optional. From the workspace root run
 ```sh
 cargo test -p rivet-xla -j 12 --tests
 maturin develop -j 12 --features xla
-python -m pytest -q tests/test_xla.py
+python -m pytest -q tests/test_xla.py tests/test_xla_transforms.py
 ```
 
 ```rust
@@ -121,9 +121,26 @@ capacity. A lookup that joins an in-flight build counts as a hit. Failures
 can be retried. Clearing resets the corresponding counters.
 
 Calling a JIT function on tracers replays the frozen primitives into the
-outer transform. This allows `grad`, `jvp`, `jet`, `make_ir` and other JIT
-functions to see the computation. Native compilation is deferred until
-concrete execution. Recursive calls while tracing are unsupported.
+outer transform. This allows `grad`, `jvp`, `vjp`, `jet`, `make_ir` and
+other JIT functions to see the computation. Native compilation is deferred
+until concrete execution. Recursive calls while tracing are unsupported.
+
+To compile a VJP, apply the pullback inside the function and return its
+tensor results. Pass the cotangent as an input so its values can change
+without retracing.
+
+```python
+import rivet as rv
+
+@rv.jit
+def pull_square(x, cotangent):
+    y, pull = rv.vjp(lambda t: t.square(), x)
+    return y, pull(cotangent)
+
+x = rv.Tensor([2.0, 3.0], dtype="float32", device="xla:cpu")
+y, dx = pull_square(x, x.ones_like())
+assert dx.cpu().numpy().tolist() == [4.0, 6.0]
+```
 
 ## Standalone StableHLO
 
@@ -187,7 +204,7 @@ uv pip install --target .venv/rivet-xla --no-deps nvidia-cuda-nvrtc==13.4.92
 source crates/rivet-xla/cuda-env.sh
 cargo test -p rivet-xla -j 12 --features cuda-13 --tests
 maturin develop -j 12 --features xla-cuda-13
-python -m pytest -q tests/test_xla.py
+python -m pytest -q tests/test_xla.py tests/test_xla_transforms.py
 ```
 
 ```python
