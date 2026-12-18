@@ -1,5 +1,4 @@
 use super::*;
-use rivet_core::Primitive;
 
 /// A logical operation resolved from the static Rust registry.
 #[pyclass(name = "Primitive", module = "rivet", frozen)]
@@ -40,15 +39,5 @@ impl PyPrimitive {
         kwargs: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         PyTensor::evaluate(py, self.0, inputs, kwargs, true)
-    }
-
-    /// Execute run() eagerly and return its result and top-level operation names.
-    #[staticmethod]
-    fn record(run: &Bound<'_, PyAny>) -> PyResult<(Py<PyAny>, Vec<&'static str>)> {
-        let (result, calls) = Primitive::record(|| run.call0());
-        Ok((
-            result?.unbind(),
-            calls.into_iter().map(OpId::name).collect(),
-        ))
     }
 }

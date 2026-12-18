@@ -171,15 +171,9 @@ from rivet import Primitive, Tensor
 
 x = Tensor.ones((2, 3))
 assert Primitive("square").infer([x])["tensors"][0] == x.spec()
-y, calls = Primitive.record(lambda: x.transpose(0, 1).square())
-assert calls == ["transpose", "square"]
+y = x.transpose(0, 1).square()
 assert y.shape == (3, 2)
 ```
-
-`Primitive::record` returns the eager result and the ordered IDs of attempted
-top-level calls on the current thread. Python returns the canonical names.
-A composite contributes one entry. Nested recordings collect their own calls.
-The recording retains no operands, outputs, parameters or RNG state.
 
 Named operations go through `rivet_core::bind` before
 backend selection. Each `define_ops!` entry has a zero-sized marker in
@@ -197,9 +191,8 @@ assert!(z.same_storage(&y));
 
 For handwritten operations, keep the public method as a forwarding call to
 `bind`. Put validation and execution in `PrimitiveOp::eager`. The `auto`
-declarations generate both parts. The fast path forwards typed arguments
-without building a dynamic parameter object. The recording path receives the
-same inputs and parameters and suspends recording during eager execution.
+declarations generate both parts. `bind` passes the typed inputs and parameters
+directly to `eager`.
 
 ### Registering an operation
 

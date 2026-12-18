@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from os import PathLike
 from types import EllipsisType
 from typing import Any, Literal, SupportsIndex, TypedDict, Unpack, overload
@@ -586,8 +586,6 @@ class Primitive:
     def name(self) -> _OpId: ...
     @property
     def schema(self) -> _OpSchema: ...
-    @staticmethod
-    def record[T](run: Callable[[], T]) -> tuple[T, list[_OpId]]: ...
     def abstract_eval(
         self,
         inputs: Sequence[Tensor | _TensorSpec[int] | tuple[_Shape, str]],

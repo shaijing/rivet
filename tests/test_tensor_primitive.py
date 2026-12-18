@@ -23,38 +23,22 @@ def test_execution_is_only_exposed_through_named_methods():
     for cls in (Tensor, ExclusiveTensor):
         assert not hasattr(cls, "apply")
         assert not hasattr(cls, "apply_ops")
-    for name in ("bind", "bind_exclusive", "bind_with_rng"):
+    for name in ("bind", "bind_exclusive", "bind_with_rng", "record"):
         assert not hasattr(Primitive, name)
     x = Tensor.ones((3, 2))
-    result, calls = Primitive.record(lambda: x.mul(x).transpose(0, 1).square())
-    assert calls == ["mul", "transpose", "square"]
+    result = x.mul(x).transpose(0, 1).square()
     assert result.shape == (2, 3)
 
 
-def test_random_and_exclusive_recording():
+def test_named_random_and_exclusive_operations():
     a, b = Generator(13), Generator(13)
     for _ in range(2):
-        draw, calls = Primitive.record(lambda: Tensor.rand((3,), generator=a))
-        assert calls == ["rand"]
+        draw = Tensor.rand((3,), generator=a)
         np.testing.assert_array_equal(
             draw.numpy(), Tensor.rand((3,), generator=b).numpy()
         )
     dest = ExclusiveTensor(Tensor.ones((3,)))
     peer = ExclusiveTensor(Tensor.zeros((3,)))
-    _, calls = Primitive.record(lambda: dest.swap(peer))
-    assert calls == ["swap"]
+    dest.swap(peer)
     assert dest.into_tensor().numpy().tolist() == [0, 0, 0]
     assert peer.into_tensor().numpy().tolist() == [1, 1, 1]
-
-
-def test_nested_recording_restores_outer_transform():
-    x = Tensor.ones((2, 3))
-
-    def run():
-        _, inner = Primitive.record(lambda: x.mul(x))
-        assert inner == ["mul"]
-        return x.square()
-
-    result, calls = Primitive.record(run)
-    assert calls == ["square"]
-    np.testing.assert_array_equal(result.numpy(), x.numpy())
