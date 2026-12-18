@@ -523,9 +523,10 @@ fn first_pair<T: TensorElement>(values: [T; 2]) -> rivet_core::Result<Tensor> {
 Use `tensor.spec().clone()` if an owned specification is needed.
 `Tensor::layout()` returns a copyable `LayoutRef` that borrows that same shape
 and the tensor's `StridedLayout` (element strides and start offset).
-Internally, `ConcreteTensor<S>` pairs the physical layout with shared
-storage (`Arc<Storage>`) or exclusive storage (`Storage`). The logical
-specification remains separate from this allocation.
+The tensor node stores its identity and `TensorSpec` separately from
+`TensorRepr`. Its current variant, `Concrete`, pairs shared storage
+(`Arc<Storage>`) with a physical layout. An `ExclusiveTensor` always
+owns its storage directly through `ConcreteTensor<Storage>`.
 View transformations return an owned `Layout`. Call `layout.as_ref()` to
 pass it to a kernel or `tensor.layout().to_owned()` to retain a layout
 independently of the tensor.

@@ -1,5 +1,5 @@
 use crate::Storage;
-use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorSpec};
+use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorRepr, TensorSpec};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
 use std::ops::Add;
 use std::sync::Arc;
@@ -134,7 +134,7 @@ impl Tensor {
         Self(Arc::new(Tensor_ {
             id: TensorId::new(),
             spec,
-            value,
+            repr: TensorRepr::Concrete(value),
         }))
     }
 
@@ -169,7 +169,7 @@ impl Tensor {
             .checked_mul(self.dtype().size_in_bytes())
             .ok_or(Error::StorageOutOfBounds)?;
         Ok(Self::from_validated_parts(
-            Arc::clone(&self.0.value.storage),
+            Arc::clone(self.storage_arc()),
             layout,
             self.dtype(),
             self.device().clone(),

@@ -66,7 +66,7 @@ impl Tensor {
     /// This does not rule out `Tensor::clone()` aliases of this same handle;
     /// use [`Self::is_uniquely_owned`] for the complete ownership predicate.
     pub fn is_storage_unique(&self) -> bool {
-        Arc::strong_count(&self.0.value.storage) == 1
+        Arc::strong_count(self.storage_arc()) == 1
     }
 
     /// Returns whether this handle and its backing storage are both unique.
@@ -92,10 +92,10 @@ impl Tensor {
             Ok(tensor) => tensor,
             Err(inner) => return Err(Self(inner)),
         };
-        let Tensor_ { id, spec, value } = tensor;
-        match value.try_into_exclusive() {
+        let Tensor_ { id, spec, repr } = tensor;
+        match repr.try_into_exclusive() {
             Ok(value) => Ok(ExclusiveTensor { spec, value }),
-            Err(value) => Err(Self(Arc::new(Tensor_ { id, spec, value }))),
+            Err(repr) => Err(Self(Arc::new(Tensor_ { id, spec, repr }))),
         }
     }
 
@@ -112,7 +112,7 @@ impl Tensor {
     }
 
     pub fn layout(&self) -> LayoutRef<'_> {
-        self.0.value.layout(self.spec())
+        self.0.repr.as_concrete().layout(self.spec())
     }
 
     pub fn shape(&self) -> &crate::Shape {
@@ -166,7 +166,7 @@ impl Tensor {
     /// Observe backing identity and liveness without retaining the allocation.
     /// Views of this tensor return a weak reference to the same storage.
     pub fn weak_storage(&self) -> std::sync::Weak<Storage> {
-        Arc::downgrade(&self.0.value.storage)
+        Arc::downgrade(self.storage_arc())
     }
 
     /// Returns the host allocation base address, or null for CUDA storage.
@@ -191,7 +191,7 @@ impl Tensor {
 
     /// Returns whether two tensor handles refer to the same backing storage.
     pub fn same_storage(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0.value.storage, &other.0.value.storage)
+        Arc::ptr_eq(self.storage_arc(), other.storage_arc())
     }
 
     pub fn is_contiguous(&self) -> bool {
@@ -356,8 +356,12 @@ impl Tensor {
         f(self.storage(), self.layout())
     }
 
+    pub(super) fn storage_arc(&self) -> &Arc<Storage> {
+        &self.0.repr.as_concrete().storage
+    }
+
     pub(crate) fn storage(&self) -> &Storage {
-        &self.0.value.storage
+        self.storage_arc()
     }
 }
 

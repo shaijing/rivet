@@ -88,16 +88,6 @@ impl<S> ConcreteTensor<S> {
     }
 }
 
-impl ConcreteTensor {
-    fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor<Storage>, Self> {
-        let Self { storage, layout } = self;
-        match Arc::try_unwrap(storage) {
-            Ok(storage) => Ok(ConcreteTensor { storage, layout }),
-            Err(storage) => Err(Self { storage, layout }),
-        }
-    }
-}
-
 impl ConcreteTensor<Storage> {
     fn into_shared(self) -> ConcreteTensor {
         ConcreteTensor {
@@ -107,11 +97,34 @@ impl ConcreteTensor<Storage> {
     }
 }
 
+/// Representation of a tensor value. Logical metadata lives on the node
+/// so shape and dtype queries do not need to inspect the representation.
+#[derive(Debug)]
+enum TensorRepr {
+    Concrete(ConcreteTensor),
+}
+
+impl TensorRepr {
+    fn as_concrete(&self) -> &ConcreteTensor {
+        match self {
+            Self::Concrete(value) => value,
+        }
+    }
+
+    fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor<Storage>, Self> {
+        let Self::Concrete(ConcreteTensor { storage, layout }) = self;
+        match Arc::try_unwrap(storage) {
+            Ok(storage) => Ok(ConcreteTensor { storage, layout }),
+            Err(storage) => Err(Self::Concrete(ConcreteTensor { storage, layout })),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Tensor_ {
     id: TensorId,
     spec: TensorSpec,
-    value: ConcreteTensor,
+    repr: TensorRepr,
 }
 
 /// A cheap, reference-counted tensor handle.
