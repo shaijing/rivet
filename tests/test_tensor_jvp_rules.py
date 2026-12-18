@@ -9,7 +9,42 @@ def leaves(y):
     return (y,) if isinstance(y, Tensor) else tuple(y)
 
 
-def check_rule(f, *arrays):
+# Centered finite differences through order four, derived by requiring
+# exactness on monomials of degree 0..10. Sample only primal computations.
+_NODES = np.arange(-5.0, 6.0)
+_WEIGHTS = np.linalg.solve(
+    np.vander(_NODES, increasing=True).T, np.eye(11)[:, 1:5] * [1.0, 2.0, 6.0, 24.0]
+).T
+
+
+def check_taylor_orders(f, xs, direction, evaluate):
+    # Curved inputs also exercise higher coefficients of linear primitives.
+    seeds = tuple([v, v * 0.6, v * (-1.2), v * 2.4] for v in direction)
+    y, terms = rv.jet(f, xs, seeds)
+    series = (terms,) if isinstance(y, Tensor) else terms
+    step = 0.004
+    samples = [
+        evaluate(t + 0.3 * t**2 - 0.2 * t**3 + 0.1 * t**4) for t in _NODES * step
+    ]
+    for j, (out, ds) in enumerate(zip(leaves(y), series, strict=True)):
+        if not out.dtype.startswith("float"):
+            for d in ds:
+                np.testing.assert_array_equal(d.numpy(), 0)
+            continue
+        samples_j = np.stack([ys[j].numpy() for ys in samples])
+        diff = samples_j - samples_j[5]
+        for k, (d, w) in enumerate(zip(ds, _WEIGHTS, strict=True), 1):
+            expected = np.tensordot(w, diff, axes=1) / step**k
+            np.testing.assert_allclose(
+                d.numpy(),
+                expected,
+                rtol=1e-5,
+                atol=[1e-8, 1e-7, 4e-6, 4e-4][k - 1],
+                err_msg=f"Taylor order {k}",
+            )
+
+
+def check_rule(f, *arrays, check_series=True):
     rng = np.random.default_rng(774)
     xs = tuple(Tensor.from_numpy(x) for x in arrays)
     ds = tuple(rng.normal(size=x.shape) for x in arrays)
@@ -20,6 +55,8 @@ def check_rule(f, *arrays):
             f(*(Tensor.from_numpy(x + h * d) for x, d in zip(arrays, ds, strict=True)))
         )
 
+    if check_series:
+        check_taylor_orders(f, xs, direction, evaluate)
     y, direct = rv.jvp(f, xs, direction)
     _, push = rv.linearize(f, xs)
     h = 1e-5
@@ -92,8 +129,17 @@ def test_factorization(method):
 @pytest.mark.parametrize("shape", [(2, 3), (3, 2)])
 @pytest.mark.parametrize("method", ["svd", "qr"])
 def test_rectangular_factorization(method, shape):
+    # The wider Taylor stencil crosses a sign change of the factor vectors
+    # on the random fixture. Keep its local JVP/VJP check and use a stable
+    # orientation for the fourth-order comparison.
     check_rule(
-        lambda x: getattr(x, method)(), np.random.default_rng(7).normal(size=shape)
+        lambda x: getattr(x, method)(),
+        np.random.default_rng(7).normal(size=shape),
+        check_series=False,
+    )
+    check_rule(
+        lambda x: getattr(x, method)(),
+        np.array([1.8, 0.5, -0.4, 2.3, 1.2, 0.7]).reshape(shape),
     )
 
 
@@ -359,3 +405,24 @@ def test_affine_normalization_and_broadcast():
     check_rule(lambda a: a.vector_norm(1, p=3.0), x)
     check_rule(lambda a: a.vector_norm(1, p=float("inf")), x)
     check_rule(lambda a: a.powi(Tensor([2, 3], dtype="int32")), x)
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        lambda a, b: a.pow(b),
+        lambda a, b: a / b,
+        lambda a, b: a * b + a - b,
+        lambda a, b: a.log_sum_exp((0, 1)) + b.mean(),
+        lambda a, b: (a * b).log_softmax(1),
+        lambda a, b: a.matmul(b).softmax(0),
+        lambda a, b: a.var_mean(0, correction=0),
+        lambda a, b: a.std_mean(1, correction=0),
+        lambda a, b: a.norm() + b.norm(),
+        lambda a, b: a.powf(2.5) + b.powi_scalar(4),
+    ],
+)
+def test_composed_smooth_rules(f):
+    a = np.array([[0.9, 1.4], [1.2, 2.1]])
+    b = np.array([[1.2, 1.8], [2.4, 0.7]])
+    check_rule(f, a, b)

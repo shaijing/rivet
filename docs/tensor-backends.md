@@ -270,6 +270,8 @@ tensors. Metadata inference accepts a tracer without reading its data.
 
 ### Automatic differentiation
 
+See [higher-order derivatives](tensor-higher-order.md) for Jacobians, Hessians, Taylor series and the primitive review.
+
 Use `jvp` to evaluate a function and its directional derivative once.
 `linearize` returns the primal output and a reusable linear map at the
 given inputs. Its transpose maps output cotangents back to input

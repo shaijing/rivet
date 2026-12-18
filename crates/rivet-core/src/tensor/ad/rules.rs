@@ -6,6 +6,73 @@ use crate::{
     primitives as p,
 };
 
+use super::jet;
+// Select a direct coefficient recurrence at compile time. Other rules
+// consume the shared directional prefixes through their normal JVP.
+macro_rules! series_rule {
+    (Linear,$id:ident,$op:ident,$inputs:ident,$arg:ident,[$($x:ident),+],[$($dx:ident),+],$out:ident,$body:expr) => {
+        if Context::series_order()>1 {
+            return Context::outside_series(|frames|jet::linear($inputs,frames,
+                |xs| bind($op,xs,$arg),
+                |[$($x),+],[$($dx),+],$out| {
+                    let _=(&[$($x),+],&$out);
+                    $body
+                }
+            ));
+        }
+    };
+    (Bilinear,$id:ident,$op:ident,$inputs:ident,$arg:ident,$($rest:tt)*) => {
+        if Context::series_order()>1{
+            return Context::outside_series(|frames|{
+                let x=jet::unpack($inputs[0],frames)?;
+                let y=jet::unpack($inputs[1],frames)?;
+                jet::pack(jet::bilinear(&x,&y,|u,v|bind($op,[u,v],$arg))?,frames)
+            });
+        }
+    };
+    (Custom,Div,$op:ident,$inputs:ident,$arg:ident,$($rest:tt)*)=>{
+        if Context::series_order()>1{
+            return Context::outside_series(|frames|{
+                let x=jet::unpack($inputs[0],frames)?;
+                let y=jet::unpack($inputs[1],frames)?;
+                jet::pack(jet::divide(&x,&y)?,frames)
+            });
+        }
+    };
+    (Custom,$id:ident,$op:ident,$inputs:ident,$arg:ident,$($rest:tt)*)=>{
+        series_unary!($id,$op,$inputs,$arg);
+    };
+}
+macro_rules! series_unary {
+    (@run $inputs:ident,|$x:ident| $expr:expr)=>{
+        if Context::series_order()>1{
+            return Context::outside_series(|frames|{
+                let $x=jet::unpack($inputs[0],frames)?;
+                jet::pack($expr?,frames)
+            });
+        }
+    };
+    (Tan,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::quadratic_slope(&x,x[0].tan()?,[1.,0.,1.]));};
+    (Tanh,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::quadratic_slope(&x,x[0].tanh()?,[1.,0.,-1.]));};
+    (Sigmoid,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::sigmoid(&x));};
+    (Softplus,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::softplus(&x));};
+    (Silu,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::silu(&x));};
+    (Sin,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::sincos(&x,false,false));};
+    (Cos,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::sincos(&x,true,false));};
+    (Sinh,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::sincos(&x,false,true));};
+    (Cosh,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::sincos(&x,true,true));};
+    (Exp,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::exp(&x,false));};
+    (Expm1,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::exp(&x,true));};
+    (Log,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::log(&x,false));};
+    (Log1p,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::log(&x,true));};
+    (Powf,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::power(&x,$a,x[0].powf($a)?));};
+    (PowiScalar,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::power(&x,$a as f64,x[0].powi_scalar($a)?));};
+    (Recip,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::power(&x,-1.,x[0].recip()?));};
+    (Sqrt,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::power(&x,0.5,x[0].sqrt()?));};
+    (Rsqrt,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::power(&x,-0.5,x[0].rsqrt()?));};
+    ($id:ident,$op:ident,$xs:ident,$a:ident)=>{};
+}
+
 macro_rules! rule {
     ($strategy:ident, $id:ident $(<$generic:ident: $bound:path>)? ($n:literal, $params:ty),
         |[$($x:ident),+], [$($dx:ident),+], $arg:ident, $out:ident| $body:expr $(,)?) => {
@@ -16,6 +83,7 @@ macro_rules! rule {
                 $arg: $params,
                 frame: TransformFrame,
             ) -> Result<Tensor> {
+                series_rule!($strategy,$id,op,inputs,$arg,[$($x),+],[$($dx),+],$out,$body);
                 let [$(($x, $dx)),+] = inputs.map(|v| v.split_ad(frame));
                 let (value, tangent) = Context::with_parent(|| -> Result<_> {
                     let $out = bind(op, [$($x),+], $arg)?;
@@ -43,9 +111,14 @@ rule!(Linear, DivScalar<T: TensorElement>(1, T), |[x], [dx], a, z|
     dx.map(Op::Div(Tensor::full(a, (), x.device())?)));
 rule!(Custom, RdivScalar<T: TensorElement>(1, T), |[x], [dx], a, z|
     dx.map(Op::Mul(z.neg()?.div(x)?)));
-rule!(Bilinear, Mul(2, ()), |[x, y], [dx, dy], a, z| dx
-    .map(Op::Mul(y.clone()))?
-    .add(dy.map(Op::Mul(x.clone()))?));
+rule!(Bilinear, Mul(2, ()), |[x, y], [dx, dy], a, z| {
+    if x.id() == y.id() {
+        // Shared primal does not imply a shared seed: f(x,y) can be called with (x,x).
+        dx.add(dy)?.map(Op::Mul(x.clone()))
+    } else {
+        dx.map(Op::Mul(y.clone()))?.add(dy.map(Op::Mul(x.clone()))?)
+    }
+});
 rule!(Bilinear, Dot(2, ()), |[x, y], [dx, dy], a, z| dx
     .map(Op::Dot(y.clone()))?
     .add(dy.map(Op::Dot(x.clone()))?));
@@ -56,7 +129,11 @@ rule!(Custom, Pow(2, ()), |[x, y], [dx, dy], a, z| {
     let left = if matches!(dx, Tangent::Zero) {
         dx
     } else {
-        let zero = y.eq(&y.zeros_like()?)?;
+        // Only 0^0 needs a protected exponent. At positive bases and
+        // y=0 the partial derivative in x is zero but d²/dxdy is 1/x.
+        let zero = x
+            .eq(&x.zeros_like()?)?
+            .logical_and(&y.eq(&y.zeros_like()?)?)?;
         let exponent = zero.where_cond(&y.zeros_like()?, &y.affine(1., -1.)?)?;
         dx.map(Op::Mul(y.mul(&x.pow(&exponent)?)?))?
     };

@@ -61,14 +61,14 @@ impl DiffValue for (Tensor, Tensor, Tensor) {
     }
 }
 
-fn input_specs(xs: &[Tensor]) -> Result<Vec<TensorSpec>> {
+pub(super) fn input_specs(xs: &[Tensor]) -> Result<Vec<TensorSpec>> {
     if xs.iter().any(|x| !x.dtype().is_float()) {
         return Err(invalid("expected floating-point inputs"));
     }
     specs(xs)
 }
 
-fn specs(xs: &[Tensor]) -> Result<Vec<TensorSpec>> {
+pub(super) fn specs(xs: &[Tensor]) -> Result<Vec<TensorSpec>> {
     xs.iter()
         .map(|x| {
             x.check_operand(Context::current())?;
@@ -76,7 +76,7 @@ fn specs(xs: &[Tensor]) -> Result<Vec<TensorSpec>> {
         })
         .collect()
 }
-fn validate(xs: &[Tensor], expected: &[TensorSpec]) -> Result<()> {
+pub(super) fn validate(xs: &[Tensor], expected: &[TensorSpec]) -> Result<()> {
     if xs.len() != expected.len() {
         return Err(invalid("wrong number of tangent or cotangent tensors"));
     }
@@ -142,7 +142,7 @@ pub fn jvp<I: DiffValue, O: DiffValue>(
 
 /// A reusable linearization. Applying it never calls the original function.
 pub struct LinearMap<I, O> {
-    program: Arc<Program>,
+    pub(super) program: Arc<Program>,
     types: PhantomData<fn(I) -> O>,
 }
 

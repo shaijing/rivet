@@ -99,24 +99,26 @@ rule!(
             Ok(Tangent::Zero)
         } else {
             let norm = if keep { z.clone() } else { z.unsqueeze(axis)? };
-            let abs = x.abs()?;
-            let coeff = if p.is_infinite() {
+            // For even p use the odd polynomial directly. sign(x) * abs(x)
+            // would lose the derivative at a zero component of a nonzero vector.
+            let coeff = if p >= 2. && p % 2. == 0. {
+                let ratio = x.broadcast_div(&safe(&norm)?)?;
+                if p == 2. { ratio } else { ratio.powf(p - 1.)? }
+            } else if p.is_infinite() {
+                let abs = x.abs()?;
                 let mask = abs
                     .eq(&norm.broadcast_as(x.shape())?)?
                     .to_dtype(x.dtype())?;
                 mask.broadcast_div(&safe(&mask.sum_keepdim(axis)?)?)?
+                    .mul(&x.sign()?)?
             } else {
+                let abs = x.abs()?;
                 let weight = safe(&abs)?.broadcast_div(&safe(&norm)?)?.powf(p - 1.)?;
                 abs.eq(&abs.zeros_like()?)?
                     .where_cond(&abs.zeros_like()?, &weight)?
+                    .mul(&x.sign()?)?
             };
-            reduce(
-                x,
-                dx.map(Op::Mul(coeff.mul(&x.sign()?)?))?,
-                &[axis as isize],
-                keep,
-                false,
-            )
+            reduce(x, dx.map(Op::Mul(coeff))?, &[axis as isize], keep, false)
         }
     }
 );

@@ -132,13 +132,16 @@ impl Op {
                 for (i, &n) in shape.dims().iter().enumerate() {
                     let pad = n - out.dim(i)?;
                     if pad > 0 {
-                        out = out.pad_with_zeros(i, 0, pad)?
+                        out = zero_pad(&out, i, 0, pad)?
                     }
                 }
                 Ok(out)
             }
             Self::Kernel(k) => k.run(x, transpose),
+            Self::Scale(2.) => x.add(x),
             Self::Scale(k) => x.affine(*k, 0.),
+            Self::Mul(a) if x.shape() == a.shape() => x.mul(a),
+            Self::Div(a) if x.shape() == a.shape() => x.div(a),
             Self::Mul(a) => x.broadcast_mul(a),
             Self::Div(a) => x.broadcast_div(a),
             Self::Reshape(a, b) => x.reshape(if transpose { a } else { b }),
@@ -192,7 +195,7 @@ impl Op {
                 full,
             } => {
                 if transpose {
-                    x.pad_with_zeros(*axis, *start, full - start - len)
+                    zero_pad(x, *axis, *start, full - start - len)
                 } else {
                     x.narrow(*axis, *start, *len)
                 }
@@ -206,7 +209,7 @@ impl Op {
                 if transpose {
                     x.narrow(*axis, *left, *len)
                 } else {
-                    x.pad_with_zeros(*axis, *left, *right)
+                    zero_pad(x, *axis, *left, *right)
                 }
             }
             Self::Cast(a, b) => x.to_dtype(if transpose { *a } else { *b }),
@@ -283,6 +286,14 @@ impl Variable {
 
 impl Tangent {
     pub(super) fn map(self, op: Op) -> Result<Self> {
+        // Identity maps add no mathematical dependence, but would
+        // otherwise be replayed at every nested differentiation level.
+        match &op {
+            Op::Scale(1.) => return Ok(self),
+            Op::Broadcast(a, b) | Op::Reshape(a, b) if a == b => return Ok(self),
+            Op::Cast(a, b) if a == b => return Ok(self),
+            _ => (),
+        }
         match self {
             Self::Zero => Ok(Self::Zero),
             Self::Value(x) => op.run(&x, false).map(Self::Value),
@@ -294,10 +305,35 @@ impl Tangent {
             (Self::Zero, x) | (x, Self::Zero) => Ok(x),
             (Self::Value(x), Self::Value(y)) => x.add(&y).map(Self::Value),
             (Self::Linear(x), Self::Linear(y)) if Arc::ptr_eq(&x.tape, &y.tape) => {
-                x.append(Step::Add(x.index, y.index))
+                if x.index == y.index {
+                    x.append(Step::Apply(x.index, Op::Scale(2.)))
+                } else {
+                    x.append(Step::Add(x.index, y.index))
+                }
             }
             _ => Err(invalid("incompatible tangent scopes")),
         }
+    }
+}
+
+// CUDA supports concatenation but has no general padding kernel. Build
+// basis directions and adjoints on the original device in either case.
+pub(super) fn zero_pad(x: &Tensor, axis: usize, left: usize, right: usize) -> Result<Tensor> {
+    if left == 0 && right == 0 {
+        return Ok(x.clone());
+    }
+    if x.device().is_cpu() {
+        return x.pad_with_zeros(axis, left, right);
+    }
+    let pad = |width| {
+        let mut shape = x.dims().to_vec();
+        shape[axis] = width;
+        Tensor::zeros(shape, x.dtype(), x.device())
+    };
+    match (left, right) {
+        (0, n) => Tensor::cat(&[x, &pad(n)?], axis),
+        (n, 0) => Tensor::cat(&[&pad(n)?, x], axis),
+        (l, r) => Tensor::cat(&[&pad(l)?, x, &pad(r)?], axis),
     }
 }
 
@@ -310,6 +346,7 @@ pub(super) struct Program {
     pub outputs: Vec<TensorSpec>,
     steps: Vec<Step>,
     roots: Vec<Option<usize>>,
+    last_use: Vec<usize>,
 }
 
 fn accumulate(dst: &mut Option<Tensor>, value: Tensor) -> Result<()> {
@@ -370,29 +407,73 @@ impl Program {
                 *i = indices[*i];
             }
         }
+        // Compute liveness once for every subsequent push. Outputs are
+        // retained even when the same node is consumed by a later operation.
+        let mut last_use = vec![0; steps.len()];
+        for (i, step) in steps.iter().enumerate() {
+            match step {
+                Step::Input => (),
+                Step::Apply(src, _) => last_use[*src] = i,
+                Step::Add(a, b) => {
+                    last_use[*a] = i;
+                    last_use[*b] = i;
+                }
+            }
+        }
+        for &i in roots.iter().flatten() {
+            last_use[i] = steps.len();
+        }
         Self {
             inputs,
             outputs,
             steps,
             roots,
+            last_use,
         }
     }
 
     pub fn push(&self, xs: Vec<Tensor>) -> Result<Vec<Tensor>> {
-        let mut values = xs;
-        for step in &self.steps[self.inputs.len()..] {
+        let mut values: Vec<Option<Tensor>> = Vec::with_capacity(self.steps.len());
+        values.extend(
+            xs.into_iter()
+                .enumerate()
+                .map(|(i, t)| (self.last_use[i] != 0).then_some(t)),
+        );
+        for (i, step) in self.steps.iter().enumerate().skip(self.inputs.len()) {
+            let read = |j: usize| {
+                values[j]
+                    .as_ref()
+                    .ok_or_else(|| invalid("missing linear operand"))
+            };
             let y = match step {
                 Step::Input => unreachable!(),
-                Step::Apply(i, op) => op.run(&values[*i], false)?,
-                Step::Add(i, j) => values[*i].add(&values[*j])?,
+                Step::Apply(j, op) => {
+                    let out = op.run(read(*j)?, false)?;
+                    if self.last_use[*j] == i {
+                        values[*j] = None;
+                    }
+                    out
+                }
+                Step::Add(a, b) => {
+                    let out = read(*a)?.add(read(*b)?)?;
+                    if self.last_use[*a] == i {
+                        values[*a] = None;
+                    }
+                    if self.last_use[*b] == i {
+                        values[*b] = None;
+                    }
+                    out
+                }
             };
-            values.push(y);
+            values.push(Some(y));
         }
         self.roots
             .iter()
             .zip(&self.outputs)
             .map(|(root, s)| match root {
-                Some(i) => Ok(values[*i].clone()),
+                Some(i) => values[*i]
+                    .clone()
+                    .ok_or_else(|| invalid("missing linear output")),
                 None => zeros(s),
             })
             .collect()
@@ -449,7 +530,7 @@ impl Kernel {
         let unit = Tensor::ones(1, s.dtype, &s.device)?;
         let mut entries = Vec::with_capacity(n);
         for i in 0..n {
-            let e = unit.pad_with_zeros(0, i, n - i - 1)?.reshape(&s.shape)?;
+            let e = zero_pad(&unit, 0, i, n - i - 1)?.reshape(&s.shape)?;
             let col = (self.forward)(&e)?;
             entries.push(
                 col.mul(x)?
@@ -475,5 +556,47 @@ impl Tangent {
                 forward: Box::new(f),
             })),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_releases_a_shared_intermediate_only_after_its_last_use() -> Result<()> {
+        let x = Tensor::full(2f64, (), &crate::Device::Cpu)?;
+        let spec = x.spec().clone();
+        let storage = Arc::new(Mutex::new(std::sync::Weak::new()));
+        let track = storage.clone();
+        let producer = Kernel {
+            input: spec.clone(),
+            forward: Box::new(move |t| {
+                let v = t.affine(2., 0.)?;
+                *track.lock().expect("storage lock") = v.weak_storage();
+                Ok(v)
+            }),
+        };
+        let check = Kernel {
+            input: spec.clone(),
+            forward: Box::new(move |t| {
+                assert!(storage.lock().expect("storage lock").upgrade().is_none());
+                Ok(t.clone())
+            }),
+        };
+        let p = Program::new(
+            vec![spec.clone()],
+            vec![spec],
+            vec![
+                Step::Input,
+                Step::Apply(0, Op::Kernel(producer)),
+                Step::Apply(1, Op::Scale(3.)),
+                Step::Add(1, 2),
+                Step::Apply(3, Op::Kernel(check)),
+            ],
+            vec![Some(4)],
+        );
+        assert_eq!(p.push(vec![x])?[0].to_scalar::<f64>()?, 16.);
+        Ok(())
     }
 }

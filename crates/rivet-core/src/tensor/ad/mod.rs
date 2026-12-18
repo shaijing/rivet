@@ -1,5 +1,9 @@
 //! Forward differentiation and transposition of linearized tensor programs.
 mod api;
+mod dense;
+pub use dense::{DerivativeTree, hessian, jacfwd, jacrev};
+mod jet;
+pub use jet::{jet, jet_with_options};
 mod linear;
 mod rules;
 

@@ -17,24 +17,51 @@ pub(super) fn extreme(
     reduce(x, chosen, axes, keep, false)?.map(Op::Div(count))
 }
 
-fn product(x: &Tensor, dx: Tangent, _z: &Tensor, axes: &[isize], keep: bool) -> Result<Tangent> {
-    // The derivative at a single zero equals the product of the other factors.
-    let zero = x.eq(&x.zeros_like()?)?;
-    let count = zero
-        .to_dtype(x.dtype())?
-        .sum_dims(axes, true)?
-        .broadcast_as(x.shape())?;
-    let safe = zero.where_cond(&x.ones_like()?, x)?;
-    let all = safe.prod_dims(axes, true)?.broadcast_as(x.shape())?;
-    let single = count
-        .eq(&count.ones_like()?)?
-        .where_cond(&all, &x.zeros_like()?)?;
-    let coeff = zero.where_cond(
-        &single,
-        &count
-            .eq(&count.zeros_like()?)?
-            .where_cond(&all.div(&safe)?, &x.zeros_like()?)?,
-    )?;
+// Each entry is the product of all other entries in its row. Pairing
+// halves keeps the total work linear and the tree depth logarithmic.
+// The polynomial remains differentiable even with several zero factors.
+fn exclusive_products(rows: &Tensor) -> Result<Tensor> {
+    let n = rows.dim(1)?;
+    if n <= 1 {
+        return rows.ones_like();
+    }
+    let k = n.div_ceil(2);
+    let left = rows.narrow(1, 0, k)?;
+    let right = rows.narrow(1, k, n - k)?;
+    let right = if n % 2 == 1 {
+        let unit = Tensor::ones((rows.dim(0)?, 1), rows.dtype(), rows.device())?;
+        Tensor::cat(&[&right, &unit], 1)?
+    } else {
+        right
+    };
+    let rest = exclusive_products(&left.mul(&right)?)?;
+    Tensor::cat(
+        &[&right.mul(&rest)?, &left.mul(&rest)?.narrow(1, 0, n - k)?],
+        1,
+    )
+}
+
+fn product(x: &Tensor, dx: Tangent, _: &Tensor, axes: &[isize], keep: bool) -> Result<Tangent> {
+    if x.elem_count() == 0 {
+        return Ok(Tangent::Zero);
+    }
+    let reduced = x.normalize_axes(axes)?;
+    let width = reduced.iter().map(|&i| x.dims()[i]).product::<usize>();
+    if width == 1 {
+        return reduce(x, dx, axes, keep, false);
+    }
+    let order: Vec<_> = (0..x.rank())
+        .filter(|i| !reduced.contains(i))
+        .chain(reduced.iter().copied())
+        .collect();
+    let mut inverse = vec![0; order.len()];
+    for (i, &axis) in order.iter().enumerate() {
+        inverse[axis] = i;
+    }
+    let grouped = x.permute(&order)?;
+    let coeff = exclusive_products(&grouped.reshape((x.elem_count() / width, width))?)?
+        .reshape(grouped.shape())?
+        .permute(&inverse)?;
     reduce(x, dx.map(Op::Mul(coeff))?, axes, keep, false)
 }
 macro_rules! reduction {

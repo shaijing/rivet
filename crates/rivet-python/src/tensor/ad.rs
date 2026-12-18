@@ -200,7 +200,121 @@ fn value_and_grad(
 fn grad(f: &Bound<'_, PyAny>, primals: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     value_and_grad(f, primals).map(|(_, g)| g)
 }
+impl Structure {
+    fn blocks(self, py: Python<'_>, mut items: Vec<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+        match self {
+            Self::Single => items
+                .pop()
+                .ok_or_else(|| PyValueError::new_err("expected a derivative block")),
+            Self::Tuple => Ok(PyTuple::new(py, items)?.into_any().unbind()),
+            Self::List => Ok(PyList::new(py, items)?.into_any().unbind()),
+        }
+    }
+}
+
+macro_rules! jacobian {
+    ($name:ident) => {
+        #[pyfunction]
+        fn $name(f: &Bound<'_, PyAny>, primals: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+            let (input, xs) = unpack(primals)?;
+            let mut cb = Callback::new(f);
+            let result = core::$name(|x| cb.call(x), &xs);
+            let rows = cb.finish(result)?;
+            let items = rows
+                .into_iter()
+                .map(|row| input.pack(f.py(), row))
+                .collect::<PyResult<_>>()?;
+            cb.output.blocks(f.py(), items)
+        }
+    };
+}
+jacobian!(jacfwd);
+jacobian!(jacrev);
+
+#[pyfunction]
+fn hessian(f: &Bound<'_, PyAny>, primals: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let (input, xs) = unpack(primals)?;
+    let mut cb = Callback::new(f);
+    let result = core::hessian(|x| cb.call(x), &xs);
+    let blocks = cb.finish(result)?;
+    let items = blocks
+        .into_iter()
+        .map(|rows| {
+            let items = rows
+                .into_iter()
+                .map(|row| input.pack(f.py(), row))
+                .collect::<PyResult<_>>()?;
+            input.blocks(f.py(), items)
+        })
+        .collect::<PyResult<_>>()?;
+    cb.output.blocks(f.py(), items)
+}
+
+fn series_terms(value: &Bound<'_, PyAny>) -> PyResult<Vec<Tensor>> {
+    if !value.is_instance_of::<PyList>() && !value.is_instance_of::<PyTuple>() {
+        return Err(PyTypeError::new_err(
+            "expected a list or tuple of Taylor terms per input",
+        ));
+    }
+    unpack(value).map(|(_, xs)| xs)
+}
+
+/// Propagate a Taylor series per input. By default term k is the k-th derivative.
+#[pyfunction]
+#[pyo3(signature=(f,primals,series,*,factorial_scaled=true))]
+fn jet(
+    f: &Bound<'_, PyAny>,
+    primals: &Bound<'_, PyAny>,
+    series: &Bound<'_, PyAny>,
+    factorial_scaled: bool,
+) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+    let (input, xs) = unpack(primals)?;
+    let columns = if input == Structure::Single {
+        vec![series_terms(series)?]
+    } else {
+        series
+            .try_iter()?
+            .map(|v| series_terms(&v?))
+            .collect::<PyResult<_>>()?
+    };
+    if xs.len() != columns.len() {
+        return Err(PyValueError::new_err(
+            "expected one Taylor series per input",
+        ));
+    }
+    let order = columns.first().map_or(0, Vec::len);
+    let mut rows = vec![Vec::new(); order];
+    for column in columns {
+        if column.len() != order {
+            return Err(PyValueError::new_err(
+                "all Taylor series must have equal order",
+            ));
+        }
+        for (row, t) in rows.iter_mut().zip(column) {
+            row.push(t);
+        }
+    }
+    let mut cb = Callback::new(f);
+    let result = core::jet_with_options(|x| cb.call(x), &xs, &rows, factorial_scaled);
+    let (y, terms) = cb.finish(result)?;
+    let mut columns = vec![Vec::new(); y.len()];
+    for row in terms {
+        for (column, t) in columns.iter_mut().zip(row) {
+            column.push(t);
+        }
+    }
+    let terms = columns
+        .into_iter()
+        .map(|column| Structure::List.pack(f.py(), column))
+        .collect::<PyResult<_>>()?;
+    Ok((cb.output.pack(f.py(), y)?, cb.output.blocks(f.py(), terms)?))
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(jacfwd, m)?)?;
+    m.add_function(wrap_pyfunction!(jacrev, m)?)?;
+    m.add_function(wrap_pyfunction!(hessian, m)?)?;
+    m.add_function(wrap_pyfunction!(jet, m)?)?;
     m.add_class::<LinearMap>()?;
     m.add_class::<Pullback>()?;
     m.add_function(wrap_pyfunction!(jvp, m)?)?;

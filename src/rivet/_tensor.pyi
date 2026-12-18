@@ -1518,3 +1518,36 @@ def grad[I: _DiffValue](f: Callable[..., Tensor], primals: I) -> I: ...
 def value_and_grad[I: _DiffValue](
     f: Callable[..., Tensor], primals: I
 ) -> tuple[Tensor, I]: ...
+
+type _Blocks[T] = T | tuple[T, ...] | list[T]
+
+@overload
+def jacfwd[I: _DiffValue](f: Callable[..., Tensor], primals: I) -> I: ...
+@overload
+def jacfwd[I: _DiffValue](f: Callable[..., _DiffValue], primals: I) -> _Blocks[I]: ...
+@overload
+def jacrev[I: _DiffValue](f: Callable[..., Tensor], primals: I) -> I: ...
+@overload
+def jacrev[I: _DiffValue](f: Callable[..., _DiffValue], primals: I) -> _Blocks[I]: ...
+@overload
+def hessian(f: Callable[..., Tensor], primals: Tensor) -> Tensor: ...
+@overload
+def hessian[I: _DiffValue](
+    f: Callable[..., _DiffValue], primals: I
+) -> _Blocks[_Blocks[I]]: ...
+@overload
+def jet(
+    f: Callable[..., Tensor],
+    primals: _DiffValue,
+    series: Sequence[Tensor] | Sequence[Sequence[Tensor]],
+    *,
+    factorial_scaled: bool = True,
+) -> tuple[Tensor, list[Tensor]]: ...
+@overload
+def jet[O: _DiffValue](
+    f: Callable[..., O],
+    primals: _DiffValue,
+    series: Sequence[Tensor] | Sequence[Sequence[Tensor]],
+    *,
+    factorial_scaled: bool = True,
+) -> tuple[O, _Blocks[list[Tensor]]]: ...

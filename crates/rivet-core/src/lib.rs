@@ -14,7 +14,10 @@ pub use backend::native::{
 };
 pub use backend::{KernelDef, KernelSignature};
 pub use error::{Error, Result};
-pub use tensor::ad::{DiffValue, LinearMap, Pullback, grad, jvp, linearize, value_and_grad, vjp};
+pub use tensor::ad::{
+    DerivativeTree, DiffValue, LinearMap, Pullback, grad, hessian, jacfwd, jacrev, jet,
+    jet_with_options, jvp, linearize, value_and_grad, vjp,
+};
 pub use tensor::ops::{
     BinaryOp, CmpOp, InferOptions, JvpKind, OpArity, OpFamily, OpId, OpInfo, OpKind, OpOutput,
     OpParams, OpScalar, OpSchema, OutputSpec, PRIMITIVES, Primitive, PrimitiveId, PrimitiveOp,

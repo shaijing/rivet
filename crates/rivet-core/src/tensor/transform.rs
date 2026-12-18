@@ -35,8 +35,16 @@ pub struct TransformFrame {
     pub kind: TransformKind,
 }
 
+#[derive(Clone, Copy)]
+struct Entry {
+    frame: TransformFrame,
+    // Length of the active prefix of one Taylor expansion, or zero for
+    // ordinary scopes. Adjacent, nested expansions stay independent.
+    order: usize,
+}
+
 thread_local! {
-    static STACK: RefCell<Vec<TransformFrame>> = const { RefCell::new(Vec::new()) };
+    static STACK: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Synchronous transformation scopes local to the calling thread.
@@ -49,11 +57,11 @@ pub struct TransformContext {
 
 impl TransformContext {
     pub fn current() -> Option<TransformFrame> {
-        STACK.with_borrow(|stack| stack.last().copied())
+        STACK.with_borrow(|stack| stack.last().map(|e| e.frame))
     }
 
     pub(super) fn contains(id: TraceId) -> bool {
-        STACK.with_borrow(|stack| stack.iter().rev().any(|frame| frame.id == id))
+        STACK.with_borrow(|stack| stack.iter().rev().any(|e| e.frame.id == id))
     }
 
     pub fn depth() -> usize {
@@ -66,9 +74,41 @@ impl TransformContext {
             id: TraceId::fresh(),
             kind,
         };
-        STACK.with_borrow_mut(|stack| stack.push(frame));
+        STACK.with_borrow_mut(|stack| stack.push(Entry { frame, order: 0 }));
         let _restore = Restore::Pop;
         run()
+    }
+
+    pub(super) fn series<R>(order: usize, run: impl FnOnce(&[TransformFrame]) -> R) -> R {
+        let frames: Vec<_> = (0..order)
+            .map(|_| TransformFrame {
+                id: TraceId::fresh(),
+                kind: TransformKind::Jvp,
+            })
+            .collect();
+        let base = Self::depth();
+        STACK.with_borrow_mut(|stack| {
+            stack.extend(frames.iter().enumerate().map(|(i, &frame)| Entry {
+                frame,
+                order: i + 1,
+            }))
+        });
+        let _restore = Restore::Truncate(base);
+        run(&frames)
+    }
+
+    pub(super) fn series_order() -> usize {
+        STACK.with_borrow(|stack| stack.last().map_or(0, |e| e.order))
+    }
+
+    // Evaluate coefficient recurrences outside only the current series.
+    // Outer transformations can still differentiate the coefficient tensors.
+    pub(super) fn outside_series<R>(run: impl FnOnce(&[TransformFrame]) -> R) -> R {
+        let order = Self::series_order();
+        let suffix = STACK.with_borrow_mut(|stack| stack.split_off(stack.len() - order));
+        let frames: Vec<_> = suffix.iter().map(|e| e.frame).collect();
+        let _restore = Restore::Extend(suffix);
+        run(&frames)
     }
 
     /// Temporarily hide the innermost frame, for example while evaluating a
@@ -82,7 +122,9 @@ impl TransformContext {
 // Guards never escape the synchronous callback boundary, so restoration is LIFO.
 enum Restore {
     Pop,
-    Push(TransformFrame),
+    Push(Entry),
+    Truncate(usize),
+    Extend(Vec<Entry>),
 }
 
 impl Drop for Restore {
@@ -92,6 +134,8 @@ impl Drop for Restore {
                 stack.pop();
             }
             Self::Push(frame) => stack.push(*frame),
+            Self::Truncate(n) => stack.truncate(*n),
+            Self::Extend(entries) => stack.append(entries),
         });
     }
 }

@@ -215,16 +215,17 @@ impl JvpRule<p::GridSample2d, [&Tensor; 2], GridSampleOptions> for Custom {
     ) -> Result<Tensor> {
         let (x, dx) = input.split_ad(f);
         let (g, dg) = coords.split_ad(f);
-        let (z, mut dz) = Context::with_parent(|| {
-            let z = bind(op, [x, g], a)?;
-            let grid = g.clone();
-            let dz = dx.through(x, move |d| d.grid_sample_2d(&grid, a))?;
-            Ok::<_, crate::Error>((z, dz))
-        })?;
-        if a.mode == ResizeMode::Linear && !matches!(dg, Tangent::Zero) {
-            let dgrid = grid(x, coords, a)?.split_ad(f).1;
-            dz = dz.add(dgrid)?;
-        }
+        let z = Context::with_parent(|| bind(op, [x, g], a))?;
+        let dz = if a.mode == ResizeMode::Linear && !matches!(dg, Tangent::Zero) {
+            // Vary the image and the coordinates together. Splitting off
+            // the image here would drop cross terms of a Taylor series.
+            grid(input, coords, a)?.split_ad(f).1
+        } else {
+            Context::with_parent(|| {
+                let grid = g.clone();
+                dx.through(x, move |d| d.grid_sample_2d(&grid, a))
+            })?
+        };
         z.lift_ad(f, dz)
     }
 }
