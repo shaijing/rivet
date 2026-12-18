@@ -41,7 +41,7 @@ fn factories_and_mutations_check_access_before_execution() -> crate::Result<()> 
 
     let x = Tensor::ones(2, F32, &Device::Cpu)?;
     assert!(matches!(
-        special::factory::<special::OnesLike>(&Device::Cpu, &[], &OpParams::None),
+        Tensor::apply(OpId::OnesLike, &[], &OpParams::None),
         Err(Error::InvalidArgument {
             op: "ones_like",
             ..

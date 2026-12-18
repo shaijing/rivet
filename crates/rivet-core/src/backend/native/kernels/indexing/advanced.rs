@@ -7,22 +7,15 @@ use crate::backend::native::storage::copy_logical;
 use crate::tensor::ops::element::BinaryElement;
 use crate::{BinaryOp, Error, LayoutRef, Result};
 use crate::{CpuStorage, CpuStorageRef};
-use crate::{PrimitiveOp, primitives};
-
-use crate::OpParams;
-use crate::tensor::ops::with_op_scalar;
 
 cpu_kernels! { KERNELS;
     ALL => [
-        SliceAssign: Structured(|[x, src], OpParams::Slice(indices), _shape|
-            primitives::SliceAssign.eager([x, src], indices)),
-        SliceFill: Structured(|[x], OpParams::SliceFill { indices, value }, _shape|
-            with_op_scalar!(*value, |v| primitives::SliceFill.eager([x], (indices, v)))),
-        GatherNd: Structured(binary),
-        ScatterNd: Structured(|[x, indices, src], OpParams::ScatterNd { add }, _shape|
-            primitives::ScatterNd.eager([x, indices, src], *add)),
-        SelectAssign: Structured(triple_axis),
-        RepeatInterleaveCounts: Structured(pair_axis),
+        SliceAssign: Structured(Forward),
+        SliceFill: Structured(Forward),
+        GatherNd: Structured(Forward),
+        ScatterNd: Structured(Forward),
+        SelectAssign: Structured(Forward),
+        RepeatInterleaveCounts: Structured(Forward),
         Take: Composite,
         RepeatDim: Composite,
         RepeatInterleave: Composite,

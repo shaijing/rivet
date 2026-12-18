@@ -302,13 +302,12 @@ y = Tensor.apply("add", [x, x])
 values, indices = Tensor.apply("topk_with_indices", [y], k=2, dim=-1)
 ```
 
-For runtime keys, `Tensor::apply` delegates to `Primitive::bind`. This calls
-the generic `bind` with a borrowed primitive and dynamic arguments. Its eager
-implementation checks arity and selects the generated adapter to decode
-parameters and execute the operation. An adapter that reuses a typed
-implementation calls its marker's `eager` method directly. Calling the
-public wrapper here would bind the same operation twice. A composite can
-still bind other operations as part of its implementation.
+For runtime keys, `Tensor::apply` delegates to `Primitive::bind`. The generated
+adapter checks arity and decodes `OpParams` before entering the generic
+`bind` with the concrete marker and typed arguments used by the named method.
+Random draws pass the generator by mutable reference. Exclusive calls preserve
+the access mode of each operand. Only the dynamic API converts the typed
+result to `OpResult`. Recording includes failed decoding attempts once.
 
 ```rust,ignore
 210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
@@ -347,8 +346,8 @@ input dtype, such as `OpParams::Scalar(OpScalar::I64(3))` with an I64 tensor.
 Python reads the keyword value using the input tensor's dtype.
 
 Both the frontend execution marker and the CPU function binding are required
-for each direct kernel. For example, `MaskSelect: Structured(binary)`
-decodes two inputs and calls `primitives::MaskSelect.eager([x, mask], ())`.
+for each direct kernel. For example, `MaskSelect: Structured(Forward)`
+reuses the decoder after binding and calls `primitives::MaskSelect.eager([x, mask], ())`.
 An eager implementation used by a kernel must execute independently to
 avoid recursion through the same backend adapter.
 

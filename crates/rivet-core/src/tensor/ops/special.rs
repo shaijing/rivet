@@ -22,15 +22,6 @@ pub(crate) trait SpecialOp: Dispatch {
 pub(crate) trait FactoryOp: SpecialOp {
     type Inputs<'a>: TryFrom<&'a [&'a Tensor]>;
 }
-pub(crate) fn factory<Op>(device: &Device, xs: &[&Tensor], params: &OpParams) -> Result<Tensor>
-where
-    Op: FactoryOp
-        + for<'a> KernelSpec<Args<'a> = (Op::Inputs<'a>, &'a OpParams), Return = Result<Tensor>>,
-{
-    let xs = xs.try_into().map_err(|_| invalid_params(Op::ID))?;
-    Op::run(device, (xs, params))
-}
-
 pub(crate) fn random<Op>(
     device: &Device,
     xs: &[&Tensor],
@@ -92,31 +83,16 @@ pub(crate) trait Mutation:
 }
 
 pub(crate) trait MutationInputs<'a>: Sized {
-    fn decode(other: ExclusiveOperand<'a>) -> Option<Self>;
     fn reborrow(&mut self) -> ExclusiveOperand<'_>;
 }
 
 impl<'a, const N: usize> MutationInputs<'a> for [&'a Tensor; N] {
-    fn decode(other: ExclusiveOperand<'a>) -> Option<Self> {
-        let ExclusiveOperand::Read(xs) = other else {
-            return None;
-        };
-        xs.try_into().ok()
-    }
-
     fn reborrow(&mut self) -> ExclusiveOperand<'_> {
         ExclusiveOperand::Read(self)
     }
 }
 
 impl<'a> MutationInputs<'a> for &'a mut ExclusiveTensor {
-    fn decode(other: ExclusiveOperand<'a>) -> Option<Self> {
-        let ExclusiveOperand::Write(x) = other else {
-            return None;
-        };
-        Some(x)
-    }
-
     fn reborrow(&mut self) -> ExclusiveOperand<'_> {
         ExclusiveOperand::Write(self)
     }
@@ -125,7 +101,7 @@ impl<'a> MutationInputs<'a> for &'a mut ExclusiveTensor {
 impl ExclusiveTensor {
     // Validate metadata before decoding access, just as for other dynamic calls.
     // The temporary borrow ends before either destination is written.
-    fn validate_mutation(
+    pub(super) fn validate_mutation(
         &self,
         id: OpId,
         other: &ExclusiveOperand<'_>,
@@ -159,27 +135,6 @@ impl ExclusiveTensor {
         params: &'a OpParams,
     ) -> Result<()> {
         self.validate_mutation(Op::ID, &other.reborrow(), params)?;
-        self.run_validated::<Op>(other, params)
-    }
-
-    pub(super) fn execute_mutation<'a, Op: Mutation>(
-        &'a mut self,
-        other: ExclusiveOperand<'a>,
-        params: &'a OpParams,
-    ) -> Result<()> {
-        self.validate_mutation(Op::ID, &other, params)?;
-        let other = Op::Other::decode(other).ok_or_else(|| crate::Error::InvalidArgument {
-            op: Op::ID.name(),
-            reason: "incompatible operation parameters or operand access",
-        })?;
-        self.run_validated::<Op>(other, params)
-    }
-
-    fn run_validated<'a, Op: Mutation>(
-        &'a mut self,
-        other: Op::Other<'a>,
-        params: &'a OpParams,
-    ) -> Result<()> {
         let device = self.device().clone();
         Op::run(&device, (self, other, params))
     }

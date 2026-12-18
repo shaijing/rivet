@@ -7,6 +7,7 @@ pub(super) mod construction;
 mod contractions;
 mod convert;
 mod counts;
+pub(crate) mod decode;
 pub(crate) mod definition;
 pub mod element;
 mod elementwise;

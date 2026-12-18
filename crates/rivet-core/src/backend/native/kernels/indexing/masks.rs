@@ -5,43 +5,34 @@ use crate::backend::native::adapter::{native_output, parts};
 use crate::tensor::ops::Tolerance;
 use crate::tensor::ops::element::ReduceElement;
 use crate::{Error, LayoutRef, Result, Shape, StridedIndex};
-use crate::{PrimitiveOp, primitives};
 use half::{bf16, f16};
-
-use crate::OpParams;
 
 cpu_kernels! { KERNELS;
     MASK => [
-        LogicalNot: Structured(unary),
-        LogicalAnd: Structured(binary),
-        LogicalOr: Structured(binary),
-        LogicalXor: Structured(binary),
-        Any: Structured(unary),
-        All: Structured(unary),
-        AnyDim: Structured(axis_keep),
-        AllDim: Structured(axis_keep),
+        LogicalNot: Structured(Forward),
+        LogicalAnd: Structured(Forward),
+        LogicalOr: Structured(Forward),
+        LogicalXor: Structured(Forward),
+        Any: Structured(Forward),
+        All: Structured(Forward),
+        AnyDim: Structured(Forward),
+        AllDim: Structured(Forward),
     ],
     INTEGERS => [
-        OneHot: Structured(|[x], OpParams::Count(n), _shape|
-            primitives::OneHot.eager([x], *n)),
-        OneHotFill: Structured(|[x], OpParams::OneHotFill { num_classes, dim, on_value, off_value, ignore_index }, _shape|
-            one_hot_fill(x, *num_classes, *dim, *on_value, *off_value, *ignore_index)),
-        OneHotAs: Structured(|[x], OpParams::OneHotAs { num_classes, dim, dtype, ignore_index }, _shape|
-            primitives::OneHotAs.eager([x], (*num_classes, *dim, *dtype, *ignore_index))),
+        OneHot: Structured(Forward),
+        OneHotFill: Structured(Forward),
+        OneHotAs: Structured(Forward),
     ],
     ALL => [
-        IsNan: Structured(unary),
-        IsInf: Structured(unary),
-        IsFinite: Structured(unary),
-        ContainsNan: Structured(unary),
-        MaskSelect: Structured(binary),
-        Argwhere: Structured(unary),
-        NanToNum: Structured(|[x], OpParams::NanToNum { nan, posinf, neginf }, _shape|
-            primitives::NanToNum.eager([x], (*nan, *posinf, *neginf))),
-        IsClose: Structured(|[x, y], OpParams::Close { rtol, atol, equal_nan }, _shape|
-            primitives::IsClose.eager([x, y], (*rtol, *atol, *equal_nan))),
-        AllClose: Structured(|[x, y], OpParams::Close { rtol, atol, equal_nan }, _shape|
-            primitives::AllClose.eager([x, y], (*rtol, *atol, *equal_nan))),
+        IsNan: Structured(Forward),
+        IsInf: Structured(Forward),
+        IsFinite: Structured(Forward),
+        ContainsNan: Structured(Forward),
+        MaskSelect: Structured(Forward),
+        Argwhere: Structured(Forward),
+        NanToNum: Structured(Forward),
+        IsClose: Structured(Forward),
+        AllClose: Structured(Forward),
         Nonzero: Composite,
     ],
 }
@@ -466,29 +457,6 @@ fn compare_close(
         tol,
         &mut output
     ))
-}
-
-fn one_hot_fill(
-    x: &crate::Tensor,
-    classes: usize,
-    dim: isize,
-    on: crate::OpScalar,
-    off: crate::OpScalar,
-    ignore: Option<i64>,
-) -> crate::Result<crate::Tensor> {
-    use crate::OpScalar;
-    macro_rules! pair {
-        ($ty:ty,$v:ident) => {
-            if let (OpScalar::$v(a), OpScalar::$v(b)) = (on, off) {
-                return primitives::OneHotFill.eager([x], (classes, dim, a, b, ignore));
-            }
-        };
-    }
-    crate::tensor::for_each_dtype!(pair);
-    Err(crate::Error::DTypeMismatch {
-        lhs: on.dtype(),
-        rhs: off.dtype(),
-    })
 }
 
 cpu_kernels!(@bind internal_kernel Classify (x, kind) {

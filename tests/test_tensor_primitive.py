@@ -31,7 +31,7 @@ def test_named_and_dynamic_calls_share_logical_boundaries():
 
 
 def test_random_and_exclusive_bindings():
-    a, b = Generator(13), Generator(13)
+    a, b, c = Generator(13), Generator(13), Generator(13)
     rand = Primitive("rand")
     for _ in range(2):
         draw, calls = Primitive.record(
@@ -40,6 +40,8 @@ def test_random_and_exclusive_bindings():
         assert calls == ["rand"]
         expected = Tensor.apply("rand", [], shape=(3,), dtype="float32", rng=b)
         np.testing.assert_array_equal(draw.numpy(), expected.numpy())
+        named = Tensor.rand((3,), dtype="float32", generator=c)
+        np.testing.assert_array_equal(draw.numpy(), named.numpy())
     dest = ExclusiveTensor(Tensor.ones((3,)))
     peer = ExclusiveTensor(Tensor.zeros((3,)))
     _, calls = Primitive.record(lambda: Primitive("swap").bind_exclusive(dest, peer))

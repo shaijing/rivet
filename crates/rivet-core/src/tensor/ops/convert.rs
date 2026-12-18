@@ -92,13 +92,13 @@ impl PrimitiveOp<[&Tensor; 1], &Device> for primitives::CopyTo {
     }
 }
 
-impl PrimitiveOp<&[Tensor], &Device> for primitives::CopyManyTo {
+impl<T: std::borrow::Borrow<Tensor>> PrimitiveOp<&[T], &Device> for primitives::CopyManyTo {
     type Output = Vec<Tensor>;
 
-    fn eager(self, tensors: &[Tensor], device: &Device) -> Result<Self::Output> {
+    fn eager(self, tensors: &[T], device: &Device) -> Result<Self::Output> {
         tensors
             .iter()
-            .map(|tensor| tensor.copy_to(device))
+            .map(|tensor| tensor.borrow().copy_to(device))
             .collect()
     }
 }

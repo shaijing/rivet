@@ -18,7 +18,12 @@ pub(crate) fn advanced(xs: &[&Tensor], p: &OpParams) -> Result<OpResult> {
             AdvancedIndex::Tensor(t),
         );
     }
-    crate::PrimitiveOp::eager(crate::primitives::AdvancedIndex, (xs[0], &keys), ()).map(Into::into)
+    crate::bind(
+        crate::primitives::AdvancedIndex,
+        (xs[0], keys.as_slice()),
+        (),
+    )
+    .map(Into::into)
 }
 
 /// Additional operands borrowed for a single exclusive call.
@@ -69,24 +74,13 @@ impl super::Primitive {
         other: ExclusiveOperand<'_>,
         params: &OpParams,
     ) -> Result<()> {
-        crate::bind(self, (dest, other), params)
-    }
-}
-
-impl crate::PrimitiveOp<(&mut ExclusiveTensor, ExclusiveOperand<'_>), &OpParams>
-    for &super::Primitive
-{
-    type Output = ();
-    fn eager(
-        self,
-        (dest, other): (&mut ExclusiveTensor, ExclusiveOperand<'_>),
-        params: &OpParams,
-    ) -> Result<()> {
-        let execute = self
-            .id
-            .binding()
-            .exclusive_fn
-            .ok_or_else(|| invalid_params(self.id))?;
-        execute(dest, other, params)
+        self.decode(|| {
+            let execute = self
+                .id
+                .binding()
+                .exclusive_fn
+                .ok_or_else(|| invalid_params(self.id))?;
+            execute(dest, other, params)
+        })
     }
 }

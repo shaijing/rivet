@@ -1,17 +1,12 @@
-use crate::OpParams;
-use crate::{PrimitiveOp, primitives};
-
 cpu_kernels! { KERNELS;
     ALL => [
-        ToMask: Structured(unary),
+        ToMask: Structured(Forward),
     ],
     FLOATS => [
-        Quantize: Structured(|[x, scale, zero], OpParams::Quantize { axis }, _shape|
-            primitives::Quantize.eager([x, scale, zero], *axis)),
-        QuantizeDynamic: Output(optional_axis),
+        Quantize: Structured(Forward),
+        QuantizeDynamic: Output(Forward),
     ],
     MASK => [
-        Dequantize: Structured(|[x, scale, zero], OpParams::Dequantize { axis, dtype }, _shape|
-            primitives::Dequantize.eager([x, scale, zero], (*axis, *dtype))),
+        Dequantize: Structured(Forward),
     ],
 }

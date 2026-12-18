@@ -4,18 +4,12 @@ use crate::backend::native::CpuElement;
 use crate::backend::native::adapter::{native_output, parts};
 use crate::backend::native::kernels::float::FloatElement;
 use crate::{CpuStorage, DType, LayoutRef, Result};
-use crate::{PrimitiveOp, primitives};
-
-use crate::OpParams;
 
 cpu_kernels! { KERNELS;
     FLOATS => [
-        Tensordot: Structured(|[x, y], OpParams::Tensordot { left, right }, _shape|
-            primitives::Tensordot.eager([x, y], (left, right))),
-        LayerNorm: Structured(|xs, OpParams::FeatureNorm { normalized_shape, eps }, _shape|
-            primitives::LayerNorm.eager((xs[0], xs.get(1).copied(), xs.get(2).copied()), (normalized_shape, *eps))),
-        RmsNorm: Structured(|xs, OpParams::FeatureNorm { normalized_shape, eps }, _shape|
-            primitives::RmsNorm.eager((xs[0], xs.get(1).copied()), (normalized_shape, *eps))),
+        Tensordot: Structured(Forward),
+        LayerNorm: Structured(Forward),
+        RmsNorm: Structured(Forward),
         Einsum: Composite,
         TensordotAxes: Composite,
     ],
