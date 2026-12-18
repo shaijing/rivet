@@ -1,0 +1,203 @@
+"""Native PJRT integration tests. Build with the xla or xla-cuda-13 feature."""
+
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pytest
+
+import rivet as rv
+
+pytestmark = pytest.mark.skipif(
+    not hasattr(rv, "XlaClient"), reason="requires the xla feature"
+)
+
+
+def test_cpu_compile_and_reuse():
+    client = rv.XlaClient.cpu()
+    assert client.platform_name.lower() == "cpu"
+    x = rv.Tensor.from_numpy(np.arange(6, dtype=np.float32).reshape(3, 2)).t()
+    w = rv.Tensor.ones((3, 4))
+    bias = rv.Tensor.ones((4,))
+
+    def forward(x, w):
+        y = (x @ w + bias).gelu()
+        return y, y.sum(-1, keepdim=True), y
+
+    p = rv.make_ir(forward, [x, w])
+    exe = client.compile(p)
+    assert isinstance(exe, rv.XlaExecutable)
+    assert (exe.inputs, exe.outputs) == (p.inputs, p.outputs)
+    del p, client
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        xs = [x, x * -0.5, x + 1]
+        for t, ys in zip(xs, pool.map(lambda v: exe(v, w), xs), strict=True):
+            assert isinstance(ys, tuple)
+            for y, expected in zip(ys, forward(t, w), strict=True):
+                np.testing.assert_allclose(y.numpy(), expected.numpy(), atol=1e-5)
+
+
+def test_frozen_derivatives():
+    x = rv.Tensor(0.4, dtype="float64")
+
+    def f(t):
+        return t.sin().square() + t * 2.5
+
+    def derivatives(t):
+        v = rv.Tensor(1.0, dtype="float64")
+        return [rv.grad(f, t), rv.jvp(f, t, v)[1], rv.jet(f, t, [v, None])[1][1]]
+
+    frozen = rv.make_ir(derivatives, x).freeze()
+    exe = rv.XlaClient.cpu().compile_frozen(frozen)
+    ys = exe.run([x])
+    assert isinstance(ys, list)
+    for actual, expected in zip(ys, derivatives(x), strict=True):
+        np.testing.assert_allclose(actual.numpy(), expected.numpy())
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        "uint8",
+        "uint32",
+        "int16",
+        "int32",
+        "int64",
+        "float16",
+        "bfloat16",
+        "float32",
+        "float64",
+    ],
+)
+def test_cpu_buffer_types(dtype):
+    x = rv.Tensor([[1, 2, 3], [4, 5, 6]], dtype=dtype)
+    exe = rv.XlaClient.cpu().compile(rv.make_ir(lambda x: x.t(), x).freeze())
+    y = exe(x)
+    assert y.shape == (3, 2) and y.dtype == x.dtype
+    np.testing.assert_array_equal(y.astype("float32").numpy(), [[1, 4], [2, 5], [3, 6]])
+
+
+def test_input_validation_and_empty_tensors():
+    client = rv.XlaClient.cpu()
+    x = rv.Tensor.ones((0, 3))
+    exe = client.compile(rv.make_ir(lambda x: x + 1.5, x))
+    assert exe(x).shape == x.shape
+    with pytest.raises(ValueError, match="expected 1 inputs"):
+        exe()
+    with pytest.raises(ValueError, match="input 0"):
+        exe(rv.Tensor.ones((0, 3), dtype="float64"))
+    with pytest.raises(ValueError, match="input 0"):
+        exe(rv.Tensor.ones((3, 0)))
+    with pytest.raises(ValueError, match="concrete"):
+        rv.make_ir(exe, x)
+    with pytest.raises(RuntimeError, match="rivet.erf"):
+        client.compile(rv.make_ir(lambda t: t.erf(), x))
+
+
+def test_constant_only_program():
+    x = rv.Tensor(2**55 + 7, dtype="int64")
+    exe = rv.XlaClient.cpu().compile(rv.make_ir(lambda: x, []))
+    assert exe().numpy() == 2**55 + 7
+
+
+def cuda_client():
+    if not rv.cuda.is_available():
+        pytest.skip("requires a CUDA device")
+    try:
+        client = rv.XlaClient.cuda()
+    except RuntimeError as exc:
+        if "requires rivet-xla/cuda-13" in str(exc):
+            pytest.skip("requires xla-cuda-13")
+        raise
+    assert client.platform_name.lower() == "cuda"
+    return client
+
+
+def test_cuda_13():
+    client = cuda_client()
+    with pytest.raises(ValueError, match="not addressable"):
+        rv.XlaClient.cuda(99999)
+    x = rv.Tensor.from_numpy(np.linspace(-1, 1, 12, dtype=np.float32).reshape(4, 3))
+    w = rv.Tensor.ones((4, 5))
+    bias = rv.Tensor.ones((5,))
+
+    def f(t, weight):
+        y = (t.t() @ weight + bias).gelu()
+        return y, y.sum(-1)
+
+    expected = f(x, w)
+    text = rv.make_ir(f, [x, w]).stablehlo_ir()
+    for result, ref in zip(client.compile_stablehlo(text)(x, w), expected, strict=True):
+        np.testing.assert_allclose(result.numpy(), ref.numpy(), atol=2e-5)
+    for on_gpu in (False, True):
+        if on_gpu:
+            x, w, bias = x.cuda(), w.cuda(), bias.cuda()
+        program = rv.make_ir(f, [x, w])
+        if on_gpu:
+            with pytest.raises(ValueError, match="CPU"):
+                rv.XlaClient.cpu().compile(program)
+        exe = client.compile(program)
+        for y, z in zip(exe(x, w), expected, strict=True):
+            assert y.device == x.device
+            np.testing.assert_allclose(y.cpu().numpy(), z.numpy(), atol=2e-5)
+
+
+def test_compile_standalone_stablehlo():
+    text = """
+    module {
+      func.func @main(%a: tensor<2x3xf32>, %b: tensor<2x3xf32>) -> tensor<2x3xf32> {
+        %v = stablehlo.subtract %a, %b : tensor<2x3xf32>
+        return %v : tensor<2x3xf32>
+      }
+    }
+    """
+    client = rv.XlaClient.cpu()
+    exe = client.compile_stablehlo(text)
+    a = rv.Tensor.from_numpy(np.arange(6, dtype=np.float32).reshape(3, 2)).t()
+    b = rv.Tensor.ones((2, 3))
+    assert exe.inputs == [a.spec(), b.spec()] and exe.outputs == [a.spec()]
+    np.testing.assert_array_equal(exe(a, b).numpy(), a.numpy() - 1)
+    np.testing.assert_array_equal(exe.run(b, a).numpy(), 1 - a.numpy())
+    with pytest.raises(ValueError, match="input 1"):
+        exe(a, b.astype("int32"))
+    with pytest.raises(RuntimeError, match="PJRT"):
+        client.compile_stablehlo("invalid mlir")
+
+
+def test_stablehlo_roundtrip():
+    x = rv.Tensor([1, -2, 3], dtype="int32")
+    p = rv.make_ir(lambda x: [x, x.square(), x.astype("float64")], x)
+    exe = rv.XlaClient.cpu().compile_stablehlo(p.stablehlo_ir())
+    assert exe.inputs == p.inputs and exe.outputs == p.outputs
+    ys = exe(x)
+    assert isinstance(ys, tuple)
+    for y, expected in zip(ys, p(x), strict=True):
+        np.testing.assert_array_equal(y.numpy(), expected.numpy())
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_compiled_loss_and_gradient(platform):
+    # Same inputs as crates/rivet-xla/tests/end_to_end.rs.
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    w = rv.Tensor([[1, 2], [-1, 0], [0.5, -1]], dtype="float32")
+    x = rv.Tensor([[1, 2, 3], [-2, 1, 0]], dtype="float32")
+
+    def forward(t):
+        return rv.value_and_grad(lambda v: (v @ w).square().sum(), t)
+
+    program = rv.make_ir(forward, x)
+    executables = [
+        client.compile(program),
+        client.compile_frozen(program.freeze()),
+        client.compile_stablehlo(program.stablehlo_ir()),
+    ]
+    del program
+    for t in (x, -x):
+        # Independent analytic reference for the squared Frobenius norm.
+        product = t.numpy() @ w.numpy()
+        expected = (np.square(product).sum(), 2 * product @ w.numpy().T)
+        for fn in (forward, *executables):
+            actual = fn(t)
+            assert isinstance(actual, tuple)
+            for y, ref in zip(actual, expected, strict=True):
+                assert y.numpy().dtype == ref.dtype
+                np.testing.assert_array_equal(y.numpy(), ref)

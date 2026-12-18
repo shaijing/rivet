@@ -1,0 +1,18 @@
+[package]
+name = "rivet-xla"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "OpenXLA execution of Rivet StableHLO programs via PJRT"
+
+[features]
+cuda-13 = ["ryft-pjrt/cuda-13", "rivet-core/cuda"]
+
+[dependencies]
+rivet-core.workspace = true
+ryft-pjrt = "=0.0.3"
+prost = "0.14"
+half = { workspace = true, features = ["bytemuck"] }
+bytemuck = "1"
+thiserror.workspace = true

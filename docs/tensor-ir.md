@@ -119,6 +119,9 @@ results. Run `python -m pytest tests/test_stablehlo.py` with those
 packages installed to include it. Rivet does not load a PJRT plugin
 or compile code during export.
 
+For explicit native compilation and execution on CPU or CUDA 13, see the
+[optional rivet-xla runtime](../crates/rivet-xla/README.md).
+
 ## Coverage and limits
 
 Inspect `OpId::Sin.primitive().ir_kind` or `rv.Primitive("sin").ir_kind`.

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from . import _rivet
 from ._datasets import (
     ArrowDataset,
     Dataset,
@@ -168,6 +169,15 @@ __all__ = [
     "vision",
     "vjp",
 ]
+
+
+if TYPE_CHECKING or hasattr(_rivet, "XlaClient"):
+    if TYPE_CHECKING:
+        from ._tensor import XlaClient, XlaExecutable
+    else:
+        from ._rivet import XlaClient, XlaExecutable
+
+    __all__ += ["XlaClient", "XlaExecutable"]
 
 
 def __getattr__(name: str) -> Any:

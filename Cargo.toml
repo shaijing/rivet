@@ -8,6 +8,7 @@ members = [
     "crates/rivet-text",
     "crates/rivet-python",
     "crates/rivet-vision",
+    "crates/rivet-xla",
 ]
 resolver = "3"
 
