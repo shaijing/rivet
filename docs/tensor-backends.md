@@ -202,6 +202,9 @@ and are responsible for their own input validation.
 of `scope` pushes a fresh `TransformFrame` with a unique `TraceId`, including
 when consecutive frames have the same `TransformKind`. `current()` returns a
 snapshot of the top frame or `None`. `depth()` counts visible frames.
+A call to `jet` with a nonempty series adds one `Jet` frame. Python
+reports its kind as `"jet"`. The [Taylor rules](tensor-higher-order.md#jet-tracing-and-dispatch)
+use a separate static strategy exposed as `Primitive.jet_kind`.
 
 ```rust
 use rivet_core::{TransformContext as Context, TransformKind};

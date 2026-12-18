@@ -64,52 +64,56 @@ fn product(x: &Tensor, dx: Tangent, _: &Tensor, axes: &[isize], keep: bool) -> R
         .permute(&inverse)?;
     reduce(x, dx.map(Op::Mul(coeff))?, axes, keep, false)
 }
+macro_rules! reduction_rule {
+    (Linear, $($rule:tt)*) => { local_rule!($($rule)*); };
+    (Recurrence, $($rule:tt)*) => { rule!(Custom, $($rule)*); };
+}
 macro_rules! reduction {
-    ($fun:ident,$one:ident,$all:ident,$keep:ident,$dims:ident) => {
-        rule!(Custom, $one(1, usize), |[x], [dx], a, z| $fun(
+    ($strategy:ident,$fun:ident,$one:ident,$all:ident,$keep:ident,$dims:ident) => {
+        reduction_rule!($strategy, $one(1, usize), |[x], [dx], a, z| $fun(
             x,
             dx,
             &z,
             &[a as isize],
             false
         ));
-        rule!(Custom, $all(1, ()), |[x], [dx], a, z| $fun(
+        reduction_rule!($strategy, $all(1, ()), |[x], [dx], a, z| $fun(
             x,
             dx,
             &z,
             &all_axes(x),
             false
         ));
-        rule!(Custom, $keep(1, usize), |[x], [dx], a, z| $fun(
+        reduction_rule!($strategy, $keep(1, usize), |[x], [dx], a, z| $fun(
             x,
             dx,
             &z,
             &[a as isize],
             true
         ));
-        rule!(Custom, $dims(1, (&[isize], bool)), |[x], [dx], a, z| $fun(
-            x, dx, &z, a.0, a.1
-        ));
+        reduction_rule!($strategy, $dims(1, (&[isize], bool)), |[x], [dx], a, z| {
+            $fun(x, dx, &z, a.0, a.1)
+        });
     };
 }
-reduction!(extreme, Min, MinAll, MinKeepdim, MinDims);
-reduction!(extreme, Max, MaxAll, MaxKeepdim, MaxDims);
-reduction!(product, Prod, ProdAll, ProdKeepdim, ProdDims);
-rule!(Custom, NanMin(1, (usize, bool)), |[x], [dx], a, z| extreme(
+reduction!(Linear, extreme, Min, MinAll, MinKeepdim, MinDims);
+reduction!(Linear, extreme, Max, MaxAll, MaxKeepdim, MaxDims);
+reduction!(Recurrence, product, Prod, ProdAll, ProdKeepdim, ProdDims);
+local_rule!(NanMin(1, (usize, bool)), |[x], [dx], a, z| extreme(
     x,
     dx,
     &z,
     &[a.0 as isize],
     a.1
 ));
-rule!(Custom, NanMax(1, (usize, bool)), |[x], [dx], a, z| extreme(
+local_rule!(NanMax(1, (usize, bool)), |[x], [dx], a, z| extreme(
     x,
     dx,
     &z,
     &[a.0 as isize],
     a.1
 ));
-rule!(Custom, NanSum(1, (usize, bool)), |[x], [dx], a, z| reduce(
+local_rule!(NanSum(1, (usize, bool)), |[x], [dx], a, z| reduce(
     x,
     dx.map(Op::Select {
         mask: x.is_nan()?,
@@ -119,7 +123,7 @@ rule!(Custom, NanSum(1, (usize, bool)), |[x], [dx], a, z| reduce(
     a.1,
     false
 ));
-rule!(Custom, NanMean(1, (usize, bool)), |[x], [dx], a, z| {
+local_rule!(NanMean(1, (usize, bool)), |[x], [dx], a, z| {
     let mask = x.is_nan()?;
     let valid = mask.where_cond(&x.zeros_like()?, &x.ones_like()?)?;
     let count = valid.sum_dims(&[a.0 as isize], a.1)?;
@@ -232,6 +236,32 @@ fn gather(x: &Tensor, dx: Tangent, indices: &Tensor, dim: usize) -> Result<Tange
 }
 macro_rules! indexed {
     ($id:ident,$ty:ty,|$a:ident| $dim:expr) => {
+        impl JetRule<p::$id, [&Tensor; 1], $ty> for Linear {
+            fn apply_jet(
+                op: p::$id,
+                [input]: [&Tensor; 1],
+                $a: $ty,
+                f: TransformFrame,
+                k: usize,
+            ) -> Result<(Tensor, Tensor)> {
+                Context::with_parent(|| {
+                    let x = jet::values(input, f, k)?;
+                    let (z, idx) = bind(op, [&x[0]], $a)?;
+                    let axis = $dim;
+                    let flat = idx.rank() != input.rank();
+                    let i = if flat {
+                        idx.unsqueeze(axis)?
+                    } else {
+                        idx.clone()
+                    };
+                    let ds = x[1..]
+                        .iter()
+                        .map(|d| d.gather(&i, axis)?.reshape(idx.shape()))
+                        .collect::<Result<_>>()?;
+                    Ok((jet::lift(z, ds, f)?, idx))
+                })
+            }
+        }
         impl JvpRule<p::$id, [&Tensor; 1], $ty> for Custom {
             fn apply(
                 op: p::$id,
@@ -256,18 +286,16 @@ indexed!(MaxWithIndices, (usize, bool), |a| a.0);
 indexed!(MedianWithIndices, (usize, bool), |a| a.0);
 indexed!(SortWithIndices, (usize, bool), |a| a.0);
 indexed!(TopKWithIndices, (usize, usize, bool, bool), |a| a.1);
-rule!(Custom, Sort(1, (usize, bool)), |[x], [dx], a, z| gather(
+local_rule!(Sort(1, (usize, bool)), |[x], [dx], a, z| gather(
     x,
     dx,
     &x.argsort(a.0, a.1)?,
     a.0
 ));
-rule!(
-    Custom,
-    TopK(1, (usize, usize, bool, bool)),
-    |[x], [dx], a, z| gather(x, dx, &x.argtopk(a.0, a.1, a.2, a.3)?, a.1)
-);
-rule!(Custom, Median(1, (usize, bool)), |[x], [dx], a, z| gather(
+local_rule!(TopK(1, (usize, usize, bool, bool)), |[x], [dx], a, z| {
+    gather(x, dx, &x.argtopk(a.0, a.1, a.2, a.3)?, a.1)
+});
+local_rule!(Median(1, (usize, bool)), |[x], [dx], a, z| gather(
     x,
     dx,
     &x.median_with_indices(a.0, a.1)?.1,
@@ -294,7 +322,7 @@ formula!(Percentile(1, (f64, usize, bool)), |[x], a| quantile(
 ));
 macro_rules! masked {
     ($id:ident) => {
-        rule!(Custom, $id(2,(Option<&[isize]>,bool)), |[x,m],[dx,_dm],a,z|{
+        local_rule!($id(2,(Option<&[isize]>,bool)), |[x,m],[dx,_dm],a,z|{
             let mask=m.clone();
             let dims=a.0.map(<[_]>::to_vec);
             dx.through(x,move |d|bind(p::$id,[d,&mask],(dims.as_deref(),a.1)))

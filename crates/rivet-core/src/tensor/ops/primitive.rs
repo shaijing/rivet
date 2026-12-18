@@ -33,6 +33,37 @@ impl JvpKind {
     }
 }
 
+/// Static Taylor propagation strategy declared by a built-in primitive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JetKind {
+    /// No tensor operands.
+    Independent,
+    /// The output is locally constant or discrete.
+    Zero,
+    Linear,
+    Bilinear,
+    /// Delegates to other differentiable tensor operations.
+    Composite,
+    /// A primitive-specific typed rule.
+    Recurrence,
+    /// Exclusive mutation cannot consume a traced value.
+    NonDifferentiable,
+}
+
+impl JetKind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Independent => "independent",
+            Self::Zero => "zero",
+            Self::Linear => "linear",
+            Self::Bilinear => "bilinear",
+            Self::Composite => "composite",
+            Self::Recurrence => "recurrence",
+            Self::NonDifferentiable => "non_differentiable",
+        }
+    }
+}
+
 /// Backend-independent operation declared once by define_ops!.
 #[derive(Clone, Copy, Debug)]
 pub struct Primitive {
@@ -42,6 +73,7 @@ pub struct Primitive {
     pub aliases: &'static [&'static str],
     pub family: OpFamily,
     pub kind: OpKind,
+    pub jet_kind: JetKind,
     pub jvp_kind: JvpKind,
     pub schema: OpSchema,
     pub method: &'static str,

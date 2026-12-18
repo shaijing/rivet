@@ -10,6 +10,9 @@ pub struct OpInfo {
 
 // "as" selects the canonical registry key. Aliases only affect name lookup.
 macro_rules! define_ops {
+    (@jet $strategy:ident $override:ident) => { $crate::tensor::ad::$override };
+    (@jet Custom) => { compile_error!("custom JVP requires a static jet strategy") };
+    (@jet $strategy:ident) => { $crate::tensor::ad::$strategy };
     (@signature Typed($kind:ident)) => { Some($crate::KernelSignature::$kind) };
     (@signature NoKernel) => { None };
     (@signature random) => { Some($crate::KernelSignature::Factory) };
@@ -23,8 +26,11 @@ macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
-        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident);)+) => {
+        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident) $(jet($jet:ident))?;)+) => {
         $(
+            impl $crate::tensor::ad::JetRegistration for $crate::primitives::$id {
+                type Jet = $crate::tensor::ops::define_ops!(@jet $strategy $($jet)?);
+            }
             impl $crate::tensor::ad::JvpRegistration for $crate::primitives::$id {
                 type Rule = $crate::tensor::ad::$strategy;
             }
@@ -57,6 +63,7 @@ macro_rules! define_ops {
                     aliases: &[$($($alias),+)?],
                     family: OpFamily::$family,
                     kind: OpKind::$kind,
+                    jet_kind: <$crate::primitives::$id as $crate::tensor::ad::JetRegistration>::JET_KIND,
                     jvp_kind: $crate::JvpKind::$strategy,
                     schema: OpSchema {
                         inputs: OpArity::$arity($($count),+),

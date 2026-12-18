@@ -12,17 +12,17 @@ rule!(Custom, Elu(1, f64), |[x], [dx], a, z| {
     let factor = positive.where_cond(&x.ones_like()?, &z.affine(1., a)?)?;
     dx.map(Op::Mul(factor))
 });
-rule!(Custom, NanToNum(1,(f64,Option<f64>,Option<f64>)), |[x],[dx],a,z|
+local_rule!(NanToNum(1,(f64,Option<f64>,Option<f64>)), |[x],[dx],a,z|
     select(&x.is_finite()?,dx,true));
 rule!(
     Custom,
     MaskedSoftmax(2, usize),
     |[x, m], [dx, _dm], a, z| softmax(x, &z, dx, a, false)
 );
-rule!(Custom, Clamp<T:TensorElement>(1,(T,T)), |[x],[dx],a,z|select(&x.eq(&z)?,dx,true));
+local_rule!(Clamp<T:TensorElement>(1,(T,T)), |[x],[dx],a,z|select(&x.eq(&z)?,dx,true));
 macro_rules! clamp {
     ($($id:ident),+) => {$(
-        rule!(Custom, $id<T:TensorElement>(1,T), |[x],[dx],a,z|select(&x.eq(&z)?,dx,true));
+        local_rule!($id<T:TensorElement>(1,T), |[x],[dx],a,z|select(&x.eq(&z)?,dx,true));
     )+};
 }
 clamp!(MinimumScalar, MaximumScalar, ClampMin, ClampMax);
@@ -34,10 +34,10 @@ fn extremum(x: &Tensor, y: &Tensor, z: &Tensor, dx: Tangent, dy: Tangent) -> Res
         .add(select(&b, dy, true)?)?
         .map(Op::Mul(scale))
 }
-rule!(Custom, Minimum(2, ()), |[x, y], [dx, dy], a, z| extremum(
+local_rule!(Minimum(2, ()), |[x, y], [dx, dy], a, z| extremum(
     x, y, &z, dx, dy
 ));
-rule!(Custom, Maximum(2, ()), |[x, y], [dx, dy], a, z| extremum(
+local_rule!(Maximum(2, ()), |[x, y], [dx, dy], a, z| extremum(
     x, y, &z, dx, dy
 ));
 
@@ -64,13 +64,11 @@ rule!(Custom, Hypot(2, ()), |[x, y], [dx, dy], a, z| {
         .add(expand(y, dy, &z)?.map(Op::Mul(y.clone()))?)?
         .map(Op::Div(safe(&z)?))
 });
-rule!(Custom, Fmod(2, ()), |[x, y], [dx, dy], a, z| expand(
-    x, dx, &z
-)?
-.add(
-    expand(y, dy, &z)?.map(Op::Mul(x.broadcast_div(y)?.trunc()?.neg()?))?
-));
-rule!(Custom, Remainder(2, ()), |[x, y], [dx, dy], a, z| expand(
+local_rule!(Fmod(2, ()), |[x, y], [dx, dy], a, z| expand(x, dx, &z)?
+    .add(
+        expand(y, dy, &z)?.map(Op::Mul(x.broadcast_div(y)?.trunc()?.neg()?))?
+    ));
+local_rule!(Remainder(2, ()), |[x, y], [dx, dy], a, z| expand(
     x, dx, &z
 )?
 .add(
@@ -83,7 +81,7 @@ rule!(Custom, Powi(2, ()), |[x, y], [dx, _dy], a, z| {
     expand(x, dx, &z)?.map(Op::Mul(zero.where_cond(&z.zeros_like()?, &coeff)?))
 });
 
-rule!(Custom, NormL1(1, ()), |[x], [dx], a, z| reduce(
+local_rule!(NormL1(1, ()), |[x], [dx], a, z| reduce(
     x,
     dx.map(Op::Mul(x.sign()?))?,
     &all_axes(x),
@@ -146,7 +144,7 @@ formula!(Cov(1, (usize, usize)), |[x], a| {
     }
 });
 
-rule!(Custom, Dequantize(3,(Option<isize>,DType)), |[x,s,q],[_dx,ds,_dq],a,z| {
+local_rule!(Dequantize(3,(Option<isize>,DType)), |[x,s,q],[_dx,ds,_dq],a,z| {
     let coeff=x.dequantize(&s.ones_like()?,q,a.0,a.1)?;
     let mut dims=vec![1;x.rank()];
     if let Some(axis)=a.0 {let i=x.normalize_axis(axis)?;dims[i]=x.dim(i)?;}
@@ -165,18 +163,39 @@ impl JvpRule<p::QuantizeDynamic, [&Tensor; 1], Option<isize>> for Custom {
         if x.elem_count() == 0 {
             return Ok((codes, scale, zero));
         }
-        let axis = axis.map(|a| x.normalize_axis(a)).transpose()?;
-        let dims: Vec<_> = all_axes(x)
-            .into_iter()
-            .filter(|&d| Some(d as usize) != axis)
-            .collect();
-        let x = x.to_dtype(DType::F64)?;
-        let hi = x.max_dims(&dims, false)?.clamp_min(0f64)?;
-        let lo = x.min_dims(&dims, false)?.clamp_max(0f64)?;
-        let span = hi.sub(&lo)?;
-        let ds = span
-            .eq(&span.zeros_like()?)?
-            .where_cond(&span.zeros_like()?, &span.affine(1. / 255., 0.)?)?;
+        let ds = calibration(x, axis)?;
         Ok((codes, scale.lift_ad(frame, ds.split_ad(frame).1)?, zero))
     }
+}
+
+impl JetRule<p::QuantizeDynamic, [&Tensor; 1], Option<isize>> for Recurrence {
+    fn apply_jet(
+        op: p::QuantizeDynamic,
+        [x]: [&Tensor; 1],
+        axis: Option<isize>,
+        f: TransformFrame,
+        _: usize,
+    ) -> Result<(Tensor, Tensor, Tensor)> {
+        let (codes, scale, zero) = Context::with_parent(|| bind(op, [jet::split(x, f).0], axis))?;
+        if x.elem_count() == 0 {
+            return Ok((codes, scale, zero));
+        }
+        Ok((codes, jet::rebase(scale, &calibration(x, axis)?, f)?, zero))
+    }
+}
+
+fn calibration(x: &Tensor, axis: Option<isize>) -> Result<Tensor> {
+    let axis = axis.map(|a| x.normalize_axis(a)).transpose()?;
+    let dims: Vec<_> = all_axes(x)
+        .into_iter()
+        .filter(|&d| Some(d as usize) != axis)
+        .collect();
+    let x = x.to_dtype(DType::F64)?;
+    let hi = x.max_dims(&dims, false)?.clamp_min(0f64)?;
+    let lo = x.min_dims(&dims, false)?.clamp_max(0f64)?;
+    let span = hi.sub(&lo)?;
+    let ds = span
+        .eq(&span.zeros_like()?)?
+        .where_cond(&span.zeros_like()?, &span.affine(1. / 255., 0.)?)?;
+    Ok(ds)
 }

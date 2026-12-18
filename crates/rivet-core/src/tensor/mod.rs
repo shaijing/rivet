@@ -118,7 +118,7 @@ impl TensorRepr {
         loop {
             match repr {
                 Self::Concrete(value) => return value,
-                Self::Tracer(t) => repr = &t.primal.0.repr,
+                Self::Tracer(t) => repr = &t.primal().0.repr,
             }
         }
     }

@@ -580,7 +580,7 @@ class _OpInfo(_OpSchema):
     function_bound: bool
     uses_kernel_dispatch: bool
 
-type _TransformKind = Literal["jvp", "vjp", "vmap"]
+type _TransformKind = Literal["jvp", "vjp", "vmap", "jet"]
 
 class TransformFrame:
     @property
@@ -602,6 +602,10 @@ class Primitive:
     def __init__(self, name: _OpName) -> None: ...
     @property
     def name(self) -> _OpId: ...
+    @property
+    def jet_kind(self) -> Literal[
+        "independent", "zero", "linear", "bilinear", "composite", "recurrence", "non_differentiable"
+    ]: ...
     @property
     def jvp_kind(self) -> Literal[
         "independent", "zero", "linear", "bilinear", "composite", "custom", "non_differentiable"

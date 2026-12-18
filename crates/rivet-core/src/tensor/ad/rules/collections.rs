@@ -246,3 +246,156 @@ impl JvpRule<p::Histogram, (&Tensor, Option<&Tensor>), (usize, Option<(f64, f64)
         })
     }
 }
+
+fn bases<'a>(xs: &[&'a Tensor], f: TransformFrame) -> Vec<&'a Tensor> {
+    xs.iter().map(|x| jet::split(x, f).0).collect()
+}
+
+impl JetRule<p::Meshgrid, &[&Tensor], GridIndexing> for Recurrence {
+    fn apply_jet(
+        op: p::Meshgrid,
+        xs: &[&Tensor],
+        a: GridIndexing,
+        f: TransformFrame,
+        _: usize,
+    ) -> Result<Vec<Tensor>> {
+        let out = Context::with_parent(|| bind(op, bases(xs, f).as_slice(), a))?;
+        let xy = a == GridIndexing::XY && xs.len() > 1;
+        out.into_iter()
+            .enumerate()
+            .map(|(i, z)| {
+                let axis = if xy && i < 2 { 1 - i } else { i };
+                let mut dims = vec![1; xs.len()];
+                dims[axis] = xs[i].dim(0)?;
+                let expanded = xs[i].reshape(dims)?.broadcast_as(z.shape())?;
+                jet::rebase(z, &expanded, f)
+            })
+            .collect()
+    }
+}
+impl<T: TensorElement> JetRule<p::StackPadded, &[&Tensor], (&[usize], T)> for Recurrence {
+    fn apply_jet(
+        op: p::StackPadded,
+        xs: &[&Tensor],
+        a: (&[usize], T),
+        f: TransformFrame,
+        _: usize,
+    ) -> Result<Tensor> {
+        let z = Context::with_parent(|| bind(op, bases(xs, f).as_slice(), a))?;
+        jet::rebase(z, &padded(xs, a.0, PaddingSide::Right)?, f)
+    }
+}
+impl<T: TensorElement> JetRule<p::PadSequence, &[&Tensor], (T, PaddingSide)> for Recurrence {
+    fn apply_jet(
+        op: p::PadSequence,
+        xs: &[&Tensor],
+        a: (T, PaddingSide),
+        f: TransformFrame,
+        _: usize,
+    ) -> Result<(Tensor, Tensor)> {
+        let (z, lens) = Context::with_parent(|| bind(op, bases(xs, f).as_slice(), a))?;
+        let out = padded(xs, &z.dims()[1..], a.1)?;
+        Ok((jet::rebase(z, &out, f)?, lens))
+    }
+}
+
+impl JetRule<p::LayerNorm, (&Tensor, Option<&Tensor>, Option<&Tensor>), (&[usize], f64)>
+    for Recurrence
+{
+    fn apply_jet(
+        op: p::LayerNorm,
+        (x, w, b): (&Tensor, Option<&Tensor>, Option<&Tensor>),
+        a: (&[usize], f64),
+        f: TransformFrame,
+        _: usize,
+    ) -> Result<Tensor> {
+        let z = Context::with_parent(|| {
+            bind(
+                op,
+                (
+                    jet::split(x, f).0,
+                    w.map(|t| jet::split(t, f).0),
+                    b.map(|t| jet::split(t, f).0),
+                ),
+                a,
+            )
+        })?;
+        jet::rebase(z, &features(x, w, b, a, true)?, f)
+    }
+}
+impl JetRule<p::RmsNorm, (&Tensor, Option<&Tensor>), (&[usize], f64)> for Recurrence {
+    fn apply_jet(
+        op: p::RmsNorm,
+        (x, w): (&Tensor, Option<&Tensor>),
+        a: (&[usize], f64),
+        f: TransformFrame,
+        _: usize,
+    ) -> Result<Tensor> {
+        let z = Context::with_parent(|| {
+            bind(op, (jet::split(x, f).0, w.map(|t| jet::split(t, f).0)), a)
+        })?;
+        jet::rebase(z, &features(x, w, None, a, false)?, f)
+    }
+}
+
+fn weighted(
+    z: Tensor,
+    w: Option<&Tensor>,
+    f: TransformFrame,
+    apply: impl Fn(&Tensor) -> Result<Tensor>,
+) -> Result<Tensor> {
+    let Some(w) = w else { return Ok(z) };
+    match jet::split(w, f).1 {
+        jet::TaylorSeries::Zero => Ok(z),
+        jet::TaylorSeries::Dense(ts) => {
+            jet::lift(z, ts.iter().map(apply).collect::<Result<_>>()?, f)
+        }
+    }
+}
+impl JetRule<p::BinCount, (&Tensor, Option<&Tensor>), (usize, usize)> for Recurrence {
+    fn apply_jet(
+        op: p::BinCount,
+        (x, w): (&Tensor, Option<&Tensor>),
+        a: (usize, usize),
+        f: TransformFrame,
+        _: usize,
+    ) -> Result<Tensor> {
+        Context::with_parent(|| {
+            let data = jet::split(x, f).0;
+            let z = bind(op, (data, w.map(|v| jet::split(v, f).0)), a)?;
+            weighted(z, w, f, |d| data.bincount(a.0, Some(d), a.1))
+        })
+    }
+}
+impl JetRule<p::Histogram, (&Tensor, Option<&Tensor>), (usize, Option<(f64, f64)>)> for Recurrence {
+    fn apply_jet(
+        op: p::Histogram,
+        (x, w): (&Tensor, Option<&Tensor>),
+        a: (usize, Option<(f64, f64)>),
+        f: TransformFrame,
+        _: usize,
+    ) -> Result<(Tensor, Tensor)> {
+        let (counts, edges) = Context::with_parent(|| {
+            let data = jet::split(x, f).0;
+            let (z, e) = bind(op, (data, w.map(|v| jet::split(v, f).0)), a)?;
+            Ok::<_, crate::Error>((
+                weighted(z, w, f, |d| Ok(data.histogram(a.0, a.1, Some(d))?.0))?,
+                e,
+            ))
+        })?;
+        if a.1.is_some() || x.trace_frame() != Some(f) {
+            return Ok((counts, edges));
+        }
+        let finite = x.mask_select(&x.is_finite()?)?;
+        if finite.elem_count() == 0 {
+            return Ok((counts, edges));
+        }
+        let t = Tensor::linspace(0f64, 1., a.0 + 1, true, x.device())?;
+        let lo = finite.min_all()?.to_dtype(DType::F64)?;
+        let hi = finite.max_all()?.to_dtype(DType::F64)?;
+        let curve = lo
+            .broadcast_mul(&t.affine(-1., 1.)?)?
+            .add(&hi.broadcast_mul(&t)?)?;
+        Ok((counts, jet::rebase(edges, &curve, f)?))
+    }
+}

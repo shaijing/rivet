@@ -13,7 +13,7 @@ crate::tensor::ops::define_ops! { Spectral;
     205: Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear);
     206: Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear);
     207: Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear);
-    208: Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op, Structured jvp(Custom);
+    208: Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op, Structured jvp(Custom) jet(Recurrence);
 }
 
 /// Scaling of a forward or inverse transform of length n.

@@ -19,9 +19,9 @@ pub use tensor::ad::{
     jet_with_options, jvp, linearize, value_and_grad, vjp,
 };
 pub use tensor::ops::{
-    BinaryOp, CmpOp, InferOptions, JvpKind, OpArity, OpFamily, OpId, OpInfo, OpKind, OpOutput,
-    OpParams, OpScalar, OpSchema, OutputSpec, PRIMITIVES, Primitive, PrimitiveId, PrimitiveOp,
-    ReduceOp, UnaryOp, bind, primitives,
+    BinaryOp, CmpOp, InferOptions, JetKind, JvpKind, OpArity, OpFamily, OpId, OpInfo, OpKind,
+    OpOutput, OpParams, OpScalar, OpSchema, OutputSpec, PRIMITIVES, Primitive, PrimitiveId,
+    PrimitiveOp, ReduceOp, UnaryOp, bind, primitives,
 };
 pub use tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, DeviceLocation, ExactOutput,

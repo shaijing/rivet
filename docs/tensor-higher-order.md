@@ -73,12 +73,48 @@ a vector of output structures ordered by degree. Every input has the same
 order. Each term matches the corresponding primal shape, dtype and device.
 An empty series evaluates only the primal.
 
-Linear rules propagate each derivative separately. Bilinear rules use
-binomial convolution. Division, powers, exponentials, logarithms,
-trigonometric functions and several activations have direct coefficient
-recurrences. Other rules compose through shared nested JVP layers. At
-high orders those paths can be expensive. Derivatives and factorials can
-overflow, especially in low precision. Use F64 for numerical checks.
+### Jet tracing and dispatch
+
+A nonempty series installs one `TransformKind::Jet` frame regardless of
+order. Each active tensor carries a `JetTracer` with its primal and a
+`TaylorSeries` of derivatives. Constants have a symbolic zero series.
+Calling `primal()` removes the entire current Jet layer while preserving
+outer transformations. Nested invocations have separate frame IDs.
+
+The typed `bind` path dispatches to the primitive's static `JetRule`.
+Inspect it with `OpId::Exp.primitive().jet_kind` or
+`rv.Primitive("exp").jet_kind`.
+In `define_ops!`, a primitive with `jvp(Custom)` must also declare its
+Taylor strategy. For example, `exp` declares `jvp(Custom) jet(Recurrence)`,
+`gather` uses `jet(Linear)`, and `einsum` uses `jet(Composite)`. Other
+strategies inherit the matching Taylor policy unless explicitly overridden.
+The compiler checks the typed rule for the actual input, parameter and
+output types. Taylor dispatch never starts a JVP. An explicit outer
+`jvp` or `grad` can still differentiate the coefficient computations.
+
+| Rust strategy | Python value | Count | Series propagation |
+| --- | --- | ---: | --- |
+| `Linear` | `linear` | 140 | Apply the local linear map to each term, with masks, selection indices and tie weights taken at the primal. |
+| `Bilinear` | `bilinear` | 12 | Combine both operands by binomial convolution. |
+| `Recurrence` | `recurrence` | 105 | Use a primitive-specific recurrence or Taylor identity and retain the backend primal. |
+| `Composite` | `composite` | 28 | Decompose into operations that each propagate their own series. |
+| `Zero` | `zero` | 63 | Discard perturbations for locally constant or discrete outputs. |
+| `Independent` | `independent` | 14 | Evaluate without tensor inputs. |
+| `NonDifferentiable` | `non_differentiable` | 19 | Reject traced operands for exclusive updates. |
+
+For a known slope, the rule integrates its Taylor series multiplied by
+the derivative of the input curve. Products reduce a balanced tree of
+polynomials, so repeated zero factors retain their mixed terms. Convolution
+uses a binomial sum over the signal and kernel, adding the bias once per
+order. Matrix solves subtract all known lower-order products before solving
+with the primal matrix. QR, SVD and symmetric eigendecomposition enforce
+orthogonality at every order. Determinants use Jacobi's identity and switch
+to a characteristic polynomial recurrence when inversion reports a singular
+pivot. The latter can lose precision for large matrices.
+
+Derivatives and factorials can overflow, especially in low precision.
+Use F64 for numerical checks. Operation support still depends on the
+backend of every constituent primitive.
 
 ## Review of primitive rules
 

@@ -10,7 +10,7 @@ crate::tensor::ops::define_ops! { Matmul;
     /// row-major contiguous tensor.
     0: Matmul => Tensor::matmul, Kernel, Fixed(2) -> Tensor [] => matmul, Typed(Structured), auto jvp(Bilinear);
     /// Computes the Frobenius/L2 norm of all elements.
-    9: Norm => Tensor::norm, Kernel, Fixed(1) -> Tensor [] => norm, Typed(Structured), auto jvp(Custom);
+    9: Norm => Tensor::norm, Kernel, Fixed(1) -> Tensor [] => norm, Typed(Structured), auto jvp(Custom) jet(Recurrence);
     /// Computes the dot product of two same-shaped floating-point vectors.
     10: Dot => Tensor::dot, Kernel, Fixed(2) -> Tensor [] => dot, Typed(Structured), auto jvp(Bilinear);
     11: Mv => Tensor::mv, Composite, Fixed(2) -> Tensor [] => mv, NoKernel jvp(Composite);

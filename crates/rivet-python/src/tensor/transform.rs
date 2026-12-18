@@ -16,6 +16,7 @@ impl PyTransformFrame {
     #[getter]
     fn kind(&self) -> &'static str {
         match self.0.kind {
+            TransformKind::Jet => "jet",
             TransformKind::Jvp => "jvp",
             TransformKind::Vjp => "vjp",
             TransformKind::Vmap => "vmap",
@@ -43,10 +44,15 @@ impl PyTransformContext {
     #[staticmethod]
     fn scope(kind: &str, run: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let kind = match kind {
+            "jet" => TransformKind::Jet,
             "jvp" => TransformKind::Jvp,
             "vjp" => TransformKind::Vjp,
             "vmap" => TransformKind::Vmap,
-            _ => return Err(PyValueError::new_err("expected 'jvp', 'vjp' or 'vmap'")),
+            _ => {
+                return Err(PyValueError::new_err(
+                    "expected 'jet', 'jvp', 'vjp' or 'vmap'",
+                ));
+            }
         };
         TransformContext::scope(kind, || run.call0().map(Bound::unbind))
     }

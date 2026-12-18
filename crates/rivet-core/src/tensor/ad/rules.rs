@@ -7,75 +7,46 @@ use crate::{
 };
 
 use super::jet;
-// Select a direct coefficient recurrence at compile time. Other rules
-// consume the shared directional prefixes through their normal JVP.
-macro_rules! series_rule {
-    (Linear,$id:ident,$op:ident,$inputs:ident,$arg:ident,[$($x:ident),+],[$($dx:ident),+],$out:ident,$body:expr) => {
-        if Context::series_order()>1 {
-            return Context::outside_series(|frames|jet::linear($inputs,frames,
-                |xs| bind($op,xs,$arg),
-                |[$($x),+],[$($dx),+],$out| {
-                    let _=(&[$($x),+],&$out);
-                    $body
-                }
-            ));
+use super::{JetRule, Recurrence};
+
+// Only the linear differential expression is shared with JVP. Nonlinear
+// Taylor rules are defined separately in jet, never inside JVP dispatch.
+macro_rules! jet_rule {
+    (Linear, $id:ident $(<$generic:ident: $bound:path>)? ($n:literal, $params:ty),
+        |[$($x:ident),+], [$($dx:ident),+], $arg:ident, $out:ident| $body:expr $(,)?) => {
+        impl<'a $(, $generic: $bound)?> JetRule<p::$id, [&'a Tensor; $n], $params> for Linear {
+            fn apply_jet(op: p::$id, inputs: [&'a Tensor; $n], $arg: $params,
+                         frame: TransformFrame, order: usize) -> Result<Tensor> {
+                Context::with_parent(|| jet::linear(inputs, frame, order,
+                    |xs| bind(op, xs, $arg),
+                    |[$($x),+], [$($dx),+], $out| {
+                        let _ = (&[$($x),+], &$out);
+                        $body
+                    },
+                ))
+            }
         }
     };
-    (Bilinear,$id:ident,$op:ident,$inputs:ident,$arg:ident,$($rest:tt)*) => {
-        if Context::series_order()>1{
-            return Context::outside_series(|frames|{
-                let x=jet::unpack($inputs[0],frames)?;
-                let y=jet::unpack($inputs[1],frames)?;
-                jet::pack(jet::bilinear(&x,&y,|u,v|bind($op,[u,v],$arg))?,frames)
-            });
+    (Bilinear, $id:ident ($n:literal, $params:ty), $($rest:tt)*) => {
+        impl JetRule<p::$id, [&Tensor; 2], $params> for Bilinear {
+            fn apply_jet(op: p::$id, [x,y]: [&Tensor; 2], params: $params,
+                         frame: TransformFrame, order: usize) -> Result<Tensor> {
+                Context::with_parent(|| {
+                    let x = jet::values(x, frame, order)?;
+                    let y = jet::values(y, frame, order)?;
+                    jet::attach(jet::bilinear(&x, &y, |u,v| bind(op,[u,v],params))?, frame)
+                })
+            }
         }
     };
-    (Custom,Div,$op:ident,$inputs:ident,$arg:ident,$($rest:tt)*)=>{
-        if Context::series_order()>1{
-            return Context::outside_series(|frames|{
-                let x=jet::unpack($inputs[0],frames)?;
-                let y=jet::unpack($inputs[1],frames)?;
-                jet::pack(jet::divide(&x,&y)?,frames)
-            });
-        }
-    };
-    (Custom,$id:ident,$op:ident,$inputs:ident,$arg:ident,$($rest:tt)*)=>{
-        series_unary!($id,$op,$inputs,$arg);
-    };
-}
-macro_rules! series_unary {
-    (@run $inputs:ident,|$x:ident| $expr:expr)=>{
-        if Context::series_order()>1{
-            return Context::outside_series(|frames|{
-                let $x=jet::unpack($inputs[0],frames)?;
-                jet::pack($expr?,frames)
-            });
-        }
-    };
-    (Tan,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::quadratic_slope(&x,x[0].tan()?,[1.,0.,1.]));};
-    (Tanh,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::quadratic_slope(&x,x[0].tanh()?,[1.,0.,-1.]));};
-    (Sigmoid,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::sigmoid(&x));};
-    (Softplus,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::softplus(&x));};
-    (Silu,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::silu(&x));};
-    (Sin,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::sincos(&x,false,false));};
-    (Cos,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::sincos(&x,true,false));};
-    (Sinh,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::sincos(&x,false,true));};
-    (Cosh,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::sincos(&x,true,true));};
-    (Exp,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::exp(&x,false));};
-    (Expm1,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::exp(&x,true));};
-    (Log,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::log(&x,false));};
-    (Log1p,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::log(&x,true));};
-    (Powf,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::power(&x,$a,x[0].powf($a)?));};
-    (PowiScalar,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::power(&x,$a as f64,x[0].powi_scalar($a)?));};
-    (Recip,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::power(&x,-1.,x[0].recip()?));};
-    (Sqrt,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::power(&x,0.5,x[0].sqrt()?));};
-    (Rsqrt,$op:ident,$xs:ident,$a:ident)=>{series_unary!(@run $xs,|x|jet::power(&x,-0.5,x[0].rsqrt()?));};
-    ($id:ident,$op:ident,$xs:ident,$a:ident)=>{};
+    (Custom, $($rest:tt)*) => {};
 }
 
 macro_rules! rule {
     ($strategy:ident, $id:ident $(<$generic:ident: $bound:path>)? ($n:literal, $params:ty),
         |[$($x:ident),+], [$($dx:ident),+], $arg:ident, $out:ident| $body:expr $(,)?) => {
+        jet_rule!($strategy, $id $(<$generic: $bound>)? ($n, $params),
+            |[$($x),+], [$($dx),+], $arg, $out| $body);
         impl<'a $(, $generic: $bound)?> JvpRule<p::$id, [&'a Tensor; $n], $params> for $strategy {
             fn apply(
                 op: p::$id,
@@ -83,7 +54,6 @@ macro_rules! rule {
                 $arg: $params,
                 frame: TransformFrame,
             ) -> Result<Tensor> {
-                series_rule!($strategy,$id,op,inputs,$arg,[$($x),+],[$($dx),+],$out,$body);
                 let [$(($x, $dx)),+] = inputs.map(|v| v.split_ad(frame));
                 let (value, tangent) = Context::with_parent(|| -> Result<_> {
                     let $out = bind(op, [$($x),+], $arg)?;
@@ -91,6 +61,32 @@ macro_rules! rule {
                     Ok(($out, tangent?))
                 })?;
                 value.lift_ad(frame, tangent)
+            }
+        }
+    };
+}
+
+// Fixed selections, masks and piecewise affine operators have no
+// cross-order terms. Apply their local linear map to each coefficient.
+macro_rules! local_rule {
+    ($($rule:tt)*) => {
+        rule!(Custom, $($rule)*);
+        jet_rule!(Linear, $($rule)*);
+    };
+}
+
+// Evaluate a Taylor identity while preserving the backend's exact primal.
+macro_rules! taylor {
+    ($id:ident $(<$generic:ident: $bound:path>)? ($n:literal, $params:ty),
+        |[$($x:ident),+], $arg:ident, $z:ident, $f:ident, $k:ident| $body:expr $(,)?) => {
+        impl<'a $(, $generic: $bound)?> JetRule<p::$id, [&'a Tensor; $n], $params> for Recurrence {
+            fn apply_jet(op: p::$id, inputs: [&'a Tensor; $n], $arg: $params,
+                         $f: TransformFrame, $k: usize) -> Result<Tensor> {
+                let $z = Context::with_parent(|| bind(op, inputs.map(|x| jet::split(x, $f).0), $arg))?;
+                let [$($x),+] = inputs;
+                let _ = (&[$($x),+], &$z, $k);
+                let result: Result<Tensor> = $body;
+                jet::rebase($z, &result?, $f)
             }
         }
     };
@@ -221,8 +217,7 @@ unary! {
         s.mul(&x.mul(&s.affine(-1., 1.)?)?.affine(1., 1.)?)?
     };
     Erf |x, z| x.square()?.neg()?.exp()?.affine(std::f64::consts::FRAC_2_SQRT_PI, 0.)?;
-    Abs |x, z| x.sign()?;
-    Relu |x, z| x.gt(&x.zeros_like()?)?.to_dtype(x.dtype())?;
+
     GeluErf |x, z| {
         let cdf = x.affine(std::f64::consts::FRAC_1_SQRT_2, 0.)?.erf()?.affine(0.5, 0.5)?;
         cdf.add(&x.mul(&x.square()?.affine(-0.5, 0.)?.exp()?)?.affine(1./std::f64::consts::TAU.sqrt(), 0.)?)?
@@ -235,9 +230,9 @@ unary! {
         t.add(&x.mul(&dt)?)?.affine(0.5, 0.5)?
     };
 }
-rule!(Custom, Deg2Rad(1, ()), |[x], [dx], a, z| dx
+local_rule!(Deg2Rad(1, ()), |[x], [dx], a, z| dx
     .map(Op::Scale(1f64.to_radians())));
-rule!(Custom, Rad2Deg(1, ()), |[x], [dx], a, z| dx
+local_rule!(Rad2Deg(1, ()), |[x], [dx], a, z| dx
     .map(Op::Scale(1f64.to_degrees())));
 
 macro_rules! reshape {
@@ -520,24 +515,43 @@ macro_rules! var_mean {
 var_mean!(VarMean, usize, |a| (&[a as isize], false, 1));
 var_mean!(VarMeanDims, (&[isize], bool, usize), |a| a);
 
-rule!(
-    Custom,
-    WhereCond(3, ()),
-    |[mask, x, y], [_dm, dx, dy], a, z| {
-        math::expand(x, dx, &z)?
-            .map(Op::Select {
-                mask: mask.clone(),
-                left: true,
-            })?
-            .add(math::expand(y, dy, &z)?.map(Op::Select {
-                mask: mask.clone(),
-                left: false,
-            })?)
-    }
-);
+local_rule!(WhereCond(3, ()), |[mask, x, y], [_dm, dx, dy], a, z| {
+    math::expand(x, dx, &z)?
+        .map(Op::Select {
+            mask: mask.clone(),
+            left: true,
+        })?
+        .add(math::expand(y, dy, &z)?.map(Op::Select {
+            mask: mask.clone(),
+            left: false,
+        })?)
+});
 
 macro_rules! join {
     ($id:ident, $stack:literal) => {
+        impl JetRule<p::$id, &[&Tensor], usize> for Linear {
+            fn apply_jet(
+                op: p::$id,
+                inputs: &[&Tensor],
+                axis: usize,
+                frame: TransformFrame,
+                order: usize,
+            ) -> Result<Tensor> {
+                Context::with_parent(|| {
+                    let columns = inputs
+                        .iter()
+                        .map(|x| jet::values(x, frame, order))
+                        .collect::<Result<Vec<_>>>()?;
+                    let mut row = Vec::with_capacity(order + 1);
+                    for i in 0..=order {
+                        let args: Vec<_> = columns.iter().map(|xs| &xs[i]).collect();
+                        row.push(bind(op, args.as_slice(), axis)?);
+                    }
+                    jet::attach(row, frame)
+                })
+            }
+        }
+
         impl JvpRule<p::$id, &[&Tensor], usize> for Linear {
             fn apply(
                 op: p::$id,
@@ -580,6 +594,32 @@ join!(Stack, true);
 
 macro_rules! split {
     ($id:ident, $params:ty) => {
+        impl JetRule<p::$id, [&Tensor; 1], $params> for Linear {
+            fn apply_jet(
+                op: p::$id,
+                [x]: [&Tensor; 1],
+                a: $params,
+                frame: TransformFrame,
+                order: usize,
+            ) -> Result<Vec<Tensor>> {
+                Context::with_parent(|| {
+                    let mut rows = Vec::new();
+                    for (i, t) in jet::values(x, frame, order)?.iter().enumerate() {
+                        let parts = bind(op, [t], a)?;
+                        if i == 0 {
+                            rows.resize_with(parts.len(), || Vec::with_capacity(order + 1));
+                        }
+                        for (row, part) in rows.iter_mut().zip(parts) {
+                            row.push(part);
+                        }
+                    }
+                    rows.into_iter()
+                        .map(|row| jet::attach(row, frame))
+                        .collect()
+                })
+            }
+        }
+
         impl JvpRule<p::$id, [&Tensor; 1], $params> for Linear {
             fn apply(
                 op: p::$id,
@@ -622,7 +662,7 @@ rule!(Linear, Flip(1, &[usize]), |[x], [dx], a, z| dx
     .map(Op::Flip(a.to_vec())));
 rule!(Linear, Cumsum(1, usize), |[x], [dx], a, z| dx
     .map(Op::Cumsum(a)));
-rule!(Custom, LeakyRelu(1, f64), |[x], [dx], a, z| {
+local_rule!(LeakyRelu(1, f64), |[x], [dx], a, z| {
     let positive = x.gt(&x.zeros_like()?)?.to_dtype(x.dtype())?;
     dx.map(Op::Mul(positive.affine(1. - a, a)?))
 });
@@ -637,6 +677,7 @@ rule!(Custom, Norm(1, ()), |[x], [dx], a, z| {
 // differentiate an equivalent expression made of smaller primitives.
 macro_rules! formula {
     ($id:ident ($n:literal, $params:ty), |[$($x:ident),+], $arg:ident| $body:expr $(,)?) => {
+        taylor!($id($n, $params), |[$($x),+], $arg, z, f, k| $body);
         impl JvpRule<p::$id, [&Tensor; $n], $params> for Custom {
             fn apply(
                 op: p::$id,
@@ -660,3 +701,8 @@ mod math;
 mod matrix;
 mod reductions;
 mod spatial;
+
+local_rule!(Abs(1, ()), |[x], [dx], a, z| dx.map(Op::Mul(x.sign()?)));
+local_rule!(Relu(1, ()), |[x], [dx], a, z| dx
+    .map(Op::Mul(x.gt(&x.zeros_like()?)?.to_dtype(x.dtype())?)));
+mod taylor;

@@ -8,8 +8,8 @@ use crate::OpParams;
 use crate::{Error, Result};
 
 crate::tensor::ops::define_ops! { Spatial;
-    175: MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op, Structured jvp(Custom);
-    176: AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured jvp(Custom);
+    175: MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence);
+    176: AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured jvp(Custom) jet(Recurrence);
     177: Interpolate1d => Tensor::interpolate1d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op, Structured jvp(Linear);
     178: Interpolate2d => Tensor::interpolate2d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op, Structured jvp(Linear);
     179: UpsampleNearest1d => Tensor::upsample_nearest1d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op, NoKernel jvp(Composite);
@@ -19,11 +19,11 @@ crate::tensor::ops::define_ops! { Spatial;
     193: AvgPool2d => Tensor::avg_pool2d, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op, Structured jvp(Linear);
     194: AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured jvp(Linear);
     195: UpsampleBilinear2d => Tensor::upsample_bilinear2d, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op, NoKernel jvp(Composite);
-    196: GridSample2d => Tensor::grid_sample_2d, Kernel, Fixed(2) -> Tensor [options] => spatial_op, Structured jvp(Custom);
-    197: Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom);
-    198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom);
-    199: ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom);
-    200: ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom);
+    196: GridSample2d => Tensor::grid_sample_2d, Kernel, Fixed(2) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence);
+    197: Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence);
+    198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence);
+    199: ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence);
+    200: ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence);
 }
 
 mod options;

@@ -6,9 +6,9 @@ use crate::{DType, Error, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sequence;
-    115: PadSequence => Tensor::pad_sequence, Kernel, Variadic(1) -> Pair [fill, side] => join, Output jvp(Custom);
-    116: MaskedSum => Tensor::masked_sum, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom);
-    117: MaskedMean => Tensor::masked_mean, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom);
+    115: PadSequence => Tensor::pad_sequence, Kernel, Variadic(1) -> Pair [fill, side] => join, Output jvp(Custom) jet(Recurrence);
+    116: MaskedSum => Tensor::masked_sum, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom) jet(Linear);
+    117: MaskedMean => Tensor::masked_mean, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom) jet(Linear);
     128: LengthsToMask => Tensor::lengths_to_mask, Kernel, Fixed(1) -> Tensor [max_len, side] => special, Structured jvp(Zero);
 }
 

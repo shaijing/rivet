@@ -5,9 +5,9 @@ use crate::{bind, primitives};
 use half::{bf16, f16};
 
 crate::tensor::ops::define_ops! { Basic;
-    229: RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, NoKernel jvp(Custom);
+    229: RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, NoKernel jvp(Custom) jet(Recurrence);
     230: RsubScalar => Tensor::rsub_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, NoKernel jvp(Linear);
-    239: PowiScalar => Tensor::powi_scalar, Composite, Fixed(1) -> Tensor [exponent] => preserve, NoKernel jvp(Custom);
+    239: PowiScalar => Tensor::powi_scalar, Composite, Fixed(1) -> Tensor [exponent] => preserve, NoKernel jvp(Custom) jet(Recurrence);
     289: SqueezeAll => Tensor::squeeze_all, View, Fixed(1) -> Tensor [] => view, NoKernel jvp(Linear);
 }
 

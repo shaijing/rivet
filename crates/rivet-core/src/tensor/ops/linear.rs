@@ -16,10 +16,10 @@ crate::tensor::ops::define_ops! { Linear;
     172: TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory jvp(Independent);
     173: TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory jvp(Independent);
     174: Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, Structured jvp(Bilinear);
-    185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce, Structured jvp(Custom);
-    186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve, Structured jvp(Custom);
-    187: CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce, Structured jvp(Custom);
-    188: Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured jvp(Custom);
+    185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence);
+    186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve, Structured jvp(Custom) jet(Recurrence);
+    187: CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce, Structured jvp(Custom) jet(Recurrence);
+    188: Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured jvp(Custom) jet(Recurrence);
 }
 
 impl Tensor {

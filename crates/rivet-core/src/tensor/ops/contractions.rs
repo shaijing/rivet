@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 crate::tensor::ops::define_ops! { Contractions;
     189: Tensordot => Tensor::tensordot, Kernel, Fixed(2) -> Tensor [left, right] => contraction, Structured jvp(Bilinear);
-    190: Einsum => Tensor::einsum, Composite, Variadic(1) -> Tensor [equation] => contraction, NoKernel jvp(Custom);
-    191: LayerNorm => Tensor::layer_norm, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom);
-    192: RmsNorm => Tensor::rms_norm, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom);
+    190: Einsum => Tensor::einsum, Composite, Variadic(1) -> Tensor [equation] => contraction, NoKernel jvp(Custom) jet(Composite);
+    191: LayerNorm => Tensor::layer_norm, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom) jet(Recurrence);
+    192: RmsNorm => Tensor::rms_norm, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom) jet(Recurrence);
     321: TensordotAxes => Tensor::tensordot_axes, Composite, Fixed(2) -> Tensor [count] => contraction, NoKernel jvp(Bilinear);
 }
 

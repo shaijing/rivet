@@ -61,14 +61,15 @@ rule!(Linear, PadConstant<T:TensorElement>(1,(&[(usize,usize)],T)), |[x],[dx],a,
     let padding=a.0.to_vec();
     dx.through(x,move |d|d.pad(&padding,PadMode::Zero))
 });
-rule!(Custom, IndexSelect(2, usize), |[x, i], [dx, _di], a, z| dx
-    .map(Op::Index {
+local_rule!(IndexSelect(2, usize), |[x, i], [dx, _di], a, z| dx.map(
+    Op::Index {
         shape: x.shape().clone(),
         indices: i.clone(),
         axis: a,
         gather: false
-    }));
-rule!(Custom, Gather(2, usize), |[x, i], [dx, _di], a, z| dx.map(
+    }
+));
+local_rule!(Gather(2, usize), |[x, i], [dx, _di], a, z| dx.map(
     Op::Index {
         shape: x.shape().clone(),
         indices: i.clone(),
@@ -76,7 +77,7 @@ rule!(Custom, Gather(2, usize), |[x, i], [dx, _di], a, z| dx.map(
         gather: true
     }
 ));
-rule!(Custom, Embedding(2, ()), |[x, i], [dx, _di], a, z| dx.map(
+local_rule!(Embedding(2, ()), |[x, i], [dx, _di], a, z| dx.map(
     Op::Index {
         shape: x.shape().clone(),
         indices: i.clone(),
@@ -86,7 +87,7 @@ rule!(Custom, Embedding(2, ()), |[x, i], [dx, _di], a, z| dx.map(
 ));
 macro_rules! indexed {
     ($($id:ident: $params:ty;)+) => {$(
-        rule!(Custom, $id(2,$params), |[x,i],[dx,_di],a,z| {
+        local_rule!($id(2,$params), |[x,i],[dx,_di],a,z| {
             let index=i.clone();
             dx.through(x,move |d|bind(p::$id,[d,&index],a))
         });
@@ -98,18 +99,18 @@ indexed! {
     MaskSelect: ();
     RepeatInterleaveCounts: usize;
 }
-rule!(Custom, MaskFill<T:TensorElement>(2,T), |[x,m],[dx,_dm],a,z| {
+local_rule!(MaskFill<T:TensorElement>(2,T), |[x,m],[dx,_dm],a,z| {
     let mask=m.clone();
     dx.through(x,move |d|mask.where_cond(&d.zeros_like()?,d))
 });
-rule!(Custom, SliceFill<T:TensorElement>(1,(&[TensorIndex],T)), |[x],[dx],a,z| {
+local_rule!(SliceFill<T:TensorElement>(1,(&[TensorIndex],T)), |[x],[dx],a,z| {
     let indices=a.0.to_vec();
     let zeros=x.slice(&indices)?.zeros_like()?;
     dx.through(x,move |d|d.slice_assign(&indices,&zeros))
 });
 macro_rules! scatter {
     ($($id:ident: $params:ty;)+) => {$(
-        rule!(Custom, $id(3,$params), |[x,i,y],[dx,_di,dy],a,z| {
+        local_rule!($id(3,$params), |[x,i,y],[dx,_di,dy],a,z| {
             let (ix,iy)=(i.clone(),i.clone());
             let (zx,zy)=(x.zeros_like()?,y.zeros_like()?);
             dx.through(x,move |d|bind(p::$id,[d,&ix,&zy],a))?
@@ -124,26 +125,18 @@ scatter! {
     SelectAssign: usize;
     ScatterNd: bool;
 }
-rule!(
-    Custom,
-    SliceAssign(2, &[TensorIndex]),
-    |[x, y], [dx, dy], a, z| {
-        let (ix, iy) = (a.to_vec(), a.to_vec());
-        let (zx, zy) = (x.zeros_like()?, y.zeros_like()?);
-        dx.through(x, move |d| d.slice_assign(&ix, &zy))?
-            .add(dy.through(y, move |d| zx.slice_assign(&iy, d))?)
-    }
-);
-rule!(
-    Custom,
-    SliceScatter(2, (usize, usize)),
-    |[x, y], [dx, dy], a, z| {
-        let (zx, zy) = (x.zeros_like()?, y.zeros_like()?);
-        dx.through(x, move |d| d.slice_scatter(&zy, a.0, a.1))?
-            .add(dy.through(y, move |d| zx.slice_scatter(d, a.0, a.1))?)
-    }
-);
-rule!(Custom, SliceScatter0(2, usize), |[x, y], [dx, dy], a, z| {
+local_rule!(SliceAssign(2, &[TensorIndex]), |[x, y], [dx, dy], a, z| {
+    let (ix, iy) = (a.to_vec(), a.to_vec());
+    let (zx, zy) = (x.zeros_like()?, y.zeros_like()?);
+    dx.through(x, move |d| d.slice_assign(&ix, &zy))?
+        .add(dy.through(y, move |d| zx.slice_assign(&iy, d))?)
+});
+local_rule!(SliceScatter(2, (usize, usize)), |[x, y], [dx, dy], a, z| {
+    let (zx, zy) = (x.zeros_like()?, y.zeros_like()?);
+    dx.through(x, move |d| d.slice_scatter(&zy, a.0, a.1))?
+        .add(dy.through(y, move |d| zx.slice_scatter(d, a.0, a.1))?)
+});
+local_rule!(SliceScatter0(2, usize), |[x, y], [dx, dy], a, z| {
     let (zx, zy) = (x.zeros_like()?, y.zeros_like()?);
     dx.through(x, move |d| d.slice_scatter0(&zy, a))?
         .add(dy.through(y, move |d| zx.slice_scatter0(d, a))?)

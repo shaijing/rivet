@@ -24,6 +24,7 @@ impl TraceId {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum TransformKind {
     Jvp,
+    Jet,
     Vjp,
     Vmap,
 }
@@ -38,8 +39,7 @@ pub struct TransformFrame {
 #[derive(Clone, Copy)]
 struct Entry {
     frame: TransformFrame,
-    // Length of the active prefix of one Taylor expansion, or zero for
-    // ordinary scopes. Adjacent, nested expansions stay independent.
+    // Nonzero only during Taylor propagation.
     order: usize,
 }
 
@@ -70,45 +70,26 @@ impl TransformContext {
 
     /// Run with a fresh frame and restore the previous context on return or unwind.
     pub fn scope<R>(kind: TransformKind, run: impl FnOnce() -> R) -> R {
+        Self::enter(kind, 0, |_| run())
+    }
+
+    pub(super) fn jet<R>(order: usize, run: impl FnOnce(TransformFrame) -> R) -> R {
+        debug_assert!(order > 0);
+        Self::enter(TransformKind::Jet, order, run)
+    }
+
+    fn enter<R>(kind: TransformKind, order: usize, run: impl FnOnce(TransformFrame) -> R) -> R {
         let frame = TransformFrame {
             id: TraceId::fresh(),
             kind,
         };
-        STACK.with_borrow_mut(|stack| stack.push(Entry { frame, order: 0 }));
+        STACK.with_borrow_mut(|stack| stack.push(Entry { frame, order }));
         let _restore = Restore::Pop;
-        run()
+        run(frame)
     }
 
-    pub(super) fn series<R>(order: usize, run: impl FnOnce(&[TransformFrame]) -> R) -> R {
-        let frames: Vec<_> = (0..order)
-            .map(|_| TransformFrame {
-                id: TraceId::fresh(),
-                kind: TransformKind::Jvp,
-            })
-            .collect();
-        let base = Self::depth();
-        STACK.with_borrow_mut(|stack| {
-            stack.extend(frames.iter().enumerate().map(|(i, &frame)| Entry {
-                frame,
-                order: i + 1,
-            }))
-        });
-        let _restore = Restore::Truncate(base);
-        run(&frames)
-    }
-
-    pub(super) fn series_order() -> usize {
+    pub(super) fn jet_order() -> usize {
         STACK.with_borrow(|stack| stack.last().map_or(0, |e| e.order))
-    }
-
-    // Evaluate coefficient recurrences outside only the current series.
-    // Outer transformations can still differentiate the coefficient tensors.
-    pub(super) fn outside_series<R>(run: impl FnOnce(&[TransformFrame]) -> R) -> R {
-        let order = Self::series_order();
-        let suffix = STACK.with_borrow_mut(|stack| stack.split_off(stack.len() - order));
-        let frames: Vec<_> = suffix.iter().map(|e| e.frame).collect();
-        let _restore = Restore::Extend(suffix);
-        run(&frames)
     }
 
     /// Temporarily hide the innermost frame, for example while evaluating a
@@ -123,8 +104,6 @@ impl TransformContext {
 enum Restore {
     Pop,
     Push(Entry),
-    Truncate(usize),
-    Extend(Vec<Entry>),
 }
 
 impl Drop for Restore {
@@ -134,8 +113,6 @@ impl Drop for Restore {
                 stack.pop();
             }
             Self::Push(frame) => stack.push(*frame),
-            Self::Truncate(n) => stack.truncate(*n),
-            Self::Extend(entries) => stack.append(entries),
         });
     }
 }

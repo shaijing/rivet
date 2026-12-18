@@ -28,6 +28,7 @@ macro_rules! register_ops {
                 where
                     I: super::PrimitiveInputs,
                     Self: super::Eager<I, P>,
+                    <Self as crate::tensor::ad::JetRegistration>::Jet: crate::tensor::ad::JetRule<Self, I, P>,
                     <Self as crate::tensor::ad::JvpRegistration>::Rule: crate::tensor::ad::JvpRule<Self, I, P>,
                 {
                     type Output = <Self as super::Eager<I, P>>::Output;

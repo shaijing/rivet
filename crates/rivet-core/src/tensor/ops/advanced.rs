@@ -13,18 +13,18 @@ crate::tensor::ops::define_ops! { Advanced;
     94: SwapDims => Tensor::swap_dims, View, Fixed(1) -> Tensor [a, b] => view, NoKernel jvp(Linear);
     95: SqueezeDims => Tensor::squeeze_dims, View, Fixed(1) -> Tensor [dims] => view, NoKernel jvp(Linear);
     96: UnsqueezeDims => Tensor::unsqueeze_dims, View, Fixed(1) -> Tensor [dims] => view, NoKernel jvp(Linear);
-    97: SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve, Structured jvp(Custom);
-    98: SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve, Structured jvp(Custom);
-    99: Take => Tensor::take, Composite, Fixed(2) -> Tensor [dim] => indexing, NoKernel jvp(Custom);
-    100: GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing, Structured jvp(Custom);
-    101: ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing, Structured jvp(Custom);
-    102: SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured jvp(Custom);
+    97: SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve, Structured jvp(Custom) jet(Linear);
+    98: SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve, Structured jvp(Custom) jet(Linear);
+    99: Take => Tensor::take, Composite, Fixed(2) -> Tensor [dim] => indexing, NoKernel jvp(Custom) jet(Linear);
+    100: GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing, Structured jvp(Custom) jet(Linear);
+    101: ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing, Structured jvp(Custom) jet(Linear);
+    102: SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured jvp(Custom) jet(Linear);
     103: RepeatDim => Tensor::repeat_dim, Composite, Fixed(1) -> Tensor [dim, times] => view, NoKernel jvp(Linear);
     104: RepeatInterleave => Tensor::repeat_interleave, Composite, Fixed(1) -> Tensor [repeats, dim] => view, NoKernel jvp(Linear);
     105: IterDim => Tensor::iter_dim, View, Fixed(1) -> Iterator [dim] => view, NoKernel jvp(Composite);
     107: RollDims => Tensor::roll_dims, Composite, Fixed(1) -> Tensor [shifts, dims] => preserve, NoKernel jvp(Linear);
-    108: AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing, NoKernel jvp(Custom);
-    281: RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view, Structured jvp(Custom);
+    108: AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing, NoKernel jvp(Custom) jet(Linear);
+    281: RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view, Structured jvp(Custom) jet(Linear);
 }
 
 /// Mix basic slice components with broadcastable integer tensor coordinates.

@@ -4,30 +4,30 @@ use crate::{Result, TensorElement};
 
 macro_rules! numeric_ops {
     (
-        unary { $($u_id:literal: $u:ident => $name:ident jvp($strategy:ident);)+ }
-        pair { $($p_id:literal: $p:ident, $ps_id:literal: $ps:ident => $pair:ident, $scalar:ident jvp($pair_rule:ident);)+ }
+        unary { $($u_id:literal: $u:ident => $name:ident jvp($strategy:ident) $(jet($jet:ident))?;)+ }
+        pair { $($p_id:literal: $p:ident, $ps_id:literal: $ps:ident => $pair:ident, $scalar:ident jvp($pair_rule:ident) $(jet($pair_jet:ident))?;)+ }
     ) => {
         super::define_ops! { Numerics;
             /// Normalize each lane along `dim`. Infinite maxima share the probability
             /// equally. Any NaN makes the full lane NaN.
-            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto jvp(Custom);
+            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto jvp(Custom) jet(Recurrence);
             /// Compute log probabilities directly from centered values, including
             /// logits for which the ordinary softmax would underflow.
-            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto jvp(Custom);
+            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto jvp(Custom) jet(Recurrence);
             /// U8 nonzero entries participate. Masked positions are always zero,
             /// including in lanes with no enabled positions or with an active NaN.
-            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Typed(Axis), auto jvp(Custom);
-            165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Typed(Point) jvp(Custom);
+            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Typed(Axis), auto jvp(Custom) jet(Recurrence);
+            165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Typed(Point) jvp(Custom) jet(Linear);
             /// Raise bases to broadcastable integer exponents. Floating bases accept
             /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
-            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Typed(Point), auto jvp(Custom);
+            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Typed(Point), auto jvp(Custom) jet(Recurrence);
             $(
                 /// Apply the operation elementwise, preserving the input dtype.
-                $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp($strategy);
+                $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp($strategy) $(jet($jet))?;
             )+
             $(
               /// Apply the operation with a broadcastable tensor of the same dtype.
-              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Typed(Point), auto jvp($pair_rule);
+              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Typed(Point), auto jvp($pair_rule) $(jet($pair_jet))?;
               $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, NoKernel jvp(Composite);)+
         }
 
@@ -59,34 +59,34 @@ macro_rules! numeric_ops {
 
 numeric_ops! {
     unary {
-        144: Sigmoid => sigmoid jvp(Custom);
-        145: Sin => sin jvp(Custom);
-        146: Cos => cos jvp(Custom);
-        147: Tan => tan jvp(Custom);
-        148: Asin => asin jvp(Custom);
-        149: Acos => acos jvp(Custom);
-        150: Atan => atan jvp(Custom);
-        152: Sinh => sinh jvp(Custom);
-        153: Cosh => cosh jvp(Custom);
-        154: Tanh => tanh jvp(Custom);
-        155: Asinh => asinh jvp(Custom);
-        156: Acosh => acosh jvp(Custom);
-        157: Atanh => atanh jvp(Custom);
-        159: Erf => erf jvp(Custom);
-        160: Deg2Rad => deg2rad jvp(Custom);
-        161: Rad2Deg => rad2deg jvp(Custom);
-        122: Relu => relu jvp(Custom);
-        162: Silu => silu jvp(Custom);
-        163: Gelu => gelu jvp(Custom);
-        164: GeluErf => gelu_erf jvp(Custom);
-        166: Softplus => softplus jvp(Custom);
+        144: Sigmoid => sigmoid jvp(Custom) jet(Recurrence);
+        145: Sin => sin jvp(Custom) jet(Recurrence);
+        146: Cos => cos jvp(Custom) jet(Recurrence);
+        147: Tan => tan jvp(Custom) jet(Recurrence);
+        148: Asin => asin jvp(Custom) jet(Recurrence);
+        149: Acos => acos jvp(Custom) jet(Recurrence);
+        150: Atan => atan jvp(Custom) jet(Recurrence);
+        152: Sinh => sinh jvp(Custom) jet(Recurrence);
+        153: Cosh => cosh jvp(Custom) jet(Recurrence);
+        154: Tanh => tanh jvp(Custom) jet(Recurrence);
+        155: Asinh => asinh jvp(Custom) jet(Recurrence);
+        156: Acosh => acosh jvp(Custom) jet(Recurrence);
+        157: Atanh => atanh jvp(Custom) jet(Recurrence);
+        159: Erf => erf jvp(Custom) jet(Recurrence);
+        160: Deg2Rad => deg2rad jvp(Custom) jet(Linear);
+        161: Rad2Deg => rad2deg jvp(Custom) jet(Linear);
+        122: Relu => relu jvp(Custom) jet(Linear);
+        162: Silu => silu jvp(Custom) jet(Recurrence);
+        163: Gelu => gelu jvp(Custom) jet(Recurrence);
+        164: GeluErf => gelu_erf jvp(Custom) jet(Recurrence);
+        166: Softplus => softplus jvp(Custom) jet(Recurrence);
         133: BitwiseNot => bitwise_not jvp(Zero);
     }
     pair {
-        151: Atan2, 317: Atan2Scalar => atan2, atan2_scalar jvp(Custom);
-        158: Hypot, 318: HypotScalar => hypot, hypot_scalar jvp(Custom);
-        123: Remainder, 240: RemainderScalar => remainder, remainder_scalar jvp(Custom);
-        124: Fmod, 241: FmodScalar => fmod, fmod_scalar jvp(Custom);
+        151: Atan2, 317: Atan2Scalar => atan2, atan2_scalar jvp(Custom) jet(Recurrence);
+        158: Hypot, 318: HypotScalar => hypot, hypot_scalar jvp(Custom) jet(Recurrence);
+        123: Remainder, 240: RemainderScalar => remainder, remainder_scalar jvp(Custom) jet(Linear);
+        124: Fmod, 241: FmodScalar => fmod, fmod_scalar jvp(Custom) jet(Linear);
         125: FloorDivide, 242: FloorDivideScalar => floor_divide, floor_divide_scalar jvp(Zero);
         130: BitwiseAnd, 322: BitwiseAndScalar => bitwise_and, bitwise_and_scalar jvp(Zero);
         131: BitwiseOr, 323: BitwiseOrScalar => bitwise_or, bitwise_or_scalar jvp(Zero);

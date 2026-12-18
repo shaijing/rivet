@@ -17,6 +17,11 @@ impl PyPrimitive {
     }
 
     #[getter]
+    fn jet_kind(&self) -> &'static str {
+        self.0.primitive().jet_kind.name()
+    }
+
+    #[getter]
     fn jvp_kind(&self) -> &'static str {
         self.0.primitive().jvp_kind.name()
     }

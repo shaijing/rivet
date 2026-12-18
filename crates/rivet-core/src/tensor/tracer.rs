@@ -7,8 +7,23 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub(super) struct Tracer {
     pub(super) frame: TransformFrame,
-    pub(super) primal: Tensor,
-    pub(super) tangent: Option<super::ad::Tangent>,
+    pub(super) value: TraceValue,
+}
+
+#[derive(Debug)]
+pub(super) enum TraceValue {
+    Unresolved(Tensor),
+    Ad(Tensor, super::ad::Tangent),
+    Jet(super::ad::JetTracer),
+}
+
+impl Tracer {
+    pub(super) fn primal(&self) -> &Tensor {
+        match &self.value {
+            TraceValue::Unresolved(x) | TraceValue::Ad(x, _) => x,
+            TraceValue::Jet(jet) => &jet.primal,
+        }
+    }
 }
 
 impl Tensor {
@@ -29,8 +44,7 @@ impl Tensor {
             spec: self.spec().clone(),
             repr: TensorRepr::Tracer(Tracer {
                 frame,
-                primal: self.clone(),
-                tangent: None,
+                value: TraceValue::Unresolved(self.clone()),
             }),
         })))
     }
@@ -52,7 +66,7 @@ impl Tensor {
     pub fn primal(&self) -> Result<&Self> {
         match &self.0.repr {
             TensorRepr::Concrete(_) => Ok(self),
-            TensorRepr::Tracer(t) if Some(t.frame) == TransformContext::current() => Ok(&t.primal),
+            TensorRepr::Tracer(t) if Some(t.frame) == TransformContext::current() => Ok(t.primal()),
             TensorRepr::Tracer(t) if TransformContext::contains(t.frame.id) => Ok(self),
             TensorRepr::Tracer(t) => Err(Error::InactiveTracer(t.frame.id)),
         }

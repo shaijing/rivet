@@ -204,7 +204,7 @@ def test_aliased_inputs_have_independent_derivative_slots():
     )
 
 
-def test_jacobian_composition_and_series_fallback():
+def test_jacobian_composition_and_series():
     x = Tensor.from_numpy(np.array([0.7, 1.2, 0.8]))
     v = Tensor.from_numpy(np.array([-0.4, 0.2, 0.1]))
 
@@ -233,3 +233,172 @@ def test_cuda_dense_and_taylor():
     np.testing.assert_allclose(g.cpu().numpy(), 2 * np.eye(2))
     _, d = rv.jet(lambda t: t.square(), x, [x, x.zeros_like()])
     np.testing.assert_allclose(d[1].cpu().numpy(), [2, 8])
+
+
+def test_jet_frames_are_independent_of_order_and_restore_the_parent():
+    ctx = rv.TransformContext
+    assert ctx.scope("jet", ctx.current).kind == "jet"
+    x, one, zero = scalar(2), scalar(1), scalar(0)
+    escaped = []
+
+    def outer(t):
+        frame = ctx.current()
+        assert ctx.depth() == 1
+        assert t.trace_frame == frame and frame.kind == "jet"
+        assert not t.primal().is_tracer
+        escaped.append(t)
+
+        def inner(u):
+            assert ctx.depth() == 2
+            assert u.trace_frame.kind == "jet" and u.trace_frame != frame
+            assert u.primal().trace_frame == frame
+            assert ctx.with_parent(ctx.current) == frame
+            return u * t
+
+        _, terms = rv.jet(inner, t, [one, zero])
+        assert ctx.current() == frame
+        assert terms[0].trace_frame == frame
+        return terms[0]
+
+    _, ds = rv.jet(outer, x, [one] + [zero] * 7)
+    np.testing.assert_array_equal([d.numpy().item() for d in ds], [1] + [0] * 7)
+    assert ctx.current() is None
+    with pytest.raises(RuntimeError, match="inactive"):
+        escaped[0].sin()
+
+
+def test_static_jet_strategies_and_linear_lists():
+    kinds = {
+        row["name"]: rv.Primitive(row["name"]).jet_kind for row in Tensor.op_registry()
+    }
+    assert set(kinds.values()) == {
+        "independent",
+        "zero",
+        "linear",
+        "bilinear",
+        "composite",
+        "recurrence",
+        "non_differentiable",
+    }
+    assert kinds["stack"] == kinds["chunk"] == "linear"
+    assert kinds["exp"] == "recurrence"
+    assert kinds["matmul"] == "bilinear"
+    assert kinds["prod_all"] == "recurrence"
+    x = scalar(2)
+
+    def f(t):
+        return Tensor.stack([t, x, t.exp()]).chunk(3)
+
+    _, (first, constant, last) = rv.jet(f, x, [scalar(1), scalar(0)])
+    np.testing.assert_array_equal([t.numpy().item() for t in first], [1, 0])
+    np.testing.assert_array_equal([t.numpy().item() for t in constant], [0, 0])
+    np.testing.assert_allclose([t.numpy().item() for t in last], math.exp(2))
+
+
+def test_jet_jvp_composition_through_product():
+    x, one, zero = scalar(2), scalar(1), scalar(0)
+
+    def cube(t):
+        return Tensor.stack([t, t, t]).prod()
+
+    _, d = rv.jvp(lambda t: rv.jet(cube, t, [one, zero])[1][1], x, one)
+    assert d.numpy() == 6
+    _, ds = rv.jet(lambda t: rv.jvp(cube, t, one)[1], x, [one, zero])
+    np.testing.assert_allclose([t.numpy().item() for t in ds], [12, 6])
+
+
+@pytest.mark.parametrize("method", ["qr", "svd", "cholesky", "eigh", "inv", "det"])
+def test_matrix_series_on_independent_curved_directions(method):
+    # Coefficients are unrelated across degrees, so every mixed product
+    # in the factorization recurrences contributes independently.
+    rng = np.random.default_rng(311)
+    a = np.array([[4.0, 0.2, -0.5], [0.2, 2.0, 0.2], [-0.5, 0.2, 3.0]])
+    coeffs = [a]
+    for _ in range(4):
+        b = rng.normal(size=a.shape) * 0.1
+        coeffs.append(b + b.T)
+    inp = [Tensor.from_numpy(v) for v in coeffs]
+    value, terms = rv.jet(
+        lambda x: getattr(x, method)(), inp[0], inp[1:], factorial_scaled=False
+    )
+    if isinstance(value, Tensor):
+        value, terms = (value,), (terms,)
+    factors = [
+        [p.numpy()] + [d.numpy() for d in ds]
+        for p, ds in zip(value, terms, strict=True)
+    ]
+
+    def product(left, right):
+        return [sum(left[j] @ right[i - j] for j in range(i + 1)) for i in range(5)]
+
+    def transpose(xs):
+        return [v.T for v in xs]
+
+    def orthogonal(xs):
+        np.testing.assert_allclose(
+            product(transpose(xs), xs), [np.eye(3)] + [np.zeros_like(a)] * 4, atol=1e-12
+        )
+
+    if method == "det":
+        # Direct polynomial expansion along permutations, without an inverse.
+        from itertools import permutations
+
+        reference = np.zeros(5)
+        for perm in permutations(range(3)):
+            sign = (-1) ** sum(
+                perm[i] > perm[j] for i in range(3) for j in range(i + 1, 3)
+            )
+            term = np.array([float(sign)])
+            for i, j in enumerate(perm):
+                term = np.convolve(term, [c[i, j] for c in coeffs])[:5]
+            reference += term
+        np.testing.assert_allclose(factors[0], reference, atol=1e-12)
+        return
+    if method == "inv":
+        np.testing.assert_allclose(
+            product(coeffs, factors[0]),
+            [np.eye(3)] + [np.zeros_like(a)] * 4,
+            atol=1e-12,
+        )
+        return
+    if method == "qr":
+        q, r = factors
+        orthogonal(q)
+        rebuilt = product(q, r)
+    elif method == "svd":
+        u, s, vt = factors
+        orthogonal(u)
+        orthogonal(transpose(vt))
+        rebuilt = product(product(u, list(map(np.diag, s))), vt)
+    elif method == "eigh":
+        s, v = factors
+        orthogonal(v)
+        rebuilt = product(product(v, list(map(np.diag, s))), transpose(v))
+    else:
+        (l,) = factors
+        rebuilt = product(l, transpose(l))
+    np.testing.assert_allclose(rebuilt, coeffs, atol=1e-12)
+
+
+def test_jet_integer_powers_at_zero_and_fixed_exponents():
+    x = Tensor.from_numpy(np.zeros(5))
+    seeds = [x.ones_like(), x, x, x]
+    powers = Tensor.from_numpy(np.arange(5, dtype=np.int32))
+    _, ds = rv.jet(lambda t: t.powi(powers), x, seeds)
+    expected = np.diag([1, 1, 2, 6, 24])[1:]
+    np.testing.assert_array_equal([d.numpy() for d in ds], expected)
+
+
+def test_jet_multilinear_einsum_and_weighted_histogram():
+    x = Tensor.from_numpy(np.array([1.0, 2.0, 3.0]))
+    _, ds = rv.jet(
+        lambda t: Tensor.einsum("i,i,i->", [t, t, t]),
+        x,
+        [x.ones_like(), x.zeros_like(), x.zeros_like()],
+    )
+    np.testing.assert_allclose([d.numpy().item() for d in ds], [42.0, 36.0, 18.0])
+    _, (counts, edges) = rv.jet(
+        lambda t: t.histogram(2, weights=t.square()), x, [x.ones_like(), x.zeros_like()]
+    )
+    np.testing.assert_allclose([d.numpy().sum() for d in counts], [12.0, 6.0])
+    np.testing.assert_allclose([d.numpy() for d in edges], [np.ones(3), np.zeros(3)])

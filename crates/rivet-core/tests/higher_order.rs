@@ -98,3 +98,63 @@ fn taylor_composes_with_grad_and_preserves_outer_frames() -> Result<()> {
     assert!((ds[2].to_scalar::<f64>()? - 0.3f64.sin()).abs() < 1e-12);
     Ok(())
 }
+
+#[test]
+fn jet_has_one_frame_and_static_primitive_rules() -> Result<()> {
+    use rivet_core::{JetKind, OpId, TransformContext, TransformKind, jet};
+    assert_eq!(OpId::Sin.primitive().jet_kind, JetKind::Recurrence);
+    assert_eq!(OpId::Matmul.primitive().jet_kind, JetKind::Bilinear);
+    assert_eq!(OpId::ProdAll.primitive().jet_kind, JetKind::Recurrence);
+    let x = scalar(1.)?;
+    let mut terms = vec![scalar(0.)?; 8];
+    terms[0] = scalar(1.)?;
+    let mut escaped = None;
+    let (_, derivatives) = jet(
+        |t| {
+            let frame = TransformContext::current().unwrap();
+            assert_eq!(frame.kind, TransformKind::Jet);
+            assert_eq!(TransformContext::depth(), 1);
+            assert_eq!(t.trace_frame(), Some(frame));
+            assert!(!t.primal()?.is_tracer());
+            let y = t.exp()?;
+            assert_eq!(y.trace_frame(), Some(frame));
+            escaped = Some(y.clone());
+            Ok(y)
+        },
+        &x,
+        &terms,
+    )?;
+    assert!(TransformContext::current().is_none());
+    assert!(escaped.unwrap().sin().is_err());
+    for t in derivatives {
+        assert!(!t.is_tracer());
+        assert!((t.to_scalar::<f64>()? - std::f64::consts::E).abs() < 1e-10);
+    }
+    Ok(())
+}
+
+#[test]
+fn jet_determinant_at_rank_loss_and_mixed_power() -> Result<()> {
+    use rivet_core::{DType, jet};
+    let zero = Tensor::zeros((4, 4), DType::F64, &Device::Cpu)?;
+    let eye = Tensor::eye(4, 4, 0, DType::F64, &Device::Cpu)?;
+    let (_, ds) = jet(
+        Tensor::det,
+        &zero,
+        &[eye, zero.clone(), zero.clone(), zero.clone()],
+    )?;
+    for (term, expected) in ds.iter().zip([0., 0., 0., 24.]) {
+        assert_eq!(term.to_scalar::<f64>()?, expected);
+    }
+
+    // d/dp d^k/dx^k x^p at p=0 equals the kth derivative of log(x).
+    let series = [scalar(1.)?, scalar(0.)?, scalar(0.)?, scalar(0.)?];
+    for (i, expected) in [0.5, -0.25, 0.25, -0.375].into_iter().enumerate() {
+        let mixed = grad(
+            |p| Ok(jet(|x| x.pow(p), &scalar(2.)?, &series)?.1[i].clone()),
+            &scalar(0.)?,
+        )?;
+        assert!((mixed.to_scalar::<f64>()? - expected).abs() < 1e-12);
+    }
+    Ok(())
+}

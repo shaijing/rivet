@@ -229,3 +229,85 @@ impl JvpRule<p::GridSample2d, [&Tensor; 2], GridSampleOptions> for Custom {
         z.lift_ad(f, dz)
     }
 }
+
+// The convolution is bilinear in (input, weight). Include the bias once,
+// on the j=0 term whose binomial weight is one.
+macro_rules! conv_series {
+    ($id:ident,$n:literal) => {
+        impl JetRule<p::$id, (&Tensor, &Tensor, Option<&Tensor>), ConvOptions<$n>> for Recurrence {
+            fn apply_jet(
+                op: p::$id,
+                (x, w, b): (&Tensor, &Tensor, Option<&Tensor>),
+                a: ConvOptions<$n>,
+                f: TransformFrame,
+                k: usize,
+            ) -> Result<Tensor> {
+                Context::with_parent(|| {
+                    let x = jet::values(x, f, k)?;
+                    let w = jet::values(w, f, k)?;
+                    let b = b.map(|t| jet::values(t, f, k)).transpose()?;
+                    let mut out = Vec::with_capacity(k + 1);
+                    for n in 0..=k {
+                        out.push(jet::recurrences::convolution(n, 0, |j| {
+                            let bias = if j == 0 {
+                                b.as_ref().map(|row| &row[n])
+                            } else {
+                                None
+                            };
+                            bind(op, (&x[j], &w[n - j], bias), a)
+                        })?);
+                    }
+                    jet::attach(out, f)
+                })
+            }
+        }
+    };
+}
+conv_series!(Conv1d, 1);
+conv_series!(Conv2d, 2);
+conv_series!(ConvTranspose1d, 1);
+conv_series!(ConvTranspose2d, 2);
+
+impl JetRule<p::Stft, (&Tensor, Option<&Tensor>), StftOptions> for Recurrence {
+    fn apply_jet(
+        _: p::Stft,
+        (x, window): (&Tensor, Option<&Tensor>),
+        a: StftOptions,
+        f: TransformFrame,
+        k: usize,
+    ) -> Result<Tensor> {
+        Context::with_parent(|| {
+            let x = jet::values(x, f, k)?;
+            let out = match window {
+                Some(w) if w.trace_frame() == Some(f) => {
+                    jet::bilinear(&x, &jet::values(w, f, k)?, |v, h| v.stft(a, Some(h)))?
+                }
+                _ => x.iter().map(|v| v.stft(a, window)).collect::<Result<_>>()?,
+            };
+            jet::attach(out, f)
+        })
+    }
+}
+taylor!(MaxPool2d(1, Pool2dOptions), |[x], a, z, f, k| {
+    if z.elem_count() == 0 {
+        Ok(z.clone())
+    } else {
+        let h = spatial_start(x, a.layout);
+        max_pool(x, a.layout, Some(a), [z.dim(h)?, z.dim(h + 1)?])
+    }
+});
+taylor!(GridSample2d(2, GridSampleOptions), |[x, g], a, z, f, k| {
+    if a.mode == ResizeMode::Linear && g.trace_frame() == Some(f) {
+        grid(x, g, a)
+    } else {
+        Context::with_parent(|| {
+            let coords = jet::split(g, f).0;
+            let xs = jet::values(x, f, k)?;
+            let ds = xs[1..]
+                .iter()
+                .map(|v| v.grid_sample_2d(coords, a))
+                .collect::<Result<_>>()?;
+            jet::lift(z.clone(), ds, f)
+        })
+    }
+});
