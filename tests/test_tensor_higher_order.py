@@ -514,3 +514,103 @@ def test_cuda_symbolic_zero_terms():
     for t, c in zip(ds, [0.0, 2.0, 0.0, 1.0], strict=True):
         assert t.device == x.device
         np.testing.assert_array_equal(t.cpu().numpy(), np.array([1.0, 4.0]) * c)
+
+
+def test_indexed_million_degree_jet():
+    y, terms = rv.jet_indexed(Tensor.exp, scalar(0), {400_000: scalar(1)}, 1_000_000)
+    assert y.numpy().item() == 1
+    assert {n: t.numpy().item() for n, t in terms.items()} == {400_000: 1, 800_000: 0.5}
+    _, (product, constant) = rv.jet_indexed(
+        lambda x, y: (x * y, scalar(2)),
+        (scalar(2), scalar(3)),
+        ({7: scalar(2)}, {9: scalar(3)}),
+        16,
+    )
+    assert {n: t.numpy().item() for n, t in product.items()} == {7: 6, 9: 6, 16: 6}
+    assert constant == {}
+    _, d = rv.jet_indexed(
+        Tensor.square, scalar(1), {2: scalar(2)}, 4, factorial_scaled=True
+    )
+    assert {n: t.numpy().item() for n, t in d.items()} == {2: 4, 4: 24}
+    for invalid in (0, 5):
+        with pytest.raises(ValueError, match="degrees"):
+            rv.jet_indexed(Tensor.exp, scalar(0), {invalid: scalar(1)}, 4)
+
+
+@pytest.mark.parametrize("kind", ["jit", "vmap"])
+def test_jet_structural_signature_across_scopes(kind):
+    ctx = rv.TransformContext
+    x = scalar(2)
+    cache = {}
+
+    def apply(t):
+        spec, leaves = t.jet_parts()
+        assert isinstance(spec, rv.JetSpec)
+        assert spec.order == 6 and spec.degrees == [3]
+        cached = cache.setdefault(spec, spec)
+        with pytest.raises(ValueError, match="leaf count"):
+            cached.bind(leaves[:1])
+        with pytest.raises(ValueError, match="current trace"):
+            cached.bind([t, leaves[1]])
+        with pytest.raises(ValueError, match="shape"):
+            cached.bind([leaves[0], leaves[1].unsqueeze(0)])
+        return cached.bind([v.unsqueeze(0) for v in leaves]).square()
+
+    for value in (0, 1):
+        _, d = ctx.scope(
+            kind, lambda value=value: rv.jet_indexed(apply, x, {3: scalar(value)}, 6)
+        )
+        assert set(d) == {3, 6}
+        np.testing.assert_array_equal(d[3].numpy(), [4 * value])
+    _, d = rv.jet_indexed(
+        lambda t: ctx.scope(kind, lambda: apply(t)), x, {3: scalar(2)}, 6
+    )
+    np.testing.assert_array_equal(d[6].numpy(), [4])
+    assert len(cache) == 1 and ctx.depth() == 0
+    spec = next(iter(cache))
+    with pytest.raises(ValueError, match="active Jet"):
+        spec.bind([x, x])
+    with pytest.raises(ValueError, match="order"):
+        rv.jet_indexed(lambda t: spec.bind([x, x]), x, {}, 7)
+    assert ctx.depth() == 0
+
+
+def test_jet_parts_preserve_outer_grad():
+    def inner(t):
+        spec, leaves = t.jet_parts()
+        return spec.bind(leaves).exp()
+
+    def f(x):
+        return rv.jet_indexed(inner, x, {2: scalar(1)}, 4)[1][4]
+
+    assert rv.grad(f, scalar(0)).numpy().item() == pytest.approx(0.5)
+
+
+def test_indexed_stable_normalization_recurrences():
+    # log(exp(a+t)+exp(a-t)) = a + log(2) + t²/2 - t⁴/12 + ...
+    x = Tensor.from_numpy(np.array([[1000.0, 1000.0], [-1000.0, -1000.0]]))
+    v = Tensor.from_numpy(np.array([[1.0, -1.0], [1.0, -1.0]]))
+    _, (p, l, s) = rv.jet_indexed(
+        lambda t: (t.softmax(), t.log_softmax(), t.log_sum_exp(-1)),
+        x,
+        {100_000: v},
+        400_000,
+    )
+    np.testing.assert_allclose(p[300_000].numpy(), -v.numpy() / 6)
+    np.testing.assert_allclose(l[200_000].numpy(), -0.5)
+    np.testing.assert_allclose(l[400_000].numpy(), 1 / 12)
+    np.testing.assert_allclose(s[400_000].numpy(), -1 / 12, atol=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["vmap", "jit"])
+def test_dense_zero_signature_is_static_under_staging(kind):
+    def identity(t):
+        spec, leaves = t.jet_parts()
+        assert spec.degrees == [2]
+        return spec.bind(leaves)
+
+    rv.TransformContext.scope(
+        kind, lambda: rv.jet(identity, scalar(1), [None, scalar(0)])
+    )
+    _, d = rv.jet_indexed(identity, scalar(1), {2: scalar(0)}, 2)
+    assert set(d) == {2}

@@ -5,7 +5,7 @@ pub use dense::{DerivativeTree, hessian, jacfwd, jacrev};
 mod jet;
 pub(super) use jet::JetTracer;
 pub(crate) use jet::{JetRule, Recurrence};
-pub use jet::{jet, jet_sparse, jet_with_options};
+pub use jet::{JetSpec, JetTerms, jet, jet_indexed, jet_sparse, jet_with_options};
 mod linear;
 mod rules;
 
@@ -179,10 +179,11 @@ where
 {
     let frame = Context::current().ok_or(Error::NoTransformScope)?;
     if inputs.check(Some(frame))? {
-        if frame.kind == crate::TransformKind::Jet {
-            Op::Jet::apply_jet(op, inputs, params, frame, Context::jet_order())
-        } else {
-            Op::Rule::apply(op, inputs, params, frame)
+        use crate::TransformKind::*;
+        match frame.kind {
+            Jet => Op::Jet::apply_jet(op, inputs, params, frame, Context::jet_order()),
+            Jvp | Vjp => Op::Rule::apply(op, inputs, params, frame),
+            Jit | Vmap => Err(invalid("no execution rule for this transform")),
         }
     } else {
         // A closure may capture an outer tracer without using an inner input.

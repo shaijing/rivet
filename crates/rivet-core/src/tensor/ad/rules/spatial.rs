@@ -247,30 +247,37 @@ macro_rules! conv_series {
                     let w = jet::Polynomial::read(w, f, k);
                     let b = b.map(|v| jet::split(v, f));
                     let mut out =
-                        jet::Polynomial::new(bind(op, (&x.base, &w.base, b.map(|v| v.0)), a)?);
-                    for n in 1..=k {
-                        let mut bias = b.and_then(|(_, ts)| ts.term(n - 1));
-                        let mut coeff = None;
-                        for j in 0..=n {
-                            if let (Some(u), Some(v)) = (x.get(j), w.get(n - j)) {
-                                jet::recurrences::accumulate(
-                                    &mut coeff,
-                                    bind(op, (u, v, bias.take()), a)?,
-                                )?;
+                        jet::Polynomial::new(bind(op, (&x.base, &w.base, b.map(|v| v.0)), a)?, k);
+                    let mut biases = b.map(|(_, s)| s.entries().clone()).unwrap_or_default();
+                    for (i, u) in x.active() {
+                        for (j, v) in w.active() {
+                            if j > k - i {
+                                break;
+                            }
+                            let n = i + j;
+                            if n == 0 {
+                                continue;
+                            }
+                            let bias = biases.remove(&n);
+                            let t = bind(op, (u, v, bias.as_ref()), a)?;
+                            if let Some(old) = out.terms.get_mut(&n) {
+                                *old = old.add(&t)?
+                            } else {
+                                out.terms.insert(n, t);
                             }
                         }
-                        if let Some(db) = bias {
-                            let rank = out.base.rank();
-                            let c = if a.layout == SpatialLayout::ChannelsFirst {
-                                rank - $n - 1
-                            } else {
-                                rank - 1
-                            };
-                            let mut dims = vec![1; rank];
-                            dims[c] = out.base.dim(c)?;
-                            coeff = Some(db.reshape(dims)?.broadcast_as(out.base.shape())?);
-                        }
-                        out.terms.push(coeff);
+                    }
+                    for (n, db) in biases {
+                        let rank = out.base.rank();
+                        let c = if a.layout == SpatialLayout::ChannelsFirst {
+                            rank - $n - 1
+                        } else {
+                            rank - 1
+                        };
+                        let mut dims = vec![1; rank];
+                        dims[c] = out.base.dim(c)?;
+                        out.terms
+                            .insert(n, db.reshape(dims)?.broadcast_as(out.base.shape())?);
                     }
                     out.finish(f)
                 })

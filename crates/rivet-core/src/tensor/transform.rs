@@ -27,6 +27,7 @@ pub enum TransformKind {
     Jet,
     Vjp,
     Vmap,
+    Jit,
 }
 
 /// A snapshot of one invocation. Nested invocations of the same kind have distinct IDs.
@@ -86,6 +87,23 @@ impl TransformContext {
         STACK.with_borrow_mut(|stack| stack.push(Entry { frame, order }));
         let _restore = Restore::Pop;
         run(frame)
+    }
+
+    pub(super) fn staging() -> bool {
+        STACK.with_borrow(|s| {
+            s.iter()
+                .any(|e| matches!(e.frame.kind, TransformKind::Vmap | TransformKind::Jit))
+        })
+    }
+
+    pub(super) fn active_jet() -> Option<(TransformFrame, usize)> {
+        STACK.with_borrow(|s| {
+            s.iter()
+                .rev()
+                .find(|e| !matches!(e.frame.kind, TransformKind::Vmap | TransformKind::Jit))
+                .filter(|e| e.order > 0)
+                .map(|e| (e.frame, e.order))
+        })
     }
 
     pub(super) fn jet_order() -> usize {

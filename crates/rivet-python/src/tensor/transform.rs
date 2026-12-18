@@ -19,6 +19,7 @@ impl PyTransformFrame {
             TransformKind::Jet => "jet",
             TransformKind::Jvp => "jvp",
             TransformKind::Vjp => "vjp",
+            TransformKind::Jit => "jit",
             TransformKind::Vmap => "vmap",
         }
     }
@@ -47,10 +48,11 @@ impl PyTransformContext {
             "jet" => TransformKind::Jet,
             "jvp" => TransformKind::Jvp,
             "vjp" => TransformKind::Vjp,
+            "jit" => TransformKind::Jit,
             "vmap" => TransformKind::Vmap,
             _ => {
                 return Err(PyValueError::new_err(
-                    "expected 'jet', 'jvp', 'vjp' or 'vmap'",
+                    "expected 'jit', 'jet', 'jvp', 'vjp' or 'vmap'",
                 ));
             }
         };

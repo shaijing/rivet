@@ -18,34 +18,6 @@ fn integrate(
     })
 }
 
-macro_rules! slopes {
-    ($($id:ident |$x:ident| $s:expr;)+) => {$(
-        taylor!($id(1,()), |[$x],a,z,f,k| integrate($x,&$s,&z,f,k));
-    )+};
-}
-slopes! {
-    Asin |x| x.square()?.affine(-1.,1.)?.rsqrt()?;
-    Acos |x| x.square()?.affine(-1.,1.)?.rsqrt()?.neg()?;
-    Atan |x| x.square()?.affine(1.,1.)?.recip()?;
-    Asinh |x| x.square()?.affine(1.,1.)?.rsqrt()?;
-    Acosh |x| x.square()?.affine(1.,-1.)?.rsqrt()?;
-    Atanh |x| x.square()?.affine(-1.,1.)?.recip()?;
-    Erf |x| x.square()?.neg()?.exp()?.affine(std::f64::consts::FRAC_2_SQRT_PI,0.)?;
-}
-taylor!(Gelu(1, ()), |[x], a, z, f, k| {
-    let c = std::f64::consts::FRAC_2_PI.sqrt();
-    let u = x.mul(&x.square()?.affine(0.044715 * c, c)?)?;
-    x.mul(&u.tanh()?.affine(0.5, 0.5)?)
-});
-taylor!(GeluErf(1, ()), |[x], a, z, f, k| {
-    let scaled = x.affine(std::f64::consts::FRAC_1_SQRT_2, 0.)?;
-    x.mul(&scaled.erf()?.affine(0.5, 0.5)?)
-});
-taylor!(Elu(1, f64), |[x], a, z, f, k| {
-    let mask = x.gt(&x.zeros_like()?)?;
-    let neg = mask.where_cond(&x.zeros_like()?, x)?;
-    mask.where_cond(x, &neg.expm1()?.affine(a, 0.)?)
-});
 taylor!(RdivScalar<T:TensorElement>(1,T), |[x],a,z,f,k| x.recip()?.mul_scalar(a));
 taylor!(Addmm(3, (f64, f64)), |[c, x, y], a, z, f, k| {
     super::matrix::update(c, x.matmul(y)?, a.0, a.1)
@@ -55,31 +27,39 @@ taylor!(Addmm(3, (f64, f64)), |[c, x, y], a, z, f, k| {
 // falling factorial vanishes before a negative power of zero is needed
 // for nonnegative integer exponents, including different p in each lane.
 fn fixed_power(x: &Tensor, p: &Tensor, z: &Tensor, f: TransformFrame, k: usize) -> Result<Tensor> {
-    let base = jet::split(x, f).0;
-    let delta = x.sub(base)?.broadcast_as(z.shape())?;
-    let mut power = delta.clone();
-    let mut coeff = p.broadcast_as(z.shape())?;
-    let mut sum = z.zeros_like()?;
-    let at_zero = base.eq(&base.zeros_like()?)?.broadcast_as(z.shape())?;
-    for i in 1..=k {
-        // delta has zero constant coefficient. If its current power
-        // vanishes modulo t^(k+1), so do all higher powers.
-        if power.trace_frame() != Some(f) {
-            break;
+    Context::with_parent(|| {
+        let (base, series) = jet::split(x, f);
+        let delta = series.entries();
+        let Some((&min, _)) = delta.first_key_value() else {
+            return Ok(z.clone());
+        };
+        let mut power = delta.clone();
+        let mut out = jet::Polynomial::new(z.clone(), k);
+        let mut coeff = p.broadcast_as(z.shape())?;
+        let at_zero = base.eq(&base.zeros_like()?)?.broadcast_as(z.shape())?;
+        for i in 1..=k / min {
+            let exponent = p.affine(1., -(i as f64))?.broadcast_as(z.shape())?;
+            // A zero coefficient can have a nonzero outer derivative with
+            // respect to p. Protect only the undefined power at a zero base.
+            let unused = at_zero.logical_and(&coeff.eq(&coeff.zeros_like()?)?)?;
+            let exponent = unused.where_cond(&exponent.zeros_like()?, &exponent)?;
+            let factor = base.broadcast_pow(&exponent)?.mul(&coeff)?;
+            for (&n, t) in &power {
+                jet::recurrences::add_at(&mut out.terms, n, t.broadcast_mul(&factor)?)?;
+            }
+            if i < k / min {
+                let mut next = jet::JetTerms::new();
+                for (n, t) in power {
+                    for (&j, v) in delta.range(..=k - n) {
+                        jet::recurrences::add_at(&mut next, n + j, t.mul(v)?)?;
+                    }
+                }
+                power = next;
+                coeff = coeff.mul(&exponent)?.affine(1. / (i + 1) as f64, 0.)?;
+            }
         }
-        let exponent = p.affine(1., -(i as f64))?.broadcast_as(z.shape())?;
-        // A zero coefficient can have a nonzero outer derivative with
-        // respect to p. Protect only the undefined power at a zero base.
-        let unused = at_zero.logical_and(&coeff.eq(&coeff.zeros_like()?)?)?;
-        let exponent = unused.where_cond(&exponent.zeros_like()?, &exponent)?;
-        let factor = base.broadcast_pow(&exponent)?.mul(&coeff)?;
-        sum = sum.add(&power.mul(&factor)?)?;
-        if i < k {
-            power = power.mul(&delta)?;
-            coeff = coeff.mul(&exponent)?.affine(1. / (i + 1) as f64, 0.)?;
-        }
-    }
-    Ok(sum)
+        out.finish(f)
+    })
 }
 taylor!(Pow(2, ()), |[x, y], a, z, f, k| {
     if matches!(jet::split(y, f).1, jet::TaylorSeries::ZeroSeries) {
@@ -159,61 +139,58 @@ taylor!(VectorNorm(1, (usize, f64, bool)), |[x], a, z, f, k| {
     }
 });
 
-// Shift by the primal so that exponentials are evaluated near zero.
-// The backend supplies normalized weights even for masked lanes.
-fn normalized(x: &Tensor, z: &Tensor, axis: usize, log: bool, f: TransformFrame) -> Result<Tensor> {
-    let delta = x.sub(jet::split(x, f).0)?;
-    let p = if log { z.exp()? } else { z.clone() };
-    let unnormalized = delta.exp()?.mul(&p)?;
-    let mass = unnormalized.sum_keepdim(axis)?;
-    if log {
-        delta.broadcast_sub(&mass.log()?)
-    } else {
-        unnormalized.broadcast_div(&safe(&mass)?)
-    }
+fn normalized(
+    x: &Tensor,
+    z: &Tensor,
+    axis: usize,
+    log: bool,
+    f: TransformFrame,
+    k: usize,
+) -> Result<Tensor> {
+    Context::with_parent(|| {
+        jet::recurrences::normalized(&jet::Polynomial::read(x, f, k), z, axis, log)?.finish(f)
+    })
 }
 taylor!(Softmax(1, usize), |[x], a, z, f, k| normalized(
-    x, &z, a, false, f
+    x, &z, a, false, f, k
 ));
 taylor!(LogSoftmax(1, usize), |[x], a, z, f, k| normalized(
-    x, &z, a, true, f
+    x, &z, a, true, f, k
 ));
 taylor!(MaskedSoftmax(2, usize), |[x, m], a, z, f, k| normalized(
-    x, &z, a, false, f
+    x, &z, a, false, f, k
 ));
 
-fn lse(x: &Tensor, z: &Tensor, axes: &[isize], keep: bool) -> Result<Tensor> {
-    let mut shape = x.dims().to_vec();
-    let mut unique = Vec::new();
-    for &axis in axes {
-        let d = x.normalize_axis(axis)?;
-        shape[d] = 1;
-        if !unique.contains(&(d as isize)) {
-            unique.push(d as isize)
-        }
-    }
-    if unique.is_empty() {
-        return Ok(x.clone());
-    }
-    x.broadcast_sub(&z.reshape(shape)?)?
-        .exp()?
-        .sum_dims(&unique, keep)?
-        .log()
+fn lse(
+    x: &Tensor,
+    z: &Tensor,
+    axes: &[isize],
+    keep: bool,
+    f: TransformFrame,
+    k: usize,
+) -> Result<Tensor> {
+    Context::with_parent(|| {
+        jet::recurrences::logsumexp(&jet::Polynomial::read(x, f, k), z, axes, keep)?.finish(f)
+    })
 }
 taylor!(LogSumExpDims(1, (&[isize], bool)), |[x], a, z, f, k| lse(
-    x, &z, a.0, a.1
+    x, &z, a.0, a.1, f, k
 ));
 taylor!(LogSumExp(1, &[usize]), |[x], a, z, f, k| lse(
     x,
     &z,
     &a.iter().map(|&i| i as isize).collect::<Vec<_>>(),
-    false
+    false,
+    f,
+    k
 ));
 taylor!(LogSumExpKeepdim(1, &[usize]), |[x], a, z, f, k| lse(
     x,
     &z,
     &a.iter().map(|&i| i as isize).collect::<Vec<_>>(),
-    true
+    true,
+    f,
+    k
 ));
 
 // Balanced products of truncated polynomials preserve all mixed terms

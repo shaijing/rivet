@@ -101,6 +101,43 @@ to the CPU for this check or reads an enclosing tracer's primal to
 determine whether its derivative vanishes. Use `None` to mark zeros
 explicitly on any device.
 
+### Indexed series and transform composition
+
+Use `jet_indexed` for sparse inputs and outputs. Each input leaf has a map
+from positive degrees to tensors. A missing key means exact zero. An explicit
+zero tensor keeps its key, so the signature does not depend on tensor data.
+The order bounds the result even when the largest input degree is smaller.
+Python defaults to ordinary coefficients for this API. Set
+`factorial_scaled=True` for derivatives (factorials through 170 fit in f64).
+
+```python
+import rivet as rv
+
+x = rv.Tensor(0.0, dtype="float64")
+y, terms = rv.jet_indexed(lambda t: t.exp(), x, {400_000: x.ones_like()}, 1_000_000)
+assert list(terms) == [400_000, 800_000]
+```
+
+Rust uses `jet_indexed(f, &primals, order, &series, factorial_scaled)`.
+Each `JetTerms` is a sorted degree map. The returned vector contains one
+map per flattened output leaf. Linear rules visit the union of active
+degrees. Products visit pairs whose degree sum fits the truncation.
+Analytic recurrences visit sums of active degrees, which can fill the
+entire range for a degree-one seed.
+
+Inside a Jet callback, `t.jet_parts()` returns a hashable `JetSpec` and
+the primal followed by ordinary coefficient tensors in ascending degree
+order. The spec records the truncation order and active degrees only.
+A compilation cache must also account for the leaf shapes, dtypes and
+devices. `spec.bind(leaves)` rebuilds in the active Jet of the same order,
+including a later invocation. A batching pass can change the shape of
+all leaves together. Enclosing differentiation layers are preserved.
+
+The `vmap` and `jit` scopes can surround Jet or run inside its callback.
+They disable data-dependent CPU seed pruning for the dense interface.
+These scopes provide integration points for future executors. They do
+not perform automatic batching or code generation.
+
 ### Jet tracing and dispatch
 
 A nonempty series installs one `TransformKind::Jet` frame regardless of
@@ -134,6 +171,10 @@ output types. Taylor dispatch never starts a JVP. An explicit outer
 | `Independent` | `independent` | 14 | Evaluate without tensor inputs. |
 | `NonDifferentiable` | `non_differentiable` | 19 | Reject traced operands for exclusive updates. |
 
+Inverse trigonometric functions, hyperbolic inverses, erf, GELU and ELU
+compute coefficients directly. Softmax and log-softmax start from backend
+weights, then propagate the exponential series and its normalization mass.
+Log-sum-exp shifts logits by the backend primal before exponentiation.
 For a known slope, the rule integrates its Taylor series multiplied by
 the derivative of the input curve. Products reduce a balanced tree of
 polynomials, so repeated zero factors retain their mixed terms. Convolution

@@ -580,7 +580,7 @@ class _OpInfo(_OpSchema):
     function_bound: bool
     uses_kernel_dispatch: bool
 
-type _TransformKind = Literal["jvp", "vjp", "vmap", "jet"]
+type _TransformKind = Literal["jvp", "vjp", "vmap", "jit", "jet"]
 
 class TransformFrame:
     @property
@@ -661,6 +661,7 @@ class ExclusiveTensor:
     def into_tensor(self) -> Tensor: ...
 
 class Tensor:
+    def jet_parts(self) -> tuple[JetSpec, list[Tensor]]: ...
     def as_tracer(self) -> Tensor: ...
     @property
     def is_tracer(self) -> bool: ...
@@ -1555,3 +1556,29 @@ def jet[O: _DiffValue](
     *,
     factorial_scaled: bool = True,
 ) -> tuple[O, _Blocks[list[Tensor]]]: ...
+
+class JetSpec:
+    @property
+    def order(self) -> int: ...
+    @property
+    def degrees(self) -> list[int]: ...
+    def bind(self, leaves: Sequence[Tensor]) -> Tensor: ...
+
+@overload
+def jet_indexed(
+    f: Callable[..., Tensor],
+    primals: _DiffValue,
+    series: dict[int, Tensor] | Sequence[dict[int, Tensor]],
+    order: int,
+    *,
+    factorial_scaled: bool = False,
+) -> tuple[Tensor, dict[int, Tensor]]: ...
+@overload
+def jet_indexed[O: _DiffValue](
+    f: Callable[..., O],
+    primals: _DiffValue,
+    series: dict[int, Tensor] | Sequence[dict[int, Tensor]],
+    order: int,
+    *,
+    factorial_scaled: bool = False,
+) -> tuple[O, _Blocks[dict[int, Tensor]]]: ...

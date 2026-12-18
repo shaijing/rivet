@@ -533,22 +533,18 @@ macro_rules! join {
                 inputs: &[&Tensor],
                 axis: usize,
                 frame: TransformFrame,
-                order: usize,
+                _: usize,
             ) -> Result<Tensor> {
                 Context::with_parent(|| {
                     let columns: Vec<_> = inputs.iter().map(|x| jet::split(x, frame)).collect();
                     let bases: Vec<_> = columns.iter().map(|v| v.0).collect();
                     let base = bind(op, bases.as_slice(), axis)?;
-                    let mut terms = Vec::with_capacity(order);
+                    let mut terms = jet::JetTerms::new();
                     let mut zeros = vec![None; columns.len()];
-                    for i in 0..order {
-                        if columns.iter().all(|(_, ts)| ts.term(i).is_none()) {
-                            terms.push(None);
-                            continue;
-                        }
+                    for i in jet::degrees(&columns) {
                         let mut args = Vec::with_capacity(columns.len());
                         for ((x, ts), zero) in columns.iter().zip(&mut zeros) {
-                            args.push(match ts.term(i) {
+                            args.push(match ts.entries().get(&i) {
                                 Some(t) => t,
                                 None => match zero {
                                     Some(z) => &*z,
@@ -556,7 +552,7 @@ macro_rules! join {
                                 },
                             });
                         }
-                        terms.push(Some(bind(op, args.as_slice(), axis)?));
+                        terms.insert(i, bind(op, args.as_slice(), axis)?);
                     }
                     jet::lift(base, terms, frame)
                 })
@@ -611,17 +607,15 @@ macro_rules! split {
                 [x]: [&Tensor; 1],
                 a: $params,
                 frame: TransformFrame,
-                order: usize,
+                _: usize,
             ) -> Result<Vec<Tensor>> {
                 Context::with_parent(|| {
                     let (base, ts) = jet::split(x, frame);
                     let parts = bind(op, [base], a)?;
-                    let mut rows = vec![vec![None; order]; parts.len()];
-                    for i in 0..order {
-                        if let Some(t) = ts.term(i) {
-                            for (row, part) in rows.iter_mut().zip(bind(op, [t], a)?) {
-                                row[i] = Some(part);
-                            }
+                    let mut rows = vec![jet::JetTerms::new(); parts.len()];
+                    for (&n, t) in ts.entries() {
+                        for (row, part) in rows.iter_mut().zip(bind(op, [t], a)?) {
+                            row.insert(n, part);
                         }
                     }
                     parts

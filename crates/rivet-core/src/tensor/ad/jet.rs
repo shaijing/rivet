@@ -9,6 +9,65 @@ use super::{
 };
 use crate::{AdvancedIndex, DType, JetKind, Result, Tensor, TransformFrame, primitives as p};
 
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Nonzero or potentially active Taylor coefficients indexed by positive degree.
+pub type JetTerms = BTreeMap<usize, Tensor>;
+
+/// Static Taylor structure, independent of the originating trace and tensor shapes.
+/// Dynamic leaves are the primal followed by ordinary coefficients in degree order.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct JetSpec {
+    order: usize,
+    degrees: Vec<usize>,
+}
+impl JetSpec {
+    pub fn order(&self) -> usize {
+        self.order
+    }
+    pub fn degrees(&self) -> &[usize] {
+        &self.degrees
+    }
+
+    /// Rebuild in a live Jet of the same order. All leaves may be batched together.
+    pub fn bind(&self, leaves: &[Tensor]) -> Result<Tensor> {
+        let (frame, k) = Context::active_jet().ok_or_else(|| invalid("expected an active Jet"))?;
+        if k != self.order || leaves.len() != 1 + self.degrees.len() {
+            return Err(invalid("Taylor order or leaf count mismatch"));
+        }
+        for t in leaves {
+            if t.check_operand(Some(frame))? {
+                return Err(invalid("Jet leaves cannot belong to the current trace"));
+            }
+        }
+        lift(
+            leaves[0].clone(),
+            self.degrees
+                .iter()
+                .copied()
+                .zip(leaves[1..].iter().cloned())
+                .collect(),
+            frame,
+        )
+    }
+}
+
+impl Tensor {
+    /// Separate static Taylor structure from tensor leaves for staging or batching.
+    pub fn jet_parts(&self) -> Result<(JetSpec, Vec<Tensor>)> {
+        let (frame, order) =
+            Context::active_jet().ok_or_else(|| invalid("expected an active Jet"))?;
+        self.check_operand(Some(frame))?;
+        let (x, s) = split(self, frame);
+        let degrees = s.entries().keys().copied().collect();
+        let leaves = std::iter::once(x)
+            .chain(s.entries().values())
+            .cloned()
+            .collect();
+        Ok((JetSpec { order, degrees }, leaves))
+    }
+}
+
 pub(super) mod recurrences;
 pub(super) use recurrences::Polynomial;
 use recurrences::*;
@@ -23,8 +82,7 @@ pub(in crate::tensor) struct JetTracer {
 #[derive(Debug)]
 pub(super) enum TaylorSeries {
     ZeroSeries,
-    // None marks a known zero without allocating device storage.
-    Terms(Vec<Option<Tensor>>),
+    Terms(JetTerms),
 }
 
 pub(super) fn split(x: &Tensor, frame: TransformFrame) -> (&Tensor, &TaylorSeries) {
@@ -38,10 +96,11 @@ pub(super) fn split(x: &Tensor, frame: TransformFrame) -> (&Tensor, &TaylorSerie
 }
 
 impl TaylorSeries {
-    pub(super) fn term(&self, index: usize) -> Option<&Tensor> {
+    pub(super) fn entries(&self) -> &JetTerms {
+        static EMPTY: JetTerms = JetTerms::new();
         match self {
-            Self::ZeroSeries => None,
-            Self::Terms(ts) => ts[index].as_ref(),
+            Self::ZeroSeries => &EMPTY,
+            Self::Terms(ts) => ts,
         }
     }
 
@@ -56,7 +115,7 @@ impl TaylorSeries {
             Self::Terms(ts) => lift(
                 primal,
                 ts.iter()
-                    .map(|v| v.as_ref().map(&op).transpose())
+                    .map(|(&n, v)| Ok((n, op(v)?)))
                     .collect::<Result<_>>()?,
                 frame,
             ),
@@ -64,15 +123,11 @@ impl TaylorSeries {
     }
 }
 
-pub(super) fn lift(
-    primal: Tensor,
-    terms: Vec<Option<Tensor>>,
-    frame: TransformFrame,
-) -> Result<Tensor> {
-    if terms.iter().all(Option::is_none) {
+pub(super) fn lift(primal: Tensor, terms: JetTerms, frame: TransformFrame) -> Result<Tensor> {
+    if terms.is_empty() {
         return Ok(primal);
     }
-    if terms.iter().flatten().any(|t| t.spec() != primal.spec()) {
+    if terms.values().any(|t| t.spec() != primal.spec()) {
         return Err(invalid(
             "Taylor terms must match primal shape, dtype and device",
         ));
@@ -162,7 +217,7 @@ pub fn jet_sparse<I: DiffValue, O: DiffValue>(
 // Only inspect concrete CPU seeds, once at entry. An outer tracer with
 // zero primal may have a nonzero derivative. Never synchronize a GPU.
 fn known_zero(t: &Tensor) -> Result<bool> {
-    if t.is_tracer() || !t.device().is_cpu() {
+    if Context::staging() || t.is_tracer() || !t.device().is_cpu() {
         return Ok(false);
     }
     let Some((start, end)) = t.layout().contiguous_offsets() else {
@@ -190,44 +245,100 @@ fn propagate<I: DiffValue, O: DiffValue>(
     series: impl ExactSizeIterator<Item = Vec<Option<Tensor>>>,
     factorial_scaled: bool,
 ) -> Result<(O, Vec<O>)> {
-    let xs = x.tensors();
-    let expected = input_specs(&xs)?;
     let order = series.len();
-    if order == 0 {
-        let y = f(x)?;
-        specs(&y.tensors())?;
-        return Ok((y, Vec::new()));
-    }
-    let mut columns = vec![Vec::with_capacity(order); xs.len()];
-    let mut factors = Vec::with_capacity(order);
-    let mut factor = 1.;
+    let mut columns = vec![JetTerms::new(); x.tensors().len()];
     for (i, row) in series.enumerate() {
-        if row.len() != xs.len() {
+        if row.len() != columns.len() {
             return Err(invalid("wrong number of Taylor terms"));
         }
-        if factorial_scaled {
-            factor *= (i + 1) as f64;
+        for (ts, v) in columns.iter_mut().zip(row) {
+            if let Some(v) = v {
+                ts.insert(i + 1, v);
+            }
         }
-        factors.push(factor);
-        for ((column, term), spec) in columns.iter_mut().zip(row).zip(&expected) {
-            let term = if let Some(t) = term {
-                t.check_operand(Context::current())?;
-                if t.spec() != spec {
-                    return Err(invalid("shape, dtype and device must match the primal"));
-                }
-                if known_zero(&t)? {
-                    None
-                } else {
-                    if !factor.is_finite() {
-                        return Err(invalid("Taylor scaling exceeds f64 range"));
-                    }
-                    Some(scale(t, 1. / factor)?)
-                }
-            } else {
-                None
-            };
-            column.push(term);
+    }
+    let (base, coefficients) = indexed(f, x, order, columns, factorial_scaled, true)?;
+    let mut rows = vec![Vec::with_capacity(coefficients.len()); order];
+    for (y, ts) in base.tensors().iter().zip(coefficients) {
+        let zero = if ts.len() < order {
+            Some(zeros(y.spec())?)
+        } else {
+            None
+        };
+        for (i, row) in rows.iter_mut().enumerate() {
+            row.push(
+                ts.get(&(i + 1))
+                    .or(zero.as_ref())
+                    .ok_or_else(|| invalid("missing Taylor term"))?
+                    .clone(),
+            );
         }
+    }
+    Ok((
+        base,
+        rows.into_iter()
+            .map(O::from_tensors)
+            .collect::<Result<_>>()?,
+    ))
+}
+
+/// Sparse input and output without a slot for each absent degree.
+/// Pass one map per flattened input leaf. Output maps follow output leaf order.
+/// A missing key is a structural zero. A stored tensor can be numerically zero.
+pub fn jet_indexed<I: DiffValue, O: DiffValue>(
+    f: impl FnOnce(&I) -> Result<O>,
+    x: &I,
+    order: usize,
+    series: &[JetTerms],
+    factorial_scaled: bool,
+) -> Result<(O, Vec<JetTerms>)> {
+    indexed(f, x, order, series.to_vec(), factorial_scaled, false)
+}
+
+fn coefficient_scale(n: usize, scaled: bool) -> Result<f64> {
+    if !scaled {
+        return Ok(1.);
+    }
+    if n > 170 {
+        return Err(invalid("Taylor scaling exceeds f64 range"));
+    }
+    Ok((2..=n).fold(1., |acc, j| acc * j as f64))
+}
+
+fn indexed<I: DiffValue, O: DiffValue>(
+    f: impl FnOnce(&I) -> Result<O>,
+    x: &I,
+    order: usize,
+    mut columns: Vec<JetTerms>,
+    factorial_scaled: bool,
+    prune_cpu_zeros: bool,
+) -> Result<(O, Vec<JetTerms>)> {
+    let xs = x.tensors();
+    let expected = input_specs(&xs)?;
+    if columns.len() != xs.len() {
+        return Err(invalid("expected one series per input"));
+    }
+    if order == usize::MAX {
+        return Err(invalid("Taylor order is too large"));
+    }
+    for (column, spec) in columns.iter_mut().zip(&expected) {
+        for (n, t) in std::mem::take(column) {
+            if n == 0 || n > order {
+                return Err(invalid("Taylor degrees must be in 1..=order"));
+            }
+            t.check_operand(Context::current())?;
+            if t.spec() != spec {
+                return Err(invalid("shape, dtype and device must match the primal"));
+            }
+            if !prune_cpu_zeros || !known_zero(&t)? {
+                column.insert(n, scale(t, 1. / coefficient_scale(n, factorial_scaled)?)?);
+            }
+        }
+    }
+    if order == 0 {
+        let y = f(x)?;
+        let count = specs(&y.tensors())?.len();
+        return Ok((y, vec![JetTerms::new(); count]));
     }
     Context::jet(order, |frame| {
         let lifted = xs
@@ -239,37 +350,32 @@ fn propagate<I: DiffValue, O: DiffValue>(
         specs(&ys)?;
         Context::with_parent(|| {
             let mut bases = Vec::with_capacity(ys.len());
-            let mut rows = vec![Vec::with_capacity(ys.len()); order];
+            let mut outputs = Vec::with_capacity(ys.len());
             for y in ys {
                 let (base, ts) = split(&y, frame);
                 bases.push(base.clone());
-                let mut zero: Option<Tensor> = None;
-                for (i, (row, &factor)) in rows.iter_mut().zip(&factors).enumerate() {
-                    let value = match ts.term(i) {
-                        Some(_) if !factor.is_finite() => {
-                            return Err(invalid("Taylor scaling exceeds f64 range"));
-                        }
-                        Some(t) => scale(t.clone(), factor)?,
-                        None => match &zero {
-                            Some(z) => z.clone(),
-                            None => {
-                                let z = zeros(base.spec())?;
-                                zero = Some(z.clone());
-                                z
-                            }
-                        },
-                    };
-                    row.push(value);
-                }
+                outputs.push(
+                    ts.entries()
+                        .iter()
+                        .map(|(&n, t)| {
+                            Ok((
+                                n,
+                                scale(t.clone(), coefficient_scale(n, factorial_scaled)?)?,
+                            ))
+                        })
+                        .collect::<Result<_>>()?,
+                );
             }
-            Ok((
-                O::from_tensors(bases)?,
-                rows.into_iter()
-                    .map(O::from_tensors)
-                    .collect::<Result<_>>()?,
-            ))
+            Ok((O::from_tensors(bases)?, outputs))
         })
     })
+}
+
+pub(super) fn degrees(columns: &[(&Tensor, &TaylorSeries)]) -> BTreeSet<usize> {
+    columns
+        .iter()
+        .flat_map(|(_, s)| s.entries().keys().copied())
+        .collect()
 }
 
 // A constant factor turns a bilinear operator into a linear map. Avoid
@@ -298,7 +404,7 @@ pub(super) fn product(
 pub(super) fn linear<const N: usize>(
     xs: [&Tensor; N],
     frame: TransformFrame,
-    order: usize,
+    _order: usize,
     apply: impl FnOnce([&Tensor; N]) -> Result<Tensor>,
     tangent: impl Fn([&Tensor; N], [Tangent; N], Tensor) -> Result<Tangent>,
 ) -> Result<Tensor> {
@@ -308,24 +414,23 @@ pub(super) fn linear<const N: usize>(
     if !z.dtype().is_float() {
         return Ok(z);
     }
-    let mut row = Vec::with_capacity(order);
-    for i in 0..order {
-        if columns.iter().all(|(_, terms)| terms.term(i).is_none()) {
-            row.push(None);
-            continue;
-        }
+    let mut row = JetTerms::new();
+    for n in degrees(&columns) {
         let dx = std::array::from_fn(|j| {
             columns[j]
                 .1
-                .term(i)
+                .entries()
+                .get(&n)
                 .cloned()
                 .map_or(Tangent::Zero, Tangent::Value)
         });
-        row.push(match tangent(base, dx, z.clone())? {
-            Tangent::Value(t) => Some(t),
-            Tangent::Zero => None,
+        match tangent(base, dx, z.clone())? {
+            Tangent::Value(t) => {
+                row.insert(n, t);
+            }
+            Tangent::Zero => (),
             Tangent::Linear(_) => return Err(invalid("unexpected symbolic Taylor output")),
-        });
+        }
     }
     lift(z, row, frame)
 }
@@ -356,6 +461,58 @@ macro_rules! unary {
         }
     };
 }
+unary!(Asin, |x, _a: ()| inverse_slope(
+    x,
+    x.base.asin()?,
+    -1.,
+    1.,
+    -0.5,
+    false
+));
+unary!(Acos, |x, _a: ()| inverse_slope(
+    x,
+    x.base.acos()?,
+    -1.,
+    1.,
+    -0.5,
+    true
+));
+unary!(Atan, |x, _a: ()| inverse_slope(
+    x,
+    x.base.atan()?,
+    1.,
+    1.,
+    -1.0,
+    false
+));
+unary!(Asinh, |x, _a: ()| inverse_slope(
+    x,
+    x.base.asinh()?,
+    1.,
+    1.,
+    -0.5,
+    false
+));
+unary!(Acosh, |x, _a: ()| inverse_slope(
+    x,
+    x.base.acosh()?,
+    1.,
+    -1.,
+    -0.5,
+    false
+));
+unary!(Atanh, |x, _a: ()| inverse_slope(
+    x,
+    x.base.atanh()?,
+    -1.,
+    1.,
+    -1.0,
+    false
+));
+unary!(Erf, |x, _a: ()| erf(x));
+unary!(Gelu, |x, _a: ()| gelu(x, false));
+unary!(GeluErf, |x, _a: ()| gelu(x, true));
+unary!(Elu, |x, a: f64| elu(x, a));
 unary!(Tan, |x, _a: ()| quadratic_slope(
     x,
     x.base.tan()?,
@@ -459,15 +616,15 @@ mod tests {
                 assert_eq!(Context::depth(), 1);
                 let (base, ts) = split(v, f);
                 assert!(!base.is_tracer());
-                assert!(ts.term(0).is_none());
-                assert_eq!(ts.term(1).unwrap().to_scalar::<f64>()?, 3.);
-                assert_eq!(ts.term(2).unwrap().to_scalar::<f64>()?, 4.);
+                assert!(ts.entries().get(&1).is_none());
+                assert_eq!(ts.entries().get(&2).unwrap().to_scalar::<f64>()?, 3.);
+                assert_eq!(ts.entries().get(&3).unwrap().to_scalar::<f64>()?, 4.);
                 let y = v.square()?;
                 let (p, ys) = split(&y, f);
                 assert!(!p.is_tracer());
-                assert!(ys.term(0).is_none());
-                assert_eq!(ys.term(1).unwrap().to_scalar::<f64>()?, 12.);
-                assert_eq!(ys.term(2).unwrap().to_scalar::<f64>()?, 16.);
+                assert!(ys.entries().get(&1).is_none());
+                assert_eq!(ys.entries().get(&2).unwrap().to_scalar::<f64>()?, 12.);
+                assert_eq!(ys.entries().get(&3).unwrap().to_scalar::<f64>()?, 16.);
                 Ok(y)
             },
             &x,
@@ -479,19 +636,41 @@ mod tests {
     }
 
     #[test]
+    fn indexed_series_roundtrip_through_staging() -> Result<()> {
+        let seeds = JetTerms::from([(400_000, scalar(1.)?)]);
+        let (base, terms) = jet_indexed(
+            |x| {
+                Context::scope(TransformKind::Jit, || {
+                    let (spec, leaves) = x.jet_parts()?;
+                    assert_eq!(spec.degrees(), &[400_000]);
+                    assert_eq!(spec.order(), 1_000_000);
+                    spec.bind(&leaves)?.exp()
+                })
+            },
+            &scalar(0.)?,
+            1_000_000,
+            &[seeds],
+            false,
+        )?;
+        assert_eq!(base.to_scalar::<f64>()?, 1.);
+        assert_eq!(terms[0].len(), 2);
+        assert_eq!(terms[0][&800_000].to_scalar::<f64>()?, 0.5);
+        Ok(())
+    }
+
+    #[test]
     fn sparse_cauchy_product_only_evaluates_present_pairs() -> Result<()> {
         let calls = Cell::new(0);
-        let mut a = Polynomial::new(scalar(1.)?);
-        a.terms = vec![None; 128];
-        a.terms[31] = Some(scalar(2.)?);
-        a.terms[127] = Some(scalar(3.)?);
+        let mut a = Polynomial::new(scalar(1.)?, 128);
+        a.terms.insert(32, scalar(2.)?);
+        a.terms.insert(128, scalar(3.)?);
         let out = bilinear(&a, &a, |x, y| {
             calls.set(calls.get() + 1);
             x.mul(y)
         })?;
         // (0,0), (0,32), (32,0), (32,32), (128,0), (0,128).
         assert_eq!(calls.get(), 6);
-        assert_eq!(out.terms.iter().flatten().count(), 3);
+        assert_eq!(out.terms.len(), 3);
         assert_eq!(out.get(64).unwrap().to_scalar::<f64>()?, 4.);
         assert_eq!(out.get(128).unwrap().to_scalar::<f64>()?, 6.);
         Ok(())

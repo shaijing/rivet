@@ -170,9 +170,9 @@ macro_rules! solve {
                     let vector = $vector;
                     let mut lhs = Polynomial::read(x, f, k);
                     let rhs = Polynomial::read($y, f, k);
-                    let mut z = Polynomial::new(bind(op, [&lhs.base, &rhs.base], $a)?);
+                    let mut z = Polynomial::new(bind(op, [&lhs.base, &rhs.base], $a)?, k);
                     let side = if let Some(t) = opts {
-                        for d in lhs.terms.iter_mut().flatten() {
+                        for d in lhs.terms.values_mut() {
                             *d = triangle(d, t)?
                         }
                         t.side
@@ -180,11 +180,12 @@ macro_rules! solve {
                         MatrixSide::Left
                     };
                     // A0 Zn = Bn - sum_{j>0} Aj Z(n-j).
-                    for n in 1..=k {
+                    for n in jet::recurrences::quotient_degrees(&rhs, &lhs) {
                         let rest =
                             product_at(n, 1..n + 1, &lhs, &z, |m, v| multiply(m, v, side, vector))?;
                         let residual = difference(rhs.get(n), rest)?;
-                        z.terms.push(
+                        z.put(
+                            n,
                             residual
                                 .map(|r| bind(op, [&lhs.base, &r], $a))
                                 .transpose()?,
@@ -365,7 +366,10 @@ impl JvpRule<p::Svd, [&Tensor; 1], ()> for Custom {
     }
 }
 
-use jet::{Polynomial, recurrences::accumulate};
+use jet::{
+    Polynomial,
+    recurrences::{accumulate, reachable},
+};
 
 // The interval excludes whichever endpoints are unknown at this step.
 // A missing term never triggers a matrix kernel.
@@ -377,8 +381,8 @@ fn product_at(
     op: impl Fn(&Tensor, &Tensor) -> Result<Tensor>,
 ) -> Result<Option<Tensor>> {
     let mut sum = None;
-    for j in range {
-        if let (Some(a), Some(b)) = (x.get(j), y.get(n - j)) {
+    for (&j, a) in x.terms.range(range) {
+        if let Some(b) = y.get(n - j) {
             accumulate(&mut sum, op(a, b)?)?;
         }
     }
@@ -394,11 +398,10 @@ fn difference(lhs: Option<&Tensor>, rhs: Option<Tensor>) -> Result<Option<Tensor
 }
 
 fn inverse_terms(x: &Polynomial, inv: Tensor, order: usize) -> Result<Polynomial> {
-    let mut y = Polynomial::new(inv);
-    for n in 1..=order {
+    let mut y = Polynomial::new(inv, order);
+    for n in reachable(x) {
         let rest = product_at(n, 1..n + 1, x, &y, Tensor::matmul)?;
-        y.terms
-            .push(rest.map(|v| y.base.matmul(&v)?.neg()).transpose()?);
+        y.put(n, rest.map(|v| y.base.matmul(&v)?.neg()).transpose()?);
     }
     Ok(y)
 }
@@ -440,25 +443,26 @@ taylor!(Det(1, ()), |[x], a, z, f, k| {
             // Jacobi's identity d det(A) = det(A) tr(A^{-1} dA).
             let xs = Polynomial::read(x, f, k);
             let inverse = inverse_terms(&xs, inv, k - 1)?;
-            let mut y = Polynomial::new(z.clone());
-            let mut log_derivative = Vec::with_capacity(k);
-            for n in 1..=k {
+            let mut y = Polynomial::new(z.clone(), k);
+            let mut log_derivative = jet::JetTerms::new();
+            for n in reachable(&xs) {
                 let mut term = None;
-                for j in 1..=n {
-                    if let (Some(u), Some(v)) = (inverse.get(n - j), xs.get(j)) {
+                for (&j, v) in xs.terms.range(..=n) {
+                    if let Some(u) = inverse.get(n - j) {
                         let trace = u.matmul(v)?.trace(0, 0, 1)?;
                         accumulate(&mut term, jet::scale(trace, j as f64)?)?;
                     }
                 }
-                log_derivative.push(term);
+                if let Some(t) = term {
+                    log_derivative.insert(n, t);
+                }
                 let mut dy = None;
-                for (i, t) in log_derivative.iter().enumerate() {
-                    if let (Some(v), Some(d)) = (y.get(n - 1 - i), t) {
-                        accumulate(&mut dy, v.mul(d)?)?;
+                for (&i, d) in &log_derivative {
+                    if let Some(v) = y.get(n - i) {
+                        accumulate(&mut dy, v.mul(d)?)?
                     }
                 }
-                y.terms
-                    .push(dy.map(|v| jet::scale(v, 1. / n as f64)).transpose()?);
+                y.put(n, dy.map(|v| jet::scale(v, 1. / n as f64)).transpose()?);
             }
             y.finish(f)
         }),
@@ -479,12 +483,11 @@ impl JetRule<p::Cholesky, [&Tensor; 1], ()> for Recurrence {
     ) -> Result<Tensor> {
         Context::with_parent(|| {
             let a = Polynomial::read(x, f, k);
-            let mut l = Polynomial::new(a.base.cholesky()?);
-            for n in 1..=k {
+            let mut l = Polynomial::new(a.base.cholesky()?, k);
+            for n in reachable(&a) {
                 let cross = product_at(n, 1..n, &l, &l, |u, v| u.matmul(&v.t()?))?;
                 let input = a.get(n).map(|d| symmetric(d, false)).transpose()?;
                 let Some(residual) = difference(input.as_ref(), cross)? else {
-                    l.terms.push(None);
                     continue;
                 };
                 let left = l.base.triangular_solve(&residual, false, false)?;
@@ -492,7 +495,7 @@ impl JetRule<p::Cholesky, [&Tensor; 1], ()> for Recurrence {
                 let phi = inner
                     .tril(-1)?
                     .add(&inner.diagonal(0, 0, 1)?.diag(0)?.affine(0.5, 0.)?)?;
-                l.terms.push(Some(l.base.matmul(&phi)?));
+                l.put(n, Some(l.base.matmul(&phi)?));
             }
             l.finish(f)
         })
@@ -531,8 +534,8 @@ impl JetRule<p::Qr, [&Tensor; 1], ()> for Recurrence {
         Context::with_parent(|| {
             let a = Polynomial::read(x, f, k);
             let (q, r) = a.base.qr()?;
-            let (mut q, mut r) = (Polynomial::new(q), Polynomial::new(r));
-            for n in 1..=k {
+            let (mut q, mut r) = (Polynomial::new(q, k), Polynomial::new(r, k));
+            for n in reachable(&a) {
                 let c = normal(n, &q, false)?;
                 let mut known = product_at(n, 1..n, &q, &r, Tensor::matmul)?;
                 if let Some(t) = &c {
@@ -540,12 +543,8 @@ impl JetRule<p::Qr, [&Tensor; 1], ()> for Recurrence {
                 }
                 if let Some(residual) = difference(a.get(n), known)? {
                     let (dq, dr) = qr(&residual, &q.base, &r.base)?;
-                    q.terms
-                        .push(Some(if let Some(t) = c { dq.add(&t)? } else { dq }));
-                    r.terms.push(Some(dr));
-                } else {
-                    q.terms.push(None);
-                    r.terms.push(None);
+                    q.put(n, Some(if let Some(t) = c { dq.add(&t)? } else { dq }));
+                    r.put(n, Some(dr));
                 }
             }
             Ok((q.finish(f)?, r.finish(f)?))
@@ -564,8 +563,8 @@ impl JetRule<p::Eigh, [&Tensor; 1], ()> for Recurrence {
             let a = Polynomial::read(x, f, k);
             let (s, v) = a.base.eigh()?;
             let inv_gap = gaps(&s)?;
-            let (mut s, mut v) = (Polynomial::new(s), Polynomial::new(v));
-            for n in 1..=k {
+            let (mut s, mut v) = (Polynomial::new(s, k), Polynomial::new(v, k));
+            for n in reachable(&a) {
                 // A V = V diag(s). Normalization fixes the diagonal of V0^T Vn.
                 let av = product_at(n, 1..n + 1, &a, &v, |x, y| symmetric(x, false)?.matmul(y))?;
                 let vs = product_at(n, 1..n, &v, &s, Tensor::broadcast_mul)?;
@@ -575,11 +574,8 @@ impl JetRule<p::Eigh, [&Tensor; 1], ()> for Recurrence {
                     if let Some(d) = product_at(n, 1..n, &v, &v, |l, r| l.mul(r)?.sum(0))? {
                         rot = rot.add(&d.affine(-0.5, 0.)?.diag(0)?)?;
                     }
-                    s.terms.push(Some(b.diagonal(0, 0, 1)?));
-                    v.terms.push(Some(v.base.matmul(&rot)?));
-                } else {
-                    s.terms.push(None);
-                    v.terms.push(None);
+                    s.put(n, Some(b.diagonal(0, 0, 1)?));
+                    v.put(n, Some(v.base.matmul(&rot)?));
                 }
             }
             Ok((s.finish(f)?, v.finish(f)?))
@@ -599,10 +595,13 @@ impl JetRule<p::Svd, [&Tensor; 1], ()> for Recurrence {
             let a = Polynomial::read(x, f, k);
             let (u, s, vt) = a.base.svd()?;
             // Cache U diag(s) so the three-factor convolution stays quadratic.
-            let mut us = Polynomial::new(u.broadcast_mul(&s)?);
-            let (mut u, mut s, mut vt) =
-                (Polynomial::new(u), Polynomial::new(s), Polynomial::new(vt));
-            for n in 1..=k {
+            let mut us = Polynomial::new(u.broadcast_mul(&s)?, k);
+            let (mut u, mut s, mut vt) = (
+                Polynomial::new(u, k),
+                Polynomial::new(s, k),
+                Polynomial::new(vt, k),
+            );
+            for n in reachable(&a) {
                 let cu = normal(n, &u, false)?;
                 let cv = normal(n, &vt, true)?;
                 let inner = product_at(n, 1..n, &u, &s, Tensor::broadcast_mul)?;
@@ -618,9 +617,6 @@ impl JetRule<p::Svd, [&Tensor; 1], ()> for Recurrence {
                     accumulate(&mut known, us.base.matmul(c)?)?
                 }
                 let Some(residual) = difference(a.get(n), known)? else {
-                    for series in [&mut u, &mut s, &mut vt, &mut us] {
-                        series.terms.push(None)
-                    }
                     continue;
                 };
                 let component = |i| svd_component(&residual, &u.base, &s.base, &vt.base, i);
@@ -634,10 +630,10 @@ impl JetRule<p::Svd, [&Tensor; 1], ()> for Recurrence {
                 let mut dus = inner;
                 accumulate(&mut dus, du.broadcast_mul(&s.base)?)?;
                 accumulate(&mut dus, u.base.broadcast_mul(&ds)?)?;
-                us.terms.push(dus);
-                u.terms.push(Some(du));
-                s.terms.push(Some(ds));
-                vt.terms.push(Some(dv));
+                us.put(n, dus);
+                u.put(n, Some(du));
+                s.put(n, Some(ds));
+                vt.put(n, Some(dv));
             }
             Ok((u.finish(f)?, s.finish(f)?, vt.finish(f)?))
         })

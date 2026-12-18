@@ -3,7 +3,7 @@ use pyo3::{
     IntoPyObjectExt,
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
-    types::{PyList, PyTuple},
+    types::{PyDict, PyList, PyTuple},
 };
 use rivet_core::{self as core, Tensor};
 
@@ -317,11 +317,89 @@ fn jet(
     Ok((cb.output.pack(f.py(), y)?, cb.output.blocks(f.py(), terms)?))
 }
 
+#[pyclass(module = "rivet", frozen, eq, hash)]
+#[derive(PartialEq, Eq, Hash)]
+struct JetSpec(core::JetSpec);
+#[pymethods]
+impl JetSpec {
+    #[getter]
+    fn order(&self) -> usize {
+        self.0.order()
+    }
+    #[getter]
+    fn degrees(&self) -> Vec<usize> {
+        self.0.degrees().to_vec()
+    }
+    fn bind(&self, leaves: Vec<PyRef<'_, PyTensor>>) -> PyResult<PyTensor> {
+        let ts: Vec<_> = leaves.iter().map(|x| x.inner.clone()).collect();
+        self.0.bind(&ts).map(PyTensor::from).map_err(input_error)
+    }
+}
+#[pymethods]
+impl PyTensor {
+    fn jet_parts(&self) -> PyResult<(JetSpec, Vec<PyTensor>)> {
+        let (spec, leaves) = self.inner.jet_parts().map_err(input_error)?;
+        Ok((
+            JetSpec(spec),
+            leaves.into_iter().map(PyTensor::from).collect(),
+        ))
+    }
+}
+
+fn indexed_terms(v: &Bound<'_, PyAny>) -> PyResult<core::JetTerms> {
+    v.cast::<PyDict>()?
+        .iter()
+        .map(|(n, t)| {
+            Ok((
+                n.extract::<usize>()?,
+                t.extract::<PyRef<'_, PyTensor>>()?.inner.clone(),
+            ))
+        })
+        .collect()
+}
+
+/// Propagate one degree-to-coefficient dictionary per input, truncated at order.
+#[pyfunction]
+#[pyo3(signature=(f,primals,series,order,*,factorial_scaled=false))]
+fn jet_indexed(
+    f: &Bound<'_, PyAny>,
+    primals: &Bound<'_, PyAny>,
+    series: &Bound<'_, PyAny>,
+    order: usize,
+    factorial_scaled: bool,
+) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+    let (input, xs) = unpack(primals)?;
+    let columns = if input == Structure::Single {
+        vec![indexed_terms(series)?]
+    } else {
+        series
+            .try_iter()?
+            .map(|v| indexed_terms(&v?))
+            .collect::<PyResult<_>>()?
+    };
+    let mut cb = Callback::new(f);
+    let result = core::jet_indexed(|x| cb.call(x), &xs, order, &columns, factorial_scaled);
+    let (y, terms) = cb.finish(result)?;
+    let items = terms
+        .into_iter()
+        .map(|ts| {
+            let d = PyDict::new(f.py());
+            for (n, t) in ts {
+                d.set_item(n, PyTensor::from(t))?;
+            }
+            Ok(d.into_any().unbind())
+        })
+        .collect::<PyResult<_>>()?;
+    Ok((cb.output.pack(f.py(), y)?, cb.output.blocks(f.py(), items)?))
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(jacfwd, m)?)?;
     m.add_function(wrap_pyfunction!(jacrev, m)?)?;
     m.add_function(wrap_pyfunction!(hessian, m)?)?;
     m.add_function(wrap_pyfunction!(jet, m)?)?;
+    m.add_class::<JetSpec>()?;
+    m.add_function(wrap_pyfunction!(jet_indexed, m)?)?;
     m.add_class::<LinearMap>()?;
     m.add_class::<Pullback>()?;
     m.add_function(wrap_pyfunction!(jvp, m)?)?;

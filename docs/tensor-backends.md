@@ -234,8 +234,11 @@ assert frame.kind == "jvp"
 assert TransformContext.current() is None
 ```
 
-The labels `jvp`, `vjp` and `vmap` identify scopes. A manual scope alone
-computes neither derivatives nor batched outputs.
+The labels `jvp`, `vjp`, `jet`, `vmap` and `jit` identify scopes.
+Manual scopes do not differentiate, vectorize or compile a function.
+Inside a `vmap` or `jit` scope, Taylor input structure is independent of
+runtime tensor values. See [JetSpec](tensor-higher-order.md#indexed-series-and-transform-composition)
+for the interface between Jet and future batching or compilation passes.
 
 ### Traced tensor values
 
