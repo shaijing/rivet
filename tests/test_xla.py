@@ -502,3 +502,57 @@ def test_single_primitive_cache(platform):
     rv.XlaClient.clear_primitive_cache()
     assert (info().misses, info().hits, info().size) == (0, 0, 0)
     np.testing.assert_array_equal(y.cpu().numpy(), [[1, 4], [9, 16]])
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_default_jit_follows_pjrt_tensors(platform):
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    host = rv.Tensor([[1.0, 2.0], [3.0, 4.0]], dtype="float32")
+    x = host.to_device(client.device)
+    traces = []
+
+    @rv.jit
+    def pair(t):
+        traces.append(t.device)
+        return [t.square(), t.sum()]
+
+    assert pair(host)[0].device == "cpu"
+    y, total = pair(x)
+    assert y.device == total.device == x.device
+    assert total.cpu().numpy() == 10
+    z, _ = pair(y.t())
+    assert z.device == x.device
+    np.testing.assert_array_equal(z.cpu().numpy(), [[1, 81], [16, 256]])
+    buffers = pair.run_buffers(x.to_pjrt_buffer())
+    assert buffers[0].device == buffers[1].device == x.device
+    assert traces == ["cpu", x.device]
+    assert pair.cache_info().hits == 2
+
+    @rv.jit
+    def energy(t):
+        return pair(t)[1] + pair(t)[0].sum()
+
+    dx = rv.grad(energy, x)
+    assert dx.device == x.device
+    np.testing.assert_array_equal(dx.cpu().numpy(), 2 * host.numpy() + 1)
+    assert energy(x).cpu().numpy() == 40
+    pair.clear_cache()
+    np.testing.assert_array_equal(y.cpu().numpy(), host.numpy() ** 2)
+
+
+def test_jit_rejects_conflicting_resident_targets_before_trace():
+    client = cuda_client()
+    cpu = rv.Tensor.ones((2,), device="xla:cpu")
+    gpu = cpu.to_device(client.device)
+
+    def unexpected(*args):
+        pytest.fail("unexpected trace")
+
+    for f, args in [
+        (rv.jit(unexpected), (cpu, gpu)),
+        (client.jit(unexpected), (cpu,)),
+        (rv.XlaClient.cpu().jit(unexpected), (gpu,)),
+    ]:
+        with pytest.raises(ValueError, match="device"):
+            f(*args)
+        assert f.cache_info().misses == 0

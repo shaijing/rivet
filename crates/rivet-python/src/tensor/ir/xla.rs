@@ -136,15 +136,7 @@ impl XlaClient {
     }
 
     fn jit(&self, f: &Bound<'_, PyAny>) -> PyResult<Jit> {
-        if !f.is_callable() {
-            return Err(pyo3::exceptions::PyTypeError::new_err(
-                "jit expects a callable",
-            ));
-        }
-        Ok(Jit {
-            f: f.clone().unbind(),
-            cache: xla::JitCache::new(self.0.clone()),
-        })
+        Jit::new(f, xla::JitCache::new(self.0.clone()))
     }
 
     /// Process-wide single-primitive executable cache, independent of client JIT caches.
@@ -317,6 +309,18 @@ impl Jit {
 }
 
 impl Jit {
+    fn new(f: &Bound<'_, PyAny>, cache: xla::JitCache<Structure>) -> PyResult<Self> {
+        if !f.is_callable() {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "jit expects a callable",
+            ));
+        }
+        Ok(Jit {
+            f: f.clone().unbind(),
+            cache,
+        })
+    }
+
     fn trace(
         &self,
         ts: &[rivet_core::Tensor],
@@ -339,7 +343,7 @@ impl Jit {
 
 #[pyfunction]
 fn jit(f: &Bound<'_, PyAny>) -> PyResult<Jit> {
-    XlaClient::cpu(f.py())?.jit(f)
+    Jit::new(f, xla::JitCache::default())
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

@@ -80,3 +80,40 @@ fn compilation_cache_includes_constants_and_survives_clear() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn jit_follows_resident_inputs_and_shares_buffer_specializations() -> Result<()> {
+    let f = jit(|xs| Ok((xs[0].square()?, xs[0].sum_all()?)))?;
+    let host = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), &Device::Cpu)?;
+    let (native, _) = f.call(std::slice::from_ref(&host))?;
+    assert_eq!(native.device(), &Device::Cpu);
+
+    let mut clients = vec![XlaClient::cpu()?];
+    if XlaClient::cuda_device_count()? > 0 {
+        clients.push(XlaClient::cuda(0)?);
+    }
+    for client in &clients {
+        let x = host.to_device(client.device())?;
+        let (y, sum) = f.call(std::slice::from_ref(&x))?;
+        assert_eq!(y.device(), client.device());
+        assert_eq!(sum.device(), client.device());
+        assert_eq!(sum.cpu()?.to_vec0::<f32>()?, 10.);
+        let (z, _) = f.call(&[y.t()?])?;
+        assert_eq!(z.device(), client.device());
+        assert_eq!(z.cpu()?.to_vec::<f32>()?, [1., 81., 16., 256.]);
+        let buffers = f.run_buffers(&[client.put(&x)?])?;
+        assert_eq!(buffers[0].spec(), y.spec());
+        assert_eq!(buffers[1].to_tensor()?.to_vec0::<f32>()?, 10.);
+        assert!(x.is_uniquely_owned());
+    }
+    assert_eq!(f.cache_info().size, 1 + clients.len());
+    assert_eq!(f.cache_info().hits, 2 * clients.len());
+    if clients.len() > 1 {
+        let x = host.to_device(clients[0].device())?;
+        let y = host.to_device(clients[1].device())?;
+        let before = f.cache_info();
+        assert!(f.call(&[x, y]).is_err());
+        assert_eq!(f.cache_info(), before);
+    }
+    Ok(())
+}

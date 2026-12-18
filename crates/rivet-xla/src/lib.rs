@@ -227,13 +227,20 @@ impl XlaExecutable {
         }
         let buffers = inputs
             .iter()
-            .map(|x| self.target.put(x))
+            .map(|x| self.target.input(x))
             .collect::<Result<Vec<_>>>()?;
         self.executable
-            .run_refs(buffers.iter().map(|b| &b.inner))?
+            .run_refs(buffers.iter().map(|b| b.as_ref()))?
             .into_iter()
             .zip(&self.outputs)
-            .map(|(b, s)| Ok(Tensor::from_pjrt_buffer(b)?.to_device(&s.device)?))
+            .map(|(b, s)| {
+                let tensor = Tensor::from_pjrt_buffer(b)?;
+                if tensor.device() == &s.device {
+                    Ok(tensor)
+                } else {
+                    Ok(tensor.to_device(&s.device)?)
+                }
+            })
             .collect()
     }
 

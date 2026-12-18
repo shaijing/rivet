@@ -47,8 +47,29 @@ assert y.shape == (2, 4)
 
 ## JIT and compilation caches
 
-Use `@rv.jit` for a fresh CPU client, or `@client.jit` to select a device
-and share compiled code across functions. Inputs are positional tensors.
+Rust `rivet_xla::jit` and Python `@rv.jit` infer the execution target for
+each input signature. Native CPU inputs alone default to CPU. A PJRT tensor
+selects its own device, including its CUDA ordinal. Device inputs must agree
+on one location. Use `client.jit` to pin the target and share compiled code
+across functions.
+
+Pass resident tensors directly. Complete buffers are borrowed for the call,
+views are packed on the same device when necessary, and PJRT outputs are
+wrapped as ordinary tensors. Calls with matching Tensor and XlaBuffer specs
+share the same specialization. Use `cpu()` to download a result explicitly.
+
+```python
+import rivet as rv
+
+@rv.jit
+def square(x):
+    return x.square()
+
+x = rv.Tensor([2.0, 3.0], dtype="float32", device="xla:cuda:0")
+y = square(square(x))
+assert y.device == x.device
+assert y.cpu().numpy().tolist() == [16.0, 81.0]
+```
 
 ```python
 import rivet as rv

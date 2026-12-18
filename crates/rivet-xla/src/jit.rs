@@ -1,7 +1,7 @@
 //! Per-function specialization and composition with outer transforms.
 use crate::{CacheInfo, Error, Result, XlaBuffer, XlaClient, XlaExecutable, cache::Cache};
 use once_cell::sync::OnceCell;
-use rivet_core::{DiffValue, FrozenProgram, Tensor, TensorSpec, ir::trace_jit};
+use rivet_core::{DeviceLocation, DiffValue, FrozenProgram, Tensor, TensorSpec, ir::trace_jit};
 use std::{cell::RefCell, sync::Arc};
 
 struct Specialization<M> {
@@ -20,16 +20,53 @@ impl Drop for TraceGuard {
     }
 }
 
+enum Clients {
+    Fixed(XlaClient),
+    // Keep compilation caches separate for each inferred PJRT target.
+    Automatic(Cache<DeviceLocation, XlaClient>),
+}
+
+impl Clients {
+    fn compile(&self, plan: &FrozenProgram) -> Result<XlaExecutable> {
+        match self {
+            Self::Fixed(client) => client.compile_frozen(plan),
+            Self::Automatic(clients) => {
+                let location = plan
+                    .inputs()
+                    .iter()
+                    .find(|s| !s.device.is_native_cpu())
+                    .map_or(DeviceLocation::Cpu, |s| s.device.location());
+                let client = clients.get(&location, || match location {
+                    DeviceLocation::Cpu => XlaClient::cpu(),
+                    DeviceLocation::Cuda(i) => XlaClient::cuda(i),
+                })?;
+                client.compile_frozen(plan)
+            }
+        }
+    }
+}
+
 /// A single function's signature cache. Bindings can retain output container
 /// metadata alongside each plan. Use a separate instance for each callback.
 pub struct JitCache<M> {
-    client: XlaClient,
+    clients: Clients,
     plans: Cache<Vec<TensorSpec>, Specialization<M>>,
 }
+impl<M> Default for JitCache<M> {
+    /// Infer a target per specialization without initializing a PJRT runtime
+    /// during decoration or nested transformation.
+    fn default() -> Self {
+        Self {
+            clients: Clients::Automatic(Cache::new()),
+            plans: Cache::new(),
+        }
+    }
+}
+
 impl<M: Clone> JitCache<M> {
     pub fn new(client: XlaClient) -> Self {
         Self {
-            client,
+            clients: Clients::Fixed(client),
             plans: Cache::new(),
         }
     }
@@ -45,7 +82,22 @@ impl<M: Clone> JitCache<M> {
         inputs: &[Tensor],
         trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
     ) -> Result<(Vec<Tensor>, M)> {
-        let specs: Vec<_> = inputs.iter().map(|x| x.spec().clone()).collect();
+        // Native host operands can be uploaded. Never silently move an
+        // existing device allocation to a different PJRT target.
+        let mut target = match &self.clients {
+            Clients::Fixed(c) => Some(c.device().location()),
+            Clients::Automatic(_) => None,
+        };
+        let mut specs = Vec::with_capacity(inputs.len());
+        for x in inputs {
+            if !x.device().is_native_cpu() {
+                let location = x.device().location();
+                if *target.get_or_insert(location) != location {
+                    return Err(Error::DeviceMismatch);
+                }
+            }
+            specs.push(x.spec().clone());
+        }
         let nested = inputs.iter().any(Tensor::is_tracer);
         let entry = self.specialize(specs, nested, trace)?;
         let values = if nested {
@@ -55,7 +107,7 @@ impl<M: Clone> JitCache<M> {
         } else {
             entry
                 .executable
-                .get_or_try_init(|| self.client.compile_frozen(&entry.plan))?
+                .get_or_try_init(|| self.clients.compile(&entry.plan))?
                 .run(inputs)?
         };
         Ok((values, entry.output.clone()))
@@ -67,7 +119,11 @@ impl<M: Clone> JitCache<M> {
         trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
     ) -> Result<(Vec<XlaBuffer>, M)> {
         for (i, x) in inputs.iter().enumerate() {
-            if !x.matches(&self.client.target) {
+            let valid = match &self.clients {
+                Clients::Fixed(client) => x.matches(&client.target),
+                Clients::Automatic(_) => x.spec().device == inputs[0].spec().device,
+            };
+            if !valid {
                 return Err(Error::BufferInput(i));
             }
         }
@@ -75,7 +131,7 @@ impl<M: Clone> JitCache<M> {
         let entry = self.specialize(specs, false, trace)?;
         let values = entry
             .executable
-            .get_or_try_init(|| self.client.compile_frozen(&entry.plan))?
+            .get_or_try_init(|| self.clients.compile(&entry.plan))?
             .run_buffers(inputs)?;
         Ok((values, entry.output.clone()))
     }
@@ -105,7 +161,7 @@ impl<M: Clone> JitCache<M> {
             let executable = if nested {
                 OnceCell::new()
             } else {
-                OnceCell::with_value(self.client.compile_frozen(&plan)?)
+                OnceCell::with_value(self.clients.compile(&plan)?)
             };
             Ok(Specialization {
                 plan,
@@ -122,13 +178,17 @@ pub struct Jit<F> {
     cache: JitCache<()>,
 }
 
-/// Lazily compile a pure tensor function with a fresh CPU client.
+/// Infer the PJRT target from the input devices for each specialization.
+/// Native CPU inputs default to CPU. Explicit clients pin the target.
 pub fn jit<F, O>(f: F) -> Result<Jit<F>>
 where
     F: Fn(&[Tensor]) -> rivet_core::Result<O>,
     O: DiffValue,
 {
-    Ok(XlaClient::cpu()?.jit(f))
+    Ok(Jit {
+        f,
+        cache: JitCache::default(),
+    })
 }
 
 impl XlaClient {
