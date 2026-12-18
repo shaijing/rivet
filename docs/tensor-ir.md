@@ -18,6 +18,7 @@ def forward(x, w):
 
 p = rv.make_ir(forward, [((2, 3), "float32"), ((3, 4), "float32")])
 print(p.pliron_ir())
+print(p.stablehlo_ir())
 p.verify()
 
 plan = p.freeze()
@@ -47,6 +48,8 @@ fn example() -> Result<()> {
     let spec = TensorSpec::new((2, 3), DType::F32, Device::Cpu);
     let program = make_ir(|xs| xs[0].sin()?.square(), &[spec])?;
     program.verify()?;
+    let mlir = program.stablehlo_ir()?;
+    assert!(mlir.contains("stablehlo.sine"));
     let plan = program.freeze()?;
     drop(program);
 
@@ -86,6 +89,36 @@ differentiability requirement. Both execution APIs return `Vec<Tensor>`.
   through `bind`. This supports outer differentiation and nested staging.
   Execution still requires a backend for the selected dtype and device.
 
+## StableHLO export
+
+Both `Program` and `FrozenProgram` expose `stablehlo_ir()`. Rust returns
+`Result<String>` and Python returns `str`. The result is MLIR assembly
+with a single `func.func @main`. Arguments and results follow the flat
+signature in trace order. Device placement stays outside the module.
+
+The exporter walks the verified frozen SSA plan and creates typed operations
+in a fresh Pliron context using the [stablehlo crate](https://docs.rs/stablehlo/0.4.0/stablehlo/).
+It verifies the resulting module before printing it with the crate's
+`mlir-interop` feature. These steps run in Rust without an installed LLVM,
+MLIR, XLA or Python runtime. Captures become dense constants in logical
+row-major order, so exporting can copy device data to the host and include
+model weights in the text. Pass large weights as inputs to avoid embedding
+them.
+
+Lowering covers common arithmetic and transcendental functions, views,
+casts, broadcasts, matrix products, tanh GELU, softmax, log-softmax and
+floating-point sum, product, mean, minimum and maximum reductions. A
+missing rule such as `rivet.erf` fails export with the operation name.
+The same program remains available for interpreter replay. Floating-point
+reduction order and intermediate precision can vary across backends.
+
+The optional CPU integration test in `tests/test_stablehlo.py` uses
+JAX and jaxlib 0.12.1 to parse and verify the assembly, serialize a portable
+artifact, compile the assembly with OpenXLA and compare against eager
+results. Run `python -m pytest tests/test_stablehlo.py` with those
+packages installed to include it. Rivet does not load a PJRT plugin
+or compile code during export.
+
 ## Coverage and limits
 
 Inspect `OpId::Sin.primitive().ir_kind` or `rv.Primitive("sin").ir_kind`.
@@ -98,5 +131,5 @@ when they have no traced inputs.
 Pure calls with only concrete operands may run during tracing. Host
 language side effects run once during the callback. Keep callbacks pure.
 A manual `TransformContext.scope("ir", ...)` has no builder. The current
-dialect provides no dynamic shapes, control-flow regions, StableHLO
-export or native code generation.
+dialect provides no dynamic shapes, control-flow regions or native code
+generation.

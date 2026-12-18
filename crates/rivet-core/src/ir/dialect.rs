@@ -80,12 +80,12 @@ use super::invalid;
 use crate::{OpParams, OpScalar, Result};
 use pliron::{attribute::AttributeDict, builtin::attributes::StringAttr, ident};
 
-fn scalar_bits(s: OpScalar) -> u64 {
+pub(super) fn scalar_bits(s: OpScalar) -> u64 {
     match s {
         OpScalar::U8(v) => v.into(),
         OpScalar::U32(v) => v.into(),
-        OpScalar::I16(v) => v as u64,
-        OpScalar::I32(v) => v as u64,
+        OpScalar::I16(v) => v as u16 as u64,
+        OpScalar::I32(v) => v as u32 as u64,
         OpScalar::I64(v) => v as u64,
         OpScalar::BF16(v) => v.to_bits().into(),
         OpScalar::F16(v) => v.to_bits().into(),

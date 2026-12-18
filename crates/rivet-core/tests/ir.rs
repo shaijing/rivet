@@ -98,3 +98,46 @@ fn traced_inputs_remain_abstract_at_large_sizes() -> Result<()> {
     assert_eq!(p.outputs(), vec![spec(&[1_000_000, 1_000_000]); 2]);
     Ok(())
 }
+
+#[test]
+fn stablehlo_exports_verified_ssa_and_frozen_captures() -> Result<()> {
+    let bias = Tensor::ones(4, DType::F32, &Device::Cpu)?;
+    let p = make_ir(
+        |xs| {
+            let y = xs[0].matmul(&xs[1])?.broadcast_add(&bias)?.gelu()?;
+            Ok((y.sum_dims(&[-1], true)?, y))
+        },
+        &[spec(&[2, 3]), spec(&[3, 4])],
+    )?;
+    let hlo = p.stablehlo_ir()?;
+    for name in [
+        "stablehlo.dot_general",
+        "stablehlo.constant",
+        "stablehlo.broadcast_in_dim",
+        "stablehlo.tanh",
+        "stablehlo.reduce",
+        "tensor<2x1xf32>",
+    ] {
+        assert!(hlo.contains(name), "{hlo}");
+    }
+    assert!(!hlo.contains("rivet."));
+    let frozen = p.freeze()?;
+    drop(p);
+    assert_eq!(
+        hlo,
+        std::thread::spawn(move || frozen.stablehlo_ir())
+            .join()
+            .unwrap()?
+    );
+    Ok(())
+}
+
+#[test]
+fn unsupported_stablehlo_does_not_disable_replay() -> Result<()> {
+    let p = make_ir(|xs| xs[0].erf(), &[spec(&[2])])?;
+    let error = p.stablehlo_ir().unwrap_err().to_string();
+    assert!(error.contains("rivet.erf"), "{error}");
+    let x = Tensor::ones(2, DType::F32, &Device::Cpu)?;
+    assert_eq!(p.eval(&[x])?[0].dims(), &[2]);
+    Ok(())
+}

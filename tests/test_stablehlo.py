@@ -1,0 +1,75 @@
+import numpy as np
+import pytest
+
+import rivet as rv
+
+
+def test_stablehlo_export():
+    x = rv.Tensor.ones((2, 3))
+    bias = rv.Tensor.from_numpy(np.array([1.5, 2.5, -0.5], dtype=np.float32))
+    program = rv.make_ir(lambda t: ((t + bias).sin().square(), bias, t), x)
+    module = program.stablehlo_ir()
+    assert module == program.freeze().stablehlo_ir()
+    assert module.count("stablehlo.constant") == 1
+    assert "stablehlo.sine" in module
+    assert "stablehlo.multiply" in module
+    assert "rivet." not in module
+    with pytest.raises(RuntimeError, match="rivet.erf"):
+        rv.make_ir(lambda t: t.erf(), x).stablehlo_ir()
+
+
+def test_stablehlo_xla_cpu():
+    jax = pytest.importorskip("jax", minversion="0.12.1")
+    from jaxlib.mlir import ir
+    from jaxlib.mlir._mlir_libs import _jax_mlir_ext
+    from jaxlib.mlir.dialects import stablehlo
+
+    device = jax.devices("cpu")[0]
+    registry = ir.DialectRegistry()
+    _jax_mlir_ext.register_dialects(registry)
+
+    def compare(fn, *xs):
+        text = rv.make_ir(fn, xs).stablehlo_ir()
+        with ir.Context() as ctx:
+            ctx.append_dialect_registry(registry)
+            ctx.load_all_available_dialects()
+            stablehlo.register_dialect(ctx)
+            module = ir.Module.parse(text)
+            assert module.operation.verify()
+            assert stablehlo.serialize_portable_artifact(
+                module, stablehlo.get_current_version()
+            )
+        executable = device.client.compile_and_load(text, [device])
+        results = executable.execute([jax.device_put(x.numpy(), device) for x in xs])
+        for actual, expected in zip(results, fn(*xs), strict=True):
+            np.testing.assert_allclose(actual, expected.numpy(), rtol=2e-5, atol=2e-6)
+
+    def values(*shape):
+        a = np.linspace(-1, 1, np.prod(shape), dtype=np.float32)
+        return rv.Tensor.from_numpy(a.reshape(shape))
+
+    bias = values(4, 2).transpose(0, 1)
+
+    def forward(x, w):
+        y = (x @ w + bias).gelu()
+        return y, y.sum(-1, keepdim=True), bias, y
+
+    compare(forward, values(2, 3), values(3, 4))
+    compare(lambda x, y: (x @ y,), values(2, 1, 3, 4), values(5, 4, 2))
+    compare(
+        lambda x: (x.transpose(0, 1).reshape((-1,)), x.mean(0), x * 2.5), values(2, 3)
+    )
+    compare(lambda x: (x.softmax(0), x.log_softmax(-1)), values(2, 3))
+    compare(lambda x: (x * 2.5,), values(0, 3))
+    for dtype in ("int16", "int32"):
+        negative = rv.Tensor([-1, -32768], dtype=dtype)
+        compare(lambda x, c=negative: (x + c,), rv.Tensor.ones((2,), dtype=dtype))
+
+    def derivatives(t):
+        def f(x):
+            return x.sin().square() + x * 2.5
+
+        v = rv.Tensor(1.0, dtype="float32")
+        return rv.jvp(f, t, v)[1], rv.grad(f, t), rv.jet(f, t, [v, None])[1][1]
+
+    compare(derivatives, rv.Tensor(0.4, dtype="float32"))

@@ -1,0 +1,442 @@
+//! Lower verified tensor SSA into a fresh native StableHLO module.
+use super::{FrozenProgram, Program, Step, dialect::scalar_bits, invalid};
+use crate::{DType, Error, OpId, OpParams, OpScalar, Result, Tensor, TensorSpec};
+use half::{bf16, f16};
+use pliron::{
+    basic_block::BasicBlock,
+    context::{Context, Ptr},
+    op::Op,
+    printable::Printable,
+    r#type::{TypeHandle, Typed},
+    value::Value,
+};
+use stablehlo::{
+    attributes::DotDimensionNumbersAttr,
+    ops::*,
+    types::{ElementType, TensorType, function_type, tensor},
+    verification::verify_module_fast,
+};
+
+fn element(d: DType) -> ElementType {
+    match d {
+        DType::U8 => ElementType::Ui8,
+        DType::U32 => ElementType::Ui32,
+        DType::I16 => ElementType::I16,
+        DType::I32 => ElementType::I32,
+        DType::I64 => ElementType::I64,
+        DType::BF16 => ElementType::Bf16,
+        DType::F16 => ElementType::F16,
+        DType::F32 => ElementType::F32,
+        DType::F64 => ElementType::F64,
+    }
+}
+
+fn capture(x: &Tensor) -> Result<Vec<u64>> {
+    let x = x.cpu()?;
+    macro_rules! read {
+        ($ty:ty,$kind:ident) => {
+            if x.dtype() == DType::$kind {
+                return Ok(x
+                    .to_vec::<$ty>()?
+                    .into_iter()
+                    .map(|v| scalar_bits(OpScalar::$kind(v)))
+                    .collect());
+            }
+        };
+    }
+    crate::tensor::for_each_dtype!(read);
+    Err(invalid("unsupported StableHLO constant dtype"))
+}
+
+impl Program {
+    /// Verify and lower this function to self-contained StableHLO MLIR text.
+    pub fn stablehlo_ir(&self) -> Result<String> {
+        self.freeze()?.stablehlo_ir()
+    }
+}
+impl FrozenProgram {
+    /// Export the static function with captured values embedded as dense constants.
+    pub fn stablehlo_ir(&self) -> Result<String> {
+        let mut ctx = Context::new();
+        let module = ModuleOp::new(&mut ctx);
+        let shapes = self
+            .specs
+            .iter()
+            .map(|s| {
+                s.dims()
+                    .iter()
+                    .map(|&d| {
+                        i64::try_from(d).map_err(|_| invalid("StableHLO dimension exceeds i64"))
+                    })
+                    .collect::<Result<Vec<_>>>()
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let types: Vec<_> = self
+            .specs
+            .iter()
+            .zip(&shapes)
+            .map(|(s, d)| tensor(&ctx, d, element(s.dtype)))
+            .collect();
+        let signature = function_type(
+            &ctx,
+            types[..self.inputs].to_vec(),
+            self.outputs.iter().map(|&i| types[i]).collect(),
+        );
+        let func = FuncOp::new(&mut ctx, "main".into(), signature)
+            .map_err(|e| Error::Ir(e.disp(&ctx).to_string()))?;
+        let block = func
+            .entry_block(&ctx)
+            .ok_or_else(|| invalid("missing StableHLO entry"))?;
+        let body = module
+            .body_block(&ctx)
+            .ok_or_else(|| invalid("missing StableHLO module body"))?;
+        func.get_operation().insert_at_back(body, &ctx);
+        let mut values = vec![None; types.len()];
+        for (slot, arg) in values.iter_mut().zip(func.arguments(&ctx)) {
+            *slot = Some(arg)
+        }
+        let mut b = Lower {
+            ctx: &mut ctx,
+            block,
+        };
+        for (i, x) in &self.constants {
+            let bits = capture(x)?;
+            let op = ConstantOp::new(b.ctx, types[*i], bits, false);
+            values[*i] = Some(b.push(op));
+        }
+        let read = |v: Option<Value>| v.ok_or_else(|| invalid("unbound StableHLO value"));
+        for step in &self.steps {
+            let args = step
+                .inputs
+                .iter()
+                .map(|&i| read(values[i]))
+                .collect::<Result<Vec<_>>>()?;
+            let i = step.results.start;
+            let result = b.lower(step, &args, &shapes, types[i], &self.specs[step.inputs[0]])?;
+            if result.get_type(b.ctx) != types[i] || step.results.len() != 1 {
+                return Err(Error::Ir(format!(
+                    "StableHLO result mismatch for {}",
+                    step.op
+                )));
+            }
+            values[i] = Some(result);
+        }
+        let outputs = self
+            .outputs
+            .iter()
+            .map(|&i| read(values[i]))
+            .collect::<Result<_>>()?;
+        ReturnOp::new_many(&mut ctx, outputs)
+            .get_operation()
+            .insert_at_back(block, &ctx);
+        verify_module_fast(&ctx, module.get_operation())
+            .map_err(|e| Error::Ir(format!("StableHLO verification: {}", e.disp(&ctx))))?;
+        stablehlo::mlir::export(&ctx, &module)
+            .map_err(|e| Error::Ir(format!("StableHLO export: {e}")))
+    }
+}
+
+struct Lower<'a> {
+    ctx: &'a mut Context,
+    block: Ptr<BasicBlock>,
+}
+
+// Construct first so the operation's mutable context borrow ends before insertion.
+macro_rules! emit {
+    ($b:ident,$op:ident,$($arg:expr),+) => {{
+        let op=$op::new($b.ctx,$($arg),+);
+        $b.push(op)
+    }}
+}
+impl Lower<'_> {
+    fn push(&self, op: impl Op) -> Value {
+        let ptr = op.get_operation();
+        ptr.insert_at_back(self.block, self.ctx);
+        ptr.deref(self.ctx).get_result(0)
+    }
+    fn number(&mut self, ty: TypeHandle, d: DType, n: f64) -> Value {
+        let bits = match d {
+            DType::F64 => n.to_bits(),
+            DType::F32 => (n as f32).to_bits() as u64,
+            DType::BF16 => bf16::from_f64(n).to_bits() as u64,
+            DType::F16 => f16::from_f64(n).to_bits() as u64,
+            _ => n as i64 as u64,
+        };
+        self.splat(ty, bits)
+    }
+    fn splat(&mut self, ty: TypeHandle, bits: u64) -> Value {
+        // Empty dense tensors must have an empty payload, even for a scalar op.
+        let empty = ty
+            .deref(self.ctx)
+            .downcast_ref::<TensorType>()
+            .is_some_and(|t| t.dimensions.contains(&0));
+        let data = if empty { vec![] } else { vec![bits] };
+        emit!(self, ConstantOp, ty, data, !empty)
+    }
+    fn broadcast(&mut self, x: Value, from: &[i64], to: &[i64], d: DType) -> Result<Value> {
+        if from == to {
+            return Ok(x);
+        }
+        let start = to
+            .len()
+            .checked_sub(from.len())
+            .ok_or_else(|| invalid("StableHLO broadcast rank mismatch"))?;
+        let ty = tensor(self.ctx, to, element(d));
+        Ok(emit!(
+            self,
+            BroadcastInDimOp,
+            x,
+            ty,
+            (start..to.len()).collect()
+        ))
+    }
+    fn lower(
+        &mut self,
+        s: &Step,
+        args: &[Value],
+        shapes: &[Vec<i64>],
+        ty: TypeHandle,
+        spec: &TensorSpec,
+    ) -> Result<Value> {
+        use OpId::*;
+        let d = spec.dtype;
+        let shape = |n: usize| shapes[s.inputs[n]].as_slice();
+        let input = shape(0);
+        let out = &shapes[s.results.start];
+        let x = args[0];
+        let rank = input.len();
+        let unsupported = || {
+            Error::Ir(format!(
+                "StableHLO lowering unsupported for rivet.{} ({d:?})",
+                s.op
+            ))
+        };
+        let float = d.is_float();
+        Ok(match s.op {
+            Copy | Contiguous | ForceContiguous => x,
+            Cast => emit!(self, ConvertOp, x, ty),
+            Flatten | FlattenAll | FlattenFrom | FlattenTo | View | ViewInfer | Reshape
+            | ReshapeInfer | Squeeze | Unsqueeze => emit!(self, ReshapeOp, x, ty),
+            BroadcastAs | BroadcastLeft => self.broadcast(x, input, out, d)?,
+            Transpose | Permute | T => {
+                let mut p: Vec<_> = (0..rank).collect();
+                if s.op == T {
+                    p.swap(rank - 2, rank - 1)
+                } else if let OpParams::Dims(axes) = &s.params {
+                    let axes = axes
+                        .iter()
+                        .map(|&a| crate::tensor::resolve_axis(a, rank))
+                        .collect::<Result<Vec<_>>>()?;
+                    if s.op == Transpose {
+                        p.swap(axes[0], axes[1])
+                    } else {
+                        p = axes
+                    }
+                } else {
+                    return Err(unsupported());
+                }
+                emit!(self, TransposeOp, x, ty, p)
+            }
+            Matmul | BroadcastMatmul | Mv | Dot => {
+                let batch = out.len().saturating_sub(2);
+                let mut pair = [x, args[1]];
+                if batch > 0 {
+                    for (i, v) in pair.iter_mut().enumerate() {
+                        let a = shape(i);
+                        let target = [&out[..batch], &a[a.len() - 2..]].concat();
+                        *v = self.broadcast(*v, a, &target, d)?;
+                    }
+                }
+                let dims = DotDimensionNumbersAttr {
+                    lhs_batching_dimensions: (0..batch as i64).collect(),
+                    rhs_batching_dimensions: (0..batch as i64).collect(),
+                    lhs_contracting_dimensions: vec![if s.op == Dot {
+                        0
+                    } else {
+                        batch as i64 + 1
+                    }],
+                    rhs_contracting_dimensions: vec![batch as i64],
+                };
+                emit!(self, DotGeneralOp, pair[0], pair[1], ty, dims)
+            }
+            Sin => emit!(self, SineOp, x, ty),
+            Cos => emit!(self, CosineOp, x, ty),
+            Tan => emit!(self, TanOp, x, ty),
+            Tanh => emit!(self, TanhOp, x, ty),
+            Sigmoid => emit!(self, LogisticOp, x, ty),
+            Exp => emit!(self, ExponentialOp, x, ty),
+            Log => emit!(self, LogOp, x, ty),
+            Log1p => emit!(self, LogPlusOneOp, x, ty),
+            Expm1 => emit!(self, ExponentialMinusOneOp, x, ty),
+            Sqrt => emit!(self, SqrtOp, x, ty),
+            Rsqrt => emit!(self, RsqrtOp, x, ty),
+            Neg => emit!(self, NegateOp, x, ty),
+            Abs => emit!(self, AbsOp, x, ty),
+            Ceil => emit!(self, CeilOp, x, ty),
+            Floor => emit!(self, FloorOp, x, ty),
+            Square => emit!(self, MultiplyOp, x, x, ty),
+            Relu => {
+                let zero = self.number(ty, d, 0.);
+                emit!(self, MaximumOp, x, zero, ty)
+            }
+            Recip if float => {
+                let one = self.number(ty, d, 1.);
+                emit!(self, DivideOp, one, x, ty)
+            }
+            Silu => {
+                let y = emit!(self, LogisticOp, x, ty);
+                emit!(self, MultiplyOp, x, y, ty)
+            }
+            Gelu if float => {
+                let half = self.number(ty, d, 0.5);
+                let one = self.number(ty, d, 1.);
+                let c = self.number(ty, d, 0.044715);
+                let k = self.number(ty, d, std::f64::consts::FRAC_2_PI.sqrt());
+                let sq = emit!(self, MultiplyOp, x, x, ty);
+                let t = emit!(self, MultiplyOp, sq, c, ty);
+                let t = emit!(self, AddOp, t, one, ty);
+                let kx = emit!(self, MultiplyOp, x, k, ty);
+                let t = emit!(self, MultiplyOp, t, kx, ty);
+                let t = emit!(self, TanhOp, t, ty);
+                let t = emit!(self, AddOp, t, one, ty);
+                let h = emit!(self, MultiplyOp, x, half, ty);
+                emit!(self, MultiplyOp, h, t, ty)
+            }
+            Affine if float => {
+                let OpParams::Affine { mul, add } = s.params else {
+                    return Err(unsupported());
+                };
+                let m = self.number(ty, d, mul);
+                let a = self.number(ty, d, add);
+                let y = emit!(self, MultiplyOp, x, m, ty);
+                emit!(self, AddOp, y, a, ty)
+            }
+            Add | AddScalar | BroadcastAdd | Sub | SubScalar | BroadcastSub | Mul | MulScalar
+            | BroadcastMul | Div | DivScalar | BroadcastDiv | Minimum | MinimumScalar
+            | BroadcastMinimum | Maximum | MaximumScalar | BroadcastMaximum | Pow | Powf
+            | BroadcastPow | Atan2 | Atan2Scalar => {
+                let x = self.broadcast(x, input, out, d)?;
+                let y = match s.params {
+                    OpParams::Scalar(v) if v.dtype() == d => self.splat(ty, scalar_bits(v)),
+                    OpParams::Scalar(OpScalar::F64(n)) if float => self.number(ty, d, n),
+                    OpParams::None => self.broadcast(args[1], shape(1), out, d)?,
+                    _ => return Err(unsupported()),
+                };
+                match s.op {
+                    Add | AddScalar | BroadcastAdd => emit!(self, AddOp, x, y, ty),
+                    Sub | SubScalar | BroadcastSub => emit!(self, SubtractOp, x, y, ty),
+                    Mul | MulScalar | BroadcastMul => emit!(self, MultiplyOp, x, y, ty),
+                    Div | DivScalar | BroadcastDiv if float => emit!(self, DivideOp, x, y, ty),
+                    Minimum | MinimumScalar | BroadcastMinimum => emit!(self, MinimumOp, x, y, ty),
+                    Maximum | MaximumScalar | BroadcastMaximum => emit!(self, MaximumOp, x, y, ty),
+                    Pow | Powf | BroadcastPow => emit!(self, PowerOp, x, y, ty),
+                    Atan2 | Atan2Scalar => emit!(self, Atan2Op, x, y, ty),
+                    _ => return Err(unsupported()),
+                }
+            }
+            Softmax | LogSoftmax if float => {
+                let OpParams::Dim(axis) = s.params else {
+                    return Err(unsupported());
+                };
+                let axis = crate::tensor::resolve_axis(axis, rank)?;
+                let dims = || (0..rank).filter(|&i| i != axis).collect();
+                let max = self.reduce(x, input, d, &[axis], Max)?;
+                let max = emit!(self, BroadcastInDimOp, max, ty, dims());
+                let centered = emit!(self, SubtractOp, x, max, ty);
+                let exp = emit!(self, ExponentialOp, centered, ty);
+                let sum = self.reduce(exp, input, d, &[axis], Sum)?;
+                if s.op == Softmax {
+                    let sum = emit!(self, BroadcastInDimOp, sum, ty, dims());
+                    emit!(self, DivideOp, exp, sum, ty)
+                } else {
+                    let reduced_ty = sum.get_type(self.ctx);
+                    let log = emit!(self, LogOp, sum, reduced_ty);
+                    let log = emit!(self, BroadcastInDimOp, log, ty, dims());
+                    emit!(self, SubtractOp, centered, log, ty)
+                }
+            }
+            Sum | SumDims | SumKeepdim | SumAll | Prod | ProdDims | ProdKeepdim | ProdAll
+            | Mean | MeanDims | MeanKeepdim | MeanAll | Max | MaxAll | MaxDims | MaxKeepdim
+            | Min | MinAll | MinDims | MinKeepdim
+                if float =>
+            {
+                let axes = crate::tensor::ops::infer::reduction_plan(
+                    s.op,
+                    spec.dims(),
+                    &s.params.infer_options(),
+                )?
+                .axes;
+                let kind = match s.op {
+                    Prod | ProdDims | ProdKeepdim | ProdAll => Prod,
+                    Max | MaxAll | MaxDims | MaxKeepdim => Max,
+                    Min | MinAll | MinDims | MinKeepdim => Min,
+                    _ => Sum,
+                };
+                let mut y = self.reduce(x, input, d, &axes, kind)?;
+                if y.get_type(self.ctx) != ty {
+                    y = emit!(self, ReshapeOp, y, ty)
+                }
+                if matches!(s.op, Mean | MeanAll | MeanDims | MeanKeepdim) {
+                    let count = self.number(ty, d, axes.iter().map(|&i| input[i] as f64).product());
+                    y = emit!(self, DivideOp, y, count, ty)
+                }
+                y
+            }
+            _ => return Err(unsupported()),
+        })
+    }
+    fn reduce(
+        &mut self,
+        x: Value,
+        input: &[i64],
+        d: DType,
+        axes: &[usize],
+        kind: OpId,
+    ) -> Result<Value> {
+        if axes.is_empty() {
+            return Ok(x);
+        }
+        let scalar = tensor(self.ctx, &[], element(d));
+        let init = self.number(
+            scalar,
+            d,
+            match kind {
+                OpId::Prod => 1.,
+                OpId::Max => f64::NEG_INFINITY,
+                OpId::Min => f64::INFINITY,
+                _ => 0.,
+            },
+        );
+        let reduced: Vec<_> = input
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &n)| (!axes.contains(&i)).then_some(n))
+            .collect();
+        let ty = tensor(self.ctx, &reduced, element(d));
+        let op = ReduceOp::new(
+            self.ctx,
+            vec![x],
+            vec![init],
+            vec![ty],
+            axes.iter().map(|&a| a as u64).collect(),
+        );
+        let block = BasicBlock::new(self.ctx, None, vec![scalar, scalar]);
+        block.insert_at_back(op.reducer_region(self.ctx), self.ctx);
+        let a = block.deref(self.ctx).get_argument(0);
+        let b = block.deref(self.ctx).get_argument(1);
+        let inner = Lower {
+            ctx: self.ctx,
+            block,
+        };
+        let y = match kind {
+            OpId::Prod => emit!(inner, MultiplyOp, a, b, scalar),
+            OpId::Min => emit!(inner, MinimumOp, a, b, scalar),
+            OpId::Max => emit!(inner, MaximumOp, a, b, scalar),
+            _ => emit!(inner, AddOp, a, b, scalar),
+        };
+        ReturnOp::new(self.ctx, y)
+            .get_operation()
+            .insert_at_back(block, self.ctx);
+        Ok(self.push(op))
+    }
+}

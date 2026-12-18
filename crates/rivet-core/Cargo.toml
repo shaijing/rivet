@@ -9,6 +9,7 @@ description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
 pliron = "=0.20.0"
+stablehlo = { version = "=0.4.0", features = ["mlir-interop"] }
 cubecl = { version = "0.10", features = ["cuda"], optional = true }
 cubek-matmul = { version = "0.2", optional = true }
 cubek-std = { version = "0.2", optional = true }

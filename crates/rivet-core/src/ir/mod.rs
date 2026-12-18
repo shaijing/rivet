@@ -1,6 +1,7 @@
 //! Trace typed primitive calls into Pliron and replay verified single-block functions.
 //! Context-bound handles never enter tensors or the frozen execution plan.
 mod dialect;
+mod hlo;
 pub(crate) mod rules;
 use crate::{
     DiffValue, Error, OpId, OpParams, Result, Tensor, TensorId, TensorSpec,

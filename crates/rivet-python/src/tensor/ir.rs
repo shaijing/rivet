@@ -55,6 +55,9 @@ fn args(inputs: &Bound<'_, PyTuple>) -> PyResult<Vec<core::Tensor>> {
 
 #[pymethods]
 impl Program {
+    fn stablehlo_ir(&self) -> PyResult<String> {
+        self.inner.stablehlo_ir().map_err(input_error)
+    }
     fn __str__(&self) -> String {
         self.inner.pliron_ir()
     }
@@ -97,6 +100,9 @@ impl Program {
 }
 #[pymethods]
 impl FrozenProgram {
+    fn stablehlo_ir(&self) -> PyResult<String> {
+        self.inner.stablehlo_ir().map_err(input_error)
+    }
     #[getter]
     fn inputs<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         self.inner
