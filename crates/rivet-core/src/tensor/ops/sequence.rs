@@ -2,6 +2,7 @@ use super::element::Number;
 use crate::tensor::Tensor;
 use crate::tensor::ops::internal_kernel::coordinate;
 use crate::{DType, Error, Result, Shape, TensorElement};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Sequence;
     115: PadSequence => Tensor::pad_sequence, Kernel, Variadic(1) -> Pair [fill, side] => join, Output;
@@ -25,99 +26,23 @@ impl Tensor {
         fill: T,
         side: PaddingSide,
     ) -> Result<(Self, Self)> {
-        let _scope = defs::PadSequence.enter();
-        let first = tensors.first().ok_or(Error::EmptyTensorList)?;
-        first.dim(0)?;
-        let mut shape = first.dims().to_vec();
-        for x in tensors {
-            if x.dims().get(1..) != Some(&shape[1..]) {
-                return Err(Error::ShapeMismatchBinary {
-                    lhs: first.dims().to_vec(),
-                    rhs: x.dims().to_vec(),
-                });
-            }
-            shape[0] = shape[0].max(x.dims()[0]);
-        }
-        let lengths = Self::from_exact_try_iter(
-            tensors
-                .iter()
-                .map(|x| i64::try_from(x.dims()[0]).map_err(|_| Error::ShapeElementCountOverflow)),
-            tensors.len(),
-            first.device(),
-        )?;
-        let batch = Self::stack_padded_impl(tensors, &shape, fill, side == PaddingSide::Left)?;
-        Ok((batch, lengths))
+        bind(primitives::PadSequence, tensors, (fill, side))
     }
 
     /// A U8 validity mask, independent of the actual padding value.
     pub fn lengths_to_mask(&self, max_len: Option<usize>, side: PaddingSide) -> Result<Self> {
-        let _scope = defs::LengthsToMask.enter();
-        if self.rank() != 1 {
-            return Err(Error::InvalidRank {
-                expected: 1,
-                actual: self.rank(),
-            });
-        }
-        if !self.dtype().is_int() {
-            return Err(Error::UnsupportedDTypeForOp {
-                op: "lengths_to_mask",
-                dtype: self.dtype(),
-            });
-        }
-        self.with_storage(|values, layout| {
-            let length = |offset| {
-                usize::try_from(coordinate(values, offset)?).map_err(|_| Error::InvalidArgument {
-                    op: "lengths_to_mask",
-                    reason: "length must be a nonnegative index",
-                })
-            };
-            let mut longest = 0;
-            let visits = if layout.stride()[0] == 0 {
-                1
-            } else {
-                layout.elem_count()
-            };
-            for i in layout.strided_index().take(visits) {
-                longest = longest.max(length(i)?);
-            }
-            let width = max_len.unwrap_or(longest);
-            if width < longest {
-                return Err(Error::InvalidArgument {
-                    op: "lengths_to_mask",
-                    reason: "max_len is shorter than a sequence",
-                });
-            }
-            Self::from_exact_writer([self.elem_count(), width], self.device(), |out| {
-                if width == 0 {
-                    return Ok(());
-                }
-                for i in layout.strided_index() {
-                    let n = length(i)?;
-                    let gap = width - n;
-                    if side == PaddingSide::Left {
-                        out.extend_repeated(0u8, gap)?;
-                    }
-                    out.extend_repeated(1u8, n)?;
-                    if side == PaddingSide::Right {
-                        out.extend_repeated(0u8, gap)?;
-                    }
-                }
-                Ok(())
-            })
-        })
+        bind(primitives::LengthsToMask, [self], (max_len, side))
     }
 
     /// Sum selected values after broadcasting. None reduces every axis.
     pub fn masked_sum(&self, mask: &Self, dims: Option<&[isize]>, keepdim: bool) -> Result<Self> {
-        let _scope = defs::MaskedSum.enter();
-        self.masked_reduce(mask, dims, keepdim, false)
+        bind(primitives::MaskedSum, [self, mask], (dims, keepdim))
     }
 
     /// Mean of selected values. Fully masked groups yield zero. Integers
     /// accumulate in I128 and divide once, truncating toward zero.
     pub fn masked_mean(&self, mask: &Self, dims: Option<&[isize]>, keepdim: bool) -> Result<Self> {
-        let _scope = defs::MaskedMean.enter();
-        self.masked_reduce(mask, dims, keepdim, true)
+        bind(primitives::MaskedMean, [self, mask], (dims, keepdim))
     }
 
     fn masked_reduce(
@@ -196,5 +121,121 @@ fn reduce<T: Number>(values: impl Iterator<Item = T>, mean: bool) -> T {
     } else {
         let (sum, n) = values.fold((0.0, 0usize), |(s, n), v| (s + v.to_f64(), n + 1));
         T::from_f64(sum / n.max(1) as f64)
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<&[&Tensor], (T, PaddingSide)> for primitives::PadSequence {
+    type Output = (Tensor, Tensor);
+
+    fn eager(self, tensors: &[&Tensor], (fill, side): (T, PaddingSide)) -> Result<Self::Output> {
+        let first = tensors.first().ok_or(Error::EmptyTensorList)?;
+        first.dim(0)?;
+        let mut shape = first.dims().to_vec();
+        for x in tensors {
+            if x.dims().get(1..) != Some(&shape[1..]) {
+                return Err(Error::ShapeMismatchBinary {
+                    lhs: first.dims().to_vec(),
+                    rhs: x.dims().to_vec(),
+                });
+            }
+            shape[0] = shape[0].max(x.dims()[0]);
+        }
+        let lengths = Tensor::from_exact_try_iter(
+            tensors
+                .iter()
+                .map(|x| i64::try_from(x.dims()[0]).map_err(|_| Error::ShapeElementCountOverflow)),
+            tensors.len(),
+            first.device(),
+        )?;
+        let batch = Tensor::stack_padded_impl(tensors, &shape, fill, side == PaddingSide::Left)?;
+        Ok((batch, lengths))
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (Option<usize>, PaddingSide)> for primitives::LengthsToMask {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (max_len, side): (Option<usize>, PaddingSide),
+    ) -> Result<Self::Output> {
+        if this.rank() != 1 {
+            return Err(Error::InvalidRank {
+                expected: 1,
+                actual: this.rank(),
+            });
+        }
+        if !this.dtype().is_int() {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: "lengths_to_mask",
+                dtype: this.dtype(),
+            });
+        }
+        this.with_storage(|values, layout| {
+            let length = |offset| {
+                usize::try_from(coordinate(values, offset)?).map_err(|_| Error::InvalidArgument {
+                    op: "lengths_to_mask",
+                    reason: "length must be a nonnegative index",
+                })
+            };
+            let mut longest = 0;
+            let visits = if layout.stride()[0] == 0 {
+                1
+            } else {
+                layout.elem_count()
+            };
+            for i in layout.strided_index().take(visits) {
+                longest = longest.max(length(i)?);
+            }
+            let width = max_len.unwrap_or(longest);
+            if width < longest {
+                return Err(Error::InvalidArgument {
+                    op: "lengths_to_mask",
+                    reason: "max_len is shorter than a sequence",
+                });
+            }
+            Tensor::from_exact_writer([this.elem_count(), width], this.device(), |out| {
+                if width == 0 {
+                    return Ok(());
+                }
+                for i in layout.strided_index() {
+                    let n = length(i)?;
+                    let gap = width - n;
+                    if side == PaddingSide::Left {
+                        out.extend_repeated(0u8, gap)?;
+                    }
+                    out.extend_repeated(1u8, n)?;
+                    if side == PaddingSide::Right {
+                        out.extend_repeated(0u8, gap)?;
+                    }
+                }
+                Ok(())
+            })
+        })
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], (Option<&[isize]>, bool)> for primitives::MaskedSum {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, mask]: [&Tensor; 2],
+        (dims, keepdim): (Option<&[isize]>, bool),
+    ) -> Result<Self::Output> {
+        this.masked_reduce(mask, dims, keepdim, false)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], (Option<&[isize]>, bool)> for primitives::MaskedMean {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, mask]: [&Tensor; 2],
+        (dims, keepdim): (Option<&[isize]>, bool),
+    ) -> Result<Self::Output> {
+        this.masked_reduce(mask, dims, keepdim, true)
     }
 }

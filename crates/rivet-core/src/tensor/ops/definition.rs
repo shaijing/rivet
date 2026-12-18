@@ -10,17 +10,17 @@ pub struct OpInfo {
 
 // "as" selects the canonical registry key. Aliases only affect name lookup.
 macro_rules! define_ops {
-    (@binding Kernel $output:ident $id:ident $method:ident $rule:ident [$($param:ident),*] Typed($kind:ident)) => {
-        $crate::tensor::ops::execute::bind!($id, $method, $rule, Typed($kind) [$($param),*])
+    (@binding Kernel $output:ident $id:ident $rule:ident [$($param:ident),*] Typed($kind:ident)) => {
+        $crate::tensor::ops::execute::adapter!($id, $rule, Typed($kind) [$($param),*])
     };
-    (@binding View $output:ident $id:ident $method:ident $rule:ident $params:tt $sig:ident) => {
-        $crate::tensor::ops::execute::bind!(@view $output $id $method $sig)
+    (@binding View $output:ident $id:ident $rule:ident $params:tt $sig:ident) => {
+        $crate::tensor::ops::execute::adapter!(@view $output $id $sig)
     };
-    (@binding Composite $output:ident $id:ident $method:ident $rule:ident $params:tt $sig:ident) => {
-        $crate::tensor::ops::execute::bind!(@composite $output $id $method $sig)
+    (@binding Composite $output:ident $id:ident $rule:ident $params:tt $sig:ident) => {
+        $crate::tensor::ops::execute::adapter!(@composite $output $id $sig)
     };
-    (@binding $kind:ident $output:ident $id:ident $method:ident $rule:ident $params:tt $($exec:tt)+) => {
-        $crate::tensor::ops::execute::bind!($id, $method, $rule, $($exec)+)
+    (@binding $kind:ident $output:ident $id:ident $rule:ident $params:tt $($exec:tt)+) => {
+        $crate::tensor::ops::execute::adapter!($id, $rule, $($exec)+)
     };
     (@infer $rule:ident) => { $crate::tensor::ops::infer::$rule };
     (@infer $rule:ident $source:ident) => {
@@ -75,7 +75,7 @@ macro_rules! define_ops {
             use $crate::tensor::ops::define_ops;
             $(
                 pub(crate) const $id: $crate::tensor::ops::execute::Binding =
-                    define_ops!(@binding $kind $output $id $method $rule [$($param),*] $exec $(($policy))?);
+                    define_ops!(@binding $kind $output $id $rule [$($param),*] $exec $(($policy))?);
             )+
         }
     };
@@ -83,125 +83,116 @@ macro_rules! define_ops {
 
 pub(crate) use define_ops;
 
-// Generate only forwarding methods. Operations with their own implementation
-// (including composites called by a method binding) must not recurse into apply.
+// Generate the typed public wrapper together with its eager implementation.
 macro_rules! forward {
     ([] $($rest:tt)*) => {};
     ([auto] Kernel $(#[$doc:meta])* $id:ident $method:ident Fixed($n:tt) $out:ident $params:tt $($exec:tt)+) => {
+        $crate::tensor::ops::definition::forward!(@method [$(#[$doc])*] $id $method $n $out $params $($exec)+);
+    };
+    (@pack $one:tt) => { $one };
+    (@pack $($many:tt),*) => { ($($many),*) };
+    // The public method and the eager implementation must agree on argument
+    // order and types. Keep scalar parameters generic until eager validation.
+    (@impl [$($doc:tt)*] $id:ident $method:ident $n:literal $out:ident
+        [$($generic:ident)?] [$x:ident $(, $rhs:ident)*] [$($p:ident: $ty:ty),*] $body:block) => {
         impl $crate::Tensor {
-            $crate::tensor::ops::definition::forward!(@method [$(#[$doc])*] $id $method $n $out $params $($exec)+);
+            $($doc)*
+            pub fn $method $(<$generic: $crate::TensorElement>)?(
+                &self, $($rhs: &Self,)* $($p: $ty),*
+            ) -> $crate::Result<$crate::tensor::ops::special::declare!(@output $out)> {
+                $crate::bind($crate::primitives::$id, [self $(, $rhs)*], $crate::tensor::ops::definition::forward!(@pack $($p),*))
+            }
+        }
+        impl $(<$generic: $crate::TensorElement>)?
+            $crate::PrimitiveOp<[&$crate::Tensor; $n], $crate::tensor::ops::definition::forward!(@pack $($ty),*)> for $crate::primitives::$id
+        {
+            type Output = $crate::tensor::ops::special::declare!(@output $out);
+
+            #[inline]
+            fn eager(
+                self, [$x $(, $rhs)*]: [&$crate::Tensor; $n], $crate::tensor::ops::definition::forward!(@pack $($p),*): $crate::tensor::ops::definition::forward!(@pack $($ty),*)
+            ) -> $crate::Result<Self::Output> $body
         }
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 1 Tensor [] Typed($kind:ident)) => {
-        $($doc)*
-        pub fn $method(&self) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            $crate::tensor::ops::typed::execute::<markers::$id>([self], ())
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 1 Tensor [] [this] [] {
+            $crate::tensor::ops::typed::execute::<markers::$id>([this], ())
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 2 Tensor [] Typed($kind:ident)) => {
-        $($doc)*
-        pub fn $method(&self, rhs: &Self) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            $crate::tensor::ops::typed::execute::<markers::$id>([self, rhs], ())
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 2 Tensor [] [this, rhs] [] {
+            $crate::tensor::ops::typed::execute::<markers::$id>([this, rhs], ())
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 1 $out:ident [dim] Typed($kind:ident)) => {
-        $($doc)*
-        pub fn $method(&self, dim: usize) -> $crate::Result<$crate::tensor::ops::definition::forward!(@output $out)> {
-            let _scope = defs::$id.enter();
-            self.dim(dim)?;
-            $crate::tensor::ops::typed::execute::<markers::$id>([self], dim as isize)
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 1 $out [] [this] [dim: usize] {
+            this.dim(dim)?;
+            $crate::tensor::ops::typed::execute::<markers::$id>([this], dim as isize)
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 1 $out:ident [dims,keepdim,correction] Typed(Reduction)) => {
-        $($doc)*
-        pub fn $method(&self, dims: &[isize], keepdim: bool, correction: usize) -> $crate::Result<$crate::tensor::ops::definition::forward!(@output $out)> {
-            let _scope = defs::$id.enter();
-            $crate::tensor::ops::typed::execute::<markers::$id>([self], (dims, keepdim, correction))
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 1 $out [] [this] [dims: &[isize], keepdim: bool, correction: usize] {
+            $crate::tensor::ops::typed::execute::<markers::$id>([this], (dims, keepdim, correction))
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 1 $out:ident [] Structured) => {
-        $($doc)*
-        pub fn $method(&self) -> $crate::Result<$crate::tensor::ops::special::declare!(@output $out)> {
-            let _scope = defs::$id.enter();
-            $crate::tensor::ops::special::output::<markers::$id>(&[self], &$crate::OpParams::None)
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 1 $out [] [this] [] {
+            $crate::tensor::ops::special::output::<markers::$id>(&[this], &$crate::OpParams::None)
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 2 Tensor [] Structured) => {
-        $($doc)*
-        pub fn $method(&self, rhs: &Self) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            $crate::tensor::ops::special::output::<markers::$id>(&[self, rhs], &$crate::OpParams::None)
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 2 Tensor [] [this, rhs] [] {
+            $crate::tensor::ops::special::output::<markers::$id>(&[this, rhs], &$crate::OpParams::None)
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 2 Tensor [dim] Structured) => {
-        $($doc)*
-        pub fn $method(&self, other: &Self, dim: usize) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            self.dim(dim)?;
-             $crate::tensor::ops::special::output::<markers::$id>(&[self, other], &$crate::OpParams::Dim(dim as isize))
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 2 Tensor [] [this, other] [dim: usize] {
+            this.dim(dim)?;
+            $crate::tensor::ops::special::output::<markers::$id>(&[this, other], &$crate::OpParams::Dim(dim as isize))
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 2 Tensor [dim] Typed(Axis)) => {
-        $($doc)*
-        pub fn $method(&self, other: &Self, dim: usize) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            self.dim(dim)?;
-            $crate::tensor::ops::typed::execute::<markers::$id>([self, other], dim as isize)
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 2 Tensor [] [this, other] [dim: usize] {
+            this.dim(dim)?;
+            $crate::tensor::ops::typed::execute::<markers::$id>([this, other], dim as isize)
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 3 Tensor [dim] Structured) => {
-        $($doc)*
-        pub fn $method(&self, indexes: &Self, source: &Self, dim: usize) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            self.dim(dim)?;
-            $crate::tensor::ops::special::output::<markers::$id>(&[self, indexes, source], &$crate::OpParams::Dim(dim as isize))
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 3 Tensor [] [this, indexes, source] [dim: usize] {
+            this.dim(dim)?;
+            $crate::tensor::ops::special::output::<markers::$id>(&[this, indexes, source], &$crate::OpParams::Dim(dim as isize))
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 1 Tensor [$scalar:ident] Typed(Point)) => {
-        $($doc)*
-        pub fn $method<T: $crate::TensorElement>(&self, $scalar: T) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            $crate::tensor::ops::typed::execute::<markers::$id>([self], $crate::OpScalar::new($scalar)?)
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 1 Tensor [T] [this] [$scalar: T] {
+            $crate::tensor::ops::typed::execute::<markers::$id>([this], $crate::OpScalar::new($scalar)?)
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 1 Tensor [dims] Structured) => {
-        $($doc)*
-        pub fn $method(&self, dims: &[usize]) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            for &dim in dims { self.dim(dim)?; }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 1 Tensor [] [this] [dims: &[usize]] {
+            for &dim in dims { this.dim(dim)?; }
             let dims = dims.iter().map(|&i| i as isize).collect();
-            $crate::tensor::ops::special::output::<markers::$id>(&[self], &$crate::OpParams::Dims(dims))
-        }
+            $crate::tensor::ops::special::output::<markers::$id>(&[this], &$crate::OpParams::Dims(dims))
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 1 Tensor [dims] Typed(Reduction)) => {
-        $($doc)*
-        pub fn $method(&self, dims: &[usize]) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            for &dim in dims { self.dim(dim)?; }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 1 Tensor [] [this] [dims: &[usize]] {
+            for &dim in dims { this.dim(dim)?; }
             let dims: Vec<_> = dims.iter().map(|&i| i as isize).collect();
-            $crate::tensor::ops::typed::execute::<markers::$id>([self], &dims)
-        }
+            $crate::tensor::ops::typed::execute::<markers::$id>([this], &dims)
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 1 Tensor [dims,keepdim] Typed(Reduction)) => {
-        $($doc)*
-        pub fn $method(&self, dims: &[isize], keepdim: bool) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            $crate::tensor::ops::typed::execute::<markers::$id>([self], (dims, keepdim))
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 1 Tensor [] [this] [dims: &[isize], keepdim: bool] {
+            $crate::tensor::ops::typed::execute::<markers::$id>([this], (dims, keepdim))
+        });
     };
     (@method [$($doc:tt)*] $id:ident $method:ident 1 Tensor [dim,correction] Typed(Reduction)) => {
-        $($doc)*
-        pub fn $method(&self, dim: usize, correction: usize) -> $crate::Result<Self> {
-            let _scope = defs::$id.enter();
-            self.dim(dim)?;
-            $crate::tensor::ops::typed::execute::<markers::$id>([self], (dim as isize, correction))
-        }
+        $crate::tensor::ops::definition::forward!(@impl [$($doc)*] $id $method 1 Tensor [] [this] [dim: usize, correction: usize] {
+            this.dim(dim)?;
+            $crate::tensor::ops::typed::execute::<markers::$id>([this], (dim as isize, correction))
+        });
     };
-    (@output Tensor) => { Self };
-    (@output Pair) => { (Self, Self) };
-
 }
 pub(crate) use forward;
 

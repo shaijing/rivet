@@ -11,10 +11,10 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
-        let _scope = super::defs::SymmetricRank1Update.enter();
-        crate::tensor::ops::special::output::<markers::SymmetricRank1Update>(
-            &[self, x],
-            &OpParams::RankUpdate { alpha, beta, upper },
+        bind(
+            primitives::SymmetricRank1Update,
+            [self, x],
+            (alpha, beta, upper),
         )
     }
 
@@ -27,10 +27,10 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
-        let _scope = super::defs::SymmetricRank2Update.enter();
-        crate::tensor::ops::special::output::<markers::SymmetricRank2Update>(
-            &[self, x, y],
-            &OpParams::RankUpdate { alpha, beta, upper },
+        bind(
+            primitives::SymmetricRank2Update,
+            [self, x, y],
+            (alpha, beta, upper),
         )
     }
 
@@ -43,15 +43,10 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
-        let _scope = super::defs::GramUpdate.enter();
-        crate::tensor::ops::special::output::<markers::GramUpdate>(
-            &[self, a],
-            &OpParams::GramUpdate {
-                transpose,
-                alpha,
-                beta,
-                upper,
-            },
+        bind(
+            primitives::GramUpdate,
+            [self, a],
+            (transpose, alpha, beta, upper),
         )
     }
 
@@ -66,36 +61,23 @@ impl Tensor {
         beta: f64,
         upper: bool,
     ) -> Result<Self> {
-        let _scope = super::defs::SymmetricRank2kUpdate.enter();
-        crate::tensor::ops::special::output::<markers::SymmetricRank2kUpdate>(
-            &[self, a, b],
-            &OpParams::GramUpdate {
-                transpose,
-                alpha,
-                beta,
-                upper,
-            },
+        bind(
+            primitives::SymmetricRank2kUpdate,
+            [self, a, b],
+            (transpose, alpha, beta, upper),
         )
     }
 
     /// Adds a matrix product per broadcast batch. The addend must exactly
     /// match the resulting batch shape; no addend broadcasting occurs.
     pub fn baddbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        let _scope = super::defs::Baddbmm.enter();
-        crate::tensor::ops::special::output::<markers::Baddbmm>(
-            &[self, a, b],
-            &OpParams::Coefficients { alpha, beta },
-        )
+        bind(primitives::Baddbmm, [self, a, b], (alpha, beta))
     }
 
     /// Adds the sum of all products across the broadcast batch dimensions.
     /// Writes every product directly into one matrix allocation.
     pub fn addbmm(&self, a: &Self, b: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        let _scope = super::defs::Addbmm.enter();
-        crate::tensor::ops::special::output::<markers::Addbmm>(
-            &[self, a, b],
-            &OpParams::Coefficients { alpha, beta },
-        )
+        bind(primitives::Addbmm, [self, a, b], (alpha, beta))
     }
 
     /// Computes A*B or B*A using the chosen triangle of symmetric A=self.
@@ -105,22 +87,19 @@ impl Tensor {
         upper: bool,
         side: MatrixSide,
     ) -> Result<Self> {
-        let _scope = super::defs::SymmetricMatmulWithSide.enter();
-        crate::tensor::ops::special::output::<markers::SymmetricMatmulWithSide>(
-            &[self, rhs],
-            &OpParams::Symmetric { upper, side },
+        bind(
+            primitives::SymmetricMatmulWithSide,
+            [self, rhs],
+            (upper, side),
         )
     }
 
     /// Left-side triangular multiplication; unused triangle is ignored.
     pub fn triangular_matmul(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
-        let _scope = super::defs::TriangularMatmul.enter();
-        crate::tensor::ops::special::output::<markers::TriangularMatmul>(
-            &[self, rhs],
-            &OpParams::Triangle {
-                upper,
-                unit_diagonal,
-            },
+        bind(
+            primitives::TriangularMatmul,
+            [self, rhs],
+            (upper, unit_diagonal),
         )
     }
 
@@ -129,22 +108,19 @@ impl Tensor {
         rhs: &Self,
         options: TriangularOptions,
     ) -> Result<Self> {
-        let _scope = super::defs::TriangularMatmulWithOptions.enter();
-        crate::tensor::ops::special::output::<markers::TriangularMatmulWithOptions>(
-            &[self, rhs],
-            &OpParams::Triangular { options },
+        bind(
+            primitives::TriangularMatmulWithOptions,
+            [self, rhs],
+            options,
         )
     }
 
     /// Left-side triangular matrix-vector product, using TRMV when possible.
     pub fn triangular_mv(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
-        let _scope = super::defs::TriangularMv.enter();
-        crate::tensor::ops::special::output::<markers::TriangularMv>(
-            &[self, rhs],
-            &OpParams::Triangle {
-                upper,
-                unit_diagonal,
-            },
+        bind(
+            primitives::TriangularMv,
+            [self, rhs],
+            (upper, unit_diagonal),
         )
     }
 
@@ -155,29 +131,20 @@ impl Tensor {
         rhs: &Self,
         options: TriangularOptions,
     ) -> Result<Self> {
-        let _scope = super::defs::TriangularSolveWithOptions.enter();
-        crate::tensor::ops::special::output::<markers::TriangularSolveWithOptions>(
-            &[self, rhs],
-            &OpParams::Triangular { options },
-        )
+        bind(primitives::TriangularSolveWithOptions, [self, rhs], options)
     }
 
     /// Makes an independent contiguous copy, optionally transposing and
     /// scaling. A zero coefficient clears the output without reading values.
     pub fn matrix_copy(&self, transpose: bool, alpha: f64) -> Result<Self> {
-        let _scope = super::defs::MatrixCopy.enter();
-        crate::tensor::ops::special::output::<markers::MatrixCopy>(
-            &[self],
-            &OpParams::MatrixCopy { transpose, alpha },
-        )
+        bind(primitives::MatrixCopy, [self], (transpose, alpha))
     }
 
     /// Returns a flattened logical index. Ties choose the first index;
     /// any NaN chooses the first NaN, consistently across BLAS providers.
     /// Empty tensors are rejected. CPU F32/F64 only.
     pub fn argmax_abs(&self) -> Result<usize> {
-        let _scope = super::defs::ArgMaxAbs.enter();
-        crate::tensor::ops::special::output::<markers::ArgMaxAbs>(&[self], &OpParams::None)
+        bind(primitives::ArgMaxAbs, [self], ())
     }
 }
 
@@ -186,22 +153,19 @@ impl ExclusiveTensor {
     /// contiguous CPU F32/F64 view. Its shape must exactly match the result.
     /// Zero coefficients ignore operand values, including NaNs.
     pub fn baddbmm(&mut self, a: &Tensor, b: &Tensor, alpha: f64, beta: f64) -> Result<()> {
-        let _scope = super::defs::BaddbmmInPlace.enter();
-        self.update::<markers::BaddbmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
+        bind(primitives::BaddbmmInPlace, (self, a, b), (alpha, beta))
     }
 
     /// Adds the ordered sum of broadcast batch products into this contiguous
     /// matrix. beta scales the destination once, before any products are added.
     pub fn addbmm(&mut self, a: &Tensor, b: &Tensor, alpha: f64, beta: f64) -> Result<()> {
-        let _scope = super::defs::AddbmmInPlace.enter();
-        self.update::<markers::AddbmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
+        bind(primitives::AddbmmInPlace, (self, a, b), (alpha, beta))
     }
 
     /// Overwrites this contiguous matrix with A*A^T, or A^T*A when transpose
     /// is true. Existing destination values are ignored, including NaNs.
     pub fn gram(&mut self, a: &Tensor, transpose: bool) -> Result<()> {
-        let _scope = super::defs::GramInPlace.enter();
-        self.update::<markers::GramInPlace>([a], &OpParams::Transpose(transpose))
+        bind(primitives::GramInPlace, (self, a), transpose)
     }
 
     /// Computes beta*self + alpha*A*A^T (A^T*A when transpose=true), reading
@@ -214,15 +178,10 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
-        let _scope = super::defs::GramUpdateInPlace.enter();
-        self.update::<markers::GramUpdateInPlace>(
-            [a],
-            &OpParams::GramUpdate {
-                transpose,
-                alpha,
-                beta,
-                upper,
-            },
+        bind(
+            primitives::GramUpdateInPlace,
+            (self, a),
+            (transpose, alpha, beta, upper),
         )
     }
 
@@ -235,10 +194,10 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
-        let _scope = super::defs::SymmetricRank1UpdateInPlace.enter();
-        self.update::<markers::SymmetricRank1UpdateInPlace>(
-            [x],
-            &OpParams::RankUpdate { alpha, beta, upper },
+        bind(
+            primitives::SymmetricRank1UpdateInPlace,
+            (self, x),
+            (alpha, beta, upper),
         )
     }
 
@@ -252,10 +211,10 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
-        let _scope = super::defs::SymmetricRank2UpdateInPlace.enter();
-        self.update::<markers::SymmetricRank2UpdateInPlace>(
-            [x, y],
-            &OpParams::RankUpdate { alpha, beta, upper },
+        bind(
+            primitives::SymmetricRank2UpdateInPlace,
+            (self, x, y),
+            (alpha, beta, upper),
         )
     }
 
@@ -270,55 +229,43 @@ impl ExclusiveTensor {
         beta: f64,
         upper: bool,
     ) -> Result<()> {
-        let _scope = super::defs::SymmetricRank2kUpdateInPlace.enter();
-        self.update::<markers::SymmetricRank2kUpdateInPlace>(
-            [a, b],
-            &OpParams::GramUpdate {
-                transpose,
-                alpha,
-                beta,
-                upper,
-            },
+        bind(
+            primitives::SymmetricRank2kUpdateInPlace,
+            (self, a, b),
+            (transpose, alpha, beta, upper),
         )
     }
 
     /// Updates an exclusive contiguous matrix without allocating an output.
     pub fn addmm(&mut self, a: &Tensor, b: &Tensor, alpha: f64, beta: f64) -> Result<()> {
-        let _scope = super::defs::AddmmInPlace.enter();
-        self.update::<markers::AddmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
+        bind(primitives::AddmmInPlace, (self, a, b), (alpha, beta))
     }
     /// Updates an exclusive contiguous vector without allocating an output.
     pub fn addmv(&mut self, a: &Tensor, x: &Tensor, alpha: f64, beta: f64) -> Result<()> {
-        let _scope = super::defs::AddmvInPlace.enter();
-        self.update::<markers::AddmvInPlace>([a, x], &OpParams::Coefficients { alpha, beta })
+        bind(primitives::AddmvInPlace, (self, a, x), (alpha, beta))
     }
     /// Computes beta*self + alpha*x*y^T in the existing allocation.
     pub fn addr(&mut self, x: &Tensor, y: &Tensor, alpha: f64, beta: f64) -> Result<()> {
-        let _scope = super::defs::AddrInPlace.enter();
-        self.update::<markers::AddrInPlace>([x, y], &OpParams::Coefficients { alpha, beta })
+        bind(primitives::AddrInPlace, (self, x, y), (alpha, beta))
     }
     /// Fused self <- alpha*x + beta*self. Zero coefficients ignore their
     /// operand values, including NaNs. Exact peer shapes are required.
     pub fn axpby(&mut self, alpha: f64, x: &Tensor, beta: f64) -> Result<()> {
-        let _scope = super::defs::Axpby.enter();
-        self.update::<markers::Axpby>([x], &OpParams::Coefficients { alpha, beta })
+        bind(primitives::Axpby, (self, x), (alpha, beta))
     }
 
     /// Copies a matching tensor's logical values into the existing view.
     pub fn copy_from(&mut self, x: &Tensor) -> Result<()> {
-        let _scope = super::defs::CopyFrom.enter();
-        self.update::<markers::CopyFrom>([x], &OpParams::None)
+        bind(primitives::CopyFrom, (self, x), ())
     }
 
     /// Applies x'=c*x+s*y and y'=c*y-s*x to two separate exclusive views.
     pub fn rotate(&mut self, y: &mut Self, c: f64, s: f64) -> Result<()> {
-        let _scope = super::defs::Rotate.enter();
-        self.update::<markers::Rotate>(y, &OpParams::Rotation { c, s })
+        bind(primitives::Rotate, (self, y), (c, s))
     }
 
     pub fn swap(&mut self, y: &mut Self) -> Result<()> {
-        let _scope = super::defs::Swap.enter();
-        self.update::<markers::Swap>(y, &OpParams::None)
+        bind(primitives::Swap, (self, y), ())
     }
 }
 
@@ -329,4 +276,390 @@ pub fn givens_rotation(a: f64, b: f64) -> Option<(f64, f64, f64)> {
         return None;
     }
     Some(crate::tensor::ops::internal_kernel::givens(a, b))
+}
+
+impl PrimitiveOp<[&Tensor; 2], (f64, f64, bool)> for primitives::SymmetricRank1Update {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, x]: [&Tensor; 2],
+        (alpha, beta, upper): (f64, f64, bool),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::SymmetricRank1Update>(
+            &[this, x],
+            &OpParams::RankUpdate { alpha, beta, upper },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 3], (f64, f64, bool)> for primitives::SymmetricRank2Update {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, x, y]: [&Tensor; 3],
+        (alpha, beta, upper): (f64, f64, bool),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::SymmetricRank2Update>(
+            &[this, x, y],
+            &OpParams::RankUpdate { alpha, beta, upper },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], (bool, f64, f64, bool)> for primitives::GramUpdate {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, a]: [&Tensor; 2],
+        (transpose, alpha, beta, upper): (bool, f64, f64, bool),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::GramUpdate>(
+            &[this, a],
+            &OpParams::GramUpdate {
+                transpose,
+                alpha,
+                beta,
+                upper,
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 3], (bool, f64, f64, bool)> for primitives::SymmetricRank2kUpdate {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, a, b]: [&Tensor; 3],
+        (transpose, alpha, beta, upper): (bool, f64, f64, bool),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::SymmetricRank2kUpdate>(
+            &[this, a, b],
+            &OpParams::GramUpdate {
+                transpose,
+                alpha,
+                beta,
+                upper,
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 3], (f64, f64)> for primitives::Baddbmm {
+    type Output = Tensor;
+
+    fn eager(self, [this, a, b]: [&Tensor; 3], (alpha, beta): (f64, f64)) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Baddbmm>(
+            &[this, a, b],
+            &OpParams::Coefficients { alpha, beta },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 3], (f64, f64)> for primitives::Addbmm {
+    type Output = Tensor;
+
+    fn eager(self, [this, a, b]: [&Tensor; 3], (alpha, beta): (f64, f64)) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Addbmm>(
+            &[this, a, b],
+            &OpParams::Coefficients { alpha, beta },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], (bool, MatrixSide)> for primitives::SymmetricMatmulWithSide {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, rhs]: [&Tensor; 2],
+        (upper, side): (bool, MatrixSide),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::SymmetricMatmulWithSide>(
+            &[this, rhs],
+            &OpParams::Symmetric { upper, side },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], (bool, bool)> for primitives::TriangularMatmul {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, rhs]: [&Tensor; 2],
+        (upper, unit_diagonal): (bool, bool),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::TriangularMatmul>(
+            &[this, rhs],
+            &OpParams::Triangle {
+                upper,
+                unit_diagonal,
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], TriangularOptions> for primitives::TriangularMatmulWithOptions {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], options: TriangularOptions) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::TriangularMatmulWithOptions>(
+            &[this, rhs],
+            &OpParams::Triangular { options },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], (bool, bool)> for primitives::TriangularMv {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, rhs]: [&Tensor; 2],
+        (upper, unit_diagonal): (bool, bool),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::TriangularMv>(
+            &[this, rhs],
+            &OpParams::Triangle {
+                upper,
+                unit_diagonal,
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], TriangularOptions> for primitives::TriangularSolveWithOptions {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], options: TriangularOptions) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::TriangularSolveWithOptions>(
+            &[this, rhs],
+            &OpParams::Triangular { options },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (bool, f64)> for primitives::MatrixCopy {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (transpose, alpha): (bool, f64)) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::MatrixCopy>(
+            &[this],
+            &OpParams::MatrixCopy { transpose, alpha },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ArgMaxAbs {
+    type Output = usize;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::ArgMaxAbs>(&[this], &OpParams::None)
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
+    for primitives::BaddbmmInPlace
+{
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, a, b): (&mut ExclusiveTensor, &Tensor, &Tensor),
+        (alpha, beta): (f64, f64),
+    ) -> Result<Self::Output> {
+        this.update::<markers::BaddbmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
+    for primitives::AddbmmInPlace
+{
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, a, b): (&mut ExclusiveTensor, &Tensor, &Tensor),
+        (alpha, beta): (f64, f64),
+    ) -> Result<Self::Output> {
+        this.update::<markers::AddbmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), bool> for primitives::GramInPlace {
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, a): (&mut ExclusiveTensor, &Tensor),
+        transpose: bool,
+    ) -> Result<Self::Output> {
+        this.update::<markers::GramInPlace>([a], &OpParams::Transpose(transpose))
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), (bool, f64, f64, bool)>
+    for primitives::GramUpdateInPlace
+{
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, a): (&mut ExclusiveTensor, &Tensor),
+        (transpose, alpha, beta, upper): (bool, f64, f64, bool),
+    ) -> Result<Self::Output> {
+        this.update::<markers::GramUpdateInPlace>(
+            [a],
+            &OpParams::GramUpdate {
+                transpose,
+                alpha,
+                beta,
+                upper,
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), (f64, f64, bool)>
+    for primitives::SymmetricRank1UpdateInPlace
+{
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, x): (&mut ExclusiveTensor, &Tensor),
+        (alpha, beta, upper): (f64, f64, bool),
+    ) -> Result<Self::Output> {
+        this.update::<markers::SymmetricRank1UpdateInPlace>(
+            [x],
+            &OpParams::RankUpdate { alpha, beta, upper },
+        )
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64, bool)>
+    for primitives::SymmetricRank2UpdateInPlace
+{
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, x, y): (&mut ExclusiveTensor, &Tensor, &Tensor),
+        (alpha, beta, upper): (f64, f64, bool),
+    ) -> Result<Self::Output> {
+        this.update::<markers::SymmetricRank2UpdateInPlace>(
+            [x, y],
+            &OpParams::RankUpdate { alpha, beta, upper },
+        )
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (bool, f64, f64, bool)>
+    for primitives::SymmetricRank2kUpdateInPlace
+{
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, a, b): (&mut ExclusiveTensor, &Tensor, &Tensor),
+        (transpose, alpha, beta, upper): (bool, f64, f64, bool),
+    ) -> Result<Self::Output> {
+        this.update::<markers::SymmetricRank2kUpdateInPlace>(
+            [a, b],
+            &OpParams::GramUpdate {
+                transpose,
+                alpha,
+                beta,
+                upper,
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
+    for primitives::AddmmInPlace
+{
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, a, b): (&mut ExclusiveTensor, &Tensor, &Tensor),
+        (alpha, beta): (f64, f64),
+    ) -> Result<Self::Output> {
+        this.update::<markers::AddmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)>
+    for primitives::AddmvInPlace
+{
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, a, x): (&mut ExclusiveTensor, &Tensor, &Tensor),
+        (alpha, beta): (f64, f64),
+    ) -> Result<Self::Output> {
+        this.update::<markers::AddmvInPlace>([a, x], &OpParams::Coefficients { alpha, beta })
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives::AddrInPlace {
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, x, y): (&mut ExclusiveTensor, &Tensor, &Tensor),
+        (alpha, beta): (f64, f64),
+    ) -> Result<Self::Output> {
+        this.update::<markers::AddrInPlace>([x, y], &OpParams::Coefficients { alpha, beta })
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), (f64, f64)> for primitives::Axpby {
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, x): (&mut ExclusiveTensor, &Tensor),
+        (alpha, beta): (f64, f64),
+    ) -> Result<Self::Output> {
+        this.update::<markers::Axpby>([x], &OpParams::Coefficients { alpha, beta })
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), ()> for primitives::CopyFrom {
+    type Output = ();
+
+    fn eager(self, (this, x): (&mut ExclusiveTensor, &Tensor), (): ()) -> Result<Self::Output> {
+        this.update::<markers::CopyFrom>([x], &OpParams::None)
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &mut ExclusiveTensor), (f64, f64)> for primitives::Rotate {
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, y): (&mut ExclusiveTensor, &mut ExclusiveTensor),
+        (c, s): (f64, f64),
+    ) -> Result<Self::Output> {
+        this.update::<markers::Rotate>(y, &OpParams::Rotation { c, s })
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &mut ExclusiveTensor), ()> for primitives::Swap {
+    type Output = ();
+
+    fn eager(
+        self,
+        (this, y): (&mut ExclusiveTensor, &mut ExclusiveTensor),
+        (): (),
+    ) -> Result<Self::Output> {
+        this.update::<markers::Swap>(y, &OpParams::None)
+    }
 }

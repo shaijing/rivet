@@ -4,6 +4,7 @@ use super::element::{BinaryElement, ReduceElement};
 use crate::tensor::Tensor;
 use crate::tensor::ValidatedValues;
 use crate::{DType, Device, Error, Layout, Result, Shape};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Linear;
     167: Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, diagonal;
@@ -24,126 +25,38 @@ impl Tensor {
     /// Keep all other axes in order and append a shared diagonal axis.
     /// Positive offsets advance on dim2. Negative offsets advance on dim1.
     pub fn diagonal(&self, offset: isize, dim1: usize, dim2: usize) -> Result<Self> {
-        let _scope = defs::Diagonal.enter();
-        let rows = self.dim(dim1)?;
-        let cols = self.dim(dim2)?;
-        if dim1 == dim2 {
-            return Err(Error::DuplicateAxis { dim: dim1 });
-        }
-        let (row, col) = if offset < 0 {
-            (offset.unsigned_abs(), 0)
-        } else {
-            (0, offset as usize)
-        };
-        let width = rows.saturating_sub(row).min(cols.saturating_sub(col));
-        let mut dims = self.dims().to_vec();
-        let mut strides = self.stride().to_vec();
-        for axis in [dim1.max(dim2), dim1.min(dim2)] {
-            dims.remove(axis);
-            strides.remove(axis);
-        }
-        dims.push(width);
-        let mut start = self.layout().start_offset();
-        if width != 0 && self.elem_count() != 0 {
-            for (axis, shift) in [(dim1, row), (dim2, col)] {
-                start = shift
-                    .checked_mul(self.stride()[axis])
-                    .and_then(|delta| start.checked_add(delta))
-                    .ok_or(Error::StorageOutOfBounds)?;
-            }
-        }
-        let stride = self.stride()[dim1]
-            .checked_add(self.stride()[dim2])
-            .ok_or(Error::StorageOutOfBounds)?;
-        strides.push(stride);
-        self.with_shared_storage(Layout::new(dims.into(), strides, start)?)
+        bind(primitives::Diagonal, [self], (offset, dim1, dim2))
     }
 
     /// Extract a diagonal view of a matrix or place a vector into a fresh
     /// zero-filled square matrix.
     pub fn diag(&self, offset: isize) -> Result<Self> {
-        let _scope = defs::Diag.enter();
-        match self.rank() {
-            2 => self.diagonal(offset, 0, 1),
-            1 => {
-                let side = self.dims()[0]
-                    .checked_add(offset.unsigned_abs())
-                    .ok_or(Error::ShapeElementCountOverflow)?;
-                let size = side
-                    .checked_mul(side)
-                    .ok_or(Error::ShapeElementCountOverflow)?;
-                self.with_storage(|storage, layout| {
-                    numeric_type!(self.dtype(), |T| {
-                        let values = storage.as_slice::<T>()?;
-                        Self::from_exact_writer([side, side], self.device(), |out| {
-                            let mut cursor = 0;
-                            for (i, pos) in layout.strided_index().enumerate() {
-                                let index = if offset < 0 {
-                                    (i + offset.unsigned_abs()) * side + i
-                                } else {
-                                    i * side + i + offset as usize
-                                };
-                                out.extend_repeated(T::default(), index - cursor)?;
-                                out.write_next(values[pos])?;
-                                cursor = index + 1;
-                            }
-                            out.extend_repeated(T::default(), size - cursor)
-                        })
-                    })
-                })
-            }
-            _ => Err(Error::InvalidArgument {
-                op: "diag",
-                reason: "expected a vector or matrix",
-            }),
-        }
+        bind(primitives::Diag, [self], offset)
     }
 
     /// Sum one diagonal per matrix, removing the two selected axes.
     pub fn trace(&self, offset: isize, dim1: usize, dim2: usize) -> Result<Self> {
-        let _scope = defs::Trace.enter();
-        let view = self.diagonal(offset, dim1, dim2)?;
-        let axis = view.rank() - 1;
-        if view.dims()[axis] == 0 {
-            return Self::zeros(&view.dims()[..axis], self.dtype(), self.device());
-        }
-        view.sum(axis)
+        bind(primitives::Trace, [self], (offset, dim1, dim2))
     }
 
     /// Keep entries on or below the given diagonal of the last two axes.
     pub fn tril(&self, diagonal: isize) -> Result<Self> {
-        let _scope = defs::Tril.enter();
-        triangle(
-            self.shape().clone(),
-            diagonal,
-            false,
-            self.device(),
-            Some(self),
-        )
+        bind(primitives::Tril, [self], diagonal)
     }
 
     /// Keep entries on or above the given diagonal of the last two axes.
     pub fn triu(&self, diagonal: isize) -> Result<Self> {
-        let _scope = defs::Triu.enter();
-        triangle(
-            self.shape().clone(),
-            diagonal,
-            true,
-            self.device(),
-            Some(self),
-        )
+        bind(primitives::Triu, [self], diagonal)
     }
 
     /// U8 exclusion mask for tril. Nonzero entries are outside the triangle.
     pub fn tril_mask(shape: impl Into<Shape>, diagonal: isize, device: &Device) -> Result<Self> {
-        let _scope = defs::TrilMask.enter();
-        triangle(shape.into(), diagonal, false, device, None)
+        bind(primitives::TrilMask, (), (shape, diagonal, device))
     }
 
     /// U8 exclusion mask for triu. Nonzero entries are outside the triangle.
     pub fn triu_mask(shape: impl Into<Shape>, diagonal: isize, device: &Device) -> Result<Self> {
-        let _scope = defs::TriuMask.enter();
-        triangle(shape.into(), diagonal, true, device, None)
+        bind(primitives::TriuMask, (), (shape, diagonal, device))
     }
 }
 
@@ -333,70 +246,251 @@ impl Tensor {
     /// Lp norm along one axis. p=0 counts nonzero entries and +inf uses
     /// the largest absolute value. Empty lanes reduce to zero.
     pub fn vector_norm(&self, dim: usize, p: f64, keepdim: bool) -> Result<Self> {
-        let _scope = defs::VectorNorm.enter();
-        let width = self.dim(dim)?;
-        float_input(self, "vector_norm")?;
-        if p.is_nan() || p < 0. {
-            return Err(invalid("vector_norm", "p must be nonnegative"));
-        }
-        let shape = reduced_shape(self, dim, keepdim);
-        if self.elem_count() == 0 {
-            return Self::zeros(shape, self.dtype(), self.device());
-        }
-        if self.rank() == 1 && self.stride()[0] != 0 {
-            if p == 2. {
-                return self.norm()?.view(shape);
-            }
-            if p == 1. && matches!(self.dtype(), DType::F32 | DType::F64) {
-                return self.norm_l1()?.view(shape);
-            }
-        }
-        let layout = lanes(self, dim)?;
-        let step = self.stride()[dim];
-        self.with_storage(|storage, _| {
-            numeric_type!(self.dtype(), |T| {
-                let data = storage.as_slice::<T>()?;
-                Self::from_exact_iter(
-                    layout.as_ref().block_offsets(self.rank() - 1).map(|base| {
-                        let n = ScaledNorm::compute(data, base, width, step, p);
-                        <T as ReduceElement>::from_f64(n.scale * n.factor)
-                    }),
-                    shape,
-                    self.device(),
-                )
-            })
-        })
+        bind(primitives::VectorNorm, [self], (dim, p, keepdim))
     }
 
     /// Divide each vector by max(norm, eps). A zero vector remains zero,
     /// including when eps is zero.
     pub fn normalize(&self, dim: usize, p: f64, eps: f64) -> Result<Self> {
-        let _scope = defs::Normalize.enter();
-        let width = self.dim(dim)?;
-        float_input(self, "normalize")?;
+        bind(primitives::Normalize, [self], (dim, p, eps))
+    }
+
+    /// Broadcast inputs, normalize each L2 norm separately with eps, and
+    /// compute their dot product in F64. The vector axis is removed.
+    pub fn cosine_similarity(&self, rhs: &Self, dim: usize, eps: f64) -> Result<Self> {
+        bind(primitives::CosineSimilarity, [self, rhs], (dim, eps))
+    }
+
+    /// Cross product of length-three vectors along the broadcast output axis.
+    pub fn cross(&self, rhs: &Self, dim: usize) -> Result<Self> {
+        bind(primitives::Cross, [self, rhs], dim)
+    }
+
+    /// Covariance over the observation axis. The final remaining axis
+    /// identifies variables and earlier axes identify independent batches.
+    /// A rank-one input yields its scalar variance.
+    pub fn cov(&self, dim: usize, correction: usize) -> Result<Self> {
+        bind(primitives::Cov, [self], (dim, correction))
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (isize, usize, usize)> for primitives::Diagonal {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (offset, dim1, dim2): (isize, usize, usize),
+    ) -> Result<Self::Output> {
+        let rows = this.dim(dim1)?;
+        let cols = this.dim(dim2)?;
+        if dim1 == dim2 {
+            return Err(Error::DuplicateAxis { dim: dim1 });
+        }
+        let (row, col) = if offset < 0 {
+            (offset.unsigned_abs(), 0)
+        } else {
+            (0, offset as usize)
+        };
+        let width = rows.saturating_sub(row).min(cols.saturating_sub(col));
+        let mut dims = this.dims().to_vec();
+        let mut strides = this.stride().to_vec();
+        for axis in [dim1.max(dim2), dim1.min(dim2)] {
+            dims.remove(axis);
+            strides.remove(axis);
+        }
+        dims.push(width);
+        let mut start = this.layout().start_offset();
+        if width != 0 && this.elem_count() != 0 {
+            for (axis, shift) in [(dim1, row), (dim2, col)] {
+                start = shift
+                    .checked_mul(this.stride()[axis])
+                    .and_then(|delta| start.checked_add(delta))
+                    .ok_or(Error::StorageOutOfBounds)?;
+            }
+        }
+        let stride = this.stride()[dim1]
+            .checked_add(this.stride()[dim2])
+            .ok_or(Error::StorageOutOfBounds)?;
+        strides.push(stride);
+        this.with_shared_storage(Layout::new(dims.into(), strides, start)?)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], isize> for primitives::Diag {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], offset: isize) -> Result<Self::Output> {
+        match this.rank() {
+            2 => this.diagonal(offset, 0, 1),
+            1 => {
+                let side = this.dims()[0]
+                    .checked_add(offset.unsigned_abs())
+                    .ok_or(Error::ShapeElementCountOverflow)?;
+                let size = side
+                    .checked_mul(side)
+                    .ok_or(Error::ShapeElementCountOverflow)?;
+                this.with_storage(|storage, layout| {
+                    numeric_type!(this.dtype(), |T| {
+                        let values = storage.as_slice::<T>()?;
+                        Tensor::from_exact_writer([side, side], this.device(), |out| {
+                            let mut cursor = 0;
+                            for (i, pos) in layout.strided_index().enumerate() {
+                                let index = if offset < 0 {
+                                    (i + offset.unsigned_abs()) * side + i
+                                } else {
+                                    i * side + i + offset as usize
+                                };
+                                out.extend_repeated(T::default(), index - cursor)?;
+                                out.write_next(values[pos])?;
+                                cursor = index + 1;
+                            }
+                            out.extend_repeated(T::default(), size - cursor)
+                        })
+                    })
+                })
+            }
+            _ => Err(Error::InvalidArgument {
+                op: "diag",
+                reason: "expected a vector or matrix",
+            }),
+        }
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (isize, usize, usize)> for primitives::Trace {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (offset, dim1, dim2): (isize, usize, usize),
+    ) -> Result<Self::Output> {
+        let view = this.diagonal(offset, dim1, dim2)?;
+        let axis = view.rank() - 1;
+        if view.dims()[axis] == 0 {
+            return Tensor::zeros(&view.dims()[..axis], this.dtype(), this.device());
+        }
+        view.sum(axis)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], isize> for primitives::Tril {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], diagonal: isize) -> Result<Self::Output> {
+        triangle(
+            this.shape().clone(),
+            diagonal,
+            false,
+            this.device(),
+            Some(this),
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], isize> for primitives::Triu {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], diagonal: isize) -> Result<Self::Output> {
+        triangle(
+            this.shape().clone(),
+            diagonal,
+            true,
+            this.device(),
+            Some(this),
+        )
+    }
+}
+
+impl<S: Into<Shape>> PrimitiveOp<(), (S, isize, &Device)> for primitives::TrilMask {
+    type Output = Tensor;
+
+    fn eager(self, (): (), (shape, diagonal, device): (S, isize, &Device)) -> Result<Self::Output> {
+        triangle(shape.into(), diagonal, false, device, None)
+    }
+}
+
+impl<S: Into<Shape>> PrimitiveOp<(), (S, isize, &Device)> for primitives::TriuMask {
+    type Output = Tensor;
+
+    fn eager(self, (): (), (shape, diagonal, device): (S, isize, &Device)) -> Result<Self::Output> {
+        triangle(shape.into(), diagonal, true, device, None)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, f64, bool)> for primitives::VectorNorm {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, p, keepdim): (usize, f64, bool),
+    ) -> Result<Self::Output> {
+        let width = this.dim(dim)?;
+        float_input(this, "vector_norm")?;
+        if p.is_nan() || p < 0. {
+            return Err(invalid("vector_norm", "p must be nonnegative"));
+        }
+        let shape = reduced_shape(this, dim, keepdim);
+        if this.elem_count() == 0 {
+            return Tensor::zeros(shape, this.dtype(), this.device());
+        }
+        if this.rank() == 1 && this.stride()[0] != 0 {
+            if p == 2. {
+                return this.norm()?.view(shape);
+            }
+            if p == 1. && matches!(this.dtype(), DType::F32 | DType::F64) {
+                return this.norm_l1()?.view(shape);
+            }
+        }
+        let layout = lanes(this, dim)?;
+        let step = this.stride()[dim];
+        this.with_storage(|storage, _| {
+            numeric_type!(this.dtype(), |T| {
+                let data = storage.as_slice::<T>()?;
+                Tensor::from_exact_iter(
+                    layout.as_ref().block_offsets(this.rank() - 1).map(|base| {
+                        let n = ScaledNorm::compute(data, base, width, step, p);
+                        <T as ReduceElement>::from_f64(n.scale * n.factor)
+                    }),
+                    shape,
+                    this.device(),
+                )
+            })
+        })
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, f64, f64)> for primitives::Normalize {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (dim, p, eps): (usize, f64, f64)) -> Result<Self::Output> {
+        let width = this.dim(dim)?;
+        float_input(this, "normalize")?;
         if p.is_nan() || p <= 0. {
             return Err(invalid("normalize", "p must be positive"));
         }
         if eps < 0. || !eps.is_finite() {
             return Err(invalid("normalize", "eps must be finite and nonnegative"));
         }
-        if self.elem_count() == 0 {
-            return self.force_contiguous();
+        if this.elem_count() == 0 {
+            return this.force_contiguous();
         }
-        let layout = lanes(self, dim)?;
-        let step = self.stride()[dim];
-        let inner = self.dims()[dim + 1..].iter().product::<usize>();
-        self.with_storage(|storage, _| {
-            numeric_type!(self.dtype(), |T| {
+        let layout = lanes(this, dim)?;
+        let step = this.stride()[dim];
+        let inner = this.dims()[dim + 1..].iter().product::<usize>();
+        this.with_storage(|storage, _| {
+            numeric_type!(this.dtype(), |T| {
                 let data = storage.as_slice::<T>()?;
-                let count = self.elem_count();
-                let mut output = self
+                let count = this.elem_count();
+                let mut output = this
                     .device()
                     .storage_from_exact_writer::<T, _>(count, |out| {
                         out.extend_repeated(T::default(), count)
                     })?;
                 let values = output.as_mut_slice::<T>()?;
-                for (lane, base) in layout.as_ref().block_offsets(self.rank() - 1).enumerate() {
+                for (lane, base) in layout.as_ref().block_offsets(this.rank() - 1).enumerate() {
                     let n = ScaledNorm::compute(data, base, width, step, p);
                     let dst = (lane / inner) * width * inner + lane % inner;
                     for i in 0..width {
@@ -404,27 +498,28 @@ impl Tensor {
                         values[dst + i * inner] = <T as ReduceElement>::from_f64(n.divide(x, eps));
                     }
                 }
-                Self::from_exact_owned_storage(output, self.shape().clone())
+                Tensor::from_exact_owned_storage(output, this.shape().clone())
             })
         })
     }
+}
 
-    /// Broadcast inputs, normalize each L2 norm separately with eps, and
-    /// compute their dot product in F64. The vector axis is removed.
-    pub fn cosine_similarity(&self, rhs: &Self, dim: usize, eps: f64) -> Result<Self> {
-        let _scope = defs::CosineSimilarity.enter();
-        float_input(self, "cosine_similarity")?;
+impl PrimitiveOp<[&Tensor; 2], (usize, f64)> for primitives::CosineSimilarity {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (dim, eps): (usize, f64)) -> Result<Self::Output> {
+        float_input(this, "cosine_similarity")?;
         if eps < 0. || !eps.is_finite() {
             return Err(invalid(
                 "cosine_similarity",
                 "eps must be finite and nonnegative",
             ));
         }
-        let (a, b) = broadcast_pair(self, rhs)?;
+        let (a, b) = broadcast_pair(this, rhs)?;
         let width = a.dim(dim)?;
         let shape = reduced_shape(&a, dim, false);
         if a.elem_count() == 0 {
-            return Self::zeros(shape, a.dtype(), a.device());
+            return Tensor::zeros(shape, a.dtype(), a.device());
         }
         let (la, lb) = (lanes(&a, dim)?, lanes(&b, dim)?);
         let (sa, sb) = (a.stride()[dim], b.stride()[dim]);
@@ -437,7 +532,7 @@ impl Tensor {
                 numeric_type!(a.dtype(), |T| {
                     let x = left.as_slice::<T>()?;
                     let y = right.as_slice::<T>()?;
-                    Self::from_exact_iter(
+                    Tensor::from_exact_iter(
                         starts.map(|(i, j)| {
                             let nx = ScaledNorm::compute(x, i, width, sa, 2.);
                             let ny = ScaledNorm::compute(y, j, width, sb, 2.);
@@ -459,11 +554,13 @@ impl Tensor {
             })
         })
     }
+}
 
-    /// Cross product of length-three vectors along the broadcast output axis.
-    pub fn cross(&self, rhs: &Self, dim: usize) -> Result<Self> {
-        let _scope = defs::Cross.enter();
-        let (a, b) = broadcast_pair(self, rhs)?;
+impl PrimitiveOp<[&Tensor; 2], usize> for primitives::Cross {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], dim: usize) -> Result<Self::Output> {
+        let (a, b) = broadcast_pair(this, rhs)?;
         if a.dim(dim)? != 3 {
             return Err(invalid("cross", "the vector axis must have length three"));
         }
@@ -480,7 +577,7 @@ impl Tensor {
                 numeric_type!(a.dtype(), |T| {
                     let x = left.as_slice::<T>()?;
                     let y = right.as_slice::<T>()?;
-                    Self::from_exact_writer(a.shape(), a.device(), |out| {
+                    Tensor::from_exact_writer(a.shape(), a.device(), |out| {
                         for (index, (i, j)) in starts.enumerate() {
                             let k = (index / inner) % 3;
                             let (u, v) = [(1, 2), (2, 0), (0, 1)][k];
@@ -495,14 +592,18 @@ impl Tensor {
             })
         })
     }
+}
 
-    /// Covariance over the observation axis. The final remaining axis
-    /// identifies variables and earlier axes identify independent batches.
-    /// A rank-one input yields its scalar variance.
-    pub fn cov(&self, dim: usize, correction: usize) -> Result<Self> {
-        let _scope = defs::Cov.enter();
-        let n = self.dim(dim)?;
-        float_input(self, "cov")?;
+impl PrimitiveOp<[&Tensor; 1], (usize, usize)> for primitives::Cov {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, correction): (usize, usize),
+    ) -> Result<Self::Output> {
+        let n = this.dim(dim)?;
+        float_input(this, "cov")?;
         if n <= correction {
             return Err(Error::InvalidReduction {
                 op: "cov",
@@ -511,10 +612,10 @@ impl Tensor {
                 actual: n,
             });
         }
-        if self.rank() == 1 {
-            return self.var_with_correction(dim, correction);
+        if this.rank() == 1 {
+            return this.var_with_correction(dim, correction);
         }
-        let x = self
+        let x = this
             .movedim(dim as isize, -2)?
             .to_dtype(crate::DType::F64)?;
         let axis = x.rank() - 2;
@@ -527,6 +628,6 @@ impl Tensor {
             centered.t()?.broadcast_matmul(&centered)?
         };
         gram.div_scalar((n - correction) as f64)?
-            .to_dtype(self.dtype())
+            .to_dtype(this.dtype())
     }
 }

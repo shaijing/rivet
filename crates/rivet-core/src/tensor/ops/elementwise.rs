@@ -1,5 +1,6 @@
 use crate::tensor::Tensor;
 use crate::{Error, Result, TensorElement};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Elementwise;
     2: Exp => Tensor::exp, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
@@ -117,47 +118,39 @@ impl Tensor {
     }
 
     pub fn broadcast_add(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::BroadcastAdd.enter();
-        self.broadcast_binary(rhs, Self::add)
+        bind(primitives::BroadcastAdd, [self, rhs], ())
     }
 
     pub fn broadcast_sub(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::BroadcastSub.enter();
-        self.broadcast_binary(rhs, Self::sub)
+        bind(primitives::BroadcastSub, [self, rhs], ())
     }
 
     pub fn broadcast_mul(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::BroadcastMul.enter();
-        self.broadcast_binary(rhs, Self::mul)
+        bind(primitives::BroadcastMul, [self, rhs], ())
     }
 
     pub fn broadcast_div(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::BroadcastDiv.enter();
-        self.broadcast_binary(rhs, Self::div)
+        bind(primitives::BroadcastDiv, [self, rhs], ())
     }
 
     /// Applies `value * mul + add` element-wise in the tensor's dtype.
     pub fn affine(&self, mul: f64, add: f64) -> Result<Self> {
-        let _scope = defs::Affine.enter();
-        crate::tensor::ops::typed::execute::<markers::Affine>([self], (mul, add))
+        bind(primitives::Affine, [self], (mul, add))
     }
 
     /// Applies the Exponential Linear Unit function element-wise.
     pub fn elu(&self, alpha: f64) -> Result<Self> {
-        let _scope = defs::Elu.enter();
-        crate::tensor::ops::typed::execute::<markers::Elu>([self], alpha)
+        bind(primitives::Elu, [self], alpha)
     }
 
     /// Raises every element to a scalar floating-point exponent.
     pub fn powf(&self, exponent: f64) -> Result<Self> {
-        let _scope = defs::Powf.enter();
-        crate::tensor::ops::typed::execute::<markers::Powf>([self], exponent)
+        bind(primitives::Powf, [self], exponent)
     }
 
     /// Broadcasting version of [`Tensor::pow`].
     pub fn broadcast_pow(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::BroadcastPow.enter();
-        self.broadcast_binary(rhs, Self::pow)
+        bind(primitives::BroadcastPow, [self, rhs], ())
     }
 
     pub fn cmp_scalar<T: TensorElement>(&self, scalar: T, op: CmpOp) -> Result<Self> {
@@ -184,49 +177,176 @@ impl Tensor {
 
     /// Elementwise square with the same wrapping semantics as multiplication.
     pub fn square(&self) -> Result<Self> {
-        let _scope = defs::Square.enter();
-        self.mul(self)
+        bind(primitives::Square, [self], ())
     }
 
     /// Round halfway values to the nearest even integer.
     pub fn round(&self) -> Result<Self> {
-        let _scope = defs::Round.enter();
-        self.round_to(0)
+        bind(primitives::Round, [self], ())
     }
 
     /// Round to a signed number of decimal places using ties-to-even.
     pub fn round_to(&self, decimals: i32) -> Result<Self> {
-        let _scope = defs::RoundTo.enter();
-        crate::tensor::ops::typed::execute::<markers::RoundTo>([self], decimals)
+        bind(primitives::RoundTo, [self], decimals)
     }
 
     pub fn broadcast_minimum(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::BroadcastMinimum.enter();
-        self.broadcast_binary(rhs, Self::minimum)
+        bind(primitives::BroadcastMinimum, [self, rhs], ())
     }
 
     pub fn clamp_max<T: TensorElement>(&self, value: T) -> Result<Self> {
-        let _scope = defs::ClampMax.enter();
-        self.minimum_scalar(value)
+        bind(primitives::ClampMax, [self], value)
     }
 
     pub fn broadcast_maximum(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::BroadcastMaximum.enter();
-        self.broadcast_binary(rhs, Self::maximum)
+        bind(primitives::BroadcastMaximum, [self, rhs], ())
     }
 
     pub fn clamp_min<T: TensorElement>(&self, value: T) -> Result<Self> {
-        let _scope = defs::ClampMin.enter();
-        self.maximum_scalar(value)
+        bind(primitives::ClampMin, [self], value)
     }
 
     pub fn clamp<T: TensorElement>(&self, min: T, max: T) -> Result<Self> {
-        let _scope = defs::Clamp.enter();
-        self.clamp_min(min)?.clamp_max(max)
+        bind(primitives::Clamp, [self], (min, max))
     }
 
     pub fn where_cond(&self, on_true: &Self, on_false: &Self) -> Result<Self> {
-        let _scope = defs::WhereCond.enter();
-        crate::tensor::ops::typed::execute::<markers::WhereCond>([self, on_true, on_false], ())
+        bind(primitives::WhereCond, [self, on_true, on_false], ())
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastAdd {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        this.broadcast_binary(rhs, Tensor::add)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastSub {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        this.broadcast_binary(rhs, Tensor::sub)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastMul {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        this.broadcast_binary(rhs, Tensor::mul)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastDiv {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        this.broadcast_binary(rhs, Tensor::div)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (f64, f64)> for primitives::Affine {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (mul, add): (f64, f64)) -> Result<Self::Output> {
+        crate::tensor::ops::typed::execute::<markers::Affine>([this], (mul, add))
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], f64> for primitives::Elu {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], alpha: f64) -> Result<Self::Output> {
+        crate::tensor::ops::typed::execute::<markers::Elu>([this], alpha)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], f64> for primitives::Powf {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], exponent: f64) -> Result<Self::Output> {
+        crate::tensor::ops::typed::execute::<markers::Powf>([this], exponent)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastPow {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        this.broadcast_binary(rhs, Tensor::pow)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Square {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        this.mul(this)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Round {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        this.round_to(0)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], i32> for primitives::RoundTo {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], decimals: i32) -> Result<Self::Output> {
+        crate::tensor::ops::typed::execute::<markers::RoundTo>([this], decimals)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastMinimum {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        this.broadcast_binary(rhs, Tensor::minimum)
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::ClampMax {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], value: T) -> Result<Self::Output> {
+        this.minimum_scalar(value)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::BroadcastMaximum {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        this.broadcast_binary(rhs, Tensor::maximum)
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::ClampMin {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], value: T) -> Result<Self::Output> {
+        this.maximum_scalar(value)
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], (T, T)> for primitives::Clamp {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (min, max): (T, T)) -> Result<Self::Output> {
+        this.clamp_min(min)?.clamp_max(max)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 3], ()> for primitives::WhereCond {
+    type Output = Tensor;
+
+    fn eager(self, [this, on_true, on_false]: [&Tensor; 3], (): ()) -> Result<Self::Output> {
+        crate::tensor::ops::typed::execute::<markers::WhereCond>([this, on_true, on_false], ())
     }
 }

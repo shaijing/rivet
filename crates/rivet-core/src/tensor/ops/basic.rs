@@ -1,5 +1,6 @@
 use crate::tensor::Tensor;
 use crate::{DType, Error, Layout, Result, Shape, TensorElement};
+use crate::{PrimitiveOp, bind, primitives};
 use half::{bf16, f16};
 
 crate::tensor::ops::define_ops! { Basic;
@@ -13,34 +14,18 @@ impl Tensor {
     /// Subtract each value from a scalar, with the same wrapping and
     /// broadcast semantics as tensor subtraction.
     pub fn rsub_scalar<T: TensorElement>(&self, lhs: T) -> Result<Self> {
-        let _scope = defs::RsubScalar.enter();
-        Self::full(lhs, (), self.device())?.broadcast_sub(self)
+        bind(primitives::RsubScalar, [self], lhs)
     }
 
     /// Divide a scalar by each tensor element. Integer division rounds
     /// toward zero and rejects a zero denominator.
     pub fn rdiv_scalar<T: TensorElement>(&self, lhs: T) -> Result<Self> {
-        let _scope = defs::RdivScalar.enter();
-        Self::full(lhs, (), self.device())?.broadcast_div(self)
+        bind(primitives::RdivScalar, [self], lhs)
     }
 
     /// Remove every singleton dimension, retaining the original allocation.
     pub fn squeeze_all(&self) -> Result<Self> {
-        let _scope = defs::SqueezeAll.enter();
-        if !self.dims().contains(&1) {
-            return Ok(self.clone());
-        }
-        let (dims, strides): (Vec<_>, Vec<_>) = self
-            .dims()
-            .iter()
-            .zip(self.stride())
-            .filter_map(|(&length, &stride)| (length != 1).then_some((length, stride)))
-            .unzip();
-        self.with_shared_storage(Layout::new(
-            Shape::from(dims),
-            strides,
-            self.layout().start_offset(),
-        )?)
+        bind(primitives::SqueezeAll, [self], ())
     }
 
     /// Truth of a rank-zero numeric tensor. Higher ranks require an explicit
@@ -68,16 +53,60 @@ impl Tensor {
     /// Nonnegative integer powers by squaring. Multiplication uses the
     /// tensor dtype, including its integer wrapping and half rounding.
     pub fn powi_scalar(&self, exponent: u32) -> Result<Self> {
-        let _scope = defs::PowiScalar.enter();
-        if exponent == 0 {
-            return self.ones_like();
+        bind(primitives::PowiScalar, [self], exponent)
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::RsubScalar {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], lhs: T) -> Result<Self::Output> {
+        Tensor::full(lhs, (), this.device())?.broadcast_sub(this)
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::RdivScalar {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], lhs: T) -> Result<Self::Output> {
+        Tensor::full(lhs, (), this.device())?.broadcast_div(this)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::SqueezeAll {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        if !this.dims().contains(&1) {
+            return Ok(this.clone());
         }
-        let mut result = self.clone();
+        let (dims, strides): (Vec<_>, Vec<_>) = this
+            .dims()
+            .iter()
+            .zip(this.stride())
+            .filter_map(|(&length, &stride)| (length != 1).then_some((length, stride)))
+            .unzip();
+        this.with_shared_storage(Layout::new(
+            Shape::from(dims),
+            strides,
+            this.layout().start_offset(),
+        )?)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], u32> for primitives::PowiScalar {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], exponent: u32) -> Result<Self::Output> {
+        if exponent == 0 {
+            return this.ones_like();
+        }
+        let mut result = this.clone();
         // The leading bit already contributes the initial factor.
         for bit in (0..exponent.ilog2()).rev() {
             result = result.square()?;
             if exponent & (1 << bit) != 0 {
-                result = result.mul(self)?;
+                result = result.mul(this)?;
             }
         }
         Ok(result)

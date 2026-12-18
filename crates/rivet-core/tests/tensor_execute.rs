@@ -732,3 +732,94 @@ fn nested_recordings_restore_after_unwinding() -> Result<()> {
     assert_eq!(ids, [OpId::Transpose, OpId::Mul]);
     Ok(())
 }
+
+#[test]
+fn typed_bind_preserves_outputs_and_dispatches_before_validation() -> Result<()> {
+    use rivet_core::{Primitive, PrimitiveOp, bind, primitives};
+
+    fn unary<'a, O: PrimitiveOp<[&'a Tensor; 1], (), Output = Tensor>>(
+        op: O,
+        x: &'a Tensor,
+    ) -> Result<Tensor> {
+        bind(op, [x], ())
+    }
+
+    let x = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), &Device::Cpu)?;
+    let (output, calls) = Primitive::record(|| -> Result<_> {
+        let squared = unary(primitives::Square, &x)?;
+        let product = bind(primitives::Mul, [&x, &x], ())?;
+        assert_eq!(squared.to_vec::<f32>()?, product.to_vec::<f32>()?);
+        let view = bind(primitives::Transpose, [&product], (0, 1))?;
+        assert!(view.same_storage(&product));
+        assert!(bind(primitives::Transpose, [&view], (0, 2)).is_err());
+        bind(primitives::Sum, [&view], 0)
+    });
+    assert_eq!(output?.to_vec::<f32>()?, [5., 25.]);
+    assert_eq!(
+        calls,
+        [
+            OpId::Square,
+            OpId::Mul,
+            OpId::Transpose,
+            OpId::Transpose,
+            OpId::Sum
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn typed_bind_consumes_state_once() -> Result<()> {
+    use rivet_core::{ExclusiveTensor, Generator, Primitive, bind, primitives};
+    let mut rng = Generator::new(123);
+    let mut reference = rng.clone();
+    let mut a = ExclusiveTensor::copy_from_tensor(&Tensor::ones(2, DType::F32, &Device::Cpu)?)?;
+    let mut b = ExclusiveTensor::copy_from_tensor(&Tensor::zeros(2, DType::F32, &Device::Cpu)?)?;
+    let (output, calls) = Primitive::record(|| -> Result<_> {
+        bind(primitives::Swap, (&mut a, &mut b), ())?;
+        bind(
+            primitives::Rand,
+            (),
+            (2, DType::F32, &Device::Cpu, &mut rng),
+        )
+    });
+    assert_eq!(calls, [OpId::Swap, OpId::Rand]);
+    assert_eq!(a.into_tensor().to_vec::<f32>()?, [0., 0.]);
+    assert_eq!(b.into_tensor().to_vec::<f32>()?, [1., 1.]);
+    let expected = Tensor::rand(2, DType::F32, &Device::Cpu, &mut reference)?;
+    assert_eq!(output?.to_vec::<f32>()?, expected.to_vec::<f32>()?);
+    assert_eq!(rng.next_u64(), reference.next_u64());
+    Ok(())
+}
+
+#[test]
+fn bind_consults_transform_before_eager_and_recovers_from_panic() {
+    use rivet_core::{Primitive, PrimitiveId, PrimitiveOp, bind};
+    use std::cell::Cell;
+
+    struct Probe<'a>(&'a Cell<bool>);
+    impl PrimitiveId for Probe<'_> {
+        fn id(&self) -> OpId {
+            self.0.set(true);
+            OpId::Square
+        }
+    }
+    impl PrimitiveOp<(), bool> for Probe<'_> {
+        type Output = bool;
+        fn eager(self, (): (), panic_after_dispatch: bool) -> Result<bool> {
+            if panic_after_dispatch {
+                panic!("unwind eager");
+            }
+            Ok(self.0.get())
+        }
+    }
+    let observed = Cell::new(false);
+    assert!(matches!(bind(Probe(&observed), (), false), Ok(false)));
+    let (output, calls) = Primitive::record(|| {
+        let failed = std::panic::catch_unwind(|| bind(Probe(&Cell::new(false)), (), true));
+        assert!(failed.is_err());
+        bind(Probe(&observed), (), false)
+    });
+    assert!(matches!(output, Ok(true)));
+    assert_eq!(calls, [OpId::Square, OpId::Square]);
+}

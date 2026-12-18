@@ -4,6 +4,7 @@
 use crate::OpParams;
 use crate::tensor::{Tensor, axis::resolve};
 use crate::{Error, Result};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Spectral;
     203: Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured;
@@ -94,65 +95,34 @@ fn invalid(op: &'static str, reason: &'static str) -> Error {
 impl Tensor {
     /// Full complex spectrum of a real signal. Appends a [real, imaginary] axis.
     pub fn fft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        let _scope = defs::Fft.enter();
-        crate::tensor::ops::special::output::<markers::Fft>(
-            &[self],
-            &OpParams::Fft { dim, n, norm },
-        )
+        bind(primitives::Fft, [self], (dim, n, norm))
     }
 
     /// Full complex spectrum of a [real, imaginary] pair tensor. The signed
     /// axis is resolved without counting the trailing pair axis.
     pub fn fft_complex(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        let _scope = defs::FftComplex.enter();
-        crate::tensor::ops::special::output::<markers::FftComplex>(
-            &[self],
-            &OpParams::Fft { dim, n, norm },
-        )
+        bind(primitives::FftComplex, [self], (dim, n, norm))
     }
 
     /// Invert a full complex spectrum, retaining the trailing pair axis.
     pub fn ifft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        let _scope = defs::Ifft.enter();
-        crate::tensor::ops::special::output::<markers::Ifft>(
-            &[self],
-            &OpParams::Fft { dim, n, norm },
-        )
+        bind(primitives::Ifft, [self], (dim, n, norm))
     }
 
     /// One-sided complex spectrum of a real input, keeping n / 2 + 1 bins.
     pub fn rfft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        let _scope = defs::Rfft.enter();
-        crate::tensor::ops::special::output::<markers::Rfft>(
-            &[self],
-            &OpParams::Fft { dim, n, norm },
-        )
+        bind(primitives::Rfft, [self], (dim, n, norm))
     }
 
     /// Invert a one-sided spectrum. Set n explicitly for odd original lengths.
     pub fn irfft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
-        let _scope = defs::Irfft.enter();
-        crate::tensor::ops::special::output::<markers::Irfft>(
-            &[self],
-            &OpParams::Fft { dim, n, norm },
-        )
+        bind(primitives::Irfft, [self], (dim, n, norm))
     }
 
     /// Window the last axis and return [..., frequency, frame, 2].
     /// Centering uses zero padding. Short windows are centered in the frame.
     pub fn stft(&self, options: StftOptions, window: Option<&Self>) -> Result<Self> {
-        let _scope = defs::Stft.enter();
-        if let Some(window) = window {
-            crate::tensor::ops::special::output::<markers::Stft>(
-                &[self, window],
-                &OpParams::Stft { options },
-            )
-        } else {
-            crate::tensor::ops::special::output::<markers::Stft>(
-                &[self],
-                &OpParams::Stft { options },
-            )
-        }
+        bind(primitives::Stft, (self, window), options)
     }
 }
 
@@ -191,4 +161,101 @@ pub(super) fn spectrum_shape(
         shape.push(2);
     }
     Ok((shape, axis, length))
+}
+
+impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Fft {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, n, norm): (isize, Option<usize>, FftNorm),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Fft>(
+            &[this],
+            &OpParams::Fft { dim, n, norm },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::FftComplex {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, n, norm): (isize, Option<usize>, FftNorm),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::FftComplex>(
+            &[this],
+            &OpParams::Fft { dim, n, norm },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Ifft {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, n, norm): (isize, Option<usize>, FftNorm),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Ifft>(
+            &[this],
+            &OpParams::Fft { dim, n, norm },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Rfft {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, n, norm): (isize, Option<usize>, FftNorm),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Rfft>(
+            &[this],
+            &OpParams::Fft { dim, n, norm },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Irfft {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, n, norm): (isize, Option<usize>, FftNorm),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Irfft>(
+            &[this],
+            &OpParams::Fft { dim, n, norm },
+        )
+    }
+}
+
+impl PrimitiveOp<(&Tensor, Option<&Tensor>), StftOptions> for primitives::Stft {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (this, window): (&Tensor, Option<&Tensor>),
+        options: StftOptions,
+    ) -> Result<Self::Output> {
+        if let Some(window) = window {
+            crate::tensor::ops::special::output::<markers::Stft>(
+                &[this, window],
+                &OpParams::Stft { options },
+            )
+        } else {
+            crate::tensor::ops::special::output::<markers::Stft>(
+                &[this],
+                &OpParams::Stft { options },
+            )
+        }
+    }
 }

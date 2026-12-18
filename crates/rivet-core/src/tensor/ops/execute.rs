@@ -160,6 +160,22 @@ impl Binding {
     }
 }
 
+impl crate::PrimitiveOp<&[&Tensor], (&OpParams, Option<&mut Generator>)> for &Primitive {
+    type Output = OpResult;
+
+    fn eager(
+        self,
+        inputs: &[&Tensor],
+        (params, rng): (&OpParams, Option<&mut Generator>),
+    ) -> Result<OpResult> {
+        let def = self.id.primitive();
+        if !def.schema.inputs.accepts(inputs.len()) {
+            return Err(def.invalid("wrong number of tensor operands"));
+        }
+        (def.id.binding().execute_fn)(def, inputs, params, rng)
+    }
+}
+
 impl Primitive {
     /// Whether this operation has a shared-input apply signature.
     pub const fn can_apply(&self) -> bool {
@@ -185,7 +201,7 @@ impl Primitive {
 
     /// Validate the registered call, infer its result and execute the bound implementation.
     pub fn bind(&self, inputs: &[&Tensor], params: &OpParams) -> Result<OpResult> {
-        self.bind_with_stream(inputs, params, None)
+        crate::bind(self, inputs, (params, None))
     }
 
     /// Bind a random operation to a caller-owned stream.
@@ -195,21 +211,7 @@ impl Primitive {
         params: &OpParams,
         rng: &mut Generator,
     ) -> Result<OpResult> {
-        self.bind_with_stream(inputs, params, Some(rng))
-    }
-
-    fn bind_with_stream(
-        &self,
-        inputs: &[&Tensor],
-        params: &OpParams,
-        rng: Option<&mut crate::Generator>,
-    ) -> Result<OpResult> {
-        let _scope = self.enter();
-        let def = self.id.primitive();
-        if !def.schema.inputs.accepts(inputs.len()) {
-            return Err(def.invalid("wrong number of tensor operands"));
-        }
-        (def.id.binding().execute_fn)(def, inputs, params, rng)
+        crate::bind(self, inputs, (params, Some(rng)))
     }
 
     fn invalid(&self, reason: &'static str) -> Error {
@@ -296,19 +298,19 @@ impl Tensor {
     }
 }
 
-// Each adapter binds a real Rust method at compile time. Arity and metadata
-// have already been checked by Primitive::bind.
+// Decode the dynamic arguments once. The caller has already bound the
+// operation, so use the typed eager implementation directly.
 macro_rules! adapters {
-    ($($sig:ident($($arg:ty),*) |$id:ident, $xs:ident, $params:pat_param| => ($($value:expr),*);)+) => {
+    ($($sig:ident($inputs:ty, $params:ty) |$id:ident, $xs:ident, $pattern:pat_param| => ($values:expr, $args:expr);)+) => {
         $(
             pub(crate) fn $sig<R>(
-                $id: OpId,
+                op: impl for<'a> crate::PrimitiveOp<$inputs, $params, Output = R>,
                 $xs: &[&Tensor],
                 params: &OpParams,
-                method: impl FnOnce($($arg),*) -> Result<R>,
             ) -> Result<R> {
-                let $params = params else { return Err(invalid_params($id)) };
-                method($($value),*)
+                let $id = op.id();
+                let $pattern = params else { return Err(invalid_params($id)) };
+                op.eager($values, $args)
             }
         )+
     };
@@ -348,64 +350,63 @@ fn axis_at(id: OpId, dims: &[isize], i: usize) -> Result<isize> {
 }
 
 adapters! {
-    size1(&Tensor,usize,crate::SpatialLayout) |id,x,OpParams::Size1d{size,layout}| => (x[0],*size,*layout);
-    size2(&Tensor,[usize;2],crate::SpatialLayout) |id,x,OpParams::Size2d{size,layout}| => (x[0],*size,*layout);
-    bilinear(&Tensor,[usize;2],bool,crate::SpatialLayout) |id,x,OpParams::Bilinear{size,align_corners,layout}| => (x[0],*size,*align_corners,*layout);
-    split_sizes(&Tensor, &[usize], usize) |id, x, OpParams::SplitSizes{sizes, dim}| => (x[0], sizes, x[0].normalize_axis(*dim)?);
-    move_axis(&Tensor, isize, isize) |id, x, OpParams::MoveDim{source, destination}| => (x[0], *source, *destination);
-    move_axes(&Tensor, &[isize], &[isize]) |id, x, OpParams::MoveDims{source, destination}| => (x[0], source, destination);
-    roll(&Tensor, i32, usize) |id, x, OpParams::Roll{shift, dim}| => (x[0], *shift, x[0].normalize_axis(*dim)?);
-    roll_axes(&Tensor, &[i32], &[isize]) |id, x, OpParams::RollDims{shifts, dims}| => (x[0], shifts, dims);
-    repeat_sizes(&Tensor, Shape) |id, x, OpParams::Repeats(s)| => (x[0], Shape::from(s.as_slice()));
-    narrow(&Tensor, usize, usize, usize) |id, x, OpParams::Narrow{dim, start, len}| => (x[0], x[0].normalize_axis(*dim)?, *start, *len);
-    unfold(&Tensor, usize, usize, usize) |id, x, OpParams::Unfold{dim, size, step}| => (x[0], x[0].normalize_axis(*dim)?, *size, *step);
-    index(&Tensor, usize) |id, x, OpParams::Index(i)| => (x[0], *i);
-    index_axis(&Tensor, usize, usize) |id, x, OpParams::GetOnDim{dim, index}| => (x[0], x[0].normalize_axis(*dim)?, *index);
-    pair_index(&Tensor, &Tensor, usize) |id, x, OpParams::Index(i)| => (x[0], x[1], *i);
-    count(&Tensor, &Tensor, usize) |id, x, OpParams::Count(n)| => (x[0], x[1], *n);
-    power(&Tensor, u32) |id, x, OpParams::Power(n)| => (x[0], *n);
-    offset(&Tensor, isize) |id, x, OpParams::Offset(i)| => (x[0], *i);
-    diagonal(&Tensor, isize, usize, usize) |id, x, OpParams::Diagonal{offset, dim1, dim2}| => (x[0], *offset, x[0].normalize_axis(*dim1)?, x[0].normalize_axis(*dim2)?);
-    grid(&[&Tensor], crate::GridIndexing) |id, x, OpParams::GridIndexing(g)| => (x, *g);
-    unary(&Tensor) |id, x, OpParams::None| => (x[0]);
-    binary(&Tensor, &Tensor) |id, x, OpParams::None| => (x[0], x[1]);
-    insert_axis(&Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], x[0].normalize_insert_axis(*d)?);
-    flatten_axis(&Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], flatten_dim(x[0], *d)?);
-    axis(&Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], x[0].normalize_axis(*d)?);
-    pair_axis(&Tensor, &Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], x[1], x[0].normalize_axis(*d)?);
-    triple_axis(&Tensor, &Tensor, &Tensor, usize) |id, x, OpParams::Dim(d)| => (x[0], x[1], x[2], x[0].normalize_axis(*d)?);
-    axis_keep(&Tensor, usize, bool) |id, x, OpParams::DimKeep{dim, keepdim}| => (x[0], x[0].normalize_axis(*dim)?, *keepdim);
-    correction(&Tensor, usize, usize) |id, x, OpParams::Correction{dim, correction}| => (x[0], x[0].normalize_axis(*dim)?, *correction);
-    split(&Tensor, usize, usize) |id, x, OpParams::Split{dim, size}| => (x[0], *size, x[0].normalize_axis(*dim)?);
-    repeat(&Tensor, usize, usize) |id, x, OpParams::Split{dim, size}| => (x[0], x[0].normalize_axis(*dim)?, *size);
-    sort(&Tensor, usize, bool) |id, x, OpParams::Sort{dim, descending}| => (x[0], x[0].normalize_axis(*dim)?, *descending);
-    top_k(&Tensor, usize, usize, bool, bool) |id, x, OpParams::TopK{k, dim, largest, sorted}| => (x[0], *k, x[0].normalize_axis(*dim)?, *largest, *sorted);
-    axes(&Tensor, &[usize]) |id, x, OpParams::Dims(d)| => (x[0], &normalized_axes(x[0], d)?);
-    signed_axes(&Tensor, &[isize]) |id, x, OpParams::Dims(d)| => (x[0], d);
-    two_axes(&Tensor, usize, usize) |id, x, OpParams::Dims(d)| => (x[0], x[0].normalize_axis(axis_at(id, d, 0)?)?, x[0].normalize_axis(axis_at(id, d, 1)?)?);
-    flatten_axes(&Tensor, usize, usize) |id, x, OpParams::Dims(d)| => (x[0], flatten_dim(x[0], axis_at(id, d, 0)?)?, flatten_dim(x[0], axis_at(id, d, 1)?)?);
-    infer_shape(&Tensor, &[i128]) |id, x, OpParams::Shape(s)| => (x[0], s);
-    shape(&Tensor, Vec<usize>) |id, x, OpParams::Shape(s)| => (x[0], concrete_dims(id, s)?);
-    cast(&Tensor, DType) |id, x, OpParams::DType(t)| => (x[0], *t);
-    slice(&Tensor, &[TensorIndex]) |id, x, OpParams::Slice(s)| => (x[0], s);
-    einsum(&str, &[&Tensor]) |id, x, OpParams::Equation(e)| => (e, x);
+    size1([&'a Tensor; 1], (usize, crate::SpatialLayout)) |id, x, OpParams::Size1d{size,layout}| => ([x[0]], (*size, *layout));
+    size2([&'a Tensor; 1], ([usize;2], crate::SpatialLayout)) |id, x, OpParams::Size2d{size,layout}| => ([x[0]], (*size, *layout));
+    bilinear([&'a Tensor; 1], ([usize;2], bool, crate::SpatialLayout)) |id, x, OpParams::Bilinear{size,align_corners,layout}| => ([x[0]], (*size, *align_corners, *layout));
+    split_sizes([&'a Tensor; 1], (&'a [usize], usize)) |id, x, OpParams::SplitSizes{sizes, dim}| => ([x[0]], (sizes, x[0].normalize_axis(*dim)?));
+    move_axis([&'a Tensor; 1], (isize, isize)) |id, x, OpParams::MoveDim{source, destination}| => ([x[0]], (*source, *destination));
+    move_axes([&'a Tensor; 1], (&'a [isize], &'a [isize])) |id, x, OpParams::MoveDims{source, destination}| => ([x[0]], (source, destination));
+    roll([&'a Tensor; 1], (i32, usize)) |id, x, OpParams::Roll{shift, dim}| => ([x[0]], (*shift, x[0].normalize_axis(*dim)?));
+    roll_axes([&'a Tensor; 1], (&'a [i32], &'a [isize])) |id, x, OpParams::RollDims{shifts, dims}| => ([x[0]], (shifts, dims));
+    repeat_sizes([&'a Tensor; 1], Shape) |id, x, OpParams::Repeats(s)| => ([x[0]], Shape::from(s.as_slice()));
+    narrow([&'a Tensor; 1], (usize, usize, usize)) |id, x, OpParams::Narrow{dim, start, len}| => ([x[0]], (x[0].normalize_axis(*dim)?, *start, *len));
+    unfold([&'a Tensor; 1], (usize, usize, usize)) |id, x, OpParams::Unfold{dim, size, step}| => ([x[0]], (x[0].normalize_axis(*dim)?, *size, *step));
+    index([&'a Tensor; 1], usize) |id, x, OpParams::Index(i)| => ([x[0]], *i);
+    index_axis([&'a Tensor; 1], (usize, usize)) |id, x, OpParams::GetOnDim{dim, index}| => ([x[0]], (x[0].normalize_axis(*dim)?, *index));
+    pair_index([&'a Tensor; 2], usize) |id, x, OpParams::Index(i)| => ([x[0], x[1]], *i);
+    count([&'a Tensor; 2], usize) |id, x, OpParams::Count(n)| => ([x[0], x[1]], *n);
+    power([&'a Tensor; 1], u32) |id, x, OpParams::Power(n)| => ([x[0]], *n);
+    offset([&'a Tensor; 1], isize) |id, x, OpParams::Offset(i)| => ([x[0]], *i);
+    diagonal([&'a Tensor; 1], (isize, usize, usize)) |id, x, OpParams::Diagonal{offset, dim1, dim2}| => ([x[0]], (*offset, x[0].normalize_axis(*dim1)?, x[0].normalize_axis(*dim2)?));
+    grid(&'a [&'a Tensor], crate::GridIndexing) |id, x, OpParams::GridIndexing(g)| => (x, *g);
+    unary([&'a Tensor; 1], ()) |id, x, OpParams::None| => ([x[0]], ());
+    binary([&'a Tensor; 2], ()) |id, x, OpParams::None| => ([x[0], x[1]], ());
+    insert_axis([&'a Tensor; 1], usize) |id, x, OpParams::Dim(d)| => ([x[0]], x[0].normalize_insert_axis(*d)?);
+    flatten_axis([&'a Tensor; 1], usize) |id, x, OpParams::Dim(d)| => ([x[0]], flatten_dim(x[0], *d)?);
+    axis([&'a Tensor; 1], usize) |id, x, OpParams::Dim(d)| => ([x[0]], x[0].normalize_axis(*d)?);
+    pair_axis([&'a Tensor; 2], usize) |id, x, OpParams::Dim(d)| => ([x[0], x[1]], x[0].normalize_axis(*d)?);
+    triple_axis([&'a Tensor; 3], usize) |id, x, OpParams::Dim(d)| => ([x[0], x[1], x[2]], x[0].normalize_axis(*d)?);
+    axis_keep([&'a Tensor; 1], (usize, bool)) |id, x, OpParams::DimKeep{dim, keepdim}| => ([x[0]], (x[0].normalize_axis(*dim)?, *keepdim));
+    correction([&'a Tensor; 1], (usize, usize)) |id, x, OpParams::Correction{dim, correction}| => ([x[0]], (x[0].normalize_axis(*dim)?, *correction));
+    split([&'a Tensor; 1], (usize, usize)) |id, x, OpParams::Split{dim, size}| => ([x[0]], (*size, x[0].normalize_axis(*dim)?));
+    repeat([&'a Tensor; 1], (usize, usize)) |id, x, OpParams::Split{dim, size}| => ([x[0]], (x[0].normalize_axis(*dim)?, *size));
+    sort([&'a Tensor; 1], (usize, bool)) |id, x, OpParams::Sort{dim, descending}| => ([x[0]], (x[0].normalize_axis(*dim)?, *descending));
+    top_k([&'a Tensor; 1], (usize, usize, bool, bool)) |id, x, OpParams::TopK{k, dim, largest, sorted}| => ([x[0]], (*k, x[0].normalize_axis(*dim)?, *largest, *sorted));
+    axes([&'a Tensor; 1], &'a [usize]) |id, x, OpParams::Dims(d)| => ([x[0]], &normalized_axes(x[0], d)?);
+    signed_axes([&'a Tensor; 1], &'a [isize]) |id, x, OpParams::Dims(d)| => ([x[0]], d);
+    two_axes([&'a Tensor; 1], (usize, usize)) |id, x, OpParams::Dims(d)| => ([x[0]], (x[0].normalize_axis(axis_at(id, d, 0)?)?, x[0].normalize_axis(axis_at(id, d, 1)?)?));
+    flatten_axes([&'a Tensor; 1], (usize, usize)) |id, x, OpParams::Dims(d)| => ([x[0]], (flatten_dim(x[0], axis_at(id, d, 0)?)?, flatten_dim(x[0], axis_at(id, d, 1)?)?));
+    infer_shape([&'a Tensor; 1], &'a [i128]) |id, x, OpParams::Shape(s)| => ([x[0]], s);
+    shape([&'a Tensor; 1], Vec<usize>) |id, x, OpParams::Shape(s)| => ([x[0]], concrete_dims(id, s)?);
+    cast([&'a Tensor; 1], DType) |id, x, OpParams::DType(t)| => ([x[0]], *t);
+    slice([&'a Tensor; 1], &'a [TensorIndex]) |id, x, OpParams::Slice(s)| => ([x[0]], s);
+    einsum(&'a [&'a Tensor], &'a str) |id, x, OpParams::Equation(e)| => (x, e);
 }
 
 pub(crate) fn optional_axis<R>(
-    id: OpId,
+    op: impl for<'a> crate::PrimitiveOp<[&'a Tensor; 1], Option<isize>, Output = R>,
     x: &[&Tensor],
     p: &OpParams,
-    method: fn(&Tensor, Option<isize>) -> Result<R>,
 ) -> Result<R> {
     let dim = match p {
         OpParams::None => None,
         OpParams::Dim(d) => Some(*d),
-        _ => return Err(invalid_params(id)),
+        _ => return Err(invalid_params(op.id())),
     };
-    method(x[0], dim)
+    op.eager([x[0]], dim)
 }
 
-macro_rules! bind {
+macro_rules! adapter {
     (@kernel $signature:ident, |$def:ident, $xs:ident, $p:ident| $body:expr) => {
         $crate::tensor::ops::execute::Binding::shared(Some($crate::KernelSignature::$signature), |$def, $xs, $p, rng| {
             $def.reject_generator(rng)?;
@@ -418,17 +419,17 @@ macro_rules! bind {
             def.checked($xs, $p, |_| $body)
         })
     };
-    (@composite Tensor $id:ident $method:ident random_method) => {
+    (@composite Tensor $id:ident random_method) => {
         $crate::tensor::ops::execute::Binding::shared(None, |def, xs, p, rng| {
             def.run_random(xs, p, rng, |_, stream| {
                 if !matches!(p, $crate::OpParams::None) {
                     return Err($crate::tensor::ops::execute::invalid_params(def.id));
                 }
-                $crate::Tensor::$method(xs[0], stream).map(Into::into)
+                $crate::PrimitiveOp::eager($crate::primitives::$id, [xs[0]], stream).map(Into::into)
             })
         })
     };
-    ($id:ident,$method:ident,$rule:ident,random) => {
+    ($id:ident,$rule:ident,random) => {
         $crate::tensor::ops::execute::Binding::shared(Some($crate::KernelSignature::Factory), |def, xs, p, rng| {
             def.run_random(xs, p, rng, |expected, stream| {
                 $crate::tensor::ops::special::random::<super::markers::$id>(
@@ -437,13 +438,13 @@ macro_rules! bind {
             })
         })
     };
-    ($id:ident,$method:ident,$rule:ident,exclusive $(($policy:ident))?) => {
+    ($id:ident,$rule:ident,exclusive $(($policy:ident))?) => {
         $crate::tensor::ops::execute::Binding::exclusive(
             $crate::ExclusiveTensor::execute_mutation::<super::markers::$id>
         )
     };
-    ($id:ident,$method:ident,$rule:ident,Factory) => {
-        $crate::tensor::ops::execute::bind!(@kernel Factory, |def, xs, p| {
+    ($id:ident,$rule:ident,Factory) => {
+        $crate::tensor::ops::execute::adapter!(@kernel Factory, |def, xs, p| {
             def.checked(xs, p, |expected| {
                 $crate::tensor::ops::special::factory::<super::markers::$id>(
                     &expected.tensors[0].device, xs, p
@@ -451,21 +452,21 @@ macro_rules! bind {
             })
         })
     };
-    (@composite Tensor $id:ident $method:ident advanced) => {
-        $crate::tensor::ops::execute::bind!(@composite_call |xs, p| $crate::tensor::ops::stateful::advanced(xs, p))
+    (@composite Tensor $id:ident advanced) => {
+        $crate::tensor::ops::execute::adapter!(@composite_call |xs, p| $crate::tensor::ops::stateful::advanced(xs, p))
     };
-    ($id:ident,$method:ident,join,Join) => {
-        $crate::tensor::ops::execute::bind!(@kernel Join, |def, xs, p| {
+    ($id:ident,join,Join) => {
+        $crate::tensor::ops::execute::adapter!(@kernel Join, |def, xs, p| {
             let $crate::OpParams::Dim(dim) = p else {
                 return Err($crate::tensor::ops::execute::invalid_params(def.id));
             };
             $crate::tensor::ops::special::join::<super::markers::$id>(xs, *dim).map(Into::into)
         })
     };
-    ($id:ident,$method:ident,$rule:ident,Typed($kind:ident) [$($param:ident),*]) => {
-        $crate::tensor::ops::execute::bind!(@kernel $kind, |def, xs, p| {
+    ($id:ident,$rule:ident,Typed($kind:ident) [$($param:ident),*]) => {
+        $crate::tensor::ops::execute::adapter!(@kernel $kind, |def, xs, p| {
             let inputs = xs.try_into().map_err(|_| $crate::tensor::ops::execute::invalid_params(def.id))?;
-            let params = $crate::tensor::ops::execute::bind!(@params $kind [$($param),*] def xs p);
+            let params = $crate::tensor::ops::execute::adapter!(@params $kind [$($param),*] def xs p);
             $crate::tensor::ops::typed::execute::<super::markers::$id>(inputs, params).map(Into::into)
         })
     };
@@ -548,26 +549,26 @@ macro_rules! bind {
         };
         *dim
     }};
-    ($id:ident,$method:ident,$rule:ident,Output) => {
-        $crate::tensor::ops::execute::bind!(@kernel Structured, |def, xs, p| {
+    ($id:ident,$rule:ident,Output) => {
+        $crate::tensor::ops::execute::adapter!(@kernel Structured, |def, xs, p| {
             $crate::tensor::ops::special::output::<super::markers::$id>(xs, p).map(Into::into)
         })
     };
-    ($id:ident,$method:ident,$rule:ident,Structured) => {
-        $crate::tensor::ops::execute::bind!($id, $method, $rule, Output)
+    ($id:ident,$rule:ident,Structured) => {
+        $crate::tensor::ops::execute::adapter!($id, $rule, Output)
     };
-    (@composite Tensor $id:ident $method:ident scalar) => {
-        $crate::tensor::ops::execute::bind!(@composite_call |xs, p| {
+    (@composite Tensor $id:ident scalar) => {
+        $crate::tensor::ops::execute::adapter!(@composite_call |xs, p| {
             let $crate::OpParams::Scalar(s) = p else {
                 return Err($crate::tensor::ops::execute::invalid_params(
                     $crate::OpId::$id,
                 ));
             };
-            $crate::tensor::ops::with_op_scalar!(*s, |v| xs[0].$method(v)).map(Into::into)
+            $crate::tensor::ops::with_op_scalar!(*s, |v| $crate::PrimitiveOp::eager($crate::primitives::$id, [xs[0]], v)).map(Into::into)
         })
     };
-    (@composite Tensor $id:ident $method:ident clamp) => {
-        $crate::tensor::ops::execute::bind!(@composite_call |xs, p| {
+    (@composite Tensor $id:ident clamp) => {
+        $crate::tensor::ops::execute::adapter!(@composite_call |xs, p| {
             let $crate::OpParams::Clamp { min, max } = p else {
                 return Err($crate::tensor::ops::execute::invalid_params(
                     $crate::OpId::$id,
@@ -579,7 +580,7 @@ macro_rules! bind {
             macro_rules! bounds {
                 ($ty:ty, $variant:ident) => {
                     if let ($crate::OpScalar::$variant(lo), $crate::OpScalar::$variant(hi)) = (*min, *max) {
-                        return xs[0].$method(lo, hi).map(Into::into);
+                        return $crate::PrimitiveOp::eager($crate::primitives::$id, [xs[0]], (lo, hi)).map(Into::into);
                     }
                 };
             }
@@ -590,22 +591,22 @@ macro_rules! bind {
     (@result Tensor) => { $crate::Tensor };
     (@result List) => { Vec<$crate::Tensor> };
     (@result Iterator) => { $crate::TensorDimIter };
-    (@composite $output:ident $id:ident $method:ident $sig:ident) => {
-        $crate::tensor::ops::execute::bind!(@composite_call |inputs, params| {
-            let result: $crate::tensor::ops::execute::bind!(@result $output) =
-                $crate::tensor::ops::execute::$sig($crate::OpId::$id, inputs, params, $crate::Tensor::$method)?;
+    (@composite $output:ident $id:ident $sig:ident) => {
+        $crate::tensor::ops::execute::adapter!(@composite_call |inputs, params| {
+            let result: $crate::tensor::ops::execute::adapter!(@result $output) =
+                $crate::tensor::ops::execute::$sig($crate::primitives::$id, inputs, params)?;
             Ok(result.into())
         })
     };
-    (@view $output:ident $id:ident $method:ident $sig:ident) => {
+    (@view $output:ident $id:ident $sig:ident) => {
         $crate::tensor::ops::execute::Binding::shared(None, |def, inputs, params, rng| {
             def.reject_generator(rng)?;
             def.checked(inputs, params, |_| {
-                let result: $crate::tensor::ops::execute::bind!(@result $output) =
-                    $crate::tensor::ops::execute::$sig($crate::OpId::$id, inputs, params, $crate::Tensor::$method)?;
+                let result: $crate::tensor::ops::execute::adapter!(@result $output) =
+                    $crate::tensor::ops::execute::$sig($crate::primitives::$id, inputs, params)?;
                 $crate::tensor::ops::special::view(def.id, inputs, result)
             })
         })
     };
 }
-pub(crate) use bind;
+pub(crate) use adapter;

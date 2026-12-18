@@ -1,5 +1,6 @@
 use crate::tensor::Tensor;
 use crate::{Error, Result};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Index;
     27: IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, Structured, auto;
@@ -18,56 +19,85 @@ crate::tensor::ops::define_ops! { Index;
 impl Tensor {
     /// Returns an overlapping sliding-window view along `dim`.
     pub fn unfold(&self, dim: usize, size: usize, step: usize) -> Result<Self> {
-        let _scope = defs::Unfold.enter();
-        self.with_shared_storage(self.layout().unfold(dim, size, step)?)
+        bind(primitives::Unfold, [self], (dim, size, step))
     }
 
     pub fn slice_scatter(&self, source: &Self, dim: usize, start: usize) -> Result<Self> {
-        let _scope = defs::SliceScatter.enter();
-        self.dim(dim)?;
-        if self.dtype() != source.dtype() {
+        bind(primitives::SliceScatter, [self, source], (dim, start))
+    }
+
+    pub fn slice_scatter0(&self, source: &Self, start: usize) -> Result<Self> {
+        bind(primitives::SliceScatter0, [self, source], start)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::Unfold {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, size, step): (usize, usize, usize),
+    ) -> Result<Self::Output> {
+        this.with_shared_storage(this.layout().unfold(dim, size, step)?)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], (usize, usize)> for primitives::SliceScatter {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, source]: [&Tensor; 2],
+        (dim, start): (usize, usize),
+    ) -> Result<Self::Output> {
+        this.dim(dim)?;
+        if this.dtype() != source.dtype() {
             return Err(Error::DTypeMismatch {
-                lhs: self.dtype(),
+                lhs: this.dtype(),
                 rhs: source.dtype(),
             });
         }
-        if !self.device().same_device(source.device()) {
+        if !this.device().same_device(source.device()) {
             return Err(Error::DeviceMismatch);
         }
-        if self.rank() != source.rank() {
+        if this.rank() != source.rank() {
             return Err(Error::ShapeMismatchBinary {
-                lhs: self.dims().to_vec(),
+                lhs: this.dims().to_vec(),
                 rhs: source.dims().to_vec(),
             });
         }
-        for axis in 0..self.rank() {
-            if axis != dim && self.dims()[axis] != source.dims()[axis] {
+        for axis in 0..this.rank() {
+            if axis != dim && this.dims()[axis] != source.dims()[axis] {
                 return Err(Error::ShapeMismatchBinary {
-                    lhs: self.dims().to_vec(),
+                    lhs: this.dims().to_vec(),
                     rhs: source.dims().to_vec(),
                 });
             }
         }
         let source_len = source.dims()[dim];
-        if start > self.dims()[dim] || source_len > self.dims()[dim] - start {
+        if start > this.dims()[dim] || source_len > this.dims()[dim] - start {
             return Err(Error::InvalidNarrow {
                 dim,
                 start,
                 len: source_len,
-                dim_size: self.dims()[dim],
+                dim_size: this.dims()[dim],
             });
         }
-        let before = self.narrow(dim, 0, start)?;
-        let after = self.narrow(
+        let before = this.narrow(dim, 0, start)?;
+        let after = this.narrow(
             dim,
             start + source_len,
-            self.dims()[dim] - start - source_len,
+            this.dims()[dim] - start - source_len,
         )?;
         Tensor::cat(&[&before, source, &after], dim)
     }
+}
 
-    pub fn slice_scatter0(&self, source: &Self, start: usize) -> Result<Self> {
-        let _scope = defs::SliceScatter0.enter();
-        self.slice_scatter(source, 0, start)
+impl PrimitiveOp<[&Tensor; 2], usize> for primitives::SliceScatter0 {
+    type Output = Tensor;
+
+    fn eager(self, [this, source]: [&Tensor; 2], start: usize) -> Result<Self::Output> {
+        this.slice_scatter(source, 0, start)
     }
 }

@@ -181,10 +181,25 @@ top-level calls on the current thread. Python returns the canonical names.
 A composite contributes one entry. Nested recordings collect their own calls.
 The recording retains no operands, outputs, parameters or RNG state.
 
-Generated Rust methods enter the primitive automatically. Begin each
-handwritten registered method with `let _scope = defs::Foo.enter();` using
-its declared ID, before validation or calls to other operations. This keeps
-the typed path allocation-free when recording is disabled.
+Both named calls and dynamic calls go through `rivet_core::bind` before
+backend selection. Each `define_ops!` entry has a zero-sized marker in
+`rivet_core::primitives`. Its `PrimitiveOp<I, P>` implementation accepts typed
+inputs and parameters and defines the output type.
+
+```rust
+use rivet_core::{bind, primitives, Device, Tensor};
+
+let x = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), &Device::Cpu)?;
+let y = bind(primitives::Mul, [&x, &x], ())?;
+let z = bind(primitives::Transpose, [&y], (0, 1))?;
+assert!(z.same_storage(&y));
+```
+
+For handwritten operations, keep the public method as a forwarding call to
+`bind`. Put validation and execution in `PrimitiveOp::eager`. The `auto`
+declarations generate both parts. The fast path forwards typed arguments
+without building a dynamic parameter object. The recording path receives the
+same inputs and parameters and suspends recording during eager execution.
 
 ### Registering an operation
 
@@ -287,9 +302,13 @@ y = Tensor.apply("add", [x, x])
 values, indices = Tensor.apply("topk_with_indices", [y], k=2, dim=-1)
 ```
 
-Named methods call typed Rust implementations directly. For runtime keys,
-`Tensor::apply` delegates to `Primitive::bind`. Its generated adapter checks
-arity and decodes parameters before calling the same implementation.
+For runtime keys, `Tensor::apply` delegates to `Primitive::bind`. This calls
+the generic `bind` with a borrowed primitive and dynamic arguments. Its eager
+implementation checks arity and selects the generated adapter to decode
+parameters and execute the operation. An adapter that reuses a typed
+implementation calls its marker's `eager` method directly. Calling the
+public wrapper here would bind the same operation twice. A composite can
+still bind other operations as part of its implementation.
 
 ```rust,ignore
 210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
@@ -328,9 +347,10 @@ input dtype, such as `OpParams::Scalar(OpScalar::I64(3))` with an I64 tensor.
 Python reads the keyword value using the input tensor's dtype.
 
 Both the frontend execution marker and the CPU function binding are required
-for each direct kernel. For example, `MaskSelect: Structured(binary, mask_select)`
-binds the two-input adapter to `Tensor::mask_select`. A method used as a
-kernel must execute independently to avoid recursion.
+for each direct kernel. For example, `MaskSelect: Structured(binary)`
+decodes two inputs and calls `primitives::MaskSelect.eager([x, mask], ())`.
+An eager implementation used by a kernel must execute independently to
+avoid recursion through the same backend adapter.
 
 For padding, supply a scalar in the input dtype and a padding side. One-hot
 fills use the output dtype. In Rust the two `OpScalar` values must have the

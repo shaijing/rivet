@@ -127,8 +127,8 @@ macro_rules! cpu_kernels {
             $body
         });
     };
-    (@typed $types:ident $op:ident Structured($adapter:ident, $method:ident)) => {
-        cpu_kernels!(@typed $types $op Output($adapter, $method));
+    (@typed $types:ident $op:ident Structured($adapter:ident)) => {
+        cpu_kernels!(@typed $types $op Output($adapter));
     };
     (@typed $types:ident $op:ident Structured(|$xs:pat_param, $params:pat, $shape:ident $(, $id:ident)?| $body:expr)) => {
         cpu_kernels!(@output $op |inputs, params, expected| {
@@ -148,9 +148,9 @@ macro_rules! cpu_kernels {
             }
         });
     };
-    (@typed $types:ident $op:ident Output($adapter:ident, $method:ident)) => {
+    (@typed $types:ident $op:ident Output($adapter:ident)) => {
         cpu_kernels!(@output $op |inputs, params, _expected| {
-            crate::tensor::ops::execute::$adapter(crate::OpId::$op, inputs, params, crate::Tensor::$method)
+            crate::tensor::ops::execute::$adapter(crate::primitives::$op, inputs, params)
         });
     };
     (@typed $types:ident $op:ident Output(|$xs:pat_param, $params:pat_param| $body:expr)) => {

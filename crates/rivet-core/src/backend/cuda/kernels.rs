@@ -3,9 +3,9 @@ use super::{CudaDevice, CudaRuntime, CudaStorage};
 use crate::tensor::ops::typed::{Kernel, KernelSpec};
 use crate::tensor::ops::{special, typed};
 use crate::{DType, Error, OpId, OpParams, Result, Tensor};
+use crate::{PrimitiveOp, primitives};
 use cubecl::prelude::*;
-// Dynamic apply uses the same Tensor methods as direct calls, preserving
-// layout sharing for to_device and independent storage for copy_to.
+// These adapters run after binding and reuse the typed eager implementation.
 
 macro_rules! adapter {
     ($id:ident, $args:pat, $result:expr) => {
@@ -36,7 +36,7 @@ adapter!(
             device
         }
     ),
-    Tensor::zeros(shape, *dtype, device)
+    primitives::Zeros.eager((), (shape, *dtype, device))
 );
 adapter!(
     Ones,
@@ -48,24 +48,54 @@ adapter!(
             device
         }
     ),
-    Tensor::ones(shape, *dtype, device)
+    primitives::Ones.eager((), (shape, *dtype, device))
 );
-adapter!(ZerosLike, ([x], OpParams::None), x.zeros_like());
-adapter!(OnesLike, ([x], OpParams::None), x.ones_like());
-adapter!(Copy, ([x], OpParams::None, _), x.copy());
-adapter!(Contiguous, ([x], OpParams::None, _), x.contiguous());
+adapter!(
+    ZerosLike,
+    ([x], OpParams::None),
+    primitives::ZerosLike.eager([x], ())
+);
+adapter!(
+    OnesLike,
+    ([x], OpParams::None),
+    primitives::OnesLike.eager([x], ())
+);
+adapter!(
+    Copy,
+    ([x], OpParams::None, _),
+    primitives::Copy.eager([x], ())
+);
+adapter!(
+    Contiguous,
+    ([x], OpParams::None, _),
+    primitives::Contiguous.eager([x], ())
+);
 adapter!(
     ForceContiguous,
     ([x], OpParams::None, _),
-    x.force_contiguous()
+    primitives::ForceContiguous.eager([x], ())
 );
-adapter!(Cast, ([x], OpParams::DType(dtype), _), x.to_dtype(*dtype));
-adapter!(ToDevice, ([x], OpParams::Device(d), _), x.to_device(d));
-adapter!(CopyTo, ([x], OpParams::Device(d), _), x.copy_to(d));
+adapter!(
+    Cast,
+    ([x], OpParams::DType(dtype), _),
+    primitives::Cast.eager([x], *dtype)
+);
+adapter!(
+    ToDevice,
+    ([x], OpParams::Device(d), _),
+    primitives::ToDevice.eager([x], d)
+);
+adapter!(
+    CopyTo,
+    ([x], OpParams::Device(d), _),
+    primitives::CopyTo.eager([x], d)
+);
 adapter!(
     CopyManyTo,
     (xs, OpParams::Device(d), _),
-    xs.iter().map(|x| x.copy_to(d)).collect()
+    xs.iter()
+        .map(|x| primitives::CopyTo.eager([x], d))
+        .collect()
 );
 
 macro_rules! binary {
@@ -123,23 +153,63 @@ binary!(Sub, SubScalar, sub, -);
 binary!(Mul, MulScalar, mul, *);
 binary!(Div, DivScalar, div, /);
 
-adapter!(LogicalNot, ([x], OpParams::None, _), x.logical_not());
-adapter!(LogicalAnd, ([x, y], OpParams::None, _), x.logical_and(y));
-adapter!(LogicalOr, ([x, y], OpParams::None, _), x.logical_or(y));
-adapter!(LogicalXor, ([x, y], OpParams::None, _), x.logical_xor(y));
-adapter!(IsNan, ([x], OpParams::None, _), x.is_nan());
-adapter!(IsInf, ([x], OpParams::None, _), x.is_inf());
-adapter!(IsFinite, ([x], OpParams::None, _), x.is_finite());
-adapter!(ContainsNan, ([x], OpParams::None, _), x.contains_nan());
-adapter!(Any, ([x], OpParams::None, _), x.any());
-adapter!(All, ([x], OpParams::None, _), x.all());
+adapter!(
+    LogicalNot,
+    ([x], OpParams::None, _),
+    primitives::LogicalNot.eager([x], ())
+);
+adapter!(
+    LogicalAnd,
+    ([x, y], OpParams::None, _),
+    primitives::LogicalAnd.eager([x, y], ())
+);
+adapter!(
+    LogicalOr,
+    ([x, y], OpParams::None, _),
+    primitives::LogicalOr.eager([x, y], ())
+);
+adapter!(
+    LogicalXor,
+    ([x, y], OpParams::None, _),
+    primitives::LogicalXor.eager([x, y], ())
+);
+adapter!(
+    IsNan,
+    ([x], OpParams::None, _),
+    primitives::IsNan.eager([x], ())
+);
+adapter!(
+    IsInf,
+    ([x], OpParams::None, _),
+    primitives::IsInf.eager([x], ())
+);
+adapter!(
+    IsFinite,
+    ([x], OpParams::None, _),
+    primitives::IsFinite.eager([x], ())
+);
+adapter!(
+    ContainsNan,
+    ([x], OpParams::None, _),
+    primitives::ContainsNan.eager([x], ())
+);
+adapter!(
+    Any,
+    ([x], OpParams::None, _),
+    primitives::Any.eager([x], ())
+);
+adapter!(
+    All,
+    ([x], OpParams::None, _),
+    primitives::All.eager([x], ())
+);
 adapter!(
     AnyDim,
     ([x], OpParams::DimKeep { dim, keepdim }, _),
-    x.any_dim(x.normalize_axis(*dim)?, *keepdim)
+    primitives::AnyDim.eager([x], (x.normalize_axis(*dim)?, *keepdim))
 );
 adapter!(
     AllDim,
     ([x], OpParams::DimKeep { dim, keepdim }, _),
-    x.all_dim(x.normalize_axis(*dim)?, *keepdim)
+    primitives::AllDim.eager([x], (x.normalize_axis(*dim)?, *keepdim))
 );

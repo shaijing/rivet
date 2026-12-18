@@ -7,32 +7,33 @@ use crate::tensor::ValidatedValues;
 use crate::tensor::ops::element::ReduceElement;
 use crate::tensor::ops::{Order, Outputs};
 use crate::{Error, LayoutRef, Result, StridedIndex};
+use crate::{PrimitiveOp, primitives};
 use std::cmp::Ordering;
 
 use crate::OpParams;
 
 cpu_kernels! { KERNELS;
     ALL => [
-        Argsort: Structured(sort, argsort),
-        Sort: Structured(sort, sort),
-        SortWithIndices: Output(sort, sort_with_indices),
-        TopK: Structured(top_k, topk),
-        TopKWithIndices: Output(top_k, topk_with_indices),
-        ArgTopK: Structured(top_k, argtopk),
-        MinWithIndices: Output(axis_keep, min_with_indices),
-        MaxWithIndices: Output(axis_keep, max_with_indices),
-        Median: Structured(axis_keep, median),
-        MedianWithIndices: Output(axis_keep, median_with_indices),
+        Argsort: Structured(sort),
+        Sort: Structured(sort),
+        SortWithIndices: Output(sort),
+        TopK: Structured(top_k),
+        TopKWithIndices: Output(top_k),
+        ArgTopK: Structured(top_k),
+        MinWithIndices: Output(axis_keep),
+        MaxWithIndices: Output(axis_keep),
+        Median: Structured(axis_keep),
+        MedianWithIndices: Output(axis_keep),
         Quantile: Structured(|[x], OpParams::Quantile { q, dim, keepdim }, _shape|
-            x.quantile(*q, x.normalize_axis(*dim)?, *keepdim)),
+            primitives::Quantile.eager([x], (*q, x.normalize_axis(*dim)?, *keepdim))),
         Percentile: Structured(|[x], OpParams::Percentile { p, dim, keepdim }, _shape|
-            x.percentile(*p, x.normalize_axis(*dim)?, *keepdim)),
-        NanMin: Structured(axis_keep, nan_min),
-        NanMax: Structured(axis_keep, nan_max),
-        NanSum: Structured(axis_keep, nan_sum),
-        NanMean: Structured(axis_keep, nan_mean),
+            primitives::Percentile.eager([x], (*p, x.normalize_axis(*dim)?, *keepdim))),
+        NanMin: Structured(axis_keep),
+        NanMax: Structured(axis_keep),
+        NanSum: Structured(axis_keep),
+        NanMean: Structured(axis_keep),
         ArgsortLastDim: Structured(|[x], OpParams::Descending(descending), _shape|
-            x.argsort_last_dim(*descending)),
+            primitives::ArgsortLastDim.eager([x], *descending)),
     ],
 }
 

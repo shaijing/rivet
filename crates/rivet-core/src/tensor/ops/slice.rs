@@ -1,5 +1,6 @@
 use crate::tensor::Tensor;
 use crate::{Error, Layout, Result, Shape};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Slice;
     285: Slice => Tensor::slice, Composite, Fixed(1) -> Tensor [indices] => view, slice;
@@ -38,19 +39,7 @@ impl Tensor {
     /// # Ok::<_, rivet_core::Error>(())
     /// ```
     pub fn slice(&self, indices: &[TensorIndex]) -> Result<Self> {
-        let _scope = defs::Slice.enter();
-        if let [TensorIndex::Index(index)] = indices
-            && let Some(&size) = self.dims().first()
-        {
-            return self.get(normalize_index(*index, size)?);
-        }
-        let (layout, reverse) = self.layout().slice_plan(indices)?;
-        let view = self.with_shared_storage(layout)?;
-        if reverse.is_empty() {
-            Ok(view)
-        } else {
-            view.flip(&reverse)
-        }
+        bind(primitives::Slice, [self], indices)
     }
 }
 
@@ -179,4 +168,23 @@ fn normalize_slice(
         start as usize
     };
     Ok((first, count))
+}
+
+impl PrimitiveOp<[&Tensor; 1], &[TensorIndex]> for primitives::Slice {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], indices: &[TensorIndex]) -> Result<Self::Output> {
+        if let [TensorIndex::Index(index)] = indices
+            && let Some(&size) = this.dims().first()
+        {
+            return this.get(normalize_index(*index, size)?);
+        }
+        let (layout, reverse) = this.layout().slice_plan(indices)?;
+        let view = this.with_shared_storage(layout)?;
+        if reverse.is_empty() {
+            Ok(view)
+        } else {
+            view.flip(&reverse)
+        }
+    }
 }

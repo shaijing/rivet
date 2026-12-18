@@ -51,9 +51,9 @@ pub use elementwise::{BinaryOp, CmpOp, UnaryOp};
 pub use factories::{GridIndexing, LinspaceElement};
 pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
 pub use padding::PadMode;
-pub use primitive::Primitive;
+pub use primitive::{Primitive, PrimitiveId, PrimitiveOp, bind};
 pub use reductions::ReduceOp;
-pub use registry::{OpId, PRIMITIVES};
+pub use registry::{OpId, PRIMITIVES, primitives};
 pub use schema::{OpArity, OpFamily, OpKind, OpOutput, OpSchema};
 pub use sequence::PaddingSide;
 pub use spatial::{

@@ -3,6 +3,7 @@ use super::map::{flip_map, gather_map, index_add_map, index_select_map, scatter_
 use crate::backend::native::adapter::{native_input, native_output};
 use crate::backend::native::storage::{CpuStorage, aligned};
 use crate::{Error, LayoutRef, OpParams, Result, Shape, Tensor};
+use crate::{PrimitiveOp, primitives};
 
 fn select(input: &Tensor, index: &Tensor, shape: Shape, axis: usize) -> Result<Tensor> {
     let x = native_input(input);
@@ -59,7 +60,7 @@ cpu_kernels! { KERNELS;
             native_output((output, shape()?))
         }),
         SliceScatter: Structured(|[x, src], OpParams::SliceScatter { dim, start }, _shape|
-            x.slice_scatter(src, x.normalize_axis(*dim)?, *start)),
+            primitives::SliceScatter.eager([x, src], (x.normalize_axis(*dim)?, *start))),
         Embedding: Structured(|[input, index], OpParams::None, shape|
             select(input, index, shape()?, 0)),
         Flip: Structured(|[input], OpParams::Dims(dims), shape| {

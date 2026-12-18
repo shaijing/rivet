@@ -1,13 +1,14 @@
 use crate::OpParams;
+use crate::{PrimitiveOp, primitives};
 
 cpu_kernels! { KERNELS;
     ALL => [
         Histogram: Output(|xs, OpParams::Histogram { bins, range }|
-            xs[0].histogram(*bins, *range, xs.get(1).copied())),
-        UniqueWithCounts: Output(unary, unique_with_counts),
+            primitives::Histogram.eager((xs[0], xs.get(1).copied()), (*bins, *range))),
+        UniqueWithCounts: Output(unary),
     ],
     INTEGERS => [
         BinCount: Structured(|xs, OpParams::BinCount { minlength, max_bins }, _shape|
-            xs[0].bincount(*minlength, xs.get(1).copied(), *max_bins)),
+            primitives::BinCount.eager((xs[0], xs.get(1).copied()), (*minlength, *max_bins))),
     ],
 }

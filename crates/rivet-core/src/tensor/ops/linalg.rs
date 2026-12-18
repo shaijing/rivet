@@ -1,6 +1,7 @@
 use crate::OpParams;
 use crate::Result;
 use crate::tensor::{ExclusiveTensor, Tensor};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Linalg;
     /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
@@ -79,71 +80,44 @@ impl Tensor {
     /// The addend must have exactly the output shape; no broadcasting occurs.
     /// A zero beta ignores addend values, and a zero alpha ignores products.
     pub fn addmm(&self, lhs: &Self, rhs: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        let _scope = defs::Addmm.enter();
-        crate::tensor::ops::special::output::<markers::Addmm>(
-            &[self, lhs, rhs],
-            &OpParams::Coefficients { alpha, beta },
-        )
+        bind(primitives::Addmm, [self, lhs, rhs], (alpha, beta))
     }
 
     /// Computes `beta * self + alpha * matrix @ vector` with strict shapes.
     pub fn addmv(&self, matrix: &Self, vector: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        let _scope = defs::Addmv.enter();
-        crate::tensor::ops::special::output::<markers::Addmv>(
-            &[self, matrix, vector],
-            &OpParams::Coefficients { alpha, beta },
-        )
+        bind(primitives::Addmv, [self, matrix, vector], (alpha, beta))
     }
 
     /// Computes `beta * self + alpha * x * y^T` with an exact matrix addend.
     pub fn addr(&self, x: &Self, y: &Self, alpha: f64, beta: f64) -> Result<Self> {
-        let _scope = defs::Addr.enter();
-        crate::tensor::ops::special::output::<markers::Addr>(
-            &[self, x, y],
-            &OpParams::Coefficients { alpha, beta },
-        )
+        bind(primitives::Addr, [self, x, y], (alpha, beta))
     }
 
     /// Computes `A^T A` when `transpose=true`, otherwise `A A^T`.
     /// The result is a full symmetric matrix, not a triangular representation.
     pub fn gram(&self, transpose: bool) -> Result<Self> {
-        let _scope = defs::Gram.enter();
-        crate::tensor::ops::special::output::<markers::Gram>(
-            &[self],
-            &OpParams::Transpose(transpose),
-        )
+        bind(primitives::Gram, [self], transpose)
     }
 
     /// Multiplies the symmetric matrix described by one triangle of `self`
     /// with a rank-2 RHS. Values in the other triangle are ignored.
     pub fn symmetric_matmul(&self, rhs: &Self, upper: bool) -> Result<Self> {
-        let _scope = defs::SymmetricMatmul.enter();
-        crate::tensor::ops::special::output::<markers::SymmetricMatmul>(
-            &[self, rhs],
-            &OpParams::Upper { upper },
-        )
+        bind(primitives::SymmetricMatmul, [self, rhs], upper)
     }
 
     /// Symmetric matrix-vector multiplication, reading only the chosen triangle.
     pub fn symmetric_mv(&self, rhs: &Self, upper: bool) -> Result<Self> {
-        let _scope = defs::SymmetricMv.enter();
-        crate::tensor::ops::special::output::<markers::SymmetricMv>(
-            &[self, rhs],
-            &OpParams::Upper { upper },
-        )
+        bind(primitives::SymmetricMv, [self, rhs], upper)
     }
 
     /// Solves `self @ X = rhs` using the specified triangle. The RHS may be
     /// a vector or matrix. Unit diagonal ignores stored diagonal values;
     /// otherwise an exactly zero diagonal is reported before computation.
     pub fn triangular_solve(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
-        let _scope = defs::TriangularSolve.enter();
-        crate::tensor::ops::special::output::<markers::TriangularSolve>(
-            &[self, rhs],
-            &OpParams::Triangle {
-                upper,
-                unit_diagonal,
-            },
+        bind(
+            primitives::TriangularSolve,
+            [self, rhs],
+            (upper, unit_diagonal),
         )
     }
 }
@@ -153,14 +127,120 @@ impl ExclusiveTensor {
     /// CPU F32/F64 only, with exact shape and dtype matching.
     /// A coefficient that converts to zero leaves the destination unchanged.
     pub fn axpy(&mut self, alpha: f64, x: &Tensor) -> Result<()> {
-        let _scope = defs::Axpy.enter();
-        self.update::<markers::Axpy>([x], &OpParams::Alpha(alpha))
+        bind(primitives::Axpy, (self, x), alpha)
     }
 
     /// Scales the exclusive contiguous CPU F32/F64 view in place.
     /// A coefficient that converts to zero clears the view, including NaNs.
     pub fn scale(&mut self, alpha: f64) -> Result<()> {
-        let _scope = defs::Scale.enter();
-        self.update::<markers::Scale>([], &OpParams::Alpha(alpha))
+        bind(primitives::Scale, self, alpha)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 3], (f64, f64)> for primitives::Addmm {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, lhs, rhs]: [&Tensor; 3],
+        (alpha, beta): (f64, f64),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Addmm>(
+            &[this, lhs, rhs],
+            &OpParams::Coefficients { alpha, beta },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 3], (f64, f64)> for primitives::Addmv {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, matrix, vector]: [&Tensor; 3],
+        (alpha, beta): (f64, f64),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Addmv>(
+            &[this, matrix, vector],
+            &OpParams::Coefficients { alpha, beta },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 3], (f64, f64)> for primitives::Addr {
+    type Output = Tensor;
+
+    fn eager(self, [this, x, y]: [&Tensor; 3], (alpha, beta): (f64, f64)) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Addr>(
+            &[this, x, y],
+            &OpParams::Coefficients { alpha, beta },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], bool> for primitives::Gram {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], transpose: bool) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Gram>(
+            &[this],
+            &OpParams::Transpose(transpose),
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], bool> for primitives::SymmetricMatmul {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], upper: bool) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::SymmetricMatmul>(
+            &[this, rhs],
+            &OpParams::Upper { upper },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], bool> for primitives::SymmetricMv {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], upper: bool) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::SymmetricMv>(
+            &[this, rhs],
+            &OpParams::Upper { upper },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], (bool, bool)> for primitives::TriangularSolve {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, rhs]: [&Tensor; 2],
+        (upper, unit_diagonal): (bool, bool),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::TriangularSolve>(
+            &[this, rhs],
+            &OpParams::Triangle {
+                upper,
+                unit_diagonal,
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<(&mut ExclusiveTensor, &Tensor), f64> for primitives::Axpy {
+    type Output = ();
+
+    fn eager(self, (this, x): (&mut ExclusiveTensor, &Tensor), alpha: f64) -> Result<Self::Output> {
+        this.update::<markers::Axpy>([x], &OpParams::Alpha(alpha))
+    }
+}
+
+impl PrimitiveOp<&mut ExclusiveTensor, f64> for primitives::Scale {
+    type Output = ();
+
+    fn eager(self, this: &mut ExclusiveTensor, alpha: f64) -> Result<Self::Output> {
+        this.update::<markers::Scale>([], &OpParams::Alpha(alpha))
     }
 }

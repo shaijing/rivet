@@ -16,8 +16,8 @@ pub use backend::{KernelDef, KernelSignature};
 pub use error::{Error, Result};
 pub use tensor::ops::{
     BinaryOp, CmpOp, ExclusiveOperand, InferOptions, OpArity, OpFamily, OpId, OpInfo, OpKind,
-    OpOutput, OpParams, OpResult, OpScalar, OpSchema, OutputSpec, PRIMITIVES, Primitive, ReduceOp,
-    UnaryOp,
+    OpOutput, OpParams, OpResult, OpScalar, OpSchema, OutputSpec, PRIMITIVES, Primitive,
+    PrimitiveId, PrimitiveOp, ReduceOp, UnaryOp, bind, primitives,
 };
 pub use tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, DeviceLocation, ExactOutput,

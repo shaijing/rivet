@@ -3,6 +3,7 @@ use super::element::ReduceElement;
 use super::{OpParams, special};
 use crate::tensor::Tensor;
 use crate::{DType, Device, Error, Generator, Result, Shape};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Sampling;
     114: RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory, random;
@@ -57,17 +58,7 @@ impl Tensor {
         device: &Device,
         rng: &mut Generator,
     ) -> Result<Self> {
-        let _scope = defs::Rand.enter();
-        special::random::<special::Rand>(
-            device,
-            &[],
-            &OpParams::Factory {
-                shape: shape.into(),
-                dtype,
-                device: device.clone(),
-            },
-            rng,
-        )
+        bind(primitives::Rand, (), (shape, dtype, device, rng))
     }
 
     pub(crate) fn cpu_rand(
@@ -86,17 +77,7 @@ impl Tensor {
         device: &Device,
         rng: &mut Generator,
     ) -> Result<Self> {
-        let _scope = defs::Randn.enter();
-        special::random::<special::Randn>(
-            device,
-            &[],
-            &OpParams::Factory {
-                shape: shape.into(),
-                dtype,
-                device: device.clone(),
-            },
-            rng,
-        )
+        bind(primitives::Randn, (), (shape, dtype, device, rng))
     }
 
     pub(crate) fn cpu_randn(
@@ -126,13 +107,11 @@ impl Tensor {
     }
 
     pub fn rand_like(&self, rng: &mut Generator) -> Result<Self> {
-        let _scope = defs::RandLike.enter();
-        special::random::<special::RandLike>(self.device(), &[self], &OpParams::None, rng)
+        bind(primitives::RandLike, [self], rng)
     }
 
     pub fn randn_like(&self, rng: &mut Generator) -> Result<Self> {
-        let _scope = defs::RandnLike.enter();
-        special::random::<special::RandnLike>(self.device(), &[self], &OpParams::None, rng)
+        bind(primitives::RandnLike, [self], rng)
     }
 
     /// Uniform integers from the half-open interval [low, high).
@@ -144,18 +123,10 @@ impl Tensor {
         device: &Device,
         rng: &mut Generator,
     ) -> Result<Self> {
-        let _scope = defs::RandInt.enter();
-        special::random::<special::RandInt>(
-            device,
-            &[],
-            &OpParams::RandInt {
-                low,
-                high,
-                shape: shape.into(),
-                dtype,
-                device: device.clone(),
-            },
-            rng,
+        bind(
+            primitives::RandInt,
+            (),
+            (low, high, shape, dtype, device, rng),
         )
     }
 
@@ -194,16 +165,7 @@ impl Tensor {
 
     /// Fisher-Yates permutation of 0..n, on CPU matching rivet-data for the same seed.
     pub fn randperm(n: usize, device: &Device, rng: &mut Generator) -> Result<Self> {
-        let _scope = defs::RandPerm.enter();
-        special::random::<special::RandPerm>(
-            device,
-            &[],
-            &OpParams::RandPerm {
-                n,
-                device: device.clone(),
-            },
-            rng,
-        )
+        bind(primitives::RandPerm, (), (n, device, rng))
     }
 
     pub(crate) fn cpu_randperm(n: usize, device: &Device, rng: &mut Generator) -> Result<Self> {
@@ -219,8 +181,7 @@ impl Tensor {
 
     /// Draw one class per final-axis row and remove the class axis.
     pub fn categorical(&self, rng: &mut Generator) -> Result<Self> {
-        let _scope = defs::Categorical.enter();
-        self.multinomial(1, true, rng)?.squeeze(self.rank() - 1)
+        bind(primitives::Categorical, [self], rng)
     }
 
     pub(crate) fn multinomial_shape(&self, samples: usize, replacement: bool) -> Result<Shape> {
@@ -247,16 +208,7 @@ impl Tensor {
         replacement: bool,
         rng: &mut Generator,
     ) -> Result<Self> {
-        let _scope = defs::Multinomial.enter();
-        special::random::<special::Multinomial>(
-            self.device(),
-            &[self],
-            &OpParams::Multinomial {
-                samples,
-                replacement,
-            },
-            rng,
-        )
+        bind(primitives::Multinomial, [self], (samples, replacement, rng))
     }
 
     pub(crate) fn cpu_multinomial(
@@ -349,4 +301,135 @@ fn sample_row(
         out.extend_exact(weights[..samples].iter().map(|w| w.1))?;
     }
     Ok(())
+}
+
+impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device, &mut Generator)> for primitives::Rand {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (): (),
+        (shape, dtype, device, rng): (S, DType, &Device, &mut Generator),
+    ) -> Result<Self::Output> {
+        special::random::<special::Rand>(
+            device,
+            &[],
+            &OpParams::Factory {
+                shape: shape.into(),
+                dtype,
+                device: device.clone(),
+            },
+            rng,
+        )
+    }
+}
+
+impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device, &mut Generator)> for primitives::Randn {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (): (),
+        (shape, dtype, device, rng): (S, DType, &Device, &mut Generator),
+    ) -> Result<Self::Output> {
+        special::random::<special::Randn>(
+            device,
+            &[],
+            &OpParams::Factory {
+                shape: shape.into(),
+                dtype,
+                device: device.clone(),
+            },
+            rng,
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], &mut Generator> for primitives::RandLike {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], rng: &mut Generator) -> Result<Self::Output> {
+        special::random::<special::RandLike>(this.device(), &[this], &OpParams::None, rng)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], &mut Generator> for primitives::RandnLike {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], rng: &mut Generator) -> Result<Self::Output> {
+        special::random::<special::RandnLike>(this.device(), &[this], &OpParams::None, rng)
+    }
+}
+
+impl<S: Into<Shape>> PrimitiveOp<(), (i128, i128, S, DType, &Device, &mut Generator)>
+    for primitives::RandInt
+{
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (): (),
+        (low, high, shape, dtype, device, rng): (i128, i128, S, DType, &Device, &mut Generator),
+    ) -> Result<Self::Output> {
+        special::random::<special::RandInt>(
+            device,
+            &[],
+            &OpParams::RandInt {
+                low,
+                high,
+                shape: shape.into(),
+                dtype,
+                device: device.clone(),
+            },
+            rng,
+        )
+    }
+}
+
+impl PrimitiveOp<(), (usize, &Device, &mut Generator)> for primitives::RandPerm {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (): (),
+        (n, device, rng): (usize, &Device, &mut Generator),
+    ) -> Result<Self::Output> {
+        special::random::<special::RandPerm>(
+            device,
+            &[],
+            &OpParams::RandPerm {
+                n,
+                device: device.clone(),
+            },
+            rng,
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], &mut Generator> for primitives::Categorical {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], rng: &mut Generator) -> Result<Self::Output> {
+        this.multinomial(1, true, rng)?.squeeze(this.rank() - 1)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, bool, &mut Generator)> for primitives::Multinomial {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (samples, replacement, rng): (usize, bool, &mut Generator),
+    ) -> Result<Self::Output> {
+        special::random::<special::Multinomial>(
+            this.device(),
+            &[this],
+            &OpParams::Multinomial {
+                samples,
+                replacement,
+            },
+            rng,
+        )
+    }
 }

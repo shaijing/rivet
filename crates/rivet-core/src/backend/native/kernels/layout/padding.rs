@@ -6,6 +6,7 @@ use crate::backend::native::CpuElement;
 use crate::backend::native::adapter::{native_output, parts};
 use crate::tensor::ValidatedValues;
 use crate::{LayoutRef, PadMode, Result, Shape};
+use crate::{PrimitiveOp, primitives};
 
 use crate::OpParams;
 use crate::tensor::ops::with_op_scalar;
@@ -13,17 +14,17 @@ use crate::tensor::ops::with_op_scalar;
 cpu_kernels! { KERNELS;
     ALL => [
         MaskFill: Structured(|[x, mask], OpParams::Scalar(value), _shape|
-            with_op_scalar!(*value, |v| x.mask_fill(mask, v))),
+            with_op_scalar!(*value, |v| primitives::MaskFill.eager([x, mask], v))),
         Pad: Structured(|[x], OpParams::Pad { padding, mode }, _shape|
-            x.pad(padding, *mode)),
+            primitives::Pad.eager([x], (padding, *mode))),
         StackPadded: Output(|xs, OpParams::StackPadded { sample_shape, fill }|
-            with_op_scalar!(*fill, |v| crate::Tensor::stack_padded(xs, sample_shape, v))),
+            with_op_scalar!(*fill, |v| primitives::StackPadded.eager(xs, (sample_shape, v)))),
         PadConstant: Structured(|[x], OpParams::PadConstant { padding, value }, _shape|
-            with_op_scalar!(*value, |v| x.pad_constant(padding, v))),
+            with_op_scalar!(*value, |v| primitives::PadConstant.eager([x], (padding, v)))),
         PadWithSame: Structured(|[x], OpParams::PadAxis { dim, left, right }, _shape|
-            x.pad_with_same(x.normalize_axis(*dim)?, *left, *right)),
+            primitives::PadWithSame.eager([x], (x.normalize_axis(*dim)?, *left, *right))),
         PadWithZeros: Structured(|[x], OpParams::PadAxis { dim, left, right }, _shape|
-            x.pad_with_zeros(x.normalize_axis(*dim)?, *left, *right)),
+            primitives::PadWithZeros.eager([x], (x.normalize_axis(*dim)?, *left, *right))),
     ],
 }
 

@@ -1,6 +1,7 @@
 use super::element::ReduceElement;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Device, Error, Result, TensorElement};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Factories;
     109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve, Factory;
@@ -69,14 +70,7 @@ floats!(half::bf16, half::f16, f32, f64);
 
 impl Tensor {
     pub fn full_like<T: TensorElement>(&self, value: T) -> Result<Self> {
-        let _scope = defs::FullLike.enter();
-        if T::DTYPE != self.dtype() {
-            return Err(Error::UnexpectedDType {
-                expected: self.dtype(),
-                actual: T::DTYPE,
-            });
-        }
-        Self::full(value, self.shape(), self.device())
+        bind(primitives::FullLike, [self], value)
     }
 
     /// Rectangular identity. Positive offsets select diagonals above the main diagonal.
@@ -87,7 +81,75 @@ impl Tensor {
         dtype: DType,
         device: &Device,
     ) -> Result<Self> {
-        let _scope = defs::Eye.enter();
+        bind(primitives::Eye, (), (rows, cols, diagonal, dtype, device))
+    }
+
+    /// Evenly spaced points. A single point is the start. Integer results
+    /// truncate the exact rational interpolation toward zero.
+    pub fn linspace<T: LinspaceElement>(
+        start: T,
+        end: T,
+        steps: usize,
+        endpoint: bool,
+        device: &Device,
+    ) -> Result<Self> {
+        bind(
+            primitives::Linspace,
+            (),
+            (start, end, steps, endpoint, device),
+        )
+    }
+
+    /// Powers of a positive finite base at linearly spaced exponents.
+    pub fn logspace(
+        start: f64,
+        end: f64,
+        steps: usize,
+        base: f64,
+        endpoint: bool,
+        dtype: DType,
+        device: &Device,
+    ) -> Result<Self> {
+        bind(
+            primitives::Logspace,
+            (),
+            (start, end, steps, base, endpoint, dtype, device),
+        )
+    }
+
+    /// Broadcast rank-one inputs as shared coordinate views.
+    pub fn meshgrid(inputs: &[&Self], indexing: GridIndexing) -> Result<Vec<Self>> {
+        bind(primitives::Meshgrid, inputs, indexing)
+    }
+
+    /// Stack meshgrid components along a new final axis in input order.
+    pub fn cartesian_grid(inputs: &[&Self], indexing: GridIndexing) -> Result<Self> {
+        bind(primitives::CartesianGrid, inputs, indexing)
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], T> for primitives::FullLike {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], value: T) -> Result<Self::Output> {
+        if T::DTYPE != this.dtype() {
+            return Err(Error::UnexpectedDType {
+                expected: this.dtype(),
+                actual: T::DTYPE,
+            });
+        }
+        Tensor::full(value, this.shape(), this.device())
+    }
+}
+
+impl PrimitiveOp<(), (usize, usize, isize, DType, &Device)> for primitives::Eye {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (): (),
+        (rows, cols, diagonal, dtype, device): (usize, usize, isize, DType, &Device),
+    ) -> Result<Self::Output> {
         fn build<T: RangeElement>(
             rows: usize,
             cols: usize,
@@ -112,40 +174,45 @@ impl Tensor {
         }
         numeric_type!(dtype, |T| build::<T>(rows, cols, diagonal, device))
     }
+}
 
-    /// Evenly spaced points. A single point is the start. Integer results
-    /// truncate the exact rational interpolation toward zero.
-    pub fn linspace<T: LinspaceElement>(
-        start: T,
-        end: T,
-        steps: usize,
-        endpoint: bool,
-        device: &Device,
-    ) -> Result<Self> {
-        let _scope = defs::Linspace.enter();
+impl<T: LinspaceElement> PrimitiveOp<(), (T, T, usize, bool, &Device)> for primitives::Linspace {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (): (),
+        (start, end, steps, endpoint, device): (T, T, usize, bool, &Device),
+    ) -> Result<Self::Output> {
         let intervals = if endpoint {
             steps.saturating_sub(1).max(1)
         } else {
             steps
         };
-        Self::from_exact_iter(
+        Tensor::from_exact_iter(
             (0..steps).map(|i| T::interpolate(start, end, i, intervals)),
             steps,
             device,
         )
     }
+}
 
-    /// Powers of a positive finite base at linearly spaced exponents.
-    pub fn logspace(
-        start: f64,
-        end: f64,
-        steps: usize,
-        base: f64,
-        endpoint: bool,
-        dtype: DType,
-        device: &Device,
-    ) -> Result<Self> {
-        let _scope = defs::Logspace.enter();
+impl PrimitiveOp<(), (f64, f64, usize, f64, bool, DType, &Device)> for primitives::Logspace {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (): (),
+        (start, end, steps, base, endpoint, dtype, device): (
+            f64,
+            f64,
+            usize,
+            f64,
+            bool,
+            DType,
+            &Device,
+        ),
+    ) -> Result<Self::Output> {
         if !dtype.is_float() {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "logspace",
@@ -163,7 +230,7 @@ impl Tensor {
         } else {
             steps
         };
-        numeric_type!(dtype, |T| Self::from_exact_iter(
+        numeric_type!(dtype, |T| Tensor::from_exact_iter(
             (0..steps).map(|i| {
                 <T as ReduceElement>::from_f64(base.powf(lerp(start, end, i, intervals)))
             }),
@@ -171,10 +238,12 @@ impl Tensor {
             device
         ))
     }
+}
 
-    /// Broadcast rank-one inputs as shared coordinate views.
-    pub fn meshgrid(inputs: &[&Self], indexing: GridIndexing) -> Result<Vec<Self>> {
-        let _scope = defs::Meshgrid.enter();
+impl PrimitiveOp<&[&Tensor], GridIndexing> for primitives::Meshgrid {
+    type Output = Vec<Tensor>;
+
+    fn eager(self, inputs: &[&Tensor], indexing: GridIndexing) -> Result<Self::Output> {
         let first = inputs.first().ok_or(Error::EmptyTensorList)?;
         let mut dims = Vec::with_capacity(inputs.len());
         for x in inputs {
@@ -208,11 +277,13 @@ impl Tensor {
             })
             .collect()
     }
+}
 
-    /// Stack meshgrid components along a new final axis in input order.
-    pub fn cartesian_grid(inputs: &[&Self], indexing: GridIndexing) -> Result<Self> {
-        let _scope = defs::CartesianGrid.enter();
-        let views = Self::meshgrid(inputs, indexing)?;
-        Self::stack(&views.iter().collect::<Vec<_>>(), inputs.len())
+impl PrimitiveOp<&[&Tensor], GridIndexing> for primitives::CartesianGrid {
+    type Output = Tensor;
+
+    fn eager(self, inputs: &[&Tensor], indexing: GridIndexing) -> Result<Self::Output> {
+        let views = Tensor::meshgrid(inputs, indexing)?;
+        Tensor::stack(&views.iter().collect::<Vec<_>>(), inputs.len())
     }
 }

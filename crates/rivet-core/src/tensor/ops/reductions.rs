@@ -1,6 +1,7 @@
 //! Multi-axis reductions, joint statistics and scans.
 use crate::Result;
 use crate::tensor::Tensor;
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Reductions;
     /// Computes a numerically stable log-sum-exp over the listed dimensions.
@@ -106,10 +107,17 @@ pub(crate) struct Reduction {
 impl Tensor {
     /// Computes cumulative sums along one dimension.
     pub fn cumsum(&self, dim: usize) -> Result<Self> {
-        let _scope = defs::Cumsum.enter();
-        if self.rank() != 0 {
-            self.dim(dim)?;
+        bind(primitives::Cumsum, [self], dim)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], usize> for primitives::Cumsum {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], dim: usize) -> Result<Self::Output> {
+        if this.rank() != 0 {
+            this.dim(dim)?;
         }
-        crate::tensor::ops::typed::execute::<markers::Cumsum>([self], dim as isize)
+        crate::tensor::ops::typed::execute::<markers::Cumsum>([this], dim as isize)
     }
 }

@@ -4,6 +4,7 @@ use super::element::Number;
 use crate::tensor::Tensor;
 use crate::tensor::ops::internal_kernel::coordinate;
 use crate::{DType, Error, Result};
+use crate::{PrimitiveOp, bind, primitives};
 use std::{cmp::Ordering, collections::BTreeMap};
 
 crate::tensor::ops::define_ops! { Counts;
@@ -67,8 +68,7 @@ impl Tensor {
     /// Sorted distinct values and I64 frequencies over all logical elements.
     /// All NaNs are grouped in the final bin. Both signs of zero compare equal.
     pub fn unique_with_counts(&self) -> Result<(Self, Self)> {
-        let _scope = defs::UniqueWithCounts.enter();
-        numeric_type!(self.dtype(), |T| unique::<T>(self))
+        bind(primitives::UniqueWithCounts, [self], ())
     }
 
     /// Count a vector of nonnegative labels. Weights produce F64 output.
@@ -79,45 +79,7 @@ impl Tensor {
         weights: Option<&Self>,
         max_bins: usize,
     ) -> Result<Self> {
-        let _scope = defs::BinCount.enter();
-        if self.rank() != 1 {
-            return Err(Error::InvalidRank {
-                expected: 1,
-                actual: self.rank(),
-            });
-        }
-        if !self.dtype().is_int() {
-            return Err(Error::UnsupportedDTypeForOp {
-                op: "bincount",
-                dtype: self.dtype(),
-            });
-        }
-        self.with_storage(|data, layout| {
-            let label = |i| {
-                usize::try_from(coordinate(data, i)?)
-                    .map_err(|_| invalid("bincount", "labels must be nonnegative and fit usize"))
-            };
-            let mut bins = minlength;
-            let visits = if layout.stride()[0] == 0 {
-                1
-            } else {
-                layout.elem_count()
-            };
-            for i in layout.strided_index().take(visits) {
-                bins = bins.max(
-                    label(i)?
-                        .checked_add(1)
-                        .ok_or(Error::ShapeElementCountOverflow)?,
-                );
-            }
-            if bins > max_bins {
-                return Err(invalid(
-                    "bincount",
-                    "dense result exceeds max_bins; use unique_with_counts for sparse labels",
-                ));
-            }
-            self.count_bins(bins, weights, |i| label(i).map(Some))
-        })
+        bind(primitives::BinCount, (self, weights), (minlength, max_bins))
     }
 
     /// Equal-width histogram and F64 bin edges. The final right edge is
@@ -128,57 +90,7 @@ impl Tensor {
         range: Option<(f64, f64)>,
         weights: Option<&Self>,
     ) -> Result<(Self, Self)> {
-        let _scope = defs::Histogram.enter();
-        if bins == 0 {
-            return Err(invalid("histogram", "bins must be positive"));
-        }
-        let edge_count = bins
-            .checked_add(1)
-            .ok_or(Error::ShapeElementCountOverflow)?;
-        let input = self.to_dtype(DType::F64)?;
-        input.with_storage(|data, layout| {
-            let data = data.as_slice::<f64>()?;
-            let (lo, hi) = range.unwrap_or_else(|| {
-                let mut lo = f64::INFINITY;
-                let mut hi = f64::NEG_INFINITY;
-                for i in layout.strided_index() {
-                    let v = data[i];
-                    if v.is_finite() {
-                        lo = lo.min(v);
-                        hi = hi.max(v);
-                    }
-                }
-                if lo > hi {
-                    (0., 1.)
-                } else if lo == hi {
-                    (lo - 0.5, hi + 0.5)
-                } else {
-                    (lo, hi)
-                }
-            });
-            if !lo.is_finite() || !hi.is_finite() || lo >= hi {
-                return Err(invalid("histogram", "expected a finite increasing range"));
-            }
-            let edges = Self::linspace(lo, hi, edge_count, true, self.device())?;
-            let counts = edges.with_storage(|edges, _| {
-                let edges = edges.as_slice::<f64>()?;
-                if edges.windows(2).any(|w| w[0] >= w[1]) {
-                    return Err(invalid(
-                        "histogram",
-                        "bin edges must be distinct at float64 precision",
-                    ));
-                }
-                input.count_bins(bins, weights, |i| {
-                    let value = data[i];
-                    Ok(if (lo..=hi).contains(&value) {
-                        Some((edges.partition_point(|x| *x <= value) - 1).min(bins - 1))
-                    } else {
-                        None
-                    })
-                })
-            })?;
-            Ok((counts, edges))
-        })
+        bind(primitives::Histogram, (self, weights), (bins, range))
     }
 
     fn count_bins(
@@ -235,5 +147,125 @@ impl Tensor {
             }
         }
         Ok(output.into_tensor())
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::UniqueWithCounts {
+    type Output = (Tensor, Tensor);
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        numeric_type!(this.dtype(), |T| unique::<T>(this))
+    }
+}
+
+impl PrimitiveOp<(&Tensor, Option<&Tensor>), (usize, usize)> for primitives::BinCount {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (this, weights): (&Tensor, Option<&Tensor>),
+        (minlength, max_bins): (usize, usize),
+    ) -> Result<Self::Output> {
+        if this.rank() != 1 {
+            return Err(Error::InvalidRank {
+                expected: 1,
+                actual: this.rank(),
+            });
+        }
+        if !this.dtype().is_int() {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: "bincount",
+                dtype: this.dtype(),
+            });
+        }
+        this.with_storage(|data, layout| {
+            let label = |i| {
+                usize::try_from(coordinate(data, i)?)
+                    .map_err(|_| invalid("bincount", "labels must be nonnegative and fit usize"))
+            };
+            let mut bins = minlength;
+            let visits = if layout.stride()[0] == 0 {
+                1
+            } else {
+                layout.elem_count()
+            };
+            for i in layout.strided_index().take(visits) {
+                bins = bins.max(
+                    label(i)?
+                        .checked_add(1)
+                        .ok_or(Error::ShapeElementCountOverflow)?,
+                );
+            }
+            if bins > max_bins {
+                return Err(invalid(
+                    "bincount",
+                    "dense result exceeds max_bins; use unique_with_counts for sparse labels",
+                ));
+            }
+            this.count_bins(bins, weights, |i| label(i).map(Some))
+        })
+    }
+}
+
+impl PrimitiveOp<(&Tensor, Option<&Tensor>), (usize, Option<(f64, f64)>)>
+    for primitives::Histogram
+{
+    type Output = (Tensor, Tensor);
+
+    fn eager(
+        self,
+        (this, weights): (&Tensor, Option<&Tensor>),
+        (bins, range): (usize, Option<(f64, f64)>),
+    ) -> Result<Self::Output> {
+        if bins == 0 {
+            return Err(invalid("histogram", "bins must be positive"));
+        }
+        let edge_count = bins
+            .checked_add(1)
+            .ok_or(Error::ShapeElementCountOverflow)?;
+        let input = this.to_dtype(DType::F64)?;
+        input.with_storage(|data, layout| {
+            let data = data.as_slice::<f64>()?;
+            let (lo, hi) = range.unwrap_or_else(|| {
+                let mut lo = f64::INFINITY;
+                let mut hi = f64::NEG_INFINITY;
+                for i in layout.strided_index() {
+                    let v = data[i];
+                    if v.is_finite() {
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                }
+                if lo > hi {
+                    (0., 1.)
+                } else if lo == hi {
+                    (lo - 0.5, hi + 0.5)
+                } else {
+                    (lo, hi)
+                }
+            });
+            if !lo.is_finite() || !hi.is_finite() || lo >= hi {
+                return Err(invalid("histogram", "expected a finite increasing range"));
+            }
+            let edges = Tensor::linspace(lo, hi, edge_count, true, this.device())?;
+            let counts = edges.with_storage(|edges, _| {
+                let edges = edges.as_slice::<f64>()?;
+                if edges.windows(2).any(|w| w[0] >= w[1]) {
+                    return Err(invalid(
+                        "histogram",
+                        "bin edges must be distinct at float64 precision",
+                    ));
+                }
+                input.count_bins(bins, weights, |i| {
+                    let value = data[i];
+                    Ok(if (lo..=hi).contains(&value) {
+                        Some((edges.partition_point(|x| *x <= value) - 1).min(bins - 1))
+                    } else {
+                        None
+                    })
+                })
+            })?;
+            Ok((counts, edges))
+        })
     }
 }

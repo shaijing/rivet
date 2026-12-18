@@ -1,5 +1,6 @@
 //! Logical call boundaries precede validation and device selection.
 use super::{OpFamily, OpId, OpKind, OpSchema};
+use crate::Result;
 use std::cell::{Cell, RefCell};
 
 /// Backend-independent operation declared once by define_ops!.
@@ -21,29 +22,51 @@ thread_local! {
     static CALLS: RefCell<Vec<OpId>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Suspend recording while a primitive runs its implementation.
-#[must_use]
-pub(crate) struct Scope(bool);
+/// Identifies a logical operation independently of its argument representation.
+pub trait PrimitiveId {
+    fn id(&self) -> OpId;
+}
 
-impl Drop for Scope {
-    #[inline]
-    fn drop(&mut self) {
-        if self.0 {
-            ACTIVE.set(true);
-        }
+impl PrimitiveId for &Primitive {
+    fn id(&self) -> OpId {
+        self.id
     }
 }
 
-impl Primitive {
-    #[inline]
-    pub(crate) fn enter(&self) -> Scope {
-        if !ACTIVE.get() {
-            return Scope(false);
-        }
-        CALLS.with_borrow_mut(|calls| calls.push(self.id));
-        ACTIVE.set(false);
-        Scope(true)
+/// A typed execution contract. Inputs and parameters retain their native
+/// borrows, including mutable generators and exclusive destinations.
+pub trait PrimitiveOp<I, P>: PrimitiveId {
+    type Output;
+
+    /// Implementation invoked by [`bind`] after transform dispatch.
+    fn eager(self, inputs: I, params: P) -> Result<Self::Output>;
+}
+
+/// Single dispatch point for named methods and registry calls.
+#[inline]
+pub fn bind<I, P, Op: PrimitiveOp<I, P>>(op: Op, inputs: I, params: P) -> Result<Op::Output> {
+    #[cfg(test)]
+    tests::observe(&op);
+    if !ACTIVE.get() {
+        return op.eager(inputs, params);
     }
+    process(op, inputs, params)
+}
+
+// An eager implementation may call other public methods. Only its outer
+// logical call belongs to this recording, including on error or unwind.
+#[cold]
+fn process<I, P, Op: PrimitiveOp<I, P>>(op: Op, inputs: I, params: P) -> Result<Op::Output> {
+    struct Resume;
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            ACTIVE.set(true);
+        }
+    }
+    ACTIVE.set(false);
+    let _resume = Resume;
+    CALLS.with_borrow_mut(|calls| calls.push(op.id()));
+    op.eager(inputs, params)
 }
 
 struct Recording {
@@ -67,5 +90,60 @@ impl Primitive {
             calls: CALLS.take(),
         };
         (run(), CALLS.take())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DType, Device, OpParams, Tensor};
+
+    // Primitive::record deliberately hides nested operations. Observe bind
+    // itself to detect an adapter calling its own public wrapper again.
+    thread_local! {
+        static BINDINGS: RefCell<Option<Vec<OpId>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn observe(op: &impl PrimitiveId) {
+        BINDINGS.with_borrow_mut(|calls| {
+            if let Some(calls) = calls {
+                calls.push(op.id());
+            }
+        });
+    }
+
+    #[test]
+    fn dynamic_adapters_do_not_rebind_the_operation() -> Result<()> {
+        let x = Tensor::ones((2, 2), DType::F32, &Device::Cpu)?;
+        for (id, inputs, params) in [
+            (OpId::Transpose, vec![&x], OpParams::Dims(vec![0, 1])),
+            (OpId::Square, vec![&x], OpParams::None),
+            (OpId::Copy, vec![&x], OpParams::None),
+            (OpId::IsFinite, vec![&x], OpParams::None),
+            (OpId::Mul, vec![&x, &x], OpParams::None),
+            (
+                OpId::Zeros,
+                vec![],
+                OpParams::Factory {
+                    shape: [2, 2].into(),
+                    dtype: DType::F32,
+                    device: Device::Cpu,
+                },
+            ),
+        ] {
+            BINDINGS.set(Some(Vec::new()));
+            Tensor::apply(id, &inputs, &params)?;
+            let calls = BINDINGS.take().expect("tracking binds");
+            assert_eq!(calls.first(), Some(&id));
+            assert_eq!(
+                calls.iter().filter(|&&call| call == id).count(),
+                1,
+                "{calls:?}"
+            );
+            if id == OpId::Square {
+                assert_eq!(calls, [OpId::Square, OpId::Mul]);
+            }
+        }
+        Ok(())
     }
 }

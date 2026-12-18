@@ -1,6 +1,7 @@
 //! Strided image and signal operations. The CPU kernels receive an NCHW
 //! view and write directly in the requested output order.
 use crate::tensor::Tensor;
+use crate::{PrimitiveOp, bind, primitives};
 
 use crate::OpParams;
 use crate::{Error, Result};
@@ -37,77 +38,36 @@ fn invalid(op: &'static str, reason: &'static str) -> Error {
 impl Tensor {
     /// Mean of each pooling window, optionally counting zero padding.
     pub fn avg_pool2d(&self, options: Pool2dOptions, count_include_pad: bool) -> Result<Self> {
-        let _scope = defs::AvgPool2d.enter();
-        crate::tensor::ops::special::output::<markers::AvgPool2d>(
-            &[self],
-            &OpParams::AvgPool {
-                options,
-                count_include_pad,
-            },
-        )
+        bind(primitives::AvgPool2d, [self], (options, count_include_pad))
     }
 
     /// Maximum of the in-bounds elements in each pooling window.
     pub fn max_pool2d(&self, options: Pool2dOptions) -> Result<Self> {
-        let _scope = defs::MaxPool2d.enter();
-        crate::tensor::ops::special::output::<markers::MaxPool2d>(
-            &[self],
-            &OpParams::MaxPool { options },
-        )
+        bind(primitives::MaxPool2d, [self], options)
     }
 
     pub fn adaptive_avg_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
-        let _scope = defs::AdaptiveAvgPool2d.enter();
-        crate::tensor::ops::special::output::<markers::AdaptiveAvgPool2d>(
-            &[self],
-            &OpParams::Size2d { size, layout },
-        )
+        bind(primitives::AdaptiveAvgPool2d, [self], (size, layout))
     }
 
     pub fn adaptive_max_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
-        let _scope = defs::AdaptiveMaxPool2d.enter();
-        crate::tensor::ops::special::output::<markers::AdaptiveMaxPool2d>(
-            &[self],
-            &OpParams::Size2d { size, layout },
-        )
+        bind(primitives::AdaptiveMaxPool2d, [self], (size, layout))
     }
 
     pub fn interpolate1d(&self, size: usize, options: ResizeOptions) -> Result<Self> {
-        let _scope = defs::Interpolate1d.enter();
-        crate::tensor::ops::special::output::<markers::Interpolate1d>(
-            &[self],
-            &OpParams::Resize1d { size, options },
-        )
+        bind(primitives::Interpolate1d, [self], (size, options))
     }
 
     pub fn interpolate2d(&self, size: [usize; 2], options: ResizeOptions) -> Result<Self> {
-        let _scope = defs::Interpolate2d.enter();
-        crate::tensor::ops::special::output::<markers::Interpolate2d>(
-            &[self],
-            &OpParams::Resize2d { size, options },
-        )
+        bind(primitives::Interpolate2d, [self], (size, options))
     }
 
     pub fn upsample_nearest1d(&self, size: usize, layout: SpatialLayout) -> Result<Self> {
-        let _scope = defs::UpsampleNearest1d.enter();
-        self.interpolate1d(
-            size,
-            ResizeOptions {
-                layout,
-                ..Default::default()
-            },
-        )
+        bind(primitives::UpsampleNearest1d, [self], (size, layout))
     }
 
     pub fn upsample_nearest2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
-        let _scope = defs::UpsampleNearest2d.enter();
-        self.interpolate2d(
-            size,
-            ResizeOptions {
-                layout,
-                ..Default::default()
-            },
-        )
+        bind(primitives::UpsampleNearest2d, [self], (size, layout))
     }
 
     pub fn upsample_bilinear2d(
@@ -116,26 +76,17 @@ impl Tensor {
         align_corners: bool,
         layout: SpatialLayout,
     ) -> Result<Self> {
-        let _scope = defs::UpsampleBilinear2d.enter();
-        self.interpolate2d(
-            size,
-            ResizeOptions {
-                layout,
-                mode: ResizeMode::Linear,
-                align_corners,
-                antialias: false,
-            },
+        bind(
+            primitives::UpsampleBilinear2d,
+            [self],
+            (size, align_corners, layout),
         )
     }
 
     /// Sample normalized (x,y) locations. The grid shape is `[N,H,W,2]` or
     /// `[H,W,2]` for unbatched images, regardless of the image layout.
     pub fn grid_sample_2d(&self, grid: &Self, options: GridSampleOptions) -> Result<Self> {
-        let _scope = defs::GridSample2d.enter();
-        crate::tensor::ops::special::output::<markers::GridSample2d>(
-            &[self, grid],
-            &OpParams::Grid { options },
-        )
+        bind(primitives::GridSample2d, [self, grid], options)
     }
 
     /// Cross-correlate signals with [out, in/groups, kernel] weights.
@@ -145,18 +96,7 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<1>,
     ) -> Result<Self> {
-        let _scope = defs::Conv1d.enter();
-        if let Some(bias) = bias {
-            crate::tensor::ops::special::output::<markers::Conv1d>(
-                &[self, weight, bias],
-                &OpParams::Conv1d { options },
-            )
-        } else {
-            crate::tensor::ops::special::output::<markers::Conv1d>(
-                &[self, weight],
-                &OpParams::Conv1d { options },
-            )
-        }
+        bind(primitives::Conv1d, (self, weight, bias), options)
     }
 
     /// Cross-correlate images with [out, in/groups, height, width] weights.
@@ -166,18 +106,7 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<2>,
     ) -> Result<Self> {
-        let _scope = defs::Conv2d.enter();
-        if let Some(bias) = bias {
-            crate::tensor::ops::special::output::<markers::Conv2d>(
-                &[self, weight, bias],
-                &OpParams::Conv2d { options },
-            )
-        } else {
-            crate::tensor::ops::special::output::<markers::Conv2d>(
-                &[self, weight],
-                &OpParams::Conv2d { options },
-            )
-        }
+        bind(primitives::Conv2d, (self, weight, bias), options)
     }
 
     /// Map signals with [in, out/groups, kernel] weights.
@@ -187,18 +116,7 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<1>,
     ) -> Result<Self> {
-        let _scope = defs::ConvTranspose1d.enter();
-        if let Some(bias) = bias {
-            crate::tensor::ops::special::output::<markers::ConvTranspose1d>(
-                &[self, weight, bias],
-                &OpParams::Conv1d { options },
-            )
-        } else {
-            crate::tensor::ops::special::output::<markers::ConvTranspose1d>(
-                &[self, weight],
-                &OpParams::Conv1d { options },
-            )
-        }
+        bind(primitives::ConvTranspose1d, (self, weight, bias), options)
     }
 
     /// Map images with [in, out/groups, height, width] weights.
@@ -208,37 +126,12 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<2>,
     ) -> Result<Self> {
-        let _scope = defs::ConvTranspose2d.enter();
-        if let Some(bias) = bias {
-            crate::tensor::ops::special::output::<markers::ConvTranspose2d>(
-                &[self, weight, bias],
-                &OpParams::Conv2d { options },
-            )
-        } else {
-            crate::tensor::ops::special::output::<markers::ConvTranspose2d>(
-                &[self, weight],
-                &OpParams::Conv2d { options },
-            )
-        }
+        bind(primitives::ConvTranspose2d, (self, weight, bias), options)
     }
 
     /// Sum windows produced by unfold, leaving uncovered elements zero.
     pub fn fold(&self, dim: usize, output_size: usize, step: usize) -> Result<Self> {
-        let _scope = defs::Fold.enter();
-        if dim >= self.rank().saturating_sub(1) {
-            return Err(Error::InvalidDim {
-                dim,
-                rank: self.rank().saturating_sub(1),
-            });
-        }
-        crate::tensor::ops::special::output::<markers::Fold>(
-            &[self],
-            &OpParams::Fold {
-                dim: dim as isize,
-                output_size,
-                step,
-            },
-        )
+        bind(primitives::Fold, [self], (dim, output_size, step))
     }
 
     /// Sum image patches in [N, C*KH*KW, L] or [C*KH*KW, L] column order.
@@ -249,14 +142,10 @@ impl Tensor {
         kernel_size: [usize; 2],
         options: ConvOptions<2>,
     ) -> Result<Self> {
-        let _scope = defs::Fold2d.enter();
-        crate::tensor::ops::special::output::<markers::Fold2d>(
-            &[self],
-            &OpParams::Fold2d {
-                output_size,
-                kernel_size,
-                options,
-            },
+        bind(
+            primitives::Fold2d,
+            [self],
+            (output_size, kernel_size, options),
         )
     }
 }
@@ -329,4 +218,298 @@ pub(crate) fn window_len(
         )
         .filter(|&n| n > 0)
         .ok_or(invalid("conv_transpose", "padding leaves no output"))
+}
+
+impl PrimitiveOp<[&Tensor; 1], (Pool2dOptions, bool)> for primitives::AvgPool2d {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (options, count_include_pad): (Pool2dOptions, bool),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::AvgPool2d>(
+            &[this],
+            &OpParams::AvgPool {
+                options,
+                count_include_pad,
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], Pool2dOptions> for primitives::MaxPool2d {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], options: Pool2dOptions) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::MaxPool2d>(
+            &[this],
+            &OpParams::MaxPool { options },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::AdaptiveAvgPool2d {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (size, layout): ([usize; 2], SpatialLayout),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::AdaptiveAvgPool2d>(
+            &[this],
+            &OpParams::Size2d { size, layout },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::AdaptiveMaxPool2d {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (size, layout): ([usize; 2], SpatialLayout),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::AdaptiveMaxPool2d>(
+            &[this],
+            &OpParams::Size2d { size, layout },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, ResizeOptions)> for primitives::Interpolate1d {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (size, options): (usize, ResizeOptions),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Interpolate1d>(
+            &[this],
+            &OpParams::Resize1d { size, options },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ([usize; 2], ResizeOptions)> for primitives::Interpolate2d {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (size, options): ([usize; 2], ResizeOptions),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Interpolate2d>(
+            &[this],
+            &OpParams::Resize2d { size, options },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, SpatialLayout)> for primitives::UpsampleNearest1d {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (size, layout): (usize, SpatialLayout),
+    ) -> Result<Self::Output> {
+        this.interpolate1d(
+            size,
+            ResizeOptions {
+                layout,
+                ..Default::default()
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::UpsampleNearest2d {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (size, layout): ([usize; 2], SpatialLayout),
+    ) -> Result<Self::Output> {
+        this.interpolate2d(
+            size,
+            ResizeOptions {
+                layout,
+                ..Default::default()
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ([usize; 2], bool, SpatialLayout)>
+    for primitives::UpsampleBilinear2d
+{
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (size, align_corners, layout): ([usize; 2], bool, SpatialLayout),
+    ) -> Result<Self::Output> {
+        this.interpolate2d(
+            size,
+            ResizeOptions {
+                layout,
+                mode: ResizeMode::Linear,
+                align_corners,
+                antialias: false,
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], GridSampleOptions> for primitives::GridSample2d {
+    type Output = Tensor;
+
+    fn eager(self, [this, grid]: [&Tensor; 2], options: GridSampleOptions) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::GridSample2d>(
+            &[this, grid],
+            &OpParams::Grid { options },
+        )
+    }
+}
+
+impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<1>> for primitives::Conv1d {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (this, weight, bias): (&Tensor, &Tensor, Option<&Tensor>),
+        options: ConvOptions<1>,
+    ) -> Result<Self::Output> {
+        if let Some(bias) = bias {
+            crate::tensor::ops::special::output::<markers::Conv1d>(
+                &[this, weight, bias],
+                &OpParams::Conv1d { options },
+            )
+        } else {
+            crate::tensor::ops::special::output::<markers::Conv1d>(
+                &[this, weight],
+                &OpParams::Conv1d { options },
+            )
+        }
+    }
+}
+
+impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<2>> for primitives::Conv2d {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (this, weight, bias): (&Tensor, &Tensor, Option<&Tensor>),
+        options: ConvOptions<2>,
+    ) -> Result<Self::Output> {
+        if let Some(bias) = bias {
+            crate::tensor::ops::special::output::<markers::Conv2d>(
+                &[this, weight, bias],
+                &OpParams::Conv2d { options },
+            )
+        } else {
+            crate::tensor::ops::special::output::<markers::Conv2d>(
+                &[this, weight],
+                &OpParams::Conv2d { options },
+            )
+        }
+    }
+}
+
+impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<1>>
+    for primitives::ConvTranspose1d
+{
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (this, weight, bias): (&Tensor, &Tensor, Option<&Tensor>),
+        options: ConvOptions<1>,
+    ) -> Result<Self::Output> {
+        if let Some(bias) = bias {
+            crate::tensor::ops::special::output::<markers::ConvTranspose1d>(
+                &[this, weight, bias],
+                &OpParams::Conv1d { options },
+            )
+        } else {
+            crate::tensor::ops::special::output::<markers::ConvTranspose1d>(
+                &[this, weight],
+                &OpParams::Conv1d { options },
+            )
+        }
+    }
+}
+
+impl PrimitiveOp<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<2>>
+    for primitives::ConvTranspose2d
+{
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (this, weight, bias): (&Tensor, &Tensor, Option<&Tensor>),
+        options: ConvOptions<2>,
+    ) -> Result<Self::Output> {
+        if let Some(bias) = bias {
+            crate::tensor::ops::special::output::<markers::ConvTranspose2d>(
+                &[this, weight, bias],
+                &OpParams::Conv2d { options },
+            )
+        } else {
+            crate::tensor::ops::special::output::<markers::ConvTranspose2d>(
+                &[this, weight],
+                &OpParams::Conv2d { options },
+            )
+        }
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::Fold {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, output_size, step): (usize, usize, usize),
+    ) -> Result<Self::Output> {
+        if dim >= this.rank().saturating_sub(1) {
+            return Err(Error::InvalidDim {
+                dim,
+                rank: this.rank().saturating_sub(1),
+            });
+        }
+        crate::tensor::ops::special::output::<markers::Fold>(
+            &[this],
+            &OpParams::Fold {
+                dim: dim as isize,
+                output_size,
+                step,
+            },
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ([usize; 2], [usize; 2], ConvOptions<2>)> for primitives::Fold2d {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (output_size, kernel_size, options): ([usize; 2], [usize; 2], ConvOptions<2>),
+    ) -> Result<Self::Output> {
+        crate::tensor::ops::special::output::<markers::Fold2d>(
+            &[this],
+            &OpParams::Fold2d {
+                output_size,
+                kernel_size,
+                options,
+            },
+        )
+    }
 }

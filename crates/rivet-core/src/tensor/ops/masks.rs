@@ -1,6 +1,7 @@
 use super::internal_kernel::{self, Classification, Logic};
 use crate::tensor::Tensor;
 use crate::{DType, Error, Result, Shape, TensorElement};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Masks;
     17: LogicalNot => Tensor::logical_not, Kernel, Fixed(1) -> Tensor [] => predicate, Structured;
@@ -50,45 +51,30 @@ impl Tensor {
 
     /// Return a uint8 mask of NaN locations, or all zeros for integer data.
     pub fn is_nan(&self) -> Result<Self> {
-        let _scope = defs::IsNan.enter();
-        internal_kernel::classify(self, Classification::Nan)
+        bind(primitives::IsNan, [self], ())
     }
     /// Return a uint8 mask of positive and negative infinities.
     pub fn is_inf(&self) -> Result<Self> {
-        let _scope = defs::IsInf.enter();
-        internal_kernel::classify(self, Classification::Infinite)
+        bind(primitives::IsInf, [self], ())
     }
     /// Return a uint8 mask of finite values.
     pub fn is_finite(&self) -> Result<Self> {
-        let _scope = defs::IsFinite.enter();
-        internal_kernel::classify(self, Classification::Finite)
+        bind(primitives::IsFinite, [self], ())
     }
     /// Return whether any element is NaN.
     pub fn contains_nan(&self) -> Result<bool> {
-        let _scope = defs::ContainsNan.enter();
-        internal_kernel::contains_nan(self)
+        bind(primitives::ContainsNan, [self], ())
     }
 
     /// Replace nonfinite values. Missing infinity replacements default to
     /// the largest positive and negative finite values of the input dtype.
     pub fn nan_to_num(&self, nan: f64, posinf: Option<f64>, neginf: Option<f64>) -> Result<Self> {
-        let _scope = defs::NanToNum.enter();
-        if self.dtype().is_int() {
-            return Ok(self.clone());
-        }
-        internal_kernel::nan_to_num(self, nan, posinf, neginf)
+        bind(primitives::NanToNum, [self], (nan, posinf, neginf))
     }
 
     /// Invert a U8 mask, treating every nonzero byte as true.
     pub fn logical_not(&self) -> Result<Self> {
-        let _scope = defs::LogicalNot.enter();
-        if self.dtype() != DType::U8 {
-            return Err(Error::UnexpectedDType {
-                expected: DType::U8,
-                actual: self.dtype(),
-            });
-        }
-        self.eq_scalar(0u8)
+        bind(primitives::LogicalNot, [self], ())
     }
 
     fn logical(&self, rhs: &Self, op: Logic) -> Result<Self> {
@@ -97,16 +83,13 @@ impl Tensor {
     }
 
     pub fn logical_and(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::LogicalAnd.enter();
-        self.logical(rhs, Logic::And)
+        bind(primitives::LogicalAnd, [self, rhs], ())
     }
     pub fn logical_or(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::LogicalOr.enter();
-        self.logical(rhs, Logic::Or)
+        bind(primitives::LogicalOr, [self, rhs], ())
     }
     pub fn logical_xor(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::LogicalXor.enter();
-        self.logical(rhs, Logic::Xor)
+        bind(primitives::LogicalXor, [self, rhs], ())
     }
 
     /// Reduce one axis or the entire mask. Empty OR is false, empty AND is true.
@@ -126,47 +109,35 @@ impl Tensor {
         internal_kernel::reduce_truth(self, dim, all, shape)
     }
     pub fn any(&self) -> Result<Self> {
-        let _scope = defs::Any.enter();
-        self.reduce_truth(None, false, false)
+        bind(primitives::Any, [self], ())
     }
     pub fn all(&self) -> Result<Self> {
-        let _scope = defs::All.enter();
-        self.reduce_truth(None, false, true)
+        bind(primitives::All, [self], ())
     }
     pub fn any_dim(&self, dim: usize, keepdim: bool) -> Result<Self> {
-        let _scope = defs::AnyDim.enter();
-        self.reduce_truth(Some(dim), keepdim, false)
+        bind(primitives::AnyDim, [self], (dim, keepdim))
     }
     pub fn all_dim(&self, dim: usize, keepdim: bool) -> Result<Self> {
-        let _scope = defs::AllDim.enter();
-        self.reduce_truth(Some(dim), keepdim, true)
+        bind(primitives::AllDim, [self], (dim, keepdim))
     }
 
     /// Flatten selected values in logical row-major order after broadcasting.
     pub fn mask_select(&self, mask: &Self) -> Result<Self> {
-        let _scope = defs::MaskSelect.enter();
-        let (x, mask) = self.mask_pair(mask)?;
-        internal_kernel::mask_select(&x, &mask)
+        bind(primitives::MaskSelect, [self, mask], ())
     }
     /// Row-major nonzero coordinates as I64 `[hits, rank]`, including `[hits, 0]` for scalars.
     pub fn argwhere(&self) -> Result<Self> {
-        let _scope = defs::Argwhere.enter();
-        internal_kernel::argwhere(self)
+        bind(primitives::Argwhere, [self], ())
     }
 
     /// One I64 index vector per axis. A scalar has no axes.
     pub fn nonzero(&self) -> Result<Vec<Self>> {
-        let _scope = defs::Nonzero.enter();
-        let hits = self.argwhere()?;
-        (0..self.rank())
-            .map(|axis| hits.get_on_dim(1, axis))
-            .collect()
+        bind(primitives::Nonzero, [self], ())
     }
 
     /// Encode integer labels with F32 1/0 values on the last axis.
     pub fn one_hot(&self, num_classes: usize) -> Result<Self> {
-        let _scope = defs::OneHot.enter();
-        self.one_hot_fill(num_classes, -1, 1f32, 0f32, None)
+        bind(primitives::OneHot, [self], num_classes)
     }
 
     /// Encode with a selected output dtype, insertion axis and optional ignored label.
@@ -177,29 +148,11 @@ impl Tensor {
         dtype: DType,
         ignore_index: Option<i64>,
     ) -> Result<Self> {
-        let _scope = defs::OneHotAs.enter();
-        macro_rules! encode {
-            ($ty:ty) => {
-                self.one_hot_fill(
-                    num_classes,
-                    dim,
-                    <$ty as crate::tensor::RangeElement>::one(),
-                    <$ty as crate::tensor::RangeElement>::zero(),
-                    ignore_index,
-                )
-            };
-        }
-        match dtype {
-            DType::U8 => encode!(u8),
-            DType::U32 => encode!(u32),
-            DType::I16 => encode!(i16),
-            DType::I32 => encode!(i32),
-            DType::I64 => encode!(i64),
-            DType::F16 => encode!(half::f16),
-            DType::BF16 => encode!(half::bf16),
-            DType::F32 => encode!(f32),
-            DType::F64 => encode!(f64),
-        }
+        bind(
+            primitives::OneHotAs,
+            [self],
+            (num_classes, dim, dtype, ignore_index),
+        )
     }
 
     /// Insert a class axis. Ignored labels leave every class at the off value.
@@ -211,39 +164,11 @@ impl Tensor {
         off_value: T,
         ignore_index: Option<i64>,
     ) -> Result<Self> {
-        let _scope = defs::OneHotFill.enter();
-        if !self.dtype().is_int() {
-            return Err(Error::UnsupportedDTypeForOp {
-                op: "one_hot",
-                dtype: self.dtype(),
-            });
-        }
-        if num_classes == 0 {
-            return Err(Error::InvalidClassCount { num_classes });
-        }
-        let axis = self.normalize_insert_axis(dim)?;
-        let mut shape = self.dims().to_vec();
-        shape.insert(axis, num_classes);
-        let shape = Shape::from(shape);
-        let count = shape.checked_elem_count()?;
-        // Initialize the final aligned allocation once. Each label updates
-        // one private slot before publishing the immutable tensor.
-        let mut output = self
-            .device()
-            .storage_from_exact_writer::<T, _>(count, |out| {
-                out.extend_repeated(off_value, count)
-            })?;
-        if count != 0 {
-            let stride = crate::tensor::checked_element_count(&self.dims()[axis..])?;
-            let outer_stride = num_classes * stride;
-            let values = output.as_mut_slice::<T>()?;
-            internal_kernel::visit_labels(self, num_classes, ignore_index, |i, label| {
-                let outer = i / stride;
-                let inner = i % stride;
-                values[outer * outer_stride + label * stride + inner] = on_value;
-            })?;
-        }
-        Self::from_exact_owned_storage(output, shape)
+        bind(
+            primitives::OneHotFill,
+            [self],
+            (num_classes, dim, on_value, off_value, ignore_index),
+        )
     }
 
     fn close_inputs(
@@ -276,18 +201,271 @@ impl Tensor {
 
     /// Compare with a relative tolerance scaled by the right-hand magnitude.
     pub fn is_close(&self, other: &Self, rtol: f64, atol: f64, equal_nan: bool) -> Result<Self> {
-        let _scope = defs::IsClose.enter();
-        let (a, b, tol) = self.close_inputs(other, rtol, atol, equal_nan)?;
-        Self::from_exact_writer(a.shape().clone(), a.device(), |out| {
-            internal_kernel::compare_close(&a, &b, tol, Some(out))?;
-            Ok(())
-        })
+        bind(primitives::IsClose, [self, other], (rtol, atol, equal_nan))
     }
 
     /// Stop at the first mismatch. Empty broadcasts compare equal.
     pub fn all_close(&self, other: &Self, rtol: f64, atol: f64, equal_nan: bool) -> Result<bool> {
-        let _scope = defs::AllClose.enter();
-        let (a, b, tol) = self.close_inputs(other, rtol, atol, equal_nan)?;
+        bind(primitives::AllClose, [self, other], (rtol, atol, equal_nan))
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::IsNan {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        internal_kernel::classify(this, Classification::Nan)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::IsInf {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        internal_kernel::classify(this, Classification::Infinite)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::IsFinite {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        internal_kernel::classify(this, Classification::Finite)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ContainsNan {
+    type Output = bool;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        internal_kernel::contains_nan(this)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (f64, Option<f64>, Option<f64>)> for primitives::NanToNum {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (nan, posinf, neginf): (f64, Option<f64>, Option<f64>),
+    ) -> Result<Self::Output> {
+        if this.dtype().is_int() {
+            return Ok(this.clone());
+        }
+        internal_kernel::nan_to_num(this, nan, posinf, neginf)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::LogicalNot {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        if this.dtype() != DType::U8 {
+            return Err(Error::UnexpectedDType {
+                expected: DType::U8,
+                actual: this.dtype(),
+            });
+        }
+        this.eq_scalar(0u8)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::LogicalAnd {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        this.logical(rhs, Logic::And)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::LogicalOr {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        this.logical(rhs, Logic::Or)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::LogicalXor {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        this.logical(rhs, Logic::Xor)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Any {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        this.reduce_truth(None, false, false)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::All {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        this.reduce_truth(None, false, true)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::AnyDim {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
+        this.reduce_truth(Some(dim), keepdim, false)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, bool)> for primitives::AllDim {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
+        this.reduce_truth(Some(dim), keepdim, true)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::MaskSelect {
+    type Output = Tensor;
+
+    fn eager(self, [this, mask]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        let (x, mask) = this.mask_pair(mask)?;
+        internal_kernel::mask_select(&x, &mask)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Argwhere {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        internal_kernel::argwhere(this)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Nonzero {
+    type Output = Vec<Tensor>;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        let hits = this.argwhere()?;
+        (0..this.rank())
+            .map(|axis| hits.get_on_dim(1, axis))
+            .collect()
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], usize> for primitives::OneHot {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], num_classes: usize) -> Result<Self::Output> {
+        this.one_hot_fill(num_classes, -1, 1f32, 0f32, None)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, isize, DType, Option<i64>)> for primitives::OneHotAs {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (num_classes, dim, dtype, ignore_index): (usize, isize, DType, Option<i64>),
+    ) -> Result<Self::Output> {
+        macro_rules! encode {
+            ($ty:ty) => {
+                this.one_hot_fill(
+                    num_classes,
+                    dim,
+                    <$ty as crate::tensor::RangeElement>::one(),
+                    <$ty as crate::tensor::RangeElement>::zero(),
+                    ignore_index,
+                )
+            };
+        }
+        match dtype {
+            DType::U8 => encode!(u8),
+            DType::U32 => encode!(u32),
+            DType::I16 => encode!(i16),
+            DType::I32 => encode!(i32),
+            DType::I64 => encode!(i64),
+            DType::F16 => encode!(half::f16),
+            DType::BF16 => encode!(half::bf16),
+            DType::F32 => encode!(f32),
+            DType::F64 => encode!(f64),
+        }
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], (usize, isize, T, T, Option<i64>)>
+    for primitives::OneHotFill
+{
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (num_classes, dim, on_value, off_value, ignore_index): (usize, isize, T, T, Option<i64>),
+    ) -> Result<Self::Output> {
+        if !this.dtype().is_int() {
+            return Err(Error::UnsupportedDTypeForOp {
+                op: "one_hot",
+                dtype: this.dtype(),
+            });
+        }
+        if num_classes == 0 {
+            return Err(Error::InvalidClassCount { num_classes });
+        }
+        let axis = this.normalize_insert_axis(dim)?;
+        let mut shape = this.dims().to_vec();
+        shape.insert(axis, num_classes);
+        let shape = Shape::from(shape);
+        let count = shape.checked_elem_count()?;
+        // Initialize the final aligned allocation once. Each label updates
+        // one private slot before publishing the immutable tensor.
+        let mut output = this
+            .device()
+            .storage_from_exact_writer::<T, _>(count, |out| {
+                out.extend_repeated(off_value, count)
+            })?;
+        if count != 0 {
+            let stride = crate::tensor::checked_element_count(&this.dims()[axis..])?;
+            let outer_stride = num_classes * stride;
+            let values = output.as_mut_slice::<T>()?;
+            internal_kernel::visit_labels(this, num_classes, ignore_index, |i, label| {
+                let outer = i / stride;
+                let inner = i % stride;
+                values[outer * outer_stride + label * stride + inner] = on_value;
+            })?;
+        }
+        Tensor::from_exact_owned_storage(output, shape)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], (f64, f64, bool)> for primitives::IsClose {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, other]: [&Tensor; 2],
+        (rtol, atol, equal_nan): (f64, f64, bool),
+    ) -> Result<Self::Output> {
+        let (a, b, tol) = this.close_inputs(other, rtol, atol, equal_nan)?;
+        Tensor::from_exact_writer(a.shape().clone(), a.device(), |out| {
+            internal_kernel::compare_close(&a, &b, tol, Some(out))?;
+            Ok(())
+        })
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], (f64, f64, bool)> for primitives::AllClose {
+    type Output = bool;
+
+    fn eager(
+        self,
+        [this, other]: [&Tensor; 2],
+        (rtol, atol, equal_nan): (f64, f64, bool),
+    ) -> Result<Self::Output> {
+        let (a, b, tol) = this.close_inputs(other, rtol, atol, equal_nan)?;
         internal_kernel::compare_close(&a, &b, tol, None)
     }
 }

@@ -40,11 +40,20 @@ macro_rules! numeric_ops {
             $(
                 #[doc = concat!("Apply [`Self::", stringify!($pair), "`] with a scalar in the input dtype.")]
                 pub fn $scalar<T: TensorElement>(&self, value: T) -> Result<Self> {
-                    let _scope = defs::$ps.enter();
-                    self.$pair(&Self::full(value, (), self.device())?)
+                    $crate::bind($crate::primitives::$ps, [self], value)
                 }
             )+
         }
+        $(
+            impl<T: TensorElement> $crate::PrimitiveOp<[&Tensor; 1], T> for $crate::primitives::$ps {
+                type Output = Tensor;
+
+                #[inline]
+                fn eager(self, [x]: [&Tensor; 1], value: T) -> Result<Self::Output> {
+                    x.$pair(&Tensor::full(value, (), x.device())?)
+                }
+            }
+        )+
     };
 }
 
@@ -90,7 +99,19 @@ numeric_ops! {
 impl Tensor {
     /// Scale negative values by `negative_slope`.
     pub fn leaky_relu(&self, negative_slope: f64) -> Result<Self> {
-        let _scope = defs::LeakyRelu.enter();
-        crate::tensor::ops::typed::execute::<markers::LeakyRelu>([self], negative_slope)
+        crate::bind(crate::primitives::LeakyRelu, [self], negative_slope)
+    }
+}
+
+impl crate::PrimitiveOp<[&crate::Tensor; 1], f64> for crate::primitives::LeakyRelu {
+    type Output = crate::Tensor;
+
+    #[inline]
+    fn eager(
+        self,
+        [this]: [&crate::Tensor; 1],
+        negative_slope: f64,
+    ) -> crate::Result<Self::Output> {
+        crate::tensor::ops::typed::execute::<markers::LeakyRelu>([this], negative_slope)
     }
 }

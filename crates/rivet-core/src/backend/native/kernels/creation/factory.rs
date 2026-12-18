@@ -2,6 +2,7 @@
 use crate::backend::native::adapter::invalid_params;
 use crate::tensor::ops::with_op_scalar;
 use crate::{OpParams, OpScalar, Tensor};
+use crate::{PrimitiveOp, primitives};
 
 // Match all endpoints together, without converting through f64.
 macro_rules! endpoints {
@@ -27,34 +28,34 @@ macro_rules! endpoints {
 cpu_kernels! { KERNELS;
     ALL => [
         Full: Factory(|[], OpParams::Full { value, shape, device }, None|
-            with_op_scalar!(*value, |v| Tensor::full(v, shape, device))),
+            with_op_scalar!(*value, |v| primitives::Full.eager((), (v, shape, device)))),
         Arange: Factory(|[], OpParams::Arange { start, end, step: None, device }, None, id|
             endpoints!(id, *start, *end, None::<OpScalar>, |a, b, _s|
-                Tensor::arange(a, b, device))),
+                primitives::Arange.eager((), (a, b, device)))),
         FullLike: Factory(|[x], OpParams::Scalar(v), None|
-            with_op_scalar!(*v, |v| x.full_like(v))),
+            with_op_scalar!(*v, |v| primitives::FullLike.eager([x], v))),
         Eye: Factory(|[], OpParams::Eye { rows, cols, diagonal, dtype, device }, None|
-            Tensor::eye(*rows, *cols, *diagonal, *dtype, device)),
+            primitives::Eye.eager((), (*rows, *cols, *diagonal, *dtype, device))),
         Linspace: Factory(|[], OpParams::Linspace { start, end, steps, endpoint, device }, None, id|
             endpoints!(id, *start, *end, None::<OpScalar>, |a, b, _s|
-                Tensor::linspace(a, b, *steps, *endpoint, device))),
+                primitives::Linspace.eager((), (a, b, *steps, *endpoint, device)))),
         RandPerm: Factory(|[], OpParams::RandPerm { n, device }, Some(rng)|
             Tensor::cpu_randperm(*n, device, rng)),
         TrilMask: Factory(|[], OpParams::TriangleMask { shape, diagonal, device }, None|
-            Tensor::tril_mask(shape, *diagonal, device)),
+            primitives::TrilMask.eager((), (shape, *diagonal, device))),
         TriuMask: Factory(|[], OpParams::TriangleMask { shape, diagonal, device }, None|
-            Tensor::triu_mask(shape, *diagonal, device)),
+            primitives::TriuMask.eager((), (shape, *diagonal, device))),
         Zeros: Factory(|[], OpParams::Factory { shape, dtype, device }, None|
-            Tensor::zeros(shape, *dtype, device)),
+            primitives::Zeros.eager((), (shape, *dtype, device))),
         Ones: Factory(|[], OpParams::Factory { shape, dtype, device }, None|
-            Tensor::ones(shape, *dtype, device)),
+            primitives::Ones.eager((), (shape, *dtype, device))),
         ZerosLike: Factory(|[x], OpParams::None, None|
-            x.zeros_like()),
+            primitives::ZerosLike.eager([x], ())),
         OnesLike: Factory(|[x], OpParams::None, None|
-            x.ones_like()),
+            primitives::OnesLike.eager([x], ())),
         ArangeStep: Factory(|[], OpParams::Arange { start, end, step: Some(step), device }, None, id|
             endpoints!(id, *start, *end, Some(*step), |a, b, s|
-                Tensor::arange_step(a, b, s.ok_or_else(|| invalid_params(id))?, device))),
+                primitives::ArangeStep.eager((), (a, b, s.ok_or_else(|| invalid_params(id))?, device)))),
         CartesianGrid: Composite,
     ],
     INTEGERS => [
@@ -71,6 +72,6 @@ cpu_kernels! { KERNELS;
         RandnLike: Factory(|[x], OpParams::None, Some(rng)|
             Tensor::cpu_randn(x.shape(), x.dtype(), x.device(), rng)),
         Logspace: Factory(|[], OpParams::Logspace { start, end, steps, base, endpoint, dtype, device }, None|
-            Tensor::logspace(*start, *end, *steps, *base, *endpoint, *dtype, device)),
+            primitives::Logspace.eager((), (*start, *end, *steps, *base, *endpoint, *dtype, device))),
     ],
 }

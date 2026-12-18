@@ -3,6 +3,7 @@ use crate::tensor::Tensor;
 use crate::tensor::checked_element_count;
 use crate::tensor::ops::internal_kernel::feature_norm;
 use crate::{Error, Result};
+use crate::{PrimitiveOp, bind, primitives};
 use std::collections::{BTreeMap, BTreeSet};
 
 crate::tensor::ops::define_ops! { Contractions;
@@ -44,83 +45,18 @@ impl Tensor {
     /// Contract ordered pairs of equally sized axes. The left free axes precede
     /// the right free axes, in their respective original orders.
     pub fn tensordot(&self, rhs: &Self, left: &[isize], right: &[isize]) -> Result<Self> {
-        let _scope = defs::Tensordot.enter();
-        check_float(self, "tensordot")?;
-        check_peer(self, rhs)?;
-        if left.len() != right.len() {
-            return Err(invalid("tensordot", "axis lists must have equal lengths"));
-        }
-        let a = self.normalize_axes(left)?;
-        let b = rhs.normalize_axes(right)?;
-        let mut labels: Vec<_> = (self.rank()..self.rank() + rhs.rank()).collect();
-        for (&i, &j) in a.iter().zip(&b) {
-            if self.dims()[i] != rhs.dims()[j] {
-                return Err(invalid(
-                    "tensordot",
-                    "contracted dimensions must have equal lengths",
-                ));
-            }
-            labels[j] = i;
-        }
-        let lhs = Term {
-            tensor: self.clone(),
-            labels: (0..self.rank()).collect(),
-        };
-        let rhs = Term {
-            tensor: rhs.clone(),
-            labels,
-        };
-        Ok(lhs.contract(rhs, &BTreeSet::new())?.tensor)
+        bind(primitives::Tensordot, [self, rhs], (left, right))
     }
 
     /// Contract the final `count` axes of self with the first `count` axes of rhs.
     pub fn tensordot_axes(&self, rhs: &Self, count: usize) -> Result<Self> {
-        let _scope = defs::TensordotAxes.enter();
-        if count > self.rank().min(rhs.rank()) {
-            return Err(invalid("tensordot", "axis count exceeds operand rank"));
-        }
-        let left: Vec<_> = (self.rank() - count..self.rank())
-            .map(|d| d as isize)
-            .collect();
-        let right: Vec<_> = (0..count).map(|d| d as isize).collect();
-        self.tensordot(rhs, &left, &right)
+        bind(primitives::TensordotAxes, [self, rhs], count)
     }
 
     /// Einstein summation with ASCII labels, optional ellipses and explicit
     /// or implicit output. Repeated labels on one operand select its diagonal.
     pub fn einsum(equation: &str, operands: &[&Self]) -> Result<Self> {
-        let _scope = defs::Einsum.enter();
-        let first = *operands.first().ok_or(Error::EmptyTensorList)?;
-        check_float(first, "einsum")?;
-        let (terms, output) = parse(equation, operands)?;
-        let mut remaining = BTreeMap::new();
-        for term in &terms {
-            for label in &term.labels {
-                *remaining.entry(*label).or_insert(0usize) += 1;
-            }
-        }
-        // Reduce axes as soon as their last use has been reached. Singleton
-        // terms such as "ii->i" remain zero-copy through the final reorder.
-        let mut current: Option<Term> = None;
-        for term in terms {
-            for label in &term.labels {
-                *remaining.get_mut(label).expect("input label counted") -= 1;
-            }
-            let keep: BTreeSet<_> = output
-                .iter()
-                .copied()
-                .chain(remaining.iter().filter_map(|(&k, &v)| (v > 0).then_some(k)))
-                .collect();
-            current = Some(match current {
-                None => term.sum_unused(&keep)?,
-                Some(lhs) => {
-                    let mut required = keep.clone();
-                    required.extend(&lhs.labels);
-                    lhs.contract(term.sum_unused(&required)?, &keep)?
-                }
-            });
-        }
-        current.ok_or(Error::EmptyTensorList)?.reorder(&output)
+        bind(primitives::Einsum, operands, equation)
     }
 
     /// Normalize trailing features using population variance and optional
@@ -132,8 +68,11 @@ impl Tensor {
         bias: Option<&Self>,
         eps: f64,
     ) -> Result<Self> {
-        let _scope = defs::LayerNorm.enter();
-        self.normalize_features(normalized_shape, weight, bias, eps, true)
+        bind(
+            primitives::LayerNorm,
+            (self, weight, bias),
+            (normalized_shape, eps),
+        )
     }
 
     /// Divide trailing features by sqrt(mean(x²) + eps), then apply weight.
@@ -143,8 +82,7 @@ impl Tensor {
         weight: Option<&Self>,
         eps: f64,
     ) -> Result<Self> {
-        let _scope = defs::RmsNorm.enter();
-        self.normalize_features(normalized_shape, weight, None, eps, false)
+        bind(primitives::RmsNorm, (self, weight), (normalized_shape, eps))
     }
 
     fn normalize_features(
@@ -468,4 +406,120 @@ fn parse_labels<T>(
             .collect()
     };
     Ok((output, sizes))
+}
+
+impl PrimitiveOp<[&Tensor; 2], (&[isize], &[isize])> for primitives::Tensordot {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, rhs]: [&Tensor; 2],
+        (left, right): (&[isize], &[isize]),
+    ) -> Result<Self::Output> {
+        check_float(this, "tensordot")?;
+        check_peer(this, rhs)?;
+        if left.len() != right.len() {
+            return Err(invalid("tensordot", "axis lists must have equal lengths"));
+        }
+        let a = this.normalize_axes(left)?;
+        let b = rhs.normalize_axes(right)?;
+        let mut labels: Vec<_> = (this.rank()..this.rank() + rhs.rank()).collect();
+        for (&i, &j) in a.iter().zip(&b) {
+            if this.dims()[i] != rhs.dims()[j] {
+                return Err(invalid(
+                    "tensordot",
+                    "contracted dimensions must have equal lengths",
+                ));
+            }
+            labels[j] = i;
+        }
+        let lhs = Term {
+            tensor: this.clone(),
+            labels: (0..this.rank()).collect(),
+        };
+        let rhs = Term {
+            tensor: rhs.clone(),
+            labels,
+        };
+        Ok(lhs.contract(rhs, &BTreeSet::new())?.tensor)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], usize> for primitives::TensordotAxes {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], count: usize) -> Result<Self::Output> {
+        if count > this.rank().min(rhs.rank()) {
+            return Err(invalid("tensordot", "axis count exceeds operand rank"));
+        }
+        let left: Vec<_> = (this.rank() - count..this.rank())
+            .map(|d| d as isize)
+            .collect();
+        let right: Vec<_> = (0..count).map(|d| d as isize).collect();
+        this.tensordot(rhs, &left, &right)
+    }
+}
+
+impl PrimitiveOp<&[&Tensor], &str> for primitives::Einsum {
+    type Output = Tensor;
+
+    fn eager(self, operands: &[&Tensor], equation: &str) -> Result<Self::Output> {
+        let first = *operands.first().ok_or(Error::EmptyTensorList)?;
+        check_float(first, "einsum")?;
+        let (terms, output) = parse(equation, operands)?;
+        let mut remaining = BTreeMap::new();
+        for term in &terms {
+            for label in &term.labels {
+                *remaining.entry(*label).or_insert(0usize) += 1;
+            }
+        }
+        // Reduce axes as soon as their last use has been reached. Singleton
+        // terms such as "ii->i" remain zero-copy through the final reorder.
+        let mut current: Option<Term> = None;
+        for term in terms {
+            for label in &term.labels {
+                *remaining.get_mut(label).expect("input label counted") -= 1;
+            }
+            let keep: BTreeSet<_> = output
+                .iter()
+                .copied()
+                .chain(remaining.iter().filter_map(|(&k, &v)| (v > 0).then_some(k)))
+                .collect();
+            current = Some(match current {
+                None => term.sum_unused(&keep)?,
+                Some(lhs) => {
+                    let mut required = keep.clone();
+                    required.extend(&lhs.labels);
+                    lhs.contract(term.sum_unused(&required)?, &keep)?
+                }
+            });
+        }
+        current.ok_or(Error::EmptyTensorList)?.reorder(&output)
+    }
+}
+
+impl PrimitiveOp<(&Tensor, Option<&Tensor>, Option<&Tensor>), (&[usize], f64)>
+    for primitives::LayerNorm
+{
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (this, weight, bias): (&Tensor, Option<&Tensor>, Option<&Tensor>),
+        (normalized_shape, eps): (&[usize], f64),
+    ) -> Result<Self::Output> {
+        this.normalize_features(normalized_shape, weight, bias, eps, true)
+    }
+}
+
+impl PrimitiveOp<(&Tensor, Option<&Tensor>), (&[usize], f64)> for primitives::RmsNorm {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        (this, weight): (&Tensor, Option<&Tensor>),
+        (normalized_shape, eps): (&[usize], f64),
+    ) -> Result<Self::Output> {
+        this.normalize_features(normalized_shape, weight, None, eps, false)
+    }
 }

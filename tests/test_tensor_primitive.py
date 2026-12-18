@@ -46,3 +46,18 @@ def test_random_and_exclusive_bindings():
     assert calls == ["swap"]
     assert dest.into_tensor().numpy().tolist() == [0, 0, 0]
     assert peer.into_tensor().numpy().tolist() == [1, 1, 1]
+
+
+def test_bind_nested_error_restores_outer_transform():
+    x = Tensor.ones((2, 3))
+
+    def run():
+        with pytest.raises(ValueError, match="invalid dimension"):
+            Primitive("transpose").bind([x], dim1=0, dim2=3)
+        _, inner = Primitive.record(lambda: x.mul(x))
+        assert inner == ["mul"]
+        return x.square()
+
+    result, calls = Primitive.record(run)
+    assert calls == ["transpose", "square"]
+    np.testing.assert_array_equal(result.numpy(), x.numpy())

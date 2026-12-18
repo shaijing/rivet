@@ -16,6 +16,17 @@ macro_rules! register_ops {
         #[repr(u16)]
         pub enum OpId { $($id = $slot),+ }
 
+        /// Zero-sized typed operations for [`crate::bind`].
+        pub mod primitives {
+            $(
+                #[derive(Clone, Copy, Debug)]
+                pub struct $id;
+                impl crate::PrimitiveId for $id {
+                    fn id(&self) -> crate::OpId { crate::OpId::$id }
+                }
+            )+
+        }
+
         const COUNT: usize = [$(stringify!($id)),+].len();
         pub static PRIMITIVES: [Primitive; COUNT] = {
             let declarations = [$($family::defs::$id),+];

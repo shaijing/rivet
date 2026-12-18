@@ -1,18 +1,19 @@
 //! Storage conversion, copying and device transfers.
 use crate::OpParams;
+use crate::{PrimitiveOp, primitives};
 
 cpu_kernels! { KERNELS;
     ALL => [
-        Copy: Structured(unary, copy),
-        Cast: Structured(cast, to_dtype),
+        Copy: Structured(unary),
+        Cast: Structured(cast),
         CopyManyTo: Output(|xs, OpParams::Device(device)|
-            xs.iter().map(|x| x.copy_to(device)).collect::<crate::Result<Vec<_>>>()),
-        Contiguous: Structured(unary, contiguous),
-        ForceContiguous: Structured(unary, force_contiguous),
+            xs.iter().map(|x| primitives::CopyTo.eager([x], device)).collect::<crate::Result<Vec<_>>>()),
+        Contiguous: Structured(unary),
+        ForceContiguous: Structured(unary),
         ToDevice: Structured(|[x], OpParams::Device(device), _shape|
-            x.to_device(device)),
+            primitives::ToDevice.eager([x], device)),
         CopyTo: Structured(|[x], OpParams::Device(device), _shape|
-            x.copy_to(device)),
+            primitives::CopyTo.eager([x], device)),
         Roll: Composite,
         Repeat: Composite,
         Flatten: Composite,

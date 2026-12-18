@@ -1,5 +1,6 @@
 use crate::tensor::Tensor;
 use crate::{DType, Device, Result};
+use crate::{PrimitiveOp, bind, primitives};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Convert;
@@ -34,66 +35,115 @@ impl Tensor {
     /// Calling this with the same logical device keeps the existing shared
     /// storage, matching the cheap-view behavior of the tensor API.
     pub fn to_device(&self, device: &Device) -> Result<Self> {
-        let _scope = defs::ToDevice.enter();
-        if self.device().same_device(device) {
-            return Ok(self.clone());
-        }
-
-        self.copy_to(device)
+        bind(primitives::ToDevice, [self], device)
     }
 
     /// Copy the logical elements to independent contiguous storage, including
     /// when the target is the current device.
     pub fn copy_to(&self, device: &Device) -> Result<Self> {
-        let _scope = defs::CopyTo.enter();
-        let storage = self.storage().to_device(self.layout(), device)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+        bind(primitives::CopyTo, [self], device)
     }
 
     /// Copy a batch synchronously in input order. Each output owns its storage.
     pub fn copy_many_to(tensors: &[Self], device: &Device) -> Result<Vec<Self>> {
-        let _scope = defs::CopyManyTo.enter();
-        tensors
-            .iter()
-            .map(|tensor| tensor.copy_to(device))
-            .collect()
+        bind(primitives::CopyManyTo, tensors, device)
     }
 
     /// Copies the complete backing allocation and preserves this view's layout.
     pub fn copy(&self) -> Result<Self> {
-        let _scope = defs::Copy.enter();
-        let storage = self.storage().try_clone(self.layout())?;
-        Self::from_parts_checked(
-            Arc::new(storage),
-            self.layout().to_owned(),
-            self.dtype(),
-            self.device().clone(),
-        )
+        bind(primitives::Copy, [self], ())
     }
 
     /// Returns this handle for contiguous tensors, otherwise materializes the
     /// logical row-major order into exactly-sized storage.
     pub fn contiguous(&self) -> Result<Self> {
-        let _scope = defs::Contiguous.enter();
-        if self.is_contiguous() {
-            return Ok(self.clone());
-        }
-        self.copy_to(self.device())
+        bind(primitives::Contiguous, [self], ())
     }
 
     /// Materializes the logical tensor into a new contiguous allocation even
     /// when the input is already contiguous.
     pub fn force_contiguous(&self) -> Result<Self> {
-        let _scope = defs::ForceContiguous.enter();
-        self.copy_to(self.device())
+        bind(primitives::ForceContiguous, [self], ())
     }
 
     pub fn to_dtype(&self, dtype: DType) -> Result<Self> {
-        let _scope = defs::Cast.enter();
-        if dtype == self.dtype() {
-            return Ok(self.clone());
+        bind(primitives::Cast, [self], dtype)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], &Device> for primitives::ToDevice {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], device: &Device) -> Result<Self::Output> {
+        if this.device().same_device(device) {
+            return Ok(this.clone());
         }
-        let storage = self.storage().to_dtype(self.layout(), dtype)?;
-        Self::from_exact_owned_storage(storage, self.shape().clone())
+
+        this.copy_to(device)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], &Device> for primitives::CopyTo {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], device: &Device) -> Result<Self::Output> {
+        let storage = this.storage().to_device(this.layout(), device)?;
+        Tensor::from_exact_owned_storage(storage, this.shape().clone())
+    }
+}
+
+impl PrimitiveOp<&[Tensor], &Device> for primitives::CopyManyTo {
+    type Output = Vec<Tensor>;
+
+    fn eager(self, tensors: &[Tensor], device: &Device) -> Result<Self::Output> {
+        tensors
+            .iter()
+            .map(|tensor| tensor.copy_to(device))
+            .collect()
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Copy {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        let storage = this.storage().try_clone(this.layout())?;
+        Tensor::from_parts_checked(
+            Arc::new(storage),
+            this.layout().to_owned(),
+            this.dtype(),
+            this.device().clone(),
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::Contiguous {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        if this.is_contiguous() {
+            return Ok(this.clone());
+        }
+        this.copy_to(this.device())
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ForceContiguous {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        this.copy_to(this.device())
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], DType> for primitives::Cast {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], dtype: DType) -> Result<Self::Output> {
+        if dtype == this.dtype() {
+            return Ok(this.clone());
+        }
+        let storage = this.storage().to_dtype(this.layout(), dtype)?;
+        Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }

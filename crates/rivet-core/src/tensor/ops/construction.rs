@@ -1,6 +1,7 @@
 use crate::Storage;
 use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorRepr, TensorSpec};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
+use crate::{PrimitiveOp, bind, primitives};
 use std::ops::Add;
 use std::sync::Arc;
 
@@ -254,22 +255,14 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
-        let _scope = defs::Zeros.enter();
-        let shape = shape.into();
-        let expected = shape.checked_elem_count()?;
-        let storage = device.zeros(&shape, dtype)?;
-        Self::from_counted_storage(storage, shape, expected)
+        bind(primitives::Zeros, (), (shape, dtype, device))
     }
 
     pub fn ones<S>(shape: S, dtype: DType, device: &Device) -> Result<Self>
     where
         S: Into<Shape>,
     {
-        let _scope = defs::Ones.enter();
-        let shape = shape.into();
-        let expected = shape.checked_elem_count()?;
-        let storage = device.ones(&shape, dtype)?;
-        Self::from_counted_storage(storage, shape, expected)
+        bind(primitives::Ones, (), (shape, dtype, device))
     }
 
     /// Creates a tensor filled with one scalar value.
@@ -278,12 +271,7 @@ impl Tensor {
         D: TensorElement,
         S: Into<Shape>,
     {
-        let _scope = defs::Full.enter();
-        let shape = shape.into();
-        let count = shape.checked_elem_count()?;
-        let storage =
-            device.storage_from_exact_writer(count, |out| out.extend_repeated(value, count))?;
-        Self::from_counted_storage(storage, shape, count)
+        bind(primitives::Full, (), (value, shape, device))
     }
 
     /// Creates a one-dimensional tensor from an iterator.
@@ -371,8 +359,7 @@ impl Tensor {
     where
         D: RangeElement,
     {
-        let _scope = defs::Arange.enter();
-        Self::arange_step(start, end, D::one(), device)
+        bind(primitives::Arange, (), (start, end, device))
     }
 
     /// Creates values in a half-open range using an explicit step.
@@ -380,14 +367,75 @@ impl Tensor {
     where
         D: RangeElement,
     {
-        let _scope = defs::ArangeStep.enter();
+        bind(primitives::ArangeStep, (), (start, end, step, device))
+    }
+
+    /// Creates a tensor filled with zeros and matching this tensor's shape,
+    /// dtype, and device.
+    pub fn zeros_like(&self) -> Result<Self> {
+        bind(primitives::ZerosLike, [self], ())
+    }
+
+    /// Creates a tensor filled with ones and matching this tensor's shape,
+    /// dtype, and device.
+    pub fn ones_like(&self) -> Result<Self> {
+        bind(primitives::OnesLike, [self], ())
+    }
+}
+
+impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device)> for primitives::Zeros {
+    type Output = Tensor;
+
+    fn eager(self, (): (), (shape, dtype, device): (S, DType, &Device)) -> Result<Self::Output> {
+        let shape = shape.into();
+        let expected = shape.checked_elem_count()?;
+        let storage = device.zeros(&shape, dtype)?;
+        Tensor::from_counted_storage(storage, shape, expected)
+    }
+}
+
+impl<S: Into<Shape>> PrimitiveOp<(), (S, DType, &Device)> for primitives::Ones {
+    type Output = Tensor;
+
+    fn eager(self, (): (), (shape, dtype, device): (S, DType, &Device)) -> Result<Self::Output> {
+        let shape = shape.into();
+        let expected = shape.checked_elem_count()?;
+        let storage = device.ones(&shape, dtype)?;
+        Tensor::from_counted_storage(storage, shape, expected)
+    }
+}
+
+impl<D: TensorElement, S: Into<Shape>> PrimitiveOp<(), (D, S, &Device)> for primitives::Full {
+    type Output = Tensor;
+
+    fn eager(self, (): (), (value, shape, device): (D, S, &Device)) -> Result<Self::Output> {
+        let shape = shape.into();
+        let count = shape.checked_elem_count()?;
+        let storage =
+            device.storage_from_exact_writer(count, |out| out.extend_repeated(value, count))?;
+        Tensor::from_counted_storage(storage, shape, count)
+    }
+}
+
+impl<D: RangeElement> PrimitiveOp<(), (D, D, &Device)> for primitives::Arange {
+    type Output = Tensor;
+
+    fn eager(self, (): (), (start, end, device): (D, D, &Device)) -> Result<Self::Output> {
+        Tensor::arange_step(start, end, D::one(), device)
+    }
+}
+
+impl<D: RangeElement> PrimitiveOp<(), (D, D, D, &Device)> for primitives::ArangeStep {
+    type Output = Tensor;
+
+    fn eager(self, (): (), (start, end, step, device): (D, D, D, &Device)) -> Result<Self::Output> {
         if step == D::zero() {
             return Err(Error::InvalidRangeStep);
         }
 
         if let Some(len) = D::range_len(start, end, step)? {
             let mut current = start;
-            return Self::from_exact_writer(len, device, |output| {
+            return Tensor::from_exact_writer(len, device, |output| {
                 for _ in 0..len {
                     output.write_next(current)?;
                     current = current.checked_add(step).ok_or(Error::RangeOverflow)?;
@@ -412,20 +460,22 @@ impl Tensor {
         }
 
         let len = values.len();
-        Self::from_vec(values, len, device)
+        Tensor::from_vec(values, len, device)
     }
+}
 
-    /// Creates a tensor filled with zeros and matching this tensor's shape,
-    /// dtype, and device.
-    pub fn zeros_like(&self) -> Result<Self> {
-        let _scope = defs::ZerosLike.enter();
-        Self::zeros(self.shape().clone(), self.dtype(), self.device())
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ZerosLike {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        Tensor::zeros(this.shape().clone(), this.dtype(), this.device())
     }
+}
 
-    /// Creates a tensor filled with ones and matching this tensor's shape,
-    /// dtype, and device.
-    pub fn ones_like(&self) -> Result<Self> {
-        let _scope = defs::OnesLike.enter();
-        Self::ones(self.shape().clone(), self.dtype(), self.device())
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::OnesLike {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        Tensor::ones(this.shape().clone(), this.dtype(), this.device())
     }
 }

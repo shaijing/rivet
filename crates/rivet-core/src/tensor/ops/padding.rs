@@ -1,5 +1,6 @@
 use crate::tensor::Tensor;
 use crate::{Error, ExactOutput, Result, Shape, TensorElement};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Padding;
     29: MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special, Structured;
@@ -25,10 +26,7 @@ impl Tensor {
     /// Pad trailing dimensions in axis order. Each pair is (before, after).
     /// Reflect widths must be strictly smaller than the padded dimension.
     pub fn pad(&self, padding: &[(usize, usize)], mode: PadMode) -> Result<Self> {
-        let _scope = defs::Pad.enter();
-        self.pad_impl(padding, mode, |shape, widths| {
-            crate::tensor::ops::internal_kernel::pad(self, shape, widths, mode)
-        })
+        bind(primitives::Pad, [self], (padding, mode))
     }
 
     /// Pad trailing dimensions with a scalar of the same dtype as the input.
@@ -37,16 +35,7 @@ impl Tensor {
         padding: &[(usize, usize)],
         value: T,
     ) -> Result<Self> {
-        let _scope = defs::PadConstant.enter();
-        if T::DTYPE != self.dtype() {
-            return Err(Error::UnexpectedDType {
-                expected: self.dtype(),
-                actual: T::DTYPE,
-            });
-        }
-        self.pad_impl(padding, PadMode::Zero, |shape, widths| {
-            crate::tensor::ops::internal_kernel::pad_constant(self, shape, widths, value)
-        })
+        bind(primitives::PadConstant, [self], (padding, value))
     }
 
     fn pad_impl(
@@ -117,26 +106,17 @@ impl Tensor {
     }
 
     pub fn pad_with_zeros(&self, dim: usize, left: usize, right: usize) -> Result<Self> {
-        let _scope = defs::PadWithZeros.enter();
-        self.pad_axis(dim, left, right, PadMode::Zero)
+        bind(primitives::PadWithZeros, [self], (dim, left, right))
     }
 
     pub fn pad_with_same(&self, dim: usize, left: usize, right: usize) -> Result<Self> {
-        let _scope = defs::PadWithSame.enter();
-        self.pad_axis(dim, left, right, PadMode::Edge)
+        bind(primitives::PadWithSame, [self], (dim, left, right))
     }
 
     /// Replace nonzero U8 mask positions. Both operands broadcast to the
     /// common shape. Only a scalar fill tensor is needed.
     pub fn mask_fill<T: TensorElement>(&self, mask: &Self, value: T) -> Result<Self> {
-        let _scope = defs::MaskFill.enter();
-        if self.dtype() != T::DTYPE {
-            return Err(Error::UnexpectedDType {
-                expected: self.dtype(),
-                actual: T::DTYPE,
-            });
-        }
-        mask.where_cond(&Self::full(value, (), self.device())?, self)
+        bind(primitives::MaskFill, [self, mask], value)
     }
 
     /// Stack tensors along a new leading axis, padding the end of each input
@@ -146,8 +126,7 @@ impl Tensor {
         sample_shape: &[usize],
         fill: T,
     ) -> Result<Self> {
-        let _scope = defs::StackPadded.enter();
-        Self::stack_padded_impl(tensors, sample_shape, fill, false)
+        bind(primitives::StackPadded, tensors, (sample_shape, fill))
     }
 
     pub(super) fn stack_padded_impl<T: TensorElement>(
@@ -257,6 +236,92 @@ impl<T: Copy> PadCopy<'_, T> {
             self.fill,
             (self.output_dims[axis] - length) * self.output_strides[axis],
         )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (&[(usize, usize)], PadMode)> for primitives::Pad {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (padding, mode): (&[(usize, usize)], PadMode),
+    ) -> Result<Self::Output> {
+        this.pad_impl(padding, mode, |shape, widths| {
+            crate::tensor::ops::internal_kernel::pad(this, shape, widths, mode)
+        })
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<[&Tensor; 1], (&[(usize, usize)], T)>
+    for primitives::PadConstant
+{
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (padding, value): (&[(usize, usize)], T),
+    ) -> Result<Self::Output> {
+        if T::DTYPE != this.dtype() {
+            return Err(Error::UnexpectedDType {
+                expected: this.dtype(),
+                actual: T::DTYPE,
+            });
+        }
+        this.pad_impl(padding, PadMode::Zero, |shape, widths| {
+            crate::tensor::ops::internal_kernel::pad_constant(this, shape, widths, value)
+        })
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::PadWithZeros {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, left, right): (usize, usize, usize),
+    ) -> Result<Self::Output> {
+        this.pad_axis(dim, left, right, PadMode::Zero)
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], (usize, usize, usize)> for primitives::PadWithSame {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this]: [&Tensor; 1],
+        (dim, left, right): (usize, usize, usize),
+    ) -> Result<Self::Output> {
+        this.pad_axis(dim, left, right, PadMode::Edge)
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<[&Tensor; 2], T> for primitives::MaskFill {
+    type Output = Tensor;
+
+    fn eager(self, [this, mask]: [&Tensor; 2], value: T) -> Result<Self::Output> {
+        if this.dtype() != T::DTYPE {
+            return Err(Error::UnexpectedDType {
+                expected: this.dtype(),
+                actual: T::DTYPE,
+            });
+        }
+        mask.where_cond(&Tensor::full(value, (), this.device())?, this)
+    }
+}
+
+impl<T: TensorElement> PrimitiveOp<&[&Tensor], (&[usize], T)> for primitives::StackPadded {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        tensors: &[&Tensor],
+        (sample_shape, fill): (&[usize], T),
+    ) -> Result<Self::Output> {
+        Tensor::stack_padded_impl(tensors, sample_shape, fill, false)
     }
 }
 

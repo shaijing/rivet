@@ -2,6 +2,7 @@ use crate::CpuStorageRef;
 use crate::Storage;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId};
 use crate::{DType, Error, LayoutRef, Result, TensorElement};
+use crate::{PrimitiveOp, bind, primitives};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Access;
@@ -346,8 +347,7 @@ impl Tensor {
     }
 
     pub fn flatten_all(&self) -> Result<Self> {
-        let _scope = defs::FlattenAll.enter();
-        self.reshape(vec![self.elem_count()])
+        bind(primitives::FlattenAll, [self], ())
     }
 
     pub(in crate::tensor) fn with_storage<R>(
@@ -392,4 +392,12 @@ fn logical_values<T: Copy>(values: &[T], layout: LayoutRef<'_>) -> Result<Vec<T>
         output.push(*values.get(index).ok_or(Error::StorageOutOfBounds)?);
     }
     Ok(output)
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::FlattenAll {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        this.reshape(vec![this.elem_count()])
+    }
 }

@@ -564,10 +564,12 @@ impl PyTensor {
             let g = g.cast::<crate::random::PyGenerator>()?.get();
             py.detach(|| {
                 let mut stream = g.lock()?;
-                Tensor::apply_with_rng(id, &xs, &params, &mut stream).map_err(input_error)
+                id.primitive()
+                    .bind_with_rng(&xs, &params, &mut stream)
+                    .map_err(input_error)
             })?
         } else {
-            py.detach(|| Tensor::apply(id, &xs, &params))
+            py.detach(|| id.primitive().bind(&xs, &params))
                 .map_err(input_error)?
         };
         match output {
@@ -894,7 +896,11 @@ impl PyExclusiveTensor {
         let empty = PyDict::new(py);
         let params = parameters(id, None, kwargs.unwrap_or(&empty), &mut Vec::new())?;
         let dest = self.0.as_mut().ok_or_else(consumed)?;
-        let mut apply = |operand| dest.apply(id, operand, &params).map_err(input_error);
+        let mut apply = |operand| {
+            id.primitive()
+                .bind_exclusive(dest, operand, &params)
+                .map_err(input_error)
+        };
         if let Some(y) = other.filter(|x| x.is_instance_of::<Self>()) {
             if !others.is_empty() {
                 return Err(PyValueError::new_err("expected one writable peer"));

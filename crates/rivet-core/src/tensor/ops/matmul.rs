@@ -1,4 +1,5 @@
 use crate::{Error, Result, Tensor};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Matmul;
     /// Computes a rank-2 matrix product using the CPU GEMM backend.
@@ -21,13 +22,20 @@ crate::tensor::ops::define_ops! { Matmul;
 impl Tensor {
     /// Performs strict matrix-vector multiplication: `[m, n] * [n] = [m]`.
     pub fn mv(&self, rhs: &Self) -> Result<Self> {
-        let _scope = defs::Mv.enter();
-        if self.rank() != 2 || rhs.rank() != 1 || self.dims()[1] != rhs.dims()[0] {
+        bind(primitives::Mv, [self, rhs], ())
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 2], ()> for primitives::Mv {
+    type Output = Tensor;
+
+    fn eager(self, [this, rhs]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
+        if this.rank() != 2 || rhs.rank() != 1 || this.dims()[1] != rhs.dims()[0] {
             return Err(Error::MatmulShapeMismatch {
-                lhs: self.dims().to_vec(),
+                lhs: this.dims().to_vec(),
                 rhs: rhs.dims().to_vec(),
             });
         }
-        self.matmul(&rhs.unsqueeze(1)?)?.squeeze(1)
+        this.matmul(&rhs.unsqueeze(1)?)?.squeeze(1)
     }
 }

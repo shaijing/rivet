@@ -4,6 +4,7 @@ use super::element::ReduceElement;
 use crate::tensor::ops::internal_kernel::coordinate;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Error, Result, Shape};
+use crate::{PrimitiveOp, bind, primitives};
 
 crate::tensor::ops::define_ops! { Quantization;
     183: ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate, Structured;
@@ -104,29 +105,68 @@ impl Groups {
 impl Tensor {
     /// Convert nonzero values, including NaN, to canonical U8 mask bytes.
     pub fn to_mask(&self) -> Result<Self> {
-        let _scope = defs::ToMask.enter();
-        numeric_type!(self.dtype(), |T| self
-            .ne_scalar(<T as RangeElement>::zero()))
+        bind(primitives::ToMask, [self], ())
     }
 
     /// Round the scaled input to nearest even, add the zero point and saturate
     /// to [0, 255]. An axis selects per-channel parameters.
     pub fn quantize(&self, scale: &Self, zero_point: &Self, axis: Option<isize>) -> Result<Self> {
-        let _scope = defs::Quantize.enter();
-        if !self.dtype().is_float() {
+        bind(primitives::Quantize, [self, scale, zero_point], axis)
+    }
+
+    /// Return (codes, F64 scales, U8 zero points), including zero in each
+    /// calibration range. Empty and all-zero channels use scale 1 and zero 0.
+    pub fn quantize_dynamic(&self, axis: Option<isize>) -> Result<(Self, Self, Self)> {
+        bind(primitives::QuantizeDynamic, [self], axis)
+    }
+
+    /// Decode U8 codes to a floating dtype with the original calibration axis.
+    pub fn dequantize(
+        &self,
+        scale: &Self,
+        zero_point: &Self,
+        axis: Option<isize>,
+        dtype: DType,
+    ) -> Result<Self> {
+        bind(
+            primitives::Dequantize,
+            [self, scale, zero_point],
+            (axis, dtype),
+        )
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 1], ()> for primitives::ToMask {
+    type Output = Tensor;
+
+    fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
+        numeric_type!(this.dtype(), |T| this
+            .ne_scalar(<T as RangeElement>::zero()))
+    }
+}
+
+impl PrimitiveOp<[&Tensor; 3], Option<isize>> for primitives::Quantize {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, scale, zero_point]: [&Tensor; 3],
+        axis: Option<isize>,
+    ) -> Result<Self::Output> {
+        if !this.dtype().is_float() {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "quantize",
-                dtype: self.dtype(),
+                dtype: this.dtype(),
             });
         }
-        let groups = Groups::new(self, axis)?;
-        let (scales, zeros) = groups.parameters(self, scale, zero_point)?;
+        let groups = Groups::new(this, axis)?;
+        let (scales, zeros) = groups.parameters(this, scale, zero_point)?;
         let zero_step = usize::from(zeros.len() > 1);
-        self.with_storage(|data, _| {
-            numeric_type!(self.dtype(), |T| {
+        this.with_storage(|data, _| {
+            numeric_type!(this.dtype(), |T| {
                 let src = data.as_slice::<T>()?;
-                Self::from_exact_writer(self.shape(), self.device(), |out| {
-                    groups.visit(self, |c, i| {
+                Tensor::from_exact_writer(this.shape(), this.device(), |out| {
+                    groups.visit(this, |c, i| {
                         let x = ReduceElement::to_f64(src[i]);
                         if !x.is_finite() {
                             return Err(invalid("input must be finite"));
@@ -138,27 +178,28 @@ impl Tensor {
             })
         })
     }
+}
 
-    /// Return (codes, F64 scales, U8 zero points), including zero in each
-    /// calibration range. Empty and all-zero channels use scale 1 and zero 0.
-    pub fn quantize_dynamic(&self, axis: Option<isize>) -> Result<(Self, Self, Self)> {
-        let _scope = defs::QuantizeDynamic.enter();
-        if !self.dtype().is_float() {
+impl PrimitiveOp<[&Tensor; 1], Option<isize>> for primitives::QuantizeDynamic {
+    type Output = (Tensor, Tensor, Tensor);
+
+    fn eager(self, [this]: [&Tensor; 1], axis: Option<isize>) -> Result<Self::Output> {
+        if !this.dtype().is_float() {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "quantize_dynamic",
-                dtype: self.dtype(),
+                dtype: this.dtype(),
             });
         }
-        let groups = Groups::new(self, axis)?;
+        let groups = Groups::new(this, axis)?;
         let mut ranges = Vec::new();
         ranges
             .try_reserve_exact(groups.channels)
             .map_err(|_| Error::ShapeElementCountOverflow)?;
         ranges.resize(groups.channels, (0f64, 0f64));
-        self.with_storage(|data, _| {
-            numeric_type!(self.dtype(), |T| {
+        this.with_storage(|data, _| {
+            numeric_type!(this.dtype(), |T| {
                 let src = data.as_slice::<T>()?;
-                groups.visit(self, |c, i| {
+                groups.visit(this, |c, i| {
                     let x = ReduceElement::to_f64(src[i]);
                     if !x.is_finite() {
                         return Err(invalid("input must be finite"));
@@ -182,39 +223,39 @@ impl Tensor {
             *hi = scale;
         }
         let scales =
-            Self::from_exact_iter(ranges.iter().map(|&(_, s)| s), &groups.shape, self.device())?;
-        let zeros = Self::from_exact_iter(
+            Tensor::from_exact_iter(ranges.iter().map(|&(_, s)| s), &groups.shape, this.device())?;
+        let zeros = Tensor::from_exact_iter(
             ranges.iter().map(|&(z, _)| z as u8),
             &groups.shape,
-            self.device(),
+            this.device(),
         )?;
-        Ok((self.quantize(&scales, &zeros, axis)?, scales, zeros))
+        Ok((this.quantize(&scales, &zeros, axis)?, scales, zeros))
     }
+}
 
-    /// Decode U8 codes to a floating dtype with the original calibration axis.
-    pub fn dequantize(
-        &self,
-        scale: &Self,
-        zero_point: &Self,
-        axis: Option<isize>,
-        dtype: DType,
-    ) -> Result<Self> {
-        let _scope = defs::Dequantize.enter();
-        if self.dtype() != DType::U8 || !dtype.is_float() {
+impl PrimitiveOp<[&Tensor; 3], (Option<isize>, DType)> for primitives::Dequantize {
+    type Output = Tensor;
+
+    fn eager(
+        self,
+        [this, scale, zero_point]: [&Tensor; 3],
+        (axis, dtype): (Option<isize>, DType),
+    ) -> Result<Self::Output> {
+        if this.dtype() != DType::U8 || !dtype.is_float() {
             return Err(invalid(
                 "dequantization requires uint8 codes and a floating output dtype",
             ));
         }
-        let groups = Groups::new(self, axis)?;
-        let (scales, zeros) = groups.parameters(self, scale, zero_point)?;
+        let groups = Groups::new(this, axis)?;
+        let (scales, zeros) = groups.parameters(this, scale, zero_point)?;
         let zero_step = usize::from(zeros.len() > 1);
-        self.with_storage(|data, _| {
+        this.with_storage(|data, _| {
             let src = data.as_slice::<u8>()?;
-            numeric_type!(dtype, |T| Self::from_exact_writer(
-                self.shape(),
-                self.device(),
+            numeric_type!(dtype, |T| Tensor::from_exact_writer(
+                this.shape(),
+                this.device(),
                 |out| {
-                    groups.visit(self, |c, i| {
+                    groups.visit(this, |c, i| {
                         let v = (f64::from(src[i]) - f64::from(zeros[c * zero_step])) * scales[c];
                         out.write_next(<T as ReduceElement>::from_f64(v))
                     })
