@@ -23,8 +23,11 @@ macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
-        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)?;)+) => {
+        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident);)+) => {
         $(
+            impl $crate::tensor::ad::JvpRegistration for $crate::primitives::$id {
+                type Rule = $crate::tensor::ad::$strategy;
+            }
             $crate::tensor::ops::definition::forward! {
                 [$($forward)?] $kind $(#[$doc])* $id $method $arity($($count),+) $output [$($param),*] $exec $(($policy))?
             }
@@ -54,6 +57,7 @@ macro_rules! define_ops {
                     aliases: &[$($($alias),+)?],
                     family: OpFamily::$family,
                     kind: OpKind::$kind,
+                    jvp_kind: $crate::JvpKind::$strategy,
                     schema: OpSchema {
                         inputs: OpArity::$arity($($count),+),
                         output: OpOutput::$output,

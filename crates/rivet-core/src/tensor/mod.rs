@@ -25,6 +25,7 @@ macro_rules! numeric_type {
     }};
 }
 
+pub mod ad;
 mod axis;
 pub(crate) use axis::resolve as resolve_axis;
 mod device;

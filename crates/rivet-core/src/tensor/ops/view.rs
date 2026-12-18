@@ -4,26 +4,26 @@ use crate::{Error, Layout, LayoutRef, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { View;
-    106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, NoKernel;
-    279: Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view, NoKernel;
-    280: Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view, NoKernel;
-    284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, NoKernel;
-    286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, NoKernel;
-    287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, NoKernel;
-    288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel;
-    290: Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel;
-    291: Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view, NoKernel;
-    292: Permute => Tensor::permute, View, Fixed(1) -> Tensor [dims] => view, NoKernel;
-    293: T => Tensor::t, View, Fixed(1) -> Tensor [] => view, NoKernel;
-    294: BroadcastAs => Tensor::broadcast_as aliases ["expand", "broadcast_to"], View, Fixed(1) -> Tensor [shape] => view, NoKernel;
-    295: BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view, NoKernel;
-    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view, NoKernel;
-    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view, NoKernel;
-    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view, NoKernel;
-    301: View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view, NoKernel;
-    302: ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view, NoKernel;
-    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel;
-    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel;
+    106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, NoKernel jvp(Linear);
+    279: Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view, NoKernel jvp(Linear);
+    280: Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view, NoKernel jvp(Composite);
+    284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, NoKernel jvp(Linear);
+    286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, NoKernel jvp(Linear);
+    287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, NoKernel jvp(Linear);
+    288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear);
+    290: Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear);
+    291: Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view, NoKernel jvp(Linear);
+    292: Permute => Tensor::permute, View, Fixed(1) -> Tensor [dims] => view, NoKernel jvp(Linear);
+    293: T => Tensor::t, View, Fixed(1) -> Tensor [] => view, NoKernel jvp(Linear);
+    294: BroadcastAs => Tensor::broadcast_as aliases ["expand", "broadcast_to"], View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear);
+    295: BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view, NoKernel jvp(Linear);
+    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view, NoKernel jvp(Linear);
+    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view, NoKernel jvp(Linear);
+    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view, NoKernel jvp(Linear);
+    301: View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear);
+    302: ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear);
+    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear);
+    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear);
 }
 
 /// Match output dimensions against runs of input axes whose logical elements

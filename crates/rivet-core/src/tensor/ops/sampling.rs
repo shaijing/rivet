@@ -7,14 +7,14 @@ use crate::{DType, Device, Error, Generator, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sampling;
-    114: RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory, random;
-    120: Categorical => Tensor::categorical, Composite, Fixed(1) -> Tensor [rng] => special, NoKernel;
-    121: Multinomial => Tensor::multinomial, Kernel, Fixed(1) -> Tensor [samples, replacement, rng] => special, random;
-    127: RandInt => Tensor::randint, Factory, Fixed(0) -> Tensor [low, high, shape, dtype, device, rng] => factory, random;
-    136: Rand => Tensor::rand, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng] => factory, random;
-    137: Randn => Tensor::randn, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng] => factory, random;
-    138: RandLike => Tensor::rand_like, Factory, Fixed(1) -> Tensor [rng] => preserve, random;
-    139: RandnLike => Tensor::randn_like, Factory, Fixed(1) -> Tensor [rng] => preserve, random;
+    114: RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory, random jvp(Independent);
+    120: Categorical => Tensor::categorical, Composite, Fixed(1) -> Tensor [rng] => special, NoKernel jvp(Zero);
+    121: Multinomial => Tensor::multinomial, Kernel, Fixed(1) -> Tensor [samples, replacement, rng] => special, random jvp(Zero);
+    127: RandInt => Tensor::randint, Factory, Fixed(0) -> Tensor [low, high, shape, dtype, device, rng] => factory, random jvp(Independent);
+    136: Rand => Tensor::rand, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng] => factory, random jvp(Independent);
+    137: Randn => Tensor::randn, Factory, Fixed(0) -> Tensor [shape, dtype, device, rng] => factory, random jvp(Independent);
+    138: RandLike => Tensor::rand_like, Factory, Fixed(1) -> Tensor [rng] => preserve, random jvp(Zero);
+    139: RandnLike => Tensor::randn_like, Factory, Fixed(1) -> Tensor [rng] => preserve, random jvp(Zero);
 }
 
 impl Tensor {

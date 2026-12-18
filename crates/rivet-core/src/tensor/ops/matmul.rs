@@ -8,16 +8,16 @@ crate::tensor::ops::define_ops! { Matmul;
     /// Supports F32/F64 inputs including transposed and strided views, with
     /// native kernels for supported layouts. The output is always a fresh
     /// row-major contiguous tensor.
-    0: Matmul => Tensor::matmul, Kernel, Fixed(2) -> Tensor [] => matmul, Typed(Structured), auto;
+    0: Matmul => Tensor::matmul, Kernel, Fixed(2) -> Tensor [] => matmul, Typed(Structured), auto jvp(Bilinear);
     /// Computes the Frobenius/L2 norm of all elements.
-    9: Norm => Tensor::norm, Kernel, Fixed(1) -> Tensor [] => norm, Typed(Structured), auto;
+    9: Norm => Tensor::norm, Kernel, Fixed(1) -> Tensor [] => norm, Typed(Structured), auto jvp(Custom);
     /// Computes the dot product of two same-shaped floating-point vectors.
-    10: Dot => Tensor::dot, Kernel, Fixed(2) -> Tensor [] => dot, Typed(Structured), auto;
-    11: Mv => Tensor::mv, Composite, Fixed(2) -> Tensor [] => mv, NoKernel;
+    10: Dot => Tensor::dot, Kernel, Fixed(2) -> Tensor [] => dot, Typed(Structured), auto jvp(Bilinear);
+    11: Mv => Tensor::mv, Composite, Fixed(2) -> Tensor [] => mv, NoKernel jvp(Composite);
     /// Performs matrix multiplication after broadcasting leading batch
     /// dimensions. Matrix dimensions remain strict: `[... , m, k]` times
     /// `[... , k, n]` produces `[broadcast(...), m, n]`.
-    316: BroadcastMatmul => Tensor::broadcast_matmul, Kernel, Fixed(2) -> Tensor [] => broadcast_matmul, Typed(Structured), auto;
+    316: BroadcastMatmul => Tensor::broadcast_matmul, Kernel, Fixed(2) -> Tensor [] => broadcast_matmul, Typed(Structured), auto jvp(Bilinear);
 }
 
 impl Tensor {

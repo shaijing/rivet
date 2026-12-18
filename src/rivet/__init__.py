@@ -55,21 +55,35 @@ if TYPE_CHECKING:
     from ._tensor import (
         ExclusiveTensor,
         Generator,
+        LinearMap,
         Primitive,
+        Pullback,
         RandomContext,
         Tensor,
         TransformContext,
         TransformFrame,
+        grad,
+        jvp,
+        linearize,
+        value_and_grad,
+        vjp,
     )
 else:
     from ._rivet import (
         ExclusiveTensor,
         Generator,
+        LinearMap,
         Primitive,
+        Pullback,
         RandomContext,
         Tensor,
         TransformContext,
         TransformFrame,
+        grad,
+        jvp,
+        linearize,
+        value_and_grad,
+        vjp,
     )
 
 __all__ = [
@@ -83,9 +97,11 @@ __all__ = [
     "ExclusiveTensor",
     "Generator",
     "ImageFolder",
+    "LinearMap",
     "MixUp",
     "Pipeline",
     "Primitive",
+    "Pullback",
     "RandomContext",
     "SpectrogramSample",
     "StructuredDataLoader",
@@ -100,8 +116,11 @@ __all__ = [
     "cuda",
     "delete_dataset",
     "download_dataset",
+    "grad",
     "hf_arrow_files",
+    "jvp",
     "linalg",
+    "linearize",
     "list_datasets",
     "load_dataset",
     "load_hf_arrow_files",
@@ -118,7 +137,9 @@ __all__ = [
     "text",
     "uniform_temporal_subsample",
     "upload_dataset",
+    "value_and_grad",
     "vision",
+    "vjp",
 ]
 
 

@@ -28,13 +28,25 @@ macro_rules! register_ops {
                 where
                     I: super::PrimitiveInputs,
                     Self: super::Eager<I, P>,
+                    <Self as crate::tensor::ad::JvpRegistration>::Rule: crate::tensor::ad::JvpRule<Self, I, P>,
                 {
                     type Output = <Self as super::Eager<I, P>>::Output;
 
                     #[inline]
                     fn eager(self, inputs: I, params: P) -> crate::Result<Self::Output> {
-                        inputs.check_eager()?;
+                        inputs.check(None)?;
                         super::Eager::eager(self, inputs, params)
+                    }
+
+                    #[inline]
+                    fn dispatch(self, inputs: I, params: P) -> crate::Result<Self::Output> {
+                        match inputs.check(None) {
+                            Ok(_) => super::Eager::eager(self, inputs, params),
+                            Err(crate::Error::UnresolvedTracer(_)) => {
+                                crate::tensor::ad::dispatch(self, inputs, params)
+                            }
+                            Err(error) => Err(error),
+                        }
                     }
                 }
             )+

@@ -2,6 +2,37 @@
 use super::{OpFamily, OpId, OpKind, OpSchema};
 use crate::Result;
 
+/// Static differentiation strategy declared by a built-in primitive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JvpKind {
+    /// No tensor operands.
+    Independent,
+    /// The output is locally constant or discrete.
+    Zero,
+    Linear,
+    Bilinear,
+    /// Delegates to other differentiable tensor operations.
+    Composite,
+    /// A primitive-specific typed rule.
+    Custom,
+    /// Exclusive mutation cannot consume a traced value.
+    NonDifferentiable,
+}
+
+impl JvpKind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Independent => "independent",
+            Self::Zero => "zero",
+            Self::Linear => "linear",
+            Self::Bilinear => "bilinear",
+            Self::Composite => "composite",
+            Self::Custom => "custom",
+            Self::NonDifferentiable => "non_differentiable",
+        }
+    }
+}
+
 /// Backend-independent operation declared once by define_ops!.
 #[derive(Clone, Copy, Debug)]
 pub struct Primitive {
@@ -11,6 +42,7 @@ pub struct Primitive {
     pub aliases: &'static [&'static str],
     pub family: OpFamily,
     pub kind: OpKind,
+    pub jvp_kind: JvpKind,
     pub schema: OpSchema,
     pub method: &'static str,
     pub(crate) signature: Option<crate::KernelSignature>,
@@ -29,6 +61,14 @@ pub trait PrimitiveOp<I, P>: PrimitiveId {
 
     /// Eager implementation invoked by [`bind`].
     fn eager(self, inputs: I, params: P) -> Result<Self::Output>;
+
+    /// Transform-aware entry used by bind. Custom operations default to eager.
+    fn dispatch(self, inputs: I, params: P) -> Result<Self::Output>
+    where
+        Self: Sized,
+    {
+        self.eager(inputs, params)
+    }
 }
 
 // Built-in implementations are private. The registry generates their public
@@ -41,7 +81,7 @@ pub trait Eager<I, P>: PrimitiveId {
 /// Single dispatch point for typed primitive calls.
 #[inline]
 pub fn bind<I, P, Op: PrimitiveOp<I, P>>(op: Op, inputs: I, params: P) -> Result<Op::Output> {
-    op.eager(inputs, params)
+    op.dispatch(inputs, params)
 }
 
 impl Primitive {

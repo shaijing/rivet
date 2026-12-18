@@ -4,17 +4,17 @@ use crate::{Error, Result};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Index;
-    27: IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, Structured, auto;
-    33: Gather => Tensor::gather, Kernel, Fixed(2) -> Tensor [dim] => indexing, Structured, auto;
-    34: Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto;
-    35: ScatterAdd => Tensor::scatter_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto;
-    36: IndexAdd => Tensor::index_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto;
-    37: SliceScatter => Tensor::slice_scatter, Kernel, Fixed(2) -> Tensor [dim, start] => preserve, Structured;
-    38: Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing, Structured, auto;
+    27: IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, Structured, auto jvp(Custom);
+    33: Gather => Tensor::gather, Kernel, Fixed(2) -> Tensor [dim] => indexing, Structured, auto jvp(Custom);
+    34: Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto jvp(Custom);
+    35: ScatterAdd => Tensor::scatter_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto jvp(Custom);
+    36: IndexAdd => Tensor::index_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto jvp(Custom);
+    37: SliceScatter => Tensor::slice_scatter, Kernel, Fixed(2) -> Tensor [dim, start] => preserve, Structured jvp(Custom);
+    38: Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing, Structured, auto jvp(Custom);
     /// Reverses values along the selected dimensions into a fresh contiguous tensor.
-    282: Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve, Structured, auto;
-    283: Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view, NoKernel;
-    310: SliceScatter0 => Tensor::slice_scatter0, Composite, Fixed(2) -> Tensor [start] => preserve, NoKernel;
+    282: Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve, Structured, auto jvp(Linear);
+    283: Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view, NoKernel jvp(Linear);
+    310: SliceScatter0 => Tensor::slice_scatter0, Composite, Fixed(2) -> Tensor [start] => preserve, NoKernel jvp(Custom);
 }
 
 impl Tensor {

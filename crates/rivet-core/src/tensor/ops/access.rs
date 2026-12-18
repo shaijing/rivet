@@ -7,7 +7,7 @@ use crate::{bind, primitives};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Access;
-    298: FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view, NoKernel;
+    298: FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view, NoKernel jvp(Linear);
 }
 
 /// Validated, read-only CPU tensor metadata. The pointer is valid only while

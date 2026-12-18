@@ -4,7 +4,7 @@ use crate::{Error, Layout, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Slice;
-    285: Slice => Tensor::slice, Composite, Fixed(1) -> Tensor [indices] => view, NoKernel;
+    285: Slice => Tensor::slice, Composite, Fixed(1) -> Tensor [indices] => view, NoKernel jvp(Linear);
 }
 
 /// One component of a basic multidimensional [`Tensor::slice`] selection.

@@ -7,13 +7,13 @@ use std::ops::Add;
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Construction;
-    31: Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory, Factory;
-    32: Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory, Factory;
-    271: Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory;
-    272: Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory;
-    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory;
-    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory;
-    275: ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory, Factory;
+    31: Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory, Factory jvp(Independent);
+    32: Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory, Factory jvp(Independent);
+    271: Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory jvp(Independent);
+    272: Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory jvp(Independent);
+    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory jvp(Zero);
+    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory jvp(Zero);
+    275: ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory, Factory jvp(Independent);
 }
 
 /// Numeric element contract used by [`Tensor::arange`] and

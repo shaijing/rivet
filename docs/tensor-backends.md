@@ -162,7 +162,7 @@ Keep operation dispatch in the backend and outside element loops. Use
 ### Logical primitives
 
 Each `define_ops!` row generates a [Primitive](../crates/rivet-core/src/tensor/ops/primitive.rs)
-indexed by `OpId`. It describes the schema, inference rule and optional
+indexed by `OpId`. It describes the schema, inference rule, JVP strategy and optional
 backend kernel signature. `abstract_eval` applies the rule without
 looking up device capabilities. Use `infer` to also check backend support.
 
@@ -231,9 +231,8 @@ assert frame.kind == "jvp"
 assert TransformContext.current() is None
 ```
 
-The labels `jvp`, `vjp` and `vmap` identify scopes for future transformation
-rules. Tensor operations still execute eagerly. A scope alone computes
-neither derivatives nor batched outputs.
+The labels `jvp`, `vjp` and `vmap` identify scopes. A manual scope alone
+computes neither derivatives nor batched outputs.
 
 ### Traced tensor values
 
@@ -268,8 +267,103 @@ Built-in operations reject unresolved tracers before running kernels,
 drawing random numbers or writing an exclusive destination. Data reads,
 NumPy and DLPack exports and ownership transfer also require concrete
 tensors. Metadata inference accepts a tracer without reading its data.
-The transformation scope and tracer representation do not implement
-derivative rules.
+
+### Automatic differentiation
+
+Use `jvp` to evaluate a function and its directional derivative once.
+`linearize` returns the primal output and a reusable linear map at the
+given inputs. Its transpose maps output cotangents back to input
+cotangents. `vjp` constructs that transpose directly. Neither callable
+reruns the function or builds a dense Jacobian.
+
+```rust
+use rivet_core::{Device, Result, Tensor, linearize, grad};
+
+fn example() -> Result<()> {
+    let x = Tensor::from_slice(&[2f64, 3.], 2, &Device::Cpu)?;
+    let loss = |a: &Tensor| a.square()?.sum_all();
+    let (y, push) = linearize(loss, &x)?;
+    let pull = push.transpose();
+    assert_eq!(push.call(&x)?.to_vec::<f64>()?, [26.]);
+    assert_eq!(pull.call(&y.ones_like()?)?.to_vec::<f64>()?, [4., 6.]);
+    assert_eq!(grad(loss, &x)?.to_vec::<f64>()?, [4., 6.]);
+    Ok(())
+}
+```
+
+Rust closures accept a reference to one `DiffValue`. Implementations
+include `Tensor`, `[Tensor; N]`, `Vec<Tensor>` and tuples of two or three tensors.
+Python accepts one tensor or a flat tuple or list, passing each input
+as a separate positional argument. Match the exact input structure for
+directions and the exact output structure for cotangents. Differentiated
+inputs must be floating-point tensors. Close over integer indices and masks.
+Each seed must match its corresponding primal in shape, dtype and device.
+Integer results such as sort indices carry a zero tangent of the same dtype.
+Their cotangents are ignored. Scalar losses must be floating point.
+
+```python
+import rivet as rv
+
+x = rv.Tensor([2., 3.])
+b = rv.Tensor([1., 1.])
+def loss(a, bias):
+    return (a.square() + bias).sum()
+
+y, dy = rv.jvp(loss, (x, b), (b, b))
+y, pull = rv.vjp(loss, (x, b))
+gx, gb = pull(y.ones_like())
+y, (gx, gb) = rv.value_and_grad(loss, (x, b))
+_, hv = rv.jvp(lambda t: rv.grad(lambda a: a.square().sum(), t), x, b)
+```
+
+`grad` and `value_and_grad` require a single rank-zero result and seed
+its pullback with one. A constant result gives zero derivatives.
+Repeated uses of an input contribute additively. Inputs captured by a
+closure are constants for that invocation and can still carry derivatives
+in an enclosing transform.
+
+Built-in primitives declare a typed rule strategy with `jvp(...)` in
+`define_ops!`. Concrete inputs take the eager path. When a primitive sees
+an active differentiation tracer, its rule unwraps one frame and calls
+`bind` on the primals under the parent frame. Composite rules delegate to
+differentiable tensor operations. Direct JVP evaluates tangent operations
+immediately. Linearization records those same operations with symbolic
+inputs and saves the coefficients needed for reuse. The pullback walks
+the retained instructions backwards, transposing each linear operation.
+For example, broadcasting transposes to summation over expanded axes.
+
+Inspect the strategy with `OpId::Matmul.primitive().jvp_kind` in Rust or
+`rv.Primitive("matmul").jvp_kind` in Python. Every built-in declaration
+requires one strategy. New primitives must also implement the matching
+typed rule for their operands, parameters and output.
+
+| Rust strategy | Python value | Behavior |
+| --- | --- | --- |
+| `Linear` | `linear` | Apply the linear part to the input directions. |
+| `Bilinear` | `bilinear` | Vary each factor separately and sum the contributions. |
+| `Composite` | `composite` | Differentiate the underlying tensor operations. |
+| `Custom` | `custom` | Apply a specialized rule, including multi-output rules. |
+| `Zero` | `zero` | Compute the primal with a zero tangent, including comparisons and random samples. |
+| `Independent` | `independent` | Construct a result without tensor operands. |
+| `NonDifferentiable` | `non_differentiable` | Reject an exclusive update with traced operands before writing. |
+
+For example, sorting gathers directions using the permutation of the
+primal values. A pullback scatters them back, adding contributions at
+repeated indices. Min and max reductions split ties evenly. Operations
+that return indices follow the selected index. Random draws take place
+during primal evaluation and are never replayed by a linear map.
+
+Derivatives are local. QR assumes a nonsingular leading square block of
+the reduced R factor. Eigenvector and singular-vector derivatives require
+distinct eigenvalues or singular values. The reduced SVD also assumes
+full rank. Degenerate inputs can yield non-finite values or a solver error.
+
+Some specialized linear actions, including convolutions and spectral
+transforms, use a general transpose that contracts one basis direction at
+a time with the cotangent. It avoids a dense Jacobian but can require one
+kernel evaluation per input element. Prefer small inputs for these
+pullbacks. The selected backend must support both primal and derivative
+operations. Keep callbacks synchronous and avoid side effects.
 
 ### Registering an operation
 
@@ -301,7 +395,7 @@ For example, the spatial family declares the optional bias in the operand
 count and keeps convolution options separate.
 
 ```rust,ignore
-198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured;
+198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom);
 ```
 
 Use `OpId::Conv2d.primitive().family.name()` for the family string.
@@ -358,9 +452,9 @@ values, indices = y.topk_with_indices(k=2, dim=-1)
 These declarations select static kernel contracts.
 
 ```rust,ignore
-210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto;
-28: Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto;
-70: Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Typed(Axis);
+210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto jvp(Linear);
+28: Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Linear);
+70: Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Typed(Axis) jvp(Linear);
 ```
 
 Every direct implementation uses `Kernel<Op>::run`. The operation's

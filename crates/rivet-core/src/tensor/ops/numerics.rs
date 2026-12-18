@@ -4,31 +4,31 @@ use crate::{Result, TensorElement};
 
 macro_rules! numeric_ops {
     (
-        unary { $($u_id:literal: $u:ident => $name:ident;)+ }
-        pair { $($p_id:literal: $p:ident, $ps_id:literal: $ps:ident => $pair:ident, $scalar:ident;)+ }
+        unary { $($u_id:literal: $u:ident => $name:ident jvp($strategy:ident);)+ }
+        pair { $($p_id:literal: $p:ident, $ps_id:literal: $ps:ident => $pair:ident, $scalar:ident jvp($pair_rule:ident);)+ }
     ) => {
         super::define_ops! { Numerics;
             /// Normalize each lane along `dim`. Infinite maxima share the probability
             /// equally. Any NaN makes the full lane NaN.
-            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto;
+            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto jvp(Custom);
             /// Compute log probabilities directly from centered values, including
             /// logits for which the ordinary softmax would underflow.
-            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto;
+            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto jvp(Custom);
             /// U8 nonzero entries participate. Masked positions are always zero,
             /// including in lanes with no enabled positions or with an active NaN.
-            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Typed(Axis), auto;
-            165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Typed(Point);
+            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Typed(Axis), auto jvp(Custom);
+            165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Typed(Point) jvp(Custom);
             /// Raise bases to broadcastable integer exponents. Floating bases accept
             /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
-            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Typed(Point), auto;
+            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Typed(Point), auto jvp(Custom);
             $(
                 /// Apply the operation elementwise, preserving the input dtype.
-                $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto;
+                $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp($strategy);
             )+
             $(
               /// Apply the operation with a broadcastable tensor of the same dtype.
-              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Typed(Point), auto;
-              $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, NoKernel;)+
+              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Typed(Point), auto jvp($pair_rule);
+              $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, NoKernel jvp(Composite);)+
         }
 
         #[derive(Clone, Copy)]
@@ -59,40 +59,40 @@ macro_rules! numeric_ops {
 
 numeric_ops! {
     unary {
-        144: Sigmoid => sigmoid;
-        145: Sin => sin;
-        146: Cos => cos;
-        147: Tan => tan;
-        148: Asin => asin;
-        149: Acos => acos;
-        150: Atan => atan;
-        152: Sinh => sinh;
-        153: Cosh => cosh;
-        154: Tanh => tanh;
-        155: Asinh => asinh;
-        156: Acosh => acosh;
-        157: Atanh => atanh;
-        159: Erf => erf;
-        160: Deg2Rad => deg2rad;
-        161: Rad2Deg => rad2deg;
-        122: Relu => relu;
-        162: Silu => silu;
-        163: Gelu => gelu;
-        164: GeluErf => gelu_erf;
-        166: Softplus => softplus;
-        133: BitwiseNot => bitwise_not;
+        144: Sigmoid => sigmoid jvp(Custom);
+        145: Sin => sin jvp(Custom);
+        146: Cos => cos jvp(Custom);
+        147: Tan => tan jvp(Custom);
+        148: Asin => asin jvp(Custom);
+        149: Acos => acos jvp(Custom);
+        150: Atan => atan jvp(Custom);
+        152: Sinh => sinh jvp(Custom);
+        153: Cosh => cosh jvp(Custom);
+        154: Tanh => tanh jvp(Custom);
+        155: Asinh => asinh jvp(Custom);
+        156: Acosh => acosh jvp(Custom);
+        157: Atanh => atanh jvp(Custom);
+        159: Erf => erf jvp(Custom);
+        160: Deg2Rad => deg2rad jvp(Custom);
+        161: Rad2Deg => rad2deg jvp(Custom);
+        122: Relu => relu jvp(Custom);
+        162: Silu => silu jvp(Custom);
+        163: Gelu => gelu jvp(Custom);
+        164: GeluErf => gelu_erf jvp(Custom);
+        166: Softplus => softplus jvp(Custom);
+        133: BitwiseNot => bitwise_not jvp(Zero);
     }
     pair {
-        151: Atan2, 317: Atan2Scalar => atan2, atan2_scalar;
-        158: Hypot, 318: HypotScalar => hypot, hypot_scalar;
-        123: Remainder, 240: RemainderScalar => remainder, remainder_scalar;
-        124: Fmod, 241: FmodScalar => fmod, fmod_scalar;
-        125: FloorDivide, 242: FloorDivideScalar => floor_divide, floor_divide_scalar;
-        130: BitwiseAnd, 322: BitwiseAndScalar => bitwise_and, bitwise_and_scalar;
-        131: BitwiseOr, 323: BitwiseOrScalar => bitwise_or, bitwise_or_scalar;
-        132: BitwiseXor, 324: BitwiseXorScalar => bitwise_xor, bitwise_xor_scalar;
-        134: BitwiseLeftShift, 325: BitwiseLeftShiftScalar => bitwise_left_shift, bitwise_left_shift_scalar;
-        135: BitwiseRightShift, 326: BitwiseRightShiftScalar => bitwise_right_shift, bitwise_right_shift_scalar;
+        151: Atan2, 317: Atan2Scalar => atan2, atan2_scalar jvp(Custom);
+        158: Hypot, 318: HypotScalar => hypot, hypot_scalar jvp(Custom);
+        123: Remainder, 240: RemainderScalar => remainder, remainder_scalar jvp(Custom);
+        124: Fmod, 241: FmodScalar => fmod, fmod_scalar jvp(Custom);
+        125: FloorDivide, 242: FloorDivideScalar => floor_divide, floor_divide_scalar jvp(Zero);
+        130: BitwiseAnd, 322: BitwiseAndScalar => bitwise_and, bitwise_and_scalar jvp(Zero);
+        131: BitwiseOr, 323: BitwiseOrScalar => bitwise_or, bitwise_or_scalar jvp(Zero);
+        132: BitwiseXor, 324: BitwiseXorScalar => bitwise_xor, bitwise_xor_scalar jvp(Zero);
+        134: BitwiseLeftShift, 325: BitwiseLeftShiftScalar => bitwise_left_shift, bitwise_left_shift_scalar jvp(Zero);
+        135: BitwiseRightShift, 326: BitwiseRightShiftScalar => bitwise_right_shift, bitwise_right_shift_scalar jvp(Zero);
     }
 }
 

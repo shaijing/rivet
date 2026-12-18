@@ -17,6 +17,11 @@ impl PyPrimitive {
     }
 
     #[getter]
+    fn jvp_kind(&self) -> &'static str {
+        self.0.primitive().jvp_kind.name()
+    }
+
+    #[getter]
     fn schema<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         registry::schema(py, self.0.primitive())
     }

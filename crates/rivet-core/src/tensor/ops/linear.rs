@@ -8,18 +8,18 @@ use crate::{DType, Device, Error, Layout, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Linear;
-    167: Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel;
-    168: Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear, NoKernel;
-    169: Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel;
-    170: Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured;
-    171: Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured;
-    172: TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;
-    173: TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory;
-    174: Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, Structured;
-    185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce, Structured;
-    186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve, Structured;
-    187: CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce, Structured;
-    188: Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured;
+    167: Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel jvp(Linear);
+    168: Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear, NoKernel jvp(Linear);
+    169: Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel jvp(Linear);
+    170: Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured jvp(Linear);
+    171: Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured jvp(Linear);
+    172: TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory jvp(Independent);
+    173: TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory jvp(Independent);
+    174: Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, Structured jvp(Bilinear);
+    185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce, Structured jvp(Custom);
+    186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve, Structured jvp(Custom);
+    187: CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce, Structured jvp(Custom);
+    188: Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured jvp(Custom);
 }
 
 impl Tensor {

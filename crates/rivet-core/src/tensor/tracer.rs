@@ -8,6 +8,7 @@ use std::sync::Arc;
 pub(super) struct Tracer {
     pub(super) frame: TransformFrame,
     pub(super) primal: Tensor,
+    pub(super) tangent: Option<super::ad::Tangent>,
 }
 
 impl Tensor {
@@ -29,6 +30,7 @@ impl Tensor {
             repr: TensorRepr::Tracer(Tracer {
                 frame,
                 primal: self.clone(),
+                tangent: None,
             }),
         })))
     }
