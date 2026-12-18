@@ -459,7 +459,9 @@ assert Tensor.infer("argwhere", [x])["tensors"][0]["shape"] == (None, 2)
 
 `OutputSpec.output` identifies the return form. Tensor results appear in
 return order. A data-dependent extent is `None`. Known empty dimensions
-remain zero. Rust callers can use `InferredTensor::concrete()` to obtain a
+remain zero. Rust uses `TensorSpec<Shape>` by default and defines
+`InferredTensor` as `TensorSpec<Vec<Option<usize>>>`.
+Rust callers can use `InferredTensor::concrete()` to obtain a
 `TensorSpec` when every extent is known. Iterators describe one item and
 `iterator_len`. Scalar booleans, indices and unit results have no tensor entries.
 

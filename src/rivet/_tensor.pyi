@@ -429,15 +429,12 @@ class RandomContext:
     def tensor_stream(self) -> Generator: ...
     def stream(self, sample: int, op: str, occurrence: int = 0) -> Generator: ...
 
-class _TensorSpec(TypedDict):
-    shape: tuple[int, ...]
+class _TensorSpec[Dim](TypedDict):
+    shape: tuple[Dim, ...]
     dtype: str
     device: str
 
-class _InferredTensor(TypedDict):
-    shape: tuple[int | None, ...]
-    dtype: str
-    device: str
+type _InferredTensor = _TensorSpec[int | None]
 
 class _InferOptions(TypedDict, total=False):
     dtype: str
@@ -675,10 +672,10 @@ class Tensor:
     @staticmethod
     def infer(
         op: _OpName,
-        inputs: Sequence[Tensor | _TensorSpec | tuple[_Shape, str]],
+        inputs: Sequence[Tensor | _TensorSpec[int] | tuple[_Shape, str]],
         **kwargs: Unpack[_InferOptions],
     ) -> _OutputSpec: ...
-    def spec(self) -> _TensorSpec: ...
+    def spec(self) -> _TensorSpec[int]: ...
     @staticmethod
     def op_info(op: _OpName, *, device: str = "cpu") -> _OpInfo: ...
     @staticmethod

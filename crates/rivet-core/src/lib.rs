@@ -15,15 +15,15 @@ pub use backend::native::{
 pub use backend::{KernelDef, KernelSignature};
 pub use error::{Error, Result};
 pub use tensor::ops::{
-    BinaryOp, CmpOp, ExclusiveOperand, InferOptions, InferredTensor, OP_DEFS, OpArity, OpDef,
-    OpFamily, OpId, OpInfo, OpKind, OpOutput, OpParams, OpResult, OpScalar, OpSchema, OutputSpec,
-    ReduceOp, UnaryOp,
+    BinaryOp, CmpOp, ExclusiveOperand, InferOptions, OP_DEFS, OpArity, OpDef, OpFamily, OpId,
+    OpInfo, OpKind, OpOutput, OpParams, OpResult, OpScalar, OpSchema, OutputSpec, ReduceOp,
+    UnaryOp,
 };
 pub use tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, DeviceLocation, ExactOutput,
-    ExclusiveTensor, FftNorm, Generator, GridIndexing, GridPadding, GridSampleOptions, Layout,
-    LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions, RangeElement, ResizeMode,
-    ResizeOptions, Shape, SpatialLayout, StftOptions, Storage, StridedIndex, Tensor, TensorDimIter,
-    TensorElement, TensorId, TensorIndex, TensorSpec, TriangularOptions, WithDType,
-    givens_rotation, random,
+    ExclusiveTensor, FftNorm, Generator, GridIndexing, GridPadding, GridSampleOptions,
+    InferredTensor, Layout, LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions,
+    RangeElement, ResizeMode, ResizeOptions, Shape, SpatialLayout, StftOptions, Storage,
+    StridedIndex, Tensor, TensorDimIter, TensorElement, TensorId, TensorIndex, TensorSpec,
+    TriangularOptions, WithDType, givens_rotation, random,
 };

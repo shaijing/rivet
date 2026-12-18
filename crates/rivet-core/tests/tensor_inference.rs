@@ -51,7 +51,8 @@ fn binary_and_reduction_metadata_matches_eager_execution() -> Result<()> {
 fn infer_without_storage_and_preserve_dynamic_axes() -> Result<()> {
     let x = spec((usize::MAX, 1));
     let pred = OpId::Argwhere.infer(&[x], &InferOptions::default())?;
-    assert_eq!(pred.tensors[0].shape, [None, Some(2)]);
+    let inferred: &TensorSpec<Vec<Option<usize>>> = &pred.tensors[0];
+    assert_eq!(inferred.shape, [None, Some(2)]);
     assert_eq!(pred.tensors[0].dtype, DType::I64);
     assert!(pred.tensors[0].concrete().is_none());
     let zero = OpId::BroadcastAdd.infer(&[spec((0, 1)), spec((1, 3))], &InferOptions::default())?;

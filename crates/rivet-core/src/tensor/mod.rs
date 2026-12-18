@@ -51,7 +51,7 @@ pub use ops::{
 pub use output::ExactOutput;
 pub use random::Generator;
 pub use shape::Shape;
-pub use spec::TensorSpec;
+pub use spec::{InferredTensor, TensorSpec};
 pub use storage::Storage;
 pub use strided_index::StridedIndex;
 

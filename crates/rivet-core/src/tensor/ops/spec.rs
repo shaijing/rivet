@@ -1,24 +1,6 @@
 //! Metadata for registered operation inference.
 use super::OpOutput;
-use crate::{DType, Device, TensorIndex, TensorSpec};
-
-/// Unknown dimensions depend on input values. Known zeroes are preserved.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InferredTensor {
-    pub shape: Vec<Option<usize>>,
-    pub dtype: DType,
-    pub device: Device,
-}
-
-impl InferredTensor {
-    pub fn concrete(&self) -> Option<TensorSpec> {
-        Some(TensorSpec::new(
-            self.shape.iter().copied().collect::<Option<Vec<_>>>()?,
-            self.dtype,
-            self.device.clone(),
-        ))
-    }
-}
+use crate::{DType, Device, InferredTensor, TensorIndex};
 
 /// Tensor results in return order. Iterators describe one item and its count.
 /// Bool, index and unit results have no tensor entries.

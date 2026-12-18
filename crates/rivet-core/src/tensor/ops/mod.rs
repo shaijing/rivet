@@ -58,7 +58,7 @@ pub use spatial::{
     ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,
     SpatialLayout,
 };
-pub use spec::{InferOptions, InferredTensor, OutputSpec};
+pub use spec::{InferOptions, OutputSpec};
 pub use spectral::{FftNorm, StftOptions};
 
 pub(crate) use linalg::{RankOptions, RankUpdate};
