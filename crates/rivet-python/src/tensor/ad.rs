@@ -44,7 +44,14 @@ impl Structure {
         Ok(values)
     }
     pub(super) fn pack(self, py: Python<'_>, values: Vec<Tensor>) -> PyResult<Py<PyAny>> {
-        let mut items = values.into_iter().map(PyTensor::from);
+        self.pack_items(py, values.into_iter().map(PyTensor::from))
+    }
+
+    pub(super) fn pack_items<'py, T: IntoPyObject<'py>>(
+        self,
+        py: Python<'py>,
+        mut items: impl ExactSizeIterator<Item = T>,
+    ) -> PyResult<Py<PyAny>> {
         match self {
             Self::Single => items
                 .next()

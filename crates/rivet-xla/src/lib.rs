@@ -1,5 +1,5 @@
 //! Synchronous, single-device execution of static Rivet programs on OpenXLA CPU or CUDA 13.
-use rivet_core::{FrozenProgram, Program, Tensor, TensorSpec};
+use rivet_core::{Device, FrozenProgram, Program, Tensor, TensorSpec};
 use ryft_pjrt::{
     Client, ClientOptions, ExecutionDeviceInputs, ExecutionInput, LoadedExecutable,
     Program as PjrtProgram, load_cpu_plugin,
@@ -16,6 +16,7 @@ mod cache;
 mod jit;
 mod signature;
 
+pub use buffer::XlaBuffer;
 pub use cache::CacheInfo;
 pub use jit::{Jit, JitCache, jit};
 
@@ -37,6 +38,8 @@ pub enum Error {
     Arity { expected: usize, actual: usize },
     #[error("input {0} must be a concrete tensor matching the compiled shape, dtype and device")]
     Input(usize),
+    #[error("buffer input {0} must match the PJRT target, shape and dtype")]
+    BufferInput(usize),
     #[error("invalid StableHLO signature: {0}")]
     Signature(&'static str),
     #[error("unexpected PJRT result: {0}")]
@@ -77,20 +80,31 @@ static CUDA: LazyLock<std::result::Result<Client<'static>, ryft_pjrt::Error>> =
 #[derive(Clone)]
 pub struct XlaClient {
     cache: Arc<cache::Cache<[u8; 32], LoadedExecutable<'static>>>,
+    target: Target,
+}
+
+#[derive(Clone)]
+struct Target {
     client: &'static Client<'static>,
-    #[cfg(feature = "cuda-13")]
-    cuda_index: Option<usize>,
-    assignment: Option<usize>,
+    id: usize,
+    device: Device,
 }
 
 impl XlaClient {
     pub fn cpu() -> Result<Self> {
+        let client = CPU.as_ref().map_err(Clone::clone)?;
+        let id = client
+            .addressable_devices()?
+            .first()
+            .ok_or(Error::InvalidDevice(0))?
+            .id()?;
         Ok(Self {
             cache: Arc::new(cache::Cache::new()),
-            client: CPU.as_ref().map_err(Clone::clone)?,
-            #[cfg(feature = "cuda-13")]
-            cuda_index: None,
-            assignment: None,
+            target: Target {
+                client,
+                id,
+                device: Device::Cpu,
+            },
         })
     }
 
@@ -107,10 +121,12 @@ impl XlaClient {
             for device in client.addressable_devices()? {
                 if device.local_hardware_id()? == Some(index) {
                     return Ok(Self {
-                        client,
                         cache: Arc::new(cache::Cache::new()),
-                        cuda_index: Some(index),
-                        assignment: Some(device.id()?),
+                        target: Target {
+                            client,
+                            id: device.id()?,
+                            device: Device::Cuda(index),
+                        },
                     });
                 }
             }
@@ -119,11 +135,18 @@ impl XlaClient {
     }
 
     fn accepts(&self, spec: &TensorSpec) -> bool {
-        #[cfg(feature = "cuda-13")]
-        if let Some(index) = self.cuda_index {
-            return spec.device.is_cpu() || spec.device == rivet_core::Device::Cuda(index);
+        spec.device.is_cpu() || spec.device == self.target.device
+    }
+
+    /// Upload a concrete Rivet tensor once to this PJRT device.
+    pub fn put(&self, x: &Tensor) -> Result<XlaBuffer> {
+        if x.is_tracer() {
+            return Err(Error::Input(0));
         }
-        spec.device.is_cpu()
+        if !self.accepts(x.spec()) {
+            return Err(Error::DeviceMismatch);
+        }
+        self.target.put(x)
     }
 
     /// Native compilations shared by clones of this client.
@@ -135,7 +158,7 @@ impl XlaClient {
     }
 
     pub fn platform_name(&self) -> Result<String> {
-        Ok(self.client.platform_name()?.into_owned())
+        Ok(self.target.client.platform_name()?.into_owned())
     }
 
     pub fn compile(&self, program: &Program) -> Result<XlaExecutable> {
@@ -153,7 +176,7 @@ impl XlaClient {
             return Err(Error::DeviceMismatch);
         }
         Ok(XlaExecutable {
-            client: self.client,
+            target: self.target.clone(),
             executable: self.compile_module(program.stablehlo_ir()?.into_bytes())?,
             inputs: program.inputs().to_vec(),
             outputs: program.outputs().cloned().collect(),
@@ -167,7 +190,7 @@ impl XlaClient {
         let executable = self.compile_module(text.as_bytes().to_vec())?;
         let (inputs, outputs) = signature::read(&executable)?;
         Ok(XlaExecutable {
-            client: self.client,
+            target: self.target.clone(),
             executable,
             inputs,
             outputs,
@@ -185,25 +208,25 @@ impl XlaClient {
                     device_ordinal: -1,
                     replica_count: 1,
                     partition_count: 1,
-                    device_assignment: self.assignment.map(|id| DeviceAssignment {
+                    device_assignment: Some(DeviceAssignment {
                         replica_count: 1,
                         computation_count: 1,
                         computation_devices: vec![ComputationDeviceAssignment {
-                            replica_device_ids: vec![id as i64],
+                            replica_device_ids: vec![self.target.id as i64],
                         }],
                     }),
                     ..Default::default()
                 }),
                 ..Default::default()
             };
-            Ok(self.client.compile(&module, &options)?)
+            Ok(self.target.client.compile(&module, &options)?)
         })
     }
 }
 
 /// A reusable compiled executable with a fixed, flat tensor signature.
 pub struct XlaExecutable {
-    client: &'static Client<'static>,
+    target: Target,
     executable: Arc<LoadedExecutable<'static>>,
     inputs: Vec<TensorSpec>,
     outputs: Vec<TensorSpec>,
@@ -231,14 +254,39 @@ impl XlaExecutable {
                 return Err(Error::Input(i));
             }
         }
-        let devices = self.executable.addressable_devices()?;
-        let [device] = devices.as_slice() else {
-            return Err(Error::Output("expected one addressable device"));
-        };
-        let args = inputs
+        let buffers = inputs
             .iter()
-            .map(|x| buffer::upload(self.client, device.clone(), x).map(ExecutionInput::from))
+            .map(|x| self.target.put(x))
             .collect::<Result<Vec<_>>>()?;
+        self.execute(&buffers)?
+            .iter()
+            .zip(&self.outputs)
+            .map(|(b, s)| buffer::download(&b.inner, s))
+            .collect()
+    }
+
+    /// Reuse PJRT allocations directly. Only shape and dtype come from the
+    /// tensor signature. Buffer placement must match the compilation target.
+    pub fn run_buffers(&self, inputs: &[XlaBuffer]) -> Result<Vec<XlaBuffer>> {
+        if inputs.len() != self.inputs.len() {
+            return Err(Error::Arity {
+                expected: self.inputs.len(),
+                actual: inputs.len(),
+            });
+        }
+        for (i, (x, s)) in inputs.iter().zip(&self.inputs).enumerate() {
+            if !x.matches(&self.target) || x.spec().shape != s.shape || x.spec().dtype != s.dtype {
+                return Err(Error::BufferInput(i));
+            }
+        }
+        self.execute(inputs)
+    }
+
+    fn execute(&self, inputs: &[XlaBuffer]) -> Result<Vec<XlaBuffer>> {
+        let args: Vec<_> = inputs
+            .iter()
+            .map(|x| ExecutionInput::from(x.inner.clone()))
+            .collect();
         let execution = self.executable.execute(
             vec![ExecutionDeviceInputs::from(args.as_slice())],
             vec![],
@@ -250,7 +298,7 @@ impl XlaExecutable {
             &[],
         )?;
         let results = execution.block_until_ready()?;
-        let [result] = results.as_slice() else {
+        let Ok([result]) = <[_; 1]>::try_from(results) else {
             return Err(Error::Output("expected one device result"));
         };
         if result.outputs.len() != self.outputs.len() {
@@ -258,9 +306,9 @@ impl XlaExecutable {
         }
         result
             .outputs
-            .iter()
+            .into_iter()
             .zip(&self.outputs)
-            .map(|(b, s)| buffer::download(b, s))
+            .map(|(b, s)| self.target.wrap(b, s))
             .collect()
     }
 }

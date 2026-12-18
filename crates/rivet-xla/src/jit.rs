@@ -1,8 +1,8 @@
 //! Per-function specialization and composition with outer transforms.
-use crate::{CacheInfo, Error, Result, XlaClient, XlaExecutable, cache::Cache};
+use crate::{CacheInfo, Error, Result, XlaBuffer, XlaClient, XlaExecutable, cache::Cache};
 use once_cell::sync::OnceCell;
 use rivet_core::{DiffValue, FrozenProgram, Tensor, TensorSpec, ir::trace_jit};
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 
 struct Specialization<M> {
     plan: FrozenProgram,
@@ -45,13 +45,52 @@ impl<M: Clone> JitCache<M> {
         inputs: &[Tensor],
         trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
     ) -> Result<(Vec<Tensor>, M)> {
+        let specs: Vec<_> = inputs.iter().map(|x| x.spec().clone()).collect();
+        let nested = inputs.iter().any(Tensor::is_tracer);
+        let entry = self.specialize(specs, nested, trace)?;
+        let values = if nested {
+            // Rebind the stored primitives so AD or a surrounding trace sees
+            // the whole function. PJRT accepts only concrete inputs.
+            entry.plan.eval(inputs)?
+        } else {
+            entry
+                .executable
+                .get_or_try_init(|| self.client.compile_frozen(&entry.plan))?
+                .run(inputs)?
+        };
+        Ok((values, entry.output.clone()))
+    }
+
+    pub fn run_buffers(
+        &self,
+        inputs: &[XlaBuffer],
+        trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
+    ) -> Result<(Vec<XlaBuffer>, M)> {
+        for (i, x) in inputs.iter().enumerate() {
+            if !x.matches(&self.client.target) {
+                return Err(Error::BufferInput(i));
+            }
+        }
+        let specs = inputs.iter().map(|x| x.spec().clone()).collect();
+        let entry = self.specialize(specs, false, trace)?;
+        let values = entry
+            .executable
+            .get_or_try_init(|| self.client.compile_frozen(&entry.plan))?
+            .run_buffers(inputs)?;
+        Ok((values, entry.output.clone()))
+    }
+
+    fn specialize(
+        &self,
+        specs: Vec<TensorSpec>,
+        nested: bool,
+        trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
+    ) -> Result<Arc<Specialization<M>>> {
         let id = std::ptr::from_ref(self) as usize;
         if TRACING.with_borrow(|s| s.contains(&id)) {
             return Err(Error::RecursiveJit);
         }
-        let specs: Vec<_> = inputs.iter().map(|x| x.spec().clone()).collect();
-        let nested = inputs.iter().any(Tensor::is_tracer);
-        let entry = self.plans.get(&specs, || {
+        self.plans.get(&specs, || {
             TRACING.with_borrow_mut(|s| s.push(id));
             let _guard = TraceGuard;
             let mut output = None;
@@ -73,18 +112,7 @@ impl<M: Clone> JitCache<M> {
                 output: output.expect("successful trace"),
                 executable,
             })
-        })?;
-        let values = if nested {
-            // Rebind the stored primitives so AD or a surrounding trace sees
-            // the whole function. PJRT accepts only concrete inputs.
-            entry.plan.eval(inputs)?
-        } else {
-            entry
-                .executable
-                .get_or_try_init(|| self.client.compile_frozen(&entry.plan))?
-                .run(inputs)?
-        };
-        Ok((values, entry.output.clone()))
+        })
     }
 }
 
@@ -129,6 +157,16 @@ impl<F> Jit<F> {
                 e => rivet_core::Error::Ir(e.to_string()),
             })?;
         O::from_tensors(ys)
+    }
+    /// Trace with the physical device specs and keep the flat outputs on PJRT.
+    pub fn run_buffers<O: DiffValue>(&self, inputs: &[XlaBuffer]) -> Result<Vec<XlaBuffer>>
+    where
+        F: Fn(&[Tensor]) -> rivet_core::Result<O>,
+    {
+        let (ys, ()) = self
+            .cache
+            .run_buffers(inputs, |xs| Ok(((self.f)(xs)?.tensors(), ())))?;
+        Ok(ys)
     }
     pub fn cache_info(&self) -> CacheInfo {
         self.cache.cache_info()

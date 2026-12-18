@@ -325,3 +325,42 @@ def test_jit_captures_and_compilation_failure():
             client.compile_stablehlo("invalid mlir")
     info = client.cache_info()
     assert (info.size, info.misses, info.hits) == (2, 4, 0)
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_resident_buffers(platform):
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    device = "cpu" if platform == "cpu" else "cuda:0"
+    x = rv.Tensor.from_numpy(np.arange(6, dtype=np.float32).reshape(3, 2)).t()
+    pair = client.compile(rv.make_ir(lambda a, b: (a + b, a.square()), [x, x]))
+    buf = client.put(x)
+    assert isinstance(buf, rv.XlaBuffer)
+    assert (buf.shape, buf.dtype, buf.device) == (x.shape, x.dtype, device)
+    assert buf.spec() == {**x.spec(), "device": device}
+    with pytest.raises(TypeError):
+        pair.run_buffers(x)
+    a, b = pair.run_buffers(buf, buf)
+    assert a.device == b.device == device
+    f = client.jit(lambda a, b: [a + b, a - b])
+    results = f.run_buffers([a, b])
+    assert isinstance(results, list)
+    assert all(y.device == device for y in results)
+    f.run_buffers(b, a)
+    assert f.cache_info().hits == 1
+    with pytest.raises(ValueError, match="buffer input 1"):
+        pair.run_buffers(buf, client.put(x.astype("int32")))
+    if platform == "cuda":
+        with pytest.raises(ValueError, match="buffer input 0"):
+            pair.run_buffers(rv.XlaClient.cpu().put(x), buf)
+        np.testing.assert_array_equal(
+            client.put(x.cuda()).to_tensor().numpy(), x.numpy()
+        )
+    del client, pair, f, a, b
+    np.testing.assert_array_equal(buf.to_tensor().numpy(), x.numpy())
+    for y, expected in zip(
+        results,
+        (2 * x.numpy() + x.numpy() ** 2, 2 * x.numpy() - x.numpy() ** 2),
+        strict=True,
+    ):
+        assert y.to_tensor().device == "cpu"
+        np.testing.assert_array_equal(y.to_tensor().numpy(), expected)

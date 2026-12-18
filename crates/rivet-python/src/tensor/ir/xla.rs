@@ -1,8 +1,8 @@
-use super::{Callback, FrozenProgram, Program, Structure, args, input_error, spec_dict};
+use super::{Callback, FrozenProgram, Program, PyTensor, Structure, args, input_error, spec_dict};
 use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
-    types::{PyDict, PyTuple},
+    types::{PyDict, PyList, PyTuple},
 };
 use rivet_xla as xla;
 
@@ -10,12 +10,54 @@ fn error(err: xla::Error) -> PyErr {
     match err {
         xla::Error::Tensor(e) => input_error(e),
         xla::Error::Signature(_)
+        | xla::Error::BufferInput(_)
         | xla::Error::Input(_)
         | xla::Error::Arity { .. }
         | xla::Error::DeviceMismatch
         | xla::Error::InvalidDevice(_) => PyValueError::new_err(err.to_string()),
         _ => PyRuntimeError::new_err(err.to_string()),
     }
+}
+
+#[pyclass(module = "rivet", frozen)]
+struct XlaBuffer(xla::XlaBuffer);
+
+#[pymethods]
+impl XlaBuffer {
+    fn spec<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        spec_dict(py, self.0.spec())
+    }
+    #[getter]
+    fn device(&self) -> String {
+        super::super::device_name(&self.0.spec().device)
+    }
+    #[getter]
+    fn dtype(&self) -> &'static str {
+        self.0.spec().dtype.name()
+    }
+    #[getter]
+    fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.0.spec().dims())
+    }
+    fn to_tensor(&self, py: Python<'_>) -> PyResult<PyTensor> {
+        py.detach(|| self.0.to_tensor())
+            .map(PyTensor::from)
+            .map_err(error)
+    }
+}
+
+fn buffer_args(inputs: &Bound<'_, PyTuple>) -> PyResult<Vec<xla::XlaBuffer>> {
+    let mut values = inputs.clone().into_any();
+    if inputs.len() == 1 {
+        let first = inputs.get_item(0)?;
+        if first.is_instance_of::<PyList>() || first.is_instance_of::<PyTuple>() {
+            values = first;
+        }
+    }
+    values
+        .try_iter()?
+        .map(|v| Ok(v?.extract::<PyRef<'_, XlaBuffer>>()?.0.clone()))
+        .collect()
 }
 
 #[pyclass(module = "rivet", frozen)]
@@ -40,6 +82,11 @@ impl XlaClient {
         py.detach(|| xla::XlaClient::cuda(index))
             .map(Self)
             .map_err(error)
+    }
+
+    fn put(&self, py: Python<'_>, x: &PyTensor) -> PyResult<XlaBuffer> {
+        let x = x.inner.clone();
+        py.detach(|| self.0.put(&x)).map(XlaBuffer).map_err(error)
     }
 
     fn jit(&self, f: &Bound<'_, PyAny>) -> PyResult<Jit> {
@@ -119,6 +166,17 @@ impl XlaExecutable {
             .collect()
     }
     #[pyo3(signature=(*inputs))]
+    fn run_buffers(&self, inputs: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        let xs = buffer_args(inputs)?;
+        let ys = inputs
+            .py()
+            .detach(|| self.inner.run_buffers(&xs))
+            .map_err(error)?;
+        self.output
+            .pack_items(inputs.py(), ys.into_iter().map(XlaBuffer))
+    }
+
+    #[pyo3(signature=(*inputs))]
     fn run(&self, inputs: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
         let xs = args(inputs)?;
         let ys = inputs.py().detach(|| self.inner.run(&xs)).map_err(error)?;
@@ -178,25 +236,46 @@ impl Jit {
     #[pyo3(signature=(*inputs))]
     fn __call__(&self, inputs: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
         let xs = args(inputs)?;
-        // Waiting on another trace must release the GIL. Reattach only on a
-        // miss, on this same thread so the Rust transform stack is preserved.
         let mut callback_error = None;
         let result = inputs.py().detach(|| {
-            self.cache.run(&xs, |ts| {
-                Python::attach(|py| {
-                    let mut cb = Callback::new(self.f.bind(py));
-                    match cb.call(ts) {
-                        Ok(values) => Ok((values, cb.output)),
-                        Err(e) => {
-                            callback_error = cb.take_error();
-                            Err(e)
-                        }
-                    }
-                })
-            })
+            self.cache
+                .run(&xs, |ts| self.trace(ts, &mut callback_error))
         });
         let (ys, output) = result.map_err(|e| callback_error.unwrap_or_else(|| error(e)))?;
         output.pack(inputs.py(), ys)
+    }
+
+    #[pyo3(signature=(*inputs))]
+    fn run_buffers(&self, inputs: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        let xs = buffer_args(inputs)?;
+        let mut callback_error = None;
+        let result = inputs.py().detach(|| {
+            self.cache
+                .run_buffers(&xs, |ts| self.trace(ts, &mut callback_error))
+        });
+        let (ys, output) = result.map_err(|e| callback_error.unwrap_or_else(|| error(e)))?;
+        output.pack_items(inputs.py(), ys.into_iter().map(XlaBuffer))
+    }
+}
+
+impl Jit {
+    fn trace(
+        &self,
+        ts: &[rivet_core::Tensor],
+        callback_error: &mut Option<PyErr>,
+    ) -> rivet_core::Result<(Vec<rivet_core::Tensor>, Structure)> {
+        // Waiting on another trace must release the GIL. Reattach only on a
+        // miss, on this same thread so the Rust transform stack is preserved.
+        Python::attach(|py| {
+            let mut cb = Callback::new(self.f.bind(py));
+            match cb.call(ts) {
+                Ok(values) => Ok((values, cb.output)),
+                Err(e) => {
+                    *callback_error = cb.take_error();
+                    Err(e)
+                }
+            }
+        })
     }
 }
 
@@ -207,6 +286,7 @@ fn jit(f: &Bound<'_, PyAny>) -> PyResult<Jit> {
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(jit, m)?)?;
+    m.add_class::<XlaBuffer>()?;
     m.add_class::<Jit>()?;
     m.add_class::<CacheInfo>()?;
     m.add_class::<XlaClient>()?;

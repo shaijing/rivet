@@ -1,7 +1,8 @@
-use super::{Error, Result};
+use super::{Error, Result, Target};
 use half::{bf16, f16};
 use rivet_core::{CpuStorageRef, DType, Tensor, TensorSpec};
 use ryft_pjrt::{Buffer, BufferType, Client, Device as PjrtDevice, Layout, TiledLayout};
+use std::sync::Arc;
 
 fn dimensions(spec: &TensorSpec) -> Vec<u64> {
     spec.dims().iter().map(|&n| n as u64).collect()
@@ -53,7 +54,7 @@ buffer_types! {
     F16: f16, BF16: bf16, F32: f32, F64: f64,
 }
 
-pub(super) fn upload<'a>(
+fn upload<'a>(
     client: &'a Client<'static>,
     device: PjrtDevice<'a>,
     x: &Tensor,
@@ -79,10 +80,62 @@ pub(super) fn upload<'a>(
     })??)
 }
 
-pub(super) fn download(buffer: &Buffer<'_>, spec: &TensorSpec) -> Result<Tensor> {
-    if buffer.element_type()? != element(spec.dtype) || buffer.dimensions()? != dimensions(spec) {
-        return Err(Error::Output("shape or dtype mismatch"));
+/// Immutable, reusable PJRT storage. Clones share the same non-donated handle.
+#[derive(Clone)]
+pub struct XlaBuffer {
+    pub(super) inner: Arc<Buffer<'static>>,
+    target: Target,
+    spec: TensorSpec,
+}
+
+impl XlaBuffer {
+    /// Metadata describes the physical PJRT device, even for CPU signatures.
+    pub fn spec(&self) -> &TensorSpec {
+        &self.spec
     }
+
+    /// Materialize an independent CPU tensor.
+    pub fn to_tensor(&self) -> Result<Tensor> {
+        download(
+            &self.inner,
+            &TensorSpec {
+                device: rivet_core::Device::Cpu,
+                ..self.spec.clone()
+            },
+        )
+    }
+
+    pub(super) fn matches(&self, target: &Target) -> bool {
+        std::ptr::eq(self.target.client, target.client) && self.target.id == target.id
+    }
+}
+
+impl Target {
+    pub(super) fn put(&self, x: &Tensor) -> Result<XlaBuffer> {
+        let buffer = upload(self.client, self.client.lookup_device(self.id)?, x)?;
+        self.wrap(buffer, x.spec())
+    }
+
+    pub(super) fn wrap(&self, buffer: Buffer<'static>, spec: &TensorSpec) -> Result<XlaBuffer> {
+        if buffer.device()?.id()? != self.id {
+            return Err(Error::Output("wrong device"));
+        }
+        if buffer.element_type()? != element(spec.dtype) || buffer.dimensions()? != dimensions(spec)
+        {
+            return Err(Error::Output("shape or dtype mismatch"));
+        }
+        Ok(XlaBuffer {
+            inner: Arc::new(buffer),
+            target: self.clone(),
+            spec: TensorSpec {
+                device: self.device.clone(),
+                ..spec.clone()
+            },
+        })
+    }
+}
+
+pub(super) fn download(buffer: &Buffer<'_>, spec: &TensorSpec) -> Result<Tensor> {
     let order = (0..spec.dims().len() as u64).rev().collect();
     let layout = Layout::Tiled(TiledLayout::new(order, vec![]));
     let data = buffer.copy_to_host(Some(layout))?.r#await()?;

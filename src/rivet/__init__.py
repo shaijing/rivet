@@ -176,11 +176,11 @@ __all__ = [
 
 if TYPE_CHECKING or hasattr(_rivet, "XlaClient"):
     if TYPE_CHECKING:
-        from ._tensor import CacheInfo, Jit, XlaClient, XlaExecutable, jit
+        from ._tensor import CacheInfo, Jit, XlaBuffer, XlaClient, XlaExecutable, jit
     else:
-        from ._rivet import CacheInfo, Jit, XlaClient, XlaExecutable, jit
+        from ._rivet import CacheInfo, Jit, XlaBuffer, XlaClient, XlaExecutable, jit
 
-    __all__ += ["CacheInfo", "Jit", "XlaClient", "XlaExecutable", "jit"]
+    __all__ += ["CacheInfo", "Jit", "XlaBuffer", "XlaClient", "XlaExecutable", "jit"]
 
 
 def __getattr__(name: str) -> Any:

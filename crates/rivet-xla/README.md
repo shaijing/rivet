@@ -170,6 +170,51 @@ In Rust use `XlaClient::cuda(0)?`. The index is the local CUDA ordinal.
 The CUDA client also accepts CPU signatures, in which case computation
 runs on the selected GPU and results return to CPU.
 
+## Device-resident PJRT buffers
+
+Use `put` once and pass the returned immutable `XlaBuffer` to
+`run_buffers` on a compiled executable or a JIT function. Each call waits
+for completion and leaves the results on the selected PJRT device. Only
+`to_tensor()` downloads the result to a CPU tensor.
+
+```python
+import rivet as rv
+
+client = rv.XlaClient.cuda(0)
+x = rv.Tensor([2.0, 3.0], dtype="float32")
+square = client.compile(rv.make_ir(lambda t: t.square(), x))
+reduce_sum = client.jit(lambda t: t.sum())
+
+buf = client.put(x)
+squares = square.run_buffers(buf)
+total = reduce_sum.run_buffers(squares)
+assert total.device == "cuda:0"
+assert total.to_tensor().numpy() == 13
+```
+
+```rust
+use rivet_core::{Device, Tensor, make_ir};
+use rivet_xla::{Result, XlaClient};
+
+fn main() -> Result<()> {
+    let client = XlaClient::cuda(0)?;
+    let x = Tensor::from_vec(vec![2f32, 3.], 2, &Device::Cpu)?;
+    let program = make_ir(|xs| xs[0].square(), std::slice::from_ref(x.spec()))?;
+    let square = client.compile(&program)?;
+    let reduce_sum = client.jit(|xs| xs[0].sum_all());
+    let squares = square.run_buffers(&[client.put(&x)?])?;
+    let total = reduce_sum.run_buffers(&squares)?;
+    assert_eq!(total[0].to_tensor()?.to_vec0::<f32>()?, 13.);
+    Ok(())
+}
+```
+
+The same calls work with a CPU client. A buffer's spec reports its actual
+device. Compiled programs check shape, dtype and PJRT target even when the
+original tensor signature uses CPU storage. JIT traces using the buffer's
+device, so a CUDA buffer and a CPU tensor have separate specializations.
+Inputs can be reused across calls and survive cache eviction.
+
 ## Execution contract
 
 - Compilation verifies the static signature and lowers through StableHLO.
@@ -177,7 +222,7 @@ runs on the selected GPU and results return to CPU.
 - Calls require concrete tensors matching the input shape, dtype and device.
   Trace differentiation before compilation. Python preserves single, tuple
   and list results. Rust returns flat vectors in signature order.
-- Execution waits for completion and copies results into Rivet storage.
+- The Tensor API waits for completion and copies results into Rivet storage.
   Non-contiguous inputs are packed. CUDA transfers between Rivet and PJRT
   currently stage through host memory on both sides.
 - Each platform initializes a shared client once per process. GPU allocation
