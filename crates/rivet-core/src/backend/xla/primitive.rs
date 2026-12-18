@@ -12,7 +12,7 @@ const ALL: &[DType] = &[U8, U32, I16, I32, I64, BF16, F16, F32, F64];
 
 // Only advertise supported lowerings. An IR declaration alone
 // does not guarantee StableHLO support for the operation or element type.
-fn compiled_dtypes(id: OpId) -> &'static [DType] {
+fn shared_compiled_dtypes(id: OpId) -> &'static [DType] {
     use OpId::*;
     match id {
         Tril | Triu | PadWithZeros | Add | AddScalar | BroadcastAdd | Sub | SubScalar
@@ -61,7 +61,11 @@ pub(crate) fn compiles(id: OpId, location: DeviceLocation) -> bool {
     if matches!(location, DeviceLocation::Cuda(_)) && !cfg!(feature = "xla-cuda-13") {
         return false;
     }
-    !compiled_dtypes(id).is_empty()
+    !shared_compiled_dtypes(id).is_empty()
+        || (location == DeviceLocation::Cpu
+            && crate::ir::cpu_extension(id)
+            && !matches!(id.primitive().kind, OpKind::View | OpKind::Transfer)
+            && id != OpId::Slice)
 }
 
 pub(crate) fn supported_dtypes(id: OpId, location: DeviceLocation) -> &'static [DType] {
@@ -70,7 +74,31 @@ pub(crate) fn supported_dtypes(id: OpId, location: DeviceLocation) -> &'static [
         Arange | ArangeStep | Zeros | Ones | Full | ZerosLike | OnesLike | FullLike | Slice
         | Flatten | FlattenAll | FlattenFrom | FlattenTo | Reshape | ReshapeInfer => ALL,
         _ if matches!(id.primitive().kind, OpKind::View | OpKind::Transfer) => ALL,
-        _ if compiles(id, location) => compiled_dtypes(id),
+        _ if location == DeviceLocation::Cpu
+            && (id.primitive().kind == OpKind::InPlace
+                || crate::ir::cpu_extension(id)
+                || matches!(
+                    id,
+                    Eye | Linspace
+                        | Logspace
+                        | TrilMask
+                        | TriuMask
+                        | RandPerm
+                        | Categorical
+                        | Multinomial
+                        | RandInt
+                        | Rand
+                        | Randn
+                        | RandLike
+                        | RandnLike
+                        | ContainsNan
+                        | AllClose
+                        | ArgMaxAbs
+                )) =>
+        {
+            crate::Device::Cpu.supported_dtypes(id)
+        }
+        _ if compiles(id, location) => shared_compiled_dtypes(id),
         _ => &[],
     }
 }
@@ -85,6 +113,7 @@ struct Key {
 // Preserve signed zero, NaN payloads and full-width integers in cache keys.
 #[derive(Clone, PartialEq, Eq)]
 enum Params {
+    Structured(String),
     None,
     Scalar(DType, u64),
     Affine(u64, u64),
@@ -111,7 +140,7 @@ impl Params {
             OpParams::Dim(axis) => Self::Axes(vec![*axis], false),
             OpParams::Dims(dims) => Self::Axes(dims.clone(), false),
             OpParams::DimsKeep { dims, keepdim } => Self::Axes(dims.clone(), *keepdim),
-            _ => return Err(Error::Ir("unsupported XLA primitive parameters".into())),
+            _ => Self::Structured(crate::ir::pack(p)?),
         })
     }
 }
@@ -181,7 +210,40 @@ fn execute(
     if xs.iter().any(|t| t.device() != x.device()) {
         return Err(Error::DeviceMismatch);
     }
-    check_dtype(id, x.dtype(), compiled_dtypes(id))?;
+    check_dtype(id, x.dtype(), supported_dtypes(id, location))?;
+    // PJRT results have fixed shapes. Data-dependent eager calls cannot
+    // reuse an executable keyed only by the input specs.
+    if matches!(
+        id,
+        OpId::Nonzero
+            | OpId::Argwhere
+            | OpId::MaskSelect
+            | OpId::UniqueWithCounts
+            | OpId::RepeatInterleaveCounts
+            | OpId::AdvancedIndex
+            | OpId::LengthsToMask
+            | OpId::BinCount
+    ) {
+        let specs = xs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>();
+        if id
+            .primitive()
+            .abstract_eval(&specs, &params.infer_options())?
+            .tensors
+            .iter()
+            .any(|v| v.shape.contains(&None))
+        {
+            let host = xs.iter().map(|t| t.cpu()).collect::<Result<Vec<_>>>()?;
+            let replay = id
+                .primitive()
+                .ir
+                .ok_or_else(|| crate::ir::invalid("missing primitive"))?
+                .replay;
+            return replay(&host.iter().collect::<Vec<_>>(), &params)?
+                .iter()
+                .map(|t| t.to_device(x.device()))
+                .collect();
+        }
+    }
     if let OpParams::Scalar(s) = params
         && !matches!(id, OpId::Powf | OpId::Elu | OpId::LeakyRelu)
         && s.dtype() != x.dtype()
@@ -220,7 +282,7 @@ mod tests {
     use crate::{Device, IrKind, OpScalar};
 
     #[test]
-    fn compiled_primitives_match_native_execution() -> Result<()> {
+    fn shared_compiled_primitives_match_native_execution() -> Result<()> {
         check_device(Device::xla_cpu())?;
         if rivet_pjrt::PjrtClient::cuda_device_count().map_err(Error::Pjrt)? > 0 {
             check_device(Device::xla_cuda(0))?;
@@ -230,13 +292,15 @@ mod tests {
 
     fn check_device(device: Device) -> Result<()> {
         use OpId::*;
-        for &id in OpId::all()
-            .iter()
-            .filter(|&&id| compiles(id, device.location()))
-        {
+        // This fixture supplies the homogeneous 2x2 signatures of the
+        // shared CPU/CUDA set. Structured CPU calls have per-op fixtures in
+        // rivet-xla/tests/cpu_ops.rs and tests/test_xla_cpu_ops.py.
+        for &id in OpId::all().iter().filter(|&&id| {
+            !shared_compiled_dtypes(id).is_empty() && compiles(id, device.location())
+        }) {
             let op = id.primitive();
             assert_eq!(op.ir_kind, IrKind::Direct, "{id}");
-            let integer = !compiled_dtypes(id).contains(&F32) && id != WhereCond;
+            let integer = !shared_compiled_dtypes(id).contains(&F32) && id != WhereCond;
             let params = match id {
                 TriangularSolve
                 | TriangularSolveWithOptions

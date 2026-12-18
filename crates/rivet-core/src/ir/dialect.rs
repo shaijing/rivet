@@ -1,5 +1,5 @@
 //! Rivet's logical tensor dialect. Device placement belongs to the signature.
-mod options;
+pub(super) mod options;
 use crate::{DType, TensorSpec};
 use pliron::{
     builtin::{

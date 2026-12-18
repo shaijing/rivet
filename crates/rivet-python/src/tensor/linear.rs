@@ -48,18 +48,30 @@ impl PyTensor {
 
     /// Return a U8 mask of entries excluded by tril.
     #[staticmethod]
-    #[pyo3(signature = (shape, diagonal=0))]
-    fn tril_mask(py: Python<'_>, shape: Vec<usize>, diagonal: isize) -> PyResult<Self> {
-        py.detach(|| Tensor::tril_mask(shape, diagonal, &Device::Cpu))
+    #[pyo3(signature = (shape, diagonal=0, *, device="cpu"))]
+    fn tril_mask(
+        py: Python<'_>,
+        shape: Vec<usize>,
+        diagonal: isize,
+        device: &str,
+    ) -> PyResult<Self> {
+        let device = device_from_name(device)?;
+        py.detach(|| Tensor::tril_mask(shape, diagonal, &device))
             .map(Self::from)
             .map_err(input_error)
     }
 
     /// Return a U8 mask of entries excluded by triu.
     #[staticmethod]
-    #[pyo3(signature = (shape, diagonal=0))]
-    fn triu_mask(py: Python<'_>, shape: Vec<usize>, diagonal: isize) -> PyResult<Self> {
-        py.detach(|| Tensor::triu_mask(shape, diagonal, &Device::Cpu))
+    #[pyo3(signature = (shape, diagonal=0, *, device="cpu"))]
+    fn triu_mask(
+        py: Python<'_>,
+        shape: Vec<usize>,
+        diagonal: isize,
+        device: &str,
+    ) -> PyResult<Self> {
+        let device = device_from_name(device)?;
+        py.detach(|| Tensor::triu_mask(shape, diagonal, &device))
             .map(Self::from)
             .map_err(input_error)
     }

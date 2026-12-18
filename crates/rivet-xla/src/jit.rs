@@ -99,7 +99,7 @@ impl<M: Clone> JitCache<M> {
             specs.push(x.spec().clone());
         }
         let nested = inputs.iter().any(Tensor::is_tracer);
-        let entry = self.specialize(specs, nested, trace)?;
+        let entry = self.specialize(specs, nested, || Ok(inputs.to_vec()), trace)?;
         let values = if nested {
             // Rebind the stored primitives so AD or a surrounding trace sees
             // the whole function. PJRT accepts only concrete inputs.
@@ -156,42 +156,73 @@ impl<M: Clone> JitCache<M> {
             }
         }
         let specs = inputs.iter().map(|x| x.spec().clone()).collect();
-        self.specialize(specs, false, trace)
+        self.specialize(
+            specs,
+            false,
+            || inputs.iter().map(XlaBuffer::to_device_tensor).collect(),
+            trace,
+        )
     }
 
     fn specialize(
         &self,
         specs: Vec<TensorSpec>,
         nested: bool,
+        runtime: impl FnOnce() -> Result<Vec<Tensor>>,
         trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
     ) -> Result<Arc<Specialization<M>>> {
         let id = std::ptr::from_ref(self) as usize;
         if TRACING.with_borrow(|s| s.contains(&id)) {
             return Err(Error::RecursiveJit);
         }
-        self.plans.get(&specs, || {
+        let cpu = !nested
+            && specs
+                .iter()
+                .all(|s| s.device.location() == DeviceLocation::Cpu)
+            && !matches!(&self.clients, Clients::Fixed(c) if c.device().location() != DeviceLocation::Cpu);
+        // A value-dependent trace belongs to this invocation. Return it
+        // outside the signature cache. The client still caches compiled
+        // modules by content, including the specialized output shapes.
+        let build = || -> Result<_> {
             TRACING.with_borrow_mut(|s| s.push(id));
             let _guard = TraceGuard;
             let mut output = None;
-            let plan = trace_jit(
-                |xs| {
-                    let (ys, meta) = trace(xs)?;
-                    output = Some(meta);
-                    Ok(ys)
-                },
-                &specs,
-            )?;
+            let callback = |xs: &[Tensor]| {
+                let (ys, meta) = trace(xs)?;
+                output = Some(meta);
+                Ok(ys)
+            };
+            let (plan, dynamic) = if cpu {
+                rivet_core::ir::trace_cpu_call(callback, &runtime()?)?
+            } else {
+                (trace_jit(callback, &specs)?, false)
+            };
             let executable = if nested {
                 OnceCell::new()
             } else {
                 OnceCell::with_value(self.clients.compile(&plan)?)
             };
-            Ok(Specialization {
-                plan,
-                output: output.expect("successful trace"),
-                executable,
-            })
-        })
+            Ok((
+                Specialization {
+                    plan,
+                    output: output.expect("successful trace"),
+                    executable,
+                },
+                dynamic,
+            ))
+        };
+        enum Uncached<M> {
+            Invocation(Arc<Specialization<M>>),
+            Failure(Error),
+        }
+        match self.plans.get(&specs, || match build() {
+            Ok((entry, false)) => Ok(entry),
+            Ok((entry, true)) => Err(Uncached::Invocation(Arc::new(entry))),
+            Err(e) => Err(Uncached::Failure(e)),
+        }) {
+            Ok(entry) | Err(Uncached::Invocation(entry)) => Ok(entry),
+            Err(Uncached::Failure(e)) => Err(e),
+        }
     }
 }
 

@@ -176,7 +176,10 @@ impl Lower<'_> {
                 if matches!(s.op, VarMean | VarMeanDims | StdMean | StdMeanDims) {
                     second = Some(emit!(self, ReshapeOp, mean, out));
                 }
-                if matches!(s.op, Std | StdKeepdim | StdDims | StdMean | StdMeanDims) {
+                if matches!(
+                    s.op,
+                    Std | StdWithCorrection | StdKeepdim | StdDims | StdMean | StdMeanDims
+                ) {
                     emit!(self, SqrtOp, var, reduced)
                 } else {
                     var
@@ -187,7 +190,7 @@ impl Lower<'_> {
         Ok((emit!(self, ReshapeOp, y, out), second))
     }
 
-    fn range(
+    pub(super) fn range(
         &mut self,
         x: Value,
         shape: &[i64],

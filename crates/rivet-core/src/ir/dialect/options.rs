@@ -130,6 +130,17 @@ impl Field for OpScalar {
         Ok(decode_scalar(DType::read(input)?, word(input)?))
     }
 }
+impl Field for crate::TriangularOptions {
+    fn write(&self, out: &mut Vec<u64>) {
+        out.push(self.flags() as u64);
+    }
+    fn read(input: &mut Words<'_>) -> Result<Self> {
+        u8::try_from(word(input)?)
+            .ok()
+            .and_then(Self::from_flags)
+            .ok_or_else(|| invalid("invalid triangular options"))
+    }
+}
 impl Field for Device {
     fn write(&self, out: &mut Vec<u64>) {
         match self {
@@ -241,8 +252,65 @@ fn get<T: Field>(a: &AttributeDict, key: &'static str) -> Result<T> {
     Ok(value)
 }
 
+// CPU custom calls carry the full signature. Encoding the typed fields as
+// hexadecimal words also makes exact cache keys for NaNs and signed zeros.
+pub(crate) fn pack(p: &OpParams) -> Result<String> {
+    use std::fmt::Write;
+    let mut words = Vec::new();
+    let mut text = write_fields(p, &mut words)?.to_owned();
+    for v in words {
+        write!(text, "_{v:x}").expect("writing to String");
+    }
+    Ok(text)
+}
+
+#[cfg(feature = "xla")]
+pub(crate) fn unpack(text: &str) -> Result<OpParams> {
+    let mut fields = text.split('_');
+    let tag = fields.next().unwrap_or_default();
+    let words = fields
+        .map(|v| u64::from_str_radix(v, 16).map_err(|_| invalid("invalid CPU parameter")))
+        .collect::<Result<Vec<_>>>()?;
+    let mut input = words.iter();
+    let p = read_fields(tag, &mut input)?;
+    if input.len() != 0 {
+        return Err(invalid("trailing CPU parameters"));
+    }
+    Ok(p)
+}
+
+#[cfg(feature = "xla")]
+fn equation(input: &mut Words<'_>) -> Result<String> {
+    let bytes = input
+        .map(|&v| u8::try_from(v).map_err(|_| invalid("invalid equation")))
+        .collect::<Result<Vec<_>>>()?;
+    String::from_utf8(bytes).map_err(|_| invalid("invalid equation"))
+}
+
 macro_rules! parameters {
     ($($name:ident { $($field:ident),+ }),+ ; $($single:ident),+ $(,)?) => {
+        fn write_fields(p: &OpParams, words: &mut Vec<u64>) -> Result<&'static str> {
+            Ok(match p {
+                $(OpParams::$name { $($field),+ } => {
+                    $($field.write(words);)+
+                    stringify!($name)
+                },)+
+                $(OpParams::$single(v) => { v.write(words); stringify!($single) },)+
+                OpParams::None => "None",
+                OpParams::Equation(s) => { words.extend(s.bytes().map(u64::from)); "Equation" }
+                _ => return Err(invalid("unsupported CPU kernel parameters")),
+            })
+        }
+        #[cfg(feature = "xla")]
+        fn read_fields(tag: &str, input: &mut Words<'_>) -> Result<OpParams> {
+            Ok(match tag {
+                $(stringify!($name) => OpParams::$name { $($field: Field::read(input)?),+ },)+
+                $(stringify!($single) => OpParams::$single(Field::read(input)?),)+
+                "None" => OpParams::None,
+                "Equation" => OpParams::Equation(equation(input)?),
+                _ => return Err(invalid("unknown CPU kernel parameters")),
+            })
+        }
         pub(super) fn encode(a:&mut AttributeDict,p:&OpParams)->Result<()> {
             let kind=match p {
                 $(OpParams::$name{$($field),+}=>{ $(set(a,stringify!($field),$field);)+ stringify!($name) },)+
@@ -264,6 +332,7 @@ macro_rules! parameters {
     }
 }
 parameters! {
+    PadAxis { dim, left, right }, DimsKeep { dims, keepdim }, Triangular { options },
     OneHotAs { num_classes, dim, dtype, ignore_index },
     Pad { padding, mode },
     SliceScatter { dim, start },
@@ -320,5 +389,5 @@ parameters! {
     StackPadded { sample_shape, fill }, PadSequence { fill, side },
     Advanced { indices, array_positions }, MaskedReduction { dims, keepdim },
     FeatureNorm { normalized_shape, eps, bias_only };
-    Count, Index, Decimals, Power, Transpose, Descending, GridIndexing, Device, Slice, Repeats
+    Scalar, Dim, Dims, Offset, Count, Index, Decimals, Power, Transpose, Descending, GridIndexing, Device, Slice, Repeats
 }

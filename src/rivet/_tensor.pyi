@@ -1014,7 +1014,7 @@ class Tensor:
     def full_like(self, value: float) -> Tensor: ...
     @staticmethod
     def eye(
-        rows: int, cols: int | None = None, *, diagonal: int = 0, dtype: str = "float32"
+        rows: int, cols: int | None = None, *, diagonal: int = 0, dtype: str = "float32", device: str = "cpu"
     ) -> Tensor: ...
     @staticmethod
     def linspace(
@@ -1024,6 +1024,7 @@ class Tensor:
         *,
         endpoint: bool = True,
         dtype: str = "float32",
+        device: str = "cpu",
     ) -> Tensor: ...
     @staticmethod
     def logspace(
@@ -1034,6 +1035,7 @@ class Tensor:
         base: float = 10.0,
         endpoint: bool = True,
         dtype: str = "float32",
+        device: str = "cpu",
     ) -> Tensor: ...
     @staticmethod
     def meshgrid(
@@ -1280,9 +1282,9 @@ class Tensor:
     def tril(self, diagonal: int = 0) -> Tensor: ...
     def triu(self, diagonal: int = 0) -> Tensor: ...
     @staticmethod
-    def tril_mask(shape: _Shape, diagonal: int = 0) -> Tensor: ...
+    def tril_mask(shape: _Shape, diagonal: int = 0, *, device: str = "cpu") -> Tensor: ...
     @staticmethod
-    def triu_mask(shape: _Shape, diagonal: int = 0) -> Tensor: ...
+    def triu_mask(shape: _Shape, diagonal: int = 0, *, device: str = "cpu") -> Tensor: ...
     def vector_norm(
         self, dim: int = -1, p: float = 2.0, keepdim: bool = False
     ) -> Tensor: ...

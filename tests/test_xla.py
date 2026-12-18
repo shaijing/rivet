@@ -407,8 +407,15 @@ def test_xla_tensor_storage(platform):
     assert x.storage_layout == "opaque"
     assert x.is_provably_non_overlapping()
     assert not x.supports_exclusive()
-    with pytest.raises(ValueError, match="native CPU"):
-        rv.ExclusiveTensor(x)
+    if platform == "cpu":
+        y = rv.ExclusiveTensor(x)
+        assert y.storage_layout == "opaque"
+        y.scale(alpha=2)
+        np.testing.assert_array_equal(y.into_tensor().cpu().numpy(), host.numpy() * 2)
+        np.testing.assert_array_equal(x.cpu().numpy(), host.numpy())
+    else:
+        with pytest.raises(ValueError, match="native CPU"):
+            rv.ExclusiveTensor(x)
     assert host.storage_layout == "strided"
     assert host.supports_exclusive()
     assert rv.ExclusiveTensor(host).storage_layout == "strided"
@@ -471,8 +478,11 @@ def test_xla_primitive_dispatch(platform):
     ]:
         assert y.device == x.device
         np.testing.assert_allclose(y.cpu().numpy(), expected, rtol=1e-5)
-    with pytest.raises(RuntimeError, match="flip"):
-        x.flip([0])
+    if platform == "cpu":
+        np.testing.assert_array_equal(x.flip([0]).cpu().numpy(), a[::-1])
+    else:
+        with pytest.raises(RuntimeError, match="flip"):
+            x.flip([0])
     with pytest.raises((RuntimeError, ValueError), match="device"):
         x + x.cpu()
 

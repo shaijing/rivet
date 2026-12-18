@@ -3,6 +3,7 @@
 pub mod cache;
 #[cfg(feature = "xla-cuda-13")]
 mod cuda;
+mod kernel;
 mod lapack;
 
 mod primitive;
@@ -40,6 +41,7 @@ pub fn cpu_client() -> rivet_pjrt::Result<PjrtClient> {
             let client = PjrtClient::cpu()?;
             client.register_cpu_handler::<trsm::Trsm>()?;
             lapack::register(&client)?;
+            client.register_cpu_handler::<kernel::Kernel>()?;
             Ok(client)
         })
         .cloned()

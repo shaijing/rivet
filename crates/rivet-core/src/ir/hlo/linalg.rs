@@ -26,6 +26,7 @@ impl TriangularOptions {
 
 pub(super) enum CallLayout {
     Matrix { column_major: bool },
+    CpuKernel(String),
     CudaTrsm(TriangularOptions),
 }
 
@@ -39,18 +40,17 @@ impl Lower<'_> {
         outputs: &[usize],
         layout: CallLayout,
     ) -> Vec<Value> {
+        let column_major = matches!(
+            layout,
+            CallLayout::Matrix { column_major: true } | CallLayout::CudaTrsm(_)
+        );
         let layouts = |ranks: &[usize]| ArrayOfLayoutAttr {
             layouts: ranks
                 .iter()
                 .map(|&rank| LayoutAttr {
                     minor_to_major: {
                         let mut dims: Vec<_> = (0..rank as i64).rev().collect();
-                        if rank >= 2
-                            && matches!(
-                                layout,
-                                CallLayout::Matrix { column_major: true } | CallLayout::CudaTrsm(_)
-                            )
-                        {
+                        if rank >= 2 && column_major {
                             dims.swap(0, 1);
                         }
                         dims
@@ -61,6 +61,10 @@ impl Lower<'_> {
         let op = CustomCallOp::new(self.ctx, target.into(), args, types.to_vec(), 4);
         use pliron::builtin::attributes::{DictAttr, StringAttr};
         let config = match layout {
+            CallLayout::CpuKernel(config) => DictAttr::new(vec![(
+                pliron::ident!("kernel"),
+                Box::new(StringAttr::new(config)),
+            )]),
             CallLayout::CudaTrsm(o) => DictAttr::new(vec![(
                 pliron::ident!("flags"),
                 Box::new(StringAttr::new(o.flags().to_string())),

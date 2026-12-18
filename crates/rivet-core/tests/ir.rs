@@ -206,7 +206,12 @@ fn structured_parameters_keep_integer_precision() -> Result<()> {
         plan.stablehlo_ir()
             .unwrap_err()
             .to_string()
-            .contains("rivet.clamp")
+            .contains("rivet.topk_with_indices")
     );
+    let hlo = plan.stablehlo_ir_with(rivet_core::LoweringContext {
+        target: rivet_core::LoweringTarget::Cpu,
+    })?;
+    assert!(hlo.contains("stablehlo.maximum") && hlo.contains("stablehlo.minimum"));
+    assert!(hlo.contains("rivet_cpu_kernel_v1"));
     Ok(())
 }

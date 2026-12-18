@@ -86,6 +86,17 @@ where
             if super::xla::compiles(id, *location) {
                 return Op::Ir::compile_and_run(*location, self, inputs, params);
             }
+            if *location == crate::DeviceLocation::Cpu
+                && matches!(
+                    id,
+                    crate::OpId::Multinomial
+                        | crate::OpId::AllClose
+                        | crate::OpId::ContainsNan
+                        | crate::OpId::ArgMaxAbs
+                )
+            {
+                return self.eager(inputs, params);
+            }
             if id.primitive().kind == crate::OpKind::Kernel {
                 return Err(crate::Error::UnsupportedBackendOperation { op: id.name() });
             }

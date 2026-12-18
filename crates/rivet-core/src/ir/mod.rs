@@ -1,6 +1,14 @@
 //! Trace typed primitive calls into Pliron and replay verified single-block functions.
 //! Context-bound handles never enter tensors or the frozen execution plan.
 mod captures;
+pub(crate) use dialect::options::pack;
+#[cfg(feature = "xla")]
+pub(crate) use dialect::options::unpack;
+mod cpu;
+#[cfg(feature = "xla")]
+pub(crate) use cpu::cpu_extension;
+pub(crate) use cpu::{CPU_KERNEL, cpu_kernel};
+
 mod dialect;
 mod hlo;
 #[cfg(feature = "xla-cuda-13")]
@@ -72,10 +80,13 @@ pub struct Program {
     inputs: Vec<TensorSpec>,
     outputs: Vec<TensorSpec>,
     constants: Vec<Tensor>,
+    // Concrete extents for a single value-specialized CPU invocation.
+    extents: HashMap<Ptr<Operation>, Vec<TensorSpec>>,
 }
 
 pub(crate) struct Builder {
     program: Program,
+    runtime: Option<Vec<Tensor>>,
     values: HashMap<usize, Value>,
     captures: HashMap<TensorId, Value>,
 }
@@ -85,20 +96,21 @@ fn infer<'a>(
     specs: &[TensorSpec],
     params: &OpParams,
     capture: impl Fn(usize) -> Option<&'a Tensor>,
-) -> Result<Vec<TensorSpec>> {
+) -> Result<Option<Vec<TensorSpec>>> {
     let out = id
         .primitive()
         .abstract_eval(specs, &params.infer_options())?;
-    out.tensors
-        .into_iter()
-        .map(|mut v| {
-            if v.shape.contains(&None) {
-                captures::specialize(id, specs, params, &mut v, &capture)?;
-            }
-            v.concrete()
-                .ok_or_else(|| Error::Ir(format!("{id}: data-dependent shape")))
-        })
-        .collect()
+    let mut results = Vec::with_capacity(out.tensors.len());
+    for mut v in out.tensors {
+        if v.shape.contains(&None) {
+            captures::specialize(id, specs, params, &mut v, &capture)?;
+        }
+        let Some(s) = v.concrete() else {
+            return Ok(None);
+        };
+        results.push(s);
+    }
+    Ok(Some(results))
 }
 
 /// Trace a callback once over storage-free inputs. Returned leaves retain their order.
@@ -106,7 +118,7 @@ pub fn make_ir<O: DiffValue>(
     f: impl FnOnce(&[Tensor]) -> Result<O>,
     inputs: &[TensorSpec],
 ) -> Result<Program> {
-    trace(TransformKind::Ir, f, inputs)
+    trace(TransformKind::Ir, f, inputs, None)
 }
 
 /// Stage one specialization under a JIT frame. The frozen plan is independent
@@ -115,7 +127,7 @@ pub fn trace_jit<O: DiffValue>(
     f: impl FnOnce(&[Tensor]) -> Result<O>,
     inputs: &[TensorSpec],
 ) -> Result<FrozenProgram> {
-    trace(TransformKind::Jit, f, inputs)?.freeze()
+    trace(TransformKind::Jit, f, inputs, None)?.freeze()
 }
 
 #[cfg(feature = "xla")]
@@ -128,7 +140,8 @@ pub(crate) fn primitive_hlo(id: OpId, inputs: &[TensorSpec], params: OpParams) -
     if inputs.is_empty() || id.primitive().ir.is_none() {
         return Err(invalid("expected a registered tensor primitive"));
     }
-    let outputs = infer(id, inputs, &params, |_| None)?;
+    let outputs =
+        infer(id, inputs, &params, |_| None)?.ok_or_else(|| invalid("data-dependent shape"))?;
     let count = outputs.len();
     let n = inputs.len();
     let mut specs = inputs.to_vec();
@@ -149,15 +162,30 @@ pub(crate) fn primitive_hlo(id: OpId, inputs: &[TensorSpec], params: OpParams) -
     .stablehlo_ir_with(LoweringContext::for_location(inputs[0].device.location()))
 }
 
+/// Internal JIT entry. The boolean marks an invocation-specific plan which
+/// must never be reused by input signature alone.
+#[cfg(feature = "xla")]
+#[doc(hidden)]
+pub fn trace_cpu_call<O: DiffValue>(
+    f: impl FnOnce(&[Tensor]) -> Result<O>,
+    inputs: &[Tensor],
+) -> Result<(FrozenProgram, bool)> {
+    let specs = inputs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>();
+    let p = trace(TransformKind::Jit, f, &specs, Some(inputs))?;
+    Ok((p.freeze()?, !p.extents.is_empty()))
+}
+
 fn trace<O: DiffValue>(
     kind: TransformKind,
     f: impl FnOnce(&[Tensor]) -> Result<O>,
     inputs: &[TensorSpec],
+    runtime: Option<&[Tensor]>,
 ) -> Result<Program> {
     for x in inputs {
         x.shape.checked_elem_count()?;
     }
-    let builder = Builder::new(inputs);
+    let mut builder = Builder::new(inputs);
+    builder.runtime = runtime.map(<[_]>::to_vec);
     let ((frame, results), builder) = Trace::build_ir(kind, builder, |frame| {
         let args = inputs
             .iter()
@@ -195,7 +223,9 @@ impl Builder {
                 inputs: specs.to_vec(),
                 outputs: vec![],
                 constants: vec![],
+                extents: HashMap::new(),
             },
+            runtime: None,
             values: HashMap::new(),
             captures: HashMap::new(),
         }
@@ -248,7 +278,31 @@ impl Builder {
             .ok_or_else(|| invalid("missing dialect declaration"))?;
         let specs: Vec<_> = xs.iter().map(|x| x.spec().clone()).collect();
         let attrs = dialect::attributes(&params)?;
-        let results = infer(id, &specs, &params, |i| xs.get(i).copied())?
+        let inferred = infer(id, &specs, &params, |i| xs.get(i).copied())?;
+        let dynamic = inferred.is_none();
+        let output_specs = if let Some(specs) = inferred {
+            specs
+        } else {
+            // Build only the prefix needed to measure the result. Drop the
+            // transform stack borrow before executing any tensor operations.
+            let (prefix, inputs) = Trace::with_builder(frame, |b| {
+                let inputs = b
+                    .runtime
+                    .clone()
+                    .ok_or_else(|| Error::Ir(format!("{id}: data-dependent shape")))?;
+                let args = xs
+                    .iter()
+                    .map(|x| b.resolve(x, frame))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok((b.program.plan(Some(&args))?, inputs))
+            })?;
+            Trace::with_parent(|| {
+                let args = prefix.eval(&inputs)?;
+                let outputs = (def.replay)(&args.iter().collect::<Vec<_>>(), &params)?;
+                Ok::<_, Error>(outputs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>())
+            })?
+        };
+        let results = output_specs
             .into_iter()
             .map(Tensor::abstract_tracer)
             .collect::<Result<Vec<_>>>()?;
@@ -261,6 +315,11 @@ impl Builder {
             let ctx = &mut b.program.ctx;
             let types = results.iter().map(|x| tensor_type(ctx, x.spec())).collect();
             let ptr = (def.build)(ctx, types, args);
+            if dynamic {
+                b.program
+                    .extents
+                    .insert(ptr, results.iter().map(|x| x.spec().clone()).collect());
+            }
             ptr.deref_mut(ctx).attributes = attrs;
             ptr.insert_at_back(block, ctx);
             b.values.extend(
@@ -351,6 +410,11 @@ impl Program {
     pub fn freeze(&self) -> Result<FrozenProgram> {
         let ctx = &self.ctx;
         verify_operation(self.root, ctx).map_err(|e| Error::Ir(e.disp(ctx).to_string()))?;
+        self.plan(None)
+    }
+
+    fn plan(&self, prefix: Option<&[Value]>) -> Result<FrozenProgram> {
+        let ctx = &self.ctx;
         let block = self.entry().deref(ctx);
         let mut ids: HashMap<Value, usize> =
             block.arguments().enumerate().map(|(i, v)| (v, i)).collect();
@@ -420,7 +484,9 @@ impl Program {
                         .iter()
                         .find(|(index, _)| *index == slot)
                         .map(|(_, x)| x)
-                })?;
+                })?
+                .or_else(|| self.extents.get(&ptr).cloned())
+                .ok_or_else(|| invalid("missing dynamic extents"))?;
                 plan.steps.push(Step {
                     op: id,
                     inputs: args,
@@ -439,6 +505,30 @@ impl Program {
             }
             ids.extend(op.results().enumerate().map(|(i, v)| (v, start + i)));
             plan.specs.extend(results);
+        }
+        if let Some(args) = prefix {
+            plan.outputs = args
+                .iter()
+                .map(|v| {
+                    ids.get(v)
+                        .copied()
+                        .ok_or_else(|| invalid("undefined shape operand"))
+                })
+                .collect::<Result<_>>()?;
+            let mut needed = vec![false; plan.specs.len()];
+            for &i in &plan.outputs {
+                needed[i] = true;
+            }
+            for step in plan.steps.iter().rev() {
+                if step.results.clone().any(|i| needed[i]) {
+                    for &i in &step.inputs {
+                        needed[i] = true;
+                    }
+                }
+            }
+            plan.steps
+                .retain(|step| step.results.clone().any(|i| needed[i]));
+            return Ok(plan);
         }
         Err(invalid("missing return"))
     }

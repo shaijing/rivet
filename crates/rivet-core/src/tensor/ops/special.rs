@@ -35,6 +35,38 @@ where
             Return = Result<Tensor>,
         >,
 {
+    #[cfg(feature = "xla")]
+    if *device == Device::xla_cpu() {
+        // Consume the same stream as native CPU, committing it only when
+        // both sampling and placement succeed.
+        let mut rng = stream.clone();
+        let out = match (Op::ID, xs, params) {
+            (OpId::RandPerm, [], OpParams::RandPerm { n, .. }) => {
+                Tensor::cpu_randperm(*n, &Device::Cpu, &mut rng)?.to_device(device)?
+            }
+            (
+                OpId::Multinomial,
+                [x],
+                OpParams::Multinomial {
+                    samples,
+                    replacement,
+                },
+            ) => x
+                .cpu()?
+                .cpu_multinomial(*samples, *replacement, &mut rng)?
+                .to_device(device)?,
+            _ => Op::run(
+                &Device::Cpu,
+                (
+                    xs.try_into().map_err(|_| invalid_params(Op::ID))?,
+                    params,
+                    &mut rng,
+                ),
+            )?,
+        };
+        *stream = rng;
+        return Ok(out);
+    }
     let xs = xs.try_into().map_err(|_| invalid_params(Op::ID))?;
     Op::run(device, (xs, params, stream))
 }
@@ -80,6 +112,12 @@ pub(crate) trait Mutation:
     >
 {
     type Other<'a>: MutationInputs;
+    #[cfg(feature = "xla")]
+    fn update_cpu_copy(
+        dest: &mut ExclusiveTensor,
+        other: Self::Other<'_>,
+        params: &OpParams,
+    ) -> Result<()>;
 }
 
 pub(crate) trait MutationInputs {
@@ -135,6 +173,10 @@ impl ExclusiveTensor {
     ) -> Result<()> {
         other.validate(self, Op::ID, params)?;
         let device = self.device().clone();
+        #[cfg(feature = "xla")]
+        if device == Device::xla_cpu() {
+            return Op::update_cpu_copy(self, other, params);
+        }
         Op::run(&device, (self, other, params))
     }
 }
@@ -177,6 +219,15 @@ macro_rules! declare {
         $crate::tensor::ops::special::declare!(@spec $id, (&'a mut $crate::ExclusiveTensor, <Self as $crate::tensor::ops::special::Mutation>::Other<'a>, &'a $crate::OpParams), ());
         impl $crate::tensor::ops::special::Mutation for $id {
             type Other<'a> = [&'a $crate::Tensor; $n - 1];
+            #[cfg(feature="xla")]
+            fn update_cpu_copy(dest:&mut $crate::ExclusiveTensor,other:Self::Other<'_>,params:&$crate::OpParams)->$crate::Result<()>{
+                let mut x=dest.private_copy($crate::Device::Cpu)?;
+                let inputs=other.iter().map(|x|x.cpu()).collect::<$crate::Result<Vec<_>>>()?;
+                let args=std::array::from_fn(|i|&inputs[i]);
+                <Self as $crate::backend::dispatch::Dispatch>::run(&$crate::Device::Cpu,(&mut x,args,params))?;
+                *dest=x.private_copy($crate::Device::xla_cpu())?;
+                Ok(())
+            }
         }
     };
     (@contract $id:ident Fixed(2) exclusive(write)) => {
@@ -184,6 +235,17 @@ macro_rules! declare {
         $crate::tensor::ops::special::declare!(@spec $id, (&'a mut $crate::ExclusiveTensor, <Self as $crate::tensor::ops::special::Mutation>::Other<'a>, &'a $crate::OpParams), ());
         impl $crate::tensor::ops::special::Mutation for $id {
             type Other<'a> = &'a mut $crate::ExclusiveTensor;
+            #[cfg(feature="xla")]
+            fn update_cpu_copy(dest:&mut $crate::ExclusiveTensor,other:Self::Other<'_>,params:&$crate::OpParams)->$crate::Result<()>{
+                let mut x=dest.private_copy($crate::Device::Cpu)?;
+                let mut y=other.private_copy($crate::Device::Cpu)?;
+                <Self as $crate::backend::dispatch::Dispatch>::run(&$crate::Device::Cpu,(&mut x,&mut y,params))?;
+                let a=x.private_copy($crate::Device::xla_cpu())?;
+                let b=y.private_copy($crate::Device::xla_cpu())?;
+                *dest=a;
+                *other=b;
+                Ok(())
+            }
         }
     };
     (@contract $id:ident Variadic(1) Join) => {

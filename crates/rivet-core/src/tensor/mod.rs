@@ -158,10 +158,37 @@ pub struct ExclusiveTensor {
 }
 
 impl ExclusiveTensor {
-    /// Copy native CPU elements into a private contiguous allocation. Call
+    #[cfg(feature = "xla")]
+    pub(crate) fn private_copy(&self, device: Device) -> crate::Result<Self> {
+        let storage = self.value.storage.to_device(self.layout(), &device)?;
+        let mut spec = self.spec.clone();
+        spec.device = device;
+        Ok(Self {
+            spec,
+            value: ConcreteTensor {
+                storage,
+                layout: Layout::contiguous(self.shape()).into_parts().1,
+            },
+        })
+    }
+
+    /// Copy CPU elements into a private contiguous allocation. Call
     /// Tensor::try_into_exclusive to transfer unique storage without copying.
     pub fn copy_from_tensor(source: &Tensor) -> crate::Result<Self> {
         source.require_concrete()?;
+        #[cfg(feature = "xla")]
+        if *source.device() == Device::xla_cpu() {
+            let storage = source
+                .storage()?
+                .to_device(source.layout()?, source.device())?;
+            return Ok(Self {
+                spec: source.spec().clone(),
+                value: ConcreteTensor {
+                    storage,
+                    layout: Layout::contiguous(source.shape()).into_parts().1,
+                },
+            });
+        }
         if !source.storage()?.can_transfer_exclusively() {
             return Err(crate::Error::InvalidArgument {
                 op: "copy_from_tensor",
@@ -201,8 +228,12 @@ impl ExclusiveTensor {
         self.value.layout(&self.spec)
     }
 
-    /// Exclusive values always have writable, non-overlapping strided storage.
+    /// PJRT updates replace a private opaque allocation after success.
     pub fn storage_layout(&self) -> StorageLayout<'_> {
+        #[cfg(feature = "xla")]
+        if *self.device() == Device::xla_cpu() {
+            return StorageLayout::Opaque;
+        }
         StorageLayout::Strided(self.layout())
     }
 

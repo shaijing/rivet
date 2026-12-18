@@ -481,7 +481,10 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
         Nonzero => Ok(vec![c.dynamic(vec![hits], DType::I64); d.len()]),
         LengthsToMask => {
             c.require(d.len() == 1, "expected a vector")?;
-            Ok(vec![c.dynamic(vec![Some(d[0]), p.n], DType::U8)])
+            Ok(vec![c.dynamic(
+                vec![Some(d[0]), p.n.or_else(|| (d[0] == 0).then_some(0))],
+                DType::U8,
+            )])
         }
         BinCount | Histogram => {
             let dtype = if c.xs.len() == 2 {

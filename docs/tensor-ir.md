@@ -115,8 +115,13 @@ them.
 
 Lowering covers common arithmetic and transcendental functions, views,
 casts, broadcasts, matrix products, tanh GELU, softmax, log-softmax and
-floating-point sum, product, mean, minimum and maximum reductions. A
-missing rule such as `rivet.erf` fails export with the operation name.
+floating-point sum, product, mean, minimum and maximum reductions.
+Portable export also handles splits, concatenation, indexing by basic
+slices, repeats and mask logic. For CPU-specific operations such as
+`topk`, use `stablehlo_ir(target="cpu")` in Python or
+`stablehlo_ir_with(LoweringContext { target: LoweringTarget::Cpu })` in Rust.
+The exported module requires Rivet's registered CPU handlers. A missing
+portable rule reports the operation name.
 The same program remains available for interpreter replay. Floating-point
 reduction order and intermediate precision can vary across backends.
 
@@ -147,7 +152,7 @@ Inspect `OpId::Sin.primitive().ir_kind` or `rv.Primitive("sin").ir_kind`.
 - `effectful` rejects random draws and exclusive updates during recording,
   including calls without traced inputs.
 
-Direct staging requires statically known result shapes. For example,
+`make_ir` and `trace_jit` require statically known result shapes. For example,
 `lengths_to_mask(8)` specifies its width, and `bincount(8, max_bins=8)`
 fixes its bin count. An empty input fixes the result length of `nonzero`.
 A captured native CPU mask, repeat-count vector or label vector can
@@ -155,6 +160,11 @@ also determine a result length. Tracing never downloads a device buffer
 for this purpose. If inference still depends on runtime values, tracing reports
 `data-dependent shape`. StableHLO export separately requires a lowering
 for every operation and dtype in the program.
+
+A concrete XLA CPU JIT call can specialize on data-dependent extents.
+It replays the required operations using the current inputs and traces
+again on each invocation. The executable still uses static shapes.
+Nested traces and standalone IR export require known extents.
 
 Pure calls with only concrete operands may run during tracing. Host
 language side effects run once during the callback. Keep callbacks pure.

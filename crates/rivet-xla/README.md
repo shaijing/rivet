@@ -102,11 +102,20 @@ fn main() -> Result<()> {
 }
 ```
 
-Each JIT function caches a frozen program and its executable by ordered
+For static results, each JIT function caches a frozen program and its executable by ordered
 input shapes, dtypes and devices. Changing values or strides reuses the
 same specialization. Pass changing parameters as inputs. Captured tensors
 and host decisions are fixed at trace time. After changing a capture, call
 `energy.clear_cache()` to force tracing again.
+
+When a CPU result length depends on input values, the concrete JIT call
+retraces and evaluates the relevant part of the program to determine the
+output shapes. For example, `rv.jit(lambda x: x.argwhere())` can return
+different numbers of rows for two inputs of the same shape. This can
+synchronize CPU buffers and execute some operations twice. The resulting
+plan is specific to that invocation. Repeated shapes can still reuse a
+compiled module. For predictable tracing costs, specify static bounds
+where the operation permits them, such as `lengths_to_mask(128)`.
 
 Each client caches PJRT executables by SHA-256 of the complete StableHLO
 module, including constants. The target and compilation options are fixed
@@ -176,6 +185,16 @@ Select a target explicitly in Rust with
 In Python, `program.stablehlo_ir(target="cpu")` accepts `"cpu"`, `"cuda"`
 or `"portable"`. Eager PJRT operations and JIT choose the execution target
 automatically. Compiling exported text preserves its original lowering.
+
+CPU programs use ordinary StableHLO operations for concatenation,
+splitting, strided slicing, repeats, rolls, mask logic and reductions.
+Other operations, including `conv2d`, `topk`, `einsum`, `fft`, `layer_norm`
+and `solve`, use the registered `rivet_cpu_kernel_v1` custom call.
+Its configuration stores the primitive name and typed parameters. The
+handler copies row-major operands into owned native CPU tensors, invokes
+the Rust primitive and checks each output shape and dtype before copying
+it back. This limits fusion and adds memory traffic. Export with the CPU
+target and load the module on a Rivet CPU client to use this handler.
 
 For float32 and float64 triangular solves, CPU lowering emits
 `stablehlo.custom_call @rivet_cpu_trsm_v1`. Rivet registers this handler
@@ -431,7 +450,15 @@ and convert together. These operations keep tensor data on the device.
 Use `cpu()` for NumPy or native mutable access. Rust's
 `try_into_exclusive()` requires unique native CPU storage and provably
 non-overlapping elements. `supports_exclusive()` checks only the backend
-and layout. Python's `ExclusiveTensor(t.cpu())` creates a private dense copy.
+and layout. For `xla:cpu`, Rust's `ExclusiveTensor::copy_from_tensor` and
+Python's `ExclusiveTensor(t)` create a private copy. Each update runs on
+a native CPU copy and replaces the private PJRT buffer after success.
+Aliases of the original tensor remain unchanged.
+
+Random sampling uses the native CPU generator and places the result on
+the requested CPU device. Host scalar queries such as `all_close`
+synchronize their operands. Use random draws, exclusive updates and host
+scalar queries outside the traced callback.
 
 ## Device-resident PJRT buffers
 

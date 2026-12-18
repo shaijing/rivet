@@ -17,7 +17,10 @@ fn check(client: XlaClient, location: DeviceLocation) -> Result<()> {
     assert!(x.is_uniquely_owned());
     assert_eq!(x.storage_layout()?, rivet_core::StorageLayout::Opaque);
     assert!(!x.supports_exclusive());
-    assert!(rivet_core::ExclusiveTensor::copy_from_tensor(&x).is_err());
+    assert_eq!(
+        rivet_core::ExclusiveTensor::copy_from_tensor(&x).is_ok(),
+        location == DeviceLocation::Cpu
+    );
     let buf = client.put(&x)?;
     assert!(!x.is_uniquely_owned());
     let alias = buf.to_device_tensor()?;
@@ -140,10 +143,17 @@ fn check_primitives(x: &Tensor) -> Result<()> {
         Err(rivet_core::Error::DeviceMismatch)
     ));
     assert!(x.add(&x.t()?).is_err());
-    assert!(matches!(
-        x.flip(&[0]),
-        Err(rivet_core::Error::UnsupportedBackendOperation { op: "flip" })
-    ));
+    if x.device() == &Device::xla_cpu() {
+        assert_eq!(
+            x.flip(&[0])?.cpu()?.to_vec::<f32>()?,
+            [4., 5., 6., 1., 2., 3.]
+        );
+    } else {
+        assert!(matches!(
+            x.flip(&[0]),
+            Err(rivet_core::Error::UnsupportedBackendOperation { op: "flip" })
+        ));
+    }
     let one = Tensor::full(1i64, (), x.device())?;
     for offset in [1i64 << 54, (1i64 << 54) + 1] {
         assert_eq!(one.add_scalar(offset)?.cpu()?.to_vec0::<i64>()?, offset + 1);

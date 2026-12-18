@@ -157,6 +157,72 @@ impl FrozenProgram {
                 .collect::<Result<Vec<_>>>()?;
             let i = step.results.start;
             let spec = &self.specs[step.inputs[0]];
+            match step.op {
+                OpId::Split | OpId::SplitWithSizes | OpId::Chunk => {
+                    let (OpParams::Split { dim, .. } | OpParams::SplitSizes { dim, .. }) =
+                        step.params
+                    else {
+                        return Err(invalid("expected split axis"));
+                    };
+                    let input = &shapes[step.inputs[0]];
+                    let axis = crate::tensor::resolve_axis(dim, input.len())?;
+                    let mut start = 0;
+                    for slot in step.results.clone() {
+                        let mut lo = vec![0; input.len()];
+                        let mut hi = input.iter().map(|&d| d as u64).collect::<Vec<_>>();
+                        lo[axis] = start;
+                        start += shapes[slot][axis] as u64;
+                        hi[axis] = start;
+                        let op =
+                            SliceOp::new(b.ctx, args[0], types[slot], lo, hi, vec![1; input.len()]);
+                        values[slot] = Some(b.push(op));
+                    }
+                    continue;
+                }
+                OpId::Meshgrid | OpId::CopyManyTo => {
+                    let xy = matches!(step.params, OpParams::GridIndexing(crate::GridIndexing::XY))
+                        && args.len() > 1;
+                    for (j, slot) in step.results.clone().enumerate() {
+                        let axis = if xy && j < 2 { 1 - j } else { j };
+                        values[slot] = Some(if step.op == OpId::CopyManyTo {
+                            args[j]
+                        } else {
+                            let op = BroadcastInDimOp::new(b.ctx, args[j], types[slot], vec![axis]);
+                            b.push(op)
+                        });
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            if lowering.target == LoweringTarget::Cpu
+                && super::cpu_kernel(step.op)
+                && (step.op != OpId::RdivScalar || spec.dtype.is_int())
+            {
+                let slots = step.results.clone();
+                let config = format!("{}:{}", step.op.name(), super::pack(&step.params)?);
+                let inputs = step
+                    .inputs
+                    .iter()
+                    .map(|&j| shapes[j].len())
+                    .collect::<Vec<_>>();
+                let outputs = shapes[slots.clone()]
+                    .iter()
+                    .map(Vec::len)
+                    .collect::<Vec<_>>();
+                let results = b.ffi_call(
+                    super::CPU_KERNEL,
+                    args,
+                    &inputs,
+                    &types[slots.clone()],
+                    &outputs,
+                    linalg::CallLayout::CpuKernel(config),
+                );
+                for (slot, v) in slots.zip(results) {
+                    values[slot] = Some(v);
+                }
+                continue;
+            }
             if let Some(target) = factor_target(step.op, lowering.target) {
                 if !matches!(spec.dtype, DType::F32 | DType::F64) {
                     return Err(invalid("factorization requires f32 or f64"));
@@ -195,7 +261,9 @@ impl FrozenProgram {
                 OpId::Cummin | OpId::Cummax | OpId::Cumsum | OpId::Cumprod => {
                     b.scan(step, args[0], spec, &shapes[step.inputs[0]])?
                 }
-                OpId::Var
+                OpId::VarWithCorrection
+                | OpId::StdWithCorrection
+                | OpId::Var
                 | OpId::Std
                 | OpId::VarMean
                 | OpId::StdMean
@@ -392,12 +460,215 @@ impl Lower<'_> {
                 let zero = self.splat(scalar, 0);
                 emit!(self, PadOp, x, zero, ty, low, high, vec![0; rank])
             }
-            Copy | Contiguous | ForceContiguous => x,
+            Copy | Contiguous | ForceContiguous | ToDevice | CopyTo => x,
+            Slice | Unfold => {
+                let base = crate::Layout::contiguous(spec.dims());
+                let (layout, reverse) = match &s.params {
+                    OpParams::Slice(indices) => base.as_ref().slice_plan(indices)?,
+                    OpParams::Unfold { dim, size, step } => (
+                        base.as_ref().unfold(
+                            crate::tensor::resolve_axis(*dim, rank)?,
+                            *size,
+                            *step,
+                        )?,
+                        vec![],
+                    ),
+                    _ => return Err(unsupported()),
+                };
+                let len = spec.shape.checked_elem_count()?;
+                layout.as_ref().validate_for_storage(len)?;
+                let v = self.view(x, len, layout.as_ref(), out, d)?;
+                if reverse.is_empty() {
+                    v
+                } else {
+                    emit!(self, ReverseOp, v, ty, reverse)
+                }
+            }
+            Roll | RollDims => {
+                let (shifts, dims): (&[i32], &[isize]) = match &s.params {
+                    OpParams::Roll { shift, dim } => {
+                        (std::slice::from_ref(shift), std::slice::from_ref(dim))
+                    }
+                    OpParams::RollDims { shifts, dims } => (shifts, dims),
+                    _ => return Err(unsupported()),
+                };
+                if shifts.len() != dims.len() {
+                    return Err(unsupported());
+                }
+                let mut v = x;
+                for (&shift, &dim) in shifts.iter().zip(dims) {
+                    let axis = crate::tensor::resolve_axis(dim, rank)?;
+                    let n = input[axis];
+                    if n == 0 {
+                        continue;
+                    }
+                    let pivot = n - i64::from(shift).rem_euclid(n);
+                    if pivot == n {
+                        continue;
+                    }
+                    let tail = self.range(v, input, axis, pivot, n, d);
+                    let head = self.range(v, input, axis, 0, pivot, d);
+                    v = emit!(self, ConcatenateOp, vec![tail, head], ty, axis);
+                }
+                v
+            }
+            Repeat | RepeatDim | RepeatInterleave => {
+                // Each repeated axis gets an adjacent broadcast dimension.
+                // Interleaving puts it after the original dimension.
+                if out.contains(&0) {
+                    return Ok(self.splat(ty, 0));
+                }
+                let mut dims = vec![1; out.len() - rank];
+                dims.extend_from_slice(input);
+                let mut expanded = vec![];
+                let mut map = vec![];
+                for (i, (&len, &total)) in dims.iter().zip(out).enumerate() {
+                    let copies = total / len;
+                    let inner = s.op == RepeatInterleave;
+                    if !inner && copies != 1 {
+                        expanded.push(copies);
+                    }
+                    if i >= out.len() - rank {
+                        map.push(expanded.len());
+                    }
+                    expanded.push(len);
+                    if inner && copies != 1 {
+                        expanded.push(copies);
+                    }
+                }
+                let tmp = tensor(self.ctx, &expanded, element(d));
+                let v = emit!(self, BroadcastInDimOp, x, tmp, map);
+                emit!(self, ReshapeOp, v, ty)
+            }
+            Outer => {
+                let a = emit!(self, BroadcastInDimOp, x, ty, vec![0]);
+                let b = emit!(self, BroadcastInDimOp, args[1], ty, vec![1]);
+                emit!(self, MultiplyOp, a, b, ty)
+            }
+            PowiScalar => {
+                let OpParams::Power(n) = s.params else {
+                    return Err(unsupported());
+                };
+                if n == 0 {
+                    return Ok(self.number(ty, d, 1.));
+                }
+                let mut v = x;
+                for bit in (0..n.ilog2()).rev() {
+                    v = emit!(self, MultiplyOp, v, v, ty);
+                    if n & (1 << bit) != 0 {
+                        v = emit!(self, MultiplyOp, v, x, ty);
+                    }
+                }
+                v
+            }
+            Cat | Stack => {
+                let OpParams::Dim(axis) = s.params else {
+                    return Err(unsupported());
+                };
+                let axis = crate::tensor::resolve_axis(axis, out.len())?;
+                let mut inputs = args.to_vec();
+                if s.op == Stack {
+                    let mut shape = out.clone();
+                    shape[axis] = 1;
+                    let item = tensor(self.ctx, &shape, element(d));
+                    for v in &mut inputs {
+                        *v = emit!(self, ReshapeOp, *v, item);
+                    }
+                }
+                emit!(self, ConcatenateOp, inputs, ty, axis)
+            }
+            Flip => {
+                let OpParams::Dims(ref dims) = s.params else {
+                    return Err(unsupported());
+                };
+                let axes = dims
+                    .iter()
+                    .map(|&a| crate::tensor::resolve_axis(a, rank))
+                    .collect::<Result<Vec<_>>>()?;
+                emit!(self, ReverseOp, x, ty, axes)
+            }
+            Get | GetOnDim => {
+                let (axis, index) = match s.params {
+                    OpParams::Index(i) => (0, i),
+                    OpParams::GetOnDim { dim, index } => {
+                        (crate::tensor::resolve_axis(dim, rank)?, index)
+                    }
+                    _ => return Err(unsupported()),
+                };
+                let mut shape = input.to_vec();
+                shape[axis] = 1;
+                let item = tensor(self.ctx, &shape, element(d));
+                let mut lo = vec![0; rank];
+                let mut hi = input.iter().map(|&n| n as u64).collect::<Vec<_>>();
+                lo[axis] = index as u64;
+                hi[axis] = index as u64 + 1;
+                let v = emit!(self, SliceOp, x, item, lo, hi, vec![1; rank]);
+                emit!(self, ReshapeOp, v, ty)
+            }
+            MoveDim | MoveDims => {
+                let (src, dst): (&[isize], &[isize]) = match &s.params {
+                    OpParams::MoveDim {
+                        source,
+                        destination,
+                    } => (
+                        std::slice::from_ref(source),
+                        std::slice::from_ref(destination),
+                    ),
+                    OpParams::MoveDims {
+                        source,
+                        destination,
+                    } => (source, destination),
+                    _ => return Err(unsupported()),
+                };
+                let mut axes = vec![None; rank];
+                let mut moved = vec![false; rank];
+                for (&a, &b) in src.iter().zip(dst) {
+                    let a = crate::tensor::resolve_axis(a, rank)?;
+                    moved[a] = true;
+                    axes[crate::tensor::resolve_axis(b, rank)?] = Some(a);
+                }
+                let mut remaining = (0..rank).filter(|&a| !moved[a]);
+                let order = axes
+                    .into_iter()
+                    .map(|a| a.or_else(|| remaining.next()).ok_or_else(unsupported))
+                    .collect::<Result<Vec<_>>>()?;
+                emit!(self, TransposeOp, x, ty, order)
+            }
+            Clamp | ClampMin | ClampMax | RsubScalar | RdivScalar => {
+                let scalar = |b: &mut Self, v: OpScalar| {
+                    if v.dtype() == d {
+                        Ok(b.splat(ty, scalar_bits(v)))
+                    } else {
+                        Err(unsupported())
+                    }
+                };
+                match s.params {
+                    OpParams::Clamp { min, max } => {
+                        let lo = scalar(self, min)?;
+                        let hi = scalar(self, max)?;
+                        let v = emit!(self, MaximumOp, x, lo, ty);
+                        emit!(self, MinimumOp, v, hi, ty)
+                    }
+                    OpParams::Scalar(v) => {
+                        let y = scalar(self, v)?;
+                        match s.op {
+                            ClampMin => emit!(self, MaximumOp, x, y, ty),
+                            ClampMax => emit!(self, MinimumOp, x, y, ty),
+                            RsubScalar => emit!(self, SubtractOp, y, x, ty),
+                            RdivScalar if float => emit!(self, DivideOp, y, x, ty),
+                            _ => return Err(unsupported()),
+                        }
+                    }
+                    _ => return Err(unsupported()),
+                }
+            }
             Cast => emit!(self, ConvertOp, x, ty),
             Flatten | FlattenAll | FlattenFrom | FlattenTo | View | ViewInfer | Reshape
-            | ReshapeInfer | Squeeze | Unsqueeze => emit!(self, ReshapeOp, x, ty),
+            | ReshapeInfer | Squeeze | Unsqueeze | SqueezeAll | SqueezeDims | UnsqueezeDims => {
+                emit!(self, ReshapeOp, x, ty)
+            }
             BroadcastAs | BroadcastLeft => self.broadcast(x, input, out, d)?,
-            Transpose | Permute | T => {
+            Transpose | SwapDims | Permute | T => {
                 let mut p: Vec<_> = (0..rank).collect();
                 if s.op == T {
                     p.swap(rank - 2, rank - 1)
@@ -406,7 +677,7 @@ impl Lower<'_> {
                         .iter()
                         .map(|&a| crate::tensor::resolve_axis(a, rank))
                         .collect::<Result<Vec<_>>>()?;
-                    if s.op == Transpose {
+                    if matches!(s.op, Transpose | SwapDims) {
                         p.swap(axes[0], axes[1])
                     } else {
                         p = axes
@@ -535,6 +806,67 @@ impl Lower<'_> {
                     None
                 };
                 self.softmax(x, input, d, axis, mask, s.op == LogSoftmax)?
+            }
+            LogicalNot | LogicalAnd | LogicalOr | LogicalXor if d == DType::U8 => {
+                let a = self.mask(x, input, out)?;
+                let pred = a.get_type(self.ctx);
+                let v = if s.op == LogicalNot {
+                    emit!(self, NotOp, a, pred)
+                } else {
+                    let b = self.mask(args[1], shape(1), out)?;
+                    match s.op {
+                        LogicalAnd => emit!(self, AndOp, a, b, pred),
+                        LogicalOr => emit!(self, OrOp, a, b, pred),
+                        _ => emit!(self, XorOp, a, b, pred),
+                    }
+                };
+                emit!(self, ConvertOp, v, ty)
+            }
+            Any | All | AnyDim | AllDim if d == DType::U8 => {
+                let plan = crate::tensor::ops::infer::reduction_plan(
+                    s.op,
+                    spec.dims(),
+                    &s.params.infer_options(),
+                )?;
+                let kind = if matches!(s.op, Any | AnyDim) {
+                    Max
+                } else {
+                    Min
+                };
+                let v = self.reduce(x, input, d, &plan.axes, kind)?;
+                let zero = self.splat(v.get_type(self.ctx), 0);
+                let is_true = self.cmp(v, zero, d, Dir::Ne)?;
+                let v = emit!(self, ConvertOp, is_true, v.get_type(self.ctx));
+                emit!(self, ReshapeOp, v, ty)
+            }
+            IsNan | IsInf | IsFinite | ToMask => {
+                let t = x.get_type(self.ctx);
+                let v = match s.op {
+                    ToMask => {
+                        let zero = self.splat(t, 0);
+                        self.cmp(x, zero, d, Dir::Ne)?
+                    }
+                    _ if !float => return Ok(self.splat(ty, u64::from(s.op == IsFinite))),
+                    IsNan => self.cmp(x, x, d, Dir::Ne)?,
+                    _ => {
+                        let abs = emit!(self, AbsOp, x, t);
+                        let inf = self.number(t, d, f64::INFINITY);
+                        self.cmp(abs, inf, d, if s.op == IsInf { Dir::Eq } else { Dir::Lt })?
+                    }
+                };
+                emit!(self, ConvertOp, v, ty)
+            }
+            MaskFill => {
+                let OpParams::Scalar(value) = s.params else {
+                    return Err(unsupported());
+                };
+                if value.dtype() != d {
+                    return Err(unsupported());
+                }
+                let mask = self.mask(args[1], shape(1), out)?;
+                let fill = self.splat(ty, scalar_bits(value));
+                let v = self.broadcast(x, input, out, d)?;
+                emit!(self, SelectOp, mask, fill, v, ty)
             }
             WhereCond => {
                 let mask = self.mask(x, input, out)?;
@@ -688,7 +1020,6 @@ impl Lower<'_> {
     }
 }
 
-#[cfg(feature = "xla")]
 mod view;
 #[cfg(feature = "xla")]
 pub(crate) use view::view_module;
