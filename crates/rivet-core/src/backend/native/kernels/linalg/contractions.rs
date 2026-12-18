@@ -104,7 +104,7 @@ fn normalize<T: CpuElement + FloatElement>(
     })
 }
 
-cpu_kernels!(@bind primitive FeatureNorm (x, width, weight, bias, eps, center) {
+cpu_kernels!(@bind internal_kernel FeatureNorm (x, width, weight, bias, eps, center) {
     let output = feature_norm(
         parts(x),
         width,

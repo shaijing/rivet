@@ -38,6 +38,7 @@ impl Tensor {
     /// # Ok::<_, rivet_core::Error>(())
     /// ```
     pub fn slice(&self, indices: &[TensorIndex]) -> Result<Self> {
+        let _scope = defs::Slice.enter();
         if let [TensorIndex::Index(index)] = indices
             && let Some(&size) = self.dims().first()
         {

@@ -24,6 +24,7 @@ impl Tensor {
     /// Keep all other axes in order and append a shared diagonal axis.
     /// Positive offsets advance on dim2. Negative offsets advance on dim1.
     pub fn diagonal(&self, offset: isize, dim1: usize, dim2: usize) -> Result<Self> {
+        let _scope = defs::Diagonal.enter();
         let rows = self.dim(dim1)?;
         let cols = self.dim(dim2)?;
         if dim1 == dim2 {
@@ -61,6 +62,7 @@ impl Tensor {
     /// Extract a diagonal view of a matrix or place a vector into a fresh
     /// zero-filled square matrix.
     pub fn diag(&self, offset: isize) -> Result<Self> {
+        let _scope = defs::Diag.enter();
         match self.rank() {
             2 => self.diagonal(offset, 0, 1),
             1 => {
@@ -99,6 +101,7 @@ impl Tensor {
 
     /// Sum one diagonal per matrix, removing the two selected axes.
     pub fn trace(&self, offset: isize, dim1: usize, dim2: usize) -> Result<Self> {
+        let _scope = defs::Trace.enter();
         let view = self.diagonal(offset, dim1, dim2)?;
         let axis = view.rank() - 1;
         if view.dims()[axis] == 0 {
@@ -109,6 +112,7 @@ impl Tensor {
 
     /// Keep entries on or below the given diagonal of the last two axes.
     pub fn tril(&self, diagonal: isize) -> Result<Self> {
+        let _scope = defs::Tril.enter();
         triangle(
             self.shape().clone(),
             diagonal,
@@ -120,6 +124,7 @@ impl Tensor {
 
     /// Keep entries on or above the given diagonal of the last two axes.
     pub fn triu(&self, diagonal: isize) -> Result<Self> {
+        let _scope = defs::Triu.enter();
         triangle(
             self.shape().clone(),
             diagonal,
@@ -131,11 +136,13 @@ impl Tensor {
 
     /// U8 exclusion mask for tril. Nonzero entries are outside the triangle.
     pub fn tril_mask(shape: impl Into<Shape>, diagonal: isize, device: &Device) -> Result<Self> {
+        let _scope = defs::TrilMask.enter();
         triangle(shape.into(), diagonal, false, device, None)
     }
 
     /// U8 exclusion mask for triu. Nonzero entries are outside the triangle.
     pub fn triu_mask(shape: impl Into<Shape>, diagonal: isize, device: &Device) -> Result<Self> {
+        let _scope = defs::TriuMask.enter();
         triangle(shape.into(), diagonal, true, device, None)
     }
 }
@@ -326,6 +333,7 @@ impl Tensor {
     /// Lp norm along one axis. p=0 counts nonzero entries and +inf uses
     /// the largest absolute value. Empty lanes reduce to zero.
     pub fn vector_norm(&self, dim: usize, p: f64, keepdim: bool) -> Result<Self> {
+        let _scope = defs::VectorNorm.enter();
         let width = self.dim(dim)?;
         float_input(self, "vector_norm")?;
         if p.is_nan() || p < 0. {
@@ -363,6 +371,7 @@ impl Tensor {
     /// Divide each vector by max(norm, eps). A zero vector remains zero,
     /// including when eps is zero.
     pub fn normalize(&self, dim: usize, p: f64, eps: f64) -> Result<Self> {
+        let _scope = defs::Normalize.enter();
         let width = self.dim(dim)?;
         float_input(self, "normalize")?;
         if p.is_nan() || p <= 0. {
@@ -403,6 +412,7 @@ impl Tensor {
     /// Broadcast inputs, normalize each L2 norm separately with eps, and
     /// compute their dot product in F64. The vector axis is removed.
     pub fn cosine_similarity(&self, rhs: &Self, dim: usize, eps: f64) -> Result<Self> {
+        let _scope = defs::CosineSimilarity.enter();
         float_input(self, "cosine_similarity")?;
         if eps < 0. || !eps.is_finite() {
             return Err(invalid(
@@ -452,6 +462,7 @@ impl Tensor {
 
     /// Cross product of length-three vectors along the broadcast output axis.
     pub fn cross(&self, rhs: &Self, dim: usize) -> Result<Self> {
+        let _scope = defs::Cross.enter();
         let (a, b) = broadcast_pair(self, rhs)?;
         if a.dim(dim)? != 3 {
             return Err(invalid("cross", "the vector axis must have length three"));
@@ -489,6 +500,7 @@ impl Tensor {
     /// identifies variables and earlier axes identify independent batches.
     /// A rank-one input yields its scalar variance.
     pub fn cov(&self, dim: usize, correction: usize) -> Result<Self> {
+        let _scope = defs::Cov.enter();
         let n = self.dim(dim)?;
         float_input(self, "cov")?;
         if n <= correction {

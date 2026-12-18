@@ -260,35 +260,35 @@ fn cpu_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Resu
 #[test]
 fn operation_schemas_cover_primary_signatures() {
     use rivet_core::{OpArity, OpFamily, OpKind, OpOutput};
-    let add = OpId::Add.definition();
+    let add = OpId::Add.primitive();
     assert_eq!(add.family, OpFamily::Elementwise);
     assert_eq!(add.kind, OpKind::Kernel);
     assert_eq!(add.schema.inputs, OpArity::Fixed(2));
-    assert_eq!(OpId::Zeros.definition().schema.inputs, OpArity::Fixed(0));
+    assert_eq!(OpId::Zeros.primitive().schema.inputs, OpArity::Fixed(0));
     assert_eq!(
-        OpId::LayerNorm.definition().schema.inputs,
+        OpId::LayerNorm.primitive().schema.inputs,
         OpArity::Range(1, 3)
     );
-    assert_eq!(OpId::Cat.definition().schema.inputs, OpArity::Variadic(1));
+    assert_eq!(OpId::Cat.primitive().schema.inputs, OpArity::Variadic(1));
     assert_eq!(
-        OpId::QuantizeDynamic.definition().schema.output,
+        OpId::QuantizeDynamic.primitive().schema.output,
         OpOutput::Triple
     );
-    assert_eq!(OpId::Swap.definition().schema.inputs, OpArity::Fixed(2));
-    assert_eq!(OpId::Transpose.definition().kind, OpKind::View);
-    assert_eq!(OpId::Square.definition().kind, OpKind::Composite);
-    assert_eq!(OpId::ToDevice.definition().kind, OpKind::Transfer);
-    assert_eq!(OpId::Zeros.definition().kind, OpKind::Factory);
-    assert_eq!(OpId::Conv2d.definition().schema.parameters, &["options"]);
+    assert_eq!(OpId::Swap.primitive().schema.inputs, OpArity::Fixed(2));
+    assert_eq!(OpId::Transpose.primitive().kind, OpKind::View);
+    assert_eq!(OpId::Square.primitive().kind, OpKind::Composite);
+    assert_eq!(OpId::ToDevice.primitive().kind, OpKind::Transfer);
+    assert_eq!(OpId::Zeros.primitive().kind, OpKind::Factory);
+    assert_eq!(OpId::Conv2d.primitive().schema.parameters, &["options"]);
 }
 
 #[test]
 fn operation_registry_round_trips() -> Result<()> {
     use rivet_core::tensor::ops::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
     let mut names = std::collections::HashSet::new();
-    for (&op, def) in OpId::all().iter().zip(&rivet_core::OP_DEFS) {
+    for (&op, def) in OpId::all().iter().zip(&rivet_core::PRIMITIVES) {
         assert_eq!(op, def.id);
-        assert!(std::ptr::eq(op.definition(), def));
+        assert!(std::ptr::eq(op.primitive(), def));
         assert!(!def.family.name().is_empty());
         let (min, max) = def.schema.inputs.bounds();
         assert!(def.schema.inputs.accepts(min), "{op}");
@@ -327,8 +327,8 @@ fn operation_registry_round_trips() -> Result<()> {
 fn cpu_registry_matches_execution() -> Result<()> {
     let device = Device::Cpu;
     let entries: Vec<_> = device.op_registry(None).collect();
-    assert_eq!(entries.len(), rivet_core::OP_DEFS.len());
-    for (entry, def) in entries.iter().zip(&rivet_core::OP_DEFS) {
+    assert_eq!(entries.len(), rivet_core::PRIMITIVES.len());
+    for (entry, def) in entries.iter().zip(&rivet_core::PRIMITIVES) {
         assert!(std::ptr::eq(entry.definition, def));
         assert_eq!(entry.supported_dtypes, device.supported_dtypes(def.id));
         assert_eq!(
@@ -409,7 +409,7 @@ fn native_kernel_registry_and_capabilities_agree() {
         assert_eq!(kernel, CpuDevice.kernel(id));
         assert_eq!(
             kernel.is_none(),
-            matches!(id.definition().kind, OpKind::View | OpKind::Composite),
+            matches!(id.primitive().kind, OpKind::View | OpKind::Composite),
             "{id}"
         );
         let types = cpu.supported_dtypes(id);

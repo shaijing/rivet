@@ -1,7 +1,7 @@
 //! Registry-driven execution. Inference and result checking happen once per
 //! dynamic call. Direct typed calls can use the same kernel without building
 //! a vector of metadata.
-use super::{OpDef, OpId, OpOutput, OpParams, OutputSpec};
+use super::{OpId, OpOutput, OpParams, OutputSpec, Primitive};
 use crate::{DType, Error, Result, Shape, Tensor, TensorIndex};
 
 use crate::{ExclusiveOperand, ExclusiveTensor, Generator, KernelSignature};
@@ -127,7 +127,7 @@ impl CheckedOutput for OpResult {
     }
 }
 
-type ExecuteFn = fn(&OpDef, &[&Tensor], &OpParams, Option<&mut Generator>) -> Result<OpResult>;
+type ExecuteFn = fn(&Primitive, &[&Tensor], &OpParams, Option<&mut Generator>) -> Result<OpResult>;
 type ExclusiveFn = fn(&mut ExclusiveTensor, ExclusiveOperand<'_>, &OpParams) -> Result<()>;
 
 /// The declaration supplies the callable and its backend contract together.
@@ -160,7 +160,7 @@ impl Binding {
     }
 }
 
-impl OpDef {
+impl Primitive {
     /// Whether this operation has a shared-input apply signature.
     pub const fn can_apply(&self) -> bool {
         !self.can_apply_exclusive()
@@ -168,11 +168,11 @@ impl OpDef {
 
     /// Whether this operation requires exclusive storage access.
     pub const fn can_apply_exclusive(&self) -> bool {
-        self.binding.exclusive_fn.is_some()
+        self.id.binding().exclusive_fn.is_some()
     }
 
     pub(crate) const fn accepts_signature(&self, signature: KernelSignature) -> bool {
-        match self.binding.signature {
+        match self.id.binding().signature {
             Some(expected) => expected as usize == signature as usize,
             None => false,
         }
@@ -180,25 +180,36 @@ impl OpDef {
 
     /// Whether generic execution dispatches directly to a backend kernel.
     pub const fn uses_kernel_dispatch(&self) -> bool {
-        self.binding.signature.is_some()
+        self.id.binding().signature.is_some()
     }
 
     /// Validate the registered call, infer its result and execute the bound implementation.
-    pub fn execute(&self, inputs: &[&Tensor], params: &OpParams) -> Result<OpResult> {
-        self.execute_with_stream(inputs, params, None)
+    pub fn bind(&self, inputs: &[&Tensor], params: &OpParams) -> Result<OpResult> {
+        self.bind_with_stream(inputs, params, None)
     }
 
-    fn execute_with_stream(
+    /// Bind a random operation to a caller-owned stream.
+    pub fn bind_with_rng(
+        &self,
+        inputs: &[&Tensor],
+        params: &OpParams,
+        rng: &mut Generator,
+    ) -> Result<OpResult> {
+        self.bind_with_stream(inputs, params, Some(rng))
+    }
+
+    fn bind_with_stream(
         &self,
         inputs: &[&Tensor],
         params: &OpParams,
         rng: Option<&mut crate::Generator>,
     ) -> Result<OpResult> {
-        let def = self.id.definition();
+        let _scope = self.enter();
+        let def = self.id.primitive();
         if !def.schema.inputs.accepts(inputs.len()) {
             return Err(def.invalid("wrong number of tensor operands"));
         }
-        (def.binding.execute_fn)(def, inputs, params, rng)
+        (def.id.binding().execute_fn)(def, inputs, params, rng)
     }
 
     fn invalid(&self, reason: &'static str) -> Error {
@@ -266,12 +277,12 @@ impl Tensor {
         OpId::ALL
             .iter()
             .copied()
-            .filter(|id| id.definition().can_apply())
+            .filter(|id| id.primitive().can_apply())
     }
 
     /// Apply a registered operation to borrowed inputs without implicit casts.
     pub fn apply(op: OpId, inputs: &[&Tensor], params: &OpParams) -> Result<OpResult> {
-        op.definition().execute(inputs, params)
+        op.primitive().bind(inputs, params)
     }
 
     /// Draw from a caller-owned stream without reseeding it.
@@ -281,13 +292,12 @@ impl Tensor {
         params: &OpParams,
         rng: &mut crate::Generator,
     ) -> Result<OpResult> {
-        op.definition()
-            .execute_with_stream(inputs, params, Some(rng))
+        op.primitive().bind_with_rng(inputs, params, rng)
     }
 }
 
 // Each adapter binds a real Rust method at compile time. Arity and metadata
-// have already been checked by OpDef::execute.
+// have already been checked by Primitive::bind.
 macro_rules! adapters {
     ($($sig:ident($($arg:ty),*) |$id:ident, $xs:ident, $params:pat_param| => ($($value:expr),*);)+) => {
         $(

@@ -1,4 +1,4 @@
-use super::primitive;
+use super::internal_kernel;
 use crate::tensor::Tensor;
 use crate::{Error, Result};
 
@@ -51,6 +51,7 @@ pub(crate) enum Order {
 impl Tensor {
     /// Stable I64 sort indices along one dimension. NaNs always come last.
     pub fn argsort(&self, dim: usize, descending: bool) -> Result<Self> {
+        let _scope = defs::Argsort.enter();
         let width = self.dim(dim)?;
         if dim + 1 == self.rank() {
             return self.argsort_last_dim(descending);
@@ -60,11 +61,13 @@ impl Tensor {
 
     /// Stable sorted values along one dimension.
     pub fn sort(&self, dim: usize, descending: bool) -> Result<Self> {
+        let _scope = defs::Sort.enter();
         self.topk(self.dim(dim)?, dim, descending, true)
     }
 
     /// Stable sorted values and their original I64 positions.
     pub fn sort_with_indices(&self, dim: usize, descending: bool) -> Result<(Self, Self)> {
+        let _scope = defs::SortWithIndices.enter();
         self.topk_with_indices(self.dim(dim)?, dim, descending, true)
     }
 
@@ -82,7 +85,7 @@ impl Tensor {
         }
         let mut shape = self.dims().to_vec();
         shape[dim] = k;
-        primitive::order(
+        internal_kernel::order(
             self,
             dim,
             Order::Select {
@@ -98,6 +101,7 @@ impl Tensor {
     /// Select k values. Ties favor earlier indices. When sorted is false,
     /// emit the chosen values in input order.
     pub fn topk(&self, k: usize, dim: usize, largest: bool, sorted: bool) -> Result<Self> {
+        let _scope = defs::TopK.enter();
         self.select_ranked(k, dim, largest, sorted, Outputs::Values)
             .map(|v| v.0)
     }
@@ -110,12 +114,14 @@ impl Tensor {
         largest: bool,
         sorted: bool,
     ) -> Result<(Self, Self)> {
+        let _scope = defs::TopKWithIndices.enter();
         let (values, indices) = self.select_ranked(k, dim, largest, sorted, Outputs::Both)?;
         Ok((values, indices.expect("joint topk requested indices")))
     }
 
     /// Return only the original I64 positions selected by [`Self::topk`].
     pub fn argtopk(&self, k: usize, dim: usize, largest: bool, sorted: bool) -> Result<Self> {
+        let _scope = defs::ArgTopK.enter();
         self.select_ranked(k, dim, largest, sorted, Outputs::Indices)
             .map(|v| v.0)
     }
@@ -143,13 +149,13 @@ impl Tensor {
                 Order::NanExtreme { min: true } => "nan_min",
                 Order::NanExtreme { min: false } => "nan_max",
                 Order::NanSum | Order::NanMean => {
-                    return primitive::order(self, dim, op, outputs, dims.into());
+                    return internal_kernel::order(self, dim, op, outputs, dims.into());
                 }
                 Order::Select { .. } => unreachable!("selection is not a reduction"),
             };
             return Err(Error::EmptyReduction { op, dim });
         }
-        primitive::order(self, dim, op, outputs, dims.into())
+        internal_kernel::order(self, dim, op, outputs, dims.into())
     }
 
     fn order_pair(&self, dim: usize, keepdim: bool, op: Order) -> Result<(Self, Self)> {
@@ -159,27 +165,32 @@ impl Tensor {
 
     /// Return the minimum and first I64 index, propagating the first NaN.
     pub fn min_with_indices(&self, dim: usize, keepdim: bool) -> Result<(Self, Self)> {
+        let _scope = defs::MinWithIndices.enter();
         self.order_pair(dim, keepdim, Order::Extreme { min: true })
     }
 
     /// Return the maximum and first I64 index, propagating the first NaN.
     pub fn max_with_indices(&self, dim: usize, keepdim: bool) -> Result<(Self, Self)> {
+        let _scope = defs::MaxWithIndices.enter();
         self.order_pair(dim, keepdim, Order::Extreme { min: false })
     }
 
     /// Lower middle value in stable ascending order. The first NaN propagates.
     pub fn median(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        let _scope = defs::Median.enter();
         self.order_reduce(dim, keepdim, Order::Median, Outputs::Values)
             .map(|v| v.0)
     }
 
     /// Lower median and its original I64 position.
     pub fn median_with_indices(&self, dim: usize, keepdim: bool) -> Result<(Self, Self)> {
+        let _scope = defs::MedianWithIndices.enter();
         self.order_pair(dim, keepdim, Order::Median)
     }
 
     /// Linearly interpolate at rank q * (n - 1) in F64. Any NaN propagates.
     pub fn quantile(&self, q: f64, dim: usize, keepdim: bool) -> Result<Self> {
+        let _scope = defs::Quantile.enter();
         if !(0.0..=1.0).contains(&q) {
             return Err(Error::InvalidQuantile {
                 op: "quantile",
@@ -193,6 +204,7 @@ impl Tensor {
 
     /// Linearly interpolated F64 percentile for p in [0, 100].
     pub fn percentile(&self, p: f64, dim: usize, keepdim: bool) -> Result<Self> {
+        let _scope = defs::Percentile.enter();
         if !(0.0..=100.0).contains(&p) {
             return Err(Error::InvalidQuantile {
                 op: "percentile",
@@ -205,6 +217,7 @@ impl Tensor {
 
     /// Minimum ignoring NaNs. An all-NaN lane returns NaN. Empty lanes are invalid.
     pub fn nan_min(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        let _scope = defs::NanMin.enter();
         self.order_reduce(
             dim,
             keepdim,
@@ -216,6 +229,7 @@ impl Tensor {
 
     /// Maximum ignoring NaNs. An all-NaN lane returns NaN. Empty lanes are invalid.
     pub fn nan_max(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        let _scope = defs::NanMax.enter();
         self.order_reduce(
             dim,
             keepdim,
@@ -227,6 +241,7 @@ impl Tensor {
 
     /// Sum ignoring NaNs. Empty and all-NaN lanes contribute zero.
     pub fn nan_sum(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        let _scope = defs::NanSum.enter();
         if self.dtype().is_int() {
             return if keepdim {
                 self.sum_keepdim(dim)
@@ -241,6 +256,7 @@ impl Tensor {
     /// Mean ignoring NaNs. No valid samples yields NaN for floating input.
     /// Integer inputs retain the normal mean semantics.
     pub fn nan_mean(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        let _scope = defs::NanMean.enter();
         if self.dtype().is_int() {
             return if keepdim {
                 self.mean_keepdim(dim)
@@ -257,9 +273,10 @@ impl Tensor {
     /// Returns I64 indices that sort each row along the last dimension.
     /// Equal elements keep their input order. NaNs sort last in either direction.
     pub fn argsort_last_dim(&self, descending: bool) -> Result<Self> {
+        let _scope = defs::ArgsortLastDim.enter();
         if self.rank() == 0 {
             return Err(Error::InvalidDim { dim: 0, rank: 0 });
         }
-        primitive::argsort_last_dim(self, descending)
+        internal_kernel::argsort_last_dim(self, descending)
     }
 }

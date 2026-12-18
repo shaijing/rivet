@@ -21,6 +21,7 @@ crate::tensor::ops::define_ops! { Matmul;
 impl Tensor {
     /// Performs strict matrix-vector multiplication: `[m, n] * [n] = [m]`.
     pub fn mv(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::Mv.enter();
         if self.rank() != 2 || rhs.rank() != 1 || self.dims()[1] != rhs.dims()[0] {
             return Err(Error::MatmulShapeMismatch {
                 lhs: self.dims().to_vec(),

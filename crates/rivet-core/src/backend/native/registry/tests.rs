@@ -138,11 +138,11 @@ fn frontend_signatures_match_published_definitions() {
         let kernel = CPU_KERNELS[id as usize];
         assert_eq!(
             kernel.is_some(),
-            id.definition().uses_kernel_dispatch(),
+            id.primitive().uses_kernel_dispatch(),
             "{id}"
         );
         if let Some(def) = kernel {
-            assert!(id.definition().accepts_signature(def.signature), "{id}");
+            assert!(id.primitive().accepts_signature(def.signature), "{id}");
             assert_eq!(def.id, id);
             for &dtype in ALL {
                 assert_eq!(

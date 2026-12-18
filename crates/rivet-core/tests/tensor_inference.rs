@@ -6,7 +6,7 @@ fn spec(shape: impl Into<rivet_core::Shape>) -> rivet_core::tensor::TensorSpec {
 
 #[test]
 fn registry_checks_arity_before_reading_inputs() {
-    for def in &rivet_core::OP_DEFS {
+    for def in &rivet_core::PRIMITIVES {
         let (min, max) = def.schema.inputs.bounds();
         if min > 0 {
             assert!(
@@ -43,7 +43,7 @@ fn binary_and_reduction_metadata_matches_eager_execution() -> Result<()> {
         ..Default::default()
     };
     let out = OpId::Cummax
-        .definition()
+        .primitive()
         .infer(std::slice::from_ref(a.spec()), &options)?;
     let (values, indices) = a.cummax(3)?;
     assert_eq!(out.output, OpOutput::Pair);
@@ -173,5 +173,20 @@ fn matrix_rules_apply_transpose_to_the_correct_dimensions() -> Result<()> {
         OpId::BatchMv.infer(&inputs, &options)?.tensors[0].concrete(),
         Some(spec((4, 3)))
     );
+    Ok(())
+}
+
+#[test]
+fn abstract_evaluation_runs_shape_rules_without_kernel_lookup() -> Result<()> {
+    let exp = OpId::Exp.primitive();
+    let inputs = [TensorSpec::new((2, 3), DType::I32, Device::Cpu)];
+    let options = InferOptions::default();
+    assert!(exp.infer(&inputs, &options).is_err());
+    let out = exp.abstract_eval(&inputs, &options)?;
+    assert_eq!(out.tensors[0].shape, [Some(2), Some(3)]);
+    assert!(exp.abstract_eval(&[], &options).is_err());
+    let matrix = TensorSpec::new((2, 2), DType::I32, Device::Cpu);
+    let gram = OpId::GramInPlace.primitive();
+    gram.abstract_eval(&[matrix.clone(), matrix], &options)?;
     Ok(())
 }

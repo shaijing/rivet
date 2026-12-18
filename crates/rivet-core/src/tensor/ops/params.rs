@@ -449,7 +449,7 @@ pub enum OpParams {
 }
 
 impl OpParams {
-    /// Project execution arguments onto the metadata used by OpDef::infer.
+    /// Project execution arguments onto the metadata used by Primitive::infer.
     pub fn infer_options(&self) -> InferOptions {
         use OpParams::*;
         let mut p = InferOptions::default();

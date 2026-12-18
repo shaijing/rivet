@@ -2,7 +2,7 @@
 //! with the number of distinct labels rather than the largest label.
 use super::element::Number;
 use crate::tensor::Tensor;
-use crate::tensor::ops::primitive::coordinate;
+use crate::tensor::ops::internal_kernel::coordinate;
 use crate::{DType, Error, Result};
 use std::{cmp::Ordering, collections::BTreeMap};
 
@@ -67,6 +67,7 @@ impl Tensor {
     /// Sorted distinct values and I64 frequencies over all logical elements.
     /// All NaNs are grouped in the final bin. Both signs of zero compare equal.
     pub fn unique_with_counts(&self) -> Result<(Self, Self)> {
+        let _scope = defs::UniqueWithCounts.enter();
         numeric_type!(self.dtype(), |T| unique::<T>(self))
     }
 
@@ -78,6 +79,7 @@ impl Tensor {
         weights: Option<&Self>,
         max_bins: usize,
     ) -> Result<Self> {
+        let _scope = defs::BinCount.enter();
         if self.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -126,6 +128,7 @@ impl Tensor {
         range: Option<(f64, f64)>,
         weights: Option<&Self>,
     ) -> Result<(Self, Self)> {
+        let _scope = defs::Histogram.enter();
         if bins == 0 {
             return Err(invalid("histogram", "bins must be positive"));
         }

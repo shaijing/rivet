@@ -254,6 +254,7 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
+        let _scope = defs::Zeros.enter();
         let shape = shape.into();
         let expected = shape.checked_elem_count()?;
         let storage = device.zeros(&shape, dtype)?;
@@ -264,6 +265,7 @@ impl Tensor {
     where
         S: Into<Shape>,
     {
+        let _scope = defs::Ones.enter();
         let shape = shape.into();
         let expected = shape.checked_elem_count()?;
         let storage = device.ones(&shape, dtype)?;
@@ -276,6 +278,7 @@ impl Tensor {
         D: TensorElement,
         S: Into<Shape>,
     {
+        let _scope = defs::Full.enter();
         let shape = shape.into();
         let count = shape.checked_elem_count()?;
         let storage =
@@ -368,6 +371,7 @@ impl Tensor {
     where
         D: RangeElement,
     {
+        let _scope = defs::Arange.enter();
         Self::arange_step(start, end, D::one(), device)
     }
 
@@ -376,6 +380,7 @@ impl Tensor {
     where
         D: RangeElement,
     {
+        let _scope = defs::ArangeStep.enter();
         if step == D::zero() {
             return Err(Error::InvalidRangeStep);
         }
@@ -413,12 +418,14 @@ impl Tensor {
     /// Creates a tensor filled with zeros and matching this tensor's shape,
     /// dtype, and device.
     pub fn zeros_like(&self) -> Result<Self> {
+        let _scope = defs::ZerosLike.enter();
         Self::zeros(self.shape().clone(), self.dtype(), self.device())
     }
 
     /// Creates a tensor filled with ones and matching this tensor's shape,
     /// dtype, and device.
     pub fn ones_like(&self) -> Result<Self> {
+        let _scope = defs::OnesLike.enter();
         Self::ones(self.shape().clone(), self.dtype(), self.device())
     }
 }

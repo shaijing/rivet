@@ -7,6 +7,7 @@ impl Tensor {
     /// dimensions. transpose swaps A's last two axes before multiplication.
     /// CPU F32/F64 only; the result has shape [...,M].
     pub fn batch_mv(&self, x: &Self, transpose: bool) -> Result<Self> {
+        let _scope = super::defs::BatchMv.enter();
         crate::tensor::ops::special::output::<markers::BatchMv>(
             &[self, x],
             &OpParams::Transpose(transpose),
@@ -23,6 +24,7 @@ impl Tensor {
         beta: f64,
         transpose: bool,
     ) -> Result<Self> {
+        let _scope = super::defs::BatchAddmv.enter();
         crate::tensor::ops::special::output::<markers::BatchAddmv>(
             &[self, a, x],
             &OpParams::BatchAddmv {
@@ -38,6 +40,7 @@ impl Tensor {
     /// Triangle selection precedes transpose; unit diagonal values are ignored.
     /// A zero diagonal reports BatchedSingularMatrix with a flattened batch index.
     pub fn batch_triangular_solve(&self, rhs: &Self, options: TriangularOptions) -> Result<Self> {
+        let _scope = super::defs::BatchTriangularSolve.enter();
         crate::tensor::ops::special::output::<markers::BatchTriangularSolve>(
             &[self, rhs],
             &OpParams::Triangular { options },
@@ -52,6 +55,7 @@ impl Tensor {
         rhs: &Self,
         options: TriangularOptions,
     ) -> Result<Self> {
+        let _scope = super::defs::BatchTriangularSolveVector.enter();
         crate::tensor::ops::special::output::<markers::BatchTriangularSolveVector>(
             &[self, rhs],
             &OpParams::Triangular { options },
@@ -70,6 +74,7 @@ impl ExclusiveTensor {
         beta: f64,
         transpose: bool,
     ) -> Result<()> {
+        let _scope = super::defs::BatchAddmvInPlace.enter();
         self.update::<markers::BatchAddmvInPlace>(
             [a, x],
             &OpParams::BatchAddmv {
@@ -84,6 +89,7 @@ impl ExclusiveTensor {
     /// the existing batch shape; the destination cannot expand. All diagonals
     /// are checked before writing, including those in later logical batches.
     pub fn batch_triangular_solve(&mut self, a: &Tensor, options: TriangularOptions) -> Result<()> {
+        let _scope = super::defs::BatchTriangularSolveInPlace.enter();
         self.update::<markers::BatchTriangularSolveInPlace>([a], &OpParams::Triangular { options })
     }
 
@@ -94,6 +100,7 @@ impl ExclusiveTensor {
         a: &Tensor,
         options: TriangularOptions,
     ) -> Result<()> {
+        let _scope = super::defs::BatchTriangularSolveVectorInPlace.enter();
         self.update::<markers::BatchTriangularSolveVectorInPlace>(
             [a],
             &OpParams::Triangular { options },

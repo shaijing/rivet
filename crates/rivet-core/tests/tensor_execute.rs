@@ -6,7 +6,7 @@ fn direct_dispatch_uses_strided_and_broadcast_layouts() -> Result<()> {
         .reshape((2, 3))?
         .t()?;
     let b = Tensor::ones(2, DType::I32, &Device::Cpu)?;
-    let OpResult::Tensor(gt) = OpId::Gt.definition().execute(&[&a, &b], &OpParams::None)? else {
+    let OpResult::Tensor(gt) = OpId::Gt.primitive().bind(&[&a, &b], &OpParams::None)? else {
         panic!("expected mask")
     };
     assert_eq!(gt.to_vec::<u8>()?, [0, 1, 0, 1, 1, 1]);
@@ -74,8 +74,8 @@ fn method_dispatch_preserves_ownership_and_output_forms() -> Result<()> {
 #[test]
 fn reject_missing_signatures_and_malformed_calls() -> Result<()> {
     let x = Tensor::ones(3, DType::F32, &Device::Cpu)?;
-    assert!(OpId::Add.definition().can_apply());
-    assert!(!OpId::Swap.definition().can_apply());
+    assert!(OpId::Add.primitive().can_apply());
+    assert!(!OpId::Swap.primitive().can_apply());
     assert!(Tensor::apply(OpId::Swap, &[&x, &x], &OpParams::None).is_err());
     assert!(Tensor::apply(OpId::Add, &[&x], &OpParams::None).is_err());
     assert!(Tensor::apply(OpId::Add, &[&x, &x], &OpParams::Dim(0)).is_err());
@@ -215,7 +215,7 @@ fn structured_dispatch_infers_odd_real_fft_and_pooling() -> Result<()> {
 fn view_factory_and_composite_signatures_are_complete() {
     use rivet_core::{ExclusiveTensor, OpKind};
     for id in OpId::all().iter().copied() {
-        let def = id.definition();
+        let def = id.primitive();
         match def.kind {
             OpKind::View | OpKind::Factory | OpKind::Composite => assert!(def.can_apply(), "{id}"),
             OpKind::InPlace => {
@@ -484,9 +484,9 @@ fn registered_clamp_matches_typed_calls_on_strided_inputs() -> Result<()> {
 fn declaration_slots_preserve_public_order_and_name_lookup() {
     for (slot, &id) in OpId::all().iter().enumerate() {
         assert_eq!(id as usize, slot);
-        assert_eq!(id.definition().id, id);
+        assert_eq!(id.primitive().id, id);
         assert_eq!(id.name().parse::<OpId>().unwrap(), id);
-        for &alias in id.definition().aliases {
+        for &alias in id.primitive().aliases {
             assert_eq!(alias.parse::<OpId>().unwrap(), id);
             assert_ne!(alias, id.name());
         }
@@ -679,5 +679,56 @@ fn typed_axis_and_reduction_match_dynamic_execution() -> Result<()> {
     assert_eq!(dynamic.dims(), named.dims());
     assert_eq!(dynamic.to_vec::<f32>()?, named.to_vec::<f32>()?);
     assert!(Tensor::apply(OpId::MaskedSoftmax, &[&x, &mask], &OpParams::None).is_err());
+    Ok(())
+}
+
+#[test]
+fn primitive_boundaries_preserve_logical_calls() -> Result<()> {
+    use rivet_core::{ExclusiveOperand, ExclusiveTensor, Primitive};
+    let (output, ids) = Primitive::record(|| -> Result<_> {
+        let x = Tensor::ones((2, 3), DType::F32, &Device::Cpu)?;
+        let y = x.mul(&x)?.square()?.transpose(0, 1)?;
+        let mut dest = ExclusiveTensor::copy_from_tensor(&y)?;
+        let mut peer = ExclusiveTensor::copy_from_tensor(&y)?;
+        OpId::Swap.primitive().bind_exclusive(
+            &mut dest,
+            ExclusiveOperand::Write(&mut peer),
+            &OpParams::None,
+        )?;
+        Tensor::apply(OpId::Square, &[&y], &OpParams::None)
+    });
+    let OpResult::Tensor(t) = output? else {
+        panic!("expected tensor")
+    };
+    assert_eq!(t.dims(), &[3, 2]);
+    assert_eq!(
+        ids,
+        [
+            OpId::Ones,
+            OpId::Mul,
+            OpId::Square,
+            OpId::Transpose,
+            OpId::CopyTo,
+            OpId::CopyTo,
+            OpId::Swap,
+            OpId::Square
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn nested_recordings_restore_after_unwinding() -> Result<()> {
+    use rivet_core::Primitive;
+    let x = Tensor::ones((2, 3), DType::F32, &Device::Cpu)?;
+    let (output, ids) = Primitive::record(|| {
+        assert!(std::panic::catch_unwind(|| Primitive::record(|| panic!("stop"))).is_err());
+        let (_, inner) = Primitive::record(|| x.square());
+        assert_eq!(inner, [OpId::Square]);
+        assert!(x.transpose(0, 3).is_err());
+        x.mul(&x)
+    });
+    output?;
+    assert_eq!(ids, [OpId::Transpose, OpId::Mul]);
     Ok(())
 }

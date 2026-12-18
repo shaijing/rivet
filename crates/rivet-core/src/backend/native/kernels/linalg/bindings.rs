@@ -135,6 +135,6 @@ cpu_kernels! { KERNELS;
     ],
 }
 
-cpu_kernels!(@bind primitive Givens (a, b) {
+cpu_kernels!(@bind internal_kernel Givens (a, b) {
     extensions::givens(a,b)
 });

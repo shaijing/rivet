@@ -1,5 +1,5 @@
 //! Shape and dtype rules. No storage access or tensor data allocation.
-use super::{InferOptions, OpDef, OpId, OpOutput, OutputSpec};
+use super::{InferOptions, OpId, OpOutput, OutputSpec, Primitive};
 use crate::{
     DType, Device, Error, InferredTensor, Layout, Result, Shape, TensorSpec, tensor::axis::resolve,
 };
@@ -22,17 +22,27 @@ pub(crate) struct Context<'a> {
     xs: &'a [TensorSpec],
     p: &'a InferOptions,
     device: Device,
+    check_backend: bool,
 }
 
 impl OpId {
     pub fn infer(self, inputs: &[TensorSpec], options: &InferOptions) -> Result<OutputSpec> {
-        self.definition().infer(inputs, options)
+        self.primitive().infer(inputs, options)
     }
 }
 
-impl OpDef {
+impl Primitive {
     pub fn infer(&self, inputs: &[TensorSpec], options: &InferOptions) -> Result<OutputSpec> {
-        self.id.definition().infer_registered(inputs, options)
+        self.id.primitive().infer_registered(inputs, options)
+    }
+
+    /// Evaluate shape, dtype and device rules without checking kernel availability.
+    pub fn abstract_eval(
+        &self,
+        inputs: &[TensorSpec],
+        options: &InferOptions,
+    ) -> Result<OutputSpec> {
+        self.id.primitive().evaluate(inputs, options, false)
     }
 
     // Only call this with a canonical declaration, never a caller-modified copy.
@@ -42,8 +52,18 @@ impl OpDef {
         inputs: &[TensorSpec],
         options: &InferOptions,
     ) -> Result<OutputSpec> {
+        self.evaluate(inputs, options, true)
+    }
+
+    fn evaluate(
+        &self,
+        inputs: &[TensorSpec],
+        options: &InferOptions,
+        check_backend: bool,
+    ) -> Result<OutputSpec> {
         let def = self;
         let c = Context {
+            check_backend,
             id: self.id,
             xs: inputs,
             p: options,
@@ -72,7 +92,9 @@ impl OpDef {
             && let Some(device) = &options.device
         {
             for t in &mut tensors {
-                check_dtype(self.id, t.dtype, device.supported_dtypes(self.id))?;
+                if check_backend {
+                    check_dtype(self.id, t.dtype, device.supported_dtypes(self.id))?;
+                }
                 t.device = device.clone();
             }
         }
@@ -168,6 +190,9 @@ impl Context<'_> {
         if ok { Ok(()) } else { Err(self.err(msg)) }
     }
     fn supports(&self, dtype: DType) -> Result<()> {
+        if !self.check_backend {
+            return Ok(());
+        }
         check_dtype(self.id, dtype, self.device.supported_dtypes(self.id))
     }
     fn dtype(&self) -> Result<DType> {

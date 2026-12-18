@@ -34,6 +34,7 @@ impl Tensor {
     /// Calling this with the same logical device keeps the existing shared
     /// storage, matching the cheap-view behavior of the tensor API.
     pub fn to_device(&self, device: &Device) -> Result<Self> {
+        let _scope = defs::ToDevice.enter();
         if self.device().same_device(device) {
             return Ok(self.clone());
         }
@@ -44,12 +45,14 @@ impl Tensor {
     /// Copy the logical elements to independent contiguous storage, including
     /// when the target is the current device.
     pub fn copy_to(&self, device: &Device) -> Result<Self> {
+        let _scope = defs::CopyTo.enter();
         let storage = self.storage().to_device(self.layout(), device)?;
         Self::from_exact_owned_storage(storage, self.shape().clone())
     }
 
     /// Copy a batch synchronously in input order. Each output owns its storage.
     pub fn copy_many_to(tensors: &[Self], device: &Device) -> Result<Vec<Self>> {
+        let _scope = defs::CopyManyTo.enter();
         tensors
             .iter()
             .map(|tensor| tensor.copy_to(device))
@@ -58,6 +61,7 @@ impl Tensor {
 
     /// Copies the complete backing allocation and preserves this view's layout.
     pub fn copy(&self) -> Result<Self> {
+        let _scope = defs::Copy.enter();
         let storage = self.storage().try_clone(self.layout())?;
         Self::from_parts_checked(
             Arc::new(storage),
@@ -70,6 +74,7 @@ impl Tensor {
     /// Returns this handle for contiguous tensors, otherwise materializes the
     /// logical row-major order into exactly-sized storage.
     pub fn contiguous(&self) -> Result<Self> {
+        let _scope = defs::Contiguous.enter();
         if self.is_contiguous() {
             return Ok(self.clone());
         }
@@ -79,10 +84,12 @@ impl Tensor {
     /// Materializes the logical tensor into a new contiguous allocation even
     /// when the input is already contiguous.
     pub fn force_contiguous(&self) -> Result<Self> {
+        let _scope = defs::ForceContiguous.enter();
         self.copy_to(self.device())
     }
 
     pub fn to_dtype(&self, dtype: DType) -> Result<Self> {
+        let _scope = defs::Cast.enter();
         if dtype == self.dtype() {
             return Ok(self.clone());
         }

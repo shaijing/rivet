@@ -39,7 +39,7 @@ impl Device {
     /// Query an operation without allocating tensor storage.
     pub fn op_info(&self, id: OpId) -> crate::OpInfo {
         crate::OpInfo {
-            definition: id.definition(),
+            definition: id.primitive(),
             kernel: self.kernel(id),
             supported_dtypes: self.supported_dtypes(id),
         }
@@ -47,7 +47,7 @@ impl Device {
 
     /// Iterate in registration order, optionally filtering by primary dtype.
     pub fn op_registry(&self, dtype: Option<DType>) -> impl Iterator<Item = crate::OpInfo> + '_ {
-        crate::OP_DEFS
+        crate::PRIMITIVES
             .iter()
             .filter(move |def| dtype.is_none_or(|t| self.supports(def.id, t)))
             .map(move |def| self.op_info(def.id))

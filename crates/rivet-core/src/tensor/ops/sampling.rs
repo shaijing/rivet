@@ -57,6 +57,7 @@ impl Tensor {
         device: &Device,
         rng: &mut Generator,
     ) -> Result<Self> {
+        let _scope = defs::Rand.enter();
         special::random::<special::Rand>(
             device,
             &[],
@@ -85,6 +86,7 @@ impl Tensor {
         device: &Device,
         rng: &mut Generator,
     ) -> Result<Self> {
+        let _scope = defs::Randn.enter();
         special::random::<special::Randn>(
             device,
             &[],
@@ -124,10 +126,12 @@ impl Tensor {
     }
 
     pub fn rand_like(&self, rng: &mut Generator) -> Result<Self> {
+        let _scope = defs::RandLike.enter();
         special::random::<special::RandLike>(self.device(), &[self], &OpParams::None, rng)
     }
 
     pub fn randn_like(&self, rng: &mut Generator) -> Result<Self> {
+        let _scope = defs::RandnLike.enter();
         special::random::<special::RandnLike>(self.device(), &[self], &OpParams::None, rng)
     }
 
@@ -140,6 +144,7 @@ impl Tensor {
         device: &Device,
         rng: &mut Generator,
     ) -> Result<Self> {
+        let _scope = defs::RandInt.enter();
         special::random::<special::RandInt>(
             device,
             &[],
@@ -189,6 +194,7 @@ impl Tensor {
 
     /// Fisher-Yates permutation of 0..n, on CPU matching rivet-data for the same seed.
     pub fn randperm(n: usize, device: &Device, rng: &mut Generator) -> Result<Self> {
+        let _scope = defs::RandPerm.enter();
         special::random::<special::RandPerm>(
             device,
             &[],
@@ -213,6 +219,7 @@ impl Tensor {
 
     /// Draw one class per final-axis row and remove the class axis.
     pub fn categorical(&self, rng: &mut Generator) -> Result<Self> {
+        let _scope = defs::Categorical.enter();
         self.multinomial(1, true, rng)?.squeeze(self.rank() - 1)
     }
 
@@ -240,6 +247,7 @@ impl Tensor {
         replacement: bool,
         rng: &mut Generator,
     ) -> Result<Self> {
+        let _scope = defs::Multinomial.enter();
         special::random::<special::Multinomial>(
             self.device(),
             &[self],

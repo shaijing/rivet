@@ -13,7 +13,7 @@ pub(crate) use super::{
 };
 
 pub(crate) trait SpecialOp: Dispatch {
-    const DEF: &'static crate::OpDef;
+    const DEF: &'static crate::Primitive;
     const ID: OpId = Self::DEF.id;
 }
 
@@ -140,7 +140,7 @@ impl ExclusiveTensor {
                 id.infer(&[dst.clone(), x.spec().clone(), y.spec().clone()], &opts)?
             }
             ExclusiveOperand::Read(xs) => {
-                if !id.definition().schema.inputs.accepts(xs.len() + 1) {
+                if !id.primitive().schema.inputs.accepts(xs.len() + 1) {
                     return Err(invalid_params(id));
                 }
                 let specs = std::iter::once(dst.clone())
@@ -215,7 +215,7 @@ macro_rules! declare {
     (@marker $id:ident) => {
         pub(crate) struct $id;
         impl $crate::tensor::ops::special::SpecialOp for $id {
-            const DEF: &'static $crate::OpDef = &super::defs::$id;
+            const DEF: &'static $crate::Primitive = &super::defs::$id;
         }
     };
     (@contract $id:ident Fixed($n:literal) exclusive) => {

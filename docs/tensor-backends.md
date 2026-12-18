@@ -144,7 +144,7 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [fixed-arity kernels](../crates/rivet-core/src/tensor/ops/typed.rs) and [special contracts](../crates/rivet-core/src/tensor/ops/special.rs) |
 | CPU adapters | [storage and layouts](../crates/rivet-core/src/backend/native/adapter.rs), [whole operands](../crates/rivet-core/src/backend/native/kernels/linalg/matmul.rs), [factories](../crates/rivet-core/src/backend/native/kernels/creation/factory.rs), [mutations](../crates/rivet-core/src/backend/native/kernels/linalg/bindings.rs), [joins](../crates/rivet-core/src/backend/native/kernels/layout/join.rs), [indexing](../crates/rivet-core/src/backend/native/kernels/indexing/gather_scatter.rs) |
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
-| Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/primitive.rs), [linear](../crates/rivet-core/src/backend/native/kernels/linalg/adapter/mod.rs) |
+| Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/internal_kernel.rs), [linear](../crates/rivet-core/src/backend/native/kernels/linalg/adapter/mod.rs) |
 | Native allocation, typed views and kernels | [backend/native](../crates/rivet-core/src/backend/native/mod.rs) |
 
 Import `BackendDevice`, `BackendStorage` and `KernelDef` from `rivet_core::backend`.
@@ -159,6 +159,33 @@ batched NCHW views, calls the selected kernel and restores unbatched outputs.
 Keep operation dispatch in the backend and outside element loops. Use
 `Storage` for allocation access, materialization and transfers.
 
+### Logical primitives
+
+Each `define_ops!` row generates a [Primitive](../crates/rivet-core/src/tensor/ops/primitive.rs)
+and a separate execution adapter indexed by the same `OpId`. The primitive
+owns the schema and inference rule. `abstract_eval` applies the rule without
+looking up device capabilities. Use `infer` to also check backend support.
+
+```python
+from rivet import Primitive, Tensor
+
+x = Tensor.ones((2, 3))
+square = Primitive("square")
+y, calls = Primitive.record(lambda: square.bind([x.transpose(0, 1)]))
+assert calls == ["transpose", "square"]
+assert y.shape == (3, 2)
+```
+
+`Primitive::record` returns the eager result and the ordered IDs of attempted
+top-level calls on the current thread. Python returns the canonical names.
+A composite contributes one entry. Nested recordings collect their own calls.
+The recording retains no operands, outputs, parameters or RNG state.
+
+Generated Rust methods enter the primitive automatically. Begin each
+handwritten registered method with `let _scope = defs::Foo.enter();` using
+its declared ID, before validation or calls to other operations. This keeps
+the typed path allocation-free when recording is disabled.
+
 ### Registering an operation
 
 Each family declares its operations with `define_ops!` beside the Rust
@@ -169,14 +196,14 @@ explicitly points to `Tensor::to_dtype`.
 
 Assign the operation a unique numeric slot in its family's `define_ops!`
 declaration. Register new families in [registry.rs](../crates/rivet-core/src/tensor/ops/registry.rs).
-Slots determine the order of `OpId::all()`, `OP_DEFS` and Python queries.
+Slots determine the order of `OpId::all()`, `PRIMITIVES` and Python queries.
 The compiler checks for missing definitions, unused registrations and
 duplicate keys. Register CPU support separately in the owning backend module.
 For example, the native spatial module includes `Conv2d` in the `FLOATS`
 group of its `cpu_kernels!` declaration.
 
-Use `OpId::Matmul.definition()` to inspect a single entry or iterate over
-`rivet_core::OP_DEFS`. Python exposes the same metadata through
+Use `OpId::Matmul.primitive()` to inspect a single entry or iterate over
+`rivet_core::PRIMITIVES`. Python exposes the same metadata through
 `Tensor.op_definitions()` as ordered triples of key, family and Rust method.
 After rebuilding the Python extension, run `just tensor-op-stub` in the
 active virtual environment to update the Python literal type. The backend
@@ -192,7 +219,7 @@ count and keeps convolution options separate.
 198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured;
 ```
 
-Use `OpId::Conv2d.definition().family.name()` for the family string.
+Use `OpId::Conv2d.primitive().family.name()` for the family string.
 The Rust `family` field now holds an `OpFamily` enum. The six `OpKind`
 variants distinguish kernel operations, shared-storage views, composites,
 factories, exclusive mutations and transfers. These labels describe the
@@ -233,7 +260,7 @@ of shared execution and exclusive execution.
 ### Executing a registered operation
 
 Use `Tensor::apply_ops()` to iterate over callable IDs in registry order.
-For a single ID, check `id.definition().can_apply()`. This is separate from
+For a single ID, check `id.primitive().can_apply()`. This is separate from
 `Device::supports`, which reports backend dtype support even for operations
 that require a specialized API, such as exclusive mutations.
 
@@ -261,7 +288,7 @@ values, indices = Tensor.apply("topk_with_indices", [y], k=2, dim=-1)
 ```
 
 Named methods call typed Rust implementations directly. For runtime keys,
-`Tensor::apply` delegates to `OpDef::execute`. Its generated adapter checks
+`Tensor::apply` delegates to `Primitive::bind`. Its generated adapter checks
 arity and decodes parameters before calling the same implementation.
 
 ```rust,ignore
@@ -356,7 +383,7 @@ assert selected.shape == (2, 2)
 
 ### Exclusive updates
 
-Use `ExclusiveTensor::apply_ops()` or `OpDef::can_apply_exclusive()` to
+Use `ExclusiveTensor::apply_ops()` or `Primitive::can_apply_exclusive()` to
 discover mutations. Rust callers can transfer a unique tensor with
 `try_into_exclusive()` or create a private contiguous copy with
 `ExclusiveTensor::copy_from_tensor`. Both types expose borrowed metadata
@@ -432,7 +459,7 @@ registered as `InPlace`, which require an exclusive tensor.
 
 ### Inferring shape and dtype
 
-Every entry in `OP_DEFS` supplies a Rust inference function. The registry
+Every entry in `PRIMITIVES` supplies a Rust inference function. The registry
 checks tensor arity, device, dtype support and shape overflow. The selected
 rule resolves the output metadata without reading or allocating tensor data.
 [`rivet_core::tensor::TensorSpec`](../crates/rivet-core/src/tensor/spec.rs)
@@ -575,7 +602,7 @@ The native backend separates storage, binding and computation.
 The [CPU registry](../crates/rivet-core/src/backend/native/registry/mod.rs)
 assembles the backend modules' declarations into `CPU_KERNELS` at compile
 time. Each `KernelDef` records the operation ID and supported primary data
-types. Its slot is indexed by the same `OpId` as `OP_DEFS`. This includes
+types. Its slot is indexed by the same `OpId` as `PRIMITIVES`. This includes
 factories, transfers, exclusive operations and operations currently implemented
 by typed tensor methods over CPU storage. The same declarations generate trait
 implementations. `Device::kernel` exposes capability metadata.
@@ -637,7 +664,7 @@ and every composite has a dtype rule. Views need no CPU registration.
    [BackendDevice](../crates/rivet-core/src/backend/mod.rs). Implement `kernel` for direct
    registrations and `supported_dtypes` to include views and composites.
    Keep bindings and implementations in the backend’s own directory.
-   Implement `Kernel<Op>` for each supported operation and internal primitive.
+   Implement `Kernel<Op>` for each supported operation and internal kernel.
    Implement `SupportedDTypes<Op>` for direct public operations and add
    the device to the enabled backend list in
    [dispatch.rs](../crates/rivet-core/src/backend/dispatch.rs).

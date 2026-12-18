@@ -15,8 +15,8 @@ pub use backend::native::{
 pub use backend::{KernelDef, KernelSignature};
 pub use error::{Error, Result};
 pub use tensor::ops::{
-    BinaryOp, CmpOp, ExclusiveOperand, InferOptions, OP_DEFS, OpArity, OpDef, OpFamily, OpId,
-    OpInfo, OpKind, OpOutput, OpParams, OpResult, OpScalar, OpSchema, OutputSpec, ReduceOp,
+    BinaryOp, CmpOp, ExclusiveOperand, InferOptions, OpArity, OpFamily, OpId, OpInfo, OpKind,
+    OpOutput, OpParams, OpResult, OpScalar, OpSchema, OutputSpec, PRIMITIVES, Primitive, ReduceOp,
     UnaryOp,
 };
 pub use tensor::{

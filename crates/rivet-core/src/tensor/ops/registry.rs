@@ -17,7 +17,7 @@ macro_rules! register_ops {
         pub enum OpId { $($id = $slot),+ }
 
         const COUNT: usize = [$(stringify!($id)),+].len();
-        pub static OP_DEFS: [OpDef; COUNT] = {
+        pub static PRIMITIVES: [Primitive; COUNT] = {
             let declarations = [$($family::defs::$id),+];
             let mut ordered = declarations;
             let mut i = 0;
@@ -29,12 +29,23 @@ macro_rules! register_ops {
             ordered
         };
 
+        // Execution adapters live outside the logical primitive table.
+        static BINDINGS: [execute::Binding; COUNT] = {
+            let mut ordered = [$($family::bindings::$id),+];
+            $(ordered[$slot] = $family::bindings::$id;)+
+            ordered
+        };
+
         impl OpId {
+            pub(super) const fn binding(self) -> &'static execute::Binding {
+                &BINDINGS[self as usize]
+            }
+
             pub const ALL: &'static [Self] = &{
                 let mut ids = [$(Self::$id),+];
                 let mut i = 0;
                 while i < COUNT {
-                    ids[i] = OP_DEFS[i].id;
+                    ids[i] = PRIMITIVES[i].id;
                     i += 1;
                 }
                 ids
@@ -44,12 +55,12 @@ macro_rules! register_ops {
                 Self::ALL
             }
 
-            pub const fn definition(self) -> &'static OpDef {
-                &OP_DEFS[self as usize]
+            pub const fn primitive(self) -> &'static Primitive {
+                &PRIMITIVES[self as usize]
             }
 
             pub const fn name(self) -> &'static str {
-                self.definition().name
+                self.primitive().name
             }
         }
 

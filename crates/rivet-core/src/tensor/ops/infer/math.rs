@@ -19,7 +19,7 @@ pub(crate) fn reduce(c: &Context) -> Result<Vec<InferredTensor>> {
     let d = reduction_plan(c.id, &d, p)?.shape.into_dims();
     let dtype = reduction_dtype(c.id, x.dtype);
     let mut out = vec![c.tensor(&d, dtype)];
-    if c.id.definition().schema.output == OpOutput::Pair {
+    if c.id.primitive().schema.output == OpOutput::Pair {
         let other = if matches!(c.id, VarMean | VarMeanDims | StdMean | StdMeanDims) {
             dtype
         } else {
@@ -57,7 +57,7 @@ pub(crate) fn reduction_plan(id: OpId, d: &[usize], p: &InferOptions) -> Result<
         }
         MaskedMean | MaskedSum if p.dims.is_none() && p.dim.is_none() => (0..rank).collect(),
         LogSumExp | LogSumExpDims | LogSumExpKeepdim => log_sum_exp_axes(dims()?, rank)?,
-        _ if p.dims.is_some() && id.definition().schema.parameters.contains(&"dims") => {
+        _ if p.dims.is_some() && id.primitive().schema.parameters.contains(&"dims") => {
             axes(dims()?, rank)?
         }
         _ => vec![resolve(
@@ -66,12 +66,12 @@ pub(crate) fn reduction_plan(id: OpId, d: &[usize], p: &InferOptions) -> Result<
         )?],
     };
     selected.sort_unstable();
-    let correction = if id.definition().schema.parameters.contains(&"correction") {
+    let correction = if id.primitive().schema.parameters.contains(&"correction") {
         p.correction.unwrap_or(1)
     } else {
         1
     };
-    let keep = p.keepdim && id.definition().schema.parameters.contains(&"keepdim");
+    let keep = p.keepdim && id.primitive().schema.parameters.contains(&"keepdim");
     finish_reduction(id, d, selected, correction, keep)
 }
 

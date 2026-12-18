@@ -25,8 +25,9 @@ impl Tensor {
     /// Pad trailing dimensions in axis order. Each pair is (before, after).
     /// Reflect widths must be strictly smaller than the padded dimension.
     pub fn pad(&self, padding: &[(usize, usize)], mode: PadMode) -> Result<Self> {
+        let _scope = defs::Pad.enter();
         self.pad_impl(padding, mode, |shape, widths| {
-            crate::tensor::ops::primitive::pad(self, shape, widths, mode)
+            crate::tensor::ops::internal_kernel::pad(self, shape, widths, mode)
         })
     }
 
@@ -36,6 +37,7 @@ impl Tensor {
         padding: &[(usize, usize)],
         value: T,
     ) -> Result<Self> {
+        let _scope = defs::PadConstant.enter();
         if T::DTYPE != self.dtype() {
             return Err(Error::UnexpectedDType {
                 expected: self.dtype(),
@@ -43,7 +45,7 @@ impl Tensor {
             });
         }
         self.pad_impl(padding, PadMode::Zero, |shape, widths| {
-            crate::tensor::ops::primitive::pad_constant(self, shape, widths, value)
+            crate::tensor::ops::internal_kernel::pad_constant(self, shape, widths, value)
         })
     }
 
@@ -115,16 +117,19 @@ impl Tensor {
     }
 
     pub fn pad_with_zeros(&self, dim: usize, left: usize, right: usize) -> Result<Self> {
+        let _scope = defs::PadWithZeros.enter();
         self.pad_axis(dim, left, right, PadMode::Zero)
     }
 
     pub fn pad_with_same(&self, dim: usize, left: usize, right: usize) -> Result<Self> {
+        let _scope = defs::PadWithSame.enter();
         self.pad_axis(dim, left, right, PadMode::Edge)
     }
 
     /// Replace nonzero U8 mask positions. Both operands broadcast to the
     /// common shape. Only a scalar fill tensor is needed.
     pub fn mask_fill<T: TensorElement>(&self, mask: &Self, value: T) -> Result<Self> {
+        let _scope = defs::MaskFill.enter();
         if self.dtype() != T::DTYPE {
             return Err(Error::UnexpectedDType {
                 expected: self.dtype(),
@@ -141,6 +146,7 @@ impl Tensor {
         sample_shape: &[usize],
         fill: T,
     ) -> Result<Self> {
+        let _scope = defs::StackPadded.enter();
         Self::stack_padded_impl(tensors, sample_shape, fill, false)
     }
 

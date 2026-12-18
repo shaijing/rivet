@@ -18,10 +18,12 @@ crate::tensor::ops::define_ops! { Index;
 impl Tensor {
     /// Returns an overlapping sliding-window view along `dim`.
     pub fn unfold(&self, dim: usize, size: usize, step: usize) -> Result<Self> {
+        let _scope = defs::Unfold.enter();
         self.with_shared_storage(self.layout().unfold(dim, size, step)?)
     }
 
     pub fn slice_scatter(&self, source: &Self, dim: usize, start: usize) -> Result<Self> {
+        let _scope = defs::SliceScatter.enter();
         self.dim(dim)?;
         if self.dtype() != source.dtype() {
             return Err(Error::DTypeMismatch {
@@ -65,6 +67,7 @@ impl Tensor {
     }
 
     pub fn slice_scatter0(&self, source: &Self, start: usize) -> Result<Self> {
+        let _scope = defs::SliceScatter0.enter();
         self.slice_scatter(source, 0, start)
     }
 }

@@ -1,7 +1,7 @@
 //! Affine U8 cache encoding. Parameters are ordinary tensors so callers can
 //! store them alongside codes and choose how to name an archive's entries.
 use super::element::ReduceElement;
-use crate::tensor::ops::primitive::coordinate;
+use crate::tensor::ops::internal_kernel::coordinate;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Error, Result, Shape};
 
@@ -104,6 +104,7 @@ impl Groups {
 impl Tensor {
     /// Convert nonzero values, including NaN, to canonical U8 mask bytes.
     pub fn to_mask(&self) -> Result<Self> {
+        let _scope = defs::ToMask.enter();
         numeric_type!(self.dtype(), |T| self
             .ne_scalar(<T as RangeElement>::zero()))
     }
@@ -111,6 +112,7 @@ impl Tensor {
     /// Round the scaled input to nearest even, add the zero point and saturate
     /// to [0, 255]. An axis selects per-channel parameters.
     pub fn quantize(&self, scale: &Self, zero_point: &Self, axis: Option<isize>) -> Result<Self> {
+        let _scope = defs::Quantize.enter();
         if !self.dtype().is_float() {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "quantize",
@@ -140,6 +142,7 @@ impl Tensor {
     /// Return (codes, F64 scales, U8 zero points), including zero in each
     /// calibration range. Empty and all-zero channels use scale 1 and zero 0.
     pub fn quantize_dynamic(&self, axis: Option<isize>) -> Result<(Self, Self, Self)> {
+        let _scope = defs::QuantizeDynamic.enter();
         if !self.dtype().is_float() {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "quantize_dynamic",
@@ -196,6 +199,7 @@ impl Tensor {
         axis: Option<isize>,
         dtype: DType,
     ) -> Result<Self> {
+        let _scope = defs::Dequantize.enter();
         if self.dtype() != DType::U8 || !dtype.is_float() {
             return Err(invalid(
                 "dequantization requires uint8 codes and a floating output dtype",

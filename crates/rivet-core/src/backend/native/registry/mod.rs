@@ -50,10 +50,10 @@ const REGISTRY: Registry = {
     let mut i = 0;
     while i < COUNT {
         let id = OpId::ALL[i];
-        let kind = id.definition().kind;
-        let direct = id.definition().uses_kernel_dispatch();
+        let kind = id.primitive().kind;
+        let direct = id.primitive().uses_kernel_dispatch();
         assert!(
-            matches!(kind, OpKind::InPlace) == id.definition().can_apply_exclusive(),
+            matches!(kind, OpKind::InPlace) == id.primitive().can_apply_exclusive(),
             "invalid exclusive signature"
         );
         assert!(
@@ -62,7 +62,7 @@ const REGISTRY: Registry = {
         );
         if let Some(binding) = table.definitions[i] {
             assert!(
-                id.definition().accepts_signature(binding.signature),
+                id.primitive().accepts_signature(binding.signature),
                 "invalid CPU kernel signature"
             );
         }

@@ -490,8 +490,8 @@ fn one_hot_fill(
     })
 }
 
-cpu_kernels!(@bind primitive Classify (x, kind) {
-    use crate::tensor::ops::primitive::Classification::*;
+cpu_kernels!(@bind internal_kernel Classify (x, kind) {
+    use crate::tensor::ops::internal_kernel::Classification::*;
     let (a, l) = parts(x);
     let mask = match kind {
         Nan => classify(a, l, f64::is_nan),
@@ -501,12 +501,12 @@ cpu_kernels!(@bind primitive Classify (x, kind) {
     native_output((mask, x.shape().clone()))
 });
 
-cpu_kernels!(@bind primitive ContainsNan (x) {
+cpu_kernels!(@bind internal_kernel ContainsNan (x) {
     let (a, l) = parts(x);
     Ok(contains_nan(a, l))
 });
 
-cpu_kernels!(@bind primitive NanToNum (x, nan, posinf, neginf) {
+cpu_kernels!(@bind internal_kernel NanToNum (x, nan, posinf, neginf) {
     let (a, l) = parts(x);
     native_output((
         nan_to_num(a, l, nan, posinf, neginf)?,
@@ -514,8 +514,8 @@ cpu_kernels!(@bind primitive NanToNum (x, nan, posinf, neginf) {
     ))
 });
 
-cpu_kernels!(@bind primitive Logical (x, y, kind) {
-    use crate::tensor::ops::primitive::Logic::*;
+cpu_kernels!(@bind internal_kernel Logical (x, y, kind) {
+    use crate::tensor::ops::internal_kernel::Logic::*;
     let (a, b) = (parts(x), parts(y));
     let mask = match kind {
         And => logical(a, b, |x, y| x && y),
@@ -525,27 +525,27 @@ cpu_kernels!(@bind primitive Logical (x, y, kind) {
     native_output((mask, x.shape().clone()))
 });
 
-cpu_kernels!(@bind primitive ReduceTruth (x, dim, all, shape) {
+cpu_kernels!(@bind internal_kernel ReduceTruth (x, dim, all, shape) {
     let (a, l) = parts(x);
     native_output((reduce_truth(a, l, dim, all, &shape)?, shape))
 });
 
-cpu_kernels!(@bind primitive MaskSelect (x, y) {
+cpu_kernels!(@bind internal_kernel MaskSelect (x, y) {
     let values = mask_select(parts(x), parts(y))?;
     let shape = Shape::from(values.len());
     native_output((values, shape))
 });
 
-cpu_kernels!(@bind primitive Argwhere (x) {
+cpu_kernels!(@bind internal_kernel Argwhere (x) {
     let (a, l) = parts(x);
     argwhere(a, l).and_then(native_output)
 });
 
-cpu_kernels!(@bind primitive VisitLabels<F: FnMut(usize, usize)> (x, classes, ignore, visit) {
+cpu_kernels!(@bind internal_kernel VisitLabels<F: FnMut(usize, usize)> (x, classes, ignore, visit) {
     let (a, l) = parts(x);
     visit_labels(a, l, classes, ignore, visit)
 });
 
-cpu_kernels!(@bind primitive CompareClose (x, y, tol, out) {
+cpu_kernels!(@bind internal_kernel CompareClose (x, y, tol, out) {
     compare_close(parts(x), parts(y), tol, out)
 });

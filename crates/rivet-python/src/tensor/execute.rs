@@ -8,7 +8,7 @@ pub(super) fn parameters(
     kwargs: &Bound<'_, PyDict>,
     arrays: &mut Vec<Tensor>,
 ) -> PyResult<OpParams> {
-    let def = op.definition();
+    let def = op.primitive();
     let fields = def.schema.parameters;
     for key in kwargs.keys() {
         let name = key.extract::<String>()?;
@@ -531,16 +531,26 @@ impl PyTensor {
         inputs: Vec<PyRef<'_, Self>>,
         kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Py<PyAny>> {
-        let id = op.parse::<OpId>().map_err(input_error)?;
-        if !id.definition().can_apply() {
+        Self::bind(py, op.parse().map_err(input_error)?, inputs, kwargs)
+    }
+}
+
+impl PyTensor {
+    pub(super) fn bind(
+        py: Python<'_>,
+        id: OpId,
+        inputs: Vec<PyRef<'_, Self>>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Py<PyAny>> {
+        if !id.primitive().can_apply() {
             return Err(PyValueError::new_err(format!(
-                "{op} has no apply signature"
+                "{id} has no apply signature"
             )));
         }
         let dtype = inputs.first().map(|x| x.inner.dtype());
         let mut arrays = Vec::new();
         let params = match kwargs {
-            None if id.definition().schema.parameters.is_empty() => OpParams::None,
+            None if id.primitive().schema.parameters.is_empty() => OpParams::None,
             Some(args) => parameters(id, dtype, args, &mut arrays)?,
             None => parameters(id, dtype, &PyDict::new(py), &mut arrays)?,
         };
@@ -861,9 +871,24 @@ impl PyExclusiveTensor {
         others: &Bound<'_, PyTuple>,
         kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<()> {
+        self.bind(py, op.parse().map_err(input_error)?, other, others, kwargs)
+    }
+    fn into_tensor(&mut self) -> PyResult<PyTensor> {
+        Ok(self.0.take().ok_or_else(consumed)?.into_tensor().into())
+    }
+}
+
+impl PyExclusiveTensor {
+    pub(super) fn bind(
+        &mut self,
+        py: Python<'_>,
+        id: OpId,
+        other: Option<&Bound<'_, PyAny>>,
+        others: &Bound<'_, PyTuple>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
         use rivet_core::ExclusiveOperand;
-        let id = op.parse::<OpId>().map_err(input_error)?;
-        if !id.definition().can_apply_exclusive() {
+        if !id.primitive().can_apply_exclusive() {
             return Err(PyValueError::new_err("expected an in-place operation"));
         }
         let empty = PyDict::new(py);
@@ -892,8 +917,5 @@ impl PyExclusiveTensor {
         };
         let refs: Vec<_> = inputs.iter().map(|x| &x.inner).collect();
         py.detach(|| apply(ExclusiveOperand::Read(&refs)))
-    }
-    fn into_tensor(&mut self) -> PyResult<PyTensor> {
-        Ok(self.0.take().ok_or_else(consumed)?.into_tensor().into())
     }
 }

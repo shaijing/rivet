@@ -128,7 +128,7 @@ fn update(
     ))
 }
 
-cpu_kernels!(@bind primitive Coordinate (data, offset) {
+cpu_kernels!(@bind internal_kernel Coordinate (data, offset) {
     match data {
         Storage::Cpu(s) => coordinate(s.as_ref(), offset),
         #[cfg(feature = "cuda")]
@@ -136,11 +136,11 @@ cpu_kernels!(@bind primitive Coordinate (data, offset) {
     }
 });
 
-cpu_kernels!(@bind primitive Select<F: ExactSizeIterator<Item = Result<usize>>> (x, offsets, shape) {
+cpu_kernels!(@bind internal_kernel Select<F: ExactSizeIterator<Item = Result<usize>>> (x, offsets, shape) {
     native_output((select(native_input(x).storage, offsets)?, shape))
 });
 
-cpu_kernels!(@bind primitive Update<F: Iterator<Item = Result<usize>>> (x, offsets, source, add) {
+cpu_kernels!(@bind internal_kernel Update<F: Iterator<Item = Result<usize>>> (x, offsets, source, add) {
     let (a, l) = parts(x);
     let (b, r) = parts(source);
     native_output((

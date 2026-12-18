@@ -1,6 +1,6 @@
 use super::element::Number;
 use crate::tensor::Tensor;
-use crate::tensor::ops::primitive::coordinate;
+use crate::tensor::ops::internal_kernel::coordinate;
 use crate::{DType, Error, Result, Shape, TensorElement};
 
 crate::tensor::ops::define_ops! { Sequence;
@@ -25,6 +25,7 @@ impl Tensor {
         fill: T,
         side: PaddingSide,
     ) -> Result<(Self, Self)> {
+        let _scope = defs::PadSequence.enter();
         let first = tensors.first().ok_or(Error::EmptyTensorList)?;
         first.dim(0)?;
         let mut shape = first.dims().to_vec();
@@ -50,6 +51,7 @@ impl Tensor {
 
     /// A U8 validity mask, independent of the actual padding value.
     pub fn lengths_to_mask(&self, max_len: Option<usize>, side: PaddingSide) -> Result<Self> {
+        let _scope = defs::LengthsToMask.enter();
         if self.rank() != 1 {
             return Err(Error::InvalidRank {
                 expected: 1,
@@ -107,12 +109,14 @@ impl Tensor {
 
     /// Sum selected values after broadcasting. None reduces every axis.
     pub fn masked_sum(&self, mask: &Self, dims: Option<&[isize]>, keepdim: bool) -> Result<Self> {
+        let _scope = defs::MaskedSum.enter();
         self.masked_reduce(mask, dims, keepdim, false)
     }
 
     /// Mean of selected values. Fully masked groups yield zero. Integers
     /// accumulate in I128 and divide once, truncating toward zero.
     pub fn masked_mean(&self, mask: &Self, dims: Option<&[isize]>, keepdim: bool) -> Result<Self> {
+        let _scope = defs::MaskedMean.enter();
         self.masked_reduce(mask, dims, keepdim, true)
     }
 

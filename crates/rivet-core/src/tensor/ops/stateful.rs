@@ -47,7 +47,7 @@ impl ExclusiveTensor {
         OpId::ALL
             .iter()
             .copied()
-            .filter(|id| id.definition().can_apply_exclusive())
+            .filter(|id| id.primitive().can_apply_exclusive())
     }
 
     /// Validate every operand before writing to any allocation.
@@ -57,8 +57,24 @@ impl ExclusiveTensor {
         other: ExclusiveOperand<'_>,
         params: &OpParams,
     ) -> Result<()> {
-        let def = id.definition();
-        let execute = def.binding.exclusive_fn.ok_or_else(|| invalid_params(id))?;
-        execute(self, other, params)
+        id.primitive().bind_exclusive(self, other, params)
+    }
+}
+
+impl super::Primitive {
+    /// Bind a mutation without erasing the destination's exclusive borrow.
+    pub fn bind_exclusive(
+        &self,
+        dest: &mut ExclusiveTensor,
+        other: ExclusiveOperand<'_>,
+        params: &OpParams,
+    ) -> Result<()> {
+        let _scope = self.enter();
+        let execute = self
+            .id
+            .binding()
+            .exclusive_fn
+            .ok_or_else(|| invalid_params(self.id))?;
+        execute(dest, other, params)
     }
 }

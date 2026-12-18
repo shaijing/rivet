@@ -1,6 +1,6 @@
 use super::{CudaDevice, CudaRuntime, CudaStorage};
 use crate::tensor::ops::{
-    primitive::{self, Classification, Logic},
+    internal_kernel::{self, Classification, Logic},
     typed::{Kernel, KernelSpec},
 };
 use crate::{DType, Error, Result, Tensor};
@@ -21,8 +21,8 @@ fn classify<T: Numeric>(src: &Array<T>, dst: &mut Array<u8>, #[comptime] kind: C
     }
 }
 
-impl Kernel<primitive::Classify> for CudaDevice {
-    fn run((x, kind): <primitive::Classify as KernelSpec>::Args<'_>) -> Result<Tensor> {
+impl Kernel<internal_kernel::Classify> for CudaDevice {
+    fn run((x, kind): <internal_kernel::Classify as KernelSpec>::Args<'_>) -> Result<Tensor> {
         let a = CudaStorage::dense(x)?;
         let out = CudaStorage::empty(a.device.clone(), a.len, DType::U8)?;
         if out.len > 0 {
@@ -39,8 +39,8 @@ impl Kernel<primitive::Classify> for CudaDevice {
     }
 }
 
-impl Kernel<primitive::ContainsNan> for CudaDevice {
-    fn run((x,): <primitive::ContainsNan as KernelSpec>::Args<'_>) -> Result<bool> {
+impl Kernel<internal_kernel::ContainsNan> for CudaDevice {
+    fn run((x,): <internal_kernel::ContainsNan as KernelSpec>::Args<'_>) -> Result<bool> {
         // The public result is a host bool. Only the reduced byte crosses devices.
         Ok(x.is_nan()?.any()?.cpu()?.to_vec::<u8>()?[0] != 0)
     }
@@ -59,8 +59,8 @@ fn logical(a: &Array<u8>, b: &Array<u8>, out: &mut Array<u8>, #[comptime] op: Lo
         });
     }
 }
-impl Kernel<primitive::Logical> for CudaDevice {
-    fn run((x, y, op): <primitive::Logical as KernelSpec>::Args<'_>) -> Result<Tensor> {
+impl Kernel<internal_kernel::Logical> for CudaDevice {
+    fn run((x, y, op): <internal_kernel::Logical as KernelSpec>::Args<'_>) -> Result<Tensor> {
         for t in [x, y] {
             if t.dtype() != DType::U8 {
                 return Err(Error::UnexpectedDType {
@@ -104,9 +104,9 @@ fn truth(src: &Array<u8>, out: &mut Array<u8>, #[comptime] all: bool) {
     }
 }
 
-impl Kernel<primitive::ReduceTruth> for CudaDevice {
+impl Kernel<internal_kernel::ReduceTruth> for CudaDevice {
     fn run(
-        (x, dim, all, shape): <primitive::ReduceTruth as KernelSpec>::Args<'_>,
+        (x, dim, all, shape): <internal_kernel::ReduceTruth as KernelSpec>::Args<'_>,
     ) -> Result<Tensor> {
         if x.dtype() != DType::U8 {
             return Err(Error::UnexpectedDType {

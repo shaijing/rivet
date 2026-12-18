@@ -1,4 +1,4 @@
-use crate::tensor::ops::primitive::{coordinate, select, update};
+use crate::tensor::ops::internal_kernel::{coordinate, select, update};
 use crate::tensor::{Tensor, TensorIndex, axis::resolve};
 use crate::{DType, Error, Layout, LayoutRef, Result, Shape, Storage, TensorElement};
 use std::ops::Range;
@@ -67,6 +67,7 @@ fn invalid(reason: &'static str) -> Error {
 impl Tensor {
     /// Split into views of at most `size` elements along `dim`.
     pub fn split(&self, size: usize, dim: usize) -> Result<Vec<Self>> {
+        let _scope = defs::Split.enter();
         let n = self.dim(dim)?;
         if size == 0 {
             return Err(invalid("split size must be positive"));
@@ -83,6 +84,7 @@ impl Tensor {
 
     /// Split using exact lengths. Zero-length sections remain present.
     pub fn split_with_sizes(&self, sizes: &[usize], dim: usize) -> Result<Vec<Self>> {
+        let _scope = defs::SplitWithSizes.enter();
         let n = self.dim(dim)?;
         let sum = sizes
             .iter()
@@ -106,16 +108,19 @@ impl Tensor {
     }
 
     pub fn swap_dims(&self, a: usize, b: usize) -> Result<Self> {
+        let _scope = defs::SwapDims.enter();
         self.transpose(a, b)
     }
 
     pub fn movedim(&self, source: isize, destination: isize) -> Result<Self> {
+        let _scope = defs::MoveDim.enter();
         self.movedims(&[source], &[destination])
     }
 
     /// Place selected axes at their final positions while preserving the
     /// relative order of every unselected axis.
     pub fn movedims(&self, source: &[isize], destination: &[isize]) -> Result<Self> {
+        let _scope = defs::MoveDims.enter();
         if source.len() != destination.len() {
             return Err(invalid("movedim requires matching axis counts"));
         }
@@ -140,6 +145,7 @@ impl Tensor {
 
     /// Remove selected singleton axes, ignoring nonsingleton axes.
     pub fn squeeze_dims(&self, dims: &[isize]) -> Result<Self> {
+        let _scope = defs::SqueezeDims.enter();
         let mut axes = self.normalize_axes(dims)?;
         axes.sort_unstable();
         axes.into_iter()
@@ -149,6 +155,7 @@ impl Tensor {
 
     /// Insert singleton axes at positions relative to the final output rank.
     pub fn unsqueeze_dims(&self, dims: &[isize]) -> Result<Self> {
+        let _scope = defs::UnsqueezeDims.enter();
         let rank = self
             .rank()
             .checked_add(dims.len())
@@ -166,6 +173,7 @@ impl Tensor {
     }
 
     pub fn iter_dim(&self, dim: usize) -> Result<TensorDimIter> {
+        let _scope = defs::IterDim.enter();
         Ok(TensorDimIter {
             input: self.clone(),
             dim,
@@ -175,11 +183,13 @@ impl Tensor {
 
     /// Tile complete slices along one axis.
     pub fn repeat_dim(&self, dim: usize, times: usize) -> Result<Self> {
+        let _scope = defs::RepeatDim.enter();
         self.repeat_axis(times, dim, dim)
     }
 
     /// Repeat each element consecutively along one axis.
     pub fn repeat_interleave(&self, repeats: usize, dim: usize) -> Result<Self> {
+        let _scope = defs::RepeatInterleave.enter();
         self.dim(dim)?;
         self.repeat_axis(repeats, dim, dim + 1)
     }
@@ -205,6 +215,7 @@ impl Tensor {
 
     /// A separate nonnegative repetition count for each slice of `dim`.
     pub fn repeat_interleave_counts(&self, counts: &Self, dim: usize) -> Result<Self> {
+        let _scope = defs::RepeatInterleaveCounts.enter();
         let n = self.dim(dim)?;
         self.check_indices(counts, "repeat_interleave")?;
         if counts.dims() != [n] {
@@ -243,6 +254,7 @@ impl Tensor {
 
     /// Circular shifts on distinct signed axes, applied in input order.
     pub fn roll_dims(&self, shifts: &[i32], dims: &[isize]) -> Result<Self> {
+        let _scope = defs::RollDims.enter();
         if shifts.len() != dims.len() {
             return Err(invalid("roll requires matching shift and axis counts"));
         }
@@ -324,6 +336,7 @@ impl Tensor {
     /// Assign a broadcast source to the selected region of an independent,
     /// row-major copy. Destination offsets refer to the copy's layout.
     pub fn slice_assign(&self, indices: &[TensorIndex], source: &Self) -> Result<Self> {
+        let _scope = defs::SliceAssign.enter();
         self.check_update(source)?;
         let (target, reverse) = Layout::contiguous(self.shape())
             .as_ref()
@@ -346,6 +359,7 @@ impl Tensor {
 
     /// Fill a basic slice without modifying the original allocation.
     pub fn slice_fill<T: TensorElement>(&self, indices: &[TensorIndex], value: T) -> Result<Self> {
+        let _scope = defs::SliceFill.enter();
         self.slice_assign(indices, &Self::full(value, (), self.device())?)
     }
 
@@ -360,6 +374,7 @@ impl Tensor {
 
     /// Replace one axis with all dimensions of a nonnegative integer index tensor.
     pub fn take(&self, indexes: &Self, dim: usize) -> Result<Self> {
+        let _scope = defs::Take.enter();
         self.dim(dim)?;
         self.check_indices(indexes, "take")?;
         let mut shape = self.dims()[..dim].to_vec();
@@ -370,6 +385,7 @@ impl Tensor {
 
     /// Assign whole slices selected by a vector. The last duplicate wins.
     pub fn select_assign(&self, indexes: &Self, source: &Self, dim: usize) -> Result<Self> {
+        let _scope = defs::SelectAssign.enter();
         self.dim(dim)?;
         self.check_update(source)?;
         self.check_indices(indexes, "select_assign")?;
@@ -503,6 +519,7 @@ impl Tensor {
     /// Select tuples of nonnegative leading-axis coordinates. For indexes
     /// shaped `[..., K]`, return `[..., input.dims()[K..]]`.
     pub fn gather_nd(&self, indexes: &Self) -> Result<Self> {
+        let _scope = defs::GatherNd.enter();
         let (batch, columns) = self.nd_columns(indexes, "gather_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
         let plan = Selection::new(self.layout(), &arrays, &batch, 0)?;
@@ -516,6 +533,7 @@ impl Tensor {
     /// Update the regions read by `gather_nd`, broadcasting the source to
     /// that shape. Duplicate coordinates are processed in logical order.
     pub fn scatter_nd(&self, indexes: &Self, source: &Self, add: bool) -> Result<Self> {
+        let _scope = defs::ScatterNd.enter();
         self.check_update(source)?;
         let (batch, columns) = self.nd_columns(indexes, "scatter_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
@@ -533,6 +551,7 @@ impl Tensor {
     /// together. Consecutive advanced components insert the broadcast shape
     /// at their position. Separated components move it to the front.
     pub fn advanced_index(&self, indices: &[AdvancedIndex<'_>]) -> Result<Self> {
+        let _scope = defs::AdvancedIndex.enter();
         use AdvancedIndex::{Basic, Tensor as Array};
         use TensorIndex::{Ellipsis, Index, NewAxis, Slice};
         if let [Array(mask)] = indices

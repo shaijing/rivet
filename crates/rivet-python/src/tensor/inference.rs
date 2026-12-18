@@ -34,7 +34,7 @@ fn operand(value: &Bound<'_, PyAny>) -> PyResult<TensorSpec> {
 // Prefer the execution signature, including its defaults. InferOptions also
 // allows omitted data values and normalized vectors in place of scalar axes.
 fn uses_signature(id: OpId, kwargs: &Bound<'_, PyDict>) -> PyResult<bool> {
-    let fields = id.definition().schema.parameters;
+    let fields = id.primitive().schema.parameters;
     for (key, value) in kwargs.iter() {
         let name = key.extract::<String>()?;
         if !fields.contains(&name.as_str()) {
@@ -67,7 +67,7 @@ fn options(
     xs: &mut Vec<TensorSpec>,
     kwargs: &Bound<'_, PyDict>,
 ) -> PyResult<InferOptions> {
-    let def = id.definition();
+    let def = id.primitive();
     let fields = def.schema.parameters;
     if uses_signature(id, kwargs)? {
         if let Some(rng) = kwargs.get_item("rng")?.filter(|v| !v.is_none()) {
@@ -222,13 +222,29 @@ impl PyTensor {
         inputs: &Bound<'py, PyAny>,
         kwargs: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let id = op.parse::<OpId>().map_err(input_error)?;
+        Self::evaluate(py, op.parse().map_err(input_error)?, inputs, kwargs, true)
+    }
+}
+
+impl PyTensor {
+    pub(super) fn evaluate<'py>(
+        py: Python<'py>,
+        id: OpId,
+        inputs: &Bound<'py, PyAny>,
+        kwargs: Option<&Bound<'py, PyDict>>,
+        check_backend: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
         let mut xs = inputs
             .try_iter()?
             .map(|value| operand(&value?))
             .collect::<PyResult<Vec<_>>>()?;
         let args = options(id, &mut xs, kwargs.unwrap_or(&PyDict::new(py)))?;
-        let out = id.infer(&xs, &args).map_err(input_error)?;
+        let out = if check_backend {
+            id.infer(&xs, &args)
+        } else {
+            id.primitive().abstract_eval(&xs, &args)
+        }
+        .map_err(input_error)?;
         let result = PyDict::new(py);
         result.set_item("output", out.output.name())?;
         result.set_item("iterator_len", out.iterator_len)?;

@@ -8,11 +8,13 @@ crate::tensor::ops::define_ops! { Join;
 
 impl Tensor {
     pub fn cat(tensors: &[&Self], dim: usize) -> Result<Self> {
+        let _scope = defs::Cat.enter();
         check_axis(tensors, dim, false)?;
         special::join::<markers::Cat>(tensors, dim as isize)
     }
 
     pub fn stack(tensors: &[&Self], dim: usize) -> Result<Self> {
+        let _scope = defs::Stack.enter();
         check_axis(tensors, dim, true)?;
         special::join::<markers::Stack>(tensors, dim as isize)
     }

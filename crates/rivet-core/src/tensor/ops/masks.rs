@@ -1,4 +1,4 @@
-use super::primitive::{self, Classification, Logic};
+use super::internal_kernel::{self, Classification, Logic};
 use crate::tensor::Tensor;
 use crate::{DType, Error, Result, Shape, TensorElement};
 
@@ -50,32 +50,38 @@ impl Tensor {
 
     /// Return a uint8 mask of NaN locations, or all zeros for integer data.
     pub fn is_nan(&self) -> Result<Self> {
-        primitive::classify(self, Classification::Nan)
+        let _scope = defs::IsNan.enter();
+        internal_kernel::classify(self, Classification::Nan)
     }
     /// Return a uint8 mask of positive and negative infinities.
     pub fn is_inf(&self) -> Result<Self> {
-        primitive::classify(self, Classification::Infinite)
+        let _scope = defs::IsInf.enter();
+        internal_kernel::classify(self, Classification::Infinite)
     }
     /// Return a uint8 mask of finite values.
     pub fn is_finite(&self) -> Result<Self> {
-        primitive::classify(self, Classification::Finite)
+        let _scope = defs::IsFinite.enter();
+        internal_kernel::classify(self, Classification::Finite)
     }
     /// Return whether any element is NaN.
     pub fn contains_nan(&self) -> Result<bool> {
-        primitive::contains_nan(self)
+        let _scope = defs::ContainsNan.enter();
+        internal_kernel::contains_nan(self)
     }
 
     /// Replace nonfinite values. Missing infinity replacements default to
     /// the largest positive and negative finite values of the input dtype.
     pub fn nan_to_num(&self, nan: f64, posinf: Option<f64>, neginf: Option<f64>) -> Result<Self> {
+        let _scope = defs::NanToNum.enter();
         if self.dtype().is_int() {
             return Ok(self.clone());
         }
-        primitive::nan_to_num(self, nan, posinf, neginf)
+        internal_kernel::nan_to_num(self, nan, posinf, neginf)
     }
 
     /// Invert a U8 mask, treating every nonzero byte as true.
     pub fn logical_not(&self) -> Result<Self> {
+        let _scope = defs::LogicalNot.enter();
         if self.dtype() != DType::U8 {
             return Err(Error::UnexpectedDType {
                 expected: DType::U8,
@@ -87,16 +93,19 @@ impl Tensor {
 
     fn logical(&self, rhs: &Self, op: Logic) -> Result<Self> {
         let (a, b) = self.mask_pair(rhs)?;
-        primitive::logical(&a, &b, op)
+        internal_kernel::logical(&a, &b, op)
     }
 
     pub fn logical_and(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::LogicalAnd.enter();
         self.logical(rhs, Logic::And)
     }
     pub fn logical_or(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::LogicalOr.enter();
         self.logical(rhs, Logic::Or)
     }
     pub fn logical_xor(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::LogicalXor.enter();
         self.logical(rhs, Logic::Xor)
     }
 
@@ -114,33 +123,40 @@ impl Tensor {
         } else {
             Shape::from(())
         };
-        primitive::reduce_truth(self, dim, all, shape)
+        internal_kernel::reduce_truth(self, dim, all, shape)
     }
     pub fn any(&self) -> Result<Self> {
+        let _scope = defs::Any.enter();
         self.reduce_truth(None, false, false)
     }
     pub fn all(&self) -> Result<Self> {
+        let _scope = defs::All.enter();
         self.reduce_truth(None, false, true)
     }
     pub fn any_dim(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        let _scope = defs::AnyDim.enter();
         self.reduce_truth(Some(dim), keepdim, false)
     }
     pub fn all_dim(&self, dim: usize, keepdim: bool) -> Result<Self> {
+        let _scope = defs::AllDim.enter();
         self.reduce_truth(Some(dim), keepdim, true)
     }
 
     /// Flatten selected values in logical row-major order after broadcasting.
     pub fn mask_select(&self, mask: &Self) -> Result<Self> {
+        let _scope = defs::MaskSelect.enter();
         let (x, mask) = self.mask_pair(mask)?;
-        primitive::mask_select(&x, &mask)
+        internal_kernel::mask_select(&x, &mask)
     }
     /// Row-major nonzero coordinates as I64 `[hits, rank]`, including `[hits, 0]` for scalars.
     pub fn argwhere(&self) -> Result<Self> {
-        primitive::argwhere(self)
+        let _scope = defs::Argwhere.enter();
+        internal_kernel::argwhere(self)
     }
 
     /// One I64 index vector per axis. A scalar has no axes.
     pub fn nonzero(&self) -> Result<Vec<Self>> {
+        let _scope = defs::Nonzero.enter();
         let hits = self.argwhere()?;
         (0..self.rank())
             .map(|axis| hits.get_on_dim(1, axis))
@@ -149,6 +165,7 @@ impl Tensor {
 
     /// Encode integer labels with F32 1/0 values on the last axis.
     pub fn one_hot(&self, num_classes: usize) -> Result<Self> {
+        let _scope = defs::OneHot.enter();
         self.one_hot_fill(num_classes, -1, 1f32, 0f32, None)
     }
 
@@ -160,6 +177,7 @@ impl Tensor {
         dtype: DType,
         ignore_index: Option<i64>,
     ) -> Result<Self> {
+        let _scope = defs::OneHotAs.enter();
         macro_rules! encode {
             ($ty:ty) => {
                 self.one_hot_fill(
@@ -193,6 +211,7 @@ impl Tensor {
         off_value: T,
         ignore_index: Option<i64>,
     ) -> Result<Self> {
+        let _scope = defs::OneHotFill.enter();
         if !self.dtype().is_int() {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "one_hot",
@@ -218,7 +237,7 @@ impl Tensor {
             let stride = crate::tensor::checked_element_count(&self.dims()[axis..])?;
             let outer_stride = num_classes * stride;
             let values = output.as_mut_slice::<T>()?;
-            primitive::visit_labels(self, num_classes, ignore_index, |i, label| {
+            internal_kernel::visit_labels(self, num_classes, ignore_index, |i, label| {
                 let outer = i / stride;
                 let inner = i % stride;
                 values[outer * outer_stride + label * stride + inner] = on_value;
@@ -257,16 +276,18 @@ impl Tensor {
 
     /// Compare with a relative tolerance scaled by the right-hand magnitude.
     pub fn is_close(&self, other: &Self, rtol: f64, atol: f64, equal_nan: bool) -> Result<Self> {
+        let _scope = defs::IsClose.enter();
         let (a, b, tol) = self.close_inputs(other, rtol, atol, equal_nan)?;
         Self::from_exact_writer(a.shape().clone(), a.device(), |out| {
-            primitive::compare_close(&a, &b, tol, Some(out))?;
+            internal_kernel::compare_close(&a, &b, tol, Some(out))?;
             Ok(())
         })
     }
 
     /// Stop at the first mismatch. Empty broadcasts compare equal.
     pub fn all_close(&self, other: &Self, rtol: f64, atol: f64, equal_nan: bool) -> Result<bool> {
+        let _scope = defs::AllClose.enter();
         let (a, b, tol) = self.close_inputs(other, rtol, atol, equal_nan)?;
-        primitive::compare_close(&a, &b, tol, None)
+        internal_kernel::compare_close(&a, &b, tol, None)
     }
 }

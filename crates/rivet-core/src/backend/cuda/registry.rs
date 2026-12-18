@@ -17,7 +17,7 @@ macro_rules! cuda_kernels {
                 let id = OpId::$id;
                 assert!(table[id as usize].is_none(), "duplicate CUDA binding");
                 assert!(!$types.is_empty(), "empty CUDA dtype list");
-                assert!(id.definition().accepts_signature(KernelSignature::$kind));
+                assert!(id.primitive().accepts_signature(KernelSignature::$kind));
                 table[id as usize] = Some(KernelDef::new(id, $types, KernelSignature::$kind));
             )+
             table
@@ -31,11 +31,11 @@ macro_rules! cuda_kernels {
                 $crate::backend::cuda::dtypes!($other, &[]);
                 $crate::backend::cuda::unsupported!($other [], $crate::OpId::$other.name());
             };
-            (@primitive Classify [], classify) => {};
-            (@primitive Logical [], logical) => {};
-            (@primitive ContainsNan [], contains_nan) => {};
-            (@primitive ReduceTruth [], reduce_truth) => {};
-            (@primitive $op:ident $generic:tt, $name:ident) => {
+            (@internal_kernel Classify [], classify) => {};
+            (@internal_kernel Logical [], logical) => {};
+            (@internal_kernel ContainsNan [], contains_nan) => {};
+            (@internal_kernel ReduceTruth [], reduce_truth) => {};
+            (@internal_kernel $op:ident $generic:tt, $name:ident) => {
                 $crate::backend::cuda::unsupported!($op $generic, stringify!($name));
             };
         }
@@ -135,7 +135,7 @@ pub(super) fn supported_dtypes(op: OpId) -> &'static [DType] {
         Square | Clamp | ClampMin | ClampMax | BroadcastMinimum | BroadcastMaximum
         | BroadcastAdd | BroadcastSub | BroadcastMul | Reshape | ReshapeInfer | Flatten
         | FlattenAll | FlattenFrom | FlattenTo => ALL,
-        _ if matches!(op.definition().kind, OpKind::View) => ALL,
+        _ if matches!(op.primitive().kind, OpKind::View) => ALL,
         _ => kernel(op).map_or(&[], |k| k.dtypes),
     }
 }
@@ -144,7 +144,7 @@ pub(super) fn supported_dtypes(op: OpId) -> &'static [DType] {
 mod tests {
     use super::*;
     use crate::tensor::ops::typed::{Kernel, KernelSpec, SupportedDTypes};
-    use crate::tensor::ops::{primitive, special, typed};
+    use crate::tensor::ops::{internal_kernel, special, typed};
     use crate::{CpuDevice, CudaDevice, Device, Error, Result, Tensor};
 
     // These checks need the CUDA feature, but no CUDA context or allocation.
@@ -180,7 +180,7 @@ mod tests {
                 assert!(k.function_bound);
                 assert!(!k.dtypes.is_empty());
                 assert_eq!(k.dtypes, supported_dtypes(id));
-            } else if id.definition().uses_kernel_dispatch() {
+            } else if id.primitive().uses_kernel_dispatch() {
                 assert!(supported_dtypes(id).is_empty(), "{id}");
             }
         }
@@ -196,7 +196,7 @@ mod tests {
         let offsets =
             std::iter::once_with(|| -> Result<usize> { panic!("unexpected iterator access") });
         assert!(matches!(
-            <CudaDevice as Kernel<primitive::Select<_>>>::run((&x, offsets, 1.into())),
+            <CudaDevice as Kernel<internal_kernel::Select<_>>>::run((&x, offsets, 1.into())),
             Err(Error::UnsupportedBackendOperation { op: "select" })
         ));
         Ok(())

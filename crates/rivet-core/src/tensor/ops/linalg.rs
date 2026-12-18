@@ -79,6 +79,7 @@ impl Tensor {
     /// The addend must have exactly the output shape; no broadcasting occurs.
     /// A zero beta ignores addend values, and a zero alpha ignores products.
     pub fn addmm(&self, lhs: &Self, rhs: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        let _scope = defs::Addmm.enter();
         crate::tensor::ops::special::output::<markers::Addmm>(
             &[self, lhs, rhs],
             &OpParams::Coefficients { alpha, beta },
@@ -87,6 +88,7 @@ impl Tensor {
 
     /// Computes `beta * self + alpha * matrix @ vector` with strict shapes.
     pub fn addmv(&self, matrix: &Self, vector: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        let _scope = defs::Addmv.enter();
         crate::tensor::ops::special::output::<markers::Addmv>(
             &[self, matrix, vector],
             &OpParams::Coefficients { alpha, beta },
@@ -95,6 +97,7 @@ impl Tensor {
 
     /// Computes `beta * self + alpha * x * y^T` with an exact matrix addend.
     pub fn addr(&self, x: &Self, y: &Self, alpha: f64, beta: f64) -> Result<Self> {
+        let _scope = defs::Addr.enter();
         crate::tensor::ops::special::output::<markers::Addr>(
             &[self, x, y],
             &OpParams::Coefficients { alpha, beta },
@@ -104,6 +107,7 @@ impl Tensor {
     /// Computes `A^T A` when `transpose=true`, otherwise `A A^T`.
     /// The result is a full symmetric matrix, not a triangular representation.
     pub fn gram(&self, transpose: bool) -> Result<Self> {
+        let _scope = defs::Gram.enter();
         crate::tensor::ops::special::output::<markers::Gram>(
             &[self],
             &OpParams::Transpose(transpose),
@@ -113,6 +117,7 @@ impl Tensor {
     /// Multiplies the symmetric matrix described by one triangle of `self`
     /// with a rank-2 RHS. Values in the other triangle are ignored.
     pub fn symmetric_matmul(&self, rhs: &Self, upper: bool) -> Result<Self> {
+        let _scope = defs::SymmetricMatmul.enter();
         crate::tensor::ops::special::output::<markers::SymmetricMatmul>(
             &[self, rhs],
             &OpParams::Upper { upper },
@@ -121,6 +126,7 @@ impl Tensor {
 
     /// Symmetric matrix-vector multiplication, reading only the chosen triangle.
     pub fn symmetric_mv(&self, rhs: &Self, upper: bool) -> Result<Self> {
+        let _scope = defs::SymmetricMv.enter();
         crate::tensor::ops::special::output::<markers::SymmetricMv>(
             &[self, rhs],
             &OpParams::Upper { upper },
@@ -131,6 +137,7 @@ impl Tensor {
     /// a vector or matrix. Unit diagonal ignores stored diagonal values;
     /// otherwise an exactly zero diagonal is reported before computation.
     pub fn triangular_solve(&self, rhs: &Self, upper: bool, unit_diagonal: bool) -> Result<Self> {
+        let _scope = defs::TriangularSolve.enter();
         crate::tensor::ops::special::output::<markers::TriangularSolve>(
             &[self, rhs],
             &OpParams::Triangle {
@@ -146,12 +153,14 @@ impl ExclusiveTensor {
     /// CPU F32/F64 only, with exact shape and dtype matching.
     /// A coefficient that converts to zero leaves the destination unchanged.
     pub fn axpy(&mut self, alpha: f64, x: &Tensor) -> Result<()> {
+        let _scope = defs::Axpy.enter();
         self.update::<markers::Axpy>([x], &OpParams::Alpha(alpha))
     }
 
     /// Scales the exclusive contiguous CPU F32/F64 view in place.
     /// A coefficient that converts to zero clears the view, including NaNs.
     pub fn scale(&mut self, alpha: f64) -> Result<()> {
+        let _scope = defs::Scale.enter();
         self.update::<markers::Scale>([], &OpParams::Alpha(alpha))
     }
 }

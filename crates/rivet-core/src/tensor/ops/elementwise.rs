@@ -117,38 +117,46 @@ impl Tensor {
     }
 
     pub fn broadcast_add(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::BroadcastAdd.enter();
         self.broadcast_binary(rhs, Self::add)
     }
 
     pub fn broadcast_sub(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::BroadcastSub.enter();
         self.broadcast_binary(rhs, Self::sub)
     }
 
     pub fn broadcast_mul(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::BroadcastMul.enter();
         self.broadcast_binary(rhs, Self::mul)
     }
 
     pub fn broadcast_div(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::BroadcastDiv.enter();
         self.broadcast_binary(rhs, Self::div)
     }
 
     /// Applies `value * mul + add` element-wise in the tensor's dtype.
     pub fn affine(&self, mul: f64, add: f64) -> Result<Self> {
+        let _scope = defs::Affine.enter();
         crate::tensor::ops::typed::execute::<markers::Affine>([self], (mul, add))
     }
 
     /// Applies the Exponential Linear Unit function element-wise.
     pub fn elu(&self, alpha: f64) -> Result<Self> {
+        let _scope = defs::Elu.enter();
         crate::tensor::ops::typed::execute::<markers::Elu>([self], alpha)
     }
 
     /// Raises every element to a scalar floating-point exponent.
     pub fn powf(&self, exponent: f64) -> Result<Self> {
+        let _scope = defs::Powf.enter();
         crate::tensor::ops::typed::execute::<markers::Powf>([self], exponent)
     }
 
     /// Broadcasting version of [`Tensor::pow`].
     pub fn broadcast_pow(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::BroadcastPow.enter();
         self.broadcast_binary(rhs, Self::pow)
     }
 
@@ -176,40 +184,49 @@ impl Tensor {
 
     /// Elementwise square with the same wrapping semantics as multiplication.
     pub fn square(&self) -> Result<Self> {
+        let _scope = defs::Square.enter();
         self.mul(self)
     }
 
     /// Round halfway values to the nearest even integer.
     pub fn round(&self) -> Result<Self> {
+        let _scope = defs::Round.enter();
         self.round_to(0)
     }
 
     /// Round to a signed number of decimal places using ties-to-even.
     pub fn round_to(&self, decimals: i32) -> Result<Self> {
+        let _scope = defs::RoundTo.enter();
         crate::tensor::ops::typed::execute::<markers::RoundTo>([self], decimals)
     }
 
     pub fn broadcast_minimum(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::BroadcastMinimum.enter();
         self.broadcast_binary(rhs, Self::minimum)
     }
 
     pub fn clamp_max<T: TensorElement>(&self, value: T) -> Result<Self> {
+        let _scope = defs::ClampMax.enter();
         self.minimum_scalar(value)
     }
 
     pub fn broadcast_maximum(&self, rhs: &Self) -> Result<Self> {
+        let _scope = defs::BroadcastMaximum.enter();
         self.broadcast_binary(rhs, Self::maximum)
     }
 
     pub fn clamp_min<T: TensorElement>(&self, value: T) -> Result<Self> {
+        let _scope = defs::ClampMin.enter();
         self.maximum_scalar(value)
     }
 
     pub fn clamp<T: TensorElement>(&self, min: T, max: T) -> Result<Self> {
+        let _scope = defs::Clamp.enter();
         self.clamp_min(min)?.clamp_max(max)
     }
 
     pub fn where_cond(&self, on_true: &Self, on_false: &Self) -> Result<Self> {
+        let _scope = defs::WhereCond.enter();
         crate::tensor::ops::typed::execute::<markers::WhereCond>([self, on_true, on_false], ())
     }
 }

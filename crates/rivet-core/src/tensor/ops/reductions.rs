@@ -106,6 +106,7 @@ pub(crate) struct Reduction {
 impl Tensor {
     /// Computes cumulative sums along one dimension.
     pub fn cumsum(&self, dim: usize) -> Result<Self> {
+        let _scope = defs::Cumsum.enter();
         if self.rank() != 0 {
             self.dim(dim)?;
         }

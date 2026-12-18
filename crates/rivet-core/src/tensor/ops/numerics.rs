@@ -40,6 +40,7 @@ macro_rules! numeric_ops {
             $(
                 #[doc = concat!("Apply [`Self::", stringify!($pair), "`] with a scalar in the input dtype.")]
                 pub fn $scalar<T: TensorElement>(&self, value: T) -> Result<Self> {
+                    let _scope = defs::$ps.enter();
                     self.$pair(&Self::full(value, (), self.device())?)
                 }
             )+
@@ -89,6 +90,7 @@ numeric_ops! {
 impl Tensor {
     /// Scale negative values by `negative_slope`.
     pub fn leaky_relu(&self, negative_slope: f64) -> Result<Self> {
+        let _scope = defs::LeakyRelu.enter();
         crate::tensor::ops::typed::execute::<markers::LeakyRelu>([self], negative_slope)
     }
 }

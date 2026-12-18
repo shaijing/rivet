@@ -42,7 +42,7 @@ fn exact_destination(
     inputs: &[TensorSpec],
 ) -> Result<Vec<InferredTensor>> {
     c.uniform()?;
-    let expected = source.infer(inputs, c.p)?;
+    let expected = source.primitive().evaluate(inputs, c.p, c.check_backend)?;
     let shape = expected.tensors[0]
         .concrete()
         .ok_or_else(|| c.err("expected concrete matrix shape"))?;

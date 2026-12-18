@@ -94,6 +94,7 @@ fn invalid(op: &'static str, reason: &'static str) -> Error {
 impl Tensor {
     /// Full complex spectrum of a real signal. Appends a [real, imaginary] axis.
     pub fn fft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
+        let _scope = defs::Fft.enter();
         crate::tensor::ops::special::output::<markers::Fft>(
             &[self],
             &OpParams::Fft { dim, n, norm },
@@ -103,6 +104,7 @@ impl Tensor {
     /// Full complex spectrum of a [real, imaginary] pair tensor. The signed
     /// axis is resolved without counting the trailing pair axis.
     pub fn fft_complex(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
+        let _scope = defs::FftComplex.enter();
         crate::tensor::ops::special::output::<markers::FftComplex>(
             &[self],
             &OpParams::Fft { dim, n, norm },
@@ -111,6 +113,7 @@ impl Tensor {
 
     /// Invert a full complex spectrum, retaining the trailing pair axis.
     pub fn ifft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
+        let _scope = defs::Ifft.enter();
         crate::tensor::ops::special::output::<markers::Ifft>(
             &[self],
             &OpParams::Fft { dim, n, norm },
@@ -119,6 +122,7 @@ impl Tensor {
 
     /// One-sided complex spectrum of a real input, keeping n / 2 + 1 bins.
     pub fn rfft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
+        let _scope = defs::Rfft.enter();
         crate::tensor::ops::special::output::<markers::Rfft>(
             &[self],
             &OpParams::Fft { dim, n, norm },
@@ -127,6 +131,7 @@ impl Tensor {
 
     /// Invert a one-sided spectrum. Set n explicitly for odd original lengths.
     pub fn irfft(&self, dim: isize, n: Option<usize>, norm: FftNorm) -> Result<Self> {
+        let _scope = defs::Irfft.enter();
         crate::tensor::ops::special::output::<markers::Irfft>(
             &[self],
             &OpParams::Fft { dim, n, norm },
@@ -136,6 +141,7 @@ impl Tensor {
     /// Window the last axis and return [..., frequency, frame, 2].
     /// Centering uses zero padding. Short windows are centered in the frame.
     pub fn stft(&self, options: StftOptions, window: Option<&Self>) -> Result<Self> {
+        let _scope = defs::Stft.enter();
         if let Some(window) = window {
             crate::tensor::ops::special::output::<markers::Stft>(
                 &[self, window],

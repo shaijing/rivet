@@ -1,6 +1,9 @@
 use super::*;
 
-fn schema<'py>(py: Python<'py>, def: &rivet_core::OpDef) -> PyResult<Bound<'py, PyDict>> {
+pub(super) fn schema<'py>(
+    py: Python<'py>,
+    def: &rivet_core::Primitive,
+) -> PyResult<Bound<'py, PyDict>> {
     let (min, max) = def.schema.inputs.bounds();
     let schema = PyDict::new(py);
     schema.set_item("family", def.family.name())?;
@@ -73,7 +76,7 @@ impl PyTensor {
     /// Return (operation key, family, primary Rust method) in registry order.
     #[staticmethod]
     fn op_definitions() -> Vec<(&'static str, &'static str, &'static str)> {
-        rivet_core::OP_DEFS
+        rivet_core::PRIMITIVES
             .iter()
             .map(|op| (op.name, op.family.name(), op.method))
             .collect()
@@ -82,14 +85,14 @@ impl PyTensor {
     /// Inspect the primary Rust signature without allocating a tensor.
     #[staticmethod]
     fn op_schema<'py>(py: Python<'py>, op: &str) -> PyResult<Bound<'py, PyDict>> {
-        let def = op.parse::<OpId>().map_err(input_error)?.definition();
+        let def = op.parse::<OpId>().map_err(input_error)?.primitive();
         schema(py, def)
     }
 
     /// Check the tensor operand count, including the receiver.
     #[staticmethod]
     fn op_accepts_inputs(op: &str, count: usize) -> PyResult<bool> {
-        let def = op.parse::<OpId>().map_err(input_error)?.definition();
+        let def = op.parse::<OpId>().map_err(input_error)?.primitive();
         Ok(def.schema.inputs.accepts(count))
     }
 

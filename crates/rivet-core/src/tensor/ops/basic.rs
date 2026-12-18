@@ -13,17 +13,20 @@ impl Tensor {
     /// Subtract each value from a scalar, with the same wrapping and
     /// broadcast semantics as tensor subtraction.
     pub fn rsub_scalar<T: TensorElement>(&self, lhs: T) -> Result<Self> {
+        let _scope = defs::RsubScalar.enter();
         Self::full(lhs, (), self.device())?.broadcast_sub(self)
     }
 
     /// Divide a scalar by each tensor element. Integer division rounds
     /// toward zero and rejects a zero denominator.
     pub fn rdiv_scalar<T: TensorElement>(&self, lhs: T) -> Result<Self> {
+        let _scope = defs::RdivScalar.enter();
         Self::full(lhs, (), self.device())?.broadcast_div(self)
     }
 
     /// Remove every singleton dimension, retaining the original allocation.
     pub fn squeeze_all(&self) -> Result<Self> {
+        let _scope = defs::SqueezeAll.enter();
         if !self.dims().contains(&1) {
             return Ok(self.clone());
         }
@@ -65,6 +68,7 @@ impl Tensor {
     /// Nonnegative integer powers by squaring. Multiplication uses the
     /// tensor dtype, including its integer wrapping and half rounding.
     pub fn powi_scalar(&self, exponent: u32) -> Result<Self> {
+        let _scope = defs::PowiScalar.enter();
         if exponent == 0 {
             return self.ones_like();
         }

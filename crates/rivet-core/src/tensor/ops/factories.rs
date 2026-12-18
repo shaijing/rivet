@@ -69,6 +69,7 @@ floats!(half::bf16, half::f16, f32, f64);
 
 impl Tensor {
     pub fn full_like<T: TensorElement>(&self, value: T) -> Result<Self> {
+        let _scope = defs::FullLike.enter();
         if T::DTYPE != self.dtype() {
             return Err(Error::UnexpectedDType {
                 expected: self.dtype(),
@@ -86,6 +87,7 @@ impl Tensor {
         dtype: DType,
         device: &Device,
     ) -> Result<Self> {
+        let _scope = defs::Eye.enter();
         fn build<T: RangeElement>(
             rows: usize,
             cols: usize,
@@ -120,6 +122,7 @@ impl Tensor {
         endpoint: bool,
         device: &Device,
     ) -> Result<Self> {
+        let _scope = defs::Linspace.enter();
         let intervals = if endpoint {
             steps.saturating_sub(1).max(1)
         } else {
@@ -142,6 +145,7 @@ impl Tensor {
         dtype: DType,
         device: &Device,
     ) -> Result<Self> {
+        let _scope = defs::Logspace.enter();
         if !dtype.is_float() {
             return Err(Error::UnsupportedDTypeForOp {
                 op: "logspace",
@@ -170,6 +174,7 @@ impl Tensor {
 
     /// Broadcast rank-one inputs as shared coordinate views.
     pub fn meshgrid(inputs: &[&Self], indexing: GridIndexing) -> Result<Vec<Self>> {
+        let _scope = defs::Meshgrid.enter();
         let first = inputs.first().ok_or(Error::EmptyTensorList)?;
         let mut dims = Vec::with_capacity(inputs.len());
         for x in inputs {
@@ -206,6 +211,7 @@ impl Tensor {
 
     /// Stack meshgrid components along a new final axis in input order.
     pub fn cartesian_grid(inputs: &[&Self], indexing: GridIndexing) -> Result<Self> {
+        let _scope = defs::CartesianGrid.enter();
         let views = Self::meshgrid(inputs, indexing)?;
         Self::stack(&views.iter().collect::<Vec<_>>(), inputs.len())
     }

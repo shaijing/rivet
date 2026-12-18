@@ -37,6 +37,7 @@ fn invalid(op: &'static str, reason: &'static str) -> Error {
 impl Tensor {
     /// Mean of each pooling window, optionally counting zero padding.
     pub fn avg_pool2d(&self, options: Pool2dOptions, count_include_pad: bool) -> Result<Self> {
+        let _scope = defs::AvgPool2d.enter();
         crate::tensor::ops::special::output::<markers::AvgPool2d>(
             &[self],
             &OpParams::AvgPool {
@@ -48,6 +49,7 @@ impl Tensor {
 
     /// Maximum of the in-bounds elements in each pooling window.
     pub fn max_pool2d(&self, options: Pool2dOptions) -> Result<Self> {
+        let _scope = defs::MaxPool2d.enter();
         crate::tensor::ops::special::output::<markers::MaxPool2d>(
             &[self],
             &OpParams::MaxPool { options },
@@ -55,6 +57,7 @@ impl Tensor {
     }
 
     pub fn adaptive_avg_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
+        let _scope = defs::AdaptiveAvgPool2d.enter();
         crate::tensor::ops::special::output::<markers::AdaptiveAvgPool2d>(
             &[self],
             &OpParams::Size2d { size, layout },
@@ -62,6 +65,7 @@ impl Tensor {
     }
 
     pub fn adaptive_max_pool2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
+        let _scope = defs::AdaptiveMaxPool2d.enter();
         crate::tensor::ops::special::output::<markers::AdaptiveMaxPool2d>(
             &[self],
             &OpParams::Size2d { size, layout },
@@ -69,6 +73,7 @@ impl Tensor {
     }
 
     pub fn interpolate1d(&self, size: usize, options: ResizeOptions) -> Result<Self> {
+        let _scope = defs::Interpolate1d.enter();
         crate::tensor::ops::special::output::<markers::Interpolate1d>(
             &[self],
             &OpParams::Resize1d { size, options },
@@ -76,6 +81,7 @@ impl Tensor {
     }
 
     pub fn interpolate2d(&self, size: [usize; 2], options: ResizeOptions) -> Result<Self> {
+        let _scope = defs::Interpolate2d.enter();
         crate::tensor::ops::special::output::<markers::Interpolate2d>(
             &[self],
             &OpParams::Resize2d { size, options },
@@ -83,6 +89,7 @@ impl Tensor {
     }
 
     pub fn upsample_nearest1d(&self, size: usize, layout: SpatialLayout) -> Result<Self> {
+        let _scope = defs::UpsampleNearest1d.enter();
         self.interpolate1d(
             size,
             ResizeOptions {
@@ -93,6 +100,7 @@ impl Tensor {
     }
 
     pub fn upsample_nearest2d(&self, size: [usize; 2], layout: SpatialLayout) -> Result<Self> {
+        let _scope = defs::UpsampleNearest2d.enter();
         self.interpolate2d(
             size,
             ResizeOptions {
@@ -108,6 +116,7 @@ impl Tensor {
         align_corners: bool,
         layout: SpatialLayout,
     ) -> Result<Self> {
+        let _scope = defs::UpsampleBilinear2d.enter();
         self.interpolate2d(
             size,
             ResizeOptions {
@@ -122,6 +131,7 @@ impl Tensor {
     /// Sample normalized (x,y) locations. The grid shape is `[N,H,W,2]` or
     /// `[H,W,2]` for unbatched images, regardless of the image layout.
     pub fn grid_sample_2d(&self, grid: &Self, options: GridSampleOptions) -> Result<Self> {
+        let _scope = defs::GridSample2d.enter();
         crate::tensor::ops::special::output::<markers::GridSample2d>(
             &[self, grid],
             &OpParams::Grid { options },
@@ -135,6 +145,7 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<1>,
     ) -> Result<Self> {
+        let _scope = defs::Conv1d.enter();
         if let Some(bias) = bias {
             crate::tensor::ops::special::output::<markers::Conv1d>(
                 &[self, weight, bias],
@@ -155,6 +166,7 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<2>,
     ) -> Result<Self> {
+        let _scope = defs::Conv2d.enter();
         if let Some(bias) = bias {
             crate::tensor::ops::special::output::<markers::Conv2d>(
                 &[self, weight, bias],
@@ -175,6 +187,7 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<1>,
     ) -> Result<Self> {
+        let _scope = defs::ConvTranspose1d.enter();
         if let Some(bias) = bias {
             crate::tensor::ops::special::output::<markers::ConvTranspose1d>(
                 &[self, weight, bias],
@@ -195,6 +208,7 @@ impl Tensor {
         bias: Option<&Self>,
         options: ConvOptions<2>,
     ) -> Result<Self> {
+        let _scope = defs::ConvTranspose2d.enter();
         if let Some(bias) = bias {
             crate::tensor::ops::special::output::<markers::ConvTranspose2d>(
                 &[self, weight, bias],
@@ -210,6 +224,7 @@ impl Tensor {
 
     /// Sum windows produced by unfold, leaving uncovered elements zero.
     pub fn fold(&self, dim: usize, output_size: usize, step: usize) -> Result<Self> {
+        let _scope = defs::Fold.enter();
         if dim >= self.rank().saturating_sub(1) {
             return Err(Error::InvalidDim {
                 dim,
@@ -234,6 +249,7 @@ impl Tensor {
         kernel_size: [usize; 2],
         options: ConvOptions<2>,
     ) -> Result<Self> {
+        let _scope = defs::Fold2d.enter();
         crate::tensor::ops::special::output::<markers::Fold2d>(
             &[self],
             &OpParams::Fold2d {

@@ -1,7 +1,7 @@
 //! Label-based contractions lower to existing tensor views, reductions and GEMM.
 use crate::tensor::Tensor;
 use crate::tensor::checked_element_count;
-use crate::tensor::ops::primitive::feature_norm;
+use crate::tensor::ops::internal_kernel::feature_norm;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,6 +44,7 @@ impl Tensor {
     /// Contract ordered pairs of equally sized axes. The left free axes precede
     /// the right free axes, in their respective original orders.
     pub fn tensordot(&self, rhs: &Self, left: &[isize], right: &[isize]) -> Result<Self> {
+        let _scope = defs::Tensordot.enter();
         check_float(self, "tensordot")?;
         check_peer(self, rhs)?;
         if left.len() != right.len() {
@@ -74,6 +75,7 @@ impl Tensor {
 
     /// Contract the final `count` axes of self with the first `count` axes of rhs.
     pub fn tensordot_axes(&self, rhs: &Self, count: usize) -> Result<Self> {
+        let _scope = defs::TensordotAxes.enter();
         if count > self.rank().min(rhs.rank()) {
             return Err(invalid("tensordot", "axis count exceeds operand rank"));
         }
@@ -87,6 +89,7 @@ impl Tensor {
     /// Einstein summation with ASCII labels, optional ellipses and explicit
     /// or implicit output. Repeated labels on one operand select its diagonal.
     pub fn einsum(equation: &str, operands: &[&Self]) -> Result<Self> {
+        let _scope = defs::Einsum.enter();
         let first = *operands.first().ok_or(Error::EmptyTensorList)?;
         check_float(first, "einsum")?;
         let (terms, output) = parse(equation, operands)?;
@@ -129,6 +132,7 @@ impl Tensor {
         bias: Option<&Self>,
         eps: f64,
     ) -> Result<Self> {
+        let _scope = defs::LayerNorm.enter();
         self.normalize_features(normalized_shape, weight, bias, eps, true)
     }
 
@@ -139,6 +143,7 @@ impl Tensor {
         weight: Option<&Self>,
         eps: f64,
     ) -> Result<Self> {
+        let _scope = defs::RmsNorm.enter();
         self.normalize_features(normalized_shape, weight, None, eps, false)
     }
 

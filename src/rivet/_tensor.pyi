@@ -1,4 +1,4 @@
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from os import PathLike
 from types import EllipsisType
 from typing import Any, Literal, SupportsIndex, TypedDict, Unpack, overload
@@ -581,6 +581,43 @@ class _OpInfo(_OpSchema):
     uses_kernel_dispatch: bool
     can_apply: bool
     can_apply_exclusive: bool
+
+class Primitive:
+    def __init__(self, name: _OpName) -> None: ...
+    @property
+    def name(self) -> _OpId: ...
+    @property
+    def schema(self) -> _OpSchema: ...
+    @staticmethod
+    def record[T](run: Callable[[], T]) -> tuple[T, list[_OpId]]: ...
+    def abstract_eval(
+        self,
+        inputs: Sequence[Tensor | _TensorSpec[int] | tuple[_Shape, str]],
+        **kwargs: Unpack[_InferOptions],
+    ) -> _OutputSpec: ...
+    def infer(
+        self,
+        inputs: Sequence[Tensor | _TensorSpec[int] | tuple[_Shape, str]],
+        **kwargs: Unpack[_InferOptions],
+    ) -> _OutputSpec: ...
+    def bind(
+        self, inputs: Sequence[Tensor], **kwargs: Any
+    ) -> (
+        Tensor
+        | tuple[Tensor, Tensor]
+        | tuple[Tensor, Tensor, Tensor]
+        | list[Tensor]
+        | Iterator[Tensor]
+        | bool
+        | int
+    ): ...
+    def bind_exclusive(
+        self,
+        dest: ExclusiveTensor,
+        other: Tensor | ExclusiveTensor | Sequence[Tensor] | None = None,
+        *others: Tensor,
+        **kwargs: Any,
+    ) -> None: ...
 
 class ExclusiveTensor:
     def spec(self) -> _TensorSpec[int]: ...

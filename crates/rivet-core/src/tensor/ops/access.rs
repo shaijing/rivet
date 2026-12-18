@@ -346,6 +346,7 @@ impl Tensor {
     }
 
     pub fn flatten_all(&self) -> Result<Self> {
+        let _scope = defs::FlattenAll.enter();
         self.reshape(vec![self.elem_count()])
     }
 
