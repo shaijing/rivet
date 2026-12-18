@@ -111,7 +111,7 @@ impl Device {
         match self {
             Self::Cpu => CpuDevice.supported_dtypes(op),
             #[cfg(feature = "xla")]
-            Self::Xla(_) => &[],
+            Self::Xla(_) => crate::backend::xla::supported_dtypes(op),
             #[cfg(feature = "cuda")]
             Self::Cuda(index) => cuda::CudaDevice::new(*index).supported_dtypes(op),
         }
@@ -139,7 +139,7 @@ impl Device {
             Self::Cuda(index) => Ok(EagerDevice::Cuda(*index)),
             #[cfg(feature = "xla")]
             Self::Xla(_) => Err(crate::Error::UnsupportedBackendOperation {
-                op: "XLA eager kernel (use JIT)",
+                op: "unsupported XLA kernel",
             }),
         }
     }

@@ -98,6 +98,39 @@ pub fn trace_jit<O: DiffValue>(
     trace(TransformKind::Jit, f, inputs)?.freeze()
 }
 
+#[cfg(feature = "xla")]
+pub(crate) use dialect::scalar_bits;
+
+/// A single typed call already has all its operands and parameters. Build
+/// the one-step plan directly, without a nested transform or tracer replay.
+#[cfg(feature = "xla")]
+pub(crate) fn primitive_hlo(id: OpId, inputs: &[TensorSpec], params: OpParams) -> Result<String> {
+    if inputs.is_empty() || id.primitive().ir.is_none() {
+        return Err(invalid("expected a registered tensor primitive"));
+    }
+    let outputs = infer(id, inputs, &params)?;
+    if outputs.len() != 1 {
+        return Err(invalid("expected one StableHLO primitive result"));
+    }
+    let n = inputs.len();
+    let mut specs = inputs.to_vec();
+    specs.extend(outputs);
+    FrozenProgram {
+        inputs: n,
+        specs,
+        constants: vec![],
+        steps: vec![Step {
+            op: id,
+            inputs: (0..n).collect(),
+            params,
+            results: n..n + 1,
+            release: vec![],
+        }],
+        outputs: vec![n],
+    }
+    .stablehlo_ir()
+}
+
 fn trace<O: DiffValue>(
     kind: TransformKind,
     f: impl FnOnce(&[Tensor]) -> Result<O>,

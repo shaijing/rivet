@@ -28,7 +28,7 @@ macro_rules! register_ops {
                 where
                     I: super::PrimitiveInputs,
                     Self: crate::tensor::transform::Stage<I, P>,
-                    Self: super::Eager<I, P>,
+                    Self: crate::backend::dispatch::Execute<I, P>,
                     <Self as crate::tensor::ad::JetRegistration>::Jet: crate::tensor::ad::JetRule<Self, I, P>,
                     <Self as crate::tensor::ad::JvpRegistration>::Rule: crate::tensor::ad::JvpRule<Self, I, P>,
                 {
@@ -37,7 +37,7 @@ macro_rules! register_ops {
                     #[inline]
                     fn eager(self, inputs: I, params: P) -> crate::Result<Self::Output> {
                         inputs.check(None)?;
-                        super::Eager::eager(self, inputs, params)
+                        crate::backend::dispatch::Execute::execute(self, inputs, params)
                     }
 
                     #[inline]
@@ -49,7 +49,7 @@ macro_rules! register_ops {
                             return Err(crate::Error::Ir(format!("{} has side effects", crate::OpId::$id.name())));
                         }
                         match inputs.check(None) {
-                            Ok(_) => super::Eager::eager(self, inputs, params),
+                            Ok(_) => crate::backend::dispatch::Execute::execute(self, inputs, params),
                             Err(crate::Error::UnresolvedTracer(_)) => {
                                 crate::tensor::transform::dispatch(self, inputs, params)
                             }

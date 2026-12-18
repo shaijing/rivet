@@ -202,17 +202,43 @@ but use different storage.
 
 The core features `xla` and `xla-cuda-13` enable PJRT storage. Each
 `Storage::Xla` holds an immutable buffer. Construct tensors on the target
-device, or transfer them explicitly with `to_device`. Use a matching client
-for JIT or compiled execution. Ordinary arithmetic on XLA tensors outside
-a trace still requires an eager implementation.
+device, or transfer them explicitly with `to_device`.
+
+### Primitive dispatch
+
+Rust and Python tensor methods dispatch after active transformations have
+handled their tracers. Native CPU and CubeCL use their typed kernels.
+On PJRT, arithmetic such as `x.square()`, `x.matmul(&w)` and `x.sum_all()`
+can run directly. On a cache miss, Rivet infers the output and builds a
+one-step plan without opening a JIT trace. It uses the same StableHLO
+lowering and verification as JIT, then compiles and runs through PJRT.
+
+The process-wide primitive cache holds up to 64 ready executables. Keys
+include the operation, ordered input shapes, dtypes, devices and exact
+parameters, including scalar bits and reduction axes. Different tensor
+values and strides reuse the same executable. The cache retains no input
+or result buffers. Concurrent requests for a key share compilation.
+Failed builds can be retried without displacing a ready executable.
+
+Rust exposes `XlaClient::primitive_cache_info()` and
+`XlaClient::clear_primitive_cache()`. The corresponding Python methods are
+`rv.XlaClient.primitive_cache_info()` and `rv.XlaClient.clear_primitive_cache()`.
+Clearing resets the counters for all devices and leaves client JIT caches,
+view packing programs and existing result tensors intact.
+
+Use `x.device().supports(OpId::Matmul, x.dtype())` in Rust or
+`x.supports("matmul")` in Python to query support. Shapes and additional
+operands are checked at execution. Unsupported kernels return an error.
+Use explicit transfers to change backends. Use a matching JIT client to
+compile several operations together.
 
 ```python
 import rivet as rv
 
 client = rv.XlaClient.cuda(0)
 x = rv.Tensor([2.0, 3.0], dtype="float32", device=client.device)
-square = client.jit(lambda t: t.square())
-y = square(square(x))
+assert x.supports("square")
+y = x.square().square()
 assert y.backend == "xla" and y.location == "cuda:0"
 assert y.same_storage(client.put(y).to_device_tensor())
 assert y.cpu().numpy().tolist() == [16.0, 81.0]

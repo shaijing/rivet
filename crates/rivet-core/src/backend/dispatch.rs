@@ -54,3 +54,44 @@ macro_rules! bind {
     };
 }
 pub(crate) use bind;
+
+// Concrete primitive calls enter here after transform selection. Keep native
+// arguments borrowed, including generators and exclusive destinations.
+use crate::tensor::ops::Eager;
+
+pub(crate) trait Execute<I, P>: Eager<I, P> {
+    fn execute(self, inputs: I, params: P) -> Result<Self::Output>;
+}
+
+#[cfg(not(feature = "xla"))]
+impl<Op: Eager<I, P>, I, P> Execute<I, P> for Op {
+    #[inline]
+    fn execute(self, inputs: I, params: P) -> Result<Self::Output> {
+        self.eager(inputs, params)
+    }
+}
+
+#[cfg(feature = "xla")]
+impl<Op, I, P> Execute<I, P> for Op
+where
+    Op: Eager<I, P> + crate::ir::IrRegistration,
+    I: crate::tensor::ops::PrimitiveInputs,
+    Op::Ir: super::xla::CompileRule<Op, I, P>,
+{
+    #[inline]
+    fn execute(self, inputs: I, params: P) -> Result<Self::Output> {
+        use super::xla::CompileRule;
+        if let Some(Device::Xla(location)) = inputs.primary_device() {
+            let id = self.id();
+            if super::xla::compiles(id) {
+                return Op::Ir::compile_and_run(*location, self, inputs, params);
+            }
+            if id.primitive().kind == crate::OpKind::Kernel {
+                return Err(crate::Error::UnsupportedBackendOperation { op: id.name() });
+            }
+        }
+        // Native kernels, metadata, explicit transfers and decompositions
+        // retain their typed implementations. Composite children reenter bind.
+        self.eager(inputs, params)
+    }
+}

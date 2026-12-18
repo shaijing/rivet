@@ -66,7 +66,7 @@ impl<K: Eq + Clone, V> Cache<K, V> {
     }
 
     pub fn get<E>(&self, key: &K, build: impl FnOnce() -> Result<V, E>) -> Result<Arc<V>, E> {
-        let (cell, evicted) = {
+        let cell = {
             let mut state = self.0.lock().expect("poisoned XLA cache");
             let entry = if let Some(i) = state.entries.iter().position(|(k, _)| k == key) {
                 state.hits += 1;
@@ -77,20 +77,33 @@ impl<K: Eq + Clone, V> Cache<K, V> {
             };
             let cell = entry.1.clone();
             state.entries.push_front(entry);
-            let evicted = if state.entries.len() > CAPACITY {
-                state.entries.pop_back()
-            } else {
-                None
-            };
-            (cell, evicted)
+            cell
         };
-        drop(evicted);
-        let value = cell.get_or_try_init(|| build().map(Arc::new));
-        if value.is_err() {
+        let mut built = false;
+        let value = cell.get_or_try_init(|| {
+            built = true;
+            build().map(Arc::new)
+        });
+        if built {
             let mut state = self.0.lock().expect("poisoned XLA cache");
-            // A concurrent waiter may already be retrying this key.
-            if Arc::strong_count(&cell) == 2 {
+            // Waiters can retry an error immediately. Never remove a retry
+            // that has already succeeded or a replacement after clear().
+            if value.is_err() && Arc::strong_count(&cell) == 2 && cell.get().is_none() {
                 state.entries.retain(|(_, v)| !Arc::ptr_eq(v, &cell));
+            }
+            // Only ready entries count against capacity. Evicting pending
+            // builds would allow the same specialization to compile twice.
+            if state.entries.len() > CAPACITY {
+                let victim = state
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, v))| v.get().is_some())
+                    .nth(CAPACITY)
+                    .map(|(i, _)| i);
+                let evicted = victim.and_then(|i| state.entries.remove(i));
+                drop(state);
+                drop(evicted);
             }
         }
         value.cloned()
@@ -100,6 +113,50 @@ impl<K: Eq + Clone, V> Cache<K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_entry_survives_lru_pressure() {
+        let cache = Cache::new();
+        let gate = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let pending = scope.spawn(|| {
+                cache.get::<()>(&0, || {
+                    gate.wait();
+                    gate.wait();
+                    Ok(0)
+                })
+            });
+            gate.wait();
+            for key in 1..=CAPACITY {
+                cache.get::<()>(&key, || Ok(key)).expect("build");
+            }
+            let info = cache.info();
+            let retained = cache
+                .0
+                .lock()
+                .expect("cache")
+                .entries
+                .iter()
+                .any(|(k, _)| *k == 0);
+            gate.wait();
+            pending.join().expect("thread").expect("build");
+            assert!(retained);
+            assert_eq!(info.size, CAPACITY);
+            assert_eq!(cache.info().size, CAPACITY);
+        });
+    }
+
+    #[test]
+    fn failed_build_preserves_ready_entries_and_can_retry() {
+        let cache = Cache::new();
+        for key in 0..CAPACITY {
+            cache.get::<()>(&key, || Ok(key)).expect("build");
+        }
+        assert!(cache.get(&CAPACITY, || Err(())).is_err());
+        assert_eq!(cache.info().size, CAPACITY);
+        cache.get::<()>(&CAPACITY, || Ok(CAPACITY)).expect("retry");
+        assert_eq!(cache.info().misses, CAPACITY + 2);
+    }
 
     #[test]
     fn least_recently_used_entry_is_evicted() {

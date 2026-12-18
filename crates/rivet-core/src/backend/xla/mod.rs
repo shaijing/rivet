@@ -1,7 +1,10 @@
 //! PJRT owns the physical layout. Rivet strides address the logical row-major
 //! sequence returned by a host transfer, never a device pointer.
 pub mod cache;
+mod primitive;
 use super::native::CpuElement;
+pub(crate) use primitive::{CompileRule, compiles, supported_dtypes};
+pub use primitive::{clear_primitive_cache, primitive_cache_info};
 use std::sync::LazyLock;
 
 use crate::{

@@ -446,3 +446,59 @@ def test_xla_tensor_storage(platform):
         assert packed.is_contiguous()
         np.testing.assert_array_equal(packed.cpu().numpy(), expected)
     np.testing.assert_array_equal(square(view).cpu().numpy(), expected**2)
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_xla_primitive_dispatch(platform):
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    a = np.arange(1, 7, dtype=np.float32).reshape(2, 3)
+    x = rv.Tensor.from_numpy(a).to_device(client.device)
+    assert x.supports("matmul") and x.supports("sum_dims")
+    assert not x.supports("exp", "int32")
+    assert not x.supports("cumsum")
+    assert x.t().same_storage(x)
+    for y, expected in [
+        (x @ x.t(), a @ a.T),
+        ((x + x[0]).square(), (a + a[0]) ** 2),
+        (x.sum(0), a.sum(0)),
+        (x.sum(1, keepdim=True), a.sum(1, keepdims=True)),
+        (x.t() * 2.0, a.T * 2),
+        (x.t() * 3.0, a.T * 3),
+        (x.sin(), np.sin(a)),
+        (rv.grad(lambda t: t.square().sum(), x), 2 * a),
+        (rv.jvp(lambda t: t.square(), x, x)[1], 2 * a**2),
+    ]:
+        assert y.device == x.device
+        np.testing.assert_allclose(y.cpu().numpy(), expected, rtol=1e-5)
+    with pytest.raises(RuntimeError, match="cumsum"):
+        x.cumsum(0)
+    with pytest.raises((RuntimeError, ValueError), match="device"):
+        x + x.cpu()
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_single_primitive_cache(platform):
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    device = client.device
+    x = rv.Tensor([[1.0, 2.0], [3.0, 4.0]], dtype="float32", device=device)
+    info = rv.XlaClient.primitive_cache_info
+    rv.XlaClient.clear_primitive_cache()
+    y = x.square()
+    assert (info().misses, info().hits, info().size) == (1, 0, 1)
+    np.testing.assert_array_equal(y.t().square().cpu().numpy(), [[1, 81], [16, 256]])
+    assert (info().misses, info().hits) == (1, 1)
+    x.reshape((4,)).square()
+    x.astype("float64").square()
+    x.sum(0)
+    x.sum(1)
+    x.sum(1, keepdim=True)
+    positive = x * 0.0
+    negative = x * -0.0
+    assert not np.signbit(positive.cpu().numpy()).any()
+    assert np.signbit(negative.cpu().numpy()).all()
+    assert (info().misses, info().hits, info().size) == (8, 1, 8)
+    client.clear_cache()
+    assert info().size == 8
+    rv.XlaClient.clear_primitive_cache()
+    assert (info().misses, info().hits, info().size) == (0, 0, 0)
+    np.testing.assert_array_equal(y.cpu().numpy(), [[1, 4], [9, 16]])

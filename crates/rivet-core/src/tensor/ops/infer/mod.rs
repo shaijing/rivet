@@ -155,7 +155,7 @@ pub(super) fn same_shape(a: &[usize], b: &[usize]) -> Result<()> {
     Ok(())
 }
 #[inline]
-pub(super) fn check_dtype(id: OpId, dtype: DType, supported: &[DType]) -> Result<()> {
+pub(crate) fn check_dtype(id: OpId, dtype: DType, supported: &[DType]) -> Result<()> {
     if supported.is_empty() {
         return Err(Error::UnsupportedBackendOperation { op: id.name() });
     }

@@ -129,6 +129,16 @@ impl XlaClient {
         self.target.put(x)
     }
 
+    /// Statistics for single-primitive calls shared across all PJRT devices.
+    pub fn primitive_cache_info() -> CacheInfo {
+        rivet_core::backend::xla::primitive_cache_info()
+    }
+
+    /// Clear the process-wide primitive cache without affecting JIT or view caches.
+    pub fn clear_primitive_cache() {
+        rivet_core::backend::xla::clear_primitive_cache()
+    }
+
     /// Native compilations shared by clones of this client.
     pub fn cache_info(&self) -> CacheInfo {
         self.cache.info()

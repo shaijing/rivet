@@ -25,6 +25,7 @@ fn check(client: XlaClient, location: DeviceLocation) -> Result<()> {
     assert!(x.pjrt_buffer()?.same_allocation(alias.pjrt_buffer()?));
     drop((alias, buf));
     assert!(x.is_uniquely_owned());
+    check_primitives(&x)?;
     let y = x.t()?.narrow(0, 1, 2)?;
     assert!(x.same_storage(&y));
     assert!(y.pjrt_buffer().is_err());
@@ -107,4 +108,45 @@ fn xla_cuda_storage() -> Result<()> {
         assert_eq!(y.to_device(&d)?.cpu()?.to_vec::<i32>()?, [2, 4]);
     }
     check(XlaClient::cuda(0)?, DeviceLocation::Cuda(0))
+}
+
+fn check_primitives(x: &Tensor) -> Result<()> {
+    use rivet_core::{OpId, PrimitiveOp, bind, grad, primitives};
+    assert!(x.device().supports(OpId::Mul, DType::F32));
+    assert!(x.device().supports(OpId::Transpose, DType::F32));
+    assert!(!x.device().supports(OpId::Exp, DType::I64));
+    assert!(!x.device().supports(OpId::Cumsum, DType::F32));
+    for result in [
+        bind(primitives::Mul, [x, x], ())?,
+        PrimitiveOp::eager(primitives::Mul, [x, x], ())?,
+        x.mul(x)?,
+        x.square()?,
+    ] {
+        assert_eq!(result.spec(), x.spec());
+        assert_eq!(result.cpu()?.to_vec::<f32>()?, [1., 4., 9., 16., 25., 36.]);
+    }
+    let m = x.matmul(&x.t()?)?;
+    assert_eq!(m.device(), x.device());
+    assert_eq!(m.cpu()?.to_vec::<f32>()?, [14., 32., 32., 77.]);
+    for coefficient in [2f32, 3., 2.] {
+        let y = x.t()?.mul_scalar(coefficient)?.sum_all()?;
+        assert_eq!(y.cpu()?.to_vec0::<f32>()?, 21. * coefficient);
+    }
+    let dx = grad(|v| v.square()?.sum_all(), x)?;
+    assert_eq!(dx.device(), x.device());
+    assert_eq!(dx.cpu()?.to_vec::<f32>()?, [2., 4., 6., 8., 10., 12.]);
+    assert!(matches!(
+        x.add(&x.cpu()?),
+        Err(rivet_core::Error::DeviceMismatch)
+    ));
+    assert!(x.add(&x.t()?).is_err());
+    assert!(matches!(
+        x.cumsum(0),
+        Err(rivet_core::Error::UnsupportedBackendOperation { op: "cumsum" })
+    ));
+    let one = Tensor::full(1i64, (), x.device())?;
+    for offset in [1i64 << 54, (1i64 << 54) + 1] {
+        assert_eq!(one.add_scalar(offset)?.cpu()?.to_vec0::<i64>()?, offset + 1);
+    }
+    Ok(())
 }

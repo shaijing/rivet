@@ -147,6 +147,18 @@ impl XlaClient {
         })
     }
 
+    /// Process-wide single-primitive executable cache, independent of client JIT caches.
+    #[staticmethod]
+    fn primitive_cache_info() -> CacheInfo {
+        CacheInfo(xla::XlaClient::primitive_cache_info())
+    }
+
+    /// Release cached single-primitive executables and reset their counters.
+    #[staticmethod]
+    fn clear_primitive_cache(py: Python<'_>) {
+        py.detach(xla::XlaClient::clear_primitive_cache)
+    }
+
     fn cache_info(&self) -> CacheInfo {
         CacheInfo(self.0.cache_info())
     }

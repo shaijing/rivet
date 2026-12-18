@@ -107,14 +107,15 @@ primal_rules!(Independent, Zero, NonDifferentiable, Composite);
 
 // Factories have no tensor inputs. Discontinuous and metadata-only operations
 // keep the primal result without attaching a tangent.
-impl<Op: Eager<(), P>, P> PrimalRule<Op, (), P> for Independent {
+impl<Op: crate::backend::dispatch::Execute<(), P>, P> PrimalRule<Op, (), P> for Independent {
     fn primal(op: Op, _: (), p: P) -> Result<Op::Output> {
-        op.eager((), p)
+        op.execute((), p)
     }
 }
 impl<'a, Op, P, const N: usize> PrimalRule<Op, [&'a Tensor; N], P> for Zero
 where
-    Op: super::transform::Stage<[&'a Tensor; N], P>,
+    Op: super::transform::Stage<[&'a Tensor; N], P>
+        + crate::backend::dispatch::Execute<[&'a Tensor; N], P>,
 {
     fn primal(
         op: Op,
@@ -138,7 +139,7 @@ where
         if xs.iter().any(|x| x.is_tracer()) {
             return Context::with_parent(|| Self::primal(op, xs, p));
         }
-        op.eager(xs, p)
+        op.execute(xs, p)
     }
 }
 impl<Op: Eager<I, P>, I, P> PrimalRule<Op, I, P> for NonDifferentiable {
