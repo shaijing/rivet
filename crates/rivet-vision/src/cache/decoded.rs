@@ -666,7 +666,10 @@ mod tests {
 
         let tail = dataset.get_batch(&[1]).unwrap();
         assert!(tail.images.same_storage(&first_slab[0].image));
-        assert_eq!(tail.images.layout().start_offset(), 2);
+        assert_eq!(
+            tail.images.layout().expect("decoded view").start_offset(),
+            2
+        );
         assert_eq!(tail.images.to_vec::<u8>().unwrap(), [20, 20]);
         let crossing = dataset.get_batch(&[1, 2]).unwrap();
         assert_eq!(crossing.images.to_vec::<u8>().unwrap(), [20, 20, 30, 30]);

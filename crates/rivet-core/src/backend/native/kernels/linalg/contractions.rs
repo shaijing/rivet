@@ -101,10 +101,10 @@ fn normalize<T: CpuElement + FloatElement>(
 
 cpu_kernels!(@bind internal_kernel FeatureNorm (x, width, weight, bias, eps, center) {
     let output = feature_norm(
-        parts(x),
+        parts(x)?,
         width,
-        weight.map(parts),
-        bias.map(parts),
+        weight.map(parts).transpose()?,
+        bias.map(parts).transpose()?,
         eps,
         center,
     )?;

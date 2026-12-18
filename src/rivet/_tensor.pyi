@@ -580,7 +580,7 @@ class _OpInfo(_OpSchema):
     function_bound: bool
     uses_kernel_dispatch: bool
 
-type _TransformKind = Literal["jvp", "vjp", "vmap", "jit", "jet"]
+type _TransformKind = Literal["jvp", "vjp", "vmap", "jit", "jet", "ir"]
 
 class TransformFrame:
     @property
@@ -662,6 +662,12 @@ class ExclusiveTensor:
 
 class Tensor:
     def jet_parts(self) -> tuple[JetSpec, list[Tensor]]: ...
+    @staticmethod
+    def abstract_tracer(spec: Tensor | _TensorSpec[int] | tuple[_Shape, str]) -> Tensor: ...
+    @property
+    def ir_value_id(self) -> int | None: ...
+    @property
+    def is_abstract(self) -> bool: ...
     def as_tracer(self) -> Tensor: ...
     @property
     def is_tracer(self) -> bool: ...

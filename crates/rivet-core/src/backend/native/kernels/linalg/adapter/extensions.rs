@@ -202,10 +202,10 @@ pub(crate) fn update_mv<T: ExtendedFloat>(
     };
     let layout = Layout::new(
         (k, 1).into(),
-        vec![x.stride()[0], 1],
-        x.layout().start_offset(),
+        vec![x.stride()?[0], 1],
+        x.layout()?.start_offset(),
     )?;
-    let x = Input::new(x.storage().as_slice::<T>()?, layout.as_ref())?;
+    let x = Input::new(x.storage()?.as_slice::<T>()?, layout.as_ref())?;
     let a = input::<T>(a)?;
     kernels::matmul_into(mutable_values::<T>(t, "addmv")?, &[m, 1], a, x, alpha, beta)
 }

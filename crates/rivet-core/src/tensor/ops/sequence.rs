@@ -87,8 +87,8 @@ impl Tensor {
             return Self::zeros(shape, self.dtype(), self.device());
         }
         let width = input.elem_count() / count;
-        let a = input.layout().permute(&order)?;
-        let b = mask.layout().permute(&order)?;
+        let a = input.layout()?.permute(&order)?;
+        let b = mask.layout()?.permute(&order)?;
         input.with_storage(|data, _| {
             mask.with_storage(|flags, _| {
                 let mask = flags.as_slice::<u8>()?;

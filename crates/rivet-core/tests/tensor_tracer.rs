@@ -21,8 +21,8 @@ fn tracer_wraps_a_view_without_copying_or_changing_its_spec() -> Result<()> {
         assert_eq!(t.trace_frame(), Context::current());
         assert_eq!(t.id(), t.as_tracer()?.id());
         assert_eq!(t.spec(), x.spec());
-        assert_eq!(t.stride(), x.stride());
-        assert_eq!(t.layout().start_offset(), x.layout().start_offset());
+        assert_eq!(t.stride()?, x.stride()?);
+        assert_eq!(t.layout()?.start_offset(), x.layout()?.start_offset());
         assert!(t.same_storage(&x));
         assert_eq!(t.primal()?.id(), x.id());
         assert_eq!(t.primal()?.to_vec::<f32>()?, [1., 5., 2., 6.]);
@@ -115,4 +115,73 @@ fn traced_inputs_are_rejected_before_data_access_or_side_effects() -> Result<()>
         assert_eq!(t.try_into_exclusive().expect_err("tracer").id(), id);
         Ok(())
     })
+}
+
+#[test]
+fn abstract_inputs_need_only_a_spec() -> Result<()> {
+    use rivet_core::{TensorSpec, TransformKind::Ir};
+    let spec = TensorSpec::new((8192, 8192), DType::F32, Device::Cpu);
+    assert!(matches!(
+        Tensor::abstract_tracer(spec.clone()),
+        Err(Error::NoTransformScope)
+    ));
+    let x = Context::scope(Ir, || -> Result<Tensor> {
+        let x = Tensor::abstract_tracer(spec.clone())?;
+        assert!(x.is_tracer() && x.is_abstract());
+        assert_eq!(x.ir_value_id(), Some(0));
+        assert_eq!(x.spec(), &spec);
+        assert_eq!(x.logical_bytes(), 256 * 1024 * 1024);
+        assert_eq!(x.storage_bytes(), 0);
+        assert!(!x.same_storage(&x));
+        assert!(x.storage_base_ptr().is_null());
+        assert!(x.weak_storage().upgrade().is_none());
+        assert!(!x.is_contiguous() && !x.is_fortran_contiguous());
+        assert!(matches!(x.primal(), Err(Error::AbstractTracer(_))));
+        assert!(matches!(x.layout(), Err(Error::AbstractTracer(_))));
+        assert!(matches!(x.stride(), Err(Error::AbstractTracer(_))));
+        assert!(matches!(x.strided_index(), Err(Error::AbstractTracer(_))));
+        assert!(matches!(
+            x.storage_alignment(),
+            Err(Error::AbstractTracer(_))
+        ));
+        assert!(matches!(
+            x.effective_alignment(),
+            Err(Error::AbstractTracer(_))
+        ));
+        assert!(matches!(x.cpu_view(), Err(Error::UnresolvedTracer(_))));
+        assert!(matches!(x.to_vec::<f32>(), Err(Error::UnresolvedTracer(_))));
+        assert!(matches!(x.square(), Err(Error::UnresolvedTracer(_))));
+        assert!(x.clone().try_into_exclusive().is_err());
+        let out = OpId::Square
+            .primitive()
+            .abstract_eval(std::slice::from_ref(x.spec()), &Default::default())?;
+        assert_eq!(out.tensors[0].concrete().as_ref(), Some(x.spec()));
+        Context::scope(Jvp, || -> Result<()> {
+            let wrapped = x.as_tracer()?;
+            assert!(wrapped.is_abstract());
+            assert_eq!(wrapped.primal()?.id(), x.id());
+            assert!(matches!(wrapped.layout(), Err(Error::AbstractTracer(_))));
+            assert_eq!(x.primal()?.id(), x.id());
+            Ok(())
+        })?;
+        Context::scope(Ir, || -> Result<()> {
+            let nested = Tensor::abstract_tracer(spec.clone())?;
+            assert_ne!(x.trace_frame(), nested.trace_frame());
+            assert_eq!(nested.ir_value_id(), Some(0));
+            Ok(())
+        })?;
+        assert_eq!(
+            Tensor::abstract_tracer(spec.clone())?.ir_value_id(),
+            Some(1)
+        );
+        std::thread::scope(|s| {
+            s.spawn(|| assert!(matches!(x.primal(), Err(Error::InactiveTracer(_)))));
+        });
+        Ok(x)
+    })?;
+    assert_eq!(x.spec(), &spec);
+    assert!(matches!(x.primal(), Err(Error::InactiveTracer(_))));
+    assert!(matches!(x.layout(), Err(Error::InactiveTracer(_))));
+    assert!(matches!(x.square(), Err(Error::InactiveTracer(_))));
+    Ok(())
 }

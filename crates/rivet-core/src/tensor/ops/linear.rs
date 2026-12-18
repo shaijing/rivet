@@ -161,7 +161,7 @@ fn broadcast_pair(x: &Tensor, y: &Tensor) -> Result<(Tensor, Tensor)> {
 fn lanes(x: &Tensor, dim: usize) -> Result<Layout> {
     let mut order: Vec<_> = (0..x.rank()).filter(|&d| d != dim).collect();
     order.push(dim);
-    x.layout().permute(&order)
+    x.layout()?.permute(&order)
 }
 
 fn reduced_shape(x: &Tensor, dim: usize, keepdim: bool) -> Shape {
@@ -295,23 +295,23 @@ impl Eager<[&Tensor; 1], (isize, usize, usize)> for primitives::Diagonal {
         };
         let width = rows.saturating_sub(row).min(cols.saturating_sub(col));
         let mut dims = this.dims().to_vec();
-        let mut strides = this.stride().to_vec();
+        let mut strides = this.stride()?.to_vec();
         for axis in [dim1.max(dim2), dim1.min(dim2)] {
             dims.remove(axis);
             strides.remove(axis);
         }
         dims.push(width);
-        let mut start = this.layout().start_offset();
+        let mut start = this.layout()?.start_offset();
         if width != 0 && this.elem_count() != 0 {
             for (axis, shift) in [(dim1, row), (dim2, col)] {
                 start = shift
-                    .checked_mul(this.stride()[axis])
+                    .checked_mul(this.stride()?[axis])
                     .and_then(|delta| start.checked_add(delta))
                     .ok_or(Error::StorageOutOfBounds)?;
             }
         }
-        let stride = this.stride()[dim1]
-            .checked_add(this.stride()[dim2])
+        let stride = this.stride()?[dim1]
+            .checked_add(this.stride()?[dim2])
             .ok_or(Error::StorageOutOfBounds)?;
         strides.push(stride);
         this.with_shared_storage(Layout::new(dims.into(), strides, start)?)
@@ -437,7 +437,7 @@ impl Eager<[&Tensor; 1], (usize, f64, bool)> for primitives::VectorNorm {
         if this.elem_count() == 0 {
             return Tensor::zeros(shape, this.dtype(), this.device());
         }
-        if this.rank() == 1 && this.stride()[0] != 0 {
+        if this.rank() == 1 && this.stride()?[0] != 0 {
             if p == 2. {
                 return this.norm()?.view(shape);
             }
@@ -446,7 +446,7 @@ impl Eager<[&Tensor; 1], (usize, f64, bool)> for primitives::VectorNorm {
             }
         }
         let layout = lanes(this, dim)?;
-        let step = this.stride()[dim];
+        let step = this.stride()?[dim];
         this.with_storage(|storage, _| {
             numeric_type!(this.dtype(), |T| {
                 let data = storage.as_slice::<T>()?;
@@ -479,7 +479,7 @@ impl Eager<[&Tensor; 1], (usize, f64, f64)> for primitives::Normalize {
             return this.force_contiguous();
         }
         let layout = lanes(this, dim)?;
-        let step = this.stride()[dim];
+        let step = this.stride()?[dim];
         let inner = this.dims()[dim + 1..].iter().product::<usize>();
         this.with_storage(|storage, _| {
             numeric_type!(this.dtype(), |T| {
@@ -523,7 +523,7 @@ impl Eager<[&Tensor; 2], (usize, f64)> for primitives::CosineSimilarity {
             return Tensor::zeros(shape, a.dtype(), a.device());
         }
         let (la, lb) = (lanes(&a, dim)?, lanes(&b, dim)?);
-        let (sa, sb) = (a.stride()[dim], b.stride()[dim]);
+        let (sa, sb) = (a.stride()?[dim], b.stride()?[dim]);
         let starts = la
             .as_ref()
             .block_offsets(a.rank() - 1)
@@ -568,11 +568,11 @@ impl Eager<[&Tensor; 2], usize> for primitives::Cross {
         if a.elem_count() == 0 {
             return a.force_contiguous();
         }
-        let (sa, sb) = (a.stride()[dim], b.stride()[dim]);
+        let (sa, sb) = (a.stride()?[dim], b.stride()?[dim]);
         let inner = a.dims()[dim + 1..].iter().product::<usize>();
         // Each component reads the other two coordinates of the same lane.
         // Walking logical output order lets us write directly into the result.
-        let starts = a.layout().strided_index().zip(b.layout().strided_index());
+        let starts = a.layout()?.strided_index().zip(b.layout()?.strided_index());
         a.with_storage(|left, _| {
             b.with_storage(|right, _| {
                 numeric_type!(a.dtype(), |T| {

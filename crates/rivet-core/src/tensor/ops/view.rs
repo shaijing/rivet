@@ -159,14 +159,14 @@ impl Tensor {
         if elements == 0 || self.is_contiguous() {
             return self.with_shared_storage(Layout::contiguous_with_offset(
                 shape,
-                self.layout().start_offset(),
+                self.layout()?.start_offset(),
             ));
         }
-        if let Some(strides) = reshape_strides(self.layout(), &shape) {
+        if let Some(strides) = reshape_strides(self.layout()?, &shape) {
             return self.with_shared_storage(Layout::new(
                 shape,
                 strides,
-                self.layout().start_offset(),
+                self.layout()?.start_offset(),
             )?);
         }
         if !allow_copy {
@@ -239,7 +239,7 @@ impl Eager<[&Tensor; 1], (usize, usize, usize)> for primitives::Narrow {
         if this.dims().get(dim).copied() == Some(len) && start == 0 {
             return Ok(this.clone());
         }
-        this.with_shared_storage(this.layout().narrow(dim, start, len)?)
+        this.with_shared_storage(this.layout()?.narrow(dim, start, len)?)
     }
 }
 
@@ -260,17 +260,17 @@ impl Eager<[&Tensor; 1], usize> for primitives::Get {
         }
 
         let offset = this
-            .layout()
+            .layout()?
             .start_offset()
             .checked_add(
                 index
-                    .checked_mul(this.stride()[0])
+                    .checked_mul(this.stride()?[0])
                     .ok_or(Error::StorageOutOfBounds)?,
             )
             .ok_or(Error::StorageOutOfBounds)?;
         let layout = Layout::new(
             Shape::from(this.dims()[1..].to_vec()),
-            this.stride()[1..].to_vec(),
+            this.stride()?[1..].to_vec(),
             offset,
         )?;
         this.with_shared_storage(layout)
@@ -289,7 +289,7 @@ impl Eager<[&Tensor; 1], (usize, usize)> for primitives::Transpose {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (dim1, dim2): (usize, usize)) -> Result<Self::Output> {
-        this.with_shared_storage(this.layout().transpose(dim1, dim2)?)
+        this.with_shared_storage(this.layout()?.transpose(dim1, dim2)?)
     }
 }
 
@@ -297,7 +297,7 @@ impl Eager<[&Tensor; 1], &[usize]> for primitives::Permute {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], dims: &[usize]) -> Result<Self::Output> {
-        this.with_shared_storage(this.layout().permute(dims)?)
+        this.with_shared_storage(this.layout()?.permute(dims)?)
     }
 }
 
@@ -319,7 +319,7 @@ impl<S: Into<Shape>> Eager<[&Tensor; 1], S> for primitives::BroadcastAs {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], shape: S) -> Result<Self::Output> {
-        this.with_shared_storage(this.layout().broadcast_as(shape.into())?)
+        this.with_shared_storage(this.layout()?.broadcast_as(shape.into())?)
     }
 }
 
@@ -337,8 +337,8 @@ impl Eager<[&Tensor; 1], usize> for primitives::Squeeze {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], dim: usize) -> Result<Self::Output> {
-        let layout = this.layout().squeeze(dim)?;
-        if layout.as_ref() == this.layout() {
+        let layout = this.layout()?.squeeze(dim)?;
+        if layout.as_ref() == this.layout()? {
             Ok(this.clone())
         } else {
             this.with_shared_storage(layout)
@@ -350,7 +350,7 @@ impl Eager<[&Tensor; 1], usize> for primitives::Unsqueeze {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], dim: usize) -> Result<Self::Output> {
-        this.with_shared_storage(this.layout().unsqueeze(dim)?)
+        this.with_shared_storage(this.layout()?.unsqueeze(dim)?)
     }
 }
 

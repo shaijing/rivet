@@ -84,13 +84,13 @@ impl Eager<[&Tensor; 1], ()> for primitives::SqueezeAll {
         let (dims, strides): (Vec<_>, Vec<_>) = this
             .dims()
             .iter()
-            .zip(this.stride())
+            .zip(this.stride()?)
             .filter_map(|(&length, &stride)| (length != 1).then_some((length, stride)))
             .unzip();
         this.with_shared_storage(Layout::new(
             Shape::from(dims),
             strides,
-            this.layout().start_offset(),
+            this.layout()?.start_offset(),
         )?)
     }
 }

@@ -489,7 +489,7 @@ fn select_instances(input: &Tensor, keep: &[usize]) -> RivetResult<Tensor> {
                     Tensor::from_exact_writer::<$ty, _, _>(dims.clone(), &Device::Cpu, |out| {
                         for &i in keep {
                             let view = input.narrow(0, i, 1)?;
-                            let layout = view.layout();
+                            let layout = view.layout()?;
                             if layout.is_contiguous() {
                                 out.extend_from_slice(
                                     &v[layout.start_offset()..layout.start_offset() + item],

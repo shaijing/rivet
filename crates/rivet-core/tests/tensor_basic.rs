@@ -63,8 +63,8 @@ fn singleton_removal_preserves_storage_and_chunk_limits() -> Result<()> {
         .narrow(2, 1, 1)?;
     let squeezed = x.squeeze_all()?;
     assert_eq!(squeezed.dims(), [3]);
-    assert_eq!(squeezed.stride(), [4]);
-    assert_eq!(squeezed.layout().start_offset(), 1);
+    assert_eq!(squeezed.stride()?, [4]);
+    assert_eq!(squeezed.layout()?.start_offset(), 1);
     assert!(squeezed.same_storage(&x));
     assert_eq!(squeezed.to_vec::<i32>()?, [1, 5, 9]);
     assert_eq!(squeezed.chunk(usize::MAX, 0)?.len(), 3);

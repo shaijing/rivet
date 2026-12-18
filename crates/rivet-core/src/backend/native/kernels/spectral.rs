@@ -22,7 +22,15 @@ fn transform_tensor(
     } else {
         shape.dims()[axis]
     };
-    transform(native_input(x), shape.into_dims(), axis, length, norm, kind).and_then(native_output)
+    transform(
+        native_input(x)?,
+        shape.into_dims(),
+        axis,
+        length,
+        norm,
+        kind,
+    )
+    .and_then(native_output)
 }
 
 cpu_kernels! { KERNELS;
@@ -38,7 +46,7 @@ cpu_kernels! { KERNELS;
         Irfft: Structured(|xs, OpParams::Fft { dim, n, norm }, shape|
             transform_tensor(xs[0], Transform::InverseReal, *dim, *n, *norm, shape()?)),
         Stft: Structured(|xs, OpParams::Stft { options }, shape|
-            frames(native_input(xs[0]), shape()?.into_dims(), *options, xs.get(1).map(|x| native_input(x))).and_then(native_output)),
+            frames(native_input(xs[0])?, shape()?.into_dims(), *options, xs.get(1).map(|x| native_input(x)).transpose()?).and_then(native_output)),
     ],
 }
 

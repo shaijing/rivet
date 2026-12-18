@@ -10,13 +10,12 @@ mod linear;
 mod rules;
 
 use super::{
-    Tensor_, TensorId, TensorRepr,
+    TensorRepr,
     ops::{Eager, PrimitiveInputs},
     tracer::{TraceValue, Tracer},
 };
 use crate::{Error, Result, Tensor, TransformContext as Context, TransformFrame};
 pub use api::{DiffValue, LinearMap, Pullback, grad, jvp, linearize, value_and_grad, vjp};
-use std::sync::Arc;
 
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidArgument {
@@ -67,16 +66,11 @@ impl Tensor {
             }
             _ => {}
         }
-        Ok(Self::from_trace(frame, TraceValue::Ad(self, tangent)))
-    }
-
-    fn from_trace(frame: TransformFrame, value: TraceValue) -> Self {
-        let tracer = Tracer { frame, value };
-        Self(Arc::new(Tensor_ {
-            id: TensorId::new(),
-            spec: tracer.primal().spec().clone(),
-            repr: TensorRepr::Tracer(tracer),
-        }))
+        Ok(Self::from_trace(
+            frame,
+            self.spec().clone(),
+            TraceValue::Ad(self, tangent),
+        ))
     }
 }
 
@@ -146,7 +140,7 @@ where
             while let Some(f) = x.trace_frame() {
                 x.check_operand(Some(f))?;
                 *x = match &x.0.repr {
-                    TensorRepr::Tracer(t) => t.primal(),
+                    TensorRepr::Tracer(t) => t.primal().ok_or(Error::AbstractTracer(f.id))?,
                     _ => unreachable!(),
                 };
             }
@@ -183,6 +177,7 @@ where
         match frame.kind {
             Jet => Op::Jet::apply_jet(op, inputs, params, frame, Context::jet_order()),
             Jvp | Vjp => Op::Rule::apply(op, inputs, params, frame),
+            Ir => Err(Error::UnresolvedTracer(frame.id)),
             Jit | Vmap => Err(invalid("no execution rule for this transform")),
         }
     } else {

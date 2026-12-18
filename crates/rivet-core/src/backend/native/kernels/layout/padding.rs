@@ -175,12 +175,12 @@ fn pad<T: CpuElement>(
 }
 
 cpu_kernels!(@bind internal_kernel Pad (x, shape, widths, mode) {
-    let (a, l) = parts(x);
+    let (a, l) = parts(x)?;
     native_output((a.pad_boundary(l, &shape, widths, mode)?, shape))
 });
 
 cpu_kernels!(@bind internal_kernel PadConstant<T: TensorElement> (x, shape, widths, value) {
-    let (a, l) = parts(x);
+    let (a, l) = parts(x)?;
     native_output((
         pad_constant(T::cpu_storage_as_slice(a)?, l, &shape, widths, value)?,
         shape,

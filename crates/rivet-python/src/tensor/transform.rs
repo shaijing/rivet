@@ -19,6 +19,7 @@ impl PyTransformFrame {
             TransformKind::Jet => "jet",
             TransformKind::Jvp => "jvp",
             TransformKind::Vjp => "vjp",
+            TransformKind::Ir => "ir",
             TransformKind::Jit => "jit",
             TransformKind::Vmap => "vmap",
         }
@@ -48,11 +49,12 @@ impl PyTransformContext {
             "jet" => TransformKind::Jet,
             "jvp" => TransformKind::Jvp,
             "vjp" => TransformKind::Vjp,
+            "ir" => TransformKind::Ir,
             "jit" => TransformKind::Jit,
             "vmap" => TransformKind::Vmap,
             _ => {
                 return Err(PyValueError::new_err(
-                    "expected 'jit', 'jet', 'jvp', 'vjp' or 'vmap'",
+                    "expected 'ir', 'jit', 'jet', 'jvp', 'vjp' or 'vmap'",
                 ));
             }
         };
@@ -68,6 +70,25 @@ impl PyTransformContext {
 
 #[pymethods]
 impl super::PyTensor {
+    /// Create a storage-free tensor from a spec inside an IR scope.
+    #[staticmethod]
+    fn abstract_tracer(spec: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let spec = super::inference::operand(spec)?;
+        rivet_core::Tensor::abstract_tracer(spec)
+            .map(Self::from)
+            .map_err(super::input_error)
+    }
+
+    #[getter]
+    fn ir_value_id(&self) -> Option<usize> {
+        self.inner.ir_value_id()
+    }
+
+    #[getter]
+    fn is_abstract(&self) -> bool {
+        self.inner.is_abstract()
+    }
+
     /// Wrap this tensor in the current transform frame, preserving its view.
     fn as_tracer(&self) -> PyResult<Self> {
         self.inner

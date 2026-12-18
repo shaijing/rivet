@@ -124,7 +124,7 @@ impl Tensor {
             let dst = storage.as_mut_slice::<f64>()?;
             weights.to_dtype(DType::F64)?.with_storage(|w, layout| {
                 let vals = w.as_slice::<f64>()?;
-                for (i, j) in self.strided_index().zip(layout.strided_index()) {
+                for (i, j) in self.strided_index()?.zip(layout.strided_index()) {
                     if let Some(bin) = index(i)? {
                         dst[bin] += vals[j];
                     }
@@ -133,8 +133,8 @@ impl Tensor {
             })?;
         } else {
             let dst = storage.as_mut_slice::<i64>()?;
-            let (split, len, step) = self.layout().strided_suffix(0);
-            for base in self.layout().block_offsets(split) {
+            let (split, len, step) = self.layout()?.strided_suffix(0);
+            for base in self.layout()?.block_offsets(split) {
                 let visits = if step == 0 { 1 } else { len };
                 let increment =
                     i64::try_from(len / visits).map_err(|_| Error::ShapeElementCountOverflow)?;

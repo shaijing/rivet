@@ -136,7 +136,11 @@ pub(super) fn lift(primal: Tensor, terms: JetTerms, frame: TransformFrame) -> Re
         primal,
         series: TaylorSeries::Terms(terms),
     };
-    Ok(Tensor::from_trace(frame, TraceValue::Jet(jet)))
+    Ok(Tensor::from_trace(
+        frame,
+        jet.primal.spec().clone(),
+        TraceValue::Jet(jet),
+    ))
 }
 
 pub(crate) trait JetStrategy {
@@ -220,12 +224,12 @@ fn known_zero(t: &Tensor) -> Result<bool> {
     if Context::staging() || t.is_tracer() || !t.device().is_cpu() {
         return Ok(false);
     }
-    let Some((start, end)) = t.layout().contiguous_offsets() else {
+    let Some((start, end)) = t.layout()?.contiguous_offsets() else {
         return Ok(false);
     };
     macro_rules! all_zero {
         ($ty:ty) => {
-            t.storage().as_slice::<$ty>()?[start..end]
+            t.storage()?.as_slice::<$ty>()?[start..end]
                 .iter()
                 .all(|&x| x == <$ty>::default())
         };

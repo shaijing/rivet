@@ -234,9 +234,9 @@ assert frame.kind == "jvp"
 assert TransformContext.current() is None
 ```
 
-The labels `jvp`, `vjp`, `jet`, `vmap` and `jit` identify scopes.
+The labels `jvp`, `vjp`, `jet`, `vmap`, `ir` and `jit` identify scopes.
 Manual scopes do not differentiate, vectorize or compile a function.
-Inside a `vmap` or `jit` scope, Taylor input structure is independent of
+Inside an `ir`, `vmap` or `jit` scope, Taylor input structure is independent of
 runtime tensor values. See [JetSpec](tensor-higher-order.md#indexed-series-and-transform-composition)
 for the interface between Jet and future batching or compilation passes.
 
@@ -273,6 +273,34 @@ Built-in operations reject unresolved tracers before running kernels,
 drawing random numbers or writing an exclusive destination. Data reads,
 NumPy and DLPack exports and ownership transfer also require concrete
 tensors. Metadata inference accepts a tracer without reading its data.
+
+### Abstract inputs without a primal
+
+`Tensor::abstract_tracer(spec)` creates a tensor in a `TransformKind::Ir`
+frame using only the shape, dtype and device. Each IR scope numbers its own
+inputs from zero. Pair `ir_value_id()` with the owning frame ID to distinguish
+nested or repeated traces. Wrapping an abstract tensor in a different
+transformation preserves `is_abstract()`. Its outer layer can unwrap to the
+IR input, whose own `primal()` reports `Error::AbstractTracer`.
+
+```python
+from rivet import Primitive, Tensor, TransformContext
+
+def inspect_input():
+    x = Tensor.abstract_tracer(((8192, 8192), "float32"))
+    assert x.is_abstract and x.ir_value_id == 0
+    assert x.logical_bytes == 256 * 1024**2 and x.storage_bytes == 0
+    return Primitive("square").abstract_eval([x])
+
+spec = TransformContext.scope("ir", inspect_input)
+```
+
+Python accepts the same spec dictionary, shape and dtype pair, or tensor
+metadata as primitive inference. A spec provides no physical strides or
+alignment. Rust callers use `?` on `layout()`, `stride()`, `strided_index()`
+and `storage_alignment()`. Storage length and bytes are zero, and storage
+sharing and contiguity predicates are false. The IR scope currently supports
+metadata inference only. Execution and data export reject abstract inputs.
 
 ### Automatic differentiation
 
@@ -666,17 +694,17 @@ fn first_pair<T: TensorElement>(values: [T; 2]) -> rivet_core::Result<Tensor> {
 
 `Tensor::spec()` borrows the tensor's logical shape, dtype and device.
 Use `tensor.spec().clone()` if an owned specification is needed.
-`Tensor::layout()` returns a copyable `LayoutRef` that borrows that same shape
+For a backed value, `Tensor::layout()?` returns a copyable `LayoutRef` that borrows that same shape
 and the tensor's `StridedLayout` (element strides and start offset).
 The tensor node stores its identity and `TensorSpec` separately from
-`TensorRepr`. Its current variant, `Concrete`, pairs shared storage
+`TensorRepr`. The `Concrete` variant pairs shared storage
 (`Arc<Storage>`) with a physical layout. An `ExclusiveTensor` always
 owns its storage directly through `ConcreteTensor<Storage>`.
 View transformations return an owned `Layout`. Call `layout.as_ref()` to
-pass it to a kernel or `tensor.layout().to_owned()` to retain a layout
+pass it to a kernel or `tensor.layout()?.to_owned()` to retain a layout
 independently of the tensor.
 
-Rust callers can check `tensor.layout().validate_for_storage(storage_len)`. Python
+Rust callers can check `tensor.layout()?.validate_for_storage(storage_len)`. Python
 exposes the same check on a tensor. Pass the length of the backing storage
 in elements. Offsets and strides count toward the required length.
 Empty views never address storage.

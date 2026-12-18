@@ -26,7 +26,7 @@ fn image(
             &nchw
         }
     };
-    let output = native_output(apply(native_input(input))?)?;
+    let output = native_output(apply(native_input(input)?)?)?;
     if x.rank() == 3 {
         output.squeeze(0)
     } else {
@@ -90,7 +90,7 @@ pub(super) fn grid(x: &Tensor, grid: &Tensor, options: GridSampleOptions) -> Res
         grid
     };
     image(x, options.layout, |input| {
-        super::grid(input, native_input(grid), options)
+        super::grid(input, native_input(grid)?, options)
     })
 }
 
@@ -104,8 +104,8 @@ pub(super) fn conv(
     image(x, options.layout, |input| {
         super::conv(
             input,
-            native_input(weight),
-            bias.map(native_input),
+            native_input(weight)?,
+            bias.map(native_input).transpose()?,
             options,
             transpose,
         )
@@ -137,7 +137,7 @@ pub(super) fn fold(x: &Tensor, dim: isize, shape: Shape, step: usize) -> Result<
     let windows = Layout::contiguous(&shape)
         .as_ref()
         .unfold(dim, x.dims()[shape.rank()], step)?;
-    super::fold(native_input(x), windows.as_ref(), shape.dims()).and_then(native_output)
+    super::fold(native_input(x)?, windows.as_ref(), shape.dims()).and_then(native_output)
 }
 
 pub(super) fn fold2d(
@@ -147,7 +147,7 @@ pub(super) fn fold2d(
     options: ConvOptions<2>,
 ) -> Result<Tensor> {
     let apply = |x: &Tensor| {
-        super::fold_image(native_input(x), size, kernel, options).and_then(native_output)
+        super::fold_image(native_input(x)?, size, kernel, options).and_then(native_output)
     };
     if x.rank() == 2 {
         apply(&x.unsqueeze(0)?)?.squeeze(0)

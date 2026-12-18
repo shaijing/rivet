@@ -1,7 +1,15 @@
 import numpy as np
 import pytest
 
-from rivet import ExclusiveTensor, Generator, Primitive, Tensor, TransformContext
+from rivet import (
+    ExclusiveTensor,
+    Generator,
+    Primitive,
+    Tensor,
+    TransformContext,
+    jet,
+    jvp,
+)
 
 
 def test_tracer_preserves_view_and_metadata():
@@ -78,3 +86,77 @@ def test_tracer_rejects_exports_kernels_and_stateful_operations():
 
     TransformContext.scope("vmap", run)
     np.testing.assert_array_equal(dest.into_tensor().numpy(), x.numpy())
+
+
+def test_abstract_input_has_spec_without_layout_or_data():
+    spec = {"shape": (8192, 8192), "dtype": "float32", "device": "cpu"}
+    with pytest.raises(RuntimeError, match="active transform"):
+        Tensor.abstract_tracer(spec)
+    with pytest.raises(ValueError, match="IR scope"):
+        TransformContext.scope("jvp", lambda: Tensor.abstract_tracer(spec))
+
+    def trace():
+        x = Tensor.abstract_tracer(spec)
+        assert x.is_abstract and x.is_tracer and x.trace_frame.kind == "ir"
+        assert x.ir_value_id == 0
+        assert x.as_tracer().ir_value_id == 0
+        assert x.spec() == spec
+        assert x.logical_bytes == 256 * 1024**2 and x.storage_bytes == 0
+        assert not x.same_storage(x) and not x.is_contiguous()
+        assert Primitive("square").abstract_eval([x]) == Primitive(
+            "square"
+        ).abstract_eval([spec])
+        for operation in (
+            x.primal,
+            lambda: x.strides,
+            lambda: x.storage_offset,
+            x.storage_bounds,
+            lambda: x.validate_for_storage(0),
+        ):
+            with pytest.raises(RuntimeError, match="abstract tracer"):
+                operation()
+        for operation in (x.numpy, x.__dlpack__, x.square, lambda: ExclusiveTensor(x)):
+            with pytest.raises((RuntimeError, ValueError), match="unresolved tracer"):
+                operation()
+
+        def wrap():
+            t = x.as_tracer()
+            assert t.is_abstract and t.ir_value_id is None
+            assert t.primal().ir_value_id == 0
+            with pytest.raises(RuntimeError, match="abstract tracer"):
+                _ = t.strides
+
+        TransformContext.scope("vmap", wrap)
+        assert Tensor.abstract_tracer(((), "float64")).ir_value_id == 1
+        assert Tensor.abstract_tracer(((0, 3), "float32")).size == 0
+        return x
+
+    escaped = TransformContext.scope("ir", trace)
+    assert escaped.spec() == spec
+    for operation in (escaped.primal, escaped.square, lambda: escaped.strides):
+        with pytest.raises(RuntimeError, match="inactive transform"):
+            operation()
+
+
+def test_ad_layers_preserve_abstract_outer_input():
+    def run():
+        x = Tensor.abstract_tracer(((3,), "float32"))
+        direction = Tensor.ones((3,))
+
+        def identity(t):
+            assert t.is_abstract and t.primal().ir_value_id == x.ir_value_id
+            assert t.primal().trace_frame == x.trace_frame
+            with pytest.raises(RuntimeError, match="abstract tracer"):
+                _ = t.strides
+            return t
+
+        primal, tangent = jvp(identity, x, direction)
+        assert primal.ir_value_id == x.ir_value_id
+        assert tangent.same_storage(direction)
+        primal, terms = jet(identity, x, [direction])
+        assert primal.ir_value_id == x.ir_value_id
+        assert terms[0].same_storage(direction)
+        with pytest.raises(RuntimeError, match="abstract tracer"):
+            jvp(lambda t: t.floor(), x, direction)
+
+    TransformContext.scope("ir", run)

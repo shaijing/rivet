@@ -356,18 +356,21 @@ impl PyTensor {
     /// Strides in elements.
     #[getter]
     fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(py, self.inner.stride().iter().copied())
+        PyTuple::new(
+            py,
+            self.inner.stride().map_err(input_error)?.iter().copied(),
+        )
     }
 
     /// Offset of this view from the start of storage, in elements.
     #[getter]
-    fn storage_offset(&self) -> usize {
-        self.inner.layout().start_offset()
+    fn storage_offset(&self) -> PyResult<usize> {
+        Ok(self.inner.layout().map_err(input_error)?.start_offset())
     }
 
     /// Inclusive element offsets touched by this view, or None for an empty view.
-    fn storage_bounds(&self) -> Option<(usize, usize)> {
-        self.inner.layout().storage_bounds()
+    fn storage_bounds(&self) -> PyResult<Option<(usize, usize)>> {
+        Ok(self.inner.layout().map_err(input_error)?.storage_bounds())
     }
 
     #[getter]
@@ -430,6 +433,7 @@ impl PyTensor {
     fn validate_for_storage(&self, storage_len: usize) -> PyResult<()> {
         self.inner
             .layout()
+            .map_err(input_error)?
             .validate_for_storage(storage_len)
             .map_err(|err| PyValueError::new_err(err.to_string()))
     }

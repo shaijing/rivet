@@ -7,25 +7,25 @@ use crate::{DType, Error, LayoutRef, Result, Shape, StridedIndex, Tensor};
 use half::f16;
 
 fn norm(x: &Tensor) -> Result<Tensor> {
-    let a = native_input(x);
+    let a = native_input(x)?;
     native_output((a.storage.norm(a.layout)?, Shape::from(())))
 }
 
 fn dot(x: &Tensor, y: &Tensor) -> Result<Tensor> {
-    let (a, b) = (native_input(x), native_input(y));
+    let (a, b) = (native_input(x)?, native_input(y)?);
     let values = a.storage.dot(a.layout, b.storage, b.layout)?;
     native_output((values, Shape::from(())))
 }
 
 fn matmul(x: &Tensor, y: &Tensor, shape: Shape) -> Result<Tensor> {
-    if native_input(x).storage.matmul_requires_f32(x.dims()[1]) {
+    if native_input(x)?.storage.matmul_requires_f32(x.dims()[1]) {
         if shape.dims().contains(&0) || x.dims()[1] == 0 {
             return Tensor::zeros(shape, x.dtype(), x.device());
         }
         return matmul(&x.to_dtype(DType::F32)?, &y.to_dtype(DType::F32)?, shape)?
             .to_dtype(x.dtype());
     }
-    let (a, b) = (native_input(x), native_input(y));
+    let (a, b) = (native_input(x)?, native_input(y)?);
     let values = a.storage.matmul(a.layout, b.storage, b.layout)?;
     native_output((values, shape))
 }

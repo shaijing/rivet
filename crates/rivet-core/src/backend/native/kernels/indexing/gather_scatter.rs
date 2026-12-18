@@ -5,8 +5,8 @@ use crate::backend::native::storage::{CpuStorage, aligned};
 use crate::{Error, LayoutRef, OpParams, Result, Shape, Tensor};
 
 fn select(input: &Tensor, index: &Tensor, shape: Shape, axis: usize) -> Result<Tensor> {
-    let x = native_input(input);
-    let i = native_input(index);
+    let x = native_input(input)?;
+    let i = native_input(index)?;
     native_output((
         x.storage
             .index_select(x.layout, i.storage, i.layout, axis)?,
@@ -22,9 +22,9 @@ fn scatter(
     dim: isize,
     add: bool,
 ) -> Result<Tensor> {
-    let x = native_input(input);
-    let i = native_input(index);
-    let y = native_input(source);
+    let x = native_input(input)?;
+    let i = native_input(index)?;
+    let y = native_input(source)?;
     let axis = input.normalize_axis(dim)?;
     let output = x.storage.scatter(
         x.layout,
@@ -41,8 +41,8 @@ cpu_kernels! { KERNELS;
         IndexSelect: Structured(|[input, index], OpParams::Dim(d), shape|
             select(input, index, shape()?, input.normalize_axis(*d)?)),
         Gather: Structured(|[input, index], OpParams::Dim(d), shape| {
-            let x = native_input(input);
-            let i = native_input(index);
+            let x = native_input(input)?;
+            let i = native_input(index)?;
             let axis = input.normalize_axis(*d)?;
             native_output((x.storage.gather(x.layout, i.storage, i.layout, axis)?, shape()?))
         }),
@@ -51,9 +51,9 @@ cpu_kernels! { KERNELS;
         ScatterAdd: Structured(|[input, index, source], OpParams::Dim(d), shape|
             scatter(input, index, source, shape()?, *d, true)),
         IndexAdd: Structured(|[input, index, source], OpParams::Dim(d), shape| {
-            let x = native_input(input);
-            let i = native_input(index);
-            let y = native_input(source);
+            let x = native_input(input)?;
+            let i = native_input(index)?;
+            let y = native_input(source)?;
             let axis = input.normalize_axis(*d)?;
             let output = x.storage.index_add(x.layout, i.storage, i.layout, y.storage, y.layout, axis)?;
             native_output((output, shape()?))
@@ -62,7 +62,7 @@ cpu_kernels! { KERNELS;
         Embedding: Structured(|[input, index], OpParams::None, shape|
             select(input, index, shape()?, 0)),
         Flip: Structured(|[input], OpParams::Dims(dims), shape| {
-            let x = native_input(input);
+            let x = native_input(input)?;
             let axes = dims.iter().map(|&d| input.normalize_axis(d)).collect::<Result<Vec<_>>>()?;
             native_output((x.storage.flip(x.layout, &axes)?, shape()?))
         }),

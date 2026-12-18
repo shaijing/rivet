@@ -111,14 +111,14 @@ enum TensorRepr {
 }
 
 impl TensorRepr {
-    // A tracer preserves its primal's physical layout for metadata queries.
+    // Wrapped views preserve their layout. An IR input ends the chain without storage.
     // Data access and primitive binding check the logical representation first.
-    fn backing(&self) -> &ConcreteTensor {
+    fn backing(&self) -> std::result::Result<&ConcreteTensor, TraceId> {
         let mut repr = self;
         loop {
             match repr {
-                Self::Concrete(value) => return value,
-                Self::Tracer(t) => repr = &t.primal().0.repr,
+                Self::Concrete(value) => return Ok(value),
+                Self::Tracer(t) => repr = &t.primal().ok_or(t.frame.id)?.0.repr,
             }
         }
     }

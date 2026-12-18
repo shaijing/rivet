@@ -77,7 +77,7 @@ fn cuda_tensor_views_and_transfers() -> Result<()> {
     assert!(!t.same_storage(&c));
     assert_eq!(c.cpu()?.to_vec::<f32>()?, [1., 4., 2., 5., 3., 6.]);
     let copy = t.copy()?;
-    assert_eq!(copy.stride(), t.stride());
+    assert_eq!(copy.stride()?, t.stride()?);
     assert!(!copy.same_storage(&t));
     assert_eq!(copy.cpu()?.to_vec::<f32>()?, c.cpu()?.to_vec::<f32>()?);
     let b = Tensor::ones(2, DType::F32, &gpu)?;

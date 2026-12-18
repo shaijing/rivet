@@ -228,7 +228,7 @@ impl Tensor {
             if width - 1 > i64::MAX as usize {
                 return Err(Error::ShapeElementCountOverflow);
             }
-            let step = self.stride()[batch.len()];
+            let step = self.stride()?[batch.len()];
             let mut weights = Vec::new();
             weights
                 .try_reserve_exact(width)

@@ -18,8 +18,8 @@ fn stepped_slice_preserves_view_and_inserts_axes() -> Result<()> {
     ])?;
     assert!(view.same_storage(&input));
     assert_eq!(view.dims(), &[2, 2, 3, 1]);
-    assert_eq!(view.stride(), &[18, 6, 1, 0]);
-    assert_eq!(view.layout().start_offset(), 3);
+    assert_eq!(view.stride()?, &[18, 6, 1, 0]);
+    assert_eq!(view.layout()?.start_offset(), 3);
     assert_eq!(
         view.to_vec::<i32>()?,
         [3, 4, 5, 9, 10, 11, 21, 22, 23, 27, 28, 29]
@@ -78,7 +78,7 @@ fn slices_handle_scalar_empty_and_large_broadcast_axes() -> Result<()> {
     let huge = scalar.broadcast_as([usize::MAX])?;
     assert_eq!(huge.slice(&[Index(isize::MIN)])?.to_scalar::<u8>()?, 7);
     let tail = huge.slice(&[range(Some(-3), None, 2)])?;
-    assert_eq!(tail.stride(), &[0]);
+    assert_eq!(tail.stride()?, &[0]);
     assert_eq!(tail.to_vec::<u8>()?, [7, 7]);
     let reversed = huge.slice(&[range(None, Some(-4), -1)])?;
     assert_eq!(reversed.to_vec::<u8>()?, [7, 7, 7]);

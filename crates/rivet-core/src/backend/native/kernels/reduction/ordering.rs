@@ -352,7 +352,7 @@ fn order<T: ReduceElement + IntoCpuStorageBuffer + PartialOrd>(
 }
 
 cpu_kernels!(@bind internal_kernel OrderRows (x, dim, op, outputs, shape) {
-    let (a, l) = parts(x);
+    let (a, l) = parts(x)?;
     let (primary, indices) = a.order(l, dim, op, outputs, shape.checked_elem_count()?)?;
     let indices = indices
         .map(|i| native_output((i, shape.clone())))
@@ -361,6 +361,6 @@ cpu_kernels!(@bind internal_kernel OrderRows (x, dim, op, outputs, shape) {
 });
 
 cpu_kernels!(@bind internal_kernel ArgsortLastDim (x, descending) {
-    let (a, l) = parts(x);
+    let (a, l) = parts(x)?;
     native_output((a.argsort_last_dim(l, descending)?, x.shape().clone()))
 });

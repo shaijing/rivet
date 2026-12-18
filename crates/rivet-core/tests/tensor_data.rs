@@ -47,7 +47,7 @@ fn grids_share_strided_vectors_and_cartesian_grid_materializes() -> Result<()> {
     let b = Tensor::arange(5i32, 8, &CPU)?;
     let xy = Tensor::meshgrid(&[&a, &b], GridIndexing::XY)?;
     assert_eq!(xy[0].dims(), [3, 2]);
-    assert_eq!(xy[0].stride(), [0, 3]);
+    assert_eq!(xy[0].stride()?, [0, 3]);
     assert!(xy[0].same_storage(&a) && xy[1].same_storage(&b));
     assert_eq!(xy[0].to_vec::<i32>()?, [1, 4, 1, 4, 1, 4]);
     let ij = Tensor::cartesian_grid(&[&a, &b], GridIndexing::IJ)?;

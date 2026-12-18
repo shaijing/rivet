@@ -180,7 +180,7 @@ impl Eager<[&Tensor; 1], &[TensorIndex]> for primitives::Slice {
         {
             return this.get(normalize_index(*index, size)?);
         }
-        let (layout, reverse) = this.layout().slice_plan(indices)?;
+        let (layout, reverse) = this.layout()?.slice_plan(indices)?;
         let view = this.with_shared_storage(layout)?;
         if reverse.is_empty() {
             Ok(view)

@@ -46,7 +46,7 @@ pub fn report(id: &str, inputs: &[&Tensor], copy: bool, run: &impl Fn() -> Tenso
             " {:?} {:?} stride={:?}",
             input.dtype(),
             input.dims(),
-            input.stride()
+            input.stride().expect("benchmark input")
         );
     }
     eprintln!();

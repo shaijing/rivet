@@ -7,10 +7,10 @@ fn diagonal_preserves_storage_axis_order_and_offsets() -> Result<()> {
     let x = Tensor::arange(0i32, 24, &CPU)?.reshape([2, 3, 4])?;
     let view = x.diagonal(1, 0, 2)?;
     assert!(view.same_storage(&x));
-    assert_eq!(view.stride(), &[4, 13]);
+    assert_eq!(view.stride()?, &[4, 13]);
     assert_eq!(view.dims(), [3, 2]);
     assert_eq!(view.to_vec::<i32>()?, [1, 14, 5, 18, 9, 22]);
-    assert_eq!(view.layout(), x.diagonal(-1, 2, 0)?.layout());
+    assert_eq!(view.layout()?, x.diagonal(-1, 2, 0)?.layout()?);
     assert_eq!(x.trace(1, 0, 2)?.to_vec::<i32>()?, [15, 23, 31]);
     assert!(x.diagonal(0, 1, 1).is_err());
     assert!(x.diag(0).is_err());

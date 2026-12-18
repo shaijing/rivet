@@ -29,7 +29,7 @@ macro_rules! cpu_kernels {
                 return Ok(input.clone());
             }
             let crate::backend::native::CpuInput { storage: $x, layout: $l } =
-                crate::backend::native::adapter::native_input(input);
+                crate::backend::native::adapter::native_input(input)?;
             $(let $id = crate::OpId::$op;)?
             crate::backend::native::adapter::finish(($body)?, shape, dtype)
         });
@@ -37,9 +37,10 @@ macro_rules! cpu_kernels {
     (@typed $types:ident $op:ident Axis(|[$(($x:ident, $l:ident)),+], $axis:ident| $body:expr)) => {
         cpu_kernels!(@impl $types $op |inputs, $axis| {
             let first = inputs[0];
-            let [$(crate::backend::native::CpuInput {storage: $x, layout: $l}),+] =
-                inputs.map(crate::backend::native::adapter::native_input);
+            let [$($x),+] = inputs;
             $(
+                let crate::backend::native::CpuInput {storage: $x, layout: $l} =
+                    crate::backend::native::adapter::native_input($x)?;
                 let expanded;
                 let $l = if $l.shape() == first.shape() { $l } else {
                     expanded = $l.broadcast_as(first.shape())?;
@@ -56,9 +57,10 @@ macro_rules! cpu_kernels {
     };
     (@typed $types:ident $op:ident Point(|[$(($x:ident, $l:ident)),+] $(, $id:ident)?| $body:expr)) => {
         cpu_kernels!(@impl $types $op |inputs, (shape, dtype)| {
-            let [$(crate::backend::native::CpuInput {storage: $x, layout: $l}),+] =
-                inputs.map(crate::backend::native::adapter::native_input);
+            let [$($x),+] = inputs;
             $(
+                let crate::backend::native::CpuInput {storage: $x, layout: $l} =
+                    crate::backend::native::adapter::native_input($x)?;
                 let expanded;
                 let $l = if <crate::tensor::ops::typed::$op as crate::tensor::ops::typed::TensorOp>::BROADCAST
                     && $l.shape() != &shape {
@@ -72,7 +74,7 @@ macro_rules! cpu_kernels {
     };
     (@typed $types:ident $op:ident Reduction($fun:path $(, $arg:expr)*)) => {
         cpu_kernels!(@impl $types $op |[x], plan| {
-            let a = crate::backend::native::adapter::native_input(x);
+            let a = crate::backend::native::adapter::native_input(x)?;
             let (values, other) = $fun(a.storage, a.layout, &plan $(, $arg)*)?;
             if other.is_some() {
                 return Err(crate::Error::UnsupportedBackendOperation { op: crate::OpId::$op.name() });
@@ -83,7 +85,7 @@ macro_rules! cpu_kernels {
     };
     (@typed $types:ident $op:ident TypedPairReduction($fun:path $(, $arg:expr)*)) => {
         cpu_kernels!(@impl $types $op |[x], plan| {
-            let a = crate::backend::native::adapter::native_input(x);
+            let a = crate::backend::native::adapter::native_input(x)?;
             let values = $fun(a.storage, a.layout, &plan $(, $arg)*)?;
             crate::backend::native::adapter::finish_pair(crate::OpId::$op, values, plan.shape, x.dtype(), x.dtype())
         });
@@ -91,7 +93,7 @@ macro_rules! cpu_kernels {
     (@typed $types:ident $op:ident TypedPairAxis(|[($x:ident, $l:ident)], $axis:ident| $body:expr)) => {
         cpu_kernels!(@impl $types $op |[input], $axis| {
             let crate::backend::native::CpuInput { storage: $x, layout: $l } =
-                crate::backend::native::adapter::native_input(input);
+                crate::backend::native::adapter::native_input(input)?;
             crate::backend::native::adapter::finish_pair(crate::OpId::$op, $body?, input.shape().clone(), input.dtype(), crate::DType::I64)
         });
     };

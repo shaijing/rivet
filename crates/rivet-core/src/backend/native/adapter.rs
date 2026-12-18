@@ -3,15 +3,15 @@
 use super::CpuElement;
 use crate::{CpuStorage, DType, LayoutRef, OpId, Result, Storage, Tensor};
 
-pub(super) fn native_input(tensor: &Tensor) -> CpuInput<'_> {
-    match tensor.storage() {
+pub(super) fn native_input(tensor: &Tensor) -> Result<CpuInput<'_>> {
+    Ok(match tensor.storage()? {
         #[cfg(feature = "cuda")]
         Storage::Cuda(_) => unreachable!("CPU kernel received CUDA storage"),
         Storage::Cpu(storage) => CpuInput {
             storage,
-            layout: tensor.layout(),
+            layout: tensor.layout()?,
         },
-    }
+    })
 }
 
 pub(super) fn native_output((storage, shape): CpuOutput) -> Result<Tensor> {
@@ -20,9 +20,9 @@ pub(super) fn native_output((storage, shape): CpuOutput) -> Result<Tensor> {
 
 pub(super) type StorageResult = Result<(CpuStorage, Option<CpuStorage>)>;
 
-pub(super) fn parts(x: &Tensor) -> (&CpuStorage, LayoutRef<'_>) {
-    let input = native_input(x);
-    (input.storage, input.layout)
+pub(super) fn parts(x: &Tensor) -> Result<(&CpuStorage, LayoutRef<'_>)> {
+    let input = native_input(x)?;
+    Ok((input.storage, input.layout))
 }
 
 pub(super) fn invalid_params(id: OpId) -> crate::Error {

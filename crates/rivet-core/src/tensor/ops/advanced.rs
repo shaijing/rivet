@@ -233,11 +233,11 @@ impl<'a> Selection<'a> {
             if len != 0 && size == 0 {
                 return Err(invalid("cannot index an empty axis"));
             }
-            let source = tensor.layout().broadcast_as(batch)?;
+            let source = tensor.layout()?.broadcast_as(batch)?;
             let mut strides = vec![0; base.dims().len()];
             strides[insert..insert + batch.rank()].copy_from_slice(source.stride());
             columns.push(Column {
-                data: tensor.storage(),
+                data: tensor.storage()?,
                 layout: Layout::new(base.shape().clone(), strides, source.start_offset())?,
                 size,
                 step: layout.stride()[axis],
@@ -494,9 +494,10 @@ impl Eager<[&Tensor; 2], usize> for primitives::RepeatInterleaveCounts {
                 rhs: counts.dims().to_vec(),
             });
         }
-        let data = counts.storage();
+        let data = counts.storage()?;
+        let counts_layout = counts.layout()?;
         let lengths = || {
-            counts.strided_index().map(|i| {
+            counts_layout.strided_index().map(|i| {
                 let value = coordinate(data, i)?;
                 usize::try_from(value)
                     .map_err(|_| invalid("repeat counts must be nonnegative and representable"))
@@ -557,16 +558,16 @@ impl Eager<[&Tensor; 1], (&[i32], &[isize])> for primitives::RollDims {
             return Ok(this.clone());
         }
         let mut position = origin.clone();
-        let mut base = this.layout().start_offset()
+        let mut base = this.layout()?.start_offset()
             + origin
                 .iter()
-                .zip(this.stride())
+                .zip(this.stride()?)
                 .map(|(&i, &s)| i * s)
                 .sum::<usize>();
         let offsets = (0..this.elem_count()).map(|_| {
             let value = base;
             for axis in (0..this.rank()).rev() {
-                let step = this.stride()[axis];
+                let step = this.stride()?[axis];
                 if position[axis] == this.dims()[axis] - 1 {
                     base -= position[axis] * step;
                     position[axis] = 0;
@@ -596,9 +597,10 @@ impl Eager<[&Tensor; 2], &[TensorIndex]> for primitives::SliceAssign {
         if target.as_ref().checked_elem_count()? == 0 {
             return this.force_contiguous();
         }
+        let strides = source.stride()?;
         let reverse = reverse
             .into_iter()
-            .filter(|&dim| source.stride()[dim] != 0 && source.dims()[dim] > 1)
+            .filter(|&dim| strides[dim] != 0 && source.dims()[dim] > 1)
             .collect::<Vec<_>>();
         let source = if reverse.is_empty() {
             source
@@ -666,7 +668,7 @@ impl Eager<[&Tensor; 2], ()> for primitives::GatherNd {
     fn eager(self, [this, indexes]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
         let (batch, columns) = this.nd_columns(indexes, "gather_nd")?;
         let arrays = columns.iter().enumerate().collect::<Vec<_>>();
-        let plan = Selection::new(this.layout(), &arrays, &batch, 0)?;
+        let plan = Selection::new(this.layout()?, &arrays, &batch, 0)?;
         select(
             this,
             plan.offsets("gather_nd", false),
@@ -724,7 +726,7 @@ impl Eager<(&Tensor, &[AdvancedIndex<'_>]), ()> for primitives::AdvancedIndex {
         if !indices.iter().any(|i| matches!(i, Array(_))) {
             return this.slice(&basic);
         }
-        let (layout, reverse) = this.layout().slice_plan(&basic)?;
+        let (layout, reverse) = this.layout()?.slice_plan(&basic)?;
         let consumed = basic
             .iter()
             .filter(|i| matches!(i, Index(_) | Slice { .. }))

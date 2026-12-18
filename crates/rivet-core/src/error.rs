@@ -5,6 +5,8 @@ use crate::DType;
 pub enum Error {
     #[error("creating a tracer requires an active transform scope")]
     NoTransformScope,
+    #[error("abstract tracer {0:?} has no primal or physical layout")]
+    AbstractTracer(crate::TraceId),
     #[error("tracer {0:?} belongs to an inactive transform scope")]
     InactiveTracer(crate::TraceId),
     #[error("unresolved tracer {0:?} cannot enter eager execution or expose data")]

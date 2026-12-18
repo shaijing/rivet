@@ -21,10 +21,10 @@ fn format_error(message: impl std::fmt::Display) -> Error {
 fn bytes(x: &Tensor) -> Result<Cow<'_, [u8]>> {
     x.require_concrete()?;
     let (start, end) = x
-        .layout()
+        .layout()?
         .contiguous_offsets()
         .ok_or(Error::StorageOutOfBounds)?;
-    let storage = x.storage();
+    let storage = x.storage()?;
     let data: &[u8] = numeric_type!(x.dtype(), |T| {
         let typed = storage.as_slice::<T>()?;
         bytemuck::cast_slice(typed.get(start..end).ok_or(Error::StorageOutOfBounds)?)

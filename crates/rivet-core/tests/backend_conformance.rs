@@ -55,8 +55,8 @@ fn views_and_copies(device: &Device) -> Result<()> {
             .reshape((3, 4))?
             .to_dtype(dtype)?;
         let view = x.narrow(1, 1, 2)?.t()?;
-        assert_eq!(view.stride(), &[1, 4]);
-        assert_eq!(view.layout().start_offset(), 1);
+        assert_eq!(view.stride()?, &[1, 4]);
+        assert_eq!(view.layout()?.start_offset(), 1);
         assert!(view.same_storage(&x));
         assert!(view.to_device(device)?.same_storage(&x));
         assert!(view.to_dtype(dtype)?.same_storage(&x));

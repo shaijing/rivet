@@ -213,7 +213,7 @@ fn exclusive_axpy_scale_preserve_allocation_offsets_and_ownership() {
         exclusive.scale(0.5).unwrap();
         let output = exclusive.into_tensor();
         assert_eq!(output.storage_base_ptr(), pointer);
-        assert_eq!(output.layout().start_offset(), 1);
+        assert_eq!(output.layout().expect("concrete result").start_offset(), 1);
         check(&output, &[3.5, 5.0]);
         output
             .with_cpu_storage(|storage, _| {

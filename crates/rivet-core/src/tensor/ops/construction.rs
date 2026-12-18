@@ -171,7 +171,7 @@ impl Tensor {
             .checked_mul(self.dtype().size_in_bytes())
             .ok_or(Error::StorageOutOfBounds)?;
         Ok(Self::from_validated_parts(
-            Arc::clone(self.storage_arc()),
+            Arc::clone(self.storage_arc()?),
             layout,
             self.dtype(),
             self.device().clone(),

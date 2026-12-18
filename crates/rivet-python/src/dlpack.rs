@@ -440,7 +440,10 @@ mod tests {
                 &[1, 12, 4]
             );
             let base_pointer = base.storage_base_ptr().cast_mut().cast();
-            assert_eq!(base.storage_alignment(), rivet_core::CPU_STORAGE_ALIGNMENT);
+            assert_eq!(
+                base.storage_alignment().expect("CPU storage"),
+                rivet_core::CPU_STORAGE_ALIGNMENT
+            );
             assert_eq!(permuted.data, base_pointer);
             assert_eq!(permuted.byte_offset, 0);
             drop(permuted_capsule);

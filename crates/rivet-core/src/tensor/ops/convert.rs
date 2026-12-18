@@ -88,7 +88,7 @@ impl Eager<[&Tensor; 1], &Device> for primitives::CopyTo {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], device: &Device) -> Result<Self::Output> {
-        let storage = this.storage().to_device(this.layout(), device)?;
+        let storage = this.storage()?.to_device(this.layout()?, device)?;
         Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }
@@ -108,10 +108,10 @@ impl Eager<[&Tensor; 1], ()> for primitives::Copy {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
-        let storage = this.storage().try_clone(this.layout())?;
+        let storage = this.storage()?.try_clone(this.layout()?)?;
         Tensor::from_parts_checked(
             Arc::new(storage),
-            this.layout().to_owned(),
+            this.layout()?.to_owned(),
             this.dtype(),
             this.device().clone(),
         )
@@ -144,7 +144,7 @@ impl Eager<[&Tensor; 1], DType> for primitives::Cast {
         if dtype == this.dtype() {
             return Ok(this.clone());
         }
-        let storage = this.storage().to_dtype(this.layout(), dtype)?;
+        let storage = this.storage()?.to_dtype(this.layout()?, dtype)?;
         Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }

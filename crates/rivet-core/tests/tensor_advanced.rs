@@ -26,14 +26,17 @@ fn splitting_reordering_and_iterating_are_views() -> Result<()> {
     assert!(x.split_with_sizes(&[usize::MAX, 1], 0).is_err());
     assert!(x.narrow(0, 0, 0)?.split(1, 0)?.is_empty());
     let moved = x.movedims(&[0, -1], &[-1, 1])?;
-    assert_eq!(moved.layout(), x.permute(&[1, 2, 0])?.layout());
+    assert_eq!(moved.layout()?, x.permute(&[1, 2, 0])?.layout()?);
     assert!(moved.same_storage(&x));
-    assert_eq!(x.movedim(0, -1)?.layout(), moved.layout());
+    assert_eq!(x.movedim(0, -1)?.layout()?, moved.layout()?);
     assert_eq!(x.swap_dims(0, 1)?.dims(), [2, 3, 5]);
     assert!(x.movedims(&[1, 1], &[0, 2]).is_err());
     let expanded = x.unsqueeze_dims(&[-1, 1, 0])?;
     assert_eq!(expanded.dims(), [1, 1, 3, 2, 5, 1]);
-    assert_eq!(expanded.squeeze_dims(&[0, 1, -1, 2])?.layout(), x.layout());
+    assert_eq!(
+        expanded.squeeze_dims(&[0, 1, -1, 2])?.layout()?,
+        x.layout()?
+    );
     assert!(x.unsqueeze_dims(&[0, -5]).is_err());
     let mut rows = x.iter_dim(0)?;
     assert_eq!(rows.len(), 3);

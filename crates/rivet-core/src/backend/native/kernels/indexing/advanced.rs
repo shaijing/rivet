@@ -131,12 +131,12 @@ cpu_kernels!(@bind internal_kernel Coordinate (data, offset) {
 });
 
 cpu_kernels!(@bind internal_kernel Select<F: ExactSizeIterator<Item = Result<usize>>> (x, offsets, shape) {
-    native_output((select(native_input(x).storage, offsets)?, shape))
+    native_output((select(native_input(x)?.storage, offsets)?, shape))
 });
 
 cpu_kernels!(@bind internal_kernel Update<F: Iterator<Item = Result<usize>>> (x, offsets, source, add) {
-    let (a, l) = parts(x);
-    let (b, r) = parts(source);
+    let (a, l) = parts(x)?;
+    let (b, r) = parts(source)?;
     native_output((
         update(a, l, offsets, b, r, add)?,
         x.shape().clone(),

@@ -70,7 +70,7 @@ impl<T: LinearFloat> Matrix<T> {
         if m > LapackInt::MAX as usize || n > LapackInt::MAX as usize {
             return Err(Error::ShapeElementCountOverflow);
         }
-        let data = copy_logical(a.storage().as_slice::<T>()?, a.layout())?;
+        let data = copy_logical(a.storage()?.as_slice::<T>()?, a.layout()?)?;
         Ok(Self { m, n, data })
     }
 
@@ -104,7 +104,7 @@ macro_rules! lapack {
                 };
                 let nrhs =
                     LapackInt::try_from(cols).map_err(|_| Error::ShapeElementCountOverflow)?;
-                let mut rhs = copy_logical(b.storage().as_slice::<$t>()?, b.layout())?;
+                let mut rhs = copy_logical(b.storage()?.as_slice::<$t>()?, b.layout()?)?;
                 if n > 0 && nrhs > 0 {
                     let mut ipiv = zeros::<LapackInt>(self.n)?;
                     // SAFETY: A is n by n, B is n by nrhs and pivots has n entries.

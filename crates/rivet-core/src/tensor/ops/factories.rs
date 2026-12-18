@@ -269,11 +269,11 @@ impl Eager<&[&Tensor], GridIndexing> for primitives::Meshgrid {
             .map(|(i, x)| {
                 let axis = if xy && i < 2 { 1 - i } else { i };
                 let mut stride = vec![0; dims.len()];
-                stride[axis] = x.stride()[0];
+                stride[axis] = x.stride()?[0];
                 x.with_shared_storage(crate::Layout::new(
                     dims.clone().into(),
                     stride,
-                    x.layout().start_offset(),
+                    x.layout()?.start_offset(),
                 )?)
             })
             .collect()

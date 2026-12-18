@@ -77,7 +77,7 @@ impl CompiledNormalize {
         let decoded = sample.into_decoded()?;
         let input = &decoded.image;
         if let [height, width, 3] = *input.dims()
-            && let [row_stride, 3, 1] = *input.stride()
+            && let [row_stride, 3, 1] = *input.stride()?
             && input.dtype() == DType::U8
         {
             let row_len = width.checked_mul(3).ok_or(Error::StorageOutOfBounds)?;

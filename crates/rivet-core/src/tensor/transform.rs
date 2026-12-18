@@ -28,6 +28,7 @@ pub enum TransformKind {
     Vjp,
     Vmap,
     Jit,
+    Ir,
 }
 
 /// A snapshot of one invocation. Nested invocations of the same kind have distinct IDs.
@@ -42,6 +43,7 @@ struct Entry {
     frame: TransformFrame,
     // Nonzero only during Taylor propagation.
     order: usize,
+    next_ir_value: usize,
 }
 
 thread_local! {
@@ -84,15 +86,43 @@ impl TransformContext {
             id: TraceId::fresh(),
             kind,
         };
-        STACK.with_borrow_mut(|stack| stack.push(Entry { frame, order }));
+        STACK.with_borrow_mut(|stack| {
+            stack.push(Entry {
+                frame,
+                order,
+                next_ir_value: 0,
+            })
+        });
         let _restore = Restore::Pop;
         run(frame)
     }
 
+    // Values are local to a single invocation. A nested trace has its own numbering.
+    pub(super) fn new_ir_value() -> crate::Result<(TransformFrame, usize)> {
+        STACK.with_borrow_mut(|stack| {
+            let entry = stack.last_mut().ok_or(crate::Error::NoTransformScope)?;
+            if entry.frame.kind != TransformKind::Ir {
+                return Err(crate::Error::InvalidArgument {
+                    op: "abstract_tracer",
+                    reason: "expected an active IR scope",
+                });
+            }
+            let value = entry.next_ir_value;
+            entry.next_ir_value = value
+                .checked_add(1)
+                .ok_or(crate::Error::StorageOutOfBounds)?;
+            Ok((entry.frame, value))
+        })
+    }
+
     pub(super) fn staging() -> bool {
         STACK.with_borrow(|s| {
-            s.iter()
-                .any(|e| matches!(e.frame.kind, TransformKind::Vmap | TransformKind::Jit))
+            s.iter().any(|e| {
+                matches!(
+                    e.frame.kind,
+                    TransformKind::Vmap | TransformKind::Jit | TransformKind::Ir
+                )
+            })
         })
     }
 

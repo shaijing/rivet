@@ -1,7 +1,7 @@
 use crate::CpuStorageRef;
 use crate::Storage;
 use crate::tensor::ops::Eager;
-use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId};
+use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId, TensorRepr};
 use crate::{DType, Error, LayoutRef, Result, TensorElement};
 use crate::{bind, primitives};
 use std::sync::Arc;
@@ -29,7 +29,7 @@ impl Tensor {
         if !self.device().is_cpu() {
             return Err(Error::UnsupportedBackendOperation { op: "cpu_view" });
         }
-        let layout = self.layout();
+        let layout = self.layout()?;
         let elements = layout.checked_elem_count()?;
         let byte_offset = if elements == 0 {
             0
@@ -69,7 +69,7 @@ impl Tensor {
     /// This does not rule out `Tensor::clone()` aliases of this same handle;
     /// use [`Self::is_uniquely_owned`] for the complete ownership predicate.
     pub fn is_storage_unique(&self) -> bool {
-        !self.is_tracer() && Arc::strong_count(self.storage_arc()) == 1
+        matches!(&self.0.repr,TensorRepr::Concrete(v) if Arc::strong_count(&v.storage)==1)
     }
 
     /// Returns whether this handle and its backing storage are both unique.
@@ -87,7 +87,7 @@ impl Tensor {
     /// so a concurrent clone or a view alias cannot pass a check-then-transfer
     /// race. Read-only or otherwise non-transferable storage is also rejected.
     pub fn try_into_exclusive(self) -> std::result::Result<ExclusiveTensor, Self> {
-        if self.is_tracer() || !self.storage().can_transfer_exclusively() {
+        if !matches!(&self.0.repr,TensorRepr::Concrete(v) if v.storage.can_transfer_exclusively()) {
             return Err(self);
         }
 
@@ -114,8 +114,9 @@ impl Tensor {
         &self.spec().device
     }
 
-    pub fn layout(&self) -> LayoutRef<'_> {
-        self.0.repr.backing().layout(self.spec())
+    /// The physical view is undefined for abstract inputs, even under nested transforms.
+    pub fn layout(&self) -> Result<LayoutRef<'_>> {
+        self.backing().map(|value| value.layout(self.spec()))
     }
 
     pub fn shape(&self) -> &crate::Shape {
@@ -134,8 +135,8 @@ impl Tensor {
         })
     }
 
-    pub fn stride(&self) -> &[usize] {
-        self.layout().stride()
+    pub fn stride(&self) -> Result<&[usize]> {
+        Ok(self.layout()?.stride())
     }
 
     pub fn rank(&self) -> usize {
@@ -155,24 +156,23 @@ impl Tensor {
     /// Number of bytes in the backing allocation, including bytes outside a
     /// view's logical region.
     pub fn storage_bytes(&self) -> usize {
-        self.storage()
-            .len()
+        self.storage_len()
             .saturating_mul(self.dtype().size_in_bytes())
     }
 
     /// Number of elements in the backing allocation, including elements
-    /// outside this view's logical region.
+    /// outside this view's logical region. Abstract tensors have no allocation.
     pub fn storage_len(&self) -> usize {
-        self.storage().len()
+        self.0.repr.backing().map_or(0, |v| v.storage.len())
     }
 
     /// Observe backing identity and liveness without retaining the allocation.
     /// Views return a weak reference to the same storage. Tracers return an empty weak reference.
     pub fn weak_storage(&self) -> std::sync::Weak<Storage> {
-        if self.is_tracer() {
-            return std::sync::Weak::new();
+        match &self.0.repr {
+            TensorRepr::Concrete(v) => Arc::downgrade(&v.storage),
+            TensorRepr::Tracer(_) => std::sync::Weak::new(),
         }
-        Arc::downgrade(self.storage_arc())
     }
 
     /// Returns the host allocation base address, or null for CUDA storage or tracers.
@@ -180,46 +180,53 @@ impl Tensor {
     /// The pointer is valid only while this tensor keeps the backing storage
     /// alive. For an empty storage it is dangling and must not be dereferenced.
     pub fn storage_base_ptr(&self) -> *const u8 {
-        if self.is_tracer() {
-            return std::ptr::null();
+        match &self.0.repr {
+            TensorRepr::Concrete(v) => v.storage.base_ptr(),
+            TensorRepr::Tracer(_) => std::ptr::null(),
         }
-        self.storage().base_ptr()
     }
 
     /// Returns the alignment guaranteed for the backing allocation.
-    pub fn storage_alignment(&self) -> usize {
-        self.storage().base_alignment()
+    pub fn storage_alignment(&self) -> Result<usize> {
+        Ok(self.backing()?.storage.base_alignment())
     }
 
     /// Returns the guaranteed alignment of this view's first logical element.
     /// A non-zero view offset can reduce alignment even when its backing
     /// allocation remains highly aligned.
     pub fn effective_alignment(&self) -> Result<usize> {
-        self.storage().effective_alignment(self.layout())
+        let value = self.backing()?;
+        value.storage.effective_alignment(value.layout(self.spec()))
     }
 
     /// Returns whether two tensor handles refer to the same backing storage.
     pub fn same_storage(&self, other: &Self) -> bool {
-        Arc::ptr_eq(self.storage_arc(), other.storage_arc())
+        matches!((self.0.repr.backing(),other.0.repr.backing()),(Ok(a),Ok(b)) if Arc::ptr_eq(&a.storage,&b.storage))
     }
 
     pub fn is_contiguous(&self) -> bool {
-        self.layout().is_contiguous()
+        self.0
+            .repr
+            .backing()
+            .is_ok_and(|v| v.layout(self.spec()).is_contiguous())
     }
 
     pub fn is_fortran_contiguous(&self) -> bool {
-        self.layout().is_fortran_contiguous()
+        self.0
+            .repr
+            .backing()
+            .is_ok_and(|v| v.layout(self.spec()).is_fortran_contiguous())
     }
 
-    pub fn strided_index(&self) -> crate::StridedIndex<'_> {
-        self.layout().strided_index()
+    pub fn strided_index(&self) -> Result<crate::StridedIndex<'_>> {
+        Ok(self.layout()?.strided_index())
     }
 
     /// Extracts values in logical row-major order, independent of the view's
     /// physical storage order.
     pub fn to_vec<T: TensorElement>(&self) -> Result<Vec<T>> {
         self.require_concrete()?;
-        logical_values(self.storage().as_slice::<T>()?, self.layout())
+        logical_values(self.storage()?.as_slice::<T>()?, self.layout()?)
     }
 
     /// Visits values in logical row-major order without allocating a second
@@ -242,9 +249,9 @@ impl Tensor {
         f: impl FnOnce(CpuStorageRef<'_>, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
         self.require_concrete()?;
-        let storage = self.storage();
+        let storage = self.storage()?;
         match storage {
-            Storage::Cpu(storage) => f(storage.as_ref(), self.layout()),
+            Storage::Cpu(storage) => f(storage.as_ref(), self.layout()?),
             #[cfg(feature = "cuda")]
             Storage::Cuda(_) => Err(Error::UnsupportedBackendOperation {
                 op: "with_cpu_storage",
@@ -266,15 +273,15 @@ impl Tensor {
             return Err(Error::StorageOutOfBounds);
         }
         let physical_index = self
-            .layout()
+            .layout()?
             .start_offset()
             .checked_add(
                 index
-                    .checked_mul(self.stride()[0])
+                    .checked_mul(self.stride()?[0])
                     .ok_or(Error::StorageOutOfBounds)?,
             )
             .ok_or(Error::StorageOutOfBounds)?;
-        self.storage()
+        self.storage()?
             .as_slice::<T>()?
             .get(physical_index)
             .copied()
@@ -366,15 +373,26 @@ impl Tensor {
         f: impl FnOnce(&Storage, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
         self.require_concrete()?;
-        f(self.storage(), self.layout())
+        f(self.storage()?, self.layout()?)
     }
 
-    pub(super) fn storage_arc(&self) -> &Arc<Storage> {
-        &self.0.repr.backing().storage
+    fn backing(&self) -> Result<&crate::tensor::ConcreteTensor> {
+        self.0.repr.backing().map_err(|id| {
+            if crate::TransformContext::contains(id) {
+                Error::AbstractTracer(id)
+            } else {
+                Error::InactiveTracer(id)
+            }
+        })
     }
 
-    pub(crate) fn storage(&self) -> &Storage {
-        self.storage_arc()
+    pub(super) fn storage_arc(&self) -> Result<&Arc<Storage>> {
+        self.require_concrete()?;
+        Ok(&self.backing()?.storage)
+    }
+
+    pub(crate) fn storage(&self) -> Result<&Storage> {
+        Ok(self.storage_arc()?.as_ref())
     }
 }
 

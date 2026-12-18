@@ -21,7 +21,7 @@ macro_rules! linear {
 pub(crate) use linear;
 
 fn input<T: TensorElement>(tensor: &Tensor) -> Result<Input<'_, T>> {
-    Input::new(tensor.storage().as_slice()?, tensor.layout())
+    Input::new(tensor.storage()?.as_slice()?, tensor.layout()?)
 }
 
 pub(super) fn finish<T: LinearFloat>(
@@ -39,7 +39,7 @@ pub(crate) fn broadcast_matmul(lhs_tensor: &Tensor, rhs: &Tensor, shape: Shape) 
     if shape.dims().contains(&0) || depth == 0 {
         return Tensor::zeros(shape, lhs_tensor.dtype(), lhs_tensor.device());
     }
-    if crate::backend::native::adapter::native_input(lhs_tensor)
+    if crate::backend::native::adapter::native_input(lhs_tensor)?
         .storage
         .matmul_requires_f32(depth)
     {
@@ -54,9 +54,9 @@ pub(crate) fn broadcast_matmul(lhs_tensor: &Tensor, rhs: &Tensor, shape: Shape) 
     let lhs = expand_matrix(lhs_tensor, batch)?;
     let rhs = expand_matrix(rhs, batch)?;
     if let (Storage::Cpu(CpuStorage::F16(a)), Storage::Cpu(CpuStorage::F16(b))) =
-        (lhs.storage(), rhs.storage())
+        (lhs.storage()?, rhs.storage()?)
     {
-        let output = f16_batched(a, lhs.layout(), b, rhs.layout())?;
+        let output = f16_batched(a, lhs.layout()?, b, rhs.layout()?)?;
         return crate::backend::native::adapter::native_output((CpuStorage::F16(output), shape));
     }
     linear!(lhs.dtype(), "broadcast_matmul", batched, &lhs, &rhs, shape)

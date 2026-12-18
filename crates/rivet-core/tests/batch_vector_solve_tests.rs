@@ -33,7 +33,7 @@ fn guarded(v: &[f64], shape: impl Into<Shape>, dtype: DType) -> (Tensor, *const 
 }
 fn check_guards(out: &Tensor, pointer: *const u8) {
     assert_eq!(out.storage_base_ptr(), pointer);
-    assert_eq!(out.layout().start_offset(), 1);
+    assert_eq!(out.layout().expect("concrete result").start_offset(), 1);
     out.with_cpu_storage(|s, _| {
         match s {
             CpuStorageRef::F32(v) => {

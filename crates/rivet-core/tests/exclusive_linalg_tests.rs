@@ -49,7 +49,10 @@ fn finish(out: ExclusiveTensor, pointer: *const u8, offset: usize, expected: &[f
         pointer,
         "output allocation was replaced"
     );
-    assert_eq!(out.layout().start_offset(), offset);
+    assert_eq!(
+        out.layout().expect("concrete result").start_offset(),
+        offset
+    );
     check(&out, expected);
     out.with_cpu_storage(|storage, _| {
         match storage {

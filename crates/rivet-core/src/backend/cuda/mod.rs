@@ -327,10 +327,10 @@ impl CudaStorage {
         Ok(out)
     }
     fn dense(x: &Tensor) -> Result<Self> {
-        let Storage::Cuda(gpu) = x.storage() else {
+        let Storage::Cuda(gpu) = x.storage()? else {
             return Err(Error::DeviceMismatch);
         };
-        gpu.logical(x.layout())
+        gpu.logical(x.layout()?)
     }
     fn logical(&self, layout: LayoutRef<'_>) -> Result<Self> {
         if layout.contiguous_offsets() == Some((0, self.len)) {

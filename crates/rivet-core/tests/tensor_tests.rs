@@ -112,7 +112,7 @@ fn tensor_views_preserve_logical_order() {
         .permute(&[2, 0, 1])
         .unwrap();
     assert_eq!(chw.dims(), &[4, 2, 3]);
-    assert_eq!(chw.stride(), &[1, 12, 4]);
+    assert_eq!(chw.stride().expect("concrete tensor"), &[1, 12, 4]);
 
     let narrow = tensor.narrow(1, 1, 1).unwrap();
     assert_eq!(narrow.to_vec::<u8>().unwrap(), vec![1, 4]);
@@ -289,7 +289,7 @@ fn strict_binary_ops_and_scalar_ops_are_layout_aware() {
     let transposed = base.transpose(0, 1).unwrap();
     let result = transposed.add(&transposed).unwrap();
     assert!(result.is_contiguous());
-    assert_eq!(result.layout().start_offset(), 0);
+    assert_eq!(result.layout().expect("concrete tensor").start_offset(), 0);
     assert_eq!(
         result.to_vec::<f32>().unwrap(),
         vec![2.0, 8.0, 4.0, 10.0, 6.0, 12.0]
@@ -490,22 +490,22 @@ fn get_preserves_strides_and_offsets_on_non_contiguous_views() -> rivet_core::Re
     let row = view.get(1)?;
     assert!(row.same_storage(&source));
     assert_eq!(row.dims(), &[2, 3]);
-    assert_eq!(row.stride(), &[1, 4]);
-    assert_eq!(row.layout().start_offset(), 13);
+    assert_eq!(row.stride()?, &[1, 4]);
+    assert_eq!(row.layout()?.start_offset(), 13);
     assert_eq!(row.to_vec::<u8>()?, [13, 17, 21, 14, 18, 22]);
     assert!(matches!(view.get(2), Err(Error::InvalidNarrow { .. })));
 
     let broadcast = row.narrow(0, 1, 1)?.broadcast_as([4, 2, 3])?;
     let repeated = broadcast.get(3)?;
     assert!(repeated.same_storage(&source));
-    assert_eq!(repeated.stride(), &[0, 4]);
-    assert_eq!(repeated.layout().start_offset(), 14);
+    assert_eq!(repeated.stride()?, &[0, 4]);
+    assert_eq!(repeated.layout()?.start_offset(), 14);
     assert_eq!(repeated.to_vec::<u8>()?, [14, 18, 22, 14, 18, 22]);
 
     let empty = view.narrow(1, 0, 0)?.get(1)?;
     assert!(empty.same_storage(&source));
     assert_eq!(empty.dims(), &[0, 3]);
-    assert_eq!(empty.stride(), &[1, 4]);
+    assert_eq!(empty.stride()?, &[1, 4]);
     assert!(empty.to_vec::<u8>()?.is_empty());
 
     let scalar = row.get(1)?.get(0)?;
@@ -640,7 +640,13 @@ fn phase1_view_composition_preserves_logical_order_and_storage_contracts() {
 
     let offset = tensor.narrow(0, 1, 1).unwrap();
     let forced_offset = offset.force_contiguous().unwrap();
-    assert_eq!(forced_offset.layout().start_offset(), 0);
+    assert_eq!(
+        forced_offset
+            .layout()
+            .expect("concrete tensor")
+            .start_offset(),
+        0
+    );
     assert!(!forced_offset.same_storage(&offset));
     assert_eq!(
         forced_offset.to_vec::<u8>().unwrap(),
@@ -897,7 +903,10 @@ fn phase_gemm_rank2_f32_produces_fresh_contiguous_output() {
     let offset_lhs = offset_base.narrow(0, 1, 2).unwrap();
     let offset_rhs =
         Tensor::from_vec(vec![1.0f32, 0.0, 0.0, 1.0, 1.0, 1.0], (3, 2), &Device::Cpu).unwrap();
-    assert_eq!(offset_lhs.storage_alignment(), CPU_STORAGE_ALIGNMENT);
+    assert_eq!(
+        offset_lhs.storage_alignment().expect("concrete tensor"),
+        CPU_STORAGE_ALIGNMENT
+    );
     assert_eq!(offset_lhs.effective_alignment().unwrap(), 4);
     assert_eq!(
         offset_lhs.storage_base_ptr(),
@@ -1327,7 +1336,7 @@ fn phase3_unfold_flip_and_padding_preserve_index_contracts() {
     let tensor = Tensor::from_vec((0u8..6).collect(), (2, 3), &Device::Cpu).unwrap();
     let windows = tensor.unfold(1, 2, 1).unwrap();
     assert_eq!(windows.dims(), &[2, 2, 2]);
-    assert_eq!(windows.stride(), &[3, 1, 1]);
+    assert_eq!(windows.stride().expect("concrete tensor"), &[3, 1, 1]);
     assert!(windows.same_storage(&tensor));
     assert_eq!(windows.to_vec::<u8>().unwrap(), [0, 1, 1, 2, 3, 4, 4, 5]);
     assert!(matches!(

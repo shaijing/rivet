@@ -40,7 +40,7 @@ impl Eager<[&Tensor; 1], (usize, usize, usize)> for primitives::Unfold {
         [this]: [&Tensor; 1],
         (dim, size, step): (usize, usize, usize),
     ) -> Result<Self::Output> {
-        this.with_shared_storage(this.layout().unfold(dim, size, step)?)
+        this.with_shared_storage(this.layout()?.unfold(dim, size, step)?)
     }
 }
 

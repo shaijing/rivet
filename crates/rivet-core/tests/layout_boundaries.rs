@@ -140,7 +140,7 @@ fn empty_tensor_past_storage_can_be_read_copied_and_exported() -> Result<()> {
     use rivet_core::{DType, Device, Tensor};
     let source = Tensor::ones((2, 3), DType::I32, &Device::Cpu)?;
     let empty = source.narrow(0, 2, 0)?.transpose(0, 1)?.get(1)?;
-    assert!(empty.layout().start_offset() > source.storage_len());
+    assert!(empty.layout()?.start_offset() > source.storage_len());
     assert!(empty.same_storage(&source));
     assert_eq!(empty.cpu_view()?.byte_offset, 0);
     assert!(empty.to_vec::<i32>()?.is_empty());

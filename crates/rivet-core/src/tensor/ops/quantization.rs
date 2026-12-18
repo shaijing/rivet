@@ -91,7 +91,7 @@ impl Groups {
 
     // Visit runs of a single channel in logical order for any input layout.
     fn visit(&self, x: &Tensor, mut f: impl FnMut(usize, usize) -> Result<()>) -> Result<()> {
-        let mut indices = x.strided_index();
+        let mut indices = x.strided_index()?;
         for _ in 0..self.outer {
             for channel in 0..self.channels {
                 for i in indices.by_ref().take(self.inner) {

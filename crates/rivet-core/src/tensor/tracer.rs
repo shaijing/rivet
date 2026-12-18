@@ -1,7 +1,7 @@
-//! A tracer wraps a primal without copying its allocation. Each layer belongs
+//! Tracers can wrap a primal or represent an abstract IR value. Each layer belongs
 //! to one transformation invocation, even for repeated transformations.
 use super::{Tensor, Tensor_, TensorId, TensorRepr, TransformContext, TransformFrame};
-use crate::{Error, Result};
+use crate::{Error, Result, TensorSpec};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -15,13 +15,21 @@ pub(super) enum TraceValue {
     Unresolved(Tensor),
     Ad(Tensor, super::ad::Tangent),
     Jet(super::ad::JetTracer),
+    Ir(IrTracer),
+}
+
+/// Index into the owning frame's values. No storage or compiler handles.
+#[derive(Debug)]
+pub(super) struct IrTracer {
+    value: usize,
 }
 
 impl Tracer {
-    pub(super) fn primal(&self) -> &Tensor {
+    pub(super) fn primal(&self) -> Option<&Tensor> {
         match &self.value {
-            TraceValue::Unresolved(x) | TraceValue::Ad(x, _) => x,
-            TraceValue::Jet(jet) => &jet.primal,
+            TraceValue::Unresolved(x) | TraceValue::Ad(x, _) => Some(x),
+            TraceValue::Jet(jet) => Some(&jet.primal),
+            TraceValue::Ir(_) => None,
         }
     }
 }
@@ -39,14 +47,46 @@ impl Tensor {
                 return Err(Error::InactiveTracer(previous.id));
             }
         }
-        Ok(Self(Arc::new(Tensor_ {
+        Ok(Self::from_trace(
+            frame,
+            self.spec().clone(),
+            TraceValue::Unresolved(self.clone()),
+        ))
+    }
+
+    pub(super) fn from_trace(frame: TransformFrame, spec: TensorSpec, value: TraceValue) -> Self {
+        Self(Arc::new(Tensor_ {
             id: TensorId::new(),
-            spec: self.spec().clone(),
-            repr: TensorRepr::Tracer(Tracer {
-                frame,
-                value: TraceValue::Unresolved(self.clone()),
-            }),
-        })))
+            spec,
+            repr: TensorRepr::Tracer(Tracer { frame, value }),
+        }))
+    }
+
+    /// Create a storage-free input in the current IR scope.
+    pub fn abstract_tracer(spec: TensorSpec) -> Result<Self> {
+        spec.shape.checked_elem_count()?;
+        let (frame, value) = TransformContext::new_ir_value()?;
+        Ok(Self::from_trace(
+            frame,
+            spec,
+            TraceValue::Ir(IrTracer { value }),
+        ))
+    }
+
+    /// The current layer's frame-local IR value number, if any.
+    pub fn ir_value_id(&self) -> Option<usize> {
+        match &self.0.repr {
+            TensorRepr::Tracer(Tracer {
+                value: TraceValue::Ir(ir),
+                ..
+            }) => Some(ir.value),
+            _ => None,
+        }
+    }
+
+    /// True also for transformation layers wrapping a storage-free input.
+    pub fn is_abstract(&self) -> bool {
+        self.0.repr.backing().is_err()
     }
 
     #[inline]
@@ -66,7 +106,9 @@ impl Tensor {
     pub fn primal(&self) -> Result<&Self> {
         match &self.0.repr {
             TensorRepr::Concrete(_) => Ok(self),
-            TensorRepr::Tracer(t) if Some(t.frame) == TransformContext::current() => Ok(t.primal()),
+            TensorRepr::Tracer(t) if Some(t.frame) == TransformContext::current() => {
+                t.primal().ok_or(Error::AbstractTracer(t.frame.id))
+            }
             TensorRepr::Tracer(t) if TransformContext::contains(t.frame.id) => Ok(self),
             TensorRepr::Tracer(t) => Err(Error::InactiveTracer(t.frame.id)),
         }

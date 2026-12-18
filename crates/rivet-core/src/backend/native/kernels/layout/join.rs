@@ -9,7 +9,7 @@ cpu_kernels! { KERNELS;
 }
 
 fn join(inputs: &[&Tensor], shape: Shape, axis: usize) -> Result<Tensor> {
-    let first = native_input(inputs[0]);
+    let first = native_input(inputs[0])?;
     let operands = inputs.iter().map(|x| native_input(x));
     let output = first.storage.join(operands, &shape, axis)?;
     native_output((output, shape))
@@ -20,7 +20,7 @@ impl CpuStorage {
     // runs need a temporary list of typed inputs for the repeated passes.
     fn join<'a>(
         &self,
-        inputs: impl ExactSizeIterator<Item = crate::backend::native::CpuInput<'a>>,
+        inputs: impl ExactSizeIterator<Item = Result<crate::backend::native::CpuInput<'a>>>,
         output_shape: &Shape,
         dim: usize,
     ) -> Result<Self> {
@@ -28,6 +28,7 @@ impl CpuStorage {
             ($variant:ident,$ty:ty) => {{
                 let mut builder = AlignedBufferBuilder::new(output_shape.checked_elem_count()?)?;
                 let mut typed = inputs.map(|input| {
+                    let input = input?;
                     let Self::$variant(values) = input.storage else {
                         return Err(Error::DTypeMismatch {
                             lhs: self.dtype(),

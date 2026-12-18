@@ -20,7 +20,7 @@ fn small_slices_retain_the_source_until_the_last_alias_is_released() -> Result<(
     assert!(tiny.to_device(&Device::Cpu)?.same_storage(&tiny));
     let copy = tiny.copy()?;
     assert!(!copy.same_storage(&tiny));
-    assert_eq!(copy.layout(), tiny.layout());
+    assert_eq!(copy.layout()?, tiny.layout()?);
     assert_eq!(copy.storage_bytes(), tiny.storage_bytes());
     let compact = tiny.contiguous()?;
     assert_eq!(compact.storage_bytes(), 8);
@@ -38,9 +38,9 @@ fn small_slices_retain_the_source_until_the_last_alias_is_released() -> Result<(
 fn layout_borrows_the_spec_and_preserves_offsets_across_ownership_changes() -> Result<()> {
     let source = Tensor::arange(0i32, 12, &Device::Cpu)?.reshape((3, 4))?;
     let view = source.narrow(0, 1, 2)?.transpose(0, 1)?;
-    let layout: rivet_core::LayoutRef<'_> = view.layout();
+    let layout: rivet_core::LayoutRef<'_> = view.layout()?;
     assert!(std::ptr::eq(layout.shape(), &view.spec().shape));
-    assert!(std::ptr::eq(layout.stride(), view.stride()));
+    assert!(std::ptr::eq(layout.stride(), view.stride()?));
     assert_eq!(layout.dims(), &[4, 2]);
     assert_eq!(layout.stride(), &[1, 4]);
     assert_eq!(layout.start_offset(), 4);
@@ -55,10 +55,10 @@ fn layout_borrows_the_spec_and_preserves_offsets_across_ownership_changes() -> R
         .try_into_exclusive()
         .expect_err("source aliases the view");
     assert_eq!(view.id(), id);
-    assert_eq!(view.layout(), owned.as_ref());
+    assert_eq!(view.layout()?, owned.as_ref());
     drop(source);
     let shape_ptr = view.dims().as_ptr();
-    let stride_ptr = view.stride().as_ptr();
+    let stride_ptr = view.stride()?.as_ptr();
     let storage_ptr = view.storage_base_ptr();
     let exclusive = view.try_into_exclusive().expect("sole owner");
     assert_eq!(exclusive.layout(), owned.as_ref());
@@ -72,8 +72,8 @@ fn layout_borrows_the_spec_and_preserves_offsets_across_ownership_changes() -> R
     assert_ne!(restored.id(), id);
     assert_eq!(restored.storage_base_ptr(), storage_ptr);
     assert_eq!(restored.dims().as_ptr(), shape_ptr);
-    assert_eq!(restored.stride().as_ptr(), stride_ptr);
-    assert_eq!(restored.layout(), owned.as_ref());
+    assert_eq!(restored.stride()?.as_ptr(), stride_ptr);
+    assert_eq!(restored.layout()?, owned.as_ref());
     assert_eq!(restored.to_vec::<i32>()?, [4, 8, 5, 9, 6, 10, 7, 11]);
     let (storage, physical, spec) = restored
         .try_into_exclusive()

@@ -43,7 +43,7 @@ fn empty_views_preserve_storage_and_infer_only_with_nonzero_known_product() -> R
     assert!(!empty.is_contiguous());
     let view = empty.view_infer(&[2, -1, 3])?;
     assert!(view.same_storage(&x));
-    assert_eq!(view.layout().start_offset(), 6);
+    assert_eq!(view.layout()?.start_offset(), 6);
     assert_eq!(view.dims(), &[2, 0, 3]);
     assert!(matches!(
         empty.reshape_infer(&[-1, 0]),
@@ -60,21 +60,21 @@ fn empty_views_preserve_storage_and_infer_only_with_nonzero_known_product() -> R
 fn views_can_merge_and_split_runs_without_crossing_row_gaps() -> Result<()> {
     let x = Tensor::arange(0i32, 40, &Device::Cpu)?.reshape((2, 5, 4))?;
     let crop = x.narrow(1, 1, 3)?;
-    assert_eq!(crop.reshape(crop.shape())?.layout(), crop.layout());
+    assert_eq!(crop.reshape(crop.shape())?.layout()?, crop.layout()?);
     let merged = crop.view((2, 12))?;
     assert!(merged.same_storage(&x));
-    assert_eq!(merged.stride(), &[20, 1]);
-    assert_eq!(merged.layout().start_offset(), 4);
+    assert_eq!(merged.stride()?, &[20, 1]);
+    assert_eq!(merged.layout()?.start_offset(), 4);
     let split = merged.view_infer(&[1, 2, 1, -1, 2, 1])?;
     assert_eq!(split.dims(), &[1, 2, 1, 6, 2, 1]);
     assert_eq!(split.to_vec::<i32>()?, crop.to_vec::<i32>()?);
-    assert_eq!(split.view((2, 3, 4))?.layout(), crop.layout());
+    assert_eq!(split.view((2, 3, 4))?.layout()?, crop.layout()?);
     assert!(matches!(crop.view((4, 6)), Err(Error::IncompatibleView)));
 
     let every_fourth = x.get_on_dim(2, 2)?;
     let strided = every_fourth.reshape((5, 2))?;
     assert!(strided.same_storage(&x));
-    assert_eq!(strided.stride(), &[8, 4]);
+    assert_eq!(strided.stride()?, &[8, 4]);
     assert_eq!(strided.to_vec::<i32>()?, every_fourth.to_vec::<i32>()?);
     Ok(())
 }
@@ -98,7 +98,7 @@ fn incompatible_transposes_broadcasts_and_windows_copy_in_logical_order() -> Res
         assert_eq!(flat.to_vec::<i32>()?, source.to_vec::<i32>()?);
     }
     let repeated = x.get(3)?.broadcast_as((2, 3))?.view(6)?;
-    assert_eq!(repeated.stride(), &[0]);
+    assert_eq!(repeated.stride()?, &[0]);
     assert_eq!(repeated.to_vec::<i32>()?, [3; 6]);
     assert!(x.unfold(0, 3, 3)?.view(6)?.same_storage(&x));
     Ok(())
