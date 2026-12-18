@@ -231,7 +231,7 @@ impl JvpRule<p::GridSample2d, [&Tensor; 2], GridSampleOptions> for Custom {
 }
 
 // The convolution is bilinear in (input, weight). Include the bias once,
-// on the j=0 term whose binomial weight is one.
+// per degree, including degrees where only the bias varies.
 macro_rules! conv_series {
     ($id:ident,$n:literal) => {
         impl JetRule<p::$id, (&Tensor, &Tensor, Option<&Tensor>), ConvOptions<$n>> for Recurrence {
@@ -243,21 +243,36 @@ macro_rules! conv_series {
                 k: usize,
             ) -> Result<Tensor> {
                 Context::with_parent(|| {
-                    let x = jet::values(x, f, k)?;
-                    let w = jet::values(w, f, k)?;
-                    let b = b.map(|t| jet::values(t, f, k)).transpose()?;
-                    let mut out = Vec::with_capacity(k + 1);
-                    for n in 0..=k {
-                        out.push(jet::recurrences::convolution(n, 0, |j| {
-                            let bias = if j == 0 {
-                                b.as_ref().map(|row| &row[n])
+                    let x = jet::Polynomial::read(x, f, k);
+                    let w = jet::Polynomial::read(w, f, k);
+                    let b = b.map(|v| jet::split(v, f));
+                    let mut out =
+                        jet::Polynomial::new(bind(op, (&x.base, &w.base, b.map(|v| v.0)), a)?);
+                    for n in 1..=k {
+                        let mut bias = b.and_then(|(_, ts)| ts.term(n - 1));
+                        let mut coeff = None;
+                        for j in 0..=n {
+                            if let (Some(u), Some(v)) = (x.get(j), w.get(n - j)) {
+                                jet::recurrences::accumulate(
+                                    &mut coeff,
+                                    bind(op, (u, v, bias.take()), a)?,
+                                )?;
+                            }
+                        }
+                        if let Some(db) = bias {
+                            let rank = out.base.rank();
+                            let c = if a.layout == SpatialLayout::ChannelsFirst {
+                                rank - $n - 1
                             } else {
-                                None
+                                rank - 1
                             };
-                            bind(op, (&x[j], &w[n - j], bias), a)
-                        })?);
+                            let mut dims = vec![1; rank];
+                            dims[c] = out.base.dim(c)?;
+                            coeff = Some(db.reshape(dims)?.broadcast_as(out.base.shape())?);
+                        }
+                        out.terms.push(coeff);
                     }
-                    jet::attach(out, f)
+                    out.finish(f)
                 })
             }
         }
@@ -277,14 +292,12 @@ impl JetRule<p::Stft, (&Tensor, Option<&Tensor>), StftOptions> for Recurrence {
         k: usize,
     ) -> Result<Tensor> {
         Context::with_parent(|| {
-            let x = jet::values(x, f, k)?;
-            let out = match window {
-                Some(w) if w.trace_frame() == Some(f) => {
-                    jet::bilinear(&x, &jet::values(w, f, k)?, |v, h| v.stft(a, Some(h)))?
-                }
-                _ => x.iter().map(|v| v.stft(a, window)).collect::<Result<_>>()?,
-            };
-            jet::attach(out, f)
+            if let Some(w) = window {
+                jet::product(x, w, f, k, |v, h| v.stft(a, Some(h)))
+            } else {
+                let (base, terms) = jet::split(x, f);
+                terms.map(base.stft(a, None)?, f, |v| v.stft(a, None))
+            }
         })
     }
 }
@@ -302,12 +315,9 @@ taylor!(GridSample2d(2, GridSampleOptions), |[x, g], a, z, f, k| {
     } else {
         Context::with_parent(|| {
             let coords = jet::split(g, f).0;
-            let xs = jet::values(x, f, k)?;
-            let ds = xs[1..]
-                .iter()
-                .map(|v| v.grid_sample_2d(coords, a))
-                .collect::<Result<_>>()?;
-            jet::lift(z.clone(), ds, f)
+            jet::split(x, f)
+                .1
+                .map(z.clone(), f, |v| v.grid_sample_2d(coords, a))
         })
     }
 });

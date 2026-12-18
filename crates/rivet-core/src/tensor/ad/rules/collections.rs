@@ -345,12 +345,7 @@ fn weighted(
     apply: impl Fn(&Tensor) -> Result<Tensor>,
 ) -> Result<Tensor> {
     let Some(w) = w else { return Ok(z) };
-    match jet::split(w, f).1 {
-        jet::TaylorSeries::Zero => Ok(z),
-        jet::TaylorSeries::Dense(ts) => {
-            jet::lift(z, ts.iter().map(apply).collect::<Result<_>>()?, f)
-        }
-    }
+    jet::split(w, f).1.map(z, f, apply)
 }
 impl JetRule<p::BinCount, (&Tensor, Option<&Tensor>), (usize, usize)> for Recurrence {
     fn apply_jet(

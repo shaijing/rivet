@@ -1,147 +1,254 @@
-//! Direct Taylor recurrences for derivative-scaled series.
-use super::{invalid, scale};
-use crate::{Result, Tensor};
+//! Cauchy products and differential identities over ordinary coefficients.
+//! Degree zero is always present. None represents an exact zero coefficient.
+use super::{lift, scale, split};
+use crate::{Result, Tensor, TransformFrame};
 
-// Compute sum_k choose(n,k) term(k), updating weights incrementally.
-pub(in crate::tensor::ad) fn convolution(
-    n: usize,
-    start: usize,
-    mut term: impl FnMut(usize) -> Result<Tensor>,
-) -> Result<Tensor> {
-    let mut acc = None;
-    let mut weight = 1.;
-    for k in 0..=n {
-        if k >= start {
-            let v = scale(term(k)?, weight)?;
-            acc = Some(match acc {
-                None => v,
-                Some(t) => Tensor::add(&t, &v)?,
-            });
+type Coeff = Option<Tensor>;
+
+#[derive(Clone)]
+pub(in crate::tensor::ad) struct Polynomial {
+    pub(in crate::tensor::ad) base: Tensor,
+    pub(in crate::tensor::ad) terms: Vec<Coeff>,
+}
+
+impl Polynomial {
+    pub(in crate::tensor::ad) fn new(base: Tensor) -> Self {
+        Self {
+            base,
+            terms: Vec::new(),
         }
-        weight *= (n - k) as f64 / (k + 1) as f64;
     }
-    acc.ok_or_else(|| invalid("empty Taylor convolution"))
+    pub(in crate::tensor::ad) fn read(x: &Tensor, f: TransformFrame, k: usize) -> Self {
+        let (base, series) = split(x, f);
+        Self {
+            base: base.clone(),
+            terms: (0..k).map(|i| series.term(i).cloned()).collect(),
+        }
+    }
+    pub(in crate::tensor::ad) fn get(&self, n: usize) -> Option<&Tensor> {
+        if n == 0 {
+            Some(&self.base)
+        } else {
+            self.terms[n - 1].as_ref()
+        }
+    }
+    pub(in crate::tensor::ad) fn finish(self, f: TransformFrame) -> Result<Tensor> {
+        lift(self.base, self.terms, f)
+    }
+    fn active(&self) -> impl Iterator<Item = (usize, &Tensor)> {
+        std::iter::once((0, &self.base)).chain(
+            self.terms
+                .iter()
+                .enumerate()
+                .filter_map(|(i, t)| Some((i + 1, t.as_ref()?))),
+        )
+    }
 }
-pub(in crate::tensor::ad) fn bilinear(
-    x: &[Tensor],
-    y: &[Tensor],
+
+pub(in crate::tensor::ad) fn accumulate(acc: &mut Coeff, v: Tensor) -> Result<()> {
+    *acc = Some(match acc.take() {
+        Some(t) => t.add(&v)?,
+        None => v,
+    });
+    Ok(())
+}
+
+pub(super) fn bilinear(
+    x: &Polynomial,
+    y: &Polynomial,
     f: impl Fn(&Tensor, &Tensor) -> Result<Tensor>,
-) -> Result<Vec<Tensor>> {
-    (0..x.len())
-        .map(|n| convolution(n, 0, |k| f(&x[k], &y[n - k])))
-        .collect()
+) -> Result<Polynomial> {
+    let order = x.terms.len();
+    debug_assert_eq!(order, y.terms.len());
+    let base = f(&x.base, &y.base)?;
+    let mut terms = vec![None; order];
+    let right: Vec<_> = y.active().collect();
+    for (i, a) in x.active() {
+        for &(j, b) in &right {
+            if i + j > order {
+                break;
+            }
+            if i + j != 0 {
+                accumulate(&mut terms[i + j - 1], f(a, b)?)?
+            }
+        }
+    }
+    Ok(Polynomial { base, terms })
 }
-pub(super) fn divide(x: &[Tensor], y: &[Tensor]) -> Result<Vec<Tensor>> {
-    let mut z = vec![x[0].div(&y[0])?];
-    for n in 1..x.len() {
-        let rest = convolution(n, 1, |k| y[k].mul(&z[n - k]))?;
-        z.push(x[n].sub(&rest)?.div(&y[0])?);
+
+// Coefficient n of integral(x' * slope) is sum_j j/n x_j slope_{n-j}.
+fn integral_term(x: &Polynomial, slope: &Polynomial, n: usize) -> Result<Coeff> {
+    let mut acc = None;
+    for j in 1..=n {
+        if let (Some(a), Some(b)) = (x.get(j), slope.get(n - j)) {
+            accumulate(&mut acc, scale(a.mul(b)?, j as f64 / n as f64)?)?;
+        }
+    }
+    Ok(acc)
+}
+
+pub(in crate::tensor::ad) fn integrate(
+    x: &Polynomial,
+    slope: &Polynomial,
+    base: Tensor,
+) -> Result<Polynomial> {
+    let terms = (1..=x.terms.len())
+        .map(|n| integral_term(x, slope, n))
+        .collect::<Result<_>>()?;
+    Ok(Polynomial { base, terms })
+}
+
+pub(super) fn divide(x: &Polynomial, y: &Polynomial) -> Result<Polynomial> {
+    let mut z = Polynomial::new(x.base.div(&y.base)?);
+    for n in 1..=x.terms.len() {
+        let mut residual = x.get(n).cloned();
+        for j in 1..=n {
+            if let (Some(a), Some(b)) = (y.get(j), z.get(n - j)) {
+                let p = a.mul(b)?;
+                residual = Some(match residual {
+                    Some(t) => t.sub(&p)?,
+                    None => p.neg()?,
+                });
+            }
+        }
+        z.terms.push(residual.map(|t| t.div(&y.base)).transpose()?);
     }
     Ok(z)
 }
-pub(super) fn exp(x: &[Tensor], minus_one: bool) -> Result<Vec<Tensor>> {
-    let mut z = vec![x[0].exp()?];
-    for n in 1..x.len() {
-        z.push(convolution(n - 1, 0, |k| x[k + 1].mul(&z[n - 1 - k]))?);
+
+pub(super) fn exp(x: &Polynomial, minus_one: bool) -> Result<Polynomial> {
+    let mut z = Polynomial::new(x.base.exp()?);
+    for n in 1..=x.terms.len() {
+        z.terms.push(integral_term(x, &z, n)?);
     }
     if minus_one {
-        z[0] = x[0].expm1()?;
+        z.base = x.base.expm1()?
     }
     Ok(z)
 }
-pub(super) fn log(x: &[Tensor], plus_one: bool) -> Result<Vec<Tensor>> {
-    let mut y = x[..x.len() - 1].to_vec();
-    if plus_one {
-        y[0] = y[0].affine(1., 1.)?;
-    }
-    let mut z = vec![if plus_one { x[0].log1p()? } else { x[0].log()? }];
-    z.extend(divide(&x[1..], &y)?);
-    Ok(z)
-}
-pub(super) fn sincos(x: &[Tensor], cosine: bool, hyperbolic: bool) -> Result<Vec<Tensor>> {
-    let (mut s, mut c) = if hyperbolic {
-        (vec![x[0].sinh()?], vec![x[0].cosh()?])
+
+pub(super) fn log(x: &Polynomial, plus_one: bool) -> Result<Polynomial> {
+    let (base, denom) = if plus_one {
+        (x.base.log1p()?, x.base.affine(1., 1.)?)
     } else {
-        (vec![x[0].sin()?], vec![x[0].cos()?])
+        (x.base.log()?, x.base.clone())
     };
-    for n in 1..x.len() {
-        s.push(convolution(n - 1, 0, |k| x[k + 1].mul(&c[n - 1 - k]))?);
-        let term = convolution(n - 1, 0, |k| x[k + 1].mul(&s[n - 1 - k]))?;
-        c.push(if hyperbolic { term } else { term.neg()? });
+    // x z' = x'. Isolate n x0 z_n.
+    let mut z = Polynomial::new(base);
+    for n in 1..=x.terms.len() {
+        let mut rest = x.get(n).cloned();
+        for j in 1..n {
+            if let (Some(a), Some(b)) = (x.get(n - j), z.get(j)) {
+                accumulate(&mut rest, scale(a.mul(b)?, -(j as f64) / n as f64)?)?;
+            }
+        }
+        z.terms.push(rest.map(|t| t.div(&denom)).transpose()?);
+    }
+    Ok(z)
+}
+
+pub(super) fn sincos(x: &Polynomial, cosine: bool, hyperbolic: bool) -> Result<Polynomial> {
+    let (s, c) = if hyperbolic {
+        (x.base.sinh()?, x.base.cosh()?)
+    } else {
+        (x.base.sin()?, x.base.cos()?)
+    };
+    let (mut s, mut c) = (Polynomial::new(s), Polynomial::new(c));
+    for n in 1..=x.terms.len() {
+        s.terms.push(integral_term(x, &c, n)?);
+        let term = integral_term(x, &s, n)?;
+        c.terms.push(if hyperbolic {
+            term
+        } else {
+            term.map(|t| t.neg()).transpose()?
+        });
     }
     Ok(if cosine { c } else { s })
 }
 
-pub(super) fn power(x: &[Tensor], p: f64, primal: Tensor) -> Result<Vec<Tensor>> {
-    // Integer powers have regular derivatives even at zero.
+pub(super) fn power(x: &Polynomial, p: f64, primal: Tensor) -> Result<Polynomial> {
+    // Integer powers are regular even at a zero expansion point.
     if p >= 0. && p.fract() == 0. && p <= u32::MAX as f64 {
         let mut n = p as u32;
-        let mut base = x.to_vec();
-        let mut out: Option<Vec<Tensor>> = None;
+        let mut base = x.clone();
+        let mut out = None;
         while n != 0 {
             if n & 1 == 1 {
-                out = Some(if let Some(y) = out {
-                    bilinear(&y, &base, Tensor::mul)?
-                } else {
-                    base.clone()
+                out = Some(match out {
+                    Some(y) => bilinear(&y, &base, Tensor::mul)?,
+                    None => base.clone(),
                 });
             }
             n >>= 1;
             if n != 0 {
-                base = bilinear(&base, &base, Tensor::mul)?;
+                base = bilinear(&base, &base, Tensor::mul)?
             }
         }
-        let mut z = match out {
-            Some(y) => y,
-            None => vec![x[0].zeros_like()?; x.len()],
-        };
-        z[0] = primal;
-        return Ok(z);
+        let terms = out.map_or_else(|| vec![None; x.terms.len()], |y| y.terms);
+        return Ok(Polynomial {
+            base: primal,
+            terms,
+        });
     }
     // x z' = p x' z for z = x^p.
-    let mut z = vec![primal];
-    for n in 1..x.len() {
-        let rhs = convolution(n - 1, 0, |k| {
-            let weight = p - (n - 1 - k) as f64 / (k + 1) as f64;
-            scale(x[k + 1].mul(&z[n - 1 - k])?, weight)
-        })?;
-        z.push(rhs.div(&x[0])?);
+    let mut z = Polynomial::new(primal);
+    for n in 1..=x.terms.len() {
+        let mut rhs = None;
+        for j in 1..=n {
+            let weight = (p * j as f64 - (n - j) as f64) / n as f64;
+            if weight != 0.
+                && let (Some(a), Some(b)) = (x.get(j), z.get(n - j))
+            {
+                accumulate(&mut rhs, scale(a.mul(b)?, weight)?)?;
+            }
+        }
+        z.terms.push(rhs.map(|t| t.div(&x.base)).transpose()?);
     }
     Ok(z)
 }
 
-// If dy/dx = a + b*y + c*y², then y'(t) = x'(t) * (a + b*y(t) + c*y(t)²).
-// Compute each slope coefficient once, including for non-linear input curves.
+// y' = x' (a + b y + c y²). Cache the slope once per degree.
 pub(super) fn quadratic_slope(
-    x: &[Tensor],
+    x: &Polynomial,
     value: Tensor,
     [a, b, c]: [f64; 3],
-) -> Result<Vec<Tensor>> {
-    let mut y = vec![value];
-    let mut slope = Vec::with_capacity(x.len() - 1);
-    for n in 0..x.len() - 1 {
-        let square = convolution(n, 0, |k| y[k].mul(&y[n - k]))?;
-        let mut coeff = square.affine(c, if n == 0 { a } else { 0. })?;
-        if b != 0. {
-            coeff = coeff.add(&scale(y[n].clone(), b)?)?;
+) -> Result<Polynomial> {
+    let mut first = value.square()?.affine(c, a)?;
+    if b != 0. {
+        first = first.add(&scale(value.clone(), b)?)?
+    }
+    let mut slope = Polynomial::new(first);
+    let mut y = Polynomial::new(value);
+    for n in 1..=x.terms.len() {
+        y.terms.push(integral_term(x, &slope, n)?);
+        if n == x.terms.len() {
+            break;
         }
-        slope.push(coeff);
-        y.push(convolution(n, 0, |k| x[k + 1].mul(&slope[n - k]))?);
+        let mut coeff = None;
+        for j in 0..=n / 2 {
+            if let (Some(u), Some(v)) = (y.get(j), y.get(n - j)) {
+                let weight = if j * 2 == n { c } else { 2. * c };
+                accumulate(&mut coeff, scale(u.mul(v)?, weight)?)?;
+            }
+        }
+        if b != 0.
+            && let Some(t) = y.get(n)
+        {
+            accumulate(&mut coeff, scale(t.clone(), b)?)?
+        }
+        slope.terms.push(coeff);
     }
     Ok(y)
 }
 
-pub(super) fn sigmoid(x: &[Tensor]) -> Result<Vec<Tensor>> {
-    quadratic_slope(x, x[0].sigmoid()?, [0., 1., -1.])
+pub(super) fn sigmoid(x: &Polynomial) -> Result<Polynomial> {
+    quadratic_slope(x, x.base.sigmoid()?, [0., 1., -1.])
 }
-pub(super) fn softplus(x: &[Tensor]) -> Result<Vec<Tensor>> {
-    let s = sigmoid(&x[..x.len() - 1])?;
-    let mut y = vec![x[0].softplus()?];
-    y.extend(bilinear(&x[1..], &s, Tensor::mul)?);
-    Ok(y)
+pub(super) fn softplus(x: &Polynomial) -> Result<Polynomial> {
+    integrate(x, &sigmoid(x)?, x.base.softplus()?)
 }
-pub(super) fn silu(x: &[Tensor]) -> Result<Vec<Tensor>> {
+pub(super) fn silu(x: &Polynomial) -> Result<Polynomial> {
     let mut y = bilinear(x, &sigmoid(x)?, Tensor::mul)?;
-    y[0] = x[0].silu()?;
+    y.base = x.base.silu()?;
     Ok(y)
 }

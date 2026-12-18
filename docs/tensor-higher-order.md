@@ -59,11 +59,11 @@ polynomial coefficients, with the k-th derivative divided by k factorial.
 
 ```python
 x = rv.Tensor(2., dtype="float64")
-one, zero = x.ones_like(), x.zeros_like()
-y, terms = rv.jet(lambda t: t.powf(3.), x, [one, zero, zero])
+one = x.ones_like()
+y, terms = rv.jet(lambda t: t.powf(3.), x, [one, None, None])
 # y = 8, derivatives = [12, 12, 6]
 
-_, terms = rv.jet(lambda a, b: a * b, (x, x), ([one, zero], [one, zero]))
+_, terms = rv.jet(lambda a, b: a * b, (x, x), ([one, None], [one, None]))
 # (2 + t)² has first derivative 4 and second derivative 2
 ```
 
@@ -73,11 +73,43 @@ a vector of output structures ordered by degree. Every input has the same
 order. Each term matches the corresponding primal shape, dtype and device.
 An empty series evaluates only the primal.
 
+### Sparse inputs
+
+Python accepts `None` for any zero term. Rust's `jet_sparse` takes one row
+per degree, with one `Option<Tensor>` per flattened input leaf. The final
+argument selects the same factorial convention as `jet_with_options`.
+
+```rust
+use rivet_core::{Device, Result, Tensor, jet_sparse};
+
+fn sparse_curve() -> Result<()> {
+    let x = Tensor::full(2f64, (), &Device::Cpu)?;
+    let rows = [vec![None], vec![Some(x.ones_like()?)], vec![None], vec![None]];
+    let (_, terms) = jet_sparse(Tensor::square, &x, &rows, false)?;
+    // (2 + t²)² = 4 + 4t² + t⁴
+    assert_eq!(terms[1].to_scalar::<f64>()?, 4.);
+    assert_eq!(terms[3].to_scalar::<f64>()?, 1.);
+    Ok(())
+}
+```
+
+A missing coefficient contributes no products. An input with all terms
+missing passes through as its primal. Missing output terms are returned
+as ordinary zero tensors matching that output. Rivet also recognizes
+all-zero contiguous CPU seeds at entry. It never copies GPU seeds back
+to the CPU for this check or reads an enclosing tracer's primal to
+determine whether its derivative vanishes. Use `None` to mark zeros
+explicitly on any device.
+
 ### Jet tracing and dispatch
 
 A nonempty series installs one `TransformKind::Jet` frame regardless of
 order. Each active tensor carries a `JetTracer` with its primal and a
-`TaylorSeries` of derivatives. Constants have a symbolic zero series.
+`TaylorSeries` of ordinary coefficients. The internal coefficient of
+degree k is the k-th derivative divided by k factorial. The default API
+divides on entry and multiplies on exit. In ordinary coefficient mode
+both conversions are skipped. A constant has a symbolic `ZeroSeries`
+and needs no current trace layer.
 Calling `primal()` removes the entire current Jet layer while preserving
 outer transformations. Nested invocations have separate frame IDs.
 
@@ -95,7 +127,7 @@ output types. Taylor dispatch never starts a JVP. An explicit outer
 | Rust strategy | Python value | Count | Series propagation |
 | --- | --- | ---: | --- |
 | `Linear` | `linear` | 140 | Apply the local linear map to each term, with masks, selection indices and tie weights taken at the primal. |
-| `Bilinear` | `bilinear` | 12 | Combine both operands by binomial convolution. |
+| `Bilinear` | `bilinear` | 12 | Take the Cauchy product, skipping pairs with a missing coefficient. |
 | `Recurrence` | `recurrence` | 105 | Use a primitive-specific recurrence or Taylor identity and retain the backend primal. |
 | `Composite` | `composite` | 28 | Decompose into operations that each propagate their own series. |
 | `Zero` | `zero` | 63 | Discard perturbations for locally constant or discrete outputs. |
@@ -105,14 +137,17 @@ output types. Taylor dispatch never starts a JVP. An explicit outer
 For a known slope, the rule integrates its Taylor series multiplied by
 the derivative of the input curve. Products reduce a balanced tree of
 polynomials, so repeated zero factors retain their mixed terms. Convolution
-uses a binomial sum over the signal and kernel, adding the bias once per
+uses a Cauchy product of the signal and kernel, adding the bias once per
 order. Matrix solves subtract all known lower-order products before solving
 with the primal matrix. QR, SVD and symmetric eigendecomposition enforce
 orthogonality at every order. Determinants use Jacobi's identity and switch
 to a characteristic polynomial recurrence when inversion reports a singular
 pivot. The latter can lose precision for large matrices.
 
-Derivatives and factorials can overflow, especially in low precision.
+Derivative mode can overflow or underflow during scaling. If a present
+term needs a factorial beyond the F64 range, Rivet returns an error.
+Ordinary coefficient mode avoids this bound. The coefficient tensors
+still have the precision and range of their dtype.
 Use F64 for numerical checks. Operation support still depends on the
 backend of every constituent primitive.
 

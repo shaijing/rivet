@@ -32,9 +32,7 @@ macro_rules! jet_rule {
             fn apply_jet(op: p::$id, [x,y]: [&Tensor; 2], params: $params,
                          frame: TransformFrame, order: usize) -> Result<Tensor> {
                 Context::with_parent(|| {
-                    let x = jet::values(x, frame, order)?;
-                    let y = jet::values(y, frame, order)?;
-                    jet::attach(jet::bilinear(&x, &y, |u,v| bind(op,[u,v],params))?, frame)
+                    jet::product(x, y, frame, order, |u,v| bind(op,[u,v],params))
                 })
             }
         }
@@ -538,16 +536,29 @@ macro_rules! join {
                 order: usize,
             ) -> Result<Tensor> {
                 Context::with_parent(|| {
-                    let columns = inputs
-                        .iter()
-                        .map(|x| jet::values(x, frame, order))
-                        .collect::<Result<Vec<_>>>()?;
-                    let mut row = Vec::with_capacity(order + 1);
-                    for i in 0..=order {
-                        let args: Vec<_> = columns.iter().map(|xs| &xs[i]).collect();
-                        row.push(bind(op, args.as_slice(), axis)?);
+                    let columns: Vec<_> = inputs.iter().map(|x| jet::split(x, frame)).collect();
+                    let bases: Vec<_> = columns.iter().map(|v| v.0).collect();
+                    let base = bind(op, bases.as_slice(), axis)?;
+                    let mut terms = Vec::with_capacity(order);
+                    let mut zeros = vec![None; columns.len()];
+                    for i in 0..order {
+                        if columns.iter().all(|(_, ts)| ts.term(i).is_none()) {
+                            terms.push(None);
+                            continue;
+                        }
+                        let mut args = Vec::with_capacity(columns.len());
+                        for ((x, ts), zero) in columns.iter().zip(&mut zeros) {
+                            args.push(match ts.term(i) {
+                                Some(t) => t,
+                                None => match zero {
+                                    Some(z) => &*z,
+                                    None => &*zero.insert(x.zeros_like()?),
+                                },
+                            });
+                        }
+                        terms.push(Some(bind(op, args.as_slice(), axis)?));
                     }
-                    jet::attach(row, frame)
+                    jet::lift(base, terms, frame)
                 })
             }
         }
@@ -603,18 +614,20 @@ macro_rules! split {
                 order: usize,
             ) -> Result<Vec<Tensor>> {
                 Context::with_parent(|| {
-                    let mut rows = Vec::new();
-                    for (i, t) in jet::values(x, frame, order)?.iter().enumerate() {
-                        let parts = bind(op, [t], a)?;
-                        if i == 0 {
-                            rows.resize_with(parts.len(), || Vec::with_capacity(order + 1));
-                        }
-                        for (row, part) in rows.iter_mut().zip(parts) {
-                            row.push(part);
+                    let (base, ts) = jet::split(x, frame);
+                    let parts = bind(op, [base], a)?;
+                    let mut rows = vec![vec![None; order]; parts.len()];
+                    for i in 0..order {
+                        if let Some(t) = ts.term(i) {
+                            for (row, part) in rows.iter_mut().zip(bind(op, [t], a)?) {
+                                row[i] = Some(part);
+                            }
                         }
                     }
-                    rows.into_iter()
-                        .map(|row| jet::attach(row, frame))
+                    parts
+                        .into_iter()
+                        .zip(rows)
+                        .map(|(p, row)| jet::lift(p, row, frame))
                         .collect()
                 })
             }

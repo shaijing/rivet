@@ -250,16 +250,23 @@ fn hessian(f: &Bound<'_, PyAny>, primals: &Bound<'_, PyAny>) -> PyResult<Py<PyAn
     cb.output.blocks(f.py(), items)
 }
 
-fn series_terms(value: &Bound<'_, PyAny>) -> PyResult<Vec<Tensor>> {
+fn series_terms(value: &Bound<'_, PyAny>) -> PyResult<Vec<Option<Tensor>>> {
     if !value.is_instance_of::<PyList>() && !value.is_instance_of::<PyTuple>() {
         return Err(PyTypeError::new_err(
             "expected a list or tuple of Taylor terms per input",
         ));
     }
-    unpack(value).map(|(_, xs)| xs)
+    value
+        .try_iter()?
+        .map(|v| {
+            Ok(v?
+                .extract::<Option<PyRef<'_, PyTensor>>>()?
+                .map(|x| x.inner.clone()))
+        })
+        .collect()
 }
 
-/// Propagate a Taylor series per input. By default term k is the k-th derivative.
+/// Propagate a Taylor series per input. None denotes an exact zero term. By default term k is the k-th derivative.
 #[pyfunction]
 #[pyo3(signature=(f,primals,series,*,factorial_scaled=true))]
 fn jet(
@@ -295,7 +302,7 @@ fn jet(
         }
     }
     let mut cb = Callback::new(f);
-    let result = core::jet_with_options(|x| cb.call(x), &xs, &rows, factorial_scaled);
+    let result = core::jet_sparse(|x| cb.call(x), &xs, &rows, factorial_scaled);
     let (y, terms) = cb.finish(result)?;
     let mut columns = vec![Vec::new(); y.len()];
     for row in terms {

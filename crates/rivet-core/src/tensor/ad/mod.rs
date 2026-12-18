@@ -5,7 +5,7 @@ pub use dense::{DerivativeTree, hessian, jacfwd, jacrev};
 mod jet;
 pub(super) use jet::JetTracer;
 pub(crate) use jet::{JetRule, Recurrence};
-pub use jet::{jet, jet_with_options};
+pub use jet::{jet, jet_sparse, jet_with_options};
 mod linear;
 mod rules;
 

@@ -158,3 +158,32 @@ fn jet_determinant_at_rank_loss_and_mixed_power() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn symbolic_zeros_and_unscaled_high_orders() -> Result<()> {
+    use rivet_core::{jet_sparse, jet_with_options};
+    let x = scalar(2.)?;
+    let mut series = vec![vec![None, None]; 200];
+    series[99][0] = Some(scalar(1.)?);
+    let (_, out) = jet_sparse(
+        |(a, b): &(Tensor, Tensor)| {
+            assert!(a.is_tracer());
+            assert!(!b.is_tracer());
+            a.square()?.add(b)
+        },
+        &(x.clone(), x.clone()),
+        &series,
+        false,
+    )?;
+    assert_eq!(out[99].to_scalar::<f64>()?, 4.);
+    assert_eq!(out[199].to_scalar::<f64>()?, 1.);
+    assert_eq!(out[0].id(), out[198].id());
+    let mut terms = vec![scalar(0.)?; 200];
+    terms[99] = scalar(1.)?;
+    let (_, dense) = jet_with_options(Tensor::square, &x, &terms, false)?;
+    for (a, b) in dense.iter().zip(out) {
+        assert_eq!(a.to_scalar::<f64>()?, b.to_scalar::<f64>()?);
+    }
+    assert!(jet_sparse(Tensor::square, &x, &[vec![]], false).is_err());
+    Ok(())
+}

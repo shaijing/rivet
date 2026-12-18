@@ -242,11 +242,11 @@ macro_rules! indexed {
                 [input]: [&Tensor; 1],
                 $a: $ty,
                 f: TransformFrame,
-                k: usize,
+                _: usize,
             ) -> Result<(Tensor, Tensor)> {
                 Context::with_parent(|| {
-                    let x = jet::values(input, f, k)?;
-                    let (z, idx) = bind(op, [&x[0]], $a)?;
+                    let (x, terms) = jet::split(input, f);
+                    let (z, idx) = bind(op, [x], $a)?;
                     let axis = $dim;
                     let flat = idx.rank() != input.rank();
                     let i = if flat {
@@ -254,11 +254,8 @@ macro_rules! indexed {
                     } else {
                         idx.clone()
                     };
-                    let ds = x[1..]
-                        .iter()
-                        .map(|d| d.gather(&i, axis)?.reshape(idx.shape()))
-                        .collect::<Result<_>>()?;
-                    Ok((jet::lift(z, ds, f)?, idx))
+                    let value = terms.map(z, f, |d| d.gather(&i, axis)?.reshape(idx.shape()))?;
+                    Ok((value, idx))
                 })
             }
         }

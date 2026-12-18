@@ -402,3 +402,115 @@ def test_jet_multilinear_einsum_and_weighted_histogram():
     )
     np.testing.assert_allclose([d.numpy().sum() for d in counts], [12.0, 6.0])
     np.testing.assert_allclose([d.numpy() for d in edges], [np.ones(3), np.zeros(3)])
+
+
+def test_zero_series_and_raw_coefficients_above_factorial_range():
+    x = scalar(2)
+    coeffs = [None] * 200
+    coeffs[99] = scalar(1)
+
+    def f(t, constant):
+        assert rv.TransformContext.depth() == 1
+        assert t.trace_frame.kind == "jet"
+        assert not t.primal().is_tracer
+        assert not constant.is_tracer
+        return t.square() + constant
+
+    y, terms = rv.jet(f, (x, x), (coeffs, [None] * 200), factorial_scaled=False)
+    assert y.numpy() == 6
+    expected = np.zeros(200)
+    expected[99], expected[199] = 4, 1
+    np.testing.assert_array_equal([t.numpy().item() for t in terms], expected)
+    _, zero = rv.jet(lambda t: t.log(), x, [None] * 200)
+    np.testing.assert_array_equal([t.numpy().item() for t in zero], 0)
+    with pytest.raises(ValueError, match="shape"):
+        rv.jet(lambda t: t, x, [None, Tensor([0.0], dtype="float64")])
+
+
+def test_zero_primal_of_outer_tracer_is_an_active_coefficient():
+    def f(v):
+        return rv.jet(lambda t: t.square(), scalar(3), [None, v, None])[1][1]
+
+    assert rv.grad(f, scalar(0)).numpy() == 6
+    _, ds = rv.jet(f, scalar(0), [scalar(1), None])
+    np.testing.assert_allclose([t.numpy().item() for t in ds], [6, 0])
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "exp",
+        "expm1",
+        "log",
+        "log1p",
+        "sin",
+        "cos",
+        "tanh",
+        "sigmoid",
+        "silu",
+        "softplus",
+        "erf",
+        "sqrt",
+        "recip",
+    ],
+)
+def test_sparse_coefficients_preserve_even_analytic_curves(method):
+    x = scalar(1.25)
+
+    def fun(t):
+        return getattr(t, method)()
+
+    _, compressed = rv.jet(
+        fun, x, [scalar(0.25), None, scalar(-0.125)], factorial_scaled=False
+    )
+    _, expanded = rv.jet(
+        fun,
+        x,
+        [None, scalar(0.25), None, None, None, scalar(-0.125)],
+        factorial_scaled=False,
+    )
+    np.testing.assert_array_equal([v.numpy().item() for v in expanded[::2]], 0)
+    np.testing.assert_allclose(
+        [v.numpy().item() for v in expanded[1::2]],
+        [v.numpy().item() for v in compressed],
+        atol=1e-14,
+    )
+
+
+@pytest.mark.parametrize("method", ["qr", "svd", "eigh", "det", "inv", "cholesky"])
+def test_matrix_series_with_missing_degrees(method):
+    x = Tensor.from_numpy(np.array([[4.0, 0.5], [0.5, 2.0]]))
+    v = Tensor.from_numpy(np.array([[0.25, 0.3], [0.3, -0.1]]))
+
+    def f(t):
+        return getattr(t, method)()
+
+    base, ds = rv.jet(f, x, [v, None], factorial_scaled=False)
+    _, sparse = rv.jet(f, x, [None, v, None, None], factorial_scaled=False)
+    if isinstance(base, Tensor):
+        ds, sparse = (ds,), (sparse,)
+    for row, expanded in zip(ds, sparse, strict=True):
+        for zero in expanded[::2]:
+            np.testing.assert_array_equal(zero.numpy(), 0)
+        for a, b in zip(row, expanded[1::2], strict=True):
+            np.testing.assert_allclose(a.numpy(), b.numpy(), atol=1e-13)
+
+
+def test_sparse_convolution_bias_without_signal_or_kernel_terms():
+    x = Tensor.from_numpy(np.arange(9.0).reshape(1, 3, 3))
+    w = Tensor.from_numpy(np.ones((1, 1, 2, 2)))
+    b = Tensor.from_numpy(np.array([0.25]))
+    _, ds = rv.jet(lambda t: x.conv2d(w, t), b, [None, b.ones_like(), None])
+    for t, expected in zip(ds, [0.0, 1.0, 0.0], strict=True):
+        np.testing.assert_array_equal(t.numpy(), expected)
+
+
+@pytest.mark.skipif(not rv.cuda.is_available(), reason="requires CUDA")
+def test_cuda_symbolic_zero_terms():
+    x = Tensor([1.0, 2.0], dtype="float32").cuda()
+    _, ds = rv.jet(
+        lambda t: t.square(), x, [None, x, None, None], factorial_scaled=False
+    )
+    for t, c in zip(ds, [0.0, 2.0, 0.0, 1.0], strict=True):
+        assert t.device == x.device
+        np.testing.assert_array_equal(t.cpu().numpy(), np.array([1.0, 4.0]) * c)

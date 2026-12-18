@@ -1543,7 +1543,7 @@ def hessian[I: _DiffValue](
 def jet(
     f: Callable[..., Tensor],
     primals: _DiffValue,
-    series: Sequence[Tensor] | Sequence[Sequence[Tensor]],
+    series: Sequence[Tensor | None] | Sequence[Sequence[Tensor | None]],
     *,
     factorial_scaled: bool = True,
 ) -> tuple[Tensor, list[Tensor]]: ...
@@ -1551,7 +1551,7 @@ def jet(
 def jet[O: _DiffValue](
     f: Callable[..., O],
     primals: _DiffValue,
-    series: Sequence[Tensor] | Sequence[Sequence[Tensor]],
+    series: Sequence[Tensor | None] | Sequence[Sequence[Tensor | None]],
     *,
     factorial_scaled: bool = True,
 ) -> tuple[O, _Blocks[list[Tensor]]]: ...

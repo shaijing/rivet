@@ -12,9 +12,9 @@ fn integrate(
     k: usize,
 ) -> Result<Tensor> {
     Context::with_parent(|| {
-        let x = jet::values(x, f, k)?;
-        let s = jet::values(slope, f, k)?;
-        jet::lift(z.clone(), jet::bilinear(&x[1..], &s[..k], Tensor::mul)?, f)
+        let x = jet::Polynomial::read(x, f, k);
+        let s = jet::Polynomial::read(slope, f, k);
+        jet::recurrences::integrate(&x, &s, z.clone())?.finish(f)
     })
 }
 
@@ -62,6 +62,11 @@ fn fixed_power(x: &Tensor, p: &Tensor, z: &Tensor, f: TransformFrame, k: usize) 
     let mut sum = z.zeros_like()?;
     let at_zero = base.eq(&base.zeros_like()?)?.broadcast_as(z.shape())?;
     for i in 1..=k {
+        // delta has zero constant coefficient. If its current power
+        // vanishes modulo t^(k+1), so do all higher powers.
+        if power.trace_frame() != Some(f) {
+            break;
+        }
         let exponent = p.affine(1., -(i as f64))?.broadcast_as(z.shape())?;
         // A zero coefficient can have a nonzero outer derivative with
         // respect to p. Protect only the undefined power at a zero base.
@@ -77,7 +82,7 @@ fn fixed_power(x: &Tensor, p: &Tensor, z: &Tensor, f: TransformFrame, k: usize) 
     Ok(sum)
 }
 taylor!(Pow(2, ()), |[x, y], a, z, f, k| {
-    if matches!(jet::split(y, f).1, jet::TaylorSeries::Zero) {
+    if matches!(jet::split(y, f).1, jet::TaylorSeries::ZeroSeries) {
         fixed_power(x, y, &z, f, k)
     } else {
         x.log()?.mul(y)?.exp()

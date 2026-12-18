@@ -15,7 +15,7 @@ pub use backend::native::{
 pub use backend::{KernelDef, KernelSignature};
 pub use error::{Error, Result};
 pub use tensor::ad::{
-    DerivativeTree, DiffValue, LinearMap, Pullback, grad, hessian, jacfwd, jacrev, jet,
+    DerivativeTree, DiffValue, LinearMap, Pullback, grad, hessian, jacfwd, jacrev, jet, jet_sparse,
     jet_with_options, jvp, linearize, value_and_grad, vjp,
 };
 pub use tensor::ops::{
