@@ -493,6 +493,28 @@ counts to the same value. Inputs are
 allocated once; every measured call allocates a fresh output. Criterion's
 elements/s here represents FLOP/s using the conventional `2*m*k*n` count.
 
+### Matmul across devices
+
+Compare the same eager f32 `Tensor::matmul` operation on native CPU,
+CubeCL CUDA, XLA CPU and XLA CUDA. The full run requires CUDA 13 and
+the [PJRT plugin setup](crates/rivet-xla/README.md).
+
+```bash
+source crates/rivet-xla/cuda-env.sh
+RAYON_NUM_THREADS=12 OPENBLAS_NUM_THREADS=12 OMP_NUM_THREADS=12 \
+  cargo bench -j 12 -p rivet-core --bench matmul_devices \
+  --features cuda,xla-cuda-13 -- --noplot
+```
+
+Each case uses resident inputs and verifies every output element against
+native CPU before timing. Shapes are `MxKxN` for `[M,K] @ [K,N]`.
+`latency` synchronizes after every product. `queued` submits 16 independent
+products before synchronizing. Both report time per product and FLOP/s
+(Criterion elements/s, counting `2*M*K*N`). Timing includes dispatch,
+allocation and synchronization. Upload, compilation and readback are
+outside the timed region. Append a Criterion filter such as
+`latency/.*1024x1024x1024` to run one shape across all four backends.
+
 ### Experimental CUDA backend
 
 The optional `cuda` feature uses CubeCL 0.10 and CubeK on NVIDIA GPUs.
