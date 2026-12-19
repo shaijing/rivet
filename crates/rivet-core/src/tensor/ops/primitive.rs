@@ -88,6 +88,7 @@ pub struct Primitive {
     pub aliases: &'static [&'static str],
     pub family: OpFamily,
     pub kind: OpKind,
+    pub batch_kind: crate::BatchKind,
     pub jet_kind: JetKind,
     pub ir_kind: crate::IrKind,
     pub(crate) host_dtypes: &'static [crate::DType],

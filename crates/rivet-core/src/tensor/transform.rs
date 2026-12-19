@@ -50,6 +50,7 @@ struct Entry {
     frame: TransformFrame,
     // Nonzero only during Taylor propagation.
     order: usize,
+    batch_size: Option<usize>,
     next_ir_value: usize,
     builder: Option<Box<Builder>>,
 }
@@ -98,12 +99,26 @@ impl TransformContext {
             stack.push(Entry {
                 frame,
                 order,
+                batch_size: None,
                 next_ir_value: 0,
                 builder: None,
             })
         });
         let _restore = Restore::Pop;
         run(frame)
+    }
+
+    pub(super) fn check_batch_size(size: usize) -> Result<()> {
+        STACK.with_borrow_mut(|s| {
+            let entry = s.last_mut().ok_or(Error::NoTransformScope)?;
+            if *entry.batch_size.get_or_insert(size) != size {
+                return Err(Error::InvalidArgument {
+                    op: "vmap",
+                    reason: "mapped axes must have the same size",
+                });
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn build_ir<R>(
@@ -236,7 +251,7 @@ where
 #[cold]
 pub(crate) fn dispatch<Op, I, P>(op: Op, inputs: I, params: P) -> Result<Op::Output>
 where
-    Op: Stage<I, P> + JvpRegistration + JetRegistration,
+    Op: Stage<I, P> + super::batch::BatchRule<I, P> + JvpRegistration + JetRegistration,
     Op::Jet: JetRule<Op, I, P>,
     Op::Rule: JvpRule<Op, I, P>,
     I: PrimitiveInputs,
@@ -250,10 +265,7 @@ where
             // A manual staging scope provides abstract metadata but owns no builder.
             Ir | Jit if !TransformContext::has_builder() => Err(Error::UnresolvedTracer(frame.id)),
             Ir | Jit => op.stage(inputs, params, frame),
-            Vmap => Err(Error::InvalidArgument {
-                op: op.id().name(),
-                reason: "no execution rule for this transform",
-            }),
+            Vmap => op.apply_batch(inputs, params),
         }
     } else {
         // A closure may capture an outer tracer without using an inner input.

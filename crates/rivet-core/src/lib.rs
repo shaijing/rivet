@@ -26,6 +26,7 @@ pub use tensor::ad::{
     DerivativeTree, DiffValue, JetSpec, JetTerms, LinearMap, Pullback, grad, hessian, jacfwd,
     jacrev, jet, jet_indexed, jet_sparse, jet_with_options, jvp, linearize, value_and_grad, vjp,
 };
+pub use tensor::batch::BatchKind;
 pub use tensor::ops::{
     BinaryOp, CmpOp, InferOptions, JetKind, JvpKind, OpArity, OpFamily, OpId, OpInfo, OpKind,
     OpOutput, OpParams, OpScalar, OpSchema, OutputSpec, PRIMITIVES, Primitive, PrimitiveId,

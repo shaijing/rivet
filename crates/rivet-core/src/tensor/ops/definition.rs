@@ -83,7 +83,7 @@ macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
-        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))? $(, $forward:ident)? $(eager($target:ident $eager:ident))? $(host($host:ident))? jvp($strategy:ident) $(jet($jet:ident))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(kernel($kernel:path))? $(, $cpu:ident)? $(shared($types:ident))? $(=> $emit:ident $(($vendor:ident))?)?))?;)+) => {
+        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))? $(, $forward:ident)? $(eager($target:ident $eager:ident))? $(host($host:ident))? jvp($strategy:ident) $(jet($jet:ident))? $(batch($batch:ident $(, $bt:tt)?))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(kernel($kernel:path))? $(, $cpu:ident)? $(shared($types:ident))? $(=> $emit:ident $(($vendor:ident))?)?))?;)+) => {
         mod ir_ops {
             #[allow(unused_imports)]
             use pliron::builtin::op_interfaces::{NOpdsInterface, NResultsInterface};
@@ -98,6 +98,7 @@ macro_rules! define_ops {
                     $crate::tensor::ops::define_ops!(@bind_lowering $id $method [$($kernel)?] [$($emit $(($vendor))?)?]);
                 }
             )?
+            $crate::tensor::batch::register!($id ($($count),+) [$($batch $($bt)?)?]);
             impl $crate::tensor::ad::JetRegistration for $crate::primitives::$id {
                 type Jet = $crate::tensor::ops::define_ops!(@jet $strategy $($jet)?);
             }
@@ -127,6 +128,7 @@ macro_rules! define_ops {
                     aliases: &[$($($alias),+)?],
                     family: OpFamily::$family,
                     kind: OpKind::$kind,
+                    batch_kind: <$crate::primitives::$id as $crate::tensor::batch::BatchRegistration>::BATCH_KIND,
                     jet_kind: <$crate::primitives::$id as $crate::tensor::ad::JetRegistration>::JET_KIND,
                     jvp_kind: $crate::JvpKind::$strategy,
                     ir_kind: $crate::tensor::ops::define_ops!(@staging $output $kind [$($param),*] $($codec)?),

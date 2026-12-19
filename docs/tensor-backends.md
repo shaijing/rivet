@@ -294,6 +294,40 @@ drawing random numbers or writing an exclusive destination. Data reads,
 NumPy and DLPack exports and ownership transfer also require concrete
 tensors. Metadata inference accepts a tracer without reading its data.
 
+### Mapping one tensor axis
+
+Inside a `TransformKind::Vmap` scope, use `Tensor::as_batch_tracer(dim)` to
+hide one physical dimension. The first mapped operand determines the batch
+size for this frame. All other mapped operands must agree on that size.
+Nested frames may use different sizes. The logical value has no directly
+accessible physical layout. Call `primal()` inside the scope to recover
+the underlying tensor with its batch axis.
+
+```python
+from rivet import Primitive, Tensor, TransformContext
+
+x = Tensor.ones((2, 3))
+
+def mapped():
+    t = x.as_batch_tracer(1)
+    assert t.shape == (2,)
+    y = t.square()
+    assert y.batch_dim == 1
+    return y.primal()
+
+assert TransformContext.scope("vmap", mapped).shape == (2, 3)
+assert Primitive("square").batch_kind == "elementwise"
+```
+
+The `batch(...)` declaration in `define_ops!` selects a typed rule at
+compile time. Inspect `Primitive.batch_kind` for the strategy. Pointwise
+rules preserve a shared mapped axis for equal ranks. Mixed axes or shared
+operands use a leading batch axis. Broadcasting aligns the remaining axes
+from the right. The rule binds the operation once in the parent scope,
+which can itself be tracing IR or derivatives. An unregistered primitive
+reports `unsupported` and rejects mapped operands. Calls with no mapped
+operands pass through to the parent scope.
+
 ### Abstract inputs without a primal
 
 `Tensor::abstract_tracer(spec)` creates a tensor in an IR or JIT

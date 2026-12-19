@@ -65,6 +65,11 @@ impl PyPrimitive {
     }
 
     #[getter]
+    fn batch_kind(&self) -> &'static str {
+        self.0.primitive().batch_kind.name()
+    }
+
+    #[getter]
     fn jet_kind(&self) -> &'static str {
         self.0.primitive().jet_kind.name()
     }

@@ -15,6 +15,7 @@ pub(super) enum TraceValue {
     Unresolved(Tensor),
     Ad(Tensor, super::ad::Tangent),
     Jet(super::ad::JetTracer),
+    Batch(super::batch::BatchTracer),
     Ir(IrTracer),
 }
 
@@ -29,6 +30,7 @@ impl Tracer {
         match &self.value {
             TraceValue::Unresolved(x) | TraceValue::Ad(x, _) => Some(x),
             TraceValue::Jet(jet) => Some(&jet.primal),
+            TraceValue::Batch(batch) => Some(&batch.value),
             TraceValue::Ir(_) => None,
         }
     }

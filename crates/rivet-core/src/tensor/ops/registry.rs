@@ -27,7 +27,7 @@ macro_rules! register_ops {
                 impl<I, P> crate::PrimitiveOp<I, P> for $id
                 where
                     I: super::PrimitiveInputs,
-                    Self: crate::tensor::transform::Stage<I, P>,
+                    Self: crate::tensor::transform::Stage<I, P> + crate::tensor::batch::BatchRule<I, P>,
                     Self: crate::backend::dispatch::Execute<I, P>,
                     <Self as crate::tensor::ad::JetRegistration>::Jet: crate::tensor::ad::JetRule<Self, I, P>,
                     <Self as crate::tensor::ad::JvpRegistration>::Rule: crate::tensor::ad::JvpRule<Self, I, P>,

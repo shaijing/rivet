@@ -89,6 +89,19 @@ impl super::PyTensor {
         self.inner.is_abstract()
     }
 
+    /// Hide one physical dimension in the active vmap scope.
+    fn as_batch_tracer(&self, dim: usize) -> PyResult<Self> {
+        self.inner
+            .as_batch_tracer(dim)
+            .map(Self::from)
+            .map_err(super::input_error)
+    }
+
+    #[getter]
+    fn batch_dim(&self) -> Option<usize> {
+        self.inner.batch_dim()
+    }
+
     /// Wrap this tensor in the current transform frame, preserving its view.
     fn as_tracer(&self) -> PyResult<Self> {
         self.inner

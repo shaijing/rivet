@@ -27,6 +27,7 @@ macro_rules! numeric_type {
 
 pub mod ad;
 mod axis;
+pub(crate) mod batch;
 pub(crate) use axis::resolve as resolve_axis;
 mod device;
 mod dtype;
@@ -108,6 +109,11 @@ impl TensorRepr {
         loop {
             match repr {
                 Self::Concrete(value) => return Ok(value),
+                // A batch tracer hides an axis. Its logical shape cannot
+                // be paired with the physical tensor's strides.
+                Self::Tracer(t) if matches!(t.value, tracer::TraceValue::Batch(_)) => {
+                    return Err(t.frame.id);
+                }
                 Self::Tracer(t) => repr = &t.primal().ok_or(t.frame.id)?.0.repr,
             }
         }

@@ -1,0 +1,176 @@
+//! Vectorization rules operate on physical values in the parent transform.
+use super::{Tensor, TensorRepr, TransformContext, TransformKind, ops::Eager, tracer::TraceValue};
+use crate::{Error, Result};
+
+#[derive(Debug)]
+pub(super) struct BatchTracer {
+    pub value: Tensor,
+    pub dim: usize,
+}
+
+/// Static batching strategy of a built-in primitive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BatchKind {
+    Elementwise,
+    Broadcasting,
+    Unsupported,
+}
+
+impl BatchKind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Elementwise => "elementwise",
+            Self::Broadcasting => "broadcasting",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+impl Tensor {
+    /// Hide one physical axis from the current Vmap frame. Each frame owns
+    /// one batch size, including when a nested frame maps a different axis.
+    pub fn as_batch_tracer(&self, dim: usize) -> Result<Self> {
+        let frame = TransformContext::current().ok_or(Error::NoTransformScope)?;
+        if frame.kind != TransformKind::Vmap || self.check_operand(Some(frame))? {
+            return Err(Error::InvalidArgument {
+                op: "as_batch_tracer",
+                reason: "expected an unmapped value in a vmap scope",
+            });
+        }
+        let mut dims = self.dims().to_vec();
+        if dim >= dims.len() {
+            return Err(Error::InvalidArgument {
+                op: "as_batch_tracer",
+                reason: "batch dimension out of range",
+            });
+        }
+        TransformContext::check_batch_size(dims.remove(dim))?;
+        let mut spec = self.spec().clone();
+        spec.shape = dims.into();
+        Ok(Self::from_trace(
+            frame,
+            spec,
+            TraceValue::Batch(BatchTracer {
+                value: self.clone(),
+                dim,
+            }),
+        ))
+    }
+
+    /// Physical axis mapped by the current frame. Captured values are unmapped.
+    pub fn batch_dim(&self) -> Option<usize> {
+        if let TensorRepr::Tracer(t) = &self.0.repr
+            && Some(t.frame) == TransformContext::current()
+            && let TraceValue::Batch(batch) = &t.value
+        {
+            Some(batch.dim)
+        } else {
+            None
+        }
+    }
+}
+
+pub(crate) trait BatchRegistration {
+    const BATCH_KIND: BatchKind;
+}
+
+pub(crate) trait BatchRule<I, P>: Eager<I, P> {
+    fn apply_batch(self, _inputs: I, _params: P) -> Result<Self::Output> {
+        Err(Error::InvalidArgument {
+            op: self.id().name(),
+            reason: "no batching rule registered for vmap",
+        })
+    }
+}
+
+/// Keep a shared physical axis when possible. Otherwise put the mapped
+/// dimension first and protect it from trailing-axis broadcasting.
+pub(crate) fn pointwise<const N: usize>(
+    kind: BatchKind,
+    inputs: [&Tensor; N],
+    run: impl FnOnce([&Tensor; N]) -> Result<Tensor>,
+) -> Result<Tensor> {
+    let axes = inputs.map(Tensor::batch_dim);
+    let rank = inputs.iter().map(|x| x.rank()).max().unwrap_or(0);
+    let mut values = inputs;
+    for x in &mut values {
+        *x = x.primal()?;
+    }
+    let (first, dim) = axes
+        .iter()
+        .enumerate()
+        .find_map(|(i, d)| d.map(|d| (i, d)))
+        .ok_or(Error::NoTransformScope)?;
+    let same_rank = inputs.iter().all(|x| x.rank() == rank);
+    if kind == BatchKind::Elementwise && !same_rank {
+        return Err(Error::InvalidArgument {
+            op: "vmap",
+            reason: "elementwise operands must have matching logical ranks",
+        });
+    }
+    if axes.iter().all(|d| *d == Some(dim)) && same_rank {
+        let y = TransformContext::with_parent(|| run(values))?;
+        return y.as_batch_tracer(dim);
+    }
+    let size = values[first].dims()[dim];
+    let y = TransformContext::with_parent(|| {
+        let mut aligned = Vec::with_capacity(N);
+        for (x, axis) in values.into_iter().zip(axes) {
+            let mut v = match axis {
+                None => {
+                    let mut shape = vec![size];
+                    shape.extend_from_slice(x.dims());
+                    x.broadcast_as(shape)?
+                }
+                Some(0) => x.clone(),
+                Some(d) => {
+                    let mut axes: Vec<_> = (0..x.rank()).collect();
+                    axes.remove(d);
+                    axes.insert(0, d);
+                    x.permute(&axes)?
+                }
+            };
+            while v.rank() < rank + 1 {
+                v = v.unsqueeze(1)?;
+            }
+            aligned.push(v);
+        }
+        run(std::array::from_fn(|i| &aligned[i]))
+    })?;
+    y.as_batch_tracer(0)
+}
+
+// Generate a concrete parent bind so the compiler checks the native
+// parameter and input types without a recursive PrimitiveOp trait bound.
+macro_rules! register {
+    ($id:ident $arity:tt []) => {
+        impl $crate::tensor::batch::BatchRegistration for $crate::primitives::$id {
+            const BATCH_KIND: $crate::BatchKind = $crate::BatchKind::Unsupported;
+        }
+        impl<I,P> $crate::tensor::batch::BatchRule<I,P> for $crate::primitives::$id
+        where Self: $crate::tensor::ops::Eager<I,P> {}
+    };
+    ($id:ident ($n:literal) [$kind:ident]) => {
+        $crate::tensor::batch::register!(@impl $id $n $kind [] ());
+    };
+    ($id:ident ($n:literal) [$kind:ident scalar]) => {
+        $crate::tensor::batch::register!(@impl $id $n $kind [T] T);
+    };
+    ($id:ident ($n:literal) [$kind:ident scalars]) => {
+        $crate::tensor::batch::register!(@impl $id $n $kind [T] (T,T));
+    };
+    ($id:ident ($n:literal) [$kind:ident $ty:ty]) => {
+        $crate::tensor::batch::register!(@impl $id $n $kind [] $ty);
+    };
+    (@impl $id:ident $n:literal $kind:ident [$($t:ident)?] $param:ty) => {
+        impl $crate::tensor::batch::BatchRegistration for $crate::primitives::$id {
+            const BATCH_KIND: $crate::BatchKind = $crate::BatchKind::$kind;
+        }
+        impl $(<$t: $crate::TensorElement>)? $crate::tensor::batch::BatchRule<[&$crate::Tensor;$n],$param> for $crate::primitives::$id {
+            fn apply_batch(self, inputs:[&$crate::Tensor;$n], params:$param) -> $crate::Result<$crate::Tensor> {
+                $crate::tensor::batch::pointwise($crate::BatchKind::$kind, inputs, |xs| $crate::bind(self, xs, params))
+            }
+        }
+    };
+}
+pub(crate) use register;
