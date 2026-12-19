@@ -134,7 +134,8 @@ pub(crate) fn pointwise<const N: usize>(
         let y = TransformContext::with_parent(|| run(values))?;
         return y.as_batch_tracer(dim);
     }
-    rules::aligned(&inputs, rank + 1, |values| {
+    let broadcast_rank = (kind == BatchKind::Broadcasting).then_some(rank + 1);
+    rules::aligned(&inputs, broadcast_rank, |values| {
         run(std::array::from_fn(|i| &values[i]))
     })
 }

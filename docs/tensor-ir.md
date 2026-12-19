@@ -184,16 +184,29 @@ I32 origins of shape [B,2] with values in 0..8 inclusive, and a U8 mask [B]:
 ```python
 import rivet as rv
 
-def preprocess(images, origins, mask):
-    x = images.image_crop(origins, (32, 32), padding=4)
+def preprocess(image, origin, mask):
+    x = image.image_crop(origin, (32, 32), padding=4)
     x = x.image_flip("horizontal", mask=mask)
     x = x.image_normalize([0.5], [0.5])
-    return x.image_layout("nhwc", "nchw")
+    return x.image_layout("hwc", "chw")
 
-compiled = rv.jit(preprocess)
+batch = rv.vmap(preprocess)
+compiled = rv.jit(batch)
+groups = rv.jit(rv.vmap(batch))
 ```
 
-Call `preprocess` inside the same traced function as the model to give XLA
+The function sees one HWC image, a [2] origin and a scalar mask. The
+compiled batch accepts [B,H,W,C], [B,2] and [B]. The nested version accepts
+[G,B,H,W,C], [G,B,2] and [G,B]. For one origin per group and independent
+flip flags, use `rv.vmap(rv.vmap(preprocess, in_axes=(0, None, 0)))`.
+Each mapped axis is hidden inside the sample function. A change to the
+batch shape may require another compilation.
+
+The four-dimensional image methods apply the same sample operations via
+`vmap` internally. They still accept NHWC or NCHW layout names. Inside
+an explicit sample function use HWC or CHW.
+
+Call `batch` inside the same traced function as the model to give XLA
 the opportunity to fuse operations across that boundary. Actual fusion depends
 on the backend. The existing DataLoader worker transforms continue to run on
 the host. The caller supplies random draws for origins and masks.

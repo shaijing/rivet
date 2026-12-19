@@ -120,7 +120,7 @@ macro_rules! join {
     ($id:ident,$method:ident) => {
         impl BatchRule<&[&Tensor], usize> for p::$id {
             fn apply_batch(self, inputs: &[&Tensor], dim: usize) -> Result<Tensor> {
-                aligned(inputs, 0, |xs| {
+                aligned(inputs, None, |xs| {
                     Tensor::$method(
                         &xs.iter().collect::<Vec<_>>(),
                         dim.checked_add(1).ok_or(Error::RangeOverflow)?,

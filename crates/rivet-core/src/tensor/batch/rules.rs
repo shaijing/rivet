@@ -26,7 +26,7 @@ impl Lift for (Tensor, Tensor) {
 
 pub(super) fn aligned<O: Lift>(
     inputs: &[&Tensor],
-    min_rank: usize,
+    broadcast_rank: Option<usize>,
     f: impl FnOnce(&[Tensor]) -> Result<O>,
 ) -> Result<O> {
     let operands = inputs
@@ -43,13 +43,16 @@ pub(super) fn aligned<O: Lift>(
             .map(|(x, d)| {
                 let mut v = match d {
                     Some(dim) => move_axis(x, dim, 0)?,
+                    // Shared operands have at most sample rank. Native trailing
+                    // broadcasting keeps constants independent of every vmap size.
+                    None if broadcast_rank.is_some() => return Ok(x.clone()),
                     None => {
                         let mut shape = vec![size];
                         shape.extend_from_slice(x.dims());
                         x.broadcast_as(shape)?
                     }
                 };
-                while v.rank() < min_rank {
+                while v.rank() < broadcast_rank.unwrap_or(0) {
                     v = v.unsqueeze(1)?;
                 }
                 Ok(v)
@@ -66,7 +69,7 @@ macro_rules! rule {
     ($id:ident $(<$t:ident>)?, $n:literal, $ty:ty, |[$($x:ident),+], $arg:pat_param| $body:expr) => {
         impl $(<$t:TensorElement>)? BatchRule<[&Tensor;$n],$ty> for p::$id {
             fn apply_batch(self, inputs:[&Tensor;$n], $arg:$ty) -> Result<Self::Output> {
-                aligned(&inputs, 0, |xs| {
+                aligned(&inputs, None, |xs| {
                     let [$($x),+] = xs else { unreachable!("fixed primitive arity") };
                     $body
                 })

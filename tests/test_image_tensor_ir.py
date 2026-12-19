@@ -116,3 +116,72 @@ def test_cifar_batch_shared_origin_and_scalar_mask():
     np.testing.assert_allclose(
         rv.jit(preprocess)(x, origin, mask).numpy(), expected / 127.5 - 1, atol=1e-6
     )
+
+
+def test_jit_nested_image_maps_reuse_one_program():
+    images = np.arange(2 * 3 * 4 * 5 * 3, dtype=np.uint8).reshape(2, 3, 4, 5, 3)
+    mean = np.float32([0.1, 0.2, 0.3])
+    std = np.float32([0.2, 0.4, 0.5])
+    calls = []
+
+    def sample(x, origin, flag):
+        calls.append((x.shape, origin.shape, flag.shape))
+        y = x.image_crop(origin, (3, 4), padding=1)
+        y = y.image_flip("vertical", mask=flag)
+        return y.image_normalize(mean.tolist(), std.tolist()).image_layout("hwc", "chw")
+
+    nested = rv.vmap(rv.vmap(sample))
+    compiled = rv.jit(nested)
+    padded = np.pad(images, ((0, 0), (0, 0), (1, 1), (1, 1), (0, 0)))
+    for step in range(2):
+        starts = (np.arange(12, dtype=np.int32).reshape(2, 3, 2) + step) % 4
+        flags = (np.arange(6, dtype=np.uint8).reshape(2, 3) + step) % 2
+        args = [tensor(a) for a in (images, starts, flags)]
+        expected = np.empty((2, 3, 3, 3, 4), dtype=np.float32)
+        for b, n in np.ndindex(2, 3):
+            i, j = starts[b, n]
+            crop = padded[b, n, i : i + 3, j : j + 4]
+            if flags[b, n]:
+                crop = crop[::-1]
+            expected[b, n] = ((crop / np.float32(255) - mean) / std).transpose(2, 0, 1)
+        np.testing.assert_allclose(compiled(*args).numpy(), expected, atol=1e-6)
+
+    assert calls == [((4, 5, 3), (2,), ())]
+    assert compiled.cache_info().misses == 1
+    assert compiled.cache_info().hits == 1
+    hlo = rv.make_ir(nested, args).stablehlo_ir()
+    assert hlo.count('"stablehlo.gather"') == 1
+    assert "custom_call" not in hlo
+    assert "tensor<2x3x1x1x3xf32>" not in hlo
+
+
+def test_shared_augmentation_per_group_and_channel_first():
+    data = np.arange(2 * 3 * 3 * 4 * 5, dtype=np.uint8).reshape(2, 3, 3, 4, 5)
+    args = [tensor(data), tensor(np.int32([[0, 1], [1, 0]])), tensor(np.uint8([0, 1]))]
+
+    def transform(x, origin, flag):
+        x = x.image_crop(origin, (3, 4), layout="chw")
+        return x.image_flip(mask=flag, layout="chw").image_to_tensor(layout="chw")
+
+    expected = np.stack([data[0, :, :, :3, 1:], data[1, :, :, 1:, :4][..., ::-1]])
+    for f in [rv.vmap(transform), rv.vmap(rv.vmap(transform, (0, None, None)))]:
+        np.testing.assert_allclose(
+            rv.jit(f)(*args).numpy(), expected.astype(np.float32) / 255, atol=1e-7
+        )
+
+
+def test_empty_batch_and_invalid_parameters():
+    x = tensor(np.zeros((0, 3, 4, 3), dtype=np.uint8))
+    origins = tensor(np.empty((0, 2), dtype=np.int32))
+    flags = tensor(np.empty((0,), dtype=np.uint8))
+
+    def transform(x, origins, flags):
+        y = x.image_crop(origins, (2, 3)).image_flip(mask=flags)
+        return y.image_to_tensor().image_normalize([0.5], [0.5], layout="chw")
+
+    for f in (transform, rv.jit(transform), rv.jit(rv.vmap(transform))):
+        assert f(x, origins, flags).shape == (0, 3, 2, 3)
+    with pytest.raises(ValueError):
+        x.image_crop(tensor(np.int32([[1, 1]])), (2, 2))
+    with pytest.raises(ValueError):
+        x.image_flip(mask=tensor(np.uint8([1])))

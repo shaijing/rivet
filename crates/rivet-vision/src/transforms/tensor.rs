@@ -1,9 +1,9 @@
-//! Traceable image transforms for HWC/CHW images and NHWC/NCHW batches.
-//! All data-dependent parameters are tensors. Sizes and layouts are static.
+//! Image transforms use HWC/CHW sample axes. The public NHWC/NCHW
+//! convenience paths map the same functions over the leading dimension.
 use super::{FlipDirection, NormalizeConfig, representation::normalize::affine_params};
 use crate::sample::ImageAxisOrder;
 use ImageAxisOrder::{Chw, Hwc};
-use rivet_core::{DType, Error, Result, Tensor};
+use rivet_core::{DType, Error, Result, Tensor, vmap};
 
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidArgument {
@@ -12,25 +12,43 @@ fn invalid(reason: &'static str) -> Error {
     }
 }
 
-fn batch_axes(x: &Tensor) -> Result<usize> {
+fn map_image(x: &Tensor, sample: impl FnOnce(&Tensor) -> Result<Tensor>) -> Result<Tensor> {
     match x.rank() {
-        3 => Ok(0),
-        4 => Ok(1),
+        3 => sample(x),
+        4 => vmap(sample, x),
         _ => Err(invalid("expected a rank-3 image or rank-4 batch")),
+    }
+}
+
+// A parameter with its sample rank is shared. An extra leading axis maps
+// together with the images, and vmap checks that both batch sizes agree.
+fn map_parameter(
+    x: &Tensor,
+    parameter: &Tensor,
+    sample_rank: usize,
+    sample: impl FnOnce(&Tensor, &Tensor) -> Result<Tensor>,
+) -> Result<Tensor> {
+    if x.rank() == 4 && parameter.rank() == sample_rank + 1 {
+        vmap(
+            |(image, p)| sample(image, p),
+            &(x.clone(), parameter.clone()),
+        )
+    } else {
+        map_image(x, |image| sample(image, parameter))
+    }
+}
+
+fn sample_layout(x: &Tensor, from: ImageAxisOrder, to: ImageAxisOrder) -> Result<Tensor> {
+    match (from, to) {
+        (Hwc, Chw) => x.permute(&[2, 0, 1]),
+        (Chw, Hwc) => x.permute(&[1, 2, 0]),
+        _ => Ok(x.clone()),
     }
 }
 
 /// Change channel order while keeping any leading batch axis.
 pub fn layout(x: &Tensor, from: ImageAxisOrder, to: ImageAxisOrder) -> Result<Tensor> {
-    let batch = batch_axes(x)?;
-    let axes: &[usize] = match (batch, from, to) {
-        (0, Hwc, Chw) => &[2, 0, 1],
-        (0, Chw, Hwc) => &[1, 2, 0],
-        (1, Hwc, Chw) => &[0, 3, 1, 2],
-        (1, Chw, Hwc) => &[0, 2, 3, 1],
-        _ => return Ok(x.clone()),
-    };
-    x.permute(axes)
+    map_image(x, |image| sample_layout(image, from, to))
 }
 
 /// Crop at [top,left] or per-image [B,2] origins in the zero-padded image.
@@ -42,27 +60,18 @@ pub fn crop(
     padding: usize,
     order: ImageAxisOrder,
 ) -> Result<Tensor> {
-    let batch = batch_axes(x)?;
     if size.contains(&0) {
         return Err(invalid("crop dimensions must be positive"));
     }
-    let mut image = layout(x, order, Hwc)?;
-    if padding != 0 {
-        for axis in batch..batch + 2 {
-            image = image.pad_with_zeros(axis, padding, padding)?;
+    map_parameter(x, origins, 1, |image, origin| {
+        let mut image = sample_layout(image, order, Hwc)?;
+        if padding != 0 {
+            image = image
+                .pad_with_zeros(0, padding, padding)?
+                .pad_with_zeros(1, padding, padding)?;
         }
-    }
-    let result = if batch == 0 {
-        image.dynamic_slice(origins, &size)?
-    } else {
-        let starts = if origins.dims() == [2] {
-            origins.broadcast_as((x.dims()[0], 2))?
-        } else {
-            origins.clone()
-        };
-        image.batch_dynamic_slice(&starts, &size)?
-    };
-    layout(&result, Hwc, order)
+        sample_layout(&image.dynamic_slice(origin, &size)?, Hwc, order)
+    })
 }
 
 /// Reverse one spatial axis, optionally selecting images with a U8 scalar or [B] mask.
@@ -72,62 +81,60 @@ pub fn flip(
     mask: Option<&Tensor>,
     order: ImageAxisOrder,
 ) -> Result<Tensor> {
-    let batch = batch_axes(x)?;
-    let axis = batch
-        + usize::from(order == Chw)
-        + usize::from(matches!(direction, FlipDirection::Horizontal));
-    let Some(mask) = mask else {
-        return x.flip(&[axis]);
-    };
-    if mask.dtype() != DType::U8
-        || !(mask.rank() == 0 || batch == 1 && mask.dims() == [x.dims()[0]])
-    {
-        return Err(invalid(
-            "flip mask must be a uint8 scalar or [batch] vector",
-        ));
+    let axis =
+        usize::from(order == Chw) + usize::from(matches!(direction, FlipDirection::Horizontal));
+    let reverse = |image: &Tensor| image.flip(&[axis]);
+    match mask {
+        None => map_image(x, reverse),
+        Some(mask) => map_parameter(x, mask, 0, |image, flag| {
+            if flag.dtype() != DType::U8 || flag.rank() != 0 {
+                return Err(invalid(
+                    "flip mask must be a uint8 scalar or [batch] vector",
+                ));
+            }
+            flag.where_cond(&reverse(image)?, image)
+        }),
     }
-    let mut shape = vec![1; x.rank()];
-    if mask.rank() == 1 {
-        shape[0] = x.dims()[0];
-    }
-    let condition = mask.reshape(shape)?.broadcast_as(x.dims())?;
-    condition.where_cond(&x.flip(&[axis])?, x)
 }
 
 /// Convert byte images to channel-first F32 in [0,1]. F32 input keeps its scale.
 pub fn to_tensor(x: &Tensor, order: ImageAxisOrder) -> Result<Tensor> {
-    let y = layout(x, order, Chw)?;
-    match y.dtype() {
-        DType::U8 => y.to_dtype(DType::F32)?.div_scalar(255f32),
-        DType::F32 => Ok(y),
-        _ => Err(invalid("to_tensor expects uint8 or float32")),
-    }
+    map_image(x, |image| {
+        let y = sample_layout(image, order, Chw)?;
+        match y.dtype() {
+            DType::U8 => y.to_dtype(DType::F32)?.div_scalar(255f32),
+            DType::F32 => Ok(y),
+            _ => Err(invalid("to_tensor expects uint8 or float32")),
+        }
+    })
 }
 
 /// Normalize U8 with the same affine coefficients as the direct Host kernel.
 /// For F32, subtract the mean and divide by the standard deviation.
 pub fn normalize(x: &Tensor, config: &NormalizeConfig, order: ImageAxisOrder) -> Result<Tensor> {
-    let batch = batch_axes(x)?;
-    let axis = if order == Hwc { x.rank() - 1 } else { batch };
-    config
-        .validate()
-        .and_then(|_| config.validate_channel_count(x.dims()[axis]))
-        .map_err(|e| Error::KernelArgument(e.to_string()))?;
-    let constant = |v: &[f32]| {
-        let mut dims = vec![1; x.rank()];
-        dims[axis] = v.len();
-        Tensor::from_slice(v, dims, x.device())
-    };
-    match x.dtype() {
-        DType::U8 => {
-            let (scale, bias) = affine_params(&config.mean, &config.std, config.mean.len());
-            Ok(x.to_dtype(DType::F32)?
-                .broadcast_mul(&constant(&scale)?)?
-                .broadcast_add(&constant(&bias)?)?)
+    map_image(x, |image| {
+        let axis = if order == Hwc { 2 } else { 0 };
+        config
+            .validate()
+            .and_then(|_| config.validate_channel_count(image.dims()[axis]))
+            .map_err(|e| Error::KernelArgument(e.to_string()))?;
+        let constant = |v: &[f32]| {
+            let mut dims = [1; 3];
+            dims[axis] = v.len();
+            Tensor::from_slice(v, dims, image.device())
+        };
+        match image.dtype() {
+            DType::U8 => {
+                let (scale, bias) = affine_params(&config.mean, &config.std, config.mean.len());
+                image
+                    .to_dtype(DType::F32)?
+                    .broadcast_mul(&constant(&scale)?)?
+                    .broadcast_add(&constant(&bias)?)
+            }
+            DType::F32 => image
+                .broadcast_sub(&constant(&config.mean)?)?
+                .broadcast_div(&constant(&config.std)?),
+            _ => Err(invalid("normalize expects uint8 or float32")),
         }
-        DType::F32 => Ok(x
-            .broadcast_sub(&constant(&config.mean)?)?
-            .broadcast_div(&constant(&config.std)?)?),
-        _ => Err(invalid("normalize expects uint8 or float32")),
-    }
+    })
 }

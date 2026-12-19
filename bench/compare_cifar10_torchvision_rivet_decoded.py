@@ -12,7 +12,7 @@ Rivet materializes the training split with ``cache("decoded")`` once, then
 runs the random transforms and normalization without a decode operation.
 Use ``--worker-sweep`` to compare both Rivet normalization orders across
 worker counts using the same decoded cache.
-Use --tensor-ir to compare CPU JIT preprocessing with both worker pipelines.
+Use --tensor-ir to compare CPU jit(vmap(preprocess)) with both worker pipelines.
 The timed JIT loop includes raw NHWC batching, random draws, tensor imports
 and synchronization. The first epoch includes compilation for the tail batch.
 
@@ -392,15 +392,15 @@ def _bench_tensor_ir(
     rng = np.random.default_rng(42)
     size = (args.crop_size, args.crop_size)
 
-    def preprocess(images, origins, mask):
-        x = images.image_crop(origins, size, padding=args.padding).image_flip(mask=mask)
+    def preprocess(image, origin, mask):
+        x = image.image_crop(origin, size, padding=args.padding).image_flip(mask=mask)
         if to_tensor_first:
             return x.image_to_tensor().image_normalize(
                 CIFAR10_MEAN, CIFAR10_STD, layout="chw"
             )
-        return x.image_normalize(CIFAR10_MEAN, CIFAR10_STD).image_layout("nhwc", "nchw")
+        return x.image_normalize(CIFAR10_MEAN, CIFAR10_STD).image_layout("hwc", "chw")
 
-    compiled = rivet.jit(preprocess)
+    compiled = rivet.jit(rivet.vmap(preprocess))
     epoch_seconds = []
     epoch_rows = []
     for _ in range(args.epochs):

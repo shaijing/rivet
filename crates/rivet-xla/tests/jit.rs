@@ -196,3 +196,38 @@ fn physical_views_and_consumers_run_in_one_dispatch() -> Result<()> {
     assert_eq!(f.cache_info().misses, 1);
     Ok(())
 }
+
+#[test]
+fn jit_reuses_nested_vmap_with_dynamic_windows() -> Result<()> {
+    use rivet_core::vmap;
+    let traces = AtomicUsize::new(0);
+    let f = jit(|xs| {
+        let input = (xs[0].clone(), xs[1].clone());
+        vmap(
+            |group| {
+                vmap(
+                    |(image, start)| {
+                        traces.fetch_add(1, Ordering::Relaxed);
+                        assert_eq!(image.dims(), [4]);
+                        image.dynamic_slice(start, &[2])?.sum_all()
+                    },
+                    group,
+                )
+            },
+            &input,
+        )
+    })?;
+    let x = Tensor::arange(0i32, 24, &Device::Cpu)?.reshape((2, 3, 4))?;
+    for offset in [0i32, 2] {
+        let starts = Tensor::from_slice(&[offset; 6], (2, 3, 1), &Device::Cpu)?;
+        let y: Tensor = f.call(&[x.clone(), starts])?;
+        assert_eq!(y.dims(), [2, 3]);
+        assert_eq!(
+            y.to_vec::<i32>()?,
+            (0..6).map(|i| 8 * i + 2 * offset + 1).collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(traces.load(Ordering::Relaxed), 1);
+    assert_eq!(f.cache_info().hits, 1);
+    Ok(())
+}
