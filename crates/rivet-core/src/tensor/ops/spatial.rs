@@ -7,22 +7,22 @@ use crate::{bind, primitives};
 use crate::{Error, Result};
 
 crate::tensor::ops::define_ops! { Spatial;
-    175: MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(MaxPool "rivet.max_pool2d") lowering(StableHlo, cpu_all);
-    176: AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op jvp(Custom) jet(Recurrence) ir(Size2d "rivet.adaptive_max_pool2d") lowering(Decomposition shared(all) => image);
+    175: MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) batch(Pooling) ir(MaxPool "rivet.max_pool2d") lowering(StableHlo shared(all));
+    176: AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op jvp(Custom) jet(Recurrence) batch(Pooling) ir(Size2d "rivet.adaptive_max_pool2d") lowering(Decomposition shared(all) => image);
     177: Interpolate1d => Tensor::interpolate1d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op jvp(Linear) ir(Resize1d "rivet.interpolate1d") lowering(Decomposition shared(all) => image);
     178: Interpolate2d => Tensor::interpolate2d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op jvp(Linear) ir(Resize2d "rivet.interpolate2d") lowering(Decomposition shared(all) => image);
     179: UpsampleNearest1d => Tensor::upsample_nearest1d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op jvp(Composite) ir(Size1d "rivet.upsample_nearest1d") lowering(Decomposition shared(all) => image);
     180: UpsampleNearest2d => Tensor::upsample_nearest2d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op jvp(Composite) ir(Size2d "rivet.upsample_nearest2d") lowering(Decomposition shared(all) => image);
     181: Fold => Tensor::fold, Kernel, Fixed(1) -> Tensor [dim, output_size, step] => spatial_op jvp(Linear) ir(Fold "rivet.fold") lowering(Decomposition shared(all) => image);
     182: Fold2d => Tensor::fold2d, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options] => spatial_op jvp(Linear) ir(Fold2d "rivet.fold2d") lowering(Decomposition shared(all) => image);
-    193: AvgPool2d => Tensor::avg_pool2d, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op jvp(Linear) ir(AvgPool "rivet.avg_pool2d") lowering(Decomposition, cpu_float);
-    194: AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op jvp(Linear) ir(Size2d "rivet.adaptive_avg_pool2d") lowering(Decomposition shared(float) => image);
+    193: AvgPool2d => Tensor::avg_pool2d, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op jvp(Linear) batch(Pooling) ir(AvgPool "rivet.avg_pool2d") lowering(Decomposition shared(float));
+    194: AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op jvp(Linear) batch(Pooling) ir(Size2d "rivet.adaptive_avg_pool2d") lowering(Decomposition shared(float) => image);
     195: UpsampleBilinear2d => Tensor::upsample_bilinear2d, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op jvp(Composite) ir(Bilinear "rivet.upsample_bilinear2d") lowering(Decomposition shared(float) => image);
     196: GridSample2d => Tensor::grid_sample_2d, Kernel, Fixed(2) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Grid "rivet.grid_sample_2d") lowering(Decomposition shared(float) => image);
-    197: Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Conv1d "rivet.conv1d") lowering(StableHlo, cpu_float);
-    198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv2d") lowering(StableHlo, cpu_float);
-    199: ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Conv1d "rivet.conv_transpose1d") lowering(Decomposition, cpu_float);
-    200: ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv_transpose2d") lowering(Decomposition, cpu_float);
+    197: Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) batch(Convolution) ir(Conv1d "rivet.conv1d") lowering(StableHlo shared(float));
+    198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) batch(Convolution) ir(Conv2d "rivet.conv2d") lowering(StableHlo shared(float));
+    199: ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) batch(Convolution) ir(Conv1d "rivet.conv_transpose1d") lowering(Decomposition shared(float));
+    200: ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) batch(Convolution) ir(Conv2d "rivet.conv_transpose2d") lowering(Decomposition shared(float));
 }
 
 mod options;

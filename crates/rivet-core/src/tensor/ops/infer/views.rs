@@ -322,9 +322,12 @@ pub(crate) fn indexing(c: &Context) -> Result<Vec<InferredTensor>> {
     let s = idx.dims();
     c.require(idx.dtype.is_int(), "expected integer indices")?;
     match c.id {
-        DynamicSlice | BatchDynamicSlice => {
+        DynamicSlice => {
             let sizes = c.dims()?;
-            let offset = usize::from(c.id == BatchDynamicSlice);
+            let offset = s
+                .len()
+                .checked_sub(1)
+                .ok_or(c.err("expected starts vector"))?;
             c.require(
                 matches!(idx.dtype, DType::I32 | DType::I64),
                 "starts must be int32 or int64",
@@ -334,11 +337,7 @@ pub(crate) fn indexing(c: &Context) -> Result<Vec<InferredTensor>> {
                 "invalid window rank",
             )?;
             c.require(
-                if offset == 1 {
-                    s == [d[0], sizes.len()]
-                } else {
-                    s == [sizes.len()]
-                },
+                s[..offset] == d[..offset] && s[offset] == sizes.len(),
                 "invalid starts shape",
             )?;
             for (dim, &size) in d[offset..].iter_mut().zip(sizes) {

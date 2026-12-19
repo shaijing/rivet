@@ -454,16 +454,6 @@ impl PyTensor {
             .map(Self::from)
             .map_err(basic_error)
     }
-    fn batch_dynamic_slice(
-        &self,
-        py: Python<'_>,
-        starts: &Self,
-        sizes: Vec<usize>,
-    ) -> PyResult<Self> {
-        py.detach(|| self.inner.batch_dynamic_slice(&starts.inner, &sizes))
-            .map(Self::from)
-            .map_err(basic_error)
-    }
     fn batch_gather(&self, py: Python<'_>, indices: &Self) -> PyResult<Self> {
         py.detach(|| self.inner.batch_gather(&indices.inner))
             .map(Self::from)

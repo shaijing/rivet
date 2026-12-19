@@ -78,25 +78,26 @@ impl LoweringCall<'_, '_> {
         let d = self.specs[s.inputs[0]].dtype;
         let x = self.args[0];
         let b = &mut *self.b;
-        if matches!(id, DynamicSlice | BatchDynamicSlice) {
+        if id == DynamicSlice {
             let ty = self.types[s.results.start];
             if out.contains(&0) {
                 return Ok(b.splat(ty, 0));
             }
             let starts = self.args[1];
             let index_dtype = self.specs[s.inputs[1]].dtype;
-            if id == BatchDynamicSlice {
-                let k = shape(1)[1];
+            let rank = shape(1).len() - 1;
+            if rank > 0 {
+                let r = rank as i64;
                 let dims = GatherDimensionNumbersAttr {
-                    offset_dims: (1..out.len() as i64).collect(),
+                    offset_dims: (r..out.len() as i64).collect(),
                     collapsed_slice_dims: vec![],
-                    operand_batching_dims: vec![0],
-                    start_indices_batching_dims: vec![0],
-                    start_index_map: (1..=k).collect(),
-                    index_vector_dim: 1,
+                    operand_batching_dims: (0..r).collect(),
+                    start_indices_batching_dims: (0..r).collect(),
+                    start_index_map: (r..r + shape(1)[rank]).collect(),
+                    index_vector_dim: r,
                 };
                 let mut window = out.clone();
-                window[0] = 1;
+                window[..rank].fill(1);
                 return Ok(emit!(b, GatherOp, x, starts, ty, dims, window));
             }
             let scalar = tensor(b.ctx, &[], element(index_dtype));

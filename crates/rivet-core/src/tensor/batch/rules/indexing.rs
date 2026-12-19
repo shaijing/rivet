@@ -26,22 +26,11 @@ rule!(SliceScatter, 2, (usize, usize), |[x, src], (d, start)| x
 rule!(SliceScatter0, 2, usize, |[x, src], start| x
     .slice_scatter(src, 1, start));
 
-rule!(DynamicSlice, 2, &[usize], |[x, starts], sizes| x
-    .batch_dynamic_slice(starts, sizes));
-// A nested vmap has two independent leading axes. Flatten only those
-// axes for the batching dimensions of stablehlo.gather.
-rule!(BatchDynamicSlice, 2, &[usize], |[x, starts], sizes| {
-    if x.rank() < 3 || starts.rank() != 3 || starts.dims()[1] != x.dims()[1] {
-        return Err(invalid(
-            "incompatible nested dynamic slice batch dimensions",
-        ));
+rule!(DynamicSlice, 2, &[usize], |[x, starts], sizes| {
+    if starts.rank() < 2 {
+        return Err(invalid("expected a starts vector per sample"));
     }
-    let y = x
-        .flatten(0, 1)?
-        .batch_dynamic_slice(&starts.flatten(0, 1)?, sizes)?;
-    let mut shape = x.dims()[..2].to_vec();
-    shape.extend_from_slice(&y.dims()[1..]);
-    y.reshape(shape)
+    x.dynamic_slice(starts, sizes)
 });
 
 rule!(Gather, 2, usize, |[x, i], d| x.gather(i, axis(x, d)?));

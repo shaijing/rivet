@@ -44,7 +44,7 @@ macro_rules! register_ops {
                     fn dispatch(self, inputs: I, params: P) -> crate::Result<Self::Output> {
                         // Stateful calls may have no traced operand (notably RNG factories).
                         if crate::OpId::$id.primitive().ir_kind == crate::IrKind::Effectful
-                            && crate::TransformContext::recording()
+                            && crate::TransformContext::forbids_effects()
                         {
                             return Err(crate::Error::Ir(format!("{} has side effects", crate::OpId::$id.name())));
                         }

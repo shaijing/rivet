@@ -12,14 +12,14 @@ fn windows() -> Result<()> {
     .stablehlo_ir()?;
     assert!(hlo.contains("stablehlo.dynamic_slice"), "{hlo}");
     let b = Tensor::from_slice(&[1i32, 1, 5, -1], (2, 2), &Device::Cpu)?;
-    let z = x.batch_dynamic_slice(&b, &[2, 2])?;
+    let z = x.dynamic_slice(&b, &[2, 2])?;
     assert_eq!(z.to_vec::<i32>()?, [5, 6, 9, 10, 16, 17, 20, 21]);
     let ix = Tensor::from_slice(&[0i32, 1, 2, 2], (2, 2, 1), &Device::Cpu)?;
     assert_eq!(
         x.batch_gather(&ix)?.to_vec::<i32>()?,
         [0, 1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23, 20, 21, 22, 23]
     );
-    assert!(x.batch_dynamic_slice(&b, &[4, 2]).is_err());
+    assert!(x.dynamic_slice(&b, &[4, 2]).is_err());
     assert!(x.dynamic_slice(&i, &[2]).is_err());
     Ok(())
 }
@@ -31,7 +31,7 @@ fn empty_windows_and_batches() -> Result<()> {
     assert_eq!(x.dynamic_slice(&i, &[0])?.dims(), [0, 3]);
     let empty = x.narrow(0, 0, 0)?;
     let idx = Tensor::from_slice::<i32, _>(&[], (0, 1), &Device::Cpu)?;
-    assert_eq!(empty.batch_dynamic_slice(&idx, &[2])?.dims(), [0, 2]);
+    assert_eq!(empty.dynamic_slice(&idx, &[2])?.dims(), [0, 2]);
     assert_eq!(empty.batch_gather(&idx)?.dims(), [0]);
     Ok(())
 }
@@ -46,9 +46,7 @@ fn cuda_windows() -> Result<()> {
     let x = Tensor::arange(0i32, 24, &device)?.reshape((2, 3, 4))?;
     let idx = Tensor::from_slice(&[1i64, 1, 5, -1], (2, 2), &device)?;
     assert_eq!(
-        x.batch_dynamic_slice(&idx, &[2, 2])?
-            .cpu()?
-            .to_vec::<i32>()?,
+        x.dynamic_slice(&idx, &[2, 2])?.cpu()?.to_vec::<i32>()?,
         [5, 6, 9, 10, 16, 17, 20, 21]
     );
     assert_eq!(

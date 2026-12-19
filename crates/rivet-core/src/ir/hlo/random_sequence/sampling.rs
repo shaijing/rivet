@@ -10,10 +10,17 @@ impl LoweringCall<'_, '_> {
         let b = &mut *self.b;
         let slot = self.step.results.start;
         let shape = &self.shapes[slot];
-        let n = shape.iter().product::<i64>();
+        let prefix = &self.shapes[self.step.inputs[0]];
+        let n = shape[prefix.len()..].iter().product::<i64>();
+        let mut flat = prefix.clone();
+        flat.push(n);
         let d = self.specs[slot].dtype;
         let state = self.args[0];
         let out = self.types[slot];
+        if prefix.contains(&0) || n == 0 {
+            let empty = b.splat(out, 0);
+            return self.finish(empty, Some(state));
+        }
         let (draw, next) = match self.step.params {
             OpParams::RngFloat { .. } => {
                 let normal = self.step.op == OpId::RngRandn;
@@ -23,10 +30,10 @@ impl LoweringCall<'_, '_> {
                 } else {
                     Tensor::uniform_bits(d, "rand")?
                 };
-                let u = b.uniform_array(state, n, stride, bits);
+                let u = b.uniform_array(state, &flat, stride, bits);
                 let draw = if normal {
                     let second = b.advance(state, 1);
-                    let v = b.uniform_array(second, n, stride, 53);
+                    let v = b.uniform_array(second, &flat, stride, 53);
                     let t = u.get_type(b.ctx);
                     let neg = emit!(b, NegateOp, u, t);
                     let log = emit!(b, LogPlusOneOp, neg, t);
@@ -40,7 +47,7 @@ impl LoweringCall<'_, '_> {
                 } else {
                     u
                 };
-                let t = tensor(b.ctx, &[n], element(d));
+                let t = tensor(b.ctx, &flat, element(d));
                 let draw = emit!(b, ConvertOp, draw, t);
                 (
                     emit!(b, ReshapeOp, draw, out),
@@ -49,15 +56,26 @@ impl LoweringCall<'_, '_> {
             }
             OpParams::RngInteger { low, high, .. } => {
                 let width = Tensor::randint_width(low, high, d)?;
-                let (draw, next) = b.integer_samples(state, n, Some(width))?;
+                let (draw, next) = if width == 0 || width.is_power_of_two() {
+                    let words = b.words(state, &flat, 1);
+                    let t = words.get_type(b.ctx);
+                    let mask = b.splat(t, width.wrapping_sub(1));
+                    (emit!(b, AndOp, words, mask, t), b.advance(state, n as u64))
+                } else {
+                    b.map_states(state, prefix, n, |b, seed, _| {
+                        b.integer_samples(seed, n, Some(width))
+                    })?
+                };
                 let t = draw.get_type(b.ctx);
                 let low = b.splat(t, low as u64);
                 let draw = emit!(b, AddOp, draw, low, t);
-                let t = tensor(b.ctx, &[n], element(d));
+                let t = tensor(b.ctx, &flat, element(d));
                 let draw = emit!(b, ConvertOp, draw, t);
                 (emit!(b, ReshapeOp, draw, out), next)
             }
-            OpParams::Count(_) => b.integer_samples(state, n, None)?,
+            OpParams::Count(_) => b.map_states(state, prefix, n, |b, seed, _| {
+                b.integer_samples(seed, n, None)
+            })?,
             OpParams::Multinomial {
                 samples,
                 replacement,
@@ -68,14 +86,28 @@ impl LoweringCall<'_, '_> {
                 let k = *input
                     .last()
                     .ok_or_else(|| invalid("expected class dimension"))?;
-                let rows = input[..input.len() - 1].iter().product::<i64>();
-                if samples == 0 || rows == 0 {
-                    (b.splat(out, 0), state)
-                } else {
-                    let (draw, next) =
-                        b.multinomial(state, weights, rows, k, samples as i64, replacement)?;
-                    (emit!(b, ReshapeOp, draw, out), next)
-                }
+                let rows = input[prefix.len()..input.len() - 1].iter().product::<i64>();
+                let lanes = prefix.iter().product::<i64>();
+                let wt = tensor(b.ctx, &[lanes, rows * k], element(F64));
+                let weights = emit!(b, ReshapeOp, weights, wt);
+                let (draw, next) = b.map_states(state, prefix, n, |b, seed, i| {
+                    let w = if let Some(i) = i {
+                        let zero = b.splat(i.get_type(b.ctx), 0);
+                        let t = tensor(b.ctx, &[1, rows * k], element(F64));
+                        emit!(
+                            b,
+                            DynamicSliceOp,
+                            weights,
+                            vec![i, zero],
+                            t,
+                            vec![1, rows * k]
+                        )
+                    } else {
+                        weights
+                    };
+                    b.multinomial(seed, w, rows, k, samples as i64, replacement)
+                })?;
+                (emit!(b, ReshapeOp, draw, out), next)
             }
             _ => return Err(invalid("expected sampling parameters")),
         };
@@ -102,13 +134,14 @@ impl Lower<'_> {
         }
         x
     }
-    fn words(&mut self, state: Value, n: i64, stride: u64) -> Value {
-        let t = tensor(self.ctx, &[n], element(I64));
-        let ids = emit!(self, IotaOp, t, 0);
+    fn words(&mut self, state: Value, shape: &[i64], stride: u64) -> Value {
+        let t = tensor(self.ctx, shape, element(I64));
+        let axis = shape.len() - 1;
+        let ids = emit!(self, IotaOp, t, axis);
         let step = self.splat(t, STEP.wrapping_mul(stride));
         let offsets = emit!(self, MultiplyOp, ids, step, t);
         let first = self.advance(state, 1);
-        let base = emit!(self, BroadcastInDimOp, first, t, vec![]);
+        let base = emit!(self, BroadcastInDimOp, first, t, (0..axis).collect());
         let keys = emit!(self, AddOp, base, offsets, t);
         self.mix_word(keys)
     }
@@ -121,9 +154,100 @@ impl Lower<'_> {
         let scale = self.number(ft, F64, 2f64.powi(-(bits as i32)));
         emit!(self, MultiplyOp, x, scale, ft)
     }
-    fn uniform_array(&mut self, state: Value, n: i64, stride: u64, bits: u32) -> Value {
-        let words = self.words(state, n, stride);
-        self.as_uniform(words, &[n], bits)
+    fn uniform_array(&mut self, state: Value, shape: &[i64], stride: u64, bits: u32) -> Value {
+        let words = self.words(state, shape, stride);
+        self.as_uniform(words, shape, bits)
+    }
+
+    // Variable-consumption streams cannot share a counter. Run one compiled
+    // loop over the state prefix, threading runtime errors through every lane.
+    fn map_states(
+        &mut self,
+        state: Value,
+        prefix: &[i64],
+        n: i64,
+        draw: impl FnOnce(&mut Lower<'_>, Value, Option<Value>) -> Result<(Value, Value)>,
+    ) -> Result<(Value, Value)> {
+        if prefix.is_empty() {
+            return draw(self, state, None);
+        }
+        let lanes = prefix.iter().product::<i64>();
+        let scalar = tensor(self.ctx, &[], element(I64));
+        let states = tensor(self.ctx, &[lanes], element(I64));
+        let data = tensor(self.ctx, &[lanes, n], element(I64));
+        let status = tensor(self.ctx, &[], element(DType::I32));
+        let types = vec![scalar, states, data, status];
+        let initial = vec![
+            self.splat(scalar, 0),
+            emit!(self, ReshapeOp, state, states),
+            self.splat(data, 0),
+            self.status.unwrap_or_else(|| self.splat(status, 0)),
+        ];
+        let op = WhileOp::new(self.ctx, initial, types.clone());
+        let condition = BasicBlock::new(self.ctx, None, types.clone());
+        condition.insert_at_back(op.condition_region(self.ctx), self.ctx);
+        let i = condition.deref(self.ctx).get_argument(0);
+        let mut b = Lower {
+            ctx: self.ctx,
+            block: condition,
+            status: None,
+        };
+        let end = b.splat(scalar, lanes as u64);
+        let more = b.cmp(i, end, I64, Dir::Lt)?;
+        ReturnOp::new_many(b.ctx, vec![more])
+            .get_operation()
+            .insert_at_back(condition, b.ctx);
+        let block = BasicBlock::new(self.ctx, None, types);
+        block.insert_at_back(op.body_region(self.ctx), self.ctx);
+        let [i, seeds, buf, previous] = [0, 1, 2, 3].map(|j| block.deref(self.ctx).get_argument(j));
+        let mut b = Lower {
+            ctx: self.ctx,
+            block,
+            status: None,
+        };
+        let slot = tensor(b.ctx, &[1], element(I64));
+        let seed = emit!(b, DynamicSliceOp, seeds, vec![i], slot, vec![1]);
+        let seed = emit!(b, ReshapeOp, seed, scalar);
+        let (values, next) = draw(&mut b, seed, Some(i))?;
+        let row = tensor(b.ctx, &[1, n], element(I64));
+        let values = emit!(b, ReshapeOp, values, row);
+        let next = emit!(b, ReshapeOp, next, slot);
+        let zero = b.splat(scalar, 0);
+        let one = b.splat(scalar, 1);
+        let checked = b.status.is_some();
+        let result = if let Some(error) = b.status {
+            let ok = b.splat(status, 0);
+            let pass = b.cmp(previous, ok, DType::I32, Dir::Eq)?;
+            emit!(b, SelectOp, pass, error, previous, status)
+        } else {
+            previous
+        };
+        let outputs = vec![
+            emit!(b, AddOp, i, one, scalar),
+            emit!(b, DynamicUpdateSliceOp, seeds, next, vec![i], states),
+            emit!(b, DynamicUpdateSliceOp, buf, values, vec![i, zero], data),
+            result,
+        ];
+        ReturnOp::new_many(b.ctx, outputs)
+            .get_operation()
+            .insert_at_back(block, b.ctx);
+        let ptr = op.get_operation();
+        ptr.insert_at_back(self.block, self.ctx);
+        let ir = ptr.deref(self.ctx);
+        if checked {
+            self.status = Some(ir.get_result(3));
+        }
+        let next = ir.get_result(1);
+        let values = ir.get_result(2);
+        drop(ir);
+        let mut shape = prefix.to_vec();
+        shape.push(n);
+        let t = tensor(self.ctx, &shape, element(I64));
+        let st = state.get_type(self.ctx);
+        Ok((
+            emit!(self, ReshapeOp, values, t),
+            emit!(self, ReshapeOp, next, st),
+        ))
     }
 
     fn integer_samples(
@@ -133,16 +257,6 @@ impl Lower<'_> {
         width: Option<u64>,
     ) -> Result<(Value, Value)> {
         let t = tensor(self.ctx, &[n], element(I64));
-        if let Some(w) = width
-            && (w == 0 || w.is_power_of_two())
-        {
-            let words = self.words(state, n, 1);
-            let mask = self.splat(t, w.wrapping_sub(1));
-            return Ok((
-                emit!(self, AndOp, words, mask, t),
-                self.advance(state, n as u64),
-            ));
-        }
         let data = if width.is_some() {
             self.splat(t, 0)
         } else {

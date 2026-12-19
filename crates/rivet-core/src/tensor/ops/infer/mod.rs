@@ -482,16 +482,22 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
             ])
         }
         RngRand | RngRandn | RngRandint | RngRandperm | RngMultinomial => {
-            c.require(
-                d.is_empty() && x.dtype == DType::I64,
-                "expected a scalar i64 RNG state",
-            )?;
-            let draw = match c.id {
-                RngRandperm => c.tensor(&[c.n()?], DType::I64),
+            c.require(x.dtype == DType::I64, "expected i64 RNG states")?;
+            let mut shape = d.to_vec();
+            let dtype = match c.id {
+                RngRandperm => {
+                    shape.push(c.n()?);
+                    DType::I64
+                }
                 RngMultinomial => {
-                    let mut shape = c.xs[1].dims().to_vec();
-                    *shape.last_mut().ok_or(c.err("expected a class axis"))? = c.n()?;
-                    c.tensor(&shape, DType::I64)
+                    let weights = c.xs[1].dims();
+                    c.require(
+                        weights.len() > d.len() && weights.starts_with(d),
+                        "expected state prefix and class axis",
+                    )?;
+                    shape.extend_from_slice(&weights[d.len()..weights.len() - 1]);
+                    shape.push(c.n()?);
+                    DType::I64
                 }
                 _ => {
                     let dtype = c.dtype()?;
@@ -499,10 +505,11 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
                         dtype.is_int() == (c.id == RngRandint),
                         "invalid random output dtype",
                     )?;
-                    c.tensor(&c.sizes()?, dtype)
+                    shape.extend(c.sizes()?);
+                    dtype
                 }
             };
-            Ok(vec![draw, c.tensor(&[], DType::I64)])
+            Ok(vec![c.tensor(&shape, dtype), c.tensor(d, DType::I64)])
         }
         Categorical | Multinomial => {
             let mut out = d.to_vec();

@@ -1,13 +1,22 @@
 //! Per-function specialization and composition with outer transforms.
 use crate::{CacheInfo, Error, Result, XlaBuffer, XlaClient, XlaExecutable, cache::Cache};
 use once_cell::sync::OnceCell;
-use rivet_core::{Device, DiffValue, FrozenProgram, Tensor, TensorSpec, ir::trace_jit};
+use rivet_core::{
+    Device, DiffValue, FrozenProgram, Tensor, TensorSpec, TransformContext, TransformKind,
+    ir::trace_jit,
+};
 use std::{cell::RefCell, sync::Arc};
 
 struct Specialization<M> {
     plan: Arc<FrozenProgram>,
     output: M,
     executable: OnceCell<XlaExecutable>,
+    batches: Cache<(usize, Vec<Option<usize>>), BatchExecutable>,
+}
+
+struct BatchExecutable {
+    executable: XlaExecutable,
+    axes: Vec<Option<usize>>,
 }
 
 thread_local! {
@@ -100,7 +109,12 @@ impl<M: Clone> JitCache<M> {
             nested |= x.is_tracer();
         }
         let entry = self.specialize(inputs, Tensor::spec, nested, || Ok(inputs.to_vec()), trace)?;
-        let values = if nested {
+        let values = if nested
+            && TransformContext::depth() == 1
+            && inputs.iter().any(|x| x.batch_dim().is_some())
+        {
+            self.run_batch(&entry, inputs)?
+        } else if nested {
             // Rebind the stored primitives so AD or a surrounding trace sees
             // the whole function. PJRT accepts only concrete inputs.
             entry.plan.eval(inputs)?
@@ -111,6 +125,61 @@ impl<M: Clone> JitCache<M> {
                 .run_concrete(inputs)?
         };
         Ok((values, entry.output.clone()))
+    }
+
+    // Transform the cached sample program once per size and axis placement.
+    // A surrounding JIT or AD trace instead sees the individual primitives.
+    fn run_batch(&self, entry: &Specialization<M>, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+        let axes = inputs.iter().map(Tensor::batch_dim).collect::<Vec<_>>();
+        let values = inputs
+            .iter()
+            .map(|x| x.primal().cloned())
+            .collect::<rivet_core::Result<Vec<_>>>()?;
+        let size = values
+            .iter()
+            .zip(&axes)
+            .find_map(|(x, a)| a.map(|d| x.dims()[d]))
+            .ok_or(rivet_core::Error::NoTransformScope)?;
+        let (batch, outputs) = TransformContext::with_parent(|| -> Result<_> {
+            let batch = entry.batches.get(&(size, axes.clone()), || -> Result<_> {
+                let specs = values.iter().map(|x| x.spec().clone()).collect::<Vec<_>>();
+                let mut out_axes = Vec::new();
+                let plan = trace_jit(
+                    |xs| {
+                        TransformContext::scope(TransformKind::Vmap, || {
+                            let args = xs
+                                .iter()
+                                .zip(&axes)
+                                .map(|(x, a)| match a {
+                                    Some(d) => x.as_batch_tracer(*d),
+                                    None => Ok(x.clone()),
+                                })
+                                .collect::<rivet_core::Result<Vec<_>>>()?;
+                            let ys = entry.plan.eval(&args)?;
+                            out_axes.extend(ys.iter().map(Tensor::batch_dim));
+                            ys.iter()
+                                .map(|x| x.primal().cloned())
+                                .collect::<rivet_core::Result<Vec<_>>>()
+                        })
+                    },
+                    &specs,
+                )?;
+                Ok(BatchExecutable {
+                    executable: self.clients.compile(&Arc::new(plan))?,
+                    axes: out_axes,
+                })
+            })?;
+            let outputs = batch.executable.run_concrete(&values)?;
+            Ok((batch, outputs))
+        })?;
+        outputs
+            .into_iter()
+            .zip(&batch.axes)
+            .map(|(x, a)| match a {
+                Some(d) => Ok(x.as_batch_tracer(*d)?),
+                None => Ok(x),
+            })
+            .collect()
     }
 
     pub fn run_buffers(
@@ -207,6 +276,7 @@ impl<M: Clone> JitCache<M> {
                     plan,
                     output: output.expect("successful trace"),
                     executable,
+                    batches: Cache::new(),
                 },
                 dynamic,
             ))

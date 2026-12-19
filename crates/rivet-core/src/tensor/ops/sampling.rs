@@ -6,11 +6,11 @@ use crate::{DType, Device, Error, Generator, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sampling;
-    382: RngRand => Tensor::rng_rand, Composite, Fixed(1) -> Pair [shape, dtype] => special jvp(Zero) ir(RngFloat "rivet.rng_rand") lowering(Decomposition shared(rng_state) => sample);
-    383: RngRandn => Tensor::rng_randn, Composite, Fixed(1) -> Pair [shape, dtype] => special jvp(Zero) ir(RngFloat "rivet.rng_randn") lowering(Decomposition shared(rng_state) => sample);
-    384: RngRandint => Tensor::rng_randint, Composite, Fixed(1) -> Pair [low, high, shape, dtype] => special jvp(Zero) ir(RngInteger "rivet.rng_randint") lowering(Decomposition shared(rng_state) => sample);
-    385: RngRandperm => Tensor::rng_randperm, Composite, Fixed(1) -> Pair [n] => special jvp(Zero) ir(Count "rivet.rng_randperm") lowering(Decomposition shared(rng_state) => sample);
-    386: RngMultinomial => Tensor::rng_multinomial, Composite, Fixed(2) -> Pair [samples, replacement] => special jvp(Zero) ir(Multinomial "rivet.rng_multinomial") lowering(Decomposition shared(rng_state) => sample);
+    382: RngRand => Tensor::rng_rand, Composite, Fixed(1) -> Pair [shape, dtype] => special jvp(Zero) batch(Random) ir(RngFloat "rivet.rng_rand") lowering(Decomposition shared(rng_state) => sample);
+    383: RngRandn => Tensor::rng_randn, Composite, Fixed(1) -> Pair [shape, dtype] => special jvp(Zero) batch(Random) ir(RngFloat "rivet.rng_randn") lowering(Decomposition shared(rng_state) => sample);
+    384: RngRandint => Tensor::rng_randint, Composite, Fixed(1) -> Pair [low, high, shape, dtype] => special jvp(Zero) batch(Random) ir(RngInteger "rivet.rng_randint") lowering(Decomposition shared(rng_state) => sample);
+    385: RngRandperm => Tensor::rng_randperm, Composite, Fixed(1) -> Pair [n] => special jvp(Zero) batch(Random) ir(Count "rivet.rng_randperm") lowering(Decomposition shared(rng_state) => sample);
+    386: RngMultinomial => Tensor::rng_multinomial, Composite, Fixed(2) -> Pair [samples, replacement] => special jvp(Zero) batch(Random) ir(Multinomial "rivet.rng_multinomial") lowering(Decomposition shared(rng_state) => sample);
     114: RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory eager(shared all) jvp(Independent);
     120: Categorical => Tensor::categorical, Composite, Fixed(1) -> Tensor [rng] => special eager(shared all) jvp(Zero);
     121: Multinomial => Tensor::multinomial, Kernel, Fixed(1) -> Tensor [samples, replacement, rng] => special eager(shared all) jvp(Zero);
@@ -236,6 +236,8 @@ impl Eager<[&Tensor; 1], (usize, bool, &mut Generator)> for primitives::Multinom
 
 /// Functional draws return (samples, next_state). All 64 bits travel as a
 /// scalar i64 tensor so the state is a runtime operand even inside JIT.
+/// A tensor of states runs independent streams. Its dimensions prefix the
+/// sample shape and must also prefix multinomial weights.
 impl Tensor {
     pub fn rng_state(seed: u64, device: &Device) -> Result<Self> {
         Self::from_slice(&[seed as i64], (), device)

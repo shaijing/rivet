@@ -75,7 +75,7 @@ impl Lower<'_> {
         let ft = tensor(self.ctx, &out, element(F64));
         let total = emit!(self, BroadcastInDimOp, total, ft, vec![0, 1]);
         let count = rows * n;
-        let u = self.uniform_array(state, count, 1, 53);
+        let u = self.uniform_array(state, &[count], 1, 53);
         let u = emit!(self, ReshapeOp, u, ft);
         let draw = emit!(self, MultiplyOp, u, total, ft);
         let batch = emit!(self, IotaOp, target, 0);

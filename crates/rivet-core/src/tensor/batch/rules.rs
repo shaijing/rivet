@@ -113,5 +113,7 @@ fn broadcast_pair(x: &Tensor, y: &Tensor) -> Result<(Tensor, Tensor)> {
 }
 
 mod indexing;
+mod products;
+mod random;
 mod reduction;
 mod views;

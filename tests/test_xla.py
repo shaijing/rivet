@@ -474,15 +474,15 @@ def test_xla_primitive_dispatch(platform):
     ]:
         assert y.device == x.device
         np.testing.assert_allclose(y.cpu().numpy(), expected, rtol=1e-5)
-    if platform == "cpu":
-        np.testing.assert_array_equal(x.flip([0]).cpu().numpy(), a[::-1])
-    else:
-        with pytest.raises(RuntimeError, match="flip"):
-            x.flip([0])
-        with pytest.raises((RuntimeError, ValueError), match="device"):
-            x + x.cpu()
+    np.testing.assert_array_equal(x.flip([0]).cpu().numpy(), a[::-1])
+    mapped = rv.vmap(rv.jit(lambda row: row.flip([0])))(x)
+    assert mapped.device == x.device
+    np.testing.assert_array_equal(mapped.cpu().numpy(), a[:, ::-1])
     if platform == "cpu":
         np.testing.assert_array_equal((x + x.cpu()).numpy(), 2 * a)
+    else:
+        with pytest.raises((RuntimeError, ValueError), match="device"):
+            x + x.cpu()
 
 
 @pytest.mark.parametrize("platform", ["cpu", "cuda"])

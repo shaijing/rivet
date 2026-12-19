@@ -157,8 +157,11 @@ impl TransformContext {
         STACK.with_borrow(|s| s.last().is_some_and(|e| e.builder.is_some()))
     }
 
-    pub(crate) fn recording() -> bool {
-        STACK.with_borrow(|s| s.iter().any(|e| e.builder.is_some()))
+    pub(crate) fn forbids_effects() -> bool {
+        STACK.with_borrow(|s| {
+            s.iter()
+                .any(|e| e.builder.is_some() || e.frame.kind == TransformKind::Vmap)
+        })
     }
 
     // Values are local to a single invocation. A nested trace has its own numbering.

@@ -82,7 +82,7 @@ def test_window_derivatives_and_batched_gather():
     a = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
     x = tensor(a)
     starts = tensor(np.array([[1, 1], [9, -1]], np.int32))
-    f = lambda v: v.batch_dynamic_slice(starts, (2, 2))
+    f = lambda v: v.dynamic_slice(starts, (2, 2))
     expected = np.stack([a[0, 1:, 1:3], a[1, 1:, :2]])
     np.testing.assert_array_equal(rv.jvp(f, x, x)[1].numpy(), expected)
     np.testing.assert_array_equal(rv.jet(f, x, [x])[1][0].numpy(), expected)

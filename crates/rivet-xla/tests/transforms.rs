@@ -197,3 +197,80 @@ fn cuda_vmap_ad_and_portable() -> Result<()> {
     }
     Ok(())
 }
+
+fn check_mapped_jit(client: rivet_xla::XlaClient) -> Result<()> {
+    use rivet_core::{DType, LoweringContext, LoweringTarget, make_ir, vmap};
+    let sample = |xs: &[Tensor]| {
+        let w = xs[1].reshape((1, 1, 2))?;
+        let y = xs[0].conv1d(&w, None, Default::default())?;
+        let z = y.matmul(&xs[1])?;
+        let (draw, state) = xs[2].rng_randint(-9, 10, [5], DType::I64)?;
+        Ok([z, draw, state])
+    };
+    let inputs = [
+        Tensor::from_slice(&[1f32, 2., 3., 4., 5., 6.], (2, 1, 3), &Device::Cpu)?,
+        Tensor::from_slice(&[2f32, 1., 1., 3.], (2, 2, 1), &Device::Cpu)?,
+        Tensor::from_slice(&[9i64, 21], 2, &Device::Cpu)?,
+    ];
+    let args = inputs
+        .iter()
+        .map(|x| x.to_device(client.device()))
+        .collect::<rivet_core::Result<Vec<_>>>()?;
+    let inner = client.jit(sample);
+    let mapped = |xs: &[Tensor]| vmap(|row: &Vec<Tensor>| inner.call(row), &xs.to_vec());
+    let plan = make_ir(mapped, &inputs.each_ref().map(|x| x.spec().clone()))?;
+    let hlo = plan.stablehlo_ir_with(LoweringContext {
+        target: LoweringTarget::Portable,
+    })?;
+    for op in [
+        "stablehlo.convolution",
+        "stablehlo.dot_general",
+        "stablehlo.while",
+    ] {
+        assert!(hlo.contains(op), "{op} missing");
+    }
+    let portable = client.compile_stablehlo(&hlo)?;
+    let expected = [9u64, 21]
+        .into_iter()
+        .map(|seed| Tensor::rng_state(seed, &Device::Cpu)?.rng_randint(-9, 10, [5], DType::I64))
+        .collect::<rivet_core::Result<Vec<_>>>()?;
+    let outer = client.jit(mapped);
+    for outputs in [
+        mapped(&args)?.to_vec(),
+        mapped(&args)?.to_vec(),
+        outer.call(&args)?.to_vec(),
+        portable.run(&inputs)?,
+    ] {
+        assert_eq!(outputs[0].cpu()?.to_vec::<f32>()?, [15., 88.]);
+        for (i, (draw, state)) in expected.iter().enumerate() {
+            assert_eq!(
+                outputs[1].cpu()?.narrow(0, i, 1)?.to_vec::<i64>()?,
+                draw.to_vec::<i64>()?
+            );
+            assert_eq!(
+                outputs[2].cpu()?.to_vec::<i64>()?[i],
+                state.to_vec0::<i64>()?
+            );
+        }
+    }
+    // Portable export uses CPU specs. Device execution specializes once per target.
+    assert_eq!(
+        inner.cache_info().misses,
+        1 + usize::from(client.device() != &Device::Cpu)
+    );
+    Ok(())
+}
+
+#[test]
+fn cpu_mapped_jit() -> Result<()> {
+    check_mapped_jit(rivet_xla::XlaClient::cpu()?)
+}
+
+#[cfg(feature = "cuda-13")]
+#[test]
+fn cuda_mapped_jit() -> Result<()> {
+    if rivet_xla::XlaClient::cuda_device_count()? > 0 {
+        check_mapped_jit(rivet_xla::XlaClient::cuda(0)?)?;
+    }
+    Ok(())
+}

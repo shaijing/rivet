@@ -62,7 +62,6 @@ pub(super) fn verify(id: OpId, device: Device) -> Result<bool> {
             },
         ),
         DynamicSlice => (vec![x()?, i()?], P::Dims(vec![1, 2])),
-        BatchDynamicSlice => (vec![x()?, nd()?], P::Dims(vec![1])),
         Gather => (vec![x()?, grid()?], P::Dim(0)),
         Scatter | ScatterAdd => (vec![x()?, grid()?, x()?], P::Dim(0)),
         IndexAdd | SelectAssign => (vec![x()?, i()?, x()?], P::Dim(0)),
@@ -159,6 +158,31 @@ pub(super) fn verify(id: OpId, device: Device) -> Result<bool> {
             P::BinCount {
                 minlength: 0,
                 max_bins: 8,
+            },
+        ),
+        Conv1d | ConvTranspose1d => (
+            vec![x()?.reshape((1, 1, 4))?, v()?.reshape((1, 1, 2))?],
+            P::Conv1d {
+                options: Default::default(),
+            },
+        ),
+        Conv2d | ConvTranspose2d => (
+            vec![image()?, image()?],
+            P::Conv2d {
+                options: Default::default(),
+            },
+        ),
+        MaxPool2d => (
+            vec![image()?],
+            P::MaxPool {
+                options: crate::Pool2dOptions::new([2, 2]),
+            },
+        ),
+        AvgPool2d => (
+            vec![image()?],
+            P::AvgPool {
+                options: crate::Pool2dOptions::new([2, 2]),
+                count_include_pad: true,
             },
         ),
         AdaptiveMaxPool2d | AdaptiveAvgPool2d | UpsampleNearest2d => (

@@ -398,7 +398,6 @@ type _OpId = Literal[
     "rng_randperm",
     "rng_multinomial",
     "dynamic_slice",
-    "batch_dynamic_slice",
 ]
 type _OpAlias = Literal[
     "to_dtype",
@@ -643,6 +642,10 @@ class Primitive:
         "transpose",
         "slice",
         "dynamic_slice",
+        "matmul",
+        "convolution",
+        "pooling",
+        "random",
         "gather",
         "scatter",
         "reverse",
@@ -913,7 +916,6 @@ class Tensor:
     def chunk(self, chunks: int, dim: int = 0) -> list[Tensor]: ...
     def repeat(self, repeats: _Shape) -> Tensor: ...
     def dynamic_slice(self, starts: Tensor, sizes: Sequence[int]) -> Tensor: ...
-    def batch_dynamic_slice(self, starts: Tensor, sizes: Sequence[int]) -> Tensor: ...
     def batch_gather(self, indices: Tensor) -> Tensor: ...
     def image_crop(
         self,

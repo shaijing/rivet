@@ -17,7 +17,7 @@ def test_static_batch_registration_and_validation():
         assert t.square().batch_dim == 1
         with pytest.raises(ValueError, match="same size"):
             x.as_batch_tracer(0)
-        with pytest.raises((RuntimeError, ValueError), match="no batching rule"):
+        with pytest.raises((RuntimeError, ValueError), match="two matrices"):
             t.matmul(t)
         return t
 

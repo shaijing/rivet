@@ -216,7 +216,7 @@ the host. The caller supplies random draws for origins and masks.
 | Operation | Rust Tensor API | Implementation |
 | --- | --- | --- |
 | Dynamic window | `dynamic_slice` | New `rivet.dynamic_slice` lowers to `stablehlo.dynamic_slice` |
-| Per-example window | `batch_dynamic_slice` | New `rivet.batch_dynamic_slice` lowers to `stablehlo.gather` with a batch dimension |
+| Per-example window | `dynamic_slice` | Starts shaped `[..., K]` lower to `stablehlo.gather` with matching input batch dimensions |
 | Axis and coordinate lookup | `gather`, `gather_nd` | Existing checked indexing operations |
 | Per-example lookup | `batch_gather` | Prefix batch coordinates and reuse `gather_nd` |
 | Select | `where_cond` | Existing lowering to `stablehlo.select` |

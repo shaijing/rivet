@@ -5,7 +5,6 @@ use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Index;
     387: DynamicSlice => Tensor::dynamic_slice, Kernel, Fixed(2) -> Tensor [dims] => indexing jvp(Custom) jet(Linear) batch(DynamicSlice) ir(Dims "rivet.dynamic_slice") lowering(StableHlo shared(all) => index_order);
-    388: BatchDynamicSlice => Tensor::batch_dynamic_slice, Kernel, Fixed(2) -> Tensor [dims] => indexing jvp(Custom) jet(Linear) batch(DynamicSlice) ir(Dims "rivet.batch_dynamic_slice") lowering(StableHlo shared(all) => index_order);
     27: IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) batch(Gather) ir(Axis "rivet.index_select") lowering(Decomposition shared(all) => index_order);
     33: Gather => Tensor::gather, Kernel, Fixed(2) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) batch(Gather) ir(Axis "rivet.gather") lowering(Decomposition shared(all) => index_order);
     34: Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) batch(Scatter) ir(Axis "rivet.scatter") lowering(Decomposition shared(all) => index_order);
@@ -92,20 +91,13 @@ impl Eager<[&Tensor; 1], &[usize]> for primitives::Flip {
 impl Eager<[&Tensor; 2], &[usize]> for primitives::DynamicSlice {
     type Output = Tensor;
 }
-impl Eager<[&Tensor; 2], &[usize]> for primitives::BatchDynamicSlice {
-    type Output = Tensor;
-}
 
 impl Tensor {
-    /// Slice the first K axes using an I32/I64 vector of K starts.
+    /// Slice K axes using I32/I64 starts of shape [..., K].
+    /// Leading dimensions match the input prefix and select independent windows.
     /// Starts clamp to the nearest fitting window. Trailing axes are preserved.
     pub fn dynamic_slice(&self, starts: &Tensor, sizes: &[usize]) -> Result<Self> {
         bind(primitives::DynamicSlice, [self, starts], sizes)
-    }
-
-    /// Slice K axes after the batch axis with independent [B,K] starts.
-    pub fn batch_dynamic_slice(&self, starts: &Tensor, sizes: &[usize]) -> Result<Self> {
-        bind(primitives::BatchDynamicSlice, [self, starts], sizes)
     }
 
     /// Gather coordinates of shape [B,...,K] within each batch element.

@@ -349,6 +349,30 @@ reduces all sample axes and returns one scalar per batch item.
 | Slice, reverse and pad | Keep the batch axis intact, including negative slice steps |
 | Dynamic slice | Use a batched gather with shared or independent origins |
 | Gather and scatter | Restrict indices to the current sample, including repeated coordinates |
+| Matrix products | Preserve the mapped axis while broadcasting any leading sample dimensions |
+| Convolution and transposed convolution | Reuse the image batch dimension for shared kernels and separate channel groups for mapped kernels |
+| Pooling | Combine the mapped axis with the image batch dimension and restore both after pooling |
+| Functional random draws | Return samples and the updated state of each stream |
+
+Both `vmap(jit(f))` and `jit(vmap(f))` work in Rust and Python. In the first
+form, the JIT caches the sample trace by logical input signature. A top-level
+map compiles a batched program for each batch size and input axis placement.
+Inside another transform, the JIT replays the sample program so the outer
+transform can process its operations.
+
+Use explicit i64 states for random draws. The state shape prefixes the draw
+shape. Multinomial weights must have the same prefix followed by at least
+a class dimension. A shared state starts each mapped sample at the same
+position. Use different states for different streams. A mutable `Generator`
+cannot be advanced inside a map.
+
+```python
+states = rv.Tensor([11, 42], dtype="int64")
+draw = rv.vmap(rv.jit(lambda s: s.rng_randn((4,))))
+samples, next_states = draw(states)
+assert samples.shape == (2, 4)
+assert next_states.shape == (2,)
+```
 
 For example, given NHWC images, I32 origins of shape [B,2] and U8 flags
 of shape [B], this function traces one crop and flip program for the batch.

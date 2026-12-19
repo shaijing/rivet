@@ -20,6 +20,10 @@ pub enum BatchKind {
     Transpose,
     Slice,
     DynamicSlice,
+    Matmul,
+    Convolution,
+    Pooling,
+    Random,
     Gather,
     Scatter,
     Reverse,
@@ -37,6 +41,10 @@ impl BatchKind {
             Self::Reshape => "reshape",
             Self::Transpose => "transpose",
             Self::Slice => "slice",
+            Self::Matmul => "matmul",
+            Self::Convolution => "convolution",
+            Self::Pooling => "pooling",
+            Self::Random => "random",
             Self::DynamicSlice => "dynamic_slice",
             Self::Gather => "gather",
             Self::Scatter => "scatter",
@@ -156,7 +164,7 @@ macro_rules! register {
     ($id:ident ($n:literal) [Broadcasting]) => {
         $crate::tensor::batch::register!(@impl $id $n Broadcasting [] ());
     };
-    ($id:ident ($n:literal) [$kind:ident]) => {
+    ($id:ident $arity:tt [$kind:ident]) => {
         impl $crate::tensor::batch::BatchRegistration for $crate::primitives::$id {
             const BATCH_KIND: $crate::BatchKind = $crate::BatchKind::$kind;
         }
