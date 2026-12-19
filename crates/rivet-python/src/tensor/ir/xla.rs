@@ -362,6 +362,11 @@ impl XlaClient {
 #[pymethods]
 impl XlaExecutable {
     #[getter]
+    fn has_runtime_checks(&self) -> bool {
+        self.inner.has_runtime_checks()
+    }
+
+    #[getter]
     fn inputs<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         self.inner
             .inputs()

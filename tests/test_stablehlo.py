@@ -15,8 +15,8 @@ def test_stablehlo_export():
     assert "stablehlo.multiply" in module
     assert "rivet." not in module
     ints = x.astype("int32")
-    with pytest.raises(RuntimeError, match="rivet.floor_divide"):
-        rv.make_ir(lambda t: t.floor_divide(t), ints).stablehlo_ir()
+    module = rv.make_ir(lambda t: t.floor_divide(t), ints).stablehlo_ir()
+    assert "stablehlo.divide" in module and "custom_call" not in module
     for count in (-1, 32):
         with pytest.raises(RuntimeError, match="shift count"):
             rv.make_ir(lambda t, n=count: t.bitwise_left_shift(n), ints).stablehlo_ir()
@@ -119,8 +119,8 @@ def test_static_lowering_registry():
     assert rv.Primitive("var").lowering_strategy() == "decomposition"
     div = rv.Primitive("div")
     assert div.lowering_strategy(dtype="float32") == "stablehlo"
-    assert div.lowering_strategy(dtype="int64") == "host_ffi"
-    assert div.lowering_strategy(dtype="int64", target="portable") is None
+    assert div.lowering_strategy(dtype="int64") == "stablehlo"
+    assert div.lowering_strategy(dtype="int64", target="portable") == "stablehlo"
     with pytest.raises(ValueError, match="target"):
         div.lowering_strategy(target="unknown")
     with pytest.raises(ValueError, match="dtype"):
@@ -165,17 +165,19 @@ def test_host_ffi_registry_and_dispatch_plan():
     assert "add" not in handlers
     assert "cholesky" not in handlers
     assert "float32" in rv.Tensor.op_info("div")["shared_dtypes"]
-    assert "int64" not in rv.Tensor.op_info("div")["shared_dtypes"]
+    assert "int64" in rv.Tensor.op_info("div")["shared_dtypes"]
     div = rv.Primitive("div")
     assert div.lowering_plan(dtype="float32") == {
         "strategy": "stablehlo",
         "ffi_target": None,
     }
     assert div.lowering_plan(dtype="int64") == {
-        "strategy": "host_ffi",
-        "ffi_target": handlers["div"],
+        "strategy": "stablehlo",
+        "ffi_target": None,
     }
-    assert div.lowering_plan(dtype="int64", target="cuda") is None
+    assert div.lowering_plan(dtype="int64", target="cuda") == div.lowering_plan(
+        dtype="int64"
+    )
     assert (
         rv.Primitive("var").lowering_plan(eager=True)["ffi_target"] == handlers["var"]
     )

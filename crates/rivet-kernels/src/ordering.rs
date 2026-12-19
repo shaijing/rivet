@@ -98,7 +98,6 @@ pub enum Selection {
         sorted: bool,
     },
     Median,
-    NanMean,
 }
 /// Caller-supplied scratch is reused across rows and across calls.
 pub fn select<T: ReduceElement + PartialOrd>(
@@ -111,11 +110,6 @@ pub fn select<T: ReduceElement + PartialOrd>(
     scratch: &mut Vec<usize>,
 ) {
     if width == 0 {
-        if matches!(kind, Selection::NanMean)
-            && let Some(y) = values
-        {
-            y.fill(T::from_f64(f64::NAN));
-        }
         return;
     }
     let k = match kind {
@@ -127,7 +121,6 @@ pub fn select<T: ReduceElement + PartialOrd>(
     }
     let capacity = match kind {
         Selection::Prefix { .. } if k <= width / 8 => k,
-        Selection::NanMean => 0,
         _ => width,
     };
     scratch.clear();
@@ -171,15 +164,6 @@ pub fn select<T: ReduceElement + PartialOrd>(
                         .1
                 });
                 put(0, i, get(i));
-            }
-            Selection::NanMean => {
-                let mut sum = 0.;
-                let mut n = 0usize;
-                for v in (0..width).map(get).filter(|v| !v.is_nan()) {
-                    sum += v.to_f64();
-                    n += 1
-                }
-                put(0, 0, T::from_f64(sum / n as f64));
             }
         }
     }

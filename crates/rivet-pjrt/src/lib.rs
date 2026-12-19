@@ -26,8 +26,23 @@ pub enum PjrtDevice {
     Cuda(usize),
 }
 
+/// Versioned ABI for Rivet-generated modules with a final scalar i32 status.
+/// Zero denotes success. Other modules retain their entire physical signature.
+pub const CHECKED_MODULE: &str = "module @rivet_checked_v1 {";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[repr(i32)]
+pub enum RuntimeCheck {
+    #[error("division by zero")]
+    DivisionByZero = 1,
+    #[error("rounded value does not fit in the integer dtype")]
+    RoundingOverflow = 2,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("{0}")]
+    Check(#[from] RuntimeCheck),
     #[error("PJRT: {0}")]
     Runtime(#[from] ryft_pjrt::Error),
     #[error("expected {expected} host bytes, got {actual}")]
@@ -199,7 +214,16 @@ impl PjrtClient {
 
         let executable = self.client.compile(&module, &options)?;
         let (inputs, outputs) = signature::read(&executable)?;
+        let checked = text.trim_start().starts_with(CHECKED_MODULE);
+        if checked
+            && !outputs
+                .last()
+                .is_some_and(|s| s.dtype == PjrtDType::I32 && s.dims.is_empty())
+        {
+            return Err(Error::Signature("expected final scalar i32 runtime status"));
+        }
         Ok(PjrtExecutable {
+            checked,
             target: self.clone(),
             executable,
             destinations: vec![],
@@ -209,13 +233,15 @@ impl PjrtClient {
     }
 }
 
-/// Single-device program. Dispatch returns buffers without waiting for completion.
+/// Single-device program. Dispatch is asynchronous unless the program
+/// declares a private status output or has no physical results.
 pub struct PjrtExecutable {
     target: PjrtClient,
     executable: LoadedExecutable<'static>,
     inputs: Vec<BufferSpec>,
     outputs: Arc<[BufferSpec]>,
     destinations: Vec<usize>,
+    checked: bool,
 }
 impl PjrtExecutable {
     pub fn device(&self) -> PjrtDevice {
@@ -224,8 +250,13 @@ impl PjrtExecutable {
     pub fn inputs(&self) -> &[BufferSpec] {
         &self.inputs
     }
+    /// Public results, excluding the optional trailing runtime status.
     pub fn outputs(&self) -> &[BufferSpec] {
-        &self.outputs
+        &self.outputs[..self.outputs.len() - usize::from(self.checked)]
+    }
+    /// Whether a single status readback is required per dispatch.
+    pub fn has_runtime_checks(&self) -> bool {
+        self.checked
     }
 
     pub fn run_buffers(&self, inputs: &[PjrtBuffer]) -> Result<Vec<PjrtBuffer>> {
@@ -316,7 +347,7 @@ impl PjrtExecutable {
         if result.outputs.len() != self.outputs.len() {
             return Err(Error::Output("wrong output count"));
         }
-        result
+        let mut buffers = result
             .outputs
             .into_iter()
             .enumerate()
@@ -326,7 +357,24 @@ impl PjrtExecutable {
                 output.recyclable = self.destinations.binary_search(&i).is_ok();
                 Ok(output)
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        if self.checked {
+            let status = buffers
+                .pop()
+                .ok_or(Error::Output("missing runtime status"))?;
+            let bytes = status.to_bytes()?;
+            match i32::from_ne_bytes(
+                bytes
+                    .try_into()
+                    .map_err(|_| Error::Output("invalid runtime status"))?,
+            ) {
+                0 => (),
+                1 => return Err(RuntimeCheck::DivisionByZero.into()),
+                2 => return Err(RuntimeCheck::RoundingOverflow.into()),
+                _ => return Err(Error::Output("unknown runtime status")),
+            }
+        }
+        Ok(buffers)
     }
 }
 

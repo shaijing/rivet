@@ -62,11 +62,7 @@ fn invalid(id: OpId) -> Error {
     }
 }
 
-use rivet_kernels::{
-    ReduceElement,
-    mask::{self, Close},
-    quantization as quant,
-};
+use rivet_kernels::{ReduceElement, mask, quantization as quant};
 macro_rules! with_type {
     ($dtype:expr,|$ty:ident| $expr:expr) => {{
         macro_rules! run {
@@ -237,13 +233,9 @@ pub(crate) enum Adapter {
     OneHot,
     Statistics,
     Ordering,
-    Division,
     Indexing,
     Spatial,
-    Affine,
-    Round,
     Power,
-    Close,
     Mask,
     Coordinates,
     Lengths,
@@ -264,13 +256,9 @@ impl Adapter {
             Self::OneHot => "one_hot",
             Self::Statistics => "statistics",
             Self::Ordering => "ordering",
-            Self::Division => "division",
             Self::Indexing => "indexing",
             Self::Spatial => "spatial",
-            Self::Affine => "affine",
-            Self::Round => "round",
             Self::Power => "power",
-            Self::Close => "close",
             Self::Mask => "mask",
             Self::Coordinates => "coordinates",
             Self::Lengths => "lengths",
@@ -317,8 +305,8 @@ pub(crate) fn run(id: OpId, p: &P, x: &[Input<'_>], y: &mut [Output<'_>]) -> Res
     crate::tensor::for_each_dtype!(dispatch);
     Err(invalid(id))
 }
-trait Element: BufferElement + Number + PartialOrd + Close {}
-impl<T: BufferElement + Number + PartialOrd + Close> Element for T {}
+trait Element: BufferElement + Number + PartialOrd {}
+impl<T: BufferElement + Number + PartialOrd> Element for T {}
 
 fn typed<E: Element>(
     kernel: Adapter,
@@ -345,16 +333,13 @@ fn typed<E: Element>(
     match (kernel, p) {
         (Adapter::Statistics, _) => {
             let plan = crate::tensor::ops::infer::reduction_plan(id, dims, &p.infer_options())?;
-            let mode = match id {
-                Mean | MeanAll | MeanDims | MeanKeepdim => None,
-                _ => Some((
-                    plan.correction,
-                    matches!(
-                        id,
-                        Std | StdKeepdim | StdDims | StdMean | StdMeanDims | StdWithCorrection
-                    ),
-                )),
-            };
+            let mode = Some((
+                plan.correction,
+                matches!(
+                    id,
+                    Std | StdKeepdim | StdDims | StdMean | StdMeanDims | StdWithCorrection
+                ),
+            ));
             stats::reduce(
                 a,
                 dims,
@@ -389,7 +374,6 @@ fn typed<E: Element>(
                     descending: largest,
                     sorted,
                 },
-                P::DimKeep { .. } if id == NanMean => Selection::NanMean,
                 P::DimKeep { .. } => Selection::Median,
                 P::Quantile { q, .. } | P::Percentile { p: q, .. } => {
                     ordering::quantiles(
@@ -419,19 +403,6 @@ fn typed<E: Element>(
                     *scratch = Vec::new()
                 }
             });
-        }
-        (Adapter::Affine, P::Affine { mul, add }) => {
-            math::affine(a, E::from_f64(*mul), E::from_f64(*add), dst.slice()?)
-        }
-        (Adapter::Round, P::Decimals(d)) => {
-            let scale = 10i128.pow(d.saturating_neg().clamp(0, 20) as u32);
-            for (&v, out) in a.iter().zip(dst.slice::<E>()?) {
-                let r = math::round_integer(v.integer(), scale);
-                *out = E::from_integer(r);
-                if out.integer() != r {
-                    return Err(Error::RoundingOverflow { dtype: E::DTYPE });
-                }
-            }
         }
         (Adapter::Power, _) => {
             let lhs = x[0].map(shape)?;
@@ -465,54 +436,6 @@ fn typed<E: Element>(
             exponent!(I64);
             return Err(invalid(id));
         }
-        (Adapter::Division, _) => {
-            let kind = match id {
-                Remainder | RemainderScalar => math::Division::Mod,
-                Fmod | FmodScalar => math::Division::Rem,
-                FloorDivide | FloorDivideScalar => math::Division::Floor,
-                _ => math::Division::Trunc,
-            };
-            let c;
-            let (b, rhs) = match (p, x) {
-                (P::Scalar(s), [_]) => {
-                    c = [scalar::<E>(*s)?];
-                    (
-                        &c[..],
-                        Broadcast::new(&[], shape).ok_or_else(|| invalid(id))?,
-                    )
-                }
-                (_, [_, rhs]) => (rhs.slice::<E>()?, rhs.map(shape)?),
-                _ => return Err(invalid(id)),
-            };
-            math::binary(a, &x[0].map(shape)?, b, &rhs, dst.slice()?, |v, w| {
-                let (v, w) = if id == RdivScalar { (w, v) } else { (v, w) };
-                math::divide(v.integer(), w.integer(), kind)
-                    .map(E::from_integer)
-                    .ok_or(Error::DivisionByZero { dtype: E::DTYPE })
-            })?;
-        }
-        (
-            Adapter::Close,
-            P::Close {
-                rtol,
-                atol,
-                equal_nan,
-            },
-        ) => {
-            if !rtol.is_finite() || !atol.is_finite() || *atol < 0. || *rtol < 0. {
-                return Err(Error::InvalidTolerance);
-            }
-            let tol = mask::Tolerance {
-                rtol: *rtol,
-                atol: *atol,
-                equal_nan: *equal_nan,
-            };
-            let (l, r) = (x[0].map(shape)?, x[1].map(shape)?);
-            let b = x[1].slice::<E>()?;
-            for (i, o) in dst.slice::<u8>()?.iter_mut().enumerate() {
-                *o = a[l.offset(i)].close(b[r.offset(i)], tol) as u8
-            }
-        }
         (Adapter::Mask, _) => {
             let common = x[0]
                 .spec
@@ -521,11 +444,11 @@ fn typed<E: Element>(
             let (l, r) = (x[0].map(common.dims())?, x[1].map(common.dims())?);
             let mask = x[1].slice::<u8>()?;
             let out = dst.slice::<E>()?;
-            if id != MaskedMean && x[0].dims() == x[1].dims() {
+            if x[0].dims() == x[1].dims() {
                 if !mask::compact(a, mask, out) {
                     return Err(invalid(id));
                 }
-            } else if id != MaskedMean {
+            } else {
                 let mut target = out.iter_mut();
                 for i in 0..common.checked_elem_count()? {
                     if mask[r.offset(i)] != 0 {
@@ -535,13 +458,6 @@ fn typed<E: Element>(
                 if target.len() != 0 {
                     return Err(invalid(id));
                 }
-            } else {
-                let plan = crate::tensor::ops::infer::reduction_plan(
-                    id,
-                    common.dims(),
-                    &p.infer_options(),
-                )?;
-                mask::masked_mean(a, mask, common.dims(), &plan.axes, &l, &r, out);
             }
         }
         (Adapter::Coordinates, _) => {

@@ -70,7 +70,7 @@ impl From<rivet_pjrt::Error> for Error {
             E::Output(msg) => Self::Output(msg),
             E::ByteLength { expected, actual } => Self::ByteLength { expected, actual },
             E::Donation(i) => Self::Donation(i, "buffer is shared or repeated"),
-            E::Runtime(_) => Self::Pjrt(e),
+            E::Runtime(_) | E::Check(_) => Self::Pjrt(e),
         }
     }
 }
@@ -308,6 +308,10 @@ pub struct XlaExecutable {
 impl XlaExecutable {
     pub fn inputs(&self) -> &[TensorSpec] {
         &self.inputs
+    }
+    /// Whether execution checks a private scalar status before returning.
+    pub fn has_runtime_checks(&self) -> bool {
+        self.executable.has_runtime_checks()
     }
     pub fn outputs(&self) -> &[TensorSpec] {
         &self.outputs

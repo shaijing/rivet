@@ -21,7 +21,7 @@ crate::tensor::ops::define_ops! { Masks;
     57: Argwhere => Tensor::argwhere, Kernel, Fixed(1) -> Tensor [] => special, Structured jvp(Zero) ir(Plain "rivet.argwhere") lowering(HostFfi kernel(Coordinates));
     58: Nonzero => Tensor::nonzero, Composite, Fixed(1) -> List [] => special, NoKernel jvp(Zero) ir(Plain "rivet.nonzero") lowering(HostFfi kernel(Coordinates));
     59: NanToNum => Tensor::nan_to_num, Kernel, Fixed(1) -> Tensor [nan, posinf, neginf] => preserve, Structured jvp(Custom) jet(Linear) ir(NanToNum "rivet.nan_to_num") lowering(Decomposition, cpu);
-    60: IsClose => Tensor::is_close, Kernel, Fixed(2) -> Tensor [rtol, atol, equal_nan] => predicate, Structured jvp(Zero) ir(Close "rivet.is_close") lowering(IntegerHostDecomposition kernel(Close));
+    60: IsClose => Tensor::is_close, Kernel, Fixed(2) -> Tensor [rtol, atol, equal_nan] => predicate, Structured jvp(Zero) ir(Close "rivet.is_close") lowering(Decomposition shared(all));
     61: AllClose => Tensor::all_close, Kernel, Fixed(2) -> Bool [rtol, atol, equal_nan] => predicate, Structured jvp(Zero);
     327: OneHotAs => Tensor::one_hot_as, Kernel, Fixed(1) -> Tensor [num_classes, dim, dtype, ignore_index] => special, Structured jvp(Zero) ir(OneHotAs "rivet.one_hot_as") lowering(HostFfi kernel(OneHot));
     328: AnyDim => Tensor::any_dim, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Zero) ir(DimKeep "rivet.any_dim") lowering(Decomposition, cpu);

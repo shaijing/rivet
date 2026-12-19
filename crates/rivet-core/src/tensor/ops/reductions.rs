@@ -9,7 +9,7 @@ crate::tensor::ops::define_ops! { Reductions;
     /// Dimensions are reduced in descending order and the result removes them.
     1: LogSumExp => Tensor::log_sum_exp, Kernel, Fixed(1) -> Tensor [dims] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Dims "rivet.log_sum_exp") lowering(Decomposition shared(float) => statistics);
     28: Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Linear) ir(Axis "rivet.sum") lowering(StableHlo shared(all));
-    62: Mean => Tensor::mean, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Linear) ir(Axis "rivet.mean") lowering(IntegerHostDecomposition kernel(Statistics) shared(float));
+    62: Mean => Tensor::mean, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Linear) ir(Axis "rivet.mean") lowering(Decomposition shared(all));
     63: Min => Tensor::min, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Linear) ir(Axis "rivet.min") lowering(StableHlo shared(all));
     64: Max => Tensor::max, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Linear) ir(Axis "rivet.max") lowering(StableHlo shared(all));
     65: Var => Tensor::var, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.var") lowering(Precise kernel(Statistics) shared(float) => statistics);
@@ -36,8 +36,8 @@ crate::tensor::ops::define_ops! { Reductions;
     252: MinKeepdim => Tensor::min_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Linear) ir(Axis "rivet.min_keepdim") lowering(StableHlo shared(all));
     253: MaxAll => Tensor::max_all, Kernel, Fixed(1) -> Tensor [] => reduce, Typed(Reduction), auto jvp(Custom) jet(Linear) ir(Plain "rivet.max_all") lowering(StableHlo shared(all));
     254: MaxKeepdim => Tensor::max_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Linear) ir(Axis "rivet.max_keepdim") lowering(StableHlo shared(all));
-    255: MeanAll => Tensor::mean_all, Kernel, Fixed(1) -> Tensor [] => reduce, Typed(Reduction), auto jvp(Linear) ir(Plain "rivet.mean_all") lowering(IntegerHostDecomposition kernel(Statistics) shared(float));
-    256: MeanKeepdim => Tensor::mean_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Linear) ir(Axis "rivet.mean_keepdim") lowering(IntegerHostDecomposition kernel(Statistics) shared(float));
+    255: MeanAll => Tensor::mean_all, Kernel, Fixed(1) -> Tensor [] => reduce, Typed(Reduction), auto jvp(Linear) ir(Plain "rivet.mean_all") lowering(Decomposition shared(all));
+    256: MeanKeepdim => Tensor::mean_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Linear) ir(Axis "rivet.mean_keepdim") lowering(Decomposition shared(all));
     /// Reduce over signed axes. An empty list preserves the input.
     360: SumDims => Tensor::sum_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim] => reduce, Typed(Reduction), auto jvp(Linear) ir(Reduce "rivet.sum_dims") lowering(StableHlo shared(all));
     /// Reduce over signed axes. An empty list preserves the input.
@@ -45,7 +45,7 @@ crate::tensor::ops::define_ops! { Reductions;
     /// Reduce over signed axes. An empty list preserves the input.
     362: MaxDims => Tensor::max_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Linear) ir(Reduce "rivet.max_dims") lowering(StableHlo shared(all));
     /// Compute a mean over the complete group, rounding only once.
-    257: MeanDims => Tensor::mean_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim] => reduce, Typed(Reduction), auto jvp(Linear) ir(Reduce "rivet.mean_dims") lowering(IntegerHostDecomposition kernel(Statistics) shared(float));
+    257: MeanDims => Tensor::mean_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim] => reduce, Typed(Reduction), auto jvp(Linear) ir(Reduce "rivet.mean_dims") lowering(Decomposition shared(all));
     258: ArgMinKeepdim => Tensor::argmin_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Zero) ir(Axis "rivet.argmin_keepdim") lowering(Decomposition shared(all) => statistics);
     259: ArgMaxKeepdim => Tensor::argmax_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Zero) ir(Axis "rivet.argmax_keepdim") lowering(Decomposition shared(all) => statistics);
     260: ProdAll => Tensor::prod_all, Kernel, Fixed(1) -> Tensor [] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.prod_all") lowering(StableHlo shared(all));

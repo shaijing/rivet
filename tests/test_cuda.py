@@ -98,14 +98,14 @@ def test_cuda_dtype_transfers_and_kernels(dtype):
     assert x.spec()["dtype"] == dtype
     assert x.supports("add") and x.supports("cast")
     assert x.supports("matmul") == (dtype in FLOATS)
-    assert x.supports("div") == (dtype in FLOATS)
+    assert x.supports("div")
     y = Tensor.ones((3,), device="cuda:0", dtype=dtype)
     z = Tensor.zeros(x.shape, device="cuda:0", dtype=dtype)
     np.testing.assert_array_equal(as_numpy((x + y - y + z) * x), data**2)
     np.testing.assert_array_equal(as_numpy(x[:, 1:].t().copy()), data[:, 1:].T)
     assert x.astype(dtype).same_storage(x)
+    np.testing.assert_array_equal(as_numpy(x / y), data)
     if dtype in FLOATS:
-        np.testing.assert_array_equal(as_numpy(x / y), data)
         np.testing.assert_array_equal(as_numpy(x @ x.t()), data @ data.T)
         empty = Tensor.zeros((2, 0), dtype=dtype, device="cuda:0")
         np.testing.assert_array_equal(as_numpy(empty @ empty.t()), np.zeros((2, 2)))

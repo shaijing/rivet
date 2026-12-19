@@ -43,10 +43,6 @@ pub enum LoweringPolicy {
     HostFfi,
     VendorFfi,
     VendorOrStableHlo,
-    /// Integer semantics require a host callback. Floats use standard HLO.
-    IntegerHost,
-    /// Integer semantics require a host callback. Floats decompose.
-    IntegerHostDecomposition,
     /// Also use the host implementation for strict CPU eager arithmetic.
     Precise,
 }
@@ -59,8 +55,6 @@ impl LoweringPolicy {
             Self::HostFfi => "host_ffi",
             Self::VendorFfi => "vendor_ffi",
             Self::VendorOrStableHlo => "vendor_or_stablehlo",
-            Self::IntegerHost => "integer_host",
-            Self::IntegerHostDecomposition => "integer_host_decomposition",
             Self::Precise => "precise",
         }
     }
@@ -85,24 +79,15 @@ impl LoweringPolicy {
             Self::VendorFfi | Self::VendorOrStableHlo => {
                 (ctx.target != Portable).then_some(S::VendorFfi)
             }
-            Self::IntegerHost | Self::IntegerHostDecomposition | Self::Precise
-                if dtype.is_int() =>
-            {
-                cpu.then_some(S::HostFfi)
-            }
+            Self::Precise if dtype.is_int() => cpu.then_some(S::HostFfi),
             Self::Precise if cpu && eager => Some(S::HostFfi),
-            Self::StableHlo | Self::IntegerHost => Some(S::StableHlo),
-            Self::Decomposition | Self::IntegerHostDecomposition | Self::Precise => {
-                Some(S::Decomposition)
-            }
+            Self::StableHlo => Some(S::StableHlo),
+            Self::Decomposition | Self::Precise => Some(S::Decomposition),
         }
     }
 
     const fn needs_host_ffi(self) -> bool {
-        matches!(
-            self,
-            Self::HostFfi | Self::IntegerHost | Self::IntegerHostDecomposition | Self::Precise
-        )
+        matches!(self, Self::HostFfi | Self::Precise)
     }
 }
 

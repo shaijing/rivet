@@ -576,7 +576,7 @@ type _LoweringStrategy = Literal["stablehlo", "decomposition", "host_ffi", "vend
 type _LoweringRule = (
     _LoweringStrategy
     | Literal[
-        "vendor_or_stablehlo", "integer_host", "integer_host_decomposition", "precise"
+        "vendor_or_stablehlo", "precise"
     ]
 )
 
@@ -1794,6 +1794,8 @@ class XlaClient:
     ) -> XlaExecutable[O]: ...
 
 class XlaExecutable[O: _DiffValue]:
+    @property
+    def has_runtime_checks(self) -> bool: ...
     def run_buffers(
         self, *inputs: _BufferValue, donate_argnums: Sequence[int] | None = None
     ) -> _BufferValue: ...

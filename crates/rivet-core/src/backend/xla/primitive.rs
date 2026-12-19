@@ -222,7 +222,13 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
     let results = program
         .run_refs(buffers.iter().map(|b| b.as_ref()))
         .map_err(|e| {
-            if x.device().is_host_accessible() {
+            if let rivet_pjrt::Error::Check(check) = e {
+                let dtype = x.dtype();
+                match check {
+                    rivet_pjrt::RuntimeCheck::DivisionByZero => Error::DivisionByZero { dtype },
+                    rivet_pjrt::RuntimeCheck::RoundingOverflow => Error::RoundingOverflow { dtype },
+                }
+            } else if x.device().is_host_accessible() {
                 super::diagnostic::restore(e, id, x.dtype())
             } else {
                 Error::Pjrt(e)
@@ -307,6 +313,20 @@ mod tests {
                     options: Default::default(),
                 },
                 Cat | Stack => OpParams::Dim(1),
+                NanMean => OpParams::DimKeep {
+                    dim: 1,
+                    keepdim: false,
+                },
+                MaskedMean => OpParams::MaskedReduction {
+                    dims: Some(vec![1]),
+                    keepdim: false,
+                },
+                RoundTo => OpParams::Decimals(1),
+                IsClose => OpParams::Close {
+                    rtol: 1e-5,
+                    atol: 1e-8,
+                    equal_nan: false,
+                },
                 Tril | Triu => OpParams::Offset(0),
                 PadWithZeros => OpParams::PadAxis {
                     dim: 1,
@@ -337,11 +357,10 @@ mod tests {
                         keepdim: false,
                     }
                 }
-                AddScalar | SubScalar | MulScalar | DivScalar | MinimumScalar | MaximumScalar
-                | Atan2Scalar | EqScalar | NeScalar | LtScalar | LeScalar | GtScalar | GeScalar
-                | RemainderScalar | FmodScalar | FloorDivideScalar | HypotScalar => {
-                    OpParams::Scalar(OpScalar::F32(2.))
-                }
+                AddScalar | SubScalar | MulScalar | DivScalar | RdivScalar | MinimumScalar
+                | MaximumScalar | Atan2Scalar | EqScalar | NeScalar | LtScalar | LeScalar
+                | GtScalar | GeScalar | RemainderScalar | FmodScalar | FloorDivideScalar
+                | HypotScalar => OpParams::Scalar(OpScalar::F32(2.)),
                 Elu | LeakyRelu | Powf => OpParams::Scalar(OpScalar::F64(2.)),
                 Affine => OpParams::Affine { mul: 2., add: 1. },
                 _ => OpParams::None,
@@ -356,7 +375,9 @@ mod tests {
                         } else {
                             vec![2, 2]
                         };
-                        if (id == WhereCond && i == 0) || (id == MaskedSoftmax && i == 1) {
+                        if (id == WhereCond && i == 0)
+                            || (matches!(id, MaskedSoftmax | MaskedMean) && i == 1)
+                        {
                             return Tensor::from_slice(&[0u8, 1, 2, 0], dims, target);
                         }
                         if integer || (id == Powi && i == 1) {

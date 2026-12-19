@@ -20,7 +20,7 @@ crate::tensor::ops::define_ops! { Ordering;
     86: NanMin => Tensor::nan_min, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_min") lowering(Decomposition, cpu);
     87: NanMax => Tensor::nan_max, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_max") lowering(Decomposition, cpu);
     88: NanSum => Tensor::nan_sum, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_sum") lowering(Decomposition, cpu);
-    89: NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_mean") lowering(IntegerHostDecomposition kernel(Ordering));
+    89: NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_mean") lowering(Decomposition shared(all));
     311: ArgsortLastDim => Tensor::argsort_last_dim, Kernel, Fixed(1) -> Tensor [descending] => order, Structured jvp(Zero) ir(Descending "rivet.argsort_last_dim") lowering(HostFfi kernel(Ordering));
 }
 

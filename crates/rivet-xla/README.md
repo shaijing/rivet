@@ -230,7 +230,7 @@ use rivet_core::{DType, Device, LoweringContext, LoweringStrategy, OpId};
 let cpu = LoweringContext::for_location(Device::Cpu);
 let div = OpId::Div.primitive();
 assert_eq!(div.lowering_strategy(cpu, DType::F32, false), Some(LoweringStrategy::StableHlo));
-assert_eq!(div.lowering_strategy(cpu, DType::I64, false), Some(LoweringStrategy::HostFfi));
+assert_eq!(div.lowering_strategy(cpu, DType::I64, false), Some(LoweringStrategy::StableHlo));
 ```
 
 ```python
@@ -239,10 +239,10 @@ import rivet as rv
 op = rv.Primitive("div")
 assert op.lowering_rule == rv.Tensor.op_info("div")["lowering_rule"]
 assert op.lowering_strategy(target="cpu", dtype="float32") == "stablehlo"
-assert op.lowering_strategy(target="cpu", dtype="int64") == "host_ffi"
-assert op.lowering_strategy(target="portable", dtype="int64") is None
+assert op.lowering_strategy(target="cpu", dtype="int64") == "stablehlo"
+assert op.lowering_strategy(target="portable", dtype="int64") == "stablehlo"
 plan = op.lowering_plan(target="cpu", dtype="int64")
-assert plan["ffi_target"] == rv.Tensor.host_ffi_registry()["div"]
+assert plan["ffi_target"] is None
 ```
 
 The query uses the first input dtype and defaults in Python to CPU, float32
@@ -254,9 +254,9 @@ host joins may run outside the compiler.
 The Rust method `Primitive::lowering_plan` returns the strategy and, for
 FFI, its versioned callback symbol. Both eager compilation and graph
 export resolve this plan before emitting a primitive. Device capability
-queries read the same static registrations. For example, in
-`lowering(IntegerHost shared(float))`, the two devices share the floating
-point implementation and the CPU client also handles integer inputs.
+queries read the same static registrations. For example,
+`lowering(StableHlo shared(all))` on `div` makes both integer and
+floating-point inputs available on CPU and CUDA.
 `cpu` adds the host dtype contract to eager CPU compilation. `host` keeps
 specialized host execution for eager joins, slicing and einsum.
 The arrow in `lowering(VendorOrStableHlo shared(linalg) => factor(potrf))`
@@ -284,8 +284,7 @@ Each direct primitive whose policy can select Host FFI automatically
 registers a typed handler at CPU client initialization. No separate list
 of callbacks is required. Use `rivet_core::HostFfiRegistration::all()`
 or Python `Tensor.host_ffi_registry()` to enumerate the symbols. The
-registry includes conditional handlers such as integer division and
-eager variance. For a specific dtype and execution mode, inspect the
+registry includes conditional handlers such as eager variance. For a specific dtype and execution mode, inspect the
 resolved plan.
 
 For example, CPU export of `topk` emits `rivet_host_topk_v1`. The target
@@ -483,11 +482,37 @@ and inclusive scans. For example, `var_mean` returns two tensors and
 including the first NaN. JIT also lowers `zeros_like`, `ones_like` and
 `full_like` to typed constants, including inside derivative traces.
 
-XLA CPU supports integer types in eager and JIT execution. Integer division, remainder, tensor powers, affine transforms
-and statistics use registered CPU custom calls to preserve native rounding
-and full-width integer results. Export these graphs with the CPU target.
-Portable export and CUDA still require floating-point inputs for
-`floor_divide`, `remainder` and `fmod`. The condition of `where_cond` must
+CPU, CUDA and portable export share [integer lowerings](../rivet-core/src/ir/hlo/integer.rs)
+for division, remainders, affine maps, decimal rounding, closeness and
+means. Division truncates toward zero. Floor division rounds down, and
+`remainder` takes the sign of the divisor while `fmod` takes the sign of
+the dividend. The signed minimum divided by -1 wraps to the minimum.
+Rounding uses ties to even. Means accumulate in i64 when the reduction
+width permits it. Otherwise the reducer sums signed digits separately
+and carries the remainder during division to avoid losing low bits.
+A fully masked integer group has mean zero. Integer powers and variance
+still use the CPU Host FFI policy.
+
+### Runtime checks in exported graphs
+
+A checked graph has the MLIR module name `@rivet_checked_v1`. Its last
+physical result is one scalar `tensor<i32>`. Code 0 means success, 1
+means division by zero and 2 means integer rounding overflow. The graph
+retains the first failing check in program order. It substitutes a safe
+divisor before dividing. No callback is required. A known nonzero scalar
+divisor needs no readback.
+
+Rivet PJRT clients validate the status type, read the status once per
+checked execution and exclude it from public results, including for
+donated buffers and recompiled StableHLO text. Inspect
+`XlaExecutable::has_runtime_checks()` in Rust or
+`executable.has_runtime_checks` in Python. A checked dispatch waits for
+this scalar, even on CUDA. Ordinary programs retain asynchronous
+dispatch. External StableHLO consumers must check the last result
+before using the other outputs. Preserve the reserved module name
+when round-tripping through MLIR with Rivet.
+
+The condition of `where_cond` must
 be uint8 for every data dtype.
 Use valid shift counts in the range from zero to the integer bit width
 exclusive. Compiled programs do not check dynamic counts on the host.

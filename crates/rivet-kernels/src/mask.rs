@@ -120,38 +120,6 @@ pub fn one_hot<T: Copy>(
     Ok(())
 }
 
-pub fn masked_mean<T: Number>(
-    x: &[T],
-    mask: &[u8],
-    dims: &[usize],
-    axes: &[usize],
-    left: &crate::Broadcast,
-    right: &crate::Broadcast,
-    out: &mut [T],
-) {
-    let mut sums = vec![(0i128, 0i128); out.len()];
-    for i in 0..dims.iter().product() {
-        if mask[right.offset(i)] == 0 {
-            continue;
-        }
-        let mut dst = 0;
-        let mut stride = 1;
-        let mut j = i;
-        for (axis, &n) in dims.iter().enumerate().rev() {
-            if !axes.contains(&axis) {
-                dst += j % n * stride;
-                stride *= n
-            }
-            j /= n;
-        }
-        sums[dst].0 += x[left.offset(i)].integer();
-        sums[dst].1 += 1;
-    }
-    for (v, (s, n)) in out.iter_mut().zip(sums) {
-        *v = T::from_integer(s / n.max(1))
-    }
-}
-
 /// Compact an unbroadcast mask directly into its exact-size destination.
 /// A false result means the dynamic output cardinality was incorrect.
 pub fn compact<T: Copy>(x: &[T], mask: &[u8], out: &mut [T]) -> bool {

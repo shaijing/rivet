@@ -25,6 +25,7 @@ pub(crate) fn view_module(
     let (func, block) = main_func(&mut ctx, &module, signature)?;
     let x = func.arguments(&ctx)[0];
     let mut b = Lower {
+        status: None,
         ctx: &mut ctx,
         block,
     };

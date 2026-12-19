@@ -133,14 +133,15 @@ fn stablehlo_exports_verified_ssa_and_frozen_captures() -> Result<()> {
 }
 
 #[test]
-fn unsupported_stablehlo_does_not_disable_replay() -> Result<()> {
+fn integer_floor_divide_exports_and_replays() -> Result<()> {
     let x = Tensor::ones(2, DType::I32, &Device::Cpu)?;
     let p = make_ir(
         |xs| xs[0].floor_divide(&xs[0]),
         std::slice::from_ref(x.spec()),
     )?;
-    let error = p.stablehlo_ir().unwrap_err().to_string();
-    assert!(error.contains("rivet.floor_divide"), "{error}");
+    let module = p.stablehlo_ir()?;
+    assert!(module.contains("stablehlo.divide"));
+    assert!(!module.contains("custom_call"));
     assert_eq!(p.eval(&[x])?[0].dims(), &[2]);
     Ok(())
 }
@@ -287,7 +288,7 @@ fn static_lowering_rules_match_the_registry() {
         );
         assert_eq!(
             strategy(OpId::Div, target, DType::I64, false),
-            (target == Cpu).then_some(HostFfi)
+            Some(StableHlo)
         );
         assert_eq!(
             strategy(OpId::Var, target, DType::F32, true),

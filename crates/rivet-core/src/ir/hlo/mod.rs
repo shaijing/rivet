@@ -110,17 +110,22 @@ impl FrozenProgram {
             .zip(&shapes)
             .map(|(s, d)| tensor(&ctx, d, element(s.dtype)))
             .collect();
-        let signature = function_type(
-            &ctx,
-            types[..self.inputs].to_vec(),
-            self.outputs.iter().map(|&i| types[i]).collect(),
-        );
+        let checked = self.steps.iter().any(|s| {
+            !s.results.is_empty()
+                && integer::runtime_check(s, self.specs[s.inputs[0]].dtype).is_some()
+        });
+        let mut results = self.outputs.iter().map(|&i| types[i]).collect::<Vec<_>>();
+        if checked {
+            results.push(tensor(&ctx, &[], ElementType::I32));
+        }
+        let signature = function_type(&ctx, types[..self.inputs].to_vec(), results);
         let (func, block) = main_func(&mut ctx, &module, signature)?;
         let mut values = vec![None; types.len()];
         for (slot, arg) in values.iter_mut().zip(func.arguments(&ctx)) {
             *slot = Some(arg)
         }
         let mut b = Lower {
+            status: None,
             ctx: &mut ctx,
             block,
         };
@@ -167,12 +172,26 @@ impl FrozenProgram {
                 _ => (registration.lower)(call)?,
             }
         }
-        let outputs = self
+        let mut outputs = self
             .outputs
             .iter()
             .map(|&i| read(values[i]))
-            .collect::<Result<_>>()?;
-        export(&mut ctx, &module, block, outputs)
+            .collect::<Result<Vec<_>>>()?;
+        if checked != b.status.is_some() {
+            return Err(invalid("runtime check signature mismatch"));
+        }
+        if let Some(status) = b.status {
+            outputs.push(status);
+        }
+        let text = export(&mut ctx, &module, block, outputs)?;
+        if checked {
+            let body = text
+                .strip_prefix("module {")
+                .ok_or_else(|| invalid("unexpected module header"))?;
+            Ok(format!("{}{body}", rivet_pjrt::CHECKED_MODULE))
+        } else {
+            Ok(text)
+        }
     }
 }
 
@@ -420,6 +439,7 @@ fn export(
 }
 
 struct Lower<'a> {
+    status: Option<Value>,
     ctx: &'a mut Context,
     block: Ptr<BasicBlock>,
 }
@@ -542,6 +562,12 @@ impl Lower<'_> {
             }
             Stft => self.stft(s, args, shapes, d, ty)?,
             NanToNum => self.nan_to_num(x, d, &s.params)?,
+            RoundTo if !float => {
+                let OpParams::Decimals(n) = s.params else {
+                    return Err(unsupported());
+                };
+                self.integer_round(x, input, d, n)?
+            }
             RoundTo if float => {
                 let OpParams::Decimals(n) = s.params else {
                     return Err(unsupported());
@@ -549,7 +575,10 @@ impl Lower<'_> {
                 self.round_to(x, input, d, n)?
             }
             NanSum | NanMax | NanMin | MaskedSum => self.filtered_reduce(s, args, specs, ty)?,
-            MaskedMean | NanMean if float => self.filtered_reduce(s, args, specs, ty)?,
+            MaskedMean | NanMean | Mean | MeanDims | MeanKeepdim | MeanAll if !float => {
+                self.integer_mean(s, args, specs, ty)?
+            }
+            MaskedMean | NanMean => self.filtered_reduce(s, args, specs, ty)?,
             LayerNorm | RmsNorm if float => self.feature_norm(s, args, shapes, ty)?,
             VectorNorm | Normalize | CosineSimilarity if float => {
                 self.vector_op(s, args, specs, shapes, ty)?
@@ -839,6 +868,7 @@ impl Lower<'_> {
                             ClampMax => self.extreme(x, y, d, true)?,
                             RsubScalar => emit!(self, SubtractOp, y, x, ty),
                             RdivScalar if float => emit!(self, DivideOp, y, x, ty),
+                            RdivScalar => self.integer_div(s, y, x, d, out)?,
                             _ => return Err(unsupported()),
                         }
                     }
@@ -952,12 +982,12 @@ impl Lower<'_> {
                 let zero = self.number(ty, d, -0.);
                 emit!(self, SelectOp, at_limit, zero, result, ty)
             }
-            Affine if float => {
+            Affine => {
                 let OpParams::Affine { mul, add } = s.params else {
                     return Err(unsupported());
                 };
-                let m = self.number(ty, d, mul);
-                let a = self.number(ty, d, add);
+                let m = self.affine_constant(ty, d, mul);
+                let a = self.affine_constant(ty, d, add);
                 let y = emit!(self, MultiplyOp, x, m, ty);
                 emit!(self, AddOp, y, a, ty)
             }
@@ -977,6 +1007,7 @@ impl Lower<'_> {
                     Sub | SubScalar | BroadcastSub => emit!(self, SubtractOp, x, y, ty),
                     Mul | MulScalar | BroadcastMul => emit!(self, MultiplyOp, x, y, ty),
                     Div | DivScalar | BroadcastDiv if float => emit!(self, DivideOp, x, y, ty),
+                    Div | DivScalar | BroadcastDiv => self.integer_div(s, x, y, d, out)?,
                     Minimum | MinimumScalar | BroadcastMinimum => self.extreme(x, y, d, true)?,
                     Maximum | MaximumScalar | BroadcastMaximum => self.extreme(x, y, d, false)?,
                     Pow | Powf | BroadcastPow => emit!(self, PowerOp, x, y, ty),
@@ -1028,12 +1059,16 @@ impl Lower<'_> {
                 let v = emit!(self, ConvertOp, is_true, v.get_type(self.ctx));
                 emit!(self, ReshapeOp, v, ty)
             }
-            IsClose if float => {
+            IsClose => {
                 let a = self.broadcast(x, input, out, d)?;
                 let b = self.broadcast(args[1], shape(1), out, d)?;
-                let a = self.wide(a, out);
-                let b = self.wide(b, out);
-                let close = self.close_mask(a, b, &s.params)?;
+                let close = if float {
+                    let a = self.wide(a, out);
+                    let b = self.wide(b, out);
+                    self.close_mask(a, b, &s.params)?
+                } else {
+                    self.integer_close(a, b, out, &s.params)?
+                };
                 emit!(self, ConvertOp, close, ty)
             }
             IsNan | IsInf | IsFinite | ToMask => {
@@ -1121,7 +1156,20 @@ impl Lower<'_> {
                     }
                     _ => return Err(unsupported()),
                 };
-                self.binary(s.op, lhs, rhs, d, ty)?
+                if !float
+                    && matches!(
+                        s.op,
+                        Fmod | FmodScalar
+                            | Remainder
+                            | RemainderScalar
+                            | FloorDivide
+                            | FloorDivideScalar
+                    )
+                {
+                    self.integer_div(s, lhs, rhs, d, out)?
+                } else {
+                    self.binary(s.op, lhs, rhs, d, ty)?
+                }
             }
             BitwiseNot if d.is_int() => emit!(self, NotOp, x, ty),
             Round | Trunc | Sign | Elu | LeakyRelu | Softplus | Asin | Acos | Atan | Sinh
@@ -1201,6 +1249,7 @@ impl Lower<'_> {
         let a = block.deref(self.ctx).get_argument(0);
         let b = block.deref(self.ctx).get_argument(1);
         let mut inner = Lower {
+            status: None,
             ctx: self.ctx,
             block,
         };
@@ -1230,6 +1279,7 @@ impl Lower<'_> {
 mod view;
 pub(crate) use view::view_module;
 
+mod integer;
 mod linalg;
 mod math;
 mod normalization;

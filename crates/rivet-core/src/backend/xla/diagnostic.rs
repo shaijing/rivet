@@ -7,9 +7,6 @@ const MARK: &str = " [rivet:v1:";
 pub(super) fn report(e: Error) -> FfiError {
     use Error::*;
     let tag = match &e {
-        DivisionByZero { .. } => "div".into(),
-        InvalidDecimals { decimals, .. } => format!("decimals:{decimals}"),
-        RoundingOverflow { .. } => "round".into(),
         SingularPivot { index } => format!("pivot:{index}"),
         NotPositiveDefinite { minor } => format!("minor:{minor}"),
         SingularMatrix { index } => format!("diag:0:{index}"),
@@ -34,12 +31,6 @@ pub(super) fn restore(err: rivet_pjrt::Error, id: OpId, dtype: DType) -> Error {
         let op = id.name();
         Some(match parts.next()? {
             "dtype" => UnsupportedDTypeForOp { op, dtype },
-            "div" => DivisionByZero { dtype },
-            "decimals" => InvalidDecimals {
-                decimals: parts.next()?.parse().ok()?,
-                dtype,
-            },
-            "round" => RoundingOverflow { dtype },
             "pivot" => SingularPivot {
                 index: parts.next()?.parse().ok()?,
             },

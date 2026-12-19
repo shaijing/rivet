@@ -5,7 +5,7 @@ pub fn round_integer(value: i128, scale: i128) -> i128 {
     (quotient + if adjust { value.signum() } else { 0 }) * scale
 }
 
-use crate::{Broadcast, Number};
+use crate::Number;
 use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -60,20 +60,6 @@ pub fn powi<T: Number>(base: T, exponent: i64) -> Option<T> {
         a = a.mul(a);
     }
     Some(value)
-}
-
-pub fn binary<T: Copy, E>(
-    a: &[T],
-    left: &Broadcast,
-    b: &[T],
-    right: &Broadcast,
-    out: &mut [T],
-    f: impl Fn(T, T) -> Result<T, E>,
-) -> Result<(), E> {
-    for (i, y) in out.iter_mut().enumerate() {
-        *y = f(a[left.offset(i)], b[right.offset(i)])?;
-    }
-    Ok(())
 }
 
 /// Split large independent maps into contiguous chunks, keeping short
