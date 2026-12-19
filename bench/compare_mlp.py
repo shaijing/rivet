@@ -179,8 +179,8 @@ def main():
         print(json.dumps(worker(opt)))
         return
     env = os.environ.copy()
+    env["OPENBLAS_NUM_THREADS"] = "1"
     for key in (
-        "OPENBLAS_NUM_THREADS",
         "OMP_NUM_THREADS",
         "MKL_NUM_THREADS",
         "RAYON_NUM_THREADS",

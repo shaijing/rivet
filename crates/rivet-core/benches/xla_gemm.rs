@@ -50,6 +50,7 @@ impl CpuHandler for Gemm {
 }
 
 fn main() -> rivet_pjrt::Result<()> {
+    rivet_core::openblas_info();
     let client = PjrtClient::cpu()?;
     client.register_cpu_handler::<Gemm>()?;
     println!("MxKxN,blas_us,dot_us,dot_over_blas_time");

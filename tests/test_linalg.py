@@ -117,3 +117,9 @@ def test_lu_returns_permutation_and_reduced_factors():
     p, lower, upper = linalg.lu(a[:, :2])
     assert (p.shape, lower.shape, upper.shape) == ((3, 3), (3, 2), (2, 2))
     np.testing.assert_allclose(p @ lower @ upper, a[:, :2])
+
+
+def test_openblas_info():
+    model, threads = linalg.openblas_info()
+    assert model in {"serial", "pthread", "openmp"}
+    assert threads == 1

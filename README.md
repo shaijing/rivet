@@ -433,7 +433,7 @@ operators, migrated augmentation policies and remaining interface gaps.
 
 ### Native build requirements
 
-`rivet-core` requires `rivet-blas-sys` 0.1.4 and dynamically links LP64
+`rivet-core` requires `rivet-blas-sys` 0.1.5 and dynamically links LP64
 OpenBLAS with LAPACKE support. This applies to Rust, CLI and Python source builds even with
 `--no-default-features`. Remove `blas` from existing Cargo feature lists
 and build commands. Prebuilt Python wheels bundle the runtime libraries.
@@ -446,6 +446,13 @@ and build commands. Prebuilt Python wheels bundle the runtime libraries.
   run `./.github/scripts/install-openblas.ps1` in PowerShell to enable LAPACKE. For local Python builds, register
   the vcpkg `installed/x64-windows/bin` directory with `os.add_dll_directory()`
   before importing Rivet and keep the returned handle open.
+
+Rivet initializes the linked OpenBLAS runtime with one thread. This setting
+is shared by other users of the same OpenBLAS library in the process.
+Initialize Rivet before starting concurrent BLAS work. The Python extension
+does so on import. Rust initializes on first use. Check the library model
+and configured count with `rivet_core::openblas_info()` or
+`rivet.linalg.openblas_info()`. Rayon and PJRT have separate thread budgets.
 
 Rust `gemm` handles CPU F32/F64 matrix multiplication, including offset,
 transposed, and padded views. A single output column (including `mv`)
@@ -488,8 +495,8 @@ RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 
 The benchmark checks matching results before timing square, rectangular, and
 matrix-vector shapes. `gemm` uses Rayon. The command fixes
-Rayon and BLAS to one thread. For a parallel comparison, set both thread
-counts to the same value. Inputs are
+Rayon and BLAS to one thread. Increase `RAYON_NUM_THREADS` to benchmark
+parallel Rust GEMM with single-threaded OpenBLAS. Inputs are
 allocated once; every measured call allocates a fresh output. Criterion's
 elements/s here represents FLOP/s using the conventional `2*m*k*n` count.
 
@@ -501,7 +508,7 @@ the [PJRT plugin setup](crates/rivet-xla/README.md).
 
 ```bash
 source crates/rivet-xla/cuda-env.sh
-RAYON_NUM_THREADS=12 OPENBLAS_NUM_THREADS=12 OMP_NUM_THREADS=12 \
+RAYON_NUM_THREADS=12 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
   cargo bench -j 12 -p rivet-core --bench matmul_devices \
   --features cuda,xla-cuda-13 -- --noplot
 ```

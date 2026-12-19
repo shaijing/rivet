@@ -60,6 +60,7 @@ struct Matrix<T> {
 
 impl<T: LinearFloat> Matrix<T> {
     fn pack(a: &Tensor) -> Result<Self> {
+        crate::backend::native::init_openblas();
         let [m, n] = *a.dims() else {
             return Err(Error::InvalidArgument {
                 op: "lapack",
@@ -89,6 +90,7 @@ impl<T: LinearFloat> Matrix<T> {
 }
 
 fn dimensions<T>(m: usize, n: usize, a: &[T]) -> Result<()> {
+    crate::backend::native::init_openblas();
     if m > LapackInt::MAX as usize
         || n > LapackInt::MAX as usize
         || m.checked_mul(n) != Some(a.len())

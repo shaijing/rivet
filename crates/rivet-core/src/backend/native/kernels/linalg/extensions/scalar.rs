@@ -11,6 +11,7 @@ macro_rules! native {
                 cols: usize,
                 o: TriangularOptions,
             ) -> bool {
+                crate::backend::native::init_openblas();
                 let Some((physical, lda)) = matrix(a.layout) else {
                     return false;
                 };
@@ -84,6 +85,7 @@ macro_rules! native {
                 transpose: bool,
                 alpha: Self,
             ) -> bool {
+                crate::backend::native::init_openblas();
                 let order = CBlasLayout::CBlasRowMajor;
                 let upper = CBlasUplo::CblasUpper;
                 match kind {
@@ -197,6 +199,7 @@ macro_rules! native {
                 solve: bool,
                 symmetric: bool,
             ) -> bool {
+                crate::backend::native::init_openblas();
                 let Some((ta, lda)) = matrix(a.layout) else {
                     return false;
                 };
@@ -306,6 +309,7 @@ macro_rules! native {
                 true
             }
             fn native_axpby(out: &mut [Self], x: Input<'_, Self>, alpha: Self, beta: Self) -> bool {
+                crate::backend::native::init_openblas();
                 let Some((n, inc)) = vector(x) else {
                     return false;
                 };
@@ -319,6 +323,7 @@ macro_rules! native {
                 transpose: bool,
                 alpha: Self,
             ) -> bool {
+                crate::backend::native::init_openblas();
                 if !transpose
                     && alpha == 1.0
                     && let Some((n, inc)) = vector(x)
@@ -371,12 +376,14 @@ macro_rules! native {
                 true
             }
             fn native_argmax(x: Input<'_, Self>) -> Option<usize> {
+                crate::backend::native::init_openblas();
                 let (n, inc) = vector(x)?;
                 // SAFETY: nonempty validated positive-stride vector.
                 let index = unsafe { $iamax(n, x.ptr(), inc) };
                 usize::try_from(index).ok().filter(|&i| i < n as usize)
             }
             fn native_rotate(x: &mut [Self], y: &mut [Self], c: Self, s: Self) -> bool {
+                crate::backend::native::init_openblas();
                 let Ok(n) = CBlasInt::try_from(x.len()) else {
                     return false;
                 };
@@ -385,6 +392,7 @@ macro_rules! native {
                 true
             }
             fn native_swap(x: &mut [Self], y: &mut [Self]) -> bool {
+                crate::backend::native::init_openblas();
                 let Ok(n) = CBlasInt::try_from(x.len()) else {
                     return false;
                 };

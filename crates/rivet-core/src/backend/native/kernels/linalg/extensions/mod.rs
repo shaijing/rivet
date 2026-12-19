@@ -658,6 +658,7 @@ pub(crate) fn givens(a: f64, b: f64) -> (f64, f64, f64) {
     }
     if a.is_finite() && b.is_finite() {
         let (mut r, mut z, mut c, mut s) = (a, b, 0.0, 0.0);
+        crate::backend::native::init_openblas();
         // SAFETY: ROTG receives four distinct initialized scalar objects.
         unsafe { cblas_drotg(&mut r, &mut z, &mut c, &mut s) };
         if c.is_finite() && s.is_finite() && (c * c + s * s - 1.0).abs() < 1e-12 {

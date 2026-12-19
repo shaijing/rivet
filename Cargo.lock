@@ -6266,9 +6266,9 @@ dependencies = [
 
 [[package]]
 name = "rivet-blas-sys"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8410d101088fd85a727a4a6595d9156bbd297dfe2c6684a331bf4686f75e4834"
+checksum = "8bbc61a05dac97bc2d20450e5498ab176a85a500b9959a8a34b40279b76516c7"
 dependencies = [
  "pkg-config",
  "vcpkg",

@@ -47,6 +47,7 @@ macro_rules! impl_float {
                 alpha: Self,
                 beta: Self,
             ) -> bool {
+                crate::backend::native::init_openblas();
                 let Some(p) = batch.gemv_parameters() else {
                     return unsafe { batch.gemm(output, alpha, beta) };
                 };
@@ -81,6 +82,7 @@ macro_rules! impl_float {
             }
 
             fn native_asum(input: Input<'_, Self>) -> Option<Self> {
+                crate::backend::native::init_openblas();
                 let len = input.layout.checked_elem_count().ok()?;
                 if len == 0 {
                     return Some(0.0);
@@ -102,6 +104,7 @@ macro_rules! impl_float {
             }
 
             fn native_gram(input: Input<'_, Self>, output: &mut [Self], transpose: bool) -> bool {
+                crate::backend::native::init_openblas();
                 let Some((stored_transpose, lda)) = matrix(input.layout) else {
                     return false;
                 };
@@ -147,6 +150,7 @@ macro_rules! impl_float {
                 output: &mut [Self],
                 upper: bool,
             ) -> bool {
+                crate::backend::native::init_openblas();
                 let Some((ta, lda)) = matrix(a.layout) else {
                     return false;
                 };
@@ -222,6 +226,7 @@ macro_rules! impl_float {
                 upper: bool,
                 unit: bool,
             ) -> bool {
+                crate::backend::native::init_openblas();
                 let Some((ta, lda)) = matrix(a.layout) else {
                     return false;
                 };
@@ -286,6 +291,7 @@ macro_rules! impl_float {
                 alpha: Self,
                 beta: Self,
             ) -> bool {
+                crate::backend::native::init_openblas();
                 let Product { lhs, rhs, m, n, k } = *product;
                 let (Some((ta, lda)), Some((tb, ldb)), Ok(m), Ok(n), Ok(k)) = (
                     matrix(lhs.layout),
@@ -358,6 +364,7 @@ macro_rules! impl_float {
                 output: &mut [Self],
                 alpha: Self,
             ) -> bool {
+                crate::backend::native::init_openblas();
                 let m = x.layout.dims()[0];
                 let n = y.layout.dims()[0];
                 let xs = if m <= 1 { 1 } else { x.layout.stride()[0] };
@@ -393,6 +400,7 @@ macro_rules! impl_float {
             }
 
             fn native_axpy(output: &mut [Self], x: Input<'_, Self>, alpha: Self) -> bool {
+                crate::backend::native::init_openblas();
                 let Some((n, inc)) = extensions::vector(x) else {
                     return false;
                 };
@@ -404,6 +412,7 @@ macro_rules! impl_float {
             }
 
             fn native_scale(output: &mut [Self], alpha: Self) -> bool {
+                crate::backend::native::init_openblas();
                 let Ok(n) = CBlasInt::try_from(output.len()) else {
                     return false;
                 };

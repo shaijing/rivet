@@ -12,7 +12,7 @@ pub mod tensor;
 pub use backend::cuda::{CudaDevice, CudaStorage, cuda_device_count};
 pub use backend::native::{
     CPU_KERNELS, CPU_STORAGE_ALIGNMENT, CpuDevice, CpuStorage, CpuStorageMutRef, CpuStorageRef,
-    TensorAllocator, allocator,
+    TensorAllocator, allocator, openblas_info,
 };
 pub use backend::{KernelDef, KernelSignature};
 pub use error::{Error, Result};

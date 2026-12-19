@@ -424,3 +424,10 @@ fn structured_operations_reject_invalid_shapes_and_handle_empty_matrices() {
         assert_eq!(matrix.symmetric_matmul(&rhs, true).unwrap().dims(), &[0, 2]);
     }
 }
+
+#[test]
+fn openblas_is_single_threaded() {
+    let (model, threads) = rivet_core::openblas_info();
+    assert!(matches!(model, "serial" | "pthread" | "openmp"));
+    assert_eq!(threads, 1);
+}

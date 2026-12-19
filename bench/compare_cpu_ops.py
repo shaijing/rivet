@@ -174,6 +174,11 @@ def worker(options):
                 "Rebuild with maturin develop --release -j 12 --features xla,bench-internals"
             )
         _rivet._bench_set_matmul_kernel(options.worker)
+        if options.worker == "blas":
+            from rivet import linalg
+
+            model, threads = linalg.openblas_info()
+            print(f"OpenBLAS {model} | configured threads={threads}", file=sys.stderr)
     if options.dispatch_only:
         print(f"{options.worker} {version}", file=sys.stderr)
     return [
@@ -228,7 +233,7 @@ def main():
         "--threads",
         type=int,
         default=1,
-        help="CPU budget per worker. Use 1 for single-threaded BLAS builds.",
+        help="CPU budget per worker. OpenBLAS stays single-threaded.",
     )
     parser.add_argument("--sample-ms", type=int, default=50)
     parser.add_argument("--repeats", type=int, default=5)
@@ -273,8 +278,8 @@ def main():
         return
 
     env = os.environ.copy()
+    env["OPENBLAS_NUM_THREADS"] = "1"
     for key in (
-        "OPENBLAS_NUM_THREADS",
         "OMP_NUM_THREADS",
         "MKL_NUM_THREADS",
         "RAYON_NUM_THREADS",

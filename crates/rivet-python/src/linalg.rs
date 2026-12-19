@@ -6,7 +6,14 @@ use crate::{
     tensor::{is_tensor, tensor_input, tensor_matmul, tensor_output},
 };
 
+/// Return the linked OpenBLAS threading model and configured thread count.
+#[pyfunction]
+fn openblas_info() -> (&'static str, usize) {
+    rivet_core::openblas_info()
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(openblas_info, module)?)?;
     module.add_function(wrap_pyfunction!(solve, module)?)?;
     module.add_function(wrap_pyfunction!(inv, module)?)?;
     module.add_function(wrap_pyfunction!(det, module)?)?;

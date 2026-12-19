@@ -15,6 +15,7 @@ struct Vector<'a, T> {
 /// Only a contiguous flattening or a positive-stride rank-1 view can be
 /// represented by one BLAS vector. Zero-stride broadcasts use the fallback.
 fn vector<'a, T>(values: &'a [T], layout: LayoutRef<'_>) -> Result<Option<Vector<'a, T>>> {
+    crate::backend::native::init_openblas();
     let count = layout.checked_elem_count()?;
     if count == 0 {
         // Empty views may have arbitrary offsets; do not form offset pointers.

@@ -42,6 +42,8 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(feature = "bench-internals")]
     m.add_function(wrap_pyfunction!(_bench_set_matmul_kernel, m)?)?;
     m.add_function(wrap_pyfunction!(cuda::cuda_device_count, m)?)?;
+    // Configure the shared runtime before Python workers can submit BLAS calls.
+    rivet_core::openblas_info();
     text::register(m)?;
     linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;
