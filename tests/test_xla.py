@@ -91,8 +91,8 @@ def test_input_validation_and_empty_tensors():
     assert replayed.outputs == exe.outputs
     assert client.compile(replayed)(x).shape == x.shape
     ints = x.astype("int32")
-    with pytest.raises(RuntimeError, match="rivet.floor_divide"):
-        client.compile(rv.make_ir(lambda t: t.floor_divide(t), ints))
+    quotient = client.compile(rv.make_ir(lambda t: t.floor_divide(t), ints))(ints)
+    assert quotient.shape == ints.shape and quotient.dtype == ints.dtype
 
 
 def test_constant_only_program():

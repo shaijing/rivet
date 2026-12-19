@@ -2,7 +2,47 @@
 //! Views and transfers keep their existing metadata paths outside JIT.
 use crate::OpId;
 pub(crate) const CPU_KERNEL: &str = "rivet_cpu_kernel_v1";
-pub(crate) fn cpu_kernel(id: OpId) -> bool {
+// Keep floating-point graphs on their existing StableHLO paths. Integer
+// division, powers, casts and statistics need native rounding and error handling.
+fn integer_kernel(id: OpId) -> bool {
+    use OpId::*;
+    matches!(
+        id,
+        Div | DivScalar
+            | BroadcastDiv
+            | RdivScalar
+            | Remainder
+            | RemainderScalar
+            | Fmod
+            | FmodScalar
+            | FloorDivide
+            | FloorDivideScalar
+            | Powi
+            | Affine
+            | Mean
+            | MeanAll
+            | MeanDims
+            | MeanKeepdim
+            | Var
+            | VarDims
+            | VarKeepdim
+            | VarWithCorrection
+            | VarMean
+            | VarMeanDims
+            | Std
+            | StdDims
+            | StdKeepdim
+            | StdWithCorrection
+            | StdMean
+            | StdMeanDims
+    )
+}
+
+pub(crate) fn cpu_kernel(id: OpId, dtype: crate::DType) -> bool {
+    native_kernel(id) || (dtype.is_int() && integer_kernel(id))
+}
+
+fn native_kernel(id: OpId) -> bool {
     use OpId::*;
     matches!(
         id,
@@ -121,16 +161,24 @@ pub(crate) fn cpu_kernel(id: OpId) -> bool {
             | Irfft
             | Stft
             | Diagonal
-            | RdivScalar
     )
 }
 #[cfg(feature = "xla")]
 pub(crate) fn cpu_extension(id: OpId) -> bool {
     use OpId::*;
-    cpu_kernel(id)
+    native_kernel(id)
+        || integer_kernel(id)
         || matches!(
             id,
-            PowiScalar
+            Neg | Abs
+                | Ceil
+                | Floor
+                | Round
+                | Trunc
+                | Sign
+                | Relu
+                | WhereCond
+                | PowiScalar
                 | LogicalNot
                 | LogicalAnd
                 | LogicalOr
@@ -144,8 +192,6 @@ pub(crate) fn cpu_extension(id: OpId) -> bool {
                 | IsFinite
                 | ToMask
                 | MaskFill
-                | StdWithCorrection
-                | VarWithCorrection
                 | Repeat
                 | RepeatDim
                 | RepeatInterleave

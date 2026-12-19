@@ -418,8 +418,13 @@ and inclusive scans. For example, `var_mean` returns two tensors and
 including the first NaN. JIT also lowers `zeros_like`, `ones_like` and
 `full_like` to typed constants, including inside derivative traces.
 
-Support depends on the operand types. For example, `floor_divide`,
-`remainder` and `fmod` currently require floating-point inputs on XLA.
+XLA CPU supports the same integer types as native CPU in eager and JIT
+execution. Integer division, remainder, tensor powers, affine transforms
+and statistics use registered CPU custom calls to preserve native rounding
+and full-width integer results. Export these graphs with the CPU target.
+Portable export and CUDA still require floating-point inputs for
+`floor_divide`, `remainder` and `fmod`. The condition of `where_cond` must
+be uint8 for every data dtype.
 Use valid shift counts in the range from zero to the integer bit width
 exclusive. Compiled programs do not check dynamic counts on the host.
 

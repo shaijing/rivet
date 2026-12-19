@@ -94,9 +94,6 @@ impl CpuHandler for Kernel {
             .and_then(|s| s.split_once(':'))
             .ok_or_else(|| invalid("missing CPU kernel signature"))?;
         let id = name.parse::<OpId>().map_err(invalid)?;
-        if !ir::cpu_kernel(id) {
-            return Err(invalid("unsupported CPU custom call"));
-        }
         let params = ir::unpack(params).map_err(invalid)?;
         let inputs = (0..frame.input_count())
             .map(|i| {
@@ -104,6 +101,12 @@ impl CpuHandler for Kernel {
                 read(buffer)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if !inputs
+            .first()
+            .is_some_and(|x| ir::cpu_kernel(id, x.dtype()))
+        {
+            return Err(invalid("unsupported CPU custom call"));
+        }
         let specs = inputs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>();
         let expected = id.infer(&specs, &params.infer_options()).map_err(invalid)?;
         if expected.tensors.len() != frame.output_count() {

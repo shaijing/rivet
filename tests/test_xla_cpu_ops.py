@@ -24,9 +24,63 @@ def compare(fn, *inputs):
 
 
 def test_cpu_registry():
-    assert not [
-        r["name"] for r in T.op_registry(device=CPU) if not r["supported_dtypes"]
-    ]
+    def capabilities(device):
+        return {
+            r["name"]: set(r["supported_dtypes"]) for r in T.op_registry(device=device)
+        }
+
+    assert capabilities(CPU) == capabilities("cpu")
+
+
+def test_integer_runtime_checks():
+    x = T([1, 2], dtype="int32", device=CPU)
+    with pytest.raises(ValueError, match="expected U8"):
+        x.where_cond(x, x)
+    divide = rv.XlaClient.cpu().jit(lambda a, b: a.div(b))
+    for fn in (T.div, divide):
+        with pytest.raises(RuntimeError, match="division by zero"):
+            fn(x, x.zeros_like()).cpu()
+        np.testing.assert_array_equal(fn(x, x).cpu().numpy(), [1, 1])
+
+
+@pytest.mark.parametrize("dtype", ["uint8", "uint32", "int16", "int32", "int64"])
+def test_integer_computation(dtype):
+    x = T([[0, 2, 5], [1, 4, 7]], dtype=dtype)
+    if dtype.startswith("int"):
+        x = x - 3
+    y = T([[1, 2, 2], [2, 1, 2]], dtype=dtype)
+    compare(
+        lambda a, b: (
+            a.neg(),
+            a.abs(),
+            a.sign(),
+            a.relu(),
+            a.floor(),
+            a.ceil(),
+            a.round(),
+            a.trunc(),
+            a.affine(1.5, 2.0),
+            a.powi(b),
+            a.div(b),
+            a.div_scalar(2),
+            a / b[0],
+            a.floor_divide(b),
+            a.floor_divide_scalar(2),
+            a.remainder(b),
+            a.remainder_scalar(2),
+            a.fmod(b),
+            a.fmod_scalar(2),
+            a.mean(),
+            a.mean(1, keepdim=True),
+            a.var(1),
+            a.std(0, correction=0),
+            *a.var_mean([0, 1], keepdim=True, correction=0),
+            *a.std_mean(-1),
+            a.to_mask().where_cond(a, b),
+        ),
+        x,
+        y,
+    )
 
 
 @pytest.mark.parametrize(

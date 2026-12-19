@@ -7,7 +7,11 @@ fn cpu_registry_and_typed_calls() -> Result<()> {
     let d = client.device();
     for &id in OpId::all() {
         if id.primitive().ir_kind == IrKind::Direct {
-            assert!(!d.supported_dtypes(id).is_empty(), "{id}");
+            assert_eq!(
+                d.supported_dtypes(id),
+                Device::Cpu.supported_dtypes(id),
+                "{id}"
+            );
         }
     }
     let x = Tensor::from_vec(vec![4f32, 1., 1., 3.], (2, 2), d)?;
@@ -59,5 +63,43 @@ fn custom_call_round_trip() -> Result<()> {
     let ys = client.compile_stablehlo(&module)?.run(&[x])?;
     assert_eq!(ys[0].to_vec::<f32>()?, [3., 2.]);
     assert_eq!(ys[1].to_vec::<i64>()?, [1, 0]);
+    Ok(())
+}
+
+#[test]
+fn integer_statistics_preserve_full_width_in_eager_and_jit() -> Result<()> {
+    let client = XlaClient::cpu()?;
+    let n = i64::MAX - 2;
+    let x = Tensor::from_slice(&[n, n + 1, n + 2], 3, client.device())?;
+    let stats = |xs: &[Tensor]| -> rivet_core::Result<Vec<Tensor>> {
+        let x = &xs[0];
+        let (var, mean) = x.var_mean(0)?;
+        let (std, avg) = x.std_mean(0)?;
+        Ok(vec![
+            x.mean(0)?,
+            x.mean_keepdim(0)?,
+            x.mean_all()?,
+            x.var(0)?,
+            x.var_keepdim(0)?,
+            x.var_with_correction(0, 0)?,
+            x.std(0)?,
+            x.std_keepdim(0)?,
+            x.std_with_correction(0, 0)?,
+            var,
+            mean,
+            std,
+            avg,
+        ])
+    };
+    let xs = [x];
+    let expected = stats(&[xs[0].cpu()?])?;
+    for outputs in [stats(&xs)?, client.jit(stats).call(&xs)?] {
+        assert_eq!(outputs.len(), expected.len());
+        for (actual, reference) in outputs.iter().zip(&expected) {
+            assert_eq!(actual.device(), client.device());
+            assert_eq!(actual.dims(), reference.dims());
+            assert_eq!(actual.cpu()?.to_vec::<i64>()?, reference.to_vec::<i64>()?);
+        }
+    }
     Ok(())
 }

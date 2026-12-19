@@ -195,10 +195,7 @@ impl FrozenProgram {
                 }
                 _ => {}
             }
-            if lowering.target == LoweringTarget::Cpu
-                && super::cpu_kernel(step.op)
-                && (step.op != OpId::RdivScalar || spec.dtype.is_int())
-            {
+            if lowering.target == LoweringTarget::Cpu && super::cpu_kernel(step.op, spec.dtype) {
                 let slots = step.results.clone();
                 let config = format!("{}:{}", step.op.name(), super::pack(&step.params)?);
                 let inputs = step
@@ -731,6 +728,20 @@ impl Lower<'_> {
             Expm1 => emit!(self, ExponentialMinusOneOp, x, ty),
             Sqrt => emit!(self, SqrtOp, x, ty),
             Rsqrt => emit!(self, RsqrtOp, x, ty),
+            Ceil | Floor | Round | Trunc if d.is_int() => x,
+            Abs | Relu if matches!(d, DType::U8 | DType::U32) => x,
+            Sign if d.is_int() => {
+                let zero = self.splat(ty, 0);
+                let nonzero = self.cmp(x, zero, d, Dir::Ne)?;
+                let magnitude = emit!(self, ConvertOp, nonzero, ty);
+                if matches!(d, DType::U8 | DType::U32) {
+                    magnitude
+                } else {
+                    let negative = self.cmp(x, zero, d, Dir::Lt)?;
+                    let minus_one = emit!(self, NegateOp, magnitude, ty);
+                    emit!(self, SelectOp, negative, minus_one, magnitude, ty)
+                }
+            }
             Neg => emit!(self, NegateOp, x, ty),
             Abs => emit!(self, AbsOp, x, ty),
             Ceil => emit!(self, CeilOp, x, ty),

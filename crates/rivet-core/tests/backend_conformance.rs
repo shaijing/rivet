@@ -24,7 +24,7 @@ fn close(actual: &Tensor, expected: &[f64]) -> Result<()> {
         DType::F64 => 1e-12,
         _ => 0.0,
     };
-    let values = actual.to_dtype(DType::F64)?.to_vec::<f64>()?;
+    let values = actual.to_dtype(DType::F64)?.cpu()?.to_vec::<f64>()?;
     assert_eq!(values.len(), expected.len());
     for (&v, &e) in values.iter().zip(expected) {
         let matches = if e.is_nan() {
@@ -147,14 +147,14 @@ fn preprocessing(device: &Device) -> Result<()> {
         assert_eq!(device.supports(OpId::Any, dtype), x.any().is_ok());
         let mask = x.gt(&x.zeros_like()?)?;
         assert_eq!(mask.dtype(), DType::U8);
-        assert!(mask.any()?.to_bool()?);
-        assert!(!mask.all()?.to_bool()?);
+        assert!(mask.any()?.cpu()?.to_bool()?);
+        assert!(!mask.all()?.cpu()?.to_bool()?);
         close(&x.mask_select(&mask)?, &[3., 1., 4., 2., 5.])?;
         close(&x.square()?, &[0., 9., 1., 16., 4., 25.])?;
         close(&x.prod_dims(&[-1], false)?, &[0., 4., 10.])?;
         let (values, positions) = x.cummax(1)?;
         close(&values, &[0., 3., 1., 4., 2., 5.])?;
-        assert_eq!(positions.to_vec::<i64>()?, [0, 1, 0, 1, 0, 1]);
+        assert_eq!(positions.cpu()?.to_vec::<i64>()?, [0, 1, 0, 1, 0, 1]);
         let (var, mean) = x.var_mean_dims(&[0, -1], true, 0)?;
         assert_eq!(var.dims(), &[1, 1]);
         close(&var, &[if dtype.is_float() { 35. / 12. } else { 2. }])?;
@@ -172,7 +172,7 @@ fn selection_and_sampling(device: &Device) -> Result<()> {
         let x = Tensor::from_slice(&[1u8, 3, 3, 2, 0, 1], [2, 3], device)?.to_dtype(dtype)?;
         let (values, indices) = x.topk_with_indices(2, 1, true, true)?;
         assert!(device.supports(OpId::TopK, dtype));
-        assert_eq!(indices.to_vec::<i64>()?, [1, 2, 0, 2]);
+        assert_eq!(indices.cpu()?.to_vec::<i64>()?, [1, 2, 0, 2]);
         close(&values, &[3., 3., 2., 1.])?;
         close(&x.gather(&indices, 1)?, &[3., 3., 2., 1.])?;
         let coords = Tensor::from_slice(&[0i64, 1, 1, 2], [2, 2], device)?;
@@ -225,6 +225,8 @@ macro_rules! tensor_contract {
     };
 }
 tensor_contract!(cpu, Device::Cpu);
+#[cfg(feature = "xla")]
+tensor_contract!(xla_cpu, Device::xla_cpu());
 
 #[test]
 fn cpu_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Result<()> {

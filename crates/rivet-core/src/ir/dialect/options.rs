@@ -332,6 +332,7 @@ macro_rules! parameters {
     }
 }
 parameters! {
+    Affine { mul, add }, Stats { dims, keepdim, correction },
     PadAxis { dim, left, right }, DimsKeep { dims, keepdim }, Triangular { options },
     OneHotAs { num_classes, dim, dtype, ignore_index },
     Pad { padding, mode },
