@@ -42,6 +42,28 @@ impl PyPrimitive {
             .map(|s| s.name()))
     }
 
+    /// Resolve the strategy and exact PJRT callback symbol together.
+    #[pyo3(signature=(*,target="cpu",dtype="float32",eager=false))]
+    fn lowering_plan<'py>(
+        &self,
+        py: Python<'py>,
+        target: &str,
+        dtype: &str,
+        eager: bool,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Some(plan) = self.0.primitive().lowering_plan(
+            super::ir::lowering(target)?,
+            dtype_from_name(dtype)?,
+            eager,
+        ) else {
+            return Ok(None);
+        };
+        let result = PyDict::new(py);
+        result.set_item("strategy", plan.strategy().name())?;
+        result.set_item("ffi_target", plan.ffi_target())?;
+        Ok(Some(result))
+    }
+
     #[getter]
     fn jet_kind(&self) -> &'static str {
         self.0.primitive().jet_kind.name()

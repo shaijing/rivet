@@ -1,6 +1,6 @@
 //! Lower verified tensor SSA into a fresh native StableHLO module.
 use super::{FrozenProgram, Program, Step, dialect::scalar_bits, invalid};
-use crate::{DType, Error, OpId, OpParams, OpScalar, Result, Tensor, TensorSpec};
+use crate::{DType, Error, LoweringPlan, OpId, OpParams, OpScalar, Result, Tensor, TensorSpec};
 use half::{bf16, f16};
 use pliron::{
     basic_block::BasicBlock,
@@ -47,24 +47,6 @@ fn capture(x: &Tensor) -> Result<Vec<u64>> {
     crate::tensor::for_each_dtype!(read);
     Err(invalid("unsupported StableHLO constant dtype"))
 }
-
-pub(crate) const fn factor_target(id: OpId, target: LoweringTarget) -> Option<&'static str> {
-    Some(match (id, target) {
-        (OpId::Cholesky, LoweringTarget::Cpu) => "rivet_cpu_potrf_v1",
-        (OpId::Cholesky, LoweringTarget::Cuda) => "rivet_cuda_potrf_v1",
-        (OpId::Lu, LoweringTarget::Cpu) => "rivet_cpu_getrf_v1",
-        (OpId::Lu, LoweringTarget::Cuda) => "rivet_cuda_getrf_v1",
-        (OpId::Qr, LoweringTarget::Cpu) => "rivet_cpu_geqrf_v1",
-        (OpId::Qr, LoweringTarget::Cuda) => "rivet_cuda_geqrf_v1",
-        (OpId::Svd, LoweringTarget::Cpu) => "rivet_cpu_gesvd_v1",
-        (OpId::Svd, LoweringTarget::Cuda) => "rivet_cuda_gesvd_v1",
-        (OpId::Eigh, LoweringTarget::Cpu) => "rivet_cpu_syev_v1",
-        (OpId::Eigh, LoweringTarget::Cuda) => "rivet_cuda_syev_v1",
-        _ => return None,
-    })
-}
-pub(crate) const TRSM_TARGET: &str = "rivet_cpu_trsm_v1";
-pub(crate) const CUDA_TRSM_TARGET: &str = "rivet_cuda_trsm_v1";
 
 /// Selects which platform-specific operations may appear in exported StableHLO.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -158,12 +140,18 @@ impl FrozenProgram {
                 .iter()
                 .map(|&i| read(values[i]))
                 .collect::<Result<Vec<_>>>()?;
-            let registration = step
-                .op
-                .primitive()
+            let def = step.op.primitive();
+            let dtype = self.specs[step.inputs[0]].dtype;
+            let plan = def.lowering_plan(lowering, dtype, eager).ok_or_else(|| {
+                Error::Ir(format!(
+                    "StableHLO lowering unsupported for rivet.{} ({dtype:?}) on {:?}",
+                    step.op, lowering.target
+                ))
+            })?;
+            let registration = def
                 .lowering
                 .ok_or_else(|| invalid("missing primitive lowering"))?;
-            (registration.lower)(LoweringCall {
+            let call = LoweringCall {
                 b: &mut b,
                 step,
                 args,
@@ -172,8 +160,12 @@ impl FrozenProgram {
                 specs: &self.specs,
                 values: &mut values,
                 lowering,
-                eager,
-            })?;
+                plan,
+            };
+            match plan {
+                LoweringPlan::HostFfi(target) => call.host_ffi(target)?,
+                _ => (registration.lower)(call)?,
+            }
         }
         let outputs = self
             .outputs
@@ -195,26 +187,10 @@ pub struct LoweringCall<'a, 'ctx> {
     specs: &'a [TensorSpec],
     values: &'a mut [Option<Value>],
     lowering: LoweringContext,
-    eager: bool,
+    plan: LoweringPlan,
 }
 
 impl LoweringCall<'_, '_> {
-    pub(crate) fn emit(
-        self,
-        rule: crate::LoweringPolicy,
-        lower: fn(Self) -> Result<()>,
-    ) -> Result<()> {
-        let dtype = self.specs[self.step.inputs[0]].dtype;
-        match rule.strategy(self.lowering, dtype, self.eager) {
-            Some(crate::LoweringStrategy::HostFfi) => self.host_ffi(),
-            Some(_) => lower(self),
-            None => Err(Error::Ir(format!(
-                "StableHLO lowering unsupported for rivet.{} ({dtype:?}) on {:?}",
-                self.step.op, self.lowering.target
-            ))),
-        }
-    }
-
     pub(crate) fn split(self) -> Result<()> {
         let Self {
             b,
@@ -266,7 +242,7 @@ impl LoweringCall<'_, '_> {
         Ok(())
     }
 
-    fn host_ffi(self) -> Result<()> {
+    fn host_ffi(self, target: &'static str) -> Result<()> {
         let Self {
             b,
             step,
@@ -277,7 +253,7 @@ impl LoweringCall<'_, '_> {
             ..
         } = self;
         let slots = step.results.clone();
-        let config = format!("{}:{}", step.op.name(), super::pack(&step.params)?);
+        let config = super::pack(&step.params)?;
         let inputs = step
             .inputs
             .iter()
@@ -288,7 +264,7 @@ impl LoweringCall<'_, '_> {
             .map(Vec::len)
             .collect::<Vec<_>>();
         let results = b.ffi_call(
-            super::HOST_FFI_TARGET,
+            target,
             args,
             &inputs,
             &types[slots.clone()],
@@ -302,9 +278,9 @@ impl LoweringCall<'_, '_> {
     }
 
     pub(crate) fn factor(self) -> Result<()> {
-        if self.lowering.target == LoweringTarget::Portable {
+        let LoweringPlan::VendorFfi(target) = self.plan else {
             return self.single();
-        }
+        };
         let Self {
             b,
             step,
@@ -315,8 +291,6 @@ impl LoweringCall<'_, '_> {
             lowering,
             ..
         } = self;
-        let target = factor_target(step.op, lowering.target)
-            .ok_or_else(|| invalid("missing vendor FFI target"))?;
         let slots = step.results.clone();
         let ranks = shapes[slots.clone()]
             .iter()
@@ -343,9 +317,14 @@ impl LoweringCall<'_, '_> {
 
     pub(crate) fn triangular(self) -> Result<()> {
         let dtype = self.specs[self.step.inputs[0]].dtype;
-        let value =
-            self.b
-                .triangular_solve(self.step, &self.args, self.shapes, dtype, self.lowering)?;
+        let value = self.b.triangular_solve(
+            self.step,
+            &self.args,
+            self.shapes,
+            dtype,
+            self.lowering,
+            self.plan,
+        )?;
         self.finish(value, None)
     }
 

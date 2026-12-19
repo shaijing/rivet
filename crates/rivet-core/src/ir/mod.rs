@@ -5,16 +5,16 @@ pub(crate) use dialect::options::pack;
 pub(crate) use dialect::options::{unpack, write_fields};
 mod lowering;
 pub use hlo::LoweringCall;
-pub use lowering::{LoweringPolicy, LoweringRegistration, LoweringRule, LoweringStrategy};
-pub(crate) const HOST_FFI_TARGET: &str = "rivet_host_kernel_v1";
+pub(crate) use lowering::{CpuMode, dtypes};
+pub use lowering::{
+    LoweringPlan, LoweringPolicy, LoweringRegistration, LoweringRule, LoweringStrategy,
+};
 
 mod dialect;
 mod hlo;
-#[cfg(feature = "cuda-13")]
-pub(crate) use hlo::CUDA_TRSM_TARGET;
 pub(crate) use hlo::view_module;
 pub use hlo::{LoweringContext, LoweringTarget};
-pub(crate) use hlo::{TRSM_TARGET, factor_target};
+pub(crate) use lowering::vendor_target;
 pub(crate) mod rules;
 use crate::{
     DiffValue, Error, OpId, OpParams, Result, Tensor, TensorId, TensorSpec,

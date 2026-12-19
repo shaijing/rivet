@@ -20,6 +20,19 @@ fn info<'py>(py: Python<'py>, entry: rivet_core::OpInfo) -> PyResult<Bound<'py, 
     let def = entry.definition;
     let row = schema(py, def)?;
     row.set_item("name", def.name)?;
+    row.set_item(
+        "host_ffi_target",
+        def.lowering.and_then(|r| r.host_ffi).map(|h| h.target),
+    )?;
+    row.set_item(
+        "shared_dtypes",
+        def.lowering
+            .map_or(&[][..], |r| r.shared_dtypes)
+            .iter()
+            .copied()
+            .map(DType::name)
+            .collect::<Vec<_>>(),
+    )?;
     row.set_item("lowering_rule", def.lowering.map(|r| r.rule.name()))?;
     row.set_item("aliases", def.aliases.to_vec())?;
     row.set_item(
@@ -66,6 +79,16 @@ impl PyTensor {
             .map(|entry| info(py, entry))
             .collect()
     }
+    /// Versioned Host FFI symbols keyed by the canonical operation name.
+    #[staticmethod]
+    fn host_ffi_registry<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let result = PyDict::new(py);
+        for entry in rivet_core::HostFfiRegistration::all() {
+            result.set_item(entry.id.name(), entry.target)?;
+        }
+        Ok(result)
+    }
+
     /// All registered operation names, independent of device and dtype.
     #[staticmethod]
     fn op_names() -> Vec<&'static str> {

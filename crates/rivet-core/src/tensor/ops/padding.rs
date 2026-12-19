@@ -10,7 +10,7 @@ crate::tensor::ops::define_ops! { Padding;
     278: StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join, Output jvp(Custom) jet(Recurrence) ir(StackPadded "rivet.stack_padded") lowering(HostFfi);
     307: PadConstant => Tensor::pad_constant, Kernel, Fixed(1) -> Tensor [padding, value] => view, Structured jvp(Linear) ir(PadConstant "rivet.pad_constant") lowering(StableHlo, cpu);
     308: PadWithSame => Tensor::pad_with_same, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured jvp(Linear) ir(PadAxis "rivet.pad_with_same") lowering(Decomposition, cpu);
-    309: PadWithZeros => Tensor::pad_with_zeros, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured jvp(Linear) ir(PadAxis "rivet.pad_with_zeros") lowering(StableHlo);
+    309: PadWithZeros => Tensor::pad_with_zeros, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured jvp(Linear) ir(PadAxis "rivet.pad_with_zeros") lowering(StableHlo shared(all));
 }
 
 /// Boundary rules for [`crate::Tensor::pad`]. For a typed nonzero fill use

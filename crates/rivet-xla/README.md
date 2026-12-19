@@ -236,6 +236,8 @@ assert op.lowering_rule == rv.Tensor.op_info("div")["lowering_rule"]
 assert op.lowering_strategy(target="cpu", dtype="float32") == "stablehlo"
 assert op.lowering_strategy(target="cpu", dtype="int64") == "host_ffi"
 assert op.lowering_strategy(target="portable", dtype="int64") is None
+plan = op.lowering_plan(target="cpu", dtype="int64")
+assert plan["ffi_target"] == rv.Tensor.host_ffi_registry()["div"]
 ```
 
 The query uses the first input dtype and defaults in Python to CPU, float32
@@ -244,10 +246,16 @@ A missing rule or an unavailable target policy returns `None`. Check
 `supported_dtypes` separately for device support. Metadata operations and
 host joins may run outside the compiler.
 
-In a declaration such as `lowering(Decomposition, cpu => statistics)`,
-`cpu` extends the CPU eager capability table with the host dtype contract.
-It does not force a host call. The optional arrow binds a dedicated emitter
-for operations such as scans, factorizations and multi-output reductions.
+The Rust method `Primitive::lowering_plan` returns the strategy and, for
+FFI, its versioned callback symbol. Both eager compilation and graph
+export resolve this plan before emitting a primitive. Device capability
+queries read the same static registrations. For example, in
+`lowering(IntegerHost shared(float))`, the two devices share the floating
+point implementation and the CPU client also handles integer inputs.
+`cpu` adds the host dtype contract to eager CPU compilation. `host` keeps
+specialized host execution for eager joins, slicing and einsum.
+The arrow in `lowering(VendorOrStableHlo shared(linalg) => factor(potrf))`
+binds the factorization emitter and the CPU and CUDA POTRF targets.
 
 ## Lowering targets and host FFI
 
@@ -265,15 +273,25 @@ transposed convolutions, STFT, scaled matrix updates, layer and RMS
 normalization, masked reductions and NaN-aware reductions. These graphs
 can be compiled without calling back into Rivet for each operation.
 
-Operations such as `topk`, `einsum` and `solve` still use the registered
-`rivet_host_kernel_v1` custom call on CPU. Integer division, rounding and
-means also retain CPU handlers for exact integer behavior and errors.
-Re-export older modules containing the generic CPU callback before loading them.
-The host callback configuration stores the primitive name and typed parameters. The
-handler copies row-major operands into owned host scratch storage, invokes
-the Rust kernel inside the callback and checks each output shape and dtype before copying
-it back. This limits fusion and adds memory traffic. Export with the CPU
-target and load the module on a Rivet CPU client to use this handler.
+## Host FFI registration
+
+Each direct primitive whose policy can select Host FFI automatically
+registers a typed handler at CPU client initialization. No separate list
+of callbacks is required. Use `rivet_core::HostFfiRegistration::all()`
+or Python `Tensor.host_ffi_registry()` to enumerate the symbols. The
+registry includes conditional handlers such as integer division and
+eager variance. For a specific dtype and execution mode, inspect the
+resolved plan.
+
+For example, CPU export of `topk` emits `rivet_host_topk_v1`. The target
+identifies the operation and the `params` attribute carries its typed
+options. Re-export modules that used the previous generic callback.
+The handler checks input arity, dispatch policy and inferred output
+metadata, runs the Rust implementation on host scratch storage, then
+checks actual output shapes and dtypes before copying into PJRT buffers.
+Dynamic output sizes are checked against the actual results.
+
+## Vendor FFI
 
 For float32 and float64 triangular solves, CPU lowering emits
 `stablehlo.custom_call @rivet_cpu_trsm_v1`. Rivet registers this handler

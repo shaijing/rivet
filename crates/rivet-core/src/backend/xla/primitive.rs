@@ -6,67 +6,17 @@ use crate::{DType, Device, Error, OpId, OpKind, OpParams, Result, Tensor, Tensor
 use rivet_pjrt::PjrtExecutable;
 use std::sync::LazyLock;
 
+use crate::ir::dtypes::all as ALL;
 use DType::*;
-const FLOAT: &[DType] = &[BF16, F16, F32, F64];
-const ALL: &[DType] = &[U8, U32, I16, I32, I64, BF16, F16, F32, F64];
 
-// Only advertise supported lowerings. An IR declaration alone
-// does not guarantee StableHLO support for the operation or element type.
 fn shared_compiled_dtypes(id: OpId) -> &'static [DType] {
-    use OpId::*;
-    match id {
-        Cat | Stack | IsFinite | IsInf | IsNan | Abs | Tril | Triu | PadWithZeros | Add
-        | AddScalar | BroadcastAdd | Sub | SubScalar | BroadcastSub | Mul | MulScalar
-        | BroadcastMul | Square | Minimum | MinimumScalar | BroadcastMinimum | Maximum
-        | MaximumScalar | BroadcastMaximum | Sum | SumDims | SumKeepdim | SumAll | Prod
-        | ProdDims | ProdKeepdim | ProdAll | Max | MaxAll | MaxDims | MaxKeepdim | Min | MinAll
-        | MinDims | MinKeepdim | Eq | Ne | Lt | Le | Gt | Ge | EqScalar | NeScalar | LtScalar
-        | LeScalar | GtScalar | GeScalar | Cumsum | Cumprod | Cummin | Cummax | ArgMin | ArgMax
-        | ArgMinKeepdim | ArgMaxKeepdim => ALL,
-        Cholesky
-        | Lu
-        | Qr
-        | Svd
-        | Eigh
-        | TriangularSolve
-        | TriangularSolveWithOptions
-        | BatchTriangularSolve
-        | BatchTriangularSolveVector => &[F32, F64],
-        WhereCond => &[U8],
-        BitwiseNot
-        | BitwiseAnd
-        | BitwiseOr
-        | BitwiseXor
-        | BitwiseLeftShift
-        | BitwiseRightShift
-        | BitwiseAndScalar
-        | BitwiseOrScalar
-        | BitwiseXorScalar
-        | BitwiseLeftShiftScalar
-        | BitwiseRightShiftScalar => &[U8, U32, I16, I32, I64],
-        Neg => &[I16, I32, I64, BF16, F16, F32, F64],
-        Matmul | BroadcastMatmul | Dot | Mv | Sin | Cos | Tan | Tanh | Sigmoid | Exp | Log
-        | Log1p | Expm1 | Sqrt | Rsqrt | Ceil | Floor | Relu | Recip | Silu | Gelu | Affine
-        | Div | DivScalar | BroadcastDiv | Pow | Powf | BroadcastPow | Atan2 | Atan2Scalar
-        | Softmax | LogSoftmax | Mean | MeanDims | MeanKeepdim | MeanAll | Round | Trunc | Sign
-        | Elu | LeakyRelu | Softplus | Asin | Acos | Atan | Sinh | Cosh | Asinh | Acosh | Atanh
-        | Deg2Rad | Rad2Deg | Erf | GeluErf | Hypot | HypotScalar | LogSumExp | LogSumExpDims
-        | LogSumExpKeepdim | Norm | Var | Std | VarMean | StdMean | VarDims | VarKeepdim
-        | VarMeanDims | StdDims | StdKeepdim | StdMeanDims | MaskedSoftmax | Remainder
-        | RemainderScalar | Fmod | FmodScalar | FloorDivide | FloorDivideScalar | Powi => FLOAT,
-        _ => &[],
-    }
+    id.primitive().lowering.map_or(&[], |reg| reg.shared_dtypes)
 }
 
 pub(crate) fn compiles(id: OpId, location: Device) -> bool {
-    if matches!(location, Device::Cuda(_)) && !cfg!(feature = "cuda-13") {
-        return false;
-    }
-    !shared_compiled_dtypes(id).is_empty()
-        || (location == Device::Cpu
-            && id.primitive().lowering.is_some_and(|r| r.cpu_extension)
-            && !matches!(id.primitive().kind, OpKind::View | OpKind::Transfer)
-            && id != OpId::Slice)
+    let def = id.primitive();
+    def.lowering
+        .is_some_and(|reg| reg.compiles(location, def.kind))
 }
 
 pub(crate) fn supported_dtypes(id: OpId, location: Device) -> &'static [DType] {
@@ -80,7 +30,7 @@ pub(crate) fn supported_dtypes(id: OpId, location: Device) -> &'static [DType] {
         }
         _ if location == Device::Cpu
             && (id.primitive().kind == OpKind::InPlace
-                || id.primitive().lowering.is_some_and(|r| r.cpu_extension)
+                || id.primitive().lowering.is_some_and(|r| r.extends_cpu())
                 || matches!(
                     id,
                     Eye | Linspace
@@ -281,16 +231,14 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
     // Input validation inside FFI can fail asynchronously. Surface the
     // producer error at the operation boundary for host-accessible tensors.
     if x.device().is_host_accessible()
-        && (id.primitive().uses_host_ffi(x.dtype(), false)
-            || matches!(
-                id,
-                OpId::Powi
-                    | OpId::Cholesky
-                    | OpId::TriangularSolve
-                    | OpId::TriangularSolveWithOptions
-                    | OpId::BatchTriangularSolve
-                    | OpId::BatchTriangularSolveVector
-            ))
+        && id
+            .primitive()
+            .lowering_plan(
+                crate::LoweringContext::for_location(location),
+                x.dtype(),
+                true,
+            )
+            .is_some_and(|plan| plan.ffi_target().is_some())
     {
         for b in &results {
             b.block_until_ready()

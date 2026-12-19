@@ -10,7 +10,7 @@ macro_rules! handlers {
             $(
                 struct $op;
                 impl CpuHandler for $op {
-                    const NAME: &'static str = crate::ir::factor_target(OpId::$op,crate::LoweringTarget::Cpu).unwrap();
+                    const NAME: &'static str = crate::ir::vendor_target(OpId::$op,crate::LoweringTarget::Cpu).unwrap();
                     fn execute(frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
                         run(OpId::$op, frame)
                     }

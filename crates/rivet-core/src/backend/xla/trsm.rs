@@ -6,7 +6,9 @@ use rivet_pjrt::ffi::*;
 
 pub(super) struct Trsm;
 impl CpuHandler for Trsm {
-    const NAME: &'static str = crate::ir::TRSM_TARGET;
+    const NAME: &'static str =
+        crate::ir::vendor_target(crate::OpId::TriangularSolve, crate::LoweringTarget::Cpu)
+            .expect("TRSM registration");
     fn execute(frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
         let invalid = || FfiError::invalid_argument("invalid rivet_cpu_trsm_v1 signature");
         if frame.input_count() != 3 || frame.output_count() != 1 {

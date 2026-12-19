@@ -3,14 +3,15 @@
 pub use rivet_host as host;
 pub use rivet_host::{HostStorage, HostStorageMutRef, HostStorageRef};
 pub mod backend;
+pub use backend::xla::HostFfiRegistration;
 #[cfg(feature = "bench-internals")]
 pub mod bench;
 pub mod error;
 pub mod host_kernels;
 pub mod ir;
 pub use ir::{
-    FrozenProgram, IrKind, LoweringContext, LoweringPolicy, LoweringRegistration, LoweringRule,
-    LoweringStrategy, LoweringTarget, Program, make_ir, trace_jit,
+    FrozenProgram, IrKind, LoweringContext, LoweringPlan, LoweringPolicy, LoweringRegistration,
+    LoweringRule, LoweringStrategy, LoweringTarget, Program, make_ir, trace_jit,
 };
 pub mod tensor;
 

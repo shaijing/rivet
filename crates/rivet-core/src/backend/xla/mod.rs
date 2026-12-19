@@ -5,6 +5,8 @@ pub mod cache;
 mod cuda;
 mod diagnostic;
 mod host_ffi;
+pub use host_ffi::HostFfiRegistration;
+pub(crate) use host_ffi::HostOp;
 pub(crate) fn in_host_call() -> bool {
     host_ffi::in_host_call()
 }
@@ -44,7 +46,7 @@ pub fn cpu_client() -> rivet_pjrt::Result<PjrtClient> {
             let client = PjrtClient::cpu()?;
             client.register_cpu_handler::<trsm::Trsm>()?;
             lapack::register(&client)?;
-            client.register_cpu_handler::<host_ffi::HostKernel>()?;
+            host_ffi::register(&client)?;
             Ok(client)
         })
         .cloned()

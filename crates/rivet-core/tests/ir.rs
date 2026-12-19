@@ -212,7 +212,7 @@ fn structured_parameters_keep_integer_precision() -> Result<()> {
         target: rivet_core::LoweringTarget::Cpu,
     })?;
     assert!(hlo.contains("stablehlo.maximum") && hlo.contains("stablehlo.minimum"));
-    assert!(hlo.contains("rivet_host_kernel_v1"));
+    assert!(hlo.contains("rivet_host_topk_with_indices_v1"));
     Ok(())
 }
 
@@ -301,5 +301,53 @@ fn static_lowering_rules_match_the_registry() {
             strategy(OpId::Var, target, DType::F32, false),
             Some(Decomposition)
         );
+    }
+}
+
+#[test]
+fn host_registry_and_dispatch_agree_for_every_direct_op() {
+    use rivet_core::{
+        HostFfiRegistration, LoweringContext, LoweringPlan, LoweringTarget, PRIMITIVES,
+    };
+    use std::collections::{HashMap, HashSet};
+    let mut entries = HashMap::new();
+    let mut symbols = HashSet::new();
+    for entry in HostFfiRegistration::all() {
+        assert!(entries.insert(entry.id, entry.target).is_none());
+        assert!(symbols.insert(entry.target));
+        assert_eq!(entry.target, format!("rivet_host_{}_v1", entry.id.name()));
+    }
+    assert!(!entries.is_empty());
+    for def in &PRIMITIVES {
+        let mut host = false;
+        for target in [
+            LoweringTarget::Cpu,
+            LoweringTarget::Cuda,
+            LoweringTarget::Portable,
+        ] {
+            let ctx = LoweringContext { target };
+            for dtype in [DType::I64, DType::F32] {
+                for eager in [true, false] {
+                    let plan = def.lowering_plan(ctx, dtype, eager);
+                    assert_eq!(
+                        plan.map(LoweringPlan::strategy),
+                        def.lowering_strategy(ctx, dtype, eager)
+                    );
+                    match plan {
+                        Some(LoweringPlan::HostFfi(name)) => {
+                            host = true;
+                            assert_eq!(target, LoweringTarget::Cpu);
+                            assert_eq!(entries.get(&def.id), Some(&name));
+                        }
+                        Some(LoweringPlan::VendorFfi(name)) => {
+                            assert_ne!(target, LoweringTarget::Portable);
+                            assert!(!symbols.contains(name));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert_eq!(host, entries.contains_key(&def.id), "{}", def.name);
     }
 }

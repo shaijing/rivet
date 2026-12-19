@@ -121,7 +121,9 @@ fn address(b: &FfiBuffer<'_>) -> Result<u64> {
 
 struct Trsm;
 impl CudaHandler for Trsm {
-    const NAME: &'static str = crate::ir::CUDA_TRSM_TARGET;
+    const NAME: &'static str =
+        crate::ir::vendor_target(crate::OpId::TriangularSolve, crate::LoweringTarget::Cuda)
+            .expect("TRSM registration");
     fn execute(frame: &FfiCallFrame<'_>, stream: FfiStream) -> Result<()> {
         use blas::{
             cublasDiagType_t::*, cublasFillMode_t::*, cublasOperation_t::*, cublasSideMode_t::*,

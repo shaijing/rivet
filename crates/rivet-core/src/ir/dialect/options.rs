@@ -249,7 +249,7 @@ fn get<T: Field>(a: &AttributeDict, key: &'static str) -> Result<T> {
     Ok(value)
 }
 
-// CPU custom calls carry the full signature. Encoding the typed fields as
+// Host callbacks carry the typed options. Encoding the typed fields as
 // hexadecimal words also makes exact cache keys for NaNs and signed zeros.
 pub(crate) fn pack(p: &OpParams) -> Result<String> {
     use std::fmt::Write;
@@ -265,12 +265,12 @@ pub(crate) fn unpack(text: &str) -> Result<OpParams> {
     let mut fields = text.split('_');
     let tag = fields.next().unwrap_or_default();
     let words = fields
-        .map(|v| u64::from_str_radix(v, 16).map_err(|_| invalid("invalid CPU parameter")))
+        .map(|v| u64::from_str_radix(v, 16).map_err(|_| invalid("invalid host parameter")))
         .collect::<Result<Vec<_>>>()?;
     let mut input = words.iter();
     let p = read_fields(tag, &mut input)?;
     if input.len() != 0 {
-        return Err(invalid("trailing CPU parameters"));
+        return Err(invalid("trailing host parameters"));
     }
     Ok(p)
 }

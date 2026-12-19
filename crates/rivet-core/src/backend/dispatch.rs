@@ -52,13 +52,8 @@ where
         {
             let location = *device;
             let id = self.id();
-            // Host joins only copy logical runs into a single aligned allocation.
-            // Decompose einsum so permutations and diagonals remain views.
             if device.is_host_accessible()
-                && matches!(
-                    id,
-                    crate::OpId::Stack | crate::OpId::Cat | crate::OpId::Einsum
-                )
+                && id.primitive().lowering.is_some_and(|reg| reg.host_eager())
             {
                 return self.eager(inputs, params);
             }

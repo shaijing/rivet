@@ -10,7 +10,7 @@ macro_rules! handlers {
             $(
                 struct $op;
                 impl CudaHandler for $op {
-                    const NAME: &'static str = crate::ir::factor_target(OpId::$op,crate::LoweringTarget::Cuda).unwrap();
+                    const NAME: &'static str = crate::ir::vendor_target(OpId::$op,crate::LoweringTarget::Cuda).unwrap();
                     fn execute(frame: &FfiCallFrame<'_>, stream:FfiStream) -> Result<()> {
                         run(OpId::$op, frame, stream)
                     }

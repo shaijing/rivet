@@ -580,7 +580,13 @@ type _LoweringRule = (
     ]
 )
 
+class _LoweringPlan(TypedDict):
+    strategy: _LoweringStrategy
+    ffi_target: str | None
+
 class _OpInfo(_OpSchema):
+    host_ffi_target: str | None
+    shared_dtypes: list[str]
     lowering_rule: _LoweringRule | None
     name: _OpId
     aliases: list[_OpAlias]
@@ -630,6 +636,13 @@ class Primitive:
         dtype: str = "float32",
         eager: bool = False,
     ) -> _LoweringStrategy | None: ...
+    def lowering_plan(
+        self,
+        *,
+        target: Literal["cpu", "cuda", "portable"] = "cpu",
+        dtype: str = "float32",
+        eager: bool = False,
+    ) -> _LoweringPlan | None: ...
     @property
     def jet_kind(self) -> Literal[
         "independent", "zero", "linear", "bilinear", "composite", "recurrence", "non_differentiable"
@@ -783,6 +796,8 @@ class Tensor:
     def pad_constant(self, padding: _Padding, value: float) -> Tensor: ...
     def pad_with_zeros(self, dim: int, left: int, right: int) -> Tensor: ...
     def pad_with_same(self, dim: int, left: int, right: int) -> Tensor: ...
+    @staticmethod
+    def host_ffi_registry() -> dict[_OpId, str]: ...
     @staticmethod
     def op_names() -> list[_OpId]: ...
     @staticmethod

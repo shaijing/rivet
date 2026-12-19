@@ -128,9 +128,12 @@ pub(crate) use codecs::*;
 // Emit the replay call with its original Rust types. In particular scalar
 // integers never travel through f64, and replay always re-enters bind.
 macro_rules! replay {
-    (Plain,$op:expr,$xs:expr,$p:expr) => {
+    (Plain,$op:expr,$xs:expr,$p:expr) => {{
+        if !matches!($p, crate::OpParams::None) {
+            return Err(crate::ir::invalid("expected no parameters"));
+        }
         crate::bind($op, $xs, ())
-    };
+    }};
     (Scalar,$op:expr,$xs:expr,$p:expr) => {{
         let crate::OpParams::Scalar(s) = $p else {
             return Err(crate::ir::invalid("expected scalar"));

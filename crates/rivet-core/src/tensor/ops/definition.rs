@@ -10,12 +10,16 @@ pub struct OpInfo {
 
 // "as" selects the canonical registry key. Aliases only affect name lookup.
 macro_rules! define_ops {
-    (@extension) => { false };
-    (@extension cpu) => { true };
+    (@mode) => { $crate::ir::CpuMode::Shared };
+    (@mode cpu) => { $crate::ir::CpuMode::Extended };
+    (@mode host) => { $crate::ir::CpuMode::Host };
+    (@shared) => { &[] };
+    (@shared $group:ident) => { $crate::ir::dtypes::$group };
     (@lowering $id:ident) => { None };
-    (@lowering $id:ident $policy:ident $($cpu:ident)?) => {
+    (@lowering $id:ident $policy:ident [$($cpu:ident)?] [$($types:ident)?]) => {
         Some($crate::LoweringRegistration::of::<$crate::primitives::$id>(
-            $crate::tensor::ops::define_ops!(@extension $($cpu)?)
+            $crate::tensor::ops::define_ops!(@mode $($cpu)?),
+            $crate::tensor::ops::define_ops!(@shared $($types)?)
         ))
     };
     (@ir_kind InPlace $args:tt) => { $crate::IrKind::Effectful };
@@ -44,7 +48,7 @@ macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
-        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident) $(jet($jet:ident))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(, $cpu:ident)? $(=> $emit:ident)?))?;)+) => {
+        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident) $(jet($jet:ident))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(, $cpu:ident)? $(shared($types:ident))? $(=> $emit:ident $(($vendor:ident))?)?))?;)+) => {
         mod ir_ops {
             #[allow(unused_imports)]
             use pliron::builtin::op_interfaces::{NOpdsInterface, NResultsInterface};
@@ -54,11 +58,21 @@ macro_rules! define_ops {
         }
         $(
             $(
+                impl $crate::backend::xla::HostOp for $crate::primitives::$id {
+                    const OP: $crate::OpId = $crate::OpId::$id;
+                    const HOST_TARGET: &'static str = concat!("rivet_host_", stringify!($method), "_v1");
+                }
                 impl $crate::LoweringRule for $crate::primitives::$id {
                     const RULE: $crate::LoweringPolicy = $crate::LoweringPolicy::$lower;
                     $(
+                        $(
+                            const VENDOR_TARGETS: Option<(&'static str, &'static str)> = Some((
+                                concat!("rivet_cpu_", stringify!($vendor), "_v1"),
+                                concat!("rivet_cuda_", stringify!($vendor), "_v1"),
+                            ));
+                        )?
                         fn lower(call: $crate::ir::LoweringCall<'_, '_>) -> $crate::Result<()> {
-                            call.emit(Self::RULE, $crate::ir::LoweringCall::$emit)
+                            call.$emit()
                         }
                     )?
                 }
@@ -101,7 +115,7 @@ macro_rules! define_ops {
                     jet_kind: <$crate::primitives::$id as $crate::tensor::ad::JetRegistration>::JET_KIND,
                     jvp_kind: $crate::JvpKind::$strategy,
                     ir_kind: $crate::tensor::ops::define_ops!(@staging $output $kind [$($param),*] $($codec)?),
-                    lowering: define_ops!(@lowering $id $($lower $($cpu)?)?),
+                    lowering: define_ops!(@lowering $id $($lower [$($cpu)?] [$($types)?])?),
                     ir: <$crate::primitives::$id as $crate::ir::IrRegistration>::DEFINITION,
                     schema: OpSchema {
                         inputs: OpArity::$arity($($count),+),

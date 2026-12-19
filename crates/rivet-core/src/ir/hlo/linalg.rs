@@ -62,7 +62,7 @@ impl Lower<'_> {
         use pliron::builtin::attributes::{DictAttr, StringAttr};
         let config = match layout {
             CallLayout::HostFfi(config) => DictAttr::new(vec![(
-                pliron::ident!("kernel"),
+                pliron::ident!("params"),
                 Box::new(StringAttr::new(config)),
             )]),
             CallLayout::CudaTrsm(o) => DictAttr::new(vec![(
@@ -88,6 +88,7 @@ impl Lower<'_> {
         shapes: &[Vec<i64>],
         d: DType,
         lowering: LoweringContext,
+        plan: LoweringPlan,
     ) -> Result<Value> {
         let OpParams::Triangular { options: o } = s.params else {
             return Err(invalid("expected triangular options"));
@@ -114,11 +115,13 @@ impl Lower<'_> {
         } else {
             y
         };
-        let z = if lowering.target == LoweringTarget::Cpu {
+        let z = if let (LoweringPlan::VendorFfi(target), LoweringTarget::Cpu) =
+            (plan, lowering.target)
+        {
             let scalar = tensor(self.ctx, &[], ElementType::I32);
             let flags = self.splat(scalar, o.flags().into());
             self.ffi_call(
-                TRSM_TARGET,
+                target,
                 vec![x, y, flags],
                 &[rank, rank, 0],
                 &[ty],
@@ -127,9 +130,11 @@ impl Lower<'_> {
                     column_major: false,
                 },
             )[0]
-        } else if lowering.target == LoweringTarget::Cuda {
+        } else if let (LoweringPlan::VendorFfi(target), LoweringTarget::Cuda) =
+            (plan, lowering.target)
+        {
             self.ffi_call(
-                CUDA_TRSM_TARGET,
+                target,
                 vec![x, y],
                 &[rank, rank],
                 &[ty],

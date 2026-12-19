@@ -146,8 +146,46 @@ def test_lowering_strategy_matches_export(target):
     plan = rv.make_ir(lambda a: a.topk(1), x)
     if target == "cpu":
         assert topk.lowering_strategy(target=target) == "host_ffi"
-        assert "rivet_host_kernel_v1" in plan.stablehlo_ir(target=target)
+        assert "rivet_host_topk_v1" in plan.stablehlo_ir(target=target)
     else:
         assert topk.lowering_strategy(target=target) is None
         with pytest.raises(RuntimeError, match="rivet.topk"):
             plan.stablehlo_ir(target=target)
+
+
+def test_host_ffi_registry_and_dispatch_plan():
+    handlers = rv.Tensor.host_ffi_registry()
+    assert len(handlers) == len(set(handlers.values()))
+    rows = rv.Tensor.op_registry()
+    assert handlers == {
+        row["name"]: row["host_ffi_target"]
+        for row in rows
+        if row["host_ffi_target"] is not None
+    }
+    assert "add" not in handlers
+    assert "cholesky" not in handlers
+    assert "float32" in rv.Tensor.op_info("div")["shared_dtypes"]
+    assert "int64" not in rv.Tensor.op_info("div")["shared_dtypes"]
+    div = rv.Primitive("div")
+    assert div.lowering_plan(dtype="float32") == {
+        "strategy": "stablehlo",
+        "ffi_target": None,
+    }
+    assert div.lowering_plan(dtype="int64") == {
+        "strategy": "host_ffi",
+        "ffi_target": handlers["div"],
+    }
+    assert div.lowering_plan(dtype="int64", target="cuda") is None
+    assert (
+        rv.Primitive("var").lowering_plan(eager=True)["ffi_target"] == handlers["var"]
+    )
+    assert rv.Primitive("var").lowering_plan()["ffi_target"] is None
+    for target in ["cpu", "cuda"]:
+        assert rv.Primitive("cholesky").lowering_plan(target=target) == {
+            "strategy": "vendor_ffi",
+            "ffi_target": f"rivet_{target}_potrf_v1",
+        }
+    assert rv.Primitive("cholesky").lowering_plan(target="portable") == {
+        "strategy": "stablehlo",
+        "ffi_target": None,
+    }
