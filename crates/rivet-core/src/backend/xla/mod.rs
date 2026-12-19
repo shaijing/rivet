@@ -5,13 +5,13 @@ use std::{borrow::Cow, sync::LazyLock};
 
 use once_cell::sync::OnceCell;
 
-use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice, PjrtView};
+use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice};
 
 use crate::{DType, Device, Error, LayoutRef, Result, Tensor};
 
 mod buffer;
 mod view;
-pub(crate) use crate::backend::xla::view::PjrtViewExt;
+pub(crate) use crate::backend::xla::view::PjrtBufferExt;
 pub mod cache;
 #[cfg(feature = "cuda-13")]
 mod cuda;
@@ -114,20 +114,18 @@ impl InputViews {
         let mut buffers = inputs
             .enumerate()
             .map(|(i, x)| {
-                let storage = x.storage()?;
+                let buffer = x.storage()?;
                 let layout = x.layout()?;
-                let buffer = storage.buffer();
-                if !storage.matches(layout) {
+                if !buffer.matches(layout) {
                     if layout.checked_elem_count()?
                         > (isize::MAX as usize) / x.dtype().size_in_bytes()
                     {
                         return Err(Error::StorageOutOfBounds);
                     }
-                    if let Some(window) = storage.borrow_cpu_window(layout)? {
+                    if let Some(window) = buffer.borrow_cpu_window(layout)? {
                         return Ok(Cow::Owned(window));
                     }
-                    let (base, offset) =
-                        view_inputs(layout, storage.len(), buffer.device().into())?;
+                    let (base, offset) = view_inputs(layout, buffer.len(), buffer.device().into())?;
                     views.push((i, buffer.spec().dims.clone(), base));
                     offsets.extend(offset.map(Cow::Owned));
                 }
@@ -178,14 +176,11 @@ pub(crate) fn client(location: Device) -> Result<PjrtClient> {
 impl Tensor {
     /// Query just the producer of this XLA tensor, including through views.
     pub fn is_ready(&self) -> Result<bool> {
-        self.storage()?.buffer().is_ready().map_err(Error::Pjrt)
+        self.storage()?.is_ready().map_err(Error::Pjrt)
     }
 
     pub fn block_until_ready(&self) -> Result<()> {
-        self.storage()?
-            .buffer()
-            .block_until_ready()
-            .map_err(Error::Pjrt)
+        self.storage()?.block_until_ready().map_err(Error::Pjrt)
     }
 
     /// Wait for the supplied producers without a PJRT device barrier.
@@ -202,15 +197,14 @@ impl Tensor {
     /// Share a PJRT allocation without downloading it.
     pub fn from_pjrt_buffer(buffer: PjrtBuffer) -> Result<Self> {
         let shape = buffer.spec().dims.clone().into();
-        Self::from_exact_owned_storage(PjrtView::from_device_buffer(buffer)?, shape)
+        Self::from_exact_owned_storage(buffer, shape)
     }
 
     /// Borrow a PJRT handle only if it exactly represents the logical tensor.
     pub fn pjrt_buffer(&self) -> Result<&PjrtBuffer> {
         self.require_concrete()?;
-        let x = self.storage()?;
-        let buffer = x.buffer();
-        if !x.matches(self.layout()?) {
+        let buffer = self.storage()?;
+        if !buffer.matches(self.layout()?) {
             return Err(Error::UnsupportedBackendOperation {
                 op: "borrow PJRT view (use to_pjrt_buffer)",
             });

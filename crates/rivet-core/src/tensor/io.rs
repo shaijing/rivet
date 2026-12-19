@@ -11,7 +11,7 @@ use py_literal::Value;
 use safetensors::tensor::{Dtype, SafeTensors, TensorView, serialize_to_file};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 use crate::tensor::Tensor;
 use crate::{DType, Device, Error, Result, Shape};
 

@@ -2,7 +2,7 @@
 
 use rivet_kernels::buffer::StridedBufferRef;
 
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{Device, Error, Layout, Result, Shape};

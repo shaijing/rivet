@@ -157,3 +157,22 @@ fn pjrt_views_exclude_writes_while_aliased() -> Result<()> {
     assert_eq!(exclusive.into_tensor()?.to_vec1::<f32>()?, [4., 8.]);
     Ok(())
 }
+
+#[test]
+fn exclusive_copy_moves_the_tensor_count_between_allocations() -> Result<()> {
+    let source = Tensor::from_slice(&[1f32, 2.], 2, &Device::Cpu)?;
+    let snapshot = source.weak_storage().upgrade().unwrap();
+    let mut writer = source.try_into_exclusive().unwrap();
+    let old = Tensor::from_pjrt_buffer(snapshot)?;
+    let old = old.try_into_exclusive().unwrap_err();
+    writer.scale(3.)?;
+    let old = old.try_into_exclusive().unwrap().into_tensor()?;
+    let changed = writer.into_tensor()?;
+    assert!(!old.same_storage(&changed));
+    assert_eq!(old.to_vec1::<f32>()?, [1., 2.]);
+    assert_eq!(changed.to_vec1::<f32>()?, [3., 6.]);
+    let (buffer, _, _) = changed.try_into_exclusive().unwrap().into_parts();
+    let restored = Tensor::from_pjrt_buffer(buffer)?;
+    restored.try_into_exclusive().unwrap();
+    Ok(())
+}

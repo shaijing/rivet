@@ -39,7 +39,7 @@
 ]
 
 |group#storage| "Storage & devices" { cell: 2 2; } [
-  |box#storage_trait| "PjrtView\nshared tensor views" .storage
+  |box#storage_trait| "ConcreteTensor\nstrides and offset" .storage
   |box#cpu| "PjrtBuffer\ndevice allocation" .storage
   |box#device| "Device\nCPU or CUDA ordinal" .storage
 

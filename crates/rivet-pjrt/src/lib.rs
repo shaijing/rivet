@@ -21,7 +21,7 @@ mod pending;
 mod pool;
 mod signature;
 
-pub use crate::buffer::{BufferSpec, PjrtBuffer, PjrtDType, PjrtView, WeakPjrtView};
+pub use crate::buffer::{BufferSpec, PjrtBuffer, PjrtDType, WeakPjrtBuffer};
 pub use crate::pool::{CpuPoolInfo, MIN_REUSE_BYTES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

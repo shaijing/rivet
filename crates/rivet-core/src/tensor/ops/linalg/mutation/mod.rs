@@ -3,7 +3,7 @@
 use rivet_kernels::buffer::StridedBufferRef;
 use rivet_kernels::linalg::Blas;
 
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 use crate::{
     Error, ExclusiveTensor, MatrixSide, Result, Shape, Tensor, TensorElement, TriangularOptions,
 };
@@ -44,28 +44,25 @@ fn mutable_values<'a, T: TensorElement>(
     tensor: &'a mut ExclusiveTensor,
     op: &'static str,
 ) -> Result<&'a mut [T]> {
-    let (storage, layout) = tensor.storage_and_layout_mut();
+    let layout = tensor.layout();
     if !layout.is_contiguous() {
         return Err(Error::UnsupportedLayoutForOp { op });
     }
-    if storage.dtype() != T::DTYPE {
+    if tensor.dtype() != T::DTYPE {
         return Err(Error::UnexpectedDType {
             expected: T::DTYPE,
-            actual: storage.dtype(),
+            actual: tensor.dtype(),
         });
     }
-    if storage.is_empty() {
-        return Ok(&mut []);
-    }
-    let values: &mut [T] = bytemuck::try_cast_slice_mut(storage.bytes_mut()?)
-        .map_err(|_| Error::StorageOutOfBounds)?;
-    layout.validate_for_storage(values.len())?;
     let count = layout.checked_elem_count()?;
     if count == 0 {
-        return Ok(&mut values[..0]);
+        return Ok(&mut []);
     }
     let start = layout.start_offset();
-    Ok(&mut values[start..start + count])
+    let end = start.checked_add(count).ok_or(Error::StorageOutOfBounds)?;
+    let values: &mut [T] = bytemuck::try_cast_slice_mut(tensor.cpu_bytes_mut()?)
+        .map_err(|_| Error::StorageOutOfBounds)?;
+    values.get_mut(start..end).ok_or(Error::StorageOutOfBounds)
 }
 
 pub(crate) fn update_axpy<T: Blas + crate::TensorElement>(

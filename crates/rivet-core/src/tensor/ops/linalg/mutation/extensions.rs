@@ -1,5 +1,5 @@
 use crate::Layout;
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 use crate::tensor::ops::RankOptions;
 use crate::tensor::ops::linalg::mutation::*;
 

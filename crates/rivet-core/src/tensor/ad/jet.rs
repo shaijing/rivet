@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 use crate::tensor::ad::jet::recurrences::*;
 use crate::tensor::ad::{
     Bilinear, Composite, Context, DiffValue, Eager, Independent, Linear, NonDifferentiable,

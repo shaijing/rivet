@@ -1,15 +1,14 @@
 use std::{borrow::Cow, sync::Arc};
 
-use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtView};
+use rivet_pjrt::{BufferSpec, PjrtBuffer};
 
 use crate::backend::xla::{
     VIEWS, ViewKey, client, cpu_client, pjrt_dtype, tensor_dtype, view_inputs,
 };
 use crate::{DType, Device, Error, LayoutRef, Result, TensorElement};
 
-/// Rivet layout and dtype operations over a PJRT view.
-pub(crate) trait PjrtViewExt: Sized {
-    fn from_device_buffer(buffer: PjrtBuffer) -> Result<Self>;
+/// Rivet layout and dtype operations over a PJRT buffer.
+pub(crate) trait PjrtBufferExt: Sized {
     fn upload(data: &[u8], dtype: DType, dims: &[usize], device: Device) -> Result<Self>;
     fn import<T: TensorElement>(
         data: crate::AlignedBuffer<T>,
@@ -17,34 +16,26 @@ pub(crate) trait PjrtViewExt: Sized {
         device: Device,
     ) -> Result<Self>;
     fn physical_spec(empty: bool, dtype: DType, dims: &[usize]) -> BufferSpec;
-    fn device(&self) -> Device;
+    fn tensor_device(&self) -> Device;
     fn dtype(&self) -> DType;
-    fn cpu_bytes(&self) -> Result<&[u8]>;
+    fn checked_cpu_bytes(&self) -> Result<&[u8]>;
     fn base_ptr(&self) -> *const u8;
     fn base_alignment(&self) -> usize;
     fn effective_alignment(&self, layout: LayoutRef<'_>) -> Result<usize>;
     fn as_slice<T: TensorElement>(&self) -> Result<&[T]>;
-    fn writable(self) -> std::result::Result<Self, Self>;
-    fn bytes_mut(&mut self) -> Result<&mut [u8]>;
     fn can_transfer_exclusively(&self) -> bool;
     fn to_device(&self, layout: LayoutRef<'_>, device: &Device) -> Result<Self>;
     fn dense_buffer(&self, layout: LayoutRef<'_>) -> Result<Cow<'_, PjrtBuffer>>;
     fn borrow_cpu_window(&self, layout: LayoutRef<'_>) -> Result<Option<PjrtBuffer>>;
     fn matches(&self, layout: LayoutRef<'_>) -> bool;
     fn materialize(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<PjrtBuffer>;
-    fn copy_view(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self>;
     fn copy_all(&self, layout: LayoutRef<'_>) -> Result<Self>;
 }
 
-impl PjrtViewExt for PjrtView {
-    fn from_device_buffer(buffer: PjrtBuffer) -> Result<Self> {
-        buffer.spec().byte_len().map_err(Error::Pjrt)?;
-        Ok(PjrtView::new(buffer))
-    }
-
+impl PjrtBufferExt for PjrtBuffer {
     fn upload(data: &[u8], dtype: DType, dims: &[usize], device: Device) -> Result<Self> {
         let spec = Self::physical_spec(data.is_empty(), dtype, dims);
-        Self::from_device_buffer(client(device)?.put_bytes(data, spec).map_err(Error::Pjrt)?)
+        client(device)?.put_bytes(data, spec).map_err(Error::Pjrt)
     }
 
     fn import<T: TensorElement>(
@@ -61,14 +52,13 @@ impl PjrtViewExt for PjrtView {
             );
         }
         let spec = Self::physical_spec(data.is_empty(), T::DTYPE, dims);
-        let buffer = client(device)?
+        client(device)?
             .import_external_buffer(
                 Arc::new(data),
                 |values| bytemuck::cast_slice(values.as_slice()),
                 spec,
             )
-            .map_err(Error::Pjrt)?;
-        Self::from_device_buffer(buffer)
+            .map_err(Error::Pjrt)
     }
 
     fn physical_spec(empty: bool, dtype: DType, dims: &[usize]) -> BufferSpec {
@@ -92,17 +82,17 @@ impl PjrtViewExt for PjrtView {
         }
     }
 
-    fn device(&self) -> Device {
-        self.buffer().device().into()
+    fn tensor_device(&self) -> Device {
+        self.device().into()
     }
     fn dtype(&self) -> DType {
-        tensor_dtype(self.buffer().spec().dtype)
+        tensor_dtype(self.spec().dtype)
     }
-    fn cpu_bytes(&self) -> Result<&[u8]> {
-        if !self.device().is_cpu() {
+    fn checked_cpu_bytes(&self) -> Result<&[u8]> {
+        if !self.tensor_device().is_cpu() {
             return Err(Error::UnsupportedBackendOperation { op: "CPU slice" });
         }
-        let bytes = self.buffer().cpu_bytes().map_err(Error::Pjrt)?;
+        let bytes = self.cpu_bytes().map_err(Error::Pjrt)?;
         let width = self.dtype().size_in_bytes();
         if !bytes.len().is_multiple_of(width)
             || (!bytes.is_empty() && !bytes.as_ptr().addr().is_multiple_of(width))
@@ -112,10 +102,11 @@ impl PjrtViewExt for PjrtView {
         Ok(bytes)
     }
     fn base_ptr(&self) -> *const u8 {
-        self.cpu_bytes().map_or(std::ptr::null(), <[u8]>::as_ptr)
+        self.checked_cpu_bytes()
+            .map_or(std::ptr::null(), <[u8]>::as_ptr)
     }
     fn base_alignment(&self) -> usize {
-        if !self.device().is_cpu() {
+        if !self.tensor_device().is_cpu() {
             return 1;
         }
         if self.is_empty() {
@@ -140,7 +131,7 @@ impl PjrtViewExt for PjrtView {
         Ok(self.base_alignment().min(1usize << offset.trailing_zeros()))
     }
     fn as_slice<T: TensorElement>(&self) -> Result<&[T]> {
-        let bytes = self.cpu_bytes()?;
+        let bytes = self.checked_cpu_bytes()?;
         if T::DTYPE != self.dtype() {
             return Err(Error::UnexpectedDType {
                 expected: T::DTYPE,
@@ -152,25 +143,15 @@ impl PjrtViewExt for PjrtView {
         }
         bytemuck::try_cast_slice(bytes).map_err(|_| Error::StorageOutOfBounds)
     }
-    fn writable(mut self) -> std::result::Result<Self, Self> {
-        if !self.device().is_cpu() || !self.is_only_view() {
-            return Err(self);
-        }
-        self.detach_weak();
-        Ok(self)
-    }
-    fn bytes_mut(&mut self) -> Result<&mut [u8]> {
-        self.cpu_bytes_mut().map_err(Error::Pjrt)
-    }
     fn can_transfer_exclusively(&self) -> bool {
-        self.device().is_cpu()
+        self.tensor_device().is_cpu()
     }
     fn to_device(&self, layout: LayoutRef<'_>, device: &Device) -> Result<Self> {
-        if self.device() == *device {
-            return self.copy_view(layout, self.dtype());
+        if self.tensor_device() == *device {
+            return self.materialize(layout, self.dtype());
         }
         let dense = self.dense_buffer(layout)?;
-        if self.device().is_cpu() {
+        if self.tensor_device().is_cpu() {
             return Self::upload(
                 dense.cpu_bytes().map_err(Error::Pjrt)?,
                 self.dtype(),
@@ -185,7 +166,7 @@ impl PjrtViewExt for PjrtView {
     fn dense_buffer(&self, layout: LayoutRef<'_>) -> Result<Cow<'_, PjrtBuffer>> {
         layout.validate_for_storage(self.len())?;
         if self.matches(layout) {
-            Ok(Cow::Borrowed(self.buffer()))
+            Ok(Cow::Borrowed(self))
         } else {
             Ok(Cow::Owned(self.materialize(layout, self.dtype())?))
         }
@@ -203,10 +184,10 @@ impl PjrtViewExt for PjrtView {
         if lo == hi || !(lo * width).is_multiple_of(64) || !((hi - lo) * width).is_multiple_of(64) {
             return Ok(None);
         }
-        if !self.device().is_cpu() || !self.buffer().is_ready().map_err(Error::Pjrt)? {
+        if !self.tensor_device().is_cpu() || !self.is_ready().map_err(Error::Pjrt)? {
             return Ok(None);
         }
-        let owner = std::sync::Arc::new(self.buffer().clone());
+        let owner = std::sync::Arc::new(self.clone());
         owner.cpu_bytes().map_err(Error::Pjrt)?;
         let range = lo * width..hi * width;
         let spec = BufferSpec {
@@ -225,12 +206,11 @@ impl PjrtViewExt for PjrtView {
     }
 
     fn matches(&self, layout: LayoutRef<'_>) -> bool {
-        layout.dims() == self.buffer().spec().dims
-            && layout.contiguous_offsets() == Some((0, self.len()))
+        layout.dims() == self.spec().dims && layout.contiguous_offsets() == Some((0, self.len()))
     }
 
     fn materialize(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<PjrtBuffer> {
-        let buffer = self.buffer();
+        let buffer = self;
         if layout.checked_elem_count()? > (isize::MAX as usize) / dtype.size_in_bytes() {
             return Err(Error::StorageOutOfBounds);
         }
@@ -244,7 +224,7 @@ impl PjrtViewExt for PjrtView {
         let program = VIEWS.get(&key, || -> Result<_> {
             let text =
                 crate::ir::view_module(&key.source.dims, self.dtype(), key.layout.as_ref(), dtype)?;
-            client(self.device().to_owned())?
+            client(self.tensor_device())?
                 .compile_generated(
                     &text,
                     std::iter::once(layout.elem_count().saturating_mul(dtype.size_in_bytes())),
@@ -261,13 +241,9 @@ impl PjrtViewExt for PjrtView {
             .ok_or_else(|| Error::Ir("missing PJRT view result".into()))
     }
 
-    fn copy_view(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
-        Self::from_device_buffer(self.materialize(layout, dtype)?)
-    }
-
     fn copy_all(&self, layout: LayoutRef<'_>) -> Result<Self> {
         layout.validate_for_storage(self.len())?;
-        let full = crate::Layout::contiguous(self.buffer().spec().dims.as_slice());
-        self.copy_view(full.as_ref(), self.dtype())
+        let full = crate::Layout::contiguous(self.spec().dims.as_slice());
+        self.materialize(full.as_ref(), self.dtype())
     }
 }

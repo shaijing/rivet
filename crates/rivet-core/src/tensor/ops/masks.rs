@@ -1,4 +1,4 @@
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{DType, Result, TensorElement};

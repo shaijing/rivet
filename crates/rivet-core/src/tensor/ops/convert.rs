@@ -1,4 +1,4 @@
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{DType, Device, Result};
@@ -143,7 +143,7 @@ impl Eager<[&Tensor; 1], DType> for primitives::Cast {
         if dtype == this.dtype() {
             return Ok(this.clone());
         }
-        let storage = this.storage()?.copy_view(this.layout()?, dtype)?;
+        let storage = this.storage()?.materialize(this.layout()?, dtype)?;
         Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }

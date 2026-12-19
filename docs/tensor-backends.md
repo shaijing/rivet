@@ -178,7 +178,7 @@ operation family owns its parameters. The [spatial inference rules](../crates/ri
 validate ranks, channels and output dimensions before dispatch. The
 [spatial lowering](../crates/rivet-core/src/ir/hlo/spatial.rs) emits StableHLO for XLA.
 Keep operation dispatch in the backend and outside element loops. Use
-`PjrtView` for allocation access, materialization and transfers.
+`PjrtBuffer` for allocation access, materialization and transfers.
 
 ### Logical primitives
 
@@ -672,7 +672,7 @@ The registry identifies mutations with `OpKind::InPlace`. Rust callers can trans
 `ExclusiveTensor::copy_from_tensor`. Both types expose borrowed metadata
 through `spec()` and `layout()`. Transferring ownership preserves the shape,
 strides and element offset. Rust's `ExclusiveTensor::into_parts()` returns
-`(PjrtView, StridedLayout, TensorSpec)` and consumes the handle.
+`(PjrtBuffer, StridedLayout, TensorSpec)` and consumes the handle.
 
 The destination counts as the first operand in the schema. Named updates
 such as `axpy` borrow immutable tensors. `rotate` and `swap` require a
@@ -827,10 +827,15 @@ Use `tensor.spec().clone()` if an owned specification is needed.
 For a backed value, `Tensor::layout()?` returns a copyable `LayoutRef` that borrows that same shape
 and the tensor's `StridedLayout` (element strides and start offset).
 The tensor node stores its identity and `TensorSpec` separately from
-`TensorRepr`. The `Concrete` variant pairs a `PjrtView` handle with a physical layout.
+`TensorRepr`. The `Concrete` variant pairs a `PjrtBuffer` handle with a physical layout.
 Cloning storage shares the allocation. Use `tensor.copy()` for
-an independent copy. A `WeakPjrtView` from `tensor.weak_storage()` can
-observe allocation identity and upgrade to a handle while it is live.
+an independent copy. A `WeakPjrtBuffer` from `tensor.weak_storage()` can
+observe allocation identity and upgrade to a buffer handle while it is live.
+Each concrete tensor node counts once toward exclusive access, including
+during transfer to an `ExclusiveTensor`. Cloning a tensor shares its node.
+Exported buffers and upgraded weak handles are snapshots. Creating another
+tensor from either handle counts as a new node. The first write copies the
+allocation if a snapshot is still live.
 View transformations return an owned `Layout`. Call `layout.as_ref()` to
 pass it to a kernel or `tensor.layout()?.to_owned()` to retain a layout
 independently of the tensor.
@@ -855,7 +860,7 @@ Tensors use XLA CPU by default. Select `device="cuda:0"` for CUDA.
 Set `DataLoader`'s device to `"cpu"` or `"cuda:0"` to receive PJRT tensors.
 Omit the device for the NumPy or bytes interface.
 
-`PjrtView` shares a PJRT buffer handle with execution inputs. Views retain
+A tensor can share its `PjrtBuffer` with execution inputs. Views retain
 the underlying buffer, strides and offset. Calling `cpu()` on a CPU view
 preserves that layout. Use `copy_to("cpu")` for an independent compact
 copy. Compiled programs can lower views together with their consumers.

@@ -19,7 +19,7 @@ impl StorageLayout<'_> {
 }
 
 /// Element strides and offset relative to the logical backing sequence.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StridedLayout {
     stride: Vec<usize>,
     start_offset: usize,

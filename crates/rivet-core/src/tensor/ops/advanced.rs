@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 use crate::tensor::ops::Eager;
 use crate::tensor::{Tensor, TensorIndex, axis::resolve};
 use crate::{DType, Error, Layout, LayoutRef, Result, Shape, TensorElement};
@@ -178,7 +178,7 @@ impl Tensor {
 // The remaining axes retain their basic-view strides. Every cursor advances
 // in the same row-major order, so offsets never need an output-sized buffer.
 struct Column<'a> {
-    data: &'a rivet_pjrt::PjrtView,
+    data: &'a rivet_pjrt::PjrtBuffer,
     layout: Layout,
     size: usize,
     step: usize,
@@ -644,7 +644,7 @@ impl Eager<(&Tensor, &[AdvancedIndex<'_>]), ()> for primitives::AdvancedIndex {
     }
 }
 /// Read integer coordinates exactly, including large signed labels.
-fn coordinate(data: &rivet_pjrt::PjrtView, offset: usize) -> Result<i64> {
+fn coordinate(data: &rivet_pjrt::PjrtBuffer, offset: usize) -> Result<i64> {
     macro_rules! read {
         ($v:expr) => {
             $v.get(offset)

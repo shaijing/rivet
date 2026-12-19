@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::StorageLayout;
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId, TensorRepr};
 use crate::{DType, Error, LayoutRef, Result, TensorElement};
@@ -50,7 +50,7 @@ impl Tensor {
                 .ok_or(Error::StorageOutOfBounds)?
         };
         Ok(CpuTensorView {
-            base: self.storage()?.cpu_bytes()?.as_ptr(),
+            base: self.storage()?.checked_cpu_bytes()?.as_ptr(),
             byte_offset,
             dims: layout.dims(),
             strides: layout.stride(),
@@ -111,11 +111,7 @@ impl Tensor {
         };
         let Tensor_ { id, spec, repr } = tensor;
         match repr.try_into_exclusive() {
-            Ok((storage, layout)) => Ok(ExclusiveTensor {
-                spec,
-                storage,
-                layout,
-            }),
+            Ok(value) => Ok(ExclusiveTensor { spec, value }),
             Err(repr) => Err(Self(Arc::new(Tensor_ { id, spec, repr }))),
         }
     }
@@ -135,7 +131,7 @@ impl Tensor {
     /// The physical addressing contract. Abstract tensors have no storage.
     pub fn storage_layout(&self) -> Result<StorageLayout<'_>> {
         let value = self.backing()?;
-        if value.storage.device().is_cpu() {
+        if value.storage.tensor_device().is_cpu() {
             Ok(StorageLayout::Strided(value.layout(self.spec())))
         } else {
             Ok(StorageLayout::Opaque)
@@ -197,10 +193,10 @@ impl Tensor {
 
     /// Observe backing identity and liveness without retaining the allocation.
     /// Views return a weak reference to the same storage. Tracers return an empty weak reference.
-    pub fn weak_storage(&self) -> rivet_pjrt::WeakPjrtView {
+    pub fn weak_storage(&self) -> rivet_pjrt::WeakPjrtBuffer {
         match &self.0.repr {
             TensorRepr::Concrete(v) => v.storage.downgrade(),
-            TensorRepr::Tracer(_) => rivet_pjrt::WeakPjrtView::default(),
+            TensorRepr::Tracer(_) => rivet_pjrt::WeakPjrtBuffer::default(),
         }
     }
 
@@ -401,7 +397,7 @@ impl Tensor {
 
     pub(in crate::tensor) fn with_storage<R>(
         &self,
-        f: impl FnOnce(&rivet_pjrt::PjrtView, LayoutRef<'_>) -> Result<R>,
+        f: impl FnOnce(&rivet_pjrt::PjrtBuffer, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
         self.require_concrete()?;
         f(self.storage()?, self.layout()?)
@@ -417,7 +413,7 @@ impl Tensor {
         })
     }
 
-    pub(crate) fn storage(&self) -> Result<&rivet_pjrt::PjrtView> {
+    pub(crate) fn storage(&self) -> Result<&rivet_pjrt::PjrtBuffer> {
         self.require_concrete()?;
         Ok(&self.backing()?.storage)
     }

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorRepr, TensorSpec};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
@@ -19,7 +19,7 @@ crate::tensor::ops::define_ops! { Construction;
 pub use rivet_kernels::factory::RangeElement;
 impl Tensor {
     fn from_validated_parts(
-        storage: rivet_pjrt::PjrtView,
+        storage: rivet_pjrt::PjrtBuffer,
         layout: Layout,
         dtype: DType,
         device: Device,
@@ -27,7 +27,7 @@ impl Tensor {
         let (shape, layout) = layout.into_parts();
         Self::from_concrete(
             TensorSpec::new(shape, dtype, device),
-            ConcreteTensor { storage, layout },
+            ConcreteTensor::new(storage, layout),
         )
     }
 
@@ -41,7 +41,7 @@ impl Tensor {
     }
 
     pub(in crate::tensor) fn from_parts_checked(
-        storage: rivet_pjrt::PjrtView,
+        storage: rivet_pjrt::PjrtBuffer,
         layout: Layout,
         dtype: DType,
         device: Device,
@@ -52,7 +52,7 @@ impl Tensor {
                 actual: storage.dtype(),
             });
         }
-        if !storage.device().same_device(&device) {
+        if !storage.tensor_device().same_device(&device) {
             return Err(Error::DeviceMismatch);
         }
         layout.as_ref().validate_for_storage(storage.len())?;
@@ -85,7 +85,7 @@ impl Tensor {
     /// constructor derives dtype/device from storage and avoids rechecking
     /// those invariants at every Tensor operation boundary.
     pub(crate) fn from_exact_owned_storage(
-        storage: rivet_pjrt::PjrtView,
+        storage: rivet_pjrt::PjrtBuffer,
         shape: Shape,
     ) -> Result<Self> {
         let expected = shape.checked_elem_count()?;
@@ -95,7 +95,7 @@ impl Tensor {
     // Constructors that already checked the shape before allocating can
     // reuse that count while still validating the backend's output length.
     fn from_counted_storage(
-        storage: rivet_pjrt::PjrtView,
+        storage: rivet_pjrt::PjrtBuffer,
         shape: Shape,
         expected: usize,
     ) -> Result<Self> {
@@ -104,7 +104,7 @@ impl Tensor {
             return Err(Error::ShapeMismatch { expected, actual });
         }
         let dtype = storage.dtype();
-        let device = storage.device();
+        let device = storage.tensor_device();
         Ok(Self::from_validated_parts(
             storage,
             Layout::contiguous(shape),
@@ -115,7 +115,7 @@ impl Tensor {
 
     /// Creates a tensor from an owned, exactly-sized storage allocation.
     pub fn from_storage(
-        storage: rivet_pjrt::PjrtView,
+        storage: rivet_pjrt::PjrtBuffer,
         shape: impl Into<Shape>,
         device: &Device,
     ) -> Result<Self> {
@@ -125,7 +125,7 @@ impl Tensor {
         if expected != actual {
             return Err(Error::ShapeMismatch { expected, actual });
         }
-        if !storage.device().same_device(device) {
+        if !storage.tensor_device().same_device(device) {
             return Err(Error::DeviceMismatch);
         }
         let dtype = storage.dtype();
@@ -149,7 +149,7 @@ impl Tensor {
         if actual != expected {
             return Err(Error::ShapeMismatch { expected, actual });
         }
-        let storage = rivet_pjrt::PjrtView::import(data, shape.dims(), *device)?;
+        let storage = rivet_pjrt::PjrtBuffer::import(data, shape.dims(), *device)?;
         Ok(Self::from_validated_parts(
             storage,
             Layout::contiguous(shape),
@@ -179,7 +179,7 @@ impl Tensor {
                 actual: data.len(),
             });
         }
-        let storage = rivet_pjrt::PjrtView::upload(
+        let storage = rivet_pjrt::PjrtBuffer::upload(
             bytemuck::cast_slice(data),
             T::DTYPE,
             shape.dims(),

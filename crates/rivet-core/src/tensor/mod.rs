@@ -30,7 +30,7 @@ pub mod ad;
 mod axis;
 pub(crate) mod batch;
 pub mod control;
-use crate::backend::xla::PjrtViewExt;
+use crate::backend::xla::PjrtBufferExt;
 pub(crate) use crate::tensor::axis::resolve as resolve_axis;
 mod device;
 mod dtype;
@@ -85,11 +85,38 @@ impl TensorId {
 /// Views share an allocation but keep independent strides and offsets.
 #[derive(Debug)]
 struct ConcreteTensor {
-    storage: rivet_pjrt::PjrtView,
+    storage: rivet_pjrt::PjrtBuffer,
     layout: StridedLayout,
 }
 
+// Count concrete tensor nodes, including exclusive ones. Tensor handle
+// clones share a node. Raw buffer exports and weak upgrades are snapshots.
+impl Drop for ConcreteTensor {
+    fn drop(&mut self) {
+        self.storage
+            .client_counter()
+            .fetch_sub(1, Ordering::Release);
+    }
+}
+
 impl ConcreteTensor {
+    fn new(storage: rivet_pjrt::PjrtBuffer, layout: StridedLayout) -> Self {
+        storage.client_counter().fetch_add(1, Ordering::Relaxed);
+        Self { storage, layout }
+    }
+
+    fn is_only_view(&self) -> bool {
+        self.storage.client_counter().load(Ordering::Acquire) == 1
+    }
+
+    fn bytes_mut(&mut self) -> crate::Result<&mut [u8]> {
+        if let Some(fresh) = self.storage.cpu_write_copy().map_err(crate::Error::Pjrt)? {
+            let layout = std::mem::take(&mut self.layout);
+            *self = Self::new(fresh, layout);
+        }
+        self.storage.cpu_bytes_mut().map_err(crate::Error::Pjrt)
+    }
+
     fn layout<'a>(&'a self, spec: &'a TensorSpec) -> LayoutRef<'a> {
         LayoutRef::from_parts(&spec.shape, &self.layout)
     }
@@ -121,15 +148,13 @@ impl TensorRepr {
         }
     }
 
-    fn try_into_exclusive(
-        self,
-    ) -> std::result::Result<(rivet_pjrt::PjrtView, StridedLayout), Self> {
-        let Self::Concrete(ConcreteTensor { storage, layout }) = self else {
-            return Err(self);
-        };
-        match storage.writable() {
-            Ok(storage) => Ok((storage, layout)),
-            Err(storage) => Err(Self::Concrete(ConcreteTensor { storage, layout })),
+    fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor, Self> {
+        match self {
+            Self::Concrete(mut value) if value.is_only_view() => {
+                value.storage.detach_weak();
+                Ok(value)
+            }
+            other => Err(other),
         }
     }
 }
@@ -154,8 +179,7 @@ pub struct Tensor(Arc<Tensor_>);
 #[derive(Debug)]
 pub struct ExclusiveTensor {
     spec: TensorSpec,
-    storage: rivet_pjrt::PjrtView,
-    layout: StridedLayout,
+    value: ConcreteTensor,
 }
 
 impl ExclusiveTensor {
@@ -199,7 +223,7 @@ impl ExclusiveTensor {
     }
 
     pub fn layout(&self) -> LayoutRef<'_> {
-        LayoutRef::from_parts(&self.spec.shape, &self.layout)
+        LayoutRef::from_parts(&self.spec.shape, &self.value.layout)
     }
 
     pub fn storage_layout(&self) -> StorageLayout<'_> {
@@ -207,35 +231,22 @@ impl ExclusiveTensor {
     }
 
     pub fn stride(&self) -> &[usize] {
-        self.layout.stride()
-    }
-
-    /// Borrow the addressing metadata independently from the writable allocation.
-    pub(crate) fn storage_and_layout_mut(&mut self) -> (&mut rivet_pjrt::PjrtView, LayoutRef<'_>) {
-        (
-            &mut self.storage,
-            LayoutRef::from_parts(&self.spec.shape, &self.layout),
-        )
+        self.value.layout.stride()
     }
 
     /// Transfers the allocation, physical layout and logical specification.
-    pub fn into_parts(self) -> (rivet_pjrt::PjrtView, StridedLayout, TensorSpec) {
-        (self.storage, self.layout, self.spec)
+    pub fn into_parts(mut self) -> (rivet_pjrt::PjrtBuffer, StridedLayout, TensorSpec) {
+        let layout = std::mem::take(&mut self.value.layout);
+        (self.value.storage.clone(), layout, self.spec)
     }
 
     /// Borrow the full dense PJRT CPU allocation, including any view offset.
     pub fn cpu_bytes_mut(&mut self) -> crate::Result<&mut [u8]> {
-        self.storage.bytes_mut()
+        self.value.bytes_mut()
     }
 
     /// Restore an immutable tensor with the same PJRT storage and layout.
     pub fn into_tensor(self) -> crate::Result<Tensor> {
-        Ok(Tensor::from_concrete(
-            self.spec,
-            ConcreteTensor {
-                storage: self.storage,
-                layout: self.layout,
-            },
-        ))
+        Ok(Tensor::from_concrete(self.spec, self.value))
     }
 }
