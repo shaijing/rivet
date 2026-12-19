@@ -278,8 +278,7 @@ def test_unbounded_while_forward_and_reverse_contract():
     dx = rv.Tensor(1.0, dtype="float32")
     value, tangent = rv.jvp(double, x, dx)
     assert (value.item(), tangent.item()) == (16.0, 8.0)
-    with pytest.raises(ValueError, match="max_steps"):
-        rv.grad(double, x)
+    assert rv.grad(double, x).item() == 8.0
 
 
 def test_mapped_cond_inactive_division_and_nested_capture():
@@ -532,3 +531,71 @@ def test_scan_reverse_unroll_and_capture_pullback(checkpoint):
     np.testing.assert_array_equal(history.numpy(), values[::-1])
     np.testing.assert_array_equal(dx.numpy(), [2, 5, 11, 23, 47])
     assert ds.item() == derivative + sum(derivatives)
+
+
+@pytest.mark.parametrize("op", ["while", "fori"])
+def test_dynamic_reverse_reuses_one_program_across_trip_counts(op):
+    def run(x, steps):
+        def f(t):
+            if op == "fori":
+                return rv.fori_loop(0, steps, lambda i, y: y * t, t)
+            zero = steps - steps
+            _, result = rv.while_loop(
+                lambda s: s[0] < steps,
+                lambda s: (s[0] + 1, s[1] * t),
+                (zero, t),
+            )
+            return result
+
+        return rv.grad(f, x)
+
+    def args(n, device):
+        return rv.Tensor(1.01, dtype="float32", device=device), integer(n, device)
+
+    hlo = rv.make_ir(run, args(0, "cpu")).stablehlo_ir(target="portable")
+    assert "stablehlo.while" in hlo and "custom_call" not in hlo
+    clients = {"cpu": rv.XlaClient.cpu()}
+    if rv.XlaClient.cuda_device_count():
+        clients["cuda:0"] = rv.XlaClient.cuda()
+    for device, client in clients.items():
+        compiled = rv.jit(run)
+        portable = client.compile_stablehlo(hlo)
+        for n in [0, 1, 3, 8, 15, 16, 17, 65]:
+            expected = (n + 1) * 1.01**n
+            for call, placement in [(compiled, device), (portable, "cpu")]:
+                assert call(*args(n, placement)).cpu().item() == pytest.approx(
+                    expected, rel=1e-5
+                )
+        assert compiled.cache_info().misses == 1
+
+
+def test_dynamic_while_mapped_higher_derivatives_and_explicit_limit():
+    def f(x, limit=None):
+        return rv.while_loop(lambda y: y < 3.0, lambda y: y * y, x, max_steps=limit)
+
+    x = rv.Tensor([1.5, 2.0, 4.0], dtype="float32")
+    first = rv.jit(rv.vmap(lambda v: rv.grad(f, v)))
+    second = rv.jit(rv.vmap(lambda v: rv.grad(lambda y: rv.grad(f, y), v)))
+    np.testing.assert_array_equal(first(x).numpy(), [13.5, 4.0, 1.0])
+    np.testing.assert_array_equal(second(x).numpy(), [27.0, 2.0, 0.0])
+    with pytest.raises(RuntimeError, match="max_steps"):
+        rv.jit(lambda v: rv.grad(lambda y: f(y, 1), v))(
+            rv.Tensor(1.5, dtype="float32")
+        ).block_until_ready()
+
+
+@pytest.mark.parametrize("checkpoint", [False, True])
+def test_nested_checkpoint_transitive_dependencies(checkpoint):
+    # The nonlinear term reads a value updated through the other two leaves.
+    def run(x):
+        def step(i, state):
+            a, b, c = state
+            y = rv.cond(i < 4, lambda: a * a, lambda: a + c)
+            return b, c, y
+
+        return rv.fori_loop(0, 7, step, (x, x + 1.0, x + 2.0), checkpoint=checkpoint)[2]
+
+    x = rv.Tensor(1.5, dtype="float32")
+    dx = rv.Tensor(1.0, dtype="float32")
+    expected = rv.jvp(run, x, dx)[1]
+    assert rv.jit(lambda t: rv.grad(run, t))(x).item() == expected.item()

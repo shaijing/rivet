@@ -77,8 +77,9 @@ fn cond(
 }
 
 /// Iterate while cond_fun returns a nonzero scalar U8 tensor. The body must
-/// preserve the structure and tensor signatures of init. Reverse mode
-/// needs max_steps. Enable checkpoint to recompute intermediate carries.
+/// preserve the structure and tensor signatures of init. max_steps is an
+/// optional runtime limit. Reverse mode uses binary checkpointing when
+/// max_steps is omitted or checkpoint is enabled.
 #[pyfunction]
 #[pyo3(signature=(cond_fun, body_fun, init, *, max_steps=None, checkpoint=false))]
 fn while_loop(
@@ -117,7 +118,8 @@ fn while_loop(
 }
 
 /// Apply body_fun(index, carry) for lower <= index < upper. Tensor bounds
-/// are dynamic, while Python integers specialize the loop length.
+/// are dynamic, while Python integers specialize the loop length. Dynamic
+/// ranges support reverse mode with or without an explicit max_steps.
 #[pyfunction]
 #[pyo3(signature=(lower, upper, body_fun, init, *, max_steps=None, unroll=1, checkpoint=false))]
 fn fori_loop(

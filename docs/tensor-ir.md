@@ -86,11 +86,29 @@ Use `ScanOptions`, `LoopOptions` and `WhileOptions` for the corresponding
 Python keywords. For `while_loop`, passing an `Option<usize>` in place
 of `WhileOptions` sets just the step budget.
 
-Reverse mode through a dynamic `fori_loop` or `while_loop` requires
-`max_steps`. Choose a bound that covers all valid inputs. The reverse pass
-normally reads saved carry values. Set `checkpoint=True` on any loop to
-recompute them from the initial state instead. This saves tape space but
-can take quadratic time in the number of iterations. For a `scan` or a
+Reverse mode supports `while_loop` and dynamic `fori_loop` without
+`max_steps`. The forward loop counts completed iterations on the device.
+The pullback differentiates the path taken, treating predicates and the
+trip count as discrete. An explicit `max_steps` remains a runtime guard.
+Omitting it requires the caller to ensure the loop terminates.
+
+| Loop | Default reverse storage | With `checkpoint=True` |
+|---|---|---|
+| Static scan or counted range | Tape of required leaves | Binary checkpoints |
+| Dynamic loop with a bound | Tape sized to the bound | Binary checkpoints |
+| Dynamic loop without a bound | Binary checkpoints | Binary checkpoints |
+
+The checkpoint stack holds the beginnings of pending intervals. To visit
+the last step of an interval, replay its left half and push the resulting
+midpoint state. After processing the right half in reverse, pop back to
+the saved start of the left half. Each level replays at most N body calls
+for N executed iterations. This costs O(N log N) body evaluations per
+pullback. The stack reserves `floor(log2(bound)) + 1` states for a known
+positive bound or 63 states for the nonnegative I64 count range without
+a bound. These are physical capacities per retained carry leaf, even on
+a short run. Zero and one step bounds need no saved history.
+
+For a `scan` or a
 statically bounded `fori_loop`, a positive `unroll` factor groups several
 steps in one loop body and handles the remaining steps separately.
 A single group, including a fully unrolled scan, lowers directly into
@@ -107,9 +125,12 @@ A backward dependency pass through the body keeps indices, masks and
 nonlinear coefficients. It skips write-only history buffers and linear
 updates whose outputs never feed a coefficient or a runtime check.
 For instance, a loop that repeatedly doubles a tensor needs no carry
-history. Unknown operations and nested regions conservatively retain
-their operands. When the pullback needs no history, checkpointing also
-skips prefix recomputation.
+history. Nested conditions propagate dependencies from each branch to
+its own captures. Nested loops include predicate dependencies and follow
+dependencies between carry leaves until the set stops changing. Replay
+also preserves the inputs required to reconstruct future live leaves.
+Unknown primitives conservatively retain their operands. When no history
+is needed, the pullback skips checkpoint storage and recomputation.
 
 Under `vmap`, a shared predicate can select a single branch for the
 whole batch. For independent predicates, simple elementwise branches

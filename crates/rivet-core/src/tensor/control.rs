@@ -212,7 +212,8 @@ impl From<Option<usize>> for WhileOptions {
 }
 
 /// Iterate until the scalar U8 predicate is false. A still-active loop
-/// after the budget is exhausted reports an error.
+/// after the optional budget is exhausted reports an error. Reverse mode
+/// automatically uses binary checkpointing when the budget is absent.
 pub fn while_loop<I: LoopValue>(
     condition: impl FnOnce(&I) -> Result<Tensor>,
     body: impl FnOnce(&I) -> Result<I>,
@@ -251,7 +252,8 @@ fn bound(x: LoopBound, device: &Device) -> Result<Tensor> {
 }
 
 /// Run a half-open range with a scalar I64 index. Static trip counts
-/// use scan semantics; dynamic bounds become runtime operands.
+/// use scan semantics. Dynamic bounds become runtime operands and support
+/// reverse mode without a caller-supplied step budget.
 pub fn fori_loop<I: LoopValue>(
     lower: impl Into<LoopBound>,
     upper: impl Into<LoopBound>,

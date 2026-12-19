@@ -187,31 +187,116 @@ struct Residuals {
     steps: Tensor,
     // Only changing carries are saved. Invariants stay as explicit inputs.
     tape: Vec<(usize, Tensor)>,
-    rematerialize: bool,
+    replay: Option<Replay>,
 }
+
+// A depth-first traversal of a balanced interval tree. At reverse step i,
+// the top checkpoint starts an interval ending at i. Push its midpoint
+// until the top is exactly i, then pop to visit the left sibling next.
+// Each level replays at most N body calls. The right half is always the
+// smaller half, so the stack fits in the bit width of the trip count.
+struct Replay {
+    levels: usize,
+    slots: Vec<usize>,
+}
+
+impl Replay {
+    fn stack(&self, init: &[Tensor]) -> Result<Values> {
+        let zero = scalar(0, init[0].device())?;
+        let mut stack = vec![zero.clone(), zero.broadcast_left([self.levels])?];
+        for &i in &self.slots {
+            stack.push(init[i].broadcast_left([self.levels])?);
+        }
+        Ok(stack)
+    }
+
+    fn restore(
+        &self,
+        body: &Region,
+        init: &[Tensor],
+        captures: &[Tensor],
+        index: &Tensor,
+        stack: &[Tensor],
+    ) -> Result<(Values, Values)> {
+        let one = scalar(1, index.device())?;
+        let unpack = |s: &[Tensor]| {
+            s[2..]
+                .iter()
+                .map(|t| lane(t, &s[0]))
+                .collect::<Result<Values>>()
+        };
+        let expand = |selected: &[Tensor]| {
+            let mut full = init.to_vec();
+            for (&i, x) in self.slots.iter().zip(selected) {
+                full[i] = x.clone();
+            }
+            full
+        };
+        let mut next = loop_flat(
+            stack,
+            RegionPrimitive::While { max_steps: None },
+            false,
+            |s| lane(&s[1], &s[0])?.lt(index),
+            |s| {
+                let begin = lane(&s[1], &s[0])?;
+                let half = index.sub(&begin)?.bitwise_right_shift_scalar(1i64)?;
+                let mid = begin.add(&half)?.add(&one)?;
+                let state = fori_loop(
+                    &begin,
+                    &mid,
+                    |_, v: &Values| {
+                        let all = body.eval(&expand(v), captures)?;
+                        Ok(self
+                            .slots
+                            .iter()
+                            .map(|&i| all[i].clone())
+                            .collect::<Values>())
+                    },
+                    &unpack(s)?,
+                    LoopOptions::default(),
+                )?;
+                let depth = s[0].add(&one)?;
+                let mut out = vec![depth.clone(), write(&s[1], &depth, &mid)?];
+                for (buffer, x) in s[2..].iter().zip(&state) {
+                    out.push(write(buffer, &depth, x)?);
+                }
+                Ok(out)
+            },
+        )?;
+        let state = expand(&unpack(&next)?);
+        next[0] = next[0].sub(&one)?.clamp_min(0i64)?;
+        Ok((state, next))
+    }
+}
+
 fn record(c: &Arc<Control>, xs: &[Tensor]) -> Result<(Values, Option<Residuals>)> {
     let (init, a, b) = c.split(xs);
-    let limit = match c.kind {
-        RegionPrimitive::While {
-            max_steps: Some(limit),
-        }
-        | RegionPrimitive::Scan { length: limit } => limit,
-        _ => {
-            return Err(invalid(
-                "reverse mode requires a static loop length or max_steps",
-            ));
-        }
+    let bound = match c.kind {
+        RegionPrimitive::While { max_steps } => max_steps,
+        RegionPrimitive::Scan { length } => Some(length),
+        RegionPrimitive::Cond => unreachable!(),
     };
     let n = init.len();
     let device = xs[0].device();
-    // The first body invocation always sees the initial state.
-    let slots = if limit <= 1 {
+    let remat = c.checkpoint || bound.is_none();
+    let slots = if bound.is_some_and(|limit| limit <= 1) {
         vec![]
     } else {
-        c.b.program.residual_slots(n)
+        c.b.program.residual_slots(n, remat)
     };
-    let rematerialize = c.checkpoint && !slots.is_empty();
-    let saved = if rematerialize { vec![] } else { slots };
+    let (saved, replay) = if remat && !slots.is_empty() {
+        (
+            vec![],
+            Some(Replay {
+                // Without a static bound every nonnegative i64 trip count
+                // fits in 63 levels, independently of the host pointer size.
+                levels: bound.map_or(63, |limit| limit.ilog2() as usize + 1),
+                slots,
+            }),
+        )
+    } else {
+        (slots, None)
+    };
     // A scan's trip count is static. Without a tape there is no need
     // to augment the forward carry with a second induction variable.
     if saved.is_empty()
@@ -222,7 +307,7 @@ fn record(c: &Arc<Control>, xs: &[Tensor]) -> Result<(Values, Option<Residuals>)
             Some(Residuals {
                 steps: scalar(length as i64, device)?,
                 tape: vec![],
-                rematerialize,
+                replay,
             }),
         ));
     }
@@ -230,7 +315,10 @@ fn record(c: &Arc<Control>, xs: &[Tensor]) -> Result<(Values, Option<Residuals>)
     let mut state = init.to_vec();
     state.push(scalar(0, device)?);
     for &i in &saved {
-        state.push(history(limit, init[i].spec())?);
+        state.push(history(
+            bound.expect("only bounded loops use a tape"),
+            init[i].spec(),
+        )?);
     }
     let mut result = loop_flat(
         &state,
@@ -253,7 +341,7 @@ fn record(c: &Arc<Control>, xs: &[Tensor]) -> Result<(Values, Option<Residuals>)
         Some(Residuals {
             steps,
             tape,
-            rematerialize,
+            replay,
         }),
     ))
 }
@@ -265,7 +353,7 @@ fn linearize_region(
     frame: TransformFrame,
 ) -> Result<Values> {
     let (ys, residuals) = match c.kind {
-        RegionPrimitive::Cond | RegionPrimitive::While { max_steps: None } => (c.bind(&xs)?, None),
+        RegionPrimitive::Cond => (c.bind(&xs)?, None),
         _ => record(c, &xs)?,
     };
     let residuals = Arc::new(residuals);
@@ -376,8 +464,7 @@ fn reverse(
             },
         );
     }
-    let res =
-        res.ok_or_else(|| invalid("reverse mode through a dynamic loop requires max_steps"))?;
+    let res = res.ok_or_else(|| invalid("missing loop residuals"))?;
     if input >= n && input < n + a.len() {
         return zero();
     }
@@ -408,19 +495,24 @@ fn reverse(
     if cap.is_some() {
         seed.push(zero()?);
     }
+    let ct_len = seed.len();
+    if let Some(replay) = &res.replay {
+        seed.extend(replay.stack(init)?);
+    }
     let mut result = fori_loop(
         0,
         end,
         |j, ct: &Values| {
             let i = last.sub(j)?;
-            let mut state = init.to_vec();
-            if res.rematerialize {
-                state = fori_loop(0, &i, |_, s: &Values| c.b.eval(s, b), &state, options)?;
+            let (mut state, stack) = if let Some(replay) = &res.replay {
+                replay.restore(&c.b, init, b, &i, &ct[ct_len..])?
             } else {
+                let mut state = init.to_vec();
                 for (slot, tape) in &res.tape {
                     state[*slot] = lane(tape, &i)?;
                 }
-            }
+                (state, vec![])
+            };
             state.extend_from_slice(b);
             let mut grads = pull(&c.b, &state, &ct[..width])?;
             if let Some(k) = cap {
@@ -430,6 +522,7 @@ fn reverse(
             } else {
                 grads.truncate(width);
             }
+            grads.extend(stack);
             Ok(grads)
         },
         &seed,

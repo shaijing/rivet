@@ -292,20 +292,50 @@ impl Control {
 }
 
 impl FrozenProgram {
-    // Compute primal dependencies of the local pullback once, backwards.
-    // Linear operations need only shape metadata unless their result feeds
-    // another operation's coefficient. Checked and unknown operations keep
-    // all operands, so replay cannot change a runtime check.
-    pub(crate) fn residual_slots(&self, carry: usize) -> Vec<usize> {
+    // Find primal values used by a local pullback. During replay we also
+    // need the transitive inputs of the next iteration's live state.
+    pub(crate) fn residual_slots(&self, carry: usize, replay: bool) -> Vec<usize> {
+        let mut live = vec![false; carry];
+        loop {
+            let inputs = self.required_inputs(&live);
+            let mut changed = false;
+            for i in 0..carry {
+                if inputs[i] && !live[i] && self.outputs[i] != i {
+                    live[i] = true;
+                    changed = true;
+                }
+            }
+            if !replay || !changed {
+                break;
+            }
+        }
+        (0..carry).filter(|&i| live[i]).collect()
+    }
+
+    fn required_inputs(&self, outputs: &[bool]) -> Vec<bool> {
         use OpId::*;
         let mut needed = vec![false; self.specs.len()];
+        for (&i, &live) in self.outputs.iter().zip(outputs) {
+            needed[i] |= live;
+        }
         for step in self.steps.iter().rev() {
+            if let Instruction::Region {
+                control,
+                inputs,
+                results,
+                ..
+            } = step
+            {
+                let uses = control.required_inputs(&needed[results.clone()]);
+                for (&i, live) in inputs.iter().zip(uses) {
+                    needed[i] |= live;
+                }
+                continue;
+            }
             if let Instruction::Primitive(s) = step
                 && !s.results.clone().any(|i| needed[i])
             {
                 match s.op {
-                    // Index and mask values determine where gradients flow.
-                    // Neither the old history nor the written row is needed.
                     ScatterNd | DynamicSlice | GatherNd => {
                         needed[s.inputs[1]] = true;
                         continue;
@@ -323,14 +353,15 @@ impl FrozenProgram {
                     _ => {}
                 }
             }
+            // Preserve all dependencies of checked and unknown operations.
             for &input in step.inputs() {
                 needed[input] = true;
             }
         }
-        (0..carry)
-            .filter(|&i| needed[i] && self.outputs[i] != i)
-            .collect()
+        needed.truncate(self.inputs);
+        needed
     }
+
     // Only speculate total operations on inactive lanes. A counted scan
     // always executes the same steps for all lanes, including checked writes.
     pub(crate) fn can_vectorize(&self, uniform: bool) -> bool {
@@ -579,5 +610,41 @@ impl Program {
     /// Verify the dialect and expose the same regions as the frozen plan.
     pub fn regions(&self) -> Result<Vec<NestedRegion>> {
         Ok(self.freeze()?.regions())
+    }
+}
+
+impl Control {
+    fn required_inputs(&self, outputs: &[bool]) -> Vec<bool> {
+        if matches!(self.kind, RegionPrimitive::Cond) {
+            // The predicate determines which pullback runs. Each branch
+            // has a separate capture list in the parent instruction.
+            return [
+                vec![true],
+                self.a.program.required_inputs(outputs),
+                self.b.program.required_inputs(outputs),
+            ]
+            .concat();
+        }
+        let n = self.carry();
+        let predicate = self.a.program.required_inputs(&[true]);
+        let mut live = outputs.to_vec();
+        for i in 0..n {
+            live[i] |= predicate[i];
+        }
+        // Values can move between leaves across iterations. Include the
+        // zero-trip identity and iterate to a fixed point over back edges.
+        loop {
+            let body = self.b.program.required_inputs(&live);
+            let mut changed = false;
+            for i in 0..n {
+                if body[i] && !live[i] {
+                    live[i] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                return [live.as_slice(), &predicate[n..], &body[n..]].concat();
+            }
+        }
     }
 }

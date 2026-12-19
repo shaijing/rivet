@@ -289,3 +289,87 @@ fn inactive_lanes_do_not_poison_reverse_mode() -> Result<()> {
     assert_eq!(g.to_vec::<f32>()?, [1., -0.5]);
     Ok(())
 }
+
+#[test]
+fn unbounded_reverse_matches_taped_across_binary_boundaries() -> Result<()> {
+    let x = f(1.01)?;
+    for n in [0, 1, 2, 3, 7, 8, 9, 17, 32, 33, 129] {
+        let end = int(n)?;
+        let run = |x: &Tensor, bound| {
+            while_loop(
+                |s| s.0.lt(&end),
+                |s| Ok((s.0.add(&int(1)?)?, s.1.mul(x)?)),
+                &(int(0)?, x.clone()),
+                bound,
+            )
+            .map(|s| s.1)
+        };
+        let g = grad(|v| run(v, None), &x)?.to_scalar::<f32>()?;
+        let reference = grad(|v| run(v, Some(129)), &x)?.to_scalar::<f32>()?;
+        assert_eq!(g, reference, "trip count {n}");
+        let expected = (n + 1) as f32 * 1.01f32.powi(n as i32);
+        assert!(
+            (g - expected).abs() <= expected * 1.0e-5,
+            "{n} {g} {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unbounded_reverse_over_reverse() -> Result<()> {
+    let fun = |x: &Tensor| while_loop(|y| y.lt(&f(3.)?), |y| y.mul(y), x, None);
+    assert_eq!(grad(|v| grad(fun, v), &f(1.5)?)?.to_scalar::<f32>()?, 27.);
+    Ok(())
+}
+
+#[test]
+fn nested_linear_captures_are_not_taped() -> Result<()> {
+    let fun = |x: &Tensor| {
+        fori_loop(
+            0,
+            13,
+            |i, c| {
+                cond(
+                    &i.lt(&int(5)?)?,
+                    || c.add(c),
+                    || fori_loop(0, 2, |_, y| y.add(y), c, LoopOptions::default()),
+                )
+            },
+            x,
+            LoopOptions::default(),
+        )
+    };
+    let x = Tensor::ones([11], DType::F32, &Device::Cpu)?;
+    let g = |x: &Tensor| grad(|v| fun(v)?.sum_all(), x);
+    let hlo = make_ir(|v| g(&v[0]), &[x.spec().clone()])?.stablehlo_ir()?;
+    assert!(!hlo.contains("13x11xf32"));
+    assert_eq!(g(&x)?.to_vec::<f32>()?, vec![2097152.; 11]);
+    Ok(())
+}
+
+#[test]
+fn checkpoint_stack_is_logarithmic() -> Result<()> {
+    let x = f(1.)?;
+    let g = |x: &Tensor| {
+        grad(
+            |v| {
+                fori_loop(
+                    0,
+                    1024,
+                    |_, y| y.mul(y),
+                    v,
+                    LoopOptions {
+                        checkpoint: true,
+                        ..Default::default()
+                    },
+                )
+            },
+            x,
+        )
+    };
+    let hlo = make_ir(|v| g(&v[0]), &[x.spec().clone()])?.stablehlo_ir()?;
+    assert!(hlo.contains("11xf32"));
+    assert!(!hlo.contains("1024xf32"));
+    Ok(())
+}
