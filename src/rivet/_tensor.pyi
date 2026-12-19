@@ -632,7 +632,23 @@ class Primitive:
         eager: bool = False,
     ) -> _LoweringPlan | None: ...
     @property
-    def batch_kind(self) -> Literal["elementwise", "broadcasting", "view", "unsupported"]: ...
+    def batch_kind(
+        self,
+    ) -> Literal[
+        "elementwise",
+        "broadcasting",
+        "view",
+        "reduction",
+        "reshape",
+        "transpose",
+        "slice",
+        "dynamic_slice",
+        "gather",
+        "scatter",
+        "reverse",
+        "pad",
+        "unsupported",
+    ]: ...
     @property
     def jet_kind(self) -> Literal[
         "independent", "zero", "linear", "bilinear", "composite", "recurrence", "non_differentiable"

@@ -5,11 +5,11 @@ use crate::{DType, Device, Result};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Convert;
-    25: Copy => Tensor::copy, Transfer, Fixed(1) -> Tensor [] => preserve jvp(Linear) ir(Plain "rivet.copy") lowering(StableHlo);
-    26: Cast => Tensor::to_dtype as "cast" aliases ["to_dtype", "astype"], Transfer, Fixed(1) -> Tensor [dtype] => special jvp(Linear) ir(Cast "rivet.cast") lowering(Decomposition);
+    25: Copy => Tensor::copy, Transfer, Fixed(1) -> Tensor [] => preserve jvp(Linear) batch(Elementwise) ir(Plain "rivet.copy") lowering(StableHlo);
+    26: Cast => Tensor::to_dtype as "cast" aliases ["to_dtype", "astype"], Transfer, Fixed(1) -> Tensor [dtype] => special jvp(Linear) batch(Elementwise, DType) ir(Cast "rivet.cast") lowering(Decomposition);
     184: CopyManyTo => Tensor::copy_many_to, Transfer, Variadic(0) -> List [device] => join jvp(Custom) jet(Linear) ir(Placement "rivet.copy_many_to") lowering(StableHlo, cpu_all => meshgrid);
-    305: Contiguous => Tensor::contiguous, Transfer, Fixed(1) -> Tensor [] => preserve jvp(Linear) ir(Plain "rivet.contiguous") lowering(StableHlo);
-    306: ForceContiguous => Tensor::force_contiguous, Transfer, Fixed(1) -> Tensor [] => preserve jvp(Linear) ir(Plain "rivet.force_contiguous") lowering(StableHlo);
+    305: Contiguous => Tensor::contiguous, Transfer, Fixed(1) -> Tensor [] => preserve jvp(Linear) batch(Elementwise) ir(Plain "rivet.contiguous") lowering(StableHlo);
+    306: ForceContiguous => Tensor::force_contiguous, Transfer, Fixed(1) -> Tensor [] => preserve jvp(Linear) batch(Elementwise) ir(Plain "rivet.force_contiguous") lowering(StableHlo);
     312: ToDevice => Tensor::to_device, Transfer, Fixed(1) -> Tensor [device] => preserve jvp(Linear) ir(Placement "rivet.to_device") lowering(StableHlo, cpu_all);
     313: CopyTo => Tensor::copy_to, Transfer, Fixed(1) -> Tensor [device] => preserve jvp(Linear) ir(Placement "rivet.copy_to") lowering(StableHlo, cpu_all);
 }

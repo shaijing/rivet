@@ -6,7 +6,7 @@ use crate::{DType, Result};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Quantization;
-    183: ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate jvp(Zero) ir(Plain "rivet.to_mask") lowering(Decomposition shared(all));
+    183: ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate jvp(Zero) batch(Elementwise) ir(Plain "rivet.to_mask") lowering(Decomposition shared(all));
     201: Quantize => Tensor::quantize, Kernel, Fixed(3) -> Tensor [axis] => special jvp(Zero) ir(Quantize "rivet.quantize") lowering(Decomposition shared(float) => quantization);
     202: QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special jvp(Custom) jet(Recurrence) ir(Quantize "rivet.quantize_dynamic") lowering(Decomposition shared(float) => quantization);
     209: Dequantize => Tensor::dequantize, Kernel, Fixed(3) -> Tensor [axis, dtype] => special jvp(Custom) jet(Linear) ir(Dequantize "rivet.dequantize") lowering(Decomposition shared(mask) => quantization);

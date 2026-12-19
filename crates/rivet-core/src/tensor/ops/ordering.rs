@@ -10,16 +10,16 @@ crate::tensor::ops::define_ops! { Ordering;
     77: TopK => Tensor::topk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order jvp(Custom) jet(Linear) ir(TopK "rivet.topk") lowering(Decomposition shared(all) => index_order);
     78: TopKWithIndices => Tensor::topk_with_indices, Kernel, Fixed(1) -> Pair [k, dim, largest, sorted] => order jvp(Custom) jet(Linear) ir(TopK "rivet.topk_with_indices") lowering(Decomposition shared(all) => index_order);
     79: ArgTopK => Tensor::argtopk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order jvp(Zero) ir(TopK "rivet.argtopk") lowering(Decomposition shared(all) => index_order);
-    80: MinWithIndices => Tensor::min_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.min_with_indices") lowering(Decomposition, cpu_all => statistics);
-    81: MaxWithIndices => Tensor::max_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.max_with_indices") lowering(Decomposition, cpu_all => statistics);
-    82: Median => Tensor::median, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.median") lowering(Decomposition shared(all) => index_order);
-    83: MedianWithIndices => Tensor::median_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.median_with_indices") lowering(Decomposition shared(all) => index_order);
-    84: Quantile => Tensor::quantile, Kernel, Fixed(1) -> Tensor [q, dim, keepdim] => reduce jvp(Custom) jet(Recurrence) ir(Quantile "rivet.quantile") lowering(Decomposition shared(all) => index_order);
-    85: Percentile => Tensor::percentile, Kernel, Fixed(1) -> Tensor [p, dim, keepdim] => reduce jvp(Custom) jet(Recurrence) ir(Percentile "rivet.percentile") lowering(Decomposition shared(all) => index_order);
-    86: NanMin => Tensor::nan_min, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_min") lowering(Decomposition, cpu_all);
-    87: NanMax => Tensor::nan_max, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_max") lowering(Decomposition, cpu_all);
-    88: NanSum => Tensor::nan_sum, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_sum") lowering(Decomposition, cpu_all);
-    89: NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_mean") lowering(Decomposition shared(all));
+    80: MinWithIndices => Tensor::min_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce jvp(Custom) jet(Linear) batch(Reduction) ir(DimKeep "rivet.min_with_indices") lowering(Decomposition, cpu_all => statistics);
+    81: MaxWithIndices => Tensor::max_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce jvp(Custom) jet(Linear) batch(Reduction) ir(DimKeep "rivet.max_with_indices") lowering(Decomposition, cpu_all => statistics);
+    82: Median => Tensor::median, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) batch(Reduction) ir(DimKeep "rivet.median") lowering(Decomposition shared(all) => index_order);
+    83: MedianWithIndices => Tensor::median_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce jvp(Custom) jet(Linear) batch(Reduction) ir(DimKeep "rivet.median_with_indices") lowering(Decomposition shared(all) => index_order);
+    84: Quantile => Tensor::quantile, Kernel, Fixed(1) -> Tensor [q, dim, keepdim] => reduce jvp(Custom) jet(Recurrence) batch(Reduction) ir(Quantile "rivet.quantile") lowering(Decomposition shared(all) => index_order);
+    85: Percentile => Tensor::percentile, Kernel, Fixed(1) -> Tensor [p, dim, keepdim] => reduce jvp(Custom) jet(Recurrence) batch(Reduction) ir(Percentile "rivet.percentile") lowering(Decomposition shared(all) => index_order);
+    86: NanMin => Tensor::nan_min, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) batch(Reduction) ir(DimKeep "rivet.nan_min") lowering(Decomposition, cpu_all);
+    87: NanMax => Tensor::nan_max, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) batch(Reduction) ir(DimKeep "rivet.nan_max") lowering(Decomposition, cpu_all);
+    88: NanSum => Tensor::nan_sum, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) batch(Reduction) ir(DimKeep "rivet.nan_sum") lowering(Decomposition, cpu_all);
+    89: NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) batch(Reduction) ir(DimKeep "rivet.nan_mean") lowering(Decomposition shared(all));
     311: ArgsortLastDim => Tensor::argsort_last_dim, Kernel, Fixed(1) -> Tensor [descending] => order jvp(Zero) ir(Descending "rivet.argsort_last_dim") lowering(Decomposition shared(all) => index_order);
 }
 

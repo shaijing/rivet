@@ -336,9 +336,30 @@ fn apply(x: Tensor, bias: Tensor) -> Result<Tensor> {
 }
 ```
 
-Mapped operations require registered batching rules. For example, a
-per-sample reduction needs a rule that preserves the hidden batch axis.
-Check `rv.Primitive("sum").batch_kind` for current support.
+Mapped operations require registered batching rules. Check
+`rv.Primitive("sum").batch_kind` to inspect a rule. Axis arguments inside
+the function always count sample dimensions. For example, `sample.sum()`
+reduces all sample axes and returns one scalar per batch item.
+
+| Operation | Behavior under vmap |
+| --- | --- |
+| Elementwise, broadcast and select | Align shared operands and broadcast sample axes independently of the batch size |
+| Reduction and scan | Preserve the batch axis, including both results of paired statistics |
+| Reshape and transpose | Infer shapes per sample and remap the specified sample axes |
+| Slice, reverse and pad | Keep the batch axis intact, including negative slice steps |
+| Dynamic slice | Use a batched gather with shared or independent origins |
+| Gather and scatter | Restrict indices to the current sample, including repeated coordinates |
+
+For example, given NHWC images, I32 origins of shape [B,2] and U8 flags
+of shape [B], this function traces one crop and flip program for the batch.
+
+```python
+def augment(image, origin, flag):
+    crop = image.image_crop(origin, (32, 32), padding=4)
+    return crop.image_flip(mask=flag).image_to_tensor()
+
+augment_batch = rv.jit(rv.vmap(augment))
+```
 
 ### Mapping one tensor axis
 

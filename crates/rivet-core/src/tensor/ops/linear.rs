@@ -14,9 +14,9 @@ crate::tensor::ops::define_ops! { Linear;
     172: TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory eager(cpu all) host(all) jvp(Independent);
     173: TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory eager(cpu all) host(all) jvp(Independent);
     174: Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear jvp(Bilinear) ir(Axis "rivet.cross") lowering(Decomposition, cpu_all);
-    185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce jvp(Custom) jet(Recurrence) ir(VectorNorm "rivet.vector_norm") lowering(Decomposition, cpu_float);
-    186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve jvp(Custom) jet(Recurrence) ir(Normalize "rivet.normalize") lowering(Decomposition, cpu_float);
-    187: CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce jvp(Custom) jet(Recurrence) ir(CosineSimilarity "rivet.cosine_similarity") lowering(Decomposition, cpu_float);
+    185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce jvp(Custom) jet(Recurrence) batch(Reduction) ir(VectorNorm "rivet.vector_norm") lowering(Decomposition, cpu_float);
+    186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve jvp(Custom) jet(Recurrence) batch(Reduction) ir(Normalize "rivet.normalize") lowering(Decomposition, cpu_float);
+    187: CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce jvp(Custom) jet(Recurrence) batch(Reduction) ir(CosineSimilarity "rivet.cosine_similarity") lowering(Decomposition, cpu_float);
     188: Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear jvp(Custom) jet(Recurrence) ir(Correction "rivet.cov") lowering(Decomposition shared(float) => structured);
 }
 

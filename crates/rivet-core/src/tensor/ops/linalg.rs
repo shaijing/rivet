@@ -6,7 +6,7 @@ use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Linalg;
     /// Sum of absolute values of all elements of a CPU F32/F64 tensor.
-    15: NormL1 => Tensor::norm_l1, Kernel, Fixed(1) -> Tensor [] => norm, auto jvp(Custom) jet(Linear) ir(Plain "rivet.norm_l1") lowering(Decomposition, cpu_linalg);
+    15: NormL1 => Tensor::norm_l1, Kernel, Fixed(1) -> Tensor [] => norm, auto jvp(Custom) jet(Linear) batch(Reduction) ir(Plain "rivet.norm_l1") lowering(Decomposition, cpu_linalg);
     /// Computes the outer product of two CPU F32/F64 rank-1 tensors.
     16: Outer => Tensor::outer, Kernel, Fixed(2) -> Tensor [] => outer, auto jvp(Bilinear) ir(Plain "rivet.outer") lowering(StableHlo shared(linalg));
     330: Addmm => Tensor::addmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => addmm jvp(Custom) jet(Recurrence) ir(Coefficients "rivet.addmm") lowering(Decomposition, cpu_linalg);

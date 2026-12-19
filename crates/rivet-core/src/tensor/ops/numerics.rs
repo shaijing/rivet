@@ -10,13 +10,13 @@ macro_rules! numeric_ops {
         super::define_ops! { Numerics;
             /// Normalize each lane along `dim`. Infinite maxima share the probability
             /// equally. Any NaN makes the full lane NaN.
-            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.softmax") lowering(Decomposition shared(float));
+            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, auto jvp(Custom) jet(Recurrence) batch(Reduction) ir(Axis "rivet.softmax") lowering(Decomposition shared(float));
             /// Compute log probabilities directly from centered values, including
             /// logits for which the ordinary softmax would underflow.
-            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.log_softmax") lowering(Decomposition shared(float));
+            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, auto jvp(Custom) jet(Recurrence) batch(Reduction) ir(Axis "rivet.log_softmax") lowering(Decomposition shared(float));
             /// U8 nonzero entries participate. Masked positions are always zero,
             /// including in lanes with no enabled positions or with an active NaN.
-            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.masked_softmax") lowering(Decomposition shared(float));
+            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, auto jvp(Custom) jet(Recurrence) batch(Reduction) ir(Axis "rivet.masked_softmax") lowering(Decomposition shared(float));
             165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve jvp(Custom) jet(Linear) batch(Elementwise, f64) ir(Float "rivet.leaky_relu") lowering(Decomposition shared(float));
             /// Raise bases to broadcastable integer exponents. Floating bases accept
             /// signed 32-bit powers. Integer products wrap and require nonnegative powers.

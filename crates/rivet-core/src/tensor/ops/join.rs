@@ -3,8 +3,8 @@ use crate::{Error, Result, Tensor};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Join;
-    276: Cat => Tensor::cat, Kernel, Variadic(1) -> Tensor [dim] => join host(all) jvp(Linear) ir(Axis "rivet.cat") lowering(StableHlo shared(all));
-    277: Stack => Tensor::stack, Kernel, Variadic(1) -> Tensor [dim] => join host(all) jvp(Linear) ir(Axis "rivet.stack") lowering(Decomposition shared(all));
+    276: Cat => Tensor::cat, Kernel, Variadic(1) -> Tensor [dim] => join host(all) jvp(Linear) batch(View) ir(Axis "rivet.cat") lowering(StableHlo shared(all));
+    277: Stack => Tensor::stack, Kernel, Variadic(1) -> Tensor [dim] => join host(all) jvp(Linear) batch(View) ir(Axis "rivet.stack") lowering(Decomposition shared(all));
 }
 
 impl Tensor {

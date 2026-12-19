@@ -11,8 +11,8 @@ crate::tensor::ops::define_ops! { Construction;
     32: Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
     271: Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
     272: Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
-    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) host(all) jvp(Zero) ir(Plain "rivet.zeros_like") lowering(StableHlo);
-    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) host(all) jvp(Zero) ir(Plain "rivet.ones_like") lowering(StableHlo);
+    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) host(all) jvp(Zero) batch(Elementwise) ir(Plain "rivet.zeros_like") lowering(StableHlo);
+    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) host(all) jvp(Zero) batch(Elementwise) ir(Plain "rivet.ones_like") lowering(StableHlo);
     275: ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
 }
 

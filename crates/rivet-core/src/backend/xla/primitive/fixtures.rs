@@ -38,6 +38,29 @@ pub(super) fn verify(id: OpId, device: Device) -> Result<bool> {
             },
         ),
         IndexSelect | Take | RepeatInterleaveCounts => (vec![x()?, i()?], P::Dim(0)),
+        Flip => (vec![x()?], P::Dims(vec![1])),
+        Pad => (
+            vec![x()?],
+            P::Pad {
+                padding: vec![(1, 1)],
+                mode: crate::PadMode::Reflect,
+            },
+        ),
+        PadConstant => (
+            vec![x()?],
+            P::PadConstant {
+                padding: vec![(1, 0)],
+                value: fill,
+            },
+        ),
+        PadWithSame => (
+            vec![x()?],
+            P::PadAxis {
+                dim: 1,
+                left: 1,
+                right: 1,
+            },
+        ),
         DynamicSlice => (vec![x()?, i()?], P::Dims(vec![1, 2])),
         BatchDynamicSlice => (vec![x()?, nd()?], P::Dims(vec![1])),
         Gather => (vec![x()?, grid()?], P::Dim(0)),

@@ -1,4 +1,5 @@
 //! Vectorization rules operate on physical values in the parent transform.
+mod rules;
 use super::{Tensor, TensorRepr, TransformContext, TransformKind, ops::Eager, tracer::TraceValue};
 use crate::{Error, Result};
 
@@ -14,6 +15,15 @@ pub enum BatchKind {
     Elementwise,
     Broadcasting,
     View,
+    Reduction,
+    Reshape,
+    Transpose,
+    Slice,
+    DynamicSlice,
+    Gather,
+    Scatter,
+    Reverse,
+    Pad,
     Unsupported,
 }
 
@@ -23,6 +33,15 @@ impl BatchKind {
             Self::Elementwise => "elementwise",
             Self::Broadcasting => "broadcasting",
             Self::View => "view",
+            Self::Reduction => "reduction",
+            Self::Reshape => "reshape",
+            Self::Transpose => "transpose",
+            Self::Slice => "slice",
+            Self::DynamicSlice => "dynamic_slice",
+            Self::Gather => "gather",
+            Self::Scatter => "scatter",
+            Self::Reverse => "reverse",
+            Self::Pad => "pad",
             Self::Unsupported => "unsupported",
         }
     }
@@ -94,14 +113,11 @@ pub(crate) fn pointwise<const N: usize>(
 ) -> Result<Tensor> {
     let axes = inputs.map(Tensor::batch_dim);
     let rank = inputs.iter().map(|x| x.rank()).max().unwrap_or(0);
-    let mut values = inputs;
-    for x in &mut values {
-        *x = x.primal()?;
-    }
-    let (first, dim) = axes
+    let dim = axes
         .iter()
-        .enumerate()
-        .find_map(|(i, d)| d.map(|d| (i, d)))
+        .flatten()
+        .next()
+        .copied()
         .ok_or(Error::NoTransformScope)?;
     let same_rank = inputs.iter().all(|x| x.rank() == rank);
     if kind == BatchKind::Elementwise && !same_rank {
@@ -111,29 +127,16 @@ pub(crate) fn pointwise<const N: usize>(
         });
     }
     if axes.iter().all(|d| *d == Some(dim)) && same_rank {
+        let mut values = inputs;
+        for x in &mut values {
+            *x = x.primal()?;
+        }
         let y = TransformContext::with_parent(|| run(values))?;
         return y.as_batch_tracer(dim);
     }
-    let size = values[first].dims()[dim];
-    let y = TransformContext::with_parent(|| {
-        let mut aligned = Vec::with_capacity(N);
-        for (x, axis) in values.into_iter().zip(axes) {
-            let mut v = match axis {
-                None => {
-                    let mut shape = vec![size];
-                    shape.extend_from_slice(x.dims());
-                    x.broadcast_as(shape)?
-                }
-                Some(d) => super::vmap::move_axis(x, d, 0)?,
-            };
-            while v.rank() < rank + 1 {
-                v = v.unsqueeze(1)?;
-            }
-            aligned.push(v);
-        }
-        run(std::array::from_fn(|i| &aligned[i]))
-    })?;
-    y.as_batch_tracer(0)
+    rules::aligned(&inputs, rank + 1, |values| {
+        run(std::array::from_fn(|i| &values[i]))
+    })
 }
 
 // Generate a concrete parent bind so the compiler checks the native
@@ -146,13 +149,16 @@ macro_rules! register {
         impl<I,P> $crate::tensor::batch::BatchRule<I,P> for $crate::primitives::$id
         where Self: $crate::tensor::ops::Eager<I,P> {}
     };
-    ($id:ident ($n:literal) [View]) => {
-        impl $crate::tensor::batch::BatchRegistration for $crate::primitives::$id {
-            const BATCH_KIND: $crate::BatchKind = $crate::BatchKind::View;
-        }
+    ($id:ident ($n:literal) [Elementwise]) => {
+        $crate::tensor::batch::register!(@impl $id $n Elementwise [] ());
+    };
+    ($id:ident ($n:literal) [Broadcasting]) => {
+        $crate::tensor::batch::register!(@impl $id $n Broadcasting [] ());
     };
     ($id:ident ($n:literal) [$kind:ident]) => {
-        $crate::tensor::batch::register!(@impl $id $n $kind [] ());
+        impl $crate::tensor::batch::BatchRegistration for $crate::primitives::$id {
+            const BATCH_KIND: $crate::BatchKind = $crate::BatchKind::$kind;
+        }
     };
     ($id:ident ($n:literal) [$kind:ident scalar]) => {
         $crate::tensor::batch::register!(@impl $id $n $kind [T] T);

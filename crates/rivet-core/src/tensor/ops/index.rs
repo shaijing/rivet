@@ -4,19 +4,19 @@ use crate::tensor::ops::Eager;
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Index;
-    387: DynamicSlice => Tensor::dynamic_slice, Kernel, Fixed(2) -> Tensor [dims] => indexing jvp(Custom) jet(Linear) ir(Dims "rivet.dynamic_slice") lowering(StableHlo shared(all) => index_order);
-    388: BatchDynamicSlice => Tensor::batch_dynamic_slice, Kernel, Fixed(2) -> Tensor [dims] => indexing jvp(Custom) jet(Linear) ir(Dims "rivet.batch_dynamic_slice") lowering(StableHlo shared(all) => index_order);
-    27: IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) ir(Axis "rivet.index_select") lowering(Decomposition shared(all) => index_order);
-    33: Gather => Tensor::gather, Kernel, Fixed(2) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) ir(Axis "rivet.gather") lowering(Decomposition shared(all) => index_order);
-    34: Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) ir(Axis "rivet.scatter") lowering(Decomposition shared(all) => index_order);
-    35: ScatterAdd => Tensor::scatter_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) ir(Axis "rivet.scatter_add") lowering(Decomposition shared(all) => index_order);
-    36: IndexAdd => Tensor::index_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) ir(Axis "rivet.index_add") lowering(Decomposition shared(all) => index_order);
-    37: SliceScatter => Tensor::slice_scatter, Kernel, Fixed(2) -> Tensor [dim, start] => preserve jvp(Custom) jet(Linear) ir(SliceScatter "rivet.slice_scatter") lowering(Decomposition shared(all));
-    38: Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing, auto jvp(Custom) jet(Linear) ir(Plain "rivet.embedding") lowering(Decomposition shared(all) => index_order);
+    387: DynamicSlice => Tensor::dynamic_slice, Kernel, Fixed(2) -> Tensor [dims] => indexing jvp(Custom) jet(Linear) batch(DynamicSlice) ir(Dims "rivet.dynamic_slice") lowering(StableHlo shared(all) => index_order);
+    388: BatchDynamicSlice => Tensor::batch_dynamic_slice, Kernel, Fixed(2) -> Tensor [dims] => indexing jvp(Custom) jet(Linear) batch(DynamicSlice) ir(Dims "rivet.batch_dynamic_slice") lowering(StableHlo shared(all) => index_order);
+    27: IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) batch(Gather) ir(Axis "rivet.index_select") lowering(Decomposition shared(all) => index_order);
+    33: Gather => Tensor::gather, Kernel, Fixed(2) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) batch(Gather) ir(Axis "rivet.gather") lowering(Decomposition shared(all) => index_order);
+    34: Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) batch(Scatter) ir(Axis "rivet.scatter") lowering(Decomposition shared(all) => index_order);
+    35: ScatterAdd => Tensor::scatter_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) batch(Scatter) ir(Axis "rivet.scatter_add") lowering(Decomposition shared(all) => index_order);
+    36: IndexAdd => Tensor::index_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) batch(Scatter) ir(Axis "rivet.index_add") lowering(Decomposition shared(all) => index_order);
+    37: SliceScatter => Tensor::slice_scatter, Kernel, Fixed(2) -> Tensor [dim, start] => preserve jvp(Custom) jet(Linear) batch(Scatter) ir(SliceScatter "rivet.slice_scatter") lowering(Decomposition shared(all));
+    38: Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing, auto jvp(Custom) jet(Linear) batch(Gather) ir(Plain "rivet.embedding") lowering(Decomposition shared(all) => index_order);
     /// Reverses values along the selected dimensions into a fresh contiguous tensor.
-    282: Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve host(all) jvp(Linear) ir(Dims "rivet.flip") lowering(StableHlo, cpu_all);
-    283: Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view jvp(Linear) ir(Unfold "rivet.unfold") lowering(Decomposition, cpu_all);
-    310: SliceScatter0 => Tensor::slice_scatter0, Composite, Fixed(2) -> Tensor [start] => preserve jvp(Custom) jet(Linear) ir(Index "rivet.slice_scatter0") lowering(Decomposition shared(all));
+    282: Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve host(all) jvp(Linear) batch(Reverse) ir(Dims "rivet.flip") lowering(StableHlo shared(all));
+    283: Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view jvp(Linear) batch(Slice) ir(Unfold "rivet.unfold") lowering(Decomposition, cpu_all);
+    310: SliceScatter0 => Tensor::slice_scatter0, Composite, Fixed(2) -> Tensor [start] => preserve jvp(Custom) jet(Linear) batch(Scatter) ir(Index "rivet.slice_scatter0") lowering(Decomposition shared(all));
 }
 
 impl Tensor {
@@ -123,6 +123,13 @@ impl Tensor {
                 reason: "expected I32/I64 [B,...,K] indices with 1 <= K < input rank",
             });
         }
+        self.gather_nd(&indices.batch_coordinates()?)
+    }
+
+    /// Prefix each validated [B,...,K] tuple with its sample number.
+    pub(in crate::tensor) fn batch_coordinates(&self) -> Result<Self> {
+        use crate::{DType, Error};
+        let dims = self.dims();
         let mut shape = vec![1; dims.len()];
         shape[0] = dims[0];
         let mut target = dims.to_vec();
@@ -134,9 +141,6 @@ impl Tensor {
         )?
         .reshape(shape)?
         .broadcast_as(target)?;
-        self.gather_nd(&Tensor::cat(
-            &[&batch, &indices.to_dtype(DType::I64)?],
-            dims.len() - 1,
-        )?)
+        Tensor::cat(&[&batch, &self.to_dtype(DType::I64)?], dims.len() - 1)
     }
 }

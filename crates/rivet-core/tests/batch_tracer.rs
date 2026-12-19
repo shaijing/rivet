@@ -12,7 +12,7 @@ fn static_rules_and_hidden_axis() -> Result<()> {
     );
     assert_eq!(
         OpId::DynamicSlice.primitive().batch_kind,
-        BatchKind::Unsupported
+        BatchKind::DynamicSlice
     );
     let x = Tensor::arange(0i32, 6, &Device::Cpu)?.reshape((2, 3))?;
     assert!(matches!(x.as_batch_tracer(0), Err(Error::NoTransformScope)));
@@ -24,7 +24,7 @@ fn static_rules_and_hidden_axis() -> Result<()> {
         assert!(t.layout().is_err());
         assert!(t.as_batch_tracer(0).is_err());
         assert!(x.as_batch_tracer(0).is_err());
-        assert!(t.flatten_all().is_err());
+        assert!(t.matmul(&t).is_err());
         let y = t.neg()?.add_scalar(2i32)?;
         assert_eq!(y.batch_dim(), Some(1));
         assert_eq!(y.primal()?.to_vec::<i32>()?, [2, 1, 0, -1, -2, -3]);

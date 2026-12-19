@@ -7,7 +7,7 @@ import rivet as rv
 def test_static_batch_registration_and_validation():
     assert rv.Primitive("sin").batch_kind == "elementwise"
     assert rv.Primitive("broadcast_add").batch_kind == "broadcasting"
-    assert rv.Primitive("dynamic_slice").batch_kind == "unsupported"
+    assert rv.Primitive("dynamic_slice").batch_kind == "dynamic_slice"
     x = rv.Tensor.ones((3, 2))
 
     def run():
@@ -18,7 +18,7 @@ def test_static_batch_registration_and_validation():
         with pytest.raises(ValueError, match="same size"):
             x.as_batch_tracer(0)
         with pytest.raises((RuntimeError, ValueError), match="no batching rule"):
-            t.flatten_all()
+            t.matmul(t)
         return t
 
     escaped = rv.TransformContext.scope("vmap", run)
