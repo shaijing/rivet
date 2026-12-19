@@ -14,7 +14,6 @@ mod dialect;
 pub(crate) mod hlo;
 pub(crate) use hlo::view_module;
 pub use hlo::{LoweringContext, LoweringTarget};
-pub(crate) use lowering::vendor_target;
 pub(crate) mod rules;
 use crate::{
     DiffValue, Error, OpId, OpParams, Result, Tensor, TensorId, TensorSpec,

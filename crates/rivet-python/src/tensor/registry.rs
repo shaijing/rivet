@@ -16,18 +16,21 @@ pub(super) fn schema<'py>(
     Ok(schema)
 }
 
-fn info<'py>(py: Python<'py>, entry: rivet_core::OpInfo) -> PyResult<Bound<'py, PyDict>> {
+fn info<'py>(
+    py: Python<'py>,
+    entry: rivet_core::OpInfo,
+    device: rivet_core::Device,
+) -> PyResult<Bound<'py, PyDict>> {
     let def = entry.definition;
     let row = schema(py, def)?;
     row.set_item("name", def.name)?;
+    let ffi = def.lowering.and_then(|r| r.vendor_ffi);
+    let target = rivet_core::LoweringContext::for_location(device).target;
     row.set_item(
-        "host_ffi_target",
-        def.lowering.and_then(|r| r.host_ffi).map(|h| h.target),
+        "vendor_ffi_target",
+        ffi.and_then(|entry| entry.target(target)),
     )?;
-    row.set_item(
-        "host_kernel",
-        def.lowering.and_then(|r| r.host_ffi).map(|h| h.kernel),
-    )?;
+    row.set_item("vendor_kernel", ffi.and_then(|entry| entry.kernel))?;
     row.set_item(
         "shared_dtypes",
         def.lowering
@@ -57,10 +60,8 @@ impl PyTensor {
     #[staticmethod]
     #[pyo3(signature=(op, *, device="cpu"))]
     fn op_info<'py>(py: Python<'py>, op: &str, device: &str) -> PyResult<Bound<'py, PyDict>> {
-        info(
-            py,
-            device_from_name(device)?.op_info(op.parse().map_err(input_error)?),
-        )
+        let device = device_from_name(device)?;
+        info(py, device.op_info(op.parse().map_err(input_error)?), device)
     }
 
     /// Return registry entries in definition order, optionally filtered by dtype.
@@ -71,17 +72,22 @@ impl PyTensor {
         device: &str,
         dtype: Option<&str>,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        device_from_name(device)?
+        let device = device_from_name(device)?;
+        device
             .op_registry(dtype.map(dtype_from_name).transpose()?)
-            .map(|entry| info(py, entry))
+            .map(|entry| info(py, entry, device))
             .collect()
     }
-    /// Versioned Host FFI symbols keyed by the canonical operation name.
+    /// Versioned primitive symbols for a lowering target, in registry order.
     #[staticmethod]
-    fn host_ffi_registry<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+    #[pyo3(signature=(*, target="cpu"))]
+    fn vendor_ffi_registry<'py>(py: Python<'py>, target: &str) -> PyResult<Bound<'py, PyDict>> {
+        let target = super::ir::lowering(target)?.target;
         let result = PyDict::new(py);
-        for entry in rivet_core::HostFfiRegistration::all() {
-            result.set_item(entry.id.name(), entry.target)?;
+        for entry in rivet_core::VendorFfiRegistration::all() {
+            if let Some(symbol) = entry.target(target) {
+                result.set_item(entry.id.name(), symbol)?;
+            }
         }
         Ok(result)
     }

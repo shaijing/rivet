@@ -29,8 +29,8 @@ def test_powi_and_statistics_use_one_lowering():
         )
     ]
     for name in names:
-        assert name not in T.host_ffi_registry()
-        assert T.op_info(name)["host_kernel"] is None
+        assert name not in T.vendor_ffi_registry()
+        assert T.op_info(name)["vendor_kernel"] is None
         for dtype in ("int64", "float32"):
             for target in ("cpu", "cuda", "portable"):
                 for eager in (True, False):

@@ -17,11 +17,11 @@ macro_rules! check {
         }
     }};
 }
-mod factor;
+pub(super) mod factor;
 
 pub(super) fn register(client: &PjrtClient) -> rivet_pjrt::Result<()> {
     client.register_cuda_handler::<Gemm>()?;
-    factor::register(client)
+    super::vendor_ffi::register(client)
 }
 
 fn invalid() -> FfiError {

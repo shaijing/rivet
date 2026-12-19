@@ -217,12 +217,11 @@ and records the policy and lowering function in `Primitive::lowering`.
 Captures, composites without a direct IR operation and effectful operations
 have no independent lowering.
 
-The policy selects one of four strategies. `StableHlo` emits the core
+The policy selects one of three strategies. `StableHlo` emits the core
 instruction, with shape and layout adjustments where needed.
 `Decomposition` builds an expression from multiple instructions.
-`VendorFfi` calls a platform library. `HostFfi` invokes a Rivet host kernel
-through the PJRT CPU client. Host refers to the implementation, while CPU
-refers to the PJRT target.
+`VendorFfi` emits a target-specific PJRT custom call. Platform libraries
+and parameterized CPU slice adapters share this strategy and registry.
 
 ```rust
 use rivet_core::{DType, Device, LoweringContext, LoweringStrategy, OpId};
@@ -249,8 +248,8 @@ The query uses the first input dtype and defaults in Python to CPU, float32
 and graph execution. Both `eager=True` and `eager=False` resolve the
 same policy. Eager and JIT compilation share the StableHLO exporter.
 A missing rule or an unavailable target policy returns `None`. Check
-`supported_dtypes` separately for device support. Metadata operations and
-host joins may run outside the compiler.
+`supported_dtypes` separately for device support. Metadata operations may run
+outside the compiler.
 
 The Rust method `Primitive::lowering_plan` returns the strategy and, for
 FFI, its versioned callback symbol. Both eager compilation and graph
@@ -258,13 +257,11 @@ export resolve this plan before emitting a primitive. Device capability
 queries read the same static registrations. For example,
 `lowering(StableHlo shared(all))` on `div` makes both integer and
 floating-point inputs available on CPU and CUDA.
-`cpu` adds the host dtype contract to eager CPU compilation. `host` keeps
-specialized host execution for eager joins and slicing. CPU eager einsum
-can return a view for a single input that only needs new strides.
+An explicit CPU dtype group overrides the shared set for CPU execution.
 The arrow in `lowering(VendorFfi shared(linalg) => factor(getrf))`
 binds the factorization emitter and the CPU and CUDA GETRF targets.
 
-## Lowering targets and host FFI
+## Lowering targets and vendor FFI
 
 Both traced and frozen programs export portable StableHLO by default.
 Select a target explicitly in Rust with
@@ -280,12 +277,29 @@ transposed convolutions, STFT, scaled matrix updates, layer and RMS
 normalization, masked reductions and NaN-aware reductions. These graphs
 can be compiled without calling back into Rivet for each operation.
 
-## Built-in operations and host FFI
+## Built-in operations and vendor FFI
 
-The built-in Host FFI registry is empty. Inspect it using
-`rivet_core::HostFfiRegistration::all()` or `Tensor.host_ffi_registry()`.
-Re-export old modules that call `rivet_host_*` symbols. Registration of
-user-supplied handlers on an XLA client remains independent of this registry.
+`rivet_core::VendorFfiRegistration::all()` enumerates direct primitive
+bindings. Each entry provides `target(LoweringTarget)` and an optional
+slice adapter name. Python exposes the same symbols through
+`Tensor.vendor_ffi_registry(target="cpu")` and the per-device
+`vendor_ffi_target` and `vendor_kernel` fields in `Tensor.op_info`.
+These queries describe export targets independently of installed plugins.
+
+```python
+import rivet as rv
+
+assert rv.Tensor.vendor_ffi_registry()["qr"] == "rivet_cpu_geqrf_v1"
+assert rv.Tensor.vendor_ffi_registry(target="cuda")["qr"] == "rivet_cuda_geqrf_v1"
+assert rv.Tensor.vendor_ffi_registry(target="portable") == {}
+```
+
+Use `lowering(VendorFfi kernel(adapter), cpu_all)` for a CPU-only slice
+adapter accepting every dtype. The row-major call passes packed operation
+parameters and validates input arity, dtype, output shapes and disjoint
+buffers before writing results. Factorizations use the matrix ABI and
+select column-major layouts where required by cuSOLVER. Client-supplied
+custom handlers are registered separately from primitive bindings.
 
 Indexing uses gathers and scatters. Ordered selection uses a stable sort
 and slices, including for top-k. Equal keys keep input order and NaNs

@@ -19,7 +19,7 @@ pub(super) fn runtime_check(s: &Step) -> Option<RuntimeCheck> {
 
 pub(super) enum CallLayout {
     Matrix { column_major: bool },
-    HostFfi(String),
+    RowMajor(String),
 }
 
 impl Lower<'_> {
@@ -50,7 +50,7 @@ impl Lower<'_> {
         let op = CustomCallOp::new(self.ctx, target.into(), args, types.to_vec(), 4);
         use pliron::builtin::attributes::{DictAttr, StringAttr};
         let config = match layout {
-            CallLayout::HostFfi(config) => DictAttr::new(vec![(
+            CallLayout::RowMajor(config) => DictAttr::new(vec![(
                 pliron::ident!("params"),
                 Box::new(StringAttr::new(config)),
             )]),

@@ -47,6 +47,35 @@ macro_rules! define_ops {
     (@infer $rule:ident $source:ident) => {
         |ctx| $crate::tensor::ops::infer::$rule(ctx, $crate::OpId::$source)
     };
+    (@bind_lowering $id:ident $method:ident [] []) => {};
+    (@bind_lowering $id:ident $method:ident [] [$emit:ident]) => {
+        fn lower(call: $crate::ir::LoweringCall<'_, '_>) -> $crate::Result<()> {
+            call.$emit()
+        }
+    };
+    (@bind_lowering $id:ident $method:ident [] [factor($vendor:ident)]) => {
+        const VENDOR_FFI: Option<$crate::VendorFfiRegistration> = {
+            struct Binding;
+            impl $crate::backend::xla::vendor_ffi::VendorOp for Binding {
+                const OP: $crate::OpId = $crate::OpId::$id;
+                const CPU: &'static str = concat!("rivet_cpu_", stringify!($vendor), "_v1");
+                const CUDA: Option<&'static str> = Some(concat!("rivet_cuda_", stringify!($vendor), "_v1"));
+            }
+            Some($crate::VendorFfiRegistration::of::<Binding>())
+        };
+    };
+    (@bind_lowering $id:ident $method:ident [$kernel:path] []) => {
+        const VENDOR_FFI: Option<$crate::VendorFfiRegistration> = {
+            struct Binding;
+            impl $crate::backend::xla::vendor_ffi::VendorOp for Binding {
+                const OP: $crate::OpId = $crate::OpId::$id;
+                const CPU: &'static str = concat!("rivet_cpu_", stringify!($method), "_v1");
+                const ADAPTER: Option<(&'static str, $crate::backend::xla::vendor_ffi::Adapter)> =
+                    Some((stringify!($kernel), $kernel));
+            }
+            Some($crate::VendorFfiRegistration::of::<Binding>())
+        };
+    };
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
@@ -60,24 +89,9 @@ macro_rules! define_ops {
         }
         $(
             $(
-                impl $crate::backend::xla::HostOp for $crate::primitives::$id {
-                    const OP: $crate::OpId = $crate::OpId::$id;
-                    $(const ADAPTER: Option<(&'static str,$crate::backend::xla::host_ffi::Adapter)> = Some((stringify!($kernel),$kernel));)?
-                    const HOST_TARGET: &'static str = concat!("rivet_host_", stringify!($method), "_v1");
-                }
                 impl $crate::LoweringRule for $crate::primitives::$id {
                     const RULE: $crate::LoweringPolicy = $crate::LoweringPolicy::$lower;
-                    $(
-                        $(
-                            const VENDOR_TARGETS: Option<(&'static str, &'static str)> = Some((
-                                concat!("rivet_cpu_", stringify!($vendor), "_v1"),
-                                concat!("rivet_cuda_", stringify!($vendor), "_v1"),
-                            ));
-                        )?
-                        fn lower(call: $crate::ir::LoweringCall<'_, '_>) -> $crate::Result<()> {
-                            call.$emit()
-                        }
-                    )?
+                    $crate::tensor::ops::define_ops!(@bind_lowering $id $method [$($kernel)?] [$($emit $(($vendor))?)?]);
                 }
             )?
             impl $crate::tensor::ad::JetRegistration for $crate::primitives::$id {

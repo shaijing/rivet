@@ -5,9 +5,8 @@ pub mod cache;
 #[cfg(feature = "cuda-13")]
 mod cuda;
 mod diagnostic;
-pub(crate) mod host_ffi;
-pub use host_ffi::HostFfiRegistration;
-pub(crate) use host_ffi::HostOp;
+pub(crate) mod vendor_ffi;
+pub use vendor_ffi::VendorFfiRegistration;
 mod lapack;
 
 mod preflight;
@@ -41,8 +40,7 @@ pub fn cpu_client() -> rivet_pjrt::Result<PjrtClient> {
     CLIENT
         .get_or_try_init(|| -> rivet_pjrt::Result<_> {
             let client = PjrtClient::cpu()?;
-            lapack::register(&client)?;
-            host_ffi::register(&client)?;
+            vendor_ffi::register(&client)?;
             Ok(client)
         })
         .cloned()

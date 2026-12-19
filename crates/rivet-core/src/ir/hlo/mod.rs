@@ -157,10 +157,7 @@ impl FrozenProgram {
                 lowering,
                 plan,
             };
-            match plan {
-                LoweringPlan::HostFfi(target) => call.host_ffi(target)?,
-                _ => (registration.lower)(call)?,
-            }
+            (registration.lower)(call)?;
         }
         let mut outputs = self
             .outputs
@@ -257,7 +254,10 @@ impl LoweringCall<'_, '_> {
         Ok(())
     }
 
-    fn host_ffi(self, target: &'static str) -> Result<()> {
+    pub(crate) fn vendor_ffi(self, ffi: crate::VendorFfiRegistration) -> Result<()> {
+        let LoweringPlan::VendorFfi(target) = self.plan else {
+            return Err(invalid("expected vendor custom call"));
+        };
         let Self {
             b,
             step,
@@ -268,7 +268,16 @@ impl LoweringCall<'_, '_> {
             ..
         } = self;
         let slots = step.results.clone();
-        let config = super::pack(&step.params)?;
+        let layout = if ffi.kernel.is_some() {
+            linalg::CallLayout::RowMajor(super::pack(&step.params)?)
+        } else {
+            // cuSOLVER is column-major. For wide SVD solve A^T, swapping
+            // the two vector outputs in the CUDA handler.
+            let input = &shapes[step.inputs[0]];
+            let column_major = self.lowering.target == LoweringTarget::Cuda
+                && !(step.op == OpId::Svd && input[0] < input[1]);
+            linalg::CallLayout::Matrix { column_major }
+        };
         let inputs = step
             .inputs
             .iter()
@@ -284,48 +293,10 @@ impl LoweringCall<'_, '_> {
             &inputs,
             &types[slots.clone()],
             &outputs,
-            linalg::CallLayout::HostFfi(config),
+            layout,
         );
         for (slot, v) in slots.zip(results) {
             values[slot] = Some(v);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn factor(self) -> Result<()> {
-        let LoweringPlan::VendorFfi(target) = self.plan else {
-            return Err(invalid("expected vendor factorization"));
-        };
-        let Self {
-            b,
-            step,
-            args,
-            shapes,
-            types,
-            values,
-            lowering,
-            ..
-        } = self;
-        let slots = step.results.clone();
-        let ranks = shapes[slots.clone()]
-            .iter()
-            .map(Vec::len)
-            .collect::<Vec<_>>();
-        // cuSOLVER is column-major. For wide SVD, solve A^T in
-        // column-major order, swapping the two vector outputs.
-        let input = &shapes[step.inputs[0]];
-        let column_major = lowering.target == LoweringTarget::Cuda
-            && !(step.op == OpId::Svd && input[0] < input[1]);
-        let results = b.ffi_call(
-            target,
-            args,
-            &[2],
-            &types[slots.clone()],
-            &ranks,
-            linalg::CallLayout::Matrix { column_major },
-        );
-        for (slot, result) in slots.zip(results) {
-            values[slot] = Some(result);
         }
         Ok(())
     }

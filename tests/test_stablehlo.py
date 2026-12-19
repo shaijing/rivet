@@ -146,14 +146,14 @@ def test_lowering_strategy_matches_export(target):
     assert "stablehlo.sort" in text and "custom_call" not in text
 
 
-def test_host_ffi_registry_and_dispatch_plan():
-    handlers = rv.Tensor.host_ffi_registry()
-    assert handlers == {}
+def test_vendor_ffi_registry_and_dispatch_plan():
+    handlers = rv.Tensor.vendor_ffi_registry()
+    assert set(handlers) == {"qr", "svd", "eigh", "lu"}
     rows = rv.Tensor.op_registry()
     assert handlers == {
-        row["name"]: row["host_ffi_target"]
+        row["name"]: row["vendor_ffi_target"]
         for row in rows
-        if row["host_ffi_target"] is not None
+        if row["vendor_ffi_target"] is not None
     }
     assert "add" not in handlers
     assert "cholesky" not in handlers

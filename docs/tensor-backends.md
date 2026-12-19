@@ -145,7 +145,7 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
 | Typed methods and scalar specialization | [primitive contracts](../crates/rivet-core/src/tensor/ops/primitive.rs), [linear](../crates/rivet-kernels/src/linalg/api.rs) |
 | Aligned host allocations and typed views | [rivet-host](../crates/rivet-host/README.md) |
-| Host kernels | [slice kernels and audit](../crates/rivet-kernels/README.md), [custom call adapters](../crates/rivet-core/src/backend/xla/host_ffi.rs), [layout and storage adapters](../crates/rivet-host/src/strided.rs) |
+| Host kernels | [slice kernels and audit](../crates/rivet-kernels/README.md), [custom call adapters](../crates/rivet-core/src/backend/xla/vendor_ffi.rs), [layout and storage adapters](../crates/rivet-host/src/strided.rs) |
 
 Use `rivet_core::HostStorage` and `rivet_core::HostBuffer` for host data.
 Borrow a typed view with `host.as_buffer_ref::<f32>(&[2, 3])`. The
@@ -727,7 +727,10 @@ The [primitive compiler](../crates/rivet-core/src/backend/xla/primitive.rs)
 and JIT share the [static lowering rules](../crates/rivet-core/src/ir/lowering.rs)
 registered by `define_ops!`. Inspect the resolved strategy with
 `Primitive.lowering_strategy(target="cpu", dtype="float32")` in Python.
-Built-in operations have no Host FFI registrations. For example,
+QR, SVD, Eigh and LU resolve to `vendor_ffi`. Use
+`Tensor.vendor_ffi_registry(target="cpu")` or
+`Tensor.vendor_ffi_registry(target="cuda")` to list their symbols.
+Portable export excludes target-specific calls.
 `Tensor.op_info("topk")["lowering_rule"]` reports `"decomposition"`.
 Host access, factories and exclusive updates also use private helpers.
 The CPU device exposes no direct kernel registrations. Query

@@ -290,50 +290,49 @@ fn static_lowering_rules_match_the_registry() {
 }
 
 #[test]
-fn host_registry_and_dispatch_agree_for_every_direct_op() {
+fn vendor_registry_and_dispatch_agree_for_every_direct_op() {
     use rivet_core::{
-        HostFfiRegistration, LoweringContext, LoweringPlan, LoweringTarget, PRIMITIVES,
+        LoweringContext, LoweringPlan, LoweringTarget::*, PRIMITIVES, VendorFfiRegistration,
     };
     use std::collections::{HashMap, HashSet};
-    let mut entries = HashMap::new();
+    let entries: Vec<_> = VendorFfiRegistration::all().collect();
     let mut symbols = HashSet::new();
-    for entry in HostFfiRegistration::all() {
-        assert!(!entry.kernel.is_empty());
-        assert!(entries.insert(entry.id, entry.target).is_none());
-        assert!(symbols.insert(entry.target));
-        assert_eq!(entry.target, format!("rivet_host_{}_v1", entry.id.name()));
-    }
-    assert!(entries.is_empty());
-    for def in &PRIMITIVES {
-        let mut host = false;
-        for target in [
-            LoweringTarget::Cpu,
-            LoweringTarget::Cuda,
-            LoweringTarget::Portable,
-        ] {
+    for target in [Cpu, Cuda, Portable] {
+        let mut registered = HashMap::new();
+        for entry in &entries {
+            if let Some(symbol) = entry.target(target) {
+                assert!(registered.insert(entry.id, symbol).is_none());
+                assert!(symbols.insert(symbol));
+                assert_ne!(target, Portable);
+            }
+        }
+        for def in &PRIMITIVES {
             let ctx = LoweringContext { target };
-            for dtype in [DType::I64, DType::F32] {
+            for dtype in [DType::I64, DType::F32, DType::F64] {
                 for eager in [true, false] {
                     let plan = def.lowering_plan(ctx, dtype, eager);
                     assert_eq!(
                         plan.map(LoweringPlan::strategy),
                         def.lowering_strategy(ctx, dtype, eager)
                     );
-                    match plan {
-                        Some(LoweringPlan::HostFfi(name)) => {
-                            host = true;
-                            assert_eq!(target, LoweringTarget::Cpu);
-                            assert_eq!(entries.get(&def.id), Some(&name));
-                        }
-                        Some(LoweringPlan::VendorFfi(name)) => {
-                            assert_ne!(target, LoweringTarget::Portable);
-                            assert!(!symbols.contains(name));
-                        }
-                        _ => {}
+                    let expected = registered.get(&def.id).copied().filter(|_| match target {
+                        Cpu => Device::Cpu.supports(def.id, dtype),
+                        Cuda => def
+                            .lowering
+                            .is_some_and(|r| r.shared_dtypes.contains(&dtype)),
+                        Portable => false,
+                    });
+                    assert_eq!(
+                        plan.and_then(LoweringPlan::ffi_target),
+                        expected,
+                        "{}",
+                        def.name
+                    );
+                    if def.lowering.is_some_and(|r| r.vendor_ffi.is_some()) {
+                        assert_eq!(plan, expected.map(LoweringPlan::VendorFfi));
                     }
                 }
             }
         }
-        assert_eq!(host, entries.contains_key(&def.id), "{}", def.name);
     }
 }

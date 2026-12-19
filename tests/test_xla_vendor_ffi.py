@@ -4,14 +4,33 @@ import pytest
 import rivet as rv
 
 
-def test_static_host_kernel_bindings():
-    rows = rv.Tensor.op_registry()
-    registry = rv.Tensor.host_ffi_registry()
-    assert {r["name"] for r in rows if r["host_kernel"]} == set(registry)
-    assert not registry
-    assert rv.Tensor.op_info("topk")["host_kernel"] is None
-    assert rv.Tensor.op_info("add")["host_kernel"] is None
-    assert rv.Tensor.op_info("powi")["host_kernel"] is None
+@pytest.mark.parametrize("target", ["cpu", "cuda", "portable"])
+def test_vendor_symbols_and_dtype_selection(target):
+    routines = {"qr": "geqrf", "svd": "gesvd", "eigh": "syev", "lu": "getrf"}
+    registry = rv.Tensor.vendor_ffi_registry(target=target)
+    assert registry == {
+        name: f"rivet_{target}_{routine}_v1"
+        for name, routine in routines.items()
+        if target != "portable"
+    }
+    for name in routines:
+        primitive = rv.Primitive(name)
+        assert primitive.lowering_rule == "vendor_ffi"
+        for eager in (False, True):
+            for dtype in ("int64", "float16", "float32", "float64"):
+                plan = primitive.lowering_plan(target=target, dtype=dtype, eager=eager)
+                if target == "portable" or dtype not in ("float32", "float64"):
+                    assert plan is None
+                else:
+                    assert plan == {
+                        "strategy": "vendor_ffi",
+                        "ffi_target": registry[name],
+                    }
+
+
+def test_vendor_registry_rejects_unknown_target():
+    with pytest.raises(ValueError, match="expected"):
+        rv.Tensor.vendor_ffi_registry(target="unknown")
 
 
 @pytest.mark.parametrize("compiled", [False, True])

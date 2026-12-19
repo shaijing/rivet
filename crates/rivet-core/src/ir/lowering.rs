@@ -1,5 +1,5 @@
 //! Static lowering registrations. The same selection is used by export,
-//! eager compilation, registry inspection and the host FFI receiver.
+//! eager compilation, registry inspection and PJRT registration.
 use super::hlo::LoweringCall;
 use crate::{DType, LoweringContext, LoweringTarget, Primitive, PrimitiveId, Result};
 
@@ -8,7 +8,6 @@ pub enum LoweringStrategy {
     StableHlo,
     Decomposition,
     VendorFfi,
-    HostFfi,
 }
 
 impl LoweringStrategy {
@@ -17,7 +16,6 @@ impl LoweringStrategy {
             Self::StableHlo => "stablehlo",
             Self::Decomposition => "decomposition",
             Self::VendorFfi => "vendor_ffi",
-            Self::HostFfi => "host_ffi",
         }
     }
 }
@@ -26,21 +24,22 @@ impl LoweringStrategy {
 /// monomorphized entry point so a frozen plan can lower by operation ID.
 pub trait LoweringRule: PrimitiveId {
     const RULE: LoweringPolicy;
-    /// CPU and CUDA symbols for a vendor implementation.
-    const VENDOR_TARGETS: Option<(&'static str, &'static str)> = None;
+    const VENDOR_FFI: Option<crate::VendorFfiRegistration> = None;
 
     fn lower(call: LoweringCall<'_, '_>) -> Result<()> {
-        call.single()
+        match Self::VENDOR_FFI {
+            Some(ffi) => call.vendor_ffi(ffi),
+            None => call.single(),
+        }
     }
 }
 
-/// A static policy for choosing a strategy given the first input's dtype.
-/// Dtype and shape validation for individual operations still applies.
+/// A static lowering policy. Individual registrations specify supported
+/// dtypes and the callback symbols available for each target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoweringPolicy {
     StableHlo,
     Decomposition,
-    HostFfi,
     VendorFfi,
 }
 
@@ -49,31 +48,25 @@ impl LoweringPolicy {
         match self {
             Self::StableHlo => "stablehlo",
             Self::Decomposition => "decomposition",
-            Self::HostFfi => "host_ffi",
             Self::VendorFfi => "vendor_ffi",
         }
     }
 
+    /// Check the policy for a target. Use [Primitive::lowering_strategy]
+    /// to also check the operation's FFI symbols and dtype declarations.
     pub fn strategy(
         self,
         ctx: LoweringContext,
-        dtype: DType,
+        _dtype: DType,
         _eager: bool,
     ) -> Option<LoweringStrategy> {
         use LoweringStrategy as S;
         use LoweringTarget::*;
-        let cpu = ctx.target == Cpu;
         match self {
-            Self::HostFfi => cpu.then_some(S::HostFfi),
-            Self::VendorFfi if !matches!(dtype, DType::F32 | DType::F64) => None,
             Self::VendorFfi => (ctx.target != Portable).then_some(S::VendorFfi),
             Self::StableHlo => Some(S::StableHlo),
             Self::Decomposition => Some(S::Decomposition),
         }
-    }
-
-    const fn needs_host_ffi(self) -> bool {
-        matches!(self, Self::HostFfi)
     }
 }
 
@@ -83,20 +76,18 @@ pub enum LoweringPlan {
     StableHlo,
     Decomposition,
     VendorFfi(&'static str),
-    HostFfi(&'static str),
 }
 impl LoweringPlan {
     pub const fn strategy(self) -> LoweringStrategy {
         match self {
             Self::StableHlo => LoweringStrategy::StableHlo,
             Self::Decomposition => LoweringStrategy::Decomposition,
-            Self::HostFfi(_) => LoweringStrategy::HostFfi,
             Self::VendorFfi(_) => LoweringStrategy::VendorFfi,
         }
     }
     pub const fn ffi_target(self) -> Option<&'static str> {
         match self {
-            Self::HostFfi(name) | Self::VendorFfi(name) => Some(name),
+            Self::VendorFfi(name) => Some(name),
             _ => None,
         }
     }
@@ -119,39 +110,63 @@ pub(crate) mod dtypes {
 pub struct LoweringRegistration {
     pub rule: LoweringPolicy,
     pub shared_dtypes: &'static [DType],
-    pub host_ffi: Option<crate::HostFfiRegistration>,
+    pub vendor_ffi: Option<crate::VendorFfiRegistration>,
     pub(crate) lower: fn(LoweringCall<'_, '_>) -> Result<()>,
-    vendor_targets: Option<(&'static str, &'static str)>,
     pub(crate) cpu_dtypes: &'static [DType],
 }
 impl LoweringRegistration {
-    pub(crate) const fn of<Op: LoweringRule + crate::backend::xla::HostOp>(
+    pub(crate) const fn of<Op: LoweringRule>(
         cpu_dtypes: Option<&'static [DType]>,
         shared_dtypes: &'static [DType],
     ) -> Self {
         assert!(
-            matches!(Op::RULE, LoweringPolicy::VendorFfi) == Op::VENDOR_TARGETS.is_some(),
+            matches!(Op::RULE, LoweringPolicy::VendorFfi) == Op::VENDOR_FFI.is_some(),
             "vendor lowering must declare its targets"
         );
-        assert!(
-            Op::RULE.needs_host_ffi() == Op::ADAPTER.is_some(),
-            "only host lowerings must declare a kernel"
-        );
+        let cpu_dtypes = match cpu_dtypes {
+            Some(types) => types,
+            None => shared_dtypes,
+        };
+        if let Some(ffi) = Op::VENDOR_FFI {
+            assert!(
+                !cpu_dtypes.is_empty(),
+                "CPU FFI requires a dtype declaration"
+            );
+            assert!(
+                ffi.cuda_target.is_some() != shared_dtypes.is_empty(),
+                "CUDA symbols and shared FFI dtype declarations must agree"
+            );
+        }
         Self {
-            vendor_targets: Op::VENDOR_TARGETS,
+            vendor_ffi: Op::VENDOR_FFI,
             rule: Op::RULE,
             lower: Op::lower,
             shared_dtypes,
-            cpu_dtypes: match cpu_dtypes {
-                Some(types) => types,
-                None => shared_dtypes,
-            },
-            host_ffi: if Op::RULE.needs_host_ffi() {
-                Some(crate::HostFfiRegistration::of::<Op>())
-            } else {
-                None
-            },
+            cpu_dtypes,
         }
+    }
+
+    pub(crate) fn plan(
+        &self,
+        ctx: LoweringContext,
+        dtype: DType,
+        eager: bool,
+    ) -> Option<LoweringPlan> {
+        Some(match self.rule.strategy(ctx, dtype, eager)? {
+            LoweringStrategy::StableHlo => LoweringPlan::StableHlo,
+            LoweringStrategy::Decomposition => LoweringPlan::Decomposition,
+            LoweringStrategy::VendorFfi => {
+                let types = match ctx.target {
+                    LoweringTarget::Cpu => self.cpu_dtypes,
+                    LoweringTarget::Cuda => self.shared_dtypes,
+                    LoweringTarget::Portable => return None,
+                };
+                if !types.contains(&dtype) {
+                    return None;
+                }
+                LoweringPlan::VendorFfi(self.vendor_ffi?.target(ctx.target)?)
+            }
+        })
     }
 
     pub(crate) fn compiles(self, device: crate::Device, kind: crate::OpKind) -> bool {
@@ -166,20 +181,6 @@ impl LoweringRegistration {
     }
 }
 
-pub(crate) const fn vendor_target(id: crate::OpId, target: LoweringTarget) -> Option<&'static str> {
-    let Some(reg) = id.primitive().lowering else {
-        return None;
-    };
-    let Some((cpu, cuda)) = reg.vendor_targets else {
-        return None;
-    };
-    match target {
-        LoweringTarget::Cpu => Some(cpu),
-        LoweringTarget::Cuda => Some(cuda),
-        LoweringTarget::Portable => None,
-    }
-}
-
 impl Primitive {
     /// Resolve the IR strategy and exact callback, if any, in one step.
     pub fn lowering_plan(
@@ -188,15 +189,7 @@ impl Primitive {
         dtype: DType,
         eager: bool,
     ) -> Option<LoweringPlan> {
-        let reg = self.lowering?;
-        Some(match reg.rule.strategy(ctx, dtype, eager)? {
-            LoweringStrategy::StableHlo => LoweringPlan::StableHlo,
-            LoweringStrategy::Decomposition => LoweringPlan::Decomposition,
-            LoweringStrategy::HostFfi => LoweringPlan::HostFfi(reg.host_ffi?.target),
-            LoweringStrategy::VendorFfi => {
-                LoweringPlan::VendorFfi(vendor_target(self.id, ctx.target)?)
-            }
-        })
+        self.lowering?.plan(ctx, dtype, eager)
     }
 
     /// Returns None for non-direct primitives and unavailable target policies.

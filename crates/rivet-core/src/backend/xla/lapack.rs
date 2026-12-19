@@ -6,26 +6,7 @@ use rivet_kernels::{
     Workspace,
     lapack::{Factor, Factors},
 };
-use rivet_pjrt::{PjrtClient, ffi::*};
-
-macro_rules! handlers {
-    ($($op:ident),*) => {
-        pub(super) fn register(client: &PjrtClient) -> rivet_pjrt::Result<()> {
-            $(
-                struct $op;
-                impl CpuHandler for $op {
-                    const NAME: &'static str = crate::ir::vendor_target(OpId::$op,crate::LoweringTarget::Cpu).unwrap();
-                    fn execute(frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
-                        run(OpId::$op, frame)
-                    }
-                }
-                client.register_cpu_handler::<$op>()?;
-            )*
-            Ok(())
-        }
-    };
-}
-handlers!(Lu, Qr, Svd, Eigh);
+use rivet_pjrt::ffi::*;
 
 fn invalid() -> FfiError {
     FfiError::invalid_argument("invalid matrix factorization signature")
@@ -67,7 +48,7 @@ pub(super) fn buffers<'a>(
     Ok((a, outputs))
 }
 
-fn run(op: OpId, frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
+pub(super) fn run(op: OpId, frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
     let (a, outputs) = buffers(op, frame)?;
     let &[m, n] = a.dimensions() else {
         return Err(invalid());

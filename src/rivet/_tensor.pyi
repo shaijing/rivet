@@ -572,15 +572,15 @@ class _OpSchema(TypedDict):
     ]
     parameters: list[str]
 
-type _LoweringStrategy = Literal["stablehlo", "decomposition", "host_ffi", "vendor_ffi"]
+type _LoweringStrategy = Literal["stablehlo", "decomposition", "vendor_ffi"]
 
 class _LoweringPlan(TypedDict):
     strategy: _LoweringStrategy
     ffi_target: str | None
 
 class _OpInfo(_OpSchema):
-    host_ffi_target: str | None
-    host_kernel: str | None
+    vendor_ffi_target: str | None
+    vendor_kernel: str | None
     shared_dtypes: list[str]
     lowering_rule: _LoweringStrategy | None
     name: _OpId
@@ -815,7 +815,9 @@ class Tensor:
     def pad_with_zeros(self, dim: int, left: int, right: int) -> Tensor: ...
     def pad_with_same(self, dim: int, left: int, right: int) -> Tensor: ...
     @staticmethod
-    def host_ffi_registry() -> dict[_OpId, str]: ...
+    def vendor_ffi_registry(
+        *, target: Literal["cpu", "cuda", "portable"] = "cpu"
+    ) -> dict[_OpId, str]: ...
     @staticmethod
     def op_names() -> list[_OpId]: ...
     @staticmethod

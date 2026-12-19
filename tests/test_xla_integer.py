@@ -40,8 +40,8 @@ def test_integer_registration():
     ]
     for name in names:
         info = T.op_info(name)
-        assert info["host_kernel"] is None
-        assert info["host_ffi_target"] is None
+        assert info["vendor_kernel"] is None
+        assert info["vendor_ffi_target"] is None
         for target in ("cpu", "cuda", "portable"):
             assert rv.Primitive(name).lowering_strategy(
                 dtype="int64", target=target

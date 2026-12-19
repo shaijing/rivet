@@ -23,8 +23,8 @@ shape inference and validation of user input.
 A built-in tensor operation with a lowering goes through the same
 [compiled primitive](../rivet-core/src/backend/xla/primitive.rs) in eager
 execution and uses the same lowering in JIT graphs. Each `define_ops!`
-declaration specifies its dtype capabilities. The general Host FFI
-registry has no built-in entries. An unsupported lowering cannot fall
+declaration specifies its dtype capabilities. Matrix factorizations and optional
+CPU slice adapters share the [vendor FFI registry](../rivet-core/src/backend/xla/vendor_ffi.rs). An unsupported lowering cannot fall
 back to a slice kernel.
 
 | Entry in rivet-core | Responsibility at the crate boundary |

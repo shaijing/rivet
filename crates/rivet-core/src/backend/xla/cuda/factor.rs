@@ -4,25 +4,6 @@ use solver::{
     cusolverEigMode_t::CUSOLVER_EIG_MODE_VECTOR as VECTORS,
 };
 
-macro_rules! handlers {
-    ($($op:ident),*) => {
-        pub(super) fn register(client: &PjrtClient) -> rivet_pjrt::Result<()> {
-            $(
-                struct $op;
-                impl CudaHandler for $op {
-                    const NAME: &'static str = crate::ir::vendor_target(OpId::$op,crate::LoweringTarget::Cuda).unwrap();
-                    fn execute(frame: &FfiCallFrame<'_>, stream:FfiStream) -> Result<()> {
-                        run(OpId::$op, frame, stream)
-                    }
-                }
-                client.register_cuda_handler::<$op>()?;
-            )*
-            Ok(())
-        }
-    };
-}
-handlers!(Lu, Qr, Svd, Eigh);
-
 // Free scratch in stream order, including when a library reports an error.
 struct Scratch {
     stream: cu::CUstream,
@@ -126,7 +107,11 @@ impl Call {
     }
 }
 
-fn run(op: OpId, frame: &FfiCallFrame<'_>, stream: FfiStream) -> Result<()> {
+pub(in crate::backend::xla) fn run(
+    op: OpId,
+    frame: &FfiCallFrame<'_>,
+    stream: FfiStream,
+) -> Result<()> {
     let (a, outputs) = super::super::lapack::buffers(op, frame)?;
     let &[m, n] = a.dimensions() else {
         return Err(invalid());

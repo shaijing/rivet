@@ -6,7 +6,7 @@ pub use rivet_host::{
 };
 pub use rivet_kernels as kernels;
 pub mod backend;
-pub use backend::xla::HostFfiRegistration;
+pub use backend::xla::VendorFfiRegistration;
 #[cfg(feature = "bench-internals")]
 pub mod bench;
 pub mod error;
