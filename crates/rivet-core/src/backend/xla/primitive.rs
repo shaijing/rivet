@@ -64,7 +64,7 @@ pub(crate) fn compiles(id: OpId, location: Device) -> bool {
     }
     !shared_compiled_dtypes(id).is_empty()
         || (location == Device::Cpu
-            && crate::ir::cpu_extension(id)
+            && id.primitive().lowering.is_some_and(|r| r.cpu_extension)
             && !matches!(id.primitive().kind, OpKind::View | OpKind::Transfer)
             && id != OpId::Slice)
 }
@@ -76,11 +76,11 @@ pub(crate) fn supported_dtypes(id: OpId, location: Device) -> &'static [DType] {
         | Flatten | FlattenAll | FlattenFrom | FlattenTo | Reshape | ReshapeInfer => ALL,
         _ if matches!(id.primitive().kind, OpKind::View | OpKind::Transfer) => ALL,
         Rand | Randn | RandLike | RandnLike | RandInt | RandPerm | Multinomial | Categorical => {
-            crate::cpu_kernels::supported_dtypes(id)
+            crate::host_kernels::supported_dtypes(id)
         }
         _ if location == Device::Cpu
             && (id.primitive().kind == OpKind::InPlace
-                || crate::ir::cpu_extension(id)
+                || id.primitive().lowering.is_some_and(|r| r.cpu_extension)
                 || matches!(
                     id,
                     Eye | Linspace
@@ -92,7 +92,7 @@ pub(crate) fn supported_dtypes(id: OpId, location: Device) -> &'static [DType] {
                         | ArgMaxAbs
                 )) =>
         {
-            crate::cpu_kernels::supported_dtypes(id)
+            crate::host_kernels::supported_dtypes(id)
         }
         _ if compiles(id, location) => shared_compiled_dtypes(id),
         _ => &[],
@@ -281,7 +281,7 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
     // Input validation inside FFI can fail asynchronously. Surface the
     // producer error at the operation boundary for host-accessible tensors.
     if x.device().is_host_accessible()
-        && (crate::ir::cpu_kernel(id, x.dtype())
+        && (id.primitive().uses_host_ffi(x.dtype(), false)
             || matches!(
                 id,
                 OpId::Powi
@@ -428,7 +428,7 @@ mod tests {
                 let replay = op.ir.expect("direct IR rule").replay;
                 replay(&xs.iter().collect::<Vec<_>>(), &params)
             };
-            let expected = super::super::kernel::host_reference(|| run(&Device::Cpu))
+            let expected = super::super::host_ffi::host_reference(|| run(&Device::Cpu))
                 .map_err(|e| Error::Ir(format!("cpu {id}: {e}")))?;
             let actual = run(&device).map_err(|e| Error::Ir(format!("PJRT {id}: {e}")))?;
             assert_eq!(actual.len(), expected.len(), "{id}");

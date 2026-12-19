@@ -7,11 +7,11 @@ use crate::{DType, Device, Error, Generator, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sampling;
-    382: RngRand => Tensor::rng_rand, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_rand");
-    383: RngRandn => Tensor::rng_randn, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_randn");
-    384: RngRandint => Tensor::rng_randint, Composite, Fixed(1) -> Pair [low, high, shape, dtype] => special, NoKernel jvp(Zero) ir(RngInteger "rivet.rng_randint");
-    385: RngRandperm => Tensor::rng_randperm, Composite, Fixed(1) -> Pair [n] => special, NoKernel jvp(Zero) ir(Count "rivet.rng_randperm");
-    386: RngMultinomial => Tensor::rng_multinomial, Composite, Fixed(2) -> Pair [samples, replacement] => special, NoKernel jvp(Zero) ir(Multinomial "rivet.rng_multinomial");
+    382: RngRand => Tensor::rng_rand, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_rand") lowering(HostFfi);
+    383: RngRandn => Tensor::rng_randn, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_randn") lowering(HostFfi);
+    384: RngRandint => Tensor::rng_randint, Composite, Fixed(1) -> Pair [low, high, shape, dtype] => special, NoKernel jvp(Zero) ir(RngInteger "rivet.rng_randint") lowering(HostFfi);
+    385: RngRandperm => Tensor::rng_randperm, Composite, Fixed(1) -> Pair [n] => special, NoKernel jvp(Zero) ir(Count "rivet.rng_randperm") lowering(HostFfi);
+    386: RngMultinomial => Tensor::rng_multinomial, Composite, Fixed(2) -> Pair [samples, replacement] => special, NoKernel jvp(Zero) ir(Multinomial "rivet.rng_multinomial") lowering(HostFfi);
     114: RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory, random jvp(Independent);
     120: Categorical => Tensor::categorical, Composite, Fixed(1) -> Tensor [rng] => special, NoKernel jvp(Zero);
     121: Multinomial => Tensor::multinomial, Kernel, Fixed(1) -> Tensor [samples, replacement, rng] => special, random jvp(Zero);
@@ -67,7 +67,7 @@ impl Tensor {
         bind(primitives::Rand, (), (shape, dtype, device, rng))
     }
 
-    pub(crate) fn cpu_rand(
+    pub(crate) fn host_rand(
         shape: impl Into<Shape>,
         dtype: DType,
         device: &Device,
@@ -86,7 +86,7 @@ impl Tensor {
         bind(primitives::Randn, (), (shape, dtype, device, rng))
     }
 
-    pub(crate) fn cpu_randn(
+    pub(crate) fn host_randn(
         shape: impl Into<Shape>,
         dtype: DType,
         device: &Device,
@@ -136,7 +136,7 @@ impl Tensor {
         )
     }
 
-    pub(crate) fn cpu_randint(
+    pub(crate) fn host_randint(
         low: i128,
         high: i128,
         shape: impl Into<Shape>,
@@ -174,7 +174,7 @@ impl Tensor {
         bind(primitives::RandPerm, (), (n, device, rng))
     }
 
-    pub(crate) fn cpu_randperm(n: usize, device: &Device, rng: &mut Generator) -> Result<Self> {
+    pub(crate) fn host_randperm(n: usize, device: &Device, rng: &mut Generator) -> Result<Self> {
         let end = i64::try_from(n).map_err(|_| Error::ShapeElementCountOverflow)?;
         let mut result = Self::arange(0i64, end, device)?
             .try_into_exclusive()
@@ -217,7 +217,7 @@ impl Tensor {
         bind(primitives::Multinomial, [self], (samples, replacement, rng))
     }
 
-    pub(crate) fn cpu_multinomial(
+    pub(crate) fn host_multinomial(
         &self,
         samples: usize,
         replacement: bool,
@@ -519,18 +519,18 @@ macro_rules! state_draw {
     };
 }
 state_draw!(RngRand, (&[usize], DType), (shape, dtype), |g| {
-    Tensor::cpu_rand(shape, dtype, &Device::Cpu, g)
+    Tensor::host_rand(shape, dtype, &Device::Cpu, g)
 });
 state_draw!(RngRandn, (&[usize], DType), (shape, dtype), |g| {
-    Tensor::cpu_randn(shape, dtype, &Device::Cpu, g)
+    Tensor::host_randn(shape, dtype, &Device::Cpu, g)
 });
 state_draw!(
     RngRandint,
     (i128, i128, &[usize], DType),
     (low, high, shape, dtype),
-    |g| Tensor::cpu_randint(low, high, shape, dtype, &Device::Cpu, g)
+    |g| Tensor::host_randint(low, high, shape, dtype, &Device::Cpu, g)
 );
-state_draw!(RngRandperm, usize, n, |g| Tensor::cpu_randperm(
+state_draw!(RngRandperm, usize, n, |g| Tensor::host_randperm(
     n,
     &Device::Cpu,
     g
@@ -546,6 +546,6 @@ impl Eager<[&Tensor; 2], (usize, bool)> for primitives::RngMultinomial {
         if state.device() != weights.device() {
             return Err(Error::DeviceMismatch);
         }
-        state.draw_with_state(|g| weights.cpu_multinomial(samples, replacement, g))
+        state.draw_with_state(|g| weights.host_multinomial(samples, replacement, g))
     }
 }

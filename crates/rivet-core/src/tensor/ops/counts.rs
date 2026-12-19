@@ -9,9 +9,9 @@ use crate::{bind, primitives};
 use std::{cmp::Ordering, collections::BTreeMap};
 
 crate::tensor::ops::define_ops! { Counts;
-    118: Histogram => Tensor::histogram, Kernel, Range(1, 2) -> Pair [bins, range] => special, Output jvp(Custom) jet(Recurrence) ir(Histogram "rivet.histogram");
-    119: UniqueWithCounts => Tensor::unique_with_counts, Kernel, Fixed(1) -> Pair [] => special, Output jvp(Zero) ir(Plain "rivet.unique_with_counts");
-    129: BinCount => Tensor::bincount, Kernel, Range(1, 2) -> Tensor [minlength, max_bins] => special, Structured jvp(Custom) jet(Recurrence) ir(BinCount "rivet.bincount");
+    118: Histogram => Tensor::histogram, Kernel, Range(1, 2) -> Pair [bins, range] => special, Output jvp(Custom) jet(Recurrence) ir(Histogram "rivet.histogram") lowering(HostFfi);
+    119: UniqueWithCounts => Tensor::unique_with_counts, Kernel, Fixed(1) -> Pair [] => special, Output jvp(Zero) ir(Plain "rivet.unique_with_counts") lowering(HostFfi);
+    129: BinCount => Tensor::bincount, Kernel, Range(1, 2) -> Tensor [minlength, max_bins] => special, Structured jvp(Custom) jet(Recurrence) ir(BinCount "rivet.bincount") lowering(HostFfi);
 }
 
 #[derive(Clone, Copy)]

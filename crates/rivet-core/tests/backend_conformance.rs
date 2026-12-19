@@ -227,7 +227,7 @@ tensor_contract!(cpu, Device::Cpu);
 
 #[test]
 fn host_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Result<()> {
-    use rivet_core::{HostStorageRef, cpu_kernels::CpuElement};
+    use rivet_core::{HostStorageRef, host_kernels::HostElement};
     let value = (1i64 << 53) + 1;
     let storage = i64::into_host_storage(vec![0, value, 2, i64::MAX])?;
     let layout = Layout::new(2.into(), vec![2], 1)?;

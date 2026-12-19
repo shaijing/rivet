@@ -26,7 +26,7 @@ impl TriangularOptions {
 
 pub(super) enum CallLayout {
     Matrix { column_major: bool },
-    CpuKernel(String),
+    HostFfi(String),
     CudaTrsm(TriangularOptions),
 }
 
@@ -61,7 +61,7 @@ impl Lower<'_> {
         let op = CustomCallOp::new(self.ctx, target.into(), args, types.to_vec(), 4);
         use pliron::builtin::attributes::{DictAttr, StringAttr};
         let config = match layout {
-            CallLayout::CpuKernel(config) => DictAttr::new(vec![(
+            CallLayout::HostFfi(config) => DictAttr::new(vec![(
                 pliron::ident!("kernel"),
                 Box::new(StringAttr::new(config)),
             )]),

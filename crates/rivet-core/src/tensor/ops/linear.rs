@@ -8,18 +8,18 @@ use crate::{DType, Device, Error, Layout, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Linear;
-    167: Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel jvp(Linear) ir(Diagonal "rivet.diagonal");
-    168: Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear, NoKernel jvp(Linear) ir(Offset "rivet.diag");
-    169: Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel jvp(Linear) ir(Diagonal "rivet.trace");
-    170: Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured jvp(Linear) ir(Offset "rivet.tril");
-    171: Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured jvp(Linear) ir(Offset "rivet.triu");
+    167: Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel jvp(Linear) ir(Diagonal "rivet.diagonal") lowering(Decomposition, cpu);
+    168: Diag => Tensor::diag, Composite, Fixed(1) -> Tensor [offset] => linear, NoKernel jvp(Linear) ir(Offset "rivet.diag") lowering(Decomposition, cpu);
+    169: Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear, NoKernel jvp(Linear) ir(Diagonal "rivet.trace") lowering(Decomposition, cpu);
+    170: Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured jvp(Linear) ir(Offset "rivet.tril") lowering(Decomposition);
+    171: Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear, Structured jvp(Linear) ir(Offset "rivet.triu") lowering(Decomposition);
     172: TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory jvp(Independent);
     173: TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory, Factory jvp(Independent);
-    174: Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, Structured jvp(Bilinear) ir(Axis "rivet.cross");
-    185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(VectorNorm "rivet.vector_norm");
-    186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve, Structured jvp(Custom) jet(Recurrence) ir(Normalize "rivet.normalize");
-    187: CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce, Structured jvp(Custom) jet(Recurrence) ir(CosineSimilarity "rivet.cosine_similarity");
-    188: Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured jvp(Custom) jet(Recurrence) ir(Correction "rivet.cov");
+    174: Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear, Structured jvp(Bilinear) ir(Axis "rivet.cross") lowering(Decomposition, cpu);
+    185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(VectorNorm "rivet.vector_norm") lowering(Decomposition, cpu);
+    186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve, Structured jvp(Custom) jet(Recurrence) ir(Normalize "rivet.normalize") lowering(Decomposition, cpu);
+    187: CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce, Structured jvp(Custom) jet(Recurrence) ir(CosineSimilarity "rivet.cosine_similarity") lowering(Decomposition, cpu);
+    188: Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured jvp(Custom) jet(Recurrence) ir(Correction "rivet.cov") lowering(HostFfi);
 }
 
 impl Tensor {

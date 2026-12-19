@@ -10,6 +10,14 @@ pub struct OpInfo {
 
 // "as" selects the canonical registry key. Aliases only affect name lookup.
 macro_rules! define_ops {
+    (@extension) => { false };
+    (@extension cpu) => { true };
+    (@lowering $id:ident) => { None };
+    (@lowering $id:ident $policy:ident $($cpu:ident)?) => {
+        Some($crate::LoweringRegistration::of::<$crate::primitives::$id>(
+            $crate::tensor::ops::define_ops!(@extension $($cpu)?)
+        ))
+    };
     (@ir_kind InPlace $args:tt) => { $crate::IrKind::Effectful };
     (@ir_kind $kind:ident [rng $(,$arg:ident)*]) => { $crate::IrKind::Effectful };
     (@ir_kind $kind:ident [$first:ident $(,$arg:ident)*]) => { $crate::tensor::ops::define_ops!(@ir_kind $kind [$($arg),*]) };
@@ -36,7 +44,7 @@ macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
-        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident) $(jet($jet:ident))? $(ir($codec:ident $wire:literal))?;)+) => {
+        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident) $(jet($jet:ident))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(, $cpu:ident)? $(=> $emit:ident)?))?;)+) => {
         mod ir_ops {
             #[allow(unused_imports)]
             use pliron::builtin::op_interfaces::{NOpdsInterface, NResultsInterface};
@@ -45,6 +53,16 @@ macro_rules! define_ops {
             )+
         }
         $(
+            $(
+                impl $crate::LoweringRule for $crate::primitives::$id {
+                    const RULE: $crate::LoweringPolicy = $crate::LoweringPolicy::$lower;
+                    $(
+                        fn lower(call: $crate::ir::LoweringCall<'_, '_>) -> $crate::Result<()> {
+                            call.emit(Self::RULE, $crate::ir::LoweringCall::$emit)
+                        }
+                    )?
+                }
+            )?
             impl $crate::tensor::ad::JetRegistration for $crate::primitives::$id {
                 type Jet = $crate::tensor::ops::define_ops!(@jet $strategy $($jet)?);
             }
@@ -83,6 +101,7 @@ macro_rules! define_ops {
                     jet_kind: <$crate::primitives::$id as $crate::tensor::ad::JetRegistration>::JET_KIND,
                     jvp_kind: $crate::JvpKind::$strategy,
                     ir_kind: $crate::tensor::ops::define_ops!(@staging $output $kind [$($param),*] $($codec)?),
+                    lowering: define_ops!(@lowering $id $($lower $($cpu)?)?),
                     ir: <$crate::primitives::$id as $crate::ir::IrRegistration>::DEFINITION,
                     schema: OpSchema {
                         inputs: OpArity::$arity($($count),+),

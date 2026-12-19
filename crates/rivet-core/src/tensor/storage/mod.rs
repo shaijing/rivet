@@ -1,6 +1,6 @@
 mod transfer;
 pub use crate::backend::xla::PjrtStorage;
-use crate::cpu_kernels::CloneHost;
+use crate::host_kernels::CloneHost;
 use crate::{DType, LayoutRef, Result, TensorElement};
 use rivet_host::HostStorage;
 impl PjrtStorage {
@@ -66,7 +66,8 @@ mod tests {
             DType::F32,
             DType::F64,
         ] {
-            let storage = PjrtStorage::from_host(crate::cpu_kernels::zeros(&shape, dtype).unwrap());
+            let storage =
+                PjrtStorage::from_host(crate::host_kernels::zeros(&shape, dtype).unwrap());
             assert_eq!(storage.dtype(), dtype);
             assert!(storage.device().same_device(&Device::Cpu));
             assert!(storage.same_device(&storage));

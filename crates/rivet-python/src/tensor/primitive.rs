@@ -21,6 +21,27 @@ impl PyPrimitive {
         self.0.primitive().ir_kind.name()
     }
 
+    /// Static policy of a direct IR operation, if registered.
+    #[getter]
+    fn lowering_rule(&self) -> Option<&'static str> {
+        self.0.primitive().lowering.map(|r| r.rule.name())
+    }
+
+    /// Resolve the IR strategy using the first input dtype.
+    #[pyo3(signature=(*,target="cpu",dtype="float32",eager=false))]
+    fn lowering_strategy(
+        &self,
+        target: &str,
+        dtype: &str,
+        eager: bool,
+    ) -> PyResult<Option<&'static str>> {
+        Ok(self
+            .0
+            .primitive()
+            .lowering_strategy(super::ir::lowering(target)?, dtype_from_name(dtype)?, eager)
+            .map(|s| s.name()))
+    }
+
     #[getter]
     fn jet_kind(&self) -> &'static str {
         self.0.primitive().jet_kind.name()

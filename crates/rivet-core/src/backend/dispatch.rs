@@ -1,5 +1,5 @@
 use crate::tensor::ops::typed::{KernelSpec, TensorOp, execute_on};
-use crate::{Device, Result, cpu_kernels::HostCall};
+use crate::{Device, Result, host_kernels::HostCall};
 
 /// Special and internal calls already have validated kernel arguments.
 pub(crate) trait Dispatch: KernelSpec {
@@ -20,10 +20,14 @@ pub(crate) fn execute<'a, Op: TensorOp + HostCall>(
     inputs: Op::Inputs<'a>,
     params: Op::Params<'a>,
 ) -> Result<Op::Output> {
-    if !super::xla::in_cpu_call() || !inputs.as_ref()[0].device().is_cpu() {
+    if !super::xla::in_host_call() || !inputs.as_ref()[0].device().is_cpu() {
         return Err(crate::Error::UnsupportedBackendOperation { op: "host kernel" });
     }
-    execute_on::<Op, Op>(inputs, params, crate::cpu_kernels::supported_dtypes(Op::ID))
+    execute_on::<Op, Op>(
+        inputs,
+        params,
+        crate::host_kernels::supported_dtypes(Op::ID),
+    )
 }
 
 // Concrete primitive calls enter here after transform selection. Keep native
@@ -44,7 +48,7 @@ where
     fn execute(self, inputs: I, params: P) -> Result<Self::Output> {
         use super::xla::CompileRule;
         if let Some(device) = inputs.primary_device()
-            && !super::xla::in_cpu_call()
+            && !super::xla::in_host_call()
         {
             let location = *device;
             let id = self.id();

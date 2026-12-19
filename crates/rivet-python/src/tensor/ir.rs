@@ -67,7 +67,7 @@ fn args(inputs: &Bound<'_, PyTuple>) -> PyResult<Vec<core::Tensor>> {
     Ok(unpack(inputs.as_any())?.1)
 }
 
-fn lowering(target: &str) -> PyResult<core::LoweringContext> {
+pub(super) fn lowering(target: &str) -> PyResult<core::LoweringContext> {
     use core::LoweringTarget::*;
     Ok(core::LoweringContext {
         target: match target {

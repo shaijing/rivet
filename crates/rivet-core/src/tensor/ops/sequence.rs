@@ -6,10 +6,10 @@ use crate::{DType, Error, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sequence;
-    115: PadSequence => Tensor::pad_sequence, Kernel, Variadic(1) -> Pair [fill, side] => join, Output jvp(Custom) jet(Recurrence) ir(PadSequence "rivet.pad_sequence");
-    116: MaskedSum => Tensor::masked_sum, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(MaskedReduction "rivet.masked_sum");
-    117: MaskedMean => Tensor::masked_mean, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(MaskedReduction "rivet.masked_mean");
-    128: LengthsToMask => Tensor::lengths_to_mask, Kernel, Fixed(1) -> Tensor [max_len, side] => special, Structured jvp(Zero) ir(LengthsToMask "rivet.lengths_to_mask");
+    115: PadSequence => Tensor::pad_sequence, Kernel, Variadic(1) -> Pair [fill, side] => join, Output jvp(Custom) jet(Recurrence) ir(PadSequence "rivet.pad_sequence") lowering(HostFfi);
+    116: MaskedSum => Tensor::masked_sum, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(MaskedReduction "rivet.masked_sum") lowering(Decomposition, cpu);
+    117: MaskedMean => Tensor::masked_mean, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(MaskedReduction "rivet.masked_mean") lowering(IntegerHostDecomposition);
+    128: LengthsToMask => Tensor::lengths_to_mask, Kernel, Fixed(1) -> Tensor [max_len, side] => special, Structured jvp(Zero) ir(LengthsToMask "rivet.lengths_to_mask") lowering(HostFfi);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

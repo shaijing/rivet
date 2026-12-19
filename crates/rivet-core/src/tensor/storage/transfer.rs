@@ -1,4 +1,4 @@
-use crate::{Device, LayoutRef, PjrtStorage, Result, cpu_kernels::CopyLogical};
+use crate::{Device, LayoutRef, PjrtStorage, Result, host_kernels::CopyLogical};
 impl PjrtStorage {
     pub(crate) fn to_device(&self, layout: LayoutRef<'_>, device: &Device) -> Result<Self> {
         match (self.device(), *device) {

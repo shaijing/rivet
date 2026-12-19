@@ -501,7 +501,7 @@ def test_cpu_invalid_kernel_attributes():
     bad = text.replace("topk:TopK", "topk:Unknown")
     assert bad != text
     with pytest.raises(
-        (ValueError, RuntimeError), match="unknown CPU kernel parameters"
+        (ValueError, RuntimeError), match="unknown host kernel parameters"
     ):
         client.compile_stablehlo(bad)(x).numpy()
 

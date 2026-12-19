@@ -1,0 +1,357 @@
+//! Typed index validation and strided gather, scatter and update loops.
+use crate::host_kernels::storage::copy_logical;
+use crate::host_kernels::storage::{AlignedBuffer, AlignedBufferBuilder, aligned_try_iter};
+use crate::tensor::ValidatedValues;
+use crate::tensor::ops::{BinaryOp, element::BinaryElement};
+use crate::{Error, LayoutRef, Result, StridedIndex};
+
+/// Integer values accepted by indexing operations. Negative values are
+/// rejected rather than being interpreted as Python-style offsets.
+pub(super) trait IndexElement: Copy + Send + Sync + 'static {
+    fn to_index(self, op: &'static str) -> Result<usize>;
+}
+
+macro_rules! impl_unsigned_index {
+    ($ty:ty) => {
+        impl IndexElement for $ty {
+            fn to_index(self, op: &'static str) -> Result<usize> {
+                usize::try_from(self).map_err(|_| Error::InvalidIndex {
+                    op,
+                    index: usize::MAX,
+                    size: usize::MAX,
+                })
+            }
+        }
+    };
+}
+
+macro_rules! impl_signed_index {
+    ($ty:ty) => {
+        impl IndexElement for $ty {
+            fn to_index(self, op: &'static str) -> Result<usize> {
+                if self < 0 {
+                    return Err(Error::NegativeIndex {
+                        op,
+                        value: self as i64,
+                    });
+                }
+                usize::try_from(self as i64).map_err(|_| Error::InvalidIndex {
+                    op,
+                    index: usize::MAX,
+                    size: usize::MAX,
+                })
+            }
+        }
+    };
+}
+
+impl_unsigned_index!(u8);
+impl_unsigned_index!(u32);
+impl_signed_index!(i16);
+impl_signed_index!(i32);
+impl_signed_index!(i64);
+
+fn coordinates(dims: &[usize], mut linear: usize) -> Vec<usize> {
+    let mut output = vec![0; dims.len()];
+    for axis in (0..dims.len()).rev() {
+        output[axis] = linear % dims[axis];
+        linear /= dims[axis];
+    }
+    output
+}
+
+fn row_major_index(coordinates: &[usize], dims: &[usize]) -> Result<usize> {
+    coordinates
+        .iter()
+        .zip(dims)
+        .try_fold(0usize, |index, (&coordinate, &dim)| {
+            index
+                .checked_mul(dim)
+                .and_then(|index| index.checked_add(coordinate))
+                .ok_or(Error::StorageOutOfBounds)
+        })
+}
+
+fn physical_index(layout: LayoutRef<'_>, coordinates: &[usize]) -> Result<usize> {
+    let mut index = layout.start_offset();
+    for ((&coordinate, &dim), &stride) in coordinates.iter().zip(layout.dims()).zip(layout.stride())
+    {
+        if coordinate >= dim {
+            return Err(Error::StorageOutOfBounds);
+        }
+        index = index
+            .checked_add(
+                coordinate
+                    .checked_mul(stride)
+                    .ok_or(Error::StorageOutOfBounds)?,
+            )
+            .ok_or(Error::StorageOutOfBounds)?;
+    }
+    Ok(index)
+}
+
+fn read_index<I: IndexElement>(
+    indexes: &ValidatedValues<'_, I>,
+    indexes_layout: LayoutRef<'_>,
+    coordinates: &[usize],
+    size: usize,
+    op: &'static str,
+) -> Result<usize> {
+    let physical = physical_index(indexes_layout, coordinates)?;
+    let index = indexes.read(physical);
+    let index = index.to_index(op)?;
+    if index >= size {
+        return Err(Error::InvalidIndex { op, index, size });
+    }
+    Ok(index)
+}
+
+pub(super) fn flip_map<T: Copy>(
+    values: &[T],
+    layout: LayoutRef<'_>,
+    dims: &[usize],
+) -> Result<AlignedBuffer<T>> {
+    let values = ValidatedValues::new(values, layout)?;
+    let output_len = layout.checked_elem_count()?;
+    let mut reverse = vec![false; layout.dims().len()];
+    for &dim in dims {
+        if dim >= reverse.len() {
+            return Err(Error::InvalidDim {
+                dim,
+                rank: reverse.len(),
+            });
+        }
+        reverse[dim] = !reverse[dim];
+    }
+
+    let mut output = AlignedBufferBuilder::new(output_len)?;
+    if output_len == 0 {
+        return output.finish().map_err(Into::into);
+    }
+
+    // Copy whole forward blocks after the last reversed axis. The validated
+    // layout bounds every coordinate, including each reverse starting point.
+    let suffix = reverse.iter().rposition(|&r| r).map_or(0, |axis| axis + 1);
+    let (split, block) = layout.contiguous_suffix(suffix);
+    let mut position = vec![0; split];
+    let mut offset = layout.start_offset();
+    for (axis, &backwards) in reverse[..split].iter().enumerate() {
+        if backwards {
+            offset += (layout.dims()[axis] - 1) * layout.stride()[axis];
+        }
+    }
+    for _ in 0..output_len / block {
+        if block == 1 {
+            output.write_next(values.read(offset))?;
+        } else {
+            output.extend_from_slice(values.block(offset, block)?)?;
+        }
+        // Advance in logical order, resetting completed axes in place.
+        for axis in (0..split).rev() {
+            let stride = layout.stride()[axis];
+            let last = layout.dims()[axis] - 1;
+            if position[axis] < last {
+                position[axis] += 1;
+                if reverse[axis] {
+                    offset -= stride;
+                } else {
+                    offset += stride;
+                }
+                break;
+            }
+            position[axis] = 0;
+            if reverse[axis] {
+                offset += last * stride;
+            } else {
+                offset -= last * stride;
+            }
+        }
+    }
+    output.finish().map_err(Into::into)
+}
+
+pub(super) fn gather_map<T: Copy, I: IndexElement>(
+    values: &[T],
+    values_layout: LayoutRef<'_>,
+    indexes: &[I],
+    indexes_layout: LayoutRef<'_>,
+    dim: usize,
+) -> Result<AlignedBuffer<T>> {
+    if values_layout.dims().len() != indexes_layout.dims().len()
+        || dim >= values_layout.dims().len()
+    {
+        return Err(Error::ShapeMismatchBinary {
+            lhs: values_layout.dims().to_vec(),
+            rhs: indexes_layout.dims().to_vec(),
+        });
+    }
+
+    let values = ValidatedValues::new(values, values_layout)?;
+    let indexes = ValidatedValues::new(indexes, indexes_layout)?;
+    let output_len = indexes_layout.checked_elem_count()?;
+
+    aligned_try_iter((0..output_len).map(|linear| {
+        let coordinates = coordinates(indexes_layout.dims(), linear);
+        let index = read_index(
+            &indexes,
+            indexes_layout,
+            &coordinates,
+            values_layout.dims()[dim],
+            "gather",
+        )?;
+        let mut source_coordinates = coordinates;
+        source_coordinates[dim] = index;
+        let physical = physical_index(values_layout, &source_coordinates)?;
+        Ok(values.read(physical))
+    }))
+}
+
+pub(super) fn index_select_map<T: Copy, I: IndexElement>(
+    values: &[T],
+    values_layout: LayoutRef<'_>,
+    indexes: &[I],
+    indexes_layout: LayoutRef<'_>,
+    dim: usize,
+) -> Result<AlignedBuffer<T>> {
+    if indexes_layout.dims().len() != 1 || dim >= values_layout.dims().len() {
+        return Err(Error::InvalidRank {
+            expected: 1,
+            actual: indexes_layout.dims().len(),
+        });
+    }
+    let mut output_dims = values_layout.dims().to_vec();
+    output_dims[dim] = indexes_layout.dims()[0];
+    let values = ValidatedValues::new(values, values_layout)?;
+    let indexes = ValidatedValues::new(indexes, indexes_layout)?;
+    let output_len = crate::tensor::checked_element_count(&output_dims)?;
+    let axis_size = values_layout.dims()[dim];
+    if output_len != 0 && axis_size == 0 {
+        // A nonempty result implies at least one requested index.
+        let index = indexes
+            .read(indexes_layout.start_offset())
+            .to_index("index_select")?;
+        return Err(Error::InvalidIndex {
+            op: "index_select",
+            index,
+            size: 0,
+        });
+    }
+    let mut output = AlignedBufferBuilder::new(output_len)?;
+    if output_len == 0 {
+        return output.finish().map_err(Into::into);
+    }
+    let axis_stride = values_layout.stride()[dim];
+    let (split, block_len, step) = values_layout.strided_suffix(dim + 1);
+    for outer in values_layout.block_offsets(dim) {
+        for position in 0..indexes_layout.dims()[0] {
+            let index = read_index(
+                &indexes,
+                indexes_layout,
+                &[position],
+                axis_size,
+                "index_select",
+            )?;
+            let base = outer + index * axis_stride;
+            if split == dim + 1 {
+                values.append_run(&mut output, base, block_len, step)?;
+            } else {
+                let offsets = StridedIndex::new(
+                    &values_layout.dims()[dim + 1..split],
+                    &values_layout.stride()[dim + 1..split],
+                    base,
+                );
+                values.append_blocks(&mut output, offsets, block_len, step)?;
+            }
+        }
+    }
+    output.finish().map_err(Into::into)
+}
+
+pub(super) fn scatter_map<T: Copy + BinaryElement, I: IndexElement>(
+    (values, values_layout): (&[T], LayoutRef<'_>),
+    (indexes, indexes_layout): (&[I], LayoutRef<'_>),
+    (source, source_layout): (&[T], LayoutRef<'_>),
+    dim: usize,
+    add: bool,
+) -> Result<AlignedBuffer<T>> {
+    if indexes_layout.dims() != source_layout.dims()
+        || values_layout.dims().len() != source_layout.dims().len()
+        || dim >= values_layout.dims().len()
+    {
+        return Err(Error::ShapeMismatchBinary {
+            lhs: values_layout.dims().to_vec(),
+            rhs: source_layout.dims().to_vec(),
+        });
+    }
+    let indexes = ValidatedValues::new(indexes, indexes_layout)?;
+    let source = ValidatedValues::new(source, source_layout)?;
+    let mut output = copy_logical(values, values_layout)?;
+    let source_len = source_layout.checked_elem_count()?;
+    for linear in 0..source_len {
+        let coordinates = coordinates(source_layout.dims(), linear);
+        let index = read_index(
+            &indexes,
+            indexes_layout,
+            &coordinates,
+            values_layout.dims()[dim],
+            if add { "scatter_add" } else { "scatter" },
+        )?;
+        let source_physical = physical_index(source_layout, &coordinates)?;
+        let mut target_coordinates = coordinates;
+        target_coordinates[dim] = index;
+        let target = row_major_index(&target_coordinates, values_layout.dims())?;
+        let source_value = source.read(source_physical);
+        if add {
+            output.as_mut_slice()[target] =
+                T::apply(BinaryOp::Add, output.as_slice()[target], source_value)?;
+        } else {
+            output.as_mut_slice()[target] = source_value;
+        }
+    }
+    Ok(output)
+}
+
+pub(super) fn index_add_map<T: Copy + BinaryElement, I: IndexElement>(
+    values: &[T],
+    values_layout: LayoutRef<'_>,
+    indexes: &[I],
+    indexes_layout: LayoutRef<'_>,
+    source: &[T],
+    source_layout: LayoutRef<'_>,
+    dim: usize,
+) -> Result<AlignedBuffer<T>> {
+    if indexes_layout.dims().len() != 1
+        || dim >= values_layout.dims().len()
+        || values_layout.dims().len() != source_layout.dims().len()
+        || source_layout.dims()[dim] != indexes_layout.dims()[0]
+        || (0..values_layout.dims().len())
+            .any(|axis| axis != dim && values_layout.dims()[axis] != source_layout.dims()[axis])
+    {
+        return Err(Error::ShapeMismatchBinary {
+            lhs: values_layout.dims().to_vec(),
+            rhs: source_layout.dims().to_vec(),
+        });
+    }
+    let indexes = ValidatedValues::new(indexes, indexes_layout)?;
+    let source = ValidatedValues::new(source, source_layout)?;
+    let mut output = copy_logical(values, values_layout)?;
+    let source_len = source_layout.checked_elem_count()?;
+    for linear in 0..source_len {
+        let coordinates = coordinates(source_layout.dims(), linear);
+        let index = read_index(
+            &indexes,
+            indexes_layout,
+            &[coordinates[dim]],
+            values_layout.dims()[dim],
+            "index_add",
+        )?;
+        let source_physical = physical_index(source_layout, &coordinates)?;
+        let mut target_coordinates = coordinates;
+        target_coordinates[dim] = index;
+        let target = row_major_index(&target_coordinates, values_layout.dims())?;
+        let source_value = source.read(source_physical);
+        output.as_mut_slice()[target] =
+            T::apply(BinaryOp::Add, output.as_slice()[target], source_value)?;
+    }
+    Ok(output)
+}

@@ -212,6 +212,94 @@ fn structured_parameters_keep_integer_precision() -> Result<()> {
         target: rivet_core::LoweringTarget::Cpu,
     })?;
     assert!(hlo.contains("stablehlo.maximum") && hlo.contains("stablehlo.minimum"));
-    assert!(hlo.contains("rivet_cpu_kernel_v1"));
+    assert!(hlo.contains("rivet_host_kernel_v1"));
     Ok(())
+}
+
+#[test]
+fn static_lowering_rules_match_the_registry() {
+    use rivet_core::{
+        IrKind, LoweringContext, LoweringRule, LoweringStrategy::*, LoweringTarget::*, OpId,
+        PRIMITIVES, primitives,
+    };
+    for def in &PRIMITIVES {
+        assert_eq!(
+            def.lowering.is_some(),
+            def.ir_kind == IrKind::Direct,
+            "{}",
+            def.name
+        );
+    }
+    fn check<Op: LoweringRule>(op: Op) {
+        assert_eq!(Op::RULE, op.id().primitive().lowering.unwrap().rule);
+    }
+    check(primitives::Add);
+    check(primitives::LayerNorm);
+    check(primitives::TopK);
+    check(primitives::Cholesky);
+    let strategy = |id: OpId, target, dtype, eager| {
+        id.primitive()
+            .lowering_strategy(LoweringContext { target }, dtype, eager)
+    };
+    for id in [OpId::Conv2d, OpId::MaxPool2d, OpId::Add] {
+        assert_eq!(strategy(id, Cpu, DType::F32, true), Some(StableHlo));
+    }
+    for id in [
+        OpId::ConvTranspose1d,
+        OpId::Addmm,
+        OpId::Stft,
+        OpId::LayerNorm,
+        OpId::Normalize,
+        OpId::MaskedMean,
+        OpId::NanMean,
+        OpId::RoundTo,
+        OpId::Gelu,
+        OpId::Silu,
+        OpId::Dot,
+        OpId::Cumsum,
+        OpId::Norm,
+        OpId::Clamp,
+    ] {
+        assert_eq!(
+            strategy(id, Cpu, DType::F32, true),
+            Some(Decomposition),
+            "{id}"
+        );
+    }
+    for target in [Portable, Cpu, Cuda] {
+        assert_eq!(
+            strategy(OpId::TopK, target, DType::F32, false),
+            (target == Cpu).then_some(HostFfi)
+        );
+        for op in [OpId::TriangularSolve, OpId::Cholesky] {
+            assert_eq!(
+                strategy(op, target, DType::F32, false),
+                Some(if target == Portable {
+                    StableHlo
+                } else {
+                    VendorFfi
+                })
+            );
+        }
+        assert_eq!(
+            strategy(OpId::Svd, target, DType::F64, false),
+            (target != Portable).then_some(VendorFfi)
+        );
+        assert_eq!(
+            strategy(OpId::Div, target, DType::I64, false),
+            (target == Cpu).then_some(HostFfi)
+        );
+        assert_eq!(
+            strategy(OpId::Var, target, DType::F32, true),
+            Some(if target == Cpu {
+                HostFfi
+            } else {
+                Decomposition
+            })
+        );
+        assert_eq!(
+            strategy(OpId::Var, target, DType::F32, false),
+            Some(Decomposition)
+        );
+    }
 }

@@ -59,7 +59,7 @@ impl CpuHandler for Trsm {
         } else {
             CBlasTranspose::CBlasNoTrans
         };
-        crate::cpu_kernels::init_openblas();
+        crate::host_kernels::init_openblas();
         let diag = if o.unit_diagonal {
             CBlasDiag::CblasUnit
         } else {

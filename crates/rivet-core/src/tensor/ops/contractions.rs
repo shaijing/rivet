@@ -8,11 +8,11 @@ use crate::{bind, primitives};
 use std::collections::{BTreeMap, BTreeSet};
 
 crate::tensor::ops::define_ops! { Contractions;
-    189: Tensordot => Tensor::tensordot, Kernel, Fixed(2) -> Tensor [left, right] => contraction, Structured jvp(Bilinear) ir(Tensordot "rivet.tensordot");
-    190: Einsum => Tensor::einsum, Composite, Variadic(1) -> Tensor [equation] => contraction, NoKernel jvp(Custom) jet(Composite) ir(Equation "rivet.einsum");
-    191: LayerNorm => Tensor::layer_norm, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom) jet(Recurrence) ir(LayerNorm "rivet.layer_norm");
-    192: RmsNorm => Tensor::rms_norm, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom) jet(Recurrence) ir(FeatureNorm "rivet.rms_norm");
-    321: TensordotAxes => Tensor::tensordot_axes, Composite, Fixed(2) -> Tensor [count] => contraction, NoKernel jvp(Bilinear) ir(Count "rivet.tensordot_axes");
+    189: Tensordot => Tensor::tensordot, Kernel, Fixed(2) -> Tensor [left, right] => contraction, Structured jvp(Bilinear) ir(Tensordot "rivet.tensordot") lowering(StableHlo, cpu);
+    190: Einsum => Tensor::einsum, Composite, Variadic(1) -> Tensor [equation] => contraction, NoKernel jvp(Custom) jet(Composite) ir(Equation "rivet.einsum") lowering(HostFfi);
+    191: LayerNorm => Tensor::layer_norm, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom) jet(Recurrence) ir(LayerNorm "rivet.layer_norm") lowering(Decomposition, cpu);
+    192: RmsNorm => Tensor::rms_norm, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom) jet(Recurrence) ir(FeatureNorm "rivet.rms_norm") lowering(Decomposition, cpu);
+    321: TensordotAxes => Tensor::tensordot_axes, Composite, Fixed(2) -> Tensor [count] => contraction, NoKernel jvp(Bilinear) ir(Count "rivet.tensordot_axes") lowering(StableHlo, cpu);
 }
 
 fn invalid(op: &'static str, reason: &'static str) -> Error {

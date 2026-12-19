@@ -1,16 +1,16 @@
-use crate::cpu_kernels::AppendLayout;
+use crate::host_kernels::AppendLayout;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{Error, ExactOutput, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Padding;
-    29: MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special, Structured jvp(Custom) jet(Linear) ir(Scalar "rivet.mask_fill");
-    30: Pad => Tensor::pad, Kernel, Fixed(1) -> Tensor [padding, mode] => view, Structured jvp(Linear) ir(Pad "rivet.pad");
-    278: StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join, Output jvp(Custom) jet(Recurrence) ir(StackPadded "rivet.stack_padded");
-    307: PadConstant => Tensor::pad_constant, Kernel, Fixed(1) -> Tensor [padding, value] => view, Structured jvp(Linear) ir(PadConstant "rivet.pad_constant");
-    308: PadWithSame => Tensor::pad_with_same, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured jvp(Linear) ir(PadAxis "rivet.pad_with_same");
-    309: PadWithZeros => Tensor::pad_with_zeros, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured jvp(Linear) ir(PadAxis "rivet.pad_with_zeros");
+    29: MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special, Structured jvp(Custom) jet(Linear) ir(Scalar "rivet.mask_fill") lowering(Decomposition, cpu);
+    30: Pad => Tensor::pad, Kernel, Fixed(1) -> Tensor [padding, mode] => view, Structured jvp(Linear) ir(Pad "rivet.pad") lowering(Decomposition, cpu);
+    278: StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join, Output jvp(Custom) jet(Recurrence) ir(StackPadded "rivet.stack_padded") lowering(HostFfi);
+    307: PadConstant => Tensor::pad_constant, Kernel, Fixed(1) -> Tensor [padding, value] => view, Structured jvp(Linear) ir(PadConstant "rivet.pad_constant") lowering(StableHlo, cpu);
+    308: PadWithSame => Tensor::pad_with_same, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured jvp(Linear) ir(PadAxis "rivet.pad_with_same") lowering(Decomposition, cpu);
+    309: PadWithZeros => Tensor::pad_with_zeros, Kernel, Fixed(1) -> Tensor [dim, left, right] => view, Structured jvp(Linear) ir(PadAxis "rivet.pad_with_zeros") lowering(StableHlo);
 }
 
 /// Boundary rules for [`crate::Tensor::pad`]. For a typed nonzero fill use

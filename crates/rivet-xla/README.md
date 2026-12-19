@@ -204,7 +204,52 @@ point uses CPU tensors even when execution targets CUDA. Python returns
 one tensor for a single result and a flat tuple otherwise. Use `compile`
 with a Rivet program to preserve device and container information.
 
-## Lowering targets and native FFI
+## Static lowering rules
+
+Each direct `ir(...)` declaration in `define_ops!` requires a matching
+`lowering(...)`. The macro implements `LoweringRule` on the typed primitive
+and records the policy and lowering function in `Primitive::lowering`.
+Captures, composites without a direct IR operation and effectful operations
+have no independent lowering.
+
+The policy selects one of four strategies. `StableHlo` emits the core
+instruction, with shape and layout adjustments where needed.
+`Decomposition` builds an expression from multiple instructions.
+`VendorFfi` calls a platform library. `HostFfi` invokes a Rivet host kernel
+through the PJRT CPU client. Host refers to the implementation, while CPU
+refers to the PJRT target.
+
+```rust
+use rivet_core::{DType, Device, LoweringContext, LoweringStrategy, OpId};
+
+let cpu = LoweringContext::for_location(Device::Cpu);
+let div = OpId::Div.primitive();
+assert_eq!(div.lowering_strategy(cpu, DType::F32, false), Some(LoweringStrategy::StableHlo));
+assert_eq!(div.lowering_strategy(cpu, DType::I64, false), Some(LoweringStrategy::HostFfi));
+```
+
+```python
+import rivet as rv
+
+op = rv.Primitive("div")
+assert op.lowering_rule == rv.Tensor.op_info("div")["lowering_rule"]
+assert op.lowering_strategy(target="cpu", dtype="float32") == "stablehlo"
+assert op.lowering_strategy(target="cpu", dtype="int64") == "host_ffi"
+assert op.lowering_strategy(target="portable", dtype="int64") is None
+```
+
+The query uses the first input dtype and defaults in Python to CPU, float32
+and graph execution. Pass `eager=True` to inspect strict CPU eager rules.
+A missing rule or an unavailable target policy returns `None`. Check
+`supported_dtypes` separately for device support. Metadata operations and
+host joins may run outside the compiler.
+
+In a declaration such as `lowering(Decomposition, cpu => statistics)`,
+`cpu` extends the CPU eager capability table with the host dtype contract.
+It does not force a host call. The optional arrow binds a dedicated emitter
+for operations such as scans, factorizations and multi-output reductions.
+
+## Lowering targets and host FFI
 
 Both traced and frozen programs export portable StableHLO by default.
 Select a target explicitly in Rust with
@@ -221,9 +266,10 @@ normalization, masked reductions and NaN-aware reductions. These graphs
 can be compiled without calling back into Rivet for each operation.
 
 Operations such as `topk`, `einsum` and `solve` still use the registered
-`rivet_cpu_kernel_v1` custom call on CPU. Integer division, rounding and
+`rivet_host_kernel_v1` custom call on CPU. Integer division, rounding and
 means also retain CPU handlers for exact integer behavior and errors.
-Its configuration stores the primitive name and typed parameters. The
+Re-export older modules containing the generic CPU callback before loading them.
+The host callback configuration stores the primitive name and typed parameters. The
 handler copies row-major operands into owned host scratch storage, invokes
 the Rust kernel inside the callback and checks each output shape and dtype before copying
 it back. This limits fusion and adds memory traffic. Export with the CPU

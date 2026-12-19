@@ -293,7 +293,7 @@ macro_rules! parameters {
                 $(OpParams::$single(v) => { v.write(words); stringify!($single) },)+
                 OpParams::None => "None",
                 OpParams::Equation(s) => { words.extend(s.bytes().map(u64::from)); "Equation" }
-                _ => return Err(invalid("unsupported CPU kernel parameters")),
+                _ => return Err(invalid("unsupported host kernel parameters")),
             })
         }
         fn read_fields(tag: &str, input: &mut Words<'_>) -> Result<OpParams> {
@@ -302,7 +302,7 @@ macro_rules! parameters {
                 $(stringify!($single) => OpParams::$single(Field::read(input)?),)+
                 "None" => OpParams::None,
                 "Equation" => OpParams::Equation(equation(input)?),
-                _ => return Err(invalid("unknown CPU kernel parameters")),
+                _ => return Err(invalid("unknown host kernel parameters")),
             })
         }
         pub(super) fn encode(a:&mut AttributeDict,p:&OpParams)->Result<()> {

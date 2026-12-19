@@ -107,7 +107,7 @@ impl FrozenProgram {
     pub fn stablehlo_ir_with(&self, lowering: LoweringContext) -> Result<String> {
         self.lower_module(lowering, false)
     }
-    pub(crate) fn lower_module(&self, lowering: LoweringContext, precise: bool) -> Result<String> {
+    pub(crate) fn lower_module(&self, lowering: LoweringContext, eager: bool) -> Result<String> {
         let mut ctx = Context::new();
         let module = ModuleOp::new(&mut ctx);
         let shapes = self
@@ -158,154 +158,22 @@ impl FrozenProgram {
                 .iter()
                 .map(|&i| read(values[i]))
                 .collect::<Result<Vec<_>>>()?;
-            let i = step.results.start;
-            let spec = &self.specs[step.inputs[0]];
-            match step.op {
-                OpId::Split | OpId::SplitWithSizes | OpId::Chunk => {
-                    let (OpParams::Split { dim, .. } | OpParams::SplitSizes { dim, .. }) =
-                        step.params
-                    else {
-                        return Err(invalid("expected split axis"));
-                    };
-                    let input = &shapes[step.inputs[0]];
-                    let axis = crate::tensor::resolve_axis(dim, input.len())?;
-                    let mut start = 0;
-                    for slot in step.results.clone() {
-                        let mut lo = vec![0; input.len()];
-                        let mut hi = input.iter().map(|&d| d as u64).collect::<Vec<_>>();
-                        lo[axis] = start;
-                        start += shapes[slot][axis] as u64;
-                        hi[axis] = start;
-                        let op =
-                            SliceOp::new(b.ctx, args[0], types[slot], lo, hi, vec![1; input.len()]);
-                        values[slot] = Some(b.push(op));
-                    }
-                    continue;
-                }
-                OpId::Meshgrid | OpId::CopyManyTo => {
-                    let xy = matches!(step.params, OpParams::GridIndexing(crate::GridIndexing::XY))
-                        && args.len() > 1;
-                    for (j, slot) in step.results.clone().enumerate() {
-                        let axis = if xy && j < 2 { 1 - j } else { j };
-                        values[slot] = Some(if step.op == OpId::CopyManyTo {
-                            args[j]
-                        } else {
-                            let op = BroadcastInDimOp::new(b.ctx, args[j], types[slot], vec![axis]);
-                            b.push(op)
-                        });
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-            if lowering.target == LoweringTarget::Cpu
-                && (super::cpu_kernel(step.op, spec.dtype)
-                    || (precise && super::precise_kernel(step.op)))
-            {
-                let slots = step.results.clone();
-                let config = format!("{}:{}", step.op.name(), super::pack(&step.params)?);
-                let inputs = step
-                    .inputs
-                    .iter()
-                    .map(|&j| shapes[j].len())
-                    .collect::<Vec<_>>();
-                let outputs = shapes[slots.clone()]
-                    .iter()
-                    .map(Vec::len)
-                    .collect::<Vec<_>>();
-                let results = b.ffi_call(
-                    super::CPU_KERNEL,
-                    args,
-                    &inputs,
-                    &types[slots.clone()],
-                    &outputs,
-                    linalg::CallLayout::CpuKernel(config),
-                );
-                for (slot, v) in slots.zip(results) {
-                    values[slot] = Some(v);
-                }
-                continue;
-            }
-            if let Some(target) = factor_target(step.op, lowering.target) {
-                if !matches!(spec.dtype, DType::F32 | DType::F64) {
-                    return Err(invalid("factorization requires f32 or f64"));
-                }
-                let slots = step.results.clone();
-                let ranks = shapes[slots.clone()]
-                    .iter()
-                    .map(Vec::len)
-                    .collect::<Vec<_>>();
-                // cuSOLVER is column-major. For wide SVD, solve A^T in
-                // column-major order, swapping the two vector outputs.
-                let input = &shapes[step.inputs[0]];
-                let column_major = lowering.target == LoweringTarget::Cuda
-                    && !(step.op == OpId::Svd && input[0] < input[1]);
-                let results = b.ffi_call(
-                    target,
-                    args,
-                    &[2],
-                    &types[slots.clone()],
-                    &ranks,
-                    linalg::CallLayout::Matrix { column_major },
-                );
-                for (slot, result) in slots.zip(results) {
-                    values[slot] = Some(result);
-                }
-                continue;
-            }
-            let (first, second) = match step.op {
-                OpId::TriangularSolve
-                | OpId::TriangularSolveWithOptions
-                | OpId::BatchTriangularSolve
-                | OpId::BatchTriangularSolveVector => (
-                    b.triangular_solve(step, &args, &shapes, spec.dtype, lowering)?,
-                    None,
-                ),
-                OpId::Cummin | OpId::Cummax | OpId::Cumsum | OpId::Cumprod => {
-                    b.scan(step, args[0], spec, &shapes[step.inputs[0]])?
-                }
-                OpId::VarWithCorrection
-                | OpId::StdWithCorrection
-                | OpId::Var
-                | OpId::Std
-                | OpId::VarMean
-                | OpId::StdMean
-                | OpId::VarDims
-                | OpId::StdDims
-                | OpId::StdKeepdim
-                | OpId::VarKeepdim
-                | OpId::VarMeanDims
-                | OpId::StdMeanDims
-                | OpId::LogSumExp
-                | OpId::LogSumExpDims
-                | OpId::LogSumExpKeepdim
-                | OpId::ArgMax
-                | OpId::ArgMin
-                | OpId::ArgMaxKeepdim
-                | OpId::MinWithIndices
-                | OpId::MaxWithIndices
-                | OpId::ArgMinKeepdim
-                | OpId::Norm => {
-                    b.statistics(step, args[0], spec, &shapes[step.inputs[0]], types[i])?
-                }
-                _ => (b.lower(step, &args, &shapes, types[i], &self.specs)?, None),
-            };
-            if step.results.len() != 1 + usize::from(second.is_some()) {
-                return Err(invalid("StableHLO result arity mismatch"));
-            }
-            for (slot, value) in step
-                .results
-                .clone()
-                .zip(std::iter::once(first).chain(second))
-            {
-                if value.get_type(b.ctx) != types[slot] {
-                    return Err(Error::Ir(format!(
-                        "StableHLO result mismatch for {}",
-                        step.op
-                    )));
-                }
-                values[slot] = Some(value);
-            }
+            let registration = step
+                .op
+                .primitive()
+                .lowering
+                .ok_or_else(|| invalid("missing primitive lowering"))?;
+            (registration.lower)(LoweringCall {
+                b: &mut b,
+                step,
+                args,
+                shapes: &shapes,
+                types: &types,
+                specs: &self.specs,
+                values: &mut values,
+                lowering,
+                eager,
+            })?;
         }
         let outputs = self
             .outputs
@@ -313,6 +181,231 @@ impl FrozenProgram {
             .map(|&i| read(values[i]))
             .collect::<Result<_>>()?;
         export(&mut ctx, &module, block, outputs)
+    }
+}
+
+/// Borrowed operands and output slots for a single verified primitive.
+/// All MLIR values stay inside the module builder's lifetime.
+pub struct LoweringCall<'a, 'ctx> {
+    b: &'a mut Lower<'ctx>,
+    step: &'a Step,
+    args: Vec<Value>,
+    shapes: &'a [Vec<i64>],
+    types: &'a [TypeHandle],
+    specs: &'a [TensorSpec],
+    values: &'a mut [Option<Value>],
+    lowering: LoweringContext,
+    eager: bool,
+}
+
+impl LoweringCall<'_, '_> {
+    pub(crate) fn emit(
+        self,
+        rule: crate::LoweringPolicy,
+        lower: fn(Self) -> Result<()>,
+    ) -> Result<()> {
+        let dtype = self.specs[self.step.inputs[0]].dtype;
+        match rule.strategy(self.lowering, dtype, self.eager) {
+            Some(crate::LoweringStrategy::HostFfi) => self.host_ffi(),
+            Some(_) => lower(self),
+            None => Err(Error::Ir(format!(
+                "StableHLO lowering unsupported for rivet.{} ({dtype:?}) on {:?}",
+                self.step.op, self.lowering.target
+            ))),
+        }
+    }
+
+    pub(crate) fn split(self) -> Result<()> {
+        let Self {
+            b,
+            step,
+            args,
+            shapes,
+            types,
+            values,
+            ..
+        } = self;
+        let (OpParams::Split { dim, .. } | OpParams::SplitSizes { dim, .. }) = step.params else {
+            return Err(invalid("expected split axis"));
+        };
+        let input = &shapes[step.inputs[0]];
+        let axis = crate::tensor::resolve_axis(dim, input.len())?;
+        let mut start = 0;
+        for slot in step.results.clone() {
+            let mut lo = vec![0; input.len()];
+            let mut hi = input.iter().map(|&d| d as u64).collect::<Vec<_>>();
+            lo[axis] = start;
+            start += shapes[slot][axis] as u64;
+            hi[axis] = start;
+            let op = SliceOp::new(b.ctx, args[0], types[slot], lo, hi, vec![1; input.len()]);
+            values[slot] = Some(b.push(op));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn meshgrid(self) -> Result<()> {
+        let Self {
+            b,
+            step,
+            args,
+            types,
+            values,
+            ..
+        } = self;
+        let xy = matches!(step.params, OpParams::GridIndexing(crate::GridIndexing::XY))
+            && args.len() > 1;
+        for (j, slot) in step.results.clone().enumerate() {
+            let axis = if xy && j < 2 { 1 - j } else { j };
+            values[slot] = Some(if step.op == OpId::CopyManyTo {
+                args[j]
+            } else {
+                let op = BroadcastInDimOp::new(b.ctx, args[j], types[slot], vec![axis]);
+                b.push(op)
+            });
+        }
+        Ok(())
+    }
+
+    fn host_ffi(self) -> Result<()> {
+        let Self {
+            b,
+            step,
+            args,
+            shapes,
+            types,
+            values,
+            ..
+        } = self;
+        let slots = step.results.clone();
+        let config = format!("{}:{}", step.op.name(), super::pack(&step.params)?);
+        let inputs = step
+            .inputs
+            .iter()
+            .map(|&j| shapes[j].len())
+            .collect::<Vec<_>>();
+        let outputs = shapes[slots.clone()]
+            .iter()
+            .map(Vec::len)
+            .collect::<Vec<_>>();
+        let results = b.ffi_call(
+            super::HOST_FFI_TARGET,
+            args,
+            &inputs,
+            &types[slots.clone()],
+            &outputs,
+            linalg::CallLayout::HostFfi(config),
+        );
+        for (slot, v) in slots.zip(results) {
+            values[slot] = Some(v);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn factor(self) -> Result<()> {
+        if self.lowering.target == LoweringTarget::Portable {
+            return self.single();
+        }
+        let Self {
+            b,
+            step,
+            args,
+            shapes,
+            types,
+            values,
+            lowering,
+            ..
+        } = self;
+        let target = factor_target(step.op, lowering.target)
+            .ok_or_else(|| invalid("missing vendor FFI target"))?;
+        let slots = step.results.clone();
+        let ranks = shapes[slots.clone()]
+            .iter()
+            .map(Vec::len)
+            .collect::<Vec<_>>();
+        // cuSOLVER is column-major. For wide SVD, solve A^T in
+        // column-major order, swapping the two vector outputs.
+        let input = &shapes[step.inputs[0]];
+        let column_major = lowering.target == LoweringTarget::Cuda
+            && !(step.op == OpId::Svd && input[0] < input[1]);
+        let results = b.ffi_call(
+            target,
+            args,
+            &[2],
+            &types[slots.clone()],
+            &ranks,
+            linalg::CallLayout::Matrix { column_major },
+        );
+        for (slot, result) in slots.zip(results) {
+            values[slot] = Some(result);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn triangular(self) -> Result<()> {
+        let dtype = self.specs[self.step.inputs[0]].dtype;
+        let value =
+            self.b
+                .triangular_solve(self.step, &self.args, self.shapes, dtype, self.lowering)?;
+        self.finish(value, None)
+    }
+
+    pub(crate) fn scan(self) -> Result<()> {
+        let i = self.step.inputs[0];
+        let (first, second) =
+            self.b
+                .scan(self.step, self.args[0], &self.specs[i], &self.shapes[i])?;
+        self.finish(first, second)
+    }
+
+    pub(crate) fn statistics(self) -> Result<()> {
+        let i = self.step.inputs[0];
+        let (first, second) = self.b.statistics(
+            self.step,
+            self.args[0],
+            &self.specs[i],
+            &self.shapes[i],
+            self.types[self.step.results.start],
+        )?;
+        self.finish(first, second)
+    }
+
+    pub(crate) fn single(self) -> Result<()> {
+        let value = self.b.lower(
+            self.step,
+            &self.args,
+            self.shapes,
+            self.types[self.step.results.start],
+            self.specs,
+        )?;
+        self.finish(value, None)
+    }
+
+    fn finish(self, first: Value, second: Option<Value>) -> Result<()> {
+        let Self {
+            b,
+            step,
+            types,
+            values,
+            ..
+        } = self;
+        if step.results.len() != 1 + usize::from(second.is_some()) {
+            return Err(invalid("StableHLO result arity mismatch"));
+        }
+        for (slot, value) in step
+            .results
+            .clone()
+            .zip(std::iter::once(first).chain(second))
+        {
+            if value.get_type(b.ctx) != types[slot] {
+                return Err(Error::Ir(format!(
+                    "StableHLO result mismatch for {}",
+                    step.op
+                )));
+            }
+            values[slot] = Some(value);
+        }
+
+        Ok(())
     }
 }
 

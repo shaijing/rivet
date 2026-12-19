@@ -75,6 +75,7 @@ pub struct Primitive {
     pub kind: OpKind,
     pub jet_kind: JetKind,
     pub ir_kind: crate::IrKind,
+    pub lowering: Option<crate::LoweringRegistration>,
     pub(crate) ir: Option<crate::ir::Definition>,
     pub jvp_kind: JvpKind,
     pub schema: OpSchema,

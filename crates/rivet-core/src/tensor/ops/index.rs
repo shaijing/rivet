@@ -4,17 +4,17 @@ use crate::{Error, Result};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Index;
-    27: IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Axis "rivet.index_select");
-    33: Gather => Tensor::gather, Kernel, Fixed(2) -> Tensor [dim] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Axis "rivet.gather");
-    34: Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Axis "rivet.scatter");
-    35: ScatterAdd => Tensor::scatter_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Axis "rivet.scatter_add");
-    36: IndexAdd => Tensor::index_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Axis "rivet.index_add");
-    37: SliceScatter => Tensor::slice_scatter, Kernel, Fixed(2) -> Tensor [dim, start] => preserve, Structured jvp(Custom) jet(Linear) ir(SliceScatter "rivet.slice_scatter");
-    38: Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Plain "rivet.embedding");
+    27: IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Axis "rivet.index_select") lowering(HostFfi);
+    33: Gather => Tensor::gather, Kernel, Fixed(2) -> Tensor [dim] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Axis "rivet.gather") lowering(HostFfi);
+    34: Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Axis "rivet.scatter") lowering(HostFfi);
+    35: ScatterAdd => Tensor::scatter_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Axis "rivet.scatter_add") lowering(HostFfi);
+    36: IndexAdd => Tensor::index_add, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Axis "rivet.index_add") lowering(HostFfi);
+    37: SliceScatter => Tensor::slice_scatter, Kernel, Fixed(2) -> Tensor [dim, start] => preserve, Structured jvp(Custom) jet(Linear) ir(SliceScatter "rivet.slice_scatter") lowering(Decomposition, cpu);
+    38: Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing, Structured, auto jvp(Custom) jet(Linear) ir(Plain "rivet.embedding") lowering(HostFfi);
     /// Reverses values along the selected dimensions into a fresh contiguous tensor.
-    282: Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve, Structured, auto jvp(Linear) ir(Dims "rivet.flip");
-    283: Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view, NoKernel jvp(Linear) ir(Unfold "rivet.unfold");
-    310: SliceScatter0 => Tensor::slice_scatter0, Composite, Fixed(2) -> Tensor [start] => preserve, NoKernel jvp(Custom) jet(Linear) ir(Index "rivet.slice_scatter0");
+    282: Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve, Structured, auto jvp(Linear) ir(Dims "rivet.flip") lowering(StableHlo, cpu);
+    283: Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view, NoKernel jvp(Linear) ir(Unfold "rivet.unfold") lowering(Decomposition, cpu);
+    310: SliceScatter0 => Tensor::slice_scatter0, Composite, Fixed(2) -> Tensor [start] => preserve, NoKernel jvp(Custom) jet(Linear) ir(Index "rivet.slice_scatter0") lowering(Decomposition, cpu);
 }
 
 impl Tensor {

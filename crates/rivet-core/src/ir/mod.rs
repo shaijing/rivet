@@ -3,9 +3,10 @@
 mod captures;
 pub(crate) use dialect::options::pack;
 pub(crate) use dialect::options::{unpack, write_fields};
-mod cpu;
-pub(crate) use cpu::cpu_extension;
-pub(crate) use cpu::{CPU_KERNEL, cpu_kernel, precise_kernel};
+mod lowering;
+pub use hlo::LoweringCall;
+pub use lowering::{LoweringPolicy, LoweringRegistration, LoweringRule, LoweringStrategy};
+pub(crate) const HOST_FFI_TARGET: &str = "rivet_host_kernel_v1";
 
 mod dialect;
 mod hlo;

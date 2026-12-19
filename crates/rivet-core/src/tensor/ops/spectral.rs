@@ -8,12 +8,12 @@ use crate::{Error, Result};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Spectral;
-    203: Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.fft");
-    204: FftComplex => Tensor::fft_complex, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.fft_complex");
-    205: Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.ifft");
-    206: Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.rfft");
-    207: Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.irfft");
-    208: Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op, Structured jvp(Custom) jet(Recurrence) ir(Stft "rivet.stft");
+    203: Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.fft") lowering(Decomposition, cpu);
+    204: FftComplex => Tensor::fft_complex, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.fft_complex") lowering(Decomposition, cpu);
+    205: Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.ifft") lowering(Decomposition, cpu);
+    206: Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.rfft") lowering(Decomposition, cpu);
+    207: Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.irfft") lowering(Decomposition, cpu);
+    208: Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op, Structured jvp(Custom) jet(Recurrence) ir(Stft "rivet.stft") lowering(Decomposition, cpu);
 }
 
 /// Scaling of a forward or inverse transform of length n.

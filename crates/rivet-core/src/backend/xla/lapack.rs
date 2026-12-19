@@ -1,6 +1,6 @@
 //! Dense CPU factorizations. The ABI uses one row-major matrix and one
 //! buffer per result, with the same ordering as the public tensor methods.
-use crate::{OpId, cpu_kernels::kernels::linalg::lapack::Factor};
+use crate::{OpId, host_kernels::kernels::linalg::lapack::Factor};
 use rivet_pjrt::{PjrtClient, ffi::*};
 use std::mem::size_of;
 

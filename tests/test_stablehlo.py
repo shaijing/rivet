@@ -103,3 +103,51 @@ def test_triangular_lowering_targets():
         assert "stablehlo.custom_call" in cpu and "rivet_cpu_trsm_v1" in cpu
         with pytest.raises(ValueError, match="target"):
             p.stablehlo_ir(target="unknown")
+
+
+def test_static_lowering_registry():
+    for row in rv.Tensor.op_registry():
+        op = rv.Primitive(row["name"])
+        assert row["lowering_rule"] == op.lowering_rule
+        assert (op.lowering_rule is not None) == (op.ir_kind == "direct")
+        if op.ir_kind != "direct":
+            assert op.lowering_strategy() is None
+
+    assert rv.Primitive("add").lowering_strategy() == "stablehlo"
+    assert rv.Primitive("layer_norm").lowering_strategy() == "decomposition"
+    assert rv.Primitive("var").lowering_strategy(eager=True) == "host_ffi"
+    assert rv.Primitive("var").lowering_strategy() == "decomposition"
+    div = rv.Primitive("div")
+    assert div.lowering_strategy(dtype="float32") == "stablehlo"
+    assert div.lowering_strategy(dtype="int64") == "host_ffi"
+    assert div.lowering_strategy(dtype="int64", target="portable") is None
+    with pytest.raises(ValueError, match="target"):
+        div.lowering_strategy(target="unknown")
+    with pytest.raises(ValueError, match="dtype"):
+        div.lowering_strategy(dtype="unknown")
+
+
+@pytest.mark.parametrize("target", ["cpu", "cuda", "portable"])
+def test_lowering_strategy_matches_export(target):
+    x = rv.Tensor([[4.0, 1.0], [1.0, 3.0]])
+    solve = rv.Primitive("triangular_solve")
+    strategy = solve.lowering_strategy(target=target)
+    assert rv.Primitive("cholesky").lowering_strategy(target=target) == strategy
+    plan = rv.make_ir(lambda a: rv.linalg.triangular_solve(a, a, upper=True), x)
+    text = plan.stablehlo_ir(target=target)
+    if target == "portable":
+        assert strategy == "stablehlo"
+        assert "stablehlo.triangular_solve" in text
+    else:
+        assert strategy == "vendor_ffi"
+        assert f"rivet_{target}_trsm_v1" in text
+
+    topk = rv.Primitive("topk")
+    plan = rv.make_ir(lambda a: a.topk(1), x)
+    if target == "cpu":
+        assert topk.lowering_strategy(target=target) == "host_ffi"
+        assert "rivet_host_kernel_v1" in plan.stablehlo_ir(target=target)
+    else:
+        assert topk.lowering_strategy(target=target) is None
+        with pytest.raises(RuntimeError, match="rivet.topk"):
+            plan.stablehlo_ir(target=target)

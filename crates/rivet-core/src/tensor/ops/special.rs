@@ -35,7 +35,7 @@ where
             Return = Result<Tensor>,
         >,
 {
-    if !crate::backend::xla::in_cpu_call() {
+    if !crate::backend::xla::in_host_call() {
         // Synchronize the new state before committing an external stream.
         // A failed draw never advances the caller's generator.
         // Mutable generators share a single PJRT CPU stream across devices.
@@ -211,7 +211,7 @@ macro_rules! declare {
         // Some signatures are invoked only through IR codecs. Keep a
         // compile-time check that each declaration has a host implementation.
         const _: fn() = || {
-            fn bound<T: $crate::cpu_kernels::HostCall>() {}
+            fn bound<T: $crate::host_kernels::HostCall>() {}
             bound::<$id>();
         };
         pub(crate) struct $id;

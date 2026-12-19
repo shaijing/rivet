@@ -3,8 +3,8 @@
 //! This module is feature-gated so the low-level paths being compared do not
 //! become part of Rivet's supported public API.
 
-use crate::cpu_kernels::kernels::linalg::{self, Input};
-use crate::cpu_kernels::{AlignedBuffer, AlignedBufferBuilder};
+use crate::host_kernels::kernels::linalg::{self, Input};
+use crate::host_kernels::{AlignedBuffer, AlignedBufferBuilder};
 use crate::tensor::ValidatedValues;
 
 use crate::{Error, Layout, LayoutRef, Result};

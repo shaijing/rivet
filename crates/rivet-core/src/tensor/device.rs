@@ -72,13 +72,13 @@ impl Device {
     }
 
     pub(crate) fn zeros(&self, shape: &Shape, dtype: DType) -> Result<PjrtStorage> {
-        Ok(PjrtStorage::from_host(crate::cpu_kernels::zeros(
+        Ok(PjrtStorage::from_host(crate::host_kernels::zeros(
             shape, dtype,
         )?))
     }
 
     pub(crate) fn ones(&self, shape: &Shape, dtype: DType) -> Result<PjrtStorage> {
-        Ok(PjrtStorage::from_host(crate::cpu_kernels::ones(
+        Ok(PjrtStorage::from_host(crate::host_kernels::ones(
             shape, dtype,
         )?))
     }

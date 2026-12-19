@@ -35,7 +35,7 @@ pub(crate) trait Kernel<Op: KernelSpec> {
     fn run(args: Op::Args<'_>) -> Op::Return;
 }
 
-impl<Op: crate::cpu_kernels::HostCall> Kernel<Op> for Op {
+impl<Op: crate::host_kernels::HostCall> Kernel<Op> for Op {
     #[inline]
     fn run(args: Op::Args<'_>) -> Op::Return {
         Op::host_call(args)

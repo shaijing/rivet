@@ -100,7 +100,7 @@ assert y.is_contiguous() and not y.same_storage(x)
 | `Matmul`, `LogSumExp` | `matmul`, `log_sum_exp` | F16, BF16, F32, F64 |
 
 The [operation registry](../crates/rivet-core/src/tensor/ops/registry.rs) and
-[CPU registry](../crates/rivet-core/src/cpu_kernels/registry/mod.rs) also cover
+[Host registry](../crates/rivet-core/src/host_kernels/registry/mod.rs) also cover
 the [tensor processing operations](tensor-parity.md). Use the exact, case-sensitive registry
 names in `supports`. These identify backend operations, including operations
 invoked through Python operators such as `add` for `x + y`. A registered name
@@ -142,18 +142,18 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
 | Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [fixed-arity kernels](../crates/rivet-core/src/tensor/ops/typed.rs) and [special contracts](../crates/rivet-core/src/tensor/ops/special.rs) |
-| CPU adapters | [storage and layouts](../crates/rivet-core/src/cpu_kernels/adapter.rs), [whole operands](../crates/rivet-core/src/cpu_kernels/kernels/linalg/matmul.rs), [factories](../crates/rivet-core/src/cpu_kernels/kernels/creation/factory.rs), [mutations](../crates/rivet-core/src/cpu_kernels/kernels/linalg/bindings.rs), [joins](../crates/rivet-core/src/cpu_kernels/kernels/layout/join.rs), [indexing](../crates/rivet-core/src/cpu_kernels/kernels/indexing/gather_scatter.rs) |
+| Host adapters | [storage and layouts](../crates/rivet-core/src/host_kernels/adapter.rs), [whole operands](../crates/rivet-core/src/host_kernels/kernels/linalg/matmul.rs), [factories](../crates/rivet-core/src/host_kernels/kernels/creation/factory.rs), [mutations](../crates/rivet-core/src/host_kernels/kernels/linalg/bindings.rs), [joins](../crates/rivet-core/src/host_kernels/kernels/layout/join.rs), [indexing](../crates/rivet-core/src/host_kernels/kernels/indexing/gather_scatter.rs) |
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
-| Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/internal_kernel.rs), [linear](../crates/rivet-core/src/cpu_kernels/kernels/linalg/adapter/mod.rs) |
+| Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/internal_kernel.rs), [linear](../crates/rivet-core/src/host_kernels/kernels/linalg/adapter/mod.rs) |
 | Aligned host allocations and typed views | [rivet-host](../crates/rivet-host/README.md) |
-| CPU custom calls | [cpu_kernels](../crates/rivet-core/src/cpu_kernels/mod.rs) |
+| Host kernels | [host_kernels](../crates/rivet-core/src/host_kernels/mod.rs) |
 
 Use `rivet_core::HostStorage` and `rivet_core::HostBuffer` for host data.
 
 Use `rivet_core::tensor::ops` for operation identifiers and options. Each
 operation family owns its parameters. The [spatial inference rules](../crates/rivet-core/src/tensor/ops/infer/spatial.rs)
 validate ranks, channels and output dimensions before dispatch. The
-[spatial backend](../crates/rivet-core/src/cpu_kernels/kernels/spatial/adapter.rs) creates
+[spatial backend](../crates/rivet-core/src/host_kernels/kernels/spatial/adapter.rs) creates
 batched NCHW views, calls the selected kernel and restores unbatched outputs.
 Keep operation dispatch in the backend and outside element loops. Use
 `PjrtStorage` for allocation access, materialization and transfers.
@@ -415,7 +415,7 @@ Slots determine the order of `OpId::all()`, `PRIMITIVES` and Python queries.
 The compiler checks for missing definitions, unused registrations and
 duplicate keys. Register CPU support separately in the owning backend module.
 For example, the CPU spatial module includes `Conv2d` in the `FLOATS`
-group of its `cpu_kernels!` declaration.
+group of its `host_kernels!` declaration.
 
 Use `OpId::Matmul.primitive()` to inspect a single entry or iterate over
 `rivet_core::PRIMITIVES`. Python exposes the same metadata through
@@ -676,7 +676,7 @@ require a contiguous copy or fail its layout check.
 
 Use `T: WithDType` for the scalar-to-dtype mapping. Generic functions that
 construct or read tensors now require `T: TensorElement`. Move direct CPU
-storage conversions to `rivet_core::cpu_kernels::CpuElement`.
+storage conversions to `rivet_core::host_kernels::HostElement`.
 The built-in scalar types implement all three traits.
 
 ```rust
@@ -727,8 +727,11 @@ access. Exclusive writes discard the cached upload. A previously exported
 PJRT handle keeps its original immutable values.
 
 The [primitive compiler](../crates/rivet-core/src/backend/xla/primitive.rs)
-selects StableHLO or a registered CPU custom call. CPU custom calls reuse
-[typed kernels](../crates/rivet-core/src/cpu_kernels/mod.rs) internally.
+and JIT share the [static lowering rules](../crates/rivet-core/src/ir/lowering.rs)
+registered by `define_ops!`. Inspect the resolved strategy with
+`Primitive.lowering_strategy(target="cpu", dtype="float32")` in Python.
+Host FFI calls reuse [typed kernels](../crates/rivet-core/src/host_kernels/mod.rs)
+through the PJRT CPU client.
 Host access, factories and exclusive updates also use private helpers.
 The CPU device exposes no direct kernel registrations. Query
 `Device::supported_dtypes` or Python `Tensor.supported_dtypes` for operation

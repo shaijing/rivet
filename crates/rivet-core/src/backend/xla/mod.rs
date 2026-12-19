@@ -4,17 +4,17 @@ pub mod cache;
 #[cfg(feature = "cuda-13")]
 mod cuda;
 mod diagnostic;
-mod kernel;
-pub(crate) fn in_cpu_call() -> bool {
-    kernel::in_cpu_call()
+mod host_ffi;
+pub(crate) fn in_host_call() -> bool {
+    host_ffi::in_host_call()
 }
 mod lapack;
 
 mod preflight;
 mod primitive;
 mod trsm;
-use crate::cpu_kernels::CopyLogical;
-use crate::cpu_kernels::CpuElement;
+use crate::host_kernels::CopyLogical;
+use crate::host_kernels::HostElement;
 use once_cell::sync::OnceCell;
 pub(crate) use primitive::{CompileRule, compiles, supported_dtypes};
 pub use primitive::{clear_primitive_cache, primitive_cache_info};
@@ -44,7 +44,7 @@ pub fn cpu_client() -> rivet_pjrt::Result<PjrtClient> {
             let client = PjrtClient::cpu()?;
             client.register_cpu_handler::<trsm::Trsm>()?;
             lapack::register(&client)?;
-            client.register_cpu_handler::<kernel::Kernel>()?;
+            client.register_cpu_handler::<host_ffi::HostKernel>()?;
             Ok(client)
         })
         .cloned()

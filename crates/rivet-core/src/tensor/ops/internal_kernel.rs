@@ -108,5 +108,5 @@ impl KernelSpec for Givens {
     type Return = (f64, f64, f64);
 }
 pub(super) fn givens(a: f64, b: f64) -> (f64, f64, f64) {
-    <Givens as crate::cpu_kernels::HostCall>::host_call((a, b))
+    <Givens as crate::host_kernels::HostCall>::host_call((a, b))
 }

@@ -1,4 +1,4 @@
-//! Strided image and signal operations. The CPU kernels receive an NCHW
+//! Strided image and signal operations. The host kernels receive an NCHW
 //! view and write directly in the requested output order.
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
@@ -8,22 +8,22 @@ use crate::OpParams;
 use crate::{Error, Result};
 
 crate::tensor::ops::define_ops! { Spatial;
-    175: MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(MaxPool "rivet.max_pool2d");
-    176: AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Size2d "rivet.adaptive_max_pool2d");
-    177: Interpolate1d => Tensor::interpolate1d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op, Structured jvp(Linear) ir(Resize1d "rivet.interpolate1d");
-    178: Interpolate2d => Tensor::interpolate2d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op, Structured jvp(Linear) ir(Resize2d "rivet.interpolate2d");
-    179: UpsampleNearest1d => Tensor::upsample_nearest1d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op, NoKernel jvp(Composite) ir(Size1d "rivet.upsample_nearest1d");
-    180: UpsampleNearest2d => Tensor::upsample_nearest2d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op, NoKernel jvp(Composite) ir(Size2d "rivet.upsample_nearest2d");
-    181: Fold => Tensor::fold, Kernel, Fixed(1) -> Tensor [dim, output_size, step] => spatial_op, Structured jvp(Linear) ir(Fold "rivet.fold");
-    182: Fold2d => Tensor::fold2d, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options] => spatial_op, Structured jvp(Linear) ir(Fold2d "rivet.fold2d");
-    193: AvgPool2d => Tensor::avg_pool2d, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op, Structured jvp(Linear) ir(AvgPool "rivet.avg_pool2d");
-    194: AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured jvp(Linear) ir(Size2d "rivet.adaptive_avg_pool2d");
-    195: UpsampleBilinear2d => Tensor::upsample_bilinear2d, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op, NoKernel jvp(Composite) ir(Bilinear "rivet.upsample_bilinear2d");
-    196: GridSample2d => Tensor::grid_sample_2d, Kernel, Fixed(2) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Grid "rivet.grid_sample_2d");
-    197: Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv1d "rivet.conv1d");
-    198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv2d");
-    199: ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv1d "rivet.conv_transpose1d");
-    200: ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv_transpose2d");
+    175: MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(MaxPool "rivet.max_pool2d") lowering(StableHlo, cpu);
+    176: AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Size2d "rivet.adaptive_max_pool2d") lowering(HostFfi);
+    177: Interpolate1d => Tensor::interpolate1d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op, Structured jvp(Linear) ir(Resize1d "rivet.interpolate1d") lowering(HostFfi);
+    178: Interpolate2d => Tensor::interpolate2d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op, Structured jvp(Linear) ir(Resize2d "rivet.interpolate2d") lowering(HostFfi);
+    179: UpsampleNearest1d => Tensor::upsample_nearest1d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op, NoKernel jvp(Composite) ir(Size1d "rivet.upsample_nearest1d") lowering(HostFfi);
+    180: UpsampleNearest2d => Tensor::upsample_nearest2d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op, NoKernel jvp(Composite) ir(Size2d "rivet.upsample_nearest2d") lowering(HostFfi);
+    181: Fold => Tensor::fold, Kernel, Fixed(1) -> Tensor [dim, output_size, step] => spatial_op, Structured jvp(Linear) ir(Fold "rivet.fold") lowering(HostFfi);
+    182: Fold2d => Tensor::fold2d, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options] => spatial_op, Structured jvp(Linear) ir(Fold2d "rivet.fold2d") lowering(HostFfi);
+    193: AvgPool2d => Tensor::avg_pool2d, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op, Structured jvp(Linear) ir(AvgPool "rivet.avg_pool2d") lowering(Decomposition, cpu);
+    194: AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured jvp(Linear) ir(Size2d "rivet.adaptive_avg_pool2d") lowering(HostFfi);
+    195: UpsampleBilinear2d => Tensor::upsample_bilinear2d, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op, NoKernel jvp(Composite) ir(Bilinear "rivet.upsample_bilinear2d") lowering(HostFfi);
+    196: GridSample2d => Tensor::grid_sample_2d, Kernel, Fixed(2) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Grid "rivet.grid_sample_2d") lowering(HostFfi);
+    197: Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv1d "rivet.conv1d") lowering(StableHlo, cpu);
+    198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv2d") lowering(StableHlo, cpu);
+    199: ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv1d "rivet.conv_transpose1d") lowering(Decomposition, cpu);
+    200: ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv_transpose2d") lowering(Decomposition, cpu);
 }
 
 mod options;

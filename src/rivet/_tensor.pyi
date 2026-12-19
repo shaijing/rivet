@@ -572,7 +572,16 @@ class _OpSchema(TypedDict):
     ]
     parameters: list[str]
 
+type _LoweringStrategy = Literal["stablehlo", "decomposition", "host_ffi", "vendor_ffi"]
+type _LoweringRule = (
+    _LoweringStrategy
+    | Literal[
+        "vendor_or_stablehlo", "integer_host", "integer_host_decomposition", "precise"
+    ]
+)
+
 class _OpInfo(_OpSchema):
+    lowering_rule: _LoweringRule | None
     name: _OpId
     aliases: list[_OpAlias]
     supported_dtypes: list[str]
@@ -609,7 +618,18 @@ class Primitive:
     @property
     def name(self) -> _OpId: ...
     @property
-    def ir_kind(self) -> Literal["direct", "capture", "composite", "unsupported", "effectful"]: ...
+    def ir_kind(
+        self,
+    ) -> Literal["direct", "capture", "composite", "unsupported", "effectful"]: ...
+    @property
+    def lowering_rule(self) -> _LoweringRule | None: ...
+    def lowering_strategy(
+        self,
+        *,
+        target: Literal["cpu", "cuda", "portable"] = "cpu",
+        dtype: str = "float32",
+        eager: bool = False,
+    ) -> _LoweringStrategy | None: ...
     @property
     def jet_kind(self) -> Literal[
         "independent", "zero", "linear", "bilinear", "composite", "recurrence", "non_differentiable"
