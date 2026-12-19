@@ -1001,3 +1001,21 @@ def test_raw_stablehlo_requires_concrete_operands():
     raw = client.compile_stablehlo(rv.make_ir(lambda t: t.square(), x).stablehlo_ir())
     with pytest.raises((ValueError, RuntimeError), match="concrete tensor"):
         client.jit(lambda t: raw(t))(x)
+
+
+def test_block_until_ready_returns_original_outputs():
+    client = rv.XlaClient.cpu()
+    host = rv.Tensor.from_numpy(np.arange(4096, dtype=np.float32).reshape(64, 64))
+    x = host.to_device("xla:cpu")
+    step = client.jit(lambda t: (t.square(), t + t))
+    outputs = step(x)
+    view = outputs[0].t()
+    group = [view, x.square(), host, outputs[1], view]
+    before = client.thread_execute_count()
+    for value in (group, outputs, [], (), [view], view, host):
+        assert rv.block_until_ready(value) is value
+    assert client.thread_execute_count() == before
+    assert all(t.is_ready() for t in group)
+    np.testing.assert_array_equal(view.cpu().numpy(), host.numpy().T ** 2)
+    with pytest.raises(TypeError):
+        rv.block_until_ready([x, None])

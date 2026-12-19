@@ -144,3 +144,21 @@ fn outer_jit_inlines_compiled_stages_into_one_execute() -> Result<()> {
     assert_eq!(results.len(), 2);
     Ok(())
 }
+
+#[test]
+fn batch_wait_preserves_views_and_independent_outputs() -> Result<()> {
+    let client = XlaClient::cpu()?;
+    let x = Tensor::from_slice(&[2f32; 4096], (64, 64), client.device())?;
+    let step = client.jit(|xs| xs[0].square());
+    let first = step.call(std::slice::from_ref(&x))?;
+    let second = step.call(&[x])?;
+    let outputs = [first.t()?, second, first];
+    let before = XlaClient::thread_execute_count();
+    Tensor::block_until_ready_many(&[])?;
+    Tensor::block_until_ready_many(&outputs)?;
+    assert_eq!(XlaClient::thread_execute_count(), before);
+    for output in &outputs {
+        assert!(output.is_ready()?);
+    }
+    Ok(())
+}

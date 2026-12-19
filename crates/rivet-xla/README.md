@@ -591,7 +591,23 @@ Across calls, use explicit donation for state that your code owns.
 its producer and reports deferred errors without copying data to the host.
 In Python it returns the same object. Use `client.synchronize()` to wait for
 all earlier launches on that PJRT device, including results already dropped.
-For timing, wait on the last output before stopping the clock.
+For independent submissions, use `rv.block_until_ready(outputs)` before
+stopping the clock. It accepts a tensor or flat tuple/list of tensors
+and returns the original object. In Rust use
+`Tensor::block_until_ready_many(&outputs)?`. The group wait checks every
+producer, including views, and reports the first error in input order.
+It does not drain unrelated PJRT work. Waiting on the last output alone
+suffices only when it depends on every earlier result.
+
+```python
+outputs = [step(x) for x in inputs]
+rv.block_until_ready(outputs)
+```
+
+To compare batch waits with a Python loop, run
+`bench/profile_pjrt_fences.py --dispatch async --depths 16 --wait batch`
+and repeat with `--wait loop`. The default `--wait device` drops each result
+immediately and measures a device barrier instead.
 
 By default all inputs remain usable. To let XLA overwrite a buffer, pass
 its zero-based index in `donate_argnums` on a JIT or compiled executable.

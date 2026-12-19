@@ -24,18 +24,59 @@ fn error(err: xla::Error) -> PyErr {
 #[pyclass(module = "rivet")]
 struct XlaBuffer(xla::XlaBuffer);
 
+fn wait_tensor(py: Python<'_>, tensor: &rivet_core::Tensor) -> PyResult<()> {
+    // Only detach when a wait can actually block. Other backends may
+    // support synchronization without supporting a producer readiness poll.
+    if matches!(tensor.device(), rivet_core::Device::Xla(_))
+        && tensor.is_ready().map_err(input_error)?
+    {
+        return Ok(());
+    }
+    py.detach(|| tensor.block_until_ready())
+        .map_err(input_error)
+}
+
+/// Wait for a tensor or flat list/tuple of tensors and return the same object.
+#[pyfunction]
+fn block_until_ready<'py>(outputs: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let py = outputs.py();
+    if let Ok(tensor) = outputs.cast::<PyTensor>() {
+        wait_tensor(py, &tensor.get().inner)?;
+    } else {
+        // Only retain pending producers across GIL release. Keep errors
+        // in order so the Rust group wait observes every producer.
+        let mut pending = Vec::new();
+        let mut visit = |item: Bound<'py, PyAny>| -> PyResult<()> {
+            let tensor = &item.cast::<PyTensor>()?.get().inner;
+            if !matches!(tensor.is_ready(), Ok(true)) {
+                pending.push(tensor.clone());
+            }
+            Ok(())
+        };
+        if let Ok(tuple) = outputs.cast::<PyTuple>() {
+            tuple.iter().try_for_each(&mut visit)?;
+        } else {
+            outputs.cast::<PyList>()?.iter().try_for_each(visit)?;
+        }
+        if !pending.is_empty() {
+            py.detach(|| rivet_core::Tensor::block_until_ready_many(&pending))
+                .map_err(input_error)?;
+        }
+    }
+    Ok(outputs.clone())
+}
+
 #[pymethods]
 impl PyTensor {
-    fn is_ready(&self, py: Python<'_>) -> PyResult<bool> {
-        py.detach(|| self.inner.is_ready()).map_err(input_error)
+    fn is_ready(&self) -> PyResult<bool> {
+        self.inner.is_ready().map_err(input_error)
     }
 
     fn block_until_ready<'py>(
         slf: PyRef<'py, Self>,
         py: Python<'py>,
     ) -> PyResult<PyRef<'py, Self>> {
-        let x = slf.inner.clone();
-        py.detach(|| x.block_until_ready()).map_err(input_error)?;
+        wait_tensor(py, &slf.inner)?;
         Ok(slf)
     }
 
@@ -61,7 +102,9 @@ impl XlaBuffer {
         py: Python<'py>,
     ) -> PyResult<PyRef<'py, Self>> {
         let x = &slf.0;
-        py.detach(|| x.block_until_ready()).map_err(error)?;
+        if !x.is_ready().map_err(error)? {
+            py.detach(|| x.block_until_ready()).map_err(error)?;
+        }
         Ok(slf)
     }
 
@@ -482,6 +525,7 @@ fn jit(f: &Bound<'_, PyAny>) -> PyResult<Jit> {
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(jit, m)?)?;
+    m.add_function(wrap_pyfunction!(block_until_ready, m)?)?;
     m.add_class::<XlaBuffer>()?;
     m.add_class::<Jit>()?;
     m.add_class::<CacheInfo>()?;

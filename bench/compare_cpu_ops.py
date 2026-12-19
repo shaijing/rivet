@@ -163,6 +163,9 @@ def worker(options):
     else:
         name = "rivet_native_cpu"
     upload, wait, download, version = backend(name, options.threads)
+    if name == "rivet_xla_cpu" and options.dispatch_only:
+        # Match jax.block_until_ready without draining unrelated launches.
+        wait = rv.block_until_ready
     if name == "rivet_native_cpu":
         from rivet import _rivet
 

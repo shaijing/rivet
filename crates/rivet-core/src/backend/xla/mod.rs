@@ -250,6 +250,17 @@ impl Tensor {
         self.synchronize()
     }
 
+    /// Wait for the supplied producers without a PJRT device barrier.
+    /// Visit the newest output first to avoid waking on each link of a chain.
+    /// Finish all waits and report the first error in input order.
+    pub fn block_until_ready_many(outputs: &[Tensor]) -> Result<()> {
+        let mut result = Ok(());
+        for output in outputs.iter().rev() {
+            result = output.block_until_ready().and(result);
+        }
+        result
+    }
+
     /// Share a PJRT allocation without downloading it.
     pub fn from_pjrt_buffer(buffer: PjrtBuffer) -> Result<Self> {
         let shape = buffer.spec().dims.clone().into();
