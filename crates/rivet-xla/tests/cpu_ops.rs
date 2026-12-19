@@ -126,3 +126,31 @@ fn explicit_state_drives_value_specialization() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn cpu_composed_graph_uses_standard_ops() -> Result<()> {
+    let client = XlaClient::cpu()?;
+    let x = Tensor::from_vec(vec![1f32, 2., 3., 4., 5., 6.], (2, 3), client.device())?;
+    let p = make_ir(
+        |xs| {
+            let x = &xs[0];
+            Ok(vec![
+                x.gram(false)?,
+                x.layer_norm(&[3], None, None, 1e-7)?,
+                x.rfft(-1, None, rivet_core::FftNorm::Backward)?,
+            ])
+        },
+        std::slice::from_ref(x.spec()),
+    )?;
+    let module = p.stablehlo_ir_with(rivet_core::LoweringContext::for_location(Device::Cpu))?;
+    for op in ["stablehlo.dot_general", "stablehlo.reduce", "stablehlo.fft"] {
+        assert!(module.contains(op), "missing {op}");
+    }
+    assert!(!module.contains("custom_call"));
+    let ys = client.compile_stablehlo(&module)?.run(&[x])?;
+    assert_eq!(ys[0].to_vec::<f32>()?, [14., 32., 32., 77.]);
+    let norm = ys[1].to_vec::<f32>()?;
+    assert!((norm[0] + 1.5f32.sqrt()).abs() < 1e-6);
+    assert_eq!(ys[2].to_vec::<f32>()?[0], 6.);
+    Ok(())
+}

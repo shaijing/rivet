@@ -213,10 +213,16 @@ In Python, `program.stablehlo_ir(target="cpu")` accepts `"cpu"`, `"cuda"`
 or `"portable"`. Eager PJRT operations and JIT choose the execution target
 automatically. Compiling exported text preserves its original lowering.
 
-CPU programs use ordinary StableHLO operations for concatenation,
-splitting, strided slicing, repeats, rolls, mask logic and reductions.
-Other operations, including `conv2d`, `topk`, `einsum`, `fft`, `layer_norm`
-and `solve`, use the registered `rivet_cpu_kernel_v1` custom call.
+CPU lowering prefers standard StableHLO. Convolutions use `convolution`,
+pooling uses `reduce_window`, contractions use `dot_general` and Fourier
+transforms use `fft`. Rivet composes these and simpler operations for
+transposed convolutions, STFT, scaled matrix updates, layer and RMS
+normalization, masked reductions and NaN-aware reductions. These graphs
+can be compiled without calling back into Rivet for each operation.
+
+Operations such as `topk`, `einsum` and `solve` still use the registered
+`rivet_cpu_kernel_v1` custom call on CPU. Integer division, rounding and
+means also retain CPU handlers for exact integer behavior and errors.
 Its configuration stores the primitive name and typed parameters. The
 handler copies row-major operands into owned host scratch storage, invokes
 the Rust kernel inside the callback and checks each output shape and dtype before copying

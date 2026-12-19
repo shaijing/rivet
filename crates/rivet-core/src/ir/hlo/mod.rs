@@ -282,6 +282,8 @@ impl FrozenProgram {
                 | OpId::ArgMax
                 | OpId::ArgMin
                 | OpId::ArgMaxKeepdim
+                | OpId::MinWithIndices
+                | OpId::MaxWithIndices
                 | OpId::ArgMinKeepdim
                 | OpId::Norm => {
                     b.statistics(step, args[0], spec, &shapes[step.inputs[0]], types[i])?
@@ -450,6 +452,85 @@ impl Lower<'_> {
         };
         let float = d.is_float();
         Ok(match s.op {
+            Conv1d | ConvTranspose1d => {
+                let OpParams::Conv1d { options } = &s.params else {
+                    return Err(unsupported());
+                };
+                self.convolution(args, shape(1), out, d, options, s.op == ConvTranspose1d)?
+            }
+            Conv2d | ConvTranspose2d => {
+                let OpParams::Conv2d { options } = &s.params else {
+                    return Err(unsupported());
+                };
+                self.convolution(args, shape(1), out, d, options, s.op == ConvTranspose2d)?
+            }
+            Pad | PadConstant | PadWithSame => self.padding(x, input, d, ty, &s.params)?,
+            Fft | FftComplex | Ifft | Rfft | Irfft => {
+                self.spectral(s.op, &s.params, x, input, out, d)?
+            }
+            Stft => self.stft(s, args, shapes, d, ty)?,
+            NanToNum => self.nan_to_num(x, d, &s.params)?,
+            RoundTo if float => {
+                let OpParams::Decimals(n) = s.params else {
+                    return Err(unsupported());
+                };
+                self.round_to(x, input, d, n)?
+            }
+            NanSum | NanMax | NanMin | MaskedSum => self.filtered_reduce(s, args, specs, ty)?,
+            MaskedMean | NanMean if float => self.filtered_reduce(s, args, specs, ty)?,
+            LayerNorm | RmsNorm if float => self.feature_norm(s, args, shapes, ty)?,
+            VectorNorm | Normalize | CosineSimilarity if float => {
+                self.vector_op(s, args, specs, shapes, ty)?
+            }
+            SliceScatter | SliceScatter0 => {
+                let (axis, start) = match s.params {
+                    OpParams::SliceScatter { dim, start } => {
+                        (crate::tensor::resolve_axis(dim, rank)?, start)
+                    }
+                    OpParams::Index(i) => (0, i),
+                    _ => return Err(unsupported()),
+                };
+                let scalar = tensor(self.ctx, &[], ElementType::I64);
+                let zero = self.splat(scalar, 0);
+                let mut starts = vec![zero; rank];
+                starts[axis] = self.splat(scalar, start as u64);
+                emit!(self, DynamicUpdateSliceOp, x, args[1], starts, ty)
+            }
+            Diag | Diagonal | Trace => self.diagonal(s, x, spec, ty)?,
+            CartesianGrid => {
+                let xy = matches!(s.params, OpParams::GridIndexing(crate::GridIndexing::XY))
+                    && args.len() > 1;
+                let mut dims = out.clone();
+                dims[args.len()] = 1;
+                let item = tensor(self.ctx, &dims, element(d));
+                let parts = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &arg)| {
+                        let axis = if xy && i < 2 { 1 - i } else { i };
+                        emit!(self, BroadcastInDimOp, arg, item, vec![axis])
+                    })
+                    .collect();
+                emit!(self, ConcatenateOp, parts, ty, args.len())
+            }
+            Cross => {
+                let OpParams::Dim(dim) = s.params else {
+                    return Err(unsupported());
+                };
+                let axis = crate::tensor::resolve_axis(dim, out.len())?;
+                let a = self.broadcast(x, input, out, d)?;
+                let b = self.broadcast(args[1], shape(1), out, d)?;
+                let mut rotate = |v, start| {
+                    let tail = self.range(v, out, axis, start, 3, d);
+                    let head = self.range(v, out, axis, 0, start, d);
+                    emit!(self, ConcatenateOp, vec![tail, head], ty, axis)
+                };
+                let (a1, a2, b1, b2) = (rotate(a, 1), rotate(a, 2), rotate(b, 1), rotate(b, 2));
+                let p = emit!(self, MultiplyOp, a1, b2, ty);
+                let q = emit!(self, MultiplyOp, a2, b1, ty);
+                emit!(self, SubtractOp, p, q, ty)
+            }
+            MaxPool2d | AvgPool2d => self.pool(x, &s.params, d, out, ty)?,
             Cholesky => emit!(self, CholeskyOp, x, ty, true),
             Tril | Triu => {
                 let OpParams::Offset(offset) = s.params else {
@@ -676,14 +757,14 @@ impl Lower<'_> {
                     OpParams::Clamp { min, max } => {
                         let lo = scalar(self, min)?;
                         let hi = scalar(self, max)?;
-                        let v = emit!(self, MaximumOp, x, lo, ty);
-                        emit!(self, MinimumOp, v, hi, ty)
+                        let v = self.extreme(x, lo, d, false)?;
+                        self.extreme(v, hi, d, true)?
                     }
                     OpParams::Scalar(v) => {
                         let y = scalar(self, v)?;
                         match s.op {
-                            ClampMin => emit!(self, MaximumOp, x, y, ty),
-                            ClampMax => emit!(self, MinimumOp, x, y, ty),
+                            ClampMin => self.extreme(x, y, d, false)?,
+                            ClampMax => self.extreme(x, y, d, true)?,
                             RsubScalar => emit!(self, SubtractOp, y, x, ty),
                             RdivScalar if float => emit!(self, DivideOp, y, x, ty),
                             _ => return Err(unsupported()),
@@ -717,27 +798,13 @@ impl Lower<'_> {
                 }
                 emit!(self, TransposeOp, x, ty, p)
             }
-            Matmul | BroadcastMatmul | Mv | Dot => {
-                let batch = out.len().saturating_sub(2);
-                let mut pair = [x, args[1]];
-                if batch > 0 {
-                    for (i, v) in pair.iter_mut().enumerate() {
-                        let a = shape(i);
-                        let target = [&out[..batch], &a[a.len() - 2..]].concat();
-                        *v = self.broadcast(*v, a, &target, d)?;
-                    }
-                }
-                let dims = DotDimensionNumbersAttr {
-                    lhs_batching_dimensions: (0..batch as i64).collect(),
-                    rhs_batching_dimensions: (0..batch as i64).collect(),
-                    lhs_contracting_dimensions: vec![if s.op == Dot {
-                        0
-                    } else {
-                        batch as i64 + 1
-                    }],
-                    rhs_contracting_dimensions: vec![batch as i64],
-                };
-                emit!(self, DotGeneralOp, pair[0], pair[1], ty, dims)
+            Matmul | BroadcastMatmul | Mv | Dot | Gram | Addmm | Addmv | Addr | Baddbmm
+            | Addbmm | MatrixCopy | BatchMv | BatchAddmv | Tensordot | TensordotAxes => {
+                self.product(s, args, shapes, d, ty)?
+            }
+            NormL1 => {
+                let abs = emit!(self, AbsOp, x, x.get_type(self.ctx));
+                self.reduce(abs, input, d, &(0..rank).collect::<Vec<_>>(), Sum)?
             }
             ZerosLike => self.splat(ty, 0),
             OnesLike => self.number(ty, d, 1.),
@@ -776,7 +843,6 @@ impl Lower<'_> {
                 }
             }
             Neg => emit!(self, NegateOp, x, ty),
-            Abs if matches!(d, DType::U8 | DType::U32) => x,
             Abs => emit!(self, AbsOp, x, ty),
             Ceil => emit!(self, CeilOp, x, ty),
             Floor => emit!(self, FloorOp, x, ty),
@@ -789,24 +855,30 @@ impl Lower<'_> {
                 let one = self.number(ty, d, 1.);
                 emit!(self, DivideOp, one, x, ty)
             }
-            Silu => {
-                let y = emit!(self, LogisticOp, x, ty);
-                emit!(self, MultiplyOp, x, y, ty)
-            }
-            Gelu if float => {
-                let half = self.number(ty, d, 0.5);
-                let one = self.number(ty, d, 1.);
-                let c = self.number(ty, d, 0.044715);
-                let k = self.number(ty, d, std::f64::consts::FRAC_2_PI.sqrt());
-                let sq = emit!(self, MultiplyOp, x, x, ty);
-                let t = emit!(self, MultiplyOp, sq, c, ty);
-                let t = emit!(self, AddOp, t, one, ty);
-                let kx = emit!(self, MultiplyOp, x, k, ty);
-                let t = emit!(self, MultiplyOp, t, kx, ty);
-                let t = emit!(self, TanhOp, t, ty);
-                let t = emit!(self, AddOp, t, one, ty);
-                let h = emit!(self, MultiplyOp, x, half, ty);
-                emit!(self, MultiplyOp, h, t, ty)
+            Silu | Gelu if float => {
+                let result = if s.op == Silu {
+                    let y = emit!(self, LogisticOp, x, ty);
+                    emit!(self, MultiplyOp, x, y, ty)
+                } else {
+                    let half = self.number(ty, d, 0.5);
+                    let one = self.number(ty, d, 1.);
+                    let c = self.number(ty, d, 0.044715);
+                    let k = self.number(ty, d, std::f64::consts::FRAC_2_PI.sqrt());
+                    let sq = emit!(self, MultiplyOp, x, x, ty);
+                    let t = emit!(self, MultiplyOp, sq, c, ty);
+                    let t = emit!(self, AddOp, t, one, ty);
+                    let kx = emit!(self, MultiplyOp, x, k, ty);
+                    let t = emit!(self, MultiplyOp, t, kx, ty);
+                    let t = emit!(self, TanhOp, t, ty);
+                    let t = emit!(self, AddOp, t, one, ty);
+                    let h = emit!(self, MultiplyOp, x, half, ty);
+                    emit!(self, MultiplyOp, h, t, ty)
+                };
+                // The limit at negative infinity is zero, not -inf * 0.
+                let neg_inf = self.number(ty, d, f64::NEG_INFINITY);
+                let at_limit = self.cmp(x, neg_inf, d, Dir::Eq)?;
+                let zero = self.number(ty, d, -0.);
+                emit!(self, SelectOp, at_limit, zero, result, ty)
             }
             Affine if float => {
                 let OpParams::Affine { mul, add } = s.params else {
@@ -833,8 +905,8 @@ impl Lower<'_> {
                     Sub | SubScalar | BroadcastSub => emit!(self, SubtractOp, x, y, ty),
                     Mul | MulScalar | BroadcastMul => emit!(self, MultiplyOp, x, y, ty),
                     Div | DivScalar | BroadcastDiv if float => emit!(self, DivideOp, x, y, ty),
-                    Minimum | MinimumScalar | BroadcastMinimum => emit!(self, MinimumOp, x, y, ty),
-                    Maximum | MaximumScalar | BroadcastMaximum => emit!(self, MaximumOp, x, y, ty),
+                    Minimum | MinimumScalar | BroadcastMinimum => self.extreme(x, y, d, true)?,
+                    Maximum | MaximumScalar | BroadcastMaximum => self.extreme(x, y, d, false)?,
                     Pow | Powf | BroadcastPow => emit!(self, PowerOp, x, y, ty),
                     Atan2 | Atan2Scalar => emit!(self, Atan2Op, x, y, ty),
                     _ => return Err(unsupported()),
@@ -883,6 +955,14 @@ impl Lower<'_> {
                 let is_true = self.cmp(v, zero, d, Dir::Ne)?;
                 let v = emit!(self, ConvertOp, is_true, v.get_type(self.ctx));
                 emit!(self, ReshapeOp, v, ty)
+            }
+            IsClose if float => {
+                let a = self.broadcast(x, input, out, d)?;
+                let b = self.broadcast(args[1], shape(1), out, d)?;
+                let a = self.wide(a, out);
+                let b = self.wide(b, out);
+                let close = self.close_mask(a, b, &s.params)?;
+                emit!(self, ConvertOp, close, ty)
             }
             IsNan | IsInf | IsFinite | ToMask => {
                 let t = x.get_type(self.ctx);
@@ -1036,6 +1116,16 @@ impl Lower<'_> {
         );
         let block = BasicBlock::new(self.ctx, None, vec![scalar, scalar]);
         block.insert_at_back(op.reducer_region(self.ctx), self.ctx);
+        self.reducer_body(block, scalar, d, kind)?;
+        Ok(self.push(op))
+    }
+    fn reducer_body(
+        &mut self,
+        block: Ptr<BasicBlock>,
+        scalar: TypeHandle,
+        d: DType,
+        kind: OpId,
+    ) -> Result<()> {
         let a = block.deref(self.ctx).get_argument(0);
         let b = block.deref(self.ctx).get_argument(1);
         let mut inner = Lower {
@@ -1061,7 +1151,7 @@ impl Lower<'_> {
         ReturnOp::new(self.ctx, y)
             .get_operation()
             .insert_at_back(block, self.ctx);
-        Ok(self.push(op))
+        Ok(())
     }
 }
 
@@ -1070,4 +1160,9 @@ pub(crate) use view::view_module;
 
 mod linalg;
 mod math;
+mod normalization;
 mod reduction;
+mod spatial;
+mod spectral;
+
+mod products;

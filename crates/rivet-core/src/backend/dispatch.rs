@@ -53,12 +53,7 @@ where
             if device.is_host_accessible()
                 && matches!(
                     id,
-                    crate::OpId::Stack
-                        | crate::OpId::Cat
-                        | crate::OpId::Einsum
-                        | crate::OpId::Clamp
-                        | crate::OpId::ClampMin
-                        | crate::OpId::ClampMax
+                    crate::OpId::Stack | crate::OpId::Cat | crate::OpId::Einsum
                 )
             {
                 return self.eager(inputs, params);

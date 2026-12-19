@@ -351,3 +351,195 @@ const ERFCX32: &[f64] = &[
     -0.6348369507812336,
     1.489208648368954,
 ];
+
+impl Lower<'_> {
+    pub(super) fn nan_to_num(&mut self, x: Value, d: DType, p: &OpParams) -> Result<Value> {
+        if d.is_int() {
+            return Ok(x);
+        }
+        let OpParams::NanToNum {
+            nan,
+            posinf,
+            neginf,
+        } = *p
+        else {
+            return Err(invalid("expected nan_to_num parameters"));
+        };
+        let max = match d {
+            DType::BF16 => bf16::MAX.to_f64(),
+            DType::F16 => f16::MAX.to_f64(),
+            DType::F32 => f32::MAX as f64,
+            _ => f64::MAX,
+        };
+        let ty = x.get_type(self.ctx);
+        let isnan = self.cmp(x, x, d, Dir::Ne)?;
+        let fill = self.number(ty, d, nan);
+        let mut y = emit!(self, SelectOp, isnan, fill, x, ty);
+        for (v, replacement) in [
+            (f64::INFINITY, posinf.unwrap_or(max)),
+            (f64::NEG_INFINITY, neginf.unwrap_or(-max)),
+        ] {
+            let inf = self.number(ty, d, v);
+            let hit = self.cmp(x, inf, d, Dir::Eq)?;
+            let fill = self.number(ty, d, replacement);
+            y = emit!(self, SelectOp, hit, fill, y, ty);
+        }
+        Ok(y)
+    }
+
+    pub(super) fn round_to(
+        &mut self,
+        x: Value,
+        input: &[i64],
+        d: DType,
+        decimals: i32,
+    ) -> Result<Value> {
+        let work = if d == DType::F64 { d } else { DType::F32 };
+        let limit = if work == DType::F64 {
+            f64::MAX_10_EXP
+        } else {
+            f32::MAX_10_EXP
+        };
+        if decimals.unsigned_abs() > limit as u32 {
+            return Err(Error::InvalidDecimals { decimals, dtype: d });
+        }
+        let ty = tensor(self.ctx, input, element(work));
+        let original = x.get_type(self.ctx);
+        let v = if d == work {
+            x
+        } else {
+            emit!(self, ConvertOp, x, ty)
+        };
+        let scale = if work == DType::F64 {
+            10f64.powi(decimals.abs())
+        } else {
+            10f32.powi(decimals.abs()) as f64
+        };
+        let factor = self.number(ty, work, scale);
+        let scaled = if decimals >= 0 {
+            emit!(self, MultiplyOp, v, factor, ty)
+        } else {
+            emit!(self, DivideOp, v, factor, ty)
+        };
+        let rounded = emit!(self, RoundNearestEvenOp, scaled, ty);
+        let y = if decimals >= 0 {
+            let abs = emit!(self, AbsOp, scaled, ty);
+            let inf = self.number(ty, work, f64::INFINITY);
+            let finite = self.cmp(abs, inf, work, Dir::Lt)?;
+            let result = emit!(self, DivideOp, rounded, factor, ty);
+            emit!(self, SelectOp, finite, result, v, ty)
+        } else {
+            emit!(self, MultiplyOp, rounded, factor, ty)
+        };
+        Ok(if d == work {
+            y
+        } else {
+            emit!(self, ConvertOp, y, original)
+        })
+    }
+}
+
+impl Lower<'_> {
+    // Rivet ignores one NaN and orders signed zeros. The raw StableHLO
+    // min/max propagates NaNs, so select the non-NaN operand explicitly.
+    pub(super) fn extreme(&mut self, a: Value, b: Value, d: DType, min: bool) -> Result<Value> {
+        let t = a.get_type(self.ctx);
+        let result = if min {
+            emit!(self, MinimumOp, a, b, t)
+        } else {
+            emit!(self, MaximumOp, a, b, t)
+        };
+        if d.is_int() {
+            return Ok(result);
+        }
+        // Vectorized CPU min/max can choose either input for a zero tie.
+        // OR preserves a negative sign for min, AND preserves a positive sign for max.
+        let dims = t
+            .deref(self.ctx)
+            .downcast_ref::<TensorType>()
+            .expect("ranked tensor")
+            .dimensions
+            .clone();
+        let int = tensor(
+            self.ctx,
+            &dims,
+            match d {
+                DType::F64 => ElementType::I64,
+                DType::F32 => ElementType::I32,
+                _ => ElementType::I16,
+            },
+        );
+        let left = emit!(self, BitcastConvertOp, a, int);
+        let right = emit!(self, BitcastConvertOp, b, int);
+        let bits = if min {
+            emit!(self, OrOp, left, right, int)
+        } else {
+            emit!(self, AndOp, left, right, int)
+        };
+        let tie = emit!(self, BitcastConvertOp, bits, t);
+        let equal = self.cmp(a, b, d, Dir::Eq)?;
+        let result = emit!(self, SelectOp, equal, tie, result, t);
+        let bad_a = self.cmp(a, a, d, Dir::Ne)?;
+        let bad_b = self.cmp(b, b, d, Dir::Ne)?;
+        let y = emit!(self, SelectOp, bad_b, a, result, t);
+        Ok(emit!(self, SelectOp, bad_a, b, y, t))
+    }
+}
+
+impl Lower<'_> {
+    pub(super) fn close_mask(&mut self, a: Value, b: Value, params: &OpParams) -> Result<Value> {
+        use DType::F64;
+        let OpParams::Close {
+            rtol,
+            atol,
+            equal_nan,
+        } = *params
+        else {
+            return Err(invalid("expected comparison tolerances"));
+        };
+        if !rtol.is_finite() || !atol.is_finite() || rtol < 0. || atol < 0. {
+            return Err(Error::InvalidTolerance);
+        }
+        let t = a.get_type(self.ctx);
+        let exact = self.cmp(a, b, F64, Dir::Eq)?;
+        let pred = exact.get_type(self.ctx);
+        let inf = self.number(t, F64, f64::INFINITY);
+        let abs_a = emit!(self, AbsOp, a, t);
+        let abs_b = emit!(self, AbsOp, b, t);
+        let finite_a = self.cmp(abs_a, inf, F64, Dir::Lt)?;
+        let finite_b = self.cmp(abs_b, inf, F64, Dir::Lt)?;
+        let finite = emit!(self, AndOp, finite_a, finite_b, pred);
+        let delta = emit!(self, SubtractOp, a, b, t);
+        let diff = emit!(self, AbsOp, delta, t);
+        let abs_tol = self.number(t, F64, atol);
+        let rel_tol = self.number(t, F64, rtol);
+        let rel = emit!(self, MultiplyOp, abs_b, rel_tol, t);
+        let limit = emit!(self, AddOp, abs_tol, rel, t);
+        let mut close = self.cmp(diff, limit, F64, Dir::Le)?;
+        // Opposite finite extremes can overflow both sides. Compare at half scale.
+        if rtol > 0. {
+            let diff_inf = self.cmp(diff, inf, F64, Dir::Eq)?;
+            let limit_inf = self.cmp(limit, inf, F64, Dir::Eq)?;
+            let overflow = emit!(self, AndOp, diff_inf, limit_inf, pred);
+            let half = self.number(t, F64, 0.5);
+            let left = emit!(self, MultiplyOp, a, half, t);
+            let right = emit!(self, MultiplyOp, b, half, t);
+            let delta = emit!(self, SubtractOp, left, right, t);
+            let diff = emit!(self, AbsOp, delta, t);
+            let mag = emit!(self, AbsOp, right, t);
+            let rel = emit!(self, MultiplyOp, mag, rel_tol, t);
+            let base = self.number(t, F64, atol * 0.5);
+            let limit = emit!(self, AddOp, base, rel, t);
+            let scaled = self.cmp(diff, limit, F64, Dir::Le)?;
+            close = emit!(self, SelectOp, overflow, scaled, close, pred);
+        }
+        let mut result = emit!(self, SelectOp, finite, close, exact, pred);
+        if equal_nan {
+            let x_nan = self.cmp(a, a, F64, Dir::Ne)?;
+            let y_nan = self.cmp(b, b, F64, Dir::Ne)?;
+            let both = emit!(self, AndOp, x_nan, y_nan, pred);
+            result = emit!(self, OrOp, result, both, pred);
+        }
+        Ok(result)
+    }
+}

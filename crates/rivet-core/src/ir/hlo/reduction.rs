@@ -35,7 +35,13 @@ impl Lower<'_> {
         )
     }
 
-    fn expand_group(&mut self, x: Value, axes: &[usize], shape: &[i64], ty: TypeHandle) -> Value {
+    pub(super) fn expand_group(
+        &mut self,
+        x: Value,
+        axes: &[usize],
+        shape: &[i64],
+        ty: TypeHandle,
+    ) -> Value {
         let dims = (0..shape.len()).filter(|i| !axes.contains(i)).collect();
         emit!(self, BroadcastInDimOp, x, ty, dims)
     }
@@ -106,13 +112,14 @@ impl Lower<'_> {
         let ty = x.get_type(self.ctx);
         let mut second = None;
         let y = match s.op {
-            ArgMin | ArgMax | ArgMinKeepdim | ArgMaxKeepdim => {
-                let kind = if matches!(s.op, ArgMin | ArgMinKeepdim) {
+            ArgMin | ArgMax | ArgMinKeepdim | ArgMaxKeepdim | MinWithIndices | MaxWithIndices => {
+                let kind = if matches!(s.op, ArgMin | ArgMinKeepdim | MinWithIndices) {
                     Min
                 } else {
                     Max
                 };
                 let extreme = self.reduce(x, shape, d, axes, kind)?;
+                let value = extreme;
                 let extreme = self.expand_group(extreme, axes, shape, ty);
                 let mut matches = self.cmp(x, extreme, d, Dir::Eq)?;
                 if d.is_float() {
@@ -123,7 +130,20 @@ impl Lower<'_> {
                 let iota = emit!(self, IotaOp, indices, axes[0]);
                 let end = self.splat(indices, shape[axes[0]] as u64);
                 let candidates = emit!(self, SelectOp, matches, iota, end, indices);
-                self.reduce(candidates, shape, DType::I64, axes, Min)?
+                let index = self.reduce(candidates, shape, DType::I64, axes, Min)?;
+                if matches!(s.op, MinWithIndices | MaxWithIndices) {
+                    let dims = plan
+                        .shape
+                        .dims()
+                        .iter()
+                        .map(|&n| n as i64)
+                        .collect::<Vec<_>>();
+                    let ty = tensor(self.ctx, &dims, ElementType::I64);
+                    second = Some(emit!(self, ReshapeOp, index, ty));
+                    value
+                } else {
+                    index
+                }
             }
             Norm if d.is_float() => {
                 if shape.contains(&0) {
@@ -257,6 +277,109 @@ impl Lower<'_> {
             x = emit!(self, ConcatenateOp, vec![head, tail], ty, axis);
             step = step.saturating_mul(2);
         }
+        // The initial accumulator is +0, even for a lane beginning with -0.
+        if s.op == Cumsum && d.is_float() {
+            let zero = self.splat(ty, 0);
+            let is_zero = self.cmp(x, zero, d, Dir::Eq)?;
+            x = emit!(self, SelectOp, is_zero, zero, x, ty);
+        }
         Ok((x, index))
+    }
+}
+
+impl Lower<'_> {
+    // Exclude invalid elements before summing, including NaNs under a false mask.
+    pub(super) fn filtered_reduce(
+        &mut self,
+        s: &Step,
+        args: &[Value],
+        specs: &[TensorSpec],
+        out: TypeHandle,
+    ) -> Result<Value> {
+        let a = &specs[s.inputs[0]];
+        let d = a.dtype;
+        let mask = args.len() == 2;
+        let shape = if mask {
+            a.shape
+                .broadcast_shape_binary_op(&specs[s.inputs[1]].shape)?
+        } else {
+            a.shape.clone()
+        };
+        let plan = crate::tensor::ops::infer::reduction_plan(
+            s.op,
+            shape.dims(),
+            &s.params.infer_options(),
+        )?;
+        let axes = &plan.axes;
+        let dims: Vec<i64> = shape.dims().iter().map(|&v| v as i64).collect();
+        let x = self.broadcast(
+            args[0],
+            &a.dims().iter().map(|&v| v as i64).collect::<Vec<_>>(),
+            &dims,
+            d,
+        )?;
+        let kind = match s.op {
+            NanMin => Min,
+            NanMax => Max,
+            _ => Sum,
+        };
+        if !mask && d.is_int() {
+            let result = self.reduce(x, &dims, d, axes, kind)?;
+            return Ok(emit!(self, ReshapeOp, result, out));
+        }
+        let valid = if mask {
+            let b = &specs[s.inputs[1]];
+            let from = b.dims().iter().map(|&v| v as i64).collect::<Vec<_>>();
+            self.mask(args[1], &from, &dims)?
+        } else {
+            self.cmp(x, x, d, Dir::Eq)?
+        };
+        let mean = matches!(s.op, MaskedMean | NanMean);
+        let work = if mean || s.op == NanSum {
+            DType::F64
+        } else {
+            d
+        };
+        let ty = tensor(self.ctx, &dims, element(work));
+        let x = if work == d {
+            x
+        } else {
+            emit!(self, ConvertOp, x, ty)
+        };
+        let fill = self.identity(ty, work, kind);
+        let clean = emit!(self, SelectOp, valid, x, fill, ty);
+        let mut value = self.reduce(clean, &dims, work, axes, kind)?;
+        if mean || kind != Sum {
+            let ones = emit!(self, ConvertOp, valid, ty);
+            let count = self.reduce(ones, &dims, work, axes, Sum)?;
+            let t = count.get_type(self.ctx);
+            if mean {
+                let n = if mask {
+                    let one = self.number(t, work, 1.);
+                    emit!(self, MaximumOp, count, one, t)
+                } else {
+                    count
+                };
+                value = emit!(self, DivideOp, value, n, t);
+            } else {
+                let zero = self.splat(t, 0);
+                let empty = self.cmp(count, zero, work, Dir::Eq)?;
+                let nan = self.number(t, work, f64::NAN);
+                value = emit!(self, SelectOp, empty, nan, value, t);
+            }
+        }
+        if work != d {
+            let ty = tensor(
+                self.ctx,
+                &dims
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &n)| (!axes.contains(&i)).then_some(n))
+                    .collect::<Vec<_>>(),
+                element(d),
+            );
+            value = emit!(self, ConvertOp, value, ty);
+        }
+        Ok(emit!(self, ReshapeOp, value, out))
     }
 }

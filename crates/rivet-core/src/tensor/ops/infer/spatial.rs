@@ -59,6 +59,9 @@ fn window(
         left == right && len > 0,
         "expected symmetric padding and nonempty input",
     )?;
+    if pool {
+        c.require(left <= k / 2, "padding exceeds half the kernel")?;
+    }
     window_len(
         len,
         k,

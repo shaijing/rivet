@@ -3,12 +3,16 @@
 use crate::OpId;
 pub(crate) const CPU_KERNEL: &str = "rivet_cpu_kernel_v1";
 // Keep floating-point graphs on their existing StableHLO paths. Integer
-// division, powers, casts and statistics need native rounding and error handling.
+// division, powers, rounding and statistics need native rounding and error handling.
 fn integer_kernel(id: OpId) -> bool {
     use OpId::*;
     matches!(
         id,
         Div | DivScalar
+            | IsClose
+            | NanMean
+            | MaskedMean
+            | RoundTo
             | BroadcastDiv
             | RdivScalar
             | Remainder
@@ -39,7 +43,7 @@ fn integer_kernel(id: OpId) -> bool {
 }
 
 pub(crate) fn cpu_kernel(id: OpId, dtype: crate::DType) -> bool {
-    native_kernel(id) || (dtype.is_int() && integer_kernel(id))
+    custom_call_required(id) || (dtype.is_int() && integer_kernel(id))
 }
 
 // These eager operations have stricter rounding, signed-zero or domain
@@ -48,20 +52,7 @@ pub(crate) fn precise_kernel(id: OpId) -> bool {
     use OpId::*;
     matches!(
         id,
-        Minimum
-            | MinimumScalar
-            | BroadcastMinimum
-            | Maximum
-            | MaximumScalar
-            | BroadcastMaximum
-            | Silu
-            | Gelu
-            | GeluErf
-            | Powi
-            | Cumsum
-            | Dot
-            | Norm
-            | Var
+        Powi | Var
             | VarDims
             | VarKeepdim
             | VarWithCorrection
@@ -76,7 +67,7 @@ pub(crate) fn precise_kernel(id: OpId) -> bool {
     )
 }
 
-fn native_kernel(id: OpId) -> bool {
+fn custom_call_required(id: OpId) -> bool {
     use OpId::*;
     matches!(
         id,
@@ -93,61 +84,35 @@ fn native_kernel(id: OpId) -> bool {
             | SelectAssign
             | AdvancedIndex
             | RepeatInterleaveCounts
-            | Tensordot
             | Einsum
-            | LayerNorm
-            | RmsNorm
-            | TensordotAxes
             | Histogram
             | UniqueWithCounts
             | BinCount
-            | RoundTo
-            | CartesianGrid
             | IndexSelect
             | Gather
             | Scatter
             | ScatterAdd
             | IndexAdd
-            | SliceScatter
             | Embedding
-            | SliceScatter0
-            | NormL1
-            | Addmm
-            | Addmv
-            | Addr
-            | Gram
             | SymmetricMatmul
             | SymmetricMv
             | SymmetricRank1Update
             | SymmetricRank2Update
             | GramUpdate
             | SymmetricRank2kUpdate
-            | Baddbmm
-            | Addbmm
             | SymmetricMatmulWithSide
             | TriangularMatmul
             | TriangularMatmulWithOptions
             | TriangularMv
-            | MatrixCopy
-            | BatchMv
-            | BatchAddmv
             | Solve
             | Inv
             | Det
-            | Diag
-            | Trace
-            | Cross
-            | VectorNorm
-            | Normalize
-            | CosineSimilarity
             | Cov
             | OneHot
             | OneHotFill
             | MaskSelect
             | Argwhere
             | Nonzero
-            | NanToNum
-            | IsClose
             | OneHotAs
             | Argsort
             | Sort
@@ -155,29 +120,17 @@ fn native_kernel(id: OpId) -> bool {
             | TopK
             | TopKWithIndices
             | ArgTopK
-            | MinWithIndices
-            | MaxWithIndices
             | Median
             | MedianWithIndices
             | Quantile
             | Percentile
-            | NanMin
-            | NanMax
-            | NanSum
-            | NanMean
             | ArgsortLastDim
-            | Pad
             | StackPadded
-            | PadConstant
-            | PadWithSame
             | Quantize
             | QuantizeDynamic
             | Dequantize
             | PadSequence
-            | MaskedSum
-            | MaskedMean
             | LengthsToMask
-            | MaxPool2d
             | AdaptiveMaxPool2d
             | Interpolate1d
             | Interpolate2d
@@ -185,30 +138,65 @@ fn native_kernel(id: OpId) -> bool {
             | UpsampleNearest2d
             | Fold
             | Fold2d
-            | AvgPool2d
             | AdaptiveAvgPool2d
             | UpsampleBilinear2d
             | GridSample2d
-            | Conv1d
-            | Conv2d
-            | ConvTranspose1d
-            | ConvTranspose2d
-            | Fft
-            | FftComplex
-            | Ifft
-            | Rfft
-            | Irfft
-            | Stft
-            | Diagonal
     )
 }
 pub(crate) fn cpu_extension(id: OpId) -> bool {
     use OpId::*;
-    native_kernel(id)
+    custom_call_required(id)
         || integer_kernel(id)
         || matches!(
             id,
-            Neg | Abs
+            Conv1d
+                | Conv2d
+                | ConvTranspose1d
+                | ConvTranspose2d
+                | Pad
+                | PadConstant
+                | PadWithSame
+                | Tensordot
+                | TensordotAxes
+                | NormL1
+                | Gram
+                | Addmm
+                | Addmv
+                | Addr
+                | Baddbmm
+                | Addbmm
+                | MatrixCopy
+                | BatchMv
+                | BatchAddmv
+                | Fft
+                | FftComplex
+                | Ifft
+                | Rfft
+                | Irfft
+                | NanToNum
+                | NanSum
+                | NanMin
+                | NanMax
+                | MaskedSum
+                | MinWithIndices
+                | MaxWithIndices
+                | LayerNorm
+                | RmsNorm
+                | VectorNorm
+                | Normalize
+                | CosineSimilarity
+                | CartesianGrid
+                | Diagonal
+                | Diag
+                | Trace
+                | Cross
+                | SliceScatter
+                | SliceScatter0
+                | MaxPool2d
+                | AvgPool2d
+                | Stft
+                | Neg
+                | Abs
                 | Ceil
                 | Floor
                 | Round
@@ -261,4 +249,35 @@ pub(crate) fn cpu_extension(id: OpId) -> bool {
                 | MoveDim
                 | MoveDims
         )
+}
+
+#[test]
+fn floating_point_eager_ops_use_stablehlo() {
+    use OpId::*;
+    for id in [
+        Conv2d,
+        ConvTranspose1d,
+        Pad,
+        MaxPool2d,
+        Addmm,
+        Tensordot,
+        Fft,
+        Stft,
+        LayerNorm,
+        Normalize,
+        MaskedMean,
+        NanMean,
+        RoundTo,
+        Gelu,
+        Silu,
+        Dot,
+        Cumsum,
+        Norm,
+        Clamp,
+    ] {
+        assert!(
+            !cpu_kernel(id, crate::DType::F32) && !precise_kernel(id),
+            "{id}"
+        );
+    }
 }

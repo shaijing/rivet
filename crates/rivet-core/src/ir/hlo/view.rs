@@ -116,3 +116,101 @@ impl Lower<'_> {
         Ok(emit!(self, GatherOp, flat, offsets, out, dims, vec![1]))
     }
 }
+
+impl Lower<'_> {
+    pub(super) fn axis_slice(
+        &mut self,
+        x: Value,
+        d: DType,
+        axis: usize,
+        start: i64,
+        len: i64,
+    ) -> Value {
+        let dims = x
+            .get_type(self.ctx)
+            .deref(self.ctx)
+            .downcast_ref::<TensorType>()
+            .expect("ranked tensor")
+            .dimensions
+            .clone();
+        self.range(x, &dims, axis, start, start + len, d)
+    }
+}
+
+impl Lower<'_> {
+    pub(super) fn diagonal(
+        &mut self,
+        s: &Step,
+        x: Value,
+        spec: &TensorSpec,
+        out: TypeHandle,
+    ) -> Result<Value> {
+        let shape = spec.dims();
+        let d = spec.dtype;
+        let (offset, a, b) = match s.params {
+            OpParams::Diagonal { offset, dim1, dim2 } => (
+                offset,
+                crate::tensor::resolve_axis(dim1, shape.len())?,
+                crate::tensor::resolve_axis(dim2, shape.len())?,
+            ),
+            OpParams::Offset(offset) => (offset, 0, 1),
+            _ => return Err(invalid("expected diagonal axes")),
+        };
+        let row = if offset < 0 { offset.unsigned_abs() } else { 0 };
+        let col = if offset > 0 { offset as usize } else { 0 };
+        if shape.len() == 1 {
+            let n = shape[0];
+            if n == 0 {
+                return Ok(self.splat(out, 0));
+            }
+            let square = tensor(self.ctx, &[n as i64, n as i64], element(d));
+            let values = emit!(self, BroadcastInDimOp, x, square, vec![0]);
+            let indices = tensor(self.ctx, &[n as i64, n as i64], ElementType::I64);
+            let i = emit!(self, IotaOp, indices, 0);
+            let j = emit!(self, IotaOp, indices, 1);
+            let mask = self.cmp(i, j, DType::I64, Dir::Eq)?;
+            let zero = self.splat(square, 0);
+            let y = emit!(self, SelectOp, mask, values, zero, square);
+            return self.padding(
+                y,
+                &[n as i64, n as i64],
+                d,
+                out,
+                &OpParams::Pad {
+                    padding: vec![(row, col), (col, row)],
+                    mode: crate::PadMode::Zero,
+                },
+            );
+        }
+        let width = shape[a]
+            .saturating_sub(row)
+            .min(shape[b].saturating_sub(col));
+        if width == 0 || shape.contains(&0) {
+            return Ok(self.splat(out, 0));
+        }
+        let base = crate::Layout::contiguous(shape);
+        let start = row * base.stride()[a] + col * base.stride()[b];
+        let mut strides = base.stride().to_vec();
+        let mut dims = shape.to_vec();
+        for i in [a.max(b), a.min(b)] {
+            dims.remove(i);
+            strides.remove(i);
+        }
+        dims.push(width);
+        strides.push(base.stride()[a] + base.stride()[b]);
+        let layout = crate::Layout::new(dims.clone().into(), strides, start)?;
+        let shape = dims.iter().map(|&n| n as i64).collect::<Vec<_>>();
+        let y = self.view(
+            x,
+            spec.shape.checked_elem_count()?,
+            layout.as_ref(),
+            &shape,
+            d,
+        )?;
+        if s.op == OpId::Trace {
+            self.reduce(y, &shape, d, &[shape.len() - 1], OpId::Sum)
+        } else {
+            Ok(y)
+        }
+    }
+}

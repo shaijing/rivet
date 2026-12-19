@@ -1,4 +1,4 @@
-"""Compare CPU custom calls and StableHLO operations on both CPU placements."""
+"""Check CPU lowering, compiled execution and eager parity."""
 
 import numpy as np
 import pytest
@@ -13,23 +13,58 @@ CPU = "cpu"
 
 def compare(fn, *inputs):
     expected = fn(*inputs)
-    xs = [x.to_device(CPU) for x in inputs]
-    for outputs in (fn(*xs), rv.XlaClient.cpu().jit(fn)(*xs)):
-        for actual, ref in zip(outputs, expected, strict=True):
-            assert actual.device == CPU
-            assert actual.dtype == ref.dtype
-            np.testing.assert_allclose(
-                actual.cpu().numpy(), ref.cpu().numpy(), rtol=1e-6, atol=1e-7
-            )
+    outputs = rv.XlaClient.cpu().jit(fn)(*inputs)
+    for actual, ref in zip(outputs, expected, strict=True):
+        assert actual.device == CPU
+        assert actual.dtype == ref.dtype
+        np.testing.assert_allclose(actual.numpy(), ref.numpy(), rtol=1e-6, atol=1e-7)
 
 
 def test_cpu_registry():
-    def capabilities(device):
-        return {
-            r["name"]: set(r["supported_dtypes"]) for r in T.op_registry(device=device)
-        }
+    types = {r["name"]: set(r["supported_dtypes"]) for r in T.op_registry(device=CPU)}
+    for op in ("conv2d", "avg_pool2d", "tensordot", "layer_norm", "masked_mean"):
+        assert {"bfloat16", "float16", "float32", "float64"} <= types[op]
+    assert {"float32", "float64"} <= types["fft"]
+    assert {"int64", "float64"} <= types["is_close"]
 
-    assert capabilities(CPU) == capabilities("cpu")
+
+@pytest.mark.parametrize("dtype", ["bfloat16", "float16", "float32", "float64"])
+def test_standard_spatial_graph(dtype):
+    x = T.from_numpy(np.arange(16, dtype=np.float32).reshape(1, 1, 4, 4))
+    x = x.astype(dtype)
+    w = T.ones((1, 1, 2, 2), dtype=dtype)
+    graph = rv.make_ir(lambda a, b: a.conv2d(b).avg_pool2d(2), [x, w])
+    module = graph.stablehlo_ir(target="cpu")
+    assert "stablehlo.convolution" in module
+    assert "stablehlo.reduce_window" in module
+    assert "custom_call" not in module
+    result = rv.XlaClient.cpu().compile_stablehlo(module)(x, w)
+    np.testing.assert_array_equal(result.astype("float32").numpy(), [[[[20.0]]]])
+
+
+def test_masked_and_nan_reductions():
+    x = T([[1.0, np.nan, 3.0], [5.0, 7.0, 9.0]])
+    mask = T([[1], [0]], dtype="uint8")
+    graph = rv.make_ir(lambda a, m: (a.nan_mean(1), a.masked_mean(m, 1)), [x, mask])
+    module = graph.stablehlo_ir(target="cpu")
+    assert "stablehlo.reduce" in module
+    assert "custom_call" not in module
+    means, masked = rv.XlaClient.cpu().compile_stablehlo(module)(x, mask)
+    np.testing.assert_array_equal(means.numpy(), [2.0, 7.0])
+    np.testing.assert_array_equal(masked.numpy(), [np.nan, 0.0])
+
+
+def test_is_close_at_float_extremes():
+    huge = np.finfo(np.float64).max
+    x = T([huge, np.inf, -np.inf, np.nan], dtype="float64")
+    y = T([-huge, np.inf, np.inf, np.nan], dtype="float64")
+    graph = rv.make_ir(
+        lambda a, b: a.is_close(b, rtol=1.5, atol=0.0, equal_nan=True), [x, y]
+    )
+    module = graph.stablehlo_ir(target="cpu")
+    assert "custom_call" not in module
+    result = rv.XlaClient.cpu().compile_stablehlo(module)(x, y)
+    np.testing.assert_array_equal(result.numpy(), [0, 1, 0, 1])
 
 
 def test_integer_runtime_checks():
@@ -334,8 +369,8 @@ def test_cpu_dynamic_eager():
     compare(dynamic_results, T.zeros((0,), dtype="int64"))
 
 
-@pytest.mark.parametrize("device", ["cpu", CPU])
-def test_cpu_value_specialization(device):
+def test_cpu_value_specialization():
+    device = CPU
     client = rv.XlaClient.cpu()
 
     run = client.jit(dynamic_results)
