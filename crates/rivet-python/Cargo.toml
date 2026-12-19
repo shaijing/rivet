@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [features]
+bench-internals = ["rivet-core/bench-internals"]
 xla = ["dep:rivet-xla"]
 xla-cuda-13 = ["xla", "rivet-xla/cuda-13"]
 cuda = ["rivet-core/cuda"]

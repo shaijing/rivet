@@ -20,8 +20,27 @@ mod tensor;
 mod text;
 mod volume;
 
+#[cfg(feature = "bench-internals")]
+#[pyfunction]
+fn _bench_set_matmul_kernel(kernel: &str) -> PyResult<()> {
+    use rivet_core::bench::{MatmulKernel, set_matmul_kernel};
+    set_matmul_kernel(match kernel {
+        "default" => MatmulKernel::Default,
+        "blas" => MatmulKernel::Blas,
+        "scalar" => MatmulKernel::Scalar,
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "unknown matmul kernel",
+            ));
+        }
+    });
+    Ok(())
+}
+
 #[pymodule]
 fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    #[cfg(feature = "bench-internals")]
+    m.add_function(wrap_pyfunction!(_bench_set_matmul_kernel, m)?)?;
     m.add_function(wrap_pyfunction!(cuda::cuda_device_count, m)?)?;
     text::register(m)?;
     linalg::register(m)?;

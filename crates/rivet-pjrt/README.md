@@ -27,6 +27,12 @@ fn main() -> Result<()> {
 }
 ```
 
+The CPU client requests one logical device even when multiple cores are
+available. This avoids extra worker threads from the plugin's default of
+four devices on single-core hosts. The device can still use multiple cores.
+Call `PjrtClient::set_cpu_async_dispatch(false)?` before the first CPU use
+to opt into synchronous dispatch.
+
 Host payloads use dense row-major layout and native byte order.
 `BufferSpec` describes the dimensions and element type. Scalars have
 empty dimensions. Buffers are immutable and share their allocation on clone.

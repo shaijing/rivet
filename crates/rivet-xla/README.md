@@ -364,6 +364,17 @@ The core features `xla` and `xla-cuda-13` enable PJRT storage. Each
 `Storage::Xla` holds an immutable buffer. Construct tensors on the target
 device, or transfer them explicitly with `to_device`.
 
+### CPU dispatch
+
+The shared CPU client uses asynchronous dispatch by default. For workloads
+that wait after every small operation, try synchronous dispatch with
+`XlaClient::set_cpu_async_dispatch(false)?` in Rust or
+`rivet.XlaClient.set_cpu_async_dispatch(False)` in Python before the first
+XLA CPU operation. This setting covers eager and JIT execution across the
+process. Repeating the same choice succeeds. Changing it requires a new
+process. CUDA is unaffected. Synchronous dispatch can reduce overlap between
+host and device work. Keep explicit synchronization when measuring latency.
+
 ### Primitive dispatch
 
 Rust and Python tensor methods dispatch after active transformations have

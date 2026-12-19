@@ -10,7 +10,7 @@ use ryft_pjrt::{
 };
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex},
+    sync::{LazyLock, Mutex, OnceLock},
 };
 mod buffer;
 pub mod ffi;
@@ -49,11 +49,18 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 // LoadedExecutable borrows its PJRT client. Keep one worker pool per platform
 // and let compiled functions outlive the handles that created them.
+static CPU_ASYNC: OnceLock<bool> = OnceLock::new();
 static CPU: LazyLock<std::result::Result<Client<'static>, ryft_pjrt::Error>> =
     LazyLock::new(|| {
         let plugin = load_cpu_plugin()?;
         plugin.initialize()?;
-        plugin.client(ClientOptions::default())
+        // The CPU C plugin defaults to four logical devices, which also
+        // raises the minimum worker pool size. We only use one CPU device.
+        let mut options = HashMap::from([("cpu_device_count".to_owned(), 1_i64.into())]);
+        if !*CPU_ASYNC.get_or_init(|| true) {
+            options.insert("asynchronous".to_owned(), false.into());
+        }
+        plugin.client(ClientOptions::Other(options))
     });
 
 #[cfg(feature = "cuda-13")]
@@ -135,6 +142,18 @@ pub struct PjrtClient {
 }
 
 impl PjrtClient {
+    /// Select CPU dispatch before first CPU use. The process-wide choice is
+    /// immutable. Repeating the same choice is allowed. Defaults to async.
+    pub fn set_cpu_async_dispatch(enabled: bool) -> Result<()> {
+        if *CPU_ASYNC.get_or_init(|| enabled) != enabled {
+            return Err(ryft_pjrt::Error::failed_precondition(
+                "CPU dispatch mode is already fixed. Set it before first XLA CPU use",
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     pub fn cpu() -> Result<Self> {
         let client = CPU.as_ref().map_err(Clone::clone)?;
         let id = client
@@ -338,6 +357,13 @@ impl PjrtExecutable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpu_client_uses_one_logical_device() -> Result<()> {
+        let cpu = PjrtClient::cpu()?;
+        assert_eq!(cpu.client.addressable_devices()?.len(), 1);
+        Ok(())
+    }
 
     #[test]
     fn dispatch_returns_before_a_control_dependency_is_released() -> Result<()> {

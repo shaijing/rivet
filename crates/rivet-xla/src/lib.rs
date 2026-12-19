@@ -79,6 +79,12 @@ struct Target {
 }
 
 impl XlaClient {
+    /// Configure the process-wide CPU dispatch mode before first XLA CPU use.
+    /// Defaults to asynchronous dispatch. Conflicting selections return an error.
+    pub fn set_cpu_async_dispatch(enabled: bool) -> Result<()> {
+        Ok(PjrtClient::set_cpu_async_dispatch(enabled)?)
+    }
+
     pub fn cpu() -> Result<Self> {
         Ok(Self::new(rivet_core::backend::xla::cpu_client()?))
     }

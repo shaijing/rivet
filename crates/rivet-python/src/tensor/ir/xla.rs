@@ -163,6 +163,12 @@ struct XlaExecutable {
 
 #[pymethods]
 impl XlaClient {
+    /// Set process-wide CPU dispatch before first XLA CPU use. Defaults to async.
+    #[staticmethod]
+    fn set_cpu_async_dispatch(enabled: bool) -> PyResult<()> {
+        xla::XlaClient::set_cpu_async_dispatch(enabled).map_err(error)
+    }
+
     fn synchronize(&self, py: Python<'_>) -> PyResult<()> {
         py.detach(|| self.0.synchronize()).map_err(error)
     }

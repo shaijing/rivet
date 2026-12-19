@@ -10,6 +10,8 @@ enum ProductKernel {
     Gemm,
     #[cfg(feature = "bench-internals")]
     Blas,
+    #[cfg(feature = "bench-internals")]
+    Scalar,
 }
 
 impl ProductKernel {
@@ -17,7 +19,7 @@ impl ProductKernel {
         match self {
             Self::Auto => columns == 1,
             #[cfg(feature = "bench-internals")]
-            Self::Gemm => false,
+            Self::Gemm | Self::Scalar => false,
             #[cfg(feature = "bench-internals")]
             Self::Blas => true,
         }
@@ -44,7 +46,14 @@ pub(crate) fn addmm<T: LinearFloat>(
     alpha: f64,
     beta: f64,
 ) -> Result<AlignedBuffer<T>> {
-    addmm_impl(lhs, rhs, add, alpha, beta, ProductKernel::Auto)
+    let kernel = ProductKernel::Auto;
+    #[cfg(feature = "bench-internals")]
+    let kernel = match (add.is_none(), crate::bench::MATMUL_KERNEL.get()) {
+        (true, crate::bench::MatmulKernel::Blas) => ProductKernel::Blas,
+        (true, crate::bench::MatmulKernel::Scalar) => ProductKernel::Scalar,
+        _ => kernel,
+    };
+    addmm_impl(lhs, rhs, add, alpha, beta, kernel)
 }
 
 #[cfg(feature = "bench-internals")]
@@ -226,6 +235,11 @@ unsafe fn try_product<T: LinearFloat>(
     kernel: ProductKernel,
     parallelism: gemm::Parallelism,
 ) -> bool {
+    // Decline the optimized paths so the caller runs scalar_product.
+    #[cfg(feature = "bench-internals")]
+    if matches!(kernel, ProductKernel::Scalar) {
+        return false;
+    }
     if kernel.use_blas(product.n) && unsafe { T::native_product(product, output, alpha, beta) } {
         return true;
     }

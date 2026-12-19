@@ -9,6 +9,23 @@ use crate::tensor::ValidatedValues;
 
 use crate::{Error, Layout, LayoutRef, Result};
 
+/// Implementation to use for native 2D matmul on the calling benchmark thread.
+#[derive(Clone, Copy)]
+pub enum MatmulKernel {
+    Default,
+    Blas,
+    Scalar,
+}
+
+thread_local! {
+    pub(crate) static MATMUL_KERNEL: std::cell::Cell<MatmulKernel> =
+        const { std::cell::Cell::new(MatmulKernel::Default) };
+}
+
+pub fn set_matmul_kernel(kernel: MatmulKernel) {
+    MATMUL_KERNEL.set(kernel);
+}
+
 /// Builds an aligned buffer by writing one byte at a time.
 pub fn builder_sequential(values: &[u8]) -> Result<usize> {
     let mut builder = AlignedBufferBuilder::new(values.len())?;
