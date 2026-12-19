@@ -18,7 +18,7 @@ mod pool;
 pub use pool::{CpuPoolInfo, MIN_REUSE_BYTES};
 pub mod ffi;
 mod signature;
-pub use buffer::{BufferSpec, HostAllocation, PjrtBuffer, PjrtDType};
+pub use buffer::{BufferSpec, PjrtBuffer, PjrtDType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PjrtDevice {
@@ -93,7 +93,7 @@ pub enum Error {
     Arity { expected: usize, actual: usize },
     #[error("buffer input {0} must match the PJRT target, shape and dtype")]
     BufferInput(usize),
-    #[error("input {0} must be a unique, unrepeated buffer for donation")]
+    #[error("input {0} must be a writable, unique, unrepeated buffer for donation")]
     Donation(usize),
     #[error("invalid StableHLO signature: {0}")]
     Signature(&'static str),
@@ -337,7 +337,7 @@ impl PjrtExecutable {
         }
         let mut flags = vec![false; inputs.len()];
         for &i in donate_argnums {
-            if i >= inputs.len() || flags[i] || !inputs[i].is_unique() {
+            if i >= inputs.len() || flags[i] || !inputs[i].can_donate() {
                 return Err(Error::Donation(i));
             }
             flags[i] = true;

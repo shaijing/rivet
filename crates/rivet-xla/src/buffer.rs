@@ -1,10 +1,11 @@
 use super::{Error, Result, Target};
+use rivet_core::backend::xla::{pjrt_dtype, tensor_dtype};
 use rivet_core::{DType, Device, Tensor, TensorSpec};
 use rivet_pjrt::{BufferSpec, PjrtBuffer};
 use std::borrow::Cow;
 
 pub(super) fn host_spec(spec: &BufferSpec) -> TensorSpec {
-    TensorSpec::new(spec.dims.clone(), spec.dtype.into(), Device::Cpu)
+    TensorSpec::new(spec.dims.clone(), tensor_dtype(spec.dtype), Device::Cpu)
 }
 
 /// Immutable, reusable PJRT storage.
@@ -82,7 +83,7 @@ impl Target {
     pub(super) fn put_bytes(&self, data: &[u8], dims: &[usize], dtype: DType) -> Result<XlaBuffer> {
         let spec = BufferSpec {
             dims: dims.to_vec(),
-            dtype: dtype.into(),
+            dtype: pjrt_dtype(dtype),
         };
         Ok(self.client.put_bytes(data, spec)?.into())
     }
@@ -92,7 +93,7 @@ impl From<PjrtBuffer> for XlaBuffer {
     fn from(inner: PjrtBuffer) -> Self {
         let spec = TensorSpec::new(
             inner.spec().dims.clone(),
-            inner.spec().dtype.into(),
+            tensor_dtype(inner.spec().dtype),
             inner.device().into(),
         );
         XlaBuffer {

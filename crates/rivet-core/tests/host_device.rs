@@ -121,3 +121,27 @@ fn host_export_and_cpu_import_retain_the_same_owner() -> Result<()> {
     assert!(weak.upgrade().is_none());
     Ok(())
 }
+
+#[test]
+fn cpu_cast_is_owned_regardless_of_source() -> Result<()> {
+    let host = Tensor::from_slice(&[1i32, 2, 3, 4], (2, 2), &Device::Host)?;
+    let borrowed = host.cpu()?;
+    assert!(!borrowed.is_storage_unique());
+    assert!(!borrowed.pjrt_buffer()?.can_donate());
+    let owned = host.copy_to(&Device::Cpu)?;
+    assert!(owned.pjrt_buffer()?.can_donate());
+    for tensor in [borrowed, owned] {
+        let cast = tensor.t()?.to_dtype(DType::F32)?;
+        assert!(cast.pjrt_buffer()?.can_donate());
+        assert_eq!(cast.to_vec::<f32>()?, [1., 3., 2., 4.]);
+        let snapshot = cast.to_pjrt_buffer()?;
+        let mut write = cast.try_into_exclusive().unwrap();
+        write.scale(2.)?;
+        assert_eq!(write.into_tensor()?.to_vec::<f32>()?, [2., 6., 4., 8.]);
+        assert_eq!(
+            Tensor::from_pjrt_buffer(snapshot)?.to_vec::<f32>()?,
+            [1., 3., 2., 4.]
+        );
+    }
+    Ok(())
+}

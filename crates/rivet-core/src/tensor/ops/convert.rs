@@ -94,10 +94,9 @@ impl Eager<[&Tensor; 1], &Device> for primitives::CopyTo {
 
     fn eager(self, [this]: [&Tensor; 1], device: &Device) -> Result<Self::Output> {
         let storage = match (this.storage()?, device) {
-            (Storage::Host(host), Device::Cpu) => Storage::import_cpu(
-                Arc::new(Storage::Host(host.copy_logical(this.layout()?)?)),
-                this.dims(),
-            )?,
+            (Storage::Host(host), Device::Cpu) => {
+                Storage::upload(Device::Cpu, host, this.layout()?)?
+            }
             _ => this.storage_arc()?.to_device(this.layout()?, device)?,
         };
         Tensor::from_exact_owned_storage(storage, this.shape().clone())

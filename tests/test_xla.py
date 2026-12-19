@@ -1023,3 +1023,22 @@ def test_default_cpu_submits_to_pjrt():
     assert client.thread_execute_count() - before == 2
     assert y.device == "cpu"
     np.testing.assert_array_equal(y.numpy(), [2.0, 8.0])
+
+
+def test_external_buffer_read_only_lifetime_and_donation():
+    client = rv.XlaClient.cpu()
+    data = bytes([7]) * 128
+    base = np.frombuffer(data, dtype=np.uint8).ctypes.data
+    offset = -base % 64
+    with pytest.raises(ValueError, match="alignment"):
+        client.import_external_buffer(data, [16], "uint8", offset=offset + 1)
+    with pytest.raises(ValueError, match="bounds"):
+        client.import_external_buffer(data, [129], "uint8")
+    buf = client.import_external_buffer(data, [16], "uint8", offset=offset)
+    del data
+    step = client.jit(lambda x: x + x)
+    with pytest.raises(ValueError, match="read-only"):
+        step.run_buffers(buf, donate_argnums=(0,))
+    assert not buf.is_donated()
+    assert step.run_buffers(buf).to_bytes() == bytes([14]) * 16
+    assert buf.to_bytes() == bytes([7]) * 16

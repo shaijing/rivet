@@ -1,3 +1,4 @@
+mod support;
 use rivet_core::{DType, Device, Error, ExclusiveTensor, Shape, Tensor};
 
 fn t(values: &[f64], shape: impl Into<Shape>, dtype: DType) -> Tensor {
@@ -31,7 +32,7 @@ fn destination(
     let mut data = vec![99.0; offset];
     data.extend_from_slice(seed);
     data.extend_from_slice(&[99.0; 2]);
-    let base = t(&data, data.len(), dtype);
+    let base = support::writable_seed(&data, data.len(), dtype);
     let view = base
         .narrow(0, offset, seed.len())
         .unwrap()

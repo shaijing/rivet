@@ -135,7 +135,7 @@ impl Tensor {
         let TensorRepr::Concrete(v) = &self.0.repr else {
             return false;
         };
-        if v.storage.resident().is_some_and(|b| !b.is_unique()) {
+        if v.storage.has_aliases() {
             return false;
         }
         Arc::strong_count(&v.storage) == 1
@@ -164,7 +164,8 @@ impl Tensor {
     ///
     /// The operation uses `Arc::try_unwrap` for both reference-counted layers,
     /// so a concurrent clone or a view alias cannot pass a check-then-transfer
-    /// race. Read-only or otherwise non-transferable storage is also rejected.
+    /// race. A unique Host allocation can be reused after PJRT releases it.
+    /// Other CPU buffers are copied to keep pending reads and snapshots intact.
     pub fn try_into_exclusive(self) -> std::result::Result<ExclusiveTensor, Self> {
         if !self.supports_exclusive() {
             return Err(self);

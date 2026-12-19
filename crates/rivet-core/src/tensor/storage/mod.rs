@@ -1,22 +1,21 @@
 mod transfer;
+use crate::backend::xla::{cpu_client, pjrt_dtype, tensor_dtype};
 use crate::{DType, Device, Error, LayoutRef, Result, TensorElement};
 use rivet_host::{BufferView, HostBuffer};
-use rivet_pjrt::PjrtBuffer;
-use std::sync::Arc;
+use rivet_pjrt::{BufferSpec, PjrtBuffer};
+use std::sync::{Arc, Weak};
 
 /// A concrete allocation has exactly one owner model, independent of tensor views.
 pub enum Storage {
     Host(HostBuffer),
-    Pjrt(PjrtBuffer),
+    Pjrt(DeviceAllocation),
 }
 
-impl rivet_pjrt::HostAllocation for Storage {
-    fn host_allocation(&self) -> Option<&HostBuffer> {
-        match self {
-            Self::Host(data) => Some(data),
-            Self::Pjrt(_) => None,
-        }
-    }
+/// The source, when present, is the Host storage backing this exact CPU
+/// view. Only the PJRT release callback needs to keep it alive.
+pub struct DeviceAllocation {
+    buffer: PjrtBuffer,
+    source: Weak<Storage>,
 }
 
 impl std::fmt::Debug for Storage {
@@ -32,43 +31,96 @@ impl Storage {
     pub fn from_host(host: HostBuffer) -> Self {
         Self::Host(host)
     }
+    pub(crate) fn from_device_buffer(buffer: PjrtBuffer) -> Result<Self> {
+        buffer.spec().byte_len().map_err(Error::Pjrt)?;
+        Ok(Self::Pjrt(DeviceAllocation {
+            buffer,
+            source: Weak::new(),
+        }))
+    }
+
+    pub(crate) fn import_cpu(data: Arc<Self>, dims: &[usize]) -> Result<Self> {
+        // PJRT uses signed dimensions. An empty logical view can have
+        // inactive dimensions outside that range, so retain its shape in Layout.
+        let physical = if data.is_empty()
+            && dims
+                .iter()
+                .try_fold(data.dtype().size_in_bytes() as i64, |size, &d| {
+                    size.checked_mul(i64::try_from(d.max(1)).ok()?)
+                })
+                .is_none()
+        {
+            vec![0]
+        } else {
+            dims.to_vec()
+        };
+        let spec = BufferSpec {
+            dims: physical,
+            dtype: pjrt_dtype(data.dtype()),
+        };
+        if !matches!(&*data, Self::Host(_)) {
+            return Err(Error::UnsupportedBackendOperation {
+                op: "CPU import requires Host storage",
+            });
+        }
+        let source = Arc::downgrade(&data);
+        let buffer = cpu_client()
+            .map_err(Error::Pjrt)?
+            .import_external_buffer(
+                data,
+                |storage| {
+                    let Self::Host(host) = storage else {
+                        unreachable!()
+                    };
+                    host.view().bytes()
+                },
+                spec,
+            )
+            .map_err(Error::Pjrt)?;
+        Ok(Self::Pjrt(DeviceAllocation { buffer, source }))
+    }
+
     pub(crate) fn resident(&self) -> Option<&PjrtBuffer> {
         match self {
             Self::Host(_) => None,
-            Self::Pjrt(b) => Some(b),
+            Self::Pjrt(device) => Some(&device.buffer),
         }
     }
     pub fn device(&self) -> Device {
         match self {
             Self::Host(_) => Device::Host,
-            Self::Pjrt(b) => b.device().into(),
+            Self::Pjrt(device) => device.buffer.device().into(),
         }
     }
     pub fn dtype(&self) -> DType {
         match self {
             Self::Host(b) => b.dtype(),
-            Self::Pjrt(b) => b.spec().dtype.into(),
+            Self::Pjrt(device) => tensor_dtype(device.buffer.spec().dtype),
         }
     }
     pub fn len(&self) -> usize {
         match self {
             Self::Host(b) => b.len(),
-            Self::Pjrt(b) => {
-                b.spec().byte_len().expect("verified PJRT spec") / self.dtype().size_in_bytes()
+            Self::Pjrt(device) => {
+                device.buffer.spec().byte_len().expect("verified PJRT spec")
+                    / self.dtype().size_in_bytes()
             }
         }
+    }
+    pub(crate) fn has_aliases(&self) -> bool {
+        matches!(self, Self::Pjrt(device) if !device.buffer.is_unique() || device.source.strong_count() > 1)
     }
     pub(crate) fn allocation(self: &Arc<Self>) -> Option<Arc<Self>> {
         match self.as_ref() {
             Self::Host(_) => Some(Arc::clone(self)),
-            Self::Pjrt(b) => b.imported_owner(),
+            Self::Pjrt(device) => device.source.upgrade(),
         }
     }
     pub(crate) fn view(&self) -> Result<BufferView<'_>> {
         match self {
             Self::Host(b) => Ok(b.view()),
-            Self::Pjrt(b) if self.device().is_cpu() => Ok(BufferView::from_bytes(
-                b.cpu_bytes().map_err(Error::Pjrt)?,
+            Self::Pjrt(device) if self.device().is_cpu() => Ok(BufferView::from_bytes(
+                device.buffer.cpu_bytes().map_err(Error::Pjrt)?,
                 self.dtype(),
             )?),
             _ => Err(Error::UnsupportedBackendOperation { op: "CPU slice" }),
@@ -117,10 +169,10 @@ impl Storage {
     // TensorRepr already unwrapped the sole Arc<Storage>. For a CPU import,
     // release PJRT before testing whether the original allocation is unique.
     pub(crate) fn writable(self) -> std::result::Result<Self, Self> {
-        let Self::Pjrt(buffer) = &self else {
+        let Self::Pjrt(device) = &self else {
             return Ok(self);
         };
-        if let Some(owner) = buffer.imported_owner::<Self>() {
+        if let Some(owner) = device.source.upgrade() {
             drop(self);
             return Ok(Arc::try_unwrap(owner).unwrap_or_else(|shared| {
                 let Self::Host(data) = shared.as_ref() else {
@@ -156,9 +208,6 @@ impl Storage {
     pub fn to_dtype(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
         if let Self::Host(host) = self {
             Ok(Self::from_host(host.to_dtype(layout, dtype)?))
-        } else if let Some(source) = self.resident().and_then(|b| b.imported_owner::<Self>()) {
-            // Preserve alignment and exclusive ownership across a data conversion.
-            Self::import_cpu(Arc::new(source.to_dtype(layout, dtype)?), layout.dims())
         } else {
             self.copy_view(layout, dtype)
         }

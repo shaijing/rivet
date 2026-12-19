@@ -1,3 +1,4 @@
+mod support;
 use rivet_core::{DType, Device, Error, Shape, Tensor};
 
 fn tensor(values: &[f64], shape: impl Into<Shape>, dtype: DType) -> Tensor {
@@ -203,7 +204,7 @@ fn l1_norm_handles_rank_strides_broadcasts_and_empty_values() {
 #[test]
 fn exclusive_axpy_scale_preserve_allocation_offsets_and_ownership() {
     for dtype in [DType::F32, DType::F64] {
-        let base = tensor(&[99.0, 1.0, 2.0, 99.0], 4, dtype);
+        let base = support::writable_seed(&[99.0, 1.0, 2.0, 99.0], 4, dtype);
         let view = base.narrow(0, 1, 2).unwrap();
         drop(base);
         let pointer = view.storage_base_ptr();

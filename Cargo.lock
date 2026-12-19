@@ -5184,7 +5184,6 @@ name = "rivet-pjrt"
 version = "0.1.2"
 dependencies = [
  "prost",
- "rivet-host",
  "ryft-pjrt",
  "thiserror 2.0.21",
 ]

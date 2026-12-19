@@ -260,6 +260,34 @@ impl XlaClient {
         super::super::device_name(self.0.device())
     }
 
+    /// Borrow immutable bytes on CPU. The selected region must be 64-byte aligned.
+    #[pyo3(signature=(data, shape, dtype, *, offset=0))]
+    fn import_external_buffer(
+        &self,
+        py: Python<'_>,
+        data: Py<PyBytes>,
+        shape: Vec<usize>,
+        dtype: &str,
+        offset: usize,
+    ) -> PyResult<XlaBuffer> {
+        let dtype = super::super::dtype_from_name(dtype)?;
+        let end = shape
+            .iter()
+            .try_fold(dtype.size_in_bytes(), |size, &n| size.checked_mul(n))
+            .and_then(|size| offset.checked_add(size))
+            .filter(|&end| end <= data.as_bytes(py).len())
+            .ok_or_else(|| PyValueError::new_err("external buffer region out of bounds"))?;
+        self.0
+            .import_external_buffer(
+                std::sync::Arc::new(data),
+                |owner| &owner.as_bytes(py)[offset..end],
+                &shape,
+                dtype,
+            )
+            .map(XlaBuffer)
+            .map_err(error)
+    }
+
     /// Upload native-endian, row-major bytes without constructing a Tensor.
     fn put_bytes(
         &self,

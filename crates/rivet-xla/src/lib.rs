@@ -69,7 +69,7 @@ impl From<rivet_pjrt::Error> for Error {
             E::Signature(msg) => Self::Signature(msg),
             E::Output(msg) => Self::Output(msg),
             E::ByteLength { expected, actual } => Self::ByteLength { expected, actual },
-            E::Donation(i) => Self::Donation(i, "buffer is shared or repeated"),
+            E::Donation(i) => Self::Donation(i, "buffer is shared, read-only or repeated"),
             E::Runtime(_) | E::Check(_) => Self::Pjrt(e),
         }
     }
@@ -149,6 +149,26 @@ impl XlaClient {
 
     pub fn synchronize(&self) -> Result<()> {
         Ok(self.target.client.device().synchronize()?)
+    }
+
+    /// Borrow a dense read-only CPU allocation. See
+    /// [`PjrtClient::import_external_buffer`] for alignment and lifetime requirements.
+    pub fn import_external_buffer<T: Send + Sync + 'static + ?Sized>(
+        &self,
+        owner: Arc<T>,
+        bytes: impl FnOnce(&T) -> &[u8],
+        dims: &[usize],
+        dtype: DType,
+    ) -> Result<XlaBuffer> {
+        let spec = rivet_pjrt::BufferSpec {
+            dims: dims.to_vec(),
+            dtype: rivet_core::backend::xla::pjrt_dtype(dtype),
+        };
+        Ok(self
+            .target
+            .client
+            .import_external_buffer(owner, bytes, spec)?
+            .into())
     }
 
     /// Upload dense row-major bytes in native byte order.

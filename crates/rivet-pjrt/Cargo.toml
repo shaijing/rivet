@@ -10,7 +10,6 @@ description = "Standalone single-device PJRT runtime for StableHLO"
 cuda-13 = ["ryft-pjrt/cuda-13"]
 
 [dependencies]
-rivet-host.workspace = true
 ryft-pjrt = "=0.0.3"
 prost = "0.14"
 thiserror.workspace = true

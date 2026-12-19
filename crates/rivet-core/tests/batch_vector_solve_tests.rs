@@ -1,3 +1,4 @@
+mod support;
 use rivet_core::{DType, Device, Error, MatrixSide, Shape, Tensor, TriangularOptions};
 
 fn t(v: &[f64], shape: impl Into<Shape>, dtype: DType) -> Tensor {
@@ -23,7 +24,7 @@ fn guarded(v: &[f64], shape: impl Into<Shape>, dtype: DType) -> (Tensor, *const 
     let mut data = vec![99.0];
     data.extend_from_slice(v);
     data.push(99.0);
-    let base = t(&data, data.len(), dtype);
+    let base = support::writable_seed(&data, data.len(), dtype);
     let view = base.narrow(0, 1, v.len()).unwrap().reshape(shape).unwrap();
     drop(base);
     let pointer = view.storage_base_ptr();

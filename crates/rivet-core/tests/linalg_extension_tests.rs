@@ -1,3 +1,4 @@
+mod support;
 use rivet_core::{
     DType, Device, Error, MatrixSide, Shape, Tensor, TriangularOptions, givens_rotation,
 };
@@ -286,7 +287,7 @@ fn in_place_matrix_updates_keep_allocations_and_views() {
     for dtype in [DType::F32, DType::F64] {
         let a = t(&[1., 2., 3., 4.], (2, 2), dtype);
         let b = t(&[5., 6., 7., 8.], (2, 2), dtype);
-        let base = t(&[9., 9., 1., 2., 3., 4., 9., 9.], (4, 2), dtype);
+        let base = support::writable_seed(&[9., 9., 1., 2., 3., 4., 9., 9.], (4, 2), dtype);
         let view = base.narrow(0, 1, 2).unwrap();
         drop(base);
         let ptr = view.storage_base_ptr();
@@ -497,7 +498,8 @@ fn in_place_coefficients_ignore_nan_values_and_work_at_unaligned_offsets() {
     for dtype in [DType::F32, DType::F64] {
         let a = t(&[1., 2., 3., 4.], (2, 2), dtype);
         let b = t(&[5., 6., 7., 8.], (2, 2), dtype);
-        let base = t(&[9., f64::NAN, f64::NAN, f64::NAN, f64::NAN, 9.], 6, dtype);
+        let base =
+            support::writable_seed(&[9., f64::NAN, f64::NAN, f64::NAN, f64::NAN, 9.], 6, dtype);
         let view = base.narrow(0, 1, 4).unwrap().reshape((2, 2)).unwrap();
         drop(base);
         let pointer = view.storage_base_ptr();

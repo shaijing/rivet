@@ -1,20 +1,6 @@
 use crate::{Error, PjrtClient, PjrtDevice, Result};
-use rivet_host::HostBuffer;
 use ryft_pjrt::{Buffer, BufferType, ExecutionFence, Layout, TiledLayout};
-use std::any::Any;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
-
-/// Owner of immutable aligned memory that may be borrowed by PJRT.
-/// The owner itself is retained until the plugin releases the import.
-pub trait HostAllocation: Any + Send + Sync {
-    fn host_allocation(&self) -> Option<&HostBuffer>;
-}
-
-impl HostAllocation for HostBuffer {
-    fn host_allocation(&self) -> Option<&HostBuffer> {
-        Some(self)
-    }
-}
+use std::sync::{Arc, Mutex, OnceLock};
 
 // PJRT requires external reference count changes on the same buffer to be
 // serialized. This lock is taken only on first access and release.
@@ -24,17 +10,6 @@ macro_rules! types {
     ($($variant:ident: $width:literal),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
         pub enum PjrtDType { $($variant,)+ }
-
-        impl From<rivet_host::DType> for PjrtDType {
-            fn from(dtype: rivet_host::DType) -> Self {
-                match dtype { $(rivet_host::DType::$variant => Self::$variant,)+ }
-            }
-        }
-        impl From<PjrtDType> for rivet_host::DType {
-            fn from(dtype: PjrtDType) -> Self {
-                match dtype { $(PjrtDType::$variant => Self::$variant,)+ }
-            }
-        }
 
         impl PjrtDType {
             pub fn size_in_bytes(self) -> usize {
@@ -89,13 +64,14 @@ impl BufferSpec {
 #[derive(Clone)]
 pub(super) enum Metadata {
     Owned(BufferSpec),
+    ExternalReadOnly(BufferSpec),
     Output(Arc<[BufferSpec]>, usize),
 }
 
 impl Metadata {
     fn spec(&self) -> &BufferSpec {
         match self {
-            Self::Owned(spec) => spec,
+            Self::Owned(spec) | Self::ExternalReadOnly(spec) => spec,
             Self::Output(outputs, i) => &outputs[*i],
         }
     }
@@ -103,7 +79,6 @@ impl Metadata {
 
 /// Clones share the same immutable PJRT allocation.
 pub struct PjrtBuffer {
-    imported: Option<Weak<dyn Any + Send + Sync>>,
     pinned: OnceLock<usize>,
     inner: Option<Arc<Buffer<'static>>>,
     pub(super) recyclable: bool,
@@ -116,7 +91,6 @@ impl Clone for PjrtBuffer {
     fn clone(&self) -> Self {
         Self {
             inner: self.inner.clone(),
-            imported: self.imported.clone(),
             pinned: OnceLock::new(),
             recyclable: self.recyclable,
             fence: self.fence.clone(),
@@ -154,16 +128,6 @@ impl PjrtBuffer {
             // publishing its address and releases it before dropping/donating.
             let _ = unsafe { self.inner().decrease_external_reference_count() };
         }
-    }
-
-    /// Recover the original owner without retaining an extra strong reference.
-    pub fn imported_owner<T: HostAllocation>(&self) -> Option<Arc<T>> {
-        self.imported.as_ref()?.upgrade()?.downcast().ok()
-    }
-
-    /// Recover a directly imported standalone HostBuffer.
-    pub fn imported_host(&self) -> Option<Arc<HostBuffer>> {
-        self.imported_owner()
     }
 
     /// Read dense CPU memory while this handle keeps an external reference.
@@ -222,10 +186,11 @@ impl PjrtBuffer {
     }
     pub fn is_unique(&self) -> bool {
         Arc::strong_count(self.inner()) == 1
-            && self
-                .imported
-                .as_ref()
-                .is_none_or(|allocation| allocation.strong_count() == 1)
+    }
+
+    /// Unique handles to external memory still lack permission to overwrite it.
+    pub fn can_donate(&self) -> bool {
+        !matches!(self.metadata, Metadata::ExternalReadOnly(_)) && self.is_unique()
     }
     pub fn same_allocation(&self, other: &Self) -> bool {
         Arc::ptr_eq(self.inner(), other.inner())
@@ -256,35 +221,42 @@ impl PjrtBuffer {
 }
 
 impl PjrtClient {
-    /// Import a read-only aligned CPU allocation. PJRT owns a strong
-    /// reference until all asynchronous users have released the view.
-    pub fn import_host_buffer<T: HostAllocation>(
+    /// Borrow immutable, dense native-endian bytes without copying on CPU.
+    /// The projection must return 64-byte aligned storage for nonempty inputs.
+    /// PJRT retains the owner until the last asynchronous use finishes.
+    pub fn import_external_buffer<T: Send + Sync + 'static + ?Sized>(
         &self,
         owner: Arc<T>,
+        bytes: impl FnOnce(&T) -> &[u8],
         spec: BufferSpec,
     ) -> Result<PjrtBuffer> {
-        let data = owner
-            .host_allocation()
-            .ok_or(Error::Signature("expected a host allocation"))?;
-        if self.device() != PjrtDevice::Cpu
-            || spec.dtype != data.dtype().into()
-            || spec.byte_len()? != data.nbytes()
-        {
-            return Err(Error::Signature(
-                "CPU import dtype, shape or device mismatch",
-            ));
+        if self.device() != PjrtDevice::Cpu {
+            return Err(Error::Signature("external memory requires CPU"));
+        }
+        let expected = spec.byte_len()?;
+        let data = bytes(&owner);
+        if expected != data.len() {
+            return Err(Error::ByteLength {
+                expected,
+                actual: data.len(),
+            });
         }
         if data.is_empty() {
-            return self.put_bytes(&[], spec);
+            return self.upload(&[], Metadata::ExternalReadOnly(spec));
+        }
+        let ptr = data.as_ptr();
+        if !ptr.addr().is_multiple_of(64) {
+            return Err(Error::Signature(
+                "external memory requires 64-byte alignment",
+            ));
         }
         let device = self.client.lookup_device(self.id)?;
-        let imported: Weak<dyn Any + Send + Sync> = Arc::<T>::downgrade(&owner);
         let desc = ryft_pjrt::BufferSpecification::new(spec.dtype.element(), spec.dimensions());
-        // SAFETY: the initialized aligned buffer is immutable, dense and
-        // live through the plugin's deletion callback. CPU views are read-only.
+        // SAFETY: the slice borrows the stable Arc allocation. The callback
+        // holds it through all plugin reads and the view cannot be donated.
         let buffer = unsafe {
             self.client.borrowed_on_device_buffer(
-                data.base_ptr().cast_mut().cast(),
+                ptr.cast_mut().cast(),
                 move || drop(owner),
                 desc,
                 device,
@@ -293,9 +265,7 @@ impl PjrtClient {
         }?;
         let fence = ExecutionFence::new(vec![buffer.ready()?]);
         self.device().track(&fence);
-        let mut result = self.wrap(buffer, Metadata::Owned(spec), fence)?;
-        result.imported = Some(imported);
-        Ok(result)
+        self.wrap(buffer, Metadata::ExternalReadOnly(spec), fence)
     }
 
     /// Upload native-endian row-major data. The source can be dropped on return.
@@ -307,6 +277,11 @@ impl PjrtClient {
                 actual: data.len(),
             });
         }
+        self.upload(data, Metadata::Owned(spec))
+    }
+
+    fn upload(&self, data: &[u8], metadata: Metadata) -> Result<PjrtBuffer> {
+        let spec = metadata.spec();
         let device = self.client.lookup_device(self.id)?;
         let buffer = self.client.buffer(
             data,
@@ -318,7 +293,7 @@ impl PjrtClient {
         )?;
         let fence = ExecutionFence::new(vec![buffer.ready()?]);
         self.device().track(&fence);
-        self.wrap(buffer, Metadata::Owned(spec), fence)
+        self.wrap(buffer, metadata, fence)
     }
 
     pub(super) fn wrap(
@@ -341,7 +316,6 @@ impl PjrtClient {
             return Err(Error::Output("shape or dtype mismatch"));
         }
         Ok(PjrtBuffer {
-            imported: None,
             pinned: OnceLock::new(),
             inner: Some(Arc::new(buffer)),
             recyclable: false,

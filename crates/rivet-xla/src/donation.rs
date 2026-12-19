@@ -21,7 +21,7 @@ impl XlaExecutable {
             let mut donors = Vec::new();
             for (i, b) in buffers.iter().enumerate() {
                 if let Cow::Owned(b) = b
-                    && b.is_unique()
+                    && b.can_donate()
                     && b.spec().byte_len()? >= rivet_pjrt::MIN_REUSE_BYTES
                     && let Some(j) = self.match_output(b, &mut used)
                 {
@@ -76,8 +76,11 @@ impl XlaExecutable {
             if !donors[i] {
                 continue;
             }
-            if !b.is_unique() {
-                return Err(Error::Donation(i, "shared buffer"));
+            if !b.can_donate() {
+                return Err(Error::Donation(
+                    i,
+                    "shared buffer or read-only external memory",
+                ));
             }
             aliases[i] = Some(
                 self.match_output(b, &mut used)

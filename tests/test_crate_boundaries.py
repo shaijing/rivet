@@ -22,5 +22,7 @@ def test_host_and_kernel_dependencies():
         assert not names & compiler, (name, names & compiler)
         if name == "rivet-host":
             assert not names & native_math, names & native_math
+    pjrt = {d["name"] for d in packages["rivet-pjrt"]["dependencies"]}
+    assert not pjrt & packages.keys(), pjrt & packages.keys()
     core = {d["name"] for d in packages["rivet-core"]["dependencies"]}
     assert not core & native_math, core & native_math

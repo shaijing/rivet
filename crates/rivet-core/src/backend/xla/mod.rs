@@ -20,7 +20,19 @@ use std::{borrow::Cow, sync::LazyLock};
 
 use crate::{DType, Device, Error, LayoutRef, Result, Storage, Tensor};
 
-use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDevice};
+use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice};
+
+macro_rules! dtype_mapping {
+    ($($variant:ident),+) => {
+        pub fn pjrt_dtype(dtype: DType) -> PjrtDType {
+            match dtype { $(DType::$variant => PjrtDType::$variant,)+ }
+        }
+        pub fn tensor_dtype(dtype: PjrtDType) -> DType {
+            match dtype { $(PjrtDType::$variant => DType::$variant,)+ }
+        }
+    };
+}
+dtype_mapping!(U8, U32, I16, I32, I64, F16, BF16, F32, F64);
 
 /// CUDA registrations belong to the plugin shared across device ordinals.
 pub fn cuda_client(index: usize) -> rivet_pjrt::Result<PjrtClient> {
@@ -86,42 +98,11 @@ fn client(location: Device) -> Result<PjrtClient> {
 }
 
 impl Storage {
-    fn wrap(buffer: PjrtBuffer) -> Result<Self> {
-        buffer.spec().byte_len().map_err(Error::Pjrt)?;
-        Ok(Self::Pjrt(buffer))
-    }
     fn buffer(&self, _layout: LayoutRef<'_>) -> Result<&PjrtBuffer> {
         self.resident().ok_or(Error::UnsupportedBackendOperation {
             op: "Host tensor requires an explicit transfer to CPU or CUDA",
         })
     }
-    pub(crate) fn import_cpu(data: std::sync::Arc<Self>, dims: &[usize]) -> Result<Self> {
-        // PJRT uses signed dimensions. An empty logical view can have
-        // inactive dimensions outside that range, so retain its shape in Layout.
-        let physical = if data.is_empty()
-            && dims
-                .iter()
-                .try_fold(data.dtype().size_in_bytes() as i64, |size, &d| {
-                    size.checked_mul(i64::try_from(d.max(1)).ok()?)
-                })
-                .is_none()
-        {
-            vec![0]
-        } else {
-            dims.to_vec()
-        };
-        let spec = BufferSpec {
-            dims: physical,
-            dtype: data.dtype().into(),
-        };
-        Self::wrap(
-            cpu_client()
-                .map_err(Error::Pjrt)?
-                .import_host_buffer(data, spec)
-                .map_err(Error::Pjrt)?,
-        )
-    }
-
     pub(crate) fn upload(
         location: Device,
         host: &HostBuffer,
@@ -141,9 +122,9 @@ impl Storage {
         };
         let spec = BufferSpec {
             dims: layout.dims().to_vec(),
-            dtype: host.dtype().into(),
+            dtype: pjrt_dtype(host.dtype()),
         };
-        Self::wrap(
+        Self::from_device_buffer(
             client(location)?
                 .put_bytes(data, spec)
                 .map_err(Error::Pjrt)?,
@@ -202,7 +183,7 @@ impl Storage {
     }
 
     pub(crate) fn copy_view(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
-        Self::wrap(self.materialize(layout, dtype)?)
+        Self::from_device_buffer(self.materialize(layout, dtype)?)
     }
 
     pub(crate) fn copy_all(&self, layout: LayoutRef<'_>) -> Result<Self> {
@@ -240,7 +221,7 @@ impl Tensor {
     /// Share a PJRT allocation without downloading it.
     pub fn from_pjrt_buffer(buffer: PjrtBuffer) -> Result<Self> {
         let shape = buffer.spec().dims.clone().into();
-        Self::from_exact_owned_storage(Storage::wrap(buffer)?, shape)
+        Self::from_exact_owned_storage(Storage::from_device_buffer(buffer)?, shape)
     }
 
     /// Borrow a PJRT handle only if it exactly represents the logical tensor.
