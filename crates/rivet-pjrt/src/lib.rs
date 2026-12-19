@@ -37,6 +37,10 @@ pub enum RuntimeCheck {
     DivisionByZero = 1,
     #[error("rounded value does not fit in the integer dtype")]
     RoundingOverflow = 2,
+    #[error("integer bases require nonnegative exponents")]
+    NegativeExponent = 3,
+    #[error("floating bases require a signed 32-bit exponent")]
+    ExponentOutOfRange = 4,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -371,6 +375,8 @@ impl PjrtExecutable {
                 0 => (),
                 1 => return Err(RuntimeCheck::DivisionByZero.into()),
                 2 => return Err(RuntimeCheck::RoundingOverflow.into()),
+                3 => return Err(RuntimeCheck::NegativeExponent.into()),
+                4 => return Err(RuntimeCheck::ExponentOutOfRange.into()),
                 _ => return Err(Error::Output("unknown runtime status")),
             }
         }

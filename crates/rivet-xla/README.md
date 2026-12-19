@@ -246,7 +246,8 @@ assert plan["ffi_target"] is None
 ```
 
 The query uses the first input dtype and defaults in Python to CPU, float32
-and graph execution. Pass `eager=True` to inspect strict CPU eager rules.
+and graph execution. Both `eager=True` and `eager=False` resolve the
+same policy. Eager and JIT compilation share the StableHLO exporter.
 A missing rule or an unavailable target policy returns `None`. Check
 `supported_dtypes` separately for device support. Metadata operations and
 host joins may run outside the compiler.
@@ -284,8 +285,8 @@ Each direct primitive whose policy can select Host FFI automatically
 registers a typed handler at CPU client initialization. No separate list
 of callbacks is required. Use `rivet_core::HostFfiRegistration::all()`
 or Python `Tensor.host_ffi_registry()` to enumerate the symbols. The
-registry includes conditional handlers such as eager variance. For a specific dtype and execution mode, inspect the
-resolved plan.
+registry contains only operations that use a host callback. Inspect
+the resolved plan for a particular target and dtype.
 
 For example, CPU export of `topk` emits `rivet_host_topk_v1`. The target
 identifies the operation and the `params` attribute carries its typed
@@ -490,15 +491,31 @@ the dividend. The signed minimum divided by -1 wraps to the minimum.
 Rounding uses ties to even. Means accumulate in i64 when the reduction
 width permits it. Otherwise the reducer sums signed digits separately
 and carries the remainder during division to avoid losing low bits.
-A fully masked integer group has mean zero. Integer powers and variance
-still use the CPU Host FFI policy.
+A fully masked integer group has mean zero.
+
+The [power decomposition](../rivet-core/src/ir/hlo/power.rs) squares and
+multiplies in the integer base dtype so overflow wraps. Floating bases
+use f64 powers with integer parity and subnormal result handling.
+The [statistics decomposition](../rivet-core/src/ir/hlo/reduction.rs)
+shares centered reductions across variance, standard deviation and their
+paired means. Both decompositions support CPU, CUDA and portable export.
+Re-export older modules that call the removed host symbols for these
+operations.
 
 ### Runtime checks in exported graphs
 
 A checked graph has the MLIR module name `@rivet_checked_v1`. Its last
-physical result is one scalar `tensor<i32>`. Code 0 means success, 1
-means division by zero and 2 means integer rounding overflow. The graph
-retains the first failing check in program order. It substitutes a safe
+physical result is one scalar `tensor<i32>`.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Division by zero |
+| 2 | Integer rounding overflow |
+| 3 | Negative exponent with an integer base |
+| 4 | Exponent outside signed 32-bit range with a floating base |
+
+The graph retains the first failing check in program order. It substitutes a safe
 divisor before dividing. No callback is required. A known nonzero scalar
 divisor needs no readback.
 

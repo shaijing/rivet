@@ -87,9 +87,6 @@ impl FrozenProgram {
         self.stablehlo_ir_with(Default::default())
     }
     pub fn stablehlo_ir_with(&self, lowering: LoweringContext) -> Result<String> {
-        self.lower_module(lowering, false)
-    }
-    pub(crate) fn lower_module(&self, lowering: LoweringContext, eager: bool) -> Result<String> {
         let mut ctx = Context::new();
         let module = ModuleOp::new(&mut ctx);
         let shapes = self
@@ -112,7 +109,13 @@ impl FrozenProgram {
             .collect();
         let checked = self.steps.iter().any(|s| {
             !s.results.is_empty()
-                && integer::runtime_check(s, self.specs[s.inputs[0]].dtype).is_some()
+                && (integer::runtime_check(s, self.specs[s.inputs[0]].dtype).is_some()
+                    || (s.op == OpId::Powi
+                        && power::check_kind(
+                            self.specs[s.inputs[0]].dtype,
+                            self.specs[s.inputs[1]].dtype,
+                        )
+                        .is_some()))
         });
         let mut results = self.outputs.iter().map(|&i| types[i]).collect::<Vec<_>>();
         if checked {
@@ -147,7 +150,7 @@ impl FrozenProgram {
                 .collect::<Result<Vec<_>>>()?;
             let def = step.op.primitive();
             let dtype = self.specs[step.inputs[0]].dtype;
-            let plan = def.lowering_plan(lowering, dtype, eager).ok_or_else(|| {
+            let plan = def.lowering_plan(lowering, dtype, false).ok_or_else(|| {
                 Error::Ir(format!(
                     "StableHLO lowering unsupported for rivet.{} ({dtype:?}) on {:?}",
                     step.op, lowering.target
@@ -1156,7 +1159,9 @@ impl Lower<'_> {
                     }
                     _ => return Err(unsupported()),
                 };
-                if !float
+                if s.op == Powi {
+                    self.powi(lhs, rhs, d, specs[s.inputs[1]].dtype, out)?
+                } else if !float
                     && matches!(
                         s.op,
                         Fmod | FmodScalar
@@ -1283,6 +1288,7 @@ mod integer;
 mod linalg;
 mod math;
 mod normalization;
+mod power;
 mod reduction;
 mod spatial;
 mod spectral;

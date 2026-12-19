@@ -20,7 +20,7 @@ macro_rules! numeric_ops {
             165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Typed(Point) jvp(Custom) jet(Linear) ir(Float "rivet.leaky_relu") lowering(Decomposition shared(float));
             /// Raise bases to broadcastable integer exponents. Floating bases accept
             /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
-            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.powi") lowering(Precise kernel(Power) shared(float));
+            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.powi") lowering(Decomposition shared(all));
             $(
                 /// Apply the operation elementwise, preserving the input dtype.
                 $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp($strategy) $(jet($jet))? ir(Plain $uw) lowering($ul $(, $ucpu)? $(shared($utypes))?);

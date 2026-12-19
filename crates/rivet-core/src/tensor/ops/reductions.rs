@@ -12,13 +12,13 @@ crate::tensor::ops::define_ops! { Reductions;
     62: Mean => Tensor::mean, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Linear) ir(Axis "rivet.mean") lowering(Decomposition shared(all));
     63: Min => Tensor::min, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Linear) ir(Axis "rivet.min") lowering(StableHlo shared(all));
     64: Max => Tensor::max, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Linear) ir(Axis "rivet.max") lowering(StableHlo shared(all));
-    65: Var => Tensor::var, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.var") lowering(Precise kernel(Statistics) shared(float) => statistics);
+    65: Var => Tensor::var, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.var") lowering(Decomposition shared(all) => statistics);
     /// Sample standard deviation (correction = 1).
-    66: Std => Tensor::std, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.std") lowering(Precise kernel(Statistics) shared(float) => statistics);
-    /// Return (sample variance, mean) using one pass over each group.
-    67: VarMean => Tensor::var_mean, Kernel, Fixed(1) -> Pair [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.var_mean") lowering(Precise kernel(Statistics) shared(float) => statistics);
-    /// Return (sample standard deviation, mean) using one pass over each group.
-    68: StdMean => Tensor::std_mean, Kernel, Fixed(1) -> Pair [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.std_mean") lowering(Precise kernel(Statistics) shared(float) => statistics);
+    66: Std => Tensor::std, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.std") lowering(Decomposition shared(all) => statistics);
+    /// Return (sample variance, mean).
+    67: VarMean => Tensor::var_mean, Kernel, Fixed(1) -> Pair [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.var_mean") lowering(Decomposition shared(all) => statistics);
+    /// Return (sample standard deviation, mean).
+    68: StdMean => Tensor::std_mean, Kernel, Fixed(1) -> Pair [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.std_mean") lowering(Decomposition shared(all) => statistics);
     /// Product in the input dtype. Integer arithmetic wraps. Empty products equal one.
     69: Prod => Tensor::prod, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.prod") lowering(StableHlo shared(all));
     70: Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Typed(Axis) jvp(Linear) ir(Axis "rivet.cumsum") lowering(Decomposition shared(all) => scan);
@@ -51,15 +51,15 @@ crate::tensor::ops::define_ops! { Reductions;
     260: ProdAll => Tensor::prod_all, Kernel, Fixed(1) -> Tensor [] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.prod_all") lowering(StableHlo shared(all));
     261: ProdDims => Tensor::prod_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Reduce "rivet.prod_dims") lowering(StableHlo shared(all));
     262: ProdKeepdim => Tensor::prod_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.prod_keepdim") lowering(StableHlo shared(all));
-    263: StdDims => Tensor::std_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.std_dims") lowering(Precise kernel(Statistics) shared(float) => statistics);
-    264: StdKeepdim => Tensor::std_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.std_keepdim") lowering(Precise kernel(Statistics) shared(float) => statistics);
-    265: StdMeanDims => Tensor::std_mean_dims, Kernel, Fixed(1) -> Pair [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.std_mean_dims") lowering(Precise kernel(Statistics) shared(float) => statistics);
-    266: StdWithCorrection => Tensor::std_with_correction, Kernel, Fixed(1) -> Tensor [dim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Correction "rivet.std_with_correction") lowering(Precise kernel(Statistics) => statistics);
-    267: VarDims => Tensor::var_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.var_dims") lowering(Precise kernel(Statistics) shared(float) => statistics);
-    268: VarKeepdim => Tensor::var_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.var_keepdim") lowering(Precise kernel(Statistics) shared(float) => statistics);
-    269: VarMeanDims => Tensor::var_mean_dims, Kernel, Fixed(1) -> Pair [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.var_mean_dims") lowering(Precise kernel(Statistics) shared(float) => statistics);
+    263: StdDims => Tensor::std_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.std_dims") lowering(Decomposition shared(all) => statistics);
+    264: StdKeepdim => Tensor::std_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.std_keepdim") lowering(Decomposition shared(all) => statistics);
+    265: StdMeanDims => Tensor::std_mean_dims, Kernel, Fixed(1) -> Pair [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.std_mean_dims") lowering(Decomposition shared(all) => statistics);
+    266: StdWithCorrection => Tensor::std_with_correction, Kernel, Fixed(1) -> Tensor [dim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Correction "rivet.std_with_correction") lowering(Decomposition shared(all) => statistics);
+    267: VarDims => Tensor::var_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.var_dims") lowering(Decomposition shared(all) => statistics);
+    268: VarKeepdim => Tensor::var_keepdim, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.var_keepdim") lowering(Decomposition shared(all) => statistics);
+    269: VarMeanDims => Tensor::var_mean_dims, Kernel, Fixed(1) -> Pair [dims, keepdim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Stats "rivet.var_mean_dims") lowering(Decomposition shared(all) => statistics);
     /// Variance with denominator `group_size - correction`.
-    270: VarWithCorrection => Tensor::var_with_correction, Kernel, Fixed(1) -> Tensor [dim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Correction "rivet.var_with_correction") lowering(Precise kernel(Statistics) => statistics);
+    270: VarWithCorrection => Tensor::var_with_correction, Kernel, Fixed(1) -> Tensor [dim, correction] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Correction "rivet.var_with_correction") lowering(Decomposition shared(all) => statistics);
     /// Signed axes for log-sum-exp. Repeated axes are coalesced.
     319: LogSumExpDims => Tensor::log_sum_exp_dims, Kernel, Fixed(1) -> Tensor [dims, keepdim] => reduce, Typed(Reduction), auto jvp(Custom) jet(Recurrence) ir(Reduce "rivet.log_sum_exp_dims") lowering(Decomposition shared(float) => statistics);
     /// Like [`Tensor::log_sum_exp`] but retain the reduced axes at length one.

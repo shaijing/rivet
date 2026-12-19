@@ -181,33 +181,131 @@ impl Lower<'_> {
                 let infinite = self.cmp(abs, inf, d, Dir::Eq)?;
                 emit!(self, SelectOp, infinite, max, value, reduced)
             }
-            _ if d.is_float() => {
-                let count = axes.iter().map(|&i| shape[i] as f64).product::<f64>();
-                let sum = self.reduce(x, shape, d, axes, Sum)?;
-                let reduced = sum.get_type(self.ctx);
-                let n = self.number(reduced, d, count);
-                let mean = emit!(self, DivideOp, sum, n, reduced);
-                let expanded = self.expand_group(mean, axes, shape, ty);
-                let centered = emit!(self, SubtractOp, x, expanded, ty);
-                let squares = emit!(self, MultiplyOp, centered, centered, ty);
-                let total = self.reduce(squares, shape, d, axes, Sum)?;
-                let denom = self.number(reduced, d, count - plan.correction as f64);
-                let var = emit!(self, DivideOp, total, denom, reduced);
+            Var | VarMean | VarKeepdim | VarDims | VarMeanDims | VarWithCorrection | Std
+            | StdMean | StdKeepdim | StdDims | StdMeanDims | StdWithCorrection => {
+                let (stat, mean) = self.moments(
+                    x,
+                    shape,
+                    d,
+                    axes,
+                    plan.correction,
+                    matches!(
+                        s.op,
+                        Std | StdWithCorrection | StdKeepdim | StdDims | StdMean | StdMeanDims
+                    ),
+                )?;
                 if matches!(s.op, VarMean | VarMeanDims | StdMean | StdMeanDims) {
                     second = Some(emit!(self, ReshapeOp, mean, out));
                 }
-                if matches!(
-                    s.op,
-                    Std | StdWithCorrection | StdKeepdim | StdDims | StdMean | StdMeanDims
-                ) {
-                    emit!(self, SqrtOp, var, reduced)
-                } else {
-                    var
-                }
+                stat
             }
             _ => return Err(Error::Ir(format!("unsupported rivet.{} for {d:?}", s.op))),
         };
         Ok((emit!(self, ReshapeOp, y, out), second))
+    }
+
+    // Compute the mean and centered sum of squares in a shifted coordinate
+    // system. This retains small deviations even if the mean itself rounds.
+    fn moments(
+        &mut self,
+        x: Value,
+        shape: &[i64],
+        d: DType,
+        axes: &[usize],
+        correction: usize,
+        std_dev: bool,
+    ) -> Result<(Value, Value)> {
+        use DType::F64;
+        let dims = shape
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &n)| (!axes.contains(&i)).then_some(n))
+            .collect::<Vec<_>>();
+        let result = tensor(self.ctx, &dims, element(d));
+        let group = tensor(self.ctx, &dims, ElementType::F64);
+        let work = tensor(self.ctx, shape, ElementType::F64);
+        let count = axes.iter().map(|&i| shape[i] as usize).product::<usize>();
+        let n = self.number(group, F64, count as f64);
+        let (shifted, origin) = if d.is_int() {
+            // Subtract the exact truncated mean before conversion. Opposite
+            // signs can overflow i64, but then float subtraction cannot cancel.
+            let mean = self.exact_mean(x, d, shape, axes, None, result)?;
+            let a = self.i64_value(x, shape);
+            let it = a.get_type(self.ctx);
+            let center = self.i64_value(mean, &dims);
+            let b = self.expand_group(center, axes, shape, it);
+            let diff = emit!(self, SubtractOp, a, b, it);
+            let mut delta = self.wide(diff, shape);
+            if d == DType::I64 {
+                let bits = emit!(self, XorOp, a, b, it);
+                let zero = self.splat(it, 0);
+                let opposite = self.cmp(bits, zero, d, Dir::Lt)?;
+                let av = self.wide(a, shape);
+                let bv = self.wide(b, shape);
+                let large = emit!(self, SubtractOp, av, bv, work);
+                delta = emit!(self, SelectOp, opposite, large, delta, work);
+            }
+            (delta, mean)
+        } else {
+            let wide = self.wide(x, shape);
+            let mut end = shape.to_vec();
+            for &i in axes {
+                end[i] = 1;
+            }
+            let slice = tensor(self.ctx, &end, ElementType::F64);
+            let first = emit!(
+                self,
+                SliceOp,
+                wide,
+                slice,
+                vec![0; shape.len()],
+                end.into_iter().map(|n| n as u64).collect(),
+                vec![1; shape.len()]
+            );
+            let first = emit!(self, ReshapeOp, first, group);
+            let anchor = self.expand_group(first, axes, shape, work);
+            (emit!(self, SubtractOp, wide, anchor, work), first)
+        };
+        let total = self.reduce(shifted, shape, F64, axes, Sum)?;
+        let offset = emit!(self, DivideOp, total, n, group);
+        let center = self.expand_group(offset, axes, shape, work);
+        let mut centered = emit!(self, SubtractOp, shifted, center, work);
+        let mean = if d.is_int() {
+            origin
+        } else {
+            let mean = emit!(self, AddOp, origin, offset, group);
+            // Opposite finite extremes can overflow when subtracting the
+            // anchor. Fall back to a prescaled mean and center the original
+            // values. Actual infinities still give NaN dispersion.
+            let abs = emit!(self, AbsOp, offset, group);
+            let inf = self.number(group, F64, f64::INFINITY);
+            let finite = self.cmp(abs, inf, F64, Dir::Lt)?;
+            let wide = self.wide(x, shape);
+            let width = self.number(work, F64, count as f64);
+            let scaled = emit!(self, DivideOp, wide, width, work);
+            let plain = self.reduce(scaled, shape, F64, axes, Sum)?;
+            let mean = emit!(self, SelectOp, finite, mean, plain, group);
+            if d == F64 {
+                let fallback = self.expand_group(plain, axes, shape, work);
+                let direct = emit!(self, SubtractOp, wide, fallback, work);
+                let valid = self.expand_group(
+                    finite,
+                    axes,
+                    shape,
+                    tensor(self.ctx, shape, ElementType::I1),
+                );
+                centered = emit!(self, SelectOp, valid, centered, direct, work);
+            }
+            emit!(self, ConvertOp, mean, result)
+        };
+        let squares = emit!(self, MultiplyOp, centered, centered, work);
+        let total = self.reduce(squares, shape, F64, axes, Sum)?;
+        let denom = self.number(group, F64, (count - correction) as f64);
+        let mut stat = emit!(self, DivideOp, total, denom, group);
+        if std_dev {
+            stat = emit!(self, SqrtOp, stat, group);
+        }
+        Ok((emit!(self, ConvertOp, stat, result), mean))
     }
 
     pub(super) fn range(

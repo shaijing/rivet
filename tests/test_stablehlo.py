@@ -115,7 +115,7 @@ def test_static_lowering_registry():
 
     assert rv.Primitive("add").lowering_strategy() == "stablehlo"
     assert rv.Primitive("layer_norm").lowering_strategy() == "decomposition"
-    assert rv.Primitive("var").lowering_strategy(eager=True) == "host_ffi"
+    assert rv.Primitive("var").lowering_strategy(eager=True) == "decomposition"
     assert rv.Primitive("var").lowering_strategy() == "decomposition"
     div = rv.Primitive("div")
     assert div.lowering_strategy(dtype="float32") == "stablehlo"
@@ -178,9 +178,8 @@ def test_host_ffi_registry_and_dispatch_plan():
     assert div.lowering_plan(dtype="int64", target="cuda") == div.lowering_plan(
         dtype="int64"
     )
-    assert (
-        rv.Primitive("var").lowering_plan(eager=True)["ffi_target"] == handlers["var"]
-    )
+    assert "var" not in handlers
+    assert rv.Primitive("var").lowering_plan(eager=True)["ffi_target"] is None
     assert rv.Primitive("var").lowering_plan()["ffi_target"] is None
     for target in ["cpu", "cuda"]:
         assert rv.Primitive("cholesky").lowering_plan(target=target) == {

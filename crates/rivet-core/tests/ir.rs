@@ -290,18 +290,13 @@ fn static_lowering_rules_match_the_registry() {
             strategy(OpId::Div, target, DType::I64, false),
             Some(StableHlo)
         );
-        assert_eq!(
-            strategy(OpId::Var, target, DType::F32, true),
-            Some(if target == Cpu {
-                HostFfi
-            } else {
-                Decomposition
-            })
-        );
-        assert_eq!(
-            strategy(OpId::Var, target, DType::F32, false),
-            Some(Decomposition)
-        );
+        for op in [OpId::Var, OpId::StdMean, OpId::Powi] {
+            for dtype in [DType::I64, DType::F32] {
+                for eager in [false, true] {
+                    assert_eq!(strategy(op, target, dtype, eager), Some(Decomposition));
+                }
+            }
+        }
     }
 }
 

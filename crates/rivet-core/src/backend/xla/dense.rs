@@ -5,9 +5,8 @@ use crate::{
 };
 use half::{bf16, f16};
 use rivet_kernels::{
-    Broadcast, Number, arithmetic as math,
+    Broadcast, Number,
     ordering::{self, Selection},
-    stats,
 };
 
 pub(crate) struct Input<'a> {
@@ -231,11 +230,9 @@ pub(crate) enum Adapter {
     Linear,
     Random,
     OneHot,
-    Statistics,
     Ordering,
     Indexing,
     Spatial,
-    Power,
     Mask,
     Coordinates,
     Lengths,
@@ -254,11 +251,9 @@ impl Adapter {
             Self::Linear => "linear",
             Self::Random => "random",
             Self::OneHot => "one_hot",
-            Self::Statistics => "statistics",
             Self::Ordering => "ordering",
             Self::Indexing => "indexing",
             Self::Spatial => "spatial",
-            Self::Power => "power",
             Self::Mask => "mask",
             Self::Coordinates => "coordinates",
             Self::Lengths => "lengths",
@@ -331,24 +326,6 @@ fn typed<E: Element>(
     let shape = dst.dims;
     let axis = |d| crate::tensor::resolve_axis(d, dims.len());
     match (kernel, p) {
-        (Adapter::Statistics, _) => {
-            let plan = crate::tensor::ops::infer::reduction_plan(id, dims, &p.infer_options())?;
-            let mode = Some((
-                plan.correction,
-                matches!(
-                    id,
-                    Std | StdKeepdim | StdDims | StdMean | StdMeanDims | StdWithCorrection
-                ),
-            ));
-            stats::reduce(
-                a,
-                dims,
-                &plan.axes,
-                mode,
-                dst.slice()?,
-                extra.first_mut().map(Output::slice).transpose()?,
-            );
-        }
         (Adapter::Ordering, _) => {
             let dim = match p {
                 P::Descending(_) => axis(-1)?,
@@ -403,38 +380,6 @@ fn typed<E: Element>(
                     *scratch = Vec::new()
                 }
             });
-        }
-        (Adapter::Power, _) => {
-            let lhs = x[0].map(shape)?;
-            let rhs = x[1].map(shape)?;
-            let out = dst.slice::<E>()?;
-            macro_rules! exponent {
-                ($kind:ident) => {
-                    if let HostStorageRef::$kind(b) = x[1].data {
-                        for (i, v) in out.iter_mut().enumerate() {
-                            let e = i64::from(b[rhs.offset(i)]);
-                            *v = math::powi(a[lhs.offset(i)], e).ok_or(
-                                Error::InvalidIntegerOperand {
-                                    op: "powi",
-                                    value: e,
-                                    reason: if E::DTYPE.is_int() {
-                                        "integer bases require nonnegative exponents"
-                                    } else {
-                                        "floating bases require a signed 32-bit exponent"
-                                    },
-                                },
-                            )?;
-                        }
-                        return Ok(());
-                    }
-                };
-            }
-            exponent!(U8);
-            exponent!(U32);
-            exponent!(I16);
-            exponent!(I32);
-            exponent!(I64);
-            return Err(invalid(id));
         }
         (Adapter::Mask, _) => {
             let common = x[0]

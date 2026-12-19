@@ -6,7 +6,7 @@ use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Masks;
     17: LogicalNot => Tensor::logical_not, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.logical_not") lowering(Decomposition, cpu);
-    18: LogicalAnd => Tensor::logical_and, Kernel, Fixed(2) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.logical_and") lowering(Decomposition, cpu);
+    18: LogicalAnd => Tensor::logical_and, Kernel, Fixed(2) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.logical_and") lowering(Decomposition, cpu shared(mask));
     19: LogicalOr => Tensor::logical_or, Kernel, Fixed(2) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.logical_or") lowering(Decomposition, cpu);
     20: LogicalXor => Tensor::logical_xor, Kernel, Fixed(2) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.logical_xor") lowering(Decomposition, cpu);
     21: Any => Tensor::any, Kernel, Fixed(1) -> Tensor [] => reduce, Structured jvp(Zero) ir(Plain "rivet.any") lowering(Decomposition, cpu);

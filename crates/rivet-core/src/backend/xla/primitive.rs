@@ -196,10 +196,7 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
         || -> Result<_> {
             let inputs = specs().cloned().collect::<Vec<_>>();
             let plan = crate::ir::primitive_program(id, &inputs, params, dynamic.clone())?;
-            let text = plan.lower_module(
-                crate::LoweringContext::for_location(location),
-                x.device().is_host_accessible(),
-            )?;
+            let text = plan.stablehlo_ir_with(crate::LoweringContext::for_location(location))?;
             client(location)?
                 .compile_generated(
                     &text,
@@ -227,6 +224,37 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
                 match check {
                     rivet_pjrt::RuntimeCheck::DivisionByZero => Error::DivisionByZero { dtype },
                     rivet_pjrt::RuntimeCheck::RoundingOverflow => Error::RoundingOverflow { dtype },
+                    rivet_pjrt::RuntimeCheck::NegativeExponent
+                    | rivet_pjrt::RuntimeCheck::ExponentOutOfRange => {
+                        // Preserve the offending value for eager diagnostics. The
+                        // success path only transfers the shared scalar status.
+                        let value = xs[1]
+                            .cpu()
+                            .and_then(|v| v.to_dtype(I64))
+                            .and_then(|v| v.to_vec::<i64>())
+                            .ok()
+                            .and_then(|values| {
+                                values.into_iter().find(|&v| {
+                                    if dtype.is_int() {
+                                        v < 0
+                                    } else {
+                                        i32::try_from(v).is_err()
+                                    }
+                                })
+                            });
+                        let Some(value) = value else {
+                            return Error::Pjrt(e);
+                        };
+                        Error::InvalidIntegerOperand {
+                            op: id.name(),
+                            value,
+                            reason: if dtype.is_int() {
+                                "integer bases require nonnegative exponents"
+                            } else {
+                                "floating bases require a signed 32-bit exponent"
+                            },
+                        }
+                    }
                 }
             } else if x.device().is_host_accessible() {
                 super::diagnostic::restore(e, id, x.dtype())
@@ -335,6 +363,10 @@ mod tests {
                 },
                 Norm => OpParams::None,
                 LogSumExp | LogSumExpKeepdim => OpParams::Dims(vec![1]),
+                VarWithCorrection | StdWithCorrection => OpParams::Correction {
+                    dim: 1,
+                    correction: 1,
+                },
                 VarDims | VarMeanDims | StdDims | StdMeanDims => OpParams::Stats {
                     dims: vec![1],
                     keepdim: false,
@@ -375,7 +407,8 @@ mod tests {
                         } else {
                             vec![2, 2]
                         };
-                        if (id == WhereCond && i == 0)
+                        if id == LogicalAnd
+                            || (id == WhereCond && i == 0)
                             || (matches!(id, MaskedSoftmax | MaskedMean) && i == 1)
                         {
                             return Tensor::from_slice(&[0u8, 1, 2, 0], dims, target);

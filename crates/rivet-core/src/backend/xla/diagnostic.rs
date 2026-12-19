@@ -12,7 +12,6 @@ pub(super) fn report(e: Error) -> FfiError {
         SingularMatrix { index } => format!("diag:0:{index}"),
         BatchedSingularMatrix { batch, index } => format!("diag:{batch}:{index}"),
         InvalidIndex { index, size, .. } => format!("index:{index}:{size}"),
-        InvalidIntegerOperand { value, .. } => format!("int:{value}"),
         NegativeIndex { value, .. } => format!("negative:{value}"),
         InvalidClassIndex { label, num_classes } => format!("class:{label}:{num_classes}"),
         InvalidSlice { .. } => "slice".into(),
@@ -57,15 +56,6 @@ pub(super) fn restore(err: rivet_pjrt::Error, id: OpId, dtype: DType) -> Error {
             "negative" => NegativeIndex {
                 op,
                 value: parts.next()?.parse().ok()?,
-            },
-            "int" => InvalidIntegerOperand {
-                op,
-                value: parts.next()?.parse().ok()?,
-                reason: if dtype.is_int() {
-                    "integer bases require nonnegative exponents"
-                } else {
-                    "floating bases require a signed 32-bit exponent"
-                },
             },
             "class" => InvalidClassIndex {
                 label: parts.next()?.parse().ok()?,

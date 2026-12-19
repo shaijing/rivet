@@ -39,7 +39,7 @@ fn bounds(d: DType) -> (i64, i64) {
 impl Lower<'_> {
     // Reduce each predicate locally and keep the first error in program order.
     // Only one scalar leaves the module, independent of the number of checks.
-    fn check(&mut self, bad: Value, shape: &[i64], kind: RuntimeCheck) -> Result<()> {
+    pub(super) fn check(&mut self, bad: Value, shape: &[i64], kind: RuntimeCheck) -> Result<()> {
         let ty = tensor(self.ctx, shape, ElementType::I32);
         let scalar = tensor(self.ctx, &[], ElementType::I32);
         let zero = self.splat(scalar, 0);
@@ -126,7 +126,7 @@ impl Lower<'_> {
         })
     }
 
-    fn i64_value(&mut self, x: Value, shape: &[i64]) -> Value {
+    pub(super) fn i64_value(&mut self, x: Value, shape: &[i64]) -> Value {
         let ty = tensor(self.ctx, shape, ElementType::I64);
         if x.get_type(self.ctx) == ty {
             x
@@ -260,6 +260,24 @@ impl Lower<'_> {
         .axes;
         let dims = |s: &TensorSpec| s.dims().iter().map(|&n| n as i64).collect::<Vec<_>>();
         let full = shape.dims().iter().map(|&n| n as i64).collect::<Vec<_>>();
+        let x = self.broadcast(args[0], &dims(a), &full, a.dtype)?;
+        let mask = if masked {
+            Some(self.mask(args[1], &dims(&specs[s.inputs[1]]), &full)?)
+        } else {
+            None
+        };
+        self.exact_mean(x, a.dtype, &full, &axes, mask, out)
+    }
+
+    pub(super) fn exact_mean(
+        &mut self,
+        x: Value,
+        d: DType,
+        full: &[i64],
+        axes: &[usize],
+        mask: Option<Value>,
+        out: TypeHandle,
+    ) -> Result<Value> {
         if full.contains(&0) {
             return Ok(self.splat(out, 0));
         }
@@ -273,18 +291,16 @@ impl Lower<'_> {
             .filter_map(|(i, &n)| (!axes.contains(&i)).then_some(n))
             .collect::<Vec<_>>();
         let ty = tensor(self.ctx, &reduced, ElementType::I64);
-        let x = self.broadcast(args[0], &dims(a), &full, a.dtype)?;
-        let mut v = self.i64_value(x, &full);
+        let mut v = self.i64_value(x, full);
         let input = v.get_type(self.ctx);
         let one = self.splat(ty, 1);
         let zero = self.splat(ty, 0);
         let int = DType::I64;
-        let n = if masked {
-            let valid = self.mask(args[1], &dims(&specs[s.inputs[1]]), &full)?;
+        let n = if let Some(valid) = mask {
             let fill = self.splat(input, 0);
             v = emit!(self, SelectOp, valid, v, fill, input);
             let counts = emit!(self, ConvertOp, valid, input);
-            let count = self.reduce(counts, &full, int, &axes, Sum)?;
+            let count = self.reduce(counts, full, int, axes, Sum)?;
             emit!(self, MaximumOp, count, one, ty)
         } else {
             self.splat(ty, width as u64)
@@ -293,7 +309,7 @@ impl Lower<'_> {
         // Divide signed digits from high to low. Each digit sum and the
         // previous remainder times the radix fit in half an i64, even for
         // arbitrary reduction trees. Small inputs need only one reduction.
-        let (lo, hi) = bounds(a.dtype);
+        let (lo, hi) = bounds(d);
         let mut limit = lo.unsigned_abs().max(hi as u64);
         let safe = i64::MAX as u64 / width as u64;
         let mut digits = Vec::new();
@@ -306,12 +322,12 @@ impl Lower<'_> {
             let base = self.splat(input, radix);
             while limit > safe {
                 let digit = emit!(self, RemainderOp, v, base, input);
-                digits.push(self.reduce(digit, &full, int, &axes, Sum)?);
+                digits.push(self.reduce(digit, full, int, axes, Sum)?);
                 v = emit!(self, DivideOp, v, base, input);
                 limit /= radix;
             }
         }
-        let mut total = self.reduce(v, &full, int, &axes, Sum)?;
+        let mut total = self.reduce(v, full, int, axes, Sum)?;
         let mut q = emit!(self, DivideOp, total, n, ty);
         if !digits.is_empty() {
             let base = self.splat(ty, radix);
@@ -337,7 +353,7 @@ impl Lower<'_> {
             q = emit!(self, SubtractOp, q, sub, ty);
             q = emit!(self, AddOp, q, add, ty);
         }
-        let target = tensor(self.ctx, &reduced, element(a.dtype));
+        let target = tensor(self.ctx, &reduced, element(d));
         let y = emit!(self, ConvertOp, q, target);
         Ok(emit!(self, ReshapeOp, y, out))
     }

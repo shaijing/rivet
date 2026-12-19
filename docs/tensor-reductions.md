@@ -71,11 +71,15 @@ population = x.var(-1, correction=0)
 ```
 
 Joint operations return the statistic first, followed by its mean.
-Their typed kernels use a centered Welford update in F64 and write both
-outputs in one traversal. The first observation supplies a common offset.
-Integer differences are taken in I128 before conversion. Standard deviation
-takes the square root before casting to the output dtype. NaNs and infinities
-produce NaN dispersion, while the mean follows the input signs.
+Eager and JIT use the same StableHLO decomposition. It computes the mean
+offset and the sum of squared deviations in F64. Floating-point groups
+use the first observation as an anchor, with a prescaled mean as a
+fallback when subtraction or summation overflows. Integer groups use
+their exact truncated mean as the anchor. Subtraction for same-sign
+integers happens before conversion so adjacent I64 values remain
+distinguishable. Standard deviation takes the square root before casting
+to the output dtype. NaNs and infinities produce NaN dispersion, while
+the mean follows the input signs.
 
 ## Cumulative operations
 

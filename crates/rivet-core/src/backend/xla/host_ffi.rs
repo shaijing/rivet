@@ -35,7 +35,7 @@ impl HostFfiRegistration {
         }
     }
 
-    /// Includes dtype-dependent and eager-only handlers in primitive order.
+    /// Enumerate CPU Host FFI handlers in primitive order.
     pub fn all() -> impl Iterator<Item = Self> {
         crate::PRIMITIVES
             .iter()
@@ -76,36 +76,6 @@ struct Frame(bool);
 impl Drop for Frame {
     fn drop(&mut self) {
         ACTIVE.set(self.0);
-    }
-}
-
-// XLA can run callbacks with flush-to-zero and denormals-are-zero set.
-// Restore IEEE gradual underflow while evaluating checked scalar powers.
-#[cfg(target_arch = "x86_64")]
-struct GradualUnderflow(u32);
-
-#[cfg(target_arch = "x86_64")]
-impl GradualUnderflow {
-    fn enter() -> Self {
-        let mut saved = 0u32;
-        // SAFETY: SSE is part of x86-64. Both operands are live u32 slots
-        // and we only clear FTZ and DAZ in the thread's current MXCSR.
-        unsafe {
-            std::arch::asm!("stmxcsr [{}]",in(reg) &mut saved,options(nostack,preserves_flags));
-            let ieee = saved & !((1 << 15) | (1 << 6));
-            std::arch::asm!("ldmxcsr [{}]",in(reg) &ieee,options(nostack,preserves_flags));
-        }
-        Self(saved)
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-impl Drop for GradualUnderflow {
-    fn drop(&mut self) {
-        // SAFETY: restore the unmodified value saved on this worker.
-        unsafe {
-            std::arch::asm!("ldmxcsr [{}]",in(reg) &self.0,options(nostack,preserves_flags));
-        }
     }
 }
 
@@ -180,8 +150,6 @@ fn execute(id: OpId, target: &str, frame: &FfiCallFrame<'_>) -> Result<(), FfiEr
             return Err(invalid("host result dtype mismatch"));
         }
     }
-    #[cfg(target_arch = "x86_64")]
-    let _gradual = (id == OpId::Powi).then(GradualUnderflow::enter);
     for (i, b) in outs.iter().enumerate() {
         let r = b.range();
         for other in ins.iter().chain(&outs[..i]) {

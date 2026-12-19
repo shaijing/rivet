@@ -576,7 +576,7 @@ type _LoweringStrategy = Literal["stablehlo", "decomposition", "host_ffi", "vend
 type _LoweringRule = (
     _LoweringStrategy
     | Literal[
-        "vendor_or_stablehlo", "precise"
+        "vendor_or_stablehlo"
     ]
 )
 

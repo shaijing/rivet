@@ -10,7 +10,7 @@ def test_static_host_kernel_bindings():
     assert {r["name"] for r in rows if r["host_kernel"]} == set(registry)
     assert rv.Tensor.op_info("topk")["host_kernel"] == "ordering"
     assert rv.Tensor.op_info("add")["host_kernel"] is None
-    assert rv.Tensor.op_info("powi")["host_kernel"] == "power"
+    assert rv.Tensor.op_info("powi")["host_kernel"] is None
 
 
 @pytest.mark.parametrize("compiled", [False, True])

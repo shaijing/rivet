@@ -43,8 +43,6 @@ pub enum LoweringPolicy {
     HostFfi,
     VendorFfi,
     VendorOrStableHlo,
-    /// Also use the host implementation for strict CPU eager arithmetic.
-    Precise,
 }
 
 impl LoweringPolicy {
@@ -55,7 +53,6 @@ impl LoweringPolicy {
             Self::HostFfi => "host_ffi",
             Self::VendorFfi => "vendor_ffi",
             Self::VendorOrStableHlo => "vendor_or_stablehlo",
-            Self::Precise => "precise",
         }
     }
 
@@ -63,7 +60,7 @@ impl LoweringPolicy {
         self,
         ctx: LoweringContext,
         dtype: DType,
-        eager: bool,
+        _eager: bool,
     ) -> Option<LoweringStrategy> {
         use LoweringStrategy as S;
         use LoweringTarget::*;
@@ -79,15 +76,13 @@ impl LoweringPolicy {
             Self::VendorFfi | Self::VendorOrStableHlo => {
                 (ctx.target != Portable).then_some(S::VendorFfi)
             }
-            Self::Precise if dtype.is_int() => cpu.then_some(S::HostFfi),
-            Self::Precise if cpu && eager => Some(S::HostFfi),
             Self::StableHlo => Some(S::StableHlo),
-            Self::Decomposition | Self::Precise => Some(S::Decomposition),
+            Self::Decomposition => Some(S::Decomposition),
         }
     }
 
     const fn needs_host_ffi(self) -> bool {
-        matches!(self, Self::HostFfi | Self::Precise)
+        matches!(self, Self::HostFfi)
     }
 }
 

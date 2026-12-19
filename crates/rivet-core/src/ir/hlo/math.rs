@@ -40,20 +40,6 @@ impl Lower<'_> {
             BitwiseRightShift | BitwiseRightShiftScalar => {
                 emit!(self, ShiftRightArithmeticOp, x, y, ty)
             }
-            Powi if d.is_float() => {
-                let exponent = emit!(self, ConvertOp, y, ty);
-                let power = emit!(self, PowerOp, x, exponent, ty);
-                // An odd integer can round to an even floating point exponent.
-                let one = self.splat(y.get_type(self.ctx), 1);
-                let low = emit!(self, AndOp, y, one, y.get_type(self.ctx));
-                let odd = self.cmp(low, one, DType::I32, Dir::Eq)?;
-                let zero = self.splat(ty, 0);
-                let negative = self.cmp(x, zero, d, Dir::Lt)?;
-                let signed = emit!(self, AndOp, odd, negative, odd.get_type(self.ctx));
-                let magnitude = emit!(self, AbsOp, power, ty);
-                let negated = emit!(self, NegateOp, magnitude, ty);
-                emit!(self, SelectOp, signed, negated, power, ty)
-            }
             Hypot | HypotScalar if d.is_float() => {
                 let a = emit!(self, AbsOp, x, ty);
                 let b = emit!(self, AbsOp, y, ty);

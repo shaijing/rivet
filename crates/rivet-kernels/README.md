@@ -38,8 +38,8 @@ Implement the slice operation here and adapt its typed arguments in
 existing adapter when the parameter and output conventions match.
 Declare the adapter in `define_ops!`, for example
 `lowering(HostFfi kernel(Ordering))`. The declaration supplies the
-versioned symbol and CPU registration. A policy that can enter Host FFI
-requires an adapter, including conditional policies.
+versioned symbol and CPU registration. Each Host FFI declaration
+requires an adapter.
 
 [The handler](../rivet-core/src/backend/xla/host_ffi.rs) validates the
 call and buffer ranges before borrowing the inputs and initializing the
@@ -47,8 +47,7 @@ output slices. It writes directly into PJRT results. Parameter decoding,
 index conversion, dynamic cardinality checks and numerical workspaces
 can still require auxiliary storage. Inspect the adapter name via
 `HostFfiRegistration::all()` in Rust or
-`rivet.Tensor.op_info("topk")["host_kernel"]` in Python. A registered
-adapter may only run for specific dtypes or execution modes.
+`rivet.Tensor.op_info("topk")["host_kernel"]` in Python.
 
 ## Testing and measuring
 
