@@ -105,12 +105,6 @@ impl Generator {
         (self.next_u64() >> (64 - bits)) as f64 / (1u64 << bits) as f64
     }
 
-    pub(crate) fn normal(&mut self) -> f64 {
-        // Two draws per value, with no hidden spare variate in the state.
-        let radius = libm::sqrt(-2.0 * libm::log1p(-self.next_f64()));
-        radius * libm::cos(std::f64::consts::TAU * self.next_f64())
-    }
-
     #[inline]
     pub(crate) fn below(&mut self, upper: u64) -> u64 {
         // A width of 2^64 wraps to zero and uses the entire word.

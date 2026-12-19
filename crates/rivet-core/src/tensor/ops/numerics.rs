@@ -10,31 +10,26 @@ macro_rules! numeric_ops {
         super::define_ops! { Numerics;
             /// Normalize each lane along `dim`. Infinite maxima share the probability
             /// equally. Any NaN makes the full lane NaN.
-            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.softmax") lowering(Decomposition shared(float));
+            141: Softmax => Tensor::softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.softmax") lowering(Decomposition shared(float));
             /// Compute log probabilities directly from centered values, including
             /// logits for which the ordinary softmax would underflow.
-            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, Typed(Axis), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.log_softmax") lowering(Decomposition shared(float));
+            142: LogSoftmax => Tensor::log_softmax, Kernel, Fixed(1) -> Tensor [dim] => preserve, auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.log_softmax") lowering(Decomposition shared(float));
             /// U8 nonzero entries participate. Masked positions are always zero,
             /// including in lanes with no enabled positions or with an active NaN.
-            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, Typed(Axis), auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.masked_softmax") lowering(Decomposition shared(float));
-            165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Typed(Point) jvp(Custom) jet(Linear) ir(Float "rivet.leaky_relu") lowering(Decomposition shared(float));
+            143: MaskedSoftmax => Tensor::masked_softmax, Kernel, Fixed(2) -> Tensor [dim] => special, auto jvp(Custom) jet(Recurrence) ir(Axis "rivet.masked_softmax") lowering(Decomposition shared(float));
+            165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve jvp(Custom) jet(Linear) ir(Float "rivet.leaky_relu") lowering(Decomposition shared(float));
             /// Raise bases to broadcastable integer exponents. Floating bases accept
             /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
-            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.powi") lowering(Decomposition shared(all));
+            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.powi") lowering(Decomposition shared(all));
             $(
                 /// Apply the operation elementwise, preserving the input dtype.
-                $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp($strategy) $(jet($jet))? ir(Plain $uw) lowering($ul $(, $ucpu)? $(shared($utypes))?);
+                $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp($strategy) $(jet($jet))? ir(Plain $uw) lowering($ul $(, $ucpu)? $(shared($utypes))?);
             )+
             $(
               /// Apply the operation with a broadcastable tensor of the same dtype.
-              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Typed(Point), auto jvp($pair_rule) $(jet($pair_jet))? ir(Plain $pw) lowering($pl $(kernel($adapter))? $(, $pcpu)? $(shared($ptypes))?);
-              $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, NoKernel jvp(Composite) ir(Scalar $sw) lowering($pl $(kernel($adapter))? $(, $pcpu)? $(shared($ptypes))?);)+
+              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, auto jvp($pair_rule) $(jet($pair_jet))? ir(Plain $pw) lowering($pl $(kernel($adapter))? $(, $pcpu)? $(shared($ptypes))?);
+              $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve jvp(Composite) ir(Scalar $sw) lowering($pl $(kernel($adapter))? $(, $pcpu)? $(shared($ptypes))?);)+
         }
-
-        #[derive(Clone, Copy)]
-        pub(crate) enum Unary { LeakyRelu(f64), $($u,)+ }
-        #[derive(Clone, Copy,Debug,PartialEq,Eq)]
-        pub(crate) enum Pair { Powi, $($p,)+ }
 
         impl Tensor {
             $(
@@ -75,7 +70,7 @@ numeric_ops! {
         159: Erf => erf "rivet.erf" jvp(Custom) jet(Recurrence) lowering(Decomposition shared(float));
         160: Deg2Rad => deg2rad "rivet.deg2rad" jvp(Custom) jet(Linear) lowering(Decomposition shared(float));
         161: Rad2Deg => rad2deg "rivet.rad2deg" jvp(Custom) jet(Linear) lowering(Decomposition shared(float));
-        122: Relu => relu "rivet.relu" jvp(Custom) jet(Linear) lowering(Decomposition, cpu shared(float));
+        122: Relu => relu "rivet.relu" jvp(Custom) jet(Linear) lowering(Decomposition, cpu_all shared(float));
         162: Silu => silu "rivet.silu" jvp(Custom) jet(Recurrence) lowering(Decomposition shared(float));
         163: Gelu => gelu "rivet.gelu" jvp(Custom) jet(Recurrence) lowering(Decomposition shared(float));
         164: GeluErf => gelu_erf "rivet.gelu_erf" jvp(Custom) jet(Recurrence) lowering(Decomposition shared(float));
@@ -105,13 +100,4 @@ impl Tensor {
 
 impl crate::tensor::ops::Eager<[&crate::Tensor; 1], f64> for crate::primitives::LeakyRelu {
     type Output = crate::Tensor;
-
-    #[inline]
-    fn eager(
-        self,
-        [this]: [&crate::Tensor; 1],
-        negative_slope: f64,
-    ) -> crate::Result<Self::Output> {
-        crate::tensor::ops::typed::execute::<markers::LeakyRelu>([this], negative_slope)
-    }
 }

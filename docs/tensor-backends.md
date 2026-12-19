@@ -99,8 +99,7 @@ assert y.is_contiguous() and not y.same_storage(x)
 | `MaskFill`, `Pad` | `mask_fill`, `pad` | All nine scalar types |
 | `Matmul`, `LogSumExp` | `matmul`, `log_sum_exp` | F16, BF16, F32, F64 |
 
-The [operation registry](../crates/rivet-core/src/tensor/ops/registry.rs) and
-[Host registry](../crates/rivet-core/src/host_kernels/registry/mod.rs) also cover
+The [operation registry](../crates/rivet-core/src/tensor/ops/registry.rs) also covers
 the [tensor processing operations](tensor-parity.md). Use the exact, case-sensitive registry
 names in `supports`. These identify backend operations, including operations
 invoked through Python operators such as `add` for `x + y`. A registered name
@@ -139,14 +138,14 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Responsibility | Source |
 | --- | --- |
 | Public operations, parameters, input checks and view construction | [tensor/ops](../crates/rivet-core/src/tensor/ops/mod.rs) |
-| Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
+| Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-host/src/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
-| Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [fixed-arity kernels](../crates/rivet-core/src/tensor/ops/typed.rs) and [special contracts](../crates/rivet-core/src/tensor/ops/special.rs) |
-| Host adapters | [storage and layouts](../crates/rivet-core/src/host_kernels/adapter.rs), [whole operands](../crates/rivet-core/src/host_kernels/kernels/linalg/matmul.rs), [factories](../crates/rivet-core/src/host_kernels/kernels/creation/factory.rs), [mutations](../crates/rivet-core/src/host_kernels/kernels/linalg/bindings.rs), [joins](../crates/rivet-core/src/host_kernels/kernels/layout/join.rs), [indexing](../crates/rivet-core/src/host_kernels/kernels/indexing/gather_scatter.rs) |
+| Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [device capabilities](../crates/rivet-core/src/tensor/device.rs), [compiled operations](../crates/rivet-core/src/backend/xla/primitive.rs) and [exclusive writes](../crates/rivet-core/src/tensor/ops/special.rs) |
+| Host adapters | [storage and layouts](../crates/rivet-host/src/materialize.rs), [updates](../crates/rivet-core/src/tensor/ops/linalg/mutation/writes.rs), [offsets](../crates/rivet-kernels/src/indexing.rs) |
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
-| Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/internal_kernel.rs), [linear](../crates/rivet-core/src/host_kernels/kernels/linalg/adapter/mod.rs) |
+| Typed methods and scalar specialization | [primitive contracts](../crates/rivet-core/src/tensor/ops/primitive.rs), [linear](../crates/rivet-kernels/src/linalg/api.rs) |
 | Aligned host allocations and typed views | [rivet-host](../crates/rivet-host/README.md) |
-| Host kernels | [slice kernels and audit](../crates/rivet-kernels/README.md), [custom call adapters](../crates/rivet-core/src/backend/xla/dense.rs), [layout and storage adapters](../crates/rivet-core/src/host_kernels/mod.rs) |
+| Host kernels | [slice kernels and audit](../crates/rivet-kernels/README.md), [custom call adapters](../crates/rivet-core/src/backend/xla/host_ffi.rs), [layout and storage adapters](../crates/rivet-host/src/strided.rs) |
 
 Use `rivet_core::HostStorage` and `rivet_core::HostBuffer` for host data.
 Borrow a typed view with `host.as_buffer_ref::<f32>(&[2, 3])`. The
@@ -177,16 +176,14 @@ and dtypes. Avoid concurrent mutation through other aliases during a copy.
 Use `rivet_core::tensor::ops` for operation identifiers and options. Each
 operation family owns its parameters. The [spatial inference rules](../crates/rivet-core/src/tensor/ops/infer/spatial.rs)
 validate ranks, channels and output dimensions before dispatch. The
-[spatial backend](../crates/rivet-core/src/host_kernels/kernels/spatial/adapter.rs) creates
-batched NCHW views, calls the selected kernel and restores unbatched outputs.
+[spatial lowering](../crates/rivet-core/src/ir/hlo/spatial.rs) emits StableHLO for XLA.
 Keep operation dispatch in the backend and outside element loops. Use
 `PjrtStorage` for allocation access, materialization and transfers.
 
 ### Logical primitives
 
 Each `define_ops!` row generates a [Primitive](../crates/rivet-core/src/tensor/ops/primitive.rs)
-indexed by `OpId`. It describes the schema, inference rule, JVP, Jet and IR strategies and optional
-backend kernel signature. `abstract_eval` applies the rule without
+indexed by `OpId`. It describes the schema, inference rule, JVP, Jet and IR strategies and dtype capabilities. `abstract_eval` applies the rule without
 looking up device capabilities. Use `infer` to also check backend support.
 
 ```python
@@ -437,9 +434,14 @@ Assign the operation a unique numeric slot in its family's `define_ops!`
 declaration. Register new families in [registry.rs](../crates/rivet-core/src/tensor/ops/registry.rs).
 Slots determine the order of `OpId::all()`, `PRIMITIVES` and Python queries.
 The compiler checks for missing definitions, unused registrations and
-duplicate keys. Register CPU support separately in the owning backend module.
-For example, the CPU spatial module includes `Conv2d` in the `FLOATS`
-group of its `host_kernels!` declaration.
+duplicate keys. Specify the lowering policy and dtype sets on the same
+declaration. For example, `lowering(StableHlo, cpu_all shared(float))`
+supports all CPU dtypes and floating-point inputs on shared targets.
+An omitted CPU override inherits the shared dtype set. Operations without
+a lowering can declare dtype support with `eager(cpu all)` or
+`eager(shared all)`. Views and transfers default to all dtypes, while
+exclusive updates default to CPU linear algebra dtypes. The optional
+`auto` marker generates a Rust method from the schema.
 
 Use `OpId::Matmul.primitive()` to inspect a single entry or iterate over
 `rivet_core::PRIMITIVES`. Python exposes the same metadata through
@@ -455,7 +457,7 @@ For example, the spatial family declares the optional bias in the operand
 count and keeps convolution options separate.
 
 ```rust,ignore
-198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom);
+198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv2d") lowering(StableHlo, cpu_float);
 ```
 
 Use `OpId::Conv2d.primitive().family.name()` for the family string.
@@ -480,19 +482,19 @@ assert Tensor.op_schema("cat")["max_inputs"] is None
 ```
 
 Use `Device::op_info(id)` or `Device::op_registry(Some(dtype))` to look up
-the definition, optional kernel and supported dtypes together. With `None`,
+the definition and supported dtypes together. With `None`,
 the iterator includes every definition in registration order. The Python
 queries require no tensor allocation and default to CPU.
 
 ```python
 entry = Tensor.op_info("transpose")
-assert entry["kind"] == "view" and not entry["has_kernel"]
+assert entry["kind"] == "view"
 assert Tensor.op_info("scale")["kind"] == "in_place"
 ```
 
-`has_kernel` reports a backend registration. `uses_kernel_dispatch` reports
-whether the declaration has a kernel signature. Views and composites use
-`NoKernel`. Their implementations may call other operations.
+Use `supported_dtypes` to check the primary operand and `lowering_rule`
+to inspect the compiled strategy. Views can share a buffer without
+compiling a new program. Composite methods can call other operations.
 
 ### Calling an operation
 
@@ -509,38 +511,16 @@ y = x.add(x)
 values, indices = y.topk_with_indices(k=2, dim=-1)
 ```
 
-These declarations select static kernel contracts.
+The [execution path](../crates/rivet-core/src/backend/dispatch.rs) selects the
+[primitive compiler](../crates/rivet-core/src/backend/xla/primitive.rs)
+using the operation's lowering registration. Compiled operations execute
+through PJRT. Unsupported kernels return `UnsupportedBackendOperation`.
+Compilation and execution errors propagate directly.
 
-```rust,ignore
-210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto jvp(Linear);
-28: Sum => Tensor::sum, Kernel, Fixed(1) -> Tensor [dim] => reduce, Typed(Reduction), auto jvp(Linear);
-70: Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Typed(Axis) jvp(Linear);
-```
-
-Typed CPU callbacks use `Kernel<Op>::run`. The operation's
-`KernelSpec` defines the borrowed argument tuple and return type. Random
-operations include a mutable generator and mutations borrow exclusive
-destinations. Internal primitives use the same contract for validated
-iterators, predicates and writers without adding public operation IDs.
-
-The [shared dispatch module](../crates/rivet-core/src/backend/dispatch.rs)
-routes compiled operations to PJRT. The [primitive compiler](../crates/rivet-core/src/backend/xla/primitive.rs)
-defines the dtypes supported by StableHLO and the CPU custom calls.
-Unsupported kernels return `UnsupportedBackendOperation`. Internal host
-helpers receive borrowed arguments through `Dispatch`.
-
-For these declarations, `define_ops!` generates a marker implementing
-`TensorOp`. Its associated types specify inputs, parameters, plan and output.
-Inside a CPU callback, `execute::<Op>()` validates inputs and computes the plan.
-An identity rule can return the original storage, for example for a scalar
-cumulative sum. Otherwise the device runs its `Kernel<Op>` implementation.
-Reduction execution and metadata inference share a plan that resolves
-signed axes, output shape, keepdim and correction.
-
-Backend kernels that delegate to a typed eager implementation use
-`Forward`. The operation is fixed by the kernel type. For example,
-`MaskSelect: Structured(Forward)` passes the input and mask directly to
-`primitives::MaskSelect.eager` without entering the transform stack twice.
+Scalar queries such as `contains_nan`, `all_close` and `argmax_abs` compose
+tensor operations and read the scalar result. Views retain storage metadata.
+Exclusive writes validate the destination and peer arguments before borrowing
+the writable buffer. These helpers have no separate operation registry.
 
 ### Views and random factories
 
@@ -593,17 +573,10 @@ assert result.numpy().tolist() == [[5.0] * 3] * 2
 
 ### Structured operations
 
-`Typed(Structured)` matrix kernels receive fixed-size operand arrays and
-a concrete output shape. Each input retains its own shape and strides.
-Other structured operations use `Kernel<Op>` with `OpParams` and an
-inferred output specification. The frontend checks the typed result against
-that specification, including each component of multi-output results.
-
-The `Join` marker uses the same borrowed shape plan for metadata inference
-and execution of `cat` and `stack`. A stack axis refers to the output rank.
-At axis zero the CPU kernel appends each logical input directly to the
-aligned output buffer. Other axes use a list of typed views to interleave
-the inputs.
+Structured operations share shape inference with the compiler.
+Both `cat` and `stack` use PJRT in eager execution and JIT. A stack axis
+refers to the output rank. StableHLO inserts the new dimension before
+concatenating the operands.
 
 Python exposes matrix operations in `rivet.linalg` and mutable updates on
 `ExclusiveTensor`. Convolution and STFT accept optional tensor operands
@@ -700,7 +673,7 @@ require a contiguous copy or fail its layout check.
 
 Use `T: WithDType` for the scalar-to-dtype mapping. Generic functions that
 construct or read tensors now require `T: TensorElement`. Move direct CPU
-storage conversions to `rivet_core::host_kernels::HostElement`.
+storage conversions to `rivet_host::HostElement`.
 The built-in scalar types implement all three traits.
 
 ```rust

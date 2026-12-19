@@ -3,28 +3,11 @@
 //! This module is feature-gated so the low-level paths being compared do not
 //! become part of Rivet's supported public API.
 
-use crate::host_kernels::kernels::linalg::{self, Input};
-use crate::host_kernels::{AlignedBuffer, AlignedBufferBuilder};
-use crate::tensor::ValidatedValues;
+use rivet_host::StridedBufferRef;
+use rivet_host::{AlignedBuffer, AlignedBufferBuilder};
+use rivet_kernels::linalg;
 
 use crate::{Error, Layout, LayoutRef, Result};
-
-/// Implementation to use for native 2D matmul on the calling benchmark thread.
-#[derive(Clone, Copy)]
-pub enum MatmulKernel {
-    Default,
-    Blas,
-    Scalar,
-}
-
-thread_local! {
-    pub(crate) static MATMUL_KERNEL: std::cell::Cell<MatmulKernel> =
-        const { std::cell::Cell::new(MatmulKernel::Default) };
-}
-
-pub fn set_matmul_kernel(kernel: MatmulKernel) {
-    MATMUL_KERNEL.set(kernel);
-}
 
 /// Builds an aligned buffer by writing one byte at a time.
 pub fn builder_sequential(values: &[u8]) -> Result<usize> {
@@ -62,7 +45,7 @@ pub fn sum_per_element_get(values: &[u8], layout: LayoutRef<'_>) -> Result<u64> 
 
 /// Sums a strided view after its layout has been validated once.
 pub fn sum_validated_strided(values: &[u8], layout: LayoutRef<'_>) -> Result<u64> {
-    let values = ValidatedValues::new(values, layout)?;
+    let values = StridedBufferRef::new(values, layout)?;
     let mut sum = 0u64;
     for offset in layout.strided_index() {
         sum += u64::from(values.read(offset));
@@ -120,9 +103,10 @@ impl MatmulCase {
     /// Rust GEMM path, including its Rayon parallelism policy.
     pub fn gemm(&self) -> Result<impl AsRef<[f32]>> {
         linalg::matmul_gemm(
-            Input::new(&self.lhs, self.lhs_layout.as_ref())?,
-            Input::new(&self.rhs, self.rhs_layout.as_ref())?,
+            StridedBufferRef::new(&self.lhs, self.lhs_layout.as_ref())?,
+            StridedBufferRef::new(&self.rhs, self.rhs_layout.as_ref())?,
         )
+        .map_err(Into::into)
     }
 
     /// Compare the strided path with packing both operands on each call.
@@ -135,16 +119,18 @@ impl MatmulCase {
         let lhs = pack(&self.lhs, self.lhs_layout.as_ref())?;
         let rhs = pack(&self.rhs, self.rhs_layout.as_ref())?;
         linalg::matmul_gemm(
-            Input::new(&lhs, Layout::contiguous(self.lhs_layout.shape()).as_ref())?,
-            Input::new(&rhs, Layout::contiguous(self.rhs_layout.shape()).as_ref())?,
+            StridedBufferRef::new(&lhs, Layout::contiguous(self.lhs_layout.shape()).as_ref())?,
+            StridedBufferRef::new(&rhs, Layout::contiguous(self.rhs_layout.shape()).as_ref())?,
         )
+        .map_err(Into::into)
     }
 
     /// Explicit BLAS comparison path, including GEMV for a single output column.
     pub fn blas(&self) -> Result<impl AsRef<[f32]>> {
         linalg::matmul_blas(
-            Input::new(&self.lhs, self.lhs_layout.as_ref())?,
-            Input::new(&self.rhs, self.rhs_layout.as_ref())?,
+            StridedBufferRef::new(&self.lhs, self.lhs_layout.as_ref())?,
+            StridedBufferRef::new(&self.rhs, self.rhs_layout.as_ref())?,
         )
+        .map_err(Into::into)
     }
 }

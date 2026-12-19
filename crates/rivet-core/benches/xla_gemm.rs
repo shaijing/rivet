@@ -1,6 +1,6 @@
 //! Compare CPU BLAS and native XLA Dot with the same PJRT launch and wait.
-//! cargo bench -p rivet-core -j 12 --bench xla_gemm
-use rivet_blas_sys::cblas::prelude::*;
+//! cargo bench -p rivet-core -j 12 --bench xla_gemm --features bench-internals
+use rivet_kernels::linalg::bench_sgemm;
 use rivet_pjrt::{PjrtClient, ffi::*};
 use std::time::Instant;
 
@@ -24,25 +24,15 @@ impl CpuHandler for Gemm {
         {
             return Err(bad());
         }
-        let (m, k, n) = (m as CBlasInt, k as CBlasInt, n as CBlasInt);
-        // SAFETY: this benchmark emits dense row-major operands, a separate
-        // result, and statically checked positive dimensions.
+        let (m, k, n) = (m as usize, k as usize, n as usize);
+        // SAFETY: the benchmark supplies two dense inputs and a distinct
+        // uninitialized output with the dimensions and dtype checked above.
         unsafe {
-            cblas_sgemm(
-                CBlasLayout::CBlasRowMajor,
-                CBlasTranspose::CBlasNoTrans,
-                CBlasTranspose::CBlasNoTrans,
-                m,
-                n,
-                k,
-                1.,
-                a.data().cast(),
-                k,
-                b.data().cast(),
-                n,
-                0.,
-                c.data().cast(),
-                n,
+            bench_sgemm(
+                std::slice::from_raw_parts(a.data().cast(), m * k),
+                std::slice::from_raw_parts(b.data().cast(), k * n),
+                std::slice::from_raw_parts_mut(c.data().cast(), m * n),
+                [m, k, n],
             );
         }
         Ok(())

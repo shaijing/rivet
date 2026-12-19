@@ -4,62 +4,62 @@ use crate::{Error, Result, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Elementwise;
-    2: Exp => Tensor::exp, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.exp") lowering(StableHlo shared(float));
-    3: Log => Tensor::log, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.log") lowering(StableHlo shared(float));
-    4: Log1p => Tensor::log1p, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.log1p") lowering(StableHlo shared(float));
-    5: Expm1 => Tensor::expm1, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.expm1") lowering(StableHlo shared(float));
-    6: Sqrt => Tensor::sqrt, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.sqrt") lowering(StableHlo shared(float));
-    7: Recip => Tensor::recip, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.recip") lowering(Decomposition shared(float));
-    8: Rsqrt => Tensor::rsqrt, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.rsqrt") lowering(StableHlo shared(float));
+    2: Exp => Tensor::exp, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.exp") lowering(StableHlo shared(float));
+    3: Log => Tensor::log, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.log") lowering(StableHlo shared(float));
+    4: Log1p => Tensor::log1p, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.log1p") lowering(StableHlo shared(float));
+    5: Expm1 => Tensor::expm1, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.expm1") lowering(StableHlo shared(float));
+    6: Sqrt => Tensor::sqrt, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.sqrt") lowering(StableHlo shared(float));
+    7: Recip => Tensor::recip, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.recip") lowering(Decomposition shared(float));
+    8: Rsqrt => Tensor::rsqrt, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.rsqrt") lowering(StableHlo shared(float));
     /// Raises each element of `self` to the matching element of `rhs`.
-    12: Pow => Tensor::pow, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.pow") lowering(StableHlo shared(float));
-    13: Powf => Tensor::powf, Kernel, Fixed(1) -> Tensor [exponent] => preserve, Typed(Point) jvp(Custom) jet(Recurrence) ir(Float "rivet.powf") lowering(StableHlo shared(float));
-    14: Elu => Tensor::elu, Kernel, Fixed(1) -> Tensor [alpha] => preserve, Typed(Point) jvp(Custom) jet(Recurrence) ir(Float "rivet.elu") lowering(Decomposition shared(float));
-    39: WhereCond => Tensor::where_cond, Kernel, Fixed(3) -> Tensor [] => special, Typed(Point) jvp(Custom) jet(Linear) ir(Plain "rivet.where_cond") lowering(StableHlo, cpu shared(mask));
-    40: Minimum => Tensor::minimum, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto jvp(Custom) jet(Linear) ir(Plain "rivet.minimum") lowering(Decomposition shared(all));
-    41: Maximum => Tensor::maximum, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto jvp(Custom) jet(Linear) ir(Plain "rivet.maximum") lowering(Decomposition shared(all));
-    42: Clamp => Tensor::clamp, Composite, Fixed(1) -> Tensor [min, max] => preserve, NoKernel jvp(Custom) jet(Linear) ir(Clamp "rivet.clamp") lowering(Decomposition, cpu);
-    43: ClampMin => Tensor::clamp_min, Composite, Fixed(1) -> Tensor [value] => preserve, NoKernel jvp(Custom) jet(Linear) ir(Scalar "rivet.clamp_min") lowering(Decomposition, cpu);
-    44: ClampMax => Tensor::clamp_max, Composite, Fixed(1) -> Tensor [value] => preserve, NoKernel jvp(Custom) jet(Linear) ir(Scalar "rivet.clamp_max") lowering(Decomposition, cpu);
-    45: Square => Tensor::square, Composite, Fixed(1) -> Tensor [] => preserve, NoKernel jvp(Composite) ir(Plain "rivet.square") lowering(StableHlo shared(all));
-    46: Floor => Tensor::floor, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Zero) ir(Plain "rivet.floor") lowering(StableHlo, cpu shared(float));
-    47: Ceil => Tensor::ceil, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Zero) ir(Plain "rivet.ceil") lowering(StableHlo, cpu shared(float));
-    48: Round => Tensor::round, Composite, Fixed(1) -> Tensor [] => preserve, NoKernel jvp(Zero) ir(Plain "rivet.round") lowering(StableHlo, cpu shared(float));
-    49: RoundTo => Tensor::round_to, Kernel, Fixed(1) -> Tensor [decimals] => preserve, Typed(Point) jvp(Zero) ir(Decimals "rivet.round_to") lowering(Decomposition shared(all));
-    50: Trunc => Tensor::trunc, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Zero) ir(Plain "rivet.trunc") lowering(Decomposition, cpu shared(float));
-    51: Sign => Tensor::sign, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Zero) ir(Plain "rivet.sign") lowering(StableHlo, cpu shared(float));
-    210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto jvp(Linear) ir(Plain "rivet.add") lowering(StableHlo shared(all));
-    211: Sub => Tensor::sub, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto jvp(Linear) ir(Plain "rivet.sub") lowering(StableHlo shared(all));
-    212: Mul => Tensor::mul, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto jvp(Bilinear) ir(Plain "rivet.mul") lowering(StableHlo shared(all));
-    213: Div => Tensor::div, Kernel, Fixed(2) -> Tensor [] => strict, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.div") lowering(StableHlo shared(all));
-    214: Neg => Tensor::neg, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Linear) ir(Plain "rivet.neg") lowering(StableHlo, cpu shared(signed));
-    215: Abs => Tensor::abs, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp(Custom) jet(Linear) ir(Plain "rivet.abs") lowering(StableHlo, cpu shared(all));
-    216: Affine => Tensor::affine, Kernel, Fixed(1) -> Tensor [mul, add] => preserve, Typed(Point) jvp(Linear) ir(Affine "rivet.affine") lowering(Decomposition shared(all));
-    217: Eq => Tensor::eq, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto jvp(Zero) ir(Plain "rivet.eq") lowering(StableHlo shared(all));
-    218: Ne => Tensor::ne, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto jvp(Zero) ir(Plain "rivet.ne") lowering(StableHlo shared(all));
-    219: Lt => Tensor::lt, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto jvp(Zero) ir(Plain "rivet.lt") lowering(StableHlo shared(all));
-    220: Le => Tensor::le, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto jvp(Zero) ir(Plain "rivet.le") lowering(StableHlo shared(all));
-    221: Gt => Tensor::gt, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto jvp(Zero) ir(Plain "rivet.gt") lowering(StableHlo shared(all));
-    222: Ge => Tensor::ge, Kernel, Fixed(2) -> Tensor [] => predicate, Typed(Point), auto jvp(Zero) ir(Plain "rivet.ge") lowering(StableHlo shared(all));
-    225: AddScalar => Tensor::add_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Typed(Point), auto jvp(Linear) ir(Scalar "rivet.add_scalar") lowering(StableHlo shared(all));
-    226: SubScalar => Tensor::sub_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Typed(Point), auto jvp(Linear) ir(Scalar "rivet.sub_scalar") lowering(StableHlo shared(all));
-    227: MulScalar => Tensor::mul_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Typed(Point), auto jvp(Linear) ir(Scalar "rivet.mul_scalar") lowering(StableHlo shared(all));
-    228: DivScalar => Tensor::div_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, Typed(Point), auto jvp(Linear) ir(Scalar "rivet.div_scalar") lowering(StableHlo shared(all));
-    231: MinimumScalar => Tensor::minimum_scalar, Kernel, Fixed(1) -> Tensor [value] => preserve, Typed(Point), auto jvp(Custom) jet(Linear) ir(Scalar "rivet.minimum_scalar") lowering(Decomposition shared(all));
-    232: MaximumScalar => Tensor::maximum_scalar, Kernel, Fixed(1) -> Tensor [value] => preserve, Typed(Point), auto jvp(Custom) jet(Linear) ir(Scalar "rivet.maximum_scalar") lowering(Decomposition shared(all));
-    233: EqScalar => Tensor::eq_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto jvp(Zero) ir(Scalar "rivet.eq_scalar") lowering(StableHlo shared(all));
-    234: NeScalar => Tensor::ne_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto jvp(Zero) ir(Scalar "rivet.ne_scalar") lowering(StableHlo shared(all));
-    235: LtScalar => Tensor::lt_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto jvp(Zero) ir(Scalar "rivet.lt_scalar") lowering(StableHlo shared(all));
-    236: LeScalar => Tensor::le_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto jvp(Zero) ir(Scalar "rivet.le_scalar") lowering(StableHlo shared(all));
-    237: GtScalar => Tensor::gt_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto jvp(Zero) ir(Scalar "rivet.gt_scalar") lowering(StableHlo shared(all));
-    238: GeScalar => Tensor::ge_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, Typed(Point), auto jvp(Zero) ir(Scalar "rivet.ge_scalar") lowering(StableHlo shared(all));
-    243: BroadcastAdd => Tensor::broadcast_add, Composite, Fixed(2) -> Tensor [] => broadcast, NoKernel jvp(Composite) ir(Plain "rivet.broadcast_add") lowering(StableHlo shared(all));
-    244: BroadcastSub => Tensor::broadcast_sub, Composite, Fixed(2) -> Tensor [] => broadcast, NoKernel jvp(Composite) ir(Plain "rivet.broadcast_sub") lowering(StableHlo shared(all));
-    245: BroadcastMul => Tensor::broadcast_mul, Composite, Fixed(2) -> Tensor [] => broadcast, NoKernel jvp(Composite) ir(Plain "rivet.broadcast_mul") lowering(StableHlo shared(all));
-    246: BroadcastDiv => Tensor::broadcast_div, Composite, Fixed(2) -> Tensor [] => broadcast, NoKernel jvp(Composite) ir(Plain "rivet.broadcast_div") lowering(StableHlo shared(all));
-    247: BroadcastMinimum => Tensor::broadcast_minimum, Composite, Fixed(2) -> Tensor [] => broadcast, NoKernel jvp(Composite) ir(Plain "rivet.broadcast_minimum") lowering(Decomposition shared(all));
-    248: BroadcastMaximum => Tensor::broadcast_maximum, Composite, Fixed(2) -> Tensor [] => broadcast, NoKernel jvp(Composite) ir(Plain "rivet.broadcast_maximum") lowering(Decomposition shared(all));
-    315: BroadcastPow => Tensor::broadcast_pow, Composite, Fixed(2) -> Tensor [] => broadcast, NoKernel jvp(Composite) ir(Plain "rivet.broadcast_pow") lowering(StableHlo shared(float));
+    12: Pow => Tensor::pow, Kernel, Fixed(2) -> Tensor [] => strict, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.pow") lowering(StableHlo shared(float));
+    13: Powf => Tensor::powf, Kernel, Fixed(1) -> Tensor [exponent] => preserve jvp(Custom) jet(Recurrence) ir(Float "rivet.powf") lowering(StableHlo shared(float));
+    14: Elu => Tensor::elu, Kernel, Fixed(1) -> Tensor [alpha] => preserve jvp(Custom) jet(Recurrence) ir(Float "rivet.elu") lowering(Decomposition shared(float));
+    39: WhereCond => Tensor::where_cond, Kernel, Fixed(3) -> Tensor [] => special jvp(Custom) jet(Linear) ir(Plain "rivet.where_cond") lowering(StableHlo, cpu_all shared(mask));
+    40: Minimum => Tensor::minimum, Kernel, Fixed(2) -> Tensor [] => strict, auto jvp(Custom) jet(Linear) ir(Plain "rivet.minimum") lowering(Decomposition shared(all));
+    41: Maximum => Tensor::maximum, Kernel, Fixed(2) -> Tensor [] => strict, auto jvp(Custom) jet(Linear) ir(Plain "rivet.maximum") lowering(Decomposition shared(all));
+    42: Clamp => Tensor::clamp, Composite, Fixed(1) -> Tensor [min, max] => preserve jvp(Custom) jet(Linear) ir(Clamp "rivet.clamp") lowering(Decomposition, cpu_all);
+    43: ClampMin => Tensor::clamp_min, Composite, Fixed(1) -> Tensor [value] => preserve jvp(Custom) jet(Linear) ir(Scalar "rivet.clamp_min") lowering(Decomposition, cpu_all);
+    44: ClampMax => Tensor::clamp_max, Composite, Fixed(1) -> Tensor [value] => preserve jvp(Custom) jet(Linear) ir(Scalar "rivet.clamp_max") lowering(Decomposition, cpu_all);
+    45: Square => Tensor::square, Composite, Fixed(1) -> Tensor [] => preserve jvp(Composite) ir(Plain "rivet.square") lowering(StableHlo shared(all));
+    46: Floor => Tensor::floor, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Zero) ir(Plain "rivet.floor") lowering(StableHlo, cpu_all shared(float));
+    47: Ceil => Tensor::ceil, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Zero) ir(Plain "rivet.ceil") lowering(StableHlo, cpu_all shared(float));
+    48: Round => Tensor::round, Composite, Fixed(1) -> Tensor [] => preserve jvp(Zero) ir(Plain "rivet.round") lowering(StableHlo, cpu_all shared(float));
+    49: RoundTo => Tensor::round_to, Kernel, Fixed(1) -> Tensor [decimals] => preserve jvp(Zero) ir(Decimals "rivet.round_to") lowering(Decomposition shared(all));
+    50: Trunc => Tensor::trunc, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Zero) ir(Plain "rivet.trunc") lowering(Decomposition, cpu_all shared(float));
+    51: Sign => Tensor::sign, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Zero) ir(Plain "rivet.sign") lowering(StableHlo, cpu_all shared(float));
+    210: Add => Tensor::add, Kernel, Fixed(2) -> Tensor [] => strict, auto jvp(Linear) ir(Plain "rivet.add") lowering(StableHlo shared(all));
+    211: Sub => Tensor::sub, Kernel, Fixed(2) -> Tensor [] => strict, auto jvp(Linear) ir(Plain "rivet.sub") lowering(StableHlo shared(all));
+    212: Mul => Tensor::mul, Kernel, Fixed(2) -> Tensor [] => strict, auto jvp(Bilinear) ir(Plain "rivet.mul") lowering(StableHlo shared(all));
+    213: Div => Tensor::div, Kernel, Fixed(2) -> Tensor [] => strict, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.div") lowering(StableHlo shared(all));
+    214: Neg => Tensor::neg, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Linear) ir(Plain "rivet.neg") lowering(StableHlo, cpu_all shared(signed));
+    215: Abs => Tensor::abs, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Custom) jet(Linear) ir(Plain "rivet.abs") lowering(StableHlo, cpu_all shared(all));
+    216: Affine => Tensor::affine, Kernel, Fixed(1) -> Tensor [mul, add] => preserve jvp(Linear) ir(Affine "rivet.affine") lowering(Decomposition shared(all));
+    217: Eq => Tensor::eq, Kernel, Fixed(2) -> Tensor [] => predicate, auto jvp(Zero) ir(Plain "rivet.eq") lowering(StableHlo shared(all));
+    218: Ne => Tensor::ne, Kernel, Fixed(2) -> Tensor [] => predicate, auto jvp(Zero) ir(Plain "rivet.ne") lowering(StableHlo shared(all));
+    219: Lt => Tensor::lt, Kernel, Fixed(2) -> Tensor [] => predicate, auto jvp(Zero) ir(Plain "rivet.lt") lowering(StableHlo shared(all));
+    220: Le => Tensor::le, Kernel, Fixed(2) -> Tensor [] => predicate, auto jvp(Zero) ir(Plain "rivet.le") lowering(StableHlo shared(all));
+    221: Gt => Tensor::gt, Kernel, Fixed(2) -> Tensor [] => predicate, auto jvp(Zero) ir(Plain "rivet.gt") lowering(StableHlo shared(all));
+    222: Ge => Tensor::ge, Kernel, Fixed(2) -> Tensor [] => predicate, auto jvp(Zero) ir(Plain "rivet.ge") lowering(StableHlo shared(all));
+    225: AddScalar => Tensor::add_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, auto jvp(Linear) ir(Scalar "rivet.add_scalar") lowering(StableHlo shared(all));
+    226: SubScalar => Tensor::sub_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, auto jvp(Linear) ir(Scalar "rivet.sub_scalar") lowering(StableHlo shared(all));
+    227: MulScalar => Tensor::mul_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, auto jvp(Linear) ir(Scalar "rivet.mul_scalar") lowering(StableHlo shared(all));
+    228: DivScalar => Tensor::div_scalar, Kernel, Fixed(1) -> Tensor [rhs] => preserve, auto jvp(Linear) ir(Scalar "rivet.div_scalar") lowering(StableHlo shared(all));
+    231: MinimumScalar => Tensor::minimum_scalar, Kernel, Fixed(1) -> Tensor [value] => preserve, auto jvp(Custom) jet(Linear) ir(Scalar "rivet.minimum_scalar") lowering(Decomposition shared(all));
+    232: MaximumScalar => Tensor::maximum_scalar, Kernel, Fixed(1) -> Tensor [value] => preserve, auto jvp(Custom) jet(Linear) ir(Scalar "rivet.maximum_scalar") lowering(Decomposition shared(all));
+    233: EqScalar => Tensor::eq_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, auto jvp(Zero) ir(Scalar "rivet.eq_scalar") lowering(StableHlo shared(all));
+    234: NeScalar => Tensor::ne_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, auto jvp(Zero) ir(Scalar "rivet.ne_scalar") lowering(StableHlo shared(all));
+    235: LtScalar => Tensor::lt_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, auto jvp(Zero) ir(Scalar "rivet.lt_scalar") lowering(StableHlo shared(all));
+    236: LeScalar => Tensor::le_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, auto jvp(Zero) ir(Scalar "rivet.le_scalar") lowering(StableHlo shared(all));
+    237: GtScalar => Tensor::gt_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, auto jvp(Zero) ir(Scalar "rivet.gt_scalar") lowering(StableHlo shared(all));
+    238: GeScalar => Tensor::ge_scalar, Kernel, Fixed(1) -> Tensor [scalar] => predicate, auto jvp(Zero) ir(Scalar "rivet.ge_scalar") lowering(StableHlo shared(all));
+    243: BroadcastAdd => Tensor::broadcast_add, Composite, Fixed(2) -> Tensor [] => broadcast jvp(Composite) ir(Plain "rivet.broadcast_add") lowering(StableHlo shared(all));
+    244: BroadcastSub => Tensor::broadcast_sub, Composite, Fixed(2) -> Tensor [] => broadcast jvp(Composite) ir(Plain "rivet.broadcast_sub") lowering(StableHlo shared(all));
+    245: BroadcastMul => Tensor::broadcast_mul, Composite, Fixed(2) -> Tensor [] => broadcast jvp(Composite) ir(Plain "rivet.broadcast_mul") lowering(StableHlo shared(all));
+    246: BroadcastDiv => Tensor::broadcast_div, Composite, Fixed(2) -> Tensor [] => broadcast jvp(Composite) ir(Plain "rivet.broadcast_div") lowering(StableHlo shared(all));
+    247: BroadcastMinimum => Tensor::broadcast_minimum, Composite, Fixed(2) -> Tensor [] => broadcast jvp(Composite) ir(Plain "rivet.broadcast_minimum") lowering(Decomposition shared(all));
+    248: BroadcastMaximum => Tensor::broadcast_maximum, Composite, Fixed(2) -> Tensor [] => broadcast jvp(Composite) ir(Plain "rivet.broadcast_maximum") lowering(Decomposition shared(all));
+    315: BroadcastPow => Tensor::broadcast_pow, Composite, Fixed(2) -> Tensor [] => broadcast jvp(Composite) ir(Plain "rivet.broadcast_pow") lowering(StableHlo shared(float));
 }
 
 super::definition::op_enum! {
@@ -250,26 +250,14 @@ impl Eager<[&Tensor; 2], ()> for primitives::BroadcastDiv {
 
 impl Eager<[&Tensor; 1], (f64, f64)> for primitives::Affine {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], (mul, add): (f64, f64)) -> Result<Self::Output> {
-        crate::tensor::ops::typed::execute::<markers::Affine>([this], (mul, add))
-    }
 }
 
 impl Eager<[&Tensor; 1], f64> for primitives::Elu {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], alpha: f64) -> Result<Self::Output> {
-        crate::tensor::ops::typed::execute::<markers::Elu>([this], alpha)
-    }
 }
 
 impl Eager<[&Tensor; 1], f64> for primitives::Powf {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], exponent: f64) -> Result<Self::Output> {
-        crate::tensor::ops::typed::execute::<markers::Powf>([this], exponent)
-    }
 }
 
 impl Eager<[&Tensor; 2], ()> for primitives::BroadcastPow {
@@ -298,10 +286,6 @@ impl Eager<[&Tensor; 1], ()> for primitives::Round {
 
 impl Eager<[&Tensor; 1], i32> for primitives::RoundTo {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], decimals: i32) -> Result<Self::Output> {
-        crate::tensor::ops::typed::execute::<markers::RoundTo>([this], decimals)
-    }
 }
 
 impl Eager<[&Tensor; 2], ()> for primitives::BroadcastMinimum {
@@ -346,8 +330,4 @@ impl<T: TensorElement> Eager<[&Tensor; 1], (T, T)> for primitives::Clamp {
 
 impl Eager<[&Tensor; 3], ()> for primitives::WhereCond {
     type Output = Tensor;
-
-    fn eager(self, [this, on_true, on_false]: [&Tensor; 3], (): ()) -> Result<Self::Output> {
-        crate::tensor::ops::typed::execute::<markers::WhereCond>([this, on_true, on_false], ())
-    }
 }

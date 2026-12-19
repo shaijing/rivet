@@ -107,7 +107,7 @@ pub fn select<T: ReduceElement + PartialOrd>(
     kind: Selection,
     mut values: Option<&mut [T]>,
     mut indices: Option<&mut [i64]>,
-    scratch: &mut Vec<usize>,
+    scratch: &mut crate::Workspace<usize>,
 ) {
     if width == 0 {
         return;
@@ -124,7 +124,7 @@ pub fn select<T: ReduceElement + PartialOrd>(
         _ => width,
     };
     scratch.clear();
-    scratch.extend(0..capacity);
+    scratch.values.extend(0..capacity);
     for lane in 0..x.len() / width {
         let base = lane / inner * width * inner + lane % inner;
         let start = lane / inner * k * inner + lane % inner;
@@ -175,13 +175,15 @@ pub fn quantiles<T: ReduceElement + PartialOrd>(
     inner: usize,
     q: f64,
     out: &mut [f64],
+    positions: &mut crate::Workspace<usize>,
 ) {
     if out.is_empty() {
         return;
     }
-    let mut positions = (0..width).collect::<Vec<_>>();
+    positions.clear();
+    positions.values.extend(0..width);
     for (lane, y) in out.iter_mut().enumerate() {
         let base = lane / inner * width * inner + lane % inner;
-        *y = quantile(&mut positions, |i| x[base + i * inner], q)
+        *y = quantile(positions, |i| x[base + i * inner], q)
     }
 }

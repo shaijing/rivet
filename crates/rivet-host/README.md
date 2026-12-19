@@ -48,3 +48,28 @@ fn main() -> rivet_host::Result<()> {
     Ok(())
 }
 ```
+
+## Layout and materialization
+
+`HostElement` connects scalar types to aligned storage. Use `zeros` and
+`ones` for initialized allocations, or a builder for incremental writes.
+`StridedLayoutRef` borrows dimensions and strides in elements, with a
+starting offset. `StridedBufferRef::new` validates the reachable storage
+span before iteration. A zero stride repeats one value. An empty layout
+never reads its offset.
+
+```rust
+use rivet_host::{BufferMut, StridedBufferRef, StridedLayoutRef};
+
+fn main() -> rivet_host::Result<()> {
+    let layout = StridedLayoutRef::new(&[2, 2], &[1, 2], 1)?;
+    let view = StridedBufferRef::new(&[0, 1, 2, 3, 4], layout)?;
+    let mut out = [0; 4];
+    view.copy_to(BufferMut::new(&mut out, &[2, 2])?)?;
+    assert_eq!(out, [1, 3, 2, 4]);
+    Ok(())
+}
+```
+
+`copy_logical` writes into the final aligned allocation. The tensor layer
+owns device placement, sharing and the lifetime of borrowed layouts.

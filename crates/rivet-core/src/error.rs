@@ -277,3 +277,45 @@ impl From<rivet_host::Error> for Error {
         }
     }
 }
+impl From<rivet_kernels::lapack::Error> for Error {
+    fn from(err: rivet_kernels::lapack::Error) -> Self {
+        use rivet_kernels::lapack::Error::*;
+        match err {
+            Host(err) => err.into(),
+            Lapack { routine, info } => Self::Lapack { routine, info },
+            SingularPivot { index } => Self::SingularPivot { index },
+            NotPositiveDefinite { minor } => Self::NotPositiveDefinite { minor },
+            ShapeElementCountOverflow => Self::ShapeElementCountOverflow,
+        }
+    }
+}
+
+impl From<rivet_kernels::linalg::Error> for Error {
+    fn from(err: rivet_kernels::linalg::Error) -> Self {
+        use rivet_kernels::linalg::Error::*;
+        match err {
+            Host(e) => e.into(),
+            InvalidRankOperands => Self::InvalidArgument {
+                op: "rank_update",
+                reason: "operand count does not match the rank update kind",
+            },
+            InvalidRank { expected, actual } => Self::InvalidRank { expected, actual },
+            MatmulShapeMismatch { lhs, rhs } => Self::MatmulShapeMismatch { lhs, rhs },
+            ShapeMismatchBinary { lhs, rhs } => Self::ShapeMismatchBinary { lhs, rhs },
+            StorageOutOfBounds => Self::StorageOutOfBounds,
+            ShapeElementCountOverflow => Self::ShapeElementCountOverflow,
+            BatchedSingularMatrix { batch, index } => Self::BatchedSingularMatrix { batch, index },
+        }
+    }
+}
+
+impl From<rivet_kernels::factory::Error> for Error {
+    fn from(err: rivet_kernels::factory::Error) -> Self {
+        use rivet_kernels::factory::Error::*;
+        match err {
+            InvalidRangeStep => Self::InvalidRangeStep,
+            RangeOverflow => Self::RangeOverflow,
+            Host(e) => e.into(),
+        }
+    }
+}

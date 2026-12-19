@@ -6,13 +6,22 @@ license.workspace = true
 repository.workspace = true
 description = "Slice-based numerical kernels for Rivet"
 
+[features]
+rivet-blas-sys = ["dep:rivet-blas-sys", "dep:gemm"]
+bench-internals = ["rivet-blas-sys"]
+
 [dependencies]
+thiserror.workspace = true
+gemm = { optional = true, version = "0.19.0", default-features = false, features = ["std", "rayon", "f16"] }
 rivet-blas-sys = { version = "0.1.5", features = ["lapacke"], optional = true }
 rivet-host.workspace = true
 half.workspace = true
 rayon = "1"
 rustfft = "6.4.1"
 libm = "0.2"
+
+[build-dependencies]
+pkg-config = "0.3"
 
 [dev-dependencies]
 criterion.workspace = true

@@ -23,7 +23,7 @@ assert x.nan_to_num(posinf=5.0).numpy().tolist() == [[1.0, 0.0], [5.0, -2.0]]
 | Rust | Python | Behavior |
 | --- | --- | --- |
 | `x.is_nan()?`, `x.is_inf()?`, `x.is_finite()?` | Same method names | Same-shape U8 masks. Integers are always finite. |
-| `x.contains_nan()?` | `x.contains_nan()` | Returns a boolean and stops on the first NaN. |
+| `x.contains_nan()?` | `x.contains_nan()` | Returns whether any element is NaN. |
 | `x.nan_to_num(0., None, None)?` | `x.nan_to_num()` | One pass replaces NaNs with zero and infinities with the signed finite extrema of the input dtype. Integer input shares storage. |
 | `m.logical_not()?` | `m.logical_not()` | Invert a U8 mask. |
 | `m.logical_and(&n)?`, `logical_or`, `logical_xor` | `m.logical_and(n)`, `logical_or`, `logical_xor` | Pairwise logic with trailing-axis broadcasting. |
@@ -70,7 +70,7 @@ relative to the output rank. Empty inputs keep all empty axes.
 ## Compare with a reference
 
 Rust accepts `a.is_close(&b, rtol, atol, equal_nan)?` for an elementwise mask
-and `a.all_close(&b, rtol, atol, equal_nan)?` for an early-exit boolean.
+and `a.all_close(&b, rtol, atol, equal_nan)?` for a boolean reduction.
 Python defaults to `rtol=1e-5`, `atol=1e-8`, `equal_nan=False`.
 Both inputs must have the same dtype and broadcastable shapes. Tolerances
 must be finite and nonnegative. The finite comparison uses

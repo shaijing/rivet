@@ -1,7 +1,11 @@
 //! Dense CPU factorizations. The ABI uses one row-major matrix and one
 //! buffer per result, with the same ordering as the public tensor methods.
 use super::buffer::CpuBuffer;
-use crate::{OpId, host_kernels::kernels::linalg::lapack::Factor};
+use crate::OpId;
+use rivet_kernels::{
+    Workspace,
+    lapack::{Factor, Factors},
+};
 use rivet_pjrt::{PjrtClient, ffi::*};
 
 macro_rules! handlers {
@@ -99,24 +103,21 @@ unsafe fn factor<T: Factor + crate::BufferElement>(
         }
     }
     // SAFETY: the CPU frame is live and all nonempty ranges are disjoint.
-    let input = unsafe { input.input()? }.as_slice();
+    let input = unsafe { input.input()? };
     let mut out = Vec::with_capacity(buffers.len());
     for (i, b) in buffers.iter_mut().enumerate() {
         // SYEV and tall QR overwrite their input matrix in place.
         let inplace = matches!((op, i), (OpId::Eigh, 1)) || (op == OpId::Qr && i == 0 && m >= n);
         // SAFETY: the overlap check covers input and all other result slots.
-        let output = unsafe { b.output(inplace.then_some(input))? };
+        let output = unsafe { b.output(inplace.then_some(input.as_slice()))? };
         out.push(output.into_mut_slice());
     }
     match (op, out.as_mut_slice()) {
         (OpId::Eigh, [w, v]) => T::syev(n, v, w),
         (OpId::Qr, [q, r]) if m >= n => T::geqrf(m, n, q, r),
-        (OpId::Qr, [q, r]) => {
-            let mut work = input.to_vec();
-            T::geqrf(m, n, &mut work, r).map(|()| q.copy_from_slice(&work[..q.len()]))
-        }
-        (OpId::Lu, [p, l, u]) => T::getrf(m, n, &mut input.to_vec(), p, l, u),
-        (OpId::Svd, [u, s, v]) => T::gesvd(m, n, &mut input.to_vec(), u, s, v),
+        (OpId::Qr, [q, r]) => Factors::Qr { q, r }.compute(input, &mut Workspace::new()),
+        (OpId::Lu, [p, l, u]) => Factors::Lu { p, l, u }.compute(input, &mut Workspace::new()),
+        (OpId::Svd, [u, s, vt]) => Factors::Svd { u, s, vt }.compute(input, &mut Workspace::new()),
         _ => return Err(invalid()),
     }
     .map_err(|err| super::diagnostic::report(err.into()))

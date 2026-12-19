@@ -64,3 +64,16 @@ pub fn gather_offset(
     }
     result
 }
+
+/// Gather physical offsets into an exact-size output writer without a staging vector.
+pub fn gather_offsets<T: Copy, E: From<rivet_host::Error>>(
+    values: &[T],
+    offsets: impl ExactSizeIterator<Item = Result<usize, E>>,
+) -> impl ExactSizeIterator<Item = Result<T, E>> {
+    offsets.map(move |offset| {
+        values
+            .get(offset?)
+            .copied()
+            .ok_or_else(|| rivet_host::Error::StorageOutOfBounds.into())
+    })
+}

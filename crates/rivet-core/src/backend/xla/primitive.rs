@@ -2,13 +2,13 @@
 //! buffer identities or views. Packing a view has its own compilation cache.
 use super::{cache::Cache, client};
 use crate::tensor::ops::{Eager, infer::check_dtype};
-use crate::{DType, Device, Error, OpId, OpKind, OpParams, Result, Tensor, TensorSpec};
+use crate::{DType, Device, Error, OpId, OpParams, Result, Tensor, TensorSpec};
 use rivet_pjrt::{PjrtExecutable, RuntimeCheck};
 use std::sync::LazyLock;
 
-use crate::ir::dtypes::all as ALL;
 use DType::*;
 
+#[cfg(test)]
 fn shared_compiled_dtypes(id: OpId) -> &'static [DType] {
     id.primitive().lowering.map_or(&[], |reg| reg.shared_dtypes)
 }
@@ -20,31 +20,18 @@ pub(crate) fn compiles(id: OpId, location: Device) -> bool {
 }
 
 pub(crate) fn supported_dtypes(id: OpId, location: Device) -> &'static [DType] {
-    use OpId::*;
-    match id {
-        Arange | ArangeStep | Zeros | Ones | Full | ZerosLike | OnesLike | FullLike | Slice
-        | Flatten | FlattenAll | FlattenFrom | FlattenTo | Reshape | ReshapeInfer => ALL,
-        _ if matches!(id.primitive().kind, OpKind::View | OpKind::Transfer) => ALL,
-        Rand | Randn | RandLike | RandnLike | RandInt | RandPerm | Multinomial | Categorical => {
-            crate::host_kernels::supported_dtypes(id)
+    let def = id.primitive();
+    if let Some(types) = def.eager_dtypes {
+        return types.for_device(location);
+    }
+    match def.lowering {
+        Some(rule) if rule.compiles(location, def.kind) => {
+            if location.is_cpu() {
+                rule.cpu_dtypes
+            } else {
+                rule.shared_dtypes
+            }
         }
-        _ if location == Device::Cpu
-            && (id.primitive().kind == OpKind::InPlace
-                || id.primitive().lowering.is_some_and(|r| r.extends_cpu())
-                || matches!(
-                    id,
-                    Eye | Linspace
-                        | Logspace
-                        | TrilMask
-                        | TriuMask
-                        | ContainsNan
-                        | AllClose
-                        | ArgMaxAbs
-                )) =>
-        {
-            crate::host_kernels::supported_dtypes(id)
-        }
-        _ if compiles(id, location) => shared_compiled_dtypes(id),
         _ => &[],
     }
 }
@@ -469,8 +456,9 @@ mod tests {
                 let replay = op.ir.expect("direct IR rule").replay;
                 replay(&xs.iter().collect::<Vec<_>>(), &params)
             };
-            let expected = super::super::host_ffi::host_reference(|| run(&Device::Cpu))
-                .map_err(|e| Error::Ir(format!("cpu {id}: {e}")))?;
+            let expected =
+                fixtures::reference(id).map_err(|e| Error::Ir(format!("cpu {id}: {e}")))?;
+
             let actual = run(&device).map_err(|e| Error::Ir(format!("PJRT {id}: {e}")))?;
             assert_eq!(actual.len(), expected.len(), "{id}");
             // Eigenvectors and singular vectors are unique up to sign for

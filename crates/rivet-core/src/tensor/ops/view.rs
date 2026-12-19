@@ -4,26 +4,26 @@ use crate::{Error, Layout, LayoutRef, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { View;
-    106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve, NoKernel jvp(Linear) ir(Roll "rivet.roll") lowering(Decomposition, cpu);
-    279: Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view, NoKernel jvp(Linear) ir(Split "rivet.chunk") lowering(Decomposition, cpu => split);
-    280: Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view, NoKernel jvp(Composite) ir(Repeats "rivet.repeat") lowering(Decomposition, cpu);
-    284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view, NoKernel jvp(Linear) ir(Narrow "rivet.narrow") lowering(StableHlo);
-    286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view, NoKernel jvp(Linear) ir(Index "rivet.get") lowering(Decomposition, cpu);
-    287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view, NoKernel jvp(Linear) ir(GetOnDim "rivet.get_on_dim") lowering(Decomposition, cpu);
-    288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.squeeze") lowering(StableHlo);
-    290: Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.unsqueeze") lowering(StableHlo);
-    291: Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view, NoKernel jvp(Linear) ir(TwoAxes "rivet.transpose") lowering(StableHlo);
-    292: Permute => Tensor::permute, View, Fixed(1) -> Tensor [dims] => view, NoKernel jvp(Linear) ir(Dims "rivet.permute") lowering(StableHlo);
-    293: T => Tensor::t, View, Fixed(1) -> Tensor [] => view, NoKernel jvp(Linear) ir(Plain "rivet.t") lowering(StableHlo);
-    294: BroadcastAs => Tensor::broadcast_as aliases ["expand", "broadcast_to"], View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear) ir(ShapeArg "rivet.broadcast_as") lowering(StableHlo);
-    295: BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view, NoKernel jvp(Linear) ir(ShapeArg "rivet.broadcast_left") lowering(StableHlo);
-    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view, NoKernel jvp(Linear) ir(TwoAxes "rivet.flatten") lowering(StableHlo);
-    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.flatten_from") lowering(StableHlo);
-    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view, NoKernel jvp(Linear) ir(Axis "rivet.flatten_to") lowering(StableHlo);
-    301: View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear) ir(ShapeArg "rivet.view") lowering(StableHlo);
-    302: ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear) ir(InferShape "rivet.view_infer") lowering(StableHlo);
-    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear) ir(ShapeArg "rivet.reshape") lowering(StableHlo);
-    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view, NoKernel jvp(Linear) ir(InferShape "rivet.reshape_infer") lowering(StableHlo);
+    106: Roll => Tensor::roll, Composite, Fixed(1) -> Tensor [shift, dim] => preserve jvp(Linear) ir(Roll "rivet.roll") lowering(Decomposition, cpu_all);
+    279: Chunk => Tensor::chunk, View, Fixed(1) -> List [chunks, dim] => view jvp(Linear) ir(Split "rivet.chunk") lowering(Decomposition, cpu_all => split);
+    280: Repeat => Tensor::repeat, Composite, Fixed(1) -> Tensor [repeats] => view jvp(Composite) ir(Repeats "rivet.repeat") lowering(Decomposition, cpu_all);
+    284: Narrow => Tensor::narrow, View, Fixed(1) -> Tensor [dim, start, len] => view jvp(Linear) ir(Narrow "rivet.narrow") lowering(StableHlo);
+    286: Get => Tensor::get, View, Fixed(1) -> Tensor [index] => view jvp(Linear) ir(Index "rivet.get") lowering(Decomposition, cpu_all);
+    287: GetOnDim => Tensor::get_on_dim, View, Fixed(1) -> Tensor [dim, index] => view jvp(Linear) ir(GetOnDim "rivet.get_on_dim") lowering(Decomposition, cpu_all);
+    288: Squeeze => Tensor::squeeze, View, Fixed(1) -> Tensor [dim] => view jvp(Linear) ir(Axis "rivet.squeeze") lowering(StableHlo);
+    290: Unsqueeze => Tensor::unsqueeze, View, Fixed(1) -> Tensor [dim] => view jvp(Linear) ir(Axis "rivet.unsqueeze") lowering(StableHlo);
+    291: Transpose => Tensor::transpose, View, Fixed(1) -> Tensor [dim1, dim2] => view jvp(Linear) ir(TwoAxes "rivet.transpose") lowering(StableHlo);
+    292: Permute => Tensor::permute, View, Fixed(1) -> Tensor [dims] => view jvp(Linear) ir(Dims "rivet.permute") lowering(StableHlo);
+    293: T => Tensor::t, View, Fixed(1) -> Tensor [] => view jvp(Linear) ir(Plain "rivet.t") lowering(StableHlo);
+    294: BroadcastAs => Tensor::broadcast_as aliases ["expand", "broadcast_to"], View, Fixed(1) -> Tensor [shape] => view jvp(Linear) ir(ShapeArg "rivet.broadcast_as") lowering(StableHlo);
+    295: BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view jvp(Linear) ir(ShapeArg "rivet.broadcast_left") lowering(StableHlo);
+    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view eager(shared all) jvp(Linear) ir(TwoAxes "rivet.flatten") lowering(StableHlo);
+    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view eager(shared all) jvp(Linear) ir(Axis "rivet.flatten_from") lowering(StableHlo);
+    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view eager(shared all) jvp(Linear) ir(Axis "rivet.flatten_to") lowering(StableHlo);
+    301: View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view jvp(Linear) ir(ShapeArg "rivet.view") lowering(StableHlo);
+    302: ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view jvp(Linear) ir(InferShape "rivet.view_infer") lowering(StableHlo);
+    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view eager(shared all) jvp(Linear) ir(ShapeArg "rivet.reshape") lowering(StableHlo);
+    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view eager(shared all) jvp(Linear) ir(InferShape "rivet.reshape_infer") lowering(StableHlo);
 }
 
 /// Match output dimensions against runs of input axes whose logical elements

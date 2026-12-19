@@ -10,7 +10,7 @@ pub use backend::xla::HostFfiRegistration;
 #[cfg(feature = "bench-internals")]
 pub mod bench;
 pub mod error;
-pub mod host_kernels;
+
 pub mod ir;
 pub use ir::{
     FrozenProgram, IrKind, LoweringContext, LoweringPlan, LoweringPolicy, LoweringRegistration,
@@ -21,9 +21,9 @@ pub mod tensor;
 pub fn cuda_device_count() -> Result<usize> {
     rivet_pjrt::PjrtClient::cuda_device_count().map_err(Error::Pjrt)
 }
-pub use backend::{KernelDef, KernelSignature};
 pub use error::{Error, Result};
-pub use host_kernels::{HOST_STORAGE_ALIGNMENT, TensorAllocator, allocator, openblas_info};
+pub use rivet_host::{HOST_STORAGE_ALIGNMENT, HostElement, TensorAllocator, allocator};
+pub use rivet_kernels::lapack::openblas_info;
 pub use tensor::ad::{
     DerivativeTree, DiffValue, JetSpec, JetTerms, LinearMap, Pullback, grad, hessian, jacfwd,
     jacrev, jet, jet_indexed, jet_sparse, jet_with_options, jvp, linearize, value_and_grad, vjp,

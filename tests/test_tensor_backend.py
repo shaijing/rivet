@@ -229,10 +229,8 @@ def test_operation_schema_signatures():
     assert Tensor.op_schema("atan2_scalar")["kind"] == "composite"
 
 
-def test_kernel_definitions_and_inverse_capabilities():
+def test_inverse_capabilities():
     x = Tensor.ones((1,))
-    kernels = dict(x.kernel_definitions())
-    assert kernels == {}
     assert x.supported_dtypes("matmul") == ["bfloat16", "float16", "float32", "float64"]
     assert x.supported_dtypes("axpy") == ["float32", "float64"]
     assert x.supported_dtypes("logical_and") == ["uint8"]
@@ -246,20 +244,18 @@ def test_kernel_definitions_and_inverse_capabilities():
         x.supported_dtypes("unknown_op")
 
 
-def test_registry_capabilities_and_signatures():
+def test_registry_capabilities_and_schemas():
     rows = Tensor.op_registry()
     assert [row["name"] for row in rows] == Tensor.op_names()
     assert all(
         "can_apply" not in row and "can_apply_exclusive" not in row for row in rows
     )
     x = Tensor.ones((1,))
-    kernels = dict(x.kernel_definitions())
     for row in rows:
         name = row["name"]
         assert row == Tensor.op_info(name, device="cpu")
         schema = Tensor.op_schema(name)
         assert {k: row[k] for k in schema} == schema
-        assert row["has_kernel"] == (name in kernels)
         assert row["supported_dtypes"] == x.supported_dtypes(name)
     for dtype in DTYPES:
         assert [r["name"] for r in Tensor.op_registry(dtype=dtype)] == x.supported_ops(
@@ -276,9 +272,6 @@ def test_registry_capabilities_and_signatures():
 def test_cpu_registry_uses_xla_lowering():
     assert Tensor.op_registry(device="cpu") == Tensor.op_registry()
     for row in Tensor.op_registry():
-        assert row["kernel_signature"] is None
-        assert not row["has_kernel"]
-        assert not row["function_bound"]
         assert row["supported_dtypes"], row["name"]
 
 
@@ -297,7 +290,6 @@ def test_structured_kernel_routes():
     ):
         entry = Tensor.op_info(name)
         assert entry["kind"] == "kernel", name
-        assert not entry["has_kernel"], name
         assert entry["supported_dtypes"], name
 
     x = Tensor.arange(6, dtype="int32").reshape((2, 3)).transpose(0, 1)

@@ -5085,16 +5085,12 @@ dependencies = [
  "bytemuck",
  "criterion 0.8.2",
  "cudarc",
- "gemm",
  "getrandom 0.4.3",
  "half",
- "libm",
  "once_cell",
- "pkg-config",
  "pliron",
  "py_literal",
  "rayon",
- "rivet-blas-sys",
  "rivet-host",
  "rivet-kernels",
  "rivet-pjrt",
@@ -5171,12 +5167,15 @@ name = "rivet-kernels"
 version = "0.1.2"
 dependencies = [
  "criterion 0.8.2",
+ "gemm",
  "half",
  "libm",
+ "pkg-config",
  "rayon",
  "rivet-blas-sys",
  "rivet-host",
  "rustfft",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

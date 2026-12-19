@@ -586,15 +586,6 @@ class _OpInfo(_OpSchema):
     name: _OpId
     aliases: list[_OpAlias]
     supported_dtypes: list[str]
-    has_kernel: bool
-    kernel_signature: (
-        Literal[
-            "point", "axis", "reduction", "structured", "factory", "exclusive", "join"
-        ]
-        | None
-    )
-    function_bound: bool
-    uses_kernel_dispatch: bool
 
 type _TransformKind = Literal["jvp", "vjp", "vmap", "jit", "jet", "ir"]
 
@@ -846,7 +837,6 @@ class Tensor:
     def op_schema(op: _OpName) -> _OpSchema: ...
     @staticmethod
     def op_accepts_inputs(op: _OpName, count: int) -> bool: ...
-    def kernel_definitions(self) -> list[tuple[_OpId, list[str]]]: ...
     def supported_dtypes(self, op: _OpName) -> list[str]: ...
     def supported_ops(self, dtype: str | None = None) -> list[_OpId]: ...
     def supports(self, op: _OpName, dtype: str | None = None) -> bool: ...

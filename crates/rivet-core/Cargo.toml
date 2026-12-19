@@ -20,18 +20,12 @@ py_literal = { version = "0.4", optional = true }
 safetensors = { version = "0.8", optional = true }
 tempfile = { version = "3", optional = true }
 zip = { version = "9.8", default-features = false, features = ["deflate"], optional = true }
-gemm = { version = "0.19.0", default-features = false, features = ["std", "rayon", "f16"] }
 getrandom = "0.4"
 half = { workspace = true, features = ["bytemuck"] }
-libm = "0.2"
-rayon = "1"
-rivet-blas-sys = { version = "0.1.5", features = ["lapacke"] }
 thiserror.workspace = true
 
-[build-dependencies]
-pkg-config = "0.3"
-
 [dev-dependencies]
+rayon = "1"
 criterion.workspace = true
 tempfile = "3"
 
@@ -43,7 +37,7 @@ mimalloc = ["rivet-host/mimalloc"]
 
 # Makes narrowly scoped internal measurement helpers available to Criterion
 # targets without committing them to the normal public API.
-bench-internals = []
+bench-internals = ["rivet-kernels/bench-internals"]
 
 [[bench]]
 name = "aligned_buffer"
@@ -94,6 +88,7 @@ harness = false
 
 [[bench]]
 name = "xla_gemm"
+required-features = ["bench-internals"]
 harness = false
 
 [[bench]]

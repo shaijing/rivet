@@ -1,16 +1,16 @@
-use super::element::ReduceElement;
 use crate::tensor::ops::Eager;
 use crate::tensor::{RangeElement, Tensor};
 use crate::{DType, Device, Error, Result, TensorElement};
 use crate::{bind, primitives};
+use rivet_kernels::factory;
 
 crate::tensor::ops::define_ops! { Factories;
-    109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve, Factory jvp(Zero) ir(Scalar "rivet.full_like") lowering(StableHlo);
-    110: Eye => Tensor::eye, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device] => factory, Factory jvp(Independent);
-    111: Linspace => Tensor::linspace, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, dtype, device] => factory, Factory jvp(Independent);
-    112: Meshgrid => Tensor::meshgrid, View, Variadic(1) -> List [indexing] => join, NoKernel jvp(Custom) jet(Recurrence) ir(GridIndexing "rivet.meshgrid") lowering(Decomposition, cpu => meshgrid);
-    113: CartesianGrid => Tensor::cartesian_grid, Composite, Variadic(1) -> Tensor [indexing] => join, NoKernel jvp(Composite) ir(GridIndexing "rivet.cartesian_grid") lowering(Decomposition, cpu);
-    140: Logspace => Tensor::logspace, Factory, Fixed(0) -> Tensor [start, end, steps, base, endpoint, dtype, device] => factory, Factory jvp(Independent);
+    109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve eager(shared all) jvp(Zero) ir(Scalar "rivet.full_like") lowering(StableHlo);
+    110: Eye => Tensor::eye, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device] => factory eager(cpu all) jvp(Independent);
+    111: Linspace => Tensor::linspace, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, dtype, device] => factory eager(cpu all) jvp(Independent);
+    112: Meshgrid => Tensor::meshgrid, View, Variadic(1) -> List [indexing] => join jvp(Custom) jet(Recurrence) ir(GridIndexing "rivet.meshgrid") lowering(Decomposition, cpu_all => meshgrid);
+    113: CartesianGrid => Tensor::cartesian_grid, Composite, Variadic(1) -> Tensor [indexing] => join jvp(Composite) ir(GridIndexing "rivet.cartesian_grid") lowering(Decomposition, cpu_all);
+    140: Logspace => Tensor::logspace, Factory, Fixed(0) -> Tensor [start, end, steps, base, endpoint, dtype, device] => factory eager(cpu float) jvp(Independent);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,39 +22,7 @@ pub enum GridIndexing {
     XY,
 }
 
-/// A numeric endpoint that can be interpolated without converting integer
-/// endpoints to floating point.
-pub trait LinspaceElement: TensorElement {
-    #[doc(hidden)]
-    fn interpolate(start: Self, end: Self, index: usize, intervals: usize) -> Self;
-}
-
-macro_rules! integers {
-    ($($t:ty),*) => {$(
-        impl LinspaceElement for $t {
-            fn interpolate(a: Self, b: Self, i: usize, n: usize) -> Self {
-                // The allocation bounds n to isize::MAX. Both weighted terms
-                // and their sum fit in i128 even for opposite i64 endpoints.
-                ((i128::from(a) * (n - i) as i128 + i128::from(b) * i as i128)
-                    / n as i128) as Self
-            }
-        }
-    )*};
-}
-integers!(u8, u32, i16, i32, i64);
-
-use rivet_kernels::counts::lerp;
-macro_rules! floats {
-    ($($t:ty),*) => {$(
-        impl LinspaceElement for $t {
-            fn interpolate(a: Self, b: Self, i: usize, n: usize) -> Self {
-                <Self as ReduceElement>::from_f64(lerp(f64::from(a), f64::from(b), i, n))
-            }
-        }
-    )*};
-}
-floats!(half::bf16, half::f16, f32, f64);
-
+pub use rivet_kernels::factory::LinspaceElement;
 impl Tensor {
     pub fn full_like<T: TensorElement>(&self, value: T) -> Result<Self> {
         bind(primitives::FullLike, [self], value)
@@ -144,19 +112,7 @@ impl Eager<(), (usize, usize, isize, DType, &Device)> for primitives::Eye {
             device: &Device,
         ) -> Result<Tensor> {
             Tensor::from_exact_writer([rows, cols], device, |out| {
-                if cols == 0 {
-                    return Ok(());
-                }
-                for row in 0..rows {
-                    if let Some(col) = row.checked_add_signed(diagonal).filter(|&i| i < cols) {
-                        out.extend_repeated(T::zero(), col)?;
-                        out.write_next(T::one())?;
-                        out.extend_repeated(T::zero(), cols - col - 1)?;
-                    } else {
-                        out.extend_repeated(T::zero(), cols)?;
-                    }
-                }
-                Ok(())
+                Ok(factory::eye::<T>(rows, cols, diagonal, &mut out.builder)?)
             })
         }
         numeric_type!(dtype, |T| build::<T>(rows, cols, diagonal, device))
@@ -171,13 +127,8 @@ impl<T: LinspaceElement> Eager<(), (T, T, usize, bool, &Device)> for primitives:
         (): (),
         (start, end, steps, endpoint, device): (T, T, usize, bool, &Device),
     ) -> Result<Self::Output> {
-        let intervals = if endpoint {
-            steps.saturating_sub(1).max(1)
-        } else {
-            steps
-        };
         Tensor::from_exact_iter(
-            (0..steps).map(|i| T::interpolate(start, end, i, intervals)),
+            factory::linspace(start, end, steps, endpoint),
             steps,
             device,
         )
@@ -212,15 +163,8 @@ impl Eager<(), (f64, f64, usize, f64, bool, DType, &Device)> for primitives::Log
                 reason: "base must be finite and positive",
             });
         }
-        let intervals = if endpoint {
-            steps.saturating_sub(1).max(1)
-        } else {
-            steps
-        };
         numeric_type!(dtype, |T| Tensor::from_exact_iter(
-            (0..steps).map(|i| {
-                <T as ReduceElement>::from_f64(base.powf(lerp(start, end, i, intervals)))
-            }),
+            factory::logspace::<T>(start, end, steps, base, endpoint),
             steps,
             device
         ))

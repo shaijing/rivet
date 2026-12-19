@@ -64,6 +64,21 @@ impl JetKind {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum EagerDTypes {
+    Cpu(&'static [crate::DType]),
+    Shared(&'static [crate::DType]),
+}
+
+impl EagerDTypes {
+    pub(crate) fn for_device(self, device: crate::Device) -> &'static [crate::DType] {
+        match self {
+            Self::Cpu(_) if !device.is_cpu() => &[],
+            Self::Cpu(types) | Self::Shared(types) => types,
+        }
+    }
+}
+
 /// Backend-independent operation declared once by define_ops!.
 #[derive(Clone, Copy, Debug)]
 pub struct Primitive {
@@ -75,12 +90,12 @@ pub struct Primitive {
     pub kind: OpKind,
     pub jet_kind: JetKind,
     pub ir_kind: crate::IrKind,
+    pub(crate) eager_dtypes: Option<EagerDTypes>,
     pub lowering: Option<crate::LoweringRegistration>,
     pub(crate) ir: Option<crate::ir::Definition>,
     pub jvp_kind: JvpKind,
     pub schema: OpSchema,
     pub method: &'static str,
-    pub(crate) signature: Option<crate::KernelSignature>,
     pub(crate) infer_fn: super::infer::InferFn,
 }
 
@@ -108,24 +123,18 @@ pub trait PrimitiveOp<I, P>: PrimitiveId {
 
 // Built-in implementations are private. The registry generates their public
 // PrimitiveOp entry points so even direct eager calls validate traced inputs.
-pub trait Eager<I, P>: PrimitiveId {
+pub trait Eager<I, P>: PrimitiveId + Sized {
     type Output;
-    fn eager(self, inputs: I, params: P) -> Result<Self::Output>;
+    /// Only non-compiled operations implement a direct body.
+    fn eager(self, _inputs: I, _params: P) -> Result<Self::Output> {
+        Err(crate::Error::UnsupportedBackendOperation {
+            op: self.id().name(),
+        })
+    }
 }
 
 /// Single dispatch point for typed primitive calls.
 #[inline]
 pub fn bind<I, P, Op: PrimitiveOp<I, P>>(op: Op, inputs: I, params: P) -> Result<Op::Output> {
     op.dispatch(inputs, params)
-}
-
-impl Primitive {
-    /// Whether this operation declares a backend kernel.
-    pub const fn uses_kernel_dispatch(&self) -> bool {
-        self.signature.is_some()
-    }
-
-    pub(crate) const fn accepts_signature(&self, signature: crate::KernelSignature) -> bool {
-        matches!(self.signature, Some(expected) if expected as usize == signature as usize)
-    }
 }

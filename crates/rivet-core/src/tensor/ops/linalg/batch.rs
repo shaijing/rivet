@@ -89,54 +89,18 @@ impl ExclusiveTensor {
 
 impl Eager<[&Tensor; 2], bool> for primitives::BatchMv {
     type Output = Tensor;
-
-    fn eager(self, [this, x]: [&Tensor; 2], transpose: bool) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::BatchMv>(
-            &[this, x],
-            &OpParams::Transpose(transpose),
-        )
-    }
 }
 
 impl Eager<[&Tensor; 3], (f64, f64, bool)> for primitives::BatchAddmv {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this, a, x]: [&Tensor; 3],
-        (alpha, beta, transpose): (f64, f64, bool),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::BatchAddmv>(
-            &[this, a, x],
-            &OpParams::BatchAddmv {
-                alpha,
-                beta,
-                transpose,
-            },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 2], TriangularOptions> for primitives::BatchTriangularSolve {
     type Output = Tensor;
-
-    fn eager(self, [this, rhs]: [&Tensor; 2], options: TriangularOptions) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::BatchTriangularSolve>(
-            &[this, rhs],
-            &OpParams::Triangular { options },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 2], TriangularOptions> for primitives::BatchTriangularSolveVector {
     type Output = Tensor;
-
-    fn eager(self, [this, rhs]: [&Tensor; 2], options: TriangularOptions) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::BatchTriangularSolveVector>(
-            &[this, rhs],
-            &OpParams::Triangular { options },
-        )
-    }
 }
 
 impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64, bool)>
@@ -149,7 +113,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64, bool)>
         (this, a, x): (&mut ExclusiveTensor, &Tensor, &Tensor),
         (alpha, beta, transpose): (f64, f64, bool),
     ) -> Result<Self::Output> {
-        this.update::<markers::BatchAddmvInPlace>(
+        this.update::<primitives::BatchAddmvInPlace>(
             [a, x],
             &OpParams::BatchAddmv {
                 alpha,
@@ -170,7 +134,10 @@ impl Eager<(&mut ExclusiveTensor, &Tensor), TriangularOptions>
         (this, a): (&mut ExclusiveTensor, &Tensor),
         options: TriangularOptions,
     ) -> Result<Self::Output> {
-        this.update::<markers::BatchTriangularSolveInPlace>([a], &OpParams::Triangular { options })
+        this.update::<primitives::BatchTriangularSolveInPlace>(
+            [a],
+            &OpParams::Triangular { options },
+        )
     }
 }
 
@@ -184,7 +151,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor), TriangularOptions>
         (this, a): (&mut ExclusiveTensor, &Tensor),
         options: TriangularOptions,
     ) -> Result<Self::Output> {
-        this.update::<markers::BatchTriangularSolveVectorInPlace>(
+        this.update::<primitives::BatchTriangularSolveVectorInPlace>(
             [a],
             &OpParams::Triangular { options },
         )

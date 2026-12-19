@@ -388,3 +388,29 @@ parameters! {
     FeatureNorm { normalized_shape, eps, bias_only };
     Scalar, Dim, Dims, Offset, Count, Index, Decimals, Power, Transpose, Descending, GridIndexing, Device, Slice, Repeats
 }
+
+// Shared encoding for Pliron and serialized triangular options.
+pub(super) trait TriangleFlags: Sized {
+    fn flags(self) -> u8;
+    fn from_flags(bits: u8) -> Option<Self>;
+}
+impl TriangleFlags for crate::TriangularOptions {
+    fn flags(self) -> u8 {
+        self.upper as u8
+            | (self.unit_diagonal as u8) << 1
+            | (self.transpose as u8) << 2
+            | ((self.side == MatrixSide::Right) as u8) << 3
+    }
+    fn from_flags(bits: u8) -> Option<Self> {
+        (bits < 16).then_some(Self {
+            upper: bits & 1 != 0,
+            unit_diagonal: bits & 2 != 0,
+            transpose: bits & 4 != 0,
+            side: if bits & 8 == 0 {
+                MatrixSide::Left
+            } else {
+                MatrixSide::Right
+            },
+        })
+    }
+}

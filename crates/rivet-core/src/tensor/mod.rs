@@ -39,7 +39,7 @@ pub mod random;
 mod shape;
 mod spec;
 mod storage;
-mod strided_index;
+
 mod tracer;
 pub(crate) mod transform;
 
@@ -55,16 +55,15 @@ pub use ops::{
 };
 pub use output::ExactOutput;
 pub use random::Generator;
+pub use rivet_host::StridedIndex;
 pub use shape::Shape;
 pub use spec::{InferredTensor, TensorSpec};
 pub use storage::PjrtStorage;
-pub use strided_index::StridedIndex;
 
 pub use ops::access::{CpuTensorView, HostBuffer};
 pub use ops::construction::RangeElement;
 pub use ops::slice::TensorIndex;
 
-pub(crate) use layout::ValidatedValues;
 pub(crate) use rivet_host::for_each_dtype;
 pub(crate) use shape::checked_element_count;
 

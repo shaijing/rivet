@@ -1,19 +1,18 @@
 //! One-dimensional spectral transforms. Complex values are stored as a
 //! trailing axis of length two, ordered [real, imaginary].
 
-use crate::OpParams;
 use crate::tensor::ops::Eager;
 use crate::tensor::{Tensor, axis::resolve};
 use crate::{Error, Result};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Spectral;
-    203: Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.fft") lowering(Decomposition, cpu);
-    204: FftComplex => Tensor::fft_complex, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.fft_complex") lowering(Decomposition, cpu);
-    205: Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.ifft") lowering(Decomposition, cpu);
-    206: Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.rfft") lowering(Decomposition, cpu);
-    207: Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op, Structured jvp(Linear) ir(Fft "rivet.irfft") lowering(Decomposition, cpu);
-    208: Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op, Structured jvp(Custom) jet(Recurrence) ir(Stft "rivet.stft") lowering(Decomposition, cpu);
+    203: Fft => Tensor::fft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op jvp(Linear) ir(Fft "rivet.fft") lowering(Decomposition, cpu_linalg);
+    204: FftComplex => Tensor::fft_complex, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op jvp(Linear) ir(Fft "rivet.fft_complex") lowering(Decomposition, cpu_linalg);
+    205: Ifft => Tensor::ifft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op jvp(Linear) ir(Fft "rivet.ifft") lowering(Decomposition, cpu_linalg);
+    206: Rfft => Tensor::rfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op jvp(Linear) ir(Fft "rivet.rfft") lowering(Decomposition, cpu_linalg);
+    207: Irfft => Tensor::irfft, Kernel, Fixed(1) -> Tensor [dim, n, norm] => spectral_op jvp(Linear) ir(Fft "rivet.irfft") lowering(Decomposition, cpu_linalg);
+    208: Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op jvp(Custom) jet(Recurrence) ir(Stft "rivet.stft") lowering(Decomposition, cpu_linalg);
 }
 
 pub use rivet_kernels::spectral::FftNorm;
@@ -156,97 +155,24 @@ pub(super) fn spectrum_shape(
 
 impl Eager<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Fft {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (dim, n, norm): (isize, Option<usize>, FftNorm),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::Fft>(
-            &[this],
-            &OpParams::Fft { dim, n, norm },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::FftComplex {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (dim, n, norm): (isize, Option<usize>, FftNorm),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::FftComplex>(
-            &[this],
-            &OpParams::Fft { dim, n, norm },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Ifft {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (dim, n, norm): (isize, Option<usize>, FftNorm),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::Ifft>(
-            &[this],
-            &OpParams::Fft { dim, n, norm },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Rfft {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (dim, n, norm): (isize, Option<usize>, FftNorm),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::Rfft>(
-            &[this],
-            &OpParams::Fft { dim, n, norm },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], (isize, Option<usize>, FftNorm)> for primitives::Irfft {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (dim, n, norm): (isize, Option<usize>, FftNorm),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::Irfft>(
-            &[this],
-            &OpParams::Fft { dim, n, norm },
-        )
-    }
 }
 
 impl Eager<(&Tensor, Option<&Tensor>), StftOptions> for primitives::Stft {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        (this, window): (&Tensor, Option<&Tensor>),
-        options: StftOptions,
-    ) -> Result<Self::Output> {
-        if let Some(window) = window {
-            crate::tensor::ops::special::output::<markers::Stft>(
-                &[this, window],
-                &OpParams::Stft { options },
-            )
-        } else {
-            crate::tensor::ops::special::output::<markers::Stft>(
-                &[this],
-                &OpParams::Stft { options },
-            )
-        }
-    }
 }

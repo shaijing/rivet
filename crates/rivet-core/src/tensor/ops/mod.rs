@@ -8,10 +8,9 @@ pub(crate) mod contractions;
 mod convert;
 mod counts;
 pub(crate) mod definition;
-pub mod element;
+
 mod elementwise;
-pub(crate) mod forward;
-mod output;
+
 pub(crate) use params::with_op_scalar;
 pub use params::{OpParams, OpScalar};
 mod factories;
@@ -20,7 +19,7 @@ mod inputs;
 pub(crate) use inputs::PrimitiveInputs;
 pub(crate) use primitive::Eager;
 pub(crate) mod infer;
-pub(crate) mod internal_kernel;
+
 mod join;
 mod linalg;
 mod linear;
@@ -42,7 +41,7 @@ mod spatial;
 mod spec;
 pub(crate) mod special;
 mod spectral;
-pub(crate) mod typed;
+
 mod view;
 
 pub use advanced::{AdvancedIndex, TensorDimIter};
@@ -65,10 +64,7 @@ pub use spec::{InferOptions, OutputSpec};
 pub use spectral::{FftNorm, StftOptions};
 
 pub(crate) use linalg::{RankOptions, RankUpdate};
-pub(crate) use masks::Tolerance;
-pub(crate) use numerics::{Pair, Unary};
-pub(crate) use ordering::{Order, Outputs};
-pub(crate) use reductions::{Aggregate, Reduction, Scan};
+
 pub(crate) use spectral::Transform;
 
-pub(crate) use spatial::{forward_len, window_len};
+pub(crate) use spatial::window_len;

@@ -5,7 +5,7 @@ pub(crate) use dialect::options::pack;
 pub(crate) use dialect::options::{unpack, write_fields};
 mod lowering;
 pub use hlo::LoweringCall;
-pub(crate) use lowering::{CpuMode, dtypes};
+pub(crate) use lowering::dtypes;
 pub use lowering::{
     LoweringPlan, LoweringPolicy, LoweringRegistration, LoweringRule, LoweringStrategy,
 };

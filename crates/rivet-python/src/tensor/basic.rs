@@ -30,10 +30,13 @@ fn range<T: ScalarArgument>(
     step: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<PyTensor> {
     let (start, end) = match end {
-        Some(stop) => (first, T::read(stop)?),
+        Some(stop) => (first, <T as ScalarArgument>::read(stop)?),
         None => (T::zero(), first),
     };
-    let step = step.map(T::read).transpose()?.unwrap_or_else(T::one);
+    let step = step
+        .map(<T as ScalarArgument>::read)
+        .transpose()?
+        .unwrap_or_else(T::one);
     py.detach(|| Tensor::arange_step(start, end, step, &Device::Cpu))
         .map(PyTensor::from)
         .map_err(basic_error)

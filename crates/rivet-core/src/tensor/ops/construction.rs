@@ -3,120 +3,20 @@ use crate::tensor::ops::Eager;
 use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorRepr, TensorSpec};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
 use crate::{bind, primitives};
-use std::ops::Add;
+
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Construction;
-    31: Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory, Factory jvp(Independent);
-    32: Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory, Factory jvp(Independent);
-    271: Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory jvp(Independent);
-    272: Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory, Factory jvp(Independent);
-    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory jvp(Zero) ir(Plain "rivet.zeros_like") lowering(StableHlo);
-    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve, Factory jvp(Zero) ir(Plain "rivet.ones_like") lowering(StableHlo);
-    275: ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory, Factory jvp(Independent);
+    31: Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory eager(shared all) jvp(Independent);
+    32: Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory eager(shared all) jvp(Independent);
+    271: Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) jvp(Independent);
+    272: Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) jvp(Independent);
+    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) jvp(Zero) ir(Plain "rivet.zeros_like") lowering(StableHlo);
+    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) jvp(Zero) ir(Plain "rivet.ones_like") lowering(StableHlo);
+    275: ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory eager(shared all) jvp(Independent);
 }
 
-/// Numeric element contract used by [`Tensor::arange`] and
-/// [`Tensor::arange_step`].
-///
-/// This is deliberately separate from `TensorElement`: dtype conversion and
-/// storage access do not require ordering or arithmetic semantics.
-pub trait RangeElement: TensorElement + PartialEq + PartialOrd + Add<Output = Self> {
-    fn zero() -> Self;
-    fn one() -> Self;
-    fn checked_add(self, rhs: Self) -> Option<Self>;
-
-    /// Validate the nonzero-step range and report its exact length if known.
-    /// Floating-point ranges use repeated addition, so rounding determines
-    /// how many elements are emitted.
-    #[doc(hidden)]
-    fn range_len(_start: Self, _end: Self, _step: Self) -> Result<Option<usize>> {
-        Ok(None)
-    }
-}
-
-macro_rules! impl_range_element_int {
-    ($ty:ty) => {
-        impl RangeElement for $ty {
-            fn zero() -> Self {
-                0
-            }
-
-            fn one() -> Self {
-                1
-            }
-
-            fn checked_add(self, rhs: Self) -> Option<Self> {
-                self.checked_add(rhs)
-            }
-
-            fn range_len(start: Self, end: Self, step: Self) -> Result<Option<usize>> {
-                let distance = i128::from(end) - i128::from(start);
-                let step = i128::from(step);
-                if step == 0 {
-                    return Err(Error::InvalidRangeStep);
-                }
-                if distance.signum() != step.signum() {
-                    return Ok(Some(0));
-                }
-                let len = distance.unsigned_abs().div_ceil(step.unsigned_abs());
-                usize::try_from(len)
-                    .map(Some)
-                    .map_err(|_| Error::RangeOverflow)
-            }
-        }
-    };
-}
-
-macro_rules! impl_range_element_float {
-    ($ty:ty) => {
-        impl RangeElement for $ty {
-            fn zero() -> Self {
-                Self::default()
-            }
-
-            fn one() -> Self {
-                Self::from(1u8)
-            }
-
-            fn checked_add(self, rhs: Self) -> Option<Self> {
-                let next = self + rhs;
-                next.is_finite().then_some(next)
-            }
-
-            fn range_len(start: Self, end: Self, step: Self) -> Result<Option<usize>> {
-                if !start.is_finite() || !end.is_finite() || !step.is_finite() {
-                    return Err(Error::RangeOverflow);
-                }
-                // Reject ranges larger than an addressable allocation before
-                // the repeated-addition loop. Scale first if subtraction overflows.
-                let (a, b, step) = (f64::from(start), f64::from(end), f64::from(step));
-                let distance = b - a;
-                let estimate = if distance.is_finite() {
-                    distance / step
-                } else {
-                    b / step - a / step
-                };
-                if estimate > (isize::MAX as usize / size_of::<Self>()) as f64 {
-                    return Err(Error::RangeOverflow);
-                }
-                Ok(None)
-            }
-        }
-    };
-}
-
-impl_range_element_int!(u8);
-impl_range_element_int!(u32);
-impl_range_element_int!(i16);
-impl_range_element_int!(i32);
-impl_range_element_int!(i64);
-impl_range_element_float!(f32);
-impl_range_element_float!(f64);
-
-impl_range_element_float!(half::bf16);
-impl_range_element_float!(half::f16);
-
+pub use rivet_kernels::factory::RangeElement;
 impl Tensor {
     fn from_validated_parts(
         storage: Arc<PjrtStorage>,
@@ -471,31 +371,16 @@ impl<D: RangeElement> Eager<(), (D, D, D, &Device)> for primitives::ArangeStep {
         }
 
         if let Some(len) = D::range_len(start, end, step)? {
-            let mut current = start;
-            return Tensor::from_exact_writer(len, device, |output| {
-                for _ in 0..len {
-                    output.write_next(current)?;
-                    current = current.checked_add(step).ok_or(Error::RangeOverflow)?;
-                }
-                Ok(())
+            return Tensor::from_exact_writer(len, device, |out| {
+                Ok(rivet_kernels::factory::write_range(
+                    start,
+                    step,
+                    len,
+                    &mut out.builder,
+                )?)
             });
         }
-        let increasing = step > D::zero();
-        let mut current = start;
-        let mut values = Vec::new();
-        while if increasing {
-            current < end
-        } else {
-            current > end
-        } {
-            values.push(current);
-            let next = current.checked_add(step).ok_or(Error::RangeOverflow)?;
-            if (increasing && next <= current) || (!increasing && next >= current) {
-                return Err(Error::RangeOverflow);
-            }
-            current = next;
-        }
-
+        let values = rivet_kernels::factory::floating_range(start, end, step)?;
         let len = values.len();
         Tensor::from_vec(values, len, device)
     }

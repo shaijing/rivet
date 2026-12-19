@@ -2,6 +2,7 @@
 use rivet_host::WithDType;
 pub mod arithmetic;
 mod element;
+pub mod factory;
 pub mod float;
 pub mod ordering;
 #[cfg(target_arch = "x86_64")]
@@ -131,3 +132,9 @@ pub mod sampling;
 pub mod sequence;
 pub mod spatial;
 pub mod spectral;
+
+#[cfg(feature = "rivet-blas-sys")]
+pub mod linalg;
+
+mod workspace;
+pub use workspace::Workspace;

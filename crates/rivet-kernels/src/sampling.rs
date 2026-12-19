@@ -5,7 +5,7 @@ pub fn sample_row<T: ReduceElement>(
     row: &[T],
     replacement: bool,
     uniform: impl FnMut(u32) -> f64,
-    workspace: &mut Vec<(f64, i64)>,
+    workspace: &mut crate::Workspace<(f64, i64)>,
     out: &mut [i64],
 ) -> Result<(), &'static str> {
     let draws = draws(
@@ -27,7 +27,7 @@ pub fn draws<T: ReduceElement>(
     samples: usize,
     replacement: bool,
     mut uniform: impl FnMut(u32) -> f64,
-    weights: &mut Vec<(f64, i64)>,
+    weights: &mut crate::Workspace<(f64, i64)>,
 ) -> Result<impl ExactSizeIterator<Item = i64>, &'static str> {
     weights.clear();
     if samples != 0 {
@@ -37,7 +37,7 @@ pub fn draws<T: ReduceElement>(
                 return Err("weights must be finite and nonnegative");
             }
             if w > 0.0 {
-                weights.push((w, i as i64));
+                weights.values.push((w, i as i64));
             }
         }
         if weights.is_empty() || (!replacement && weights.len() < samples) {

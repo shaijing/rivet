@@ -5,10 +5,10 @@ use crate::{bind, primitives};
 use half::{bf16, f16};
 
 crate::tensor::ops::define_ops! { Basic;
-    229: RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, NoKernel jvp(Custom) jet(Recurrence) ir(Scalar "rivet.rdiv_scalar") lowering(Decomposition shared(all));
-    230: RsubScalar => Tensor::rsub_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve, NoKernel jvp(Linear) ir(Scalar "rivet.rsub_scalar") lowering(StableHlo, cpu);
-    239: PowiScalar => Tensor::powi_scalar, Composite, Fixed(1) -> Tensor [exponent] => preserve, NoKernel jvp(Custom) jet(Recurrence) ir(Power "rivet.powi_scalar") lowering(Decomposition, cpu);
-    289: SqueezeAll => Tensor::squeeze_all, View, Fixed(1) -> Tensor [] => view, NoKernel jvp(Linear) ir(Plain "rivet.squeeze_all") lowering(StableHlo, cpu);
+    229: RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve jvp(Custom) jet(Recurrence) ir(Scalar "rivet.rdiv_scalar") lowering(Decomposition shared(all));
+    230: RsubScalar => Tensor::rsub_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve jvp(Linear) ir(Scalar "rivet.rsub_scalar") lowering(StableHlo, cpu_all);
+    239: PowiScalar => Tensor::powi_scalar, Composite, Fixed(1) -> Tensor [exponent] => preserve jvp(Custom) jet(Recurrence) ir(Power "rivet.powi_scalar") lowering(Decomposition, cpu_all);
+    289: SqueezeAll => Tensor::squeeze_all, View, Fixed(1) -> Tensor [] => view jvp(Linear) ir(Plain "rivet.squeeze_all") lowering(StableHlo, cpu_all);
 }
 
 impl Tensor {

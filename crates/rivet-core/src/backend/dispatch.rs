@@ -1,37 +1,5 @@
-use crate::tensor::ops::typed::{KernelSpec, TensorOp, execute_on};
-use crate::{Device, Result, host_kernels::HostCall};
-
-/// Special and internal calls already have validated kernel arguments.
-pub(crate) trait Dispatch: KernelSpec {
-    fn run(device: &Device, args: Self::Args<'_>) -> Self::Return;
-}
-
-// Host helpers are statically bound for callback scratch, factories and
-// exclusive writes. They are never a fallback for a failed compilation.
-impl<T, Op: KernelSpec<Return = Result<T>> + HostCall> Dispatch for Op {
-    fn run(device: &Device, args: Self::Args<'_>) -> Self::Return {
-        if !device.is_cpu() {
-            return Err(crate::Error::UnsupportedBackendOperation { op: "host kernel" });
-        }
-        Op::host_call(args)
-    }
-}
-pub(crate) fn execute<'a, Op: TensorOp + HostCall>(
-    inputs: Op::Inputs<'a>,
-    params: Op::Params<'a>,
-) -> Result<Op::Output> {
-    if !super::xla::in_host_call() || !inputs.as_ref()[0].device().is_cpu() {
-        return Err(crate::Error::UnsupportedBackendOperation { op: "host kernel" });
-    }
-    execute_on::<Op, Op>(
-        inputs,
-        params,
-        crate::host_kernels::supported_dtypes(Op::ID),
-    )
-}
-
-// Concrete primitive calls enter here after transform selection. Keep native
-// arguments borrowed, including generators and exclusive destinations.
+//! Concrete primitive calls enter here after transform selection.
+use crate::Result;
 use crate::tensor::ops::Eager;
 
 pub(crate) trait Execute<I, P>: Eager<I, P> {
@@ -47,29 +15,18 @@ where
     #[inline]
     fn execute(self, inputs: I, params: P) -> Result<Self::Output> {
         use super::xla::CompileRule;
-        if let Some(device) = inputs.primary_device()
-            && !super::xla::in_host_call()
-        {
+        if let Some(device) = inputs.primary_device() {
             let location = *device;
             let id = self.id();
-            if device.is_host_accessible()
-                && id.primitive().lowering.is_some_and(|reg| reg.host_eager())
-            {
-                return self.eager(inputs, params);
-            }
             if super::xla::compiles(id, location) {
                 return Op::Ir::compile_and_run(location, self, inputs, params);
             }
-            if id == crate::OpId::Multinomial
-                || location == crate::Device::Cpu
-                    && matches!(
-                        id,
-                        crate::OpId::AllClose | crate::OpId::ContainsNan | crate::OpId::ArgMaxAbs
-                    )
+            // Scalar results and stateful factories compose tensor operations.
+            // Never reroute a compiled kernel to a second implementation.
+            if id.primitive().kind == crate::OpKind::Kernel
+                && (id.primitive().lowering.is_some()
+                    || super::xla::supported_dtypes(id, location).is_empty())
             {
-                return self.eager(inputs, params);
-            }
-            if id.primitive().kind == crate::OpKind::Kernel {
                 return Err(crate::Error::UnsupportedBackendOperation { op: id.name() });
             }
         }

@@ -124,3 +124,28 @@ pub fn accumulate<T: Number, U: crate::ReduceElement>(
     }
     Ok(())
 }
+
+pub fn unique_len<T: Number + PartialOrd>(
+    input: rivet_host::StridedBufferRef<'_, T>,
+) -> rivet_host::Result<usize> {
+    let layout = input.layout();
+    if layout.checked_elem_count()? == 0 {
+        return Ok(0);
+    }
+    let data = input.storage();
+    let mut counts = BTreeMap::<Key<T>, i64>::new();
+    let (split, len, step) = layout.strided_suffix(0);
+    for base in layout.block_offsets(split) {
+        // Collapse repeated values without looping over a huge virtual dimension.
+        let visits = if step == 0 { 1 } else { len };
+        let increment = i64::try_from(len / visits)
+            .map_err(|_| rivet_host::Error::ShapeElementCountOverflow)?;
+        for i in 0..visits {
+            let n = counts.entry(Key(data[base + i * step])).or_default();
+            *n = n
+                .checked_add(increment)
+                .ok_or(rivet_host::Error::ShapeElementCountOverflow)?;
+        }
+    }
+    Ok(counts.len())
+}

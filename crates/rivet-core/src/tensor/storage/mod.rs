@@ -1,6 +1,6 @@
 mod transfer;
 pub use crate::backend::xla::PjrtStorage;
-use crate::host_kernels::CloneHost;
+
 use crate::{DType, LayoutRef, Result, TensorElement};
 use rivet_host::HostStorage;
 impl PjrtStorage {
@@ -18,10 +18,10 @@ impl PjrtStorage {
         }
     }
     pub(crate) fn as_slice<T: TensorElement>(&self) -> Result<&[T]> {
-        T::host_storage_as_slice(self.host()?)
+        Ok(T::host_storage_as_slice(self.host()?)?)
     }
     pub(crate) fn as_mut_slice<T: TensorElement>(&mut self) -> Result<&mut [T]> {
-        T::host_storage_as_mut_slice(self.host_mut()?)
+        Ok(T::host_storage_as_mut_slice(self.host_mut()?)?)
     }
     pub fn can_transfer_exclusively(&self) -> bool {
         self.device().is_cpu()
@@ -66,8 +66,7 @@ mod tests {
             DType::F32,
             DType::F64,
         ] {
-            let storage =
-                PjrtStorage::from_host(crate::host_kernels::zeros(&shape, dtype).unwrap());
+            let storage = PjrtStorage::from_host(rivet_host::zeros(shape.dims(), dtype).unwrap());
             assert_eq!(storage.dtype(), dtype);
             assert!(storage.device().same_device(&Device::Cpu));
             assert!(storage.same_device(&storage));

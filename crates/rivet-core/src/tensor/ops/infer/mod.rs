@@ -319,42 +319,6 @@ pub(crate) fn strict(c: &Context) -> Result<Vec<InferredTensor>> {
     c.like(x.dims())
 }
 
-/// Borrowed forms of the registered rules used on the fixed-arity path.
-/// The executor verifies the schema before entering these functions.
-pub(crate) mod fixed {
-    use super::*;
-    use crate::Tensor;
-    pub(crate) fn preserve(xs: &[&Tensor]) -> Result<(Shape, DType)> {
-        Ok((xs[0].shape().clone(), xs[0].dtype()))
-    }
-    pub(crate) fn strict(xs: &[&Tensor]) -> Result<(Shape, DType)> {
-        let (x, y) = (xs[0], xs[1]);
-        strict_inputs(x.shape(), y.shape(), x.dtype(), y.dtype())?;
-        if !x.device().same_device(y.device()) {
-            return Err(Error::DeviceMismatch);
-        }
-        preserve(xs)
-    }
-    pub(crate) fn broadcast(xs: &[&Tensor]) -> Result<(Shape, DType)> {
-        let (x, y) = (xs[0], xs[1]);
-        if !x.device().same_device(y.device()) {
-            return Err(Error::DeviceMismatch);
-        }
-        Ok((
-            predicate_shape(x.shape(), y.shape(), x.dtype(), y.dtype())?,
-            x.dtype(),
-        ))
-    }
-    pub(crate) fn predicate(xs: &[&Tensor]) -> Result<(Shape, DType)> {
-        let shape = if xs.len() == 1 {
-            xs[0].shape().clone()
-        } else {
-            broadcast(xs)?.0
-        };
-        Ok((shape, DType::U8))
-    }
-}
-
 pub(crate) fn broadcast(c: &Context) -> Result<Vec<InferredTensor>> {
     c.uniform()?;
     c.like(c.broadcast()?.dims())

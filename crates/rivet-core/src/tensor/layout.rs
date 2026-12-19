@@ -218,39 +218,9 @@ impl<'a> LayoutRef<'a> {
         Some((self.start_offset(), self.start_offset().checked_add(len)?))
     }
 
-    /// Longest suffix with a constant element stride, restricted to axes
-    /// at or after `first_axis`. Returns (split axis, run length, step).
-    /// Callers have checked the shape product. Empty layouts yield no runs.
     pub(crate) fn strided_suffix(self, first_axis: usize) -> (usize, usize, usize) {
-        let rank = self.dims().len();
-        if self.dims().contains(&0) {
-            return (rank, 1, 1);
-        }
-        let mut split = rank;
-        let mut len = 1usize;
-        let mut step = 1;
-        for axis in (first_axis..rank).rev() {
-            let dim = self.dims()[axis];
-            if dim > 1 {
-                if len == 1 {
-                    step = self.stride()[axis];
-                } else if len.checked_mul(step) != Some(self.stride()[axis]) {
-                    break;
-                }
-                len *= dim;
-            }
-            split = axis;
-        }
-        (split, len, step)
+        rivet_host::StridedLayoutRef::from(self).strided_suffix(first_axis)
     }
-
-    pub(crate) fn contiguous_suffix(self, first_axis: usize) -> (usize, usize) {
-        match self.strided_suffix(first_axis) {
-            (split, len, 1) => (split, len),
-            _ => (self.dims().len(), 1),
-        }
-    }
-
     /// Returns the inclusive range of storage elements touched by this view.
     ///
     /// Layout strides are non-negative, so the first element is always at
@@ -266,17 +236,8 @@ impl<'a> LayoutRef<'a> {
     /// `None` means either that the layout is empty or that computing the
     /// offset overflowed `usize`.
     pub fn max_storage_offset(self) -> Option<usize> {
-        // A zero dimension has no last index, so checked_sub also handles
-        // empty layouts without computing the logical element count.
-        self.dims().iter().zip(self.stride()).try_fold(
-            self.start_offset(),
-            |max_offset, (&dim, &stride)| {
-                let span = dim.checked_sub(1)?.checked_mul(stride)?;
-                max_offset.checked_add(span)
-            },
-        )
+        rivet_host::StridedLayoutRef::from(self).max_storage_offset()
     }
-
     pub fn narrow(self, dim: usize, start: usize, len: usize) -> Result<Layout> {
         let dim_size = *self.dims().get(dim).ok_or(Error::InvalidDim {
             dim,
@@ -451,38 +412,22 @@ impl<'a> LayoutRef<'a> {
     }
 }
 
-/// A typed view over storage whose layout has been checked once.
-///
-/// The backend iterators only produce offsets addressed by the validated
-/// layout. Keeping the unchecked read here prevents bounds-check branches from
-/// being repeated in every element of strided kernels.
-pub(crate) struct ValidatedValues<'a, T> {
-    values: &'a [T],
+impl<'a> From<LayoutRef<'a>> for rivet_host::StridedLayoutRef<'a> {
+    fn from(layout: LayoutRef<'a>) -> Self {
+        Self::new(layout.dims(), layout.stride(), layout.start_offset())
+            .expect("tensor layouts have matching ranks")
+    }
 }
-
-impl<'a, T: Copy> ValidatedValues<'a, T> {
-    pub(crate) fn new(values: &'a [T], layout: LayoutRef<'_>) -> Result<Self> {
-        layout.validate_for_storage(values.len())?;
-        Ok(Self { values })
+impl rivet_host::HostLayout for LayoutRef<'_> {
+    type Error = Error;
+    fn byte_offset(self, s: &crate::HostStorage) -> Result<usize> {
+        Ok(rivet_host::StridedLayoutRef::from(self).byte_offset(s)?)
     }
-
-    #[inline]
-    pub(crate) fn as_slice(&self) -> &[T] {
-        self.values
-    }
-
-    #[inline]
-    pub(crate) fn block(&self, start: usize, len: usize) -> Result<&[T]> {
-        let end = start.checked_add(len).ok_or(Error::StorageOutOfBounds)?;
-        self.values.get(start..end).ok_or(Error::StorageOutOfBounds)
-    }
-
-    #[inline]
-    pub(crate) fn read(&self, index: usize) -> T {
-        debug_assert!(index < self.values.len());
-        // SAFETY: construction validates that every offset addressable by the
-        // corresponding layout is within `values`. Callers pass offsets from
-        // that layout's strided iterator or coordinate calculations.
-        unsafe { *self.values.get_unchecked(index) }
+    fn materialize(
+        self,
+        s: &crate::HostStorage,
+        dtype: crate::DType,
+    ) -> Result<crate::HostStorage> {
+        Ok(rivet_host::StridedLayoutRef::from(self).materialize(s, dtype)?)
     }
 }

@@ -40,3 +40,29 @@ def test_compact_mask_matches_broadcast_and_handles_tail():
         mask = rv.Tensor.from_numpy(m.astype(np.uint8))
         np.testing.assert_array_equal(t.mask_select(mask).numpy(), x[m != 0])
         np.testing.assert_array_equal(t[mask].numpy(), x[m != 0])
+
+
+@pytest.mark.parametrize(
+    "op", ["cat", "stack", "contains_nan", "all_close", "argmax_abs"]
+)
+def test_eager_operations_use_pjrt(op):
+    from rivet import linalg
+
+    x = rv.Tensor([1.0, -4.0, 2.0])
+    y = rv.Tensor([1.0, -4.0, 3.0])
+    rv.XlaClient.clear_primitive_cache()
+    if op == "cat":
+        np.testing.assert_array_equal(
+            rv.Tensor.cat([x, y]).numpy(), [1, -4, 2, 1, -4, 3]
+        )
+    elif op == "stack":
+        np.testing.assert_array_equal(
+            rv.Tensor.stack([x, y], 1).numpy(), [[1, 1], [-4, -4], [2, 3]]
+        )
+    elif op == "contains_nan":
+        assert not x.contains_nan()
+    elif op == "all_close":
+        assert not x.all_close(y)
+    else:
+        assert linalg.argmax_abs(x) == 1
+    assert rv.XlaClient.primitive_cache_info().misses > 0

@@ -176,3 +176,35 @@ unsafe fn compact_avx2<T: Copy>(x: &[T], mask: &[u8], out: &mut [T]) -> bool {
     }
     compact_scalar(&x[blocks.len() * 32..], tail, &mut out[written..])
 }
+
+pub fn count_hits<T: Default + PartialEq>(input: rivet_host::StridedBufferRef<'_, T>) -> usize {
+    let values = input.storage();
+    let layout = input.layout();
+    let (split, len, stride) = layout.strided_suffix(0);
+    layout
+        .block_offsets(split)
+        .map(|start| match stride {
+            0 => {
+                if values[start] != T::default() {
+                    len
+                } else {
+                    0
+                }
+            }
+            // Bound each partial sum to a byte so the compiler can count
+            // multiple mask lanes at once without widening each flag.
+            1 => values[start..start + len]
+                .chunks(128)
+                .map(|chunk| {
+                    chunk
+                        .iter()
+                        .map(|v| u8::from(*v != T::default()))
+                        .sum::<u8>() as usize
+                })
+                .sum(),
+            _ => (0..len)
+                .filter(|&i| values[start + i * stride] != T::default())
+                .count(),
+        })
+        .sum()
+}

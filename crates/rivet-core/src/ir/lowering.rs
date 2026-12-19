@@ -115,14 +115,6 @@ pub(crate) mod dtypes {
     pub const linalg: &[DType] = &[F32, F64];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CpuMode {
-    Shared,
-    Extended,
-    // Joins, metadata slices and einsum have specialized eager implementations.
-    Host,
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct LoweringRegistration {
     pub rule: LoweringPolicy,
@@ -130,11 +122,11 @@ pub struct LoweringRegistration {
     pub host_ffi: Option<crate::HostFfiRegistration>,
     pub(crate) lower: fn(LoweringCall<'_, '_>) -> Result<()>,
     vendor_targets: Option<(&'static str, &'static str)>,
-    cpu: CpuMode,
+    pub(crate) cpu_dtypes: &'static [DType],
 }
 impl LoweringRegistration {
     pub(crate) const fn of<Op: LoweringRule + crate::backend::xla::HostOp>(
-        cpu: CpuMode,
+        cpu_dtypes: Option<&'static [DType]>,
         shared_dtypes: &'static [DType],
     ) -> Self {
         assert!(
@@ -150,7 +142,10 @@ impl LoweringRegistration {
             rule: Op::RULE,
             lower: Op::lower,
             shared_dtypes,
-            cpu,
+            cpu_dtypes: match cpu_dtypes {
+                Some(types) => types,
+                None => shared_dtypes,
+            },
             host_ffi: if Op::RULE.needs_host_ffi() {
                 Some(crate::HostFfiRegistration::of::<Op>())
             } else {
@@ -159,22 +154,13 @@ impl LoweringRegistration {
         }
     }
 
-    pub(crate) fn extends_cpu(self) -> bool {
-        self.cpu != CpuMode::Shared || self.host_ffi.is_some()
-    }
-
-    pub(crate) fn host_eager(self) -> bool {
-        self.cpu == CpuMode::Host
-    }
-
     pub(crate) fn compiles(self, device: crate::Device, kind: crate::OpKind) -> bool {
         match device {
             crate::Device::Cuda(_) => cfg!(feature = "cuda-13") && !self.shared_dtypes.is_empty(),
             crate::Device::Cpu => {
-                !self.host_eager()
-                    && (!self.shared_dtypes.is_empty()
-                        || self.extends_cpu()
-                            && !matches!(kind, crate::OpKind::View | crate::OpKind::Transfer))
+                !self.shared_dtypes.is_empty()
+                    || !self.cpu_dtypes.is_empty()
+                        && !matches!(kind, crate::OpKind::View | crate::OpKind::Transfer)
             }
         }
     }

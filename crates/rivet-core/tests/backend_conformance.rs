@@ -227,7 +227,7 @@ tensor_contract!(cpu, Device::Cpu);
 
 #[test]
 fn host_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Result<()> {
-    use rivet_core::{HostStorageRef, host_kernels::HostElement};
+    use rivet_core::{HostElement, HostStorageRef};
     let value = (1i64 << 53) + 1;
     let storage = i64::into_host_storage(vec![0, value, 2, i64::MAX])?;
     let layout = Layout::new(2.into(), vec![2], 1)?;
@@ -320,7 +320,6 @@ fn cpu_registry_matches_execution() -> Result<()> {
     for (entry, def) in entries.iter().zip(&rivet_core::PRIMITIVES) {
         assert!(std::ptr::eq(entry.definition, def));
         assert_eq!(entry.supported_dtypes, device.supported_dtypes(def.id));
-        assert!(entry.kernel.is_none(), "{}", def.name);
     }
     for dtype in DTYPES {
         assert!(
@@ -376,7 +375,6 @@ fn frontend_layout_validates_element_offsets() -> Result<()> {
 #[test]
 fn cpu_capabilities_come_from_xla() {
     let cpu = Device::Cpu;
-    assert_eq!(cpu.kernels().count(), 0);
     for &id in OpId::ALL {
         let types = cpu.supported_dtypes(id);
         assert!(!types.is_empty(), "{id}");
@@ -390,7 +388,6 @@ fn cpu_capabilities_come_from_xla() {
         cpu.supported_dtypes(OpId::BroadcastMatmul),
         cpu.supported_dtypes(OpId::Matmul)
     );
-    assert!(cpu.kernel(OpId::Transpose).is_none());
     assert!(cpu.supports(OpId::Transpose, DType::I64));
 }
 

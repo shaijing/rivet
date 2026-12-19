@@ -4,26 +4,25 @@ use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{bind, primitives};
 
-use crate::OpParams;
 use crate::{Error, Result};
 
 crate::tensor::ops::define_ops! { Spatial;
-    175: MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(MaxPool "rivet.max_pool2d") lowering(StableHlo, cpu);
-    176: AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Size2d "rivet.adaptive_max_pool2d") lowering(Decomposition shared(all) => image);
-    177: Interpolate1d => Tensor::interpolate1d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op, Structured jvp(Linear) ir(Resize1d "rivet.interpolate1d") lowering(Decomposition shared(all) => image);
-    178: Interpolate2d => Tensor::interpolate2d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op, Structured jvp(Linear) ir(Resize2d "rivet.interpolate2d") lowering(Decomposition shared(all) => image);
-    179: UpsampleNearest1d => Tensor::upsample_nearest1d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op, NoKernel jvp(Composite) ir(Size1d "rivet.upsample_nearest1d") lowering(Decomposition shared(all) => image);
-    180: UpsampleNearest2d => Tensor::upsample_nearest2d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op, NoKernel jvp(Composite) ir(Size2d "rivet.upsample_nearest2d") lowering(Decomposition shared(all) => image);
-    181: Fold => Tensor::fold, Kernel, Fixed(1) -> Tensor [dim, output_size, step] => spatial_op, Structured jvp(Linear) ir(Fold "rivet.fold") lowering(Decomposition shared(all) => image);
-    182: Fold2d => Tensor::fold2d, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options] => spatial_op, Structured jvp(Linear) ir(Fold2d "rivet.fold2d") lowering(Decomposition shared(all) => image);
-    193: AvgPool2d => Tensor::avg_pool2d, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op, Structured jvp(Linear) ir(AvgPool "rivet.avg_pool2d") lowering(Decomposition, cpu);
-    194: AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op, Structured jvp(Linear) ir(Size2d "rivet.adaptive_avg_pool2d") lowering(Decomposition shared(float) => image);
-    195: UpsampleBilinear2d => Tensor::upsample_bilinear2d, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op, NoKernel jvp(Composite) ir(Bilinear "rivet.upsample_bilinear2d") lowering(Decomposition shared(float) => image);
-    196: GridSample2d => Tensor::grid_sample_2d, Kernel, Fixed(2) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Grid "rivet.grid_sample_2d") lowering(Decomposition shared(float) => image);
-    197: Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv1d "rivet.conv1d") lowering(StableHlo, cpu);
-    198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv2d") lowering(StableHlo, cpu);
-    199: ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv1d "rivet.conv_transpose1d") lowering(Decomposition, cpu);
-    200: ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op, Structured jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv_transpose2d") lowering(Decomposition, cpu);
+    175: MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(MaxPool "rivet.max_pool2d") lowering(StableHlo, cpu_all);
+    176: AdaptiveMaxPool2d => Tensor::adaptive_max_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op jvp(Custom) jet(Recurrence) ir(Size2d "rivet.adaptive_max_pool2d") lowering(Decomposition shared(all) => image);
+    177: Interpolate1d => Tensor::interpolate1d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op jvp(Linear) ir(Resize1d "rivet.interpolate1d") lowering(Decomposition shared(all) => image);
+    178: Interpolate2d => Tensor::interpolate2d, Kernel, Fixed(1) -> Tensor [size, options] => spatial_op jvp(Linear) ir(Resize2d "rivet.interpolate2d") lowering(Decomposition shared(all) => image);
+    179: UpsampleNearest1d => Tensor::upsample_nearest1d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op jvp(Composite) ir(Size1d "rivet.upsample_nearest1d") lowering(Decomposition shared(all) => image);
+    180: UpsampleNearest2d => Tensor::upsample_nearest2d, Composite, Fixed(1) -> Tensor [size, layout] => spatial_op jvp(Composite) ir(Size2d "rivet.upsample_nearest2d") lowering(Decomposition shared(all) => image);
+    181: Fold => Tensor::fold, Kernel, Fixed(1) -> Tensor [dim, output_size, step] => spatial_op jvp(Linear) ir(Fold "rivet.fold") lowering(Decomposition shared(all) => image);
+    182: Fold2d => Tensor::fold2d, Kernel, Fixed(1) -> Tensor [output_size, kernel_size, options] => spatial_op jvp(Linear) ir(Fold2d "rivet.fold2d") lowering(Decomposition shared(all) => image);
+    193: AvgPool2d => Tensor::avg_pool2d, Kernel, Fixed(1) -> Tensor [options, count_include_pad] => spatial_op jvp(Linear) ir(AvgPool "rivet.avg_pool2d") lowering(Decomposition, cpu_float);
+    194: AdaptiveAvgPool2d => Tensor::adaptive_avg_pool2d, Kernel, Fixed(1) -> Tensor [size, layout] => spatial_op jvp(Linear) ir(Size2d "rivet.adaptive_avg_pool2d") lowering(Decomposition shared(float) => image);
+    195: UpsampleBilinear2d => Tensor::upsample_bilinear2d, Composite, Fixed(1) -> Tensor [size, align_corners, layout] => spatial_op jvp(Composite) ir(Bilinear "rivet.upsample_bilinear2d") lowering(Decomposition shared(float) => image);
+    196: GridSample2d => Tensor::grid_sample_2d, Kernel, Fixed(2) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Grid "rivet.grid_sample_2d") lowering(Decomposition shared(float) => image);
+    197: Conv1d => Tensor::conv1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Conv1d "rivet.conv1d") lowering(StableHlo, cpu_float);
+    198: Conv2d => Tensor::conv2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv2d") lowering(StableHlo, cpu_float);
+    199: ConvTranspose1d => Tensor::conv_transpose1d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Conv1d "rivet.conv_transpose1d") lowering(Decomposition, cpu_float);
+    200: ConvTranspose2d => Tensor::conv_transpose2d, Kernel, Range(2, 3) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) ir(Conv2d "rivet.conv_transpose2d") lowering(Decomposition, cpu_float);
 }
 
 mod options;
@@ -223,91 +222,26 @@ pub(crate) fn window_len(
 
 impl Eager<[&Tensor; 1], (Pool2dOptions, bool)> for primitives::AvgPool2d {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (options, count_include_pad): (Pool2dOptions, bool),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::AvgPool2d>(
-            &[this],
-            &OpParams::AvgPool {
-                options,
-                count_include_pad,
-            },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], Pool2dOptions> for primitives::MaxPool2d {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], options: Pool2dOptions) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::MaxPool2d>(
-            &[this],
-            &OpParams::MaxPool { options },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::AdaptiveAvgPool2d {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (size, layout): ([usize; 2], SpatialLayout),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::AdaptiveAvgPool2d>(
-            &[this],
-            &OpParams::Size2d { size, layout },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], ([usize; 2], SpatialLayout)> for primitives::AdaptiveMaxPool2d {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (size, layout): ([usize; 2], SpatialLayout),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::AdaptiveMaxPool2d>(
-            &[this],
-            &OpParams::Size2d { size, layout },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, ResizeOptions)> for primitives::Interpolate1d {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (size, options): (usize, ResizeOptions),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::Interpolate1d>(
-            &[this],
-            &OpParams::Resize1d { size, options },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], ([usize; 2], ResizeOptions)> for primitives::Interpolate2d {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (size, options): ([usize; 2], ResizeOptions),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::Interpolate2d>(
-            &[this],
-            &OpParams::Resize2d { size, options },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, SpatialLayout)> for primitives::UpsampleNearest1d {
@@ -368,143 +302,28 @@ impl Eager<[&Tensor; 1], ([usize; 2], bool, SpatialLayout)> for primitives::Upsa
 
 impl Eager<[&Tensor; 2], GridSampleOptions> for primitives::GridSample2d {
     type Output = Tensor;
-
-    fn eager(self, [this, grid]: [&Tensor; 2], options: GridSampleOptions) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::GridSample2d>(
-            &[this, grid],
-            &OpParams::Grid { options },
-        )
-    }
 }
 
 impl Eager<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<1>> for primitives::Conv1d {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        (this, weight, bias): (&Tensor, &Tensor, Option<&Tensor>),
-        options: ConvOptions<1>,
-    ) -> Result<Self::Output> {
-        if let Some(bias) = bias {
-            crate::tensor::ops::special::output::<markers::Conv1d>(
-                &[this, weight, bias],
-                &OpParams::Conv1d { options },
-            )
-        } else {
-            crate::tensor::ops::special::output::<markers::Conv1d>(
-                &[this, weight],
-                &OpParams::Conv1d { options },
-            )
-        }
-    }
 }
 
 impl Eager<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<2>> for primitives::Conv2d {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        (this, weight, bias): (&Tensor, &Tensor, Option<&Tensor>),
-        options: ConvOptions<2>,
-    ) -> Result<Self::Output> {
-        if let Some(bias) = bias {
-            crate::tensor::ops::special::output::<markers::Conv2d>(
-                &[this, weight, bias],
-                &OpParams::Conv2d { options },
-            )
-        } else {
-            crate::tensor::ops::special::output::<markers::Conv2d>(
-                &[this, weight],
-                &OpParams::Conv2d { options },
-            )
-        }
-    }
 }
 
 impl Eager<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<1>> for primitives::ConvTranspose1d {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        (this, weight, bias): (&Tensor, &Tensor, Option<&Tensor>),
-        options: ConvOptions<1>,
-    ) -> Result<Self::Output> {
-        if let Some(bias) = bias {
-            crate::tensor::ops::special::output::<markers::ConvTranspose1d>(
-                &[this, weight, bias],
-                &OpParams::Conv1d { options },
-            )
-        } else {
-            crate::tensor::ops::special::output::<markers::ConvTranspose1d>(
-                &[this, weight],
-                &OpParams::Conv1d { options },
-            )
-        }
-    }
 }
 
 impl Eager<(&Tensor, &Tensor, Option<&Tensor>), ConvOptions<2>> for primitives::ConvTranspose2d {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        (this, weight, bias): (&Tensor, &Tensor, Option<&Tensor>),
-        options: ConvOptions<2>,
-    ) -> Result<Self::Output> {
-        if let Some(bias) = bias {
-            crate::tensor::ops::special::output::<markers::ConvTranspose2d>(
-                &[this, weight, bias],
-                &OpParams::Conv2d { options },
-            )
-        } else {
-            crate::tensor::ops::special::output::<markers::ConvTranspose2d>(
-                &[this, weight],
-                &OpParams::Conv2d { options },
-            )
-        }
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, usize, usize)> for primitives::Fold {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (dim, output_size, step): (usize, usize, usize),
-    ) -> Result<Self::Output> {
-        if dim >= this.rank().saturating_sub(1) {
-            return Err(Error::InvalidDim {
-                dim,
-                rank: this.rank().saturating_sub(1),
-            });
-        }
-        crate::tensor::ops::special::output::<markers::Fold>(
-            &[this],
-            &OpParams::Fold {
-                dim: dim as isize,
-                output_size,
-                step,
-            },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], ([usize; 2], [usize; 2], ConvOptions<2>)> for primitives::Fold2d {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (output_size, kernel_size, options): ([usize; 2], [usize; 2], ConvOptions<2>),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::Fold2d>(
-            &[this],
-            &OpParams::Fold2d {
-                output_size,
-                kernel_size,
-                options,
-            },
-        )
-    }
 }

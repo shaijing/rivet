@@ -1,6 +1,7 @@
 //! Rivet's logical tensor dialect. Device placement belongs to the signature.
 pub(super) mod options;
 use crate::{DType, TensorSpec};
+use options::TriangleFlags;
 use pliron::{
     builtin::{
         op_interfaces::{IsTerminatorInterface, NOpdsInterface, NResultsInterface},

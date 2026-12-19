@@ -2,10 +2,8 @@
 
 The [Rust API](../crates/rivet-core/src/tensor/ops/numerics.rs) and
 [Python methods](../crates/rivet-python/src/tensor/numerics.rs) use the same
-[Host kernels](../crates/rivet-core/src/host_kernels/kernels/elementwise/numerics.rs). Operations
-preserve the left operand's dtype and return fresh contiguous storage. They
-accept offset, transposed and broadcast views. The floating-point functions
-in this guide evaluate in F64 and round the final result to the storage dtype.
+[StableHLO lowering](../crates/rivet-core/src/ir/hlo/math.rs). Operations
+preserve the left operand's dtype and accept offset, transposed and broadcast views.
 
 ## Probabilities
 

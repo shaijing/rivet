@@ -1,30 +1,29 @@
 use crate::tensor::ops::Eager;
-use crate::tensor::ops::internal_kernel::{coordinate, select, update};
 use crate::tensor::{Tensor, TensorIndex, axis::resolve};
 use crate::{DType, Error, Layout, LayoutRef, PjrtStorage, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 use std::ops::Range;
 
 crate::tensor::ops::define_ops! { Advanced;
-    90: Split => Tensor::split, View, Fixed(1) -> List [size, dim] => view, NoKernel jvp(Linear) ir(Split "rivet.split") lowering(Decomposition, cpu => split);
-    91: SplitWithSizes => Tensor::split_with_sizes, View, Fixed(1) -> List [sizes, dim] => view, NoKernel jvp(Linear) ir(SplitSizes "rivet.split_with_sizes") lowering(Decomposition, cpu => split);
-    92: MoveDim => Tensor::movedim, View, Fixed(1) -> Tensor [source, destination] => view, NoKernel jvp(Composite) ir(MoveDim "rivet.movedim") lowering(StableHlo, cpu);
-    93: MoveDims => Tensor::movedims, View, Fixed(1) -> Tensor [source, destination] => view, NoKernel jvp(Composite) ir(MoveDims "rivet.movedims") lowering(StableHlo, cpu);
-    94: SwapDims => Tensor::swap_dims, View, Fixed(1) -> Tensor [a, b] => view, NoKernel jvp(Linear) ir(TwoAxes "rivet.swap_dims") lowering(StableHlo, cpu);
-    95: SqueezeDims => Tensor::squeeze_dims, View, Fixed(1) -> Tensor [dims] => view, NoKernel jvp(Linear) ir(SignedDims "rivet.squeeze_dims") lowering(StableHlo, cpu);
-    96: UnsqueezeDims => Tensor::unsqueeze_dims, View, Fixed(1) -> Tensor [dims] => view, NoKernel jvp(Linear) ir(SignedDims "rivet.unsqueeze_dims") lowering(StableHlo, cpu);
-    97: SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve, Structured jvp(Custom) jet(Linear) ir(Slice "rivet.slice_assign") lowering(Decomposition shared(all) => index_order);
-    98: SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve, Structured jvp(Custom) jet(Linear) ir(SliceFill "rivet.slice_fill") lowering(Decomposition shared(all) => index_order);
-    99: Take => Tensor::take, Composite, Fixed(2) -> Tensor [dim] => indexing, NoKernel jvp(Custom) jet(Linear) ir(Axis "rivet.take") lowering(Decomposition shared(all) => index_order);
-    100: GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing, Structured jvp(Custom) jet(Linear) ir(Plain "rivet.gather_nd") lowering(Decomposition shared(all) => index_order);
-    101: ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing, Structured jvp(Custom) jet(Linear) ir(ScatterNd "rivet.scatter_nd") lowering(Decomposition shared(all) => index_order);
-    102: SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured jvp(Custom) jet(Linear) ir(Axis "rivet.select_assign") lowering(Decomposition shared(all) => index_order);
-    103: RepeatDim => Tensor::repeat_dim, Composite, Fixed(1) -> Tensor [dim, times] => view, NoKernel jvp(Linear) ir(RepeatDim "rivet.repeat_dim") lowering(Decomposition, cpu);
-    104: RepeatInterleave => Tensor::repeat_interleave, Composite, Fixed(1) -> Tensor [repeats, dim] => view, NoKernel jvp(Linear) ir(Split "rivet.repeat_interleave") lowering(Decomposition, cpu);
-    105: IterDim => Tensor::iter_dim, View, Fixed(1) -> Iterator [dim] => view, NoKernel jvp(Composite);
-    107: RollDims => Tensor::roll_dims, Composite, Fixed(1) -> Tensor [shifts, dims] => preserve, NoKernel jvp(Linear) ir(RollDims "rivet.roll_dims") lowering(Decomposition, cpu);
-    108: AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing, NoKernel jvp(Custom) jet(Linear) ir(Advanced "rivet.advanced_index") lowering(Decomposition shared(all) => index_order);
-    281: RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view, Structured jvp(Custom) jet(Linear) ir(Axis "rivet.repeat_interleave_counts") lowering(Decomposition shared(all) => index_order);
+    90: Split => Tensor::split, View, Fixed(1) -> List [size, dim] => view jvp(Linear) ir(Split "rivet.split") lowering(Decomposition, cpu_all => split);
+    91: SplitWithSizes => Tensor::split_with_sizes, View, Fixed(1) -> List [sizes, dim] => view jvp(Linear) ir(SplitSizes "rivet.split_with_sizes") lowering(Decomposition, cpu_all => split);
+    92: MoveDim => Tensor::movedim, View, Fixed(1) -> Tensor [source, destination] => view jvp(Composite) ir(MoveDim "rivet.movedim") lowering(StableHlo, cpu_all);
+    93: MoveDims => Tensor::movedims, View, Fixed(1) -> Tensor [source, destination] => view jvp(Composite) ir(MoveDims "rivet.movedims") lowering(StableHlo, cpu_all);
+    94: SwapDims => Tensor::swap_dims, View, Fixed(1) -> Tensor [a, b] => view jvp(Linear) ir(TwoAxes "rivet.swap_dims") lowering(StableHlo, cpu_all);
+    95: SqueezeDims => Tensor::squeeze_dims, View, Fixed(1) -> Tensor [dims] => view jvp(Linear) ir(SignedDims "rivet.squeeze_dims") lowering(StableHlo, cpu_all);
+    96: UnsqueezeDims => Tensor::unsqueeze_dims, View, Fixed(1) -> Tensor [dims] => view jvp(Linear) ir(SignedDims "rivet.unsqueeze_dims") lowering(StableHlo, cpu_all);
+    97: SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve jvp(Custom) jet(Linear) ir(Slice "rivet.slice_assign") lowering(Decomposition shared(all) => index_order);
+    98: SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve jvp(Custom) jet(Linear) ir(SliceFill "rivet.slice_fill") lowering(Decomposition shared(all) => index_order);
+    99: Take => Tensor::take, Composite, Fixed(2) -> Tensor [dim] => indexing jvp(Custom) jet(Linear) ir(Axis "rivet.take") lowering(Decomposition shared(all) => index_order);
+    100: GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing jvp(Custom) jet(Linear) ir(Plain "rivet.gather_nd") lowering(Decomposition shared(all) => index_order);
+    101: ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing jvp(Custom) jet(Linear) ir(ScatterNd "rivet.scatter_nd") lowering(Decomposition shared(all) => index_order);
+    102: SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing jvp(Custom) jet(Linear) ir(Axis "rivet.select_assign") lowering(Decomposition shared(all) => index_order);
+    103: RepeatDim => Tensor::repeat_dim, Composite, Fixed(1) -> Tensor [dim, times] => view jvp(Linear) ir(RepeatDim "rivet.repeat_dim") lowering(Decomposition, cpu_all);
+    104: RepeatInterleave => Tensor::repeat_interleave, Composite, Fixed(1) -> Tensor [repeats, dim] => view jvp(Linear) ir(Split "rivet.repeat_interleave") lowering(Decomposition, cpu_all);
+    105: IterDim => Tensor::iter_dim, View, Fixed(1) -> Iterator [dim] => view jvp(Composite);
+    107: RollDims => Tensor::roll_dims, Composite, Fixed(1) -> Tensor [shifts, dims] => preserve jvp(Linear) ir(RollDims "rivet.roll_dims") lowering(Decomposition, cpu_all);
+    108: AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing jvp(Custom) jet(Linear) ir(Advanced "rivet.advanced_index") lowering(Decomposition shared(all) => index_order);
+    281: RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view jvp(Custom) jet(Linear) ir(Axis "rivet.repeat_interleave_counts") lowering(Decomposition shared(all) => index_order);
 }
 
 /// Mix basic slice components with broadcastable integer tensor coordinates.
@@ -151,19 +150,6 @@ impl Tensor {
         Ok(())
     }
 
-    fn check_update(&self, source: &Self) -> Result<()> {
-        if self.dtype() != source.dtype() {
-            return Err(Error::DTypeMismatch {
-                lhs: self.dtype(),
-                rhs: source.dtype(),
-            });
-        }
-        if !self.device().same_device(source.device()) {
-            return Err(Error::DeviceMismatch);
-        }
-        Ok(())
-    }
-
     /// Assign a broadcast source to the selected region of an independent,
     /// row-major copy. Destination offsets refer to the copy's layout.
     pub fn slice_assign(&self, indices: &[TensorIndex], source: &Self) -> Result<Self> {
@@ -173,15 +159,6 @@ impl Tensor {
     /// Fill a basic slice without modifying the original allocation.
     pub fn slice_fill<T: TensorElement>(&self, indices: &[TensorIndex], value: T) -> Result<Self> {
         bind(primitives::SliceFill, [self], (indices, value))
-    }
-
-    fn updated(
-        &self,
-        offsets: impl Iterator<Item = Result<usize>>,
-        source: &Self,
-        add: bool,
-    ) -> Result<Self> {
-        update(self, offsets, source, add)
     }
 
     /// Replace one axis with all dimensions of a nonnegative integer index tensor.
@@ -288,21 +265,6 @@ impl<'a> Selection<'a> {
 }
 
 impl Tensor {
-    fn nd_columns(&self, indexes: &Self, op: &'static str) -> Result<(Shape, Vec<Self>)> {
-        self.check_indices(indexes, op)?;
-        let (&depth, prefix) = indexes.dims().split_last().ok_or(Error::InvalidRank {
-            expected: 1,
-            actual: 0,
-        })?;
-        if depth > self.rank() {
-            return Err(invalid("coordinate depth exceeds input rank"));
-        }
-        let columns = (0..depth)
-            .map(|i| indexes.get_on_dim(prefix.len(), i))
-            .collect::<Result<_>>()?;
-        Ok((Shape::from(prefix), columns))
-    }
-
     /// Select tuples of nonnegative leading-axis coordinates. For indexes
     /// shaped `[..., K]`, return `[..., input.dims()[K..]]`.
     pub fn gather_nd(&self, indexes: &Self) -> Result<Self> {
@@ -484,44 +446,6 @@ impl Eager<[&Tensor; 1], (usize, usize)> for primitives::RepeatInterleave {
 
 impl Eager<[&Tensor; 2], usize> for primitives::RepeatInterleaveCounts {
     type Output = Tensor;
-
-    fn eager(self, [this, counts]: [&Tensor; 2], dim: usize) -> Result<Self::Output> {
-        let n = this.dim(dim)?;
-        this.check_indices(counts, "repeat_interleave")?;
-        if counts.dims() != [n] {
-            return Err(Error::ShapeMismatchBinary {
-                lhs: vec![n],
-                rhs: counts.dims().to_vec(),
-            });
-        }
-        let data = counts.storage()?;
-        let counts_layout = counts.layout()?;
-        let lengths = || {
-            counts_layout.strided_index().map(|i| {
-                let value = coordinate(data, i)?;
-                usize::try_from(value)
-                    .map_err(|_| invalid("repeat counts must be nonnegative and representable"))
-            })
-        };
-        let length = lengths().try_fold(0usize, |s, n| {
-            s.checked_add(n?).ok_or(Error::ShapeElementCountOverflow)
-        })?;
-        let mut dims = this.dims().to_vec();
-        dims[dim] = length;
-        if crate::tensor::checked_element_count(&dims)? == 0 {
-            return Tensor::zeros(dims, this.dtype(), this.device());
-        }
-        let ids = Tensor::from_exact_writer::<i64, _, _>(length, this.device(), |out| {
-            for (index, count) in lengths().enumerate() {
-                out.extend_repeated(
-                    i64::try_from(index).map_err(|_| Error::ShapeElementCountOverflow)?,
-                    count?,
-                )?;
-            }
-            Ok(())
-        })?;
-        this.index_select(&ids, dim)
-    }
 }
 
 impl Eager<[&Tensor; 1], (&[i32], &[isize])> for primitives::RollDims {
@@ -587,40 +511,10 @@ impl Eager<[&Tensor; 1], (&[i32], &[isize])> for primitives::RollDims {
 
 impl Eager<[&Tensor; 2], &[TensorIndex]> for primitives::SliceAssign {
     type Output = Tensor;
-
-    fn eager(self, [this, source]: [&Tensor; 2], indices: &[TensorIndex]) -> Result<Self::Output> {
-        this.check_update(source)?;
-        let (target, reverse) = Layout::contiguous(this.shape())
-            .as_ref()
-            .slice_plan(indices)?;
-        let source = source.broadcast_as(target.shape())?;
-        if target.as_ref().checked_elem_count()? == 0 {
-            return this.force_contiguous();
-        }
-        let strides = source.stride()?;
-        let reverse = reverse
-            .into_iter()
-            .filter(|&dim| strides[dim] != 0 && source.dims()[dim] > 1)
-            .collect::<Vec<_>>();
-        let source = if reverse.is_empty() {
-            source
-        } else {
-            source.flip(&reverse)?
-        };
-        this.updated(target.as_ref().strided_index().map(Ok), &source, false)
-    }
 }
 
 impl<T: TensorElement> Eager<[&Tensor; 1], (&[TensorIndex], T)> for primitives::SliceFill {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (indices, value): (&[TensorIndex], T),
-    ) -> Result<Self::Output> {
-        this.slice_assign(indices, &Tensor::full(value, (), this.device())?)
-    }
 }
 
 impl Eager<[&Tensor; 2], usize> for primitives::Take {
@@ -638,61 +532,14 @@ impl Eager<[&Tensor; 2], usize> for primitives::Take {
 
 impl Eager<[&Tensor; 3], usize> for primitives::SelectAssign {
     type Output = Tensor;
-
-    fn eager(self, [this, indexes, source]: [&Tensor; 3], dim: usize) -> Result<Self::Output> {
-        this.dim(dim)?;
-        this.check_update(source)?;
-        this.check_indices(indexes, "select_assign")?;
-        if indexes.rank() != 1 {
-            return Err(Error::InvalidRank {
-                expected: 1,
-                actual: indexes.rank(),
-            });
-        }
-        let mut shape = this.dims().to_vec();
-        shape[dim] = indexes.elem_count();
-        let source = source.broadcast_as(&shape[..])?;
-        let plan = Selection::new(
-            Layout::contiguous(this.shape()).as_ref(),
-            &[(dim, indexes)],
-            indexes.shape(),
-            dim,
-        )?;
-        this.updated(plan.offsets("select_assign", false), &source, false)
-    }
 }
 
 impl Eager<[&Tensor; 2], ()> for primitives::GatherNd {
     type Output = Tensor;
-
-    fn eager(self, [this, indexes]: [&Tensor; 2], (): ()) -> Result<Self::Output> {
-        let (batch, columns) = this.nd_columns(indexes, "gather_nd")?;
-        let arrays = columns.iter().enumerate().collect::<Vec<_>>();
-        let plan = Selection::new(this.layout()?, &arrays, &batch, 0)?;
-        select(
-            this,
-            plan.offsets("gather_nd", false),
-            plan.base.shape().clone(),
-        )
-    }
 }
 
 impl Eager<[&Tensor; 3], bool> for primitives::ScatterNd {
     type Output = Tensor;
-
-    fn eager(self, [this, indexes, source]: [&Tensor; 3], add: bool) -> Result<Self::Output> {
-        this.check_update(source)?;
-        let (batch, columns) = this.nd_columns(indexes, "scatter_nd")?;
-        let arrays = columns.iter().enumerate().collect::<Vec<_>>();
-        let plan = Selection::new(
-            Layout::contiguous(this.shape()).as_ref(),
-            &arrays,
-            &batch,
-            0,
-        )?;
-        let source = source.broadcast_as(plan.base.shape())?;
-        this.updated(plan.offsets("scatter_nd", false), &source, add)
-    }
 }
 
 impl Eager<(&Tensor, &[AdvancedIndex<'_>]), ()> for primitives::AdvancedIndex {
@@ -793,4 +640,40 @@ impl Eager<(&Tensor, &[AdvancedIndex<'_>]), ()> for primitives::AdvancedIndex {
             .collect::<Vec<_>>();
         result.flip(&axes)
     }
+}
+/// Read integer coordinates exactly, including large signed labels.
+fn coordinate(data: &PjrtStorage, offset: usize) -> Result<i64> {
+    use crate::HostStorageRef;
+    let values = data.host()?.as_ref();
+    macro_rules! read {
+        ($v:expr) => {
+            $v.get(offset)
+                .copied()
+                .map(i64::from)
+                .ok_or(Error::StorageOutOfBounds)
+        };
+    }
+    match values {
+        HostStorageRef::U8(v) => read!(v),
+        HostStorageRef::U32(v) => read!(v),
+        HostStorageRef::I16(v) => read!(v),
+        HostStorageRef::I32(v) => read!(v),
+        HostStorageRef::I64(v) => read!(v),
+        _ => Err(Error::UnsupportedDTypeForOp {
+            op: "index",
+            dtype: values.dtype(),
+        }),
+    }
+}
+
+fn select(
+    x: &Tensor,
+    offsets: impl ExactSizeIterator<Item = Result<usize>>,
+    shape: Shape,
+) -> Result<Tensor> {
+    numeric_type!(x.dtype(), |T| Tensor::from_exact_try_iter(
+        rivet_kernels::indexing::gather_offsets(x.storage()?.as_slice::<T>()?, offsets),
+        shape,
+        x.device()
+    ))
 }

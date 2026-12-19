@@ -41,7 +41,7 @@ fn dense(c: &mut Criterion) {
                 dst.len() == 0
             })
         });
-        let mut scratch = Vec::new();
+        let mut scratch = rivet_kernels::Workspace::new();
         group.bench_function(format!("top8/{n}"), |b| {
             b.iter(|| {
                 ordering::select(
@@ -74,5 +74,52 @@ fn dense(c: &mut Criterion) {
     }
     group.finish();
 }
-criterion_group!(benches, dense);
+criterion_group!(benches, dense, layouts);
 criterion_main!(benches);
+
+fn layouts(c: &mut Criterion) {
+    use rivet_host::{BufferMut, StridedBufferRef, StridedLayoutRef};
+    let mut group = c.benchmark_group("layouts");
+    let values: Vec<_> = (0..4096).map(|i| (i % 43) as f32).collect();
+    let x = StridedBufferRef::new(
+        &values,
+        StridedLayoutRef::new(&[64, 64], &[1, 64], 0).unwrap(),
+    )
+    .unwrap();
+    let mut out = vec![0f32; 4096];
+    group.bench_function("strided_transpose", |b| {
+        b.iter(|| {
+            x.copy_to(BufferMut::new(black_box(&mut out), &[64, 64]).unwrap())
+                .unwrap()
+        })
+    });
+    let mut workspace = rivet_kernels::Workspace::filled(64, 0usize).unwrap();
+    let mut medians = [0.; 64];
+    group.bench_function("median_reuse", |b| {
+        b.iter(|| {
+            ordering::quantiles(
+                black_box(&values),
+                64,
+                1,
+                0.5,
+                black_box(&mut medians),
+                &mut workspace,
+            )
+        })
+    });
+    #[cfg(feature = "rivet-blas-sys")]
+    group.bench_function("matmul_transposed", |b| {
+        b.iter(|| {
+            use rivet_kernels::linalg::Blas;
+            f32::matmul_into(
+                BufferMut::new(black_box(&mut out), &[64, 64]).unwrap(),
+                x,
+                x,
+                1.,
+                0.,
+            )
+            .unwrap()
+        })
+    });
+    group.finish();
+}

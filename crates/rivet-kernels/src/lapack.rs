@@ -2,18 +2,15 @@
 use rivet_blas_sys::lapacke::*;
 #[derive(Debug)]
 pub enum Error {
+    Host(rivet_host::Error),
     Lapack { routine: &'static str, info: i32 },
     NotPositiveDefinite { minor: usize },
     SingularPivot { index: usize },
     ShapeElementCountOverflow,
 }
 type Result<T> = std::result::Result<T, Error>;
-fn zeros<T: Copy + Default>(n: usize) -> Result<Vec<T>> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(n)
-        .map_err(|_| Error::ShapeElementCountOverflow)?;
-    v.resize(n, T::default());
-    Ok(v)
+fn zeros<T: Copy + Default>(n: usize) -> Result<crate::Workspace<T>> {
+    crate::Workspace::filled(n, T::default()).map_err(Error::Host)
 }
 /// Initialize the shared OpenBLAS runtime before any Rivet BLAS/LAPACK call.
 /// Keep parallelism in the caller (Rayon, PJRT or data workers).
@@ -74,6 +71,52 @@ fn dimensions<T>(m: usize, n: usize, a: &[T]) -> Result<()> {
         return Err(Error::ShapeElementCountOverflow);
     }
     Ok(())
+}
+
+/// Factorizations that need a writable matrix separate from their results.
+/// For tall QR and symmetric eigendecomposition, use the output as the
+/// writable matrix directly with `Factor::geqrf` or `Factor::syev`.
+pub enum Factors<'a, T> {
+    Qr {
+        q: &'a mut [T],
+        r: &'a mut [T],
+    },
+    Lu {
+        p: &'a mut [T],
+        l: &'a mut [T],
+        u: &'a mut [T],
+    },
+    Svd {
+        u: &'a mut [T],
+        s: &'a mut [T],
+        vt: &'a mut [T],
+    },
+}
+
+impl<T: Factor + rivet_host::BufferElement> Factors<'_, T> {
+    pub fn compute(
+        self,
+        input: rivet_host::BufferRef<'_, T>,
+        workspace: &mut crate::Workspace<T>,
+    ) -> Result<()> {
+        let &[m, n] = input.shape() else {
+            return Err(Error::ShapeElementCountOverflow);
+        };
+        dimensions(m, n, input.as_slice())?;
+        let work = workspace
+            .copy_from_slice(input.as_slice())
+            .map_err(Error::Host)?;
+        match self {
+            Self::Qr { q, r } => {
+                dimensions(m, m.min(n), q)?;
+                T::geqrf(m, n, work, r)?;
+                q.copy_from_slice(&work[..q.len()]);
+                Ok(())
+            }
+            Self::Lu { p, l, u } => T::getrf(m, n, work, p, l, u),
+            Self::Svd { u, s, vt } => T::gesvd(m, n, work, u, s, vt),
+        }
+    }
 }
 
 /// Dense row-major routines shared by the host kernels and PJRT CPU handlers.

@@ -1,53 +1,26 @@
-use super::internal_kernel;
+use crate::Result;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
-use crate::{Error, Result};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Ordering;
-    74: Argsort => Tensor::argsort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured jvp(Zero) ir(Sort "rivet.argsort") lowering(Decomposition shared(all) => index_order);
-    75: Sort => Tensor::sort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured jvp(Custom) jet(Linear) ir(Sort "rivet.sort") lowering(Decomposition shared(all) => index_order);
-    76: SortWithIndices => Tensor::sort_with_indices, Kernel, Fixed(1) -> Pair [dim, descending] => order, Output jvp(Custom) jet(Linear) ir(Sort "rivet.sort_with_indices") lowering(Decomposition shared(all) => index_order);
-    77: TopK => Tensor::topk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured jvp(Custom) jet(Linear) ir(TopK "rivet.topk") lowering(Decomposition shared(all) => index_order);
-    78: TopKWithIndices => Tensor::topk_with_indices, Kernel, Fixed(1) -> Pair [k, dim, largest, sorted] => order, Output jvp(Custom) jet(Linear) ir(TopK "rivet.topk_with_indices") lowering(Decomposition shared(all) => index_order);
-    79: ArgTopK => Tensor::argtopk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured jvp(Zero) ir(TopK "rivet.argtopk") lowering(Decomposition shared(all) => index_order);
-    80: MinWithIndices => Tensor::min_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear) ir(DimKeep "rivet.min_with_indices") lowering(Decomposition, cpu => statistics);
-    81: MaxWithIndices => Tensor::max_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear) ir(DimKeep "rivet.max_with_indices") lowering(Decomposition, cpu => statistics);
-    82: Median => Tensor::median, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.median") lowering(Decomposition shared(all) => index_order);
-    83: MedianWithIndices => Tensor::median_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear) ir(DimKeep "rivet.median_with_indices") lowering(Decomposition shared(all) => index_order);
-    84: Quantile => Tensor::quantile, Kernel, Fixed(1) -> Tensor [q, dim, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(Quantile "rivet.quantile") lowering(Decomposition shared(all) => index_order);
-    85: Percentile => Tensor::percentile, Kernel, Fixed(1) -> Tensor [p, dim, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(Percentile "rivet.percentile") lowering(Decomposition shared(all) => index_order);
-    86: NanMin => Tensor::nan_min, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_min") lowering(Decomposition, cpu);
-    87: NanMax => Tensor::nan_max, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_max") lowering(Decomposition, cpu);
-    88: NanSum => Tensor::nan_sum, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_sum") lowering(Decomposition, cpu);
-    89: NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_mean") lowering(Decomposition shared(all));
-    311: ArgsortLastDim => Tensor::argsort_last_dim, Kernel, Fixed(1) -> Tensor [descending] => order, Structured jvp(Zero) ir(Descending "rivet.argsort_last_dim") lowering(Decomposition shared(all) => index_order);
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Outputs {
-    Values,
-    Indices,
-    Both,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Order {
-    Select {
-        k: usize,
-        descending: bool,
-        sorted: bool,
-    },
-    Extreme {
-        min: bool,
-    },
-    Median,
-    Quantile(f64),
-    NanExtreme {
-        min: bool,
-    },
-    NanSum,
-    NanMean,
+    74: Argsort => Tensor::argsort, Kernel, Fixed(1) -> Tensor [dim, descending] => order jvp(Zero) ir(Sort "rivet.argsort") lowering(Decomposition shared(all) => index_order);
+    75: Sort => Tensor::sort, Kernel, Fixed(1) -> Tensor [dim, descending] => order jvp(Custom) jet(Linear) ir(Sort "rivet.sort") lowering(Decomposition shared(all) => index_order);
+    76: SortWithIndices => Tensor::sort_with_indices, Kernel, Fixed(1) -> Pair [dim, descending] => order jvp(Custom) jet(Linear) ir(Sort "rivet.sort_with_indices") lowering(Decomposition shared(all) => index_order);
+    77: TopK => Tensor::topk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order jvp(Custom) jet(Linear) ir(TopK "rivet.topk") lowering(Decomposition shared(all) => index_order);
+    78: TopKWithIndices => Tensor::topk_with_indices, Kernel, Fixed(1) -> Pair [k, dim, largest, sorted] => order jvp(Custom) jet(Linear) ir(TopK "rivet.topk_with_indices") lowering(Decomposition shared(all) => index_order);
+    79: ArgTopK => Tensor::argtopk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order jvp(Zero) ir(TopK "rivet.argtopk") lowering(Decomposition shared(all) => index_order);
+    80: MinWithIndices => Tensor::min_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.min_with_indices") lowering(Decomposition, cpu_all => statistics);
+    81: MaxWithIndices => Tensor::max_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.max_with_indices") lowering(Decomposition, cpu_all => statistics);
+    82: Median => Tensor::median, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.median") lowering(Decomposition shared(all) => index_order);
+    83: MedianWithIndices => Tensor::median_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.median_with_indices") lowering(Decomposition shared(all) => index_order);
+    84: Quantile => Tensor::quantile, Kernel, Fixed(1) -> Tensor [q, dim, keepdim] => reduce jvp(Custom) jet(Recurrence) ir(Quantile "rivet.quantile") lowering(Decomposition shared(all) => index_order);
+    85: Percentile => Tensor::percentile, Kernel, Fixed(1) -> Tensor [p, dim, keepdim] => reduce jvp(Custom) jet(Recurrence) ir(Percentile "rivet.percentile") lowering(Decomposition shared(all) => index_order);
+    86: NanMin => Tensor::nan_min, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_min") lowering(Decomposition, cpu_all);
+    87: NanMax => Tensor::nan_max, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_max") lowering(Decomposition, cpu_all);
+    88: NanSum => Tensor::nan_sum, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_sum") lowering(Decomposition, cpu_all);
+    89: NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_mean") lowering(Decomposition shared(all));
+    311: ArgsortLastDim => Tensor::argsort_last_dim, Kernel, Fixed(1) -> Tensor [descending] => order jvp(Zero) ir(Descending "rivet.argsort_last_dim") lowering(Decomposition shared(all) => index_order);
 }
 
 impl Tensor {
@@ -64,33 +37,6 @@ impl Tensor {
     /// Stable sorted values and their original I64 positions.
     pub fn sort_with_indices(&self, dim: usize, descending: bool) -> Result<(Self, Self)> {
         bind(primitives::SortWithIndices, [self], (dim, descending))
-    }
-
-    fn select_ranked(
-        &self,
-        k: usize,
-        dim: usize,
-        largest: bool,
-        sorted: bool,
-        outputs: Outputs,
-    ) -> Result<(Self, Option<Self>)> {
-        let size = self.dim(dim)?;
-        if k > size {
-            return Err(Error::InvalidTopK { k, size });
-        }
-        let mut shape = self.dims().to_vec();
-        shape[dim] = k;
-        internal_kernel::order(
-            self,
-            dim,
-            Order::Select {
-                k,
-                descending: largest,
-                sorted,
-            },
-            outputs,
-            shape.into(),
-        )
     }
 
     /// Select k values. Ties favor earlier indices. When sorted is false,
@@ -117,43 +63,6 @@ impl Tensor {
     /// Return only the original I64 positions selected by [`Self::topk`].
     pub fn argtopk(&self, k: usize, dim: usize, largest: bool, sorted: bool) -> Result<Self> {
         bind(primitives::ArgTopK, [self], (k, dim, largest, sorted))
-    }
-
-    fn order_reduce(
-        &self,
-        dim: usize,
-        keepdim: bool,
-        op: Order,
-        outputs: Outputs,
-    ) -> Result<(Self, Option<Self>)> {
-        let width = self.dim(dim)?;
-        let mut dims = self.dims().to_vec();
-        if keepdim {
-            dims[dim] = 1;
-        } else {
-            dims.remove(dim);
-        }
-        if width == 0 {
-            let op = match op {
-                Order::Extreme { min: true } => "min_with_indices",
-                Order::Extreme { min: false } => "max_with_indices",
-                Order::Median => "median",
-                Order::Quantile(_) => "quantile",
-                Order::NanExtreme { min: true } => "nan_min",
-                Order::NanExtreme { min: false } => "nan_max",
-                Order::NanSum | Order::NanMean => {
-                    return internal_kernel::order(self, dim, op, outputs, dims.into());
-                }
-                Order::Select { .. } => unreachable!("selection is not a reduction"),
-            };
-            return Err(Error::EmptyReduction { op, dim });
-        }
-        internal_kernel::order(self, dim, op, outputs, dims.into())
-    }
-
-    fn order_pair(&self, dim: usize, keepdim: bool, op: Order) -> Result<(Self, Self)> {
-        let (values, indices) = self.order_reduce(dim, keepdim, op, Outputs::Both)?;
-        Ok((values, indices.expect("joint reduction requested indices")))
     }
 
     /// Return the minimum and first I64 index, propagating the first NaN.
@@ -218,210 +127,68 @@ impl Tensor {
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::Argsort {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, descending): (usize, bool)) -> Result<Self::Output> {
-        let width = this.dim(dim)?;
-        if dim + 1 == this.rank() {
-            return this.argsort_last_dim(descending);
-        }
-        this.argtopk(width, dim, descending, true)
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::Sort {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, descending): (usize, bool)) -> Result<Self::Output> {
-        this.topk(this.dim(dim)?, dim, descending, true)
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::SortWithIndices {
     type Output = (Tensor, Tensor);
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, descending): (usize, bool)) -> Result<Self::Output> {
-        this.topk_with_indices(this.dim(dim)?, dim, descending, true)
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::TopK {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (k, dim, largest, sorted): (usize, usize, bool, bool),
-    ) -> Result<Self::Output> {
-        this.select_ranked(k, dim, largest, sorted, Outputs::Values)
-            .map(|v| v.0)
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::TopKWithIndices {
     type Output = (Tensor, Tensor);
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (k, dim, largest, sorted): (usize, usize, bool, bool),
-    ) -> Result<Self::Output> {
-        let (values, indices) = this.select_ranked(k, dim, largest, sorted, Outputs::Both)?;
-        Ok((values, indices.expect("joint topk requested indices")))
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, usize, bool, bool)> for primitives::ArgTopK {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (k, dim, largest, sorted): (usize, usize, bool, bool),
-    ) -> Result<Self::Output> {
-        this.select_ranked(k, dim, largest, sorted, Outputs::Indices)
-            .map(|v| v.0)
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::MinWithIndices {
     type Output = (Tensor, Tensor);
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
-        this.order_pair(dim, keepdim, Order::Extreme { min: true })
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::MaxWithIndices {
     type Output = (Tensor, Tensor);
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
-        this.order_pair(dim, keepdim, Order::Extreme { min: false })
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::Median {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
-        this.order_reduce(dim, keepdim, Order::Median, Outputs::Values)
-            .map(|v| v.0)
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::MedianWithIndices {
     type Output = (Tensor, Tensor);
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
-        this.order_pair(dim, keepdim, Order::Median)
-    }
 }
 
 impl Eager<[&Tensor; 1], (f64, usize, bool)> for primitives::Quantile {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (q, dim, keepdim): (f64, usize, bool),
-    ) -> Result<Self::Output> {
-        if !(0.0..=1.0).contains(&q) {
-            return Err(Error::InvalidQuantile {
-                op: "quantile",
-                upper: 1,
-                value: q,
-            });
-        }
-        this.order_reduce(dim, keepdim, Order::Quantile(q), Outputs::Values)
-            .map(|v| v.0)
-    }
 }
 
 impl Eager<[&Tensor; 1], (f64, usize, bool)> for primitives::Percentile {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this]: [&Tensor; 1],
-        (p, dim, keepdim): (f64, usize, bool),
-    ) -> Result<Self::Output> {
-        if !(0.0..=100.0).contains(&p) {
-            return Err(Error::InvalidQuantile {
-                op: "percentile",
-                upper: 100,
-                value: p,
-            });
-        }
-        this.quantile(p / 100.0, dim, keepdim)
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::NanMin {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
-        this.order_reduce(
-            dim,
-            keepdim,
-            Order::NanExtreme { min: true },
-            Outputs::Values,
-        )
-        .map(|v| v.0)
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::NanMax {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
-        this.order_reduce(
-            dim,
-            keepdim,
-            Order::NanExtreme { min: false },
-            Outputs::Values,
-        )
-        .map(|v| v.0)
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::NanSum {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
-        if this.dtype().is_int() {
-            return if keepdim {
-                this.sum_keepdim(dim)
-            } else {
-                this.sum(dim)
-            };
-        }
-        this.order_reduce(dim, keepdim, Order::NanSum, Outputs::Values)
-            .map(|v| v.0)
-    }
 }
 
 impl Eager<[&Tensor; 1], (usize, bool)> for primitives::NanMean {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], (dim, keepdim): (usize, bool)) -> Result<Self::Output> {
-        if this.dtype().is_int() {
-            return if keepdim {
-                this.mean_keepdim(dim)
-            } else {
-                this.mean(dim)
-            };
-        }
-        this.order_reduce(dim, keepdim, Order::NanMean, Outputs::Values)
-            .map(|v| v.0)
-    }
 }
 
 impl Eager<[&Tensor; 1], bool> for primitives::ArgsortLastDim {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], descending: bool) -> Result<Self::Output> {
-        if this.rank() == 0 {
-            return Err(Error::InvalidDim { dim: 0, rank: 0 });
-        }
-        internal_kernel::argsort_last_dim(this, descending)
-    }
 }

@@ -275,190 +275,76 @@ pub fn givens_rotation(a: f64, b: f64) -> Option<(f64, f64, f64)> {
     if !a.is_finite() || !b.is_finite() {
         return None;
     }
-    Some(crate::tensor::ops::internal_kernel::givens(a, b))
+    Some(rivet_kernels::linalg::givens(a, b))
 }
 
 impl Eager<[&Tensor; 2], (f64, f64, bool)> for primitives::SymmetricRank1Update {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this, x]: [&Tensor; 2],
-        (alpha, beta, upper): (f64, f64, bool),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::SymmetricRank1Update>(
-            &[this, x],
-            &OpParams::RankUpdate { alpha, beta, upper },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 3], (f64, f64, bool)> for primitives::SymmetricRank2Update {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this, x, y]: [&Tensor; 3],
-        (alpha, beta, upper): (f64, f64, bool),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::SymmetricRank2Update>(
-            &[this, x, y],
-            &OpParams::RankUpdate { alpha, beta, upper },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 2], (bool, f64, f64, bool)> for primitives::GramUpdate {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this, a]: [&Tensor; 2],
-        (transpose, alpha, beta, upper): (bool, f64, f64, bool),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::GramUpdate>(
-            &[this, a],
-            &OpParams::GramUpdate {
-                transpose,
-                alpha,
-                beta,
-                upper,
-            },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 3], (bool, f64, f64, bool)> for primitives::SymmetricRank2kUpdate {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this, a, b]: [&Tensor; 3],
-        (transpose, alpha, beta, upper): (bool, f64, f64, bool),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::SymmetricRank2kUpdate>(
-            &[this, a, b],
-            &OpParams::GramUpdate {
-                transpose,
-                alpha,
-                beta,
-                upper,
-            },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 3], (f64, f64)> for primitives::Baddbmm {
     type Output = Tensor;
-
-    fn eager(self, [this, a, b]: [&Tensor; 3], (alpha, beta): (f64, f64)) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::Baddbmm>(
-            &[this, a, b],
-            &OpParams::Coefficients { alpha, beta },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 3], (f64, f64)> for primitives::Addbmm {
     type Output = Tensor;
-
-    fn eager(self, [this, a, b]: [&Tensor; 3], (alpha, beta): (f64, f64)) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::Addbmm>(
-            &[this, a, b],
-            &OpParams::Coefficients { alpha, beta },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 2], (bool, MatrixSide)> for primitives::SymmetricMatmulWithSide {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this, rhs]: [&Tensor; 2],
-        (upper, side): (bool, MatrixSide),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::SymmetricMatmulWithSide>(
-            &[this, rhs],
-            &OpParams::Symmetric { upper, side },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 2], (bool, bool)> for primitives::TriangularMatmul {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this, rhs]: [&Tensor; 2],
-        (upper, unit_diagonal): (bool, bool),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::TriangularMatmul>(
-            &[this, rhs],
-            &OpParams::Triangle {
-                upper,
-                unit_diagonal,
-            },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 2], TriangularOptions> for primitives::TriangularMatmulWithOptions {
     type Output = Tensor;
-
-    fn eager(self, [this, rhs]: [&Tensor; 2], options: TriangularOptions) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::TriangularMatmulWithOptions>(
-            &[this, rhs],
-            &OpParams::Triangular { options },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 2], (bool, bool)> for primitives::TriangularMv {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this, rhs]: [&Tensor; 2],
-        (upper, unit_diagonal): (bool, bool),
-    ) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::TriangularMv>(
-            &[this, rhs],
-            &OpParams::Triangle {
-                upper,
-                unit_diagonal,
-            },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 2], TriangularOptions> for primitives::TriangularSolveWithOptions {
     type Output = Tensor;
-
-    fn eager(self, [this, rhs]: [&Tensor; 2], options: TriangularOptions) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::TriangularSolveWithOptions>(
-            &[this, rhs],
-            &OpParams::Triangular { options },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], (bool, f64)> for primitives::MatrixCopy {
     type Output = Tensor;
-
-    fn eager(self, [this]: [&Tensor; 1], (transpose, alpha): (bool, f64)) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::MatrixCopy>(
-            &[this],
-            &OpParams::MatrixCopy { transpose, alpha },
-        )
-    }
 }
 
 impl Eager<[&Tensor; 1], ()> for primitives::ArgMaxAbs {
     type Output = usize;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
-        crate::tensor::ops::special::output::<markers::ArgMaxAbs>(&[this], &OpParams::None)
+        crate::tensor::ops::infer::check_dtype(
+            crate::OpId::ArgMaxAbs,
+            this.dtype(),
+            crate::ir::dtypes::linalg,
+        )?;
+        if this.elem_count() == 0 {
+            return Err(crate::Error::EmptyReduction {
+                op: "argmax_abs",
+                dim: 0,
+            });
+        }
+        if this.elem_count() == 1 || this.layout()?.stride().iter().all(|&stride| stride == 0) {
+            return Ok(0);
+        }
+        Ok(this.abs()?.flatten_all()?.argmax(0)?.to_scalar::<i64>()? as usize)
     }
 }
 
@@ -470,7 +356,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives:
         (this, a, b): (&mut ExclusiveTensor, &Tensor, &Tensor),
         (alpha, beta): (f64, f64),
     ) -> Result<Self::Output> {
-        this.update::<markers::BaddbmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
+        this.update::<primitives::BaddbmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
     }
 }
 
@@ -482,7 +368,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives:
         (this, a, b): (&mut ExclusiveTensor, &Tensor, &Tensor),
         (alpha, beta): (f64, f64),
     ) -> Result<Self::Output> {
-        this.update::<markers::AddbmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
+        this.update::<primitives::AddbmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
     }
 }
 
@@ -494,7 +380,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor), bool> for primitives::GramInPlace {
         (this, a): (&mut ExclusiveTensor, &Tensor),
         transpose: bool,
     ) -> Result<Self::Output> {
-        this.update::<markers::GramInPlace>([a], &OpParams::Transpose(transpose))
+        this.update::<primitives::GramInPlace>([a], &OpParams::Transpose(transpose))
     }
 }
 
@@ -508,7 +394,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor), (bool, f64, f64, bool)>
         (this, a): (&mut ExclusiveTensor, &Tensor),
         (transpose, alpha, beta, upper): (bool, f64, f64, bool),
     ) -> Result<Self::Output> {
-        this.update::<markers::GramUpdateInPlace>(
+        this.update::<primitives::GramUpdateInPlace>(
             [a],
             &OpParams::GramUpdate {
                 transpose,
@@ -530,7 +416,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor), (f64, f64, bool)>
         (this, x): (&mut ExclusiveTensor, &Tensor),
         (alpha, beta, upper): (f64, f64, bool),
     ) -> Result<Self::Output> {
-        this.update::<markers::SymmetricRank1UpdateInPlace>(
+        this.update::<primitives::SymmetricRank1UpdateInPlace>(
             [x],
             &OpParams::RankUpdate { alpha, beta, upper },
         )
@@ -547,7 +433,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64, bool)>
         (this, x, y): (&mut ExclusiveTensor, &Tensor, &Tensor),
         (alpha, beta, upper): (f64, f64, bool),
     ) -> Result<Self::Output> {
-        this.update::<markers::SymmetricRank2UpdateInPlace>(
+        this.update::<primitives::SymmetricRank2UpdateInPlace>(
             [x, y],
             &OpParams::RankUpdate { alpha, beta, upper },
         )
@@ -564,7 +450,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (bool, f64, f64, bool)>
         (this, a, b): (&mut ExclusiveTensor, &Tensor, &Tensor),
         (transpose, alpha, beta, upper): (bool, f64, f64, bool),
     ) -> Result<Self::Output> {
-        this.update::<markers::SymmetricRank2kUpdateInPlace>(
+        this.update::<primitives::SymmetricRank2kUpdateInPlace>(
             [a, b],
             &OpParams::GramUpdate {
                 transpose,
@@ -584,7 +470,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives:
         (this, a, b): (&mut ExclusiveTensor, &Tensor, &Tensor),
         (alpha, beta): (f64, f64),
     ) -> Result<Self::Output> {
-        this.update::<markers::AddmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
+        this.update::<primitives::AddmmInPlace>([a, b], &OpParams::Coefficients { alpha, beta })
     }
 }
 
@@ -596,7 +482,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives:
         (this, a, x): (&mut ExclusiveTensor, &Tensor, &Tensor),
         (alpha, beta): (f64, f64),
     ) -> Result<Self::Output> {
-        this.update::<markers::AddmvInPlace>([a, x], &OpParams::Coefficients { alpha, beta })
+        this.update::<primitives::AddmvInPlace>([a, x], &OpParams::Coefficients { alpha, beta })
     }
 }
 
@@ -608,7 +494,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor, &Tensor), (f64, f64)> for primitives:
         (this, x, y): (&mut ExclusiveTensor, &Tensor, &Tensor),
         (alpha, beta): (f64, f64),
     ) -> Result<Self::Output> {
-        this.update::<markers::AddrInPlace>([x, y], &OpParams::Coefficients { alpha, beta })
+        this.update::<primitives::AddrInPlace>([x, y], &OpParams::Coefficients { alpha, beta })
     }
 }
 
@@ -620,7 +506,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor), (f64, f64)> for primitives::Axpby {
         (this, x): (&mut ExclusiveTensor, &Tensor),
         (alpha, beta): (f64, f64),
     ) -> Result<Self::Output> {
-        this.update::<markers::Axpby>([x], &OpParams::Coefficients { alpha, beta })
+        this.update::<primitives::Axpby>([x], &OpParams::Coefficients { alpha, beta })
     }
 }
 
@@ -628,7 +514,7 @@ impl Eager<(&mut ExclusiveTensor, &Tensor), ()> for primitives::CopyFrom {
     type Output = ();
 
     fn eager(self, (this, x): (&mut ExclusiveTensor, &Tensor), (): ()) -> Result<Self::Output> {
-        this.update::<markers::CopyFrom>([x], &OpParams::None)
+        this.update::<primitives::CopyFrom>([x], &OpParams::None)
     }
 }
 
@@ -640,7 +526,7 @@ impl Eager<(&mut ExclusiveTensor, &mut ExclusiveTensor), (f64, f64)> for primiti
         (this, y): (&mut ExclusiveTensor, &mut ExclusiveTensor),
         (c, s): (f64, f64),
     ) -> Result<Self::Output> {
-        this.update::<markers::Rotate>(y, &OpParams::Rotation { c, s })
+        this.update::<primitives::Rotate>(y, &OpParams::Rotation { c, s })
     }
 }
 
@@ -652,6 +538,6 @@ impl Eager<(&mut ExclusiveTensor, &mut ExclusiveTensor), ()> for primitives::Swa
         (this, y): (&mut ExclusiveTensor, &mut ExclusiveTensor),
         (): (),
     ) -> Result<Self::Output> {
-        this.update::<markers::Swap>(y, &OpParams::None)
+        this.update::<primitives::Swap>(y, &OpParams::None)
     }
 }

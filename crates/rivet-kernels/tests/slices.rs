@@ -67,7 +67,7 @@ fn grouped_statistics_and_extremes() {
 #[test]
 fn stable_top_k_reuses_positions() {
     let x = (0..2048).map(|n| n % 13).collect::<Vec<_>>();
-    let mut scratch = Vec::new();
+    let mut scratch = rivet_kernels::Workspace::new();
     let mut indices = [0; 8];
     for _ in 0..2 {
         ordering::select(
@@ -157,11 +157,68 @@ fn padding_handles_contiguous_sequences_and_padded_inner_axes() {
 #[test]
 fn sampling_reuses_workspace_and_checks_weights_before_drawing() {
     use rivet_kernels::sampling::sample_row;
-    let mut work = Vec::new();
+    let mut work = rivet_kernels::Workspace::new();
     let mut out = [0; 2];
     sample_row(&[0., 2., 0.], true, |_| 0.5, &mut work, &mut out).unwrap();
     assert_eq!(out, [1, 1]);
     sample_row(&[3., 0., 2.], false, |_| 0.5, &mut work, &mut out).unwrap();
     assert_eq!(out, [0, 2]);
     assert!(sample_row(&[0., 1.], false, |_| panic!(), &mut work, &mut out).is_err());
+}
+
+#[test]
+fn workspace_reuses_capacity_across_lanes_and_calls() {
+    let mut work = rivet_kernels::Workspace::filled(16, usize::MAX).unwrap();
+    let capacity = work.capacity();
+    let mut out = [0.; 2];
+    for _ in 0..2 {
+        rivet_kernels::ordering::quantiles(&[1, 3, 4, 7, 2, 2], 3, 1, 0.5, &mut out, &mut work);
+        assert_eq!(out, [3., 2.]);
+        assert_eq!(work.reset(4, 0).unwrap(), &[0; 4]);
+        assert_eq!(work.capacity(), capacity);
+    }
+}
+
+#[cfg(feature = "rivet-blas-sys")]
+#[test]
+fn matmul_strided_input_and_shape_preflight() {
+    use rivet_host::{BufferMut, StridedBufferRef, StridedLayoutRef};
+    use rivet_kernels::linalg::Blas;
+    let a = StridedBufferRef::new(
+        &[0., 1., 2., 3., 4.],
+        StridedLayoutRef::new(&[2, 2], &[1, 2], 1).unwrap(),
+    )
+    .unwrap();
+    let mut out = [0f32; 4];
+    assert!(f32::matmul_into(BufferMut::new(&mut out, &[4]).unwrap(), a, a, 1., 0.).is_err());
+    assert_eq!(out, [0.; 4]);
+    f32::matmul_into(BufferMut::new(&mut out, &[2, 2]).unwrap(), a, a, 1., 0.).unwrap();
+    assert_eq!(out, [7., 15., 10., 22.]);
+}
+
+#[cfg(feature = "rivet-blas-sys")]
+#[test]
+fn wide_qr_uses_reusable_work_without_mutating_input() {
+    use rivet_host::BufferRef;
+    use rivet_kernels::{Workspace, lapack::Factors};
+    let input = [1f64, 0., 3., 0., 1., 4.];
+    let mut work = Workspace::filled(12, f64::NAN).unwrap();
+    let capacity = work.capacity();
+    let mut q = [0.; 4];
+    let mut r = [0.; 6];
+    for _ in 0..2 {
+        Factors::Qr {
+            q: &mut q,
+            r: &mut r,
+        }
+        .compute(BufferRef::new(&input, &[2, 3]).unwrap(), &mut work)
+        .unwrap();
+        assert_eq!(work.capacity(), capacity);
+        for i in 0..2 {
+            for j in 0..3 {
+                assert_eq!(q[2 * i] * r[j] + q[2 * i + 1] * r[j + 3], input[3 * i + j]);
+            }
+        }
+    }
+    assert_eq!(input, [1., 0., 3., 0., 1., 4.]);
 }

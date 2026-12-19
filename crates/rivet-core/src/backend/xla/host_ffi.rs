@@ -1,7 +1,7 @@
 //! Stateless, row-major CPU custom calls for Rivet primitives. The call
 //! carries the operation and typed parameters, never a pointer into the JIT.
 use super::buffer::{Slot, dtype};
-use crate::host_kernels::dense::{Input, Output};
+
 use crate::{Device, LoweringContext, LoweringPlan, OpId, ir};
 
 use rivet_pjrt::PjrtClient;
@@ -55,32 +55,8 @@ pub(super) fn register(client: &PjrtClient) -> rivet_pjrt::Result<()> {
 
 struct HostKernel<Op>(std::marker::PhantomData<Op>);
 
-// Only the reference comparison in tests can bypass PJRT.
-#[cfg(test)]
-thread_local! { static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-pub(super) fn in_host_call() -> bool {
-    #[cfg(test)]
-    {
-        ACTIVE.get()
-    }
-    #[cfg(not(test))]
-    {
-        false
-    }
-}
-#[cfg(test)]
-pub(super) fn host_reference<T>(run: impl FnOnce() -> T) -> T {
-    let _frame = Frame(ACTIVE.replace(true));
-    run()
-}
-#[cfg(test)]
-struct Frame(bool);
-#[cfg(test)]
-impl Drop for Frame {
-    fn drop(&mut self) {
-        ACTIVE.set(self.0);
-    }
-}
+type Input<'a> = (&'a crate::TensorSpec, crate::HostStorageRef<'a>);
+type Output<'a> = (&'a [usize], crate::HostStorageMutRef<'a>);
 
 fn invalid(e: impl std::fmt::Display) -> FfiError {
     FfiError::invalid_argument(e.to_string())
@@ -167,19 +143,14 @@ fn execute(id: OpId, target: &str, frame: &FfiCallFrame<'_>) -> Result<(), FfiEr
     let x = ins
         .iter()
         .zip(&specs)
-        .map(|(b, spec)| {
-            Ok(Input {
-                spec,
-                data: unsafe { b.read()? },
-            })
-        })
+        .map(|(b, spec)| Ok((spec, unsafe { b.read()? })))
         .collect::<Result<Vec<_>, FfiError>>()?;
     let mut y = outs
         .iter_mut()
         .map(|b| {
             // SAFETY: the range validation above includes earlier result slots.
             let (dims, data) = unsafe { b.write()? };
-            Ok(Output { dims, data })
+            Ok((dims, data))
         })
         .collect::<Result<Vec<_>, FfiError>>()?;
     let registration = id

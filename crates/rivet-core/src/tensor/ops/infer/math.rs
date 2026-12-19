@@ -36,7 +36,7 @@ pub(crate) fn reduction_dtype(id: OpId, input: DType) -> DType {
 }
 pub(crate) struct ReductionPlan {
     pub axes: Vec<usize>,
-    pub keep: bool,
+
     pub shape: Shape,
     pub correction: usize,
 }
@@ -72,32 +72,6 @@ pub(crate) fn reduction_plan(id: OpId, d: &[usize], p: &InferOptions) -> Result<
     finish_reduction(id, d, selected, correction, keep)
 }
 
-// Fixed single-output reductions either select one axis or reduce all axes.
-// Their schema has no correction or keepdim option.
-pub(crate) fn fixed_reduction(id: OpId, d: &[usize], dim: Option<isize>) -> Result<ReductionPlan> {
-    let selected = match dim {
-        Some(axis) => vec![resolve(axis, d.len())?],
-        None => (0..d.len()).collect(),
-    };
-    finish_reduction(id, d, selected, 1, false)
-}
-
-pub(crate) fn dims_plan(
-    id: OpId,
-    d: &[usize],
-    dims: &[isize],
-    keep: bool,
-) -> Result<ReductionPlan> {
-    let selected = if matches!(id, LogSumExp | LogSumExpDims | LogSumExpKeepdim) {
-        log_sum_exp_axes(dims, d.len())?
-    } else {
-        let mut axes = axes(dims, d.len())?;
-        axes.sort_unstable();
-        axes
-    };
-    finish_reduction(id, d, selected, 1, keep)
-}
-
 fn log_sum_exp_axes(dims: &[isize], rank: usize) -> Result<Vec<usize>> {
     let mut axes = dims
         .iter()
@@ -106,18 +80,6 @@ fn log_sum_exp_axes(dims: &[isize], rank: usize) -> Result<Vec<usize>> {
     axes.sort_unstable();
     axes.dedup();
     Ok(axes)
-}
-
-pub(crate) fn stats_plan(
-    id: OpId,
-    d: &[usize],
-    dims: &[isize],
-    keep: bool,
-    correction: usize,
-) -> Result<ReductionPlan> {
-    let mut selected = axes(dims, d.len())?;
-    selected.sort_unstable();
-    finish_reduction(id, d, selected, correction, keep)
 }
 
 fn finish_reduction(
@@ -204,7 +166,6 @@ fn finish_reduction(
     let shape = Shape::from(d).reduced(&selected, keep);
     Ok(ReductionPlan {
         axes: selected,
-        keep,
         shape,
         correction,
     })

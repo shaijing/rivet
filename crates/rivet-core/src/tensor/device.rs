@@ -13,7 +13,6 @@ impl Device {
     pub fn op_info(&self, id: OpId) -> crate::OpInfo {
         crate::OpInfo {
             definition: id.primitive(),
-            kernel: self.kernel(id),
             supported_dtypes: self.supported_dtypes(id),
         }
     }
@@ -35,16 +34,6 @@ impl Device {
     }
     pub fn same_device(&self, rhs: &Self) -> bool {
         self == rhs
-    }
-
-    /// Look up a direct backend implementation. Views and composites have none.
-    pub fn kernel(&self, _op: OpId) -> Option<&'static crate::backend::KernelDef> {
-        None
-    }
-
-    /// Direct backend implementations in the public operation order.
-    pub fn kernels(&self) -> impl Iterator<Item = &'static crate::backend::KernelDef> + '_ {
-        OpId::ALL.iter().filter_map(|&id| self.kernel(id))
     }
 
     /// All supported primary data types, including views and composites.
@@ -72,14 +61,16 @@ impl Device {
     }
 
     pub(crate) fn zeros(&self, shape: &Shape, dtype: DType) -> Result<PjrtStorage> {
-        Ok(PjrtStorage::from_host(crate::host_kernels::zeros(
-            shape, dtype,
+        Ok(PjrtStorage::from_host(rivet_host::zeros(
+            shape.dims(),
+            dtype,
         )?))
     }
 
     pub(crate) fn ones(&self, shape: &Shape, dtype: DType) -> Result<PjrtStorage> {
-        Ok(PjrtStorage::from_host(crate::host_kernels::ones(
-            shape, dtype,
+        Ok(PjrtStorage::from_host(rivet_host::ones(
+            shape.dims(),
+            dtype,
         )?))
     }
 
@@ -114,9 +105,7 @@ impl Device {
         T: TensorElement,
         F: FnOnce(&mut dyn FnMut(T) -> Result<()>) -> Result<()>,
     {
-        Ok(PjrtStorage::from_host(T::into_host_storage_with(
-            len, fill,
-        )?))
+        self.storage_from_exact_writer(len, |out| fill(&mut |v| out.write_next(v)))
     }
 
     pub(crate) fn storage_from_exact_writer<T, F>(&self, len: usize, fill: F) -> Result<PjrtStorage>
@@ -124,8 +113,8 @@ impl Device {
         T: TensorElement,
         F: FnOnce(&mut ExactOutput<T>) -> Result<()>,
     {
-        Ok(PjrtStorage::from_host(T::into_host_storage_writer(
-            len, fill,
-        )?))
+        let mut out = ExactOutput::new(len)?;
+        fill(&mut out)?;
+        Ok(PjrtStorage::from_host(T::from_aligned(out.finish()?)))
     }
 }

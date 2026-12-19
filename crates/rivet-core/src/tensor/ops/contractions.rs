@@ -2,17 +2,17 @@
 use crate::tensor::Tensor;
 use crate::tensor::checked_element_count;
 use crate::tensor::ops::Eager;
-use crate::tensor::ops::internal_kernel::feature_norm;
+
 use crate::{Error, Result};
 use crate::{bind, primitives};
 use std::collections::{BTreeMap, BTreeSet};
 
 crate::tensor::ops::define_ops! { Contractions;
-    189: Tensordot => Tensor::tensordot, Kernel, Fixed(2) -> Tensor [left, right] => contraction, Structured jvp(Bilinear) ir(Tensordot "rivet.tensordot") lowering(StableHlo, cpu);
-    190: Einsum => Tensor::einsum, Composite, Variadic(1) -> Tensor [equation] => contraction, NoKernel jvp(Custom) jet(Composite) ir(Equation "rivet.einsum") lowering(Decomposition shared(float) => structured);
-    191: LayerNorm => Tensor::layer_norm, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom) jet(Recurrence) ir(LayerNorm "rivet.layer_norm") lowering(Decomposition, cpu);
-    192: RmsNorm => Tensor::rms_norm, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom) jet(Recurrence) ir(FeatureNorm "rivet.rms_norm") lowering(Decomposition, cpu);
-    321: TensordotAxes => Tensor::tensordot_axes, Composite, Fixed(2) -> Tensor [count] => contraction, NoKernel jvp(Bilinear) ir(Count "rivet.tensordot_axes") lowering(StableHlo, cpu);
+    189: Tensordot => Tensor::tensordot, Kernel, Fixed(2) -> Tensor [left, right] => contraction jvp(Bilinear) ir(Tensordot "rivet.tensordot") lowering(StableHlo, cpu_float);
+    190: Einsum => Tensor::einsum, Composite, Variadic(1) -> Tensor [equation] => contraction jvp(Custom) jet(Composite) ir(Equation "rivet.einsum") lowering(Decomposition shared(float) => structured);
+    191: LayerNorm => Tensor::layer_norm, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps] => contraction jvp(Custom) jet(Recurrence) ir(LayerNorm "rivet.layer_norm") lowering(Decomposition, cpu_float);
+    192: RmsNorm => Tensor::rms_norm, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps] => contraction jvp(Custom) jet(Recurrence) ir(FeatureNorm "rivet.rms_norm") lowering(Decomposition, cpu_float);
+    321: TensordotAxes => Tensor::tensordot_axes, Composite, Fixed(2) -> Tensor [count] => contraction jvp(Bilinear) ir(Count "rivet.tensordot_axes") lowering(StableHlo, cpu_float);
 }
 
 fn invalid(op: &'static str, reason: &'static str) -> Error {
@@ -84,44 +84,6 @@ impl Tensor {
         eps: f64,
     ) -> Result<Self> {
         bind(primitives::RmsNorm, (self, weight), (normalized_shape, eps))
-    }
-
-    fn normalize_features(
-        &self,
-        shape: &[usize],
-        weight: Option<&Self>,
-        bias: Option<&Self>,
-        eps: f64,
-        center: bool,
-    ) -> Result<Self> {
-        let op = if center { "layer_norm" } else { "rms_norm" };
-        check_float(self, op)?;
-        if shape.is_empty() || !self.dims().ends_with(shape) || shape.contains(&0) {
-            return Err(invalid(
-                op,
-                "normalized_shape must match a nonempty trailing feature shape",
-            ));
-        }
-        if !eps.is_finite() || eps <= 0.0 {
-            return Err(invalid(op, "eps must be finite and positive"));
-        }
-        let parameter = |p: &Self| {
-            check_peer(self, p)?;
-            p.broadcast_as(shape)?.broadcast_as(self.shape())
-        };
-        let weight = weight.map(parameter).transpose()?;
-        let bias = bias.map(parameter).transpose()?;
-        if self.elem_count() == 0 {
-            return self.force_contiguous();
-        }
-        feature_norm(
-            self,
-            checked_element_count(shape)?,
-            weight.as_ref(),
-            bias.as_ref(),
-            eps,
-            center,
-        )
     }
 }
 
@@ -422,39 +384,6 @@ pub(crate) fn parse_labels<T>(
 
 impl Eager<[&Tensor; 2], (&[isize], &[isize])> for primitives::Tensordot {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        [this, rhs]: [&Tensor; 2],
-        (left, right): (&[isize], &[isize]),
-    ) -> Result<Self::Output> {
-        check_float(this, "tensordot")?;
-        check_peer(this, rhs)?;
-        if left.len() != right.len() {
-            return Err(invalid("tensordot", "axis lists must have equal lengths"));
-        }
-        let a = this.normalize_axes(left)?;
-        let b = rhs.normalize_axes(right)?;
-        let mut labels: Vec<_> = (this.rank()..this.rank() + rhs.rank()).collect();
-        for (&i, &j) in a.iter().zip(&b) {
-            if this.dims()[i] != rhs.dims()[j] {
-                return Err(invalid(
-                    "tensordot",
-                    "contracted dimensions must have equal lengths",
-                ));
-            }
-            labels[j] = i;
-        }
-        let lhs = Term {
-            tensor: this.clone(),
-            labels: (0..this.rank()).collect(),
-        };
-        let rhs = Term {
-            tensor: rhs.clone(),
-            labels,
-        };
-        Ok(lhs.contract(rhs, &BTreeSet::new())?.tensor)
-    }
 }
 
 impl Eager<[&Tensor; 2], usize> for primitives::TensordotAxes {
@@ -512,24 +441,8 @@ impl Eager<&[&Tensor], &str> for primitives::Einsum {
 
 impl Eager<(&Tensor, Option<&Tensor>, Option<&Tensor>), (&[usize], f64)> for primitives::LayerNorm {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        (this, weight, bias): (&Tensor, Option<&Tensor>, Option<&Tensor>),
-        (normalized_shape, eps): (&[usize], f64),
-    ) -> Result<Self::Output> {
-        this.normalize_features(normalized_shape, weight, bias, eps, true)
-    }
 }
 
 impl Eager<(&Tensor, Option<&Tensor>), (&[usize], f64)> for primitives::RmsNorm {
     type Output = Tensor;
-
-    fn eager(
-        self,
-        (this, weight): (&Tensor, Option<&Tensor>),
-        (normalized_shape, eps): (&[usize], f64),
-    ) -> Result<Self::Output> {
-        this.normalize_features(normalized_shape, weight, None, eps, false)
-    }
 }

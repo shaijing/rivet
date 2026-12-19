@@ -48,13 +48,6 @@ fn info<'py>(py: Python<'py>, entry: rivet_core::OpInfo) -> PyResult<Bound<'py, 
             .map(DType::name)
             .collect::<Vec<_>>(),
     )?;
-    row.set_item("has_kernel", entry.kernel.is_some())?;
-    row.set_item("kernel_signature", entry.kernel.map(|k| k.signature.name()))?;
-    row.set_item(
-        "function_bound",
-        entry.kernel.is_some_and(|k| k.function_bound),
-    )?;
-    row.set_item("uses_kernel_dispatch", def.uses_kernel_dispatch())?;
     Ok(row)
 }
 
@@ -120,20 +113,6 @@ impl PyTensor {
     fn op_accepts_inputs(op: &str, count: usize) -> PyResult<bool> {
         let def = op.parse::<OpId>().map_err(input_error)?.primitive();
         Ok(def.schema.inputs.accepts(count))
-    }
-
-    /// Direct backend implementations in registry order, with their data dtypes.
-    fn kernel_definitions(&self) -> Vec<(&'static str, Vec<&'static str>)> {
-        self.inner
-            .device()
-            .kernels()
-            .map(|k| {
-                (
-                    k.id.name(),
-                    k.dtypes.iter().copied().map(DType::name).collect(),
-                )
-            })
-            .collect()
     }
 
     /// Supported primary data types, including views and composites.

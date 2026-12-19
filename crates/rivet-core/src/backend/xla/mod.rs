@@ -8,18 +8,15 @@ mod diagnostic;
 pub(crate) mod host_ffi;
 pub use host_ffi::HostFfiRegistration;
 pub(crate) use host_ffi::HostOp;
-pub(crate) fn in_host_call() -> bool {
-    host_ffi::in_host_call()
-}
 mod lapack;
 
 mod preflight;
 mod primitive;
-use crate::host_kernels::CopyLogical;
-use crate::host_kernels::HostElement;
+
 use once_cell::sync::OnceCell;
 pub(crate) use primitive::{CompileRule, compiles, supported_dtypes};
 pub use primitive::{clear_primitive_cache, primitive_cache_info};
+use rivet_host::HostElement;
 use std::{borrow::Cow, sync::LazyLock};
 
 use crate::{DType, Device, Error, HostStorage, HostStorageRef, LayoutRef, Result, Tensor};
@@ -76,7 +73,7 @@ macro_rules! buffer_types {
             match dtype {
                 $(PjrtDType::$variant => <$ty>::into_host_storage_iter(
                     chunks.map(|v| <$ty>::from_ne_bytes(v.try_into().expect("dtype width")))
-                ),)+
+                ).map_err(Into::into),)+
             }
         }
     }

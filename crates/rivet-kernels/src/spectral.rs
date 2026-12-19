@@ -16,22 +16,11 @@ pub enum FftNorm {
     Ortho,
 }
 
-fn workspace<T: FftNum>(len: usize) -> Result<Vec<Complex<T>>> {
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(len)
-        .map_err(|_| Error::AllocationFailed {
-            bytes: len.saturating_mul(size_of::<Complex<T>>()),
-            alignment: align_of::<Complex<T>>(),
-        })?;
-    values.resize(len, Complex::new(T::zero(), T::zero()));
-    Ok(values)
-}
-
+use crate::Workspace;
 pub struct Runner<T> {
     plan: Arc<dyn Fft<T>>,
-    data: Vec<Complex<T>>,
-    scratch: Vec<Complex<T>>,
+    data: Workspace<Complex<T>>,
+    scratch: Workspace<Complex<T>>,
     scale: T,
 }
 
@@ -43,14 +32,17 @@ impl<T: FftNum + FloatElement> Runner<T> {
                 actual: 0,
             });
         }
-        let data = workspace(n)?;
+        let data = Workspace::filled(n, Complex::new(T::zero(), T::zero()))?;
         let mut planner = FftPlanner::new();
         let plan = if inverse {
             planner.plan_fft_inverse(n)
         } else {
             planner.plan_fft_forward(n)
         };
-        let scratch = workspace(plan.get_inplace_scratch_len())?;
+        let scratch = Workspace::filled(
+            plan.get_inplace_scratch_len(),
+            Complex::new(T::zero(), T::zero()),
+        )?;
         let scale = match (norm, inverse) {
             (FftNorm::Ortho, _) => 1. / (n as f64).sqrt(),
             (FftNorm::Backward, true) | (FftNorm::Forward, false) => 1. / n as f64,

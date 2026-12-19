@@ -2,8 +2,7 @@
 
 The [Rust Tensor methods](../crates/rivet-core/src/tensor/ops/spatial.rs) and
 [Python bindings](../crates/rivet-python/src/tensor/spatial.rs) use the same
-[Host kernels](../crates/rivet-core/src/host_kernels/kernels/spatial/mod.rs). They read
-strided views directly and return contiguous results of the input dtype.
+[StableHLO lowering](../crates/rivet-core/src/ir/hlo/spatial.rs).
 Batch dimensions are optional. Empty batches are supported. Input spatial
 dimensions must be positive.
 

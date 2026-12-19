@@ -1,5 +1,5 @@
 use super::*;
-use crate::{MatrixSide, TriangularOptions};
+use crate::MatrixSide;
 use rivet_pjrt::RuntimeCheck;
 use stablehlo::attributes::{ArrayOfLayoutAttr, LayoutAttr};
 
@@ -14,28 +14,6 @@ pub(super) fn runtime_check(s: &Step) -> Option<RuntimeCheck> {
             OpParams::Triangular { options },
         ) if !options.unit_diagonal => Some(RuntimeCheck::ZeroDiagonal),
         _ => None,
-    }
-}
-
-// Shared encoding for Pliron and serialized triangular options.
-impl TriangularOptions {
-    pub(crate) fn flags(self) -> u8 {
-        self.upper as u8
-            | (self.unit_diagonal as u8) << 1
-            | (self.transpose as u8) << 2
-            | ((self.side == MatrixSide::Right) as u8) << 3
-    }
-    pub(crate) fn from_flags(bits: u8) -> Option<Self> {
-        (bits < 16).then_some(Self {
-            upper: bits & 1 != 0,
-            unit_diagonal: bits & 2 != 0,
-            transpose: bits & 4 != 0,
-            side: if bits & 8 == 0 {
-                MatrixSide::Left
-            } else {
-                MatrixSide::Right
-            },
-        })
     }
 }
 
