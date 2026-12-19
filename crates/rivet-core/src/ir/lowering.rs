@@ -172,6 +172,10 @@ impl LoweringRegistration {
             ) == Op::VENDOR_TARGETS.is_some(),
             "vendor lowering must declare its targets"
         );
+        assert!(
+            Op::RULE.needs_host_ffi() == Op::ADAPTER.is_some(),
+            "only host lowerings must declare a kernel"
+        );
         Self {
             vendor_targets: Op::VENDOR_TARGETS,
             rule: Op::RULE,

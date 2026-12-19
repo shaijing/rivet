@@ -13,21 +13,21 @@ crate::tensor::ops::define_ops! { Linalg;
     331: Addmv => Tensor::addmv, Kernel, Fixed(3) -> Tensor [alpha, beta] => addmv, Structured jvp(Custom) jet(Recurrence) ir(Coefficients "rivet.addmv") lowering(Decomposition, cpu);
     332: Addr => Tensor::addr, Kernel, Fixed(3) -> Tensor [alpha, beta] => addr, Structured jvp(Custom) jet(Recurrence) ir(Coefficients "rivet.addr") lowering(Decomposition, cpu);
     333: Gram => Tensor::gram, Kernel, Fixed(1) -> Tensor [transpose] => gram, Structured jvp(Custom) jet(Recurrence) ir(Transpose "rivet.gram") lowering(StableHlo, cpu);
-    334: SymmetricMatmul => Tensor::symmetric_matmul, Kernel, Fixed(2) -> Tensor [upper] => symmetric_matmul, Structured jvp(Bilinear) ir(Upper "rivet.symmetric_matmul") lowering(HostFfi);
-    335: SymmetricMv => Tensor::symmetric_mv, Kernel, Fixed(2) -> Tensor [upper] => symmetric_mv, Structured jvp(Bilinear) ir(Upper "rivet.symmetric_mv") lowering(HostFfi);
+    334: SymmetricMatmul => Tensor::symmetric_matmul, Kernel, Fixed(2) -> Tensor [upper] => symmetric_matmul, Structured jvp(Bilinear) ir(Upper "rivet.symmetric_matmul") lowering(HostFfi kernel(Linear));
+    335: SymmetricMv => Tensor::symmetric_mv, Kernel, Fixed(2) -> Tensor [upper] => symmetric_mv, Structured jvp(Bilinear) ir(Upper "rivet.symmetric_mv") lowering(HostFfi kernel(Linear));
     336: TriangularSolve => Tensor::triangular_solve, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => triangular_solve, Structured jvp(Custom) jet(Recurrence) ir(Triangle "rivet.triangular_solve") lowering(VendorOrStableHlo shared(linalg) => triangular(trsm));
     337: Axpy => ExclusiveTensor::axpy, InPlace, Fixed(2) -> Unit [alpha] => no_tensor, exclusive jvp(NonDifferentiable);
     338: Scale => ExclusiveTensor::scale, InPlace, Fixed(1) -> Unit [alpha] => no_tensor, exclusive jvp(NonDifferentiable);
-    339: SymmetricRank1Update => Tensor::symmetric_rank1_update, Kernel, Fixed(2) -> Tensor [alpha, beta, upper] => symmetric_rank1_update, Structured jvp(Custom) jet(Recurrence) ir(RankUpdate "rivet.symmetric_rank1_update") lowering(HostFfi);
-    340: SymmetricRank2Update => Tensor::symmetric_rank2_update, Kernel, Fixed(3) -> Tensor [alpha, beta, upper] => symmetric_rank2_update, Structured jvp(Custom) jet(Recurrence) ir(RankUpdate "rivet.symmetric_rank2_update") lowering(HostFfi);
-    341: GramUpdate => Tensor::gram_update, Kernel, Fixed(2) -> Tensor [transpose, alpha, beta, upper] => gram_update, Structured jvp(Custom) jet(Recurrence) ir(GramUpdate "rivet.gram_update") lowering(HostFfi);
-    342: SymmetricRank2kUpdate => Tensor::symmetric_rank2k_update, Kernel, Fixed(3) -> Tensor [transpose, alpha, beta, upper] => symmetric_rank2k_update, Structured jvp(Custom) jet(Recurrence) ir(GramUpdate "rivet.symmetric_rank2k_update") lowering(HostFfi);
+    339: SymmetricRank1Update => Tensor::symmetric_rank1_update, Kernel, Fixed(2) -> Tensor [alpha, beta, upper] => symmetric_rank1_update, Structured jvp(Custom) jet(Recurrence) ir(RankUpdate "rivet.symmetric_rank1_update") lowering(HostFfi kernel(Linear));
+    340: SymmetricRank2Update => Tensor::symmetric_rank2_update, Kernel, Fixed(3) -> Tensor [alpha, beta, upper] => symmetric_rank2_update, Structured jvp(Custom) jet(Recurrence) ir(RankUpdate "rivet.symmetric_rank2_update") lowering(HostFfi kernel(Linear));
+    341: GramUpdate => Tensor::gram_update, Kernel, Fixed(2) -> Tensor [transpose, alpha, beta, upper] => gram_update, Structured jvp(Custom) jet(Recurrence) ir(GramUpdate "rivet.gram_update") lowering(HostFfi kernel(Linear));
+    342: SymmetricRank2kUpdate => Tensor::symmetric_rank2k_update, Kernel, Fixed(3) -> Tensor [transpose, alpha, beta, upper] => symmetric_rank2k_update, Structured jvp(Custom) jet(Recurrence) ir(GramUpdate "rivet.symmetric_rank2k_update") lowering(HostFfi kernel(Linear));
     343: Baddbmm => Tensor::baddbmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => baddbmm, Structured jvp(Custom) jet(Recurrence) ir(Coefficients "rivet.baddbmm") lowering(Decomposition, cpu);
     344: Addbmm => Tensor::addbmm, Kernel, Fixed(3) -> Tensor [alpha, beta] => addbmm, Structured jvp(Custom) jet(Recurrence) ir(Coefficients "rivet.addbmm") lowering(Decomposition, cpu);
-    345: SymmetricMatmulWithSide => Tensor::symmetric_matmul_with_side, Kernel, Fixed(2) -> Tensor [upper, side] => symmetric_matmul_with_side, Structured jvp(Bilinear) ir(Symmetric "rivet.symmetric_matmul_with_side") lowering(HostFfi);
-    346: TriangularMatmul => Tensor::triangular_matmul, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => triangular_matmul, Structured jvp(Custom) jet(Recurrence) ir(Triangle "rivet.triangular_matmul") lowering(HostFfi);
-    347: TriangularMatmulWithOptions => Tensor::triangular_matmul_with_options, Kernel, Fixed(2) -> Tensor [options] => triangular_matmul_with_options, Structured jvp(Custom) jet(Recurrence) ir(Triangular "rivet.triangular_matmul_with_options") lowering(HostFfi);
-    348: TriangularMv => Tensor::triangular_mv, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => triangular_mv, Structured jvp(Custom) jet(Recurrence) ir(Triangle "rivet.triangular_mv") lowering(HostFfi);
+    345: SymmetricMatmulWithSide => Tensor::symmetric_matmul_with_side, Kernel, Fixed(2) -> Tensor [upper, side] => symmetric_matmul_with_side, Structured jvp(Bilinear) ir(Symmetric "rivet.symmetric_matmul_with_side") lowering(HostFfi kernel(Linear));
+    346: TriangularMatmul => Tensor::triangular_matmul, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => triangular_matmul, Structured jvp(Custom) jet(Recurrence) ir(Triangle "rivet.triangular_matmul") lowering(HostFfi kernel(Linear));
+    347: TriangularMatmulWithOptions => Tensor::triangular_matmul_with_options, Kernel, Fixed(2) -> Tensor [options] => triangular_matmul_with_options, Structured jvp(Custom) jet(Recurrence) ir(Triangular "rivet.triangular_matmul_with_options") lowering(HostFfi kernel(Linear));
+    348: TriangularMv => Tensor::triangular_mv, Kernel, Fixed(2) -> Tensor [upper, unit_diagonal] => triangular_mv, Structured jvp(Custom) jet(Recurrence) ir(Triangle "rivet.triangular_mv") lowering(HostFfi kernel(Linear));
     349: TriangularSolveWithOptions => Tensor::triangular_solve_with_options, Kernel, Fixed(2) -> Tensor [options] => triangular_solve_with_options, Structured jvp(Custom) jet(Recurrence) ir(Triangular "rivet.triangular_solve_with_options") lowering(VendorOrStableHlo shared(linalg) => triangular(trsm));
     350: MatrixCopy => Tensor::matrix_copy, Kernel, Fixed(1) -> Tensor [transpose, alpha] => matrix_copy, Structured jvp(Linear) ir(MatrixCopy "rivet.matrix_copy") lowering(Decomposition, cpu);
     351: ArgMaxAbs => Tensor::argmax_abs, Kernel, Fixed(1) -> Index [] => no_tensor, Structured jvp(Zero);
@@ -53,11 +53,11 @@ crate::tensor::ops::define_ops! { Linalg;
     372: BatchTriangularSolveInPlace => ExclusiveTensor::batch_triangular_solve as "batch_triangular_solve_", InPlace, Fixed(2) -> Unit [options] => solve_into(BatchTriangularSolve), exclusive jvp(NonDifferentiable);
     373: BatchTriangularSolveVectorInPlace => ExclusiveTensor::batch_triangular_solve_vector as "batch_triangular_solve_vector_", InPlace, Fixed(2) -> Unit [options] => solve_into(BatchTriangularSolveVector), exclusive jvp(NonDifferentiable);
     /// Solve A X = B for a square matrix and a vector or matrix right-hand side.
-    374: Solve => Tensor::solve, Kernel, Fixed(2) -> Tensor [] => solve, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.solve") lowering(HostFfi);
+    374: Solve => Tensor::solve, Kernel, Fixed(2) -> Tensor [] => solve, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.solve") lowering(HostFfi kernel(Linear));
     /// Invert a square F32 or F64 matrix.
-    375: Inv => Tensor::inv, Kernel, Fixed(1) -> Tensor [] => lapack_square, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.inv") lowering(HostFfi);
+    375: Inv => Tensor::inv, Kernel, Fixed(1) -> Tensor [] => lapack_square, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.inv") lowering(HostFfi kernel(Linear));
     /// Return the determinant as a scalar tensor.
-    376: Det => Tensor::det, Kernel, Fixed(1) -> Tensor [] => determinant, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.det") lowering(HostFfi);
+    376: Det => Tensor::det, Kernel, Fixed(1) -> Tensor [] => determinant, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.det") lowering(HostFfi kernel(Linear));
     /// Lower Cholesky factor of a positive definite matrix, using the lower triangle.
     377: Cholesky => Tensor::cholesky, Kernel, Fixed(1) -> Tensor [] => lapack_square, Structured, auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.cholesky") lowering(VendorOrStableHlo shared(linalg) => factor(potrf));
     /// Reduced QR factorization (Q, R).

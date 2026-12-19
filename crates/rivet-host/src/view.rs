@@ -123,6 +123,10 @@ impl<'a, T: BufferElement> BufferMut<'a, T> {
     pub fn as_mut_slice(&mut self) -> &mut [T] {
         self.data
     }
+    /// Return the original borrowed shape and exclusive data together.
+    pub fn into_parts(self) -> (&'a [usize], &'a mut [T]) {
+        (self.shape, self.data)
+    }
     pub fn into_mut_slice(self) -> &'a mut [T] {
         self.data
     }

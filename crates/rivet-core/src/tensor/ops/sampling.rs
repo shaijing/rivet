@@ -7,11 +7,11 @@ use crate::{DType, Device, Error, Generator, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sampling;
-    382: RngRand => Tensor::rng_rand, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_rand") lowering(HostFfi);
-    383: RngRandn => Tensor::rng_randn, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_randn") lowering(HostFfi);
-    384: RngRandint => Tensor::rng_randint, Composite, Fixed(1) -> Pair [low, high, shape, dtype] => special, NoKernel jvp(Zero) ir(RngInteger "rivet.rng_randint") lowering(HostFfi);
-    385: RngRandperm => Tensor::rng_randperm, Composite, Fixed(1) -> Pair [n] => special, NoKernel jvp(Zero) ir(Count "rivet.rng_randperm") lowering(HostFfi);
-    386: RngMultinomial => Tensor::rng_multinomial, Composite, Fixed(2) -> Pair [samples, replacement] => special, NoKernel jvp(Zero) ir(Multinomial "rivet.rng_multinomial") lowering(HostFfi);
+    382: RngRand => Tensor::rng_rand, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_rand") lowering(HostFfi kernel(Random));
+    383: RngRandn => Tensor::rng_randn, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_randn") lowering(HostFfi kernel(Random));
+    384: RngRandint => Tensor::rng_randint, Composite, Fixed(1) -> Pair [low, high, shape, dtype] => special, NoKernel jvp(Zero) ir(RngInteger "rivet.rng_randint") lowering(HostFfi kernel(Random));
+    385: RngRandperm => Tensor::rng_randperm, Composite, Fixed(1) -> Pair [n] => special, NoKernel jvp(Zero) ir(Count "rivet.rng_randperm") lowering(HostFfi kernel(Random));
+    386: RngMultinomial => Tensor::rng_multinomial, Composite, Fixed(2) -> Pair [samples, replacement] => special, NoKernel jvp(Zero) ir(Multinomial "rivet.rng_multinomial") lowering(HostFfi kernel(Random));
     114: RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory, random jvp(Independent);
     120: Categorical => Tensor::categorical, Composite, Fixed(1) -> Tensor [rng] => special, NoKernel jvp(Zero);
     121: Multinomial => Tensor::multinomial, Kernel, Fixed(1) -> Tensor [samples, replacement, rng] => special, random jvp(Zero);
@@ -242,20 +242,18 @@ impl Tensor {
                 numeric_type!(self.dtype(), |T| {
                     let data = storage.as_slice::<T>()?;
                     for base in layout.block_offsets(batch.len()) {
-                        weights.clear();
-                        for index in 0..width {
-                            let w = ReduceElement::to_f64(data[base + index * step]);
-                            if !w.is_finite() || w < 0.0 {
-                                return Err(Error::InvalidArgument {
-                                    op: "multinomial",
-                                    reason: "weights must be finite and nonnegative",
-                                });
-                            }
-                            if w > 0.0 {
-                                weights.push((w, index as i64));
-                            }
-                        }
-                        sample_row(&mut weights, samples, replacement, &mut local, out)?;
+                        let draws = rivet_kernels::sampling::draws(
+                            (0..width).map(|i| data[base + i * step]),
+                            samples,
+                            replacement,
+                            |bits| local.uniform(bits),
+                            &mut weights,
+                        )
+                        .map_err(|reason| Error::InvalidArgument {
+                            op: "multinomial",
+                            reason,
+                        })?;
+                        out.extend_exact(draws)?;
                     }
                     Ok(())
                 })
@@ -264,49 +262,6 @@ impl Tensor {
         *rng = local;
         Ok(result)
     }
-}
-
-fn sample_row(
-    weights: &mut [(f64, i64)],
-    samples: usize,
-    replacement: bool,
-    rng: &mut Generator,
-    out: &mut crate::ExactOutput<i64>,
-) -> Result<()> {
-    if weights.is_empty() || (!replacement && weights.len() < samples) {
-        return Err(Error::InvalidArgument {
-            op: "multinomial",
-            reason: "not enough positive weights",
-        });
-    }
-    if replacement {
-        let max = weights.iter().map(|w| w.0).fold(0.0, f64::max);
-        let mut sum = 0.0;
-        for (weight, _) in weights.iter_mut() {
-            sum += *weight / max;
-            *weight = sum;
-        }
-        for _ in 0..samples {
-            let draw = rng.next_f64() * sum;
-            let index = weights
-                .partition_point(|w| w.0 <= draw)
-                .min(weights.len() - 1);
-            out.write_next(weights[index].1)?;
-        }
-    } else {
-        // Exponential races in log space avoid over/underflow for extreme weights.
-        for (weight, _) in weights.iter_mut() {
-            let uniform = rng.uniform(52) + f64::EPSILON / 2.0;
-            *weight = libm::log(-libm::log(uniform)) - libm::log(*weight);
-        }
-        let cmp = |a: &(f64, i64), b: &(f64, i64)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
-        if samples < weights.len() {
-            weights.select_nth_unstable_by(samples, cmp);
-        }
-        weights[..samples].sort_unstable_by(cmp);
-        out.extend_exact(weights[..samples].iter().map(|w| w.1))?;
-    }
-    Ok(())
 }
 
 impl<S: Into<Shape>> Eager<(), (S, DType, &Device, &mut Generator)> for primitives::Rand {

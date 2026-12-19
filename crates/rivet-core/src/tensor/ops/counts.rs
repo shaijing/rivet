@@ -6,35 +6,15 @@ use crate::tensor::ops::Eager;
 use crate::tensor::ops::internal_kernel::coordinate;
 use crate::{DType, Error, Result};
 use crate::{bind, primitives};
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::collections::BTreeMap;
 
 crate::tensor::ops::define_ops! { Counts;
-    118: Histogram => Tensor::histogram, Kernel, Range(1, 2) -> Pair [bins, range] => special, Output jvp(Custom) jet(Recurrence) ir(Histogram "rivet.histogram") lowering(HostFfi);
-    119: UniqueWithCounts => Tensor::unique_with_counts, Kernel, Fixed(1) -> Pair [] => special, Output jvp(Zero) ir(Plain "rivet.unique_with_counts") lowering(HostFfi);
-    129: BinCount => Tensor::bincount, Kernel, Range(1, 2) -> Tensor [minlength, max_bins] => special, Structured jvp(Custom) jet(Recurrence) ir(BinCount "rivet.bincount") lowering(HostFfi);
+    118: Histogram => Tensor::histogram, Kernel, Range(1, 2) -> Pair [bins, range] => special, Output jvp(Custom) jet(Recurrence) ir(Histogram "rivet.histogram") lowering(HostFfi kernel(Counts));
+    119: UniqueWithCounts => Tensor::unique_with_counts, Kernel, Fixed(1) -> Pair [] => special, Output jvp(Zero) ir(Plain "rivet.unique_with_counts") lowering(HostFfi kernel(Unique));
+    129: BinCount => Tensor::bincount, Kernel, Range(1, 2) -> Tensor [minlength, max_bins] => special, Structured jvp(Custom) jet(Recurrence) ir(BinCount "rivet.bincount") lowering(HostFfi kernel(Counts));
 }
 
-#[derive(Clone, Copy)]
-struct Key<T>(T);
-impl<T: Number + PartialOrd> Ord for Key<T> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.0
-            .partial_cmp(&other.0)
-            .unwrap_or_else(|| self.0.is_nan().cmp(&other.0.is_nan()))
-    }
-}
-impl<T: Number + PartialOrd> PartialOrd for Key<T> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl<T: Number + PartialOrd> PartialEq for Key<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-impl<T: Number + PartialOrd> Eq for Key<T> {}
-
+use rivet_kernels::counts::Key;
 fn frequencies<T: Number + PartialOrd + crate::TensorElement>(
     input: &Tensor,
 ) -> Result<BTreeMap<Key<T>, i64>> {

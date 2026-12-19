@@ -48,7 +48,7 @@ macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
-        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident) $(jet($jet:ident))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(, $cpu:ident)? $(shared($types:ident))? $(=> $emit:ident $(($vendor:ident))?)?))?;)+) => {
+        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))?, $exec:ident $(($policy:ident))? $(, $forward:ident)? jvp($strategy:ident) $(jet($jet:ident))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(kernel($kernel:ident))? $(, $cpu:ident)? $(shared($types:ident))? $(=> $emit:ident $(($vendor:ident))?)?))?;)+) => {
         mod ir_ops {
             #[allow(unused_imports)]
             use pliron::builtin::op_interfaces::{NOpdsInterface, NResultsInterface};
@@ -60,6 +60,7 @@ macro_rules! define_ops {
             $(
                 impl $crate::backend::xla::HostOp for $crate::primitives::$id {
                     const OP: $crate::OpId = $crate::OpId::$id;
+                    $(const ADAPTER: Option<$crate::backend::xla::dense::Adapter> = Some($crate::backend::xla::dense::Adapter::$kernel);)?
                     const HOST_TARGET: &'static str = concat!("rivet_host_", stringify!($method), "_v1");
                 }
                 impl $crate::LoweringRule for $crate::primitives::$id {

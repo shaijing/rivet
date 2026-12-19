@@ -270,47 +270,17 @@ fn emit<T: Number>(
         return out.write_next(mean).map_err(Into::into);
     }
 
-    // Welford on differences from the first observation avoids rounding
-    // small increments away when values share a large common offset.
-    let first = group.next().ok_or(Error::StorageOutOfBounds)?;
-    let mut integer_sum = if T::DTYPE.is_int() {
-        first.integer()
-    } else {
-        0
-    };
-    let origin = first.to_f64();
-    let mut sum = origin;
-    let mut average = 0.0;
-    let mut m2 = if origin.is_finite() { 0.0 } else { f64::NAN };
-    for (i, x) in group.enumerate() {
-        let centered = if T::DTYPE.is_int() {
-            integer_sum += x.integer();
-            (x.integer() - first.integer()) as f64
-        } else {
-            sum += x.to_f64();
-            x.to_f64() - origin
-        };
-        let delta = centered - average;
-        average += delta / (i + 2) as f64;
-        m2 += delta * (centered - average);
-    }
+    let (value, mean) = rivet_kernels::stats::moments(
+        group,
+        plan.width,
+        plan.correction,
+        matches!(plan.op, Aggregate::Std),
+    )
+    .ok_or(Error::StorageOutOfBounds)?;
     if let Some(means) = means {
-        let mean = if T::DTYPE.is_int() {
-            T::from_integer(integer_sum / plan.width as i128)
-        } else if average.is_finite() {
-            T::from_f64(origin + average)
-        } else {
-            T::from_f64(sum / plan.width as f64)
-        };
         means.write_next(mean)?;
     }
-    let variance = m2 / (plan.width - plan.correction) as f64;
-    out.write_next(T::from_f64(if matches!(plan.op, Aggregate::Std) {
-        variance.sqrt()
-    } else {
-        variance
-    }))
-    .map_err(Into::into)
+    out.write_next(value).map_err(Into::into)
 }
 
 fn scan_storage<T: Number + IntoHostStorageBuffer>(

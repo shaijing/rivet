@@ -4,9 +4,8 @@ use super::float::FloatElement;
 use crate::host_kernels::adapter::{host_input, host_output};
 use crate::host_kernels::{HostElement, HostInput, HostOutput};
 use crate::tensor::ops::Transform;
-use crate::{DType, Error, FftNorm, OpParams, Result, Shape, StftOptions, StridedIndex, Tensor};
-use rustfft::{Fft, FftNum, FftPlanner, num_complex::Complex};
-use std::sync::Arc;
+use crate::{DType, FftNorm, OpParams, Result, Shape, StftOptions, StridedIndex, Tensor};
+use rivet_kernels::spectral::{Complex, FftNum, Runner};
 
 fn transform_tensor(
     x: &Tensor,
@@ -40,63 +39,6 @@ host_kernels! { KERNELS;
         Stft: Structured(|xs, OpParams::Stft { options }, shape|
             frames(host_input(xs[0])?, shape()?.into_dims(), *options, xs.get(1).map(|x| host_input(x)).transpose()?).and_then(host_output)),
     ],
-}
-
-fn workspace<T: FftNum>(len: usize) -> Result<Vec<Complex<T>>> {
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(len)
-        .map_err(|_| Error::AllocationFailed {
-            bytes: len.saturating_mul(size_of::<Complex<T>>()),
-            alignment: align_of::<Complex<T>>(),
-        })?;
-    values.resize(len, Complex::new(T::zero(), T::zero()));
-    Ok(values)
-}
-
-struct Runner<T> {
-    plan: Arc<dyn Fft<T>>,
-    data: Vec<Complex<T>>,
-    scratch: Vec<Complex<T>>,
-    scale: T,
-}
-
-impl<T: FftNum + FloatElement> Runner<T> {
-    fn new(n: usize, norm: FftNorm, inverse: bool) -> Result<Self> {
-        let data = workspace(n)?;
-        let mut planner = FftPlanner::new();
-        let plan = if inverse {
-            planner.plan_fft_inverse(n)
-        } else {
-            planner.plan_fft_forward(n)
-        };
-        let scratch = workspace(plan.get_inplace_scratch_len())?;
-        let scale = match (norm, inverse) {
-            (FftNorm::Ortho, _) => 1. / (n as f64).sqrt(),
-            (FftNorm::Backward, true) | (FftNorm::Forward, false) => 1. / n as f64,
-            _ => 1.,
-        };
-        Ok(Self {
-            plan,
-            data,
-            scratch,
-            scale: <T as FloatElement>::from_f64(scale),
-        })
-    }
-
-    fn run(&mut self, out: &mut [T], base: usize, inner: usize, bins: usize, real: bool) {
-        self.plan
-            .process_with_scratch(&mut self.data, &mut self.scratch);
-        for (i, v) in self.data[..bins].iter().enumerate() {
-            let dest = base + i * inner;
-            if real {
-                out[dest] = v.re * self.scale;
-            } else {
-                out[2 * dest] = v.re * self.scale;
-                out[2 * dest + 1] = v.im * self.scale;
-            }
-        }
-    }
 }
 
 fn output<T: HostElement>(
@@ -160,8 +102,8 @@ fn signal<T: HostElement + FftNum + FloatElement>(
         let inner = dims[axis..].iter().product::<usize>();
         let lanes = StridedIndex::new(&dims, &strides, x.layout.start_offset());
         for (lane, source) in lanes.enumerate() {
-            runner.data.fill(Complex::new(T::zero(), T::zero()));
-            for (i, v) in runner.data[..usable].iter_mut().enumerate() {
+            runner.input_mut().fill(Complex::new(T::zero(), T::zero()));
+            for (i, v) in runner.input_mut()[..usable].iter_mut().enumerate() {
                 let pos = source + i * step;
                 v.re = values[pos];
                 if kind.complex_input() {
@@ -169,13 +111,13 @@ fn signal<T: HostElement + FftNum + FloatElement>(
                 }
             }
             if real {
-                runner.data[0].im = T::zero();
+                runner.input_mut()[0].im = T::zero();
                 if n.is_multiple_of(2) {
-                    runner.data[n / 2].im = T::zero();
+                    runner.input_mut()[n / 2].im = T::zero();
                 }
                 for i in 1..=(n - 1) / 2 {
-                    let v = runner.data[i];
-                    runner.data[n - i] = Complex::new(v.re, T::zero() - v.im);
+                    let v = runner.input_mut()[i];
+                    runner.input_mut()[n - i] = Complex::new(v.re, T::zero() - v.im);
                 }
             }
             runner.run(
@@ -231,12 +173,12 @@ fn stft<T: HostElement + FftNum + FloatElement>(
         for (row, base) in x.layout.block_offsets(axis).enumerate() {
             for frame in 0..frames {
                 let start = frame * options.hop_length;
-                runner.data.fill(Complex::new(T::zero(), T::zero()));
+                runner.input_mut().fill(Complex::new(T::zero(), T::zero()));
                 for i in 0..width {
                     let index = start + offset + i;
                     if index >= padding && index - padding < length {
                         let x = values[base + (index - padding) * step];
-                        runner.data[offset + i].re =
+                        runner.input_mut()[offset + i].re =
                             window.map_or(x, |(w, start, step)| x * w[start + i * step]);
                     }
                 }

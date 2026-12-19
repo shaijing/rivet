@@ -5096,8 +5096,8 @@ dependencies = [
  "rayon",
  "rivet-blas-sys",
  "rivet-host",
+ "rivet-kernels",
  "rivet-pjrt",
- "rustfft",
  "safetensors",
  "stablehlo",
  "tempfile",
@@ -5164,6 +5164,19 @@ dependencies = [
  "half",
  "mimalloc",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rivet-kernels"
+version = "0.1.2"
+dependencies = [
+ "criterion 0.8.2",
+ "half",
+ "libm",
+ "rayon",
+ "rivet-blas-sys",
+ "rivet-host",
+ "rustfft",
 ]
 
 [[package]]

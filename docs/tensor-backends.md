@@ -146,7 +146,7 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
 | Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/internal_kernel.rs), [linear](../crates/rivet-core/src/host_kernels/kernels/linalg/adapter/mod.rs) |
 | Aligned host allocations and typed views | [rivet-host](../crates/rivet-host/README.md) |
-| Host kernels | [host_kernels](../crates/rivet-core/src/host_kernels/mod.rs) |
+| Host kernels | [slice kernels and audit](../crates/rivet-kernels/README.md), [custom call adapters](../crates/rivet-core/src/backend/xla/dense.rs), [layout and storage adapters](../crates/rivet-core/src/host_kernels/mod.rs) |
 
 Use `rivet_core::HostStorage` and `rivet_core::HostBuffer` for host data.
 Borrow a typed view with `host.as_buffer_ref::<f32>(&[2, 3])`. The
@@ -754,8 +754,9 @@ The [primitive compiler](../crates/rivet-core/src/backend/xla/primitive.rs)
 and JIT share the [static lowering rules](../crates/rivet-core/src/ir/lowering.rs)
 registered by `define_ops!`. Inspect the resolved strategy with
 `Primitive.lowering_strategy(target="cpu", dtype="float32")` in Python.
-Host FFI calls reuse [typed kernels](../crates/rivet-core/src/host_kernels/mod.rs)
-through the PJRT CPU client.
+Host FFI calls bind [slice kernels](../crates/rivet-kernels/README.md)
+through static adapters and write directly into PJRT CPU result buffers.
+Use `Tensor.op_info("topk")["host_kernel"]` to inspect the adapter.
 Host access, factories and exclusive updates also use private helpers.
 The CPU device exposes no direct kernel registrations. Query
 `Device::supported_dtypes` or Python `Tensor.supported_dtypes` for operation

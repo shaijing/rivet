@@ -379,60 +379,14 @@ fn visit_labels(
     }
 }
 
-trait Close: HostElement {
-    fn close(self, rhs: Self, tol: Tolerance) -> bool;
-}
-
-macro_rules! int_close {
-    ($($ty:ty),+) => {$(
-        impl Close for $ty {
-            fn close(self, rhs:Self, tol:Tolerance) -> bool {
-                // Subtract in the integer domain first. Converting both
-                // operands to f64 would conflate adjacent large i64 values.
-                let distance = i64::from(self).abs_diff(i64::from(rhs));
-                let limit = tol.atol + tol.rtol * (rhs as f64).abs();
-                distance <= limit as u64
-            }
-        }
-    )+};
-}
-int_close!(u8, u32, i16, i32, i64);
-
-fn close_f64(a: f64, b: f64, tol: Tolerance) -> bool {
-    if a == b {
-        return true;
-    }
-    if !a.is_finite() || !b.is_finite() {
-        return tol.equal_nan && a.is_nan() && b.is_nan();
-    }
-    let diff = (a - b).abs();
-    let limit = tol.atol + tol.rtol * b.abs();
-    if diff.is_infinite() && limit.is_infinite() {
-        // Avoid inf <= inf when the finite comparison overflows.
-        (a * 0.5 - b * 0.5).abs() <= tol.atol * 0.5 + tol.rtol * (b.abs() * 0.5)
-    } else {
-        diff <= limit
-    }
-}
-
-macro_rules! float_close {
-    ($($ty:ty),+) => {$(
-        impl Close for $ty {
-            fn close(self, rhs: Self, tol: Tolerance) -> bool {
-                close_f64(f64::from(self), f64::from(rhs), tol)
-            }
-        }
-    )+};
-}
-float_close!(f16, bf16, f32, f64);
-
+use rivet_kernels::mask::Close;
 fn compare_close(
     lhs: (&HostStorage, LayoutRef<'_>),
     rhs: (&HostStorage, LayoutRef<'_>),
     tol: Tolerance,
     mut output: Option<&mut crate::ExactOutput<u8>>,
 ) -> Result<bool> {
-    fn compare<T: Close>(
+    fn compare<T: Close + HostElement>(
         a: &[T],
         lhs: LayoutRef<'_>,
         rhs: (&HostStorage, LayoutRef<'_>),

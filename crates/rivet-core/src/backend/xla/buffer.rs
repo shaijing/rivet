@@ -135,6 +135,45 @@ impl<'a, T: BufferElement> CpuBuffer<'a, T> {
     }
 }
 
+// Retain the typed descriptor until the frame-wide alias check has passed.
+// The enum lives inline, with no per-buffer trait object allocation.
+use half::{bf16, f16};
+macro_rules! slots{
+    ($($kind:ident:$ty:ty),+)=> {
+        pub(super) enum Slot<'a>{ $($kind(CpuBuffer<'a,$ty>)),+ }
+        impl<'a> Slot<'a>{
+            pub(super) fn new(buffer:&'a FfiBuffer<'_>)->Result<Self,FfiError>{
+                match dtype(buffer)?{
+                    $(DType::$kind=>Ok(Self::$kind(CpuBuffer::new(buffer)?))),+
+                }
+            }
+            pub(super) fn shape(&self)->&[usize]{
+                match self{$(Self::$kind(b)=>&b.shape),+}
+            }
+            pub(super) fn range(&self)->std::ops::Range<usize>{
+                match self{$(Self::$kind(b)=>b.ptr.addr().get()..b.end),+}
+            }
+            pub(super) fn kind(&self)->DType{
+                match self{$(Self::$kind(_)=>DType::$kind),+}
+            }
+            /// # Safety
+            /// Requires an initialized CPU input disjoint from all writes.
+            pub(super) unsafe fn read(&self)->Result<crate::HostStorageRef<'_>,FfiError>{
+                match self{$(Self::$kind(b)=>Ok(crate::HostStorageRef::$kind(unsafe{b.input()?}.as_slice()))),+}
+            }
+            /// # Safety
+            /// Requires exclusive access to the entire CPU output.
+            pub(super) unsafe fn write(&mut self)->Result<(&[usize],crate::HostStorageMutRef<'_>),FfiError>{
+                match self{$(Self::$kind(b)=>{
+                    let data=unsafe{b.output(None)?}.into_parts();
+                    Ok((data.0,crate::HostStorageMutRef::$kind(data.1)))
+                }),+}
+            }
+        }
+    }
+}
+slots!(U8:u8,U32:u32,I16:i16,I32:i32,I64:i64,F16:f16,BF16:bf16,F32:f32,F64:f64);
+
 #[cfg(test)]
 mod tests {
     use super::CpuBuffer;

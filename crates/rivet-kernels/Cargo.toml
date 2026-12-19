@@ -1,0 +1,22 @@
+[package]
+name = "rivet-kernels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Slice-based numerical kernels for Rivet"
+
+[dependencies]
+rivet-blas-sys = { version = "0.1.5", features = ["lapacke"], optional = true }
+rivet-host.workspace = true
+half.workspace = true
+rayon = "1"
+rustfft = "6.4.1"
+libm = "0.2"
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "dense"
+harness = false

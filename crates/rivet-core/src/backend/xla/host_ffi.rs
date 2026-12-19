@@ -1,15 +1,16 @@
 //! Stateless, row-major CPU custom calls for Rivet primitives. The call
 //! carries the operation and typed parameters, never a pointer into the JIT.
-use super::buffer::{CpuBuffer, dtype};
-use crate::{Device, LoweringContext, LoweringPlan, OpId, Tensor, ir};
-use half::{bf16, f16};
+use super::buffer::{Slot, dtype};
+use crate::{Device, LoweringContext, LoweringPlan, OpId, ir};
+
 use rivet_pjrt::PjrtClient;
 use rivet_pjrt::ffi::*;
 
 /// One static PJRT trampoline per registered operation. The symbol binds
 /// the operation identity, so attributes cannot redirect a callback.
-pub(crate) trait HostOp: ir::IrRegistration {
+pub(crate) trait HostOp {
     const OP: OpId;
+    const ADAPTER: Option<super::dense::Adapter> = None;
     const HOST_TARGET: &'static str;
 }
 
@@ -17,13 +18,19 @@ pub(crate) trait HostOp: ir::IrRegistration {
 pub struct HostFfiRegistration {
     pub id: OpId,
     pub target: &'static str,
+    /// Slice adapter selected when the primitive is registered.
+    pub(crate) adapter: super::dense::Adapter,
+    pub kernel: &'static str,
     register: fn(&PjrtClient) -> rivet_pjrt::Result<()>,
 }
 impl HostFfiRegistration {
     pub(crate) const fn of<Op: HostOp>() -> Self {
+        let adapter = Op::ADAPTER.expect("Host FFI requires a kernel adapter");
         Self {
+            adapter,
             id: Op::OP,
             target: Op::HOST_TARGET,
+            kernel: adapter.name(),
             register: PjrtClient::register_cpu_handler::<HostKernel<Op>>,
         }
     }
@@ -45,18 +52,27 @@ pub(super) fn register(client: &PjrtClient) -> rivet_pjrt::Result<()> {
 
 struct HostKernel<Op>(std::marker::PhantomData<Op>);
 
-// The FFI adapter replays typed rules on host scratch space. Nested operations
-// must stay inside the callback, including on PJRT worker threads.
+// Only the reference comparison in tests can bypass PJRT.
+#[cfg(test)]
 thread_local! { static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub(super) fn in_host_call() -> bool {
-    ACTIVE.get()
+    #[cfg(test)]
+    {
+        ACTIVE.get()
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
 }
 #[cfg(test)]
 pub(super) fn host_reference<T>(run: impl FnOnce() -> T) -> T {
     let _frame = Frame(ACTIVE.replace(true));
     run()
 }
+#[cfg(test)]
 struct Frame(bool);
+#[cfg(test)]
 impl Drop for Frame {
     fn drop(&mut self) {
         ACTIVE.set(self.0);
@@ -97,74 +113,14 @@ fn invalid(e: impl std::fmt::Display) -> FfiError {
     FfiError::invalid_argument(e.to_string())
 }
 
-fn read(b: FfiBuffer<'_>) -> Result<Tensor, FfiError> {
-    macro_rules! input {
-        ($ty:ty,$kind:ident) => {
-            if b.element_type() == FfiBufferType::$kind {
-                let raw = CpuBuffer::<$ty>::new(&b)?;
-                // SAFETY: the CPU input is read before any outputs are written.
-                let view = unsafe { raw.input()? };
-                return Tensor::from_slice(view.as_slice(), view.shape(), &Device::Cpu)
-                    .map_err(invalid);
-            }
-        };
-    }
-    crate::tensor::for_each_dtype!(input);
-    Err(invalid("unsupported host input dtype"))
-}
-
-fn write(b: FfiBuffer<'_>, x: &Tensor) -> Result<(), FfiError> {
-    if b.dimensions()
-        .iter()
-        .copied()
-        .ne(x.dims().iter().map(|&n| n as i64))
-    {
-        return Err(invalid("host result shape mismatch"));
-    }
-    let x = x.contiguous().map_err(invalid)?;
-    let storage = x
-        .storage()
-        .map_err(invalid)?
-        .host()
-        .map_err(invalid)?
-        .as_ref();
-    let (start, end) = x
-        .layout()
-        .map_err(invalid)?
-        .contiguous_offsets()
-        .ok_or_else(|| invalid("invalid host result layout"))?;
-    macro_rules! output {
-        ($ty:ty,$kind:ident) => {
-            if let crate::HostStorageRef::$kind(data) = storage {
-                let src = data
-                    .get(start..end)
-                    .ok_or_else(|| invalid("invalid host result range"))?;
-                let mut raw = CpuBuffer::<$ty>::new(&b)?;
-                // SAFETY: PJRT owns this exclusive result. Host scratch
-                // and the input borrows are independent of the result.
-                unsafe { raw.output(Some(src))? };
-                return Ok(());
-            }
-        };
-    }
-    crate::tensor::for_each_dtype!(output);
-    Err(invalid("unsupported host result dtype"))
-}
-
 impl<Op: HostOp> CpuHandler for HostKernel<Op> {
     const NAME: &'static str = Op::HOST_TARGET;
     fn execute(frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
-        let def = Op::DEFINITION.ok_or_else(|| invalid("missing host definition"))?;
-        execute(Op::OP, Self::NAME, def, frame)
+        execute(Op::OP, Self::NAME, frame)
     }
 }
 
-fn execute(
-    id: OpId,
-    target: &str,
-    def: ir::Definition,
-    frame: &FfiCallFrame<'_>,
-) -> Result<(), FfiError> {
+fn execute(id: OpId, target: &str, frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
     if !id.primitive().schema.inputs.accepts(frame.input_count()) || frame.input_count() == 0 {
         return Err(invalid("invalid host input arity"));
     }
@@ -177,48 +133,83 @@ fn execute(
             .ok_or_else(|| invalid("missing host parameters"))?,
     )
     .map_err(invalid)?;
-    let _frame = Frame(ACTIVE.replace(true));
     let inputs = (0..frame.input_count())
         .map(|i| {
             let FfiInput::Buffer { buffer } = frame.input(i)?;
-            read(buffer)
+            Ok(buffer)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, FfiError>>()?;
     let ctx = LoweringContext::for_location(Device::Cpu);
-    let route = id.primitive().lowering_plan(ctx, inputs[0].dtype(), true);
+    let route = id.primitive().lowering_plan(ctx, dtype(&inputs[0])?, true);
     if !matches!(route, Some(LoweringPlan::HostFfi(name)) if name == target) {
         return Err(invalid("unsupported host custom call"));
     }
-    let specs = inputs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>();
+    let outputs = (0..frame.output_count())
+        .map(|i| {
+            let FfiOutput::Buffer { buffer } = frame.output(i)?;
+            Ok(buffer)
+        })
+        .collect::<Result<Vec<_>, FfiError>>()?;
+    let ins = inputs
+        .iter()
+        .map(Slot::new)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut outs = outputs
+        .iter()
+        .map(Slot::new)
+        .collect::<Result<Vec<_>, _>>()?;
+    let specs = ins
+        .iter()
+        .map(|b| crate::TensorSpec::new(b.shape().to_vec(), b.kind(), Device::Cpu))
+        .collect::<Vec<_>>();
     let expected = id.infer(&specs, &params.infer_options()).map_err(invalid)?;
     if expected.tensors.len() != frame.output_count() {
         return Err(invalid("invalid host output arity"));
     }
-    for (i, spec) in expected.tensors.iter().enumerate() {
-        let FfiOutput::Buffer { buffer } = frame.output(i)?;
-        if buffer.dimensions().len() != spec.shape.len()
+    for (slot, spec) in outs.iter().zip(&expected.tensors) {
+        if slot.shape().len() != spec.shape.len()
             || spec
                 .shape
                 .iter()
-                .zip(buffer.dimensions())
-                .any(|(n, &d)| n.is_some_and(|n| i64::try_from(n) != Ok(d)))
+                .zip(slot.shape())
+                .any(|(n, &d)| n.is_some_and(|n| n != d))
         {
             return Err(invalid("host result shape mismatch"));
         }
-        if dtype(&buffer)? != spec.dtype {
+        if slot.kind() != spec.dtype {
             return Err(invalid("host result dtype mismatch"));
         }
     }
     #[cfg(target_arch = "x86_64")]
     let _gradual = (id == OpId::Powi).then(GradualUnderflow::enter);
-    let outputs = (def.replay)(&inputs.iter().collect::<Vec<_>>(), &params)
-        .map_err(super::diagnostic::report)?;
-    if outputs.len() != frame.output_count() {
-        return Err(invalid("host result count mismatch"));
+    for (i, b) in outs.iter().enumerate() {
+        let r = b.range();
+        for other in ins.iter().chain(&outs[..i]) {
+            let s = other.range();
+            if !r.is_empty() && !s.is_empty() && r.start < s.end && s.start < r.end {
+                return Err(invalid("overlapping host buffers"));
+            }
+        }
     }
-    for (i, x) in outputs.iter().enumerate() {
-        let FfiOutput::Buffer { buffer } = frame.output(i)?;
-        write(buffer, x)?;
-    }
-    Ok(())
+    // SAFETY: all CPU inputs are initialized. Every checked output
+    // range is disjoint from all inputs and all other outputs.
+    let x = ins
+        .iter()
+        .zip(&specs)
+        .map(|(b, spec)| {
+            Ok(super::dense::Input {
+                spec,
+                data: unsafe { b.read()? },
+            })
+        })
+        .collect::<Result<Vec<_>, FfiError>>()?;
+    let mut y = outs
+        .iter_mut()
+        .map(|b| {
+            // SAFETY: the range validation above includes earlier result slots.
+            let (dims, data) = unsafe { b.write()? };
+            Ok(super::dense::Output { dims, data })
+        })
+        .collect::<Result<Vec<_>, FfiError>>()?;
+    super::dense::run(id, &params, &x, &mut y).map_err(super::diagnostic::report)
 }

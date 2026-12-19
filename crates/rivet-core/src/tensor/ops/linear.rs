@@ -19,7 +19,7 @@ crate::tensor::ops::define_ops! { Linear;
     185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(VectorNorm "rivet.vector_norm") lowering(Decomposition, cpu);
     186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve, Structured jvp(Custom) jet(Recurrence) ir(Normalize "rivet.normalize") lowering(Decomposition, cpu);
     187: CosineSimilarity => Tensor::cosine_similarity, Kernel, Fixed(2) -> Tensor [dim, eps] => reduce, Structured jvp(Custom) jet(Recurrence) ir(CosineSimilarity "rivet.cosine_similarity") lowering(Decomposition, cpu);
-    188: Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured jvp(Custom) jet(Recurrence) ir(Correction "rivet.cov") lowering(HostFfi);
+    188: Cov => Tensor::cov, Kernel, Fixed(1) -> Tensor [dim, correction] => linear, Structured jvp(Custom) jet(Recurrence) ir(Correction "rivet.cov") lowering(HostFfi kernel(Covariance));
 }
 
 impl Tensor {

@@ -4,6 +4,7 @@ pub use rivet_host as host;
 pub use rivet_host::{
     BufferElement, BufferMut, BufferRef, HostStorage, HostStorageMutRef, HostStorageRef,
 };
+pub use rivet_kernels as kernels;
 pub mod backend;
 pub use backend::xla::HostFfiRegistration;
 #[cfg(feature = "bench-internals")]

@@ -184,22 +184,13 @@ impl Pair {
         use Pair::*;
         Ok(match self {
             Fmod | Remainder | FloorDivide => {
-                if b == 0 {
-                    return Err(Error::DivisionByZero { dtype });
-                }
-                let r = a.wrapping_rem(b);
-                let adjust = r != 0 && (r < 0) != (b < 0);
-                match self {
-                    Fmod => r,
-                    Remainder => {
-                        if adjust {
-                            r + b
-                        } else {
-                            r
-                        }
-                    }
-                    _ => a.wrapping_div(b) - i64::from(adjust),
-                }
+                use rivet_kernels::arithmetic::{Division, divide};
+                let kind = match self {
+                    Fmod => Division::Rem,
+                    Remainder => Division::Mod,
+                    _ => Division::Floor,
+                };
+                divide(a.into(), b.into(), kind).ok_or(Error::DivisionByZero { dtype })? as i64
             }
             Powi => unreachable!("integer exponents have a separate dispatch"),
             BitwiseAnd => a & b,
@@ -226,77 +217,40 @@ impl Pair {
 
 // Exponents stay in their integer dtype throughout broadcast traversal.
 // Integer output uses exact modular products even above 2^53.
-fn power_integer(a: i64, b: i64) -> Result<i64> {
-    let mut exp = u64::try_from(b).map_err(|_| Error::InvalidIntegerOperand {
-        op: "powi",
-        value: b,
-        reason: "integer bases require nonnegative exponents",
-    })?;
-    let mut base = a;
-    let mut result = 1i64;
-    while exp != 0 {
-        if exp & 1 != 0 {
-            result = result.wrapping_mul(base);
-        }
-        exp >>= 1;
-        if exp != 0 {
-            base = base.wrapping_mul(base);
-        }
-    }
-    Ok(result)
-}
-
 fn power<E: Copy + Into<i64>>(
     bases: &HostStorage,
     layout: LayoutRef<'_>,
     exponents: &[E],
     rhs: LayoutRef<'_>,
 ) -> Result<HostStorage> {
-    macro_rules! int {
-        ($variant:ident, $x:expr) => {
-            HostStorage::$variant(map_pair($x, layout, exponents, rhs, |a, b| {
-                Ok(power_integer(i64::from(a), b.into())? as _)
-            })?)
+    macro_rules! apply {
+        ($ty:ty,$kind:ident) => {
+            if let HostStorage::$kind(data) = bases {
+                return Ok(HostStorage::$kind(map_pair(
+                    data,
+                    layout,
+                    exponents,
+                    rhs,
+                    |a, b| {
+                        let value = b.into();
+                        rivet_kernels::arithmetic::powi(a, value).ok_or(
+                            Error::InvalidIntegerOperand {
+                                op: "powi",
+                                value,
+                                reason: if DType::$kind.is_int() {
+                                    "integer bases require nonnegative exponents"
+                                } else {
+                                    "floating bases require a signed 32-bit exponent"
+                                },
+                            },
+                        )
+                    },
+                )?));
+            }
         };
     }
-    fn float<T: FloatElement, E: Copy + Into<i64>>(
-        bases: &[T],
-        layout: LayoutRef<'_>,
-        exponents: &[E],
-        rhs: LayoutRef<'_>,
-    ) -> Result<AlignedBuffer<T>> {
-        map_pair(bases, layout, exponents, rhs, |a, b| {
-            let b = b.into();
-            let n = i32::try_from(b).map_err(|_| Error::InvalidIntegerOperand {
-                op: "powi",
-                value: b,
-                reason: "floating bases require a signed 32-bit exponent",
-            })?;
-            let x = a.to_f64();
-            let y = x.powi(n);
-            // powi can overflow the positive power before taking its
-            // reciprocal. Recover representable subnormals and leave room
-            // for i32::MIN by removing one exponent before negating.
-            let y = if n < 0 && y == 0.0 && x.is_finite() {
-                let inv = x.recip();
-                inv.powi(-(n + 1)) * inv
-            } else {
-                y
-            };
-            Ok(T::from_f64(y))
-        })
-    }
-    Ok(match bases {
-        HostStorage::U8(x) => int!(U8, x),
-        HostStorage::U32(x) => int!(U32, x),
-        HostStorage::I16(x) => int!(I16, x),
-        HostStorage::I32(x) => int!(I32, x),
-        HostStorage::I64(x) => int!(I64, x),
-        HostStorage::F16(x) => HostStorage::F16(float(x, layout, exponents, rhs)?),
-        HostStorage::BF16(x) => HostStorage::BF16(float(x, layout, exponents, rhs)?),
-        HostStorage::F32(x) => HostStorage::F32(float(x, layout, exponents, rhs)?),
-        HostStorage::F64(x) => HostStorage::F64(float(x, layout, exponents, rhs)?),
-    })
+    crate::tensor::for_each_dtype!(apply);
+    unreachable!("all storage variants covered")
 }
 
 trait NumericsOps: Sized {

@@ -62,13 +62,7 @@ host_kernels! { KERNELS;
     ],
 }
 
-fn round_integer(value: i128, scale: i128) -> i128 {
-    let quotient = value / scale;
-    let twice = 2 * (value % scale).abs();
-    let adjust = twice > scale || (twice == scale && quotient % 2 != 0);
-    (quotient + if adjust { value.signum() } else { 0 }) * scale
-}
-
+use rivet_kernels::arithmetic::round_integer;
 trait UnaryOps: Sized {
     fn elementwise(&self, layout: LayoutRef<'_>, op: ElementwiseOp) -> Result<Self>;
 }

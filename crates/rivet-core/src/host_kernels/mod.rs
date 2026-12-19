@@ -27,37 +27,8 @@ pub use storage::{
     HOST_STORAGE_ALIGNMENT, HostElement, HostStorage, HostStorageMutRef, HostStorageRef,
 };
 
-/// Initialize the shared OpenBLAS runtime before any Rivet BLAS/LAPACK call.
-/// Keep parallelism in the caller (Rayon, PJRT or data workers).
-#[inline]
-pub(crate) fn init_openblas() {
-    use rivet_blas_sys::cblas::openblas::*;
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        // SAFETY: all Rivet entry points share this initialization barrier.
-        // The thread limit is positive and never changed by Rivet afterwards.
-        unsafe {
-            if openblas_get_parallel() != OPENBLAS_SEQUENTIAL {
-                openblas_set_num_threads(1);
-            }
-        }
-    });
-}
-
-/// Linked OpenBLAS threading model and configured thread count.
-pub fn openblas_info() -> (&'static str, usize) {
-    use rivet_blas_sys::cblas::openblas::*;
-    init_openblas();
-    // SAFETY: configuration is complete and these queries take no pointers.
-    let (model, count) = unsafe { (openblas_get_parallel(), openblas_get_num_threads()) };
-    let name = match model {
-        OPENBLAS_SEQUENTIAL => "serial",
-        OPENBLAS_THREAD => "pthread",
-        OPENBLAS_OPENMP => "openmp",
-        _ => "unknown",
-    };
-    (name, count as usize)
-}
+pub(crate) use rivet_kernels::lapack::init_openblas;
+pub use rivet_kernels::lapack::openblas_info;
 
 #[cfg(test)]
 mod tests {

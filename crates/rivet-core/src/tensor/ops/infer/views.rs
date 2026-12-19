@@ -312,6 +312,10 @@ pub(crate) fn indexing(c: &Context) -> Result<Vec<InferredTensor>> {
                 c.dynamic(vec![s.dims().contains(&0).then_some(0)], c.x().dtype),
             ]);
         }
+        c.require(
+            c.xs[1..].iter().all(|v| v.dtype != DType::U8),
+            "a uint8 mask must be the only index",
+        )?;
         return advanced(c);
     }
     let idx = &c.xs[1];

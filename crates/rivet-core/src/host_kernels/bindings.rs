@@ -119,6 +119,21 @@ macro_rules! host_kernels {
             $body
         });
     };
+    (@typed $types:ident $op:ident Structured(Dense $pattern:pat)) => {
+        host_kernels!(@output $op |xs, params, expected| {
+            let op = crate::OpId::$op;
+            if !op.primitive().schema.inputs.accepts(xs.len()) || !matches!(params, $pattern) {
+                return Err(crate::Error::InvalidArgument {
+                    op: op.name(), reason: "invalid kernel parameters",
+                });
+            }
+            let spec = expected.tensors.first().and_then(|t| t.concrete())
+                .ok_or(crate::Error::InvalidArgument {
+                    op: op.name(), reason: "expected a concrete output",
+                })?;
+            crate::host_kernels::adapter::dense(op, xs, params, spec)
+        });
+    };
     (@typed $types:ident $op:ident Structured(Forward)) => {
         host_kernels!(@typed $types $op Output(Forward));
     };

@@ -5,7 +5,7 @@ use crate::{Result, TensorElement};
 macro_rules! numeric_ops {
     (
         unary { $($u_id:literal: $u:ident => $name:ident $uw:literal jvp($strategy:ident) $(jet($jet:ident))? lowering($ul:ident $(, $ucpu:ident)? $(shared($utypes:ident))?);)+ }
-        pair { $($p_id:literal: $p:ident, $ps_id:literal: $ps:ident => $pair:ident, $scalar:ident $pw:literal $sw:literal jvp($pair_rule:ident) $(jet($pair_jet:ident))? lowering($pl:ident $(, $pcpu:ident)? $(shared($ptypes:ident))?);)+ }
+        pair { $($p_id:literal: $p:ident, $ps_id:literal: $ps:ident => $pair:ident, $scalar:ident $pw:literal $sw:literal jvp($pair_rule:ident) $(jet($pair_jet:ident))? lowering($pl:ident $(kernel($adapter:ident))? $(, $pcpu:ident)? $(shared($ptypes:ident))?);)+ }
     ) => {
         super::define_ops! { Numerics;
             /// Normalize each lane along `dim`. Infinite maxima share the probability
@@ -20,15 +20,15 @@ macro_rules! numeric_ops {
             165: LeakyRelu => Tensor::leaky_relu, Kernel, Fixed(1) -> Tensor [negative_slope] => preserve, Typed(Point) jvp(Custom) jet(Linear) ir(Float "rivet.leaky_relu") lowering(Decomposition shared(float));
             /// Raise bases to broadcastable integer exponents. Floating bases accept
             /// signed 32-bit powers. Integer products wrap and require nonnegative powers.
-            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.powi") lowering(Precise shared(float));
+            126: Powi => Tensor::powi, Kernel, Fixed(2) -> Tensor [] => special, Typed(Point), auto jvp(Custom) jet(Recurrence) ir(Plain "rivet.powi") lowering(Precise kernel(Power) shared(float));
             $(
                 /// Apply the operation elementwise, preserving the input dtype.
                 $u_id: $u => Tensor::$name, Kernel, Fixed(1) -> Tensor [] => preserve, Typed(Point), auto jvp($strategy) $(jet($jet))? ir(Plain $uw) lowering($ul $(, $ucpu)? $(shared($utypes))?);
             )+
             $(
               /// Apply the operation with a broadcastable tensor of the same dtype.
-              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Typed(Point), auto jvp($pair_rule) $(jet($pair_jet))? ir(Plain $pw) lowering($pl $(, $pcpu)? $(shared($ptypes))?);
-              $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, NoKernel jvp(Composite) ir(Scalar $sw) lowering($pl $(, $pcpu)? $(shared($ptypes))?);)+
+              $p_id: $p => Tensor::$pair, Kernel, Fixed(2) -> Tensor [] => broadcast, Typed(Point), auto jvp($pair_rule) $(jet($pair_jet))? ir(Plain $pw) lowering($pl $(kernel($adapter))? $(, $pcpu)? $(shared($ptypes))?);
+              $ps_id: $ps => Tensor::$scalar, Composite, Fixed(1) -> Tensor [value] => preserve, NoKernel jvp(Composite) ir(Scalar $sw) lowering($pl $(kernel($adapter))? $(, $pcpu)? $(shared($ptypes))?);)+
         }
 
         #[derive(Clone, Copy)]
@@ -85,9 +85,9 @@ numeric_ops! {
     pair {
         151: Atan2, 317: Atan2Scalar => atan2, atan2_scalar "rivet.atan2" "rivet.atan2_scalar" jvp(Custom) jet(Recurrence) lowering(StableHlo shared(float));
         158: Hypot, 318: HypotScalar => hypot, hypot_scalar "rivet.hypot" "rivet.hypot_scalar" jvp(Custom) jet(Recurrence) lowering(Decomposition shared(float));
-        123: Remainder, 240: RemainderScalar => remainder, remainder_scalar "rivet.remainder" "rivet.remainder_scalar" jvp(Custom) jet(Linear) lowering(IntegerHostDecomposition shared(float));
-        124: Fmod, 241: FmodScalar => fmod, fmod_scalar "rivet.fmod" "rivet.fmod_scalar" jvp(Custom) jet(Linear) lowering(IntegerHost shared(float));
-        125: FloorDivide, 242: FloorDivideScalar => floor_divide, floor_divide_scalar "rivet.floor_divide" "rivet.floor_divide_scalar" jvp(Zero) lowering(IntegerHostDecomposition shared(float));
+        123: Remainder, 240: RemainderScalar => remainder, remainder_scalar "rivet.remainder" "rivet.remainder_scalar" jvp(Custom) jet(Linear) lowering(IntegerHostDecomposition kernel(Division) shared(float));
+        124: Fmod, 241: FmodScalar => fmod, fmod_scalar "rivet.fmod" "rivet.fmod_scalar" jvp(Custom) jet(Linear) lowering(IntegerHost kernel(Division) shared(float));
+        125: FloorDivide, 242: FloorDivideScalar => floor_divide, floor_divide_scalar "rivet.floor_divide" "rivet.floor_divide_scalar" jvp(Zero) lowering(IntegerHostDecomposition kernel(Division) shared(float));
         130: BitwiseAnd, 322: BitwiseAndScalar => bitwise_and, bitwise_and_scalar "rivet.bitwise_and" "rivet.bitwise_and_scalar" jvp(Zero) lowering(StableHlo shared(integer));
         131: BitwiseOr, 323: BitwiseOrScalar => bitwise_or, bitwise_or_scalar "rivet.bitwise_or" "rivet.bitwise_or_scalar" jvp(Zero) lowering(StableHlo shared(integer));
         132: BitwiseXor, 324: BitwiseXorScalar => bitwise_xor, bitwise_xor_scalar "rivet.bitwise_xor" "rivet.bitwise_xor_scalar" jvp(Zero) lowering(StableHlo shared(integer));

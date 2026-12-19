@@ -122,5 +122,5 @@ unsafe fn factor<T: Factor + crate::BufferElement>(
         (OpId::Svd, [u, s, v]) => T::gesvd(m, n, &mut input.to_vec(), u, s, v),
         _ => return Err(invalid()),
     }
-    .map_err(super::diagnostic::report)
+    .map_err(|err| super::diagnostic::report(err.into()))
 }

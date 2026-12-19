@@ -424,6 +424,7 @@ operators, migrated augmentation policies and remaining interface gaps.
 
 ## Workspace crates
 
+- [`rivet-kernels`](crates/rivet-kernels/README.md) — numerical CPU kernels on typed slices.
 - [`rivet-host`](crates/rivet-host/README.md) — aligned host buffers, storage and dtypes.
 - `rivet-core` — tensor layouts, device transfers and operations.
 - `rivet-data` — dataset abstractions, sampling, caching, and runtime primitives.

@@ -9,6 +9,7 @@ description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
 rivet-host.workspace = true
+rivet-kernels = { workspace = true, features = ["rivet-blas-sys"] }
 once_cell = { version = "1" }
 rivet-pjrt = { workspace = true }
 pliron = "=0.20.0"
@@ -24,7 +25,6 @@ getrandom = "0.4"
 half = { workspace = true, features = ["bytemuck"] }
 libm = "0.2"
 rayon = "1"
-rustfft = "6.4.1"
 rivet-blas-sys = { version = "0.1.5", features = ["lapacke"] }
 thiserror.workspace = true
 

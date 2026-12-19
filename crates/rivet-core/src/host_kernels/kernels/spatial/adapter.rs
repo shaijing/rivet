@@ -1,11 +1,7 @@
 //! Adapt validated tensors to the host batched NCHW kernel interface.
 use super::{HostInput, HostOutput};
 use crate::host_kernels::adapter::{host_input, host_output};
-use crate::{
-    ConvOptions, Error, GridSampleOptions, Layout, Pool2dOptions, ResizeMode, ResizeOptions,
-    Result, Shape, SpatialLayout, Tensor,
-};
-
+use crate::{ConvOptions, Pool2dOptions, Result, SpatialLayout, Tensor};
 fn image(
     x: &Tensor,
     layout: SpatialLayout,
@@ -54,46 +50,6 @@ pub(super) fn pool(x: &Tensor, options: Pool2dOptions, average: Option<bool>) ->
     })
 }
 
-pub(super) fn adaptive(
-    x: &Tensor,
-    size: [usize; 2],
-    layout: SpatialLayout,
-    average: bool,
-) -> Result<Tensor> {
-    image(x, layout, |input| {
-        super::adaptive(input, size, layout, average)
-    })
-}
-
-pub(super) fn resize1d(x: &Tensor, size: usize, options: ResizeOptions) -> Result<Tensor> {
-    signal(x, options.layout, |x| resize(x, [1, size], options))
-}
-
-pub(super) fn resize(x: &Tensor, size: [usize; 2], options: ResizeOptions) -> Result<Tensor> {
-    if options.mode == ResizeMode::Linear && !x.dtype().is_float() {
-        return Err(Error::UnsupportedDTypeForOp {
-            op: "interpolate2d",
-            dtype: x.dtype(),
-        });
-    }
-    image(x, options.layout, |input| {
-        super::resize(input, size, options)
-    })
-}
-
-pub(super) fn grid(x: &Tensor, grid: &Tensor, options: GridSampleOptions) -> Result<Tensor> {
-    let batched;
-    let grid = if grid.rank() == 3 {
-        batched = grid.unsqueeze(0)?;
-        &batched
-    } else {
-        grid
-    };
-    image(x, options.layout, |input| {
-        super::grid(input, host_input(grid)?, options)
-    })
-}
-
 pub(super) fn conv(
     x: &Tensor,
     weight: &Tensor,
@@ -130,27 +86,4 @@ pub(super) fn conv1d(
     signal(x, options.layout, |x| {
         conv(x, &weight.unsqueeze(2)?, bias, opts, transpose)
     })
-}
-
-pub(super) fn fold(x: &Tensor, dim: isize, shape: Shape, step: usize) -> Result<Tensor> {
-    let dim = crate::tensor::resolve_axis(dim, shape.rank())?;
-    let windows = Layout::contiguous(&shape)
-        .as_ref()
-        .unfold(dim, x.dims()[shape.rank()], step)?;
-    super::fold(host_input(x)?, windows.as_ref(), shape.dims()).and_then(host_output)
-}
-
-pub(super) fn fold2d(
-    x: &Tensor,
-    size: [usize; 2],
-    kernel: [usize; 2],
-    options: ConvOptions<2>,
-) -> Result<Tensor> {
-    let apply =
-        |x: &Tensor| super::fold_image(host_input(x)?, size, kernel, options).and_then(host_output);
-    if x.rank() == 2 {
-        apply(&x.unsqueeze(0)?)?.squeeze(0)
-    } else {
-        apply(x)
-    }
 }

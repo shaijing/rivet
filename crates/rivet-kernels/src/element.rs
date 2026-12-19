@@ -1,5 +1,5 @@
 //! Scalar reduction semantics for each supported dtype.
-use crate::tensor::ops::element::ReduceElement;
+use crate::ReduceElement;
 
 macro_rules! impl_reduce_int {
     ($ty:ty) => {

@@ -9,9 +9,9 @@ use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Quantization;
     183: ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.to_mask") lowering(Decomposition, cpu);
-    201: Quantize => Tensor::quantize, Kernel, Fixed(3) -> Tensor [axis] => special, Structured jvp(Zero) ir(Quantize "rivet.quantize") lowering(HostFfi);
-    202: QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special, Output jvp(Custom) jet(Recurrence) ir(Quantize "rivet.quantize_dynamic") lowering(HostFfi);
-    209: Dequantize => Tensor::dequantize, Kernel, Fixed(3) -> Tensor [axis, dtype] => special, Structured jvp(Custom) jet(Linear) ir(Dequantize "rivet.dequantize") lowering(HostFfi);
+    201: Quantize => Tensor::quantize, Kernel, Fixed(3) -> Tensor [axis] => special, Structured jvp(Zero) ir(Quantize "rivet.quantize") lowering(HostFfi kernel(Quantize));
+    202: QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special, Output jvp(Custom) jet(Recurrence) ir(Quantize "rivet.quantize_dynamic") lowering(HostFfi kernel(Quantize));
+    209: Dequantize => Tensor::dequantize, Kernel, Fixed(3) -> Tensor [axis, dtype] => special, Structured jvp(Custom) jet(Linear) ir(Dequantize "rivet.dequantize") lowering(HostFfi kernel(Dequantize));
 }
 
 fn invalid(reason: &'static str) -> Error {
@@ -212,16 +212,7 @@ impl Eager<[&Tensor; 1], Option<isize>> for primitives::QuantizeDynamic {
             })
         })?;
         for (lo, hi) in &mut ranges {
-            let span = *hi - *lo;
-            let scale = if span == 0. {
-                1.
-            } else if span.is_infinite() {
-                *hi / 255. - *lo / 255.
-            } else {
-                (span / 255.).max(f64::from_bits(1))
-            };
-            *lo = (-*lo / scale).round_ties_even();
-            *hi = scale;
+            (*hi, *lo) = rivet_kernels::quantization::parameters(*lo, *hi);
         }
         let scales =
             Tensor::from_exact_iter(ranges.iter().map(|&(_, s)| s), &groups.shape, this.device())?;

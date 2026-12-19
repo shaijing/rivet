@@ -3,7 +3,7 @@ use super::registry::Registration;
 
 mod creation;
 mod elementwise;
-mod float;
+use rivet_kernels::float;
 mod indexing;
 pub(crate) use indexing::masks::count_hits;
 mod layout;

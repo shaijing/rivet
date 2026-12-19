@@ -3,6 +3,7 @@ members = [
     "crates/rivet-cli",
     "crates/rivet-core",
     "crates/rivet-host",
+    "crates/rivet-kernels",
     "crates/rivet-data",
     "crates/rivet-plan",
     "crates/rivet-pjrt",
@@ -31,6 +32,7 @@ criterion = "0.8.2"
 half = "2.7.1"
 memmap2 = "0.9.12"
 rivet-host = { path = "crates/rivet-host" }
+rivet-kernels = { path = "crates/rivet-kernels" }
 rivet-core = { path = "crates/rivet-core" }
 rivet-data = { path = "crates/rivet-data" }
 rivet-plan = { path = "crates/rivet-plan" }

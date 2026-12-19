@@ -16,17 +16,7 @@ crate::tensor::ops::define_ops! { Spectral;
     208: Stft => Tensor::stft, Kernel, Range(1, 2) -> Tensor [options] => spectral_op, Structured jvp(Custom) jet(Recurrence) ir(Stft "rivet.stft") lowering(Decomposition, cpu);
 }
 
-/// Scaling of a forward or inverse transform of length n.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FftNorm {
-    /// Forward is unscaled and inverse is divided by n.
-    #[default]
-    Backward,
-    /// Forward is divided by n and inverse is unscaled.
-    Forward,
-    /// Divide both directions by sqrt(n).
-    Ortho,
-}
+pub use rivet_kernels::spectral::FftNorm;
 
 /// Frame settings for [`crate::Tensor::stft`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

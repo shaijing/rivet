@@ -43,21 +43,7 @@ macro_rules! integers {
 }
 integers!(u8, u32, i16, i32, i64);
 
-fn lerp(a: f64, b: f64, i: usize, n: usize) -> f64 {
-    if i == 0 {
-        return a;
-    }
-    if i == n {
-        return b;
-    }
-    let t = i as f64 / n as f64;
-    if a.is_sign_negative() == b.is_sign_negative() {
-        (b - a).mul_add(t, a)
-    } else {
-        a * (1.0 - t) + b * t
-    }
-}
-
+use rivet_kernels::counts::lerp;
 macro_rules! floats {
     ($($t:ty),*) => {$(
         impl LinspaceElement for $t {

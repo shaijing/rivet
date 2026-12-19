@@ -1,4 +1,3 @@
-use super::element::Number;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::tensor::ops::internal_kernel::coordinate;
@@ -6,10 +5,10 @@ use crate::{DType, Error, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sequence;
-    115: PadSequence => Tensor::pad_sequence, Kernel, Variadic(1) -> Pair [fill, side] => join, Output jvp(Custom) jet(Recurrence) ir(PadSequence "rivet.pad_sequence") lowering(HostFfi);
+    115: PadSequence => Tensor::pad_sequence, Kernel, Variadic(1) -> Pair [fill, side] => join, Output jvp(Custom) jet(Recurrence) ir(PadSequence "rivet.pad_sequence") lowering(HostFfi kernel(PadSequence));
     116: MaskedSum => Tensor::masked_sum, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(MaskedReduction "rivet.masked_sum") lowering(Decomposition, cpu);
-    117: MaskedMean => Tensor::masked_mean, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(MaskedReduction "rivet.masked_mean") lowering(IntegerHostDecomposition);
-    128: LengthsToMask => Tensor::lengths_to_mask, Kernel, Fixed(1) -> Tensor [max_len, side] => special, Structured jvp(Zero) ir(LengthsToMask "rivet.lengths_to_mask") lowering(HostFfi);
+    117: MaskedMean => Tensor::masked_mean, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(MaskedReduction "rivet.masked_mean") lowering(IntegerHostDecomposition kernel(Mask));
+    128: LengthsToMask => Tensor::lengths_to_mask, Kernel, Fixed(1) -> Tensor [max_len, side] => special, Structured jvp(Zero) ir(LengthsToMask "rivet.lengths_to_mask") lowering(HostFfi kernel(Lengths));
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,19 +111,7 @@ impl Tensor {
     }
 }
 
-fn reduce<T: Number>(values: impl Iterator<Item = T>, mean: bool) -> T {
-    if !mean {
-        return values.fold(T::zero(), T::add);
-    }
-    if T::DTYPE.is_int() {
-        let (sum, n) = values.fold((0i128, 0i128), |(s, n), v| (s + v.integer(), n + 1));
-        T::from_integer(sum / n.max(1))
-    } else {
-        let (sum, n) = values.fold((0.0, 0usize), |(s, n), v| (s + v.to_f64(), n + 1));
-        T::from_f64(sum / n.max(1) as f64)
-    }
-}
-
+use rivet_kernels::mask::reduce;
 impl<T: TensorElement> Eager<&[&Tensor], (T, PaddingSide)> for primitives::PadSequence {
     type Output = (Tensor, Tensor);
 

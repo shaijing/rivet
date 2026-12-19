@@ -313,6 +313,7 @@ fn host_registry_and_dispatch_agree_for_every_direct_op() {
     let mut entries = HashMap::new();
     let mut symbols = HashSet::new();
     for entry in HostFfiRegistration::all() {
+        assert!(!entry.kernel.is_empty());
         assert!(entries.insert(entry.id, entry.target).is_none());
         assert!(symbols.insert(entry.target));
         assert_eq!(entry.target, format!("rivet_host_{}_v1", entry.id.name()));

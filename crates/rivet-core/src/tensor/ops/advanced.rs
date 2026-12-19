@@ -13,18 +13,18 @@ crate::tensor::ops::define_ops! { Advanced;
     94: SwapDims => Tensor::swap_dims, View, Fixed(1) -> Tensor [a, b] => view, NoKernel jvp(Linear) ir(TwoAxes "rivet.swap_dims") lowering(StableHlo, cpu);
     95: SqueezeDims => Tensor::squeeze_dims, View, Fixed(1) -> Tensor [dims] => view, NoKernel jvp(Linear) ir(SignedDims "rivet.squeeze_dims") lowering(StableHlo, cpu);
     96: UnsqueezeDims => Tensor::unsqueeze_dims, View, Fixed(1) -> Tensor [dims] => view, NoKernel jvp(Linear) ir(SignedDims "rivet.unsqueeze_dims") lowering(StableHlo, cpu);
-    97: SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve, Structured jvp(Custom) jet(Linear) ir(Slice "rivet.slice_assign") lowering(HostFfi);
-    98: SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve, Structured jvp(Custom) jet(Linear) ir(SliceFill "rivet.slice_fill") lowering(HostFfi);
-    99: Take => Tensor::take, Composite, Fixed(2) -> Tensor [dim] => indexing, NoKernel jvp(Custom) jet(Linear) ir(Axis "rivet.take") lowering(HostFfi);
-    100: GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing, Structured jvp(Custom) jet(Linear) ir(Plain "rivet.gather_nd") lowering(HostFfi);
-    101: ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing, Structured jvp(Custom) jet(Linear) ir(ScatterNd "rivet.scatter_nd") lowering(HostFfi);
-    102: SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured jvp(Custom) jet(Linear) ir(Axis "rivet.select_assign") lowering(HostFfi);
+    97: SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve, Structured jvp(Custom) jet(Linear) ir(Slice "rivet.slice_assign") lowering(HostFfi kernel(Indexing));
+    98: SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve, Structured jvp(Custom) jet(Linear) ir(SliceFill "rivet.slice_fill") lowering(HostFfi kernel(Indexing));
+    99: Take => Tensor::take, Composite, Fixed(2) -> Tensor [dim] => indexing, NoKernel jvp(Custom) jet(Linear) ir(Axis "rivet.take") lowering(HostFfi kernel(Indexing));
+    100: GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing, Structured jvp(Custom) jet(Linear) ir(Plain "rivet.gather_nd") lowering(HostFfi kernel(Indexing));
+    101: ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing, Structured jvp(Custom) jet(Linear) ir(ScatterNd "rivet.scatter_nd") lowering(HostFfi kernel(Indexing));
+    102: SelectAssign => Tensor::select_assign, Kernel, Fixed(3) -> Tensor [dim] => indexing, Structured jvp(Custom) jet(Linear) ir(Axis "rivet.select_assign") lowering(HostFfi kernel(Indexing));
     103: RepeatDim => Tensor::repeat_dim, Composite, Fixed(1) -> Tensor [dim, times] => view, NoKernel jvp(Linear) ir(RepeatDim "rivet.repeat_dim") lowering(Decomposition, cpu);
     104: RepeatInterleave => Tensor::repeat_interleave, Composite, Fixed(1) -> Tensor [repeats, dim] => view, NoKernel jvp(Linear) ir(Split "rivet.repeat_interleave") lowering(Decomposition, cpu);
     105: IterDim => Tensor::iter_dim, View, Fixed(1) -> Iterator [dim] => view, NoKernel jvp(Composite);
     107: RollDims => Tensor::roll_dims, Composite, Fixed(1) -> Tensor [shifts, dims] => preserve, NoKernel jvp(Linear) ir(RollDims "rivet.roll_dims") lowering(Decomposition, cpu);
-    108: AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing, NoKernel jvp(Custom) jet(Linear) ir(Advanced "rivet.advanced_index") lowering(HostFfi);
-    281: RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view, Structured jvp(Custom) jet(Linear) ir(Axis "rivet.repeat_interleave_counts") lowering(HostFfi);
+    108: AdvancedIndex => Tensor::advanced_index, Composite, Variadic(1) -> Tensor [indices] => indexing, NoKernel jvp(Custom) jet(Linear) ir(Advanced "rivet.advanced_index") lowering(HostFfi kernel(Indexing));
+    281: RepeatInterleaveCounts => Tensor::repeat_interleave_counts, Kernel, Fixed(2) -> Tensor [dim] => view, Structured jvp(Custom) jet(Linear) ir(Axis "rivet.repeat_interleave_counts") lowering(HostFfi kernel(Indexing));
 }
 
 /// Mix basic slice components with broadcastable integer tensor coordinates.

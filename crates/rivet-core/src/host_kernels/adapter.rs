@@ -70,3 +70,37 @@ impl<'a> HostInput<'a> {
 
 /// A newly allocated contiguous output and its logical shape.
 pub(super) type HostOutput = (HostStorage, crate::Shape);
+
+/// Adapt strided reference inputs to the same single-output kernel used by
+/// PJRT. The custom call itself already has dense inputs and bypasses this.
+pub(super) fn dense(
+    id: OpId,
+    xs: &[&Tensor],
+    params: &crate::OpParams,
+    spec: crate::TensorSpec,
+) -> Result<Tensor> {
+    use crate::backend::xla::dense::{Input, Output, run};
+    let host = xs
+        .iter()
+        .map(|x| x.host_buffer())
+        .collect::<Result<Vec<_>>>()?;
+    let inputs = xs
+        .iter()
+        .zip(&host)
+        .map(|(x, b)| Input {
+            spec: x.spec(),
+            data: b.storage().as_ref(),
+        })
+        .collect::<Vec<_>>();
+    let mut data = super::zeros(&spec.shape, spec.dtype)?;
+    run(
+        id,
+        params,
+        &inputs,
+        &mut [Output {
+            dims: spec.dims(),
+            data: data.as_mut(),
+        }],
+    )?;
+    host_output((data, spec.shape))
+}

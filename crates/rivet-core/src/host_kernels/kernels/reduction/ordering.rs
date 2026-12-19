@@ -8,7 +8,6 @@ use crate::tensor::ValidatedValues;
 use crate::tensor::ops::element::ReduceElement;
 use crate::tensor::ops::{Order, Outputs};
 use crate::{Error, LayoutRef, Result, StridedIndex};
-use std::cmp::Ordering;
 
 host_kernels! { KERNELS;
     ALL => [
@@ -71,20 +70,7 @@ impl OrderingOps for HostStorage {
     }
 }
 
-// Only NaNs are unordered for Rivet's numeric dtypes. Keep them last in
-// either direction. The caller breaks ties by original position.
-#[inline]
-pub(super) fn compare<T: PartialOrd>(a: T, b: T, descending: bool) -> Ordering {
-    match a.partial_cmp(&b) {
-        Some(order) if descending => order.reverse(),
-        Some(order) => order,
-        None => a
-            .partial_cmp(&a)
-            .is_none()
-            .cmp(&b.partial_cmp(&b).is_none()),
-    }
-}
-
+pub(super) use rivet_kernels::ordering::compare;
 fn scratch(width: usize) -> Result<Vec<usize>> {
     let mut order = Vec::new();
     order
@@ -97,88 +83,14 @@ fn scratch(width: usize) -> Result<Vec<usize>> {
     Ok(order)
 }
 
-// Keep the least desirable selected index at the root. The comparator
-// includes position, so a later tied candidate never displaces an earlier one.
-fn sift_down(heap: &mut [usize], mut parent: usize, cmp: &impl Fn(&usize, &usize) -> Ordering) {
-    loop {
-        let mut child = 2 * parent + 1;
-        if child >= heap.len() {
-            return;
-        }
-        if child + 1 < heap.len() && cmp(&heap[child], &heap[child + 1]).is_lt() {
-            child += 1;
-        }
-        if !cmp(&heap[parent], &heap[child]).is_lt() {
-            return;
-        }
-        heap.swap(child, parent);
-        parent = child;
-    }
-}
-
-fn select_prefix(
-    positions: &mut [usize],
-    width: usize,
-    k: usize,
-    cmp: impl Fn(&usize, &usize) -> Ordering,
-) -> &mut [usize] {
-    if positions.len() < width {
-        for (index, slot) in positions.iter_mut().enumerate() {
-            *slot = index;
-        }
-        for parent in (0..k / 2).rev() {
-            sift_down(positions, parent, &cmp);
-        }
-        for index in k..width {
-            if cmp(&index, &positions[0]).is_lt() {
-                positions[0] = index;
-                sift_down(positions, 0, &cmp);
-            }
-        }
-    } else if k < width {
-        // The previous row left a permutation of all positions.
-        positions.select_nth_unstable_by(k, cmp);
-    }
-    &mut positions[..k]
-}
-
+use rivet_kernels::ordering::select_prefix;
 fn filled<T: Copy>(count: usize, value: T) -> Result<AlignedBuffer<T>> {
     let mut buffer = AlignedBufferBuilder::new(count)?;
     buffer.extend_repeated(value, count)?;
     buffer.finish().map_err(Into::into)
 }
 
-// A quantile interpolates between values, so it has no source index.
-// Partition once and find the least value on the high side when needed.
-fn quantile<T: ReduceElement + PartialOrd>(
-    positions: &mut [usize],
-    value: impl Fn(usize) -> T,
-    q: f64,
-) -> f64 {
-    let width = positions.len();
-    if width == 0 {
-        return value(0).to_f64();
-    } // Broadcast lane.
-    if (0..width).any(|i| value(i).is_nan()) {
-        return f64::NAN;
-    }
-    let rank = q * (width - 1) as f64;
-    let lower = (rank as usize).min(width - 1);
-    let cmp = |&i: &usize, &j: &usize| compare(value(i), value(j), false);
-    let (_, mid, upper) = positions.select_nth_unstable_by(lower, cmp);
-    let a = value(*mid).to_f64();
-    let weight = rank.fract();
-    if weight == 0.0 || upper.is_empty() {
-        return a;
-    }
-    let b = value(*upper.iter().min_by(|a, b| cmp(a, b)).expect("nonempty")).to_f64();
-    if a == b {
-        a
-    } else {
-        (1.0 - weight) * a + weight * b
-    }
-}
-
+use rivet_kernels::ordering::quantile;
 fn extreme<T: ReduceElement>(
     width: usize,
     value: impl Fn(usize) -> T,

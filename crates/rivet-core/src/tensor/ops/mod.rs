@@ -4,7 +4,7 @@ pub(super) mod access;
 mod advanced;
 mod basic;
 pub(super) mod construction;
-mod contractions;
+pub(crate) mod contractions;
 mod convert;
 mod counts;
 pub(crate) mod definition;

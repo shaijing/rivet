@@ -10,26 +10,19 @@ host_kernels! { KERNELS;
     ALL => [
         MaxPool2d: Structured(|xs, OpParams::MaxPool { options }, _shape|
             adapter::pool(xs[0], *options, None)),
-        AdaptiveMaxPool2d: Structured(|xs, OpParams::Size2d { size, layout }, _shape|
-            adapter::adaptive(xs[0], *size, *layout, false)),
-        Interpolate1d: Structured(|xs, OpParams::Resize1d { size, options }, _shape|
-            adapter::resize1d(xs[0], *size, *options)),
-        Interpolate2d: Structured(|xs, OpParams::Resize2d { size, options }, _shape|
-            adapter::resize(xs[0], *size, *options)),
-        Fold: Structured(|xs, OpParams::Fold { dim, step, .. }, shape|
-            adapter::fold(xs[0], *dim, shape()?, *step)),
-        Fold2d: Structured(|xs, OpParams::Fold2d { output_size, kernel_size, options }, _shape|
-            adapter::fold2d(xs[0], *output_size, *kernel_size, *options)),
+        AdaptiveMaxPool2d: Structured(Dense OpParams::Size2d { .. }),
+        Interpolate1d: Structured(Dense OpParams::Resize1d { .. }),
+        Interpolate2d: Structured(Dense OpParams::Resize2d { .. }),
+        Fold: Structured(Dense OpParams::Fold { .. }),
+        Fold2d: Structured(Dense OpParams::Fold2d { .. }),
         UpsampleNearest1d: Composite,
         UpsampleNearest2d: Composite,
     ],
     FLOATS => [
         AvgPool2d: Structured(|xs, OpParams::AvgPool { options, count_include_pad }, _shape|
             adapter::pool(xs[0], *options, Some(*count_include_pad))),
-        AdaptiveAvgPool2d: Structured(|xs, OpParams::Size2d { size, layout }, _shape|
-            adapter::adaptive(xs[0], *size, *layout, true)),
-        GridSample2d: Structured(|xs, OpParams::Grid { options }, _shape|
-            adapter::grid(xs[0], xs[1], *options)),
+        AdaptiveAvgPool2d: Structured(Dense OpParams::Size2d { .. }),
+        GridSample2d: Structured(Dense OpParams::Grid { .. }),
         Conv1d: Structured(|xs, OpParams::Conv1d { options }, _shape|
             adapter::conv1d(xs[0], xs[1], xs.get(2).copied(), *options, false)),
         Conv2d: Structured(|xs, OpParams::Conv2d { options }, _shape|
@@ -83,31 +76,11 @@ macro_rules! floats {
 }
 
 mod conv;
-mod resize;
-pub(crate) use conv::{conv, fold, fold_image};
-pub(crate) use resize::{grid, resize};
+
+pub(crate) use conv::conv;
 
 fn invalid(op: &'static str, reason: &'static str) -> Error {
     Error::InvalidArgument { op, reason }
-}
-
-// Compute geometry once per axis, shared by every batch, channel and
-// orthogonal coordinate. The table contains no image samples.
-fn axis_table<T>(x: HostInput<'_>, size: usize, compute: impl Fn(usize) -> T) -> Result<Vec<T>> {
-    if x.layout.elem_count() == 0 {
-        return Ok(Vec::new());
-    }
-    let layout =
-        std::alloc::Layout::array::<T>(size).map_err(|_| Error::ShapeElementCountOverflow)?;
-    let mut table = Vec::new();
-    table
-        .try_reserve_exact(size)
-        .map_err(|_| Error::AllocationFailed {
-            bytes: layout.size(),
-            alignment: layout.align(),
-        })?;
-    table.extend((0..size).map(compute));
-    Ok(table)
 }
 
 /// Read four logical axes from a tensor with arbitrary nonnegative strides.
@@ -216,31 +189,6 @@ pub(crate) fn pool(
         start.saturating_sub(pad)..end
     };
     pool_windows(x, output, options.layout, average.is_some(), divisor, range)
-}
-
-pub(crate) fn adaptive(
-    x: HostInput<'_>,
-    output: [usize; 2],
-    layout: SpatialLayout,
-    avg: bool,
-) -> Result<HostOutput> {
-    if output.contains(&0) {
-        return Err(invalid("adaptive_pool2d", "output size must be positive"));
-    }
-    let range = |axis: usize, i: usize| {
-        let size = x.layout.dims()[axis + 2] as u128;
-        let count = output[axis] as u128;
-        let start = i as u128 * size / count;
-        let end = ((i as u128 + 1) * size).div_ceil(count);
-        start as usize..end as usize
-    };
-    let ranges = [
-        axis_table(x, output[0], |i| range(0, i))?,
-        axis_table(x, output[1], |i| range(1, i))?,
-    ];
-    pool_windows(x, output, layout, avg, None, |axis, i| {
-        ranges[axis][i].clone()
-    })
 }
 
 fn pool_windows(

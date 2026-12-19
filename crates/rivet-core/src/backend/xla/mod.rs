@@ -4,6 +4,7 @@ mod buffer;
 pub mod cache;
 #[cfg(feature = "cuda-13")]
 mod cuda;
+pub(crate) mod dense;
 mod diagnostic;
 mod host_ffi;
 pub use host_ffi::HostFfiRegistration;

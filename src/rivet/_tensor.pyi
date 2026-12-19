@@ -586,6 +586,7 @@ class _LoweringPlan(TypedDict):
 
 class _OpInfo(_OpSchema):
     host_ffi_target: str | None
+    host_kernel: str | None
     shared_dtypes: list[str]
     lowering_rule: _LoweringRule | None
     name: _OpId

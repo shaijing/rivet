@@ -318,12 +318,34 @@ pub(crate) fn structured<T: ExtendedFloat>(
             options.unit_diagonal,
         );
     }
-    let mut out = seed(if symmetric { None } else { Some(b) }, count, 1.0)?;
-    if count == 0 {
-        return Ok(out);
+    let mut out = seed(None, count, 0.)?;
+    structured_into(a, b, options, solve, symmetric, out.as_mut_slice())?;
+    Ok(out)
+}
+
+pub(crate) fn structured_into<T: ExtendedFloat>(
+    a: Input<'_, T>,
+    b: Input<'_, T>,
+    options: TriangularOptions,
+    solve: bool,
+    symmetric: bool,
+    out: &mut [T],
+) -> Result<()> {
+    let (rows, cols, n) = structured_shape(a, b, options.side)?;
+    let count = rows.checked_mul(cols).ok_or(Error::StorageOutOfBounds)?;
+    if count != out.len() {
+        return Err(Error::StorageOutOfBounds);
     }
-    if T::native_structured(out.as_mut_slice(), a, b, options, solve, symmetric) {
-        return Ok(out);
+    if !symmetric {
+        for (dst, i) in out.iter_mut().zip(b.layout.strided_index()) {
+            *dst = b.values[i];
+        }
+    }
+    if count == 0 {
+        return Ok(());
+    }
+    if T::native_structured(out, a, b, options, solve, symmetric) {
+        return Ok(());
     }
     let upper = options.upper ^ options.transpose;
     let read = |r, c| {
@@ -342,7 +364,7 @@ pub(crate) fn structured<T: ExtendedFloat>(
             a.layout
         };
         super::batch_solve::solve_triangular_blocks(
-            out.as_mut_slice(),
+            out,
             Input::new(a.values, layout)?,
             rows,
             cols,
@@ -350,7 +372,7 @@ pub(crate) fn structured<T: ExtendedFloat>(
             upper,
             options.unit_diagonal,
         );
-        return Ok(out);
+        return Ok(());
     }
     for row in 0..rows {
         for col in 0..cols {
@@ -383,10 +405,10 @@ pub(crate) fn structured<T: ExtendedFloat>(
                 };
                 sum = sum + value * rhs;
             }
-            out.as_mut_slice()[row * cols + col] = sum;
+            out[row * cols + col] = sum;
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 pub(crate) fn matmul_into<T: LinearFloat>(

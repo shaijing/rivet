@@ -25,6 +25,10 @@ fn info<'py>(py: Python<'py>, entry: rivet_core::OpInfo) -> PyResult<Bound<'py, 
         def.lowering.and_then(|r| r.host_ffi).map(|h| h.target),
     )?;
     row.set_item(
+        "host_kernel",
+        def.lowering.and_then(|r| r.host_ffi).map(|h| h.kernel),
+    )?;
+    row.set_item(
         "shared_dtypes",
         def.lowering
             .map_or(&[][..], |r| r.shared_dtypes)

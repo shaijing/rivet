@@ -10,8 +10,8 @@ Rust crate nor the Python extension needs JAX. See the
 
 CPU FFI handlers check dtype, extents and alignment before borrowing
 `BufferRef` inputs. They initialize outputs before exposing `BufferMut`.
-TRSM and LAPACK write directly into PJRT output buffers. The generic
-Host FFI replay path still stages tensors in host scratch storage.
+TRSM, LAPACK and generic Host FFI handlers write directly into PJRT
+output buffers. Individual kernels may allocate numerical workspace.
 
 The first build downloads the native Ryft archive. For an offline build set
 `RYFT_XLA_SYS_ARCHIVE` to the matching archive before invoking Cargo.
@@ -292,9 +292,10 @@ For example, CPU export of `topk` emits `rivet_host_topk_v1`. The target
 identifies the operation and the `params` attribute carries its typed
 options. Re-export modules that used the previous generic callback.
 The handler checks input arity, dispatch policy and inferred output
-metadata, runs the Rust implementation on host scratch storage, then
-checks actual output shapes and dtypes before copying into PJRT buffers.
-Dynamic output sizes are checked against the actual results.
+metadata. It rejects overlapping writable buffers before passing borrowed
+slices to the registered adapter. Dynamic kernels check their result
+lengths against the supplied output extents. See the
+[kernel audit](../rivet-kernels/README.md) for registration and ownership.
 
 ## Vendor FFI
 
