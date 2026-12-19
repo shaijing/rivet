@@ -439,7 +439,12 @@ pub fn scan<I: LoopValue, X: LoopValue, Y: LoopValue>(
     ))
 }
 
-fn vectorized(c: &Control, xs: &[Tensor], size: usize) -> Result<Vec<Tensor>> {
+fn vectorized(
+    c: &Control,
+    xs: &[Tensor],
+    size: usize,
+    shared_predicate: bool,
+) -> Result<Vec<Tensor>> {
     let (carry, a, b) = c.split(xs);
     let mapped = |r: &Region, v: &[Tensor], caps: &[Tensor]| {
         crate::vmap_with_options(
@@ -451,32 +456,80 @@ fn vectorized(c: &Control, xs: &[Tensor], size: usize) -> Result<Vec<Tensor>> {
             },
         )
     };
-    let select = |p: &Tensor, x: &[Tensor], y: &[Tensor]| {
-        x.iter()
-            .zip(y)
-            .map(|(a, b)| {
-                let mut shape = vec![1; a.rank()];
-                shape[0] = size;
-                p.reshape(shape)?.broadcast_as(a.shape())?.where_cond(a, b)
+    let mask = |p: &Tensor, x: &Tensor| {
+        let mut shape = vec![1; x.rank()];
+        shape[0] = size;
+        p.reshape(shape)?.broadcast_as(x.shape())
+    };
+    // Select on the inputs as well as the results. A zero cotangent
+    // through an inactive sqrt or division can otherwise become NaN
+    // before it reaches a shared input in reverse mode.
+    let guarded = |p: &Tensor, values: &[Tensor], positive: bool| {
+        values
+            .iter()
+            .map(|x| {
+                if !x.dtype().is_float() {
+                    return Ok(x.clone());
+                }
+                let m = mask(p, x)?;
+                let zero = x.zeros_like()?;
+                if positive {
+                    m.where_cond(x, &zero)
+                } else {
+                    m.where_cond(&zero, x)
+                }
             })
             .collect::<Result<Vec<_>>>()
     };
+    let select = |p: &Tensor, x: &[Tensor], y: &[Tensor]| {
+        x.iter()
+            .zip(y)
+            .map(|(a, b)| mask(p, a)?.where_cond(a, b))
+            .collect::<Result<Vec<_>>>()
+    };
     if matches!(c.kind, RegionPrimitive::Cond) {
-        return select(&carry[0], &mapped(&c.a, &[], a)?, &mapped(&c.b, &[], b)?);
+        if shared_predicate {
+            return cond(&carry[0], || mapped(&c.a, &[], a), || mapped(&c.b, &[], b));
+        }
+        let lhs = guarded(&carry[0], a, true)?;
+        let rhs = guarded(&carry[0], b, false)?;
+        return select(
+            &carry[0],
+            &mapped(&c.a, &[], &lhs)?,
+            &mapped(&c.b, &[], &rhs)?,
+        );
     }
-    loop_flat(
-        carry,
+    if matches!(c.kind, RegionPrimitive::Scan { .. }) {
+        return loop_flat(
+            carry,
+            c.kind,
+            c.checkpoint,
+            |v| mapped(&c.a, v, a)?.remove(0).any(),
+            |v| mapped(&c.b, v, b),
+        );
+    }
+    // Carry the active mask so each predicate evaluation serves both
+    // the global termination test and the per-lane state selection.
+    let n = carry.len();
+    let mut init = carry.to_vec();
+    init.push(mapped(&c.a, carry, a)?.remove(0));
+    let mut out = loop_flat(
+        &init,
         c.kind,
         c.checkpoint,
-        |v| mapped(&c.a, v, a)?.remove(0).any(),
+        |v| v[n].any(),
         |v| {
-            let next = mapped(&c.b, v, b)?;
-            if matches!(c.kind, RegionPrimitive::Scan { .. }) {
-                return Ok(next);
-            }
-            select(&mapped(&c.a, v, a)?.remove(0), &next, v)
+            let state = guarded(&v[n], &v[..n], true)?;
+            let captures = guarded(&v[n], b, true)?;
+            let next = mapped(&c.b, &state, &captures)?;
+            let mut merged = select(&v[n], &next, &v[..n])?;
+            let active = mapped(&c.a, &merged, a)?.remove(0);
+            merged.push(active);
+            Ok(merged)
         },
-    )
+    )?;
+    out.pop();
+    Ok(out)
 }
 
 // Execute a mapped region with independent lane predicates. Inactive
@@ -495,25 +548,29 @@ pub(crate) fn batch(c: &Arc<Control>, xs: &[Tensor]) -> Result<Vec<Tensor>> {
             }
         }
         let size = mapped[0].dims()[0];
+        let shared_predicate = matches!(c.kind, RegionPrimitive::Cond) && dims[0].is_none();
         if size > 0
-            && c.a.program.can_vectorize(false)
+            && c.a.program.can_vectorize(shared_predicate)
             && c.b
                 .program
-                .can_vectorize(matches!(c.kind, RegionPrimitive::Scan { .. }))
+                .can_vectorize(shared_predicate || matches!(c.kind, RegionPrimitive::Scan { .. }))
         {
             let mut lanes = mapped.iter();
             let args = values
                 .iter()
                 .zip(&dims)
-                .map(|(x, d)| {
-                    if d.is_some() {
+                .enumerate()
+                .map(|(i, (x, d))| {
+                    if shared_predicate && i == 0 {
+                        Ok(x.clone())
+                    } else if d.is_some() {
                         Ok(lanes.next().unwrap().clone())
                     } else {
                         x.broadcast_left([size])
                     }
                 })
                 .collect::<Result<Vec<_>>>()?;
-            return vectorized(c, &args, size);
+            return vectorized(c, &args, size, shared_predicate);
         }
         scan(
             |_, lane: &Vec<Tensor>| {

@@ -93,14 +93,32 @@ recompute them from the initial state instead. This saves tape space but
 can take quadratic time in the number of iterations. For a `scan` or a
 statically bounded `fori_loop`, a positive `unroll` factor groups several
 steps in one loop body and handles the remaining steps separately.
-The default tape skips unchanged leaves and write-only history buffers.
-For example, saving a length-N scalar history takes linear space.
+A single group, including a fully unrolled scan, lowers directly into
+the enclosing block. A partially unrolled loop keeps a back edge for
+multiple groups. The remainder follows the loop.
 
-Under `vmap`, simple elementwise branches can evaluate both alternatives
-and select by lane. A batched while loop can advance until all lanes stop,
-keeping the previous carry in lanes that already finished. Checked branches
-and other bodies outside the vectorized subset use a device-side scan over
-lanes so errors in inactive paths stay invisible.
+JVP and Jet append one coefficient per floating carry leaf and degree.
+Integer indices, masks and RNG states travel only in the primal carry.
+VJP traverses completed iterations in reverse and accumulates gradients
+of captured values as well as the initial carry.
+
+The default tape saves changing inputs needed by the body pullback.
+A backward dependency pass through the body keeps indices, masks and
+nonlinear coefficients. It skips write-only history buffers and linear
+updates whose outputs never feed a coefficient or a runtime check.
+For instance, a loop that repeatedly doubles a tensor needs no carry
+history. Unknown operations and nested regions conservatively retain
+their operands. When the pullback needs no history, checkpointing also
+skips prefix recomputation.
+
+Under `vmap`, a shared predicate can select a single branch for the
+whole batch. For independent predicates, simple elementwise branches
+can evaluate both alternatives and select by lane. A batched while loop
+carries an active mask and keeps the previous state in lanes that already
+finished. Masking floating inputs as well as outputs prevents invalid
+derivatives in inactive lanes from contaminating the pullback.
+Divergent checked branches and bodies outside the vectorized subset use
+a device-side scan over lanes to preserve error behavior.
 
 ```python
 def grow(x, limit):

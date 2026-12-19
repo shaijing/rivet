@@ -2,13 +2,29 @@
 //! the primal carry. Transposition runs a second, reversed device loop.
 use super::*;
 use crate::{
-    LoopBound, LoopOptions, TransformKind, cond, fori_loop,
+    LoopBound, LoopOptions, TensorSpec, TransformKind, cond, fori_loop,
     ir::control::{Control, Region, RegionPrimitive},
     tensor::control::{history, lane, loop_flat, scalar, write},
 };
 use std::sync::Arc;
 
 type Values = Vec<Tensor>;
+
+// Derivative rows contain only floating leaves. Keep the mapping stable
+// even when counters and masks are interspersed with differentiable state.
+fn float_slots(specs: &[TensorSpec]) -> Vec<usize> {
+    specs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| s.dtype.is_float().then_some(i))
+        .collect()
+}
+fn float_index(values: &[Tensor], slot: usize) -> usize {
+    values[..slot]
+        .iter()
+        .filter(|x| x.dtype().is_float())
+        .count()
+}
 
 pub(crate) fn apply(c: &Arc<Control>, xs: &[Tensor], frame: TransformFrame) -> Result<Values> {
     let order = Context::jet_order();
@@ -39,21 +55,26 @@ pub(crate) fn apply(c: &Arc<Control>, xs: &[Tensor], frame: TransformFrame) -> R
         })
         .collect::<Vec<_>>();
     let out = Context::with_parent(|| forward(c, &primal, &directions, jet))?;
-    let n = out.len() / (k + 1);
+    let n = c.b.signature.outputs.len();
+    let floats = float_slots(&c.b.signature.outputs);
+    let width = floats.len();
     (0..n)
         .map(|i| {
             let y = out[i].clone();
             if !y.dtype().is_float() {
                 return Ok(y);
             }
+            let column = floats.binary_search(&i).expect("floating output");
             if jet {
                 jet::lift(
                     y,
-                    (1..=k).map(|j| (j, out[j * n + i].clone())).collect(),
+                    (1..=k)
+                        .map(|j| (j, out[n + (j - 1) * width + column].clone()))
+                        .collect(),
                     frame,
                 )
             } else {
-                y.lift_ad(frame, Tangent::Value(out[n + i].clone()))
+                y.lift_ad(frame, Tangent::Value(out[n + column].clone()))
             }
         })
         .collect()
@@ -68,6 +89,7 @@ fn forward(
     let (carry, a, b) = c.split(xs);
     let n = carry.len();
     let k = dirs.len();
+    let floats = float_slots(&c.b.signature.outputs);
     let run = |r: &Region, cap: &[Tensor], start: usize, aug: &[Tensor]| {
         let m = r.arity;
         let args = [&aug[..m], cap].concat();
@@ -81,7 +103,12 @@ fn forward(
                     }
                     let term = |j: usize| {
                         if i < m {
-                            Some(aug[(j + 1) * m + i].clone())
+                            Some(
+                                aug[m
+                                    + j * floats.len()
+                                    + floats.binary_search(&i).expect("floating carry")]
+                                .clone(),
+                            )
                         } else {
                             dirs[j][start + i - m].clone()
                         }
@@ -104,7 +131,8 @@ fn forward(
                 .map(|y| y.primal().cloned())
                 .collect::<Result<Values>>()?;
             for j in 1..=k {
-                for (i, y) in outputs.iter().enumerate() {
+                for &i in &floats {
+                    let y = &outputs[i];
                     let d = if jet_mode {
                         jet::split(y, frame).1.entries().get(&j).cloned()
                     } else if let Tangent::Value(v) = y.split_ad(frame).1 {
@@ -138,7 +166,8 @@ fn forward(
     }
     let mut state = carry.to_vec();
     for row in dirs {
-        for (x, d) in carry.iter().zip(row) {
+        for &i in &floats {
+            let (x, d) = (&carry[i], &row[i]);
             state.push(match d {
                 Some(d) => d.clone(),
                 None => x.zeros_like()?,
@@ -158,8 +187,9 @@ struct Residuals {
     steps: Tensor,
     // Only changing carries are saved. Invariants stay as explicit inputs.
     tape: Vec<(usize, Tensor)>,
+    rematerialize: bool,
 }
-fn record(c: &Control, xs: &[Tensor]) -> Result<(Values, Option<Residuals>)> {
+fn record(c: &Arc<Control>, xs: &[Tensor]) -> Result<(Values, Option<Residuals>)> {
     let (init, a, b) = c.split(xs);
     let limit = match c.kind {
         RegionPrimitive::While {
@@ -174,17 +204,33 @@ fn record(c: &Control, xs: &[Tensor]) -> Result<(Values, Option<Residuals>)> {
     };
     let n = init.len();
     let device = xs[0].device();
+    // The first body invocation always sees the initial state.
+    let slots = if limit <= 1 {
+        vec![]
+    } else {
+        c.b.program.residual_slots(n)
+    };
+    let rematerialize = c.checkpoint && !slots.is_empty();
+    let saved = if rematerialize { vec![] } else { slots };
+    // A scan's trip count is static. Without a tape there is no need
+    // to augment the forward carry with a second induction variable.
+    if saved.is_empty()
+        && let RegionPrimitive::Scan { length } = c.kind
+    {
+        return Ok((
+            c.bind(xs)?,
+            Some(Residuals {
+                steps: scalar(length as i64, device)?,
+                tape: vec![],
+                rematerialize,
+            }),
+        ));
+    }
     let one = scalar(1, device)?;
     let mut state = init.to_vec();
     state.push(scalar(0, device)?);
-    let mut saved = vec![];
-    if !c.checkpoint && limit != 0 {
-        for (i, x) in init.iter().enumerate() {
-            if c.b.program.needs_residual(i) {
-                saved.push(i);
-                state.push(history(limit, x.spec())?);
-            }
-        }
+    for &i in &saved {
+        state.push(history(limit, init[i].spec())?);
     }
     let mut result = loop_flat(
         &state,
@@ -202,7 +248,14 @@ fn record(c: &Control, xs: &[Tensor]) -> Result<(Values, Option<Residuals>)> {
     )?;
     let tape = saved.into_iter().zip(result.drain(n + 1..)).collect();
     let steps = result.pop().unwrap();
-    Ok((result, Some(Residuals { steps, tape })))
+    Ok((
+        result,
+        Some(Residuals {
+            steps,
+            tape,
+            rematerialize,
+        }),
+    ))
 }
 
 fn linearize_region(
@@ -218,12 +271,14 @@ fn linearize_region(
     let residuals = Arc::new(residuals);
     let xs = Arc::new(xs);
     let count = ys.len();
+    let floats = float_slots(&c.b.signature.outputs);
     ys.into_iter()
         .enumerate()
         .map(|(output, y)| {
             if !y.dtype().is_float() {
                 return Ok(y);
             }
+            let column = floats.binary_search(&output).expect("floating output");
             let mut dy = Tangent::Zero;
             for (input, d) in tangents.iter().enumerate() {
                 if matches!(d, Tangent::Zero) {
@@ -236,7 +291,7 @@ fn linearize_region(
                     if !transpose {
                         let mut row = vec![None; values.len()];
                         row[input] = Some(v.clone());
-                        return Ok(forward(&c, &values, &[row], false)?.remove(count + output));
+                        return Ok(forward(&c, &values, &[row], false)?.remove(count + column));
                     }
                     reverse(&c, &values, residuals.as_ref().as_ref(), input, output, v)
                 })?;
@@ -276,22 +331,7 @@ fn pull(r: &Region, args: &[Tensor], ct: &[Tensor]) -> Result<Values> {
         },
         &floats,
     )?;
-    let grads = back.call(
-        &ct.iter()
-            .filter(|x| x.dtype().is_float())
-            .cloned()
-            .collect(),
-    )?;
-    let mut it = grads.into_iter();
-    args.iter()
-        .map(|x| {
-            if x.dtype().is_float() {
-                Ok(it.next().unwrap())
-            } else {
-                x.zeros_like()
-            }
-        })
-        .collect()
+    back.call(&ct.to_vec())
 }
 
 fn reverse(
@@ -304,27 +344,32 @@ fn reverse(
 ) -> Result<Tensor> {
     let (init, a, b) = c.split(xs);
     let n = init.len();
-    let mut seed =
-        c.b.signature
-            .outputs
-            .iter()
-            .map(linear::zeros)
-            .collect::<Result<Values>>()?;
-    seed[output] = v.clone();
+    let floats = float_slots(&c.b.signature.outputs);
+    let mut seed = floats
+        .iter()
+        .map(|&i| {
+            if i == output {
+                Ok(v.clone())
+            } else {
+                linear::zeros(&c.b.signature.outputs[i])
+            }
+        })
+        .collect::<Result<Values>>()?;
+    let width = seed.len();
     let zero = || xs[input].zeros_like();
     if matches!(c.kind, RegionPrimitive::Cond) {
         return cond(
             &init[0],
             || {
                 if input < n + a.len() {
-                    Ok(pull(&c.a, a, &seed)?.remove(input - n))
+                    Ok(pull(&c.a, a, &seed)?.remove(float_index(a, input - n)))
                 } else {
                     zero()
                 }
             },
             || {
                 if input >= n + a.len() {
-                    Ok(pull(&c.b, b, &seed)?.remove(input - n - a.len()))
+                    Ok(pull(&c.b, b, &seed)?.remove(float_index(b, input - n - a.len())))
                 } else {
                     zero()
                 }
@@ -340,7 +385,7 @@ fn reverse(
         RegionPrimitive::Scan { length } => LoopBound::Static(length as i64),
         RegionPrimitive::While { max_steps: Some(0) } => {
             return if input < n {
-                Ok(seed.remove(input))
+                Ok(seed.remove(float_index(init, input)))
             } else {
                 zero()
             };
@@ -359,7 +404,7 @@ fn reverse(
         ..Default::default()
     };
     let last = res.steps.sub(&scalar(1, v.device())?)?;
-    let cap = input.checked_sub(n + a.len());
+    let cap = input.checked_sub(n + a.len()).map(|i| float_index(b, i));
     if cap.is_some() {
         seed.push(zero()?);
     }
@@ -369,7 +414,7 @@ fn reverse(
         |j, ct: &Values| {
             let i = last.sub(j)?;
             let mut state = init.to_vec();
-            if c.checkpoint {
+            if res.rematerialize {
                 state = fori_loop(0, &i, |_, s: &Values| c.b.eval(s, b), &state, options)?;
             } else {
                 for (slot, tape) in &res.tape {
@@ -377,18 +422,22 @@ fn reverse(
                 }
             }
             state.extend_from_slice(b);
-            let mut grads = pull(&c.b, &state, &ct[..n])?;
+            let mut grads = pull(&c.b, &state, &ct[..width])?;
             if let Some(k) = cap {
-                let sum = ct[n].add(&grads[n + k])?;
-                grads.truncate(n);
+                let sum = ct[width].add(&grads[width + k])?;
+                grads.truncate(width);
                 grads.push(sum);
             } else {
-                grads.truncate(n);
+                grads.truncate(width);
             }
             Ok(grads)
         },
         &seed,
         options,
     )?;
-    Ok(result.remove(if cap.is_some() { n } else { input }))
+    Ok(result.remove(if cap.is_some() {
+        width
+    } else {
+        float_index(init, input)
+    }))
 }

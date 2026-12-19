@@ -292,33 +292,44 @@ impl Control {
 }
 
 impl FrozenProgram {
-    // A write-only output accumulator never contributes its previous value
-    // to the local pullback. Saving it at every step would cost O(n²).
-    pub(crate) fn needs_residual(&self, i: usize) -> bool {
-        if self.outputs[i] == i {
-            return false;
-        }
-        let mut slot = i;
-        for op in &self.steps {
-            if !op.inputs().contains(&slot) {
-                continue;
-            }
-            match op {
-                Instruction::Primitive(s)
-                    if matches!(s.params, OpParams::ScatterNd { add: false })
-                        && s.inputs[0] == slot
-                        && !s.inputs[1..].contains(&slot)
-                        && !self.outputs.contains(&slot) =>
-                {
-                    slot = s.results.start
+    // Compute primal dependencies of the local pullback once, backwards.
+    // Linear operations need only shape metadata unless their result feeds
+    // another operation's coefficient. Checked and unknown operations keep
+    // all operands, so replay cannot change a runtime check.
+    pub(crate) fn residual_slots(&self, carry: usize) -> Vec<usize> {
+        use OpId::*;
+        let mut needed = vec![false; self.specs.len()];
+        for step in self.steps.iter().rev() {
+            if let Instruction::Primitive(s) = step
+                && !s.results.clone().any(|i| needed[i])
+            {
+                match s.op {
+                    // Index and mask values determine where gradients flow.
+                    // Neither the old history nor the written row is needed.
+                    ScatterNd | DynamicSlice | GatherNd => {
+                        needed[s.inputs[1]] = true;
+                        continue;
+                    }
+                    WhereCond => {
+                        needed[s.inputs[0]] = true;
+                        continue;
+                    }
+                    Add | Sub | Neg | BroadcastAdd | BroadcastSub => continue,
+                    _ if s.op.primitive().jvp_kind == crate::JvpKind::Linear
+                        && s.inputs.iter().all(|&i| self.specs[i].dtype.is_float()) =>
+                    {
+                        continue;
+                    }
+                    _ => {}
                 }
-                _ => return true,
+            }
+            for &input in step.inputs() {
+                needed[input] = true;
             }
         }
-        self.outputs
-            .iter()
-            .enumerate()
-            .any(|(j, &out)| out == slot && (j != i || slot == i))
+        (0..carry)
+            .filter(|&i| needed[i] && self.outputs[i] != i)
+            .collect()
     }
     // Only speculate total operations on inactive lanes. A counted scan
     // always executes the same steps for all lanes, including checked writes.
@@ -332,8 +343,11 @@ impl FrozenProgram {
                 Add | Sub | Mul | Neg | Eq | Ne | Lt | Le | Gt | Ge | AddScalar | SubScalar
                 | MulScalar | LtScalar | LeScalar | GtScalar | GeScalar | EqScalar | NeScalar
                 | WhereCond | Reshape | Exp | Sqrt | Log | Minimum | Maximum | Squeeze
-                | Unsqueeze | BroadcastAs => true,
-                DynamicSlice | ScatterNd => uniform,
+                | Unsqueeze | BroadcastAs | BroadcastAdd | BroadcastSub | BroadcastMul
+                | BroadcastMinimum | BroadcastMaximum | Square | Abs | Expm1 | Log1p | Floor
+                | Ceil | Trunc | Sign | Recip | Rsqrt => true,
+                Div | BroadcastDiv => uniform || self.specs[s.inputs[0]].dtype.is_float(),
+                DynamicSlice | ScatterNd | GatherNd => uniform,
                 _ => false,
             }
         })

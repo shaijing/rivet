@@ -395,3 +395,140 @@ def test_loop_carry_signature_checked_even_without_iterations(op):
     if rv.XlaClient.cuda_device_count():
         with pytest.raises(RuntimeError, match="device"):
             run(integer(1, "cuda:0"))
+
+
+@pytest.mark.parametrize("op", ["cond", "while", "scan", "fori"])
+def test_nested_mapped_derivatives_and_portable_execution(op):
+    def scalar(x):
+        if op == "cond":
+            return rv.cond(x < 3.0, lambda: x * x, lambda: x + x)
+        if op == "while":
+            return rv.while_loop(lambda y: y < 3.0, lambda y: y * y, x, max_steps=3)
+        if op == "scan":
+            return rv.scan(lambda y, _: (y * x, None), x, length=2)[0]
+        return rv.fori_loop(0, 2, lambda i, y: y * x, x, unroll=2)
+
+    inner = rv.jit(scalar)
+    mapped = rv.vmap(inner)
+
+    def run(x, direction):
+        y, dy = rv.jvp(mapped, x, direction)
+        _, pull = rv.vjp(mapped, x)
+        _, series = rv.jet(mapped, x, [direction, None])
+        return (
+            y,
+            dy,
+            pull(direction),
+            series[1],
+            rv.vmap(lambda t: rv.grad(inner, t))(x),
+        )
+
+    if op == "cond":
+        value, first, second = [2.25, 4, 8], [3, 4, 2], [2, 2, 0]
+    elif op == "while":
+        value, first, second = [5.0625, 4, 4], [13.5, 4, 1], [27, 2, 0]
+    else:
+        value, first, second = [3.375, 8, 64], [6.75, 12, 48], [9, 12, 24]
+
+    def args(device):
+        return [
+            rv.Tensor(items, dtype="float32", device=device)
+            for items in ([1.5, 2, 4], [1, 1, 1])
+        ]
+
+    hlo = rv.make_ir(run, args("cpu")).stablehlo_ir(target="portable")
+    assert "custom_call" not in hlo
+    if op == "fori":
+        assert "stablehlo.while" not in hlo
+    clients = {"cpu": rv.XlaClient.cpu()}
+    if rv.XlaClient.cuda_device_count():
+        clients["cuda:0"] = rv.XlaClient.cuda()
+    for device, client in clients.items():
+        for call, placement in [
+            (rv.jit(run), device),
+            (client.compile_stablehlo(hlo), "cpu"),
+        ]:
+            outputs = call(*args(placement))
+            expected = [value, first, first, second, first]
+            for actual, reference in zip(outputs, expected, strict=True):
+                np.testing.assert_array_equal(actual.cpu().numpy(), reference)
+
+
+def test_vmap_shared_cond_keeps_checked_branch_lazy():
+    def run(p, xs):
+        return rv.vmap(lambda x: rv.cond(p, lambda: x + x, lambda: integer(6) / x))(xs)
+
+    x = integer([0, 2, 3])
+    pred = integer(0) < integer(1)
+    hlo = rv.make_ir(run, [pred, x]).stablehlo_ir()
+    assert "stablehlo.if" in hlo and "stablehlo.while" not in hlo
+    compiled = rv.jit(run)
+    np.testing.assert_array_equal(compiled(pred, x).numpy(), [0, 4, 6])
+    with pytest.raises(RuntimeError, match="division by zero"):
+        compiled(integer(0) > integer(1), x).block_until_ready()
+
+
+def test_inactive_nan_gradients_agree_across_transform_order():
+    def branch(t):
+        return rv.cond(t > 0.0, lambda: t.sqrt(), lambda: (-t).sqrt())
+
+    def loop(t):
+        return rv.while_loop(lambda y: y > 0.0, lambda y: -y.sqrt(), t, max_steps=1)
+
+    def run(x):
+        def both(f):
+            return rv.grad(lambda v: rv.vmap(f)(v).sum(), x), rv.vmap(
+                lambda v: rv.grad(f, v)
+            )(x)
+
+        return *both(branch), *both(loop)
+
+    def inputs(device):
+        return rv.Tensor([-1.0, 1.0], dtype="float32", device=device)
+
+    hlo = rv.make_ir(run, inputs("cpu")).stablehlo_ir(target="portable")
+    clients = {"cpu": rv.XlaClient.cpu()}
+    if rv.XlaClient.cuda_device_count():
+        clients["cuda:0"] = rv.XlaClient.cuda()
+    for device, client in clients.items():
+        for results in (
+            rv.jit(run)(inputs(device)),
+            client.compile_stablehlo(hlo)(inputs("cpu")),
+        ):
+            for v, expected in zip(
+                results, [[-0.5, 0.5]] * 2 + [[1.0, -0.5]] * 2, strict=True
+            ):
+                np.testing.assert_array_equal(v.cpu().numpy(), expected)
+
+
+@pytest.mark.parametrize("checkpoint", [False, True])
+def test_scan_reverse_unroll_and_capture_pullback(checkpoint):
+    def run(x, scale):
+        def step(carry, v):
+            new = carry * scale + v
+            return new, new
+
+        return rv.scan(step, scale, x, reverse=True, unroll=2, checkpoint=checkpoint)
+
+    x = rv.Tensor([1.0, 2.0, 3.0, 4.0, 5.0], dtype="float32")
+    scale = rv.Tensor(2.0, dtype="float32")
+    one = rv.Tensor(1.0, dtype="float32")
+
+    def check(x, scale):
+        (last, history), pull = rv.vjp(run, (x, scale))
+        dx, ds = pull((one, x.ones_like()))
+        return last, history, dx, ds
+
+    last, history, dx, ds = rv.jit(check)(x, scale)
+    # Reference recurrence with both the initial state and multiplier active.
+    value, derivative = 2, 1
+    values, derivatives = [], []
+    for i in range(5, 0, -1):
+        derivative = value + 2 * derivative
+        value = value * 2 + i
+        values.append(value)
+        derivatives.append(derivative)
+    assert last.item() == value
+    np.testing.assert_array_equal(history.numpy(), values[::-1])
+    np.testing.assert_array_equal(dx.numpy(), [2, 5, 11, 23, 47])
+    assert ds.item() == derivative + sum(derivatives)

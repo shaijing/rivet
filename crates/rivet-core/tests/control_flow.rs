@@ -34,7 +34,8 @@ fn counted_ad() -> Result<()> {
         let (_, t) = jet(fun, &x, &[f(1.)?, f(0.)?])?;
         assert_eq!(t[1].to_scalar::<f32>()?, 48.);
         let g = make_ir(|v| grad(fun, &v[0]), &[x.spec().clone()])?;
-        assert!(g.stablehlo_ir()?.contains("stablehlo.while"));
+        // A single grouped iteration plus a remainder has no back edge.
+        assert!(!g.stablehlo_ir()?.contains("stablehlo.while"));
     }
     Ok(())
 }
@@ -220,5 +221,71 @@ fn nested_regions_are_typed_and_replayable() -> Result<()> {
             expected
         );
     }
+    Ok(())
+}
+
+#[test]
+fn linear_loop_needs_no_tape_or_recomputation() -> Result<()> {
+    let x = f(1.)?;
+    for checkpoint in [false, true] {
+        let fun = |v: &Tensor| {
+            fori_loop(
+                0,
+                17,
+                |_, x| x.add(x),
+                v,
+                LoopOptions {
+                    checkpoint,
+                    ..Default::default()
+                },
+            )
+        };
+        let program = make_ir(|v| grad(fun, &v[0]), &[x.spec().clone()])?;
+        let hlo = program.stablehlo_ir()?;
+        assert!(!hlo.contains("17xf32"));
+        assert!(!hlo.contains("17xi64"));
+        assert_eq!(hlo.matches("stablehlo.while").count(), 2);
+        assert_eq!(grad(fun, &x)?.to_scalar::<f32>()?, 131072.);
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_carry_coefficients_and_captured_gradient() -> Result<()> {
+    let x = f(2.)?;
+    let fun = |x: &Tensor| {
+        let init = (int(0)?, x.clone(), int(3)?, f(1.)?);
+        let out = while_loop(
+            |s| s.0.lt(&s.2),
+            |s| Ok((s.0.add(&int(1)?)?, s.1.mul(x)?, s.2.clone(), s.3.add(&s.1)?)),
+            &init,
+            Some(4),
+        )?;
+        out.1.add(&out.3)
+    };
+    // x^4 + x^3 + x^2 + x + 1
+    assert_eq!(grad(fun, &x)?.to_scalar::<f32>()?, 49.);
+    assert_eq!(jvp(fun, &x, &f(1.)?)?.1.to_scalar::<f32>()?, 49.);
+    let (_, series) = jet(fun, &x, &[f(1.)?, f(0.)?])?;
+    assert_eq!(series[1].to_scalar::<f32>()?, 62.);
+    let program = make_ir(
+        |v| jvp(fun, &v[0], &v[1]),
+        &[x.spec().clone(), x.spec().clone()],
+    )?;
+    // Four primals, two floating tangents, then captures.
+    let body = &program.regions()?[1];
+    assert_eq!(body.signature.outputs.len(), 6);
+    Ok(())
+}
+
+#[test]
+fn inactive_lanes_do_not_poison_reverse_mode() -> Result<()> {
+    let x = Tensor::from_slice(&[-1f32, 1.], 2, &Device::Cpu)?;
+    let branch = |t: &Tensor| cond(&t.gt(&f(0.)?)?, || t.sqrt(), || t.neg()?.sqrt());
+    let g = grad(|v| vmap(branch, v)?.sum_all(), &x)?;
+    assert_eq!(g.to_vec::<f32>()?, [-0.5, 0.5]);
+    let body = |t: &Tensor| while_loop(|v| v.gt(&f(0.)?), |v| v.sqrt()?.neg(), t, Some(1));
+    let g = grad(|v| vmap(body, v)?.sum_all(), &x)?;
+    assert_eq!(g.to_vec::<f32>()?, [1., -0.5]);
     Ok(())
 }

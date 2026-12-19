@@ -86,6 +86,11 @@ impl Lower<'_> {
             }
             return Ok((0..n).map(|i| ptr.deref(self.ctx).get_result(i)).collect());
         }
+        // A single static group has no back edge, including a fully
+        // unrolled scan. Emit it in the enclosing status scope.
+        if matches!(c.kind, RegionPrimitive::Scan { length: 1 }) {
+            return self.nested(&c.b, &[carry, b].concat(), target);
+        }
         // Evaluate the condition before entry and after each update. This lets
         // a checked predicate return its error even on the final false test.
         let bound = match c.kind {
@@ -96,9 +101,11 @@ impl Lower<'_> {
         let test = self.nested(&c.a, &[carry, a].concat(), target)?[0];
         let pred = self.mask(test, &[], &[])?;
         let counter = tensor(self.ctx, &[], ElementType::I64);
-        let start = self.splat(counter, 0);
         let mut init = carry.to_vec();
-        init.extend([pred, self.status.unwrap_or(zero), start]);
+        init.extend([pred, self.status.unwrap_or(zero)]);
+        if bound.is_some() {
+            init.push(self.splat(counter, 0));
+        }
         let mut checked = self.status.is_some();
         let results = self.while_op(init, |inner, v, cond| {
             let out = if cond {
@@ -116,9 +123,11 @@ impl Lower<'_> {
                 let flag = inner.nested(&c.a, &[next.as_slice(), a].concat(), target)?[0];
                 let flag = inner.mask(flag, &[], &[])?;
                 checked |= inner.status.is_some();
-                let one = inner.splat(counter, 1);
-                let count = emit!(inner, AddOp, v[n + 2], one, counter);
-                next.extend([flag, inner.status.unwrap_or(zero), count]);
+                next.extend([flag, inner.status.unwrap_or(zero)]);
+                if bound.is_some() {
+                    let one = inner.splat(counter, 1);
+                    next.push(emit!(inner, AddOp, v[n + 2], one, counter));
+                }
                 next
             };
             Ok(out)
