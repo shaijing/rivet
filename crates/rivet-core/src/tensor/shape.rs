@@ -1,15 +1,7 @@
 use crate::{Error, Result};
 
 pub(crate) fn checked_element_count(dims: &[usize]) -> Result<usize> {
-    match dims
-        .iter()
-        .try_fold(1usize, |count, &dim| count.checked_mul(dim))
-    {
-        Some(count) => Ok(count),
-        // A zero axis makes the whole product zero even if a prefix overflowed.
-        None if dims.contains(&0) => Ok(0),
-        None => Err(Error::ShapeElementCountOverflow),
-    }
+    rivet_host::checked_element_count(dims).map_err(Into::into)
 }
 
 /// The dimensions of a tensor. An empty shape represents a scalar.

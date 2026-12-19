@@ -53,6 +53,8 @@ from ._volume import VolumeSample
 
 if TYPE_CHECKING:
     from ._tensor import (
+        BufferMut,
+        BufferRef,
         ExclusiveTensor,
         FrozenProgram,
         Generator,
@@ -81,6 +83,8 @@ if TYPE_CHECKING:
     )
 else:
     from ._rivet import (
+        BufferMut,
+        BufferRef,
         ExclusiveTensor,
         FrozenProgram,
         Generator,
@@ -111,6 +115,8 @@ else:
 __all__ = [
     "AnnotatedSample",
     "ArrowDataset",
+    "BufferMut",
+    "BufferRef",
     "Compose",
     "CutMix",
     "DataLoader",

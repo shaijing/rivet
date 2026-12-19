@@ -144,6 +144,10 @@ fn host_buffer_shares_full_storage_and_packs_views() -> Result<()> {
     let retained = tensor.host_buffer()?;
     drop(host);
     assert!(retained.to_tensor(4)?.same_storage(&tensor));
+    let read = retained.as_buffer_ref::<i64>(&[2, 2])?;
+    assert_eq!(read.as_slice(), &[1, 2, 3, i64::MAX]);
+    assert!(retained.as_buffer_ref::<i32>(&[4]).is_err());
+    assert!(retained.as_buffer_ref::<i64>(&[3]).is_err());
     for view in views()? {
         let buffer = view.host_buffer()?;
         let packed = buffer.to_tensor(view.shape())?;

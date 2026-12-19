@@ -1,5 +1,6 @@
 //! PJRT owns the physical layout. Rivet strides address the logical row-major
 //! sequence returned by a host transfer, never a device pointer.
+mod buffer;
 pub mod cache;
 #[cfg(feature = "cuda-13")]
 mod cuda;

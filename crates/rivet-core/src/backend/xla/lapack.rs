@@ -1,8 +1,8 @@
 //! Dense CPU factorizations. The ABI uses one row-major matrix and one
 //! buffer per result, with the same ordering as the public tensor methods.
+use super::buffer::CpuBuffer;
 use crate::{OpId, host_kernels::kernels::linalg::lapack::Factor};
 use rivet_pjrt::{PjrtClient, ffi::*};
-use std::mem::size_of;
 
 macro_rules! handlers {
     ($($op:ident),*) => {
@@ -82,62 +82,33 @@ fn run(op: OpId, frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
 
 // SAFETY: the caller must check all input and output shapes and types
 // against the routine signature and choose the matching f32 or f64.
-unsafe fn factor<T: Factor + Copy>(
+unsafe fn factor<T: Factor + crate::BufferElement>(
     op: OpId,
     m: usize,
     n: usize,
     a: FfiBuffer<'_>,
     outputs: &[FfiBuffer<'_>],
 ) -> Result<(), FfiError> {
-    let mut ranges = Vec::new();
-    for b in std::iter::once(&a).chain(outputs) {
-        let bytes = b
-            .element_count()?
-            .checked_mul(size_of::<T>())
-            .ok_or_else(invalid)?;
-        if bytes == 0 {
-            continue;
-        }
-        // SAFETY: a live execution frame owns these CPU buffers.
-        let ptr = unsafe { b.data() };
-        let start = ptr as usize;
-        let end = start.checked_add(bytes).ok_or_else(invalid)?;
-        if start == 0
-            || !ptr.cast::<T>().is_aligned()
-            || bytes > isize::MAX as usize
-            || ranges.iter().any(|&(lo, hi)| start < hi && lo < end)
-        {
+    let input = CpuBuffer::<T>::new(&a)?;
+    let mut buffers = outputs
+        .iter()
+        .map(CpuBuffer::<T>::new)
+        .collect::<Result<Vec<_>, _>>()?;
+    for (i, dst) in buffers.iter().enumerate() {
+        if dst.overlaps(&input) || buffers[..i].iter().any(|other| dst.overlaps(other)) {
             return Err(invalid());
         }
-        ranges.push((start, end));
     }
-    // SAFETY: run checked the f32/f64 types, ranks and dimensions. The ranges
-    // above are aligned and disjoint. No PJRT pointer escapes this invocation.
-    let input = if m == 0 || n == 0 {
-        &[][..]
-    } else {
-        unsafe { std::slice::from_raw_parts(a.data().cast::<T>(), m * n) }
-    };
-    let mut out = Vec::with_capacity(outputs.len());
-    for (i, b) in outputs.iter().enumerate() {
-        let len = b.element_count()?;
-        if len == 0 {
-            out.push(&mut [][..]);
-            continue;
-        }
-        let ptr = unsafe { b.data() }.cast::<T>();
-        // SAFETY: initialize the entire result before forming a Rust slice.
-        // POTRF, SYEV and tall QR overwrite their matrix in place.
-        unsafe {
-            if matches!((op, i), (OpId::Cholesky, 0) | (OpId::Eigh, 1))
-                || (op == OpId::Qr && i == 0 && m >= n)
-            {
-                ptr.copy_from_nonoverlapping(input.as_ptr(), len);
-            } else {
-                ptr.write_bytes(0, len);
-            }
-            out.push(std::slice::from_raw_parts_mut(ptr, len));
-        }
+    // SAFETY: the CPU frame is live and all nonempty ranges are disjoint.
+    let input = unsafe { input.input()? }.as_slice();
+    let mut out = Vec::with_capacity(buffers.len());
+    for (i, b) in buffers.iter_mut().enumerate() {
+        // POTRF, SYEV and tall QR overwrite their input matrix in place.
+        let inplace = matches!((op, i), (OpId::Cholesky, 0) | (OpId::Eigh, 1))
+            || (op == OpId::Qr && i == 0 && m >= n);
+        // SAFETY: the overlap check covers input and all other result slots.
+        let output = unsafe { b.output(inplace.then_some(input))? };
+        out.push(output.into_mut_slice());
     }
     match (op, out.as_mut_slice()) {
         (OpId::Cholesky, [l]) => T::potrf(n, l),

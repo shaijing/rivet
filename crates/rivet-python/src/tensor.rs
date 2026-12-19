@@ -43,6 +43,10 @@ impl PyHostBuffer {
         self.0.storage().base_alignment()
     }
 
+    fn as_buffer_ref(&self, py: Python<'_>, shape: Vec<usize>) -> PyResult<buffer::PyBufferRef> {
+        buffer::PyBufferRef::from_host(py, self, shape)
+    }
+
     /// Return a CPU tensor sharing the complete buffer.
     fn to_tensor(&self, shape: Vec<usize>) -> PyResult<PyTensor> {
         self.0
@@ -272,6 +276,7 @@ fn axis(tensor: &Tensor, dim: isize) -> PyResult<usize> {
 pub(crate) mod ad;
 mod advanced;
 mod basic;
+pub(crate) mod buffer;
 mod contractions;
 mod counts;
 mod elementwise;

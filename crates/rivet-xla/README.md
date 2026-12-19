@@ -8,6 +8,11 @@ Rust crate nor the Python extension needs JAX. See the
 
 ## CPU
 
+CPU FFI handlers check dtype, extents and alignment before borrowing
+`BufferRef` inputs. They initialize outputs before exposing `BufferMut`.
+TRSM and LAPACK write directly into PJRT output buffers. The generic
+Host FFI replay path still stages tensors in host scratch storage.
+
 The first build downloads the native Ryft archive. For an offline build set
 `RYFT_XLA_SYS_ARCHIVE` to the matching archive before invoking Cargo.
 The Python extension includes XLA CPU by default. From the workspace root run

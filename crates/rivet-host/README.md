@@ -27,3 +27,24 @@ borrowed typed slice. Cloning owned storage copies its data.
 `HostBuffer::from(storage)` takes ownership and allows multiple CPU tensors
 to share the allocation with `buffer.to_tensor(shape)`. Tensor layouts,
 device transfers and numerical kernels live outside this crate.
+
+## Typed buffer views
+
+`BufferRef` borrows a dense row-major slice and its shape. `BufferMut`
+borrows an initialized output exclusively. Both constructors validate the
+element count, including scalars and zero-sized dimensions. Use
+`from_storage` to check the runtime dtype of a borrowed storage variant.
+
+```rust
+use rivet_host::{BufferMut, BufferRef};
+
+fn main() -> rivet_host::Result<()> {
+    let input = BufferRef::new(&[1f32, 2., 3., 4.], &[2, 2])?;
+    let mut data = [0f32; 4];
+    let mut output = BufferMut::new(&mut data, &[2, 2])?;
+    output.copy_from(input)?;
+    output.as_mut_slice()[0] += 1.;
+    assert_eq!(output.as_slice(), &[2., 2., 3., 4.]);
+    Ok(())
+}
+```

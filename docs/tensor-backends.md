@@ -149,6 +149,30 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Host kernels | [host_kernels](../crates/rivet-core/src/host_kernels/mod.rs) |
 
 Use `rivet_core::HostStorage` and `rivet_core::HostBuffer` for host data.
+Borrow a typed view with `host.as_buffer_ref::<f32>(&[2, 3])`. The
+[buffer examples](../crates/rivet-host/README.md#typed-buffer-views)
+show how to borrow an output with `rivet_core::BufferMut`.
+
+Python views retain their storage and require aligned, native-endian,
+C-contiguous arrays. `BufferRef` also accepts a contiguous CPU tensor.
+Use `tensor.host_buffer().as_buffer_ref(shape)` to pack a strided view.
+BF16 requires NumPy support for `bfloat16` (for example via `ml_dtypes`).
+
+```python
+import numpy as np
+import rivet as rv
+
+source = rv.BufferRef(np.arange(6, dtype=np.float32).reshape(2, 3))
+array = np.empty((2, 3), dtype=np.float32)
+dest = rv.BufferMut(array)
+dest.copy_from(source)
+dest.as_mut_slice()[0] = 42
+assert array[0, 0] == 42
+```
+
+`as_slice()` returns a flat read-only view that reflects changes to the
+underlying array. `copy_from` requires disjoint memory and identical shapes
+and dtypes. Avoid concurrent mutation through other aliases during a copy.
 
 Use `rivet_core::tensor::ops` for operation identifiers and options. Each
 operation family owns its parameters. The [spatial inference rules](../crates/rivet-core/src/tensor/ops/infer/spatial.rs)

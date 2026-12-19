@@ -39,6 +39,17 @@ impl HostBuffer {
         self.0.host().expect("initialized HostBuffer")
     }
 
+    /// Borrow the full allocation with a checked dtype and row-major shape.
+    pub fn as_buffer_ref<'a, T: crate::BufferElement>(
+        &'a self,
+        shape: &'a [usize],
+    ) -> Result<crate::BufferRef<'a, T>> {
+        Ok(crate::BufferRef::from_storage(
+            self.storage().as_ref(),
+            shape,
+        )?)
+    }
+
     /// Create a host-accessible CPU tensor sharing this allocation.
     pub fn to_tensor(&self, shape: impl Into<crate::Shape>) -> Result<Tensor> {
         let shape = shape.into();

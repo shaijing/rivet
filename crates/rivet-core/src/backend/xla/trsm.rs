@@ -1,5 +1,6 @@
 //! Row-major CPU FFI for left/right triangular solves, with broadcast
 //! and vector reshaping handled by StableHLO before the call.
+use super::buffer::CpuBuffer;
 use crate::{MatrixSide, TriangularOptions};
 use rivet_blas_sys::cblas::prelude::*;
 use rivet_pjrt::ffi::*;
@@ -26,8 +27,9 @@ impl CpuHandler for Trsm {
         {
             return Err(invalid());
         }
+        let flags = CpuBuffer::<i32>::new(&flags)?;
         // SAFETY: a rank-zero i32 input on the CPU has one initialized value.
-        let bits = unsafe { flags.data().cast::<i32>().read_unaligned() };
+        let bits = unsafe { flags.input()? }.as_slice()[0];
         let o = u8::try_from(bits)
             .ok()
             .and_then(TriangularOptions::from_flags)
@@ -44,8 +46,6 @@ impl CpuHandler for Trsm {
         }
         let dim = |v: i64| CBlasInt::try_from(v).map_err(|_| invalid());
         let (rows, cols, lda) = (dim(*m)?, dim(*n)?, dim(*r)?);
-        let count = b.element_count()?;
-        let acount = a.element_count()?;
         let side = if left {
             CBlasSide::CblasLeft
         } else {
@@ -69,40 +69,40 @@ impl CpuHandler for Trsm {
         };
         macro_rules! solve {
             ($ty:ty,$blas:ident) => {{
-                if count == 0 {
+                let matrix = CpuBuffer::<$ty>::new(&a)?;
+                let rhs = CpuBuffer::<$ty>::new(&b)?;
+                let mut result = CpuBuffer::<$ty>::new(&y)?;
+                if result.overlaps(&matrix) {
+                    return Err(invalid());
+                }
+                // SAFETY: matrix is a checked, initialized input, disjoint from Y.
+                let a = unsafe { matrix.input()? };
+                if a.is_empty() || *m == 0 || *n == 0 {
                     return Ok(());
                 }
                 let width = lda as usize;
                 let stride = rows as usize * cols as usize;
-                // SAFETY: PJRT provides dense CPU arrays for the checked shapes
-                // and types. A must remain read-only. BLAS overwrites the output,
-                // which may alias B, so copy with overlap support before solving.
-                unsafe {
-                    let a = a.data().cast::<$ty>();
-                    let b = b.data().cast::<$ty>();
-                    let y = y.data().cast::<$ty>();
-                    if a == y
-                        || acount > isize::MAX as usize / size_of::<$ty>()
-                        || count > isize::MAX as usize / size_of::<$ty>()
-                    {
-                        return Err(invalid());
-                    }
-                    if !o.unit_diagonal {
-                        for offset in (0..acount).step_by(width * width) {
-                            for i in 0..width {
-                                if *a.add(offset + i * (width + 1)) == 0.0 {
-                                    return Err(super::diagnostic::report(
-                                        crate::Error::BatchedSingularMatrix {
-                                            batch: offset / (width * width),
-                                            index: i,
-                                        },
-                                    ));
-                                }
+                if !o.unit_diagonal {
+                    for (batch, matrix) in a.as_slice().chunks_exact(width * width).enumerate() {
+                        for i in 0..width {
+                            if matrix[i * (width + 1)] == 0.0 {
+                                return Err(super::diagnostic::report(
+                                    crate::Error::BatchedSingularMatrix { batch, index: i },
+                                ));
                             }
                         }
                     }
-                    std::ptr::copy(b, y, count);
-                    for i in 0..count / stride {
+                }
+                // SAFETY: RHS can alias the destination, but is never borrowed
+                // as a slice. The output cannot overlap the matrix borrow.
+                let mut y = unsafe { result.output_from(&rhs)? };
+                for (matrix, output) in a
+                    .as_slice()
+                    .chunks_exact(width * width)
+                    .zip(y.as_mut_slice().chunks_exact_mut(stride))
+                {
+                    // SAFETY: checked batch shapes and strides, disjoint allocations.
+                    unsafe {
                         $blas(
                             CBlasLayout::CBlasRowMajor,
                             side,
@@ -112,9 +112,9 @@ impl CpuHandler for Trsm {
                             rows,
                             cols,
                             1.0,
-                            a.add(i * width * width),
+                            matrix.as_ptr(),
                             lda,
-                            y.add(i * stride),
+                            output.as_mut_ptr(),
                             cols,
                         );
                     }

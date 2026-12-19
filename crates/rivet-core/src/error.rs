@@ -266,6 +266,13 @@ impl From<rivet_host::Error> for Error {
             Host::UninitializedStorage { initialized, len } => {
                 Self::UninitializedStorage { initialized, len }
             }
+            Host::ShapeElementCountOverflow => Self::ShapeElementCountOverflow,
+            Host::BufferLength { expected, actual } => Self::ShapeMismatch { expected, actual },
+            Host::BufferShape { expected, actual } => Self::ShapeMismatchBinary {
+                lhs: expected,
+                rhs: actual,
+            },
+            Host::BufferDType { expected, actual } => Self::UnexpectedDType { expected, actual },
             Host::StorageOutOfBounds => Self::StorageOutOfBounds,
         }
     }
