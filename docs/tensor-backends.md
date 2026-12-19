@@ -731,8 +731,16 @@ assert result.numpy().tolist() == [[1., 4.]]
 Host tensors. Set `device="cpu"` or `device="cuda:0"` to transfer whole batches.
 Omit the device to preserve the existing NumPy or bytes interface.
 
-Each allocation is either `Storage::Host` or `Storage::Pjrt`. CPU imports
-can retain an aligned Host allocation by reference. CPU reads pin dense
+Host tensors store a `rivet_host::HostBuffer` directly in `Storage::Host`.
+Views, full-buffer exports and dense CPU imports share the same
+`Arc<Storage>`. To construct the variant directly in Rust, pass an owned
+buffer to `Storage::Host(buffer)`. The tensor supplies the shared handle.
+
+When stacking or concatenating along axis zero on Host, each contiguous
+input is copied directly to the final allocation. Strided inputs are packed
+in logical order. Other axes interleave input blocks in output order.
+
+`Storage::Pjrt` holds the device buffer. CPU reads pin dense
 PJRT memory for the lifetime of the handle. Exclusive writes can reuse an
 unshared imported allocation. Other PJRT outputs and live snapshots require
 a separate writable allocation. Rust callers use `exclusive.into_tensor()?`

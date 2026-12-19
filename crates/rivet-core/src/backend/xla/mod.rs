@@ -95,7 +95,7 @@ impl Storage {
             op: "Host tensor requires an explicit transfer to CPU or CUDA",
         })
     }
-    pub(crate) fn import_cpu(data: std::sync::Arc<HostBuffer>, dims: &[usize]) -> Result<Self> {
+    pub(crate) fn import_cpu(data: std::sync::Arc<Self>, dims: &[usize]) -> Result<Self> {
         // PJRT uses signed dimensions. An empty logical view can have
         // inactive dimensions outside that range, so retain its shape in Layout.
         let physical = if data.is_empty()

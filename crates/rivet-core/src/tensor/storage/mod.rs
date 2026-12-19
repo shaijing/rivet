@@ -6,8 +6,17 @@ use std::sync::Arc;
 
 /// A concrete allocation has exactly one owner model, independent of tensor views.
 pub enum Storage {
-    Host(Arc<HostBuffer>),
+    Host(HostBuffer),
     Pjrt(PjrtBuffer),
+}
+
+impl rivet_pjrt::HostAllocation for Storage {
+    fn host_allocation(&self) -> Option<&HostBuffer> {
+        match self {
+            Self::Host(data) => Some(data),
+            Self::Pjrt(_) => None,
+        }
+    }
 }
 
 impl std::fmt::Debug for Storage {
@@ -21,7 +30,7 @@ impl std::fmt::Debug for Storage {
 }
 impl Storage {
     pub fn from_host(host: HostBuffer) -> Self {
-        Self::Host(Arc::new(host))
+        Self::Host(host)
     }
     pub(crate) fn resident(&self) -> Option<&PjrtBuffer> {
         match self {
@@ -49,10 +58,10 @@ impl Storage {
             }
         }
     }
-    pub(crate) fn allocation(&self) -> Option<Arc<HostBuffer>> {
-        match self {
-            Self::Host(b) => Some(b.clone()),
-            Self::Pjrt(b) => b.imported_host(),
+    pub(crate) fn allocation(self: &Arc<Self>) -> Option<Arc<Self>> {
+        match self.as_ref() {
+            Self::Host(_) => Some(Arc::clone(self)),
+            Self::Pjrt(b) => b.imported_owner(),
         }
     }
     pub(crate) fn view(&self) -> Result<BufferView<'_>> {
@@ -102,33 +111,31 @@ impl Storage {
                 op: "mutable PJRT storage",
             });
         };
-        Ok(Arc::get_mut(data)
-            .ok_or(Error::UnsupportedBackendOperation {
-                op: "shared allocation",
-            })?
-            .as_mut_slice()?)
+        Ok(data.as_mut_slice()?)
     }
 
-    // Drop the immutable PJRT handle before claiming a writable allocation.
-    // Outstanding PJRT users and exported snapshots retain their own Arc.
+    // TensorRepr already unwrapped the sole Arc<Storage>. For a CPU import,
+    // release PJRT before testing whether the original allocation is unique.
     pub(crate) fn writable(self) -> std::result::Result<Self, Self> {
-        if let Self::Host(data) = self {
-            return Arc::try_unwrap(data)
-                .map(Self::from_host)
-                .map_err(Self::Host);
-        }
-        let data = match self.allocation() {
-            Some(data) => data,
-            None => match self
-                .view()
-                .and_then(|v| Ok(HostBuffer::from_bytes(v.bytes(), v.dtype())?))
-            {
-                Ok(data) => Arc::new(data),
-                Err(_) => return Err(self),
-            },
+        let Self::Pjrt(buffer) = &self else {
+            return Ok(self);
         };
-        drop(self);
-        Ok(Self::Host(Arc::new(Arc::unwrap_or_clone(data))))
+        if let Some(owner) = buffer.imported_owner::<Self>() {
+            drop(self);
+            return Ok(Arc::try_unwrap(owner).unwrap_or_else(|shared| {
+                let Self::Host(data) = shared.as_ref() else {
+                    unreachable!()
+                };
+                Self::Host(data.clone())
+            }));
+        }
+        match self
+            .view()
+            .and_then(|v| Ok(HostBuffer::from_bytes(v.bytes(), v.dtype())?))
+        {
+            Ok(data) => Ok(Self::Host(data)),
+            Err(_) => Err(self),
+        }
     }
     pub fn can_transfer_exclusively(&self) -> bool {
         self.device().is_host_accessible()
@@ -149,7 +156,7 @@ impl Storage {
     pub fn to_dtype(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
         if let Self::Host(host) = self {
             Ok(Self::from_host(host.to_dtype(layout, dtype)?))
-        } else if let Some(source) = self.allocation() {
+        } else if let Some(source) = self.resident().and_then(|b| b.imported_owner::<Self>()) {
             // Preserve alignment and exclusive ownership across a data conversion.
             Self::import_cpu(Arc::new(source.to_dtype(layout, dtype)?), layout.dims())
         } else {

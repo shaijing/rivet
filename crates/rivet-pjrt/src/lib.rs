@@ -18,7 +18,7 @@ mod pool;
 pub use pool::{CpuPoolInfo, MIN_REUSE_BYTES};
 pub mod ffi;
 mod signature;
-pub use buffer::{BufferSpec, PjrtBuffer, PjrtDType};
+pub use buffer::{BufferSpec, HostAllocation, PjrtBuffer, PjrtDType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PjrtDevice {

@@ -236,10 +236,7 @@ impl ExclusiveTensor {
             } else {
                 vec![self.value.storage.len()]
             };
-            let Storage::Host(data) = self.value.storage else {
-                unreachable!()
-            };
-            self.value.storage = Storage::import_cpu(data, &dims)?;
+            self.value.storage = Storage::import_cpu(Arc::new(self.value.storage), &dims)?;
         }
         Ok(Tensor::from_concrete(self.spec, self.value.into_shared()))
     }

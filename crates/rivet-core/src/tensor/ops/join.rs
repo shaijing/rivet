@@ -53,6 +53,27 @@ fn pack_host(id: crate::OpId, inputs: &[&Tensor], dim: usize) -> Result<Tensor> 
     if !first.device().is_host() {
         return Err(Error::UnsupportedBackendOperation { op: id.name() });
     }
+    // A leading-axis join consumes each input once, in full. Avoid a
+    // per-input slab plan and offset iterators for this common batch path.
+    if axis == 0 {
+        return numeric_type!(first.dtype(), |T| {
+            Tensor::from_exact_writer(shape, first.device(), |out: &mut crate::ExactOutput<T>| {
+                for input in inputs {
+                    let layout = input.layout()?;
+                    let data = input.storage()?.as_slice::<T>()?;
+                    if let Some((start, end)) = layout.contiguous_offsets() {
+                        out.extend_from_slice(
+                            data.get(start..end).ok_or(Error::StorageOutOfBounds)?,
+                        )?;
+                    } else {
+                        crate::host::StridedBufferRef::new(data, layout)?
+                            .append_to(&mut out.builder)?;
+                    }
+                }
+                Ok(())
+            })
+        });
+    }
     let outer = crate::host::checked_element_count(&shape.dims()[..axis])?;
     numeric_type!(first.dtype(), |T| {
         let mut slabs = inputs

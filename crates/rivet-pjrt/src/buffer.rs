@@ -1,7 +1,20 @@
 use crate::{Error, PjrtClient, PjrtDevice, Result};
 use rivet_host::HostBuffer;
 use ryft_pjrt::{Buffer, BufferType, ExecutionFence, Layout, TiledLayout};
+use std::any::Any;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+/// Owner of immutable aligned memory that may be borrowed by PJRT.
+/// The owner itself is retained until the plugin releases the import.
+pub trait HostAllocation: Any + Send + Sync {
+    fn host_allocation(&self) -> Option<&HostBuffer>;
+}
+
+impl HostAllocation for HostBuffer {
+    fn host_allocation(&self) -> Option<&HostBuffer> {
+        Some(self)
+    }
+}
 
 // PJRT requires external reference count changes on the same buffer to be
 // serialized. This lock is taken only on first access and release.
@@ -90,7 +103,7 @@ impl Metadata {
 
 /// Clones share the same immutable PJRT allocation.
 pub struct PjrtBuffer {
-    imported: Option<Weak<HostBuffer>>,
+    imported: Option<Weak<dyn Any + Send + Sync>>,
     pinned: OnceLock<usize>,
     inner: Option<Arc<Buffer<'static>>>,
     pub(super) recyclable: bool,
@@ -143,9 +156,14 @@ impl PjrtBuffer {
         }
     }
 
-    /// The original allocation, only for immutable CPU imports.
+    /// Recover the original owner without retaining an extra strong reference.
+    pub fn imported_owner<T: HostAllocation>(&self) -> Option<Arc<T>> {
+        self.imported.as_ref()?.upgrade()?.downcast().ok()
+    }
+
+    /// Recover a directly imported standalone HostBuffer.
     pub fn imported_host(&self) -> Option<Arc<HostBuffer>> {
-        self.imported.as_ref()?.upgrade()
+        self.imported_owner()
     }
 
     /// Read dense CPU memory while this handle keeps an external reference.
@@ -240,11 +258,14 @@ impl PjrtBuffer {
 impl PjrtClient {
     /// Import a read-only aligned CPU allocation. PJRT owns a strong
     /// reference until all asynchronous users have released the view.
-    pub fn import_host_buffer(
+    pub fn import_host_buffer<T: HostAllocation>(
         &self,
-        data: Arc<HostBuffer>,
+        owner: Arc<T>,
         spec: BufferSpec,
     ) -> Result<PjrtBuffer> {
+        let data = owner
+            .host_allocation()
+            .ok_or(Error::Signature("expected a host allocation"))?;
         if self.device() != PjrtDevice::Cpu
             || spec.dtype != data.dtype().into()
             || spec.byte_len()? != data.nbytes()
@@ -257,14 +278,14 @@ impl PjrtClient {
             return self.put_bytes(&[], spec);
         }
         let device = self.client.lookup_device(self.id)?;
-        let imported = Arc::downgrade(&data);
+        let imported: Weak<dyn Any + Send + Sync> = Arc::<T>::downgrade(&owner);
         let desc = ryft_pjrt::BufferSpecification::new(spec.dtype.element(), spec.dimensions());
         // SAFETY: the initialized aligned buffer is immutable, dense and
         // live through the plugin's deletion callback. CPU views are read-only.
         let buffer = unsafe {
             self.client.borrowed_on_device_buffer(
                 data.base_ptr().cast_mut().cast(),
-                move || drop(data),
+                move || drop(owner),
                 desc,
                 device,
                 None,

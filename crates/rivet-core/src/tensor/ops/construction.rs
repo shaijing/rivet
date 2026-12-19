@@ -138,7 +138,7 @@ impl Tensor {
         build: impl FnOnce(&Device, &Shape) -> Result<Storage>,
     ) -> Result<Self> {
         if !device.is_host() {
-            let host = build(&Device::Host, &shape)?;
+            let host = Arc::new(build(&Device::Host, &shape)?);
             let actual = host.len();
             if actual != count {
                 return Err(Error::ShapeMismatch {

@@ -66,3 +66,58 @@ fn host_cuda_transfer() -> Result<()> {
     assert_eq!(gpu.add(&gpu)?.host()?.to_vec::<f32>()?, [2., 6., 4., 8.]);
     Ok(())
 }
+
+#[test]
+fn leading_join_packs_dense_offset_empty_and_strided_inputs() -> Result<()> {
+    let x = Tensor::from_slice(&[0i64, 1, 2, 3, 4, 5], (3, 2), &Device::Host)?;
+    let dense = x.narrow(0, 1, 2)?;
+    let transposed = dense.transpose(0, 1)?;
+    let repeated = x.narrow(0, 0, 1)?.broadcast_as([2, 2])?;
+    let empty = x.narrow(0, 3, 0)?;
+    let stacked = Tensor::stack(&[&dense, &transposed, &repeated], 0)?;
+    let cat = Tensor::cat(&[&empty, &dense, &transposed, &repeated, &empty], 0)?;
+    assert_eq!(stacked.dims(), [3, 2, 2]);
+    assert_eq!(cat.dims(), [6, 2]);
+    for out in [stacked, cat] {
+        assert!(out.is_contiguous());
+        assert!(!out.same_storage(&x));
+        assert_eq!(out.to_vec::<i64>()?, [2, 3, 4, 5, 2, 4, 3, 5, 0, 1, 0, 1]);
+    }
+    assert_eq!(Tensor::stack(&[&empty, &empty], 0)?.dims(), [2, 0, 2]);
+    let scalar = x.get(0)?.get(1)?;
+    assert_eq!(
+        Tensor::stack(&[&scalar, &scalar], 0)?.to_vec1::<i64>()?,
+        [1, 1]
+    );
+    assert!(Tensor::stack(&[&dense, &x], 0).is_err());
+    Ok(())
+}
+
+#[test]
+fn host_export_and_cpu_import_retain_the_same_owner() -> Result<()> {
+    let x = Tensor::from_slice(&[1f32, 2., 3.], 3, &Device::Host)?;
+    let weak = x.weak_storage();
+    let ptr = x.storage_base_ptr();
+    let host = x.host_buffer()?;
+    let y = host.to_tensor(3)?;
+    assert!(weak.ptr_eq(&y.weak_storage()));
+    drop(y);
+    let cpu = x.cpu()?;
+    assert_eq!(cpu.storage_base_ptr(), ptr);
+    assert!(weak.ptr_eq(&cpu.host_buffer()?.to_tensor(3)?.weak_storage()));
+    drop(host);
+    let x = x.try_into_exclusive().unwrap_err();
+    let snapshot = cpu.to_pjrt_buffer()?;
+    let mut writable = cpu.try_into_exclusive().unwrap();
+    writable.scale(2.)?;
+    let changed = writable.into_tensor()?;
+    assert_eq!(changed.to_vec1::<f32>()?, [2., 4., 6.]);
+    assert_eq!(x.to_vec1::<f32>()?, [1., 2., 3.]);
+    assert_ne!(changed.storage_base_ptr(), ptr);
+    drop(x);
+    assert!(weak.upgrade().is_some());
+    assert_eq!(snapshot.cpu_bytes().unwrap().as_ptr(), ptr);
+    drop(snapshot);
+    assert!(weak.upgrade().is_none());
+    Ok(())
+}

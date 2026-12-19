@@ -6,9 +6,14 @@ It handles PJRT initialization, device selection, signature validation,
 byte transfers and asynchronous execution. Use [rivet-xla](../rivet-xla)
 for Rivet Tensor conversion, tracing, JIT and compilation caches.
 
-On CPU, `PjrtClient::import_host_buffer` can borrow a dense, aligned
-`Arc<rivet_host::HostBuffer>`. The deletion callback retains the allocation
-while PJRT uses it. `PjrtBuffer::cpu_bytes` waits for readiness and pins
+On CPU, `PjrtClient::import_host_buffer` borrows a dense, aligned buffer
+from an `Arc<T>` where `T` implements `HostAllocation`. Both a standalone
+`rivet_host::HostBuffer` and Rivet's Host storage implement this trait.
+The deletion callback retains the owner while PJRT uses its memory.
+Use `imported_owner::<T>()` to recover the shared owner of a live import.
+`imported_host()` recovers a directly imported `rivet_host::HostBuffer`.
+
+`PjrtBuffer::cpu_bytes` waits for readiness and pins
 a dense row-major CPU buffer for read access. Use `to_bytes()` when an
 owned copy or an accelerator download is required.
 

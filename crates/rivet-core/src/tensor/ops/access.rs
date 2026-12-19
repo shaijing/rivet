@@ -26,17 +26,20 @@ pub struct CpuTensorView<'a> {
 /// Shared, dense host memory without a tensor shape or transform history.
 /// The private handle always points to a complete host allocation.
 #[derive(Clone, Debug)]
-pub struct HostBuffer(Arc<rivet_host::HostBuffer>);
+pub struct HostBuffer(Arc<Storage>);
 
 impl From<rivet_host::HostBuffer> for HostBuffer {
     fn from(storage: rivet_host::HostBuffer) -> Self {
-        Self(Arc::new(storage))
+        Self(Arc::new(Storage::Host(storage)))
     }
 }
 
 impl HostBuffer {
     pub fn storage(&self) -> &rivet_host::HostBuffer {
-        &self.0
+        let Storage::Host(data) = self.0.as_ref() else {
+            unreachable!()
+        };
+        data
     }
 
     /// Borrow the full allocation with a checked dtype and row-major shape.
@@ -59,7 +62,7 @@ impl HostBuffer {
             return Err(Error::ShapeMismatch { expected, actual });
         }
         Tensor::from_parts_checked(
-            Arc::new(Storage::Host(self.0.clone())),
+            Arc::clone(&self.0),
             crate::Layout::contiguous(shape),
             self.storage().dtype(),
             crate::Device::Host,
@@ -81,7 +84,7 @@ impl Tensor {
         let Storage::Host(data) = storage.to_device(layout, &crate::Device::Host)? else {
             unreachable!()
         };
-        Ok(HostBuffer(data))
+        Ok(HostBuffer::from(data))
     }
 
     pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
@@ -132,11 +135,6 @@ impl Tensor {
         let TensorRepr::Concrete(v) = &self.0.repr else {
             return false;
         };
-        if let Storage::Host(data) = v.storage.as_ref()
-            && Arc::strong_count(data) != 1
-        {
-            return false;
-        }
         if v.storage.resident().is_some_and(|b| !b.is_unique()) {
             return false;
         }

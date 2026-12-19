@@ -49,3 +49,14 @@ def test_host_exclusive_writes_are_limited_to_data_copy():
     floats = rv.ExclusiveTensor(rv.Tensor.ones((2,), device="host"))
     with pytest.raises((ValueError, RuntimeError)):
         floats.scale(alpha=2.0)
+
+
+def test_leading_host_join_mixes_contiguous_and_strided_inputs():
+    x = rv.Tensor.arange(6, device="host").reshape((3, 2))
+    parts = [x[1:], x[1:].transpose(0, 1), x[:1].broadcast_to((2, 2))]
+    arrays = [t.numpy() for t in parts]
+    stacked = rv.Tensor.stack(parts)
+    joined = rv.Tensor.cat([x[:0], *parts, x[:0]])
+    assert stacked.device == joined.device == "host"
+    np.testing.assert_array_equal(stacked.numpy(), np.stack(arrays))
+    np.testing.assert_array_equal(joined.numpy(), np.concatenate(arrays))
