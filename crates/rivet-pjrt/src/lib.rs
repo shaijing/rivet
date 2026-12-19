@@ -322,6 +322,7 @@ impl PjrtExecutable {
             if !x.belongs_to(&self.target) || x.spec() != s {
                 return Err(Error::BufferInput(i));
             }
+            x.mark_submitted();
             args.push(ExecutionInput::from(x.inner().clone()));
         }
         self.dispatch(args)
@@ -352,6 +353,7 @@ impl PjrtExecutable {
             if !x.belongs_to(&self.target) || x.spec() != &self.inputs[i] {
                 return Err(Error::BufferInput(i));
             }
+            x.mark_submitted();
             args.push(ExecutionInput {
                 buffer: x.into_inner(),
                 donatable,

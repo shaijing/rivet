@@ -292,20 +292,20 @@ impl StructuredSample {
                 _ => unreachable!(),
             }
         } else {
-            base.with_host_storage(|storage, layout| {
+            base.layout().and_then(|layout| {
                 let start = layout.start_offset();
                 // The base is contiguous. Only the selected samples are read.
-                match storage.dtype() {
+                match base.dtype() {
                     rivet_core::DType::U8 => Ok(overlay::compose(
                         &base,
-                        &storage.as_slice::<u8>()?[start..start + h * w * channels],
+                        &base.cpu_slice::<u8>()?[start..start + h * w * channels],
                         &layers,
                         &pixels,
                         channels,
                     )),
                     rivet_core::DType::F32 => Ok(overlay::compose(
                         &base,
-                        &storage.as_slice::<f32>()?[start..start + h * w * channels],
+                        &base.cpu_slice::<f32>()?[start..start + h * w * channels],
                         &layers,
                         &pixels,
                         channels,

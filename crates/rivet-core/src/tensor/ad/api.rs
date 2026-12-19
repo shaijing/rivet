@@ -63,11 +63,6 @@ impl DiffValue for (Tensor, Tensor, Tensor) {
 }
 
 pub(super) fn input_specs(xs: &[Tensor]) -> Result<Vec<TensorSpec>> {
-    if xs.iter().any(|x| x.device().is_host()) {
-        return Err(crate::Error::UnsupportedBackendOperation {
-            op: "differentiate Host tensor",
-        });
-    }
     if xs.iter().any(|x| !x.dtype().is_float()) {
         return Err(invalid("expected floating-point inputs"));
     }

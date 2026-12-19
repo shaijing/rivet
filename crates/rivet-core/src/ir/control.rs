@@ -84,13 +84,12 @@ pub(crate) fn verify_carry(expected: &[TensorSpec], actual: &[TensorSpec]) -> Re
 
 impl Region {
     pub(crate) fn verify_device(&self, device: Device) -> Result<()> {
-        if device.is_host()
-            || self
-                .signature
-                .inputs
-                .iter()
-                .chain(&self.signature.outputs)
-                .any(|s| s.device != device)
+        if self
+            .signature
+            .inputs
+            .iter()
+            .chain(&self.signature.outputs)
+            .any(|s| s.device != device)
         {
             return Err(invalid(
                 "region arguments, captures and results must share one XLA device",
@@ -160,9 +159,7 @@ impl Control {
         let n = self.carry();
         if n == 0
             || specs.len() != n + self.a.captures() + self.b.captures()
-            || specs
-                .iter()
-                .any(|s| s.device != specs[0].device || s.device.is_host())
+            || specs.iter().any(|s| s.device != specs[0].device)
         {
             return Err(invalid(
                 "control flow requires nonempty operands on one XLA device",

@@ -132,17 +132,17 @@ impl StructuredSample {
             return Ok(self);
         }
         let base = base.contiguous()?;
-        let output = base.with_host_storage(|storage, layout| match storage.dtype() {
+        let output = base.layout().and_then(|layout| match base.dtype() {
             rivet_core::DType::U8 => Ok(compose(
                 &base,
-                crate::transforms::contiguous_values(storage.as_slice::<u8>()?, layout)?,
+                crate::transforms::contiguous_values(base.cpu_slice::<u8>()?, layout)?,
                 &config.elements,
                 &pixels,
                 c,
             )),
             rivet_core::DType::F32 => Ok(compose(
                 &base,
-                crate::transforms::contiguous_values(storage.as_slice::<f32>()?, layout)?,
+                crate::transforms::contiguous_values(base.cpu_slice::<f32>()?, layout)?,
                 &config.elements,
                 &pixels,
                 c,
@@ -162,36 +162,39 @@ impl StructuredSample {
                 };
                 let mask = mask.contiguous()?;
                 self.masks = Some(
-                    mask.with_host_storage(|storage, layout| {
-                        let start = layout.start_offset();
-                        match storage.dtype() {
-                            rivet_core::DType::I64 => Tensor::from_exact_iter(
-                                storage.as_slice::<i64>()?[start..start + h * w]
-                                    .iter()
-                                    .zip(&ids)
-                                    .map(|(&v, id)| id.unwrap_or(v)),
-                                [h, w],
-                                mask.device(),
-                            ),
-                            rivet_core::DType::U8 => {
-                                let v = storage.as_slice::<u8>()?;
-                                Tensor::from_exact_writer([h, w], mask.device(), |out| {
-                                    for (&v, id) in v[start..start + h * w].iter().zip(&ids) {
-                                        let v = u8::try_from(id.unwrap_or(i64::from(v)))
-                                            .map_err(|_| rivet_core::Error::StorageOutOfBounds)?;
-                                        out.write_next(v)?;
-                                    }
-                                    Ok(())
-                                })
+                    mask.layout()
+                        .and_then(|layout| {
+                            let start = layout.start_offset();
+                            match mask.dtype() {
+                                rivet_core::DType::I64 => Tensor::from_exact_iter(
+                                    mask.cpu_slice::<i64>()?[start..start + h * w]
+                                        .iter()
+                                        .zip(&ids)
+                                        .map(|(&v, id)| id.unwrap_or(v)),
+                                    [h, w],
+                                    mask.device(),
+                                ),
+                                rivet_core::DType::U8 => {
+                                    let v = mask.cpu_slice::<u8>()?;
+                                    Tensor::from_exact_writer([h, w], mask.device(), |out| {
+                                        for (&v, id) in v[start..start + h * w].iter().zip(&ids) {
+                                            let v = u8::try_from(id.unwrap_or(i64::from(v)))
+                                                .map_err(|_| {
+                                                    rivet_core::Error::StorageOutOfBounds
+                                                })?;
+                                            out.write_next(v)?;
+                                        }
+                                        Ok(())
+                                    })
+                                }
+                                _ => unreachable!(),
                             }
-                            _ => unreachable!(),
-                        }
-                    })
-                    .map_err(|e| {
-                        invalid_argument(format!(
-                            "invalid OverlayElements mask_id for mask dtype: {e}"
-                        ))
-                    })?,
+                        })
+                        .map_err(|e| {
+                            invalid_argument(format!(
+                                "invalid OverlayElements mask_id for mask dtype: {e}"
+                            ))
+                        })?,
                 );
             }
         }

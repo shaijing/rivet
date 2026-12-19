@@ -293,8 +293,7 @@ impl NormalizeConfig {
             ImageAxisOrder::Chw => input.rank() - 3,
         };
         let channels = input.dims()[axis];
-        Ok(input.with_host_storage(|storage, layout| {
-            let data = storage.as_slice::<f32>()?;
+        Ok(input.with_cpu_slice::<f32, _>(|data, layout| {
             Tensor::from_exact_writer(input.dims(), input.device(), |out| {
                 if input.elem_count() == 0 {
                     return Ok(());
@@ -508,14 +507,7 @@ fn normalize_u8_batch_to_f32_impl(
     let dims = input.dims().to_vec();
     let device = input.device().clone();
 
-    Ok(input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            return Err(rivet_core::Error::UnexpectedDType {
-                expected: DType::U8,
-                actual: input.dtype(),
-            });
-        };
-
+    Ok(input.with_cpu_slice::<u8, _>(|values, layout| {
         if let Some((start, end)) = layout.contiguous_offsets() {
             let values = values
                 .get(start..end)
@@ -636,14 +628,7 @@ fn normalize_u8_batch_to_nchw_f32_impl(
     let (scale, bias) = affine_params(mean, std, *channels);
     let dims = [*batch, *channels, *height, *width];
     let device = input.device().clone();
-    Ok(input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            return Err(rivet_core::Error::UnexpectedDType {
-                expected: DType::U8,
-                actual: input.dtype(),
-            });
-        };
-
+    Ok(input.with_cpu_slice::<u8, _>(|values, layout| {
         if let Some((start, end)) = layout.contiguous_offsets() {
             let values = values
                 .get(start..end)
@@ -796,14 +781,7 @@ fn normalize_u8_to_f32_impl(
     let (scale, bias) = affine_params(mean, std, channel_count);
     let dims = input.dims().to_vec();
     let device = input.device().clone();
-    Ok(input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            return Err(rivet_core::Error::UnexpectedDType {
-                expected: DType::U8,
-                actual: input.dtype(),
-            });
-        };
-
+    Ok(input.with_cpu_slice::<u8, _>(|values, layout| {
         if let Some((start, end)) = layout.contiguous_offsets() {
             let values = values
                 .get(start..end)

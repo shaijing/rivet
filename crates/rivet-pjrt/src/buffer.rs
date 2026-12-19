@@ -1,6 +1,6 @@
 use std::sync::{
     Arc, Mutex, OnceLock, Weak,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use ryft_pjrt::{Buffer, BufferType, ExecutionFence, Layout, TiledLayout};
@@ -86,6 +86,7 @@ impl Metadata {
 struct BufferState {
     pinned: OnceLock<usize>,
     views: AtomicUsize,
+    submitted: AtomicBool,
     fence: ExecutionFence,
     target: PjrtClient,
     metadata: Metadata,
@@ -102,7 +103,45 @@ pub struct PjrtBuffer {
 /// exported handles remain immutable snapshots and do not count as views.
 pub struct PjrtView(PjrtBuffer);
 
+impl std::fmt::Debug for PjrtView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PjrtView")
+            .field("device", &self.buffer().device())
+            .field("spec", self.buffer().spec())
+            .finish()
+    }
+}
+
 impl PjrtView {
+    pub fn len(&self) -> usize {
+        self.buffer().spec().byte_len().expect("verified PJRT spec")
+            / self.buffer().spec().dtype.size_in_bytes()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn is_unique(&self) -> bool {
+        self.buffer().is_unique()
+    }
+
+    pub fn same_allocation(&self, other: &Self) -> bool {
+        self.buffer().same_allocation(other.buffer())
+    }
+
+    /// Dissociate weak observers without moving the underlying PJRT buffer.
+    /// If an upgrade wins the race, the write path will copy the allocation.
+    pub fn detach_weak(&mut self) {
+        if Arc::weak_count(self.0.inner()) > 0 {
+            let inner = self.0.inner.take().expect("live PJRT view");
+            self.0.inner = Some(match Arc::try_unwrap(inner) {
+                Ok(buffer) => Arc::new(buffer),
+                Err(shared) => shared,
+            });
+        }
+    }
+
     pub fn new(buffer: PjrtBuffer) -> Self {
         buffer.state().views.fetch_add(1, Ordering::Relaxed);
         Self(buffer)
@@ -114,6 +153,37 @@ impl PjrtView {
 
     pub fn is_only_view(&self) -> bool {
         self.0.state().views.load(Ordering::Acquire) == 1
+    }
+
+    /// Detach snapshots and external or previously submitted buffers before writing.
+    /// A fresh CPU upload has never been visible to an executable.
+    pub fn cpu_bytes_mut(&mut self) -> Result<&mut [u8]> {
+        if self.0.device() != PjrtDevice::Cpu {
+            return Err(Error::Signature("expected CPU buffer"));
+        }
+        self.detach_weak();
+        let unique = Arc::get_mut(self.0.inner.as_mut().expect("live PJRT view")).is_some()
+            && matches!(self.0.state().metadata, Metadata::Owned(_))
+            && !self.0.state().submitted.load(Ordering::Acquire);
+        if !unique {
+            let fresh = self
+                .0
+                .state()
+                .target
+                .put_bytes(self.0.cpu_bytes()?, self.0.spec().clone())?;
+            *self = Self::new(fresh);
+        }
+        let len = self.0.cpu_bytes()?.len();
+        if len == 0 {
+            return Ok(&mut []);
+        }
+        let ptr = std::ptr::with_exposed_provenance_mut(
+            *self.0.state().pinned.get().expect("pinned CPU buffer"),
+        );
+        // SAFETY: cpu_bytes validated and pinned the dense allocation. Only
+        // this view owns the completed upload. No executable has consumed it
+        // and the mutable borrow prevents export or submission until it ends.
+        Ok(unsafe { std::slice::from_raw_parts_mut(ptr, len) })
     }
 
     pub fn downgrade(&self) -> WeakPjrtView {
@@ -137,7 +207,7 @@ impl Drop for PjrtView {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct WeakPjrtView {
     inner: Weak<Buffer<'static>>,
     state: Weak<BufferState>,
@@ -145,11 +215,15 @@ pub struct WeakPjrtView {
 }
 
 impl WeakPjrtView {
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        self.inner.ptr_eq(&other.inner)
+    }
+
     pub fn as_ptr(&self) -> *const () {
         self.inner.as_ptr().cast()
     }
     pub fn strong_count(&self) -> usize {
-        self.state.strong_count()
+        self.inner.strong_count()
     }
     pub fn upgrade(&self) -> Option<PjrtView> {
         // Acquire the allocation first so the last state always has a live
@@ -247,6 +321,10 @@ impl PjrtBuffer {
         // SAFETY: CPU PJRT completed the dense allocation, and the pin
         // stays live until exclusive access to this handle is recovered.
         Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
+    }
+
+    pub(super) fn mark_submitted(&self) {
+        self.state().submitted.store(true, Ordering::Release);
     }
 
     pub fn spec(&self) -> &BufferSpec {
@@ -405,6 +483,7 @@ impl PjrtClient {
             state: Some(Arc::new(BufferState {
                 pinned: OnceLock::new(),
                 views: AtomicUsize::new(0),
+                submitted: AtomicBool::new(false),
                 fence,
                 target: self.clone(),
                 metadata,

@@ -17,13 +17,13 @@ crate::tensor::ops::define_ops! { View;
     293: T => Tensor::t, View, Fixed(1) -> Tensor [] => view jvp(Linear) batch(Transpose) ir(Plain "rivet.t") lowering(StableHlo);
     294: BroadcastAs => Tensor::broadcast_as aliases ["expand", "broadcast_to"], View, Fixed(1) -> Tensor [shape] => view jvp(Linear) batch(Reshape) ir(ShapeArg "rivet.broadcast_as") lowering(StableHlo);
     295: BroadcastLeft => Tensor::broadcast_left, View, Fixed(1) -> Tensor [left_shape] => view jvp(Linear) batch(Reshape) ir(ShapeArg "rivet.broadcast_left") lowering(StableHlo);
-    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view eager(shared all) host(all) jvp(Linear) batch(Reshape) ir(TwoAxes "rivet.flatten") lowering(StableHlo);
-    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view eager(shared all) host(all) jvp(Linear) batch(Reshape) ir(Axis "rivet.flatten_from") lowering(StableHlo);
-    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view eager(shared all) host(all) jvp(Linear) batch(Reshape) ir(Axis "rivet.flatten_to") lowering(StableHlo);
+    297: Flatten => Tensor::flatten, Composite, Fixed(1) -> Tensor [start_dim, end_dim] => view eager(shared all) jvp(Linear) batch(Reshape) ir(TwoAxes "rivet.flatten") lowering(StableHlo);
+    299: FlattenFrom => Tensor::flatten_from, Composite, Fixed(1) -> Tensor [start_dim] => view eager(shared all) jvp(Linear) batch(Reshape) ir(Axis "rivet.flatten_from") lowering(StableHlo);
+    300: FlattenTo => Tensor::flatten_to, Composite, Fixed(1) -> Tensor [end_dim] => view eager(shared all) jvp(Linear) batch(Reshape) ir(Axis "rivet.flatten_to") lowering(StableHlo);
     301: View => Tensor::view, View, Fixed(1) -> Tensor [shape] => view jvp(Linear) batch(Reshape) ir(ShapeArg "rivet.view") lowering(StableHlo);
     302: ViewInfer => Tensor::view_infer, View, Fixed(1) -> Tensor [shape] => view jvp(Linear) batch(Reshape) ir(InferShape "rivet.view_infer") lowering(StableHlo);
-    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view eager(shared all) host(all) jvp(Linear) batch(Reshape) ir(ShapeArg "rivet.reshape") lowering(StableHlo);
-    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view eager(shared all) host(all) jvp(Linear) batch(Reshape) ir(InferShape "rivet.reshape_infer") lowering(StableHlo);
+    303: Reshape => Tensor::reshape, Composite, Fixed(1) -> Tensor [shape] => view eager(shared all) jvp(Linear) batch(Reshape) ir(ShapeArg "rivet.reshape") lowering(StableHlo);
+    304: ReshapeInfer => Tensor::reshape_infer, Composite, Fixed(1) -> Tensor [shape] => view eager(shared all) jvp(Linear) batch(Reshape) ir(InferShape "rivet.reshape_infer") lowering(StableHlo);
 }
 
 /// Match output dimensions against runs of input axes whose logical elements

@@ -4,7 +4,7 @@ use rivet_blas_sys::lapacke::*;
 
 #[derive(Debug)]
 pub enum Error {
-    Host(rivet_host::Error),
+    Buffer(crate::buffer::Error),
     Lapack { routine: &'static str, info: i32 },
     NotPositiveDefinite { minor: usize },
     SingularPivot { index: usize },
@@ -12,7 +12,7 @@ pub enum Error {
 }
 type Result<T> = std::result::Result<T, Error>;
 fn zeros<T: Copy + Default>(n: usize) -> Result<crate::Workspace<T>> {
-    crate::Workspace::filled(n, T::default()).map_err(Error::Host)
+    crate::Workspace::filled(n, T::default()).map_err(Error::Buffer)
 }
 /// Initialize the shared OpenBLAS runtime before any Rivet BLAS/LAPACK call.
 /// Keep parallelism in the caller (Rayon, PJRT or data workers).
@@ -95,10 +95,10 @@ pub enum Factors<'a, T> {
     },
 }
 
-impl<T: Factor + rivet_host::BufferElement> Factors<'_, T> {
+impl<T: Factor + Copy> Factors<'_, T> {
     pub fn compute(
         self,
-        input: rivet_host::BufferRef<'_, T>,
+        input: crate::buffer::BufferRef<'_, T>,
         workspace: &mut crate::Workspace<T>,
     ) -> Result<()> {
         let &[m, n] = input.shape() else {
@@ -107,7 +107,7 @@ impl<T: Factor + rivet_host::BufferElement> Factors<'_, T> {
         dimensions(m, n, input.as_slice())?;
         let work = workspace
             .copy_from_slice(input.as_slice())
-            .map_err(Error::Host)?;
+            .map_err(Error::Buffer)?;
         match self {
             Self::Qr { q, r } => {
                 dimensions(m, m.min(n), q)?;

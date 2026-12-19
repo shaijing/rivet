@@ -359,7 +359,7 @@ pub(crate) fn resize_rgb(
             .collect();
         return Ok(Tensor::from_exact_writer::<u8, _, _>(
             [oh, ow, 3],
-            &Device::Host,
+            &Device::Cpu,
             |out| {
                 let scale_y = ih as f64 / oh as f64;
                 let mut position = scale_y * 0.5;
@@ -381,7 +381,7 @@ pub(crate) fn resize_rgb(
         let coeffs = coefficients(iw, ow, mode);
         Some(Tensor::from_exact_writer::<u8, _, _>(
             [ih, ow, 3],
-            &Device::Host,
+            &Device::Cpu,
             |out| {
                 for y in 0..ih {
                     for coeff in &coeffs {
@@ -412,7 +412,7 @@ pub(crate) fn resize_rgb(
             None => Ok(Tensor::from_exact_iter(
                 source.iter().copied(),
                 [oh, ow, 3],
-                &Device::Host,
+                &Device::Cpu,
             )?),
         };
     }
@@ -425,7 +425,7 @@ pub(crate) fn resize_rgb(
     #[cfg(target_arch = "x86_64")]
     let avx2 = row_bytes >= 64 && std::arch::is_x86_feature_detected!("avx2");
     let vertical = |pixels: &[u8]| {
-        Tensor::from_exact_writer::<u8, _, _>([oh, ow, 3], &Device::Host, |out| {
+        Tensor::from_exact_writer::<u8, _, _>([oh, ow, 3], &Device::Cpu, |out| {
             for coeff in &coeffs {
                 let offset = coeff.start * row_bytes;
                 if coeff.weights.as_slice() == [PRECISION as i32] {
@@ -471,12 +471,7 @@ pub(crate) fn resize_rgb(
         })
     };
     match horizontal {
-        Some(tensor) => Ok(tensor.with_host_storage(|storage, _| {
-            let Ok(pixels) = storage.as_slice::<u8>() else {
-                unreachable!()
-            };
-            vertical(pixels)
-        })?),
+        Some(tensor) => Ok(tensor.with_cpu_slice::<u8, _>(|pixels, _| vertical(pixels))?),
         None => Ok(vertical(source)?),
     }
 }

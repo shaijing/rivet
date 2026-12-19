@@ -1,6 +1,6 @@
 //! Caller-owned scratch storage. Each worker can keep its own allocation.
 
-use rivet_host::{Error, Result};
+use crate::buffer::{Error, Result};
 
 #[derive(Debug)]
 pub struct Workspace<T> {

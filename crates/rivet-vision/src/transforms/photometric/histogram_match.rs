@@ -109,27 +109,25 @@ impl HistogramMatchingConfig {
             .map(|(a, b)| build_table(a, b))
             .collect();
         let input = input.contiguous()?;
-        Ok(
-            input.with_host_storage(|storage, layout| match storage.dtype() {
-                rivet_core::DType::U8 => write(
-                    &input,
-                    contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                    &tables,
-                    blend,
-                    1.0 / 255.0,
-                    |p| (p * 255.0).round() as u8,
-                ),
-                rivet_core::DType::F32 => write(
-                    &input,
-                    contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                    &tables,
-                    blend,
-                    1.0,
-                    |p| p as f32,
-                ),
-                _ => unreachable!(),
-            })?,
-        )
+        Ok(input.layout().and_then(|layout| match input.dtype() {
+            rivet_core::DType::U8 => write(
+                &input,
+                contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+                &tables,
+                blend,
+                1.0 / 255.0,
+                |p| (p * 255.0).round() as u8,
+            ),
+            rivet_core::DType::F32 => write(
+                &input,
+                contiguous_values(input.cpu_slice::<f32>()?, layout)?,
+                &tables,
+                blend,
+                1.0,
+                |p| p as f32,
+            ),
+            _ => unreachable!(),
+        })?)
     }
 }
 
@@ -143,8 +141,9 @@ fn histogram(input: &Tensor) -> VisionResult<Vec<Vec<u64>>> {
     let channels = reference_shape(input)?;
     let input = input.contiguous()?;
     input
-        .with_host_storage(|storage, layout| {
-            let bins = match storage.dtype() {
+        .layout()
+        .and_then(|layout| {
+            let bins = match input.dtype() {
                 rivet_core::DType::U8 => 256,
                 rivet_core::DType::F32 => FLOAT_BINS,
                 other => {
@@ -166,13 +165,13 @@ fn histogram(input: &Tensor) -> VisionResult<Vec<Vec<u64>>> {
                     }
                 }};
             }
-            match storage.dtype() {
+            match input.dtype() {
                 rivet_core::DType::U8 => {
-                    let pixels = storage.as_slice::<u8>()?;
+                    let pixels = input.cpu_slice::<u8>()?;
                     count!(pixels, usize::from)
                 }
                 rivet_core::DType::F32 => {
-                    let pixels = storage.as_slice::<f32>()?;
+                    let pixels = input.cpu_slice::<f32>()?;
                     count!(pixels, |x: f32| bin(f64::from(x), bins))
                 }
                 _ => unreachable!(),

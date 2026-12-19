@@ -124,10 +124,7 @@ pub(in crate::transforms) fn clahe(
     let (xs, x_weights) = tile_axis(width, grid.0 as usize);
     let (ys, y_weights) = tile_axis(height, grid.1 as usize);
     let tiles_x = xs.len() - 1;
-    Ok(input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            unreachable!()
-        };
+    Ok(input.with_cpu_slice::<u8, _>(|values, layout| {
         let pixels = crate::transforms::contiguous_values(values, layout)?;
         let luminance = |pixel: &[u8]| {
             if channels == 1 {
@@ -220,7 +217,7 @@ pub(in crate::transforms) fn vignette(
     let (y_limit, ys) = axis(height, center.1);
     let scale = intensity / (x_limit + y_limit);
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         macro_rules! write_pixels {
             ($values:expr, $scale_pixel:expr) => {{
                 let pixels = crate::transforms::contiguous_values($values, layout)?;
@@ -238,14 +235,14 @@ pub(in crate::transforms) fn vignette(
                 })
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let values = storage.as_slice::<u8>()?;
+                let values = input.cpu_slice::<u8>()?;
                 write_pixels!(values, |value, gain: f64| (f64::from(value) * gain).round()
                     as u8)
             }
             rivet_core::DType::F32 => {
-                let values = storage.as_slice::<f32>()?;
+                let values = input.cpu_slice::<f32>()?;
                 write_pixels!(values, |value, gain: f64| value * gain as f32)
             }
             _ => unreachable!(),
@@ -330,10 +327,7 @@ pub(in crate::transforms) fn planckian_jitter(input: &Tensor, kelvin: f64) -> Vi
         });
     }
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<f32>() else {
-            unreachable!()
-        };
+    Ok(input.with_cpu_slice::<f32, _>(|values, layout| {
         let pixels = crate::transforms::contiguous_values(values, layout)?;
         Tensor::from_exact_writer(input.dims(), input.device(), |out| {
             for p in pixels.chunks_exact(3) {
@@ -410,7 +404,7 @@ fn apply_light_field(
     let input = input.contiguous()?;
     let dx = 1.0 / (width - 1).max(1) as f64;
     let dy = 1.0 / (height - 1).max(1) as f64;
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         macro_rules! write_gain {
             ($values:expr, $max:expr, $finish:expr) => {{
                 let pixels = crate::transforms::contiguous_values($values, layout)?;
@@ -431,13 +425,13 @@ fn apply_light_field(
                 })
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let pixels = storage.as_slice::<u8>()?;
+                let pixels = input.cpu_slice::<u8>()?;
                 write_gain!(pixels, 255.0, |v: f64| v.round() as u8)
             }
             rivet_core::DType::F32 => {
-                let values = storage.as_slice::<f32>()?;
+                let values = input.cpu_slice::<f32>()?;
                 write_gain!(values, 1.0, |v: f64| v.clamp(0.0, 1.0) as f32)
             }
             _ => unreachable!(),

@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::backend::xla::PjrtViewExt;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{bind, primitives};
@@ -13,7 +14,7 @@ crate::tensor::ops::define_ops! { Index;
     37: SliceScatter => Tensor::slice_scatter, Kernel, Fixed(2) -> Tensor [dim, start] => preserve jvp(Custom) jet(Linear) batch(Scatter) ir(SliceScatter "rivet.slice_scatter") lowering(Decomposition shared(all));
     38: Embedding => Tensor::embedding, Kernel, Fixed(2) -> Tensor [] => indexing, auto jvp(Custom) jet(Linear) batch(Gather) ir(Plain "rivet.embedding") lowering(Decomposition shared(all) => index_order);
     /// Reverses values along the selected dimensions into a fresh contiguous tensor.
-    282: Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve host(all) jvp(Linear) batch(Reverse) ir(Dims "rivet.flip") lowering(StableHlo shared(all));
+    282: Flip => Tensor::flip, Kernel, Fixed(1) -> Tensor [dims] => preserve jvp(Linear) batch(Reverse) ir(Dims "rivet.flip") lowering(StableHlo shared(all));
     283: Unfold => Tensor::unfold, View, Fixed(1) -> Tensor [dim, size, step] => view jvp(Linear) batch(Slice) ir(Unfold "rivet.unfold") lowering(Decomposition, cpu_all);
     310: SliceScatter0 => Tensor::slice_scatter0, Composite, Fixed(2) -> Tensor [start] => preserve jvp(Custom) jet(Linear) batch(Scatter) ir(Index "rivet.slice_scatter0") lowering(Decomposition shared(all));
 }
@@ -79,8 +80,8 @@ impl Eager<[&Tensor; 1], &[usize]> for primitives::Flip {
                 origin += (n - 1) * step;
             }
         }
-        let inc = rivet_host::StridedIndex::new(x.dims(), &forward, origin);
-        let dec = rivet_host::StridedIndex::new(x.dims(), &reverse, 0);
+        let inc = rivet_kernels::buffer::StridedIndex::new(x.dims(), &forward, origin);
+        let dec = rivet_kernels::buffer::StridedIndex::new(x.dims(), &reverse, 0);
         numeric_type!(x.dtype(), |T| {
             let data = x.storage()?.as_slice::<T>()?;
             Tensor::from_exact_iter(inc.zip(dec).map(|(a, b)| data[a - b]), x.dims(), x.device())

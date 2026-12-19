@@ -16,7 +16,8 @@ pub(in crate::transforms) fn permute(
         ImageAxisOrder::Chw => (dims[1], dims[2]),
     };
     input
-        .with_host_storage(|storage, layout| {
+        .layout()
+        .and_then(|layout| {
             macro_rules! run {
                 ($values:expr,$t:ty) => {{
                     let src = $values;
@@ -56,13 +57,13 @@ pub(in crate::transforms) fn permute(
                     })
                 }};
             }
-            match storage.dtype() {
+            match input.dtype() {
                 rivet_core::DType::U8 => {
-                    let pixels = storage.as_slice::<u8>()?;
+                    let pixels = input.cpu_slice::<u8>()?;
                     run!(pixels, u8)
                 }
                 rivet_core::DType::F32 => {
-                    let pixels = storage.as_slice::<f32>()?;
+                    let pixels = input.cpu_slice::<f32>()?;
                     run!(pixels, f32)
                 }
                 _ => Err(rivet_core::Error::UnexpectedDType {
@@ -95,7 +96,8 @@ pub(in crate::transforms) fn convert_rgb(
         ImageAxisOrder::Chw => [3, height, width],
     };
     input
-        .with_host_storage(|storage, layout| {
+        .layout()
+        .and_then(|layout| {
             macro_rules! convert {
                 ($values:expr, $dtype:ty) => {{
                     let values = $values;
@@ -149,13 +151,13 @@ pub(in crate::transforms) fn convert_rgb(
                     })
                 }};
             }
-            match storage.dtype() {
+            match input.dtype() {
                 rivet_core::DType::U8 => {
-                    let pixels = storage.as_slice::<u8>()?;
+                    let pixels = input.cpu_slice::<u8>()?;
                     convert!(pixels, u8)
                 }
                 rivet_core::DType::F32 => {
-                    let pixels = storage.as_slice::<f32>()?;
+                    let pixels = input.cpu_slice::<f32>()?;
                     convert!(pixels, f32)
                 }
                 _ => unreachable!("validated RGB dtype"),

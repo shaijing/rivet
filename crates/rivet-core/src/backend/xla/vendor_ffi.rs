@@ -3,7 +3,7 @@
 
 use rivet_pjrt::{PjrtClient, ffi::*};
 
-use crate::backend::xla::buffer::{Slot, dtype};
+use crate::backend::xla::buffer::{Input, Output, Slot, dtype};
 use crate::{Device, LoweringTarget, OpId, ir};
 
 pub(crate) type Adapter =
@@ -105,9 +105,6 @@ impl<Op: VendorOp> CudaHandler for Handler<Op> {
     }
 }
 
-type Input<'a> = (&'a crate::TensorSpec, crate::BufferView<'a>);
-type Output<'a> = (&'a [usize], crate::BufferViewMut<'a>);
-
 fn invalid(e: impl std::fmt::Display) -> FfiError {
     FfiError::invalid_argument(e.to_string())
 }
@@ -183,17 +180,25 @@ fn execute(id: OpId, adapter: Adapter, frame: &FfiCallFrame<'_>) -> Result<(), F
     // range is disjoint from all inputs and all other outputs.
     let x = ins
         .iter()
-        .zip(&specs)
-        .map(|(b, spec)| Ok((spec, unsafe { b.read()? })))
-        .collect::<Result<Vec<_>, FfiError>>()?;
+        .map(|b| unsafe { b.read() })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut y = outs
         .iter_mut()
         .map(|b| {
             // SAFETY: the range validation above includes earlier result slots.
-            let (dims, data) = unsafe { b.write()? };
-            Ok((dims, data))
+            unsafe { b.write() }
         })
-        .collect::<Result<Vec<_>, FfiError>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    debug_assert!(
+        x.iter()
+            .zip(&specs)
+            .all(|(input, spec)| input.shape() == spec.dims())
+    );
+    debug_assert!(
+        y.iter()
+            .zip(&expected.tensors)
+            .all(|(output, spec)| output.shape().len() == spec.shape.len())
+    );
     adapter(id, &params, &x, &mut y).map_err(super::diagnostic::report)
 }
 
@@ -221,10 +226,17 @@ mod tests {
         outputs: &mut [Output<'_>],
     ) -> crate::Result<()> {
         let _ = params;
-        let a = inputs[0].1.as_slice::<i32>()?;
-        let b = inputs[1].1.as_slice::<i32>()?;
-        let dst = outputs[0].1.as_mut_slice::<i32>()?;
-        for ((x, y), dst) in a.iter().zip(b).zip(dst) {
+        let ([Input::I32(a), Input::I32(b)], [Output::I32(dst)]) = (inputs, outputs) else {
+            return Err(crate::ir::invalid(
+                "expected two i32 inputs and one i32 output",
+            ));
+        };
+        for ((x, y), dst) in a
+            .as_slice()
+            .iter()
+            .zip(b.as_slice())
+            .zip(dst.as_mut_slice())
+        {
             *dst = x.wrapping_add(*y);
         }
         Ok(())

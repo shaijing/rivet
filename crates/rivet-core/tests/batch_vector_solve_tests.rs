@@ -33,23 +33,19 @@ fn guarded(v: &[f64], shape: impl Into<Shape>, dtype: DType) -> (Tensor, *const 
 fn check_guards(out: &Tensor, pointer: *const u8) {
     assert_eq!(out.storage_base_ptr(), pointer);
     assert_eq!(out.layout().expect("concrete result").start_offset(), 1);
-    out.with_host_storage(|s, _| {
-        match s.dtype() {
-            rivet_core::DType::F32 => {
-                let v = s.as_slice::<f32>().unwrap();
-                assert_eq!(v[0], 99.);
-                assert_eq!(*v.last().unwrap(), 99.);
-            }
-            rivet_core::DType::F64 => {
-                let v = s.as_slice::<f64>().unwrap();
-                assert_eq!(v[0], 99.);
-                assert_eq!(*v.last().unwrap(), 99.);
-            }
-            _ => unreachable!(),
+    match out.dtype() {
+        rivet_core::DType::F32 => {
+            let v = out.cpu_slice::<f32>().unwrap();
+            assert_eq!(v[0], 99.);
+            assert_eq!(*v.last().unwrap(), 99.);
         }
-        Ok(())
-    })
-    .unwrap();
+        rivet_core::DType::F64 => {
+            let v = out.cpu_slice::<f64>().unwrap();
+            assert_eq!(v[0], 99.);
+            assert_eq!(*v.last().unwrap(), 99.);
+        }
+        _ => unreachable!(),
+    }
 }
 
 #[test]

@@ -253,25 +253,23 @@ impl AnnotationArtifactsConfig {
             }
         }
         let input = input.contiguous()?;
-        Ok(
-            input.with_host_storage(|storage, layout| match storage.dtype() {
-                rivet_core::DType::U8 => write(
-                    &input,
-                    contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                    &raster.marks,
-                    c,
-                    |v| v,
-                ),
-                rivet_core::DType::F32 => write(
-                    &input,
-                    contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                    &raster.marks,
-                    c,
-                    |v| f32::from(v) / 255.0,
-                ),
-                _ => unreachable!(),
-            })?,
-        )
+        Ok(input.layout().and_then(|layout| match input.dtype() {
+            rivet_core::DType::U8 => write(
+                &input,
+                contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+                &raster.marks,
+                c,
+                |v| v,
+            ),
+            rivet_core::DType::F32 => write(
+                &input,
+                contiguous_values(input.cpu_slice::<f32>()?, layout)?,
+                &raster.marks,
+                c,
+                |v| f32::from(v) / 255.0,
+            ),
+            _ => unreachable!(),
+        })?)
     }
 }
 

@@ -138,23 +138,23 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Responsibility | Source |
 | --- | --- |
 | Public operations, parameters, input checks and view construction | [tensor/ops](../crates/rivet-core/src/tensor/ops/mod.rs) |
-| Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-host/src/element.rs) |
+| Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/dtype.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
 | Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [device capabilities](../crates/rivet-core/src/tensor/device.rs), [compiled operations](../crates/rivet-core/src/backend/xla/primitive.rs) and [exclusive writes](../crates/rivet-core/src/tensor/ops/special.rs) |
-| Host adapters | [storage and layouts](../crates/rivet-host/src/materialize.rs), [updates](../crates/rivet-core/src/tensor/ops/linalg/mutation/writes.rs), [offsets](../crates/rivet-kernels/src/indexing.rs) |
+| Host adapters | [storage and layouts](../crates/rivet-core/src/backend/xla/view.rs), [updates](../crates/rivet-core/src/tensor/ops/linalg/mutation/writes.rs), [offsets](../crates/rivet-kernels/src/indexing.rs) |
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
 | Typed methods and scalar specialization | [primitive contracts](../crates/rivet-core/src/tensor/ops/primitive.rs), [linear](../crates/rivet-kernels/src/linalg/api.rs) |
-| Aligned host allocations and typed views | [rivet-host](../crates/rivet-host/README.md) |
-| Host kernels | [slice kernels and audit](../crates/rivet-kernels/README.md), [custom call adapters](../crates/rivet-core/src/backend/xla/vendor_ffi.rs), [layout and storage adapters](../crates/rivet-host/src/strided.rs) |
+| Aligned host allocations and typed views | [typed views](../crates/rivet-core/src/backend/xla/view.rs) and [allocations](../crates/rivet-kernels/src/buffer/aligned.rs) |
+| Host kernels | [slice kernels and audit](../crates/rivet-kernels/README.md), [custom call adapters](../crates/rivet-core/src/backend/xla/vendor_ffi.rs), [layout and storage adapters](../crates/rivet-kernels/src/buffer/strided.rs) |
 
-Use `rivet_host::HostBuffer` and `rivet_core::HostBuffer` for host data.
-Borrow a typed view with `host.as_buffer_ref::<f32>(&[2, 3])`. The
-[buffer examples](../crates/rivet-host/README.md#typed-buffer-views)
-show how to borrow an output with `rivet_core::BufferMut`.
+Rust callers can borrow PJRT storage with `tensor.pjrt_buffer()?` and
+export a logical view with `tensor.to_pjrt_buffer()?`. Use
+`BufferRef::new(input, shape)` and `BufferMut::new(output, shape)`
+for checked slices at kernel boundaries.
 
 Python views retain their storage and require aligned, native-endian,
-C-contiguous arrays. `BufferRef` also accepts a contiguous Host or CPU tensor.
-Use `tensor.host_buffer().as_buffer_ref(shape)` to pack a strided view.
+C-contiguous arrays. `BufferRef` also accepts a contiguous CPU tensor.
+Use `BufferRef(tensor.copy_to("cpu"))` to pack a strided view.
 BF16 requires NumPy support for `bfloat16` (for example via `ml_dtypes`).
 
 ```python
@@ -178,7 +178,7 @@ operation family owns its parameters. The [spatial inference rules](../crates/ri
 validate ranks, channels and output dimensions before dispatch. The
 [spatial lowering](../crates/rivet-core/src/ir/hlo/spatial.rs) emits StableHLO for XLA.
 Keep operation dispatch in the backend and outside element loops. Use
-`Storage` for allocation access, materialization and transfers.
+`PjrtView` for allocation access, materialization and transfers.
 
 ### Logical primitives
 
@@ -672,7 +672,7 @@ The registry identifies mutations with `OpKind::InPlace`. Rust callers can trans
 `ExclusiveTensor::copy_from_tensor`. Both types expose borrowed metadata
 through `spec()` and `layout()`. Transferring ownership preserves the shape,
 strides and element offset. Rust's `ExclusiveTensor::into_parts()` returns
-`(Storage, StridedLayout, TensorSpec)` and consumes the handle.
+`(PjrtView, StridedLayout, TensorSpec)` and consumes the handle.
 
 The destination counts as the first operand in the schema. Named updates
 such as `axpy` borrow immutable tensors. `rotate` and `swap` require a
@@ -797,9 +797,20 @@ require a contiguous copy or fail its layout check.
 ### Scalar and storage traits
 
 Use `T: WithDType` for the scalar-to-dtype mapping. Generic functions that
-construct or read tensors now require `T: TensorElement`. Move direct CPU
-storage conversions to `rivet_host::BufferElement`.
-The built-in scalar types implement all three traits.
+construct or read tensors require `T: TensorElement`. This sealed trait
+covers the nine supported scalar types and permits checked byte casts.
+
+`tensor.cpu_slice::<T>()?` borrows the entire physical CPU allocation.
+`tensor.with_cpu_slice::<T, _>(|values, layout| ...)` supplies the layout
+alongside the borrowed slice. Both check dtype, byte length and alignment.
+A view can expose values outside its logical extent. Use `tensor.to_vec::<T>()?`
+for only the logical values in row-major order.
+
+In Python, `tensor.cpu_slice()` returns a read-only one-dimensional NumPy
+view of that same allocation. `tensor.with_cpu_slice(callback)` passes the
+array and the original Tensor to the callback. The Tensor provides
+`shape`, `strides` and `storage_offset` in elements. Use `tensor.numpy()`
+to retain the logical shape and strides.
 
 ```rust
 use rivet_core::tensor::{Device, Tensor, TensorElement};
@@ -816,9 +827,9 @@ Use `tensor.spec().clone()` if an owned specification is needed.
 For a backed value, `Tensor::layout()?` returns a copyable `LayoutRef` that borrows that same shape
 and the tensor's `StridedLayout` (element strides and start offset).
 The tensor node stores its identity and `TensorSpec` separately from
-`TensorRepr`. The `Concrete` variant pairs a `Storage` handle with a physical layout.
-Cloning storage shares the allocation. Use `Storage::copy(layout)` for
-an independent copy. A `WeakStorage` from `tensor.weak_storage()` can
+`TensorRepr`. The `Concrete` variant pairs a `PjrtView` handle with a physical layout.
+Cloning storage shares the allocation. Use `tensor.copy()` for
+an independent copy. A `WeakPjrtView` from `tensor.weak_storage()` can
 observe allocation identity and upgrade to a handle while it is live.
 View transformations return an owned `Layout`. Call `layout.as_ref()` to
 pass it to a kernel or `tensor.layout()?.to_owned()` to retain a layout
@@ -838,47 +849,24 @@ assert view.storage_bounds() == (5, 10)
 view.validate_for_storage(11)  # The last element is at offset 10.
 ```
 
-## Host memory and CPU execution
+## PJRT tensors and CPU memory
 
-`Device::Cpu` (Python `cpu`) is the default XLA device. `Device::Host`
-(Python `host`) holds aligned data independently of PJRT. It supports
-construction, views, packing, casts, transfers and exclusive `copy_from` writes.
-Transfer to a compute device before arithmetic, JIT or differentiation.
+Tensors use XLA CPU by default. Select `device="cuda:0"` for CUDA.
+Set `DataLoader`'s device to `"cpu"` or `"cuda:0"` to receive PJRT tensors.
+Omit the device for the NumPy or bytes interface.
 
-```python
-from rivet import Tensor
+`PjrtView` shares a PJRT buffer handle with execution inputs. Views retain
+the underlying buffer, strides and offset. Calling `cpu()` on a CPU view
+preserves that layout. Use `copy_to("cpu")` for an independent compact
+copy. Compiled programs can lower views together with their consumers.
+Cast, stack and concatenate use StableHLO on both devices.
 
-batch = Tensor([[1., 2.]], device="host")
-result = batch.cpu().square().host()
-assert result.numpy().tolist() == [[1., 4.]]
-```
-
-`DataLoader(pipeline, device="host")` returns the packed images and labels as
-Host tensors. Set `device="cpu"` or `device="cuda:0"` to transfer whole batches.
-Omit the device to preserve the existing NumPy or bytes interface.
-
-Host views, full-buffer exports and CPU imports share one
-`Arc<rivet_host::HostBuffer>`. Use `Storage::from_host(buffer)` with an
-owned buffer or `Storage::Host(shared)` with an existing `Arc`.
-
-Calling `cpu()` on a Host view retains its strides, offset and whole backing
-allocation. Even a small slice can keep the entire source alive. Use
-`copy_to("cpu")` for a compact independent copy. Generated CPU programs
-lower input views alongside their consumers. An explicit dense buffer
-export materializes logical order when necessary.
-
-When stacking or concatenating along axis zero on Host, each contiguous
-input is copied directly to the final allocation. Strided inputs are packed
-in logical order. Other axes interleave input blocks in output order.
-
-`Storage::Pjrt` shares the underlying PJRT buffer handle directly with
-execution inputs. Views and exported handles share metadata, the readiness
-fence and one CPU pin. The last handle releases the pin before recycling
-or donation. A live weak observer blocks donation because it can acquire
-another reader. Exclusive writes can reuse an
-unshared imported allocation. Other PJRT outputs and live snapshots require
-a separate writable allocation. Rust callers use `exclusive.into_tensor()?`
-to restore the original device.
+A live weak observer blocks donation because it can acquire another reader.
+Exclusive writes reuse a unique CPU upload that has never been submitted.
+Previously submitted inputs, computed outputs, external imports and live
+snapshots require a private PJRT CPU copy before writing. Rust callers
+can extract the PJRT view, layout and specification with `exclusive.into_parts()`
+or restore an immutable tensor with `exclusive.into_tensor()?`.
 
 The [primitive compiler](../crates/rivet-core/src/backend/xla/primitive.rs)
 and JIT share the [static lowering rules](../crates/rivet-core/src/ir/lowering.rs)
@@ -899,8 +887,8 @@ support. The XLA CPU runtime is included in the default build.
 Use `Device::Cpu` or `Device::Cuda(index)` in Rust and `cpu` or `cuda:N`
 in Python. Enable `cuda-13` to run on CUDA. Both compute devices use
 [PJRT storage](../crates/rivet-core/src/backend/xla/mod.rs).
-Same-device `to_device` shares storage. A full dense Host tensor can share
-its immutable allocation with CPU. Use `copy_to` for an independent copy.
+Same-device `to_device` shares storage.
+Use `copy_to` for an independent copy.
 `copy` preserves the original layout and copies the entire allocation.
 
 ## Batch copies and execution

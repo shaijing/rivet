@@ -5091,7 +5091,6 @@ dependencies = [
  "pliron",
  "py_literal",
  "rayon",
- "rivet-host",
  "rivet-kernels",
  "rivet-pjrt",
  "safetensors",
@@ -5143,16 +5142,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rivet-host"
-version = "0.1.2"
-dependencies = [
- "bytemuck",
- "half",
- "mimalloc",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "rivet-kernels"
 version = "0.1.2"
 dependencies = [
@@ -5160,10 +5149,10 @@ dependencies = [
  "gemm",
  "half",
  "libm",
+ "mimalloc",
  "pkg-config",
  "rayon",
  "rivet-blas-sys",
- "rivet-host",
  "rustfft",
  "thiserror 2.0.21",
 ]
@@ -5188,7 +5177,6 @@ dependencies = [
  "rivet-cli",
  "rivet-core",
  "rivet-data",
- "rivet-host",
  "rivet-text",
  "rivet-vision",
  "rivet-xla",
@@ -5231,6 +5219,7 @@ dependencies = [
  "rayon",
  "rivet-core",
  "rivet-data",
+ "rivet-pjrt",
  "rivet-xla",
  "rustfft",
  "serde_json",

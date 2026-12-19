@@ -219,7 +219,7 @@ impl<'a> LayoutRef<'a> {
     }
 
     pub(crate) fn strided_suffix(self, first_axis: usize) -> (usize, usize, usize) {
-        rivet_host::StridedLayoutRef::from(self).strided_suffix(first_axis)
+        rivet_kernels::buffer::StridedLayoutRef::from(self).strided_suffix(first_axis)
     }
     /// Returns the inclusive range of storage elements touched by this view.
     ///
@@ -236,7 +236,7 @@ impl<'a> LayoutRef<'a> {
     /// `None` means either that the layout is empty or that computing the
     /// offset overflowed `usize`.
     pub fn max_storage_offset(self) -> Option<usize> {
-        rivet_host::StridedLayoutRef::from(self).max_storage_offset()
+        rivet_kernels::buffer::StridedLayoutRef::from(self).max_storage_offset()
     }
     pub fn narrow(self, dim: usize, start: usize, len: usize) -> Result<Layout> {
         let dim_size = *self.dims().get(dim).ok_or(Error::InvalidDim {
@@ -412,22 +412,9 @@ impl<'a> LayoutRef<'a> {
     }
 }
 
-impl<'a> From<LayoutRef<'a>> for rivet_host::StridedLayoutRef<'a> {
+impl<'a> From<LayoutRef<'a>> for rivet_kernels::buffer::StridedLayoutRef<'a> {
     fn from(layout: LayoutRef<'a>) -> Self {
         Self::new(layout.dims(), layout.stride(), layout.start_offset())
             .expect("tensor layouts have matching ranks")
-    }
-}
-impl rivet_host::HostLayout for LayoutRef<'_> {
-    type Error = Error;
-    fn byte_offset(self, s: &rivet_host::HostBuffer) -> Result<usize> {
-        Ok(rivet_host::StridedLayoutRef::from(self).byte_offset(s)?)
-    }
-    fn materialize(
-        self,
-        s: &rivet_host::HostBuffer,
-        dtype: crate::DType,
-    ) -> Result<rivet_host::HostBuffer> {
-        Ok(rivet_host::StridedLayoutRef::from(self).materialize(s, dtype)?)
     }
 }

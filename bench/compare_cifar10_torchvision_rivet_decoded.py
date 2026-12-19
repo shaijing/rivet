@@ -119,9 +119,8 @@ def _check_rivet_batch(
         assert images.device == labels.device == device
         assert images.shape[1:] == (3, crop_size, crop_size)
         assert images.dtype == "float32"
-        if device != "host":
-            pending.append((images, labels))
-            _wait_batches(pending, in_flight - 1)
+        pending.append((images, labels))
+        _wait_batches(pending, in_flight - 1)
         return images.shape[0]
     assert isinstance(images, np.ndarray)
     assert images.shape[1:] == (3, crop_size, crop_size)
@@ -481,14 +480,14 @@ def _bench_tensor_ir(
 
 
 def _output_device(value: str) -> str:
-    if value in ("host", "cpu"):
+    if value == "cpu":
         return value
     if value == "cuda":
         return "cuda:0"
     kind, _, index = value.partition(":")
     if kind == "cuda" and index.isascii() and index.isdecimal():
         return f"cuda:{int(index)}"
-    raise argparse.ArgumentTypeError("expected host, cpu, cuda or cuda:N")
+    raise argparse.ArgumentTypeError("expected cpu, cuda or cuda:N")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -515,7 +514,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--device",
         type=_output_device,
-        metavar="{host,cpu,cuda,cuda:N}",
+        metavar="{cpu,cuda,cuda:N}",
         help="Return Rivet tensors and wait for device batches (default: NumPy)",
     )
     parser.add_argument(
@@ -600,7 +599,7 @@ def main() -> None:
             + (f" jit_prefetch={args.ir_prefetch}" if args.tensor_ir else "")
         )
     if args.tensor_ir:
-        if args.device == "host" or args.worker_sweep is not None or args.epochs < 2:
+        if args.worker_sweep is not None or args.epochs < 2:
             raise SystemExit(
                 "--tensor-ir requires CPU or CUDA, a single worker count and at least two epochs"
             )

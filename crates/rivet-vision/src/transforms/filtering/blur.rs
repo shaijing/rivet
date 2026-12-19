@@ -12,12 +12,14 @@ fn filter_rows<T: rivet_core::TensorElement + Default>(
 ) -> rivet_core::Result<rivet_core::Tensor> {
     use rayon::prelude::*;
 
-    use rivet_core::{Storage, Tensor};
+    use rivet_core::{AlignedBufferBuilder, Tensor};
 
     let height = input.dims()[0];
     let row_stride = input.dims()[1] * input.dims()[2];
-    let mut storage = T::into_buffer_iter(std::iter::repeat_n(T::default(), input.elem_count()))?;
-    let output = storage.as_mut_slice::<T>()?;
+    let mut builder = AlignedBufferBuilder::new(input.elem_count())?;
+    builder.extend_repeated(T::default(), input.elem_count())?;
+    let mut storage = builder.finish()?;
+    let output = storage.as_mut_slice();
     // Budget work in multiply-adds. Small images bypass Rayon entirely.
     const MIN_TASK: usize = 256 * 1024;
     let rows_per_task = MIN_TASK.div_ceil(row_stride.saturating_mul(taps));
@@ -36,11 +38,7 @@ fn filter_rows<T: rivet_core::TensorElement + Default>(
             .enumerate()
             .for_each(|(y, row)| write_row(y, row));
     }
-    Tensor::from_storage(
-        Storage::from_host(storage),
-        input.shape(),
-        &rivet_core::Device::Host,
-    )
+    Tensor::from_aligned_buffer(storage, input.shape(), input.device())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -352,10 +350,7 @@ pub(in crate::transforms) fn median_blur_3x3(
         ));
     }
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            unreachable!()
-        };
+    Ok(input.with_cpu_slice::<u8, _>(|values, layout| {
         let pixels = crate::transforms::contiguous_values(values, layout)?;
         let stride = width * channels;
         Tensor::from_exact_writer(input.dims(), input.device(), |out| {
@@ -413,9 +408,9 @@ pub(in crate::transforms) fn box_blur(
     }
     let input = input.contiguous()?;
     let area = size * size;
-    let output = input.with_host_storage(|storage, layout| match storage.dtype() {
+    let output = input.layout().and_then(|layout| match input.dtype() {
         rivet_core::DType::U8 => {
-            let values = storage.as_slice::<u8>()?;
+            let values = input.cpu_slice::<u8>()?;
             let pixels = crate::transforms::contiguous_values(values, layout)?;
             let area = area as u32;
             // An odd window area cannot produce a half-integer tie.
@@ -425,7 +420,7 @@ pub(in crate::transforms) fn box_blur(
             .map(Some)
         }
         rivet_core::DType::F32 => {
-            let values = storage.as_slice::<f32>()?;
+            let values = input.cpu_slice::<f32>()?;
             let pixels = crate::transforms::contiguous_values(values, layout)?;
             if !box_sums_are_exact(pixels, area) {
                 return Ok(None);
@@ -564,8 +559,7 @@ where
         }
         Ok(())
     })?;
-    horizontal.with_host_storage(|storage, layout| {
-        let values = storage.as_slice::<Sum>()?;
+    horizontal.with_cpu_slice::<Sum, _>(|values, layout| {
         let values = crate::transforms::contiguous_values(values, layout)?;
         let mut sums = vec![Sum::default(); row_len];
         for &(offset, count) in &vertical_window.initial {
@@ -723,40 +717,38 @@ fn convolve_square(
     let rows = axis_offsets(height, width * channels);
     let cols = axis_offsets(width, channels);
     let input = input.contiguous()?;
-    Ok(
-        input.with_host_storage(|storage, layout| match storage.dtype() {
-            rivet_core::DType::U8 => write_square(
-                &input,
-                crate::transforms::contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                &rows,
-                &cols,
-                channels,
-                size,
-                weights,
-                |sum| sum.round().clamp(0.0, 255.0) as u8,
-            ),
-            rivet_core::DType::F32 => write_square(
-                &input,
-                crate::transforms::contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                &rows,
-                &cols,
-                channels,
-                size,
-                weights,
-                |sum| {
-                    if matches!(
-                        name,
-                        "StochasticConvolution" | "Emboss" | "Enhance" | "RingingOvershoot"
-                    ) {
-                        sum.clamp(0.0, 1.0) as f32
-                    } else {
-                        sum as f32
-                    }
-                },
-            ),
-            _ => unreachable!(),
-        })?,
-    )
+    Ok(input.layout().and_then(|layout| match input.dtype() {
+        rivet_core::DType::U8 => write_square(
+            &input,
+            crate::transforms::contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+            &rows,
+            &cols,
+            channels,
+            size,
+            weights,
+            |sum| sum.round().clamp(0.0, 255.0) as u8,
+        ),
+        rivet_core::DType::F32 => write_square(
+            &input,
+            crate::transforms::contiguous_values(input.cpu_slice::<f32>()?, layout)?,
+            &rows,
+            &cols,
+            channels,
+            size,
+            weights,
+            |sum| {
+                if matches!(
+                    name,
+                    "StochasticConvolution" | "Emboss" | "Enhance" | "RingingOvershoot"
+                ) {
+                    sum.clamp(0.0, 1.0) as f32
+                } else {
+                    sum as f32
+                }
+            },
+        ),
+        _ => unreachable!(),
+    })?)
 }
 
 const CONVOLUTION_BLOCK: usize = 128;
@@ -1219,27 +1211,25 @@ pub(in crate::transforms) fn zoom_blur(
     let rows = axis(height, width * channels);
     let cols = axis(width, channels);
     let input = input.contiguous()?;
-    Ok(
-        input.with_host_storage(|storage, layout| match storage.dtype() {
-            rivet_core::DType::U8 => write_zoom(
-                &input,
-                crate::transforms::contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                &rows,
-                &cols,
-                scales.len(),
-                |value| value.round() as u8,
-            ),
-            rivet_core::DType::F32 => write_zoom(
-                &input,
-                crate::transforms::contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                &rows,
-                &cols,
-                scales.len(),
-                |value| value as f32,
-            ),
-            _ => unreachable!(),
-        })?,
-    )
+    Ok(input.layout().and_then(|layout| match input.dtype() {
+        rivet_core::DType::U8 => write_zoom(
+            &input,
+            crate::transforms::contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+            &rows,
+            &cols,
+            scales.len(),
+            |value| value.round() as u8,
+        ),
+        rivet_core::DType::F32 => write_zoom(
+            &input,
+            crate::transforms::contiguous_values(input.cpu_slice::<f32>()?, layout)?,
+            &rows,
+            &cols,
+            scales.len(),
+            |value| value as f32,
+        ),
+        _ => unreachable!(),
+    })?)
 }
 
 fn write_zoom<T: rivet_core::TensorElement + Into<f64>>(
@@ -1328,7 +1318,7 @@ pub(in crate::transforms) fn glass_blur(
             }
         }
     }
-    let shuffled = image.with_host_storage(|storage, layout| {
+    let shuffled = image.layout().and_then(|layout| {
         macro_rules! permute {
             ($values:expr) => {{
                 let values = crate::transforms::contiguous_values($values, layout)?;
@@ -1342,13 +1332,13 @@ pub(in crate::transforms) fn glass_blur(
                 })
             }};
         }
-        match storage.dtype() {
+        match image.dtype() {
             rivet_core::DType::U8 => {
-                let pixels = storage.as_slice::<u8>()?;
+                let pixels = image.cpu_slice::<u8>()?;
                 permute!(pixels)
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = image.cpu_slice::<f32>()?;
                 permute!(pixels)
             }
             _ => unreachable!(),

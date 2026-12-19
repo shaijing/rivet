@@ -1,3 +1,4 @@
+use crate::backend::xla::PjrtViewExt;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{DType, Result, TensorElement};
@@ -31,7 +32,7 @@ impl Tensor {
     pub(crate) fn nonzero_len(&self) -> Result<usize> {
         self.with_storage(|storage, layout| {
             numeric_type!(self.dtype(), |T| Ok(rivet_kernels::mask::count_hits(
-                rivet_host::StridedBufferRef::new(storage.as_slice::<T>()?, layout)?
+                rivet_kernels::buffer::StridedBufferRef::new(storage.as_slice::<T>()?, layout)?
             )))
         })
     }

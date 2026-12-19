@@ -255,25 +255,25 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-impl From<rivet_host::Error> for Error {
-    fn from(error: rivet_host::Error) -> Self {
-        use rivet_host::Error as Host;
+impl From<rivet_kernels::buffer::Error> for Error {
+    fn from(error: rivet_kernels::buffer::Error) -> Self {
+        use rivet_kernels::buffer::Error as Buffer;
         match error {
-            Host::AllocationFailed { bytes, alignment } => {
+            Buffer::AllocationFailed { bytes, alignment } => {
                 Self::AllocationFailed { bytes, alignment }
             }
-            Host::UnsupportedZeroSizedType => Self::UnsupportedZeroSizedType,
-            Host::UninitializedStorage { initialized, len } => {
+            Buffer::UnsupportedZeroSizedType => Self::UnsupportedZeroSizedType,
+            Buffer::UninitializedStorage { initialized, len } => {
                 Self::UninitializedStorage { initialized, len }
             }
-            Host::ShapeElementCountOverflow => Self::ShapeElementCountOverflow,
-            Host::BufferLength { expected, actual } => Self::ShapeMismatch { expected, actual },
-            Host::BufferShape { expected, actual } => Self::ShapeMismatchBinary {
+            Buffer::ShapeElementCountOverflow => Self::ShapeElementCountOverflow,
+            Buffer::BufferLength { expected, actual } => Self::ShapeMismatch { expected, actual },
+            Buffer::BufferShape { expected, actual } => Self::ShapeMismatchBinary {
                 lhs: expected,
                 rhs: actual,
             },
-            Host::BufferDType { expected, actual } => Self::UnexpectedDType { expected, actual },
-            Host::StorageOutOfBounds => Self::StorageOutOfBounds,
+
+            Buffer::StorageOutOfBounds => Self::StorageOutOfBounds,
         }
     }
 }
@@ -281,7 +281,7 @@ impl From<rivet_kernels::lapack::Error> for Error {
     fn from(err: rivet_kernels::lapack::Error) -> Self {
         use rivet_kernels::lapack::Error::*;
         match err {
-            Host(err) => err.into(),
+            Buffer(err) => err.into(),
             Lapack { routine, info } => Self::Lapack { routine, info },
             SingularPivot { index } => Self::SingularPivot { index },
             NotPositiveDefinite { minor } => Self::NotPositiveDefinite { minor },
@@ -294,7 +294,7 @@ impl From<rivet_kernels::linalg::Error> for Error {
     fn from(err: rivet_kernels::linalg::Error) -> Self {
         use rivet_kernels::linalg::Error::*;
         match err {
-            Host(e) => e.into(),
+            Buffer(e) => e.into(),
             InvalidRankOperands => Self::InvalidArgument {
                 op: "rank_update",
                 reason: "operand count does not match the rank update kind",
@@ -315,7 +315,7 @@ impl From<rivet_kernels::factory::Error> for Error {
         match err {
             InvalidRangeStep => Self::InvalidRangeStep,
             RangeOverflow => Self::RangeOverflow,
-            Host(e) => e.into(),
+            Buffer(e) => e.into(),
         }
     }
 }

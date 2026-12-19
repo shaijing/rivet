@@ -12,17 +12,13 @@ pub fn moments<T: Number>(
     // Welford on differences from the first observation avoids rounding
     // small increments away when values share a large common offset.
     let first = group.next()?;
-    let mut integer_sum = if T::DTYPE.is_int() {
-        first.integer()
-    } else {
-        0
-    };
+    let mut integer_sum = if T::IS_INTEGER { first.integer() } else { 0 };
     let origin = first.to_f64();
     let mut sum = origin;
     let mut average = 0.0;
     let mut m2 = if origin.is_finite() { 0.0 } else { f64::NAN };
     for (i, x) in group.enumerate() {
-        let centered = if T::DTYPE.is_int() {
+        let centered = if T::IS_INTEGER {
             integer_sum += x.integer();
             (x.integer() - first.integer()) as f64
         } else {
@@ -33,7 +29,7 @@ pub fn moments<T: Number>(
         average += delta / (i + 2) as f64;
         m2 += delta * (centered - average);
     }
-    let mean = if T::DTYPE.is_int() {
+    let mean = if T::IS_INTEGER {
         T::from_integer(integer_sum / width as i128)
     } else if average.is_finite() {
         T::from_f64(origin + average)
@@ -94,7 +90,7 @@ pub fn reduce<T: Number>(
             if let Some(ref mut dst) = means {
                 dst[i] = m
             }
-        } else if T::DTYPE.is_int() {
+        } else if T::IS_INTEGER {
             *y = T::from_integer(group.map(Number::integer).sum::<i128>() / width as i128)
         } else {
             *y = T::from_f64(group.map(ReduceElement::to_f64).sum::<f64>() / width as f64)

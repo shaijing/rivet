@@ -171,12 +171,12 @@ fn batched_accumulate<T: LinearFloat>(
             return Ok(());
         }
     }
-    let lhs_offsets = rivet_host::StridedIndex::new(
+    let lhs_offsets = crate::buffer::StridedIndex::new(
         batch_dims,
         &lhs.layout.stride()[..rank - 2],
         lhs.layout.start_offset(),
     );
-    let rhs_offsets = rivet_host::StridedIndex::new(
+    let rhs_offsets = crate::buffer::StridedIndex::new(
         batch_dims,
         &rhs.layout.stride()[..rank - 2],
         rhs.layout.start_offset(),

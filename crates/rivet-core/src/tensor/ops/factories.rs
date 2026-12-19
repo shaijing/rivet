@@ -6,12 +6,12 @@ use crate::{DType, Device, Error, Result, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Factories;
-    109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve eager(shared all) host(all) jvp(Zero) batch(Elementwise, scalar) param(Dynamic) ir(Scalar "rivet.full_like") lowering(StableHlo);
-    110: Eye => Tensor::eye, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device] => factory eager(cpu all) host(all) jvp(Independent);
-    111: Linspace => Tensor::linspace, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, dtype, device] => factory eager(cpu all) host(all) jvp(Independent);
+    109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve eager(shared all) jvp(Zero) batch(Elementwise, scalar) param(Dynamic) ir(Scalar "rivet.full_like") lowering(StableHlo);
+    110: Eye => Tensor::eye, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device] => factory eager(cpu all) jvp(Independent);
+    111: Linspace => Tensor::linspace, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, dtype, device] => factory eager(cpu all) jvp(Independent);
     112: Meshgrid => Tensor::meshgrid, View, Variadic(1) -> List [indexing] => join jvp(Custom) jet(Recurrence) ir(GridIndexing "rivet.meshgrid") lowering(Decomposition, cpu_all => meshgrid);
     113: CartesianGrid => Tensor::cartesian_grid, Composite, Variadic(1) -> Tensor [indexing] => join jvp(Composite) ir(GridIndexing "rivet.cartesian_grid") lowering(Decomposition, cpu_all);
-    140: Logspace => Tensor::logspace, Factory, Fixed(0) -> Tensor [start, end, steps, base, endpoint, dtype, device] => factory eager(cpu float) host(all) jvp(Independent);
+    140: Logspace => Tensor::logspace, Factory, Fixed(0) -> Tensor [start, end, steps, base, endpoint, dtype, device] => factory eager(cpu float) jvp(Independent);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,7 +42,7 @@ impl Tensor {
 
     /// Evenly spaced points. A single point is the start. Integer results
     /// truncate the exact rational interpolation toward zero.
-    pub fn linspace<T: LinspaceElement>(
+    pub fn linspace<T: LinspaceElement + crate::TensorElement>(
         start: T,
         end: T,
         steps: usize,
@@ -106,7 +106,7 @@ impl Eager<(), (usize, usize, isize, DType, &Device)> for primitives::Eye {
         (): (),
         (rows, cols, diagonal, dtype, device): (usize, usize, isize, DType, &Device),
     ) -> Result<Self::Output> {
-        fn build<T: RangeElement>(
+        fn build<T: RangeElement + crate::TensorElement>(
             rows: usize,
             cols: usize,
             diagonal: isize,
@@ -120,7 +120,9 @@ impl Eager<(), (usize, usize, isize, DType, &Device)> for primitives::Eye {
     }
 }
 
-impl<T: LinspaceElement> Eager<(), (T, T, usize, bool, &Device)> for primitives::Linspace {
+impl<T: LinspaceElement + crate::TensorElement> Eager<(), (T, T, usize, bool, &Device)>
+    for primitives::Linspace
+{
     type Output = Tensor;
 
     fn eager(

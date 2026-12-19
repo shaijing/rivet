@@ -5,7 +5,7 @@ use std::{marker::PhantomData, ptr::NonNull, slice};
 
 use rivet_pjrt::ffi::{FfiBuffer, FfiBufferType, FfiError};
 
-use crate::{BufferElement, BufferMut, BufferRef, DType};
+use crate::{BufferMut, BufferRef, DType, TensorElement};
 
 fn invalid(e: impl std::fmt::Display) -> FfiError {
     FfiError::invalid_argument(e.to_string())
@@ -23,7 +23,7 @@ pub(super) fn dtype(b: &FfiBuffer<'_>) -> Result<DType, FfiError> {
     Err(invalid("unsupported host buffer dtype"))
 }
 
-pub(super) struct CpuBuffer<'a, T: BufferElement> {
+pub(super) struct CpuBuffer<'a, T: TensorElement> {
     ptr: NonNull<T>,
     shape: Vec<usize>,
     len: usize,
@@ -31,7 +31,7 @@ pub(super) struct CpuBuffer<'a, T: BufferElement> {
     frame: PhantomData<&'a ()>,
 }
 
-impl<'a, T: BufferElement> CpuBuffer<'a, T> {
+impl<'a, T: TensorElement> CpuBuffer<'a, T> {
     pub(super) fn new(buffer: &'a FfiBuffer<'_>) -> Result<Self, FfiError> {
         if dtype(buffer)? != T::DTYPE {
             return Err(invalid("host buffer dtype mismatch"));
@@ -46,7 +46,7 @@ impl<'a, T: BufferElement> CpuBuffer<'a, T> {
     }
 
     fn from_parts(data: *mut T, shape: Vec<usize>) -> Result<Self, FfiError> {
-        let len = rivet_host::checked_element_count(&shape).map_err(invalid)?;
+        let len = rivet_kernels::buffer::checked_element_count(&shape).map_err(invalid)?;
         // XLA may use a null address for an empty buffer.
         let ptr = if len == 0 {
             NonNull::dangling()
@@ -100,7 +100,7 @@ impl<'a, T: BufferElement> CpuBuffer<'a, T> {
     ) -> Result<BufferMut<'_, T>, FfiError> {
         let dst = self.ptr.as_ptr();
         // SAFETY: initialize every element before constructing a Rust slice.
-        // BufferElement is sealed to numeric types with a valid all-zero value.
+        // TensorElement is sealed to numeric types with a valid all-zero value.
         let data = unsafe {
             match source {
                 Some(src) => std::ptr::copy(src, dst, self.len),
@@ -130,6 +130,19 @@ impl<'a, T: BufferElement> CpuBuffer<'a, T> {
 use half::{bf16, f16};
 macro_rules! slots{
     ($($kind:ident:$ty:ty),+)=> {
+        // Keep the scalar type through the adapter call, including mixed-dtype frames.
+        pub(crate) enum Input<'a> { $($kind(BufferRef<'a, $ty>)),+ }
+        pub(crate) enum Output<'a> { $($kind(BufferMut<'a, $ty>)),+ }
+        impl Input<'_> {
+            pub(super) fn shape(&self) -> &[usize] {
+                match self { $(Self::$kind(b) => b.shape()),+ }
+            }
+        }
+        impl Output<'_> {
+            pub(super) fn shape(&self) -> &[usize] {
+                match self { $(Self::$kind(b) => b.shape()),+ }
+            }
+        }
         pub(super) enum Slot<'a>{ $($kind(CpuBuffer<'a,$ty>)),+ }
         impl<'a> Slot<'a>{
             pub(super) fn new(buffer:&'a FfiBuffer<'_>)->Result<Self,FfiError>{
@@ -148,16 +161,13 @@ macro_rules! slots{
             }
             /// # Safety
             /// Requires an initialized CPU input disjoint from all writes.
-            pub(super) unsafe fn read(&self)->Result<crate::BufferView<'_>,FfiError>{
-                match self{$(Self::$kind(b)=>Ok(crate::BufferView::new(unsafe{b.input()?}.as_slice()))),+}
+            pub(super) unsafe fn read(&self) -> Result<Input<'_>, FfiError> {
+                match self { $(Self::$kind(b) => Ok(Input::$kind(unsafe { b.input()? }))),+ }
             }
             /// # Safety
             /// Requires exclusive access to the entire CPU output.
-            pub(super) unsafe fn write(&mut self)->Result<(&[usize],crate::BufferViewMut<'_>),FfiError>{
-                match self{$(Self::$kind(b)=>{
-                    let data=unsafe{b.output(None)?}.into_parts();
-                    Ok((data.0,crate::BufferViewMut::new(data.1)))
-                }),+}
+            pub(super) unsafe fn write(&mut self) -> Result<Output<'_>, FfiError> {
+                match self { $(Self::$kind(b) => Ok(Output::$kind(unsafe { b.output(None)? }))),+ }
             }
         }
     }

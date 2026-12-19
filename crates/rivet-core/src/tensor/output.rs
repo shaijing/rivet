@@ -1,4 +1,4 @@
-use rivet_host::{AlignedBuffer, AlignedBufferBuilder};
+use rivet_kernels::buffer::{AlignedBuffer, AlignedBufferBuilder};
 
 use crate::Result;
 

@@ -927,13 +927,7 @@ where
             "{op_name} per-channel fill requires a 3-channel image, got {channels} channels"
         )));
     }
-    let values = input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            return Err(rivet_core::Error::UnexpectedDType {
-                expected: DType::U8,
-                actual: input.dtype(),
-            });
-        };
+    let values = input.with_cpu_slice::<u8, _>(|values, layout| {
         let read = |channel: usize, y: usize, x: usize| {
             let coords = match axis_order {
                 ImageAxisOrder::Hwc => [y, x, channel],

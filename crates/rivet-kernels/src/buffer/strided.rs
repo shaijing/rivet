@@ -1,4 +1,4 @@
-use crate::{Error, Result, checked_element_count};
+use crate::buffer::{Error, Result, checked_element_count};
 
 /// Iterates logical row-major positions as offsets into the backing storage.
 #[derive(Debug)]
@@ -216,8 +216,8 @@ impl<'a, T> StridedBufferRef<'a, T> {
         self.layout.strided_index().map(|i| &self.values[i])
     }
 }
-impl<'a, T: crate::BufferElement> StridedBufferRef<'a, T> {
-    pub fn copy_to(&self, mut out: crate::BufferMut<'_, T>) -> Result<()> {
+impl<'a, T: Copy> StridedBufferRef<'a, T> {
+    pub fn copy_to(&self, mut out: crate::buffer::BufferMut<'_, T>) -> Result<()> {
         if out.shape() != self.layout.dims() {
             return Err(Error::BufferShape {
                 expected: self.layout.dims().to_vec(),

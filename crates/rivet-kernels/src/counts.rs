@@ -128,8 +128,8 @@ pub fn accumulate<T: Number, U: crate::ReduceElement>(
 }
 
 pub fn unique_len<T: Number + PartialOrd>(
-    input: rivet_host::StridedBufferRef<'_, T>,
-) -> rivet_host::Result<usize> {
+    input: crate::buffer::StridedBufferRef<'_, T>,
+) -> crate::buffer::Result<usize> {
     let layout = input.layout();
     if layout.checked_elem_count()? == 0 {
         return Ok(0);
@@ -141,12 +141,12 @@ pub fn unique_len<T: Number + PartialOrd>(
         // Collapse repeated values without looping over a huge virtual dimension.
         let visits = if step == 0 { 1 } else { len };
         let increment = i64::try_from(len / visits)
-            .map_err(|_| rivet_host::Error::ShapeElementCountOverflow)?;
+            .map_err(|_| crate::buffer::Error::ShapeElementCountOverflow)?;
         for i in 0..visits {
             let n = counts.entry(Key(data[base + i * step])).or_default();
             *n = n
                 .checked_add(increment)
-                .ok_or(rivet_host::Error::ShapeElementCountOverflow)?;
+                .ok_or(crate::buffer::Error::ShapeElementCountOverflow)?;
         }
     }
     Ok(counts.len())

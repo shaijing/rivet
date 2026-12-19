@@ -148,7 +148,7 @@ impl StructuredSample {
                 b[1] = b[1].clamp(0.0, h as f32);
                 b[3] = b[3].clamp(0.0, h as f32);
             }
-            let boxes = Tensor::from_vec(out, b.dims(), &Device::Host)?;
+            let boxes = Tensor::from_vec(out, b.dims(), &Device::Cpu)?;
             self.boxes = Some(convert_boxes(&boxes, BoxFormat::Xyxy, self.box_format)?);
         }
         Ok(self)
@@ -388,7 +388,7 @@ impl StructuredSample {
                         b.fill(0.0);
                     }
                 }
-                let xy = Tensor::from_vec(bv, xy.dims(), &Device::Host)?;
+                let xy = Tensor::from_vec(bv, xy.dims(), &Device::Cpu)?;
                 out.boxes = Some(convert_boxes(&xy, BoxFormat::Xyxy, out.box_format)?);
                 return Ok(out);
             }
@@ -480,18 +480,19 @@ pub(super) fn convert_boxes(
             ],
         });
     }
-    Ok(Tensor::from_vec(out, boxes.dims(), &Device::Host)?)
+    Ok(Tensor::from_vec(out, boxes.dims(), &Device::Cpu)?)
 }
 fn select_instances(input: &Tensor, keep: &[usize]) -> VisionResult<Tensor> {
     let mut dims = input.dims().to_vec();
     dims[0] = keep.len();
     let item = input.dims()[1..].iter().product::<usize>();
     input
-        .with_host_storage(|storage, layout| {
+        .layout()
+        .and_then(|layout| {
             macro_rules! select {
                 ($v:expr,$ty:ty) => {{
                     let v = $v;
-                    Tensor::from_exact_writer::<$ty, _, _>(dims.clone(), &Device::Host, |out| {
+                    Tensor::from_exact_writer::<$ty, _, _>(dims.clone(), &Device::Cpu, |out| {
                         for &i in keep {
                             let view = input.narrow(0, i, 1)?;
                             let layout = view.layout()?;
@@ -513,17 +514,17 @@ fn select_instances(input: &Tensor, keep: &[usize]) -> VisionResult<Tensor> {
                 }};
             }
             let _ = layout;
-            match storage.dtype() {
+            match input.dtype() {
                 rivet_core::DType::U8 => {
-                    let pixels = storage.as_slice::<u8>()?;
+                    let pixels = input.cpu_slice::<u8>()?;
                     select!(pixels, u8)
                 }
                 rivet_core::DType::I64 => {
-                    let pixels = storage.as_slice::<i64>()?;
+                    let pixels = input.cpu_slice::<i64>()?;
                     select!(pixels, i64)
                 }
                 rivet_core::DType::F32 => {
-                    let pixels = storage.as_slice::<f32>()?;
+                    let pixels = input.cpu_slice::<f32>()?;
                     select!(pixels, f32)
                 }
                 _ => unreachable!(),

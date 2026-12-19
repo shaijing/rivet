@@ -38,7 +38,7 @@ pub fn divide(a: i128, b: i128, kind: Division) -> Option<i128> {
 }
 
 pub fn powi<T: Number>(base: T, exponent: i64) -> Option<T> {
-    if T::DTYPE.is_float() {
+    if !T::IS_INTEGER {
         let n = i32::try_from(exponent).ok()?;
         let x = base.to_f64();
         let y = x.powi(n);

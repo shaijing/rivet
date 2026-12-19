@@ -154,24 +154,22 @@ impl DitheringConfig {
             ));
         }
         let input = input.contiguous()?;
-        Ok(
-            input.with_host_storage(|storage, layout| match storage.dtype() {
-                rivet_core::DType::U8 => self.write(
-                    &input,
-                    contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                    1.0 / 255.0,
-                    rng,
-                    |v| (v * 255.0).round() as u8,
-                ),
-                rivet_core::DType::F32 => {
-                    let values = storage.as_slice::<f32>()?;
-                    self.write(&input, contiguous_values(values, layout)?, 1.0, rng, |v| {
-                        v as f32
-                    })
-                }
-                _ => unreachable!(),
-            })?,
-        )
+        Ok(input.layout().and_then(|layout| match input.dtype() {
+            rivet_core::DType::U8 => self.write(
+                &input,
+                contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+                1.0 / 255.0,
+                rng,
+                |v| (v * 255.0).round() as u8,
+            ),
+            rivet_core::DType::F32 => {
+                let values = input.cpu_slice::<f32>()?;
+                self.write(&input, contiguous_values(values, layout)?, 1.0, rng, |v| {
+                    v as f32
+                })
+            }
+            _ => unreachable!(),
+        })?)
     }
 
     fn write<T: TensorElement + Into<f64>>(
@@ -313,27 +311,25 @@ pub(in crate::transforms) fn halftone(
         return Ok(input.clone());
     }
     let input = input.contiguous()?;
-    Ok(
-        input.with_host_storage(|storage, layout| match storage.dtype() {
-            rivet_core::DType::U8 => write_halftone(
-                &input,
-                contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                size,
-                blend,
-                255.0,
-                |v| v.round() as u8,
-            ),
-            rivet_core::DType::F32 => write_halftone(
-                &input,
-                contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                size,
-                blend,
-                1.0,
-                |v| v.clamp(0.0, 1.0) as f32,
-            ),
-            _ => unreachable!(),
-        })?,
-    )
+    Ok(input.layout().and_then(|layout| match input.dtype() {
+        rivet_core::DType::U8 => write_halftone(
+            &input,
+            contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+            size,
+            blend,
+            255.0,
+            |v| v.round() as u8,
+        ),
+        rivet_core::DType::F32 => write_halftone(
+            &input,
+            contiguous_values(input.cpu_slice::<f32>()?, layout)?,
+            size,
+            blend,
+            1.0,
+            |v| v.clamp(0.0, 1.0) as f32,
+        ),
+        _ => unreachable!(),
+    })?)
 }
 
 fn write_halftone<T: TensorElement + Into<f64>>(

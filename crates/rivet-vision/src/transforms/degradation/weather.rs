@@ -83,7 +83,7 @@ pub(in crate::transforms) fn random_rain(
         }
     }
     let input = input.contiguous()?;
-    let streaks = input.with_host_storage(|storage, layout| {
+    let streaks = input.layout().and_then(|layout| {
         macro_rules! overlay {
             ($values:expr, $scale:expr, $finish:expr) => {{
                 let pixels = contiguous_values($values, layout)?;
@@ -103,13 +103,13 @@ pub(in crate::transforms) fn random_rain(
                 })
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let pixels = storage.as_slice::<u8>()?;
+                let pixels = input.cpu_slice::<u8>()?;
                 overlay!(pixels, 1.0, |v: f64| v.round() as u8)
             }
             rivet_core::DType::F32 => {
-                let values = storage.as_slice::<f32>()?;
+                let values = input.cpu_slice::<f32>()?;
                 overlay!(values, 1.0 / 255.0, |v: f64| v.clamp(0.0, 1.0) as f32)
             }
             _ => unreachable!(),
@@ -204,7 +204,7 @@ pub(in crate::transforms) fn write_weather_rgb(
 ) -> VisionResult<Tensor> {
     let width = input.dims()[1];
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         macro_rules! write_pixels {
             ($values:expr, $scale:expr, $finish:expr) => {{
                 let values = contiguous_values($values, layout)?;
@@ -222,13 +222,13 @@ pub(in crate::transforms) fn write_weather_rgb(
                 })
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let values = storage.as_slice::<u8>()?;
+                let values = input.cpu_slice::<u8>()?;
                 write_pixels!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = input.cpu_slice::<f32>()?;
                 write_pixels!(pixels, 1.0, |v| v as f32)
             }
             _ => unreachable!(),

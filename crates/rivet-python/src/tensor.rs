@@ -19,44 +19,6 @@ pub(crate) struct PyTensor {
     pub(crate) inner: Tensor,
 }
 
-/// Shared dense host storage. Create one with Tensor.host_buffer().
-#[pyclass(name = "HostBuffer", module = "rivet", frozen)]
-pub(crate) struct PyHostBuffer(rivet_core::HostBuffer);
-
-#[pymethods]
-impl PyHostBuffer {
-    fn __len__(&self) -> usize {
-        self.0.storage().len()
-    }
-
-    #[getter]
-    fn dtype(&self) -> &'static str {
-        self.0.storage().dtype().name()
-    }
-
-    #[getter]
-    fn nbytes(&self) -> usize {
-        self.0.storage().nbytes()
-    }
-
-    #[getter]
-    fn alignment(&self) -> usize {
-        self.0.storage().base_alignment()
-    }
-
-    fn as_buffer_ref(&self, py: Python<'_>, shape: Vec<usize>) -> PyResult<buffer::PyBufferRef> {
-        buffer::PyBufferRef::from_host(py, self, shape)
-    }
-
-    /// Return a Host tensor sharing the complete buffer.
-    fn to_tensor(&self, shape: Vec<usize>) -> PyResult<PyTensor> {
-        self.0
-            .to_tensor(shape)
-            .map(PyTensor::from)
-            .map_err(|e| PyValueError::new_err(e.to_string()))
-    }
-}
-
 /// Return the allocator selected for Rivet-owned tensor storage.
 #[pyfunction]
 pub(crate) fn tensor_allocator() -> &'static str {
@@ -71,7 +33,6 @@ impl From<Tensor> for PyTensor {
 
 fn device_name(device: &Device) -> String {
     match *device {
-        Device::Host => "host".to_owned(),
         Device::Cpu => "cpu".to_owned(),
         Device::Cuda(i) => format!("cuda:{i}"),
     }
@@ -88,7 +49,6 @@ pub(crate) fn transfer_error(error: Error) -> PyErr {
 
 pub(crate) fn device_from_name(name: &str) -> PyResult<Device> {
     match name {
-        "host" => Ok(Device::Host),
         "cpu" => Ok(Device::Cpu),
         s if s.starts_with("cuda:") => s[5..]
             .parse::<usize>()
@@ -329,7 +289,7 @@ impl PyTensor {
                 .detach(move || {
                     let target = target.as_ref().unwrap_or(source.device());
                     // Convert on the CPU side when crossing the device boundary.
-                    if target.is_host_accessible() {
+                    if target.is_cpu() {
                         let host = source.to_device(target)?;
                         return host.to_dtype(dtype.unwrap_or(host.dtype()));
                     }
@@ -440,14 +400,14 @@ impl PyTensor {
     #[getter]
     fn device_index(&self) -> Option<usize> {
         match self.inner.device().to_owned() {
-            Device::Host | Device::Cpu => None,
+            Device::Cpu => None,
             Device::Cuda(i) => Some(i),
         }
     }
 
     #[getter]
     fn is_host_accessible(&self) -> bool {
-        self.inner.device().is_host_accessible()
+        self.inner.device().is_cpu()
     }
     fn same_device(&self, other: &Self) -> bool {
         self.inner.device().same_device(other.inner.device())
@@ -755,13 +715,6 @@ impl PyTensor {
             .map_err(to_py_err)
     }
 
-    /// Share a complete Host allocation or CPU import, or pack the logical values on the host.
-    fn host_buffer(&self, py: Python<'_>) -> PyResult<PyHostBuffer> {
-        py.detach(|| self.inner.host_buffer())
-            .map(PyHostBuffer)
-            .map_err(transfer_error)
-    }
-
     /// Return a tensor on the requested device.
     fn to_device(&self, py: Python<'_>, device: &str) -> PyResult<Self> {
         let device = device_from_name(device)?;
@@ -895,6 +848,18 @@ impl PyTensor {
         .map_err(to_py_err)
     }
 
+    /// Borrow the entire physical CPU allocation as a read-only 1-D array.
+    /// A slice can expose elements outside its logical bounds.
+    fn cpu_slice(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        crate::numpy::tensor_cpu_slice(py, self.inner.clone())
+    }
+
+    /// Invoke callback(values, tensor) with physical values and their logical layout.
+    fn with_cpu_slice(slf: &Bound<'_, Self>, callback: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let values = slf.borrow().cpu_slice(slf.py())?;
+        Ok(callback.call1((values, slf))?.unbind())
+    }
+
     /// Borrow the tensor's CPU allocation as a read-only NumPy view.
     fn numpy(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         tensor_to_numpy(py, self.inner.clone())
@@ -926,7 +891,7 @@ impl PyTensor {
     }
 
     fn __dlpack_device__(&self) -> PyResult<(i32, i32)> {
-        if !self.inner.device().is_host_accessible() {
+        if !self.inner.device().is_cpu() {
             return Err(PyValueError::new_err(
                 "DLPack export requires host-accessible CPU storage. Call cpu() first.",
             ));

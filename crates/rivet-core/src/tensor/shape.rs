@@ -1,7 +1,7 @@
 use crate::{Error, Result};
 
 pub(crate) fn checked_element_count(dims: &[usize]) -> Result<usize> {
-    rivet_host::checked_element_count(dims).map_err(Into::into)
+    rivet_kernels::buffer::checked_element_count(dims).map_err(Into::into)
 }
 
 /// The dimensions of a tensor. An empty shape represents a scalar.

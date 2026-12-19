@@ -5,12 +5,13 @@ use std::{borrow::Cow, sync::LazyLock};
 
 use once_cell::sync::OnceCell;
 
-use rivet_host::HostBuffer;
-use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice};
+use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice, PjrtView};
 
-use crate::{DType, Device, Error, LayoutRef, Result, Storage, Tensor};
+use crate::{DType, Device, Error, LayoutRef, Result, Tensor};
 
 mod buffer;
+mod view;
+pub(crate) use crate::backend::xla::view::PjrtViewExt;
 pub mod cache;
 #[cfg(feature = "cuda-13")]
 mod cuda;
@@ -115,7 +116,7 @@ impl InputViews {
             .map(|(i, x)| {
                 let storage = x.storage()?;
                 let layout = x.layout()?;
-                let buffer = storage.buffer(layout)?;
+                let buffer = storage.buffer();
                 if !storage.matches(layout) {
                     if layout.checked_elem_count()?
                         > (isize::MAX as usize) / x.dtype().size_in_bytes()
@@ -161,9 +162,6 @@ impl From<PjrtDevice> for Device {
 }
 
 pub(crate) fn synchronize(location: Device) -> Result<()> {
-    if location.is_host() {
-        return Ok(());
-    }
     client(location)?
         .device()
         .synchronize()
@@ -172,151 +170,22 @@ pub(crate) fn synchronize(location: Device) -> Result<()> {
 
 pub(crate) fn client(location: Device) -> Result<PjrtClient> {
     Ok(match location {
-        Device::Host => return Err(Error::UnsupportedBackendOperation { op: "PJRT client" }),
         Device::Cpu => cpu_client().map_err(Error::Pjrt)?,
         Device::Cuda(index) => cuda_client(index).map_err(Error::Pjrt)?,
     })
 }
 
-impl Storage {
-    fn buffer(&self, _layout: LayoutRef<'_>) -> Result<&PjrtBuffer> {
-        self.resident().ok_or(Error::UnsupportedBackendOperation {
-            op: "Host tensor requires an explicit transfer to CPU or CUDA",
-        })
-    }
-    pub(crate) fn upload(
-        location: Device,
-        host: &HostBuffer,
-        layout: LayoutRef<'_>,
-    ) -> Result<Self> {
-        layout.validate_for_storage(host.len())?;
-        let packed;
-        let data = if let Some((start, end)) = layout.contiguous_offsets() {
-            let width = host.dtype().size_in_bytes();
-            host.view()
-                .bytes()
-                .get(start * width..end * width)
-                .ok_or(Error::StorageOutOfBounds)?
-        } else {
-            packed = host.copy_logical(layout)?;
-            packed.view().bytes()
-        };
-        let spec = BufferSpec {
-            dims: layout.dims().to_vec(),
-            dtype: pjrt_dtype(host.dtype()),
-        };
-        Self::from_device_buffer(
-            client(location)?
-                .put_bytes(data, spec)
-                .map_err(Error::Pjrt)?,
-        )
-    }
-
-    pub(crate) fn download(&self, layout: LayoutRef<'_>) -> Result<Self> {
-        layout.validate_for_storage(self.len())?;
-        if self.device().is_cpu() {
-            return Ok(Storage::from_host(self.view()?.copy_logical(layout)?));
-        }
-        let host = HostBuffer::from_bytes(
-            &self.buffer(layout)?.to_bytes().map_err(Error::Pjrt)?,
-            self.dtype(),
-        )?;
-        let host = if layout.contiguous_offsets() == Some((0, self.len())) {
-            host
-        } else {
-            host.copy_logical(layout)?
-        };
-        Ok(Storage::from_host(host))
-    }
-
-    // Bind an aligned, contiguous window of an imported allocation directly
-    // to the logical parameter. This keeps dynamic indexing out of fused CPU
-    // pixel loops. The original tensor still owns its full physical layout.
-    fn borrow_cpu_window(&self, layout: LayoutRef<'_>) -> Result<Option<PjrtBuffer>> {
-        let Some((lo, hi)) = layout.contiguous_offsets() else {
-            return Ok(None);
-        };
-        let width = self.dtype().size_in_bytes();
-        layout.validate_for_storage(self.len())?;
-        if lo == hi || !(lo * width).is_multiple_of(64) || !((hi - lo) * width).is_multiple_of(64) {
-            return Ok(None);
-        }
-        let Some(owner) = self.allocation() else {
-            return Ok(None);
-        };
-        let range = lo * width..hi * width;
-        let spec = BufferSpec {
-            dims: layout.dims().to_vec(),
-            dtype: pjrt_dtype(self.dtype()),
-        };
-        let window = cpu_client()
-            .map_err(Error::Pjrt)?
-            .import_external_buffer(owner, |data| &data.view().bytes()[range], spec)
-            .map_err(Error::Pjrt)?;
-        Ok(Some(window))
-    }
-
-    fn matches(&self, layout: LayoutRef<'_>) -> bool {
-        self.resident()
-            .is_some_and(|b| layout.dims() == b.spec().dims)
-            && layout.contiguous_offsets() == Some((0, self.len()))
-    }
-
-    fn materialize(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<PjrtBuffer> {
-        let buffer = self.buffer(layout)?;
-        if layout.checked_elem_count()? > (isize::MAX as usize) / dtype.size_in_bytes() {
-            return Err(Error::StorageOutOfBounds);
-        }
-        let (base, offset) = view_inputs(layout, self.len(), buffer.device().into())?;
-        let key = ViewKey {
-            device: buffer.device(),
-            source: buffer.spec().clone(),
-            layout: base,
-            dtype,
-        };
-        let program = VIEWS.get(&key, || -> Result<_> {
-            let text =
-                crate::ir::view_module(&key.source.dims, self.dtype(), key.layout.as_ref(), dtype)?;
-            client(self.device().to_owned())?
-                .compile_generated(
-                    &text,
-                    std::iter::once(layout.elem_count().saturating_mul(dtype.size_in_bytes())),
-                )
-                .map_err(Error::Pjrt)
-        })?;
-        let mut outputs = match &offset {
-            Some(start) => program.run_refs([buffer, start].into_iter()),
-            None => program.run_refs([buffer].into_iter()),
-        }
-        .map_err(Error::Pjrt)?;
-        outputs
-            .pop()
-            .ok_or_else(|| Error::Ir("missing PJRT view result".into()))
-    }
-
-    pub(crate) fn copy_view(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
-        Self::from_device_buffer(self.materialize(layout, dtype)?)
-    }
-
-    pub(crate) fn copy_all(&self, layout: LayoutRef<'_>) -> Result<Self> {
-        layout.validate_for_storage(self.len())?;
-        let full = crate::Layout::contiguous(self.buffer(layout)?.spec().dims.as_slice());
-        self.copy_view(full.as_ref(), self.dtype())
-    }
-}
-
 impl Tensor {
     /// Query just the producer of this XLA tensor, including through views.
     pub fn is_ready(&self) -> Result<bool> {
-        self.storage()?
-            .resident()
-            .map_or(Ok(true), |b| b.is_ready().map_err(Error::Pjrt))
+        self.storage()?.buffer().is_ready().map_err(Error::Pjrt)
     }
 
     pub fn block_until_ready(&self) -> Result<()> {
         self.storage()?
-            .resident()
-            .map_or(Ok(()), |b| b.block_until_ready().map_err(Error::Pjrt))
+            .buffer()
+            .block_until_ready()
+            .map_err(Error::Pjrt)
     }
 
     /// Wait for the supplied producers without a PJRT device barrier.
@@ -333,14 +202,14 @@ impl Tensor {
     /// Share a PJRT allocation without downloading it.
     pub fn from_pjrt_buffer(buffer: PjrtBuffer) -> Result<Self> {
         let shape = buffer.spec().dims.clone().into();
-        Self::from_exact_owned_storage(Storage::from_device_buffer(buffer)?, shape)
+        Self::from_exact_owned_storage(PjrtView::from_device_buffer(buffer)?, shape)
     }
 
     /// Borrow a PJRT handle only if it exactly represents the logical tensor.
     pub fn pjrt_buffer(&self) -> Result<&PjrtBuffer> {
         self.require_concrete()?;
         let x = self.storage()?;
-        let buffer = x.buffer(self.layout()?)?;
+        let buffer = x.buffer();
         if !x.matches(self.layout()?) {
             return Err(Error::UnsupportedBackendOperation {
                 op: "borrow PJRT view (use to_pjrt_buffer)",
@@ -358,14 +227,7 @@ impl Tensor {
     // additional buffer handle, shape allocation or completion fence.
     fn pjrt_input(&self) -> Result<Cow<'_, PjrtBuffer>> {
         self.require_concrete()?;
-        let x = self.storage()?;
-        let layout = self.layout()?;
-        let buffer = x.buffer(layout)?;
-        if x.matches(layout) {
-            Ok(Cow::Borrowed(buffer))
-        } else {
-            Ok(Cow::Owned(x.materialize(layout, x.dtype())?))
-        }
+        self.storage()?.dense_buffer(self.layout()?)
     }
 }
 

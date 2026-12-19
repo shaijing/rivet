@@ -21,9 +21,8 @@ class DataLoader:
             x = batch["images"]      # numpy array (or bytes when
             y = batch["labels"]      # as_numpy=False)
 
-    Set device="host" to return Rivet tensors in host memory. With
-    device="cpu" or device="cuda:N", Rust transfers each completed batch
-    to PJRT. Setting device takes precedence over as_numpy.
+    Set device="cpu" or device="cuda:N" to return PJRT tensors.
+    Setting device takes precedence over as_numpy.
 
     With a device set, positive ``device_prefetch`` lets a Rust thread
     prepare and submit up to that many batches ahead in order. CPU defaults to two

@@ -188,7 +188,7 @@ impl GridShuffleMap {
                 Ok(())
             })
         }
-        Ok(input.with_host_storage(|storage, layout| {
+        Ok(input.layout().and_then(|layout| {
             let strides = [
                 layout.stride()[ay],
                 layout.stride()[ax],
@@ -208,17 +208,17 @@ impl GridShuffleMap {
                     )
                 };
             }
-            match storage.dtype() {
+            match input.dtype() {
                 rivet_core::DType::U8 => {
-                    let pixels = storage.as_slice::<u8>()?;
+                    let pixels = input.cpu_slice::<u8>()?;
                     run!(pixels)
                 }
                 rivet_core::DType::F32 => {
-                    let pixels = storage.as_slice::<f32>()?;
+                    let pixels = input.cpu_slice::<f32>()?;
                     run!(pixels)
                 }
                 rivet_core::DType::I64 => {
-                    let pixels = storage.as_slice::<i64>()?;
+                    let pixels = input.cpu_slice::<i64>()?;
                     run!(pixels)
                 }
                 other => Err(rivet_core::Error::UnexpectedDType {

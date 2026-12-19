@@ -182,7 +182,7 @@ fn workspace_reuses_capacity_across_lanes_and_calls() {
 #[cfg(feature = "rivet-blas-sys")]
 #[test]
 fn matmul_strided_input_and_shape_preflight() {
-    use rivet_host::{BufferMut, StridedBufferRef, StridedLayoutRef};
+    use rivet_kernels::buffer::{BufferMut, StridedBufferRef, StridedLayoutRef};
     use rivet_kernels::linalg::Blas;
     let a = StridedBufferRef::new(
         &[0., 1., 2., 3., 4.],
@@ -199,7 +199,7 @@ fn matmul_strided_input_and_shape_preflight() {
 #[cfg(feature = "rivet-blas-sys")]
 #[test]
 fn wide_qr_uses_reusable_work_without_mutating_input() {
-    use rivet_host::BufferRef;
+    use rivet_kernels::buffer::BufferRef;
     use rivet_kernels::{Workspace, lapack::Factors};
     let input = [1f64, 0., 3., 0., 1., 4.];
     let mut work = Workspace::filled(12, f64::NAN).unwrap();

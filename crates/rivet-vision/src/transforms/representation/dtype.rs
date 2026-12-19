@@ -80,13 +80,7 @@ impl ConvertImageDtypeConfig {
         let dims = input.dims().to_vec();
         match (input.dtype(), self.dtype) {
             (DType::U8, DType::F32) => {
-                let output = input.with_host_storage(|storage, layout| {
-                    let Ok(values) = storage.as_slice::<u8>() else {
-                        return Err(rivet_core::Error::UnexpectedDType {
-                            expected: DType::U8,
-                            actual: input.dtype(),
-                        });
-                    };
+                let output = input.with_cpu_slice::<u8, _>(|values, layout| {
                     if layout.is_contiguous() {
                         return Tensor::from_exact_iter(
                             contiguous_values(values, layout)?
@@ -108,13 +102,7 @@ impl ConvertImageDtypeConfig {
                 Ok(output)
             }
             (DType::F32, DType::U8) => {
-                let output = input.with_host_storage(|storage, layout| {
-                    let Ok(values) = storage.as_slice::<f32>() else {
-                        return Err(rivet_core::Error::UnexpectedDType {
-                            expected: DType::F32,
-                            actual: input.dtype(),
-                        });
-                    };
+                let output = input.with_cpu_slice::<f32, _>(|values, layout| {
                     let convert = |value: f32| {
                         let scaled = value * (256.0 - 1e-3);
                         if scaled.is_finite() {

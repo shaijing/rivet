@@ -212,7 +212,7 @@ fn render_flare(
     };
     let input = input.contiguous()?;
     let width = input.dims()[1];
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         macro_rules! write_flare {
             ($values:expr, $scale:expr, $finish:expr) => {{
                 let values = crate::transforms::contiguous_values($values, layout)?;
@@ -236,13 +236,13 @@ fn render_flare(
                 })
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let values = storage.as_slice::<u8>()?;
+                let values = input.cpu_slice::<u8>()?;
                 write_flare!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = input.cpu_slice::<f32>()?;
                 write_flare!(pixels, 1.0, |v| v as f32)
             }
             _ => unreachable!(),

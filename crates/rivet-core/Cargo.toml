@@ -8,7 +8,6 @@ repository.workspace = true
 description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
-rivet-host.workspace = true
 rivet-kernels = { workspace = true, features = ["rivet-blas-sys"] }
 once_cell = { version = "1" }
 rivet-pjrt = { workspace = true }
@@ -33,7 +32,7 @@ tempfile = "3"
 cuda-13 = ["rivet-pjrt/cuda-13", "dep:cudarc"]
 default = []
 tensor-io = ["dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
-mimalloc = ["rivet-host/mimalloc"]
+mimalloc = ["rivet-kernels/mimalloc"]
 
 # Makes narrowly scoped internal measurement helpers available to Criterion
 # targets without committing them to the normal public API.

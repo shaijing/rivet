@@ -66,11 +66,7 @@ pub struct LoweringContext {
 impl LoweringContext {
     pub fn for_location(location: crate::Device) -> Result<Self> {
         Ok(Self {
-            target: location
-                .lowering_target()
-                .ok_or(Error::UnsupportedBackendOperation {
-                    op: "lower Host tensor",
-                })?,
+            target: location.lowering_target(),
         })
     }
 }

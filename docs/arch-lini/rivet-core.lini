@@ -39,11 +39,11 @@
 ]
 
 |group#storage| "Storage & devices" { cell: 2 2; } [
-  |box#storage_trait| "Storage\nHost or PJRT buffer" .storage
-  |box#cpu| "rivet-host\naligned HostBuffer" .storage
-  |box#device| "Device\nHost, CPU or CUDA ordinal" .storage
+  |box#storage_trait| "PjrtView\nshared tensor views" .storage
+  |box#cpu| "PjrtBuffer\ndevice allocation" .storage
+  |box#device| "Device\nCPU or CUDA ordinal" .storage
 
-  storage_trait -> cpu "owns on Host"
+  storage_trait -> cpu "references"
   device -> storage_trait "places"
 ]
 
@@ -59,7 +59,7 @@
 
 |group#validation| "Validation & support" { cell: 2 3; } [
   |box#error| "Error + Result\nshape and storage failures" .support
-  |box#strided| "rivet-host\nchecked strided buffers" .support
+  |box#strided| "rivet-kernels\nchecked strided buffers" .support
   |box#tests| "tensor tests + benches\nlayout and buffer coverage" .test
 
   strided -> error "reports bounds"

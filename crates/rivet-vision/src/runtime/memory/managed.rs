@@ -122,7 +122,7 @@ impl Drop for MemoryReservation {
 /// handles prevent reuse of the storage identity without keeping data alive.
 #[derive(Default)]
 pub(crate) struct ManagedBackings {
-    allocations: std::collections::HashMap<usize, (rivet_core::WeakStorage, usize)>,
+    allocations: std::collections::HashMap<usize, (rivet_pjrt::WeakPjrtView, usize)>,
 }
 
 impl ManagedBackings {

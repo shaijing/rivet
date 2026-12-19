@@ -77,7 +77,7 @@ pub(super) fn targets(
             let y2 = p.iter().map(|v| v[1]).fold(f32::NEG_INFINITY, f32::max);
             out.extend([x1, y1, x2, y2]);
         }
-        let b = Tensor::from_vec(out, boxes.dims(), &Device::Host)?;
+        let b = Tensor::from_vec(out, boxes.dims(), &Device::Cpu)?;
         s.boxes = Some(convert_boxes(&b, BoxFormat::Xyxy, s.box_format)?);
     }
     if let Some(points) = &s.keypoints {
@@ -91,7 +91,7 @@ pub(super) fn targets(
                 "keypoint maps to a nonfinite projective coordinate",
             ));
         }
-        s.keypoints = Some(Tensor::from_vec(out, points.dims(), &Device::Host)?);
+        s.keypoints = Some(Tensor::from_vec(out, points.dims(), &Device::Cpu)?);
     }
     if clamp { s.clamp_boxes() } else { Ok(s) }
 }
@@ -120,7 +120,7 @@ where
     let n = dims[0];
     if n == 0 {
         return Ok(
-            Tensor::from_exact_iter(std::iter::empty::<u8>(), [0, oh, ow], &Device::Host)?
+            Tensor::from_exact_iter(std::iter::empty::<u8>(), [0, oh, ow], &Device::Cpu)?
                 .to_dtype(input.dtype())?,
         );
     }
@@ -136,13 +136,14 @@ where
         }
     }
     input
-        .with_host_storage(|storage, layout| {
+        .layout()
+        .and_then(|layout| {
             let st = layout.stride();
             let start = layout.start_offset();
             macro_rules! map {
                 ($values:expr,$t:ty) => {{
                     let values = $values;
-                    Tensor::from_exact_writer::<$t, _, _>([n, oh, ow], &Device::Host, |out| {
+                    Tensor::from_exact_writer::<$t, _, _>([n, oh, ow], &Device::Cpu, |out| {
                         for instance in 0..n {
                             let base = start + instance * st[0];
                             for coord in &coords {
@@ -159,13 +160,13 @@ where
                     })
                 }};
             }
-            match storage.dtype() {
+            match input.dtype() {
                 rivet_core::DType::U8 => {
-                    let pixels = storage.as_slice::<u8>()?;
+                    let pixels = input.cpu_slice::<u8>()?;
                     map!(pixels, u8)
                 }
                 rivet_core::DType::I64 => {
-                    let pixels = storage.as_slice::<i64>()?;
+                    let pixels = input.cpu_slice::<i64>()?;
                     map!(pixels, i64)
                 }
                 _ => unreachable!("validated masks"),
@@ -613,7 +614,7 @@ pub(super) fn remap_targets(
                 mapped.extend(bounds.map(|v| v as f32));
             }
         }
-        let b = Tensor::from_vec(mapped, [keep.len(), 4], &Device::Host)?;
+        let b = Tensor::from_vec(mapped, [keep.len(), 4], &Device::Cpu)?;
         if keep.len() != boxes.len() / 4 {
             sample = sample.retain_instances(&keep)?;
         }
@@ -633,7 +634,7 @@ pub(super) fn remap_targets(
                 "spatial remap produced a nonfinite keypoint",
             ));
         }
-        sample.keypoints = Some(Tensor::from_vec(out, points.dims(), &Device::Host)?);
+        sample.keypoints = Some(Tensor::from_vec(out, points.dims(), &Device::Cpu)?);
     }
     Ok(sample)
 }

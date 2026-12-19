@@ -78,10 +78,7 @@ fn jpeg_inner(
         .start_compress(Vec::new())
         .map_err(invalid_argument)?;
     let mut io_error = None;
-    input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            unreachable!()
-        };
+    input.with_cpu_slice::<u8, _>(|values, layout| {
         if axis == ImageAxisOrder::Hwc && layout.is_contiguous() {
             if let Err(error) = encoder.write_scanlines(contiguous_values(values, layout)?) {
                 io_error = Some(error);

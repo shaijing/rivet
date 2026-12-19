@@ -1,9 +1,8 @@
-use crate::{DType, ExactOutput, OpId, Result, Shape, Storage, TensorElement};
+use crate::{DType, OpId, Result};
 
-/// Independent host memory or a physical PJRT device.
+/// A physical PJRT device.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Device {
-    Host,
     #[default]
     Cpu,
     Cuda(usize),
@@ -26,23 +25,15 @@ impl Device {
             .map(move |def| self.op_info(def.id))
     }
 
-    pub fn is_host(&self) -> bool {
-        matches!(self, Self::Host)
-    }
-    pub fn lowering_target(self) -> Option<crate::LoweringTarget> {
+    pub fn lowering_target(self) -> crate::LoweringTarget {
         match self {
-            Self::Host => None,
-            Self::Cpu => Some(crate::LoweringTarget::Cpu),
-            Self::Cuda(_) => Some(crate::LoweringTarget::Cuda),
+            Self::Cpu => crate::LoweringTarget::Cpu,
+            Self::Cuda(_) => crate::LoweringTarget::Cuda,
         }
     }
 
     pub fn is_cpu(&self) -> bool {
         matches!(self, Self::Cpu)
-    }
-    /// Whether CPU reads and exclusive host writes are available.
-    pub fn is_host_accessible(&self) -> bool {
-        matches!(self, Self::Host | Self::Cpu)
     }
     pub fn same_device(&self, rhs: &Self) -> bool {
         self == rhs
@@ -70,59 +61,5 @@ impl Device {
     /// Wait for outstanding work on the physical device.
     pub fn synchronize(&self) -> Result<()> {
         crate::backend::xla::synchronize(*self)
-    }
-
-    pub(crate) fn zeros(&self, shape: &Shape, dtype: DType) -> Result<Storage> {
-        Ok(Storage::from_host(rivet_host::zeros(shape.dims(), dtype)?))
-    }
-
-    pub(crate) fn ones(&self, shape: &Shape, dtype: DType) -> Result<Storage> {
-        Ok(Storage::from_host(rivet_host::ones(shape.dims(), dtype)?))
-    }
-
-    pub(crate) fn storage_from_vec<T: TensorElement>(&self, data: Vec<T>) -> Result<Storage> {
-        Ok(Storage::from_host(T::into_buffer(data)?))
-    }
-
-    pub(crate) fn storage_from_slice<T: TensorElement>(&self, data: &[T]) -> Result<Storage> {
-        Ok(Storage::from_host(T::into_buffer_iter(
-            data.iter().copied(),
-        )?))
-    }
-
-    pub(crate) fn storage_from_exact_iter<T, I>(&self, data: I) -> Result<Storage>
-    where
-        T: TensorElement,
-        I: ExactSizeIterator<Item = T>,
-    {
-        Ok(Storage::from_host(T::into_buffer_iter(data)?))
-    }
-
-    pub(crate) fn storage_from_exact_try_iter<T, I>(&self, data: I) -> Result<Storage>
-    where
-        T: TensorElement,
-        I: ExactSizeIterator<Item = Result<T>>,
-    {
-        Ok(Storage::from_host(T::try_into_buffer_iter(data)?))
-    }
-
-    pub(crate) fn storage_from_exact_fn<T, F>(&self, len: usize, fill: F) -> Result<Storage>
-    where
-        T: TensorElement,
-        F: FnOnce(&mut dyn FnMut(T) -> Result<()>) -> Result<()>,
-    {
-        self.storage_from_exact_writer(len, |out| fill(&mut |v| out.write_next(v)))
-    }
-
-    pub(crate) fn storage_from_exact_writer<T, F>(&self, len: usize, fill: F) -> Result<Storage>
-    where
-        T: TensorElement,
-        F: FnOnce(&mut ExactOutput<T>) -> Result<()>,
-    {
-        let mut out = ExactOutput::new(len)?;
-        fill(&mut out)?;
-        Ok(Storage::from_host(rivet_host::HostBuffer::from(
-            out.finish()?,
-        )))
     }
 }

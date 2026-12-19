@@ -577,12 +577,10 @@ def test_rng_state_is_transactional():
     assert g.state == ref.state
 
 
-def test_host_buffer_downloads_only_logical_values():
+def test_pjrt_copy_exports_only_logical_values():
     x = T([[1, 2, 3], [4, 5, 6]], dtype="int32", device=CPU)
-    buffer = x[:, 1:].t().host_buffer()
-    assert len(buffer) == 4 and buffer.nbytes == 16
-    host = buffer.to_tensor((2, 2))
-    assert host.device == "host"
+    host = x[:, 1:].t().copy_to("cpu")
+    assert host.device == "cpu"
     assert host.cpu().device == "cpu"
     np.testing.assert_array_equal(host.numpy(), [[2, 5], [3, 6]])
     np.testing.assert_array_equal(host.to_device(CPU).cpu().numpy(), host.numpy())

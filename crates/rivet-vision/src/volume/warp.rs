@@ -179,7 +179,7 @@ fn warp_with_rows<Row: Fn(usize) -> [f64; 3]>(
     inverse_row: impl Fn(usize, usize) -> Row,
 ) -> VisionResult<Tensor> {
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         let start = layout.start_offset();
         let channels = input.dims().get(3).copied().unwrap_or(1);
         let channel_fill = |c| fill[if fill.len() == 1 { 0 } else { c }];
@@ -197,9 +197,9 @@ fn warp_with_rows<Row: Fn(usize) -> [f64; 3]>(
                 )
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let pixels = storage.as_slice::<u8>()?;
+                let pixels = input.cpu_slice::<u8>()?;
                 run!(
                     pixels,
                     |c| mask_fill.map_or_else(|| channel_fill(c).round() as u8, |m| m as u8),
@@ -207,11 +207,11 @@ fn warp_with_rows<Row: Fn(usize) -> [f64; 3]>(
                 )
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = input.cpu_slice::<f32>()?;
                 run!(pixels, channel_fill, |x: f64| x as f32)
             }
             rivet_core::DType::I64 => {
-                let v = storage.as_slice::<i64>()?;
+                let v = input.cpu_slice::<i64>()?;
                 run!(v, |_| mask_fill.expect("validated mask fill"), |x: f64| x
                     as i64)
             }
@@ -456,12 +456,7 @@ mod tests {
             Tensor::from_exact_writer::<f32, _, _>([d, h, w, c], &Device::Cpu, |out| {
                 for block in blocks {
                     let tensor = block.join().unwrap();
-                    tensor.with_host_storage(|storage, _| {
-                        let Ok(values) = storage.as_slice::<f32>() else {
-                            unreachable!()
-                        };
-                        out.extend_from_slice(values)
-                    })?;
+                    tensor.with_cpu_slice::<f32, _>(|values, _| out.extend_from_slice(values))?;
                 }
                 Ok(())
             })

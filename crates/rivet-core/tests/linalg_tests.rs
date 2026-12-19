@@ -216,20 +216,15 @@ fn exclusive_axpy_scale_preserve_allocation_offsets_and_ownership() {
         assert_eq!(output.storage_base_ptr(), pointer);
         assert_eq!(output.layout().expect("concrete result").start_offset(), 1);
         check(&output, &[3.5, 5.0]);
-        output
-            .with_host_storage(|storage, _| {
-                match storage.dtype() {
-                    rivet_core::DType::F32 => {
-                        assert_eq!(storage.as_slice::<f32>().unwrap(), &[99.0, 3.5, 5.0, 99.0])
-                    }
-                    rivet_core::DType::F64 => {
-                        assert_eq!(storage.as_slice::<f64>().unwrap(), &[99.0, 3.5, 5.0, 99.0])
-                    }
-                    _ => unreachable!(),
-                }
-                Ok(())
-            })
-            .unwrap();
+        match output.dtype() {
+            rivet_core::DType::F32 => {
+                assert_eq!(output.cpu_slice::<f32>().unwrap(), &[99.0, 3.5, 5.0, 99.0])
+            }
+            rivet_core::DType::F64 => {
+                assert_eq!(output.cpu_slice::<f64>().unwrap(), &[99.0, 3.5, 5.0, 99.0])
+            }
+            _ => unreachable!(),
+        }
         let alias = output.clone();
         assert!(output.try_into_exclusive().is_err());
         drop(alias);

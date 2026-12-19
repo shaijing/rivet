@@ -173,13 +173,7 @@ fn flip_decoded(
         };
     }
 
-    let output = sample.image.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            return Err(rivet_core::Error::UnexpectedDType {
-                expected: DType::U8,
-                actual: sample.image.dtype(),
-            });
-        };
+    let output = sample.image.with_cpu_slice::<u8, _>(|values, layout| {
         let stride = layout.stride();
         let offset = |coords: &[usize]| {
             coords.iter().zip(stride).try_fold(

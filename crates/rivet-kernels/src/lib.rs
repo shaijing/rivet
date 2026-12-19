@@ -1,6 +1,6 @@
 //! CPU computations on slices. Callers own layout conversion and allocation.
 
-use rivet_host::WithDType;
+pub mod buffer;
 
 pub mod arithmetic;
 mod element;
@@ -27,7 +27,8 @@ pub trait ReduceElement: Copy + Send + Sync + 'static {
     }
 }
 
-pub trait Number: ReduceElement + WithDType {
+pub trait Number: ReduceElement {
+    const IS_INTEGER: bool;
     fn mul(self, other: Self) -> Self;
     fn integer(self) -> i128 {
         unreachable!("integer conversion on a floating-point kernel")
@@ -40,6 +41,7 @@ pub trait Number: ReduceElement + WithDType {
 macro_rules! integers {
     ($($t:ty),*) => {$(
         impl Number for $t {
+            const IS_INTEGER: bool = true;
             fn mul(self, other: Self) -> Self { self.wrapping_mul(other) }
             fn integer(self) -> i128 { self as i128 }
             fn from_integer(v: i128) -> Self { v as Self }
@@ -51,6 +53,7 @@ integers!(u8, u32, i16, i32, i64);
 macro_rules! floats {
     ($($t:ty),*) => {$(
         impl Number for $t {
+            const IS_INTEGER: bool = false;
             fn mul(self, other: Self) -> Self { self * other }
         }
     )*};

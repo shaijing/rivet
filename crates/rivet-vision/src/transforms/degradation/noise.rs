@@ -77,17 +77,17 @@ pub fn gaussian_noise(
         }
         standard_normal(rng)
     };
-    Ok(input.with_host_storage(|storage, layout| {
-        match storage.dtype() {
+    Ok(input.layout().and_then(|layout| {
+        match input.dtype() {
             rivet_core::DType::F32 => {
-                map_pixels(input, layout, storage.as_slice::<f32>()?, |value: f32| {
+                map_pixels(input, layout, input.cpu_slice::<f32>()?, |value: f32| {
                     let noise = mean as f32 + normal() * sigma as f32;
                     let result = value + noise;
                     if clip { result.clamp(0.0, 1.0) } else { result }
                 })
             }
             rivet_core::DType::U8 => {
-                map_pixels(input, layout, storage.as_slice::<u8>()?, |value: u8| {
+                map_pixels(input, layout, input.cpu_slice::<u8>()?, |value: u8| {
                     let noise = (mean * 255.0) as f32 + normal() * (sigma * 255.0) as f32;
                     // PyTorch converts the noise to int16 *before* addition.
                     let noise = if noise.is_finite() {
@@ -127,10 +127,7 @@ pub fn shot_noise(input: &Tensor, intensity: f32, rng: &mut Generator) -> Vision
     if input.dtype() != DType::F32 {
         return Err(invalid_argument("ShotNoise requires float32 input"));
     }
-    Ok(input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<f32>() else {
-            unreachable!()
-        };
+    Ok(input.with_cpu_slice::<f32, _>(|values, layout| {
         if intensity == 0.0 {
             return map_pixels(input, layout, values, |pixel| pixel.clamp(0.0, 1.0));
         }
@@ -247,7 +244,7 @@ pub(in crate::transforms) fn iso_noise(
         [y + red, y - (0.299 * red + 0.114 * blue) / 0.587, y + blue]
     };
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         macro_rules! write_rgb {
             ($values:expr, $scale:expr, $finish:expr) => {{
                 let pixels = contiguous_values($values, layout)?;
@@ -262,13 +259,13 @@ pub(in crate::transforms) fn iso_noise(
                 })
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let values = storage.as_slice::<u8>()?;
+                let values = input.cpu_slice::<u8>()?;
                 write_rgb!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = input.cpu_slice::<f32>()?;
                 write_rgb!(pixels, 1.0, |v| v as f32)
             }
             _ => unreachable!(),
@@ -314,7 +311,7 @@ pub(in crate::transforms) fn film_grain(
     };
     let xs: Vec<_> = coordinates(w, gw).collect();
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         macro_rules! write_grain {
             ($values:expr, $scale:expr, $finish:expr) => {{
                 let pixels = contiguous_values($values, layout)?;
@@ -358,13 +355,13 @@ pub(in crate::transforms) fn film_grain(
                 })
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let values = storage.as_slice::<u8>()?;
+                let values = input.cpu_slice::<u8>()?;
                 write_grain!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = input.cpu_slice::<f32>()?;
                 write_grain!(pixels, 1.0, |v| v as f32)
             }
             _ => unreachable!(),
@@ -425,7 +422,7 @@ fn apply_sampled_noise(
         fill(&mut noise);
     }
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         macro_rules! write_noise {
             ($values:expr, $scale:expr, $finish:expr) => {{
                 let pixels = contiguous_values($values, layout)?;
@@ -453,13 +450,13 @@ fn apply_sampled_noise(
                 })
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let values = storage.as_slice::<u8>()?;
+                let values = input.cpu_slice::<u8>()?;
                 write_noise!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = input.cpu_slice::<f32>()?;
                 write_noise!(pixels, 1.0, |v| v as f32)
             }
             _ => unreachable!(),
@@ -723,7 +720,7 @@ pub(crate) fn rician_noise(
     }
     let input = input.contiguous()?;
     let len = input.elem_count();
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         let start = layout.start_offset();
         macro_rules! apply {
             ($pixels:expr, $limit:expr, $cast:expr) => {{
@@ -747,13 +744,13 @@ pub(crate) fn rician_noise(
                 })
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let pixels = storage.as_slice::<u8>()?;
+                let pixels = input.cpu_slice::<u8>()?;
                 apply!(pixels, 255.0, |v: f64| v.round() as u8)
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = input.cpu_slice::<f32>()?;
                 apply!(pixels, 1.0, |v: f64| v as f32)
             }
             _ => Err(rivet_core::Error::UnsupportedDType {

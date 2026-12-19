@@ -12,10 +12,8 @@ mod support;
 
 fn growing(input: &Tensor, mask: &Tensor) -> Result<Tensor> {
     let mut output = Vec::new();
-    input.with_host_storage(|values, layout| {
-        let data = values.as_slice::<f32>()?;
-        mask.with_host_storage(|mask_values, mask_layout| {
-            let flags = mask_values.as_slice::<u8>()?;
+    input.with_cpu_slice::<f32, _>(|data, layout| {
+        mask.with_cpu_slice::<u8, _>(|flags, mask_layout| {
             if let (Some((a, b)), Some((c, d))) = (
                 layout.contiguous_offsets(),
                 mask_layout.contiguous_offsets(),

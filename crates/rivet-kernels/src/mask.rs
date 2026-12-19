@@ -60,7 +60,7 @@ pub fn reduce<T: Number>(values: impl Iterator<Item = T>, mean: bool) -> T {
     if !mean {
         return values.fold(T::zero(), T::add);
     }
-    if T::DTYPE.is_int() {
+    if T::IS_INTEGER {
         let (sum, n) = values.fold((0i128, 0i128), |(s, n), v| (s + v.integer(), n + 1));
         T::from_integer(sum / n.max(1))
     } else {
@@ -179,7 +179,7 @@ unsafe fn compact_avx2<T: Copy>(x: &[T], mask: &[u8], out: &mut [T]) -> bool {
     compact_scalar(&x[blocks.len() * 32..], tail, &mut out[written..])
 }
 
-pub fn count_hits<T: Default + PartialEq>(input: rivet_host::StridedBufferRef<'_, T>) -> usize {
+pub fn count_hits<T: Default + PartialEq>(input: crate::buffer::StridedBufferRef<'_, T>) -> usize {
     let values = input.storage();
     let layout = input.layout();
     let (split, len, stride) = layout.strided_suffix(0);

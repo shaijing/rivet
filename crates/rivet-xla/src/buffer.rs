@@ -76,7 +76,7 @@ impl Target {
     pub(super) fn put(&self, x: &Tensor) -> Result<XlaBuffer> {
         // An explicit host upload creates an independently donatable buffer.
         // Ordinary execution borrows the cached input instead.
-        if x.device().is_host_accessible() {
+        if x.device().is_cpu() {
             return Ok(x.copy_to(&self.device)?.to_pjrt_buffer()?.into());
         }
         Ok(self.input(x)?.into_owned().into())

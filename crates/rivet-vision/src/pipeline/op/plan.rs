@@ -82,13 +82,7 @@ impl CompiledNormalize {
             && input.dtype() == DType::U8
         {
             let row_len = width.checked_mul(3).ok_or(Error::StorageOutOfBounds)?;
-            let image = input.with_host_storage(|storage, layout| {
-                let Ok(values) = storage.as_slice::<u8>() else {
-                    return Err(Error::UnexpectedDType {
-                        expected: DType::U8,
-                        actual: input.dtype(),
-                    });
-                };
+            let image = input.with_cpu_slice::<u8, _>(|values, layout| {
                 Tensor::from_exact_writer::<f32, _, _>(
                     [3, height, width],
                     input.device(),
@@ -158,9 +152,9 @@ impl CompiledNormalize {
         let [_, _, 3] = input.dims() else {
             return self.config.apply_trusted(sample, self.input_layout);
         };
-        let image = input.with_host_storage(|storage, layout| {
+        let image = input.layout().and_then(|layout| {
             let (Ok(values), Some((start, end))) =
-                (storage.as_slice::<u8>(), layout.contiguous_offsets())
+                (input.cpu_slice::<u8>(), layout.contiguous_offsets())
             else {
                 return Ok(None);
             };

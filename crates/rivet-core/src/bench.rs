@@ -3,8 +3,8 @@
 //! This module is feature-gated so the low-level paths being compared do not
 //! become part of Rivet's supported public API.
 
-use rivet_host::StridedBufferRef;
-use rivet_host::{AlignedBuffer, AlignedBufferBuilder};
+use rivet_kernels::buffer::StridedBufferRef;
+use rivet_kernels::buffer::{AlignedBuffer, AlignedBufferBuilder};
 use rivet_kernels::linalg;
 
 use crate::{Error, Layout, LayoutRef, Result};

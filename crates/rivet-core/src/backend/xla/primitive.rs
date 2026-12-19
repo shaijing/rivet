@@ -22,9 +22,6 @@ pub(crate) fn compiles(id: OpId, location: Device) -> bool {
 
 pub(crate) fn supported_dtypes(id: OpId, location: Device) -> &'static [DType] {
     let def = id.primitive();
-    if location.is_host() {
-        return def.host_dtypes;
-    }
     if let Some(types) = def.eager_dtypes {
         return types.for_device(location);
     }
@@ -150,7 +147,7 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
         });
     }
     check_dtype(id, x.dtype(), supported_dtypes(id, location))?;
-    if x.device().is_host_accessible()
+    if x.device().is_cpu()
         && let Some(values) = super::preflight::check(id, xs, &params)?
     {
         return Ok(values);
@@ -429,7 +426,7 @@ fn submit(
                     }
                 }
             }
-        } else if x.device().is_host_accessible() {
+        } else if x.device().is_cpu() {
             super::diagnostic::restore(e, id, x.dtype())
         } else {
             Error::Pjrt(e)
@@ -437,7 +434,7 @@ fn submit(
     })?;
     // Input validation inside FFI can fail asynchronously. Surface the
     // producer error at the operation boundary for host-accessible tensors.
-    if x.device().is_host_accessible()
+    if x.device().is_cpu()
         && id
             .primitive()
             .lowering_plan(

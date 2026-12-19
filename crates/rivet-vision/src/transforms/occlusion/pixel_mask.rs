@@ -29,7 +29,7 @@ pub(crate) fn apply(
         ImageAxisOrder::Hwc => replacement(y, x),
         ImageAxisOrder::Chw => mask[y * width + x],
     };
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         let [s0, s1, s2] = *layout.stride() else {
             return Err(rivet_core::Error::StorageOutOfBounds);
         };
@@ -73,10 +73,10 @@ pub(crate) fn apply(
                 Ok(())
             })
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => write(
                 input,
-                storage.as_slice::<u8>()?,
+                input.cpu_slice::<u8>()?,
                 axis,
                 [s0, s1, s2],
                 start,
@@ -85,7 +85,7 @@ pub(crate) fn apply(
             ),
             rivet_core::DType::F32 => write(
                 input,
-                storage.as_slice::<f32>()?,
+                input.cpu_slice::<f32>()?,
                 axis,
                 [s0, s1, s2],
                 start,
@@ -321,7 +321,7 @@ impl PixelDropoutConfig {
                 .collect()
         });
         let mut record = record;
-        let result = hwc.with_host_storage(|storage, layout| {
+        let result = hwc.layout().and_then(|layout| {
             let [sy, sx, sc] = *layout.stride() else {
                 unreachable!()
             };
@@ -356,13 +356,13 @@ impl PixelDropoutConfig {
                     })
                 }};
             }
-            match storage.dtype() {
+            match hwc.dtype() {
                 rivet_core::DType::U8 => {
-                    let pixels = storage.as_slice::<u8>()?;
+                    let pixels = hwc.cpu_slice::<u8>()?;
                     write_dropout!(pixels, |v: f32| v.round() as u8)
                 }
                 rivet_core::DType::F32 => {
-                    let pixels = storage.as_slice::<f32>()?;
+                    let pixels = hwc.cpu_slice::<f32>()?;
                     write_dropout!(pixels, |v| v)
                 }
                 _ => unreachable!(),
@@ -452,7 +452,7 @@ impl ChannelDropoutConfig {
             eligible.swap(i, j);
         }
         let selected = &eligible[..count];
-        let result = hwc.with_host_storage(|storage, layout| {
+        let result = hwc.layout().and_then(|layout| {
             let [sy, sx, sc] = *layout.stride() else {
                 unreachable!()
             };
@@ -491,13 +491,13 @@ impl ChannelDropoutConfig {
                     })
                 }};
             }
-            match storage.dtype() {
+            match hwc.dtype() {
                 rivet_core::DType::U8 => {
-                    let pixels = storage.as_slice::<u8>()?;
+                    let pixels = hwc.cpu_slice::<u8>()?;
                     write_channels!(pixels, |v: f64| v.round() as u8)
                 }
                 rivet_core::DType::F32 => {
-                    let pixels = storage.as_slice::<f32>()?;
+                    let pixels = hwc.cpu_slice::<f32>()?;
                     write_channels!(pixels, |v| v as f32)
                 }
                 _ => unreachable!(),

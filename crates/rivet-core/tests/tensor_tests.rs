@@ -168,10 +168,7 @@ fn borrowed_host_storage_exposes_view_layout_without_materializing() {
     let transpose = tensor.transpose(0, 1).unwrap();
 
     let values = transpose
-        .with_host_storage(|storage, layout| {
-            let Ok(storage) = storage.as_slice::<u8>() else {
-                panic!("expected uint8 storage");
-            };
+        .with_cpu_slice::<u8, _>(|storage, layout| {
             Ok(layout
                 .strided_index()
                 .map(|index| storage[index])

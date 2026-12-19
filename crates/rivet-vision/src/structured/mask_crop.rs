@@ -89,7 +89,7 @@ fn mask_point(
     if chosen.is_empty() {
         return Ok(None);
     }
-    let point = mask.with_host_storage(|storage, layout| {
+    let point = mask.layout().and_then(|layout| {
         let [sn, sy, sx] = *layout.stride() else {
             unreachable!()
         };
@@ -117,13 +117,13 @@ fn mask_point(
             }};
         }
         let eligible = |v| v != 0 && !config.ignore_values.contains(&v);
-        Ok(match storage.dtype() {
+        Ok(match mask.dtype() {
             rivet_core::DType::U8 => {
-                let data = storage.as_slice::<u8>()?;
+                let data = mask.cpu_slice::<u8>()?;
                 sample!(|i| eligible(i64::from(data[i])))
             }
             rivet_core::DType::I64 => {
-                let data = storage.as_slice::<i64>()?;
+                let data = mask.cpu_slice::<i64>()?;
                 sample!(|i| eligible(data[i]))
             }
             _ => unreachable!("validated masks"),

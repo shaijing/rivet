@@ -68,7 +68,7 @@ impl BiasFieldConfig {
         }
         let [zs, ys, xs] = std::array::from_fn(|i| axis_samples(coarse[i], shape[i]));
         let input = input.contiguous()?;
-        Ok(input.with_host_storage(|storage, layout| {
+        Ok(input.layout().and_then(|layout| {
             let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
             let gain = |z: &AxisSample, y: &AxisSample, x: &AxisSample, f| {
                 let read = |zz, yy, xx| {
@@ -105,13 +105,13 @@ impl BiasFieldConfig {
                     })
                 }};
             }
-            match storage.dtype() {
+            match input.dtype() {
                 rivet_core::DType::U8 => {
-                    let pixels = storage.as_slice::<u8>()?;
+                    let pixels = input.cpu_slice::<u8>()?;
                     write!(pixels, |v: f64| v.round() as u8)
                 }
                 rivet_core::DType::F32 => {
-                    let pixels = storage.as_slice::<f32>()?;
+                    let pixels = input.cpu_slice::<f32>()?;
                     write!(pixels, |v: f64| v.clamp(0.0, 1.0) as f32)
                 }
                 _ => unreachable!("validated BiasField dtype"),

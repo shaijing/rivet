@@ -2,7 +2,7 @@
 
 use std::ops::Add;
 
-use rivet_host::{AlignedBufferBuilder, BufferElement, StridedBufferRef};
+use crate::buffer::{AlignedBufferBuilder, StridedBufferRef};
 
 use crate::ReduceElement;
 use crate::counts::lerp;
@@ -14,11 +14,11 @@ pub enum Error {
     #[error("range overflow")]
     RangeOverflow,
     #[error(transparent)]
-    Host(#[from] rivet_host::Error),
+    Buffer(#[from] crate::buffer::Error),
 }
 type Result<T> = std::result::Result<T, Error>;
 /// Numeric element contract for integer and floating-point ranges.
-pub trait RangeElement: BufferElement + PartialEq + PartialOrd + Add<Output = Self> {
+pub trait RangeElement: Copy + PartialEq + PartialOrd + Add<Output = Self> {
     fn zero() -> Self;
     fn one() -> Self;
     fn checked_add(self, rhs: Self) -> Option<Self>;
@@ -116,7 +116,7 @@ impl_range_element_float!(half::f16);
 
 /// A numeric endpoint that can be interpolated without converting integer
 /// endpoints to floating point.
-pub trait LinspaceElement: BufferElement {
+pub trait LinspaceElement: Copy {
     #[doc(hidden)]
     fn interpolate(start: Self, end: Self, index: usize, intervals: usize) -> Self;
 }
@@ -208,7 +208,7 @@ pub fn eye<T: RangeElement>(
     cols: usize,
     diagonal: isize,
     out: &mut AlignedBufferBuilder<T>,
-) -> rivet_host::Result<()> {
+) -> crate::buffer::Result<()> {
     if cols == 0 {
         return Ok(());
     }
@@ -239,14 +239,14 @@ pub fn triangle_mask(
     diagonal: isize,
     upper: bool,
     out: &mut AlignedBufferBuilder<u8>,
-) -> rivet_host::Result<()> {
+) -> crate::buffer::Result<()> {
     let [.., rows, cols] = *shape else {
-        return Err(rivet_host::Error::BufferLength {
+        return Err(crate::buffer::Error::BufferLength {
             expected: 2,
             actual: shape.len(),
         });
     };
-    let count = rivet_host::checked_element_count(shape)?;
+    let count = crate::buffer::checked_element_count(shape)?;
     if count == 0 {
         return Ok(());
     }
@@ -264,15 +264,15 @@ pub fn diag<T: Copy + Default>(
     x: StridedBufferRef<'_, T>,
     offset: isize,
     out: &mut AlignedBufferBuilder<T>,
-) -> rivet_host::Result<()> {
+) -> crate::buffer::Result<()> {
     let side = x
         .layout()
         .checked_elem_count()?
         .checked_add(offset.unsigned_abs())
-        .ok_or(rivet_host::Error::ShapeElementCountOverflow)?;
+        .ok_or(crate::buffer::Error::ShapeElementCountOverflow)?;
     let size = side
         .checked_mul(side)
-        .ok_or(rivet_host::Error::ShapeElementCountOverflow)?;
+        .ok_or(crate::buffer::Error::ShapeElementCountOverflow)?;
     let mut cursor = 0;
     for (i, &value) in x.iter().enumerate() {
         let index = if offset < 0 {

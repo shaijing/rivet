@@ -212,10 +212,10 @@ impl PackedImageMemoryDataset {
         let labels = Tensor::from_exact_iter(
             indices.iter().map(|&index| self.entries[index].label),
             [indices.len()],
-            &Device::Host,
+            &Device::Cpu,
         )?;
         let images = if indices.is_empty() {
-            Tensor::zeros([0, shape[0], shape[1], shape[2]], DType::U8, &Device::Host)?
+            Tensor::zeros([0, shape[0], shape[1], shape[2]], DType::U8, &Device::Cpu)?
         } else if let Some(image) = self.consecutive_batch_view(indices)? {
             image
         } else {
@@ -337,15 +337,9 @@ impl PackedImageMemoryBuilder {
         } else {
             Shape::from([slab_bytes])
         };
-        let pixels = Tensor::from_exact_writer::<u8, _, _>(slab_shape, &Device::Host, |output| {
+        let pixels = Tensor::from_exact_writer::<u8, _, _>(slab_shape, &Device::Cpu, |output| {
             for sample in &samples {
-                sample.image.with_host_storage(|storage, layout| {
-                    let Ok(values) = storage.as_slice::<u8>() else {
-                        return Err(Error::UnexpectedDType {
-                            expected: DType::U8,
-                            actual: storage.dtype(),
-                        });
-                    };
+                sample.image.with_cpu_slice::<u8, _>(|values, layout| {
                     let (start, end) = layout
                         .contiguous_offsets()
                         .ok_or(Error::StorageOutOfBounds)?;
@@ -468,7 +462,7 @@ impl DecodedImageMemoryDataset {
         let labels = items.iter().map(|sample| sample.label).collect::<Vec<_>>();
         let image_refs = items.iter().map(|sample| &sample.image).collect::<Vec<_>>();
         let images = Tensor::stack(&image_refs, 0)?;
-        let labels = Tensor::from_vec(labels, [items.len()], &Device::Host)?;
+        let labels = Tensor::from_vec(labels, [items.len()], &Device::Cpu)?;
         Ok(Self::Dense(DenseImageMemoryDataset::new(images, labels)?))
     }
 

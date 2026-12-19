@@ -54,8 +54,8 @@ assert y.shape == (2, 4)
 
 Rust `rivet_xla::jit` and Python `@rv.jit` infer the execution target for
 each input signature. CPU inputs alone select XLA CPU. CUDA inputs select
-their device and must agree on its ordinal. Host tensors have no lowering
-target. Call `tensor.cpu()` or `tensor.cuda(index)` before tracing. Use `client.jit` to pin the target and share compiled code
+their device and must agree on its ordinal.
+Use `client.jit` to pin the target and share compiled code
 across functions.
 
 Pass resident tensors directly. Complete buffers are borrowed for the call,

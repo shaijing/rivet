@@ -3,8 +3,7 @@ use rivet_core::{DType, Device, Tensor};
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
 
-/// Builds a batch without forcing individual samples contiguous. `Tensor::stack`
-/// reads each sample in logical order and allocates the final batch once.
+/// Collates decoded samples without materializing individual strided views.
 pub struct ImageBatchBuilder {
     images: Vec<Tensor>,
     labels: Vec<i64>,
@@ -64,14 +63,14 @@ impl ImageBatchBuilder {
     }
 
     pub fn finish(self) -> VisionResult<ImageBatch> {
-        let labels = Tensor::from_vec(self.labels, [self.images.len()], &Device::Host)?;
+        let labels = Tensor::from_vec(self.labels, [self.images.len()], &Device::Cpu)?;
         Self::finish_images(self.images, labels)
     }
 
     pub(crate) fn finish_reusing_labels(self, staging: &mut Vec<i64>) -> VisionResult<ImageBatch> {
         // Tensor construction copies into independent aligned storage. The
         // staging vector remains reusable even while prior batches are live.
-        let labels = Tensor::from_slice(&self.labels, [self.images.len()], &Device::Host);
+        let labels = Tensor::from_slice(&self.labels, [self.images.len()], &Device::Cpu);
         *staging = self.labels;
         staging.clear();
         Self::finish_images(self.images, labels?)
@@ -79,7 +78,7 @@ impl ImageBatchBuilder {
 
     fn finish_images(samples: Vec<Tensor>, labels: Tensor) -> VisionResult<ImageBatch> {
         let images = if samples.is_empty() {
-            Tensor::from_vec(Vec::<u8>::new(), [0usize], &Device::Host)?
+            Tensor::from_vec(Vec::<u8>::new(), [0usize], &Device::Cpu)?
         } else {
             let refs: Vec<&Tensor> = samples.iter().collect();
             Tensor::stack(&refs, 0)?
@@ -125,6 +124,24 @@ mod tests {
         assert_eq!(workspace.as_ptr(), workspace_ptr);
         assert_eq!(published.to_vec::<i64>().unwrap(), [7]);
         assert_eq!(second.labels.to_vec::<i64>().unwrap(), [12]);
+    }
+
+    #[test]
+    fn dense_pixel_collation_respects_offsets_and_sample_order() {
+        let pixels = Tensor::from_vec(vec![1u8, 2, 3, 4, 5, 6], [3, 1, 2], &Device::Cpu).unwrap();
+        let mut builder = ImageBatchBuilder::with_capacity(3);
+        for row in [2, 0, 2] {
+            builder
+                .push(DecodedSample {
+                    image: pixels.narrow(0, row, 1).unwrap(),
+                    label: row as i64,
+                })
+                .unwrap();
+        }
+        let batch = builder.finish().unwrap();
+        assert_eq!(batch.images.dims(), [3, 1, 1, 2]);
+        assert_eq!(batch.images.to_vec::<u8>().unwrap(), [5, 6, 1, 2, 5, 6]);
+        assert_eq!(batch.labels.to_vec::<i64>().unwrap(), [2, 0, 2]);
     }
 
     #[test]

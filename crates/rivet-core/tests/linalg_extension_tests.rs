@@ -292,7 +292,9 @@ fn in_place_matrix_updates_keep_allocations_and_views() {
         let view = base.narrow(0, 1, 2).unwrap();
         drop(base);
         let ptr = view.storage_base_ptr();
-        let expected = view.addmm(&a, &b, 2., 3.).unwrap();
+        let expected = t(&[1., 2., 3., 4.], (2, 2), dtype)
+            .addmm(&a, &b, 2., 3.)
+            .unwrap();
         let mut owned = view.try_into_exclusive().unwrap();
         owned.addmm(&a, &b, 2., 3.).unwrap();
         let out = owned.into_tensor().expect("restore tensor");

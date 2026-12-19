@@ -80,7 +80,7 @@ criterion_group!(benches, dense, layouts);
 criterion_main!(benches);
 
 fn layouts(c: &mut Criterion) {
-    use rivet_host::{BufferMut, StridedBufferRef, StridedLayoutRef};
+    use rivet_kernels::buffer::{BufferMut, StridedBufferRef, StridedLayoutRef};
     let mut group = c.benchmark_group("layouts");
     let values: Vec<_> = (0..4096).map(|i| (i % 43) as f32).collect();
     let x = StridedBufferRef::new(

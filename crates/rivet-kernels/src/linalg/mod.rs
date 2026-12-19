@@ -3,15 +3,15 @@
 use std::ops::{Add, Div, Mul, Sub};
 
 use rivet_blas_sys::cblas::prelude::*;
-use rivet_host::BufferElement;
-use rivet_host::{StridedBufferRef, StridedLayoutRef as LayoutRef};
+
+use crate::buffer::{StridedBufferRef, StridedLayoutRef as LayoutRef};
 
 use crate::linalg::batched::StridedBatch;
 use crate::linalg::product::{multiply, multiply_scaled, scale};
 use crate::linalg::scalar::{matrix, matrix_strides};
 
 #[cfg(any(test, feature = "bench-internals"))]
-use rivet_host::{AlignedBuffer, AlignedBufferBuilder};
+use crate::buffer::{AlignedBuffer, AlignedBufferBuilder};
 
 mod batch_product;
 mod batch_solve;
@@ -39,7 +39,7 @@ pub(crate) use crate::linalg::product::addmm;
 use crate::linalg::structured::gram_into;
 
 pub(crate) trait LinearFloat:
-    BufferElement
+    Copy
     + Copy
     + Send
     + Sync

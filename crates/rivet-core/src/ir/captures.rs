@@ -38,21 +38,16 @@ pub(super) fn extent(
         }
         _ => {}
     }
-    let n = t.with_host_storage(|data, layout| {
+    fn extent<T: crate::TensorElement + Into<i64>>(t: &Tensor, id: OpId) -> Result<usize> {
+        let data = t.cpu_slice::<T>()?;
+        let layout = t.layout()?;
         let (split, len, step) = layout.strided_suffix(0);
         let copies = if step == 0 { len } else { 1 };
         let mut total = 0usize;
         for base in layout.block_offsets(split) {
             for i in 0..len / copies {
                 let j = base + i * step;
-                let value = match data.dtype() {
-                    crate::DType::U8 => i64::from(data.as_slice::<u8>()?[j]),
-                    crate::DType::I16 => i64::from(data.as_slice::<i16>()?[j]),
-                    crate::DType::U32 => i64::from(data.as_slice::<u32>()?[j]),
-                    crate::DType::I32 => i64::from(data.as_slice::<i32>()?[j]),
-                    crate::DType::I64 => data.as_slice::<i64>()?[j],
-                    _ => return Err(invalid("expected integer capture")),
-                };
+                let value: i64 = data[j].into();
                 let v = usize::try_from(value).map_err(|_| Error::InvalidArgument {
                     op: id.name(),
                     reason: "negative count or label",
@@ -70,7 +65,15 @@ pub(super) fn extent(
             }
         }
         Ok(total)
-    })?;
+    }
+    let n = match t.dtype() {
+        crate::DType::U8 => extent::<u8>(t, id),
+        crate::DType::I16 => extent::<i16>(t, id),
+        crate::DType::U32 => extent::<u32>(t, id),
+        crate::DType::I32 => extent::<i32>(t, id),
+        crate::DType::I64 => extent::<i64>(t, id),
+        _ => return Err(invalid("expected integer capture")),
+    }?;
     Ok(match params {
         OpParams::BinCount {
             minlength,

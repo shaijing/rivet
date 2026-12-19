@@ -237,7 +237,7 @@ impl PyDLPackTensor {
             ndim,
             shape,
             strides,
-            data,
+            mut data,
             byte_offset,
         } = dlpack_layout(tensor)?;
         let (code, bits) = dtype::dlpack_code_bits(tensor.dtype());
@@ -246,7 +246,18 @@ impl PyDLPackTensor {
             TensorOwner::Shared { _tensor: tensor }
         } else {
             match tensor.try_into_exclusive() {
-                Ok(exclusive) => TensorOwner::Exclusive { _tensor: exclusive },
+                Ok(mut exclusive) => {
+                    // Exclusive transfer may have copied the entire allocation.
+                    // Keep the physical offset and point at the final owner.
+                    if !data.is_null() {
+                        data = exclusive
+                            .cpu_bytes_mut()
+                            .map_err(|e| pyo3::exceptions::PyBufferError::new_err(e.to_string()))?
+                            .as_mut_ptr()
+                            .cast();
+                    }
+                    TensorOwner::Exclusive { _tensor: exclusive }
+                }
                 Err(tensor) => {
                     let message = if !tensor.is_uniquely_owned() {
                         "cannot transfer aliased Rivet storage without copying"

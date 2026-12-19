@@ -10,7 +10,7 @@ use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
 use rivet_core::{BufferMut, BufferRef, DType};
 
 use crate::numpy::tensor_to_numpy;
-use crate::tensor::{PyHostBuffer, PyTensor, dtype_from_name};
+use crate::tensor::{PyTensor, dtype_from_name};
 
 fn invalid(err: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(err.to_string())
@@ -63,7 +63,7 @@ impl Dense {
                 }
             };
         }
-        rivet_host::for_each_dtype!(validate);
+        rivet_core::for_each_dtype!(validate);
         Err(invalid("unsupported buffer dtype"))
     }
 
@@ -130,18 +130,6 @@ methods!(
     }
 );
 
-impl PyBufferRef {
-    pub(super) fn from_host(
-        py: Python<'_>,
-        buffer: &PyHostBuffer,
-        shape: Vec<usize>,
-    ) -> PyResult<Self> {
-        let tensor = buffer.0.to_tensor(shape).map_err(invalid)?;
-        let array = tensor_to_numpy(py, tensor)?;
-        Dense::new(array.bind(py), false).map(Self)
-    }
-}
-
 methods!(
     PyBufferMut,
     #[new]
@@ -183,7 +171,7 @@ methods!(
                 }
             };
         }
-        rivet_host::for_each_dtype!(copy);
+        rivet_core::for_each_dtype!(copy);
         Err(invalid("unsupported buffer dtype"))
     }
 );

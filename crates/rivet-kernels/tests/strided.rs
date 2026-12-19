@@ -1,4 +1,4 @@
-use rivet_host::{BufferMut, StridedBufferRef, StridedLayoutRef};
+use rivet_kernels::buffer::{BufferMut, StridedBufferRef, StridedLayoutRef};
 
 #[test]
 fn copy_offset_broadcast_and_reject_wrong_shape_before_writing() {

@@ -83,12 +83,15 @@ def test_dlpack_producer_can_export_multiple_capsules(tmp_path: Path) -> None:
 
 
 def test_into_dlpack_transfers_ownership_and_consumes_producer(tmp_path: Path) -> None:
-    loader, _ = _loader(tmp_path)
+    loader, pixels = _loader(tmp_path)
     producer = loader.next_dlpack()["images"]
     capsule = producer.into_dlpack()
     images = torch.utils.dlpack.from_dlpack(capsule)
 
+    del loader, capsule
+    gc.collect()
     images.add_(1)
+    torch.testing.assert_close(images, torch.from_numpy(pixels).unsqueeze(0) + 1)
     with pytest.raises(RuntimeError, match="transferred ownership"):
         producer.into_dlpack()
     with pytest.raises(RuntimeError, match="transferred ownership"):

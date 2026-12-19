@@ -43,31 +43,29 @@ impl SuperpixelsConfig {
         let (lo, hi) = self.n_segments_range;
         let segments = rng.gen_range_usize(lo as usize..hi as usize + 1)?;
         let input = input.contiguous()?;
-        Ok(
-            input.with_host_storage(|storage, layout| match storage.dtype() {
-                rivet_core::DType::U8 => write(
-                    &input,
-                    contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                    1.0 / 255.0,
-                    segments,
-                    self.max_size,
-                    probability,
-                    rng,
-                    |v| v.round() as u8,
-                ),
-                rivet_core::DType::F32 => write(
-                    &input,
-                    contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                    1.0,
-                    segments,
-                    self.max_size,
-                    probability,
-                    rng,
-                    |v| v as f32,
-                ),
-                _ => unreachable!(),
-            })?,
-        )
+        Ok(input.layout().and_then(|layout| match input.dtype() {
+            rivet_core::DType::U8 => write(
+                &input,
+                contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+                1.0 / 255.0,
+                segments,
+                self.max_size,
+                probability,
+                rng,
+                |v| v.round() as u8,
+            ),
+            rivet_core::DType::F32 => write(
+                &input,
+                contiguous_values(input.cpu_slice::<f32>()?, layout)?,
+                1.0,
+                segments,
+                self.max_size,
+                probability,
+                rng,
+                |v| v as f32,
+            ),
+            _ => unreachable!(),
+        })?)
     }
 }
 

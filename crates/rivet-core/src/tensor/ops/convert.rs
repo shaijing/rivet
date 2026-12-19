@@ -1,4 +1,4 @@
-use crate::Storage;
+use crate::backend::xla::PjrtViewExt;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{DType, Device, Result};
@@ -15,11 +15,6 @@ crate::tensor::ops::define_ops! { Convert;
 }
 
 impl Tensor {
-    /// Materialize logical values in independent host memory.
-    pub fn host(&self) -> Result<Self> {
-        self.to_device(&Device::Host)
-    }
-
     /// Transfer to the selected GPU, preserving same-device views.
     pub fn cuda(&self, index: usize) -> Result<Self> {
         self.to_device(&Device::Cuda(index))
@@ -35,7 +30,7 @@ impl Tensor {
         self.device().synchronize()
     }
 
-    /// Same-device and Host-to-CPU transfers share storage and preserve
+    /// Same-device transfers share storage and preserve
     /// strides and offset. Use copy_to for an independent contiguous result.
     pub fn to_device(&self, device: &Device) -> Result<Self> {
         bind(primitives::ToDevice, [self], device)
@@ -84,14 +79,6 @@ impl Eager<[&Tensor; 1], &Device> for primitives::ToDevice {
 
         let layout = this.layout()?;
         let storage = this.storage()?.to_device(layout, device)?;
-        if this.device().is_host() && device.is_cpu() {
-            return Tensor::from_parts_checked(
-                storage,
-                layout.to_owned(),
-                this.dtype(),
-                Device::Cpu,
-            );
-        }
         Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }
@@ -100,12 +87,7 @@ impl Eager<[&Tensor; 1], &Device> for primitives::CopyTo {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], device: &Device) -> Result<Self::Output> {
-        let storage = match (this.storage()?, device) {
-            (Storage::Host(host), Device::Cpu) => {
-                Storage::upload(Device::Cpu, host, this.layout()?)?
-            }
-            _ => this.storage()?.to_device(this.layout()?, device)?,
-        };
+        let storage = this.storage()?.to_device(this.layout()?, device)?;
         Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }
@@ -125,7 +107,7 @@ impl Eager<[&Tensor; 1], ()> for primitives::Copy {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
-        let storage = this.storage()?.copy(this.layout()?)?;
+        let storage = this.storage()?.copy_all(this.layout()?)?;
         Tensor::from_parts_checked(
             storage,
             this.layout()?.to_owned(),
@@ -161,7 +143,7 @@ impl Eager<[&Tensor; 1], DType> for primitives::Cast {
         if dtype == this.dtype() {
             return Ok(this.clone());
         }
-        let storage = this.storage()?.to_dtype(this.layout()?, dtype)?;
+        let storage = this.storage()?.copy_view(this.layout()?, dtype)?;
         Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }

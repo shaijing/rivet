@@ -1,8 +1,9 @@
 //! Convert tensor operands into linear algebra inputs and publish results.
 
-use rivet_host::StridedBufferRef;
+use rivet_kernels::buffer::StridedBufferRef;
 use rivet_kernels::linalg::Blas;
 
+use crate::backend::xla::PjrtViewExt;
 use crate::{
     Error, ExclusiveTensor, MatrixSide, Result, Shape, Tensor, TensorElement, TriangularOptions,
 };
@@ -47,7 +48,17 @@ fn mutable_values<'a, T: TensorElement>(
     if !layout.is_contiguous() {
         return Err(Error::UnsupportedLayoutForOp { op });
     }
-    let values = storage.as_mut_slice::<T>()?;
+    if storage.dtype() != T::DTYPE {
+        return Err(Error::UnexpectedDType {
+            expected: T::DTYPE,
+            actual: storage.dtype(),
+        });
+    }
+    if storage.is_empty() {
+        return Ok(&mut []);
+    }
+    let values: &mut [T] = bytemuck::try_cast_slice_mut(storage.bytes_mut()?)
+        .map_err(|_| Error::StorageOutOfBounds)?;
     layout.validate_for_storage(values.len())?;
     let count = layout.checked_elem_count()?;
     if count == 0 {
@@ -57,7 +68,7 @@ fn mutable_values<'a, T: TensorElement>(
     Ok(&mut values[start..start + count])
 }
 
-pub(crate) fn update_axpy<T: Blas>(
+pub(crate) fn update_axpy<T: Blas + crate::TensorElement>(
     tensor: &mut ExclusiveTensor,
     alpha: f64,
     x: &Tensor,
@@ -67,7 +78,10 @@ pub(crate) fn update_axpy<T: Blas>(
     Ok(())
 }
 
-pub(crate) fn update_scale<T: Blas>(tensor: &mut ExclusiveTensor, alpha: f64) -> Result<()> {
+pub(crate) fn update_scale<T: Blas + crate::TensorElement>(
+    tensor: &mut ExclusiveTensor,
+    alpha: f64,
+) -> Result<()> {
     T::scale(mutable_values::<T>(tensor, "scale")?, alpha)?;
     Ok(())
 }

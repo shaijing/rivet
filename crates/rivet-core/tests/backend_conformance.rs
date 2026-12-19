@@ -227,23 +227,21 @@ macro_rules! tensor_contract {
 tensor_contract!(cpu, Device::Cpu);
 
 #[test]
-fn host_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Result<()> {
-    use rivet_core::BufferElement;
+fn pjrt_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Result<()> {
     let value = (1i64 << 53) + 1;
-    let storage = i64::into_buffer(vec![0, value, 2, i64::MAX])?;
-    let layout = Layout::new(2.into(), vec![2], 1)?;
-    let copy = storage.to_dtype(layout.as_ref(), DType::I64)?;
-    let Ok(values) = copy.as_slice::<i64>() else {
-        panic!("wrong dtype")
-    };
-    assert_eq!(values, &[value, i64::MAX]);
-    let bad = Layout::contiguous_with_offset(2, 3);
+    let tensor = Tensor::from_slice(&[0, value, 2, i64::MAX], 4, &Device::Cpu)?;
+    let copy = tensor
+        .slice(&[rivet_core::TensorIndex::Slice {
+            start: Some(1),
+            stop: None,
+            step: 2,
+        }])?
+        .copy_to(&Device::Cpu)?;
+    assert_eq!(copy.to_vec1::<i64>()?, [value, i64::MAX]);
     assert!(matches!(
-        storage.to_dtype(bad.as_ref(), DType::I64),
-        Err(Error::StorageOutOfBounds)
-    ));
-    assert!(matches!(
-        storage.to_dtype(bad.as_ref(), DType::F32),
+        Layout::contiguous_with_offset(2, 3)
+            .as_ref()
+            .validate_for_storage(4),
         Err(Error::StorageOutOfBounds)
     ));
     assert!(matches!(

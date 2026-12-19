@@ -123,7 +123,8 @@ fn exclusive_access_requires_non_overlapping_native_storage() -> Result<()> {
 
 #[test]
 fn storage_clone_and_weak_upgrade_share_the_allocation() -> Result<()> {
-    for device in [Device::Host, Device::Cpu] {
+    {
+        let device = Device::Cpu;
         let x = Tensor::from_slice(&[1i32, 2, 3], 3, &device)?;
         let weak = x.weak_storage();
         let storage = weak.upgrade().unwrap();
@@ -144,18 +145,15 @@ fn storage_clone_and_weak_upgrade_share_the_allocation() -> Result<()> {
 }
 
 #[test]
-fn independent_imports_share_host_memory_and_isolate_writes() -> Result<()> {
-    let host = Tensor::from_slice(&[2f32, 4.], 2, &Device::Host)?;
-    let a = host.cpu()?;
-    let b = host.cpu()?;
+fn pjrt_views_exclude_writes_while_aliased() -> Result<()> {
+    let a = Tensor::from_slice(&[2f32, 4.], 2, &Device::Cpu)?;
+    let b = Tensor::from_pjrt_buffer(a.to_pjrt_buffer()?)?;
     assert!(a.same_storage(&b));
-    assert!(host.same_storage(&a));
-    drop(host);
-    assert!(!a.is_storage_unique());
+    let a = a.try_into_exclusive().unwrap_err();
+    assert_eq!(b.to_vec1::<f32>()?, [2., 4.]);
+    drop(b);
     let mut exclusive = a.try_into_exclusive().unwrap();
     exclusive.scale(2.)?;
     assert_eq!(exclusive.into_tensor()?.to_vec1::<f32>()?, [4., 8.]);
-    assert_eq!(b.to_vec1::<f32>()?, [2., 4.]);
-    assert!(b.is_storage_unique());
     Ok(())
 }

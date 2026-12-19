@@ -1,49 +1,4 @@
-//! Dense row-major views. The shape and storage are borrowed together.
-
-use half::{bf16, f16};
-
-use crate::{
-    AlignedBuffer, AlignedBufferBuilder, BufferView, BufferViewMut, DType, Error, HostBuffer,
-    Result, WithDType,
-};
-
-mod private {
-    pub trait Sealed {}
-}
-
-/// The nine fixed-width scalar types with an exact Rivet host representation.
-pub trait BufferElement: WithDType + private::Sealed + bytemuck::Pod {
-    fn into_buffer(data: Vec<Self>) -> Result<HostBuffer> {
-        Ok(HostBuffer::from(AlignedBuffer::from_vec(data)?))
-    }
-    fn into_buffer_iter(data: impl ExactSizeIterator<Item = Self>) -> Result<HostBuffer> {
-        Self::into_buffer_writer(data.len(), |writer| writer.extend_exact(data))
-    }
-    fn try_into_buffer_iter<E: From<crate::Error>>(
-        data: impl ExactSizeIterator<Item = std::result::Result<Self, E>>,
-    ) -> std::result::Result<HostBuffer, E> {
-        let mut out = AlignedBufferBuilder::new(data.len())?;
-        for value in data {
-            out.write_next(value?)?;
-        }
-        Ok(HostBuffer::from(out.finish()?))
-    }
-    fn into_buffer_writer(
-        len: usize,
-        fill: impl FnOnce(&mut AlignedBufferBuilder<Self>) -> Result<()>,
-    ) -> Result<HostBuffer> {
-        let mut out = AlignedBufferBuilder::new(len)?;
-        fill(&mut out)?;
-        Ok(HostBuffer::from(out.finish()?))
-    }
-}
-macro_rules! element {
-    ($ty:ty, $kind:ident) => {
-        impl private::Sealed for $ty {}
-        impl BufferElement for $ty {}
-    };
-}
-crate::for_each_dtype!(element);
+use crate::buffer::{Error, Result};
 
 /// A scalar has one element. Any zero extent makes the entire view empty.
 pub fn checked_element_count(shape: &[usize]) -> Result<usize> {
@@ -64,14 +19,14 @@ fn check(shape: &[usize], actual: usize) -> Result<()> {
 
 /// A read-only borrow of initialized, contiguous host memory.
 #[derive(Debug, Clone, Copy)]
-pub struct BufferRef<'a, T: BufferElement> {
+pub struct BufferRef<'a, T: Copy> {
     data: &'a [T],
     shape: &'a [usize],
 }
 
 /// An exclusive borrow of initialized, contiguous host memory.
 #[derive(Debug)]
-pub struct BufferMut<'a, T: BufferElement> {
+pub struct BufferMut<'a, T: Copy> {
     data: &'a mut [T],
     shape: &'a [usize],
 }
@@ -83,9 +38,6 @@ macro_rules! metadata {
         }
         pub fn rank(&self) -> usize {
             self.shape.len()
-        }
-        pub fn dtype(&self) -> DType {
-            T::DTYPE
         }
         pub fn len(&self) -> usize {
             self.data.len()
@@ -99,13 +51,10 @@ macro_rules! metadata {
     };
 }
 
-impl<'a, T: BufferElement> BufferRef<'a, T> {
+impl<'a, T: Copy> BufferRef<'a, T> {
     pub fn new(data: &'a [T], shape: &'a [usize]) -> Result<Self> {
         check(shape, data.len())?;
         Ok(Self { data, shape })
-    }
-    pub fn from_storage(storage: BufferView<'a>, shape: &'a [usize]) -> Result<Self> {
-        Self::new(storage.as_slice()?, shape)
     }
     pub fn as_slice(&self) -> &'a [T] {
         self.data
@@ -113,13 +62,10 @@ impl<'a, T: BufferElement> BufferRef<'a, T> {
     metadata!();
 }
 
-impl<'a, T: BufferElement> BufferMut<'a, T> {
+impl<'a, T: Copy> BufferMut<'a, T> {
     pub fn new(data: &'a mut [T], shape: &'a [usize]) -> Result<Self> {
         check(shape, data.len())?;
         Ok(Self { data, shape })
-    }
-    pub fn from_storage(storage: BufferViewMut<'a>, shape: &'a [usize]) -> Result<Self> {
-        Self::new(storage.into_mut_slice()?, shape)
     }
     pub fn as_slice(&self) -> &[T] {
         self.data

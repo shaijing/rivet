@@ -31,7 +31,7 @@ fn info<'py>(
     let target = device.lowering_target();
     row.set_item(
         "vendor_ffi_target",
-        ffi.and_then(|entry| target.and_then(|t| entry.target(t))),
+        ffi.and_then(|entry| entry.target(target)),
     )?;
     row.set_item("vendor_kernel", ffi.and_then(|entry| entry.kernel))?;
     row.set_item(

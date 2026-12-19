@@ -35,9 +35,9 @@ the CIFAR-10 benchmark and worker sweep.
   tests. Avoid `use super::` and `use self::`. In macro expansions, use
   `$crate::` to refer to the defining crate.
 - Import other workspace crates by their Rust dependency names, such as
-  `rivet_pjrt::` and `rivet_host::`. Declare direct dependencies in the
+  `rivet_pjrt::` and `rivet_kernels::`. Declare direct dependencies in the
   consuming crate's `Cargo.toml`. Avoid crate aliases and indirect paths
-  such as `rivet_core::host::`. Preserve existing public re-exports.
+  such as `rivet_core::kernels::`. Preserve existing public re-exports.
 - Group file-level imports in the order below. Separate groups with a blank
   line, omit empty groups, and let rustfmt sort within each group. Keep
   attributes and comments attached to the imports they qualify.
@@ -52,10 +52,10 @@ use std::sync::Arc;
 
 use half::f16;
 
-use rivet_host::HostBuffer;
+use rivet_kernels::buffer::BufferRef;
 use rivet_pjrt::PjrtBuffer;
 
-use crate::tensor::Storage;
+use crate::tensor::Tensor;
 ```
 
 Run `.venv/bin/python -m pytest -q tests/test_crate_boundaries.py` to check

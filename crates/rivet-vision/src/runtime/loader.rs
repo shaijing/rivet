@@ -1037,7 +1037,7 @@ mod tests {
     fn device_prefetch_preserves_order_tail_and_exhaustion() {
         let make = || pipeline(23, 2).batch(5, false).compile().unwrap();
         let expected = drain(&mut make());
-        let device = rivet_core::Device::Host;
+        let device = rivet_core::Device::Cpu;
         assert!(make().prefetch_to_device(device.clone(), 0).is_err());
         for depth in [1, 3] {
             let mut loader = make().prefetch_to_device(device.clone(), depth).unwrap();
@@ -1064,7 +1064,7 @@ mod tests {
             .batch(4, false)
             .compile()
             .unwrap()
-            .prefetch_to_device(rivet_core::Device::Host, 1)
+            .prefetch_to_device(rivet_core::Device::Cpu, 1)
             .unwrap();
         assert!(
             loader

@@ -51,7 +51,7 @@ unsafe impl Allocator for TensorAllocator {
 
 #[cfg(test)]
 mod tests {
-    use crate::allocator::*;
+    use crate::buffer::allocator::*;
 
     #[test]
     fn supports_std_collections_and_aligned_empty_blocks() {

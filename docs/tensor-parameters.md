@@ -44,8 +44,8 @@ for a Python argument used to choose the graph or determine shapes.
 ## OpParams audit
 
 The following groups cover the parameter variants. The classification
-applies to compiled eager operations. Factories, mutation, host-only
-operations and graph captures may bypass that cache entirely.
+applies to compiled eager operations. Factories, mutation, memory
+access and graph captures may bypass that cache entirely.
 
 | Payload | Treatment |
 | --- | --- |

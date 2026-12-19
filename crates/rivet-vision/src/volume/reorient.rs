@@ -182,7 +182,7 @@ fn shuffle_volume(
     let channels = input.dims().get(3).copied().unwrap_or(1);
     let height = input.dims()[1];
     let width = input.dims()[2];
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         macro_rules! copy_rows {
             ($values:expr) => {
                 Tensor::from_exact_writer(input.dims(), input.device(), |out| {
@@ -207,17 +207,17 @@ fn shuffle_volume(
                 })
             };
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let pixels = storage.as_slice::<u8>()?;
+                let pixels = input.cpu_slice::<u8>()?;
                 copy_rows!(pixels)
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = input.cpu_slice::<f32>()?;
                 copy_rows!(pixels)
             }
             rivet_core::DType::I64 => {
-                let pixels = storage.as_slice::<i64>()?;
+                let pixels = input.cpu_slice::<i64>()?;
                 copy_rows!(pixels)
             }
             _ => unreachable!("validated volume grid dtype"),

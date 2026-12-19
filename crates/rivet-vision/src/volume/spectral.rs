@@ -82,12 +82,12 @@ fn spectral_filter(
 ) -> VisionResult<Tensor> {
     let input = input.contiguous()?;
     let count = input.elem_count();
-    input.with_host_storage(|storage, layout| {
+    input.layout().and_then(|layout| {
         let start = layout.start_offset();
-        Ok(match storage.dtype() {
+        Ok(match input.dtype() {
             rivet_core::DType::U8 => reconstruct(
                 &input,
-                &storage.as_slice::<u8>()?[start..start + count],
+                &input.cpu_slice::<u8>()?[start..start + count],
                 shape,
                 channels,
                 filter,
@@ -95,7 +95,7 @@ fn spectral_filter(
             ),
             rivet_core::DType::F32 => reconstruct(
                 &input,
-                &storage.as_slice::<f32>()?[start..start + count],
+                &input.cpu_slice::<f32>()?[start..start + count],
                 shape,
                 channels,
                 filter,
@@ -187,13 +187,13 @@ impl VolumeSample {
         order.swap(config.axis, 2);
         let input = self.volume.permute(&order)?.contiguous()?;
         let channels = input.dims().get(3).copied().unwrap_or(1);
-        let output = input.with_host_storage(|storage, layout| {
+        let output = input.layout().and_then(|layout| {
             let start = layout.start_offset();
             let end = start + input.elem_count();
-            match storage.dtype() {
+            match input.dtype() {
                 rivet_core::DType::U8 => ghost_lines(
                     &input,
-                    &storage.as_slice::<u8>()?[start..end],
+                    &input.cpu_slice::<u8>()?[start..end],
                     length,
                     channels,
                     &affected,
@@ -202,7 +202,7 @@ impl VolumeSample {
                 ),
                 rivet_core::DType::F32 => ghost_lines(
                     &input,
-                    &storage.as_slice::<f32>()?[start..end],
+                    &input.cpu_slice::<f32>()?[start..end],
                     length,
                     channels,
                     &affected,

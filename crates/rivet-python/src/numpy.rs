@@ -68,7 +68,35 @@ struct TensorArrayOwner {
 /// instead of silently allocating a copy; this is the current zero-copy
 /// boundary for the Python API.
 pub(crate) fn tensor_to_numpy(py: Python<'_>, tensor: Tensor) -> PyResult<Py<PyAny>> {
-    let view = tensor.cpu_view().map_err(to_py_err)?;
+    tensor_array(py, tensor, false)
+}
+
+pub(crate) fn tensor_cpu_slice(py: Python<'_>, tensor: Tensor) -> PyResult<Py<PyAny>> {
+    tensor_array(py, tensor, true)
+}
+
+fn tensor_array(py: Python<'_>, tensor: Tensor, physical: bool) -> PyResult<Py<PyAny>> {
+    let mut view = tensor.cpu_view().map_err(to_py_err)?;
+    let flat_shape;
+    if physical {
+        // NumPy selects its scalar type at runtime. Verify the typed PJRT
+        // borrow before exposing the complete allocation as one flat view.
+        use half::bf16;
+        let len;
+        macro_rules! length {
+            ($($ty:ident: $kind:ident),+ $(,)?) => {
+                len = match view.dtype {
+                    $(DType::$kind => tensor.cpu_slice::<$ty>().map_err(to_py_err)?.len()),+
+                };
+            };
+        }
+        rivet_core::for_each_dtype!(@list length);
+        flat_shape = [len];
+        view.dims = &flat_shape;
+        view.strides = &[1];
+        view.byte_offset = 0;
+        view.elements = len;
+    }
     let invalid_layout = || PyValueError::new_err("tensor layout cannot be represented by NumPy");
     let rank = i32::try_from(view.dims.len()).map_err(|_| invalid_layout())?;
     let item_size = view.dtype.size_in_bytes();

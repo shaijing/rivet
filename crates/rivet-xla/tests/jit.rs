@@ -166,10 +166,10 @@ fn batch_wait_preserves_views_and_independent_outputs() -> Result<()> {
 #[test]
 fn physical_views_and_consumers_run_in_one_dispatch() -> Result<()> {
     use rivet_pjrt::PjrtClient;
-    let base = Tensor::from_slice(&[1f32, 2., 3., 4., 5., 6., 7., 8.], (4, 2), &Device::Host)?;
+    let base = Tensor::from_slice(&[1f32, 2., 3., 4., 5., 6., 7., 8.], (4, 2), &Device::Cpu)?;
     let client = XlaClient::cpu()?;
     let f = client.jit(|xs| xs[0].square()?.add(&xs[1]));
-    let bias = Tensor::from_slice(&[1f32, 2.], (1, 2), &Device::Host)?
+    let bias = Tensor::from_slice(&[1f32, 2.], (1, 2), &Device::Cpu)?
         .broadcast_as((2, 2))?
         .cpu()?;
     for start in [0, 1, 2, 1] {
@@ -206,7 +206,7 @@ fn aligned_imported_windows_share_the_logical_program() -> Result<()> {
     let client = XlaClient::cpu()?;
     let f = client.jit(|xs| xs[0].square());
     let data = (0..128).map(|v| v as f32).collect::<Vec<_>>();
-    let x = Tensor::from_slice(&data, (8, 16), &Device::Host)?.cpu()?;
+    let x = Tensor::from_slice(&data, (8, 16), &Device::Cpu)?.cpu()?;
     let mut pending = vec![];
     for row in [0, 4, 1, 6] {
         let window = x.narrow(0, row, 2)?;

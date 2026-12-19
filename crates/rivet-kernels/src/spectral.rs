@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rustfft::{Fft, FftPlanner};
 
-use rivet_host::{Error, Result};
+use crate::buffer::{Error, Result};
 
 use crate::Workspace;
 use crate::float::FloatElement;

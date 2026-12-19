@@ -80,7 +80,8 @@ pub(super) fn object_pixels(
     w: usize,
 ) -> VisionResult<(Vec<i64>, Vec<i64>)> {
     let pixels = mask
-        .with_host_storage(|storage, layout| {
+        .layout()
+        .and_then(|layout| {
             let mut pixels = Vec::with_capacity(layout.checked_elem_count()?);
             let start = layout.start_offset();
             let (n, sn, sy, sx) = match (mask.dims(), layout.stride()) {
@@ -100,13 +101,13 @@ pub(super) fn object_pixels(
                     }
                 };
             }
-            match storage.dtype() {
+            match mask.dtype() {
                 rivet_core::DType::U8 => {
-                    let values = storage.as_slice::<u8>()?;
+                    let values = mask.cpu_slice::<u8>()?;
                     read!(values);
                 }
                 rivet_core::DType::I64 => {
-                    let values = storage.as_slice::<i64>()?;
+                    let values = mask.cpu_slice::<i64>()?;
                     read!(values);
                 }
                 _ => return Err(rivet_core::Error::StorageOutOfBounds),

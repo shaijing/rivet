@@ -58,7 +58,7 @@ impl EraseConfig {
                 "erase fill count must be one or match the channel count",
             ));
         }
-        let image = sample.image.with_host_storage(|storage, layout| {
+        let image = sample.image.layout().and_then(|layout| {
             let run_u8 = |values: &[u8]| {
                 erase_values(
                     values,
@@ -74,10 +74,10 @@ impl EraseConfig {
                         .collect::<Vec<_>>(),
                 )
             };
-            match storage.dtype() {
-                rivet_core::DType::U8 => run_u8(storage.as_slice::<u8>()?),
+            match sample.image.dtype() {
+                rivet_core::DType::U8 => run_u8(sample.image.cpu_slice::<u8>()?),
                 rivet_core::DType::F32 => erase_values(
-                    storage.as_slice::<f32>()?,
+                    sample.image.cpu_slice::<f32>()?,
                     layout,
                     sample.image.device(),
                     axis,
@@ -328,13 +328,7 @@ impl RandomErasingConfig {
                     ErasingValue::Random => Vec::new(),
                 };
                 let random = matches!(&self.value, ErasingValue::Random);
-                sample.image.with_host_storage(|storage, layout| {
-                    let Ok(pixels) = storage.as_slice::<u8>() else {
-                        return Err(rivet_core::Error::UnexpectedDType {
-                            expected: DType::U8,
-                            actual: sample.image.dtype(),
-                        });
-                    };
+                sample.image.with_cpu_slice::<u8, _>(|pixels, layout| {
                     erase_random_values(
                         pixels,
                         layout,
@@ -360,13 +354,7 @@ impl RandomErasingConfig {
                     ErasingValue::Random => Vec::new(),
                 };
                 let random = matches!(&self.value, ErasingValue::Random);
-                sample.image.with_host_storage(|storage, layout| {
-                    let Ok(pixels) = storage.as_slice::<f32>() else {
-                        return Err(rivet_core::Error::UnexpectedDType {
-                            expected: DType::F32,
-                            actual: sample.image.dtype(),
-                        });
-                    };
+                sample.image.with_cpu_slice::<f32, _>(|pixels, layout| {
                     erase_random_values(
                         pixels,
                         layout,

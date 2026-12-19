@@ -139,9 +139,9 @@ impl PadConfig {
             };
             let xs = indices(width, output_width, self.left);
             let ys = indices(height, output_height, self.top);
-            let image = input.with_host_storage(|storage, layout| match storage.dtype() {
+            let image = input.layout().and_then(|layout| match input.dtype() {
                 rivet_core::DType::U8 => mapped_padding(
-                    storage.as_slice::<u8>()?,
+                    input.cpu_slice::<u8>()?,
                     layout,
                     input.device(),
                     axis_order,
@@ -150,7 +150,7 @@ impl PadConfig {
                     channels,
                 ),
                 rivet_core::DType::F32 => mapped_padding(
-                    storage.as_slice::<f32>()?,
+                    input.cpu_slice::<f32>()?,
                     layout,
                     input.device(),
                     axis_order,
@@ -244,13 +244,7 @@ impl PadConfig {
                     .fill_channels
                     .unwrap_or([self.value; 3])
                     .map(|value| value.clamp(0.0, 255.0) as u8);
-                let values = input.with_host_storage(|storage, layout| {
-                    let Ok(values) = storage.as_slice::<u8>() else {
-                        return Err(rivet_core::Error::UnexpectedDType {
-                            expected: DType::U8,
-                            actual: input.dtype(),
-                        });
-                    };
+                let values = input.with_cpu_slice::<u8, _>(|values, layout| {
                     let read = |coords: [usize; 3]| {
                         values
                             .get(logical_offset(layout, &coords)?)
@@ -277,13 +271,7 @@ impl PadConfig {
             }
             DType::F32 => {
                 let fill = self.fill_channels.unwrap_or([self.value; 3]);
-                let values = input.with_host_storage(|storage, layout| {
-                    let Ok(values) = storage.as_slice::<f32>() else {
-                        return Err(rivet_core::Error::UnexpectedDType {
-                            expected: DType::F32,
-                            actual: input.dtype(),
-                        });
-                    };
+                let values = input.with_cpu_slice::<f32, _>(|values, layout| {
                     let read = |coords: [usize; 3]| {
                         values
                             .get(logical_offset(layout, &coords)?)

@@ -24,29 +24,27 @@ pub(in crate::transforms) fn fancy_pca(
         return Ok(input.clone());
     }
     let input = input.contiguous()?;
-    Ok(
-        input.with_host_storage(|storage, layout| match storage.dtype() {
-            rivet_core::DType::U8 => apply(
-                &input,
-                contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                channels,
-                1.0 / 255.0,
-                alpha,
-                rng,
-                |value| (value * 255.0).round() as u8,
-            ),
-            rivet_core::DType::F32 => apply(
-                &input,
-                contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                channels,
-                1.0,
-                alpha,
-                rng,
-                |value| value as f32,
-            ),
-            _ => unreachable!(),
-        })?,
-    )
+    Ok(input.layout().and_then(|layout| match input.dtype() {
+        rivet_core::DType::U8 => apply(
+            &input,
+            contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+            channels,
+            1.0 / 255.0,
+            alpha,
+            rng,
+            |value| (value * 255.0).round() as u8,
+        ),
+        rivet_core::DType::F32 => apply(
+            &input,
+            contiguous_values(input.cpu_slice::<f32>()?, layout)?,
+            channels,
+            1.0,
+            alpha,
+            rng,
+            |value| value as f32,
+        ),
+        _ => unreachable!(),
+    })?)
 }
 
 fn apply<T: TensorElement + Into<f64>>(

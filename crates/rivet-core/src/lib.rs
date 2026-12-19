@@ -7,10 +7,11 @@ pub mod error;
 pub mod ir;
 pub mod tensor;
 
-pub use rivet_host as host;
-pub use rivet_host::{BufferElement, BufferMut, BufferRef, BufferView, BufferViewMut};
-pub use rivet_host::{HOST_STORAGE_ALIGNMENT, TensorAllocator, allocator};
 pub use rivet_kernels as kernels;
+pub use rivet_kernels::buffer::{
+    AlignedBuffer, AlignedBufferBuilder, BufferMut, BufferRef, HOST_STORAGE_ALIGNMENT,
+    TensorAllocator, allocator,
+};
 pub use rivet_kernels::lapack::openblas_info;
 
 pub use crate::backend::xla::VendorFfiRegistration;
@@ -38,12 +39,12 @@ pub use crate::tensor::ops::{
 pub use crate::tensor::vmap::{VmapAxes, VmapOptions, vmap, vmap_with_options};
 pub use crate::tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, ExactOutput, ExclusiveTensor,
-    FftNorm, Generator, GridIndexing, GridPadding, GridSampleOptions, HostBuffer, InferredTensor,
-    Layout, LayoutRef, LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions,
-    RangeElement, ResizeMode, ResizeOptions, Shape, SpatialLayout, StftOptions, Storage,
-    StorageLayout, StridedIndex, StridedLayout, Tensor, TensorDimIter, TensorElement, TensorId,
-    TensorIndex, TensorSpec, TraceId, TransformContext, TransformFrame, TransformKind,
-    TriangularOptions, WeakStorage, WithDType, givens_rotation, random,
+    FftNorm, Generator, GridIndexing, GridPadding, GridSampleOptions, InferredTensor, Layout,
+    LayoutRef, LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions, RangeElement,
+    ResizeMode, ResizeOptions, Shape, SpatialLayout, StftOptions, StorageLayout, StridedIndex,
+    StridedLayout, Tensor, TensorDimIter, TensorElement, TensorId, TensorIndex, TensorSpec,
+    TraceId, TransformContext, TransformFrame, TransformKind, TriangularOptions, WithDType,
+    givens_rotation, random,
 };
 
 pub fn cuda_device_count() -> Result<usize> {

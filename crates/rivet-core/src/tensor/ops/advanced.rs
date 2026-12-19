@@ -1,8 +1,9 @@
 use std::ops::Range;
 
+use crate::backend::xla::PjrtViewExt;
 use crate::tensor::ops::Eager;
 use crate::tensor::{Tensor, TensorIndex, axis::resolve};
-use crate::{DType, Error, Layout, LayoutRef, Result, Shape, Storage, TensorElement};
+use crate::{DType, Error, Layout, LayoutRef, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Advanced;
@@ -177,7 +178,7 @@ impl Tensor {
 // The remaining axes retain their basic-view strides. Every cursor advances
 // in the same row-major order, so offsets never need an output-sized buffer.
 struct Column<'a> {
-    data: &'a Storage,
+    data: &'a rivet_pjrt::PjrtView,
     layout: Layout,
     size: usize,
     step: usize,
@@ -643,8 +644,7 @@ impl Eager<(&Tensor, &[AdvancedIndex<'_>]), ()> for primitives::AdvancedIndex {
     }
 }
 /// Read integer coordinates exactly, including large signed labels.
-fn coordinate(data: &Storage, offset: usize) -> Result<i64> {
-    let values = data.view()?;
+fn coordinate(data: &rivet_pjrt::PjrtView, offset: usize) -> Result<i64> {
     macro_rules! read {
         ($v:expr) => {
             $v.get(offset)
@@ -653,15 +653,15 @@ fn coordinate(data: &Storage, offset: usize) -> Result<i64> {
                 .ok_or(Error::StorageOutOfBounds)
         };
     }
-    match values.dtype() {
-        DType::U8 => read!(values.as_slice::<u8>()?),
-        DType::U32 => read!(values.as_slice::<u32>()?),
-        DType::I16 => read!(values.as_slice::<i16>()?),
-        DType::I32 => read!(values.as_slice::<i32>()?),
-        DType::I64 => read!(values.as_slice::<i64>()?),
+    match data.dtype() {
+        DType::U8 => read!(data.as_slice::<u8>()?),
+        DType::U32 => read!(data.as_slice::<u32>()?),
+        DType::I16 => read!(data.as_slice::<i16>()?),
+        DType::I32 => read!(data.as_slice::<i32>()?),
+        DType::I64 => read!(data.as_slice::<i64>()?),
         _ => Err(Error::UnsupportedDTypeForOp {
             op: "index",
-            dtype: values.dtype(),
+            dtype: data.dtype(),
         }),
     }
 }

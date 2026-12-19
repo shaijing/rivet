@@ -234,11 +234,6 @@ fn trace<O: DiffValue>(
     runtime: Option<&[Tensor]>,
 ) -> Result<Program> {
     for x in inputs {
-        if x.device.is_host() {
-            return Err(Error::UnsupportedBackendOperation {
-                op: "trace Host tensor",
-            });
-        }
         x.shape.checked_elem_count()?;
     }
     trace_region(kind, f, inputs, runtime, false)

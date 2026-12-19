@@ -426,8 +426,7 @@ operators, migrated augmentation policies and remaining interface gaps.
 ## Workspace crates
 
 - [`rivet-kernels`](crates/rivet-kernels/README.md) — numerical CPU kernels on typed slices.
-- [`rivet-host`](crates/rivet-host/README.md) — aligned host buffers, storage and dtypes.
-- `rivet-core` — tensor layouts, device transfers and operations.
+- `rivet-core` — tensor dtypes, layouts, PJRT buffers, device transfers and operations.
 - `rivet-data` — dataset abstractions, sampling, caching, and runtime primitives.
 - `rivet-vision` — image datasets, transforms, batching, and data loaders.
 - `rivet-python` — Python bindings built with PyO3.
@@ -481,7 +480,7 @@ maturin develop --release -j 12
 maturin build --release -j 12
 ```
 
-`rivet-host` requires Rust 1.100 or newer for the standard `Allocator` trait.
+`rivet-kernels` requires Rust 1.100 or newer for the standard `Allocator` trait.
 Its `TensorAllocator` uses the application's Rust global allocator by default.
 The optional `rivet-core/mimalloc` feature selects mimalloc for the aligned CPU
 tensor buffers. To enable it in Python, build with
@@ -703,12 +702,10 @@ NumPy inputs are copied into aligned storage. `tensor.numpy()` returns a
 read-only zero-copy view, and the tensor itself implements the NumPy and
 DLPack protocols. `rivet.linalg` returns a Tensor when any input is a Tensor.
 
-In Rust and Python, `x.host_buffer()` returns a shared, dense `HostBuffer`.
-It shares a complete contiguous CPU allocation. For other views it packs
-only the logical values, and for device tensors it downloads them to the host.
-Use `buffer.to_tensor(shape)` to create a CPU tensor sharing that allocation.
-The shape must cover the entire buffer. In Python, `len(buffer)` counts
-elements and `buffer.nbytes` counts bytes.
+In Rust, `x.pjrt_buffer()?` borrows a dense PJRT buffer and
+`x.to_pjrt_buffer()?` exports a handle, materializing a view when needed.
+In Python, use `rivet.BufferRef(x)` for a contiguous CPU tensor or
+`rivet.BufferRef(x.copy_to("cpu"))` for an independent dense copy.
 
 Use `x[:, 1::2]` for a shared view and `x.view((-1,))` to flatten only
 when the strides allow it. See [slicing and ownership](docs/tensor-views.md),

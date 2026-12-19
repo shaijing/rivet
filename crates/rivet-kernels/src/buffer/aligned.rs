@@ -3,8 +3,8 @@ use std::mem::{self, ManuallyDrop, MaybeUninit};
 use std::ops::Deref;
 use std::ptr::{self, NonNull};
 
-use crate::TensorAllocator;
-use crate::{Error, Result};
+use crate::buffer::TensorAllocator;
+use crate::buffer::{Error, Result};
 
 /// Alignment guaranteed for every non-empty Rivet-owned CPU allocation.
 pub const HOST_STORAGE_ALIGNMENT: usize = 64;
@@ -20,20 +20,6 @@ pub struct AlignedBuffer<T> {
 }
 
 impl<T> AlignedBuffer<T> {
-    pub(crate) fn into_bytes(self) -> AlignedBuffer<u8>
-    where
-        T: crate::BufferElement,
-    {
-        // BufferElement is sealed and Pod. All supported scalars use the
-        // same allocation alignment, so byte erasure preserves the layout.
-        assert_eq!(allocation_alignment::<T>(), allocation_alignment::<u8>());
-        let data = ManuallyDrop::new(self);
-        AlignedBuffer {
-            ptr: data.ptr.cast(),
-            len: data.len * size_of::<T>(),
-        }
-    }
-
     pub fn from_slice(values: &[T]) -> Result<Self>
     where
         T: Copy,
@@ -367,13 +353,6 @@ fn allocation_alignment<T>() -> usize {
     HOST_STORAGE_ALIGNMENT.max(mem::align_of::<T>())
 }
 
-pub fn alignment_after_offset(base_alignment: usize, byte_offset: usize) -> usize {
-    if byte_offset == 0 {
-        return base_alignment;
-    }
-    base_alignment.min(byte_offset.isolate_lowest_one())
-}
-
 fn allocation_layout<T>(len: usize) -> Result<Layout> {
     if mem::size_of::<T>() == 0 {
         return Err(Error::UnsupportedZeroSizedType);
@@ -404,8 +383,8 @@ mod tests {
 
     use half::{bf16, f16};
 
-    use crate::Error;
-    use crate::buffer::{AlignedBuffer, AlignedBufferBuilder, HOST_STORAGE_ALIGNMENT};
+    use crate::buffer::Error;
+    use crate::buffer::aligned::{AlignedBuffer, AlignedBufferBuilder, HOST_STORAGE_ALIGNMENT};
 
     fn assert_dtype<T>(sample: T)
     where

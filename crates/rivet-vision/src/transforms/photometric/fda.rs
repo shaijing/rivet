@@ -71,23 +71,25 @@ impl FdaConfig {
         let [rh, rw] = [reference.dims()[0], reference.dims()[1]];
         let input = input.contiguous()?;
         let reference = reference.contiguous()?;
-        let result = reference.with_host_storage(|storage, layout| match storage.dtype() {
-            rivet_core::DType::U8 => Ok(adapt(
-                &input,
-                contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                1.0 / 255.0,
-                [rh, rw],
-                beta,
-            )),
-            rivet_core::DType::F32 => Ok(adapt(
-                &input,
-                contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                1.0,
-                [rh, rw],
-                beta,
-            )),
-            _ => unreachable!(),
-        })?;
+        let result = reference
+            .layout()
+            .and_then(|layout| match reference.dtype() {
+                rivet_core::DType::U8 => Ok(adapt(
+                    &input,
+                    contiguous_values(reference.cpu_slice::<u8>()?, layout)?,
+                    1.0 / 255.0,
+                    [rh, rw],
+                    beta,
+                )),
+                rivet_core::DType::F32 => Ok(adapt(
+                    &input,
+                    contiguous_values(reference.cpu_slice::<f32>()?, layout)?,
+                    1.0,
+                    [rh, rw],
+                    beta,
+                )),
+                _ => unreachable!(),
+            })?;
         result
     }
 }
@@ -118,27 +120,25 @@ fn adapt<T: Copy + Into<f64>>(
         let lower = b0 + (value(r, b) - b0) * fx;
         upper + (lower - upper) * fy
     };
-    Ok(
-        input.with_host_storage(|storage, layout| match storage.dtype() {
-            rivet_core::DType::U8 => write(
-                input,
-                contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                1.0 / 255.0,
-                beta,
-                target,
-                |v| (v * 255.0).round() as u8,
-            ),
-            rivet_core::DType::F32 => write(
-                input,
-                contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                1.0,
-                beta,
-                target,
-                |v| v as f32,
-            ),
-            _ => unreachable!(),
-        })?,
-    )
+    Ok(input.layout().and_then(|layout| match input.dtype() {
+        rivet_core::DType::U8 => write(
+            input,
+            contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+            1.0 / 255.0,
+            beta,
+            target,
+            |v| (v * 255.0).round() as u8,
+        ),
+        rivet_core::DType::F32 => write(
+            input,
+            contiguous_values(input.cpu_slice::<f32>()?, layout)?,
+            1.0,
+            beta,
+            target,
+            |v| v as f32,
+        ),
+        _ => unreachable!(),
+    })?)
 }
 
 fn write<T: TensorElement + Into<f64>>(

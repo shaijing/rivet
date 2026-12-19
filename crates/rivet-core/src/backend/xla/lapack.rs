@@ -68,7 +68,7 @@ pub(super) fn run(op: OpId, frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
 
 // SAFETY: the caller must check all input and output shapes and types
 // against the routine signature and choose the matching f32 or f64.
-unsafe fn factor<T: Factor + crate::BufferElement>(
+unsafe fn factor<T: Factor + crate::TensorElement>(
     op: OpId,
     m: usize,
     n: usize,

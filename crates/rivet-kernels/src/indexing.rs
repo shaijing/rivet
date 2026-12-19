@@ -67,7 +67,7 @@ pub fn gather_offset(
 }
 
 /// Gather physical offsets into an exact-size output writer without a staging vector.
-pub fn gather_offsets<T: Copy, E: From<rivet_host::Error>>(
+pub fn gather_offsets<T: Copy, E: From<crate::buffer::Error>>(
     values: &[T],
     offsets: impl ExactSizeIterator<Item = Result<usize, E>>,
 ) -> impl ExactSizeIterator<Item = Result<T, E>> {
@@ -75,6 +75,6 @@ pub fn gather_offsets<T: Copy, E: From<rivet_host::Error>>(
         values
             .get(offset?)
             .copied()
-            .ok_or_else(|| rivet_host::Error::StorageOutOfBounds.into())
+            .ok_or_else(|| crate::buffer::Error::StorageOutOfBounds.into())
     })
 }

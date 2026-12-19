@@ -119,7 +119,7 @@ fn random_image_ir_matches_host_streams_and_pixels() -> rivet_vision::VisionResu
             let mut crop = ctx.stream(crop_key);
             let mut flip = ctx.stream(flip_key);
             let sample = ImageSample::Decoded(DecodedSample {
-                image: Tensor::from_slice(&data, (4, 5, 3), &Device::Host)?,
+                image: Tensor::from_slice(&data, (4, 5, 3), &Device::Cpu)?,
                 label: 0,
             });
             let sample = RandomCropConfig::new(w as u32, h as u32, pad as u32)

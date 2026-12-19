@@ -22,10 +22,7 @@ pub(in crate::transforms) fn cast_unscaled(input: &Tensor, dtype: DType) -> Visi
     if dtype == DType::F32 {
         return Ok(input.to_dtype(dtype)?);
     }
-    Ok(input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<f32>() else {
-            unreachable!()
-        };
+    Ok(input.with_cpu_slice::<f32, _>(|values, layout| {
         if layout.is_contiguous() {
             Tensor::from_exact_iter(
                 contiguous_values(values, layout)?

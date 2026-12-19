@@ -154,3 +154,30 @@ fn cpu_composed_graph_uses_standard_ops() -> Result<()> {
     assert_eq!(ys[2].to_vec::<f32>()?[0], 6.);
     Ok(())
 }
+
+#[test]
+fn cat_and_stack_lower_to_portable_concatenate() -> Result<()> {
+    let client = XlaClient::cpu()?;
+    let x = Tensor::from_slice(&[1i32, 2, 3, 4], (2, 2), client.device())?;
+    let y = x.transpose(0, 1)?;
+    let p = make_ir(
+        |xs| {
+            Ok((
+                Tensor::cat(&[&xs[0], &xs[1]], 1)?,
+                Tensor::stack(&[&xs[0], &xs[1]], 1)?,
+            ))
+        },
+        &[x.spec().clone(), y.spec().clone()],
+    )?;
+    let hlo = p.stablehlo_ir()?;
+    assert_eq!(hlo.matches("stablehlo.concatenate").count(), 2, "{hlo}");
+    assert!(hlo.contains("stablehlo.reshape") && !hlo.contains("custom_call"));
+    let cat = Tensor::cat(&[&x, &y], 1)?;
+    let stack = Tensor::stack(&[&x, &y], 1)?;
+    let outputs = client.compile_stablehlo(&hlo)?.run(&[x, y])?;
+    for (actual, eager) in outputs.iter().zip([cat, stack]) {
+        assert_eq!(actual.dims(), eager.dims());
+        assert_eq!(actual.to_vec::<i32>()?, eager.to_vec::<i32>()?);
+    }
+    Ok(())
+}

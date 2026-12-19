@@ -2,6 +2,7 @@
 //! with the number of distinct labels rather than the largest label.
 
 use crate::Result;
+use crate::backend::xla::PjrtViewExt;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{bind, primitives};
@@ -16,7 +17,7 @@ impl Tensor {
     pub(crate) fn unique_len(&self) -> Result<usize> {
         self.with_storage(|storage, layout| {
             numeric_type!(self.dtype(), |T| Ok(rivet_kernels::counts::unique_len(
-                rivet_host::StridedBufferRef::new(storage.as_slice::<T>()?, layout)?
+                rivet_kernels::buffer::StridedBufferRef::new(storage.as_slice::<T>()?, layout)?
             )?))
         })
     }

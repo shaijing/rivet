@@ -31,11 +31,11 @@ impl PyDataLoader {
         }
     }
 
-    fn pull_host(&mut self) -> rivet_vision::api::VisionResult<Option<ImageBatch>> {
+    fn pull_cpu(&mut self) -> rivet_vision::api::VisionResult<Option<ImageBatch>> {
         let batch = self.pull()?;
         if self.prefetched.is_some() {
             batch
-                .map(|b| b.to_device(&rivet_core::Device::Host))
+                .map(|b| b.to_device(&rivet_core::Device::Cpu))
                 .transpose()
         } else {
             Ok(batch)
@@ -102,7 +102,7 @@ impl PyDataLoader {
     }
 
     fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
-        let batch = py.detach(|| self.pull_host()).map_err(to_py_err)?;
+        let batch = py.detach(|| self.pull_cpu()).map_err(to_py_err)?;
 
         batch
             .map(|batch| {
@@ -143,7 +143,7 @@ impl PyDataLoader {
     }
 
     fn next_dlpack(&mut self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
-        let batch = py.detach(|| self.pull_host()).map_err(to_py_err)?;
+        let batch = py.detach(|| self.pull_cpu()).map_err(to_py_err)?;
         batch
             .map(|batch| {
                 let count = self.views;

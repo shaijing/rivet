@@ -12,7 +12,7 @@ affine(&[1, 2, 3], 3, 5, &mut y);
 assert_eq!(y, [8, 11, 14]);
 ```
 
-The crate uses scalar metadata and errors from `rivet-host`. It has no
+The crate owns generic slice views, allocation and kernel errors. It has no
 dependency on `rivet-core`, PJRT or the compiler. Enable the
 `rivet-blas-sys` feature for BLAS and LAPACK. The low-level APIs expect matching
 slice lengths, layouts and valid axis indices. Use the tensor API for
@@ -34,7 +34,7 @@ back to a slice kernel.
 | [Advanced indexing](../rivet-core/src/tensor/ops/advanced.rs) | Core resolves coordinates and checks signed indices. `indexing::gather_offsets` reads the resulting offsets. |
 | [Exclusive writes](../rivet-core/src/tensor/ops/linalg/mutation/mod.rs) | Core borrows tensor storage and checks exclusive access. [Blas](src/linalg/api.rs) accepts checked strided inputs and writes directly into slices or `BufferMut`. The scalar Givens constructor also calls this crate. |
 | [CPU vendor calls](../rivet-core/src/backend/xla/lapack.rs) | Core validates PJRT descriptors and aliasing. [LAPACK](src/lapack.rs) owns native calls, writable copies, pivots and work arrays for LU, QR, SVD and symmetric eigendecomposition. [Failure diagnostics](../rivet-core/src/backend/xla/diagnostic.rs) can recover a singular pivot or failed minor after a device check fails. |
-| [Host storage](../rivet-host/README.md) | `rivet-host` owns allocation, scalar conversion, layout iteration, logical copying and materialization. Core owns PJRT placement and the tensor borrow. |
+| [Buffer views](src/buffer/mod.rs) | Kernels validate borrowed slices and strides. Core maps scalar types and prepares PJRT inputs. |
 
 The public slice algorithms for arithmetic, statistics, ordering, masks,
 spatial operations, contractions, FFT, sequence padding, sampling and

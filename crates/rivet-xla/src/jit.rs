@@ -60,10 +60,9 @@ impl Clients {
                 let location = plan
                     .inputs()
                     .iter()
-                    .find(|s| !s.device.is_host_accessible())
+                    .find(|s| !s.device.is_cpu())
                     .map_or(Device::Cpu, |s| s.device);
                 let client = clients.get(&location, || match location {
-                    Device::Host => Err(Error::DeviceMismatch),
                     Device::Cpu => XlaClient::cpu(),
                     Device::Cuda(i) => XlaClient::cuda(i),
                 })?;
@@ -135,7 +134,7 @@ impl<M: Clone> JitCache<M> {
         };
         let mut nested = false;
         for x in inputs {
-            if !x.device().is_host_accessible() {
+            if !x.device().is_cpu() {
                 let location = x.device().to_owned();
                 if *target.get_or_insert(location) != location {
                     return Err(Error::DeviceMismatch);

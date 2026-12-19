@@ -25,7 +25,7 @@ fn basic_error(err: Error) -> PyErr {
     }
 }
 
-fn range<T: ScalarArgument>(
+fn range<T: ScalarArgument + rivet_core::TensorElement>(
     py: Python<'_>,
     first: T,
     device: Device,

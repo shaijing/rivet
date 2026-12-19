@@ -1,4 +1,5 @@
 use crate::Layout;
+use crate::backend::xla::PjrtViewExt;
 use crate::tensor::ops::RankOptions;
 use crate::tensor::ops::linalg::mutation::*;
 
@@ -45,7 +46,7 @@ fn matrix_dims(t: &ExclusiveTensor) -> Result<[usize; 2]> {
     Ok([m, n])
 }
 
-pub(crate) fn update_batch<T: Blas>(
+pub(crate) fn update_batch<T: Blas + crate::TensorElement>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     b: &Tensor,
@@ -64,7 +65,7 @@ pub(crate) fn update_batch<T: Blas>(
     let a = input::<T>(&a)?;
     let b = input::<T>(&b)?;
     T::batched_into(
-        rivet_host::BufferMut::new(mutable_values::<T>(t, op)?, shape.dims())?,
+        rivet_kernels::buffer::BufferMut::new(mutable_values::<T>(t, op)?, shape.dims())?,
         a,
         b,
         alpha,
@@ -74,7 +75,7 @@ pub(crate) fn update_batch<T: Blas>(
     .map_err(Into::into)
 }
 
-pub(crate) fn update_gram<T: Blas>(
+pub(crate) fn update_gram<T: Blas + crate::TensorElement>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     transpose: bool,
@@ -82,14 +83,14 @@ pub(crate) fn update_gram<T: Blas>(
     let dims = matrix_dims(t)?;
     let a = input::<T>(a)?;
     T::gram_into(
-        rivet_host::BufferMut::new(mutable_values::<T>(t, "gram")?, &dims)?,
+        rivet_kernels::buffer::BufferMut::new(mutable_values::<T>(t, "gram")?, &dims)?,
         a,
         transpose,
     )
     .map_err(Into::into)
 }
 
-pub(crate) fn update_rank<T: Blas>(
+pub(crate) fn update_rank<T: Blas + crate::TensorElement>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     b: Option<&Tensor>,
@@ -99,7 +100,7 @@ pub(crate) fn update_rank<T: Blas>(
     let a = input::<T>(a)?;
     let b = b.map(|b| input::<T>(b)).transpose()?;
     T::rank_update_into(
-        rivet_host::BufferMut::new(mutable_values::<T>(t, "rank_update")?, &dims)?,
+        rivet_kernels::buffer::BufferMut::new(mutable_values::<T>(t, "rank_update")?, &dims)?,
         a,
         b,
         options,
@@ -107,7 +108,7 @@ pub(crate) fn update_rank<T: Blas>(
     .map_err(Into::into)
 }
 
-pub(crate) fn update_mm<T: Blas>(
+pub(crate) fn update_mm<T: Blas + crate::TensorElement>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     b: &Tensor,
@@ -118,7 +119,7 @@ pub(crate) fn update_mm<T: Blas>(
     let a = input::<T>(a)?;
     let b = input::<T>(b)?;
     T::matmul_into(
-        rivet_host::BufferMut::new(mutable_values::<T>(t, "addmm")?, &dims)?,
+        rivet_kernels::buffer::BufferMut::new(mutable_values::<T>(t, "addmm")?, &dims)?,
         a,
         b,
         alpha,
@@ -127,7 +128,7 @@ pub(crate) fn update_mm<T: Blas>(
     .map_err(Into::into)
 }
 
-pub(crate) fn update_mv<T: Blas>(
+pub(crate) fn update_mv<T: Blas + crate::TensorElement>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     x: &Tensor,
@@ -154,7 +155,7 @@ pub(crate) fn update_mv<T: Blas>(
     let x = StridedBufferRef::new(x.storage()?.as_slice::<T>()?, layout.as_ref())?;
     let a = input::<T>(a)?;
     T::matmul_into(
-        rivet_host::BufferMut::new(mutable_values::<T>(t, "addmv")?, &[m, 1])?,
+        rivet_kernels::buffer::BufferMut::new(mutable_values::<T>(t, "addmv")?, &[m, 1])?,
         a,
         x,
         alpha,
@@ -163,7 +164,7 @@ pub(crate) fn update_mv<T: Blas>(
     .map_err(Into::into)
 }
 
-pub(crate) fn update_outer<T: Blas>(
+pub(crate) fn update_outer<T: Blas + crate::TensorElement>(
     t: &mut ExclusiveTensor,
     x: &Tensor,
     y: &Tensor,
@@ -174,7 +175,7 @@ pub(crate) fn update_outer<T: Blas>(
     let x = input::<T>(x)?;
     let y = input::<T>(y)?;
     T::outer_into(
-        rivet_host::BufferMut::new(mutable_values::<T>(t, "addr")?, &dims)?,
+        rivet_kernels::buffer::BufferMut::new(mutable_values::<T>(t, "addr")?, &dims)?,
         x,
         y,
         alpha,
@@ -183,7 +184,7 @@ pub(crate) fn update_outer<T: Blas>(
     .map_err(Into::into)
 }
 
-pub(crate) fn update_axpby<T: Blas>(
+pub(crate) fn update_axpby<T: Blas + crate::TensorElement>(
     t: &mut ExclusiveTensor,
     alpha: f64,
     x: &Tensor,
@@ -194,13 +195,16 @@ pub(crate) fn update_axpby<T: Blas>(
     Ok(())
 }
 
-pub(crate) fn update_copy<T: Blas>(t: &mut ExclusiveTensor, x: &Tensor) -> Result<()> {
+pub(crate) fn update_copy<T: Blas + crate::TensorElement>(
+    t: &mut ExclusiveTensor,
+    x: &Tensor,
+) -> Result<()> {
     let x = input::<T>(x)?;
     T::copy_into(mutable_values::<T>(t, "copy_from")?, x)?;
     Ok(())
 }
 
-pub(crate) fn update_rotate<T: Blas>(
+pub(crate) fn update_rotate<T: Blas + crate::TensorElement>(
     x: &mut ExclusiveTensor,
     y: &mut ExclusiveTensor,
     c: f64,
@@ -215,7 +219,10 @@ pub(crate) fn update_rotate<T: Blas>(
     Ok(())
 }
 
-pub(crate) fn update_swap<T: Blas>(x: &mut ExclusiveTensor, y: &mut ExclusiveTensor) -> Result<()> {
+pub(crate) fn update_swap<T: Blas + crate::TensorElement>(
+    x: &mut ExclusiveTensor,
+    y: &mut ExclusiveTensor,
+) -> Result<()> {
     T::swap(
         mutable_values::<T>(x, "swap")?,
         mutable_values::<T>(y, "swap")?,

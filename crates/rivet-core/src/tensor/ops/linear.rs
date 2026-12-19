@@ -1,7 +1,8 @@
 //! Diagonal views, triangular selection and vector statistics.
 
-use rivet_host::StridedBufferRef;
+use rivet_kernels::buffer::StridedBufferRef;
 
+use crate::backend::xla::PjrtViewExt;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{Device, Error, Layout, Result, Shape};
@@ -13,8 +14,8 @@ crate::tensor::ops::define_ops! { Linear;
     169: Trace => Tensor::trace, Composite, Fixed(1) -> Tensor [offset, dim1, dim2] => linear jvp(Linear) ir(Diagonal "rivet.trace") lowering(Decomposition shared(all));
     170: Tril => Tensor::tril, Kernel, Fixed(1) -> Tensor [diagonal] => linear jvp(Linear) ir(Offset "rivet.tril") lowering(Decomposition shared(all));
     171: Triu => Tensor::triu, Kernel, Fixed(1) -> Tensor [diagonal] => linear jvp(Linear) ir(Offset "rivet.triu") lowering(Decomposition shared(all));
-    172: TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory eager(cpu all) host(all) jvp(Independent);
-    173: TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory eager(cpu all) host(all) jvp(Independent);
+    172: TrilMask => Tensor::tril_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory eager(cpu all) jvp(Independent);
+    173: TriuMask => Tensor::triu_mask, Factory, Fixed(0) -> Tensor [shape, diagonal, device] => factory eager(cpu all) jvp(Independent);
     174: Cross => Tensor::cross, Kernel, Fixed(2) -> Tensor [dim] => linear jvp(Bilinear) ir(Axis "rivet.cross") lowering(Decomposition, cpu_all);
     185: VectorNorm => Tensor::vector_norm, Kernel, Fixed(1) -> Tensor [dim, p, keepdim] => reduce jvp(Custom) jet(Recurrence) batch(Reduction) ir(VectorNorm "rivet.vector_norm") lowering(Decomposition, cpu_float);
     186: Normalize => Tensor::normalize, Kernel, Fixed(1) -> Tensor [dim, p, eps] => preserve jvp(Custom) jet(Recurrence) batch(Reduction) ir(Normalize "rivet.normalize") lowering(Decomposition, cpu_float);

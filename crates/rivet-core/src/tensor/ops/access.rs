@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use crate::BufferView;
+use crate::StorageLayout;
+use crate::backend::xla::PjrtViewExt;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId, TensorRepr};
 use crate::{DType, Error, LayoutRef, Result, TensorElement};
-use crate::{Storage, StorageLayout};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Access;
-    298: FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view eager(shared all) host(all) jvp(Linear) batch(Reshape) ir(Plain "rivet.flatten_all") lowering(StableHlo);
+    298: FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view eager(shared all) jvp(Linear) batch(Reshape) ir(Plain "rivet.flatten_all") lowering(StableHlo);
 }
 
 /// Validated, read-only CPU tensor metadata. The pointer is valid only while
@@ -24,70 +24,10 @@ pub struct CpuTensorView<'a> {
     pub elements: usize,
 }
 
-/// Shared, dense host memory without a tensor shape or transform history.
-/// The private handle always points to a complete host allocation.
-#[derive(Clone, Debug)]
-pub struct HostBuffer(Arc<rivet_host::HostBuffer>);
-
-impl From<rivet_host::HostBuffer> for HostBuffer {
-    fn from(storage: rivet_host::HostBuffer) -> Self {
-        Self(Arc::new(storage))
-    }
-}
-
-impl HostBuffer {
-    pub fn storage(&self) -> &rivet_host::HostBuffer {
-        &self.0
-    }
-
-    /// Borrow the full allocation with a checked dtype and row-major shape.
-    pub fn as_buffer_ref<'a, T: crate::BufferElement>(
-        &'a self,
-        shape: &'a [usize],
-    ) -> Result<crate::BufferRef<'a, T>> {
-        Ok(crate::BufferRef::from_storage(
-            self.storage().view(),
-            shape,
-        )?)
-    }
-
-    /// Create a Host tensor sharing this allocation.
-    pub fn to_tensor(&self, shape: impl Into<crate::Shape>) -> Result<Tensor> {
-        let shape = shape.into();
-        let expected = shape.checked_elem_count()?;
-        let actual = self.storage().len();
-        if expected != actual {
-            return Err(Error::ShapeMismatch { expected, actual });
-        }
-        Tensor::from_parts_checked(
-            Storage::Host(Arc::clone(&self.0)),
-            crate::Layout::contiguous(shape),
-            self.storage().dtype(),
-            crate::Device::Host,
-        )
-    }
-}
-
 impl Tensor {
-    /// Share a complete contiguous Host allocation or CPU import. Otherwise materialize
-    /// only this view's logical elements in row-major order on the host.
-    pub fn host_buffer(&self) -> Result<HostBuffer> {
-        let storage = self.storage()?;
-        let layout = self.layout()?;
-        if layout.contiguous_offsets() == Some((0, storage.len()))
-            && let Some(data) = storage.allocation()
-        {
-            return Ok(HostBuffer(data));
-        }
-        let Storage::Host(data) = storage.to_device(layout, &crate::Device::Host)? else {
-            unreachable!()
-        };
-        Ok(HostBuffer(data))
-    }
-
     pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
         self.require_concrete()?;
-        if !self.device().is_host_accessible() {
+        if !self.device().is_cpu() {
             return Err(Error::UnsupportedBackendOperation { op: "cpu_view" });
         }
         let layout = self.layout()?;
@@ -110,7 +50,7 @@ impl Tensor {
                 .ok_or(Error::StorageOutOfBounds)?
         };
         Ok(CpuTensorView {
-            base: self.storage()?.view()?.bytes().as_ptr(),
+            base: self.storage()?.cpu_bytes()?.as_ptr(),
             byte_offset,
             dims: layout.dims(),
             strides: layout.stride(),
@@ -158,8 +98,8 @@ impl Tensor {
     /// Atomically takes exclusive ownership of this tensor's backing storage.
     ///
     /// The tensor handle and backing allocation must both permit transfer.
-    /// A unique Host allocation can be reused after PJRT releases it.
-    /// Other CPU buffers are copied to keep pending reads and snapshots intact.
+    /// The first write reuses a private, unsubmitted CPU upload. External
+    /// imports, shared buffers and submitted inputs get a private PJRT copy.
     pub fn try_into_exclusive(self) -> std::result::Result<ExclusiveTensor, Self> {
         if !self.supports_exclusive() {
             return Err(self);
@@ -171,7 +111,11 @@ impl Tensor {
         };
         let Tensor_ { id, spec, repr } = tensor;
         match repr.try_into_exclusive() {
-            Ok(value) => Ok(ExclusiveTensor { spec, value }),
+            Ok((storage, layout)) => Ok(ExclusiveTensor {
+                spec,
+                storage,
+                layout,
+            }),
             Err(repr) => Err(Self(Arc::new(Tensor_ { id, spec, repr }))),
         }
     }
@@ -191,7 +135,7 @@ impl Tensor {
     /// The physical addressing contract. Abstract tensors have no storage.
     pub fn storage_layout(&self) -> Result<StorageLayout<'_>> {
         let value = self.backing()?;
-        if value.storage.device().is_host_accessible() {
+        if value.storage.device().is_cpu() {
             Ok(StorageLayout::Strided(value.layout(self.spec())))
         } else {
             Ok(StorageLayout::Opaque)
@@ -253,10 +197,10 @@ impl Tensor {
 
     /// Observe backing identity and liveness without retaining the allocation.
     /// Views return a weak reference to the same storage. Tracers return an empty weak reference.
-    pub fn weak_storage(&self) -> crate::WeakStorage {
+    pub fn weak_storage(&self) -> rivet_pjrt::WeakPjrtView {
         match &self.0.repr {
             TensorRepr::Concrete(v) => v.storage.downgrade(),
-            TensorRepr::Tracer(_) => crate::WeakStorage::default(),
+            TensorRepr::Tracer(_) => rivet_pjrt::WeakPjrtView::default(),
         }
     }
 
@@ -331,14 +275,19 @@ impl Tensor {
         Ok(())
     }
 
-    /// Borrows CPU storage and the tensor layout for the duration of a callback.
-    pub fn with_host_storage<R>(
-        &self,
-        f: impl FnOnce(BufferView<'_>, LayoutRef<'_>) -> Result<R>,
-    ) -> Result<R> {
+    /// Borrow the full physical CPU allocation. A view may cover only part
+    /// of it. Use the layout to interpret offsets and strides.
+    pub fn cpu_slice<T: TensorElement>(&self) -> Result<&[T]> {
         self.require_concrete()?;
-        let storage = self.storage()?;
-        f(storage.view()?, self.layout()?)
+        self.storage()?.as_slice()
+    }
+
+    /// Borrow a typed, read-only CPU slice and its logical layout together.
+    pub fn with_cpu_slice<T: TensorElement, R>(
+        &self,
+        f: impl FnOnce(&[T], LayoutRef<'_>) -> Result<R>,
+    ) -> Result<R> {
+        f(self.cpu_slice::<T>()?, self.layout()?)
     }
 
     /// Reads one element from a rank-1 tensor without constructing a scalar
@@ -452,7 +401,7 @@ impl Tensor {
 
     pub(in crate::tensor) fn with_storage<R>(
         &self,
-        f: impl FnOnce(&Storage, LayoutRef<'_>) -> Result<R>,
+        f: impl FnOnce(&rivet_pjrt::PjrtView, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
         self.require_concrete()?;
         f(self.storage()?, self.layout()?)
@@ -468,7 +417,7 @@ impl Tensor {
         })
     }
 
-    pub(crate) fn storage(&self) -> Result<&Storage> {
+    pub(crate) fn storage(&self) -> Result<&rivet_pjrt::PjrtView> {
         self.require_concrete()?;
         Ok(&self.backing()?.storage)
     }

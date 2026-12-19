@@ -80,13 +80,7 @@ pub(crate) fn with_rgb_pixels<T>(
         packed = input.contiguous()?;
         &packed
     };
-    input.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            return Err(rivet_core::Error::UnexpectedDType {
-                expected: DType::U8,
-                actual: input.dtype(),
-            });
-        };
+    input.with_cpu_slice::<u8, _>(|values, layout| {
         Ok(f(contiguous_values(values, layout)?, width, height))
     })?
 }
@@ -116,13 +110,7 @@ pub(crate) fn into_rgb_image(
     // sample as a contiguous view with a storage offset; copying its range
     // directly keeps that hot path a bulk memcpy. Non-contiguous views still
     // need logical traversal to preserve their element order.
-    let values = sample.image.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            return Err(rivet_core::Error::UnexpectedDType {
-                expected: DType::U8,
-                actual: sample.image.dtype(),
-            });
-        };
+    let values = sample.image.with_cpu_slice::<u8, _>(|values, layout| {
         let element_count = layout.checked_elem_count()?;
         if element_count != 0 {
             let Some((_, max_offset)) = layout.storage_bounds() else {
@@ -167,7 +155,7 @@ pub(crate) fn from_rgb_image(image: RgbImage, label: i64) -> VisionResult<Decode
     let tensor = Tensor::from_vec(
         image.into_raw(),
         [height as usize, width as usize, 3],
-        &Device::Host,
+        &Device::Cpu,
     )?;
 
     Ok(DecodedSample {

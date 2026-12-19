@@ -147,7 +147,6 @@ pub struct Primitive {
     pub batch_kind: crate::BatchKind,
     pub jet_kind: JetKind,
     pub ir_kind: crate::IrKind,
-    pub(crate) host_dtypes: &'static [crate::DType],
     pub(crate) eager_dtypes: Option<EagerDTypes>,
     pub lowering: Option<crate::LoweringRegistration>,
     pub(crate) ir: Option<crate::ir::Definition>,

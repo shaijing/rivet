@@ -25,10 +25,7 @@ pub(crate) fn webp(input: &Tensor, axis: ImageAxisOrder, quality: u8) -> VisionR
     }
     let hwc = hwc.contiguous()?;
     let encoded = hwc
-        .with_host_storage(|storage, layout| {
-            let Ok(values) = storage.as_slice::<u8>() else {
-                unreachable!()
-            };
+        .with_cpu_slice::<u8, _>(|values, layout| {
             let pixels = contiguous_values(values, layout)?;
             let rgb;
             let pixels = if channels == 1 {

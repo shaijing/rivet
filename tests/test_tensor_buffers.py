@@ -78,12 +78,24 @@ def test_buffer_rejects_incompatible_copies():
 
 def test_tensor_buffer_lifetime():
     t = rv.Tensor([1.0, 2.0, 3.0, 4.0])
-    host = t.host_buffer()
-    with pytest.raises(ValueError):
-        host.as_buffer_ref((2,))
     src = rv.BufferRef(t)
-    other = host.as_buffer_ref((2, 2))
+    other = rv.BufferRef(t.reshape((2, 2)))
     assert other.shape == (2, 2)
     assert np.shares_memory(src.as_slice(), other.as_slice())
-    del t, host, src
+    del t, src
     np.testing.assert_array_equal(other.as_slice(), [1, 2, 3, 4])
+
+
+def test_cpu_slice_preserves_backing_and_logical_layout():
+    base = rv.Tensor.from_numpy(np.arange(6, dtype=np.int32).reshape(2, 3))
+    view = base[:, 1:].t()
+    data = view.cpu_slice()
+    assert not data.flags.writeable
+    assert np.shares_memory(data, base.numpy())
+    assert view.with_cpu_slice(
+        lambda values, tensor: (values[tensor.storage_offset], tensor.shape, tensor.strides)
+    ) == (1, (2, 2), (1, 3))
+    del view, base
+    np.testing.assert_array_equal(data, np.arange(6, dtype=np.int32))
+    empty = rv.Tensor.zeros((0, 3), dtype="float64").cpu_slice()
+    assert empty.shape == (0,) and empty.dtype == np.float64

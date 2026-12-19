@@ -55,23 +55,19 @@ fn finish(out: ExclusiveTensor, pointer: *const u8, offset: usize, expected: &[f
         offset
     );
     check(&out, expected);
-    out.with_host_storage(|storage, _| {
-        match storage.dtype() {
-            rivet_core::DType::F32 => {
-                let v = storage.as_slice::<f32>().unwrap();
-                assert!(v[..offset].iter().all(|v| *v == 99.0));
-                assert_eq!(&v[offset + expected.len()..], &[99.0; 2]);
-            }
-            rivet_core::DType::F64 => {
-                let v = storage.as_slice::<f64>().unwrap();
-                assert!(v[..offset].iter().all(|v| *v == 99.0));
-                assert_eq!(&v[offset + expected.len()..], &[99.0; 2]);
-            }
-            _ => unreachable!(),
+    match out.dtype() {
+        rivet_core::DType::F32 => {
+            let v = out.cpu_slice::<f32>().unwrap();
+            assert!(v[..offset].iter().all(|v| *v == 99.0));
+            assert_eq!(&v[offset + expected.len()..], &[99.0; 2]);
         }
-        Ok(())
-    })
-    .unwrap();
+        rivet_core::DType::F64 => {
+            let v = out.cpu_slice::<f64>().unwrap();
+            assert!(v[..offset].iter().all(|v| *v == 99.0));
+            assert_eq!(&v[offset + expected.len()..], &[99.0; 2]);
+        }
+        _ => unreachable!(),
+    }
 }
 
 #[test]

@@ -55,7 +55,7 @@ fn resample(
         shape.push(channels);
     }
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         let start = layout.start_offset();
         let read = |z: usize, y: usize, x: usize, c: usize| {
             start + ((z * old[1] + y) * old[2] + x) * channels + c
@@ -74,17 +74,17 @@ fn resample(
                 )
             }};
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let pixels = storage.as_slice::<u8>()?;
+                let pixels = input.cpu_slice::<u8>()?;
                 run!(pixels, |p: f64| p.round() as u8)
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = input.cpu_slice::<f32>()?;
                 run!(pixels, |p: f64| p as f32)
             }
             rivet_core::DType::I64 => {
-                let pixels = storage.as_slice::<i64>()?;
+                let pixels = input.cpu_slice::<i64>()?;
                 run!(pixels, |p: f64| p as i64)
             }
             _ => unreachable!("validated volume dtype"),
@@ -266,7 +266,7 @@ fn area_downsample(input: &Tensor, old: [usize; 3], new: [usize; 3]) -> VisionRe
     dims[..3].copy_from_slice(&new);
     let channels = dims.get(3).copied().unwrap_or(1);
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| {
+    Ok(input.layout().and_then(|layout| {
         macro_rules! sample {
             ($data:expr, $cast:expr) => {
                 Tensor::from_exact_writer(dims.as_slice(), input.device(), |out| {
@@ -296,13 +296,13 @@ fn area_downsample(input: &Tensor, old: [usize; 3], new: [usize; 3]) -> VisionRe
                 })
             };
         }
-        match storage.dtype() {
+        match input.dtype() {
             rivet_core::DType::U8 => {
-                let pixels = storage.as_slice::<u8>()?;
+                let pixels = input.cpu_slice::<u8>()?;
                 sample!(pixels, |v: f64| v.round() as u8)
             }
             rivet_core::DType::F32 => {
-                let pixels = storage.as_slice::<f32>()?;
+                let pixels = input.cpu_slice::<f32>()?;
                 sample!(pixels, |v: f64| v as f32)
             }
             _ => unreachable!("validated volume dtype"),

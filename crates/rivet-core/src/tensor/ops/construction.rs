@@ -1,25 +1,25 @@
 use std::sync::Arc;
 
-use crate::Storage;
+use crate::backend::xla::PjrtViewExt;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorRepr, TensorSpec};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Construction;
-    31: Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
-    32: Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
-    271: Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
-    272: Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
-    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) host(all) jvp(Zero) batch(Elementwise) ir(Plain "rivet.zeros_like") lowering(StableHlo);
-    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) host(all) jvp(Zero) batch(Elementwise) ir(Plain "rivet.ones_like") lowering(StableHlo);
-    275: ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
+    31: Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory eager(shared all) jvp(Independent);
+    32: Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory eager(shared all) jvp(Independent);
+    271: Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) jvp(Independent);
+    272: Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) jvp(Independent);
+    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) jvp(Zero) batch(Elementwise) ir(Plain "rivet.zeros_like") lowering(StableHlo);
+    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) jvp(Zero) batch(Elementwise) ir(Plain "rivet.ones_like") lowering(StableHlo);
+    275: ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory eager(shared all) jvp(Independent);
 }
 
 pub use rivet_kernels::factory::RangeElement;
 impl Tensor {
     fn from_validated_parts(
-        storage: Storage,
+        storage: rivet_pjrt::PjrtView,
         layout: Layout,
         dtype: DType,
         device: Device,
@@ -41,7 +41,7 @@ impl Tensor {
     }
 
     pub(in crate::tensor) fn from_parts_checked(
-        storage: Storage,
+        storage: rivet_pjrt::PjrtView,
         layout: Layout,
         dtype: DType,
         device: Device,
@@ -84,14 +84,21 @@ impl Tensor {
     /// output whose length is the checked element count of `shape`. This
     /// constructor derives dtype/device from storage and avoids rechecking
     /// those invariants at every Tensor operation boundary.
-    pub(crate) fn from_exact_owned_storage(storage: Storage, shape: Shape) -> Result<Self> {
+    pub(crate) fn from_exact_owned_storage(
+        storage: rivet_pjrt::PjrtView,
+        shape: Shape,
+    ) -> Result<Self> {
         let expected = shape.checked_elem_count()?;
         Self::from_counted_storage(storage, shape, expected)
     }
 
     // Constructors that already checked the shape before allocating can
     // reuse that count while still validating the backend's output length.
-    fn from_counted_storage(storage: Storage, shape: Shape, expected: usize) -> Result<Self> {
+    fn from_counted_storage(
+        storage: rivet_pjrt::PjrtView,
+        shape: Shape,
+        expected: usize,
+    ) -> Result<Self> {
         let actual = storage.len();
         if expected != actual {
             return Err(Error::ShapeMismatch { expected, actual });
@@ -108,7 +115,7 @@ impl Tensor {
 
     /// Creates a tensor from an owned, exactly-sized storage allocation.
     pub fn from_storage(
-        storage: Storage,
+        storage: rivet_pjrt::PjrtView,
         shape: impl Into<Shape>,
         device: &Device,
     ) -> Result<Self> {
@@ -130,32 +137,25 @@ impl Tensor {
         ))
     }
 
-    #[inline]
-    fn allocate(
+    /// Import aligned typed data directly into PJRT CPU, or upload it to CUDA.
+    pub fn from_aligned_buffer<T: TensorElement>(
+        data: crate::AlignedBuffer<T>,
+        shape: impl Into<Shape>,
         device: &Device,
-        shape: Shape,
-        count: usize,
-        build: impl FnOnce(&Device, &Shape) -> Result<Storage>,
     ) -> Result<Self> {
-        if !device.is_host() {
-            let host = build(&Device::Host, &shape)?;
-            let actual = host.len();
-            if actual != count {
-                return Err(Error::ShapeMismatch {
-                    expected: count,
-                    actual,
-                });
-            }
-            let layout = Layout::contiguous(shape);
-            let storage = host.to_device(layout.as_ref(), device)?;
-            return Ok(Self::from_validated_parts(
-                storage,
-                layout,
-                host.dtype(),
-                device.clone(),
-            ));
+        let shape = shape.into();
+        let expected = shape.checked_elem_count()?;
+        let actual = data.len();
+        if actual != expected {
+            return Err(Error::ShapeMismatch { expected, actual });
         }
-        Self::from_counted_storage(build(device, &shape)?, shape, count)
+        let storage = rivet_pjrt::PjrtView::import(data, shape.dims(), *device)?;
+        Ok(Self::from_validated_parts(
+            storage,
+            Layout::contiguous(shape),
+            T::DTYPE,
+            *device,
+        ))
     }
 
     pub fn from_vec<T, S>(data: Vec<T>, shape: S, device: &Device) -> Result<Self>
@@ -163,11 +163,7 @@ impl Tensor {
         T: TensorElement,
         S: Into<Shape>,
     {
-        let shape = shape.into();
-        let expected = shape.checked_elem_count()?;
-        Tensor::allocate(device, shape, expected, |device, _| {
-            device.storage_from_vec(data)
-        })
+        Self::from_slice(&data, shape, device)
     }
 
     pub fn from_slice<T, S>(data: &[T], shape: S, device: &Device) -> Result<Self>
@@ -177,9 +173,24 @@ impl Tensor {
     {
         let shape = shape.into();
         let expected = shape.checked_elem_count()?;
-        Tensor::allocate(device, shape, expected, |device, _| {
-            device.storage_from_slice(data)
-        })
+        if data.len() != expected {
+            return Err(Error::ShapeMismatch {
+                expected,
+                actual: data.len(),
+            });
+        }
+        let storage = rivet_pjrt::PjrtView::upload(
+            bytemuck::cast_slice(data),
+            T::DTYPE,
+            shape.dims(),
+            *device,
+        )?;
+        Ok(Self::from_validated_parts(
+            storage,
+            Layout::contiguous(shape),
+            T::DTYPE,
+            *device,
+        ))
     }
 
     pub fn zeros<S>(shape: S, dtype: DType, device: &Device) -> Result<Self>
@@ -233,9 +244,7 @@ impl Tensor {
         if expected != actual {
             return Err(Error::ShapeMismatch { expected, actual });
         }
-        Tensor::allocate(device, shape, expected, |device, _| {
-            device.storage_from_exact_iter(iter)
-        })
+        Tensor::from_exact_writer(shape, device, |out| out.extend_exact(iter))
     }
 
     /// Creates a tensor directly from an exact-size fallible iterator.
@@ -253,8 +262,11 @@ impl Tensor {
         if expected != actual {
             return Err(Error::ShapeMismatch { expected, actual });
         }
-        Tensor::allocate(device, shape, expected, |device, _| {
-            device.storage_from_exact_try_iter(iter)
+        Tensor::from_exact_writer(shape, device, |out| {
+            for value in iter {
+                out.write_next(value?)?;
+            }
+            Ok(())
         })
     }
 
@@ -268,10 +280,7 @@ impl Tensor {
         F: FnOnce(&mut dyn FnMut(T) -> Result<()>) -> Result<()>,
     {
         let shape = shape.into();
-        let count = shape.checked_elem_count()?;
-        Tensor::allocate(device, shape, count, |device, _| {
-            device.storage_from_exact_fn(count, fill)
-        })
+        Tensor::from_exact_writer(shape, device, |out| fill(&mut |v| out.write_next(v)))
     }
 
     /// Creates a tensor through a statically dispatched writer into the final
@@ -284,15 +293,15 @@ impl Tensor {
     {
         let shape = shape.into();
         let count = shape.checked_elem_count()?;
-        Tensor::allocate(device, shape, count, |device, _| {
-            device.storage_from_exact_writer(count, fill)
-        })
+        let mut out = ExactOutput::new(count)?;
+        fill(&mut out)?;
+        Self::from_aligned_buffer(out.finish()?, shape, device)
     }
 
     /// Creates values in the half-open interval `[start, end)` with step one.
     pub fn arange<D>(start: D, end: D, device: &Device) -> Result<Self>
     where
-        D: RangeElement,
+        D: RangeElement + crate::TensorElement,
     {
         bind(primitives::Arange, (), (start, end, device))
     }
@@ -300,7 +309,7 @@ impl Tensor {
     /// Creates values in a half-open range using an explicit step.
     pub fn arange_step<D>(start: D, end: D, step: D, device: &Device) -> Result<Self>
     where
-        D: RangeElement,
+        D: RangeElement + crate::TensorElement,
     {
         bind(primitives::ArangeStep, (), (start, end, step, device))
     }
@@ -324,8 +333,9 @@ impl<S: Into<Shape>> Eager<(), (S, DType, &Device)> for primitives::Zeros {
     fn eager(self, (): (), (shape, dtype, device): (S, DType, &Device)) -> Result<Self::Output> {
         let shape = shape.into();
         let expected = shape.checked_elem_count()?;
-        Tensor::allocate(device, shape, expected, |device, shape| {
-            device.zeros(shape, dtype)
+        numeric_type!(dtype, |T| {
+            let value = <T as rivet_kernels::ReduceElement>::from_f64(0.0);
+            Tensor::from_exact_writer(shape, device, |out| out.extend_repeated(value, expected))
         })
     }
 }
@@ -336,8 +346,9 @@ impl<S: Into<Shape>> Eager<(), (S, DType, &Device)> for primitives::Ones {
     fn eager(self, (): (), (shape, dtype, device): (S, DType, &Device)) -> Result<Self::Output> {
         let shape = shape.into();
         let expected = shape.checked_elem_count()?;
-        Tensor::allocate(device, shape, expected, |device, shape| {
-            device.ones(shape, dtype)
+        numeric_type!(dtype, |T| {
+            let value = <T as rivet_kernels::ReduceElement>::from_f64(1.0);
+            Tensor::from_exact_writer(shape, device, |out| out.extend_repeated(value, expected))
         })
     }
 }
@@ -348,13 +359,11 @@ impl<D: TensorElement, S: Into<Shape>> Eager<(), (D, S, &Device)> for primitives
     fn eager(self, (): (), (value, shape, device): (D, S, &Device)) -> Result<Self::Output> {
         let shape = shape.into();
         let count = shape.checked_elem_count()?;
-        Tensor::allocate(device, shape, count, |device, _| {
-            device.storage_from_exact_writer(count, |out| out.extend_repeated(value, count))
-        })
+        Tensor::from_exact_writer(shape, device, |out| out.extend_repeated(value, count))
     }
 }
 
-impl<D: RangeElement> Eager<(), (D, D, &Device)> for primitives::Arange {
+impl<D: RangeElement + crate::TensorElement> Eager<(), (D, D, &Device)> for primitives::Arange {
     type Output = Tensor;
 
     fn eager(self, (): (), (start, end, device): (D, D, &Device)) -> Result<Self::Output> {
@@ -362,7 +371,9 @@ impl<D: RangeElement> Eager<(), (D, D, &Device)> for primitives::Arange {
     }
 }
 
-impl<D: RangeElement> Eager<(), (D, D, D, &Device)> for primitives::ArangeStep {
+impl<D: RangeElement + crate::TensorElement> Eager<(), (D, D, D, &Device)>
+    for primitives::ArangeStep
+{
     type Output = Tensor;
 
     fn eager(self, (): (), (start, end, step, device): (D, D, D, &Device)) -> Result<Self::Output> {

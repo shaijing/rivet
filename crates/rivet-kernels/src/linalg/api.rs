@@ -7,7 +7,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
-    Host(#[from] rivet_host::Error),
+    Buffer(#[from] crate::buffer::Error),
     #[error("invalid matrix rank {actual}, expected {expected}")]
     InvalidRank { expected: usize, actual: usize },
     #[error("matrix shape mismatch {lhs:?} and {rhs:?}")]
@@ -95,7 +95,7 @@ impl<'a, T> From<StridedBufferRef<'a, T>> for Input<'a, T> {
 }
 fn same_len(expected: usize, actual: usize) -> Result<()> {
     if expected != actual {
-        return Err(rivet_host::Error::BufferLength { expected, actual }.into());
+        return Err(crate::buffer::Error::BufferLength { expected, actual }.into());
     }
     Ok(())
 }
@@ -103,7 +103,7 @@ fn same_len(expected: usize, actual: usize) -> Result<()> {
 macro_rules! operations {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> Result<()> $body:block)*) => {
         /// Linear algebra over checked inputs and exclusive destinations.
-        pub trait Blas: BufferElement {
+        pub trait Blas: Copy {
             $(fn $name($($arg: $ty),*) -> Result<()>;)*
         }
 
@@ -144,7 +144,7 @@ operations! {
         Ok(())
     }
     fn batched_into(
-        out: rivet_host::BufferMut<'_, Self>,
+        out: crate::buffer::BufferMut<'_, Self>,
         a: StridedBufferRef<'_, Self>,
         b: StridedBufferRef<'_, Self>,
         alpha: f64,
@@ -155,7 +155,7 @@ operations! {
         batch_product::batched_into(out, dims, a.into(), b.into(), alpha, beta, reduce)
     }
     fn triangular_batch_into(
-        out: rivet_host::BufferMut<'_, Self>,
+        out: crate::buffer::BufferMut<'_, Self>,
         a: StridedBufferRef<'_, Self>,
         options: TriangularOptions,
     ) -> Result<()> {
@@ -163,7 +163,7 @@ operations! {
         batch_solve::triangular_batch_into(out, dims, a.into(), options)
     }
     fn gram_into(
-        out: rivet_host::BufferMut<'_, Self>,
+        out: crate::buffer::BufferMut<'_, Self>,
         a: StridedBufferRef<'_, Self>,
         transpose: bool,
     ) -> Result<()> {
@@ -171,7 +171,7 @@ operations! {
         structured::gram_into(out, dims, a.into(), transpose)
     }
     fn rank_update_into(
-        out: rivet_host::BufferMut<'_, Self>,
+        out: crate::buffer::BufferMut<'_, Self>,
         a: StridedBufferRef<'_, Self>,
         b: Option<StridedBufferRef<'_, Self>>,
         options: RankOptions,
@@ -180,7 +180,7 @@ operations! {
         extensions::rank_update_into(out, dims, a.into(), b.map(Input::from), options)
     }
     fn matmul_into(
-        out: rivet_host::BufferMut<'_, Self>,
+        out: crate::buffer::BufferMut<'_, Self>,
         a: StridedBufferRef<'_, Self>,
         b: StridedBufferRef<'_, Self>,
         alpha: f64,
@@ -190,7 +190,7 @@ operations! {
         extensions::matmul_into(out, dims, a.into(), b.into(), alpha, beta)
     }
     fn outer_into(
-        out: rivet_host::BufferMut<'_, Self>,
+        out: crate::buffer::BufferMut<'_, Self>,
         a: StridedBufferRef<'_, Self>,
         b: StridedBufferRef<'_, Self>,
         alpha: f64,

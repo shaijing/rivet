@@ -99,10 +99,7 @@ impl VolumeSample {
                 )?
                 .volume
             };
-            moved.with_host_storage(|storage, layout| {
-                let Ok(data) = storage.as_slice::<f32>() else {
-                    unreachable!("motion uses floating-point intermediate poses");
-                };
+            moved.with_cpu_slice::<f32, _>(|data, layout| {
                 let pixels = &data[layout.start_offset()..][..count];
                 let stride = shape[config.axis + 1..].iter().product::<usize>();
                 for (channel, spectrum) in combined.chunks_exact_mut(voxels).enumerate() {

@@ -28,7 +28,7 @@ fn prepare_mv(a: &Tensor, x: &Tensor, transpose: bool) -> Result<(Tensor, Tensor
     Ok((a, x, dims.into()))
 }
 
-pub(crate) fn mv_into<T: Blas>(
+pub(crate) fn mv_into<T: Blas + crate::TensorElement>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     x: &Tensor,
@@ -47,7 +47,10 @@ pub(crate) fn mv_into<T: Blas>(
     let a = input::<T>(&a)?;
     let x = input::<T>(&x)?;
     T::batched_into(
-        rivet_host::BufferMut::new(mutable_values::<T>(t, "batch_addmv")?, matrix_shape.dims())?,
+        rivet_kernels::buffer::BufferMut::new(
+            mutable_values::<T>(t, "batch_addmv")?,
+            matrix_shape.dims(),
+        )?,
         a,
         x,
         alpha,
@@ -57,7 +60,7 @@ pub(crate) fn mv_into<T: Blas>(
     .map_err(Into::into)
 }
 
-pub(crate) fn solve_owned<T: Blas>(
+pub(crate) fn solve_owned<T: Blas + crate::TensorElement>(
     t: &mut ExclusiveTensor,
     a: &Tensor,
     options: TriangularOptions,
@@ -96,7 +99,10 @@ pub(crate) fn solve_owned<T: Blas>(
     let a = a.broadcast_as(ashape)?;
     let a = input::<T>(&a)?;
     T::triangular_batch_into(
-        rivet_host::BufferMut::new(mutable_values::<T>(t, "batch_triangular_solve")?, &dims)?,
+        rivet_kernels::buffer::BufferMut::new(
+            mutable_values::<T>(t, "batch_triangular_solve")?,
+            &dims,
+        )?,
         a,
         options,
     )

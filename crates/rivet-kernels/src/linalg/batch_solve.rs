@@ -1,7 +1,7 @@
 //! Batched triangular solves with one final output, shared matrix metadata,
 //! and a preflight diagonal scan before any exclusive destination is changed.
 
-use rivet_host::StridedIndex;
+use crate::buffer::StridedIndex;
 
 use crate::linalg::extensions::ExtendedFloat;
 use crate::linalg::*;

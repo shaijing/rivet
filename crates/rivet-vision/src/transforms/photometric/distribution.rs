@@ -79,33 +79,31 @@ impl PixelDistributionAdaptationConfig {
         let source = statistics(input)?;
         let (gain, s0, t0) = affine(&source, target, self.mode);
         let input = input.contiguous()?;
-        Ok(
-            input.with_host_storage(|storage, layout| match storage.dtype() {
-                rivet_core::DType::U8 => write(
-                    &input,
-                    contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                    gain,
-                    s0,
-                    t0,
-                    blend,
-                    channels,
-                    1.0 / 255.0,
-                    |v| (v * 255.0).round() as u8,
-                ),
-                rivet_core::DType::F32 => write(
-                    &input,
-                    contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                    gain,
-                    s0,
-                    t0,
-                    blend,
-                    channels,
-                    1.0,
-                    |v| v as f32,
-                ),
-                _ => unreachable!(),
-            })?,
-        )
+        Ok(input.layout().and_then(|layout| match input.dtype() {
+            rivet_core::DType::U8 => write(
+                &input,
+                contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+                gain,
+                s0,
+                t0,
+                blend,
+                channels,
+                1.0 / 255.0,
+                |v| (v * 255.0).round() as u8,
+            ),
+            rivet_core::DType::F32 => write(
+                &input,
+                contiguous_values(input.cpu_slice::<f32>()?, layout)?,
+                gain,
+                s0,
+                t0,
+                blend,
+                channels,
+                1.0,
+                |v| v as f32,
+            ),
+            _ => unreachable!(),
+        })?)
     }
 }
 
@@ -122,24 +120,22 @@ fn channels(input: &Tensor) -> VisionResult<usize> {
 fn statistics(input: &Tensor) -> VisionResult<Statistics> {
     let channels = channels(input)?;
     let input = input.contiguous()?;
-    Ok(
-        input.with_host_storage(|storage, layout| match storage.dtype() {
-            rivet_core::DType::U8 => Ok(measure(
-                contiguous_values(storage.as_slice::<u8>()?, layout)?,
-                channels,
-                1.0 / 255.0,
-            )),
-            rivet_core::DType::F32 => Ok(measure(
-                contiguous_values(storage.as_slice::<f32>()?, layout)?,
-                channels,
-                1.0,
-            )),
-            other => Err(rivet_core::Error::UnexpectedDType {
-                expected: rivet_core::DType::F32,
-                actual: other,
-            }),
-        })?,
-    )
+    Ok(input.layout().and_then(|layout| match input.dtype() {
+        rivet_core::DType::U8 => Ok(measure(
+            contiguous_values(input.cpu_slice::<u8>()?, layout)?,
+            channels,
+            1.0 / 255.0,
+        )),
+        rivet_core::DType::F32 => Ok(measure(
+            contiguous_values(input.cpu_slice::<f32>()?, layout)?,
+            channels,
+            1.0,
+        )),
+        other => Err(rivet_core::Error::UnexpectedDType {
+            expected: rivet_core::DType::F32,
+            actual: other,
+        }),
+    })?)
 }
 
 fn measure<T: Copy + Into<f64>>(data: &[T], channels: usize, scale: f64) -> Statistics {

@@ -1105,7 +1105,7 @@ mod tests {
             forced.register_for_node(id, capability(DeviceClass::Metal, "device"));
         }
         let mut greedy = forced.clone();
-        greedy.register_for_node(expand, capability(DeviceClass::Cpu, "host"));
+        greedy.register_for_node(expand, capability(DeviceClass::Cpu, "cpu"));
 
         let greedy = place(&plan, &props, &greedy, &machine).unwrap();
         let forced = place(&plan, &props, &forced, &machine).unwrap();

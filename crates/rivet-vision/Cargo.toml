@@ -18,6 +18,7 @@ rayon = "1"
 rustfft = "6.4.1"
 mozjpeg = { version = "0.10.13", default-features = false }
 rivet-core.workspace = true
+rivet-pjrt.workspace = true
 rivet-data.workspace = true
 rivet-xla = { path = "../rivet-xla" }
 serde_json.workspace = true

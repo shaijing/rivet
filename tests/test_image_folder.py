@@ -96,8 +96,8 @@ def test_image_folder_pipeline_returns_readonly_zero_copy_numpy_views(
     assert not normalized.flags.writeable
 
 
-@pytest.mark.parametrize("device", ["host", "cpu"])
-def test_loader_places_complete_batches(tmp_path: Path, device: str) -> None:
+def test_loader_places_complete_batches(tmp_path: Path) -> None:
+    device = "cpu"
     (tmp_path / "cat").mkdir()
     (tmp_path / "cat" / "one.png").write_bytes(PNG_1X1)
     loader = rivet.vision.DataLoader(rivet.vision.ImageFolder(tmp_path), batch_size=1, device=device)

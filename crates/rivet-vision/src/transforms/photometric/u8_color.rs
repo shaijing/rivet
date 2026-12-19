@@ -96,13 +96,7 @@ impl AutocontrastConfig {
         let input = &sample.image;
         let dims = input.dims().to_vec();
         let (height, width, channels) = image_dims(&dims, axis_order)?;
-        let values = input.with_host_storage(|storage, layout| {
-            let Ok(values) = storage.as_slice::<u8>() else {
-                return Err(rivet_core::Error::UnexpectedDType {
-                    expected: DType::U8,
-                    actual: input.dtype(),
-                });
-            };
+        let values = input.with_cpu_slice::<u8, _>(|values, layout| {
             if axis_order == ImageAxisOrder::Hwc && channels == 3 && layout.is_contiguous() {
                 let pixels = contiguous_values(values, layout)?;
                 let mut min = [255u8; 3];
@@ -185,13 +179,7 @@ impl EqualizeConfig {
         let input = &sample.image;
         let dims = input.dims().to_vec();
         let (height, width, channels) = image_dims(&dims, axis_order)?;
-        let values = input.with_host_storage(|storage, layout| {
-            let Ok(values) = storage.as_slice::<u8>() else {
-                return Err(rivet_core::Error::UnexpectedDType {
-                    expected: DType::U8,
-                    actual: input.dtype(),
-                });
-            };
+        let values = input.with_cpu_slice::<u8, _>(|values, layout| {
             if axis_order == ImageAxisOrder::Hwc && channels == 3 && layout.is_contiguous() {
                 let pixels = contiguous_values(values, layout)?;
                 let mut histograms = [[0u64; 256]; 3];
@@ -272,13 +260,7 @@ impl SharpnessConfig {
         let input = &sample.image;
         let dims = input.dims().to_vec();
         let (height, width, channels) = image_dims(&dims, axis_order)?;
-        let values = input.with_host_storage(|storage, layout| {
-            let Ok(values) = storage.as_slice::<u8>() else {
-                return Err(rivet_core::Error::UnexpectedDType {
-                    expected: DType::U8,
-                    actual: input.dtype(),
-                });
-            };
+        let values = input.with_cpu_slice::<u8, _>(|values, layout| {
             if axis_order == ImageAxisOrder::Hwc && channels == 3 && layout.is_contiguous() {
                 return sharpness_rgb(
                     contiguous_values(values, layout)?,
@@ -493,13 +475,7 @@ where
 {
     let sample = require_u8_image(sample, op_name)?;
     let dims = sample.image.dims().to_vec();
-    let image = sample.image.with_host_storage(|storage, layout| {
-        let Ok(values) = storage.as_slice::<u8>() else {
-            return Err(rivet_core::Error::UnexpectedDType {
-                expected: DType::U8,
-                actual: sample.image.dtype(),
-            });
-        };
+    let image = sample.image.with_cpu_slice::<u8, _>(|values, layout| {
         if layout.is_contiguous() {
             return Tensor::from_exact_iter(
                 contiguous_values(values, layout)?.iter().copied().map(map),

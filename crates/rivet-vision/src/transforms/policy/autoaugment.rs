@@ -183,7 +183,7 @@ fn tensor_color(sample: ImageSample, op: AugmentOp, m: f32) -> VisionResult<Imag
         let inverse = (-f64::from(m)) as f32;
         Ok(Tensor::from_exact_writer::<u8, _, _>(
             [h, w, 3],
-            &Device::Host,
+            &Device::Cpu,
             |out| {
                 for y in 0..h {
                     for x in 0..w {
@@ -639,7 +639,7 @@ impl AugMixConfig {
             Ok(Tensor::from_exact_iter(
                 pixels.iter().map(|&v| f32::from(v) * plan.original_weight),
                 [h, w, 3],
-                &Device::Host,
+                &Device::Cpu,
             )?)
         })?;
         for (chain, &weight) in plan.chains.iter().zip(&plan.chain_weights) {
@@ -649,29 +649,23 @@ impl AugMixConfig {
             }
             let aug = aug.into_decoded()?;
             mix = with_rgb_pixels(&aug.image, "AugMix", |pixels, _, _| {
-                Ok(mix.with_host_storage(|storage, _| {
-                    let Ok(values) = storage.as_slice::<f32>() else {
-                        unreachable!()
-                    };
+                Ok(mix.with_cpu_slice::<f32, _>(|values, _| {
                     Tensor::from_exact_iter(
                         values
                             .iter()
                             .zip(pixels)
                             .map(|(&value, &pixel)| value + weight * f32::from(pixel)),
                         [h, w, 3],
-                        &Device::Host,
+                        &Device::Cpu,
                     )
                 })?)
             })?;
         }
-        let image = mix.with_host_storage(|storage, _| {
-            let Ok(values) = storage.as_slice::<f32>() else {
-                unreachable!()
-            };
+        let image = mix.with_cpu_slice::<f32, _>(|values, _| {
             Tensor::from_exact_iter(
                 values.iter().map(|&v| v.clamp(0.0, 255.0) as u8),
                 [h, w, 3],
-                &Device::Host,
+                &Device::Cpu,
             )
         })?;
         Ok(ImageSample::Decoded(DecodedSample {

@@ -133,31 +133,23 @@ fn empty_inputs_and_partial_errors_are_safe() -> Result<()> {
 }
 
 #[test]
-fn host_buffer_shares_full_storage_and_packs_views() -> Result<()> {
-    use rivet_core::{HostBuffer, host::AlignedBuffer};
+fn pjrt_import_shares_aligned_data_and_exports_logical_views() -> Result<()> {
+    use rivet_core::AlignedBuffer;
     let data = AlignedBuffer::from_slice(&[1i64, 2, 3, i64::MAX])?;
     let ptr = data.base_ptr();
-    let host = HostBuffer::from(rivet_host::HostBuffer::from(data));
-    let tensor = host.to_tensor((2, 2))?;
+    let tensor = Tensor::from_aligned_buffer(data, (2, 2), &Device::Cpu)?;
     assert_eq!(tensor.storage_base_ptr(), ptr);
-    assert!(host.to_tensor(3).is_err());
-    let retained = tensor.host_buffer()?;
-    drop(host);
-    assert!(retained.to_tensor(4)?.same_storage(&tensor));
-    let read = retained.as_buffer_ref::<i64>(&[2, 2])?;
-    assert_eq!(read.as_slice(), &[1, 2, 3, i64::MAX]);
-    assert!(retained.as_buffer_ref::<i32>(&[4]).is_err());
-    assert!(retained.as_buffer_ref::<i64>(&[3]).is_err());
+    assert!(!tensor.pjrt_buffer()?.can_donate());
+    let retained = Tensor::from_pjrt_buffer(tensor.to_pjrt_buffer()?)?;
+    assert!(retained.same_storage(&tensor));
     for view in views()? {
-        let buffer = view.host_buffer()?;
-        let packed = buffer.to_tensor(view.shape())?;
-        assert_eq!(buffer.storage().len(), view.elem_count());
+        let packed = Tensor::from_pjrt_buffer(view.to_pjrt_buffer()?)?;
         assert_eq!(packed.to_vec::<i32>()?, view.to_vec::<i32>()?);
         assert!(packed.is_contiguous());
     }
-    let tail = tensor.narrow(0, 1, 1)?.host_buffer()?;
-    assert_eq!(tail.storage().nbytes(), 16);
-    assert_eq!(tail.to_tensor(2)?.to_vec::<i64>()?, [3, i64::MAX]);
-    assert!(!tail.to_tensor(2)?.same_storage(&tensor));
+    let tail = Tensor::from_pjrt_buffer(tensor.narrow(0, 1, 1)?.to_pjrt_buffer()?)?;
+    assert_eq!(tail.storage_bytes(), 16);
+    assert_eq!(tail.to_vec::<i64>()?, [3, i64::MAX]);
+    assert!(!tail.same_storage(&tensor));
     Ok(())
 }
