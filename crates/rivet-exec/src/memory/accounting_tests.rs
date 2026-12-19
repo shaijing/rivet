@@ -1,7 +1,7 @@
 use super::*;
 use crate::physical::{
-    ExecutableGraph, ExecutionLane, ExecutionValue, Morsel, PhysicalGraph, PhysicalGraphError,
-    PhysicalNodeKind, PhysicalNodeSpec, PhysicalOperator, PhysicalProfiler,
+    ExecutableGraph, ExecutionLane, ExecutionValue, Morsel, PhysicalNodeKind, PhysicalNodeSpec,
+    PhysicalOperator, PhysicalProfiler, ScheduleError,
 };
 use crate::runtime::{BoundedStageQueue, RuntimeResult, StageQueueLimits};
 use rivet_core::{Device, Tensor};
@@ -38,7 +38,7 @@ impl PhysicalOperator for Join {
     }
 }
 fn diamond(fresh_branches: bool) -> ExecutableGraph {
-    let mut graph = PhysicalGraph::new();
+    let mut graph = ExecutableGraph::new();
     let source = graph.add_node(
         None,
         PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu)
@@ -61,7 +61,7 @@ fn diamond(fresh_branches: bool) -> ExecutableGraph {
         [branches[0], source, branches[1]],
     );
     graph.set_root(root).unwrap();
-    ExecutableGraph::new(graph).unwrap()
+    graph.prepare().unwrap()
 }
 #[test]
 fn views_charge_full_storage_once_and_logical_regions_separately() {
@@ -77,7 +77,7 @@ fn views_charge_full_storage_once_and_logical_regions_separately() {
 #[test]
 fn diamond_fanout_does_not_double_count_shared_allocations() {
     let graph = diamond(false);
-    let profiler = PhysicalProfiler::enabled(graph.graph().nodes().len());
+    let profiler = PhysicalProfiler::enabled(graph.nodes().len());
     graph
         .execute_with_memory_limits(
             Morsel::new(0, vec![]),
@@ -97,7 +97,7 @@ fn diamond_fanout_does_not_double_count_shared_allocations() {
 #[test]
 fn multiple_live_outputs_exceed_observed_limit_even_when_each_value_fits() {
     let graph = diamond(true);
-    let profiler = PhysicalProfiler::enabled(graph.graph().nodes().len());
+    let profiler = PhysicalProfiler::enabled(graph.nodes().len());
     let error = graph
         .execute_with_memory_limits(
             Morsel::new(0, vec![]),
@@ -110,7 +110,7 @@ fn multiple_live_outputs_exceed_observed_limit_even_when_each_value_fits() {
         .unwrap_err();
     assert!(matches!(
         error,
-        PhysicalGraphError::MemoryAccounting {
+        ScheduleError::MemoryAccounting {
             source: MemoryAccountingError::ObservedLiveExceeded {
                 bytes: 24,
                 limit: 16
@@ -126,13 +126,13 @@ fn multiple_live_outputs_exceed_observed_limit_even_when_each_value_fits() {
 #[test]
 fn single_value_failures_have_a_separate_error_and_profiler_counter() {
     let graph = diamond(false);
-    let profiler = PhysicalProfiler::enabled(graph.graph().nodes().len());
+    let profiler = PhysicalProfiler::enabled(graph.nodes().len());
     let error = graph
         .execute_with_limit(Morsel::new(0, vec![]), &profiler, 7)
         .unwrap_err();
     assert!(matches!(
         error,
-        PhysicalGraphError::ValueLogicalLimit {
+        ScheduleError::ValueLogicalLimit {
             bytes: 8,
             limit: 7,
             ..
@@ -172,7 +172,7 @@ fn observed_limit_fails_closed_on_unknown_graph_values() {
             Ok(morsel)
         }
     }
-    let mut graph = PhysicalGraph::new();
+    let mut graph = ExecutableGraph::new();
     let root = graph.add_node(
         None,
         PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu)
@@ -180,7 +180,7 @@ fn observed_limit_fails_closed_on_unknown_graph_values() {
         [],
     );
     graph.set_root(root).unwrap();
-    let graph = ExecutableGraph::new(graph).unwrap();
+    let graph = graph.prepare().unwrap();
     let profiler = PhysicalProfiler::enabled(1);
     let error = graph
         .execute_with_memory_limits(

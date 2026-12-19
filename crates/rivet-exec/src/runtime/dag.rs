@@ -131,7 +131,7 @@ impl DagPipelineExecutor {
             .checked_add(1)
             .ok_or_else(|| runtime_error("DAG prefetch capacity overflow"))?;
         let profiler = if profiling {
-            PhysicalProfiler::enabled_for_dag(graph.graph().nodes().len())
+            PhysicalProfiler::enabled_for_dag(graph.nodes().len())
         } else {
             PhysicalProfiler::default()
         };
@@ -500,9 +500,7 @@ impl Drop for DagPipelineExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::physical::{
-        ExecutionLane, PhysicalGraph, PhysicalNodeKind, PhysicalNodeSpec, PhysicalOperator,
-    };
+    use crate::physical::{ExecutionLane, PhysicalNodeKind, PhysicalNodeSpec, PhysicalOperator};
     use rivet_data::sampler::SamplerPlan;
 
     struct Read {
@@ -532,7 +530,7 @@ mod tests {
         max_bytes: usize,
         panic_at: Option<usize>,
     ) -> DagPipelineExecutor {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let root = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Io)
@@ -541,7 +539,7 @@ mod tests {
         );
         graph.set_root(root).unwrap();
         DagPipelineExecutor::new(
-            Arc::new(ExecutableGraph::new(graph).unwrap()),
+            Arc::new(graph.prepare().unwrap()),
             2,
             drop_last,
             workers,
@@ -616,7 +614,7 @@ mod tests {
         }
 
         let (release, gate) = mpsc::channel();
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let root = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Io)
@@ -626,7 +624,7 @@ mod tests {
         graph.set_root(root).unwrap();
         let budget = ManagedMemoryBudget::new(16);
         let mut executor = DagPipelineExecutor::with_managed_admission(
-            Arc::new(ExecutableGraph::new(graph).unwrap()),
+            Arc::new(graph.prepare().unwrap()),
             2,
             false,
             2,

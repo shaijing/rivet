@@ -4,7 +4,4 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Logical planning, inference, optimization, and placement for Rivet"
-
-[dependencies]
-thiserror.workspace = true
+description = "Shared metadata for Rivet data stages"

@@ -1,43 +1,5 @@
-//! Static kernel capability matching, cost estimates, and device placement.
-
-use std::collections::{BTreeSet, HashMap, HashSet};
-use thiserror::Error;
-
-use crate::{
-    AxisOrder, Contiguity, DataType, DeviceClass, LogicalPlan, Mutability, NodeId, NodeKind,
-    OperatorStage, PropertyAnnotations, Representation, Residency, ShapeDim, ValueGranularity,
-    ValueProperties,
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum KernelClass {
-    Source,
-    Sample,
-    Batch,
-    Fused,
-    Sink,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct KernelRequirements {
-    pub input_representation: Option<Representation>,
-    pub input_dtype: Option<DataType>,
-    pub input_axis_order: Option<AxisOrder>,
-    pub input_granularity: Option<ValueGranularity>,
-    pub input_contiguity: Option<Contiguity>,
-    pub input_residency: Option<Residency>,
-    pub input_mutability: Option<Mutability>,
-    pub input_stage: Option<OperatorStage>,
-    pub output_representation: Option<Representation>,
-    pub output_contiguity: Option<Contiguity>,
-    pub output_residency: Option<Residency>,
-    pub output_mutability: Option<Mutability>,
-    pub output_stage: Option<OperatorStage>,
-    pub output_dtype: Option<DataType>,
-    pub output_axis_order: Option<AxisOrder>,
-    pub output_granularity: Option<ValueGranularity>,
-}
-
+use super::*;
+use std::collections::{HashMap, HashSet};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernelCapability {
     pub name: String,
@@ -87,7 +49,7 @@ impl KernelCapabilities {
     pub fn register(&mut self, capability: KernelCapability) {
         self.kernels.push(capability);
     }
-    /// Override the registry for a node in the current planning invocation.
+    /// Override the default candidates for a node in the current planning invocation.
     /// Domains use this when lowering eligibility depends on upstream graph
     /// context that cannot be expressed as value properties alone.
     pub fn register_for_node(&mut self, node: NodeId, capability: KernelCapability) {
@@ -99,7 +61,7 @@ impl KernelCapabilities {
     }
     pub fn for_node<'a>(
         &'a self,
-        plan: &LogicalPlan,
+        plan: &ImageGraph,
         id: NodeId,
     ) -> Result<Vec<&'a KernelCapability>, PlacementError> {
         let node = plan.node(id)?;
@@ -131,194 +93,8 @@ impl KernelCapabilities {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct CostEstimate {
-    /// Aggregate traffic summaries retained for compact explain output.
-    pub host_bytes: u64,
-    pub device_bytes: u64,
-    pub host_bytes_read: u64,
-    pub host_bytes_written: u64,
-    pub device_bytes_read: u64,
-    pub device_bytes_written: u64,
-    pub transfer_bytes: u64,
-    pub temporary_bytes: u64,
-    pub allocation_count: u32,
-    pub launch_count: u32,
-    pub synchronization_count: u32,
-    pub compute_score: f64,
-    pub transfer_score: f64,
-    pub total_score: f64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeviceDescriptor {
-    pub class: DeviceClass,
-    pub ordinal: usize,
-    pub memory_bytes: Option<u64>,
-    pub async_copy: bool,
-    pub supported_kernels: KernelSet,
-}
-
-/// Stable backend-independent identity for a device. Runtime handles and
-/// stream identities are resolved after placement.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum DeviceLocation {
-    Cpu,
-    Accelerator { class: DeviceClass, ordinal: usize },
-}
-
-impl DeviceDescriptor {
-    pub fn new(
-        class: DeviceClass,
-        ordinal: usize,
-        memory_bytes: Option<u64>,
-        async_copy: bool,
-        supported_kernels: KernelSet,
-    ) -> Self {
-        Self {
-            class,
-            ordinal,
-            memory_bytes,
-            async_copy,
-            supported_kernels,
-        }
-    }
-
-    pub fn location(&self) -> DeviceLocation {
-        if self.class == DeviceClass::Cpu {
-            DeviceLocation::Cpu
-        } else {
-            DeviceLocation::Accelerator {
-                class: self.class.clone(),
-                ordinal: self.ordinal,
-            }
-        }
-    }
-}
-
-/// Kernel names implemented by one concrete device. An empty set means that
-/// the descriptor does not restrict kernels beyond the registered class
-/// capabilities.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct KernelSet(BTreeSet<String>);
-
-impl KernelSet {
-    pub fn new<I, S>(names: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        Self(names.into_iter().map(Into::into).collect())
-    }
-
-    pub fn contains(&self, name: &str) -> bool {
-        self.0.contains(name)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(String::as_str)
-    }
-}
-
-impl FromIterator<String> for KernelSet {
-    fn from_iter<T: IntoIterator<Item = String>>(iter: T) -> Self {
-        Self::new(iter)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct MachineProfile {
-    pub cpu_threads: usize,
-    /// Available device classes. CPU is always considered as the fallback
-    /// implementation; this list primarily opts accelerator classes in.
-    pub available_devices: Vec<DeviceClass>,
-    /// Optional concrete accelerator inventory. Accelerator classes and
-    /// ordinals are selected from this list; CPU remains available whenever it
-    /// appears in `available_devices`, even without a concrete descriptor.
-    pub devices: Vec<DeviceDescriptor>,
-    pub host_to_device_bytes_per_sec: u64,
-    pub device_to_host_bytes_per_sec: u64,
-    pub kernel_launch_seconds: f64,
-    pub synchronization_seconds: f64,
-    pub host_to_device_latency_seconds: f64,
-    pub device_to_host_latency_seconds: f64,
-    pub device_to_device_latency_seconds: f64,
-    pub allocation_latency_seconds: f64,
-    pub host_memory_bytes_per_sec: u64,
-    pub device_memory_bytes_per_sec: u64,
-    pub device_to_device_bytes_per_sec: u64,
-    pub cpu_compute_ops_per_sec: f64,
-    pub device_compute_ops_per_sec: f64,
-    /// Conservative byte estimate used when shape or dtype is unknown.
-    pub unknown_value_bytes: u64,
-    pub preferred_sink_device: Option<DeviceClass>,
-}
-
-impl Default for MachineProfile {
-    fn default() -> Self {
-        Self {
-            cpu_threads: 1,
-            available_devices: vec![DeviceClass::Cpu],
-            devices: Vec::new(),
-            host_to_device_bytes_per_sec: 12_000_000_000,
-            device_to_host_bytes_per_sec: 12_000_000_000,
-            kernel_launch_seconds: 0.000_01,
-            synchronization_seconds: 0.000_01,
-            host_to_device_latency_seconds: 0.000_02,
-            device_to_host_latency_seconds: 0.000_02,
-            device_to_device_latency_seconds: 0.000_01,
-            allocation_latency_seconds: 0.000_001,
-            host_memory_bytes_per_sec: 50_000_000_000,
-            device_memory_bytes_per_sec: 700_000_000_000,
-            device_to_device_bytes_per_sec: 100_000_000_000,
-            cpu_compute_ops_per_sec: 100_000_000_000.0,
-            device_compute_ops_per_sec: 10_000_000_000_000.0,
-            unknown_value_bytes: 1_048_576,
-            preferred_sink_device: None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KernelRejectionReason {
-    DeviceUnavailable,
-    ValueProperties,
-    OutputContiguity,
-    SinkDevice,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KernelRejection {
-    pub kernel: String,
-    pub device: DeviceClass,
-    pub reason: KernelRejectionReason,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlacementCandidate {
-    pub node: NodeId,
-    pub kernel: String,
-    pub device: DeviceClass,
-    /// Concrete device selected when the machine profile provides inventory.
-    /// `None` means only a device class was available to the planner.
-    pub location: Option<DeviceLocation>,
-    pub class: KernelClass,
-    pub requirements: KernelRequirements,
-    pub parallelism: usize,
-    pub cost: CostEstimate,
-    pub alternatives: Vec<String>,
-    pub rejected: Vec<KernelRejection>,
-    pub fusion_tags: Vec<String>,
-    pub alignment_bytes: usize,
-    pub contiguity: Contiguity,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlacementPlan {
-    pub revision: Option<crate::PlanRevision>,
+    pub revision: Option<super::PlanRevision>,
     pub candidates: Vec<PlacementCandidate>,
     pub transfer_boundaries: Vec<TransferBoundary>,
 }
@@ -345,13 +121,13 @@ pub struct TransferBoundary {
 }
 
 impl PlacementPlan {
-    pub fn is_valid_for(&self, plan: &LogicalPlan) -> bool {
+    pub fn is_valid_for(&self, plan: &ImageGraph) -> bool {
         self.revision == Some(plan.revision())
     }
 
     pub fn explain(
         &self,
-        plan: &LogicalPlan,
+        plan: &ImageGraph,
         annotations: &PropertyAnnotations,
     ) -> Result<String, PlacementError> {
         if !self.is_valid_for(plan) || !annotations.is_valid_for(plan) {
@@ -399,7 +175,7 @@ pub enum PlacementError {
     )]
     StaleAnalysis,
     #[error("invalid logical plan: {0}")]
-    Plan(#[from] crate::PlanError),
+    Plan(#[from] super::PlanError),
     #[error("no registered compatible kernel for node %{node}: {reason}")]
     NoKernel { node: usize, reason: String },
     #[error("placement currently supports linear pipelines; node %{node} has {inputs} inputs")]
@@ -416,7 +192,7 @@ pub enum PlacementError {
 /// programming; DAGs use a deterministic topological heuristic that costs all
 /// incoming edges. Kernel traffic, launch and transfer costs guide selection.
 pub fn place(
-    plan: &LogicalPlan,
+    plan: &ImageGraph,
     annotations: &PropertyAnnotations,
     capabilities: &KernelCapabilities,
     machine: &MachineProfile,
@@ -620,7 +396,7 @@ pub fn place(
 /// order, accounting for every incoming transfer. The linear path retains its
 /// exact global dynamic program; this graph heuristic is not globally optimal.
 fn place_dag(
-    plan: &LogicalPlan,
+    plan: &ImageGraph,
     annotations: &PropertyAnnotations,
     capabilities: &KernelCapabilities,
     machine: &MachineProfile,
@@ -739,7 +515,7 @@ fn place_dag(
 
 fn reject_kernel(
     kernel: &KernelCapability,
-    plan: &LogicalPlan,
+    plan: &ImageGraph,
     id: NodeId,
     annotations: &PropertyAnnotations,
     machine: &MachineProfile,
@@ -785,7 +561,7 @@ fn no_kernel(node: NodeId, rejected: &[KernelRejection]) -> PlacementError {
 }
 
 fn required_graph_device_bytes(
-    plan: &LogicalPlan,
+    plan: &ImageGraph,
     id: NodeId,
     kernel: &KernelCapability,
     annotations: &PropertyAnnotations,
@@ -820,7 +596,7 @@ fn required_graph_device_bytes(
     }
 }
 
-fn linear_pipeline_order(plan: &LogicalPlan) -> Result<Vec<NodeId>, PlacementError> {
+fn linear_pipeline_order(plan: &ImageGraph) -> Result<Vec<NodeId>, PlacementError> {
     let reachable = plan.preorder()?;
     let reachable_set = reachable.iter().copied().collect::<HashSet<_>>();
     for id in &reachable {
@@ -864,7 +640,7 @@ fn linear_pipeline_order(plan: &LogicalPlan) -> Result<Vec<NodeId>, PlacementErr
 }
 
 fn input_properties<'a>(
-    plan: &LogicalPlan,
+    plan: &ImageGraph,
     id: NodeId,
     annotations: &'a PropertyAnnotations,
 ) -> Option<&'a ValueProperties> {
@@ -952,7 +728,7 @@ fn output_contiguity_matches(guarantee: Contiguity, properties: Option<&ValuePro
 
 fn properties_match(
     req: &KernelRequirements,
-    plan: &LogicalPlan,
+    plan: &ImageGraph,
     id: NodeId,
     annotations: &PropertyAnnotations,
 ) -> bool {
@@ -1194,35 +970,21 @@ fn element_count(properties: &ValueProperties) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LogicalNode, PlanPayload};
-
-    struct Payload;
-    impl PlanPayload for Payload {
-        fn domain(&self) -> &'static str {
-            "demo"
-        }
-        fn name(&self) -> &'static str {
-            "Op"
-        }
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-    }
-
+    use crate::pipeline::graph::{ImageNode, ImageOp, ImagePayload};
     #[test]
     fn unknown_logical_contiguity_accepts_concrete_writers_in_linear_and_dag_plans() {
         for dag in [false, true] {
-            let mut plan = LogicalPlan::new();
-            let source = plan.add_node(LogicalNode::new(
+            let mut plan = ImageGraph::new();
+            let source = plan.add_node(ImageNode::new(
                 NodeKind::Source,
                 [],
-                Some(std::sync::Arc::new(Payload)),
+                Some(ImagePayload::shared(ImageOp::invert())),
             ));
             let root = if dag {
-                plan.add_node(LogicalNode::new(
+                plan.add_node(ImageNode::new(
                     NodeKind::Op,
                     [source, source],
-                    Some(std::sync::Arc::new(Payload)),
+                    Some(ImagePayload::shared(ImageOp::invert())),
                 ))
             } else {
                 source
@@ -1242,7 +1004,7 @@ mod tests {
             for kind in [NodeKind::Source, NodeKind::Op] {
                 caps.register(KernelCapability {
                     name: format!("contiguous-{kind:?}"),
-                    operator: "demo::Op".into(),
+                    operator: "vision::Invert".into(),
                     node_kind: kind,
                     device: DeviceClass::Cpu,
                     class: KernelClass::Sample,
@@ -1281,11 +1043,11 @@ mod tests {
 
     #[test]
     fn unregistered_kernel_is_not_selected_and_explain_has_costs() {
-        let mut plan = LogicalPlan::new();
-        let source = plan.add_node(LogicalNode::new(
+        let mut plan = ImageGraph::new();
+        let source = plan.add_node(ImageNode::new(
             NodeKind::Source,
             [],
-            Some(std::sync::Arc::new(Payload)),
+            Some(ImagePayload::shared(ImageOp::invert())),
         ));
         plan.set_root(source).unwrap();
         let mut props = PropertyAnnotations::default();
@@ -1293,7 +1055,7 @@ mod tests {
             source,
             ValueProperties {
                 dtype: Some(DataType::U8),
-                shape: Some(crate::ValueShape(vec![ShapeDim::Known(8)])),
+                shape: Some(crate::pipeline::graph::ValueShape(vec![ShapeDim::Known(8)])),
                 ..ValueProperties::default()
             },
         );
@@ -1305,7 +1067,7 @@ mod tests {
         ));
         caps.register(KernelCapability {
             name: "demo-cpu".into(),
-            operator: "demo::Op".into(),
+            operator: "vision::Invert".into(),
             node_kind: NodeKind::Source,
             device: DeviceClass::Cpu,
             class: KernelClass::Source,
@@ -1329,14 +1091,13 @@ mod tests {
     }
     #[test]
     fn greedy_dag_placement_can_duplicate_shared_transfers() {
-        let mut plan = LogicalPlan::new();
-        let payload =
-            || Some(std::sync::Arc::new(Payload) as std::sync::Arc<dyn crate::PlanPayload>);
-        let source = plan.add_node(LogicalNode::new(NodeKind::Source, [], payload()));
-        let expand = plan.add_node(LogicalNode::new(NodeKind::Op, [source], payload()));
+        let mut plan = ImageGraph::new();
+        let payload = || Some(ImagePayload::shared(ImageOp::invert()));
+        let source = plan.add_node(ImageNode::new(NodeKind::Source, [], payload()));
+        let expand = plan.add_node(ImageNode::new(NodeKind::Op, [source], payload()));
         let branches =
-            [0, 1].map(|_| plan.add_node(LogicalNode::new(NodeKind::Op, [expand], payload())));
-        let join = plan.add_node(LogicalNode::new(NodeKind::Op, branches, payload()));
+            [0, 1].map(|_| plan.add_node(ImageNode::new(NodeKind::Op, [expand], payload())));
+        let join = plan.add_node(ImageNode::new(NodeKind::Op, branches, payload()));
         plan.set_root(join).unwrap();
 
         let mut props = PropertyAnnotations::default();
@@ -1352,7 +1113,9 @@ mod tests {
                 id,
                 ValueProperties {
                     dtype: Some(DataType::U8),
-                    shape: Some(crate::ValueShape(vec![ShapeDim::Known(bytes)])),
+                    shape: Some(crate::pipeline::graph::ValueShape(vec![ShapeDim::Known(
+                        bytes,
+                    )])),
                     ..ValueProperties::default()
                 },
             );
@@ -1360,7 +1123,7 @@ mod tests {
         props.certify_preserved(&plan);
         let capability = |device, name: &str| KernelCapability {
             name: name.to_owned(),
-            operator: "demo::Op".to_owned(),
+            operator: "vision::Invert".to_owned(),
             node_kind: NodeKind::Op,
             device,
             class: KernelClass::Sample,
@@ -1404,22 +1167,22 @@ mod tests {
 
     #[test]
     fn dag_placement_costs_each_incoming_edge_and_checks_all_ports() {
-        let mut plan = LogicalPlan::new();
-        let source = plan.add_node(LogicalNode::new(
+        let mut plan = ImageGraph::new();
+        let source = plan.add_node(ImageNode::new(
             NodeKind::Source,
             [],
-            Some(std::sync::Arc::new(Payload)),
+            Some(ImagePayload::shared(ImageOp::invert())),
         ));
-        let join = plan.add_node(LogicalNode::new(
+        let join = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [source, source],
-            Some(std::sync::Arc::new(Payload)),
+            Some(ImagePayload::shared(ImageOp::invert())),
         ));
         plan.set_root(join).unwrap();
         let mut props = PropertyAnnotations::default();
         let properties = ValueProperties {
             dtype: Some(DataType::U8),
-            shape: Some(crate::ValueShape(vec![ShapeDim::Known(8)])),
+            shape: Some(crate::pipeline::graph::ValueShape(vec![ShapeDim::Known(8)])),
             ..ValueProperties::default()
         };
         props.insert(source, properties.clone());
@@ -1431,7 +1194,7 @@ mod tests {
         ] {
             caps.register(KernelCapability {
                 name: format!("demo-{class:?}"),
-                operator: "demo::Op".into(),
+                operator: "vision::Invert".into(),
                 node_kind: kind,
                 device,
                 class,
@@ -1469,10 +1232,10 @@ mod tests {
         assert_eq!(selected.candidates[1].cost.device_bytes_read, 16);
         assert_eq!(selected.candidates[1].cost.device_bytes, 24);
         assert_eq!(selected.candidates[1].cost.transfer_bytes, 16);
-        let other = plan.add_node(LogicalNode::new(
+        let other = plan.add_node(ImageNode::new(
             NodeKind::Source,
             [],
-            Some(std::sync::Arc::new(Payload)),
+            Some(ImagePayload::shared(ImageOp::invert())),
         ));
         props.insert(
             other,
@@ -1483,10 +1246,10 @@ mod tests {
         );
         plan.replace_node(
             join,
-            LogicalNode::new(
+            ImageNode::new(
                 NodeKind::Op,
                 [source, other],
-                Some(std::sync::Arc::new(Payload)),
+                Some(ImagePayload::shared(ImageOp::invert())),
             ),
         )
         .unwrap();

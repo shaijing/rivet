@@ -1,8 +1,8 @@
 //! Run with cargo test --release -p rivet-exec --test dag_schedule_benchmark -- --ignored --nocapture.
 use rivet_data::sampler::{IndexSampler, SamplerPlan};
 use rivet_exec::physical::{
-    ExecutableGraph, ExecutionLane, KernelStage, Morsel, PhysicalGraph, PhysicalNodeKind,
-    PhysicalNodeSpec, PhysicalOperator,
+    ExecutableGraph, ExecutionLane, KernelStage, Morsel, PhysicalNodeKind, PhysicalNodeSpec,
+    PhysicalOperator,
 };
 use rivet_exec::runtime::{DagPipelineExecutor, RuntimeResult};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -52,7 +52,7 @@ impl PhysicalOperator for Join {
 }
 
 fn graph() -> Arc<ExecutableGraph> {
-    let mut graph = PhysicalGraph::new();
+    let mut graph = ExecutableGraph::new();
     let source = graph.add_node(
         None,
         PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu),
@@ -77,7 +77,7 @@ fn graph() -> Arc<ExecutableGraph> {
         [right, left],
     );
     graph.set_root(sink).unwrap();
-    Arc::new(ExecutableGraph::new(graph).unwrap())
+    Arc::new(graph.prepare().unwrap())
 }
 
 fn drain(profiling: bool, rows: usize, count_allocations: bool) -> (f64, f64) {

@@ -2,6 +2,7 @@
 
 mod builder;
 mod execution;
+pub mod graph;
 pub mod op;
 mod planning;
 mod transform;

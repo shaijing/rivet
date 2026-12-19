@@ -3,7 +3,7 @@
 //! These facts do not authorize arbitrary operator swaps. In particular,
 //! sample independence does not prove that Crop and Normalize commute.
 
-use rivet_plan::{LogicalNode, NodeKind, ValueGranularity, ValueProperties};
+use crate::pipeline::graph::{ImageNode, NodeKind, ValueGranularity, ValueProperties};
 
 use crate::pipeline::op::ImageOp;
 
@@ -150,7 +150,7 @@ impl OperatorSemantics {
 /// Conditions for moving an index selection across exactly this image node.
 /// Sharing and graph arity are checked separately by the graph rewrite.
 pub(crate) fn allows_index_pushdown(
-    node: &LogicalNode,
+    node: &ImageNode,
     input: Option<&ValueProperties>,
 ) -> Result<OperatorSemantics, &'static str> {
     if node.kind() != NodeKind::Op {

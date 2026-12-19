@@ -15,7 +15,6 @@ csv = "1.4"
 flate2 = "1.1"
 rivet-core.workspace = true
 rivet-data.workspace = true
-rivet-plan.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 thiserror.workspace = true

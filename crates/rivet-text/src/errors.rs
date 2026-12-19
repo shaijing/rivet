@@ -21,8 +21,6 @@ pub enum TextError {
     Data(#[from] rivet_data::errors::DataError),
     #[error(transparent)]
     Tensor(#[from] rivet_core::Error),
-    #[error("text planning failed: {0}")]
-    Plan(String),
     #[error("text batch for source indices {indices:?} failed: {source}")]
     Batch {
         indices: Vec<usize>,

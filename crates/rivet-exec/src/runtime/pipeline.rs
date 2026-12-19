@@ -6,7 +6,7 @@ use std::time::Instant;
 use rivet_data::sampler::IndexSampler;
 
 use crate::physical::{
-    ExecutionLane, KernelStage, PhysNodeId, PhysicalGraph, PhysicalNodeKind, PhysicalNodeSpec,
+    ExecutableGraph, ExecutionLane, KernelStage, PhysNodeId, PhysicalNodeKind, PhysicalNodeSpec,
     PhysicalProfiler, TransferKind,
 };
 
@@ -152,7 +152,7 @@ impl<E: std::error::Error + 'static> std::error::Error for PipelineError<E> {}
 pub struct PhysicalPipelineExecutor<P: PhysicalPipelineAdapter> {
     adapter: Arc<P>,
     max_in_flight_batches: usize,
-    graph: PhysicalGraph,
+    explanation: crate::physical::PhysicalExplanation,
     sampler_node: Option<PhysNodeId>,
     stages: Option<PersistentStageGraph<P>>,
     cpu_only: Option<CpuOnlyPipeline<P>>,
@@ -183,12 +183,12 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         Self::with_graph(adapter, num_workers, prefetch_batches, graph)
     }
 
-    /// Create a runtime from the physical graph lowered by a domain plugin.
+    /// Create a runtime from a linear schedule.
     pub fn with_graph(
         adapter: Arc<P>,
         num_workers: usize,
         prefetch_batches: usize,
-        graph: PhysicalGraph,
+        graph: ExecutableGraph<()>,
     ) -> RuntimeResult<Self> {
         Self::with_graph_limits(
             adapter,
@@ -204,7 +204,7 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         num_workers: usize,
         prefetch_batches: usize,
         stage_queue_max_bytes: usize,
-        graph: PhysicalGraph,
+        graph: ExecutableGraph<()>,
     ) -> RuntimeResult<Self> {
         Self::with_graph_limits_and_profiling(
             adapter,
@@ -221,7 +221,48 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         num_workers: usize,
         prefetch_batches: usize,
         stage_queue_max_bytes: usize,
-        mut graph: PhysicalGraph,
+        mut graph: ExecutableGraph<()>,
+        profiling_enabled: bool,
+    ) -> RuntimeResult<Self> {
+        let order = graph.validate_order().map_err(graph_runtime_error)?;
+        Self::from_stages(
+            adapter,
+            num_workers,
+            prefetch_batches,
+            stage_queue_max_bytes,
+            &graph,
+            order,
+            profiling_enabled,
+        )
+    }
+
+    /// Bind a typed adapter to the same prepared stages used by DAG execution.
+    pub fn from_schedule(
+        adapter: Arc<P>,
+        num_workers: usize,
+        prefetch_batches: usize,
+        stage_queue_max_bytes: usize,
+        graph: &ExecutableGraph,
+        profiling_enabled: bool,
+    ) -> RuntimeResult<Self> {
+        Self::from_stages(
+            adapter,
+            num_workers,
+            prefetch_batches,
+            stage_queue_max_bytes,
+            graph,
+            graph.scheduled_ids().collect(),
+            profiling_enabled,
+        )
+    }
+
+    fn from_stages<S>(
+        adapter: Arc<P>,
+        num_workers: usize,
+        prefetch_batches: usize,
+        stage_queue_max_bytes: usize,
+        graph: &ExecutableGraph<S>,
+        order: Vec<PhysNodeId>,
         profiling_enabled: bool,
     ) -> RuntimeResult<Self> {
         let batch_size = adapter.batch_size();
@@ -231,8 +272,7 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
             ));
         }
 
-        graph.validate().map_err(graph_runtime_error)?;
-        let order = graph.execution_order().map_err(graph_runtime_error)?;
+        let explanation = graph.explain_order(&order).map_err(graph_runtime_error)?;
         let mut positions = vec![0usize; graph.nodes().len()];
         let mut previous = None;
         let mut stage = 0;
@@ -464,7 +504,7 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         Ok(Self {
             adapter,
             max_in_flight_batches,
-            graph,
+            explanation,
             sampler_node,
             stages,
             cpu_only,
@@ -480,7 +520,7 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
     }
 
     pub fn physical_explain(&mut self) -> Result<String, RuntimeError> {
-        let mut explanation = self.graph.explain().map_err(graph_runtime_error)?;
+        let mut explanation = self.explanation.to_string();
         explanation.push_str(&format!(
             "Runtime parallelism: inter_sample_workers={} intra_op=backend_managed\n",
             self.num_workers
@@ -572,13 +612,7 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
             .expect("non-CPU path has a persistent stage graph")
             .recv_output()
             .map_err(PipelineError::Runtime)?;
-        self.profiler.record_wait(
-            self.graph
-                .root()
-                .map_err(graph_runtime_error)
-                .map_err(PipelineError::Runtime)?,
-            waited,
-        );
+        self.profiler.record_wait(self.explanation.root, waited);
         let Some(message) = message else {
             self.failed = true;
             self.stages
@@ -1002,8 +1036,10 @@ fn graph_runtime_error(error: impl fmt::Display) -> RuntimeError {
     runtime_error(format!("invalid physical pipeline graph: {error}"))
 }
 
-fn default_graph(batch_native: bool) -> Result<PhysicalGraph, crate::physical::PhysicalGraphError> {
-    let mut graph = PhysicalGraph::new();
+fn default_graph(
+    batch_native: bool,
+) -> Result<ExecutableGraph<()>, crate::physical::ScheduleError> {
+    let mut graph = ExecutableGraph::new();
     let sampler = graph.add_node(
         None,
         PhysicalNodeSpec::new(PhysicalNodeKind::Sampler, ExecutionLane::Cpu),
@@ -1160,8 +1196,8 @@ mod tests {
         }
     }
 
-    fn h2d_graph() -> (PhysicalGraph, PhysNodeId) {
-        let mut graph = PhysicalGraph::new();
+    fn h2d_graph() -> (ExecutableGraph<()>, PhysNodeId) {
+        let mut graph = ExecutableGraph::new();
         let sampler = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Sampler, ExecutionLane::Cpu),
@@ -1258,7 +1294,7 @@ mod tests {
             fail_transfer: false,
             overlap_probe: None,
         });
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let mut previous = None;
         for kind in [
             PhysicalNodeKind::Source,

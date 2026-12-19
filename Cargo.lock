@@ -5191,9 +5191,6 @@ dependencies = [
 [[package]]
 name = "rivet-plan"
 version = "0.1.2"
-dependencies = [
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "rivet-python"
@@ -5223,7 +5220,6 @@ dependencies = [
  "flate2",
  "rivet-core",
  "rivet-data",
- "rivet-plan",
  "serde_json",
  "tar",
  "thiserror 2.0.21",

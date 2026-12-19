@@ -1,34 +1,10 @@
-use rivet_plan::{
-    Contiguity, DomainId, DomainOp, OpId, PlanPayload, Representation, ShapeDim, ValueProperties,
-};
-use std::any::Any;
+use crate::pipeline::graph::{Contiguity, DomainOp, Representation, ShapeDim, ValueProperties};
 
 /// Concatenate image branches along an image axis (excluding the batch axis).
 /// Inputs must describe the same samples, dtype, layout and non-concat extents.
 #[derive(Clone, Copy, Debug)]
 pub struct ImageConcat {
     pub axis: usize,
-}
-
-impl PlanPayload for ImageConcat {
-    fn domain(&self) -> &'static str {
-        "vision"
-    }
-    fn name(&self) -> &'static str {
-        "ImageConcat"
-    }
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-    fn domain_id(&self) -> Option<DomainId> {
-        Some(crate::VISION_DOMAIN_ID)
-    }
-    fn op_id(&self) -> Option<OpId> {
-        Some(OpId::new(10000))
-    }
-    fn as_domain_op(&self) -> Option<&dyn DomainOp> {
-        Some(self)
-    }
 }
 
 impl DomainOp for ImageConcat {
@@ -40,7 +16,7 @@ impl DomainOp for ImageConcat {
         if output.representation != Some(Representation::Image) {
             return Err("ImageConcat requires decoded images".to_owned());
         }
-        let batch = output.granularity == Some(rivet_plan::ValueGranularity::Batch);
+        let batch = output.granularity == Some(crate::pipeline::graph::ValueGranularity::Batch);
         let axis = self.axis + usize::from(batch);
         for input in &inputs[1..] {
             if super::inference::views_per_source(input)
@@ -55,10 +31,10 @@ impl DomainOp for ImageConcat {
                 || input.residency != output.residency
                 || input
                     .operator
-                    .is_some_and(|op| op.stage == rivet_plan::OperatorStage::Batch)
+                    .is_some_and(|op| op.stage == crate::pipeline::graph::OperatorStage::Batch)
                     != output
                         .operator
-                        .is_some_and(|op| op.stage == rivet_plan::OperatorStage::Batch)
+                        .is_some_and(|op| op.stage == crate::pipeline::graph::OperatorStage::Batch)
             {
                 return Err("ImageConcat inputs must have matching representation, dtype, layout, stage, granularity and residency".to_owned());
             }
@@ -86,8 +62,8 @@ impl DomainOp for ImageConcat {
         output.contiguity = Some(Contiguity::Contiguous);
         if let Some(op) = &mut output.operator {
             op.sample_stage_has_work = true;
-            if op.stage == rivet_plan::OperatorStage::Source {
-                op.stage = rivet_plan::OperatorStage::Sample;
+            if op.stage == crate::pipeline::graph::OperatorStage::Source {
+                op.stage = crate::pipeline::graph::OperatorStage::Sample;
             }
         }
         Ok(output)

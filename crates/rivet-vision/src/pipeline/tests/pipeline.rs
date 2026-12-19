@@ -1,4 +1,5 @@
 use crate::cache::DenseImageMemoryDataset;
+use crate::pipeline::graph::NodeKind;
 use crate::pipeline::op::{ExecutionKind, PipelineImageState, SampleKernel};
 use crate::pipeline::{ImagePipeline, TransformSequence};
 use crate::sample::image::{DecodedSample, EncodedImageSample, ImageAxisOrder};
@@ -7,7 +8,6 @@ use crate::transforms::Point2;
 use arrow_buffer::Buffer;
 use rivet_core::{DType, Device, Tensor};
 use rivet_data::dataset::Dataset;
-use rivet_plan::NodeKind;
 use std::sync::Arc;
 
 struct StubDataset {
@@ -840,15 +840,15 @@ fn image_pipeline_logical_round_trip_preserves_builder_configuration() {
         .epoch(7)
         .batch(2, true);
 
-    let logical = original.to_logical_plan();
+    let logical = original.to_graph();
     let explain = logical.explain().unwrap();
-    assert!(explain.contains("LogicalPlan(root="));
+    assert!(explain.contains("ImageGraph(root="));
     assert!(explain.contains("Source vision::Source"));
     assert!(explain.contains("Op vision::Resize"));
     assert!(explain.contains("Batch vision::BatchConfig"));
     assert!(explain.contains("Sink <-"));
 
-    let restored = ImagePipeline::from_logical_plan(&logical).unwrap();
+    let restored = ImagePipeline::from_graph(&logical).unwrap();
     assert_eq!(restored.index_ops.len(), 3);
     assert_eq!(
         restored.ops.iter().map(|op| op.name()).collect::<Vec<_>>(),
@@ -877,7 +877,7 @@ fn optimizer_discovers_legal_normalize_layout_fusion() {
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .hwc_to_chw()
         .batch(2, false);
-    let mut plan = pipeline.to_logical_plan();
+    let mut plan = pipeline.to_graph();
     let context = crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
         &mut plan,
         0,
@@ -909,7 +909,7 @@ fn optimizer_discovers_legal_normalize_layout_fusion() {
         context.diagnostics
     );
     let explain = pipeline
-        .placement_explain(rivet_plan::MachineProfile::default())
+        .placement_explain(crate::pipeline::graph::MachineProfile::default())
         .unwrap();
     assert!(explain.contains("physical candidate"));
     assert!(explain.contains("vision::NormalizeToChw-cpu-Fused"));
@@ -921,7 +921,7 @@ fn late_dtype_promotion_matches_explicit_convert_then_normalize() {
         .convert_image_dtype(DType::F32)
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .batch(1, false);
-    let mut plan = original.to_logical_plan();
+    let mut plan = original.to_graph();
     let context = crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
         &mut plan,
         0,
@@ -946,7 +946,7 @@ fn late_dtype_promotion_matches_explicit_convert_then_normalize() {
                 .is_some_and(|op| op.name() == "ConvertImageDtype")
     }));
 
-    let optimized = ImagePipeline::from_logical_plan(&plan).unwrap();
+    let optimized = ImagePipeline::from_graph(&plan).unwrap();
     assert_eq!(
         optimized.ops.iter().map(|op| op.name()).collect::<Vec<_>>(),
         ["Normalize"]
@@ -971,7 +971,7 @@ fn default_preserves_explicit_float_conversion_rounding() {
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .workers(2)
         .batch(1, false);
-    let mut plan = pipeline.to_logical_plan();
+    let mut plan = pipeline.to_graph();
     let context = crate::pipeline::planning::optimizer::optimize_vision_plan(&mut plan, 2).unwrap();
     assert!(
         !context
@@ -979,7 +979,7 @@ fn default_preserves_explicit_float_conversion_rounding() {
             .iter()
             .any(|diagnostic| diagnostic.code == "rewrite.dtype-late-promotion")
     );
-    let lowered = ImagePipeline::from_logical_plan(&plan).unwrap();
+    let lowered = ImagePipeline::from_graph(&plan).unwrap();
     assert_eq!(
         lowered.ops.iter().map(|op| op.name()).collect::<Vec<_>>(),
         ["Decode", "Flip", "ConvertImageDtype", "Normalize"]
@@ -991,7 +991,7 @@ fn identity_dtype_conversion_is_removed() {
     let original = decoded_stub()
         .convert_image_dtype(DType::U8)
         .batch(1, false);
-    let mut plan = original.to_logical_plan();
+    let mut plan = original.to_graph();
     let context = crate::pipeline::planning::optimizer::optimize_vision_plan(&mut plan, 0).unwrap();
     assert!(
         context
@@ -999,7 +999,7 @@ fn identity_dtype_conversion_is_removed() {
             .iter()
             .any(|diagnostic| diagnostic.code == "rewrite.identity-dtype")
     );
-    let optimized = ImagePipeline::from_logical_plan(&plan).unwrap();
+    let optimized = ImagePipeline::from_graph(&plan).unwrap();
     assert!(optimized.ops.is_empty());
 
     let mut baseline_loader = original.compile_unoptimized_for_test(0).unwrap();
@@ -1020,7 +1020,7 @@ fn convert_normalize_layout_rewrites_to_one_fusion_group_and_matches_unoptimized
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .hwc_to_chw()
         .batch(1, false);
-    let mut plan = original.to_logical_plan();
+    let mut plan = original.to_graph();
     let context = crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
         &mut plan,
         0,
@@ -1049,17 +1049,20 @@ fn convert_normalize_layout_rewrites_to_one_fusion_group_and_matches_unoptimized
         })
         .unwrap();
     let fused_properties = context.annotations().get(fused_id).unwrap();
-    assert_eq!(fused_properties.dtype, Some(rivet_plan::DataType::F32));
+    assert_eq!(
+        fused_properties.dtype,
+        Some(crate::pipeline::graph::DataType::F32)
+    );
     assert_eq!(
         fused_properties.axis_order,
-        Some(rivet_plan::AxisOrder::Chw)
+        Some(crate::pipeline::graph::AxisOrder::Chw)
     );
     assert_eq!(
         fused_properties.contiguity,
-        Some(rivet_plan::Contiguity::Unknown)
+        Some(crate::pipeline::graph::Contiguity::Unknown)
     );
 
-    let optimized = ImagePipeline::from_logical_plan(&plan).unwrap();
+    let optimized = ImagePipeline::from_graph(&plan).unwrap();
     let mut baseline_loader = original.compile_unoptimized_for_test(0).unwrap();
     let mut optimized_loader = optimized.compile().unwrap();
     let baseline = baseline_loader.next_batch().unwrap().unwrap();
@@ -1078,7 +1081,7 @@ fn fusion_discovery_records_unsafe_or_unimplemented_reorders() {
         .crop(0, 0, 1, 1)
         .resize(2, 2)
         .batch(1, false);
-    let mut plan = crop_resize.to_logical_plan();
+    let mut plan = crop_resize.to_graph();
     let context = crate::pipeline::planning::optimizer::optimize_vision_plan(&mut plan, 0).unwrap();
     assert!(context.diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "fusion.illegal"
@@ -1092,7 +1095,7 @@ fn fusion_discovery_records_unsafe_or_unimplemented_reorders() {
         .horizontal_flip()
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .batch(1, false);
-    let mut plan = flip_normalize.to_logical_plan();
+    let mut plan = flip_normalize.to_graph();
     let context = crate::pipeline::planning::optimizer::optimize_vision_plan(&mut plan, 0).unwrap();
     assert!(context.diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "fusion.illegal"
@@ -1108,13 +1111,13 @@ fn known_full_image_crop_is_removed_before_following_resize() {
         .crop(0, 0, 1, 1)
         .resize(2, 2)
         .batch(1, false);
-    let mut plan = original.to_logical_plan();
+    let mut plan = original.to_graph();
     let context = crate::pipeline::planning::optimizer::optimize_vision_plan(&mut plan, 0).unwrap();
     assert!(context.diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "rewrite.identity-crop"
             && diagnostic.message.contains("known input shape")
     }));
-    let optimized = ImagePipeline::from_logical_plan(&plan).unwrap();
+    let optimized = ImagePipeline::from_graph(&plan).unwrap();
     assert_eq!(
         optimized.ops.iter().map(|op| op.name()).collect::<Vec<_>>(),
         ["Resize", "Resize"]
@@ -1138,7 +1141,7 @@ fn skip_take_shuffle_are_compiled_before_source_reads() {
         .shuffle(7)
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .batch(1, false);
-    let mut plan = pipeline.to_logical_plan();
+    let mut plan = pipeline.to_graph();
     let context = crate::pipeline::planning::optimizer::optimize_vision_plan(&mut plan, 0).unwrap();
     assert!(context.diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "rewrite.index-source-prefix"
@@ -1154,7 +1157,7 @@ fn optimizer_supports_normalize_layout_fusion_after_worker_sample_ops() {
         .hwc_to_chw()
         .workers(2)
         .batch(2, false);
-    let mut plan = pipeline.to_logical_plan();
+    let mut plan = pipeline.to_graph();
     let context = crate::pipeline::planning::optimizer::optimize_vision_plan(&mut plan, 2).unwrap();
     assert!(context.diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "fusion.legal" && diagnostic.message.contains("normalize-layout")
@@ -1165,15 +1168,15 @@ fn optimizer_supports_normalize_layout_fusion_after_worker_sample_ops() {
 fn placement_profile_changes_parallel_strategy_and_explains_cost() {
     let pipeline = decoded_stub().resize(8, 8).batch(2, false);
     let single = pipeline
-        .placement_explain(rivet_plan::MachineProfile {
+        .placement_explain(crate::pipeline::graph::MachineProfile {
             cpu_threads: 1,
-            ..rivet_plan::MachineProfile::default()
+            ..crate::pipeline::graph::MachineProfile::default()
         })
         .unwrap();
     let multi = pipeline
-        .placement_explain(rivet_plan::MachineProfile {
+        .placement_explain(crate::pipeline::graph::MachineProfile {
             cpu_threads: 4,
-            ..rivet_plan::MachineProfile::default()
+            ..crate::pipeline::graph::MachineProfile::default()
         })
         .unwrap();
     assert!(single.contains("kernel=vision::ImageOp-cpu-Sample"));
@@ -1190,11 +1193,14 @@ fn placement_rejects_unavailable_preferred_device_sink() {
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .batch(2, false);
     let error = pipeline
-        .placement_explain(rivet_plan::MachineProfile {
+        .placement_explain(crate::pipeline::graph::MachineProfile {
             cpu_threads: 4,
-            available_devices: vec![rivet_plan::DeviceClass::Cpu, rivet_plan::DeviceClass::Metal],
-            preferred_sink_device: Some(rivet_plan::DeviceClass::Metal),
-            ..rivet_plan::MachineProfile::default()
+            available_devices: vec![
+                crate::pipeline::graph::DeviceClass::Cpu,
+                crate::pipeline::graph::DeviceClass::Metal,
+            ],
+            preferred_sink_device: Some(crate::pipeline::graph::DeviceClass::Metal),
+            ..crate::pipeline::graph::MachineProfile::default()
         })
         .unwrap_err()
         .to_string();
@@ -1207,10 +1213,13 @@ fn device_capabilities_do_not_place_a_pipeline_without_a_device_cut() {
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .batch(1, false);
     let explanation = pipeline
-        .placement_explain(rivet_plan::MachineProfile {
+        .placement_explain(crate::pipeline::graph::MachineProfile {
             cpu_threads: 2,
-            available_devices: vec![rivet_plan::DeviceClass::Cpu, rivet_plan::DeviceClass::Metal],
-            ..rivet_plan::MachineProfile::default()
+            available_devices: vec![
+                crate::pipeline::graph::DeviceClass::Cpu,
+                crate::pipeline::graph::DeviceClass::Metal,
+            ],
+            ..crate::pipeline::graph::MachineProfile::default()
         })
         .unwrap();
     assert!(explanation.contains("device=Cpu"), "{explanation}");
@@ -1225,7 +1234,7 @@ fn device_cut_logical_round_trip_preserves_target_and_position() {
         .device_cut_to_metal(2)
         .normalize(vec![0.1, 0.2, 0.3], vec![1.0; 3])
         .batch(2, true);
-    let logical = pipeline.to_logical_plan();
+    let logical = pipeline.to_graph();
     let explain = logical.explain().unwrap();
     assert!(explain.contains("DeviceCutToMetal(2)"), "{explain}");
 
@@ -1248,18 +1257,18 @@ fn device_cut_logical_round_trip_preserves_target_and_position() {
 
     let cloned = logical.clone();
     assert_eq!(cloned.explain().unwrap(), explain);
-    let restored = ImagePipeline::from_logical_plan(&cloned).unwrap();
+    let restored = ImagePipeline::from_graph(&cloned).unwrap();
     assert_eq!(
         restored.ops.iter().map(|op| op.name()).collect::<Vec<_>>(),
         ["Decode", "Resize", "Normalize"]
     );
-    let round_trip = restored.to_logical_plan();
+    let round_trip = restored.to_graph();
     let targets = round_trip
         .nodes()
-        .filter_map(|(_, node)| node.payload_as::<rivet_plan::DeviceCut>())
+        .filter_map(|(_, node)| node.payload_as::<crate::pipeline::graph::DeviceCut>())
         .map(|cut| cut.target.clone())
         .collect::<Vec<_>>();
-    assert_eq!(targets, [rivet_plan::DeviceTarget::metal(2)]);
+    assert_eq!(targets, [crate::pipeline::graph::DeviceTarget::metal(2)]);
     assert_eq!(
         round_trip
             .nodes()
@@ -1269,7 +1278,7 @@ fn device_cut_logical_round_trip_preserves_target_and_position() {
     );
     assert_eq!(restored.batch.unwrap().size, 2);
 
-    let metal = stub(1).device_cut_to_metal(1).to_logical_plan();
+    let metal = stub(1).device_cut_to_metal(1).to_graph();
     assert!(metal.explain().unwrap().contains("DeviceCutToMetal(1)"));
 }
 
@@ -1280,7 +1289,7 @@ fn device_cut_sets_output_residency_without_changing_value_properties() {
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .hwc_to_chw()
         .batch(1, false)
-        .to_logical_plan();
+        .to_graph();
     let annotations = logical
         .infer_properties(&crate::pipeline::planning::inference::VisionPropertyInference::default())
         .unwrap();
@@ -1291,20 +1300,29 @@ fn device_cut_sets_output_residency_without_changing_value_properties() {
     assert_eq!(before.dtype, cut.dtype);
     assert_eq!(before.shape, cut.shape);
     assert_eq!(before.granularity, cut.granularity);
-    assert_eq!(before.residency, Some(rivet_plan::Residency::Host));
+    assert_eq!(
+        before.residency,
+        Some(crate::pipeline::graph::Residency::Host)
+    );
     assert_eq!(
         cut.residency,
-        Some(rivet_plan::Residency::Device(
-            rivet_plan::DeviceClass::Metal
+        Some(crate::pipeline::graph::Residency::Device(
+            crate::pipeline::graph::DeviceClass::Metal
         ))
     );
     let after_batch = annotations.get(nodes[4].0).unwrap();
-    assert_eq!(after_batch.dtype, Some(rivet_plan::DataType::F32));
-    assert_eq!(after_batch.axis_order, Some(rivet_plan::AxisOrder::Nchw));
+    assert_eq!(
+        after_batch.dtype,
+        Some(crate::pipeline::graph::DataType::F32)
+    );
+    assert_eq!(
+        after_batch.axis_order,
+        Some(crate::pipeline::graph::AxisOrder::Nchw)
+    );
     assert_eq!(
         after_batch.residency,
-        Some(rivet_plan::Residency::Device(
-            rivet_plan::DeviceClass::Metal
+        Some(crate::pipeline::graph::Residency::Device(
+            crate::pipeline::graph::DeviceClass::Metal
         ))
     );
 }
@@ -1337,7 +1355,7 @@ fn logical_round_trip_preserves_compile_errors() {
 #[test]
 fn device_cut_after_batch_round_trips_after_the_batch_node() {
     let pipeline = decoded_stub().batch(3, false).device_cut_to_metal(4);
-    let logical = pipeline.to_logical_plan();
+    let logical = pipeline.to_graph();
     let order = logical
         .nodes()
         .map(|(_, node)| node.kind())
@@ -1351,9 +1369,9 @@ fn device_cut_after_batch_round_trips_after_the_batch_node() {
             NodeKind::Sink
         ]
     );
-    let restored = ImagePipeline::from_logical_plan(&logical).unwrap();
+    let restored = ImagePipeline::from_graph(&logical).unwrap();
     assert_eq!(
-        restored.to_logical_plan().explain().unwrap(),
+        restored.to_graph().explain().unwrap(),
         logical.explain().unwrap()
     );
     let annotations = logical
@@ -1362,8 +1380,8 @@ fn device_cut_after_batch_round_trips_after_the_batch_node() {
     let sink = logical.root().unwrap();
     assert_eq!(
         annotations.get(sink).unwrap().residency,
-        Some(rivet_plan::Residency::Device(
-            rivet_plan::DeviceClass::Metal
+        Some(crate::pipeline::graph::Residency::Device(
+            crate::pipeline::graph::DeviceClass::Metal
         ))
     );
 }
@@ -1375,7 +1393,7 @@ fn logical_round_trip_preserves_compiled_batch_output() {
         .take(1)
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .batch(1, false);
-    let lowered = ImagePipeline::from_logical_plan(&original.to_logical_plan()).unwrap();
+    let lowered = ImagePipeline::from_graph(&original.to_graph()).unwrap();
     let mut original_loader = original.compile_unoptimized_for_test(0).unwrap();
     let mut lowered_loader = lowered.compile().unwrap();
     let original_batch = original_loader.next_batch().unwrap().unwrap();
@@ -1394,7 +1412,7 @@ fn logical_round_trip_preserves_compiled_batch_output() {
 
 #[test]
 fn property_inference_tracks_resize_layout_and_batch_properties() {
-    use rivet_plan::{
+    use crate::pipeline::graph::{
         AxisOrder, Contiguity, DataType as PlanDType, NodeKind, Representation, Residency,
         ShapeDim, ValueGranularity,
     };
@@ -1405,7 +1423,7 @@ fn property_inference_tracks_resize_layout_and_batch_properties() {
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .hwc_to_chw()
         .batch(4, true);
-    let logical = pipeline.to_logical_plan();
+    let logical = pipeline.to_graph();
     let annotations = logical
         .infer_properties(&crate::pipeline::planning::inference::VisionPropertyInference::new(0))
         .unwrap();
@@ -1464,7 +1482,7 @@ fn property_inference_accepts_zero_padded_crop() {
 
 #[test]
 fn worker_normalize_keeps_sample_stage_property() {
-    use rivet_plan::{NodeKind, OperatorStage};
+    use crate::pipeline::graph::{NodeKind, OperatorStage};
 
     let pipeline = stub(1)
         .decode_image()
@@ -1473,7 +1491,7 @@ fn worker_normalize_keeps_sample_stage_property() {
         .random_erasing(0.0)
         .workers(2)
         .batch(1, false);
-    let logical = pipeline.to_logical_plan();
+    let logical = pipeline.to_graph();
     let annotations = pipeline.infer_properties().unwrap();
     let last_op = logical
         .nodes()
@@ -1580,52 +1598,62 @@ fn concat_graph(
     pipeline: ImagePipeline,
     after_batch: bool,
     axis: usize,
-) -> rivet_plan::LogicalPlan {
+) -> crate::pipeline::graph::ImageGraph {
+    use crate::pipeline::graph::ImageNode;
     use crate::pipeline::op::{BatchConfig, ImageOp};
-    use rivet_plan::LogicalNode;
-    let mut plan = pipeline.to_logical_plan();
+    let mut plan = pipeline.to_graph();
     let source = plan
         .nodes()
         .find(|(_, node)| node.kind() == NodeKind::Source)
         .unwrap()
         .0;
-    let normal = plan.add_node(LogicalNode::new(
+    let normal = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [source],
-        Some(Arc::new(ImageOp::brightness(1.0))),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            ImageOp::brightness(1.0),
+        )),
     ));
-    let inverted = plan.add_node(LogicalNode::new(
+    let inverted = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [source],
-        Some(Arc::new(ImageOp::invert())),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            ImageOp::invert(),
+        )),
     ));
     let inputs = if after_batch {
         [normal, inverted].map(|input| {
-            plan.add_node(LogicalNode::new(
+            plan.add_node(ImageNode::new(
                 NodeKind::Batch,
                 [input],
-                Some(Arc::new(BatchConfig::new(2, false))),
+                Some(crate::pipeline::graph::ImagePayload::shared(
+                    BatchConfig::new(2, false),
+                )),
             ))
         })
     } else {
         [normal, inverted]
     };
     // Reversed branch declaration verifies that input port order is preserved.
-    let concat = plan.add_node(LogicalNode::new(
+    let concat = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [inputs[1], inputs[0]],
-        Some(Arc::new(crate::pipeline::ImageConcat { axis })),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            crate::pipeline::ImageConcat { axis },
+        )),
     ));
     let output = if after_batch {
         concat
     } else {
-        plan.add_node(LogicalNode::new(
+        plan.add_node(ImageNode::new(
             NodeKind::Batch,
             [concat],
-            Some(Arc::new(BatchConfig::new(2, false))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                BatchConfig::new(2, false),
+            )),
         ))
     };
-    let sink = plan.add_node(LogicalNode::new(NodeKind::Sink, [output], None));
+    let sink = plan.add_node(ImageNode::new(NodeKind::Sink, [output], None));
     plan.set_root(sink).unwrap();
     plan
 }
@@ -1635,7 +1663,7 @@ fn vision_dag_executes_sample_and_batch_joins_in_port_order() {
     for workers in [0, 3] {
         for after_batch in [false, true] {
             let plan = concat_graph(decoded_stub().workers(workers), after_batch, 2);
-            let mut loader = ImagePipeline::compile_logical_plan(plan, 0).unwrap();
+            let mut loader = ImagePipeline::compile_graph(plan, 0).unwrap();
             assert!(
                 loader
                     .physical_explain()
@@ -1662,7 +1690,7 @@ fn vision_dag_preserves_sampler_order_and_start_across_workers() {
             false,
             2,
         );
-        let mut loader = ImagePipeline::compile_logical_plan(plan, 1).unwrap();
+        let mut loader = ImagePipeline::compile_graph(plan, 1).unwrap();
         let batch = loader.next_batch().unwrap().unwrap();
         assert_eq!(batch.labels.to_vec::<i64>().unwrap(), [20, 30]);
         assert_eq!(batch.images.dims(), [2, 1, 1, 6]);
@@ -1674,7 +1702,7 @@ fn vision_dag_preserves_sampler_order_and_start_across_workers() {
 fn vision_dag_rejects_invalid_concat_axis_at_compile_time() {
     let plan = concat_graph(decoded_stub(), false, 3);
     assert!(
-        ImagePipeline::compile_logical_plan(plan, 0)
+        ImagePipeline::compile_graph(plan, 0)
             .err()
             .unwrap()
             .to_string()
@@ -1684,42 +1712,52 @@ fn vision_dag_rejects_invalid_concat_axis_at_compile_time() {
 
 #[test]
 fn vision_dag_supports_original_and_transformed_views_then_batch_normalize() {
+    use crate::pipeline::graph::ImageNode;
     use crate::pipeline::op::ImageOp;
-    use rivet_plan::LogicalNode;
-    let mut plan = decoded_stub().batch(1, false).to_logical_plan();
+    let mut plan = decoded_stub().batch(1, false).to_graph();
     let source = plan
         .nodes()
         .find(|(_, node)| node.kind() == NodeKind::Source)
         .unwrap()
         .0;
-    let flipped = plan.add_node(LogicalNode::new(
+    let flipped = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [source],
-        Some(Arc::new(ImageOp::invert())),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            ImageOp::invert(),
+        )),
     ));
-    let concat = plan.add_node(LogicalNode::new(
+    let concat = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [source, flipped],
-        Some(Arc::new(crate::pipeline::ImageConcat { axis: 0 })),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            crate::pipeline::ImageConcat { axis: 0 },
+        )),
     ));
-    let batch = plan.add_node(LogicalNode::new(
+    let batch = plan.add_node(ImageNode::new(
         NodeKind::Batch,
         [concat],
-        Some(Arc::new(crate::pipeline::op::BatchConfig::new(1, false))),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            crate::pipeline::op::BatchConfig::new(1, false),
+        )),
     ));
-    let normalize = plan.add_node(LogicalNode::new(
+    let normalize = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [batch],
-        Some(Arc::new(ImageOp::normalize(vec![0.; 3], vec![1.; 3]))),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            ImageOp::normalize(vec![0.; 3], vec![1.; 3]),
+        )),
     ));
-    let layout = plan.add_node(LogicalNode::new(
+    let layout = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [normalize],
-        Some(Arc::new(ImageOp::hwc_to_chw())),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            ImageOp::hwc_to_chw(),
+        )),
     ));
-    let sink = plan.add_node(LogicalNode::new(NodeKind::Sink, [layout], None));
+    let sink = plan.add_node(ImageNode::new(NodeKind::Sink, [layout], None));
     plan.set_root(sink).unwrap();
-    let mut loader = ImagePipeline::compile_logical_plan(plan, 0).unwrap();
+    let mut loader = ImagePipeline::compile_graph(plan, 0).unwrap();
     let batch = loader.next_batch().unwrap().unwrap();
     assert_eq!(batch.axis_order, ImageAxisOrder::Chw);
     assert_eq!(batch.images.dims(), [1, 3, 2, 1]);
@@ -1730,7 +1768,7 @@ fn vision_dag_supports_original_and_transformed_views_then_batch_normalize() {
 }
 #[test]
 fn vision_dag_shared_normalized_chw_value_preserves_sample_granularity() {
-    use rivet_plan::LogicalNode;
+    use crate::pipeline::graph::ImageNode;
     for workers in [0, 3] {
         let mut plan = decoded_stub()
             .horizontal_flip()
@@ -1738,28 +1776,32 @@ fn vision_dag_shared_normalized_chw_value_preserves_sample_granularity() {
             .hwc_to_chw()
             .workers(workers)
             .batch(1, false)
-            .to_logical_plan();
+            .to_graph();
         let (batch, input) = plan
             .nodes()
             .find_map(|(id, node)| {
                 (node.kind() == NodeKind::Batch).then(|| (id, node.inputs().get(0).unwrap()))
             })
             .unwrap();
-        let join = plan.add_node(LogicalNode::new(
+        let join = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [input, input],
-            Some(Arc::new(crate::pipeline::ImageConcat { axis: 1 })),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                crate::pipeline::ImageConcat { axis: 1 },
+            )),
         ));
         plan.replace_node(
             batch,
-            LogicalNode::new(
+            ImageNode::new(
                 NodeKind::Batch,
                 [join],
-                Some(Arc::new(crate::pipeline::op::BatchConfig::new(1, false))),
+                Some(crate::pipeline::graph::ImagePayload::shared(
+                    crate::pipeline::op::BatchConfig::new(1, false),
+                )),
             ),
         )
         .unwrap();
-        let mut loader = ImagePipeline::compile_logical_plan(plan, 0).unwrap();
+        let mut loader = ImagePipeline::compile_graph(plan, 0).unwrap();
         if workers > 0 {
             assert_eq!(
                 loader.info.sample_ops.last().unwrap().name(),

@@ -1,10 +1,9 @@
 //! Local, exact canonicalizations. No image operation is exchanged with another.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
-use rivet_plan::{
-    AxisOrder, Diagnostic, LogicalNode, LogicalPlan, NodeId, NodeKind, OptimizerContext,
+use crate::pipeline::graph::{
+    AxisOrder, Diagnostic, ImageGraph, ImageNode, NodeId, NodeKind, OptimizerContext,
     OptimizerPass, PassResult, Representation, ValueGranularity,
 };
 
@@ -26,7 +25,7 @@ impl OptimizerPass for CanonicalizeSelectionsLayouts {
 
     fn run(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         // Layout uses inferred properties. Perform it before selection rewrites
@@ -48,7 +47,7 @@ impl OptimizerPass for CanonicalizeSelectionsLayouts {
     }
 }
 
-fn consumers(plan: &LogicalPlan) -> Result<HashMap<NodeId, usize>, String> {
+fn consumers(plan: &ImageGraph) -> Result<HashMap<NodeId, usize>, String> {
     let mut result = HashMap::new();
     for id in plan
         .topological_order()
@@ -70,7 +69,7 @@ fn consumers(plan: &LogicalPlan) -> Result<HashMap<NodeId, usize>, String> {
     Ok(result)
 }
 
-fn selection(node: &LogicalNode) -> Option<&IndexOp> {
+fn selection(node: &ImageNode) -> Option<&IndexOp> {
     if node.kind() != NodeKind::Index || node.inputs().len() != 1 {
         return None;
     }
@@ -89,7 +88,7 @@ fn equivalent_slice(left: &IndexOp, right: &IndexOp) -> bool {
 }
 
 fn simplify_selections(
-    plan: &mut LogicalPlan,
+    plan: &mut ImageGraph,
     context: &mut OptimizerContext,
 ) -> Result<bool, String> {
     let uses = consumers(plan)?;
@@ -159,19 +158,31 @@ fn simplify_selections(
             [op] => plan
                 .replace_node(
                     tail,
-                    LogicalNode::new(NodeKind::Index, [input], Some(Arc::new(op.clone()))),
+                    ImageNode::new(
+                        NodeKind::Index,
+                        [input],
+                        Some(crate::pipeline::graph::ImagePayload::shared(op.clone())),
+                    ),
                 )
                 .map_err(|error| error.to_string())?,
             [skip, take] => {
                 let head = chain[0];
                 plan.replace_node(
                     head,
-                    LogicalNode::new(NodeKind::Index, [input], Some(Arc::new(skip.clone()))),
+                    ImageNode::new(
+                        NodeKind::Index,
+                        [input],
+                        Some(crate::pipeline::graph::ImagePayload::shared(skip.clone())),
+                    ),
                 )
                 .map_err(|error| error.to_string())?;
                 plan.replace_node(
                     tail,
-                    LogicalNode::new(NodeKind::Index, [head], Some(Arc::new(take.clone()))),
+                    ImageNode::new(
+                        NodeKind::Index,
+                        [head],
+                        Some(crate::pipeline::graph::ImagePayload::shared(take.clone())),
+                    ),
                 )
                 .map_err(|error| error.to_string())?;
             }
@@ -191,10 +202,7 @@ fn simplify_selections(
     Ok(changed)
 }
 
-fn simplify_layouts(
-    plan: &mut LogicalPlan,
-    context: &mut OptimizerContext,
-) -> Result<bool, String> {
+fn simplify_layouts(plan: &mut ImageGraph, context: &mut OptimizerContext) -> Result<bool, String> {
     let uses = consumers(plan)?;
     let mut changed = false;
     // Reverse traversal avoids revisiting the now-unreachable inner view.
@@ -274,30 +282,30 @@ fn simplify_layouts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::graph::{Contiguity, ShapeDim, ValueProperties, ValueShape};
     use crate::pipeline::op::compile_sampler;
     use crate::sample::image::{DecodedSample, ImageSample};
     use crate::sampler::IndexSampler;
     use crate::transforms::LayoutConfig;
     use rivet_core::{Device, Tensor};
     use rivet_data::random::RandomContext;
-    use rivet_plan::{Contiguity, ShapeDim, ValueProperties, ValueShape};
 
-    fn index_plan(ops: &[IndexOp]) -> LogicalPlan {
-        let mut plan = LogicalPlan::new();
-        let mut previous = plan.add_node(LogicalNode::new(NodeKind::Source, [], None));
+    fn index_plan(ops: &[IndexOp]) -> ImageGraph {
+        let mut plan = ImageGraph::new();
+        let mut previous = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
         for op in ops {
-            previous = plan.add_node(LogicalNode::new(
+            previous = plan.add_node(ImageNode::new(
                 NodeKind::Index,
                 [previous],
-                Some(Arc::new(op.clone())),
+                Some(crate::pipeline::graph::ImagePayload::shared(op.clone())),
             ));
         }
-        let sink = plan.add_node(LogicalNode::new(NodeKind::Sink, [previous], None));
+        let sink = plan.add_node(ImageNode::new(NodeKind::Sink, [previous], None));
         plan.set_root(sink).unwrap();
         plan
     }
 
-    fn index_ops(plan: &LogicalPlan) -> Vec<IndexOp> {
+    fn index_ops(plan: &ImageGraph) -> Vec<IndexOp> {
         plan.topological_order()
             .unwrap()
             .into_iter()
@@ -389,15 +397,15 @@ mod tests {
             let mut plan = index_plan(&[IndexOp::Take { count: 8 }, IndexOp::Take { count: 4 }]);
             let ids = plan.topological_order().unwrap();
             let payload = if kind == NodeKind::DeviceCut {
-                Some(
-                    Arc::new(rivet_plan::DeviceCut::new(rivet_plan::DeviceTarget::metal(
-                        0,
-                    ))) as Arc<dyn rivet_plan::PlanPayload>,
-                )
+                Some(crate::pipeline::graph::ImagePayload::shared(
+                    crate::pipeline::graph::DeviceCut::new(
+                        crate::pipeline::graph::DeviceTarget::metal(0),
+                    ),
+                ))
             } else {
                 None
             };
-            let boundary = plan.add_node(LogicalNode::new(kind, [ids[1]], payload));
+            let boundary = plan.add_node(ImageNode::new(kind, [ids[1]], payload));
             let tail = plan.node(ids[2]).unwrap().clone().with_inputs([boundary]);
             plan.replace_node(ids[2], tail).unwrap();
             assert!(
@@ -422,7 +430,7 @@ mod tests {
         ]);
         let prefix = plan.nodes().nth(1).unwrap().0;
         let branch = plan.root().unwrap();
-        let join = plan.add_node(LogicalNode::new(NodeKind::Sink, [branch, prefix], None));
+        let join = plan.add_node(ImageNode::new(NodeKind::Sink, [branch, prefix], None));
         plan.set_root(join).unwrap();
         CanonicalizeSelectionsLayouts {
             selections: true,
@@ -442,24 +450,28 @@ mod tests {
         axis: ImageAxisOrder,
         contiguous: Contiguity,
         rank: Option<usize>,
-    ) -> (LogicalPlan, OptimizerContext, NodeId, NodeId, NodeId) {
-        let mut plan = LogicalPlan::new();
-        let source = plan.add_node(LogicalNode::new(NodeKind::Source, [], None));
+    ) -> (ImageGraph, OptimizerContext, NodeId, NodeId, NodeId) {
+        let mut plan = ImageGraph::new();
+        let source = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
         let opposite = match axis {
             ImageAxisOrder::Hwc => ImageAxisOrder::Chw,
             ImageAxisOrder::Chw => ImageAxisOrder::Hwc,
         };
-        let middle = plan.add_node(LogicalNode::new(
+        let middle = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [source],
-            Some(Arc::new(ImageOp::Layout(LayoutConfig::new(opposite)))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::Layout(LayoutConfig::new(opposite)),
+            )),
         ));
-        let tail = plan.add_node(LogicalNode::new(
+        let tail = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [middle],
-            Some(Arc::new(ImageOp::Layout(LayoutConfig::new(axis)))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::Layout(LayoutConfig::new(axis)),
+            )),
         ));
-        let sink = plan.add_node(LogicalNode::new(NodeKind::Sink, [tail], None));
+        let sink = plan.add_node(ImageNode::new(NodeKind::Sink, [tail], None));
         plan.set_root(sink).unwrap();
         let mut context = OptimizerContext::default();
         context.annotations_mut().insert(
@@ -558,10 +570,12 @@ mod tests {
     fn inverse_layouts_never_cross_materializing_normalize() {
         let (mut plan, mut context, _, middle, tail) =
             layout_plan(ImageAxisOrder::Hwc, Contiguity::Contiguous, Some(3));
-        let normalize = plan.add_node(LogicalNode::new(
+        let normalize = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [middle],
-            Some(Arc::new(ImageOp::normalize(vec![0.5; 3], vec![0.5; 3]))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::normalize(vec![0.5; 3], vec![0.5; 3]),
+            )),
         ));
         let outer = plan.node(tail).unwrap().clone().with_inputs([normalize]);
         plan.replace_node(tail, outer).unwrap();
@@ -593,7 +607,7 @@ mod tests {
         }
         let (mut plan, mut context, _, middle, tail) =
             layout_plan(ImageAxisOrder::Hwc, Contiguity::Contiguous, Some(3));
-        let join = plan.add_node(LogicalNode::new(NodeKind::Sink, [tail, middle], None));
+        let join = plan.add_node(ImageNode::new(NodeKind::Sink, [tail, middle], None));
         plan.set_root(join).unwrap();
         assert!(
             !CanonicalizeSelectionsLayouts {

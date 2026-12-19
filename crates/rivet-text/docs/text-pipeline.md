@@ -197,14 +197,12 @@ operation; classification labels are not reassigned to packed blocks.
 
 ## Planning and validation
 
-`to_logical_plan()` exposes a source → tokenize → collate → sink snapshot.
-`TextPropertyInference` reports raw text, variable-length token encodings, and
-contiguous i64 batch tensors. Padding/label options, source selection, shuffle
-seed and epoch are retained as semantic metadata; process-local resource IDs
-keep distinct sources and tokenizer models distinct. Payloads contain no runtime
-tokenizer handles or dataset buffers. `compile()` validates properties before
-constructing the fixed CPU pull loader; execution of arbitrary edited DAGs is
-not implemented.
+`TextPipeline::output_shape()` validates tokenizer settings, dtypes and batch
+size. It returns the batch and sequence extents, with `None` for a possible
+short final batch or variable padding width. `explain()` describes the source,
+optional noise, tokenizer and collation settings. The Python pipeline exposes
+the same methods. `compile()` validates the selection and builds the sampler
+and CPU pull loader directly.
 
 Tensor collation uses typed writers directly into final aligned allocations.
 The tests use a tiny checked-in tokenizer, so validation and the example require

@@ -4,9 +4,9 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::pipeline::graph::{ImageGraph, ImageNode, NodeId, NodeKind};
 use arrow_buffer::Buffer;
 use rivet_data::dataset::Dataset;
-use rivet_plan::{LogicalNode, LogicalPlan, NodeId, NodeKind};
 
 use crate::pipeline::op::{BatchConfig, ImageOp};
 use crate::pipeline::{ImageConcat, ImageOptimizationOptions, ImagePipeline};
@@ -70,16 +70,16 @@ fn source(workers: usize) -> (ImagePipeline, Arc<AtomicUsize>, Arc<AtomicUsize>)
     (builder, reads, calls)
 }
 
-fn op(plan: &mut LogicalPlan, input: NodeId, image: ImageOp) -> NodeId {
-    plan.add_node(LogicalNode::new(
+fn op(plan: &mut ImageGraph, input: NodeId, image: ImageOp) -> NodeId {
+    plan.add_node(ImageNode::new(
         NodeKind::Op,
         [input],
-        Some(Arc::new(image)),
+        Some(crate::pipeline::graph::ImagePayload::shared(image)),
     ))
 }
 
-fn graph(builder: ImagePipeline, different: bool, random: bool) -> LogicalPlan {
-    let mut plan = builder.to_logical_plan();
+fn graph(builder: ImagePipeline, different: bool, random: bool) -> ImageGraph {
+    let mut plan = builder.to_graph();
     let source = plan
         .nodes()
         .find(|(_, node)| node.kind() == NodeKind::Source)
@@ -97,12 +97,12 @@ fn graph(builder: ImagePipeline, different: bool, random: bool) -> LogicalPlan {
         );
         if random {
             plan.add_node(
-                LogicalNode::new(
+                ImageNode::new(
                     NodeKind::Op,
                     [resized],
-                    Some(Arc::new(ImageOp::RandomCrop(RandomCropConfig::new(
-                        4, 4, 2,
-                    )))),
+                    Some(crate::pipeline::graph::ImagePayload::shared(
+                        ImageOp::RandomCrop(RandomCropConfig::new(4, 4, 2)),
+                    )),
                 )
                 .with_semantic_identity(41 + branch),
             )
@@ -120,23 +120,27 @@ fn graph(builder: ImagePipeline, different: bool, random: bool) -> LogicalPlan {
         }
     });
     // Reverse ports so the rewrite also has to preserve declared input order.
-    let joined = plan.add_node(LogicalNode::new(
+    let joined = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [branches[1], branches[0]],
-        Some(Arc::new(ImageConcat { axis: 2 })),
+        Some(crate::pipeline::graph::ImagePayload::shared(ImageConcat {
+            axis: 2,
+        })),
     ));
-    let batch = plan.add_node(LogicalNode::new(
+    let batch = plan.add_node(ImageNode::new(
         NodeKind::Batch,
         [joined],
-        Some(Arc::new(BatchConfig::new(4, false))),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            BatchConfig::new(4, false),
+        )),
     ));
-    let sink = plan.add_node(LogicalNode::new(NodeKind::Sink, [batch], None));
+    let sink = plan.add_node(ImageNode::new(NodeKind::Sink, [batch], None));
     plan.set_root(sink).unwrap();
     plan
 }
 
-fn compile(plan: LogicalPlan, cse: bool) -> ImageDataLoader {
-    ImagePipeline::compile_logical_plan_with_options(
+fn compile(plan: ImageGraph, cse: bool) -> ImageDataLoader {
+    ImagePipeline::compile_graph_with_options(
         plan,
         0,
         ImageOptimizationOptions {
@@ -247,13 +251,15 @@ fn cse_preserves_identical_lambda_occurrences_and_random_keys() {
         .enumerate()
         .map(|(port, id)| {
             plan.add_node(
-                LogicalNode::new(
+                ImageNode::new(
                     NodeKind::Op,
                     [id],
-                    Some(Arc::new(ImageOp::Callback(CallbackConfig {
-                        probability: 1.0,
-                        callback: callback.clone(),
-                    }))),
+                    Some(crate::pipeline::graph::ImagePayload::shared(
+                        ImageOp::Callback(CallbackConfig {
+                            probability: 1.0,
+                            callback: callback.clone(),
+                        }),
+                    )),
                 )
                 .with_semantic_identity(181 + port as u64),
             )
@@ -499,7 +505,7 @@ fn managed_loader_preserves_arrival_order_for_worker_errors() {
 fn managed_dag_checks_decode_and_stack_before_their_kernel_calls() {
     // Decode allocates 432B. Resize releases that backing, so stack can
     // allocate 896B with the same reservation.
-    fn resized_graph(builder: ImagePipeline) -> LogicalPlan {
+    fn resized_graph(builder: ImagePipeline) -> ImageGraph {
         let mut plan = graph(builder, false, false);
         let crops = plan
             .nodes()
@@ -511,10 +517,12 @@ fn managed_dag_checks_decode_and_stack_before_their_kernel_calls() {
         for (id, input) in crops {
             plan.replace_node(
                 id,
-                LogicalNode::new(
+                ImageNode::new(
                     NodeKind::Op,
                     [input],
-                    Some(Arc::new(ImageOp::Crop(CropConfig::new(0, 0, 6, 6)))),
+                    Some(crate::pipeline::graph::ImagePayload::shared(ImageOp::Crop(
+                        CropConfig::new(0, 0, 6, 6),
+                    ))),
                 ),
             )
             .unwrap();
@@ -608,7 +616,7 @@ fn cse_keeps_crop_normalize_order_and_invalid_reverse_order() {
             .crop(1, 1, 4, 4)
             .normalize(vec![0.5; 3], vec![0.5; 3])
             .batch(4, false)
-            .to_logical_plan();
+            .to_graph();
         let mut reference = compile(plan.clone(), false);
         let mut actual = compile(plan, true);
         let reference = drain(&mut reference);
@@ -629,9 +637,9 @@ fn cse_keeps_crop_normalize_order_and_invalid_reverse_order() {
             .normalize(vec![0.5; 3], vec![0.5; 3])
             .crop(1, 1, 4, 4)
             .batch(4, false)
-            .to_logical_plan();
+            .to_graph();
         for cse in [false, true] {
-            let error = ImagePipeline::compile_logical_plan_with_options(
+            let error = ImagePipeline::compile_graph_with_options(
                 reversed.clone(),
                 0,
                 ImageOptimizationOptions {
@@ -654,7 +662,7 @@ fn layout_fusion_retains_shared_normalize_without_duplicating_work() {
 
     for workers in [0, 3] {
         let (builder, _, _) = source(workers);
-        let mut plan = builder.to_logical_plan();
+        let mut plan = builder.to_graph();
         let source = plan
             .nodes()
             .find(|(_, node)| node.kind() == NodeKind::Source)
@@ -682,17 +690,21 @@ fn layout_fusion_retains_shared_normalize_without_duplicating_work() {
                 ImageOp::Layout(LayoutConfig::new(ImageAxisOrder::Chw)),
             )
         });
-        let joined = plan.add_node(LogicalNode::new(
+        let joined = plan.add_node(ImageNode::new(
             NodeKind::Op,
             branches,
-            Some(Arc::new(ImageConcat { axis: 0 })),
+            Some(crate::pipeline::graph::ImagePayload::shared(ImageConcat {
+                axis: 0,
+            })),
         ));
-        let batch = plan.add_node(LogicalNode::new(
+        let batch = plan.add_node(ImageNode::new(
             NodeKind::Batch,
             [joined],
-            Some(Arc::new(BatchConfig::new(4, false))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                BatchConfig::new(4, false),
+            )),
         ));
-        let sink = plan.add_node(LogicalNode::new(NodeKind::Sink, [batch], None));
+        let sink = plan.add_node(ImageNode::new(NodeKind::Sink, [batch], None));
         plan.set_root(sink).unwrap();
         let mut optimized = plan.clone();
         let context =

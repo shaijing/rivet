@@ -1,5 +1,6 @@
 use super::op::{BatchConfig, ImageOp, IndexOp, SourceOp};
 use super::transform::TransformSequence;
+use crate::pipeline::graph::DeviceTarget;
 use crate::runtime::RuntimeConfig;
 use crate::sample::image::EncodedImageSample;
 use crate::source::ImageSource;
@@ -9,7 +10,6 @@ use crate::transforms::{
 };
 use rivet_core::DType;
 use rivet_data::dataset::Dataset;
-use rivet_plan::DeviceTarget;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

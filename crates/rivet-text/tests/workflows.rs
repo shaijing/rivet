@@ -648,7 +648,7 @@ fn malformed_encodings_are_rejected_by_collation_and_packing() {
     }
 }
 #[test]
-fn logical_plan_reports_batch_shape_dtype_and_current_revision() {
+fn text_pipeline_reports_batch_shape_and_dtype() {
     let pipeline = TextPipeline::from_samples(vec![sample("hello")], tokenizer())
         .truncate(4)
         .padding(PaddingParams {
@@ -656,22 +656,8 @@ fn logical_plan_reports_batch_shape_dtype_and_current_revision() {
             ..padding()
         })
         .batch(2, true);
-    let plan = pipeline.to_logical_plan().unwrap();
-    let facts = plan.infer_properties(&TextPropertyInference).unwrap();
-    let output = facts.get(plan.root().unwrap()).unwrap();
-    assert_eq!(output.dtype, Some(rivet_plan::DataType::I64));
-    assert_eq!(
-        output.granularity,
-        Some(rivet_plan::ValueGranularity::Batch)
-    );
-    assert_eq!(
-        output.shape,
-        Some(rivet_plan::ValueShape(vec![
-            rivet_plan::ShapeDim::Known(2),
-            rivet_plan::ShapeDim::Known(4)
-        ]))
-    );
-    assert!(facts.is_valid_for(&plan));
+    assert_eq!(pipeline.output_shape().unwrap(), [Some(2), Some(4)]);
+    assert!(pipeline.explain().unwrap().contains("I64"));
     assert!(pipeline.explain().unwrap().contains("Tokenize"));
 }
 
@@ -751,7 +737,7 @@ fn empty_batches_and_empty_sequences_remain_well_defined() {
     assert_eq!(batch.labels.unwrap().dims(), [2, 0]);
 }
 #[test]
-fn plans_keep_resource_identity_sampling_options_and_labels() {
+fn text_pipelines_keep_resource_identity_sampling_options_and_labels() {
     let tokenizer = tokenizer();
     assert_eq!(tokenizer.identity(), tokenizer.clone().identity());
     let pipeline = TextPipeline::from_samples(vec![sample("hello")], tokenizer.clone())
@@ -759,41 +745,32 @@ fn plans_keep_resource_identity_sampling_options_and_labels() {
         .shuffle(11)
         .epoch(7)
         .labels(LabelMode::None);
-    let plan = pipeline.to_logical_plan().unwrap();
-    let other = pipeline.clone().to_logical_plan().unwrap();
-    let ops = plan
-        .nodes()
-        .map(|(_, n)| n.payload_as::<TextPlanOp>().unwrap().clone())
-        .collect::<Vec<_>>();
+    let description = pipeline.explain().unwrap();
+    assert_eq!(description, pipeline.clone().explain().unwrap());
+    for field in [
+        "indices=Some(2)",
+        "shuffle=Some(11)",
+        "epoch=7",
+        "labels=None",
+    ] {
+        assert!(description.contains(field));
+    }
+    let other = TextPipeline::from_samples(vec![sample("world")], tokenizer)
+        .indices(vec![0, 0])
+        .shuffle(11)
+        .epoch(7)
+        .labels(LabelMode::None);
+    assert_ne!(description, other.explain().unwrap());
     assert_eq!(
-        ops,
-        other
-            .nodes()
-            .map(|(_, n)| n.payload_as::<TextPlanOp>().unwrap().clone())
-            .collect::<Vec<_>>()
-    );
-    assert!(
-        matches!(&ops[0],TextPlanOp::Source { indices:Some(indices),shuffle_seed:Some(11),epoch:7,.. } if indices==&[0,0])
-    );
-    assert!(matches!(
-        &ops[2],
-        TextPlanOp::Collate {
-            labels: LabelMode::None,
-            ..
-        }
-    ));
-    let different = TextPipeline::from_samples(vec![sample("world")], tokenizer)
-        .to_logical_plan()
-        .unwrap();
-    assert_ne!(
-        ops[0],
-        *different
-            .nodes()
-            .next()
+        pipeline
+            .compile()
             .unwrap()
-            .1
-            .payload_as::<TextPlanOp>()
+            .next_batch()
             .unwrap()
+            .unwrap()
+            .input_ids
+            .dims()[0],
+        2
     );
 }
 #[test]

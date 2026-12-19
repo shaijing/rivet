@@ -143,7 +143,7 @@ fn snapshots_and_incremental_properties_do_not_change_optimized_graph() {
             .normalize(vec![0.5; 3], vec![0.5; 3])
             .hwc_to_chw()
             .batch(3, false);
-        let mut normal = builder.to_logical_plan();
+        let mut normal = builder.to_graph();
         let mut traced = normal.clone();
         let (normal_context, normal_placement) =
             crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
@@ -230,7 +230,7 @@ fn optimizing_twice_keeps_structure_and_values_stable() {
         .normalize(vec![0.5; 3], vec![0.5; 3])
         .hwc_to_chw()
         .batch(3, false)
-        .to_logical_plan();
+        .to_graph();
     crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
         &mut plan,
         3,
@@ -249,8 +249,8 @@ fn optimizing_twice_keeps_structure_and_values_stable() {
     assert_eq!(structure, plan.explain().unwrap());
     assert_eq!(revision, plan.revision());
     same_f32(
-        &drain(ImagePipeline::compile_logical_plan(first, 0).unwrap()),
-        &drain(ImagePipeline::compile_logical_plan(plan, 0).unwrap()),
+        &drain(ImagePipeline::compile_graph(first, 0).unwrap()),
+        &drain(ImagePipeline::compile_graph(plan, 0).unwrap()),
     );
 }
 
@@ -266,7 +266,7 @@ fn fusion_preserves_seeded_augmentations_indices_and_epoch_streams() {
                 .normalize(vec![0.13; 3], vec![0.37; 3])
                 .hwc_to_chw()
                 .batch(3, false);
-            let original = builder.to_logical_plan();
+            let original = builder.to_graph();
             let random_identities = original
                 .nodes()
                 .filter_map(|(_, node)| {

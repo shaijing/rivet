@@ -1,7 +1,7 @@
 use crate::errors::invalid;
 use crate::{
-    EncodeOptions, LabelMode, Override, PaddingParams, TextBatch, TextBatchDTypes, TextError,
-    TextNoise, TextPropertyInference, TextResult, TextSample, TextTokenizer, TruncationParams,
+    EncodeOptions, LabelMode, Override, PaddingParams, PaddingStrategy, TextBatch, TextBatchDTypes,
+    TextError, TextNoise, TextResult, TextSample, TextTokenizer, TruncationParams,
 };
 use rivet_data::dataset::Dataset;
 use rivet_data::dataset::memory::MemoryDataset;
@@ -111,15 +111,46 @@ impl TextPipeline {
         self.noise = Some((noise, seed));
         self
     }
-    pub fn compile(self) -> TextResult<TextDataLoader> {
+    /// Input ID dimensions. Partial batches and variable padding have dynamic extents.
+    pub fn output_shape(&self) -> TextResult<[Option<usize>; 2]> {
         if self.batch_size == 0 {
             return Err(invalid("batch size must be positive"));
         }
         self.tokenizer.validate_options(&self.options)?;
         self.dtypes.validate()?;
-        let plan = self.to_logical_plan()?;
-        plan.infer_properties(&TextPropertyInference)
-            .map_err(|e| TextError::Plan(e.to_string()))?;
+        let width = match self.tokenizer.padding(&self.options) {
+            Some(PaddingParams {
+                strategy: PaddingStrategy::Fixed(n),
+                pad_to_multiple_of,
+                ..
+            }) => Some(crate::tokenizer::padded_length(*n, *pad_to_multiple_of)?),
+            _ => None,
+        };
+        Ok([self.drop_last.then_some(self.batch_size), width])
+    }
+
+    pub fn explain(&self) -> TextResult<String> {
+        let shape = self.output_shape()?;
+        let noise = if self.noise.is_some() {
+            "TextNoise -> "
+        } else {
+            ""
+        };
+        Ok(format!(
+            "TextSource(id={}, rows={}, indices={:?}, shuffle={:?}, epoch={}) -> {noise}Tokenize(id={}) -> Collate(shape={shape:?}, dtype={:?}, labels={:?}) -> TextSink",
+            self.source_identity,
+            self.source.len(),
+            self.indices.as_ref().map(Vec::len),
+            self.shuffle_seed,
+            self.epoch,
+            self.tokenizer.identity(),
+            self.dtypes.input_ids,
+            self.label_mode
+        ))
+    }
+
+    pub fn compile(self) -> TextResult<TextDataLoader> {
+        self.output_shape()?;
         // Sequential sources avoid an O(dataset length) index allocation.
         let sampler_plan = match (self.indices, self.shuffle_seed) {
             (None, None) => SamplerPlan::Sequential {

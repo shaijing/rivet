@@ -1,11 +1,10 @@
-//! Adapter between the public image builder and Rivet's domain-neutral IR.
+//! Conversions between the linear image builder and typed image dataflow.
 
-use std::any::Any;
 use std::sync::Arc;
 
-use rivet_plan::{
-    DeviceCut, DomainId, DomainOp, InferenceError, LogicalNode, LogicalPlan, NodeId, NodeKind,
-    OpId, PlanError, PlanPayload, PropertyAnnotations, ValueProperties,
+use crate::pipeline::graph::{
+    DeviceCut, DomainOp, ImageGraph, ImageNode, InferenceError, NodeId, NodeKind, PlanError,
+    PropertyAnnotations, ValueProperties,
 };
 
 use super::inference::VisionPropertyInference;
@@ -23,65 +22,6 @@ pub(crate) struct ImagePipelineContext {
     pub(crate) batch_mix_valid: bool,
 }
 
-impl PlanPayload for ImagePipelineContext {
-    fn domain(&self) -> &'static str {
-        "vision"
-    }
-    fn name(&self) -> &'static str {
-        "ImagePipelineContext"
-    }
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-    fn domain_id(&self) -> Option<DomainId> {
-        Some(crate::VISION_DOMAIN_ID)
-    }
-}
-
-macro_rules! payload_impl {
-    ($ty:ty, $name:literal) => {
-        impl PlanPayload for $ty {
-            fn domain(&self) -> &'static str {
-                "vision"
-            }
-            fn name(&self) -> &'static str {
-                $name
-            }
-            fn as_any(&self) -> &dyn Any {
-                self
-            }
-            fn domain_id(&self) -> Option<DomainId> {
-                Some(crate::VISION_DOMAIN_ID)
-            }
-        }
-    };
-}
-
-payload_impl!(SourceOp, "Source");
-payload_impl!(IndexOp, "IndexOp");
-payload_impl!(BatchConfig, "BatchConfig");
-
-impl PlanPayload for ImageOp {
-    fn domain(&self) -> &'static str {
-        "vision"
-    }
-    fn name(&self) -> &'static str {
-        self.name()
-    }
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-    fn domain_id(&self) -> Option<DomainId> {
-        Some(crate::VISION_DOMAIN_ID)
-    }
-    fn op_id(&self) -> Option<OpId> {
-        Some(OpId::new(self.planning_op_id()))
-    }
-    fn as_domain_op(&self) -> Option<&dyn DomainOp> {
-        Some(self)
-    }
-}
-
 impl DomainOp for ImageOp {
     fn infer_properties(&self, inputs: &[ValueProperties]) -> Result<ValueProperties, String> {
         let [input] = inputs else {
@@ -96,30 +36,15 @@ impl DomainOp for ImageOp {
 }
 
 #[derive(Clone)]
-pub(crate) struct FusionGroupPayload {
+pub struct FusionGroupPayload {
     pub(crate) name: &'static str,
     pub(crate) ops: Vec<ImageOp>,
 }
 
-impl PlanPayload for FusionGroupPayload {
-    fn domain(&self) -> &'static str {
-        "vision"
-    }
-    fn name(&self) -> &'static str {
-        "FusionGroup"
-    }
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-    fn domain_id(&self) -> Option<DomainId> {
-        Some(crate::VISION_DOMAIN_ID)
-    }
-}
-
 impl ImagePipeline {
-    /// Lower the builder's ordered operations into an arena-backed logical plan.
-    pub fn to_logical_plan(&self) -> LogicalPlan {
-        let mut plan = LogicalPlan::new();
+    /// Build an image graph with the builder’s source and sampling context.
+    pub fn to_graph(&self) -> ImageGraph {
+        let mut plan = ImageGraph::new();
         plan.set_context(Arc::new(ImagePipelineContext {
             runtime: self.runtime,
             epoch: self.epoch,
@@ -134,10 +59,12 @@ impl ImagePipeline {
                 },
             ),
         }));
-        let mut previous = plan.add_node(LogicalNode::new(
+        let mut previous = plan.add_node(ImageNode::new(
             NodeKind::Source,
             [],
-            Some(Arc::new(self.source.clone())),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                self.source.clone(),
+            )),
         ));
         let mut steps = self.steps.clone();
         // Retain compatibility with direct appends to the public operation
@@ -178,14 +105,21 @@ impl ImagePipeline {
                     let Some(op) = self.index_ops.get(index) else {
                         continue;
                     };
-                    LogicalNode::new(NodeKind::Index, [previous], Some(Arc::new(op.clone())))
+                    ImageNode::new(
+                        NodeKind::Index,
+                        [previous],
+                        Some(crate::pipeline::graph::ImagePayload::shared(op.clone())),
+                    )
                 }
                 PipelineStep::Image { index, identity } => {
                     let Some(op) = self.ops.get(index) else {
                         continue;
                     };
-                    let mut node =
-                        LogicalNode::new(NodeKind::Op, [previous], Some(Arc::new(op.clone())));
+                    let mut node = ImageNode::new(
+                        NodeKind::Op,
+                        [previous],
+                        Some(crate::pipeline::graph::ImagePayload::shared(op.clone())),
+                    );
                     if let Some(kind) = op.random_key_kind() {
                         let occurrence = occurrences.entry(kind).or_default();
                         let key = if let Some(identity) = identity {
@@ -208,22 +142,28 @@ impl ImagePipeline {
                     // The marker owns position; the existing public field owns
                     // configuration, including direct replacement/removal.
                     let Some(batch) = self.batch else { continue };
-                    LogicalNode::new(NodeKind::Batch, [previous], Some(Arc::new(batch)))
+                    ImageNode::new(
+                        NodeKind::Batch,
+                        [previous],
+                        Some(crate::pipeline::graph::ImagePayload::shared(batch)),
+                    )
                 }
                 PipelineStep::DeviceCut(index) => {
                     let Some(cut) = self.device_cuts.get(index) else {
                         continue;
                     };
-                    LogicalNode::new(
+                    ImageNode::new(
                         NodeKind::DeviceCut,
                         [previous],
-                        Some(Arc::new(DeviceCut::new(cut.target.clone()))),
+                        Some(crate::pipeline::graph::ImagePayload::shared(
+                            DeviceCut::new(cut.target.clone()),
+                        )),
                     )
                 }
             };
             previous = plan.add_node(node);
         }
-        let root = plan.add_node(LogicalNode::new(NodeKind::Sink, [previous], None));
+        let root = plan.add_node(ImageNode::new(NodeKind::Sink, [previous], None));
         plan.set_root(root)
             .expect("newly inserted logical root is valid");
         plan
@@ -232,16 +172,16 @@ impl ImagePipeline {
     /// Infer per-node representation, dtype, shape, layout, residency,
     /// granularity, and mutability without executing tensor operations.
     pub fn infer_properties(&self) -> RivetResult<PropertyAnnotations> {
-        self.to_logical_plan()
+        self.to_graph()
             .infer_properties(&VisionPropertyInference::new(self.runtime.num_workers))
             .map_err(inference_error)
     }
 
     /// Restore an image builder from its logical representation.
-    pub fn from_logical_plan(plan: &LogicalPlan) -> RivetResult<Self> {
+    pub fn from_graph(plan: &ImageGraph) -> RivetResult<Self> {
         plan.validate().map_err(plan_error)?;
         let context = plan
-            .context_as::<ImagePipelineContext>()
+            .context()
             .ok_or_else(|| invalid_pipeline("logical plan has no vision pipeline context"))?;
 
         let mut reversed = Vec::new();
@@ -342,7 +282,7 @@ impl ImagePipeline {
     }
 }
 
-fn payload<T: Any>(node: &LogicalNode, id: NodeId) -> RivetResult<&T> {
+fn payload<T: crate::pipeline::graph::ImageField>(node: &ImageNode, id: NodeId) -> RivetResult<&T> {
     node.payload_as::<T>().ok_or_else(|| {
         invalid_pipeline(format!(
             "logical node %{} has an incompatible payload",
@@ -368,7 +308,7 @@ pub(crate) fn inference_error(error: InferenceError) -> crate::errors::VisionErr
 /// Supply identities once, before any rewrite. Existing identities survive
 /// edits and arena compaction; new manual graph operators receive deterministic
 /// unused namespaces in the original graph's dependency order.
-pub(crate) fn assign_missing_random_identities(plan: &mut LogicalPlan) -> RivetResult<()> {
+pub(crate) fn assign_missing_random_identities(plan: &mut ImageGraph) -> RivetResult<()> {
     let order = plan.topological_order().map_err(plan_error)?;
     let mut used = std::collections::HashSet::new();
     for &id in &order {
@@ -428,7 +368,7 @@ mod ordered_builder_tests {
             .batch(4, false)
             .normalize(vec![0.0; 3], vec![1.0; 3]);
         builder.batch = Some(BatchConfig::new(2, true));
-        let plan = builder.to_logical_plan();
+        let plan = builder.to_graph();
         let order = plan.topological_order().unwrap();
         let batch_position = order
             .iter()
@@ -452,7 +392,7 @@ mod ordered_builder_tests {
         builder.batch = None;
         assert!(
             builder
-                .to_logical_plan()
+                .to_graph()
                 .nodes()
                 .all(|(_, node)| node.kind() != NodeKind::Batch)
         );
@@ -466,7 +406,7 @@ mod ordered_builder_tests {
             .batch(2, true);
         assert_eq!(
             builder
-                .to_logical_plan()
+                .to_graph()
                 .nodes()
                 .filter(|(_, node)| node.kind() == NodeKind::Batch)
                 .count(),

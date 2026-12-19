@@ -28,9 +28,7 @@ pub use tokenizer::{
 mod dataset;
 mod packing;
 mod pipeline;
-mod planning;
 
 pub use dataset::{ArrowTextDataset, TextColumns};
 pub use packing::{PackingOptions, pack_encodings};
 pub use pipeline::{TextDataLoader, TextPipeline};
-pub use planning::{TEXT_DOMAIN_ID, TextPlanOp, TextPropertyInference};

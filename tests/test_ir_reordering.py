@@ -34,7 +34,7 @@ def write_arrow(path: Path, encoded: list[bytes]) -> None:
 
 def graph_chain(graph: str) -> list[str]:
     """Follow input edges, since arena/display order is not execution order."""
-    root = re.search(r"^LogicalPlan\(root=%(\d+)\)$", graph, re.MULTILINE)
+    root = re.search(r"^ImageGraph\(root=%(\d+)\)$", graph, re.MULTILINE)
     if root is None:
         raise AssertionError(f"missing logical graph root:\n{graph}")
     nodes: dict[int, tuple[str, list[int]]] = {}

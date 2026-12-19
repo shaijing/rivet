@@ -36,7 +36,7 @@ pub(crate) fn lambda_config(
                 let kwargs = pyo3::types::PyDict::new(py);
                 kwargs.set_item("seed", seed)?;
                 let output = callback.bind(py).call((input,), Some(&kwargs))?;
-                crate::structured::tensor_from_numpy(&output)
+                crate::numpy::tensor_from_numpy_on(&output, *value.device())
             })
             .map_err(|err| rivet_vision::api::invalid_argument(format!("Lambda {name}: {err}")))
         }),

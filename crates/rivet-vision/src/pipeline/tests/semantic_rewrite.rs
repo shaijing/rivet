@@ -1,9 +1,9 @@
+use crate::pipeline::graph::{ImageGraph, ImageNode, NodeKind};
 use crate::pipeline::op::{BatchConfig, ImageOp, IndexOp};
 use crate::pipeline::{ImageConcat, ImagePipeline};
 use crate::sample::image::{EncodedImageSample, ImageBatch};
 use arrow_buffer::Buffer;
 use rivet_data::dataset::Dataset;
-use rivet_plan::{LogicalNode, LogicalPlan, NodeKind};
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -61,7 +61,7 @@ fn pipeline(workers: usize) -> (ImagePipeline, Arc<AtomicUsize>) {
     )
 }
 
-fn names(plan: &LogicalPlan) -> Vec<&'static str> {
+fn names(plan: &ImageGraph) -> Vec<&'static str> {
     plan.topological_order()
         .unwrap()
         .into_iter()
@@ -102,7 +102,7 @@ fn declared_index_positions_survive_ir_round_trip_before_real_rewrite() {
         .take(4)
         .shuffle(11)
         .batch(4, false)
-        .to_logical_plan();
+        .to_graph();
     assert_eq!(
         names(&plan),
         [
@@ -115,8 +115,8 @@ fn declared_index_positions_survive_ir_round_trip_before_real_rewrite() {
             "Sink"
         ]
     );
-    let restored = ImagePipeline::from_logical_plan(&plan).unwrap();
-    assert_eq!(names(&restored.to_logical_plan()), names(&plan));
+    let restored = ImagePipeline::from_graph(&plan).unwrap();
+    assert_eq!(names(&restored.to_graph()), names(&plan));
     let random = plan
         .nodes()
         .find(|(_, node)| {
@@ -271,33 +271,41 @@ fn shuffle_before_take_selects_from_full_permutation() {
 #[test]
 fn branch_local_take_cannot_mutate_a_shared_transform() {
     let (builder, _) = pipeline(0);
-    let mut plan = builder.decode_image().to_logical_plan();
+    let mut plan = builder.decode_image().to_graph();
     let decoded = plan
         .nodes()
         .find(|(_, node)| node.payload_as::<ImageOp>().is_some())
         .unwrap()
         .0;
-    let shared = plan.add_node(LogicalNode::new(
+    let shared = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [decoded],
-        Some(Arc::new(ImageOp::invert())),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            ImageOp::invert(),
+        )),
     ));
-    let take = plan.add_node(LogicalNode::new(
+    let take = plan.add_node(ImageNode::new(
         NodeKind::Index,
         [shared],
-        Some(Arc::new(IndexOp::Take { count: 4 })),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            IndexOp::Take { count: 4 },
+        )),
     ));
-    let join = plan.add_node(LogicalNode::new(
+    let join = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [take, shared],
-        Some(Arc::new(ImageConcat { axis: 2 })),
+        Some(crate::pipeline::graph::ImagePayload::shared(ImageConcat {
+            axis: 2,
+        })),
     ));
-    let batch = plan.add_node(LogicalNode::new(
+    let batch = plan.add_node(ImageNode::new(
         NodeKind::Batch,
         [join],
-        Some(Arc::new(BatchConfig::new(4, false))),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            BatchConfig::new(4, false),
+        )),
     ));
-    let sink = plan.add_node(LogicalNode::new(NodeKind::Sink, [batch], None));
+    let sink = plan.add_node(ImageNode::new(NodeKind::Sink, [batch], None));
     plan.set_root(sink).unwrap();
     let error = crate::pipeline::planning::optimizer::optimize_vision_plan(&mut plan, 0)
         .err()
@@ -316,7 +324,7 @@ fn branch_local_take_cannot_mutate_a_shared_transform() {
             .name(),
         "Invert"
     );
-    let error = ImagePipeline::compile_logical_plan(plan, 0)
+    let error = ImagePipeline::compile_graph(plan, 0)
         .err()
         .expect("branch-local take requires a separate execution capability");
     assert!(error.to_string().contains("index"), "{error}");
@@ -325,13 +333,9 @@ fn branch_local_take_cannot_mutate_a_shared_transform() {
 #[test]
 fn index_after_explicit_batch_stays_at_batch_barrier() {
     let (builder, _) = pipeline(0);
-    let plan = builder
-        .decode_image()
-        .batch(2, false)
-        .take(2)
-        .to_logical_plan();
+    let plan = builder.decode_image().batch(2, false).take(2).to_graph();
     assert_eq!(names(&plan), ["Source", "Decode", "Batch", "Take", "Sink"]);
-    let error = ImagePipeline::compile_logical_plan(plan, 0)
+    let error = ImagePipeline::compile_graph(plan, 0)
         .err()
         .expect("batch-level index execution is unsupported");
     assert!(error.to_string().contains("index"), "{error}");
@@ -348,7 +352,7 @@ fn removing_an_earlier_random_op_does_not_renumber_surviving_streams() {
             .random_crop(4, 4, 1)
             .batch(8, false);
         let expected = first(original.clone().compile().unwrap());
-        let mut edited = original.to_logical_plan();
+        let mut edited = original.to_graph();
         let removed = edited
             .topological_order()
             .unwrap()
@@ -364,9 +368,9 @@ fn removing_an_earlier_random_op_does_not_renumber_surviving_streams() {
         let input = edited.node(removed).unwrap().inputs().get(0).unwrap();
         edited.redirect_uses(removed, input).unwrap();
         edited.prune_unreachable().unwrap();
-        let restored = ImagePipeline::from_logical_plan(&edited).unwrap();
+        let restored = ImagePipeline::from_graph(&edited).unwrap();
         for actual in [
-            first(ImagePipeline::compile_logical_plan(edited, 0).unwrap()),
+            first(ImagePipeline::compile_graph(edited, 0).unwrap()),
             first(restored.compile().unwrap()),
         ] {
             assert_eq!(
@@ -420,7 +424,7 @@ fn appending_a_random_op_after_pruning_allocates_an_unused_identity() {
         .decode_image()
         .random_crop(6, 6, 0)
         .random_crop(4, 4, 1)
-        .to_logical_plan();
+        .to_graph();
     let random = plan
         .topological_order()
         .unwrap()
@@ -431,11 +435,11 @@ fn appending_a_random_op_after_pruning_allocates_an_unused_identity() {
     let input = plan.node(random[0]).unwrap().inputs().get(0).unwrap();
     plan.redirect_uses(random[0], input).unwrap();
     plan.prune_unreachable().unwrap();
-    let restored = ImagePipeline::from_logical_plan(&plan)
+    let restored = ImagePipeline::from_graph(&plan)
         .unwrap()
         .random_crop(3, 3, 1)
         .batch(8, false);
-    let appended = restored.to_logical_plan();
+    let appended = restored.to_graph();
     let identities = appended
         .topological_order()
         .unwrap()

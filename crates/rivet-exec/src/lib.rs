@@ -1,9 +1,8 @@
 #![deny(clippy::unwrap_used)]
 
-//! Physical lowering and execution infrastructure for Rivet.
+//! Stage scheduling and execution infrastructure for Rivet.
 //!
-//! Backend runtime resources belong here or in `rivet-core`; they must never
-//! be stored in the backend-independent logical plan.
+//! Pipelines bind their own operators before submitting work to this runtime.
 
 pub mod cache;
 pub mod memory;

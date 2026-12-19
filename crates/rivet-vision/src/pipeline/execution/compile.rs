@@ -3,22 +3,21 @@ use super::physical::{
 };
 use crate::errors::{RivetResult, invalid_pipeline};
 use crate::pipeline::ImagePipeline;
+use crate::pipeline::graph::{
+    ImageGraph, ImageNode, NodeId, NodeKind, PropertyInference, ValueGranularity, ValueProperties,
+};
 use crate::pipeline::op::{
     BatchKernel, CompiledNormalize, CompiledProgram, CompiledSampleOp, ExecutionKind, ImageOp,
     IndexOp, PipelineImageState, SampleKernel, compile_sampler,
 };
-use crate::pipeline::planning::logical::{FusionGroupPayload, ImagePipelineContext};
+use crate::pipeline::planning::logical::FusionGroupPayload;
 use crate::runtime::ImageDataLoader;
 use crate::sample::image::ImageAxisOrder;
 use crate::sampler::IndexSampler;
 use rivet_data::random::{OpKey, RandomContext};
 use rivet_exec::physical::{
-    ExecutableGraph, ExecutionLane, KernelStage, ParallelismClass, PhysicalGraph, PhysicalLowering,
-    PhysicalNodeKind, PhysicalNodeSpec, PhysicalStorageEffect,
-};
-use rivet_plan::{
-    LogicalNode, LogicalPlan, NodeId, NodeKind, PropertyInference, ValueGranularity,
-    ValueProperties,
+    ExecutableGraph, ExecutionLane, KernelStage, ParallelismClass, PhysicalNodeKind,
+    PhysicalNodeSpec, PhysicalStorageEffect,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,12 +27,12 @@ impl ImagePipeline {
         self.compile_from(0)
     }
     pub fn compile_from(self, start: usize) -> RivetResult<ImageDataLoader> {
-        Self::compile_logical_plan(self.to_logical_plan(), start)
+        Self::compile_graph(self.to_graph(), start)
     }
     /// Compile an edited logical graph, including shared inputs and joins.
-    /// The graph retains the runtime/seed context from `to_logical_plan()`.
-    pub fn compile_logical_plan(plan: LogicalPlan, start: usize) -> RivetResult<ImageDataLoader> {
-        Self::compile_logical_plan_with_options(
+    /// The graph retains the runtime/seed context from `to_graph()`.
+    pub fn compile_graph(plan: ImageGraph, start: usize) -> RivetResult<ImageDataLoader> {
+        Self::compile_graph_with_options(
             plan,
             start,
             crate::pipeline::ImageOptimizationOptions::default(),
@@ -44,10 +43,10 @@ impl ImagePipeline {
         self,
         options: crate::pipeline::ImageOptimizationOptions,
     ) -> RivetResult<ImageDataLoader> {
-        Self::compile_logical_plan_with_options(self.to_logical_plan(), 0, options)
+        Self::compile_graph_with_options(self.to_graph(), 0, options)
     }
-    pub fn compile_logical_plan_with_options(
-        plan: LogicalPlan,
+    pub fn compile_graph_with_options(
+        plan: ImageGraph,
         start: usize,
         options: crate::pipeline::ImageOptimizationOptions,
     ) -> RivetResult<ImageDataLoader> {
@@ -59,7 +58,7 @@ impl ImagePipeline {
         start: usize,
     ) -> RivetResult<ImageDataLoader> {
         compile_graph(
-            self.to_logical_plan(),
+            self.to_graph(),
             start,
             false,
             crate::pipeline::ImageOptimizationOptions::default(),
@@ -121,8 +120,8 @@ impl Binding {
 }
 
 pub(in crate::pipeline) fn fuse_terminal_tensor_conversion(
-    plan: &mut LogicalPlan,
-    annotations: &rivet_plan::PropertyAnnotations,
+    plan: &mut ImageGraph,
+    annotations: &crate::pipeline::graph::PropertyAnnotations,
     workers: usize,
 ) -> RivetResult<bool> {
     if workers <= 1 {
@@ -177,8 +176,8 @@ pub(in crate::pipeline) fn fuse_terminal_tensor_conversion(
         return Ok(false);
     };
     if !annotations.get(input).is_some_and(|props| {
-        props.dtype == Some(rivet_plan::DataType::U8)
-            && props.axis_order == Some(rivet_plan::AxisOrder::Hwc)
+        props.dtype == Some(crate::pipeline::graph::DataType::U8)
+            && props.axis_order == Some(crate::pipeline::graph::AxisOrder::Hwc)
             && props.granularity == Some(ValueGranularity::Sample)
     }) {
         return Ok(false);
@@ -208,13 +207,15 @@ pub(in crate::pipeline) fn fuse_terminal_tensor_conversion(
     let ops = vec![convert_op.clone(), layout_op.clone(), normalize_op.clone()];
     plan.replace_node(
         *normalize,
-        LogicalNode::new(
+        ImageNode::new(
             NodeKind::Op,
             [input],
-            Some(Arc::new(FusionGroupPayload {
-                name: "ToTensorNormalize",
-                ops,
-            })),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                FusionGroupPayload {
+                    name: "ToTensorNormalize",
+                    ops,
+                },
+            )),
         ),
     )
     .map_err(|error| invalid_pipeline(error.to_string()))?;
@@ -222,9 +223,9 @@ pub(in crate::pipeline) fn fuse_terminal_tensor_conversion(
 }
 
 fn execution_bindings(
-    plan: &LogicalPlan,
+    plan: &ImageGraph,
     order: &[NodeId],
-    annotations: &rivet_plan::PropertyAnnotations,
+    annotations: &crate::pipeline::graph::PropertyAnnotations,
     workers: usize,
 ) -> RivetResult<HashMap<NodeId, Binding>> {
     let mut bindings = HashMap::with_capacity(order.len());
@@ -289,8 +290,8 @@ fn execution_bindings(
                                 (1.0 / (255.0 * std)).is_finite() && (-mean / std).is_finite()
                             })
                             && props.is_some_and(|p| {
-                                p.dtype == Some(rivet_plan::DataType::U8)
-                                    && p.axis_order == Some(rivet_plan::AxisOrder::Hwc)
+                                p.dtype == Some(crate::pipeline::graph::DataType::U8)
+                                    && p.axis_order == Some(crate::pipeline::graph::AxisOrder::Hwc)
                             }) =>
                     {
                         Binding::SampleNormalizeRgb
@@ -337,12 +338,12 @@ fn execution_bindings(
 }
 
 pub(in crate::pipeline) fn register_execution_kernels(
-    caps: &mut rivet_plan::KernelCapabilities,
-    plan: &LogicalPlan,
-    annotations: &rivet_plan::PropertyAnnotations,
+    caps: &mut crate::pipeline::graph::KernelCapabilities,
+    plan: &ImageGraph,
+    annotations: &crate::pipeline::graph::PropertyAnnotations,
     workers: usize,
 ) -> RivetResult<()> {
-    use rivet_plan::{AxisOrder, KernelClass};
+    use crate::pipeline::graph::{AxisOrder, KernelClass};
     let order = plan
         .topological_order()
         .map_err(|error| invalid_pipeline(error.to_string()))?;
@@ -364,7 +365,8 @@ pub(in crate::pipeline) fn register_execution_kernels(
         let mut capability = candidates
             .into_iter()
             .find(|kernel| {
-                kernel.class == desired_class && kernel.device == rivet_plan::DeviceClass::Cpu
+                kernel.class == desired_class
+                    && kernel.device == crate::pipeline::graph::DeviceClass::Cpu
             })
             .cloned()
             .ok_or_else(|| {
@@ -388,7 +390,7 @@ pub(in crate::pipeline) fn register_execution_kernels(
         }
         if binding == Binding::SampleNormalizeRgb {
             capability.requirements.input_axis_order = Some(AxisOrder::Hwc);
-            capability.requirements.input_dtype = Some(rivet_plan::DataType::U8);
+            capability.requirements.input_dtype = Some(crate::pipeline::graph::DataType::U8);
             capability.requirements.input_granularity = Some(ValueGranularity::Sample);
         }
         if matches!(binding, Binding::SampleNormalize | Binding::BatchNormalize) {
@@ -410,82 +412,74 @@ pub(in crate::pipeline) fn register_execution_kernels(
     Ok(())
 }
 
-struct VisionPhysicalLowering<'a> {
-    kernels: &'a HashMap<NodeId, (PhysicalNodeKind, Arc<ImageKernel>)>,
-    selected: &'a HashMap<NodeId, &'a rivet_plan::PlacementCandidate>,
-}
-impl PhysicalLowering for VisionPhysicalLowering<'_> {
-    fn lower_node(
-        &self,
-        id: NodeId,
-        _node: &LogicalNode,
-        _inputs: &[rivet_exec::physical::PhysNodeId],
-    ) -> rivet_exec::runtime::RuntimeResult<PhysicalNodeSpec> {
-        let (kind, operator) = self.kernels.get(&id).expect("all reachable nodes compiled");
-        let lane = if *kind == PhysicalNodeKind::Source {
-            ExecutionLane::Io
-        } else {
-            ExecutionLane::Cpu
-        };
-        let parallelism = match kind {
-            PhysicalNodeKind::Kernel(KernelStage::Sample) => ParallelismClass::AcrossSamples,
-            PhysicalNodeKind::Kernel(KernelStage::Batch) => ParallelismClass::WithinBatch,
-            _ => ParallelismClass::Serial,
-        };
-        let mut spec = PhysicalNodeSpec::new(*kind, lane)
-            .with_parallelism(parallelism)
-            .with_operator(operator.clone());
-        spec.storage_effect = match operator.as_ref() {
-            ImageKernel::Concat { .. } => PhysicalStorageEffect::Copy,
-            ImageKernel::Sample(node)
-                if node.op.is_decode()
-                    || matches!(
-                        node.op.kernel,
-                        SampleKernel::SampleNormalize(_)
-                            | SampleKernel::SampleNormalizeRgb(..)
-                            | SampleKernel::SampleNormalizeToChw(_)
-                    ) =>
-            {
-                PhysicalStorageEffect::Materialize
-            }
-            ImageKernel::BatchOp(node) if matches!(node.op, BatchKernel::Layout { .. }) => {
-                PhysicalStorageEffect::View
-            }
-            ImageKernel::BatchOp(node)
-                if matches!(
-                    node.op,
-                    BatchKernel::Normalize(_) | BatchKernel::NormalizeToChw(_)
+fn stage_spec(
+    kind: &PhysicalNodeKind,
+    operator: &Arc<ImageKernel>,
+    candidate: Option<&crate::pipeline::graph::PlacementCandidate>,
+) -> PhysicalNodeSpec {
+    let lane = if *kind == PhysicalNodeKind::Source {
+        ExecutionLane::Io
+    } else {
+        ExecutionLane::Cpu
+    };
+    let parallelism = match kind {
+        PhysicalNodeKind::Kernel(KernelStage::Sample) => ParallelismClass::AcrossSamples,
+        PhysicalNodeKind::Kernel(KernelStage::Batch) => ParallelismClass::WithinBatch,
+        _ => ParallelismClass::Serial,
+    };
+    let mut spec = PhysicalNodeSpec::new(*kind, lane)
+        .with_parallelism(parallelism)
+        .with_operator(operator.clone());
+    spec.storage_effect = match operator.as_ref() {
+        ImageKernel::Concat { .. } => PhysicalStorageEffect::Copy,
+        ImageKernel::Sample(node)
+            if node.op.is_decode()
+                || matches!(
+                    node.op.kernel,
+                    SampleKernel::SampleNormalize(_)
+                        | SampleKernel::SampleNormalizeRgb(..)
+                        | SampleKernel::SampleNormalizeToChw(_)
                 ) =>
-            {
-                PhysicalStorageEffect::Materialize
-            }
-            _ => spec.storage_effect,
-        };
-        // These typed kernels act independently on every image. Lifting
-        // their contiguous suffix across stacking preserves image order and
-        // padding semantics; stage classification alone grants no permission.
-        if matches!(operator.as_ref(), ImageKernel::BatchOp(node) if matches!(node.op,
+        {
+            PhysicalStorageEffect::Materialize
+        }
+        ImageKernel::BatchOp(node) if matches!(node.op, BatchKernel::Layout { .. }) => {
+            PhysicalStorageEffect::View
+        }
+        ImageKernel::BatchOp(node)
+            if matches!(
+                node.op,
+                BatchKernel::Normalize(_) | BatchKernel::NormalizeToChw(_)
+            ) =>
+        {
+            PhysicalStorageEffect::Materialize
+        }
+        _ => spec.storage_effect,
+    };
+    // These typed kernels act independently on every image. Lifting
+    // their contiguous suffix across stacking preserves image order and
+    // padding semantics; stage classification alone grants no permission.
+    if matches!(operator.as_ref(), ImageKernel::BatchOp(node) if matches!(node.op,
             BatchKernel::Normalize(_) | BatchKernel::NormalizeToChw(_) |
             BatchKernel::ConvertImageDtype { .. } | BatchKernel::ToDtype { .. } | BatchKernel::Layout { .. }))
-        {
-            spec = spec.with_batch_lift_equivalence();
-        }
-        if let Some(candidate) = self.selected.get(&id) {
-            spec.selection = Some((*candidate).clone());
-            spec.memory_requirements.output_alignment = candidate.alignment_bytes;
-            spec.memory_requirements.output_contiguous =
-                candidate.contiguity == rivet_plan::Contiguity::Contiguous;
-            spec.memory_requirements.temporary_bytes = candidate.cost.temporary_bytes as usize;
-        }
-        Ok(spec)
+    {
+        spec = spec.with_batch_lift_equivalence();
     }
+    if let Some(candidate) = candidate {
+        spec.selection = Some((*candidate).clone());
+        spec.memory_requirements.output_alignment = candidate.alignment_bytes;
+        spec.memory_requirements.output_contiguous =
+            candidate.contiguity == crate::pipeline::graph::Contiguity::Contiguous;
+        spec.memory_requirements.temporary_bytes = candidate.cost.temporary_bytes as usize;
+    }
+    spec
 }
 
 /// Expand only an unshared terminal chain: fused sample -> Batch -> Sink.
 /// This is physical implementation selection, not an IR semantic rewrite.
 pub(in crate::pipeline) fn select_terminal_normalize_layout(
-    plan: &mut LogicalPlan,
-    annotations: &rivet_plan::PropertyAnnotations,
+    plan: &mut ImageGraph,
+    annotations: &crate::pipeline::graph::PropertyAnnotations,
     workers: usize,
 ) -> RivetResult<Option<&'static str>> {
     let order = plan
@@ -582,17 +576,21 @@ pub(in crate::pipeline) fn select_terminal_normalize_layout(
     }
     let normalize = normalize.clone();
     let layout = *layout;
-    let normalized = plan.add_node(LogicalNode::new(
+    let normalized = plan.add_node(ImageNode::new(
         NodeKind::Op,
         [input],
-        Some(Arc::new(ImageOp::Normalize(normalize))),
+        Some(crate::pipeline::graph::ImagePayload::shared(
+            ImageOp::Normalize(normalize),
+        )),
     ));
     plan.replace_node(
         group_id,
-        LogicalNode::new(
+        ImageNode::new(
             NodeKind::Op,
             [normalized],
-            Some(Arc::new(ImageOp::Layout(layout))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::Layout(layout),
+            )),
         ),
     )
     .map_err(|error| invalid_pipeline(error.to_string()))?;
@@ -600,7 +598,7 @@ pub(in crate::pipeline) fn select_terminal_normalize_layout(
 }
 
 fn compile_graph(
-    mut logical: LogicalPlan,
+    mut logical: ImageGraph,
     start: usize,
     optimize: bool,
     options: crate::pipeline::ImageOptimizationOptions,
@@ -610,7 +608,7 @@ fn compile_graph(
         .canonicalize()
         .map_err(|error| invalid_pipeline(error.to_string()))?;
     let context = logical
-        .context_as::<ImagePipelineContext>()
+        .context()
         .ok_or_else(|| invalid_pipeline("logical plan has no vision context"))?
         .clone();
     if !context.batch_mix_valid {
@@ -626,7 +624,7 @@ fn compile_graph(
         .find(|(_, node)| node.kind() == NodeKind::DeviceCut)
     {
         let target = node
-            .payload_as::<rivet_plan::DeviceCut>()
+            .payload_as::<crate::pipeline::graph::DeviceCut>()
             .map(|cut| &cut.target);
         return Err(invalid_pipeline(format!(
             "vision DeviceCut execution is not implemented yet at logical node %{} for {target:?}",
@@ -778,7 +776,9 @@ fn compile_graph(
     let random =
         RandomContext::new(context.global_seed.unwrap_or(shuffle_seed)).with_epoch(context.epoch);
     let sampler = compile_sampler(source.len(), &index_ops, random)?;
-    let mut kernels = HashMap::new();
+    let mut physical = ExecutableGraph::new();
+    let mut stages: HashMap<NodeId, (rivet_exec::physical::PhysNodeId, Arc<ImageKernel>)> =
+        HashMap::with_capacity(order.len());
     let mut occurrences = HashMap::new();
     let mut sample_ops = Vec::new();
     let mut batch_ops = Vec::new();
@@ -805,7 +805,7 @@ fn compile_graph(
                     candidate.device,
                 ))
             };
-            if candidate.device != rivet_plan::DeviceClass::Cpu {
+            if candidate.device != crate::pipeline::graph::DeviceClass::Cpu {
                 return Err(invalid_binding());
             }
             let binding = Binding::from_id(&candidate.kernel).ok_or_else(invalid_binding)?;
@@ -841,10 +841,10 @@ fn compile_graph(
                     .and_then(|input| annotations.get(input))
                     .and_then(|p| p.axis_order.as_ref());
                 let suffix = match axis {
-                    Some(rivet_plan::AxisOrder::Hwc) => "hwc",
-                    Some(rivet_plan::AxisOrder::Chw) => "chw",
-                    Some(rivet_plan::AxisOrder::Nhwc) => "nhwc",
-                    Some(rivet_plan::AxisOrder::Nchw) => "nchw",
+                    Some(crate::pipeline::graph::AxisOrder::Hwc) => "hwc",
+                    Some(crate::pipeline::graph::AxisOrder::Chw) => "chw",
+                    Some(crate::pipeline::graph::AxisOrder::Nhwc) => "nhwc",
+                    Some(crate::pipeline::graph::AxisOrder::Nchw) => "nchw",
                     _ => return Err(invalid_binding()),
                 };
                 if candidate.kernel.split_once('/') != Some((binding.id(), suffix)) {
@@ -1043,24 +1043,21 @@ fn compile_graph(
                 }
             }
         };
-        kernels.insert(id, (kind, Arc::new(kernel)));
+        let kernel = Arc::new(kernel);
+        let inputs = node.inputs().iter().map(|parent| stages[&parent].0);
+        let spec = stage_spec(&kind, &kernel, candidate);
+        let stage = physical.add_node(Some(id), spec, inputs);
+        stages.insert(id, (stage, kernel));
     }
-    let mut physical = PhysicalGraph::lower(
-        &logical,
-        &VisionPhysicalLowering {
-            kernels: &kernels,
-            selected: &selected,
-        },
-    )
-    .map_err(|error| invalid_pipeline(error.to_string()))?;
-    physical
-        .ensure_sampler_before_source()
+    let root = logical
+        .root()
+        .map_err(|error| invalid_pipeline(error.to_string()))?;
+    let physical_order = physical
+        .set_root(stages[&root].0)
+        .and_then(|_| physical.arrange_stages())
         .map_err(|error| invalid_pipeline(error.to_string()))?;
     let mut sample_nodes = Vec::new();
     let mut batch_nodes = Vec::new();
-    let physical_order = physical
-        .execution_order()
-        .map_err(|error| invalid_pipeline(error.to_string()))?;
     let inference = crate::pipeline::planning::inference::VisionPropertyInference;
     let mut edge_values = vec![None::<ValueProperties>; physical.nodes().len()];
     let mut pre_batch_state = None;
@@ -1120,7 +1117,7 @@ fn compile_graph(
                     logical_id.index(),
                 ))
             })?;
-        let (_, kernel) = &kernels[&logical_id];
+        let (_, kernel) = &stages[&logical_id];
         if context.runtime.dag_managed_budget_bytes.is_some() {
             let footprint = match kernel.as_ref() {
                 ImageKernel::Sample(node) if node.op.is_decode() => Some((0, &output)),
@@ -1161,7 +1158,7 @@ fn compile_graph(
                         .as_mut()
                         .and_then(|props| props.shape.as_mut())
                     {
-                        shape.0[2] = rivet_plan::ShapeDim::Known(3);
+                        shape.0[2] = crate::pipeline::graph::ShapeDim::Known(3);
                     }
                     Some(1)
                 }
@@ -1269,7 +1266,7 @@ fn compile_graph(
         } else {
             "typed linear execution cannot preserve physical stage order"
         };
-        diagnostics.push(rivet_plan::Diagnostic {
+        diagnostics.push(crate::pipeline::graph::Diagnostic {
             code: "execution.dag",
             message: reason.to_owned(),
         });
@@ -1291,7 +1288,7 @@ fn compile_graph(
         || annotations
             .get(root)
             .and_then(|properties| properties.granularity)
-            != Some(rivet_plan::ValueGranularity::Batch)
+            != Some(crate::pipeline::graph::ValueGranularity::Batch)
     {
         return Err(invalid_pipeline(
             "vision graph root must be a sink producing batches",
@@ -1347,8 +1344,9 @@ fn compile_graph(
     let explanation = physical
         .explain()
         .map_err(|error| invalid_pipeline(error.to_string()))?;
-    let executable =
-        ExecutableGraph::new(physical).map_err(|error| invalid_pipeline(error.to_string()))?;
+    let executable = physical
+        .prepare()
+        .map_err(|error| invalid_pipeline(error.to_string()))?;
     let source_is_encoded = matches!(source.state(), PipelineImageState::Encoded);
     let graph = Arc::new(ImageExecutionGraph {
         executable: Arc::new(executable),
@@ -1514,8 +1512,8 @@ fn known_image_bytes(properties: &ValueProperties) -> Option<usize> {
         .dims()
         .iter()
         .try_fold(dtype.size_in_bytes(), |bytes, dim| match dim {
-            rivet_plan::ShapeDim::Known(size) => bytes.checked_mul(*size),
-            rivet_plan::ShapeDim::Dynamic => None,
+            crate::pipeline::graph::ShapeDim::Known(size) => bytes.checked_mul(*size),
+            crate::pipeline::graph::ShapeDim::Dynamic => None,
         })
 }
 
@@ -1631,7 +1629,7 @@ mod implementation_tests {
             .normalize(vec![0.5; 3], vec![0.5; 3])
             .workers(0)
             .batch(2, false);
-            let mut logical = pipeline.to_logical_plan();
+            let mut logical = pipeline.to_graph();
             let (_, placement) =
                 crate::pipeline::planning::optimizer::optimize_vision_plan_for_execution(
                     &mut logical,
@@ -1660,7 +1658,7 @@ mod implementation_tests {
             let candidate = node.selection.as_ref().unwrap();
             assert_eq!(candidate.rejected.len(), 3);
             assert!(candidate.rejected.iter().all(|rejection| {
-                rejection.reason == rivet_plan::KernelRejectionReason::ValueProperties
+                rejection.reason == crate::pipeline::graph::KernelRejectionReason::ValueProperties
             }));
             assert_eq!(node.operator.as_deref(), Some("Normalize"));
             assert!(loader.physical_explain().unwrap().contains(&expected));
@@ -1683,7 +1681,7 @@ mod implementation_tests {
 
     #[test]
     fn execution_preparation_places_once_and_keeps_semantic_explain_separate() {
-        let mut declared = pipeline(2).to_logical_plan();
+        let mut declared = pipeline(2).to_graph();
         let (context, placement) =
             crate::pipeline::planning::optimizer::optimize_vision_plan_for_execution(
                 &mut declared,
@@ -1706,7 +1704,7 @@ mod implementation_tests {
             placement.candidates.len(),
             declared.topological_order().unwrap().len()
         );
-        let mut semantic = pipeline(2).to_logical_plan();
+        let mut semantic = pipeline(2).to_graph();
         let (context, _) = crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
             &mut semantic,
             2,

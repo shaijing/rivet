@@ -227,7 +227,7 @@ impl ImageDataLoader {
         config: super::RuntimeConfig,
     ) -> RivetResult<Self> {
         let executor = if graph.linear {
-            let physical = graph.executable.graph().clone();
+            let physical = graph.executable.as_ref();
             let decode_stage = physical
                 .nodes()
                 .iter()
@@ -237,7 +237,7 @@ impl ImageDataLoader {
                 decode_stage,
             });
             ImageExecutor::Linear(Box::new(
-                PhysicalPipelineExecutor::with_graph_limits_and_profiling(
+                PhysicalPipelineExecutor::from_schedule(
                     adapter,
                     config.num_workers,
                     config.prefetch_batches,
@@ -686,7 +686,7 @@ mod tests {
             .compile()
             .unwrap();
         let physical = loader.physical_explain().unwrap();
-        assert!(physical.contains("PhysicalGraph"));
+        assert!(physical.contains("ExecutableGraph"));
         assert!(physical.contains("Sampler lane=Cpu"));
         assert!(physical.contains("Source lane=Io"));
         assert!(physical.contains("Decode lane=Cpu"));
@@ -1530,11 +1530,11 @@ mod tests {
 
     #[test]
     fn dag_reads_shared_source_once_per_batch_and_preserves_index_prefix() {
+        use crate::pipeline::graph::{ImageNode, NodeKind};
         use crate::pipeline::{
             ImageConcat,
             op::{BatchConfig, ImageOp},
         };
-        use rivet_plan::{LogicalNode, NodeKind};
         for workers in [0, 3] {
             let calls = Arc::new(AtomicUsize::new(0));
             let builder = ImagePipeline::new(Arc::new(CountingDataset {
@@ -1547,30 +1547,36 @@ mod tests {
             .decode_image()
             .workers(workers)
             .profiling(true);
-            let mut logical = builder.to_logical_plan();
+            let mut logical = builder.to_graph();
             let decoded = logical
                 .nodes()
                 .find(|(_, node)| matches!(node.payload_as::<ImageOp>(), Some(ImageOp::Decode(_))))
                 .unwrap()
                 .0;
-            let inverted = logical.add_node(LogicalNode::new(
+            let inverted = logical.add_node(ImageNode::new(
                 NodeKind::Op,
                 [decoded],
-                Some(Arc::new(ImageOp::invert())),
+                Some(crate::pipeline::graph::ImagePayload::shared(
+                    ImageOp::invert(),
+                )),
             ));
-            let joined = logical.add_node(LogicalNode::new(
+            let joined = logical.add_node(ImageNode::new(
                 NodeKind::Op,
                 [decoded, inverted],
-                Some(Arc::new(ImageConcat { axis: 2 })),
+                Some(crate::pipeline::graph::ImagePayload::shared(ImageConcat {
+                    axis: 2,
+                })),
             ));
-            let batch = logical.add_node(LogicalNode::new(
+            let batch = logical.add_node(ImageNode::new(
                 NodeKind::Batch,
                 [joined],
-                Some(Arc::new(BatchConfig::new(3, false))),
+                Some(crate::pipeline::graph::ImagePayload::shared(
+                    BatchConfig::new(3, false),
+                )),
             ));
-            let sink = logical.add_node(LogicalNode::new(NodeKind::Sink, [batch], None));
+            let sink = logical.add_node(ImageNode::new(NodeKind::Sink, [batch], None));
             logical.set_root(sink).unwrap();
-            let mut loader = ImagePipeline::compile_logical_plan(logical, 0).unwrap();
+            let mut loader = ImagePipeline::compile_graph(logical, 0).unwrap();
             let explanation = loader.physical_explain().unwrap();
             assert!(
                 explanation.find("Sampler lane=Cpu").unwrap()

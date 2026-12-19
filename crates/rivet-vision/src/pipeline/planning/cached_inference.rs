@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use rivet_plan::{LogicalPlan, OptimizerContext, OptimizerPass, PassResult, PropertyInference};
+use crate::pipeline::graph::{
+    ImageGraph, OptimizerContext, OptimizerPass, PassResult, PropertyInference,
+};
 
 pub(crate) struct CachedInferProperties(pub(crate) Arc<dyn PropertyInference>);
 
@@ -13,7 +15,7 @@ impl OptimizerPass for CachedInferProperties {
 
     fn run(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         context.synchronize(plan);
@@ -36,18 +38,18 @@ mod tests {
     use super::*;
     use crate::cache::DecodedImageMemoryDataset;
     use crate::pipeline::builder::ImagePipeline;
+    use crate::pipeline::graph::{AxisOrder, DataType, ImageNode, NodeKind, ValueProperties};
     use crate::pipeline::op::ImageOp;
     use crate::sample::image::DecodedSample;
     use crate::source::ImageSource;
     use rivet_core::{DType, Device, Tensor};
-    use rivet_plan::{AxisOrder, DataType, LogicalNode, NodeKind, ValueProperties};
 
     struct CountingVisionInference(Arc<AtomicUsize>);
 
     impl PropertyInference for CountingVisionInference {
         fn infer_node(
             &self,
-            node: &LogicalNode,
+            node: &ImageNode,
             inputs: &[ValueProperties],
         ) -> Result<ValueProperties, String> {
             self.0.fetch_add(1, Ordering::Relaxed);
@@ -55,7 +57,7 @@ mod tests {
         }
     }
 
-    fn fixture() -> (LogicalPlan, CachedInferProperties, Arc<AtomicUsize>) {
+    fn fixture() -> (ImageGraph, CachedInferProperties, Arc<AtomicUsize>) {
         let source = ImageSource::from_decoded(Arc::new(DecodedImageMemoryDataset::new(vec![
             DecodedSample {
                 image: Tensor::from_vec(vec![1u8, 2, 3], [1, 1, 3], &Device::Cpu).unwrap(),
@@ -64,7 +66,7 @@ mod tests {
         ])));
         let plan = ImagePipeline::from_source(source)
             .normalize(vec![0.5; 3], vec![0.5; 3])
-            .to_logical_plan();
+            .to_graph();
         let calls = Arc::new(AtomicUsize::new(0));
         let pass = CachedInferProperties(Arc::new(CountingVisionInference(calls.clone())));
         (plan, pass, calls)
@@ -76,7 +78,7 @@ mod tests {
         let mut context = OptimizerContext::default();
         pass.run(&mut plan, &mut context).unwrap();
         assert_eq!(calls.load(Ordering::Relaxed), plan.nodes().len());
-        context.set_placement(rivet_plan::PlacementPlan {
+        context.set_placement(crate::pipeline::graph::PlacementPlan {
             revision: Some(plan.revision()),
             ..Default::default()
         });
@@ -99,10 +101,12 @@ mod tests {
         let mut context = OptimizerContext::default();
         pass.run(&mut plan, &mut context).unwrap();
         let previous_calls = calls.load(Ordering::Relaxed);
-        let layout = plan.add_node(LogicalNode::new(
+        let layout = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [plan.root().unwrap()],
-            Some(Arc::new(ImageOp::hwc_to_chw())),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::hwc_to_chw(),
+            )),
         ));
         plan.set_root(layout).unwrap();
         pass.run(&mut plan, &mut context).unwrap();
@@ -130,10 +134,12 @@ mod tests {
         let source = plan.node(normalize).unwrap().inputs().get(0).unwrap();
         plan.replace_node(
             normalize,
-            LogicalNode::new(
+            ImageNode::new(
                 NodeKind::Op,
                 [source],
-                Some(Arc::new(ImageOp::hwc_to_chw())),
+                Some(crate::pipeline::graph::ImagePayload::shared(
+                    ImageOp::hwc_to_chw(),
+                )),
             ),
         )
         .unwrap();
@@ -161,10 +167,12 @@ mod tests {
         let source = plan.node(normalize).unwrap().inputs().get(0).unwrap();
         plan.replace_node(
             normalize,
-            LogicalNode::new(
+            ImageNode::new(
                 NodeKind::Op,
                 [source],
-                Some(Arc::new(ImageOp::convert_image_dtype(DType::I64))),
+                Some(crate::pipeline::graph::ImagePayload::shared(
+                    ImageOp::convert_image_dtype(DType::I64),
+                )),
             ),
         )
         .unwrap();

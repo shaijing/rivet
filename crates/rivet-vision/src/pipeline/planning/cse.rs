@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 
-use rivet_plan::{
-    Diagnostic, LogicalPlan, NodeId, NodeKind, OptimizerContext, OptimizerPass, PassResult,
+use crate::pipeline::graph::{
+    Diagnostic, ImageGraph, NodeId, NodeKind, OptimizerContext, OptimizerPass, PassResult,
 };
 
 use crate::pipeline::op::ImageOp;
@@ -30,7 +30,7 @@ impl OptimizerPass for Cse {
 
     fn run(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         let order = plan
@@ -190,9 +190,8 @@ fn exact_parameters(op: &ImageOp) -> Option<Vec<u64>> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
-    use rivet_plan::LogicalNode;
+    use crate::pipeline::graph::ImageNode;
 
     use super::*;
     use crate::transforms::{
@@ -200,28 +199,28 @@ mod tests {
         ResizeConfig,
     };
 
-    fn add(plan: &mut LogicalPlan, input: NodeId, op: ImageOp) -> NodeId {
-        plan.add_node(LogicalNode::new(NodeKind::Op, [input], Some(Arc::new(op))))
+    fn add(plan: &mut ImageGraph, input: NodeId, op: ImageOp) -> NodeId {
+        plan.add_node(ImageNode::new(
+            NodeKind::Op,
+            [input],
+            Some(crate::pipeline::graph::ImagePayload::shared(op)),
+        ))
     }
 
-    fn join(plan: &mut LogicalPlan, inputs: &[NodeId]) {
-        let root = plan.add_node(LogicalNode::new(
-            NodeKind::Sink,
-            inputs.iter().copied(),
-            None,
-        ));
+    fn join(plan: &mut ImageGraph, inputs: &[NodeId]) {
+        let root = plan.add_node(ImageNode::new(NodeKind::Sink, inputs.iter().copied(), None));
         plan.set_root(root).unwrap();
     }
 
-    fn apply(plan: &mut LogicalPlan) -> PassResult {
+    fn apply(plan: &mut ImageGraph) -> PassResult {
         let result = Cse.run(plan, &mut OptimizerContext::default()).unwrap();
         plan.validate().unwrap();
         result
     }
 
-    fn duplicate_pair(left: ImageOp, right: ImageOp) -> LogicalPlan {
-        let mut plan = LogicalPlan::new();
-        let source = plan.add_node(LogicalNode::new(NodeKind::Source, [], None));
+    fn duplicate_pair(left: ImageOp, right: ImageOp) -> ImageGraph {
+        let mut plan = ImageGraph::new();
+        let source = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
         let a = add(&mut plan, source, left);
         let b = add(&mut plan, source, right);
         join(&mut plan, &[a, b]);
@@ -230,8 +229,8 @@ mod tests {
 
     #[test]
     fn shares_duplicate_decode_resize_and_preserves_ordered_edges() {
-        let mut plan = LogicalPlan::new();
-        let source = plan.add_node(LogicalNode::new(NodeKind::Source, [], None));
+        let mut plan = ImageGraph::new();
+        let source = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
         let a_decode = add(&mut plan, source, ImageOp::Decode(DecodeImageConfig));
         let b_decode = add(&mut plan, source, ImageOp::Decode(DecodeImageConfig));
         let a = add(
@@ -340,8 +339,8 @@ mod tests {
 
     #[test]
     fn random_nodes_and_their_deterministic_successors_are_distinct() {
-        let mut plan = LogicalPlan::new();
-        let source = plan.add_node(LogicalNode::new(NodeKind::Source, [], None));
+        let mut plan = ImageGraph::new();
+        let source = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
         let random = ImageOp::RandomCrop(RandomCropConfig::new(8, 8, 4));
         let a = add(&mut plan, source, random.clone());
         let b = add(&mut plan, source, random);
@@ -353,17 +352,26 @@ mod tests {
 
     #[test]
     fn compaction_preserves_random_operator_identity() {
-        let mut plan = LogicalPlan::new();
-        let source = plan.add_node(LogicalNode::new(NodeKind::Source, [], None));
+        let mut plan = ImageGraph::new();
+        let source = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
         let a = add(&mut plan, source, ImageOp::Decode(DecodeImageConfig));
         let b = add(&mut plan, source, ImageOp::Decode(DecodeImageConfig));
         let random = ImageOp::RandomCrop(RandomCropConfig::new(8, 8, 4));
         let a = plan.add_node(
-            LogicalNode::new(NodeKind::Op, [a], Some(Arc::new(random.clone())))
-                .with_semantic_identity(41),
+            ImageNode::new(
+                NodeKind::Op,
+                [a],
+                Some(crate::pipeline::graph::ImagePayload::shared(random.clone())),
+            )
+            .with_semantic_identity(41),
         );
         let b = plan.add_node(
-            LogicalNode::new(NodeKind::Op, [b], Some(Arc::new(random))).with_semantic_identity(42),
+            ImageNode::new(
+                NodeKind::Op,
+                [b],
+                Some(crate::pipeline::graph::ImagePayload::shared(random)),
+            )
+            .with_semantic_identity(42),
         );
         join(&mut plan, &[a, b]);
         assert!(apply(&mut plan).changed);
@@ -380,13 +388,13 @@ mod tests {
 
     #[test]
     fn distinct_sources_and_unknown_nodes_are_not_shared() {
-        let mut plan = LogicalPlan::new();
-        let a_source = plan.add_node(LogicalNode::new(NodeKind::Source, [], None));
-        let b_source = plan.add_node(LogicalNode::new(NodeKind::Source, [], None));
+        let mut plan = ImageGraph::new();
+        let a_source = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
+        let b_source = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
         let a = add(&mut plan, a_source, ImageOp::Decode(DecodeImageConfig));
         let b = add(&mut plan, b_source, ImageOp::Decode(DecodeImageConfig));
-        let x = plan.add_node(LogicalNode::new(NodeKind::Op, [a_source], None));
-        let y = plan.add_node(LogicalNode::new(NodeKind::Op, [a_source], None));
+        let x = plan.add_node(ImageNode::new(NodeKind::Op, [a_source], None));
+        let y = plan.add_node(ImageNode::new(NodeKind::Op, [a_source], None));
         join(&mut plan, &[a, b, x, y]);
         assert!(!apply(&mut plan).changed);
         assert_eq!(plan.nodes().len(), 7);
@@ -394,8 +402,8 @@ mod tests {
 
     #[test]
     fn serial_identical_operations_are_not_confused_with_siblings() {
-        let mut plan = LogicalPlan::new();
-        let source = plan.add_node(LogicalNode::new(NodeKind::Source, [], None));
+        let mut plan = ImageGraph::new();
+        let source = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
         let op = ImageOp::Normalize(NormalizeConfig::new(vec![0.5], vec![0.5]));
         let a = add(&mut plan, source, op.clone());
         let b = add(&mut plan, a, op);

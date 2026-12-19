@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 use rivet_core::DType;
 
-use crate::physical::{ExecutionLane, MorselResidency, PhysNodeId, PhysicalGraph};
+use crate::physical::{ExecutableGraph, ExecutionLane, MorselResidency, PhysNodeId};
 
 /// Memory constraints declared by a physical kernel capability.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,10 +135,10 @@ impl MemoryPlanner {
     }
 
     /// Build requests from output-size and kernel-memory metadata already
-    /// attached during physical lowering.
+    /// attached when binding the stage.
     pub fn plan_physical(
-        graph: &mut PhysicalGraph,
-    ) -> Result<MemoryPlan, crate::physical::PhysicalGraphError> {
+        graph: &mut ExecutableGraph<()>,
+    ) -> Result<MemoryPlan, crate::physical::ScheduleError> {
         let requests = graph
             .nodes()
             .iter()
@@ -161,9 +161,9 @@ impl MemoryPlanner {
     /// after the previous value's final consumer and only for an identical
     /// reuse class with enough capacity.
     pub fn plan(
-        graph: &mut PhysicalGraph,
+        graph: &mut ExecutableGraph<()>,
         requests: &HashMap<PhysNodeId, MemoryRequest>,
-    ) -> Result<MemoryPlan, crate::physical::PhysicalGraphError> {
+    ) -> Result<MemoryPlan, crate::physical::ScheduleError> {
         graph.validate()?;
         let order = graph.execution_order()?;
         let mut positions = vec![0usize; graph.nodes().len()];

@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use rivet_plan::{
-    AxisOrder, Contiguity, DeviceClass, FusionCandidate, FusionRule, KernelCapabilities,
-    KernelCapability, KernelClass, KernelRequirements, LogicalNode, LogicalPlan, MachineProfile,
-    NodeId, NodeKind, OperatorStage, OptimizerContext, OptimizerPass, PassResult, PlanPlugin,
-    PlanRegistry, PropertyAnnotations, PropertyInference, ValueProperties,
+use crate::pipeline::graph::{
+    AxisOrder, Contiguity, DeviceClass, FusionCandidate, ImageGraph, ImageNode, KernelCapabilities,
+    KernelCapability, KernelClass, KernelRequirements, MachineProfile, NodeId, NodeKind,
+    OperatorStage, OptimizerContext, OptimizerPass, PassResult, PropertyAnnotations,
+    PropertyInference, ValueProperties,
 };
 
 use super::cached_inference::CachedInferProperties as InferProperties;
@@ -21,7 +21,7 @@ use crate::sample::image::ImageAxisOrder;
 
 #[cfg(test)]
 pub(crate) fn optimize_vision_plan(
-    plan: &mut LogicalPlan,
+    plan: &mut ImageGraph,
     workers: usize,
 ) -> Result<OptimizerContext, crate::errors::VisionError> {
     optimize_vision_plan_with_placement(plan, workers).map(|(context, _)| context)
@@ -29,48 +29,49 @@ pub(crate) fn optimize_vision_plan(
 
 #[cfg(test)]
 pub(crate) fn optimize_vision_plan_with_placement(
-    plan: &mut LogicalPlan,
+    plan: &mut ImageGraph,
     workers: usize,
-) -> Result<(OptimizerContext, rivet_plan::PlacementPlan), crate::errors::VisionError> {
+) -> Result<(OptimizerContext, crate::pipeline::graph::PlacementPlan), crate::errors::VisionError> {
     optimize_vision_plan_with_options(plan, workers, ImageOptimizationOptions::default())
 }
 
 pub(crate) fn optimize_vision_plan_with_options(
-    plan: &mut LogicalPlan,
+    plan: &mut ImageGraph,
     workers: usize,
     options: ImageOptimizationOptions,
-) -> Result<(OptimizerContext, rivet_plan::PlacementPlan), crate::errors::VisionError> {
+) -> Result<(OptimizerContext, crate::pipeline::graph::PlacementPlan), crate::errors::VisionError> {
     optimize_vision_plan_impl(plan, workers, options, false, true)
 }
 
 pub(crate) fn optimize_vision_plan_for_execution(
-    plan: &mut LogicalPlan,
+    plan: &mut ImageGraph,
     workers: usize,
     options: ImageOptimizationOptions,
-) -> Result<(OptimizerContext, rivet_plan::PlacementPlan), crate::errors::VisionError> {
+) -> Result<(OptimizerContext, crate::pipeline::graph::PlacementPlan), crate::errors::VisionError> {
     optimize_vision_plan_impl(plan, workers, options, true, false)
 }
 
 fn optimize_vision_plan_impl(
-    plan: &mut LogicalPlan,
+    plan: &mut ImageGraph,
     workers: usize,
     options: ImageOptimizationOptions,
     prepare_execution: bool,
     collect_placement_explain: bool,
-) -> Result<(OptimizerContext, rivet_plan::PlacementPlan), crate::errors::VisionError> {
+) -> Result<(OptimizerContext, crate::pipeline::graph::PlacementPlan), crate::errors::VisionError> {
     let machine = vision_machine_profile(workers);
-    let mut registry = PlanRegistry::default();
-    registry.register_plugin(&VisionPlanPlugin {
+    let passes = ImagePasses {
         workers,
         machine: machine.clone(),
         options,
         prepare_execution,
         collect_placement_explain,
-    });
-    let (mut context, _) = rivet_plan::optimize_with_options(
+    }
+    .build();
+    let mut context = crate::pipeline::graph::optimize(
         plan,
-        &registry,
-        rivet_plan::OptimizerOptions {
+        &passes,
+        &VisionPropertyInference::new(workers),
+        crate::pipeline::graph::OptimizerOptions {
             record_snapshots: options.record_snapshots,
         },
     )
@@ -109,7 +110,7 @@ impl crate::pipeline::builder::ImagePipeline {
         for config in &self.batch_mixing {
             config.validate()?;
         }
-        let mut plan = self.to_logical_plan();
+        let mut plan = self.to_graph();
         super::logical::assign_missing_random_identities(&mut plan)?;
         let original = plan
             .explain()
@@ -158,17 +159,22 @@ impl crate::pipeline::builder::ImagePipeline {
         // A backend's registered capabilities describe what could execute on
         // that device; they do not opt a pipeline into device execution.
         machine.available_devices = vec![DeviceClass::Cpu];
-        let mut plan = self.to_logical_plan();
-        let mut registry = PlanRegistry::default();
-        registry.register_plugin(&VisionPlanPlugin {
+        let mut plan = self.to_graph();
+        let passes = ImagePasses {
             workers: self.runtime.num_workers,
             machine,
             options: ImageOptimizationOptions::default(),
             prepare_execution: false,
             collect_placement_explain: true,
-        });
-        let (context, _) = rivet_plan::optimize(&mut plan, &registry)
-            .map_err(|error| invalid_pipeline(format!("logical optimizer failed: {error}")))?;
+        }
+        .build();
+        let context = crate::pipeline::graph::optimize(
+            &mut plan,
+            &passes,
+            &VisionPropertyInference::new(self.runtime.num_workers),
+            Default::default(),
+        )
+        .map_err(|error| invalid_pipeline(format!("logical optimizer failed: {error}")))?;
         let mut explanation = context
             .diagnostics
             .iter()
@@ -190,24 +196,15 @@ impl crate::pipeline::builder::ImagePipeline {
     }
 }
 
-struct VisionPlanPlugin {
+struct ImagePasses {
     workers: usize,
     machine: MachineProfile,
     options: ImageOptimizationOptions,
     prepare_execution: bool,
     collect_placement_explain: bool,
 }
-impl PlanPlugin for VisionPlanPlugin {
-    fn name(&self) -> &'static str {
-        "vision"
-    }
-    fn domain_id(&self) -> Option<rivet_plan::DomainId> {
-        Some(crate::VISION_DOMAIN_ID)
-    }
-    fn property_inference(&self) -> Option<Arc<dyn PropertyInference>> {
-        Some(Arc::new(VisionPropertyInference::new(self.workers)))
-    }
-    fn optimizer_passes(&self) -> Vec<Arc<dyn OptimizerPass>> {
+impl ImagePasses {
+    fn build(&self) -> Vec<Arc<dyn OptimizerPass>> {
         let inference: Arc<dyn PropertyInference> =
             Arc::new(VisionPropertyInference::new(self.workers));
         let mut passes: Vec<Arc<dyn OptimizerPass>> = vec![
@@ -266,9 +263,6 @@ impl PlanPlugin for VisionPlanPlugin {
         passes.extend(physical_passes);
         passes
     }
-    fn fusion_rules(&self) -> Vec<Arc<dyn FusionRule>> {
-        vec![Arc::new(NormalizeLayoutFusion)]
-    }
 }
 
 struct EliminateDeadNodes;
@@ -278,7 +272,7 @@ impl OptimizerPass for EliminateDeadNodes {
     }
     fn run(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         let mapping = plan
@@ -312,7 +306,7 @@ impl OptimizerPass for SemanticRewrite {
     }
     fn run(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         let mut changed = false;
@@ -327,7 +321,7 @@ impl OptimizerPass for SemanticRewrite {
                 if input_properties.is_some_and(|properties| is_identity_crop(crop, properties)) {
                     plan.redirect_uses(id, input_id)
                         .map_err(|error| error.to_string())?;
-                    context.diagnostics.push(rivet_plan::Diagnostic {
+                    context.diagnostics.push(crate::pipeline::graph::Diagnostic {
                         code: "rewrite.identity-crop",
                         message: format!(
                             "removed full-image crop at node %{} using known input shape; values, layout, dtype, and randomness are unchanged",
@@ -349,17 +343,22 @@ impl OptimizerPass for SemanticRewrite {
             // the only changed property for this operation; shape, layout,
             // ordering, randomness, and values are unchanged.
             let target_dtype = match config.dtype {
-                rivet_core::DType::U8 => rivet_plan::DataType::U8,
-                rivet_core::DType::F32 => rivet_plan::DataType::F32,
+                rivet_core::DType::U8 => crate::pipeline::graph::DataType::U8,
+                rivet_core::DType::F32 => crate::pipeline::graph::DataType::F32,
                 _ => continue,
             };
             if input_properties.dtype == Some(target_dtype) {
                 plan.redirect_uses(id, input_id)
                     .map_err(|error| error.to_string())?;
-                context.diagnostics.push(rivet_plan::Diagnostic {
-                    code: "rewrite.identity-dtype",
-                    message: format!("removed identity ConvertImageDtype at node %{}", id.index()),
-                });
+                context
+                    .diagnostics
+                    .push(crate::pipeline::graph::Diagnostic {
+                        code: "rewrite.identity-dtype",
+                        message: format!(
+                            "removed identity ConvertImageDtype at node %{}",
+                            id.index()
+                        ),
+                    });
                 changed = true;
                 continue;
             }
@@ -369,7 +368,7 @@ impl OptimizerPass for SemanticRewrite {
             // Require the conversion to feed only this Normalize so bypassing
             // it cannot alter a sibling consumer that expects F32 values.
             if config.dtype != rivet_core::DType::F32
-                || input_properties.dtype != Some(rivet_plan::DataType::U8)
+                || input_properties.dtype != Some(crate::pipeline::graph::DataType::U8)
             {
                 continue;
             }
@@ -394,7 +393,7 @@ impl OptimizerPass for SemanticRewrite {
             }
             plan.redirect_uses(id, input_id)
                 .map_err(|error| error.to_string())?;
-            context.diagnostics.push(rivet_plan::Diagnostic {
+            context.diagnostics.push(crate::pipeline::graph::Diagnostic {
                 code: "rewrite.dtype-late-promotion",
                 message: format!(
                     "bypassed U8->F32 conversion at node %{} before Normalize with explicit float reassociation permission; preserves HWC/CHW order but may change low floating-point bits",
@@ -416,15 +415,12 @@ impl OptimizerPass for SemanticRewrite {
 
 struct Canonicalize;
 impl OptimizerPass for Canonicalize {
-    fn stage(&self) -> rivet_plan::OptimizerStage {
-        rivet_plan::OptimizerStage::Canonicalization
-    }
     fn name(&self) -> &'static str {
         "canonicalization"
     }
     fn run(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         let mapping = plan.canonicalize().map_err(|error| error.to_string())?;
@@ -454,7 +450,7 @@ impl OptimizerPass for EliminateIdentityLayout {
     }
     fn run(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         let order = plan.preorder().map_err(|error| error.to_string())?;
@@ -472,10 +468,12 @@ impl OptimizerPass for EliminateIdentityLayout {
             if same_order {
                 plan.redirect_uses(id, input)
                     .map_err(|error| error.to_string())?;
-                context.diagnostics.push(rivet_plan::Diagnostic {
-                    code: "rewrite.identity-layout",
-                    message: format!("removed redundant Layout at node %{}", id.index()),
-                });
+                context
+                    .diagnostics
+                    .push(crate::pipeline::graph::Diagnostic {
+                        code: "rewrite.identity-layout",
+                        message: format!("removed redundant Layout at node %{}", id.index()),
+                    });
                 changed = true;
             }
         }
@@ -505,7 +503,7 @@ impl OptimizerPass for IndexSourcePushdown {
     }
     fn run(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         let order = plan
@@ -513,8 +511,10 @@ impl OptimizerPass for IndexSourcePushdown {
             .map_err(|error| error.to_string())?;
         // Maintain consumer edges through adjacent swaps instead of traversing
         // the entire graph again to decide whether each producer is shared.
-        let mut consumers =
-            std::collections::HashMap::<rivet_plan::NodeId, Vec<rivet_plan::NodeId>>::new();
+        let mut consumers = std::collections::HashMap::<
+            crate::pipeline::graph::NodeId,
+            Vec<crate::pipeline::graph::NodeId>,
+        >::new();
         for &consumer in &order {
             for input in plan
                 .node(consumer)
@@ -570,7 +570,7 @@ impl OptimizerPass for IndexSourcePushdown {
                     }
                 };
                 if let Some(reason) = rejection {
-                    let diagnostic = rivet_plan::Diagnostic {
+                    let diagnostic = crate::pipeline::graph::Diagnostic {
                         code: "rewrite.index-pushdown-blocked",
                         message: format!(
                             "retained index %{} after %{}: {reason}",
@@ -660,7 +660,7 @@ impl OptimizerPass for IndexSourcePushdown {
             );
         } else if index_count > 0 {
             // Keep an explanation for plans already built with a source prefix.
-            let diagnostic = rivet_plan::Diagnostic {
+            let diagnostic = crate::pipeline::graph::Diagnostic {
                 code: "rewrite.index-source-prefix",
                 message: format!(
                     "{index_count} index operation(s) retain declared order; only a contiguous source prefix is eligible for sampler lowering"
@@ -695,7 +695,10 @@ fn is_identity_crop(op: &ImageOp, properties: &ValueProperties) -> bool {
         Some(ImageAxisOrder::Chw) => (dims[1], dims[2]),
         None => return false,
     };
-    let (rivet_plan::ShapeDim::Known(height), rivet_plan::ShapeDim::Known(width)) = spatial_dims
+    let (
+        crate::pipeline::graph::ShapeDim::Known(height),
+        crate::pipeline::graph::ShapeDim::Known(width),
+    ) = spatial_dims
     else {
         return false;
     };
@@ -713,8 +716,7 @@ fn is_identity_crop(op: &ImageOp, properties: &ValueProperties) -> bool {
     }
 }
 
-/// The marker pass establishes the required ordering point. Registered domain
-/// rules are invoked by rivet-plan immediately after this pass.
+/// Discover normalize-layout fusions after property inference.
 struct FusionDiscovery;
 impl OptimizerPass for FusionDiscovery {
     fn requires_properties(&self) -> bool {
@@ -728,21 +730,21 @@ impl OptimizerPass for FusionDiscovery {
     }
     fn run(
         &self,
-        _plan: &mut LogicalPlan,
+        _plan: &mut ImageGraph,
         _context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         Ok(PassResult::unchanged())
     }
 }
 
-struct NormalizeLayoutFusion;
-impl FusionRule for NormalizeLayoutFusion {
-    fn name(&self) -> &'static str {
+pub(crate) struct NormalizeLayoutFusion;
+impl NormalizeLayoutFusion {
+    pub(crate) fn name(&self) -> &'static str {
         "normalize-layout"
     }
-    fn discover(
+    pub(crate) fn discover(
         &self,
-        plan: &LogicalPlan,
+        plan: &ImageGraph,
         annotations: &PropertyAnnotations,
     ) -> Result<Vec<FusionCandidate>, String> {
         let mut candidates = Vec::new();
@@ -784,7 +786,7 @@ impl FusionRule for NormalizeLayoutFusion {
                 let legal = safe_to_fuse
                     && !shared_normalize
                     && props.is_some_and(|p| {
-                        p.dtype == Some(rivet_plan::DataType::U8)
+                        p.dtype == Some(crate::pipeline::graph::DataType::U8)
                             && axis_order(p) == Some(ImageAxisOrder::Hwc)
                             && layout_config.axis_order == ImageAxisOrder::Chw
                     });
@@ -845,7 +847,7 @@ impl FusionRule for NormalizeLayoutFusion {
                         let input_id = flip.inputs().get(0);
                         let props = input_id.and_then(|input| annotations.get(input));
                         let semantic_commute = props.is_some_and(|p| {
-                            p.dtype == Some(rivet_plan::DataType::U8)
+                            p.dtype == Some(crate::pipeline::graph::DataType::U8)
                                 && axis_order(p) == Some(ImageAxisOrder::Hwc)
                         });
                         let mut candidate = FusionCandidate::new(
@@ -870,13 +872,9 @@ impl FusionRule for NormalizeLayoutFusion {
         Ok(candidates)
     }
 
-    fn priority(&self) -> i32 {
-        100
-    }
-
-    fn validate(
+    pub(crate) fn validate(
         &self,
-        plan: &LogicalPlan,
+        plan: &ImageGraph,
         candidate: &FusionCandidate,
         annotations: &PropertyAnnotations,
     ) -> Result<(), String> {
@@ -893,9 +891,9 @@ impl FusionRule for NormalizeLayoutFusion {
         Ok(())
     }
 
-    fn apply(
+    pub(crate) fn apply(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         candidate: &FusionCandidate,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
@@ -922,13 +920,15 @@ impl FusionRule for NormalizeLayoutFusion {
             ImageOp::Normalize(normalize.clone()),
             ImageOp::Layout(*layout),
         ];
-        let fused = plan.add_node(LogicalNode::new(
+        let fused = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [input],
-            Some(Arc::new(FusionGroupPayload {
-                name: "NormalizeToChw",
-                ops,
-            })),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                FusionGroupPayload {
+                    name: "NormalizeToChw",
+                    ops,
+                },
+            )),
         ));
         plan.redirect_uses(*layout_id, fused)
             .map_err(|error| error.to_string())?;
@@ -948,7 +948,7 @@ impl FusionRule for NormalizeLayoutFusion {
 /// Selection currently executes only as a contiguous, unbranched source
 /// prefix. Keep residual selections in the IR and report the unsupported
 /// runtime capability before placement emits an unrelated kernel error.
-fn validate_source_index_prefix(plan: &LogicalPlan) -> Result<(), String> {
+fn validate_source_index_prefix(plan: &ImageGraph) -> Result<(), String> {
     for id in plan
         .topological_order()
         .map_err(|error| error.to_string())?
@@ -989,9 +989,6 @@ struct PrepareExecution {
     workers: usize,
 }
 impl OptimizerPass for PrepareExecution {
-    fn stage(&self) -> rivet_plan::OptimizerStage {
-        rivet_plan::OptimizerStage::ExecutionPreparation
-    }
     fn requires_properties(&self) -> bool {
         true
     }
@@ -1003,7 +1000,7 @@ impl OptimizerPass for PrepareExecution {
     }
     fn run(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         if crate::pipeline::execution::fuse_terminal_tensor_conversion(
@@ -1053,7 +1050,7 @@ impl OptimizerPass for PlacementBoundary {
     }
     fn run(
         &self,
-        plan: &mut LogicalPlan,
+        plan: &mut ImageGraph,
         context: &mut OptimizerContext,
     ) -> Result<PassResult, String> {
         validate_source_index_prefix(plan)?;
@@ -1067,9 +1064,13 @@ impl OptimizerPass for PlacementBoundary {
             )
             .map_err(|error| error.to_string())?;
         }
-        let placement =
-            rivet_plan::place(plan, context.annotations(), &capabilities, &self.machine)
-                .map_err(|error| error.to_string())?;
+        let placement = crate::pipeline::graph::place(
+            plan,
+            context.annotations(),
+            &capabilities,
+            &self.machine,
+        )
+        .map_err(|error| error.to_string())?;
         if !self.collect_explain {
             context.set_placement(placement);
             return Ok(PassResult::unchanged());
@@ -1103,7 +1104,7 @@ impl OptimizerPass for PlacementBoundary {
 }
 
 pub(super) fn vision_kernel_capabilities() -> KernelCapabilities {
-    use rivet_plan::NodeKind;
+    use crate::pipeline::graph::NodeKind;
 
     let mut caps = KernelCapabilities::default();
     let cpu = DeviceClass::Cpu;
@@ -1134,7 +1135,7 @@ pub(super) fn vision_kernel_capabilities() -> KernelCapabilities {
             alignment_bytes: cpu_alignment,
             contiguity,
             temporary_bytes: 0,
-            cost_hint: rivet_plan::KernelCostHint::default(),
+            cost_hint: crate::pipeline::graph::KernelCostHint::default(),
             in_place,
             parallel,
         });
@@ -1223,16 +1224,16 @@ pub(super) fn vision_kernel_capabilities() -> KernelCapabilities {
         device: cpu,
         class: KernelClass::Fused,
         requirements: KernelRequirements {
-            input_representation: Some(rivet_plan::Representation::Image),
-            input_dtype: Some(rivet_plan::DataType::U8),
+            input_representation: Some(crate::pipeline::graph::Representation::Image),
+            input_dtype: Some(crate::pipeline::graph::DataType::U8),
             input_axis_order: Some(AxisOrder::Hwc),
-            input_granularity: Some(rivet_plan::ValueGranularity::Sample),
-            input_residency: Some(rivet_plan::Residency::Host),
-            output_representation: Some(rivet_plan::Representation::Image),
-            output_dtype: Some(rivet_plan::DataType::F32),
+            input_granularity: Some(crate::pipeline::graph::ValueGranularity::Sample),
+            input_residency: Some(crate::pipeline::graph::Residency::Host),
+            output_representation: Some(crate::pipeline::graph::Representation::Image),
+            output_dtype: Some(crate::pipeline::graph::DataType::F32),
             output_axis_order: Some(AxisOrder::Chw),
-            output_granularity: Some(rivet_plan::ValueGranularity::Sample),
-            output_residency: Some(rivet_plan::Residency::Host),
+            output_granularity: Some(crate::pipeline::graph::ValueGranularity::Sample),
+            output_residency: Some(crate::pipeline::graph::Residency::Host),
             // Logical fusion preserves values; the physical implementation
             // chooses between a contiguous writer and a layout view.
             output_stage: Some(OperatorStage::Sample),
@@ -1242,7 +1243,7 @@ pub(super) fn vision_kernel_capabilities() -> KernelCapabilities {
         alignment_bytes: cpu_alignment,
         contiguity: Contiguity::Contiguous,
         temporary_bytes: 0,
-        cost_hint: rivet_plan::KernelCostHint::default(),
+        cost_hint: crate::pipeline::graph::KernelCostHint::default(),
         in_place: false,
         parallel: false,
     });
@@ -1252,8 +1253,10 @@ pub(super) fn vision_kernel_capabilities() -> KernelCapabilities {
         .expect("registered CPU fusion")
         .clone();
     batch_fused.name = "vision::NormalizeToChw-cpu-BatchFused".to_owned();
-    batch_fused.requirements.input_granularity = Some(rivet_plan::ValueGranularity::Batch);
-    batch_fused.requirements.output_granularity = Some(rivet_plan::ValueGranularity::Batch);
+    batch_fused.requirements.input_granularity =
+        Some(crate::pipeline::graph::ValueGranularity::Batch);
+    batch_fused.requirements.output_granularity =
+        Some(crate::pipeline::graph::ValueGranularity::Batch);
     batch_fused.requirements.input_axis_order = Some(AxisOrder::Nhwc);
     batch_fused.requirements.output_axis_order = Some(AxisOrder::Nchw);
     batch_fused.requirements.output_stage = Some(OperatorStage::Batch);
@@ -1264,29 +1267,35 @@ pub(super) fn vision_kernel_capabilities() -> KernelCapabilities {
 #[cfg(test)]
 mod device_cut_tests {
     use super::*;
+    use crate::pipeline::graph::{DeviceCut, DeviceTarget, ImageNode};
     use crate::pipeline::op::ImageOp;
-    use rivet_plan::{DeviceCut, DeviceTarget, LogicalNode};
 
     #[test]
     fn normalize_layout_fusion_does_not_cross_a_device_cut() {
-        let mut plan = LogicalPlan::new();
-        let source = plan.add_node(LogicalNode::new(NodeKind::Source, [], None));
-        let normalize = plan.add_node(LogicalNode::new(
+        let mut plan = ImageGraph::new();
+        let source = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
+        let normalize = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [source],
-            Some(Arc::new(ImageOp::normalize(vec![0.5; 3], vec![0.5; 3]))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::normalize(vec![0.5; 3], vec![0.5; 3]),
+            )),
         ));
-        let cut = plan.add_node(LogicalNode::new(
+        let cut = plan.add_node(ImageNode::new(
             NodeKind::DeviceCut,
             [normalize],
-            Some(Arc::new(DeviceCut::new(DeviceTarget::metal(0)))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                DeviceCut::new(DeviceTarget::metal(0)),
+            )),
         ));
-        let layout = plan.add_node(LogicalNode::new(
+        let layout = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [cut],
-            Some(Arc::new(ImageOp::hwc_to_chw())),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::hwc_to_chw(),
+            )),
         ));
-        let sink = plan.add_node(LogicalNode::new(NodeKind::Sink, [layout], None));
+        let sink = plan.add_node(ImageNode::new(NodeKind::Sink, [layout], None));
         plan.set_root(sink).unwrap();
 
         let candidates = NormalizeLayoutFusion
@@ -1315,16 +1324,16 @@ mod index_pushdown_tests {
         }
     }
 
-    fn source(plan: &mut LogicalPlan) -> rivet_plan::NodeId {
-        plan.add_node(LogicalNode::new(
+    fn source(plan: &mut ImageGraph) -> crate::pipeline::graph::NodeId {
+        plan.add_node(ImageNode::new(
             NodeKind::Source,
             [],
-            Some(Arc::new(SourceOp::new(ImageSource::from_decoded(
-                Arc::new(UnreadDataset),
-            )))),
+            Some(crate::pipeline::graph::ImagePayload::shared(SourceOp::new(
+                ImageSource::from_decoded(Arc::new(UnreadDataset)),
+            ))),
         ))
     }
-    fn inferred_context(plan: &LogicalPlan) -> OptimizerContext {
+    fn inferred_context(plan: &ImageGraph) -> OptimizerContext {
         let mut context = OptimizerContext::default();
         context.set_annotations(
             plan.infer_properties(&VisionPropertyInference::new(0))
@@ -1335,35 +1344,45 @@ mod index_pushdown_tests {
 
     #[test]
     fn adjacent_rewrites_preserve_both_sequences_and_random_identity() {
-        let mut plan = LogicalPlan::new();
+        let mut plan = ImageGraph::new();
         let source = source(&mut plan);
         let crop = plan.add_node(
-            LogicalNode::new(
+            ImageNode::new(
                 NodeKind::Op,
                 [source],
-                Some(Arc::new(ImageOp::random_crop(2, 2, 4))),
+                Some(crate::pipeline::graph::ImagePayload::shared(
+                    ImageOp::random_crop(2, 2, 4),
+                )),
             )
             .with_semantic_identity(44),
         );
-        let normalize = plan.add_node(LogicalNode::new(
+        let normalize = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [crop],
-            Some(Arc::new(ImageOp::normalize(vec![0.5; 3], vec![0.5; 3]))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::normalize(vec![0.5; 3], vec![0.5; 3]),
+            )),
         ));
-        let take = plan.add_node(LogicalNode::new(
+        let take = plan.add_node(ImageNode::new(
             NodeKind::Index,
             [normalize],
-            Some(Arc::new(IndexOp::Take { count: 4 })),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                IndexOp::Take { count: 4 },
+            )),
         ));
-        let shuffle = plan.add_node(LogicalNode::new(
+        let shuffle = plan.add_node(ImageNode::new(
             NodeKind::Index,
             [take],
-            Some(Arc::new(IndexOp::Shuffle { seed: 11 })),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                IndexOp::Shuffle { seed: 11 },
+            )),
         ));
-        let batch = plan.add_node(LogicalNode::new(
+        let batch = plan.add_node(ImageNode::new(
             NodeKind::Batch,
             [shuffle],
-            Some(Arc::new(crate::pipeline::op::BatchConfig::new(4, false))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                crate::pipeline::op::BatchConfig::new(4, false),
+            )),
         ));
         plan.set_root(batch).unwrap();
         let mut context = inferred_context(&plan);
@@ -1381,17 +1400,21 @@ mod index_pushdown_tests {
 
     #[test]
     fn random_operation_without_stable_identity_stops_selection() {
-        let mut plan = LogicalPlan::new();
+        let mut plan = ImageGraph::new();
         let source = source(&mut plan);
-        let crop = plan.add_node(LogicalNode::new(
+        let crop = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [source],
-            Some(Arc::new(ImageOp::random_crop(2, 2, 4))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::random_crop(2, 2, 4),
+            )),
         ));
-        let take = plan.add_node(LogicalNode::new(
+        let take = plan.add_node(ImageNode::new(
             NodeKind::Index,
             [crop],
-            Some(Arc::new(IndexOp::Take { count: 4 })),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                IndexOp::Take { count: 4 },
+            )),
         ));
         plan.set_root(take).unwrap();
         let mut context = inferred_context(&plan);
@@ -1412,22 +1435,28 @@ mod index_pushdown_tests {
 
     #[test]
     fn shared_transform_and_batch_are_pushdown_barriers() {
-        let mut plan = LogicalPlan::new();
+        let mut plan = ImageGraph::new();
         let source = source(&mut plan);
-        let image = plan.add_node(LogicalNode::new(
+        let image = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [source],
-            Some(Arc::new(ImageOp::invert())),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::invert(),
+            )),
         ));
-        let take = plan.add_node(LogicalNode::new(
+        let take = plan.add_node(ImageNode::new(
             NodeKind::Index,
             [image],
-            Some(Arc::new(IndexOp::Take { count: 4 })),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                IndexOp::Take { count: 4 },
+            )),
         ));
-        let join = plan.add_node(LogicalNode::new(
+        let join = plan.add_node(ImageNode::new(
             NodeKind::Op,
             [take, image],
-            Some(Arc::new(crate::pipeline::ImageConcat { axis: 2 })),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                crate::pipeline::ImageConcat { axis: 2 },
+            )),
         ));
         plan.set_root(join).unwrap();
         let mut context = inferred_context(&plan);
@@ -1443,15 +1472,19 @@ mod index_pushdown_tests {
                 .iter()
                 .any(|diagnostic| diagnostic.message.contains("shared operation"))
         );
-        let batch = plan.add_node(LogicalNode::new(
+        let batch = plan.add_node(ImageNode::new(
             NodeKind::Batch,
             [image],
-            Some(Arc::new(crate::pipeline::op::BatchConfig::new(4, false))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                crate::pipeline::op::BatchConfig::new(4, false),
+            )),
         ));
-        let take_batch = plan.add_node(LogicalNode::new(
+        let take_batch = plan.add_node(ImageNode::new(
             NodeKind::Index,
             [batch],
-            Some(Arc::new(IndexOp::Take { count: 1 })),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                IndexOp::Take { count: 1 },
+            )),
         ));
         plan.set_root(take_batch).unwrap();
         let mut context = inferred_context(&plan);
@@ -1466,13 +1499,15 @@ mod index_pushdown_tests {
 
     #[test]
     fn unknown_unary_payload_is_not_inferred_to_be_pure() {
-        let mut plan = LogicalPlan::new();
+        let mut plan = ImageGraph::new();
         let source = source(&mut plan);
-        let unknown = plan.add_node(LogicalNode::new(NodeKind::Op, [source], None));
-        let take = plan.add_node(LogicalNode::new(
+        let unknown = plan.add_node(ImageNode::new(NodeKind::Op, [source], None));
+        let take = plan.add_node(ImageNode::new(
             NodeKind::Index,
             [unknown],
-            Some(Arc::new(IndexOp::Take { count: 4 })),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                IndexOp::Take { count: 4 },
+            )),
         ));
         plan.set_root(take).unwrap();
         let mut context = OptimizerContext::default();

@@ -1,11 +1,11 @@
 //! Vision-specific value-property inference and validation.
 
-use rivet_core::DType as CoreDType;
-use rivet_plan::{
-    AxisOrder, Contiguity, DataType, DeviceCut, DomainPropertiesValue, LogicalNode, NodeKind,
+use crate::pipeline::graph::{
+    AxisOrder, Contiguity, DataType, DeviceCut, DomainPropertiesValue, ImageNode, NodeKind,
     OperatorProperties, OperatorStage, PropertyInference, Representation, Residency, ShapeDim,
     ValueGranularity, ValueProperties, ValueShape,
 };
+use rivet_core::DType as CoreDType;
 
 use super::logical::FusionGroupPayload;
 use crate::errors::{RivetResult, invalid_pipeline};
@@ -44,13 +44,9 @@ impl Default for VisionPropertyInference {
 }
 
 impl PropertyInference for VisionPropertyInference {
-    fn domain_id(&self) -> Option<rivet_plan::DomainId> {
-        Some(crate::VISION_DOMAIN_ID)
-    }
-
     fn infer_node(
         &self,
-        node: &LogicalNode,
+        node: &ImageNode,
         inputs: &[ValueProperties],
     ) -> Result<ValueProperties, String> {
         if node.kind() == NodeKind::Source && !inputs.is_empty() {
@@ -69,7 +65,7 @@ impl PropertyInference for VisionPropertyInference {
             }
             NodeKind::Op => {
                 if let Some(concat) = node.payload_as::<crate::pipeline::ImageConcat>() {
-                    return rivet_plan::DomainOp::infer_properties(concat, inputs);
+                    return crate::pipeline::graph::DomainOp::infer_properties(concat, inputs);
                 }
                 let input = single_input(inputs, node.kind())?;
                 // Property inference describes operator semantics independently
@@ -144,7 +140,7 @@ pub(crate) fn properties_from_state(state: PipelineImageState) -> ValuePropertie
             contiguity: Some(Contiguity::Contiguous),
             residency: Some(Residency::Host),
             granularity: Some(ValueGranularity::Sample),
-            mutability: Some(rivet_plan::Mutability::Immutable),
+            mutability: Some(crate::pipeline::graph::Mutability::Immutable),
             operator: Some(OperatorProperties {
                 stage: OperatorStage::Source,
                 sample_stage_has_work: false,
@@ -936,7 +932,7 @@ pub(crate) fn infer_image_op(
         }
         ImageOp::LinearTransformation(_) => {
             require_u8_or_f32_decoded(input_state, op.name())?;
-            if input.dtype != Some(rivet_plan::DataType::F32) {
+            if input.dtype != Some(crate::pipeline::graph::DataType::F32) {
                 return Err(crate::errors::invalid_argument(
                     "LinearTransformation requires float32 input",
                 ));
@@ -1105,7 +1101,7 @@ pub(crate) fn infer_image_op(
                 ));
             }
             Decoded { axis_order, .. } => {
-                output.dtype = Some(rivet_plan::DataType::F32);
+                output.dtype = Some(crate::pipeline::graph::DataType::F32);
                 output.axis_order = Some(axis_property(axis_order));
                 output.contiguity = Some(Contiguity::Contiguous);
             }
@@ -1129,7 +1125,7 @@ pub(crate) fn infer_image_op(
     output.representation = Some(Representation::Image);
     output.granularity = input.granularity;
     output.residency = input.residency.clone().or(Some(Residency::Host));
-    output.mutability = Some(rivet_plan::Mutability::Immutable);
+    output.mutability = Some(crate::pipeline::graph::Mutability::Immutable);
     let noop_layout = matches!(op, ImageOp::Layout(config)
         if image_axis(input.axis_order.as_ref()) == Some(config.axis_order));
     output.operator = Some(if noop_layout {
@@ -1349,7 +1345,7 @@ fn image_properties(
         contiguity: Some(contiguity),
         residency: Some(Residency::Host),
         granularity: Some(ValueGranularity::Sample),
-        mutability: Some(rivet_plan::Mutability::Immutable),
+        mutability: Some(crate::pipeline::graph::Mutability::Immutable),
         operator: Some(OperatorProperties {
             stage: OperatorStage::Source,
             sample_stage_has_work: false,
@@ -1552,7 +1548,7 @@ fn merge_contiguity(a: Option<Contiguity>, b: Option<Contiguity>) -> Option<Cont
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rivet_plan::{DeviceClass, Mutability};
+    use crate::pipeline::graph::{DeviceClass, Mutability};
 
     fn decoded_properties(dtype: DataType) -> ValueProperties {
         image_properties(
@@ -1593,7 +1589,7 @@ mod tests {
         let input = decoded_properties(DataType::U8);
         let cropped = infer_image_op(&ImageOp::five_crop(2, 2), &input).unwrap();
         let single = infer_image_op(&ImageOp::crop(0, 0, 2, 2), &input).unwrap();
-        let err = rivet_plan::DomainOp::infer_properties(
+        let err = crate::pipeline::graph::DomainOp::infer_properties(
             &crate::pipeline::ImageConcat { axis: 2 },
             &[cropped, single],
         )
@@ -1682,13 +1678,12 @@ mod tests {
             &decoded_properties(DataType::U8),
         )
         .unwrap();
-        let node = LogicalNode::new(
+        let node = ImageNode::new(
             NodeKind::Op,
             [],
-            Some(std::sync::Arc::new(ImageOp::normalize(
-                vec![0.5; 3],
-                vec![0.5; 3],
-            ))),
+            Some(crate::pipeline::graph::ImagePayload::shared(
+                ImageOp::normalize(vec![0.5; 3], vec![0.5; 3]),
+            )),
         );
         let inline = VisionPropertyInference::new(0)
             .infer_node(&node, &[input.clone()])

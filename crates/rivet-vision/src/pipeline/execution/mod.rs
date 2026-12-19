@@ -1,4 +1,4 @@
-//! Physical lowering and execution graph for compiled image pipelines.
+//! Operator binding and runtime scheduling for image pipelines.
 
 mod compile;
 mod physical;

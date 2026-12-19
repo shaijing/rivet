@@ -1,8 +1,4 @@
-//! Domain-neutral physical graph and morsel execution protocol.
-//!
-//! Logical plans describe semantic operations. This module lowers their
-//! topology to executable physical nodes without putting backend handles in
-//! `rivet-plan`.
+//! Morsel execution and scheduling for stages bound by data pipelines.
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -13,12 +9,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rivet_core::{DType, Tensor};
-use rivet_plan::{DeviceClass, LogicalNode, LogicalPlan, NodeId, PlanError, ValueGranularity};
+use rivet_plan::{DeviceClass, NodeId, ValueGranularity};
 
 use crate::memory::KernelMemoryRequirements;
 use crate::runtime::{RuntimeError, RuntimeResult};
 
-/// Stable index into a [`PhysicalGraph`].
+/// Stable index into a [`ExecutableGraph`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PhysNodeId(usize);
 
@@ -227,9 +223,7 @@ pub enum PhysicalStorageEffect {
     Transfer,
 }
 
-/// Output for one logical node during lowering. A lowerer may fuse multiple
-/// logical nodes in a later extension; the initial contract maps one logical
-/// node to one physical node.
+/// A bound operator and the resources it needs at runtime.
 pub struct PhysicalNodeSpec {
     pub kind: PhysicalNodeKind,
     pub lane: ExecutionLane,
@@ -308,16 +302,6 @@ impl PhysicalNodeSpec {
     }
 }
 
-/// Contract for domain-owned LogicalPlan → PhysicalGraph lowering.
-pub trait PhysicalLowering {
-    fn lower_node(
-        &self,
-        logical_id: NodeId,
-        logical_node: &LogicalNode,
-        physical_inputs: &[PhysNodeId],
-    ) -> RuntimeResult<PhysicalNodeSpec>;
-}
-
 #[derive(Clone)]
 pub struct PhysicalNode {
     pub id: PhysNodeId,
@@ -367,7 +351,7 @@ pub struct PhysicalNodeExplanation {
 
 impl fmt::Display for PhysicalExplanation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "PhysicalGraph(root=p{})", self.root.index())?;
+        writeln!(f, "ExecutableGraph(root=p{})", self.root.index())?;
         for node in &self.nodes {
             let inputs = node
                 .inputs
@@ -450,7 +434,7 @@ impl fmt::Debug for PhysicalNode {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum PhysicalGraphError {
+pub enum ScheduleError {
     #[error("DAG execution cancelled")]
     Cancelled,
     #[error(
@@ -467,8 +451,7 @@ pub enum PhysicalGraphError {
         #[source]
         source: crate::memory::MemoryAccountingError,
     },
-    #[error(transparent)]
-    Logical(#[from] PlanError),
+
     #[error("physical graph has no root")]
     MissingRoot,
     #[error("physical node id {0} is outside the graph")]
@@ -481,16 +464,16 @@ pub enum PhysicalGraphError {
     Operator(#[from] RuntimeError),
 }
 
-/// Owned physical graph. `last_use_count` is computed when validating or
-/// lowering the graph and can drive buffer release decisions in later stages.
+/// A runtime schedule. Only unfinished schedules allow structural changes.
 #[derive(Clone, Default)]
-pub struct PhysicalGraph {
+pub struct ExecutableGraph<S = Prepared> {
+    state: S,
     nodes: Vec<PhysicalNode>,
     root: Option<PhysNodeId>,
     diagnostics: Vec<rivet_plan::Diagnostic>,
 }
 
-impl PhysicalGraph {
+impl ExecutableGraph<()> {
     pub fn new() -> Self {
         Self::default()
     }
@@ -526,47 +509,47 @@ impl PhysicalGraph {
         id
     }
 
-    pub fn set_root(&mut self, root: PhysNodeId) -> Result<(), PhysicalGraphError> {
+    pub fn set_root(&mut self, root: PhysNodeId) -> Result<(), ScheduleError> {
         self.node(root)?;
         self.root = Some(root);
         Ok(())
     }
-
-    pub fn root(&self) -> Result<PhysNodeId, PhysicalGraphError> {
-        self.root.ok_or(PhysicalGraphError::MissingRoot)
+}
+impl<S> ExecutableGraph<S> {
+    pub fn root(&self) -> Result<PhysNodeId, ScheduleError> {
+        self.root.ok_or(ScheduleError::MissingRoot)
     }
 
     pub fn nodes(&self) -> &[PhysicalNode] {
         &self.nodes
     }
 
-    pub fn node(&self, id: PhysNodeId) -> Result<&PhysicalNode, PhysicalGraphError> {
-        self.nodes
-            .get(id.0)
-            .ok_or(PhysicalGraphError::InvalidNode(id.0))
+    pub fn node(&self, id: PhysNodeId) -> Result<&PhysicalNode, ScheduleError> {
+        self.nodes.get(id.0).ok_or(ScheduleError::InvalidNode(id.0))
     }
-
+}
+impl ExecutableGraph<()> {
     pub fn set_operator(
         &mut self,
         id: PhysNodeId,
         operator: Arc<dyn PhysicalOperator>,
-    ) -> Result<(), PhysicalGraphError> {
+    ) -> Result<(), ScheduleError> {
         self.nodes
             .get_mut(id.index())
-            .ok_or(PhysicalGraphError::InvalidNode(id.index()))?
+            .ok_or(ScheduleError::InvalidNode(id.index()))?
             .operator = Some(operator);
         Ok(())
     }
-
-    pub fn execution_order(&self) -> Result<Vec<PhysNodeId>, PhysicalGraphError> {
+}
+impl<S> ExecutableGraph<S> {
+    pub fn execution_order(&self) -> Result<Vec<PhysNodeId>, ScheduleError> {
         self.topological_order()
     }
-
+}
+impl ExecutableGraph<()> {
     /// Add explicit transfer nodes for host/device lane changes on the
     /// input edges, including DAG branches. Host I/O and CPU share residency.
-    pub fn insert_transfers_for_lane_changes(
-        &mut self,
-    ) -> Result<Vec<PhysNodeId>, PhysicalGraphError> {
+    pub fn insert_transfers_for_lane_changes(&mut self) -> Result<Vec<PhysNodeId>, ScheduleError> {
         let order = self.topological_order()?;
         let original_len = self.nodes.len();
         let mut inserted = Vec::new();
@@ -602,13 +585,13 @@ impl PhysicalGraph {
         &mut self,
         id: PhysNodeId,
         bytes: u64,
-    ) -> Result<(), PhysicalGraphError> {
+    ) -> Result<(), ScheduleError> {
         let node = self
             .nodes
             .get_mut(id.index())
-            .ok_or(PhysicalGraphError::InvalidNode(id.index()))?;
+            .ok_or(ScheduleError::InvalidNode(id.index()))?;
         if !matches!(node.kind, PhysicalNodeKind::Transfer(_)) {
-            return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+            return Err(ScheduleError::UnsupportedExecutionShape(format!(
                 "p{} is not a transfer node",
                 id.index()
             )));
@@ -619,7 +602,7 @@ impl PhysicalGraph {
 
     /// Materialize an implicit sequential sampler before source reads when a
     /// logical plan has no explicit index operation nodes.
-    pub fn ensure_sampler_before_source(&mut self) -> Result<(), PhysicalGraphError> {
+    fn ensure_sampler_before_source(&mut self) -> Result<(), ScheduleError> {
         if self
             .nodes
             .iter()
@@ -633,7 +616,7 @@ impl PhysicalGraph {
             .find(|node| node.kind == PhysicalNodeKind::Source)
             .map(|node| node.id)
             .ok_or_else(|| {
-                PhysicalGraphError::UnsupportedExecutionShape(
+                ScheduleError::UnsupportedExecutionShape(
                     "cannot insert sampler because graph has no source".to_string(),
                 )
             })?;
@@ -644,46 +627,21 @@ impl PhysicalGraph {
             inputs,
         );
         self.nodes[source.0].inputs = vec![sampler];
-        self.validate()?;
         Ok(())
     }
 
-    pub fn lower(
-        logical: &LogicalPlan,
-        lowerer: &dyn PhysicalLowering,
-    ) -> Result<Self, PhysicalLoweringError> {
-        logical.validate()?;
-        let mut graph = Self::new();
-        let mut ids = HashMap::<NodeId, PhysNodeId>::new();
-        for logical_id in logical.topological_order()? {
-            let logical_node = logical.node(logical_id)?;
-            let inputs = logical
-                .parents(logical_id)?
-                .into_iter()
-                .map(|id| {
-                    ids.get(&id)
-                        .copied()
-                        .ok_or(PhysicalLoweringError::MissingLoweredInput(id.index()))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let spec = lowerer
-                .lower_node(logical_id, logical_node, &inputs)
-                .map_err(PhysicalLoweringError::Runtime)?;
-            let physical_id = graph.add_node(Some(logical_id), spec, inputs);
-            ids.insert(logical_id, physical_id);
-        }
-        let root = logical.root()?;
-        graph.set_root(
-            *ids.get(&root)
-                .ok_or(PhysicalLoweringError::MissingLoweredInput(root.index()))?,
-        )?;
-        graph.move_samplers_before_source()?;
-        graph.move_batch_kernels_after_batch()?;
-        graph.validate()?;
-        Ok(graph)
+    pub fn arrange_stages(&mut self) -> Result<Vec<PhysNodeId>, ScheduleError> {
+        self.move_samplers_before_source()?;
+        self.move_batch_kernels_after_batch()?;
+        self.ensure_sampler_before_source()?;
+        self.validate_order()
     }
 
-    pub fn validate(&mut self) -> Result<(), PhysicalGraphError> {
+    pub fn validate(&mut self) -> Result<(), ScheduleError> {
+        self.validate_order().map(|_| ())
+    }
+
+    pub(crate) fn validate_order(&mut self) -> Result<Vec<PhysNodeId>, ScheduleError> {
         let root = self.root()?;
         self.node(root)?;
         let mut consumers = vec![0usize; self.nodes.len()];
@@ -694,7 +652,7 @@ impl PhysicalGraph {
                         || node.transfer_target.is_none()
                         || node.inputs.len() != 1
                     {
-                        return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+                        return Err(ScheduleError::UnsupportedExecutionShape(format!(
                             "p{} transfer requires one input, a Transfer lane, and an explicit target",
                             node.id.index()
                         )));
@@ -712,20 +670,20 @@ impl PhysicalGraph {
                             _ => unreachable!(),
                         })
                     {
-                        return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+                        return Err(ScheduleError::UnsupportedExecutionShape(format!(
                             "p{} transfer kind does not match its source and target lanes",
                             node.id.index()
                         )));
                     }
                 }
                 _ if node.transfer_target.is_some() => {
-                    return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+                    return Err(ScheduleError::UnsupportedExecutionShape(format!(
                         "p{} has a transfer target but is not a transfer node",
                         node.id.index()
                     )));
                 }
                 _ if node.estimated_transfer_bytes.is_some() => {
-                    return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+                    return Err(ScheduleError::UnsupportedExecutionShape(format!(
                         "p{} has a transfer estimate but is not a transfer node",
                         node.id.index()
                     )));
@@ -736,13 +694,13 @@ impl PhysicalGraph {
                 let producer = self.node(*input)?;
                 if let PhysicalNodeKind::Transfer(_) = producer.kind {
                     let target = producer.transfer_target.as_ref().ok_or_else(|| {
-                        PhysicalGraphError::UnsupportedExecutionShape(format!(
+                        ScheduleError::UnsupportedExecutionShape(format!(
                             "p{} transfer requires an explicit target",
                             producer.id.index()
                         ))
                     })?;
                     if !lanes_match(target, &node.lane) {
-                        return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+                        return Err(ScheduleError::UnsupportedExecutionShape(format!(
                             "transfer p{} targets {target:?}, but consumer p{} runs on {:?}",
                             producer.id.index(),
                             node.id.index(),
@@ -757,16 +715,19 @@ impl PhysicalGraph {
         for (node, uses) in self.nodes.iter_mut().zip(consumers) {
             node.last_use_count = uses;
         }
-        self.topological_order()?;
-        Ok(())
+        self.topological_order()
     }
 
-    pub fn explain(&mut self) -> Result<String, PhysicalGraphError> {
-        self.validate()?;
-        Ok(self.explanation(&self.topological_order()?)?.to_string())
+    pub fn explain(&mut self) -> Result<String, ScheduleError> {
+        let order = self.validate_order()?;
+        Ok(self.explain_order(&order)?.to_string())
     }
-
-    fn explanation(&self, order: &[PhysNodeId]) -> Result<PhysicalExplanation, PhysicalGraphError> {
+}
+impl<S> ExecutableGraph<S> {
+    pub(crate) fn explain_order(
+        &self,
+        order: &[PhysNodeId],
+    ) -> Result<PhysicalExplanation, ScheduleError> {
         let nodes = order
             .iter()
             .map(|&id| {
@@ -786,7 +747,7 @@ impl PhysicalGraph {
                     parallelism: node.parallelism,
                 })
             })
-            .collect::<Result<_, PhysicalGraphError>>()?;
+            .collect::<Result<_, ScheduleError>>()?;
         Ok(PhysicalExplanation {
             root: self.root()?,
             nodes,
@@ -794,19 +755,19 @@ impl PhysicalGraph {
         })
     }
 
-    fn topological_order(&self) -> Result<Vec<PhysNodeId>, PhysicalGraphError> {
+    fn topological_order(&self) -> Result<Vec<PhysNodeId>, ScheduleError> {
         let mut state = vec![0u8; self.nodes.len()];
         fn visit(
             id: PhysNodeId,
             nodes: &[PhysicalNode],
             state: &mut [u8],
             out: &mut Vec<PhysNodeId>,
-        ) -> Result<(), PhysicalGraphError> {
+        ) -> Result<(), ScheduleError> {
             if id.0 >= nodes.len() {
-                return Err(PhysicalGraphError::InvalidNode(id.0));
+                return Err(ScheduleError::InvalidNode(id.0));
             }
             match state[id.0] {
-                1 => return Err(PhysicalGraphError::Cycle(id.0)),
+                1 => return Err(ScheduleError::Cycle(id.0)),
                 2 => return Ok(()),
                 _ => {}
             }
@@ -822,16 +783,17 @@ impl PhysicalGraph {
         visit(self.root()?, &self.nodes, &mut state, &mut out)?;
         if out.len() != self.nodes.len() {
             let missing = state.iter().position(|state| *state == 0).unwrap_or(0);
-            return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+            return Err(ScheduleError::UnsupportedExecutionShape(format!(
                 "node p{missing} is not reachable from the root"
             )));
         }
         Ok(out)
     }
-
+}
+impl ExecutableGraph<()> {
     /// Lift only an explicitly equivalent contiguous suffix across stacking.
     /// Kernel stage describes execution granularity, not semantic commutativity.
-    fn move_batch_kernels_after_batch(&mut self) -> Result<(), PhysicalGraphError> {
+    fn move_batch_kernels_after_batch(&mut self) -> Result<(), ScheduleError> {
         let order = self.topological_order()?;
         if self.nodes.iter().any(|node| node.inputs.len() > 1) {
             return Ok(());
@@ -890,7 +852,7 @@ impl PhysicalGraph {
         Ok(())
     }
 
-    fn move_samplers_before_source(&mut self) -> Result<(), PhysicalGraphError> {
+    fn move_samplers_before_source(&mut self) -> Result<(), ScheduleError> {
         let sources = self
             .nodes
             .iter()
@@ -988,18 +950,6 @@ fn lanes_match(lhs: &ExecutionLane, rhs: &ExecutionLane) -> bool {
         ) => lhs == rhs && lhs_class == rhs_class,
         _ => false,
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum PhysicalLoweringError {
-    #[error(transparent)]
-    Logical(#[from] PlanError),
-    #[error(transparent)]
-    Graph(#[from] PhysicalGraphError),
-    #[error("logical input node %{0} has not been lowered")]
-    MissingLoweredInput(usize),
-    #[error(transparent)]
-    Runtime(#[from] RuntimeError),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1362,24 +1312,26 @@ impl Default for PhysicalProfiler {
 /// Executes attached operators in topological order. Fan-out shares the
 /// morsel's cloneable values; domain operators that mutate backing storage
 /// must use copy-on-write or produce a fresh output.
-/// Validated graph with cached scheduling and edge liveness. Each invocation
-/// owns its outputs, so one prepared graph can execute concurrently.
-pub struct ExecutableGraph {
-    graph: PhysicalGraph,
-    order: Vec<PhysNodeId>,
-    schedule: ExecutionSchedule,
+/// Cached scheduling and edge liveness shared by all invocations.
+#[derive(Clone)]
+pub struct Prepared(Arc<ExecutionSchedule>);
+
+impl ExecutableGraph<()> {
+    pub fn prepare(mut self) -> Result<ExecutableGraph, ScheduleError> {
+        let order = self.validate_order()?;
+        let schedule = ExecutionSchedule::new(&self, &order)?;
+        Ok(ExecutableGraph {
+            nodes: self.nodes,
+            root: self.root,
+            diagnostics: self.diagnostics,
+            state: Prepared(Arc::new(schedule)),
+        })
+    }
 }
 
 impl ExecutableGraph {
-    pub fn new(mut graph: PhysicalGraph) -> Result<Self, PhysicalGraphError> {
-        graph.validate()?;
-        let order = graph.execution_order()?;
-        let schedule = ExecutionSchedule::new(&graph, &order)?;
-        Ok(Self {
-            graph,
-            order,
-            schedule,
-        })
+    pub(crate) fn scheduled_ids(&self) -> impl ExactSizeIterator<Item = PhysNodeId> + '_ {
+        self.state.0.nodes.iter().map(|node| node.id)
     }
 
     pub fn execute_with_limit(
@@ -1387,7 +1339,7 @@ impl ExecutableGraph {
         morsel: Morsel,
         profiler: &PhysicalProfiler,
         max_value_logical_bytes: usize,
-    ) -> Result<Morsel, PhysicalGraphError> {
+    ) -> Result<Morsel, ScheduleError> {
         self.execute_with_memory_limits(
             morsel,
             profiler,
@@ -1405,28 +1357,25 @@ impl ExecutableGraph {
         morsel: Morsel,
         profiler: &PhysicalProfiler,
         limits: crate::memory::GraphMemoryLimits,
-    ) -> Result<Morsel, PhysicalGraphError> {
+    ) -> Result<Morsel, ScheduleError> {
         self.execute_reusing(morsel, profiler, limits, &mut self.scratch())
     }
 
-    pub fn explanation(&self) -> Result<PhysicalExplanation, PhysicalGraphError> {
-        self.graph.explanation(&self.order)
-    }
-
-    pub fn graph(&self) -> &PhysicalGraph {
-        &self.graph
+    pub fn explanation(&self) -> Result<PhysicalExplanation, ScheduleError> {
+        let order = self.scheduled_ids().collect::<Vec<_>>();
+        self.explain_order(&order)
     }
 
     pub fn execute(
         &self,
         morsel: Morsel,
         profiler: &PhysicalProfiler,
-    ) -> Result<Morsel, PhysicalGraphError> {
+    ) -> Result<Morsel, ScheduleError> {
         self.execute_with_memory_limits(morsel, profiler, Default::default())
     }
 
     pub(crate) fn scratch(&self) -> GraphScratch {
-        GraphScratch::new(self.graph.nodes.len(), self.schedule.workspace_count)
+        GraphScratch::new(self.nodes.len(), self.state.0.workspace_count)
     }
 
     pub(crate) fn execute_reusing(
@@ -1435,7 +1384,7 @@ impl ExecutableGraph {
         profiler: &PhysicalProfiler,
         limits: crate::memory::GraphMemoryLimits,
         scratch: &mut GraphScratch,
-    ) -> Result<Morsel, PhysicalGraphError> {
+    ) -> Result<Morsel, ScheduleError> {
         self.execute_reusing_with_budget(morsel, profiler, limits, scratch, None, None)
     }
 
@@ -1447,39 +1396,16 @@ impl ExecutableGraph {
         scratch: &mut GraphScratch,
         reservation: Option<&mut crate::memory::MemoryReservation>,
         cancelled: Option<&AtomicBool>,
-    ) -> Result<Morsel, PhysicalGraphError> {
+    ) -> Result<Morsel, ScheduleError> {
         execute_graph(
-            &self.graph,
-            &self.schedule,
+            self,
+            &self.state.0,
             morsel,
             profiler,
             limits,
             scratch,
             reservation,
             cancelled,
-        )
-    }
-}
-
-pub struct GraphExecutor;
-
-impl GraphExecutor {
-    pub fn execute(
-        graph: &mut PhysicalGraph,
-        morsel: Morsel,
-        profiler: &PhysicalProfiler,
-    ) -> Result<Morsel, PhysicalGraphError> {
-        graph.validate()?;
-        let schedule = ExecutionSchedule::new(graph, &graph.execution_order()?)?;
-        execute_graph(
-            graph,
-            &schedule,
-            morsel,
-            profiler,
-            Default::default(),
-            &mut GraphScratch::new(graph.nodes.len(), schedule.workspace_count),
-            None,
-            None,
         )
     }
 }
@@ -1500,12 +1426,12 @@ struct ExecutionSchedule {
 }
 
 impl ExecutionSchedule {
-    fn new(graph: &PhysicalGraph, order: &[PhysNodeId]) -> Result<Self, PhysicalGraphError> {
+    fn new(graph: &ExecutableGraph<()>, order: &[PhysNodeId]) -> Result<Self, ScheduleError> {
         for id in order {
             let node = graph.node(*id)?;
             if matches!(node.kind, PhysicalNodeKind::Transfer(_)) {
                 if node.operator.is_none() {
-                    return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+                    return Err(ScheduleError::UnsupportedExecutionShape(format!(
                         "transfer p{} has no bound operator",
                         id.index(),
                     )));
@@ -1515,7 +1441,7 @@ impl ExecutionSchedule {
             for input in &node.inputs {
                 let producer = graph.node(*input)?;
                 if transfer_for_lanes(&output_lane(producer), &node.lane).is_some() {
-                    return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+                    return Err(ScheduleError::UnsupportedExecutionShape(format!(
                         "edge p{} → p{} needs an explicit bound transfer",
                         input.index(),
                         id.index(),
@@ -1593,7 +1519,7 @@ impl NodeInputs {
 }
 
 fn execute_graph(
-    graph: &PhysicalGraph,
+    graph: &ExecutableGraph,
     schedule: &ExecutionSchedule,
     morsel: Morsel,
     profiler: &PhysicalProfiler,
@@ -1601,7 +1527,7 @@ fn execute_graph(
     scratch: &mut GraphScratch,
     mut reservation: Option<&mut crate::memory::MemoryReservation>,
     cancelled: Option<&AtomicBool>,
-) -> Result<Morsel, PhysicalGraphError> {
+) -> Result<Morsel, ScheduleError> {
     let GraphScratch {
         remaining_uses,
         outputs,
@@ -1617,7 +1543,7 @@ fn execute_graph(
     let mut entry_uses = schedule.entry_uses;
     for scheduled in &schedule.nodes {
         if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-            return Err(PhysicalGraphError::Cancelled);
+            return Err(ScheduleError::Cancelled);
         }
         let id = scheduled.id;
         let node = &graph.nodes[id.index()];
@@ -1630,7 +1556,7 @@ fn execute_graph(
                 slot.clone()
             };
             value.ok_or_else(|| {
-                PhysicalGraphError::UnsupportedExecutionShape(format!(
+                ScheduleError::UnsupportedExecutionShape(format!(
                     "input p{slot_index} has no execution value"
                 ))
             })
@@ -1678,7 +1604,7 @@ fn execute_graph(
             if let Some(bytes) = bound {
                 let remaining = reservation.bytes() - managed_backings.live_bytes();
                 if bytes > remaining {
-                    return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+                    return Err(ScheduleError::UnsupportedExecutionShape(format!(
                         "p{} ({}) requires {bytes} managed output bytes before allocation; {remaining} bytes remain in this morsel's reservation",
                         id.index(),
                         operator.name(),
@@ -1706,7 +1632,7 @@ fn execute_graph(
             (NodeInputs::Direct(input), None) => input,
             (NodeInputs::Ordered(inputs), Some(operator)) => operator.execute_inputs(inputs)?,
             (NodeInputs::Ordered(_), None) => {
-                return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+                return Err(ScheduleError::UnsupportedExecutionShape(format!(
                     "multi-input node p{} requires an operator",
                     id.index(),
                 )));
@@ -1719,7 +1645,7 @@ fn execute_graph(
                 allocated = allocated.saturating_add(managed_backings.insert(tensor));
             });
             if allocated > bound {
-                return Err(PhysicalGraphError::UnsupportedExecutionShape(format!(
+                return Err(ScheduleError::UnsupportedExecutionShape(format!(
                     "p{} ({}) allocated {allocated} managed backing bytes above its declared bound of {bound}",
                     id.index(),
                     operator.name(),
@@ -1731,7 +1657,7 @@ fn execute_graph(
         }
         if value.bytes > limits.max_value_logical_bytes {
             profiler.record_memory_failure(false);
-            return Err(PhysicalGraphError::ValueLogicalLimit {
+            return Err(ScheduleError::ValueLogicalLimit {
                 node: id.index(),
                 bytes: value.bytes,
                 limit: limits.max_value_logical_bytes,
@@ -1753,7 +1679,7 @@ fn execute_graph(
     }
     let output = slots[schedule.root]
         .take()
-        .ok_or(PhysicalGraphError::MissingRoot)?;
+        .ok_or(ScheduleError::MissingRoot)?;
     drop(slots);
     if tracked_managed_output && let Some(reservation) = &mut reservation {
         reservation.shrink_to(managed_backings.live_bytes());
@@ -1766,13 +1692,13 @@ fn observe_graph_memory<'a>(
     profiler: &PhysicalProfiler,
     limits: crate::memory::GraphMemoryLimits,
     node: PhysNodeId,
-) -> Result<(), PhysicalGraphError> {
+) -> Result<(), ScheduleError> {
     let snapshot = crate::memory::observe_live_morsels(morsels);
     profiler.record_memory(snapshot);
     if let Some(limit) = limits.max_observed_live_backing_bytes {
         snapshot.check_observed_limit(limit).map_err(|source| {
             profiler.record_memory_failure(true);
-            PhysicalGraphError::MemoryAccounting {
+            ScheduleError::MemoryAccounting {
                 node: node.index(),
                 source,
             }
@@ -1784,32 +1710,16 @@ fn observe_graph_memory<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rivet_plan::{LogicalNode, LogicalPlan, NodeKind};
-
-    struct TestLowering;
-
-    impl PhysicalLowering for TestLowering {
-        fn lower_node(
-            &self,
-            _logical_id: NodeId,
-            node: &LogicalNode,
-            _physical_inputs: &[PhysNodeId],
-        ) -> RuntimeResult<PhysicalNodeSpec> {
-            let kind = match node.kind() {
-                NodeKind::Source => PhysicalNodeKind::Source,
-                NodeKind::Index => PhysicalNodeKind::Sampler,
-                NodeKind::Op => PhysicalNodeKind::Kernel(KernelStage::Sample),
-                NodeKind::Batch => PhysicalNodeKind::Batch,
-                NodeKind::Cache => PhysicalNodeKind::Cache,
-                NodeKind::DeviceCut => {
-                    return Err(RuntimeError::Message(
-                        "DeviceCut requires device-aware physical lowering".to_owned(),
-                    ));
-                }
-                NodeKind::Sink => PhysicalNodeKind::Sink,
-            };
-            Ok(PhysicalNodeSpec::new(kind, ExecutionLane::Cpu))
-        }
+    fn stage(
+        graph: &mut ExecutableGraph<()>,
+        kind: PhysicalNodeKind,
+        inputs: impl IntoIterator<Item = PhysNodeId>,
+    ) -> PhysNodeId {
+        graph.add_node(
+            Some(NodeId(graph.nodes().len())),
+            PhysicalNodeSpec::new(kind, ExecutionLane::Cpu),
+            inputs,
+        )
     }
 
     struct AddBytes;
@@ -1845,30 +1755,29 @@ mod tests {
     }
 
     #[test]
-    fn diamond_lowering_and_execution_preserve_shared_inputs_and_ordered_ports() {
-        let mut logical = LogicalPlan::new();
-        let source = logical.add_node(LogicalNode::new(NodeKind::Source, [], None));
-        let shared = logical.add_node(LogicalNode::new(NodeKind::Op, [source], None));
-        let left = logical.add_node(LogicalNode::new(NodeKind::Op, [shared], None));
-        let join = logical.add_node(LogicalNode::new(
-            NodeKind::Sink,
-            [left, shared, shared],
-            None,
-        ));
-        logical.set_root(join).unwrap();
-        let mut graph = PhysicalGraph::lower(&logical, &TestLowering).unwrap();
-        let ids = graph
-            .nodes()
-            .iter()
-            .map(|node| (node.logical_id.unwrap(), node.id))
-            .collect::<HashMap<_, _>>();
-        graph.nodes[ids[&shared].index()].operator = Some(Arc::new(AddBytes));
-        graph.nodes[ids[&left].index()].operator = Some(Arc::new(AddBytes));
-        graph.nodes[ids[&join].index()].operator = Some(Arc::new(OrderedJoin));
+    fn diamond_scheduling_and_execution_preserve_shared_inputs_and_ordered_ports() {
+        let mut graph = ExecutableGraph::new();
+        let source = stage(&mut graph, PhysicalNodeKind::Source, []);
+        let shared = stage(
+            &mut graph,
+            PhysicalNodeKind::Kernel(KernelStage::Sample),
+            [source],
+        );
+        let left = stage(
+            &mut graph,
+            PhysicalNodeKind::Kernel(KernelStage::Sample),
+            [shared],
+        );
+        let join = stage(&mut graph, PhysicalNodeKind::Sink, [left, shared, shared]);
+        graph.set_root(join).unwrap();
+
+        graph.nodes[shared.index()].operator = Some(Arc::new(AddBytes));
+        graph.nodes[left.index()].operator = Some(Arc::new(AddBytes));
+        graph.nodes[join.index()].operator = Some(Arc::new(OrderedJoin));
         graph.validate().unwrap();
-        assert_eq!(graph.node(ids[&shared]).unwrap().last_use_count, 3);
+        assert_eq!(graph.node(shared).unwrap().last_use_count, 3);
         let profiler = PhysicalProfiler::enabled(graph.nodes().len());
-        let graph = ExecutableGraph::new(graph).unwrap();
+        let graph = graph.prepare().unwrap();
         let mut scratch = graph.scratch();
         let result = graph
             .execute_reusing(
@@ -1880,8 +1789,8 @@ mod tests {
             .unwrap();
         assert_eq!(result.bytes, 64);
         assert_eq!(result.source_indices, [4, 8]);
-        assert_eq!(profiler.snapshot()[&ids[&shared]].executions, 1);
-        assert_eq!(profiler.snapshot()[&ids[&left]].executions, 1);
+        assert_eq!(profiler.snapshot()[&shared].executions, 1);
+        assert_eq!(profiler.snapshot()[&left].executions, 1);
         assert_eq!(
             graph
                 .execute_reusing(
@@ -1911,7 +1820,7 @@ mod tests {
                 true
             }
         }
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu),
@@ -1932,7 +1841,7 @@ mod tests {
             [fail, source],
         );
         graph.set_root(sink).unwrap();
-        let prepared = ExecutableGraph::new(graph).unwrap();
+        let prepared = graph.prepare().unwrap();
         let mut scratch = prepared.scratch();
         for sequence in [0, 1] {
             let mut morsel = Morsel::new(sequence, vec![]);
@@ -1959,7 +1868,7 @@ mod tests {
 
     #[test]
     fn multi_input_node_without_join_operator_fails_explicitly() {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu),
@@ -1972,32 +1881,35 @@ mod tests {
         );
         graph.set_root(join).unwrap();
         assert!(
-            GraphExecutor::execute(
-                &mut graph,
-                Morsel::new(0, vec![]),
-                &PhysicalProfiler::default()
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("requires an operator")
+            graph
+                .prepare()
+                .unwrap()
+                .execute(Morsel::new(0, vec![]), &PhysicalProfiler::default())
+                .unwrap_err()
+                .to_string()
+                .contains("requires an operator")
         );
     }
 
     #[test]
-    fn logical_lowering_preserves_edges_and_computes_last_uses() {
-        let mut logical = LogicalPlan::new();
-        let source = logical.add_node(LogicalNode::new(NodeKind::Source, [], None));
-        let sample = logical.add_node(LogicalNode::new(NodeKind::Op, [source], None));
-        let batch = logical.add_node(LogicalNode::new(NodeKind::Batch, [sample], None));
-        let sink = logical.add_node(LogicalNode::new(NodeKind::Sink, [batch], None));
-        logical.set_root(sink).unwrap();
+    fn stage_scheduling_preserves_edges_and_computes_last_uses() {
+        let mut graph = ExecutableGraph::new();
+        let source = stage(&mut graph, PhysicalNodeKind::Source, []);
+        let sample = stage(
+            &mut graph,
+            PhysicalNodeKind::Kernel(KernelStage::Sample),
+            [source],
+        );
+        let batch = stage(&mut graph, PhysicalNodeKind::Batch, [sample]);
+        let sink = stage(&mut graph, PhysicalNodeKind::Sink, [batch]);
+        graph.set_root(sink).unwrap();
 
-        let mut physical = PhysicalGraph::lower(&logical, &TestLowering).unwrap();
+        let mut physical = graph;
         let explanation = physical.explain().unwrap();
         assert_eq!(
             explanation,
             concat!(
-                "PhysicalGraph(root=p3)\n",
+                "ExecutableGraph(root=p3)\n",
                 "  p0 Source lane=Cpu parallelism=Serial logical=%0 <- [] last_uses=1 storage=SourceRead\n",
                 "  p1 SampleKernel lane=Cpu parallelism=Serial logical=%1 <- [p0] last_uses=1 storage=Unspecified\n",
                 "  p2 Batch lane=Cpu parallelism=Serial logical=%2 <- [p1] last_uses=1 storage=Materialize\n",
@@ -2009,7 +1921,7 @@ mod tests {
 
     #[test]
     fn graph_executor_profiles_operator_and_preserves_morsel_metadata() {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Io)
@@ -2025,7 +1937,7 @@ mod tests {
         let profiler = PhysicalProfiler::enabled(graph.nodes().len());
         let morsel = Morsel::new(42, vec![7, 3]);
 
-        let output = GraphExecutor::execute(&mut graph, morsel, &profiler).unwrap();
+        let output = graph.prepare().unwrap().execute(morsel, &profiler).unwrap();
         assert_eq!(output.sequence_id, 42);
         assert_eq!(output.source_indices, [7, 3]);
         assert_eq!(output.bytes, 16);
@@ -2035,7 +1947,7 @@ mod tests {
 
     #[test]
     fn batch_kernels_are_placed_after_the_batch_barrier() {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Io),
@@ -2080,7 +1992,7 @@ mod tests {
 
     #[test]
     fn batch_stage_alone_does_not_authorize_lifting() {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu),
@@ -2106,7 +2018,7 @@ mod tests {
 
     #[test]
     fn lifting_never_crosses_an_intervening_sample_transform() {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu),
@@ -2158,7 +2070,7 @@ mod tests {
 
     #[test]
     fn lifting_preserves_shared_dependencies() {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu),
@@ -2193,15 +2105,19 @@ mod tests {
 
     #[test]
     fn index_nodes_lower_to_sampler_before_source_reads() {
-        let mut logical = LogicalPlan::new();
-        let source = logical.add_node(LogicalNode::new(NodeKind::Source, [], None));
-        let index = logical.add_node(LogicalNode::new(NodeKind::Index, [source], None));
-        let sample = logical.add_node(LogicalNode::new(NodeKind::Op, [index], None));
-        let batch = logical.add_node(LogicalNode::new(NodeKind::Batch, [sample], None));
-        let sink = logical.add_node(LogicalNode::new(NodeKind::Sink, [batch], None));
-        logical.set_root(sink).unwrap();
+        let mut graph = ExecutableGraph::new();
+        let source = stage(&mut graph, PhysicalNodeKind::Source, []);
+        let index = stage(&mut graph, PhysicalNodeKind::Sampler, [source]);
+        let sample = stage(
+            &mut graph,
+            PhysicalNodeKind::Kernel(KernelStage::Sample),
+            [index],
+        );
+        let batch = stage(&mut graph, PhysicalNodeKind::Batch, [sample]);
+        let sink = stage(&mut graph, PhysicalNodeKind::Sink, [batch]);
+        graph.set_root(sink).unwrap();
 
-        let graph = PhysicalGraph::lower(&logical, &TestLowering).unwrap();
+        graph.arrange_stages().unwrap();
         let order = graph.execution_order().unwrap();
         assert_eq!(
             graph.node(order[0]).unwrap().kind,
@@ -2212,7 +2128,7 @@ mod tests {
 
     #[test]
     fn lane_changes_insert_explicit_h2d_with_transfer_liveness() {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Io),
@@ -2261,7 +2177,7 @@ mod tests {
 
     #[test]
     fn prepared_dag_rejects_missing_and_unbound_transfers() {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Io),
@@ -2280,7 +2196,9 @@ mod tests {
         );
         graph.set_root(sink).unwrap();
         assert!(
-            ExecutableGraph::new(graph.clone())
+            graph
+                .clone()
+                .prepare()
                 .err()
                 .unwrap()
                 .to_string()
@@ -2288,7 +2206,8 @@ mod tests {
         );
         graph.insert_transfers_for_lane_changes().unwrap();
         assert!(
-            ExecutableGraph::new(graph)
+            graph
+                .prepare()
                 .err()
                 .unwrap()
                 .to_string()
@@ -2298,7 +2217,7 @@ mod tests {
 
     #[test]
     fn forward_reference_to_transfer_without_target_is_rejected() {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu),
@@ -2320,14 +2239,14 @@ mod tests {
         graph.set_root(sink).unwrap();
         assert!(matches!(
             graph.validate(),
-            Err(PhysicalGraphError::UnsupportedExecutionShape(message))
+            Err(ScheduleError::UnsupportedExecutionShape(message))
                 if message == format!("p{} transfer requires an explicit target", transfer.index())
         ));
     }
 
     #[test]
     fn malformed_transfer_lane_and_target_is_rejected() {
-        let mut graph = PhysicalGraph::new();
+        let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Source, ExecutionLane::Cpu),

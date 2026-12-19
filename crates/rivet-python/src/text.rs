@@ -385,6 +385,13 @@ impl PyTextPipeline {
         })
     }
 
+    fn output_shape(&self) -> PyResult<(Option<usize>, Option<usize>)> {
+        self.inner.output_shape().map(Into::into).map_err(to_py_err)
+    }
+    fn explain(&self) -> PyResult<String> {
+        self.inner.explain().map_err(to_py_err)
+    }
+
     fn compile(&self, py: Python<'_>) -> PyResult<PyTextDataLoader> {
         let inner = py
             .detach(|| self.inner.clone().compile())

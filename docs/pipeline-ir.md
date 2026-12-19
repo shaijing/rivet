@@ -1,11 +1,11 @@
 # Executable pipeline IR
 
-Image pipelines now compile directly from `LogicalPlan` to a graph of executable
-physical operators. Compilation no longer reconstructs an `ImagePipeline` or
-builds the former `ExecutionPlan`. `ImageDataLoader.info` contains compile-time
-layout, dtype and kernel-count diagnostics; executable kernels belong to nodes.
+Vision stores image operations and input edges in a typed `ImageGraph`.
+Compilation binds each operation to an execution stage and connects its input
+ports in the same traversal. Preparing the resulting `ExecutableGraph` freezes
+its structure and computes the workspace slots and input lifetimes.
 
-`LogicalPlan::topological_order()` visits dependencies before consumers and
+`ImageGraph::topological_order()` visits dependencies before consumers and
 visits shared nodes once. `PhysicalOperator::execute_inputs()` receives input
 ports in their declared order. Unary operators reject extra inputs by default;
 a join implements this method explicitly. `ExecutableGraph` caches validation,
@@ -28,15 +28,14 @@ producer and consumer.
 
 ## Image branches
 
-The Rust entry point is `ImagePipeline::compile_logical_plan(plan, start)`.
+The Rust entry point is `ImagePipeline::compile_graph(plan, start)`.
 `ImageConcat { axis }` joins two or more image branches; `axis` is one of the
 three image axes and excludes the batch dimension. It works before or after
 batching. Inputs must have matching sample identities, dtype, layout and
 non-concatenated extents. Batch joins also require matching labels.
 
 ```rust
-use std::sync::Arc;
-use rivet_plan::{LogicalNode, NodeKind};
+use rivet_vision::pipeline::graph::{ImageNode, ImagePayload, NodeKind};
 use rivet_vision::api::{
     ImageConcat, ImageDataLoader, ImageOp, ImagePipeline, ImageSource, RivetResult,
 };
@@ -47,24 +46,24 @@ fn two_views(source: ImageSource) -> RivetResult<ImageDataLoader> {
     let mut plan = ImagePipeline::from_source(source)
         .workers(4)
         .seed(42)
-        .to_logical_plan();
+        .to_graph();
     let source = plan.nodes()
         .find(|(_, node)| node.kind() == NodeKind::Source)
         .unwrap().0;
-    let inverted = plan.add_node(LogicalNode::new(
-        NodeKind::Op, [source], Some(Arc::new(ImageOp::invert())),
+    let inverted = plan.add_node(ImageNode::new(
+        NodeKind::Op, [source], Some(ImagePayload::shared(ImageOp::invert())),
     ));
-    let views = plan.add_node(LogicalNode::new(
+    let views = plan.add_node(ImageNode::new(
         NodeKind::Op, [source, inverted],
-        Some(Arc::new(ImageConcat { axis: 0 })),
+        Some(ImagePayload::shared(ImageConcat { axis: 0 })),
     ));
-    let batch = plan.add_node(LogicalNode::new(
+    let batch = plan.add_node(ImageNode::new(
         NodeKind::Batch, [views],
-        Some(Arc::new(BatchConfig::new(128, false))),
+        Some(ImagePayload::shared(BatchConfig::new(128, false))),
     ));
-    let sink = plan.add_node(LogicalNode::new(NodeKind::Sink, [batch], None));
+    let sink = plan.add_node(ImageNode::new(NodeKind::Sink, [batch], None));
     plan.set_root(sink).unwrap();
-    ImagePipeline::compile_logical_plan(plan, 0)
+    ImagePipeline::compile_graph(plan, 0)
 }
 ```
 
@@ -241,7 +240,7 @@ let loader = pipeline.compile_with_options(options)?;
 ```
 
 Edited DAGs use
-`ImagePipeline::compile_logical_plan_with_options(plan, start, options)`.
+`ImagePipeline::compile_graph_with_options(plan, start, options)`.
 The flags independently control CSE, adjacent selection composition, inverse
 layout simplification and floating-point reassociation. Disabling them does not
 turn off graph/configuration validation, source-index order handling, fundamental
@@ -250,7 +249,7 @@ these Rust optimization options yet.
 
 `optimization_explain()` shows the declared graph, optimized graph, placement
 and rule diagnostics. With `record_snapshots`, it also includes per-pass graph
-snapshots. `LogicalPlan::explain()` shows an edited graph directly, and the
+snapshots. `ImageGraph::explain()` shows an edited graph directly, and the
 compiled loader's `physical_explain()` reports the executable graph/runtime path.
 Snapshots are optional to avoid constructing repeated full graph strings during
 normal compilation. Validation still runs after passes. Domain rewrites clear
